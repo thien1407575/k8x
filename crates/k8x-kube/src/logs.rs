@@ -15,9 +15,11 @@
 //!   stream naturally — no internal buffering (design.md hard limit: never
 //!   buffer more than 10_000 unconsumed lines; we buffer none).
 
-use kube::api::LogParams;
+use futures::{AsyncBufReadExt, StreamExt};
+use k8s_openapi::api::core::v1::Pod;
+use kube::api::{Api, LogParams};
 
-use k8x_core::K8xError;
+use k8x_core::{K8sErrorCode, K8xError};
 
 use crate::client::ClusterConnection;
 use crate::error::map_kube_error;
@@ -41,9 +43,17 @@ pub struct LogRequest {
 ///
 /// `tail: None` maps to `tail_lines: None` (all lines) — never `0`.
 #[must_use]
-pub fn log_params(_req: &LogRequest) -> LogParams {
-    // CS-04 red stub — implemented in the green commit.
-    LogParams::default()
+pub fn log_params(req: &LogRequest) -> LogParams {
+    LogParams {
+        container: req.container.clone(),
+        follow: req.follow,
+        previous: req.previous,
+        since_seconds: req.since_secs,
+        tail_lines: req.tail.map(i64::from),
+        timestamps: req.timestamps,
+        // limit_bytes/pretty/since_time: not part of the frozen request.
+        ..LogParams::default()
+    }
 }
 
 /// Stream logs line by line; calls `on_line` for every line (newline stripped).
@@ -57,36 +67,121 @@ pub fn log_params(_req: &LogRequest) -> LogParams {
 /// 404 unknown pod, 400 multi-container without `-c`, 401/403 RBAC,
 /// 400 `--previous` without a restarted container.
 pub async fn stream_logs<F>(
-    _conn: &ClusterConnection,
+    conn: &ClusterConnection,
     req: &LogRequest,
-    _on_line: F,
+    mut on_line: F,
 ) -> Result<(), K8xError>
 where
     F: FnMut(&str),
 {
-    // CS-04 red stub — implemented in the green commit.
-    let not_impl = kube::Error::Api(Box::new(kube::core::Status {
-        status: None,
-        code: 501,
-        message: String::new(),
-        metadata: None,
-        reason: "stream_logs not implemented (CS-04 red stub)".to_owned(),
-        details: None,
-    }));
-    Err(map_log_error(&not_impl, req))
+    let pods: Api<Pod> = Api::namespaced(conn.client().clone(), &req.namespace);
+    let params = log_params(req);
+    // Startup errors (404 pod, 400 multi-container/--previous, 401/403 RBAC)
+    // surface here, before any byte is streamed.
+    let reader = pods
+        .log_stream(&req.pod, &params)
+        .await
+        .map_err(|e| map_log_error(&e, req))?;
+
+    // `lines()` strips the trailing \n (and \r\n); on_line is synchronous →
+    // a slow consumer stalls the stream (natural backpressure, no buffer).
+    let mut lines = reader.lines();
+    while let Some(line) = lines.next().await {
+        match line {
+            Ok(line) => on_line(&line),
+            Err(e) => {
+                // Mid-stream transport failure (follow mode: apiserver closed
+                // the connection, network blip). io::Error display only —
+                // never log content.
+                return Err(K8xError::K8s {
+                    code: K8sErrorCode::Unknown,
+                    reason: format!("log stream interrupted: {e}"),
+                    hint: "connection dropped mid-stream — re-run `k8x logs` (add -f to keep following)"
+                        .to_owned(),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Map a kube log error to the actionable taxonomy (design.md error table).
+///
+/// `status.message` is only ever *classified*, never echoed — with one
+/// documented exception: the `--previous` 400 case keeps the kube error text
+/// (fixed apiserver wording about container restart state), truncated.
 fn map_log_error(err: &kube::Error, req: &LogRequest) -> K8xError {
-    // CS-04 red stub: generic CS-02 mapping only — the green commit adds the
-    // 404 / multi-container 400 / 403 / --previous cases from design.md.
+    if let kube::Error::Api(status) = err {
+        let msg: &str = &status.message;
+        match status.code {
+            404 => {
+                return K8xError::K8s {
+                    code: K8sErrorCode::NotFound,
+                    reason: "NotFound".to_owned(),
+                    hint: format!(
+                        "pod \"{}\" not found in ns \"{}\" — check name/namespace (k8x get pods -n {})",
+                        req.pod, req.namespace, req.namespace
+                    ),
+                };
+            }
+            401 | 403 => {
+                return K8xError::K8s {
+                    code: K8sErrorCode::from_u16(status.code),
+                    reason: if status.reason.is_empty() {
+                        format!("http {}", status.code)
+                    } else {
+                        status.reason.clone()
+                    },
+                    hint: format!(
+                        "missing pods/log in ns \"{}\" — ask admin for RBAC",
+                        req.namespace
+                    ),
+                };
+            }
+            400 => {
+                if let Some(names) = parse_container_choices(msg) {
+                    return K8xError::K8s {
+                        code: K8sErrorCode::Unknown,
+                        reason: "http 400".to_owned(),
+                        hint: format!(
+                            "pod \"{}\" has {} containers ({}) — re-run with -c <name>",
+                            req.pod,
+                            names.len(),
+                            names.join(", ")
+                        ),
+                    };
+                }
+                if msg.contains("previous terminated container") {
+                    let kept: String = msg.chars().take(160).collect();
+                    return K8xError::K8s {
+                        code: K8sErrorCode::Unknown,
+                        reason: kept,
+                        hint: "--previous requires a restarted container — check RESTARTS in `k8x get pods`"
+                            .to_owned(),
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
     map_kube_error(err, "logs", "pods/log", Some(&req.namespace))
+}
+
+/// Extract container names from the apiserver 400 message
+/// `... choose one of: [api sidecar] ...` — names only (design.md: never the
+/// rest of the message).
+fn parse_container_choices(msg: &str) -> Option<Vec<String>> {
+    const MARKER: &str = "choose one of: [";
+    let start = msg.find(MARKER)? + MARKER.len();
+    let rest = &msg[start..];
+    let end = rest.find(']')?;
+    let names: Vec<String> = rest[..end].split_whitespace().map(str::to_owned).collect();
+    if names.is_empty() { None } else { Some(names) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use k8x_core::K8sErrorCode;
 
     fn full_req() -> LogRequest {
         LogRequest {
@@ -164,7 +259,9 @@ mod tests {
         let err = api_err(
             400,
             "BadRequest",
-            &format!("a container name must be specified for pod api-123, choose one of: [api sidecar] {MARKER}"),
+            &format!(
+                "a container name must be specified for pod api-123, choose one of: [api sidecar] {MARKER}"
+            ),
         );
         let e = map_log_error(&err, &req_for_err());
         let msg = e.to_string();
@@ -192,10 +289,13 @@ mod tests {
             "BadRequest",
             "previous terminated container not found for container api",
         );
-        let e = map_log_error(&err, &LogRequest {
-            previous: true,
-            ..req_for_err()
-        });
+        let e = map_log_error(
+            &err,
+            &LogRequest {
+                previous: true,
+                ..req_for_err()
+            },
+        );
         let msg = e.to_string();
         assert!(
             msg.contains("--previous requires a restarted container"),

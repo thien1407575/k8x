@@ -39,9 +39,7 @@ async fn tails_apiserver_pod_logs() {
         ..Default::default()
     };
     let mut count = 0usize;
-    stream_logs(&conn, &req, |_| count += 1)
-        .await
-        .expect("stream ok");
+    stream_logs(&conn, &req, |_| count += 1).await.expect("stream ok");
     assert!(count <= 5, "tail=5 must cap lines");
 }
 
@@ -59,9 +57,7 @@ async fn missing_pod_is_actionable_error() {
         pod: "no-such-pod-xyz".into(),
         ..Default::default()
     };
-    let err = stream_logs(&conn, &req, |_| {})
-        .await
-        .expect_err("must fail");
+    let err = stream_logs(&conn, &req, |_| {}).await.expect_err("must fail");
     let msg = err.to_string();
     assert!(
         msg.contains("no-such-pod-xyz") && msg.to_lowercase().contains("not found"),
