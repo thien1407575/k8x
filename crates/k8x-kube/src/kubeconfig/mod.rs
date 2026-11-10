@@ -20,7 +20,7 @@ use serde::Serialize;
 /// Flattened, **non-sensitive** view of one kubeconfig context.
 ///
 /// `user` is the AuthInfo *name* (a reference), never a credential.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextInfo {
     /// Context name (unique within the merged kubeconfig).

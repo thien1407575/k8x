@@ -1900,6 +1900,7 @@ dependencies = [
  "kube",
  "serde",
  "serde_json",
+ "specta",
  "tokio",
 ]
 
