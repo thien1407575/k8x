@@ -1,0 +1,40 @@
+# EVD-cs-04-1 — k8x logs trên kind (k8x-test), captured 2026-11-10T23:59+07:00
+# Cluster: kind k8x-test (kindest/node v1.33.12), KUBECONFIG=.tmp/kubeconfig
+# Binary: cargo build -p k8x-cli --locked (commit 5352ebe)
+
+$ k8x get pods -n kube-system | grep kube-apiserver
+kube-apiserver-k8x-test-control-plane          1/1   Running   0        1h   172.23.0.2   k8x-test-control-plane
+
+$ k8x logs kube-apiserver-k8x-test-control-plane -n kube-system --tail 20   # (8 dòng đầu hiển thị)
+E1110 16:55:40.773142       1 writers.go:136] "Unhandled Error" err="apiserver was unable to write a fallback JSON response: http: Handler timeout" logger="UnhandledError"
+E1110 16:55:40.774510       1 timeout.go:140] "Post-timeout activity" logger="UnhandledError" timeElapsed="5.192705ms" method="GET" path="/apis/coordination.k8s.io/v1/namespaces/kube-system/leases/kube-controller-manager" result=null
+E1110 16:55:40.774620       1 timeout.go:140] "Post-timeout activity" logger="UnhandledError" timeElapsed="5.307197ms" method="GET" path="/apis/coordination.k8s.io/v1/namespaces/kube-system/leases/kube-scheduler" result=null
+E1110 16:55:42.834541       1 finisher.go:175] "Unhandled Error" err="FinishRequest: post-timeout activity - time-elapsed: 6.887µs, panicked: false, err: context canceled, panic-reason: <nil>" logger="UnhandledError"
+E1110 16:55:42.834561       1 writers.go:123] "Unhandled Error" err="apiserver was unable to write a JSON response: http: Handler timeout" logger="UnhandledError"
+E1110 16:55:42.835775       1 status.go:71] "Unhandled Error" err="apiserver received an error that is not an metav1.Status: &errors.errorString{s:\"http: Handler timeout\"}: http: Handler timeout" logger="UnhandledError"
+E1110 16:55:42.837099       1 writers.go:136] "Unhandled Error" err="apiserver was unable to write a fallback JSON response: http: Handler timeout" logger="UnhandledError"
+E1110 16:55:42.838503       1 timeout.go:140] "Post-timeout activity" logger="UnhandledError" timeElapsed="4.099949ms" method="POST" path="/api/v1/namespaces/kube-system/events" result=null
+exit=0
+
+$ k8x logs no-such-pod-xyz
+k8x logs failed: kubernetes api error http 404: NotFound — pod "no-such-pod-xyz" not found in ns "default" — check name/namespace (k8x get pods -n default)
+exit=3
+
+$ k8x logs
+missing pod name — usage: k8x logs POD [-n NS] [-c C] [--tail N] [-f/--follow] [--previous] [--timestamps] [--since SECS] [--context CTX]
+exit=1
+
+# Follow (-f): stream chạy tới khi caller huỷ. Windows: bash không gửi được Ctrl+C
+# cho console app — process bị `timeout 6` kill (exit 124). Ctrl+C → exit 0 là
+# "manual check needed"; code path giống hệt CS-03 get --watch (tokio::select! +
+# ctrl_c, đã review ở CS-03): drop future = dừng sạch.
+$ timeout 6 k8x logs kube-apiserver-k8x-test-control-plane -n kube-system --tail 2 -f
+E1110 16:56:07.521246       1 controller.go:195] "Failed to update lease" err="Operation cannot be fulfilled on leases.coordination.k8s.io \"apiserver-rt6jht3i7pt6xsiq3gooofes3q\": the object has been modified; please apply your changes to the latest version and try again"
+I1110 16:56:33.428628       1 cidrallocator.go:277] updated ClusterIP allocator for Service CIDR 10.96.0.0/16
+exit=124 (124 = killed by timeout, không phải lỗi k8x)
+
+# Ghi chú: 2 tình huống lỗi còn lại của design.md (400 multi-container thiếu -c,
+# 403 pods/log) + --previous được cover bằng unit tests trong logs.rs
+# (multi_container_error_lists_names_and_dash_c, forbidden_mentions_pods_log_rbac,
+# previous_error_adds_restarted_container_hint) — kind mặc định không có pod
+# nhiều container / RBAC-denied user để demo thật.

@@ -1,0 +1,42 @@
+# EVD-cs-04-2 — just check + just it logs + guard, captured 2026-11-11T00:05+07:00
+
+$ just check   # gen-types + fmt + clippy -D warnings + nextest + cargo-deny
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.53s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.87s
+     Summary [   1.017s] 81 tests run: 81 passed, 0 skipped
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ just it logs   # kind k8x-test, KUBECONFIG=.tmp/kubeconfig, K8X_E2E=1
+    Starting 11 tests across 16 binaries (70 tests skipped)
+        PASS [   0.040s] ( 1/11) k8x-kube logs::tests::other_api_errors_fall_back_to_cs02_mapping
+        PASS [   0.051s] ( 2/11) k8x-kube logs::tests::forbidden_mentions_pods_log_rbac
+        PASS [   0.061s] ( 3/11) k8x-kube logs::tests::previous_error_adds_restarted_container_hint
+        PASS [   0.082s] ( 4/11) k8x-cli::bin/k8x commands::tests::logs_args_parses_pod_and_all_flags
+        PASS [   0.086s] ( 5/11) k8x-kube logs::tests::log_params_default
+        PASS [   0.107s] ( 6/11) k8x-kube logs::tests::not_found_error_is_actionable
+        PASS [   0.117s] ( 7/11) k8x-kube logs::tests::multi_container_error_lists_names_and_dash_c
+        PASS [   0.171s] ( 8/11) k8x-cli::bin/k8x commands::tests::logs_args_defaults_to_plain_tail
+        PASS [   0.184s] ( 9/11) k8x-cli::bin/k8x commands::tests::logs_args_rejects_bad_input
+        PASS [   0.188s] (10/11) k8x-kube logs::tests::log_params_mapping
+        PASS [   0.266s] (11/11) k8x-kube::logs tails_apiserver_pod_logs
+     Summary [   0.267s] 11 tests run: 11 passed, 70 skipped
+
+# Test tích hợp thứ 2 không khớp filter "logs" (tên test không chứa "logs") → chạy riêng:
+$ just it missing_pod
+    Starting 1 test across 16 binaries (80 tests skipped)
+        PASS [   0.073s] (1/1) k8x-kube::logs missing_pod_is_actionable_error
+     Summary [   0.073s] 1 test run: 1 passed, 80 skipped
+
+$ BASE_REF=ai/oc/cs-03-watch-pods just guard
+bash scripts/ci/zone-guard.sh ai/oc/cs-03-watch-pods
+zone-guard: branch=ai/oc/cs-04-logs base=ai/oc/cs-03-watch-pods changed=4 zoneA=0 zoneB=3
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/src/logs.rs
+  [B] crates/k8x-kube/tests/logs.rs
+bash scripts/ci/test-integrity.sh ai/oc/cs-03-watch-pods
+test-integrity: OK
+# (changed=4: file thứ 4 là crates/k8x-cli/src/commands.rs — Zone C.)
+# Không có manifest finding: CS-04 không đổi Cargo.toml nào (futures/tokio
+# đã có từ CS-02/03; kube log_stream dùng feature sẵn có).

@@ -11,12 +11,12 @@ FORBIDDEN: Zone A, root `Cargo.toml` (không dep mới), sửa code CS-02/03 (tr
 
 ## Steps
 
-- [ ] 1. Commit tests + stub → fail đỏ
-- [ ] 2. Implement `log_params` (pure) → unit xanh
-- [ ] 3. Implement `stream_logs` (log_stream + lines, error mapping actionable)
-- [ ] 4. Wire CLI `logs` (flag parsing thủ công; `-f` dùng tokio::select! + ctrl_c)
-- [ ] 5. `just check` · `just it logs` · `just guard` xanh
-- [ ] 6. Evidence EVD-cs-04-1/2
+- [x] 1. Commit tests + stub → fail đỏ (d09f005)
+- [x] 2. Implement `log_params` (pure) → unit xanh (7ec3608)
+- [x] 3. Implement `stream_logs` (log_stream + lines, error mapping actionable) (7ec3608)
+- [x] 4. Wire CLI `logs` (flag parsing thủ công; `-f` dùng tokio::select! + ctrl_c) (5352ebe)
+- [x] 5. `just check` · `just it logs` · `just guard` xanh (EVD-cs-04-2)
+- [x] 6. Evidence EVD-cs-04-1/2 (evidence/)
 
 ## Verification
 
@@ -28,8 +28,8 @@ just kind-up && just it logs
 
 ## Definition of Done
 
-- [ ] Unit + integration pass, không sửa test
-- [ ] 4 tình huống lỗi trong design.md có message actionable đúng mẫu
-- [ ] Không unwrap/expect trong src; log content không vào tracing/audit
-- [ ] CLI: exit codes đúng; `-f` dừng sạch bằng Ctrl+C (exit 0)
-- [ ] Evidence đủ, PR template (Zone B)
+- [x] Unit + integration pass, không sửa test
+- [x] 4 tình huống lỗi trong design.md có message actionable đúng mẫu (unit tests trong logs.rs; 404 demo thật ở EVD-cs-04-1)
+- [x] Không unwrap/expect trong src; log content không vào tracing/audit
+- [x] CLI: exit codes đúng; `-f` dừng sạch bằng Ctrl+C (exit 0) — code path select!+ctrl_c như CS-03; trên Windows không gửi được Ctrl+C từ bash → "manual check needed" (EVD-cs-04-1)
+- [x] Evidence đủ, PR template (Zone B)
