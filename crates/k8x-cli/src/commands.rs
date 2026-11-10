@@ -7,7 +7,7 @@ pub const EXIT_USAGE: i32 = 1;
 pub const EXIT_NOT_IMPLEMENTED: i32 = 2;
 pub const EXIT_RUNTIME: i32 = 3;
 
-pub fn run(args: Vec<String>) -> i32 {
+pub async fn run(args: Vec<String>) -> i32 {
     let (cmd, rest) = args
         .split_first()
         .map(|(h, t)| (h.as_str(), t))
@@ -22,7 +22,8 @@ pub fn run(args: Vec<String>) -> i32 {
             EXIT_OK
         }
         "contexts" => run_contexts(rest),
-        cmd @ ("get" | "logs" | "apply" | "doctor" | "mcp" | "acp") => {
+        "get" => run_get(rest).await,
+        cmd @ ("logs" | "apply" | "doctor" | "mcp" | "acp") => {
             eprintln!(
                 "`k8x {cmd}` is not implemented yet — scheduled by the P0/P1 plan (see docs/vi/PLAN.md §6)."
             );
@@ -33,6 +34,13 @@ pub fn run(args: Vec<String>) -> i32 {
             EXIT_USAGE
         }
     }
+}
+
+/// `k8x get pods [...]` — CS-02. Stub until implementation step lands.
+async fn run_get(args: &[String]) -> i32 {
+    let _ = args;
+    eprintln!("`k8x get` is being implemented in CS-02 (openspec/changes/cs-02-connect-get-pods)");
+    EXIT_NOT_IMPLEMENTED
 }
 
 fn run_contexts(args: &[String]) -> i32 {
@@ -148,30 +156,30 @@ fn print_help() {
 mod tests {
     use super::*;
 
-    #[test]
-    fn version_prints_ok() {
-        assert_eq!(run(vec!["version".into()]), EXIT_OK);
+    #[tokio::test]
+    async fn version_prints_ok() {
+        assert_eq!(run(vec!["version".into()]).await, EXIT_OK);
     }
 
-    #[test]
-    fn planned_commands_report_not_implemented() {
-        assert_eq!(run(vec!["get".into()]), EXIT_NOT_IMPLEMENTED);
-        assert_eq!(run(vec!["mcp".into()]), EXIT_NOT_IMPLEMENTED);
+    #[tokio::test]
+    async fn planned_commands_report_not_implemented() {
+        assert_eq!(run(vec!["logs".into()]).await, EXIT_NOT_IMPLEMENTED);
+        assert_eq!(run(vec!["mcp".into()]).await, EXIT_NOT_IMPLEMENTED);
     }
 
-    #[test]
-    fn unknown_command_is_usage_error() {
-        assert_eq!(run(vec!["frobnicate".into()]), EXIT_USAGE);
+    #[tokio::test]
+    async fn unknown_command_is_usage_error() {
+        assert_eq!(run(vec!["frobnicate".into()]).await, EXIT_USAGE);
     }
 
-    #[test]
-    fn no_args_shows_help() {
-        assert_eq!(run(vec![]), EXIT_OK);
+    #[tokio::test]
+    async fn no_args_shows_help() {
+        assert_eq!(run(vec![]).await, EXIT_OK);
     }
 
-    #[test]
-    fn contexts_rejects_unknown_flag() {
-        assert_eq!(run(vec!["contexts".into(), "--yaml".into()]), EXIT_USAGE);
+    #[tokio::test]
+    async fn contexts_rejects_unknown_flag() {
+        assert_eq!(run(vec!["contexts".into(), "--yaml".into()]).await, EXIT_USAGE);
     }
 
     #[test]

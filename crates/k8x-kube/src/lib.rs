@@ -1,16 +1,22 @@
 //! `k8x-kube` — Kubernetes client layer (PLAN §5.2, Zone A/B split).
 //!
 //! Implemented so far (OpenSpec changes):
-//! - **CS-01**: [`kubeconfig`] — kubeconfig load/merge + context listing (Zone A).
+//! - **CS-01**: [`kubeconfig`] — kubeconfig load/merge + context listing (Zone A);
+//! - **CS-02**: [`client`] connect, [`resources`] pod listing, [`error`] mapping (Zone B).
 //!
 //! Planned modules (added by their own changes):
-//! - `auth/` — exec credential plugins, token cache, OIDC (Zone A);
-//! - `watch/` — watcher + reflector lifecycle (ADR-003);
-//! - `stream/` — logs, exec, port-forward;
-//! - `write/` — SSA apply, dry-run, diff, delete.
+//! - `watch/` (CS-03), `logs` (CS-04), `stream/` exec+port-forward (CS-10/11),
+//!   `write/` SSA apply/dry-run/diff/delete (CS-09/12).
 //!
 //! Security invariants (DEV-WORKFLOW §4.2):
 //! never log request bodies, tokens or Secret values; exec-plugin credentials
 //! stay in memory and are zeroized; every stream has timeout + buffer caps.
+//!
+//! NOTE: this crate references `k8s_openapi` types but (per the k8s-openapi
+//! rule) does NOT enable a version feature — binary crates pin `v1_36`.
+//! Build via workspace (`just check`), not `cargo build -p k8x-kube`.
 
+pub mod client;
+pub mod error;
 pub mod kubeconfig;
+pub mod resources;

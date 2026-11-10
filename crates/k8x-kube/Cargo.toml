@@ -10,8 +10,14 @@ publish = false
 k8x-core = { path = "../k8x-core" }
 kube = { workspace = true }
 serde = { workspace = true }
+# NO feature here on purpose — version feature is pinned by binary crates only
+# (k8s-openapi rule; see CS-01 design). Standalone `cargo build -p k8x-kube`
+# therefore fails by design; always build via workspace (`just check`).
+k8s-openapi = { workspace = true }
+chrono = { workspace = true }
 
 [dev-dependencies]
 kube = { workspace = true }
 k8s-openapi = { workspace = true, features = ["v1_36"] }
 serde_json = { workspace = true }
+tokio = { workspace = true }

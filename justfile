@@ -41,9 +41,9 @@ kind-up:
 kind-down:
     kind delete cluster --name k8x-test --kubeconfig {{kubeconfig}}
 
-# Integration test trên kind: just it <filter>
+# Integration test trên kind: just it <filter>  (K8X_E2E gate — xem openspec cs-02 design)
 it filter="":
-    KUBECONFIG={{kubeconfig}} cargo nextest run --workspace --locked --profile integration {{filter}}
+    KUBECONFIG={{kubeconfig}} K8X_E2E=1 cargo nextest run --workspace --locked --profile integration {{filter}}
 
 # Cài tool dev (một lần)
 setup:
