@@ -421,6 +421,8 @@ Xem mục 8.
 
 ## 6. Tính năng theo giai đoạn
 
+> Breakdown thành lát cắt OpenSpec cho subagent: **[`TASKS.md`](./TASKS.md)** (CS-01…CS-14 + dependency graph).
+
 | Giai đoạn | Phạm vi | Kết quả |
 |---|---|---|
 | **P0 — Nền tảng** (2–3 tuần) | Workspace, Tauri shell, `kube` client, kubeconfig merge, context list, connect/disconnect, namespace, table + watch cho Pods, logs, YAML view | App chạy 3 OS, xem được pod/log |

@@ -14,7 +14,7 @@ Rust workspace (`crates/*`) + Tauri 2 + React/TypeScript (`ui/`). AI-agent nativ
 | Locked stack + code conventions | `docs/agent/02-conventions.md` |
 | Security zones + checklists | `docs/agent/03-security.md` |
 | Evidence (screenshot/video) policy | `docs/agent/04-evidence.md` |
-| Task specs (per task) | `openspec/changes/<change-id>/` — proposal, design, tasks; template: `docs/agent/templates/task-spec.md` |
+| Task specs (per task) | `openspec/changes/<change-id>/` — proposal, design, tasks; template: `docs/agent/templates/task-spec.md`; **master breakdown: `docs/vi/TASKS.md`** |
 | **Ratified decisions (answer "what was decided")** | `docs/vi/DECISIONS.md` |
 | Human docs (Vietnamese — decisions & rationale) | `docs/vi/PLAN.md`, `docs/vi/ARCHITECTURE.md`, `docs/vi/PRINCIPLES.md`, `docs/vi/DEV-WORKFLOW.md`, `docs/vi/research/`, `docs/vi/design/` |
 

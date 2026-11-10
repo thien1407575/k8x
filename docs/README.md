@@ -2,7 +2,7 @@
 
 | Folder | Dành cho / Audience | Ngôn ngữ / Language | Nội dung / Content |
 |---|---|---|---|
-| [`vi/`](./vi/) | Người — maintainer, người đọc quyết định | Tiếng Việt | **Quyết định đã chốt (DECISIONS)**, kế hoạch (PLAN), kiến trúc (ARCHITECTURE), nguyên tắc (PRINCIPLES), quy trình dev (DEV-WORKFLOW), nghiên cứu (research/), design drafts (design/ — có demo HTML) |
+| [`vi/`](./vi/) | Người — maintainer, người đọc quyết định | Tiếng Việt | **Quyết định đã chốt (DECISIONS)**, kế hoạch (PLAN), **task breakdown (TASKS)**, kiến trúc (ARCHITECTURE), nguyên tắc (PRINCIPLES), quy trình dev (DEV-WORKFLOW), nghiên cứu (research/), design drafts (design/ — có demo HTML) |
 | [`agent/`](./agent/) | AI agent — OpenCode, Claude Code, Codex... | English | Chỉ dẫn vận hành enforce được: rules, workflow, conventions, security, evidence, task template |
 
 ## Quy tắc đồng bộ / Sync rules
