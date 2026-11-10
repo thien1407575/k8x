@@ -1,0 +1,12 @@
+# EVD-cs-03-2 — integration + guard (Claude review, 2026-11-10T23:29:19+07:00)
+$ just it watch_emits
+        PASS [   0.053s] (1/1) k8x-kube::watch_pods watch_emits_initial_applied_events
+     Summary [   0.054s] 1 test run: 1 passed, 68 skipped
+
+$ BASE_REF=ai/cc/cs-02-connect-get-pods just guard
+zone-guard: branch=ai/oc/cs-03-watch-pods base=ai/cc/cs-02-connect-get-pods changed=8 zoneA=0 zoneB=6
+test-integrity: 3 finding(s):
+  - manifest dependency thay đổi: Cargo.toml (cần người duyệt dependency mới)
+  - manifest dependency thay đổi: crates/k8x-cli/Cargo.toml (cần người duyệt dependency mới)
+  - manifest dependency thay đổi: crates/k8x-kube/Cargo.toml (cần người duyệt dependency mới)
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
