@@ -4,3 +4,9 @@
 ## just it → 58 tests run: 58 passed (3 E2E thật trên kind k8x-test v1.33.12, K8X_E2E=1)
 ## just guard (BASE=d885bb5, trước CS-02): xem finding manifest bên dưới — deps đã pre-approve trong spec
 check=0
+
+## just guard (BASE=pre-CS-02): zone-guard PASS (ai/cc branch, Zone A không bị chạm bởi model rẻ)
+## test-integrity: 3 findings = manifest deps (kube/tokio/k8s-openapi) — PRE-APPROVED trong design.md,
+## user directive 'chạy luôn cs-02'. Khi mở PR: gắn label 'integrity-ack'.
+## marker-check openspec/changes/cs-02-connect-get-pods/evidence/EVD-cs-02-1.txt:0
+## marker-check openspec/changes/cs-02-connect-get-pods/evidence/EVD-cs-02-2.txt:0
