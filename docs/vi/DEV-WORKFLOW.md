@@ -292,7 +292,9 @@ Mọi action trong workflow được **pin theo commit SHA** (comment ghi tag l�
 # 1. Tool dev
 cargo install --locked just cargo-nextest cargo-deny rust-analyzer-mcp rust-docs-mcp
 npm install -g @fission-ai/openspec@1.16.1      # cần Node >= 22.12 — pin (§4.1); nâng version = PR riêng, review lại file openspec sinh trong .claude/ + .opencode/ (Zone A)
-# + kind, gitleaks, pre-commit (pipx install pre-commit), OpenCode (opencode.ai)
+# + kind, gitleaks, pre-commit (pipx install pre-commit)
+# + OpenCode **v2.x** (installer chính thức → ~/.opencode/bin). `opencode.json` dùng config V2 (`permissions`/`agents`);
+#   bản V1 (npm `opencode-ai@1.x`) báo "V2 permissions are not supported" → gỡ: npm uninstall -g opencode-ai
 
 # 2. OpenSpec — chọn Claude Code + OpenCode khi được hỏi
 openspec init
