@@ -1,17 +1,63 @@
 //! Error mapping `kube::Error` → `k8x_core::K8xError` (CS-02, Zone B).
 //!
 //! Rules (DEV-WORKFLOW §4.2): hints are **static/actionable**; never echo
-//! response bodies, tokens or request payloads into messages.
+//! response bodies, tokens or request payloads into messages. API errors use
+//! only the standard `reason` token (e.g. "Forbidden") — never `message`
+//! (it can embed object content).
 
 use k8x_core::{K8sErrorCode, K8xError};
 
 /// Map a kube error into the shared taxonomy with an actionable hint (D7).
 pub fn map_kube_error(err: &kube::Error, verb: &str, gvr: &str, ns: Option<&str>) -> K8xError {
-    let _ = (err, verb, gvr, ns);
-    K8xError::K8s {
-        code: K8sErrorCode::Unknown,
-        reason: "CS-02 stub: map_kube_error not implemented".to_owned(),
-        hint: String::new(),
+    match err {
+        kube::Error::Api(status) => {
+            let code = K8sErrorCode::from_u16(status.code);
+            let scope = ns.map_or(String::new(), |n| format!(" in namespace `{n}`"));
+            let reason = if status.reason.is_empty() {
+                format!("http {}", status.code)
+            } else {
+                status.reason.clone()
+            };
+            let hint = match code {
+                K8sErrorCode::Forbidden | K8sErrorCode::Unauthorized => format!(
+                    "check RBAC: your user needs `{verb}` on `{gvr}`{scope} — \
+                     verify with `kubectl auth can-i {verb} {gvr}` or ask the cluster admin"
+                ),
+                K8sErrorCode::NotFound => {
+                    format!("verify the name and namespace{scope} — list first: `k8x get {gvr}`")
+                }
+                K8sErrorCode::Conflict => {
+                    "object changed since it was read — reload and retry (SSA conflict guidance lands in CS-09)"
+                        .to_owned()
+                }
+                K8sErrorCode::Gone => {
+                    "resourceVersion too old — watchers relist automatically (ADR-003)".to_owned()
+                }
+                K8sErrorCode::TooManyRequests => {
+                    "API server is throttling — retry shortly; k8x applies backoff automatically".to_owned()
+                }
+                K8sErrorCode::ServerError => {
+                    "API server error — check cluster health (`k8x doctor`, P1)".to_owned()
+                }
+                K8sErrorCode::Unknown => format!(
+                    "unexpected API response for `{verb} {gvr}`{scope} — retry; if it persists, report with the code above"
+                ),
+            };
+            K8xError::K8s { code, reason, hint }
+        }
+        kube::Error::InferKubeconfig(e) => K8xError::Auth(format!(
+            "kubeconfig problem: {e} — check KUBECONFIG paths, then `k8x contexts`"
+        )),
+        other => {
+            // Transport/build errors: include a short transport-level summary
+            // (URL/host only — no bodies, no headers) + reachability hint.
+            let summary: String = other.to_string().chars().take(160).collect();
+            K8xError::K8s {
+                code: K8sErrorCode::Unknown,
+                reason: summary,
+                hint: "cluster unreachable or request failed — check server URL, VPN/proxy and TLS settings in kubeconfig".to_owned(),
+            }
+        }
     }
 }
 

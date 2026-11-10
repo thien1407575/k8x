@@ -42,6 +42,9 @@ pub struct PodRow {
 }
 
 /// Pure mapping — unit-testable, không I/O. `now` tiêm vào để test age.
+/// DEVIATION (ghi lúc implement): k8s-openapi 0.29 dùng `jiff::Timestamp`, KHÔNG dùng chrono →
+/// signature thực tế: `pub fn pod_row(pod: &Pod, now: k8s_openapi::jiff::Timestamp) -> PodRow`
+/// (dùng re-export `k8s_openapi::jiff` → không thêm dependency chrono).
 pub fn pod_row(pod: &k8s_openapi::api::core::v1::Pod, now: chrono::DateTime<chrono::Utc>) -> PodRow;
 
 pub async fn list_pod_rows(

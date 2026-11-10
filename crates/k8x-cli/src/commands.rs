@@ -1,6 +1,8 @@
 //! Command dispatch. Exit codes: 0 ok · 1 usage error · 2 not-implemented · 3 runtime error.
 
+use k8x_kube::client::ClusterConnection;
 use k8x_kube::kubeconfig::{self, ContextInfo};
+use k8x_kube::resources::{ListRequest, PodRow, list_pod_rows};
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_USAGE: i32 = 1;
@@ -36,11 +38,189 @@ pub async fn run(args: Vec<String>) -> i32 {
     }
 }
 
-/// `k8x get pods [...]` — CS-02. Stub until implementation step lands.
+/// `k8x get pods [...]` — CS-02.
 async fn run_get(args: &[String]) -> i32 {
-    let _ = args;
-    eprintln!("`k8x get` is being implemented in CS-02 (openspec/changes/cs-02-connect-get-pods)");
-    EXIT_NOT_IMPLEMENTED
+    let parsed = match parse_get_args(args) {
+        Ok(p) => p,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return EXIT_USAGE;
+        }
+    };
+
+    let conn = match ClusterConnection::connect(parsed.context.as_deref()).await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("connect failed: {e}");
+            return EXIT_RUNTIME;
+        }
+    };
+
+    let req = ListRequest {
+        namespace: parsed.namespace.clone(),
+        all_namespaces: parsed.all_namespaces,
+        label_selector: parsed.label_selector.clone(),
+        field_selector: parsed.field_selector.clone(),
+        limit: parsed.limit,
+    };
+
+    match list_pod_rows(&conn, &req).await {
+        Ok(rows) => {
+            if parsed.json {
+                match serde_json::to_string_pretty(&rows) {
+                    Ok(json) => println!("{json}"),
+                    Err(err) => {
+                        eprintln!("failed to serialize rows: {err}");
+                        return EXIT_RUNTIME;
+                    }
+                }
+            } else if rows.is_empty() {
+                let scope = if parsed.all_namespaces {
+                    "in any namespace".to_owned()
+                } else {
+                    format!(
+                        "in namespace `{}`",
+                        parsed.namespace.as_deref().unwrap_or(conn.default_namespace())
+                    )
+                };
+                println!("No resources found {scope}.");
+            } else {
+                print_pod_table(&rows, parsed.all_namespaces);
+            }
+            EXIT_OK
+        }
+        Err(e) => {
+            eprintln!("k8x get pods failed: {e}");
+            EXIT_RUNTIME
+        }
+    }
+}
+
+struct GetArgs {
+    namespace: Option<String>,
+    all_namespaces: bool,
+    label_selector: Option<String>,
+    field_selector: Option<String>,
+    context: Option<String>,
+    limit: Option<u32>,
+    json: bool,
+}
+
+/// Pure flag parser — unit-testable, no I/O. `Err` = usage message.
+fn parse_get_args(args: &[String]) -> Result<GetArgs, String> {
+    let mut out = GetArgs {
+        namespace: None,
+        all_namespaces: false,
+        label_selector: None,
+        field_selector: None,
+        context: None,
+        limit: None,
+        json: false,
+    };
+    let mut resource: Option<String> = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut need = |flag: &str| -> Result<String, String> {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("flag `{flag}` requires a value"))
+        };
+        match arg.as_str() {
+            "-n" | "--namespace" => out.namespace = Some(need(arg)?),
+            "-A" | "--all-namespaces" => out.all_namespaces = true,
+            "-l" | "--selector" | "--label-selector" => out.label_selector = Some(need(arg)?),
+            "--field-selector" => out.field_selector = Some(need(arg)?),
+            "--context" => out.context = Some(need(arg)?),
+            "--limit" => {
+                let v = need(arg)?;
+                out.limit = Some(
+                    v.parse::<u32>()
+                        .map_err(|_| format!("`--limit` needs a number, got `{v}`"))?,
+                );
+            }
+            "--json" => out.json = true,
+            other if other.starts_with('-') => {
+                return Err(format!(
+                    "unknown option `{other}` for `k8x get` — supported: -n/--namespace, -A, -l/--selector, --field-selector, --context, --limit, --json"
+                ));
+            }
+            _ => {
+                if resource.is_some() {
+                    return Err(format!(
+                        "unexpected extra argument `{arg}` — usage: k8x get pods [OPTIONS]"
+                    ));
+                }
+                resource = Some(match arg.as_str() {
+                    "pods" | "pod" | "po" => "pods".to_owned(),
+                    other => {
+                        return Err(format!(
+                            "resource `{other}` is not supported yet — CS-02 supports: pods (po/pod); discovery-backed resources land in CS-13"
+                        ));
+                    }
+                });
+            }
+        }
+    }
+    if resource.is_none() {
+        return Err(
+            "missing resource — usage: k8x get pods [-n NS | -A] [-l SEL] [--context CTX] [--json]"
+                .to_owned(),
+        );
+    }
+    if out.all_namespaces && out.namespace.is_some() {
+        return Err("cannot combine -A/--all-namespaces with -n/--namespace".to_owned());
+    }
+    Ok(out)
+}
+
+fn print_pod_table(rows: &[PodRow], with_namespace: bool) {
+    let mut headers: Vec<String> = Vec::new();
+    let mut matrix: Vec<Vec<String>> = Vec::new();
+    if with_namespace {
+        headers.push("NAMESPACE".to_owned());
+    }
+    headers.extend(["NAME", "READY", "STATUS", "RESTARTS", "AGE", "IP", "NODE"].map(str::to_owned));
+
+    for r in rows {
+        let mut row: Vec<String> = Vec::new();
+        if with_namespace {
+            row.push(r.namespace.clone());
+        }
+        row.extend([
+            r.name.clone(),
+            r.ready.clone(),
+            r.status.clone(),
+            r.restarts.to_string(),
+            format_age(r.age_secs),
+            r.ip.clone().unwrap_or_else(|| "<none>".to_owned()),
+            r.node.clone().unwrap_or_else(|| "<none>".to_owned()),
+        ]);
+        matrix.push(row);
+    }
+
+    let widths: Vec<usize> = (0..headers.len())
+        .map(|col| {
+            std::iter::once(display_width(&headers[col]))
+                .chain(matrix.iter().map(|r| display_width(&r[col])))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    println!("{}", pad_row(&headers, &widths));
+    for row in &matrix {
+        println!("{}", pad_row(row, &widths));
+    }
+}
+
+/// kubectl-style compact age: 45s · 12m · 3h · 5d.
+fn format_age(secs: Option<i64>) -> String {
+    match secs {
+        None => "<unknown>".to_owned(),
+        Some(s) if s < 60 => format!("{s}s"),
+        Some(s) if s < 3_600 => format!("{}m", s / 60),
+        Some(s) if s < 172_800 => format!("{}h", s / 3_600),
+        Some(s) => format!("{}d", s / 86_400),
+    }
 }
 
 fn run_contexts(args: &[String]) -> i32 {
@@ -146,7 +326,7 @@ fn print_help() {
     println!(
         "k8x {} — Kubernetes IDE (CLI surface)\n\n\
          USAGE:\n    k8x <COMMAND> [OPTIONS]\n\n\
-         COMMANDS:\n    version          Print version\n    contexts         List kubeconfig contexts [--json]  (CS-01)\n    get              List resources                     (CS-02)\n    logs             Stream pod logs                    (P1)\n    apply            Dry-run/apply manifests            (P1)\n    doctor           Diagnose local setup               (P1)\n    mcp              Run k8x as MCP server              (P3)\n    acp              Run k8x as ACP agent               (P3)\n    help             This message\n\n\
+         COMMANDS:\n    version          Print version\n    contexts         List kubeconfig contexts [--json]  (CS-01)\n    get pods         List pods [-n NS|-A] [-l SEL] [--limit N] [--context CTX] [--json]\n    logs             Stream pod logs                    (P1)\n    apply            Dry-run/apply manifests            (P1)\n    doctor           Diagnose local setup               (P1)\n    mcp              Run k8x as MCP server              (P3)\n    acp              Run k8x as ACP agent               (P3)\n    help             This message\n\n\
          CONTEXT:\n    Reads KUBECONFIG (multi-path merge, kubectl semantics) or ~/.kube/config.\n    Credentials never leave the machine; output contains names/URLs only.",
         env!("CARGO_PKG_VERSION")
     );
@@ -180,6 +360,46 @@ mod tests {
     #[tokio::test]
     async fn contexts_rejects_unknown_flag() {
         assert_eq!(run(vec!["contexts".into(), "--yaml".into()]).await, EXIT_USAGE);
+    }
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| (*x).to_owned()).collect()
+    }
+
+    #[test]
+    fn get_args_aliases_and_flags() {
+        let a = parse_get_args(&s(&[
+            "po", "-n", "checkout", "-l", "app=x", "--limit", "50", "--json",
+        ]))
+        .expect("valid");
+        assert_eq!(a.namespace.as_deref(), Some("checkout"));
+        assert_eq!(a.label_selector.as_deref(), Some("app=x"));
+        assert_eq!(a.limit, Some(50));
+        assert!(a.json);
+        assert!(!a.all_namespaces);
+
+        let b = parse_get_args(&s(&["pods", "-A", "--context", "staging"])).expect("valid");
+        assert!(b.all_namespaces);
+        assert_eq!(b.context.as_deref(), Some("staging"));
+    }
+
+    #[test]
+    fn get_args_rejects_bad_input() {
+        assert!(parse_get_args(&s(&[])).is_err()); // missing resource
+        assert!(parse_get_args(&s(&["deployments"])).is_err()); // not yet supported
+        assert!(parse_get_args(&s(&["pods", "-A", "-n", "x"])).is_err()); // conflicting
+        assert!(parse_get_args(&s(&["pods", "--limit", "abc"])).is_err()); // bad number
+        assert!(parse_get_args(&s(&["pods", "-n"])).is_err()); // missing value
+        assert!(parse_get_args(&s(&["pods", "--bogus"])).is_err()); // unknown flag
+    }
+
+    #[test]
+    fn age_formatting_matches_kubectl_style() {
+        assert_eq!(format_age(None), "<unknown>");
+        assert_eq!(format_age(Some(45)), "45s");
+        assert_eq!(format_age(Some(750)), "12m");
+        assert_eq!(format_age(Some(10_800)), "3h");
+        assert_eq!(format_age(Some(432_000)), "5d");
     }
 
     #[test]

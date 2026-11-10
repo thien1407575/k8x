@@ -4,6 +4,7 @@
 //! `kube::config` — this module must NOT grow custom auth code (Zone A).
 
 use k8x_core::{ClusterId, K8xError};
+use kube::config::{KubeConfigOptions, Kubeconfig, KubeconfigError};
 
 /// A live connection to one cluster, created from a kubeconfig context.
 pub struct ClusterConnection {
@@ -28,12 +29,52 @@ impl ClusterConnection {
     ///
     /// # Errors
     /// - no kubeconfig / context not found → [`K8xError::Auth`] with actionable hint;
-    /// - cluster unreachable / TLS / auth rejected → mapped via [`crate::error`].
+    /// - cluster client cannot be built (TLS, exec plugin, URL) → [`K8xError::Auth`].
     pub async fn connect(context: Option<&str>) -> Result<Self, K8xError> {
-        let _ = context;
-        Err(K8xError::Auth(
-            "CS-02 stub: connect() not implemented yet — acceptance test expected to fail".to_owned(),
-        ))
+        let kc = Kubeconfig::read().map_err(|e| map_read_error(&e))?;
+
+        let ctx_name = match context {
+            Some(name) => name.to_owned(),
+            None => kc.current_context.clone().ok_or_else(|| {
+                K8xError::Auth(
+                    "no current-context set in kubeconfig — run `kubectl config use-context <name>` \
+                     or pass `--context <name>` (see `k8x contexts`)"
+                        .to_owned(),
+                )
+            })?,
+        };
+
+        // Pre-validate: kube's own error for a missing context is generic;
+        // ours lists what IS available (names are not credentials).
+        if !kc.contexts.iter().any(|c| c.name == ctx_name) {
+            let available: Vec<&str> = kc.contexts.iter().map(|c| c.name.as_str()).collect();
+            return Err(K8xError::Auth(format!(
+                "context `{ctx_name}` not found in kubeconfig — available: [{}]; check KUBECONFIG or run `k8x contexts`",
+                available.join(", ")
+            )));
+        }
+
+        let options = KubeConfigOptions {
+            context: Some(ctx_name.clone()),
+            cluster: None,
+            user: None,
+        };
+        let config = kube::Config::from_custom_kubeconfig(kc, &options)
+            .await
+            .map_err(|e| map_config_error(&ctx_name, &e))?;
+
+        let client = kube::Client::try_from(config).map_err(|e| {
+            K8xError::Auth(format!(
+                "failed to build client for context `{ctx_name}`: {e} — check the cluster server URL and TLS settings"
+            ))
+        })?;
+
+        let default_namespace = client.default_namespace().to_owned();
+        Ok(Self {
+            client,
+            cluster_id: ClusterId::new(ctx_name),
+            default_namespace,
+        })
     }
 
     #[must_use]
@@ -52,4 +93,24 @@ impl ClusterConnection {
     pub fn client(&self) -> &kube::Client {
         &self.client
     }
+}
+
+fn map_read_error(err: &KubeconfigError) -> K8xError {
+    match err {
+        KubeconfigError::FindPath => K8xError::Auth(
+            "no kubeconfig found — create ~/.kube/config (Windows: %USERPROFILE%\\.kube\\config) \
+             or set KUBECONFIG; if your cluster uses exec auth (EKS/GKE/AKS), install its CLI plugin first"
+                .to_owned(),
+        ),
+        other => K8xError::Auth(format!(
+            "cannot read kubeconfig: {other} — check file path/permissions (KUBECONFIG or ~/.kube/config)"
+        )),
+    }
+}
+
+fn map_config_error(ctx: &str, err: &KubeconfigError) -> K8xError {
+    K8xError::Auth(format!(
+        "cannot build config for context `{ctx}`: {err} — for cloud clusters verify the exec \
+         credential plugin is installed and logged in; for token auth verify it has not expired"
+    ))
 }

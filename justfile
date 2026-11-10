@@ -4,7 +4,9 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set windows-shell := ["bash", "-euo", "pipefail", "-c"]
 
-kubeconfig := justfile_directory() / ".tmp" / "kubeconfig"
+# Slash-normalized (Windows: justfile_directory() trả về backslash; bash recipe
+# sẽ strip backslash nếu không quote → path hỏng. Luôn quote "{{kubeconfig}}").
+kubeconfig := replace(justfile_directory() / ".tmp" / "kubeconfig", "\\", "/")
 base := env_var_or_default("BASE_REF", "origin/main")
 
 default:
@@ -33,17 +35,21 @@ guard:
     bash scripts/ci/test-integrity.sh {{base}}
 
 # Tạo cluster kind cho test; kubeconfig riêng ở .tmp/ (không đụng ~/.kube)
+# Image pin v1.33.12: (1) Docker Desktop trên máy dev đang chạy cgroup v1 —
+# kindest/node v1.37 fail kubeadm init; (2) v1.33 = sàn hỗ trợ của kube 5.0
+# (kube.rs "tested against v1.33+") → test đúng biên dưới skew. Nâng image khi
+# Docker Desktop chuyển cgroup v2 (WALIDATED lại bằng `just it`).
 kind-up:
     mkdir -p .tmp
-    kind create cluster --name k8x-test --kubeconfig {{kubeconfig}}
+    kind create cluster --name k8x-test --image kindest/node:v1.33.12 --kubeconfig "{{kubeconfig}}"
     @echo "KUBECONFIG={{kubeconfig}}"
 
 kind-down:
-    kind delete cluster --name k8x-test --kubeconfig {{kubeconfig}}
+    kind delete cluster --name k8x-test --kubeconfig "{{kubeconfig}}"
 
 # Integration test trên kind: just it <filter>  (K8X_E2E gate — xem openspec cs-02 design)
 it filter="":
-    KUBECONFIG={{kubeconfig}} K8X_E2E=1 cargo nextest run --workspace --locked --profile integration {{filter}}
+    KUBECONFIG="{{kubeconfig}}" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration {{filter}}
 
 # Cài tool dev (một lần)
 setup:

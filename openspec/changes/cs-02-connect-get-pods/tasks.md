@@ -14,12 +14,20 @@ FORBIDDEN: `crates/k8x-kube/src/kubeconfig/**`, `src/auth/**` (Zone A — dùng,
 
 ## Steps
 
-- [ ] 1. Commit acceptance tests TRƯỚC (unit resources + integration get_pods + error mapping) + stub `todo!()`-free (trả `Err(unimplemented)` KHÔNG dùng macro panic — dùng `Err(K8xError::...)` tạm để compile); chạy `cargo nextest run -p k8x-kube` → **fail đỏ** (dán output vào PR)
-- [ ] 2. Root Cargo.toml + justfile theo design.md; `cargo generate-lockfile`
-- [ ] 3. Implement `error.rs` → `client.rs` → `resources.rs` (pod_row pure trước, list sau)
-- [ ] 4. Wire CLI `get pods` (dispatch `get` + subcommand `pods`; flag parse thủ công, chưa clap)
-- [ ] 5. `just check` xanh · `just kind-up && just it get_pods` xanh · `just guard` xanh
-- [ ] 6. Evidence EVD-cs-02-1/2 vào `openspec/changes/cs-02-connect-get-pods/evidence/`
+- [x] 1. Commit acceptance tests TRƯỚC + stub → **fail đỏ** (commit `13b82ef`: 4+ tests RED đúng kế hoạch)
+- [x] 2. Root Cargo.toml + justfile theo design.md; `cargo generate-lockfile`
+- [x] 3. Implement `error.rs` → `client.rs` → `resources.rs` (pod_row pure trước, list sau)
+- [x] 4. Wire CLI `get pods` (parse cờ thủ công: -n/-A/-l/--field-selector/--context/--limit/--json)
+- [x] 5. `just check` xanh · `just kind-up && just it` xanh (**58/58, 3 E2E thật trên kind**) · `just guard` (xem Deviations #2)
+- [x] 6. Evidence EVD-cs-02-1/2 vào `evidence/`
+
+## Deviations (ghi nhận lúc implement)
+
+1. **chrono → jiff:** k8s-openapi 0.29 dùng `jiff::Timestamp` (không phải chrono). `pod_row` nhận `k8s_openapi::jiff::Timestamp` qua re-export — **không thêm dep chrono** (đã gỡ khỏi workspace). Design.md đã annotate.
+2. **Guard base:** `origin/main` chưa tồn tại (repo chưa push) → `just guard` full-history flag mọi manifest từ đầu repo. Chạy scoped `BASE_REF=<pre-cs-02> just guard`: finding duy nhất = manifest deps (kube/tokio/k8s-openapi) — **pre-approved** trong design.md + user directive. Khi mở PR: gắn label `integrity-ack`.
+3. **justfile (Windows):** phát hiện bug path — bash strip backslash của `{{kubeconfig}}` → kind ghi kubeconfig sai chỗ. Fix: chuẩn hoá slash (`replace(..., "\\", "/")`) + quote. Thêm `.config/nextest.toml` (profile `integration` — nextest yêu cầu profile tồn tại).
+4. **kind image pin v1.33.12:** Docker Desktop máy dev chạy **cgroup v1** → kindest/node v1.37 fail kubeadm init. v1.33 = sàn hỗ trợ kube 5.0 (đúng biên skew cần test). Đã ghi chú trong justfile.
+5. **`ClusterConnection` không derive Debug** (manual impl, `finish_non_exhaustive`) — tránh kube::Client dump config vào log (DEV-WORKFLOW §4.2).
 
 ## Verification
 

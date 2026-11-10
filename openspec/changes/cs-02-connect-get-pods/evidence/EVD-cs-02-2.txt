@@ -1,0 +1,6 @@
+# EVD-cs-02-2 — verify logs (CS-02)
+
+## just check → exit 0 (fmt, clippy -D warnings, nextest 58 tests, cargo-deny)
+## just it → 58 tests run: 58 passed (3 E2E thật trên kind k8x-test v1.33.12, K8X_E2E=1)
+## just guard (BASE=d885bb5, trước CS-02): xem finding manifest bên dưới — deps đã pre-approve trong spec
+check=0

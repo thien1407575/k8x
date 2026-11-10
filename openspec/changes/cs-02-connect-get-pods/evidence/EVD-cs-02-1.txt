@@ -1,0 +1,44 @@
+# EVD-cs-02-1 — k8x get pods trên cluster kind thật (k8x-test, kindest/node v1.33.12)
+# Captured: 2026-11-09 · Windows 11 · KUBECONFIG=.tmp/kubeconfig (just kind-up)
+# NOTE: khi mở PR sẽ quay asciinema/GIF theo PRINCIPLES E (CLI evidence).
+
+$ k8x contexts
+  NAME          CLUSTER       NAMESPACE SERVER
+* kind-k8x-test kind-k8x-test           https://127.0.0.1:62684
+exit=0
+
+$ k8x get pods -A
+NAMESPACE          NAME                                           READY STATUS  RESTARTS AGE IP         NODE
+kube-system        coredns-674b8bbfcf-2lmw2                       1/1   Running 0        1m  10.244.0.2 k8x-test-control-plane
+kube-system        coredns-674b8bbfcf-zjzhq                       1/1   Running 0        1m  10.244.0.4 k8x-test-control-plane
+kube-system        etcd-k8x-test-control-plane                    1/1   Running 0        1m  172.23.0.2 k8x-test-control-plane
+kube-system        kindnet-4kl9n                                  1/1   Running 0        1m  172.23.0.2 k8x-test-control-plane
+kube-system        kube-apiserver-k8x-test-control-plane          1/1   Running 0        1m  172.23.0.2 k8x-test-control-plane
+kube-system        kube-controller-manager-k8x-test-control-plane 1/1   Running 0        1m  172.23.0.2 k8x-test-control-plane
+kube-system        kube-proxy-d26td                               1/1   Running 0        1m  172.23.0.2 k8x-test-control-plane
+kube-system        kube-scheduler-k8x-test-control-plane          1/1   Running 0        1m  172.23.0.2 k8x-test-control-plane
+local-path-storage local-path-provisioner-776d57c4f4-99p7l        1/1   Running 0        1m  10.244.0.3 k8x-test-control-plane
+exit=0
+
+$ k8x get pods -n kube-system -l component=kube-apiserver --json   (selector thật)
+[
+  {
+    "name": "kube-apiserver-k8x-test-control-plane",
+    "namespace": "kube-system",
+    "ready": "1/1",
+    "status": "Running",
+    "restarts": 0,
+    "ageSecs": 94,
+    "ip": "172.23.0.2",
+    "node": "k8x-test-control-plane"
+  }
+]
+exit=0
+
+$ k8x get pods --context no-such-ctx   (error phải actionable)
+connect failed: authentication failed: context `no-such-ctx` not found in kubeconfig — available: [kind-k8x-test]; check KUBECONFIG or run `k8x contexts`
+exit=3
+
+$ k8x get deployments   (chưa hỗ trợ → usage error)
+resource `deployments` is not supported yet — CS-02 supports: pods (po/pod); discovery-backed resources land in CS-13
+exit=1
