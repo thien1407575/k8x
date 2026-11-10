@@ -10,6 +10,7 @@ publish = false
 k8x-core = { path = "../k8x-core" }
 kube = { workspace = true }
 serde = { workspace = true }
+specta = { workspace = true, features = ["derive"] }
 # NO feature here on purpose — version feature is pinned by binary crates only
 # (k8s-openapi rule; see CS-01 design). Standalone `cargo build -p k8x-kube`
 # therefore fails by design; always build via workspace (`just check`).
