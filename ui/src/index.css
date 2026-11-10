@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+/* Design tokens (PRINCIPLES C1) — single source for colors.
+   Values mirror docs/vi/design/k8x-ui-demo.html (k8x-dark, compact density). */
+@theme {
+  --color-bg: #0d1015;
+  --color-bg2: #12161d;
+  --color-panel: #161b23;
+  --color-panel2: #1b212b;
+  --color-border: #252c38;
+  --color-border2: #2e3644;
+  --color-fg: #d9dee7;
+  --color-muted: #8b93a3;
+  --color-faint: #5c6472;
+  --color-accent: #4c8dff;
+  --color-ok: #3fb950;
+  --color-warn: #d29922;
+  --color-err: #f85149;
+  --color-info: #58a6ff;
+  --color-prod: #ff6b6b;
+  --color-ai: #bc8cff;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family:
+    -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none; /* desktop app feel (ui-ux research §2.5 #11) */
+}
+
+code,
+pre,
+.mono {
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, "SF Mono", Menlo, monospace;
+  user-select: text;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
