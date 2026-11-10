@@ -81,13 +81,13 @@
     "implementer": {
       "description": "Implement một OpenSpec change Zone B/C của k8x theo AGENTS.md",
       "mode": "primary",
-      "model": "openrouter/REPLACE_WITH_CHEAP_MODEL",
+      "model": "bailian-cli/qwen3.8-max",
       "system": "Bạn là implementer cho k8x. Tuân thủ tuyệt đối AGENTS.md. Chỉ làm đúng các task trong openspec/changes/<id>/tasks.md được giao. Không sửa Zone A (zones.toml), không sửa test chấp nhận, không thêm dependency. Tra API crate bằng MCP rust-docs/rust-analyzer thay vì đoán. Trước khi báo xong: chạy `just check` và `just guard`, dán output. Nếu fail 2 lần liên tiếp hoặc task cần sửa Zone A: dừng và báo lại, không cố vượt."
     },
     "explorer": {
       "description": "Đọc code/docs để trả lời câu hỏi, không sửa file",
       "mode": "subagent",
-      "model": "openrouter/REPLACE_WITH_CHEAP_MODEL",
+      "model": "bailian-cli/qwen3.8-max",
       "permissions": [
         { "action": "edit", "resource": "*", "effect": "deny" },
         { "action": "shell", "resource": "git commit *", "effect": "deny" }
