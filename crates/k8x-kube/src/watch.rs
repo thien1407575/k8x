@@ -18,13 +18,16 @@
 //! ignored. [`ResourceEventKind::Modified`] stays in the frozen wire enum
 //! for CS-06 compatibility.
 
+use futures::StreamExt;
 use k8s_openapi::api::core::v1::Pod;
-use kube::runtime::watcher;
+use kube::api::Api;
+use kube::runtime::{WatchStreamExt, watcher};
 use serde::Serialize;
 
-use k8x_core::{K8sErrorCode, K8xError};
+use k8x_core::K8xError;
 
 use crate::client::ClusterConnection;
+use crate::error::map_kube_error;
 use crate::resources::ListRequest;
 
 /// What happened to the object (wire format: lowercase — CS-06 `watch.batch`).
@@ -53,10 +56,51 @@ pub struct ResourceEvent {
 
 /// Map one `watcher::Event<Pod>` to the wire event; `None` = ignore
 /// (`Init`/`InitDone` markers carry no object).
+///
+/// Metadata only (name/namespace/resourceVersion) — labels, annotations, spec
+/// and status are dropped here, never reaching CLI/UI (threat model).
 pub(crate) fn map_watch_event(ev: &watcher::Event<Pod>) -> Option<ResourceEvent> {
-    // STUB (CS-03 red phase) — real mapping lands in the green commit.
-    let _ = ev;
-    None
+    let (kind, pod) = match ev {
+        // kube-runtime 5 folds created+modified into `Apply`; init-sync objects
+        // arrive as `InitApply` — both surface as `Applied` (design.md).
+        watcher::Event::Apply(pod) | watcher::Event::InitApply(pod) => (ResourceEventKind::Applied, pod),
+        watcher::Event::Delete(pod) => (ResourceEventKind::Deleted, pod),
+        watcher::Event::Init | watcher::Event::InitDone => return None,
+    };
+    let meta = &pod.metadata;
+    Some(ResourceEvent {
+        kind,
+        name: meta.name.clone().unwrap_or_else(|| "<unnamed>".to_owned()),
+        namespace: meta.namespace.clone().unwrap_or_default(),
+        resource_version: meta.resource_version.clone().unwrap_or_default(),
+    })
+}
+
+/// Classify a watcher error (design.md): only permission failures (401/403)
+/// are unrecoverable and map to [`K8xError`] via CS-02 `map_kube_error`;
+/// everything else is transient — the watcher stream recovers on the next
+/// poll, with `default_backoff()` spacing the retries (backoff+jitter).
+fn fatal_watch_error(err: &watcher::Error, ns: Option<&str>) -> Option<K8xError> {
+    match err {
+        watcher::Error::InitialListFailed(e)
+        | watcher::Error::WatchStartFailed(e)
+        | watcher::Error::WatchFailed(e)
+            if is_permission_error(e) =>
+        {
+            Some(map_kube_error(e, "watch", "pods", ns))
+        }
+        watcher::Error::WatchError(status) if matches!(status.code, 401 | 403) => Some(map_kube_error(
+            &kube::Error::Api(status.clone()),
+            "watch",
+            "pods",
+            ns,
+        )),
+        _ => None,
+    }
+}
+
+fn is_permission_error(err: &kube::Error) -> bool {
+    matches!(err, kube::Error::Api(status) if matches!(status.code, 401 | 403))
 }
 
 /// Watch pods until cancelled (receiver dropped / Ctrl+C) or an unrecoverable
@@ -79,13 +123,58 @@ pub async fn watch_pods(
     req: &ListRequest,
     out: tokio::sync::mpsc::Sender<ResourceEvent>,
 ) -> Result<(), K8xError> {
-    // STUB (CS-03 red phase) — the green commit wires kube::runtime::watcher.
-    let _ = (conn, req, out);
-    Err(K8xError::K8s {
-        code: K8sErrorCode::Unknown,
-        reason: "watch_pods is not implemented yet (CS-03 red stub)".to_owned(),
-        hint: "the CS-03 green commit implements the kube-runtime watcher pipeline".to_owned(),
-    })
+    let client = conn.client().clone(); // Client is a cheap Arc clone
+    let effective_ns: Option<String> = if req.all_namespaces {
+        None
+    } else {
+        Some(
+            req.namespace
+                .clone()
+                .unwrap_or_else(|| conn.default_namespace().to_owned()),
+        )
+    };
+
+    let pods: Api<Pod> = match &effective_ns {
+        Some(ns) => Api::namespaced(client, ns),
+        None => Api::all(client),
+    };
+
+    // Selectors pushed down to the apiserver (no client-side filtering).
+    // Relist-on-410/reconnect/backoff live inside kube_runtime — never
+    // hand-roll a watch loop here (ADR-003).
+    let cfg = watcher::Config {
+        label_selector: req.label_selector.clone(),
+        field_selector: req.field_selector.clone(),
+        ..Default::default()
+    };
+    let mut stream = Box::pin(watcher(pods, cfg).default_backoff());
+
+    loop {
+        tokio::select! {
+            // Receiver gone → stop cleanly and promptly, even mid-quiet
+            // (DoD: no task leak); `out` is dropped on return.
+            () = out.closed() => return Ok(()),
+            item = stream.next() => match item {
+                // Stream ended (watcher never ends by itself; defensive).
+                None => return Ok(()),
+                Some(Ok(ev)) => {
+                    if let Some(mapped) = map_watch_event(&ev) {
+                        // Bounded channel + send().await = backpressure;
+                        // Err → receiver dropped between polls → clean stop.
+                        if out.send(mapped).await.is_err() {
+                            return Ok(());
+                        }
+                    }
+                }
+                Some(Err(err)) => {
+                    if let Some(fatal) = fatal_watch_error(&err, effective_ns.as_deref()) {
+                        return Err(fatal);
+                    }
+                    // Transient: default_backoff() delays the retry — keep going.
+                }
+            },
+        }
+    }
 }
 
 #[cfg(test)]
@@ -151,6 +240,47 @@ mod tests {
     fn init_markers_are_ignored() {
         assert_eq!(map_watch_event(&watcher::Event::Init), None);
         assert_eq!(map_watch_event(&watcher::Event::InitDone), None);
+    }
+
+    fn api_status(code: u16, reason: &str) -> kube::core::Status {
+        kube::core::Status {
+            status: None,
+            code,
+            message: "SECRET-BODY-MARKER-CS03 must not leak".into(),
+            metadata: None,
+            reason: reason.into(),
+            details: None,
+        }
+    }
+
+    #[test]
+    fn permission_errors_are_fatal_mapped_and_body_safe() {
+        // 401/403 → unrecoverable → K8xError via CS-02 mapping (design.md).
+        let forbidden =
+            watcher::Error::InitialListFailed(kube::Error::Api(Box::new(api_status(403, "Forbidden"))));
+        let e = fatal_watch_error(&forbidden, Some("checkout")).expect("403 is fatal");
+        let msg = e.to_string();
+        assert!(msg.contains("RBAC") && msg.contains("watch") && msg.contains("pods"));
+        assert!(msg.contains("checkout"));
+        assert!(
+            !msg.contains("SECRET-BODY-MARKER-CS03"),
+            "status.message must not leak: {msg}"
+        );
+
+        // Apiserver-side watch error status is classified the same way.
+        let watch_err = watcher::Error::WatchError(Box::new(api_status(401, "Unauthorized")));
+        assert!(fatal_watch_error(&watch_err, None).is_some());
+    }
+
+    #[test]
+    fn transient_errors_are_not_fatal() {
+        // Everything else is transient → watcher retries (default_backoff).
+        let gone = watcher::Error::WatchError(Box::new(api_status(410, "Gone")));
+        assert!(fatal_watch_error(&gone, None).is_none());
+        let server =
+            watcher::Error::WatchFailed(kube::Error::Api(Box::new(api_status(500, "InternalError"))));
+        assert!(fatal_watch_error(&server, None).is_none());
+        assert!(fatal_watch_error(&watcher::Error::NoResourceVersion, None).is_none());
     }
 
     #[test]
