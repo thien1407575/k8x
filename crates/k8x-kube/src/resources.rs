@@ -29,7 +29,7 @@ pub struct ListRequest {
 }
 
 /// kubectl-style pod table row (safe presentation DTO).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PodRow {
     pub name: String,

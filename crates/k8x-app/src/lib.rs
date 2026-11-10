@@ -11,6 +11,8 @@
 //! - no domain logic here — delegate to domain crates;
 //! - no secret ever crosses IPC unredacted.
 
+pub mod ipc_error;
+
 use serde::Serialize;
 use specta::Type;
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
