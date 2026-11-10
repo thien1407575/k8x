@@ -76,20 +76,27 @@ pub(crate) fn map_watch_event(ev: &watcher::Event<Pod>) -> Option<ResourceEvent>
     })
 }
 
-/// Classify a watcher error (design.md): only permission failures (401/403)
-/// are unrecoverable and map to [`K8xError`] via CS-02 `map_kube_error`;
-/// everything else is transient — the watcher stream recovers on the next
-/// poll, with `default_backoff()` spacing the retries (backoff+jitter).
+/// Classify a watcher error (design.md + security review CS-03 M2).
+///
+/// Fatal (map via CS-02 `map_kube_error`, stop the watch):
+/// - API 401/403 (RBAC/auth) and 400/404/422 (bad selector, missing
+///   resource/namespace, invalid request) — retrying can never succeed and
+///   would leave `--watch` hanging silently;
+/// - `kube::Error::Auth` (expired token / failing exec plugin) — retrying would
+///   re-spawn the exec plugin forever.
+///
+/// Everything else (410 Gone, 429, 5xx, network) is transient: kube-runtime
+/// relists/reconnects and `default_backoff()` spaces the retries.
 fn fatal_watch_error(err: &watcher::Error, ns: Option<&str>) -> Option<K8xError> {
     match err {
         watcher::Error::InitialListFailed(e)
         | watcher::Error::WatchStartFailed(e)
         | watcher::Error::WatchFailed(e)
-            if is_permission_error(e) =>
+            if is_unrecoverable(e) =>
         {
             Some(map_kube_error(e, "watch", "pods", ns))
         }
-        watcher::Error::WatchError(status) if matches!(status.code, 401 | 403) => Some(map_kube_error(
+        watcher::Error::WatchError(status) if is_fatal_status(status.code) => Some(map_kube_error(
             &kube::Error::Api(status.clone()),
             "watch",
             "pods",
@@ -99,8 +106,16 @@ fn fatal_watch_error(err: &watcher::Error, ns: Option<&str>) -> Option<K8xError>
     }
 }
 
-fn is_permission_error(err: &kube::Error) -> bool {
-    matches!(err, kube::Error::Api(status) if matches!(status.code, 401 | 403))
+fn is_fatal_status(code: u16) -> bool {
+    matches!(code, 400 | 401 | 403 | 404 | 422)
+}
+
+fn is_unrecoverable(err: &kube::Error) -> bool {
+    match err {
+        kube::Error::Api(status) => is_fatal_status(status.code),
+        kube::Error::Auth(_) => true,
+        _ => false,
+    }
 }
 
 /// Watch pods until cancelled (receiver dropped / Ctrl+C) or an unrecoverable
@@ -270,6 +285,30 @@ mod tests {
         // Apiserver-side watch error status is classified the same way.
         let watch_err = watcher::Error::WatchError(Box::new(api_status(401, "Unauthorized")));
         assert!(fatal_watch_error(&watch_err, None).is_some());
+    }
+
+    #[test]
+    fn unrecoverable_request_errors_are_fatal() {
+        // Security review M2: bad selector (400), missing ns (404), invalid
+        // request (422) can never succeed — stop instead of retrying silently.
+        for code in [400u16, 404, 422] {
+            let e = watcher::Error::InitialListFailed(kube::Error::Api(Box::new(api_status(code, "x"))));
+            assert!(
+                fatal_watch_error(&e, Some("checkout")).is_some(),
+                "{code} must be fatal"
+            );
+            let w = watcher::Error::WatchError(Box::new(api_status(code, "x")));
+            assert!(
+                fatal_watch_error(&w, None).is_some(),
+                "{code} watch-error must be fatal"
+            );
+        }
+        let throttled =
+            watcher::Error::WatchStartFailed(kube::Error::Api(Box::new(api_status(429, "TooManyRequests"))));
+        assert!(
+            fatal_watch_error(&throttled, None).is_none(),
+            "429 stays transient"
+        );
     }
 
     #[test]
