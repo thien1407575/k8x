@@ -3,6 +3,7 @@
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::kubeconfig::{self, ContextInfo};
 use k8x_kube::resources::{ListRequest, PodRow, list_pod_rows};
+use k8x_kube::watch::{ResourceEvent, ResourceEventKind, watch_pods};
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_USAGE: i32 = 1;
@@ -64,6 +65,10 @@ async fn run_get(args: &[String]) -> i32 {
         limit: parsed.limit,
     };
 
+    if parsed.watch {
+        return run_get_watch(&conn, &req).await;
+    }
+
     match list_pod_rows(&conn, &req).await {
         Ok(rows) => {
             if parsed.json {
@@ -96,6 +101,77 @@ async fn run_get(args: &[String]) -> i32 {
     }
 }
 
+/// `k8x get pods [...] --watch` — CS-03. Prints one line per event until
+/// Ctrl+C: `<KIND> <ns>/<name> rv=<resourceVersion>` (design.md frozen format).
+///
+/// Concurrency without a spawned task: the pinned `watch_pods` future is
+/// re-polled every loop iteration inside `select!`, so borrows of `conn`/`req`
+/// stay valid and Ctrl+C simply drops the future (clean stop — the bounded
+/// channel and `Sender::closed()` inside `watch_pods` prevent task leaks).
+async fn run_get_watch(conn: &ClusterConnection, req: &ListRequest) -> i32 {
+    // Bounded (capacity 256 per design.md): backpressure instead of heap flood.
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<ResourceEvent>(256);
+    let watch = watch_pods(conn, req, tx);
+    tokio::pin!(watch);
+
+    loop {
+        tokio::select! {
+            result = &mut watch => return match result {
+                Ok(()) => {
+                    // Watcher ended cleanly (stream closed) — flush what is
+                    // still buffered, then exit 0.
+                    drain_watch_events(&mut rx);
+                    EXIT_OK
+                }
+                Err(e) => {
+                    eprintln!("k8x get pods --watch failed: {e}");
+                    EXIT_RUNTIME
+                }
+            },
+            maybe_ev = rx.recv() => match maybe_ev {
+                Some(ev) => print_watch_event(&ev),
+                None => return EXIT_OK, // sender dropped without the watch arm — defensive
+            },
+            signal = tokio::signal::ctrl_c() => match signal {
+                Ok(()) => {
+                    // Leading \n keeps the line clear of the shell's ^C echo.
+                    println!("\nwatch stopped");
+                    drain_watch_events(&mut rx);
+                    return EXIT_OK;
+                }
+                Err(e) => {
+                    eprintln!("cannot listen for Ctrl+C: {e}");
+                    return EXIT_RUNTIME;
+                }
+            },
+        }
+    }
+}
+
+fn print_watch_event(ev: &ResourceEvent) {
+    println!(
+        "{} {}/{} rv={}",
+        kind_label(ev.kind),
+        ev.namespace,
+        ev.name,
+        ev.resource_version
+    );
+}
+
+fn drain_watch_events(rx: &mut tokio::sync::mpsc::Receiver<ResourceEvent>) {
+    while let Ok(ev) = rx.try_recv() {
+        print_watch_event(&ev);
+    }
+}
+
+fn kind_label(kind: ResourceEventKind) -> &'static str {
+    match kind {
+        ResourceEventKind::Applied => "APPLIED",
+        ResourceEventKind::Modified => "MODIFIED",
+        ResourceEventKind::Deleted => "DELETED",
+    }
+}
+
 struct GetArgs {
     namespace: Option<String>,
     all_namespaces: bool,
@@ -104,6 +180,7 @@ struct GetArgs {
     context: Option<String>,
     limit: Option<u32>,
     json: bool,
+    watch: bool,
 }
 
 /// Pure flag parser — unit-testable, no I/O. `Err` = usage message.
@@ -116,6 +193,7 @@ fn parse_get_args(args: &[String]) -> Result<GetArgs, String> {
         context: None,
         limit: None,
         json: false,
+        watch: false,
     };
     let mut resource: Option<String> = None;
     let mut it = args.iter();
@@ -139,9 +217,10 @@ fn parse_get_args(args: &[String]) -> Result<GetArgs, String> {
                 );
             }
             "--json" => out.json = true,
+            "-w" | "--watch" => out.watch = true,
             other if other.starts_with('-') => {
                 return Err(format!(
-                    "unknown option `{other}` for `k8x get` — supported: -n/--namespace, -A, -l/--selector, --field-selector, --context, --limit, --json"
+                    "unknown option `{other}` for `k8x get` — supported: -n/--namespace, -A, -l/--selector, --field-selector, --context, --limit, --json, -w/--watch"
                 ));
             }
             _ => {
@@ -163,12 +242,23 @@ fn parse_get_args(args: &[String]) -> Result<GetArgs, String> {
     }
     if resource.is_none() {
         return Err(
-            "missing resource — usage: k8x get pods [-n NS | -A] [-l SEL] [--context CTX] [--json]"
+            "missing resource — usage: k8x get pods [-n NS | -A] [-l SEL] [--context CTX] [--json] [--watch]"
                 .to_owned(),
         );
     }
     if out.all_namespaces && out.namespace.is_some() {
         return Err("cannot combine -A/--all-namespaces with -n/--namespace".to_owned());
+    }
+    if out.watch && out.json {
+        return Err("cannot combine --watch with --json — watch prints event lines (CS-03)".to_owned());
+    }
+    if out.watch && out.limit.is_some() {
+        // The watcher pages its own (re)lists; --limit would be silently
+        // ignored — reject instead (k8x error style: say what to do).
+        return Err(
+            "cannot combine --watch with --limit — the watcher streams every matching pod; narrow with -n/-l instead"
+                .to_owned(),
+        );
     }
     Ok(out)
 }
@@ -326,7 +416,7 @@ fn print_help() {
     println!(
         "k8x {} — Kubernetes IDE (CLI surface)\n\n\
          USAGE:\n    k8x <COMMAND> [OPTIONS]\n\n\
-         COMMANDS:\n    version          Print version\n    contexts         List kubeconfig contexts [--json]  (CS-01)\n    get pods         List pods [-n NS|-A] [-l SEL] [--limit N] [--context CTX] [--json]\n    logs             Stream pod logs                    (P1)\n    apply            Dry-run/apply manifests            (P1)\n    doctor           Diagnose local setup               (P1)\n    mcp              Run k8x as MCP server              (P3)\n    acp              Run k8x as ACP agent               (P3)\n    help             This message\n\n\
+         COMMANDS:\n    version          Print version\n    contexts         List kubeconfig contexts [--json]  (CS-01)\n    get pods         List pods [-n NS|-A] [-l SEL] [--limit N] [--context CTX] [--json]\n                     ... or watch them live: [-n NS|-A] [-l SEL] --watch  (CS-03)\n    logs             Stream pod logs                    (P1)\n    apply            Dry-run/apply manifests            (P1)\n    doctor           Diagnose local setup               (P1)\n    mcp              Run k8x as MCP server              (P3)\n    acp              Run k8x as ACP agent               (P3)\n    help             This message\n\n\
          CONTEXT:\n    Reads KUBECONFIG (multi-path merge, kubectl semantics) or ~/.kube/config.\n    Credentials never leave the machine; output contains names/URLs only.",
         env!("CARGO_PKG_VERSION")
     );
@@ -408,5 +498,29 @@ mod tests {
         let widths = vec![1, display_width("tên-集群"), 1];
         let out = pad_row(&row, &widths);
         assert!(out.contains("tên-集群"));
+    }
+
+    // --- CS-03: --watch ---
+
+    #[test]
+    fn get_args_watch_flag_combines_with_selectors() {
+        let a = parse_get_args(&s(&["pods", "-A", "-w"])).expect("valid");
+        assert!(a.watch && a.all_namespaces);
+        let b = parse_get_args(&s(&["pods", "--watch", "-l", "app=x", "-n", "checkout"])).expect("valid");
+        assert!(b.watch && b.label_selector.as_deref() == Some("app=x"));
+    }
+
+    #[test]
+    fn get_args_watch_rejects_json_and_limit() {
+        // Frozen CLI contract (CS-03 design): watch prints event lines only.
+        assert!(parse_get_args(&s(&["pods", "--watch", "--json"])).is_err());
+        assert!(parse_get_args(&s(&["pods", "--watch", "--limit", "10"])).is_err());
+    }
+
+    #[test]
+    fn watch_line_kind_labels_are_uppercase() {
+        assert_eq!(kind_label(ResourceEventKind::Applied), "APPLIED");
+        assert_eq!(kind_label(ResourceEventKind::Modified), "MODIFIED");
+        assert_eq!(kind_label(ResourceEventKind::Deleted), "DELETED");
     }
 }
