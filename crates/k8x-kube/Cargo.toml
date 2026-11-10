@@ -1,0 +1,17 @@
+[package]
+name = "k8x-kube"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+k8x-core = { path = "../k8x-core" }
+kube = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+kube = { workspace = true }
+k8s-openapi = { workspace = true, features = ["v1_36"] }
+serde_json = { workspace = true }

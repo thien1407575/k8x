@@ -1,0 +1,33 @@
+# EVD-cs-01-2 — just check + nextest (CS-01)
+# exit code: 0 (fmt ✓ clippy -D warnings ✓ nextest ✓ cargo-deny ✓)
+
+        PASS [   0.134s] (18/45) k8x-config layered::tests::deep_merge_keeps_sibling_keys
+        PASS [   0.136s] (19/45) k8x-config layered::tests::higher_precedence_wins_regardless_of_push_order
+        PASS [   0.136s] (20/45) k8x-config layered::tests::invalid_layer_reports_parse_error_with_context
+        PASS [   0.135s] (21/45) k8x-config layered::tests::loads_jsonc_layers_with_comments
+        PASS [   0.135s] (22/45) k8x-config layered::tests::source_of_reports_winning_layer
+        PASS [   0.136s] (23/45) k8x-core error::tests::config_error_is_actionable
+        PASS [   0.135s] (24/45) k8x-core error::tests::forbidden_is_permission_error
+        PASS [   0.137s] (25/45) k8x-core error::tests::serde_uses_numeric_code
+        PASS [   0.133s] (26/45) k8x-core error::tests::status_codes_roundtrip
+        PASS [   0.133s] (27/45) k8x-core id::tests::cluster_id_roundtrips_serde
+        PASS [   0.128s] (28/45) k8x-core id::tests::core_gvr_uses_api_v1_path
+        PASS [   0.126s] (29/45) k8x-core id::tests::grouped_gvr_uses_apis_path
+        PASS [   0.122s] (30/45) k8x-core id::tests::resource_id_namespaced_vs_cluster_scoped
+        PASS [   0.121s] (31/45) k8x-core redact::tests::detects_sensitive_keys_case_insensitively
+        PASS [   0.121s] (32/45) k8x-core redact::tests::redacted_marker_never_contains_original
+        PASS [   0.121s] (33/45) k8x-core redact::tests::redacts_only_sensitive_values
+        PASS [   0.120s] (34/45) k8x-core redact::tests::secret_object_values_are_masked_but_keys_kept
+        PASS [   0.115s] (35/45) k8x-core risk::tests::levels_are_ordered
+        PASS [   0.115s] (36/45) k8x-core risk::tests::only_writes_are_flagged
+        PASS [   0.117s] (37/45) k8x-kube kubeconfig::tests::context_entry_without_body_does_not_panic
+        PASS [   0.121s] (38/45) k8x-kube kubeconfig::tests::maps_names_current_flag_and_server
+        PASS [   0.122s] (39/45) k8x-kube kubeconfig::tests::unit_fixture_token_never_leaves_module
+        PASS [   0.126s] (40/45) k8x-kube::contexts credentials_never_appear_in_output_debug_or_json
+        PASS [   0.130s] (41/45) k8x-kube::contexts invalid_yaml_is_config_error_containing_path
+        PASS [   0.128s] (42/45) k8x-kube::contexts lists_all_contexts_with_resolved_fields
+        PASS [   0.125s] (43/45) k8x-kube::contexts missing_file_is_empty_list_not_error
+        PASS [   0.128s] (44/45) k8x-kube::contexts pure_mapping_matches_file_loading
+        PASS [   0.125s] (45/45) k8x-kube::contexts unresolved_cluster_reference_yields_none_server_not_error
+     Summary [   0.498s] 45 tests run: 45 passed, 0 skipped
+advisories ok, bans ok, licenses ok, sources ok

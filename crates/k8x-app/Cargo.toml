@@ -1,0 +1,46 @@
+[package]
+name = "k8x-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+# Known upstream bug: test executables linking `tauri` fail to load on Windows
+# with STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139) — tauri-apps/tauri#14580,
+# #13419, #11028 (open, needs triage). Binaries are unaffected.
+# Workaround: no libtest targets in this crate; the TS bindings export lives
+# in `src/bin/bindings.rs` (`just gen-types`). Re-enable when upstream fixes it.
+autotests = false
+
+[lib]
+name = "k8x_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "k8x-app"
+path = "src/main.rs"
+test = false
+
+[[bin]]
+name = "k8x-bindings"
+path = "src/bin/bindings.rs"
+test = false
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[dependencies]
+k8x-core = { path = "../k8x-core" }
+k8x-config = { path = "../k8x-config" }
+tauri = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+specta = { workspace = true }
+specta-typescript = { workspace = true }
+tauri-specta = { workspace = true }
+# Binary crate → pins the k8s-openapi version feature (k8s-openapi rule:
+# only binaries choose the K8s API version). Needed once kube-dependent
+# crates are wired into the shell (CS-02+); pinned now so `cargo build -p
+# k8x-app` never hits the "k8s-openapi requires a feature" error.
+k8s-openapi = { workspace = true, features = ["v1_36"] }

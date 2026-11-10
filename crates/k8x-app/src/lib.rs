@@ -1,0 +1,72 @@
+//! `k8x-app` — Tauri shell (PLAN §5, ARCHITECTURE §3).
+//!
+//! P0 scope: window bootstrap + IPC spike (DECISIONS #4):
+//! every command/event type is defined once in Rust with `specta` and the
+//! TypeScript bindings are generated into `ui/src/lib/bindings.ts` by
+//! `just gen-types` (bin target — see note at the bottom of this file).
+//! CI therefore fails when Rust types and TS bindings drift apart.
+//!
+//! Ground rules for this crate (Zone B, capabilities = Zone A):
+//! - validate every IPC input at the boundary (`K8xError::IpcValidation`);
+//! - no domain logic here — delegate to domain crates;
+//! - no secret ever crosses IPC unredacted.
+
+use serde::Serialize;
+use specta::Type;
+use tauri_specta::{Builder, Event, collect_commands, collect_events};
+
+/// Static app metadata — the first end-to-end IPC contract.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    pub name: String,
+    pub version: String,
+    /// True until the P0 scaffold is replaced by the real workbench.
+    pub scaffold: bool,
+}
+
+#[tauri::command]
+#[specta::specta]
+fn app_info() -> AppInfo {
+    AppInfo {
+        name: "k8x".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        scaffold: true,
+    }
+}
+
+/// Emitted once when the workbench is ready (drives splash/telemetry timing).
+#[derive(Debug, Clone, Serialize, Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct AppReady {
+    pub version: String,
+}
+
+/// Single place wiring commands + events for both runtime and TS export.
+pub fn specta_builder() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new()
+        .commands(collect_commands![app_info])
+        .events(collect_events![AppReady])
+}
+
+/// Boot the Tauri application. Fatal startup errors exit with code 1
+/// (application boundary — the only place `process::exit` is acceptable).
+pub fn run() {
+    let builder = specta_builder();
+    let result = tauri::Builder::default()
+        .invoke_handler(builder.invoke_handler())
+        .setup(move |app| {
+            builder.mount_events(app);
+            Ok(())
+        })
+        .run(tauri::generate_context!());
+    if let Err(err) = result {
+        eprintln!("k8x failed to start: {err}");
+        std::process::exit(1);
+    }
+}
+
+// NOTE: no `#[cfg(test)]` module here on purpose — test executables linking
+// `tauri` fail to load on Windows (STATUS_ENTRYPOINT_NOT_FOUND,
+// tauri-apps/tauri#14580). The TS bindings export lives in
+// `src/bin/bindings.rs`; run it via `just gen-types` (part of `just check`).

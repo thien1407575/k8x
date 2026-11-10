@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Main window — minimal permissions (DEV-WORKFLOW §4.3: no shell/fs scope; capabilities are Zone A)","local":true,"windows":["main"],"permissions":["core:default"]}}

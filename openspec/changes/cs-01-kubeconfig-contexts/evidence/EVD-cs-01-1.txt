@@ -1,0 +1,44 @@
+# EVD-cs-01-1 — k8x contexts (CS-01)
+# Captured: 2026-11-09, Windows 11, branch feat/p0-scaffold, Rust 1.99.1
+# NOTE: khi mở PR sẽ quay lại bằng asciinema/GIF theo PRINCIPLES E (CLI evidence).
+
+$ KUBECONFIG=crates/k8x-kube/tests/fixtures/kubeconfig-sample.yaml cargo run -q -p k8x-cli -- contexts
+  NAME            CLUSTER        NAMESPACE SERVER
+* prod-eu-west    prod-eu        checkout  https://prod.example.com:6443
+  staging-eu-west staging-eu               https://staging.example.com:6443
+  broken-ref      does-not-exist           <unresolved>
+exit=0
+
+$ ... contexts --json
+[
+  {
+    "name": "prod-eu-west",
+    "current": true,
+    "cluster": "prod-eu",
+    "server": "https://prod.example.com:6443",
+    "namespace": "checkout",
+    "user": "alice"
+  },
+  {
+    "name": "staging-eu-west",
+    "current": false,
+    "cluster": "staging-eu",
+    "server": "https://staging.example.com:6443",
+    "namespace": null,
+    "user": "bob"
+  },
+  {
+    "name": "broken-ref",
+    "current": false,
+    "cluster": "does-not-exist",
+    "server": null,
+    "namespace": null,
+    "user": "nobody"
+  }
+]
+exit=0
+
+$ KUBECONFIG=./nonexistent.yaml ... contexts   # file không tồn tại → rỗng + hint, exit 0
+No Kubernetes contexts found.
+hint: create ~/.kube/config or point KUBECONFIG at one (on Windows: %USERPROFILE%\.kube\config); verify with `k8x doctor` (P1)
+exit=0

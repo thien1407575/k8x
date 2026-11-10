@@ -1,0 +1,20 @@
+[package]
+name = "k8x-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "k8x"
+path = "src/main.rs"
+
+[dependencies]
+k8x-core = { path = "../k8x-core" }
+k8x-config = { path = "../k8x-config" }
+k8x-kube = { path = "../k8x-kube" }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+# Binary crate → must pin the k8s-openapi version feature (k8s-openapi rule).
+k8s-openapi = { workspace = true, features = ["v1_36"] }
