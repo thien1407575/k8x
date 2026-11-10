@@ -1,17 +1,26 @@
-# EVD-cs-03-1 — k8x get pods --watch on kind (k8x-test), captured 2026-11-10T23:29:13+07:00 by Claude review
-# Process stopped by timeout after 6s (Windows: scripted Ctrl+C cannot be delivered to a console app from bash; Ctrl+C path covered by code review of tokio::select! + ctrl_c)
+# EVD-cs-03-1 — k8x get pods --watch on kind (k8x-test), 2026-11-10T23:45:14+07:00, after security-review fixes (M1–M4)
+# Live change: kubectl delete -n kube-system pod/coredns-674b8bbfcf-84t5w (fixture cluster) at t≈6s
+# APPLIED = kube-runtime Apply (added OR modified); DELETED = removal.
+# Ctrl+C exit-0: MANUAL CHECK NEEDED (console Ctrl+C cannot be scripted on Windows); run stopped by timeout.
 
-$ k8x get pods -n kube-system --watch
+$ k8x get pods -n kube-system -l k8s-app=kube-dns --watch
 APPLIED kube-system/coredns-674b8bbfcf-84t5w rv=108080
 APPLIED kube-system/coredns-674b8bbfcf-z5fnz rv=107503
-APPLIED kube-system/etcd-k8x-test-control-plane rv=107440
-APPLIED kube-system/kindnet-pnh94 rv=107508
-APPLIED kube-system/kube-apiserver-k8x-test-control-plane rv=107447
-APPLIED kube-system/kube-controller-manager-k8x-test-control-plane rv=107456
-APPLIED kube-system/kube-proxy-dmswh rv=107497
-APPLIED kube-system/kube-scheduler-k8x-test-control-plane rv=107455
+APPLIED kube-system/coredns-674b8bbfcf-84t5w rv=111076
+APPLIED kube-system/coredns-674b8bbfcf-d85lt rv=111080
+APPLIED kube-system/coredns-674b8bbfcf-d85lt rv=111082
+APPLIED kube-system/coredns-674b8bbfcf-d85lt rv=111088
+APPLIED kube-system/coredns-674b8bbfcf-d85lt rv=111094
+APPLIED kube-system/coredns-674b8bbfcf-d85lt rv=111097
+APPLIED kube-system/coredns-674b8bbfcf-84t5w rv=111108
+APPLIED kube-system/coredns-674b8bbfcf-84t5w rv=111110
+DELETED kube-system/coredns-674b8bbfcf-84t5w rv=111111
 exit=124 (124 = stopped by timeout)
 
-$ k8x get pods --watch --context no-such-ctx
-connect failed: authentication failed: context `no-such-ctx` not found in kubeconfig — available: [kind-k8x-test]; check KUBECONFIG or run `k8x contexts`
+$ timeout 8 k8x get pods -n kube-system --watch | head -2    (closed pipe → no panic; stops on next write, like kubectl -w)
+APPLIED kube-system/coredns-674b8bbfcf-d85lt rv=111097
+APPLIED kube-system/coredns-674b8bbfcf-z5fnz rv=107503
+k8x exit=124 (124 = timeout, i.e. no panic/101)
+$ k8x get pods --watch --field-selector spec.bogus=x    (400 → fail fast; before fix: retried silently forever)
+k8x get pods --watch failed: kubernetes api error unknown status: BadRequest — unexpected API response for `watch pods` in namespace `default` — retry; if it persists, report with the code above
 exit=3

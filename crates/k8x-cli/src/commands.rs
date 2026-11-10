@@ -4,6 +4,7 @@ use k8x_kube::client::ClusterConnection;
 use k8x_kube::kubeconfig::{self, ContextInfo};
 use k8x_kube::resources::{ListRequest, PodRow, list_pod_rows};
 use k8x_kube::watch::{ResourceEvent, ResourceEventKind, watch_pods};
+use std::io::Write as _;
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_USAGE: i32 = 1;
@@ -113,6 +114,10 @@ async fn run_get_watch(conn: &ClusterConnection, req: &ListRequest) -> i32 {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<ResourceEvent>(256);
     let watch = watch_pods(conn, req, tx);
     tokio::pin!(watch);
+    // Create the Ctrl+C listener ONCE: re-creating `ctrl_c()` per iteration
+    // re-subscribes and drops a signal that lands while we are printing.
+    let ctrl_c = tokio::signal::ctrl_c();
+    tokio::pin!(ctrl_c);
 
     loop {
         tokio::select! {
@@ -120,7 +125,7 @@ async fn run_get_watch(conn: &ClusterConnection, req: &ListRequest) -> i32 {
                 Ok(()) => {
                     // Watcher ended cleanly (stream closed) — flush what is
                     // still buffered, then exit 0.
-                    drain_watch_events(&mut rx);
+                    let _ = drain_watch_events(&mut rx);
                     EXIT_OK
                 }
                 Err(e) => {
@@ -129,14 +134,19 @@ async fn run_get_watch(conn: &ClusterConnection, req: &ListRequest) -> i32 {
                 }
             },
             maybe_ev = rx.recv() => match maybe_ev {
-                Some(ev) => print_watch_event(&ev),
+                Some(ev) => {
+                    // Reader went away (`| head`, closed pipe) → clean stop.
+                    if print_watch_event(&ev).is_err() {
+                        return EXIT_OK;
+                    }
+                }
                 None => return EXIT_OK, // sender dropped without the watch arm — defensive
             },
-            signal = tokio::signal::ctrl_c() => match signal {
+            signal = &mut ctrl_c => match signal {
                 Ok(()) => {
+                    let _ = drain_watch_events(&mut rx);
                     // Leading \n keeps the line clear of the shell's ^C echo.
-                    println!("\nwatch stopped");
-                    drain_watch_events(&mut rx);
+                    let _ = writeln!(std::io::stdout().lock(), "\nwatch stopped");
                     return EXIT_OK;
                 }
                 Err(e) => {
@@ -148,20 +158,24 @@ async fn run_get_watch(conn: &ClusterConnection, req: &ListRequest) -> i32 {
     }
 }
 
-fn print_watch_event(ev: &ResourceEvent) {
-    println!(
+/// Never panics on a closed stdout (unlike `println!`): returns the I/O error
+/// so the caller can stop cleanly (e.g. `k8x get pods --watch | head -5`).
+fn print_watch_event(ev: &ResourceEvent) -> std::io::Result<()> {
+    writeln!(
+        std::io::stdout().lock(),
         "{} {}/{} rv={}",
         kind_label(ev.kind),
         ev.namespace,
         ev.name,
         ev.resource_version
-    );
+    )
 }
 
-fn drain_watch_events(rx: &mut tokio::sync::mpsc::Receiver<ResourceEvent>) {
+fn drain_watch_events(rx: &mut tokio::sync::mpsc::Receiver<ResourceEvent>) -> std::io::Result<()> {
     while let Ok(ev) = rx.try_recv() {
-        print_watch_event(&ev);
+        print_watch_event(&ev)?;
     }
+    Ok(())
 }
 
 fn kind_label(kind: ResourceEventKind) -> &'static str {

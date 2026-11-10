@@ -17,6 +17,6 @@ k8x-kube = { path = "../k8x-kube" }
 anyhow = { workspace = true }
 serde_json = { workspace = true }
 # `signal` for Ctrl+C handling of `get pods --watch` (CS-03, design.md deps).
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true, features = ["signal", "sync"] }
 # Binary crate → must pin the k8s-openapi version feature (k8s-openapi rule).
 k8s-openapi = { workspace = true, features = ["v1_36"] }
