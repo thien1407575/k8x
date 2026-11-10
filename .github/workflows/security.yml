@@ -1,0 +1,84 @@
+# Security gates (DEV-WORKFLOW §4.4, §6.2): secret scan, dependency review, OSV, CodeQL, Scorecard.
+name: security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 2 * * 1" # thứ Hai hàng tuần (Scorecard + quét lại advisories)
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Repo thuộc GitHub Organization cần GITLEAKS_LICENSE (xem README gitleaks-action).
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
+  # Repo private cần GitHub Code Security (GHAS) cho dependency-review + CodeQL.
+  # Bật bằng repository variable HAS_CODE_SECURITY=true, hoặc tự chạy khi repo public.
+  dependency-review:
+    if: >-
+      github.event_name == 'pull_request' &&
+      (github.event.repository.visibility == 'public' || vars.HAS_CODE_SECURITY == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        with:
+          fail-on-severity: high
+          deny-licenses: GPL-3.0-only, GPL-3.0-or-later, AGPL-3.0-only, AGPL-3.0-or-later
+
+  osv-scanner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect lockfiles
+        id: lf
+        run: |
+          if [[ -f Cargo.lock || -f ui/pnpm-lock.yaml ]]; then echo "found=true" >> "$GITHUB_OUTPUT"; else echo "found=false" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.lf.outputs.found == 'true'
+        uses: google/osv-scanner-action/osv-scanner-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
+        with:
+          scan-args: |-
+            --recursive
+            ./
+
+  codeql:
+    if: github.event.repository.visibility == 'public' || vars.HAS_CODE_SECURITY == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect languages
+        id: lang
+        run: |
+          langs="actions"
+          [[ -d ui ]] && langs="$langs,javascript-typescript"
+          # ⚠️ Thêm "rust" khi xác nhận CodeQL hỗ trợ Rust ở mức dùng được cho repo này.
+          echo "languages=$langs" >> "$GITHUB_OUTPUT"
+      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        with:
+          languages: ${{ steps.lang.outputs.languages }}
+          queries: security-extended
+      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+
+# Scorecard: xem scorecard.yml.

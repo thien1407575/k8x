@@ -1,0 +1,95 @@
+# k8x CI — fast gates + guard. Xem docs/vi/DEV-WORKFLOW.md §6.
+# Action được pin theo commit SHA (comment = tag tương ứng lúc pin, 2026-11-09). Renovate/Dependabot cập nhật SHA.
+# KHÔNG đưa ${{ github.head_ref }} / dữ liệu PR trực tiếp vào `run:` — luôn qua env (chống script injection).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.d.outputs.rust }}
+      ui: ${{ steps.d.outputs.ui }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: d
+        run: |
+          [[ -f Cargo.toml && -f Cargo.lock ]] && echo "rust=true" >> "$GITHUB_OUTPUT" || echo "rust=false" >> "$GITHUB_OUTPUT"
+          [[ -f ui/package.json && -f ui/pnpm-lock.yaml ]] && echo "ui=true" >> "$GITHUB_OUTPUT" || echo "ui=false" >> "$GITHUB_OUTPUT"
+
+  # zone-guard + test-integrity nằm ở guard.yml (chạy lại khi gắn/bỏ label integrity-ack).
+
+  rust:
+    needs: detect
+    if: needs.detect.outputs.rust == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1 (đọc rust-toolchain.toml)
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-nextest,cargo-deny
+      - name: Tauri system deps (WebKitGTK)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: cargo fmt --all --check
+      # IPC contract drift (DECISIONS #4): bindings.ts phải khớp Rust — sinh lại rồi so với bản commit.
+      - name: gen-types drift check
+        run: |
+          cargo run -q -p k8x-app --bin k8x-bindings --locked
+          git diff --exit-code -- ui/src/lib/bindings.ts || { echo "::error::ui/src/lib/bindings.ts lệch với Rust IPC types — chạy 'just gen-types' rồi commit."; exit 1; }
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo nextest run --workspace --locked
+      - run: cargo test --workspace --doc --locked
+      - run: cargo deny check
+
+  ui:
+    needs: detect
+    if: needs.detect.outputs.ui == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - run: pnpm -C ui install --frozen-lockfile
+      - run: pnpm -C ui exec tsc --noEmit
+      - run: pnpm -C ui lint
+      - run: pnpm -C ui test --run
+
+  # Bật ở P1 khi có integration test (DEV-WORKFLOW §6.2: integration + secret-leak trên kind).
+  # integration:
+  #   needs: [detect, rust]
+  #   if: needs.detect.outputs.rust == 'true'
+  #   runs-on: ubuntu-22.04
+  #   steps:
+  #     - uses: actions/checkout@<SHA>
+  #     - uses: helm/kind-action@<SHA>
+  #     - run: cargo nextest run --workspace --locked --profile integration

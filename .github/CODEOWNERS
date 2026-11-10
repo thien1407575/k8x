@@ -1,0 +1,39 @@
+# k8x CODEOWNERS — xem docs/vi/DEV-WORKFLOW.md §2 và zones.toml.
+# Viết tay, phải khớp [zone_a] trong zones.toml (zones.toml là nguồn duy nhất; sửa cả hai trong cùng PR).
+# Owner duy nhất hiện tại: @thien1407575 (maintainer + security owner, DECISIONS #6).
+# Khi có thêm người: tách team maintainers / security và bật "Require review from Code Owners".
+# Rule sau ghi đè rule trước -> rule mặc định đặt đầu file.
+
+*                                     @thien1407575
+
+# ---- Zone A: maintainer + security owner ----
+/crates/k8x-kube/src/auth/            @thien1407575
+/crates/k8x-kube/src/kubeconfig/      @thien1407575
+/crates/k8x-agent/src/policy/         @thien1407575
+/crates/k8x-agent/src/approval/       @thien1407575
+/crates/k8x-store/                    @thien1407575
+/crates/k8x-config/                   @thien1407575
+/crates/k8x-mcp/src/http/             @thien1407575
+/crates/k8x-app/capabilities/         @thien1407575
+/crates/k8x-app/tauri.conf.json       @thien1407575
+/crates/k8x-plugin-host/src/broker/   @thien1407575
+/crates/k8x-term/src/sensitive/       @thien1407575
+*redact*                              @thien1407575
+/deny.toml                            @thien1407575
+/zones.toml                           @thien1407575
+/rust-toolchain.toml                  @thien1407575
+/SECURITY.md                          @thien1407575
+/scripts/ci/                          @thien1407575
+/.github/                             @thien1407575
+/.devcontainer/                       @thien1407575
+
+# File chỉ dẫn/cấu hình agent (agent không được tự nới quyền)
+/AGENTS.md                            @thien1407575
+/CLAUDE.md                            @thien1407575
+/docs/agent/                          @thien1407575
+/docs/vi/PRINCIPLES.md                @thien1407575
+/opencode.json                        @thien1407575
+/.mcp.json                            @thien1407575
+/.pr_agent.toml                       @thien1407575
+/.claude/                             @thien1407575
+/.opencode/                           @thien1407575

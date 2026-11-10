@@ -1,0 +1,7 @@
+# Toolchain dev/CI được pin (DECISIONS #3). Zone A.
+# MSRV khai báo riêng: `rust-version = "1.97"` trong [workspace.package] của Cargo.toml (tạo ở P0 scaffold).
+# Nâng version: PR riêng, chạy `just check` trên toolchain mới.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy", "rust-analyzer"]
+profile = "minimal"
