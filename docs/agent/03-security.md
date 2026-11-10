@@ -1,0 +1,41 @@
+# Security
+
+## Zones
+
+**`zones.toml` at repo root is the SINGLE SOURCE OF TRUTH** (Zone A glob list + Zone B glob list; everything else = Zone C). Enforced by `scripts/ci/zone-guard.sh` + `.github/CODEOWNERS` + CI. Read `zones.toml` before editing anything unfamiliar.
+
+| Zone | Who | Summary |
+|---|---|---|
+| **A — red** | Claude Opus/human only (Sonnet only if `design.md` assigns it). Cheap models MUST NOT edit. | auth, kubeconfig, policy/approval, store (keychain/audit), `k8x-config` (settings engine), MCP HTTP, redaction, plugin Capability Broker (`k8x-plugin-host/src/broker`), terminal SensitiveDetector (`k8x-term/src/sensitive`), Tauri capabilities + `tauri.conf.json`, CI/`.github`, guard scripts, all agent-config & instruction files (`AGENTS.md`, `CLAUDE.md`, `docs/agent/**`, `docs/vi/PRINCIPLES.md`, `opencode.json`, `.claude/**`, `.opencode/**`, `.mcp.json`, `.pr_agent.toml`), `zones.toml`, `deny.toml`, `rust-toolchain.toml`, `SECURITY.md` |
+| **B — yellow** | Cheap models on frozen interfaces; Claude if hard | rest of `crates/*` (core, kube, registry, agent, mcp, acp, helm, metrics, intent, term, plugin-host), `k8x-app/src`, dependency manifests (`Cargo.toml/lock`, `ui/package.json`, lockfile) |
+| **C — green** | Cheap models | `ui/**` (except untrusted-content render paths), `k8x-cli` output, `xtask/`, docs, tests, i18n |
+
+Never edit your own permission/config/instruction files (`AGENTS.md`, `docs/agent/**`, `opencode.json`, `.claude/**`, `.github/**`, ...) — propose changes in the PR, a human merges.
+
+## Data handling
+
+- Test cluster only: `just kind-up` → `./.tmp/kubeconfig`. **⏳ planned (P1):** fixtures with marker secrets + restricted RBAC user, and the CI `secret-leak` test that greps all logs/outputs. Until then, `kind-up` creates an empty cluster and nothing in CI catches leaks — redact manually and add your own leak assertions in tests.
+- Forbidden reads: `~/.kube`, `~/.aws`, `~/.ssh`, `.env`, anything outside the repo/worktree.
+- Redaction is mandatory in: `tracing` logs, audit records, MCP tool output, LLM context, screenshots/videos used as evidence (mask tokens, Secret `data`, real hostnames).
+
+## Security acceptance (Zone A/B PRs — must be in the spec and pass review)
+
+- [ ] Mini threat model: where does input come from, how trusted, what can leak/break.
+- [ ] External input (cluster responses, MCP messages, LLM output, IPC args) validated: schema, size limits, timeouts.
+- [ ] Write actions: RBAC `SelfSubjectAccessReview` before acting; dry-run → diff → approval → verify for agent-driven writes.
+- [ ] Secrets never logged/echoed; `ExecCredential` tokens in-memory only, zeroized.
+- [ ] No new shell-out (exception: Helm via args array, never string interpolation).
+- [ ] Rate limits/timeouts/buffer caps on every stream (logs 50k lines default).
+- [ ] MCP HTTP: Origin/Host validation, auth token, body size limit, rate limit.
+- [ ] Prompt-injection: cluster-derived strings wrapped as data with delimiters; policy decisions never made by the LLM.
+
+## Tauri specifics
+
+- Capabilities: minimal per window; plugin `shell`/`fs` broad scopes forbidden (capability files are Zone A).
+- CSP: no `unsafe-eval`, no remote scripts; Monaco/workers bundled locally, never CDN.
+- Updater: ed25519-signed manifests only; deep-link scheme validated.
+- xterm.js: sensitive escape sequences off by default (OSC 52 clipboard write, auto-open hyperlinks).
+
+## If you find a security problem
+
+Do not fix Zone A silently, do not post secrets in issues. Report to the human maintainer via the PR/issue with reproduction on fixtures only. Vulnerability reports follow `SECURITY.md` (private channel).

@@ -1,0 +1,69 @@
+# k8x — Nhật ký quyết định
+
+> **Ngày chốt:** 2026-11-09 · **Người duyệt:** @thien1407575 (owner duy nhất — maintainer + security owner)
+>
+> Tổng hợp câu hỏi mở từ PLAN §17, research §9–10, design §10, DEV-WORKFLOW §10, ARCHITECTURE §11.
+> Đổi một quyết định = PR sửa file này + cập nhật `docs/agent/` tương ứng trong cùng PR.
+> Trạng thái: ✅ chốt · 🔁 chốt có điều chỉnh so với đề xuất ban đầu · ⏳ chốt ở phase sau · ⏭ bỏ qua
+
+## A. Chặn scaffolding P0
+
+| # | Câu hỏi | Quyết định | Ghi chú |
+|---|---|---|---|
+| 1 | GUI | ✅ **Tauri 2** | ADR-001. Pin **2.12.5** (scaffold P0 nâng từ 2.11.x). Bug upstream Windows tauri#14580: test exe link `tauri` không load → `k8x-app` đặt `autotests = false`, test logic ở crate domain |
+| 2 | License | ✅ **Apache-2.0** (đổi từ MIT ngay) | Đổi khi repo còn 1 người giữ bản quyền → không cần xin đồng ý contributor. Đã thay `LICENSE`, `README` |
+| 3 | MSRV + provider layer | 🔁 **MSRV 1.97** (khai báo `rust-version` trong workspace), toolchain dev pin `1.99.1` (`rust-toolchain.toml`). **`rig-core` chưa khóa** — P0 chỉ định nghĩa trait `LlmProvider` trong `k8x-agent`; chọn rig (ứng viên chính) hay lib khác ở spike đầu P3 | Không có lợi ích gì khi khóa sớm 1 lib AI đổi API nhanh |
+| 4 | Type-gen IPC | ✅ Spike P0 **PASS** → **tauri-specta** `=2.0.0-rc.26` (+ specta rc.26, specta-typescript 0.0.13); fallback **ts-rs** | Tiêu chí spike đạt: chạy với Tauri 2.12.5, sinh type cho command + event (`just gen-types` → `ui/src/lib/bindings.ts`; CI kiểm tra drift). Bản pre-release → pin cứng, nâng lên stable 2.0 bằng PR riêng |
+| 5 | Tên config dir | ✅ **`k8x`** | |
+| 6 | Security owner | ✅ **@thien1407575** | Làm 1 mình: GitHub không cho tác giả tự approve PR → branch protection **chưa bắt buộc human approval**; thay bằng required checks — **branch protection khớp theo tên job, không theo tên workflow**: `rust`, `ui` (workflow `ci`), `guard`, `gitleaks`, `osv-scanner` (workflow `security`), `claude-review` (job bị skip vẫn tính là pass). Bật "Require review from Code Owners" khi có người thứ 2 |
+| 7 | Team & deadline | ⏭ Bỏ qua | Roadmap PLAN vẫn giả định 3–4 người; đánh giá lại tốc độ sau P0 |
+
+## B. Trước P1/P2 (UI + terminal)
+
+| # | Câu hỏi | Quyết định | Ghi chú |
+|---|---|---|---|
+| 8 | UI primitives | ✅ **Base UI** | ADR-007 |
+| 9 | Density mặc định | ✅ **compact**, có toggle comfortable | |
+| 10 | Monaco lazy-load ~1–3MB | ✅ Có | |
+| 11 | Inline editor nhỏ (label/annotation) | 🔁 **Input/textarea thường + validate** theo quy tắc key/value K8s — **không** thêm CodeMirror | Tránh 2 editor engine (bundle, keybinding lệch, bảo trì). Monaco chỉ cho YAML |
+| 12 | Workspace config | ✅ **`.k8x/` trong repo manifest** | |
+| 13 | Settings Sync v1 | ✅ Không — chỉ export/import | |
+| 14 | Web/in-cluster mode | ✅ Ngoài năm đầu | Vẫn giữ adapter layer tách `ui/` khỏi Tauri API |
+| 15 | Chip trong terminal | ✅ **xterm.js decorations** (cần spike) | Fallback DOM overlay nếu spike fail |
+| 16 | Mirror `-f`/`-w` | ✅ Mặc định **OFF + suggest** | |
+| 17 | CLI detect ở P2 | ✅ `kubectl`, alias `k`, `oc` (+ `kubecolor` nếu rẻ) | |
+
+## C. Trước P3 (AI)
+
+| # | Câu hỏi | Quyết định | Ghi chú |
+|---|---|---|---|
+| 18 | AI khi cài | ✅ **Tắt, opt-in** | |
+| 19 | Provider mặc định | 🔁 **Không có provider mặc định** — wizard khi bật AI: chọn sẵn Ollama *nếu phát hiện đang chạy*; chọn cloud → màn hình đồng ý nêu rõ dữ liệu gửi đi | Model local nhỏ tool-calling kém → mặc định Ollama dễ gây trải nghiệm đầu tiên tệ |
+| 20 | BYOM OpenAI-compatible | ✅ Có ở v1 | 1 adapter phủ Ollama / vLLM / LM Studio / OpenRouter |
+| 21 | Token budget/phiên chẩn đoán | 🔁 **150k mặc định, co theo context window của model**, chỉnh được trong settings | |
+| 22 | Agent chạy theo lịch/trigger | ✅ Không ở v1 — chỉ chat | |
+
+## D. Vận hành dev
+
+| # | Câu hỏi | Quyết định | Ghi chú |
+|---|---|---|---|
+| 23 | Model rẻ benchmark | 🔁 `grok-code-fast`, `deepseek-v3.x`, `qwen3-coder` **+ Claude Haiku 5.5 làm mốc đối chứng** | Chọn theo chi phí / PR merge được trên 5–10 task thật (DEV-WORKFLOW §8) |
+| 24 | Ngân sách AI/tháng | ⏭ Bỏ qua | Khuyến nghị vẫn đặt hard limit trên OpenRouter key + Anthropic Console |
+| 25 | CI agent auto-fix | ✅ Chỉ comment | |
+| 26 | Signed commits maintainer | 🔁 **Bắt buộc ngay**, ký bằng SSH key | `git config gpg.format ssh` + `user.signingkey` + `commit.gpgsign true`; đăng ký key "Signing" trên GitHub; bật "Require signed commits" trong branch protection |
+| 27 | Plugin registry | ⏳ OCI lưu trữ + Artifact Hub discovery — làm ở P5 | |
+
+## E. Defer (chốt theo đề xuất)
+
+| Chủ đề | Quyết định |
+|---|---|
+| ARM64 (Windows/Linux) | Không trong năm đầu |
+| Git client / file explorer | Sau P2 |
+| `k8x-daemon` | ≥ P5 |
+| Multi-window | 🔁 **CÓ (đổi 2026-11-09, theo yêu cầu maintainer)** — tab dock/detach + **cửa sổ riêng per cluster xem song song**; 1 Rust core/process, N webview window; session (PTY/logs/pf/agent) sống trong Rust, đóng window không mất session. P1: dock zones (terminal đẩy sang sidebar); P2: pop-out; P3: window per cluster. Xem [`design/windowing-panels.md`](./design/windowing-panels.md) + PLAN ADR-010 |
+| Exec | Connection manager theo cluster |
+| Snapshot cache khởi động | P4, có TTL |
+| Shim `k8x-kubectl` | Quyết sau khi đo |
+| Secret hiển thị trên màn hình | Chỉ cảnh báo |
+| Import skin kiểu k9s | Không ở v1 |
+| SDK plugin | TypeScript trước |

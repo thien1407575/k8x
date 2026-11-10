@@ -1,0 +1,42 @@
+{
+  "_comment": "Bản mẫu cho .claude/settings.json (project scope). Review rồi tự copy: cp docs/agent/config-examples/claude-settings.json .claude/settings.json và xoá dòng _comment. Xem DEV-WORKFLOW §5.",
+  "enabledMcpjsonServers": ["rust-analyzer", "rust-docs"],
+  "permissions": {
+    "allow": [
+      "Bash(cargo fmt:*)",
+      "Bash(cargo check:*)",
+      "Bash(cargo clippy:*)",
+      "Bash(cargo nextest:*)",
+      "Bash(cargo test:*)",
+      "Bash(cargo tree:*)",
+      "Bash(just check)",
+      "Bash(just ui-check)",
+      "Bash(just guard)",
+      "Bash(just it:*)",
+      "Bash(pnpm -C ui:*)",
+      "Bash(openspec:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "ask": [
+      "Bash(cargo add:*)",
+      "Bash(pnpm add:*)",
+      "Bash(kubectl:*)",
+      "Bash(helm:*)"
+    ],
+    "deny": [
+      "Read(~/.kube/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.azure/**)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Bash(git push:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(curl:*)",
+      "Bash(wget:*)"
+    ]
+  }
+}
