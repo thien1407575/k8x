@@ -1895,7 +1895,6 @@ dependencies = [
 name = "k8x-kube"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "k8s-openapi",
  "k8x-core",
  "kube",

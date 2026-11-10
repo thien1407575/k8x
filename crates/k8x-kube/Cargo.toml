@@ -13,8 +13,8 @@ serde = { workspace = true }
 # NO feature here on purpose — version feature is pinned by binary crates only
 # (k8s-openapi rule; see CS-01 design). Standalone `cargo build -p k8x-kube`
 # therefore fails by design; always build via workspace (`just check`).
+# Time handling: k8s-openapi 0.29 uses jiff (re-exported as k8s_openapi::jiff) — no chrono.
 k8s-openapi = { workspace = true }
-chrono = { workspace = true }
 
 [dev-dependencies]
 kube = { workspace = true }

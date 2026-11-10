@@ -3,11 +3,19 @@
 //! Presentation-level DTOs only: never serialize raw cluster objects to
 //! CLI/UI (threat model in the change design). Selector/limit are pushed to
 //! the API server — no client-side filtering of unbounded lists.
+//!
+//! Time handling: k8s-openapi 0.29 uses `jiff` (`k8s_openapi::jiff` re-export),
+//! NOT chrono — deviation recorded in the CS-02 design.md.
 
-use k8x_core::K8xError;
+use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::jiff::Timestamp;
+use kube::api::{Api, ListParams};
 use serde::Serialize;
 
+use k8x_core::K8xError;
+
 use crate::client::ClusterConnection;
+use crate::error::map_kube_error;
 
 /// Query parameters for list operations (subset shared by list/watch).
 #[derive(Debug, Clone, Default)]
@@ -41,17 +49,54 @@ pub struct PodRow {
 /// Status precedence (design.md): deletionTimestamp → waiting reason →
 /// phase; Failed/Succeeded with `status.reason` show the reason.
 #[must_use]
-pub fn pod_row(pod: &k8s_openapi::api::core::v1::Pod, now: chrono::DateTime<chrono::Utc>) -> PodRow {
-    let _ = (pod, now);
+pub fn pod_row(pod: &Pod, now: Timestamp) -> PodRow {
+    let meta = &pod.metadata;
+    let status = pod.status.as_ref();
+    let spec = pod.spec.as_ref();
+
+    let containers_total = spec.map(|s| s.containers.len()).unwrap_or(0);
+    let cstatuses = status
+        .and_then(|s| s.container_statuses.as_ref())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    let ready_count = cstatuses.iter().filter(|c| c.ready).count();
+    let restarts: u32 = cstatuses
+        .iter()
+        .map(|c| i64::from(c.restart_count).max(0) as u32)
+        .sum();
+
+    let status_str = if meta.deletion_timestamp.is_some() {
+        "Terminating".to_owned()
+    } else if let Some(reason) = cstatuses
+        .iter()
+        .find_map(|c| c.state.as_ref()?.waiting.as_ref()?.reason.clone())
+    {
+        reason
+    } else {
+        let phase = status
+            .and_then(|s| s.phase.clone())
+            .unwrap_or_else(|| "Unknown".to_owned());
+        match status.and_then(|s| s.reason.clone()) {
+            Some(reason) if phase == "Failed" || phase == "Succeeded" => reason,
+            _ => phase,
+        }
+    };
+
+    let age_secs = meta
+        .creation_timestamp
+        .as_ref()
+        .map(|t| (now.as_second() - t.0.as_second()).max(0));
+
     PodRow {
-        name: "CS-02-stub".into(),
-        namespace: String::new(),
-        ready: "0/0".into(),
-        status: String::new(),
-        restarts: 0,
-        age_secs: None,
-        ip: None,
-        node: None,
+        name: meta.name.clone().unwrap_or_else(|| "<unnamed>".to_owned()),
+        namespace: meta.namespace.clone().unwrap_or_default(),
+        ready: format!("{ready_count}/{containers_total}"),
+        status: status_str,
+        restarts,
+        age_secs,
+        ip: status.and_then(|s| s.pod_ip.clone()),
+        node: spec.and_then(|s| s.node_name.clone()),
     }
 }
 
@@ -60,23 +105,51 @@ pub fn pod_row(pod: &k8s_openapi::api::core::v1::Pod, now: chrono::DateTime<chro
 /// # Errors
 /// Mapped [`K8xError`] with actionable hint on API failures.
 pub async fn list_pod_rows(conn: &ClusterConnection, req: &ListRequest) -> Result<Vec<PodRow>, K8xError> {
-    let _ = (conn, req);
-    Err(K8xError::K8s {
-        code: k8x_core::K8sErrorCode::Unknown,
-        reason: "CS-02 stub: list_pod_rows not implemented".into(),
-        hint: String::new(),
-    })
+    let client = conn.client().clone(); // Client is a cheap Arc clone
+    let effective_ns: Option<String> = if req.all_namespaces {
+        None
+    } else {
+        Some(
+            req.namespace
+                .clone()
+                .unwrap_or_else(|| conn.default_namespace().to_owned()),
+        )
+    };
+
+    let pods: Api<Pod> = match &effective_ns {
+        Some(ns) => Api::namespaced(client, ns),
+        None => Api::all(client),
+    };
+
+    let mut lp = ListParams::default();
+    if let Some(sel) = &req.label_selector {
+        lp = lp.labels(sel);
+    }
+    if let Some(field) = &req.field_selector {
+        lp = lp.fields(field);
+    }
+    if let Some(limit) = req.limit {
+        lp = lp.limit(limit);
+    }
+
+    let list = pods
+        .list(&lp)
+        .await
+        .map_err(|e| map_kube_error(&e, "list", "pods", effective_ns.as_deref()))?;
+
+    let now = Timestamp::now();
+    Ok(list.items.iter().map(|p| pod_row(p, now)).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{TimeZone, Utc};
-    use k8s_openapi::api::core::v1::Pod;
     use serde_json::json;
 
-    fn now() -> chrono::DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 10, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        "2026-11-10T12:00:00Z"
+            .parse::<Timestamp>()
+            .expect("test-only fixed timestamp")
     }
 
     fn pod_from(json: serde_json::Value) -> Pod {
