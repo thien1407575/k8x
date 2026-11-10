@@ -1,0 +1,9 @@
+# nextest profiles — `default` cho `just check`, `integration` cho `just it` (kind, K8X_E2E=1).
+[profile.default]
+fail-fast = true
+
+[profile.integration]
+# Cluster tests are slower and must not retry silently (flake hiding).
+retries = 0
+fail-fast = false
+slow-timeout = { period = "120s" }
