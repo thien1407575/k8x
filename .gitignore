@@ -41,3 +41,6 @@ ui/dist/
 
 # OpenSpec / agent local state (openspec/ changes + specs ĐƯỢC commit)
 .opencode/*.local*
+
+# Test fixtures are FAKE data with leak markers — must be committed (CS-01 lesson).
+!crates/*/tests/fixtures/**
