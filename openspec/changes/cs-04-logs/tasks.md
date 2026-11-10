@@ -33,3 +33,9 @@ just kind-up && just it logs
 - [x] Không unwrap/expect trong src; log content không vào tracing/audit
 - [x] CLI: exit codes đúng; `-f` dừng sạch bằng Ctrl+C (exit 0) — code path select!+ctrl_c như CS-03; trên Windows không gửi được Ctrl+C từ bash → "manual check needed" (EVD-cs-04-1)
 - [x] Evidence đủ, PR template (Zone B)
+
+## Review notes (Claude)
+- Fixed: `println!` in log callback panicked on closed stdout (`k8x logs pod | head`) → `emit_log_line` (writeln!, exit 0 on EPIPE). Verified exit 0.
+- Ctrl+C: single-shot `select!` (listener created once) — OK; exit-0 on Ctrl+C still MANUAL CHECK NEEDED on Windows.
+- Test edit `planned_commands_report_not_implemented` (logs→apply) is legitimate: `logs` is now implemented.
+- Follow-up (security, Medium): `AsyncBufReadExt::lines()` buffers an entire line — a pod emitting a huge line without newline can exhaust memory. Add a max line length (e.g. 1 MiB, truncate + marker) in a later change; frozen interface unchanged.

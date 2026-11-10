@@ -225,7 +225,7 @@ async fn run_logs(args: &[String]) -> i32 {
     if req.follow {
         // No spawned task: the pinned future is polled inside select!, so
         // Ctrl+C simply drops it (same pattern as get --watch, CS-03).
-        let stream = stream_logs(&conn, &req, |line| println!("{line}"));
+        let stream = stream_logs(&conn, &req, emit_log_line);
         tokio::pin!(stream);
         tokio::select! {
             result = &mut stream => match result {
@@ -238,7 +238,7 @@ async fn run_logs(args: &[String]) -> i32 {
             signal = tokio::signal::ctrl_c() => match signal {
                 Ok(()) => {
                     // Leading \n keeps the line clear of the shell's ^C echo.
-                    println!("\nlog stream stopped");
+                    let _ = writeln!(std::io::stdout().lock(), "\nlog stream stopped");
                     EXIT_OK
                 }
                 Err(e) => {
@@ -248,7 +248,7 @@ async fn run_logs(args: &[String]) -> i32 {
             },
         }
     } else {
-        match stream_logs(&conn, &req, |line| println!("{line}")).await {
+        match stream_logs(&conn, &req, emit_log_line).await {
             Ok(()) => EXIT_OK,
             Err(e) => {
                 // K8xError messages are already actionable (design.md table).
@@ -256,6 +256,16 @@ async fn run_logs(args: &[String]) -> i32 {
                 EXIT_RUNTIME
             }
         }
+    }
+}
+
+/// Print one log line. `println!` would panic when stdout is closed
+/// (`k8x logs pod | head`); the frozen `on_line: FnMut(&str)` callback cannot
+/// signal "stop", so a closed reader ends the process cleanly with exit 0 —
+/// the conventional CLI behaviour on EPIPE.
+fn emit_log_line(line: &str) {
+    if writeln!(std::io::stdout().lock(), "{line}").is_err() {
+        std::process::exit(EXIT_OK);
     }
 }
 
