@@ -1,0 +1,34 @@
+# Guard: zone-guard + test-integrity (DEV-WORKFLOW §2, §6.3).
+# Tách riêng để chạy lại khi gắn/bỏ label "integrity-ack" mà không chạy lại build Rust/UI.
+# Dữ liệu PR chỉ đi qua env: (chống script injection).
+name: guard
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: zone-guard
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+        run: bash scripts/ci/zone-guard.sh "$BASE_REF" "$HEAD_BRANCH"
+      - name: test-integrity
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+          INTEGRITY_ACK: ${{ contains(github.event.pull_request.labels.*.name, 'integrity-ack') }}
+        run: bash scripts/ci/test-integrity.sh "$BASE_REF"

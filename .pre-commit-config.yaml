@@ -1,0 +1,22 @@
+# pre-commit — https://pre-commit.com  (cài: pipx install pre-commit && pre-commit install)
+# Sau khi cài: `pre-commit autoupdate` để lấy version mới nhất rồi review diff.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1 # latest release lúc tạo (2026-11-09)
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt --check
+        entry: bash -c '[ ! -f Cargo.toml ] || cargo fmt --all --check'
+        language: system
+        types: [rust]
+        pass_filenames: false
+      - id: zone-guard
+        name: zone-guard (so với origin/main)
+        entry: bash -c 'git rev-parse --verify -q origin/main >/dev/null || exit 0; bash scripts/ci/zone-guard.sh origin/main'
+        language: system
+        pass_filenames: false
+        stages: [pre-push]

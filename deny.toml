@@ -1,0 +1,43 @@
+# cargo-deny — DEV-WORKFLOW §4.4. Chạy: `cargo deny check` (qua `just check` và CI).
+# ⚠️ Schema cargo-deny thay đổi theo version; chạy `cargo deny check` lần đầu khi có workspace và chỉnh theo cảnh báo.
+
+[graph]
+all-features = true
+
+[advisories]
+# Mặc định cargo-deny (bản mới) đã deny vulnerability/unmaintained; chỉ ghi rõ ngoại lệ ở đây, kèm lý do + hạn.
+yanked = "deny"
+ignore = [
+  { id = "RUSTSEC-2024-0436", reason = "paste: proc-macro bắc cầu qua tauri-specta/tauri-macros; unmaintained nhưng KHÔNG có lỗ hổng; xem xét lại trước 2027-06-30 hoặc khi upstream thay thế" },
+  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: bắc cầu qua derive chain (specta/tauri); unmaintained, không lỗ hổng known; đánh giá lại ở spike P3 (trước 2027-06-30)" },
+]
+
+[licenses]
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "Unicode-3.0",
+  "MPL-2.0",
+  "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path-dep nội bộ workspace (k8x-core = { path = ... }) không phải wildcard registry — cho phép.
+allow-wildcard-paths = true
+# Crate mới phải được người duyệt (chống hallucinated/typosquat dependency); cấm crate cụ thể ở đây nếu cần.
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

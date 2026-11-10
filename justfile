@@ -1,0 +1,52 @@
+# k8x task runner — https://github.com/casey/just
+# Cài: cargo install just  (hoặc winget install Casey.Just / brew install just)
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set windows-shell := ["bash", "-euo", "pipefail", "-c"]
+
+kubeconfig := justfile_directory() / ".tmp" / "kubeconfig"
+base := env_var_or_default("BASE_REF", "origin/main")
+
+default:
+    @just --list
+
+# fmt + clippy + test + cargo-deny (Rust) + regen TS bindings
+check: gen-types
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo nextest run --workspace --locked
+    cargo deny check
+
+# Sinh ui/src/lib/bindings.ts từ IPC contract (tauri-specta, DECISIONS #4)
+gen-types:
+    cargo run -q -p k8x-app --bin k8x-bindings --locked
+
+# typecheck + lint + test (UI)
+ui-check:
+    pnpm -C ui exec tsc --noEmit
+    pnpm -C ui lint
+    pnpm -C ui test --run
+
+# zone-guard + test-integrity so với BASE_REF (mặc định origin/main)
+guard:
+    bash scripts/ci/zone-guard.sh {{base}}
+    bash scripts/ci/test-integrity.sh {{base}}
+
+# Tạo cluster kind cho test; kubeconfig riêng ở .tmp/ (không đụng ~/.kube)
+kind-up:
+    mkdir -p .tmp
+    kind create cluster --name k8x-test --kubeconfig {{kubeconfig}}
+    @echo "KUBECONFIG={{kubeconfig}}"
+
+kind-down:
+    kind delete cluster --name k8x-test --kubeconfig {{kubeconfig}}
+
+# Integration test trên kind: just it <filter>
+it filter="":
+    KUBECONFIG={{kubeconfig}} cargo nextest run --workspace --locked --profile integration {{filter}}
+
+# Cài tool dev (một lần)
+setup:
+    cargo install --locked cargo-nextest cargo-deny rust-analyzer-mcp rust-docs-mcp
+    npm install -g @fission-ai/openspec@1.16.1   # pin (DEV-WORKFLOW §4.1); nâng = PR riêng + review file sinh trong .claude/.opencode
+    @echo "Cài thêm: kind, gitleaks, pre-commit (xem docs/vi/DEV-WORKFLOW.md §5)"

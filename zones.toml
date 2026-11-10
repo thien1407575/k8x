@@ -1,0 +1,61 @@
+# k8x risk zones — nguồn duy nhất cho scripts/ci/zone-guard.sh (và tham chiếu khi sửa .github/CODEOWNERS).
+# Xem docs/vi/DEV-WORKFLOW.md §2. File này là Zone A: chỉ maintainer/security owner sửa.
+#
+# Cú pháp glob: so khớp bash [[ path == pattern ]]; "*" khớp cả "/" (nên "dir/*" = mọi thứ bên trong dir).
+# Mỗi pattern một dòng, đặt trong dấu ngoặc kép.
+
+[zone_a]
+# Model giá rẻ (branch ai/oc/*) KHÔNG được sửa. Cần Claude security-reviewer + người duyệt.
+paths = [
+  "crates/k8x-kube/src/auth/*",
+  "crates/k8x-kube/src/kubeconfig/*",
+  "crates/k8x-agent/src/policy/*",
+  "crates/k8x-agent/src/approval/*",
+  "crates/k8x-store/*",
+  "crates/k8x-config/*",
+  "crates/k8x-mcp/src/http/*",
+  "crates/k8x-app/capabilities/*",
+  "crates/k8x-app/tauri.conf.json",
+  "crates/k8x-plugin-host/src/broker/*",
+  "crates/k8x-term/src/sensitive/*",
+  "*redact*",
+  ".github/*",
+  ".claude/*",
+  ".opencode/*",
+  ".devcontainer/*",
+  "scripts/ci/*",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "docs/agent/*",
+  "docs/vi/PRINCIPLES.md",
+  "opencode.json",
+  ".mcp.json",
+  ".pr_agent.toml",
+  "zones.toml",
+  "deny.toml",
+  "rust-toolchain.toml",
+  "SECURITY.md",
+]
+
+[zone_b]
+# Model giá rẻ làm trên interface cố định; Claude review + người duyệt.
+paths = [
+  "crates/k8x-core/*",
+  "crates/k8x-kube/*",
+  "crates/k8x-registry/*",
+  "crates/k8x-agent/*",
+  "crates/k8x-mcp/*",
+  "crates/k8x-acp/*",
+  "crates/k8x-helm/*",
+  "crates/k8x-metrics/*",
+  "crates/k8x-intent/*",
+  "crates/k8x-term/*",
+  "crates/k8x-plugin-host/*",
+  "crates/k8x-app/src/*",
+  "Cargo.toml",
+  "Cargo.lock",
+  "ui/package.json",
+  "ui/pnpm-lock.yaml",
+]
+
+# Mọi path còn lại = Zone C (ui/, k8x-cli, xtask/, docs/, tests bổ sung...).
