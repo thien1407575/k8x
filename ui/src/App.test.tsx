@@ -1,22 +1,67 @@
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+/**
+ * CS-05 acceptance test — App workbench in mock mode
+ * (openspec/changes/cs-05-ipc-ui-pods/design.md §Acceptance tests).
+ *
+ * The `listPods` failure path is injected through a partial vi.mock so the
+ * error-state test can assert the actionable hint is rendered verbatim (D7).
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import App from "./App";
 
-describe("App scaffold shell", () => {
-  it("renders the k8x titlebar", () => {
+const flags = vi.hoisted(() => ({ failListPods: false }));
+
+vi.mock("./lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/api")>();
+  return {
+    ...actual,
+    listPods: (...args: Parameters<typeof actual.listPods>) =>
+      flags.failListPods
+        ? Promise.reject({
+            kind: "k8s",
+            code: 403,
+            reason: "Forbidden",
+            hint: "check RBAC: your user needs `list` on `pods` — verify with `kubectl auth can-i list pods`",
+          })
+        : actual.listPods(...args),
+  };
+});
+
+afterEach(() => {
+  flags.failListPods = false;
+});
+
+async function selectContext(name: string) {
+  const picker = await screen.findByTestId("context-picker");
+  fireEvent.change(picker, { target: { value: name } });
+}
+
+describe("App workbench (mock mode)", () => {
+  it("keeps the k8x titlebar", () => {
     render(<App />);
-    const logo = screen.getByTestId("titlebar-logo");
-    expect(logo.textContent).toContain("k8x");
+    expect(screen.getByTestId("titlebar-logo").textContent).toContain("k8x");
   });
 
-  it("shows the P0 scaffold heading and planned slices", () => {
+  it("loads contexts into the picker on mount", async () => {
     render(<App />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("scaffold P0");
-    expect(screen.getByText(/CS-01/)).toBeTruthy();
+    const picker = await screen.findByTestId("context-picker");
+    expect(picker.textContent).toContain("kind-k8x-test");
+    expect((picker as HTMLSelectElement).options.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("renders statusbar with core state", () => {
+  it("connects on context select and shows the pods table", async () => {
     render(<App />);
-    expect(screen.getByText("● core ready")).toBeTruthy();
+    await selectContext("prod-eu-west");
+    await screen.findByTestId("pods-table");
+    expect(await screen.findByText("checkout-api-7d9f8b6c4-x2k9p")).toBeTruthy();
+  });
+
+  it("renders the actionable hint when the api fails", async () => {
+    flags.failListPods = true;
+    render(<App />);
+    await selectContext("prod-eu-west");
+    const errorState = await screen.findByTestId("error-state");
+    expect(errorState.textContent).toContain("check RBAC");
+    expect(errorState.textContent).toContain("403");
   });
 });

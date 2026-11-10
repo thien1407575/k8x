@@ -10,3 +10,10 @@ publish = false
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+# CS-05 wire tests live here because k8x-app cannot have test targets on
+# Windows (tauri#14580) — dev-only, no production dependency direction change.
+k8x-app = { path = "../k8x-app" }
+k8x-kube = { path = "../k8x-kube" }
+specta = { workspace = true }

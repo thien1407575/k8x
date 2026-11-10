@@ -1879,8 +1879,11 @@ dependencies = [
 name = "k8x-core"
 version = "0.1.0"
 dependencies = [
+ "k8x-app",
+ "k8x-kube",
  "serde",
  "serde_json",
+ "specta",
  "thiserror 2.0.21",
 ]
 
