@@ -2,6 +2,7 @@
 
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::kubeconfig::{self, ContextInfo};
+use k8x_kube::logs::{LogRequest, stream_logs};
 use k8x_kube::resources::{ListRequest, PodRow, list_pod_rows};
 use k8x_kube::watch::{ResourceEvent, ResourceEventKind, watch_pods};
 use std::io::Write as _;
@@ -27,7 +28,8 @@ pub async fn run(args: Vec<String>) -> i32 {
         }
         "contexts" => run_contexts(rest),
         "get" => run_get(rest).await,
-        cmd @ ("logs" | "apply" | "doctor" | "mcp" | "acp") => {
+        "logs" => run_logs(rest).await,
+        cmd @ ("apply" | "doctor" | "mcp" | "acp") => {
             eprintln!(
                 "`k8x {cmd}` is not implemented yet — scheduled by the P0/P1 plan (see docs/vi/PLAN.md §6)."
             );
@@ -184,6 +186,158 @@ fn kind_label(kind: ResourceEventKind) -> &'static str {
         ResourceEventKind::Modified => "MODIFIED",
         ResourceEventKind::Deleted => "DELETED",
     }
+}
+
+/// `k8x logs POD [...]` — CS-04. Prints raw log lines to stdout (like
+/// kubectl; log content is untrusted data and never enters app logs).
+/// `-f/--follow` runs until Ctrl+C: `stream_logs` is dropped by `select!`
+/// (clean stop, exit 0).
+async fn run_logs(args: &[String]) -> i32 {
+    let parsed = match parse_logs_args(args) {
+        Ok(p) => p,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return EXIT_USAGE;
+        }
+    };
+
+    let conn = match ClusterConnection::connect(parsed.context.as_deref()).await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("connect failed: {e}");
+            return EXIT_RUNTIME;
+        }
+    };
+
+    let req = LogRequest {
+        namespace: parsed
+            .namespace
+            .unwrap_or_else(|| conn.default_namespace().to_owned()),
+        pod: parsed.pod,
+        container: parsed.container,
+        tail: parsed.tail,
+        follow: parsed.follow,
+        previous: parsed.previous,
+        since_secs: parsed.since_secs,
+        timestamps: parsed.timestamps,
+    };
+
+    if req.follow {
+        // No spawned task: the pinned future is polled inside select!, so
+        // Ctrl+C simply drops it (same pattern as get --watch, CS-03).
+        let stream = stream_logs(&conn, &req, |line| println!("{line}"));
+        tokio::pin!(stream);
+        tokio::select! {
+            result = &mut stream => match result {
+                Ok(()) => EXIT_OK,
+                Err(e) => {
+                    eprintln!("k8x logs failed: {e}");
+                    EXIT_RUNTIME
+                }
+            },
+            signal = tokio::signal::ctrl_c() => match signal {
+                Ok(()) => {
+                    // Leading \n keeps the line clear of the shell's ^C echo.
+                    println!("\nlog stream stopped");
+                    EXIT_OK
+                }
+                Err(e) => {
+                    eprintln!("cannot listen for Ctrl+C: {e}");
+                    EXIT_RUNTIME
+                }
+            },
+        }
+    } else {
+        match stream_logs(&conn, &req, |line| println!("{line}")).await {
+            Ok(()) => EXIT_OK,
+            Err(e) => {
+                // K8xError messages are already actionable (design.md table).
+                eprintln!("k8x logs failed: {e}");
+                EXIT_RUNTIME
+            }
+        }
+    }
+}
+
+struct LogsArgs {
+    pod: String,
+    namespace: Option<String>,
+    container: Option<String>,
+    tail: Option<u32>,
+    follow: bool,
+    previous: bool,
+    timestamps: bool,
+    since_secs: Option<i64>,
+    context: Option<String>,
+}
+
+/// Pure flag parser — unit-testable, no I/O. `Err` = usage message.
+fn parse_logs_args(args: &[String]) -> Result<LogsArgs, String> {
+    let mut out = LogsArgs {
+        pod: String::new(),
+        namespace: None,
+        container: None,
+        tail: None,
+        follow: false,
+        previous: false,
+        timestamps: false,
+        since_secs: None,
+        context: None,
+    };
+    let mut pod: Option<String> = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut need = |flag: &str| -> Result<String, String> {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("flag `{flag}` requires a value"))
+        };
+        match arg.as_str() {
+            "-n" | "--namespace" => out.namespace = Some(need(arg)?),
+            "-c" | "--container" => out.container = Some(need(arg)?),
+            "--context" => out.context = Some(need(arg)?),
+            "--tail" => {
+                let v = need(arg)?;
+                out.tail = Some(
+                    v.parse::<u32>()
+                        .map_err(|_| format!("`--tail` needs a number, got `{v}`"))?,
+                );
+            }
+            "--since" => {
+                let v = need(arg)?;
+                out.since_secs = Some(
+                    v.parse::<i64>()
+                        .map_err(|_| format!("`--since` needs a number of seconds, got `{v}`"))?,
+                );
+            }
+            "-f" | "--follow" => out.follow = true,
+            "--previous" => out.previous = true,
+            "--timestamps" => out.timestamps = true,
+            other if other.starts_with('-') => {
+                return Err(format!(
+                    "unknown option `{other}` for `k8x logs` — supported: -n/--namespace, -c/--container, --tail N, -f/--follow, --previous, --timestamps, --since SECS, --context"
+                ));
+            }
+            _ => {
+                if pod.is_some() {
+                    return Err(format!(
+                        "unexpected extra argument `{arg}` — usage: k8x logs POD [OPTIONS]"
+                    ));
+                }
+                pod = Some(arg.clone());
+            }
+        }
+    }
+    out.pod = match pod {
+        Some(p) => p,
+        None => {
+            return Err(
+                "missing pod name — usage: k8x logs POD [-n NS] [-c C] [--tail N] [-f/--follow] [--previous] [--timestamps] [--since SECS] [--context CTX]"
+                    .to_owned(),
+            )
+        }
+    };
+    Ok(out)
 }
 
 struct GetArgs {
@@ -430,7 +584,7 @@ fn print_help() {
     println!(
         "k8x {} — Kubernetes IDE (CLI surface)\n\n\
          USAGE:\n    k8x <COMMAND> [OPTIONS]\n\n\
-         COMMANDS:\n    version          Print version\n    contexts         List kubeconfig contexts [--json]  (CS-01)\n    get pods         List pods [-n NS|-A] [-l SEL] [--limit N] [--context CTX] [--json]\n                     ... or watch them live: [-n NS|-A] [-l SEL] --watch  (CS-03)\n    logs             Stream pod logs                    (P1)\n    apply            Dry-run/apply manifests            (P1)\n    doctor           Diagnose local setup               (P1)\n    mcp              Run k8x as MCP server              (P3)\n    acp              Run k8x as ACP agent               (P3)\n    help             This message\n\n\
+         COMMANDS:\n    version          Print version\n    contexts         List kubeconfig contexts [--json]  (CS-01)\n    get pods         List pods [-n NS|-A] [-l SEL] [--limit N] [--context CTX] [--json]\n                     ... or watch them live: [-n NS|-A] [-l SEL] --watch  (CS-03)\n    logs             Stream pod logs POD [-n NS] [-c C] [--tail N] [-f/--follow]\n                     [--previous] [--timestamps] [--since SECS] [--context CTX]  (CS-04)\n    apply            Dry-run/apply manifests            (P1)\n    doctor           Diagnose local setup               (P1)\n    mcp              Run k8x as MCP server              (P3)\n    acp              Run k8x as ACP agent               (P3)\n    help             This message\n\n\
          CONTEXT:\n    Reads KUBECONFIG (multi-path merge, kubectl semantics) or ~/.kube/config.\n    Credentials never leave the machine; output contains names/URLs only.",
         env!("CARGO_PKG_VERSION")
     );
@@ -447,7 +601,8 @@ mod tests {
 
     #[tokio::test]
     async fn planned_commands_report_not_implemented() {
-        assert_eq!(run(vec!["logs".into()]).await, EXIT_NOT_IMPLEMENTED);
+        // `logs` left this list in CS-04 (now implemented).
+        assert_eq!(run(vec!["apply".into()]).await, EXIT_NOT_IMPLEMENTED);
         assert_eq!(run(vec!["mcp".into()]).await, EXIT_NOT_IMPLEMENTED);
     }
 
@@ -536,5 +691,55 @@ mod tests {
         assert_eq!(kind_label(ResourceEventKind::Applied), "APPLIED");
         assert_eq!(kind_label(ResourceEventKind::Modified), "MODIFIED");
         assert_eq!(kind_label(ResourceEventKind::Deleted), "DELETED");
+    }
+
+    // --- CS-04: logs ---
+
+    #[test]
+    fn logs_args_parses_pod_and_all_flags() {
+        let a = parse_logs_args(&s(&[
+            "api-123",
+            "-n",
+            "checkout",
+            "-c",
+            "api",
+            "--tail",
+            "50",
+            "-f",
+            "--previous",
+            "--timestamps",
+            "--since",
+            "600",
+            "--context",
+            "staging",
+        ]))
+        .expect("valid");
+        assert_eq!(a.pod, "api-123");
+        assert_eq!(a.namespace.as_deref(), Some("checkout"));
+        assert_eq!(a.container.as_deref(), Some("api"));
+        assert_eq!(a.tail, Some(50));
+        assert!(a.follow && a.previous && a.timestamps);
+        assert_eq!(a.since_secs, Some(600));
+        assert_eq!(a.context.as_deref(), Some("staging"));
+    }
+
+    #[test]
+    fn logs_args_defaults_to_plain_tail() {
+        let a = parse_logs_args(&s(&["solo"])).expect("valid");
+        assert_eq!(a.pod, "solo");
+        assert!(a.namespace.is_none() && a.container.is_none());
+        assert_eq!(a.tail, None, "no --tail = all lines (kubectl parity)");
+        assert!(!a.follow && !a.previous && !a.timestamps);
+        assert_eq!(a.since_secs, None);
+    }
+
+    #[test]
+    fn logs_args_rejects_bad_input() {
+        assert!(parse_logs_args(&s(&[])).is_err()); // missing pod
+        assert!(parse_logs_args(&s(&["a", "b"])).is_err()); // extra positional
+        assert!(parse_logs_args(&s(&["p", "--tail", "abc"])).is_err()); // bad number
+        assert!(parse_logs_args(&s(&["p", "--since", "xyz"])).is_err()); // bad number
+        assert!(parse_logs_args(&s(&["p", "-n"])).is_err()); // missing value
+        assert!(parse_logs_args(&s(&["p", "--bogus"])).is_err()); // unknown flag
     }
 }
