@@ -17,7 +17,7 @@ Templates: `docs/agent/templates/feature.md`, `docs/agent/templates/ui-ux.md`.
 1. **Design phase:** a designer agent (OpenCode, docs only — no code, no cargo) writes `feature.md` (+ `ui-ux.md` if `ui/` is touched), grounded in `proposal.md`/`design.md`/`tasks.md`, the committed acceptance tests, `docs/vi/design/ui-shell.md` and `docs/vi/design/ipc-contract.md`.
 2. **Review phase:** Claude reviews and writes `design-review.md`. A doc that contradicts committed acceptance tests or frozen interfaces is a **blocking spec issue** (replan the change) — never approved, never "fixed" by the implementer.
 3. **Approval is bound to a commit:** `Reviewed-Commit` = the last commit touching `feature.md`/`ui-ux.md`. Any later edit to those files voids the approval (re-review).
-4. **Build phase:** implementers start only when `design-review.md` says `VERDICT: APPROVED` and the SHA matches. The approved docs are part of the spec: behaviour not described there is out of scope.
+4. **Build phase:** implementers start only when `design-review.md` says `VERDICT: APPROVED` and the SHA matches. Enforcement today is the maintainer's local worker script (outside the repo); in-repo enforcement (Zone A protection of `design-review.md` + CI SHA check) is a planned follow-up. Until then, an `ai/oc/*` agent MUST NOT create or edit `design-review.md`. The approved docs are part of the spec: behaviour not described there is out of scope.
 
 ## Lifecycle
 

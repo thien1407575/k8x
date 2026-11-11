@@ -110,7 +110,7 @@ flowchart LR
 - **Mọi change còn phải code** (CS-04 vòng sửa, CS-05 trở đi) phải có `feature.md` — hành vi đánh số B1..Bn map tới test, luồng, trạng thái, lỗi, out of scope — và `ui-ux.md` nếu chạm `ui/` — vị trí trong shell, mockup ASCII, component, đủ trạng thái loading/empty/error/disconnected, bàn phím/a11y. Template: `docs/agent/templates/feature.md`, `docs/agent/templates/ui-ux.md`.
 - **Người viết:** OpenCode (model rẻ) ở chế độ designer — chỉ sửa doc, không chạy cargo. **Người duyệt:** Claude, ghi `design-review.md` với `VERDICT: APPROVED | CHANGES REQUIRED` + `Reviewed-Commit: <sha>` (SHA commit cuối chạm feature.md/ui-ux.md; sửa doc sau đó → duyệt lại).
 - Doc mâu thuẫn acceptance test / interface đã frozen → **lỗi spec, chặn** (lập lại change); không duyệt, không để implementer tự "sửa".
-- Script worker từ chối chạy khi chưa có `APPROVED` khớp SHA.
+- Script worker từ chối chạy khi chưa có `APPROVED` khớp SHA — hiện là script cục bộ ngoài repo của maintainer. ⏳ Cưỡng chế trong repo: đưa `openspec/changes/*/design-review.md` vào Zone A (`zones.toml`) + check SHA trong `scripts/ci` — change Zone A riêng (follow-up security review 2026-11-12). Tới lúc đó agent `ai/oc/*` KHÔNG được tạo/sửa `design-review.md`.
 - Doc nền cho mọi change UI: `docs/vi/design/ui-shell.md`, `docs/vi/design/ipc-contract.md` (viết + duyệt trước CS-05).
 
 ### 3.1 Spec task — OpenSpec change `openspec/changes/<id>/`

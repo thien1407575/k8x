@@ -17,7 +17,7 @@
 | CS-07 | Settings L1: config IPC + Settings UI 2 chiều | A+C | CS-05 | ⏳ | — |
 | CS-08 | Describe + Events + Inspector (activity) | B+C | CS-05 | ⏳ | — |
 | CS-09 | YAML view/edit + dry-run diff + SSA apply | B+C | CS-08 | ⏳ | — |
-| CS-10 | Exec terminal (portable-pty + xterm.js + SessionManager) | B+C | CS-05 | ⏳ | — |
+| CS-10 | Exec terminal (portable-pty + xterm.js + SessionManager). **Câu hỏi spec chặn:** cơ chế pin context terminal vs DECISIONS #29 (file kubeconfig tạm chứa credential = sửa đổi #29 qua Zone A) | B+C | CS-05 | ⏳ | — |
 | CS-11 | Port-forward + statusbar badge | B+C | CS-10 | ⏳ | — |
 | CS-12 | Mutations có confirm: delete/scale/restart + RBAC check | A+B+C | CS-09 | ⏳ | — |
 | CS-13a | **Discovery + bảng generic mọi kind (gồm CRD, printer columns)** — tách từ CS-13 theo UXR-26/28: aggregated discovery có cache, server-side Table API, không tải trước, ngân sách hiệu năng (CRD lag ở Freelens là pain point đã xác nhận) | B+C | CS-05 | ⏳ | — |
