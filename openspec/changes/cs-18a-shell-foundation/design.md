@@ -44,7 +44,7 @@ pub async fn server_version(conn: &ClusterConnection, timeout: Duration) -> Resu
 2. Hết giờ → `K8xError::K8s { code: Unknown, reason: "timeout", hint: "no response from the API server within <N>s — check VPN/proxy, cluster health, or a pending exec-plugin login" }` (N = `timeout.as_secs()`; test chỉ kiểm `reason` + hint khác rỗng).
 3. Lỗi kube → `error::map_kube_error(&e, "get", "/version", None)` (bất biến CS-02: không body/`Status.message`).
 4. `sanitize_version(&info)` `None` → `K8xError::K8s { code: Unknown, reason: "invalid version response", hint: "the API server returned no usable version — retry; if it persists, check the server URL" }`.
-5. Không log gì ngoài `tracing::debug!(cluster = %conn.cluster_id())` (tuỳ chọn). Không retry.
+5. **Không log** (k8x-kube không có dependency `tracing`; không thêm). Không retry.
 
 ### Rust — `crates/k8x-app/src/commands.rs` (stub đã commit, đã đăng ký trong `lib.rs`, bindings đã regen)
 
@@ -165,6 +165,15 @@ Tauri: `unwrap(commands.clusterServerVersion(clusterId))` (rethrow `IpcError` ng
 9. **Phím** (listener `keydown` trên `window`, đăng ký 1 lần, gỡ khi unmount): `Alt+ArrowLeft`/`Alt+ArrowRight` (không Ctrl/Meta/Shift) → **luôn `preventDefault()`** (WebView2 coi là back/forward của trang → reload → `on_page_load` dừng mọi watch) rồi `navigateBack`/`navigateForward`; `Ctrl|Cmd+J` (không Shift/Alt) → `preventDefault` + `toggleZone bottom`; `Ctrl|Cmd+Shift+Y` → `preventDefault` + `toggleZone right`. So khớp `event.key` không phân biệt hoa thường. Binding cứng tới khi có registry (CS-16), như CS-06.
 10. **Banner version:** khi `pinned` đổi → `serverVersion(pinned.id)`; bỏ kết quả trễ của cluster cũ. Trong pill `Connected` (và `Reconnecting`) thêm `<span data-testid="banner-version">`: đang tải `v…`; OK → `gitVersion` (text); lỗi → `—` với `title` = lý do (k8s → `hint`, khác → `message`, không rõ → `unknown error`) và `aria-label="Server version unavailable: <lý do>"`. Lỗi version **không** đổi trạng thái banner. `banner-pill` vẫn duy nhất.
 
+## Câu hỏi mở cho architect (không chặn implement — mặc định là phương án đã freeze ở trên)
+
+1. **macOS back/forward:** ui-shell §6.3 ghi macOS = `Ctrl+-` / `Ctrl+Shift+-`; CS-18a freeze `Alt+←/→` trên mọi OS + luôn `preventDefault` ⇒ trên macOS chặn Option+← (nhảy từ) trong ô filter. Đề xuất: ghi nhận là lệch tạm tới CS-16 (registry + binding theo OS), hoặc miễn trừ target editable chỉ trên macOS (test hiện dispatch trên `window` nên vẫn xanh).
+2. **Close all** giữ tab pinned + tab session sống (kiểu VS Code) — xác nhận.
+3. **Ẩn zone dừng watch** của tab live trong zone đó (theo R5) — user có thể bất ngờ; xác nhận hoặc chuyển sang "giữ watch khi ẩn".
+4. **Filter reset** khi tab live đổi (không nhớ filter per tab ở CS-18a; view có tên/persist = CS-06b/CS-07).
+5. **`/version` không gate `Connected`** (lệch #1) — chốt lại ở CS-18b.
+6. Đổi context **không disconnect** connection cũ trong Rust (có từ CS-05/06): tab stale không tốn watch nhưng connection vẫn giữ; chính sách dọn connection (LRU/idle) chưa có CS.
+
 ## Threat model (Zone B)
 
 | Mối đe doạ | Biện pháp |
@@ -197,5 +206,5 @@ Tauri: `unwrap(commands.clusterServerVersion(clusterId))` (rethrow `IpcError` ng
 | `ui/src/lib/shell/layout.test.ts` | 7 | **đỏ 6**; xanh 1 (input rác → initial) |
 | `ui/src/components/shell/TabStrip.test.tsx` | 10 | **đỏ 10** |
 | `ui/src/lib/api.version.test.ts` | 2 | **đỏ 2** |
-| `ui/src/App.shell.test.tsx` | 11 | **đỏ 11** |
+| `ui/src/App.shell.test.tsx` | 14 | **đỏ 14** |
 | CS-05/06 cũ (`App.test.tsx`, `App.live.test.tsx`, …, `wire.rs`, `wire_watch.rs`) | — | xanh, phải giữ xanh |

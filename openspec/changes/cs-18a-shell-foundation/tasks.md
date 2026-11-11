@@ -47,7 +47,7 @@ cargo nextest run -p k8x-kube -p k8x-core --locked -E 'binary(server_version) | 
 just gen-types && git diff --exit-code ui/src/lib/bindings.ts
 pnpm -C ui exec vitest --run src/lib/shell src/components/shell src/lib/api.version.test.ts src/App
 just check && just ui-check && BASE_REF=44769bb just guard
-just kind-up && pnpm -C ui tauri dev    # thủ công: banner version thật (EVD-3) — không có `just it` mới
+just kind-up && pnpm -C ui build && KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app    # thủ công: banner version thật (EVD-3, như EVD-cs-05-1) — không có `just it` mới
 ```
 
 ## Trạng thái test lúc commit `[red]`
@@ -61,15 +61,15 @@ just kind-up && pnpm -C ui tauri dev    # thủ công: banner version thật (EV
 | `ui/src/lib/shell/layout.test.ts` | 7 | **đỏ 6**; xanh 1 |
 | `ui/src/components/shell/TabStrip.test.tsx` | 10 | **đỏ 10** |
 | `ui/src/lib/api.version.test.ts` | 2 | **đỏ 2** |
-| `ui/src/App.shell.test.tsx` | 11 | **đỏ 11** |
+| `ui/src/App.shell.test.tsx` | 14 | **đỏ 14** |
 | Toàn bộ test cũ | Rust 140 · UI 103 | xanh, phải giữ xanh |
 
-Tổng: Rust 150 test (10 đỏ) · UI 178 test (62 đỏ).
+Tổng: Rust 150 test (10 đỏ) · UI 181 test (65 đỏ).
 
 ## Constraints
 
 - Không `unwrap`/`expect`/`panic!`/`unsafe` trong src; không `#[allow]` mới.
-- Không log version payload/body/token; `tracing` chỉ cluster id.
+- Không log gì ở `version.rs` (không thêm `tracing`); không bao giờ log payload/body/token.
 - Bounds: `/version` timeout 10 s, version ≤ 64 ký tự ASCII graphic; ≤ 20 tab/zone; history ≤ 50; layout restore: tên ≤ 253, target ≤ 512.
 - UI: chỉ `lib/api.ts` chạm Tauri; không `dangerouslySetInnerHTML`; màu qua token (eslint C1); mọi phần tử tương tác là `<button>` thật, dùng được 100% bằng bàn phím.
 - Mock mode không network.
