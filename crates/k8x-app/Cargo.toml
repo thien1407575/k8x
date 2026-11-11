@@ -36,7 +36,7 @@ k8x-kube = { path = "../k8x-kube" }
 tauri = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 tracing = { workspace = true }
 specta = { workspace = true }
 specta-typescript = { workspace = true }
