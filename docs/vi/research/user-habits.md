@@ -149,6 +149,19 @@ Giới hạn kỹ thuật (để chốt ở CS-16 design): index tên object l�
 8. **Áp dụng cho mọi kind**, kể cả CRD (field selector chỉ những field CRD khai báo `selectableFields`; còn lại tự chuyển thành lọc local, có ghi chú).
 Đích: CS-06 (pods: grammar + server/local + chips + lỗi), CS-13a (mọi kind/CRD), CS-16 (parser dùng chung, view có tên), CS-07 (persist view) · `ui-shell.md` §5.3 + §6.3 · `ipc-contract.md`: `fieldSelector`, `sortBy`, `limit/continue` là param **additive** cho `resource_list_pods` (CS-06) và `resource_list` (CS-13a). Nguồn: maintainer 2026-11-11; [kubectl get reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/); [k9s README](https://github.com/derailed/k9s).
 
+**Yêu cầu thứ năm (maintainer, 2026-11-11):** hiển thị **resource (CPU/memory) của pod** phải rõ ràng và chính xác; Freelens trộn kube API (metrics-server) và Prometheus làm khó hiểu.
+
+**UXR-30 (P0, mới): Resource của pod rõ nguồn, đúng số, không đoán.**
+1. **Tách 3 loại số, không bao giờ trộn:** *khai báo* (requests/limits — từ pod spec, kube API), *sử dụng hiện tại* (metrics-server `metrics.k8s.io`), *lịch sử/throttling* (Prometheus). Mỗi con số có **nhãn nguồn** (`spec` / `metrics-server` / `prometheus`) + **thời điểm mẫu và cửa sổ** (vd "metrics-server · 30s window · 12s ago"; "prometheus · rate[5m]").
+2. **Đơn vị và % nhất quán:** CPU hiển thị millicores (`250m`) hoặc cores (`1.5`) theo ngưỡng; memory nhị phân `MiB/GiB` (đúng quy ước K8s `Mi/Gi`). % luôn ghi rõ **so với gì**: `% of request` và `% of limit` là hai cột riêng; không có request/limit → "no limit", không tính %.
+3. **Theo container và tổng pod:** bảng container (usage | request | limit | %req | %lim) + dòng tổng pod. **Không đếm trùng:** loại pause/`POD` container và series `container=""` (cgroup cấp pod) khi tổng hợp Prometheus; init container không cộng vào usage hiện tại; sidecar (native sidecar) tính và gắn nhãn.
+4. **Memory đúng loại:** dùng **working set** (thứ OOM killer xét — `container_memory_working_set_bytes` / metrics-server) và gọi đúng tên "working set"; RSS/cache chỉ hiện ở chi tiết Prometheus, có nhãn.
+5. **Không có dữ liệu ≠ 0:** thiếu metrics-server, 403 trên `metrics.k8s.io`, Prometheus không cấu hình/không truy vấn được, mẫu quá cũ → hiện **"—" + lý do + cách khắc phục** (D7), không bao giờ hiện `0`.
+6. **Tín hiệu chính xác từ kube API luôn có (không cần metrics):** QoS class (`status.qosClass`), lần OOMKilled gần nhất (`lastState.terminated.reason/finishedAt`), restarts, requests/limits — đặt cạnh số usage.
+7. **Prometheus minh bạch (P2):** chọn provider theo cluster (auto-detect hoặc URL cấu hình, không tự gửi credential ra ngoài); **hiện query PromQL đã dùng** (copy được); throttling CPU (`container_cpu_cfs_throttled_*`) chỉ từ Prometheus, ghi rõ. Khi cả hai nguồn cùng có: usage hiện tại lấy metrics-server, chart lấy Prometheus — không lẫn trong một con số.
+8. **Bảng pods:** cột CPU/MEM (usage) là tuỳ chọn, mặc định hiện khi có metrics-server; header ghi nguồn; tooltip mỗi ô = usage · request · limit · thời điểm.
+Đích: CS-08 (inspector: requests/limits/QoS/OOM — kube API, P1), **CS-17 mới** (metrics-server usage cho pod/container + cột bảng, P1), Prometheus history/throttling (P2, PLAN §6) · `ui-shell.md` §5.3 (cột) + ma trận trạng thái (`metrics-unavailable`) · `ipc-contract.md` (types metrics additive, chốt ở CS-17 design). Nguồn: maintainer 2026-11-11; [Resource metrics pipeline](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/); [metrics-server](https://github.com/kubernetes-sigs/metrics-server).
+
 ---
 
 ## 3. Thói quen
