@@ -7,12 +7,48 @@
  * (case-insensitive). `negate` inverts the term. Regexes are compiled once
  * per call, never per row. Server-side parts of the AST are ignored here.
  *
- * STUB (red commit) — implementer fills in.
+ * An unsafe/invalid regex can normally not reach this module (parse.ts
+ * rejects it first); defence in depth (design.md §Filter grammar): it makes
+ * the whole filter match nothing and never throws.
  */
 import type { PodRow } from "../api";
+import { formatAge } from "../../components/PodsTable";
 import type { FilterTerm } from "./parse";
+import { compileSafeRegex } from "./regex";
+
+/** The row's visible columns as displayed strings (nulls are not columns). */
+function columnsOf(row: PodRow): string[] {
+  const cols = [
+    row.status,
+    row.name,
+    row.namespace,
+    row.ready,
+    String(row.restarts),
+    formatAge(row.ageSecs),
+  ];
+  if (row.node != null) cols.push(row.node);
+  if (row.ip != null) cols.push(row.ip);
+  return cols;
+}
 
 export function applyLocalFilter(rows: PodRow[], terms: FilterTerm[]): PodRow[] {
-  void terms;
-  return rows;
+  if (terms.length === 0) return rows;
+
+  // Compile every term ONCE per call (never per row).
+  const matchers: Array<(cols: string[]) => boolean> = [];
+  for (const term of terms) {
+    if (term.kind === "text") {
+      const needle = term.value.toLowerCase();
+      matchers.push((cols) => term.negate !== cols.some((c) => c.toLowerCase().includes(needle)));
+    } else {
+      const compiled = compileSafeRegex(term.source);
+      if (!compiled.ok) return []; // unsafe regex → matches nothing, never throws
+      matchers.push((cols) => term.negate !== cols.some((c) => compiled.re.test(c)));
+    }
+  }
+
+  return rows.filter((row) => {
+    const cols = columnsOf(row);
+    return matchers.every((matches) => matches(cols));
+  });
 }
