@@ -9,12 +9,20 @@
  *   `(\w+\s?)+`);
  * - reject an alternation group followed by an unbounded quantifier
  *   (`(a|aa)+`, `(x|y)*`);
+ * - security-review MEDIUM-2: a risky group (contains a repeat quantifier or
+ *   alternation) followed by ANY repeat > 1 is rejected too — bounded counts
+ *   like `(a|aa){20}` / `(\w+){12}` are exponential as well; only `?`,
+ *   `{0,1}`, `{1}` may follow such a group;
+ * - at most {@link MAX_UNBOUNDED_QUANTIFIERS} unbounded quantifiers in total
+ *   (`\w*\w*\w*…` / `.*a.*b.*c` chains are polynomial blow-ups);
  * - reject backreferences (`\1`…`\9`);
  * - syntax errors are caught (`new RegExp` in try/catch) and reported.
  * Matching is case-insensitive (flag `i`), never global/sticky (no lastIndex state).
  */
 
 export const MAX_REGEX_LENGTH = 256;
+/** Max `+` / `*` / `{n,}` in one pattern (polynomial-backtracking bound). */
+export const MAX_UNBOUNDED_QUANTIFIERS = 2;
 
 export type RegexResult =
   | { ok: true; re: RegExp }
@@ -23,20 +31,35 @@ export type RegexResult =
 /** One paren group's risk flags while scanning. */
 type Frame = { unbounded: boolean; alternation: boolean };
 
-/** True when `src[i]` starts an unbounded quantifier (`+`, `*`, `{n,}`). */
-function unboundedQuantifierAt(src: string, i: number): boolean {
+/**
+ * Max repetitions allowed by the quantifier starting at `src[i]`:
+ * `Infinity` for `+`, `*`, `{n,}`; the upper bound for `{n}` / `{n,m}`;
+ * 1 for `?`; `null` when `src[i]` is not a quantifier (a malformed `{` is
+ * a literal in JS regex).
+ */
+function quantifierMaxAt(src: string, i: number): number | null {
   const c = src[i];
-  if (c === "+" || c === "*") return true;
-  if (c === "{") {
-    // `{n,}` (open upper bound) is unbounded; `{n}` / `{n,m}` are bounded.
-    let j = i + 1;
-    while (j < src.length && src[j] >= "0" && src[j] <= "9") j++;
-    if (src[j] !== ",") return false; // `{n}` or malformed → not unbounded here
-    j++;
-    while (j < src.length && src[j] >= "0" && src[j] <= "9") j++;
-    return src[j] === "}"; // `{n,}` or `{n,}` with digits before `}`
-  }
-  return false;
+  if (c === "+" || c === "*") return Infinity;
+  if (c === "?") return 1;
+  if (c !== "{") return null;
+  let j = i + 1;
+  const loStart = j;
+  while (j < src.length && src[j] >= "0" && src[j] <= "9") j++;
+  if (j === loStart) return null;
+  const lo = Number(src.slice(loStart, j));
+  if (src[j] === "}") return lo;
+  if (src[j] !== ",") return null;
+  j++;
+  const hiStart = j;
+  while (j < src.length && src[j] >= "0" && src[j] <= "9") j++;
+  if (src[j] !== "}") return null;
+  return j === hiStart ? Infinity : Number(src.slice(hiStart, j));
+}
+
+/** True when `src[i]` starts a quantifier that repeats more than once. */
+function repeatQuantifierAt(src: string, i: number): boolean {
+  const max = quantifierMaxAt(src, i);
+  return max !== null && max > 1;
 }
 
 /**
@@ -46,6 +69,7 @@ function unboundedQuantifierAt(src: string, i: number): boolean {
  */
 function scanUnsafe(source: string): string | null {
   const stack: Frame[] = [{ unbounded: false, alternation: false }];
+  let unboundedCount = 0;
   let i = 0;
   while (i < source.length) {
     const c = source[i];
@@ -74,13 +98,10 @@ function scanUnsafe(source: string): string | null {
     }
     if (c === ")") {
       const frame = stack.pop() ?? { unbounded: false, alternation: false };
-      if (
-        (frame.unbounded || frame.alternation) &&
-        unboundedQuantifierAt(source, i + 1)
-      ) {
+      if ((frame.unbounded || frame.alternation) && repeatQuantifierAt(source, i + 1)) {
         return frame.alternation && !frame.unbounded
-          ? "an alternation group followed by an unbounded quantifier risks catastrophic backtracking"
-          : "nested unbounded quantifiers risk catastrophic backtracking";
+          ? "a repeated alternation group risks catastrophic backtracking"
+          : "nested repeat quantifiers risk catastrophic backtracking";
       }
       // Bubble the child's risk up: its content is also inside the parent.
       const parent = stack[stack.length - 1];
@@ -92,13 +113,19 @@ function scanUnsafe(source: string): string | null {
       continue;
     }
     const top = stack[stack.length - 1];
-    if (top) {
-      if (c === "|" ) {
-        top.alternation = true;
-      } else if (c === "+" || c === "*") {
-        top.unbounded = true;
-      } else if (c === "{" && unboundedQuantifierAt(source, i)) {
-        top.unbounded = true;
+    if (c === "|") {
+      if (top) top.alternation = true;
+    } else {
+      const max = quantifierMaxAt(source, i);
+      if (max !== null && max > 1) {
+        // Any repeat inside a group makes the group risky to repeat again.
+        if (top) top.unbounded = true;
+        if (max === Infinity) {
+          unboundedCount++;
+          if (unboundedCount > MAX_UNBOUNDED_QUANTIFIERS) {
+            return `too many unbounded quantifiers (max ${MAX_UNBOUNDED_QUANTIFIERS}) risk slow matching`;
+          }
+        }
       }
     }
     i++;

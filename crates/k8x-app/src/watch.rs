@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::ipc_error::IpcError;
-use crate::state::AppState;
+use crate::state::{AppState, WatchEntry};
 
 /// GVR string of the only watched resource in CS-06.
 pub const PODS_GVR: &str = "v1/pods";
@@ -281,7 +281,23 @@ async fn unregister(app: &tauri::AppHandle, subscription_id: &str) {
         let mut reg = state.watches.lock().await;
         reg.remove(subscription_id)
     };
-    if let Some(handle) = handle {
-        handle.abort();
+    if let Some(entry) = handle {
+        entry.feed.abort();
+    }
+}
+
+/// Abort every subscription owned by `window_label` (page reload or window
+/// destroyed — security-review MEDIUM-1). `emit_to` a missing label returns
+/// `Ok`, so the pump alone cannot detect a gone window. Aborting the feed
+/// cascades to the pump (channel closes → finalize + idempotent unregister).
+pub async fn stop_window_watches(app: &tauri::AppHandle, window_label: &str) {
+    let state = app.state::<AppState>();
+    let gone: Vec<WatchEntry> = state
+        .watches
+        .lock()
+        .await
+        .remove_where(|e| e.window_label == window_label);
+    for entry in gone {
+        entry.feed.abort();
     }
 }

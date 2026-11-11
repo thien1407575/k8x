@@ -95,11 +95,18 @@ pub async fn cluster_connect(
         .await
         .map_err(IpcError::from)?;
     let result = dto(&conn);
-    state
+    let replaced = state
         .connections
         .lock()
         .await
         .insert(result.id.clone(), Arc::new(conn));
+    if replaced.is_some() {
+        // Reconnect (e.g. after a webview reload): feeds still hold the old
+        // connection — stop them (security-review MEDIUM-1).
+        for entry in state.watches.lock().await.remove_by_cluster(&result.id) {
+            entry.feed.abort();
+        }
+    }
     Ok(result)
 }
 
@@ -124,8 +131,8 @@ pub async fn cluster_disconnect(
     // Stop every watch feed of this cluster (CS-06, design.md §Command rules):
     // aborting the feed cascades to its pump (feed channel closes → the pump
     // finalizes and unregisters). Idempotent when there are none.
-    for handle in state.watches.lock().await.remove_by_cluster(&cluster_id) {
-        handle.abort();
+    for entry in state.watches.lock().await.remove_by_cluster(&cluster_id) {
+        entry.feed.abort();
     }
     Ok(())
 }
@@ -273,26 +280,55 @@ pub async fn resource_watch_pods(
     let window_label = window.label().to_owned();
     let cluster_id = request.cluster_id.clone();
 
-    // Spawn the feed task first so the registry has an abort handle. On a cap
-    // failure the handle is dropped inside `insert` and `rx`/`res_rx` drop when
-    // this function returns → the feed's `out.closed()` branch ends it promptly
-    // (no task leak; the wasted work is at most one bounded `list_metadata`).
+    // Spawn the feed task first so the registry has an abort handle, but gate
+    // it on `go`: it does no network work until the subscription is
+    // registered. On a cap/disconnect rejection `go_tx` drops → the feed
+    // returns without a single request (security-review HIGH-1).
     let (tx, rx) = tokio::sync::mpsc::channel(256);
     let (res_tx, res_rx) = tokio::sync::oneshot::channel();
+    let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+    let conn_check = Arc::clone(&conn);
     let feed_conn = conn;
     let feed_req = req;
     let feed = tauri::async_runtime::spawn(async move {
+        if go_rx.await.is_err() {
+            return; // rejected before registration — never touch the network
+        }
         let result = pod_table::watch_pod_table(&feed_conn, &feed_req, opts, tx).await;
         // res_tx drops if the pump already went away (RecvErr → `stopped`).
         let _ = res_tx.send(result);
     });
 
-    // Reserve the subscription id (enforces the per-cluster cap).
+    // Reserve the subscription id (enforces the per-cluster cap). Lock order:
+    // watches → connections (no other path nests them). Re-check under the
+    // watches lock that the same connection is still registered, so a
+    // concurrent disconnect/reconnect cannot leave an orphan feed
+    // (security-review LOW-1): disconnect removes the connection first and
+    // then drains the registry.
     let subscription_id = {
         let mut reg = state.watches.lock().await;
-        reg.insert(&cluster_id, feed)
+        let still_connected = state
+            .connections
+            .lock()
+            .await
+            .get(&cluster_id)
+            .is_some_and(|c| Arc::ptr_eq(c, &conn_check));
+        if !still_connected {
+            feed.abort();
+            return Err(IpcError::NotFound {
+                message: format!("cluster `{cluster_id}` is not connected"),
+            });
+        }
+        reg.insert(
+            &cluster_id,
+            crate::state::WatchEntry {
+                feed,
+                window_label: window_label.clone(),
+            },
+        )
     }
     .map_err(IpcError::from)?;
+    drop(conn_check);
 
     // Spawn the IPC pump off the command path.
     let ctx = crate::watch::PumpContext {
@@ -302,6 +338,8 @@ pub async fn resource_watch_pods(
         subscription_id: subscription_id.clone(),
     };
     tauri::async_runtime::spawn(crate::watch::run_pump(ctx, rx, res_rx));
+    // Registered + pump running → let the feed start.
+    let _ = go_tx.send(());
 
     Ok(crate::watch::WatchHandle { subscription_id })
 }
@@ -320,10 +358,10 @@ pub async fn resource_unwatch(
 ) -> Result<(), IpcError> {
     validate_arg(&subscription_id, "subscription_id", MAX_SUBSCRIPTION_ID_LEN)?;
     // remove is idempotent: unknown/already-ended id → None → Ok(()).
-    if let Some(handle) = state.watches.lock().await.remove(&subscription_id) {
+    if let Some(entry) = state.watches.lock().await.remove(&subscription_id) {
         // Aborting the feed cascades to the pump (channel closes → the pump
         // emits a best-effort `stopped` the UI ignores for an unknown id).
-        handle.abort();
+        entry.feed.abort();
     }
     Ok(())
 }

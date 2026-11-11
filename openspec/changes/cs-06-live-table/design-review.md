@@ -33,3 +33,25 @@ Approved. `watch-batch` was already an event in v1.0; Channel + credit stays man
 
 VERDICT: APPROVED
 Reviewed-Commit: 48f5878356dbe542d418bad8bf6a440432a99379
+
+## Post-implementation (Claude, 2026-11-12) — security-reviewer findings
+
+security-reviewer on `a01da05..d5bfd34`: **BLOCK** (HIGH-1). Fixed by Claude (red `323f96e`, then green):
+
+- **HIGH-1** probes had no timeout; a cap-rejected watch left a detached task.
+  → `PROBE_TIMEOUT` 30 s on each `list_metadata` probe (static `timeout` hint);
+  probes race `out.closed()`; the feed task is gated on a `go` oneshot sent only
+  after registration — a rejected call never touches the network.
+- **MEDIUM-1** reload/closed window stranded subscriptions (tauri `emit_to` to a
+  missing label returns `Ok`). → registry entry stores `window_label`;
+  `on_page_load(Started)` + `WindowEvent::Destroyed` abort that window's watches
+  (`SubscriptionRegistry::remove_where`); `cluster_connect` replacing an id
+  aborts that cluster's watches.
+- **MEDIUM-2** ReDoS guard bypass via bounded repeats / quantifier chains.
+  → any repeat > 1 after a risky group is rejected; max 2 unbounded quantifiers.
+- **LOW-1** disconnect race → connection re-checked (`Arc::ptr_eq`) under the
+  watches lock before insert (lock order watches → connections, never nested elsewhere).
+- **LOW-2** quadratic coalescer → uid index per segment, pruned on drain (50k resync: 59 s → 0.3 s debug).
+- LOW-3: note only (pre-existing L1).
+
+No wire/binding change (`just gen-types` = no diff); acceptance tests untouched.

@@ -71,6 +71,30 @@ pub fn run() {
     let result = tauri::Builder::default()
         .manage(AppState::default())
         .invoke_handler(builder.invoke_handler())
+        // Security-review MEDIUM-1: a reload (Ctrl+R/F5) or a destroyed window
+        // never runs React cleanup — abort that webview's watch subscriptions
+        // from the Rust side. (A reloaded page subscribes only after it has
+        // loaded and reconnected, long after this cleanup has run.)
+        .on_page_load(|webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                use tauri::Manager as _;
+                let app = webview.app_handle().clone();
+                let label = webview.label().to_owned();
+                tauri::async_runtime::spawn(async move {
+                    watch::stop_window_watches(&app, &label).await;
+                });
+            }
+        })
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                use tauri::Manager as _;
+                let app = window.app_handle().clone();
+                let label = window.label().to_owned();
+                tauri::async_runtime::spawn(async move {
+                    watch::stop_window_watches(&app, &label).await;
+                });
+            }
+        })
         .setup(move |app| {
             builder.mount_events(app);
             Ok(())

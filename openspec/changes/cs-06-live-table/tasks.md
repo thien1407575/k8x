@@ -18,6 +18,12 @@ UI (Zone C, + Zone B cho manifest):
 - `ui/src/components/FilterBar.tsx`, `ui/src/components/PodsTable.tsx`, `ui/src/App.tsx`, `ui/src/index.css` (token/density nếu cần — chỉ token, không hex)
 - `openspec/changes/cs-06-live-table/**` (evidence, tick DoD; **không** sửa design/frozen interfaces)
 
+Planner / design-gate scope (not the implementer): `docs/vi/TASKS.md`, `docs/vi/design/ipc-contract.md`, `docs/vi/design/ui-shell.md`.
+
+Security-review hardening (Claude, after the implementer — see design-review.md §Post-implementation):
+- `crates/k8x-kube/src/client.rs` (`ClusterConnection::from_client`, test seam), `crates/k8x-kube/Cargo.toml` (tokio features `time`, `macros` — no new crate)
+- new tests: `crates/k8x-kube/tests/pod_table_hardening.rs`, `crates/k8x-core/tests/subscriptions_cleanup.rs`, `ui/src/lib/filter/regex.redos.test.ts`
+
 READ-ONLY (acceptance tests — không sửa, không skip; test-integrity chặn):
 - `crates/k8x-kube/tests/pod_table.rs`, `crates/k8x-kube/tests/pod_table_watch.rs`
 - `crates/k8x-core/tests/subscriptions.rs`, `crates/k8x-core/tests/wire_watch.rs`, `crates/k8x-core/tests/wire.rs`

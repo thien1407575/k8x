@@ -96,8 +96,16 @@ impl<H> SubscriptionRegistry<H> {
     /// Remove every subscription whose handle matches `pred` (e.g. all
     /// subscriptions of a reloaded/closed window).
     pub fn remove_where(&mut self, pred: impl Fn(&H) -> bool) -> Vec<H> {
-        let _ = pred;
-        Vec::new()
+        let ids: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| pred(&e.handle))
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| self.entries.remove(&id))
+            .map(|e| e.handle)
+            .collect()
     }
 
     /// Cluster owning a subscription.

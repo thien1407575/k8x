@@ -20,7 +20,8 @@
 //! IPC-originated argument is validated here as well as at the command
 //! boundary (namespace RFC 1123, selectors ≤ 4 KB, no control chars).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use futures::StreamExt;
 use k8s_openapi::api::core::v1::Pod;
@@ -45,6 +46,9 @@ pub const HARD_MAX_ROWS: u32 = 50_000;
 pub const MAX_SELECTOR_LEN: usize = 4096;
 /// Max deltas in one `watch-batch` event (large resyncs are chunked).
 pub const MAX_BATCH_DELTAS: usize = 500;
+/// Upper bound for one size-gate probe (kube 5 has no default read timeout;
+/// DEV-WORKFLOW §4.2 — security-review HIGH-1).
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Static, body-free hint for a 400 rejected selector (UXR-29 #6) — never
 /// interpolate `Status.message` or the raw selector into it (threat model).
@@ -271,6 +275,12 @@ fn delta_uid(delta: &PodDelta) -> Option<&str> {
 pub struct DeltaCoalescer {
     max_batch: usize,
     queue: Vec<PodDelta>,
+    /// Absolute position of `queue[0]` (advances on every drain).
+    base: usize,
+    /// uid → absolute position of its queued delta in the **current** segment
+    /// (cleared at each marker; drained entries are pruned) — O(1) dedupe
+    /// instead of a back-scan (security-review LOW-2).
+    index: HashMap<String, usize>,
 }
 
 impl DeltaCoalescer {
@@ -279,6 +289,8 @@ impl DeltaCoalescer {
         Self {
             max_batch,
             queue: Vec::new(),
+            base: 0,
+            index: HashMap::new(),
         }
     }
 
@@ -290,21 +302,24 @@ impl DeltaCoalescer {
     /// Memory: bounded by distinct uids in the segment (≤ `HARD_MAX_ROWS`) —
     /// dedupe collapses churn to one entry per uid.
     pub fn push(&mut self, delta: PodDelta) {
-        if let Some(uid) = delta_uid(&delta) {
-            // Scan back to the last marker; the uid key is cloned so the
-            // replacement can move `delta` (borrow checker).
-            let uid = uid.to_owned();
-            for existing in self.queue.iter_mut().rev() {
-                if delta_uid(existing).is_none() {
-                    break; // marker — segment boundary
-                }
-                if delta_uid(existing) == Some(uid.as_str()) {
-                    *existing = delta;
-                    return;
-                }
-            }
+        let Some(uid) = delta_uid(&delta).map(str::to_owned) else {
+            // Marker: segment boundary — nothing before it may be merged.
+            self.index.clear();
+            self.queue.push(delta);
+            return;
+        };
+        if let Some(slot) = self
+            .index
+            .get(&uid)
+            .and_then(|abs| abs.checked_sub(self.base))
+            .and_then(|i| self.queue.get_mut(i))
+        {
+            *slot = delta;
+            return;
         }
+        let abs = self.base.wrapping_add(self.queue.len());
         self.queue.push(delta);
+        self.index.insert(uid, abs);
     }
 
     #[must_use]
@@ -315,7 +330,19 @@ impl DeltaCoalescer {
     /// Drain at most `max_batch` deltas in queue order (`[]` when empty).
     pub fn drain_batch(&mut self) -> Vec<PodDelta> {
         let n = self.queue.len().min(self.max_batch);
-        self.queue.drain(..n).collect()
+        let drained: Vec<PodDelta> = self.queue.drain(..n).collect();
+        // Prune index entries that pointed at drained deltas (keeps the index
+        // bounded by what is still queued on long-lived streams).
+        for (offset, delta) in drained.iter().enumerate() {
+            if let Some(uid) = delta_uid(delta) {
+                let abs = self.base.wrapping_add(offset);
+                if self.index.get(uid) == Some(&abs) {
+                    self.index.remove(uid);
+                }
+            }
+        }
+        self.base = self.base.wrapping_add(n);
+        drained
     }
 }
 
@@ -443,9 +470,9 @@ async fn probe_list_size(
     if let Some(sel) = &req.field_selector {
         lp = lp.fields(sel);
     }
-    let list = pods
-        .list_metadata(&lp)
+    let list = tokio::time::timeout(PROBE_TIMEOUT, pods.list_metadata(&lp))
         .await
+        .map_err(|_elapsed| probe_timeout_error())?
         .map_err(|e| refine_selector_error(map_kube_error(&e, "list", "pods", ns)))?;
     Ok(ListProbe {
         returned: u32::try_from(list.items.len()).unwrap_or(u32::MAX),
@@ -455,6 +482,34 @@ async fn probe_list_size(
             .and_then(|r| u64::try_from(r).ok()),
         has_continue: list.metadata.continue_.as_deref().is_some_and(|c| !c.is_empty()),
     })
+}
+
+/// Static, body-free error for a probe that exceeded [`PROBE_TIMEOUT`].
+fn probe_timeout_error() -> K8xError {
+    K8xError::K8s {
+        code: k8x_core::K8sErrorCode::Unknown,
+        reason: "timeout".to_owned(),
+        hint: format!(
+            "no response from the API server within {}s — check VPN/proxy, cluster health,              or a pending exec-plugin login, then Refresh",
+            PROBE_TIMEOUT.as_secs()
+        ),
+    }
+}
+
+/// Probe unless the receiver goes away first (`Ok(None)` → stop cleanly):
+/// a cap-rejected or unwatched subscription must not keep a request open
+/// (security-review HIGH-1).
+async fn probe_unless_closed(
+    pods: &Api<Pod>,
+    req: &ListRequest,
+    limit: u32,
+    ns: Option<&str>,
+    out: &tokio::sync::mpsc::Sender<PodWatchUpdate>,
+) -> Result<Option<ListProbe>, K8xError> {
+    tokio::select! {
+        () = out.closed() => Ok(None),
+        probe = probe_list_size(pods, req, limit, ns) => probe.map(Some),
+    }
 }
 
 /// Watch pods as table rows until the receiver is dropped, the size gate /
@@ -509,23 +564,25 @@ pub async fn watch_pod_table(
     // Size gate (UXR-10) unless the user chose "Load anyway" — the hard cap
     // in PodTableSync still applies then.
     if !opts.allow_large {
-        let mut gate = size_gate(
-            &probe_list_size(&pods, req, 1, effective_ns.as_deref()).await?,
-            opts.threshold,
-        );
+        let Some(first) = probe_unless_closed(&pods, req, 1, effective_ns.as_deref(), &out).await? else {
+            return Ok(());
+        };
+        let mut gate = size_gate(&first, opts.threshold);
         if gate == SizeGate::Undetermined {
             // No remainingItemCount (selectors) and more pages: one re-probe
             // big enough to decide either way (design.md §watch_pod_table).
-            gate = size_gate(
-                &probe_list_size(
-                    &pods,
-                    req,
-                    opts.threshold.saturating_add(1),
-                    effective_ns.as_deref(),
-                )
-                .await?,
-                opts.threshold,
-            );
+            let Some(second) = probe_unless_closed(
+                &pods,
+                req,
+                opts.threshold.saturating_add(1),
+                effective_ns.as_deref(),
+                &out,
+            )
+            .await?
+            else {
+                return Ok(());
+            };
+            gate = size_gate(&second, opts.threshold);
         }
         if let SizeGate::TooLarge { count } = gate {
             // Not an error: inform the UI, then end the feed cleanly.
