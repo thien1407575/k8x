@@ -1,8 +1,9 @@
 # Design: UI Shell — layout, navigation, activities, keybinding, trạng thái
 
-> **Trạng thái:** **Draft v0.1 — chờ Claude review** · **Ngày:** 2026-11-11 · **Tác giả:** designer agent (OpenCode) theo design gate (DECISIONS #28, `docs/agent/01-workflow.md` §Design gate)
-> **Vai trò:** doc **nền dùng chung** cho mọi change UI từ CS-05 trở đi. Mỗi `ui-ux.md` per-change phải trích dẫn (không chép lại) các mục: ma trận trạng thái (§7), quy tắc untrusted (§9), keybinding/when (§6), banner (§4).
-> **Nguồn quyết định:** [`reviews/2026-11-11-foundation-review.md`](./reviews/2026-11-11-foundation-review.md) §4 (mục "Quyết định cần chốt cho ui-shell.md" — doc này đáp ứng từng gạch đầu dòng ở đó) · [`PRINCIPLES.md`](../PRINCIPLES.md) D1–D10, C1–C8 · [`DECISIONS.md`](../DECISIONS.md) #8/#9/#18/#19/#21, mục E · [`PLAN.md`](../PLAN.md) ADR-001/007/008/009/010 · [`ARCHITECTURE.md`](../ARCHITECTURE.md) §5/§6/§8 · [`windowing-panels.md`](./windowing-panels.md) · [`terminal-ui-mapping.md`](./terminal-ui-mapping.md) · [`k8x-ui-demo.html`](./k8x-ui-demo.html) (Design notes) · code thật: `crates/k8x-app/tauri.conf.json`, `ui/src/App.tsx`, `ui/src/index.css`, `ui/src/lib/bindings.ts`.
+> **Trạng thái:** **Draft v0.2 — chờ Claude re-review** · **Ngày:** 2026-11-11 · **Tác giả:** designer agent (OpenCode) theo design gate (DECISIONS #28, `docs/agent/01-workflow.md` §Design gate)
+> **v0.2 — vòng sửa theo UX-R1:** đáp ứng UXR **P0** (1, 2, 3, 4, 5, 10, 14, 15, 17) + **giữ chỗ P1** (9, 11, 12, 19, 20, 22, 25) theo [`research/user-habits.md`](../research/user-habits.md) §5.1 + §7 (Claude review APPROVED — quyết định 10 mâu thuẫn). Thay đổi chính: activity model thêm **`clusterId` + `namespace` bắt buộc** (quyết định #4 — §3); logs UI gắn **CS-15**, palette/registry/`:` gắn **CS-16** (quyết định #1/#2 — §5.2); §6.3 mở rộng bảng phím (`/` filter, phím 1 chữ trên dòng, đổi ctx/ns, `?`, history — quyết định #7); ghi **DECISIONS #29** (không bao giờ viết `current-context` — §4.1/§6.4); idle timeout theo env + cảnh báo (quyết định #8 — §6.4); bảng truy vết **UXR → §** ở §12; §11 câu 2/4 đánh dấu **đã giải**, câu 8 giải một phần. **v0.2 đồng thời hấp thụ phần maintainer bổ sung 2026-11-11** (user-habits §2.1 — **UXR-26..30, P0**; **DECISIONS #30**; TASKS.md: tách **CS-13a**, thêm **CS-17**, mở rộng CS-06/CS-16): tìm kiếm resource thống nhất + go-to 1 bước + breadcrumb (§2.2/§5.1), filter bar ngôn ngữ kubectl (§5.3), cột resource pod rõ nguồn — thay phán quyết cũ "CPU/Mem = P2" (§5.3/§5.2/§7).
+> **Vai trò:** doc **nền dùng chung** cho mọi change UI từ CS-05 trở đi. Mỗi `ui-ux.md` per-change phải trích dẫn (không chép lại) các mục: ma trận trạng thái (§7), quy tắc untrusted (§9), keybinding/when (§6), banner (§4). **Riêng `ui-ux.md` của CS-05** phải đáp ứng UXR-1, 3, 10, 17, 20 trong phạm vi frozen; phần vượt frozen ghi "out of scope → CS-06/16" (UX-R1 §7 bàn giao).
+> **Nguồn quyết định:** [`reviews/2026-11-11-foundation-review.md`](./reviews/2026-11-11-foundation-review.md) §4 (mục "Quyết định cần chốt cho ui-shell.md" — doc này đáp ứng từng gạch đầu dòng ở đó) · [`research/user-habits.md`](../research/user-habits.md) (UX-R1 v1.0 APPROVED) §5.1 (yêu cầu `UXR-n`) + §7 (quyết định 10 mâu thuẫn) · [`PRINCIPLES.md`](../PRINCIPLES.md) D1–D10, C1–C8 · [`DECISIONS.md`](../DECISIONS.md) #8/#9/#18/#19/#21/**#29**/**#30**, mục E · [`TASKS.md`](../TASKS.md) (CS-13a, CS-15, CS-16, CS-17) · [`PLAN.md`](../PLAN.md) ADR-001/007/008/009/010 · [`ARCHITECTURE.md`](../ARCHITECTURE.md) §5/§6/§8 · [`windowing-panels.md`](./windowing-panels.md) · [`terminal-ui-mapping.md`](./terminal-ui-mapping.md) · [`k8x-ui-demo.html`](./k8x-ui-demo.html) (Design notes) · code thật: `crates/k8x-app/tauri.conf.json`, `ui/src/App.tsx`, `ui/src/index.css`, `ui/src/lib/bindings.ts`.
 > **Tham chiếu IPC:** mọi command/event nhắc tới ở đây được định nghĩa trong [`ipc-contract.md`](./ipc-contract.md).
 
 ---
@@ -12,6 +13,7 @@
 - Doc này chốt: layout shell (zones), cluster banner + trạng thái toàn cục, navigation + danh sách activities/views theo phase, command registry + default keybinding + when-clause, theme light/dark, quy ước render nội dung untrusted, a11y.
 - **Hiện trạng code (2026-11-11):** `ui/src/App.tsx` là scaffold P0 (titlebar + sidebar tĩnh + statusbar, chưa có `components/`); window `main` min 1100×700, theme Dark (`crates/k8x-app/tauri.conf.json`); token màu nằm ở `ui/src/index.css` (`@theme`, k8x-dark). IPC mới có `app_info`/`app-ready` (`ui/src/lib/bindings.ts`).
 - Demo HTML v0.3 là **draft định hướng visual**, không phải spec pixel và **không phải tham chiếu a11y** (nav trong demo là `<div>`, không có `aria-*`/`role`/`tabindex` — foundation-review §1). Demo còn 5 điểm lệch quyết định chưa sửa (foundation-review §6 action #5) — khi xung đột, **doc này + DECISIONS/PRINCIPLES thắng demo** (xem §11).
+- **Không tài khoản — offline hoàn toàn (UXR-17, P0):** không login, không account, không gating tính năng theo mạng/telemetry (F8 — [Lens#5444](https://github.com/lensapp/lens/issues/5444); khớp PLAN §1.4 OSS không tài khoản). First-run đi thẳng tới **ContextPicker** (ma trận §7 dòng `first-run`; CS-05/CS-14).
 
 ## 2. Layout shell
 
@@ -43,7 +45,7 @@
 
 | Zone | Nội dung | Phase | Nguồn |
 |---|---|---|---|
-| **Titlebar** | cluster banner (pill) + ns picker + palette/search trigger + AI pill + gear | P1 (banner: CS-05) | foundation-review §4; demo titlebar; D4 |
+| **Titlebar** | cluster banner (pill) + ns picker + **breadcrumb sửa được `cluster ▸ ns ▸ kind ▸ name`** (UXR-27 — CS-16, §5.1) + palette/search trigger + AI pill + gear | P1 (banner: CS-05; breadcrumb: CS-16) | foundation-review §4; demo titlebar; D4; user-habits §2.1 UXR-27 |
 | **Activity rail + left sidebar** | nav theo use-case + danh sách activities pinned | P1 | demo sidebar; D8; ADR-007 (activities/taskbar kiểu Headlamp) |
 | **Main area** | tab strip + nội dung activity (bảng, Monaco, diff, topology…) | P1 (CS-05 mở đầu bằng PodsTable) | windowing §2 (zone `main`) |
 | **Bottom panel** | tab strip: Terminal / Logs / Problems | P1 | windowing §2 (zone `bottom`) |
@@ -70,7 +72,7 @@ flowchart TB
     SB[Statusbar]
     TB2 --- ZONES --- SB
   end
-  A["Activity = tab<br/>{id, kind, target, zone, pinned, sessionId?}"]
+  A["Activity = tab<br/>{id, kind, clusterId, namespace, target, zone, pinned, sessionId?}"]
   A -->|"Move to ▸ (P1) / DnD (P1 nếu rẻ, else P2)"| ZONES
   A -->|"Pop out (P2)"| FW[Floating window<br/>activity + banner, không sidebar]
   A -.->|"sessionId? (W5)"| SM["Rust SessionManager<br/>(PTY/log/pf/agent — sống ngoài window)"]
@@ -81,12 +83,17 @@ flowchart TB
 
 ## 3. Activity model & quy tắc tab
 
-- **Activity** = đơn vị tab: `{ id, kind, target, zone, pinned, sessionId? }` (foundation-review §4). `target` = đối tượng của activity (ResourceId/GVR + ns + name, hoặc session id, hoặc rỗng với overview/settings).
+- **Activity** = đơn vị tab: `{ id, kind, clusterId, namespace, target, zone, pinned, sessionId? }` — UX-R1 §7 quyết định #4 thêm 2 field **bắt buộc** (UXR-1, P0 — chống F1 "mixed tabs" [Lens#8101](https://github.com/lensapp/lens/issues/8101), [kubectx#12](https://github.com/ahmetb/kubectx/issues/12)):
+  - `clusterId` = **tên kubeconfig context được pin lúc mở** — wire là `string` = context name (`ClusterDto.id`, [`ipc-contract.md`](./ipc-contract.md) §4).
+  - `namespace` = ns cụ thể được pin lúc mở, hoặc `"*"` = all namespaces (§5.1 — bảng thêm cột `Namespace`); activity cluster-scoped (overview/settings) dùng `"*"`. (Sentinel `"*"` = **đề xuất của doc này** — §11 câu 9.)
+  - `target` = đối tượng của activity (ResourceId/GVR + ns + name, hoặc session id, hoặc rỗng với overview/settings) — foundation-review §4.
+- **Đổi cluster context trong window (P1 chỉ có 1 window `main`) — quy tắc tường minh theo UXR-1:** tab cũ **giữ nguyên `clusterId` gốc + hiển thị nhãn context trên tab** khi khác context hiện tại của window; **không bao giờ âm thầm đổi nghĩa** tab sang cluster mới. View dữ liệu (bảng/YAML/inspector) của context cũ chuyển **`stale`** (§7) với nhãn `stale — pinned <ctx> ≠ window <ctx>` + hành động "Chuyển window về \<ctx\>" (qua ContextPicker CS-05) hoặc Close. **Tab session (terminal/logs/port-forward) tiếp tục chạy trên context đã pin** — DECISIONS #29: mỗi activity/terminal gắn context riêng lúc mở; W5 (windowing §4.1), §6.4.
 - `kind` là **enum đóng**: `overview | workloads | inspector | yaml | diff | logs | terminal | sessions | settings | topology | ai` (foundation-review §4). Thêm kind mới = sửa doc này qua PR (không mở rộng tuỳ tiện trong change per-feature).
-- **Mở trùng:** mặc định focus tab cũ cùng `kind + target + zone` (không nhân bản); giữ Shift khi mở = tab mới. Giới hạn số tab/zone: **20** (đề xuất của doc này — vượt thì đóng tab không-pin cũ nhất theo LRU; giá trị chốt khi implement P1, có setting C3).
+- **Mở trùng:** mặc định focus tab cũ cùng `kind + clusterId + namespace + target + zone` (không nhân bản); giữ Shift khi mở = tab mới. Giới hạn số tab/zone: **20** (đề xuất của doc này — vượt thì đóng tab không-pin cũ nhất theo LRU; giá trị chốt khi implement P1, có setting C3).
+- **Activity bền (UXR-14, P0):** logs/exec/details là activity **quay lại được sau khi điều hướng** (task bar kiểu Headlamp 2025 — chống F6 "one-off views you lose"); shell có **history back/forward** (`workbench.navigateBack/Forward` — §6.3, tương đương `[`/`]` của k9s) và command **Close all**. Thuộc phạm vi shell CS (§11 câu 3) + CS-08.
 - **Pin (D8):** activity pinned khôi phục được sau restart theo `layout.json`; đóng tab terminal/logs **không giết session** (W5 — windowing §4.1); "Stop session" là lệnh riêng có confirm.
 - **Quy tắc W5/W7:** không ship cơ chế "đóng tab không giết session" (W5) trước khi có **Sessions panel + idle timeout** (W7) — foundation-review §2 BLOCKER; việc thêm CS cho shell/Sessions panel là hành động của task-planner (foundation-review §6 action #3), doc này chỉ ghi quy tắc ràng buộc.
-- Tab context-menu: **Move to ▸** (Main/Bottom/Right/Left) · **Pop out** (P2) · **Pin** · **Split right** (P2+) · **Close** · **Stop session** (windowing §4.1).
+- Tab context-menu: **Move to ▸** (Main/Bottom/Right/Left) · **Pop out** (P2) · **Pin** · **Split right** (P2+) · **Close** · **Close all** (UXR-14) · **Stop session** (windowing §4.1).
 
 ## 4. Cluster banner & trạng thái toàn cục (D4)
 
@@ -97,6 +104,8 @@ flowchart TB
 - **Phân loại prod:** setting `cluster.profiles.<ctx>.environment` = `prod | staging | dev | unknown` (foundation-review §4). Mặc định là heuristic **fail-safe**: tên context khớp `prod|prd|live` → `prod`; `unknown` → chip "unclassified". **Không có toggle bật/tắt prod accent** — đây là phân loại, không phải feature tắt được (foundation-review §1 sửa lỗi demo; D4).
 - Prod: accent đỏ (token `--color-prod`, `ui/src/index.css`) trên banner + viền window (windowing §4.3). Fleet window: banner "Multi-cluster", accent prod nếu **bất kỳ** cluster thành viên là prod (foundation-review §2 MINOR).
 - Trạng thái **chưa connect** vẫn có banner hợp lệ: `No cluster` (foundation-review §2 MINOR — W6).
+- **DECISIONS #29 (UXR-2, P0):** k8x **không bao giờ ghi kubeconfig / `current-context`** — chọn context chỉ là state của app trong window; mỗi activity/terminal pin context riêng lúc mở (§3, §6.4). `kubectl config use-context` chạy trong terminal chỉ được *phản ánh* lên UI, không ghi file (UX-R1 §7 quyết định #3; terminal-ui-mapping §3 chỉ đề nghị chuyển pill).
+- **Read-only profile per context (UXR-9 — giữ chỗ P1):** setting `cluster.profiles.<ctx>.readOnly` (tương đương `k9s --readonly`): ẩn/disable mutate kèm tooltip (D6); mặc định **gợi ý bật** cho `environment: prod` (`assumption` — chờ validate UX-R1 §6 Q9). Config ở CS-07, enforce từ CS-12; trạng thái render ở §7 dòng `read-only`.
 
 ### 4.2 State machine kết nối (toàn cục, per cluster window)
 
@@ -119,59 +128,80 @@ stateDiagram-v2
 |---|---|---|---|
 | `NoContext` | `No cluster` + nút "Add kubeconfig…" (empty state D7) | — | foundation-review §2 MINOR; `crates/k8x-kube/src/kubeconfig/mod.rs` (0 context → list rỗng) |
 | `NoCluster` | `No cluster` + ContextPicker | — | `ui/src/App.tsx` ("no cluster connected") |
-| `Connecting` | `Connecting <ctx>…` (spinner + chữ) | skeleton (§7) | CS-05 `cluster_connect` |
+| `Connecting` | `Connecting <ctx>…` (spinner + chữ); **sub-state `auth-wait`** (UXR-20): `Waiting for browser login… (exec plugin/MFA)` + nút **Cancel** + timeout → `Disconnected` (reason `auth`) | skeleton (§7) | CS-05 `cluster_connect`; F9 — Lens#208, Headlamp#358 |
 | `Connected` | `<ctx> · env · vX.Y.Z · connected` (xanh) | live | CS-05 |
 | `Reconnecting` | vàng `Reconnecting… (retry N)` | giữ dữ liệu cũ + nhãn `stale since <time>` | foundation-review §2 MAJOR; PLAN §11.1 (backoff không mất state) |
 | `Disconnected` | đỏ `Disconnected` + nút Reconnect + lý do từ `IpcError` | mờ + `stale since…` | foundation-review §2/§4 |
 | `Multi-cluster` | fleet window (P3) | read-only | windowing §2 |
 
 - **Permission denied (403)** không phải trạng thái banner — là trạng thái **per-view/per-action** trong ma trận §7 (D6/D7).
+- **Auth tương tác (UXR-20 — giữ chỗ P1):** sub-state `auth-wait` của `Connecting` hiển thị rõ đang chờ đăng nhập trình duyệt/MFA (exec plugin), có nút **Cancel** + timeout; CS-05 đáp ứng trong phạm vi frozen, phần vượt frozen → CS-06 (UX-R1 §7 bàn giao).
+- **Freshness (UXR-19 — giữ chỗ P1):** mỗi bảng live có **"updated Xs ago"/live indicator** + phím refresh thủ công (§6.3 `workbench.refresh`) **kể cả khi đang watch** (CS-06); lỗi kết nối **luôn hiện trên banner**, không giấu sau icon (F5 — [Lens#8101](https://github.com/lensapp/lens/issues/8101), [Headlamp#3139](https://github.com/kubernetes-sigs/headlamp/issues/3139)).
 - Session (terminal/logs/pf) có state riêng: `live | reconnecting | ended(reason) | detached` (foundation-review §4): log/pf tự reconnect có backoff; exec WebSocket đứt = `ended`, nút "Reopen"; banner window hiển thị `disconnected/reconnecting` + dữ liệu `stale since…`.
 
 ## 5. Navigation & danh sách activities/views
 
 ### 5.1 Route nội bộ
 
-- Mỗi view có route/deep-link nội bộ dùng **chung grammar với CLI bar** (C8/ADR-009): dạng `workloads?ns=<ns>&sel=<labelSelector>` (foundation-review §4). Deep link ngoài `k8x://…` chỉ **điều hướng**, không tự `connect`, không mutate (windowing §6 + foundation-review §2 MAJOR — deep link tới cluster chưa connect hiện prompt "Connect to \<ctx\>?").
+- Mỗi view có route/deep-link nội bộ dùng **chung grammar với CLI bar** (C8/ADR-009): dạng `workloads?ns=<ns>&sel=<labelSelector>` (foundation-review §4). Deep link ngoài `k8x://…` chỉ **điều hướng**, không tự `connect`, không mutate (windowing §6 + foundation-review §2 MAJOR — deep link tới cluster chưa connect hiện prompt "Connect to \<ctx\>?"). Route nội bộ **mang theo `clusterId` + `namespace` đã pin của activity** (§3 — UXR-1); filter/sort nằm trong route theo UXR-29 #7 (`workloads?ns=&l=&fs=&sort=` — đặt tên param lệch `sel=` của foundation-review §4 → §11 câu 12, thống nhất ở CS-06) để mở lại/chia sẻ được.
 - **Namespace:** quy tắc "all namespaces" vs ns cụ thể; ns mặc định = `ClusterDto.defaultNamespace` (CS-05 design.md — frozen). Khi chọn "all namespaces", bảng thêm cột `Namespace` (foundation-review §4).
-- **Palette = một input duy nhất** (chốt theo đề xuất foundation-review §1 MINOR): không prefix = resource search; `>` = command mode; **`:` = chuyển sang CLI mode dùng chung `CliParser` với CLI bar** — không tồn tại 2 parser cho 2 bề mặt.
+  - **Mặc định an toàn cho cluster lớn (UXR-10, P0):** mở cluster với `defaultNamespace` — **không mặc định all-namespaces**; khi chọn all-namespaces (hoặc topology) mà số object vượt **ngưỡng** → cảnh báo + giới hạn + "load more" (giá trị ngưỡng chốt ở CS-06 — §11 câu 10; tham chiếu [Headlamp#3813](https://github.com/kubernetes-sigs/headlamp/issues/3813): map crash ~2k–5k pod). Topology (P2) **không load toàn cluster khi chưa chọn ns**.
+  - **Nhiều namespace (UXR-12 — giữ chỗ P1):** chọn **tập con** ns, không chỉ "1 ns hoặc all" → **CS-06** (UX-R1 §7 quyết định #6); `resource_list_pods` frozen chỉ nhận 1 ns → CS-06 thêm command/tham số **additive** theo [`ipc-contract.md`](./ipc-contract.md) §3.
+- **Switcher context/namespace bằng bàn phím (UXR-3, P0):** fuzzy search + mục gần đây/yêu thích, **tối đa 2 thao tác** (mở picker → chọn/Enter); ns picker cho phép **gõ tay tên ns khi không có quyền list** ([kubectx#83](https://github.com/ahmetb/kubectx/issues/83)). CS-05 frozen có ContextPicker cơ bản ở titlebar; fuzzy/recent + `:ctx`/`:ns` qua **CS-16**. Binding mặc định: §6.3 (`workbench.switchContext`/`switchNamespace`).
+- **Palette = một input duy nhất** (foundation-review §1 MINOR): không prefix = resource search; `>` = command mode; **`:` = CLI mode dùng chung `CliParser` với CLI bar** — không tồn tại 2 parser cho 2 bề mặt. **Phase chốt theo UX-R1 §7 quyết định #2:** palette + command registry + `:` resource jump = **P1, CS-16** (UXR-15, P0) với **grammar P1 tối thiểu**: `:<kind-alias>` (`:po`, `:deploy`…), `:ctx <name>`, `:ns <name>`; parser hỗ trợ **alias ngắn/số ít/số nhiều kiểu k9s** ([k9s README](https://github.com/derailed/k9s)). CLI bar surface riêng vẫn **P2** (dùng lại parser của CS-16). Phạm vi CS-16 mở rộng theo TASKS.md: tìm resource thống nhất (UXR-26) + go-to 1 bước/breadcrumb/recent-ghim (UXR-27) — 2 mục dưới.
+- **Tìm kiếm resource thống nhất, gồm cả CRD (UXR-26, P0):** một ô tìm (palette mặc định + `:`) tìm theo **kind/alias/short name/group** của mọi resource từ API discovery (**built-in và CRD**, kể cả CRD mới cài — refresh discovery khi CRD thay đổi), rồi theo **tên object** trong kind đã chọn. Kết quả hiện `kind · group/version · scope (ns/cluster)` và mở thẳng bảng của kind đó; **số object chỉ đếm lười** (khi hover/chọn, có cache) — không đếm trước cho mọi kind (UXR-28). CRD hiển thị printer columns (`additionalPrinterColumns`). **CS-16 (search UI); phần discovery của CS-13 tách thành CS-13a và làm TRƯỚC CS-16** (TASKS.md).
+- **Truy cập resource 1 bước — điều hướng phẳng, không bắt đi qua cây (UXR-27, P0):**
+  - **Go-to resource** (palette chế độ mặc định): gõ tên object (`nginx`) → kết quả trộn mọi kind/namespace của cluster đang mở, mỗi dòng `kind · namespace · name · status`; `Enter` mở thẳng inspector/bảng đã chọn sẵn dòng đó. Tiền tố thu hẹp là **tuỳ chọn**: `po nginx`, `deploy/api`, `-n prod api`.
+  - **Đường dẫn dán được:** chấp nhận `ctx/ns/kind/name` và output kiểu kubectl (`pod/nginx-abc -n web`) → mở thẳng resource.
+  - **Breadcrumb sửa được ở mọi cấp** (titlebar — §2.2): `cluster ▸ ns ▸ kind ▸ name` — bấm (hoặc phím) vào 1 cấp mở picker fuzzy của cấp đó; đổi 1 cấp giữ nguyên các cấp còn lại nếu hợp lệ.
+  - **Gần đây + ghim (favorites):** resource/kind/namespace mở gần đây và đã ghim hiện trong palette khi chưa gõ gì (truy cập 0–1 phím); **nhớ vị trí theo cluster** (mở lại → đúng ns + kind lần trước) — persist CS-07.
+  - **Không bắt chọn group:** danh sách kind **phẳng**, sắp theo tần suất dùng; group/version chỉ hiện để phân biệt khi trùng tên kind (vd 2 CRD cùng `Certificate`).
+  - Giới hạn kỹ thuật (chốt ở CS-16 design): index tên object lấy từ cache của các kind đang watch + list theo yêu cầu cho nhóm kind phổ biến (pods, deploy, sts, ds, svc, ing, cm, job, cronjob) trong ns hiện tại; tìm all-namespaces chịu **ngưỡng UXR-10** (cảnh báo + giới hạn kết quả); **Secret chỉ index tên — không bao giờ index data**.
+- **CRD nhanh và ngang hàng built-in (UXR-28, P0 — CS-13a):** CRD nằm chung danh sách kind phẳng + search (không bị chôn trong cây "Custom Resources" theo group), ghim được CRD hay dùng lên sidebar; **aggregated discovery** (1–2 request thay vì 1 request/group) + cache theo cluster + refresh nền (watch `customresourcedefinitions`), fallback discovery cũ; **không tải trước** — không list/đếm/watch cho CRD tới khi user mở bảng (demand-driven — ADR-003/R5); bảng CRD qua **server-side Table API** (`as=Table;g=meta.k8s.io;v1`) + `limit`/`continue` + virtual scroll, full object chỉ tải khi mở inspector/YAML. **Ngân sách hiệu năng** (đo trong CI/benchmark CS-13a): search ≥300 kind < 50 ms sau load đầu; bảng CRD 500 object hiện hàng đầu < 1 s; UI không block khi discovery chạy (skeleton + kết quả dần). IPC: `resource_list` generic trả rows dạng Table — additive, chốt ở CS-13a design ([`ipc-contract.md`](./ipc-contract.md) §3).
 
 ### 5.2 Danh sách view theo phase
 
-Phase badge bắt buộc trong demo và doc per-change (foundation-review §1 MINOR — chặn scope creep).
+Phase badge bắt buộc trong demo và doc per-change (foundation-review §1 MINOR — chặn scope creep). **Thứ tự ưu tiên P1 sau CS-05** (maintainer xác nhận theo tần suất dùng thật — TASKS.md, user-habits §2.1): trạng thái pod/resource + filter (CS-06) → **logs (CS-15, lên P1 sớm ngay sau CS-06)** → tìm resource/CRD (CS-13a → CS-16) → exec (CS-10) → port-forward (CS-11), rồi mới tới YAML/mutation (CS-09/CS-12).
 
 | View / Activity | `kind` | Phase | Change | Ghi chú |
 |---|---|---|---|---|
 | ContextPicker + connect | (titlebar) | **P0** | CS-05 | frozen (`openspec/changes/cs-05-ipc-ui-pods/design.md`) |
-| Pods table (tĩnh) | `workloads` | **P0** | CS-05 | cột §5.3; loading/empty/error ngay từ CS-05 (foundation-review §1) |
-| Live table (watch) + filter | `workloads` | **P1** | CS-06 | watch-batch event — `ipc-contract.md` §6 |
+| Pods table (tĩnh) | `workloads` | **P0** | CS-05 | cột §5.3; loading/empty/error ngay từ CS-05 (foundation-review §1); **cột giữ frozen ở CS-05** — resize/ẩn cột vào CS-06, persist vào CS-07 (UX-R1 §7 qđ #5, UXR-11 — §5.3) |
+| Live table (watch) + filter | `workloads` | **P1** | CS-06 | watch-batch event — `ipc-contract.md` §6; **filter bar ngôn ngữ kubectl** (UXR-29 — §5.3): `-l`, `--field-selector`, `-A`, `--sort-by`, `-L`, regex, lọc cột `restarts>3`; param `fieldSelector/sortBy/limit/continue` **additive** cho `resource_list_pods` (ipc-contract §3) |
 | Settings UI 2 chiều | `settings` | **P1** | CS-07 | JSON là nguồn sự thật (ADR-008 L1, C3/C6/C7) |
-| Inspector (Describe + Events) | `inspector` | **P1** | CS-08 | activity pin được (D8), mặc định ở right sidebar |
+| Inspector (Describe + Events) | `inspector` | **P1** | CS-08 | activity pin được (D8), mặc định ở right sidebar; **requests/limits/QoS/OOMKilled** (kube API, không cần metrics) đặt cạnh số usage (UXR-30 #6 — DECISIONS #30) |
+| Pod resource usage (metrics-server): usage per container + tổng pod cạnh request/limit, `%req`/`%lim`, nhãn nguồn + thời điểm mẫu, cột CPU/MEM tuỳ chọn | (cột bảng + inspector) | **P1** | **CS-17** | UXR-30 + DECISIONS #30 (kéo metrics-server từ P2 lên P1); phụ thuộc CS-08; types metrics **additive** chốt ở CS-17 design (ipc-contract §3); không có dữ liệu → "—" + lý do (§7) |
+| Prometheus history/throttling (charts, hiện query PromQL đã dùng) | — | **P2** | — | DECISIONS #30 giữ P2; khi cả 2 nguồn có: usage hiện tại = metrics-server, chart = Prometheus — **không trộn trong 1 con số** (UXR-30 #7) |
 | YAML view/edit + Diff (dry-run→diff→SSA→verify) | `yaml`, `diff` | **P1** | CS-09 | Monaco lazy-load (DECISIONS #10); dialog Destructive (gõ tên + blast radius + dry-run, D5) phải có mockup trước CS-12 (foundation-review §1 MINOR) |
 | Terminal (local shell + pod exec) | `terminal` | **P1** | CS-10 | `SessionKind::{LocalShell, PodExec}` (foundation-review §3 BLOCKER) |
-| Logs viewer (UI activity) | `logs` | **P1** | — | CS-04 chỉ làm CLI `k8x logs`; TASKS.md chưa có CS riêng cho logs UI — §11 câu 4 |
+| Logs viewer (UI activity) | `logs` | **P1** | **CS-15** | UX-R1 §7 qđ #1 (§11 câu 4 **đã giải**): CS-15 "UI logs viewer" (phụ thuộc CS-04+CS-05 — TASKS.md). Scope tối thiểu UXR-6: follow + **tự pause khi cuộn lên**; search `/` trong log (next/prev); wrap; timestamps; previous container; chọn container; `since`/`tail`; **luôn hiện "đang xem N dòng cuối / từ T"** + nút "load older" — **không cắt âm thầm** (F3 — k9s#1228). IPC dùng lại `logs_start` của CS-04 ([`ipc-contract.md`](./ipc-contract.md) §6.3) — "+B nếu thêm IPC additive" (TASKS CS-15). UXR-7 (logs gộp multi-pod/workload) = P1 sau, task-planner; UXR-8 (JSON logs) = P2 |
 | Port-forward + statusbar badge | (statusbar) | **P1** | CS-11 | pf do k8x tạo mới stop được từ UI; pf chạy trong terminal chỉ hiện badge (foundation-review §3 MAJOR) |
 | Mutations confirm (delete/scale/restart) | (dialog/menu) | **P1** | CS-12 | D5/D6; RBAC check `auth_can_i` |
-| CRD browser | `workloads` | **P1** | CS-13 | discovery + schema cho Monaco |
-| Overview | `overview` | **P1** | — | stat cards **cluster-scoped** cần trạng thái "no permission (verb/resource)" per card (D6) + "metrics unavailable"; CPU/Mem charts = P2 (foundation-review §1 MAJOR) |
+| Bảng generic mọi kind + CRD browser (discovery, printer columns) | `workloads` | **P1** | **CS-13a** | tách từ CS-13 theo UXR-26/28 (TASKS.md): aggregated discovery có cache, server-side Table API, không tải trước, ngân sách hiệu năng (§5.1) — phụ thuộc CS-05, làm **trước CS-16**; CRD ngang hàng built-in, ghim sidebar được (UXR-28) |
+| OpenAPI schema cho Monaco (validate/autocomplete CRD trong editor) | — | **P1** | CS-13 | phụ thuộc CS-09 + CS-13a (TASKS.md) |
+| Overview | `overview` | **P1** | — | stat cards **cluster-scoped** cần trạng thái "no permission (verb/resource)" per card (D6) + "metrics unavailable" (§7); CPU/Mem **charts lịch sử** (Prometheus) = P2, usage hiện tại = P1 CS-17 (DECISIONS #30 — §5.3) |
 | Sessions panel | `sessions` | **P1** (cùng CS-10) | — | W7; xem §3 và §11 câu 3 |
-| Command palette + command registry | (overlay) | **P1** | — | D2 yêu cầu palette phủ mọi action; PLAN §6.1 "keyboard palette" P1; mâu thuẫn PLAN P2 — §11 câu 2 |
+| Command palette + command registry + tìm resource thống nhất + go-to 1 bước + breadcrumb + recent/ghim + `:` resource jump + `?` cheat-sheet | (overlay) | **P1** | **CS-16** | UX-R1 §7 qđ #2 (§11 câu 2 **đã giải**) + scope mở rộng theo TASKS.md (UXR-15/22/26/27 — §5.1): grammar P1 tối thiểu `:`; phụ thuộc CS-05 + **CS-13a**; zone B+C; D2 yêu cầu palette phủ mọi action; việc sửa bảng P2 trong PLAN §6 do Claude thực hiện |
 | Topology | `topology` | **P2** | — | foundation-review §1 MINOR (phase badge) |
-| CLI bar `:` | (overlay) | **P2** | — | surface phụ intent layer (ADR-009) |
+| CLI bar `:` (surface riêng) | (overlay) | **P2** | — | surface phụ intent layer (ADR-009); `CliParser` + grammar P1 tối thiểu đã có từ **CS-16** qua palette (§5.1) — CLI bar P2 chỉ là surface thứ hai dùng chung parser |
 | Terminal ⇄ UI mapping (chip/linkify) | (decoration) | **P2** | — | terminal-ui-mapping §8 |
 | Mirror `-f`/`-w` + sensitive + Ask AI on selection | — | **P3** | — | terminal-ui-mapping §8 |
+| Copy file vào/ra pod (GUI `kubectl cp`) | — | **P2** | — | UXR-24 ([Lens#1369](https://github.com/lensapp/lens/issues/1369), [k9s#658](https://github.com/derailed/k9s/issues/658)) — chưa có CS |
 | Pop-out floating window | — | **P2** | — | windowing §8 |
-| Window per cluster + fleet + restore | — | **P3** | — | windowing §8; `WindowManager` stub từ P1 |
-| AI Assistant chat | `ai` | **P3** | — | AI **tắt mặc định, opt-in** (#18); không provider mặc định — wizard (#19); budget mặc định **150k** co theo context window (#21) |
+| Window per cluster + fleet + restore | — | **P3** | — | windowing §8; `WindowManager` stub từ P1; so sánh cluster / cùng resource trên nhiều context (fleet read-only — UXR-23, P2+) |
+| AI Assistant chat | `ai` | **P3** | — | AI **tắt mặc định, opt-in** (#18); không provider mặc định — wizard (#19); budget mặc định **150k** co theo context window (#21). Khi user bật AI: mặc định **suggest-only** (UXR-18 — đầu ra là diff/lệnh để user tự chạy; thực thi cần nâng chế độ có chủ đích); chat luôn hiện **context mà agent đang bám**. MCP server read-only (PLAN §1.2): ngoài P1 UI — task-planner tách change sau CS-08 (TASKS.md gap; UX-R1 §7 qđ #9) |
 
 Nav nhóm "Network / Storage / Config / RBAC / Helm" trong demo: chưa có `kind` riêng trong enum đóng — §11 câu 1.
 
 ### 5.3 Bảng resource (chuẩn chung)
 
-- **Cột P1 của Pods (chốt tường minh theo `PodRow` frozen):** `Status · Name · Ready · Restarts · Node · IP · Age`; thêm cột `Namespace` khi chọn "all namespaces". **CPU/Mem = P2** (metrics; `PodRow` không có — foundation-review §1 MAJOR).
+- **Cột P1 của Pods (chốt tường minh theo `PodRow` frozen):** `Status · Name · Ready · Restarts · Node · IP · Age`; thêm cột `Namespace` khi chọn "all namespaces". **Resource metrics — theo DECISIONS #30 + UXR-30 (thay phán quyết cũ "CPU/Mem = P2" của foundation-review §1 MAJOR):** *khai báo* (requests/limits/QoS/OOMKilled — kube API) = **P1, CS-08**; *sử dụng hiện tại* (metrics-server) = **P1, CS-17** — cột CPU/MEM (usage) **tuỳ chọn, mặc định hiện khi có metrics-server**, header ghi nguồn, tooltip mỗi ô = usage · request · limit · thời điểm; *lịch sử/throttling* (Prometheus) = **P2**. `PodRow` frozen CS-05 chưa có metrics — types additive chốt ở CS-17 design (`ipc-contract.md` §3). Quy tắc số liệu (UXR-30): **tách 3 loại số, không bao giờ trộn**; mỗi con số có **nhãn nguồn** (`spec`/`metrics-server`/`prometheus`) + **thời điểm mẫu và cửa sổ**; CPU millicores/cores theo ngưỡng, memory nhị phân `MiB/GiB`; **`% of request` và `% of limit` là 2 cột riêng** (không request/limit → "no limit", không tính %); memory = **working set** (gọi đúng tên); không đếm trùng (loại pause/`POD` container, init container không cộng vào usage hiện tại, sidecar native tính + gắn nhãn); tín hiệu kube API (QoS, OOMKilled gần nhất, restarts) luôn hiện kể cả không có metrics.
 - **Virtual scroll** (TanStack Virtual, ADR-007) + **"load more"/continue token** — **không đánh số trang** (foundation-review §1 MINOR: pagination ≠ virtualization; demo "trang 1/9 (limit 500)" là fixture sai).
 - **Density compact mặc định** (hàng 28–32px, D1/DECISIONS #9), toggle comfortable; row ~30px như demo.
 - **Sort/filter:** selector/push-down phía server **bắt buộc** cho label/field selector + limit/continue (ADR-007: virtualization không thay pagination); sort/filter client-side chỉ trên tập đã fetch.
+- **Filter bar (UXR-4 + mở rộng UXR-29, P0 — CS-06 cho pods, CS-13a cho mọi kind):** mở bằng `/` khi `tableFocus` (§6.3); filter active hiển thị dạng **chip** trên đầu bảng; `Esc` xoá. Cú pháp nền theo k9s ([README](https://github.com/derailed/k9s)): substring/regex, `!` đảo. **Nói được ngôn ngữ kubectl** (UXR-29 — cùng `CliParser`/grammar với palette `:`, UXR-15): label selector đầy đủ (`-l app=web,tier!=db`, `env in (prod,stg)`, `!canary`), field selector (`--field-selector status.phase!=Running,metadata.name=x`), phạm vi (`-n ns`, `-A` — chịu ngưỡng UXR-10), sắp xếp (`--sort-by=.metadata.creationTimestamp`), cột (`-o wide`, `-L app,version`, `--show-labels`); **dán nguyên lệnh `kubectl get …` → bóc phần filter**. Text tự do + regex trên mọi cột hiển thị (`nginx`, `/^api-.*-v2/`, `!nginx`). **Lọc theo cột tiện hơn kubectl** (client-side, P1): `status:CrashLoopBackOff`, `restarts>3`, `age<10m`, `ready!=n/n`, `node:worker-2`. **Minh bạch server/local:** `-l`/`--field-selector` push-down apiserver (theo quy tắc selector ở trên); text/regex/cột lọc trên dữ liệu đã tải — **mỗi chip điều kiện ghi rõ `server`/`local`**. Autocomplete key/value label, field path theo kind, ns, tên cột — từ cache sẵn có, không thêm request. **Lỗi cú pháp hiện ngay dưới ô filter** (vị trí + gợi ý), không xoá bảng; selector sai từ server → hiện lỗi apiserver đã làm sạch (không echo body — §9). **Hai chiều với kubectl:** "Copy as kubectl" ra đúng lệnh tương ứng filter hiện tại (§6.1 — C8); filter + sort lưu thành **view có tên**, ghim được (persist CS-07), nằm trong route nội bộ (§5.1). CRD: field selector chỉ áp cho field khai báo `selectableFields`, còn lại tự chuyển lọc local + ghi chú. IPC: `fieldSelector`, `sortBy`, `limit/continue` là param **additive** cho `resource_list_pods` (CS-06) và `resource_list` (CS-13a) — `ipc-contract.md` §3.
+- **Tuỳ chỉnh cột (UXR-11 — giữ chỗ P1):** **resize + ẩn/hiện cột = CS-06**; **persist vào settings = CS-07** (ADR-008 L1); cột từ label/JSONPath per resource ([k9s#605](https://github.com/derailed/k9s/issues/605)) = P2. CS-05 giữ cột frozen (UX-R1 §7 qđ #5).
+- **Freshness (UXR-19 — giữ chỗ P1):** bảng live hiển thị **"updated Xs ago"/live indicator** + refresh thủ công (§4.2, §6.3) — CS-06.
 - Status = **màu + icon + chữ** (D3); row lỗi (CrashLoopBackOff…) có class lỗi (CS-05 acceptance test `PodsTable.test.tsx`).
 - Action không quyền → **disabled + tooltip ghi đúng verb/resource thiếu** (D6; demo "Patch (no RBAC)").
 
@@ -180,7 +210,8 @@ Nav nhóm "Network / Storage / Config / RBAC / Helm" trong demo: chưa có `kind
 ### 6.1 Command registry (C2)
 
 - **ID dạng `domain.verb` camelCase** — ví dụ `workbench.popOut`, `workload.restart`, `settings.openJSON` (foundation-review §4). Đây là **namespace riêng của UI**, không phải tên IPC command (IPC = snake_case — `ipc-contract.md` §2). ID **ổn định, không đổi giữa các version** (C2).
-- Mỗi command khai báo: `id`, `title`, `category`, `risk` (dùng enum `Risk` — `crates/k8x-core/src/risk.rs`), `when` (§6.3), `cliEquivalent` (C8 — lệnh `:`/deep link tương đương, "Copy as CLI" trong menu).
+- Mỗi command khai báo: `id`, `title`, `category`, `risk` (dùng enum `Risk` — `crates/k8x-core/src/risk.rs`), `when` (§6.3), `cliEquivalent` (C8 — lệnh `:`/deep link tương đương). **"Copy as kubectl"** (từ `cliEquivalent`) hiển thị trong **menu dòng + inspector**, kèm nút copy-name (UXR-16 — CS-06/08; H2: người dùng GUI vẫn muốn giỏi kubectl).
+- Các command ID mới ở v0.2 (`table.*`, `resource.*`, `workbench.switchContext/switchNamespace/navigateBack/navigateForward/refresh/showKeybindings/closeAllTabs`) là **đề xuất của doc này** — tập ID chốt khi CS-16 dựng registry (ID ổn định từ đó, C2).
 - Registry tồn tại từ **P1** cùng palette (foundation-review §2 MAJOR: D2 yêu cầu palette phủ mọi action).
 
 ### 6.2 when-clause grammar
@@ -207,7 +238,7 @@ Quy tắc chốt (foundation-review §2 MAJOR + §4): **tránh mọi binding `Ct
 | Command ID | Win/Linux | macOS | when | Phase |
 |---|---|---|---|---|
 | `workbench.showPalette` | `Ctrl+Shift+P` | `Cmd+Shift+P` | (luôn) | P1 |
-| `workbench.quickOpen` | `Ctrl+K` | `Cmd+K` | `!terminalFocus` (Ctrl+K = readline kill-line) | P1 |
+| `workbench.quickOpen` (palette mặc định = tìm resource thống nhất + go-to 1 bước — UXR-26/27, CS-16) | `Ctrl+K` (foundation-review §4) — UXR-27 đề xuất `Ctrl+P`: **xung đột, chờ chốt §11 câu 11** | `Cmd+K` / `Cmd+P` | `!terminalFocus` (Ctrl+K = readline kill-line) | P1 |
 | `workbench.openCliBar` | `:` | `:` | `!inputFocus && !terminalFocus && !editorFocus` | P2 |
 | `view.showOverview` | chord `g o` | chord `g o` | `tableFocus \|\| !inputFocus` | P1 |
 | `view.showWorkloads` | chord `g w` | chord `g w` | `tableFocus \|\| !inputFocus` | P1 |
@@ -220,9 +251,32 @@ Quy tắc chốt (foundation-review §2 MAJOR + §4): **tránh mọi binding `Ct
 | `workbench.toggleAuxBar` (right) | `Ctrl+Shift+Y` | `Cmd+Shift+Y` | (luôn) | P1 |
 | `workbench.nextTab` / `prevTab` | `Ctrl+Shift+]` / `Ctrl+Shift+[` | `Cmd+Shift+]` / `Cmd+Shift+[` | (luôn) | P1 |
 | `workbench.focusMain` (thoát focus terminal) | `Ctrl+Shift+M` | `Cmd+Shift+M` | `terminalFocus` | P1 (CS-10) |
+| `workbench.switchContext` | `Ctrl+Shift+K` | `Cmd+Shift+K` | `!terminalFocus` | P1 (CS-05 picker cơ bản; fuzzy/recent = CS-16 — UXR-3) |
+| `workbench.switchNamespace` | `Ctrl+Shift+N` | `Cmd+Shift+N` | `!terminalFocus` | P1 (vượt frozen CS-05 → CS-06/16 — UXR-3) |
+| `workbench.navigateBack` / `navigateForward` | `Alt+←` / `Alt+→` | `Ctrl+-` / `Ctrl+Shift+-` | (luôn) | P1 (CS-08 + shell — UXR-14; k9s `[`/`]` bind lại được) |
+| `workbench.refresh` | `r` | `r` | `tableFocus` | P1 (CS-06 — UXR-19; **tránh `F5`/`Ctrl+R`** = webview reload) |
+| `table.filter` (mở filter `/`) | `/` | `/` | `tableFocus` | P1 (CS-06 — UXR-4) |
+| `table.filter.clear` | `Esc` | `Esc` | `tableFocus` (filter input mở hoặc chip active) | P1 (CS-06 — UXR-4) |
+| `resource.openInspector` | `Enter` | `Enter` | `tableFocus` + row selected | P1 (CS-08 — UXR-5) |
+| `resource.describe` | `d` | `d` | `tableFocus` + row selected | P1 (CS-08 — UXR-5) |
+| `resource.logs` | `l` | `l` | `tableFocus` + row logs-able | P1 (CS-15 — UXR-5) |
+| `resource.shell` | `s` | `s` | `tableFocus` + row pod | P1 (CS-10 — UXR-5) |
+| `resource.yaml` | `y` | `y` | `tableFocus` + row selected | P1 (CS-09 — UXR-5) |
+| `resource.portForward` | `Shift+F` | `Shift+F` | `tableFocus` + row pf-able | P1 (CS-11 — UXR-5) |
+| `workbench.showKeybindings` (`?` cheat-sheet) | `?` (= `Shift+/`) | `?` | `!terminalFocus && !inputFocus && !editorFocus` | P1 (CS-16 — UXR-22) |
+| `workbench.closeAllTabs` | (palette/menu) | — | ≥1 tab | P1 (UXR-14) |
 | `workbench.popOut` | (context menu/palette) | — | có activity active | P2 |
 
 > `Ctrl+Alt+B` cho right sidebar trong windowing-panels §4.1 **bị loại** (AltGr, foundation-review §2 MAJOR) — thay bằng `Ctrl+Shift+Y` ở trên; windowing-panels sẽ được sửa cho khớp (ngoài phạm vi file của doc này).
+
+**Quy tắc phím 1 chữ trên dòng (UXR-5, P0 — UX-R1 §7 qđ #7):**
+
+- Chỉ hiệu lực khi `tableFocus` (grid focus, không phải input) + có row selected; điều hướng row bằng phím mũi tên (kiểu Headlamp PR#5728).
+- **Không trùng prefix chord `g`:** `g` dành riêng làm prefix chord (`g o`, `g w`, `g t`, `g a`, `` g ` `` — bảng trên) — không gán hành động cho phím `g` đơn.
+- **Không type-ahead** khi `tableFocus` ở v1: phím chữ = command (k9s-style); nếu sau này cần type-ahead search thì phải mở qua input riêng (không xung đột).
+- **Destructive không có phím trực tiếp:** delete/scale/restart luôn qua **dialog D5** (gõ tên + blast radius + dry-run) — **không** sao chép anti-pattern `ctrl-k` "kill immediately with no dialog" của k9s (F11; D5).
+- **Migration note (bắt buộc trong `?` cheat-sheet, CS-16):** ghi rõ các lệch có chủ đích so với k9s — `Ctrl+K` ở k8x = quick open, ở k9s = kill pod (lệch an toàn: k8x không phá); `Ctrl+D` không phải delete. Cheat-sheet **theo ngữ cảnh**: chỉ liệt kê binding đang hiệu lực theo `when` (UXR-22).
+- Khi `terminalFocus`, mọi phím 1 chữ đi vào shell (passthrough — quy tắc chung ở trên); các binding `tableFocus` vì thế không bao giờ chạm terminal, không cần thêm vào `commandsToSkipShell`.
 
 - **`terminal.commandsToSkipShell` mặc định** (chỉ phím Shift/Cmd): `workbench.showPalette`, `workbench.nextTab`, `workbench.prevTab`, `workbench.toggleSidebar` (biến thể Shift), `workbench.togglePanel` (biến thể Shift), `workbench.toggleAuxBar`, `workbench.focusMain` + các biến thể macOS `Cmd+…` (windowing §4.1: "command palette, đổi tab, toggle zone qua Ctrl+Shift+…, focus ra ngoài terminal").
 
@@ -230,7 +284,8 @@ Quy tắc chốt (foundation-review §2 MAJOR + §4): **tránh mọi binding `Ct
 
 - **Đóng window cuối:** Windows/Linux = **thoát app**, nếu còn session sống thì confirm "N session đang sống (M prod) sẽ bị dừng"; macOS giữ convention (đóng window không quit) nhưng vẫn hiển thị badge Dock khi còn session; **tray = P3, optional** (feature `tray-icon` + `libappindicator` Linux — dep/feature cần duyệt O6).
 - **Restore:** tách 2 trường hợp — *restore lúc khởi động*: layout + tab; tab terminal = **shell mới** + banner "phiên trước đã kết thúc" (v1 không persist session); *reopen window trong cùng phiên*: re-attach session thật (windowing §4.3 sửa theo review).
-- **Idle timeout** (W7, windowing §4.4 sửa theo review): idle = **không có input của user**; áp cho *pod exec* + *port-forward* theo cluster env; **local shell không timeout** (chỉ hiện trong Sessions panel).
+- **Idle timeout** (W7, windowing §4.4 sửa theo review; **UX-R1 §7 qđ #8 + UXR-25 — giữ chỗ P1**): idle = **không có input của user**; áp cho *pod exec* + *port-forward*; **local shell không timeout** (chỉ hiện trong Sessions panel). **Cấu hình theo `environment`** (`cluster.profiles.<ctx>.environment` — §4.1), **cảnh báo trước khi cắt** (countdown/toast — không cắt im lặng) để không phá thói quen "mở cả ngày" (k9s open-all-day — HN 23364208/36781077); dev mặc định timeout dài hoặc không có (chờ validate UX-R1 §6 Q7). Giá trị + cơ chế chốt ở **CS-10 design + windowing-panels v0.3**.
+- **Terminal pin context (UXR-2, P0 — DECISIONS #29):** mỗi terminal local **pin vào context của window lúc mở** + **nhãn context trên tab terminal**; k8x không bao giờ ghi kubeconfig/`current-context` (§4.1). `kubectl config use-context` trong terminal chỉ được *phản ánh* lên UI (pill/banner), không ghi file. **Cơ chế pin để mở** (ví dụ kubie-style KUBECONFIG tạm per-shell — cách này chép credential ra đĩa, đụng xử lý kubeconfig = **Zone A**): chốt ở **design CS-10, cần security-reviewer duyệt** (UX-R1 §7 qđ #3).
 - Mọi command tạo window là **async** (tránh deadlock Tauri trên Windows — foundation-review §2 MAJOR).
 
 ## 7. Ma trận trạng thái (BẮT BUỘC cho mọi view)
@@ -239,6 +294,7 @@ Mọi view/doc UI per-change phải xử lý đủ các trạng thái sau (tríc
 
 | Trạng thái | Trigger | Render | Nguồn |
 |---|---|---|---|
+| `first-run` | lần khởi động đầu, chưa kết nối | đi thẳng tới **ContextPicker** + empty state D7 — **không login/account/telemetry gating** (UXR-17, P0; F8 — Lens#5444; PLAN §1.4) | §1; CS-05/CS-14 |
 | `loading` | command đang chạy | **skeleton** theo shape nội dung — không spinner toàn màn | foundation-review §4 |
 | `empty:no-kubeconfig` | `cluster_list_contexts` → lỗi config | message + bước tiếp theo ("Tạo kubeconfig / trỏ KUBECONFIG…") — D7 | CS-05; `kubeconfig/mod.rs` |
 | `empty:no-context` | list rỗng | "Không có context — thêm kubeconfig?" (D7) | như trên |
@@ -249,9 +305,10 @@ Mọi view/doc UI per-change phải xử lý đủ các trạng thái sau (tríc
 | `error:notFound` | `"notFound"` | cluster/object chưa có — không tự connect (CS-05 threat model) | CS-05 design |
 | `error:invalid` | `"invalid"` | chỉ rõ field nào (D7) | CS-05 design |
 | `forbidden` (403) | k8s code 403 | hiện **verb/resource thiếu**, action disabled + tooltip — không ẩn âm thầm (D6) | foundation-review §4; `error.rs` `is_permission()` |
-| `disconnected` / `reconnecting` / `stale since…` | §4.2 | giữ dữ liệu cũ, **mờ + nhãn stale**, banner tương ứng | foundation-review §2/§4 |
+| `read-only` (giữ chỗ P1) | `cluster.profiles.<ctx>.readOnly` = true (UXR-9) | ẩn/disable mutate + tooltip (D6) — cùng cơ chế `forbidden`; chip "read-only" trên banner | §4.1; CS-07 (setting) + CS-12 (enforce) |
+| `disconnected` / `reconnecting` / `stale since…` / `stale — pinned <ctx> ≠ window <ctx>` | §4.2 · §3 (đổi context trong window) | giữ dữ liệu cũ, **mờ + nhãn stale**, banner tương ứng; trạng thái bình thường hiện **"updated Xs ago"/live indicator** (UXR-19 — CS-06) | foundation-review §2/§4; UX-R1 |
 | `feature-off` | AI tắt (#18) | nút "Ask AI ✦" **disabled + tooltip "AI đang tắt — Enable AI…"** — không ẩn (D6) | foundation-review §1 MAJOR |
-| `metrics-unavailable` | không có metrics-server | card/hiện "metrics unavailable" (P2) | foundation-review §1/§4 |
+| `metrics-unavailable` (P1 — CS-17) | thiếu metrics-server, 403 trên `metrics.k8s.io`, mẫu quá cũ, Prometheus không cấu hình/không truy vấn được | **"—" + lý do + cách khắc phục** (D7) — **không bao giờ hiện `0`** (UXR-30 #5); số hiện được phải kèm nhãn nguồn + thời điểm (§5.3) | DECISIONS #30; foundation-review §1/§4 |
 
 Session states (§4.2): `live | reconnecting | ended(reason) | detached` — Sessions panel hiển thị đủ 4.
 
@@ -269,7 +326,7 @@ Mọi chuỗi từ cluster, log, event, MCP server, LLM là **DATA, không phả
 1. Render dạng **text**; cấm `dangerouslySetInnerHTML` (ESLint-enforced — `docs/agent/02-conventions.md`); markdown của AI qua renderer **tắt raw HTML** (foundation-review §4).
 2. **Không ảnh remote** — giữ CSP hiện tại `img-src 'self' data: blob:` (`crates/k8x-app/tauri.conf.json`; ARCHITECTURE §8: không `unsafe-eval`, không remote script).
 3. **Strip ANSI/bidi control** trong log/event message khi hiển thị **ngoài terminal** (foundation-review §4) — chống terminal-escape injection vào DOM; trong terminal giữ nguyên bytes (không sửa — terminal-ui-mapping §5.1).
-4. **Secret:** giá trị mask mặc định mọi bề mặt; `reveal` là command có audit; **không có setting tắt mask toàn cục** (foundation-review §4; ARCHITECTURE §8; helper `crates/k8x-core/src/redact.rs`). Trên **màn hình terminal**: không che bytes — chỉ cảnh báo + overlay 🔒 ở gutter (DECISIONS mục E; foundation-review §1 MAJOR sửa demo).
+4. **Secret:** giá trị mask mặc định mọi bề mặt; `reveal` là command có audit; **không có setting tắt mask toàn cục** (foundation-review §4; ARCHITECTURE §8; helper `crates/k8x-core/src/redact.rs`). Trên **màn hình terminal**: không che bytes — chỉ cảnh báo + overlay 🔒 ở gutter (DECISIONS mục E; foundation-review §1 MAJOR sửa demo). **Giữ chỗ UXR-21 (P1):** `reveal` trả giá trị **đã decode base64** sẵn (audit, theo từng key — `secret_reveal`, `ipc-contract.md` §6.3); edit Secret trong YAML thì **encode trong suốt**; reveal **tự che lại sau timeout** (`assumption` — chờ validate UX-R1 §6 Q10) — CS-08/09.
 5. Vùng chọn terminal chạm sensitive zone → phần sensitive **bị redact trước khi gửi AI**, không có override trong v1 (foundation-review §3 BLOCKER — sửa terminal-ui-mapping khi doc đó lên v0.3).
 6. Link/chip sinh từ dữ liệu terminal chỉ **Navigate/Inspect** — không bao giờ prefill/thực thi Mutate; URL OSC 8 ra ngoài cần confirm (foundation-review §3 BLOCKER).
 
@@ -284,14 +341,48 @@ Mọi chuỗi từ cluster, log, event, MCP server, LLM là **DATA, không phả
 
 ## 11. Spec conflicts / open questions
 
-Không tự chọn khi nguồn mâu thuẫn/thiếu — ghi lại đây chờ Claude review chốt:
+Không tự chọn khi nguồn mâu thuẫn/thiếu — ghi lại đây chờ Claude review chốt. **v0.2:** câu **2** và **4** đã được giải bởi review UX-R1 ([`research/user-habits.md`](../research/user-habits.md) §7), câu **8** giải một phần; các câu còn lại vẫn mở:
 
-1. **Kind cho nhóm resource khác** (Network/Storage/Config/RBAC/Helm trong demo nav): enum đóng §3 không có kind riêng — tái dùng `workloads` với `target` = GVR, hay mở rộng enum? (demo `k8x-ui-demo.html` nav; foundation-review §4 chỉ chốt enum 11 kind.)
-2. **Palette P1 vs P2:** PLAN §6 (bảng P2) liệt kê "command palette" ở P2, nhưng PLAN §6.1 (MVP P1) có "keyboard palette" và foundation-review §2 MAJOR chốt palette + command registry ở **P1** + yêu cầu sửa PLAN P2. Doc này theo P1; việc sửa PLAN.md do Claude thực hiện (ngoài phạm vi file của doc này).
-3. **Sessions panel / shell CS chưa tồn tại:** foundation-review §2 BLOCKER + §6 action #3 — chọn (a) thêm CS "shell: activity model + zones + command registry + layout.json" trước CS-10 (Sessions panel đi cùng CS-10), hoặc (b) P1 đóng tab terminal = stop session có confirm cho đến khi Sessions panel tồn tại. Doc này ghi quy tắc cứng "W5 không ship trước W7"; phương án (a)/(b) chờ task-planner.
-4. **Logs UI activity thuộc CS nào:** CS-04 là CLI `k8x logs`; TASKS.md không có CS riêng cho logs viewer UI (CS-10 là exec terminal). Chờ breakdown.
+1. **Kind cho nhóm resource khác** (Network/Storage/Config/RBAC/Helm trong demo nav): enum đóng §3 không có kind riêng — tái dùng `workloads` với `target` = GVR, hay mở rộng enum? (demo `k8x-ui-demo.html` nav; foundation-review §4 chỉ chốt enum 11 kind.) **Vẫn mở** — UX-R1 không quyết; UXR-13 (view gộp nhiều loại resource: nhóm "workloads" deploy/sts/ds + pods, CRD kèm printer columns — P1, CS-06/13) làm nhu cầu chốt nav theo nhóm GVR cấp bách hơn.
+2. ~~**Palette P1 vs P2**~~ — **ĐÃ GIẢI (UX-R1 §7 quyết định #2):** palette + command registry + `:` resource jump = **P1, CS-16** (grammar P1 tối thiểu §5.1; TASKS.md đã ghi); CLI bar surface riêng = **P2**. Việc sửa bảng P2 trong PLAN §6 do Claude thực hiện (ngoài phạm vi file của doc này).
+3. **Sessions panel / shell CS chưa tồn tại:** foundation-review §2 BLOCKER + §6 action #3 — chọn (a) thêm CS "shell: activity model + zones + command registry + layout.json" trước CS-10 (Sessions panel đi cùng CS-10), hoặc (b) P1 đóng tab terminal = stop session có confirm cho đến khi Sessions panel tồn tại. Doc này ghi quy tắc cứng "W5 không ship trước W7"; phương án (a)/(b) chờ task-planner. **Vẫn mở** — v0.2 tăng áp lực cho phương án (a): UXR-14 cần history back/forward + Close all (§3), UXR-1 cần nhãn context/stale per tab (§3).
+4. ~~**Logs UI activity thuộc CS nào**~~ — **ĐÃ GIẢI (UX-R1 §7 quyết định #1):** **CS-15 "UI logs viewer"** (P1, phụ thuộc CS-04 + CS-05 — TASKS.md đã ghi); scope UXR-6, UXR-7 multi-pod = P1 sau (task-planner), UXR-8 JSON = P2. Xem §5.2 dòng Logs.
 5. **Window label scheme + capability:** `capabilities/default.json` hiện chỉ cấp `"windows": ["main"]`; sơ đồ label `main`/`cw-<n>`/`pop-<n>`/`fleet-<n>` + capability glob là **thay đổi Zone A** (Claude + security-reviewer, foundation-review §2 BLOCKER + §6 action #6) — cần spike verify Tauri 2 nhận glob.
 6. **Min size của pop-out window:** chưa có nguồn; chốt ở change P2.
 7. **Theme theo OS (`prefers-color-scheme`):** PLAN/ADR-008 chỉ nói `themes/*.json` + setting; chưa chốt có auto-mode hay không.
-8. **Demo v0.3 chưa sửa 5 điểm lệch** (foundation-review §1 + §6 action #5 — việc của owner demo): `scrMap` thiếu `win/term/cli`; toggle prod accent (sai D4); AI provider mặc định (sai #18/#19); budget 200k (sai #21 — đúng là 150k); "layout per window" (sai ADR-010); mask secret trên terminal (sai DECISIONS E). Đến khi sửa, mọi màn demo phải đọc kèm ghi chú này.
-9. **Giới hạn tab/zone = 20** và binding `Ctrl+Shift+Y`/`Ctrl+Shift+M` là **đề xuất của doc này** (không có trong nguồn ratify) — command ID ổn định, giá trị phím/limit có thể chỉnh khi review hoặc khi implement (bind lại được qua `keybindings.json`).
+8. **Demo v0.3 chưa sửa 5 điểm lệch** (foundation-review §1 + §6 action #5 — việc của owner demo): `scrMap` thiếu `win/term/cli`; toggle prod accent (sai D4); AI provider mặc định (sai #18/#19); budget 200k (sai #21 — đúng là 150k); "layout per window" (sai ADR-010); mask secret trên terminal (sai DECISIONS E). Đến khi sửa, mọi màn demo phải đọc kèm ghi chú này. **Giải một phần (UX-R1 §7 quyết định #10):** demo **v0.4** sẽ thêm màn logs đầy đủ trạng thái (search, "đang xem N dòng cuối / load older", previous container, logs gộp multi-pod) khi làm **CS-15** — không chặn CS-05; 5 điểm lệch trên vẫn chờ owner demo.
+9. **Giới hạn tab/zone = 20** và binding `Ctrl+Shift+Y`/`Ctrl+Shift+M` là **đề xuất của doc này** (không có trong nguồn ratify) — command ID ổn định, giá trị phím/limit có thể chỉnh khi review hoặc khi implement (bind lại được qua `keybindings.json`). **v0.2 bổ sung đề xuất mới** (UX-R1 yêu cầu *có* binding mặc định nhưng không quy định phím): `Ctrl+Shift+K` (switchContext), `Ctrl+Shift+N` (switchNamespace), phím 1 chữ trên dòng (`Enter`/`d`/`l`/`s`/`y`/`Shift+F`/`r`), `/`, `?`, `Alt+←/→`, sentinel namespace `"*"` (§3) — tất cả chốt giá trị cuối ở CS-16 registry / `keybindings.json`.
+10. **Ngưỡng cảnh báo "cluster lớn" (UXR-10):** nguồn không có con số ratify (tham chiếu duy nhất: Headlamp#3813 crash ~2k–5k pod) — giá trị ngưỡng + hành vi giới hạn chốt ở **CS-06** (all-namespaces) và change topology P2.
+11. **Phím mở palette/go-to: `Ctrl+K` vs `Ctrl+P`** (mới, từ maintainer bổ sung 2026-11-11): foundation-review §4 chốt `workbench.quickOpen` = `Ctrl+K`; UXR-27 #1 đề xuất go-to resource = `Ctrl+P`/`Cmd+P`. Hai nguồn ratify lệch nhau — doc này **không tự chọn** (§6.3 ghi cả hai); chờ Claude review chốt 1 binding mặc định (bind còn lại vẫn gán được qua `keybindings.json`).
+12. **Tên param route nội bộ cho filter** (mới): foundation-review §4 dùng `sel=<labelSelector>`; UXR-29 #7 dùng `?ns=&l=&fs=&sort=` (tách label/field selector + sort). Ngữ nghĩa UXR-29 rộng hơn và mới hơn, nhưng đổi tên param là breaking với grammar đã trích dẫn — thống nhất ở **CS-06 design**, chờ Claude review xác nhận.
+
+## 12. Truy vết UXR → ui-shell (v0.2)
+
+Bàn giao theo UX-R1 §7: **P0** (1, 2, 3, 4, 5, 10, 14, 15, 17) phải được đáp ứng trước khi duyệt; **P1** (9, 11, 12, 19, 20, 22, 25) giữ chỗ. **Maintainer bổ sung 2026-11-11** (user-habits §2.1, các commit `5fdde81..d1815f9`): **UXR-26..30 đều P0**, đích ghi ngay trong `ui-shell.md` — đáp ứng trong v0.2 như bảng dưới. Định nghĩa + bằng chứng từng UXR: [`research/user-habits.md`](../research/user-habits.md) §5.1 + §2.1.
+
+| UXR | Ưu tiên | Mục đáp ứng trong doc này | Change |
+|---|---|---|---|
+| UXR-1 — activity pin cứng context + namespace | **P0** | §3 (model bắt buộc `clusterId`+`namespace`, nhãn context trên tab, quy tắc đổi context trong window), §2.3 (diagram), §5.1 (route mang pin), §7 (dòng `stale — pinned <ctx> ≠ window <ctx>`) | CS-05/06/08/10 |
+| UXR-2 — không bao giờ ghi `current-context`; terminal pin context | **P0** | §4.1 (DECISIONS #29), §6.4 (pin context + nhãn tab terminal; cơ chế chốt ở CS-10 — Zone A, security-reviewer) | CS-05, CS-10 |
+| UXR-3 — switcher ctx/ns bằng bàn phím | **P0** | §5.1 (fuzzy + recent/favorites, ≤2 thao tác, gõ tay ns khi không có quyền list), §6.3 (`workbench.switchContext`/`switchNamespace`, `:ctx`/`:ns`) | CS-05 (picker frozen) + CS-16 |
+| UXR-4 — `/` filter khi `tableFocus` | **P0** | §5.3 (chip filter, `!` đảo, `-l` push-down server, `Esc` xoá), §6.3 (`table.filter`/`table.filter.clear`) | CS-06 |
+| UXR-5 — phím 1 chữ trên dòng đang chọn | **P0** | §6.3 (`Enter`/`d`/`l`/`s`/`y`/`Shift+F` + quy tắc `tableFocus`, không trùng chord `g`, không type-ahead; destructive **luôn** qua dialog D5 — không phím kill trực tiếp) | CS-06/08/09/10/11/12/15 |
+| UXR-6 — logs viewer activity | **P0** | §5.2 dòng Logs (scope CS-15: follow+tự pause, search, wrap, timestamps, previous, container, since/tail, **"đang xem N dòng cuối / từ T"** + "load older" — không cắt âm thầm) | **CS-15** (qđ #1) |
+| UXR-10 — mặc định an toàn cluster lớn | **P0** | §5.1 (mở theo `defaultNamespace`, không mặc định all-ns; ngưỡng → cảnh báo + giới hạn + "load more"; topology không load trước khi chọn ns), §5.3 | CS-05/06 (+ topology P2) |
+| UXR-14 — activity bền + history | **P0** | §3 (logs/exec/details quay lại được; `navigateBack/Forward`; Close all), §6.3 (`Alt+←/→`) | CS-08 + shell CS (§11 câu 3) |
+| UXR-15 — `:` resource jump ngay ở P1 | **P0** | §5.1 (palette `:` mode P1, grammar tối thiểu `:<kind-alias>`/`:ctx`/`:ns` + alias k9s), §5.2 dòng palette | **CS-16** (qđ #2) |
+| UXR-17 — không tài khoản, offline hoàn toàn | **P0** | §1 (bullet "Không tài khoản — offline hoàn toàn"), §7 (dòng `first-run`) | CS-05, CS-14 |
+| UXR-26 — tìm kiếm resource thống nhất, gồm CRD | **P0** | §5.1 (ô tìm duy nhất theo kind/alias/short name/group từ discovery — built-in + CRD; đếm lười; printer columns), §5.2 (dòng CS-13a, dòng palette) | CS-16 (search UI) + **CS-13a** (discovery — làm trước CS-16) |
+| UXR-27 — truy cập resource 1 bước, điều hướng phẳng | **P0** | §5.1 (go-to palette mặc định, đường dẫn dán được, recent + ghim, nhớ vị trí theo cluster, không bắt chọn group, Secret chỉ index tên), §2.2 (breadcrumb sửa được ở titlebar), §6.3 (phím mở palette — xung đột `Ctrl+K`/`Ctrl+P` ở §11 câu 11) | CS-16, CS-13a, CS-07 (persist) |
+| UXR-28 — CRD nhanh, ngang hàng built-in | **P0** | §5.1 (kind phẳng + ghim sidebar, aggregated discovery + cache + refresh nền, không tải trước — ADR-003/R5, server-side Table API, ngân sách hiệu năng), §5.2 (dòng CS-13a) | CS-13a + CS-16 |
+| UXR-29 — filter bar ngôn ngữ kubectl | **P0** | §5.3 (bullet Filter bar: grammar kubectl đầy đủ, chip `server`/`local`, autocomplete, lỗi cú pháp inline, view có tên, "Copy as kubectl" 2 chiều), §5.1 (route mang `l/fs/sort` — §11 câu 12), §6.3 (`/`) | CS-06 (pods), CS-13a (mọi kind), CS-16 (parser chung), CS-07 (persist view) |
+| UXR-30 — resource pod rõ nguồn, đúng số | **P0** | §5.3 (bullet cột: tách 3 loại số + nhãn nguồn/thời điểm, `%req`/`%lim` riêng, working set, không đếm trùng, cột CPU/MEM tuỳ chọn), §7 (dòng `metrics-unavailable`: "—" + lý do, không hiện `0`), §5.2 (dòng CS-08, **CS-17**, Prometheus P2) | CS-08 (kube API), **CS-17** (metrics-server — DECISIONS #30), Prometheus P2 |
+| UXR-9 — read-only profile per context | P1 (giữ chỗ) | §4.1 (`cluster.profiles.<ctx>.readOnly` — gợi ý bật cho prod, chờ validate Q9), §7 (dòng `read-only`) | CS-07 (setting), CS-12 (enforce) |
+| UXR-11 — tuỳ chỉnh cột | P1 (giữ chỗ) | §5.2 dòng Pods (frozen CS-05), §5.3 (resize/ẩn = CS-06, persist = CS-07, label/JSONPath = P2) | CS-06/07 (qđ #5) |
+| UXR-12 — nhiều namespace (tập con) | P1 (giữ chỗ) | §5.1 (CS-06; additive theo [`ipc-contract.md`](./ipc-contract.md) §3 — qđ #6) | CS-06 |
+| UXR-19 — freshness hiển thị được | P1 (giữ chỗ) | §4.2 ("updated Xs ago"/live indicator + refresh; lỗi luôn ở banner), §5.3, §6.3 (`workbench.refresh`) | CS-06 |
+| UXR-20 — auth tương tác (exec plugin/MFA) | P1 (giữ chỗ) | §4.2 (sub-state `auth-wait` + nút Cancel + timeout) | CS-05 (trong frozen) / CS-06 |
+| UXR-22 — `?` cheat-sheet theo ngữ cảnh | P1 (giữ chỗ) | §6.3 (`workbench.showKeybindings`; liệt kê binding theo `when` hiệu lực; migration note k9s) | CS-16 |
+| UXR-25 — idle timeout không cắt ngang thói quen | P1 (giữ chỗ) | §6.4 (cấu hình theo `environment`, cảnh báo trước khi cắt, dev dài/không — qđ #8) | CS-10 + windowing-panels v0.3 |
+
+Các UXR còn lại của UX-R1 (ngoài danh sách bàn giao) cũng đã có chỗ trong v0.2: UXR-7/8 (§5.2 dòng Logs — P1 sau/P2), UXR-13 (§11 câu 1), UXR-16 (§6.1 "Copy as kubectl"), UXR-18 (§5.2 dòng AI — suggest-only + MCP gap), UXR-21 (§9 mục 4), UXR-23 (§5.2 dòng fleet), UXR-24 (§5.2 dòng copy file).
