@@ -32,7 +32,8 @@ P2+ (terminal ⇄ UI mapping, CLI bar, topology, helm, metrics, dock/detach, win
 3. **Integration test cần kind:** gate bằng env `K8X_E2E=1` (do `just it` set); không có env → skip kèm log lý do. Không bao giờ gọi cluster thật trong `just check`.
 4. **Dependency mới:** chỉ đúng danh sách ghi trong design.md của change; ngoài ra → dừng, hỏi.
 5. **Evidence:** theo `docs/agent/04-evidence.md`, ID `EVD-<change-id>-N`, plan nằm trong design.md.
-6. **Xong = DoD trong tasks.md tick đủ** + `just check` + `just ui-check` (nếu chạm ui/) + `just guard` xanh.
+6. **Gate thiết kế (DECISIONS #28):** trước khi code phải có `feature.md` (+ `ui-ux.md` nếu chạm `ui/`) được Claude duyệt trong `design-review.md` (`VERDICT: APPROVED`, khớp SHA). Chưa duyệt → worker không chạy.
+7. **Xong = DoD trong tasks.md tick đủ** + `just check` + `just ui-check` (nếu chạm ui/) + `just guard` xanh.
 
 ## Dependency graph
 

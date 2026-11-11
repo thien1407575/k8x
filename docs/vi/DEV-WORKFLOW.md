@@ -87,7 +87,10 @@ Skill cộng đồng cho Tauri/Rust (vd `dchuk/claude-code-tauri-skills`) **chư
 
 ```mermaid
 flowchart LR
-  A[Claude Opus<br/>viết spec + test fail<br/>OpenSpec change<br/>openspec/changes/id] --> B{Zone?}
+  A[Claude Opus<br/>viết spec + test fail<br/>OpenSpec change<br/>openspec/changes/id] --> DG[OpenCode designer<br/>feature.md + ui-ux.md]
+  DG --> DR{Claude review<br/>design-review.md}
+  DR -- CHANGES REQUIRED --> DG
+  DR -- APPROVED --> B{Zone?}
   B -- A --> C[Claude Opus / người<br/>implement]
   B -- B/C --> D[OpenCode + model rẻ<br/>worktree ai/oc/NNN]
   D --> E[Local gate<br/>just check]
@@ -101,6 +104,14 @@ flowchart LR
   I --> J[Người duyệt<br/>CODEOWNERS]
   J --> K[Squash merge]
 ```
+
+### 3.0 Gate thiết kế — chưa duyệt design thì không code (DECISIONS #28)
+
+- **Mọi change còn phải code** (CS-04 vòng sửa, CS-05 trở đi) phải có `feature.md` — hành vi đánh số B1..Bn map tới test, luồng, trạng thái, lỗi, out of scope — và `ui-ux.md` nếu chạm `ui/` — vị trí trong shell, mockup ASCII, component, đủ trạng thái loading/empty/error/disconnected, bàn phím/a11y. Template: `docs/agent/templates/feature.md`, `docs/agent/templates/ui-ux.md`.
+- **Người viết:** OpenCode (model rẻ) ở chế độ designer — chỉ sửa doc, không chạy cargo. **Người duyệt:** Claude, ghi `design-review.md` với `VERDICT: APPROVED | CHANGES REQUIRED` + `Reviewed-Commit: <sha>` (SHA commit cuối chạm feature.md/ui-ux.md; sửa doc sau đó → duyệt lại).
+- Doc mâu thuẫn acceptance test / interface đã frozen → **lỗi spec, chặn** (lập lại change); không duyệt, không để implementer tự "sửa".
+- Script worker từ chối chạy khi chưa có `APPROVED` khớp SHA.
+- Doc nền cho mọi change UI: `docs/vi/design/ui-shell.md`, `docs/vi/design/ipc-contract.md` (viết + duyệt trước CS-05).
 
 ### 3.1 Spec task — OpenSpec change `openspec/changes/<id>/`
 

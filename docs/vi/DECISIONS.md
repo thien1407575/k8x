@@ -52,6 +52,7 @@
 | 25 | CI agent auto-fix | ✅ Chỉ comment | |
 | 26 | Signed commits maintainer | 🔁 **Bắt buộc ngay**, ký bằng SSH key | `git config gpg.format ssh` + `user.signingkey` + `commit.gpgsign true`; đăng ký key "Signing" trên GitHub; bật "Require signed commits" trong branch protection |
 | 27 | Plugin registry | ⏳ OCI lưu trữ + Artifact Hub discovery — làm ở P5 | |
+| 28 | Gate thiết kế trước khi code (2026-11-11) | ✅ Mọi change còn phải code cần `feature.md` (+ `ui-ux.md` nếu chạm `ui/`) do OpenCode viết, **Claude review & tự duyệt** (`design-review.md`: `VERDICT: APPROVED` + `Reviewed-Commit`) rồi mới build code | Tránh code UI khi design chưa duyệt; doc nền `ui-shell.md` + `ipc-contract.md` viết trước. Chi tiết: `docs/agent/01-workflow.md` §Design gate, DEV-WORKFLOW §3.0 |
 
 ## E. Defer (chốt theo đề xuất)
 
