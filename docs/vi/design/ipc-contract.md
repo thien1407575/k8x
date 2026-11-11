@@ -81,6 +81,7 @@
 | Type | Shape dự kiến | CS | Nguồn |
 |---|---|---|---|
 | `PodDelta` / `WatchBatch` / `WatchStatus` | event `watch-batch` `{ clusterId, subscriptionId, gvr: "v1/pods", seq, deltas: PodDelta[], status: WatchStatus \| null }`; `PodDelta` tag `op`: `resyncStart` · `upsert {uid, resourceVersion, createdAt, row: PodRow}` · `delete {uid}` · `resyncDone`; `WatchStatus` tag `state`: `syncing` · `live` · `reconnecting {attempt}` · `tooLarge {count, limit}` · `failed {error: IpcError}` · `stopped` | 🧊 FROZEN (CS-06) | `openspec/changes/cs-06-live-table/design.md`; `crates/k8x-core/tests/wire_watch.rs` |
+| `ServerVersion` | `{ gitVersion: string }` — đã sanitize ở Rust (chỉ ASCII graphic, ≤ 64 ký tự); mọi field build khác của `/version` bị bỏ | 🧊 FROZEN (CS-18a) | `openspec/changes/cs-18a-shell-foundation/design.md`; `crates/k8x-core/tests/wire_version.rs` |
 | `SessionInfo` | `{ sessionId, kind: "localShell"\|"podExec"\|…, clusterId?, state: live\|reconnecting\|ended\|detached, inputOwner? }` | 🔜 CS-04/10/11 | foundation-review §5 + §3 BLOCKER (`SessionKind::{LocalShell, PodExec}`); ui-shell §4.2 |
 | Config types | effective value + `sourceOf` (tầng nào — C7) | 🔜 CS-07 | foundation-review §5; ARCHITECTURE §7 |
 
@@ -112,6 +113,7 @@ Không domain logic trong command — chỉ validate + delegate `k8x-kube` (CS-0
 |---|---|---|---|
 | CS-06 | `resource_watch_pods` | `request: WatchPodsRequest {clusterId, namespace?, allNamespaces, labelSelector?, fieldSelector?, allowLarge}` → `WatchHandle {subscriptionId}` | 🧊 FROZEN (CS-06); ngưỡng UXR-10 2000 → `status: tooLarge`; cap 8 watch/cluster |
 | CS-06 | `resource_unwatch` | `subscriptionId: string` → `()` | 🧊 FROZEN (CS-06); idempotent; `cluster_disconnect` cũng dừng mọi watch của cluster |
+| CS-18a | `cluster_server_version` | `clusterId: string` → `ServerVersion` | 🧊 FROZEN (CS-18a); `GET /version` qua client có sẵn, timeout 10 s, lỗi qua `map_kube_error` (không body), `notFound` không tự connect; request/response — không task/event |
 | CS-07 | `config_get` / `config_set` / `config_source_of` / `config_schema` | path/value theo C7 | phía `k8x-config` = **Zone A**; JSONC preserve comment (ADR-008 L1) |
 | CS-08 | `resource_get` · `resource_describe` · `resource_events` | `{clusterId, gvr, namespace?, name}` → DTO đã redact | Inspector (ui-shell §5.2) |
 | CS-09 | `resource_dry_run` · `resource_diff` · `resource_apply` | SSA, `fieldManager = "k8x"`, `force=false` mặc định | luồng dry-run→diff→SSA→verify (ARCHITECTURE §4.3); conflict → danh sách field manager, "Force apply" = risk Destructive |
@@ -237,3 +239,12 @@ Chốt bề mặt watch theo `openspec/changes/cs-06-live-table/design.md` §"L�
 3. Op set `resyncStart | upsert | delete | resyncDone` (kube-runtime 5 không có `Update`; marker cần để xoá row biến mất khi relist sau 410).
 4. `resource_watch_pods` nhận 1 struct `WatchPodsRequest` (additive về sau).
 5. Watch đi qua **event** (dữ liệu thưa đã coalesce, không cần credit); Channel + credit vẫn dành cho logs/exec (§7.2).
+
+## 13. Cập nhật CS-18a (task-planner, 2026-11-12)
+
+Chốt theo `openspec/changes/cs-18a-shell-foundation/design.md` (bảng §5.2/§6.3 đã thêm `ServerVersion` + `cluster_server_version`):
+
+1. **Server version = command riêng `cluster_server_version`**, không gộp vào `cluster_connect` (frozen CS-05, không network I/O) và **không** thêm field vào `ClusterDto`. UI gọi sau connect; lỗi chỉ làm đoạn version của banner hiện `—` + lý do — **không** đổi trạng thái kết nối (lệch có chủ đích với ui-shell §4.2 "Connected = ClusterDto + /version OK"; xem lại ở CS-18b).
+2. `/version` là dữ liệu cluster **untrusted**: Rust chỉ trả `gitVersion` đã lọc ASCII graphic ≤ 64 ký tự (fallback `v<major>.<minor>`); timeout 10 s; lỗi qua `map_kube_error` (không body).
+3. Command request/response thuần — không task nền, không event, không state ⇒ không cần dọn khi window reload/destroy.
+4. CS-18b (auth-wait, Zone A) dự kiến thêm: event progress per-window cho connect, command `cluster_connect_cancel`, variant `IpcError` `cancelled` — chốt ở design của CS-18b.

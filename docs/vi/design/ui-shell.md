@@ -136,6 +136,7 @@ stateDiagram-v2
 
 - **Permission denied (403)** không phải trạng thái banner — là trạng thái **per-view/per-action** trong ma trận §7 (D6/D7).
 - **Auth tương tác (UXR-20 — giữ chỗ P1):** sub-state `auth-wait` của `Connecting` hiển thị rõ đang chờ đăng nhập trình duyệt/MFA (exec plugin), có nút **Cancel** + timeout; CS-05 đáp ứng trong phạm vi frozen, phần vượt frozen → CS-06 (UX-R1 §7 bàn giao).
+- **Cập nhật CS-18a/18b (task-planner, 2026-11-12):** server version lấy bằng command riêng `cluster_server_version` sau connect — lỗi `/version` chỉ làm đoạn version hiện `—` + lý do, **không** chặn `Connected` (lệch có chủ đích với sơ đồ trên; `openspec/changes/cs-18a-shell-foundation/design.md` §Lệch #1). Sub-state `auth-wait` chuyển sang **CS-18b** (Zone A — luồng exec plugin trong connect; `openspec/changes/cs-18b-auth-wait/proposal.md`).
 - **Freshness (UXR-19 — giữ chỗ P1):** mỗi bảng live có **"updated Xs ago"/live indicator** + phím refresh thủ công (§6.3 `workbench.refresh`) **kể cả khi đang watch** (CS-06); lỗi kết nối **luôn hiện trên banner**, không giấu sau icon (F5 — [Lens#8101](https://github.com/lensapp/lens/issues/8101), [Headlamp#3139](https://github.com/kubernetes-sigs/headlamp/issues/3139)).
 - Session (terminal/logs/pf) có state riêng: `live | reconnecting | ended(reason) | detached` (foundation-review §4): log/pf tự reconnect có backoff; exec WebSocket đứt = `ended`, nút "Reopen"; banner window hiển thị `disconnected/reconnecting` + dữ liệu `stale since…`.
 
