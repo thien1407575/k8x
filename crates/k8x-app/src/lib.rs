@@ -11,10 +11,13 @@
 //! - no domain logic here — delegate to domain crates;
 //! - no secret ever crosses IPC unredacted.
 
+pub mod commands;
 pub mod ipc_error;
+pub mod state;
 
 use serde::Serialize;
 use specta::Type;
+use state::AppState;
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
 
 /// Static app metadata — the first end-to-end IPC contract.
@@ -47,7 +50,14 @@ pub struct AppReady {
 /// Single place wiring commands + events for both runtime and TS export.
 pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
-        .commands(collect_commands![app_info])
+        .commands(collect_commands![
+            app_info,
+            commands::cluster_list_contexts,
+            commands::cluster_connect,
+            commands::cluster_disconnect,
+            commands::cluster_list,
+            commands::resource_list_pods
+        ])
         .events(collect_events![AppReady])
 }
 
@@ -56,6 +66,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
 pub fn run() {
     let builder = specta_builder();
     let result = tauri::Builder::default()
+        .manage(AppState::default())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);

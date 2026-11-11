@@ -2,11 +2,10 @@
 //!
 //! One tagged enum crosses the IPC boundary so the UI can render actionable
 //! errors (PRINCIPLES D7) without string parsing. Serialized `camelCase` with
-//! a `kind` tag; exported to TS via tauri-specta (single source of truth).
-//!
-//! STUB (red commit): the `K8xError` taxonomy mapping lands in the green
-//! commit — see `openspec/changes/cs-05-ipc-ui-pods/design.md`.
+//! a `kind` tag; exported to TS via tauri-specta (single source of truth —
+//! shape pinned by `crates/k8x-core/tests/wire.rs`).
 
+use k8x_core::K8xError;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -24,11 +23,22 @@ pub enum IpcError {
     Invalid { message: String },
 }
 
-impl From<k8x_core::K8xError> for IpcError {
-    fn from(err: k8x_core::K8xError) -> Self {
-        // STUB (red): real 1-1 taxonomy mapping lands in the green commit.
-        IpcError::Invalid {
-            message: format!("stub mapping: {err}"),
+/// Map the shared taxonomy 1-1 (design.md). `PolicyDenied` cannot occur in
+/// CS-05 (read-only commands, no policy engine yet); it is surfaced as
+/// `Invalid` so the message reaches the user unchanged.
+impl From<K8xError> for IpcError {
+    fn from(err: K8xError) -> Self {
+        match err {
+            K8xError::K8s { code, reason, hint } => IpcError::K8s {
+                code: code.as_u16(),
+                reason,
+                hint,
+            },
+            K8xError::Auth(message) => IpcError::Auth { message },
+            K8xError::Config { path, message } => IpcError::Config { path, message },
+            K8xError::PolicyDenied(message) | K8xError::IpcValidation(message) => {
+                IpcError::Invalid { message }
+            }
         }
     }
 }
