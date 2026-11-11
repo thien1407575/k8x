@@ -22,6 +22,7 @@
 | CS-12 | Mutations có confirm: delete/scale/restart + RBAC check | A+B+C | CS-09 | ⏳ | — |
 | CS-13 | Discovery + CRD browser + OpenAPI schema cho Monaco | B+C | CS-09 | ⏳ | — |
 | CS-14 | Packaging 3 OS (icons thật, tauri build, CI build-check) | A | CS-05 | ⏳ | — |
+| UX-R1 | Nghiên cứu thói quen sử dụng của người dùng mục tiêu → yêu cầu `UXR-n` cho UI/UX | C (doc) | — | ✅ `ux-r1-user-habits-research/` | **Đang chạy** — chặn duyệt `ui-shell.md`, `ui-ux.md` của CS-05+ |
 
 P2+ (terminal ⇄ UI mapping, CLI bar, topology, helm, metrics, dock/detach, window per cluster…): xem PLAN §6 — breakdown chi tiết sau khi P1 xong.
 
