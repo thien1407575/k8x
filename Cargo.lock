@@ -1841,6 +1841,7 @@ dependencies = [
  "k8s-openapi",
  "k8x-config",
  "k8x-core",
+ "k8x-kube",
  "serde",
  "serde_json",
  "specta",
@@ -1848,6 +1849,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-specta",
+ "tokio",
  "tracing",
 ]
 
