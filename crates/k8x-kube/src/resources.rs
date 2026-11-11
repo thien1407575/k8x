@@ -39,6 +39,10 @@ pub struct PodRow {
     /// kubectl-style status: Terminating > waiting reason > phase (+reason).
     pub status: String,
     pub restarts: u32,
+    /// CS-05: specta forbids exporting BigInt-family types (i64) to TS; the
+    /// override keeps the JSON wire value identical (`ageSecs: number|null`)
+    /// while making `just gen-types` succeed. Rust logic keeps `i64`.
+    #[specta(type = Option<i32>)]
     pub age_secs: Option<i64>,
     pub ip: Option<String>,
     pub node: Option<String>,
