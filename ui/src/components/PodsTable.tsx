@@ -1,15 +1,25 @@
 /**
- * PodsTable (CS-05) — static kubectl-style pods table (virtualization lands
- * with TanStack in CS-06). Frozen columns (B19, ui-shell §5.3):
- * `Status · Name · Ready · Restarts · Node · IP · Age` — no CPU/MEM, no
- * checkbox/Actions, no Namespace column; rows in server order (no sort).
+ * PodsTable (CS-05 → CS-06) — kubectl-style pods table, now virtualized.
+ * Frozen columns (B19, ui-shell §5.3): `Status · Name · Ready · Restarts ·
+ * Node · IP · Age`; CS-06 adds an optional `Namespace` column AFTER `Name`
+ * for all-namespaces views (ui-shell §5.1/§5.3, B78), a session `density`
+ * toggle (D1, DECISIONS #9) and virtualization via `@tanstack/react-virtual`
+ * (the only new dep). Rows stay in server order (no sort — the store sorts).
  *
  * D3: status chip = colour + icon + text (never colour alone).
  * C1: colours only via design tokens (`@theme` in index.css); the err-row
  * tint is the token-based `tr.err > td` rule in index.css (B21).
  * Untrusted cluster strings render as text only, truncated with `title`
  * (ui-ux §7 — raw-HTML injection is banned, ESLint-enforced).
+ *
+ * jsdom seam (design.md §PodsTable — mandatory): the library's
+ * `observeElementRect` measures the scroll element on mount and OVERWRITES
+ * `initialRect`; jsdom has no layout → `{0,0}` → 0 rows rendered → breaks both
+ * CS-05 and CS-06 tests. We wrap it so a zero-height rect falls back to the
+ * declared viewport (real webview behaviour is unchanged: a rect > 0 wins).
  */
+import { useRef } from "react";
+import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import type { PodRow } from "../lib/api";
 
 export type StatusTone = "ok" | "warn" | "err" | "info" | "muted";
@@ -56,7 +66,12 @@ export function formatAge(ageSecs: number | null | undefined): string {
   return `${Math.floor(ageSecs / 86_400)}d`;
 }
 
-const COLUMNS = ["Status", "Name", "Ready", "Restarts", "Node", "IP", "Age"] as const;
+/** Row height (px) per density (design.md §PodsTable: compact 30 / comfortable 38). */
+function rowHeight(density: "compact" | "comfortable"): number {
+  return density === "compact" ? 30 : 38;
+}
+
+const BASE_COLUMNS = ["Status", "Name", "Ready", "Restarts", "Node", "IP", "Age"] as const;
 
 type PodsTableProps = {
   pods: PodRow[];
@@ -76,6 +91,13 @@ type PodsTableProps = {
 /** CS-06 virtualization default viewport (design.md §PodsTable). */
 export const DEFAULT_VIEWPORT_HEIGHT = 600;
 
+/** Column headers, with `Namespace` inserted after `Name` when requested. */
+function columnsFor(showNamespace: boolean): string[] {
+  return showNamespace
+    ? ["Status", "Name", "Namespace", "Ready", "Restarts", "Node", "IP", "Age"]
+    : [...BASE_COLUMNS];
+}
+
 export default function PodsTable({
   pods,
   namespace,
@@ -83,10 +105,22 @@ export default function PodsTable({
   density = "compact",
   viewportHeight = DEFAULT_VIEWPORT_HEIGHT,
 }: PodsTableProps) {
-  // STUB (CS-06 red commit): virtualization / density / namespace column not implemented yet.
-  void showNamespace;
-  void density;
-  void viewportHeight;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const size = rowHeight(density);
+
+  const virtualizer = useVirtualizer({
+    count: pods.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => size,
+    overscan: 10,
+    initialRect: { width: 1024, height: viewportHeight },
+    // jsdom seam (design.md §PodsTable — see file header).
+    observeElementRect: (instance, cb) =>
+      observeElementRect(instance, (rect) =>
+        cb(rect.height > 0 ? rect : { width: rect.width || 1024, height: viewportHeight }),
+      ),
+  });
+
   if (pods.length === 0) {
     // empty:no-object (ui-ux §3/§4 S7) — replaces the table, not a row.
     return (
@@ -99,56 +133,91 @@ export default function PodsTable({
     );
   }
 
+  const items = virtualizer.getVirtualItems();
+  const totalSize = virtualizer.getTotalSize();
+  const first = items[0];
+  const lastItem = items[items.length - 1];
+  const padTop = first ? first.start : 0;
+  const padBottom = lastItem ? Math.max(0, totalSize - lastItem.end) : 0;
+  const columns = columnsFor(showNamespace);
+
   return (
-    <table data-testid="pods-table" className="w-full border-collapse text-xs">
-      <thead>
-        <tr className="border-b border-border text-left text-muted">
-          {COLUMNS.map((col) => (
-            <th key={col} scope="col" className="px-2 py-1.5 font-medium">
-              {col}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {pods.map((pod) => {
-          const tone = statusTone(pod.status);
-          return (
-            <tr
-              key={`${pod.namespace}/${pod.name}`}
-              data-testid={`pod-row-${pod.name}`}
-              className={`border-b border-border/40 ${tone === "err" ? "err" : ""}`}
-            >
-              <td className="px-2 py-1">
-                <span className={`inline-flex items-center gap-1.5 ${TONE_CLASS[tone]}`}>
-                  <span aria-hidden="true">⬤</span>
-                  <span>{pod.status}</span>
-                </span>
-              </td>
-              <td className="px-2 py-1">
-                <div className="mono max-w-[22rem] truncate" title={pod.name}>
-                  {pod.name}
-                </div>
-              </td>
-              <td className="px-2 py-1">{pod.ready}</td>
-              <td className={`px-2 py-1 ${pod.restarts > 0 ? TONE_CLASS.err : ""}`}>
-                {pod.restarts}
-              </td>
-              <td className="px-2 py-1 text-faint">
-                <div className="max-w-[12rem] truncate" title={pod.node ?? undefined}>
-                  {pod.node ?? "—"}
-                </div>
-              </td>
-              <td className="mono px-2 py-1 text-muted">
-                <div className="max-w-[10rem] truncate" title={pod.ip ?? undefined}>
-                  {pod.ip ?? "—"}
-                </div>
-              </td>
-              <td className="px-2 py-1 text-faint">{formatAge(pod.ageSecs)}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <div
+      data-testid="pods-scroll"
+      ref={scrollRef}
+      className="min-h-0 flex-1 overflow-auto"
+      style={{ height: viewportHeight }}
+    >
+      <table
+        data-testid="pods-table"
+        data-density={density}
+        aria-rowcount={pods.length + 1}
+        className="w-full border-collapse text-xs"
+      >
+        <thead className="sticky top-0 z-10 bg-bg2">
+          <tr className="border-b border-border text-left text-muted">
+            {columns.map((col) => (
+              <th key={col} scope="col" className="px-2 py-1.5 font-medium">
+                {col}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {/* Top spacer (aria-hidden) — pushes the virtual window into place. */}
+          <tr aria-hidden="true" style={{ height: padTop }} />
+          {items.map((v) => {
+            const pod = pods[v.index];
+            if (!pod) return null;
+            const tone = statusTone(pod.status);
+            return (
+              <tr
+                key={`${pod.namespace}/${pod.name}`}
+                data-testid={`pod-row-${pod.name}`}
+                aria-rowindex={v.index + 2}
+                style={{ height: size }}
+                className={`border-b border-border/40 ${tone === "err" ? "err" : ""}`}
+              >
+                <td className="px-2 py-1">
+                  <span className={`inline-flex items-center gap-1.5 ${TONE_CLASS[tone]}`}>
+                    <span aria-hidden="true">⬤</span>
+                    <span>{pod.status}</span>
+                  </span>
+                </td>
+                <td className="px-2 py-1">
+                  <div className="mono max-w-[22rem] truncate" title={pod.name}>
+                    {pod.name}
+                  </div>
+                </td>
+                {showNamespace && (
+                  <td className="px-2 py-1 text-muted">
+                    <div className="max-w-[12rem] truncate" title={pod.namespace}>
+                      {pod.namespace}
+                    </div>
+                  </td>
+                )}
+                <td className="px-2 py-1">{pod.ready}</td>
+                <td className={`px-2 py-1 ${pod.restarts > 0 ? TONE_CLASS.err : ""}`}>
+                  {pod.restarts}
+                </td>
+                <td className="px-2 py-1 text-faint">
+                  <div className="max-w-[12rem] truncate" title={pod.node ?? undefined}>
+                    {pod.node ?? "—"}
+                  </div>
+                </td>
+                <td className="mono px-2 py-1 text-muted">
+                  <div className="max-w-[10rem] truncate" title={pod.ip ?? undefined}>
+                    {pod.ip ?? "—"}
+                  </div>
+                </td>
+                <td className="px-2 py-1 text-faint">{formatAge(pod.ageSecs)}</td>
+              </tr>
+            );
+          })}
+          {/* Bottom spacer (aria-hidden) — keeps the scrollbar sized to the full set. */}
+          <tr aria-hidden="true" style={{ height: padBottom }} />
+        </tbody>
+      </table>
+    </div>
   );
 }
