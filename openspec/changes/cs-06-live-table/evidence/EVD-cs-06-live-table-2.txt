@@ -1,0 +1,18 @@
+EVD-cs-06-live-table-2 — Filter bar video (MANUAL CHECK NEEDED)
+Status: manual check needed — agent cannot record video of the real Tauri app (rule 8; binaries never committed to git).
+
+Planned artifact: video <= 60 s (mp4/webm/gif), attached to the PR.
+
+Capture procedure (human reviewer, kind fixture or `pnpm -C ui dev` mock mode):
+  1. Focus pods view; press "/" -> filter input focused (cursor blinks), no character typed into table.
+  2. Type "nginx" + Enter -> table filters client-side; chip shows local term.
+  3. Type "!/^coredns/" + Enter -> regex exclusion applied locally; chip badge says "local".
+  4. Type "-l app=web --field-selector status.phase=Running" + Enter -> chips with "server" badges;
+     backend resubscribes (watch restarted with labelSelector/fieldSelector).
+  5. Type malformed "-l env in (prod" + Enter -> inline error under the input
+     ("filter-error", role=alert), table rows UNCHANGED (previous filter kept).
+  6. Press Esc -> input cleared, chips cleared, table back to unfiltered.
+  7. Press "r" (view focused, not in input) -> manual refresh.
+
+Caption (English): "kubectl-style filter: '/' focus, local vs server chips, inline syntax error keeps table, Esc clears."
+Automated backing: FilterBar.test.tsx 5/5, App.live.test.tsx 12/12, parse.test.ts 23/23 (see EVD-5).

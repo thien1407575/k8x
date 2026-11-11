@@ -1,0 +1,19 @@
+EVD-cs-06-live-table-3 — Large-list warning + virtualization screenshots (MANUAL CHECK NEEDED)
+Status: manual check needed — agent cannot capture screenshots of the real app (rule 8; binaries never committed to git).
+
+Planned artifacts: 2 screenshots (PNG/WebP <= 500KB if curated into docs/assets/, otherwise PR assets).
+
+Capture procedure A — large-list warning (kind fixture):
+  1. Seed > 2000 pods in one namespace (fixture script), OR run a dev build with a temporarily lowered
+     DEFAULT_LARGE_LIST_THRESHOLD — such a build MUST NOT be committed.
+  2. Select that scope -> "large-list-warning" panel appears:
+     "Too many pods — this scope has <count> pods, above the safe limit of <limit>."
+  3. Click "Load anyway" -> watch starts with allowLarge=true; hard cap 50 000 still enforced.
+
+Capture procedure B — virtualization (mock mode, no network):
+  1. pnpm -C ui dev with mock data of 5000 pods.
+  2. Scroll the table -> smooth; open DevTools and count DOM <tr> under pods-table tbody:
+     fewer than ~100 row elements rendered at any time (windowing via @tanstack/react-virtual).
+
+Caption (English): "Left: large-list warning with Load anyway. Right: 5000-row mock table with <100 DOM rows (virtualized)."
+Automated backing: App.live.test.tsx (warning copy + load-anyway), PodsTable.live.test.tsx (windowed rows), size_gate tests (EVD-5).

@@ -28,15 +28,15 @@ FORBIDDEN: Zone A (`capabilities/**`, `tauri.conf.json`, `kubeconfig/**`, `*reda
 ## Steps
 
 - [x] 1. Planner: commit acceptance tests + stub (đỏ) — commit `[red]` trên branch này
-- [ ] 2. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 3. `k8x-core`: `SubscriptionRegistry` → `cargo nextest run -p k8x-core --locked`
-- [ ] 4. `k8x-kube`: `size_gate`, `validate_selector`, `refine_selector_error`, `DeltaCoalescer`, `PodTableSync`, rồi `watch_pod_table` → `cargo nextest run -p k8x-kube --locked`
-- [ ] 5. `k8x-app`: state + commands + pump; `just gen-types`; commit `bindings.ts`
-- [ ] 6. UI thuần: `regex.ts` → `parse.ts` → `apply.ts` → `liveStore.ts` → `api.watchPods` (+ mock)
-- [ ] 7. UI component: thêm dep TanStack Virtual → `PodsTable` → `FilterBar` → `App` (bỏ poll 30 s)
-- [ ] 8. `just check` · `just ui-check` · `just kind-up && just it pod_table_watch` · `just guard`
+- [x] 2. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED (commit `a01da05`)
+- [x] 3. `k8x-core`: `SubscriptionRegistry` → `cargo nextest run -p k8x-core --locked` (14/14, commit `4b55b06`)
+- [x] 4. `k8x-kube`: `size_gate`, `validate_selector`, `refine_selector_error`, `DeltaCoalescer`, `PodTableSync`, rồi `watch_pod_table` → `cargo nextest run -p k8x-kube --locked` (71/71 crate, commit `d15187a`)
+- [x] 5. `k8x-app`: state + commands + pump; `just gen-types`; commit `bindings.ts` (commit `0b1b88c`, không drift)
+- [x] 6. UI thuần: `regex.ts` → `parse.ts` → `apply.ts` → `liveStore.ts` → `api.watchPods` (+ mock) (56 test, commit `0cc39ed`)
+- [x] 7. UI component: thêm dep TanStack Virtual → `PodsTable` → `FilterBar` → `App` (bỏ poll 30 s) (commit `20f9912`, 85/85 UI test xanh)
+- [x] 8. `just check` · `just ui-check` · `just kind-up && just it pod_table_watch` · `just guard` (check EXIT 0 133/133; ui-check EXIT 0; it 4/4; guard: zoneA=0, chỉ 1 finding manifest dependency cho dep đã duyệt `@tanstack/react-virtual@3.14.26` → cần reviewer gắn `integrity-ack`) — log: EVD-cs-06-live-table-5.txt
 - [ ] 9. Chạy `security-reviewer` (Zone B: IPC mới + watch lifecycle) — ghi kết quả vào PR
-- [ ] 10. Evidence EVD-cs-06-1…5 vào `openspec/changes/cs-06-live-table/evidence/`
+- [x] 10. Evidence EVD-cs-06-1…5 vào `openspec/changes/cs-06-live-table/evidence/` (EVD-5 log thật; EVD-1…4 = "manual check needed" + capture procedure theo rule 8 — agent không quay video/chụp app thật, không commit binary)
 
 ## Verification
 
@@ -56,7 +56,7 @@ pnpm -C ui dev    # mock mode: bảng live, filter, density
 |---|---|---|
 | `crates/k8x-core/tests/subscriptions.rs` | 5 test | **đỏ** cả 5 |
 | `crates/k8x-core/tests/wire_watch.rs` | 4 test (event name, WatchBatch/WatchStatus/Handle+Request shape) | xanh (type = interface đã chốt; chống drift) |
-| `crates/k8x-kube/tests/pod_table.rs` | 19 test | **đỏ** 16; xanh 3 guard: `pods_without_uid_are_skipped`, `selector_validation_rejects_blank_oversized_and_control_chars`, `pod_delta_wire_shape_is_op_tagged_camel_case` |
+| `crates/k8x-kube/tests/pod_table.rs` | 18 test | **đỏ** 15; xanh 3 guard: `pods_without_uid_are_skipped`, `selector_validation_rejects_blank_oversized_and_control_chars`, `pod_delta_wire_shape_is_op_tagged_camel_case` |
 | `crates/k8x-kube/tests/pod_table_watch.rs` | 4 test e2e | skip khi không có `K8X_E2E`; **đỏ** dưới `just it pod_table_watch` |
 | `ui/src/lib/filter/regex.test.ts` | 10 | **đỏ** 2 (compile hợp lệ, length cap); 8 case từ chối/syntax xanh với stub (guard) |
 | `ui/src/lib/filter/parse.test.ts` | 23 | **đỏ** 20; xanh 3 guard (lỗi label/field malformed, regex rỗng/`!`) |
@@ -78,11 +78,11 @@ pnpm -C ui dev    # mock mode: bảng live, filter, density
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; CS-05 test vẫn xanh
-- [ ] `just check` + `just ui-check` + `just guard` xanh; `just it pod_table_watch` xanh trên kind
-- [ ] `bindings.ts` regen, không drift; `ipc-contract.md` khớp shape thực tế (planner đã cập nhật §5.2/§6.3/§6.4/§7.1 — implementer báo nếu lệch)
-- [ ] Dep mới đúng 1: `@tanstack/react-virtual@3.14.26` (exact); không crate mới
-- [ ] Unwatch/disconnect dừng task (log/metric hoặc test thủ công trong EVD-1: không còn batch sau unwatch)
+- [x] Toàn bộ acceptance test xanh **không sửa test**; CS-05 test vẫn xanh (133/133 Rust + 85/85 UI — EVD-5)
+- [x] `just check` + `just ui-check` + `just guard` xanh; `just it pod_table_watch` xanh trên kind (guard: zoneA=0; 1 finding "manifest dependency" cho dep đã duyệt — chờ `integrity-ack` của reviewer; EVD-5)
+- [x] `bindings.ts` regen, không drift; `ipc-contract.md` khớp shape thực tế (planner đã cập nhật §5.2/§6.3/§6.4/§7.1 — implementer báo nếu lệch: **không lệch**)
+- [x] Dep mới đúng 1: `@tanstack/react-virtual@3.14.26` (exact); không crate mới
+- [x] Unwatch/disconnect dừng task (log/metric hoặc test thủ công trong EVD-1: không còn batch sau unwatch) — automated: `pod_table_watch_initial_sync_then_live_and_clean_stop` (e2e PASS) + `api.watch.test.ts` (unwatch stops delivery) + `remove_by_cluster` (core); manual trong EVD-1
 - [ ] `security-reviewer` đã chạy (Zone B) — kết quả trong PR
-- [ ] Evidence EVD-cs-06-1…5; PR template (Zone B+C, AI disclosure)
-- [ ] Không action/command registry mới ngoài `table.filter`, `table.filter.clear`, `workbench.refresh` (ui-shell §6.3 — binding `/`, `Esc`, `r` cứng trong view tới CS-16 registry)
+- [ ] Evidence EVD-cs-06-1…5; PR template (Zone B+C, AI disclosure) — EVD-5 log thật đã commit; EVD-1…4 = manual check needed (capture procedure trong evidence/*.txt); PR template điền khi mở PR
+- [x] Không action/command registry mới ngoài `table.filter`, `table.filter.clear`, `workbench.refresh` (ui-shell §6.3 — binding `/`, `Esc`, `r` cứng trong view tới CS-16 registry)

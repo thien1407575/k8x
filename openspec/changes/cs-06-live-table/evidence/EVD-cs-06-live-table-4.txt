@@ -1,0 +1,17 @@
+EVD-cs-06-live-table-4 — Reconnecting state screenshot (MANUAL CHECK NEEDED)
+Status: manual check needed — agent cannot capture screenshots of the real app (rule 8; binaries never committed to git).
+
+Planned artifact: screenshot (PNG/WebP), attached to the PR.
+
+Capture procedure (kind fixture):
+  1. Connect to kind-k8x-test, wait for "Live · updated Xs ago".
+  2. docker stop k8x-test-control-plane (or pause ~20 s) -> apiserver unreachable.
+  3. Within a few seconds verify:
+     - banner pill shows warn variant "Reconnecting… (retry N)" with N increasing
+     - "stale-label" shows "stale since <HH:MM:SS>"
+     - existing rows remain visible at reduced opacity (stale), no error-state (transient, not fatal)
+  4. docker start k8x-test-control-plane -> status returns to "Live", stale label disappears,
+     missed changes reconciled via resync markers.
+
+Caption (English): "Reconnecting after apiserver outage: warn banner with retry count, stale-since label, rows kept; auto-recovers to Live."
+Automated backing: k8x-kube::pod_table transient_errors_report_reconnecting_then_live_on_recovery (unit), App.live.test.tsx reconnect copy tests (see EVD-5).

@@ -1,0 +1,20 @@
+EVD-cs-06-live-table-1 — Live table video (MANUAL CHECK NEEDED)
+Status: manual check needed — agent cannot record video of the real Tauri app (docs/agent/04-evidence.md rule 8: no helper scripts for media; never commit binaries to git).
+
+Planned artifact: video <= 90 s (mp4/webm/gif), attached to the PR as a GitHub asset.
+
+Capture procedure (human reviewer, on fixture cluster only):
+  1. just kind-up            # start kind cluster k8x-test, kubeconfig -> ./.tmp/kubeconfig
+  2. pnpm -C ui tauri dev    # or the packaged dev build; connect to context kind-k8x-test
+  3. Verify: pods table shows live rows without any manual refresh.
+  4. In a second terminal (KUBECONFIG=.tmp/kubeconfig):
+       kubectl run demo --image=nginx -n default
+       -> row "demo" appears in the table within ~1 s, no reload, status ContainerCreating -> Running
+       kubectl scale deploy/... or kubectl delete pod demo
+       -> row updates/disappears live
+  5. Verify statusline shows "Live · updated Xs ago" and X increments each second; flips back on any batch.
+  6. Unwatch check (DoD "unwatch stops task"): switch to another context or disconnect, then confirm
+     in backend tracing log that no further watch batches are emitted for the old subscription id
+     (automated backing: k8x-kube::pod_table_watch pod_table_watch_initial_sync_then_live_and_clean_stop — PASS, see EVD-5).
+
+Caption (English): "Live pods table on kind: kubectl run/delete reflected without reload; 'Live · updated Xs ago' counter running."
