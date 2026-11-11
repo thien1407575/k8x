@@ -1,18 +1,42 @@
 /**
- * ContextPicker — STUB (red commit, CS-05).
+ * ContextPicker (CS-05) — titlebar `<select>` over kubeconfig contexts
+ * (ui-ux §3; UXR-3: native keyboard semantics, ≤2 operations).
  *
- * Real titlebar context select (current context marked, connect on pick)
- * lands in the green commit.
+ * Option label = `<name>` plus a ` (current)` suffix for the kubeconfig
+ * current-context (B17 — k8x never writes it, DECISIONS #29). Placeholder
+ * `Select context…` while nothing is connected. Wiring (connect → pods)
+ * lives in App; no ns pill / disconnect button in CS-05 (ui-ux §1.1/§3).
  */
+import type { ContextInfo } from "../lib/api";
 
 type ContextPickerProps = {
-  contexts?: Record<string, unknown>[];
+  contexts: ContextInfo[];
+  /** Connected/selected context name, or `""` for the placeholder. */
+  value: string;
+  onChange: (contextName: string) => void;
 };
 
-export default function ContextPicker(props: ContextPickerProps) {
+export default function ContextPicker({ contexts, value, onChange }: ContextPickerProps) {
   return (
-    <select>
-      <option>stub — {props.contexts?.length ?? 0} contexts</option>
+    <select
+      data-testid="context-picker"
+      aria-label="Kubernetes context"
+      className="rounded border border-border bg-panel px-2 py-1 text-xs text-fg outline-none focus:border-accent"
+      value={value}
+      onChange={(event) => {
+        const name = event.target.value;
+        if (name) onChange(name);
+      }}
+    >
+      <option value="" disabled>
+        Select context…
+      </option>
+      {contexts.map((ctx) => (
+        <option key={ctx.name} value={ctx.name}>
+          {ctx.name}
+          {ctx.current ? " (current)" : ""}
+        </option>
+      ))}
     </select>
   );
 }
