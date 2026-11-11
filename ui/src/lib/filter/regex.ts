@@ -23,6 +23,13 @@
 export const MAX_REGEX_LENGTH = 256;
 /** Max `+` / `*` / `{n,}` in one pattern (polynomial-backtracking bound). */
 export const MAX_UNBOUNDED_QUANTIFIERS = 2;
+/**
+ * Max choice points (optional `?` quantifiers + `|` branches) in one pattern:
+ * each one can double the backtracking paths (`a?`×n`a`×n, repeated
+ * `(a|aa)` groups). 2^10 paths per position stays cheap. Heuristic only —
+ * follow-up: match in a Worker with a time budget (security-review CS-06).
+ */
+export const MAX_CHOICE_POINTS = 10;
 
 export type RegexResult =
   | { ok: true; re: RegExp }
@@ -70,6 +77,8 @@ function repeatQuantifierAt(src: string, i: number): boolean {
 function scanUnsafe(source: string): string | null {
   const stack: Frame[] = [{ unbounded: false, alternation: false }];
   let unboundedCount = 0;
+  let choicePoints = 0;
+  const tooManyChoices = `too many optional parts or alternatives (max ${MAX_CHOICE_POINTS}) risk slow matching`;
   let i = 0;
   while (i < source.length) {
     const c = source[i];
@@ -115,6 +124,10 @@ function scanUnsafe(source: string): string | null {
     const top = stack[stack.length - 1];
     if (c === "|") {
       if (top) top.alternation = true;
+      if (++choicePoints > MAX_CHOICE_POINTS) return tooManyChoices;
+    } else if (c === "?" && i > 0 && !"(+*?}".includes(source[i - 1] ?? "")) {
+      // Optional quantifier (not a group prefix `(?` nor a lazy suffix).
+      if (++choicePoints > MAX_CHOICE_POINTS) return tooManyChoices;
     } else {
       const max = quantifierMaxAt(source, i);
       if (max !== null && max > 1) {

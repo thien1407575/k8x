@@ -55,3 +55,5 @@ security-reviewer on `a01da05..d5bfd34`: **BLOCK** (HIGH-1). Fixed by Claude (re
 - LOW-3: note only (pre-existing L1).
 
 No wire/binding change (`just gen-types` = no diff); acceptance tests untouched.
+
+Re-review: **MERGE-OK**. Residual MEDIUM-2 bypass (`a?`×n`a`×n, repeated `(a|aa)`) closed heuristically with `MAX_CHOICE_POINTS = 10` (optional `?` + `|` branches). Follow-ups (tracked): run regex matching in a Worker with a time budget; client-side read timeout for the post-gate watcher initial list (today bounded by unwatch/disconnect/window cleanup + cap).
