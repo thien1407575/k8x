@@ -238,7 +238,8 @@ async fn run_logs(args: &[String]) -> i32 {
             signal = tokio::signal::ctrl_c() => match signal {
                 Ok(()) => {
                     // Leading \n keeps the line clear of the shell's ^C echo.
-                    let _ = writeln!(std::io::stdout().lock(), "\nlog stream stopped");
+                    // stderr (L4): stdout must stay pure log data for pipes.
+                    let _ = writeln!(std::io::stderr(), "\nlog stream stopped");
                     EXIT_OK
                 }
                 Err(e) => {
@@ -263,9 +264,10 @@ async fn run_logs(args: &[String]) -> i32 {
 /// ([`k8x_core::K8xError::Config`] from `stream_logs`, security review M1)
 /// are usage errors → exit 1; cluster/runtime failures → exit 3.
 fn logs_exit_code(e: &k8x_core::K8xError) -> i32 {
-    // STUB [red]: old behaviour — everything runtime.
-    let _ = e;
-    EXIT_RUNTIME
+    match e {
+        k8x_core::K8xError::Config { .. } => EXIT_USAGE,
+        _ => EXIT_RUNTIME,
+    }
 }
 
 /// Print one log line. `println!` would panic when stdout is closed
@@ -274,16 +276,22 @@ fn logs_exit_code(e: &k8x_core::K8xError) -> i32 {
 /// (closed reader) → exit 0, any other write error → stderr + exit 3 (L4).
 fn emit_log_line(line: &str) {
     if let Err(e) = writeln!(std::io::stdout().lock(), "{line}") {
-        std::process::exit(stdout_error_exit_code(e.kind()));
+        let code = stdout_error_exit_code(e.kind());
+        if code != EXIT_OK {
+            eprintln!("failed to write log line to stdout: {e}");
+        }
+        std::process::exit(code);
     }
 }
 
 /// BrokenPipe = reader went away (`| head`) — the conventional clean stop.
 /// Every other stdout failure is a runtime error (security review L4).
 fn stdout_error_exit_code(kind: std::io::ErrorKind) -> i32 {
-    // STUB [red]: old behaviour — always exit 0.
-    let _ = kind;
-    EXIT_OK
+    if kind == std::io::ErrorKind::BrokenPipe {
+        EXIT_OK
+    } else {
+        EXIT_RUNTIME
+    }
 }
 
 struct LogsArgs {
@@ -332,10 +340,15 @@ fn parse_logs_args(args: &[String]) -> Result<LogsArgs, String> {
             }
             "--since" => {
                 let v = need(arg)?;
-                out.since_secs = Some(
-                    v.parse::<i64>()
-                        .map_err(|_| format!("`--since` needs a number of seconds, got `{v}`"))?,
-                );
+                let n = v
+                    .parse::<i64>()
+                    .map_err(|_| format!("`--since` needs a number of seconds, got `{v}`"))?;
+                // Security review L3: <= 0 is meaningless to the apiserver —
+                // reject as a usage error instead of forwarding it.
+                if n <= 0 {
+                    return Err(format!("`--since` needs a positive number of seconds, got `{v}`"));
+                }
+                out.since_secs = Some(n);
             }
             "-f" | "--follow" => out.follow = true,
             "--previous" => out.previous = true,

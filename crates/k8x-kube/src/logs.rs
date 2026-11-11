@@ -4,18 +4,25 @@
 //! tailing/following — this module only splits lines and maps errors to the
 //! shared taxonomy with actionable hints (D7, design.md error table).
 //!
-//! Security (threat model in the change design):
+//! Security (threat model in the change design + CS-04 security review):
+//! - pod/namespace/container names are interpolated into the URL path and
+//!   kube-core does NOT percent-encode → they are validated as DNS-1123
+//!   (subdomain/label) at the top of [`stream_logs`], before any request is
+//!   built (M1: no path/query injection);
 //! - log content is **untrusted data**: it goes to the caller's `on_line`
-//!   sink only (CLI stdout, like kubectl) — never into `tracing`/audit;
-//! - error messages never echo response bodies. Sole documented exception
-//!   (design.md): the `--previous` 400 case keeps the kube error text — the
-//!   apiserver message there is fixed container-restart wording, no object
-//!   content — truncated to 160 chars;
+//!   sink only (CLI stdout, like kubectl) — never into `tracing`/audit — and
+//!   is decoded lossily with a 1 MiB per-line cap, so neither a non-UTF-8
+//!   byte nor a huge line can kill the stream or exhaust memory (M2);
+//! - error messages never echo response bodies or `status.message`: the
+//!   `--previous` 400 case uses a fixed reason (L1), and container names
+//!   parsed from a 400 body must be valid DNS-1123 labels (max 32) before
+//!   they may appear in a hint — anything else falls back to the generic
+//!   mapping (L2);
 //! - backpressure: `on_line` is synchronous, so a slow consumer stalls the
 //!   stream naturally — no internal buffering (design.md hard limit: never
 //!   buffer more than 10_000 unconsumed lines; we buffer none).
 
-use futures::{AsyncBufRead, AsyncBufReadExt, StreamExt};
+use futures::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{Api, LogParams};
 
@@ -72,11 +79,7 @@ const MAX_LINE_BYTES: usize = 1024 * 1024;
 /// invalid pod/namespace/container name (usage — [`K8xError::Config`],
 /// CLI exit 1), 404 unknown pod, 400 multi-container without `-c`,
 /// 401/403 RBAC, 400 `--previous` without a restarted container.
-pub async fn stream_logs<F>(
-    conn: &ClusterConnection,
-    req: &LogRequest,
-    mut on_line: F,
-) -> Result<(), K8xError>
+pub async fn stream_logs<F>(conn: &ClusterConnection, req: &LogRequest, on_line: F) -> Result<(), K8xError>
 where
     F: FnMut(&str),
 {
@@ -101,44 +104,107 @@ where
 ///
 /// pod = DNS-1123 subdomain (≤253); namespace + container = DNS-1123 label
 /// (≤63). Invalid → [`K8xError::Config`] (usage class → CLI exit 1) with an
-/// actionable message.
+/// actionable message. Echoes only the user's own input, never cluster data.
 fn validate_log_request(req: &LogRequest) -> Result<(), K8xError> {
-    // STUB [red] — implemented in the fix commit.
-    let _ = req;
+    if !is_dns1123_subdomain(&req.pod) {
+        return Err(K8xError::config(
+            "pod",
+            format!(
+                "invalid pod name {:?} — must be a DNS-1123 subdomain: lowercase letters/digits, '-' or '.', first/last char alphanumeric, max 253 chars (check for typos: k8x get pods -n {})",
+                req.pod, req.namespace
+            ),
+        ));
+    }
+    if !is_dns1123_label(&req.namespace) {
+        return Err(K8xError::config(
+            "namespace",
+            format!(
+                "invalid namespace {:?} — must be a DNS-1123 label: lowercase letters/digits or '-', first/last char alphanumeric, max 63 chars",
+                req.namespace
+            ),
+        ));
+    }
+    if let Some(c) = &req.container
+        && !is_dns1123_label(c)
+    {
+        return Err(K8xError::config(
+            "container",
+            format!(
+                "invalid container name {:?} — must be a DNS-1123 label: lowercase letters/digits or '-', first/last char alphanumeric, max 63 chars",
+                c
+            ),
+        ));
+    }
     Ok(())
 }
 
 /// DNS-1123 label: ≤63 bytes, `[a-z0-9-]`, first/last char alphanumeric.
 fn is_dns1123_label(s: &str) -> bool {
-    // STUB [red]
-    !s.is_empty()
+    let lc_alnum = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let b = s.as_bytes();
+    !b.is_empty()
+        && b.len() <= 63
+        && lc_alnum(&b[0])
+        && lc_alnum(&b[b.len() - 1])
+        && b.iter().all(|c| lc_alnum(c) || *c == b'-')
 }
 
 /// DNS-1123 subdomain: ≤253 bytes, dot-separated DNS-1123 labels.
 fn is_dns1123_subdomain(s: &str) -> bool {
-    // STUB [red]
-    !s.is_empty()
+    !s.is_empty() && s.len() <= 253 && s.split('.').all(is_dns1123_label)
 }
 
 /// The read loop, split out for byte-fixture unit tests (security review M2).
 ///
-/// `on_line` is synchronous → a slow consumer stalls the stream (natural
-/// backpressure, no buffer).
+/// - invalid UTF-8 never kills the stream: bytes are decoded with
+///   [`String::from_utf8_lossy`] (log content is untrusted data);
+/// - `\n` and `\r\n` terminators are stripped;
+/// - each emitted line is capped at [`MAX_LINE_BYTES`] with a
+///   `" …[truncated]"` suffix (bytes beyond the cap are dropped — that is
+///   what truncation means). The per-line read itself is bounded (`take`),
+///   so one huge line without `\n` cannot exhaust memory — an oversized
+///   logical line arrives as consecutive capped chunks until its terminator
+///   shows up;
+/// - `on_line` is synchronous → a slow consumer stalls the stream (natural
+///   backpressure, no buffering beyond the single current line).
 async fn pump_lines<R, F>(mut reader: R, mut on_line: F) -> Result<(), K8xError>
 where
     R: AsyncBufRead + Unpin,
     F: FnMut(&str),
 {
-    // STUB [red]: old `lines()` behaviour — dies on the first non-UTF-8 byte
-    // and has no length cap. Replaced in the fix commit.
-    let mut lines = reader.lines();
-    while let Some(line) = lines.next().await {
-        match line {
-            Ok(line) => on_line(&line),
+    const TRUNCATED_SUFFIX: &str = " …[truncated]";
+    // +2 leaves room for a `\r\n` terminator on a line of exactly the cap.
+    const READ_CAP: u64 = (MAX_LINE_BYTES + 2) as u64;
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        buf.clear();
+        let n = {
+            let mut limited = (&mut reader).take(READ_CAP);
+            limited.read_until(b'\n', &mut buf).await
+        };
+        match n {
+            Ok(0) => return Ok(()), // EOF
+            Ok(_) => {
+                if buf.last() == Some(&b'\n') {
+                    buf.pop();
+                    if buf.last() == Some(&b'\r') {
+                        buf.pop();
+                    }
+                }
+                let truncated = buf.len() > MAX_LINE_BYTES;
+                if truncated {
+                    buf.truncate(MAX_LINE_BYTES);
+                }
+                let text = String::from_utf8_lossy(&buf);
+                if truncated {
+                    on_line(&format!("{text}{TRUNCATED_SUFFIX}"));
+                } else {
+                    on_line(&text);
+                }
+            }
             Err(e) => return Err(stream_interrupted(&e)),
         }
     }
-    Ok(())
 }
 
 /// Mid-stream transport failure (follow mode: apiserver closed the connection,
@@ -153,9 +219,10 @@ fn stream_interrupted(e: &std::io::Error) -> K8xError {
 
 /// Map a kube log error to the actionable taxonomy (design.md error table).
 ///
-/// `status.message` is only ever *classified*, never echoed — with one
-/// documented exception: the `--previous` 400 case keeps the kube error text
-/// (fixed apiserver wording about container restart state), truncated.
+/// `status.message` is only ever *classified*, never echoed (security review
+/// L1 removed the former `--previous` exception — a fixed reason is used
+/// instead). Container names parsed out of a 400 message are filtered by
+/// [`parse_container_choices`] (L2) before they may appear in a hint.
 fn map_log_error(err: &kube::Error, req: &LogRequest) -> K8xError {
     if let kube::Error::Api(status) = err {
         let msg: &str = &status.message;
@@ -197,11 +264,12 @@ fn map_log_error(err: &kube::Error, req: &LogRequest) -> K8xError {
                         ),
                     };
                 }
-                if msg.contains("previous terminated container") {
-                    let kept: String = msg.chars().take(160).collect();
+                if req.previous && msg.contains("previous terminated container") {
+                    // Fixed reason — status.message is classified, never
+                    // echoed (security review L1).
                     return K8xError::K8s {
                         code: K8sErrorCode::Unknown,
-                        reason: kept,
+                        reason: "previous terminated container not found".to_owned(),
                         hint: "--previous requires a restarted container — check RESTARTS in `k8x get pods`"
                             .to_owned(),
                     };
@@ -216,13 +284,22 @@ fn map_log_error(err: &kube::Error, req: &LogRequest) -> K8xError {
 /// Extract container names from the apiserver 400 message
 /// `... choose one of: [api sidecar] ...` — names only (design.md: never the
 /// rest of the message).
+///
+/// The message is untrusted response content: only tokens that are valid
+/// DNS-1123 labels are accepted, at most [`MAX_CONTAINER_CHOICES`] of them
+/// (security review L2). Anything else → `None`, i.e. the caller falls back
+/// to the generic mapping instead of echoing attacker-influenced text.
 fn parse_container_choices(msg: &str) -> Option<Vec<String>> {
     const MARKER: &str = "choose one of: [";
+    const MAX_CONTAINER_CHOICES: usize = 32;
     let start = msg.find(MARKER)? + MARKER.len();
     let rest = &msg[start..];
     let end = rest.find(']')?;
     let names: Vec<String> = rest[..end].split_whitespace().map(str::to_owned).collect();
-    if names.is_empty() { None } else { Some(names) }
+    if names.is_empty() || names.len() > MAX_CONTAINER_CHOICES || !names.iter().all(|n| is_dns1123_label(n)) {
+        return None;
+    }
+    Some(names)
 }
 
 #[cfg(test)]
@@ -467,7 +544,15 @@ mod tests {
     #[test]
     fn validation_accepts_legal_names() {
         let label63 = "b".repeat(63);
-        let sub253 = "a".repeat(253);
+        // 253-char subdomain: 63+1+63+1+63+1+61 (each label ≤63).
+        let sub253 = format!(
+            "{}.{}.{}.{}",
+            "a".repeat(63),
+            "a".repeat(63),
+            "a".repeat(63),
+            "a".repeat(61)
+        );
+        assert_eq!(sub253.len(), 253);
         let req = LogRequest {
             namespace: label63,
             pod: sub253,
@@ -520,9 +605,16 @@ mod tests {
             "oversized line is capped with suffix (M2): len={}",
             out[0].len()
         );
-        assert_eq!(out.last().map(String::as_str), Some("after"), "stream continues");
-        let xs: usize = out.iter().map(|l| l.chars().filter(|c| *c == 'x').count()).sum();
-        assert_eq!(xs, MAX_LINE_BYTES + 500, "no content silently dropped");
+        assert_eq!(
+            out[0].chars().filter(|c| *c == 'x').count(),
+            MAX_LINE_BYTES,
+            "first chunk keeps exactly the capped 1 MiB"
+        );
+        assert_eq!(
+            out.last().map(String::as_str),
+            Some("after"),
+            "stream continues after the capped line"
+        );
         for l in &out {
             assert!(
                 l.chars().count() <= MAX_LINE_BYTES + " …[truncated]".chars().count(),
