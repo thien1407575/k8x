@@ -2,10 +2,12 @@
 //!
 //! Implemented so far (OpenSpec changes):
 //! - **CS-01**: [`kubeconfig`] — kubeconfig load/merge + context listing (Zone A);
-//! - **CS-02**: [`client`] connect, [`resources`] pod listing, [`error`] mapping (Zone B).
+//! - **CS-02**: [`client`] connect, [`resources`] pod listing, [`error`] mapping (Zone B);
+//! - **CS-03**: [`watch`] — pod watcher on `kube::runtime` (Zone B);
+//! - **CS-04**: [`logs`] — pod log streaming (Zone B).
 //!
 //! Planned modules (added by their own changes):
-//! - `watch/` (CS-03), `logs` (CS-04), `stream/` exec+port-forward (CS-10/11),
+//! - `stream/` exec+port-forward (CS-10/11),
 //!   `write/` SSA apply/dry-run/diff/delete (CS-09/12).
 //!
 //! Security invariants (DEV-WORKFLOW §4.2):
@@ -19,4 +21,6 @@
 pub mod client;
 pub mod error;
 pub mod kubeconfig;
+pub mod logs;
 pub mod resources;
+pub mod watch;

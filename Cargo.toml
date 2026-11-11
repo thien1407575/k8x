@@ -21,8 +21,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 # Config engine (ADR-008 L1): JSONC parse + preserve-comment edits
 jsonc-parser = { version = "0.34.0", features = ["serde"] }
 # Kubernetes client (ADR-002; added by CS-01, pre-approved).
-# default features = client + rustls-tls + ring.
-kube = "5.0.0"
+# default features = client + rustls-tls + ring; `runtime` (CS-03, ADR-003)
+# adds kube-runtime (watcher/reflector — relist on 410 Gone + backoff).
+kube = { version = "5.0.0", features = ["runtime"] }
+# Stream combinators for watcher pipelines (CS-03, pre-approved in design.md).
+futures = "0.3"
 # K8s API types. NO feature here on purpose: the version feature is enabled by
 # BINARY crates only (k8s-openapi rule; libs must not pin it). v1_36 chosen:
 # kube 5 tests vs K8s >=1.33; 1.36 covers supported clusters within skew policy.

@@ -1,0 +1,8 @@
+# EVD-cs-03-2 — integration + guard (Claude review after fixes, 2026-11-10T23:46:20+07:00)
+$ just it watch_emits
+        PASS [   0.057s] (1/1) k8x-kube::watch_pods watch_emits_initial_applied_events
+     Summary [   0.057s] 1 test run: 1 passed, 69 skipped
+
+$ just check
+     Summary [   0.879s] 70 tests run: 70 passed, 0 skipped
+advisories ok, bans ok, licenses ok, sources ok

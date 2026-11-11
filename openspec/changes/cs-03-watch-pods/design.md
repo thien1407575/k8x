@@ -78,3 +78,5 @@ async fn watch_emits_initial_applied_events() {
 
 - **EVD-cs-03-1**: recording `k8x get pods -A --watch` trong khi terminal khác chạy `kubectl delete pod` (trên kind) → thấy event DELETED/MODIFIED realtime.
 - **EVD-cs-03-2**: `just check` + `just it watch_pods` xanh.
+
+> **Addendum (review):** k8x-kube dev-dependency `tokio` feature `time` (test timeouts only) — accepted by reviewer, recorded here. k8x-cli also declares tokio `sync` explicitly.
