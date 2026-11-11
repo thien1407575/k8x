@@ -182,7 +182,8 @@ flag   := (-l|--selector) SEL | (-l|--selector)=SEL             server
         | --field-selector FSEL | --field-selector=FSEL          server
         | (-n|--namespace) NS | (-n|--namespace)=NS              server (scope)
         | -A | --all-namespaces                                  server (scope)
-SEL    := nuốt token tiếp theo tới khi ngoặc cân bằng, nối bằng 1 khoảng trắng  (-l env in (prod, stg))
+SEL    := token kế tiếp, rồi nuốt tiếp token khi: ngoặc chưa cân bằng HOẶC token vừa nuốt là `in`/`notin` HOẶC token kế là `in`/`notin`; nối bằng 1 khoảng trắng
+          (`-l env in (prod, stg)` → "env in (prod, stg)"; `-l env in (prod` hết token mà chưa cân bằng → lỗi ngoặc)
 term   := ['!'] ( '/' REGEX '/' | TEXT )                         local
 ```
 - `-l`/`--field-selector` lặp → nối `,` (AND). `-n` lặp, hoặc `-n` + `-A` → lỗi. `!` ngay sau `-l` là phần của selector (label không tồn tại), không phải đảo text.
@@ -197,13 +198,27 @@ term   := ['!'] ( '/' REGEX '/' | TEXT )                         local
 
 #### UI live store / App wiring
 - `liveStore` theo doc comment trong `lib/liveStore.ts` (resubscribe cùng cluster **giữ** row cũ tới `resyncDone` mới; khác cluster → xoá; `subscribe` reset `lastSeq=0`, `status=syncing`; bỏ batch sai `clusterId`/`subscriptionId`/`seq` cũ; `rowsOf` sắp (namespace, name)).
-- App: sau `connect` → `watchPods({clusterId, namespace: defaultNamespace, allNamespaces:false, allowLarge:false})` (không gửi selector rỗng). **Bỏ poll 30 s.** Áp filter: `hasServerPart` đổi → `unwatch` cũ + `watchPods` mới với `-n`/`-A`/`-l`/`--field-selector` (scope `-n x` thay namespace pin cho view này; `-A` → `namespace` bỏ trống); chỉ local → không resubscribe. `Esc` → clear; nếu trước đó có server part → resubscribe không selector. Refresh (`refresh-pods`) và phím `r` trên `pods-view` → resubscribe cùng args. `/` trên `pods-view` (tabIndex=0) → focus `filter-input`. Đổi context/unmount → `unwatch`.
+- App: sau `connect` → `watchPods({clusterId, namespace: defaultNamespace, allNamespaces:false, allowLarge:false})` (không gửi selector rỗng). **Bỏ poll 30 s.** Áp filter: **tham số server (scope, `-l`, `--field-selector`) khác subscription hiện tại** → `unwatch` cũ + `watchPods` mới với `-n`/`-A`/`-l`/`--field-selector` (scope `-n x` thay namespace pin cho view này; `-A` → `namespace` bỏ trống); chỉ local → không resubscribe. `Esc` → clear; nếu trước đó có server part → resubscribe không selector. Refresh (`refresh-pods`) và phím `r` trên `pods-view` → resubscribe cùng args. `/` trên `pods-view` (tabIndex=0) → focus `filter-input`. **Phím `/` và `r` chỉ xử lý khi `event.target` là chính `pods-view` (when-clause `tableFocus`, ui-shell §6.3) — không bao giờ khi đang gõ trong input** (gõ "redis" không được refresh). Đổi context/unmount → `unwatch`.
 - Trạng thái (ui-shell §7): `syncing` lần đầu → skeleton (`pods-skeleton`); `live` → `live-status` "Live · updated Xs ago" (tick 1 s, tuổi pod tính bằng `liveAgeSecs`); `reconnecting` → giữ row + `stale-label` "stale since <hh:mm:ss>" + `live-status` "Reconnecting… (retry N)" + **banner** `Reconnecting… (retry N)`; `tooLarge` → `large-list-warning` (nêu `count` và `limit`, gợi ý `-n`/`-l`/`--field-selector`) + nút `load-anyway` (resubscribe `allowLarge: true`); `failed` khi filter có server part → `filter-server-error` (hint đã làm sạch) + giữ row (stale); `failed` khi không có server part → `error-state` hiện có (wording CS-05, nguyên văn hint) — 401/`auth` → banner Disconnected như CS-05; `stopped` → không làm gì (thường do chính UI unwatch).
 - `-A` → `PodsTable showNamespace`. Density toggle `density-toggle` (state React, **không persist** — CS-05 design-review OQ-2; persist ở CS-07).
 - Render untrusted = text (ui-shell §9); không `dangerouslySetInnerHTML`.
 
 #### PodsTable
 Virtualizer `useVirtualizer({ count, getScrollElement, estimateSize: density==="compact" ? 30 : 38, overscan: 10, initialRect: { width: 1024, height: viewportHeight } })`; scroll container `pods-scroll` cao `viewportHeight`/flex; `<table data-testid="pods-table" aria-rowcount={pods.length + 1} data-density={density}>` với spacer row trên/dưới; row giữ `data-testid="pod-row-<name>"`, class `err`, chip trạng thái màu+icon+chữ (CS-05 test giữ xanh). `showNamespace` → cột `Namespace` sau `Name`.
+
+**jsdom seam (bắt buộc — đã kiểm chứng trên `@tanstack/virtual-core@3.19.11`, dep của react-virtual 3.14.26):** `observeElementRect` mặc định gọi `getRect(element)` ngay khi mount và **ghi đè `initialRect`**; jsdom không layout → `{0,0}` → virtualizer render **0 row** → vỡ cả test CS-05 (`PodsTable.test.tsx`, `App.test.tsx`) lẫn CS-06. Bắt buộc bọc hàm của thư viện:
+
+```ts
+import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
+useVirtualizer({
+  /* … */
+  initialRect: { width: 1024, height: viewportHeight },
+  observeElementRect: (instance, cb) =>
+    observeElementRect(instance, (rect) =>
+      cb(rect.height > 0 ? rect : { width: rect.width || 1024, height: viewportHeight })),
+});
+```
+(Hành vi thật trong webview không đổi: rect > 0 luôn được dùng; ResizeObserver vẫn do thư viện quản lý.)
 
 #### Test ids (frozen cho test + ui-ux.md)
 `pods-view`, `pods-table`, `pods-scroll`, `pod-row-<name>`, `pods-skeleton`, `pods-empty`, `filter-input`, `filter-error`, `filter-chip`, `filter-server-error`, `live-status`, `stale-label`, `large-list-warning`, `load-anyway`, `density-toggle`, `refresh-pods`, `error-state`, `banner-pill`.
@@ -219,7 +234,7 @@ Virtualizer `useVirtualizer({ count, getScrollElement, estimateSize: density==="
 | Lỗi apiserver | có thể chứa body | `map_kube_error` không lấy `Status.message`; `refine_selector_error` chỉ thay hint bằng câu tĩnh; e2e test kiểm tra không echo selector/body. |
 | Regex người dùng | ReDoS | `compileSafeRegex` (cap 256, từ chối nested/alternation-quantifier/backref, try/catch) + input cột ngắn. |
 | Event routing đa window | nhầm cluster | `emit_to(label)` + `clusterId`/`subscriptionId` trong payload, reducer bỏ batch lệch — **không phải** ranh giới bảo mật (ipc-contract §8.4). |
-| Capability/kubeconfig | Zone A | không capability mới (`core:default` gồm `core:event:default`), không ghi kubeconfig (DECISIONS #29), không đọc `~/.kube` ngoài cơ chế CS-01 đã có. |
+| Capability/kubeconfig | Zone A | không capability mới — **đã kiểm chứng** `crates/k8x-app/gen/schemas/desktop-schema.json`: `core:default` ⊃ `core:event:default` = `allow-listen`, `allow-unlisten`, `allow-emit`, `allow-emit-to`; không ghi kubeconfig (DECISIONS #29), không đọc `~/.kube` ngoài cơ chế CS-01 đã có. |
 
 ## Acceptance tests (đã commit, đỏ — xem tasks.md cho danh sách và trạng thái)
 

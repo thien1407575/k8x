@@ -11,8 +11,11 @@
  *           | --field-selector FSEL | --field-selector=FSEL          → server
  *           | (-n | --namespace) NS | (-n | --namespace)=NS          → server
  *           | -A | --all-namespaces                                  → server
- *   SEL    := consumes following tokens until parentheses balance
- *             (`-l env in (prod, stg)` is one selector)
+ *   SEL    := the next token, then keeps consuming tokens while parentheses are
+ *             unbalanced OR the last consumed token is `in`/`notin` OR the next
+ *             token is `in`/`notin`; joined with single spaces
+ *             (`-l env in (prod, stg)` → "env in (prod, stg)"; `-l env in (prod`
+ *             runs out of tokens unbalanced → parenthesis error)
  *   term   := ['!'] ( '/' REGEX '/' | TEXT )                         → local
  *
  * Rules: repeated `-l` / `--field-selector` are AND-merged with ","; `-n`
