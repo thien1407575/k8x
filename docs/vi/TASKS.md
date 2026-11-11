@@ -13,7 +13,7 @@
 | CS-03 | `k8x get pods --watch` (watcher) | B | CS-02 | ✅ `cs-03-watch-pods/` | Ready |
 | CS-04 | `k8x logs` (stream) | B | CS-02 | ✅ `cs-04-logs/` | Ready |
 | CS-05 | IPC + UI: contexts/pods table | B+C | CS-02 | ✅ `cs-05-ipc-ui-pods/` | Ready |
-| CS-06 | UI: watch events → live table + filter | C | CS-03, CS-05 | ⏳ viết khi CS-05 gần xong | — |
+| CS-06 | UI: watch events → live table + filter + **filter cú pháp kubectl** (`-l`, `--field-selector`, `-A`, `--sort-by`, `-L`, regex, lọc cột `restarts>3` — UXR-29) | B+C | CS-03, CS-05 | ⏳ viết khi CS-05 gần xong | — |
 | CS-07 | Settings L1: config IPC + Settings UI 2 chiều | A+C | CS-05 | ⏳ | — |
 | CS-08 | Describe + Events + Inspector (activity) | B+C | CS-05 | ⏳ | — |
 | CS-09 | YAML view/edit + dry-run diff + SSA apply | B+C | CS-08 | ⏳ | — |

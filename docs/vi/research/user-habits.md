@@ -130,6 +130,25 @@ Giới hạn kỹ thuật (để chốt ở CS-16 design): index tên object l�
 5. **Ngân sách hiệu năng (đo trong CI/benchmark của CS-13a):** search kind (≥ 300 kind gồm CRD) trả kết quả < 50 ms sau lần load đầu; mở bảng CRD hiện hàng đầu tiên < 1 s với 500 object; UI không block khi discovery đang chạy (skeleton + kết quả dần).
 Đích: CS-13a (discovery + Table API + bảng generic), CS-16 (search), `ui-shell.md` §5.1/§5.3, `ipc-contract.md` (command `resource_list` generic trả rows dạng Table — additive, chốt ở CS-13a design). Nguồn: maintainer 2026-11-11.
 
+**Yêu cầu thứ tư (maintainer, 2026-11-11):** filter resource phải **linh hoạt và thuận tiện như dùng kubectl**.
+
+**UXR-29 (P0, mới — mở rộng UXR-4): Filter bar nói được ngôn ngữ kubectl.**
+1. **Gõ y như kubectl, không cần học cú pháp mới** (cùng `CliParser`/grammar với palette `:` — UXR-15):
+   - label selector đầy đủ: `-l app=web,tier!=db`, `env in (prod,stg)`, `env notin (dev)`, `canary`, `!canary`;
+   - field selector: `--field-selector status.phase!=Running,spec.nodeName=node-1`, `metadata.name=x`;
+   - phạm vi: `-n ns`, `-A` / `--all-namespaces` (chịu ngưỡng UXR-10);
+   - sắp xếp: `--sort-by=.metadata.creationTimestamp`, `.status.containerStatuses[0].restartCount`;
+   - cột: `-o wide` (thêm cột), `-L app,version` (label thành cột), `--show-labels`;
+   - dán nguyên cả lệnh `kubectl get pods -n web -l app=api --field-selector …` → bóc phần filter, bỏ phần còn lại.
+2. **Text tự do + regex** trên mọi cột hiển thị (như `/` của k9s): `nginx`, `/^api-.*-v2/`, đảo `!nginx`.
+3. **Lọc theo cột tiện hơn kubectl (client-side, P1):** `status:CrashLoopBackOff`, `restarts>3`, `age<10m`, `ready!=n/n`, `node:worker-2` — vì đây là thứ kubectl phải ghép `grep`/`jq` mới làm được.
+4. **Server-side vs client-side minh bạch:** `-l` và `--field-selector` đẩy xuống apiserver (giảm dữ liệu); text/regex/cột lọc trên dữ liệu đã tải — chip mỗi điều kiện ghi rõ `server`/`local`.
+5. **Autocomplete:** key/value label, field path hợp lệ theo kind, namespace, tên cột — lấy từ cache đang có, không thêm request.
+6. **Lỗi cú pháp hiện ngay dưới ô filter** (vị trí + gợi ý), không xoá bảng; selector sai từ server → hiện lỗi apiserver đã làm sạch (không echo body).
+7. **Hai chiều với kubectl:** "Copy as kubectl" ra đúng lệnh `kubectl get … -l … --field-selector … --sort-by …` tương ứng filter hiện tại (C8); filter + sort lưu được thành **view có tên**, ghim được, và nằm trong URL nội bộ (`workloads?ns=&l=&fs=&sort=`) để mở lại/chia sẻ.
+8. **Áp dụng cho mọi kind**, kể cả CRD (field selector chỉ những field CRD khai báo `selectableFields`; còn lại tự chuyển thành lọc local, có ghi chú).
+Đích: CS-06 (pods: grammar + server/local + chips + lỗi), CS-13a (mọi kind/CRD), CS-16 (parser dùng chung, view có tên), CS-07 (persist view) · `ui-shell.md` §5.3 + §6.3 · `ipc-contract.md`: `fieldSelector`, `sortBy`, `limit/continue` là param **additive** cho `resource_list_pods` (CS-06) và `resource_list` (CS-13a). Nguồn: maintainer 2026-11-11; [kubectl get reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/); [k9s README](https://github.com/derailed/k9s).
+
 ---
 
 ## 3. Thói quen
