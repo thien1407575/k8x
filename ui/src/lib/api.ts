@@ -16,6 +16,7 @@
  */
 import {
   commands,
+  events,
   type AppInfo,
   type ClusterDto,
   type ContextInfo,
@@ -23,6 +24,8 @@ import {
   type PodRow,
   type PodDelta_Serialize,
   type WatchBatch_Serialize,
+  type WatchHandle,
+  type WatchPodsRequest_Deserialize,
   type WatchStatus,
 } from "./bindings";
 import { MOCK_APP_INFO, MOCK_CONTEXTS, MOCK_PODS } from "./mock-data";
@@ -154,11 +157,121 @@ export type WatchSubscription = {
  * `MOCK_PODS` row (`uid: "mock-<name>"`, `createdAt: null`), `resyncDone`.
  * Selectors/scope are ignored in mock mode. No network, ever.
  */
+/** Monotonic mock-subscription counter (fixture mode only; never a real id). */
+let mockSubSeq = 0;
+
+/**
+ * Fixture-mode subscription: resolves a `mock-<n>` id and, on a later
+ * macrotask, delivers ONE resync batch of every `MOCK_PODS` row. `unwatch`
+ * flips a flag that cancels the pending delivery (idempotent). A macrotask
+ * (`setTimeout`, not a microtask) is required so a caller that `await`s
+ * `watchPods` then immediately `await`s `unwatch` cancels before delivery.
+ */
+function watchPodsMock(
+  args: WatchPodsArgs,
+  onBatch: (batch: WatchBatch) => void,
+): Promise<WatchSubscription> {
+  mockSubSeq += 1;
+  const subscriptionId = `mock-${mockSubSeq}`;
+  let cancelled = false;
+  const timer = setTimeout(() => {
+    if (cancelled) return;
+    const deltas: PodDelta_Serialize[] = [
+      { op: "resyncStart" },
+      ...MOCK_PODS.map((p): PodDelta_Serialize => ({
+        op: "upsert",
+        uid: `mock-${p.name}`,
+        resourceVersion: "1",
+        createdAt: null,
+        row: { ...p },
+      })),
+      { op: "resyncDone" },
+    ];
+    // Selectors/scope are ignored in fixture mode; the batch echoes the
+    // caller's clusterId so the liveStore accepts it.
+    onBatch({
+      clusterId: args.clusterId,
+      subscriptionId,
+      gvr: "v1/pods",
+      seq: 1,
+      deltas,
+      status: { state: "live" },
+    });
+  }, 0);
+  return Promise.resolve({
+    subscriptionId,
+    unwatch: async () => {
+      cancelled = true;
+      clearTimeout(timer);
+    },
+  });
+}
+
 export async function watchPods(
   args: WatchPodsArgs,
   onBatch: (batch: WatchBatch) => void,
 ): Promise<WatchSubscription> {
-  void args;
-  void onBatch;
-  throw { kind: "invalid", message: "watchPods: not implemented (CS-06 stub)" } satisfies IpcError;
+  if (isMockMode()) return watchPodsMock(args, onBatch);
+
+  const request: WatchPodsRequest_Deserialize = {
+    clusterId: args.clusterId,
+    namespace: args.namespace ?? null,
+    allNamespaces: args.allNamespaces,
+    labelSelector: args.labelSelector ?? null,
+    fieldSelector: args.fieldSelector ?? null,
+    allowLarge: args.allowLarge,
+  };
+
+  let subscriptionId: string | null = null;
+  let stopped = false;
+  // Batches emitted between `listen` and the command resolving the id are
+  // buffered here, then replayed once the id is known (design.md §UI adapter).
+  const buffered: WatchBatch[] = [];
+
+  // (1) Listen FIRST so no early batch is missed. The base `.listen` registers
+  // with target `Any`, which receives the backend's `emit_to(window_label)`;
+  // the reducer still drops any batch whose cluster/subscription id differs.
+  const unlisten = await events.watchBatch.listen((event) => {
+    if (stopped) return;
+    const batch = event.payload;
+    if (subscriptionId === null) {
+      buffered.push(batch);
+    } else if (batch.subscriptionId === subscriptionId) {
+      onBatch(batch);
+    }
+  });
+
+  // (2) Invoke the watch command; a synchronous failure unlistens + rethrows
+  // the typed `IpcError` (never a wrapped Error — App renders it verbatim).
+  let handle: WatchHandle;
+  try {
+    handle = await unwrap(commands.resourceWatchPods(request));
+  } catch (err) {
+    unlisten();
+    throw err;
+  }
+  subscriptionId = handle.subscriptionId;
+
+  // (3) Replay any batch that arrived before the id was known.
+  for (const batch of buffered) {
+    if (stopped) break;
+    if (batch.subscriptionId === subscriptionId) onBatch(batch);
+  }
+  buffered.length = 0;
+
+  const id = subscriptionId;
+  return {
+    subscriptionId: id,
+    unwatch: async () => {
+      if (stopped) return; // idempotent
+      stopped = true;
+      unlisten();
+      try {
+        await unwrap(commands.resourceUnwatch(id));
+      } catch {
+        // Already gone (registry remove is idempotent) or window closing —
+        // unwatch must never reject during teardown.
+      }
+    },
+  };
 }
