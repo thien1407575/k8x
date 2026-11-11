@@ -1,0 +1,213 @@
+# Design: IPC Contract — catalog command/event Rust (`k8x-app`) ↔ UI
+
+> **Trạng thái:** **Draft v0.1 — chờ Claude review** · **Ngày:** 2026-11-11 · **Tác giả:** designer agent (OpenCode) theo design gate (DECISIONS #28)
+> **Vai trò:** doc **nền dùng chung** — catalog duy nhất về bề mặt IPC cho mọi change UI/IPC từ CS-05. Doc per-change chỉ được **trích dẫn** catalog này; thêm command/event mới = sửa doc này trong cùng PR (O10).
+> **Nguồn:** code THẬT tại commit hiện hành — `crates/k8x-app/src/lib.rs`, `ui/src/lib/bindings.ts`, `crates/k8x-core/src/{error,id,risk,redact}.rs`, `crates/k8x-kube/src/{resources.rs,kubeconfig/mod.rs}`, `crates/k8x-app/capabilities/default.json`, `crates/k8x-app/tauri.conf.json` · interface **frozen**: `openspec/changes/cs-05-ipc-ui-pods/{design,proposal,tasks}.md` · quyết định: [`reviews/2026-11-11-foundation-review.md`](./reviews/2026-11-11-foundation-review.md) §5 (doc này đáp ứng từng gạch đầu dòng) · [`ARCHITECTURE.md`](../ARCHITECTURE.md) §5/§8/§9 · [`PLAN.md`](../PLAN.md) ADR-003/007/008/009/010 · [`TASKS.md`](../TASKS.md) CS-05..CS-14 · [`windowing-panels.md`](./windowing-panels.md) · [`terminal-ui-mapping.md`](./terminal-ui-mapping.md).
+> **Liên quan:** command ID phía UI (palette/keybinding) định nghĩa trong [`ui-shell.md`](./ui-shell.md) §6 — **không** phải tên IPC.
+
+**Chú giải trạng thái:**
+
+| Nhãn | Nghĩa |
+|---|---|
+| ✅ **ĐÃ CÓ** | đã nằm trong code tại thời điểm viết (đường dẫn file kèm theo) |
+| 🧊 **FROZEN (CS-05)** | interface đã đóng băng trong `openspec/changes/cs-05-ipc-ui-pods/design.md` — **chưa implement**, không được đổi tên/shape |
+| 🔜 **DỰ KIẾN (CS-nn)** | khung catalog theo foundation-review §5 "Catalog theo CS"; tên/shape chính xác do design.md của từng CS chốt, nhưng phải tuân quy ước doc này |
+
+---
+
+## 1. Bề mặt hiện tại (sự thật trong code)
+
+- ✅ Command duy nhất: `app_info() -> AppInfo` (`crates/k8x-app/src/lib.rs`; binding `commands.appInfo()` trong `ui/src/lib/bindings.ts`).
+- ✅ Event duy nhất: `app-ready`, payload `AppReady { version }` — tauri-specta sinh tên event **kebab-case từ tên struct** (`AppReady` → `app-ready`, xem `bindings.ts` dòng 13).
+- ✅ Wire types đã derive `specta::Type`: `ContextInfo` (`crates/k8x-kube/src/kubeconfig/mod.rs` — commit `dca2162`, Zone A). **Chưa** derive: `PodRow` (`crates/k8x-kube/src/resources.rs` — CS-05 bước 2).
+- ❌ Chưa tồn tại: `ui/src/lib/api.ts`, `mock-data.ts`, `components/` (CS-05 bước 5); `AppState`, `IpcError`, `commands.rs`, `state.rs` trong `k8x-app` (CS-05 bước 3); crate `k8x-term`/`k8x-intent`; PTY/portable-pty/alacritty trong workspace.
+- Capability: `core:default`, chỉ window label `main` (`crates/k8x-app/capabilities/default.json` — Zone A). CSP: `connect-src 'self' ipc: http://ipc.localhost` (`tauri.conf.json`).
+
+## 2. Quy ước đặt tên — 3 namespace tách bạch
+
+(chốt theo foundation-review §5; **cấm** lẫn lộn)
+
+| Namespace | Dạng | Ví dụ | Nơi dùng |
+|---|---|---|---|
+| **IPC command** | snake_case `domain_verb[_object]` = tên fn Rust `#[tauri::command]` | `cluster_list_contexts`, `resource_list_pods` | chuỗi `invoke`; TS gọi `commands.clusterListContexts()` do tauri-specta sinh |
+| **Command registry ID** (UI) | `domain.verb` camelCase | `workbench.popOut`, `workload.restart` | palette/keybinding/plugin (C2) — map tới ≥1 IPC command; **không bao giờ** dùng làm tên `invoke` — `ui-shell.md` §6 |
+| **Event** | ký tự hợp lệ Tauri 2: `[A-Za-z0-9-/:_]` — **không có `.`** | `watch-batch`, `app-ready` | `emit`/`listen`; tên do tauri-specta sinh |
+
+- **Cấm** `invoke("cluster.connect")` kiểu dotted; **cấm** import `@tauri-apps/api` ngoài `ui/src/lib/api.ts` — adapter duy nhất (DECISIONS #14; CS-05 design.md mục TypeScript).
+- Tên command đã ship là **frozen** (C2): không rename, không đổi shape breaking (§3).
+- **Event naming — chốt dạng chính:** dùng **default của tauri-specta: kebab-case theo tên struct** (`WatchBatch` → `watch-batch`, `ClusterChanged` → `cluster-changed`, `ConfigChanged` → `config-changed`, `WindowState` → `window-state`). Cơ sở: `app-ready` đang hoạt động đúng như vậy (✅ code thật). Dạng prefix `k8x://watch-batch` (đề xuất thay thế trong foundation-review §2/§5) **chỉ dùng nếu** spike nhỏ xác nhận tauri-specta rc.26 hỗ trợ override tên event bằng attribute — xem §10 câu 1. Mọi tên event chứa `.` kiểu `k8x://watch.batch` (ARCHITECTURE §5.1/§5.3, windowing §3 hiện tại) là **không hợp lệ trong Tauri 2** và phải được sửa trong các doc đó (foundation-review §2 BLOCKER; việc sửa ARCHITECTURE do Claude làm — ngoài phạm vi file của doc này).
+
+## 3. Versioning & tiến hoá
+
+(chốt theo foundation-review §5)
+
+1. **Bỏ envelope `{v, ...}`** của ARCHITECTURE §5.1 — CS-05 frozen không có field `v`; không thêm version field vào payload.
+2. Chỉ thay đổi **additive**: field mới phải là `Option` (Rust) / optional (TS); enum variant mới được thêm.
+3. Breaking change = command **mới** hậu tố `_v2` (command cũ giữ nguyên cho đến khi bỏ theo deprecation policy); event breaking = event mới.
+4. **CI drift `bindings.ts` là trọng tài:** `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (CS-05 tasks.md §Verification); cấm viết type TS tay cho payload IPC (ARCHITECTURE §5.1).
+5. UI xử lý union `IpcError` với **nhánh default** — variant mới từ Rust không được làm vỡ UI (foundation-review §5).
+
+## 4. Kiểu & casing
+
+| Quy tắc | Chi tiết | Nguồn |
+|---|---|---|
+| Struct wire | `#[serde(rename_all = "camelCase")]` + `specta::Type` | `ContextInfo`, `PodRow`, `AppInfo` (✅ code); CS-05 design |
+| Enum tag | **camelCase** cho mọi enum wire mới (`#[serde(tag = "kind", rename_all = "camelCase")]`) | `IpcError` frozen: `"k8s"`, `"notFound"` |
+| **Ngoại lệ tường minh** | `Risk` serialize **kebab-case** (`"read-only"`, `"mutating"`, `"destructive"`) — đã có test (`crates/k8x-core/src/risk.rs`), giữ nguyên, không "sửa cho đều" | foundation-review §5 |
+| `clusterId` | wire là **`string` = context name** (CS-05 frozen dùng `String`). Newtype `ClusterId` (`crates/k8x-core/src/id.rs`) **chưa derive specta**; sau này derive transparent thì wire không đổi | foundation-review §5 |
+| Thời gian | wire dùng **RFC3339 string** (`createdAt`) — thêm additive vào `PodRow` ở CS-06; `ageSecs` (frozen) giữ, UI tính age từ `createdAt` khi có để bảng live không stale | foundation-review §5; `resources.rs` (hiện `age_secs` tính từ `Timestamp::now()`) |
+| `PodRow` identity | thiếu `uid`/`resourceVersion` — cần cho patch theo UID trong `watch-batch` (ARCHITECTURE §4.2) → thêm **additive ở CS-06** | foundation-review §5 |
+| Nơi đặt wire types | DTO + `IpcError` phải nằm ở crate **không link tauri** (`k8x-core::wire` hoặc module trong `k8x-kube`); `k8x-app` chỉ re-export — vì `k8x-app` không có test target (tauri#14580) và CS-05 yêu cầu test wire ở `crates/k8x-core/tests/wire.rs`. **Lỗi spec CS-05** (design.md đặt `IpcError` ở `crates/k8x-app/src/ipc_error.rs`) phải được Claude sửa trước khi implement bước 3 | foundation-review §5 + §6 action #2; CS-05 design/tasks |
+
+## 5. Type catalog
+
+### 5.1 Types đã có / frozen
+
+| Type | Shape (wire camelCase) | Trạng thái | Nguồn |
+|---|---|---|---|
+| `AppInfo` | `{ name: string, version: string, scaffold: boolean }` | ✅ ĐÃ CÓ | `crates/k8x-app/src/lib.rs`; `bindings.ts` |
+| `AppReady` | `{ version: string }` (event `app-ready`) | ✅ ĐÃ CÓ | như trên |
+| `ContextInfo` | `{ name, current: boolean, cluster, server?: string, namespace?: string, user?: string }` — **không bao giờ** chứa token/client-key/CA (chỉ tên tham chiếu) | ✅ ĐÃ CÓ (derive specta ✅; chưa expose qua IPC — CS-05) | `crates/k8x-kube/src/kubeconfig/mod.rs` (doc comment: "the ONLY shape that leaves this module") |
+| `PodRow` | `{ name, namespace, ready: "n/m", status, restarts: u32, ageSecs?: i64, ip?: string, node?: string }` | ✅ ĐÃ CÓ trong `k8x-kube` (derive specta 🔜 CS-05 bước 2); additive CS-06: `uid?`, `resourceVersion?`, `createdAt?` (RFC3339) | `crates/k8x-kube/src/resources.rs`; foundation-review §5 |
+| `IpcError` | union tag `kind`: `{kind:"auth", message}` · `{kind:"config", path, message}` · `{kind:"k8s", code: u16, reason, hint}` · `{kind:"notFound", message}` · `{kind:"invalid", message}` | 🧊 FROZEN (CS-05) — placement xem §4 | CS-05 design.md; mã HTTP từ `K8sErrorCode` (`crates/k8x-core/src/error.rs`, serialize số: 401/403/404/409/410/429/500/0) |
+| `ClusterDto` | `{ id: string, contextName: string, defaultNamespace: string }` — `id` = context name | 🧊 FROZEN (CS-05) | CS-05 design.md |
+
+`IpcError` map 1-1 từ `K8xError` (`crates/k8x-core/src/error.rs`) qua `impl From` (CS-05 design): `K8s{code,reason,hint}` → `k8s`; `Auth(_)` → `auth`; `Config{path,message}` → `config`; `IpcValidation(_)` → `invalid`; mapping của `PolicyDenied` **chưa định nghĩa** trong CS-05 — §10 câu 2.
+
+**Lộ trình variant `IpcError`** (🔜 — additive, UI luôn có nhánh default): `policyDenied`, `forbidden { verb, resource }` (D6 — hiển thị quyền thiếu), `cancelled`, `timeout`, `unsupported`; `invalid` thêm `field?` (D7). **Không bao giờ** mang body request/token trong lỗi (foundation-review §5; `docs/agent/00-rules.md`).
+
+### 5.2 Types dự kiến (khung — từng CS chốt shape)
+
+| Type | Shape dự kiến | CS | Nguồn |
+|---|---|---|---|
+| `WatchDelta` / `WatchBatch` | event payload `{ clusterId, gvr, subscriptionId, deltas: [{op: added\|modified\|deleted, uid, resourceVersion, row?}] }` | 🔜 CS-06 | foundation-review §5; ARCHITECTURE §4.2 (coalesce 50ms, dedupe theo UID) |
+| `SessionInfo` | `{ sessionId, kind: "localShell"\|"podExec"\|…, clusterId?, state: live\|reconnecting\|ended\|detached, inputOwner? }` | 🔜 CS-04/10/11 | foundation-review §5 + §3 BLOCKER (`SessionKind::{LocalShell, PodExec}`); ui-shell §4.2 |
+| Config types | effective value + `sourceOf` (tầng nào — C7) | 🔜 CS-07 | foundation-review §5; ARCHITECTURE §7 |
+
+## 6. Command catalog theo CS
+
+> Cột "TS": tên binding tauri-specta sinh (`commands.<camelCase>`). Mọi command: args validate tại biên Rust (untrusted — CS-05 threat model); trả `Result<T, IpcError>` trừ khi ghi chú khác.
+
+### 6.1 ✅ ĐÃ CÓ (P0 spike)
+
+| IPC command | TS | Args → Return | Nguồn |
+|---|---|---|---|
+| `app_info` | `appInfo()` | — → `AppInfo` (không `Result`) | `crates/k8x-app/src/lib.rs` |
+
+### 6.2 🧊 FROZEN — CS-05 (IPC + UI pods)
+
+| IPC command | TS | Args → Return | Ghi chú |
+|---|---|---|---|
+| `cluster_list_contexts` | `clusterListContexts()` | — → `ContextInfo[]` | không kubeconfig → list rỗng (kubectl parity — `kubeconfig/mod.rs`) |
+| `cluster_connect` | `clusterConnect({ context? })` | `context: string?` → `ClusterDto` | `None` = current-context |
+| `cluster_disconnect` | `clusterDisconnect({ clusterId })` | `clusterId: string` → `()` | |
+| `cluster_list` | `clusterList()` | — → `ClusterDto[]` (không lỗi) | connections đang sống |
+| `resource_list_pods` | `resourceListPods({ clusterId, namespace?, labelSelector? })` | → `PodRow[]` | `clusterId` rỗng → `invalid`; không tồn tại → `notFound`, **không tự connect** (CS-05 threat model) |
+
+Không domain logic trong command — chỉ validate + delegate `k8x-kube` (CS-05 design, ARCHITECTURE §5.1).
+
+### 6.3 🔜 DỰ KIẾN — CS-06..CS-13 (khung theo foundation-review §5)
+
+| CS | IPC command | Args → Return (dự kiến) | Ghi chú |
+|---|---|---|---|
+| CS-06 | `resource_watch_pods` | `{clusterId, namespace?, labelSelector?}` → `{subscriptionId}` | subscribe; watcher demand-driven (ADR-003, R5) |
+| CS-06 | `resource_unwatch` | `{subscriptionId}` → `()` | unsubscribe khi đóng view (ARCHITECTURE §4.2 "UI→W: resource.unwatch") |
+| CS-07 | `config_get` / `config_set` / `config_source_of` / `config_schema` | path/value theo C7 | phía `k8x-config` = **Zone A**; JSONC preserve comment (ADR-008 L1) |
+| CS-08 | `resource_get` · `resource_describe` · `resource_events` | `{clusterId, gvr, namespace?, name}` → DTO đã redact | Inspector (ui-shell §5.2) |
+| CS-09 | `resource_dry_run` · `resource_diff` · `resource_apply` | SSA, `fieldManager = "k8x"`, `force=false` mặc định | luồng dry-run→diff→SSA→verify (ARCHITECTURE §4.3); conflict → danh sách field manager, "Force apply" = risk Destructive |
+| CS-12 | `resource_delete` · `workload_scale` · `workload_restart` · `auth_can_i` | `auth_can_i` = batch SelfSubjectAccessReview → quyền per verb/resource | D5/D6; confirm theo risk |
+| CS-04/10/11 | `logs_start(target, opts, channel)` → `SessionInfo` | stream qua **Channel**, không qua event bus | opts: follow/since/tail/previous/timestamps (PLAN §5.2) |
+| CS-10 | `exec_start(kind: localShell\|podExec, …, channel)` → `SessionInfo` | `kind` bắt buộc — không tiêm shell-integration vào pod exec (foundation-review §3 BLOCKER) | |
+| CS-10 | `session_attach(sessionId, channel)` · `session_input` · `session_resize` · `session_detach` · `session_stop` · `session_list` | attach/detach theo `sessionId`, không theo window (W5) | single writer + Take control có audit (windowing §2/§4.4) |
+| CS-11 | `portforward_start` / `portforward_stop` | **bind `127.0.0.1` bắt buộc** | windowing §7; PLAN §9.1 |
+| P1 | `secret_reveal(resourceId, key)` | trả **từng key**, có audit | không command nào trả `Secret.data` thô trong P1 (foundation-review §5; redaction `crates/k8x-core/src/redact.rs`) |
+| P2/P3 | `window_open {cluster?}` (**async**) · `window_layout_get` / `window_layout_set` | multi-window | command tạo window phải async — deadlock Tauri/Windows (foundation-review §2 MAJOR); label/capability = Zone A (§10 câu 4) |
+
+### 6.4 Event catalog
+
+| Event (tên tauri-specta) | Payload | Trạng thái | Phát cho |
+|---|---|---|---|
+| `app-ready` | `AppReady {version}` | ✅ ĐÃ CÓ | broadcast lúc mount (`lib.rs`) |
+| `watch-batch` | `{clusterId, gvr, subscriptionId, deltas[]}` | 🔜 CS-06 | **chỉ window bind cluster đó** (routing, không phải ranh giới bảo mật — §8.4) |
+| `cluster-changed` | `{clusterId, state}` (connected/reconnecting/disconnected) | 🔜 CS-06+ | window liên quan; thay `k8x://cluster.changed` của ARCHITECTURE §5.3 |
+| `config-changed` | `{paths[]}` | 🔜 CS-07 | broadcast (hot reload — ADR-008) |
+| `window-state` | `{windowId, clusterId?, layout…}` | 🔜 P2/P3 | broadcast đồng bộ multi-window |
+
+Events chỉ cho dữ liệu **nhỏ/thưa** (ARCHITECTURE §5.1); logs/terminal/exec bytes đi qua **Channel** (§7). Các event `agent.*`, `cli.executed`, `audit.written`, `update.available` (ARCHITECTURE §5.3) = P3+, chưa chốt — sẽ vào catalog khi có CS tương ứng.
+
+## 7. Streaming & lifecycle (watch / logs / exec)
+
+### 7.1 Watch (subscribe/unsubscribe)
+
+```mermaid
+sequenceDiagram
+  participant UI as UI (view mở)
+  participant CMD as k8x-app (IPC)
+  participant W as Watcher+Reflector (k8x-kube)
+  participant C as Coalescer 50ms
+  participant API as K8s API
+
+  UI->>CMD: resource_list_pods(clusterId, ns, sel)  %% snapshot ban đầu
+  CMD->>API: LIST (limit/continue)
+  API-->>UI: PodRow[] (kèm resourceVersion — additive CS-06)
+  UI->>CMD: resource_watch_pods(clusterId, ns, sel)
+  CMD->>W: bật watcher (demand-driven, LRU — ADR-003)
+  CMD-->>UI: {subscriptionId}
+  W->>API: WATCH từ rv của LIST (không double-fetch)
+  API-->>W: Added/Modified/Deleted
+  W->>C: ResourceDelta
+  C-->>UI: event watch-batch {clusterId, gvr, subscriptionId, deltas[]}
+  UI->>UI: patch cache theo uid (TanStack Query)
+  Note over W,API: 410 Gone → relist rv="" · 429 → backoff + Retry-After
+  UI->>CMD: resource_unwatch(subscriptionId)  %% đóng view
+  CMD->>W: tắt/LRU evict
+```
+
+(Nguồn: ARCHITECTURE §4.2 — tên command/event đã đổi sang quy ước §2 doc này.)
+
+Quy tắc lifecycle: **mở view → list (snapshot) → watch (delta từ rv của list) → đóng view → unwatch** (R5: chỉ watch view đang mở). UI giữ `subscriptionId` theo view; unwatch idempotent.
+
+### 7.2 Logs/exec (Channel + credit)
+
+- Mỗi view attach session nhận **một `tauri::ipc::Channel` riêng** — không đi qua event bus (ARCHITECTURE §5.1; `docs/agent/02-conventions.md`; windowing §3).
+- `tauri::ipc::Channel` **không có backpressure/credit sẵn** (foundation-review §2 MINOR) → chốt cơ chế ack: UI gọi **`session_ack { sessionId, bytes }`** sau khi tiêu thụ; cửa sổ credit đề xuất **256 KB** — Rust dừng đọc PTY/stream khi hết credit (windowing/ARCHITECTURE gọi là "backpressure theo credit").
+- Log stream: **drop-oldest** theo setting `logs.bufferLines` khi UI chậm (ARCHITECTURE §3: "không drop cho audit/approval" — logs được drop); scrollback ring 4MB/session ở Rust, replay khi re-attach (windowing §5).
+- Vòng đời: `logs_start`/`exec_start` → `SessionInfo` → `session_attach` (view khác) → `session_input`/`session_resize` (chỉ view giữ quyền nhập — single writer, windowing §2) → `session_detach` (đóng tab, session **vẫn sống** — W5) → `session_stop` (có confirm; audit).
+- State machine session: `live | reconnecting | ended(reason) | detached` (ui-shell §4.2); log/pf tự reconnect backoff; exec đứt = `ended`.
+
+## 8. Quy tắc bảo mật (bắt buộc cho mọi command/event)
+
+1. **Không secret/token qua IPC:** không command nào trả `Secret.data` thô, token, client-key, CA trong P1 (`secret_reveal` per-key + audit là ngoại lệ duy nhất, §6.3). `ContextInfo` chỉ mang tên/URL (`kubeconfig/mod.rs` — Zone A). Redaction helpers: `crates/k8x-core/src/redact.rs` (`REDACTED = "***REDACTED***"`, `redact_secret_object`) — Zone A.
+2. **`IpcError` không bao giờ mang body request / auth header / token** (foundation-review §5; `docs/agent/00-rules.md`; comment `lib.rs`: "no secret ever crosses IPC unredacted").
+3. **Validate + giới hạn kích thước tại biên Rust** (mọi arg từ webview = untrusted — CS-05 threat model; ARCHITECTURE §5.1 "size limit mọi command"):
+   - context name / namespace / resource name: ≤ **253** ký tự (giới hạn DNS-1123 của K8s);
+   - label selector: ≤ **4 KB**;
+   - chuỗi rỗng ở field bắt buộc → `invalid` (kèm field — D7);
+   - `clusterId` không tồn tại trong `AppState` → `notFound` — **không tự connect** (CS-05 threat model).
+4. **Event routing không phải ranh giới bảo mật:** `emit_to` theo label window chỉ để giảm nhiễu; payload event dữ liệu cluster **luôn mang `clusterId`**; UI nghe qua `events.x(getCurrentWebviewWindow())` (biến thể per-window trong `bindings.ts`) + **drop event sai `clusterId`**; có contract test (foundation-review §2 MAJOR).
+5. **Capability tối thiểu:** hiện chỉ `core:default` cho window `main` (`capabilities/default.json` — Zone A). Window thứ 2 (P2/P3) cần sơ đồ label + capability glob — Zone A, Claude + security-reviewer (foundation-review §2 BLOCKER).
+6. **Dữ liệu cluster = untrusted khi render:** xem `ui-shell.md` §9 (text-only, không remote image, strip ANSI/bidi ngoài terminal, secret mask mặc định).
+7. **Mock mode** (`VITE_K8X_MOCK` / `!isTauri()`, CS-05 design): fixture không chứa secret thật, không bao giờ gọi network (CS-05 threat model).
+8. Audit: mọi mutate/reveal/take-control ghi audit record (PLAN §5.6; windowing §4.4) — actor `user` / `system:*` / `user:cli` / `user:terminal-map`.
+
+## 9. Quy ước implement (checklist cho change IPC)
+
+- Command mới: đặt tên theo §2 → khai báo `#[tauri::command] #[specta::specta]` → thêm vào `collect_commands!` (`lib.rs`) → `just gen-types` → commit `bindings.ts` diff → cập nhật catalog doc này (§6) trong cùng PR.
+- Struct wire mới: `camelCase` + `specta::Type`; enum wire mới: tag camelCase (§4).
+- Event mới: struct derive `Event`; tên = kebab-case tên struct (§2); thêm vào `collect_events!`; payload nhỏ/thưa, có `clusterId` nếu là dữ liệu cluster.
+- Stream mới: Channel + credit/ack (§7.2); không bao giờ đẩy bytes qua event bus.
+- Test wire đặt ở crate **không link tauri** (`k8x-core`/`k8x-kube`) — `k8x-app` không có test target (tauri#14580; `docs/agent/02-conventions.md`).
+
+## 10. Spec conflicts / open questions
+
+Không tự chọn khi nguồn mâu thuẫn/thiếu — chờ Claude review chốt:
+
+1. **Dạng tên event:** default kebab-case struct-name (chốt chính, có bằng chứng `app-ready`) vs prefix `k8x://…` (đề xuất của foundation-review §2/§5) — cần **spike nhỏ** xác nhận tauri-specta `=2.0.0-rc.26` có hỗ trợ override tên event không, trước CS-06 (foundation-review §5; §6 action #1). Nếu chọn prefix, phải sửa lại catalog §6.4.
+2. **Mapping `K8xError::PolicyDenied` → `IpcError`:** CS-05 frozen chưa có variant `policyDenied` (lộ trình mới có — foundation-review §5); CS-05 `impl From` phải map tạm về đâu (`invalid`? `auth`?) chưa được ghi — chờ Claude sửa CS-05 design (action #2).
+3. **CS-05 proposal.md vs design.md:** proposal ghi tên command dotted `cluster.list_contexts` / `cluster.connect` / `resource.list_pods`; design.md frozen ghi snake_case `cluster_list_contexts`…; foundation-review §5 chốt snake_case — proposal + ARCHITECTURE §5.1/§5.2 cần sửa cho khớp (việc của Claude, ngoài phạm vi file doc này).
+4. **Window labels + capability glob** (`cw-<n>`/`pop-<n>`/`fleet-<n>`): thay đổi Zone A + spike verify Tauri 2 chấp nhận glob trong `capabilities.windows` — chưa có kết quả (foundation-review §2 BLOCKER, §6 action #6).
+5. **ARCHITECTURE §5.1 còn mâu thuẫn doc này:** envelope `{v,…}`, command `domain.verb`, event `k8x://<domain>.<name>` (chứa `.`) — foundation-review yêu cầu sửa ARCHITECTURE §5 "trong cùng PR với ipc-contract"; PR đó do Claude mở (doc này không được phép sửa ARCHITECTURE theo phân công file hiện tại).
+6. **`resource_watch_pods` (CS-06, foundation-review §5) vs `resource_watch` generic theo GVR** (ARCHITECTURE §5.2/§4.2): giữ tên riêng cho pods ở CS-06 rồi tổng quát hoá (`resource_watch {gvr}`) ở CS-08/CS-13, hay generic ngay từ đầu? Chưa chốt — ảnh hưởng quy tắc frozen name (§3 quy tắc 3).
+7. **Cửa sổ credit 256 KB và `session_ack`:** con số là ví dụ trong foundation-review §5 ("vd 256 KB") — chốt giá trị + setting schema (`logs.bufferLines`…) ở CS-10 (`settings-schema.md` chưa viết).
+8. **Deep link `k8x://`** trùng prefix với phương án tên event `k8x://…` — foundation-review §2 MAJOR yêu cầu tách tên; ngoài ra deep link cần `tauri-plugin-deep-link` (**dependency mới, O6**) + capability (Zone A) — chưa được duyệt, chỉ relevant P2+.
+9. **`ageSecs` vs `createdAt`:** `PodRow` frozen có `ageSecs` (tính tại thời điểm list — `resources.rs`); CS-06 thêm `createdAt` additive; UI ưu tiên `createdAt` khi có (foundation-review §5) — thứ tự fallback chính thức chờ CS-06 design.
