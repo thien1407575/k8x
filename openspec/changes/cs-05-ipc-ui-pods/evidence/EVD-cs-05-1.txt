@@ -1,0 +1,62 @@
+# EVD-cs-05-1 — Video ≤90s app Tauri thật: ContextPicker → connect kind-k8x-test → pods table ns `default` (seeded) → Refresh → console steps
+# Captured: 2026-11-12 · Windows 11 · worktree cs-05 · branch ai/oc/cs-05-ipc-ui-pods
+# STATUS: MANUAL CHECK NEEDED — sandbox triển khai không có GUI nên không thể quay video.
+#   Người có máy desktop cần quay lại theo script bên dưới và đính kèm PR trước khi merge
+#   (PRINCIPLES E1: UI feature không evidence → không merge).
+#   Toàn bộ precondition machine-verifiable đã được capture thật bên dưới (fixture cluster
+#   seeded theo design-review Q1 option b; production build xanh; gates xanh — EVD-cs-05-3).
+
+## Precondition 1 — fixture cluster (kind `k8x-test`) seeded vào namespace `default`
+## (design-review Q1 option b: 1 pod healthy + 1 pod crash-loop; CHỈ ./.tmp/kubeconfig, không đụng ~/.kube)
+
+$ MSYS_NO_PATHCONV=1 docker exec k8x-test-control-plane kubectl --kubeconfig /etc/kubernetes/admin.conf run k8x-sample-healthy --image=registry.k8s.io/pause:3.9 -n default
+pod/k8x-sample-healthy created
+exit=0
+
+$ MSYS_NO_PATHCONV=1 docker exec k8x-test-control-plane kubectl --kubeconfig /etc/kubernetes/admin.conf run k8x-sample-crashloop --image=busybox:1.36 -n default -- sh -c "exit 1"
+pod/k8x-sample-crashloop created
+exit=0
+
+$ MSYS_NO_PATHCONV=1 docker exec k8x-test-control-plane kubectl --kubeconfig /etc/kubernetes/admin.conf get pods -n default -o wide
+NAME                   READY   STATUS             RESTARTS       AGE   IP           NODE                     NOMINATED NODE   READINESS GATES
+k8x-sample-crashloop   0/1     CrashLoopBackOff   7 (113s ago)   12m   10.244.0.6   k8x-test-control-plane   <none>           <none>
+k8x-sample-healthy     1/1     Running            0              13m   10.244.0.5   k8x-test-control-plane   <none>           <none>
+exit=0
+
+$ grep "^current-context:" .tmp/kubeconfig   # chỉ đọc tên context — không đọc/ghi credential vào evidence
+current-context: kind-k8x-test
+exit=0
+
+## Precondition 2 — production build của UI xanh (app compile được, sẵn sàng `cargo run`)
+
+$ pnpm -C ui build
+✓ 37 modules transformed.
+dist/index.html                   0.40 kB │ gzip:  0.27 kB
+dist/assets/index-DN9ouZaB.css   11.15 kB │ gzip:  3.24 kB
+dist/assets/index-v7x-OcCQ.js   239.22 kB │ gzip: 74.69 kB
+✓ built in 1.03s
+exit=0
+
+## Script quay video (manual — feature.md §4.4; chứng minh B7/B8/B9/B10/B11/B12/B24/B25)
+
+1. Chạy app thật (KUBECONFIG chỉ trỏ fixture ./.tmp/kubeconfig):
+   $ pnpm -C ui build && KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app
+2. ContextPicker ở titlebar hiện `kind-k8x-test (current)` (B7 — picker fills on launch).
+3. Chọn `kind-k8x-test` → banner `◌ Connecting kind-k8x-test…` + skeleton hình bảng (B24 — content-shaped, không full-screen spinner).
+4. Bảng pods hiện ra với ns `default`: `k8x-sample-healthy` (Running — chip ok) và
+   `k8x-sample-crashloop` (CrashLoopBackOff — chip err + nền hàng err) (B8/B11/B19/B21 + Q1 seeding).
+5. Click `⟳ Refresh` → bảng nạp lại bằng đúng args đã pin (B25).
+6. Webview devtools console — main.tsx KHÔNG expose `commands` lên window (B13 adapter-only),
+   dùng wire call y hệt (binding TS commands.X(args) ≡ invoke("x_snake", args)):
+   a. window.__TAURI_INTERNALS__.invoke("cluster_list")
+      → [{ id: "kind-k8x-test", contextName: "kind-k8x-test", defaultNamespace: "default" }]
+      (B10 — infallible, 1 live connection; ≡ commands.clusterList())
+   b. window.__TAURI_INTERNALS__.invoke("resource_list_pods", { clusterId: "", namespace: null, labelSelector: null })
+      → rejected { kind: "invalid", message: "`cluster_id` must not be empty — provide a value and retry" }
+      (B12 — validate tại boundary, nêu tên field; ≡ commands.resourceListPods({clusterId:"",…}))
+   c. window.__TAURI_INTERNALS__.invoke("cluster_disconnect", { clusterId: "kind-k8x-test" })
+      → resolved; sau đó invoke("cluster_list") → []   (B9/B10; ≡ commands.clusterDisconnect/clusterList)
+   d. Hệ quả trên UI ở lần poll/Refresh kế tiếp: error-state `Cluster not connected` +
+      `cluster `kind-k8x-test` is not connected` + `Select a context in the title bar to connect.`
+      + action focus-picker — không bao giờ auto-connect (B11/B23).
+7. Thời lượng ≤90s; lưu GIF/mp4 đính kèm PR đúng ID EVD-cs-05-1 (04-evidence.md: ID sống trong design.md).

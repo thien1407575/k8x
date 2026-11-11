@@ -61,6 +61,8 @@ pub struct ClusterDto { pub id: String, pub context_name: String, pub default_na
 
 Quy tắc IPC (ARCHITECTURE §5.1): validate input tại đây (cluster_id rỗng → `IpcError::Invalid`); không domain logic trong command — chỉ gọi `k8x-kube`.
 
+> **Implementation note (CS-05):** chữ ký sketch `cluster_list(state: tauri::State<'_, AppState>) -> Vec<ClusterDto>` không compile được trên tauri 2 — async command nhận reference (`State<'_>`) **bắt buộc** trả `Result` (trait `AsyncCommandMustReturnResult`, lỗi E0277). Hiện thực dùng `app: tauri::AppHandle` (owned, cùng cơ chế inject, không phải IPC arg): giữ nguyên 100% contract frozen — tên command, không tham số wire, trả `Vec<ClusterDto>` infallible (binding TS `clusterList: () => Promise<ClusterDto[]>`, không `typedError`). Tiền lệ: deviation k8s-openapi/jiff ghi trong CS-02 design.md.
+
 ### TypeScript — ui/
 
 ```
@@ -102,7 +104,7 @@ E2E thật (manual, không vào CI ở CS này): `cargo tauri dev` + kind → co
 
 ## Evidence plan
 
-- **EVD-cs-05-1**: **video ≤90s** app Tauri thật: mở app → ContextPicker → connect `kind-k8x-test` → bảng pods kube-system hiện (PRINCIPLES E1: UI feature cần ảnh/video; GIF quay màn hình).
+- **EVD-cs-05-1**: **video ≤90s** app Tauri thật: mở app → ContextPicker → connect `kind-k8x-test` → bảng pods namespace `default` hiện (seeded pods trong fixture cluster trước khi quay — design-review Q1: 1 pod healthy + 1 pod crash-loop) (PRINCIPLES E1: UI feature cần ảnh/video; GIF quay màn hình).
 - **EVD-cs-05-2**: ảnh screenshot app (dark theme, đúng layout demo).
 - **EVD-cs-05-3**: `just check` + `just ui-check` + nextest wire tests xanh.
 

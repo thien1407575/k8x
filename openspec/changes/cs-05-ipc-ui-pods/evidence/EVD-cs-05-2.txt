@@ -1,0 +1,30 @@
+# EVD-cs-05-2 — Ảnh screenshot app thật (dark theme, đúng layout ui-ux.md)
+# Captured: 2026-11-12 · Windows 11 · worktree cs-05 · branch ai/oc/cs-05-ipc-ui-pods
+# STATUS: MANUAL CHECK NEEDED — sandbox triển khai không có GUI nên không thể chụp ảnh màn hình.
+#   Người quay EVD-cs-05-1 chụp thêm 1 ảnh trạng thái populated trong CÙNG phiên chạy app
+#   (feature.md §4.4: "EVD-cs-05-2: dark-theme screenshot of the populated state (real app)")
+#   và đính kèm PR trước khi merge.
+
+## Phần đã được chứng minh tự động (không phụ thuộc screenshot)
+# 14 vitest tests (commit 74a4363 [red] → xanh ở commit implementation) assert:
+#   - App.test.tsx (4): titlebar logo `k8x`; picker ≥2 options + change→connect;
+#     error-state chứa hint actionable `check RBAC` + `403` (B23); toolbar/statusbar wiring.
+#   - PodsTable.test.tsx (4): đúng thứ tự cột frozen `Status·Name·Ready·Restarts·Node·IP·Age`
+#     (B19); 1 hàng/pod; pods-empty state; tone class err.
+#   - api.test.ts (6): wire shape camelCase 8 khoá/pod; connect có/không context;
+#     disconnect; listContexts fixture (B7–B11 adapter contract).
+# Output thật: xem EVD-cs-05-3 (just ui-check exit=0).
+
+## Checklist khi chụp (ui-ux.md §8 + feature.md §4.4)
+# - Dark theme ONLY (CS-05 chưa có light theme — ui-ux OQ-3, light đến CS-07).
+# - Trạng thái populated: bảng pods ns `default` với `k8x-sample-healthy` (chip ok ●) và
+#   `k8x-sample-crashloop` (chip err ⬤ + nền hàng err = color-mix(in srgb, var(--color-err)
+#   7%, transparent) — rule `tr.err > td` trong index.css, B21/C1 token-based).
+# - Banner pill: `◆ kind-k8x-test unclassified ● connected` (heuristic env chip: tên context
+#   không chứa prod|prd|live → `unclassified` text-muted; B16).
+# - Toolbar: `Pods · namespace: default` + nút `⟳ Refresh` (B25).
+# - Statusbar: dòng connection + `k8x 0.1.0` (app_info thật) — KHÔNG có chip `mock data`
+#   (chip chỉ hiện ở fixture mode — B26).
+# - Layout/tab order: picker → Refresh → (Retry) → (Reconnect) theo ui-ux §5.
+# - Empty/error/skeleton states: đã assert bằng vitest; có thể đính kèm ảnh phụ trợ cho PR
+#   (supplementary, không mint EVD ID mới — 04-evidence.md).

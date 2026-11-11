@@ -1,0 +1,71 @@
+# EVD-cs-05-3 — Gates xanh: just check + just ui-check + nextest wire tests (+ bindings drift, guard)
+# Captured: 2026-11-12 · Windows 11 · worktree cs-05 · branch ai/oc/cs-05-ipc-ui-pods
+# Chạy SAU các commit implementation [green] (539fc2a, e6bb139, 7467b36, 20f3a5b) — phản ánh đúng state đã commit.
+
+$ just check        # gen-types + fmt + clippy -D warnings + nextest + cargo-deny
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-05\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.93s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.76s
+     Summary [   0.822s] 63 tests run: 63 passed, 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ git diff --exit-code ui/src/lib/bindings.ts   # B6/DoD: bindings không drift sau gen-types (chạy trong just check ở trên)
+(không có output — bindings.ts khớp hệt kết quả gen-types)
+exit=0
+
+$ just ui-check     # tsc + eslint + vitest
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+$ eslint .
+pnpm -C ui test --run
+ ✓ src/lib/api.test.ts (6 tests) 7ms
+ ✓ src/components/PodsTable.test.tsx (4 tests) 78ms
+ ✓ src/App.test.tsx (4 tests) 166ms
+ Test Files  3 passed (3)
+      Tests  14 passed (14)
+exit=0
+
+$ cargo nextest run -p k8x-core --locked        # wire tests (acceptance, commit 74a4363 [red] → green)
+        PASS [   0.129s] (15/19) k8x-core::wire context_info_specta_shape
+        PASS [   0.126s] (16/19) k8x-core::wire ipc_error_maps_k8x_error_taxonomy
+        PASS [   0.025s] (17/19) k8x-core::wire ipc_error_serializes_tagged
+        PASS [   0.035s] (18/19) k8x-core::wire pod_row_wire_shape_is_camel_case
+        PASS [   0.042s] (19/19) k8x-core::wire probe_link_k8x_app
+     Summary [   0.269s] 19 tests run: 19 passed, 0 skipped
+exit=0
+
+$ BASE_REF=ai/cc/design-gate just guard
+bash scripts/ci/zone-guard.sh ai/cc/design-gate
+zone-guard: branch=ai/oc/cs-05-ipc-ui-pods base=ai/cc/design-gate changed=22 zoneA=0 zoneB=8
+  [B] Cargo.lock
+  [B] crates/k8x-app/src/commands.rs
+  [B] crates/k8x-app/src/ipc_error.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/state.rs
+  [B] crates/k8x-core/Cargo.toml
+  [B] crates/k8x-core/tests/wire.rs
+  [B] crates/k8x-kube/src/resources.rs
+bash scripts/ci/test-integrity.sh ai/cc/design-gate
+test-integrity: 2 finding(s):
+  - manifest dependency thay đổi: crates/k8x-app/Cargo.toml (cần người duyệt dependency mới)
+  - manifest dependency thay đổi: crates/k8x-core/Cargo.toml (cần người duyệt dependency mới)
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
+error: recipe `guard` failed on line 35 with exit code 1
+exit=1
+
+# Ghi chú guard (kết quả đúng kỳ vọng):
+# - zoneA=0: không chạm Zone A (zones.toml, tauri.conf.json, capabilities/**, logic kubeconfig/mod.rs).
+#   Phần derive specta::Type trong k8x-kube (tasks.md bước 2, Zone A-derive) đã làm ở commit [red] 74a4363
+#   trước design gate; cần security-reviewer trước khi mở PR (DoD, tasks.md dòng 17/40).
+# - 2 finding "manifest dependency" đều PRE-APPROVED trong tasks.md Allowed files:
+#   * crates/k8x-core/Cargo.toml — "+specta" (tasks.md dòng 5)
+#   * crates/k8x-app/Cargo.toml — "+tokio sync, k8x-kube" (tasks.md dòng 7)
+#   Không dependency mới ngoài danh sách. Recipe guard exit=1 theo thiết kế khi có finding —
+#   reviewer xác nhận và gắn label 'integrity-ack' trên PR.
+# - Acceptance tests không bị sửa (test-integrity không có finding nào khác).
