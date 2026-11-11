@@ -69,3 +69,16 @@ exit=1
 #   Không dependency mới ngoài danh sách. Recipe guard exit=1 theo thiết kế khi có finding —
 #   reviewer xác nhận và gắn label 'integrity-ack' trên PR.
 # - Acceptance tests không bị sửa (test-integrity không có finding nào khác).
+
+## Bổ sung sau commit docs (5cc28aa) — guard chạy lại trên HEAD cuối
+# (tiền lệ cs-02: "append guard findings to EVD-cs-02-2")
+
+$ BASE_REF=ai/cc/design-gate just guard   # HEAD = 5cc28aa
+zone-guard: branch=ai/oc/cs-05-ipc-ui-pods base=ai/cc/design-gate changed=27 zoneA=0 zoneB=8
+test-integrity: 2 finding(s):
+  - manifest dependency thay đổi: crates/k8x-app/Cargo.toml (cần người duyệt dependency mới)
+  - manifest dependency thay đổi: crates/k8x-core/Cargo.toml (cần người duyệt dependency mới)
+exit=1
+# changed 22 → 27: +5 file openspec/changes/cs-05-ipc-ui-pods/** của chính commit docs này
+# (design.md, tasks.md, 3 evidence — allowed files, tasks.md dòng 10). zoneA=0 không đổi;
+# zoneB=8 không đổi; vẫn đúng 2 finding manifest pre-approved; exit=1 theo thiết kế recipe.
