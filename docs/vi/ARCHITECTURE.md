@@ -241,8 +241,10 @@ Mọi tool **đọc** bỏ qua bước approval nếu capability ≥ ReadOnly; t
 
 ### 5.1 Nguyên tắc
 
-- **Command** (request/response) đặt tên `domain.verb`, versioned qua payload `{v, ...}`; input validate bằng serde + giới hạn kích thước tại biên Rust.
-- **Event** (push) đặt tên `k8x://<domain>.<name>` — chỉ cho dữ liệu nhỏ/thưa (watch batch 50ms, trạng thái window/config/audit).
+> **Nguồn chuẩn: [`design/ipc-contract.md`](./design/ipc-contract.md)** (catalog + quy ước đặt tên, review 2026-11-11). Mục này chỉ tóm tắt; bảng §5.2/§5.3 liệt kê **nhóm chức năng**, tên thật theo ipc-contract.
+
+- **Command** (request/response) = tên fn Rust snake_case `domain_verb[_object]` (vd `cluster_list_contexts`) — đó là chuỗi `invoke`; TS gọi qua binding tauri-specta. **Không** envelope `{v, ...}`: chỉ thay đổi additive, breaking = command `_v2`. Input validate bằng serde + giới hạn kích thước tại biên Rust. (ID dạng `domain.verb` chỉ dùng cho command registry phía UI — ui-shell.md.)
+- **Event** (push) = tên kebab-case do tauri-specta sinh từ tên struct (vd `watch-batch`, `cluster-changed`) — **không dùng `.`** (Tauri 2 chỉ chấp nhận `[A-Za-z0-9-/:_]`), không prefix `k8x://` (để dành cho deep link). Chỉ cho dữ liệu nhỏ/thưa (watch batch 50ms, trạng thái window/config/audit).
 - **Luồng lớn** (terminal bytes, log lines, exec output): `tauri::ipc::Channel` riêng cho từng view đang attach session (backpressure theo credit, tự đóng khi view đóng) — **không** đi qua event bus (windowing-panels §3).
 - **Type share 1 nguồn:** Rust struct + `serde` → sinh TS bằng `tauri-specta` (fallback `ts-rs`, DECISIONS #4) trong CI (recipe `just gen-types` — ⏳ thêm sau spike P0); cấm viết type TS tay cho payload IPC.
 - Lỗi IPC = error taxonomy `k8x-core` (mã + thông điệp actionable theo D7), không phải string tự do.
@@ -264,7 +266,7 @@ Mọi tool **đọc** bỏ qua bước approval nếu capability ≥ ReadOnly; t
 
 ### 5.3 Event chính
 
-`k8x://cluster.changed` · `k8x://watch.batch` · `k8x://agent.part` (AI SDK UI message part shape — ADR-007) · `k8x://agent.approval-request` · `k8x://config.changed` · `k8x://cli.executed` (đồng bộ state đa cửa sổ) · `k8x://audit.written` (cho UI monitor) · `k8x://update.available` · `k8x://window.*` (đồng bộ layout/binding). Logs/exec/terminal chunk đi qua **Channel**, không phải event.
+`cluster-changed` · `watch-batch` · `agent-part` (AI SDK UI message part shape — ADR-007) · `agent-approval-request` · `config-changed` · `cli-executed` (đồng bộ state đa cửa sổ) · `audit-written` (cho UI monitor) · `update-available` · `window-state` (đồng bộ layout/binding). Logs/exec/terminal chunk đi qua **Channel**, không phải event.
 
 ### 5.4 Terminal ⇄ UI — Unified Intent Layer (ADR-009)
 

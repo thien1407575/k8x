@@ -1,6 +1,6 @@
 # Design: IPC Contract — catalog command/event Rust (`k8x-app`) ↔ UI
 
-> **Trạng thái:** **Draft v0.1 — chờ Claude review** · **Ngày:** 2026-11-11 · **Tác giả:** designer agent (OpenCode) theo design gate (DECISIONS #28)
+> **Trạng thái:** **v1.0 — APPROVED (Claude review 2026-11-11, §11 chốt các câu hỏi §10)** · **Ngày:** 2026-11-11 · **Tác giả:** designer agent (OpenCode) theo design gate (DECISIONS #28)
 > **Vai trò:** doc **nền dùng chung** — catalog duy nhất về bề mặt IPC cho mọi change UI/IPC từ CS-05. Doc per-change chỉ được **trích dẫn** catalog này; thêm command/event mới = sửa doc này trong cùng PR (O10).
 > **Nguồn:** code THẬT tại commit hiện hành — `crates/k8x-app/src/lib.rs`, `ui/src/lib/bindings.ts`, `crates/k8x-core/src/{error,id,risk,redact}.rs`, `crates/k8x-kube/src/{resources.rs,kubeconfig/mod.rs}`, `crates/k8x-app/capabilities/default.json`, `crates/k8x-app/tauri.conf.json` · interface **frozen**: `openspec/changes/cs-05-ipc-ui-pods/{design,proposal,tasks}.md` · quyết định: [`reviews/2026-11-11-foundation-review.md`](./reviews/2026-11-11-foundation-review.md) §5 (doc này đáp ứng từng gạch đầu dòng) · [`ARCHITECTURE.md`](../ARCHITECTURE.md) §5/§8/§9 · [`PLAN.md`](../PLAN.md) ADR-003/007/008/009/010 · [`TASKS.md`](../TASKS.md) CS-05..CS-14 · [`windowing-panels.md`](./windowing-panels.md) · [`terminal-ui-mapping.md`](./terminal-ui-mapping.md).
 > **Liên quan:** command ID phía UI (palette/keybinding) định nghĩa trong [`ui-shell.md`](./ui-shell.md) §6 — **không** phải tên IPC.
@@ -57,7 +57,7 @@
 | `clusterId` | wire là **`string` = context name** (CS-05 frozen dùng `String`). Newtype `ClusterId` (`crates/k8x-core/src/id.rs`) **chưa derive specta**; sau này derive transparent thì wire không đổi | foundation-review §5 |
 | Thời gian | wire dùng **RFC3339 string** (`createdAt`) — thêm additive vào `PodRow` ở CS-06; `ageSecs` (frozen) giữ, UI tính age từ `createdAt` khi có để bảng live không stale | foundation-review §5; `resources.rs` (hiện `age_secs` tính từ `Timestamp::now()`) |
 | `PodRow` identity | thiếu `uid`/`resourceVersion` — cần cho patch theo UID trong `watch-batch` (ARCHITECTURE §4.2) → thêm **additive ở CS-06** | foundation-review §5 |
-| Nơi đặt wire types | DTO + `IpcError` phải nằm ở crate **không link tauri** (`k8x-core::wire` hoặc module trong `k8x-kube`); `k8x-app` chỉ re-export — vì `k8x-app` không có test target (tauri#14580) và CS-05 yêu cầu test wire ở `crates/k8x-core/tests/wire.rs`. **Lỗi spec CS-05** (design.md đặt `IpcError` ở `crates/k8x-app/src/ipc_error.rs`) phải được Claude sửa trước khi implement bước 3 | foundation-review §5 + §6 action #2; CS-05 design/tasks |
+| Nơi đặt wire types | **Mặc định cho type mới:** DTO + enum lỗi đặt ở crate **không link tauri** (`k8x-core`/`k8x-kube`), `k8x-app` chỉ re-export — vì `k8x-app` không có test target (tauri#14580). **CS-05 (frozen) giữ nguyên** `IpcError` ở `crates/k8x-app/src/ipc_error.rs`: test `crates/k8x-core/tests/wire.rs` import `k8x_app_lib` qua dev-dependency và đã chạy được trên Windows (probe `probe_link_k8x_app` pass) — *không* phải lỗi spec (Claude kiểm chứng 2026-11-11, bác bỏ foundation-review §5 điểm này). Chuyển chỗ = refactor riêng sau CS-05 | Claude review §11 |
 
 ## 5. Type catalog
 
@@ -211,3 +211,19 @@ Không tự chọn khi nguồn mâu thuẫn/thiếu — chờ Claude review ch�
 7. **Cửa sổ credit 256 KB và `session_ack`:** con số là ví dụ trong foundation-review §5 ("vd 256 KB") — chốt giá trị + setting schema (`logs.bufferLines`…) ở CS-10 (`settings-schema.md` chưa viết).
 8. **Deep link `k8x://`** trùng prefix với phương án tên event `k8x://…` — foundation-review §2 MAJOR yêu cầu tách tên; ngoài ra deep link cần `tauri-plugin-deep-link` (**dependency mới, O6**) + capability (Zone A) — chưa được duyệt, chỉ relevant P2+.
 9. **`ageSecs` vs `createdAt`:** `PodRow` frozen có `ageSecs` (tính tại thời điểm list — `resources.rs`); CS-06 thêm `createdAt` additive; UI ưu tiên `createdAt` khi có (foundation-review §5) — thứ tự fallback chính thức chờ CS-06 design.
+
+## 11. Kết luận review (Claude, 2026-11-11) — chốt §10
+
+1. **Tên event = default tauri-specta (kebab-case theo tên struct), không prefix `k8x://`.** Có bằng chứng chạy (`app-ready`), không cần spike, và giải luôn câu 8 (prefix `k8x://` để dành cho deep link). ARCHITECTURE §5.1/§5.3 đã sửa theo.
+2. **`K8xError::PolicyDenied` → `IpcError::Invalid { message }`** cho tới khi có variant `policyDenied` (additive, CS-12). CS-05 không sinh lỗi này trên đường đi thật; mapping hiện tại trong code CS-05 đã đúng như vậy.
+3. **Đã sửa:** CS-05 `proposal.md` và ARCHITECTURE §5.1/§5.3 dùng tên snake_case / event kebab-case theo §2.
+4. **Window label + capability glob:** hoãn tới change đầu tiên mở window thứ 2 (P2). Đó là change Zone A, có spike riêng. Không chặn CS-05..CS-14 P1.
+5. Như 3.
+6. **CS-06 dùng `resource_watch_pods` (riêng pods).** Generic `resource_watch { gvr }` là command **mới** ở CS-08/CS-13; `resource_watch_pods` giữ nguyên (frozen sau khi ship), có thể chỉ là wrapper.
+7. **Credit window + `session_ack`:** con số chốt ở design.md của change stream đầu tiên dùng Channel trong UI (CS-10); CS-04 là CLI nên không bị ảnh hưởng.
+8. Giải bởi câu 1. Deep link (dependency mới + Zone A) ngoài phạm vi P1.
+9. **Fallback age:** `createdAt` (nếu có) → `ageSecs` + thời điểm nhận snapshot. Chốt chi tiết ở CS-06 design.
+
+Thêm: `ageSecs` là `i64` trong Rust nhưng xuất TS là `number | null` qua override specta (BigInt bị cấm) — wire JSON không đổi; giá trị tuổi pod không vượt 2^53 nên an toàn. Ghi vào checklist §9 cho mọi field `i64/u64` mới: override sang `number` chỉ khi chứng minh được biên < 2^53, nếu không dùng `string`.
+
+**Verdict:** APPROVED — doc này là nguồn chuẩn cho IPC từ CS-05. Thay đổi bề mặt IPC sau này = sửa doc này trong cùng PR.

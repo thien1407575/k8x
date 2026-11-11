@@ -7,7 +7,7 @@ Lát dọc đầu tiên xuyên qua **đủ 3 tầng** (Tauri command ↔ Rust co
 ## What Changes
 
 - `k8x-core`/`k8x-kube`: thêm derive `specta::Type` cho `ContextInfo`, `PodRow` (wire contract — 1 nguồn type Rust→TS).
-- `k8x-app`: `AppState` (connections map), commands `cluster.list_contexts` / `cluster.connect` / `cluster.disconnect` / `resource.list_pods`, `IpcError` (specta Type, From<K8xError>).
+- `k8x-app`: `AppState` (connections map), commands `cluster_list_contexts` / `cluster_connect` / `cluster_disconnect` / `cluster_list` / `resource_list_pods` (snake_case invoke names — `docs/vi/design/ipc-contract.md` §2), `IpcError` (specta Type, From<K8xError>).
 - `ui/`: `src/lib/api.ts` (adapter — cô lập Tauri API, có **mock mode** khi chạy browser thuần), ContextPicker ở titlebar, PodsTable (bảng tĩnh chưa virtualize — CS-06 làm), loading/empty/error states.
 - Bindings regen: `just gen-types`.
 
