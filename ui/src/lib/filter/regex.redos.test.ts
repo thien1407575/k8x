@@ -13,11 +13,13 @@ describe("compileSafeRegex — ReDoS hardening", () => {
     "(a|b){2,5}x",
     "\\w*\\w*\\w*\\w*\\w*\\w*\\w*!",
     ".*a.*b.*c.*d",
+    "a?".repeat(26) + "a".repeat(26),
+    "(a|aa)".repeat(20) + "!",
   ])("rejects %s", (pattern) => {
     expect(compileSafeRegex(pattern).ok).toBe(false);
   });
 
-  it.each(["^api-.*-v2", "a.*b", "(foo|bar)", "(foo|bar)?-x", "(ab){3}", "x{2,}y", "[a-z]+-\\d+"])(
+  it.each(["^api-.*-v2", "a.*b", "(foo|bar)", "(foo|bar)?-x", "(ab){3}", "x{2,}y", "[a-z]+-\\d+", "colou?r", "(?:api|web)-v2?", "a|b|c|d"])(
     "still accepts %s",
     (pattern) => {
       expect(compileSafeRegex(pattern).ok).toBe(true);

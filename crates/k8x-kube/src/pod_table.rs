@@ -490,7 +490,7 @@ fn probe_timeout_error() -> K8xError {
         code: k8x_core::K8sErrorCode::Unknown,
         reason: "timeout".to_owned(),
         hint: format!(
-            "no response from the API server within {}s — check VPN/proxy, cluster health,              or a pending exec-plugin login, then Refresh",
+            "no response from the API server within {}s — check VPN/proxy, cluster health, or a pending exec-plugin login, then Refresh",
             PROBE_TIMEOUT.as_secs()
         ),
     }
