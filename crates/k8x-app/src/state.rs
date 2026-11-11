@@ -9,6 +9,14 @@ use std::sync::Arc;
 use k8x_core::SubscriptionRegistry;
 use k8x_kube::client::ClusterConnection;
 
+/// One registered watch: the feed task (aborted on unwatch/disconnect/window
+/// cleanup) and the webview that owns it (security-review MEDIUM-1: a
+/// reloaded or closed window's subscriptions are aborted by label).
+pub struct WatchEntry {
+    pub feed: tauri::async_runtime::JoinHandle<()>,
+    pub window_label: String,
+}
+
 /// Per-cluster subscription cap (design.md §Command rules / threat model).
 pub const WATCHES_PER_CLUSTER_CAP: usize = 8;
 
@@ -20,7 +28,7 @@ pub struct AppState {
     /// Live watch subscriptions (CS-06). The stored handle aborts the feed
     /// task on unwatch/disconnect; ids are never reused. Manual `Default`
     /// because `SubscriptionRegistry` is built with the per-cluster cap.
-    pub watches: tokio::sync::Mutex<SubscriptionRegistry<tauri::async_runtime::JoinHandle<()>>>,
+    pub watches: tokio::sync::Mutex<SubscriptionRegistry<WatchEntry>>,
 }
 
 impl Default for AppState {

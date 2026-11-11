@@ -11,7 +11,7 @@ k8x-core = { path = "../k8x-core" }
 # `runtime` feature (watcher) comes from the workspace dep (CS-03, ADR-003).
 kube = { workspace = true }
 # CS-03 (watch): bounded mpsc backpressure + stream combinators (design.md deps).
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time", "macros"] }
 futures = { workspace = true }
 serde = { workspace = true }
 specta = { workspace = true, features = ["derive"] }
