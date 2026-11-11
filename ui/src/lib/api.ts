@@ -21,10 +21,16 @@ import {
   type ContextInfo,
   type IpcError,
   type PodRow,
+  type PodDelta_Serialize,
+  type WatchBatch_Serialize,
+  type WatchStatus,
 } from "./bindings";
 import { MOCK_APP_INFO, MOCK_CONTEXTS, MOCK_PODS } from "./mock-data";
 
-export type { AppInfo, ClusterDto, ContextInfo, IpcError, PodRow };
+export type { AppInfo, ClusterDto, ContextInfo, IpcError, PodRow, WatchStatus };
+/** `watch-batch` payload as received by the UI (Rust serializes it). */
+export type WatchBatch = WatchBatch_Serialize;
+export type PodDelta = PodDelta_Serialize;
 
 /** True when running inside the Tauri webview. */
 export function isTauri(): boolean {
@@ -112,4 +118,47 @@ export async function listPods(
     return MOCK_PODS.map((p) => ({ ...p }));
   }
   return unwrap(commands.resourceListPods(clusterId, namespace ?? null, labelSelector ?? null));
+}
+
+/** Arguments of {@link watchPods} (maps 1-1 to `WatchPodsRequest`). */
+export type WatchPodsArgs = {
+  clusterId: string;
+  /** Omitted with `allNamespaces: false` → the connection's default namespace. */
+  namespace?: string;
+  allNamespaces: boolean;
+  /** Omit when empty — the adapter never sends "" (Rust rejects blanks). */
+  labelSelector?: string;
+  fieldSelector?: string;
+  /** UXR-10 "Load anyway". */
+  allowLarge: boolean;
+};
+
+export type WatchSubscription = {
+  subscriptionId: string;
+  /** Idempotent; stops delivery to `onBatch` immediately (even before Rust confirms). */
+  unwatch: () => Promise<void>;
+};
+
+/**
+ * Subscribe to live pod rows (CS-06, design.md §UI adapter — frozen).
+ *
+ * Tauri: listen to `events.watchBatch` on the CURRENT window FIRST, then
+ * invoke `resourceWatchPods`; batches that arrive before the id is known are
+ * buffered and replayed once it is; only batches whose `subscriptionId`
+ * matches reach `onBatch`. `unwatch` unlistens + calls `resourceUnwatch`.
+ * Rejects with the `IpcError` of a synchronous command failure.
+ *
+ * Mock mode: resolves `{ subscriptionId: "mock-<n>" }` and asynchronously
+ * (after the promise resolves) delivers ONE batch with `seq: 1`,
+ * `status: { state: "live" }` and deltas `resyncStart`, one `upsert` per
+ * `MOCK_PODS` row (`uid: "mock-<name>"`, `createdAt: null`), `resyncDone`.
+ * Selectors/scope are ignored in mock mode. No network, ever.
+ */
+export async function watchPods(
+  args: WatchPodsArgs,
+  onBatch: (batch: WatchBatch) => void,
+): Promise<WatchSubscription> {
+  void args;
+  void onBatch;
+  throw { kind: "invalid", message: "watchPods: not implemented (CS-06 stub)" } satisfies IpcError;
 }

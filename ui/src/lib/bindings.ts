@@ -45,20 +45,47 @@ export const commands = {
 	/**
 	 *  List pods of a connected cluster (`namespace` `None` → context default).
 	 * 
-	 *  The lock is held across the API call on purpose: one connection per
-	 *  cluster and UI-driven traffic is sequential; a real watch/cache lands in
-	 *  CS-06 (ADR-003).
+	 *  The state lock is released before the API call (a hung API server or
+	 *  exec plugin must not block other commands) and the call is bounded by
+	 *  [`LIST_TIMEOUT`].
 	 * 
 	 *  # Errors
 	 *  [`IpcError::Invalid`] on bad arguments; [`IpcError::NotFound`] when the
 	 *  cluster is not connected; [`IpcError::K8s`] on API failures (RBAC hint).
 	 */
 	resourceListPods: (clusterId: string, namespace: string | null, labelSelector: string | null) => typedError<PodRow_Serialize[], IpcError>(__TAURI_INVOKE("resource_list_pods", { clusterId, namespace, labelSelector })),
+	/**
+	 *  Subscribe to live pod rows (CS-06). Rows arrive as `watch-batch` events
+	 *  emitted to the invoking window; the initial list is part of the stream
+	 *  (`resyncStart` … `resyncDone`) — no separate `resource_list_pods` call.
+	 * 
+	 *  Validation (boundary, untrusted — all fields of [`crate::watch::WatchPodsRequest`]): `cluster_id` non-empty ≤253;
+	 *  `namespace` RFC 1123 (`validate_namespace`); `namespace` with
+	 *  `all_namespaces = true` → `invalid`; selectors via `validate_selector`
+	 *  (blank/oversized/control chars → `invalid`; the UI sends `null`, never "").
+	 *  Cluster must be connected (`notFound`, never auto-connect). Per-cluster
+	 *  subscription cap → `invalid`.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] / [`IpcError::NotFound`] synchronously; API errors
+	 *  arrive later as `status: failed` in the event stream.
+	 */
+	resourceWatchPods: (request: WatchPodsRequest_Deserialize) => typedError<WatchHandle, IpcError>(__TAURI_INVOKE("resource_watch_pods", { request })),
+	/**
+	 *  Unsubscribe (idempotent: unknown/ended id → `Ok(())`). Aborts the Rust
+	 *  watch task; no further `watch-batch` for that id after this returns
+	 *  (except at most one already-queued batch — the UI ignores unknown ids).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an empty/oversized id.
+	 */
+	resourceUnwatch: (subscriptionId: string) => typedError<null, IpcError>(__TAURI_INVOKE("resource_unwatch", { subscriptionId })),
 };
 
 /** Events */
 export const events = {
 	appReady: makeEvent<AppReady, AppReady>("app-ready"),
+	watchBatch: makeEvent<WatchBatch_Serialize, WatchBatch_Deserialize>("watch-batch"),
 };
 
 /* Types */
@@ -141,6 +168,51 @@ export type IpcError =
 /**  IPC payload failed validation at the boundary (names the field). */
 { kind: "invalid"; message: string };
 
+/**
+ *  One entry of a `watch-batch` (wire: internally tagged `op`, camelCase).
+ * 
+ *  `{"op":"resyncStart"}` · `{"op":"upsert", uid, resourceVersion, createdAt, row}` ·
+ *  `{"op":"delete", uid}` · `{"op":"resyncDone"}`.
+ */
+export type PodDelta = PodDelta_Serialize | PodDelta_Deserialize;
+
+/**
+ *  One entry of a `watch-batch` (wire: internally tagged `op`, camelCase).
+ * 
+ *  `{"op":"resyncStart"}` · `{"op":"upsert", uid, resourceVersion, createdAt, row}` ·
+ *  `{"op":"delete", uid}` · `{"op":"resyncDone"}`.
+ */
+export type PodDelta_Deserialize = 
+/**  A full (re)list begins: UI stages the following upserts. */
+{ op: "resyncStart" } | {
+	op: "upsert",
+} & PodUpsert_Deserialize | {
+	op: "delete",
+} & PodKey | 
+/**  The (re)list is complete: UI replaces its rows with the staged set. */
+{ op: "resyncDone" };
+
+/**
+ *  One entry of a `watch-batch` (wire: internally tagged `op`, camelCase).
+ * 
+ *  `{"op":"resyncStart"}` · `{"op":"upsert", uid, resourceVersion, createdAt, row}` ·
+ *  `{"op":"delete", uid}` · `{"op":"resyncDone"}`.
+ */
+export type PodDelta_Serialize = 
+/**  A full (re)list begins: UI stages the following upserts. */
+{ op: "resyncStart" } | {
+	op: "upsert",
+} & PodUpsert_Serialize | {
+	op: "delete",
+} & PodKey | 
+/**  The (re)list is complete: UI replaces its rows with the staged set. */
+{ op: "resyncDone" };
+
+/**  Row identity for deletes (wire, camelCase). */
+export type PodKey = {
+	uid: string,
+};
+
 /**  kubectl-style pod table row (safe presentation DTO). */
 export type PodRow = PodRow_Serialize | PodRow_Deserialize;
 
@@ -181,6 +253,125 @@ export type PodRow_Serialize = {
 	ip: string | null,
 	node: string | null,
 };
+
+/**  One upserted row (wire, camelCase). Identity = `uid`. */
+export type PodUpsert = PodUpsert_Serialize | PodUpsert_Deserialize;
+
+/**  One upserted row (wire, camelCase). Identity = `uid`. */
+export type PodUpsert_Deserialize = {
+	uid: string,
+	resourceVersion: string,
+	/**
+	 *  RFC 3339 `metadata.creationTimestamp` — UI computes a live age from it
+	 *  (ipc-contract §11.9 fallback: `createdAt` → `row.ageSecs` + receive time).
+	 */
+	createdAt?: string | null,
+	row: PodRow_Deserialize,
+};
+
+/**  One upserted row (wire, camelCase). Identity = `uid`. */
+export type PodUpsert_Serialize = {
+	uid: string,
+	resourceVersion: string,
+	/**
+	 *  RFC 3339 `metadata.creationTimestamp` — UI computes a live age from it
+	 *  (ipc-contract §11.9 fallback: `createdAt` → `row.ageSecs` + receive time).
+	 */
+	createdAt: string | null,
+	row: PodRow_Serialize,
+};
+
+/**  Event payload `watch-batch`. */
+export type WatchBatch = WatchBatch_Serialize | WatchBatch_Deserialize;
+
+/**  Event payload `watch-batch`. */
+export type WatchBatch_Deserialize = {
+	clusterId: string,
+	subscriptionId: string,
+	/**  Always [`PODS_GVR`] in CS-06. */
+	gvr: string,
+	/**  Per-subscription sequence number, starts at 1, +1 per emitted batch. */
+	seq: number,
+	deltas: PodDelta_Deserialize[],
+	status?: WatchStatus | null,
+};
+
+/**  Event payload `watch-batch`. */
+export type WatchBatch_Serialize = {
+	clusterId: string,
+	subscriptionId: string,
+	/**  Always [`PODS_GVR`] in CS-06. */
+	gvr: string,
+	/**  Per-subscription sequence number, starts at 1, +1 per emitted batch. */
+	seq: number,
+	deltas: PodDelta_Serialize[],
+	status: WatchStatus | null,
+};
+
+/**  Returned by `resource_watch_pods`. */
+export type WatchHandle = {
+	subscriptionId: string,
+};
+
+/**
+ *  Argument of `resource_watch_pods` (one struct → stable TS signature,
+ *  additive evolution per ipc-contract §3). All fields untrusted.
+ */
+export type WatchPodsRequest = WatchPodsRequest_Serialize | WatchPodsRequest_Deserialize;
+
+/**
+ *  Argument of `resource_watch_pods` (one struct → stable TS signature,
+ *  additive evolution per ipc-contract §3). All fields untrusted.
+ */
+export type WatchPodsRequest_Deserialize = {
+	clusterId: string,
+	/**  `None` + `all_namespaces = false` → the connection's default namespace. */
+	namespace?: string | null,
+	/**  `-A`; must not be combined with `namespace`. */
+	allNamespaces: boolean,
+	/**  Server-side (`-l`); `None` when absent — never an empty string. */
+	labelSelector?: string | null,
+	/**  Server-side (`--field-selector`); `None` when absent. */
+	fieldSelector?: string | null,
+	/**  UXR-10 "Load anyway": skip the size gate (hard cap still applies). */
+	allowLarge: boolean,
+};
+
+/**
+ *  Argument of `resource_watch_pods` (one struct → stable TS signature,
+ *  additive evolution per ipc-contract §3). All fields untrusted.
+ */
+export type WatchPodsRequest_Serialize = {
+	clusterId: string,
+	/**  `None` + `all_namespaces = false` → the connection's default namespace. */
+	namespace: string | null,
+	/**  `-A`; must not be combined with `namespace`. */
+	allNamespaces: boolean,
+	/**  Server-side (`-l`); `None` when absent — never an empty string. */
+	labelSelector: string | null,
+	/**  Server-side (`--field-selector`); `None` when absent. */
+	fieldSelector: string | null,
+	/**  UXR-10 "Load anyway": skip the size gate (hard cap still applies). */
+	allowLarge: boolean,
+};
+
+/**
+ *  Subscription state shown by the UI (ui-shell §4.2 / §7).
+ *  Wire: internally tagged `state`, camelCase.
+ */
+export type WatchStatus = 
+/**  Initial list in progress (UI: skeleton until first `resyncDone`). */
+{ state: "syncing" } | 
+/**  Current (UI: "Live · updated Xs ago"). */
+{ state: "live" } | 
+/**  Transient error, retrying with backoff (UI: keep rows, "stale since…"). */
+{ state: "reconnecting"; attempt: number } | 
+/**  UXR-10 gate/hard cap: not watching (terminal). `count` may be a lower bound. */
+{ state: "tooLarge"; count: number; limit: number } | 
+/**  Fatal error (terminal) — sanitized `IpcError`, never a response body. */
+{ state: "failed"; error: IpcError } | 
+/**  Ended by unwatch/disconnect (terminal). */
+{ state: "stopped" };
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

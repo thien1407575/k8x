@@ -62,9 +62,31 @@ type PodsTableProps = {
   pods: PodRow[];
   /** Pinned namespace — used for the empty-state body text (B22). */
   namespace?: string;
+  /** CS-06: `-A` view → extra `Namespace` column after `Name` (ui-shell §5.1). */
+  showNamespace?: boolean;
+  /** CS-06: row density (D1, DECISIONS #9) — compact default; not persisted. */
+  density?: "compact" | "comfortable";
+  /**
+   * CS-06: scroll viewport height (px) for the virtualizer — also passed as
+   * its `initialRect` so jsdom (no layout) still renders the first window.
+   */
+  viewportHeight?: number;
 };
 
-export default function PodsTable({ pods, namespace }: PodsTableProps) {
+/** CS-06 virtualization default viewport (design.md §PodsTable). */
+export const DEFAULT_VIEWPORT_HEIGHT = 600;
+
+export default function PodsTable({
+  pods,
+  namespace,
+  showNamespace = false,
+  density = "compact",
+  viewportHeight = DEFAULT_VIEWPORT_HEIGHT,
+}: PodsTableProps) {
+  // STUB (CS-06 red commit): virtualization / density / namespace column not implemented yet.
+  void showNamespace;
+  void density;
+  void viewportHeight;
   if (pods.length === 0) {
     // empty:no-object (ui-ux §3/§4 S7) — replaces the table, not a row.
     return (
