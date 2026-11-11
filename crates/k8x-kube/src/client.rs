@@ -77,6 +77,18 @@ impl ClusterConnection {
         })
     }
 
+    /// Wrap an already-built client (tests against local fake API servers;
+    /// no kubeconfig is read). Default namespace comes from the client.
+    #[must_use]
+    pub fn from_client(client: kube::Client, cluster_id: &str) -> Self {
+        let default_namespace = client.default_namespace().to_owned();
+        Self {
+            client,
+            cluster_id: ClusterId::new(cluster_id.to_owned()),
+            default_namespace,
+        }
+    }
+
     #[must_use]
     pub fn cluster_id(&self) -> &ClusterId {
         &self.cluster_id

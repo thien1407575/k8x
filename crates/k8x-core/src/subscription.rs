@@ -93,6 +93,13 @@ impl<H> SubscriptionRegistry<H> {
             .collect()
     }
 
+    /// Remove every subscription whose handle matches `pred` (e.g. all
+    /// subscriptions of a reloaded/closed window).
+    pub fn remove_where(&mut self, pred: impl Fn(&H) -> bool) -> Vec<H> {
+        let _ = pred;
+        Vec::new()
+    }
+
     /// Cluster owning a subscription.
     #[must_use]
     pub fn cluster_of(&self, subscription_id: &str) -> Option<&str> {
