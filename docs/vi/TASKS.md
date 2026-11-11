@@ -16,7 +16,7 @@
 | CS-06 | UI: watch → **live table** (Rust-owned watch, event `watch-batch`, relist 410, reconnect state, unwatch/disconnect, bounded) + virtualized (TanStack Virtual) + **filter `/` lát 1**: text/regex/`!` (local), `-l`, `--field-selector`, `-n`, `-A` (server, ngưỡng UXR-10 = 2000 + "Load anyway"), chip server/local, lỗi cú pháp inline, lỗi selector đã làm sạch, density toggle (không persist), freshness "updated Xs ago" + `r` (UXR-19) — UXR-4/10/19/29 | B+C | CS-03, CS-05 | ✅ `cs-06-live-table/` | Ready (chờ design gate) |
 | CS-06b | **Filter kubectl lát 2** (UXR-29 phần còn lại): `--sort-by`, `-L`/`--show-labels`/`-o wide`, lọc cột (`restarts>3`, `age<10m`, `status:X`, `ready!=n/n`), dán `kubectl get …` (chỉ parse text — **không bao giờ thực thi/shell-out**), autocomplete từ cache, "Copy as kubectl", view có tên (persist CS-07), route `?ns=&l=&fs=&sort=`; + **resize/ẩn cột (UXR-11)**, **chọn tập con namespace (UXR-12)** — dời từ CS-06 | B+C | CS-06 | ⏳ just-in-time | — |
 | CS-07 | Settings L1: config IPC + Settings UI 2 chiều | A+C | CS-05 | ⏳ | — |
-| CS-08 | Describe + Events + Inspector (activity) | B+C | CS-05 | ⏳ | — |
+| CS-08 | Describe + Events + Inspector (activity) + **chọn row + phím chữ trên row** (`Enter/d/l/s/y/Shift+F`, ↑↓ chọn row — UXR-5; dời từ CS-05/06) | B+C | CS-05 | ⏳ | — |
 | CS-09 | YAML view/edit + dry-run diff + SSA apply | B+C | CS-08 | ⏳ | — |
 | CS-10 | Exec terminal (portable-pty + xterm.js + SessionManager). **Câu hỏi spec chặn:** cơ chế pin context terminal vs DECISIONS #29 (file kubeconfig tạm chứa credential = sửa đổi #29 qua Zone A) | B+C | CS-05 | ⏳ | — |
 | CS-11 | Port-forward + statusbar badge | B+C | CS-10 | ⏳ | — |
@@ -25,9 +25,9 @@
 | CS-13 | OpenAPI schema cho Monaco (validate/autocomplete CRD trong editor) | B+C | CS-09, CS-13a | ⏳ | — |
 | CS-14 | Packaging 3 OS (icons thật, tauri build, CI build-check) | A | CS-05 | ⏳ | — |
 | CS-15 | UI logs viewer: follow/pause, search, wrap, timestamps, previous, container, since/tail, "đang xem N dòng" (UXR-6) | C (+B nếu thêm IPC) | CS-04, CS-05 | ⏳ | — |
-| CS-16 | Command palette + command registry + **tìm resource thống nhất (kind/alias/CRD → object)** + **go-to resource 1 bước** (gõ tên → mọi kind/ns, dán `kind/name -n ns`), breadcrumb sửa được, recent/ghim + `:` jump (`:po`, `:ctx`, `:ns`) + `?` cheat-sheet (UXR-15/22/26/27) | B+C | CS-05, CS-13a | ⏳ | — |
+| CS-16 | Command palette + command registry + **namespace switcher `Ctrl+Shift+N` (`workbench.switchNamespace`, UXR-3; dời từ CS-05/06)** + **tìm resource thống nhất (kind/alias/CRD → object)** + **go-to resource 1 bước** (gõ tên → mọi kind/ns, dán `kind/name -n ns`), breadcrumb sửa được, recent/ghim + `:` jump (`:po`, `:ctx`, `:ns`) + `?` cheat-sheet (UXR-15/22/26/27) | B+C | CS-05, CS-13a | ⏳ | — |
 | CS-17 | **Pod resource usage (metrics-server)**: usage per container + tổng pod cạnh request/limit, %req/%lim, nhãn nguồn + thời điểm mẫu, cột CPU/MEM tuỳ chọn, "—"+lý do khi không có metrics (UXR-30). Prometheus history/throttling = P2 | B+C | CS-08 | ⏳ | — |
-| CS-18 | **Shell foundation**: activity model (`clusterId`+`namespace` pin), tab strip main/bottom/right + Move-to, history back/forward, Close all, nhãn context/stale per tab, layout phía UI (ui-shell §13.3; UXR-1/14) | C | CS-05 | ⏳ | — |
+| CS-18 | **Shell foundation**: trạng thái kết nối `auth-wait` (UXR-20: chờ login trình duyệt/MFA + Cancel + timeout) + đoạn **server version** trên banner (dời từ CS-05/06) · activity model (`clusterId`+`namespace` pin), tab strip main/bottom/right + Move-to, history back/forward, Close all, nhãn context/stale per tab, layout phía UI (ui-shell §13.3; UXR-1/14) | C | CS-05 | ⏳ | — |
 | UX-R1 | Nghiên cứu thói quen sử dụng của người dùng mục tiêu → yêu cầu `UXR-n` cho UI/UX | C (doc) | — | ✅ `ux-r1-user-habits-research/` | **DONE** — `docs/vi/research/user-habits.md` (APPROVED) |
 
 > Gap (UX-R1 §5.2 #9): MCP server read-only (PLAN §1.2 MVP) chưa có change — task-planner tách sau CS-08.
