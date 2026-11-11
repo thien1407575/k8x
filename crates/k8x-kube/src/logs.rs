@@ -63,10 +63,15 @@ pub fn log_params(req: &LogRequest) -> LogParams {
     }
 }
 
-/// Hard cap on one emitted log line (bytes) — security review M2. Longer
-/// lines are truncated with a `" …[truncated]"` suffix; the per-line read is
-/// bounded too, so one huge line without `\n` cannot exhaust memory.
+/// Hard cap on the content of one emitted log line (bytes) — security review
+/// M2. A longer physical line is NOT dropped: it is delivered as consecutive
+/// chunks of at most this size, each non-final chunk suffixed
+/// [`TRUNCATED_SUFFIX`] (B17). The per-line read is bounded too, so one huge
+/// line without `\n` cannot exhaust memory.
 const MAX_LINE_BYTES: usize = 1024 * 1024;
+
+/// Suffix marking a non-final chunk of an over-cap line (B17).
+const TRUNCATED_SUFFIX: &str = " …[truncated]";
 
 /// Stream logs line by line; calls `on_line` for every line (newline stripped).
 ///
@@ -159,12 +164,15 @@ fn is_dns1123_subdomain(s: &str) -> bool {
 /// - invalid UTF-8 never kills the stream: bytes are decoded with
 ///   [`String::from_utf8_lossy`] (log content is untrusted data);
 /// - `\n` and `\r\n` terminators are stripped;
-/// - each emitted line is capped at [`MAX_LINE_BYTES`] with a
-///   `" …[truncated]"` suffix (bytes beyond the cap are dropped — that is
-///   what truncation means). The per-line read itself is bounded (`take`),
-///   so one huge line without `\n` cannot exhaust memory — an oversized
-///   logical line arrives as consecutive capped chunks until its terminator
-///   shows up;
+/// - each read is bounded (`take` of [`MAX_LINE_BYTES`] + terminator room),
+///   so one huge line without `\n` cannot exhaust memory;
+/// - a physical line longer than [`MAX_LINE_BYTES`] is delivered as
+///   consecutive chunks of at most [`MAX_LINE_BYTES`] content, each non-final
+///   chunk suffixed [`TRUNCATED_SUFFIX`] — no content is silently dropped
+///   (B17). Chunks are decoded independently, so a multi-byte UTF-8 char cut
+///   at a chunk boundary becomes U+FFFD;
+/// - a mid-stream read error (after M2 only real transport failures — never
+///   invalid UTF-8) maps to [`stream_interrupted`] (B14);
 /// - `on_line` is synchronous → a slow consumer stalls the stream (natural
 ///   backpressure, no buffering beyond the single current line).
 async fn pump_lines<R, F>(mut reader: R, mut on_line: F) -> Result<(), K8xError>
@@ -172,39 +180,67 @@ where
     R: AsyncBufRead + Unpin,
     F: FnMut(&str),
 {
-    const TRUNCATED_SUFFIX: &str = " …[truncated]";
-    // +2 leaves room for a `\r\n` terminator on a line of exactly the cap.
+    // +2 leaves room for a `\r\n` terminator on a line of exactly the cap,
+    // so such a line is still recognised as complete (no spurious suffix).
     const READ_CAP: u64 = (MAX_LINE_BYTES + 2) as u64;
+    // The current physical line: carried-over tail of an over-cap line plus
+    // the bytes read in this iteration — bounded by MAX_LINE_BYTES + READ_CAP.
     let mut buf: Vec<u8> = Vec::new();
     loop {
-        buf.clear();
         let n = {
             let mut limited = (&mut reader).take(READ_CAP);
             limited.read_until(b'\n', &mut buf).await
         };
         match n {
-            Ok(0) => return Ok(()), // EOF
-            Ok(_) => {
-                if buf.last() == Some(&b'\n') {
-                    buf.pop();
-                    if buf.last() == Some(&b'\r') {
-                        buf.pop();
-                    }
-                }
-                let truncated = buf.len() > MAX_LINE_BYTES;
-                if truncated {
-                    buf.truncate(MAX_LINE_BYTES);
-                }
-                let text = String::from_utf8_lossy(&buf);
-                if truncated {
-                    on_line(&format!("{text}{TRUNCATED_SUFFIX}"));
-                } else {
-                    on_line(&text);
-                }
-            }
             Err(e) => return Err(stream_interrupted(&e)),
+            Ok(0) => {
+                // EOF: flush a trailing partial line (no terminator), if any.
+                if !buf.is_empty() {
+                    emit_line(&buf, &mut on_line);
+                }
+                return Ok(());
+            }
+            Ok(_) if buf.last() == Some(&b'\n') => {
+                buf.pop();
+                if buf.last() == Some(&b'\r') {
+                    buf.pop();
+                }
+                emit_line(&buf, &mut on_line);
+                buf.clear();
+            }
+            Ok(_) => {
+                // Read cap hit before a terminator: the logical line
+                // continues. Emit whole cap-sized chunks (all non-final →
+                // suffix) and carry the remainder over to the next read.
+                let mut start = 0;
+                while buf.len() - start > MAX_LINE_BYTES {
+                    let chunk = String::from_utf8_lossy(&buf[start..start + MAX_LINE_BYTES]);
+                    on_line(&format!("{chunk}{TRUNCATED_SUFFIX}"));
+                    start += MAX_LINE_BYTES;
+                }
+                buf.drain(..start);
+            }
         }
     }
+}
+
+/// Emit one complete physical line (terminator already stripped) as chunks of
+/// ≤ [`MAX_LINE_BYTES`] content: every non-final chunk carries
+/// [`TRUNCATED_SUFFIX`], the final chunk is bare — no content is dropped
+/// (B17). An empty line is emitted as `""`.
+fn emit_line<F: FnMut(&str)>(line: &[u8], on_line: &mut F) {
+    if line.len() <= MAX_LINE_BYTES {
+        on_line(&String::from_utf8_lossy(line));
+        return;
+    }
+    let mut rest = line;
+    while rest.len() > MAX_LINE_BYTES {
+        let (chunk, tail) = rest.split_at(MAX_LINE_BYTES);
+        let text = String::from_utf8_lossy(chunk);
+        on_line(&format!("{text}{TRUNCATED_SUFFIX}"));
+        rest = tail;
+    }
+    on_line(&String::from_utf8_lossy(rest));
 }
 
 /// Mid-stream transport failure (follow mode: apiserver closed the connection,
