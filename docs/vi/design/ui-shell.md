@@ -1,6 +1,6 @@
 # Design: UI Shell — layout, navigation, activities, keybinding, trạng thái
 
-> **Trạng thái:** **Draft v0.2 — chờ Claude re-review** · **Ngày:** 2026-11-11 · **Tác giả:** designer agent (OpenCode) theo design gate (DECISIONS #28, `docs/agent/01-workflow.md` §Design gate)
+> **Trạng thái:** **v1.0 — APPROVED (Claude review 2026-11-11 — §13 chốt các câu hỏi §11; §13 thắng phần thân khi lệch)** · **Ngày:** 2026-11-11 · **Tác giả:** designer agent (OpenCode) theo design gate (DECISIONS #28, `docs/agent/01-workflow.md` §Design gate)
 > **v0.2 — vòng sửa theo UX-R1:** đáp ứng UXR **P0** (1, 2, 3, 4, 5, 10, 14, 15, 17) + **giữ chỗ P1** (9, 11, 12, 19, 20, 22, 25) theo [`research/user-habits.md`](../research/user-habits.md) §5.1 + §7 (Claude review APPROVED — quyết định 10 mâu thuẫn). Thay đổi chính: activity model thêm **`clusterId` + `namespace` bắt buộc** (quyết định #4 — §3); logs UI gắn **CS-15**, palette/registry/`:` gắn **CS-16** (quyết định #1/#2 — §5.2); §6.3 mở rộng bảng phím (`/` filter, phím 1 chữ trên dòng, đổi ctx/ns, `?`, history — quyết định #7); ghi **DECISIONS #29** (không bao giờ viết `current-context` — §4.1/§6.4); idle timeout theo env + cảnh báo (quyết định #8 — §6.4); bảng truy vết **UXR → §** ở §12; §11 câu 2/4 đánh dấu **đã giải**, câu 8 giải một phần. **v0.2 đồng thời hấp thụ phần maintainer bổ sung 2026-11-11** (user-habits §2.1 — **UXR-26..30, P0**; **DECISIONS #30**; TASKS.md: tách **CS-13a**, thêm **CS-17**, mở rộng CS-06/CS-16): tìm kiếm resource thống nhất + go-to 1 bước + breadcrumb (§2.2/§5.1), filter bar ngôn ngữ kubectl (§5.3), cột resource pod rõ nguồn — thay phán quyết cũ "CPU/Mem = P2" (§5.3/§5.2/§7).
 > **Vai trò:** doc **nền dùng chung** cho mọi change UI từ CS-05 trở đi. Mỗi `ui-ux.md` per-change phải trích dẫn (không chép lại) các mục: ma trận trạng thái (§7), quy tắc untrusted (§9), keybinding/when (§6), banner (§4). **Riêng `ui-ux.md` của CS-05** phải đáp ứng UXR-1, 3, 10, 17, 20 trong phạm vi frozen; phần vượt frozen ghi "out of scope → CS-06/16" (UX-R1 §7 bàn giao).
 > **Nguồn quyết định:** [`reviews/2026-11-11-foundation-review.md`](./reviews/2026-11-11-foundation-review.md) §4 (mục "Quyết định cần chốt cho ui-shell.md" — doc này đáp ứng từng gạch đầu dòng ở đó) · [`research/user-habits.md`](../research/user-habits.md) (UX-R1 v1.0 APPROVED) §5.1 (yêu cầu `UXR-n`) + §7 (quyết định 10 mâu thuẫn) · [`PRINCIPLES.md`](../PRINCIPLES.md) D1–D10, C1–C8 · [`DECISIONS.md`](../DECISIONS.md) #8/#9/#18/#19/#21/**#29**/**#30**, mục E · [`TASKS.md`](../TASKS.md) (CS-13a, CS-15, CS-16, CS-17) · [`PLAN.md`](../PLAN.md) ADR-001/007/008/009/010 · [`ARCHITECTURE.md`](../ARCHITECTURE.md) §5/§6/§8 · [`windowing-panels.md`](./windowing-panels.md) · [`terminal-ui-mapping.md`](./terminal-ui-mapping.md) · [`k8x-ui-demo.html`](./k8x-ui-demo.html) (Design notes) · code thật: `crates/k8x-app/tauri.conf.json`, `ui/src/App.tsx`, `ui/src/index.css`, `ui/src/lib/bindings.ts`.
@@ -386,3 +386,22 @@ Bàn giao theo UX-R1 §7: **P0** (1, 2, 3, 4, 5, 10, 14, 15, 17) phải được
 | UXR-25 — idle timeout không cắt ngang thói quen | P1 (giữ chỗ) | §6.4 (cấu hình theo `environment`, cảnh báo trước khi cắt, dev dài/không — qđ #8) | CS-10 + windowing-panels v0.3 |
 
 Các UXR còn lại của UX-R1 (ngoài danh sách bàn giao) cũng đã có chỗ trong v0.2: UXR-7/8 (§5.2 dòng Logs — P1 sau/P2), UXR-13 (§11 câu 1), UXR-16 (§6.1 "Copy as kubectl"), UXR-18 (§5.2 dòng AI — suggest-only + MCP gap), UXR-21 (§9 mục 4), UXR-23 (§5.2 dòng fleet), UXR-24 (§5.2 dòng copy file).
+
+## 13. Kết luận review (Claude, 2026-11-11) — chốt §11
+
+**Verdict: APPROVED v1.0.** Bảng truy vết §12 đáp ứng đủ UXR P0 (1, 2, 3, 4, 5, 10, 14, 15, 17) và UXR-26..30 của maintainer; giữ chỗ P1 đầy đủ. Quyết định cho §11:
+
+1. **Kind cho resource ngoài workloads:** thêm kind **`resources`** vào enum đóng = bảng generic cho *mọi* GVR (built-in + CRD), `target` = GVR (CS-13a). `workloads` giữ cho pods + nhóm deploy/sts/ds (UXR-13). Nav nhóm Network/Storage/Config/RBAC là **lối tắt** mở `resources` với GVR tương ứng — không thêm kind cho từng nhóm. Enum: `overview | workloads | resources | inspector | yaml | diff | logs | terminal | sessions | settings | topology | ai`.
+2. Đã giải (UX-R1).
+3. **Chọn (a):** thêm change **CS-18 "Shell foundation"** (activity model có `clusterId`+`namespace`, tab strip 3 zone main/bottom/right + Move-to, history back/forward, Close all, nhãn context/stale per tab, layout phía UI) — làm **ngay sau CS-06**. Persist `layout.json` (Zone A) do Claude làm trong CS-07. Sessions panel đi cùng CS-10. Fallback cứng tới khi có Sessions panel: **đóng tab terminal/logs = stop session có confirm** (W5 không ship trước W7).
+4. Đã giải (CS-15).
+5. Hoãn: change P2 đầu tiên mở window thứ 2 (Zone A + spike). Không chặn P1.
+6. Hoãn: change pop-out P2.
+7. **Theme mặc định `auto`** (theo `prefers-color-scheme`), setting `workbench.theme = auto | k8x-dark | k8x-light | <user theme>`; chốt key trong CS-07.
+8. Demo: Claude sửa 5 điểm lệch + thêm màn logs trong **demo v0.4** cùng lúc với CS-15; tới khi đó ghi chú §11.8 vẫn có hiệu lực.
+9. **Chấp nhận** các đề xuất: limit 20 tab/zone (setting), `Ctrl+Shift+Y`, `Ctrl+Shift+M`, `Ctrl+Shift+K` (context), `Ctrl+Shift+N` (namespace), phím 1 chữ, `/`, `?`, `Alt+←/→`, sentinel ns `"*"` — tất cả bind lại được; command ID ổn định từ CS-16.
+10. **Ngưỡng cluster lớn mặc định = 2000 object** cho all-namespaces/go-to (setting `resources.largeListThreshold`), chốt hành vi chi tiết ở CS-06.
+11. **`workbench.quickOpen` (go-to resource 1 bước) = `Ctrl+P` / `Cmd+P`** — yêu cầu xuất phát từ maintainer (UXR-27) và quen tay VS Code; `when: !terminalFocus` (trong terminal `Ctrl+P` là history của readline → passthrough). **`Ctrl+K` không gán mặc định** (tránh nhầm với kill-pod của k9s và kill-line của readline). `Ctrl+Shift+P` = command mode như cũ.
+12. **Param route filter theo UXR-29: `?ns=&l=&fs=&sort=`.** `sel=` chưa ship nên đổi không breaking; foundation-review §4 coi như được thay thế.
+
+Ràng buộc cho mọi `ui-ux.md` per-change: trích dẫn §3 (activity model), §5.3 (bảng/filter), §6.3 (phím), §7 (ma trận trạng thái), §9 (untrusted); không định nghĩa lại.
