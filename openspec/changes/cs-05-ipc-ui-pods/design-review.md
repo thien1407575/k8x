@@ -38,4 +38,4 @@ Accepted as-is (owner decision):
 
 Follow-ups (tracked, not blocking):
 - **L1** — kube transport/auth error `Display` (incl. exec-plugin stdout via `AuthExecRun`, YAML parse excerpts) reaches the UI through `IpcError`; map to static messages in `k8x-kube/src/error.rs` + test with a stdout marker. Schedule before CS-10.
-- CS-04 `logs` takes namespace/pod names too: apply `validate_namespace` (and an object-name validator) when CS-04 is integrated.
+- CS-04 `logs` already validates pod (DNS-1123 subdomain) and namespace/container (label) in `validate_log_request`; when integrating, consider sharing one validator.
