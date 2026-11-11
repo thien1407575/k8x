@@ -87,7 +87,7 @@ pub(crate) fn map_watch_event(ev: &watcher::Event<Pod>) -> Option<ResourceEvent>
 ///
 /// Everything else (410 Gone, 429, 5xx, network) is transient: kube-runtime
 /// relists/reconnects and `default_backoff()` spaces the retries.
-fn fatal_watch_error(err: &watcher::Error, ns: Option<&str>) -> Option<K8xError> {
+pub(crate) fn fatal_watch_error(err: &watcher::Error, ns: Option<&str>) -> Option<K8xError> {
     match err {
         watcher::Error::InitialListFailed(e)
         | watcher::Error::WatchStartFailed(e)

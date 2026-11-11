@@ -19,18 +19,22 @@
 //! creationTimestamp) — never raw objects, labels, annotations or env; every
 //! IPC-originated argument is validated here as well as at the command
 //! boundary (namespace RFC 1123, selectors ≤ 4 KB, no control chars).
-//!
-//! STUB (red commit): bodies are placeholders — the implementer fills them in.
 
+use std::collections::HashSet;
+
+use futures::StreamExt;
 use k8s_openapi::api::core::v1::Pod;
 use k8s_openapi::jiff::Timestamp;
-use kube::runtime::watcher;
+use kube::api::{Api, ListParams};
+use kube::runtime::{WatchStreamExt, watcher};
 use serde::Serialize;
 
 use k8x_core::K8xError;
 
 use crate::client::ClusterConnection;
-use crate::resources::{ListRequest, PodRow};
+use crate::error::map_kube_error;
+use crate::resources::{ListRequest, PodRow, pod_row, validate_namespace};
+use crate::watch::fatal_watch_error;
 
 /// UXR-10 / ui-shell §13.10: default large-list threshold (objects).
 pub const DEFAULT_LARGE_LIST_THRESHOLD: u32 = 2000;
@@ -41,6 +45,11 @@ pub const HARD_MAX_ROWS: u32 = 50_000;
 pub const MAX_SELECTOR_LEN: usize = 4096;
 /// Max deltas in one `watch-batch` event (large resyncs are chunked).
 pub const MAX_BATCH_DELTAS: usize = 500;
+
+/// Static, body-free hint for a 400 rejected selector (UXR-29 #6) — never
+/// interpolate `Status.message` or the raw selector into it (threat model).
+const SELECTOR_HINT: &str = "the API server rejected the label/field selector — \
+check the syntax (same as kubectl -l / --field-selector) and retry";
 
 /// One upserted row (wire, camelCase). Identity = `uid`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -98,17 +107,47 @@ pub enum PodWatchUpdate {
     },
 }
 
+/// Build the upsert signal for a pod with a known `uid` (row = safe DTO;
+/// labels/annotations/spec/env never leave `pod_row`).
+fn upsert_update(pod: &Pod, uid: &str, now: Timestamp) -> PodWatchUpdate {
+    PodWatchUpdate::Delta(PodDelta::Upsert(Box::new(PodUpsert {
+        uid: uid.to_owned(),
+        resource_version: pod.metadata.resource_version.clone().unwrap_or_default(),
+        created_at: pod.metadata.creation_timestamp.as_ref().map(|t| t.0.to_string()),
+        row: pod_row(pod, now),
+    })))
+}
+
 /// Pure watcher-event → update state machine (one per subscription).
 #[derive(Debug)]
 pub struct PodTableSync {
     max_rows: u32,
+    /// uids of the current live set.
+    live: HashSet<String>,
+    /// uids staged by the running (re)list; `Some` between `Init` and
+    /// `InitDone`, then it becomes the live set (swap drops rows that
+    /// vanished while the watch was down).
+    resync: Option<HashSet<String>>,
+    /// consecutive transient errors (resets on `Live`).
+    errors: u32,
+    /// last signal was `Reconnecting` → the next `Apply`/`Delete` prepends `Live`.
+    reconnecting: bool,
+    /// `TooLarge` emitted → every later call returns `[]`.
+    stopped: bool,
 }
 
 impl PodTableSync {
     /// `max_rows` = hard cap on distinct uids (live set or resync set).
     #[must_use]
     pub fn new(max_rows: u32) -> Self {
-        Self { max_rows }
+        Self {
+            max_rows,
+            live: HashSet::new(),
+            resync: None,
+            errors: 0,
+            reconnecting: false,
+            stopped: false,
+        }
     }
 
     /// Map one watcher event. Contract (design.md §PodTableSync):
@@ -122,20 +161,108 @@ impl PodTableSync {
     ///   every later call returns `[]`
     /// - pods without `metadata.uid` are skipped (`[]`).
     pub fn on_event(&mut self, ev: &watcher::Event<Pod>, now: Timestamp) -> Vec<PodWatchUpdate> {
-        let _ = (ev, now, self.max_rows);
-        Vec::new()
+        if self.stopped {
+            return Vec::new();
+        }
+        match ev {
+            watcher::Event::Init => {
+                self.resync = Some(HashSet::new());
+                vec![PodWatchUpdate::Delta(PodDelta::ResyncStart)]
+            }
+            watcher::Event::InitApply(pod) => {
+                let Some(uid) = pod.metadata.uid.as_deref() else {
+                    return Vec::new();
+                };
+                // Counted against the resync set (defensive `get_or_insert`:
+                // InitApply without Init cannot happen, but must not panic).
+                let staged = self.resync.get_or_insert_with(HashSet::new);
+                staged.insert(uid.to_owned());
+                let staged_len = staged.len();
+                if staged_len > usize::try_from(self.max_rows).unwrap_or(usize::MAX) {
+                    return self.trip_hard_cap(staged_len);
+                }
+                vec![upsert_update(pod, uid, now)]
+            }
+            watcher::Event::InitDone => {
+                if let Some(staged) = self.resync.take() {
+                    self.live = staged;
+                }
+                self.mark_live();
+                vec![PodWatchUpdate::Delta(PodDelta::ResyncDone), PodWatchUpdate::Live]
+            }
+            watcher::Event::Apply(pod) => {
+                let Some(uid) = pod.metadata.uid.as_deref() else {
+                    return Vec::new();
+                };
+                self.live.insert(uid.to_owned());
+                if self.live.len() > usize::try_from(self.max_rows).unwrap_or(usize::MAX) {
+                    return self.trip_hard_cap(self.live.len());
+                }
+                let mut out = Vec::with_capacity(2);
+                if self.reconnecting {
+                    self.mark_live();
+                    out.push(PodWatchUpdate::Live);
+                }
+                out.push(upsert_update(pod, uid, now));
+                out
+            }
+            watcher::Event::Delete(pod) => {
+                let Some(uid) = pod.metadata.uid.as_deref() else {
+                    return Vec::new();
+                };
+                self.live.remove(uid);
+                let mut out = Vec::with_capacity(2);
+                if self.reconnecting {
+                    self.mark_live();
+                    out.push(PodWatchUpdate::Live);
+                }
+                out.push(PodWatchUpdate::Delta(PodDelta::Delete(PodKey {
+                    uid: uid.to_owned(),
+                })));
+                out
+            }
+        }
     }
 
     /// A transient (non-fatal) watcher error happened → `[Reconnecting { attempt }]`
     /// with `attempt` = consecutive error count (1, 2, …); `[]` once stopped.
     pub fn on_transient_error(&mut self) -> Vec<PodWatchUpdate> {
-        Vec::new()
+        if self.stopped {
+            return Vec::new();
+        }
+        self.errors = self.errors.saturating_add(1);
+        self.reconnecting = true;
+        vec![PodWatchUpdate::Reconnecting { attempt: self.errors }]
     }
 
     /// True after `TooLarge` was emitted.
     #[must_use]
     pub fn is_stopped(&self) -> bool {
-        false
+        self.stopped
+    }
+
+    /// Emit `TooLarge` once and latch `stopped`.
+    fn trip_hard_cap(&mut self, count: usize) -> Vec<PodWatchUpdate> {
+        self.stopped = true;
+        vec![PodWatchUpdate::TooLarge {
+            count: u32::try_from(count).unwrap_or(u32::MAX),
+            limit: self.max_rows,
+        }]
+    }
+
+    /// Recovery: clear the reconnect flag and the consecutive-error counter.
+    fn mark_live(&mut self) {
+        self.reconnecting = false;
+        self.errors = 0;
+    }
+}
+
+/// `uid` identity of a delta, when it has one (markers don't).
+fn delta_uid(delta: &PodDelta) -> Option<&str> {
+    match delta {
+        PodDelta::Upsert(u) => Some(u.uid.as_str()),
+        PodDelta::Delete(k) => Some(k.uid.as_str()),
+        PodDelta::ResyncStart | PodDelta::ResyncDone => None,
     }
 }
 
@@ -143,31 +270,52 @@ impl PodTableSync {
 #[derive(Debug)]
 pub struct DeltaCoalescer {
     max_batch: usize,
+    queue: Vec<PodDelta>,
 }
 
 impl DeltaCoalescer {
     #[must_use]
     pub fn new(max_batch: usize) -> Self {
-        Self { max_batch }
+        Self {
+            max_batch,
+            queue: Vec::new(),
+        }
     }
 
     /// Queue one delta. Between two markers (`ResyncStart`/`ResyncDone`) a
     /// later `Upsert`/`Delete` for the same `uid` replaces the earlier one in
     /// place (first-seen position, last value). Markers are never merged or
     /// reordered and deltas never move across a marker.
+    ///
+    /// Memory: bounded by distinct uids in the segment (≤ `HARD_MAX_ROWS`) —
+    /// dedupe collapses churn to one entry per uid.
     pub fn push(&mut self, delta: PodDelta) {
-        let _ = delta;
+        if let Some(uid) = delta_uid(&delta) {
+            // Scan back to the last marker; the uid key is cloned so the
+            // replacement can move `delta` (borrow checker).
+            let uid = uid.to_owned();
+            for existing in self.queue.iter_mut().rev() {
+                if delta_uid(existing).is_none() {
+                    break; // marker — segment boundary
+                }
+                if delta_uid(existing) == Some(uid.as_str()) {
+                    *existing = delta;
+                    return;
+                }
+            }
+        }
+        self.queue.push(delta);
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        true
+        self.queue.is_empty()
     }
 
     /// Drain at most `max_batch` deltas in queue order (`[]` when empty).
     pub fn drain_batch(&mut self) -> Vec<PodDelta> {
-        let _ = self.max_batch;
-        Vec::new()
+        let n = self.queue.len().min(self.max_batch);
+        self.queue.drain(..n).collect()
     }
 }
 
@@ -199,8 +347,27 @@ pub enum SizeGate {
 /// Equal to the threshold is `Within`.
 #[must_use]
 pub fn size_gate(probe: &ListProbe, threshold: u32) -> SizeGate {
-    let _ = (probe, threshold);
-    SizeGate::Undetermined
+    if let Some(remaining) = probe.remaining {
+        let total = u64::from(probe.returned).saturating_add(remaining);
+        return if total > u64::from(threshold) {
+            SizeGate::TooLarge {
+                count: u32::try_from(total).unwrap_or(u32::MAX),
+            }
+        } else {
+            SizeGate::Within
+        };
+    }
+    // No `remainingItemCount` (selectors, or pre-1.15 apiserver): decide from
+    // the page alone.
+    if probe.returned > threshold {
+        return SizeGate::TooLarge {
+            count: probe.returned,
+        };
+    }
+    if probe.has_continue {
+        return SizeGate::Undetermined;
+    }
+    SizeGate::Within
 }
 
 /// Validate a label/field selector coming from IPC: non-blank, ≤
@@ -210,10 +377,16 @@ pub fn size_gate(probe: &ListProbe, threshold: u32) -> SizeGate {
 /// # Errors
 /// [`K8xError::IpcValidation`] naming `field`.
 pub fn validate_selector(field: &str, value: &str) -> Result<(), K8xError> {
-    let _ = value;
-    Err(K8xError::IpcValidation(format!(
-        "`{field}`: not implemented (CS-06 stub)"
-    )))
+    let valid =
+        !value.trim().is_empty() && value.len() <= MAX_SELECTOR_LEN && !value.chars().any(char::is_control);
+    if valid {
+        Ok(())
+    } else {
+        Err(K8xError::IpcValidation(format!(
+            "`{field}`: invalid selector — must be non-blank, at most {MAX_SELECTOR_LEN} bytes, \
+             and contain no control characters"
+        )))
+    }
 }
 
 /// Selector-aware error hint (UXR-29 #6): a 400 `BadRequest` from list/watch
@@ -222,7 +395,18 @@ pub fn validate_selector(field: &str, value: &str) -> Result<(), K8xError> {
 /// the word "selector". Every other error is returned unchanged.
 #[must_use]
 pub fn refine_selector_error(err: K8xError) -> K8xError {
-    err
+    match err {
+        K8xError::K8s {
+            code,
+            reason,
+            hint: _generic,
+        } if reason == "BadRequest" => K8xError::K8s {
+            code,
+            reason,
+            hint: SELECTOR_HINT.to_owned(),
+        },
+        other => other,
+    }
 }
 
 /// Options for [`watch_pod_table`].
@@ -241,6 +425,36 @@ impl Default for PodWatchOptions {
             allow_large: false,
         }
     }
+}
+
+/// One cheap `list_metadata` page → [`ListProbe`] (selectors pushed down;
+/// errors go through `map_kube_error` + [`refine_selector_error`] — never
+/// echo the response body).
+async fn probe_list_size(
+    pods: &Api<Pod>,
+    req: &ListRequest,
+    limit: u32,
+    ns: Option<&str>,
+) -> Result<ListProbe, K8xError> {
+    let mut lp = ListParams::default().limit(limit);
+    if let Some(sel) = &req.label_selector {
+        lp = lp.labels(sel);
+    }
+    if let Some(sel) = &req.field_selector {
+        lp = lp.fields(sel);
+    }
+    let list = pods
+        .list_metadata(&lp)
+        .await
+        .map_err(|e| refine_selector_error(map_kube_error(&e, "list", "pods", ns)))?;
+    Ok(ListProbe {
+        returned: u32::try_from(list.items.len()).unwrap_or(u32::MAX),
+        remaining: list
+            .metadata
+            .remaining_item_count
+            .and_then(|r| u64::try_from(r).ok()),
+        has_continue: list.metadata.continue_.as_deref().is_some_and(|c| !c.is_empty()),
+    })
 }
 
 /// Watch pods as table rows until the receiver is dropped, the size gate /
@@ -264,8 +478,110 @@ pub async fn watch_pod_table(
     opts: PodWatchOptions,
     out: tokio::sync::mpsc::Sender<PodWatchUpdate>,
 ) -> Result<(), K8xError> {
-    let _ = (conn, req, opts, out);
-    Err(K8xError::IpcValidation(
-        "watch_pod_table: not implemented (CS-06 stub)".to_owned(),
-    ))
+    let client = conn.client().clone(); // Client is a cheap Arc clone
+    let effective_ns: Option<String> = if req.all_namespaces {
+        None
+    } else {
+        Some(
+            req.namespace
+                .clone()
+                .unwrap_or_else(|| conn.default_namespace().to_owned()),
+        )
+    };
+
+    // Validate every IPC-originated argument BEFORE any request (threat model:
+    // kube-core does not percent-encode the namespace path segment — CS-05 M1).
+    if let Some(ns) = &effective_ns {
+        validate_namespace(ns)?;
+    }
+    if let Some(sel) = &req.label_selector {
+        validate_selector("label_selector", sel)?;
+    }
+    if let Some(sel) = &req.field_selector {
+        validate_selector("field_selector", sel)?;
+    }
+
+    let pods: Api<Pod> = match &effective_ns {
+        Some(ns) => Api::namespaced(client, ns),
+        None => Api::all(client),
+    };
+
+    // Size gate (UXR-10) unless the user chose "Load anyway" — the hard cap
+    // in PodTableSync still applies then.
+    if !opts.allow_large {
+        let mut gate = size_gate(
+            &probe_list_size(&pods, req, 1, effective_ns.as_deref()).await?,
+            opts.threshold,
+        );
+        if gate == SizeGate::Undetermined {
+            // No remainingItemCount (selectors) and more pages: one re-probe
+            // big enough to decide either way (design.md §watch_pod_table).
+            gate = size_gate(
+                &probe_list_size(
+                    &pods,
+                    req,
+                    opts.threshold.saturating_add(1),
+                    effective_ns.as_deref(),
+                )
+                .await?,
+                opts.threshold,
+            );
+        }
+        if let SizeGate::TooLarge { count } = gate {
+            // Not an error: inform the UI, then end the feed cleanly.
+            let _ = out
+                .send(PodWatchUpdate::TooLarge {
+                    count,
+                    limit: opts.threshold,
+                })
+                .await;
+            return Ok(());
+        }
+    }
+
+    // Relist-on-410/reconnect/backoff live inside kube_runtime — never
+    // hand-roll a watch loop here (ADR-003).
+    let cfg = watcher::Config {
+        label_selector: req.label_selector.clone(),
+        field_selector: req.field_selector.clone(),
+        ..Default::default()
+    };
+    let mut stream = Box::pin(watcher(pods, cfg).default_backoff());
+    let mut sync = PodTableSync::new(HARD_MAX_ROWS);
+
+    loop {
+        tokio::select! {
+            // Receiver gone → stop cleanly and promptly (no task leak).
+            () = out.closed() => return Ok(()),
+            item = stream.next() => match item {
+                // Stream ended (backoff gave up or watcher closed; defensive).
+                None => return Ok(()),
+                Some(Ok(ev)) => {
+                    for update in sync.on_event(&ev, Timestamp::now()) {
+                        let terminal = matches!(update, PodWatchUpdate::TooLarge { .. });
+                        // Bounded channel + send().await = backpressure;
+                        // Err → receiver dropped → clean stop.
+                        if out.send(update).await.is_err() {
+                            return Ok(());
+                        }
+                        if terminal {
+                            return Ok(());
+                        }
+                    }
+                }
+                Some(Err(err)) => {
+                    if let Some(fatal) = fatal_watch_error(&err, effective_ns.as_deref()) {
+                        return Err(refine_selector_error(fatal));
+                    }
+                    // Transient: kube-runtime backs off and retries; surface
+                    // the attempt count so the UI can show "Reconnecting…".
+                    for update in sync.on_transient_error() {
+                        if out.send(update).await.is_err() {
+                            return Ok(());
+                        }
+                    }
+                }
+            },
+        }
+    }
 }
