@@ -20,13 +20,18 @@
 | CS-10 | Exec terminal (portable-pty + xterm.js + SessionManager) | B+C | CS-05 | ⏳ | — |
 | CS-11 | Port-forward + statusbar badge | B+C | CS-10 | ⏳ | — |
 | CS-12 | Mutations có confirm: delete/scale/restart + RBAC check | A+B+C | CS-09 | ⏳ | — |
-| CS-13 | Discovery + CRD browser + OpenAPI schema cho Monaco | B+C | CS-09 | ⏳ | — |
+| CS-13a | **Discovery + bảng generic mọi kind (gồm CRD, printer columns)** — tách từ CS-13 theo UXR-26 (tìm CRD là pain point đã xác nhận) | B+C | CS-05 | ⏳ | — |
+| CS-13 | OpenAPI schema cho Monaco (validate/autocomplete CRD trong editor) | B+C | CS-09, CS-13a | ⏳ | — |
 | CS-14 | Packaging 3 OS (icons thật, tauri build, CI build-check) | A | CS-05 | ⏳ | — |
 | CS-15 | UI logs viewer: follow/pause, search, wrap, timestamps, previous, container, since/tail, "đang xem N dòng" (UXR-6) | C (+B nếu thêm IPC) | CS-04, CS-05 | ⏳ | — |
-| CS-16 | Command palette + command registry + `:` resource jump (`:po`, `:ctx`, `:ns`) + `?` cheat-sheet (UXR-15/22) | C | CS-05 | ⏳ | — |
+| CS-16 | Command palette + command registry + **tìm resource thống nhất (kind/alias/CRD → object)** + `:` jump (`:po`, `:ctx`, `:ns`) + `?` cheat-sheet (UXR-15/22/26) | C | CS-05, CS-13a | ⏳ | — |
 | UX-R1 | Nghiên cứu thói quen sử dụng của người dùng mục tiêu → yêu cầu `UXR-n` cho UI/UX | C (doc) | — | ✅ `ux-r1-user-habits-research/` | **DONE** — `docs/vi/research/user-habits.md` (APPROVED) |
 
 > Gap (UX-R1 §5.2 #9): MCP server read-only (PLAN §1.2 MVP) chưa có change — task-planner tách sau CS-08.
+
+**Thứ tự ưu tiên P1 sau CS-05** (theo tần suất dùng maintainer xác nhận 2026-11-11 — `research/user-habits.md` §2.1): trạng thái pod/resource + filter → logs → tìm resource/CRD → exec → port-forward, rồi mới tới YAML/mutation.
+
+1. **CS-06** bảng live + filter `/` · 2. **CS-15** logs viewer · 3. **CS-08** describe/events/inspector · 4. **CS-13a** discovery + bảng mọi kind/CRD · 5. **CS-16** palette + tìm resource thống nhất · 6. **CS-10** exec · 7. **CS-11** port-forward · 8. CS-07 settings · 9. CS-09 YAML · 10. CS-12 mutations · 11. CS-13 schema Monaco · CS-14 packaging chạy song song bất kỳ lúc nào.
 
 P2+ (terminal ⇄ UI mapping, CLI bar, topology, helm, metrics, dock/detach, window per cluster…): xem PLAN §6 — breakdown chi tiết sau khi P1 xong.
 
@@ -50,6 +55,10 @@ flowchart LR
   CS05 --> CS07 & CS08 & CS10 & CS14
   CS08 --> CS09 --> CS12
   CS09 --> CS13
+  CS05 --> CS13a --> CS16
+  CS13a --> CS13
+  CS04 --> CS15
+  CS05 --> CS15 & CS16
   CS10 --> CS11
 ```
 

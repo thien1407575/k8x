@@ -93,6 +93,21 @@ Bốn persona này dựng từ PLAN §1.4 và các nguồn bên dưới. Những
 | T15 | Copy file vào/ra pod | R | R | W | — | [Lens#1369](https://github.com/lensapp/lens/issues/1369) (meta, 98); [k9s#658](https://github.com/derailed/k9s/issues/658) (meta, 84) | S3 |
 | T16 | Hỏi AI giải thích/chẩn đoán | W? | W? | W? | D | 47,1% dùng AI tools hằng ngày ([SO 2025 AI](https://survey.stackoverflow.co/2025/ai)), nhưng với vận hành thì thận trọng (75,8%) | Q11, S6 |
 
+### 2.1 Xác nhận từ maintainer (2026-11-11) — dữ liệu thật, thay `assumption`
+
+Maintainer (người dùng mục tiêu, nhóm SRE/PLAT) xác nhận:
+
+| Mức | Task | Ánh xạ | Hệ quả |
+|---|---|---|---|
+| **Làm nhiều nhất** | Xem logs | T2 (+T3) | T2 = **D** đã xác nhận → CS-15 (logs viewer) lên **P1 sớm**, ngay sau CS-06 |
+| **Làm nhiều nhất** | Kiểm tra trạng thái pod / resource | T1, T4 | T1/T4 = **D** đã xác nhận → bảng live (CS-06) + describe/events (CS-08) giữ ưu tiên đầu |
+| **Làm nhiều nhất** | Filter, lọc và tìm kiếm resource | T1 | **D** đã xác nhận → UXR-4 (`/` filter) + tìm kiếm resource toàn cục là P0 |
+| **Làm thường xuyên** | Exec vào pod | T7 | ≥ **W** đã xác nhận → CS-10 giữ P1 |
+| **Làm thường xuyên** | Port-forward | T8 | ≥ **W** đã xác nhận → CS-11 giữ P1 |
+| **Pain point** | Tìm resource **CRD** | T13 | Nâng T13 từ W/R lên **pain point đã xác nhận** → **UXR-26** (dưới) |
+
+**UXR-26 (P0, mới):** *Tìm kiếm resource thống nhất, gồm cả CRD.* Một ô tìm (palette mặc định + `:`) tìm theo **kind/alias/short name/group** của mọi resource từ API discovery (built-in **và CRD**, kể cả CRD mới cài — refresh discovery), rồi theo **tên object** trong kind đã chọn. Kết quả hiện `kind · group/version · scope (ns/cluster) · số object` và mở thẳng bảng của kind đó. CRD hiển thị printer columns (`additionalPrinterColumns`). Đích: `ui-shell.md` §5.1 (navigation) + §6 (palette) · CS-16 (search UI) · **phần discovery của CS-13 tách thành CS-13a và làm trước CS-16**. Nguồn: maintainer 2026-11-11; [k9s#771](https://github.com/derailed/k9s/issues/771).
+
 ---
 
 ## 3. Thói quen
