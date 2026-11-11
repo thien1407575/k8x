@@ -31,9 +31,14 @@ export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-/** Fixture mode (B14, design.md frozen): `!isTauri() || VITE_K8X_MOCK`. */
+/**
+ * Fixture mode (B14, design.md frozen): `!isTauri() || VITE_K8X_MOCK`.
+ * Only the explicit values "1"/"true" enable it, so `VITE_K8X_MOCK=0|false`
+ * never silently swaps a real Tauri build onto fixtures (security-reviewer L3).
+ */
 export function isMockMode(): boolean {
-  return !isTauri() || Boolean(import.meta.env.VITE_K8X_MOCK);
+  const flag = String(import.meta.env.VITE_K8X_MOCK ?? "").toLowerCase();
+  return !isTauri() || flag === "1" || flag === "true";
 }
 
 /** Unwrap the tauri-specta `typedError` result; rethrow `IpcError` as-is. */
