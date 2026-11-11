@@ -80,6 +80,20 @@ export const commands = {
 	 *  [`IpcError::Invalid`] on an empty/oversized id.
 	 */
 	resourceUnwatch: (subscriptionId: string) => typedError<null, IpcError>(__TAURI_INVOKE("resource_unwatch", { subscriptionId })),
+	/**
+	 *  API server version of a connected cluster for the banner segment
+	 *  (CS-18a). Bounded by [`k8x_kube::version::VERSION_TIMEOUT`]; the result is
+	 *  sanitized in `k8x-kube` (untrusted cluster data).
+	 * 
+	 *  Rules (design.md §Rust — frozen): `cluster_id` validated (`validate_arg`,
+	 *  ≤253); not connected → [`IpcError::NotFound`] (never auto-connect); clone
+	 *  the `Arc<ClusterConnection>` and release the lock before the network call.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] / [`IpcError::NotFound`]; [`IpcError::K8s`] on API,
+	 *  transport or timeout failures (sanitized — never a response body).
+	 */
+	clusterServerVersion: (clusterId: string) => typedError<ServerVersion, IpcError>(__TAURI_INVOKE("cluster_server_version", { clusterId })),
 };
 
 /** Events */
@@ -279,6 +293,12 @@ export type PodUpsert_Serialize = {
 	 */
 	createdAt: string | null,
 	row: PodRow_Serialize,
+};
+
+/**  Sanitized API server version — the ONLY shape that leaves this module. */
+export type ServerVersion = {
+	/**  e.g. `v1.33.2` or `v1.30.4-eks-a737599` (ASCII graphic, ≤ 64 chars). */
+	gitVersion: string,
 };
 
 /**  Event payload `watch-batch`. */

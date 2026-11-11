@@ -365,3 +365,28 @@ pub async fn resource_unwatch(
     }
     Ok(())
 }
+
+/// API server version of a connected cluster for the banner segment
+/// (CS-18a). Bounded by [`k8x_kube::version::VERSION_TIMEOUT`]; the result is
+/// sanitized in `k8x-kube` (untrusted cluster data).
+///
+/// Rules (design.md §Rust — frozen): `cluster_id` validated (`validate_arg`,
+/// ≤253); not connected → [`IpcError::NotFound`] (never auto-connect); clone
+/// the `Arc<ClusterConnection>` and release the lock before the network call.
+///
+/// # Errors
+/// [`IpcError::Invalid`] / [`IpcError::NotFound`]; [`IpcError::K8s`] on API,
+/// transport or timeout failures (sanitized — never a response body).
+#[tauri::command]
+#[specta::specta]
+pub async fn cluster_server_version(
+    state: tauri::State<'_, AppState>,
+    cluster_id: String,
+) -> Result<k8x_kube::version::ServerVersion, IpcError> {
+    // CS-18a stub — implementer replaces (design.md §Rust).
+    let _ = state;
+    validate_arg(&cluster_id, "cluster_id", MAX_CONTEXT_LEN)?;
+    Err(IpcError::Invalid {
+        message: "cluster_server_version is not implemented yet (CS-18a stub)".to_owned(),
+    })
+}

@@ -59,7 +59,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::cluster_list,
             commands::resource_list_pods,
             commands::resource_watch_pods,
-            commands::resource_unwatch
+            commands::resource_unwatch,
+            commands::cluster_server_version
         ])
         .events(collect_events![AppReady, watch::WatchBatch])
 }

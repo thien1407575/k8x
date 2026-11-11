@@ -142,3 +142,13 @@ export const MOCK_PODS: PodRowFixture[] = [
     node: "node-eu-1c-2",
   },
 ];
+
+/**
+ * Fixture API server versions per context (CS-18a banner segment). Fixture
+ * mode resolves `serverVersion(clusterId)` from here; unknown ids reject
+ * with `notFound` (mirrors the real command). No network, ever.
+ */
+export const MOCK_SERVER_VERSIONS: Readonly<Record<string, string>> = {
+  "kind-k8x-test": "v1.33.12",
+  "prod-eu-west": "v1.33.2",
+};
