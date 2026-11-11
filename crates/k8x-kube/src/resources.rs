@@ -104,6 +104,14 @@ pub fn pod_row(pod: &Pod, now: Timestamp) -> PodRow {
     }
 }
 
+/// Validate a namespace name as an RFC 1123 label (security-reviewer M1).
+///
+/// # Errors
+/// [`K8xError::IpcValidation`] when the name is not a valid label.
+pub fn validate_namespace(_ns: &str) -> Result<(), K8xError> {
+    Ok(()) // [red] stub
+}
+
 /// List pods via the API server (selectors/limit pushed down).
 ///
 /// # Errors
