@@ -24,7 +24,7 @@
 | CS-13 | OpenAPI schema cho Monaco (validate/autocomplete CRD trong editor) | B+C | CS-09, CS-13a | ⏳ | — |
 | CS-14 | Packaging 3 OS (icons thật, tauri build, CI build-check) | A | CS-05 | ⏳ | — |
 | CS-15 | UI logs viewer: follow/pause, search, wrap, timestamps, previous, container, since/tail, "đang xem N dòng" (UXR-6) | C (+B nếu thêm IPC) | CS-04, CS-05 | ⏳ | — |
-| CS-16 | Command palette + command registry + **tìm resource thống nhất (kind/alias/CRD → object)** + `:` jump (`:po`, `:ctx`, `:ns`) + `?` cheat-sheet (UXR-15/22/26) | C | CS-05, CS-13a | ⏳ | — |
+| CS-16 | Command palette + command registry + **tìm resource thống nhất (kind/alias/CRD → object)** + **go-to resource 1 bước** (gõ tên → mọi kind/ns, dán `kind/name -n ns`), breadcrumb sửa được, recent/ghim + `:` jump (`:po`, `:ctx`, `:ns`) + `?` cheat-sheet (UXR-15/22/26/27) | B+C | CS-05, CS-13a | ⏳ | — |
 | UX-R1 | Nghiên cứu thói quen sử dụng của người dùng mục tiêu → yêu cầu `UXR-n` cho UI/UX | C (doc) | — | ✅ `ux-r1-user-habits-research/` | **DONE** — `docs/vi/research/user-habits.md` (APPROVED) |
 
 > Gap (UX-R1 §5.2 #9): MCP server read-only (PLAN §1.2 MVP) chưa có change — task-planner tách sau CS-08.

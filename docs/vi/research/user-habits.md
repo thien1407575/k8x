@@ -108,6 +108,18 @@ Maintainer (người dùng mục tiêu, nhóm SRE/PLAT) xác nhận:
 
 **UXR-26 (P0, mới):** *Tìm kiếm resource thống nhất, gồm cả CRD.* Một ô tìm (palette mặc định + `:`) tìm theo **kind/alias/short name/group** của mọi resource từ API discovery (built-in **và CRD**, kể cả CRD mới cài — refresh discovery), rồi theo **tên object** trong kind đã chọn. Kết quả hiện `kind · group/version · scope (ns/cluster) · số object` và mở thẳng bảng của kind đó. CRD hiển thị printer columns (`additionalPrinterColumns`). Đích: `ui-shell.md` §5.1 (navigation) + §6 (palette) · CS-16 (search UI) · **phần discovery của CS-13 tách thành CS-13a và làm trước CS-16**. Nguồn: maintainer 2026-11-11; [k9s#771](https://github.com/derailed/k9s/issues/771).
 
+**Pain point thứ hai (maintainer, 2026-11-11):** ở các IDE khác, truy cập 1 resource tốn nhiều thao tác vì phải đi qua nhiều cấp **cluster → namespace → group → type → object**.
+
+**UXR-27 (P0, mới): Truy cập resource 1 bước — điều hướng phẳng, không bắt đi qua cây.**
+1. **"Go to resource"** (palette mặc định, `Ctrl+P`/`Cmd+P`): gõ tên object (vd `nginx`) → kết quả trộn mọi kind/namespace của cluster đang mở, mỗi dòng `kind · namespace · name · status`; `Enter` mở thẳng inspector/bảng đã chọn sẵn dòng đó. Gõ kèm tiền tố để thu hẹp, không bắt buộc: `po nginx`, `deploy/api`, `-n prod api`.
+2. **Đường dẫn dán được:** chấp nhận `ctx/ns/kind/name` và output kiểu `kubectl` (`pod/nginx-abc -n web`) → mở thẳng resource.
+3. **Breadcrumb sửa được ở mọi cấp:** `cluster ▸ ns ▸ kind ▸ name` — bấm (hoặc phím) vào 1 cấp mở picker có fuzzy search của cấp đó; đổi 1 cấp giữ nguyên các cấp còn lại nếu hợp lệ.
+4. **Gần đây + ghim (favorites):** danh sách resource/kind/namespace mở gần đây và đã ghim ngay trong palette khi chưa gõ gì (truy cập 0–1 phím).
+5. **Nhớ vị trí theo cluster:** mở lại cluster → về đúng namespace + kind lần trước (không bắt chọn lại từng cấp).
+6. **Không bắt chọn group:** group/version chỉ hiện để phân biệt khi trùng tên kind (vd 2 CRD cùng `Certificate`); danh sách kind phẳng, sắp theo tần suất dùng.
+
+Giới hạn kỹ thuật (để chốt ở CS-16 design): index tên object lấy từ cache của các kind đang watch + list theo yêu cầu cho nhóm kind phổ biến (pods, deploy, sts, ds, svc, ing, cm, secret-name-only, job, cronjob) trong namespace hiện tại; tìm all-namespaces bị chặn bởi ngưỡng UXR-10 (cảnh báo + giới hạn kết quả). Secret chỉ index **tên**, không bao giờ index data. Đích: `ui-shell.md` §5.1 (navigation), §6 (palette, phím), titlebar breadcrumb · CS-16 (go-to + breadcrumb + recent/pin), CS-13a (danh sách kind phẳng), CS-07 (persist recent/pin/vị trí theo cluster). Nguồn: maintainer 2026-11-11.
+
 ---
 
 ## 3. Thói quen
