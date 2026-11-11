@@ -4,11 +4,14 @@
 //! webview). Key = `ClusterId` (kubeconfig context name).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use k8x_kube::client::ClusterConnection;
 
 #[derive(Default)]
 pub struct AppState {
     /// Live cluster connections, keyed by cluster id (context name).
-    pub connections: tokio::sync::Mutex<HashMap<String, ClusterConnection>>,
+    /// `Arc` so commands clone a handle and release the lock before any
+    /// network await (a hung API server must not block other commands).
+    pub connections: tokio::sync::Mutex<HashMap<String, Arc<ClusterConnection>>>,
 }

@@ -8,6 +8,10 @@
 //! no domain logic here — delegate to `k8x-kube`; a `cluster_id` must already
 //! be connected ([`IpcError::NotFound`]) — commands never auto-connect.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use k8x_core::{K8sErrorCode, K8xError};
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::kubeconfig::{self, ContextInfo};
 use k8x_kube::resources::{self, ListRequest, PodRow};
@@ -29,8 +33,11 @@ pub struct ClusterDto {
 /// ipc-contract §8.3): context/namespace names are ≤253 chars (RFC 1123
 /// label ceiling), label selectors ≤4 KB.
 const MAX_CONTEXT_LEN: usize = 253;
-const MAX_NAMESPACE_LEN: usize = 253;
 const MAX_SELECTOR_LEN: usize = 4096;
+
+/// Upper bound for one list call (kube 5 has no default read timeout;
+/// DEV-WORKFLOW §4.2 — timeouts + resource limits).
+const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn validate_arg(value: &str, field: &str, max_len: usize) -> Result<(), IpcError> {
     if value.trim().is_empty() {
@@ -83,7 +90,11 @@ pub async fn cluster_connect(
         .await
         .map_err(IpcError::from)?;
     let result = dto(&conn);
-    state.connections.lock().await.insert(result.id.clone(), conn);
+    state
+        .connections
+        .lock()
+        .await
+        .insert(result.id.clone(), Arc::new(conn));
     Ok(result)
 }
 
@@ -122,14 +133,14 @@ pub async fn cluster_disconnect(
 pub async fn cluster_list(app: tauri::AppHandle) -> Vec<ClusterDto> {
     use tauri::Manager as _;
     let state = app.state::<AppState>();
-    state.connections.lock().await.values().map(dto).collect()
+    state.connections.lock().await.values().map(|c| dto(c)).collect()
 }
 
 /// List pods of a connected cluster (`namespace` `None` → context default).
 ///
-/// The lock is held across the API call on purpose: one connection per
-/// cluster and UI-driven traffic is sequential; a real watch/cache lands in
-/// CS-06 (ADR-003).
+/// The state lock is released before the API call (a hung API server or
+/// exec plugin must not block other commands) and the call is bounded by
+/// [`LIST_TIMEOUT`].
 ///
 /// # Errors
 /// [`IpcError::Invalid`] on bad arguments; [`IpcError::NotFound`] when the
@@ -144,16 +155,22 @@ pub async fn resource_list_pods(
 ) -> Result<Vec<PodRow>, IpcError> {
     validate_arg(&cluster_id, "cluster_id", MAX_CONTEXT_LEN)?;
     if let Some(ns) = namespace.as_deref() {
-        validate_arg(ns, "namespace", MAX_NAMESPACE_LEN)?;
+        // RFC 1123 label: the value ends up in the API URL path unencoded.
+        resources::validate_namespace(ns).map_err(IpcError::from)?;
     }
     if let Some(sel) = label_selector.as_deref() {
         validate_arg(sel, "label_selector", MAX_SELECTOR_LEN)?;
     }
 
-    let connections = state.connections.lock().await;
-    let conn = connections.get(&cluster_id).ok_or_else(|| IpcError::NotFound {
-        message: format!("cluster `{cluster_id}` is not connected"),
-    })?;
+    let conn = state
+        .connections
+        .lock()
+        .await
+        .get(&cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: format!("cluster `{cluster_id}` is not connected"),
+        })?;
 
     let request = ListRequest {
         namespace,
@@ -162,7 +179,16 @@ pub async fn resource_list_pods(
         field_selector: None,
         limit: None,
     };
-    resources::list_pod_rows(conn, &request)
-        .await
-        .map_err(IpcError::from)
+    match tokio::time::timeout(LIST_TIMEOUT, resources::list_pod_rows(&conn, &request)).await {
+        Ok(result) => result.map_err(IpcError::from),
+        Err(_elapsed) => Err(IpcError::from(K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "timeout".to_owned(),
+            hint: format!(
+                "no response from the API server within {}s — check VPN/proxy, cluster health, \
+                 or a pending exec-plugin login, then Refresh",
+                LIST_TIMEOUT.as_secs()
+            ),
+        })),
+    }
 }

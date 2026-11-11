@@ -104,6 +104,33 @@ pub fn pod_row(pod: &Pod, now: Timestamp) -> PodRow {
     }
 }
 
+/// Validate a namespace name as an RFC 1123 label (security-reviewer M1).
+///
+/// # Errors
+/// [`K8xError::IpcValidation`] when the name is not a valid label.
+pub fn validate_namespace(ns: &str) -> Result<(), K8xError> {
+    // kube-core builds `namespaces/{ns}/` without percent-encoding, so an
+    // unchecked value could rewrite the request path (e.g. `default/secrets?`).
+    const MAX_LABEL_LEN: usize = 63;
+    let bytes = ns.as_bytes();
+    let is_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    let valid = !bytes.is_empty()
+        && bytes.len() <= MAX_LABEL_LEN
+        && bytes.iter().all(|&b| is_alnum(b) || b == b'-')
+        && bytes.first().is_some_and(|&b| is_alnum(b))
+        && bytes.last().is_some_and(|&b| is_alnum(b));
+    if valid {
+        return Ok(());
+    }
+    // Never echo the raw value (may hold control chars); show an escaped,
+    // truncated preview only.
+    let preview: String = ns.chars().take(64).flat_map(char::escape_default).collect();
+    Err(K8xError::IpcValidation(format!(
+        "invalid namespace \"{preview}\": must be a lowercase RFC 1123 label \
+         (a-z, 0-9, '-', start/end alphanumeric, max {MAX_LABEL_LEN} chars)"
+    )))
+}
+
 /// List pods via the API server (selectors/limit pushed down).
 ///
 /// # Errors
@@ -120,6 +147,9 @@ pub async fn list_pod_rows(conn: &ClusterConnection, req: &ListRequest) -> Resul
         )
     };
 
+    if let Some(ns) = &effective_ns {
+        validate_namespace(ns)?;
+    }
     let pods: Api<Pod> = match &effective_ns {
         Some(ns) => Api::namespaced(client, ns),
         None => Api::all(client),
