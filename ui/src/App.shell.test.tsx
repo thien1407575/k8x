@@ -189,6 +189,52 @@ describe("App — shell foundation (CS-18a)", () => {
     expect(screen.getByTestId("zone-bottom")).toBeTruthy();
   });
 
+  it("Ctrl+Shift+Y hides/shows the right sidebar", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    menuAction("Pods · checkout", "Move to Right sidebar");
+    await waitFor(() => expect(tabsIn("right")).toHaveLength(1));
+    expect(fireEvent.keyDown(window, { key: "Y", ctrlKey: true, shiftKey: true })).toBe(false);
+    await waitFor(() => expect(screen.queryByTestId("zone-right")).toBeNull());
+    expect(fireEvent.keyDown(window, { key: "Y", ctrlKey: true, shiftKey: true })).toBe(false);
+    await waitFor(() => expect(screen.getByTestId("zone-right")).toBeTruthy());
+  });
+
+  it("only one same-cluster Pods tab is live; the other shows paused and can resume (R5)", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    menuAction("Pods · checkout", "Move to Bottom panel");
+    await waitFor(() => expect(tabsIn("bottom")).toHaveLength(1));
+    fireEvent.click(within(within(zone("main")).getByTestId("empty-main")).getByTestId("open-pods"));
+    await waitFor(() => expect(subs()).toHaveLength(2));
+    expect(subs()[0].unwatched).toBe(true);
+    expect(last().args).toEqual(subs()[0].args);
+    sync(last(), [POD]);
+    expect(tabsIn("main")).toHaveLength(1);
+    expect(within(zone("main")).getByTestId("pods-view")).toBeTruthy();
+    const paused = within(zone("bottom")).getByTestId("tab-paused");
+    expect(screen.getAllByTestId("pods-view")).toHaveLength(1);
+
+    fireEvent.click(within(paused).getByTestId("resume-tab"));
+    await waitFor(() => expect(subs()).toHaveLength(3));
+    expect(subs()[1].unwatched).toBe(true);
+    sync(last(), [POD]);
+    await waitFor(() => expect(within(zone("bottom")).getByTestId("pods-view")).toBeTruthy());
+    expect(within(zone("main")).getByTestId("tab-paused")).toBeTruthy();
+    expect(screen.getAllByTestId("pods-view")).toHaveLength(1);
+  });
+
+  it("Close tab on a stale tab closes only that tab", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    await connectTo("kind-k8x-test");
+    fireEvent.click(tabNamed(/Pods · checkout/));
+    const stale = await screen.findByTestId("stale-tab");
+    fireEvent.click(within(stale).getByTestId("close-stale-tab"));
+    await waitFor(() => expect(tabsIn("main")).toHaveLength(1));
+    expect(tabsIn("main")[0].textContent).toContain("Pods · default");
+  });
+
   it("Close all closes unpinned tabs, stops the live subscription and offers to reopen Pods", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
