@@ -4,6 +4,11 @@
  *
  * The `listPods` failure path is injected through a partial vi.mock so the
  * error-state test can assert the actionable hint is rendered verbatim (D7).
+ *
+ * CS-06 (planner-owned update, design.md §Superseded tests): the pods view
+ * now loads through `watchPods` (live watch) instead of `listPods` + 30 s
+ * poll, so the same failure is ALSO injected into `watchPods`; the
+ * assertions are unchanged.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -24,6 +29,15 @@ vi.mock("./lib/api", async (importOriginal) => {
             hint: "check RBAC: your user needs `list` on `pods` — verify with `kubectl auth can-i list pods`",
           })
         : actual.listPods(...args),
+    watchPods: (...args: Parameters<typeof actual.watchPods>) =>
+      flags.failListPods
+        ? Promise.reject({
+            kind: "k8s",
+            code: 403,
+            reason: "Forbidden",
+            hint: "check RBAC: your user needs `list` on `pods` — verify with `kubectl auth can-i list pods`",
+          })
+        : actual.watchPods(...args),
   };
 });
 

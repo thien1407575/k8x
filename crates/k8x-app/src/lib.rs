@@ -14,6 +14,7 @@
 pub mod commands;
 pub mod ipc_error;
 pub mod state;
+pub mod watch;
 
 use serde::Serialize;
 use specta::Type;
@@ -56,9 +57,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::cluster_connect,
             commands::cluster_disconnect,
             commands::cluster_list,
-            commands::resource_list_pods
+            commands::resource_list_pods,
+            commands::resource_watch_pods,
+            commands::resource_unwatch
         ])
-        .events(collect_events![AppReady])
+        .events(collect_events![AppReady, watch::WatchBatch])
 }
 
 /// Boot the Tauri application. Fatal startup errors exit with code 1

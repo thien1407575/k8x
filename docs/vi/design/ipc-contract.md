@@ -68,7 +68,7 @@
 | `AppInfo` | `{ name: string, version: string, scaffold: boolean }` | ✅ ĐÃ CÓ | `crates/k8x-app/src/lib.rs`; `bindings.ts` |
 | `AppReady` | `{ version: string }` (event `app-ready`) | ✅ ĐÃ CÓ | như trên |
 | `ContextInfo` | `{ name, current: boolean, cluster, server?: string, namespace?: string, user?: string }` — **không bao giờ** chứa token/client-key/CA (chỉ tên tham chiếu) | ✅ ĐÃ CÓ (derive specta ✅; chưa expose qua IPC — CS-05) | `crates/k8x-kube/src/kubeconfig/mod.rs` (doc comment: "the ONLY shape that leaves this module") |
-| `PodRow` | `{ name, namespace, ready: "n/m", status, restarts: u32, ageSecs?: i64, ip?: string, node?: string }` | ✅ ĐÃ CÓ trong `k8x-kube` (derive specta 🔜 CS-05 bước 2); additive CS-06: `uid?`, `resourceVersion?`, `createdAt?` (RFC3339) | `crates/k8x-kube/src/resources.rs`; foundation-review §5 |
+| `PodRow` | `{ name, namespace, ready: "n/m", status, restarts: u32, ageSecs?: i64, ip?: string, node?: string }` | ✅ ĐÃ CÓ trong `k8x-kube` (derive specta 🔜 CS-05 bước 2); **không đổi ở CS-06** — `uid`/`resourceVersion`/`createdAt` nằm trong envelope `PodUpsert` của `watch-batch` (test CS-05 dựng `PodRow` literal — §12) | `crates/k8x-kube/src/resources.rs`; foundation-review §5 |
 | `IpcError` | union tag `kind`: `{kind:"auth", message}` · `{kind:"config", path, message}` · `{kind:"k8s", code: u16, reason, hint}` · `{kind:"notFound", message}` · `{kind:"invalid", message}` | 🧊 FROZEN (CS-05) — placement xem §4 | CS-05 design.md; mã HTTP từ `K8sErrorCode` (`crates/k8x-core/src/error.rs`, serialize số: 401/403/404/409/410/429/500/0) |
 | `ClusterDto` | `{ id: string, contextName: string, defaultNamespace: string }` — `id` = context name | 🧊 FROZEN (CS-05) | CS-05 design.md |
 
@@ -80,7 +80,7 @@
 
 | Type | Shape dự kiến | CS | Nguồn |
 |---|---|---|---|
-| `WatchDelta` / `WatchBatch` | event payload `{ clusterId, gvr, subscriptionId, deltas: [{op: added\|modified\|deleted, uid, resourceVersion, row?}] }` | 🔜 CS-06 | foundation-review §5; ARCHITECTURE §4.2 (coalesce 50ms, dedupe theo UID) |
+| `PodDelta` / `WatchBatch` / `WatchStatus` | event `watch-batch` `{ clusterId, subscriptionId, gvr: "v1/pods", seq, deltas: PodDelta[], status: WatchStatus \| null }`; `PodDelta` tag `op`: `resyncStart` · `upsert {uid, resourceVersion, createdAt, row: PodRow}` · `delete {uid}` · `resyncDone`; `WatchStatus` tag `state`: `syncing` · `live` · `reconnecting {attempt}` · `tooLarge {count, limit}` · `failed {error: IpcError}` · `stopped` | 🧊 FROZEN (CS-06) | `openspec/changes/cs-06-live-table/design.md`; `crates/k8x-core/tests/wire_watch.rs` |
 | `SessionInfo` | `{ sessionId, kind: "localShell"\|"podExec"\|…, clusterId?, state: live\|reconnecting\|ended\|detached, inputOwner? }` | 🔜 CS-04/10/11 | foundation-review §5 + §3 BLOCKER (`SessionKind::{LocalShell, PodExec}`); ui-shell §4.2 |
 | Config types | effective value + `sourceOf` (tầng nào — C7) | 🔜 CS-07 | foundation-review §5; ARCHITECTURE §7 |
 
@@ -110,8 +110,8 @@ Không domain logic trong command — chỉ validate + delegate `k8x-kube` (CS-0
 
 | CS | IPC command | Args → Return (dự kiến) | Ghi chú |
 |---|---|---|---|
-| CS-06 | `resource_watch_pods` | `{clusterId, namespace?, labelSelector?}` → `{subscriptionId}` | subscribe; watcher demand-driven (ADR-003, R5) |
-| CS-06 | `resource_unwatch` | `{subscriptionId}` → `()` | unsubscribe khi đóng view (ARCHITECTURE §4.2 "UI→W: resource.unwatch") |
+| CS-06 | `resource_watch_pods` | `request: WatchPodsRequest {clusterId, namespace?, allNamespaces, labelSelector?, fieldSelector?, allowLarge}` → `WatchHandle {subscriptionId}` | 🧊 FROZEN (CS-06); ngưỡng UXR-10 2000 → `status: tooLarge`; cap 8 watch/cluster |
+| CS-06 | `resource_unwatch` | `subscriptionId: string` → `()` | 🧊 FROZEN (CS-06); idempotent; `cluster_disconnect` cũng dừng mọi watch của cluster |
 | CS-07 | `config_get` / `config_set` / `config_source_of` / `config_schema` | path/value theo C7 | phía `k8x-config` = **Zone A**; JSONC preserve comment (ADR-008 L1) |
 | CS-08 | `resource_get` · `resource_describe` · `resource_events` | `{clusterId, gvr, namespace?, name}` → DTO đã redact | Inspector (ui-shell §5.2) |
 | CS-09 | `resource_dry_run` · `resource_diff` · `resource_apply` | SSA, `fieldManager = "k8x"`, `force=false` mặc định | luồng dry-run→diff→SSA→verify (ARCHITECTURE §4.3); conflict → danh sách field manager, "Force apply" = risk Destructive |
@@ -128,7 +128,7 @@ Không domain logic trong command — chỉ validate + delegate `k8x-kube` (CS-0
 | Event (tên tauri-specta) | Payload | Trạng thái | Phát cho |
 |---|---|---|---|
 | `app-ready` | `AppReady {version}` | ✅ ĐÃ CÓ | broadcast lúc mount (`lib.rs`) |
-| `watch-batch` | `{clusterId, gvr, subscriptionId, deltas[]}` | 🔜 CS-06 | **chỉ window bind cluster đó** (routing, không phải ranh giới bảo mật — §8.4) |
+| `watch-batch` | `WatchBatch` (§5.2) | 🧊 FROZEN (CS-06) | `emit_to(label window gọi)`; payload luôn có `clusterId` + `subscriptionId`, UI bỏ batch lệch (routing, không phải ranh giới bảo mật — §8.4); ≤ 1 batch/50 ms, ≤ 500 delta |
 | `cluster-changed` | `{clusterId, state}` (connected/reconnecting/disconnected) | 🔜 CS-06+ | window liên quan; thay `k8x://cluster.changed` của ARCHITECTURE §5.3 |
 | `config-changed` | `{paths[]}` | 🔜 CS-07 | broadcast (hot reload — ADR-008) |
 | `window-state` | `{windowId, clusterId?, layout…}` | 🔜 P2/P3 | broadcast đồng bộ multi-window |
@@ -165,7 +165,7 @@ sequenceDiagram
 
 (Nguồn: ARCHITECTURE §4.2 — tên command/event đã đổi sang quy ước §2 doc này.)
 
-Quy tắc lifecycle: **mở view → list (snapshot) → watch (delta từ rv của list) → đóng view → unwatch** (R5: chỉ watch view đang mở). UI giữ `subscriptionId` theo view; unwatch idempotent.
+Quy tắc lifecycle (**chốt ở CS-06 — thay sơ đồ trên**): **mở view → `resource_watch_pods` (snapshot = resync đầu tiên của watcher, không LIST riêng) → delta → đóng view/đổi filter server → `resource_unwatch`** (R5: chỉ watch view đang mở). UI giữ `subscriptionId` theo view; unwatch idempotent. Relist sau 410 được bọc `resyncStart`/`resyncDone` để UI thay cả tập (§12).
 
 ### 7.2 Logs/exec (Channel + credit)
 
@@ -227,3 +227,13 @@ Không tự chọn khi nguồn mâu thuẫn/thiếu — chờ Claude review ch�
 Thêm: `ageSecs` là `i64` trong Rust nhưng xuất TS là `number | null` qua override specta (BigInt bị cấm) — wire JSON không đổi; giá trị tuổi pod không vượt 2^53 nên an toàn. Ghi vào checklist §9 cho mọi field `i64/u64` mới: override sang `number` chỉ khi chứng minh được biên < 2^53, nếu không dùng `string`.
 
 **Verdict:** APPROVED — doc này là nguồn chuẩn cho IPC từ CS-05. Thay đổi bề mặt IPC sau này = sửa doc này trong cùng PR.
+
+## 12. Cập nhật CS-06 (task-planner, 2026-11-12)
+
+Chốt bề mặt watch theo `openspec/changes/cs-06-live-table/design.md` §"Lệch có chủ đích" (bảng §5.2/§6.3/§6.4/§7.1 đã sửa tương ứng):
+
+1. `PodRow` giữ nguyên (CS-05 frozen; `crates/k8x-core/tests/wire.rs` dựng literal) — identity + thời điểm tạo nằm trong `PodUpsert {uid, resourceVersion, createdAt, row}`. Fallback age (§11.9): `createdAt` → `row.ageSecs` + thời điểm nhận batch.
+2. Không LIST riêng trước watch: resync đầu tiên của `kube_runtime::watcher` là snapshot → 1 LIST thay vì 2.
+3. Op set `resyncStart | upsert | delete | resyncDone` (kube-runtime 5 không có `Update`; marker cần để xoá row biến mất khi relist sau 410).
+4. `resource_watch_pods` nhận 1 struct `WatchPodsRequest` (additive về sau).
+5. Watch đi qua **event** (dữ liệu thưa đã coalesce, không cần credit); Channel + credit vẫn dành cho logs/exec (§7.2).

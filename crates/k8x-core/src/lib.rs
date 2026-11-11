@@ -9,7 +9,9 @@ pub mod error;
 pub mod id;
 pub mod redact;
 pub mod risk;
+pub mod subscription;
 
 pub use error::{K8sErrorCode, K8xError};
 pub use id::{ClusterId, Gvr, ResourceId};
 pub use risk::Risk;
+pub use subscription::SubscriptionRegistry;

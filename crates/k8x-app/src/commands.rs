@@ -192,3 +192,48 @@ pub async fn resource_list_pods(
         })),
     }
 }
+
+/// Subscribe to live pod rows (CS-06). Rows arrive as `watch-batch` events
+/// emitted to the invoking window; the initial list is part of the stream
+/// (`resyncStart` … `resyncDone`) — no separate `resource_list_pods` call.
+///
+/// Validation (boundary, untrusted — all fields of [`crate::watch::WatchPodsRequest`]): `cluster_id` non-empty ≤253;
+/// `namespace` RFC 1123 (`validate_namespace`); `namespace` with
+/// `all_namespaces = true` → `invalid`; selectors via `validate_selector`
+/// (blank/oversized/control chars → `invalid`; the UI sends `null`, never "").
+/// Cluster must be connected (`notFound`, never auto-connect). Per-cluster
+/// subscription cap → `invalid`.
+///
+/// # Errors
+/// [`IpcError::Invalid`] / [`IpcError::NotFound`] synchronously; API errors
+/// arrive later as `status: failed` in the event stream.
+#[tauri::command]
+#[specta::specta]
+pub async fn resource_watch_pods(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    request: crate::watch::WatchPodsRequest,
+) -> Result<crate::watch::WatchHandle, IpcError> {
+    let _ = (window, state, request);
+    Err(IpcError::Invalid {
+        message: "resource_watch_pods: not implemented (CS-06 stub)".to_owned(),
+    })
+}
+
+/// Unsubscribe (idempotent: unknown/ended id → `Ok(())`). Aborts the Rust
+/// watch task; no further `watch-batch` for that id after this returns
+/// (except at most one already-queued batch — the UI ignores unknown ids).
+///
+/// # Errors
+/// [`IpcError::Invalid`] on an empty/oversized id.
+#[tauri::command]
+#[specta::specta]
+pub async fn resource_unwatch(
+    state: tauri::State<'_, AppState>,
+    subscription_id: String,
+) -> Result<(), IpcError> {
+    let _ = (state, subscription_id);
+    Err(IpcError::Invalid {
+        message: "resource_unwatch: not implemented (CS-06 stub)".to_owned(),
+    })
+}

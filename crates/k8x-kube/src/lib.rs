@@ -5,6 +5,7 @@
 //! - **CS-02**: [`client`] connect, [`resources`] pod listing, [`error`] mapping (Zone B);
 //! - **CS-03**: [`watch`] — pod watcher on `kube::runtime` (Zone B);
 //! - **CS-04**: [`logs`] — pod log streaming (Zone B).
+//! - **CS-06**: [`pod_table`] — live pods table feed (row deltas, size gate) (Zone B).
 //!
 //! Planned modules (added by their own changes):
 //! - `stream/` exec+port-forward (CS-10/11),
@@ -22,5 +23,6 @@ pub mod client;
 pub mod error;
 pub mod kubeconfig;
 pub mod logs;
+pub mod pod_table;
 pub mod resources;
 pub mod watch;
