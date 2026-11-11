@@ -3,8 +3,8 @@
 ## Allowed files
 
 - `crates/k8x-core/Cargo.toml` (+specta), `crates/k8x-core/tests/wire.rs` (mới)
-- `crates/k8x-kube/Cargo.toml` (+specta), `src/kubeconfig/mod.rs` (**chỉ thêm derive** — Zone A), `src/resources.rs` (chỉ thêm derive)
-- `crates/k8x-app/Cargo.toml` (+tokio sync, k8x-kube), `src/lib.rs`, `src/state.rs`, `src/ipc_error.rs`, `src/commands.rs` (mới)
+- `crates/k8x-kube/Cargo.toml` (+specta), `src/kubeconfig/mod.rs` (**chỉ thêm derive** — Zone A), `src/resources.rs` (chỉ thêm derive + `validate_namespace` — security fix 2026-11-12), `tests/validate_names.rs` (mới, security fix)
+- `crates/k8x-app/Cargo.toml` (+tokio sync+time, k8x-kube), `src/lib.rs`, `src/state.rs`, `src/ipc_error.rs`, `src/commands.rs` (mới)
 - `ui/src/**` (api.ts, mock-data.ts, ContextPicker, PodsTable, App, tests)
 - `ui/src/lib/bindings.ts` (regen bằng `just gen-types`, không sửa tay)
 - `Cargo.lock`, `openspec/changes/cs-05-ipc-ui-pods/**`
