@@ -605,21 +605,68 @@ mod tests {
             "oversized line is capped with suffix (M2): len={}",
             out[0].len()
         );
-        assert_eq!(
-            out[0].chars().filter(|c| *c == 'x').count(),
-            MAX_LINE_BYTES,
-            "first chunk keeps exactly the capped 1 MiB"
-        );
-        assert_eq!(
-            out.last().map(String::as_str),
-            Some("after"),
-            "stream continues after the capped line"
-        );
+        assert_eq!(out.last().map(String::as_str), Some("after"), "stream continues");
+        let xs: usize = out.iter().map(|l| l.chars().filter(|c| *c == 'x').count()).sum();
+        assert_eq!(xs, MAX_LINE_BYTES + 500, "no content silently dropped");
         for l in &out {
             assert!(
                 l.chars().count() <= MAX_LINE_BYTES + " …[truncated]".chars().count(),
                 "every emitted line stays within the cap"
             );
+        }
+    }
+
+    // --- Gap G1 (design review, B14): mid-stream transport failure ---
+
+    #[tokio::test]
+    async fn pump_lines_surfaces_mid_stream_transport_failure() {
+        /// Serves one line, then fails with a transport error that is NOT
+        /// `InvalidData` — after M2 only real I/O failures reach this path.
+        struct FlakyReader {
+            served: bool,
+        }
+
+        impl futures::AsyncRead for FlakyReader {
+            fn poll_read(
+                mut self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                buf: &mut [u8],
+            ) -> std::task::Poll<std::io::Result<usize>> {
+                if self.served {
+                    return std::task::Poll::Ready(Err(std::io::Error::new(
+                        std::io::ErrorKind::ConnectionReset,
+                        "connection reset by peer",
+                    )));
+                }
+                self.served = true;
+                let data = b"first-line\n";
+                let n = data.len().min(buf.len());
+                buf[..n].copy_from_slice(&data[..n]);
+                std::task::Poll::Ready(Ok(n))
+            }
+        }
+
+        let mut out = Vec::new();
+        let reader = futures::io::BufReader::new(FlakyReader { served: false });
+        let err = pump_lines(reader, |l| out.push(l.to_owned()))
+            .await
+            .expect_err("a transport failure must surface (G1/B14)");
+        assert_eq!(
+            out,
+            vec!["first-line".to_owned()],
+            "lines read before the failure are still delivered"
+        );
+        match err {
+            K8xError::K8s { code, reason, hint } => {
+                assert_eq!(code, K8sErrorCode::Unknown, "B14 taxonomy");
+                assert!(reason.starts_with("log stream interrupted:"), "{reason}");
+                assert!(
+                    reason.contains("connection reset by peer"),
+                    "renders the io::Error display, never log content: {reason}"
+                );
+                assert!(hint.contains("re-run"), "actionable hint (D7): {hint}");
+            }
+            other => panic!("expected K8s error, got {other:?}"),
         }
     }
 
