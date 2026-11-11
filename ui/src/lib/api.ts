@@ -22,6 +22,7 @@ import {
   type ContextInfo,
   type IpcError,
   type PodRow,
+  type ServerVersion,
   type PodDelta_Serialize,
   type WatchBatch_Serialize,
   type WatchHandle,
@@ -30,7 +31,7 @@ import {
 } from "./bindings";
 import { MOCK_APP_INFO, MOCK_CONTEXTS, MOCK_PODS } from "./mock-data";
 
-export type { AppInfo, ClusterDto, ContextInfo, IpcError, PodRow, WatchStatus };
+export type { AppInfo, ClusterDto, ContextInfo, IpcError, PodRow, ServerVersion, WatchStatus };
 /** `watch-batch` payload as received by the UI (Rust serializes it). */
 export type WatchBatch = WatchBatch_Serialize;
 export type PodDelta = PodDelta_Serialize;
@@ -274,4 +275,20 @@ export async function watchPods(
       }
     },
   };
+}
+
+/**
+ * API server version of a connected cluster — banner segment (CS-18a,
+ * design.md §UI adapter — frozen). Tauri: `commands.clusterServerVersion`
+ * (bounded + sanitized in Rust); errors rethrown as the typed `IpcError`.
+ * Mock mode: `{ gitVersion: MOCK_SERVER_VERSIONS[clusterId] }`, unknown id →
+ * rejects `{ kind: "notFound", message }`. No network in mock mode.
+ */
+export async function serverVersion(clusterId: string): Promise<ServerVersion> {
+  // CS-18a stub — implementer replaces (design.md §UI adapter).
+  void clusterId;
+  throw {
+    kind: "invalid",
+    message: "serverVersion is not implemented yet (CS-18a stub)",
+  } satisfies IpcError;
 }

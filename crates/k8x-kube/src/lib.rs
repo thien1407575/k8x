@@ -6,6 +6,7 @@
 //! - **CS-03**: [`watch`] — pod watcher on `kube::runtime` (Zone B);
 //! - **CS-04**: [`logs`] — pod log streaming (Zone B).
 //! - **CS-06**: [`pod_table`] — live pods table feed (row deltas, size gate) (Zone B).
+//! - **CS-18a**: [`version`] — sanitized `/version` probe for the banner (Zone B).
 //!
 //! Planned modules (added by their own changes):
 //! - `stream/` exec+port-forward (CS-10/11),
@@ -25,4 +26,5 @@ pub mod kubeconfig;
 pub mod logs;
 pub mod pod_table;
 pub mod resources;
+pub mod version;
 pub mod watch;
