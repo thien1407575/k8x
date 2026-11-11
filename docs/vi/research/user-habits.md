@@ -106,7 +106,7 @@ Maintainer (người dùng mục tiêu, nhóm SRE/PLAT) xác nhận:
 | **Làm thường xuyên** | Port-forward | T8 | ≥ **W** đã xác nhận → CS-11 giữ P1 |
 | **Pain point** | Tìm resource **CRD** | T13 | Nâng T13 từ W/R lên **pain point đã xác nhận** → **UXR-26** (dưới) |
 
-**UXR-26 (P0, mới):** *Tìm kiếm resource thống nhất, gồm cả CRD.* Một ô tìm (palette mặc định + `:`) tìm theo **kind/alias/short name/group** của mọi resource từ API discovery (built-in **và CRD**, kể cả CRD mới cài — refresh discovery), rồi theo **tên object** trong kind đã chọn. Kết quả hiện `kind · group/version · scope (ns/cluster) · số object` và mở thẳng bảng của kind đó. CRD hiển thị printer columns (`additionalPrinterColumns`). Đích: `ui-shell.md` §5.1 (navigation) + §6 (palette) · CS-16 (search UI) · **phần discovery của CS-13 tách thành CS-13a và làm trước CS-16**. Nguồn: maintainer 2026-11-11; [k9s#771](https://github.com/derailed/k9s/issues/771).
+**UXR-26 (P0, mới):** *Tìm kiếm resource thống nhất, gồm cả CRD.* Một ô tìm (palette mặc định + `:`) tìm theo **kind/alias/short name/group** của mọi resource từ API discovery (built-in **và CRD**, kể cả CRD mới cài — refresh discovery), rồi theo **tên object** trong kind đã chọn. Kết quả hiện `kind · group/version · scope (ns/cluster)` và mở thẳng bảng của kind đó; **số object chỉ đếm lười** (khi hover/chọn, có cache) — không đếm trước cho mọi kind (xem UXR-28). CRD hiển thị printer columns (`additionalPrinterColumns`). Đích: `ui-shell.md` §5.1 (navigation) + §6 (palette) · CS-16 (search UI) · **phần discovery của CS-13 tách thành CS-13a và làm trước CS-16**. Nguồn: maintainer 2026-11-11; [k9s#771](https://github.com/derailed/k9s/issues/771).
 
 **Pain point thứ hai (maintainer, 2026-11-11):** ở các IDE khác, truy cập 1 resource tốn nhiều thao tác vì phải đi qua nhiều cấp **cluster → namespace → group → type → object**.
 
@@ -119,6 +119,16 @@ Maintainer (người dùng mục tiêu, nhóm SRE/PLAT) xác nhận:
 6. **Không bắt chọn group:** group/version chỉ hiện để phân biệt khi trùng tên kind (vd 2 CRD cùng `Certificate`); danh sách kind phẳng, sắp theo tần suất dùng.
 
 Giới hạn kỹ thuật (để chốt ở CS-16 design): index tên object lấy từ cache của các kind đang watch + list theo yêu cầu cho nhóm kind phổ biến (pods, deploy, sts, ds, svc, ing, cm, secret-name-only, job, cronjob) trong namespace hiện tại; tìm all-namespaces bị chặn bởi ngưỡng UXR-10 (cảnh báo + giới hạn kết quả). Secret chỉ index **tên**, không bao giờ index data. Đích: `ui-shell.md` §5.1 (navigation), §6 (palette, phím), titlebar breadcrumb · CS-16 (go-to + breadcrumb + recent/pin), CS-13a (danh sách kind phẳng), CS-07 (persist recent/pin/vị trí theo cluster). Nguồn: maintainer 2026-11-11.
+
+**Pain point thứ ba (maintainer, 2026-11-11):** ở Freelens, CRD **hiển thị khá lag**, khó tìm và khó truy cập.
+
+**UXR-28 (P0, mới): CRD nhanh và ngang hàng built-in.**
+1. **Ngang hàng:** CRD nằm chung danh sách kind phẳng + search (UXR-26/27), không bị chôn trong cây "Custom Resources" theo group; ghim CRD hay dùng lên sidebar.
+2. **Discovery rẻ:** dùng **aggregated discovery** (`/api`, `/apis` với `Accept: application/json;g=apidiscovery.k8s.io;v=v2`, 1–2 request thay vì 1 request/group), cache theo cluster + refresh nền khi CRD thay đổi (watch `customresourcedefinitions`) — fallback discovery cũ cho cluster không hỗ trợ.
+3. **Không tải trước:** không list object, không đếm, không watch cho CRD nào cho tới khi user mở bảng của nó (demand-driven — ADR-003/R5).
+4. **Bảng CRD qua server-side Table:** list với `Accept: application/json;as=Table;g=meta.k8s.io;v=v1` (apiserver trả sẵn `additionalPrinterColumns`, không tải full object), `limit`/`continue` + virtual scroll; full object chỉ tải khi mở inspector/YAML.
+5. **Ngân sách hiệu năng (đo trong CI/benchmark của CS-13a):** search kind (≥ 300 kind gồm CRD) trả kết quả < 50 ms sau lần load đầu; mở bảng CRD hiện hàng đầu tiên < 1 s với 500 object; UI không block khi discovery đang chạy (skeleton + kết quả dần).
+Đích: CS-13a (discovery + Table API + bảng generic), CS-16 (search), `ui-shell.md` §5.1/§5.3, `ipc-contract.md` (command `resource_list` generic trả rows dạng Table — additive, chốt ở CS-13a design). Nguồn: maintainer 2026-11-11.
 
 ---
 

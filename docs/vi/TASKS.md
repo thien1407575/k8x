@@ -20,7 +20,7 @@
 | CS-10 | Exec terminal (portable-pty + xterm.js + SessionManager) | B+C | CS-05 | ⏳ | — |
 | CS-11 | Port-forward + statusbar badge | B+C | CS-10 | ⏳ | — |
 | CS-12 | Mutations có confirm: delete/scale/restart + RBAC check | A+B+C | CS-09 | ⏳ | — |
-| CS-13a | **Discovery + bảng generic mọi kind (gồm CRD, printer columns)** — tách từ CS-13 theo UXR-26 (tìm CRD là pain point đã xác nhận) | B+C | CS-05 | ⏳ | — |
+| CS-13a | **Discovery + bảng generic mọi kind (gồm CRD, printer columns)** — tách từ CS-13 theo UXR-26/28: aggregated discovery có cache, server-side Table API, không tải trước, ngân sách hiệu năng (CRD lag ở Freelens là pain point đã xác nhận) | B+C | CS-05 | ⏳ | — |
 | CS-13 | OpenAPI schema cho Monaco (validate/autocomplete CRD trong editor) | B+C | CS-09, CS-13a | ⏳ | — |
 | CS-14 | Packaging 3 OS (icons thật, tauri build, CI build-check) | A | CS-05 | ⏳ | — |
 | CS-15 | UI logs viewer: follow/pause, search, wrap, timestamps, previous, container, since/tail, "đang xem N dòng" (UXR-6) | C (+B nếu thêm IPC) | CS-04, CS-05 | ⏳ | — |
