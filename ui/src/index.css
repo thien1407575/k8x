@@ -45,6 +45,14 @@ pre,
   user-select: text;
 }
 
+/* CS-05 B21 (ui-shell §5.3): error-tone table rows — PodsTable puts the
+   literal class `err` on rows whose status is CrashLoopBackOff/BackOff/
+   Evicted/Failed. Token-based tint (C1: no hex outside @theme); redundant
+   emphasis on top of the textual status chip (D3), never the only signal. */
+tr.err > td {
+  background-color: color-mix(in srgb, var(--color-err) 7%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
