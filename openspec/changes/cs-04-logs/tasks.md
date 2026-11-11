@@ -47,3 +47,8 @@ just kind-up && just it logs
 - Ctrl+C: single-shot `select!` (listener created once) — OK; exit-0 on Ctrl+C still MANUAL CHECK NEEDED on Windows.
 - Test edit `planned_commands_report_not_implemented` (logs→apply) is legitimate: `logs` is now implemented.
 - Follow-up (security, Medium): `AsyncBufReadExt::lines()` buffers an entire line — a pod emitting a huge line without newline can exhaust memory. Add a max line length (e.g. 1 MiB, truncate + marker) in a later change; frozen interface unchanged. → DONE trong security fix round: `MAX_LINE_BYTES` + bounded lossy pump (52b9fcb) + chunking không rơi nội dung theo B17 (design-review Q3(b), ad970cb).
+
+## Follow-ups from final security review (Claude security-reviewer, 2026-11-11 — verdict MERGE-OK)
+- [ ] [MINOR] `status.reason` echoed unvalidated in 401/403 branch (`logs.rs` ~279) and CS-02 `k8x-kube/src/error.rs:16-19` — shared helper: accept only `^[A-Za-z]{1,64}$`, else `http {code}` (separate change, Zone B).
+- [ ] [MINOR] Add a memory-bound test for `pump_lines` (multi-MiB line without `\n`) next time this file is touched.
+- [ ] L5 open-stream timeout (non-follow) — still open (see above).
