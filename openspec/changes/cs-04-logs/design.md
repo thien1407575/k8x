@@ -48,7 +48,14 @@ Exit: 0 ok · 1 usage · 3 runtime (404 pod / 400 multi-container thiếu -c / 4
 | Pod không tồn tại (404) | `pod "X" not found in ns "Y" — check name/namespace (k8x get pods -n Y)` |
 | Nhiều container, thiếu `-c` | `pod "X" has 2 containers (api, sidecar) — re-run with -c <name>` (parse từ error kube, chỉ lấy tên container) |
 | 403 | `403: missing pods/log in ns "Y" — ask admin for RBAC` |
-| previous không có | giữ nguyên error kube nhưng thêm hint `--previous requires a restarted container` |
+| previous không có | reason cố định `previous terminated container not found` — KHÔNG echo `status.message` (security review L1; design-review Q2) — kèm hint `--previous requires a restarted container — check RESTARTS in k8x get pods` |
+
+> **Q1 (design-review 2026-11-11 — ACCEPTED for CS-04):** tên pod/namespace/container không
+> hợp lệ do user nhập (security review M1) map vào `K8xError::Config` → CLI exit 1 (usage
+> class); message nêu đúng field vi phạm + rule DNS-1123. `k8x-core` nằm ngoài Allowed files
+> của CS-04 nên chưa có variant riêng cho invalid input. Follow-up (change riêng, Zone B
+> `k8x-core`): thêm variant invalid-input chuyên biệt và sửa wording "config error at" cho
+> input đến từ argv.
 
 ## Mini threat model
 

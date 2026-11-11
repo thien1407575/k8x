@@ -1,0 +1,190 @@
+# EVD-cs-04-3 — Security review fix round (M1, M2, L1–L4), captured 2026-11-11T21:55+07:00
+# Branch ai/oc/cs-04-logs · commits: 699f4f0 [red] → 52b9fcb fix(...) [green]
+# Design-review fix round (design-review.md APPROVED): defa3b8 [red] → ad970cb fix(...) [green]
+#   — captured 2026-11-11T22:25+07:00, xem mục 6.
+# Cluster: kind k8x-test (Docker Desktop phải khởi động lại đầu phiên; container
+# k8x-test-control-plane tự dậy, apiserver ready — không phải tạo lại cluster).
+
+## 1) TDD [red] — 13 regression tests fail trước khi sửa (commit 699f4f0)
+
+$ cargo nextest run -p k8x-kube -p k8x-cli --locked --no-fail-fast
+        FAIL k8x-cli::bin/k8x commands::tests::logs_exit_code_maps_validation_to_usage      (M1)
+        FAIL k8x-cli::bin/k8x commands::tests::logs_args_rejects_non_positive_since        (L3)
+        FAIL k8x-cli::bin/k8x commands::tests::stdout_error_exit_codes                     (L4)
+        FAIL k8x-kube logs::tests::container_choices_only_valid_labels_max_32              (L2)
+        FAIL k8x-kube logs::tests::multi_container_with_suspicious_names_falls_back_generic (L2)
+        FAIL k8x-kube logs::tests::previous_error_adds_restarted_container_hint            (L1)
+        FAIL k8x-kube logs::tests::previous_hint_requires_previous_flag                    (L1)
+        FAIL k8x-kube logs::tests::pump_lines_caps_huge_line                               (M2)
+        FAIL k8x-kube logs::tests::pump_lines_is_lossy_and_strips_crlf                     (M2)
+        FAIL k8x-kube logs::tests::validation_accepts_legal_names                          (M1)
+        FAIL k8x-kube logs::tests::validation_error_is_usage_class_and_actionable          (M1)
+        FAIL k8x-kube logs::tests::validation_rejects_bad_namespace_and_container          (M1)
+        FAIL k8x-kube logs::tests::validation_rejects_injection_pod_names                  (M1)
+     Summary [   0.695s] 64 tests run: 51 passed, 13 failed, 0 skipped
+
+Fixture M1 theo đúng review: "../x", "a/b", "a?b", "a#b", "a%2F", "", tên 254 ký tự,
+chữ hoa ("UPPER"), cộng thêm "a b". Fixture M2: byte 0xFF 0xFE (invalid UTF-8),
+"\r\n", dòng 1 MiB + 500 byte (over cap), dòng cuối không có "\n".
+
+## 2) [green] — just check (commit 52b9fcb)
+
+$ just check   # gen-types + fmt + clippy -D warnings + nextest + cargo-deny
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.16s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.61s
+     Summary [   1.234s] 94 tests run: 94 passed, 0 skipped
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+## 3) Integration trên kind (filter khớp TÊN TEST)
+
+$ just it logs
+        PASS k8x-kube logs::tests::pump_lines_caps_huge_line
+        PASS k8x-kube logs::tests::validation_accepts_legal_names
+        PASS k8x-kube logs::tests::validation_error_is_usage_class_and_actionable
+        PASS k8x-kube logs::tests::validation_rejects_bad_namespace_and_container
+        PASS k8x-kube logs::tests::validation_rejects_injection_pod_names
+        PASS k8x-kube::logs tails_apiserver_pod_logs        (e2e, K8X_E2E=1)
+     Summary [   0.297s] 22 tests run: 22 passed, 72 skipped
+
+$ just it missing_pod
+        PASS k8x-kube::logs missing_pod_is_actionable_error
+     Summary [   0.043s] 1 test run: 1 passed, 93 skipped
+
+$ just it watch_emits    # CS-03 không hồi quy
+        PASS k8x-kube::watch_pods watch_emits_initial_applied_events
+     Summary [   0.056s] 1 test run: 1 passed, 93 skipped
+
+## 4) just guard
+
+$ BASE_REF=ai/oc/cs-03-watch-pods just guard
+zone-guard: branch=ai/oc/cs-04-logs base=ai/oc/cs-03-watch-pods changed=7 zoneA=0 zoneB=3
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/src/logs.rs
+  [B] crates/k8x-kube/tests/logs.rs
+test-integrity: OK
+exit=0
+# Không có manifest finding: vòng này không đổi Cargo.toml nào, không dep mới.
+
+## 5) CLI thật trên kind (binary 52b9fcb, KUBECONFIG=.tmp/kubeconfig)
+
+# M1 — injection bị chặn TRƯỚC khi gọi apiserver, usage class → exit 1:
+$ k8x logs "../x"
+k8x logs failed: config error at `pod`: invalid pod name "../x" — must be a DNS-1123 subdomain: lowercase letters/digits, '-' or '.', first/last char alphanumeric, max 253 chars (check for typos: k8x get pods -n default)
+exit=1
+$ k8x logs "a?b" -n checkout
+k8x logs failed: config error at `pod`: invalid pod name "a?b" — must be a DNS-1123 subdomain: lowercase letters/digits, '-' or '.', first/last char alphanumeric, max 253 chars (check for typos: k8x get pods -n checkout)
+exit=1
+
+# L3 — --since <= 0 là usage error:
+$ k8x logs pod --since 0
+`--since` needs a positive number of seconds, got `0`
+exit=1
+
+# Đường thường không hồi quy:
+$ k8x logs kube-apiserver-k8x-test-control-plane -n kube-system --tail 3
+I1111 14:45:06.527096       1 controller.go:667] quota admission added evaluator for: endpointslices.discovery.k8s.io
+I1111 14:45:06.577745       1 controller.go:667] quota admission added evaluator for: replicasets.apps
+I1111 14:45:06.679935       1 controller.go:667] quota admission added evaluator for: deployments.apps
+exit=0
+
+# L4 — BrokenPipe (| head) vẫn exit 0:
+$ k8x logs kube-apiserver-k8x-test-control-plane -n kube-system --tail 200 | head -2
+I1111 14:44:40.235079       1 options.go:249] external host was not specified, u
+I1111 14:44:40.240922       1 server.go:147] Version: v1.33.12
+epipe_exit=0
+
+# Ghi chú:
+# - L4 "log stream stopped" đã chuyển sang stderr (stdout thuần log data cho pipe);
+#   Ctrl+C trên Windows không gửi được từ bash → MANUAL CHECK NEEDED (như EVD-cs-04-1).
+# - M2 non-UTF-8/over-cap: cover bằng unit test byte-fixture (pump_lines_*); kind
+#   không có pod nào phát log invalid-UTF-8/dòng >1 MiB để demo thật.
+# - L5 (timeout mở stream non-follow): KHÔNG làm vòng này theo chỉ đạo — ghi
+#   follow-up trong tasks.md.
+
+## 6) Design-review fix round (design-review.md APPROVED) — defa3b8 [red] → ad970cb [green]
+
+# Q3(b): khôi phục NGUYÊN VĂN assertion `xs == MAX_LINE_BYTES + 500`
+# ("no content silently dropped") của pump_lines_caps_huge_line như 699f4f0.
+# Đỏ trước khi implement chunking (pump cũ truncate rơi 2 byte/đọc over-cap):
+
+$ cargo nextest run -p k8x-kube --locked pump_lines       # tại working tree defa3b8
+    thread 'logs::tests::pump_lines_caps_huge_line' panicked at crates\k8x-kube\src\logs.rs:610:9:
+    assertion `left == right` failed: no content silently dropped
+      left: 1049074
+     right: 1049076
+     Summary [   0.061s] 3 tests run: 2 passed, 1 failed, 44 skipped
+# G1 (test MỚI pump_lines_surfaces_mid_stream_transport_failure — reader trả
+# io::Error ConnectionReset, không phải InvalidData → K8s{Unknown} "log stream
+# interrupted" + hint re-run): pass ngay vì stream_interrupted đã có từ 52b9fcb;
+# G1 là test lấp coverage gap theo review, không sửa test cũ nào khác.
+
+# [green] ad970cb — chunking B17: dòng over-cap phát thành các chunk liên tiếp
+# ≤ 1 MiB content, chunk không cuối suffix " …[truncated]", phần dư carry giữa
+# các lần đọc bounded (MAX_LINE_BYTES + 2) → không byte nào bị rơi:
+
+$ just check   # gen-types + fmt + clippy -D warnings + nextest + cargo-deny
+     Summary [   1.073s] 95 tests run: 95 passed, 0 skipped      # 94→95: +G1
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ BASE_REF=ai/oc/cs-03-watch-pods just guard
+zone-guard: branch=ai/oc/cs-04-logs base=ai/oc/cs-03-watch-pods changed=9 zoneA=0 zoneB=3
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/src/logs.rs
+  [B] crates/k8x-kube/tests/logs.rs
+test-integrity: OK
+exit=0
+
+$ just it logs
+        PASS k8x-kube logs::tests::pump_lines_caps_huge_line                        (assertion khôi phục)
+        PASS k8x-kube logs::tests::pump_lines_surfaces_mid_stream_transport_failure (G1/B14)
+        PASS k8x-kube::logs tails_apiserver_pod_logs                                (e2e, K8X_E2E=1)
+     Summary [   0.422s] 23 tests run: 23 passed, 72 skipped
+$ just it missing_pod
+     Summary [   0.045s] 1 test run: 1 passed, 94 skipped
+$ just it watch_emits    # CS-03 không hồi quy
+     Summary [   0.054s] 1 test run: 1 passed, 94 skipped
+
+# B8 stderr move (G2 review-only) — code tại HEAD, commands.rs:240-243
+# (Ctrl+C thật không gửi được từ bash/Windows → MANUAL CHECK NEEDED như mục 5):
+240-                    // Leading \n keeps the line clear of the shell's ^C echo.
+241-                    // stderr (L4): stdout must stay pure log data for pipes.
+242:                    let _ = writeln!(std::io::stderr(), "\nlog stream stopped");
+243-                    EXIT_OK
+
+# CLI thật trên kind — binary ad970cb ($CARGO_TARGET_DIR/debug/k8x.exe,
+# CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target; build 22:16):
+
+$ k8x logs kube-apiserver-k8x-test-control-plane -n kube-system --tail 3
+I1111 14:54:42.253991       1 cidrallocator.go:277] updated ClusterIP allocator for Service CIDR 10.96.0.0/16
+I1111 15:04:42.085443       1 cidrallocator.go:277] updated ClusterIP allocator for Service CIDR 10.96.0.0/16
+I1111 15:14:41.953123       1 cidrallocator.go:277] updated ClusterIP allocator for Service CIDR 10.96.0.0/16
+tail3_exit=0
+
+# L4/EPIPE — `| head -2` trên kind, exit code của k8x (PIPESTATUS[0]):
+$ k8x logs kube-apiserver-k8x-test-control-plane -n kube-system --tail 200 | head -2
+I1111 14:44:40.235079       1 options.go:249] external host was not specified, using 172.23.0.2
+I1111 14:44:40.240922       1 server.go:147] Version: v1.33.12
+epipe_exit=0
+
+# M1/L3 re-verify với binary ad970cb (không hồi quy so với mục 5):
+$ k8x logs "../x"
+k8x logs failed: config error at `pod`: invalid pod name "../x" — must be a DNS-1123 subdomain: lowercase letters/digits, '-' or '.', first/last char alphanumeric, max 253 chars (check for typos: k8x get pods -n default)
+m1_exit=1
+$ k8x logs "a?b" -n checkout
+k8x logs failed: config error at `pod`: invalid pod name "a?b" — must be a DNS-1123 subdomain: lowercase letters/digits, '-' or '.', first/last char alphanumeric, max 253 chars (check for typos: k8x get pods -n checkout)
+m1b_exit=1
+$ k8x logs some-pod --since 0
+`--since` needs a positive number of seconds, got `0`
+l3_exit=1
+
+# Ghi chú mục 6:
+# - Q1 ghi vào design.md (Config = usage class cho CS-04 + follow-up k8x-core);
+#   Q2: design.md:51 sửa thành "reason cố định, KHÔNG echo status.message";
+#   doc comment logs.rs đã bỏ wording "sole documented exception" từ 52b9fcb.
+# - Q3(a): fixture 253 ký tự = 4 label chấm-ngăn (63+63+63+61) — giữ nguyên từ
+#   52b9fcb, justification trong commit body ad970cb (label đơn 253 ký tự chưa
+#   từng là DNS-1123 subdomain hợp lệ vì mỗi label ≤63).
+# - G2 (B20 diagnostic text, B21, B22, B23) + L5: ghi DoD/Follow-ups tasks.md.
+# - Không đổi Cargo.toml nào trong vòng này; không dependency mới.
