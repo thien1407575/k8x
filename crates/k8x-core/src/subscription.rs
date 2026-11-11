@@ -11,15 +11,26 @@
 //!   (cap reached → `K8xError::IpcValidation` naming the cluster and the cap);
 //! - `remove` is idempotent (unknown id → `None`);
 //! - `remove_by_cluster` returns every handle of that cluster (disconnect).
-//!
-//! STUB (red commit): bodies are placeholders — the implementer fills them in.
+
+use std::collections::HashMap;
 
 use crate::K8xError;
+
+/// One live subscription: its cluster plus the caller-owned handle
+/// (k8x-app stores the pump's `JoinHandle` so unwatch can abort it).
+#[derive(Debug)]
+struct Entry<H> {
+    cluster_id: String,
+    handle: H,
+}
 
 #[derive(Debug)]
 pub struct SubscriptionRegistry<H> {
     per_cluster_cap: usize,
-    _handles: Vec<H>,
+    entries: HashMap<String, Entry<H>>,
+    /// Monotonic id source — never reset, so ids are never reused and a
+    /// stale unwatch can never hit a newer subscription.
+    next_id: u64,
 }
 
 impl<H> SubscriptionRegistry<H> {
@@ -27,7 +38,8 @@ impl<H> SubscriptionRegistry<H> {
     pub fn new(per_cluster_cap: usize) -> Self {
         Self {
             per_cluster_cap,
-            _handles: Vec::new(),
+            entries: HashMap::new(),
+            next_id: 0,
         }
     }
 
@@ -37,36 +49,63 @@ impl<H> SubscriptionRegistry<H> {
     /// [`K8xError::IpcValidation`] when `cluster_id` already has
     /// `per_cluster_cap` subscriptions.
     pub fn insert(&mut self, cluster_id: &str, handle: H) -> Result<String, K8xError> {
-        let _ = (cluster_id, handle, self.per_cluster_cap);
-        Err(K8xError::IpcValidation("not implemented (CS-06 stub)".to_owned()))
+        let in_use = self
+            .entries
+            .values()
+            .filter(|e| e.cluster_id == cluster_id)
+            .count();
+        if in_use >= self.per_cluster_cap {
+            return Err(K8xError::IpcValidation(format!(
+                "subscription cap reached for cluster {cluster_id} (max {})",
+                self.per_cluster_cap
+            )));
+        }
+        // wrapping_add keeps this panic-free even after u64::MAX ids; ids stay
+        // unique in practice (a registry never lives that long).
+        self.next_id = self.next_id.wrapping_add(1);
+        let id = format!("w-{}", self.next_id);
+        self.entries.insert(
+            id.clone(),
+            Entry {
+                cluster_id: cluster_id.to_owned(),
+                handle,
+            },
+        );
+        Ok(id)
     }
 
     /// Remove one subscription (idempotent).
     pub fn remove(&mut self, subscription_id: &str) -> Option<H> {
-        let _ = subscription_id;
-        None
+        self.entries.remove(subscription_id).map(|e| e.handle)
     }
 
     /// Remove every subscription of a cluster (on disconnect).
     pub fn remove_by_cluster(&mut self, cluster_id: &str) -> Vec<H> {
-        let _ = cluster_id;
-        Vec::new()
+        let ids: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.cluster_id == cluster_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| self.entries.remove(&id))
+            .map(|e| e.handle)
+            .collect()
     }
 
     /// Cluster owning a subscription.
     #[must_use]
     pub fn cluster_of(&self, subscription_id: &str) -> Option<&str> {
-        let _ = subscription_id;
-        None
+        self.entries.get(subscription_id).map(|e| e.cluster_id.as_str())
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        0
+        self.entries.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.entries.is_empty()
     }
 }
