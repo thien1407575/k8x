@@ -6,12 +6,28 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use k8x_core::SubscriptionRegistry;
 use k8x_kube::client::ClusterConnection;
 
-#[derive(Default)]
+/// Per-cluster subscription cap (design.md §Command rules / threat model).
+pub const WATCHES_PER_CLUSTER_CAP: usize = 8;
+
 pub struct AppState {
     /// Live cluster connections, keyed by cluster id (context name).
     /// `Arc` so commands clone a handle and release the lock before any
     /// network await (a hung API server must not block other commands).
     pub connections: tokio::sync::Mutex<HashMap<String, Arc<ClusterConnection>>>,
+    /// Live watch subscriptions (CS-06). The stored handle aborts the feed
+    /// task on unwatch/disconnect; ids are never reused. Manual `Default`
+    /// because `SubscriptionRegistry` is built with the per-cluster cap.
+    pub watches: tokio::sync::Mutex<SubscriptionRegistry<tauri::async_runtime::JoinHandle<()>>>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            connections: tokio::sync::Mutex::new(HashMap::new()),
+            watches: tokio::sync::Mutex::new(SubscriptionRegistry::new(WATCHES_PER_CLUSTER_CAP)),
+        }
+    }
 }

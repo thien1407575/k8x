@@ -14,6 +14,7 @@ use std::time::Duration;
 use k8x_core::{K8sErrorCode, K8xError};
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::kubeconfig::{self, ContextInfo};
+use k8x_kube::pod_table::{self, DEFAULT_LARGE_LIST_THRESHOLD, PodWatchOptions};
 use k8x_kube::resources::{self, ListRequest, PodRow};
 use serde::Serialize;
 
@@ -34,6 +35,10 @@ pub struct ClusterDto {
 /// label ceiling), label selectors ≤4 KB.
 const MAX_CONTEXT_LEN: usize = 253;
 const MAX_SELECTOR_LEN: usize = 4096;
+
+/// Subscription ids are short opaque strings (`w-<n>`); cap length to bound the
+/// untrusted `resource_unwatch` argument (design.md threat model).
+const MAX_SUBSCRIPTION_ID_LEN: usize = 64;
 
 /// Upper bound for one list call (kube 5 has no default read timeout;
 /// DEV-WORKFLOW §4.2 — timeouts + resource limits).
@@ -115,6 +120,12 @@ pub async fn cluster_disconnect(
         return Err(IpcError::NotFound {
             message: format!("cluster `{cluster_id}` is not connected"),
         });
+    }
+    // Stop every watch feed of this cluster (CS-06, design.md §Command rules):
+    // aborting the feed cascades to its pump (feed channel closes → the pump
+    // finalizes and unregisters). Idempotent when there are none.
+    for handle in state.watches.lock().await.remove_by_cluster(&cluster_id) {
+        handle.abort();
     }
     Ok(())
 }
@@ -214,10 +225,85 @@ pub async fn resource_watch_pods(
     state: tauri::State<'_, AppState>,
     request: crate::watch::WatchPodsRequest,
 ) -> Result<crate::watch::WatchHandle, IpcError> {
-    let _ = (window, state, request);
-    Err(IpcError::Invalid {
-        message: "resource_watch_pods: not implemented (CS-06 stub)".to_owned(),
-    })
+    use tauri::Manager as _;
+
+    // --- boundary validation (untrusted; before any lock/spawn/network) ---
+    validate_arg(&request.cluster_id, "cluster_id", MAX_CONTEXT_LEN)?;
+    if request.namespace.is_some() && request.all_namespaces {
+        return Err(IpcError::Invalid {
+            message: "namespace and allNamespaces are mutually exclusive — set only one".to_owned(),
+        });
+    }
+    if let Some(ns) = request.namespace.as_deref() {
+        // RFC 1123 label: the value ends up in the API URL path unencoded.
+        resources::validate_namespace(ns).map_err(IpcError::from)?;
+    }
+    if let Some(sel) = request.label_selector.as_deref() {
+        pod_table::validate_selector("label_selector", sel).map_err(IpcError::from)?;
+    }
+    if let Some(sel) = request.field_selector.as_deref() {
+        pod_table::validate_selector("field_selector", sel).map_err(IpcError::from)?;
+    }
+
+    // Cluster must already be connected (never auto-connect). Clone the Arc and
+    // release the lock before spawning (a hung API server must not block us).
+    let conn = state
+        .connections
+        .lock()
+        .await
+        .get(&request.cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: format!("cluster `{}` is not connected", request.cluster_id),
+        })?;
+
+    let req = ListRequest {
+        namespace: request.namespace.clone(),
+        all_namespaces: request.all_namespaces,
+        label_selector: request.label_selector.clone(),
+        field_selector: request.field_selector.clone(),
+        limit: None,
+    };
+    let opts = PodWatchOptions {
+        threshold: DEFAULT_LARGE_LIST_THRESHOLD,
+        allow_large: request.allow_large,
+    };
+
+    let app = window.app_handle().clone();
+    let window_label = window.label().to_owned();
+    let cluster_id = request.cluster_id.clone();
+
+    // Spawn the feed task first so the registry has an abort handle. On a cap
+    // failure the handle is dropped inside `insert` and `rx`/`res_rx` drop when
+    // this function returns → the feed's `out.closed()` branch ends it promptly
+    // (no task leak; the wasted work is at most one bounded `list_metadata`).
+    let (tx, rx) = tokio::sync::mpsc::channel(256);
+    let (res_tx, res_rx) = tokio::sync::oneshot::channel();
+    let feed_conn = conn;
+    let feed_req = req;
+    let feed = tauri::async_runtime::spawn(async move {
+        let result = pod_table::watch_pod_table(&feed_conn, &feed_req, opts, tx).await;
+        // res_tx drops if the pump already went away (RecvErr → `stopped`).
+        let _ = res_tx.send(result);
+    });
+
+    // Reserve the subscription id (enforces the per-cluster cap).
+    let subscription_id = {
+        let mut reg = state.watches.lock().await;
+        reg.insert(&cluster_id, feed)
+    }
+    .map_err(IpcError::from)?;
+
+    // Spawn the IPC pump off the command path.
+    let ctx = crate::watch::PumpContext {
+        app,
+        window_label,
+        cluster_id,
+        subscription_id: subscription_id.clone(),
+    };
+    tauri::async_runtime::spawn(crate::watch::run_pump(ctx, rx, res_rx));
+
+    Ok(crate::watch::WatchHandle { subscription_id })
 }
 
 /// Unsubscribe (idempotent: unknown/ended id → `Ok(())`). Aborts the Rust
@@ -232,8 +318,12 @@ pub async fn resource_unwatch(
     state: tauri::State<'_, AppState>,
     subscription_id: String,
 ) -> Result<(), IpcError> {
-    let _ = (state, subscription_id);
-    Err(IpcError::Invalid {
-        message: "resource_unwatch: not implemented (CS-06 stub)".to_owned(),
-    })
+    validate_arg(&subscription_id, "subscription_id", MAX_SUBSCRIPTION_ID_LEN)?;
+    // remove is idempotent: unknown/already-ended id → None → Ok(()).
+    if let Some(handle) = state.watches.lock().await.remove(&subscription_id) {
+        // Aborting the feed cascades to the pump (channel closes → the pump
+        // emits a best-effort `stopped` the UI ignores for an unknown id).
+        handle.abort();
+    }
+    Ok(())
 }
