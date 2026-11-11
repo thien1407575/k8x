@@ -15,7 +15,7 @@
 //!   stream naturally — no internal buffering (design.md hard limit: never
 //!   buffer more than 10_000 unconsumed lines; we buffer none).
 
-use futures::{AsyncBufReadExt, StreamExt};
+use futures::{AsyncBufRead, AsyncBufReadExt, StreamExt};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{Api, LogParams};
 
@@ -56,6 +56,11 @@ pub fn log_params(req: &LogRequest) -> LogParams {
     }
 }
 
+/// Hard cap on one emitted log line (bytes) — security review M2. Longer
+/// lines are truncated with a `" …[truncated]"` suffix; the per-line read is
+/// bounded too, so one huge line without `\n` cannot exhaust memory.
+const MAX_LINE_BYTES: usize = 1024 * 1024;
+
 /// Stream logs line by line; calls `on_line` for every line (newline stripped).
 ///
 /// `follow=false`: runs until the stream ends, then returns `Ok(())`.
@@ -64,8 +69,9 @@ pub fn log_params(req: &LogRequest) -> LogParams {
 ///
 /// # Errors
 /// [`K8xError`] with an actionable hint (design.md error table):
-/// 404 unknown pod, 400 multi-container without `-c`, 401/403 RBAC,
-/// 400 `--previous` without a restarted container.
+/// invalid pod/namespace/container name (usage — [`K8xError::Config`],
+/// CLI exit 1), 404 unknown pod, 400 multi-container without `-c`,
+/// 401/403 RBAC, 400 `--previous` without a restarted container.
 pub async fn stream_logs<F>(
     conn: &ClusterConnection,
     req: &LogRequest,
@@ -74,6 +80,11 @@ pub async fn stream_logs<F>(
 where
     F: FnMut(&str),
 {
+    // Security review M1: names go into the URL path (kube-core does NOT
+    // percent-encode) — validate BEFORE `Api::namespaced` / `log_stream` so a
+    // crafted name cannot inject path segments or query parameters.
+    validate_log_request(req)?;
+
     let pods: Api<Pod> = Api::namespaced(conn.client().clone(), &req.namespace);
     let params = log_params(req);
     // Startup errors (404 pod, 400 multi-container/--previous, 401/403 RBAC)
@@ -83,26 +94,61 @@ where
         .await
         .map_err(|e| map_log_error(&e, req))?;
 
-    // `lines()` strips the trailing \n (and \r\n); on_line is synchronous →
-    // a slow consumer stalls the stream (natural backpressure, no buffer).
+    pump_lines(reader, on_line).await
+}
+
+/// Validate the request names before they reach the URL (security review M1).
+///
+/// pod = DNS-1123 subdomain (≤253); namespace + container = DNS-1123 label
+/// (≤63). Invalid → [`K8xError::Config`] (usage class → CLI exit 1) with an
+/// actionable message.
+fn validate_log_request(req: &LogRequest) -> Result<(), K8xError> {
+    // STUB [red] — implemented in the fix commit.
+    let _ = req;
+    Ok(())
+}
+
+/// DNS-1123 label: ≤63 bytes, `[a-z0-9-]`, first/last char alphanumeric.
+fn is_dns1123_label(s: &str) -> bool {
+    // STUB [red]
+    !s.is_empty()
+}
+
+/// DNS-1123 subdomain: ≤253 bytes, dot-separated DNS-1123 labels.
+fn is_dns1123_subdomain(s: &str) -> bool {
+    // STUB [red]
+    !s.is_empty()
+}
+
+/// The read loop, split out for byte-fixture unit tests (security review M2).
+///
+/// `on_line` is synchronous → a slow consumer stalls the stream (natural
+/// backpressure, no buffer).
+async fn pump_lines<R, F>(mut reader: R, mut on_line: F) -> Result<(), K8xError>
+where
+    R: AsyncBufRead + Unpin,
+    F: FnMut(&str),
+{
+    // STUB [red]: old `lines()` behaviour — dies on the first non-UTF-8 byte
+    // and has no length cap. Replaced in the fix commit.
     let mut lines = reader.lines();
     while let Some(line) = lines.next().await {
         match line {
             Ok(line) => on_line(&line),
-            Err(e) => {
-                // Mid-stream transport failure (follow mode: apiserver closed
-                // the connection, network blip). io::Error display only —
-                // never log content.
-                return Err(K8xError::K8s {
-                    code: K8sErrorCode::Unknown,
-                    reason: format!("log stream interrupted: {e}"),
-                    hint: "connection dropped mid-stream — re-run `k8x logs` (add -f to keep following)"
-                        .to_owned(),
-                });
-            }
+            Err(e) => return Err(stream_interrupted(&e)),
         }
     }
     Ok(())
+}
+
+/// Mid-stream transport failure (follow mode: apiserver closed the connection,
+/// network blip). io::Error display only — never log content.
+fn stream_interrupted(e: &std::io::Error) -> K8xError {
+    K8xError::K8s {
+        code: K8sErrorCode::Unknown,
+        reason: format!("log stream interrupted: {e}"),
+        hint: "connection dropped mid-stream — re-run `k8x logs` (add -f to keep following)".to_owned(),
+    }
 }
 
 /// Map a kube log error to the actionable taxonomy (design.md error table).
@@ -287,7 +333,7 @@ mod tests {
         let err = api_err(
             400,
             "BadRequest",
-            "previous terminated container not found for container api",
+            &format!("previous terminated container not found for container api — {MARKER}"),
         );
         let e = map_log_error(
             &err,
@@ -303,8 +349,34 @@ mod tests {
         );
         assert!(
             msg.contains("previous terminated container not found"),
-            "keeps the kube error text (design.md): {msg}"
+            "fixed reason text (security review L1): {msg}"
         );
+        assert!(
+            !msg.contains(MARKER),
+            "status.message must NOT be echoed (L1): {msg}"
+        );
+        assert!(
+            !msg.contains("for container api"),
+            "no tail of the apiserver message (L1): {msg}"
+        );
+    }
+
+    #[test]
+    fn previous_hint_requires_previous_flag() {
+        // Security review L1: the --previous branch only applies when the
+        // caller actually asked for --previous.
+        let err = api_err(
+            400,
+            "BadRequest",
+            &format!("previous terminated container not found {MARKER}"),
+        );
+        let e = map_log_error(&err, &req_for_err()); // previous = false
+        let msg = e.to_string();
+        assert!(
+            !msg.contains("--previous requires"),
+            "no restart hint without req.previous (L1): {msg}"
+        );
+        assert!(!msg.contains(MARKER), "body must not leak: {msg}");
     }
 
     #[test]
@@ -319,5 +391,186 @@ mod tests {
             }
             other => panic!("expected K8s error, got {other:?}"),
         }
+    }
+
+    // --- Security review M1: name validation (URL path/query injection) ---
+
+    #[test]
+    fn validation_rejects_injection_pod_names() {
+        let long = "a".repeat(254);
+        for bad in [
+            "../x",
+            "a/b",
+            "a?b",
+            "a#b",
+            "a%2F",
+            "",
+            "UPPER",
+            "a b",
+            long.as_str(),
+        ] {
+            let req = LogRequest {
+                namespace: "default".to_owned(),
+                pod: bad.to_owned(),
+                ..Default::default()
+            };
+            assert!(
+                validate_log_request(&req).is_err(),
+                "pod {bad:?} must be rejected (M1)"
+            );
+        }
+    }
+
+    #[test]
+    fn validation_error_is_usage_class_and_actionable() {
+        let req = LogRequest {
+            namespace: "default".to_owned(),
+            pod: "../x".to_owned(),
+            ..Default::default()
+        };
+        let e = validate_log_request(&req).expect_err("must reject");
+        assert!(
+            matches!(e, K8xError::Config { .. }),
+            "usage/config class → CLI exit 1 (M1): {e}"
+        );
+        let msg = e.to_string();
+        assert!(msg.contains("DNS-1123"), "actionable message: {msg}");
+        assert!(msg.contains("pod"), "names the offending field: {msg}");
+    }
+
+    #[test]
+    fn validation_rejects_bad_namespace_and_container() {
+        let long64 = "a".repeat(64);
+        for bad in ["../ns", "a/b", "NS", "", "a?b", long64.as_str()] {
+            let ns_req = LogRequest {
+                namespace: bad.to_owned(),
+                pod: "ok".to_owned(),
+                ..Default::default()
+            };
+            assert!(
+                validate_log_request(&ns_req).is_err(),
+                "namespace {bad:?} must be rejected (M1)"
+            );
+            let c_req = LogRequest {
+                namespace: "default".to_owned(),
+                pod: "ok".to_owned(),
+                container: Some(bad.to_owned()),
+                ..Default::default()
+            };
+            assert!(
+                validate_log_request(&c_req).is_err(),
+                "container {bad:?} must be rejected (M1)"
+            );
+        }
+    }
+
+    #[test]
+    fn validation_accepts_legal_names() {
+        let label63 = "b".repeat(63);
+        let sub253 = "a".repeat(253);
+        let req = LogRequest {
+            namespace: label63,
+            pod: sub253,
+            container: Some("api-1".to_owned()),
+            ..Default::default()
+        };
+        assert!(validate_log_request(&req).is_ok());
+        assert!(is_dns1123_subdomain("a.b-c9"));
+        assert!(!is_dns1123_subdomain("a..b"), "empty label");
+        assert!(!is_dns1123_subdomain(".a"), "leading dot");
+        assert!(!is_dns1123_label("-a"), "leading dash");
+        assert!(!is_dns1123_label("a-"), "trailing dash");
+    }
+
+    // --- Security review M2: lossy, bounded line pump (byte fixtures) ---
+
+    async fn pump(data: &[u8]) -> (Vec<String>, Result<(), K8xError>) {
+        let mut out = Vec::new();
+        let r = pump_lines(data, |l| out.push(l.to_owned())).await;
+        (out, r)
+    }
+
+    #[tokio::test]
+    async fn pump_lines_is_lossy_and_strips_crlf() {
+        let mut data: Vec<u8> = b"plain\n".to_vec();
+        data.extend_from_slice(&[0xFF, 0xFE, b'\n']); // invalid UTF-8 line
+        data.extend_from_slice(b"crlf\r\n");
+        data.extend_from_slice(b"no-newline-at-eof");
+        let (out, r) = pump(&data).await;
+        assert!(
+            r.is_ok(),
+            "one non-UTF-8 byte must not kill the stream (M2): {r:?}"
+        );
+        assert_eq!(out.len(), 4, "all lines delivered: {out:?}");
+        assert_eq!(out[0], "plain");
+        assert_eq!(out[1], "\u{FFFD}\u{FFFD}", "lossy decode");
+        assert_eq!(out[2], "crlf", "\\r\\n stripped");
+        assert_eq!(out[3], "no-newline-at-eof", "last line without \\n");
+    }
+
+    #[tokio::test]
+    async fn pump_lines_caps_huge_line() {
+        let mut data = vec![b'x'; MAX_LINE_BYTES + 500];
+        data.push(b'\n');
+        data.extend_from_slice(b"after\n");
+        let (out, r) = pump(&data).await;
+        assert!(r.is_ok(), "{r:?}");
+        assert!(
+            out[0].ends_with(" …[truncated]"),
+            "oversized line is capped with suffix (M2): len={}",
+            out[0].len()
+        );
+        assert_eq!(out.last().map(String::as_str), Some("after"), "stream continues");
+        let xs: usize = out.iter().map(|l| l.chars().filter(|c| *c == 'x').count()).sum();
+        assert_eq!(xs, MAX_LINE_BYTES + 500, "no content silently dropped");
+        for l in &out {
+            assert!(
+                l.chars().count() <= MAX_LINE_BYTES + " …[truncated]".chars().count(),
+                "every emitted line stays within the cap"
+            );
+        }
+    }
+
+    // --- Security review L2: container choices are filtered ---
+
+    #[test]
+    fn container_choices_only_valid_labels_max_32() {
+        assert_eq!(
+            parse_container_choices("x choose one of: [api side-car9] y"),
+            Some(vec!["api".to_owned(), "side-car9".to_owned()])
+        );
+        assert_eq!(
+            parse_container_choices("choose one of: [a/b c]"),
+            None,
+            "invalid label → generic hint (L2)"
+        );
+        assert_eq!(parse_container_choices("choose one of: [UP]"), None);
+        assert_eq!(parse_container_choices("choose one of: []"), None);
+        let max = (0..32).map(|i| format!("c{i}")).collect::<Vec<_>>().join(" ");
+        assert!(
+            parse_container_choices(&format!("choose one of: [{max}]")).is_some(),
+            "32 names still listed"
+        );
+        let over = (0..33).map(|i| format!("c{i}")).collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            parse_container_choices(&format!("choose one of: [{over}]")),
+            None,
+            ">32 names → generic hint (L2)"
+        );
+    }
+
+    #[test]
+    fn multi_container_with_suspicious_names_falls_back_generic() {
+        let err = api_err(
+            400,
+            "BadRequest",
+            &format!(
+                "a container name must be specified for pod api-123, choose one of: [../../etc INJECT] {MARKER}"
+            ),
+        );
+        let e = map_log_error(&err, &req_for_err());
+        let msg = e.to_string();
+        assert!(!msg.contains("INJECT"), "untrusted names not echoed (L2): {msg}");
+        assert!(!msg.contains(MARKER), "body must not leak: {msg}");
     }
 }

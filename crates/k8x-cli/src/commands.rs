@@ -232,7 +232,7 @@ async fn run_logs(args: &[String]) -> i32 {
                 Ok(()) => EXIT_OK,
                 Err(e) => {
                     eprintln!("k8x logs failed: {e}");
-                    EXIT_RUNTIME
+                    logs_exit_code(&e)
                 }
             },
             signal = tokio::signal::ctrl_c() => match signal {
@@ -253,20 +253,37 @@ async fn run_logs(args: &[String]) -> i32 {
             Err(e) => {
                 // K8xError messages are already actionable (design.md table).
                 eprintln!("k8x logs failed: {e}");
-                EXIT_RUNTIME
+                logs_exit_code(&e)
             }
         }
     }
 }
 
+/// Exit code for a failed `k8x logs` run: name-validation failures
+/// ([`k8x_core::K8xError::Config`] from `stream_logs`, security review M1)
+/// are usage errors → exit 1; cluster/runtime failures → exit 3.
+fn logs_exit_code(e: &k8x_core::K8xError) -> i32 {
+    // STUB [red]: old behaviour — everything runtime.
+    let _ = e;
+    EXIT_RUNTIME
+}
+
 /// Print one log line. `println!` would panic when stdout is closed
 /// (`k8x logs pod | head`); the frozen `on_line: FnMut(&str)` callback cannot
-/// signal "stop", so a closed reader ends the process cleanly with exit 0 —
-/// the conventional CLI behaviour on EPIPE.
+/// signal "stop", so an unwritable stdout ends the process: BrokenPipe
+/// (closed reader) → exit 0, any other write error → stderr + exit 3 (L4).
 fn emit_log_line(line: &str) {
-    if writeln!(std::io::stdout().lock(), "{line}").is_err() {
-        std::process::exit(EXIT_OK);
+    if let Err(e) = writeln!(std::io::stdout().lock(), "{line}") {
+        std::process::exit(stdout_error_exit_code(e.kind()));
     }
+}
+
+/// BrokenPipe = reader went away (`| head`) — the conventional clean stop.
+/// Every other stdout failure is a runtime error (security review L4).
+fn stdout_error_exit_code(kind: std::io::ErrorKind) -> i32 {
+    // STUB [red]: old behaviour — always exit 0.
+    let _ = kind;
+    EXIT_OK
 }
 
 struct LogsArgs {
@@ -751,5 +768,45 @@ mod tests {
         assert!(parse_logs_args(&s(&["p", "--since", "xyz"])).is_err()); // bad number
         assert!(parse_logs_args(&s(&["p", "-n"])).is_err()); // missing value
         assert!(parse_logs_args(&s(&["p", "--bogus"])).is_err()); // unknown flag
+    }
+
+    // --- CS-04 security review ---
+
+    #[test]
+    fn logs_args_rejects_non_positive_since() {
+        // Security review L3: --since <= 0 is a usage error (exit 1).
+        assert!(parse_logs_args(&s(&["p", "--since", "0"])).is_err());
+        assert!(parse_logs_args(&s(&["p", "--since", "-5"])).is_err());
+        assert!(parse_logs_args(&s(&["p", "--since", "1"])).is_ok());
+    }
+
+    #[test]
+    fn logs_exit_code_maps_validation_to_usage() {
+        // Security review M1: invalid pod/namespace/container name (Config
+        // class from stream_logs) → exit 1; cluster errors → exit 3.
+        assert_eq!(
+            logs_exit_code(&k8x_core::K8xError::config("pod", "invalid pod name")),
+            EXIT_USAGE
+        );
+        assert_eq!(
+            logs_exit_code(&k8x_core::K8xError::K8s {
+                code: k8x_core::K8sErrorCode::NotFound,
+                reason: "NotFound".to_owned(),
+                hint: "check the name".to_owned(),
+            }),
+            EXIT_RUNTIME
+        );
+    }
+
+    #[test]
+    fn stdout_error_exit_codes() {
+        // Security review L4: only BrokenPipe exits 0; other write errors are
+        // runtime failures (exit 3).
+        assert_eq!(stdout_error_exit_code(std::io::ErrorKind::BrokenPipe), EXIT_OK);
+        assert_eq!(
+            stdout_error_exit_code(std::io::ErrorKind::PermissionDenied),
+            EXIT_RUNTIME
+        );
+        assert_eq!(stdout_error_exit_code(std::io::ErrorKind::Other), EXIT_RUNTIME);
     }
 }
