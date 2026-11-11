@@ -6,6 +6,54 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	appInfo: () => __TAURI_INVOKE<AppInfo>("app_info"),
+	/**
+	 *  List kubeconfig contexts (merged KUBECONFIG, kubectl parity).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Auth`]/[`IpcError::Config`] when the kubeconfig cannot be read.
+	 */
+	clusterListContexts: () => typedError<ContextInfo_Serialize[], IpcError>(__TAURI_INVOKE("cluster_list_contexts")),
+	/**
+	 *  Connect to a context (`None` = kubeconfig current-context) and register
+	 *  the connection in app state.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on a bad `context` argument; [`IpcError::Auth`] when
+	 *  the context is missing or credentials fail.
+	 */
+	clusterConnect: (context: string | null) => typedError<ClusterDto, IpcError>(__TAURI_INVOKE("cluster_connect", { context })),
+	/**
+	 *  Drop a connection (webview-side "disconnect"; sessions are Rust-owned).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an empty id; [`IpcError::NotFound`] when the
+	 *  cluster is not connected.
+	 */
+	clusterDisconnect: (clusterId: string) => typedError<null, IpcError>(__TAURI_INVOKE("cluster_disconnect", { clusterId })),
+	/**
+	 *  Snapshot of currently connected clusters — **infallible** by contract
+	 *  (design.md frozen, feature B10: no `Result`; reading an in-memory
+	 *  snapshot cannot fail).
+	 * 
+	 *  Note: the design.md sketch shows `state: tauri::State<'_, AppState>`, but
+	 *  tauri 2 rejects async commands that take references without returning
+	 *  `Result` (`AsyncCommandMustReturnResult`). `AppHandle` is the owned,
+	 *  wire-identical injection mechanism — same command name, no arguments,
+	 *  plain `Vec<ClusterDto>` return (bindings: `Promise<ClusterDto[]>`).
+	 */
+	clusterList: () => __TAURI_INVOKE<ClusterDto[]>("cluster_list"),
+	/**
+	 *  List pods of a connected cluster (`namespace` `None` → context default).
+	 * 
+	 *  The lock is held across the API call on purpose: one connection per
+	 *  cluster and UI-driven traffic is sequential; a real watch/cache lands in
+	 *  CS-06 (ADR-003).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on bad arguments; [`IpcError::NotFound`] when the
+	 *  cluster is not connected; [`IpcError::K8s`] on API failures (RBAC hint).
+	 */
+	resourceListPods: (clusterId: string, namespace: string | null, labelSelector: string | null) => typedError<PodRow_Serialize[], IpcError>(__TAURI_INVOKE("resource_list_pods", { clusterId, namespace, labelSelector })),
 };
 
 /** Events */
@@ -27,7 +75,123 @@ export type AppReady = {
 	version: string,
 };
 
+/**  Connected-cluster summary sent to the UI (no credentials, no client data). */
+export type ClusterDto = {
+	id: string,
+	contextName: string,
+	defaultNamespace: string,
+};
+
+/**
+ *  Flattened, **non-sensitive** view of one kubeconfig context.
+ * 
+ *  `user` is the AuthInfo *name* (a reference), never a credential.
+ */
+export type ContextInfo = ContextInfo_Serialize | ContextInfo_Deserialize;
+
+/**
+ *  Flattened, **non-sensitive** view of one kubeconfig context.
+ * 
+ *  `user` is the AuthInfo *name* (a reference), never a credential.
+ */
+export type ContextInfo_Deserialize = {
+	/**  Context name (unique within the merged kubeconfig). */
+	name: string,
+	/**  Whether this is the `current-context`. */
+	current: boolean,
+	/**  Referenced cluster name (may not resolve — see `server`). */
+	cluster: string,
+	/**  API server URL, `None` when the referenced cluster is missing. */
+	server?: string | null,
+	/**  Default namespace from the context, if set. */
+	namespace?: string | null,
+	/**  Referenced user (AuthInfo) name — a reference, not a credential. */
+	user?: string | null,
+};
+
+/**
+ *  Flattened, **non-sensitive** view of one kubeconfig context.
+ * 
+ *  `user` is the AuthInfo *name* (a reference), never a credential.
+ */
+export type ContextInfo_Serialize = {
+	/**  Context name (unique within the merged kubeconfig). */
+	name: string,
+	/**  Whether this is the `current-context`. */
+	current: boolean,
+	/**  Referenced cluster name (may not resolve — see `server`). */
+	cluster: string,
+	/**  API server URL, `None` when the referenced cluster is missing. */
+	server: string | null,
+	/**  Default namespace from the context, if set. */
+	namespace: string | null,
+	/**  Referenced user (AuthInfo) name — a reference, not a credential. */
+	user: string | null,
+};
+
+export type IpcError = 
+/**  Authentication/kubeconfig-access problem (expired token, exec plugin). */
+{ kind: "auth"; message: string } | 
+/**  Config file problem (path + message). */
+{ kind: "config"; path: string; message: string } | 
+/**  Kubernetes API error (numeric code + reason token + actionable hint). */
+{ kind: "k8s"; code: number; reason: string; hint: string } | 
+/**  Referenced cluster is not connected. */
+{ kind: "notFound"; message: string } | 
+/**  IPC payload failed validation at the boundary (names the field). */
+{ kind: "invalid"; message: string };
+
+/**  kubectl-style pod table row (safe presentation DTO). */
+export type PodRow = PodRow_Serialize | PodRow_Deserialize;
+
+/**  kubectl-style pod table row (safe presentation DTO). */
+export type PodRow_Deserialize = {
+	name: string,
+	namespace: string,
+	/**  "ready/total" containers, e.g. `"1/2"`. */
+	ready: string,
+	/**  kubectl-style status: Terminating > waiting reason > phase (+reason). */
+	status: string,
+	restarts: number,
+	/**
+	 *  CS-05: specta forbids exporting BigInt-family types (i64) to TS; the
+	 *  override keeps the JSON wire value identical (`ageSecs: number|null`)
+	 *  while making `just gen-types` succeed. Rust logic keeps `i64`.
+	 */
+	ageSecs?: number | null,
+	ip?: string | null,
+	node?: string | null,
+};
+
+/**  kubectl-style pod table row (safe presentation DTO). */
+export type PodRow_Serialize = {
+	name: string,
+	namespace: string,
+	/**  "ready/total" containers, e.g. `"1/2"`. */
+	ready: string,
+	/**  kubectl-style status: Terminating > waiting reason > phase (+reason). */
+	status: string,
+	restarts: number,
+	/**
+	 *  CS-05: specta forbids exporting BigInt-family types (i64) to TS; the
+	 *  override keeps the JSON wire value identical (`ageSecs: number|null`)
+	 *  while making `just gen-types` succeed. Rust logic keeps `i64`.
+	 */
+	ageSecs: number | null,
+	ip: string | null,
+	node: string | null,
+};
+
 /* Tauri Specta runtime */
+async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
+    try {
+        return { status: "ok", data: await result };
+    } catch (e) {
+        if (e instanceof Error) throw e;
+        return { status: "error", error: e as any };
+    }
+}
+
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
 
 type EventEmitTo<T> = [T] extends [null] ? (target: __TAURI_EVENT.EventTarget | string) => Promise<void> : (target: __TAURI_EVENT.EventTarget | string, payload: T) => Promise<void>;
