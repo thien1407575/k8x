@@ -133,7 +133,7 @@ Alternative flows:
 
 **Metrics failures are never `IpcError`** (design.md §Lệch #3; ipc-contract.md §17.3): they arrive as `sample`/`state` = `unavailable {reason, hint}` while requests/limits still show.
 
-Frozen reason labels (design.md §TypeScript; pinned by `usage.test.ts › reasonLabel`; ui-shell.md §16.3):
+Frozen reason labels (design.md §TypeScript; pinned by `usage.test.ts › reasonLabel`; ui-shell.md §17.3):
 
 | reason | label |
 |---|---|

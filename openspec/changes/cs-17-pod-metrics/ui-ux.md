@@ -2,11 +2,11 @@
 
 > **Gate scope: A only** (design.md Q8, architect ruling). This document covers the pure display contract of `ui/src/lib/metrics/usage.ts`, the adapters `api.podUsage`/`podUsageList` (`ui/src/lib/api.ts`), the mock fixtures, and `RefreshGate` pacing — the copy already pinned by `ui/src/lib/metrics/usage.test.ts` and `ui/src/lib/api.metrics.test.ts`. **Step A renders no new pixels**: no component changes are allowed (tasks.md §Allowed files A). Step B (inspector Usage section, optional CPU/MEM columns, App wiring) is described only as §9.1 "planned, not in gate A" and gets its own addendum + design re-review after CS-08a merges.
 >
-> Shell references (cite, do not redefine — ui-shell.md §13): layout §2, activity model §3, table rules §5.3, keybindings §6.3, state matrix §7 (`metrics-unavailable` row), untrusted rendering §9, a11y §10; CS-17 specifics: ui-shell.md §16, ipc-contract.md §5.2/§6.3/§17. Visual reference: `docs/vi/design/k8x-ui-demo.html` (draft direction only — ui-shell.md §1: doc + DECISIONS win over demo). Frozen copy/behaviour source: `openspec/changes/cs-17-pod-metrics/design.md` §TypeScript + the two vitest files; feature behaviour: `feature.md` B29–B40.
+> Shell references (cite, do not redefine — ui-shell.md §13): layout §2, activity model §3, table rules §5.3, keybindings §6.3, state matrix §7 (`metrics-unavailable` row), untrusted rendering §9, a11y §10; CS-17 specifics: ui-shell.md §17, ipc-contract.md §5.2/§6.3/§17. Visual reference: `docs/vi/design/k8x-ui-demo.html` (draft direction only — ui-shell.md §1: doc + DECISIONS win over demo). Frozen copy/behaviour source: `openspec/changes/cs-17-pod-metrics/design.md` §TypeScript + the two vitest files; feature behaviour: `feature.md` B29–B40.
 
 ## 1. Placement
 
-- **No new activity, view, panel, or keybinding in Gate A.** The change's eventual surfaces are the pods table columns and the inspector (ui-shell.md §5.2 row "Pod resource usage (metrics-server)", P1, CS-17; §16) — both Step B.
+- **No new activity, view, panel, or keybinding in Gate A.** The change's eventual surfaces are the pods table columns and the inspector (ui-shell.md §5.2 row "Pod resource usage (metrics-server)", P1, CS-17; §17) — both Step B.
 - What Gate A ships is the **display contract** those surfaces will consume:
   - `ui/src/lib/metrics/usage.ts` — pure helpers (no React, no Tauri): formatting, reason/sample labels, `usageCell`, `usageKey`/`indexUsage`, `RefreshGate`.
   - `ui/src/lib/api.ts` — `podUsage` / `podUsageList` adapters over IPC `resource_pod_usage` / `resource_pod_usage_list` (ipc-contract.md §17); the only module that touches Tauri (DECISIONS #14).
@@ -152,7 +152,7 @@ State matrix authority: ui-shell.md §7 — row `metrics-unavailable`: **"—" +
 - Unavailable: §2.3/§2.5/§2.8 — `—` + frozen reason label + hint. Hint contract (feature.md B6): static, actionable, ≥10 chars; `forbidden` names `metrics.k8s.io` + `RBAC`; `metricsApiUnavailable` names `metrics-server`; never server text. Frozen mock hint: `metrics.k8s.io is not served — install metrics-server (kind: add --kubelet-insecure-tls) and retry` (fixtures.ts).
 - Stale (>300 s): numbers hidden, `sample too old` (Q6 ruling; §2.5). Future sample: age 0, still shown (feature.md B11).
 - Requests/limits from the spec keep showing even when usage is unavailable (feature.md B9; spec.md) — rendering belongs to Step B, the payload contract is Gate A.
-- Sort/truncation display: `truncated` flags exist on the wire (>2000 items / >64 rows); how they render is Step B (column mechanics = CS-06b-1, ui-shell.md §16.2).
+- Sort/truncation display: `truncated` flags exist on the wire (>2000 items / >64 rows); how they render is Step B (column mechanics = CS-06b-1, ui-shell.md §15).
 
 ### 4.4 error per IpcError kind
 
@@ -196,7 +196,7 @@ Gate A interaction is the **programmatic refresh contract** (no mouse/keyboard s
    dispose() from any state ──▶ DISPOSED  (tryStart always false, permanent)
 ```
 
-- Keyboard: **no new bindings**. When Step B wires the views, manual refresh uses the existing `workbench.refresh` (`r`, when `tableFocus` — ui-shell.md §6.3) through `tryStart(true)`; automatic refresh runs only while the view is visible (ui-shell.md §16.4). Nothing to register in Gate A.
+- Keyboard: **no new bindings**. When Step B wires the views, manual refresh uses the existing `workbench.refresh` (`r`, when `tableFocus` — ui-shell.md §6.3) through `tryStart(true)`; automatic refresh runs only while the view is visible (ui-shell.md §17.4). Nothing to register in Gate A.
 - Focus order / selection / context menu: unchanged shell behaviour (ui-shell.md §3/§6); no Gate A surface.
 
 ## 6. Accessibility
@@ -242,4 +242,4 @@ Out of scope for Gate A (feature.md §8): any component/CSS change, inspector/ta
 
 ### 9.1 Step B — planned, not in gate A
 
-After CS-08a merges and this branch rebases (tasks.md steps 11–14), the designer writes a **ui-ux.md addendum** and Claude re-reviews `design-review.md` against the new SHA before any Step B code. Scope, already outlined by design.md §"Bước B" and ui-shell.md §16 (not re-specified here): a "Usage" section in the inspector (per-container usage | request | limit | % req | % lim + pod total, source/sample-time line, sidecar label, shared refresh), optional `CPU (metrics-server)` / `MEM (metrics-server)` table columns using the CS-06b-1 column mechanism (default visible when the list is `available`; Q7: hidden + one-time notice when the cluster has no metrics-server), and App wiring of `podUsageList` + `RefreshGate`. Component identifiers, props, testids, layout mockups and per-state screenshots (EVD-cs-17-2/3) are **frozen in that addendum**, not here — this document invents none.
+After CS-08a merges and this branch rebases (tasks.md steps 11–14), the designer writes a **ui-ux.md addendum** and Claude re-reviews `design-review.md` against the new SHA before any Step B code. Scope, already outlined by design.md §"Bước B" and ui-shell.md §17 (not re-specified here): a "Usage" section in the inspector (per-container usage | request | limit | % req | % lim + pod total, source/sample-time line, sidecar label, shared refresh), optional `CPU (metrics-server)` / `MEM (metrics-server)` table columns using the CS-06b-1 column mechanism (default visible when the list is `available`; Q7: hidden + one-time notice when the cluster has no metrics-server), and App wiring of `podUsageList` + `RefreshGate`. Component identifiers, props, testids, layout mockups and per-state screenshots (EVD-cs-17-2/3) are **frozen in that addendum**, not here — this document invents none.

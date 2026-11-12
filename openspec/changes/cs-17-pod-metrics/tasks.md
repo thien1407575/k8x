@@ -23,7 +23,7 @@ UI (Zone C):
 - `ui/src/App.tsx` — truyền `loadUsage={podUsage}`; vòng `podUsageList` + `RefreshGate` cho view pods live
 - `ui/src/index.css` (chỉ token nếu cần — không hex)
 
-Planner / design-gate scope (không phải implementer): `docs/vi/TASKS.md` (dòng CS-17), `docs/vi/design/ipc-contract.md` (§5.2, §6.3, §17), `docs/vi/design/ui-shell.md` (§16), `feature.md` + `ui-ux.md` (designer), `design-review.md` (Claude).
+Planner / design-gate scope (không phải implementer): `docs/vi/TASKS.md` (dòng CS-17), `docs/vi/design/ipc-contract.md` (§5.2, §6.3, §17), `docs/vi/design/ui-shell.md` (§17), `feature.md` + `ui-ux.md` (designer), `design-review.md` (Claude).
 
 ## READ-ONLY (acceptance tests — không sửa, không skip; test-integrity chặn)
 
