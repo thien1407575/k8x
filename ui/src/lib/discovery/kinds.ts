@@ -29,7 +29,12 @@
  *   no match → excluded. Order: score, then tie order = built-in first,
  *   lowercased kind ascending, group ascending. At most `limit` results.
  *   Budget (UXR-28 #5): < 50 ms per query over ≥ 300 kinds after the index
- *   is built (tested with 3 000).
+ *   is built (tested with 3 000). Implementation rule (keeps the budget and
+ *   makes the tie order deterministic): `buildKindIndex` precomputes the
+ *   lowercased match keys and stores `entries` already sorted in tie order;
+ *   comparisons use plain code-unit `<` on lowercased strings, never
+ *   `localeCompare`; a query only buckets entries by score (stable, tie
+ *   order preserved) — no per-query sort of thousands of entries.
  * - `resolveResource(index, token)` — kubectl resource grammar,
  *   case-insensitive, trimmed; `[]` when nothing matches:
  *   1. token with `/` → exact `byKey` lookup;
