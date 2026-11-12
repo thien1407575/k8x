@@ -24,5 +24,7 @@ Reviewer: Claude (architect), per DECISIONS #28. **Scope: Step A only** (ruling 
 
 Rebase note (Claude, 2026-11-13): rebased onto integration f7bf9e1 (CS-06b-1 + CS-08a merged); `git range-diff` 5e95635 = caa4bf1 (identical), then 8e126a6 only renumbers ui-shell references (CS-17 = §17; CS-06b-1 column mechanics = §15) — approval carried over. Step B may now be planned (CS-08a merged).
 
+Rebase note 2 (Claude, 2026-11-13): rebased onto integration 5510717 (kube default-retry fix); `git range-diff` 8e126a6 = 99bf5bc — approval carried over.
+
 VERDICT: APPROVED
-Reviewed-Commit: 8e126a61be1c98fa68c459cfed0867ae03318102
+Reviewed-Commit: 99bf5bccad0f37d9ea7de987c59d920dd40c918f
