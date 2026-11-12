@@ -123,7 +123,9 @@ describe("reasonLabel", () => {
     expect(new Set(labels).size).toBe(ALL.length);
     for (const l of labels) {
       expect(l.length).toBeGreaterThan(5);
-      expect(l).not.toMatch(/\d/);
+      // No numeric codes in labels; the API group NAME `metrics.k8s.io` is
+      // allowed (architect ruling — it is pinned verbatim for `forbidden`).
+      expect(l.replaceAll("metrics.k8s.io", "")).not.toMatch(/\d/);
     }
   });
 
