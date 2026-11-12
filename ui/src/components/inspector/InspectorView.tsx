@@ -42,22 +42,375 @@
  *   (sanitized) and rendered as React text nodes — never raw HTML (ESLint-enforced);
  * - unmount while loading → no state update.
  */
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
 import type { PodDescribe } from "../../lib/api";
+import {
+  displayText,
+  envSourceText,
+  podOfInspectorTarget,
+  quantityOf,
+  qosText,
+  stateText,
+} from "../../lib/inspect/inspect";
+import { statusTone, type StatusTone } from "../PodsTable";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
 
 type InspectorViewProps = {
   activity: Activity;
   loadDescribe: LoadDescribe;
+  /**
+   * CS-08a `d` (design.md §InspectorView): App bumps this token for the tab
+   * the key targeted; the region takes DOM focus when it changes (or on
+   * mount with a token) — even while the first load is still pending.
+   */
+  focusToken?: number;
 };
 
-export default function InspectorView({ activity, loadDescribe }: InspectorViewProps) {
-  // STUB (CS-08a [red]) — implementer: see file header.
-  void loadDescribe;
+/** Local 24 h `HH:MM:SS` of the last successful load (DECISIONS #30). */
+function clockTime(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/**
+ * Error frame text (ui-ux S5/S6): `k8s` → `reason — hint` (static tokens
+ * from `map_kube_error`, never the apiserver body); every other kind →
+ * `message` verbatim; anything unrecognised → a static fallback.
+ */
+function errorText(err: unknown): string {
+  if (typeof err === "object" && err !== null) {
+    const e = err as { kind?: unknown; reason?: unknown; hint?: unknown; message?: unknown };
+    if (e.kind === "k8s") {
+      const reason = typeof e.reason === "string" ? e.reason : "Error";
+      const hint = typeof e.hint === "string" ? e.hint : "";
+      return hint === "" ? reason : `${reason} — ${hint}`;
+    }
+    if (typeof e.message === "string") return e.message;
+  }
+  return "Unexpected error";
+}
+
+/** Status value colour (D3: the text itself always carries the state). */
+const STATUS_CLASS: Record<StatusTone, string> = {
+  ok: "text-ok",
+  warn: "text-warn",
+  err: "text-err",
+  info: "text-info",
+  muted: "text-muted",
+};
+
+/** S2 — content-shaped skeleton, static bars (reduced-motion safe). */
+function InspectorSkeleton() {
   return (
-    <div data-testid="inspector-view-stub" className="p-3 text-xs text-muted">
-      Inspector · {activity.target}
+    <div data-testid="inspector-skeleton" aria-hidden="true" className="flex flex-col gap-2.5 p-3">
+      {Array.from({ length: 6 }, (_, row) => (
+        <div key={row} className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3">
+          <div className="h-4 rounded bg-panel2" />
+          <div className="h-4 rounded bg-panel2" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** S5/S6/S7 — one error frame for every failure, with Retry. */
+function ErrorFrame({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return (
+    <div
+      data-testid="inspector-error"
+      role="alert"
+      className="m-3 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs"
+    >
+      <p className="font-medium text-err">⚠ {displayText(text)}</p>
+      <div className="mt-3 flex justify-end">
+        <button
+          type="button"
+          data-testid="inspector-retry"
+          onClick={onRetry}
+          className="rounded border border-border bg-panel px-3 py-1 text-fg hover:text-accent"
+        >
+          Retry
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default function InspectorView({ activity, loadDescribe, focusToken }: InspectorViewProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [data, setData] = useState<PodDescribe | null>(null);
+  const [fetchedAt, setFetchedAt] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  // Bumped by Retry/Refresh to re-run the load effect (same activity args).
+  const [loadTick, setLoadTick] = useState(0);
+  const reload = useCallback(() => setLoadTick((t) => t + 1), []);
+
+  const { clusterId, namespace, target } = activity;
+  const pod = podOfInspectorTarget(target);
+
+  // Mount → ONE load; Retry/Refresh re-run it. The per-run `alive` flag
+  // discards results after unmount (or after a newer load superseded this
+  // one) — no state update on an unmounted view.
+  useEffect(() => {
+    if (pod === null) return; // unsupported target: error frame, zero calls
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    loadDescribe(clusterId, namespace, pod).then(
+      (d) => {
+        if (!alive) return;
+        setData(d);
+        setFetchedAt(Date.now());
+        setLoading(false);
+      },
+      (err: unknown) => {
+        if (!alive) return;
+        setError(err);
+        setLoading(false);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [clusterId, namespace, pod, loadDescribe, loadTick]);
+
+  // `d` moves DOM focus into the region — even mid-load (root always exists).
+  useEffect(() => {
+    if (focusToken !== undefined && focusToken > 0) rootRef.current?.focus();
+  }, [focusToken]);
+
+  let body: ReactNode;
+  if (pod === null) {
+    body = <ErrorFrame text="Unsupported inspector target" onRetry={reload} />;
+  } else if (error !== null) {
+    body = <ErrorFrame text={errorText(error)} onRetry={reload} />;
+  } else if (data === null) {
+    body = <InspectorSkeleton />;
+  } else {
+    body = (
+      <div className="flex flex-col gap-3 p-3 text-xs">
+        {/* Header: pod identity + Refresh + source/time label (S3/S4). */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="mono truncate text-sm font-semibold" title={data.name}>
+              {displayText(data.name)}
+            </h2>
+            <p className="text-muted">{displayText(data.namespace)}</p>
+          </div>
+          <button
+            type="button"
+            data-testid="inspector-refresh"
+            disabled={loading}
+            onClick={reload}
+            className="shrink-0 rounded border border-border px-2 py-0.5 text-muted hover:text-accent disabled:opacity-50"
+          >
+            {loading ? "⟳ Refreshing…" : "⟳ Refresh"}
+          </button>
+        </div>
+        {fetchedAt !== null && (
+          <p data-testid="inspector-fetched" className="text-muted">
+            Fetched {clockTime(fetchedAt)} · source: kube API
+          </p>
+        )}
+
+        {/* Summary (S3 order; optional DTO fields below the frozen six). */}
+        <div className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1">
+          <span className="text-muted">Status</span>
+          <span data-testid="inspector-status" className={`font-medium ${STATUS_CLASS[statusTone(data.status)]}`}>
+            {displayText(data.status)}
+          </span>
+          <span className="text-muted">QoS</span>
+          <span data-testid="inspector-qos">{qosText(data.qosClass)}</span>
+          <span className="text-muted">Node</span>
+          <span data-testid="inspector-node">{displayText(data.node)}</span>
+          <span className="text-muted">Pod IP</span>
+          <span data-testid="inspector-pod-ip" className="mono">
+            {displayText(data.podIp)}
+          </span>
+          <span className="text-muted">Controlled by</span>
+          <span data-testid="inspector-controlled-by">
+            {data.controlledBy === null
+              ? "—"
+              : `${displayText(data.controlledBy.kind)}/${displayText(data.controlledBy.name)}`}
+          </span>
+          <span className="text-muted">Service account</span>
+          <span data-testid="inspector-service-account">{displayText(data.serviceAccount)}</span>
+          <span className="text-muted">Phase</span>
+          <span>{displayText(data.phase)}</span>
+          <span className="text-muted">Host IP</span>
+          <span className="mono">{displayText(data.hostIp)}</span>
+          <span className="text-muted">Priority</span>
+          <span>{displayText(data.priorityClass)}</span>
+          <span className="text-muted">Created</span>
+          <span className="mono">{displayText(data.createdAt)}</span>
+        </div>
+
+        {/* Containers — DTO order: main → init → ephemeral (B7). */}
+        {data.containers.map((c) => (
+          <section
+            key={c.name}
+            data-testid={`inspector-container-${c.name}`}
+            className="rounded border border-border bg-panel/50 p-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="mono text-sm font-semibold">
+                {displayText(c.name)}
+                {c.kind === "init" ? " (init)" : c.kind === "ephemeral" ? " (ephemeral)" : ""}
+              </h3>
+              {c.oomKilled && (
+                <span
+                  data-testid={`inspector-oom-${c.name}`}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-err/40 bg-err/10 px-1.5 py-0.5 font-medium text-err"
+                >
+                  <span aria-hidden="true">⚠</span> OOMKilled
+                </span>
+              )}
+            </div>
+            <div className="mt-1.5">
+              <span className="text-muted">Image </span>
+              <span className="mono break-all">{displayText(c.image)}</span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>{stateText(c.state)}</span>
+              <span className="text-muted">Ready {c.ready ? "true" : "false"}</span>
+              <span>Restarts {c.restartCount}</span>
+            </div>
+            {c.lastState !== null && (
+              <div className="mt-1 text-muted">Last: {stateText(c.lastState)}</div>
+            )}
+
+            {/* Requests/limits — raw quantities, `—` when unset (never 0). */}
+            <div className="mt-2 grid grid-cols-[5.5rem_1fr_1fr] gap-x-3 gap-y-0.5">
+              <span className="text-muted">Resources</span>
+              <span className="text-muted">CPU</span>
+              <span className="text-muted">Memory</span>
+              <span className="text-muted">Requests</span>
+              <span data-testid={`inspector-req-${c.name}-cpu`} className="mono">
+                {quantityOf(c.resources.requests, "cpu")}
+              </span>
+              <span data-testid={`inspector-req-${c.name}-memory`} className="mono">
+                {quantityOf(c.resources.requests, "memory")}
+              </span>
+              <span className="text-muted">Limits</span>
+              <span data-testid={`inspector-lim-${c.name}-cpu`} className="mono">
+                {quantityOf(c.resources.limits, "cpu")}
+              </span>
+              <span data-testid={`inspector-lim-${c.name}-memory`} className="mono">
+                {quantityOf(c.resources.limits, "memory")}
+              </span>
+            </div>
+
+            {c.ports.length > 0 && (
+              <div className="mt-1.5">
+                <span className="text-muted">Ports </span>
+                {c.ports.map((p, i) => (
+                  <span key={`${p.containerPort}-${p.protocol ?? ""}-${p.name ?? ""}-${i}`} className="mono">
+                    {i > 0 ? ", " : ""}
+                    {p.name !== null ? `${displayText(p.name)} ` : ""}
+                    {p.containerPort}/{displayText(p.protocol ?? "TCP")}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {c.env.length > 0 && (
+              <div className="mt-1.5">
+                <span className="text-muted">Env</span>
+                <ul data-testid={`inspector-env-${c.name}`} className="mt-0.5 flex flex-col gap-0.5">
+                  {c.env.map((v, i) => (
+                    <li key={`${v.name}-${i}`} className="mono break-all">
+                      {displayText(v.name)}: {envSourceText(v)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {c.envFrom.length > 0 && (
+              <div className="mt-1.5">
+                <span className="text-muted">Env from</span>
+                <ul className="mt-0.5 flex flex-col gap-0.5">
+                  {c.envFrom.map((f, i) => (
+                    <li key={`${f.kind}-${f.name}-${i}`} className="mono break-all">
+                      all keys of {f.kind === "secret" ? "secret" : "configmap"} {displayText(f.name)}
+                      {f.prefix !== null && f.prefix !== "" ? ` (prefix ${displayText(f.prefix)})` : ""}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+        ))}
+
+        {data.conditions.length > 0 && (
+          <section>
+            <h3 className="font-medium text-muted">Conditions</h3>
+            <div data-testid="inspector-conditions" className="mt-0.5 flex flex-col gap-0.5">
+              {data.conditions.map((cond, i) => (
+                <div key={`${cond.type}-${i}`}>
+                  {displayText(cond.type)} · {displayText(cond.status)} ·{" "}
+                  {cond.reason === null ? "—" : displayText(cond.reason)}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {data.labels.length > 0 && (
+          <section>
+            <h3 className="font-medium text-muted">Labels</h3>
+            <div data-testid="inspector-labels" className="mono mt-0.5 flex flex-col gap-0.5 break-all">
+              {data.labels.map((kv, i) => (
+                <div key={`${kv.key}-${i}`}>
+                  {displayText(kv.key)}={displayText(kv.value)}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {data.annotations.length > 0 && (
+          <section>
+            <h3 className="font-medium text-muted">Annotations</h3>
+            <div data-testid="inspector-annotations" className="mono mt-0.5 flex flex-col gap-0.5 break-all">
+              {data.annotations.map((kv, i) => (
+                <div key={`${kv.key}-${i}`}>
+                  {displayText(kv.key)}={displayText(kv.value)}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {data.lastAppliedBytes !== null && (
+          <p data-testid="inspector-last-applied" className="text-muted">
+            last-applied-configuration omitted ({data.lastAppliedBytes} bytes)
+          </p>
+        )}
+        {data.truncated && (
+          <p data-testid="inspector-truncated" role="status" className="text-warn">
+            Payload truncated — some entries were cut to fit the describe bounds.
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      data-testid="inspector-view"
+      role="region"
+      aria-label={`Inspector · ${target}`}
+      tabIndex={-1}
+      aria-busy={loading}
+      className="flex min-h-0 flex-1 flex-col overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
+    >
+      {body}
     </div>
   );
 }
