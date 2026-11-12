@@ -123,22 +123,31 @@ pub async fn stream_log_lines(
     max_line_bytes: usize,
     tx: mpsc::Sender<LogLine>,
 ) -> Result<(), K8xError> {
+    let reader = open_log_stream(conn, req).await?;
+    pump_log_lines(reader, req.timestamps, max_line_bytes, &tx).await
+}
+
+/// Validate the names and open the log stream, returning the byte reader
+/// (CS-15: lets the IPC pump observe startup success/failure separately from
+/// the line flow — the first Channel event is `live` only once this returns
+/// `Ok`). Same validation and error mapping as [`stream_log_lines`].
+///
+/// # Errors
+/// Invalid names ([`K8xError::Config`], before any request); startup API
+/// errors mapped like CS-04.
+pub async fn open_log_stream(
+    conn: &ClusterConnection,
+    req: &LogRequest,
+) -> Result<impl AsyncBufRead + Unpin, K8xError> {
     // M1: validate BEFORE any request is built (no path/query injection).
     check_log_request(req)?;
-    // A zero cap would loop forever emitting empty chunks; clamp like
-    // CreditWindow::new (never a dead stream).
-    let cap = max_line_bytes.max(1);
-
     let pods: Api<Pod> = Api::namespaced(conn.client().clone(), &req.namespace);
     let params = log_params(req);
     // Startup errors (404 pod, 400 multi-container/--previous, 401/403 RBAC)
     // surface here, before any byte is streamed — mapped like CS-04.
-    let reader = pods
-        .log_stream(&req.pod, &params)
+    pods.log_stream(&req.pod, &params)
         .await
-        .map_err(|e| map_log_error(&e, req))?;
-
-    pump_ipc_lines(reader, req.timestamps, cap, &tx).await
+        .map_err(|e| map_log_error(&e, req))
 }
 
 /// Suffix marking a non-final chunk of an over-cap line (same contract as
@@ -155,15 +164,18 @@ const TRUNCATED_SUFFIX: &str = " …[truncated]";
 ///
 /// Returns `Ok(())` on EOF or when the receiver is dropped (session stopped);
 /// a mid-stream transport failure maps to [`interrupted`].
-async fn pump_ipc_lines<R>(
+pub async fn pump_log_lines<R>(
     mut reader: R,
     timestamps: bool,
-    cap: usize,
+    max_line_bytes: usize,
     tx: &mpsc::Sender<LogLine>,
 ) -> Result<(), K8xError>
 where
     R: AsyncBufRead + Unpin,
 {
+    // A zero cap would loop forever emitting empty chunks; clamp like
+    // CreditWindow::new (never a dead stream).
+    let cap = max_line_bytes.max(1);
     // +2 leaves room for a `\r\n` terminator on a line of exactly the cap,
     // so such a line is still recognised as complete (no spurious suffix).
     let read_cap = (cap + 2) as u64;
