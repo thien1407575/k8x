@@ -159,6 +159,10 @@ export const commands = {
 	 *  transport, timeout or decode failures (sanitized, never a body).
 	 */
 	resourceDescribePod: (clusterId: string, namespace: string, pod: string) => typedError<PodDescribe_Serialize, IpcError>(__TAURI_INVOKE("resource_describe_pod", { clusterId, namespace, pod })),
+	/**  Usage of one pod for the inspector (spec requests/limits + metrics-server sample). */
+	resourcePodUsage: (clusterId: string, namespace: string, pod: string) => typedError<PodUsage_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_usage", { clusterId, namespace, pod })),
+	/**  Usage totals for the pods table (metrics-server only). */
+	resourcePodUsageList: (request: PodUsageListRequest_Deserialize) => typedError<PodUsageList_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_usage_list", { request })),
 };
 
 /** Events */
@@ -308,6 +312,9 @@ export type ContainerResources = {
 	limits: ResourceQuantity[],
 };
 
+/**  Row kind: regular container or native sidecar (labelled, UXR-30 #3). */
+export type ContainerRole = "main" | "sidecar";
+
 /**  Flattened container state (current or last). */
 export type ContainerStateInfo = ContainerStateInfo_Serialize | ContainerStateInfo_Deserialize;
 
@@ -339,6 +346,20 @@ export type ContainerStateInfo_Serialize = {
 	startedAt: string | null,
 	/**  terminated only. */
 	finishedAt: string | null,
+};
+
+export type ContainerUsage = ContainerUsage_Serialize | ContainerUsage_Deserialize;
+
+export type ContainerUsage_Deserialize = {
+	name: string,
+	role: ContainerRole,
+	figures: UsageFigures_Deserialize,
+};
+
+export type ContainerUsage_Serialize = {
+	name: string,
+	role: ContainerRole,
+	figures: UsageFigures_Serialize,
 };
 
 /**
@@ -562,10 +583,45 @@ export type LogsStartRequest_Serialize = {
 	sinceSeconds: number | null,
 };
 
+/**  List-level state. */
+export type MetricsListState = { state: "available" } | { state: "unavailable"; reason: UnavailableReason; hint: string };
+
+/**  One pod's sample state. */
+export type MetricsSample = MetricsSample_Serialize | MetricsSample_Deserialize;
+
+/**  One pod's sample state. */
+export type MetricsSample_Deserialize = { state: "available"; 
+/**  RFC 3339, as sent by metrics-server (validated). */
+timestamp: string; windowSecs?: number | null; 
+/**  `now − timestamp` at fetch time (≥ 0). */
+ageSecs: number } | { state: "unavailable"; reason: UnavailableReason; hint: string };
+
+/**  One pod's sample state. */
+export type MetricsSample_Serialize = { state: "available"; 
+/**  RFC 3339, as sent by metrics-server (validated). */
+timestamp: string; windowSecs: number | null; 
+/**  `now − timestamp` at fetch time (≥ 0). */
+ageSecs: number } | { state: "unavailable"; reason: UnavailableReason; hint: string };
+
 /**  Controlling owner reference (`controller: true`). */
 export type OwnerInfo = {
 	kind: string,
 	name: string,
+};
+
+/**  Whole percentages (may exceed 100). `None` = not computable. */
+export type Percentages = Percentages_Serialize | Percentages_Deserialize;
+
+/**  Whole percentages (may exceed 100). `None` = not computable. */
+export type Percentages_Deserialize = {
+	cpu?: number | null,
+	memory?: number | null,
+};
+
+/**  Whole percentages (may exceed 100). `None` = not computable. */
+export type Percentages_Serialize = {
+	cpu: number | null,
+	memory: number | null,
 };
 
 /**  Picker data for one pod. */
@@ -765,6 +821,96 @@ export type PodUpsert_Serialize = {
 	row: PodRow_Serialize,
 };
 
+/**  Inspector payload of `resource_pod_usage`. */
+export type PodUsage = PodUsage_Serialize | PodUsage_Deserialize;
+
+/**  Table payload of `resource_pod_usage_list`. */
+export type PodUsageList = PodUsageList_Serialize | PodUsageList_Deserialize;
+
+/**  Arguments of `resource_pod_usage_list`. */
+export type PodUsageListRequest = PodUsageListRequest_Serialize | PodUsageListRequest_Deserialize;
+
+/**  Arguments of `resource_pod_usage_list`. */
+export type PodUsageListRequest_Deserialize = {
+	clusterId: string,
+	/**  `None` + `all_namespaces == false` → the connection's default namespace. */
+	namespace?: string | null,
+	/**  `true` requires `namespace == None` (else `Invalid` naming `allNamespaces`). */
+	allNamespaces: boolean,
+	labelSelector?: string | null,
+};
+
+/**  Arguments of `resource_pod_usage_list`. */
+export type PodUsageListRequest_Serialize = {
+	clusterId: string,
+	/**  `None` + `all_namespaces == false` → the connection's default namespace. */
+	namespace: string | null,
+	/**  `true` requires `namespace == None` (else `Invalid` naming `allNamespaces`). */
+	allNamespaces: boolean,
+	labelSelector: string | null,
+};
+
+/**  Table payload of `resource_pod_usage_list`. */
+export type PodUsageList_Deserialize = {
+	source: UsageSource,
+	state: MetricsListState,
+	items: PodUsageSummary_Deserialize[],
+	truncated: boolean,
+};
+
+/**  Table payload of `resource_pod_usage_list`. */
+export type PodUsageList_Serialize = {
+	source: UsageSource,
+	state: MetricsListState,
+	items: PodUsageSummary_Serialize[],
+	truncated: boolean,
+};
+
+/**  One table row of `resource_pod_usage_list` (usage only — no spec). */
+export type PodUsageSummary = PodUsageSummary_Serialize | PodUsageSummary_Deserialize;
+
+/**  One table row of `resource_pod_usage_list` (usage only — no spec). */
+export type PodUsageSummary_Deserialize = {
+	namespace: string,
+	name: string,
+	/**  Σ of every container in the sample; `None` while `sample` is unavailable. */
+	usage: ResourceAmounts_Deserialize,
+	/**  `available` or `unavailable {stale | invalidResponse}`. */
+	sample: MetricsSample_Deserialize,
+};
+
+/**  One table row of `resource_pod_usage_list` (usage only — no spec). */
+export type PodUsageSummary_Serialize = {
+	namespace: string,
+	name: string,
+	/**  Σ of every container in the sample; `None` while `sample` is unavailable. */
+	usage: ResourceAmounts_Serialize,
+	/**  `available` or `unavailable {stale | invalidResponse}`. */
+	sample: MetricsSample_Serialize,
+};
+
+/**  Inspector payload of `resource_pod_usage`. */
+export type PodUsage_Deserialize = {
+	namespace: string,
+	name: string,
+	source: UsageSource,
+	sample: MetricsSample_Deserialize,
+	containers: ContainerUsage_Deserialize[],
+	total: UsageFigures_Deserialize,
+	truncated: boolean,
+};
+
+/**  Inspector payload of `resource_pod_usage`. */
+export type PodUsage_Serialize = {
+	namespace: string,
+	name: string,
+	source: UsageSource,
+	sample: MetricsSample_Serialize,
+	containers: ContainerUsage_Serialize[],
+	total: UsageFigures_Serialize,
+	truncated: boolean,
+};
+
 /**  One container port. */
 export type PortInfo = PortInfo_Serialize | PortInfo_Deserialize;
 
@@ -785,6 +931,39 @@ export type PortInfo_Serialize = {
 /**  Pod QoS class. Wire: `"Guaranteed" | "Burstable" | "BestEffort"`. */
 export type QosClass = "Guaranteed" | "Burstable" | "BestEffort";
 
+/**
+ *  CPU in millicores + memory (working set) in bytes. `None` = unknown /
+ *  unset — the UI shows `—` (or "no request"/"no limit"), never `0`.
+ * 
+ *  specta: JSON numbers (`number | null` in TS). Values stay exact up to
+ *  2^53 (8 PiB), far above any pod.
+ */
+export type ResourceAmounts = ResourceAmounts_Serialize | ResourceAmounts_Deserialize;
+
+/**
+ *  CPU in millicores + memory (working set) in bytes. `None` = unknown /
+ *  unset — the UI shows `—` (or "no request"/"no limit"), never `0`.
+ * 
+ *  specta: JSON numbers (`number | null` in TS). Values stay exact up to
+ *  2^53 (8 PiB), far above any pod.
+ */
+export type ResourceAmounts_Deserialize = {
+	cpuMillis?: number | null,
+	memoryBytes?: number | null,
+};
+
+/**
+ *  CPU in millicores + memory (working set) in bytes. `None` = unknown /
+ *  unset — the UI shows `—` (or "no request"/"no limit"), never `0`.
+ * 
+ *  specta: JSON numbers (`number | null` in TS). Values stay exact up to
+ *  2^53 (8 PiB), far above any pod.
+ */
+export type ResourceAmounts_Serialize = {
+	cpuMillis: number | null,
+	memoryBytes: number | null,
+};
+
 /**  One `requests`/`limits` entry: raw Quantity string (e.g. `250m`, `512Mi`). */
 export type ResourceQuantity = {
 	resource: string,
@@ -796,6 +975,51 @@ export type ServerVersion = {
 	/**  e.g. `v1.33.2` or `v1.30.4-eks-a737599` (ASCII graphic, ≤ 64 chars). */
 	gitVersion: string,
 };
+
+/**  Why usage is not shown (D7: rendered as `—` + reason + fix). */
+export type UnavailableReason = 
+/**  `metrics.k8s.io` not served (metrics-server missing or not ready). */
+"metricsApiUnavailable" | 
+/**  401/403 on `metrics.k8s.io`. */
+"forbidden" | 
+/**  No sample yet; pod started less than [`NEW_POD_GRACE_SECS`] ago. */
+"podTooNew" | 
+/**  No sample; pod phase is not `Running`. */
+"podNotRunning" | 
+/**  No sample for a running pod. */
+"noSample" | 
+/**  Sample older than [`STALE_AFTER_SECS`]. */
+"stale" | "timeout" | 
+/**  Body above the cap. */
+"tooLarge" | 
+/**  Undecodable body, bad timestamp or a sample for another pod. */
+"invalidResponse" | 
+/**  Anything else (transport, 5xx other than 503, 429…). */
+"error";
+
+/**  usage (metrics-server) · requests/limits (spec) · `%` of each. */
+export type UsageFigures = UsageFigures_Serialize | UsageFigures_Deserialize;
+
+/**  usage (metrics-server) · requests/limits (spec) · `%` of each. */
+export type UsageFigures_Deserialize = {
+	usage: ResourceAmounts_Deserialize,
+	requests: ResourceAmounts_Deserialize,
+	limits: ResourceAmounts_Deserialize,
+	pctOfRequest: Percentages_Deserialize,
+	pctOfLimit: Percentages_Deserialize,
+};
+
+/**  usage (metrics-server) · requests/limits (spec) · `%` of each. */
+export type UsageFigures_Serialize = {
+	usage: ResourceAmounts_Serialize,
+	requests: ResourceAmounts_Serialize,
+	limits: ResourceAmounts_Serialize,
+	pctOfRequest: Percentages_Serialize,
+	pctOfLimit: Percentages_Serialize,
+};
+
+/**  Where usage numbers come from (UXR-30 #1: every number has a source). */
+export type UsageSource = "metricsServer";
 
 /**  Event payload `watch-batch`. */
 export type WatchBatch = WatchBatch_Serialize | WatchBatch_Deserialize;

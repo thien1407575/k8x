@@ -31,6 +31,8 @@ import {
   type LogLine_Serialize,
   type LogStatus,
   type LogsHandle,
+  type MetricsListState,
+  type MetricsSample_Serialize,
   type PodContainers_Serialize,
   type ContainerDescribe_Serialize,
   type ContainerStateInfo_Serialize,
@@ -41,8 +43,13 @@ import {
   type QosClass,
   type ResourceQuantity,
   type PodRow,
+  type PodUsageList_Serialize,
+  type PodUsageSummary_Serialize,
+  type PodUsage_Serialize,
   type ServerVersion,
   type PodDelta_Serialize,
+  type UnavailableReason,
+  type UsageFigures_Serialize,
   type WatchBatch_Serialize,
   type WatchHandle,
   type WatchPodsRequest_Deserialize,
@@ -639,4 +646,65 @@ export async function startLogs(
       }
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// CS-17 — pod resource usage (openspec/changes/cs-17-pod-metrics/design.md §UI adapter)
+// ---------------------------------------------------------------------------
+
+/** Inspector usage payload (CS-17; Rust serializes it). */
+export type PodUsage = PodUsage_Serialize;
+/** Table usage payload (CS-17; Rust serializes it). */
+export type PodUsageList = PodUsageList_Serialize;
+export type PodUsageSummary = PodUsageSummary_Serialize;
+export type MetricsSample = MetricsSample_Serialize;
+export type UsageFigures = UsageFigures_Serialize;
+export type { MetricsListState, UnavailableReason };
+
+/** Arguments of {@link podUsageList} (maps 1-1 to `PodUsageListRequest`). */
+export type PodUsageListArgs = {
+  clusterId: string;
+  /** `null` + `allNamespaces: false` = the connection's default namespace. */
+  namespace: string | null;
+  allNamespaces: boolean;
+  labelSelector: string | null;
+};
+
+/**
+ * Usage of one pod for the inspector (CS-17, design.md §UI adapter — frozen).
+ * Tauri: `commands.resourcePodUsage`; errors rethrown as the typed `IpcError`
+ * (metrics-server problems are NOT errors — they arrive as
+ * `sample.state === "unavailable"`).
+ *
+ * Mock mode (no network): `MOCK_POD_USAGE[pod]` (deep copy, `Object.hasOwn`)
+ * when present; else, for a pod of `MOCK_PODS`, `{ namespace: row.namespace,
+ * name: pod, source: "metricsServer", sample: { state: "unavailable", reason:
+ * "metricsApiUnavailable", hint: MOCK_METRICS_HINT }, containers: [{ name:
+ * "app", role: "main", figures: EMPTY_FIGURES }], total: EMPTY_FIGURES,
+ * truncated: false }`; else rejects `{ kind: "k8s", code: 404, reason:
+ * "NotFound", hint }`.
+ */
+export async function podUsage(clusterId: string, namespace: string, pod: string): Promise<PodUsage> {
+  void clusterId;
+  void namespace;
+  void pod;
+  throw new Error("podUsage: not implemented (CS-17 stub)");
+}
+
+/**
+ * Usage totals for the pods table (CS-17, design.md §UI adapter — frozen).
+ * Tauri: `commands.resourcePodUsageList(request)`; errors rethrown as the
+ * typed `IpcError`.
+ *
+ * Mock mode (no network): `clusterId` in `MOCK_METRICS_UNAVAILABLE_CLUSTERS`
+ * → `{ source: "metricsServer", state: { state: "unavailable", reason:
+ * "metricsApiUnavailable", hint: MOCK_METRICS_HINT }, items: [], truncated:
+ * false }`; else `state: available` and one item per `MOCK_POD_USAGE` entry
+ * (fixture order) whose namespace matches (`allNamespaces` or `namespace ===
+ * null` → no filter): `{ namespace, name, usage: total.usage, sample }`.
+ * `labelSelector` is ignored in mock mode.
+ */
+export async function podUsageList(args: PodUsageListArgs): Promise<PodUsageList> {
+  void args;
+  throw new Error("podUsageList: not implemented (CS-17 stub)");
 }

@@ -1,0 +1,189 @@
+# CS-17 — Design: Pod resource usage qua metrics-server
+
+- **Zone:** **B** (`crates/k8x-kube/src/metrics.rs`, `crates/k8x-app/src/metrics.rs`, 2 dòng wiring trong `crates/k8x-app/src/lib.rs` + `crates/k8x-kube/src/lib.rs`) + **C** (`ui/**`, docs). **Không Zone A.**
+- **Implementer:** **OpenCode** (B + C, theo layer ở tasks.md). Escalate Claude nếu 2 lần CI đỏ hoặc cần Zone A. `security-reviewer` bắt buộc trước merge.
+- **Base:** `ai/cc/p1-integration` @ `389acea` (CS-01..06, CS-15, CS-18a, CS-18b). **Deps mới: không** (không đổi `Cargo.toml`/`Cargo.lock`/`package.json`).
+- **Phụ thuộc chưa có trên base:** CS-08a (`resource_describe_pod`, `InspectorView`, `rowKeys`/`selection`), CS-06b-1 (`lib/filter/*` cột/sort). Bước A **không** đụng file của hai change này; Bước B làm sau khi CS-08a merge (tasks.md §Bước B).
+- **Gate (DECISIONS #28):** Bước B chạm UI ⇒ `feature.md` + `ui-ux.md` + `design-review.md` `VERDICT: APPROVED` trước khi code Bước B. Bước A chỉ là lib thuần + adapter (không component) — gate vẫn áp dụng cho cả change: designer viết feature/ui-ux (phủ cả B), Claude duyệt, rồi implementer làm A → (chờ CS-08a) → B. Planner **không** viết 3 file đó.
+
+## Sự thật đã kiểm (planner, mã nguồn thật)
+
+1. **`kube::Client::request` / `Api::get` log body khi decode lỗi:** `kube-client-5.0.0/src/client/mod.rs` `request()` → `tracing::warn!("{}, {:?}", text, e)` với `text` = toàn bộ body; `request_text()` gom body **không trần**. ⇒ metrics **không** dùng hai đường này. Dùng `kube::core::Request::new(path).get(name, &GetParams::default())` / `.list(&ListParams)` + `Client::request_stream(req)` (trả `AsyncBufRead`) + `futures::AsyncReadExt::take(cap + 1)` + `k8s_openapi::serde_json::from_slice` (k8s-openapi 0.29 `pub use serde_json` — **không** thêm dep cho `k8x-kube`).
+2. **Lỗi 4xx/5xx:** `handle_api_errors` (kube) đọc body lỗi (không trần) và parse `Status`; body không phải JSON (vd `404 page not found` khi group chưa được serve) ⇒ `Status::failure(text, "Failed to parse error data").with_code(404)`. Body lỗi chỉ được kube log ở mức `debug` — rủi ro tồn dư của kube, ngoài phạm vi (threat model). Ta **không** bao giờ dùng `Status.message`.
+3. **metrics-server NotFound** cho pod chưa có mẫu: `podmetrics.metrics.k8s.io "<name>" not found` ⇒ `Status.details.group == "metrics.k8s.io"`; group chưa serve ⇒ 404 không có details group đó (JSON `NotFound` chung hoặc plain-text). APIService chưa sẵn sàng ⇒ 503. Phân loại dựa trên `Status.code` thô (503 sẽ bị gộp thành `ServerError` nếu đi qua `K8sErrorCode`).
+4. **specta + số > 2^31:** precedent `#[specta(type = Option<i32>)]` (PodRow.ageSecs) sai cho memory bytes (> 2 GiB). Dùng `#[specta(type = Option<f64>)]` ⇒ TS `number | null`; JSON vẫn là số nguyên chính xác (test 8 GiB). An toàn tới 2^53 B.
+5. Native sidecar = `initContainers[].restartPolicy == "Always"` (k8s-openapi `Container.restart_policy`); metrics-server báo usage của sidecar đang chạy; init thường đã kết thúc không có trong mẫu.
+6. Command không spawn task ⇒ như `cluster_server_version`: không cần dọn theo window/cluster (ipc-contract §13).
+
+## Lệch / lựa chọn có chủ đích
+
+1. **Join ở Rust** (không ghép ở UI với `PodDescribe` của CS-08a): `resource_pod_usage` tự `GET pod` + `GET podmetrics` song song. Lý do: một parser Quantity duy nhất (Rust, số nguyên); phân biệt `podTooNew`/`podNotRunning` cần `status.startTime`/`phase`; sidecar cần spec; test được ngay trên base. Hệ quả: inspector mở ⇒ `GET pod` 2 lần (describe + usage) → Q1.
+2. **Request/response, không task dài:** refresh do UI điều khiển qua `RefreshGate` (tự động ≥ 15 s — độ phân giải mặc định của metrics-server; thủ công ≥ 1 s; tối đa 1 request đang bay; `dispose()` khi unmount/disconnect/đóng window). Không event, không state Rust ⇒ không có gì chạy sau khi window đóng.
+3. **Lỗi metrics không phải lỗi IPC:** `resource_pod_usage` chỉ `Err` khi validate / cluster chưa connect / `GET pod` lỗi; mọi lỗi metrics ⇒ `sample: unavailable {reason, hint}` và **vẫn** trả requests/limits từ spec (UXR-30 #6: tín hiệu kube API luôn có). `resource_pod_usage_list` chỉ `Err` khi validate / chưa connect.
+4. **Mẫu cũ (> 300 s) = unavailable `stale`**, không hiện số cũ (UXR-30 #5 "mẫu quá cũ → —"). Mẫu "từ tương lai" (lệch đồng hồ) ⇒ `ageSecs = 0`.
+5. **Tổng pod:** usage = Σ các hàng có trong mẫu; requests = Σ các hàng có request (thiếu request = 0 theo scheduler; không hàng nào có ⇒ `null`); limits = Σ **chỉ khi mọi hàng có limit** (thiếu limit = pod không giới hạn ⇒ `null` ⇒ UI "no limit"). Init thường + ephemeral **không** phải hàng; container lạ trong mẫu bị bỏ.
+6. **Bảng (list) chỉ có usage**, không có request/limit (cần spec mọi pod) ⇒ tooltip ô bảng = usage · nguồn · cửa sổ · tuổi mẫu; request/limit trong tooltip = follow-up (Q3). Inspector có đủ.
+7. **Tên lỗi lý do (reason) là enum đóng ở Rust, additive:** UI có nhánh mặc định `"metrics unavailable"` cho variant mới.
+8. Crate: logic nằm ở **`k8x-kube`** (dùng `ClusterConnection`, mapping lỗi, validate DNS-1123 sẵn có), **không** ở `k8x-metrics` (crate đó dành cho Prometheus P2, chưa có dep kube) → Q4.
+
+## Frozen interfaces
+
+### Rust — `crates/k8x-kube/src/metrics.rs` (mới; stub đã commit — doc comment module = hợp đồng chi tiết)
+
+Hằng số (test `frozen_constants`): `METRICS_API_PATH = "/apis/metrics.k8s.io/v1beta1"`, `METRICS_GROUP = "metrics.k8s.io"`, `USAGE_TIMEOUT = 10 s`, `MAX_POD_METRICS_BYTES = 256 KiB`, `MAX_POD_METRICS_LIST_BYTES = 8 MiB`, `MAX_POD_METRICS_ITEMS = 2000`, `MAX_USAGE_CONTAINERS = 64`, `MAX_QUANTITY_LEN = 64`, `STALE_AFTER_SECS = 300`, `NEW_POD_GRACE_SECS = 90`.
+
+```rust
+// Raw (Deserialize only, never IPC)
+pub struct MetricsMeta { pub name: Option<String>, pub namespace: Option<String> }
+pub struct ContainerMetrics { pub name: String, pub usage: BTreeMap<String, String> }
+pub struct PodMetrics { pub metadata: MetricsMeta, pub timestamp: Option<String>, pub window: Option<String>,
+                        pub containers: Vec<ContainerMetrics> }
+pub struct PodMetricsList { pub items: Vec<PodMetrics> }
+
+// Wire (Serialize + specta::Type, camelCase)
+pub enum UsageSource { MetricsServer }                                   // "metricsServer"
+pub struct ResourceAmounts { cpu_millis: Option<u64>, memory_bytes: Option<u64> }   // specta Option<f64>
+pub struct Percentages { cpu: Option<u32>, memory: Option<u32> }
+pub struct UsageFigures { usage, requests, limits: ResourceAmounts, pct_of_request, pct_of_limit: Percentages }
+pub enum ContainerRole { Main, Sidecar }                                 // "main" | "sidecar"
+pub struct ContainerUsage { name: String, role: ContainerRole, figures: UsageFigures }
+pub enum UnavailableReason { MetricsApiUnavailable, Forbidden, PodTooNew, PodNotRunning, NoSample,
+                             Stale, Timeout, TooLarge, InvalidResponse, Error }   // camelCase strings
+#[serde(tag = "state")] pub enum MetricsSample {
+    Available { timestamp: String, window_secs: Option<u32>, age_secs: u32 },
+    Unavailable { reason: UnavailableReason, hint: String } }
+pub struct PodUsage { namespace, name: String, source: UsageSource, sample: MetricsSample,
+                      containers: Vec<ContainerUsage>, total: UsageFigures, truncated: bool }
+pub struct PodUsageSummary { namespace, name: String, usage: ResourceAmounts, sample: MetricsSample }
+#[serde(tag = "state")] pub enum MetricsListState { Available, Unavailable { reason, hint } }
+pub struct PodUsageList { source: UsageSource, state: MetricsListState, items: Vec<PodUsageSummary>, truncated: bool }
+
+// Pure
+pub fn parse_cpu_millis(q: &str) -> Option<u64>;
+pub fn parse_memory_bytes(q: &str) -> Option<u64>;
+pub fn percent_of(used: Option<u64>, reference: Option<u64>) -> Option<u32>;
+pub fn parse_window_secs(w: &str) -> Option<u32>;
+pub fn classify_metrics_error(err: &kube::Error) -> UnavailableReason;
+pub fn unavailable_hint(reason: UnavailableReason) -> &'static str;
+pub fn pod_usage_of(pod: &Pod, sample: Result<&PodMetrics, UnavailableReason>, now: Timestamp) -> PodUsage;
+pub fn usage_summary_of(item: &PodMetrics, now: Timestamp) -> Option<PodUsageSummary>;
+
+// Network (read-only GET)
+pub async fn fetch_pod_metrics(conn: &ClusterConnection, namespace: &str, pod: &str, timeout: Duration)
+    -> Result<PodMetrics, UnavailableReason>;
+pub async fn pod_usage(conn: &ClusterConnection, namespace: &str, pod: &str, timeout: Duration)
+    -> Result<PodUsage, K8xError>;
+pub async fn pod_usage_list(conn: &ClusterConnection, namespace: Option<&str>, label_selector: Option<&str>,
+                            timeout: Duration) -> Result<PodUsageList, K8xError>;
+```
+
+Quy tắc (frozen; test `crates/k8x-kube/tests/pod_metrics.rs`) — tóm tắt, chi tiết trong doc comment module:
+- **Quantity:** ngữ pháp K8s (`n u m "" k M G T P E`, `Ki…Ei`, `e<int>`/`E<int>`, `+` đầu tuỳ chọn); **chỉ số nguyên** (u128 / mantissa + số mũ thập phân + luỹ thừa 2), **làm tròn lên**; `None` cho rỗng, > 64 byte, `-`, khoảng trắng, hậu tố lạ/kép, thiếu chữ số, tràn `u64`; số mũ khổng lồ trả `None` trong O(len) (không lặp theo số mũ).
+- **`percent_of`:** `round_half_up(used*100/ref)` trong u128, bão hoà `u32::MAX`; `None` khi thiếu một bên hoặc `ref == 0`.
+- **Window:** Go duration `h/m/s/ms` (có phần thập phân) → giây, làm tròn nửa lên; `None` khi rỗng/âm/đơn vị lạ/không đơn vị/tràn u32.
+- **Phân loại:** 401/403 → `forbidden`; 404 + `details.group == "metrics.k8s.io"` → `noSample`; 404 khác + 503 → `metricsApiUnavailable`; còn lại → `error`. Timeout → `timeout`; vượt trần body → `tooLarge`; decode lỗi / timestamp hỏng / mẫu của pod khác → `invalidResponse`.
+- **Hint:** `&'static str`, ≥ 10 ký tự, hành động được (D7); `forbidden` chứa `metrics.k8s.io` + `RBAC`; `metricsApiUnavailable` chứa `metrics-server`. Không bao giờ chứa text từ server.
+- **`pod_usage_of`:** hàng = main (thứ tự spec) → sidecar native (thứ tự spec); bỏ init thường/ephemeral/tên không phải DNS-1123 label; tối đa 64 (`truncated`). `noSample` tinh chỉnh: phase ≠ `Running` → `podNotRunning`; `startTime` (fallback `creationTimestamp`) < 90 s trước `now` → `podTooNew`. Sample OK: `metadata.name/namespace` phải khớp pod, `timestamp` RFC 3339, `ageSecs = max(0, now − ts)`, > 300 → `stale`. Không có mẫu ⇒ mọi `usage`/`%` = `null`, requests/limits giữ. Quantity usage hỏng ⇒ riêng figure đó `null`.
+- **`usage_summary_of`:** `None` khi namespace thiếu/không phải label hoặc name không phải subdomain; usage = Σ mọi container của mẫu; stale/invalid ⇒ usage `null` + sample unavailable.
+- **`pod_usage`:** validate ns (label) rồi pod (subdomain) **trước mọi request** → `K8xError::IpcValidation` chứa `namespace`/`pod`; `GET /api/v1/namespaces/<ns>/pods/<pod>` (bọc `tokio::time::timeout`; hết giờ → `K8s{Unknown, "timeout", hint}`; lỗi → `map_kube_error(e, "get", "pods", Some(ns))`) **song song** với `fetch_pod_metrics` (cùng `timeout`); join bằng `pod_usage_of(.., Timestamp::now())`.
+- **`fetch_pod_metrics`:** `GET {METRICS_API_PATH}/namespaces/<ns>/pods/<pod>`; trần `MAX_POD_METRICS_BYTES`; `timeout` bao cả send + đọc body.
+- **`pod_usage_list`:** ns `Some` → validate label → `…/namespaces/<ns>/pods`; `None` → `…/pods` (mọi ns); selector qua `pod_table::validate_selector("labelSelector", ..)` rồi `ListParams::labels`; trần `MAX_POD_METRICS_LIST_BYTES`; tối đa 2000 item (`truncated`); mọi lỗi metrics (404 luôn = `metricsApiUnavailable`) ⇒ `Ok { state: unavailable, items: [] }`.
+- Không `unwrap/expect/panic!/unsafe`; không `tracing` tên/body/quantity.
+
+### Rust — `crates/k8x-app/src/metrics.rs` (mới; stub đã commit, bindings đã regen)
+
+```rust
+pub const MAX_CLUSTER_ID_LEN: usize = 253;
+#[derive(Deserialize, specta::Type)] #[serde(rename_all = "camelCase")]
+pub struct PodUsageListRequest { cluster_id: String, namespace: Option<String>, all_namespaces: bool,
+                                 label_selector: Option<String> }
+pub fn validate_usage_args(cluster_id: &str, namespace: &str, pod: &str) -> Result<(), IpcError>;
+pub fn validate_usage_list_request(request: &PodUsageListRequest) -> Result<(), IpcError>;
+#[tauri::command] #[specta::specta]
+pub async fn resource_pod_usage(state, cluster_id: String, namespace: String, pod: String) -> Result<PodUsage, IpcError>;
+#[tauri::command] #[specta::specta]
+pub async fn resource_pod_usage_list(state, request: PodUsageListRequest) -> Result<PodUsageList, IpcError>;
+```
+- Validate (test `crates/k8x-core/tests/wire_metrics.rs`): thứ tự clusterId (trống/khoảng trắng/> 253 ký tự) → namespace (DNS-1123 label) → pod (DNS-1123 subdomain); list: clusterId → `allNamespaces && namespace.is_some()` (chứa `allNamespaces`) → namespace → `labelSelector` (trống, > 4096 byte, ký tự điều khiển). `Invalid` message chứa tên field (camelCase), echo ≤ 64 ký tự đã `escape_default`. `is_dns1123_*` là `pub(crate)` trong `k8x-kube` ⇒ tự viết kiểm private trong `metrics.rs` (hoặc dùng `k8x_kube::resources::validate_namespace` **chỉ như phép kiểm**, bỏ message của nó).
+- Command: validate → clone `Arc<ClusterConnection>` rồi **nhả lock** (`NotFound` "cluster `<id>` is not connected", không auto-connect) → `k8x_kube::metrics::{pod_usage, pod_usage_list}(.., USAGE_TIMEOUT)` → `IpcError::from`. List: `namespace None && !all_namespaces` ⇒ `conn.default_namespace()`; `all_namespaces` ⇒ `None`.
+- Đã wire ở `[red]`: `pub mod metrics` + `collect_commands!` trong `lib.rs`; `bindings.ts` regen.
+
+### TypeScript — `ui/src/lib/metrics/usage.ts` (thuần; stub đã commit — header file = hợp đồng)
+
+Hằng: `USAGE_SOURCE_LABEL = "metrics-server"`, `NO_VALUE = "—"`, `USAGE_REFRESH_FLOOR_MS = 15000`, `MANUAL_REFRESH_MIN_MS = 1000`.
+`formatCpuMillis`, `formatMemoryBytes`, `formatPercent`, `reasonLabel`, `sampleLabel`, `usageKey`, `indexUsage`, `usageCell`, `class RefreshGate { constructor(floorMs?, now?); tryStart(manual?): boolean; finish(); dispose(); get inFlight }`.
+
+`reasonLabel` (copy frozen — test pin 4 dòng đầu + tính phân biệt):
+
+| reason | label |
+|---|---|
+| `metricsApiUnavailable` | `metrics-server not available` |
+| `forbidden` | `no permission for metrics.k8s.io` |
+| `podTooNew` | `pod too new — first sample pending` |
+| `stale` | `sample too old` |
+| `podNotRunning` | `pod not running` |
+| `noSample` | `no sample for this pod` |
+| `timeout` | `metrics request timed out` |
+| `tooLarge` | `metrics response too large` |
+| `invalidResponse` | `invalid metrics response` |
+| `error` | `metrics request failed` |
+| khác | `metrics unavailable` |
+
+`usageCell(summary, kind, state, elapsedMs)` (ô bảng):
+
+| Điều kiện | `text` | `title` |
+|---|---|---|
+| `state === null` (chưa tải) | `—` | `metrics not loaded` |
+| `state.state === "unavailable"` | `—` | `<reasonLabel> — <hint>` |
+| không có `summary` | `—` | `no sample for this pod` |
+| `summary.sample` unavailable | `—` | `<reasonLabel> — <hint>` |
+| có mẫu | `formatCpuMillis` / `formatMemoryBytes` | cpu: `<text> · <sampleLabel>`; memory: `<text> working set · <sampleLabel>` |
+
+### TypeScript — `ui/src/lib/api.ts` (stub đã commit)
+
+`export type PodUsage = PodUsage_Serialize` (+ `PodUsageList`, `PodUsageSummary`, `MetricsSample`, `UsageFigures`, `MetricsListState`, `UnavailableReason`); `PodUsageListArgs`; `podUsage(clusterId, namespace, pod)`, `podUsageList(args)`. Tauri: `commands.resourcePodUsage` / `commands.resourcePodUsageList`, `IpcError` reject nguyên dạng. Mock: doc comment (frozen; test `api.metrics.test.ts`) — fixture ở `ui/src/lib/metrics/fixtures.ts` (**không** ở `mock-data.ts`, file CS-08a cũng sửa).
+
+## Bước B — hợp đồng tích hợp sau CS-08a (chưa freeze testid; planner bổ sung test khi CS-08a có trên base)
+
+- **Inspector:** `InspectorView` (CS-08a) thêm prop **optional** `loadUsage?: (clusterId, namespace, pod) => Promise<PodUsage>`; khi có ⇒ section "Usage" ngay dưới summary: dòng nguồn `sampleLabel(...)`, bảng `container | usage | request | limit | % req | % lim` cho CPU và memory (memory ghi "working set"), hàng sidecar gắn nhãn `(sidecar)`, dòng **Pod total**; unavailable ⇒ `—` + `reasonLabel` + `hint`; requests/limits trong bảng lấy từ **`PodUsage`** (cùng snapshot), section CS-08a giữ nguyên số Quantity thô. Refresh: dùng chung nút `inspector-refresh` (gọi cả describe + usage) + tự động qua `RefreshGate` khi tab inspector đang hiển thị; `dispose()` ở unmount. Không có prop ⇒ inspector y hệt CS-08a (test CS-08a nguyên vẹn).
+- **Bảng pods:** cột tuỳ chọn `CPU (metrics-server)` / `MEM (metrics-server)` sau `Restarts`; mặc định **hiện khi list `state.available`**, ẩn được qua cơ chế cột của CS-06b-1 (không tự viết cơ chế ẩn cột riêng); ô = `usageCell` (text-only, `title` = tooltip); sort theo usage dùng comparator của CS-06b-1 nếu có (giá trị `null` luôn cuối). `podUsageList` gọi theo `RefreshGate` khi view pods live hiển thị; đổi namespace/cluster/disconnect ⇒ `dispose` + gate mới.
+- File dự kiến chạm ở B: `ui/src/components/inspector/InspectorView.tsx` (+ file con `UsageSection.tsx`), `ui/src/components/PodsTable.tsx`, `ui/src/App.tsx`, `ui/src/index.css` (token). Không đổi Rust/IPC ở B.
+
+## Threat model (Zone B)
+
+| Nguồn | Tin cậy | Rủi ro | Biện pháp |
+|---|---|---|---|
+| Arg IPC (`clusterId`, `namespace`, `pod`, `labelSelector`, `allNamespaces`) | untrusted | path/query injection vào URL (kube-core không encode `namespaces/{ns}`); DoS | DNS-1123 label/subdomain + selector rule **trước mọi request** (test 0 request); `NotFound` không auto-connect; echo ≤ 64 ký tự escape |
+| Body `PodMetrics`/`PodMetricsList` (metrics-server qua aggregator) | untrusted, có thể độc/khổng lồ | OOM; số tràn/âm; panic; tên độc | đọc qua `request_stream` + `take(cap+1)` (256 KiB / 8 MiB) → `tooLarge`; ≤ 2000 item, ≤ 64 hàng; Quantity số nguyên chống tràn, `None` thay vì panic; tên lọc DNS-1123; container lạ bị bỏ; mẫu của pod khác ⇒ `invalidResponse` |
+| Body lỗi / `Status.message` | untrusted | rò text server vào UI/log | chỉ dùng `code`/`reason`/`details.group` để phân loại; hint tĩnh; test marker trong 403/404/garbage không xuất hiện trong JSON wire; không gọi `Client::request`/`Api::get` cho metrics (kube log body ở `warn`) |
+| Body lỗi đọc bởi kube `handle_api_errors` | untrusted | đọc không trần + log mức `debug` trong kube | **rủi ro tồn dư** (kube nội bộ); timeout bao cả request; follow-up nếu cần (Q5) |
+| `GET pod` qua `Api::get` | untrusted | kube log body ở `warn` khi decode lỗi (precedent CS-08a/CS-15) | chỉ khi apiserver trả JSON không phải Pod — rủi ro tồn dư giống `pod_containers`; Q5 |
+| Timestamp/clock skew | untrusted | tuổi âm, mẫu cũ hiển thị như mới | `ageSecs = max(0, ..)`; > 300 s ⇒ `stale` (không hiện số) |
+| Polling từ UI | — | dồn request, chạy sau khi window đóng | không task Rust; `RefreshGate` sàn 15 s, 1 request/lần, `dispose` ở unmount/disconnect; mỗi request ≤ 10 s |
+| Hiển thị trên DOM | untrusted (tên container/pod, hint tĩnh) | markup/bidi | Bước B: text node React, tên đã lọc DNS-1123 ở Rust; không `dangerouslySetInnerHTML` |
+
+Read-only GET duy nhất (không verb ghi); không secret/token qua IPC; không ghi kubeconfig (DECISIONS #29); không shell-out; không dependency mới; không log tên/body/quantity.
+
+## Test strategy (đã commit `[red]`)
+
+- Rust (không cần cluster): `crates/k8x-kube/tests/pod_metrics.rs` — thuần (quantity, %, window, phân loại, hint, join, stale/invalid, cap) + fake apiserver định tuyến theo path, ghi `METHOD path?query` (GET-only, 0 request khi tên xấu, selector truyền qua, body quá trần, garbage, 403/404/503, server treo với timeout 300 ms) + 1 e2e gate `K8X_E2E` (coredns trên kind: requests 100m/70Mi; kind mặc định không có metrics-server ⇒ `metricsApiUnavailable`).
+- `crates/k8x-core/tests/wire_metrics.rs` — shape wire (camelCase, tag `state`, chuỗi reason, 8 GiB là số nguyên chính xác), validate thuần của `k8x-app`.
+- UI (vitest): `ui/src/lib/metrics/usage.test.ts`, `ui/src/lib/api.metrics.test.ts`.
+- `k8x-app` không có test target (tauri#14580) ⇒ thân command kiểm bằng review + EVD.
+
+## Evidence plan (04-evidence.md)
+
+- **EVD-cs-17-1** (log thật, Bước A): `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` + `just it "-E 'binary(pod_metrics)'"` trên kind **không** metrics-server (reason `metricsApiUnavailable`); tuỳ chọn cài metrics-server (`--kubelet-insecure-tls`) chạy lại để thấy `available`.
+- **EVD-cs-17-2** (ảnh, Bước B): inspector pod có sidecar — bảng usage/request/limit/%req/%lim + dòng tổng + nhãn `metrics-server · 30s window · Ns ago`.
+- **EVD-cs-17-3** (ảnh, Bước B): bảng pods có cột CPU/MEM (header ghi nguồn, tooltip) + cluster không metrics-server hiện `—` + lý do.
+- Mask: chỉ cluster kind/fixture.
+
+## Câu hỏi mở cho architect (không chặn — mặc định = phương án đã freeze)
+
+1. **`GET pod` 2 lần khi inspector mở** (describe CS-08a + usage CS-17)? → **Mặc định: chấp nhận** (2 GET nhỏ, request/response, có timeout). Phương án sau: `resource_pod_usage` nhận requests/limits từ UI — không chọn (2 parser, mất phase/startTime).
+2. **Sàn refresh 15 s / thủ công 1 s** đủ chưa? → **Mặc định: giữ** (độ phân giải mặc định metrics-server 15 s).
+3. **Tooltip ô bảng thiếu request/limit** (UXR-30 #8 muốn `usage · request · limit · thời điểm`)? → **Mặc định: follow-up** — thêm additive `requests/limits` vào `PodUpsert` của watch (CS-06 frozen, additive) hoặc list pod spec riêng; ở CS-17 tooltip = usage · nguồn · cửa sổ · tuổi mẫu.
+4. **Đặt logic ở `k8x-kube` thay vì `k8x-metrics`**? → **Mặc định: `k8x-kube`**; `k8x-metrics` dành cho Prometheus P2 (không phụ thuộc kube client).
+5. **Rủi ro tồn dư kube log body** (`Api::get` decode lỗi ở `warn`, `handle_api_errors` ở `debug`, cả ở CS-08a/CS-15)? → **Mặc định: ghi nhận**; follow-up riêng: helper `get_bounded<T>` dùng chung (request_stream + trần) cho mọi GET của k8x-kube, hoặc filter tracing tắt `kube_client` < `error` trong app.
+6. **Mẫu cũ > 300 s = ẩn số** hay hiện số kèm cảnh báo "stale"? → **Mặc định: ẩn (`—` + "sample too old")** theo UXR-30 #5.
+7. **Cột CPU/MEM mặc định hiện khi có metrics-server** (UXR-30 #8) — khi cluster không có metrics-server, cột ẩn hẳn hay hiện `—`? → **Mặc định: ẩn cột** khi list `unavailable` lần đầu (tránh 2 cột toàn `—`), hiện banner nhỏ 1 lần "metrics-server not available — <hint>"; chốt ở ui-ux.md Bước B.
