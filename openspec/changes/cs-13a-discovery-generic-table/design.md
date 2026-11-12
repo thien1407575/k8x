@@ -136,7 +136,7 @@ Tauri: `commands.resourceDiscover(clusterId, refresh)` / `commands.resourceListT
 
 ### TypeScript — `ui/src/lib/discovery/kinds.ts` + `table.ts` (thuần; stub + header = hợp đồng)
 
-- `kinds.ts`: `KIND_SEARCH_LIMIT = 50`; `Gvr`, `KindEntry {key, info, label, builtIn}`, `KindIndex {entries, byKey}`; `gvrKey`, `parseGvrKey`, `isBuiltInGroup`, `buildKindIndex`, `searchKinds(index, query, limit?)`, `resolveResource(index, token)`. Điểm: 0 khớp đúng (plural/singular/kind/shortName/`plural.group`/key) · 1 prefix · 2 group/đoạn group prefix · 3 substring; hoà: built-in trước → kind → group. Ngân sách < 50 ms/truy vấn trên 3 000 kind (test).
+- `kinds.ts`: `KIND_SEARCH_LIMIT = 50`; `Gvr`, `KindEntry {key, info, label, builtIn}`, `KindIndex {entries, byKey}`; `gvrKey`, `parseGvrKey`, `isBuiltInGroup`, `buildKindIndex`, `searchKinds(index, query, limit?)`, `resolveResource(index, token)`. Điểm: 0 khớp đúng (plural/singular/kind/shortName/`plural.group`/key) · 1 prefix · 2 group/đoạn group prefix · 3 substring; hoà: built-in trước → kind → group (so chuỗi lowercase bằng `<`, không `localeCompare`; `entries` sắp sẵn lúc build, truy vấn chỉ chia bucket theo điểm). Ngân sách < 50 ms/truy vấn trên 3 000 kind (test).
 - `table.ts`: `UI_MAX_TABLE_ROWS = 50 000`, `LARGE_TABLE_THRESHOLD = 2 000` (UXR-10), `NONE_TEXT = "<none>"`; `TableState`; `startTable`, `appendTablePage` (map ô theo **tên cột** của trang đầu, dedupe `rowKey`, cap, trang lệch cluster/gvr/ns ⇒ trả lại chính state), `shouldAutoLoad`, `visibleColumns(columns, wide)`, `showNamespaceColumn`, `rowKey`, `cellText`.
 
 ## Bounds & caps (tổng hợp)
