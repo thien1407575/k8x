@@ -64,6 +64,12 @@ import {
   MOCK_PODS,
   MOCK_SERVER_VERSIONS,
 } from "./mock-data";
+import {
+  EMPTY_FIGURES,
+  MOCK_METRICS_HINT,
+  MOCK_METRICS_UNAVAILABLE_CLUSTERS,
+  MOCK_POD_USAGE,
+} from "./metrics/fixtures";
 
 export type {
   AppInfo,
@@ -685,10 +691,34 @@ export type PodUsageListArgs = {
  * "NotFound", hint }`.
  */
 export async function podUsage(clusterId: string, namespace: string, pod: string): Promise<PodUsage> {
-  void clusterId;
-  void namespace;
-  void pod;
-  throw new Error("podUsage: not implemented (CS-17 stub)");
+  if (isMockMode()) {
+    // `Object.hasOwn` so a prototype key ("constructor", …) never resolves.
+    // Deep copy so a caller mutating the result cannot touch the shared fixture.
+    if (Object.hasOwn(MOCK_POD_USAGE, pod)) {
+      return structuredClone(MOCK_POD_USAGE[pod]);
+    }
+    const row = MOCK_PODS.find((p) => p.name === pod);
+    if (row) {
+      // Known pod, no sample: metrics unavailable — never zeros (UXR-30 #6).
+      return {
+        namespace: row.namespace,
+        name: pod,
+        source: "metricsServer",
+        sample: { state: "unavailable", reason: "metricsApiUnavailable", hint: MOCK_METRICS_HINT },
+        containers: [{ name: "app", role: "main", figures: structuredClone(EMPTY_FIGURES) }],
+        total: structuredClone(EMPTY_FIGURES),
+        truncated: false,
+      };
+    }
+    // Mirrors the real command's 404 for an unknown pod (no network).
+    throw {
+      kind: "k8s",
+      code: 404,
+      reason: "NotFound",
+      hint: `pod \`${pod}\` not found in namespace \`${namespace}\``,
+    } satisfies IpcError;
+  }
+  return unwrap(commands.resourcePodUsage(clusterId, namespace, pod));
 }
 
 /**
@@ -705,6 +735,25 @@ export async function podUsage(clusterId: string, namespace: string, pod: string
  * `labelSelector` is ignored in mock mode.
  */
 export async function podUsageList(args: PodUsageListArgs): Promise<PodUsageList> {
-  void args;
-  throw new Error("podUsageList: not implemented (CS-17 stub)");
+  if (isMockMode()) {
+    // A cluster without metrics-server is an unavailable STATE, not an error.
+    if (MOCK_METRICS_UNAVAILABLE_CLUSTERS.includes(args.clusterId)) {
+      return {
+        source: "metricsServer",
+        state: { state: "unavailable", reason: "metricsApiUnavailable", hint: MOCK_METRICS_HINT },
+        items: [],
+        truncated: false,
+      };
+    }
+    // One summary per fixture pod, in fixture order; `labelSelector` is
+    // ignored in mock mode. Deep copy so callers cannot touch the fixture.
+    const noFilter = args.allNamespaces || args.namespace === null;
+    const items = Object.values(MOCK_POD_USAGE)
+      .filter((u) => noFilter || u.namespace === args.namespace)
+      .map((u) =>
+        structuredClone({ namespace: u.namespace, name: u.name, usage: u.total.usage, sample: u.sample }),
+      );
+    return { source: "metricsServer", state: { state: "available" }, items, truncated: false };
+  }
+  return unwrap(commands.resourcePodUsageList(args));
 }
