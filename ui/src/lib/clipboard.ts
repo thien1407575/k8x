@@ -6,7 +6,12 @@
  * written; rejects (never throws synchronously) when `navigator.clipboard`
  * is missing or the write is refused. Never logs the text.
  */
-export function copyText(text: string): Promise<void> {
-  void text;
-  return Promise.reject(new Error("clipboard is not implemented yet (CS-06b-1 stub)"));
+export async function copyText(text: string): Promise<void> {
+  // `async` guarantees a rejection (never a synchronous throw) even if the
+  // property access or the write itself throws. The text is never logged.
+  const clipboard: Clipboard | undefined = navigator.clipboard;
+  if (!clipboard || typeof clipboard.writeText !== "function") {
+    throw new Error("clipboard unavailable");
+  }
+  await clipboard.writeText(text);
 }

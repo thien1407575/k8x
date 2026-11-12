@@ -12,10 +12,35 @@
  * - `serverError` (sanitized apiserver message, never a response body) is
  *   shown under the input as `filter-server-error`.
  * Untrusted text renders as text only (ui-shell §9).
+ *
+ * CS-06b-1 additions (design.md §FilterBar v2, ui-ux.md §1/§2/§4 — additive):
+ * - `copy-kubectl` button at the right end of the input row, only when
+ *   `kubectlTarget` is non-null; click → parse `appliedText` (""/unparseable
+ *   → EMPTY_FILTER) → `toKubectl` → `copyText` → `copy-kubectl-status`
+ *   (role="status"). Builder error → status shows the builder message and
+ *   `copyText` is NOT called. Never throws. Status is replaced on every
+ *   click and cleared when the applied filter changes (Enter-apply / Esc).
+ * - `filter-ignored` (role="status") when the APPLIED AST has `ignored`:
+ *   `Ignored from pasted command: <names>` — names only, never values.
+ * - Q2 approximation note: `title` ONLY on the restarts sort chip (design
+ *   review ruling — no aria-label on chip spans; textContent stays frozen).
+ * DOM order: input row → filter-error → filter-server-error → filter-ignored
+ * → copy-kubectl-status → chip row.
  */
 import { useEffect, useMemo, useState, type KeyboardEvent, type Ref } from "react";
-import { filterChips, parseFilter, type FilterAst, type FilterError } from "../lib/filter/parse";
-import type { KubectlTarget } from "../lib/filter/kubectl";
+import {
+  EMPTY_FILTER,
+  filterChips,
+  parseFilter,
+  type FilterAst,
+  type FilterError,
+} from "../lib/filter/parse";
+import { toKubectl, type KubectlTarget } from "../lib/filter/kubectl";
+import { copyText } from "../lib/clipboard";
+
+/** Q2 approximation note (feature.md §6 — designer-defined copy, untested). */
+const RESTARTS_SORT_NOTE =
+  "Restarts here = total across all containers — an approximation of .status.containerStatuses[0].restartCount (exact for single-container pods)";
 
 export type FilterBarProps = {
   /** Text of the currently applied filter ("" = none). */
@@ -38,23 +63,29 @@ export default function FilterBar({
   onClear,
   serverError,
   inputRef,
+  kubectlTarget,
 }: FilterBarProps) {
   // The input is locally editable; it re-syncs when the applied filter changes
   // externally (Enter → App echoes it back, Esc → App resets to "").
   const [text, setText] = useState(appliedText);
   const [error, setError] = useState<FilterError | null>(null);
+  // Result of the last "Copy as kubectl" click (CS-06b-1). Replaced on every
+  // click; cleared when the applied filter changes (ui-ux.md §2/§5).
+  const [copyStatus, setCopyStatus] = useState<{ ok: boolean; message: string } | null>(null);
 
   useEffect(() => {
     setText(appliedText);
+    setCopyStatus(null);
   }, [appliedText]);
 
-  // Chips reflect the APPLIED filter (always parseable — App only sets it on a
-  // successful parse or ""); defensively render none if it somehow fails.
-  const chips = useMemo(() => {
-    if (appliedText === "") return [];
+  // Chips/notice reflect the APPLIED filter (always parseable — App only sets
+  // it on a successful parse or ""); defensively render none if it fails.
+  const appliedAst = useMemo(() => {
+    if (appliedText === "") return null;
     const parsed = parseFilter(appliedText);
-    return parsed.ok ? filterChips(parsed.ast) : [];
+    return parsed.ok ? parsed.ast : null;
   }, [appliedText]);
+  const chips = useMemo(() => (appliedAst ? filterChips(appliedAst) : []), [appliedAst]);
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter") {
@@ -62,6 +93,7 @@ export default function FilterBar({
       const result = parseFilter(text);
       if (result.ok) {
         setError(null);
+        setCopyStatus(null);
         onApply(result.ast, text);
       } else {
         // A typo never clears the table or applies — just show the error.
@@ -71,7 +103,28 @@ export default function FilterBar({
       e.preventDefault();
       setText("");
       setError(null);
+      setCopyStatus(null);
       onClear();
+    }
+  }
+
+  // CS-06b-1: build the kubectl equivalent of the APPLIED filter and write it
+  // to the clipboard. Pure local operation — never resubscribes, never throws;
+  // an unsafe value (builder refusal) never reaches the clipboard (B57–B60).
+  async function onCopyKubectl() {
+    if (!kubectlTarget) return;
+    const built = toKubectl(appliedAst ?? EMPTY_FILTER, kubectlTarget);
+    if (!built.ok) {
+      setCopyStatus({ ok: false, message: built.message });
+      return;
+    }
+    try {
+      await copyText(built.command);
+      const omitted =
+        built.omitted.length > 0 ? ` Not included (local only): ${built.omitted.join(", ")}` : "";
+      setCopyStatus({ ok: true, message: `Copied to clipboard.${omitted}` });
+    } catch {
+      setCopyStatus({ ok: false, message: "Copy failed — clipboard unavailable" });
     }
   }
 
@@ -92,11 +145,21 @@ export default function FilterBar({
           aria-label="Filter pods"
           aria-invalid={invalid ? "true" : undefined}
           aria-describedby={invalid ? "filter-error" : undefined}
-          placeholder="Filter — text · !text · /regex/ · -l app=web · -n web · -A"
+          placeholder="Filter — text · !text · /regex/ · restarts>3 · -l app=web · --sort-by=… · or paste kubectl get pods …"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
         />
+        {kubectlTarget != null && (
+          <button
+            type="button"
+            data-testid="copy-kubectl"
+            className="shrink-0 rounded border border-border px-2 py-0.5 text-xs hover:text-accent"
+            onClick={() => void onCopyKubectl()}
+          >
+            Copy as kubectl
+          </button>
+        )}
       </div>
 
       {error !== null && (
@@ -121,6 +184,29 @@ export default function FilterBar({
         </div>
       )}
 
+      {appliedAst?.ignored && appliedAst.ignored.length > 0 && (
+        <div
+          id="filter-ignored"
+          data-testid="filter-ignored"
+          role="status"
+          className="text-xs text-muted"
+        >
+          <span aria-hidden="true">ⓘ</span> Ignored from pasted command:{" "}
+          {appliedAst.ignored.join(", ")}
+        </div>
+      )}
+
+      {copyStatus !== null && (
+        <div
+          id="copy-kubectl-status"
+          data-testid="copy-kubectl-status"
+          role="status"
+          className={copyStatus.ok ? "text-xs text-muted" : "text-xs text-err"}
+        >
+          <span aria-hidden="true">{copyStatus.ok ? "✓" : "✕"}</span> {copyStatus.message}
+        </div>
+      )}
+
       {chips.length > 0 && (
         <div aria-label="Active filters" className="flex flex-wrap gap-1">
           {chips.map((chip) => (
@@ -128,6 +214,11 @@ export default function FilterBar({
               key={chip.key}
               data-testid="filter-chip"
               className="inline-flex items-center gap-1 rounded-full border border-border2 bg-panel2 px-2 py-0.5 text-[11px]"
+              title={
+                chip.key === "sort" && appliedAst?.sort?.column === "restarts"
+                  ? RESTARTS_SORT_NOTE
+                  : undefined
+              }
             >
               <span className="mono text-fg">{chip.label}</span>
               <span
