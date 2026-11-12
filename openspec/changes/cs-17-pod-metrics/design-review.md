@@ -22,5 +22,7 @@ Reviewer: Claude (architect), per DECISIONS #28. **Scope: Step A only** (ruling 
 - Q5: shared capped GET helper (or a `kube_client` tracing filter) for the pod GET paths of CS-08a/CS-15/CS-17.
 - Q3: request/limit in table tooltips.
 
+Rebase note (Claude, 2026-11-13): rebased onto integration f7bf9e1 (CS-06b-1 + CS-08a merged); `git range-diff` 5e95635 = caa4bf1 (identical), then 8e126a6 only renumbers ui-shell references (CS-17 = §17; CS-06b-1 column mechanics = §15) — approval carried over. Step B may now be planned (CS-08a merged).
+
 VERDICT: APPROVED
-Reviewed-Commit: 5e9563538e7c9ba669a669eb122c026d3ac2518b
+Reviewed-Commit: 8e126a61be1c98fa68c459cfed0867ae03318102
