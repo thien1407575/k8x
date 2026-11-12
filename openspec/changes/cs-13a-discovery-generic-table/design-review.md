@@ -26,3 +26,11 @@ Rebase note (Claude, 2026-11-13): rebased onto integration 0858eda (CS-08a, CS-1
 
 VERDICT: APPROVED
 Reviewed-Commit: 50767c0caefb49459a333fb7a61c307d7608bd4b
+
+## Post-implementation security review (Claude, 2026-11-13)
+
+security-reviewer: **MERGE-OK** for CS-13a-1 — no HIGH; no UI caller exists yet. **Mandatory before CS-13a-2 wires a caller** (acceptance tests required):
+- **M1:** 4xx/5xx bodies collected uncapped (and `debug!`-logged) inside kube `handle_api_errors` before `request_stream` returns — same as CS-17 M1; module comments ("Bounded reads only") are wrong for the error path. Shared fix planned (capped error-body read; needs maintainer decision on `http-body-util`).
+- **M2:** amplification inside `serde_json::Value` (cells, `priority`, `remainingItemCount`, discovery resource entries, buffered out-of-order `Value`s) — `[0 × 8M]` in one cell ≈ 0.4–0.5 GB. Fix without deps: capped compact-JSON cell visitor, numeric-only visitors, narrow typed discovery entry with bounded vecs, drop/bound the buffered paths.
+- **M3:** server `Status.reason` reaches IPC errors unsanitized/uncapped (`table.rs` 410 branch + shared `error.rs::map_kube_error`) — accept only `^[A-Za-z]{1,64}$`, else `http <code>`; add MARKER/bidi-in-reason tests. Shared fix with CS-08a/CS-15/CS-17.
+- **LOW:** L1 `sanitize_text` misses zero-width/LRM/RLM/U+061C/U+2028-9 (inconsistent with `describe.rs`); L2 `connected()` echoes `clusterId` unescaped; L3 no body-phase slow-loris test; L4 every unknown-GVR call forces a full discovery — add a per-cluster minimum refresh interval.
