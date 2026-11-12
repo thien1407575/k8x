@@ -8,7 +8,7 @@ Rust (Zone B):
 - `crates/k8x-core/src/credit.rs` (thân `CreditWindow`; giữ chữ ký)
 - `crates/k8x-core/src/subscription.rs` — **chỉ** thêm field prefix + thân `with_prefix`/`count_where`/`insert` dùng prefix; `new(cap)` phải vẫn ra `w-<n>`
 - `crates/k8x-kube/src/log_stream.rs` (thân mọi hàm stub; giữ hằng số/chữ ký/kiểu wire)
-- `crates/k8x-kube/src/logs.rs` — **chỉ** đổi visibility `fn` → `pub(crate) fn` của `validate_log_request`, `is_dns1123_label`, `is_dns1123_subdomain`, `map_log_error`, `pump_lines`, `emit_line` (nếu cần tái dùng); **không** đổi thân/chữ ký; `mod tests` trong file là READ-ONLY
+- `crates/k8x-kube/src/logs.rs` — **chỉ** đổi visibility `fn` → `pub(crate) fn` của `validate_log_request`, `is_dns1123_label`, `is_dns1123_subdomain`, `map_log_error`; **không** đổi thân/chữ ký; `mod tests` trong file là READ-ONLY. `pump_lines`/`emit_line` (1 MiB, callback đồng bộ) **không** tái dùng — vòng đọc dòng IPC là code mới trong `log_stream.rs`
 - `crates/k8x-app/src/logs.rs` (thân stub + kiểu nội bộ: `LogEntry`, pump, reader; giữ hằng số/chữ ký/kiểu wire)
 - `crates/k8x-app/src/state.rs` — thêm `LogEntry` + field `logs` (+ `Default`)
 - `crates/k8x-app/src/lib.rs` — **chỉ** thêm `logs::stop_window_logs(&app, &label).await` vào 2 hook (`on_page_load(Started)`, `WindowEvent::Destroyed`); `collect_commands!` đã có từ `[red]`

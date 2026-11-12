@@ -25,6 +25,7 @@
 8. **W5 không ship (ui-shell §13.3 fallback):** đóng tab logs có stream sống ⇒ **confirm "Stop and close"** (CS-15 ship confirm, thay cho việc CS-18a từ chối đóng — B95). Tab bị ẩn (đổi tab/zone, Move-to, đổi context window) **vẫn stream**: session sống trong store UI theo activity id (`LogSessions`), không trong component. Reload window = mọi session của window bị dừng phía Rust.
 9. `api.ts` import `Channel` từ `@tauri-apps/api/core` — header cũ ghi "never raw `@tauri-apps/api`"; DECISIONS #14 vẫn giữ (api.ts vẫn là module duy nhất chạm Tauri ngoài `bindings.ts` sinh tự động). Implementer sửa header cho khớp.
 10. **Lối vào = nút "Logs" cuối mỗi hàng pods** (chỉ khi App truyền `onOpenLogs`), không phải phím `l`: CS-08 sở hữu chọn hàng + phím 1 chữ (UXR-5). Nút không thêm selection, không bắt phím, không đổi cột frozen khi prop vắng (test CS-05/06 nguyên vẹn). CS-08 sẽ bind `l` (`resource.logs`) vào **cùng** callback `openLogs(pod)`.
+11. **Vòng đời session gắn window/tab** — lệch `docs/agent/02-conventions.md` dòng "sessions … owned by Rust `SessionManager` — never tie session lifetime to a window/tab/webview": theo fallback ui-shell §13.3 (W5 không ship trước W7), session logs CS-15 dừng khi đóng tab (có confirm) và khi window reload/destroy (như watch CS-06 MEDIUM-1). Không có `SessionManager` ở CS-15. `docs/agent/**` là Zone A ⇒ không sửa ở đây — follow-up cho architect (Q7).
 
 ## Frozen interfaces
 
@@ -79,7 +80,7 @@ pub async fn pod_containers(conn: &ClusterConnection, namespace: &str, pod: &str
 ```
 
 Quy tắc (frozen, test `crates/k8x-kube/tests/log_stream.rs`):
-- `stream_log_lines`: `check_log_request` **trước** mọi request (0 request với tên xấu); dùng `log_params(req)` + `Api::<Pod>::log_stream`; decode lossy, bỏ `\n`/`\r\n`; dòng vật lý > `max_line_bytes` → các chunk ≤ `max_line_bytes`, chunk không-cuối thêm ` …[truncated]`; `req.timestamps` → `split_timestamp` trên **chunk đầu** (chunk sau `ts: None`); `tx.send().await` từng dòng; receiver drop → `Ok(())` ngay; lỗi khởi động qua mapping CS-04 (`map_log_error` → `pub(crate)`); lỗi giữa chừng → `reason` bắt đầu `"log stream interrupted:"`. Có thể tái dùng helper riêng của `logs.rs` bằng `pub(crate)`, **không** đổi chữ ký/hành vi `stream_logs`/`pump_lines`/`emit_line`.
+- `stream_log_lines`: `check_log_request` **trước** mọi request (0 request với tên xấu); dùng `log_params(req)` + `Api::<Pod>::log_stream`; decode lossy, bỏ `\n`/`\r\n`; dòng vật lý > `max_line_bytes` → các chunk ≤ `max_line_bytes`, chunk không-cuối thêm ` …[truncated]`; `req.timestamps` → `split_timestamp` trên **chunk đầu** (chunk sau `ts: None`); `tx.send().await` từng dòng; receiver drop → `Ok(())` ngay; lỗi khởi động qua mapping CS-04 (`map_log_error` → `pub(crate)`); lỗi giữa chừng → `reason` bắt đầu `"log stream interrupted:"`. **Vòng đọc dòng cho IPC là code mới trong `log_stream.rs`** (async, chunk theo `max_line_bytes`, `send().await`): `pump_lines`/`emit_line` của CS-04 cố định 1 MiB + callback đồng bộ, thân frozen ⇒ **không** tái dùng. Chỉ được tái dùng (đổi sang `pub(crate)`, không đổi thân) `validate_log_request`, `is_dns1123_label`, `is_dns1123_subdomain`, `map_log_error`.
 - `split_timestamp`: token trước dấu cách **đầu tiên**, 20..=35 byte, 4 chữ số + `-` ở đầu, chứa `T`, chỉ gồm `[0-9TZ:.+-]` ⇒ `(Some(token), phần sau dấu cách)`; ngược lại `(None, line)`.
 - `containers_of`: thứ tự main (spec) → init → ephemeral; bỏ tên không phải DNS-1123 label; tối đa 64; `restart_count` từ status cùng tên (âm → 0, thiếu → 0); `default_container` = annotation nếu là label hợp lệ **và** có trong danh sách, else main đầu tiên, else `None`. Không mang image/env/args/command.
 - `pod_containers`: validate ns (label) + pod (subdomain) → `Config`, 0 request; `GET pod` bọc `tokio::time::timeout`; hết giờ → `K8s{Unknown, "timeout", hint}`; lỗi API → `map_kube_error(err, "get", "pods", Some(ns))`.
@@ -164,12 +165,12 @@ Props `{ activity, sessions, loadContainers?, viewportHeight? }`; hằng `DEFAUL
 
 | Phần tử (frozen) | Định danh | Hành vi |
 |---|---|---|
-| skeleton | `data-testid="logs-skeleton"` | khi đang tải container / chưa có dòng nào và chưa lỗi |
-| vùng dòng | `data-testid="logs-lines"`, `role="log"`, `tabIndex=0`, `data-wrap="true|false"` | virtualized (`@tanstack/react-virtual`, seam jsdom như PodsTable); `/` khi focus ở đây → focus ô search |
+| vùng dòng | `data-testid="logs-lines"`, `role="log"`, `tabIndex=0`, `data-wrap="true|false"` | **luôn render từ lúc mount** (kể cả khi đang tải container, `starting` 0 dòng, lỗi, kết thúc); virtualized (`@tanstack/react-virtual`, seam jsdom như PodsTable); `/` khi focus ở đây → focus ô search |
+| skeleton | `data-testid="logs-skeleton"` (bên trong `logs-lines`) | **chỉ** khi đang tải container, hoặc phase `starting` với 0 dòng; không hiện khi `ended`/`failed` (kể cả 0 dòng) |
 | dòng | `data-testid="log-line"`; ts `data-testid="log-ts"` (chỉ khi bật) | text React thuần; hit = `<mark>` |
 | container | `<select aria-label="Container">` | option `value=name`, nhãn `name` / `name (init)` / `name (ephemeral)`; đổi → restart, `previous=false` |
 | previous | `<button aria-label="Previous container" aria-pressed>` | `disabled` + `title` khi `restartCount === 0`; bấm → restart `previous` đảo |
-| tail | `<select aria-label="Tail lines">` | value `"100"…"5000"`, `"all"` (= null); đổi → restart |
+| tail | `<select aria-label="Tail lines">` | value `"100"…"5000"`, `"all"` (= null); đổi → restart. Khi tail hiện tại **không** thuộc `TAIL_CHOICES` (sau Load older: 2000/8000/32000/50000) thêm **1** option `value=String(n)` nhãn `n` ở cuối, đang chọn — option này biến mất khi chọn lại preset |
 | since | `<select aria-label="Since">` | value `"all"`, `"300"`…`"86400"`; đổi → restart |
 | follow | `data-testid="logs-follow"` `aria-pressed` | mặc định bật; tắt = pause view; cuộn lên (`!isAtBottom`) ⇒ tự tắt; `End` trong vùng dòng / cuộn về đáy ⇒ bật lại (không có test jsdom — EVD-2) |
 | new lines | `data-testid="logs-new-lines"` | chỉ khi pause và có dòng mới: `"<n> new line(s)"`; bấm → follow bật, cuộn cuối |
@@ -228,3 +229,4 @@ Không secret/token qua IPC; không ghi kubeconfig (DECISIONS #29); không shell
 4. **Màu ANSI an toàn** (parse SGR → class token, không HTML)? → **Mặc định: strip**; xem lại khi làm UXR-8 (JSON logs, P2).
 5. **Giới hạn 16 session/window + 8/cluster** đủ chưa (UXR-7 multi-pod sẽ cần nhiều stream/tab)? → **Mặc định: giữ**; UXR-7 sẽ có design riêng (gộp server-side hoặc nâng cap).
 6. **Lối vào bằng phím `l`**: CS-08 bind `resource.logs` vào cùng `openLogs(pod)` — xác nhận CS-08 không đổi zone mặc định (bottom). → **Mặc định: bottom**, theo mockup ui-shell §2.1.
+7. **`docs/agent/02-conventions.md` (Zone A) lệch với fallback W5/W7:** câu "never tie session lifetime to a window/tab/webview" mâu thuẫn ui-shell §13.3 (đóng tab = stop có confirm) và cleanup theo window đã ship ở CS-06/18b/15. → **Mặc định: architect thêm ghi chú "until the Sessions panel + idle timeout (W7, CS-10) ship, logs/watch streams are window-scoped and closing a session tab stops it with confirm"** trong PR Zone A riêng; CS-15 không chờ.
