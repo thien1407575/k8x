@@ -9,10 +9,11 @@
 //! Contract (openspec/changes/cs-13a-discovery-generic-table/design.md — frozen;
 //! tests `crates/k8x-kube/tests/discovery.rs`):
 //!
-//! - **Bounded reads only.** Bodies are read through [`fetch_capped`]
-//!   (`Client::request_stream` + `take(cap + 1)`), never `Client::request` /
-//!   `request_text` / `list_api_groups_aggregated` — kube logs the whole body
-//!   at `warn` on a decode error and reads it unbounded. Body > cap ⇒
+//! - **Capped 2xx reads.** Bodies are read through [`fetch_capped`]
+//!   (`Client::request_stream` + `take(cap + 1)`): 2xx bodies are read with a
+//!   hard byte cap and decoded with element caps; 4xx/5xx bodies are read by
+//!   kube-client (`handle_api_errors`) before we see them — bounded only by
+//!   the call timeout, and logged by kube at `debug`. Body > cap ⇒
 //!   `K8s { Unknown, reason: "response too large", hint }`.
 //! - **Untrusted input.** The documents are cluster data (aggregated API
 //!   servers and CRDs are installed by anyone with cluster-admin-ish rights).
@@ -68,7 +69,6 @@ use std::time::{Duration, Instant};
 
 use futures::AsyncReadExt as _;
 use k8s_openapi::jiff::Timestamp;
-use k8s_openapi::serde_json::Value;
 use k8x_core::{K8sErrorCode, K8xError};
 use kube::api::ListParams;
 use serde::Serialize;
@@ -243,8 +243,13 @@ pub(crate) fn invalid_discovery_response() -> K8xError {
 // ---------------------------------------------------------------------------
 // Streaming parse — bounded: one transient resource entry at a time; once the
 // entry budget is exhausted the rest of the documents is drained with
-// `IgnoredAny` (no allocation, no counting). Rare field orders (versions
-// before metadata, resources before version) are handled with capped buffers.
+// `IgnoredAny` (no allocation, no counting). Entries decode into a narrow
+// lenient struct (a mistyped field drops just that entry, never the document)
+// — no untyped JSON value tree anywhere in the parse path (CS-H1 item 2). Rare
+// field orders are handled without `Value` buffers: `items` before `kind` by
+// a two-pass read (pass 1 reads only `kind`), `versions` before `metadata`
+// and `resources` before `version` by narrow capped buffers (total ≤
+// `MAX_DISCOVERY_RESOURCES + 1` buffered entries per document).
 // ---------------------------------------------------------------------------
 
 /// DNS-1035 label: ≤63 bytes, `[a-z]([-a-z0-9]*[a-z0-9])?` (version names).
@@ -269,6 +274,11 @@ struct ParseState {
     skipped: u32,
     truncated: bool,
     seen: HashSet<(String, String, String)>,
+    /// Remaining slots of the per-document narrow-buffer budget (reset by
+    /// [`parse_doc`]): out-of-order `versions`/`resources` may hold at most
+    /// `MAX_DISCOVERY_RESOURCES + 1` entries in total; beyond it the rest is
+    /// drained and flagged as truncation on replay.
+    buffer_budget: usize,
 }
 
 impl ParseState {
@@ -308,28 +318,85 @@ impl ParseState {
     }
 }
 
-/// Deserialize one document; the returned `kind` decides supported/unsupported.
-/// Every serde failure maps to the static invalid-response error (server text
-/// in serde messages is never propagated).
+/// Deserialize one document in two passes (CS-H1 item 2): pass 1 reads only
+/// the top-level `kind` (everything else drained with `IgnoredAny`), so an
+/// `items`-before-`kind` document never needs a buffer; pass 2 parses `items`
+/// for real once the kind is known. Every serde failure maps to the static
+/// invalid-response error (server text in serde messages is never propagated).
 fn parse_doc(bytes: &[u8], state: &mut ParseState) -> Result<(), K8xError> {
+    // Fresh narrow-buffer budget for this document (shared by both
+    // out-of-order buffers below).
+    state.buffer_budget = MAX_DISCOVERY_RESOURCES + 1;
+    let kind = {
+        let mut de = k8s_openapi::serde_json::Deserializer::from_slice(bytes);
+        let kind = KindOnlySeed
+            .deserialize(&mut de)
+            .map_err(|_| invalid_discovery_response())?;
+        de.end().map_err(|_| invalid_discovery_response())?;
+        kind
+    };
+    match kind.as_deref() {
+        Some("APIGroupDiscoveryList") => {}
+        // Legacy kind: the shape of `items` is irrelevant — the document is
+        // reported as unsupported, not invalid (pass 1 drained `items`).
+        Some(_) => return Err(unsupported_aggregated()),
+        None => return Err(invalid_discovery_response()),
+    }
     let mut de = k8s_openapi::serde_json::Deserializer::from_slice(bytes);
-    let kind = DocSeed { state }
+    DocSeed { state }
         .deserialize(&mut de)
         .map_err(|_| invalid_discovery_response())?;
     de.end().map_err(|_| invalid_discovery_response())?;
-    if kind == "APIGroupDiscoveryList" {
-        Ok(())
-    } else {
-        Err(unsupported_aggregated())
+    Ok(())
+}
+
+/// Pass 1: the top-level `kind` only (`None` when absent); every other key —
+/// including `items` of any shape — is drained with `IgnoredAny`.
+struct KindOnlySeed;
+
+impl<'de> DeserializeSeed<'de> for KindOnlySeed {
+    type Value = Option<String>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_map(KindOnlyVisitor)
     }
 }
 
+struct KindOnlyVisitor;
+
+impl<'de> Visitor<'de> for KindOnlyVisitor {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("an aggregated discovery document")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut kind = None;
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "kind" {
+                kind = Some(map.next_value::<String>()?);
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(kind)
+    }
+}
+
+/// Pass 2: the kind is already known to be `APIGroupDiscoveryList`.
 struct DocSeed<'a> {
     state: &'a mut ParseState,
 }
 
 impl<'a, 'de> DeserializeSeed<'de> for DocSeed<'a> {
-    type Value = String;
+    type Value = ();
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
     where
@@ -344,7 +411,7 @@ struct DocVisitor<'a> {
 }
 
 impl<'a, 'de> Visitor<'de> for DocVisitor<'a> {
-    type Value = String;
+    type Value = ();
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("an aggregated discovery document")
@@ -354,46 +421,19 @@ impl<'a, 'de> Visitor<'de> for DocVisitor<'a> {
     where
         A: MapAccess<'de>,
     {
-        let mut kind: Option<String> = None;
         let mut items_parsed = false;
-        let mut buffered_items: Option<Value> = None;
         while let Some(key) = map.next_key::<String>()? {
-            match key.as_str() {
-                "kind" => kind = Some(map.next_value()?),
-                "items" => match kind.as_deref() {
-                    Some("APIGroupDiscoveryList") => {
-                        items_parsed = true;
-                        map.next_value_seed(ItemsSeed { state: self.state })?;
-                    }
-                    // Legacy kind: the shape of `items` is irrelevant — the
-                    // document is reported as unsupported, not invalid.
-                    Some(_) => {
-                        map.next_value::<IgnoredAny>()?;
-                    }
-                    // Rare order: items before kind — buffer (the body cap
-                    // bounds this) and replay once the kind is known.
-                    None => buffered_items = Some(map.next_value()?),
-                },
-                _ => {
-                    map.next_value::<IgnoredAny>()?;
-                }
+            if key == "items" {
+                items_parsed = true;
+                map.next_value_seed(ItemsSeed { state: self.state })?;
+            } else {
+                map.next_value::<IgnoredAny>()?;
             }
         }
-        match kind {
-            Some(k) if k == "APIGroupDiscoveryList" => {
-                if !items_parsed {
-                    match buffered_items {
-                        Some(value) => ItemsSeed { state: self.state }
-                            .deserialize(value)
-                            .map_err(de::Error::custom)?,
-                        None => return Err(de::Error::custom("missing items")),
-                    }
-                }
-                Ok(k)
-            }
-            Some(k) => Ok(k),
-            None => Err(de::Error::custom("missing kind")),
+        if !items_parsed {
+            return Err(de::Error::custom("missing items"));
         }
+        Ok(())
     }
 }
 
@@ -473,14 +513,14 @@ impl<'a, 'de> Visitor<'de> for GroupVisitor<'a> {
         let state = self.state;
         let mut name: Option<String> = None;
         let mut name_seen = false;
-        let mut buffered: Option<Vec<Value>> = None;
+        let mut buffered: Option<(Vec<BufferedVersion>, bool)> = None;
         while let Some(key) = map.next_key::<String>()? {
             match key.as_str() {
                 "metadata" => {
                     name = map.next_value_seed(MetaNameSeed)?;
                     name_seen = true;
-                    if let Some(versions) = buffered.take() {
-                        buffered_versions(state, name.as_deref().unwrap_or(""), versions)?;
+                    if let Some((versions, overflow)) = buffered.take() {
+                        replay_buffered_versions(state, name.as_deref().unwrap_or(""), versions, overflow);
                     }
                 }
                 "versions" => {
@@ -490,9 +530,9 @@ impl<'a, 'de> Visitor<'de> for GroupVisitor<'a> {
                             group: name.as_deref().unwrap_or(""),
                         })?;
                     } else {
-                        // Rare order: versions before metadata — buffer (the
-                        // body cap bounds this) and replay once the name is known.
-                        buffered = Some(map.next_value()?);
+                        // Rare order: versions before metadata — narrow capped
+                        // buffer, replayed once the group name is known.
+                        buffered = Some(map.next_value_seed(BufferedVersionsSeed { state })?);
                     }
                 }
                 _ => {
@@ -500,32 +540,160 @@ impl<'a, 'de> Visitor<'de> for GroupVisitor<'a> {
                 }
             }
         }
-        if let Some(versions) = buffered {
+        if let Some((versions, overflow)) = buffered {
             // No metadata at all — same as `{}`: the core group.
-            buffered_versions(state, "", versions)?;
+            replay_buffered_versions(state, "", versions, overflow);
         }
         Ok(())
     }
 }
 
-/// Replay version entries buffered before the group name was known.
-fn buffered_versions<E>(state: &mut ParseState, group: &str, versions: Vec<Value>) -> Result<(), E>
-where
-    E: de::Error,
-{
-    for (index, value) in versions.into_iter().enumerate() {
+/// One version entry buffered before the group name was known (narrow: the
+/// version/freshness fields stay strict, resources are lenient entries).
+struct BufferedVersion {
+    version: Option<String>,
+    stale: bool,
+    resources: Vec<RawResource>,
+    overflow: bool,
+}
+
+/// Decode one buffered version object (same strictness as [`VersionVisitor`]:
+/// a non-map entry or a mistyped `version`/`freshness` fails the document).
+struct BufferedVersionSeed<'a> {
+    state: &'a mut ParseState,
+}
+
+impl<'a, 'de> DeserializeSeed<'de> for BufferedVersionSeed<'a> {
+    type Value = BufferedVersion;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_map(BufferedVersionVisitor { state: self.state })
+    }
+}
+
+struct BufferedVersionVisitor<'a> {
+    state: &'a mut ParseState,
+}
+
+impl<'a, 'de> Visitor<'de> for BufferedVersionVisitor<'a> {
+    type Value = BufferedVersion;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a discovery version")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut version = None;
+        let mut stale = false;
+        let mut resources = Vec::new();
+        let mut overflow = false;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "version" => version = Some(map.next_value::<String>()?),
+                "freshness" => stale = map.next_value::<String>()? == "Stale",
+                "resources" => {
+                    let (entries, ov) = map.next_value_seed(CappedRawResourcesSeed { state: self.state })?;
+                    resources = entries;
+                    overflow = ov;
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(BufferedVersion {
+            version,
+            stale,
+            resources,
+            overflow,
+        })
+    }
+}
+
+/// The `versions` array buffered before `metadata`: at most
+/// `MAX_DISCOVERY_RESOURCES + 1` version objects (each already narrow), then
+/// drain; overflow ⇒ truncation on replay.
+struct BufferedVersionsSeed<'a> {
+    state: &'a mut ParseState,
+}
+
+impl<'a, 'de> DeserializeSeed<'de> for BufferedVersionsSeed<'a> {
+    type Value = (Vec<BufferedVersion>, bool);
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(BufferedVersionsVisitor { state: self.state })
+    }
+}
+
+struct BufferedVersionsVisitor<'a> {
+    state: &'a mut ParseState,
+}
+
+impl<'a, 'de> Visitor<'de> for BufferedVersionsVisitor<'a> {
+    type Value = (Vec<BufferedVersion>, bool);
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("discovery versions")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut versions: Vec<BufferedVersion> = Vec::new();
+        let mut overflow = false;
+        loop {
+            if versions.len() > MAX_DISCOVERY_RESOURCES {
+                overflow = true;
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                break;
+            }
+            match seq.next_element_seed(BufferedVersionSeed { state: self.state })? {
+                Some(version) => versions.push(version),
+                None => break,
+            }
+        }
+        Ok((versions, overflow))
+    }
+}
+
+/// Replay version entries buffered before the group name was known (pure —
+/// they are already decoded; document order and `preferred` = first listed).
+fn replay_buffered_versions(
+    state: &mut ParseState,
+    group: &str,
+    versions: Vec<BufferedVersion>,
+    overflow: bool,
+) {
+    if overflow {
+        state.truncated = true;
+    }
+    for (index, buffered) in versions.into_iter().enumerate() {
         if state.truncated {
             break;
         }
-        VersionSeed {
+        let version = buffered.version.unwrap_or_default();
+        buffered_resources(
             state,
             group,
-            preferred: index == 0,
+            &version,
+            index == 0,
+            buffered.resources,
+            buffered.overflow,
+        );
+        if buffered.stale && group_valid(group) && is_dns1035_label(&version) {
+            state.add_stale(group, &version);
         }
-        .deserialize(value)
-        .map_err(de::Error::custom)?;
     }
-    Ok(())
 }
 
 /// `metadata.name` (lenient: absent/null ⇒ core group `""`).
@@ -672,7 +840,7 @@ impl<'a, 'de> Visitor<'de> for VersionVisitor<'a> {
         let mut version: Option<String> = None;
         let mut version_seen = false;
         let mut stale = false;
-        let mut buffered: Option<(Vec<Value>, bool)> = None;
+        let mut buffered: Option<(Vec<RawResource>, bool)> = None;
         while let Some(key) = map.next_key::<String>()? {
             match key.as_str() {
                 "version" => {
@@ -699,8 +867,9 @@ impl<'a, 'de> Visitor<'de> for VersionVisitor<'a> {
                             preferred: self.preferred,
                         })?;
                     } else {
-                        // Rare order: resources before version — buffer capped.
-                        buffered = Some(map.next_value_seed(BufferedResourcesSeed)?);
+                        // Rare order: resources before version — narrow capped
+                        // buffer (shared per-document entry budget).
+                        buffered = Some(map.next_value_seed(CappedRawResourcesSeed { state })?);
                     }
                 }
                 _ => {
@@ -770,8 +939,8 @@ impl<'a, 'de> Visitor<'de> for ResourcesVisitor<'a> {
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
                 return Ok(());
             }
-            match seq.next_element::<Value>()? {
-                Some(value) => match normalize_resource(self.group, self.version, self.preferred, &value) {
+            match seq.next_element_seed(RawResourceSeed)? {
+                Some(raw) => match normalize_resource(self.group, self.version, self.preferred, raw) {
                     Some(info) => state.push(info),
                     None => state.skip(),
                 },
@@ -781,25 +950,32 @@ impl<'a, 'de> Visitor<'de> for ResourcesVisitor<'a> {
     }
 }
 
-/// Resource entries buffered before the version name was known: at most
-/// `MAX_DISCOVERY_RESOURCES + 1` values, then drain; overflow ⇒ truncation.
-struct BufferedResourcesSeed;
+/// Resource entries buffered before the version name was known: narrow
+/// lenient entries drawn from the shared per-document budget (at most
+/// `MAX_DISCOVERY_RESOURCES + 1` buffered entries in total across both
+/// out-of-order buffers); once it is exhausted the rest is drained with
+/// `IgnoredAny` and flagged as truncation on replay.
+struct CappedRawResourcesSeed<'a> {
+    state: &'a mut ParseState,
+}
 
-impl<'de> DeserializeSeed<'de> for BufferedResourcesSeed {
-    type Value = (Vec<Value>, bool);
+impl<'a, 'de> DeserializeSeed<'de> for CappedRawResourcesSeed<'a> {
+    type Value = (Vec<RawResource>, bool);
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
     where
         D: de::Deserializer<'de>,
     {
-        deserializer.deserialize_seq(BufferedResourcesVisitor)
+        deserializer.deserialize_seq(CappedRawResourcesVisitor { state: self.state })
     }
 }
 
-struct BufferedResourcesVisitor;
+struct CappedRawResourcesVisitor<'a> {
+    state: &'a mut ParseState,
+}
 
-impl<'de> Visitor<'de> for BufferedResourcesVisitor {
-    type Value = (Vec<Value>, bool);
+impl<'a, 'de> Visitor<'de> for CappedRawResourcesVisitor<'a> {
+    type Value = (Vec<RawResource>, bool);
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("discovery resources")
@@ -809,16 +985,23 @@ impl<'de> Visitor<'de> for BufferedResourcesVisitor {
     where
         A: SeqAccess<'de>,
     {
-        let mut entries: Vec<Value> = Vec::new();
+        let mut entries: Vec<RawResource> = Vec::new();
         let mut overflow = false;
         loop {
-            if entries.len() > MAX_DISCOVERY_RESOURCES {
-                overflow = true;
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
+            if self.state.buffer_budget == 0 {
+                // Overflow only when an element actually exists beyond the
+                // budget (a exactly-full budget is not truncated).
+                if seq.next_element::<IgnoredAny>()?.is_some() {
+                    overflow = true;
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                }
                 break;
             }
-            match seq.next_element::<Value>()? {
-                Some(value) => entries.push(value),
+            match seq.next_element_seed(RawResourceSeed)? {
+                Some(raw) => {
+                    self.state.buffer_budget -= 1;
+                    entries.push(raw);
+                }
                 None => break,
             }
         }
@@ -832,19 +1015,19 @@ fn buffered_resources(
     group: &str,
     version: &str,
     preferred: bool,
-    entries: Vec<Value>,
+    entries: Vec<RawResource>,
     overflow: bool,
 ) {
     if overflow {
         state.truncated = true;
     }
     let valid = group_valid(group) && is_dns1035_label(version);
-    for value in entries {
+    for raw in entries {
         if !valid {
             state.skip();
             continue;
         }
-        match normalize_resource(group, version, preferred, &value) {
+        match normalize_resource(group, version, preferred, raw) {
             Some(info) => state.push(info),
             None => state.skip(),
         }
@@ -853,13 +1036,17 @@ fn buffered_resources(
 
 /// Validate + normalize one resource entry; `None` ⇒ dropped (counted once).
 /// Lenient shape: anything missing/mistyped drops just this entry.
-fn normalize_resource(group: &str, version: &str, preferred: bool, value: &Value) -> Option<ApiResourceInfo> {
-    let obj = value.as_object()?;
-    let resource = obj.get("resource")?.as_str()?;
+fn normalize_resource(
+    group: &str,
+    version: &str,
+    preferred: bool,
+    raw: RawResource,
+) -> Option<ApiResourceInfo> {
+    let resource = raw.resource.as_deref()?;
     if !is_dns1123_label(resource) {
         return None;
     }
-    let kind = obj.get("responseKind")?.as_object()?.get("kind")?.as_str()?;
+    let kind = raw.kind.as_deref()?;
     if kind.is_empty() || kind.len() > MAX_KIND_LEN {
         return None;
     }
@@ -870,29 +1057,21 @@ fn normalize_resource(group: &str, version: &str, preferred: bool, value: &Value
     if !kind_bytes.all(|b| b.is_ascii_alphanumeric()) {
         return None;
     }
-    let namespaced = match obj.get("scope")?.as_str()? {
+    let namespaced = match raw.scope.as_deref()? {
         "Namespaced" => true,
         "Cluster" => false,
         _ => return None,
     };
-    let singular = obj
-        .get("singularResource")
-        .and_then(Value::as_str)
+    let singular = raw
+        .singular
+        .as_deref()
         .filter(|s| is_dns1123_label(s))
         .map(str::to_owned)
         .unwrap_or_else(|| kind.to_lowercase());
-    let mut present = [false; KNOWN_VERBS.len()];
-    if let Some(verbs) = obj.get("verbs").and_then(Value::as_array) {
-        for verb in verbs.iter().filter_map(Value::as_str) {
-            if let Some(i) = KNOWN_VERBS.iter().position(|k| *k == verb) {
-                present[i] = true;
-            }
-        }
-    }
     let verbs = KNOWN_VERBS
         .iter()
-        .zip(present)
-        .filter(|(_, seen)| *seen)
+        .zip(raw.verbs.iter())
+        .filter(|(_, seen)| **seen)
         .map(|(v, _)| (*v).to_owned())
         .collect();
     Some(ApiResourceInfo {
@@ -903,28 +1082,452 @@ fn normalize_resource(group: &str, version: &str, preferred: bool, value: &Value
         singular,
         namespaced,
         verbs,
-        short_names: capped_names(obj.get("shortNames"), MAX_SHORT_NAMES),
-        categories: capped_names(obj.get("categories"), MAX_CATEGORIES),
+        short_names: raw.short_names,
+        categories: raw.categories,
         preferred,
     })
 }
 
-/// Valid DNS-1123 labels only, deduped, first `cap` kept (invalid entries are
-/// dropped individually and never counted).
-fn capped_names(value: Option<&Value>, cap: usize) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let Some(arr) = value.and_then(Value::as_array) else {
-        return out;
-    };
-    for name in arr.iter().filter_map(Value::as_str) {
-        if out.len() >= cap {
-            break;
-        }
-        if is_dns1123_label(name) && !out.iter().any(|e| e == name) {
-            out.push(name.to_owned());
-        }
+/// One resource entry, decoded leniently field by field (CS-H1 item 2): a
+/// mistyped or missing field stays `None`/empty and drops just this entry at
+/// normalization — never the document. Every collection is capped during
+/// decode; unknown keys (any JSON type, any size) are drained with
+/// `IgnoredAny`.
+#[derive(Default)]
+struct RawResource {
+    resource: Option<String>,
+    /// `responseKind.kind`.
+    kind: Option<String>,
+    scope: Option<String>,
+    /// `singularResource`.
+    singular: Option<String>,
+    /// Presence of each [`KNOWN_VERBS`] entry (in that order).
+    verbs: [bool; KNOWN_VERBS.len()],
+    short_names: Vec<String>,
+    categories: Vec<String>,
+}
+
+struct RawResourceSeed;
+
+impl<'de> DeserializeSeed<'de> for RawResourceSeed {
+    type Value = RawResource;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(RawResourceVisitor)
     }
-    out
+}
+
+struct RawResourceVisitor;
+
+impl RawResourceVisitor {
+    /// A non-object entry normalizes to `None` (dropped, counted) — the value
+    /// is consumed, never a decode failure.
+    fn not_an_object<E>(self) -> Result<RawResource, E> {
+        Ok(RawResource::default())
+    }
+}
+
+impl<'de> Visitor<'de> for RawResourceVisitor {
+    type Value = RawResource;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a discovery resource entry")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut raw = RawResource::default();
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "resource" => raw.resource = map.next_value_seed(LenientString)?,
+                "responseKind" => raw.kind = map.next_value_seed(ResponseKindSeed)?,
+                "scope" => raw.scope = map.next_value_seed(LenientString)?,
+                "singularResource" => raw.singular = map.next_value_seed(LenientString)?,
+                "verbs" => raw.verbs = map.next_value_seed(VerbsSeed)?,
+                "shortNames" => {
+                    raw.short_names = map.next_value_seed(CappedNamesSeed { cap: MAX_SHORT_NAMES })?
+                }
+                "categories" => {
+                    raw.categories = map.next_value_seed(CappedNamesSeed { cap: MAX_CATEGORIES })?
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(raw)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        self.not_an_object()
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_string<E>(self, _: String) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        self.not_an_object()
+    }
+}
+
+/// A string field read leniently: a JSON string ⇒ `Some(s)`; any other type
+/// (including `null`, arrays, objects — drained) ⇒ `None`, never an error.
+struct LenientString;
+
+impl<'de> DeserializeSeed<'de> for LenientString {
+    type Value = Option<String>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(LenientStringVisitor)
+    }
+}
+
+struct LenientStringVisitor;
+
+impl<'de> Visitor<'de> for LenientStringVisitor {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a string (other JSON types are ignored)")
+    }
+
+    fn visit_str<E>(self, s: &str) -> Result<Self::Value, E> {
+        Ok(Some(s.to_owned()))
+    }
+
+    fn visit_string<E>(self, s: String) -> Result<Self::Value, E> {
+        Ok(Some(s))
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+}
+
+/// `responseKind.kind` read leniently: a non-object `responseKind` or a
+/// missing/mistyped `kind` ⇒ `None` (drops just the entry).
+struct ResponseKindSeed;
+
+impl<'de> DeserializeSeed<'de> for ResponseKindSeed {
+    type Value = Option<String>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(ResponseKindVisitor)
+    }
+}
+
+struct ResponseKindVisitor;
+
+impl ResponseKindVisitor {
+    fn no_kind<E>(self) -> Result<Option<String>, E> {
+        Ok(None)
+    }
+}
+
+impl<'de> Visitor<'de> for ResponseKindVisitor {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a responseKind object")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut kind = None;
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "kind" {
+                kind = map.next_value_seed(LenientString)?;
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(kind)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        self.no_kind()
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        self.no_kind()
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        self.no_kind()
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        self.no_kind()
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        self.no_kind()
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        self.no_kind()
+    }
+
+    fn visit_string<E>(self, _: String) -> Result<Self::Value, E> {
+        self.no_kind()
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        self.no_kind()
+    }
+}
+
+/// `verbs`: only [`KNOWN_VERBS`], deduped, in `KNOWN_VERBS` order; non-string
+/// elements are ignored (drained). A non-array value yields no verbs (the
+/// entry is kept, exactly like a missing `verbs`).
+struct VerbsSeed;
+
+impl<'de> DeserializeSeed<'de> for VerbsSeed {
+    type Value = [bool; KNOWN_VERBS.len()];
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(VerbsVisitor)
+    }
+}
+
+struct VerbsVisitor;
+
+impl VerbsVisitor {
+    fn no_verbs<E>(self) -> Result<[bool; KNOWN_VERBS.len()], E> {
+        Ok([false; KNOWN_VERBS.len()])
+    }
+}
+
+impl<'de> Visitor<'de> for VerbsVisitor {
+    type Value = [bool; KNOWN_VERBS.len()];
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a verbs array")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut present = [false; KNOWN_VERBS.len()];
+        while let Some(verb) = seq.next_element_seed(LenientString)? {
+            if let Some(verb) = verb
+                && let Some(i) = KNOWN_VERBS.iter().position(|k| *k == verb.as_str())
+            {
+                present[i] = true;
+            }
+        }
+        Ok(present)
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        self.no_verbs()
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        self.no_verbs()
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        self.no_verbs()
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        self.no_verbs()
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        self.no_verbs()
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        self.no_verbs()
+    }
+
+    fn visit_string<E>(self, _: String) -> Result<Self::Value, E> {
+        self.no_verbs()
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        self.no_verbs()
+    }
+}
+
+/// `shortNames` / `categories`: valid DNS-1123 labels only, deduped, first
+/// `cap` kept; invalid entries are dropped individually (never counted) and
+/// everything beyond the cap is drained. A non-array value yields an empty
+/// list (the entry is kept).
+struct CappedNamesSeed {
+    cap: usize,
+}
+
+impl<'de> DeserializeSeed<'de> for CappedNamesSeed {
+    type Value = Vec<String>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(CappedNamesVisitor { cap: self.cap })
+    }
+}
+
+struct CappedNamesVisitor {
+    cap: usize,
+}
+
+impl CappedNamesVisitor {
+    fn no_names<E>(self) -> Result<Vec<String>, E> {
+        Ok(Vec::new())
+    }
+}
+
+impl<'de> Visitor<'de> for CappedNamesVisitor {
+    type Value = Vec<String>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("an array of names")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut out: Vec<String> = Vec::new();
+        loop {
+            if out.len() >= self.cap {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                break;
+            }
+            match seq.next_element_seed(LenientString)? {
+                Some(Some(name)) => {
+                    if is_dns1123_label(&name) && !out.contains(&name) {
+                        out.push(name);
+                    }
+                }
+                Some(None) => {}
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        self.no_names()
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        self.no_names()
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        self.no_names()
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        self.no_names()
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        self.no_names()
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        self.no_names()
+    }
+
+    fn visit_string<E>(self, _: String) -> Result<Self::Value, E> {
+        self.no_names()
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        self.no_names()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -946,6 +1549,10 @@ pub(crate) enum FetchError {
 
 /// `GET <path>?<list params>` with an explicit `Accept`, body read through
 /// `request_stream` and capped at `cap` bytes (`cap + 1` read ⇒ `TooLarge`).
+/// 2xx bodies are read with a hard byte cap and decoded with element caps by
+/// the caller; 4xx/5xx bodies are read by kube-client (`handle_api_errors`)
+/// before we see them — bounded only by the call timeout, and logged by kube
+/// at `debug`.
 pub(crate) async fn fetch_capped(
     client: &kube::Client,
     path: &str,

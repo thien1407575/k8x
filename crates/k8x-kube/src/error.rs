@@ -19,9 +19,17 @@ pub const MAX_STATUS_REASON_LEN: usize = 64;
 /// openspec/changes/cs-h1-response-hardening/design.md §1 (frozen).
 #[must_use]
 pub fn status_reason_token(reason: &str) -> Option<&str> {
-    // STUB (cs-h1 [red]) — current behaviour: any non-empty reason is echoed.
-    // The implementer replaces the body with the `^[A-Za-z]{1,64}$` rule.
-    if reason.is_empty() { None } else { Some(reason) }
+    // `^[A-Za-z]{1,64}$`: ASCII letters only, so byte length == char count.
+    // Anything else (empty, spaces, digits, punctuation, control/bidi/invisible
+    // characters, non-ASCII, over-long) is rejected and never echoed.
+    if !reason.is_empty()
+        && reason.len() <= MAX_STATUS_REASON_LEN
+        && reason.bytes().all(|b| b.is_ascii_alphabetic())
+    {
+        Some(reason)
+    } else {
+        None
+    }
 }
 
 /// Map a kube error into the shared taxonomy with an actionable hint (D7).
@@ -30,11 +38,8 @@ pub fn map_kube_error(err: &kube::Error, verb: &str, gvr: &str, ns: Option<&str>
         kube::Error::Api(status) => {
             let code = K8sErrorCode::from_u16(status.code);
             let scope = ns.map_or(String::new(), |n| format!(" in namespace `{n}`"));
-            let reason = if status.reason.is_empty() {
-                format!("http {}", status.code)
-            } else {
-                status.reason.clone()
-            };
+            let reason = status_reason_token(&status.reason)
+                .map_or_else(|| format!("http {}", status.code), str::to_owned);
             let hint = match code {
                 K8sErrorCode::Forbidden | K8sErrorCode::Unauthorized => format!(
                     "check RBAC: your user needs `{verb}` on `{gvr}`{scope} — \
@@ -65,6 +70,15 @@ pub fn map_kube_error(err: &kube::Error, verb: &str, gvr: &str, ns: Option<&str>
         kube::Error::InferKubeconfig(e) => K8xError::Auth(format!(
             "kubeconfig problem: {e} — check KUBECONFIG paths, then `k8x contexts`"
         )),
+        // Decode failures: serde_json/UTF-8 messages quote offending body
+        // fragments — never echo them (CS-H1 item 1). Static reason only.
+        kube::Error::SerdeError(_) | kube::Error::FromUtf8(_) => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "invalid response".to_owned(),
+            hint: "the API server returned an unreadable response — retry; if it persists, \
+                   compare with `kubectl get` and check the server version"
+                .to_owned(),
+        },
         other => {
             // Transport/build errors: include a short transport-level summary
             // (URL/host only — no bodies, no headers) + reachability hint.

@@ -36,12 +36,16 @@
 //! - [`describe_pod`]: names validated BEFORE any request (namespace =
 //!   DNS-1123 label, pod = DNS-1123 subdomain) → [`K8xError::IpcValidation`]
 //!   whose message starts with the field name (`namespace` / `pod`); `GET`
-//!   bounded by `timeout` → elapsed = `K8s { Unknown, reason: "timeout" }`;
+//!   via `Api::get` — no k8x byte cap, bounded by the call timeout only; kube
+//!   logs the whole body at `warn` on a decode error (CS-08a M2). Elapsed =
+//!   `K8s { Unknown, reason: "timeout" }`;
 //!   undecodable 200 body → `K8s { Unknown, reason: "invalid pod response" }`
-//!   (never quotes server bytes — CS-18a L1); API errors via
-//!   `map_kube_error(err, "get", "pods", Some(namespace))` (never a body).
+//!   (k8x never quotes server bytes — CS-18a L1); API errors via
+//!   `map_kube_error(err, "get", "pods", Some(namespace))` (no body in k8x
+//!   errors).
 //!
-//! Nothing here logs; nothing here writes.
+//! k8x never logs or writes here; kube-client may log the pod body (see
+//! above).
 
 use std::collections::BTreeMap;
 use std::time::Duration;

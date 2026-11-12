@@ -387,12 +387,15 @@ fn restart_count_of(statuses: &[ContainerStatus], name: &str) -> u32 {
         .map_or(0, |s| u32::try_from(s.restart_count).unwrap_or(0))
 }
 
-/// `GET` the pod and return its containers, bounded by `timeout`.
+/// `GET` the pod via `Api::get` and return its containers, bounded by
+/// `timeout`. No k8x byte cap — bounded by the call timeout only; kube logs
+/// the whole body at `warn` on a decode error (CS-08a M2).
 ///
 /// # Errors
 /// Invalid names → [`K8xError::Config`] (before any request); elapsed →
 /// `K8xError::K8s { code: Unknown, reason: "timeout", hint }`; API errors via
-/// `error::map_kube_error(err, "get", "pods", Some(namespace))` (no body).
+/// `error::map_kube_error(err, "get", "pods", Some(namespace))` (no body in
+/// k8x errors).
 pub async fn pod_containers(
     conn: &ClusterConnection,
     namespace: &str,
