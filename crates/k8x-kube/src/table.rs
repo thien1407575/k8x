@@ -69,14 +69,23 @@
 //!   `map_kube_error(err, "list", <resource>, ns)`. Never logs or echoes a
 //!   body, a selector or a continue token.
 
+use std::marker::PhantomData;
 use std::time::Duration;
 
+use k8s_openapi::jiff::Timestamp;
 use k8s_openapi::serde_json::Value;
 use k8x_core::{K8sErrorCode, K8xError};
+use kube::api::ListParams;
+use serde::de::{self, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 use crate::client::ClusterConnection;
-use crate::discovery::ClusterDiscovery;
+use crate::discovery::{
+    ClusterDiscovery, FetchError, fetch_capped, is_dns1035_label, request_timeout, response_too_large,
+};
+use crate::error::map_kube_error;
+use crate::logs::{is_dns1123_label, is_dns1123_subdomain};
+use crate::pod_table::{refine_selector_error, validate_selector};
 
 /// Bound for one page (send + body).
 pub const TABLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -174,9 +183,68 @@ pub struct ResourceTablePage {
 /// # Errors
 /// [`K8xError::IpcValidation`] naming the first bad field (camelCase).
 pub fn validate_table_request(req: &TableListRequest) -> Result<(), K8xError> {
-    // STUB (CS-13a-1 [red]).
-    let _ = req;
-    Err(K8xError::IpcValidation("not implemented".to_owned()))
+    if req.cluster_id.trim().is_empty() || req.cluster_id.chars().count() > 253 {
+        return Err(K8xError::IpcValidation(
+            "`clusterId`: must be non-blank and at most 253 characters".to_owned(),
+        ));
+    }
+    if !req.group.is_empty() && !is_dns1123_subdomain(&req.group) {
+        return Err(K8xError::IpcValidation(
+            "`group`: must be empty (core) or a DNS-1123 subdomain".to_owned(),
+        ));
+    }
+    if !is_dns1035_label(&req.version) {
+        return Err(K8xError::IpcValidation(
+            "`version`: must be a DNS-1035 label (lowercase letter first, letters/digits/'-', at most 63 chars)"
+                .to_owned(),
+        ));
+    }
+    if !is_dns1123_label(&req.resource) {
+        return Err(K8xError::IpcValidation(
+            "`resource`: must be a DNS-1123 label (lowercase letters/digits/'-', at most 63 chars)"
+                .to_owned(),
+        ));
+    }
+    if req.all_namespaces && req.namespace.is_some() {
+        return Err(K8xError::IpcValidation(
+            "`allNamespaces`: cannot be combined with an explicit `namespace`".to_owned(),
+        ));
+    }
+    if let Some(ns) = &req.namespace
+        && !is_dns1123_label(ns)
+    {
+        return Err(K8xError::IpcValidation(
+            "`namespace`: must be a DNS-1123 label (lowercase letters/digits/'-', at most 63 chars)"
+                .to_owned(),
+        ));
+    }
+    if let Some(selector) = &req.label_selector {
+        validate_selector("labelSelector", selector)?;
+    }
+    if let Some(selector) = &req.field_selector {
+        validate_selector("fieldSelector", selector)?;
+    }
+    if let Some(limit) = req.limit
+        && !(1..=MAX_PAGE_LIMIT).contains(&limit)
+    {
+        return Err(K8xError::IpcValidation(format!(
+            "`limit`: must be between 1 and {MAX_PAGE_LIMIT}"
+        )));
+    }
+    if let Some(token) = &req.continue_token
+        && !valid_continue_token(token)
+    {
+        return Err(K8xError::IpcValidation(format!(
+            "`continueToken`: must be non-empty, at most {MAX_CONTINUE_LEN} bytes, ASCII graphic characters only"
+        )));
+    }
+    Ok(())
+}
+
+/// Continue tokens are opaque server strings: non-empty, bounded, ASCII
+/// graphic only (they travel in a URL query — never control/space/non-ASCII).
+fn valid_continue_token(token: &str) -> bool {
+    !token.is_empty() && token.len() <= MAX_CONTINUE_LEN && token.bytes().all(|b| b.is_ascii_graphic())
 }
 
 /// Resolve the request against discovery (module contract §plan).
@@ -189,9 +257,59 @@ pub fn plan_table_request(
     req: &TableListRequest,
     default_namespace: &str,
 ) -> Result<TablePlan, K8xError> {
-    // STUB (CS-13a-1 [red]).
-    let _ = (discovery, req, default_namespace);
-    Err(K8xError::IpcValidation("not implemented".to_owned()))
+    let info = discovery
+        .resources
+        .iter()
+        .find(|r| r.group == req.group && r.version == req.version && r.resource == req.resource)
+        .ok_or_else(|| K8xError::K8s {
+            code: K8sErrorCode::NotFound,
+            reason: "resource type not found".to_owned(),
+            hint: "this group/version/resource is not in the cluster's discovery — refresh the \
+                   resource list (it may be a new CRD) and retry"
+                .to_owned(),
+        })?;
+    if !info.verbs.iter().any(|v| v == "list") {
+        return Err(K8xError::IpcValidation(
+            "`resource`: this resource type does not support the `list` verb".to_owned(),
+        ));
+    }
+
+    // Scope comes from discovery, never from the caller. Cluster-scoped kinds
+    // ignore any namespace argument (kubectl parity).
+    let namespace = if info.namespaced && !req.all_namespaces {
+        let ns = req.namespace.as_deref().unwrap_or(default_namespace);
+        if !is_dns1123_label(ns) {
+            return Err(K8xError::IpcValidation(
+                "`namespace`: the effective namespace must be a DNS-1123 label (lowercase \
+                 letters/digits/'-', at most 63 chars)"
+                    .to_owned(),
+            ));
+        }
+        Some(ns.to_owned())
+    } else {
+        None
+    };
+
+    let prefix = if req.group.is_empty() {
+        format!("/api/{}", req.version)
+    } else {
+        format!("/apis/{}/{}", req.group, req.version)
+    };
+    let path = match &namespace {
+        Some(ns) => format!("{prefix}/namespaces/{ns}/{}", req.resource),
+        None => format!("{prefix}/{}", req.resource),
+    };
+    let gvr = if req.group.is_empty() {
+        format!("{}/{}", req.version, req.resource)
+    } else {
+        format!("{}/{}/{}", req.group, req.version, req.resource)
+    };
+    Ok(TablePlan {
+        path,
+        gvr,
+        namespaced: info.namespaced,
+        namespace,
+    })
 }
 
 /// Parse one Table body (module contract §parse).
@@ -204,24 +322,305 @@ pub fn parse_table(
     cluster_id: &str,
     max_rows: usize,
 ) -> Result<ResourceTablePage, K8xError> {
-    // STUB (CS-13a-1 [red]).
-    let _ = (body, plan, cluster_id, max_rows);
-    Err(invalid_table_response())
+    let raw: RawTable = k8s_openapi::serde_json::from_slice(body).map_err(|_| invalid_table_response())?;
+    if raw.kind != "Table" {
+        return Err(invalid_table_response());
+    }
+
+    let raw_columns = raw.column_definitions.unwrap_or_default();
+    let truncated_columns = raw_columns.overflow;
+    let columns: Vec<TableColumn> = raw_columns
+        .items
+        .iter()
+        .map(|c| TableColumn {
+            name: cap_chars(sanitize_text(&c.name), MAX_COLUMN_NAME_CHARS),
+            type_: lowercase_word(&c.type_),
+            format: lowercase_word(&c.format),
+            priority: c
+                .priority
+                .as_i64()
+                .filter(|p| *p > 0)
+                .map(|p| u32::try_from(p).unwrap_or(u32::MAX))
+                .unwrap_or(0),
+            description: cap_chars(sanitize_text(&c.description), MAX_COLUMN_DESCRIPTION_CHARS),
+        })
+        .collect();
+
+    let raw_rows = raw.rows.unwrap_or_default();
+    let mut truncated_rows = raw_rows.overflow || raw_rows.items.len() > max_rows;
+    let rows: Vec<TableRow> = raw_rows
+        .items
+        .iter()
+        .take(max_rows)
+        .map(|r| {
+            let meta = r.object.as_ref().and_then(|o| o.metadata.as_ref());
+            let mut cells: Vec<Option<String>> = r
+                .cells
+                .items
+                .iter()
+                .map(|v| cell_text(v, MAX_CELL_CHARS))
+                .take(columns.len())
+                .collect();
+            cells.resize(columns.len(), None);
+            TableRow {
+                uid: meta
+                    .and_then(|m| m.uid.as_deref())
+                    .filter(|s| is_short_ascii_graphic(s))
+                    .map(str::to_owned),
+                name: meta
+                    .and_then(|m| m.name.as_deref())
+                    .map(|n| cap_chars(sanitize_text(n), MAX_ROW_NAME_CHARS))
+                    .unwrap_or_default(),
+                namespace: meta
+                    .and_then(|m| m.namespace.as_deref())
+                    .filter(|ns| is_dns1123_label(ns))
+                    .map(str::to_owned),
+                resource_version: meta
+                    .and_then(|m| m.resource_version.as_deref())
+                    .filter(|s| is_short_ascii_graphic(s))
+                    .map(str::to_owned),
+                created_at: meta
+                    .and_then(|m| m.creation_timestamp.as_deref())
+                    .and_then(|s| s.parse::<Timestamp>().ok())
+                    .map(|t| t.to_string()),
+                cells,
+            }
+        })
+        .collect();
+
+    let meta = raw.metadata.unwrap_or_default();
+    let mut continue_token = None;
+    if let Some(token) = meta.continue_token.as_deref()
+        && !token.is_empty()
+    {
+        if valid_continue_token(token) {
+            continue_token = Some(token.to_owned());
+        } else {
+            // An unusable continue token means we cannot reach the next page.
+            truncated_rows = true;
+        }
+    }
+    let remaining_item_count = meta
+        .remaining_item_count
+        .as_ref()
+        .and_then(Value::as_u64)
+        .map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+
+    Ok(ResourceTablePage {
+        cluster_id: cluster_id.to_owned(),
+        gvr: plan.gvr.clone(),
+        namespaced: plan.namespaced,
+        namespace: plan.namespace.clone(),
+        columns,
+        rows,
+        continue_token,
+        resource_version: meta
+            .resource_version
+            .as_deref()
+            .filter(|s| is_short_ascii_graphic(s))
+            .map(str::to_owned),
+        remaining_item_count,
+        truncated_rows,
+        truncated_columns,
+    })
 }
 
 /// Display text of one cell (module contract §cell).
 #[must_use]
 pub fn cell_text(value: &Value, max_chars: usize) -> Option<String> {
-    // STUB (CS-13a-1 [red]).
-    let _ = (value, max_chars);
-    None
+    let text = match value {
+        Value::Null => return None,
+        Value::String(s) => sanitize_text(s),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        // Arrays/objects: compact JSON, then sanitized like any other text.
+        other => sanitize_text(&other.to_string()),
+    };
+    Some(cap_chars(text, max_chars))
 }
 
 /// Neutralize control/bidi characters (module contract §sanitize).
 #[must_use]
 pub fn sanitize_text(s: &str) -> String {
-    // STUB (CS-13a-1 [red]).
-    s.to_owned()
+    s.chars()
+        .map(|c| match c {
+            '\t' | '\n' | '\r' => ' ',
+            c if is_dangerous_control(c) => '\u{FFFD}',
+            c => c,
+        })
+        .collect()
+}
+
+/// C0 (except the whitespace handled above), DEL, C1 and bidi isolates/overrides.
+fn is_dangerous_control(c: char) -> bool {
+    let u = c as u32;
+    u < 0x20
+        || u == 0x7F
+        || (0x80..=0x9F).contains(&u)
+        || (0x202A..=0x202E).contains(&u)
+        || (0x2066..=0x2069).contains(&u)
+}
+
+/// Cap by chars (not bytes): longer ⇒ first `max - 1` chars + the marker.
+fn cap_chars(s: String, max: usize) -> String {
+    if max == 0 {
+        return String::new();
+    }
+    if s.chars().count() <= max {
+        return s;
+    }
+    let mut out: String = s.chars().take(max - 1).collect();
+    out.push_str(CELL_TRUNCATION_MARKER);
+    out
+}
+
+/// `type`/`format` are kept only when a lowercase ASCII word ≤ 32 chars.
+fn lowercase_word(s: &str) -> String {
+    if !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_lowercase()) {
+        s.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// uid / resourceVersion: non-empty ASCII graphic, ≤ 64 bytes.
+fn is_short_ascii_graphic(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_graphic())
+}
+
+// ---------------------------------------------------------------------------
+// Raw wire shapes — narrow on purpose: everything not listed here (labels,
+// annotations incl. last-applied-configuration, managedFields, ownerReferences,
+// full object bodies) is skipped by serde and never reaches the wire types.
+// Counts are capped DURING deserialization via `BoundedVec`.
+// ---------------------------------------------------------------------------
+
+/// A `Vec` whose length is capped while deserializing: elements beyond `CAP`
+/// are drained with `IgnoredAny` (no allocation) and flagged as `overflow`.
+#[derive(Debug)]
+struct BoundedVec<T, const CAP: usize> {
+    items: Vec<T>,
+    overflow: bool,
+}
+
+impl<T, const CAP: usize> Default for BoundedVec<T, CAP> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            overflow: false,
+        }
+    }
+}
+
+impl<'de, T: Deserialize<'de>, const CAP: usize> Deserialize<'de> for BoundedVec<T, CAP> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(BoundedVecVisitor::<T, CAP>(PhantomData))
+    }
+}
+
+struct BoundedVecVisitor<T, const CAP: usize>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>, const CAP: usize> Visitor<'de> for BoundedVecVisitor<T, CAP> {
+    type Value = BoundedVec<T, CAP>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an array of at most {CAP} elements")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut items = Vec::new();
+        let mut overflow = false;
+        loop {
+            if items.len() >= CAP {
+                // Overflow only when an element actually exists beyond the cap
+                // (exactly CAP elements is a full, non-truncated collection).
+                if seq.next_element::<IgnoredAny>()?.is_some() {
+                    overflow = true;
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                }
+                break;
+            }
+            match seq.next_element::<T>()? {
+                Some(item) => items.push(item),
+                None => break,
+            }
+        }
+        Ok(BoundedVec { items, overflow })
+    }
+}
+
+#[derive(Deserialize)]
+struct RawTable {
+    kind: String,
+    #[serde(default)]
+    metadata: Option<RawListMeta>,
+    #[serde(default, rename = "columnDefinitions")]
+    column_definitions: Option<BoundedVec<RawColumn, MAX_TABLE_COLUMNS>>,
+    #[serde(default)]
+    rows: Option<BoundedVec<RawRow, { MAX_PAGE_LIMIT as usize }>>,
+}
+
+#[derive(Deserialize)]
+struct RawColumn {
+    #[serde(default)]
+    name: String,
+    #[serde(default, rename = "type")]
+    type_: String,
+    #[serde(default)]
+    format: String,
+    /// Kept as `Value` so an out-of-range number cannot fail the whole page.
+    #[serde(default)]
+    priority: Value,
+    #[serde(default)]
+    description: String,
+}
+
+#[derive(Deserialize)]
+struct RawRow {
+    #[serde(default)]
+    cells: BoundedVec<Value, MAX_TABLE_COLUMNS>,
+    #[serde(default)]
+    object: Option<RawObject>,
+}
+
+#[derive(Deserialize)]
+struct RawObject {
+    #[serde(default)]
+    metadata: Option<RawRowMeta>,
+}
+
+/// Row identity only — every other metadata field is skipped by serde.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawRowMeta {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    namespace: Option<String>,
+    #[serde(default)]
+    uid: Option<String>,
+    #[serde(default)]
+    resource_version: Option<String>,
+    #[serde(default)]
+    creation_timestamp: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawListMeta {
+    #[serde(default, rename = "continue")]
+    continue_token: Option<String>,
+    #[serde(default)]
+    resource_version: Option<String>,
+    /// Kept as `Value`: negative ⇒ `None`, > u32::MAX saturates.
+    #[serde(default)]
+    remaining_item_count: Option<Value>,
 }
 
 /// Fetch one page (module contract §list).
@@ -235,9 +634,74 @@ pub async fn list_table(
     req: &TableListRequest,
     timeout: Duration,
 ) -> Result<ResourceTablePage, K8xError> {
-    // STUB (CS-13a-1 [red]) — implementer replaces the body (use `discovery::fetch_capped`).
-    let _ = (conn, discovery, req, timeout);
-    Err(invalid_table_response())
+    // Pure validation + planning first: 0 requests on any failure.
+    validate_table_request(req)?;
+    let plan = plan_table_request(discovery, req, conn.default_namespace())?;
+    let limit = req.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
+    let lp = ListParams {
+        label_selector: req.label_selector.clone(),
+        field_selector: req.field_selector.clone(),
+        limit: Some(limit),
+        continue_token: req.continue_token.clone(),
+        ..Default::default()
+    };
+    let run = async {
+        let body = fetch_capped(conn.client(), &plan.path, ACCEPT_TABLE, &lp, MAX_TABLE_BYTES)
+            .await
+            .map_err(|e| table_fetch_error(e, &plan, &req.resource))?;
+        parse_table(&body, &plan, &req.cluster_id, limit as usize)
+    };
+    tokio::time::timeout(timeout, run)
+        .await
+        .map_err(|_| request_timeout())?
+}
+
+/// Map a [`fetch_capped`] failure of a Table GET (static reasons only).
+fn table_fetch_error(err: FetchError, plan: &TablePlan, resource: &str) -> K8xError {
+    match err {
+        FetchError::Kube(e) => table_api_error(&e, plan, resource),
+        FetchError::TooLarge => response_too_large("table page", MAX_TABLE_BYTES),
+        FetchError::Read => invalid_table_response(),
+    }
+}
+
+/// Table-specific API error mapping (module contract §list). Only the standard
+/// `Status.reason` token is ever used — never the server `message`.
+fn table_api_error(err: &kube::Error, plan: &TablePlan, resource: &str) -> K8xError {
+    if let kube::Error::Api(status) = err {
+        match status.code {
+            406 => {
+                return K8xError::K8s {
+                    code: K8sErrorCode::Unknown,
+                    reason: "table not supported".to_owned(),
+                    hint: "the API server does not serve server-side tables for this resource — \
+                           compare with `kubectl get` and check the server version"
+                        .to_owned(),
+                };
+            }
+            410 => {
+                return K8xError::K8s {
+                    code: K8sErrorCode::Gone,
+                    reason: if status.reason.is_empty() {
+                        "Expired".to_owned()
+                    } else {
+                        status.reason.clone()
+                    },
+                    hint: "the continue token expired — reload the table from the first page".to_owned(),
+                };
+            }
+            400 => {
+                return refine_selector_error(map_kube_error(
+                    err,
+                    "list",
+                    resource,
+                    plan.namespace.as_deref(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    map_kube_error(err, "list", resource, plan.namespace.as_deref())
 }
 
 /// Static error for an unusable Table payload (never carries server text).
