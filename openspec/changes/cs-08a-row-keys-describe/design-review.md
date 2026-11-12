@@ -33,5 +33,7 @@ Reviewer: Claude (architect), per DECISIONS #28.
 - Literal env values with non-sensitive names can still carry credentials (e.g. `DATABASE_URL=postgres://user:pass@…`) — kubectl parity today; consider masking URL userinfo in a later change.
 - State/condition `message` display (see ruling 1).
 
+Rebase note (Claude, 2026-11-12): branch rebased onto integration 35c8a4b (CS-06b-1 merged); `git range-diff` shows feature.md/ui-ux.md patch identical (85991e5 = 55ca5a9) — approval carried over. ui-shell.md CS-08a section renumbered §15 → §16 (CS-06b-1 owns §15).
+
 VERDICT: APPROVED
-Reviewed-Commit: 85991e50a94880e2ad60451e809c8acb24d64217
+Reviewed-Commit: 55ca5a921d688ad042111bdc1cb01f1381dd0da9

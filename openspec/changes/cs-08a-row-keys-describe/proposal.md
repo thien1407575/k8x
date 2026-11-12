@@ -11,7 +11,7 @@ Kiểm tra trạng thái pod là việc hằng ngày số 1 của maintainer (TA
 - `k8x-kube`: module mới `describe` — `describe_of(&Pod) -> PodDescribe` (thuần, bounded, sanitized; Secret chỉ là **tham chiếu**), `describe_pod` (`GET pod` có timeout 10 s, validate DNS-1123 trước mọi request, lỗi qua `map_kube_error`, body không bao giờ lọt), `sanitize_text`.
 - `k8x-app`: module mới `inspect` — command `resource_describe_pod(clusterId, namespace, pod) -> PodDescribe` + `validate_describe_args` (thuần). Request/response, không task/event/state.
 - `ui/`: `lib/table/{rowKeys,selection}.ts` (thuần), `lib/inspect/inspect.ts` (thuần), `api.describePod` (+ mock `MOCK_POD_DESCRIBE`), `PodsTable` prop `rowActions` (selection + phím, hint "not available yet" cho `s`/`y`/`Shift+F`), `components/inspector/InspectorView.tsx`, `App.tsx` nối dây (Enter/`d` → tab `inspector` ở right zone; `l` → `openLogs` CS-15; `/`/`r` vẫn chạy khi grid focus).
-- Docs: `ipc-contract.md` (§6.3 + §16), `ui-shell.md` (§15), `TASKS.md` (chỉ dòng CS-08).
+- Docs: `ipc-contract.md` (§6.3 + §16), `ui-shell.md` (§16), `TASKS.md` (chỉ dòng CS-08).
 
 ## Impact
 
