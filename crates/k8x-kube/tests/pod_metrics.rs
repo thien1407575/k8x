@@ -766,7 +766,11 @@ fn serve(mut stream: std::net::TcpStream, log: &Mutex<Vec<String>>, routes: &[(&
 
 fn conn_for(port: u16) -> ClusterConnection {
     let uri = format!("http://127.0.0.1:{port}").parse().expect("valid uri");
-    let client = kube::Client::try_from(kube::Config::new(uri)).expect("client");
+    // Mirror production (`auth::connect_kubeconfig`): no kube default retry —
+    // a 503 must surface at once, not after backed-off retries.
+    let mut config = kube::Config::new(uri);
+    config.default_retry = false;
+    let client = kube::Client::try_from(config).expect("client");
     ClusterConnection::from_client(client, "metrics-test")
 }
 

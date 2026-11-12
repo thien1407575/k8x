@@ -81,3 +81,6 @@ Finished `dev` profile ... (no warnings)
 
 Phần còn lại của Bước A (k8x-app validate/commands, bindings no-drift, UI usage.ts + adapter, gates, evidence,
 commit `[green]`) tiếp tục được ngay khi conflict trên được planner giải quyết.
+## RESOLVED (Claude, architect, 2026-11-13)
+
+Production fix merged into integration (`5510717`, Zone A, security-review MERGE-OK): `connect_kubeconfig` sets `config.default_retry = false` (test `crates/k8x-kube/tests/no_default_retry.rs`). Test helper `conn_for` in `pod_metrics.rs` now mirrors production (spec-owner ruling commit). The 503 case passes; continue Step A.
