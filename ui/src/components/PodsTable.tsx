@@ -18,10 +18,11 @@
  * CS-05 and CS-06 tests. We wrap it so a zero-height rect falls back to the
  * declared viewport (real webview behaviour is unchanged: a rect > 0 wins).
  */
-import { useRef } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import type { PodRow } from "../lib/api";
-import type { RowAction } from "../lib/table/rowKeys";
+import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
+import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 
 /**
  * CS-08a: handlers per row action (UXR-5). An action WITHOUT a handler is
@@ -102,9 +103,9 @@ type PodsTableProps = {
    */
   onOpenLogs?: (pod: PodRow) => void;
   /**
-   * CS-08a row selection + letter keys (UXR-5 — design.md §PodsTable;
-   * STUB in [red], implementer fills it). Omitted → no selection, no keys,
-   * the table is unchanged (CS-05/06/15 tests). Given:
+   * CS-08a row selection + letter keys (UXR-5 — design.md §PodsTable).
+   * Omitted → no selection, no keys, the table is unchanged (CS-05/06/15
+   * tests). Given:
    * - `pods-scroll` becomes the focusable grid (`tabIndex=0`) carrying
    *   `aria-activedescendant` = `id` of the selected row (absent when none);
    * - selection is keyed by `namespace/name` (`lib/table/selection.ts`),
@@ -145,9 +146,50 @@ export default function PodsTable({
   density = "compact",
   viewportHeight = DEFAULT_VIEWPORT_HEIGHT,
   onOpenLogs,
+  rowActions,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
+
+  // ---- CS-08a selection + keys (only while `rowActions` is given) ----------
+  const interactive = rowActions !== undefined;
+  const keys = pods.map(rowKey);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [prevPods, setPrevPods] = useState<PodRow[]>(pods);
+  const [hint, setHint] = useState<string | null>(null);
+  const hintTimer = useRef<number | null>(null);
+
+  // Reconcile DURING render (React "adjusting state when a prop changes"
+  // pattern) so a live update and the selection it implies commit together:
+  // follow the row by key; a deleted/filtered row keeps the cursor index.
+  if (interactive && pods !== prevPods) {
+    const prevIndex = selectedKey === null ? -1 : prevPods.findIndex((p) => rowKey(p) === selectedKey);
+    setPrevPods(pods);
+    setSelectedKey(reconcileSelection(keys, selectedKey, prevIndex));
+  }
+
+  // Hint lifetime: cleared by the next handled key or after ROW_HINT_MS.
+  useEffect(
+    () => () => {
+      if (hintTimer.current !== null) window.clearTimeout(hintTimer.current);
+    },
+    [],
+  );
+  const clearHint = () => {
+    if (hintTimer.current !== null) {
+      window.clearTimeout(hintTimer.current);
+      hintTimer.current = null;
+    }
+    setHint(null);
+  };
+  const showHint = (text: string) => {
+    if (hintTimer.current !== null) window.clearTimeout(hintTimer.current);
+    setHint(text);
+    hintTimer.current = window.setTimeout(() => {
+      hintTimer.current = null;
+      setHint(null);
+    }, ROW_HINT_MS);
+  };
 
   const virtualizer = useVirtualizer({
     count: pods.length,
@@ -161,6 +203,49 @@ export default function PodsTable({
         cb(rect.height > 0 ? rect : { width: rect.width || 1024, height: viewportHeight }),
       ),
   });
+
+  /** Stable DOM id of a row — `.` cannot occur in a DNS-1123 namespace, so
+   *  the first `.` always ends the namespace (design-review correction 1). */
+  const rowDomId = (pod: PodRow): string => `pod-row-${pod.namespace}.${pod.name}`;
+  const selectedPod = selectedKey === null ? undefined : pods.find((p) => rowKey(p) === selectedKey);
+
+  /** Keys act ONLY on the grid itself — never on a child (Logs button, …). */
+  const onGridKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    const move = rowMoveForKey(e);
+    if (move !== null) {
+      e.preventDefault();
+      clearHint();
+      const next = moveSelection(keys, selectedKey, move, Math.max(1, Math.floor(viewportHeight / size)));
+      setSelectedKey(next);
+      if (next !== null) {
+        const index = keys.indexOf(next);
+        if (index >= 0) {
+          try {
+            virtualizer.scrollToIndex(index, { align: "auto" });
+          } catch {
+            // jsdom has no layout — scrolling may be unavailable; the
+            // selection still applies (design.md §PodsTable, jsdom-safe).
+          }
+        }
+      }
+      return;
+    }
+    const action = rowActionForKey(e);
+    if (action === null || selectedPod === undefined) return;
+    e.preventDefault();
+    clearHint();
+    const handler = rowActions?.[action];
+    if (handler !== undefined) handler(selectedPod);
+    else showHint(notAvailableHint(action));
+  };
+
+  /** Click a row (not its button) → select + focus the grid. */
+  const onRowClick = (e: MouseEvent<HTMLTableRowElement>, pod: PodRow) => {
+    if ((e.target as HTMLElement).closest("button") !== null) return;
+    setSelectedKey(rowKey(pod));
+    scrollRef.current?.focus();
+  };
 
   if (pods.length === 0) {
     // empty:no-object (ui-ux §3/§4 S7) — replaces the table, not a row.
@@ -183,99 +268,123 @@ export default function PodsTable({
   const columns = columnsFor(showNamespace);
 
   return (
-    <div
-      data-testid="pods-scroll"
-      ref={scrollRef}
-      className="min-h-0 flex-1 overflow-auto"
-      style={{ height: viewportHeight }}
-    >
-      <table
-        data-testid="pods-table"
-        data-density={density}
-        aria-rowcount={pods.length + 1}
-        className="w-full border-collapse text-xs"
+    <>
+      <div
+        data-testid="pods-scroll"
+        ref={scrollRef}
+        tabIndex={interactive ? 0 : undefined}
+        aria-activedescendant={interactive && selectedPod !== undefined ? rowDomId(selectedPod) : undefined}
+        onKeyDown={interactive ? onGridKeyDown : undefined}
+        className={
+          interactive
+            ? "min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
+            : "min-h-0 flex-1 overflow-auto"
+        }
+        style={{ height: viewportHeight }}
       >
-        <thead className="sticky top-0 z-10 bg-bg2">
-          <tr className="border-b border-border text-left text-muted">
-            {columns.map((col) => (
-              <th key={col} scope="col" className="px-2 py-1.5 font-medium">
-                {col}
-              </th>
-            ))}
-            {onOpenLogs && (
-              <th scope="col" className="px-2 py-1.5 font-medium">
-                <span className="sr-only">Actions</span>
-              </th>
-            )}
-          </tr>
-        </thead>
-        <tbody>
-          {/* Top spacer (aria-hidden) — pushes the virtual window into place. */}
-          <tr aria-hidden="true" style={{ height: padTop }} />
-          {items.map((v) => {
-            const pod = pods[v.index];
-            if (!pod) return null;
-            const tone = statusTone(pod.status);
-            return (
-              <tr
-                key={`${pod.namespace}/${pod.name}`}
-                data-testid={`pod-row-${pod.name}`}
-                aria-rowindex={v.index + 2}
-                style={{ height: size }}
-                className={`border-b border-border/40 ${tone === "err" ? "err" : ""}`}
-              >
-                <td className="px-2 py-1">
-                  <span className={`inline-flex items-center gap-1.5 ${TONE_CLASS[tone]}`}>
-                    <span aria-hidden="true">⬤</span>
-                    <span>{pod.status}</span>
-                  </span>
-                </td>
-                <td className="px-2 py-1">
-                  <div className="mono max-w-[22rem] truncate" title={pod.name}>
-                    {pod.name}
-                  </div>
-                </td>
-                {showNamespace && (
-                  <td className="px-2 py-1 text-muted">
-                    <div className="max-w-[12rem] truncate" title={pod.namespace}>
-                      {pod.namespace}
+        <table
+          data-testid="pods-table"
+          data-density={density}
+          aria-rowcount={pods.length + 1}
+          className="w-full border-collapse text-xs"
+        >
+          <thead className="sticky top-0 z-10 bg-bg2">
+            <tr className="border-b border-border text-left text-muted">
+              {columns.map((col) => (
+                <th key={col} scope="col" className="px-2 py-1.5 font-medium">
+                  {col}
+                </th>
+              ))}
+              {onOpenLogs && (
+                <th scope="col" className="px-2 py-1.5 font-medium">
+                  <span className="sr-only">Actions</span>
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {/* Top spacer (aria-hidden) — pushes the virtual window into place. */}
+            <tr aria-hidden="true" style={{ height: padTop }} />
+            {items.map((v) => {
+              const pod = pods[v.index];
+              if (!pod) return null;
+              const tone = statusTone(pod.status);
+              const isSelected = interactive && rowKey(pod) === selectedKey;
+              return (
+                <tr
+                  key={`${pod.namespace}/${pod.name}`}
+                  id={interactive ? rowDomId(pod) : undefined}
+                  data-testid={`pod-row-${pod.name}`}
+                  aria-rowindex={v.index + 2}
+                  aria-selected={interactive ? isSelected : undefined}
+                  onClick={interactive ? (e) => onRowClick(e, pod) : undefined}
+                  style={{ height: size }}
+                  className={`border-b border-border/40${tone === "err" ? " err" : ""}${interactive ? " cursor-pointer" : ""}${isSelected ? " bg-accent/10" : ""}`}
+                >
+                  <td className="px-2 py-1">
+                    <span className={`inline-flex items-center gap-1.5 ${TONE_CLASS[tone]}`}>
+                      <span aria-hidden="true">⬤</span>
+                      <span>{pod.status}</span>
+                    </span>
+                  </td>
+                  <td className="px-2 py-1">
+                    <div className="mono max-w-[22rem] truncate" title={pod.name}>
+                      {pod.name}
                     </div>
                   </td>
-                )}
-                <td className="px-2 py-1">{pod.ready}</td>
-                <td className={`px-2 py-1 ${pod.restarts > 0 ? TONE_CLASS.err : ""}`}>
-                  {pod.restarts}
-                </td>
-                <td className="px-2 py-1 text-faint">
-                  <div className="max-w-[12rem] truncate" title={pod.node ?? undefined}>
-                    {pod.node ?? "—"}
-                  </div>
-                </td>
-                <td className="mono px-2 py-1 text-muted">
-                  <div className="max-w-[10rem] truncate" title={pod.ip ?? undefined}>
-                    {pod.ip ?? "—"}
-                  </div>
-                </td>
-                <td className="px-2 py-1 text-faint">{formatAge(pod.ageSecs)}</td>
-                {onOpenLogs && (
-                  <td className="px-2 py-1">
-                    <button
-                      type="button"
-                      aria-label={`Logs for ${pod.name}`}
-                      onClick={() => onOpenLogs(pod)}
-                      className="rounded border border-border px-1.5 py-0.5 text-muted hover:border-border2 hover:text-fg"
-                    >
-                      Logs
-                    </button>
+                  {showNamespace && (
+                    <td className="px-2 py-1 text-muted">
+                      <div className="max-w-[12rem] truncate" title={pod.namespace}>
+                        {pod.namespace}
+                      </div>
+                    </td>
+                  )}
+                  <td className="px-2 py-1">{pod.ready}</td>
+                  <td className={`px-2 py-1 ${pod.restarts > 0 ? TONE_CLASS.err : ""}`}>
+                    {pod.restarts}
                   </td>
-                )}
-              </tr>
-            );
-          })}
-          {/* Bottom spacer (aria-hidden) — keeps the scrollbar sized to the full set. */}
-          <tr aria-hidden="true" style={{ height: padBottom }} />
-        </tbody>
-      </table>
-    </div>
+                  <td className="px-2 py-1 text-faint">
+                    <div className="max-w-[12rem] truncate" title={pod.node ?? undefined}>
+                      {pod.node ?? "—"}
+                    </div>
+                  </td>
+                  <td className="mono px-2 py-1 text-muted">
+                    <div className="max-w-[10rem] truncate" title={pod.ip ?? undefined}>
+                      {pod.ip ?? "—"}
+                    </div>
+                  </td>
+                  <td className="px-2 py-1 text-faint">{formatAge(pod.ageSecs)}</td>
+                  {onOpenLogs && (
+                    <td className="px-2 py-1">
+                      <button
+                        type="button"
+                        aria-label={`Logs for ${pod.name}`}
+                        onClick={() => onOpenLogs(pod)}
+                        className="rounded border border-border px-1.5 py-0.5 text-muted hover:border-border2 hover:text-fg"
+                      >
+                        Logs
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+            {/* Bottom spacer (aria-hidden) — keeps the scrollbar sized to the full set. */}
+            <tr aria-hidden="true" style={{ height: padBottom }} />
+          </tbody>
+        </table>
+      </div>
+      {/* CS-08a: "not available yet" hint — below the grid so it is visible
+          while the grid keeps focus (ui-ux S9; role="status" = polite). */}
+      {interactive && hint !== null && (
+        <div
+          data-testid="row-action-hint"
+          role="status"
+          className="border-t border-border bg-bg2/50 px-3 py-1 text-xs text-muted"
+        >
+          {hint}
+        </div>
+      )}
+    </>
   );
 }

@@ -37,14 +37,25 @@ export CARGO_TARGET_DIR=…/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2
 ```
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + `bindings.ts` regen + docs — commit `[red]`
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 2. `k8x-kube`: `describe.rs` → `cargo nextest run -p k8x-kube --locked -E 'binary(describe)'`
-- [ ] 3. `k8x-app`: `inspect.rs` → `cargo nextest run -p k8x-core --locked -E 'binary(wire_describe)'`; rồi `cargo clippy --workspace --all-targets --locked -- -D warnings`
-- [ ] 4. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT)
-- [ ] 5. UI thuần: `pnpm -C ui exec vitest run src/lib/table src/lib/inspect`
-- [ ] 6. Adapter: `pnpm -C ui exec vitest run src/lib/api.describe.test.ts`
-- [ ] 7. `PodsTable` + `InspectorView`: `pnpm -C ui exec vitest run src/components/PodsTable src/components/inspector` (CS-05/06/15 PodsTable test xanh **không sửa**)
+- [x] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [x] 2. `k8x-kube`: `describe.rs` → `cargo nextest run -p k8x-kube --locked -E 'binary(describe)'`
+- [x] 3. `k8x-app`: `inspect.rs` → `cargo nextest run -p k8x-core --locked -E 'binary(wire_describe)'`; rồi `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- [x] 4. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT)
+- [x] 5. UI thuần: `pnpm -C ui exec vitest run src/lib/table src/lib/inspect`
+- [x] 6. Adapter: `pnpm -C ui exec vitest run src/lib/api.describe.test.ts`
+- [x] 7. `PodsTable` + `InspectorView`: `pnpm -C ui exec vitest run src/components/PodsTable src/components/inspector` (CS-05/06/15 PodsTable test xanh **không sửa**)
 - [ ] 8. `App.tsx` nối dây → `pnpm -C ui exec vitest run src/App` (App.inspector + mọi App test cũ xanh **không sửa**)
+
+> **BLOCKED — mâu thuẫn spec đóng băng (bước 8, 2026-11-12):** `App.inspector.test.tsx:165-166,183-184`
+> (`tabsIn` = `within(getByTestId("zone-…"))`) đòi `zone-right`/`zone-bottom` **hiện diện trong DOM** khi zone rỗng
+> (chưa mở tab nào). Nhưng B93 (`cs-18a-shell-foundation/feature.md:160`) đóng băng zone-bottom/right "render **only
+> when `visible && tabs.length > 0`** (hidden or empty ⇒ absent from the DOM)"; `App.logs.test.tsx:180` đòi
+> `zone-bottom` null sau khi đóng tab logs cuối; `App.shell.test.tsx:184,198` đòi zone hidden null. State shell của
+> cả hai kịch bản là identical (`{tabs:[], active:null, visible:true}` — `shellStore.ts:90-92`; close không đổi
+> `visible`) ⇒ không hàm render thuần theo shell state nào thỏa mãn cả hai. Sửa điều kiện zone-render
+> (`App.tsx:1399-1400`) nằm ngoài 5 điểm nối dây (design.md §"App wiring"); acceptance tests là READ-ONLY ⇒ dừng,
+> bàn giao planner/architect (01-workflow.md rule 3). Wiring `App.tsx` đã hoàn tất về chức năng (App 60/62 — chỉ 2
+> test mâu thuẫn đỏ, mọi assertion hint/inspect khác xanh), để **uncommitted** trong worktree chờ quyết định.
 - [ ] 9. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(describe)'"` (filter trần `describe` khớp theo tên test, không theo binary — dùng `-E`)
 - [ ] 10. `security-reviewer` (Zone B: IPC đọc object untrusted, quy tắc Secret, sanitize lên DOM)
 - [ ] 11. Evidence EVD-cs-08a-1…3 vào `openspec/changes/cs-08a-row-keys-describe/evidence/`
