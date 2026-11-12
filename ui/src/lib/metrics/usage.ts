@@ -57,42 +57,64 @@ export type ReferenceKind = "request" | "limit";
 export type UsageCell = { text: string; title: string };
 
 export function formatCpuMillis(millis: number | null): string {
-  void millis;
-  return "";
+  if (millis === null || !Number.isFinite(millis) || millis < 0) return NO_VALUE;
+  if (millis < 1000) return `${Math.ceil(millis)}m`;
+  return trimZeros((millis / 1000).toFixed(2));
 }
 
 export function formatMemoryBytes(bytes: number | null): string {
-  void bytes;
-  return "";
+  if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return NO_VALUE;
+  const mi = 1024 * 1024;
+  const gi = 1024 * mi;
+  if (bytes < mi) return `${Math.ceil(bytes / 1024)}Ki`;
+  if (bytes < gi) return `${trimZeros((bytes / mi).toFixed(1))}Mi`;
+  return `${trimZeros((bytes / gi).toFixed(2))}Gi`;
 }
 
 export function formatPercent(pct: number | null, reference: number | null, kind: ReferenceKind): string {
-  void pct;
-  void reference;
-  void kind;
-  return "";
+  if (reference === null) return kind === "request" ? "no request" : "no limit";
+  if (pct === null) return NO_VALUE;
+  return `${pct}%`;
 }
 
+/** Fixed user-facing copy per reason (design.md table); additive-safe. */
+const REASON_LABELS: Record<string, string> = {
+  metricsApiUnavailable: "metrics-server not available",
+  forbidden: "no permission for metrics.k8s.io",
+  podTooNew: "pod too new — first sample pending",
+  podNotRunning: "pod not running",
+  noSample: "no sample for this pod",
+  stale: "sample too old",
+  timeout: "metrics request timed out",
+  tooLarge: "metrics response too large",
+  invalidResponse: "invalid metrics response",
+  error: "metrics request failed",
+};
+
 export function reasonLabel(reason: UnavailableReason | string): string {
-  void reason;
-  return "";
+  // `Object.hasOwn` so a prototype key ("constructor", …) never resolves.
+  const label = Object.hasOwn(REASON_LABELS, reason) ? REASON_LABELS[reason] : undefined;
+  return label ?? "metrics unavailable";
 }
 
 export function sampleLabel(sample: MetricsSample, elapsedMs: number): string {
-  void sample;
-  void elapsedMs;
-  return "";
+  if (sample.state !== "available") return `${USAGE_SOURCE_LABEL} · unavailable`;
+  const age = sample.ageSecs + Math.floor(Math.max(0, elapsedMs) / 1000);
+  const ageText = age < 60 ? `${age}s` : age < 3600 ? `${Math.floor(age / 60)}m` : `${Math.floor(age / 3600)}h`;
+  const windowText = sample.windowSecs === null ? "" : `${sample.windowSecs}s window · `;
+  return `${USAGE_SOURCE_LABEL} · ${windowText}${ageText} ago`;
 }
 
 export function usageKey(namespace: string, name: string): string {
-  void namespace;
-  void name;
-  return "";
+  return `${namespace}/${name}`;
 }
 
 export function indexUsage(list: PodUsageList): Map<string, PodUsageSummary> {
-  void list;
-  return new Map();
+  const index = new Map<string, PodUsageSummary>();
+  for (const item of list.items) {
+    index.set(usageKey(item.namespace, item.name), item);
+  }
+  return index;
 }
 
 export function usageCell(
@@ -101,30 +123,65 @@ export function usageCell(
   state: MetricsListState | null,
   elapsedMs: number,
 ): UsageCell {
-  void summary;
-  void kind;
-  void state;
-  void elapsedMs;
-  return { text: "", title: "" };
+  if (state === null) return { text: NO_VALUE, title: "metrics not loaded" };
+  if (state.state === "unavailable") {
+    return { text: NO_VALUE, title: `${reasonLabel(state.reason)} — ${state.hint}` };
+  }
+  if (!summary) return { text: NO_VALUE, title: "no sample for this pod" };
+  if (summary.sample.state === "unavailable") {
+    return { text: NO_VALUE, title: `${reasonLabel(summary.sample.reason)} — ${summary.sample.hint}` };
+  }
+  const text =
+    kind === "cpu" ? formatCpuMillis(summary.usage.cpuMillis) : formatMemoryBytes(summary.usage.memoryBytes);
+  const label = sampleLabel(summary.sample, elapsedMs);
+  const title = kind === "cpu" ? `${text} · ${label}` : `${text} working set · ${label}`;
+  return { text, title };
 }
 
 export class RefreshGate {
+  private readonly floorMs: number;
+  private readonly now: () => number;
+  private busy = false;
+  private disposed = false;
+  private lastStart: number | null = null;
+
   constructor(floorMs: number = USAGE_REFRESH_FLOOR_MS, now: () => number = Date.now) {
-    void floorMs;
-    void now;
+    // A smaller floor is clamped up — polling faster than metrics-server's
+    // resolution is useless load (design.md).
+    this.floorMs = Math.max(floorMs, USAGE_REFRESH_FLOOR_MS);
+    this.now = now;
   }
 
   /** `true` = caller may send one request now (and must call `finish()` after). */
   tryStart(manual = false): boolean {
-    void manual;
-    return false;
+    if (this.disposed || this.busy) return false;
+    const t = this.now();
+    if (this.lastStart !== null) {
+      // Gaps are measured from the previous START (not its finish). Manual
+      // refresh bypasses the automatic floor but keeps the key-repeat guard.
+      const minGap = manual ? MANUAL_REFRESH_MIN_MS : this.floorMs;
+      if (t - this.lastStart < minGap) return false;
+    }
+    this.busy = true;
+    this.lastStart = t;
+    return true;
   }
 
-  finish(): void {}
+  finish(): void {
+    this.busy = false;
+  }
 
-  dispose(): void {}
+  dispose(): void {
+    this.disposed = true;
+    this.busy = false;
+  }
 
   get inFlight(): boolean {
-    return false;
+    return this.busy;
   }
+}
+
+/** Drop trailing fractional zeros (and the dot): `"1.50"` → `"1.5"`, `"12.00"` → `"12"`. */
+function trimZeros(s: string): string {
+  return s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s;
 }
