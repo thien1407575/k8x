@@ -17,7 +17,9 @@ export const AUTH_WAIT_GRACE_MS = 800;
  * Seconds round UP (119.2 s → `2:00`); negative / zero / NaN → `0:00`.
  */
 export function formatCountdown(remainingMs: number): string {
-  // CS-18b stub — implementer.
-  void remainingMs;
-  return "";
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return "0:00";
+  const totalSeconds = Math.ceil(remainingMs / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
