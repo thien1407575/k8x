@@ -8,7 +8,8 @@
  * §InspectorView — frozen testids/labels, test `InspectorView.test.tsx`):
  * - root: `data-testid="inspector-view"`, `role="region"`,
  *   `aria-label="Inspector · pod/<name>"`, `tabIndex={-1}` (App focuses it
- *   for `d`);
+ *   for `d`) — rendered from mount in EVERY state: skeleton, error and
+ *   content all live inside it (so `d` can focus it before the load ends);
  * - mount → `loadDescribe(activity.clusterId, activity.namespace, pod)`
  *   once; target not `pod/<name>` → `inspector-error` "Unsupported inspector
  *   target", no call;
@@ -38,7 +39,7 @@
  *   `lastAppliedBytes !== null`; `inspector-truncated` only when
  *   `truncated`;
  * - every cluster string through `displayText`/`envSourceText`/`stateText`
- *   (sanitized) and rendered as text — never `dangerouslySetInnerHTML`;
+ *   (sanitized) and rendered as React text nodes — never raw HTML (ESLint-enforced);
  * - unmount while loading → no state update.
  */
 import type { Activity } from "../../lib/shell/activity";
