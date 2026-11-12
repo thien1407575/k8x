@@ -18,7 +18,8 @@
  *   emitted; their chip labels are returned in `omitted` (input order).
  * - `ast.ignored` (paste mode) is never emitted.
  */
-import type { FilterAst } from "./parse";
+import { columnTermLabel } from "./columns";
+import type { FilterAst, FilterTerm } from "./parse";
 
 export type KubectlTarget = {
   /** Activity's pinned kubeconfig context (→ `--context`). */
@@ -31,17 +32,77 @@ export type KubectlCommand =
   | { ok: true; command: string; omitted: string[] }
   | { ok: false; message: string };
 
+/** Characters that never need quoting in POSIX `sh` (design.md §Copy as kubectl). */
+const SAFE_TOKEN_RE = /^[A-Za-z0-9_./:=,@%+-]+$/;
+
+/** True when the value contains U+0000–U+001F or U+007F (never safe to emit). */
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /**
  * POSIX shell quoting: a non-empty string made only of
  * `[A-Za-z0-9_./:=,@%+-]` is returned as is; anything else (incl. `""`) is
  * wrapped in `'…'` with each `'` written as `'\''`.
  */
 export function shellQuote(value: string): string {
-  return value; // CS-06b-1 STUB
+  if (value.length > 0 && SAFE_TOKEN_RE.test(value)) return value;
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+/** Chip label of a local term — identical to `filterChips` (input order). */
+function termLabel(term: FilterTerm): string {
+  if (term.kind === "text") return term.negate ? `!${term.value}` : term.value;
+  if (term.kind === "regex") return term.negate ? `!/${term.source}/` : `/${term.source}/`;
+  return columnTermLabel(term);
 }
 
 export function toKubectl(ast: FilterAst, target: KubectlTarget): KubectlCommand {
-  void ast;
-  void target;
-  return { ok: false, message: "Copy as kubectl is not implemented yet (CS-06b-1 stub)" };
+  if (target.context === "") {
+    return {
+      ok: false,
+      message: "cannot build a kubectl command — the activity has no pinned context",
+    };
+  }
+
+  // Scope: the applied AST wins; otherwise the activity pin ("*" = all).
+  const namespace =
+    ast.scope !== null
+      ? ast.scope.kind === "namespace"
+        ? ast.scope.namespace
+        : null
+      : target.namespace === "*"
+        ? null
+        : target.namespace;
+
+  // Every value that would be emitted is untrusted — refuse control characters
+  // before building anything (the message never echoes the value).
+  const emitted = [target.context, namespace, ast.labelSelector, ast.fieldSelector, ast.sort?.path];
+  if (emitted.some((v) => v != null && hasControlChar(v))) {
+    return {
+      ok: false,
+      message: "cannot build a kubectl command — a value contains control characters",
+    };
+  }
+
+  const parts = ["kubectl", "get", "pods", "--context", shellQuote(target.context)];
+  if (namespace === null) {
+    parts.push("-A");
+  } else {
+    parts.push("-n", shellQuote(namespace));
+  }
+  if (ast.labelSelector !== null) parts.push("-l", shellQuote(ast.labelSelector));
+  if (ast.fieldSelector !== null) parts.push("--field-selector", shellQuote(ast.fieldSelector));
+  if (ast.sort) parts.push(`--sort-by=${shellQuote(ast.sort.path)}`);
+  if (ast.output === "wide") parts.push("-o", "wide");
+
+  return {
+    ok: true,
+    command: parts.join(" "),
+    omitted: ast.terms.map(termLabel),
+  };
 }
