@@ -1281,11 +1281,16 @@ export default function App() {
           ref={pickerCell}
           className="col-start-3 col-end-4 row-start-1 row-end-2 flex items-center border-b border-border bg-bg2 px-3 py-2"
         >
-          <ContextPicker
-            contexts={contexts ?? []}
-            value={selected}
-            onChange={(name) => void selectContext(name)}
-          />
+          {/* Rendered once the context list has settled (loaded, or failed):
+              an options-less select during the first load is unusable and made
+              "pick right after first paint" racy (CS-18b). */}
+          {(contexts !== null || viewError?.surface === "contexts") && (
+            <ContextPicker
+              contexts={contexts ?? []}
+              value={selected}
+              onChange={(name) => void selectContext(name)}
+            />
+          )}
         </div>
       </header>
 
