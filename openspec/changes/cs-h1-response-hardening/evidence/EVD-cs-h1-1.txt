@@ -1,0 +1,183 @@
+# EVD-cs-h1-1 — real gate logs (CS-H1 response hardening)
+# Captured: 2026-11-13 · Windows 11 · worktree k8x-wt/hardening · branch ai/oc/cs-h1-response-hardening
+# Env per command: CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=4
+# This file covers H1a (tasks.md steps 1–8). H1b gate logs are appended in the H1b commit.
+#
+# H1a EXPECTED state (tasks.md step 8): `just check` is red ONLY because of the 6
+# H1b acceptance tests that are still stubs. All 14 H1a red tests (§1/§2/metrics
+# L1–L3) are green; every pre-existing test is green and unmodified; the 4
+# error_body_cap.rs tests stay #[ignore] (6A deferred, ruling Q3).
+
+===========================================================================
+H1a — step 8 gate: just check
+===========================================================================
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\hardening\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.91s
+cargo nextest run --workspace --locked
+    Starting 397 tests across 47 binaries (4 tests skipped)
+    ... (fail-fast stops at the first failing binary, k8x-core::echo) ...
+     Summary [0.756s] 66/397 tests run: 63 passed, 3 failed, 4 skipped
+        FAIL [0.123s] (55/397) k8x-core::echo control_bidi_and_non_ascii_chars_are_escaped
+        FAIL [0.121s] (56/397) k8x-core::echo not_connected_message_never_carries_raw_input
+        FAIL [0.123s] (58/397) k8x-core::echo the_cap_counts_input_chars_before_escaping
+warning: 331/397 tests were not run due to test failure (run with --no-fail-fast to run all tests)
+error: test run failed
+error: recipe `check` failed on line 19 with exit code 100
+exit=100
+# NOTE: gen-types / fmt / clippy all PASS. nextest is red only on H1b stubs.
+# `cargo deny check` is not reached by `just check` because nextest fails first;
+# it is run separately below and passes. The full --no-fail-fast run below is the
+# authoritative "exactly 6 H1b reds, everything else green" evidence.
+
+===========================================================================
+H1a — full workspace test run (authoritative; --no-fail-fast)
+===========================================================================
+$ cargo nextest run --workspace --locked --no-fail-fast
+    Starting 397 tests across 47 binaries (4 tests skipped)
+     Summary [6.420s] 397 tests run: 391 passed (1 leaky), 6 failed, 4 skipped
+        FAIL [0.165s] ( 55/397) k8x-core::echo control_bidi_and_non_ascii_chars_are_escaped
+        FAIL [0.163s] ( 56/397) k8x-core::echo not_connected_message_never_carries_raw_input
+        FAIL [0.160s] ( 58/397) k8x-core::echo the_cap_counts_input_chars_before_escaping
+        FAIL [0.154s] (355/397) k8x-kube::response_hardening describe_table_and_events_apply_the_same_character_policy
+        FAIL [0.150s] (358/397) k8x-kube::response_hardening forced_discovery_refresh_is_throttled_per_cluster
+        FAIL [0.130s] (372/397) k8x-kube::response_hardening shared_sanitizer_neutralizes_invisible_and_control_characters
+exit=100
+# The 6 failures are EXACTLY the H1b acceptance tests (3 echo.rs + 3
+# response_hardening.rs: shared_sanitizer_*, describe_table_and_events_*,
+# forced_discovery_refresh_*). All H1a tests and all pre-existing tests pass.
+# 4 skipped = error_body_cap.rs (still #[ignore], 6A deferred).
+# "1 leaky" = k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error
+# (pre-existing timeout test, PASSED; LEAK is a nextest cleanup annotation, not a failure).
+
+===========================================================================
+H1a — cargo deny check (run separately; just check stops before it)
+===========================================================================
+$ cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+===========================================================================
+H1a — step 8 gate: BASE_REF=ai/cc/p1-integration just guard
+===========================================================================
+$ BASE_REF=ai/cc/p1-integration just guard
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/oc/cs-h1-response-hardening base=ai/cc/p1-integration changed=23 zoneA=0 zoneB=11
+  [B] crates/k8x-core/src/echo.rs
+  [B] crates/k8x-core/src/lib.rs
+  [B] crates/k8x-core/tests/echo.rs
+  [B] crates/k8x-kube/src/discovery.rs
+  [B] crates/k8x-kube/src/error.rs
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/src/metrics.rs
+  [B] crates/k8x-kube/src/sanitize.rs
+  [B] crates/k8x-kube/src/table.rs
+  [B] crates/k8x-kube/tests/error_body_cap.rs
+  [B] crates/k8x-kube/tests/response_hardening.rs
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: 4 finding(s):
+  - crates/k8x-kube/tests/error_body_cap.rs: thêm #[ignore] -> #[ignore = "pending maintainer decision: http-body-util (CS-H1 item 6A)"]
+  - crates/k8x-kube/tests/error_body_cap.rs: thêm #[ignore] -> #[ignore = "pending maintainer decision: http-body-util (CS-H1 item 6A)"]
+  - crates/k8x-kube/tests/error_body_cap.rs: thêm #[ignore] -> #[ignore = "pending maintainer decision: http-body-util (CS-H1 item 6A)"]
+  - crates/k8x-kube/tests/error_body_cap.rs: thêm #[ignore] -> #[ignore = "pending maintainer decision: http-body-util (CS-H1 item 6A)"]
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
+error: recipe `guard` failed on line 35 with exit code 1
+exit=1
+# EXPECTED: zoneA=0 (no Zone A change). The only 4 test-integrity findings are the
+# documented 6A #[ignore] additions in error_body_cap.rs (design.md §6 integrity
+# justification; design-review.md note 4 "expect only the 4 documented
+# integrity-ack findings"). Reviewer adds the `integrity-ack` label on the PR.
+
+===========================================================================
+H1a — per-step nextest filters (tasks.md steps 2–6)
+===========================================================================
+$ cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(reason) or test(decode_errors) or test(table_gone))'
+    Starting 5 tests across 1 binary (20 tests and 21 binaries skipped)
+        PASS [0.037s] (1/5) k8x-kube::response_hardening map_kube_error_echoes_only_valid_reason_tokens
+        PASS [0.047s] (2/5) k8x-kube::response_hardening decode_errors_never_echo_body_fragments
+        PASS [0.069s] (3/5) k8x-kube::response_hardening table_and_events_errors_never_echo_an_invalid_reason
+        PASS [0.082s] (4/5) k8x-kube::response_hardening table_gone_reason_is_a_token_or_expired
+        PASS [0.127s] (5/5) k8x-kube::response_hardening status_reason_token_accepts_only_short_ascii_letter_tokens
+     Summary [0.127s] 5 tests run: 5 passed, 20 skipped
+exit=0
+
+$ cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(metrics_) or test(/^l[123]_/) or test(regression_l1) or test(regression_slow_metrics))' -E 'binary(pod_metrics)'
+    Starting 41 tests across 2 binaries (16 tests and 20 binaries skipped)
+        PASS [0.134s] (30/41) k8x-kube::response_hardening l1_present_but_unparseable_quantity_makes_the_total_unknown
+        PASS [0.130s] (31/41) k8x-kube::response_hardening l2_sample_timestamp_is_returned_normalized
+        PASS [0.141s] (33/41) k8x-kube::response_hardening l3_far_future_sample_is_invalid_response
+        PASS [0.131s] (34/41) k8x-kube::response_hardening metrics_list_item_with_too_many_containers_is_invalid_but_the_list_survives
+        PASS [0.118s] (36/41) k8x-kube::response_hardening metrics_list_items_beyond_the_cap_are_skipped_not_decoded
+        PASS [0.120s] (37/41) k8x-kube::response_hardening metrics_sample_containers_are_capped_during_decode
+        PASS [0.115s] (38/41) k8x-kube::response_hardening metrics_usage_reads_only_cpu_and_memory_of_any_shape
+        PASS [0.111s] (39/41) k8x-kube::response_hardening regression_l1_container_absent_from_the_sample_still_sums_the_others
+        PASS [0.444s] (40/41) k8x-kube::pod_metrics pod_errors_are_mapped_errors
+        PASS [1.117s] (41/41) k8x-kube::response_hardening regression_slow_metrics_body_times_out
+        ... (all 29 pod_metrics tests PASS, incl. stale_and_future_samples,
+             invalid_samples_are_invalid_response, e2e_coredns_usage_...) ...
+     Summary [1.570s] 41 tests run: 41 passed, 16 skipped
+exit=0
+
+$ cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and test(table)' -E 'binary(resource_table)'
+    Starting 34 tests across 2 binaries (18 tests and 20 binaries skipped)
+        PASS [0.129s] (26/34) k8x-kube::resource_table valid_requests_pass
+        FAIL [0.133s] (27/34) k8x-kube::response_hardening describe_table_and_events_apply_the_same_character_policy   # H1b stub (expected)
+        PASS [0.132s] (28/34) k8x-kube::response_hardening regression_table_cell_matches_cell_text_for_every_json_shape
+        PASS [0.138s] (29/34) k8x-kube::response_hardening table_and_events_errors_never_echo_an_invalid_reason
+        PASS [0.144s] (30/34) k8x-kube::response_hardening table_gone_reason_is_a_token_or_expired
+        PASS [0.159s] (31/34) k8x-kube::response_hardening table_cell_is_decoded_by_a_capped_writer_that_drains_past_the_cap
+        PASS [0.671s] (32/34) k8x-kube::response_hardening regression_hostile_table_cells_and_numbers_under_the_cap
+        PASS [1.633s] (33/34) k8x-kube::resource_table oversized_or_garbage_pages_are_rejected
+        PASS [1.650s] (34/34) k8x-kube::response_hardening regression_slow_table_events_and_discovery_bodies_time_out
+        ... (all 26 resource_table tests PASS) ...
+     Summary [1.917s] 34 tests run: 33 passed, 1 failed, 18 skipped
+        FAIL [0.133s] (27/34) k8x-kube::response_hardening describe_table_and_events_apply_the_same_character_policy
+exit=100
+# Only failure = H1b shared-sanitizer test (matches the `table` keyword). Expected.
+
+$ cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and test(discovery)' -E 'binary(discovery)'
+    Starting 24 tests across 2 binaries (21 tests and 20 binaries skipped)
+        PASS [0.168s] (10/24) k8x-kube::discovery invalid_entries_are_skipped_and_counted_never_echoed
+        FAIL [0.150s] (18/24) k8x-kube::response_hardening forced_discovery_refresh_is_throttled_per_cluster   # H1b stub (expected)
+        PASS [0.149s] (19/24) k8x-kube::response_hardening regression_discovery_out_of_order_fields_are_still_parsed
+        PASS [0.399s] (21/24) k8x-kube::discovery resource_count_is_capped
+        PASS [1.028s] (22/24) k8x-kube::response_hardening regression_hostile_discovery_entries_under_the_cap
+        PASS [1.665s] (24/24) k8x-kube::response_hardening regression_slow_table_events_and_discovery_bodies_time_out
+        ... (all 17 discovery tests PASS) ...
+     Summary [1.856s] 24 tests run: 23 passed, 1 failed, 21 skipped
+        FAIL [0.150s] (18/24) k8x-kube::response_hardening forced_discovery_refresh_is_throttled_per_cluster
+exit=100
+# Only failure = H1b throttle test (matches the `discovery` keyword). Expected.
+
+$ cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and test(events)' -E 'binary(pod_events)'
+    Starting 32 tests across 2 binaries (20 tests and 20 binaries skipped)
+        PASS [0.136s] (16/32) k8x-kube::pod_events sanitize_event_text_neutralises_controls_bidi_and_zero_width
+        FAIL [0.110s] (26/32) k8x-kube::response_hardening describe_table_and_events_apply_the_same_character_policy   # H1b stub (expected)
+        PASS [0.114s] (27/32) k8x-kube::response_hardening events_decode_skips_fields_it_never_reads
+        PASS [0.117s] (28/32) k8x-kube::response_hardening table_and_events_errors_never_echo_an_invalid_reason
+        PASS [0.152s] (30/32) k8x-kube::response_hardening regression_events_fetch_cap_and_list_identity
+        PASS [1.615s] (32/32) k8x-kube::response_hardening regression_slow_table_events_and_discovery_bodies_time_out
+        ... (all 25 pod_events tests PASS) ...
+     Summary [1.934s] 32 tests run: 31 passed, 1 failed, 20 skipped
+        FAIL [0.110s] (26/32) k8x-kube::response_hardening describe_table_and_events_apply_the_same_character_policy
+exit=100
+# Only failure = H1b shared-sanitizer test (matches the `events` keyword). Expected.
+
+===========================================================================
+H1a — DoD greps (see EVD-cs-h1-4 for the full review checklist)
+===========================================================================
+$ git grep -n "serde_json::Value\|k8s_openapi::serde_json::Value" crates/k8x-kube/src/discovery.rs crates/k8x-kube/src/events.rs crates/k8x-kube/src/metrics.rs
+(empty)
+exit=1
+$ git grep -n "serde_json::Value\|k8s_openapi::serde_json::Value" crates/k8x-kube/src/table.rs
+crates/k8x-kube/src/table.rs:81:use k8s_openapi::serde_json::Value;   # import used only by pub cell_text
+exit=0
+$ git diff --exit-code Cargo.toml Cargo.lock crates/*/Cargo.toml
+exit=0
+$ git diff --exit-code ui/src/lib/bindings.ts
+exit=0
+$ grep -c "#\[ignore" crates/k8x-kube/tests/error_body_cap.rs
+4

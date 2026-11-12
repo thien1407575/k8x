@@ -49,10 +49,13 @@
 //!   message starts with the field name (`namespace` / `pod`); then ONE
 //!   `GET /api/v1/namespaces/<ns>/events?fieldSelector=involvedObject.kind=Pod,involvedObject.name=<pod>&limit=<MAX_EVENTS_FETCH>`
 //!   built with `kube::core::Request::list` and sent with
-//!   `Client::request_stream` — **never** `Api::list` / `Client::request`
-//!   (kube logs the raw body at `warn` on a decode error). The body is read
-//!   with a hard cap (`take(MAX_EVENTS_LIST_BYTES + 1)`) and decoded with
-//!   `k8s_openapi::serde_json` into `k8s_openapi::List<Event>`.
+//!   `Client::request_stream`: 2xx bodies are read with a hard byte cap and
+//!   decoded with element caps; 4xx/5xx bodies are read by kube-client
+//!   (`handle_api_errors`) before we see them — bounded only by the call
+//!   timeout, and logged by kube at `debug`. The body is read with a hard
+//!   cap (`take(MAX_EVENTS_LIST_BYTES + 1)`) and decoded with
+//!   `k8s_openapi::serde_json` into a narrow, item-capped wire shape that is
+//!   rebuilt as `k8s_openapi::List<Event>`.
 //!   One `tokio::time::timeout(timeout, …)` bounds send **and** body read.
 //!   Errors (all static — never server text, never `Status.message`):
 //!   elapsed → `K8s { Unknown, "timeout", hint }`; body over cap →
@@ -61,14 +64,15 @@
 //!   API/transport errors → `map_kube_error(err, "list", "events",
 //!   Some(namespace))`.
 //!
-//! Nothing here logs; nothing here writes; no Secret is ever read.
+//! k8x never logs or writes here, and no Secret is ever read; kube-client
+//! may log error bodies (see the `request_stream` path above).
 
 use std::time::Duration;
 
 use futures::AsyncReadExt as _;
 use k8s_openapi::List;
-use k8s_openapi::api::core::v1::Event;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::ListMeta;
+use k8s_openapi::api::core::v1::{Event, EventSeries, EventSource, ObjectReference};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ListMeta, MicroTime, ObjectMeta, Time};
 use k8s_openapi::jiff::Timestamp;
 use k8x_core::{K8sErrorCode, K8xError};
 use kube::api::ListParams;
@@ -278,9 +282,11 @@ pub async fn pod_events(
         .map_err(|_| invalid_events_response())?;
 
     // ONE timeout bounds send AND body read. The body goes through
-    // `request_stream` + a hard byte cap only — never `Api::list` /
-    // `Client::request` / `request_text` (kube logs the raw body on decode
-    // errors). Nothing here reaches `tracing`.
+    // `request_stream`: 2xx bodies are read with a hard byte cap and decoded
+    // with element caps; 4xx/5xx bodies are read by kube-client
+    // (`handle_api_errors`) before we see them — bounded only by the call
+    // timeout, and logged by kube at `debug`. k8x never traces bodies;
+    // kube-client may (see above).
     let work = async {
         let reader = conn
             .client()
@@ -300,14 +306,14 @@ pub async fn pod_events(
         if body.len() > MAX_EVENTS_LIST_BYTES {
             return Err(too_large_response());
         }
-        // Bounded decode: `items` is capped DURING deserialization (no
-        // unbounded `Vec`/`Value` tree from an untrusted body); a wrong
+        // Bounded decode: `items` is capped DURING deserialization into
+        // narrow structs (no unbounded `Vec` from an untrusted body); a wrong
         // `kind`/`apiVersion` or any malformed shape is a static error.
         let raw: RawEventList =
             k8s_openapi::serde_json::from_slice(&body).map_err(|_| invalid_events_response())?;
         let list = List {
             metadata: raw.metadata,
-            items: raw.items,
+            items: raw.items.into_iter().map(Event::from).collect(),
         };
         let mut result = events_of(&list, namespace, pod, Timestamp::now());
         // Items dropped by the fetch cap also mean "more exist".
@@ -409,8 +415,8 @@ fn invalid_events_response() -> K8xError {
 }
 
 // ---------------------------------------------------------------------------
-// Bounded wire decode — `items` is capped DURING deserialization (never an
-// unbounded `Vec`/`Value` tree from an untrusted body). This is the bounded
+// Bounded wire decode — `items` is capped DURING deserialization into narrow
+// structs (no unbounded `Vec` from an untrusted body). This is the bounded
 // counterpart of `from_slice::<List<Event>>`; the frozen [`events_of`] still
 // receives a plain `List<Event>` built from the capped items.
 // ---------------------------------------------------------------------------
@@ -420,7 +426,7 @@ fn invalid_events_response() -> K8xError {
 /// unknown fields are skipped with [`IgnoredAny`].
 struct RawEventList {
     metadata: ListMeta,
-    items: Vec<Event>,
+    items: Vec<RawEvent>,
     overflow: bool,
 }
 
@@ -483,7 +489,7 @@ impl<'de> Visitor<'de> for RawEventListVisitor {
 /// flagged as `overflow`.
 #[derive(Default)]
 struct BoundedEvents {
-    items: Vec<Event>,
+    items: Vec<RawEvent>,
     overflow: bool,
 }
 
@@ -522,11 +528,87 @@ impl<'de> Visitor<'de> for BoundedEventsVisitor {
                 }
                 break;
             }
-            match seq.next_element::<Event>()? {
+            match seq.next_element::<RawEvent>()? {
                 Some(item) => items.push(item),
                 None => break,
             }
         }
         Ok(BoundedEvents { items, overflow })
+    }
+}
+
+/// Narrow wire shape of one core/v1 `Event` (CS-H1 item 2): ONLY the fields
+/// [`events_of`] reads are decoded. Every other field (`action`, `related`,
+/// the rest of `metadata`, `involvedObject.uid`/`apiVersion`/`resourceVersion`,
+/// …) is unknown to the derived `Deserialize` and drained with `IgnoredAny`,
+/// so a mistyped or huge unread field can neither fail the document nor
+/// allocate. A READ field that is mistyped still fails (→ `invalid events
+/// response`), exactly as the full `Event` decode did. `series`/`source` reuse
+/// the k8s_openapi types because every one of their fields is read.
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RawEvent {
+    metadata: RawEventMeta,
+    involved_object: RawObjectRef,
+    #[serde(rename = "type")]
+    type_: Option<String>,
+    reason: Option<String>,
+    message: Option<String>,
+    count: Option<i32>,
+    series: Option<EventSeries>,
+    first_timestamp: Option<Time>,
+    last_timestamp: Option<Time>,
+    event_time: Option<MicroTime>,
+    source: Option<EventSource>,
+    reporting_component: Option<String>,
+    reporting_instance: Option<String>,
+}
+
+/// `metadata` subset: only `creationTimestamp` is read.
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RawEventMeta {
+    creation_timestamp: Option<Time>,
+}
+
+/// `involvedObject` subset: only `kind`/`name`/`namespace`/`fieldPath` are read.
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RawObjectRef {
+    kind: Option<String>,
+    name: Option<String>,
+    namespace: Option<String>,
+    field_path: Option<String>,
+}
+
+/// Rebuild the minimal `Event` the frozen [`events_of`] consumes: it reads
+/// exactly the fields decoded above, everything else stays defaulted.
+impl From<RawEvent> for Event {
+    fn from(raw: RawEvent) -> Self {
+        Event {
+            metadata: ObjectMeta {
+                creation_timestamp: raw.metadata.creation_timestamp,
+                ..Default::default()
+            },
+            involved_object: ObjectReference {
+                kind: raw.involved_object.kind,
+                name: raw.involved_object.name,
+                namespace: raw.involved_object.namespace,
+                field_path: raw.involved_object.field_path,
+                ..Default::default()
+            },
+            type_: raw.type_,
+            reason: raw.reason,
+            message: raw.message,
+            count: raw.count,
+            series: raw.series,
+            first_timestamp: raw.first_timestamp,
+            last_timestamp: raw.last_timestamp,
+            event_time: raw.event_time,
+            source: raw.source,
+            reporting_component: raw.reporting_component,
+            reporting_instance: raw.reporting_instance,
+            ..Default::default()
+        }
     }
 }

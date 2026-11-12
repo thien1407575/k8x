@@ -1,0 +1,123 @@
+# EVD-cs-h1-4 — review/grep checklist for surfaces without test targets (CS-H1)
+# Captured: 2026-11-13 · Windows 11 · worktree k8x-wt/hardening · branch ai/oc/cs-h1-response-hardening
+# This file covers H1a (tasks.md steps 1–8): 6B comment fixes (B16), logs 401/403
+# (B5), decode-error static reason (B1/B2), table 410 (B4), no-Value DoD, no new
+# dependencies, bindings no-drift. H1b items (k8x-app echo call sites B22,
+# discovery throttle wiring B24) are appended in the H1b commit.
+
+===========================================================================
+1. 6B comment fixes (B16) — tasks.md step 7 gate grep must find no stale claim
+===========================================================================
+$ git grep -n "never a .Value. tree\|Bounded reads only\|Nothing here reaches" crates/k8x-kube/src
+(empty)
+exit=1
+# Per-path wording applied (design.md §2 end / ipc-contract §20.3), NOT a generic paste:
+# - request_stream paths (metrics sample/list, discovery, table, events):
+#   "2xx bodies are read with a hard byte cap and decoded with element caps;
+#    4xx/5xx bodies are read by kube-client (handle_api_errors) before we see
+#    them — bounded only by the call timeout, and logged by kube at debug."
+#   applied in: metrics.rs module doc §Network + decode_capped, discovery.rs
+#   module doc + fetch_capped, table.rs §list, events.rs module doc + pod_events.
+# - Api::get paths (describe.rs describe_pod, metrics.rs pod_usage pod-spec GET,
+#   log_stream.rs pod_containers): "no k8x byte cap — bounded by the call timeout
+#   only; kube logs the whole body at warn on a decode error (CS-08a M2)."
+#   metrics.rs module doc now distinguishes metrics bodies (request_stream) from
+#   the pod spec GET (Api::get); the misleading "never Api::get" claim is removed.
+# - every "Nothing here reaches tracing" / "Never logs ... bodies" / "Nothing here
+#   logs" ⇒ "k8x never traces/logs bodies; kube-client may (see above)".
+# describe.rs / log_stream.rs changes are comment-only (verified: git diff shows
+# only //! and /// lines, no code).
+
+===========================================================================
+2. No serde_json::Value in the new decode paths (DoD H1a; B14 "no Value" review)
+===========================================================================
+$ git grep -n "serde_json::Value\|k8s_openapi::serde_json::Value" crates/k8x-kube/src/discovery.rs crates/k8x-kube/src/events.rs crates/k8x-kube/src/metrics.rs
+(empty)
+exit=1
+$ git grep -n "serde_json::Value\|k8s_openapi::serde_json::Value" crates/k8x-kube/src/table.rs
+crates/k8x-kube/src/table.rs:81:use k8s_openapi::serde_json::Value;
+exit=0
+# table.rs: the only remaining Value is the import used by pub cell_text(&Value)
+# (kept frozen for the old tests). Raw* structs and TableCell use no Value:
+# TableCell is a capped compact-JSON writer (IgnoredAny drain past the cap);
+# priority / remainingItemCount use integer visitors. discovery/events/metrics
+# decode into narrow structs / explicit visitors only.
+
+===========================================================================
+3. logs.rs 401/403 branch uses status_reason_token (B5 — no dedicated test)
+===========================================================================
+crates/k8x-kube/src/logs.rs:276-286
+    401 | 403 => {
+        return K8xError::K8s {
+            code: K8sErrorCode::from_u16(status.code),
+            reason: crate::error::status_reason_token(&status.reason)
+                .map_or_else(|| format!("http {}", status.code), str::to_owned),
+            hint: format!(
+                "missing pods/log in ns \"{}\" — ask admin for RBAC",
+                req.namespace
+            ),
+        };
+    }
+# Same helper as B1; valid token kept, otherwise "http <code>". Covered by the
+# step-2 reason filter suite (map_kube_error_echoes_only_valid_reason_tokens,
+# status_reason_token_accepts_only_short_ascii_letter_tokens) — both PASS.
+
+===========================================================================
+4. Decode errors are static (B1/B2) — error.rs
+===========================================================================
+crates/k8x-kube/src/error.rs:73-81
+    // Decode failures: serde_json/UTF-8 messages quote offending body
+    // fragments — never echo them (CS-H1 item 1). Static reason only.
+    kube::Error::SerdeError(_) | kube::Error::FromUtf8(_) => K8xError::K8s {
+        code: K8sErrorCode::Unknown,
+        reason: "invalid response".to_owned(),
+        hint: "the API server returned an unreadable response — retry; ...",
+    },
+# status_reason_token (error.rs:21) accepts only ^[A-Za-z]{1,64}$ (MAX_STATUS_REASON_LEN=64).
+# Test decode_errors_never_echo_body_fragments PASS. Ruling Q2 (optional transport
+# summary sanitizer) NOT exercised — the `other` branch keeps the ≤160-char
+# URL/host summary unchanged (no test; recorded here per feature.md B2).
+
+===========================================================================
+5. table.rs 410 → valid token or "Expired" (B4, ruling Q1)
+===========================================================================
+crates/k8x-kube/src/table.rs:1137-1144
+    410 => {
+        return K8xError::K8s {
+            code: K8sErrorCode::Gone,
+            reason: status_reason_token(&status.reason)
+                .map_or_else(|| "Expired".to_owned(), str::to_owned),
+            hint: "the continue token expired — reload the table from the first page".to_owned(),
+        };
+    }
+# Test table_gone_reason_is_a_token_or_expired PASS.
+
+===========================================================================
+6. No new dependencies (DoD H1a)
+===========================================================================
+$ git diff --exit-code Cargo.toml Cargo.lock crates/*/Cargo.toml
+exit=0
+# 6A deferred (ruling Q3): no http-body / http-body-util added; the 4
+# error_body_cap.rs tests stay #[ignore]. cargo deny check: advisories/bans/
+# licenses/sources ok (see EVD-cs-h1-1).
+
+===========================================================================
+7. bindings.ts no drift (DoD H1a — no wire-shape change)
+===========================================================================
+$ just gen-types   # (run as part of just check)
+bindings written to ...\ui\src\lib\bindings.ts
+$ git diff --exit-code ui/src/lib/bindings.ts
+exit=0
+# Only a git autocrlf LF→CRLF notice; no content diff. Never committed.
+
+===========================================================================
+8. No new unwrap/expect/panic!/unsafe/tracing in changed src (DoD H1a)
+===========================================================================
+$ git diff -U0 crates/k8x-kube/src/{error,metrics,table,discovery,events,logs}.rs | grep '^+' | grep -E '\.unwrap\(\)|\.expect\(|panic!|unsafe'
+(empty)
+exit=1
+$ git diff -U0 crates/k8x-kube/src/{error,metrics,table,discovery,events,logs,describe,log_stream}.rs | grep '^+' | grep -E 'tracing::|log::|println!|eprintln!|dbg!'
+(empty)
+exit=1
+# No new #[allow(...)] either (the one clippy manual_contains lint was fixed by
+# using Vec::contains, not by an allow attribute).

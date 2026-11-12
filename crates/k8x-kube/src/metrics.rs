@@ -59,21 +59,31 @@
 //! `usage` and every `%` is `None` (never `0` — UXR-30 #5) while spec
 //! requests/limits stay.
 //!
-//! **Network** (read-only GETs; names validated before any request):
+//! **Network** (read-only GETs; names validated before any request). Two
+//! body-read paths with different guarantees (ipc-contract §20.3):
+//! - Metrics bodies ([`fetch_pod_metrics`], [`pod_usage_list`]) go through
+//!   `Client::request_stream`: 2xx bodies are read with a hard byte cap and
+//!   decoded with element caps; 4xx/5xx bodies are read by kube-client
+//!   (`handle_api_errors`) before we see them — bounded only by the call
+//!   timeout, and logged by kube at `debug`.
+//! - The pod spec GET in [`pod_usage`] goes through `Api::get`: no k8x byte
+//!   cap — bounded by the call timeout only; kube logs the whole body at
+//!   `warn` on a decode error (CS-08a M2).
+//!
 //! - [`fetch_pod_metrics`]: `GET {METRICS_API_PATH}/namespaces/<ns>/pods/<pod>`
 //!   via `kube::core::Request` + `Client::request_stream`; body read with a
 //!   hard cap (`take(cap + 1)`; over cap → `TooLarge`) and parsed with
-//!   `k8s_openapi::serde_json` — **never** `Api::get`/`Client::request`
-//!   (kube logs the raw body on a decode error). Bounded by `timeout`
+//!   `k8s_openapi::serde_json`. Bounded by `timeout`
 //!   (send + body read) → `Timeout`. Decode error → `InvalidResponse`.
 //!   It is `pub`, so it **re-validates** its own arguments (namespace =
 //!   DNS-1123 label, pod = DNS-1123 subdomain) before any request: invalid →
 //!   `Err(UnavailableReason::Error)` with 0 requests sent.
 //! - [`pod_usage`]: validate namespace (DNS-1123 label) then pod (DNS-1123
 //!   subdomain) → `K8xError::IpcValidation` naming the field, 0 requests;
-//!   then `GET pod` and [`fetch_pod_metrics`] **concurrently**, each bounded by
-//!   `timeout`. Pod GET elapsed → `K8s{Unknown, "timeout", hint}`; pod GET
-//!   error → `map_kube_error(e, "get", "pods", Some(ns))`. A metrics failure
+//!   then `GET pod` (via `Api::get`) and [`fetch_pod_metrics`]
+//!   **concurrently**, each bounded by `timeout`. Pod GET elapsed →
+//!   `K8s{Unknown, "timeout", hint}`; pod GET error →
+//!   `map_kube_error(e, "get", "pods", Some(ns))`. A metrics failure
 //!   is never an `Err` — it is `MetricsSample::Unavailable`.
 //! - [`pod_usage_list`]: namespace `None` = all namespaces
 //!   (`{METRICS_API_PATH}/pods`); label selector passed through
@@ -84,10 +94,12 @@
 //!   list always means `MetricsApiUnavailable`). Only argument validation
 //!   returns `Err`.
 //!
-//! Never logs names, bodies or quantities.
+//! k8x never logs names, bodies or quantities; kube-client may log bodies
+//! (see the two paths above).
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::marker::PhantomData;
 use std::time::Duration;
 
 use futures::{AsyncBufRead, AsyncReadExt};
@@ -97,7 +109,7 @@ use k8s_openapi::jiff::Timestamp;
 use k8x_core::{K8sErrorCode, K8xError};
 use kube::api::{Api, GetParams, ListParams};
 use kube::core::Request;
-use serde::de::DeserializeOwned;
+use serde::de::{self, DeserializeOwned, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 use crate::client::ClusterConnection;
@@ -148,37 +160,272 @@ pub struct MetricsMeta {
 pub struct ContainerMetrics {
     #[serde(default)]
     pub name: String,
-    /// `cpu` / `memory` quantity strings (other keys ignored).
+    /// Only `cpu` / `memory` are read; every other key (any JSON type) is
+    /// drained with `IgnoredAny` (CS-H1 item 2).
     #[serde(default)]
-    pub usage: BTreeMap<String, String>,
+    pub usage: SampleUsage,
+}
+
+/// The `cpu` / `memory` figures of one sample container (CS-H1 item 2).
+/// `Some(s)` = a quantity string; `None` = key absent or `null`;
+/// `Some("")` = present but a non-string JSON type (unparseable, L1).
+/// Never an untyped JSON value — decoded by an explicit map visitor.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SampleUsage {
+    pub cpu: Option<String>,
+    pub memory: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for SampleUsage {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_map(SampleUsageVisitor)
+    }
+}
+
+struct SampleUsageVisitor;
+
+impl<'de> Visitor<'de> for SampleUsageVisitor {
+    type Value = SampleUsage;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a container usage object")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut cpu = None;
+        let mut memory = None;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "cpu" => cpu = map.next_value::<UsageValue>()?.0,
+                "memory" => memory = map.next_value::<UsageValue>()?.0,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(SampleUsage { cpu, memory })
+    }
+}
+
+/// One `cpu`/`memory` value of any JSON shape → `Option<String>` (see
+/// [`SampleUsage`]). Non-string scalars and nested arrays/objects are
+/// "present but unparseable" (`Some("")`), never a decode failure.
+struct UsageValue(Option<String>);
+
+impl<'de> Deserialize<'de> for UsageValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(UsageValueVisitor)
+    }
+}
+
+struct UsageValueVisitor;
+
+impl UsageValueVisitor {
+    fn unparseable<E>(self) -> Result<UsageValue, E> {
+        Ok(UsageValue(Some(String::new())))
+    }
+}
+
+impl<'de> Visitor<'de> for UsageValueVisitor {
+    type Value = UsageValue;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a quantity value of any JSON type")
+    }
+
+    fn visit_str<E>(self, s: &str) -> Result<Self::Value, E> {
+        Ok(UsageValue(Some(s.to_owned())))
+    }
+
+    fn visit_string<E>(self, s: String) -> Result<Self::Value, E> {
+        Ok(UsageValue(Some(s)))
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(UsageValue(None))
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(UsageValue(None))
+    }
+
+    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        self.unparseable()
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        self.unparseable()
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        self.unparseable()
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        self.unparseable()
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        self.unparseable()
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        self.unparseable()
+    }
 }
 
 /// `metrics.k8s.io/v1beta1` `PodMetrics` (untrusted).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(from = "RawPodMetrics")]
 pub struct PodMetrics {
-    #[serde(default)]
     pub metadata: MetricsMeta,
     /// RFC 3339 sample time.
-    #[serde(default)]
     pub timestamp: Option<String>,
     /// Go duration string, e.g. `"15.003s"`.
-    #[serde(default)]
     pub window: Option<String>,
     /// At most [`MAX_SAMPLE_CONTAINERS`] (capped DURING decode — CS-H1).
-    #[serde(default)]
     pub containers: Vec<ContainerMetrics>,
-    /// More than [`MAX_SAMPLE_CONTAINERS`] containers were served (CS-H1).
-    /// STUB (cs-h1 [red]): never set yet — the implementer decodes
-    /// `containers` with a bounded `SeqAccess` and sets this flag.
-    #[serde(skip)]
+    /// More than [`MAX_SAMPLE_CONTAINERS`] containers were served (CS-H1):
+    /// elements beyond the cap are drained with `IgnoredAny` during decode.
+    /// Such a sample is `InvalidResponse` — never a partial sum.
     pub containers_truncated: bool,
+}
+
+/// Wire shape of [`PodMetrics`]: `containers` is bounded during decode.
+#[derive(Deserialize)]
+struct RawPodMetrics {
+    #[serde(default)]
+    metadata: MetricsMeta,
+    #[serde(default)]
+    timestamp: Option<String>,
+    #[serde(default)]
+    window: Option<String>,
+    #[serde(default)]
+    containers: BoundedVec<ContainerMetrics, MAX_SAMPLE_CONTAINERS>,
+}
+
+impl From<RawPodMetrics> for PodMetrics {
+    fn from(raw: RawPodMetrics) -> Self {
+        PodMetrics {
+            metadata: raw.metadata,
+            timestamp: raw.timestamp,
+            window: raw.window,
+            containers: raw.containers.items,
+            containers_truncated: raw.containers.overflow,
+        }
+    }
 }
 
 /// `metrics.k8s.io/v1beta1` `PodMetricsList` (untrusted).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(from = "RawPodMetricsList")]
 pub struct PodMetricsList {
-    #[serde(default)]
+    /// At most [`MAX_POD_METRICS_ITEMS`] (capped DURING decode — CS-H1).
     pub items: Vec<PodMetrics>,
+    /// More than [`MAX_POD_METRICS_ITEMS`] items were served: elements beyond
+    /// the cap are drained with `IgnoredAny`, never decoded (CS-H1).
+    pub items_truncated: bool,
+}
+
+/// Wire shape of [`PodMetricsList`]: `items` is bounded during decode.
+#[derive(Deserialize)]
+struct RawPodMetricsList {
+    #[serde(default)]
+    items: BoundedVec<PodMetrics, MAX_POD_METRICS_ITEMS>,
+}
+
+impl From<RawPodMetricsList> for PodMetricsList {
+    fn from(raw: RawPodMetricsList) -> Self {
+        PodMetricsList {
+            items: raw.items.items,
+            items_truncated: raw.items.overflow,
+        }
+    }
+}
+
+/// A `Vec` whose length is capped while deserializing: elements beyond `CAP`
+/// are drained with `IgnoredAny` (no allocation, no decode — even a mistyped
+/// element cannot fail the document) and flagged as `overflow`.
+#[derive(Debug)]
+struct BoundedVec<T, const CAP: usize> {
+    items: Vec<T>,
+    overflow: bool,
+}
+
+impl<T, const CAP: usize> Default for BoundedVec<T, CAP> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            overflow: false,
+        }
+    }
+}
+
+impl<'de, T: Deserialize<'de>, const CAP: usize> Deserialize<'de> for BoundedVec<T, CAP> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(BoundedVecVisitor::<T, CAP>(PhantomData))
+    }
+}
+
+struct BoundedVecVisitor<T, const CAP: usize>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>, const CAP: usize> Visitor<'de> for BoundedVecVisitor<T, CAP> {
+    type Value = BoundedVec<T, CAP>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an array of at most {CAP} elements")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut items = Vec::new();
+        let mut overflow = false;
+        loop {
+            if items.len() >= CAP {
+                // Overflow only when an element actually exists beyond the cap
+                // (exactly CAP elements is a full, non-truncated collection).
+                if seq.next_element::<IgnoredAny>()?.is_some() {
+                    overflow = true;
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                }
+                break;
+            }
+            match seq.next_element::<T>()? {
+                Some(item) => items.push(item),
+                None => break,
+            }
+        }
+        Ok(BoundedVec { items, overflow })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -675,13 +922,14 @@ pub fn pod_usage_of(pod: &Pod, sample: Result<&PodMetrics, UnavailableReason>, n
         Err(UnavailableReason::NoSample) => unavailable_sample(refine_no_sample(pod, now)),
         Err(reason) => unavailable_sample(reason),
         Ok(m) => {
-            // A sample for another pod is never shown (module contract).
+            // A sample for another pod is never shown (module contract); a
+            // truncated container list is never summed partially (CS-H1).
             let same_pod = m.metadata.name.as_deref() == Some(name.as_str())
                 && m.metadata.namespace.as_deref() == Some(namespace.as_str());
-            if same_pod {
-                sample_state(m.timestamp.as_deref(), m.window.as_deref(), now)
-            } else {
+            if !same_pod || m.containers_truncated {
                 unavailable_sample(UnavailableReason::InvalidResponse)
+            } else {
+                sample_state(m.timestamp.as_deref(), m.window.as_deref(), now)
             }
         }
     };
@@ -694,7 +942,11 @@ pub fn pod_usage_of(pod: &Pod, sample: Result<&PodMetrics, UnavailableReason>, n
 
     // Rows: main containers (spec order) then native sidecars; plain init and
     // ephemeral containers are not part of current usage. Invalid names drop.
+    // `present_usage` collects the figures of the rows that ARE in the sample
+    // (L1: the total sums only those, and is unknown if any of them lacks a
+    // figure — absent rows contribute nothing).
     let mut containers: Vec<ContainerUsage> = Vec::new();
+    let mut present_usage: Vec<ResourceAmounts> = Vec::new();
     let mut truncated = false;
     if let Some(spec) = &pod.spec {
         let main = spec.containers.iter().map(|c| (c, ContainerRole::Main));
@@ -712,16 +964,21 @@ pub fn pod_usage_of(pod: &Pod, sample: Result<&PodMetrics, UnavailableReason>, n
                 truncated = true;
                 break;
             }
-            containers.push(usage_row(c, role, sample_containers));
+            let sample_cm = sample_containers.and_then(|cs| cs.iter().find(|cm| cm.name == c.name));
+            if let Some(cm) = sample_cm {
+                present_usage.push(sample_amounts(&cm.usage));
+            }
+            containers.push(usage_row(c, role, sample_cm));
         }
     }
 
-    // Totals: usage = Σ of rows present in the sample (absent rows contribute
-    // nothing); requests = Σ of the declared ones; limits = Σ only when every
-    // row has one (a missing limit = unbounded pod). All sums are checked.
+    // Totals: usage = Σ of the rows present in the sample, unknown when any of
+    // them lacks the figure (L1 — a partial sum would under-report); requests
+    // = Σ of the declared ones; limits = Σ only when every row has one (a
+    // missing limit = unbounded pod). All sums are checked.
     let usage = ResourceAmounts {
-        cpu_millis: checked_sum(containers.iter().map(|r| r.figures.usage.cpu_millis)),
-        memory_bytes: checked_sum(containers.iter().map(|r| r.figures.usage.memory_bytes)),
+        cpu_millis: sum_if_all(&present_usage, |a| a.cpu_millis),
+        memory_bytes: sum_if_all(&present_usage, |a| a.memory_bytes),
     };
     let requests = ResourceAmounts {
         cpu_millis: checked_sum(containers.iter().map(|r| r.figures.requests.cpu_millis)),
@@ -769,21 +1026,21 @@ pub fn usage_summary_of(item: &PodMetrics, now: Timestamp) -> Option<PodUsageSum
         .name
         .as_deref()
         .filter(|n| is_dns1123_subdomain(n))?;
-    let state = sample_state(item.timestamp.as_deref(), item.window.as_deref(), now);
+    let state = if item.containers_truncated {
+        // A truncated container list is never summed partially (CS-H1).
+        unavailable_sample(UnavailableReason::InvalidResponse)
+    } else {
+        sample_state(item.timestamp.as_deref(), item.window.as_deref(), now)
+    };
     // Usage = Σ of EVERY container in the sample (no spec to join against);
-    // stale/invalid items are kept, with unknown usage.
+    // unknown when any container lacks the figure (L1). Stale/invalid items
+    // are kept, with unknown usage.
     let usage = if matches!(state, MetricsSample::Available { .. }) {
+        let amounts: Vec<ResourceAmounts> =
+            item.containers.iter().map(|c| sample_amounts(&c.usage)).collect();
         ResourceAmounts {
-            cpu_millis: checked_sum(
-                item.containers
-                    .iter()
-                    .map(|c| sample_amounts(&c.usage).cpu_millis),
-            ),
-            memory_bytes: checked_sum(
-                item.containers
-                    .iter()
-                    .map(|c| sample_amounts(&c.usage).memory_bytes),
-            ),
+            cpu_millis: sum_if_all(&amounts, |a| a.cpu_millis),
+            memory_bytes: sum_if_all(&amounts, |a| a.memory_bytes),
         }
     } else {
         ResourceAmounts::default()
@@ -798,14 +1055,10 @@ pub fn usage_summary_of(item: &PodMetrics, now: Timestamp) -> Option<PodUsageSum
 
 /// One spec container → row: requests/limits from the spec, usage from the
 /// sample container of the same name (when the sample is available).
-fn usage_row(
-    c: &Container,
-    role: ContainerRole,
-    sample_containers: Option<&[ContainerMetrics]>,
-) -> ContainerUsage {
+fn usage_row(c: &Container, role: ContainerRole, sample: Option<&ContainerMetrics>) -> ContainerUsage {
     let requests = spec_amounts(c.resources.as_ref().and_then(|r| r.requests.as_ref()));
     let limits = spec_amounts(c.resources.as_ref().and_then(|r| r.limits.as_ref()));
-    let usage = match sample_containers.and_then(|cs| cs.iter().find(|cm| cm.name == c.name)) {
+    let usage = match sample {
         Some(cm) => sample_amounts(&cm.usage),
         None => ResourceAmounts::default(),
     };
@@ -840,11 +1093,11 @@ fn spec_amounts(map: Option<&BTreeMap<String, Quantity>>) -> ResourceAmounts {
     }
 }
 
-/// A sample container's `usage` map → amounts (bad quantity → that figure `None`).
-fn sample_amounts(usage: &BTreeMap<String, String>) -> ResourceAmounts {
+/// A sample container's `usage` → amounts (absent/unparseable → that figure `None`).
+fn sample_amounts(usage: &SampleUsage) -> ResourceAmounts {
     ResourceAmounts {
-        cpu_millis: usage.get("cpu").and_then(|q| parse_cpu_millis(q)),
-        memory_bytes: usage.get("memory").and_then(|q| parse_memory_bytes(q)),
+        cpu_millis: usage.cpu.as_deref().and_then(parse_cpu_millis),
+        memory_bytes: usage.memory.as_deref().and_then(parse_memory_bytes),
     }
 }
 
@@ -860,8 +1113,10 @@ fn checked_sum(values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
     total
 }
 
-/// Σ only when **every** row has the figure; `None` for no rows or on overflow.
-fn sum_if_all(rows: &[ContainerUsage], figure: impl Fn(&ContainerUsage) -> Option<u64>) -> Option<u64> {
+/// Σ only when **every** element has the figure; `None` for no elements or on
+/// overflow. Used for limits (every row) and for usage (every row present in
+/// the sample — L1: one missing/unparseable figure makes the total unknown).
+fn sum_if_all<T>(rows: &[T], figure: impl Fn(&T) -> Option<u64>) -> Option<u64> {
     if rows.is_empty() {
         return None;
     }
@@ -892,8 +1147,11 @@ fn refine_no_sample(pod: &Pod, now: Timestamp) -> UnavailableReason {
 }
 
 /// Sample timestamp/age → wire state: missing/unparsable timestamp →
-/// `InvalidResponse`; older than [`STALE_AFTER_SECS`] → `Stale`; else
-/// `Available` (a future timestamp clamps to age 0).
+/// `InvalidResponse`; more than [`STALE_AFTER_SECS`] in the future →
+/// `InvalidResponse` (L3 — broken clock or forged sample); older than
+/// [`STALE_AFTER_SECS`] → `Stale`; else `Available` with the timestamp
+/// normalized to canonical RFC 3339 (L2) and a small future skew clamped to
+/// age 0.
 fn sample_state(timestamp: Option<&str>, window: Option<&str>, now: Timestamp) -> MetricsSample {
     let Some(raw) = timestamp else {
         return unavailable_sample(UnavailableReason::InvalidResponse);
@@ -901,12 +1159,17 @@ fn sample_state(timestamp: Option<&str>, window: Option<&str>, now: Timestamp) -
     let Ok(ts) = raw.parse::<Timestamp>() else {
         return unavailable_sample(UnavailableReason::InvalidResponse);
     };
-    let age = u32::try_from(now.as_second().saturating_sub(ts.as_second()).max(0)).unwrap_or(u32::MAX);
+    // Positive = the sample is in the past; negative = in the future.
+    let diff = now.as_second().saturating_sub(ts.as_second());
+    if diff < -i64::from(STALE_AFTER_SECS) {
+        return unavailable_sample(UnavailableReason::InvalidResponse);
+    }
+    let age = u32::try_from(diff.max(0)).unwrap_or(u32::MAX);
     if age > STALE_AFTER_SECS {
         return unavailable_sample(UnavailableReason::Stale);
     }
     MetricsSample::Available {
-        timestamp: raw.to_owned(),
+        timestamp: ts.to_string(),
         window_secs: window.and_then(parse_window_secs),
         age_secs: age,
     }
@@ -1052,11 +1315,12 @@ pub async fn pod_usage_list(
             unavailable_list(reason)
         }
         Ok(list) => {
-            let truncated = list.items.len() > MAX_POD_METRICS_ITEMS;
+            // `items` is already capped during decode; elements beyond the cap
+            // were drained with `IgnoredAny` (CS-H1), never decoded.
+            let truncated = list.items_truncated;
             let items = list
                 .items
                 .iter()
-                .take(MAX_POD_METRICS_ITEMS)
                 .filter_map(|item| usage_summary_of(item, now))
                 .collect();
             PodUsageList {
@@ -1085,9 +1349,11 @@ fn unavailable_list(reason: UnavailableReason) -> PodUsageList {
 /// Send a metrics GET and decode its body under a hard byte cap. The timeout
 /// covers send AND body read.
 ///
-/// Bodies go through `request_stream` + `k8s_openapi::serde_json` only —
-/// never `Api::get`/`Client::request`/`request_text`, which log the raw body
-/// on a decode error (module contract). Nothing here reaches `tracing`.
+/// Bodies go through `request_stream` + `k8s_openapi::serde_json`: 2xx bodies
+/// are read with a hard byte cap and decoded with element caps; 4xx/5xx
+/// bodies are read by kube-client (`handle_api_errors`) before we see them —
+/// bounded only by the call timeout, and logged by kube at `debug`.
+/// k8x never traces bodies; kube-client may (see above).
 async fn decode_capped<T, F, R>(send: F, cap: usize, timeout: Duration) -> Result<T, UnavailableReason>
 where
     T: DeserializeOwned,

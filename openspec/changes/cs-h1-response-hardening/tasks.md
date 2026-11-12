@@ -24,14 +24,14 @@ Rust (Zone B):
 ### Steps
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]`
-- [ ] 1. Design gate: `feature.md` (OpenCode) → Claude `design-review.md` APPROVED (H1a)
-- [ ] 2. §1 `error.rs` + `table.rs` 410 + `logs.rs` → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(reason) or test(decode_errors) or test(table_gone))'`
-- [ ] 3. §2 metrics + L1–L3 → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(metrics_) or test(/^l[123]_/) or test(regression_l1) or test(regression_slow_metrics))' -E 'binary(pod_metrics)'`
-- [ ] 4. §2 table → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and test(table)' -E 'binary(resource_table)'`
-- [ ] 5. §2 discovery → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and test(discovery)' -E 'binary(discovery)'`
-- [ ] 6. §2 events → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and test(events)' -E 'binary(pod_events)'`
-- [ ] 7. 6B: sửa comment/doc module (danh sách ở design.md §2 cuối) — `git grep -n "never a .Value. tree\|Bounded reads only\|Nothing here reaches" crates/k8x-kube/src` không còn câu sai
-- [ ] 8. `just check` (H1a: 14 test đỏ của §1/§2/metrics L1–L3 phải xanh; còn đúng **6 đỏ** thuộc H1b: `shared_sanitizer_*`, `describe_table_and_events_*`, `forced_discovery_refresh_*` + 3 test `echo.rs` — ghi rõ trong commit; `just check` đỏ ở H1a là dự kiến chỉ vì 6 test đó) · `BASE_REF=ai/cc/p1-integration just guard` · commit `fix(cs-h1a): … [green]`
+- [x] 1. Design gate: `feature.md` (OpenCode) → Claude `design-review.md` APPROVED (H1a)
+- [x] 2. §1 `error.rs` + `table.rs` 410 + `logs.rs` → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(reason) or test(decode_errors) or test(table_gone))'`
+- [x] 3. §2 metrics + L1–L3 → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(metrics_) or test(/^l[123]_/) or test(regression_l1) or test(regression_slow_metrics))' -E 'binary(pod_metrics)'`
+- [x] 4. §2 table → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and test(table)' -E 'binary(resource_table)'`
+- [x] 5. §2 discovery → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and test(discovery)' -E 'binary(discovery)'`
+- [x] 6. §2 events → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and test(events)' -E 'binary(pod_events)'`
+- [x] 7. 6B: sửa comment/doc module (danh sách ở design.md §2 cuối) — `git grep -n "never a .Value. tree\|Bounded reads only\|Nothing here reaches" crates/k8x-kube/src` không còn câu sai
+- [x] 8. `just check` (H1a: 14 test đỏ của §1/§2/metrics L1–L3 phải xanh; còn đúng **6 đỏ** thuộc H1b: `shared_sanitizer_*`, `describe_table_and_events_*`, `forced_discovery_refresh_*` + 3 test `echo.rs` — ghi rõ trong commit; `just check` đỏ ở H1a là dự kiến chỉ vì 6 test đó) · `BASE_REF=ai/cc/p1-integration just guard` · commit `fix(cs-h1a): … [green]`
 
 ### DoD H1a
 - Mọi test §1, §2, metrics L1–L3 trong `response_hardening.rs` xanh; mọi test cũ xanh **không sửa**; `error_body_cap.rs` vẫn ignored.

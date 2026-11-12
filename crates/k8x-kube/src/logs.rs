@@ -276,11 +276,8 @@ pub(crate) fn map_log_error(err: &kube::Error, req: &LogRequest) -> K8xError {
             401 | 403 => {
                 return K8xError::K8s {
                     code: K8sErrorCode::from_u16(status.code),
-                    reason: if status.reason.is_empty() {
-                        format!("http {}", status.code)
-                    } else {
-                        status.reason.clone()
-                    },
+                    reason: crate::error::status_reason_token(&status.reason)
+                        .map_or_else(|| format!("http {}", status.code), str::to_owned),
                     hint: format!(
                         "missing pods/log in ns \"{}\" — ask admin for RBAC",
                         req.namespace
