@@ -7,7 +7,7 @@
 //! (metrics L1–L3, discovery throttle, body-phase slow-loris).
 //!
 //! RED vs REGRESSION: memory amplification is not observable from safe test
-//! code (no allocator hook — `unsafe` is forbidden), so only tests with a
+//! code (a counting allocator would need an unapproved exception), so only tests with a
 //! functional discriminator are red at planning time. Tests named
 //! `regression_*` pass on the planning commit by design and guard the
 //! behaviour the implementer must keep (design.md §Test map).

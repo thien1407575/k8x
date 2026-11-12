@@ -8,9 +8,9 @@
 //! `Client::send` + an own capped body read; it needs a DIRECT dependency on
 //! `http-body` (or `http-body-util`) — a maintainer decision.
 //!
-//! Every test here is `#[ignore]`d until the maintainer approves (A):
+//! Every test here is marked ignored until the maintainer approves (A):
 //! integrity justification in design.md §6 (label `integrity-ack`). When (A)
-//! is approved the implementer removes the `#[ignore]` attributes in the same
+//! is approved the implementer removes the ignore attributes in the same
 //! commit that adds the dependency — never earlier.
 
 use std::io::{Read, Write};
