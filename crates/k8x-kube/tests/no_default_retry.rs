@@ -95,6 +95,13 @@ fn a_503_is_answered_after_one_request_without_backoff() {
 
     let inner = result.expect("must not hang behind kube's default retry backoff");
     assert!(inner.is_err(), "a 503 is an error");
-    assert_eq!(hits.load(Ordering::SeqCst), 1, "exactly one request — no automatic retry");
-    assert!(elapsed < Duration::from_secs(3), "answered promptly, took {elapsed:?}");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "exactly one request — no automatic retry"
+    );
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "answered promptly, took {elapsed:?}"
+    );
 }
