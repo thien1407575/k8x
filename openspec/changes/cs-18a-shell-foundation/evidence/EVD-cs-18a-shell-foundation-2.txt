@@ -1,0 +1,59 @@
+# EVD-cs-18a-2 (file EVD-cs-18a-shell-foundation-2) — Mock-mode video ≤90s: Move to zones, Ctrl+J / Ctrl+Shift+Y, Alt+←/→, Close all + Open Pods
+# Captured: 2026-11-12 · Windows 11 · worktree cs-18 · branch ai/oc/cs-18-shell-foundation
+# STATUS: MANUAL CHECK NEEDED — the implementation sandbox has no GUI capture tooling,
+#   so the video cannot be recorded here (rule 8; binaries never committed to git).
+#   A human with a desktop must record it per the script below and attach it to the PR
+#   before merge. Two manual-only checks live in this item (feature.md §3.1):
+#   (a) Alt+←/→ never reloads the real webview (tasks.md DoD);
+#   (b) macOS Option+Arrow editable-focus exemption smoke (design-review Q1, ui-ux §9 OQ-2).
+
+## Planned artifact
+Video (mp4/webm/gif, ≤90s), mock mode `pnpm -C ui dev`, dark theme.
+Caption (English): "Zoned shell: Move to Bottom panel / Right sidebar keeps the ONE live
+subscription; Ctrl+J / Ctrl+Shift+Y hide/show zones (hidden zone stops its watch, showing
+resubscribes); Alt+←/→ walk tab history without webview navigation; Close all keeps pinned
+tabs and offers Open Pods."
+
+## Capture script (design.md Evidence plan EVD-cs-18a-2, feature.md §4.5)
+1. Connect `prod-eu-west` (tab `Pods · checkout` live in main).
+2. Tab ⋯ menu (also try right-click and Shift+F10) → `Move to Bottom panel`:
+   - tab + live view move to zone-bottom (≈40% strip); main shows `No open tabs` + [Open Pods];
+   - NO resubscription churn (statusline keeps counting "updated Xs ago").
+3. `Ctrl+J` → bottom section leaves the DOM (watch stops); `Ctrl+J` again → returns and
+   resubscribes (statusline `Syncing…` → `Live`). `Move to Right sidebar` + `Ctrl+Shift+Y`
+   twice → same behaviour for the ≈380px right column.
+4. Open Pods in main (second same-cluster tab) → main live, bottom tab shows `View paused` +
+   [Resume here]; click Resume → live view moves back; exactly one pods view at all times (R5).
+5. `Alt+←` / `Alt+→` → selection walks the focus history across zones; the webview NEVER
+   navigates/reloads (manual-only check (a): watch survives, no page flash).
+6. Pin the bottom tab (menu `Pin` → `pinned` marker), then menu `Close all` in main:
+   unpinned tabs close, pinned tab survives WITH its subscription; empty main offers Open Pods.
+7. macOS smoke (manual-only check (b), on a Mac): focus the filter input, press Option+←/→ →
+   native word-jump works (not intercepted); outside inputs the shell history walk still works.
+8. Save ≤90s video, attach to PR as EVD-cs-18a-2.
+
+## Automated backing (real output, this branch)
+$ pnpm -C ui exec vitest --run src/App.shell.test.tsx
+ ✓ src/App.shell.test.tsx (14 tests) 1474ms
+   ✓ Alt+← / Alt+→ walk tab history and always prevent webview navigation (UXR-14)
+   ✓ Move to Bottom panel moves the live view without resubscribing
+   ✓ Ctrl+J hides/shows the bottom panel; a hidden view stops watching, showing it resubscribes
+   ✓ Ctrl+Shift+Y hides/shows the right sidebar
+   ✓ only one same-cluster Pods tab is live; the other shows paused and can resume (R5)
+   ✓ Close tab on a stale tab closes only that tab
+   ✓ Close all closes unpinned tabs, stops the live subscription and offers to reopen Pods
+   ✓ pinned tabs survive Close all and keep their subscription
+   ✓ closing the live tab with its close button stops the subscription
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+exit=0
+
+$ pnpm -C ui exec vitest --run src/components/shell src/lib/shell
+ ✓ src/components/shell/TabStrip.test.tsx (10 tests) 369ms
+ ✓ src/lib/shell/activity.test.ts (12 tests) 6ms
+ ✓ src/lib/shell/layout.test.ts (7 tests) 8ms
+ ✓ src/lib/shell/shellStore.test.ts (33 tests) 13ms
+ Test Files  4 passed (4)
+      Tests  62 passed (62)
+exit=0
+(Full suite: 181/181 — see EVD-cs-18a-shell-foundation-4.)

@@ -1,0 +1,51 @@
+# EVD-cs-18a-1 (file EVD-cs-18a-shell-foundation-1) — Mock-mode video ≤90s: connect prod-eu-west → switch kind-k8x-test → stale tab → Switch window back
+# Captured: 2026-11-12 · Windows 11 · worktree cs-18 · branch ai/oc/cs-18-shell-foundation
+# STATUS: MANUAL CHECK NEEDED — the implementation sandbox has no GUI capture tooling,
+#   so the video cannot be recorded here (rule 8; binaries never committed to git).
+#   A human with a desktop must record it per the script below and attach it to the PR
+#   before merge (PRINCIPLES E1: UI feature without evidence → no merge).
+#   All machine-verifiable backing was captured for real (automated acceptance tests).
+
+## Planned artifact
+Video (mp4/webm/gif, ≤90s), mock mode `pnpm -C ui dev` (no Tauri, no network), dark theme.
+Caption (English): "Shell foundation: connecting opens a pinned Pods tab; switching context keeps
+the old tab with its context label + stale marker; the stale body offers Switch window (no new tab);
+the banner shows the fixture server version per cluster."
+
+## Capture script (feature.md §4.3/§4.5, design.md Evidence plan EVD-cs-18a-1)
+1. `pnpm -C ui dev` → open the browser URL (mock mode; statusbar shows the `mock data` chip).
+2. ContextPicker → select `prod-eu-west`:
+   - banner `◌ Connecting prod-eu-west…` + content-shaped skeleton (CS-05 S3);
+   - one tab `Pods · checkout` appears in zone-main, selected, NO context badge;
+   - pods table goes live (10 MOCK_PODS); banner `◆ prod-eu-west ·PROD· v… → v1.33.2 · ● connected`.
+3. ContextPicker → select `kind-k8x-test`:
+   - old tab STAYS, gains `prod-eu-west` context label + `stale` marker (UXR-1);
+   - new tab `Pods · default` selected; banner version refetches → `v1.33.12`;
+   - exactly one pods view (the kind tab's).
+4. Click the stale `Pods · checkout` tab:
+   - body = `stale — pinned prod-eu-west ≠ window kind-k8x-test` + [Switch window to prod-eu-west] + [Close tab];
+   - no pods data of either cluster is shown; the kind subscription stops.
+5. Click `Switch window to prod-eu-west`:
+   - connect skeleton → the SAME tab live again (still 2 tabs, no new tab);
+   - badges swap: checkout tab loses its badge, `Pods · default` gains `kind-k8x-test` + stale;
+   - banner version back to `v1.33.2`.
+6. Save ≤90s video, attach to PR as EVD-cs-18a-1.
+
+## Automated backing (real output, this branch)
+$ pnpm -C ui exec vitest --run src/App.shell.test.tsx
+ ✓ src/App.shell.test.tsx (14 tests) 1474ms
+   ✓ connecting opens one Pods tab pinned to the cluster + default namespace in the main zone
+   ✓ switching context keeps the old tab with its context label, marked stale (UXR-1)
+   ✓ a stale tab shows the pinned ≠ window label and can switch the window back without a new tab
+   ✓ the banner shows the server version of the window's cluster
+   ✓ a version failure shows a dash with the sanitized reason; the banner stays connected
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+exit=0
+
+$ pnpm -C ui exec vitest --run src/lib/api.version.test.ts
+ ✓ src/lib/api.version.test.ts (2 tests) 4ms
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+exit=0
+(Full suite: 181/181 — see EVD-cs-18a-shell-foundation-4.)

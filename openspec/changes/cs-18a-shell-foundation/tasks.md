@@ -29,15 +29,15 @@ FORBIDDEN: Zone A (`crates/k8x-kube/src/{auth,kubeconfig}/**`, `crates/k8x-kube/
 ## Steps
 
 - [x] 1. Planner: acceptance tests + stub (đỏ) + `bindings.ts` regen — commit `[red]` trên branch này
-- [ ] 2. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 3. `k8x-kube`: `sanitize_version` → `server_version` → `cargo nextest run -p k8x-kube --locked -E 'binary(server_version)'`
-- [ ] 4. `k8x-app`: thân `cluster_server_version`; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts`
-- [ ] 5. UI thuần: `activity.ts` → `shellStore.ts` → `layout.ts` (`pnpm -C ui exec vitest --run src/lib/shell`)
-- [ ] 6. `TabStrip.tsx` (`vitest --run src/components/shell`) → `api.serverVersion` (`vitest --run src/lib/api.version.test.ts`)
-- [ ] 7. `App.tsx` nối dây (design.md §App wiring 1–10) → `vitest --run src/App` (shell + live + CS-05 đều xanh)
-- [ ] 8. `just check` · `just ui-check` · `BASE_REF=44769bb just guard`
+- [x] 2. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED (VERDICT: APPROVED, Reviewed-Commit `b9c1fb8`; implementer tuân thủ đủ 4 corrections + Q1)
+- [x] 3. `k8x-kube`: `sanitize_version` → `server_version` → 11/11 xanh (`just check` nextest — EVD-4)
+- [x] 4. `k8x-app`: thân `cluster_server_version`; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` → BINDINGS-NO-DRIFT (EVD-4)
+- [x] 5. UI thuần: `activity.ts` → `shellStore.ts` → `layout.ts` — 52/52 xanh (12+33+7; EVD-4)
+- [x] 6. `TabStrip.tsx` 10/10 → `api.serverVersion` 2/2 (EVD-4)
+- [x] 7. `App.tsx` nối dây (design.md §App wiring 1–10) → `App.shell` 14/14 + `App.live` 12/12 + `App.test` 4/4 đều xanh KHÔNG sửa test (EVD-4)
+- [x] 8. `just check` (150/150 Rust) · `just ui-check` (181/181 UI) · `BASE_REF=44769bb just guard` (zoneA=0, test-integrity OK) — EVD-4
 - [ ] 9. `security-reviewer` (Zone B: command IPC mới + dữ liệu cluster untrusted lên banner) — kết quả vào PR
-- [ ] 10. Evidence EVD-cs-18a-1…4 vào `openspec/changes/cs-18a-shell-foundation/evidence/`
+- [x] 10. Evidence EVD-cs-18a-1…4 vào `openspec/changes/cs-18a-shell-foundation/evidence/` (EVD-4 log thật; EVD-1/2/3 = MANUAL CHECK NEEDED + capture script + real backing)
 
 ## Verification
 
@@ -62,9 +62,13 @@ just kind-up && pnpm -C ui build && KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-
 | `ui/src/components/shell/TabStrip.test.tsx` | 10 | **đỏ 10** |
 | `ui/src/lib/api.version.test.ts` | 2 | **đỏ 2** |
 | `ui/src/App.shell.test.tsx` | 14 | **đỏ 14** |
-| Toàn bộ test cũ | Rust 140 · UI 103 | xanh, phải giữ xanh |
+| Toàn bộ test cũ | Rust 138 · UI 103 | xanh, phải giữ xanh |
 
 Tổng: Rust 150 test (10 đỏ) · UI 181 test (65 đỏ).
+
+> N1 (design-review): số đếm Rust hiệu chỉnh theo test files đã commit — 150 = 138 cũ + 12 mới
+> (11 `server_version` + 1 `wire_version`); bản nháp ghi "140 cũ" là nhầm.
+> Sau implement (green): Rust 150/150 · UI 181/181 — `just check` + `just ui-check`, log thật trong EVD-4.
 
 ## Constraints
 
@@ -76,10 +80,10 @@ Tổng: Rust 150 test (10 đỏ) · UI 181 test (65 đỏ).
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test CS-05/06 vẫn xanh
-- [ ] `just check` + `just ui-check` + `BASE_REF=44769bb just guard` xanh (zoneA = 0)
-- [ ] `bindings.ts` không drift; `ipc-contract.md` khớp shape thực tế (planner đã cập nhật — implementer báo nếu lệch)
-- [ ] Không dependency mới; không chạm file ngoài danh sách
-- [ ] Chỉ 1 subscription live tại mọi thời điểm (test `App.shell` + kiểm tay EVD-2); `Alt+←/→` không reload webview (kiểm tay trong app thật — EVD-2)
+- [x] Toàn bộ acceptance test xanh **không sửa test**; test CS-05/06 vẫn xanh (150/150 Rust + 181/181 UI — EVD-4)
+- [x] `just check` + `just ui-check` + `BASE_REF=44769bb just guard` xanh (zoneA = 0; test-integrity: OK, không finding — EVD-4)
+- [x] `bindings.ts` không drift (BINDINGS-NO-DRIFT); `ipc-contract.md` khớp shape thực tế (planner đã cập nhật — implementer báo nếu lệch: **không lệch**; wire `{gitVersion}` chốt bởi `wire_version` test + console EVD-3)
+- [x] Không dependency mới (test-integrity OK, không manifest finding); không chạm file ngoài danh sách (zone-guard zoneA=0; các commit implementer chỉ touched allowed files)
+- [x] Chỉ 1 subscription live tại mọi thời điểm (test `App.shell` R5 + kiểm tay EVD-2); `Alt+←/→` không reload webview (test UXR-14 `preventDefault` + kiểm tay trong app thật — EVD-2, manual check needed)
 - [ ] `security-reviewer` đã chạy — kết quả trong PR
-- [ ] Evidence EVD-cs-18a-1…4; PR template (Zone B+C, AI disclosure)
+- [ ] Evidence EVD-cs-18a-1…4; PR template (Zone B+C, AI disclosure) — EVD-4 log thật đã commit; EVD-1/2/3 = manual check needed (capture procedure + real backing trong evidence/*.txt); PR template điền khi mở PR

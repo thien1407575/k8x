@@ -1,0 +1,78 @@
+# EVD-cs-18a-3 (file EVD-cs-18a-shell-foundation-3) — Real app on kind: banner `kind-k8x-test · … · v1.33.12 · … connected` + console invoke checks (B13/B90)
+# Captured: 2026-11-12 · Windows 11 · worktree cs-18 · branch ai/oc/cs-18-shell-foundation
+# STATUS: MANUAL CHECK NEEDED — the implementation sandbox has no GUI capture tooling,
+#   so the screenshot of the real Tauri app cannot be taken here (rule 8; binaries never
+#   committed to git). A human with a desktop must capture it per the script below and
+#   attach it to the PR before merge. All machine-verifiable preconditions and backing
+#   were captured for REAL on the fixture kind cluster (outputs below).
+
+## Planned artifact
+Screenshot (png) of the real app connected to kind-k8x-test: banner shows the sanitized
+server version `v1.33.12` (B90) next to `◆ kind-k8x-test … ● connected`.
+Caption (English): "Server version banner on real kind: kind-k8x-test reports v1.33.12
+via cluster_server_version; empty/unknown cluster ids are rejected without auto-connect."
+
+## Real preconditions (captured this run, fixture cluster only)
+$ docker exec k8x-test-control-plane kubectl --kubeconfig /etc/kubernetes/admin.conf version
+Client Version: v1.33.12
+Kustomize Version: v5.6.0
+Server Version: v1.33.12
+
+$ docker exec k8x-test-control-plane kubectl --kubeconfig /etc/kubernetes/admin.conf get pods -n default
+NAME                   READY   STATUS             RESTARTS        AGE
+k8x-sample-crashloop   0/1     CrashLoopBackOff   139 (76s ago)   11h
+k8x-sample-healthy     1/1     Running            0               11h
+
+$ grep -E "current-context" .tmp/kubeconfig
+current-context: kind-k8x-test          # created via: kind get kubeconfig --name k8x-test > .tmp/kubeconfig
+
+$ pnpm -C ui build                      # exit=0; ui/dist/index.html present (asset index-j9lBdI3A.js)
+
+## Capture script (tasks.md Verification; feature.md §4.5)
+1. `just kind-up`                       # cluster k8x-test already running (preconditions above)
+2. `pnpm -C ui build`                   # already done this run (ui/dist present)
+3. `KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app`
+4. ConnectionDialog → connect context `kind-k8x-test`.
+   Verify banner: `◆ kind-k8x-test … v1.33.12 … ● connected` (version segment = sanitized
+   gitVersion, B90; loading state `v…` only while the fetch is in flight). Screenshot → EVD-cs-18a-3.
+5. Webview devtools console — the three §4.5 checks (raw invoke; the generated
+   `commands.clusterServerVersion(clusterId)` in ui/src/lib/bindings.ts wraps exactly this):
+   a) await window.__TAURI_INTERNALS__.invoke("cluster_server_version", { clusterId: "" })
+      → REJECTS IpcError kind `invalid`, message verbatim (B13):
+        `cluster_id` must not be empty — provide a value and retry
+   b) await window.__TAURI_INTERNALS__.invoke("cluster_server_version", { clusterId: "nope" })
+      → REJECTS IpcError kind `notFound`, message verbatim (B13):
+        cluster `nope` is not connected
+      and NO auto-connect happens (banner/connection state unchanged).
+   c) await window.__TAURI_INTERNALS__.invoke("cluster_server_version", { clusterId: "kind-k8x-test" })
+      → RESOLVES { gitVersion: "v1.33.12" } — matches the banner (B90).
+6. Disconnect → banner version disappears with the connected banner (CS-05 flow unchanged).
+
+## Machine-verifiable backing (real output, this run)
+$ just it lists_pods        # KUBECONFIG=.tmp/kubeconfig K8X_E2E=1, profile integration
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-18/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration lists_pods
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.72s
+ Nextest run ID 4a63f3cd-8bb0-4052-a5bc-d7afa2d60306 with nextest profile: integration
+    Starting 1 test across 26 binaries (149 tests skipped)
+        PASS [   0.057s] (1/1) k8x-kube::get_pods lists_pods_in_kube_system
+     Summary [   0.058s] 1 test run: 1 passed, 149 skipped
+exit=0   # proves the fixture kubeconfig + client path work against the real kind API server
+
+$ just check (excerpt — the /version logic behind the command, 12/12 green)
+        PASS [   0.142s] ( 60/150) k8x-core::wire_version server_version_wire_shape_is_a_single_camel_case_key
+        PASS [   0.157s] (135/150) k8x-kube::server_version sanitize_fallback_parts_are_filtered_and_capped
+        PASS [   0.154s] (136/150) k8x-kube::server_version sanitize_falls_back_to_major_minor
+        PASS [   0.151s] (137/150) k8x-kube::server_version sanitize_keeps_a_plain_git_version
+        PASS [   0.155s] (138/150) k8x-kube::server_version sanitize_keeps_provider_suffixes
+        PASS [   0.146s] (139/150) k8x-kube::server_version sanitize_returns_none_when_nothing_is_displayable
+        PASS [   0.134s] (140/150) k8x-kube::server_version sanitize_strips_control_bidi_and_non_ascii_and_caps_length
+        PASS [   0.130s] (141/150) k8x-kube::server_version server_version_maps_403_without_leaking_the_body
+        PASS [   0.128s] (142/150) k8x-kube::server_version server_version_reads_the_fake_apiserver
+        PASS [   0.128s] (143/150) k8x-kube::server_version server_version_rejects_an_empty_payload
+        PASS [   0.126s] (144/150) k8x-kube::server_version server_version_sanitizes_a_hostile_server_string
+        PASS [   0.430s] (150/150) k8x-kube::server_version server_version_times_out_on_a_hung_server
+
+Note: `k8x-app` has NO test targets (autotests = false; tauri#14580 — test exes linking
+tauri crash on Windows), so the B13 command body (`validate_arg` + notFound, no auto-connect)
+is evidenced by the manual console steps 5a–5c above; its wording is frozen in feature.md §6
+and shared with the CS-05 commands already covered by App.test.tsx (4/4 green, unmodified).

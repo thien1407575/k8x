@@ -1,0 +1,99 @@
+# EVD-cs-18a-4 (file EVD-cs-18a-shell-foundation-4) — Gate logs: just check · just ui-check · BASE_REF=44769bb just guard
+# Captured: 2026-11-12 · Windows 11 · worktree cs-18 · branch ai/oc/cs-18-shell-foundation
+# HEAD at capture: 17dcbf9 feat(ui): wire shell zones, single live subscription, history keys, banner version [green]
+# Env: CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=4 (shared target, sequential)
+# STATUS: REAL OUTPUT (machine-verifiable; no manual step in this item)
+
+## 1) just check — exit=0
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-18\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.94s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.81s
+ Nextest run ID 16eb9023-4607-4eb3-b1af-5a568987f2a1 with nextest profile: default
+    Starting 150 tests across 26 binaries
+        PASS [   0.142s] ( 60/150) k8x-core::wire_version server_version_wire_shape_is_a_single_camel_case_key
+        PASS [   0.157s] (135/150) k8x-kube::server_version sanitize_fallback_parts_are_filtered_and_capped
+        PASS [   0.154s] (136/150) k8x-kube::server_version sanitize_falls_back_to_major_minor
+        PASS [   0.151s] (137/150) k8x-kube::server_version sanitize_keeps_a_plain_git_version
+        PASS [   0.155s] (138/150) k8x-kube::server_version sanitize_keeps_provider_suffixes
+        PASS [   0.146s] (139/150) k8x-kube::server_version sanitize_returns_none_when_nothing_is_displayable
+        PASS [   0.134s] (140/150) k8x-kube::server_version sanitize_strips_control_bidi_and_non_ascii_and_caps_length
+        PASS [   0.130s] (141/150) k8x-kube::server_version server_version_maps_403_without_leaking_the_body
+        PASS [   0.128s] (142/150) k8x-kube::server_version server_version_reads_the_fake_apiserver
+        PASS [   0.128s] (143/150) k8x-kube::server_version server_version_rejects_an_empty_payload
+        PASS [   0.126s] (144/150) k8x-kube::server_version server_version_sanitizes_a_hostile_server_string
+        PASS [   0.430s] (150/150) k8x-kube::server_version server_version_times_out_on_a_hung_server
+     Summary [   2.177s] 150 tests run: 150 passed, 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+EXIT=0
+# (cargo-deny prints pre-existing duplicate-crate warnings: base64, thiserror, thiserror-impl —
+#  informational, present on base; deny exit=0.)
+
+$ git diff --exit-code ui/src/lib/bindings.ts && echo "BINDINGS-NO-DRIFT"
+BINDINGS-NO-DRIFT        # regen produced no drift vs the [red] commit
+
+Rust count note (design-review N1): 150 total = 138 pre-existing + 12 new
+(11 k8x-kube::server_version + 1 k8x-core::wire_version). tasks.md "[red]" table
+said "Rust 140" old — corrected to 138 per the committed test files / nextest output.
+
+## 2) just ui-check — exit=0
+$ just ui-check
+pnpm -C ui exec tsc --noEmit          # clean, no output
+pnpm -C ui lint
+$ eslint .                            # clean, no output
+pnpm -C ui test --run
+$ vitest --run
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-18/ui
+ ✓ src/lib/shell/layout.test.ts (7 tests) 12ms
+ ✓ src/lib/shell/shellStore.test.ts (33 tests) 21ms
+ ✓ src/lib/filter/parse.test.ts (23 tests) 20ms
+ ✓ src/components/FilterBar.test.tsx (5 tests) 157ms
+ ✓ src/lib/api.watch.test.ts (2 tests) 105ms
+ ✓ src/components/PodsTable.test.tsx (4 tests) 237ms
+ ✓ src/components/PodsTable.live.test.tsx (4 tests) 469ms
+ ✓ src/components/shell/TabStrip.test.tsx (10 tests) 680ms
+ ✓ src/App.test.tsx (4 tests) 542ms            # CS-05 acceptance — UNMODIFIED
+ ✓ src/App.live.test.tsx (12 tests) 1770ms     # CS-06 acceptance — UNMODIFIED
+ ✓ src/App.shell.test.tsx (14 tests) 2951ms    # CS-18a acceptance — UNMODIFIED
+ ✓ src/lib/api.test.ts (6 tests) 10ms
+ ✓ src/lib/filter/apply.test.ts (6 tests) 7ms
+ ✓ src/lib/filter/regex.test.ts (10 tests) 7ms
+ ✓ src/lib/liveStore.test.ts (9 tests) 8ms
+ ✓ src/lib/shell/activity.test.ts (12 tests) 9ms
+ ✓ src/lib/filter/regex.redos.test.ts (18 tests) 7ms
+ ✓ src/lib/api.version.test.ts (2 tests) 5ms
+ Test Files  18 passed (18)
+      Tests  181 passed (181)
+   Start at  11:47:03
+   Duration  8.89s (transform 1.57s, setup 13.82s, collect 3.78s, tests 7.02s, environment 44.12s, prepare 6.39s)
+UI_CHECK_EXIT=0
+
+## 3) BASE_REF=44769bb just guard — exit=0 (full output)
+$ BASE_REF=44769bb just guard
+bash scripts/ci/zone-guard.sh 44769bb
+zone-guard: branch=ai/oc/cs-18-shell-foundation base=44769bb changed=31 zoneA=0 zoneB=6
+  [B] crates/k8x-app/src/commands.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-core/tests/wire_version.rs
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/src/version.rs
+  [B] crates/k8x-kube/tests/server_version.rs
+bash scripts/ci/test-integrity.sh 44769bb
+test-integrity: OK
+GUARD_EXIT=0
+# zoneA=0 (Zone A untouched). The two lib.rs entries are the planner's [red] module
+# registrations; the two tests/*.rs entries are the planner's committed acceptance tests
+# (test-integrity verifies they are unmodified since [red] — OK, no findings, no
+# manifest-dependency findings: this change adds ZERO new dependencies).
+
+## 4) Bonus real-kind integration (backing for EVD-3) — exit=0
+$ just it lists_pods
+    Starting 1 test across 26 binaries (149 tests skipped)
+        PASS [   0.057s] (1/1) k8x-kube::get_pods lists_pods_in_kube_system
+     Summary [   0.058s] 1 test run: 1 passed, 149 skipped
+IT_EXIT=0
