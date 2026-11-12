@@ -33,11 +33,17 @@ import {
 } from "../../lib/logs/sessions";
 import { formatShowing, isAtBottom } from "../../lib/logs/text";
 import {
+  advanceSearch,
   compileLogQuery,
-  findMatches,
   highlightSegments,
   stepMatch,
+  type MatchSet,
+  type SearchState,
 } from "../../lib/logs/search";
+
+const NO_MATCHES: MatchSet = { lines: [], capped: false };
+/** Shown when a search run exceeds its time budget (security review H1). */
+const SEARCH_TOO_SLOW = "search stopped: this pattern is too slow on these lines — simplify it";
 import type { Activity } from "../../lib/shell/activity";
 
 /** Default `tailLines` of a new logs tab. */
@@ -168,13 +174,26 @@ export default function LogsView({
     [search, regexMode],
   );
   const query = queryResult !== null && queryResult.ok ? queryResult.query : null;
-  const searchError = queryResult !== null && !queryResult.ok ? queryResult.message : null;
-  const matchSet = useMemo(() => {
+  // Incremental + time-budgeted (security review H1/L1): a new batch only
+  // scans the appended lines; a run over budget stops that query for good.
+  const searchStateRef = useRef<SearchState | null>(null);
+  const searchState = useMemo(() => {
     const buffer = snap?.buffer;
-    return query !== null && buffer !== undefined
-      ? findMatches(buffer, query)
-      : { lines: [], capped: false };
+    if (query === null || buffer === undefined) {
+      searchStateRef.current = null;
+      return null;
+    }
+    const next = advanceSearch(searchStateRef.current, buffer, query);
+    searchStateRef.current = next;
+    return next;
   }, [query, snap]);
+  const matchSet = searchState?.set ?? NO_MATCHES;
+  const searchError =
+    queryResult !== null && !queryResult.ok
+      ? queryResult.message
+      : searchState?.timedOut === true
+        ? SEARCH_TOO_SLOW
+        : null;
   const matchIndex = currentMatch === null ? -1 : matchSet.lines.indexOf(currentMatch);
 
   const scrollToIndex = useCallback((index: number): void => {
@@ -194,7 +213,8 @@ export default function LogsView({
     const result = compileLogQuery(value, regex ? "regex" : "literal");
     const q = result !== null && result.ok ? result.query : null;
     const buffer = snap?.buffer;
-    const first = q !== null && buffer !== undefined ? (findMatches(buffer, q).lines[0] ?? null) : null;
+    const first =
+      q !== null && buffer !== undefined ? (advanceSearch(null, buffer, q).set.lines[0] ?? null) : null;
     setCurrentMatch(first);
     if (first !== null) {
       setFollow(false);

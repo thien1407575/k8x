@@ -609,7 +609,7 @@ async fn flush_if_credit(
     if batch.is_empty() {
         return Flush::Idle;
     }
-    let cr = credit.lock().await;
+    let mut cr = credit.lock().await;
     if !cr.can_send() {
         return Flush::NoCredit;
     }
@@ -620,11 +620,14 @@ async fn flush_if_credit(
         lines,
         bytes: bytes as u32,
     };
+    // Record BEFORE sending (security review L2): an ack for this batch that
+    // wins the lock race must not be clamped away. A failed send ends the
+    // session, so no rollback is needed.
+    cr.record_sent(bytes as u64);
     drop(cr);
     if on_event.send(event).is_err() {
         return Flush::EmitFailed;
     }
-    credit.lock().await.record_sent(bytes as u64);
     Flush::Sent
 }
 
