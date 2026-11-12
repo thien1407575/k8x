@@ -51,7 +51,10 @@ impl<H> PendingConnects<H> {
         self.next_ticket = self.next_ticket.saturating_add(1);
         let superseded = self
             .entries
-            .insert((window_label.to_owned(), context_key.to_owned()), (ticket, handle))
+            .insert(
+                (window_label.to_owned(), context_key.to_owned()),
+                (ticket, handle),
+            )
             .map(|(_, h)| h);
         (ticket, superseded)
     }
