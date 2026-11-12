@@ -28,6 +28,7 @@
  * - `qosText(q)`: the class name, `null` → `"—"`.
  */
 import type { ContainerStateInfo, EnvVarInfo, QosClass, ResourceQuantity } from "../api";
+import { sanitizeLogText } from "../logs/text";
 
 /** `target` prefix of pod `inspector` activities. */
 export const INSPECTOR_TARGET_PREFIX = "pod/";
@@ -37,38 +38,62 @@ export function inspectorTarget(pod: string): string {
 }
 
 export function podOfInspectorTarget(target: string): string | null {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void target;
-  return null;
+  if (!target.startsWith(INSPECTOR_TARGET_PREFIX)) return null;
+  const name = target.slice(INSPECTOR_TARGET_PREFIX.length);
+  return name.length > 0 ? name : null;
 }
 
 export function displayText(s: string | null | undefined): string {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void s;
-  return "";
+  if (s === null || s === undefined || s === "") return "—";
+  return sanitizeLogText(s);
 }
 
 export function quantityOf(list: readonly ResourceQuantity[], resource: string): string {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void list;
-  void resource;
-  return "";
+  const entry = list.find((q) => q.resource === resource);
+  // Absent resource → "—", never a fabricated "0" (UXR-30 #5).
+  return entry ? sanitizeLogText(entry.value) : "—";
 }
 
 export function stateText(state: ContainerStateInfo): string {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void state;
-  return "";
+  switch (state.state) {
+    case "running":
+      return state.startedAt ? `Running since ${displayText(state.startedAt)}` : "Running";
+    case "waiting":
+      return state.reason ? `Waiting (${displayText(state.reason)})` : "Waiting";
+    case "terminated": {
+      const reason = state.reason ? displayText(state.reason) : null;
+      // exitCode 0 is a real value — test against null, not truthiness.
+      const exit = state.exitCode !== null && state.exitCode !== undefined ? `exit ${state.exitCode}` : null;
+      if (reason !== null && exit !== null) return `Terminated (${reason}, ${exit})`;
+      if (reason !== null) return `Terminated (${reason})`;
+      if (exit !== null) return `Terminated (${exit})`;
+      return "Terminated";
+    }
+    default:
+      return "Unknown";
+  }
 }
 
 export function envSourceText(env: EnvVarInfo): string {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void env;
-  return "";
+  const from = env.from;
+  switch (from.source) {
+    case "value":
+      // Literal value verbatim (Rust already redacted sensitive names); an
+      // empty value stays empty — NOT "—".
+      return sanitizeLogText(from.value);
+    case "secretKeyRef":
+      return `secret ${displayText(from.name)}/${displayText(from.key)}`;
+    case "configMapKeyRef":
+      return `configmap ${displayText(from.name)}/${displayText(from.key)}`;
+    case "fieldRef":
+      return `field ${displayText(from.path)}`;
+    case "resourceFieldRef":
+      return `resource ${displayText(from.resource)}`;
+    default:
+      return "—";
+  }
 }
 
 export function qosText(qos: QosClass | null): string {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void qos;
-  return "";
+  return qos === null ? "—" : qos;
 }

@@ -58,19 +58,46 @@ export type KeyLike = {
 };
 
 export function rowActionForKey(event: KeyLike): RowAction | null {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void event;
-  return null;
+  // Never steal a Ctrl/Meta/Alt chord (view/global shortcuts own those).
+  if (event.ctrlKey || event.metaKey || event.altKey) return null;
+  if (event.key === "Enter") return event.shiftKey ? null : "inspect";
+  // With Shift held only `Shift+F` is bound; every other shifted key is nothing.
+  if (event.shiftKey) return event.key === "F" ? "portForward" : null;
+  switch (event.key) {
+    case "d":
+      return "describe";
+    case "l":
+      return "logs";
+    case "s":
+      return "shell";
+    case "y":
+      return "yaml";
+    default:
+      return null;
+  }
 }
 
 export function rowMoveForKey(event: KeyLike): RowMove | null {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void event;
-  return null;
+  if (event.ctrlKey || event.metaKey || event.altKey) return null;
+  // Shift is ignored for navigation (Shift+Arrow still moves).
+  switch (event.key) {
+    case "ArrowUp":
+      return "up";
+    case "ArrowDown":
+      return "down";
+    case "PageUp":
+      return "pageUp";
+    case "PageDown":
+      return "pageDown";
+    case "Home":
+      return "home";
+    case "End":
+      return "end";
+    default:
+      return null;
+  }
 }
 
 export function notAvailableHint(action: RowAction): string {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void action;
-  return "";
+  return `${ROW_ACTION_LABELS[action]} (${ROW_ACTION_KEYS[action]}) is not available yet`;
 }
