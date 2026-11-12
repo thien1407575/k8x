@@ -1,0 +1,214 @@
+/**
+ * CS-08a acceptance tests — row selection + letter keys wired into the shell
+ * and the `inspector` activity (openspec/changes/cs-08a-row-keys-describe/
+ * design.md §"App wiring"; ui-shell §3/§6.3, UXR-5, UXR-1).
+ *
+ * `watchPods`, `describePod`, `startLogs` and `podContainers` are
+ * controllable fakes; the rest runs in fixture mode (as App.logs.test.tsx).
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import App from "./App";
+import type { PodDelta, PodDescribe, StartLogsArgs, WatchBatch, WatchPodsArgs } from "./lib/api";
+import type { PodRow_Serialize as PodRow } from "./lib/bindings";
+import { MOCK_POD_DESCRIBE, MOCK_PODS } from "./lib/mock-data";
+
+type Sub = { args: WatchPodsArgs; onBatch: (b: WatchBatch) => void; id: string; seq: number };
+
+const fake = vi.hoisted(() => ({
+  subs: [] as unknown[],
+  logs: [] as unknown[],
+  describes: [] as string[],
+}));
+
+vi.mock("./lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/api")>();
+  return {
+    ...actual,
+    watchPods: async (args: WatchPodsArgs, onBatch: (b: WatchBatch) => void) => {
+      const sub: Sub = { args, onBatch, id: `w-${fake.subs.length + 1}`, seq: 0 };
+      fake.subs.push(sub);
+      return { subscriptionId: sub.id, unwatch: async () => undefined };
+    },
+    podContainers: async () => ({
+      containers: [{ name: "app", kind: "main", restartCount: 0 }],
+      defaultContainer: "app",
+    }),
+    startLogs: async (args: StartLogsArgs) => {
+      fake.logs.push(args);
+      return { sessionId: `l-${fake.logs.length}`, stop: async () => undefined };
+    },
+    describePod: async (clusterId: string, namespace: string, pod: string): Promise<PodDescribe> => {
+      fake.describes.push(`${clusterId}:${namespace}:${pod}`);
+      return {
+        ...structuredClone(MOCK_POD_DESCRIBE["checkout-api-7d9f8b6c4-x2k9p"]),
+        name: pod,
+        namespace,
+      };
+    },
+  };
+});
+
+const subs = () => fake.subs as Sub[];
+const lastSub = () => subs()[subs().length - 1];
+
+function sync(sub: Sub, rows: PodRow[]) {
+  const deltas: PodDelta[] = [
+    { op: "resyncStart" },
+    ...rows.map(
+      (r): PodDelta => ({ op: "upsert", uid: `uid-${r.name}`, resourceVersion: "1", createdAt: null, row: r }),
+    ),
+    { op: "resyncDone" },
+  ];
+  sub.seq += 1;
+  act(() =>
+    sub.onBatch({
+      clusterId: sub.args.clusterId,
+      subscriptionId: sub.id,
+      gvr: "v1/pods",
+      seq: sub.seq,
+      deltas,
+      status: { state: "live" },
+    }),
+  );
+}
+
+const POD = MOCK_PODS[1]; // checkout-api-6b8d7f5c9-q8f2j (checkout)
+const OTHER = MOCK_PODS[2];
+const INSPECTOR_TITLE = new RegExp(`Inspector · pod/${POD.name}`);
+
+const zone = (z: "main" | "bottom" | "right") => screen.getByTestId(`zone-${z}`);
+const tabsIn = (z: "main" | "bottom" | "right") => within(zone(z)).queryAllByRole("tab");
+const grid = () => within(zone("main")).getByTestId("pods-scroll");
+const press = (key: string, mods: Record<string, boolean> = {}) => fireEvent.keyDown(grid(), { key, ...mods });
+
+async function connectTo(name: string) {
+  const before = subs().length;
+  fireEvent.change(await screen.findByTestId("context-picker"), { target: { value: name } });
+  await waitFor(() => expect(subs().length).toBe(before + 1));
+  sync(lastSub(), [POD, OTHER]);
+  await screen.findByText(POD.name);
+}
+
+/** Click the pod row → selected + grid focused. */
+function selectPod(pod: PodRow = POD) {
+  fireEvent.click(within(zone("main")).getByText(pod.name));
+  expect(screen.getByTestId(`pod-row-${pod.name}`).getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(grid());
+}
+
+beforeEach(() => {
+  fake.subs.length = 0;
+  fake.logs.length = 0;
+  fake.describes.length = 0;
+});
+
+describe("App — row keys + inspector (CS-08a)", () => {
+  it("the pods grid is keyboard-selectable (↑↓)", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    grid().focus();
+    press("ArrowDown");
+    expect(document.querySelectorAll('tr[aria-selected="true"]')).toHaveLength(1);
+  });
+
+  it("Enter opens a pinned inspector tab in the right zone and keeps focus on the table", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    selectPod();
+    press("Enter");
+    await waitFor(() => expect(tabsIn("right")).toHaveLength(1));
+    const tab = tabsIn("right")[0];
+    expect(tab.textContent).toMatch(INSPECTOR_TITLE);
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(fake.describes).toEqual([`prod-eu-west:${POD.namespace}:${POD.name}`]));
+    expect(await within(zone("right")).findByTestId("inspector-status")).toBeTruthy();
+    expect(document.activeElement).toBe(grid());
+    // the pods table stays live in main (the inspector never steals it)
+    expect(within(zone("main")).getByTestId("pods-view")).toBeTruthy();
+    expect(subs()).toHaveLength(1);
+  });
+
+  it("d opens (or re-focuses) the same inspector tab and moves focus into it", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    selectPod();
+    press("Enter");
+    await waitFor(() => expect(tabsIn("right")).toHaveLength(1));
+    grid().focus();
+    press("d");
+    await waitFor(() => expect(document.activeElement).toBe(within(zone("right")).getByTestId("inspector-view")));
+    expect(tabsIn("right")).toHaveLength(1);
+  });
+
+  it("l opens the logs of the selected pod in the bottom zone (same as the Logs button)", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    selectPod();
+    press("l");
+    await waitFor(() => expect(tabsIn("bottom")).toHaveLength(1));
+    expect(tabsIn("bottom")[0].textContent).toContain(`Logs · pod/${POD.name}`);
+    await waitFor(() => expect(fake.logs).toHaveLength(1));
+    expect(fake.logs[0]).toMatchObject({ clusterId: "prod-eu-west", namespace: POD.namespace, pod: POD.name });
+  });
+
+  it("s / y / Shift+F show a not-available hint and open nothing", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    selectPod();
+    press("s");
+    expect(screen.getByTestId("row-action-hint").textContent).toBe("Shell (s) is not available yet");
+    press("y");
+    expect(screen.getByTestId("row-action-hint").textContent).toBe("YAML (y) is not available yet");
+    press("F", { shiftKey: true });
+    expect(screen.getByTestId("row-action-hint").textContent).toBe("Port forward (Shift+F) is not available yet");
+    expect(tabsIn("right")).toHaveLength(0);
+    expect(tabsIn("bottom")).toHaveLength(0);
+    expect(fake.describes).toHaveLength(0);
+    expect(fake.logs).toHaveLength(0);
+  });
+
+  it("no destructive or chord key does anything on a selected row", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    selectPod();
+    for (const [key, mods] of [
+      ["Delete", {}],
+      ["d", { ctrlKey: true }],
+      ["k", { ctrlKey: true }],
+      ["g", {}],
+    ] as const) {
+      press(key, mods);
+    }
+    expect(tabsIn("right")).toHaveLength(0);
+    expect(tabsIn("bottom")).toHaveLength(0);
+    expect(fake.describes).toHaveLength(0);
+  });
+
+  it("/ and r still work while the grid has focus (tableFocus)", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    selectPod();
+    press("/");
+    expect(document.activeElement).toBe(screen.getByTestId("filter-input"));
+    grid().focus();
+    press("r");
+    await waitFor(() => expect(subs()).toHaveLength(2));
+  });
+
+  it("an inspector tab of another cluster turns stale after a context switch (data kind)", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    selectPod();
+    press("Enter");
+    await waitFor(() => expect(tabsIn("right")).toHaveLength(1));
+    await connectTo("kind-k8x-test");
+    const tab = screen.getByRole("tab", { name: INSPECTOR_TITLE });
+    expect(within(tab).getByTestId("tab-context").textContent).toBe("prod-eu-west");
+    expect(within(tab).getByTestId("tab-stale")).toBeTruthy();
+    fireEvent.click(tab);
+    expect(await within(zone("right")).findByTestId("stale-tab")).toBeTruthy();
+    expect(within(zone("right")).queryByTestId("inspector-view")).toBeNull();
+    expect(fake.describes).toHaveLength(1);
+  });
+});

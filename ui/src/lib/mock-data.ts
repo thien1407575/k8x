@@ -12,6 +12,7 @@ import type {
   ContextInfo_Serialize as ContextInfoFixture,
   LogLine_Serialize as LogLineFixture,
   PodContainers_Serialize as PodContainersFixture,
+  PodDescribe_Serialize as PodDescribeFixture,
   PodRow_Serialize as PodRowFixture,
 } from "./bindings";
 
@@ -190,3 +191,87 @@ export const MOCK_LOG_LINES: readonly LogLineFixture[] = Array.from({ length: 40
   const level = i % 9 === 0 ? "WARN" : "INFO";
   return { ts, text: `${level} checkout-api request id=req-${1000 + i} path=/api/checkout status=200 dur=${12 + i}ms` };
 });
+
+/**
+ * Fixture describe (CS-08a Inspector) for the CrashLoopBackOff pod: Burstable
+ * QoS, last state OOMKilled, requests + a memory-only limit (cpu limit absent
+ * → UI shows "—", never 0), env of every source kind. The secret reference
+ * carries NO value (mirrors the Rust contract); `DB_PASSWORD` is already
+ * redacted as Rust would. One annotation holds a bidi override (U+202E) so
+ * fixture mode exercises the sanitizer. Pods not listed here resolve to a
+ * minimal describe built from `MOCK_PODS` (see `api.describePod`).
+ * Invented content — no real cluster data or secrets.
+ */
+export const MOCK_POD_DESCRIBE: Readonly<Record<string, PodDescribeFixture>> = {
+  "checkout-api-7d9f8b6c4-x2k9p": {
+    name: "checkout-api-7d9f8b6c4-x2k9p",
+    namespace: "checkout",
+    status: "CrashLoopBackOff",
+    phase: "Running",
+    node: "node-eu-1b-3",
+    podIp: "10.42.3.17",
+    hostIp: "10.0.3.11",
+    qosClass: "Burstable",
+    serviceAccount: "checkout-api",
+    priorityClass: null,
+    controlledBy: { kind: "ReplicaSet", name: "checkout-api-7d9f8b6c4" },
+    createdAt: "2026-11-12T08:00:00Z",
+    labels: [
+      { key: "app", value: "checkout-api" },
+      { key: "pod-template-hash", value: "7d9f8b6c4" },
+    ],
+    annotations: [
+      { key: "example.com/note", value: "owner=\u202Etxt.exe team-checkout" },
+      { key: "vault.example.com/api-token", value: "***REDACTED***" },
+    ],
+    lastAppliedBytes: 2048,
+    conditions: [
+      { type: "Ready", status: "False", reason: "ContainersNotReady", message: "containers with unready status: [api]", lastTransition: "2026-11-12T08:40:00Z" },
+      { type: "PodScheduled", status: "True", reason: null, message: null, lastTransition: "2026-11-12T08:00:01Z" },
+    ],
+    containers: [
+      {
+        name: "api",
+        kind: "main",
+        image: "ghcr.io/example/checkout-api:2.4.1",
+        ready: false,
+        restartCount: 7,
+        state: { state: "waiting", reason: "CrashLoopBackOff", message: "back-off 5m0s restarting failed container", exitCode: null, startedAt: null, finishedAt: null },
+        lastState: { state: "terminated", reason: "OOMKilled", message: null, exitCode: 137, startedAt: "2026-11-12T08:35:00Z", finishedAt: "2026-11-12T08:39:58Z" },
+        oomKilled: true,
+        resources: {
+          requests: [
+            { resource: "cpu", value: "250m" },
+            { resource: "memory", value: "256Mi" },
+          ],
+          limits: [{ resource: "memory", value: "512Mi" }],
+        },
+        ports: [{ name: "http", containerPort: 8080, protocol: "TCP" }],
+        env: [
+          { name: "LOG_LEVEL", from: { source: "value", value: "debug", redacted: false } },
+          { name: "DB_PASSWORD", from: { source: "value", value: "***REDACTED***", redacted: true } },
+          { name: "DB_USER", from: { source: "secretKeyRef", name: "db-creds", key: "username" } },
+          { name: "FEATURES", from: { source: "configMapKeyRef", name: "flags", key: "features" } },
+          { name: "POD_IP", from: { source: "fieldRef", path: "status.podIP" } },
+          { name: "MEM_LIMIT", from: { source: "resourceFieldRef", resource: "limits.memory" } },
+        ],
+        envFrom: [{ kind: "secret", name: "api-secrets", prefix: null }],
+      },
+      {
+        name: "migrate",
+        kind: "init",
+        image: "ghcr.io/example/migrate:1.2",
+        ready: false,
+        restartCount: 0,
+        state: { state: "terminated", reason: "Completed", message: null, exitCode: 0, startedAt: "2026-11-12T08:00:05Z", finishedAt: "2026-11-12T08:00:09Z" },
+        lastState: null,
+        oomKilled: false,
+        resources: { requests: [], limits: [] },
+        ports: [],
+        env: [],
+        envFrom: [],
+      },
+    ],
+    truncated: false,
+  },
+};

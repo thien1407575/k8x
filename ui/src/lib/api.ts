@@ -32,6 +32,14 @@ import {
   type LogStatus,
   type LogsHandle,
   type PodContainers_Serialize,
+  type ContainerDescribe_Serialize,
+  type ContainerStateInfo_Serialize,
+  type EnvSource,
+  type EnvVarInfo,
+  type KeyValue,
+  type PodDescribe_Serialize,
+  type QosClass,
+  type ResourceQuantity,
   type PodRow,
   type ServerVersion,
   type PodDelta_Serialize,
@@ -45,6 +53,7 @@ import {
   MOCK_CONTEXTS,
   MOCK_LOG_LINES,
   MOCK_POD_CONTAINERS,
+  MOCK_POD_DESCRIBE,
   MOCK_PODS,
   MOCK_SERVER_VERSIONS,
 } from "./mock-data";
@@ -72,6 +81,11 @@ export type LogLine = LogLine_Serialize;
 export type LogEvent = LogEvent_Serialize;
 /** Container picker data (CS-15). */
 export type PodContainers = PodContainers_Serialize;
+/** Inspector payload (CS-08a; Rust serializes it). */
+export type PodDescribe = PodDescribe_Serialize;
+export type ContainerDescribe = ContainerDescribe_Serialize;
+export type ContainerStateInfo = ContainerStateInfo_Serialize;
+export type { EnvSource, EnvVarInfo, KeyValue, QosClass, ResourceQuantity };
 
 /** True when running inside the Tauri webview. */
 export function isTauri(): boolean {
@@ -440,6 +454,29 @@ export async function podContainers(
     } satisfies IpcError;
   }
   return unwrap(commands.resourcePodContainers(clusterId, namespace, pod));
+}
+
+/**
+ * Describe one pod for the Inspector (CS-08a, design.md §UI adapter — frozen).
+ *
+ * Tauri: `commands.resourceDescribePod(clusterId, namespace, pod)`; an
+ * `IpcError` rejects as-is (no wrapping).
+ * Fixture mode (no network): `MOCK_POD_DESCRIBE[pod]` (looked up with
+ * `Object.hasOwn`, returned as a deep copy) → else, for a pod of
+ * `MOCK_PODS` with that name, a minimal describe built from the row:
+ * `{ name, namespace, status, phase: null, node, podIp: ip, hostIp: null,
+ * qosClass: null, serviceAccount: null, priorityClass: null, controlledBy:
+ * null, createdAt: null, labels: [], annotations: [], lastAppliedBytes: null,
+ * conditions: [], containers: [], truncated: false }` → else reject
+ * `{ kind: "k8s", code: 404, reason: "NotFound", hint }`.
+ */
+export async function describePod(clusterId: string, namespace: string, pod: string): Promise<PodDescribe> {
+  // STUB (CS-08a [red]) — implementer: see doc comment.
+  void clusterId;
+  void namespace;
+  void pod;
+  void MOCK_POD_DESCRIBE;
+  throw { kind: "invalid", message: "describePod: not implemented (CS-08a stub)" } satisfies IpcError;
 }
 
 /**

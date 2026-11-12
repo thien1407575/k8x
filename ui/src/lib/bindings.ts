@@ -151,6 +151,14 @@ export const commands = {
 	 *  transport or timeout failures (sanitized).
 	 */
 	resourcePodContainers: (clusterId: string, namespace: string, pod: string) => typedError<PodContainers_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_containers", { clusterId, namespace, pod })),
+	/**
+	 *  Describe one pod of a connected cluster (read-only `GET pod`).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] / [`IpcError::NotFound`]; [`IpcError::K8s`] on API,
+	 *  transport, timeout or decode failures (sanitized, never a body).
+	 */
+	resourceDescribePod: (clusterId: string, namespace: string, pod: string) => typedError<PodDescribe_Serialize, IpcError>(__TAURI_INVOKE("resource_describe_pod", { clusterId, namespace, pod })),
 };
 
 /** Events */
@@ -202,6 +210,29 @@ export type ClusterDto = {
 	defaultNamespace: string,
 };
 
+/**  One pod condition. Wire field `type` (not `type_`). */
+export type ConditionInfo = ConditionInfo_Serialize | ConditionInfo_Deserialize;
+
+/**  One pod condition. Wire field `type` (not `type_`). */
+export type ConditionInfo_Deserialize = {
+	type: string,
+	status: string,
+	reason?: string | null,
+	/**  Untrusted; [`MAX_MESSAGE_BYTES`]. */
+	message?: string | null,
+	lastTransition?: string | null,
+};
+
+/**  One pod condition. Wire field `type` (not `type_`). */
+export type ConditionInfo_Serialize = {
+	type: string,
+	status: string,
+	reason: string | null,
+	/**  Untrusted; [`MAX_MESSAGE_BYTES`]. */
+	message: string | null,
+	lastTransition: string | null,
+};
+
 /**
  *  Connect progress reported to the caller (additive: new phases may be
  *  added later — consumers must ignore unknown values).
@@ -213,6 +244,47 @@ export type ConnectPhase =
  */
 "awaitingCredentials";
 
+/**  One container (main, init or ephemeral). */
+export type ContainerDescribe = ContainerDescribe_Serialize | ContainerDescribe_Deserialize;
+
+/**  One container (main, init or ephemeral). */
+export type ContainerDescribe_Deserialize = {
+	name: string,
+	kind: ContainerKind,
+	/**  [`MAX_IMAGE_BYTES`]. */
+	image: string,
+	ready: boolean,
+	restartCount: number,
+	/**  From the matching container status; no status → `unknown`. */
+	state: ContainerStateInfo_Deserialize,
+	lastState?: ContainerStateInfo_Deserialize | null,
+	/**  `state` or `last_state` terminated with reason `OOMKilled`. */
+	oomKilled: boolean,
+	resources: ContainerResources,
+	ports: PortInfo_Deserialize[],
+	env: EnvVarInfo[],
+	envFrom: EnvFromInfo_Deserialize[],
+};
+
+/**  One container (main, init or ephemeral). */
+export type ContainerDescribe_Serialize = {
+	name: string,
+	kind: ContainerKind,
+	/**  [`MAX_IMAGE_BYTES`]. */
+	image: string,
+	ready: boolean,
+	restartCount: number,
+	/**  From the matching container status; no status → `unknown`. */
+	state: ContainerStateInfo_Serialize,
+	lastState: ContainerStateInfo_Serialize | null,
+	/**  `state` or `last_state` terminated with reason `OOMKilled`. */
+	oomKilled: boolean,
+	resources: ContainerResources,
+	ports: PortInfo_Serialize[],
+	env: EnvVarInfo[],
+	envFrom: EnvFromInfo_Serialize[],
+};
+
 /**  One container of a pod (names only + restart count — no image, env, args). */
 export type ContainerInfo = {
 	name: string,
@@ -223,6 +295,51 @@ export type ContainerInfo = {
 
 /**  Container kind in the picker. Wire: `"main" | "init" | "ephemeral"`. */
 export type ContainerKind = "main" | "init" | "ephemeral";
+
+/**  Container state discriminant. Wire: `"waiting" | "running" | "terminated" | "unknown"`. */
+export type ContainerPhase = "waiting" | "running" | "terminated" | "unknown";
+
+/**
+ *  Container requests/limits from the pod spec (source: kube API, not metrics).
+ *  Sorted by resource name; absent = empty list (UI shows "—", never `0`).
+ */
+export type ContainerResources = {
+	requests: ResourceQuantity[],
+	limits: ResourceQuantity[],
+};
+
+/**  Flattened container state (current or last). */
+export type ContainerStateInfo = ContainerStateInfo_Serialize | ContainerStateInfo_Deserialize;
+
+/**  Flattened container state (current or last). */
+export type ContainerStateInfo_Deserialize = {
+	state: ContainerPhase,
+	/**  waiting/terminated reason (e.g. `CrashLoopBackOff`, `OOMKilled`). */
+	reason?: string | null,
+	/**  waiting/terminated message — untrusted, [`MAX_MESSAGE_BYTES`]. */
+	message?: string | null,
+	/**  terminated only. */
+	exitCode?: number | null,
+	/**  running/terminated. */
+	startedAt?: string | null,
+	/**  terminated only. */
+	finishedAt?: string | null,
+};
+
+/**  Flattened container state (current or last). */
+export type ContainerStateInfo_Serialize = {
+	state: ContainerPhase,
+	/**  waiting/terminated reason (e.g. `CrashLoopBackOff`, `OOMKilled`). */
+	reason: string | null,
+	/**  waiting/terminated message — untrusted, [`MAX_MESSAGE_BYTES`]. */
+	message: string | null,
+	/**  terminated only. */
+	exitCode: number | null,
+	/**  running/terminated. */
+	startedAt: string | null,
+	/**  terminated only. */
+	finishedAt: string | null,
+};
 
 /**
  *  Flattened, **non-sensitive** view of one kubeconfig context.
@@ -271,6 +388,45 @@ export type ContextInfo_Serialize = {
 	user: string | null,
 };
 
+/**  One `envFrom` entry — reference only. */
+export type EnvFromInfo = EnvFromInfo_Serialize | EnvFromInfo_Deserialize;
+
+/**  One `envFrom` entry — reference only. */
+export type EnvFromInfo_Deserialize = {
+	kind: EnvFromKind,
+	name: string,
+	prefix?: string | null,
+};
+
+/**  One `envFrom` entry — reference only. */
+export type EnvFromInfo_Serialize = {
+	kind: EnvFromKind,
+	name: string,
+	prefix: string | null,
+};
+
+/**  `envFrom` source kind. Wire: `"secret" | "configMap"`. */
+export type EnvFromKind = "secret" | "configMap";
+
+/**
+ *  Where an env var's value comes from. Wire: internally tagged `source`.
+ *  **Secret references never carry a value** (design.md threat model).
+ */
+export type EnvSource = 
+/**
+ *  Literal `value` ([`MAX_ENV_VALUE_BYTES`]); `redacted` when the env
+ *  NAME is sensitive (value = `REDACTED`).
+ */
+{ source: "value"; value: string; redacted: boolean } | { source: "secretKeyRef"; name: string; key: string } | { source: "configMapKeyRef"; name: string; key: string } | { source: "fieldRef"; path: string } | { source: "resourceFieldRef"; resource: string } | 
+/**  `valueFrom` with no recognised source. */
+{ source: "unknown" };
+
+/**  One env var of a container. */
+export type EnvVarInfo = {
+	name: string,
+	from: EnvSource,
+};
+
 export type IpcError = 
 /**  Authentication/kubeconfig-access problem (expired token, exec plugin). */
 { kind: "auth"; message: string } | 
@@ -288,6 +444,12 @@ export type IpcError =
  *  Additive — UI treats it as "back to No cluster", never an error frame.
  */
 { kind: "cancelled"; message: string };
+
+/**  One label / annotation (sanitized; sensitive keys → value redacted). */
+export type KeyValue = {
+	key: string,
+	value: string,
+};
 
 /**  Why a session ended normally. */
 export type LogEndReason = 
@@ -400,6 +562,12 @@ export type LogsStartRequest_Serialize = {
 	sinceSeconds: number | null,
 };
 
+/**  Controlling owner reference (`controller: true`). */
+export type OwnerInfo = {
+	kind: string,
+	name: string,
+};
+
 /**  Picker data for one pod. */
 export type PodContainers = PodContainers_Serialize | PodContainers_Deserialize;
 
@@ -464,6 +632,65 @@ export type PodDelta_Serialize =
 } & PodKey | 
 /**  The (re)list is complete: UI replaces its rows with the staged set. */
 { op: "resyncDone" };
+
+/**  Inspector payload for one pod. Wire type (`resource_describe_pod`). */
+export type PodDescribe = PodDescribe_Serialize | PodDescribe_Deserialize;
+
+/**  Inspector payload for one pod. Wire type (`resource_describe_pod`). */
+export type PodDescribe_Deserialize = {
+	name: string,
+	namespace: string,
+	/**  kubectl STATUS column (same as the pods table). */
+	status: string,
+	phase?: string | null,
+	node?: string | null,
+	podIp?: string | null,
+	hostIp?: string | null,
+	qosClass?: QosClass | null,
+	serviceAccount?: string | null,
+	priorityClass?: string | null,
+	controlledBy?: OwnerInfo | null,
+	createdAt?: string | null,
+	/**  Sorted by key, ≤ [`MAX_LABELS`]. */
+	labels: KeyValue[],
+	/**  Sorted by key, ≤ [`MAX_ANNOTATIONS`], never [`LAST_APPLIED_ANNOTATION`]. */
+	annotations: KeyValue[],
+	/**  Byte length of [`LAST_APPLIED_ANNOTATION`] when present. */
+	lastAppliedBytes?: number | null,
+	conditions: ConditionInfo_Deserialize[],
+	/**  Order: main (spec order) → init → ephemeral. */
+	containers: ContainerDescribe_Deserialize[],
+	/**  True when any list cap above dropped entries. */
+	truncated: boolean,
+};
+
+/**  Inspector payload for one pod. Wire type (`resource_describe_pod`). */
+export type PodDescribe_Serialize = {
+	name: string,
+	namespace: string,
+	/**  kubectl STATUS column (same as the pods table). */
+	status: string,
+	phase: string | null,
+	node: string | null,
+	podIp: string | null,
+	hostIp: string | null,
+	qosClass: QosClass | null,
+	serviceAccount: string | null,
+	priorityClass: string | null,
+	controlledBy: OwnerInfo | null,
+	createdAt: string | null,
+	/**  Sorted by key, ≤ [`MAX_LABELS`]. */
+	labels: KeyValue[],
+	/**  Sorted by key, ≤ [`MAX_ANNOTATIONS`], never [`LAST_APPLIED_ANNOTATION`]. */
+	annotations: KeyValue[],
+	/**  Byte length of [`LAST_APPLIED_ANNOTATION`] when present. */
+	lastAppliedBytes: number | null,
+	conditions: ConditionInfo_Serialize[],
+	/**  Order: main (spec order) → init → ephemeral. */
+	containers: ContainerDescribe_Serialize[],
+	/**  True when any list cap above dropped entries. */
+	truncated: boolean,
+};
 
 /**  Row identity for deletes (wire, camelCase). */
 export type PodKey = {
@@ -536,6 +763,32 @@ export type PodUpsert_Serialize = {
 	 */
 	createdAt: string | null,
 	row: PodRow_Serialize,
+};
+
+/**  One container port. */
+export type PortInfo = PortInfo_Serialize | PortInfo_Deserialize;
+
+/**  One container port. */
+export type PortInfo_Deserialize = {
+	name?: string | null,
+	containerPort: number,
+	protocol?: string | null,
+};
+
+/**  One container port. */
+export type PortInfo_Serialize = {
+	name: string | null,
+	containerPort: number,
+	protocol: string | null,
+};
+
+/**  Pod QoS class. Wire: `"Guaranteed" | "Burstable" | "BestEffort"`. */
+export type QosClass = "Guaranteed" | "Burstable" | "BestEffort";
+
+/**  One `requests`/`limits` entry: raw Quantity string (e.g. `250m`, `512Mi`). */
+export type ResourceQuantity = {
+	resource: string,
+	value: string,
 };
 
 /**  Sanitized API server version — the ONLY shape that leaves this module. */

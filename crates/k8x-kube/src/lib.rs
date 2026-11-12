@@ -8,6 +8,7 @@
 //! - **CS-06**: [`pod_table`] — live pods table feed (row deltas, size gate) (Zone B).
 //! - **CS-18a**: [`version`] — sanitized `/version` probe for the banner (Zone B).
 //! - **CS-15**: [`log_stream`] — async log lines + pod containers for the UI viewer (Zone B).
+//! - **CS-08a**: [`describe`] — bounded, sanitized pod describe for the Inspector (Zone B).
 //! - **CS-18b**: [`auth`] — exec-plugin aware connect (timeout, cancel, limiter) (Zone A).
 //!
 //! Planned modules (added by their own changes):
@@ -24,6 +25,7 @@
 
 pub mod auth;
 pub mod client;
+pub mod describe;
 pub mod error;
 pub mod kubeconfig;
 pub mod log_stream;
