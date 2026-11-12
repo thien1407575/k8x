@@ -21,7 +21,7 @@ UI (Zone C):
 - `ui/src/lib/api.ts` — **chỉ** thân `discoverResources` / `listResourceTable` (+ helper private trong khối CS-13a-1 cuối file, xoá các dòng `void MOCK_…` của stub); không đổi adapter khác, không đổi khối import header.
 - `openspec/changes/cs-13a-discovery-generic-table/evidence/**`, tick checkbox trong file này.
 
-Planner / design-gate scope (không phải implementer): `docs/vi/TASKS.md` (dòng CS-13a), `docs/vi/design/ipc-contract.md` (§18), `docs/vi/design/ui-shell.md` (§17), `feature.md` + `ui-ux.md` (designer), `design-review.md` (Claude).
+Planner / design-gate scope (không phải implementer): `docs/vi/TASKS.md` (dòng CS-13a), `docs/vi/design/ipc-contract.md` (§18), `docs/vi/design/ui-shell.md` (§18), `feature.md` + `ui-ux.md` (designer), `design-review.md` (Claude).
 
 READ-ONLY (acceptance tests + fixtures — không sửa, không skip; test-integrity chặn):
 - `crates/k8x-kube/tests/{discovery,resource_table}.rs`, `crates/k8x-kube/tests/support/mod.rs`

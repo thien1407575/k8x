@@ -104,7 +104,7 @@ Wide shows every column in server order (`visibleColumns(columns, true)`, T8). T
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-`shouldAutoLoad` auto-pages while a `continueToken` exists ∧ not truncated ∧ rows < 2 000 (`LARGE_TABLE_THRESHOLD`, T7); at the threshold the view stops and offers **Load more** (pinned behaviour — design.md §Bước 2, ui-shell.md §17.3). Each press loads more rows via `appendTablePage` (rows re-mapped onto the first page's columns **by name**, T4); one page per press is **proposed** — the lib only pins the append semantics. `remainingItemCount` drives the "N more" suffix (**proposed** wording; en-US grouping as in CS-15). **No page numbers, no "trang 1/9"** (ui-shell.md §5.3).
+`shouldAutoLoad` auto-pages while a `continueToken` exists ∧ not truncated ∧ rows < 2 000 (`LARGE_TABLE_THRESHOLD`, T7); at the threshold the view stops and offers **Load more** (pinned behaviour — design.md §Bước 2, ui-shell.md §18.3). Each press loads more rows via `appendTablePage` (rows re-mapped onto the first page's columns **by name**, T4); one page per press is **proposed** — the lib only pins the append semantics. `remainingItemCount` drives the "N more" suffix (**proposed** wording; en-US grouping as in CS-15). **No page numbers, no "trang 1/9"** (ui-shell.md §5.3).
 
 ### S7 — hard cap / truncation flags (never cut silently)
 
@@ -246,7 +246,7 @@ Wireframes S1–S15 cover every state; the full state/error tables live in featu
 
 | Key / control | Where | Action | Pinned by |
 |---|---|---|---|
-| `r` (`workbench.refresh`) | `tableFocus` | reload the table snapshot (fresh first page, no token); freshness "updated Xs ago" resets | ui-shell.md §6.3/§17.3; design.md §Bước 2 (UXR-19) |
+| `r` (`workbench.refresh`) | `tableFocus` | reload the table snapshot (fresh first page, no token); freshness "updated Xs ago" resets | ui-shell.md §6.3/§18.3; design.md §Bước 2 (UXR-19) |
 | `/` (`table.filter`) | `tableFocus` | open the filter bar (CS-06/06b parser reuse); chips marked `server`/`local`; CRD field selectors except `metadata.name`/`metadata.namespace` filter **locally** with a chip note (ruling Q7) | ui-shell.md §5.3/§6.3; feature.md §9.1 Q7 |
 | `Esc` (`table.filter.clear`) | filter open / chips active | clear filters | ui-shell.md §6.3 |
 | wide toggle (button) | toolbar | `[ ]`/`[x]` `aria-pressed`; `visibleColumns(columns, wide)` | design.md §Bước 2; T8 |
@@ -298,6 +298,6 @@ Full per-test index: feature.md §3.1 (file keys D/R/K/T/M/A). State → accepta
 ## 9. Out of scope / open questions
 
 - **Out of scope (UI):** see feature.md §8 — `ResourceTable.tsx`, `App.tsx` wiring, nav/kind-list entry (all 13a-2); CS-16 palette / unified search / sidebar pinning; CS-07 settings persistence; sorting UI and filter-bar UI (13a-2, rulings Q6/Q7); live generic table (CS-13b, ruling Q3); column resize/hide (CS-06b); any change to `mock-data.ts`, `components/**`, `shell/**`, `filter/**`.
-- **Open questions: none.** Architect rulings Q1–Q8 and the five accepted deviations are recorded as decided in feature.md §9; ui-shell.md §17 and ipc-contract.md §18 already reflect them.
+- **Open questions: none.** Architect rulings Q1–Q8 and the five accepted deviations are recorded as decided in feature.md §9; ui-shell.md §18 and ipc-contract.md §18 already reflect them.
 - **Pinned surface (do not reword in 13a-2):** adapter signatures and mock messages/hints (`fixtures.ts`, api.ts doc comments); `<none>` / `…` conventions; search scores, tie order and `Kind (group)` labels; "Refresh resource list" button → `discoverResources(id, true)`; freshness "updated Xs ago" + `r`; Load more at 2 000; wide toggle; namespace chip; error reasons/hints of feature.md §6.
 - **Proposed (unpinned) decisions, all deferred to 13a-2** — collected here for that change's reviewer; none changes a pinned identifier, copy or behaviour: tab title format and toolbar arrangement (S1); skeleton shown immediately, shape-of-content rows (S2); English empty-state wording + CTA buttons (S3); cell overflow handling — horizontal scroll (S5); status-row wording, "N more" suffix with en-US grouping, and one-page-per-press Load more (S6); cap/column-truncation banner wording (S7); "Reload table" button label (S9); 406 and legacy-discovery hint wording (S11/S12, content constraints pinned); connect CTA wording (S13); kind-list secondary line `group/version · scope` and focus order (S15, §5).

@@ -16,7 +16,7 @@ CS-13a quá lớn cho một lượt (Rust discovery + Table + IPC + lib UI + vie
 - `k8x-kube`: module mới `discovery` (aggregated discovery v2 qua GET đọc có trần, parse + validate tên, `DiscoveryCache` thuần theo cluster + connection) và `table` (validate request, plan theo discovery, GET Table có trần, parse cột/ô/identity hàng có trần + sanitize). Helper `fetch_capped` dùng chung (planner cung cấp — bằng chứng compile đặt header `Accept` không cần crate `http`).
 - `k8x-app`: module mới `discovery` — 2 command `resource_discover(clusterId, refresh)`, `resource_list_table(request)`; `AppState.discovery` (cache). 2 dòng `collect_commands!` + `pub mod` trong `lib.rs`. **Không** sửa `commands.rs` (cache gắn `Weak<ClusterConnection>` ⇒ reconnect/disconnect tự thành miss).
 - `ui/`: `lib/discovery/{kinds,table,fixtures}.ts`, `api.ts` thêm `discoverResources` / `listResourceTable` (khối append riêng, import riêng).
-- Docs: `ipc-contract.md` §18, `ui-shell.md` §17, `TASKS.md` dòng CS-13a.
+- Docs: `ipc-contract.md` §18, `ui-shell.md` §18, `TASKS.md` dòng CS-13a.
 
 ## Impact
 
