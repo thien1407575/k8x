@@ -15,6 +15,7 @@
  */
 import { useEffect, useMemo, useState, type KeyboardEvent, type Ref } from "react";
 import { filterChips, parseFilter, type FilterAst, type FilterError } from "../lib/filter/parse";
+import type { KubectlTarget } from "../lib/filter/kubectl";
 
 export type FilterBarProps = {
   /** Text of the currently applied filter ("" = none). */
@@ -23,6 +24,12 @@ export type FilterBarProps = {
   onClear: () => void;
   serverError?: string | null;
   inputRef?: Ref<HTMLInputElement>;
+  /**
+   * CS-06b-1: the live activity's pin. When given, a `copy-kubectl` button
+   * builds `toKubectl(applied AST, kubectlTarget)` and writes it with
+   * `copyText` (design.md §FilterBar v2). Omitted/null → no button.
+   */
+  kubectlTarget?: KubectlTarget | null;
 };
 
 export default function FilterBar({

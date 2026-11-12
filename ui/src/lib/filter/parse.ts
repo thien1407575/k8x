@@ -23,11 +23,18 @@
  * Pure text — nothing here is ever executed or sent to a shell.
  */
 
+import { columnTermLabel, type ColumnTerm } from "./columns";
 import { compileSafeRegex } from "./regex";
+import type { SortSpec } from "./sort";
+
+export type { ColumnTerm } from "./columns";
+export type { SortSpec } from "./sort";
 
 export type FilterTerm =
   | { kind: "text"; value: string; negate: boolean }
-  | { kind: "regex"; source: string; negate: boolean };
+  | { kind: "regex"; source: string; negate: boolean }
+  /** CS-06b-1: column filter (`restarts>3`, `status:X`, `age<10m`, `ready!=n/n`). */
+  | ColumnTerm;
 
 export type FilterScope = { kind: "namespace"; namespace: string } | { kind: "all" };
 
@@ -40,6 +47,20 @@ export type FilterAst = {
   fieldSelector: string | null;
   /** Local terms, AND-ed. */
   terms: FilterTerm[];
+  // CS-06b-1 fields are OPTIONAL and must be ABSENT (never `null` / `[]`) when
+  // at their default, so CS-06 ASTs keep their exact shape (frozen
+  // `parse.test.ts` compares whole ASTs with `toEqual`). design.md §AST v2.
+  /** CS-06b-1: `--sort-by` (whitelisted JSONPath, applied locally); absent = store order. */
+  sort?: SortSpec;
+  /** CS-06b-1: `-o wide` (accepted; Node/IP are already default columns); absent = default. */
+  output?: "wide";
+  /**
+   * CS-06b-1: flag NAMES dropped from a pasted `kubectl get …` (e.g. `-w`,
+   * `--context`, `--token`) in input order, de-duplicated. Never holds a flag
+   * VALUE (a pasted `--token=…` must not reach chips, route or errors).
+   * Present (non-empty) only in paste mode when something was dropped.
+   */
+  ignored?: string[];
 };
 
 export type FilterError = {
@@ -61,6 +82,17 @@ export type FilterChip = {
 
 /** Selector byte cap mirrored from the Rust boundary (ipc-contract §8.3). */
 export const MAX_SELECTOR_LENGTH = 4096;
+
+/** CS-06b-1: whole-input cap (pasted text is untrusted and unbounded). */
+export const MAX_FILTER_INPUT_LENGTH = 8192;
+/** CS-06b-1: token-count cap (keeps every pass bounded). */
+export const MAX_FILTER_TOKENS = 128;
+/**
+ * CS-06b-1: first tokens that switch the parser into paste mode
+ * (design.md §Paste mode): `kubectl` / `kubecolor` / `oc` followed by at
+ * least one more token; `k` only when the next token is exactly `get`.
+ */
+export const PASTE_PREFIXES = ["kubectl", "kubecolor", "oc", "k"] as const;
 
 export const EMPTY_FILTER: FilterAst = {
   scope: null,
@@ -273,7 +305,15 @@ function consumeSel(
 
 export function parseFilter(input: string): ParseResult {
   const tokens = tokenize(input);
-  const ast: FilterAst = { scope: null, labelSelector: null, fieldSelector: null, terms: [] };
+  // CS-06b-1 STUB: input/token caps,
+  // paste mode, column terms, --sort-by and -o are NOT implemented yet
+  // (openspec/changes/cs-06b-1-filter-kubectl/design.md §Filter grammar v2).
+  const ast: FilterAst = {
+    scope: null,
+    labelSelector: null,
+    fieldSelector: null,
+    terms: [],
+  };
   const labelParts: string[] = [];
   const fieldParts: string[] = [];
 
@@ -500,6 +540,8 @@ export function filterChips(ast: FilterAst): FilterChip[] {
         label: term.negate ? `!${term.value}` : term.value,
         source: "local",
       });
+    } else if (term.kind === "column") {
+      chips.push({ key: `term-${i}`, label: columnTermLabel(term), source: "local" });
     } else {
       chips.push({
         key: `term-${i}`,
