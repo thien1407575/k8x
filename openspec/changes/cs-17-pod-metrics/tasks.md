@@ -49,11 +49,11 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 - [x] 3. `k8x-kube` mạng: `fetch_pod_metrics` / `pod_usage` / `pod_usage_list` → cùng lệnh, cả binary xanh (32/32, sau ruling `conn_for` 6ba9271)
 - [x] 4. `k8x-app`: validate + 2 command → `cargo nextest run -p k8x-core --locked -E 'binary(wire_metrics)'` (9/9); rồi `cargo clippy --workspace --all-targets --locked -- -D warnings` (sạch)
 - [x] 5. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT)
-- [ ] 6. UI thuần: `pnpm -C ui exec vitest run src/lib/metrics` — **BLOCKED 22/23**: `usage.ts` đã implement đầy đủ; test đỏ duy nhất là mâu thuẫn spec `reasonLabel("forbidden")` (copy pin chứa chữ số `8` của `k8s` vs test "no digits") — xem `BLOCKED-reasonlabel-no-digits.md`, chờ ruling planner/architect; không sửa test
-- [ ] 7. Adapter: `pnpm -C ui exec vitest run src/lib/api.metrics.test.ts`
-- [ ] 8. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(pod_metrics)'"` (filter trần khớp tên test, không theo binary — dùng `-E`)
-- [ ] 9. `security-reviewer` Bước A (Zone B: endpoint mới, body untrusted có trần, parser số)
-- [ ] 10. Evidence EVD-cs-17-1 vào `openspec/changes/cs-17-pod-metrics/evidence/`
+- [x] 6. UI thuần: `pnpm -C ui exec vitest run src/lib/metrics` — **23/23 xanh** sau architect ruling `2cf76e8` (no-digits bỏ qua token `metrics.k8s.io`, copy pin giữ nguyên; `BLOCKED-reasonlabel-no-digits.md` RESOLVED)
+- [x] 7. Adapter: `pnpm -C ui exec vitest run src/lib/api.metrics.test.ts` — **6/6 xanh** (commit `e73d389`; full vitest 458/458)
+- [x] 8. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(pod_metrics)'"` (filter trần khớp tên test, không theo binary — dùng `-E`) — tất cả xanh, chạy lại sau fix M1 `d3829c1` (EVD-cs-17-1)
+- [x] 9. `security-reviewer` Bước A (Zone B: endpoint mới, body untrusted có trần, parser số) — 2 review độc lập: 1 MEDIUM (M1 unchecked u128 add) → sửa `d3829c1`; review xác minh **VERDICT: PASS**; L1/L2 accepted (`security-review-stepA.md`)
+- [x] 10. Evidence EVD-cs-17-1 vào `openspec/changes/cs-17-pod-metrics/evidence/`
 - [ ] 11. **(chờ CS-08a merge)** Rebase lên `ai/cc/p1-integration` mới. Xung đột dự kiến: `crates/k8x-app/src/lib.rs` (`pub mod` + `collect_commands!` — giữ cả hai dòng), `ui/src/lib/api.ts` (import + khối adapter cuối file — giữ cả hai), `ui/src/lib/bindings.ts` (**không** merge tay: lấy bản của base rồi `just gen-types`), `docs/vi/design/{ipc-contract,ui-shell}.md` (section mới — giữ cả hai), `docs/vi/TASKS.md`. Chạy lại toàn bộ test.
 - [ ] 12. **(Bước B)** Planner: acceptance test UI Bước B (`InspectorView.usage.test.tsx`, `PodsTable.usage.test.tsx`, `App.usage.test.tsx`) + chốt lại Allowed files B — commit `[red]` riêng; designer viết addendum `ui-ux.md` Bước B → Claude design-review lại (gate B) trước khi code B
 - [ ] 13. **(Bước B)** Implement inspector section + cột bảng + App wiring → `pnpm -C ui exec vitest run` (mọi test CS-05/06/08a/15/18 xanh **không sửa**)
@@ -82,7 +82,7 @@ just kind-up && just it "-E 'binary(pod_metrics)'"
 
 Tổng: **Rust 252 test (32 đỏ)** · **UI 316 test (28 đỏ)** — đo sau `cargo fmt` trên base cũ lúc `[red]`. Sau Bước A: Rust 252/252 · UI 316/316.
 
-> **Sau rebase lên `ai/cc/p1-integration` @ `5510717`** (đo thật 2026-11-13, nextest + vitest): base đã thêm test của CS-06b-1/CS-08a/retry-fix ⇒ **Rust 286 test · UI 458 test**. Mục tiêu Bước A: **Rust 286/286 · UI 458/458**. Hiện trạng: Rust 286/286 xanh; UI 451/458 (1 đỏ = mâu thuẫn spec `reasonLabel`, 6 đỏ = adapter stub bước 7 chưa làm) — xem `BLOCKED-reasonlabel-no-digits.md`.
+> **Sau rebase lên `ai/cc/p1-integration` @ `5510717`** (đo thật 2026-11-13, nextest + vitest): base đã thêm test của CS-06b-1/CS-08a/retry-fix ⇒ **Rust 286 test · UI 458 test**. Mục tiêu Bước A: **Rust 286/286 · UI 458/458**. **Kết quả Bước A (2026-11-13, HEAD `d3829c1`): Rust 286/286 · UI 458/458 — ĐẠT** (sau ruling `2cf76e8` + adapter `e73d389` + fix security M1 `d3829c1`; xem EVD-cs-17-1).
 
 ## Constraints
 
@@ -94,13 +94,13 @@ Tổng: **Rust 252 test (32 đỏ)** · **UI 316 test (28 đỏ)** — đo sau `
 
 ## Definition of Done (Bước A)
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 286/286, UI 458/458 — số đo sau rebase lên `5510717`; hiện BLOCKED ở 1 test mâu thuẫn spec, xem `BLOCKED-reasonlabel-no-digits.md`)
-- [ ] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
-- [ ] `bindings.ts` không drift; `ipc-contract.md` §17 khớp shape thực tế (implementer báo nếu lệch)
-- [ ] Không dependency mới; không chạm file ngoài danh sách (0 manifest đổi)
-- [ ] `just it "-E 'binary(pod_metrics)'"` xanh trên kind (EVD-cs-17-1)
-- [ ] `security-reviewer` đã chạy, finding HIGH/MEDIUM đã sửa
-- [ ] Evidence EVD-cs-17-1; PR template (Zone B+C, AI disclosure)
+- [x] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 286/286, UI 458/458 — đo tại HEAD `d3829c1`; mâu thuẫn spec `reasonLabel` đã giải quyết bằng architect ruling `2cf76e8`)
+- [x] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
+- [x] `bindings.ts` không drift; `ipc-contract.md` §17 khớp shape thực tế (đã đối chiếu — không lệch)
+- [x] Không dependency mới; không chạm file ngoài danh sách (0 manifest đổi)
+- [x] `just it "-E 'binary(pod_metrics)'"` xanh trên kind (EVD-cs-17-1)
+- [x] `security-reviewer` đã chạy, finding HIGH/MEDIUM đã sửa (M1 → `d3829c1`; review xác minh VERDICT: PASS — `security-review-stepA.md`)
+- [x] Evidence EVD-cs-17-1; PR template (Zone B+C, AI disclosure) — `pr-body.md` soạn sẵn, dán khi mở PR (agent không push)
 
 ## Definition of Done (Bước B — sau CS-08a)
 

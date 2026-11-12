@@ -1,0 +1,67 @@
+# EVD-cs-17-1 — CS-17 Bước A: gates + integration trên kind thật (k8x-test, kindest/node v1.33.12)
+# Captured: 2026-11-13 · Windows 11 · branch ai/oc/cs-17-pod-metrics @ d3829c1 (HEAD cuối Bước A)
+# KUBECONFIG=.tmp/kubeconfig (just kind-up; cluster k8x-test đang chạy)
+# Env: CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=4
+# Log đầy đủ: .tmp/cs17-logs/{check,ui-check,guard,it}.log (trích nguyên văn dòng chính).
+# Toàn bộ gates chạy LẠI sau fix security M1 (d3829c1) — output dưới là của lần chạy cuối.
+# Bước 6 unblock bởi architect ruling 2cf76e8 (no-digits rule bỏ qua token metrics.k8s.io; copy pin giữ nguyên).
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-17\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s)
+cargo nextest run --workspace --locked
+     Summary [   4.300s] 286 tests run: 286 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+$ eslint .
+pnpm -C ui test --run
+$ vitest --run
+ Test Files  49 passed (49)
+      Tests  458 passed (458)
+   Duration  19.99s
+exit=0
+# (gồm acceptance CS-17: usage.test.ts 23/23, api.metrics.test.ts 6/6 — không sửa test;
+#  test "no digits" xanh theo ruling 2cf76e8 của architect/spec-owner)
+
+$ BASE_REF=ai/cc/p1-integration just guard
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/oc/cs-17-pod-metrics base=ai/cc/p1-integration changed=24 zoneA=0 zoneB=6
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/metrics.rs
+  [B] crates/k8x-core/tests/wire_metrics.rs
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/src/metrics.rs
+  [B] crates/k8x-kube/tests/pod_metrics.rs
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+exit=0
+# (0 manifest đổi — không dependency mới; không finding "manifest dependency")
+
+$ just it "-E 'binary(pod_metrics)'"
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-17/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'binary(pod_metrics)'
+        PASS [   0.191s] (11/32) k8x-kube::pod_metrics e2e_coredns_usage_has_spec_requests_and_a_labelled_sample_state
+     Summary [   0.674s] 32 tests run: 32 passed, 0 skipped
+exit=0
+# e2e chạy THẬT trên kind (K8X_E2E=1, không có dòng SKIP): GET pod + GET podmetrics coredns
+# (requests 100m/70Mi đúng spec) + pod_usage_list kube-system. kind mặc định KHÔNG có
+# metrics-server ⇒ sample unavailable, reason thuộc {metricsApiUnavailable, podTooNew}
+# (assert trong test); list không bao giờ Err. Nhánh "available" (cài metrics-server
+# --kubelet-insecure-tls rồi chạy lại) là tuỳ chọn theo Evidence plan — KHÔNG thực hiện.
+
+$ git diff --exit-code ui/src/lib/bindings.ts   (sau just check đã regen)
+BINDINGS-NO-DRIFT
+exit=0
+
+# security-reviewer Bước A (bước 9): 2 review đầy đủ độc lập → 1 MEDIUM (M1: unchecked
+# u128 rounding add trong parse_window_secs) → sửa d3829c1 (checked_add → None) →
+# review xác minh sau sửa VERDICT: PASS. Chi tiết: security-review-stepA.md (thư mục change).
+# Planner follow-up: regression test PoC window "340282366920938463463374607431768ms"
+# (acceptance tests frozen với implementer).
