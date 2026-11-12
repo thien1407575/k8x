@@ -110,7 +110,7 @@ where
 /// pod = DNS-1123 subdomain (≤253); namespace + container = DNS-1123 label
 /// (≤63). Invalid → [`K8xError::Config`] (usage class → CLI exit 1) with an
 /// actionable message. Echoes only the user's own input, never cluster data.
-fn validate_log_request(req: &LogRequest) -> Result<(), K8xError> {
+pub(crate) fn validate_log_request(req: &LogRequest) -> Result<(), K8xError> {
     if !is_dns1123_subdomain(&req.pod) {
         return Err(K8xError::config(
             "pod",
@@ -144,7 +144,7 @@ fn validate_log_request(req: &LogRequest) -> Result<(), K8xError> {
 }
 
 /// DNS-1123 label: ≤63 bytes, `[a-z0-9-]`, first/last char alphanumeric.
-fn is_dns1123_label(s: &str) -> bool {
+pub(crate) fn is_dns1123_label(s: &str) -> bool {
     let lc_alnum = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
     let b = s.as_bytes();
     !b.is_empty()
@@ -155,7 +155,7 @@ fn is_dns1123_label(s: &str) -> bool {
 }
 
 /// DNS-1123 subdomain: ≤253 bytes, dot-separated DNS-1123 labels.
-fn is_dns1123_subdomain(s: &str) -> bool {
+pub(crate) fn is_dns1123_subdomain(s: &str) -> bool {
     !s.is_empty() && s.len() <= 253 && s.split('.').all(is_dns1123_label)
 }
 
@@ -259,7 +259,7 @@ fn stream_interrupted(e: &std::io::Error) -> K8xError {
 /// L1 removed the former `--previous` exception — a fixed reason is used
 /// instead). Container names parsed out of a 400 message are filtered by
 /// [`parse_container_choices`] (L2) before they may appear in a hint.
-fn map_log_error(err: &kube::Error, req: &LogRequest) -> K8xError {
+pub(crate) fn map_log_error(err: &kube::Error, req: &LogRequest) -> K8xError {
     if let kube::Error::Api(status) = err {
         let msg: &str = &status.message;
         match status.code {
