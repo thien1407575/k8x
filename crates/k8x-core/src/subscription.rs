@@ -131,6 +131,14 @@ impl<H> SubscriptionRegistry<H> {
         self.entries.get(subscription_id).map(|e| e.cluster_id.as_str())
     }
 
+    /// Borrow a handle by id without ending the subscription (CS-15:
+    /// `logs_ack` releases credit and `logs_stop` checks the owning window on
+    /// a LIVE session). Read-only; unknown/ended id → `None`.
+    #[must_use]
+    pub fn get(&self, subscription_id: &str) -> Option<&H> {
+        self.entries.get(subscription_id).map(|e| &e.handle)
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
