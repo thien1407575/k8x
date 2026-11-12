@@ -41,12 +41,35 @@ pub struct ServerVersion {
     pub git_version: String,
 }
 
+/// Keep only `char::is_ascii_graphic()` chars (drops control, ESC, DEL,
+/// spaces, bidi marks and every other non-ASCII char), capped at `max` chars.
+fn clean(s: &str, max: usize) -> String {
+    s.chars().filter(char::is_ascii_graphic).take(max).collect()
+}
+
 /// Reduce an untrusted `/version` payload to a displayable [`ServerVersion`].
+///
+/// Only `git_version`/`major`/`minor` are ever read; every other `Info`
+/// field (compiler, commit, buildDate, platform, goVersion…) is dropped and
+/// never leaves this module (design.md threat model).
 #[must_use]
 pub fn sanitize_version(info: &Info) -> Option<ServerVersion> {
-    // CS-18a stub — implementer replaces (design.md §Rust).
-    let _ = info;
-    None
+    let git_version = clean(&info.git_version, MAX_VERSION_LEN);
+    if !git_version.is_empty() {
+        return Some(ServerVersion { git_version });
+    }
+    // Fallback `v<major>.<minor>` (or bare `v<major>`), each part ≤ 8 chars.
+    let major = clean(&info.major, 8);
+    if major.is_empty() {
+        return None;
+    }
+    let minor = clean(&info.minor, 8);
+    let git_version = if minor.is_empty() {
+        format!("v{major}")
+    } else {
+        format!("v{major}.{minor}")
+    };
+    Some(ServerVersion { git_version })
 }
 
 /// Fetch `/version` of a connected cluster, bounded by `timeout`.
@@ -56,11 +79,22 @@ pub fn sanitize_version(info: &Info) -> Option<ServerVersion> {
 /// kube errors otherwise, `reason: "invalid version response"` when nothing
 /// displayable remains after sanitizing.
 pub async fn server_version(conn: &ClusterConnection, timeout: Duration) -> Result<ServerVersion, K8xError> {
-    // CS-18a stub — implementer replaces (design.md §Rust).
-    let _ = (conn, timeout);
-    Err(K8xError::K8s {
+    let info = tokio::time::timeout(timeout, conn.client().apiserver_version())
+        .await
+        .map_err(|_elapsed| K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "timeout".to_owned(),
+            hint: format!(
+                "no response from the API server within {}s — check VPN/proxy, cluster health, \
+                 or a pending exec-plugin login",
+                timeout.as_secs()
+            ),
+        })?
+        .map_err(|e| crate::error::map_kube_error(&e, "get", "/version", None))?;
+    sanitize_version(&info).ok_or_else(|| K8xError::K8s {
         code: K8sErrorCode::Unknown,
-        reason: "not implemented".to_owned(),
-        hint: "CS-18a stub".to_owned(),
+        reason: "invalid version response".to_owned(),
+        hint: "the API server returned no usable version — retry; if it persists, check the server URL"
+            .to_owned(),
     })
 }
