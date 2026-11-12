@@ -77,6 +77,28 @@ impl ClusterConnection {
         })
     }
 
+    /// Connect with an explicit timeout / limiter and a progress callback
+    /// (CS-18b, Zone A): reads the kubeconfig like [`Self::connect`] (same
+    /// read errors), then delegates to [`crate::auth::connect_kubeconfig`].
+    /// Cancel-safe: dropping the future abandons the wait.
+    ///
+    /// # Errors
+    /// Same as [`crate::auth::connect_kubeconfig`] plus kubeconfig read errors.
+    pub async fn connect_with<F>(
+        context: Option<&str>,
+        opts: &crate::auth::ConnectOptions,
+        on_phase: F,
+    ) -> Result<Self, K8xError>
+    where
+        F: FnMut(crate::auth::ConnectPhase) + Send,
+    {
+        // CS-18b stub — implementer: `Kubeconfig::read()` (map_read_error) →
+        // `auth::connect_kubeconfig(kc, context, opts, on_phase)`; then make
+        // `connect` delegate here with `ConnectOptions::default()`.
+        let _ = (opts, on_phase);
+        Self::connect(context).await
+    }
+
     /// Wrap an already-built client (tests against local fake API servers;
     /// no kubeconfig is read). Default namespace comes from the client.
     #[must_use]

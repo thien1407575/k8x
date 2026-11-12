@@ -7,11 +7,13 @@
 
 pub mod error;
 pub mod id;
+pub mod pending;
 pub mod redact;
 pub mod risk;
 pub mod subscription;
 
 pub use error::{K8sErrorCode, K8xError};
 pub use id::{ClusterId, Gvr, ResourceId};
+pub use pending::{ConnectTicket, PendingConnects};
 pub use risk::Risk;
 pub use subscription::SubscriptionRegistry;

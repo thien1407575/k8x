@@ -21,6 +21,10 @@ pub enum IpcError {
     NotFound { message: String },
     /// IPC payload failed validation at the boundary (names the field).
     Invalid { message: String },
+    /// The operation was cancelled before it completed (CS-18b: connect
+    /// cancelled by the user, superseded, or its window reloaded/closed).
+    /// Additive — UI treats it as "back to No cluster", never an error frame.
+    Cancelled { message: String },
 }
 
 /// Map the shared taxonomy 1-1 (design.md). `PolicyDenied` cannot occur in
