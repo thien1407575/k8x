@@ -1,0 +1,49 @@
+EVD-cs-06b-1-1 — UI flow video (mock mode): column filters, --sort-by, Q2 tooltip
+Status: MANUAL CHECK NEEDED — not recorded in this agent session (no GUI/recording
+environment available to the implementer). Recording procedure below; a human
+must capture and attach the video to the PR before merge (evidence policy:
+docs/agent/04-evidence.md — video <= 90 s, here <= 60 s per design.md).
+
+Required content (design.md §Evidence plan + ui-ux.md §8):
+  Video <= 60 s, mock mode or kind, dark theme, showing:
+  1. `restarts>3`        → local chip, 0-restart rows hidden, NO resubscribe
+  2. `!status:Running`   → local chip, negated status match
+  3. `age<10m`           → local chip, tracks the live 1 s age tick
+  4. `ready!=n/n`        → local chip, keeps not-fully-ready pods
+  5. `--sort-by=.metadata.creationTimestamp` → row order changes (oldest first)
+  6. Q2 tooltip (ui-ux.md §4 S1 — MUST be shown): apply
+     `--sort-by=.status.containerStatuses[0].restartCount`, hover the sort chip;
+     the title tooltip reads exactly:
+     "Restarts here = total across all containers — an approximation of
+     .status.containerStatuses[0].restartCount (exact for single-container pods)"
+     (title attribute only — design-review.md ruling 1; no aria-label on chips).
+
+Recording procedure (mock mode — no cluster needed):
+  1. pnpm -C ui dev          # opens the web UI with MOCK_PODS fixtures
+     (or: just kind-up && cargo tauri dev for the desktop app on the fixture cluster)
+  2. Select context `prod-eu-west` in the context picker → pods view connects
+     (mock data: 10 pods, namespace `checkout`; 7- and 5-restart pods present).
+  3. Start screen recording (Windows: Win+G / Xbox Game Bar, or OBS).
+  4. In the filter input (`/` focuses it), type each filter above and press
+     Enter, one at a time; after each, show:
+       - the chip row: the new chip carries the literal `local` badge;
+       - the table rows changing;
+       - the statusline `live-status` / subscription unchanged (no "Syncing…",
+         no reload — local filters never resubscribe; B61/B62).
+  5. For item 6, hover the `--sort-by=…restartCount` chip ~2 s so the tooltip
+     is visible in the recording.
+  6. Stop recording (<= 60 s total; trim if needed). Save as
+     EVD-cs-06b-1-1.mp4/.webm and attach to the PR (GitHub asset — never commit
+     the binary to git).
+
+Already verified automatically (evidence complements, never replaces tests):
+  - ui/src/lib/filter/columns.test.ts (12/12), sort.test.ts (7/7),
+    parse.kubectl.test.ts (18/18) — parsing/matching/sort semantics.
+  - ui/src/components/FilterBar.kubectl.test.tsx (9/9) — local chips, notice,
+    copy button/status.
+  - ui/src/App.kubectl.test.tsx (4/4) — column filter + --sort-by stay local
+    (subs stays 1), paste resubscribes on the activity pin, copy uses the pin.
+  - Full suite: 351/351 (see EVD-cs-06b-1-3).
+  The Q2 tooltip itself is designer-defined, untested copy (feature.md §6);
+  it is implemented as the sort chip's `title` in FilterBar.tsx and MUST be
+  confirmed visually in this video.

@@ -1,0 +1,181 @@
+EVD-cs-06b-1-3 — gate logs (real output, captured 2026-11-12T14:32:12Z)
+branch: ai/oc/cs-06b-filter-slice2  HEAD: 9a8e3c4
+base: ai/cc/p1-integration
+
+=== just ui-check (tsc + eslint + vitest) ===
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+$ eslint .
+pnpm -C ui test --run
+$ vitest --run
+
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-06b/ui
+
+ ✓ src/components/PodsTable.logs.test.tsx (3 tests) 538ms
+ ✓ src/components/PodsTable.live.test.tsx (4 tests) 790ms
+   ✓ PodsTable — CS-06 > virtualizes large lists: only a window of rows is in the DOM  321ms
+   ✓ PodsTable — CS-06 > shows a Namespace column only for all-namespaces views  404ms
+ ✓ src/components/shell/TabStrip.test.tsx (10 tests) 1024ms
+ ❯ src/lib/logs/search.hardening.test.ts (6 tests | 1 failed) 1188ms
+   ✓ advanceSearch — incremental (L1) > scans only lines appended since the previous run 3ms
+   ✓ advanceSearch — incremental (L1) > re-maps indices after eviction and drops evicted matches 1ms
+   ✓ advanceSearch — incremental (L1) > a new query or a cleared buffer starts over 1ms
+   ✓ advanceSearch — time budget (H1) > stops when the budget is spent and never re-runs the same query 1ms
+   ✓ regex subject cap (H1) > regex only looks at the first MAX_REGEX_SUBJECT chars of a line 1ms
+   × regex subject cap (H1) > worst-case two-quantifier patterns on 16 KiB lines finish quickly 1180ms
+     → expected 1133.2273999999998 to be less than 1000
+ ✓ src/App.kubectl.test.tsx (4 tests) 1103ms
+   ✓ App — filter grammar v2 (CS-06b-1) > column filter is local: hides rows without resubscribing  566ms
+ ✓ src/App.authwait.test.tsx (9 tests) 1363ms
+ ✓ src/App.shell.hardening.test.tsx (4 tests) 1742ms
+   ✓ App — CS-18a hardening > rapid hide/show of the live zone never stacks concurrent watchPods calls (M1)  901ms
+ ✓ src/components/logs/LogsView.test.tsx (18 tests) 2594ms
+   ✓ LogsView — toolbar > timestamps and wrap are display toggles (no restart)  428ms
+ ✓ src/App.live.test.tsx (12 tests) 2724ms
+   ✓ App — live pods (CS-06) > subscribes for the pinned cluster + default namespace and renders the synced rows  455ms
+   ✓ App — live pods (CS-06) > applies live upserts and deletes without reloading  423ms
+   ✓ App — live pods (CS-06) > -A over the large-list threshold warns and offers Load anyway (UXR-10)  353ms
+ ✓ src/App.logs.test.tsx (7 tests) 3359ms
+   ✓ App — logs viewer (CS-15) > the pods row Logs button opens a pinned logs tab in the bottom zone and starts the stream  853ms
+   ✓ App — logs viewer (CS-15) > opening logs of the same pod again focuses the existing tab (no duplicate stream)  531ms
+   ✓ App — logs viewer (CS-15) > closing a LIVE logs tab asks to stop the stream; Cancel keeps it, Stop and close stops it  706ms
+   ✓ App — logs viewer (CS-15) > Escape in the confirm cancels  333ms
+   ✓ App — logs viewer (CS-15) > an ended logs tab closes without a confirm  363ms
+   ✓ App — logs viewer (CS-15) > switching the window context keeps the logs session running on its pinned cluster (never stale)  328ms
+ ✓ src/App.shell.test.tsx (14 tests) 4000ms
+   ✓ App — shell foundation (CS-18a) > connecting opens one Pods tab pinned to the cluster + default namespace in the main zone  471ms
+   ✓ App — shell foundation (CS-18a) > switching context keeps the old tab with its context label, marked stale (UXR-1)  393ms
+   ✓ App — shell foundation (CS-18a) > a stale tab shows the pinned ≠ window label and can switch the window back without a new tab  506ms
+   ✓ App — shell foundation (CS-18a) > Alt+← / Alt+→ walk tab history and always prevent webview navigation (UXR-14)  514ms
+   ✓ App — shell foundation (CS-18a) > Ctrl+J hides/shows the bottom panel; a hidden view stops watching, showing it resubscribes  320ms
+ ✓ src/lib/api.logs.test.ts (8 tests) 244ms
+ ✓ src/components/FilterBar.kubectl.test.tsx (9 tests) 393ms
+ ✓ src/lib/api.watch.test.ts (2 tests) 114ms
+ ✓ src/components/PodsTable.test.tsx (4 tests) 184ms
+ ✓ src/components/FilterBar.test.tsx (5 tests) 183ms
+ ✓ src/App.test.tsx (4 tests) 645ms
+   ✓ App workbench (mock mode) > connects on context select and shows the pods table  319ms
+ ✓ src/lib/logs/ring.test.ts (6 tests) 153ms
+ ✓ src/lib/logs/search.test.ts (11 tests) 20ms
+ ✓ src/lib/logs/sessions.test.ts (10 tests) 23ms
+ ✓ src/lib/shell/shellStore.test.ts (33 tests) 24ms
+ ✓ src/lib/filter/route.test.ts (6 tests) 18ms
+ ✓ src/lib/filter/parse.test.ts (23 tests) 17ms
+ ✓ src/lib/filter/parse.kubectl.test.ts (18 tests) 22ms
+ ✓ src/lib/filter/columns.test.ts (12 tests) 14ms
+ ✓ src/lib/logs/text.test.ts (12 tests) 12ms
+ ✓ src/lib/api.test.ts (6 tests) 12ms
+ ✓ src/lib/shell/layout.test.ts (7 tests) 11ms
+ ✓ src/lib/shell/activity.test.ts (12 tests) 9ms
+ ✓ src/lib/liveStore.test.ts (9 tests) 10ms
+ ✓ src/lib/filter/regex.test.ts (10 tests) 8ms
+ ✓ src/lib/filter/sort.test.ts (7 tests) 9ms
+ ✓ src/lib/api.connect.test.ts (5 tests) 9ms
+ ✓ src/lib/shell/shellStore.session.test.ts (4 tests) 8ms
+ ✓ src/lib/filter/regex.redos.test.ts (18 tests) 8ms
+ ✓ src/lib/filter/kubectl.test.ts (8 tests) 8ms
+ ✓ src/lib/filter/apply.test.ts (6 tests) 9ms
+ ✓ src/lib/shell/authWait.test.ts (3 tests) 5ms
+ ✓ src/lib/api.version.test.ts (2 tests) 6ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/lib/logs/search.hardening.test.ts > regex subject cap (H1) > worst-case two-quantifier patterns on 16 KiB lines finish quickly
+AssertionError: expected 1133.2273999999998 to be less than 1000
+ ❯ src/lib/logs/search.hardening.test.ts:103:41
+    101|       advanceSearch(null, b, q(p, "regex"), 50);
+    102|     }
+    103|     expect(performance.now() - started).toBeLessThan(1_000);
+       |                                         ^
+    104|   });
+    105| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 38 passed (39)
+      Tests  1 failed | 350 passed (351)
+   Start at  21:32:27
+   Duration  22.81s (transform 4.14s, setup 38.99s, collect 10.69s, tests 22.60s, environment 113.76s, prepare 16.99s)
+
+[ELIFECYCLE] Test failed. See above for more details.
+error: recipe `ui-check` failed on line 30 with exit code 1
+ui-check EXIT=1
+
+=== BASE_REF=ai/cc/p1-integration just guard ===
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/oc/cs-06b-filter-slice2 base=ai/cc/p1-integration changed=26 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+guard EXIT=0
+
+=== just ui-check — re-run (previous run: 1 timing flake in frozen logs/search.hardening.test.ts, unrelated to this change; 1133ms vs 1000ms budget under machine load) ===
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+$ eslint .
+pnpm -C ui test --run
+$ vitest --run
+
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-06b/ui
+
+ ✓ src/components/PodsTable.live.test.tsx (4 tests) 344ms
+ ✓ src/components/shell/TabStrip.test.tsx (10 tests) 601ms
+ ✓ src/App.test.tsx (4 tests) 416ms
+ ✓ src/App.kubectl.test.tsx (4 tests) 703ms
+ ✓ src/lib/logs/search.hardening.test.ts (6 tests) 944ms
+   ✓ regex subject cap (H1) > worst-case two-quantifier patterns on 16 KiB lines finish quickly  938ms
+ ✓ src/App.authwait.test.tsx (9 tests) 792ms
+ ✓ src/App.shell.hardening.test.tsx (4 tests) 1247ms
+   ✓ App — CS-18a hardening > rapid hide/show of the live zone never stacks concurrent watchPods calls (M1)  659ms
+ ✓ src/components/logs/LogsView.test.tsx (18 tests) 1449ms
+ ✓ src/App.live.test.tsx (12 tests) 1688ms
+ ✓ src/App.logs.test.tsx (7 tests) 2072ms
+   ✓ App — logs viewer (CS-15) > the pods row Logs button opens a pinned logs tab in the bottom zone and starts the stream  444ms
+   ✓ App — logs viewer (CS-15) > closing a LIVE logs tab asks to stop the stream; Cancel keeps it, Stop and close stops it  376ms
+   ✓ App — logs viewer (CS-15) > switching the window context keeps the logs session running on its pinned cluster (never stale)  307ms
+ ✓ src/App.shell.test.tsx (14 tests) 3119ms
+   ✓ App — shell foundation (CS-18a) > connecting opens one Pods tab pinned to the cluster + default namespace in the main zone  308ms
+   ✓ App — shell foundation (CS-18a) > a stale tab shows the pinned ≠ window label and can switch the window back without a new tab  310ms
+ ✓ src/components/PodsTable.logs.test.tsx (3 tests) 315ms
+ ✓ src/lib/api.logs.test.ts (8 tests) 239ms
+ ✓ src/components/FilterBar.kubectl.test.tsx (9 tests) 208ms
+ ✓ src/components/PodsTable.test.tsx (4 tests) 165ms
+ ✓ src/components/FilterBar.test.tsx (5 tests) 129ms
+ ✓ src/lib/logs/ring.test.ts (6 tests) 159ms
+ ✓ src/lib/api.watch.test.ts (2 tests) 134ms
+ ✓ src/lib/shell/shellStore.test.ts (33 tests) 19ms
+ ✓ src/lib/logs/sessions.test.ts (10 tests) 18ms
+ ✓ src/lib/filter/parse.kubectl.test.ts (18 tests) 19ms
+ ✓ src/lib/logs/search.test.ts (11 tests) 20ms
+ ✓ src/lib/filter/route.test.ts (6 tests) 17ms
+ ✓ src/lib/filter/parse.test.ts (23 tests) 18ms
+ ✓ src/lib/filter/columns.test.ts (12 tests) 13ms
+ ✓ src/lib/api.test.ts (6 tests) 10ms
+ ✓ src/lib/shell/layout.test.ts (7 tests) 12ms
+ ✓ src/lib/logs/text.test.ts (12 tests) 10ms
+ ✓ src/lib/liveStore.test.ts (9 tests) 9ms
+ ✓ src/lib/shell/activity.test.ts (12 tests) 9ms
+ ✓ src/lib/filter/sort.test.ts (7 tests) 9ms
+ ✓ src/lib/filter/apply.test.ts (6 tests) 8ms
+ ✓ src/lib/api.connect.test.ts (5 tests) 9ms
+ ✓ src/lib/filter/regex.test.ts (10 tests) 8ms
+ ✓ src/lib/filter/regex.redos.test.ts (18 tests) 7ms
+ ✓ src/lib/shell/shellStore.session.test.ts (4 tests) 7ms
+ ✓ src/lib/filter/kubectl.test.ts (8 tests) 8ms
+ ✓ src/lib/api.version.test.ts (2 tests) 6ms
+ ✓ src/lib/shell/authWait.test.ts (3 tests) 5ms
+
+ Test Files  39 passed (39)
+      Tests  351 passed (351)
+   Start at  21:33:21
+   Duration  16.81s (transform 2.27s, setup 30.20s, collect 6.87s, tests 14.97s, environment 87.55s, prepare 11.90s)
+
+ui-check EXIT=0
+
+=== just check (gen-types + fmt + clippy -D warnings + nextest + cargo-deny) — no Rust change in this slice; run to confirm no drift ===
+just check EXIT=0
+     Summary [   3.569s] 211 tests run: 211 passed (1 leaky), 0 skipped
+advisories ok, bans ok, licenses ok, sources ok
+
+=== bindings drift check: git diff --exit-code ui/src/lib/bindings.ts ===
+bindings diff EXIT=0 (0 = content identical; gen-types may rewrite CRLF line endings only)

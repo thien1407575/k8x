@@ -27,16 +27,16 @@ FORBIDDEN: Zone A (`crates/k8x-app/capabilities/**`, `crates/k8x-app/tauri.conf.
 ## Steps (mỗi layer xanh riêng trước khi sang layer sau)
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]` `cf9cb96`. `BASE_REF=ai/cc/p1-integration just guard` tại `cf9cb96`: `zone-guard: changed=22 zoneA=0 zoneB=0` · `test-integrity: OK` (sửa superseded trong `parse.test.ts` không bị gắn cờ). Branch do dispatcher đặt: `ai/oc/cs-06b-filter-slice2` (lệch quy ước `ai/oc/<change-id>` — giữ nguyên).
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 2. `columns.ts` → `pnpm -C ui exec vitest run src/lib/filter/columns.test.ts` (12/12)
-- [ ] 3. `sort.ts` → `pnpm -C ui exec vitest run src/lib/filter/sort.test.ts` (7/7)
-- [ ] 4. `parse.ts` grammar v2 → `pnpm -C ui exec vitest run src/lib/filter` (`parse.kubectl` 18/18 + `parse`/`apply`/`regex*` cũ vẫn xanh)
-- [ ] 5. `kubectl.ts` → `pnpm -C ui exec vitest run src/lib/filter/kubectl.test.ts` (8/8)
-- [ ] 6. `route.ts` → `pnpm -C ui exec vitest run src/lib/filter/route.test.ts` (6/6)
-- [ ] 7. `clipboard.ts` + `FilterBar.tsx` → `pnpm -C ui exec vitest run src/components/FilterBar` (kubectl 9/9 + CS-06 5/5)
-- [ ] 8. `App.tsx` → `pnpm -C ui exec vitest run src/App` (`App.kubectl` 4/4 + mọi App test cũ xanh **không sửa**)
-- [ ] 9. `just ui-check` (tsc + eslint + vitest) · `BASE_REF=ai/cc/p1-integration just guard`
-- [ ] 10. Evidence EVD-cs-06b-1-1…3 vào `openspec/changes/cs-06b-1-filter-kubectl/evidence/` (EVD-3 output thật; EVD-1/2 = "manual check needed" + quy trình quay nếu không có GUI)
+- [x] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [x] 2. `columns.ts` → `pnpm -C ui exec vitest run src/lib/filter/columns.test.ts` (12/12)
+- [x] 3. `sort.ts` → `pnpm -C ui exec vitest run src/lib/filter/sort.test.ts` (7/7)
+- [x] 4. `parse.ts` grammar v2 → `pnpm -C ui exec vitest run src/lib/filter` (`parse.kubectl` 18/18 + `parse`/`apply`/`regex*` cũ vẫn xanh)
+- [x] 5. `kubectl.ts` → `pnpm -C ui exec vitest run src/lib/filter/kubectl.test.ts` (8/8)
+- [x] 6. `route.ts` → `pnpm -C ui exec vitest run src/lib/filter/route.test.ts` (6/6)
+- [x] 7. `clipboard.ts` + `FilterBar.tsx` → `pnpm -C ui exec vitest run src/components/FilterBar` (kubectl 9/9 + CS-06 5/5)
+- [x] 8. `App.tsx` → `pnpm -C ui exec vitest run src/App` (`App.kubectl` 4/4 + mọi App test cũ xanh **không sửa**)
+- [x] 9. `just ui-check` (tsc + eslint + vitest) · `BASE_REF=ai/cc/p1-integration just guard`
+- [x] 10. Evidence EVD-cs-06b-1-1…3 vào `openspec/changes/cs-06b-1-filter-kubectl/evidence/` (EVD-3 output thật; EVD-1/2 = "manual check needed" + quy trình quay nếu không có GUI)
 - [ ] 11. Claude review (Zone C; khuyến nghị chạy `security-reviewer` vì có parse input untrusted + output đi vào shell/clipboard)
 
 ## Verification
@@ -75,9 +75,9 @@ Tổng: **UI 351 test (54 đỏ, 297 xanh)**. Sau implement: 351/351. Rust: khô
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 351/351)
-- [ ] `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK, 0 manifest đổi)
-- [ ] Không dependency mới; không chạm file ngoài danh sách; không file Rust/bindings đổi
+- [x] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 351/351)
+- [x] `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK, 0 manifest đổi)
+- [x] Không dependency mới; không chạm file ngoài danh sách; không file Rust/bindings đổi
 - [ ] Copy as kubectl kiểm thủ công trên webview thật (Windows WebView2 tối thiểu): clipboard nhận đúng lệnh, dán vào shell chạy ra cùng tập pod (EVD-2)
 - [ ] Review Claude (+ `security-reviewer` khuyến nghị) — kết quả trong PR
 - [ ] Evidence EVD-cs-06b-1-1…3; PR template (Zone C, AI disclosure)
