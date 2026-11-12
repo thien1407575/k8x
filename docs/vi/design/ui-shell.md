@@ -448,3 +448,12 @@ Chốt theo `openspec/changes/cs-17-pod-metrics/design.md` (đánh số §16 đ�
 2. **Bảng pods (§5.3, Bước B):** cột tuỳ chọn `CPU (metrics-server)` / `MEM (metrics-server)` sau `Restarts`, mặc định hiện khi list `available`, ẩn/sort qua cơ chế cột của CS-06b-1; ô text-only, tooltip = usage · nguồn · cửa sổ · tuổi mẫu (request/limit trong tooltip = follow-up, câu hỏi mở Q3 của CS-17).
 3. **§7 `metrics-unavailable`:** `—` + nhãn lý do cố định (`metrics-server not available`, `no permission for metrics.k8s.io`, `pod too new — first sample pending`, `pod not running`, `no sample for this pod`, `sample too old`, `metrics request timed out`, `metrics response too large`, `invalid metrics response`, `metrics request failed`; variant lạ → `metrics unavailable`) + hint hành động từ Rust. Tín hiệu kube API (requests/limits/QoS/OOM — CS-08a) luôn hiện kể cả khi không có metrics.
 4. **Freshness:** refresh request/response qua `RefreshGate` (tự động ≥ 15 s khi view hiển thị, thủ công ≥ 1 s, không chồng request, dừng khi unmount/disconnect/đổi namespace); không stream, không task Rust.
+
+## 18. Cập nhật CS-13a-1 — discovery + bảng generic (Claude planner, 2026-11-12)
+
+Theo `openspec/changes/cs-13a-discovery-generic-table/design.md`. CS-13a tách 2 lát: **13a-1** (change này: discovery + Table API ở Rust, lib UI thuần `lib/discovery/{kinds,table}.ts`, adapter) và **13a-2** (view `ResourceTable` cho activity `resources`, nối App, lối vào tạm trước CS-16). Lệch có chủ đích so với §5.1 (UXR-28), chờ architect chốt (design.md Q1–Q3):
+
+1. **Không fallback discovery cũ** — cluster không có aggregated discovery (< 1.30) nhận lỗi "aggregated discovery unsupported" + hint.
+2. **Không watch `customresourcedefinitions` / refresh nền** — cache 300 s theo connection + refresh thủ công + tự refresh 1 lần khi mở kind không còn trong cache.
+3. **Bảng generic là snapshot + phân trang** (500/trang, tự trang tới 2 000 — UXR-10 — rồi "Load more"), không live; freshness "updated Xs ago" + `r` (UXR-19) ở 13a-2.
+4. Thứ tự kết quả tìm kind (dùng chung cho CS-16): khớp đúng (kind/plural/singular/short name/`plural.group`) → prefix → group → substring; hoà thì built-in trước, rồi theo kind, rồi group; kind trùng tên hiện `Kind (group)` (UXR-27 #6). Ngân sách < 50 ms/truy vấn trên 3 000 kind (test).
