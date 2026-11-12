@@ -758,12 +758,25 @@ const SHELL_CHARS = "|;&<>`";
  * ever executed; credential/connection flags are dropped by NAME and their
  * values never reach the AST, chips or errors (design.md §Paste mode).
  */
-function parsePaste(tokens: Token[], input: string): ParseResult {
+/**
+ * Flag name for paste-mode messages: text before `=` for long flags; only the
+ * first two characters of an attached short flag (`-shttps://…` → `-s`) so a
+ * value glued to the flag is never echoed (security review L1).
+ */
+function pastedFlagName(text: string): string {
+  if (text.startsWith("--")) {
+    const eq = text.indexOf("=");
+    return eq >= 0 ? text.slice(0, eq) : text;
+  }
+  return text.slice(0, 2);
+}
+
+function parsePaste(rawTokens: Token[], input: string): ParseResult {
   const fail = (error: FilterError): ParseResult => ({ ok: false, error });
 
   // Pre-scan BEFORE any other paste rule: shell syntax is rejected at its
   // position — never truncated, never interpreted (ruling Q4).
-  for (const tok of tokens) {
+  for (const tok of rawTokens) {
     if (tok.text === "\\") continue; // lone line-continuation token
     let offending: string | null = null;
     for (let i = 0; i < tok.text.length; i++) {
@@ -785,6 +798,11 @@ function parsePaste(tokens: Token[], input: string): ParseResult {
       });
     }
   }
+
+  // Drop lone `\` line-continuation tokens BEFORE the walk, so a flag that
+  // takes a value always consumes the real value — otherwise `--token \ VALUE`
+  // would swallow the `\` and turn VALUE into a pod name (security review M1).
+  const tokens = rawTokens.filter((t) => t.text !== "\\");
 
   const ast: FilterAst = {
     scope: null,
@@ -862,14 +880,29 @@ function parsePaste(tokens: Token[], input: string): ParseResult {
     // ---- flag ----
     const shared = consumeSharedFlag(tokens, idx, ast, labelParts, fieldParts);
     if (shared !== null) {
-      if ("error" in shared) return fail(shared.error);
+      // Shared-flag errors quote the offending value; in a paste that value may
+      // be a credential (`-n --token=…`) — name the flag only (review L1).
+      if ("error" in shared) {
+        return fail({
+          message: `invalid value for \`${pastedFlagName(text)}\` in pasted command`,
+          start: shared.error.start,
+          end: shared.error.end,
+        });
+      }
       idx = shared.next;
       continue;
     }
 
     const eq = text.indexOf("=");
-    const name = eq >= 0 ? text.slice(0, eq) : text;
-    const inline = eq >= 0 ? text.slice(eq + 1) : null;
+    const name = pastedFlagName(text);
+    // Inline value: `--flag=v`; for short flags pflag also accepts `-fv` / `-f=v`.
+    const inline = text.startsWith("--")
+      ? eq >= 0
+        ? text.slice(eq + 1)
+        : null
+      : text.length > 2
+        ? text.slice(text[2] === "=" ? 3 : 2)
+        : null;
 
     // -o / --output: `wide` is kept; any other value is ignored by name.
     const outName = outputFlagName(text);
@@ -943,7 +976,16 @@ function parsePaste(tokens: Token[], input: string): ParseResult {
   }
 
   const err = finishSelectors(ast, labelParts, fieldParts, input);
-  if (err) return fail(err);
+  // Selector errors quote the requirement; in a paste a mis-ordered flag can
+  // put a credential there (`-l --token=…`) — never echo it (review L1).
+  if (err) {
+    return fail({
+      message:
+        "invalid label or field selector in pasted command — check the -l / --field-selector values",
+      start: err.start,
+      end: err.end,
+    });
+  }
   if (ignored.length > 0) ast.ignored = ignored;
   return { ok: true, ast };
 }

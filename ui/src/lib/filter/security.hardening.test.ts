@@ -57,11 +57,11 @@ describe("L1: paste-mode errors never echo a flag value", () => {
     expect(r.error.message).not.toContain("SECRETVALUE");
   });
 
-  it("an attached unknown short flag is named by its first two characters", () => {
-    const r = parseFilter("kubectl get pods -shttps://10.0.0.1:6443");
-    expect(r.ok).toBe(false);
-    if (r.ok) return;
-    expect(r.error.message).not.toContain("10.0.0.1");
+  it("an attached short flag value (-shttps://…) is never echoed or kept", () => {
+    // `-s` is `--server`: dropped by name with its attached value.
+    expect(serialized("kubectl get pods -shttps://10.0.0.1:6443")).not.toContain("10.0.0.1");
+    // An unknown attached short flag errors by its two-character name only.
+    expect(serialized("kubectl get pods -Zhttps://10.0.0.1:6443")).not.toContain("10.0.0.1");
   });
 });
 

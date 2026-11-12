@@ -35,11 +35,19 @@ export type KubectlCommand =
 /** Characters that never need quoting in POSIX `sh` (design.md §Copy as kubectl). */
 const SAFE_TOKEN_RE = /^[A-Za-z0-9_./:=,@%+-]+$/;
 
-/** True when the value contains U+0000–U+001F or U+007F (never safe to emit). */
+/**
+ * True when the value contains a character never safe to emit into a shell
+ * line: C0 (U+0000–U+001F), DEL, C1 (U+0080–U+009F, incl. NEL), LRM/RLM,
+ * LINE/PARAGRAPH SEPARATOR, and bidi embeddings/overrides/isolates (U+202A–
+ * U+202E, U+2066–U+2069) that can make a pasted command look different from
+ * what runs (security review L3).
+ */
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+    if (code === 0x200e || code === 0x200f || code === 0x2028 || code === 0x2029) return true;
+    if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) return true;
   }
   return false;
 }
@@ -50,7 +58,8 @@ function hasControlChar(value: string): boolean {
  * wrapped in `'…'` with each `'` written as `'\''`.
  */
 export function shellQuote(value: string): string {
-  if (value.length > 0 && SAFE_TOKEN_RE.test(value)) return value;
+  // A leading `=` is zsh equals-expansion (`=ls` → `/bin/ls`): always quote it.
+  if (value.length > 0 && !value.startsWith("=") && SAFE_TOKEN_RE.test(value)) return value;
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 

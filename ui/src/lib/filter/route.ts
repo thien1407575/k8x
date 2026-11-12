@@ -40,7 +40,10 @@ const Q_LOCAL_ONLY_MESSAGE =
  */
 function quoteRouteValue(value: string): string | null {
   if (value.includes("'") && value.includes('"')) return null;
-  if (!/\s/.test(value)) return value;
+  // A lone quote left bare would pair with a quote in a later param (e.g. q)
+  // and merge them into one token — quote any value containing a quote too
+  // (security review L2).
+  if (!/[\s'"]/.test(value)) return value;
   return value.includes("'") ? `"${value}"` : `'${value}'`;
 }
 
