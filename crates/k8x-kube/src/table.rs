@@ -439,6 +439,29 @@ pub fn cell_text(value: &Value, max_chars: usize) -> Option<String> {
     Some(cap_chars(text, max_chars))
 }
 
+/// One Table cell decoded straight into its capped display text (CS-H1 item 2,
+/// design.md §TableCell — frozen): the result equals
+/// `cell_text(&value, MAX_CELL_CHARS)` for the same JSON (object keys in
+/// document order — see design.md), but it is produced by a capped
+/// compact-JSON writer: never a `serde_json::Value`, at most
+/// `MAX_CELL_CHARS + 1` chars buffered, and once the buffer is full every
+/// remaining nested element is drained with `IgnoredAny`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCell(pub Option<String>);
+
+impl<'de> Deserialize<'de> for TableCell {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        // STUB (cs-h1 [red]): builds a full `Value` tree — exactly the
+        // amplification CS-H1 removes. The implementer replaces this body with
+        // the capped visitor (module contract §cell).
+        let value = Value::deserialize(deserializer)?;
+        Ok(TableCell(cell_text(&value, MAX_CELL_CHARS)))
+    }
+}
+
 /// Neutralize control/bidi characters (module contract §sanitize).
 #[must_use]
 pub fn sanitize_text(s: &str) -> String {

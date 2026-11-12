@@ -7,6 +7,23 @@
 
 use k8x_core::{K8sErrorCode, K8xError};
 
+/// Longest server `Status.reason` token ever echoed into an error (CS-H1 item 1).
+pub const MAX_STATUS_REASON_LEN: usize = 64;
+
+/// A server `Status.reason` is echoed only when it is a short CamelCase-ish
+/// token: `^[A-Za-z]{1,64}$` (`Forbidden`, `NotFound`, `Expired`, …).
+/// Anything else (empty, spaces, digits, punctuation, control/bidi/invisible
+/// characters, non-ASCII letters, longer than [`MAX_STATUS_REASON_LEN`]) is
+/// `None` and callers fall back to a static text (`http <code>`).
+///
+/// openspec/changes/cs-h1-response-hardening/design.md §1 (frozen).
+#[must_use]
+pub fn status_reason_token(reason: &str) -> Option<&str> {
+    // STUB (cs-h1 [red]) — current behaviour: any non-empty reason is echoed.
+    // The implementer replaces the body with the `^[A-Za-z]{1,64}$` rule.
+    if reason.is_empty() { None } else { Some(reason) }
+}
+
 /// Map a kube error into the shared taxonomy with an actionable hint (D7).
 pub fn map_kube_error(err: &kube::Error, verb: &str, gvr: &str, ns: Option<&str>) -> K8xError {
     match err {
