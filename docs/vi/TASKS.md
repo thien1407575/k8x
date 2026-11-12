@@ -14,7 +14,8 @@
 | CS-04 | `k8x logs` (stream) | B | CS-02 | ✅ `cs-04-logs/` | Ready |
 | CS-05 | IPC + UI: contexts/pods table | B+C | CS-02 | ✅ `cs-05-ipc-ui-pods/` | Ready |
 | CS-06 | UI: watch → **live table** (Rust-owned watch, event `watch-batch`, relist 410, reconnect state, unwatch/disconnect, bounded) + virtualized (TanStack Virtual) + **filter `/` lát 1**: text/regex/`!` (local), `-l`, `--field-selector`, `-n`, `-A` (server, ngưỡng UXR-10 = 2000 + "Load anyway"), chip server/local, lỗi cú pháp inline, lỗi selector đã làm sạch, density toggle (không persist), freshness "updated Xs ago" + `r` (UXR-19) — UXR-4/10/19/29 | B+C | CS-03, CS-05 | ✅ `cs-06-live-table/` | ✅ **DONE** (merged `ai/cc/p1-integration`) |
-| CS-06b | **Filter kubectl lát 2** (UXR-29 phần còn lại): `--sort-by`, `-L`/`--show-labels`/`-o wide`, lọc cột (`restarts>3`, `age<10m`, `status:X`, `ready!=n/n`), dán `kubectl get …` (chỉ parse text — **không bao giờ thực thi/shell-out**), autocomplete từ cache, "Copy as kubectl", view có tên (persist CS-07), route `?ns=&l=&fs=&sort=`; + **resize/ẩn cột (UXR-11)**, **chọn tập con namespace (UXR-12)** — dời từ CS-06 | B+C | CS-06 | ⏳ just-in-time | — |
+| CS-06b-1 | **Filter kubectl lát 2a** (UXR-29, tách từ CS-06b — 2026-11-12): lọc cột (`restarts>3`, `age<10m`, `status:X`, `ready!=n/n`, `node:x`), `--sort-by` (whitelist JSONPath, sort local), `-o wide` (no-op), cap input 8192/128 token, dán `kubectl\|kubecolor\|oc\|k get pods …` (chỉ parse text — **không bao giờ thực thi/shell-out**; bỏ cờ watch/credential theo **tên**), "Copy as kubectl" (quote POSIX, `--context` pin), codec route `?ns=&l=&fs=&sort=&o=&q=` (thuần, chưa nối router) — **Zone C thuần, không IPC/dep mới** | C | CS-06 | ✅ `cs-06b-1-filter-kubectl/` | 🔴 `[red]` — chờ design gate |
+| CS-06b-2 | **Filter kubectl lát 2b** (phần còn lại của CS-06b): **resize/ẩn cột (UXR-11)**, **chọn tập con namespace (UXR-12** — cần ruling: N subscription vs `-A` + lọc local**)**, `-L`/`--show-labels` (label **additive** trong envelope `PodUpsert` — Zone B, có cap), autocomplete từ cache, shape "view có tên" (persist CS-07), nối route vào history/deep link, sort bằng click header/giảm dần | B+C | CS-06b-1 | ⏳ just-in-time | — |
 | CS-07 | Settings L1: config IPC + Settings UI 2 chiều | A+C | CS-05 | ⏳ | — |
 | CS-08 | Describe + Events + Inspector (activity) + **chọn row + phím chữ trên row** (`Enter/d/l/s/y/Shift+F`, ↑↓ chọn row — UXR-5; dời từ CS-05/06) | B+C | CS-05 | ⏳ | — |
 | CS-09 | YAML view/edit + dry-run diff + SSA apply | B+C | CS-08 | ⏳ | — |
@@ -35,7 +36,7 @@
 
 **Thứ tự ưu tiên P1 sau CS-05** (theo tần suất dùng maintainer xác nhận 2026-11-11 — `research/user-habits.md` §2.1): trạng thái pod/resource + filter → logs → tìm resource/CRD → exec → port-forward, rồi mới tới YAML/mutation.
 
-1. **CS-06** bảng live + filter `/` · 1b. **CS-18a** shell foundation (activity/tab/history + server version) · 1c. **CS-18b** auth-wait (Zone A, Claude) · 2. **CS-15** logs viewer · 2b. **CS-06b** filter kubectl lát 2 (sort/cột/paste/copy-as-kubectl, UXR-11/12) · 3. **CS-08** describe/events/inspector (+ requests/limits/QoS/OOM) · 3b. **CS-17** pod usage qua metrics-server · 4. **CS-13a** discovery + bảng mọi kind/CRD · 5. **CS-16** palette + tìm resource thống nhất · 6. **CS-10** exec · 7. **CS-11** port-forward · 8. CS-07 settings · 9. CS-09 YAML · 10. CS-12 mutations · 11. CS-13 schema Monaco · CS-14 packaging chạy song song bất kỳ lúc nào.
+1. **CS-06** bảng live + filter `/` · 1b. **CS-18a** shell foundation (activity/tab/history + server version) · 1c. **CS-18b** auth-wait (Zone A, Claude) · 2. **CS-15** logs viewer · 2b. **CS-06b-1** filter kubectl lát 2a (lọc cột/sort/paste/copy-as-kubectl/route codec) → **CS-06b-2** (UXR-11/12, `-L`, autocomplete, view có tên) · 3. **CS-08** describe/events/inspector (+ requests/limits/QoS/OOM) · 3b. **CS-17** pod usage qua metrics-server · 4. **CS-13a** discovery + bảng mọi kind/CRD · 5. **CS-16** palette + tìm resource thống nhất · 6. **CS-10** exec · 7. **CS-11** port-forward · 8. CS-07 settings · 9. CS-09 YAML · 10. CS-12 mutations · 11. CS-13 schema Monaco · CS-14 packaging chạy song song bất kỳ lúc nào.
 
 P2+ (terminal ⇄ UI mapping, CLI bar, topology, helm, metrics, dock/detach, window per cluster…): xem PLAN §6 — breakdown chi tiết sau khi P1 xong.
 
@@ -53,7 +54,7 @@ P2+ (terminal ⇄ UI mapping, CLI bar, topology, helm, metrics, dock/detach, win
 
 ```mermaid
 flowchart LR
-  CS01 --> CS02 --> CS03 --> CS06 --> CS06b
+  CS01 --> CS02 --> CS03 --> CS06 --> CS06b1 --> CS06b2
   CS02 --> CS04
   CS02 --> CS05 --> CS06
   CS05 --> CS07 & CS08 & CS10 & CS14

@@ -14,6 +14,7 @@
 import type { PodRow } from "../api";
 import { formatAge } from "../../components/PodsTable";
 import type { FilterTerm } from "./parse";
+import { matchColumn } from "./columns";
 import { compileSafeRegex } from "./regex";
 
 /** The row's visible columns as displayed strings (nulls are not columns). */
@@ -35,11 +36,14 @@ export function applyLocalFilter(rows: PodRow[], terms: FilterTerm[]): PodRow[] 
   if (terms.length === 0) return rows;
 
   // Compile every term ONCE per call (never per row).
-  const matchers: Array<(cols: string[]) => boolean> = [];
+  const matchers: Array<(cols: string[], row: PodRow) => boolean> = [];
   for (const term of terms) {
     if (term.kind === "text") {
       const needle = term.value.toLowerCase();
       matchers.push((cols) => term.negate !== cols.some((c) => c.toLowerCase().includes(needle)));
+    } else if (term.kind === "column") {
+      // CS-06b-1: one column, typed comparison; `negate` is applied inside.
+      matchers.push((_cols, row) => matchColumn(row, term));
     } else {
       const compiled = compileSafeRegex(term.source);
       if (!compiled.ok) return []; // unsafe regex → matches nothing, never throws
@@ -49,6 +53,6 @@ export function applyLocalFilter(rows: PodRow[], terms: FilterTerm[]): PodRow[] 
 
   return rows.filter((row) => {
     const cols = columnsOf(row);
-    return matchers.every((matches) => matches(cols));
+    return matchers.every((matches) => matches(cols, row));
   });
 }
