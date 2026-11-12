@@ -47,38 +47,51 @@ impl<H> PendingConnects<H> {
     /// Register an attempt; returns its ticket and the superseded handle of
     /// the same key, if any.
     pub fn begin(&mut self, window_label: &str, context_key: &str, handle: H) -> (ConnectTicket, Option<H>) {
-        // CS-18b stub — implementer.
-        let _ = (window_label, context_key, handle, &mut self.entries);
-        (0, None)
+        let ticket = self.next_ticket;
+        self.next_ticket = self.next_ticket.saturating_add(1);
+        let superseded = self
+            .entries
+            .insert((window_label.to_owned(), context_key.to_owned()), (ticket, handle))
+            .map(|(_, h)| h);
+        (ticket, superseded)
     }
 
     /// Cancel the pending attempt of this key (any ticket). Idempotent.
     pub fn cancel(&mut self, window_label: &str, context_key: &str) -> Option<H> {
-        // CS-18b stub — implementer.
-        let _ = (window_label, context_key);
-        None
+        self.entries
+            .remove(&(window_label.to_owned(), context_key.to_owned()))
+            .map(|(_, h)| h)
     }
 
     /// Attempt finished: remove it only if `ticket` is still registered for
     /// this key. `true` = still current (caller may commit the connection).
     pub fn finish(&mut self, window_label: &str, context_key: &str, ticket: ConnectTicket) -> bool {
-        // CS-18b stub — implementer.
-        let _ = (window_label, context_key, ticket);
-        false
+        let key = (window_label.to_owned(), context_key.to_owned());
+        match self.entries.get(&key) {
+            Some((current, _)) if *current == ticket => {
+                self.entries.remove(&key);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Window reloaded/destroyed: remove and return every handle it owns.
     pub fn remove_window(&mut self, window_label: &str) -> Vec<H> {
-        // CS-18b stub — implementer.
-        let _ = window_label;
-        Vec::new()
+        let keys: Vec<(String, String)> = self
+            .entries
+            .keys()
+            .filter(|(w, _)| w == window_label)
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|k| self.entries.remove(&k).map(|(_, h)| h))
+            .collect()
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        // CS-18b stub — implementer.
-        let _ = self.next_ticket;
-        0
+        self.entries.len()
     }
 
     #[must_use]
