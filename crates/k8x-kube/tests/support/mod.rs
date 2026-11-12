@@ -1,0 +1,169 @@
+//! Shared loopback fake API server for the CS-13a-1 acceptance tests
+//! (`discovery.rs`, `resource_table.rs`). `std::net` only — no new deps.
+//!
+//! Routes on the exact path (query ignored); unknown paths ⇒ plain-text 404.
+//! Every request is logged as `Seen { method, target, accept }` so tests can
+//! assert GET-only, the query string and the content negotiation.
+
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use k8x_kube::client::ClusterConnection;
+use serde_json::Value;
+
+#[derive(Clone)]
+pub enum Reply {
+    Respond {
+        status: &'static str,
+        content_type: &'static str,
+        body: Vec<u8>,
+    },
+    Hang,
+}
+
+pub fn json_reply(status: &'static str, body: &Value) -> Reply {
+    Reply::Respond {
+        status,
+        content_type: "application/json",
+        body: body.to_string().into_bytes(),
+    }
+}
+
+pub fn raw_reply(status: &'static str, body: Vec<u8>) -> Reply {
+    Reply::Respond {
+        status,
+        content_type: "application/json",
+        body,
+    }
+}
+
+/// A Kubernetes `Status` error body whose `message` carries `marker`.
+pub fn status_reply(status: &'static str, code: u16, reason: &str, marker: &str) -> Reply {
+    json_reply(
+        status,
+        &serde_json::json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "metadata": {},
+            "status": "Failure",
+            "message": format!("{marker} server-side message must never be echoed"),
+            "reason": reason,
+            "code": code
+        }),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    pub method: String,
+    /// Path + query exactly as sent.
+    pub target: String,
+    /// `Accept` header value (empty when absent).
+    pub accept: String,
+}
+
+impl Seen {
+    pub fn path(&self) -> &str {
+        self.target.split('?').next().unwrap_or_default()
+    }
+
+    pub fn query(&self) -> &str {
+        self.target.split_once('?').map(|(_, q)| q).unwrap_or_default()
+    }
+}
+
+pub struct Fake {
+    pub port: u16,
+    seen: Arc<Mutex<Vec<Seen>>>,
+}
+
+impl Fake {
+    pub fn seen(&self) -> Vec<Seen> {
+        self.seen.lock().expect("lock").clone()
+    }
+}
+
+pub fn fake_api(routes: Vec<(&'static str, Reply)>) -> Fake {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let port = listener.local_addr().expect("local addr").port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let routes = Arc::new(routes);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let log = Arc::clone(&log);
+            let routes = Arc::clone(&routes);
+            std::thread::spawn(move || serve(stream, &log, &routes));
+        }
+    });
+    Fake { port, seen }
+}
+
+fn serve(mut stream: std::net::TcpStream, log: &Mutex<Vec<Seen>>, routes: &[(&'static str, Reply)]) {
+    let mut head = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => head.extend_from_slice(&buf[..n]),
+        }
+        if head.len() > 64 * 1024 {
+            return;
+        }
+    }
+    let text = String::from_utf8_lossy(&head);
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default().to_owned();
+    let mut parts = first.split(' ');
+    let method = parts.next().unwrap_or_default().to_owned();
+    let target = parts.next().unwrap_or_default().to_owned();
+    let accept = lines
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("accept"))
+        .map(|(_, v)| v.trim().to_owned())
+        .unwrap_or_default();
+    let path = target.split('?').next().unwrap_or_default().to_owned();
+    log.lock().expect("lock").push(Seen {
+        method,
+        target,
+        accept,
+    });
+    let reply = routes
+        .iter()
+        .find(|(p, _)| *p == path)
+        .map(|(_, r)| r.clone())
+        .unwrap_or(Reply::Respond {
+            status: "404 Not Found",
+            content_type: "text/plain",
+            body: b"404 page not found".to_vec(),
+        });
+    match reply {
+        Reply::Hang => std::thread::sleep(Duration::from_secs(30)),
+        Reply::Respond {
+            status,
+            content_type,
+            body,
+        } => {
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+            let _ = stream.flush();
+        }
+    }
+}
+
+pub fn conn_for(port: u16) -> ClusterConnection {
+    let uri = format!("http://127.0.0.1:{port}").parse().expect("valid uri");
+    let mut config = kube::Config::new(uri);
+    config.default_namespace = "team-a".to_owned();
+    let client = kube::Client::try_from(config).expect("client");
+    ClusterConnection::from_client(client, "table-test")
+}
+
+pub fn e2e() -> bool {
+    std::env::var("K8X_E2E").is_ok()
+}

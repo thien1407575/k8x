@@ -163,6 +163,22 @@ export const commands = {
 	resourcePodUsage: (clusterId: string, namespace: string, pod: string) => typedError<PodUsage_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_usage", { clusterId, namespace, pod })),
 	/**  Usage totals for the pods table (metrics-server only). */
 	resourcePodUsageList: (request: PodUsageListRequest_Deserialize) => typedError<PodUsageList_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_usage_list", { request })),
+	/**
+	 *  Aggregated discovery of a connected cluster (cached per connection, TTL
+	 *  `k8x_kube::discovery::DISCOVERY_TTL`; `refresh` bypasses the cache).
+	 * 
+	 *  # Errors
+	 *  `Invalid` / `NotFound` / `K8s` (timeout, API errors, too large,
+	 *  unsupported or invalid discovery).
+	 */
+	resourceDiscover: (clusterId: string, refresh: boolean) => typedError<ClusterDiscovery, IpcError>(__TAURI_INVOKE("resource_discover", { clusterId, refresh })),
+	/**
+	 *  One page of the server-side table of any listable GVR.
+	 * 
+	 *  # Errors
+	 *  `Invalid` / `NotFound` / `K8s` (see `k8x_kube::table::list_table`).
+	 */
+	resourceListTable: (request: TableListRequest_Deserialize) => typedError<ResourceTablePage_Serialize, IpcError>(__TAURI_INVOKE("resource_list_table", { request })),
 };
 
 /** Events */
@@ -173,6 +189,23 @@ export const events = {
 };
 
 /* Types */
+/**  One listable-or-not API resource (one group/version/resource triple). */
+export type ApiResourceInfo = {
+	/**  `""` = core group. */
+	group: string,
+	version: string,
+	/**  Plural resource name (URL segment), e.g. `deployments`. */
+	resource: string,
+	kind: string,
+	singular: string,
+	namespaced: boolean,
+	verbs: string[],
+	shortNames: string[],
+	categories: string[],
+	/**  The group's preferred (first listed) version. */
+	preferred: boolean,
+};
+
 /**  Static app metadata — the first end-to-end IPC contract. */
 export type AppInfo = {
 	name: string,
@@ -205,6 +238,22 @@ export type ClusterConnectProgress_Serialize = {
 	phase: ConnectPhase,
 	/**  Seconds until the Rust-side timeout fires (UI countdown source). */
 	timeoutSecs: number,
+};
+
+/**  Sanitized result of one discovery run (wire, camelCase). */
+export type ClusterDiscovery = {
+	resources: ApiResourceInfo[],
+	/**
+	 *  `"<group>/<version>"` (core: `"<version>"`) served by an unavailable
+	 *  aggregated API (`freshness: Stale`).
+	 */
+	staleGroupVersions: string[],
+	/**  Resource entries dropped by validation (never echoed). */
+	skipped: number,
+	/**  More than [`MAX_DISCOVERY_RESOURCES`] entries were served. */
+	truncated: boolean,
+	/**  RFC 3339 time the documents were fetched. */
+	fetchedAt: string,
 };
 
 /**  Connected-cluster summary sent to the UI (no credentials, no client data). */
@@ -970,10 +1019,121 @@ export type ResourceQuantity = {
 	value: string,
 };
 
+/**  One page of a generic resource table (wire, camelCase). */
+export type ResourceTablePage = ResourceTablePage_Serialize | ResourceTablePage_Deserialize;
+
+/**  One page of a generic resource table (wire, camelCase). */
+export type ResourceTablePage_Deserialize = {
+	clusterId: string,
+	gvr: string,
+	namespaced: boolean,
+	namespace?: string | null,
+	columns: TableColumn[],
+	rows: TableRow_Deserialize[],
+	continueToken?: string | null,
+	resourceVersion?: string | null,
+	remainingItemCount?: number | null,
+	truncatedRows: boolean,
+	truncatedColumns: boolean,
+};
+
+/**  One page of a generic resource table (wire, camelCase). */
+export type ResourceTablePage_Serialize = {
+	clusterId: string,
+	gvr: string,
+	namespaced: boolean,
+	namespace: string | null,
+	columns: TableColumn[],
+	rows: TableRow_Serialize[],
+	continueToken: string | null,
+	resourceVersion: string | null,
+	remainingItemCount: number | null,
+	truncatedRows: boolean,
+	truncatedColumns: boolean,
+};
+
 /**  Sanitized API server version — the ONLY shape that leaves this module. */
 export type ServerVersion = {
 	/**  e.g. `v1.33.2` or `v1.30.4-eks-a737599` (ASCII graphic, ≤ 64 chars). */
 	gitVersion: string,
+};
+
+/**  One server-side printer column (wire, camelCase). */
+export type TableColumn = {
+	name: string,
+	/**  OpenAPI type: `string`, `integer`, `number`, `boolean`, `date`, … (`""` if unusable). */
+	type: string,
+	/**  e.g. `name`, `date` (`""` if none/unusable). */
+	format: string,
+	/**  0 = default view; > 0 = wide only (`-o wide`). */
+	priority: number,
+	description: string,
+};
+
+/**  `resource_list_table` argument (wire, camelCase; untrusted). */
+export type TableListRequest = TableListRequest_Serialize | TableListRequest_Deserialize;
+
+/**  `resource_list_table` argument (wire, camelCase; untrusted). */
+export type TableListRequest_Deserialize = {
+	clusterId: string,
+	/**  `""` = core group. */
+	group: string,
+	version: string,
+	resource: string,
+	/**  `None` + `!allNamespaces` ⇒ connection default namespace (namespaced kinds). */
+	namespace?: string | null,
+	allNamespaces: boolean,
+	labelSelector?: string | null,
+	fieldSelector?: string | null,
+	/**  Page size, 1..=500; `None` ⇒ 500. */
+	limit?: number | null,
+	/**  `continueToken` of the previous page. */
+	continueToken?: string | null,
+};
+
+/**  `resource_list_table` argument (wire, camelCase; untrusted). */
+export type TableListRequest_Serialize = {
+	clusterId: string,
+	/**  `""` = core group. */
+	group: string,
+	version: string,
+	resource: string,
+	/**  `None` + `!allNamespaces` ⇒ connection default namespace (namespaced kinds). */
+	namespace: string | null,
+	allNamespaces: boolean,
+	labelSelector: string | null,
+	fieldSelector: string | null,
+	/**  Page size, 1..=500; `None` ⇒ 500. */
+	limit: number | null,
+	/**  `continueToken` of the previous page. */
+	continueToken: string | null,
+};
+
+/**  One row (wire, camelCase). Identity + display cells only. */
+export type TableRow = TableRow_Serialize | TableRow_Deserialize;
+
+/**  One row (wire, camelCase). Identity + display cells only. */
+export type TableRow_Deserialize = {
+	uid?: string | null,
+	name: string,
+	namespace?: string | null,
+	resourceVersion?: string | null,
+	/**  RFC 3339 `metadata.creationTimestamp`. */
+	createdAt?: string | null,
+	/**  One display string per column (`null` = no value). */
+	cells: (string | null)[],
+};
+
+/**  One row (wire, camelCase). Identity + display cells only. */
+export type TableRow_Serialize = {
+	uid: string | null,
+	name: string,
+	namespace: string | null,
+	resourceVersion: string | null,
+	/**  RFC 3339 `metadata.creationTimestamp`. */
+	createdAt: string | null,
+	/**  One display string per column (`null` = no value). */
+	cells: (string | null)[],
 };
 
 /**  Why usage is not shown (D7: rendered as `—` + reason + fix). */

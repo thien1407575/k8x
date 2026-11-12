@@ -10,6 +10,8 @@
 //! - **CS-15**: [`log_stream`] — async log lines + pod containers for the UI viewer (Zone B).
 //! - **CS-08a**: [`describe`] — bounded, sanitized pod describe for the Inspector (Zone B).
 //! - **CS-17**: [`metrics`] — pod usage via metrics-server (`metrics.k8s.io`) (Zone B).
+//! - **CS-13a-1**: [`discovery`] (aggregated discovery + cache) and [`table`]
+//!   (server-side Table API page for any GVR) — generic resource table (Zone B).
 //! - **CS-18b**: [`auth`] — exec-plugin aware connect (timeout, cancel, limiter) (Zone A).
 //!
 //! Planned modules (added by their own changes):
@@ -27,6 +29,7 @@
 pub mod auth;
 pub mod client;
 pub mod describe;
+pub mod discovery;
 pub mod error;
 pub mod kubeconfig;
 pub mod log_stream;
@@ -34,5 +37,6 @@ pub mod logs;
 pub mod metrics;
 pub mod pod_table;
 pub mod resources;
+pub mod table;
 pub mod version;
 pub mod watch;
