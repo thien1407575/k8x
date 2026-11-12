@@ -119,6 +119,10 @@ pub const MAX_POD_METRICS_LIST_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_POD_METRICS_ITEMS: usize = 2000;
 /// Row cap of one pod.
 pub const MAX_USAGE_CONTAINERS: usize = 64;
+/// Cap on `containers` of one decoded sample (CS-H1 item 2): elements beyond
+/// it are drained with `IgnoredAny` during decode and flagged
+/// [`PodMetrics::containers_truncated`] (such a sample is `InvalidResponse`).
+pub const MAX_SAMPLE_CONTAINERS: usize = 256;
 /// Longest quantity string accepted.
 pub const MAX_QUANTITY_LEN: usize = 64;
 /// A sample older than this is shown as unavailable (`Stale`).
@@ -160,8 +164,14 @@ pub struct PodMetrics {
     /// Go duration string, e.g. `"15.003s"`.
     #[serde(default)]
     pub window: Option<String>,
+    /// At most [`MAX_SAMPLE_CONTAINERS`] (capped DURING decode — CS-H1).
     #[serde(default)]
     pub containers: Vec<ContainerMetrics>,
+    /// More than [`MAX_SAMPLE_CONTAINERS`] containers were served (CS-H1).
+    /// STUB (cs-h1 [red]): never set yet — the implementer decodes
+    /// `containers` with a bounded `SeqAccess` and sets this flag.
+    #[serde(skip)]
+    pub containers_truncated: bool,
 }
 
 /// `metrics.k8s.io/v1beta1` `PodMetricsList` (untrusted).

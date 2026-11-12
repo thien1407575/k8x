@@ -39,6 +39,7 @@ pub mod logs;
 pub mod metrics;
 pub mod pod_table;
 pub mod resources;
+pub mod sanitize;
 pub mod table;
 pub mod version;
 pub mod watch;

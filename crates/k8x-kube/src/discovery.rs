@@ -93,6 +93,9 @@ pub const MAX_STALE_GROUP_VERSIONS: usize = 64;
 pub const MAX_KIND_LEN: usize = 63;
 /// Max clusters held by one [`DiscoveryCache`].
 pub const DISCOVERY_CACHE_CLUSTERS: usize = 32;
+/// Minimum gap between two FORCED (cache-bypassing) discovery runs of one
+/// cluster — `refresh = true` and the unknown-GVR retry (CS-H1, CS-13a L4).
+pub const DISCOVERY_MIN_FORCED_REFRESH: Duration = Duration::from_secs(10);
 /// Same negotiation as kube's `ACCEPT_AGGREGATED_DISCOVERY_V2` (v2, then
 /// v2beta1, then plain JSON — the last one lets legacy servers answer so we
 /// can report "unsupported" instead of a bare 406).
@@ -1064,5 +1067,18 @@ impl<C> DiscoveryCache<C> {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Per-cluster throttle of FORCED discovery runs (CS-H1 item 5, CS-13a
+    /// L4; design.md §Discovery throttle — frozen): `true` = a cache-bypassing
+    /// run may start now for `cluster_id` and `now` is recorded; `false` when
+    /// the previous grant for the same id is younger than
+    /// [`DISCOVERY_MIN_FORCED_REFRESH`]. Keyed by cluster id only (a reconnect
+    /// does not reset it — a reconnect is a plain cache miss, never throttled).
+    /// Tracks at most `max_clusters` ids (expired grants pruned first, then the
+    /// oldest evicted). Pure — the caller injects `now`.
+    pub fn try_force_refresh(&mut self, _cluster_id: &str, _now: Instant) -> bool {
+        // STUB (cs-h1 [red]): never throttles (today's behaviour).
+        true
     }
 }

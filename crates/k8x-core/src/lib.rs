@@ -6,6 +6,7 @@
 //! - error taxonomy lives here so every crate reports actionable errors (PRINCIPLES D7).
 
 pub mod credit;
+pub mod echo;
 pub mod error;
 pub mod id;
 pub mod pending;
