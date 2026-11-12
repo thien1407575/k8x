@@ -36,12 +36,12 @@ FORBIDDEN: ghi kubeconfig / current-context (DECISIONS #29); `std::env::set_var`
 ## Steps
 
 - [x] 1. Planner: design.md + spec delta + acceptance tests + stub (đỏ) + `bindings.ts` regen — commit `[red]`
-- [ ] 2. Design gate: `feature.md` + `ui-ux.md` → `design-review.md` APPROVED (copy/testid đã pin trong test là frozen)
-- [ ] 3. `k8x-core`: `PendingConnects` → `pending_connects` 7/7
-- [ ] 4. `k8x-kube::auth`: `credential_plugin` → `BuildLimiter` (permit RAII) → `connect_kubeconfig` (thứ tự design.md 1–8) + bảng lỗi → `auth_wait` 12/12; `client.rs` `connect_with` + `connect` delegate; `get_pods`/`contexts`/… vẫn xanh
-- [ ] 5. `k8x-app`: `state.rs` → `cluster_connect` (command rules 1–7) → `cluster_connect_cancel` → `stop_window_connects` + hook `lib.rs`; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts`
-- [ ] 6. UI: `authWait.ts` 3/3 → `api.connect`/`cancelConnect` 5/5 → `App.tsx` (wiring 1–9) `App.authwait` 9/9; `App.test` / `App.live` / `App.shell*` xanh **không sửa**
-- [ ] 7. `just check` · `just ui-check` · `BASE_REF=f4b2c29 just guard` (Zone A chỉ trong `crates/k8x-kube/src/auth/**` + `client.rs` — branch `ai/cc/*`)
+- [x] 2. Design gate: `feature.md` + `ui-ux.md` → `design-review.md` APPROVED (copy/testid đã pin trong test là frozen)
+- [x] 3. `k8x-core`: `PendingConnects` → `pending_connects` 7/7
+- [x] 4. `k8x-kube::auth`: `credential_plugin` → `BuildLimiter` (permit RAII) → `connect_kubeconfig` (thứ tự design.md 1–8) + bảng lỗi → `auth_wait` 12/12; `client.rs` `connect_with` + `connect` delegate; `get_pods`/`contexts`/… vẫn xanh
+- [x] 5. `k8x-app`: `state.rs` → `cluster_connect` (command rules 1–7) → `cluster_connect_cancel` → `stop_window_connects` + hook `lib.rs`; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts`
+- [x] 6. UI: `authWait.ts` 3/3 → `api.connect`/`cancelConnect` 5/5 → `App.tsx` (wiring 1–9) `App.authwait` 9/9; `App.test` / `App.live` / `App.shell*` xanh **không sửa**
+- [x] 7. `just check` · `just ui-check` · `BASE_REF=f4b2c29 just guard` (Zone A chỉ trong `crates/k8x-kube/src/auth/**` + `client.rs` — branch `ai/cc/*`)
 - [ ] 8. `security-reviewer` (Zone A: exec plugin + thông điệp lỗi + limiter + cleanup window) → xử lý finding
 - [ ] 9. Evidence EVD-cs-18b-1…3 vào `openspec/changes/cs-18b-auth-wait/evidence/` (design.md §Evidence plan; dùng **bản sao** `.tmp/kubeconfig`, không `~/.kube`)
 
@@ -73,9 +73,9 @@ Fixture fake plugin đã được probe thật trên Windows (script tạm, khô
 
 ## Definition of Done
 
-- [ ] Toàn bộ test trong bảng trên xanh; không test có sẵn nào bị sửa/skip
-- [ ] `just check`, `just ui-check`, `just guard` xanh; bindings không drift
-- [ ] Không thông điệp lỗi / log nào chứa argv/env/stdout/stderr/token của plugin (test marker + review)
-- [ ] Không dependency mới; không `unsafe`/`unwrap`/`expect`/`panic!` ngoài test; kubeconfig chỉ đọc
+- [x] Toàn bộ test trong bảng trên xanh; không test có sẵn nào bị sửa/skip
+- [x] `just check`, `just ui-check`, `just guard` xanh; bindings không drift
+- [x] Không thông điệp lỗi / log nào chứa argv/env/stdout/stderr/token của plugin (test marker + review)
+- [x] Không dependency mới; không `unsafe`/`unwrap`/`expect`/`panic!` ngoài test; kubeconfig chỉ đọc
 - [ ] `security-reviewer` MERGE-OK (Zone A) — ghi vào `design-review.md`
 - [ ] Evidence EVD-cs-18b-1…3; PR có AI disclosure
