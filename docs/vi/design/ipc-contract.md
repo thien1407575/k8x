@@ -114,6 +114,7 @@ Không domain logic trong command — chỉ validate + delegate `k8x-kube` (CS-0
 | CS-06 | `resource_watch_pods` | `request: WatchPodsRequest {clusterId, namespace?, allNamespaces, labelSelector?, fieldSelector?, allowLarge}` → `WatchHandle {subscriptionId}` | 🧊 FROZEN (CS-06); ngưỡng UXR-10 2000 → `status: tooLarge`; cap 8 watch/cluster |
 | CS-06 | `resource_unwatch` | `subscriptionId: string` → `()` | 🧊 FROZEN (CS-06); idempotent; `cluster_disconnect` cũng dừng mọi watch của cluster |
 | CS-18a | `cluster_server_version` | `clusterId: string` → `ServerVersion` | 🧊 FROZEN (CS-18a); `GET /version` qua client có sẵn, timeout 10 s, lỗi qua `map_kube_error` (không body), `notFound` không tự connect; request/response — không task/event |
+| CS-18b | `cluster_connect_cancel` | `context: string?` → `null` | 🧊 FROZEN (CS-18b); huỷ attempt `cluster_connect` đang chờ **của chính window gọi** (khoá `window.label()` + context, `null` = current-context); idempotent; attempt bị huỷ reject `cancelled`; plugin exec không bị kill (kube không có handle) — kết quả bỏ |
 | CS-07 | `config_get` / `config_set` / `config_source_of` / `config_schema` | path/value theo C7 | phía `k8x-config` = **Zone A**; JSONC preserve comment (ADR-008 L1) |
 | CS-08 | `resource_get` · `resource_describe` · `resource_events` | `{clusterId, gvr, namespace?, name}` → DTO đã redact | Inspector (ui-shell §5.2) |
 | CS-09 | `resource_dry_run` · `resource_diff` · `resource_apply` | SSA, `fieldManager = "k8x"`, `force=false` mặc định | luồng dry-run→diff→SSA→verify (ARCHITECTURE §4.3); conflict → danh sách field manager, "Force apply" = risk Destructive |
@@ -131,6 +132,7 @@ Không domain logic trong command — chỉ validate + delegate `k8x-kube` (CS-0
 |---|---|---|---|
 | `app-ready` | `AppReady {version}` | ✅ ĐÃ CÓ | broadcast lúc mount (`lib.rs`) |
 | `watch-batch` | `WatchBatch` (§5.2) | 🧊 FROZEN (CS-06) | `emit_to(label window gọi)`; payload luôn có `clusterId` + `subscriptionId`, UI bỏ batch lệch (routing, không phải ranh giới bảo mật — §8.4); ≤ 1 batch/50 ms, ≤ 500 delta |
+| `cluster-connect-progress` | `ClusterConnectProgress {context: string?, phase: "awaitingCredentials", timeoutSecs}` | 🧊 FROZEN (CS-18b) | `emit_to(label window gọi)`, ≤ 1 lần/attempt, chỉ khi context dùng exec plugin / gcp `cmd-path`; `context` = tham số `cluster_connect` nguyên văn; `phase` additive (UI bỏ qua giá trị lạ) |
 | `cluster-changed` | `{clusterId, state}` (connected/reconnecting/disconnected) | 🔜 CS-06+ | window liên quan; thay `k8x://cluster.changed` của ARCHITECTURE §5.3 |
 | `config-changed` | `{paths[]}` | 🔜 CS-07 | broadcast (hot reload — ADR-008) |
 | `window-state` | `{windowId, clusterId?, layout…}` | 🔜 P2/P3 | broadcast đồng bộ multi-window |
@@ -248,3 +250,13 @@ Chốt theo `openspec/changes/cs-18a-shell-foundation/design.md` (bảng §5.2/�
 2. `/version` là dữ liệu cluster **untrusted**: Rust chỉ trả `gitVersion` đã lọc ASCII graphic ≤ 64 ký tự (fallback `v<major>.<minor>`); timeout 10 s; lỗi qua `map_kube_error` (không body).
 3. Command request/response thuần — không task nền, không event, không state ⇒ không cần dọn khi window reload/destroy.
 4. CS-18b (auth-wait, Zone A) dự kiến thêm: event progress per-window cho connect, command `cluster_connect_cancel`, variant `IpcError` `cancelled` — chốt ở design của CS-18b.
+
+## 14. Cập nhật CS-18b (Claude planner, 2026-11-12)
+
+Chốt theo `openspec/changes/cs-18b-auth-wait/design.md` (bảng §6.3/§6.4 đã thêm `cluster_connect_cancel` + `cluster-connect-progress`):
+
+1. **`cluster_connect` giữ nguyên chữ ký TS** (`clusterConnect(context)` byte-identical sau regen) — `WebviewWindow` được inject phía Rust. Hành vi thêm: dựng client trong `spawn_blocking`, timeout 120 s (lỗi `auth` "timed out after …"), trần 4 lần dựng client còn sống toàn cục (kể cả bị bỏ), 1 attempt chờ / (window, context) — attempt mới cùng khoá thay attempt cũ (cũ reject `cancelled`).
+2. **`IpcError` thêm `{ kind: "cancelled", message }`** (additive, §3) — UI coi là "về No cluster", không render error frame; nhánh default giữ nguyên cho kind lạ.
+3. Dọn theo window: reload (`PageLoadEvent::Started`) / `Destroyed` huỷ mọi connect đang chờ của label đó (như `stop_window_watches` CS-06); hoàn tất chỉ đăng ký connection khi ticket còn hiệu lực (kiểm dưới lock).
+4. Lỗi dựng client **không bao giờ** chứa argv/env/stdout/stderr của plugin (sửa lỗ rò sẵn có: `AuthExecRun` của kube Display cả `Command` Debug lẫn `Output`).
+5. `/version` vẫn không gate `Connected` (giữ §13.1). Login bật lại lúc refresh token **không** phát `cluster-connect-progress` (ngoài phạm vi CS-18b).

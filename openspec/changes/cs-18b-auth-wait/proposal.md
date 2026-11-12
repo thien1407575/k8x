@@ -1,6 +1,6 @@
 # CS-18b — Connecting sub-state `auth-wait` (exec plugin / MFA) + Cancel + timeout
 
-> **Trạng thái:** chỉ có proposal (planner, tách từ CS-18 — xem `cs-18a-shell-foundation/proposal.md` §Split). **Zone A → Claude làm** (không phải OpenCode). `design.md` / `tasks.md` / test đỏ + stub viết trên branch **`ai/cc/cs-18b-auth-wait`** sau khi CS-18a merge (cùng sửa banner trong `App.tsx` và `commands.rs`). Không có code/test của CS-18b trên branch `ai/oc/*`.
+> **Trạng thái:** design.md + tasks.md + spec delta + test đỏ đã có trên `ai/cc/cs-18b-auth-wait` (Claude planner, 2026-11-12). Ghi chú gốc: proposal (planner, tách từ CS-18 — xem `cs-18a-shell-foundation/proposal.md` §Split). **Zone A → Claude làm** (không phải OpenCode). `design.md` / `tasks.md` / test đỏ + stub viết trên branch **`ai/cc/cs-18b-auth-wait`** sau khi CS-18a merge (cùng sửa banner trong `App.tsx` và `commands.rs`). Không có code/test của CS-18b trên branch `ai/oc/*`.
 
 ## Why
 
