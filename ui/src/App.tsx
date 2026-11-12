@@ -31,6 +31,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -39,13 +40,15 @@ import {
 } from "react";
 import ContextPicker from "./components/ContextPicker";
 import FilterBar from "./components/FilterBar";
+import InspectorView from "./components/inspector/InspectorView";
 import LogsView from "./components/logs/LogsView";
-import PodsTable from "./components/PodsTable";
+import PodsTable, { type PodRowActions } from "./components/PodsTable";
 import TabStrip from "./components/shell/TabStrip";
 import {
   appInfo,
   cancelConnect,
   connect,
+  describePod,
   isMockMode,
   listContexts,
   serverVersion,
@@ -62,6 +65,7 @@ import {
   type WatchSubscription,
 } from "./lib/api";
 import { EMPTY_FILTER, hasServerPart, type FilterAst } from "./lib/filter/parse";
+import { inspectorTarget } from "./lib/inspect/inspect";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
@@ -79,6 +83,7 @@ import {
   SESSION_KINDS,
   ZONE_LABELS,
   closeRequiresConfirm,
+  dedupeKey,
   staleLabel,
   tabBadge,
   type Activity,
@@ -437,6 +442,10 @@ export default function App() {
   const sessions = sessionsRef.current;
   /** Activity id awaiting the "Stop and close" confirm (CS-15, W5/W7). */
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  /** CS-08a: the inspector tab `d` last targeted (its dedupe key) + a focus
+   *  token. Only that tab's InspectorView takes DOM focus — `Enter` opens
+   *  the same tab without touching focus (design.md §"App wiring" 2). */
+  const [inspectorFocus, setInspectorFocus] = useState<{ key: string; token: number } | null>(null);
   /** Bumped on every successful connect so Reconnect resubscribes even when
    *  dedupe kept the same liveId (the effect below is keyed on liveId). */
   const [watchEpoch, setWatchEpoch] = useState(0);
@@ -930,6 +939,42 @@ export default function App() {
     [liveActivity, pinned],
   );
 
+  /** CS-08a entry point: pods row → an `inspector` activity in the right
+   *  zone (design.md §"App wiring" 2). Dedupe (CS-18a) makes opening the same
+   *  pod again focus the existing tab; the pods tab stays live in main.
+   *  `focus=false` (`Enter`) keeps DOM focus on the grid; `focus=true` (`d`)
+   *  moves focus into `inspector-view` after render — even mid-load. */
+  const openInspector = useCallback(
+    (pod: PodRow, focus: boolean) => {
+      const clusterId = liveActivity?.clusterId ?? pinned?.id;
+      if (clusterId == null) return;
+      const request = {
+        kind: "inspector" as const,
+        clusterId,
+        namespace: pod.namespace,
+        target: inspectorTarget(pod.name),
+        zone: "right" as const,
+      };
+      dispatchShell({ type: "open", request });
+      if (focus) {
+        setInspectorFocus((prev) => ({ key: dedupeKey(request), token: (prev?.token ?? 0) + 1 }));
+      }
+    },
+    [liveActivity, pinned],
+  );
+
+  /** CS-08a row actions (UXR-5) — memo-stable. No `shell`/`yaml`/
+   *  `portForward` handlers yet ⇒ PodsTable shows the "not available yet"
+   *  hint for those keys (CS-10/09/11 add the handlers here). */
+  const rowActions = useMemo<PodRowActions>(
+    () => ({
+      inspect: (pod) => openInspector(pod, false),
+      describe: (pod) => openInspector(pod, true),
+      logs: openLogs,
+    }),
+    [openInspector, openLogs],
+  );
+
   const onCloseAll = useCallback((zone: ZoneId) => {
     dispatchShell({ type: "closeAll", zone });
   }, []);
@@ -956,10 +1001,16 @@ export default function App() {
     });
   }, [pinned]);
 
-  /** `/` and `r` fire ONLY when `pods-view` itself is the target (ui-shell §6.3). */
+  /** `/` and `r` fire when `pods-view` itself is the target OR the event
+   *  bubbles from the pods grid (CS-08a) — never while typing in an input or
+   *  on a child button (ui-shell §6.3). The grid is identified by its
+   *  semantic `pods-grid` class (PodsTable, interactive mode), never by a
+   *  test attribute. */
   const onViewKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
-      if (e.target !== e.currentTarget) return; // never while typing in a child
+      const target = e.target;
+      const fromGrid = target instanceof HTMLElement && target.classList.contains("pods-grid");
+      if (target !== e.currentTarget && !fromGrid) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "/") {
         e.preventDefault();
@@ -1171,6 +1222,7 @@ export default function App() {
                 showNamespace={showNamespace}
                 density={density}
                 onOpenLogs={openLogs}
+                rowActions={rowActions}
               />
             </div>
           )}
@@ -1182,8 +1234,8 @@ export default function App() {
   /**
    * Body of one activity (B94): live → the CS-06 pods view; stale (another
    * cluster, data kind) → the pinned ≠ window panel with Switch/Close;
-   * same-cluster workloads but not live → paused + Resume; other kinds →
-   * the B96 guard placeholder (no entry point creates them in CS-18a).
+   * inspector → the CS-08a describe snapshot; same-cluster workloads but not
+   * live → paused + Resume; other kinds → the B96 guard placeholder.
    */
   const renderTabBody = (activity: Activity): ReactNode => {
     // CS-15: session kinds render in ANY zone and are never stale — the
@@ -1221,6 +1273,24 @@ export default function App() {
         </div>
       );
     }
+    // CS-08a: inspector is a DATA kind — the branch sits AFTER the stale
+    // check, so a window context switch shows `stale-tab` and never
+    // re-describes (design.md §"App wiring" 3). `focusToken` is set only for
+    // the tab `d` last targeted; `Enter` leaves DOM focus on the grid.
+    if (activity.kind === "inspector") {
+      const focusToken =
+        inspectorFocus !== null && inspectorFocus.key === dedupeKey(activity)
+          ? inspectorFocus.token
+          : undefined;
+      return (
+        <InspectorView
+          key={activity.id}
+          activity={activity}
+          loadDescribe={describePod}
+          focusToken={focusToken}
+        />
+      );
+    }
     if (activity.kind === "workloads" && activity.clusterId === windowClusterId) {
       return (
         <div
@@ -1245,7 +1315,7 @@ export default function App() {
         </div>
       );
     }
-    // B96 guard — non-workloads kinds have no body yet (CS-08+).
+    // B96 guard — the remaining kinds have no body yet (CS-08b+).
     return (
       <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
         Not available yet

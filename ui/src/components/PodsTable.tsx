@@ -277,7 +277,9 @@ export default function PodsTable({
         onKeyDown={interactive ? onGridKeyDown : undefined}
         className={
           interactive
-            ? "min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
+            ? // `pods-grid` = semantic marker for the App-level key handler
+              // (production identity; `data-testid` stays test-only).
+              "pods-grid min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
             : "min-h-0 flex-1 overflow-auto"
         }
         style={{ height: viewportHeight }}
