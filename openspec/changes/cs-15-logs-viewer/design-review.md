@@ -19,3 +19,20 @@ Reviewer: Claude (architect), per DECISIONS #28. Implementer: OpenCode (Zone B+C
 
 VERDICT: APPROVED
 Reviewed-Commit: 6e2166e9ec90d5152fa2f5ed48d16e39ca242087
+
+## Post-implementation — security review (Claude, 2026-11-12)
+
+`security-reviewer` on `8403175..8f26b94`: **MERGE-BLOCKED on H1**, everything else Low/Info. Fixed red → green (red `76acf34`):
+
+- **H1 (HIGH)** — ReDoS in log search: `compileSafeRegex` (CS-06, sized for ≤ 253-char names) still allows two unbounded quantifiers; on cluster-controlled 16 KiB lines `.*a.*b` is cubic (measured 18 s at 4 KiB) and `findMatches` re-ran over the whole ring on every batch, so the window never recovered. Now: regex mode matches only the first `MAX_REGEX_SUBJECT` = 512 chars of a line; `advanceSearch` is incremental (stable line numbers `n`, only appended lines are scanned) and bounded by `SEARCH_BUDGET_MS` = 50 ms per run; a run over budget stops that query for good and shows `search stopped: this pattern is too slow on these lines — simplify it`. Tests: `ui/src/lib/logs/search.hardening.test.ts` (6).
+- **L1** — literal search rescanned the full ring per batch → fixed by the same incremental scan.
+- **L2** — `flush_if_credit` recorded sent bytes after `Channel::send`; an ack winning the lock race was clamped away and credit leaked. `record_sent` now happens under the lock before the send (k8x-app has no test target — review only).
+
+Follow-ups (not blocking):
+- Regex search in a Web Worker with a hard timeout (would lift the 512-char regex prefix cap) — with the regex-Worker follow-up from CS-06.
+- **L3** — lossy UTF-8 decode after the 16 KiB byte chunking can triple a line (≤ ~48 KiB; queue bound ~12 MiB) and splits multibyte chars at chunk edges; decode first, then chunk on a char boundary.
+- **L4** — a `logs_start` in flight across a page reload can leave an un-acked orphan session holding cap slots and an apiserver stream until reconnect/window close; add a no-ack idle timeout.
+- **I1** — owner check, per-window cap, credit/batch loop and teardown in `k8x-app` have no automated tests; move the pure parts to `k8x-core`.
+- **I2** — reconnect-replace stops sessions another window opened on the new connection in the gap (same as watches).
+- **I3** — a stop between `reg.insert` and the open signal can end a session without `ended {stopped}` (UI stays "starting"); make the first `select!` `biased` or send `ended` in the `Err` branch.
+- **I4** — `SubscriptionRegistry::get` (beyond the allowed scope) reviewed: safe.

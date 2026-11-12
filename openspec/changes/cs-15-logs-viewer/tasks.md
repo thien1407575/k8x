@@ -27,6 +27,8 @@ UI (Zone C):
 
 Planner / design-gate scope (không phải implementer): `docs/vi/TASKS.md`, `docs/vi/design/ipc-contract.md`, `docs/vi/design/ui-shell.md`, `feature.md`, `ui-ux.md` (designer), `design-review.md` (Claude).
 
+Security-review hardening (Claude, after the implementer — see design-review.md §Post-implementation): `ui/src/lib/logs/search.ts`, `ui/src/components/logs/LogsView.tsx`, `crates/k8x-app/src/logs.rs` (`flush_if_credit`); new test `ui/src/lib/logs/search.hardening.test.ts`.
+
 READ-ONLY (acceptance tests — không sửa, không skip; test-integrity chặn):
 - `crates/k8x-core/tests/{credit,subscriptions_prefix,wire_logs}.rs`, `crates/k8x-kube/tests/log_stream.rs`, `mod tests` trong `crates/k8x-kube/src/logs.rs`
 - `ui/src/**/*.test.ts(x)` (mới: `lib/logs/*.test.ts`, `lib/api.logs.test.ts`, `lib/shell/shellStore.session.test.ts`, `components/PodsTable.logs.test.tsx`, `components/logs/LogsView.test.tsx`, `App.logs.test.tsx`; cũ: mọi file CS-05/06/18a/18b)
@@ -52,7 +54,7 @@ export CARGO_TARGET_DIR=…/k8x-wt/.cargo-target CARGO_BUILD_JOBS=4
 - [x] 8. `PodsTable` + `LogsView`: `pnpm -C ui exec vitest run src/components/PodsTable.logs.test.tsx src/components/logs`
 - [x] 9. `App.tsx` nối dây → `pnpm -C ui exec vitest run src/App` (App.logs + mọi App test cũ xanh **không sửa**)
 - [x] 10. `just check` · `just ui-check` · `BASE_REF=d6e4169 just guard` · `just kind-up && just it log_stream` — thực chạy: `BASE_REF=ai/cc/p1-integration` (chỉ định dispatcher); cluster `k8x-test` đã tồn tại nên `kind get kubeconfig` thay `kind-up`; `just it "-E 'binary(log_stream)'"` (filter trần `log_stream` khớp 0 test vì nextest lọc theo tên test, không theo binary). Tất cả xanh — output thật trong EVD-4.
-- [ ] 11. `security-reviewer` (Zone B: stream IPC mới + nội dung untrusted lên DOM) — Claude
+- [x] 11. `security-reviewer` (Zone B: stream IPC mới + nội dung untrusted lên DOM) — H1 (ReDoS) + L1 + L2 sửa (red `76acf34` → green); L3/L4/I1–I3 follow-up (design-review.md §Post-implementation)
 - [x] 12. Evidence EVD-cs-15-1…4 vào `openspec/changes/cs-15-logs-viewer/evidence/` (EVD-4: output thật; EVD-1…3: manual check needed — không có GUI automation, kèm lệnh tái hiện + test đã phủ)
 
 ## Verification
@@ -106,5 +108,5 @@ Tổng: **Rust 211 test (27 đỏ)** · **UI 281 test (70 đỏ)**. Sau implemen
 - [x] `just it log_stream` xanh trên kind (EVD-4) — 18/18 gồm e2e apiserver thật
 - [ ] Backpressure thật: UI pause 2 phút trên pod ~1000 dòng/s, RSS app không tăng tuyến tính (EVD-4) — **manual check needed**: môi trường implementer không có GUI automation (EVD-4)
 - [ ] Reload window (Ctrl+R) khi đang stream ⇒ không còn task logs (log `tracing` id/số đếm) (EVD-4) — **manual check needed**: hook đã nối (`lib.rs` 2 hook + commands), cần chạy app thật để đo (EVD-4)
-- [ ] `security-reviewer` đã chạy — MERGE-OK, finding đã xử lý/ghi follow-up
+- [x] `security-reviewer` đã chạy — MERGE-BLOCKED (H1) → H1/L1/L2 đã sửa; còn lại ghi follow-up
 - [ ] Evidence EVD-cs-15-1…4; PR template (Zone B+C, AI disclosure)
