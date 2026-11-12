@@ -112,6 +112,7 @@ export default function PodsTable({
   showNamespace = false,
   density = "compact",
   viewportHeight = DEFAULT_VIEWPORT_HEIGHT,
+  onOpenLogs,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -169,6 +170,11 @@ export default function PodsTable({
                 {col}
               </th>
             ))}
+            {onOpenLogs && (
+              <th scope="col" className="px-2 py-1.5 font-medium">
+                <span className="sr-only">Actions</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -219,6 +225,18 @@ export default function PodsTable({
                   </div>
                 </td>
                 <td className="px-2 py-1 text-faint">{formatAge(pod.ageSecs)}</td>
+                {onOpenLogs && (
+                  <td className="px-2 py-1">
+                    <button
+                      type="button"
+                      aria-label={`Logs for ${pod.name}`}
+                      onClick={() => onOpenLogs(pod)}
+                      className="rounded border border-border px-1.5 py-0.5 text-muted hover:border-border2 hover:text-fg"
+                    >
+                      Logs
+                    </button>
+                  </td>
+                )}
               </tr>
             );
           })}

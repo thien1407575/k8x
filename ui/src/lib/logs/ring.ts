@@ -31,56 +31,108 @@ export class LogBuffer {
   readonly maxLines: number;
   readonly maxChars: number;
 
+  /** Circular storage: `slots[(start + i) % cap]` = held line `i`. */
+  private readonly slots: Array<StoredLine | undefined>;
+  private readonly cap: number;
+  private start = 0;
+  private count = 0;
+  private charCount = 0;
+  private droppedCount = 0;
+  private totalCount = 0;
+  private versionCount = 0;
+
   constructor(maxLines: number = MAX_LOG_LINES, maxChars: number = MAX_LOG_CHARS) {
     this.maxLines = maxLines;
     this.maxChars = maxChars;
+    this.cap = Math.max(1, Math.floor(maxLines));
+    this.slots = new Array<StoredLine | undefined>(this.cap);
   }
 
   /** Lines currently held. */
   get size(): number {
-    return 0;
+    return this.count;
   }
 
   /** Σ `text.length` + `ts.length` of held lines. */
   get chars(): number {
-    return 0;
+    return this.charCount;
   }
 
   /** Lines evicted since the last clear. */
   get dropped(): number {
-    return 0;
+    return this.droppedCount;
   }
 
   /** Lines appended since the last clear (= `n` of the newest line). */
   get total(): number {
-    return 0;
+    return this.totalCount;
   }
 
   /** Change counter (see module docs). */
   get version(): number {
-    return 0;
+    return this.versionCount;
   }
 
   /** Append in order; sanitizes and evicts per the caps. */
   append(lines: readonly LogLine[]): void {
-    // STUB (cs-15 [red]).
-    void lines;
-    void sanitizeLogText;
+    if (lines.length === 0) return;
+    for (const line of lines) {
+      const text = sanitizeLogText(line.text);
+      const ts = line.ts ?? null;
+      const stored: StoredLine = { n: this.totalCount + 1, ts, text };
+      const cost = text.length + (ts === null ? 0 : ts.length);
+      if (this.count === this.cap) {
+        // Full: overwrite the oldest slot (counts as a drop).
+        this.evictOldest();
+      }
+      this.slots[(this.start + this.count) % this.cap] = stored;
+      this.count += 1;
+      this.charCount += cost;
+      this.totalCount += 1;
+      // Char cap: evict oldest, but never the newest line.
+      while (this.charCount > this.maxChars && this.count > 1) {
+        this.evictOldest();
+      }
+    }
+    this.versionCount += 1;
   }
 
   /** Line at `index` (0 = oldest held), `undefined` when out of range. */
   at(index: number): StoredLine | undefined {
-    void index;
-    return undefined;
+    if (index < 0 || index >= this.count) return undefined;
+    return this.slots[(this.start + index) % this.cap];
   }
 
   /** Drop everything; counters reset, `version` increments. */
   clear(): void {
-    // STUB (cs-15 [red]).
+    this.slots.fill(undefined);
+    this.start = 0;
+    this.count = 0;
+    this.charCount = 0;
+    this.droppedCount = 0;
+    this.totalCount = 0;
+    this.versionCount += 1;
   }
 
   /** Held lines, oldest first (copy). */
   toArray(): StoredLine[] {
-    return [];
+    const out: StoredLine[] = [];
+    for (let i = 0; i < this.count; i += 1) {
+      const line = this.slots[(this.start + i) % this.cap];
+      if (line) out.push(line);
+    }
+    return out;
+  }
+
+  /** Remove the oldest held line (caller guarantees `count > 0`). */
+  private evictOldest(): void {
+    const old = this.slots[this.start];
+    if (old) {
+      this.charCount -= old.text.length + (old.ts === null ? 0 : old.ts.length);
+      this.slots[this.start] = undefined;
+    }
+    this.start = (this.start + 1) % this.cap;
+    this.count -= 1;
+    this.droppedCount += 1;
   }
 }

@@ -11,6 +11,7 @@
  */
 import {
   ACTIVITY_KINDS,
+  SESSION_KINDS,
   ZONES,
   closeRequiresConfirm,
   dedupeKey,
@@ -334,6 +335,18 @@ function navigate(state: ShellState, direction: -1 | 1): ShellState {
   return { ...focusCore(state, target.id), historyIndex: target.index };
 }
 
+/** CS-15: record/clear the Rust session id; never touches focus/history/recency. */
+function setSession(state: ShellState, id: string, sessionId: string | null): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined) return state;
+  if (!SESSION_KINDS.includes(activity.kind)) return state;
+  if (activity.sessionId === sessionId) return state;
+  return {
+    ...state,
+    activities: { ...state.activities, [id]: { ...activity, sessionId } },
+  };
+}
+
 export function shellReducer(state: ShellState, action: ShellAction): ShellState {
   switch (action.type) {
     case "open":
@@ -355,8 +368,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
     case "toggleZone":
       return toggleZone(state, action.zone);
     case "setSession":
-      // STUB (cs-15 [red]): implementer adds setSession(state, id, sessionId).
-      return state;
+      return setSession(state, action.id, action.sessionId);
   }
 }
 
