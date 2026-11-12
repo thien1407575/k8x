@@ -100,7 +100,10 @@ pub async fn resource_describe_pod(
 
 /// Escaped, length-capped preview of the caller's own input (never cluster data).
 fn preview(s: &str) -> String {
-    s.chars().take(MAX_ECHO_CHARS).flat_map(char::escape_default).collect()
+    s.chars()
+        .take(MAX_ECHO_CHARS)
+        .flat_map(char::escape_default)
+        .collect()
 }
 
 /// DNS-1123 label: ≤63 bytes, `[a-z0-9-]`, first/last char alphanumeric.
