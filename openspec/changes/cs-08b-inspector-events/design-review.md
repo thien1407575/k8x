@@ -24,3 +24,9 @@ Rebase note (Claude, 2026-11-13): rebased onto integration 99ef60b (CS-17 A, CS-
 
 VERDICT: APPROVED
 Reviewed-Commit: b8824402e3382c3dbc77c6b34039173e2bbd6aa7
+
+## Post-implementation security review (Claude, 2026-11-13)
+
+security-reviewer: **MERGE-OK** — no HIGH.
+- **M1 — fixed before merge** (`64c61a3` [red] → green): `mask_url_userinfo` cut the authority at the first `/ ? #`, so base64 registry tokens (`https://bot:ab/cd+..==@registry/…`) in image-pull event messages and describe values were not masked. Userinfo now ends at the LAST `@` before the first whitespace/quote (over-masking a path containing `@` is the safe failure).
+- **LOW follow-ups:** L1 each of ≤ 500 items decodes as a full `Event` incl. `managedFields`/`FieldsV1(Value)` (~60–130× amplification inside the 2 MiB cap) — decode a narrow struct and skip the rest with `IgnoredAny`; fix the "never a Value tree" comments. L2 add U+206A–206F, tag chars U+E0000–E007F, VS U+FE00–FE0F, U+034F, U+3164 to the U+FFFD set (ASCII smuggling if fed to MCP/LLM). L3 disable Refresh/Retry while an events load is pending (or a backend in-flight cap). L4 tests: > 500 items via fake server (`truncated`), `apiVersion` mismatch.
