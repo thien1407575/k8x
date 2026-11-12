@@ -42,7 +42,7 @@ FORBIDDEN: ghi kubeconfig / current-context (DECISIONS #29); `std::env::set_var`
 - [x] 5. `k8x-app`: `state.rs` → `cluster_connect` (command rules 1–7) → `cluster_connect_cancel` → `stop_window_connects` + hook `lib.rs`; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts`
 - [x] 6. UI: `authWait.ts` 3/3 → `api.connect`/`cancelConnect` 5/5 → `App.tsx` (wiring 1–9) `App.authwait` 9/9; `App.test` / `App.live` / `App.shell*` xanh **không sửa**
 - [x] 7. `just check` · `just ui-check` · `BASE_REF=f4b2c29 just guard` (Zone A chỉ trong `crates/k8x-kube/src/auth/**` + `client.rs` — branch `ai/cc/*`)
-- [ ] 8. `security-reviewer` (Zone A: exec plugin + thông điệp lỗi + limiter + cleanup window) → xử lý finding
+- [x] 8. `security-reviewer` (Zone A: exec plugin + thông điệp lỗi + limiter + cleanup window) → xử lý finding — MERGE-OK (LOW-1..4 follow-ups, design-review.md)
 - [ ] 9. Evidence EVD-cs-18b-1…3 vào `openspec/changes/cs-18b-auth-wait/evidence/` (design.md §Evidence plan; dùng **bản sao** `.tmp/kubeconfig`, không `~/.kube`)
 
 ## Verification
@@ -77,5 +77,5 @@ Fixture fake plugin đã được probe thật trên Windows (script tạm, khô
 - [x] `just check`, `just ui-check`, `just guard` xanh; bindings không drift
 - [x] Không thông điệp lỗi / log nào chứa argv/env/stdout/stderr/token của plugin (test marker + review)
 - [x] Không dependency mới; không `unsafe`/`unwrap`/`expect`/`panic!` ngoài test; kubeconfig chỉ đọc
-- [ ] `security-reviewer` MERGE-OK (Zone A) — ghi vào `design-review.md`
+- [x] `security-reviewer` MERGE-OK (Zone A) — ghi vào `design-review.md`
 - [ ] Evidence EVD-cs-18b-1…3; PR có AI disclosure

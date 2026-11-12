@@ -21,3 +21,14 @@ Q1 connect-only auth-wait (refresh re-login = follow-up) · Q2 no `interactive_m
 
 VERDICT: APPROVED
 Reviewed-Commit: cfcc3ed4f1bb8680ce35a2bf264bd42ad44d9617
+
+## Post-implementation — security review (Claude, 2026-11-12)
+
+`security-reviewer` on `f4b2c29..40c4034`: **MERGE-OK** — no Critical/High/Medium. Verified: every `kube::Error::Auth(_)` (incl. `_` arm) and `JoinError` map to static rows; non-Auth passthrough (≤ 160 chars, char-safe) cannot carry plugin output/tokens in kube-client 5.0.0; limiter/permit/timeout semantics; `finish`+insert under one lock; no lock cycle; teardown on reload/destroy; kubeconfig read-only; old leaking `format!("{e}")` path removed (CLI fixed too). Implementer deviations accepted: ContextPicker rendered after contexts settle (test race), no-plugin timeout wording, `JoinError` wording.
+
+Follow-ups (LOW, not blocking):
+- **LOW-1** Cancel then immediate re-pick of the same context can cancel the new attempt (cancel not awaited; `cancel` not ticket-scoped) → await the cancel promise before reconnecting the same name, or ticket-scope cancel.
+- **LOW-2** an attempt that already committed when the UI cancels leaves an idle connection registered → call `disconnect(id)` on an abandoned connect result (joins the Q6 connection-cleanup follow-up).
+- **LOW-3** `events.clusterConnectProgress.listen` is the global listener (target Any) — switch to the window-scoped variant; same for `watch-batch` (more sensitive) in one follow-up.
+- **LOW-4** harden the passthrough with an allow-list / static rows for `RustlsTls` + `InferConfig`; re-audit on any kube bump.
+- **INFO** limiter also gates non-plugin builds (by design); revisit if 4 abandoned plugins block token contexts in practice.
