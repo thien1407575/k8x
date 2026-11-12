@@ -13,8 +13,8 @@
 
 pub mod commands;
 pub mod connect;
-pub mod inspect;
 pub mod discovery;
+pub mod inspect;
 pub mod ipc_error;
 pub mod logs;
 pub mod metrics;
