@@ -341,8 +341,12 @@ pub(crate) fn mask_url_userinfo(s: &str) -> std::borrow::Cow<'_, str> {
     while let Some(i) = rest.find("://") {
         let (head, tail) = rest.split_at(i + 3);
         out.push_str(head);
+        // A credential may itself contain '/', '?' or '#' (base64 registry
+        // tokens), so the userinfo ends at the LAST '@' before the first
+        // whitespace or quote — over-masking a path that contains '@' is the
+        // safe failure (security review CS-08b-1 M1).
         let end = tail
-            .find(|c: char| c == '/' || c == '?' || c == '#' || c.is_whitespace())
+            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
             .unwrap_or(tail.len());
         let (authority, after) = tail.split_at(end);
         match authority.rfind('@') {
