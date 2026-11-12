@@ -457,3 +457,14 @@ Theo `openspec/changes/cs-13a-discovery-generic-table/design.md`. CS-13a tách 2
 2. **Không watch `customresourcedefinitions` / refresh nền** — cache 300 s theo connection + refresh thủ công + tự refresh 1 lần khi mở kind không còn trong cache.
 3. **Bảng generic là snapshot + phân trang** (500/trang, tự trang tới 2 000 — UXR-10 — rồi "Load more"), không live; freshness "updated Xs ago" + `r` (UXR-19) ở 13a-2.
 4. Thứ tự kết quả tìm kind (dùng chung cho CS-16): khớp đúng (kind/plural/singular/short name/`plural.group`) → prefix → group → substring; hoà thì built-in trước, rồi theo kind, rồi group; kind trùng tên hiện `Kind (group)` (UXR-27 #6). Ngân sách < 50 ms/truy vấn trên 3 000 kind (test).
+
+## 19. Cập nhật CS-08b-1 — Inspector pod: mục Events (Claude planner, 2026-11-13)
+
+> Đánh số: §17 = CS-17, §18 dành cho CS-13a-1 (đang chờ đánh số lại) — mục này lấy §19; đánh lại khi rebase nếu thứ tự merge khác.
+
+Chốt theo `openspec/changes/cs-08b-inspector-events/design.md` (không đổi enum kind, không đổi `shellStore`, **không sửa `App.tsx`**):
+
+1. **Mục Events** nằm **trong** activity `inspector` của pod (§5.2 "Describe + Events"), dưới nội dung describe; chỉ tải **sau** khi snapshot describe hiện lần đầu (describe lỗi / target lạ ⇒ không gọi events). `Refresh` của inspector tải lại **cả** describe và events; nhãn "Fetched … · source: kube API" (DECISIONS #30) áp dụng chung.
+2. **Dòng event** (mới nhất trước): loại (`Warning` = icon `⚠` + chữ + tone warn — không chỉ màu, D3), reason, tuổi kiểu kubectl (`2m (x12 over 1h)`), `from <source>`, message — tất cả text-only qua sanitize (§9).
+3. **Trạng thái §7 riêng cho mục:** loading (chỉ lần đầu; reload giữ danh sách cũ) · `error:*` (reason — hint, nút Retry **riêng** chỉ tải lại events; describe vẫn hiện) · rỗng ("No events found — Kubernetes keeps events for about 1 hour by default.") · cắt ("Showing the newest N events.").
+4. **Không live** (snapshot); live events khi có `resource_watch {gvr}` (CS-13a). Volumes/mounts/probes/tolerations/nodeSelector/copy-name = **CS-08b-2**.
