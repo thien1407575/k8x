@@ -1,0 +1,90 @@
+# EVD-cs-08a-1 (file EVD-cs-08a-row-keys-describe-1) — Screenshot: pods row selected (↑↓) + inspector in the right zone (CrashLoop/OOMKilled pod: QoS, requests/limits with cpu limit "—", OOMKilled badge, secret env refs, "Fetched … · source: kube API")
+# Captured: 2026-11-12 · Windows 11 · worktree cs-08 · branch ai/oc/cs-08-describe-inspector
+# STATUS: MANUAL CHECK NEEDED — the implementation sandbox has no GUI capture tooling
+#   (no screenshot/recording tool, no Playwright/Puppeteer in ui/ devDependencies and new
+#   dependencies are forbidden; binaries are never committed to git — 04-evidence.md).
+#   tasks.md §Verification itself marks EVD-1..2 "thủ công" (manual). Same precedent as
+#   EVD-cs-18a-shell-foundation-1 and EVD-cs-06b-1-filter-kubectl-1 (both merged).
+#   A human with a desktop must capture per the script below and attach the image to the
+#   PR before merge (PRINCIPLES E1: no evidence → no merge). All machine-verifiable
+#   backing was captured for real (see §Automated backing and EVD-cs-08a-3).
+# NOTE: step 8 (App wiring) is functionally complete in the worktree but UNCOMMITTED,
+#   pending the architect ruling on the frozen zone-render conflict (tasks.md BLOCKED
+#   note, 2 App.inspector tests). The capture below runs that working-tree state; the
+#   2 blocked tests do not affect any behaviour shown here (they assert empty-zone DOM
+#   presence only).
+
+## Planned artifact
+Screenshot (WebP ≤500KB preferred), real desktop app on the kind fixture cluster
+(window chrome visible), dark theme. Caption (English):
+"Row selection + pod inspector: ↑↓ selects a pods row; Enter opens the pinned inspector
+tab in the right sidebar — describe snapshot with QoS, requests/limits (unset cpu limit
+shows —), OOMKilled badge (text + icon), Secret env as reference only, and the
+'Fetched HH:MM:SS · source: kube API' provenance label."
+
+## Capture script A — desktop app on kind (tasks.md §Verification; design.md Evidence plan)
+1. Cluster: `just kind-up` (already running in this session: kind k8x-test,
+   kindest/node:v1.33.12, kubeconfig ./.tmp/kubeconfig).
+2. Fixture pod with CrashLoopBackOff (and optionally OOMKilled) in `default`:
+     KUBECONFIG=.tmp/kubeconfig kubectl run crashloop-demo --image=busybox:1.36 --restart=Always -- sh -c "exit 1"
+     # OOMKilled variant (memory-limited hog; wait for OOMKilled restart):
+     KUBECONFIG=.tmp/kubeconfig kubectl run oom-demo --image=busybox:1.36 --restart=Never \
+       --overrides='{"spec":{"containers":[{"name":"oom-demo","image":"busybox:1.36","command":["sh","-c","tail /dev/zero"],"resources":{"limits":{"memory":"16Mi"}}}]}}'
+   (Fixture cluster only — never a real environment; mask nothing else: kind hostnames
+   are fixture data per 04-evidence.md.)
+3. Build + run:
+     pnpm -C ui build
+     KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app
+4. In the app: context picker → `kind-k8x-test` → Pods tab goes live.
+5. Focus the grid (click a row or Tab to it), press ↑↓ — the selected row is tinted
+   (token accent) and `aria-selected`; keep the CrashLoop/OOM pod selected.
+6. Press Enter — inspector tab `Inspector · pod/<name>` opens in zone-right; focus
+   stays on the grid. Screenshot with BOTH the selected row and the inspector visible.
+7. Verify in the inspector (design.md EVD-1 checklist):
+     - summary: status (CrashLoopBackOff/OOMKilled state), QoS class, node, pod IP,
+       controlled-by, service account;
+     - requests/limits shown raw; an unset limit renders "—" (never 0);
+     - OOMKilled badge = text + icon (not color alone — D3) on the OOM container;
+     - env: Secret entries as `secret <name>/<key>` references only; sensitive literal
+       names show ***REDACTED***;
+     - provenance label `Fetched HH:MM:SS · source: kube API` (DECISIONS #30);
+     - Refresh button present (snapshot, not a watch).
+8. Cleanup: KUBECONFIG=.tmp/kubeconfig kubectl delete pod crashloop-demo oom-demo --ignore-not-found
+9. Save as EVD-cs-08a-1.webp/.png, attach to the PR (GitHub asset — never commit the
+   binary; curated ≤500KB WebP in docs/assets/ is the only git exception, and docs/assets
+   is outside this change's allowed files).
+
+## Capture script B — mock mode fallback (exact OOM fixture, no cluster needed)
+1. `pnpm -C ui dev` → open the browser URL (statusbar shows the `mock data` chip).
+2. Context picker → `prod-eu-west` → pods table (10 MOCK_PODS, namespace checkout).
+3. Select row `checkout-api-7d9f8b6c4-x2k9p` (↑↓ or click), press Enter (or d).
+   MOCK_POD_DESCRIBE for this pod pins every EVD-1 item: status CrashLoopBackOff,
+   QoS Burstable, requests cpu 250m / memory 256Mi, limits memory 512Mi ONLY
+   (cpu limit must render "—"), lastState terminated OOMKilled exit 137 → OOMKilled
+   badge, env DB_PASSWORD=***REDACTED*** (redacted:true), DB_USER = secret
+   db-creds/username, envFrom `all keys of secret api-secrets`, annotation
+   `vault.example.com/api-token` redacted, last-applied-configuration omitted (2048 bytes).
+4. Screenshot as in A6–A7 (browser window chrome visible). Mock mode is fixture data
+   (design.md Evidence plan mask rule: "chỉ cluster kind/fixture").
+
+## Automated backing (real output, this branch — evidence complements, never replaces tests)
+$ pnpm -C ui exec vitest run src/App src/components/PodsTable   (2026-11-12, worktree state)
+  Test Files  1 failed | 11 passed (12)
+       Tests  2 failed | 83 passed (85)
+  The only 2 failures = the frozen zone-render conflict (App.inspector.test.tsx:165,183,
+  tasks.md BLOCKED note — awaiting architect ruling; NOT a behaviour regression).
+  Green suites covering everything the screenshot shows:
+    ✓ src/components/PodsTable.select.test.tsx (12 tests) — selection, ↑↓/PgUp/PgDn/
+      Home/End, aria-selected/activedescendant, hint, Enter-on-Logs-button guard
+    ✓ src/components/inspector/InspectorView.test.tsx (14 tests) — summary/QoS/
+      requests-limits "—"/OOM badge/env refs/conditions/labels/annotations/
+      last-applied size/fetched label/skeleton/error/retry/refresh/stale
+    ✓ src/App.inspector.test.tsx — 6/8: Enter opens pinned right-zone tab + focus stays
+      on grid; d re-focuses same tab + moves focus; l opens bottom logs; stale on
+      context switch; / and r work with grid focus
+    ✓ src/lib/table/rowKeys.test.ts (8), selection.test.ts (8),
+      src/lib/inspect/inspect.test.ts (7), src/lib/api.describe.test.ts (5)
+$ just it "-E 'binary(describe)'"   (kind k8x-test, K8X_E2E=1, KUBECONFIG=.tmp/kubeconfig)
+  PASS e2e_describe_kube_system_pod — real GET pod on the fixture apiserver
+  Summary: 23 tests run: 23 passed, 0 skipped (full log: EVD-cs-08a-3)
+$ pnpm -C ui build → ✓ 66 modules transformed, built in 1.16s (exit=0)

@@ -1,0 +1,70 @@
+# EVD-cs-08a-2 (file EVD-cs-08a-row-keys-describe-2) — Video ≤90s: ↑↓ select → Enter (focus stays on table) → d (focus into inspector) → l (logs bottom) → s/y/Shift+F (not-available hints) → / (filter)
+# Captured: 2026-11-12 · Windows 11 · worktree cs-08 · branch ai/oc/cs-08-describe-inspector
+# STATUS: MANUAL CHECK NEEDED — the implementation sandbox has no GUI/recording tooling
+#   (same reasons as EVD-cs-08a-1; rule 8: no helper scripts for hard Windows automation;
+#   binaries never committed — 04-evidence.md). A human must record per the script below
+#   and attach the video to the PR before merge. Precedent: EVD-cs-18a-shell-foundation-1,
+#   EVD-cs-06b-1-filter-kubectl-1 (both merged with this status).
+# NOTE: runs the worktree state with step-8 wiring complete-but-uncommitted (BLOCKED
+#   ruling pending — see tasks.md). The 2 blocked tests assert empty-zone DOM presence
+#   only; every interaction below is covered by green acceptance tests.
+
+## Planned artifact
+Video (mp4/webm/gif, ≤90s), mock mode `pnpm -C ui dev` (no Tauri, no network) or the
+desktop app on kind (EVD-1 script A), dark theme. Caption (English):
+"UXR-5 row keys: ↑↓ moves the keyed selection; Enter opens the pinned inspector keeping
+focus on the table; d moves focus into the same inspector tab; l opens logs in the bottom
+panel; s/y/Shift+F show 4-second 'not available yet' hints and open nothing; / still
+focuses the filter while the grid has focus."
+
+## Recording script (design.md Evidence plan EVD-2; feature.md B4/B5, ui-ux §7)
+1. `pnpm -C ui dev` → browser URL → context picker → `prod-eu-west` (mock: 10 pods,
+   namespace checkout). Start recording (Windows: Win+G / Xbox Game Bar, or OBS).
+2. Click a row (or Tab into the grid) → press ↓ then ↑ a few times:
+   selection tint moves row by row; the grid shows the focus ring; the pods view stays
+   live (statusline unchanged — selection never resubscribes).
+3. Press Enter on `checkout-api-7d9f8b6c4-x2k9p`:
+   tab `Inspector · pod/checkout-api-7d9f8b6c4-x2k9p` appears in zone-right, selected;
+   describe snapshot loads; DOM focus STAYS on the grid (focus ring still on the table;
+   press ↓ once to show browsing continues without touching the inspector).
+4. Press d:
+   SAME tab (no second tab — dedupe); focus moves INTO the inspector region
+   (inspector-view focus ring). Show the OOMKilled badge + "Fetched … · source: kube API".
+5. Press l (after clicking back into the grid / re-focusing it):
+   tab `Logs · pod/checkout-api-7d9f8b6c4-x2k9p` opens in zone-bottom and streams
+   (same behaviour as the row's Logs button — CS-15).
+6. Back in the grid, press s, then y, then Shift+F, one at a time:
+   hint bar under the grid (role="status") shows EXACTLY, in order:
+     "Shell (s) is not available yet"
+     "YAML (y) is not available yet"
+     "Port forward (Shift+F) is not available yet"
+   No tab opens, no request. Hold ~4s on one hint to show it auto-expires
+   (ROW_HINT_MS = 4000 — feature B4 timer, untested by vitest, MUST be shown here).
+7. Press / while the grid has focus → the filter input takes focus (type nothing);
+   press Escape or click back into the grid, press r → the view refreshes
+   (resubscribes; statusline blips) — both keys still work with grid focus.
+8. Stop recording (≤90s total; trim if needed). Save as EVD-cs-08a-2.mp4/.webm and
+   attach to the PR (GitHub asset — never commit the binary to git).
+
+## Automated backing (real output, this branch)
+$ pnpm -C ui exec vitest run src/App src/components/PodsTable   (2026-11-12)
+  Tests  2 failed | 83 passed (85) — the 2 failures are ONLY the frozen zone-render
+  conflict (App.inspector.test.tsx:165,183 — BLOCKED, architect ruling pending).
+  Every step above is pinned by green tests:
+    ✓ App.inspector "the pods grid is keyboard-selectable (↑↓)"
+    ✓ App.inspector "Enter opens a pinned inspector tab in the right zone and keeps
+      focus on the table" (also: pods tab stays live, exactly 1 subscription)
+    ✓ App.inspector "d opens (or re-focuses) the same inspector tab and moves focus
+      into it" (1 tab, focus = inspector-view)
+    ✓ App.inspector "l opens the logs of the selected pod in the bottom zone (same as
+      the Logs button)" (startLogs args pinned)
+    ✓ App.inspector "s / y / Shift+F show a not-available hint and open nothing" —
+      hint TEXT pinned; the empty-zone assertions in this test are the blocked part
+    ✓ App.inspector "no destructive or chord key does anything on a selected row" —
+      Delete/Ctrl+D/Ctrl+K/g no-op pinned; empty-zone assertions = blocked part
+    ✓ App.inspector "/ and r still work while the grid has focus (tableFocus)"
+    ✓ PodsTable.select.test.tsx (12/12) — hint cleared by next handled key, keys never
+      fire from the Logs button, unhandled keys not prevented
+  Real-webview focus behaviour and the 4s hint timer are the manual parts of this video
+  (feature.md B4/B5 cite EVD-cs-08a-2 for exactly those).
+(Full gate logs: EVD-cs-08a-3.)

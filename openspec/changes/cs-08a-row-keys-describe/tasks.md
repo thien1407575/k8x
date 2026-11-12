@@ -19,7 +19,7 @@ UI (Zone C):
 - `ui/src/index.css` (chỉ token nếu cần — không hex)
 - `openspec/changes/cs-08a-row-keys-describe/**` trừ `design.md` và phần Allowed/READ-ONLY/FORBIDDEN của `tasks.md` (evidence, tick DoD, hiệu chỉnh số test)
 
-Planner / design-gate scope (không phải implementer): `docs/vi/TASKS.md` (dòng CS-08), `docs/vi/design/ipc-contract.md` (§6.3 + §16), `docs/vi/design/ui-shell.md` (§15), `feature.md` + `ui-ux.md` (designer), `design-review.md` (Claude).
+Planner / design-gate scope (không phải implementer): `docs/vi/TASKS.md` (dòng CS-08), `docs/vi/design/ipc-contract.md` (§6.3 + §16), `docs/vi/design/ui-shell.md` (§16), `feature.md` + `ui-ux.md` (designer), `design-review.md` (Claude).
 
 READ-ONLY (acceptance tests — không sửa, không skip; test-integrity chặn):
 - `crates/k8x-kube/tests/describe.rs`, `crates/k8x-core/tests/wire_describe.rs`
@@ -56,9 +56,20 @@ export CARGO_TARGET_DIR=…/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2
 > (`App.tsx:1399-1400`) nằm ngoài 5 điểm nối dây (design.md §"App wiring"); acceptance tests là READ-ONLY ⇒ dừng,
 > bàn giao planner/architect (01-workflow.md rule 3). Wiring `App.tsx` đã hoàn tất về chức năng (App 60/62 — chỉ 2
 > test mâu thuẫn đỏ, mọi assertion hint/inspect khác xanh), để **uncommitted** trong worktree chờ quyết định.
+>
+> **Vòng sửa 1 (2026-11-12, verifier FAIL):** vẫn chưa có ruling (đã kiểm mọi branch + DECISIONS.md + ui-shell §16
+> + feature §9). Giữ nguyên trạng thái escalate theo finding MAJOR. Đã sửa trong wiring uncommitted: nhận diện grid
+> bằng class ngữ nghĩa `pods-grid` (PodsTable interactive) thay `data-testid` trong `onViewKeyDown` (finding MINOR;
+> testid vẫn giữ cho test; App+PodsTable 83/85 — chỉ 2 test BLOCKED đỏ). Evidence EVD-1…3 đã có (EVD-3 log thật;
+> EVD-1/2 manual-check-needed + quy trình chụp/quay theo tiền lệ cs-18a/cs-06b-1).
 - [ ] 9. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(describe)'"` (filter trần `describe` khớp theo tên test, không theo binary — dùng `-E`)
+  > Đã chạy vòng sửa 1 (2026-11-12, log thật trong EVD-3): `just check` exit=0 (240/240) · `just guard` exit=0
+  > (zoneA=0, test-integrity OK, 0 finding dependency) · `just it "-E 'binary(describe)'"` exit=0 (23/23, e2e thật
+  > trên kind k8x-test đang chạy — không cần `kind-up` lại) · `just ui-check` exit=1: tsc+eslint xanh, vitest
+  > **427/429** — chỉ 2 test BLOCKED ở bước 8. Chưa tick vì ui-check chưa xanh toàn bộ (chờ ruling).
 - [ ] 10. `security-reviewer` (Zone B: IPC đọc object untrusted, quy tắc Secret, sanitize lên DOM)
-- [ ] 11. Evidence EVD-cs-08a-1…3 vào `openspec/changes/cs-08a-row-keys-describe/evidence/`
+  > Vai trò reviewer (Claude) — implementer không tự chạy; chờ review trước merge (như cs-06b-1 bước 11).
+- [x] 11. Evidence EVD-cs-08a-1…3 vào `openspec/changes/cs-08a-row-keys-describe/evidence/` (EVD-3 output thật; EVD-1/2 = "manual check needed" + quy trình chụp/quay — sandbox không có GUI capture, không thêm dependency Playwright; tiền lệ cs-18a/cs-06b-1)
 
 ## Verification
 
@@ -102,10 +113,14 @@ Tổng: **Rust 240 test (24 đỏ)** · **UI 349 test (49 đỏ)**. Sau implemen
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 240/240, UI 349/349)
+- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 240/240, UI 429/429)
+  > Rust 240/240 ✓; UI 427/429 — 2 test còn lại = mâu thuẫn đóng băng BLOCKED bước 8 (chờ ruling), không phải regression.
 - [ ] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
-- [ ] `bindings.ts` không drift; `ipc-contract.md` §16 khớp shape thực tế (implementer báo nếu lệch)
-- [ ] Không dependency mới; không chạm file ngoài danh sách
-- [ ] `just it "-E 'binary(describe)'"` xanh trên kind (EVD-3)
+  > check ✓ · guard ✓ (zoneA=0, test-integrity OK) · ui-check: tsc+eslint ✓, vitest 427/429 (2 BLOCKED) — EVD-3.
+- [x] `bindings.ts` không drift; `ipc-contract.md` §16 khớp shape thực tế (implementer báo nếu lệch)
+  > `git diff ui/src/lib/bindings.ts` = 0 dòng sau regen; §16 khớp (shape test wire_describe xanh).
+- [x] Không dependency mới; không chạm file ngoài danh sách
+- [x] `just it "-E 'binary(describe)'"` xanh trên kind (EVD-3)
 - [ ] `security-reviewer` đã chạy; finding HIGH/MEDIUM đã sửa
 - [ ] Evidence EVD-cs-08a-1…3; PR template (Zone B+C, AI disclosure)
+  > EVD-1…3 đã commit (EVD-1/2 manual-check-needed theo tiền lệ); PR template chờ mở PR.

@@ -1,0 +1,133 @@
+# EVD-cs-08a-3 (file EVD-cs-08a-row-keys-describe-3) — Real gate logs: just check · just ui-check · BASE_REF=ai/cc/p1-integration just guard · just it "-E 'binary(describe)'" (kind) · pnpm -C ui build
+# Captured: 2026-11-12 ~23:15–23:25 (+07) · Windows 11 · worktree cs-08 · branch ai/oc/cs-08-describe-inspector
+# Env: CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2
+#      rustc 1.99.1 · just 1.59.0 · pnpm 12.18.0 · kind k8x-test (kindest/node:v1.33.12) up, kubeconfig ./.tmp/kubeconfig
+# State: HEAD d04c9e9 + uncommitted step-8 App wiring (BLOCKED ruling pending, tasks.md)
+#      + semantic `pods-grid` class fix (verifier round-1 MINOR) in the same uncommitted wiring.
+#
+# SUMMARY (honest):
+#   just check   exit=0  — fmt OK · clippy -D warnings OK · nextest 240/240 · cargo-deny OK
+#   just ui-check exit=1 — tsc OK · eslint OK · vitest 427/429: the ONLY 2 failures are
+#                 App.inspector.test.tsx:165,183 = the frozen zone-render conflict with
+#                 B93/CS-18a (tasks.md BLOCKED note). Escalated to planner/architect;
+#                 implementer MUST NOT edit acceptance tests or the zone-render condition
+#                 (00-rules; design.md §App wiring limits). NOT an implementation regression.
+#   just guard   exit=0  — zoneA=0 · zoneB=6 (expected files) · test-integrity: OK
+#                 (0 manifest-dependency findings — this change adds no dependencies)
+#   just it      exit=0  — 23/23 incl. e2e_describe_kube_system_pod on real kind (K8X_E2E=1)
+#   ui build     exit=0  — production bundle builds
+
+## 1) just check → exit=0
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-08\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.75s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.29s
+ Nextest run ID 9e7c4ccc-3e29-4d21-a436-9c4f7f4cd8df with nextest profile: default
+    Starting 240 tests across 36 binaries
+        PASS [   0.033s] (  1/240) k8x-cli::bin/k8x commands::tests::contexts_rejects_unknown_flag
+        [... 238 more PASS lines ...]
+        PASS [   2.330s] (240/240) k8x-kube::auth_wait dropping_the_future_abandons_the_wait_and_the_limiter_tracks_the_running_plugin
+     Summary [   3.754s] 240 tests run: 240 passed (1 leaky), 0 skipped
+cargo deny check
+[... pre-existing duplicate-crate warnings (base64 etc.) — non-fatal, unchanged by this change ...]
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+## 1b) BINDINGS-NO-DRIFT (tasks.md step 4) — after `just check` regenerated bindings:
+$ git diff ui/src/lib/bindings.ts | wc -l
+0        (content identical; only the known Windows LF/CRLF working-copy warning)
+
+## 2) just ui-check → exit=1 (2 frozen-conflict tests only)
+$ just ui-check
+pnpm -C ui exec tsc --noEmit          # passed, no output
+pnpm -C ui lint
+$ eslint .                             # passed, no output
+pnpm -C ui test --run
+$ vitest --run
+ ✓ src/components/inspector/InspectorView.test.tsx (14 tests) 645ms
+ ✓ src/components/PodsTable.select.test.tsx (12 tests) 587ms
+ ✓ src/lib/api.describe.test.ts (5 tests) 13ms
+ ✓ src/lib/table/rowKeys.test.ts (8 tests) 9ms
+ ✓ src/lib/table/selection.test.ts (8 tests) 5ms
+ ✓ src/lib/inspect/inspect.test.ts (7 tests) 4ms
+ ✓ src/App.shell.test.tsx (14 tests) 2888ms
+ ✓ src/App.logs.test.tsx (7 tests) 1953ms
+ [... all 46 other files green — every pre-existing CS-05/06/15/18a/18b/06b test unchanged ...]
+ ❯ src/App.inspector.test.tsx (8 tests | 2 failed) 1427ms
+   × App — row keys + inspector (CS-08a) > s / y / Shift+F show a not-available hint and open nothing
+   × App — row keys + inspector (CS-08a) > no destructive or chord key does anything on a selected row
+ FAIL  src/App.inspector.test.tsx > ... > s / y / Shift+F show a not-available hint and open nothing
+TestingLibraryElementError: Unable to find an element by: [data-testid="zone-right"]
+ ❯ zone src/App.inspector.test.tsx:80:57
+ ❯ tabsIn src/App.inspector.test.tsx:81:59
+ ❯ src/App.inspector.test.tsx:165:12
+ [second failure identical at src/App.inspector.test.tsx:183:12 — zone-right/zone-bottom
+  absent while empty, per B93 frozen render rule; see tasks.md BLOCKED note]
+ Test Files  1 failed | 46 passed (47)
+      Tests  2 failed | 427 passed (429)
+error: recipe `ui-check` failed on line 30 with exit code 1
+exit=1
+
+## 3) BASE_REF=ai/cc/p1-integration just guard → exit=0
+$ BASE_REF=ai/cc/p1-integration just guard
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/oc/cs-08-describe-inspector base=ai/cc/p1-integration changed=31 zoneA=0 zoneB=6
+  [B] crates/k8x-app/src/inspect.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-core/tests/wire_describe.rs
+  [B] crates/k8x-kube/src/describe.rs
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/tests/describe.rs
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+exit=0
+# No "manifest dependency" findings: design.md freezes "Deps mới: không" and no
+# Cargo.toml/package.json/lockfile was touched.
+
+## 4) just it "-E 'binary(describe)'" → exit=0 (kind k8x-test, real apiserver)
+$ just it "-E 'binary(describe)'"
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-08/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'binary(describe)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.79s
+ Nextest run ID e9396b6c-ae6c-4b31-8116-f3f47de9f1bd with nextest profile: integration
+    Starting 23 tests across 1 binary (35 binaries skipped)
+        PASS [   0.042s] ( 1/23) k8x-kube::describe frozen_constants
+        PASS [   0.058s] ( 2/23) k8x-kube::describe list_caps_set_truncated
+        PASS [   0.068s] ( 3/23) k8x-kube::describe e2e_describe_kube_system_pod
+        PASS [   0.073s] ( 4/23) k8x-kube::describe annotations_sensitive_values_redacted_and_last_applied_dropped
+        PASS [   0.084s] ( 5/23) k8x-kube::describe env_sources_are_references_only
+        PASS [   0.095s] ( 6/23) k8x-kube::describe invalid_names_make_zero_requests
+        PASS [   0.111s] ( 7/23) k8x-kube::describe containers_order_kinds_and_state
+        PASS [   0.130s] ( 8/23) k8x-kube::describe forbidden_maps_to_rbac_hint_without_body
+        PASS [   0.134s] ( 9/23) k8x-kube::describe minimal_pod_has_empty_optionals
+        PASS [   0.147s] (10/23) k8x-kube::describe no_secret_marker_ever_serialized
+        PASS [   0.179s] (11/23) k8x-kube::describe gets_the_pod_and_describes_it
+        PASS [   0.150s] (12/23) k8x-kube::describe not_found_maps_without_body
+        PASS [   0.144s] (13/23) k8x-kube::describe oom_killed_flag_from_last_or_current_state
+        PASS [   0.141s] (14/23) k8x-kube::describe ports_are_listed
+        PASS [   0.148s] (15/23) k8x-kube::describe qos_classes_and_unknown_values
+        PASS [   0.148s] (16/23) k8x-kube::describe requests_and_limits_raw_quantities_sorted
+        PASS [   0.150s] (17/23) k8x-kube::describe sanitize_text_replaces_controls_and_bidi
+        PASS [   0.146s] (18/23) k8x-kube::describe sanitize_text_truncates_on_char_boundary_with_marker
+        PASS [   0.135s] (19/23) k8x-kube::describe status_matches_pods_table_column
+        PASS [   0.145s] (20/23) k8x-kube::describe summary_fields
+        PASS [   0.144s] (21/23) k8x-kube::describe undecodable_body_is_a_static_error
+        PASS [   0.119s] (22/23) k8x-kube::describe untrusted_strings_are_sanitized_and_capped
+        PASS [   0.477s] (23/23) k8x-kube::describe hung_server_times_out
+     Summary [   0.478s] 23 tests run: 23 passed, 0 skipped
+exit=0
+# e2e_describe_kube_system_pod ran with K8X_E2E=1 against the real kind apiserver:
+# ClusterConnection::connect → list kube-system (limit 1) → describe_pod (GET pod).
+
+## 5) pnpm -C ui build → exit=0 (production bundle, backing EVD-1/2)
+$ pnpm -C ui build
+vite v7.3.7 building client environment for production...
+✓ 66 modules transformed.
+dist/index.html                   0.40 kB │ gzip:   0.27 kB
+dist/assets/index-eQBg_FF2.css   20.44 kB │ gzip:   5.00 kB
+dist/assets/index-BOmwrUF4.js   363.97 kB │ gzip: 112.77 kB
+✓ built in 1.16s
+exit=0
