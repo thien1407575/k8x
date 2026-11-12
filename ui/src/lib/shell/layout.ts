@@ -8,9 +8,8 @@
  * bounds every string and count, and falls back to the initial state.
  * Frozen contract: openspec/changes/cs-18a-shell-foundation/design.md.
  */
-import type { ActivityKind, ZoneId } from "./activity";
-import type { ShellState } from "./shellStore";
-import { initialShellState } from "./shellStore";
+import { ACTIVITY_KINDS, ZONES, type Activity, type ActivityKind, type ZoneId } from "./activity";
+import { MAX_TABS_PER_ZONE, initialShellState, tabsOf, type ShellState } from "./shellStore";
 
 export const LAYOUT_VERSION = 1;
 /** Max chars of a restored `clusterId` / `namespace` (DNS-1123 ceiling). */
@@ -34,17 +33,106 @@ export type LayoutSnapshot = {
 };
 
 export function snapshotLayout(state: ShellState): LayoutSnapshot {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void state;
+  const pinned: LayoutTab[] = [];
+  for (const zone of ZONES) {
+    for (const activity of tabsOf(state, zone)) {
+      // Only pinned tabs survive a restart (ui-shell §3 "Pin (D8)"); ids and
+      // live session ids are runtime-only and never persisted.
+      if (!activity.pinned) continue;
+      pinned.push({
+        kind: activity.kind,
+        clusterId: activity.clusterId,
+        namespace: activity.namespace,
+        target: activity.target,
+        zone,
+      });
+    }
+  }
   return {
     version: LAYOUT_VERSION,
-    zones: { main: { visible: true }, bottom: { visible: true }, right: { visible: true } },
-    pinned: [],
+    zones: {
+      main: { visible: state.zones.main.visible },
+      bottom: { visible: state.zones.bottom.visible },
+      right: { visible: state.zones.right.visible },
+    },
+    pinned,
   };
 }
 
+// --- untrusted-input guards (never throw, never spread the input) -----------
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isActivityKind(value: unknown): value is ActivityKind {
+  return typeof value === "string" && (ACTIVITY_KINDS as readonly string[]).includes(value);
+}
+
+function isZoneId(value: unknown): value is ZoneId {
+  return typeof value === "string" && (ZONES as readonly string[]).includes(value);
+}
+
+/** A bounded non-empty name (`clusterId` / `namespace`), or `null`. */
+function readName(value: unknown): string | null {
+  return typeof value === "string" && value.length >= 1 && value.length <= MAX_LAYOUT_NAME_LEN ? value : null;
+}
+
+/** A bounded, possibly empty `target`, or `null`. */
+function readTarget(value: unknown): string | null {
+  return typeof value === "string" && value.length <= MAX_LAYOUT_TARGET_LEN ? value : null;
+}
+
+/** Zone visibility: a real boolean, else the visible default. */
+function readVisible(value: unknown): boolean {
+  return isRecord(value) && typeof value.visible === "boolean" ? value.visible : true;
+}
+
 export function restoreLayout(raw: unknown): ShellState {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void raw;
-  return initialShellState();
+  const initial = initialShellState();
+  if (!isRecord(raw) || raw.version !== LAYOUT_VERSION) return initial;
+  const entries = raw.pinned;
+  if (!Array.isArray(entries)) return initial;
+
+  // Fields are copied one by one: the input is file content and must never be
+  // spread into state (prototype-pollution / unexpected-field guard).
+  const activities: Record<string, Activity> = {};
+  const tabs: Record<ZoneId, string[]> = { main: [], bottom: [], right: [] };
+  const recency: string[] = [];
+  let nextId = initial.nextId;
+
+  for (const entry of entries) {
+    if (!isRecord(entry)) continue;
+    const kind = entry.kind;
+    const zone = entry.zone;
+    if (!isActivityKind(kind) || !isZoneId(zone)) continue;
+    const clusterId = readName(entry.clusterId);
+    const namespace = readName(entry.namespace);
+    const target = readTarget(entry.target);
+    if (clusterId === null || namespace === null || target === null) continue;
+    // Overflow beyond the per-zone cap is dropped without consuming an id.
+    if (tabs[zone].length >= MAX_TABS_PER_ZONE) continue;
+
+    const id = `a-${nextId}`;
+    nextId += 1;
+    activities[id] = { id, kind, clusterId, namespace, target, zone, pinned: true, sessionId: null };
+    tabs[zone].push(id);
+    recency.push(id);
+  }
+
+  const zonesRaw = isRecord(raw.zones) ? raw.zones : {};
+  return {
+    activities,
+    zones: {
+      // `main` is always visible (ui-shell §2.2).
+      main: { tabs: tabs.main, active: tabs.main[0] ?? null, visible: true },
+      bottom: { tabs: tabs.bottom, active: tabs.bottom[0] ?? null, visible: readVisible(zonesRaw.bottom) },
+      right: { tabs: tabs.right, active: tabs.right[0] ?? null, visible: readVisible(zonesRaw.right) },
+    },
+    focusedZone: "main",
+    history: [],
+    historyIndex: -1,
+    recency,
+    nextId,
+  };
 }

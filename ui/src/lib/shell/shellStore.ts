@@ -9,7 +9,15 @@
  * Not persisted here — `layout.json` (Zone A, k8x-config) lands in CS-07;
  * `layout.ts` provides the serializable snapshot.
  */
-import type { Activity, ActivityKind, ZoneId } from "./activity";
+import {
+  ACTIVITY_KINDS,
+  ZONES,
+  closeRequiresConfirm,
+  dedupeKey,
+  type Activity,
+  type ActivityKind,
+  type ZoneId,
+} from "./activity";
 
 /** Max tabs per zone (ui-shell §3, §13.9). LRU-evicts unpinned, non-session tabs. */
 export const MAX_TABS_PER_ZONE = 20;
@@ -84,45 +92,292 @@ export function initialShellState(): ShellState {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Internal helpers (design.md §"shellStore semantics"). All pure.
+// ---------------------------------------------------------------------------
+
+function isActivityKind(value: unknown): value is ActivityKind {
+  return typeof value === "string" && (ACTIVITY_KINDS as readonly string[]).includes(value);
+}
+
+function isZoneId(value: unknown): value is ZoneId {
+  return typeof value === "string" && (ZONES as readonly string[]).includes(value);
+}
+
+/** `recency` with `id` moved to the end (most recently focused last). */
+function pushRecency(recency: readonly string[], id: string): readonly string[] {
+  return [...recency.filter((x) => x !== id), id];
+}
+
+/** Shared focus step: activate the tab, show + focus its zone, bump recency. */
+function focusCore(state: ShellState, id: string): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined) return state;
+  const zone = activity.zone;
+  return {
+    ...state,
+    zones: { ...state.zones, [zone]: { ...state.zones[zone], active: id, visible: true } },
+    focusedZone: zone,
+    recency: pushRecency(state.recency, id),
+  };
+}
+
+/** Append `id` to history, dropping the forward branch and the oldest entries. */
+function recordHistory(state: ShellState, id: string): ShellState {
+  if (state.history[state.historyIndex] === id) return state;
+  let history = [...state.history.slice(0, state.historyIndex + 1), id];
+  let historyIndex = history.length - 1;
+  const overflow = history.length - MAX_HISTORY;
+  if (overflow > 0) {
+    history = history.slice(overflow);
+    historyIndex -= overflow;
+  }
+  return { ...state, history, historyIndex };
+}
+
+function withFocus(state: ShellState, id: string): ShellState {
+  return recordHistory(focusCore(state, id), id);
+}
+
+/** The tab of `tabs` that appears latest in `recency` (B35), or `null`. */
+function latestByRecency(recency: readonly string[], tabs: readonly string[]): string | null {
+  let best: string | null = null;
+  let bestRank = Number.NEGATIVE_INFINITY;
+  for (const id of tabs) {
+    const rank = recency.indexOf(id);
+    if (rank > bestRank) {
+      bestRank = rank;
+      best = id;
+    }
+  }
+  return best;
+}
+
+/** Drop `id` from its zone's tab list, re-picking that zone's active tab. */
+function detach(state: ShellState, id: string, zone: ZoneId): ShellState {
+  const zoneState = state.zones[zone];
+  const tabs = zoneState.tabs.filter((x) => x !== id);
+  const active = zoneState.active === id ? latestByRecency(state.recency, tabs) : zoneState.active;
+  return { ...state, zones: { ...state.zones, [zone]: { ...zoneState, tabs, active } } };
+}
+
+/**
+ * Full close primitive (B35/B36): detach + forget activity and recency entry.
+ * History is kept as-is — stale ids are skipped while navigating. Records no
+ * history, so a close fallback never grows the back-stack.
+ */
+function removeActivity(state: ShellState, id: string): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined) return state;
+  const activities: Record<string, Activity> = { ...state.activities };
+  delete activities[id];
+  const detached = detach(state, id, activity.zone);
+  const focusedZone =
+    detached.focusedZone === activity.zone && detached.zones[activity.zone].tabs.length === 0
+      ? "main"
+      : detached.focusedZone;
+  return {
+    ...detached,
+    activities,
+    focusedZone,
+    recency: detached.recency.filter((x) => x !== id),
+  };
+}
+
+/** Least recently focused evictable tab of `zone` (B32), or `null` (B33). */
+function evictableId(state: ShellState, zone: ZoneId): string | null {
+  let victim: string | null = null;
+  let victimRank = Number.POSITIVE_INFINITY;
+  for (const id of state.zones[zone].tabs) {
+    const activity = state.activities[id];
+    if (activity === undefined || activity.pinned || closeRequiresConfirm(activity)) continue;
+    const rank = state.recency.indexOf(id);
+    if (rank < victimRank) {
+      victimRank = rank;
+      victim = id;
+    }
+  }
+  return victim;
+}
+
+/** Make room in `zone` for one more tab; `null` when nothing may be evicted. */
+function withRoom(state: ShellState, zone: ZoneId): ShellState | null {
+  if (state.zones[zone].tabs.length < MAX_TABS_PER_ZONE) return state;
+  const victim = evictableId(state, zone);
+  return victim === null ? null : removeActivity(state, victim);
+}
+
+function openActivity(state: ShellState, action: Extract<ShellAction, { type: "open" }>): ShellState {
+  const request = action.request;
+  const zone = request.zone ?? "main";
+  if (!isActivityKind(request.kind) || !isZoneId(zone)) return state;
+  if (request.clusterId === "" || request.namespace === "") return state;
+  const target = typeof request.target === "string" ? request.target : "";
+
+  if (action.newTab !== true) {
+    const key = dedupeKey({
+      kind: request.kind,
+      clusterId: request.clusterId,
+      namespace: request.namespace,
+      target,
+      zone,
+    });
+    for (const id of Object.keys(state.activities)) {
+      const existing = state.activities[id];
+      if (existing !== undefined && dedupeKey(existing) === key) return withFocus(state, id);
+    }
+  }
+
+  const base = withRoom(state, zone);
+  if (base === null) return state;
+
+  const id = `a-${base.nextId}`;
+  const activity: Activity = {
+    id,
+    kind: request.kind,
+    clusterId: request.clusterId,
+    namespace: request.namespace,
+    target,
+    zone,
+    pinned: request.pinned ?? false,
+    sessionId: request.sessionId ?? null,
+  };
+  return withFocus(
+    {
+      ...base,
+      activities: { ...base.activities, [id]: activity },
+      zones: { ...base.zones, [zone]: { ...base.zones[zone], tabs: [...base.zones[zone].tabs, id] } },
+      nextId: base.nextId + 1,
+    },
+    id,
+  );
+}
+
+function closeAllTabs(state: ShellState, zone: ZoneId | undefined): ShellState {
+  if (zone !== undefined && !isZoneId(zone)) return state;
+  const zones: readonly ZoneId[] = zone === undefined ? ZONES : [zone];
+  const victims: string[] = [];
+  for (const z of zones) {
+    for (const id of state.zones[z].tabs) {
+      const activity = state.activities[id];
+      // Pinned tabs and live sessions survive (B37/B39, W5/W7 fallback).
+      if (activity !== undefined && !activity.pinned && !closeRequiresConfirm(activity)) victims.push(id);
+    }
+  }
+  if (victims.length === 0) return state;
+  return victims.reduce(removeActivity, state);
+}
+
+function moveToZone(state: ShellState, id: string, zone: ZoneId): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined || activity.zone === zone || !isZoneId(zone)) return state;
+  const base = withRoom(state, zone);
+  if (base === null) return state;
+  const detached = detach(base, id, activity.zone);
+  return withFocus(
+    {
+      ...detached,
+      activities: { ...detached.activities, [id]: { ...activity, zone } },
+      zones: { ...detached.zones, [zone]: { ...detached.zones[zone], tabs: [...detached.zones[zone].tabs, id] } },
+    },
+    id,
+  );
+}
+
+function togglePin(state: ShellState, id: string): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined) return state;
+  return { ...state, activities: { ...state.activities, [id]: { ...activity, pinned: !activity.pinned } } };
+}
+
+function toggleZone(state: ShellState, zone: ZoneId): ShellState {
+  // `main` is always visible (ui-shell §2.2).
+  if (zone === "main" || !isZoneId(zone)) return state;
+  const visible = !state.zones[zone].visible;
+  return {
+    ...state,
+    zones: { ...state.zones, [zone]: { ...state.zones[zone], visible } },
+    // Hiding the focused zone falls back to main; showing one never steals focus.
+    focusedZone: !visible && state.focusedZone === zone ? "main" : state.focusedZone,
+  };
+}
+
+/** Nearest history entry in `direction` that still exists and is not focused. */
+function navigateTarget(state: ShellState, direction: -1 | 1): { id: string; index: number } | null {
+  const current = focusedActivity(state)?.id;
+  const matches = (index: number): boolean => {
+    const id = state.history[index];
+    return state.activities[id] !== undefined && id !== current;
+  };
+  if (direction < 0) {
+    for (let j = state.historyIndex - 1; j >= 0; j -= 1) {
+      if (matches(j)) return { id: state.history[j], index: j };
+    }
+    return null;
+  }
+  for (let j = state.historyIndex + 1; j < state.history.length; j += 1) {
+    if (matches(j)) return { id: state.history[j], index: j };
+  }
+  return null;
+}
+
+function navigate(state: ShellState, direction: -1 | 1): ShellState {
+  const target = navigateTarget(state, direction);
+  if (target === null) return state;
+  // Walking history moves focus without pushing a new entry (UXR-14).
+  return { ...focusCore(state, target.id), historyIndex: target.index };
+}
+
 export function shellReducer(state: ShellState, action: ShellAction): ShellState {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void action;
-  return state;
+  switch (action.type) {
+    case "open":
+      return openActivity(state, action);
+    case "focus":
+      return state.activities[action.id] === undefined ? state : withFocus(state, action.id);
+    case "close":
+      return removeActivity(state, action.id);
+    case "closeAll":
+      return closeAllTabs(state, action.zone);
+    case "moveTo":
+      return moveToZone(state, action.id, action.zone);
+    case "togglePin":
+      return togglePin(state, action.id);
+    case "navigateBack":
+      return navigate(state, -1);
+    case "navigateForward":
+      return navigate(state, 1);
+    case "toggleZone":
+      return toggleZone(state, action.zone);
+  }
 }
 
 /** Activities of a zone in tab order. */
 export function tabsOf(state: ShellState, zone: ZoneId): Activity[] {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void state;
-  void zone;
-  return [];
+  const tabs: Activity[] = [];
+  for (const id of state.zones[zone].tabs) {
+    const activity = state.activities[id];
+    if (activity !== undefined) tabs.push(activity);
+  }
+  return tabs;
 }
 
 /** Active activity of a zone, or `null`. */
 export function activeOf(state: ShellState, zone: ZoneId): Activity | null {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void state;
-  void zone;
-  return null;
+  const active = state.zones[zone].active;
+  return active === null ? null : (state.activities[active] ?? null);
 }
 
 /** Active activity of the focused zone, or `null`. */
 export function focusedActivity(state: ShellState): Activity | null {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void state;
-  return null;
+  return activeOf(state, state.focusedZone);
 }
 
 export function canNavigateBack(state: ShellState): boolean {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void state;
-  return false;
+  return navigateTarget(state, -1) !== null;
 }
 
 export function canNavigateForward(state: ShellState): boolean {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void state;
-  return false;
+  return navigateTarget(state, 1) !== null;
 }
 
 /**
@@ -133,8 +388,15 @@ export function canNavigateForward(state: ShellState): boolean {
  * `windowClusterId` is `null`.
  */
 export function liveWorkloadsId(state: ShellState, windowClusterId: string | null): string | null {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void state;
-  void windowClusterId;
+  if (windowClusterId === null) return null;
+  const order: ZoneId[] = [];
+  for (const zone of [state.focusedZone, ...ZONES]) {
+    if (!order.includes(zone)) order.push(zone);
+  }
+  for (const zone of order) {
+    if (!state.zones[zone].visible) continue;
+    const active = activeOf(state, zone);
+    if (active !== null && active.kind === "workloads" && active.clusterId === windowClusterId) return active.id;
+  }
   return null;
 }
