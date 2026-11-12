@@ -18,7 +18,9 @@ import {
   commands,
   events,
   type AppInfo,
+  type ClusterConnectProgress_Serialize,
   type ClusterDto,
+  type ConnectPhase,
   type ContextInfo,
   type IpcError,
   type PodRow,
@@ -31,7 +33,18 @@ import {
 } from "./bindings";
 import { MOCK_APP_INFO, MOCK_CONTEXTS, MOCK_PODS, MOCK_SERVER_VERSIONS } from "./mock-data";
 
-export type { AppInfo, ClusterDto, ContextInfo, IpcError, PodRow, ServerVersion, WatchStatus };
+export type {
+  AppInfo,
+  ClusterDto,
+  ConnectPhase,
+  ContextInfo,
+  IpcError,
+  PodRow,
+  ServerVersion,
+  WatchStatus,
+};
+/** `cluster-connect-progress` payload as received by the UI (CS-18b). */
+export type ConnectProgress = ClusterConnectProgress_Serialize;
 /** `watch-batch` payload as received by the UI (Rust serializes it). */
 export type WatchBatch = WatchBatch_Serialize;
 export type PodDelta = PodDelta_Serialize;
@@ -77,8 +90,23 @@ export async function listContexts(): Promise<ContextInfo[]> {
   return unwrap(commands.clusterListContexts());
 }
 
-/** Connect to a context (`undefined` = kubeconfig current-context — B8). */
-export async function connect(context?: string): Promise<ClusterDto> {
+/**
+ * Connect to a context (`undefined` = kubeconfig current-context — B8).
+ *
+ * CS-18b (design.md §UI adapter — frozen): Tauri: when `onProgress` is given,
+ * listen to `events.clusterConnectProgress` FIRST, then invoke
+ * `commands.clusterConnect`; only payloads whose `context` equals
+ * `context ?? null` reach `onProgress`; unlisten when the call settles
+ * (resolve or reject). Errors are rethrown as the typed `IpcError`
+ * (`cancelled` included). Mock mode: unchanged, `onProgress` never called.
+ */
+export async function connect(
+  context?: string,
+  onProgress?: (progress: ConnectProgress) => void,
+): Promise<ClusterDto> {
+  // CS-18b stub — implementer: listen-first progress forwarding (see above).
+  void onProgress;
+  void events.clusterConnectProgress;
   if (isMockMode()) {
     const ctx = context
       ? MOCK_CONTEXTS.find((c) => c.name === context)
@@ -97,6 +125,17 @@ export async function connect(context?: string): Promise<ClusterDto> {
     };
   }
   return unwrap(commands.clusterConnect(context ?? null));
+}
+
+/**
+ * Stop waiting for a pending `connect(context)` of this window (CS-18b,
+ * design.md §UI adapter — frozen). Tauri: `commands.clusterConnectCancel(
+ * context ?? null)`. NEVER rejects (fire-and-forget from the Cancel button;
+ * teardown-safe). Mock mode: resolves immediately, no backend.
+ */
+export async function cancelConnect(context?: string): Promise<void> {
+  // CS-18b stub — implementer: call the command, swallow every error.
+  void context;
 }
 
 /** Drop a connection (B9; adapter-level only — no UI button in CS-05). */

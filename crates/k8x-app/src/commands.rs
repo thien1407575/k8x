@@ -79,18 +79,27 @@ pub async fn cluster_list_contexts() -> Result<Vec<ContextInfo>, IpcError> {
 /// Connect to a context (`None` = kubeconfig current-context) and register
 /// the connection in app state.
 ///
+/// CS-18b: `window` is injected (TS signature unchanged); a context that runs
+/// a credential plugin emits `cluster-connect-progress` to this window, the
+/// wait is bounded (120 s) and cancellable via `cluster_connect_cancel`.
+///
 /// # Errors
 /// [`IpcError::Invalid`] on a bad `context` argument; [`IpcError::Auth`] when
-/// the context is missing or credentials fail.
+/// the context is missing, credentials fail or the login times out;
+/// [`IpcError::Cancelled`] when cancelled, superseded or the window reloaded.
 #[tauri::command]
 #[specta::specta]
 pub async fn cluster_connect(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     context: Option<String>,
 ) -> Result<ClusterDto, IpcError> {
     if let Some(name) = context.as_deref() {
         validate_arg(name, "context", MAX_CONTEXT_LEN)?;
     }
+    // CS-18b stub — implementer: pending registry + limiter + progress event
+    // + cancel select (design.md §Command rules). Behaviour unchanged for now.
+    let _ = &window;
     let conn = ClusterConnection::connect(context.as_deref())
         .await
         .map_err(IpcError::from)?;
@@ -108,6 +117,29 @@ pub async fn cluster_connect(
         }
     }
     Ok(result)
+}
+
+/// Stop waiting for a pending `cluster_connect` of THIS window for `context`
+/// (`None` = the current-context attempt). Idempotent: nothing pending →
+/// `Ok(())`. The pending call then rejects with [`IpcError::Cancelled`]; the
+/// exec plugin process keeps running until it exits on its own (kube exposes
+/// no child handle) — its result is discarded, never registered.
+///
+/// # Errors
+/// [`IpcError::Invalid`] on an empty/oversized `context`.
+#[tauri::command]
+#[specta::specta]
+pub async fn cluster_connect_cancel(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    context: Option<String>,
+) -> Result<(), IpcError> {
+    if let Some(name) = context.as_deref() {
+        validate_arg(name, "context", MAX_CONTEXT_LEN)?;
+    }
+    // CS-18b stub — implementer: `pending_connects.cancel(label, key)`.
+    let _ = (&window, &state);
+    Ok(())
 }
 
 /// Drop a connection (webview-side "disconnect"; sessions are Rust-owned).

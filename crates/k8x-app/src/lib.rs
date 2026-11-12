@@ -12,6 +12,7 @@
 //! - no secret ever crosses IPC unredacted.
 
 pub mod commands;
+pub mod connect;
 pub mod ipc_error;
 pub mod state;
 pub mod watch;
@@ -55,6 +56,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             app_info,
             commands::cluster_list_contexts,
             commands::cluster_connect,
+            commands::cluster_connect_cancel,
             commands::cluster_disconnect,
             commands::cluster_list,
             commands::resource_list_pods,
@@ -62,7 +64,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::resource_unwatch,
             commands::cluster_server_version
         ])
-        .events(collect_events![AppReady, watch::WatchBatch])
+        .events(collect_events![
+            AppReady,
+            watch::WatchBatch,
+            connect::ClusterConnectProgress
+        ])
 }
 
 /// Boot the Tauri application. Fatal startup errors exit with code 1

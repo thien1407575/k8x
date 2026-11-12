@@ -17,11 +17,27 @@ export const commands = {
 	 *  Connect to a context (`None` = kubeconfig current-context) and register
 	 *  the connection in app state.
 	 * 
+	 *  CS-18b: `window` is injected (TS signature unchanged); a context that runs
+	 *  a credential plugin emits `cluster-connect-progress` to this window, the
+	 *  wait is bounded (120 s) and cancellable via `cluster_connect_cancel`.
+	 * 
 	 *  # Errors
 	 *  [`IpcError::Invalid`] on a bad `context` argument; [`IpcError::Auth`] when
-	 *  the context is missing or credentials fail.
+	 *  the context is missing, credentials fail or the login times out;
+	 *  [`IpcError::Cancelled`] when cancelled, superseded or the window reloaded.
 	 */
 	clusterConnect: (context: string | null) => typedError<ClusterDto, IpcError>(__TAURI_INVOKE("cluster_connect", { context })),
+	/**
+	 *  Stop waiting for a pending `cluster_connect` of THIS window for `context`
+	 *  (`None` = the current-context attempt). Idempotent: nothing pending →
+	 *  `Ok(())`. The pending call then rejects with [`IpcError::Cancelled`]; the
+	 *  exec plugin process keeps running until it exits on its own (kube exposes
+	 *  no child handle) — its result is discarded, never registered.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an empty/oversized `context`.
+	 */
+	clusterConnectCancel: (context: string | null) => typedError<null, IpcError>(__TAURI_INVOKE("cluster_connect_cancel", { context })),
 	/**
 	 *  Drop a connection (webview-side "disconnect"; sessions are Rust-owned).
 	 * 
@@ -99,6 +115,7 @@ export const commands = {
 /** Events */
 export const events = {
 	appReady: makeEvent<AppReady, AppReady>("app-ready"),
+	clusterConnectProgress: makeEvent<ClusterConnectProgress_Serialize, ClusterConnectProgress_Deserialize>("cluster-connect-progress"),
 	watchBatch: makeEvent<WatchBatch_Serialize, WatchBatch_Deserialize>("watch-batch"),
 };
 
@@ -116,12 +133,44 @@ export type AppReady = {
 	version: string,
 };
 
+/**  Progress of one `cluster_connect` attempt (small/sparse event). */
+export type ClusterConnectProgress = ClusterConnectProgress_Serialize | ClusterConnectProgress_Deserialize;
+
+/**  Progress of one `cluster_connect` attempt (small/sparse event). */
+export type ClusterConnectProgress_Deserialize = {
+	/**  `cluster_connect` argument verbatim (`None` = current-context). */
+	context?: string | null,
+	phase: ConnectPhase,
+	/**  Seconds until the Rust-side timeout fires (UI countdown source). */
+	timeoutSecs: number,
+};
+
+/**  Progress of one `cluster_connect` attempt (small/sparse event). */
+export type ClusterConnectProgress_Serialize = {
+	/**  `cluster_connect` argument verbatim (`None` = current-context). */
+	context: string | null,
+	phase: ConnectPhase,
+	/**  Seconds until the Rust-side timeout fires (UI countdown source). */
+	timeoutSecs: number,
+};
+
 /**  Connected-cluster summary sent to the UI (no credentials, no client data). */
 export type ClusterDto = {
 	id: string,
 	contextName: string,
 	defaultNamespace: string,
 };
+
+/**
+ *  Connect progress reported to the caller (additive: new phases may be
+ *  added later — consumers must ignore unknown values).
+ */
+export type ConnectPhase = 
+/**
+ *  The context's user runs a credential plugin; the build may wait for a
+ *  browser/MFA login until the timeout.
+ */
+"awaitingCredentials";
 
 /**
  *  Flattened, **non-sensitive** view of one kubeconfig context.
@@ -180,7 +229,13 @@ export type IpcError =
 /**  Referenced cluster is not connected. */
 { kind: "notFound"; message: string } | 
 /**  IPC payload failed validation at the boundary (names the field). */
-{ kind: "invalid"; message: string };
+{ kind: "invalid"; message: string } | 
+/**
+ *  The operation was cancelled before it completed (CS-18b: connect
+ *  cancelled by the user, superseded, or its window reloaded/closed).
+ *  Additive — UI treats it as "back to No cluster", never an error frame.
+ */
+{ kind: "cancelled"; message: string };
 
 /**
  *  One entry of a `watch-batch` (wire: internally tagged `op`, camelCase).

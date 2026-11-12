@@ -7,6 +7,7 @@
 //! - **CS-04**: [`logs`] — pod log streaming (Zone B).
 //! - **CS-06**: [`pod_table`] — live pods table feed (row deltas, size gate) (Zone B).
 //! - **CS-18a**: [`version`] — sanitized `/version` probe for the banner (Zone B).
+//! - **CS-18b**: [`auth`] — exec-plugin aware connect (timeout, cancel, limiter) (Zone A).
 //!
 //! Planned modules (added by their own changes):
 //! - `stream/` exec+port-forward (CS-10/11),
@@ -20,6 +21,7 @@
 //! rule) does NOT enable a version feature — binary crates pin `v1_36`.
 //! Build via workspace (`just check`), not `cargo build -p k8x-kube`.
 
+pub mod auth;
 pub mod client;
 pub mod error;
 pub mod kubeconfig;
