@@ -20,5 +20,7 @@ Reviewer: Claude (architect), per DECISIONS #28. **Scope: CS-08b-1 only** — `r
 - `uid` filter as an optional argument (StatefulSet name reuse); pagination beyond 500; optional UI note for the Q2 risk.
 - Shared M2: `kube_client` tracing filter when a subscriber is added; L3 zero-width for describe/log paths.
 
+Rebase note (Claude, 2026-11-13): rebased onto integration 99ef60b (CS-17 A, CS-13a-1, kube retry fix merged); `git range-diff` 6405b0c = b882440 — approval carried over. Section numbers §19 unchanged.
+
 VERDICT: APPROVED
-Reviewed-Commit: 6405b0cd2f6c93d9f37fbb031bee4d98bbc246de
+Reviewed-Commit: b8824402e3382c3dbc77c6b34039173e2bbd6aa7
