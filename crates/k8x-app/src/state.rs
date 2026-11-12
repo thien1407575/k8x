@@ -6,8 +6,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use k8x_core::{PendingConnects, SubscriptionRegistry};
+use k8x_core::{CreditWindow, PendingConnects, SubscriptionRegistry};
 use k8x_kube::client::ClusterConnection;
+
+use crate::logs::{LOG_SESSION_ID_PREFIX, LOG_SESSIONS_PER_CLUSTER_CAP};
 
 /// One registered watch: the feed task (aborted on unwatch/disconnect/window
 /// cleanup) and the webview that owns it (security-review MEDIUM-1: a
@@ -20,6 +22,25 @@ pub struct WatchEntry {
 /// Per-cluster subscription cap (design.md §Command rules / threat model).
 pub const WATCHES_PER_CLUSTER_CAP: usize = 8;
 
+/// One registered log session (CS-15). Like [`WatchEntry`] it records the
+/// owning webview (window-scoped cleanup) plus the task handles; the credit
+/// window + wake/stop signals let `logs_ack`/`logs_stop` drive the pump
+/// without holding the registry lock across an await. Shape is internal —
+/// never crosses IPC.
+pub struct LogEntry {
+    pub window_label: String,
+    /// Reads the apiserver stream into the bounded line queue.
+    pub reader: tauri::async_runtime::JoinHandle<()>,
+    /// Batches lines and sends them on the session Channel under credit.
+    pub pump: tauri::async_runtime::JoinHandle<()>,
+    /// Shared with `logs_ack` (clamped there) and the pump (spend/record).
+    pub credit: Arc<tokio::sync::Mutex<CreditWindow>>,
+    /// Wakes the pump when an ack releases credit.
+    pub wake: Arc<tokio::sync::Notify>,
+    /// Fired by `logs_stop`/`stop_cluster_logs` to end the pump gracefully.
+    pub stop: tokio::sync::oneshot::Sender<()>,
+}
+
 pub struct AppState {
     /// Live cluster connections, keyed by cluster id (context name).
     /// `Arc` so commands clone a handle and release the lock before any
@@ -29,6 +50,10 @@ pub struct AppState {
     /// task on unwatch/disconnect; ids are never reused. Manual `Default`
     /// because `SubscriptionRegistry` is built with the per-cluster cap.
     pub watches: tokio::sync::Mutex<SubscriptionRegistry<WatchEntry>>,
+    /// Live log sessions (CS-15). Ids are `l-<n>`; the stored handles abort
+    /// reader/pump on stop/disconnect/window cleanup. Lock order: `logs` and
+    /// `watches` are never nested; `logs` → `connections` (like watches).
+    pub logs: tokio::sync::Mutex<SubscriptionRegistry<LogEntry>>,
     /// Process-wide cap on blocking client builds (exec plugins still running,
     /// including abandoned ones) — CS-18b.
     pub connect_limiter: k8x_kube::auth::BuildLimiter,
@@ -43,6 +68,10 @@ impl Default for AppState {
         Self {
             connections: tokio::sync::Mutex::new(HashMap::new()),
             watches: tokio::sync::Mutex::new(SubscriptionRegistry::new(WATCHES_PER_CLUSTER_CAP)),
+            logs: tokio::sync::Mutex::new(SubscriptionRegistry::with_prefix(
+                LOG_SESSIONS_PER_CLUSTER_CAP,
+                LOG_SESSION_ID_PREFIX,
+            )),
             connect_limiter: k8x_kube::auth::BuildLimiter::new(k8x_kube::auth::MAX_PENDING_CLIENT_BUILDS),
             pending_connects: tokio::sync::Mutex::new(PendingConnects::new()),
         }

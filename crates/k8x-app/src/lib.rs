@@ -95,6 +95,7 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     connect::stop_window_connects(&app, &label).await;
                     watch::stop_window_watches(&app, &label).await;
+                    logs::stop_window_logs(&app, &label).await;
                 });
             }
         })
@@ -106,6 +107,7 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     connect::stop_window_connects(&app, &label).await;
                     watch::stop_window_watches(&app, &label).await;
+                    logs::stop_window_logs(&app, &label).await;
                 });
             }
         })
