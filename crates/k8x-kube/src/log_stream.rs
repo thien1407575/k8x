@@ -26,13 +26,16 @@
 
 use std::time::Duration;
 
-use k8s_openapi::api::core::v1::Pod;
-use k8x_core::K8xError;
+use futures::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
+use k8s_openapi::api::core::v1::{ContainerStatus, Pod};
+use k8x_core::{K8sErrorCode, K8xError};
+use kube::api::Api;
 use serde::Serialize;
 use tokio::sync::mpsc;
 
 use crate::client::ClusterConnection;
-use crate::logs::LogRequest;
+use crate::error::map_kube_error;
+use crate::logs::{LogRequest, is_dns1123_label, log_params, map_log_error, validate_log_request};
 
 /// Per-chunk content cap on the IPC path (bytes). CS-04's CLI keeps 1 MiB;
 /// the UI gets smaller chunks so one line can never dominate the credit
@@ -64,8 +67,7 @@ impl LogLine {
     /// `ts.len() + text.len()` (UTF-8 bytes).
     #[must_use]
     pub fn wire_bytes(&self) -> usize {
-        // STUB (cs-15 [red]).
-        0
+        self.ts.as_ref().map_or(0, String::len) + self.text.len()
     }
 }
 
@@ -77,8 +79,23 @@ impl LogLine {
 /// otherwise `(None, line)` unchanged.
 #[must_use]
 pub fn split_timestamp(line: &str) -> (Option<&str>, &str) {
-    // STUB (cs-15 [red]).
-    (Some(""), line)
+    let Some(space) = line.find(' ') else {
+        return (None, line);
+    };
+    let token = &line[..space];
+    let b = token.as_bytes();
+    // 20..=35 bytes ⇒ index 4 (the `-` after the year) is always in bounds.
+    let recognised = (20..=35).contains(&b.len())
+        && b[..4].iter().all(u8::is_ascii_digit)
+        && b[4] == b'-'
+        && token.contains('T')
+        && b.iter()
+            .all(|c| c.is_ascii_digit() || matches!(c, b'T' | b'Z' | b':' | b'.' | b'+' | b'-'));
+    if recognised {
+        (Some(token), &line[space + 1..])
+    } else {
+        (None, line)
+    }
 }
 
 /// Validate a log request's names (CS-04 rules, DNS-1123) without touching
@@ -88,9 +105,7 @@ pub fn split_timestamp(line: &str) -> (Option<&str>, &str) {
 /// [`K8xError::Config`] naming the offending field (`pod`, `namespace`,
 /// `container`).
 pub fn check_log_request(req: &LogRequest) -> Result<(), K8xError> {
-    // STUB (cs-15 [red]): delegate to the CS-04 validator.
-    let _ = req;
-    Ok(())
+    validate_log_request(req)
 }
 
 /// Stream log lines into `tx` (awaiting each send — backpressure).
@@ -108,11 +123,156 @@ pub async fn stream_log_lines(
     max_line_bytes: usize,
     tx: mpsc::Sender<LogLine>,
 ) -> Result<(), K8xError> {
-    // STUB (cs-15 [red]).
-    let _ = (conn, req, max_line_bytes, tx);
-    Err(K8xError::IpcValidation(
-        "stream_log_lines: not implemented (cs-15 stub)".to_owned(),
-    ))
+    // M1: validate BEFORE any request is built (no path/query injection).
+    check_log_request(req)?;
+    // A zero cap would loop forever emitting empty chunks; clamp like
+    // CreditWindow::new (never a dead stream).
+    let cap = max_line_bytes.max(1);
+
+    let pods: Api<Pod> = Api::namespaced(conn.client().clone(), &req.namespace);
+    let params = log_params(req);
+    // Startup errors (404 pod, 400 multi-container/--previous, 401/403 RBAC)
+    // surface here, before any byte is streamed — mapped like CS-04.
+    let reader = pods
+        .log_stream(&req.pod, &params)
+        .await
+        .map_err(|e| map_log_error(&e, req))?;
+
+    pump_ipc_lines(reader, req.timestamps, cap, &tx).await
+}
+
+/// Suffix marking a non-final chunk of an over-cap line (same contract as
+/// CS-04 B17; the CLI constant stays private to `logs.rs`).
+const TRUNCATED_SUFFIX: &str = " …[truncated]";
+
+/// The IPC read loop — NEW code (CS-15), not CS-04's synchronous `pump_lines`.
+///
+/// Same lossy/bounded/chunked contract as CS-04 M2/B17, but every chunk is
+/// handed to an async `mpsc::Sender`: `send().await` on a full queue stalls
+/// the HTTP read (TCP backpressure to the apiserver) instead of buffering.
+/// `req.timestamps` moves the apiserver prefix of each physical line's FIRST
+/// chunk into [`LogLine::ts`]; continuation chunks carry `ts: None`.
+///
+/// Returns `Ok(())` on EOF or when the receiver is dropped (session stopped);
+/// a mid-stream transport failure maps to [`interrupted`].
+async fn pump_ipc_lines<R>(
+    mut reader: R,
+    timestamps: bool,
+    cap: usize,
+    tx: &mpsc::Sender<LogLine>,
+) -> Result<(), K8xError>
+where
+    R: AsyncBufRead + Unpin,
+{
+    // +2 leaves room for a `\r\n` terminator on a line of exactly the cap,
+    // so such a line is still recognised as complete (no spurious suffix).
+    let read_cap = (cap + 2) as u64;
+    let mut buf: Vec<u8> = Vec::new();
+    // Whether the next chunk sent is the FIRST of its physical line (the only
+    // chunk that may carry a timestamp).
+    let mut first = true;
+    loop {
+        let n = {
+            let mut limited = (&mut reader).take(read_cap);
+            limited.read_until(b'\n', &mut buf).await
+        };
+        match n {
+            Err(e) => return Err(interrupted(&e)),
+            Ok(0) => {
+                // EOF: flush a trailing partial line (no terminator), if any.
+                if !buf.is_empty() {
+                    send_physical_line(&buf, timestamps, cap, &mut first, tx).await?;
+                }
+                return Ok(());
+            }
+            Ok(_) if buf.last() == Some(&b'\n') => {
+                buf.pop();
+                if buf.last() == Some(&b'\r') {
+                    buf.pop();
+                }
+                if !send_physical_line(&buf, timestamps, cap, &mut first, tx).await? {
+                    return Ok(()); // receiver gone — session stopped
+                }
+                buf.clear();
+                first = true;
+            }
+            Ok(_) => {
+                // Read cap hit before a terminator: the logical line
+                // continues. Emit whole cap-sized chunks (all non-final →
+                // suffix) and carry the remainder over to the next read.
+                let mut start = 0;
+                while buf.len() - start > cap {
+                    let chunk = String::from_utf8_lossy(&buf[start..start + cap]);
+                    let text = format!("{chunk}{TRUNCATED_SUFFIX}");
+                    if !send_chunk(tx, text, first, timestamps).await? {
+                        return Ok(()); // receiver gone — session stopped
+                    }
+                    first = false;
+                    start += cap;
+                }
+                buf.drain(..start);
+            }
+        }
+    }
+}
+
+/// Send one complete physical line (terminator already stripped) as chunks of
+/// ≤ `cap` content: every non-final chunk carries [`TRUNCATED_SUFFIX`], the
+/// final chunk is bare — no content is dropped (B17). An empty line is sent
+/// as `""`. `Ok(false)` when the receiver is gone.
+async fn send_physical_line(
+    line: &[u8],
+    timestamps: bool,
+    cap: usize,
+    first: &mut bool,
+    tx: &mpsc::Sender<LogLine>,
+) -> Result<bool, K8xError> {
+    if line.len() <= cap {
+        let text = String::from_utf8_lossy(line).into_owned();
+        return send_chunk(tx, text, *first, timestamps).await;
+    }
+    let mut rest = line;
+    while rest.len() > cap {
+        let (chunk, tail) = rest.split_at(cap);
+        let text = format!("{}{TRUNCATED_SUFFIX}", String::from_utf8_lossy(chunk));
+        if !send_chunk(tx, text, *first, timestamps).await? {
+            return Ok(false);
+        }
+        *first = false;
+        rest = tail;
+    }
+    send_chunk(tx, String::from_utf8_lossy(rest).into_owned(), *first, timestamps).await
+}
+
+/// Send one chunk, splitting the apiserver timestamp off when it is the first
+/// chunk of a physical line and timestamps were requested. `Ok(false)` when
+/// the receiver is dropped (the session was stopped) — never an error.
+async fn send_chunk(
+    tx: &mpsc::Sender<LogLine>,
+    text: String,
+    first: bool,
+    timestamps: bool,
+) -> Result<bool, K8xError> {
+    let (ts, text) = if first && timestamps {
+        let (ts, rest) = split_timestamp(&text);
+        (ts.map(str::to_owned), rest.to_owned())
+    } else {
+        (None, text)
+    };
+    match tx.send(LogLine { ts, text }).await {
+        Ok(()) => Ok(true),
+        Err(_) => Ok(false),
+    }
+}
+
+/// Mid-stream transport failure (apiserver closed the connection, network
+/// blip). io::Error display only — never log content.
+fn interrupted(e: &std::io::Error) -> K8xError {
+    K8xError::K8s {
+        code: K8sErrorCode::Unknown,
+        reason: format!("log stream interrupted: {e}"),
+        hint: "connection dropped mid-stream — use Restart in the logs viewer".to_owned(),
+    }
 }
 
 /// Container kind in the picker. Wire: `"main" | "init" | "ephemeral"`.
@@ -148,12 +308,71 @@ pub struct PodContainers {
 /// Pure extraction of [`PodContainers`] from a pod object (untrusted).
 #[must_use]
 pub fn containers_of(pod: &Pod) -> PodContainers {
-    // STUB (cs-15 [red]).
-    let _ = pod;
-    PodContainers {
-        containers: Vec::new(),
-        default_container: None,
+    let spec = pod.spec.as_ref();
+    let status = pod.status.as_ref();
+    let main_statuses = status
+        .and_then(|s| s.container_statuses.as_deref())
+        .unwrap_or(&[]);
+    let init_statuses = status
+        .and_then(|s| s.init_container_statuses.as_deref())
+        .unwrap_or(&[]);
+    let ephemeral_statuses = status
+        .and_then(|s| s.ephemeral_container_statuses.as_deref())
+        .unwrap_or(&[]);
+
+    let mut containers: Vec<ContainerInfo> = Vec::new();
+    if let Some(spec) = spec {
+        // Order: main (spec order) → init → ephemeral. Names that are not
+        // DNS-1123 labels are dropped (untrusted); the total is capped.
+        let mut push = |name: &str, kind: ContainerKind, statuses: &[ContainerStatus]| {
+            if containers.len() >= MAX_CONTAINERS || !is_dns1123_label(name) {
+                return;
+            }
+            containers.push(ContainerInfo {
+                name: name.to_owned(),
+                kind,
+                restart_count: restart_count_of(statuses, name),
+            });
+        };
+        for c in &spec.containers {
+            push(&c.name, ContainerKind::Main, main_statuses);
+        }
+        for c in spec.init_containers.iter().flatten() {
+            push(&c.name, ContainerKind::Init, init_statuses);
+        }
+        for c in spec.ephemeral_containers.iter().flatten() {
+            push(&c.name, ContainerKind::Ephemeral, ephemeral_statuses);
+        }
     }
+
+    // Default: the kubectl annotation when it names a listed container,
+    // else the first main container, else None.
+    let annotated = pod
+        .metadata
+        .annotations
+        .as_ref()
+        .and_then(|a| a.get(DEFAULT_CONTAINER_ANNOTATION))
+        .filter(|name| is_dns1123_label(name) && containers.iter().any(|c| c.name == **name))
+        .cloned();
+    let default_container = annotated.or_else(|| {
+        containers
+            .iter()
+            .find(|c| c.kind == ContainerKind::Main)
+            .map(|c| c.name.clone())
+    });
+
+    PodContainers {
+        containers,
+        default_container,
+    }
+}
+
+/// Restart count of the status entry named `name` (absent → 0, negative → 0).
+fn restart_count_of(statuses: &[ContainerStatus], name: &str) -> u32 {
+    statuses
+        .iter()
+        .find(|s| s.name == name)
+        .map_or(0, |s| u32::try_from(s.restart_count).unwrap_or(0))
 }
 
 /// `GET` the pod and return its containers, bounded by `timeout`.
@@ -168,9 +387,24 @@ pub async fn pod_containers(
     pod: &str,
     timeout: Duration,
 ) -> Result<PodContainers, K8xError> {
-    // STUB (cs-15 [red]).
-    let _ = (conn, namespace, pod, timeout);
-    Err(K8xError::IpcValidation(
-        "pod_containers: not implemented (cs-15 stub)".to_owned(),
-    ))
+    // M1: validate names BEFORE any request (CS-04 rules; Config errors
+    // naming `namespace`/`pod`).
+    check_log_request(&LogRequest {
+        namespace: namespace.to_owned(),
+        pod: pod.to_owned(),
+        ..LogRequest::default()
+    })?;
+
+    let pods: Api<Pod> = Api::namespaced(conn.client().clone(), namespace);
+    match tokio::time::timeout(timeout, pods.get(pod)).await {
+        Err(_elapsed) => Err(K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "timeout".to_owned(),
+            hint: format!(
+                "reading pod \"{pod}\" in ns \"{namespace}\" timed out — check cluster connectivity and retry"
+            ),
+        }),
+        Ok(Err(e)) => Err(map_kube_error(&e, "get", "pods", Some(namespace))),
+        Ok(Ok(pod)) => Ok(containers_of(&pod)),
+    }
 }
