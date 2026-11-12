@@ -43,14 +43,25 @@
 //!
 //! Nothing here logs; nothing here writes.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::api::core::v1::{
+    Container, ContainerPort, ContainerState, ContainerStatus, EnvFromSource, EnvVar, EphemeralContainer, Pod,
+    ResourceRequirements,
+};
+use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
+use k8s_openapi::jiff::Timestamp;
+use kube::api::Api;
+use k8x_core::redact::{REDACTED, is_sensitive_key};
 use k8x_core::{K8sErrorCode, K8xError};
 use serde::Serialize;
 
 use crate::client::ClusterConnection;
+use crate::error::map_kube_error;
 use crate::log_stream::ContainerKind;
+use crate::logs::{is_dns1123_label, is_dns1123_subdomain};
+use crate::resources::pod_row;
 
 /// Bound for the `GET pod` of [`describe_pod`].
 pub const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -278,35 +289,138 @@ pub struct PodDescribe {
 /// Sanitize one untrusted string for display (module contract).
 #[must_use]
 pub fn sanitize_text(s: &str, max_bytes: usize) -> String {
-    // STUB (CS-08a [red]) — implementer: see module contract.
-    let _ = (s, max_bytes);
-    String::new()
+    let mut out = String::with_capacity(s.len().min(max_bytes));
+    let mut byte_len = 0usize;
+    for ch in s.chars() {
+        let repl = match ch {
+            '\n' | '\r' | '\t' => ' ',
+            c if c.is_control() || is_bidi_mark(c) => '\u{FFFD}',
+            c => c,
+        };
+        let width = repl.len_utf8();
+        if byte_len + width > max_bytes {
+            out.push_str(TRUNCATION_MARKER);
+            return out;
+        }
+        out.push(repl);
+        byte_len += width;
+    }
+    out
+}
+
+/// Bidi / invisible format marks that can spoof rendered text (module contract).
+fn is_bidi_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// Pure reduction of a pod object to [`PodDescribe`] (module contract).
 #[must_use]
 pub fn describe_of(pod: &Pod) -> PodDescribe {
-    // STUB (CS-08a [red]) — implementer: see module contract.
-    let _ = pod;
+    let meta = &pod.metadata;
+    let spec = pod.spec.as_ref();
+    let status = pod.status.as_ref();
+    let mut truncated = false;
+
+    let name = sanitize_text(meta.name.as_deref().unwrap_or(""), MAX_NAME_BYTES);
+    let namespace = sanitize_text(meta.namespace.as_deref().unwrap_or(""), MAX_NAME_BYTES);
+    // Same STATUS column as the pods table (design: header matches the table).
+    let status_text = sanitize_text(&pod_row(pod, Timestamp::now()).status, MAX_NAME_BYTES);
+
+    let labels = key_values(meta.labels.as_ref(), MAX_LABELS, &mut truncated);
+    // last-applied embeds the whole manifest (inline env values included):
+    // never returned — only its byte size (module contract, hard rule).
+    let last_applied_bytes = meta
+        .annotations
+        .as_ref()
+        .and_then(|m| m.get(LAST_APPLIED_ANNOTATION))
+        .and_then(|v| u32::try_from(v.len()).ok());
+    let annotations = key_values_filtered(
+        meta.annotations.as_ref(),
+        LAST_APPLIED_ANNOTATION,
+        MAX_ANNOTATIONS,
+        &mut truncated,
+    );
+
+    let conditions = capped(
+        status
+            .and_then(|s| s.conditions.as_deref())
+            .unwrap_or(&[])
+            .iter()
+            .map(|c| ConditionInfo {
+                type_: sanitize_text(&c.type_, MAX_NAME_BYTES),
+                status: sanitize_text(&c.status, MAX_NAME_BYTES),
+                reason: c.reason.as_deref().map(|r| sanitize_text(r, MAX_NAME_BYTES)),
+                message: c.message.as_deref().map(|m| sanitize_text(m, MAX_MESSAGE_BYTES)),
+                last_transition: c
+                    .last_transition_time
+                    .as_ref()
+                    .map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
+            }),
+        MAX_CONDITIONS,
+        &mut truncated,
+    );
+
+    let mut containers: Vec<ContainerDescribe> = Vec::new();
+    if let Some(spec) = spec {
+        let main_statuses = status.and_then(|s| s.container_statuses.as_deref()).unwrap_or(&[]);
+        let init_statuses = status
+            .and_then(|s| s.init_container_statuses.as_deref())
+            .unwrap_or(&[]);
+        let ephemeral_statuses = status
+            .and_then(|s| s.ephemeral_container_statuses.as_deref())
+            .unwrap_or(&[]);
+        // Order: main (spec order) → init → ephemeral; one shared total cap.
+        for c in &spec.containers {
+            let st = main_statuses.iter().find(|s| s.name == c.name);
+            push_container(&mut containers, &mut truncated, c.into(), ContainerKind::Main, st);
+        }
+        for c in spec.init_containers.iter().flatten() {
+            let st = init_statuses.iter().find(|s| s.name == c.name);
+            push_container(&mut containers, &mut truncated, c.into(), ContainerKind::Init, st);
+        }
+        for c in spec.ephemeral_containers.iter().flatten() {
+            let st = ephemeral_statuses.iter().find(|s| s.name == c.name);
+            push_container(&mut containers, &mut truncated, c.into(), ContainerKind::Ephemeral, st);
+        }
+    }
+
     PodDescribe {
-        name: String::new(),
-        namespace: String::new(),
-        status: String::new(),
-        phase: None,
-        node: None,
-        pod_ip: None,
-        host_ip: None,
-        qos_class: None,
-        service_account: None,
-        priority_class: None,
-        controlled_by: None,
-        created_at: None,
-        labels: Vec::new(),
-        annotations: Vec::new(),
-        last_applied_bytes: None,
-        conditions: Vec::new(),
-        containers: Vec::new(),
-        truncated: false,
+        name,
+        namespace,
+        status: status_text,
+        phase: status.and_then(|s| s.phase.as_deref()).map(|p| sanitize_text(p, MAX_NAME_BYTES)),
+        node: spec.and_then(|s| s.node_name.as_deref()).map(|n| sanitize_text(n, MAX_NAME_BYTES)),
+        pod_ip: status.and_then(|s| s.pod_ip.as_deref()).map(|ip| sanitize_text(ip, MAX_NAME_BYTES)),
+        host_ip: status.and_then(|s| s.host_ip.as_deref()).map(|ip| sanitize_text(ip, MAX_NAME_BYTES)),
+        qos_class: status.and_then(|s| s.qos_class.as_deref()).and_then(qos_of),
+        service_account: spec
+            .and_then(|s| s.service_account_name.as_deref())
+            .map(|n| sanitize_text(n, MAX_NAME_BYTES)),
+        priority_class: spec
+            .and_then(|s| s.priority_class_name.as_deref())
+            .map(|n| sanitize_text(n, MAX_NAME_BYTES)),
+        controlled_by: meta.owner_references.as_ref().and_then(|owners| {
+            owners
+                .iter()
+                .find(|o| o.controller == Some(true))
+                .map(|o| OwnerInfo {
+                    kind: sanitize_text(&o.kind, MAX_NAME_BYTES),
+                    name: sanitize_text(&o.name, MAX_NAME_BYTES),
+                })
+        }),
+        created_at: meta
+            .creation_timestamp
+            .as_ref()
+            .map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
+        labels,
+        annotations,
+        last_applied_bytes,
+        conditions,
+        containers,
+        truncated,
     }
 }
 
@@ -322,11 +436,340 @@ pub async fn describe_pod(
     pod: &str,
     timeout: Duration,
 ) -> Result<PodDescribe, K8xError> {
-    // STUB (CS-08a [red]) — implementer: see module contract.
-    let _ = (conn, namespace, pod, timeout);
-    Err(K8xError::K8s {
+    // Names go into the URL path (kube-core does NOT percent-encode):
+    // validate BEFORE any request so a crafted name cannot inject path
+    // segments or query parameters (same rule as logs, security review M1).
+    if !is_dns1123_label(namespace) {
+        return Err(invalid_name("namespace", namespace, "a lowercase DNS-1123 label (a-z, 0-9, '-', start/end alphanumeric, max 63 chars)"));
+    }
+    if !is_dns1123_subdomain(pod) {
+        return Err(invalid_name("pod", pod, "a DNS-1123 subdomain (lowercase letters/digits, '-' or '.', labels start/end alphanumeric, max 253 chars)"));
+    }
+
+    let pods: Api<Pod> = Api::namespaced(conn.client().clone(), namespace);
+    match tokio::time::timeout(timeout, pods.get(pod)).await {
+        Err(_elapsed) => Err(K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "timeout".to_owned(),
+            hint: format!(
+                "reading pod \"{pod}\" in ns \"{namespace}\" timed out — check cluster connectivity and retry"
+            ),
+        }),
+        // A 200 body that is not a `Pod`: serde's message quotes the offending
+        // server bytes — never let them cross IPC (CS-18a L1). Static error.
+        Ok(Err(kube::Error::SerdeError(_))) => Err(invalid_pod_response()),
+        Ok(Err(e)) => Err(map_kube_error(&e, "get", "pods", Some(namespace))),
+        Ok(Ok(pod)) => Ok(describe_of(&pod)),
+    }
+}
+
+/// Validation error naming the field first; echoes only an escaped, capped
+/// preview of the caller's own input (never cluster data).
+fn invalid_name(field: &str, value: &str, rule: &str) -> K8xError {
+    let preview: String = value.chars().take(64).flat_map(char::escape_default).collect();
+    K8xError::IpcValidation(format!("{field} \"{preview}\" is invalid: must be {rule}"))
+}
+
+/// Static error for an undecodable pod payload (never carries server text).
+fn invalid_pod_response() -> K8xError {
+    K8xError::K8s {
         code: K8sErrorCode::Unknown,
-        reason: "not implemented".to_owned(),
-        hint: "CS-08a stub".to_owned(),
-    })
+        reason: "invalid pod response".to_owned(),
+        hint: "the API server returned a response that could not be decoded as a pod — retry; if it persists, check the server URL".to_owned(),
+    }
+}
+
+/// Unknown QoS strings (untrusted) map to `None`, never to a guess.
+fn qos_of(raw: &str) -> Option<QosClass> {
+    match raw {
+        "Guaranteed" => Some(QosClass::Guaranteed),
+        "Burstable" => Some(QosClass::Burstable),
+        "BestEffort" => Some(QosClass::BestEffort),
+        _ => None,
+    }
+}
+
+/// Collect at most `cap` items; dropping any item sets `truncated`.
+fn capped<T>(iter: impl Iterator<Item = T>, cap: usize, truncated: &mut bool) -> Vec<T> {
+    let mut out = Vec::new();
+    for item in iter {
+        if out.len() >= cap {
+            *truncated = true;
+            break;
+        }
+        out.push(item);
+    }
+    out
+}
+
+/// Sorted (BTreeMap order) label/annotation list; sensitive KEYS get their
+/// value replaced by [`REDACTED`] (the key itself is kept, kubectl parity).
+fn key_values(map: Option<&BTreeMap<String, String>>, cap: usize, truncated: &mut bool) -> Vec<KeyValue> {
+    key_values_filtered(map, "", cap, truncated)
+}
+
+/// Like [`key_values`] but skips one exact key entirely (last-applied).
+fn key_values_filtered(
+    map: Option<&BTreeMap<String, String>>,
+    skip_key: &str,
+    cap: usize,
+    truncated: &mut bool,
+) -> Vec<KeyValue> {
+    let Some(map) = map else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (k, v) in map {
+        if k == skip_key {
+            continue;
+        }
+        if out.len() >= cap {
+            *truncated = true;
+            break;
+        }
+        let value = if is_sensitive_key(k) {
+            REDACTED.to_owned()
+        } else {
+            sanitize_text(v, MAX_VALUE_BYTES)
+        };
+        out.push(KeyValue {
+            key: sanitize_text(k, MAX_NAME_BYTES),
+            value,
+        });
+    }
+    out
+}
+
+/// The container fields shared by `Container` and `EphemeralContainer`
+/// (command/args deliberately NOT included — they routinely carry credentials).
+struct ContainerSpec<'a> {
+    name: &'a str,
+    image: Option<&'a str>,
+    resources: Option<&'a ResourceRequirements>,
+    ports: Option<&'a [ContainerPort]>,
+    env: Option<&'a [EnvVar]>,
+    env_from: Option<&'a [EnvFromSource]>,
+}
+
+impl<'a> From<&'a Container> for ContainerSpec<'a> {
+    fn from(c: &'a Container) -> Self {
+        ContainerSpec {
+            name: &c.name,
+            image: c.image.as_deref(),
+            resources: c.resources.as_ref(),
+            ports: c.ports.as_deref(),
+            env: c.env.as_deref(),
+            env_from: c.env_from.as_deref(),
+        }
+    }
+}
+
+impl<'a> From<&'a EphemeralContainer> for ContainerSpec<'a> {
+    fn from(c: &'a EphemeralContainer) -> Self {
+        ContainerSpec {
+            name: &c.name,
+            image: c.image.as_deref(),
+            resources: c.resources.as_ref(),
+            ports: c.ports.as_deref(),
+            env: c.env.as_deref(),
+            env_from: c.env_from.as_deref(),
+        }
+    }
+}
+
+/// Append one container unless the shared total cap is reached.
+fn push_container(
+    out: &mut Vec<ContainerDescribe>,
+    truncated: &mut bool,
+    cs: ContainerSpec<'_>,
+    kind: ContainerKind,
+    status: Option<&ContainerStatus>,
+) {
+    if out.len() >= MAX_DESCRIBE_CONTAINERS {
+        *truncated = true;
+        return;
+    }
+    out.push(describe_container(cs, kind, status, truncated));
+}
+
+/// Reduce one container (spec + optional matching status) to the wire DTO.
+fn describe_container(
+    cs: ContainerSpec<'_>,
+    kind: ContainerKind,
+    status: Option<&ContainerStatus>,
+    truncated: &mut bool,
+) -> ContainerDescribe {
+    let state = state_info(status.and_then(|s| s.state.as_ref()));
+    let last_state = status
+        .and_then(|s| s.last_state.as_ref())
+        .map(|s| state_info(Some(s)));
+    let oom_killed = is_oom(&state) || last_state.as_ref().is_some_and(is_oom);
+
+    let resources = ContainerResources {
+        requests: quantities(cs.resources.and_then(|r| r.requests.as_ref()), truncated),
+        limits: quantities(cs.resources.and_then(|r| r.limits.as_ref()), truncated),
+    };
+    let ports = capped(
+        cs.ports.unwrap_or(&[]).iter().map(|p| PortInfo {
+            name: p.name.as_deref().map(|n| sanitize_text(n, MAX_NAME_BYTES)),
+            container_port: p.container_port,
+            protocol: p.protocol.as_deref().map(|p| sanitize_text(p, MAX_NAME_BYTES)),
+        }),
+        MAX_PORTS_PER_CONTAINER,
+        truncated,
+    );
+    let env = capped(
+        cs.env.unwrap_or(&[]).iter().map(|e| EnvVarInfo {
+            name: sanitize_text(&e.name, MAX_NAME_BYTES),
+            from: env_source(&e.name, e),
+        }),
+        MAX_ENV_PER_CONTAINER,
+        truncated,
+    );
+    let env_from = capped(
+        cs.env_from.unwrap_or(&[]).iter().filter_map(|e| {
+            let (kind, name) = if let Some(r) = e.secret_ref.as_ref() {
+                (EnvFromKind::Secret, r.name.as_str())
+            } else {
+                let r = e.config_map_ref.as_ref()?;
+                (EnvFromKind::ConfigMap, r.name.as_str())
+            };
+            Some(EnvFromInfo {
+                kind,
+                name: sanitize_text(name, MAX_NAME_BYTES),
+                prefix: e.prefix.as_deref().map(|p| sanitize_text(p, MAX_NAME_BYTES)),
+            })
+        }),
+        MAX_ENV_FROM_PER_CONTAINER,
+        truncated,
+    );
+
+    ContainerDescribe {
+        name: sanitize_text(cs.name, MAX_NAME_BYTES),
+        kind,
+        image: sanitize_text(cs.image.unwrap_or(""), MAX_IMAGE_BYTES),
+        ready: status.is_some_and(|s| s.ready),
+        restart_count: status.map_or(0, |s| u32::try_from(s.restart_count).unwrap_or(0)),
+        state,
+        last_state,
+        oom_killed,
+        resources,
+        ports,
+        env,
+        env_from,
+    }
+}
+
+/// Flatten a container state; absent/empty state → `unknown`.
+fn state_info(state: Option<&ContainerState>) -> ContainerStateInfo {
+    let Some(state) = state else {
+        return unknown_state();
+    };
+    if let Some(w) = state.waiting.as_ref() {
+        ContainerStateInfo {
+            state: ContainerPhase::Waiting,
+            reason: w.reason.as_deref().map(|r| sanitize_text(r, MAX_NAME_BYTES)),
+            message: w.message.as_deref().map(|m| sanitize_text(m, MAX_MESSAGE_BYTES)),
+            exit_code: None,
+            started_at: None,
+            finished_at: None,
+        }
+    } else if let Some(r) = state.running.as_ref() {
+        ContainerStateInfo {
+            state: ContainerPhase::Running,
+            reason: None,
+            message: None,
+            exit_code: None,
+            started_at: r.started_at.as_ref().map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
+            finished_at: None,
+        }
+    } else if let Some(t) = state.terminated.as_ref() {
+        ContainerStateInfo {
+            state: ContainerPhase::Terminated,
+            reason: t.reason.as_deref().map(|r| sanitize_text(r, MAX_NAME_BYTES)),
+            message: t.message.as_deref().map(|m| sanitize_text(m, MAX_MESSAGE_BYTES)),
+            exit_code: Some(t.exit_code),
+            started_at: t.started_at.as_ref().map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
+            finished_at: t.finished_at.as_ref().map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
+        }
+    } else {
+        unknown_state()
+    }
+}
+
+fn unknown_state() -> ContainerStateInfo {
+    ContainerStateInfo {
+        state: ContainerPhase::Unknown,
+        reason: None,
+        message: None,
+        exit_code: None,
+        started_at: None,
+        finished_at: None,
+    }
+}
+
+/// OOMKilled = terminated with that exact reason (current or last state).
+fn is_oom(s: &ContainerStateInfo) -> bool {
+    s.state == ContainerPhase::Terminated && s.reason.as_deref() == Some("OOMKilled")
+}
+
+/// Sorted (BTreeMap order) raw Quantity entries; absent map → empty list.
+fn quantities(map: Option<&BTreeMap<String, Quantity>>, truncated: &mut bool) -> Vec<ResourceQuantity> {
+    let Some(map) = map else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (k, q) in map {
+        if out.len() >= MAX_RESOURCE_ENTRIES {
+            *truncated = true;
+            break;
+        }
+        out.push(ResourceQuantity {
+            resource: sanitize_text(k, MAX_NAME_BYTES),
+            value: sanitize_text(&q.0, MAX_QUANTITY_BYTES),
+        });
+    }
+    out
+}
+
+/// Env source: references only for Secret/ConfigMap (never a value); a literal
+/// value is redacted when the env NAME is sensitive (design hard rule).
+fn env_source(raw_name: &str, e: &EnvVar) -> EnvSource {
+    if let Some(vf) = e.value_from.as_ref() {
+        if let Some(r) = vf.secret_key_ref.as_ref() {
+            return EnvSource::SecretKeyRef {
+                name: sanitize_text(&r.name, MAX_NAME_BYTES),
+                key: sanitize_text(&r.key, MAX_NAME_BYTES),
+            };
+        }
+        if let Some(r) = vf.config_map_key_ref.as_ref() {
+            return EnvSource::ConfigMapKeyRef {
+                name: sanitize_text(&r.name, MAX_NAME_BYTES),
+                key: sanitize_text(&r.key, MAX_NAME_BYTES),
+            };
+        }
+        if let Some(r) = vf.field_ref.as_ref() {
+            return EnvSource::FieldRef {
+                path: sanitize_text(&r.field_path, MAX_NAME_BYTES),
+            };
+        }
+        if let Some(r) = vf.resource_field_ref.as_ref() {
+            return EnvSource::ResourceFieldRef {
+                resource: sanitize_text(&r.resource, MAX_NAME_BYTES),
+            };
+        }
+        return EnvSource::Unknown;
+    }
+    let value = e.value.as_deref().unwrap_or("");
+    if is_sensitive_key(raw_name) {
+        EnvSource::Value {
+            value: REDACTED.to_owned(),
+            redacted: true,
+        }
+    } else {
+        EnvSource::Value {
+            value: sanitize_text(value, MAX_ENV_VALUE_BYTES),
+            redacted: false,
+        }
+    }
 }
