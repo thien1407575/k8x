@@ -1,0 +1,26 @@
+# cs-17-pod-metrics — Design review, gate A (Claude, 2026-11-12)
+
+Reviewed: `feature.md` + `ui-ux.md` (commit `5e95635`), against `proposal.md`/`design.md`/`tasks.md`/`specs/pod-usage/spec.md` (frozen, commits `621d5a9` + `221006b`) and the 70 committed acceptance tests.
+Reviewer: Claude (architect), per DECISIONS #28. **Scope: Step A only** (ruling Q8) — Rust `k8x-kube/src/metrics.rs`, `k8x-app/src/metrics.rs`, `ui/src/lib/metrics/usage.ts`, `api.podUsage`/`podUsageList`, `RefreshGate`. Step B (inspector section, table columns, App wiring) requires a ui-ux.md addendum, its own `[red]` tests and a second review after CS-08a merges.
+
+## Assessment
+
+- All 70 tests map to B1–B41; B30 (command bodies, no k8x-app test target) maps to EVD-cs-17-1 + review + security-reviewer.
+- Security posture is right for Zone B: validation before any request at both the IPC boundary and inside `k8x-kube` (0-request tests); read-only GETs; metrics bodies only via capped `request_stream` (256 KiB / 8 MiB, 2000 items, 64 rows, 64-byte quantities) because kube's `Api::get`/`Client::request` log raw bodies on decode errors; overflow-safe integer arithmetic with `None` instead of panics; static hints, MARKER tests prove no server text crosses IPC; another pod's sample → `invalidResponse`; no Rust task/event/state (nothing to leak), pacing in a disposable `RefreshGate`.
+- Metrics failures are `Ok {sample: unavailable}`, never `IpcError`; missing data is never `0`. Rulings Q1–Q9 applied verbatim (feature §9).
+
+## Notes the implementer MUST follow
+
+1. Never use `Api::get`, `Client::request`, `request_text` or `Api::<PodMetrics>` for metrics — only the capped `request_stream` path; the pod GET may use `Api::get` (mapped errors).
+2. Timeouts cover send **and** body read (B21).
+3. No `tracing` of pod/ns/quantities/bodies; no `unwrap`/`expect`/`panic!`/`unsafe`; no new dependency (`k8s_openapi::serde_json` re-export only); no Zone A file; do not touch CS-08a/CS-06b-1 files.
+4. `bindings.ts` regen only — must not drift. Do not start Step B.
+5. Coding order: this change codes **after** CS-06b-1 and CS-08a (one worker at a time); Claude rebases the branch onto the integration branch first.
+
+## Follow-ups (not blocking)
+
+- Q5: shared capped GET helper (or a `kube_client` tracing filter) for the pod GET paths of CS-08a/CS-15/CS-17.
+- Q3: request/limit in table tooltips.
+
+VERDICT: APPROVED
+Reviewed-Commit: 5e9563538e7c9ba669a669eb122c026d3ac2518b
