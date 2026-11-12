@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use k8x_core::{CreditWindow, PendingConnects, SubscriptionRegistry};
 use k8x_kube::client::ClusterConnection;
+use k8x_kube::discovery::{DISCOVERY_CACHE_CLUSTERS, DISCOVERY_TTL, DiscoveryCache};
 
 use crate::logs::{LOG_SESSION_ID_PREFIX, LOG_SESSIONS_PER_CLUSTER_CAP};
 
@@ -61,6 +62,11 @@ pub struct AppState {
     /// cancels the attempt. Lock order: `pending_connects` -> `connections`
     /// -> (release) -> `watches`.
     pub pending_connects: tokio::sync::Mutex<PendingConnects<tokio::sync::oneshot::Sender<()>>>,
+    /// Aggregated discovery per cluster (CS-13a-1). Entries are bound to the
+    /// `Arc<ClusterConnection>` they were fetched with (a reconnect is a miss),
+    /// so `cluster_disconnect`/`cluster_connect` need no hook. Never held
+    /// across a network await; never nested with another lock.
+    pub discovery: tokio::sync::Mutex<DiscoveryCache<ClusterConnection>>,
 }
 
 impl Default for AppState {
@@ -74,6 +80,7 @@ impl Default for AppState {
             )),
             connect_limiter: k8x_kube::auth::BuildLimiter::new(k8x_kube::auth::MAX_PENDING_CLIENT_BUILDS),
             pending_connects: tokio::sync::Mutex::new(PendingConnects::new()),
+            discovery: tokio::sync::Mutex::new(DiscoveryCache::new(DISCOVERY_TTL, DISCOVERY_CACHE_CLUSTERS)),
         }
     }
 }

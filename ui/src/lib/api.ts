@@ -757,3 +757,96 @@ export async function podUsageList(args: PodUsageListArgs): Promise<PodUsageList
   }
   return unwrap(commands.resourcePodUsageList(args));
 }
+
+// ---------------------------------------------------------------------------
+// CS-13a-1 — discovery + generic table
+// (openspec/changes/cs-13a-discovery-generic-table/design.md §UI adapter).
+// Separate import block on purpose: keeps this append-only section free of
+// merge conflicts with parallel changes editing the header imports.
+// ---------------------------------------------------------------------------
+
+import type {
+  ApiResourceInfo,
+  ClusterDiscovery,
+  ResourceTablePage_Serialize,
+  TableColumn,
+  TableRow_Serialize,
+} from "./bindings";
+import {
+  MOCK_DEFAULT_COLUMNS,
+  MOCK_DISCOVERY,
+  MOCK_DISCOVERY_CLUSTERS,
+  MOCK_EXPIRED_HINT,
+  MOCK_RESOURCE_NOT_FOUND_HINT,
+  MOCK_TABLES,
+} from "./discovery/fixtures";
+
+export type { ApiResourceInfo, ClusterDiscovery, TableColumn };
+/** One page of a server-side table as received by the UI (Rust serializes it). */
+export type ResourceTablePage = ResourceTablePage_Serialize;
+export type TableRow = TableRow_Serialize;
+
+/** `listResourceTable` arguments — every field explicit (wire `TableListRequest`). */
+export type ListTableArgs = {
+  clusterId: string;
+  /** `""` = core group. */
+  group: string;
+  version: string;
+  resource: string;
+  namespace: string | null;
+  allNamespaces: boolean;
+  labelSelector: string | null;
+  fieldSelector: string | null;
+  /** 1..=500; `null` ⇒ 500. */
+  limit: number | null;
+  continueToken: string | null;
+};
+
+/**
+ * Aggregated discovery of a connected cluster (frozen). Tauri:
+ * `commands.resourceDiscover(clusterId, refresh)`; `IpcError` rethrown as-is.
+ *
+ * Mock mode: `clusterId` not in `MOCK_DISCOVERY_CLUSTERS` (own keys only) →
+ * rejects `{ kind: "notFound", message: "cluster `<id>` is not connected" }`;
+ * else a deep copy of `MOCK_DISCOVERY` (`refresh` ignored). No network.
+ */
+export async function discoverResources(clusterId: string, refresh = false): Promise<ClusterDiscovery> {
+  // STUB (CS-13a-1 [red]) — implementer replaces the body.
+  void clusterId;
+  void refresh;
+  void MOCK_DISCOVERY;
+  void MOCK_DISCOVERY_CLUSTERS;
+  throw { kind: "invalid", message: "discoverResources: not implemented" } satisfies IpcError;
+}
+
+/**
+ * One page of the server-side table of any listable GVR (frozen). Tauri:
+ * `commands.resourceListTable(request)` with exactly the `ListTableArgs`
+ * fields; `IpcError` rethrown as-is.
+ *
+ * Mock mode (no network; selectors ignored):
+ * 1. unknown cluster → `notFound` as in `discoverResources`;
+ * 2. GVR not a **listable** resource of `MOCK_DISCOVERY` → rejects
+ *    `{ kind: "k8s", code: 404, reason: "resource type not found",
+ *    hint: MOCK_RESOURCE_NOT_FOUND_HINT }`;
+ * 3. rows = `MOCK_TABLES[gvrKey]` (else `MOCK_DEFAULT_COLUMNS` + no rows);
+ *    namespaced kind: `allNamespaces` → all rows, page `namespace: null`;
+ *    else `namespace ?? "default"` → rows of that namespace, page
+ *    `namespace` = it. Cluster-scoped: all rows, `namespace: null`.
+ * 4. paging: `limit ?? 500`; `continueToken` must be `"mock-<offset>"`
+ *    (decimal) else rejects `{ kind: "k8s", code: 410, reason: "Expired",
+ *    hint: MOCK_EXPIRED_HINT }`; page = rows[offset, offset + limit);
+ *    `continueToken = "mock-<offset + limit>"` while rows remain, else
+ *    `null`; `remainingItemCount` = rows left after the page, `null` when 0.
+ * 5. `gvr` = gvr key, `resourceVersion: "1"`, `truncatedRows` /
+ *    `truncatedColumns` false; deep copies (fixtures never mutated).
+ */
+export async function listResourceTable(args: ListTableArgs): Promise<ResourceTablePage> {
+  // STUB (CS-13a-1 [red]) — implementer replaces the body.
+  void args;
+  void MOCK_TABLES;
+  void MOCK_DEFAULT_COLUMNS;
+  void MOCK_EXPIRED_HINT;
+  void MOCK_RESOURCE_NOT_FOUND_HINT;
+  throw { kind: "invalid", message: "listResourceTable: not implemented" } satisfies IpcError;
+}

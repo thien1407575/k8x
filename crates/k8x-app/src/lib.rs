@@ -14,6 +14,7 @@
 pub mod commands;
 pub mod connect;
 pub mod inspect;
+pub mod discovery;
 pub mod ipc_error;
 pub mod logs;
 pub mod metrics;
@@ -72,7 +73,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             logs::resource_pod_containers,
             inspect::resource_describe_pod,
             metrics::resource_pod_usage,
-            metrics::resource_pod_usage_list
+            metrics::resource_pod_usage_list,
+            discovery::resource_discover,
+            discovery::resource_list_table
         ])
         .events(collect_events![
             AppReady,
