@@ -1,0 +1,26 @@
+# cs-13a-discovery-generic-table — Design review (Claude, 2026-11-12)
+
+Reviewed: `feature.md` + `ui-ux.md` (commit `afe6340`), against `proposal.md`/`design.md`/`tasks.md`/`specs/resource-discovery/spec.md` (frozen, commits `2916340` + `604e072` + `973db6a`) and the 88 committed acceptance tests (Rust D1–D20, R1–R27; UI K1–K17, T1–T11, M1–M10, A1–A3).
+Reviewer: Claude (architect), per DECISIONS #28. **Scope: CS-13a-1 only** — discovery + Table API in `k8x-kube`, `resource_discover` / `resource_list_table` in `k8x-app`, pure `ui/src/lib/discovery/*`, `api.ts` adapter + mock. The ui-ux.md states S1–S15 describe the 13a-2 view and are reference only: **no component, no App wiring in this change**; 13a-2 needs its own `[red]` tests and a re-review after CS-08a merges.
+
+## Assessment
+
+- All 88 tests map to B-items (feature §3.1); the two command bodies (B8, B20) map to EVD-cs-13a-1/2 + review + security-reviewer (no `k8x-app` test target).
+- Security posture is right for Zone B: every API-server body goes through `fetch_capped` (`request_stream` + `take(cap+1)`, 16 MiB) — `Client::request`, `request_text`, `Api::list/get`, `list_api_groups_aggregated`, `Discovery::run_aggregated` are forbidden; static reasons/hints only with `SECRET-BODY-MARKER-CS13A` marker tests; Rust-side `sanitize_text` + 256-char cell cap; row metadata into a narrow struct (no `last-applied-configuration`); no `includeObject`, no plain-JSON Table fallback; read-only GETs; bounded resources/rows/columns/continue token; timeouts 15 s / 30 s.
+- Rulings Q1–Q8 and the five foundation-doc deviations are recorded as decided (feature §9.1/§9.2).
+
+## Notes the implementer MUST follow
+
+1. Only the files in tasks.md; no `App.tsx`, `PodsTable.tsx`, `components/**`, `lib/shell/**`, `mock-data.ts`, `commands.rs`; no Zone A file; no new dependency.
+2. No `tracing` of names, selectors, continue tokens, bodies or `Status.message`; no `unwrap`/`expect`/`panic!`/`unsafe`.
+3. Discovery cache keyed per connection with `Weak` (reconnect = miss); cap 32 clusters, TTL 300 s.
+4. `bindings.ts` regenerated only via `just gen-types` — must not drift.
+5. Coding order: after CS-08a and CS-17 Step A (one worker at a time); Claude rebases onto integration first. Section numbers (ipc-contract §18, ui-shell §17) may need renumbering at merge.
+
+## Follow-ups (not blocking)
+
+- Shared with CS-17 Q5: kube `handle_api_errors` reads/logs error bodies uncapped at `debug` — shared capped helper or `kube_client` tracing filter.
+- Legacy discovery fallback, CRD watch, single-flight discovery, CI perf job — revisit with CS-13b/CS-13.
+
+VERDICT: APPROVED
+Reviewed-Commit: afe6340cb399fcaa2d94c4371c2c6fa844a98cc6
