@@ -12,12 +12,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use k8x_core::{K8sErrorCode, K8xError};
+use k8x_kube::auth::{ConnectOptions, DEFAULT_CONNECT_TIMEOUT};
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::kubeconfig::{self, ContextInfo};
 use k8x_kube::pod_table::{self, DEFAULT_LARGE_LIST_THRESHOLD, PodWatchOptions};
 use k8x_kube::resources::{self, ListRequest, PodRow};
 use serde::Serialize;
+use tauri_specta::Event as _;
 
+use crate::connect::ClusterConnectProgress;
 use crate::ipc_error::IpcError;
 use crate::state::AppState;
 
@@ -97,18 +100,63 @@ pub async fn cluster_connect(
     if let Some(name) = context.as_deref() {
         validate_arg(name, "context", MAX_CONTEXT_LEN)?;
     }
-    // CS-18b stub — implementer: pending registry + limiter + progress event
-    // + cancel select (design.md §Command rules). Behaviour unchanged for now.
-    let _ = &window;
-    let conn = ClusterConnection::connect(context.as_deref())
-        .await
-        .map_err(IpcError::from)?;
+    let key = context.as_deref().unwrap_or("").to_owned();
+    let label = window.label().to_owned();
+    let cancelled = || IpcError::Cancelled {
+        message: context.as_deref().map_or_else(
+            || "connect to the current context was cancelled".to_owned(),
+            |c| format!("connect to `{c}` was cancelled"),
+        ),
+    };
+
+    // Register (one attempt per window+context); a superseded older attempt
+    // loses its sender and resolves `Cancelled`.
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let (ticket, superseded) = state.pending_connects.lock().await.begin(&label, &key, tx);
+    drop(superseded);
+
+    let timeout_secs = u32::try_from(DEFAULT_CONNECT_TIMEOUT.as_secs()).unwrap_or(u32::MAX);
+    let progress_window = window.clone();
+    let progress_label = label.clone();
+    let progress_context = context.clone();
+    let on_phase = move |phase| {
+        // Best-effort, to the invoking window only; names/phase/seconds only.
+        let _ = ClusterConnectProgress {
+            context: progress_context.clone(),
+            phase,
+            timeout_secs,
+        }
+        .emit_to(&progress_window, progress_label.clone());
+    };
+    let opts = ConnectOptions {
+        timeout: DEFAULT_CONNECT_TIMEOUT,
+        limiter: state.connect_limiter.clone(),
+    };
+
+    // `rx` resolving (Ok = fired, Err = sender dropped) both mean cancel.
+    let outcome = tokio::select! {
+        biased;
+        _ = rx => Err(cancelled()),
+        r = ClusterConnection::connect_with(context.as_deref(), &opts, on_phase) => {
+            r.map_err(IpcError::from)
+        }
+    };
+
+    // Finish + commit under the same `pending_connects` lock so a cancel can
+    // never race a late success (lock order: pending -> connections -> watches).
+    let mut pending = state.pending_connects.lock().await;
+    let current = pending.finish(&label, &key, ticket);
+    if !current {
+        return Err(cancelled());
+    }
+    let conn = outcome?;
     let result = dto(&conn);
     let replaced = state
         .connections
         .lock()
         .await
         .insert(result.id.clone(), Arc::new(conn));
+    drop(pending);
     if replaced.is_some() {
         // Reconnect (e.g. after a webview reload): feeds still hold the old
         // connection — stop them (security-review MEDIUM-1).
@@ -137,8 +185,10 @@ pub async fn cluster_connect_cancel(
     if let Some(name) = context.as_deref() {
         validate_arg(name, "context", MAX_CONTEXT_LEN)?;
     }
-    // CS-18b stub — implementer: `pending_connects.cancel(label, key)`.
-    let _ = (&window, &state);
+    let key = context.as_deref().unwrap_or("");
+    // Only this window's attempt; dropping the sender cancels it. Idempotent.
+    let handle = state.pending_connects.lock().await.cancel(window.label(), key);
+    drop(handle);
     Ok(())
 }
 

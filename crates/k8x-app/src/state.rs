@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use k8x_core::SubscriptionRegistry;
+use k8x_core::{PendingConnects, SubscriptionRegistry};
 use k8x_kube::client::ClusterConnection;
 
 /// One registered watch: the feed task (aborted on unwatch/disconnect/window
@@ -29,6 +29,13 @@ pub struct AppState {
     /// task on unwatch/disconnect; ids are never reused. Manual `Default`
     /// because `SubscriptionRegistry` is built with the per-cluster cap.
     pub watches: tokio::sync::Mutex<SubscriptionRegistry<WatchEntry>>,
+    /// Process-wide cap on blocking client builds (exec plugins still running,
+    /// including abandoned ones) — CS-18b.
+    pub connect_limiter: k8x_kube::auth::BuildLimiter,
+    /// Pending `cluster_connect` attempts per (window, context); the handle
+    /// cancels the attempt. Lock order: `pending_connects` -> `connections`
+    /// -> (release) -> `watches`.
+    pub pending_connects: tokio::sync::Mutex<PendingConnects<tokio::sync::oneshot::Sender<()>>>,
 }
 
 impl Default for AppState {
@@ -36,6 +43,8 @@ impl Default for AppState {
         Self {
             connections: tokio::sync::Mutex::new(HashMap::new()),
             watches: tokio::sync::Mutex::new(SubscriptionRegistry::new(WATCHES_PER_CLUSTER_CAP)),
+            connect_limiter: k8x_kube::auth::BuildLimiter::new(k8x_kube::auth::MAX_PENDING_CLIENT_BUILDS),
+            pending_connects: tokio::sync::Mutex::new(PendingConnects::new()),
         }
     }
 }
