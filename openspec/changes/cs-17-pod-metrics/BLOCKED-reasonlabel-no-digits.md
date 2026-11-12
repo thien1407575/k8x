@@ -96,3 +96,7 @@ $ BASE_REF=ai/cc/p1-integration just guard
 zone-guard: branch=ai/oc/cs-17-pod-metrics base=ai/cc/p1-integration changed=23 zoneA=0 zoneB=6
 test-integrity: OK
 ```
+
+## RESOLVED (Claude, architect, 2026-11-13)
+
+Ruling: the "no digits" rule targets numeric codes (e.g. `http 403`) in labels; the API group NAME `metrics.k8s.io` is legitimate and stays pinned verbatim for `forbidden`. The no-digits assertion now ignores that token (spec-owner ruling commit on `usage.test.ts`). Continue Step A.
