@@ -1,6 +1,6 @@
 # CS-H1 — Tasks (response hardening)
 
-> Gate (DECISIONS #28): H1b chạm `ui/` ⇒ `feature.md` + `ui-ux.md` + `design-review.md` `VERDICT: APPROVED` khớp SHA trước khi code UI. H1a (Rust-only, không đổi hành vi UI) chỉ cần `design-review.md` APPROVED. Planner KHÔNG viết các file đó; `ai/oc/*` KHÔNG được tạo/sửa `design-review.md`.
+> Gate (DECISIONS #28): **trước H1a** cần `feature.md` + `design-review.md` `VERDICT: APPROVED` khớp SHA (mọi change còn code đều cần `feature.md`); **trước H1b** (chạm `ui/`) cần thêm `ui-ux.md` + `design-review.md` APPROVED lại khớp SHA mới. Planner KHÔNG viết các file đó; `ai/oc/*` KHÔNG được tạo/sửa `design-review.md`.
 >
 > Thứ tự: **H1a → H1b** trên cùng branch `ai/oc/cs-h1-response-hardening`; mỗi bước một commit `[green]` riêng. Hai bước có file chung (`table.rs`, `events.rs`, `discovery.rs`) — H1b chỉ sửa phần ghi ở dòng của nó.
 
@@ -24,7 +24,7 @@ Rust (Zone B):
 ### Steps
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]`
-- [ ] 1. Design gate: Claude `design-review.md` APPROVED (H1a)
+- [ ] 1. Design gate: `feature.md` (OpenCode) → Claude `design-review.md` APPROVED (H1a)
 - [ ] 2. §1 `error.rs` + `table.rs` 410 + `logs.rs` → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(reason) or test(decode_errors) or test(table_gone))'`
 - [ ] 3. §2 metrics + L1–L3 → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(metrics_) or test(/^l[123]_/) or test(regression_l1) or test(regression_slow_metrics))' -E 'binary(pod_metrics)'`
 - [ ] 4. §2 table → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and test(table)' -E 'binary(resource_table)'`

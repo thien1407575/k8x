@@ -3,7 +3,7 @@
 - **Zone:** **B** (`crates/k8x-kube/src/{error,metrics,table,discovery,events,logs,describe,sanitize}.rs`, `crates/k8x-core/src/echo.rs`, `crates/k8x-app/src/{commands,logs,metrics,discovery,inspect}.rs`) + **C** (`ui/**`, docs). **Không Zone A.** Không có bước "Claude-only".
 - **Implementer:** **OpenCode (Sonnet-tier)**, hai bước tuần tự **H1a → H1b** (tasks.md). Escalate Claude sau 2 lần CI đỏ. `security-reviewer` bắt buộc trước merge (Zone B: decode body untrusted, chuỗi lỗi IPC).
 - **Base:** `ai/cc/p1-integration` @ `65760a8`. **Deps mới: không** (6A cần duyệt — §6).
-- **Gate (DECISIONS #28):** H1b chạm `ui/` ⇒ `feature.md` + `ui-ux.md` + `design-review.md` APPROVED trước khi code UI. Hành vi UI đã pin trong test = frozen; ui-ux chỉ còn: có hiển thị gì khi Refresh bị gộp (khuyến nghị: không — giữ nút như CS-08a).
+- **Gate (DECISIONS #28):** trước H1a: `feature.md` + `design-review.md` APPROVED; trước H1b (chạm `ui/`): thêm `ui-ux.md` + `design-review.md` APPROVED lại. Hành vi UI đã pin trong test = frozen; ui-ux chỉ còn: có hiển thị gì khi Refresh bị gộp (khuyến nghị: không — giữ nút như CS-08a).
 - **Phải land trước** CS-17 Bước B và CS-13a-2 (hai change nối caller UI).
 
 ## Sự thật đã kiểm (planner, mã nguồn thật)
@@ -74,7 +74,10 @@ impl<'de> Deserialize<'de> for TableCell { /* capped compact-JSON writer */ }
 
 - Item decode thành struct hẹp (chỉ các field `events_of` đọc: `metadata.creationTimestamp`, `involvedObject.{kind,name,namespace,fieldPath}`, `type`, `reason`, `message`, `count`, `series.{count,lastObservedTime}`, `firstTimestamp`, `lastTimestamp`, `eventTime`, `source.{component,host}`, `reportingComponent`, `reportingInstance`); mọi field khác `IgnoredAny`. Dựng `Event` tối giản từ struct hẹp rồi gọi `events_of(&List<Event>, …)` (chữ ký frozen giữ nguyên). Field ĐƯỢC đọc mà sai kiểu ⇒ `invalid events response` như hiện tại.
 
-**Comment sai phải sửa (6B):** `metrics.rs` (module doc §Network + `decode_capped` "Nothing here reaches `tracing`"), `discovery.rs` ("Bounded reads only"), `table.rs` (§list), `events.rs` (comment "never an unbounded Vec/Value tree", "Nothing here reaches tracing"), `log_stream.rs`/`describe.rs` nếu có câu tương tự. Câu đúng: *"2xx bodies are read with a hard cap; 4xx/5xx bodies are read by kube-client (`handle_api_errors`) before we see them — bounded only by the call timeout, and logged by kube at `debug` (no subscriber in k8x today). See ipc-contract §20.3."*
+**Comment sai phải sửa (6B):** `metrics.rs` (module doc §Network + `decode_capped` "Nothing here reaches `tracing`"), `discovery.rs` ("Bounded reads only"), `table.rs` (§list), `events.rs` (comment "never an unbounded Vec/Value tree", "Nothing here reaches tracing"), `log_stream.rs`/`describe.rs` nếu có câu tương tự. **Không dán một câu chung** — mỗi comment phải nói đúng đường đọc THẬT của module đó (ipc-contract §20.3):
+- đường `request_stream` (metrics sample/list, discovery, table, events): *"2xx bodies are read with a hard byte cap and decoded with element caps; 4xx/5xx bodies are read by kube-client (`handle_api_errors`) before we see them — bounded only by the call timeout, and logged by kube at `debug`."*
+- đường `Api::get`/`Api::list`/`log_stream` (pod GET trong `describe.rs`, `metrics.rs::pod_usage`, `log_stream.rs::pod_containers`; `resources.rs`; `logs.rs`): *"no k8x byte cap — bounded by the call timeout only; kube logs the whole body at `warn` on a decode error (CS-08a M2)."* — đừng viết "never `Api::get`" ở module có dùng `Api::get` (vd `metrics.rs` module doc phải nói rõ: metrics bodies qua `request_stream`, pod spec qua `Api::get`).
+- Mọi câu "Nothing here reaches `tracing`" ⇒ "k8x never traces bodies; kube-client may (see above)".
 
 ### §3 Bộ lọc ký tự chung — `crates/k8x-kube/src/sanitize.rs` (mới)
 
@@ -173,7 +176,7 @@ Tổng ở `[red]`: Rust 397 chạy (377 xanh, **20 đỏ**, 4 ignored); UI 3 fi
 
 ## Câu hỏi mở (không chặn — mặc định = phương án đã freeze)
 
-- **Q1** 410 với `reason` không hợp lệ: `"Expired"` (mặc định — khớp module contract) hay `"http 410"` như brief? Mặc định **`Expired`**.
+- **Q1** 410 với `reason` không hợp lệ: `"Expired"` (mặc định — khớp module contract) hay `"http 410"` như brief? Mặc định **`Expired`** — adapter mock UI (`ui/src/lib/api.ts:881`) và test `api.discovery.test.ts:121` đã dùng `reason: "Expired"` cho 410; nếu chọn `http 410` thì đổi assert ở `response_hardening.rs::table_gone_reason_is_a_token_or_expired` (planner) + nhánh 410 `table.rs`.
 - **Q2** Tóm tắt lỗi transport (nhánh `other` của `map_kube_error`, ≤160 ký tự) có nên qua bộ lọc §3 không? Mặc định: **có** nếu implementer thấy cần trong H1a (thay đổi nhỏ, không test); không chặn.
 - **Q3** (maintainer) 6A: cho phép dependency trực tiếp `http-body` (khuyến nghị — chỉ trait, đã có trong lock) hay `http-body-util`? Mặc định: **chưa** — làm (B).
 - **Q4** Có muốn test bộ nhớ thật (allocator đếm byte, cần `unsafe impl GlobalAlloc` trong một file test + `// SAFETY:`) để biến các test regression amplification thành đỏ thật? Mặc định: **không** (rules cấm `unsafe` nếu chưa duyệt).
