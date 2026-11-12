@@ -21,7 +21,7 @@
  *   `routeToFilter(toRouteQuery(ast))` is ok and its `ast` deep-equals the
  *   input AST.
  */
-import type { FilterAst } from "./parse";
+import { EMPTY_FILTER, filterChips, hasServerPart, parseFilter, type FilterAst } from "./parse";
 
 export const MAX_ROUTE_QUERY_LENGTH = 8192;
 export const ROUTE_PARAMS = ["ns", "l", "fs", "sort", "o", "q"] as const;
@@ -30,12 +30,126 @@ export type RouteDecode =
   | { ok: true; text: string; ast: FilterAst }
   | { ok: false; message: string };
 
+const Q_LOCAL_ONLY_MESSAGE =
+  "route parameter `q` must contain local filter terms only — no flags or selectors";
+
+/**
+ * Wrap a value in `'…'` when it contains whitespace (or `"…"` when it already
+ * contains `'`); a value with BOTH quote kinds cannot be re-quoted safely →
+ * `null` (design.md §Route codec). Values without whitespace stay bare.
+ */
+function quoteRouteValue(value: string): string | null {
+  if (value.includes("'") && value.includes('"')) return null;
+  if (!/\s/.test(value)) return value;
+  return value.includes("'") ? `"${value}"` : `'${value}'`;
+}
+
+function bothQuoteKindsError(): RouteDecode {
+  return {
+    ok: false,
+    message: `route value cannot be quoted — it contains both ' and "`,
+  };
+}
+
 export function toRouteQuery(ast: FilterAst): string {
-  void ast;
-  return ""; // CS-06b-1 STUB
+  const params = new URLSearchParams();
+  if (ast.scope) {
+    params.set("ns", ast.scope.kind === "all" ? "*" : ast.scope.namespace);
+  }
+  if (ast.labelSelector !== null) params.set("l", ast.labelSelector);
+  if (ast.fieldSelector !== null) params.set("fs", ast.fieldSelector);
+  if (ast.sort) params.set("sort", ast.sort.path);
+  if (ast.output === "wide") params.set("o", "wide");
+  if (ast.terms.length > 0) {
+    // Chip labels of the local terms, in input order (same labels the bar shows).
+    const labels = filterChips(ast)
+      .filter((chip) => chip.key.startsWith("term-"))
+      .map((chip) => chip.label);
+    // A label with both quote kinds cannot be wrapped; emit it bare (pathological
+    // input — decode re-parses `q` with the full tokenizer either way).
+    params.set("q", labels.map((label) => quoteRouteValue(label) ?? label).join(" "));
+  }
+  // `ast.ignored` is never encoded (flag values must not reach a shareable URL).
+  return params.toString();
 }
 
 export function routeToFilter(query: string): RouteDecode {
-  void query;
-  return { ok: false, message: "route decoding is not implemented yet (CS-06b-1 stub)" };
+  if (query.length > MAX_ROUTE_QUERY_LENGTH) {
+    return {
+      ok: false,
+      message: `route query is too long (max ${MAX_ROUTE_QUERY_LENGTH} characters)`,
+    };
+  }
+  const raw = query.startsWith("?") ? query.slice(1) : query;
+  if (raw === "") return { ok: true, text: "", ast: EMPTY_FILTER };
+
+  const params = new URLSearchParams(raw);
+  const values = new Map<string, string>();
+  for (const key of ROUTE_PARAMS) {
+    const all = params.getAll(key);
+    if (all.length > 1) {
+      return { ok: false, message: "duplicate route parameter `" + key + "`" };
+    }
+    if (all.length === 1) values.set(key, all[0]);
+  }
+  // Unknown params are ignored (never read).
+
+  // `q` is untrusted filter text: it must parse ALONE to local terms only —
+  // no scope, selectors, sort, output or paste-mode flags may hide in it.
+  const q = values.get("q");
+  if (q !== undefined) {
+    const parsed = parseFilter(q);
+    if (
+      !parsed.ok ||
+      hasServerPart(parsed.ast) ||
+      parsed.ast.sort !== undefined ||
+      parsed.ast.output !== undefined ||
+      (parsed.ast.ignored !== undefined && parsed.ast.ignored.length > 0)
+    ) {
+      return { ok: false, message: Q_LOCAL_ONLY_MESSAGE };
+    }
+  }
+
+  // Rebuild filter text in grammar order; every value is re-quoted, then the
+  // whole text goes through parseFilter (all CS-06/06b caps and checks apply).
+  const parts: string[] = [];
+  const ns = values.get("ns");
+  if (ns !== undefined) {
+    if (ns === "*") {
+      parts.push("-A");
+    } else {
+      const quoted = quoteRouteValue(ns);
+      if (quoted === null) return bothQuoteKindsError();
+      parts.push("-n", quoted);
+    }
+  }
+  for (const [key, flag] of [
+    ["l", "-l"],
+    ["fs", "--field-selector"],
+  ] as const) {
+    const value = values.get(key);
+    if (value !== undefined) {
+      const quoted = quoteRouteValue(value);
+      if (quoted === null) return bothQuoteKindsError();
+      parts.push(flag, quoted);
+    }
+  }
+  const sort = values.get("sort");
+  if (sort !== undefined) {
+    const quoted = quoteRouteValue(sort);
+    if (quoted === null) return bothQuoteKindsError();
+    parts.push(`--sort-by=${quoted}`);
+  }
+  const output = values.get("o");
+  if (output !== undefined) {
+    const quoted = quoteRouteValue(output);
+    if (quoted === null) return bothQuoteKindsError();
+    parts.push("-o", quoted);
+  }
+  if (q !== undefined) parts.push(q);
+
+  const text = parts.join(" ");
+  const parsed = parseFilter(text);
+  if (!parsed.ok) return { ok: false, message: parsed.error.message };
+  return { ok: true, text, ast: parsed.ast };
 }
