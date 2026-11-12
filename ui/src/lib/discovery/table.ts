@@ -50,20 +50,31 @@ export type TableState = {
 };
 
 export function startTable(page: ResourceTablePage, maxRows: number = UI_MAX_TABLE_ROWS): TableState {
-  // STUB (CS-13a-1 [red]).
-  void maxRows;
+  const seen = new Set<string>();
+  const rows: TableRow[] = [];
+  let capped = false;
+  for (const row of page.rows) {
+    const key = rowKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (rows.length >= maxRows) {
+      capped = true;
+      break;
+    }
+    rows.push(row);
+  }
   return {
     clusterId: page.clusterId,
     gvr: page.gvr,
     namespaced: page.namespaced,
     namespace: page.namespace,
-    columns: [],
-    rows: [],
-    continueToken: null,
-    resourceVersion: null,
-    remainingItemCount: null,
-    truncated: false,
-    truncatedColumns: false,
+    columns: [...page.columns],
+    rows,
+    continueToken: capped ? null : page.continueToken,
+    resourceVersion: page.resourceVersion,
+    remainingItemCount: page.remainingItemCount,
+    truncated: page.truncatedRows || capped,
+    truncatedColumns: page.truncatedColumns,
   };
 }
 
@@ -72,39 +83,60 @@ export function appendTablePage(
   page: ResourceTablePage,
   maxRows: number = UI_MAX_TABLE_ROWS,
 ): TableState {
-  // STUB (CS-13a-1 [red]).
-  void page;
-  void maxRows;
-  return { ...state };
+  if (page.clusterId !== state.clusterId || page.gvr !== state.gvr || page.namespace !== state.namespace) {
+    return state;
+  }
+  // First page column with a given name wins; extra page columns are dropped.
+  const pageColumnIndex = new Map<string, number>();
+  page.columns.forEach((c, i) => {
+    if (!pageColumnIndex.has(c.name)) pageColumnIndex.set(c.name, i);
+  });
+  const seen = new Set(state.rows.map(rowKey));
+  const rows = [...state.rows];
+  let capped = false;
+  for (const row of page.rows) {
+    const key = rowKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (rows.length >= maxRows) {
+      capped = true;
+      break;
+    }
+    const cells = state.columns.map((c) => {
+      const i = pageColumnIndex.get(c.name);
+      return i === undefined ? null : (row.cells[i] ?? null);
+    });
+    rows.push({ ...row, cells });
+  }
+  return {
+    ...state,
+    rows,
+    continueToken: capped ? null : page.continueToken,
+    remainingItemCount: page.remainingItemCount,
+    truncated: state.truncated || page.truncatedRows || capped,
+  };
 }
 
 export function shouldAutoLoad(state: TableState, threshold: number = LARGE_TABLE_THRESHOLD): boolean {
-  // STUB (CS-13a-1 [red]).
-  void state;
-  void threshold;
-  return false;
+  return state.continueToken !== null && !state.truncated && state.rows.length < threshold;
 }
 
 export function visibleColumns(columns: readonly TableColumn[], wide: boolean): number[] {
-  // STUB (CS-13a-1 [red]).
-  void columns;
-  void wide;
-  return [];
+  const out: number[] = [];
+  columns.forEach((c, i) => {
+    if (wide || c.priority === 0) out.push(i);
+  });
+  return out;
 }
 
 export function showNamespaceColumn(state: Pick<TableState, "namespaced" | "namespace">): boolean {
-  // STUB (CS-13a-1 [red]).
-  void state;
-  return false;
+  return state.namespaced && state.namespace === null;
 }
 
 export function rowKey(row: Pick<TableRow, "uid" | "namespace" | "name">): string {
-  // STUB (CS-13a-1 [red]).
-  void row;
-  return "";
+  return row.uid !== null ? row.uid : `${row.namespace ?? ""}/${row.name}`;
 }
 
 export function cellText(value: string | null): string {
-  // STUB (CS-13a-1 [red]).
-  return value ?? "";
+  return value ?? NONE_TEXT;
 }
