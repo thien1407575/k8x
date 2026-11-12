@@ -163,6 +163,8 @@ pub async fn cluster_connect(
         for entry in state.watches.lock().await.remove_by_cluster(&result.id) {
             entry.feed.abort();
         }
+        // Log sessions hold the old connection too — stop them (CS-15).
+        crate::logs::stop_cluster_logs(&state, &result.id).await;
     }
     Ok(result)
 }
@@ -216,6 +218,9 @@ pub async fn cluster_disconnect(
     for entry in state.watches.lock().await.remove_by_cluster(&cluster_id) {
         entry.feed.abort();
     }
+    // Stop every log session of this cluster too (CS-15): the pumps finalize
+    // with a best-effort `ended {stopped}`. Idempotent when there are none.
+    crate::logs::stop_cluster_logs(&state, &cluster_id).await;
     Ok(())
 }
 
