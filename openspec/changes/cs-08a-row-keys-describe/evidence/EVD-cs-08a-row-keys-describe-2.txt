@@ -5,9 +5,11 @@
 #   binaries never committed — 04-evidence.md). A human must record per the script below
 #   and attach the video to the PR before merge. Precedent: EVD-cs-18a-shell-foundation-1,
 #   EVD-cs-06b-1-filter-kubectl-1 (both merged with this status).
-# NOTE: runs the worktree state with step-8 wiring complete-but-uncommitted (BLOCKED
-#   ruling pending — see tasks.md). The 2 blocked tests assert empty-zone DOM presence
-#   only; every interaction below is covered by green acceptance tests.
+# NOTE (round 2, 2026-11-12): step-8 wiring COMMITTED (03d6e40) after the spec-owner
+#   ruling 4fe93ec resolved the frozen zone-render conflict (tabsIn: absent empty zone
+#   = zero tabs, per B93). All gates green: Rust 240/240, UI 429/429, guard zoneA=0 /
+#   test-integrity OK, it 23/23 (EVD-cs-08a-3, round-2 section). Every interaction below
+#   is covered by green acceptance tests; the recording itself remains the manual part.
 
 ## Planned artifact
 Video (mp4/webm/gif, ≤90s), mock mode `pnpm -C ui dev` (no Tauri, no network) or the
@@ -47,9 +49,8 @@ focuses the filter while the grid has focus."
    attach to the PR (GitHub asset — never commit the binary to git).
 
 ## Automated backing (real output, this branch)
-$ pnpm -C ui exec vitest run src/App src/components/PodsTable   (2026-11-12)
-  Tests  2 failed | 83 passed (85) — the 2 failures are ONLY the frozen zone-render
-  conflict (App.inspector.test.tsx:165,183 — BLOCKED, architect ruling pending).
+$ pnpm -C ui exec vitest run src/App src/components/PodsTable   (2026-11-12 round 2, HEAD 03d6e40)
+  Tests  85 passed (85) — post-ruling (4fe93ec), wiring committed (03d6e40).
   Every step above is pinned by green tests:
     ✓ App.inspector "the pods grid is keyboard-selectable (↑↓)"
     ✓ App.inspector "Enter opens a pinned inspector tab in the right zone and keeps
@@ -59,9 +60,9 @@ $ pnpm -C ui exec vitest run src/App src/components/PodsTable   (2026-11-12)
     ✓ App.inspector "l opens the logs of the selected pod in the bottom zone (same as
       the Logs button)" (startLogs args pinned)
     ✓ App.inspector "s / y / Shift+F show a not-available hint and open nothing" —
-      hint TEXT pinned; the empty-zone assertions in this test are the blocked part
+      hint TEXT pinned; empty-zone (absent = zero tabs, ruling 4fe93ec) + 0 calls pinned
     ✓ App.inspector "no destructive or chord key does anything on a selected row" —
-      Delete/Ctrl+D/Ctrl+K/g no-op pinned; empty-zone assertions = blocked part
+      Delete/Ctrl+D/Ctrl+K/g no-op pinned; no tab opens, 0 describes
     ✓ App.inspector "/ and r still work while the grid has focus (tableFocus)"
     ✓ PodsTable.select.test.tsx (12/12) — hint cleared by next handled key, keys never
       fire from the Logs button, unhandled keys not prevented

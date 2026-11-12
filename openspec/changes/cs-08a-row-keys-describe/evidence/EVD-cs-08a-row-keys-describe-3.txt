@@ -1,21 +1,146 @@
 # EVD-cs-08a-3 (file EVD-cs-08a-row-keys-describe-3) — Real gate logs: just check · just ui-check · BASE_REF=ai/cc/p1-integration just guard · just it "-E 'binary(describe)'" (kind) · pnpm -C ui build
-# Captured: 2026-11-12 ~23:15–23:25 (+07) · Windows 11 · worktree cs-08 · branch ai/oc/cs-08-describe-inspector
+# Captured: round 1 2026-11-12 ~23:15–23:25 · ROUND 2 2026-11-12 ~23:33–23:36 (+07) · Windows 11 · worktree cs-08 · branch ai/oc/cs-08-describe-inspector
 # Env: CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2
 #      rustc 1.99.1 · just 1.59.0 · pnpm 12.18.0 · kind k8x-test (kindest/node:v1.33.12) up, kubeconfig ./.tmp/kubeconfig
-# State: HEAD d04c9e9 + uncommitted step-8 App wiring (BLOCKED ruling pending, tasks.md)
-#      + semantic `pods-grid` class fix (verifier round-1 MINOR) in the same uncommitted wiring.
+# State (ROUND 2): HEAD 03d6e40 — step-8 App wiring COMMITTED after the spec-owner ruling
+#      4fe93ec ("test(cs-08a): architect ruling — tabsIn treats an absent zone as zero tabs
+#      (CS-18a B93)", edited by Claude as spec owner, NOT by the implementer; assertion
+#      semantics unchanged: absent empty zone = zero tabs, per frozen B93 render rule).
+#      The round-1 frozen zone-render conflict (2 App.inspector tests) is RESOLVED.
 #
-# SUMMARY (honest):
-#   just check   exit=0  — fmt OK · clippy -D warnings OK · nextest 240/240 · cargo-deny OK
-#   just ui-check exit=1 — tsc OK · eslint OK · vitest 427/429: the ONLY 2 failures are
-#                 App.inspector.test.tsx:165,183 = the frozen zone-render conflict with
-#                 B93/CS-18a (tasks.md BLOCKED note). Escalated to planner/architect;
-#                 implementer MUST NOT edit acceptance tests or the zone-render condition
-#                 (00-rules; design.md §App wiring limits). NOT an implementation regression.
-#   just guard   exit=0  — zoneA=0 · zoneB=6 (expected files) · test-integrity: OK
+# SUMMARY (ROUND 2 — all gates green):
+#   just check    exit=0 — fmt OK · clippy -D warnings OK · nextest 240/240 · cargo-deny OK
+#   just ui-check exit=0 — tsc OK · eslint OK · vitest 429/429 (47 files), incl.
+#                 App.inspector 8/8, App.logs 7/7, App.shell 14/14 — no acceptance test
+#                 edited by the implementer (ruling 4fe93ec is the spec owner's edit)
+#   just guard    exit=0 — zoneA=0 · zoneB=6 (expected files) · test-integrity: OK
 #                 (0 manifest-dependency findings — this change adds no dependencies)
-#   just it      exit=0  — 23/23 incl. e2e_describe_kube_system_pod on real kind (K8X_E2E=1)
-#   ui build     exit=0  — production bundle builds
+#   just it       exit=0 — 23/23 incl. e2e_describe_kube_system_pod on real kind (K8X_E2E=1)
+#   ui build      exit=0 — production bundle builds
+#   BINDINGS-NO-DRIFT: git diff --exit-code ui/src/lib/bindings.ts → exit=0 after regen
+
+========================= ROUND 2 (current, post-ruling) =========================
+
+## R2-1) just check → exit=0
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-08\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.90s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.72s
+ Nextest run ID eda7273c-ba08-4cba-8218-6533bf1d1543 with nextest profile: default
+    Starting 240 tests across 36 binaries
+        PASS [   0.034s] (  1/240) k8x-agent provider::tests::trait_object_usable
+        [... 238 more PASS lines ...]
+        PASS [   2.302s] (240/240) k8x-kube::auth_wait dropping_the_future_abandons_the_wait_and_the_limiter_tracks_the_running_plugin
+     Summary [   3.747s] 240 tests run: 240 passed (1 leaky), 0 skipped
+cargo deny check
+[... pre-existing duplicate-crate warnings (windows_* 0.42/0.52, winnow, base64 etc.) — non-fatal, unchanged by this change ...]
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+## R2-1b) BINDINGS-NO-DRIFT (tasks.md step 4) — after `just check` regenerated bindings:
+$ git diff --exit-code ui/src/lib/bindings.ts
+exit=0   (content identical; only the known Windows LF/CRLF working-copy warning)
+
+## R2-2) just ui-check → exit=0 (429/429)
+$ just ui-check
+pnpm -C ui exec tsc --noEmit          # passed, no output
+pnpm -C ui lint
+$ eslint .                             # passed, no output
+pnpm -C ui test --run
+$ vitest --run
+ ✓ src/components/inspector/InspectorView.test.tsx (14 tests) 688ms
+ ✓ src/components/PodsTable.select.test.tsx (12 tests) 635ms
+ ✓ src/App.inspector.test.tsx (8 tests) 1574ms
+ ✓ src/App.shell.test.tsx (14 tests) 3046ms
+ ✓ src/App.logs.test.tsx (7 tests) 2271ms
+ ✓ src/lib/api.describe.test.ts (5 tests) 13ms
+ ✓ src/lib/table/rowKeys.test.ts (8 tests) 8ms
+ ✓ src/lib/table/selection.test.ts (8 tests) 4ms
+ ✓ src/lib/inspect/inspect.test.ts (7 tests) 6ms
+ [... all 38 other files green — every pre-existing CS-05/06/15/18a/18b/06b test unchanged ...]
+ Test Files  47 passed (47)
+      Tests  429 passed (429)
+   Duration  17.76s
+exit=0
+
+## R2-3) BASE_REF=ai/cc/p1-integration just guard → exit=0
+$ BASE_REF=ai/cc/p1-integration just guard
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/oc/cs-08-describe-inspector base=ai/cc/p1-integration changed=35 zoneA=0 zoneB=6
+  [B] crates/k8x-app/src/inspect.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-core/tests/wire_describe.rs
+  [B] crates/k8x-kube/src/describe.rs
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/tests/describe.rs
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+exit=0
+# No "manifest dependency" findings: design.md freezes "Deps mới: không" and no
+# Cargo.toml/package.json/lockfile was touched. The ruling commit 4fe93ec edits only the
+# tabsIn helper of this change's own [red] acceptance test (no skip/ignore/allow added),
+# so test-integrity stays clean.
+
+## R2-4) just it "-E 'binary(describe)'" → exit=0 (kind k8x-test, real apiserver)
+$ just it "-E 'binary(describe)'"
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-08/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'binary(describe)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.77s
+ Nextest run ID 0ed2799d-d288-4411-9be3-2330f8d0e80e with nextest profile: integration
+    Starting 23 tests across 1 binary (35 binaries skipped)
+        PASS [   0.029s] ( 1/23) k8x-kube::describe containers_order_kinds_and_state
+        PASS [   0.046s] ( 2/23) k8x-kube::describe forbidden_maps_to_rbac_hint_without_body
+        PASS [   0.048s] ( 3/23) k8x-kube::describe env_sources_are_references_only
+        PASS [   0.105s] ( 4/23) k8x-kube::describe list_caps_set_truncated
+        PASS [   0.117s] ( 5/23) k8x-kube::describe e2e_describe_kube_system_pod
+        PASS [   0.126s] ( 6/23) k8x-kube::describe annotations_sensitive_values_redacted_and_last_applied_dropped
+        PASS [   0.131s] ( 7/23) k8x-kube::describe frozen_constants
+        PASS [   0.175s] ( 8/23) k8x-kube::describe minimal_pod_has_empty_optionals
+        PASS [   0.187s] ( 9/23) k8x-kube::describe invalid_names_make_zero_requests
+        PASS [   0.203s] (10/23) k8x-kube::describe gets_the_pod_and_describes_it
+        PASS [   0.207s] (11/23) k8x-kube::describe no_secret_marker_ever_serialized
+        PASS [   0.234s] (12/23) k8x-kube::describe not_found_maps_without_body
+        PASS [   0.226s] (13/23) k8x-kube::describe oom_killed_flag_from_last_or_current_state
+        PASS [   0.236s] (14/23) k8x-kube::describe ports_are_listed
+        PASS [   0.186s] (15/23) k8x-kube::describe qos_classes_and_unknown_values
+        PASS [   0.217s] (16/23) k8x-kube::describe requests_and_limits_raw_quantities_sorted
+        PASS [   0.217s] (17/23) k8x-kube::describe sanitize_text_replaces_controls_and_bidi
+        PASS [   0.225s] (18/23) k8x-kube::describe sanitize_text_truncates_on_char_boundary_with_marker
+        PASS [   0.188s] (19/23) k8x-kube::describe status_matches_pods_table_column
+        PASS [   0.216s] (20/23) k8x-kube::describe summary_fields
+        PASS [   0.214s] (21/23) k8x-kube::describe undecodable_body_is_a_static_error
+        PASS [   0.216s] (22/23) k8x-kube::describe untrusted_strings_are_sanitized_and_capped
+        PASS [   0.535s] (23/23) k8x-kube::describe hung_server_times_out
+     Summary [   0.536s] 23 tests run: 23 passed, 0 skipped
+exit=0
+# e2e_describe_kube_system_pod ran with K8X_E2E=1 against the real kind apiserver:
+# ClusterConnection::connect → list kube-system (limit 1) → describe_pod (GET pod).
+
+## R2-5) pnpm -C ui build → exit=0 (production bundle, backing EVD-1/2)
+$ pnpm -C ui build
+vite v7.3.7 building client environment for production...
+✓ 66 modules transformed.
+dist/index.html                   0.40 kB │ gzip:   0.27 kB
+dist/assets/index-eQBg_FF2.css   20.44 kB │ gzip:   5.00 kB
+dist/assets/index-BOmwrUF4.js   363.97 kB │ gzip: 112.77 kB
+✓ built in 1.37s
+exit=0
+
+## R2-6) EVD-1/2 backing re-run (post-ruling, committed wiring)
+$ pnpm -C ui exec vitest run src/App src/components/PodsTable
+ Test Files  12 passed (12)
+      Tests  85 passed (85)
+exit=0
+
+================= ROUND 1 (history, pre-ruling — kept for the record) =================
+# Round-1 state: HEAD d04c9e9 + uncommitted step-8 App wiring (BLOCKED ruling pending)
+# + semantic `pods-grid` class fix (verifier round-1 MINOR) in the same uncommitted wiring.
+# Round-1 summary: check exit=0 (240/240) · guard exit=0 · it exit=0 (23/23) · build exit=0 ·
+# ui-check exit=1 — vitest 427/429: the ONLY 2 failures were App.inspector.test.tsx:165,183
+# (frozen zone-render conflict with B93/CS-18a). Escalated; resolved by ruling 4fe93ec.
 
 ## 1) just check → exit=0
 $ just check

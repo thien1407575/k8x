@@ -44,7 +44,7 @@ export CARGO_TARGET_DIR=…/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2
 - [x] 5. UI thuần: `pnpm -C ui exec vitest run src/lib/table src/lib/inspect`
 - [x] 6. Adapter: `pnpm -C ui exec vitest run src/lib/api.describe.test.ts`
 - [x] 7. `PodsTable` + `InspectorView`: `pnpm -C ui exec vitest run src/components/PodsTable src/components/inspector` (CS-05/06/15 PodsTable test xanh **không sửa**)
-- [ ] 8. `App.tsx` nối dây → `pnpm -C ui exec vitest run src/App` (App.inspector + mọi App test cũ xanh **không sửa**)
+- [x] 8. `App.tsx` nối dây → `pnpm -C ui exec vitest run src/App` (App.inspector + mọi App test cũ xanh **không sửa**)
 
 > **BLOCKED — mâu thuẫn spec đóng băng (bước 8, 2026-11-12):** `App.inspector.test.tsx:165-166,183-184`
 > (`tabsIn` = `within(getByTestId("zone-…"))`) đòi `zone-right`/`zone-bottom` **hiện diện trong DOM** khi zone rỗng
@@ -62,11 +62,18 @@ export CARGO_TARGET_DIR=…/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2
 > bằng class ngữ nghĩa `pods-grid` (PodsTable interactive) thay `data-testid` trong `onViewKeyDown` (finding MINOR;
 > testid vẫn giữ cho test; App+PodsTable 83/85 — chỉ 2 test BLOCKED đỏ). Evidence EVD-1…3 đã có (EVD-3 log thật;
 > EVD-1/2 manual-check-needed + quy trình chụp/quay theo tiền lệ cs-18a/cs-06b-1).
-- [ ] 9. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(describe)'"` (filter trần `describe` khớp theo tên test, không theo binary — dùng `-E`)
-  > Đã chạy vòng sửa 1 (2026-11-12, log thật trong EVD-3): `just check` exit=0 (240/240) · `just guard` exit=0
-  > (zoneA=0, test-integrity OK, 0 finding dependency) · `just it "-E 'binary(describe)'"` exit=0 (23/23, e2e thật
-  > trên kind k8x-test đang chạy — không cần `kind-up` lại) · `just ui-check` exit=1: tsc+eslint xanh, vitest
-  > **427/429** — chỉ 2 test BLOCKED ở bước 8. Chưa tick vì ui-check chưa xanh toàn bộ (chờ ruling).
+>
+> **RESOLVED (vòng sửa 2, 2026-11-12):** architect ruling = commit `4fe93ec` (spec owner Claude, KHÔNG phải
+> implementer): helper `tabsIn` của test `[red]` dùng `queryByTestId` — zone vắng mặt = 0 tab, đúng B93
+> (zone rỗng/ẩn absent khỏi DOM); ngữ nghĩa assertion "không tab nào mở" giữ nguyên, không skip/weaken.
+> Implementer commit wiring `03d6e40` `[green]` (5 điểm nối dây design.md + class ngữ nghĩa `pods-grid`).
+> Kết quả: App 62/62 · toàn bộ UI 429/429 · Rust 240/240 — không implementer sửa acceptance test nào.
+- [x] 9. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(describe)'"` (filter trần `describe` khớp theo tên test, không theo binary — dùng `-E`)
+  > Vòng sửa 2 (2026-11-12, log thật EVD-3 §R2, HEAD `03d6e40` sau ruling `4fe93ec`): `just check` exit=0
+  > (240/240, bindings no-drift) · `just ui-check` exit=0 (tsc+eslint+vitest **429/429**) · `just guard` exit=0
+  > (zoneA=0, test-integrity OK, 0 finding dependency) · `just it "-E 'binary(describe)'"` exit=0 (23/23, e2e
+  > thật trên kind k8x-test đang chạy — không cần `kind-up` lại) · `pnpm -C ui build` exit=0.
+  > (Vòng sửa 1: ui-check 427/429 — 2 test BLOCKED, đã resolved bằng ruling; xem note bước 8.)
 - [ ] 10. `security-reviewer` (Zone B: IPC đọc object untrusted, quy tắc Secret, sanitize lên DOM)
   > Vai trò reviewer (Claude) — implementer không tự chạy; chờ review trước merge (như cs-06b-1 bước 11).
 - [x] 11. Evidence EVD-cs-08a-1…3 vào `openspec/changes/cs-08a-row-keys-describe/evidence/` (EVD-3 output thật; EVD-1/2 = "manual check needed" + quy trình chụp/quay — sandbox không có GUI capture, không thêm dependency Playwright; tiền lệ cs-18a/cs-06b-1)
@@ -101,8 +108,9 @@ just kind-up && pnpm -C ui build && KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-
 Tổng: **Rust 240 test (24 đỏ)** · **UI 349 test (49 đỏ)**. Sau implement: Rust 240/240 · UI 349/349. `k8x-app` không có test chạy (autotests = false, tauri#14580).
 
 > Hiệu chỉnh sau rebase lên `ai/cc/p1-integration` (đo 2026-11-12): UI tổng **429 test** (+80 test từ integration base).
-> Hiện tại: Rust **240/240** · UI **427/429** — 2 test đỏ còn lại là mâu thuẫn spec đóng băng ở bước 8 (note BLOCKED
-> phía trên), không phải regression; mọi test cũ vẫn xanh không sửa.
+> Vòng sửa 2 (sau ruling `4fe93ec` + wiring `03d6e40`): Rust **240/240** · UI **429/429** — toàn bộ acceptance
+> test xanh, mọi test cũ giữ nguyên không implementer sửa (helper `tabsIn` của test `[red]` do spec owner sửa
+> trong ruling, đúng B93).
 
 ## Constraints
 
@@ -113,14 +121,16 @@ Tổng: **Rust 240 test (24 đỏ)** · **UI 349 test (49 đỏ)**. Sau implemen
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 240/240, UI 429/429)
-  > Rust 240/240 ✓; UI 427/429 — 2 test còn lại = mâu thuẫn đóng băng BLOCKED bước 8 (chờ ruling), không phải regression.
-- [ ] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
-  > check ✓ · guard ✓ (zoneA=0, test-integrity OK) · ui-check: tsc+eslint ✓, vitest 427/429 (2 BLOCKED) — EVD-3.
+- [x] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 240/240, UI 429/429)
+  > Rust 240/240 ✓ · UI 429/429 ✓ (vòng sửa 2). Implementer không sửa acceptance test; ruling `4fe93ec`
+  > (spec owner) sửa helper `tabsIn` của test `[red]` theo B93 — xem note RESOLVED bước 8.
+- [x] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
+  > check ✓ (240/240) · ui-check ✓ (429/429) · guard ✓ (zoneA=0, test-integrity OK, 0 finding dependency) — EVD-3 §R2.
 - [x] `bindings.ts` không drift; `ipc-contract.md` §16 khớp shape thực tế (implementer báo nếu lệch)
   > `git diff ui/src/lib/bindings.ts` = 0 dòng sau regen; §16 khớp (shape test wire_describe xanh).
 - [x] Không dependency mới; không chạm file ngoài danh sách
 - [x] `just it "-E 'binary(describe)'"` xanh trên kind (EVD-3)
 - [ ] `security-reviewer` đã chạy; finding HIGH/MEDIUM đã sửa
 - [ ] Evidence EVD-cs-08a-1…3; PR template (Zone B+C, AI disclosure)
-  > EVD-1…3 đã commit (EVD-1/2 manual-check-needed theo tiền lệ); PR template chờ mở PR.
+  > EVD-1…3 đã commit; EVD-3 §R2 = log thật vòng sửa 2 (mọi gate xanh). EVD-1/2 vẫn manual-check-needed
+  > (người có desktop chụp/quay theo script trước merge — tiền lệ cs-18a/cs-06b-1); PR template chờ mở PR.

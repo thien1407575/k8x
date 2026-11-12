@@ -8,11 +8,11 @@
 #   A human with a desktop must capture per the script below and attach the image to the
 #   PR before merge (PRINCIPLES E1: no evidence → no merge). All machine-verifiable
 #   backing was captured for real (see §Automated backing and EVD-cs-08a-3).
-# NOTE: step 8 (App wiring) is functionally complete in the worktree but UNCOMMITTED,
-#   pending the architect ruling on the frozen zone-render conflict (tasks.md BLOCKED
-#   note, 2 App.inspector tests). The capture below runs that working-tree state; the
-#   2 blocked tests do not affect any behaviour shown here (they assert empty-zone DOM
-#   presence only).
+# NOTE (round 2, 2026-11-12): step 8 (App wiring) is COMMITTED (03d6e40) after the
+#   spec-owner ruling 4fe93ec resolved the frozen zone-render conflict (tabsIn: absent
+#   empty zone = zero tabs, per B93). All gates green: Rust 240/240, UI 429/429,
+#   guard zoneA=0 / test-integrity OK, it 23/23 (EVD-cs-08a-3, round-2 section).
+#   The GUI capture itself remains the manual part below.
 
 ## Planned artifact
 Screenshot (WebP ≤500KB preferred), real desktop app on the kind fixture cluster
@@ -68,23 +68,22 @@ shows —), OOMKilled badge (text + icon), Secret env as reference only, and the
    (design.md Evidence plan mask rule: "chỉ cluster kind/fixture").
 
 ## Automated backing (real output, this branch — evidence complements, never replaces tests)
-$ pnpm -C ui exec vitest run src/App src/components/PodsTable   (2026-11-12, worktree state)
-  Test Files  1 failed | 11 passed (12)
-       Tests  2 failed | 83 passed (85)
-  The only 2 failures = the frozen zone-render conflict (App.inspector.test.tsx:165,183,
-  tasks.md BLOCKED note — awaiting architect ruling; NOT a behaviour regression).
+$ pnpm -C ui exec vitest run src/App src/components/PodsTable   (2026-11-12 round 2, HEAD 03d6e40)
+  Test Files  12 passed (12)
+       Tests  85 passed (85)
   Green suites covering everything the screenshot shows:
     ✓ src/components/PodsTable.select.test.tsx (12 tests) — selection, ↑↓/PgUp/PgDn/
       Home/End, aria-selected/activedescendant, hint, Enter-on-Logs-button guard
     ✓ src/components/inspector/InspectorView.test.tsx (14 tests) — summary/QoS/
       requests-limits "—"/OOM badge/env refs/conditions/labels/annotations/
       last-applied size/fetched label/skeleton/error/retry/refresh/stale
-    ✓ src/App.inspector.test.tsx — 6/8: Enter opens pinned right-zone tab + focus stays
-      on grid; d re-focuses same tab + moves focus; l opens bottom logs; stale on
-      context switch; / and r work with grid focus
+    ✓ src/App.inspector.test.tsx — 8/8: Enter opens pinned right-zone tab + focus stays
+      on grid; d re-focuses same tab + moves focus; l opens bottom logs; s/y/Shift+F
+      hint + open nothing; destructive/chord keys no-op; stale on context switch;
+      / and r work with grid focus
     ✓ src/lib/table/rowKeys.test.ts (8), selection.test.ts (8),
       src/lib/inspect/inspect.test.ts (7), src/lib/api.describe.test.ts (5)
 $ just it "-E 'binary(describe)'"   (kind k8x-test, K8X_E2E=1, KUBECONFIG=.tmp/kubeconfig)
   PASS e2e_describe_kube_system_pod — real GET pod on the fixture apiserver
   Summary: 23 tests run: 23 passed, 0 skipped (full log: EVD-cs-08a-3)
-$ pnpm -C ui build → ✓ 66 modules transformed, built in 1.16s (exit=0)
+$ pnpm -C ui build → ✓ 66 modules transformed, built in 1.37s (exit=0)
