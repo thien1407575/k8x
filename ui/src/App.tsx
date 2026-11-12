@@ -1,22 +1,32 @@
 /**
- * k8x workbench — CS-06 live pods slice (feature.md B79–B91).
+ * k8x workbench — CS-18a shell foundation (feature.md B78–B99) on top of the
+ * CS-06 live pods slice (B79–B91 of CS-06) and CS-05 chrome.
  *
- * Flow: mount → `listContexts()` fills the titlebar picker (B17) → select a
- * context → `connect()` → `watchPods(...)` opens a LIVE subscription (B79) that
- * streams `watch-batch` events into the `liveStore` reducer; the 30 s poll of
- * CS-05 is REMOVED (B80). The `/` FilterBar pushes server conditions
- * (`-n`/`-A`/`-l`/`--field-selector`) into a resubscription and applies local
- * terms (text/`!text`/`/regex/`) client-side (B82/B83).
+ * The workbench is a zoned tab shell: every view is an *activity* pinned at
+ * open time to a cluster + namespace (UXR-1), rendered in main/bottom/right
+ * zones with TabStrip strips (Move to / Pin / Close / Close all), a bounded
+ * focus history walked by Alt+←/→ (UXR-14), and EXACTLY ONE live pods
+ * subscription per window, selected by `liveWorkloadsId` (R5/ADR-003).
  *
- * - all backend access goes through `lib/api.ts` (DECISIONS #14, B13);
+ * Flow: mount → `listContexts()` fills the titlebar picker → select a context
+ * → `connect()` → dispatch `open` (a `Pods · <defaultNamespace>` tab in main,
+ * deduped) → the subscription effect keyed on `liveId` starts the CS-06
+ * `watchPods` stream into the `liveStore` reducer. The `/` FilterBar pushes
+ * server conditions into a resubscription ON THE CURRENT liveId and applies
+ * local terms client-side; every liveId change resets the filter (Q4).
+ *
+ * - all backend access goes through `lib/api.ts` (DECISIONS #14);
  * - errors render the feature §6 wording catalog with `IpcError`
- *   message/hint/path/reason **verbatim** (PRINCIPLES D7) — never a generic
- *   "Error occurred"; unknown future kinds hit the default branch
- *   (ipc-contract §3.5) — render, never crash;
- * - the subscription is bound to the pinned `(clusterId, namespace)`; a
- *   resubscribe on the same cluster keeps rows until the new sync completes,
- *   a different cluster clears them (UXR-1, B66/B67);
- * - layout is a page grid so DOM order = tab order (ui-ux §5).
+ *   message/hint/path/reason **verbatim** (PRINCIPLES D7);
+ * - the subscription is bound to the live tab's pinned `(clusterId,
+ *   namespace)`; a resubscribe on the same cluster keeps rows until the new
+ *   sync completes, a different cluster clears them (UXR-1);
+ * - the banner gains the server-version segment (ui-shell §4.1) fetched by
+ *   the separate bounded `cluster_server_version` command; a version failure
+ *   never gates `Connected` (design deviation 1, ruling Q5);
+ * - layout is a page grid so DOM order = tab order (ui-ux §5): zones render
+ *   main → bottom → right; the banner cell stays after main (Reconnect tabs
+ *   last).
  */
 import {
   useCallback,
@@ -25,15 +35,18 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import ContextPicker from "./components/ContextPicker";
 import FilterBar from "./components/FilterBar";
 import PodsTable from "./components/PodsTable";
+import TabStrip from "./components/shell/TabStrip";
 import {
   appInfo,
   connect,
   isMockMode,
   listContexts,
+  serverVersion,
   watchPods,
   type AppInfo,
   type ClusterDto,
@@ -54,6 +67,23 @@ import {
   subscribe,
   type LiveState,
 } from "./lib/liveStore";
+import {
+  ALL_NAMESPACES,
+  ZONE_LABELS,
+  closeRequiresConfirm,
+  staleLabel,
+  tabBadge,
+  type Activity,
+  type ZoneId,
+} from "./lib/shell/activity";
+import {
+  PODS_TARGET,
+  activeOf,
+  initialShellState,
+  liveWorkloadsId,
+  shellReducer,
+  tabsOf,
+} from "./lib/shell/shellStore";
 
 /** Where an `IpcError` surfaced — selects the feature §6 wording row. */
 type Surface = "contexts" | "connect" | "pods";
@@ -81,18 +111,29 @@ function liveReducer(state: LiveState, action: LiveAction): LiveState {
   }
 }
 
-/** Map the applied filter + pinned cluster to `watchPods` args (B79/B83/B87). */
-function buildArgs(cluster: ClusterDto, ast: FilterAst, allowLarge: boolean): WatchPodsArgs {
+/** Banner version segment lifecycle (B90/B91/B98). */
+type VersionState =
+  | { state: "loading" }
+  | { state: "ok"; gitVersion: string }
+  | { state: "err"; reason: string };
+
+/**
+ * Map the applied filter + the live activity's pin to `watchPods` args
+ * (B92; design wiring 3). With no explicit scope the activity's pinned
+ * namespace applies — `"*"` means all namespaces.
+ */
+function buildArgs(activity: Activity, ast: FilterAst, allowLarge: boolean): WatchPodsArgs {
+  const allNamespaces =
+    ast.scope?.kind === "all" || (ast.scope === null && activity.namespace === ALL_NAMESPACES);
   const args: WatchPodsArgs = {
-    clusterId: cluster.id,
-    allNamespaces: ast.scope?.kind === "all",
+    clusterId: activity.clusterId,
+    allNamespaces,
     allowLarge,
   };
   if (ast.scope?.kind === "namespace") {
     args.namespace = ast.scope.namespace;
-  } else if (ast.scope === null) {
-    // No explicit scope → the connection's default (pinned) namespace.
-    args.namespace = cluster.defaultNamespace;
+  } else if (ast.scope === null && activity.namespace !== ALL_NAMESPACES) {
+    args.namespace = activity.namespace;
   }
   if (ast.labelSelector) args.labelSelector = ast.labelSelector;
   if (ast.fieldSelector) args.fieldSelector = ast.fieldSelector;
@@ -113,6 +154,19 @@ function sanitizedHint(err: IpcError): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+/**
+ * Version failure reason (B91, feature §6): `k8s` → the error's `hint`; any
+ * other kind → its `message`; neither present → `unknown error`. Static,
+ * sanitized strings only — never a body.
+ */
+function versionReason(err: unknown): string {
+  if (isRecord(err)) {
+    if (err.kind === "k8s" && typeof err.hint === "string") return err.hint;
+    if (typeof err.message === "string") return err.message;
+  }
+  return "unknown error";
 }
 
 /**
@@ -294,6 +348,32 @@ function ErrorState({
   );
 }
 
+/**
+ * The banner's server-version segment (B90/B91, ui-ux S13–S15): `v…` while
+ * loading, the sanitized `gitVersion` as text on success, `—` + reason on
+ * failure. Rendered inside the Connected and Reconnecting pills only; a
+ * version failure never changes the connection state (ruling Q5).
+ */
+function BannerVersion({ version }: { version: VersionState }) {
+  if (version.state === "err") {
+    return (
+      <span
+        data-testid="banner-version"
+        className="text-muted"
+        title={version.reason}
+        aria-label={`Server version unavailable: ${version.reason}`}
+      >
+        —
+      </span>
+    );
+  }
+  return (
+    <span data-testid="banner-version" className="text-muted">
+      {version.state === "loading" ? "v…" : version.gitVersion}
+    </span>
+  );
+}
+
 export default function App() {
   const [contexts, setContexts] = useState<ContextInfo[] | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -305,6 +385,14 @@ export default function App() {
   const [disconnected, setDisconnected] = useState<{ context: string; reason: string } | null>(
     null,
   );
+
+  // CS-18a shell state (activities, zones, focus history — pure reducer).
+  const [shell, dispatchShell] = useReducer(shellReducer, undefined, initialShellState);
+  /** Bumped on every successful connect so Reconnect resubscribes even when
+   *  dedupe kept the same liveId (the effect below is keyed on liveId). */
+  const [watchEpoch, setWatchEpoch] = useState(0);
+  /** Banner version segment (B90/B91/B98). */
+  const [version, setVersion] = useState<VersionState>({ state: "loading" });
 
   // CS-06 live-view state.
   const [live, dispatch] = useReducer(liveReducer, undefined, initialLiveState);
@@ -328,6 +416,16 @@ export default function App() {
   const allowLargeRef = useRef(false);
 
   const mock = isMockMode();
+
+  // ---- shell-derived state (B99: one source for badges AND liveness) -------
+  const windowClusterId = pinned?.id ?? null;
+  const liveId = liveWorkloadsId(shell, windowClusterId);
+  const liveActivity = liveId === null ? null : (shell.activities[liveId] ?? null);
+  /** Latest values for the subscription effect / async callbacks. */
+  const liveActivityRef = useRef<Activity | null>(null);
+  liveActivityRef.current = liveActivity;
+  const pinnedRef = useRef<ClusterDto | null>(null);
+  pinnedRef.current = pinned;
 
   const reloadContexts = useCallback(() => {
     listContexts()
@@ -371,12 +469,12 @@ export default function App() {
   }, []);
 
   /**
-   * Open (or re-open) the live subscription for `cluster` with the server part
-   * of `ast`. Unwatches the previous subscription first (B83/B85/B88); a
+   * Open (or re-open) the live subscription for the live activity with the
+   * server part of `ast`. Unwatches the previous subscription first; a
    * synchronous `watchPods` failure becomes a `pods`-surface view error.
    */
   const startWatch = useCallback(
-    async (cluster: ClusterDto, ast: FilterAst, allowLarge: boolean) => {
+    async (activity: Activity, ast: FilterAst, allowLarge: boolean) => {
       const token = ++watchToken.current;
       const prev = subRef.current;
       subRef.current = null;
@@ -387,7 +485,7 @@ export default function App() {
           // unwatch is best-effort during teardown/resubscribe.
         }
       }
-      const args = buildArgs(cluster, ast, allowLarge);
+      const args = buildArgs(activity, ast, allowLarge);
       setWatching(true);
       try {
         const sub = await watchPods(args, onBatch);
@@ -403,19 +501,20 @@ export default function App() {
         subRef.current = sub;
         dispatch({
           type: "subscribe",
-          clusterId: cluster.id,
+          clusterId: activity.clusterId,
           subscriptionId: sub.subscriptionId,
         });
         setViewError(null);
         setDisconnected(null);
       } catch (err) {
         if (token !== watchToken.current) return;
-        const view: ViewError = { surface: "pods", err, contextName: cluster.contextName };
+        const contextName = pinnedRef.current?.contextName ?? activity.clusterId;
+        const view: ViewError = { surface: "pods", err, contextName };
         setViewError(view);
         if (isConnectionLevel(err)) {
           setDisconnected({
-            context: cluster.contextName,
-            reason: describeViewError(view).lines[0] ?? cluster.contextName,
+            context: contextName,
+            reason: describeViewError(view).lines[0] ?? contextName,
           });
         }
       } finally {
@@ -425,26 +524,118 @@ export default function App() {
     [onBatch],
   );
 
-  /** B79 main flow: connect → pin (clusterId, namespace) → watch. */
-  const selectContext = useCallback(
-    async (name: string) => {
+  /** Stop the current subscription (liveId became null — B92). */
+  const stopWatch = useCallback(() => {
+    watchToken.current += 1; // invalidate any in-flight startWatch
+    const prev = subRef.current;
+    subRef.current = null;
+    setWatching(false);
+    if (prev) {
+      void prev.unwatch().catch(() => {
+        // unwatch is best-effort during teardown.
+      });
+    }
+  }, []);
+
+  /**
+   * B92 — the ONE subscription effect, keyed on `liveId`. Every change:
+   * unwatch the old subscription, reset the CS-06 filter (ruling Q4 — no
+   * per-tab filter memory), subscribe with the activity's pinned scope.
+   * `liveId === null` → unwatch, subscribe nothing. `watchEpoch` forces a
+   * resubscribe on Reconnect when dedupe kept the same liveId.
+   */
+  useEffect(() => {
+    appliedAstRef.current = EMPTY_FILTER;
+    allowLargeRef.current = false;
+    setAppliedAst(EMPTY_FILTER);
+    setAppliedText("");
+    const activity = liveActivityRef.current;
+    if (liveId === null || activity === null) {
+      stopWatch();
+      return;
+    }
+    void startWatch(activity, EMPTY_FILTER, false);
+  }, [liveId, watchEpoch, startWatch, stopWatch]);
+
+  /**
+   * B98 — banner version lifecycle: fetch on every window-cluster change;
+   * the cleanup flag drops late results of a previous cluster (a slow A
+   * response must never overwrite B's banner).
+   */
+  useEffect(() => {
+    const clusterId = pinned?.id;
+    if (clusterId === undefined) return;
+    let active = true;
+    setVersion({ state: "loading" });
+    serverVersion(clusterId).then(
+      (v) => {
+        if (active) setVersion({ state: "ok", gitVersion: v.gitVersion });
+      },
+      (err: unknown) => {
+        if (active) setVersion({ state: "err", reason: versionReason(err) });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [pinned?.id]);
+
+  /**
+   * B97 — the single window keydown listener (hardwired until the CS-16
+   * registry). Alt+←/→ ALWAYS preventDefault (WebView2 back/forward would
+   * reload the page and stop every watch); ruling Q1: on macOS editable
+   * targets keep the native Option+Arrow word-jump. Ctrl|Cmd+J toggles the
+   * bottom panel, Ctrl|Cmd+Shift+Y the right sidebar — always intercepted.
+   */
+  useEffect(() => {
+    const mac =
+      /Mac|iPhone|iPad|iPod/.test(navigator.platform) || /Mac OS X/.test(navigator.userAgent);
+    const editable = (target: EventTarget | null): boolean =>
+      target instanceof HTMLElement &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+    function onKeyDown(event: globalThis.KeyboardEvent): void {
+      const key = event.key.toLowerCase();
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (key === "arrowleft" || key === "arrowright") {
+          if (mac && editable(event.target)) return; // Q1 macOS exemption
+          event.preventDefault();
+          dispatchShell({ type: key === "arrowleft" ? "navigateBack" : "navigateForward" });
+        }
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        if (!event.shiftKey && key === "j") {
+          event.preventDefault();
+          dispatchShell({ type: "toggleZone", zone: "bottom" });
+        } else if (event.shiftKey && key === "y") {
+          event.preventDefault();
+          dispatchShell({ type: "toggleZone", zone: "right" });
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  /**
+   * CS-05 connect flow (unchanged wording/teardown) + a shell step afterwards
+   * (B78: `open` a pods tab; B80: `focus` the existing tab — never a new one).
+   * The subscription itself starts in the liveId effect, not here.
+   */
+  const connectAnd = useCallback(
+    async (name: string, afterConnect: (cluster: ClusterDto) => void) => {
       const token = ++seq.current;
       setSelected(name);
       setViewError(null);
       setDisconnected(null);
       setPinned(null);
       setConnecting(name);
-      // A context switch resets the filter (new cluster, new scope).
-      appliedAstRef.current = EMPTY_FILTER;
-      allowLargeRef.current = false;
-      setAppliedAst(EMPTY_FILTER);
-      setAppliedText("");
       try {
         const cluster = await connect(name);
         if (token !== seq.current) return;
         setPinned(cluster);
-        await startWatch(cluster, EMPTY_FILTER, false);
-        if (token !== seq.current) return;
+        afterConnect(cluster);
+        setWatchEpoch((n) => n + 1);
         setConnecting(null);
       } catch (err) {
         if (token !== seq.current) return;
@@ -458,7 +649,37 @@ export default function App() {
         });
       }
     },
-    [startWatch],
+    [],
+  );
+
+  /** Picker / Reconnect: connect → open (dedupe) the window's pods tab (B78). */
+  const selectContext = useCallback(
+    (name: string) =>
+      connectAnd(name, (cluster) => {
+        dispatchShell({
+          type: "open",
+          request: {
+            kind: "workloads",
+            clusterId: cluster.id,
+            namespace: cluster.defaultNamespace,
+            target: PODS_TARGET,
+          },
+        });
+      }),
+    [connectAnd],
+  );
+
+  /**
+   * B80 — "Switch window to <ctx>": connect like the picker, then FOCUS the
+   * stale tab (no new tab). Window state only — the kubeconfig and its
+   * current-context are never written (DECISIONS #29 / UXR-2).
+   */
+  const switchWindowTo = useCallback(
+    (activity: Activity) =>
+      connectAnd(activity.clusterId, () => {
+        dispatchShell({ type: "focus", id: activity.id });
+      }),
+    [connectAnd],
   );
 
   /** FilterBar Enter: resubscribe only when the SERVER part changed (B82/B83). */
@@ -468,12 +689,12 @@ export default function App() {
       appliedAstRef.current = ast;
       setAppliedAst(ast);
       setAppliedText(text);
-      if (pinned !== null && serverKey(ast) !== serverKey(prev)) {
+      if (liveActivity !== null && serverKey(ast) !== serverKey(prev)) {
         allowLargeRef.current = false;
-        void startWatch(pinned, ast, false);
+        void startWatch(liveActivity, ast, false);
       }
     },
-    [pinned, startWatch],
+    [liveActivity, startWatch],
   );
 
   /** FilterBar Esc: clear; if a server part was applied, resubscribe bare (B85). */
@@ -483,41 +704,83 @@ export default function App() {
     allowLargeRef.current = false;
     setAppliedAst(EMPTY_FILTER);
     setAppliedText("");
-    if (pinned !== null && hasServerPart(prev)) {
-      void startWatch(pinned, EMPTY_FILTER, false);
+    if (liveActivity !== null && hasServerPart(prev)) {
+      void startWatch(liveActivity, EMPTY_FILTER, false);
     }
-  }, [pinned, startWatch]);
+  }, [liveActivity, startWatch]);
 
   /** UXR-10 "Load anyway": same scope, `allowLarge: true` (B87). */
   const loadAnyway = useCallback(() => {
-    if (pinned === null) return;
+    if (liveActivity === null) return;
     allowLargeRef.current = true;
-    void startWatch(pinned, appliedAstRef.current, true);
+    void startWatch(liveActivity, appliedAstRef.current, true);
     podsViewRef.current?.focus();
-  }, [pinned, startWatch]);
+  }, [liveActivity, startWatch]);
 
   /** Refresh / `r`: resubscribe with EXACTLY the same args (B88). */
   const refresh = useCallback(() => {
-    if (pinned === null) return;
-    void startWatch(pinned, appliedAstRef.current, allowLargeRef.current);
-  }, [pinned, startWatch]);
+    if (liveActivity === null) return;
+    void startWatch(liveActivity, appliedAstRef.current, allowLargeRef.current);
+  }, [liveActivity, startWatch]);
 
   /** Retry re-issues the failed call (B23/B88 semantics). */
   const retry = useCallback(() => {
     if (viewError === null) return;
     if (viewError.surface === "connect" && viewError.contextName) {
       void selectContext(viewError.contextName);
-    } else if (viewError.surface === "pods" && pinned !== null) {
-      void startWatch(pinned, appliedAstRef.current, allowLargeRef.current);
+    } else if (viewError.surface === "pods" && liveActivity !== null) {
+      void startWatch(liveActivity, appliedAstRef.current, allowLargeRef.current);
     } else if (viewError.surface === "contexts") {
       reloadContexts();
     }
-  }, [viewError, pinned, selectContext, startWatch, reloadContexts]);
+  }, [viewError, liveActivity, selectContext, startWatch, reloadContexts]);
 
   /** notFound action (§6): move focus to the picker — never auto-connect. */
   const focusPicker = useCallback(() => {
     pickerCell.current?.querySelector("select")?.focus();
   }, []);
+
+  // ---- shell callbacks (TabStrip props; design wiring 8) --------------------
+  const onTabFocus = useCallback((id: string) => {
+    dispatchShell({ type: "focus", id });
+  }, []);
+
+  const onTabClose = useCallback(
+    (id: string) => {
+      const activity = shell.activities[id];
+      // B95 (W5/W7 fallback): live-session tabs refuse close until CS-10/15
+      // ship the confirm flow. Unreachable in CS-18a — defensive guard.
+      if (activity !== undefined && closeRequiresConfirm(activity)) return;
+      dispatchShell({ type: "close", id });
+    },
+    [shell],
+  );
+
+  const onCloseAll = useCallback((zone: ZoneId) => {
+    dispatchShell({ type: "closeAll", zone });
+  }, []);
+
+  const onMoveTo = useCallback((id: string, zone: ZoneId) => {
+    dispatchShell({ type: "moveTo", id, zone });
+  }, []);
+
+  const onTogglePin = useCallback((id: string) => {
+    dispatchShell({ type: "togglePin", id });
+  }, []);
+
+  /** empty-main "Open Pods" (B87/B94d): the window's cluster + default ns. */
+  const openPods = useCallback(() => {
+    if (pinned === null) return;
+    dispatchShell({
+      type: "open",
+      request: {
+        kind: "workloads",
+        clusterId: pinned.id,
+        namespace: pinned.defaultNamespace,
+        target: PODS_TARGET,
+      },
+    });
+  }, [pinned]);
 
   /** `/` and `r` fire ONLY when `pods-view` itself is the target (ui-shell §6.3). */
   const onViewKeyDown = useCallback(
@@ -550,6 +813,8 @@ export default function App() {
   const fatalNoFilter = failedError !== null && !hasServerPart(appliedAst);
   const tooLarge = status.state === "tooLarge" ? status : null;
   const podsViewError = viewError !== null && viewError.surface === "pods" ? viewError : null;
+  /** Main-body priority (a): contexts/connect errors take over the zone (B94). */
+  const mainError = viewError !== null && viewError.surface !== "pods" ? viewError : null;
 
   const showSkeleton =
     podsViewError === null &&
@@ -561,15 +826,21 @@ export default function App() {
   const stale = status.state === "reconnecting" || serverFilterFailed;
   const staleTime = live.lastUpdate ?? now;
 
-  // Effective scope label (pods-scope) mirrors the subscription scope.
+  // Effective scope label (pods-scope) mirrors the subscription scope — the
+  // live tab's pin, not the connection default (design deviation 5).
+  const liveNamespace = liveActivity?.namespace ?? pinned?.defaultNamespace ?? "";
   const scopeLabel =
     appliedAst.scope?.kind === "all"
       ? "Pods · all namespaces"
       : appliedAst.scope?.kind === "namespace"
         ? `Pods · namespace: ${appliedAst.scope.namespace}`
-        : `Pods · namespace: ${pinned?.defaultNamespace ?? ""}`;
+        : liveNamespace === ALL_NAMESPACES
+          ? "Pods · all namespaces"
+          : `Pods · namespace: ${liveNamespace}`;
 
-  const showNamespace = appliedAst.scope?.kind === "all";
+  const showNamespace =
+    appliedAst.scope?.kind === "all" ||
+    (appliedAst.scope === null && liveNamespace === ALL_NAMESPACES);
 
   // Statusline (live-status) text — exact copy (feature §6 / ui-ux §2).
   let statusText: string | null = null;
@@ -603,6 +874,278 @@ export default function App() {
   const chip = pinned !== null ? envChip(pinned.contextName) : null;
   const reconnectAttempt = status.state === "reconnecting" ? status.attempt : null;
 
+  // ---- tab bodies (B94 priority chain inside each zone) ---------------------
+
+  /** The intact CS-06 pods view — rendered ONLY for the live tab (R5). */
+  const renderPodsView = (): ReactNode => {
+    if (pinned === null) return null;
+    return (
+      <div
+        ref={podsViewRef}
+        data-testid="pods-view"
+        tabIndex={0}
+        role="region"
+        aria-label="Pods"
+        onKeyDown={onViewKeyDown}
+        className="flex min-h-0 flex-1 flex-col outline-none focus-visible:border-accent"
+      >
+        {/* Toolbar row */}
+        <div className="flex items-center gap-3 border-b border-border bg-bg2/50 px-3 py-1.5 text-xs text-muted">
+          <span data-testid="pods-scope">{scopeLabel}</span>
+          {statusText !== null && (
+            <span data-testid="live-status" aria-live="off" className={statusToneClass}>
+              <span aria-hidden="true">{statusGlyph} </span>
+              {statusText}
+            </span>
+          )}
+          {stale && (
+            <span data-testid="stale-label" className="text-warn">
+              stale since {clockTime(staleTime)}
+            </span>
+          )}
+          <button
+            type="button"
+            data-testid="density-toggle"
+            aria-pressed={density === "comfortable"}
+            className="ml-auto rounded border border-border px-2 py-0.5 hover:text-accent"
+            onClick={() => setDensity((d) => (d === "compact" ? "comfortable" : "compact"))}
+          >
+            Density
+          </button>
+          <button
+            type="button"
+            data-testid="refresh-pods"
+            disabled={busy}
+            className="rounded border border-border px-2 py-0.5 hover:text-accent disabled:opacity-50"
+            onClick={refresh}
+          >
+            {busy ? "⟳ Refresh (busy)" : "⟳ Refresh"}
+          </button>
+        </div>
+
+        {/* Filter row */}
+        <div className="border-b border-border px-3 py-2">
+          <FilterBar
+            appliedText={appliedText}
+            onApply={handleApply}
+            onClear={handleClear}
+            serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
+            inputRef={filterInputRef}
+          />
+        </div>
+
+        {/* Content area — exactly one of skeleton / table / warning / error */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {podsViewError !== null ? (
+            <ErrorState
+              described={describeViewError(podsViewError)}
+              onRetry={retry}
+              onFocusPicker={focusPicker}
+            />
+          ) : fatalNoFilter && failedError !== null ? (
+            <ErrorState
+              described={describeViewError({
+                surface: "pods",
+                err: failedError,
+                contextName: pinned.contextName,
+              })}
+              onRetry={retry}
+              onFocusPicker={focusPicker}
+            />
+          ) : tooLarge !== null ? (
+            <div
+              data-testid="large-list-warning"
+              role="status"
+              className="m-3 rounded border border-warn/40 bg-warn/10 px-3 py-3 text-xs"
+            >
+              <p className="font-medium text-warn">
+                ⚠ Too many pods — this scope has {tooLarge.count} pods, above the safe limit
+                of {tooLarge.limit}.
+              </p>
+              <p className="mt-1 text-muted">
+                {"Narrow it with -n <namespace>, -l <label-selector> or --field-selector … , or load everything (may be slow)."}
+              </p>
+              <div className="mt-3 flex justify-end">
+                <button
+                  type="button"
+                  data-testid="load-anyway"
+                  className="rounded border border-border bg-panel px-3 py-1 text-fg hover:text-accent"
+                  onClick={loadAnyway}
+                >
+                  Load anyway
+                </button>
+              </div>
+            </div>
+          ) : showSkeleton || connecting !== null ? (
+            <TableSkeleton />
+          ) : (
+            <div className={`flex min-h-0 flex-1 flex-col ${stale ? "opacity-60" : ""}`}>
+              <PodsTable
+                pods={visibleRows}
+                namespace={
+                  appliedAst.scope?.kind === "namespace"
+                    ? appliedAst.scope.namespace
+                    : liveNamespace === ALL_NAMESPACES
+                      ? ""
+                      : liveNamespace
+                }
+                showNamespace={showNamespace}
+                density={density}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  /**
+   * Body of one activity (B94): live → the CS-06 pods view; stale (another
+   * cluster, data kind) → the pinned ≠ window panel with Switch/Close;
+   * same-cluster workloads but not live → paused + Resume; other kinds →
+   * the B96 guard placeholder (no entry point creates them in CS-18a).
+   */
+  const renderTabBody = (activity: Activity): ReactNode => {
+    if (activity.id === liveId) return renderPodsView();
+    if (tabBadge(activity, windowClusterId).stale) {
+      return (
+        <div
+          data-testid="stale-tab"
+          role="status"
+          className="m-3 rounded border border-warn/40 bg-warn/10 px-3 py-3 text-xs"
+        >
+          <p className="font-medium text-warn">⚠ {staleLabel(activity, windowClusterId)}</p>
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              data-testid="switch-window-context"
+              className="rounded border border-border bg-panel px-3 py-1 text-fg hover:text-accent"
+              onClick={() => void switchWindowTo(activity)}
+            >
+              Switch window to {activity.clusterId}
+            </button>
+            <button
+              type="button"
+              data-testid="close-stale-tab"
+              className="rounded border border-border bg-panel px-3 py-1 text-muted hover:text-fg"
+              onClick={() => onTabClose(activity.id)}
+            >
+              Close tab
+            </button>
+          </div>
+        </div>
+      );
+    }
+    if (activity.kind === "workloads" && activity.clusterId === windowClusterId) {
+      return (
+        <div
+          data-testid="tab-paused"
+          role="status"
+          className="m-3 rounded border border-border bg-panel px-3 py-3 text-xs"
+        >
+          <p className="font-medium text-fg">View paused</p>
+          <p className="mt-1 text-muted">
+            Only one pods view per cluster is live. Resume this tab to move the live view here.
+          </p>
+          <div className="mt-3">
+            <button
+              type="button"
+              data-testid="resume-tab"
+              className="rounded border border-border bg-panel2 px-3 py-1 text-fg hover:text-accent"
+              onClick={() => onTabFocus(activity.id)}
+            >
+              Resume here
+            </button>
+          </div>
+        </div>
+      );
+    }
+    // B96 guard — non-workloads kinds have no body yet (CS-08+).
+    return (
+      <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
+        Not available yet
+      </div>
+    );
+  };
+
+  /** Main-zone body priority chain (design wiring 5, B94). */
+  const renderMainBody = (): ReactNode => {
+    if (mainError !== null) {
+      return (
+        <ErrorState
+          described={describeViewError(mainError)}
+          onRetry={retry}
+          onFocusPicker={focusPicker}
+        />
+      );
+    }
+    if (connecting !== null) return <TableSkeleton />;
+    const active = activeOf(shell, "main");
+    if (active !== null) return renderTabBody(active);
+    if (pinned !== null) {
+      return (
+        <div
+          data-testid="empty-main"
+          className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center"
+        >
+          <h1 className="text-lg font-semibold">No open tabs</h1>
+          <p className="max-w-md text-sm text-muted">
+            Open the pods table for {pinned.contextName}, or switch context in the title bar.
+          </p>
+          <button
+            type="button"
+            data-testid="open-pods"
+            className="rounded border border-border bg-panel px-3 py-1 text-sm text-fg hover:text-accent"
+            onClick={openPods}
+          >
+            Open Pods
+          </button>
+        </div>
+      );
+    }
+    if (contexts !== null && contexts.length === 0) {
+      return (
+        <MainPlaceholder
+          heading="No Kubernetes contexts found"
+          body="Add a kubeconfig or set the KUBECONFIG environment variable, then restart k8x."
+        />
+      );
+    }
+    return (
+      <MainPlaceholder
+        heading="No cluster connected"
+        body="Select a kubeconfig context in the title bar to see its pods."
+      />
+    );
+  };
+
+  /** One zone: section + strip (only while it has tabs) + active body (B93). */
+  const renderZone = (zone: ZoneId, className: string): ReactNode => {
+    const zoneTabs = tabsOf(shell, zone);
+    const active = activeOf(shell, zone);
+    return (
+      <section data-testid={`zone-${zone}`} aria-label={ZONE_LABELS[zone]} className={className}>
+        {zoneTabs.length > 0 && (
+          <TabStrip
+            zone={zone}
+            tabs={zoneTabs}
+            activeId={shell.zones[zone].active}
+            windowClusterId={windowClusterId}
+            onFocus={onTabFocus}
+            onClose={onTabClose}
+            onCloseAll={onCloseAll}
+            onMoveTo={onMoveTo}
+            onTogglePin={onTogglePin}
+          />
+        )}
+        {zone === "main" ? renderMainBody() : active !== null ? renderTabBody(active) : null}
+      </section>
+    );
+  };
+
+  const bottomVisible = shell.zones.bottom.visible && shell.zones.bottom.tabs.length > 0;
+  const rightVisible = shell.zones.right.visible && shell.zones.right.tabs.length > 0;
+
   return (
     <div className="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto] bg-bg text-fg">
       {/* Titlebar row — `contents` promotes the cells to page-grid items so
@@ -627,7 +1170,7 @@ export default function App() {
       </header>
 
       <main className="col-start-1 col-end-4 row-start-2 row-end-3 flex min-h-0">
-        {/* Static P0-scaffold sidebar placeholder (interactive nav → CS-16/CS-18). */}
+        {/* Static P0-scaffold sidebar placeholder (interactive nav → CS-16). */}
         <nav className="w-48 shrink-0 border-r border-border bg-bg2 p-2 text-xs text-faint">
           <p className="mb-2 uppercase tracking-wider">Navigate</p>
           <p>· Overview</p>
@@ -637,147 +1180,23 @@ export default function App() {
           <p>· Settings</p>
         </nav>
 
+        {/* Zones — DOM order main → bottom → right = tab order (B93). Bottom
+            is a ≈40 % strip under main; right a ≈380 px column (fixed sizes,
+            resize = P2/CS-07). Hidden or empty side zones leave the DOM. */}
         <div className="flex min-w-0 flex-1 flex-col">
-          {pinned !== null ? (
-            <div
-              ref={podsViewRef}
-              data-testid="pods-view"
-              tabIndex={0}
-              role="region"
-              aria-label="Pods"
-              onKeyDown={onViewKeyDown}
-              className="flex min-h-0 flex-1 flex-col outline-none focus-visible:border-accent"
-            >
-              {/* Toolbar row */}
-              <div className="flex items-center gap-3 border-b border-border bg-bg2/50 px-3 py-1.5 text-xs text-muted">
-                <span data-testid="pods-scope">{scopeLabel}</span>
-                {statusText !== null && (
-                  <span data-testid="live-status" aria-live="off" className={statusToneClass}>
-                    <span aria-hidden="true">{statusGlyph} </span>
-                    {statusText}
-                  </span>
-                )}
-                {stale && (
-                  <span data-testid="stale-label" className="text-warn">
-                    stale since {clockTime(staleTime)}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  data-testid="density-toggle"
-                  aria-pressed={density === "comfortable"}
-                  className="ml-auto rounded border border-border px-2 py-0.5 hover:text-accent"
-                  onClick={() => setDensity((d) => (d === "compact" ? "comfortable" : "compact"))}
-                >
-                  Density
-                </button>
-                <button
-                  type="button"
-                  data-testid="refresh-pods"
-                  disabled={busy}
-                  className="rounded border border-border px-2 py-0.5 hover:text-accent disabled:opacity-50"
-                  onClick={refresh}
-                >
-                  {busy ? "⟳ Refresh (busy)" : "⟳ Refresh"}
-                </button>
-              </div>
-
-              {/* Filter row */}
-              <div className="border-b border-border px-3 py-2">
-                <FilterBar
-                  appliedText={appliedText}
-                  onApply={handleApply}
-                  onClear={handleClear}
-                  serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
-                  inputRef={filterInputRef}
-                />
-              </div>
-
-              {/* Content area — exactly one of skeleton / table / warning / error */}
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                {podsViewError !== null ? (
-                  <ErrorState
-                    described={describeViewError(podsViewError)}
-                    onRetry={retry}
-                    onFocusPicker={focusPicker}
-                  />
-                ) : fatalNoFilter && failedError !== null ? (
-                  <ErrorState
-                    described={describeViewError({
-                      surface: "pods",
-                      err: failedError,
-                      contextName: pinned.contextName,
-                    })}
-                    onRetry={retry}
-                    onFocusPicker={focusPicker}
-                  />
-                ) : tooLarge !== null ? (
-                  <div
-                    data-testid="large-list-warning"
-                    role="status"
-                    className="m-3 rounded border border-warn/40 bg-warn/10 px-3 py-3 text-xs"
-                  >
-                    <p className="font-medium text-warn">
-                      ⚠ Too many pods — this scope has {tooLarge.count} pods, above the safe limit
-                      of {tooLarge.limit}.
-                    </p>
-                    <p className="mt-1 text-muted">
-                      {"Narrow it with -n <namespace>, -l <label-selector> or --field-selector … , or load everything (may be slow)."}
-                    </p>
-                    <div className="mt-3 flex justify-end">
-                      <button
-                        type="button"
-                        data-testid="load-anyway"
-                        className="rounded border border-border bg-panel px-3 py-1 text-fg hover:text-accent"
-                        onClick={loadAnyway}
-                      >
-                        Load anyway
-                      </button>
-                    </div>
-                  </div>
-                ) : showSkeleton || connecting !== null ? (
-                  <TableSkeleton />
-                ) : (
-                  <div className={`flex min-h-0 flex-1 flex-col ${stale ? "opacity-60" : ""}`}>
-                    <PodsTable
-                      pods={visibleRows}
-                      namespace={
-                        appliedAst.scope?.kind === "namespace"
-                          ? appliedAst.scope.namespace
-                          : pinned.defaultNamespace
-                      }
-                      showNamespace={showNamespace}
-                      density={density}
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : viewError !== null ? (
-            <ErrorState
-              described={describeViewError(viewError)}
-              onRetry={retry}
-              onFocusPicker={focusPicker}
-            />
-          ) : connecting !== null ? (
-            <TableSkeleton />
-          ) : contexts !== null && contexts.length === 0 ? (
-            <MainPlaceholder
-              heading="No Kubernetes contexts found"
-              body="Add a kubeconfig or set the KUBECONFIG environment variable, then restart k8x."
-            />
-          ) : (
-            <MainPlaceholder
-              heading="No cluster connected"
-              body="Select a kubeconfig context in the title bar to see its pods."
-            />
-          )}
+          {renderZone("main", "flex min-h-0 flex-1 flex-col")}
+          {bottomVisible &&
+            renderZone("bottom", "flex h-2/5 min-h-0 shrink-0 flex-col border-t border-border")}
         </div>
+        {rightVisible &&
+          renderZone("right", "flex w-95 min-h-0 shrink-0 flex-col border-l border-border")}
       </main>
 
       {/* BannerPill (B16, D4 — always visible; ui-shell §4.2 state machine).
           After main in DOM so Reconnect tabs last (ui-ux §5); grid-placed
-          into the titlebar row. CS-06 adds the Reconnecting variant (S10). */}
+          into the titlebar row. CS-18a adds the version segment to the
+          Connected + Reconnecting variants (B90/B98); a version failure
+          never changes the connection state (ruling Q5). */}
       <div className="col-start-2 col-end-3 row-start-1 row-end-2 flex items-center border-b border-border bg-bg2 px-3 py-2">
         {connecting !== null ? (
           <span
@@ -815,6 +1234,7 @@ export default function App() {
           >
             <span className="text-fg">◆ {pinned.contextName}</span>
             <span className={chip.className}>{chip.label}</span>
+            <BannerVersion version={version} />
             <span>◌ Reconnecting… (retry {reconnectAttempt})</span>
           </span>
         ) : pinned !== null && chip !== null ? (
@@ -826,6 +1246,7 @@ export default function App() {
           >
             <span className="text-fg">◆ {pinned.contextName}</span>
             <span className={chip.className}>{chip.label}</span>
+            <BannerVersion version={version} />
             <span className="text-ok">● connected</span>
           </span>
         ) : (
