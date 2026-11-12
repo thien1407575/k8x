@@ -87,19 +87,19 @@ export function sortRows(rows: readonly PodRow[], sort: SortSpec | null | undefi
         d = a.restarts - b.restarts;
         break;
       case "age":
-        // Oldest first = larger ageSecs first; null age last.
-        if (a.ageSecs === null && b.ageSecs === null) d = 0;
-        else if (a.ageSecs === null) d = 1;
-        else if (b.ageSecs === null) d = -1;
+        // Oldest first = larger ageSecs first; null/absent age last.
+        if (a.ageSecs == null && b.ageSecs == null) d = 0;
+        else if (a.ageSecs == null) d = 1;
+        else if (b.ageSecs == null) d = -1;
         else d = b.ageSecs - a.ageSecs;
         break;
       case "node":
       case "ip": {
         const av = a[column];
         const bv = b[column];
-        if (av === null && bv === null) d = 0;
-        else if (av === null) d = 1;
-        else if (bv === null) d = -1;
+        if (av == null && bv == null) d = 0;
+        else if (av == null) d = 1;
+        else if (bv == null) d = -1;
         else d = cmpString(av, bv);
         break;
       }

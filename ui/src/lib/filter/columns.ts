@@ -265,10 +265,10 @@ export function matchColumn(row: PodRow, term: ColumnTerm): boolean {
       break;
     }
     case "age": {
-      // null age never matches (before `!`); values were validated at parse.
+      // null/absent age never matches (before `!`); values were validated at parse.
       const secs = row.ageSecs;
       const limit = parseDuration(term.value);
-      if (secs !== null && limit !== null) {
+      if (secs != null && limit !== null) {
         switch (term.op) {
           case ">":
             matched = secs > limit;
