@@ -218,9 +218,15 @@ where
         cluster: None,
         user: None,
     };
-    let config = kube::Config::from_custom_kubeconfig(kc, &options)
+    let mut config = kube::Config::from_custom_kubeconfig(kc, &options)
         .await
         .map_err(|e| crate::client::map_config_error(&ctx_name, &e))?;
+    // kube 5 defaults to `RetryPolicy::server_retry()` (up to 15 retries,
+    // backoff up to 1000 s) on 429/503/504: one 503 from an unavailable
+    // aggregated API would stall a request for minutes and surface as a
+    // timeout. Every k8x operation is bounded by its own timeout and the UI
+    // offers explicit Retry, so answer at once (tests/no_default_retry.rs).
+    config.default_retry = false;
 
     // 4. Permit (never waits: full → actionable error, nothing spawned).
     let Some(permit) = opts.limiter.try_acquire() else {
