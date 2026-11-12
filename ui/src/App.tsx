@@ -65,6 +65,7 @@ import { EMPTY_FILTER, hasServerPart, type FilterAst } from "./lib/filter/parse"
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
+import { sortRows } from "./lib/filter/sort";
 import {
   applyBatch,
   initialLiveState,
@@ -979,7 +980,7 @@ export default function App() {
     ...e.row,
     ageSecs: liveAgeSecs(e, now),
   }));
-  const visibleRows = applyLocalFilter(rowsWithLiveAge, appliedAst.terms);
+  const visibleRows = sortRows(applyLocalFilter(rowsWithLiveAge, appliedAst.terms), appliedAst.sort);
 
   const failedError = status.state === "failed" ? status.error : null;
   const serverFilterFailed = failedError !== null && hasServerPart(appliedAst);
@@ -1104,6 +1105,11 @@ export default function App() {
             onClear={handleClear}
             serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
             inputRef={filterInputRef}
+            kubectlTarget={
+              liveActivity
+                ? { context: liveActivity.clusterId, namespace: liveActivity.namespace }
+                : null
+            }
           />
         </div>
 
