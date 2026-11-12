@@ -1,0 +1,157 @@
+EVD-cs-15-logs-viewer-4 — Gate logs (real output) + measurements
+Change: cs-15-logs-viewer · Branch: ai/oc/cs-15-logs-viewer · HEAD: 3d31c9b
+Date: 2026-11-12 · Env: Windows, CARGO_BUILD_JOBS=2, shared target dir
+Base for guard: ai/cc/p1-integration (dispatcher override of tasks.md d6e4169)
+
+=====================================================================
+1) just check  (gen-types + fmt + clippy -D warnings + nextest + deny)
+=====================================================================
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-15\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.98s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.74s
+────────────
+ Nextest run ID 693f5ae2-932d-491a-b95f-0ed05446b0f8 with nextest profile: default
+    Starting 211 tests across 34 binaries
+        LEAK [   0.774s] (184/211) k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error
+     Summary [   3.745s] 211 tests run: 211 passed (1 leaky), 0 skipped
+advisories ok, bans ok, licenses ok, sources ok
+EXIT=0
+
+Note: the single LEAK (k8x-kube::auth_wait) is pre-existing and unrelated to
+CS-15 (auth_wait untouched); nextest counts it as passed. cargo-deny emitted
+pre-existing duplicate-version warnings (base64 etc.) but all four checks ok.
+Full 211-line PASS list reproducible via `just check`.
+
+=====================================================================
+2) just ui-check  (tsc + eslint + vitest)
+=====================================================================
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+$ eslint .
+pnpm -C ui test --run
+$ vitest --run
+ Test Files  31 passed (31)
+      Tests  281 passed (281)
+   Duration  14.42s (transform 1.86s, setup 23.33s, collect 5.98s, tests 14.83s, environment 77.26s, prepare 10.39s)
+EXIT=0
+
+=====================================================================
+3) BASE_REF=ai/cc/p1-integration just guard  (full output)
+=====================================================================
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/oc/cs-15-logs-viewer base=ai/cc/p1-integration changed=44 zoneA=0 zoneB=14
+  [B] crates/k8x-app/src/commands.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/logs.rs
+  [B] crates/k8x-app/src/state.rs
+  [B] crates/k8x-core/src/credit.rs
+  [B] crates/k8x-core/src/lib.rs
+  [B] crates/k8x-core/src/subscription.rs
+  [B] crates/k8x-core/tests/credit.rs
+  [B] crates/k8x-core/tests/subscriptions_prefix.rs
+  [B] crates/k8x-core/tests/wire_logs.rs
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/src/log_stream.rs
+  [B] crates/k8x-kube/src/logs.rs
+  [B] crates/k8x-kube/tests/log_stream.rs
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+EXIT=0
+
+=====================================================================
+4) just it — integration on kind  (full output)
+=====================================================================
+Cluster k8x-test already existed (kindest/node:v1.33.12, Ready); kubeconfig
+exported with `kind get kubeconfig --name k8x-test > .tmp/kubeconfig` instead
+of `just kind-up` (kind create fails on an existing cluster). First attempt
+`just it log_stream` ran 0 tests: nextest string filters match TEST names,
+not binary names. Correct filter: -E 'binary(log_stream)'. K8X_E2E=1 set by
+the `it` recipe; the e2e test streamed real kube-apiserver logs (tail=5,
+timestamps on) and listed containers on the kind cluster.
+
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-15/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'binary(log_stream)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.74s
+────────────
+ Nextest run ID 6e152770-83a8-4a93-9772-21636f70cb16 with nextest profile: integration
+    Starting 18 tests across 1 binary (33 binaries skipped)
+        PASS [   0.032s] ( 1/18) k8x-kube::log_stream containers_are_ordered_main_init_ephemeral_with_restart_counts
+        PASS [   0.087s] ( 2/18) k8x-kube::log_stream e2e_streams_apiserver_lines_with_timestamps_and_lists_containers
+        PASS [   0.088s] ( 3/18) k8x-kube::log_stream over_cap_lines_are_chunked_never_dropped
+        PASS [   0.094s] ( 4/18) k8x-kube::log_stream default_container_falls_back_to_first_main
+        PASS [   0.117s] ( 5/18) k8x-kube::log_stream dropped_receiver_ends_the_stream_with_ok
+        PASS [   0.144s] ( 6/18) k8x-kube::log_stream check_log_request_reuses_cs04_rules
+        PASS [   0.156s] ( 7/18) k8x-kube::log_stream ipc_line_cap_is_16_kib
+        PASS [   0.199s] ( 8/18) k8x-kube::log_stream pod_containers_validates_names_before_any_request
+        PASS [   0.212s] ( 9/18) k8x-kube::log_stream pod_containers_fetches_the_pod_and_drops_everything_else
+        PASS [   0.219s] (10/18) k8x-kube::log_stream invalid_names_are_rejected_before_any_request
+        PASS [   0.259s] (11/18) k8x-kube::log_stream not_found_is_actionable_and_never_echoes_the_body
+        PASS [   0.269s] (12/18) k8x-kube::log_stream pod_without_containers_has_no_default
+        PASS [   0.224s] (13/18) k8x-kube::log_stream split_timestamp_leaves_other_lines_untouched
+        PASS [   0.263s] (14/18) k8x-kube::log_stream split_timestamp_recognises_apiserver_prefixes
+        PASS [   0.273s] (15/18) k8x-kube::log_stream streams_lines_splitting_timestamps_and_sends_the_right_query
+        PASS [   0.282s] (16/18) k8x-kube::log_stream untrusted_container_lists_are_filtered_and_capped
+        PASS [   0.262s] (17/18) k8x-kube::log_stream wire_bytes_counts_ts_and_text_utf8_bytes
+        PASS [   0.575s] (18/18) k8x-kube::log_stream pod_containers_is_bounded_by_its_timeout
+────────────
+     Summary [   0.576s] 18 tests run: 18 passed, 0 skipped
+EXIT=0
+
+=====================================================================
+5) BINDINGS-NO-DRIFT  (just gen-types && git diff --exit-code)
+=====================================================================
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-15\crates\k8x-app\../../ui/src/lib/bindings.ts
+warning: in the working copy of 'ui/src/lib/bindings.ts', LF will be replaced by CRLF the next time Git touches it
+EXIT=0
+
+=====================================================================
+6) Measurements requiring the running GUI app
+=====================================================================
+- Backpressure/RSS (UI pause 2 min on ~1000 lines/s pod): manual check needed.
+  No GUI automation in the implementer environment. Design bound: credit
+  256 KiB + queue 256 lines x 16 KiB => ~4 MiB + 1 batch per session; reader
+  stops (does not buffer/drop) when CreditWindow is exhausted; credit is
+  released only by logs_ack from the owning window (clamped, foreign ids
+  no-op). Verified by review + k8x-core credit tests (6/6) + k8x-kube
+  log_stream tests (18/18); k8x-app has no test target (tauri#14580).
+- Reload (Ctrl+R) cleanup: manual check needed. Hooks wired in
+  crates/k8x-app/src/lib.rs (on_page_load Started + WindowEvent::Destroyed ->
+  stop_window_logs) and commands.rs (cluster_disconnect + reconnect-replace
+  -> stop_cluster_logs), same pattern as CS-06 stop_window_watches.
+
+=====================================================================
+7) Implementer notes (transparency)
+=====================================================================
+- N1 table correction (tasks.md): log_stream.rs = 18 tests (red 15, green 3),
+  as N1 said. Measured old-Rust count is 174 (not the table's 172):
+  211 total - 37 new acceptance (6+4+9+18) = 174. Total stays 211; N1's
+  "total 209" was derived from the wrong 172. Committed tests are
+  authoritative (N1); no test file changed since [red] 38a3910 (git diff).
+- Scope deviation: added read-only SubscriptionRegistry::get (commit 995d6f9)
+  in crates/k8x-core/src/subscription.rs — beyond the Allowed description
+  (prefix field + with_prefix/count_where/insert) but required by the frozen
+  logs_ack behavior (live-session ownership check; foreign-window ids no-op).
+  Purely additive; all pre-existing subscription tests green.
+- stream_log_lines split into open_log_stream + pump_log_lines (f11c1b7),
+  delegation only, behavior unchanged; app pump emits status live only on
+  confirmed open, failed on startup error / 30 s open timeout. CS-04
+  stream_logs/LogRequest/log_params and pump_lines/emit_line untouched.
+- ipc-contract.md §15 cross-checked against bindings.ts + logs.rs: 4 commands,
+  LogEvent lines/status shapes, seq from 1, credit 256 KiB, batch 500/64 KiB,
+  queue 256, caps 8/16, tail 50k, since 1y, open timeout 30 s — all match.
+- No dependency changes: 0 manifests modified vs ai/cc/p1-integration.
+- EVD-1..3 (GUI screenshot/video): manual check needed — see those files.
+
+Commits (base ai/cc/p1-integration):
+  38a3910 test(cs-15): acceptance tests + stubs [red] (planner)
+  8f1a9ae / 6e2166e / 8127aa3 docs + design gate (planner/Claude)
+  c5cb0a9 feat(k8x-core): credit window + registry prefix/count_where [green]
+  7743ffb feat(k8x-kube): async log line stream + pod containers [green]
+  995d6f9 feat(k8x-core): read-only registry get for live log sessions [green]
+  f11c1b7 feat(k8x-kube): split open_log_stream/pump_log_lines [green]
+  62c41ca feat(k8x-app): logs commands + credit pump + teardown [green]
+  3d31c9b feat(ui): logs viewer libs, adapter, LogsView + shell wiring [green]

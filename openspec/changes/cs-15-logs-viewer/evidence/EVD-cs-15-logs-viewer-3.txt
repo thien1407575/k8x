@@ -1,0 +1,31 @@
+EVD-cs-15-logs-viewer-3 — Close-live-tab confirm (screenshot)
+Status: manual check needed
+
+Required capture (design.md Evidence plan):
+  Screenshot of the real app: closing a tab that is still streaming opens the
+  confirm dialog "Stop and close" (alertdialog, keyboard accessible); a tab
+  whose session already ended closes immediately without confirm.
+
+Why not captured here:
+  No GUI automation for the Tauri desktop window in the implementer
+  environment (headless CLI session). Per dispatcher rule: "manual check
+  needed" rather than fabricated evidence.
+
+Reproduce (human, fixture cluster only):
+  just kind-up
+  pnpm -C ui build
+  KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app
+  Open logs with follow on (live session) -> click the tab close button ->
+  confirm dialog appears; Cancel/Escape keeps the tab; "Stop and close"
+  awaits sessions.dispose then closes. Open logs with follow off on a finite
+  stream (ended eof) -> close button closes immediately.
+
+Already verified by automated tests (commit 3d31c9b, vitest 281/281):
+  ui/src/App.logs.test.tsx (7 tests): closeRequiresConfirm drives the
+  confirm-stop-session alertdialog; confirm -> await sessions.dispose ->
+  close; Cancel/Escape keeps the tab; non-live session tabs dispose+close
+  immediately; closeAll skips live sessions (unchanged CS-18a behavior).
+  ui/src/lib/shell/shellStore.session.test.ts (4 tests): setSession reducer
+  updates the session without touching focus/other shell state.
+
+Mask: fixture/kind cluster only.

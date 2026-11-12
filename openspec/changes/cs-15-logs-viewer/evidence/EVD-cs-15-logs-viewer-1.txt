@@ -1,0 +1,34 @@
+EVD-cs-15-logs-viewer-1 — Logs tab toolbar (screenshot)
+Status: manual check needed
+
+Required capture (design.md Evidence plan):
+  Screenshot of the real app: logs tab in the bottom panel, toolbar with all
+  controls (container select, follow/pause, timestamps toggle, previous,
+  search box with i/n match counter, clear, restart, close), "Showing N lines
+  from T" counter, timestamps on, one active search with highlighted matches.
+
+Why not captured here:
+  The implementer environment (headless CLI session on Windows) has no GUI
+  automation for the Tauri desktop window (no tauri-driver/Playwright desktop
+  setup available). Attempted alternatives: none feasible without a display
+  session; per dispatcher rule, marked "manual check needed" instead of
+  fabricating evidence.
+
+Reproduce (human, fixture cluster only):
+  just kind-up
+  pnpm -C ui build
+  KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app
+  Open a pod row action "Logs" (PodsTable actions column) -> logs tab opens
+  in the bottom panel; enable search and type a literal to see i/n + highlight.
+  Mock mode (no cluster): the app's mock data path serves MOCK_LOG_LINES /
+  MOCK_POD_CONTAINERS for the same UI.
+
+Already verified by automated tests (commit 3d31c9b, vitest 281/281):
+  ui/src/components/logs/LogsView.test.tsx (18 tests): toolbar controls render
+  as real focusable elements, "Showing N lines from T" counter, timestamps
+  rendering, search highlight + i/n navigation, follow/pause state, error
+  frame (reason+hint for k8s IpcError), empty/ended states.
+  ui/src/components/PodsTable.logs.test.tsx (3 tests): actions column only
+  when onOpenLogs is provided; old table unchanged without the prop.
+
+Mask: fixture/kind cluster only; no real environment logs.

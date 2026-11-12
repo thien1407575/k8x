@@ -1,0 +1,34 @@
+EVD-cs-15-logs-viewer-2 — Follow/pause flow (video <= 90s)
+Status: manual check needed
+
+Required capture (design.md Evidence plan):
+  Short uncut video: follow on -> scroll up auto-pauses -> "N new lines"
+  indicator -> click resume jumps to tail; switch container (stream restarts
+  with the new container); previous=true on a restarted container.
+
+Why not captured here:
+  No GUI automation for the Tauri desktop window in the implementer
+  environment (headless CLI session). Per dispatcher rule: "manual check
+  needed" rather than fabricated evidence.
+
+Reproduce (human, fixture cluster only):
+  just kind-up
+  pnpm -C ui build
+  KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app
+  Open logs on a pod that emits lines continuously (e.g. a fixture pod with
+  a busy loop); follow is on by default; scroll up -> pause + "N new lines";
+  resume -> back to tail; change container in the toolbar; toggle previous
+  on a container with restartCount > 0.
+
+Already verified by automated tests (commit 3d31c9b, vitest 281/281):
+  ui/src/components/logs/LogsView.test.tsx: follow/pause via total-delta
+  counting, "N new lines" while paused, resume scrolls to tail, container
+  switch starts a new session (supersede guard stops the old one), previous
+  toggle restarts the stream.
+  ui/src/lib/logs/sessions.test.ts (10 tests): session lifecycle, supersede
+  guards, terminal/stop/dispose notify the shell exactly once, late handles
+  of superseded starts are stopped.
+  ui/src/lib/api.logs.test.ts (8 tests): Channel adapter delivers events,
+  acks bytes after delivery, normalizes ts ?? null.
+
+Mask: fixture/kind cluster only.
