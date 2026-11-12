@@ -31,35 +31,33 @@ pub struct SubscriptionRegistry<H> {
     /// Monotonic id source — never reset, so ids are never reused and a
     /// stale unwatch can never hit a newer subscription.
     next_id: u64,
+    /// Id prefix (CS-06 watches: `"w-"`; CS-15 log sessions: `"l-"`).
+    prefix: &'static str,
 }
 
 impl<H> SubscriptionRegistry<H> {
     #[must_use]
     pub fn new(per_cluster_cap: usize) -> Self {
-        Self {
-            per_cluster_cap,
-            entries: HashMap::new(),
-            next_id: 0,
-        }
+        Self::with_prefix(per_cluster_cap, "w-")
     }
 
     /// Same as [`Self::new`] but ids are `<prefix><n>` instead of `w-<n>`
     /// (CS-15: log sessions use `"l-"`). `new(cap)` keeps `w-` (CS-06 frozen).
     #[must_use]
     pub fn with_prefix(per_cluster_cap: usize, prefix: &'static str) -> Self {
-        // STUB (cs-15 [red]): implementer stores the prefix and uses it in
-        // `insert`; `new` must keep producing `w-<n>`.
-        let _ = prefix;
-        Self::new(per_cluster_cap)
+        Self {
+            per_cluster_cap,
+            entries: HashMap::new(),
+            next_id: 0,
+            prefix,
+        }
     }
 
     /// Number of live entries whose handle matches `pred` (CS-15: per-window
     /// session cap).
     #[must_use]
     pub fn count_where(&self, pred: impl Fn(&H) -> bool) -> usize {
-        // STUB (cs-15 [red]).
-        let _ = pred;
-        0
+        self.entries.values().filter(|e| pred(&e.handle)).count()
     }
 
     /// Register a handle for `cluster_id`; returns the new subscription id.
@@ -82,7 +80,7 @@ impl<H> SubscriptionRegistry<H> {
         // wrapping_add keeps this panic-free even after u64::MAX ids; ids stay
         // unique in practice (a registry never lives that long).
         self.next_id = self.next_id.wrapping_add(1);
-        let id = format!("w-{}", self.next_id);
+        let id = format!("{}{}", self.prefix, self.next_id);
         self.entries.insert(
             id.clone(),
             Entry {

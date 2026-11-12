@@ -27,10 +27,8 @@ impl CreditWindow {
     /// New window of `window` bytes (`0` → `1`).
     #[must_use]
     pub fn new(window: u64) -> Self {
-        // STUB (cs-15 [red]): implementer replaces the body.
-        let _ = window;
         Self {
-            window: 0,
+            window: window.max(1),
             sent: 0,
             acked: 0,
         }
@@ -45,24 +43,25 @@ impl CreditWindow {
     /// Bytes sent but not yet acknowledged.
     #[must_use]
     pub fn outstanding(&self) -> u64 {
-        0
+        self.sent.saturating_sub(self.acked)
     }
 
     /// True while `outstanding() < window()`.
     #[must_use]
     pub fn can_send(&self) -> bool {
-        false
+        self.outstanding() < self.window
     }
 
     /// Account for a batch just sent (saturating).
     pub fn record_sent(&mut self, bytes: u64) {
-        let _ = bytes;
+        self.sent = self.sent.saturating_add(bytes);
     }
 
     /// Apply an acknowledgement; returns the bytes actually applied
     /// (`min(bytes, outstanding())`).
     pub fn ack(&mut self, bytes: u64) -> u64 {
-        let _ = bytes;
-        0
+        let applied = bytes.min(self.outstanding());
+        self.acked = self.acked.saturating_add(applied);
+        applied
     }
 }
