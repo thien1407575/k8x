@@ -7,6 +7,10 @@
  * (case-insensitive). `negate` inverts the term. Regexes are compiled once
  * per call, never per row. Server-side parts of the AST are ignored here.
  *
+ * CS-06b-1: `kind: "column"` terms filter ONE column with a typed comparison
+ * (`matchColumn` in ./columns — null-cell and negation semantics live there);
+ * they AND with text/regex terms exactly like every other local term.
+ *
  * An unsafe/invalid regex can normally not reach this module (parse.ts
  * rejects it first); defence in depth (design.md §Filter grammar): it makes
  * the whole filter match nothing and never throws.
