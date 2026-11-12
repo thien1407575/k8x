@@ -5,6 +5,7 @@
 //! - no `unwrap`/`expect`/`panic!` in production paths;
 //! - error taxonomy lives here so every crate reports actionable errors (PRINCIPLES D7).
 
+pub mod credit;
 pub mod error;
 pub mod id;
 pub mod pending;
@@ -12,6 +13,7 @@ pub mod redact;
 pub mod risk;
 pub mod subscription;
 
+pub use credit::CreditWindow;
 pub use error::{K8sErrorCode, K8xError};
 pub use id::{ClusterId, Gvr, ResourceId};
 pub use pending::{ConnectTicket, PendingConnects};

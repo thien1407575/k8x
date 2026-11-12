@@ -43,6 +43,25 @@ impl<H> SubscriptionRegistry<H> {
         }
     }
 
+    /// Same as [`Self::new`] but ids are `<prefix><n>` instead of `w-<n>`
+    /// (CS-15: log sessions use `"l-"`). `new(cap)` keeps `w-` (CS-06 frozen).
+    #[must_use]
+    pub fn with_prefix(per_cluster_cap: usize, prefix: &'static str) -> Self {
+        // STUB (cs-15 [red]): implementer stores the prefix and uses it in
+        // `insert`; `new` must keep producing `w-<n>`.
+        let _ = prefix;
+        Self::new(per_cluster_cap)
+    }
+
+    /// Number of live entries whose handle matches `pred` (CS-15: per-window
+    /// session cap).
+    #[must_use]
+    pub fn count_where(&self, pred: impl Fn(&H) -> bool) -> usize {
+        // STUB (cs-15 [red]).
+        let _ = pred;
+        0
+    }
+
     /// Register a handle for `cluster_id`; returns the new subscription id.
     ///
     /// # Errors

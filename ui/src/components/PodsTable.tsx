@@ -86,6 +86,14 @@ type PodsTableProps = {
    * its `initialRect` so jsdom (no layout) still renders the first window.
    */
   viewportHeight?: number;
+  /**
+   * CS-15 entry point (openspec/changes/cs-15-logs-viewer/design.md
+   * §"Entry point"): when given, a trailing actions column (header text
+   * `Actions`, visually hidden) holds one `<button type="button">Logs</button>`
+   * per row with `aria-label="Logs for <pod name>"`; click → `onOpenLogs(pod)`.
+   * Omitted → the table is unchanged (CS-05/06 frozen columns).
+   */
+  onOpenLogs?: (pod: PodRow) => void;
 };
 
 /** CS-06 virtualization default viewport (design.md §PodsTable). */
