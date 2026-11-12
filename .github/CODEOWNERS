@@ -9,6 +9,7 @@
 # ---- Zone A: maintainer + security owner ----
 /crates/k8x-kube/src/auth/            @thien1407575
 /crates/k8x-kube/src/kubeconfig/      @thien1407575
+/crates/k8x-kube/src/client.rs        @thien1407575
 /crates/k8x-agent/src/policy/         @thien1407575
 /crates/k8x-agent/src/approval/       @thien1407575
 /crates/k8x-store/                    @thien1407575

@@ -29,6 +29,7 @@
     { "action": "edit", "resource": "scripts/ci/*", "effect": "deny" },
     { "action": "edit", "resource": "crates/k8x-kube/src/auth/*", "effect": "deny" },
     { "action": "edit", "resource": "crates/k8x-kube/src/kubeconfig/*", "effect": "deny" },
+    { "action": "edit", "resource": "crates/k8x-kube/src/client.rs", "effect": "deny" },
     { "action": "edit", "resource": "crates/k8x-agent/src/policy/*", "effect": "deny" },
     { "action": "edit", "resource": "crates/k8x-agent/src/approval/*", "effect": "deny" },
     { "action": "edit", "resource": "crates/k8x-store/*", "effect": "deny" },
