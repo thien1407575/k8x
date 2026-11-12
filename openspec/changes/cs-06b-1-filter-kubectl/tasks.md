@@ -26,7 +26,7 @@ FORBIDDEN: Zone A (`crates/k8x-app/capabilities/**`, `crates/k8x-app/tauri.conf.
 
 ## Steps (mỗi layer xanh riêng trước khi sang layer sau)
 
-- [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]`
+- [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]` `cf9cb96`. `BASE_REF=ai/cc/p1-integration just guard` tại `cf9cb96`: `zone-guard: changed=22 zoneA=0 zoneB=0` · `test-integrity: OK` (sửa superseded trong `parse.test.ts` không bị gắn cờ). Branch do dispatcher đặt: `ai/oc/cs-06b-filter-slice2` (lệch quy ước `ai/oc/<change-id>` — giữ nguyên).
 - [ ] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
 - [ ] 2. `columns.ts` → `pnpm -C ui exec vitest run src/lib/filter/columns.test.ts` (12/12)
 - [ ] 3. `sort.ts` → `pnpm -C ui exec vitest run src/lib/filter/sort.test.ts` (7/7)
@@ -61,7 +61,7 @@ Không có thay đổi Rust → không cần `just check`/`cargo nextest` cho ch
 | `ui/src/lib/filter/route.test.ts` | 6 | **đỏ 5**; xanh 1 guard (AST rỗng → `""`) |
 | `ui/src/components/FilterBar.kubectl.test.tsx` | 9 | **đỏ 7**; xanh 2 guard (không notice khi gõ tay; không nút khi thiếu target) |
 | `ui/src/App.kubectl.test.tsx` | 4 | **đỏ 4** |
-| UI cũ (32 file, gồm `parse.test.ts` đã supersede 1 phần tử) | 287 | xanh, phải giữ xanh |
+| UI cũ (32 file, gồm `parse.test.ts` đã supersede 1 phần tử) | 287 | xanh, phải giữ xanh — planner đã rà mọi chuỗi filter trong test cũ (`ok/err/applyFilter/submit/setup`): **không** chuỗi nào rơi vào §Behaviour changes 2–5 (không bắt đầu bằng `kubectl/kubecolor/oc/k get`, không term trần `<cột><op>`, không `<chữ>`+`>`/`<`, đều ≤ 8192/128) ⇒ không có superseded test nào khác |
 
 Tổng: **UI 351 test (54 đỏ, 297 xanh)**. Sau implement: 351/351. Rust: không đổi (không chạy ở `[red]` — change không chạm `crates/**`).
 
