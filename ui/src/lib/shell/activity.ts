@@ -42,6 +42,22 @@ export const ZONE_LABELS: Readonly<Record<ZoneId, string>> = {
   right: "Right sidebar",
 };
 
+/** Display label per kind (ui-shell §3 tab titles, §13.1). */
+const KIND_LABELS: Readonly<Record<ActivityKind, string>> = {
+  overview: "Overview",
+  workloads: "Pods",
+  resources: "Resources",
+  inspector: "Inspector",
+  yaml: "YAML",
+  diff: "Diff",
+  logs: "Logs",
+  terminal: "Terminal",
+  sessions: "Sessions",
+  settings: "Settings",
+  topology: "Topology",
+  ai: "AI",
+};
+
 /**
  * Kinds that are long-lived sessions (logs/exec): they keep running on their
  * pinned context, are never marked stale, and closing them must be confirmed
@@ -75,39 +91,43 @@ export type TabBadge = {
 
 /** Tab title, e.g. `Pods · checkout`, `Pods · all namespaces`. */
 export function activityTitle(activity: Activity): string {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void activity;
-  return "";
+  if (activity.kind === "workloads") {
+    const ns = activity.namespace === ALL_NAMESPACES ? "all namespaces" : activity.namespace;
+    return `${KIND_LABELS.workloads} · ${ns}`;
+  }
+  const label = KIND_LABELS[activity.kind];
+  return activity.target === "" ? label : `${label} · ${activity.target}`;
 }
 
 /** Context label + stale flag of a tab given the window's cluster (`null` = none). */
 export function tabBadge(activity: Activity, windowClusterId: string | null): TabBadge {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void activity;
-  void windowClusterId;
-  return { contextLabel: null, stale: false };
+  // A window without a cluster counts as a different context (B21).
+  const contextLabel = activity.clusterId !== windowClusterId ? activity.clusterId : null;
+  // Session tabs keep running on their pinned context — never stale (W5, B20).
+  const stale = contextLabel !== null && !SESSION_KINDS.includes(activity.kind);
+  return { contextLabel, stale };
 }
 
 /** `stale — pinned <ctx> ≠ window <ctx>` (ui-shell §7), `window none` when null. */
 export function staleLabel(activity: Activity, windowClusterId: string | null): string {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void activity;
-  void windowClusterId;
-  return "";
+  return `stale — pinned ${activity.clusterId} ≠ window ${windowClusterId ?? "none"}`;
 }
 
 /** True when closing must be confirmed: session kind with a live `sessionId`. */
 export function closeRequiresConfirm(activity: Activity): boolean {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void activity;
-  return false;
+  return SESSION_KINDS.includes(activity.kind) && activity.sessionId !== null;
 }
 
 /** Dedupe key used by `open` (ui-shell §3): kind + clusterId + namespace + target + zone. */
 export function dedupeKey(
   activity: Pick<Activity, "kind" | "clusterId" | "namespace" | "target" | "zone">,
 ): string {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  void activity;
-  return "";
+  // JSON tuple — collision-free through separator chars in names (B25).
+  return JSON.stringify([
+    activity.kind,
+    activity.clusterId,
+    activity.namespace,
+    activity.target,
+    activity.zone,
+  ]);
 }
