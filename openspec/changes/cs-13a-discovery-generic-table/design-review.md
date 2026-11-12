@@ -22,5 +22,7 @@ Reviewer: Claude (architect), per DECISIONS #28. **Scope: CS-13a-1 only** — di
 - Shared with CS-17 Q5: kube `handle_api_errors` reads/logs error bodies uncapped at `debug` — shared capped helper or `kube_client` tracing filter.
 - Legacy discovery fallback, CRD watch, single-flight discovery, CI perf job — revisit with CS-13b/CS-13.
 
+Rebase note (Claude, 2026-11-13): rebased onto integration 0858eda (CS-08a, CS-17 A, kube retry fix merged); `git range-diff` afe6340 = d807bb0; then 50767c0 only renumbers ui-shell references (CS-13a-1 = §18; ipc-contract stays §18) — approval carried over.
+
 VERDICT: APPROVED
-Reviewed-Commit: afe6340cb399fcaa2d94c4371c2c6fa844a98cc6
+Reviewed-Commit: 50767c0caefb49459a333fb7a61c307d7608bd4b
