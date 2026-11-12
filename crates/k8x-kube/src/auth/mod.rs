@@ -25,11 +25,11 @@
 //! - the kubeconfig is only read, never written (DECISIONS #29).
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use k8x_core::K8xError;
-use kube::config::Kubeconfig;
+use kube::config::{KubeConfigOptions, Kubeconfig};
 use serde::Serialize;
 
 use crate::client::ClusterConnection;
@@ -80,9 +80,42 @@ impl BuildLimiter {
     /// Blocking builds currently alive (including abandoned ones).
     #[must_use]
     pub fn in_flight(&self) -> usize {
-        // CS-18b stub — implementer: load the counter.
-        let _ = &self.in_flight;
-        0
+        self.in_flight.load(Ordering::SeqCst)
+    }
+
+    /// Take a permit if fewer than `cap` builds are alive (CAS loop).
+    fn try_acquire(&self) -> Option<BuildPermit> {
+        let mut current = self.in_flight.load(Ordering::SeqCst);
+        loop {
+            if current >= self.cap {
+                return None;
+            }
+            match self.in_flight.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => {
+                    return Some(BuildPermit {
+                        in_flight: Arc::clone(&self.in_flight),
+                    });
+                }
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+/// RAII permit: moved into the blocking closure, so it is released when the
+/// build returns — not when the waiter gives up.
+struct BuildPermit {
+    in_flight: Arc<AtomicUsize>,
+}
+
+impl Drop for BuildPermit {
+    fn drop(&mut self) {
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -108,9 +141,36 @@ impl Default for ConnectOptions {
 /// Unknown context / no plugin / empty result → `None`. Pure, no I/O.
 #[must_use]
 pub fn credential_plugin(kc: &Kubeconfig, context: &str) -> Option<String> {
-    // CS-18b stub — implementer: resolve context → user → exec/gcp cmd-path.
-    let _ = (kc, context);
-    None
+    let user_name = kc
+        .contexts
+        .iter()
+        .find(|c| c.name == context)?
+        .context
+        .as_ref()?
+        .user
+        .as_deref()?;
+    let info = kc
+        .auth_infos
+        .iter()
+        .find(|u| u.name == user_name)?
+        .auth_info
+        .as_ref()?;
+    let raw = if let Some(exec) = &info.exec {
+        exec.command.as_deref()?
+    } else {
+        let provider = info.auth_provider.as_ref()?;
+        if provider.name != "gcp" {
+            return None;
+        }
+        provider.config.get("cmd-path")?.as_str()
+    };
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = base
+        .chars()
+        .filter(char::is_ascii_graphic)
+        .take(MAX_PLUGIN_NAME_LEN)
+        .collect();
+    if name.is_empty() { None } else { Some(name) }
 }
 
 /// Build a [`ClusterConnection`] from an already-loaded kubeconfig
@@ -125,14 +185,137 @@ pub async fn connect_kubeconfig<F>(
     kc: Kubeconfig,
     context: Option<&str>,
     opts: &ConnectOptions,
-    on_phase: F,
+    mut on_phase: F,
 ) -> Result<ClusterConnection, K8xError>
 where
     F: FnMut(ConnectPhase) + Send,
 {
-    // CS-18b stub — implementer: see design.md §Rust (k8x-kube).
-    let _ = (kc, context, opts, on_phase);
-    Err(K8xError::Auth(
-        "CS-18b connect path not implemented yet".to_owned(),
-    ))
+    // 1. Resolve the context (before taking a permit).
+    let ctx_name = match context {
+        Some(name) => name.to_owned(),
+        None => kc.current_context.clone().ok_or_else(|| {
+            K8xError::Auth(
+                "no current-context set in kubeconfig — run `kubectl config use-context <name>` \
+                 or pass `--context <name>` (see `k8x contexts`)"
+                    .to_owned(),
+            )
+        })?,
+    };
+    if !kc.contexts.iter().any(|c| c.name == ctx_name) {
+        let available: Vec<&str> = kc.contexts.iter().map(|c| c.name.as_str()).collect();
+        return Err(K8xError::Auth(format!(
+            "context `{ctx_name}` not found in kubeconfig — available: [{}]; check KUBECONFIG or run `k8x contexts`",
+            available.join(", ")
+        )));
+    }
+
+    // 3. Plugin name (before `kc` is moved by the config build).
+    let plugin = credential_plugin(&kc, &ctx_name);
+
+    // 2. Config build: async, runs no plugin.
+    let options = KubeConfigOptions {
+        context: Some(ctx_name.clone()),
+        cluster: None,
+        user: None,
+    };
+    let config = kube::Config::from_custom_kubeconfig(kc, &options)
+        .await
+        .map_err(|e| crate::client::map_config_error(&ctx_name, &e))?;
+
+    // 4. Permit (never waits: full → actionable error, nothing spawned).
+    let Some(permit) = opts.limiter.try_acquire() else {
+        return Err(K8xError::Auth(format!(
+            "too many credential logins still pending (max {}) — finish or close the open \
+             browser login, then retry",
+            opts.limiter.cap()
+        )));
+    };
+
+    // 5. Phase: exactly once, only for plugin contexts.
+    if plugin.is_some() {
+        on_phase(ConnectPhase::AwaitingCredentials);
+    }
+
+    // 6. Blocking build bounded by the timeout; the permit lives in the closure.
+    let build = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        kube::Client::try_from(config)
+    });
+    let outcome = tokio::time::timeout(opts.timeout, build).await;
+
+    // 7. Map the outcome.
+    match outcome {
+        Err(_elapsed) => Err(K8xError::Auth(timeout_message(
+            opts.timeout,
+            plugin.as_deref(),
+            &ctx_name,
+        ))),
+        Ok(Err(_join)) => Err(K8xError::Auth(
+            "credential setup was interrupted — retry the connect".to_owned(),
+        )),
+        Ok(Ok(Err(e))) => Err(K8xError::Auth(map_client_build_error(
+            &e,
+            plugin.as_deref(),
+            &ctx_name,
+        ))),
+        Ok(Ok(Ok(client))) => Ok(ClusterConnection::from_client(client, &ctx_name)),
+    }
+}
+
+fn timeout_message(timeout: Duration, plugin: Option<&str>, ctx: &str) -> String {
+    let secs = timeout.as_secs() + u64::from(timeout.subsec_nanos() > 0);
+    let what = match plugin {
+        Some(p) => format!("credentials from exec plugin `{p}`"),
+        None => format!("building the client for context `{ctx}`"),
+    };
+    format!(
+        "timed out after {secs}s waiting for {what} — finish the browser/MFA login, then \
+         Reconnect; plugins that prompt in a terminal cannot be answered by k8x: log in once in a \
+         terminal first"
+    )
+}
+
+/// Static error table (design.md error table). Never formats `AuthError`
+/// (its `Display` embeds plugin argv/env/stdout/stderr).
+fn map_client_build_error(err: &kube::Error, plugin: Option<&str>, ctx: &str) -> String {
+    use kube::client::AuthError;
+
+    let name = plugin.unwrap_or("credential plugin");
+    match err {
+        kube::Error::Auth(auth) => match auth {
+            AuthError::AuthExecStart(io) if io.kind() == std::io::ErrorKind::NotFound => format!(
+                "exec plugin `{name}` not found — install it and make sure it is on PATH for k8x \
+                 (apps started from the desktop may not see your shell PATH), then Reconnect"
+            ),
+            AuthError::AuthExecStart(_) => format!(
+                "exec plugin `{name}` could not be started — check that it is installed and \
+                 executable, then Reconnect"
+            ),
+            AuthError::AuthExecRun { out, .. } => {
+                let code = out
+                    .status
+                    .code()
+                    .map_or_else(|| "unknown".to_owned(), |c| c.to_string());
+                format!(
+                    "exec plugin `{name}` failed (exit code {code}) — run it in a terminal to \
+                     see its output, then Reconnect"
+                )
+            }
+            AuthError::AuthExecParse(_) | AuthError::ExecPluginFailed => format!(
+                "exec plugin `{name}` returned no usable credentials — check the plugin version \
+                 and its apiVersion"
+            ),
+            _ => format!(
+                "credential setup failed for context `{ctx}` — check the user entry in \
+                 kubeconfig, then Reconnect"
+            ),
+        },
+        other => {
+            let detail: String = other.to_string().chars().take(160).collect();
+            format!(
+                "failed to build client for context `{ctx}`: {detail} — check the cluster \
+                 server URL and TLS settings"
+            )
+        }
+    }
 }
