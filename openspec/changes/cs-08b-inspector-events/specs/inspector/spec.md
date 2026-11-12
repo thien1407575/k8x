@@ -27,7 +27,7 @@ Each event SHALL carry its type (`Normal`, `Warning` or `Other`), reason, messag
 - **THEN** the message shows `https://***@registry.example.com/app`
 
 ### Requirement: Events section in the pod inspector
-The pod inspector SHALL show an Events section once the describe snapshot is shown, listing events newest first with type, reason, age, source and message as plain text. A Warning SHALL be marked by text and icon, never by colour alone. While the first events load is pending the section SHALL show a loading line; an events error SHALL show the error and its own Retry without hiding the describe; an empty result SHALL explain that Kubernetes keeps events for about one hour by default; a truncated result SHALL say how many of the newest events are shown. Refresh SHALL reload the describe and the events.
+The pod inspector SHALL show an Events section once the describe snapshot is shown, listing events newest first with type, reason, age, source and message as plain text. A Warning SHALL be marked by text and icon, never by colour alone. While the first events load is pending the section SHALL show a loading line; an events error SHALL show the error and its own Retry without hiding the describe; an empty result SHALL explain that Kubernetes keeps events for about one hour by default; a truncated result SHALL say how many events are shown and that more exist. Refresh SHALL reload the describe and the events.
 
 #### Scenario: Events cannot be listed
 - **WHEN** the describe succeeds but listing events is forbidden

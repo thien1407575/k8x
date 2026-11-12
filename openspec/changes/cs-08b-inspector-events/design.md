@@ -38,7 +38,7 @@ Phương án cho 08b-2 (architect chọn — Q9): **(a)** DTO + command riêng `
 4. `Event` core/v1: `type`, `reason`, `message`, `count: i32`, `firstTimestamp`/`lastTimestamp: Time`, `eventTime: MicroTime`, `series {count, lastObservedTime}`, `source {component, host}`, `reportingComponent`, `reportingInstance`, `involvedObject {kind,name,namespace,fieldPath}`.
 5. specta cấm `u64`/`i64` (BigInt) ⇒ tuổi = `u32` bão hoà; `count: u32`.
 6. `is_dns1123_label/subdomain` là `pub(crate)` trong `k8x-kube::logs` ⇒ `events.rs` dùng lại; `inspect.rs` (k8x-app) đã có bản private của 08a ⇒ dùng lại cho `validate_events_args`.
-7. App truyền `<InspectorView key activity loadDescribe={describePod} focusToken />`; mọi test App mock `./lib/api` bằng `...actual` ⇒ `podEvents` thật (mock mode) được dùng nếu InspectorView mặc định `loadEvents = podEvents` ⇒ **không cần sửa `App.tsx`**; test 08a hiện có vẫn xanh (đã chạy với stub: UI 430/453 xanh, 23 đỏ đều là test mới).
+7. App truyền `<InspectorView key activity loadDescribe={describePod} focusToken />`; mọi test App mock `./lib/api` bằng `...actual` ⇒ `podEvents` thật (mock mode) được dùng nếu InspectorView mặc định `loadEvents = podEvents` ⇒ **không cần sửa `App.tsx`**. Đã kiểm khả thi bằng **spike bỏ đi** (planner viết bản tối thiểu `events.ts` + `podEvents` + `InspectorEvents` + default/render trong `InspectorView`, đặt sau Annotations, rồi `git checkout` — không commit): `vitest run` **453/453** (mọi test 08a/App + 24 test mới xanh cùng lúc, kể cả App test có pod không thuộc `MOCK_PODS` ⇒ khung lỗi events thứ hai không làm vỡ query nào), `tsc` sạch. Với stub: UI 430/453 xanh, 23 đỏ đều là test mới.
 8. `PodsTable.formatAge` (component) có đúng quy tắc tuổi kubectl; helper thuần `ageText` trong `lib/inspect/events.ts` lặp lại quy tắc (không để lib thuần import component).
 
 ## Lệch có chủ đích
@@ -107,7 +107,7 @@ Props `{ clusterId, namespace, pod, loadEvents: LoadEvents, reloadToken: number 
 | lỗi | `inspector-events-error` (k8s: `reason — hint`; khác: `message`; else "Unexpected error") + `inspector-events-retry` "Retry" | Retry chỉ tải lại events; describe vẫn hiện (không `inspector-error`) |
 | rỗng | `inspector-events-empty` | `No events found — Kubernetes keeps events for about 1 hour by default.` |
 | danh sách | `<ul data-testid="inspector-events-list">` · `<li data-testid="inspector-event-<i>">` theo thứ tự wire | type (`Warning` = `⚠` aria-hidden + chữ + tone warn — D3), reason, `eventAgeText`, `from <eventSourceText>`, `eventMessageText` |
-| cắt | `inspector-events-truncated` | `Showing the newest <n> events.` |
+| cắt | `inspector-events-truncated` | `Showing <n> events — more exist; the list may be incomplete.` |
 
 ### TypeScript — `ui/src/components/inspector/InspectorView.tsx` (prop additive; stub = chỉ type)
 
@@ -158,7 +158,7 @@ Không secret/token qua IPC; không ghi kubeconfig (DECISIONS #29); không shell
 3. **Thứ tự hiển thị:** mới nhất trước (đã pin test) hay cũ nhất trước như kubectl? → **Mặc định: mới nhất trước.**
 4. **Tải events tuần tự sau describe** (không song song)? → **Mặc định: tuần tự** (tránh 2 khung lỗi; chi phí ~1 RTT).
 5. **Live events (watch)?** → **Mặc định: không** — snapshot + Refresh như describe; live khi có `resource_watch {gvr}` (CS-13a).
-6. **`MAX_EVENTS = 100`, `limit = 500`, 2 MiB** đủ? → **Mặc định: có** (kubectl không giới hạn; pod CrashLoop thường < 20 event nhờ gộp `count`).
+6. **`MAX_EVENTS = 100`, `limit = 500`, 2 MiB** đủ? → **Mặc định: có** (kubectl không giới hạn; pod CrashLoop thường < 20 event nhờ gộp `count`). Khi server còn trang (`continue`), 500 item nhận được theo thứ tự key, **không chắc** là mới nhất ⇒ copy cắt là trung tính ("more exist; the list may be incomplete"), không hứa "newest"; phân trang thêm = follow-up nếu cần.
 7. **Mask URL userinfo trong message event** (lệch kubectl)? → **Mặc định: có.**
 8. **Zero-width L3 cho `describe::sanitize_text`/`sanitizeLogText`:** → **Mặc định: để CS-08b-2/ruling riêng** (đổi hành vi frozen).
 9. **CS-08b-2 shape** (mâu thuẫn spec): → **Mặc định: (a) DTO + command riêng `resource_describe_pod_spec`.**

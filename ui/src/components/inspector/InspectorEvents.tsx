@@ -26,7 +26,9 @@
  *   warn tone — never colour alone, D3), reason (`displayText`),
  *   `eventAgeText`, `from <eventSourceText>`, `eventMessageText`;
  * - `inspector-events-truncated` only when `truncated`:
- *   "Showing the newest <n> events." (`n` = events.length);
+ *   "Showing <n> events — more exist; the list may be incomplete."
+ *   (`n` = events.length; server pagination means the kept items are not
+ *   guaranteed to be the newest);
  * - text nodes only (no raw HTML).
  */
 import type { ResourceEvents } from "../../lib/api";

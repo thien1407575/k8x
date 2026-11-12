@@ -171,7 +171,7 @@ describe("InspectorView events — content", () => {
 
   it("flags truncated lists", async () => {
     await withEvents({ ...structuredClone(EVENTS), truncated: true });
-    expect(screen.getByTestId("inspector-events-truncated").textContent).toBe("Showing the newest 4 events.");
+    expect(screen.getByTestId("inspector-events-truncated").textContent).toBe("Showing 4 events — more exist; the list may be incomplete.");
   });
 
   it("no truncated note when complete", async () => {
@@ -182,14 +182,14 @@ describe("InspectorView events — content", () => {
   it("renders untrusted event strings as sanitized text only", async () => {
     const r = structuredClone(EVENTS);
     r.events[0].message = "<img src=x onerror=alert(1)> \u001b[31mred\u001b[0m ‮txt.exe";
-    r.events[0].reason = "<b>Bold</b>";
+    r.events[0].reason = "<marquee>Bold</marquee>";
     await withEvents(r);
     const section = screen.getByTestId("inspector-events");
     expect(section.querySelector("img")).toBeNull();
-    expect(section.querySelector("b")).toBeNull();
+    expect(section.querySelector("marquee")).toBeNull();
     expect(section.textContent).not.toContain("\u001b");
     expect(section.textContent).not.toContain("‮");
     expect(screen.getByTestId("inspector-event-0").textContent).toContain("<img src=x onerror=alert(1)>");
-    expect(screen.getByTestId("inspector-event-0").textContent).toContain("<b>Bold</b>");
+    expect(screen.getByTestId("inspector-event-0").textContent).toContain("<marquee>Bold</marquee>");
   });
 });
