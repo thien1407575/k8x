@@ -383,10 +383,19 @@ pub async fn cluster_server_version(
     state: tauri::State<'_, AppState>,
     cluster_id: String,
 ) -> Result<k8x_kube::version::ServerVersion, IpcError> {
-    // CS-18a stub — implementer replaces (design.md §Rust).
-    let _ = state;
     validate_arg(&cluster_id, "cluster_id", MAX_CONTEXT_LEN)?;
-    Err(IpcError::Invalid {
-        message: "cluster_server_version is not implemented yet (CS-18a stub)".to_owned(),
-    })
+    // Clone the Arc and release the lock BEFORE the network call (a hung API
+    // server or exec plugin must not block other commands).
+    let conn = state
+        .connections
+        .lock()
+        .await
+        .get(&cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: format!("cluster `{cluster_id}` is not connected"),
+        })?;
+    k8x_kube::version::server_version(&conn, k8x_kube::version::VERSION_TIMEOUT)
+        .await
+        .map_err(IpcError::from)
 }
