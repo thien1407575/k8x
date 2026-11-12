@@ -70,6 +70,9 @@ import {
   MOCK_METRICS_UNAVAILABLE_CLUSTERS,
   MOCK_POD_USAGE,
 } from "./metrics/fixtures";
+// CS-08b-1 (separate statements on purpose: keeps the CS-17 import hunk apart).
+import type { KubeEventType, KubeEvent_Serialize, ResourceEvents_Serialize } from "./bindings";
+import { MOCK_POD_EVENTS } from "./inspect/events.fixtures";
 
 export type {
   AppInfo,
@@ -909,4 +912,30 @@ export async function listResourceTable(args: ListTableArgs): Promise<ResourceTa
       continueToken: args.continueToken,
     }),
   );
+}
+
+// ---------------------------------------------------------------------------
+// CS-08b-1 — pod Events (openspec/changes/cs-08b-inspector-events/design.md §UI adapter)
+// ---------------------------------------------------------------------------
+
+/** Events payload (CS-08b-1; Rust serializes it). Newest first. */
+export type ResourceEvents = ResourceEvents_Serialize;
+export type KubeEvent = KubeEvent_Serialize;
+export type { KubeEventType };
+
+/**
+ * Events of one pod for the Inspector (CS-08b-1, design.md §UI adapter — frozen).
+ *
+ * Tauri: `commands.resourceEvents(clusterId, namespace, "Pod", pod)`; an
+ * `IpcError` rejects as-is (no wrapping).
+ * Fixture mode (no network): `MOCK_POD_EVENTS[pod]` (looked up with
+ * `Object.hasOwn`, returned as a deep copy) → else, for a pod of
+ * `MOCK_PODS` with that name, `{ events: [], truncated: false }` → else
+ * reject `{ kind: "k8s", code: 404, reason: "NotFound", hint }` (same shape
+ * as `describePod`).
+ */
+export async function podEvents(clusterId: string, namespace: string, pod: string): Promise<ResourceEvents> {
+  // CS-08b-1 STUB — implementer: contract above.
+  void [clusterId, namespace, pod, MOCK_POD_EVENTS];
+  throw new Error("podEvents: not implemented (CS-08b-1 stub)");
 }

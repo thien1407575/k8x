@@ -331,7 +331,8 @@ fn is_sensitive_name(name: &str) -> bool {
 
 /// Replace the userinfo of every `scheme://user:pass@host` in `s` with `***`
 /// (`postgres://***@db:5432/app`); the rest of the value is kept (review M1).
-fn mask_url_userinfo(s: &str) -> std::borrow::Cow<'_, str> {
+/// `pub(crate)`: reused by [`crate::events`] (CS-08b-1) for event messages.
+pub(crate) fn mask_url_userinfo(s: &str) -> std::borrow::Cow<'_, str> {
     if !s.contains("://") {
         return std::borrow::Cow::Borrowed(s);
     }

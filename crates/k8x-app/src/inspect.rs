@@ -136,3 +136,63 @@ fn is_dns1123_label_chars(s: &str) -> bool {
         && lc_alnum(&b[b.len() - 1])
         && b.iter().all(|c| lc_alnum(c) || *c == b'-')
 }
+
+// ---------------------------------------------------------------------------
+// CS-08b-1 — `resource_events` (openspec/changes/cs-08b-inspector-events/
+// design.md §Rust — frozen; wire tests `crates/k8x-core/tests/wire_events.rs`)
+// ---------------------------------------------------------------------------
+
+/// The only `kind` accepted by [`resource_events`] in CS-08b-1 (generic-ready
+/// shape; new kinds are additive).
+pub const EVENTS_KIND_POD: &str = "Pod";
+
+/// Boundary validation for `resource_events` (frozen contract).
+///
+/// Checked in order `clusterId` → `namespace` → `kind` → `name`:
+/// `clusterId` empty / whitespace-only / > 253 chars → `Invalid` containing
+/// `clusterId`; `namespace` not a DNS-1123 label → `Invalid` containing
+/// `namespace`; `kind` other than [`EVENTS_KIND_POD`] (exact, case-sensitive)
+/// → `Invalid` containing `kind`; `name` not a DNS-1123 subdomain → `Invalid`
+/// containing `name`. Same echo rule as [`validate_describe_args`] (≤ 64
+/// chars, `char::escape_default`).
+///
+/// # Errors
+/// [`IpcError::Invalid`] naming the offending field.
+pub fn validate_events_args(
+    cluster_id: &str,
+    namespace: &str,
+    kind: &str,
+    name: &str,
+) -> Result<(), IpcError> {
+    // CS-08b-1 STUB — implementer: contract above.
+    let _ = (cluster_id, namespace, kind, name);
+    Ok(())
+}
+
+/// Events whose `involvedObject` is `kind/name` in `namespace` (read-only list).
+///
+/// `validate_events_args` → clone the connection `Arc` (`NotFound` when not
+/// connected — never auto-connect) and release the lock →
+/// `k8x_kube::events::pod_events(conn, ns, name, EVENTS_TIMEOUT)` →
+/// `IpcError::from`. Request/response only: no task/event/state; no
+/// `tracing` of names or payloads.
+///
+/// # Errors
+/// [`IpcError::Invalid`] / [`IpcError::NotFound`]; [`IpcError::K8s`] on API,
+/// transport, timeout, size or decode failures (static, never a body).
+#[tauri::command]
+#[specta::specta]
+pub async fn resource_events(
+    state: tauri::State<'_, AppState>,
+    cluster_id: String,
+    namespace: String,
+    kind: String,
+    name: String,
+) -> Result<k8x_kube::events::ResourceEvents, IpcError> {
+    // CS-08b-1 STUB — implementer: contract above.
+    validate_events_args(&cluster_id, &namespace, &kind, &name)?;
+    let _ = (state, k8x_kube::events::EVENTS_TIMEOUT);
+    Err(IpcError::Invalid {
+        message: "resource_events is not implemented yet (CS-08b-1 stub)".to_owned(),
+    })
+}
