@@ -54,6 +54,7 @@ import {
   stateText,
 } from "../../lib/inspect/inspect";
 import { statusTone, type StatusTone } from "../PodsTable";
+import type { LoadEvents } from "./InspectorEvents";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
 
@@ -66,6 +67,12 @@ type InspectorViewProps = {
    * mount with a token) — even while the first load is still pending.
    */
   focusToken?: number;
+  /**
+   * CS-08b-1 (design.md §InspectorView): Events loader for the
+   * `InspectorEvents` section; absent → `podEvents` from `lib/api` (so
+   * `App.tsx` needs no change). Refresh reloads describe AND events.
+   */
+  loadEvents?: LoadEvents;
 };
 
 /** Local 24 h `HH:MM:SS` of the last successful load (DECISIONS #30). */

@@ -179,6 +179,20 @@ export const commands = {
 	 *  `Invalid` / `NotFound` / `K8s` (see `k8x_kube::table::list_table`).
 	 */
 	resourceListTable: (request: TableListRequest_Deserialize) => typedError<ResourceTablePage_Serialize, IpcError>(__TAURI_INVOKE("resource_list_table", { request })),
+	/**
+	 *  Events whose `involvedObject` is `kind/name` in `namespace` (read-only list).
+	 * 
+	 *  `validate_events_args` → clone the connection `Arc` (`NotFound` when not
+	 *  connected — never auto-connect) and release the lock →
+	 *  `k8x_kube::events::pod_events(conn, ns, name, EVENTS_TIMEOUT)` →
+	 *  `IpcError::from`. Request/response only: no task/event/state; no
+	 *  `tracing` of names or payloads.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] / [`IpcError::NotFound`]; [`IpcError::K8s`] on API,
+	 *  transport, timeout, size or decode failures (static, never a body).
+	 */
+	resourceEvents: (clusterId: string, namespace: string, kind: string, name: string) => typedError<ResourceEvents_Serialize, IpcError>(__TAURI_INVOKE("resource_events", { clusterId, namespace, kind, name })),
 };
 
 /** Events */
@@ -519,6 +533,56 @@ export type IpcError =
 export type KeyValue = {
 	key: string,
 	value: string,
+};
+
+/**  One event of the involved object (sanitized, bounded). */
+export type KubeEvent = KubeEvent_Serialize | KubeEvent_Deserialize;
+
+/**  Event type. Wire: `"Normal" | "Warning" | "Other"` (kube vocabulary). */
+export type KubeEventType = "Normal" | "Warning" | 
+/**  Any other / absent `type` (raw value dropped). */
+"Other";
+
+/**  One event of the involved object (sanitized, bounded). */
+export type KubeEvent_Deserialize = {
+	type: KubeEventType,
+	/**  [`MAX_EVENT_REASON_BYTES`]. */
+	reason?: string | null,
+	/**  Untrusted; [`MAX_EVENT_MESSAGE_BYTES`]. */
+	message?: string | null,
+	/**  `series.count` / `count`, at least 1. */
+	count: number,
+	/**  kubectl "From": `component, host` (or reporting component/instance). */
+	source?: string | null,
+	/**  `involvedObject.fieldPath` (e.g. `spec.containers{api}`). */
+	fieldPath?: string | null,
+	firstSeen?: string | null,
+	lastSeen?: string | null,
+	/**  Seconds since `last_seen` at fetch time. */
+	ageSecs?: number | null,
+	/**  Seconds since `first_seen` at fetch time. */
+	firstAgeSecs?: number | null,
+};
+
+/**  One event of the involved object (sanitized, bounded). */
+export type KubeEvent_Serialize = {
+	type: KubeEventType,
+	/**  [`MAX_EVENT_REASON_BYTES`]. */
+	reason: string | null,
+	/**  Untrusted; [`MAX_EVENT_MESSAGE_BYTES`]. */
+	message: string | null,
+	/**  `series.count` / `count`, at least 1. */
+	count: number,
+	/**  kubectl "From": `component, host` (or reporting component/instance). */
+	source: string | null,
+	/**  `involvedObject.fieldPath` (e.g. `spec.containers{api}`). */
+	fieldPath: string | null,
+	firstSeen: string | null,
+	lastSeen: string | null,
+	/**  Seconds since `last_seen` at fetch time. */
+	ageSecs: number | null,
+	/**  Seconds since `first_seen` at fetch time. */
+	firstAgeSecs: number | null,
 };
 
 /**  Why a session ended normally. */
@@ -1011,6 +1075,25 @@ export type ResourceAmounts_Deserialize = {
 export type ResourceAmounts_Serialize = {
 	cpuMillis: number | null,
 	memoryBytes: number | null,
+};
+
+/**  Wire payload of `resource_events`. */
+export type ResourceEvents = ResourceEvents_Serialize | ResourceEvents_Deserialize;
+
+/**  Wire payload of `resource_events`. */
+export type ResourceEvents_Deserialize = {
+	/**  Newest first, ≤ [`MAX_EVENTS`]. */
+	events: KubeEvent_Deserialize[],
+	/**  More events existed than are returned (cap or server pagination). */
+	truncated: boolean,
+};
+
+/**  Wire payload of `resource_events`. */
+export type ResourceEvents_Serialize = {
+	/**  Newest first, ≤ [`MAX_EVENTS`]. */
+	events: KubeEvent_Serialize[],
+	/**  More events existed than are returned (cap or server pagination). */
+	truncated: boolean,
 };
 
 /**  One `requests`/`limits` entry: raw Quantity string (e.g. `250m`, `512Mi`). */
