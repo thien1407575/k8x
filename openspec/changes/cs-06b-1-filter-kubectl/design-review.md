@@ -28,3 +28,12 @@ Reviewer: Claude (architect), per DECISIONS #28. Scope: UI only (Zone C) — no 
 
 VERDICT: APPROVED
 Reviewed-Commit: 341916e13b7f038fdf99322d7431f031f6878fa2
+
+## Post-implementation security review (Claude, 2026-11-12)
+
+security-reviewer: MERGE-BLOCKED on **M1** — in paste mode a value-taking flag swallowed a lone `\` line-continuation token, so `--token \ <value>` turned the value into a pod name → `metadata.name=<value>` in the field selector, chips, route, copied command and the watch request (apiserver audit logs). Fixed by Claude (`cce8680` [red] → green):
+- paste mode drops lone `\` tokens before the walk (M1);
+- paste-mode shared-flag and selector errors name the flag only; attached short flags are named by two characters and their glued value is treated as inline (L1);
+- route values containing a quote are always re-quoted, so a lone quote cannot merge with `q` (L2);
+- `toKubectl` refuses C1, LRM/RLM, U+2028/2029 and bidi controls; `shellQuote` quotes a leading `=` (L3).
+L4 (overlapping lazy group in the set-based label regex, measured < 1 ms on 4 KiB) left as a follow-up. UI 367/367.
