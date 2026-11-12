@@ -1,0 +1,121 @@
+EVD-cs-13a-discovery-generic-table-2
+====================================
+Change:   cs-13a-discovery-generic-table (CS-13a-1)
+Branch:   ai/oc/cs-13a-discovery-generic-table
+Date:     2026-11-13
+Purpose:  DoD — "Đo trang đầu 500 object CRD < 1 s qua app thật" (UXR-28 #5),
+          design.md Evidence plan EVD-cs-13a-2.
+
+STATUS: manual check needed
+---------------------------
+This run is headless/non-interactive: the real Tauri app's devtools cannot be
+driven without GUI automation, and the task constraints forbid helper scripts
+(python/ps1) for Windows automation. tasks.md DoD explicitly allows the
+fallback: "hoặc ghi 'manual check needed' + lệnh tái hiện". The full repro
+below is ready to run; the fixture commands were NOT executed in this run.
+
+Supplementary real measurements (this run, see EVD-...-1.txt for full logs):
+- Unit perf pin `a_full_500_row_page_is_parsed_quickly` (tests/resource_table.rs):
+  500-row Table page parsed under the 2 s budget — actual timing in EVD-1
+  nextest output. This bounds the client-side parse cost only, NOT the
+  end-to-end app measurement required here.
+- `just it "-E 'binary(discovery) | binary(resource_table)'"` on kind
+  k8x-test (v1.33): aggregated discovery + server-side Table pages for
+  built-in kinds verified end-to-end at the crate level (EVD-1).
+
+REPRO (manual, ~5 minutes)
+--------------------------
+Prereqs: repo root; kind cluster `k8x-test` (`just kind-up`), kubeconfig at
+./.tmp/kubeconfig; kubectl; cargo-tauri CLI (`cargo install tauri-cli`);
+pnpm deps installed (`pnpm -C ui install`). All cluster work uses the fixture
+kubeconfig only — never ~/.kube.
+
+1) Install a sample CRD (temporary fixture, nothing committed):
+
+   cat > .tmp/crd-widgets.yaml <<'EOF'
+   apiVersion: apiextensions.k8s.io/v1
+   kind: CustomResourceDefinition
+   metadata:
+     name: widgets.demo.k8x.io
+   spec:
+     group: demo.k8x.io
+     names:
+       kind: Widget
+       listKind: WidgetList
+       plural: widgets
+       singular: widget
+     scope: Namespaced
+     versions:
+       - name: v1
+         served: true
+         storage: true
+         schema:
+           openAPIV3Schema:
+             type: object
+             properties:
+               spec:
+                 type: object
+                 properties:
+                   color: { type: string }
+                   size: { type: integer }
+         additionalPrinterColumns:
+           - name: Color
+             type: string
+             jsonPath: .spec.color
+           - name: Size
+             type: integer
+             jsonPath: .spec.size
+   EOF
+   kubectl --kubeconfig .tmp/kubeconfig apply -f .tmp/crd-widgets.yaml
+   kubectl --kubeconfig .tmp/kubeconfig wait --for=condition=Established \
+     crd/widgets.demo.k8x.io --timeout=60s
+
+2) Create 500 objects in `default` (single multi-doc apply):
+
+   { for i in $(seq 1 500); do printf -- '---\napiVersion: demo.k8x.io/v1\nkind: Widget\nmetadata:\n  name: widget-%03d\n  namespace: default\nspec:\n  color: blue\n  size: %d\n' "$i" "$i"; done; } > .tmp/widgets-500.yaml
+   kubectl --kubeconfig .tmp/kubeconfig apply -f .tmp/widgets-500.yaml
+   kubectl --kubeconfig .tmp/kubeconfig get widgets.demo.k8x.io -n default --no-headers | wc -l
+   # expect: 500
+
+3) Launch the REAL app pinned to the fixture kubeconfig (app merges the
+   KUBECONFIG env — crates/k8x-kube/src/kubeconfig/mod.rs):
+
+   cd crates/k8x-app
+   KUBECONFIG="<repo-root>/.tmp/kubeconfig" cargo tauri dev
+
+   In the app UI: connect to context `kind-k8x-test` (clusterId = context name).
+
+4) Open devtools (dev build, WebView2: F12 / Ctrl+Shift+I) and run:
+
+   const inv = window.__TAURI_INTERNALS__.invoke;
+   const clusterId = "kind-k8x-test";
+   let t0 = performance.now();
+   const d = await inv("resource_discover", { clusterId, refresh: true });
+   const discoverMs = performance.now() - t0;
+   t0 = performance.now();
+   const page = await inv("resource_list_table", { request: {
+     clusterId, group: "demo.k8x.io", version: "v1", resource: "widgets",
+     namespace: "default", allNamespaces: false,
+     labelSelector: null, fieldSelector: null, limit: 500, continueToken: null,
+   }});
+   const tableMs = performance.now() - t0;
+   console.log(JSON.stringify({
+     resources: d.resources.length, skipped: d.skipped, truncated: d.truncated,
+     rows: page.rows.length, columns: page.columns.length,
+     discoverMs: Math.round(discoverMs), tableMs: Math.round(tableMs),
+   }));
+
+   PASS criteria (UXR-28 #5): rows = 500 AND tableMs < 1000 (first page,
+   end-to-end through IPC + bounded parse). Record the JSON line, the
+   discovery resource count and `skipped` by appending to this file.
+   Note: run once with refresh:true (cold) and once with refresh:false
+   (cache hit) — the < 1 s budget applies to the table call in both.
+
+5) Cleanup (fixture only):
+
+   kubectl --kubeconfig .tmp/kubeconfig delete crd widgets.demo.k8x.io
+   rm .tmp/crd-widgets.yaml .tmp/widgets-500.yaml
+
+RESULT (to be filled by the human checker)
+------------------------------------------
+manual check needed — not yet measured through the real app.

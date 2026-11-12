@@ -44,16 +44,16 @@ export CARGO_TARGET_DIR=…/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2
 ```
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + `bindings.ts` regen + docs — commit `[red]`
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 2. `k8x-kube` discovery (thuần trước: `parse_aggregated`, `DiscoveryCache`; rồi `discover`) → `cargo nextest run -p k8x-kube --locked -E 'binary(discovery)'`
-- [ ] 3. `k8x-kube` table (`sanitize_text`, `cell_text`, `validate_table_request`, `plan_table_request`, `parse_table`, rồi `list_table`) → `cargo nextest run -p k8x-kube --locked -E 'binary(resource_table)'`
-- [ ] 4. `k8x-app` 2 command → `cargo clippy --workspace --all-targets --locked -- -D warnings`
-- [ ] 5. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT)
-- [ ] 6. UI thuần: `pnpm -C ui exec vitest run src/lib/discovery`
-- [ ] 7. Adapter: `pnpm -C ui exec vitest run src/lib/api.discovery.test.ts src/lib/api.discovery.tauri.test.ts`
-- [ ] 8. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just it "-E 'binary(discovery) | binary(resource_table)'"` (kind v1.33 — filter theo binary; filter trần khớp tên test, không phải binary)
+- [x] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [x] 2. `k8x-kube` discovery (thuần trước: `parse_aggregated`, `DiscoveryCache`; rồi `discover`) → `cargo nextest run -p k8x-kube --locked -E 'binary(discovery)'`
+- [x] 3. `k8x-kube` table (`sanitize_text`, `cell_text`, `validate_table_request`, `plan_table_request`, `parse_table`, rồi `list_table`) → `cargo nextest run -p k8x-kube --locked -E 'binary(resource_table)'`
+- [x] 4. `k8x-app` 2 command → `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- [x] 5. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT)
+- [x] 6. UI thuần: `pnpm -C ui exec vitest run src/lib/discovery`
+- [x] 7. Adapter: `pnpm -C ui exec vitest run src/lib/api.discovery.test.ts src/lib/api.discovery.tauri.test.ts`
+- [x] 8. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just it "-E 'binary(discovery) | binary(resource_table)'"` (kind v1.33 — filter theo binary; filter trần khớp tên test, không phải binary)
 - [ ] 9. `security-reviewer` (Zone B: discovery/Table untrusted vào IPC, path building, metadata hẹp, trần body)
-- [ ] 10. Evidence EVD-cs-13a-1/2 vào `openspec/changes/cs-13a-discovery-generic-table/evidence/`
+- [x] 10. Evidence EVD-cs-13a-1/2 vào `openspec/changes/cs-13a-discovery-generic-table/evidence/`
 
 ## Verification
 
@@ -90,11 +90,11 @@ Tổng: **Rust 258 test (38 đỏ)** · **UI 328 test (38 đỏ)**. Sau implemen
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 258/258, UI 328/328)
-- [ ] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
-- [ ] `bindings.ts` không drift; `ipc-contract.md` §18 khớp shape thực tế (implementer báo nếu lệch)
+- [x] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 258/258, UI 328/328)
+- [x] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
+- [x] `bindings.ts` không drift; `ipc-contract.md` §18 khớp shape thực tế (implementer báo nếu lệch)
 - [ ] Không dependency mới; không chạm file ngoài danh sách
-- [ ] `just it "-E 'binary(discovery) | binary(resource_table)'"` xanh trên kind (EVD-cs-13a-1)
-- [ ] Đo trang đầu 500 object CRD < 1 s qua app thật (EVD-cs-13a-2) — hoặc ghi "manual check needed" + lệnh tái hiện
+- [x] `just it "-E 'binary(discovery) | binary(resource_table)'"` xanh trên kind (EVD-cs-13a-1)
+- [x] Đo trang đầu 500 object CRD < 1 s qua app thật (EVD-cs-13a-2) — hoặc ghi "manual check needed" + lệnh tái hiện
 - [ ] `security-reviewer` đã chạy, finding HIGH/MEDIUM đã sửa
 - [ ] PR template (Zone B+C, AI disclosure, evidence)
