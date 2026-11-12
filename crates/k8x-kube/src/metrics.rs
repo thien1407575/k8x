@@ -87,14 +87,23 @@
 //! Never logs names, bodies or quantities.
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::time::Duration;
 
-use k8s_openapi::api::core::v1::Pod;
+use futures::{AsyncBufRead, AsyncReadExt};
+use k8s_openapi::api::core::v1::{Container, Pod};
+use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::jiff::Timestamp;
 use k8x_core::{K8sErrorCode, K8xError};
+use kube::api::{Api, GetParams, ListParams};
+use kube::core::Request;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::client::ClusterConnection;
+use crate::error::map_kube_error;
+use crate::logs::{is_dns1123_label, is_dns1123_subdomain};
+use crate::pod_table::validate_selector;
 
 /// Aggregated API root of metrics-server.
 pub const METRICS_API_PATH: &str = "/apis/metrics.k8s.io/v1beta1";
@@ -311,87 +320,597 @@ pub struct PodUsageList {
 }
 
 // ---------------------------------------------------------------------------
-// Pure functions — CS-17 STUBS (implementer fills the bodies; keep signatures)
+// Pure functions
 // ---------------------------------------------------------------------------
 
 /// CPU quantity → millicores, rounded up. See module contract.
 #[must_use]
 pub fn parse_cpu_millis(quantity: &str) -> Option<u64> {
-    let _ = quantity;
-    None
+    parse_quantity(quantity, 3)
 }
 
 /// Memory quantity → bytes, rounded up. See module contract.
 #[must_use]
 pub fn parse_memory_bytes(quantity: &str) -> Option<u64> {
-    let _ = quantity;
-    None
+    parse_quantity(quantity, 0)
 }
 
 /// `round_half_up(used * 100 / reference)`, saturating; `None` when not computable.
 #[must_use]
 pub fn percent_of(used: Option<u64>, reference: Option<u64>) -> Option<u32> {
-    let _ = (used, reference);
-    None
+    let used = u128::from(used?);
+    let reference = u128::from(reference?);
+    if reference == 0 {
+        return None;
+    }
+    // used * 100 ≤ u64::MAX * 100 < u128::MAX; adding reference / 2 keeps the
+    // half-up rounding exact for odd and even divisors alike.
+    let pct = (used * 100 + reference / 2) / reference;
+    Some(u32::try_from(pct).unwrap_or(u32::MAX))
 }
 
 /// Go duration subset → whole seconds (half up). See module contract.
 #[must_use]
 pub fn parse_window_secs(window: &str) -> Option<u32> {
-    let _ = window;
-    None
+    let bytes = window.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    // Exact accumulation: `total` is in units of 10^-`scale` nanoseconds; the
+    // common scale grows with the longest fraction seen (checked rescale).
+    let mut total: u128 = 0;
+    let mut scale: u32 = 0;
+    let mut i = 0;
+    let mut components = 0;
+    while i < bytes.len() {
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        let int_end = i;
+        let mut frac_digits: u32 = 0;
+        if i < bytes.len() && bytes[i] == b'.' {
+            i += 1;
+            let frac_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            frac_digits = u32::try_from(i - frac_start).ok()?;
+        }
+        if int_end == start && frac_digits == 0 {
+            return None; // no digits before the unit
+        }
+        // Mantissa = every digit of the component (the dot contributes nothing).
+        let mut mantissa: u128 = 0;
+        for &b in &bytes[start..i] {
+            if b == b'.' {
+                continue;
+            }
+            mantissa = mantissa.checked_mul(10)?.checked_add(u128::from(b - b'0'))?;
+        }
+        // Unit: `ms` before `m` (longest match); anything else is unknown.
+        let (unit_nanos, unit_len): (u128, usize) = match bytes.get(i..) {
+            Some([b'm', b's', ..]) => (1_000_000, 2),
+            Some([b'm', ..]) => (60_000_000_000, 1),
+            Some([b's', ..]) => (1_000_000_000, 1),
+            Some([b'h', ..]) => (3_600_000_000_000, 1),
+            _ => return None,
+        };
+        i += unit_len;
+        let new_scale = scale.max(frac_digits);
+        total = total.checked_mul(pow10(new_scale - scale)?)?;
+        scale = new_scale;
+        let add = mantissa
+            .checked_mul(unit_nanos)?
+            .checked_mul(pow10(scale - frac_digits)?)?;
+        total = total.checked_add(add)?;
+        components += 1;
+    }
+    if components == 0 {
+        return None;
+    }
+    // Sub-nanosecond truncation cannot cross the half-second rounding boundary.
+    let nanos = total / pow10(scale)?;
+    let secs = (nanos + 500_000_000) / 1_000_000_000;
+    u32::try_from(secs).ok()
 }
 
 /// Map a metrics request failure to a reason (raw HTTP status based).
 #[must_use]
 pub fn classify_metrics_error(err: &kube::Error) -> UnavailableReason {
-    let _ = err;
-    UnavailableReason::Error
+    match err {
+        kube::Error::Api(status) => match status.code {
+            401 | 403 => UnavailableReason::Forbidden,
+            404 => {
+                // metrics-server's own NotFound carries the API group in
+                // details; a bare 404 means the group is not served at all.
+                if status.details.as_ref().is_some_and(|d| d.group == METRICS_GROUP) {
+                    UnavailableReason::NoSample
+                } else {
+                    UnavailableReason::MetricsApiUnavailable
+                }
+            }
+            503 => UnavailableReason::MetricsApiUnavailable,
+            _ => UnavailableReason::Error,
+        },
+        _ => UnavailableReason::Error,
+    }
 }
 
 /// Static, actionable hint for a reason (never server text).
 #[must_use]
 pub fn unavailable_hint(reason: UnavailableReason) -> &'static str {
-    let _ = reason;
-    ""
+    match reason {
+        UnavailableReason::MetricsApiUnavailable => {
+            "metrics.k8s.io is not served — install metrics-server (kind: add --kubelet-insecure-tls) and retry"
+        }
+        UnavailableReason::Forbidden => {
+            "check RBAC: your user needs `get`/`list` on `metrics.k8s.io` — verify with \
+             `kubectl auth can-i get podmetrics.metrics.k8s.io` or ask the cluster admin"
+        }
+        UnavailableReason::PodTooNew => {
+            "the pod just started — metrics-server has not scraped it yet; retry in about a minute"
+        }
+        UnavailableReason::PodNotRunning => {
+            "the pod is not running — usage is only sampled for running pods; check the pod status first"
+        }
+        UnavailableReason::NoSample => {
+            "metrics-server has no sample for this pod yet — containers may be restarting; retry in about a minute"
+        }
+        UnavailableReason::Stale => {
+            "the last sample is more than 5 minutes old — check metrics-server health and its scrape interval, then refresh"
+        }
+        UnavailableReason::Timeout => {
+            "no response from metrics-server within the timeout — check cluster health and metrics-server, then retry"
+        }
+        UnavailableReason::TooLarge => {
+            "the metrics response exceeded the size cap — check metrics-server health and the pod's container count"
+        }
+        UnavailableReason::InvalidResponse => {
+            "metrics-server returned an unusable sample — check the metrics-server version and health, then retry"
+        }
+        UnavailableReason::Error => {
+            "the metrics request failed — check cluster connectivity and metrics-server health, then retry"
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Quantity parsing internals (integer-only, overflow-safe, O(len))
+// ---------------------------------------------------------------------------
+
+/// 10^e as `u128`; `None` when it does not fit (e is small — bounded by the
+/// grammar checks, never by an untrusted exponent value).
+fn pow10(e: u32) -> Option<u128> {
+    let mut v: u128 = 1;
+    for _ in 0..e {
+        v = v.checked_mul(10)?;
+    }
+    Some(v)
+}
+
+/// Parse a Kubernetes quantity into `mantissa × 2^binary × 10^net_exp`,
+/// rounded **up**, where `unit_shift` converts to the target unit (CPU: +3
+/// for millicores, memory: 0). Never panics; huge exponents resolve in O(len).
+fn parse_quantity(quantity: &str, unit_shift: i32) -> Option<u64> {
+    let bytes = quantity.as_bytes();
+    if bytes.is_empty() || bytes.len() > MAX_QUANTITY_LEN || bytes[0] == b'-' {
+        return None;
+    }
+    let mut i = usize::from(bytes[0] == b'+');
+    // Numeric part: digits with at most one dot; at least one digit total.
+    let mut digits = 0;
+    let mut frac_digits: i32 = 0;
+    let mut seen_dot = false;
+    let mut mantissa: u128 = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_digit() {
+            // A mantissa beyond u128 can never come back under u64::MAX with
+            // the smallest possible scaling (10^-9), so rejecting here is exact.
+            mantissa = mantissa.checked_mul(10)?.checked_add(u128::from(b - b'0'))?;
+            digits += 1;
+            if seen_dot {
+                frac_digits += 1;
+            }
+            i += 1;
+        } else if b == b'.' && !seen_dot {
+            seen_dot = true;
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    // Suffix: decimal SI, binary SI, or a decimal exponent `e<int>`/`E<int>`.
+    let suffix = &bytes[i..];
+    let (decimal_exp, binary_bits): (i32, u32) = match suffix {
+        b"" => (0, 0),
+        b"n" => (-9, 0),
+        b"u" => (-6, 0),
+        b"m" => (-3, 0),
+        b"k" => (3, 0),
+        b"M" => (6, 0),
+        b"G" => (9, 0),
+        b"T" => (12, 0),
+        b"P" => (15, 0),
+        b"E" => (18, 0),
+        b"Ki" => (0, 10),
+        b"Mi" => (0, 20),
+        b"Gi" => (0, 30),
+        b"Ti" => (0, 40),
+        b"Pi" => (0, 50),
+        b"Ei" => (0, 60),
+        [b'e' | b'E', rest @ ..] => {
+            // Exponent: optional sign, then at least one digit, nothing else.
+            let (sign, rest) = match rest {
+                [b'+', r @ ..] => (1i64, r),
+                [b'-', r @ ..] => (-1i64, r),
+                r => (1i64, r),
+            };
+            if rest.is_empty() || !rest.iter().all(u8::is_ascii_digit) {
+                return None;
+            }
+            // Saturate instead of looping: any |exp| ≥ 1e9 is far beyond the
+            // branches below (≥ 20 → None, ≤ -57 → 1), so this stays O(len).
+            let mut exp: i64 = 0;
+            for &b in rest {
+                exp = (exp * 10 + i64::from(b - b'0')).min(1_000_000_000);
+            }
+            (i32::try_from(sign * exp).ok()?, 0)
+        }
+        _ => return None,
+    };
+    let net_exp = decimal_exp + unit_shift - frac_digits;
+    scale_quantity(mantissa, binary_bits, net_exp)
+}
+
+/// `ceil(mantissa × 2^binary_bits × 10^net_exp)` as `u64`; `None` on overflow.
+fn scale_quantity(mantissa: u128, binary_bits: u32, net_exp: i32) -> Option<u64> {
+    if mantissa == 0 {
+        return Some(0);
+    }
+    if net_exp >= 20 {
+        return None; // ≥ 10^20 > u64::MAX for any mantissa ≥ 1
+    }
+    if net_exp <= -57 {
+        // mantissa × 2^60 < 2^188 < 10^57 → the quotient is in (0, 1).
+        return Some(1);
+    }
+    if net_exp >= 0 {
+        // Exact integer path: every intermediate is ≤ the final value, so a
+        // u128 overflow proves the result is above u64::MAX.
+        let mut v = mantissa;
+        for _ in 0..net_exp {
+            v = v.checked_mul(10)?;
+        }
+        v = v.checked_mul(1u128 << binary_bits)?;
+        return u64::try_from(v).ok();
+    }
+    // Division path: N = mantissa × 2^bits < 2^188 may exceed u128, so keep N
+    // in a 192-bit fixed big integer and divide by 10 repeatedly (≤ 56 steps).
+    // ceil(N / 10^k) = floor(N / 10^k) + (any remainder non-zero).
+    let mut n = U192::from_u128(mantissa);
+    n.mul_small(1u64 << binary_bits);
+    let mut any_remainder = false;
+    for _ in 0..(-net_exp) {
+        any_remainder |= n.div_small_10() != 0;
+    }
+    if any_remainder {
+        n.add_one();
+    }
+    n.to_u64()
+}
+
+/// Minimal 192-bit unsigned integer — just enough for `mantissa × 2^60`
+/// (< 2^188). Only the operations the quantity scaler needs; no panics.
+struct U192([u64; 3]);
+
+impl U192 {
+    fn from_u128(v: u128) -> Self {
+        Self([v as u64, (v >> 64) as u64, 0])
+    }
+
+    /// Multiply by a small factor (≤ 2^60). The product is < 2^188 by the
+    /// caller's bound, so the carry out of the top limb is always zero.
+    fn mul_small(&mut self, factor: u64) {
+        let mut carry: u128 = 0;
+        for limb in &mut self.0 {
+            let prod = u128::from(*limb) * u128::from(factor) + carry;
+            *limb = prod as u64;
+            carry = prod >> 64;
+        }
+    }
+
+    /// Divide by 10 in place; returns the remainder (0..=9).
+    fn div_small_10(&mut self) -> u64 {
+        let mut rem: u128 = 0;
+        for limb in self.0.iter_mut().rev() {
+            let cur = (rem << 64) | u128::from(*limb);
+            *limb = (cur / 10) as u64;
+            rem = cur % 10;
+        }
+        rem as u64
+    }
+
+    fn add_one(&mut self) {
+        for limb in &mut self.0 {
+            let (next, overflow) = limb.overflowing_add(1);
+            *limb = next;
+            if !overflow {
+                break;
+            }
+        }
+    }
+
+    fn to_u64(&self) -> Option<u64> {
+        if self.0[1] != 0 || self.0[2] != 0 {
+            return None;
+        }
+        Some(self.0[0])
+    }
 }
 
 /// Join a pod spec with its metrics sample (or the reason it has none).
 #[must_use]
 pub fn pod_usage_of(pod: &Pod, sample: Result<&PodMetrics, UnavailableReason>, now: Timestamp) -> PodUsage {
-    let _ = (sample, now);
-    PodUsage {
-        namespace: pod.metadata.namespace.clone().unwrap_or_default(),
-        name: pod.metadata.name.clone().unwrap_or_default(),
-        source: UsageSource::MetricsServer,
-        sample: MetricsSample::Unavailable {
-            reason: UnavailableReason::Error,
-            hint: String::new(),
+    let namespace = pod.metadata.namespace.clone().unwrap_or_default();
+    let name = pod.metadata.name.clone().unwrap_or_default();
+
+    let state = match sample {
+        Err(UnavailableReason::NoSample) => unavailable_sample(refine_no_sample(pod, now)),
+        Err(reason) => unavailable_sample(reason),
+        Ok(m) => {
+            // A sample for another pod is never shown (module contract).
+            let same_pod = m.metadata.name.as_deref() == Some(name.as_str())
+                && m.metadata.namespace.as_deref() == Some(namespace.as_str());
+            if same_pod {
+                sample_state(m.timestamp.as_deref(), m.window.as_deref(), now)
+            } else {
+                unavailable_sample(UnavailableReason::InvalidResponse)
+            }
+        }
+    };
+    // Rows carry usage only while the sample is available — missing data is
+    // `None`, never `0` (UXR-30 #5).
+    let sample_containers = match (&state, sample) {
+        (MetricsSample::Available { .. }, Ok(m)) => Some(m.containers.as_slice()),
+        _ => None,
+    };
+
+    // Rows: main containers (spec order) then native sidecars; plain init and
+    // ephemeral containers are not part of current usage. Invalid names drop.
+    let mut containers: Vec<ContainerUsage> = Vec::new();
+    let mut truncated = false;
+    if let Some(spec) = &pod.spec {
+        let main = spec.containers.iter().map(|c| (c, ContainerRole::Main));
+        let sidecars = spec
+            .init_containers
+            .iter()
+            .flatten()
+            .filter(|c| c.restart_policy.as_deref() == Some("Always"))
+            .map(|c| (c, ContainerRole::Sidecar));
+        for (c, role) in main.chain(sidecars) {
+            if !is_dns1123_label(&c.name) {
+                continue;
+            }
+            if containers.len() >= MAX_USAGE_CONTAINERS {
+                truncated = true;
+                break;
+            }
+            containers.push(usage_row(c, role, sample_containers));
+        }
+    }
+
+    // Totals: usage = Σ of rows present in the sample (absent rows contribute
+    // nothing); requests = Σ of the declared ones; limits = Σ only when every
+    // row has one (a missing limit = unbounded pod). All sums are checked.
+    let usage = ResourceAmounts {
+        cpu_millis: checked_sum(containers.iter().map(|r| r.figures.usage.cpu_millis)),
+        memory_bytes: checked_sum(containers.iter().map(|r| r.figures.usage.memory_bytes)),
+    };
+    let requests = ResourceAmounts {
+        cpu_millis: checked_sum(containers.iter().map(|r| r.figures.requests.cpu_millis)),
+        memory_bytes: checked_sum(containers.iter().map(|r| r.figures.requests.memory_bytes)),
+    };
+    let limits = ResourceAmounts {
+        cpu_millis: sum_if_all(&containers, |r| r.figures.limits.cpu_millis),
+        memory_bytes: sum_if_all(&containers, |r| r.figures.limits.memory_bytes),
+    };
+    let total = UsageFigures {
+        pct_of_request: Percentages {
+            cpu: percent_of(usage.cpu_millis, requests.cpu_millis),
+            memory: percent_of(usage.memory_bytes, requests.memory_bytes),
         },
-        containers: Vec::new(),
-        total: UsageFigures::default(),
-        truncated: false,
+        pct_of_limit: Percentages {
+            cpu: percent_of(usage.cpu_millis, limits.cpu_millis),
+            memory: percent_of(usage.memory_bytes, limits.memory_bytes),
+        },
+        usage,
+        requests,
+        limits,
+    };
+
+    PodUsage {
+        namespace,
+        name,
+        source: UsageSource::MetricsServer,
+        sample: state,
+        containers,
+        total,
+        truncated,
     }
 }
 
 /// One list item → table row; `None` when its name/namespace is invalid.
 #[must_use]
 pub fn usage_summary_of(item: &PodMetrics, now: Timestamp) -> Option<PodUsageSummary> {
-    let _ = (item, now);
-    None
+    let namespace = item
+        .metadata
+        .namespace
+        .as_deref()
+        .filter(|ns| is_dns1123_label(ns))?;
+    let name = item
+        .metadata
+        .name
+        .as_deref()
+        .filter(|n| is_dns1123_subdomain(n))?;
+    let state = sample_state(item.timestamp.as_deref(), item.window.as_deref(), now);
+    // Usage = Σ of EVERY container in the sample (no spec to join against);
+    // stale/invalid items are kept, with unknown usage.
+    let usage = if matches!(state, MetricsSample::Available { .. }) {
+        ResourceAmounts {
+            cpu_millis: checked_sum(
+                item.containers
+                    .iter()
+                    .map(|c| sample_amounts(&c.usage).cpu_millis),
+            ),
+            memory_bytes: checked_sum(
+                item.containers
+                    .iter()
+                    .map(|c| sample_amounts(&c.usage).memory_bytes),
+            ),
+        }
+    } else {
+        ResourceAmounts::default()
+    };
+    Some(PodUsageSummary {
+        namespace: namespace.to_owned(),
+        name: name.to_owned(),
+        usage,
+        sample: state,
+    })
 }
 
-// ---------------------------------------------------------------------------
-// Network — CS-17 STUBS
-// ---------------------------------------------------------------------------
-
-fn not_implemented() -> K8xError {
-    K8xError::K8s {
-        code: K8sErrorCode::Unknown,
-        reason: "not implemented".to_owned(),
-        hint: "CS-17 stub".to_owned(),
+/// One spec container → row: requests/limits from the spec, usage from the
+/// sample container of the same name (when the sample is available).
+fn usage_row(
+    c: &Container,
+    role: ContainerRole,
+    sample_containers: Option<&[ContainerMetrics]>,
+) -> ContainerUsage {
+    let requests = spec_amounts(c.resources.as_ref().and_then(|r| r.requests.as_ref()));
+    let limits = spec_amounts(c.resources.as_ref().and_then(|r| r.limits.as_ref()));
+    let usage = match sample_containers.and_then(|cs| cs.iter().find(|cm| cm.name == c.name)) {
+        Some(cm) => sample_amounts(&cm.usage),
+        None => ResourceAmounts::default(),
+    };
+    ContainerUsage {
+        name: c.name.clone(),
+        role,
+        figures: UsageFigures {
+            pct_of_request: Percentages {
+                cpu: percent_of(usage.cpu_millis, requests.cpu_millis),
+                memory: percent_of(usage.memory_bytes, requests.memory_bytes),
+            },
+            pct_of_limit: Percentages {
+                cpu: percent_of(usage.cpu_millis, limits.cpu_millis),
+                memory: percent_of(usage.memory_bytes, limits.memory_bytes),
+            },
+            usage,
+            requests,
+            limits,
+        },
     }
 }
+
+/// `resources.requests|limits` → amounts (missing key or bad quantity → `None`).
+fn spec_amounts(map: Option<&BTreeMap<String, Quantity>>) -> ResourceAmounts {
+    ResourceAmounts {
+        cpu_millis: map
+            .and_then(|m| m.get("cpu"))
+            .and_then(|q| parse_cpu_millis(&q.0)),
+        memory_bytes: map
+            .and_then(|m| m.get("memory"))
+            .and_then(|q| parse_memory_bytes(&q.0)),
+    }
+}
+
+/// A sample container's `usage` map → amounts (bad quantity → that figure `None`).
+fn sample_amounts(usage: &BTreeMap<String, String>) -> ResourceAmounts {
+    ResourceAmounts {
+        cpu_millis: usage.get("cpu").and_then(|q| parse_cpu_millis(q)),
+        memory_bytes: usage.get("memory").and_then(|q| parse_memory_bytes(q)),
+    }
+}
+
+/// Σ of the `Some` values (checked); `None` when there is none or on overflow.
+fn checked_sum(values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
+    let mut total: Option<u64> = None;
+    for v in values.flatten() {
+        total = Some(match total {
+            Some(t) => t.checked_add(v)?,
+            None => v,
+        });
+    }
+    total
+}
+
+/// Σ only when **every** row has the figure; `None` for no rows or on overflow.
+fn sum_if_all(rows: &[ContainerUsage], figure: impl Fn(&ContainerUsage) -> Option<u64>) -> Option<u64> {
+    if rows.is_empty() {
+        return None;
+    }
+    let mut total: u64 = 0;
+    for row in rows {
+        total = total.checked_add(figure(row)?)?;
+    }
+    Some(total)
+}
+
+/// Refine `NoSample` from the pod: phase ≠ `Running` → `PodNotRunning`;
+/// started less than [`NEW_POD_GRACE_SECS`] ago (`status.startTime`, fallback
+/// `metadata.creationTimestamp`) → `PodTooNew`; else `NoSample`.
+fn refine_no_sample(pod: &Pod, now: Timestamp) -> UnavailableReason {
+    let status = pod.status.as_ref();
+    if status.and_then(|s| s.phase.as_deref()) != Some("Running") {
+        return UnavailableReason::PodNotRunning;
+    }
+    let started = status
+        .and_then(|s| s.start_time.as_ref())
+        .or(pod.metadata.creation_timestamp.as_ref());
+    if let Some(t) = started
+        && now.as_second().saturating_sub(t.0.as_second()) < i64::from(NEW_POD_GRACE_SECS)
+    {
+        return UnavailableReason::PodTooNew;
+    }
+    UnavailableReason::NoSample
+}
+
+/// Sample timestamp/age → wire state: missing/unparsable timestamp →
+/// `InvalidResponse`; older than [`STALE_AFTER_SECS`] → `Stale`; else
+/// `Available` (a future timestamp clamps to age 0).
+fn sample_state(timestamp: Option<&str>, window: Option<&str>, now: Timestamp) -> MetricsSample {
+    let Some(raw) = timestamp else {
+        return unavailable_sample(UnavailableReason::InvalidResponse);
+    };
+    let Ok(ts) = raw.parse::<Timestamp>() else {
+        return unavailable_sample(UnavailableReason::InvalidResponse);
+    };
+    let age = u32::try_from(now.as_second().saturating_sub(ts.as_second()).max(0)).unwrap_or(u32::MAX);
+    if age > STALE_AFTER_SECS {
+        return unavailable_sample(UnavailableReason::Stale);
+    }
+    MetricsSample::Available {
+        timestamp: raw.to_owned(),
+        window_secs: window.and_then(parse_window_secs),
+        age_secs: age,
+    }
+}
+
+/// An unavailable sample with its static hint (never server text).
+fn unavailable_sample(reason: UnavailableReason) -> MetricsSample {
+    MetricsSample::Unavailable {
+        reason,
+        hint: unavailable_hint(reason).to_owned(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Network — read-only GETs, capped bodies, no body logging
+// ---------------------------------------------------------------------------
 
 /// `GET` one `PodMetrics` (bounded body, no body logging).
 ///
@@ -403,8 +922,15 @@ pub async fn fetch_pod_metrics(
     pod: &str,
     timeout: Duration,
 ) -> Result<PodMetrics, UnavailableReason> {
-    let _ = (conn, namespace, pod, timeout);
-    Err(UnavailableReason::Error)
+    // `pub`: re-validate before any request (module contract) — names go into
+    // the URL path and kube-core does not percent-encode them.
+    if !is_dns1123_label(namespace) || !is_dns1123_subdomain(pod) {
+        return Err(UnavailableReason::Error);
+    }
+    let req = Request::new(format!("{METRICS_API_PATH}/namespaces/{namespace}/pods"))
+        .get(pod, &GetParams::default())
+        .map_err(|_| UnavailableReason::Error)?;
+    decode_capped(conn.client().request_stream(req), MAX_POD_METRICS_BYTES, timeout).await
 }
 
 /// Inspector usage of one pod (pod spec + metrics sample).
@@ -418,8 +944,46 @@ pub async fn pod_usage(
     pod: &str,
     timeout: Duration,
 ) -> Result<PodUsage, K8xError> {
-    let _ = (conn, namespace, pod, timeout);
-    Err(not_implemented())
+    if !is_dns1123_label(namespace) {
+        return Err(K8xError::IpcValidation(
+            "`namespace`: invalid namespace — must be a DNS-1123 label: lowercase letters/digits or '-', \
+             first/last char alphanumeric, max 63 chars"
+                .to_owned(),
+        ));
+    }
+    if !is_dns1123_subdomain(pod) {
+        return Err(K8xError::IpcValidation(
+            "`pod`: invalid pod name — must be a DNS-1123 subdomain: lowercase letters/digits, '-' or '.', \
+             first/last char alphanumeric, max 253 chars"
+                .to_owned(),
+        ));
+    }
+    let pods: Api<Pod> = Api::namespaced(conn.client().clone(), namespace);
+    // The pod spec and the metrics sample are independent — fetch them
+    // concurrently, each bounded by the same timeout (send + body read).
+    let (pod_res, metrics) = tokio::join!(
+        tokio::time::timeout(timeout, pods.get(pod)),
+        fetch_pod_metrics(conn, namespace, pod, timeout),
+    );
+    let pod = match pod_res {
+        Err(_elapsed) => {
+            return Err(K8xError::K8s {
+                code: K8sErrorCode::Unknown,
+                reason: "timeout".to_owned(),
+                hint: format!(
+                    "no response from the API server within {}s — check VPN/proxy and cluster health, then retry",
+                    timeout.as_secs()
+                ),
+            });
+        }
+        Ok(Err(e)) => return Err(map_kube_error(&e, "get", "pods", Some(namespace))),
+        Ok(Ok(pod)) => pod,
+    };
+    Ok(pod_usage_of(
+        &pod,
+        metrics.as_ref().map_err(|r| *r),
+        Timestamp::now(),
+    ))
 }
 
 /// Usage totals for a namespace (`None` = all namespaces) — table columns.
@@ -432,6 +996,110 @@ pub async fn pod_usage_list(
     label_selector: Option<&str>,
     timeout: Duration,
 ) -> Result<PodUsageList, K8xError> {
-    let _ = (conn, namespace, label_selector, timeout);
-    Err(not_implemented())
+    if let Some(ns) = namespace
+        && !is_dns1123_label(ns)
+    {
+        return Err(K8xError::IpcValidation(
+            "`namespace`: invalid namespace — must be a DNS-1123 label: lowercase letters/digits or '-', \
+             first/last char alphanumeric, max 63 chars"
+                .to_owned(),
+        ));
+    }
+    if let Some(sel) = label_selector {
+        validate_selector("labelSelector", sel)?;
+    }
+    let path = match namespace {
+        Some(ns) => format!("{METRICS_API_PATH}/namespaces/{ns}/pods"),
+        None => format!("{METRICS_API_PATH}/pods"),
+    };
+    let mut params = ListParams::default();
+    if let Some(sel) = label_selector {
+        params = params.labels(sel);
+    }
+    let req = match Request::new(path).list(&params) {
+        Ok(req) => req,
+        // Request construction failed after validation — a metrics failure,
+        // never an IPC error.
+        Err(_) => return Ok(unavailable_list(UnavailableReason::Error)),
+    };
+    let fetched: Result<PodMetricsList, UnavailableReason> = decode_capped(
+        conn.client().request_stream(req),
+        MAX_POD_METRICS_LIST_BYTES,
+        timeout,
+    )
+    .await;
+    let now = Timestamp::now();
+    Ok(match fetched {
+        Err(reason) => {
+            // A 404 on a list always means the API group is not served
+            // (`NoSample` is a per-pod refinement only).
+            let reason = match reason {
+                UnavailableReason::NoSample => UnavailableReason::MetricsApiUnavailable,
+                other => other,
+            };
+            unavailable_list(reason)
+        }
+        Ok(list) => {
+            let truncated = list.items.len() > MAX_POD_METRICS_ITEMS;
+            let items = list
+                .items
+                .iter()
+                .take(MAX_POD_METRICS_ITEMS)
+                .filter_map(|item| usage_summary_of(item, now))
+                .collect();
+            PodUsageList {
+                source: UsageSource::MetricsServer,
+                state: MetricsListState::Available,
+                items,
+                truncated,
+            }
+        }
+    })
+}
+
+/// An unavailable list state with its static hint and no items.
+fn unavailable_list(reason: UnavailableReason) -> PodUsageList {
+    PodUsageList {
+        source: UsageSource::MetricsServer,
+        state: MetricsListState::Unavailable {
+            reason,
+            hint: unavailable_hint(reason).to_owned(),
+        },
+        items: Vec::new(),
+        truncated: false,
+    }
+}
+
+/// Send a metrics GET and decode its body under a hard byte cap. The timeout
+/// covers send AND body read.
+///
+/// Bodies go through `request_stream` + `k8s_openapi::serde_json` only —
+/// never `Api::get`/`Client::request`/`request_text`, which log the raw body
+/// on a decode error (module contract). Nothing here reaches `tracing`.
+async fn decode_capped<T, F, R>(send: F, cap: usize, timeout: Duration) -> Result<T, UnavailableReason>
+where
+    T: DeserializeOwned,
+    F: Future<Output = Result<R, kube::Error>>,
+    R: AsyncBufRead,
+{
+    let work = async {
+        let reader = send.await.map_err(|e| classify_metrics_error(&e))?;
+        let mut reader = std::pin::pin!(reader);
+        let mut body = Vec::new();
+        // cap + 1: one byte over the cap proves the body is too large without
+        // reading it all.
+        reader
+            .as_mut()
+            .take((cap + 1) as u64)
+            .read_to_end(&mut body)
+            .await
+            .map_err(|_| UnavailableReason::Error)?;
+        if body.len() > cap {
+            return Err(UnavailableReason::TooLarge);
+        }
+        k8s_openapi::serde_json::from_slice(&body).map_err(|_| UnavailableReason::InvalidResponse)
+    };
+    tokio::time::timeout(timeout, work)
+        .await
+        .map_err(|_| UnavailableReason::Timeout)?
 }
