@@ -25,7 +25,15 @@
  *
  * Titles/labels are cluster data → rendered as text only (ui-shell §9).
  */
-import type { Activity, ZoneId } from "../../lib/shell/activity";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  ZONES,
+  ZONE_LABELS,
+  activityTitle,
+  tabBadge,
+  type Activity,
+  type ZoneId,
+} from "../../lib/shell/activity";
 
 export type TabStripProps = {
   zone: ZoneId;
@@ -40,7 +48,255 @@ export type TabStripProps = {
   onTogglePin: (id: string) => void;
 };
 
-export default function TabStrip(props: TabStripProps) {
-  // CS-18a stub — implementer replaces (design.md §TypeScript).
-  return <div role="tablist" data-testid={`tabstrip-${props.zone}`} />;
+/** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */
+type MenuItem = { label: string; run: () => void };
+
+const TAB_BUTTON_BASE =
+  "flex min-w-0 items-center gap-1.5 border-l border-r px-2.5 py-1 text-xs outline-none " +
+  "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
+const ICON_BUTTON =
+  "shrink-0 px-1 py-1 text-xs text-faint outline-none hover:text-fg " +
+  "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
+
+export default function TabStrip({
+  zone,
+  tabs,
+  activeId,
+  windowClusterId,
+  onFocus,
+  onClose,
+  onCloseAll,
+  onMoveTo,
+  onTogglePin,
+}: TabStripProps) {
+  /** Id of the tab whose actions menu is open — at most one at a time. */
+  const [menuTabId, setMenuTabId] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  // Roving tabindex (ui-ux §6): the strip is ONE tab stop — the active tab, or
+  // the first tab when none is active. The tab's ✕/⋯ follow the same value.
+  const entryId =
+    activeId !== null && tabs.some((tab) => tab.id === activeId) ? activeId : (tabs[0]?.id ?? null);
+  const menuTab = menuTabId === null ? undefined : tabs.find((tab) => tab.id === menuTabId);
+
+  function focusTab(id: string): void {
+    tabRefs.current.get(id)?.focus();
+  }
+
+  /** Move focus (never activation — manual-activation pattern, ui-ux §5.2). */
+  function moveFocus(fromId: string, delta: number): void {
+    const index = tabs.findIndex((tab) => tab.id === fromId);
+    if (index < 0 || tabs.length === 0) return;
+    focusTab(tabs[(index + delta + tabs.length) % tabs.length].id);
+  }
+
+  function closeMenu(refocusTab: boolean): void {
+    if (refocusTab && menuTabId !== null) focusTab(menuTabId);
+    setMenuTabId(null);
+  }
+
+  function menuItems(activity: Activity): MenuItem[] {
+    const items: MenuItem[] = [];
+    // "Move to ▸" — every OTHER zone, in main → bottom → right order (S12).
+    for (const target of ZONES) {
+      if (target === zone) continue;
+      items.push({ label: `Move to ${ZONE_LABELS[target]}`, run: () => onMoveTo(activity.id, target) });
+    }
+    items.push({
+      label: activity.pinned ? "Unpin" : "Pin",
+      run: () => onTogglePin(activity.id),
+    });
+    items.push({ label: "Close", run: () => onClose(activity.id) });
+    // "Close all" is scoped to this strip's own zone (ui-ux §5.1).
+    items.push({ label: "Close all", run: () => onCloseAll(zone) });
+    return items;
+  }
+
+  function onTabKeyDown(id: string, event: KeyboardEvent<HTMLButtonElement>): void {
+    switch (event.key) {
+      case "ArrowRight":
+        event.preventDefault();
+        moveFocus(id, 1);
+        break;
+      case "ArrowLeft":
+        event.preventDefault();
+        moveFocus(id, -1);
+        break;
+      case "Home":
+        event.preventDefault();
+        if (tabs.length > 0) focusTab(tabs[0].id);
+        break;
+      case "End":
+        event.preventDefault();
+        if (tabs.length > 0) focusTab(tabs[tabs.length - 1].id);
+        break;
+      case "F10":
+        // Shift+F10 = the keyboard equivalent of a right-click (ui-ux §5.2).
+        if (event.shiftKey) {
+          event.preventDefault();
+          setMenuTabId(id);
+        }
+        break;
+      case "ContextMenu":
+        event.preventDefault();
+        setMenuTabId(id);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      // Focus is never trapped: Escape returns to the owning tab (ui-ux §6).
+      closeMenu(true);
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    if (items.length === 0) return;
+    const target = event.target;
+    const current = items.findIndex((item) => item === target);
+    const delta = event.key === "ArrowDown" ? 1 : -1;
+    items[(Math.max(current, 0) + delta + items.length) % items.length]?.focus();
+  }
+
+  // Opening the menu moves focus to its first item (standard ARIA menu pattern).
+  useEffect(() => {
+    if (menuTabId === null) return;
+    menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+  }, [menuTabId]);
+
+  // A click anywhere outside the strip closes the menu (the opening click has
+  // already been dispatched when this listener is attached).
+  useEffect(() => {
+    if (menuTabId === null) return;
+    function onDocumentMouseDown(event: globalThis.MouseEvent): void {
+      const root = rootRef.current;
+      if (root !== null && event.target instanceof Node && root.contains(event.target)) return;
+      setMenuTabId(null);
+    }
+    document.addEventListener("mousedown", onDocumentMouseDown);
+    return () => document.removeEventListener("mousedown", onDocumentMouseDown);
+  }, [menuTabId]);
+
+  return (
+    <div
+      ref={rootRef}
+      role="tablist"
+      aria-label={`${ZONE_LABELS[zone]} tabs`}
+      data-testid={`tabstrip-${zone}`}
+      className="flex flex-wrap items-stretch gap-px border-b border-border bg-panel"
+    >
+      {tabs.map((activity) => {
+        const title = activityTitle(activity);
+        const badge = tabBadge(activity, windowClusterId);
+        const selected = activity.id === activeId;
+        const tabIndex = activity.id === entryId ? 0 : -1;
+        const menuOpen = menuTab?.id === activity.id;
+        return (
+          // role="presentation" keeps `tab` a direct child of the tablist.
+          <div key={activity.id} role="presentation" className="relative flex shrink-0 items-stretch">
+            <button
+              ref={(node) => {
+                if (node === null) tabRefs.current.delete(activity.id);
+                else tabRefs.current.set(activity.id, node);
+              }}
+              type="button"
+              role="tab"
+              data-testid="tab"
+              data-activity-id={activity.id}
+              data-stale={badge.stale ? "true" : undefined}
+              aria-selected={selected}
+              tabIndex={tabIndex}
+              title={title}
+              className={
+                selected
+                  ? `${TAB_BUTTON_BASE} border-border bg-bg2 text-fg`
+                  : `${TAB_BUTTON_BASE} border-transparent bg-panel text-muted hover:bg-panel2 hover:text-fg`
+              }
+              onClick={() => onFocus(activity.id)}
+              onContextMenu={(event) => {
+                // The native menu is suppressed — ours offers the same actions.
+                event.preventDefault();
+                setMenuTabId(activity.id);
+              }}
+              onKeyDown={(event) => onTabKeyDown(activity.id, event)}
+            >
+              {/* Cluster data → text nodes only (ui-shell §9). */}
+              <span className="truncate">{title}</span>
+              {badge.contextLabel !== null && (
+                <span data-testid="tab-context" className="mono shrink-0 text-[10px] text-warn">
+                  {badge.contextLabel}
+                </span>
+              )}
+              {badge.stale && (
+                <span data-testid="tab-stale" className="shrink-0 rounded bg-warn/15 px-1 text-[10px] text-warn">
+                  stale
+                </span>
+              )}
+              {activity.pinned && (
+                <span data-testid="tab-pinned" className="shrink-0 rounded bg-panel2 px-1 text-[10px] text-muted">
+                  pinned
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="tab-close"
+              aria-label={`Close ${title}`}
+              tabIndex={tabIndex}
+              className={ICON_BUTTON}
+              onClick={() => onClose(activity.id)}
+            >
+              <span aria-hidden="true">×</span>
+            </button>
+            <button
+              type="button"
+              data-testid="tab-menu-button"
+              aria-label={`Tab actions for ${title}`}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              tabIndex={tabIndex}
+              className={ICON_BUTTON}
+              onClick={() => setMenuTabId(menuOpen ? null : activity.id)}
+            >
+              <span aria-hidden="true">⋯</span>
+            </button>
+
+            {menuOpen && (
+              <div
+                ref={menuRef}
+                role="menu"
+                data-testid="tab-menu"
+                aria-label={`Actions for ${title}`}
+                className="absolute top-full left-0 z-20 mt-0.5 flex min-w-44 flex-col gap-px border border-border2 bg-panel2 p-1"
+                onKeyDown={onMenuKeyDown}
+              >
+                {menuItems(activity).map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    role="menuitem"
+                    className="w-full rounded px-2 py-1 text-left text-xs text-fg outline-none hover:bg-panel focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                    onClick={() => {
+                      item.run();
+                      setMenuTabId(null);
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }

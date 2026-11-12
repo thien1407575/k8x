@@ -29,7 +29,7 @@ import {
   type WatchPodsRequest_Deserialize,
   type WatchStatus,
 } from "./bindings";
-import { MOCK_APP_INFO, MOCK_CONTEXTS, MOCK_PODS } from "./mock-data";
+import { MOCK_APP_INFO, MOCK_CONTEXTS, MOCK_PODS, MOCK_SERVER_VERSIONS } from "./mock-data";
 
 export type { AppInfo, ClusterDto, ContextInfo, IpcError, PodRow, ServerVersion, WatchStatus };
 /** `watch-batch` payload as received by the UI (Rust serializes it). */
@@ -285,10 +285,17 @@ export async function watchPods(
  * rejects `{ kind: "notFound", message }`. No network in mock mode.
  */
 export async function serverVersion(clusterId: string): Promise<ServerVersion> {
-  // CS-18a stub — implementer replaces (design.md §UI adapter).
-  void clusterId;
-  throw {
-    kind: "invalid",
-    message: "serverVersion is not implemented yet (CS-18a stub)",
-  } satisfies IpcError;
+  if (isMockMode()) {
+    // Fixture mode: no network and no auto-connect — an unknown id is the same
+    // `notFound` the real command returns for a disconnected cluster.
+    // `Object.hasOwn` so a prototype key ("constructor", …) never resolves.
+    if (!Object.hasOwn(MOCK_SERVER_VERSIONS, clusterId)) {
+      throw {
+        kind: "notFound",
+        message: `cluster \`${clusterId}\` is not connected`,
+      } satisfies IpcError;
+    }
+    return { gitVersion: MOCK_SERVER_VERSIONS[clusterId] };
+  }
+  return unwrap(commands.clusterServerVersion(clusterId));
 }
