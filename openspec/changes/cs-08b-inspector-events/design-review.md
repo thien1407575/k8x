@@ -1,0 +1,24 @@
+# cs-08b-inspector-events — Design review (Claude, 2026-11-13)
+
+Reviewed: `feature.md` + `ui-ux.md` (commit `6405b0c`), against `proposal.md`/`design.md`/`tasks.md`/`specs/inspector/spec.md` (frozen, commits `8990aa6` + `4529cf6` + `5e70278`) and the 58 committed acceptance tests (Rust E1–E27, W1–W7; UI H1–H7, U1–U5, V1–V12).
+Reviewer: Claude (architect), per DECISIONS #28. **Scope: CS-08b-1 only** — `resource_events` + the Events section of the pod Inspector; no `App.tsx` change. CS-08b-2 (volumes/mounts/probes/tolerations/nodeSelector/copy-name) is future work: separate DTO + command `resource_describe_pod_spec` (Q9), security rules pre-agreed (Q10).
+
+## Assessment
+
+- All 58 tests map to B-items (feature §3.1); the command body maps to EVD + review + security-reviewer (no `k8x-app` test target).
+- Zone B posture is right: boundary + in-crate validation before any request (0-request tests, selector injection impossible with DNS-1123 names, `kind` allow-list `Pod`); list body only via `request_stream` + `take(2 MiB + 1)`, `limit=500`, ≤ 100 items, per-field caps, one 10 s timeout over send and body read; forged `involvedObject` re-filtered; `sanitize_event_text` (zero-width, control/bidi, URL userinfo masking, byte caps) plus a UI second pass and text-only rendering (V12 inert markup); static error reasons only with marker tests; no Secret read, nothing logged.
+- Rulings Q1–Q10 recorded as decided (feature §9.1). Section-position choice (after Annotations) and `fieldPath` not rendered are acceptable designer latitude.
+
+## Notes the implementer MUST follow
+
+1. Only files in tasks.md; never `Api::list`/`Client::request`/`request_text` for events; no `tracing` of pod/ns/messages/bodies; no `unwrap`/`expect`/`panic!`/`unsafe`; no new dependency; no Zone A; do not edit any acceptance test.
+2. Do not change `describe::sanitize_text` / `sanitizeLogText` behaviour (Q8 deferred); `mask_url_userinfo` only becomes `pub(crate)`.
+3. `bindings.ts` via `just gen-types` only — no drift. Coding order: after CS-17 Step A and CS-13a-1; Claude rebases first (ipc-contract/ui-shell §19 may be renumbered).
+
+## Follow-ups (not blocking)
+
+- `uid` filter as an optional argument (StatefulSet name reuse); pagination beyond 500; optional UI note for the Q2 risk.
+- Shared M2: `kube_client` tracing filter when a subscriber is added; L3 zero-width for describe/log paths.
+
+VERDICT: APPROVED
+Reviewed-Commit: 6405b0cd2f6c93d9f37fbb031bee4d98bbc246de
