@@ -31,7 +31,9 @@ pub const CLUSTER_CONNECT_PROGRESS_EVENT: &str = <ClusterConnectProgress as Even
 /// Cancel every pending connect owned by `window_label` (page reload or
 /// window destroyed). Idempotent.
 pub async fn stop_window_connects(app: &tauri::AppHandle, window_label: &str) {
-    // CS-18b stub — implementer: `state.pending_connects.remove_window(label)`
-    // and drop/fire every returned cancel handle.
-    let _ = (app, window_label);
+    use tauri::Manager as _;
+    let state = app.state::<crate::state::AppState>();
+    // Dropping a sender cancels its attempt (the receiver resolves).
+    let gone = state.pending_connects.lock().await.remove_window(window_label);
+    drop(gone);
 }

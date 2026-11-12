@@ -88,6 +88,7 @@ pub fn run() {
                 let app = webview.app_handle().clone();
                 let label = webview.label().to_owned();
                 tauri::async_runtime::spawn(async move {
+                    connect::stop_window_connects(&app, &label).await;
                     watch::stop_window_watches(&app, &label).await;
                 });
             }
@@ -98,6 +99,7 @@ pub fn run() {
                 let app = window.app_handle().clone();
                 let label = window.label().to_owned();
                 tauri::async_runtime::spawn(async move {
+                    connect::stop_window_connects(&app, &label).await;
                     watch::stop_window_watches(&app, &label).await;
                 });
             }
