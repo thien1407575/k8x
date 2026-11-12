@@ -44,12 +44,12 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 ```
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + `bindings.ts` regen + docs — commit `[red]`
-- [ ] 1. Design gate A: `feature.md` + `ui-ux.md` (phần A) → Claude `design-review.md` APPROVED
-- [ ] 2. `k8x-kube` thuần: quantity / `percent_of` / window / classify / hint / `pod_usage_of` / `usage_summary_of` → `cargo nextest run -p k8x-kube --locked -E 'binary(pod_metrics)'` (các test thuần xanh)
-- [ ] 3. `k8x-kube` mạng: `fetch_pod_metrics` / `pod_usage` / `pod_usage_list` → cùng lệnh, cả binary xanh
-- [ ] 4. `k8x-app`: validate + 2 command → `cargo nextest run -p k8x-core --locked -E 'binary(wire_metrics)'`; rồi `cargo clippy --workspace --all-targets --locked -- -D warnings`
-- [ ] 5. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT)
-- [ ] 6. UI thuần: `pnpm -C ui exec vitest run src/lib/metrics`
+- [x] 1. Design gate A: `feature.md` + `ui-ux.md` (phần A) → Claude `design-review.md` APPROVED
+- [x] 2. `k8x-kube` thuần: quantity / `percent_of` / window / classify / hint / `pod_usage_of` / `usage_summary_of` → `cargo nextest run -p k8x-kube --locked -E 'binary(pod_metrics)'` (các test thuần xanh)
+- [x] 3. `k8x-kube` mạng: `fetch_pod_metrics` / `pod_usage` / `pod_usage_list` → cùng lệnh, cả binary xanh (32/32, sau ruling `conn_for` 6ba9271)
+- [x] 4. `k8x-app`: validate + 2 command → `cargo nextest run -p k8x-core --locked -E 'binary(wire_metrics)'` (9/9); rồi `cargo clippy --workspace --all-targets --locked -- -D warnings` (sạch)
+- [x] 5. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT)
+- [ ] 6. UI thuần: `pnpm -C ui exec vitest run src/lib/metrics` — **BLOCKED 22/23**: `usage.ts` đã implement đầy đủ; test đỏ duy nhất là mâu thuẫn spec `reasonLabel("forbidden")` (copy pin chứa chữ số `8` của `k8s` vs test "no digits") — xem `BLOCKED-reasonlabel-no-digits.md`, chờ ruling planner/architect; không sửa test
 - [ ] 7. Adapter: `pnpm -C ui exec vitest run src/lib/api.metrics.test.ts`
 - [ ] 8. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(pod_metrics)'"` (filter trần khớp tên test, không theo binary — dùng `-E`)
 - [ ] 9. `security-reviewer` Bước A (Zone B: endpoint mới, body untrusted có trần, parser số)
@@ -80,7 +80,9 @@ just kind-up && just it "-E 'binary(pod_metrics)'"
 | `ui/src/lib/api.metrics.test.ts` | 6 | **đỏ 6** |
 | UI cũ | 287 | xanh, phải giữ xanh |
 
-Tổng: **Rust 252 test (32 đỏ)** · **UI 316 test (28 đỏ)** — đo sau `cargo fmt`. Sau Bước A: Rust 252/252 · UI 316/316.
+Tổng: **Rust 252 test (32 đỏ)** · **UI 316 test (28 đỏ)** — đo sau `cargo fmt` trên base cũ lúc `[red]`. Sau Bước A: Rust 252/252 · UI 316/316.
+
+> **Sau rebase lên `ai/cc/p1-integration` @ `5510717`** (đo thật 2026-11-13, nextest + vitest): base đã thêm test của CS-06b-1/CS-08a/retry-fix ⇒ **Rust 286 test · UI 458 test**. Mục tiêu Bước A: **Rust 286/286 · UI 458/458**. Hiện trạng: Rust 286/286 xanh; UI 451/458 (1 đỏ = mâu thuẫn spec `reasonLabel`, 6 đỏ = adapter stub bước 7 chưa làm) — xem `BLOCKED-reasonlabel-no-digits.md`.
 
 ## Constraints
 
@@ -92,7 +94,7 @@ Tổng: **Rust 252 test (32 đỏ)** · **UI 316 test (28 đỏ)** — đo sau `
 
 ## Definition of Done (Bước A)
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 252/252, UI 316/316)
+- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 286/286, UI 458/458 — số đo sau rebase lên `5510717`; hiện BLOCKED ở 1 test mâu thuẫn spec, xem `BLOCKED-reasonlabel-no-digits.md`)
 - [ ] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
 - [ ] `bindings.ts` không drift; `ipc-contract.md` §17 khớp shape thực tế (implementer báo nếu lệch)
 - [ ] Không dependency mới; không chạm file ngoài danh sách (0 manifest đổi)
