@@ -21,6 +21,13 @@
 import { useRef } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import type { PodRow } from "../lib/api";
+import type { RowAction } from "../lib/table/rowKeys";
+
+/**
+ * CS-08a: handlers per row action (UXR-5). An action WITHOUT a handler is
+ * "not available yet": its key shows `notAvailableHint(action)` instead.
+ */
+export type PodRowActions = Partial<Record<RowAction, (pod: PodRow) => void>>;
 
 export type StatusTone = "ok" | "warn" | "err" | "info" | "muted";
 
@@ -94,7 +101,32 @@ type PodsTableProps = {
    * Omitted → the table is unchanged (CS-05/06 frozen columns).
    */
   onOpenLogs?: (pod: PodRow) => void;
+  /**
+   * CS-08a row selection + letter keys (UXR-5 — design.md §PodsTable;
+   * STUB in [red], implementer fills it). Omitted → no selection, no keys,
+   * the table is unchanged (CS-05/06/15 tests). Given:
+   * - `pods-scroll` becomes the focusable grid (`tabIndex=0`) carrying
+   *   `aria-activedescendant` = `id` of the selected row (absent when none);
+   * - selection is keyed by `namespace/name` (`lib/table/selection.ts`),
+   *   kept across live updates (`reconcileSelection`), selected row has
+   *   `aria-selected="true"` (others never `"true"`) and stays scrolled into
+   *   view (`scrollToIndex`);
+   * - keydown handled ONLY when the event target is the grid itself
+   *   (never from the row's Logs button or any other child): move keys
+   *   (`rowMoveForKey`, page = visible rows) select + `preventDefault`;
+   *   action keys (`rowActionForKey`) with a selected row call
+   *   `rowActions[action](pod)` or, without a handler, show
+   *   `notAvailableHint(action)` in `data-testid="row-action-hint"`
+   *   (`role="status"`), cleared by the next handled key or after
+   *   `ROW_HINT_MS`; without a selected row action keys do nothing. Unhandled
+   *   keys (`/`, `r`, …) are NOT prevented and bubble to the pods view;
+   * - clicking a row (not its button) selects it and focuses the grid.
+   */
+  rowActions?: PodRowActions;
 };
+
+/** CS-08a: how long a "not available yet" hint stays visible. */
+export const ROW_HINT_MS = 4000;
 
 /** CS-06 virtualization default viewport (design.md §PodsTable). */
 export const DEFAULT_VIEWPORT_HEIGHT = 600;
