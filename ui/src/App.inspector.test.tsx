@@ -78,7 +78,11 @@ const OTHER = MOCK_PODS[2];
 const INSPECTOR_TITLE = new RegExp(`Inspector · pod/${POD.name}`);
 
 const zone = (z: "main" | "bottom" | "right") => screen.getByTestId(`zone-${z}`);
-const tabsIn = (z: "main" | "bottom" | "right") => within(zone(z)).queryAllByRole("tab");
+// An empty/hidden zone is ABSENT from the DOM (CS-18a B93) — absent = no tabs.
+const tabsIn = (z: "main" | "bottom" | "right") => {
+  const el = screen.queryByTestId(`zone-${z}`);
+  return el === null ? [] : within(el).queryAllByRole("tab");
+};
 const grid = () => within(zone("main")).getByTestId("pods-scroll");
 const press = (key: string, mods: Record<string, boolean> = {}) => fireEvent.keyDown(grid(), { key, ...mods });
 
