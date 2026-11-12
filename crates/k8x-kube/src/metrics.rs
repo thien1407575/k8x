@@ -411,7 +411,9 @@ pub fn parse_window_secs(window: &str) -> Option<u32> {
     }
     // Sub-nanosecond truncation cannot cross the half-second rounding boundary.
     let nanos = total / pow10(scale)?;
-    let secs = (nanos + 500_000_000) / 1_000_000_000;
+    // Checked: `nanos` derives from an untrusted body and can sit within
+    // 5e8 of u128::MAX (security review M1) — overflow must be None, not panic.
+    let secs = nanos.checked_add(500_000_000)? / 1_000_000_000;
     u32::try_from(secs).ok()
 }
 
