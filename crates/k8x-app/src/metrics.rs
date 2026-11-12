@@ -13,7 +13,10 @@
 //!   escaped with `char::escape_default`; order clusterId → namespace → pod
 //!   (list: clusterId → allNamespaces/namespace → labelSelector).
 
-use k8x_kube::metrics::{PodUsage, PodUsageList};
+use std::sync::Arc;
+
+use k8x_kube::client::ClusterConnection;
+use k8x_kube::metrics::{PodUsage, PodUsageList, USAGE_TIMEOUT};
 use serde::Deserialize;
 
 use crate::ipc_error::IpcError;
@@ -43,7 +46,21 @@ pub struct PodUsageListRequest {
 /// # Errors
 /// [`IpcError::Invalid`] as above.
 pub fn validate_usage_args(cluster_id: &str, namespace: &str, pod: &str) -> Result<(), IpcError> {
-    let _ = (cluster_id, namespace, pod);
+    validate_cluster_id(cluster_id)?;
+    if !is_dns1123_label(namespace) {
+        return Err(invalid(
+            "namespace",
+            "must be a DNS-1123 label: lowercase letters/digits or '-', first/last char alphanumeric, max 63 chars",
+            namespace,
+        ));
+    }
+    if !is_dns1123_subdomain(pod) {
+        return Err(invalid(
+            "pod",
+            "must be a DNS-1123 subdomain: lowercase letters/digits, '-' or '.', first/last char alphanumeric, max 253 chars",
+            pod,
+        ));
+    }
     Ok(())
 }
 
@@ -57,7 +74,36 @@ pub fn validate_usage_args(cluster_id: &str, namespace: &str, pod: &str) -> Resu
 /// # Errors
 /// [`IpcError::Invalid`] as above.
 pub fn validate_usage_list_request(request: &PodUsageListRequest) -> Result<(), IpcError> {
-    let _ = request;
+    validate_cluster_id(&request.cluster_id)?;
+    if request.all_namespaces && request.namespace.is_some() {
+        return Err(IpcError::Invalid {
+            message: "`allNamespaces` cannot be combined with `namespace` — pick one and retry".to_owned(),
+        });
+    }
+    if let Some(ns) = &request.namespace
+        && !is_dns1123_label(ns)
+    {
+        return Err(invalid(
+            "namespace",
+            "must be a DNS-1123 label: lowercase letters/digits or '-', first/last char alphanumeric, max 63 chars",
+            ns,
+        ));
+    }
+    if let Some(sel) = &request.label_selector {
+        if sel.trim().is_empty() {
+            return Err(invalid("labelSelector", "must not be empty", sel));
+        }
+        if sel.len() > MAX_LABEL_SELECTOR_BYTES {
+            return Err(invalid("labelSelector", "is too long (max 4096 bytes)", sel));
+        }
+        if sel.chars().any(char::is_control) {
+            return Err(invalid(
+                "labelSelector",
+                "must not contain control characters",
+                sel,
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -70,10 +116,11 @@ pub async fn resource_pod_usage(
     namespace: String,
     pod: String,
 ) -> Result<PodUsage, IpcError> {
-    let _ = (state, cluster_id, namespace, pod);
-    Err(IpcError::Invalid {
-        message: "resource_pod_usage: not implemented (CS-17 stub)".to_owned(),
-    })
+    validate_usage_args(&cluster_id, &namespace, &pod)?;
+    let conn = connected(&state, &cluster_id).await?;
+    k8x_kube::metrics::pod_usage(&conn, &namespace, &pod, USAGE_TIMEOUT)
+        .await
+        .map_err(IpcError::from)
 }
 
 /// Usage totals for the pods table (metrics-server only).
@@ -83,8 +130,97 @@ pub async fn resource_pod_usage_list(
     state: tauri::State<'_, AppState>,
     request: PodUsageListRequest,
 ) -> Result<PodUsageList, IpcError> {
-    let _ = (state, request);
-    Err(IpcError::Invalid {
-        message: "resource_pod_usage_list: not implemented (CS-17 stub)".to_owned(),
-    })
+    validate_usage_list_request(&request)?;
+    let conn = connected(&state, &request.cluster_id).await?;
+    // `all_namespaces` → every namespace (`None`); otherwise the explicit
+    // namespace, falling back to the connection's default when absent.
+    let namespace = if request.all_namespaces {
+        None
+    } else {
+        Some(
+            request
+                .namespace
+                .as_deref()
+                .unwrap_or_else(|| conn.default_namespace()),
+        )
+    };
+    k8x_kube::metrics::pod_usage_list(&conn, namespace, request.label_selector.as_deref(), USAGE_TIMEOUT)
+        .await
+        .map_err(IpcError::from)
+}
+
+// ---------------------------------------------------------------------------
+// Private helpers
+// ---------------------------------------------------------------------------
+
+/// Longest `labelSelector` accepted at the boundary (bytes). The full selector
+/// grammar is re-checked in `k8x-kube` (`pod_table::validate_selector`).
+const MAX_LABEL_SELECTOR_BYTES: usize = 4096;
+
+/// `clusterId` is an opaque context name (not a DNS name): non-blank and
+/// bounded in chars. Checked before every other field.
+fn validate_cluster_id(cluster_id: &str) -> Result<(), IpcError> {
+    if cluster_id.trim().is_empty() {
+        return Err(IpcError::Invalid {
+            message: "`clusterId` must not be empty — connect to a cluster first".to_owned(),
+        });
+    }
+    if cluster_id.chars().count() > MAX_CLUSTER_ID_LEN {
+        return Err(invalid("clusterId", "is too long (max 253 chars)", cluster_id));
+    }
+    Ok(())
+}
+
+/// Look up a live connection, cloning the `Arc` and releasing the lock before
+/// any network call. Never auto-connects.
+async fn connected(
+    state: &tauri::State<'_, AppState>,
+    cluster_id: &str,
+) -> Result<Arc<ClusterConnection>, IpcError> {
+    state
+        .connections
+        .lock()
+        .await
+        .get(cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: format!("cluster `{cluster_id}` is not connected"),
+        })
+}
+
+/// An `Invalid` naming the field, with a bounded, escaped echo of the input.
+fn invalid(field: &str, rule: &str, value: &str) -> IpcError {
+    IpcError::Invalid {
+        message: format!(
+            "`{field}` {rule} — got `{}`; fix the value and retry",
+            echo(value)
+        ),
+    }
+}
+
+/// At most 64 chars of an untrusted argument, each escaped so control
+/// characters and escape sequences never reach the UI/log verbatim.
+fn echo(value: &str) -> String {
+    let mut out = String::new();
+    for c in value.chars().take(64) {
+        out.extend(c.escape_default());
+    }
+    out
+}
+
+/// DNS-1123 label: ≤63 bytes, `[a-z0-9-]`, first/last char alphanumeric.
+/// Mirrors `k8x-kube`'s `pub(crate)` check (not reachable across crates).
+fn is_dns1123_label(s: &str) -> bool {
+    let lc_alnum = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let b = s.as_bytes();
+    !b.is_empty()
+        && b.len() <= 63
+        && lc_alnum(&b[0])
+        && lc_alnum(&b[b.len() - 1])
+        && b.iter().all(|c| lc_alnum(c) || *c == b'-')
+}
+
+/// DNS-1123 subdomain: ≤253 bytes, dot-separated DNS-1123 labels.
+fn is_dns1123_subdomain(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 253 && s.split('.').all(is_dns1123_label)
 }
