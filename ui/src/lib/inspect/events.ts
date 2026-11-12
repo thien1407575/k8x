@@ -22,45 +22,45 @@
  *   with warnings `"Events (<n> · <w> warning)"` / `"… <w> warnings)"`.
  */
 import type { KubeEvent, ResourceEvents } from "../api";
+import { displayText } from "./inspect";
 
 export function ageText(secs: number | null): string {
-  // CS-08b-1 STUB — implementer: module contract.
-  void secs;
-  return "";
+  if (secs === null) return "—";
+  if (secs < 60) return `${Math.floor(secs)}s`;
+  if (secs < 3600) return `${Math.floor(secs / 60)}m`;
+  if (secs < 86_400) return `${Math.floor(secs / 3600)}h`;
+  return `${Math.floor(secs / 86_400)}d`;
 }
 
 export function eventAgeText(e: KubeEvent): string {
-  // CS-08b-1 STUB — implementer: module contract.
-  void e;
-  return "";
+  const age = ageText(e.ageSecs);
+  if (e.count > 1 && e.firstAgeSecs !== null) {
+    return `${age} (x${e.count} over ${ageText(e.firstAgeSecs)})`;
+  }
+  return age;
 }
 
 export function eventTypeText(e: KubeEvent): string {
-  // CS-08b-1 STUB — implementer: module contract.
-  void e;
-  return "";
+  return e.type;
 }
 
 export function isWarningEvent(e: KubeEvent): boolean {
-  // CS-08b-1 STUB — implementer: module contract.
-  void e;
-  return false;
+  return e.type === "Warning";
 }
 
 export function eventSourceText(e: KubeEvent): string {
-  // CS-08b-1 STUB — implementer: module contract.
-  void e;
-  return "";
+  return displayText(e.source);
 }
 
 export function eventMessageText(e: KubeEvent): string {
-  // CS-08b-1 STUB — implementer: module contract.
-  void e;
-  return "";
+  return displayText(e.message);
 }
 
 export function eventsHeading(r: ResourceEvents): string {
-  // CS-08b-1 STUB — implementer: module contract.
-  void r;
-  return "";
+  const n = r.events.length;
+  if (n === 0) return "Events";
+  const w = r.events.filter(isWarningEvent).length;
+  if (w === 0) return `Events (${n})`;
+  const word = w === 1 ? "warning" : "warnings";
+  return `Events (${n} · ${w} ${word})`;
 }

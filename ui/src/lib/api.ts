@@ -935,7 +935,24 @@ export type { KubeEventType };
  * as `describePod`).
  */
 export async function podEvents(clusterId: string, namespace: string, pod: string): Promise<ResourceEvents> {
-  // CS-08b-1 STUB — implementer: contract above.
-  void [clusterId, namespace, pod, MOCK_POD_EVENTS];
-  throw new Error("podEvents: not implemented (CS-08b-1 stub)");
+  if (isMockMode()) {
+    // `Object.hasOwn` so a prototype key ("constructor", "__proto__", …) never
+    // resolves. Deep copy so a caller mutating the result cannot touch the
+    // shared fixture.
+    if (Object.hasOwn(MOCK_POD_EVENTS, pod)) {
+      return structuredClone(MOCK_POD_EVENTS[pod]);
+    }
+    const row = MOCK_PODS.find((p) => p.name === pod);
+    if (row) {
+      return { events: [], truncated: false };
+    }
+    // Mirrors the real command's 404 for an unknown pod (no network).
+    throw {
+      kind: "k8s",
+      code: 404,
+      reason: "NotFound",
+      hint: `pod \`${pod}\` not found in namespace \`${namespace}\``,
+    } satisfies IpcError;
+  }
+  return unwrap(commands.resourceEvents(clusterId, namespace, "Pod", pod));
 }
