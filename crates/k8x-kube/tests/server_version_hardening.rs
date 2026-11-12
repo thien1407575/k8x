@@ -59,6 +59,8 @@ async fn json_string_body_maps_to_static_invalid_version_response() {
 
 #[tokio::test]
 async fn wrong_typed_field_body_maps_to_static_invalid_version_response() {
-    assert_static_invalid(format!("{{\"major\":1,\"minor\":[\"{MARKER}\"],\"gitVersion\":{{\"x\":\"{MARKER}\"}}}}"))
-        .await;
+    assert_static_invalid(format!(
+        "{{\"major\":1,\"minor\":[\"{MARKER}\"],\"gitVersion\":{{\"x\":\"{MARKER}\"}}}}"
+    ))
+    .await;
 }
