@@ -43,6 +43,7 @@ import PodsTable from "./components/PodsTable";
 import TabStrip from "./components/shell/TabStrip";
 import {
   appInfo,
+  cancelConnect,
   connect,
   isMockMode,
   listContexts,
@@ -50,6 +51,7 @@ import {
   watchPods,
   type AppInfo,
   type ClusterDto,
+  type ConnectProgress,
   type ContextInfo,
   type IpcError,
   type PodRow,
@@ -58,6 +60,7 @@ import {
   type WatchSubscription,
 } from "./lib/api";
 import { EMPTY_FILTER, hasServerPart, type FilterAst } from "./lib/filter/parse";
+import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
 import {
   applyBatch,
@@ -238,6 +241,12 @@ function describeViewError(view: ViewError): Described {
           const e = err as unknown as Extract<IpcError, { kind: "invalid" }>;
           return { heading: "Invalid request", lines: [e.message], action: null };
         }
+        case "cancelled": {
+          // CS-18b: never rendered as an error frame (connectAnd returns to
+          // "No cluster" quietly); kept so the catalog stays exhaustive.
+          const e = err as unknown as Extract<IpcError, { kind: "cancelled" }>;
+          return { heading: "Cancelled", lines: [e.message], action: null };
+        }
         default: {
           // Unknown future kind — defensive branch (ipc-contract §3.5 rule 5).
           const message = typeof err.message === "string" ? err.message : null;
@@ -390,6 +399,19 @@ export default function App() {
   /** Last context the user picked — drives the `<select>` value (S4/S9). */
   const [selected, setSelected] = useState("");
   const [connecting, setConnecting] = useState<string | null>(null);
+  /**
+   * CS-18b auth-wait: set on the first valid awaitingCredentials progress;
+   * `shown` flips after the 800 ms grace (a cached token never flashes it).
+   * The countdown is display-only; the Rust side owns the timeout.
+   */
+  const [authWait, setAuthWait] = useState<{
+    since: number;
+    timeoutSecs: number;
+    shown: boolean;
+  } | null>(null);
+  const [authNow, setAuthNow] = useState(() => Date.now());
+  const connectingRef = useRef<string | null>(null);
+  const graceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pinned, setPinned] = useState<ClusterDto | null>(null);
   const [viewError, setViewError] = useState<ViewError | null>(null);
   const [disconnected, setDisconnected] = useState<{ context: string; reason: string } | null>(
@@ -463,6 +485,22 @@ export default function App() {
         // contract; this only guards a broken IPC transport.
       });
   }, [reloadContexts]);
+
+  // CS-18b: 1 s countdown tick, only while the auth-wait banner is shown.
+  const authWaitShown = authWait?.shown === true;
+  useEffect(() => {
+    if (!authWaitShown) return undefined;
+    setAuthNow(Date.now());
+    const timer = setInterval(() => setAuthNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [authWaitShown]);
+
+  // CS-18b: drop a pending grace timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (graceTimer.current !== null) clearTimeout(graceTimer.current);
+    };
+  }, []);
 
   // 1 s tick for freshness + ages (UXR-19); stops nothing, just re-renders.
   useEffect(() => {
@@ -651,24 +689,64 @@ export default function App() {
    * (B78: `open` a pods tab; B80: `focus` the existing tab — never a new one).
    * The subscription itself starts in the liveId effect, not here.
    */
+  const clearGraceTimer = useCallback(() => {
+    if (graceTimer.current !== null) {
+      clearTimeout(graceTimer.current);
+      graceTimer.current = null;
+    }
+  }, []);
+
   const connectAnd = useCallback(
     async (name: string, afterConnect: (cluster: ClusterDto) => void) => {
+      // A different context was still connecting: stop waiting for it first
+      // (same name: Rust supersedes by key; no cancel, so none can race).
+      const previous = connectingRef.current;
+      if (previous !== null && previous !== name) void cancelConnect(previous);
       const token = ++seq.current;
+      clearGraceTimer();
+      setAuthWait(null);
       setSelected(name);
       setViewError(null);
       setDisconnected(null);
       setPinned(null);
+      connectingRef.current = name;
       setConnecting(name);
+      const onProgress = (p: ConnectProgress) => {
+        // Same attempt, this context, known phase only (forward-compat).
+        if (token !== seq.current || p.context !== name || p.phase !== "awaitingCredentials") {
+          return;
+        }
+        clearGraceTimer();
+        setAuthWait({ since: Date.now(), timeoutSecs: p.timeoutSecs, shown: false });
+        graceTimer.current = setTimeout(() => {
+          graceTimer.current = null;
+          if (token !== seq.current) return;
+          setAuthNow(Date.now());
+          setAuthWait((w) => (w === null ? w : { ...w, shown: true }));
+        }, AUTH_WAIT_GRACE_MS);
+      };
       try {
-        const cluster = await connect(name);
+        const cluster = await connect(name, onProgress);
         if (token !== seq.current) return;
+        clearGraceTimer();
+        setAuthWait(null);
         setPinned(cluster);
         afterConnect(cluster);
         setWatchEpoch((n) => n + 1);
+        connectingRef.current = null;
         setConnecting(null);
       } catch (err) {
         if (token !== seq.current) return;
+        clearGraceTimer();
+        setAuthWait(null);
+        connectingRef.current = null;
         setConnecting(null);
+        if (isRecord(err) && err.kind === "cancelled") {
+          // Superseded / window reloaded: quiet return to "No cluster" with
+          // the picker back on its placeholder.
+          setSelected("");
+          return;
+        }
         // S9 — connect failed → banner Disconnected + §6 connect wording.
         const view: ViewError = { surface: "connect", err, contextName: name };
         setViewError(view);
@@ -678,8 +756,21 @@ export default function App() {
         });
       }
     },
-    [],
+    [clearGraceTimer],
   );
+
+  /** Cancel button (auth-wait): stop waiting, back to "No cluster" (not an error). */
+  const cancelPendingConnect = useCallback(() => {
+    const name = connectingRef.current;
+    if (name === null) return;
+    void cancelConnect(name);
+    seq.current += 1; // a late result of the abandoned attempt is ignored
+    clearGraceTimer();
+    setAuthWait(null);
+    connectingRef.current = null;
+    setConnecting(null);
+    setSelected("");
+  }, [clearGraceTimer]);
 
   /** Picker / Reconnect: connect → open (dedupe) the window's pods tab (B78). */
   const selectContext = useCallback(
@@ -1227,7 +1318,28 @@ export default function App() {
           Connected + Reconnecting variants (B90/B98); a version failure
           never changes the connection state (ruling Q5). */}
       <div className="col-start-2 col-end-3 row-start-1 row-end-2 flex items-center border-b border-border bg-bg2 px-3 py-2">
-        {connecting !== null ? (
+        {connecting !== null && authWait !== null && authWait.shown ? (
+          <span
+            data-testid="banner-pill"
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-2 rounded-full border border-border2 bg-panel2 px-3 py-0.5 text-xs text-info"
+          >
+            <span>◌ Waiting for browser login… (exec plugin/MFA)</span>
+            <span className="text-fg">{connecting}</span>
+            <span data-testid="auth-wait-countdown" className="tabular-nums text-muted">
+              {formatCountdown(authWait.since + authWait.timeoutSecs * 1000 - authNow)}
+            </span>
+            <button
+              type="button"
+              data-testid="connect-cancel"
+              className="rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg"
+              onClick={cancelPendingConnect}
+            >
+              Cancel
+            </button>
+          </span>
+        ) : connecting !== null ? (
           <span
             data-testid="banner-pill"
             role="status"
@@ -1292,7 +1404,9 @@ export default function App() {
 
       {/* Statusbar (ui-ux §1.1): connection line · app version · mock chip. */}
       <footer className="col-start-1 col-end-4 row-start-3 row-end-4 flex items-center gap-3 border-t border-border bg-bg2 px-3 py-1 text-[11px] text-muted">
-        {connecting !== null ? (
+        {connecting !== null && authWait !== null && authWait.shown ? (
+          <span className="text-warn">● waiting for login…</span>
+        ) : connecting !== null ? (
           <span className="text-warn">● connecting…</span>
         ) : disconnected !== null ? (
           <span className="text-err">● disconnected</span>

@@ -104,9 +104,6 @@ export async function connect(
   context?: string,
   onProgress?: (progress: ConnectProgress) => void,
 ): Promise<ClusterDto> {
-  // CS-18b stub — implementer: listen-first progress forwarding (see above).
-  void onProgress;
-  void events.clusterConnectProgress;
   if (isMockMode()) {
     const ctx = context
       ? MOCK_CONTEXTS.find((c) => c.name === context)
@@ -124,7 +121,17 @@ export async function connect(
       defaultNamespace: ctx.namespace ?? "default",
     };
   }
-  return unwrap(commands.clusterConnect(context ?? null));
+  const wanted = context ?? null;
+  if (!onProgress) return unwrap(commands.clusterConnect(wanted));
+  // Listen FIRST so an early event cannot be missed; unlisten on settle.
+  const unlisten = await events.clusterConnectProgress.listen((event) => {
+    if (event.payload.context === wanted) onProgress(event.payload);
+  });
+  try {
+    return await unwrap(commands.clusterConnect(wanted));
+  } finally {
+    unlisten();
+  }
 }
 
 /**
@@ -134,8 +141,12 @@ export async function connect(
  * teardown-safe). Mock mode: resolves immediately, no backend.
  */
 export async function cancelConnect(context?: string): Promise<void> {
-  // CS-18b stub — implementer: call the command, swallow every error.
-  void context;
+  if (isMockMode()) return;
+  try {
+    await commands.clusterConnectCancel(context ?? null);
+  } catch {
+    // Fire-and-forget: a failed/closing window must never surface an error.
+  }
 }
 
 /** Drop a connection (B9; adapter-level only — no UI button in CS-05). */
