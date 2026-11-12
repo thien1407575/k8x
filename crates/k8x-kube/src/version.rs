@@ -90,11 +90,23 @@ pub async fn server_version(conn: &ClusterConnection, timeout: Duration) -> Resu
                 timeout.as_secs()
             ),
         })?
-        .map_err(|e| crate::error::map_kube_error(&e, "get", "/version", None))?;
-    sanitize_version(&info).ok_or_else(|| K8xError::K8s {
+        .map_err(|e| match e {
+            // A 200 body that is not an `Info` object: serde's message quotes
+            // the offending server bytes — never let them cross IPC
+            // (security review CS-18a L1). Same static error as "nothing
+            // displayable".
+            kube::Error::SerdeError(_) => invalid_version_response(),
+            other => crate::error::map_kube_error(&other, "get", "/version", None),
+        })?;
+    sanitize_version(&info).ok_or_else(invalid_version_response)
+}
+
+/// Static error for an unusable `/version` payload (never carries server text).
+fn invalid_version_response() -> K8xError {
+    K8xError::K8s {
         code: K8sErrorCode::Unknown,
         reason: "invalid version response".to_owned(),
         hint: "the API server returned no usable version — retry; if it persists, check the server URL"
             .to_owned(),
-    })
+    }
 }

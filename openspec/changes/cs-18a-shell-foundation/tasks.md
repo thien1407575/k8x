@@ -19,6 +19,8 @@ UI (Zone C):
 
 Planner / design-gate scope (not the implementer): `docs/vi/TASKS.md`, `docs/vi/design/ipc-contract.md`, `docs/vi/design/ui-shell.md`, `openspec/changes/cs-18b-auth-wait/**`.
 
+Security-review hardening (Claude, after the implementer — see design-review.md §Post-implementation): `crates/k8x-kube/src/version.rs`, `ui/src/App.tsx`; new tests `crates/k8x-kube/tests/server_version_hardening.rs`, `ui/src/App.shell.hardening.test.tsx`.
+
 READ-ONLY (acceptance tests — không sửa, không skip; test-integrity chặn):
 - `crates/k8x-kube/tests/server_version.rs`, `crates/k8x-core/tests/wire_version.rs`
 - `ui/src/**/*.test.ts(x)` (gồm `App.test.tsx`, `App.live.test.tsx` của CS-05/06 — phải xanh không sửa)
@@ -36,7 +38,7 @@ FORBIDDEN: Zone A (`crates/k8x-kube/src/{auth,kubeconfig}/**`, `crates/k8x-kube/
 - [x] 6. `TabStrip.tsx` 10/10 → `api.serverVersion` 2/2 (EVD-4)
 - [x] 7. `App.tsx` nối dây (design.md §App wiring 1–10) → `App.shell` 14/14 + `App.live` 12/12 + `App.test` 4/4 đều xanh KHÔNG sửa test (EVD-4)
 - [x] 8. `just check` (150/150 Rust) · `just ui-check` (181/181 UI) · `BASE_REF=44769bb just guard` (zoneA=0, test-integrity OK) — EVD-4
-- [ ] 9. `security-reviewer` (Zone B: command IPC mới + dữ liệu cluster untrusted lên banner) — kết quả vào PR
+- [x] 9. `security-reviewer` (Zone B: command IPC mới + dữ liệu cluster untrusted lên banner) — MERGE-OK; hardening M1/L1/L3/L4 (Claude) — Rust 152/152, UI 185/185
 - [x] 10. Evidence EVD-cs-18a-1…4 vào `openspec/changes/cs-18a-shell-foundation/evidence/` (EVD-4 log thật; EVD-1/2/3 = MANUAL CHECK NEEDED + capture script + real backing)
 
 ## Verification
@@ -84,6 +86,7 @@ Tổng: Rust 150 test (10 đỏ) · UI 181 test (65 đỏ).
 - [x] `just check` + `just ui-check` + `BASE_REF=44769bb just guard` xanh (zoneA = 0; test-integrity: OK, không finding — EVD-4)
 - [x] `bindings.ts` không drift (BINDINGS-NO-DRIFT); `ipc-contract.md` khớp shape thực tế (planner đã cập nhật — implementer báo nếu lệch: **không lệch**; wire `{gitVersion}` chốt bởi `wire_version` test + console EVD-3)
 - [x] Không dependency mới (test-integrity OK, không manifest finding); không chạm file ngoài danh sách (zone-guard zoneA=0; các commit implementer chỉ touched allowed files)
-- [x] Chỉ 1 subscription live tại mọi thời điểm (test `App.shell` R5 + kiểm tay EVD-2); `Alt+←/→` không reload webview (test UXR-14 `preventDefault` + kiểm tay trong app thật — EVD-2, manual check needed)
-- [ ] `security-reviewer` đã chạy — kết quả trong PR
+- [x] Chỉ 1 subscription live tại mọi thời điểm (test `App.shell` R5 + `App.shell.hardening` M1: không chồng `watchPods` khi đổi liveId nhanh); `Alt+←/→` gọi `preventDefault` (test UXR-14)
+- [ ] `Alt+←/→` không reload webview trong app thật (Windows/WebView2) + macOS Option+Arrow trong ô nhập — manual check, EVD-2
+- [x] `security-reviewer` đã chạy — MERGE-OK; M1, L1, L3, L4 đã sửa (red `7ab9866` → green), L2/L5 ghi follow-up (design-review.md §Post-implementation)
 - [ ] Evidence EVD-cs-18a-1…4; PR template (Zone B+C, AI disclosure) — EVD-4 log thật đã commit; EVD-1/2/3 = manual check needed (capture procedure + real backing trong evidence/*.txt); PR template điền khi mở PR

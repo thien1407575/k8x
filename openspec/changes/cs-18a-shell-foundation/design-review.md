@@ -36,3 +36,18 @@ Reviewer: Claude (architect), per DECISIONS #28.
 
 VERDICT: APPROVED
 Reviewed-Commit: b9c1fb838ed22724158502b88a932cdd157a4c4a
+
+## Post-implementation — security review (Claude, 2026-11-12)
+
+`security-reviewer` on `44769bb..361d19f`: **MERGE-OK** (no Critical/High). Fixed red → green (red `7ab9866`):
+
+- **M1 (MEDIUM)** — rapid `liveId` flips stacked concurrent `watchPods` calls (per-cluster cap 8 → live tab refused). `startWatch` is now serialized on a promise chain; a run superseded while queued or while unwatching never calls `watchPods`. Test: `App.shell.hardening` M1.
+- **L1** — a 200 `/version` body that is not an `Info` object went through `map_kube_error`, whose `reason` carries serde's message quoting server bytes. `kube::Error::SerdeError` now maps to the static `invalid version response`. Tests: `server_version_hardening.rs` (2).
+- **L3** — unmount did not invalidate an in-flight `startWatch`; the cleanup now bumps the watch token so a late result is unwatched. Test: `App.shell.hardening` L3.
+- **L4** — the version state is keyed by cluster id; the banner renders `v…` unless the value was fetched for the window's cluster. Tests: `App.shell.hardening` L4 (2, regression guards).
+
+Follow-ups (not blocking):
+- **L2** — `notFound` messages echo `cluster_id` (frozen wording, same in every CS-05 command; text-only sink). Revisit with the L1 error-message sanitization follow-up before CS-10.
+- **L5** — no body-size cap on kube responses (systemic); `restoreLayout` could stop iterating once all zones are full; exec-plugin blocking → CS-18b. Pre-existing: `Status.reason` passes through `map_kube_error` uncapped/unsanitized.
+- Any future tracing subscriber must set `kube_client` to `error`/off (kube logs response bodies at warn on decode errors).
+- TabStrip Arrow keys ignore modifiers (Alt+← on a focused tab also moves strip focus) — UX polish, CS-16.

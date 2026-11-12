@@ -161,6 +161,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * other kind → its `message`; neither present → `unknown error`. Static,
  * sanitized strings only — never a body.
  */
+/** The version to render for `clusterId` — `loading` unless it was fetched for that cluster (L4). */
+function versionFor(
+  versionOf: { clusterId: string; version: VersionState } | null,
+  clusterId: string,
+): VersionState {
+  return versionOf !== null && versionOf.clusterId === clusterId
+    ? versionOf.version
+    : { state: "loading" };
+}
+
 function versionReason(err: unknown): string {
   if (isRecord(err)) {
     if (err.kind === "k8s" && typeof err.hint === "string") return err.hint;
@@ -392,7 +402,10 @@ export default function App() {
    *  dedupe kept the same liveId (the effect below is keyed on liveId). */
   const [watchEpoch, setWatchEpoch] = useState(0);
   /** Banner version segment (B90/B91/B98). */
-  const [version, setVersion] = useState<VersionState>({ state: "loading" });
+  /** Keyed by cluster so another cluster's value is never rendered (L4). */
+  const [versionOf, setVersionOf] = useState<{ clusterId: string; version: VersionState } | null>(
+    null,
+  );
 
   // CS-06 live-view state.
   const [live, dispatch] = useReducer(liveReducer, undefined, initialLiveState);
@@ -411,6 +424,8 @@ export default function App() {
   const seq = useRef(0);
   /** Guards concurrent `startWatch` calls (only the latest wins). */
   const watchToken = useRef(0);
+  /** Serializes `startWatch` runs (one `watchPods` in flight — M1). */
+  const watchChain = useRef<Promise<void>>(Promise.resolve());
   /** Latest applied AST / allowLarge for callbacks that must not go stale. */
   const appliedAstRef = useRef<FilterAst>(EMPTY_FILTER);
   const allowLargeRef = useRef(false);
@@ -458,6 +473,9 @@ export default function App() {
   // Unwatch on unmount (B91/UXR-1 cleanup).
   useEffect(() => {
     return () => {
+      // Invalidate any in-flight startWatch so a late `watchPods` result is
+      // unwatched instead of stored (security review CS-18a L3).
+      watchToken.current += 1;
       const sub = subRef.current;
       subRef.current = null;
       if (sub) void sub.unwatch();
@@ -474,52 +492,63 @@ export default function App() {
    * synchronous `watchPods` failure becomes a `pods`-surface view error.
    */
   const startWatch = useCallback(
-    async (activity: Activity, ast: FilterAst, allowLarge: boolean) => {
+    (activity: Activity, ast: FilterAst, allowLarge: boolean): Promise<void> => {
       const token = ++watchToken.current;
-      const prev = subRef.current;
-      subRef.current = null;
-      if (prev) {
-        try {
-          await prev.unwatch();
-        } catch {
-          // unwatch is best-effort during teardown/resubscribe.
-        }
-      }
-      const args = buildArgs(activity, ast, allowLarge);
-      setWatching(true);
-      try {
-        const sub = await watchPods(args, onBatch);
-        if (token !== watchToken.current) {
-          // A newer startWatch superseded this one — drop the stale sub.
+      // Serialized (security review CS-18a M1): at most one `watchPods` in
+      // flight; a call superseded while queued or while unwatching never
+      // reaches the server, so rapid liveId flips cannot stack watches up to
+      // the per-cluster cap.
+      const run = async (): Promise<void> => {
+        if (token !== watchToken.current) return; // superseded while queued
+        const prev = subRef.current;
+        subRef.current = null;
+        if (prev) {
           try {
-            await sub.unwatch();
+            await prev.unwatch();
           } catch {
-            // best-effort
+            // unwatch is best-effort during teardown/resubscribe.
           }
-          return;
         }
-        subRef.current = sub;
-        dispatch({
-          type: "subscribe",
-          clusterId: activity.clusterId,
-          subscriptionId: sub.subscriptionId,
-        });
-        setViewError(null);
-        setDisconnected(null);
-      } catch (err) {
-        if (token !== watchToken.current) return;
-        const contextName = pinnedRef.current?.contextName ?? activity.clusterId;
-        const view: ViewError = { surface: "pods", err, contextName };
-        setViewError(view);
-        if (isConnectionLevel(err)) {
-          setDisconnected({
-            context: contextName,
-            reason: describeViewError(view).lines[0] ?? contextName,
+        if (token !== watchToken.current) return; // superseded while unwatching
+        const args = buildArgs(activity, ast, allowLarge);
+        setWatching(true);
+        try {
+          const sub = await watchPods(args, onBatch);
+          if (token !== watchToken.current) {
+            // A newer startWatch superseded this one — drop the stale sub.
+            try {
+              await sub.unwatch();
+            } catch {
+              // best-effort
+            }
+            return;
+          }
+          subRef.current = sub;
+          dispatch({
+            type: "subscribe",
+            clusterId: activity.clusterId,
+            subscriptionId: sub.subscriptionId,
           });
+          setViewError(null);
+          setDisconnected(null);
+        } catch (err) {
+          if (token !== watchToken.current) return;
+          const contextName = pinnedRef.current?.contextName ?? activity.clusterId;
+          const view: ViewError = { surface: "pods", err, contextName };
+          setViewError(view);
+          if (isConnectionLevel(err)) {
+            setDisconnected({
+              context: contextName,
+              reason: describeViewError(view).lines[0] ?? contextName,
+            });
+          }
+        } finally {
+          if (token === watchToken.current) setWatching(false);
         }
-      } finally {
-        if (token === watchToken.current) setWatching(false);
-      }
+      };
+      const next = watchChain.current.then(run, run);
+      watchChain.current = next.catch(() => undefined);
+      return next;
     },
     [onBatch],
   );
@@ -566,13 +595,13 @@ export default function App() {
     const clusterId = pinned?.id;
     if (clusterId === undefined) return;
     let active = true;
-    setVersion({ state: "loading" });
+    setVersionOf({ clusterId, version: { state: "loading" } });
     serverVersion(clusterId).then(
       (v) => {
-        if (active) setVersion({ state: "ok", gitVersion: v.gitVersion });
+        if (active) setVersionOf({ clusterId, version: { state: "ok", gitVersion: v.gitVersion } });
       },
       (err: unknown) => {
-        if (active) setVersion({ state: "err", reason: versionReason(err) });
+        if (active) setVersionOf({ clusterId, version: { state: "err", reason: versionReason(err) } });
       },
     );
     return () => {
@@ -1234,7 +1263,7 @@ export default function App() {
           >
             <span className="text-fg">◆ {pinned.contextName}</span>
             <span className={chip.className}>{chip.label}</span>
-            <BannerVersion version={version} />
+            <BannerVersion version={versionFor(versionOf, pinned.id)} />
             <span>◌ Reconnecting… (retry {reconnectAttempt})</span>
           </span>
         ) : pinned !== null && chip !== null ? (
@@ -1246,7 +1275,7 @@ export default function App() {
           >
             <span className="text-fg">◆ {pinned.contextName}</span>
             <span className={chip.className}>{chip.label}</span>
-            <BannerVersion version={version} />
+            <BannerVersion version={versionFor(versionOf, pinned.id)} />
             <span className="text-ok">● connected</span>
           </span>
         ) : (
