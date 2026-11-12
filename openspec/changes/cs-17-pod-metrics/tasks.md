@@ -1,6 +1,6 @@
 # CS-17 — Tasks
 
-> Gate (DECISIONS #28): trước khi code phải có `feature.md` + `ui-ux.md` (phủ cả Bước B) và `design-review.md` `VERDICT: APPROVED` khớp SHA. Planner KHÔNG viết các file đó; `ai/oc/*` KHÔNG được tạo/sửa `design-review.md`.
+> Gate (DECISIONS #28): trước khi code phải có `feature.md` + `ui-ux.md` và `design-review.md` `VERDICT: APPROVED` khớp SHA — **tách theo bước** (design.md Q8): gate A ngay; gate B = addendum `ui-ux.md` + design-review lại sau rebase CS-08a. Planner KHÔNG viết các file đó; `ai/oc/*` KHÔNG được tạo/sửa `design-review.md`.
 >
 > Change chia **2 bước**: **Bước A** (backend + helper UI thuần + adapter) làm ngay trên base `ai/cc/p1-integration` @ `389acea`. **Bước B** (inspector + cột bảng) **chỉ bắt đầu sau khi CS-08a đã merge** vào `ai/cc/p1-integration` và branch này đã rebase — planner bổ sung acceptance test UI của Bước B trong một commit `[red]` riêng lúc đó (danh sách file B dưới đây là dự kiến, sẽ được chốt lại cùng commit đó).
 
@@ -44,7 +44,7 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 ```
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + `bindings.ts` regen + docs — commit `[red]`
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` (cả A + B) → Claude `design-review.md` APPROVED
+- [ ] 1. Design gate A: `feature.md` + `ui-ux.md` (phần A) → Claude `design-review.md` APPROVED
 - [ ] 2. `k8x-kube` thuần: quantity / `percent_of` / window / classify / hint / `pod_usage_of` / `usage_summary_of` → `cargo nextest run -p k8x-kube --locked -E 'binary(pod_metrics)'` (các test thuần xanh)
 - [ ] 3. `k8x-kube` mạng: `fetch_pod_metrics` / `pod_usage` / `pod_usage_list` → cùng lệnh, cả binary xanh
 - [ ] 4. `k8x-app`: validate + 2 command → `cargo nextest run -p k8x-core --locked -E 'binary(wire_metrics)'`; rồi `cargo clippy --workspace --all-targets --locked -- -D warnings`
@@ -55,7 +55,7 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 - [ ] 9. `security-reviewer` Bước A (Zone B: endpoint mới, body untrusted có trần, parser số)
 - [ ] 10. Evidence EVD-cs-17-1 vào `openspec/changes/cs-17-pod-metrics/evidence/`
 - [ ] 11. **(chờ CS-08a merge)** Rebase lên `ai/cc/p1-integration` mới. Xung đột dự kiến: `crates/k8x-app/src/lib.rs` (`pub mod` + `collect_commands!` — giữ cả hai dòng), `ui/src/lib/api.ts` (import + khối adapter cuối file — giữ cả hai), `ui/src/lib/bindings.ts` (**không** merge tay: lấy bản của base rồi `just gen-types`), `docs/vi/design/{ipc-contract,ui-shell}.md` (section mới — giữ cả hai), `docs/vi/TASKS.md`. Chạy lại toàn bộ test.
-- [ ] 12. **(Bước B)** Planner: acceptance test UI Bước B (`InspectorView.usage.test.tsx`, `PodsTable.usage.test.tsx`, `App.usage.test.tsx`) + chốt lại Allowed files B — commit `[red]` riêng; designer cập nhật ui-ux nếu CS-08a/06b-1 đổi layout
+- [ ] 12. **(Bước B)** Planner: acceptance test UI Bước B (`InspectorView.usage.test.tsx`, `PodsTable.usage.test.tsx`, `App.usage.test.tsx`) + chốt lại Allowed files B — commit `[red]` riêng; designer viết addendum `ui-ux.md` Bước B → Claude design-review lại (gate B) trước khi code B
 - [ ] 13. **(Bước B)** Implement inspector section + cột bảng + App wiring → `pnpm -C ui exec vitest run` (mọi test CS-05/06/08a/15/18 xanh **không sửa**)
 - [ ] 14. **(Bước B)** `just ui-check` · guard · `security-reviewer` (DOM) · EVD-cs-17-2/3
 
@@ -73,14 +73,14 @@ just kind-up && just it "-E 'binary(pod_metrics)'"
 
 | File | Test | Với stub |
 |---|---|---|
-| `crates/k8x-kube/tests/pod_metrics.rs` | 31 | **đỏ 28**; xanh 3 (`frozen_constants`, `invalid_or_overflowing_quantities_are_none` — stub trả `None`, guard chống nới lỏng; e2e skip không `K8X_E2E`) |
+| `crates/k8x-kube/tests/pod_metrics.rs` | 32 | **đỏ 29**; xanh 3 (`frozen_constants`, `invalid_or_overflowing_quantities_are_none` — stub trả `None`, guard chống nới lỏng; e2e trả sớm khi không có `K8X_E2E` — xanh "giả", chạy thật ở `just it`) |
 | `crates/k8x-core/tests/wire_metrics.rs` | 9 | **đỏ 3** (validate); xanh 6 (shape wire / deserialize / `accepts_valid_names` guard — chống drift) |
 | Rust cũ | 211 | xanh, phải giữ xanh |
 | `ui/src/lib/metrics/usage.test.ts` | 23 | **đỏ 22**; xanh 1 (hằng số) |
 | `ui/src/lib/api.metrics.test.ts` | 6 | **đỏ 6** |
 | UI cũ | 287 | xanh, phải giữ xanh |
 
-Tổng: **Rust 251 test (31 đỏ)** · **UI 316 test (28 đỏ)**. Sau Bước A: Rust 251/251 · UI 316/316.
+Tổng: **Rust 252 test (32 đỏ)** · **UI 316 test (28 đỏ)** — đo sau `cargo fmt`. Sau Bước A: Rust 252/252 · UI 316/316.
 
 ## Constraints
 
@@ -92,7 +92,7 @@ Tổng: **Rust 251 test (31 đỏ)** · **UI 316 test (28 đỏ)**. Sau Bước 
 
 ## Definition of Done (Bước A)
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 251/251, UI 316/316)
+- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 252/252, UI 316/316)
 - [ ] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
 - [ ] `bindings.ts` không drift; `ipc-contract.md` §17 khớp shape thực tế (implementer báo nếu lệch)
 - [ ] Không dependency mới; không chạm file ngoài danh sách (0 manifest đổi)

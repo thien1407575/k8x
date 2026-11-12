@@ -990,6 +990,38 @@ async fn fetch_pod_metrics_uses_the_metrics_path_and_parses_the_sample() {
 }
 
 #[tokio::test]
+async fn fetch_pod_metrics_revalidates_names_before_any_request() {
+    let fake = fake_api(vec![(
+        METRICS_PATH,
+        json_reply("200 OK", &web_metrics_json("2026-11-12T09:59:30Z")),
+    )]);
+    let conn = conn_for(fake.port);
+    for (ns, pod) in [
+        ("default/secrets?", "web-1"),
+        ("*", "web-1"),
+        ("shop", "web-1/../x"),
+        ("shop", ""),
+    ] {
+        assert_eq!(
+            fetch_pod_metrics(&conn, ns, pod, USAGE_TIMEOUT).await,
+            Err(UnavailableReason::Error),
+            "{ns}/{pod}"
+        );
+    }
+    assert!(
+        requests_of(&fake).is_empty(),
+        "no request may be sent for invalid names"
+    );
+    // A valid name still reaches the server (not a blanket refusal).
+    assert!(
+        fetch_pod_metrics(&conn, "shop", "web-1", USAGE_TIMEOUT)
+            .await
+            .is_ok()
+    );
+    assert_eq!(requests_of(&fake).len(), 1);
+}
+
+#[tokio::test]
 async fn hung_metrics_time_out_without_failing_the_pod() {
     let fake = fake_api(vec![
         (

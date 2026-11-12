@@ -66,6 +66,9 @@
 //!   `k8s_openapi::serde_json` — **never** `Api::get`/`Client::request`
 //!   (kube logs the raw body on a decode error). Bounded by `timeout`
 //!   (send + body read) → `Timeout`. Decode error → `InvalidResponse`.
+//!   It is `pub`, so it **re-validates** its own arguments (namespace =
+//!   DNS-1123 label, pod = DNS-1123 subdomain) before any request: invalid →
+//!   `Err(UnavailableReason::Error)` with 0 requests sent.
 //! - [`pod_usage`]: validate namespace (DNS-1123 label) then pod (DNS-1123
 //!   subdomain) → `K8xError::IpcValidation` naming the field, 0 requests;
 //!   then `GET pod` and [`fetch_pod_metrics`] **concurrently**, each bounded by
