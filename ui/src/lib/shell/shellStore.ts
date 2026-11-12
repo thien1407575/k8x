@@ -74,7 +74,13 @@ export type ShellAction =
   | { type: "navigateBack" }
   | { type: "navigateForward" }
   /** Show/hide `bottom`/`right`; `main` is a no-op. */
-  | { type: "toggleZone"; zone: ZoneId };
+  | { type: "toggleZone"; zone: ZoneId }
+  /**
+   * CS-15: record/clear the Rust session of a SESSION_KINDS activity (logs,
+   * terminal). Unknown id, non-session kind or unchanged value → same state.
+   * Never touches focus, history or recency.
+   */
+  | { type: "setSession"; id: string; sessionId: string | null };
 
 export function initialShellState(): ShellState {
   return {
@@ -348,6 +354,9 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return navigate(state, 1);
     case "toggleZone":
       return toggleZone(state, action.zone);
+    case "setSession":
+      // STUB (cs-15 [red]): implementer adds setSession(state, id, sessionId).
+      return state;
   }
 }
 

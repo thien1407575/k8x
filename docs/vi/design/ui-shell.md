@@ -407,3 +407,14 @@ Các UXR còn lại của UX-R1 (ngoài danh sách bàn giao) cũng đã có ch�
 12. **Param route filter theo UXR-29: `?ns=&l=&fs=&sort=`.** `sel=` chưa ship nên đổi không breaking; foundation-review §4 coi như được thay thế.
 
 Ràng buộc cho mọi `ui-ux.md` per-change: trích dẫn §3 (activity model), §5.3 (bảng/filter), §6.3 (phím), §7 (ma trận trạng thái), §9 (untrusted); không định nghĩa lại.
+
+## 14. Cập nhật CS-15 — logs viewer (Claude planner, 2026-11-12)
+
+Chốt theo `openspec/changes/cs-15-logs-viewer/design.md` (không đổi enum kind, không đổi `closeRequiresConfirm`/`activityTitle`):
+
+1. **Activity `logs`:** `target = "pod/<name>"`, `namespace` = ns của pod (không bao giờ `"*"`), mở ở zone **bottom** (mockup §2.1) — tiêu đề tab `Logs · pod/<name>`; mở lại cùng pod = focus (dedupe §3). Lối vào P1 = nút **"Logs"** ở ô cuối mỗi hàng pods (`aria-label="Logs for <pod>"`); phím `l` (`resource.logs`, §6.3) vẫn thuộc CS-08 và gọi **cùng** hành động.
+2. **W5/W7 (§13.3 fallback) — CS-15 ship confirm:** tab logs có `sessionId` (stream đang sống) ⇒ Close hiện confirm `role="alertdialog"` "Stop and close / Cancel" (`Esc` = Cancel); stream đã kết thúc ⇒ đóng thẳng. Thay cho việc CS-18a từ chối đóng (B95). Close all vẫn bỏ qua session sống. Đóng tab **vẫn giết session** (W5 chưa ship).
+3. **Session sống khi tab bị ẩn:** đổi tab/zone, Move-to, đổi context window ⇒ stream tiếp tục trên context đã pin, tab không bao giờ `stale` (§3); session nằm trong store UI theo activity id. Reload window ⇒ Rust dừng mọi session của window.
+4. **Shell store:** thêm action `setSession {id, sessionId | null}` (additive) — App ghi id khi stream sống, xoá khi kết thúc ⇒ `closeRequiresConfirm` phản ánh đúng trạng thái.
+5. **Phím trong view logs** (chỉ khi focus nằm trong view — không global, không đụng §6.3): `/` focus ô search; `Enter`/`Shift+Enter` match sau/trước (wrap); `Esc` xoá search; `End` về cuối + bật follow. Đăng ký vào command registry ở CS-16.
+6. **§9.3 áp dụng:** ANSI bị **strip** (không render màu), `\r` bỏ, control/bidi còn lại → U+FFFD; text-only, search highlight bằng `<mark>`. Trạng thái §7: skeleton · `error:*` (reason + hint, giữ dòng đã có, Restart) · `Stream ended/stopped` + Restart. **Không** tự reconnect logs ở CS-15 (lệch §4.2 — câu hỏi mở Q2 của CS-15).

@@ -82,7 +82,8 @@
 |---|---|---|---|
 | `PodDelta` / `WatchBatch` / `WatchStatus` | event `watch-batch` `{ clusterId, subscriptionId, gvr: "v1/pods", seq, deltas: PodDelta[], status: WatchStatus \| null }`; `PodDelta` tag `op`: `resyncStart` · `upsert {uid, resourceVersion, createdAt, row: PodRow}` · `delete {uid}` · `resyncDone`; `WatchStatus` tag `state`: `syncing` · `live` · `reconnecting {attempt}` · `tooLarge {count, limit}` · `failed {error: IpcError}` · `stopped` | 🧊 FROZEN (CS-06) | `openspec/changes/cs-06-live-table/design.md`; `crates/k8x-core/tests/wire_watch.rs` |
 | `ServerVersion` | `{ gitVersion: string }` — đã sanitize ở Rust (chỉ ASCII graphic, ≤ 64 ký tự); mọi field build khác của `/version` bị bỏ | 🧊 FROZEN (CS-18a) | `openspec/changes/cs-18a-shell-foundation/design.md`; `crates/k8x-core/tests/wire_version.rs` |
-| `SessionInfo` | `{ sessionId, kind: "localShell"\|"podExec"\|…, clusterId?, state: live\|reconnecting\|ended\|detached, inputOwner? }` | 🔜 CS-04/10/11 | foundation-review §5 + §3 BLOCKER (`SessionKind::{LocalShell, PodExec}`); ui-shell §4.2 |
+| `LogsStartRequest` / `LogsHandle` / `LogEvent` / `LogStatus` / `LogLine` / `PodContainers` | request `{clusterId, namespace, pod, container, previous, follow, tailLines?, sinceSeconds?}`; handle `{sessionId: "l-<n>"}`; Channel payload tag `kind`: `lines {seq, lines: {ts?, text}[], bytes}` · `status {seq, status}`; `LogStatus` tag `state`: `live` · `ended {reason: "eof"\|"stopped"}` · `failed {error: IpcError}`; `PodContainers {containers: {name, kind: "main"\|"init"\|"ephemeral", restartCount}[], defaultContainer?}` | 🧊 FROZEN (CS-15) | `openspec/changes/cs-15-logs-viewer/design.md`; `crates/k8x-core/tests/wire_logs.rs` |
+| `SessionInfo` | `{ sessionId, kind: "localShell"\|"podExec"\|…, clusterId?, state: live\|reconnecting\|ended\|detached, inputOwner? }` | 🔜 CS-10/11 (logs CS-15 dùng `LogsHandle` — §15) | foundation-review §5 + §3 BLOCKER (`SessionKind::{LocalShell, PodExec}`); ui-shell §4.2 |
 | Config types | effective value + `sourceOf` (tầng nào — C7) | 🔜 CS-07 | foundation-review §5; ARCHITECTURE §7 |
 
 ## 6. Command catalog theo CS
@@ -119,7 +120,10 @@ Không domain logic trong command — chỉ validate + delegate `k8x-kube` (CS-0
 | CS-08 | `resource_get` · `resource_describe` · `resource_events` | `{clusterId, gvr, namespace?, name}` → DTO đã redact | Inspector (ui-shell §5.2) |
 | CS-09 | `resource_dry_run` · `resource_diff` · `resource_apply` | SSA, `fieldManager = "k8x"`, `force=false` mặc định | luồng dry-run→diff→SSA→verify (ARCHITECTURE §4.3); conflict → danh sách field manager, "Force apply" = risk Destructive |
 | CS-12 | `resource_delete` · `workload_scale` · `workload_restart` · `auth_can_i` | `auth_can_i` = batch SelfSubjectAccessReview → quyền per verb/resource | D5/D6; confirm theo risk |
-| CS-04/10/11 | `logs_start(target, opts, channel)` → `SessionInfo` | stream qua **Channel**, không qua event bus | opts: follow/since/tail/previous/timestamps (PLAN §5.2) |
+| CS-15 | `logs_start` | `request: LogsStartRequest, onEvent: Channel<LogEvent>` → `LogsHandle {sessionId}` | 🧊 FROZEN (CS-15); validate DNS-1123 trước mọi request; cap 8/cluster + 16/window → `invalid`; `notFound` không auto-connect; lỗi API đến qua `status failed`; timestamps luôn bật (UI toggle hiển thị) — §15 |
+| CS-15 | `logs_ack` | `sessionId: string, bytes: u32` → `null` | 🧊 FROZEN (CS-15); credit 256 KiB, `bytes` clamp ≤ outstanding; id lạ/đã kết thúc/window khác → no-op |
+| CS-15 | `logs_stop` | `sessionId: string` → `null` | 🧊 FROZEN (CS-15); idempotent, chỉ session của window gọi; best-effort `status ended {stopped}` |
+| CS-15 | `resource_pod_containers` | `clusterId, namespace, pod` → `PodContainers` | 🧊 FROZEN (CS-15); `GET pod` timeout 10 s; chỉ name/kind/restartCount (lọc DNS-1123, ≤ 64) |
 | CS-10 | `exec_start(kind: localShell\|podExec, …, channel)` → `SessionInfo` | `kind` bắt buộc — không tiêm shell-integration vào pod exec (foundation-review §3 BLOCKER) | |
 | CS-10 | `session_attach(sessionId, channel)` · `session_input` · `session_resize` · `session_detach` · `session_stop` · `session_list` | attach/detach theo `sessionId`, không theo window (W5) | single writer + Take control có audit (windowing §2/§4.4) |
 | CS-11 | `portforward_start` / `portforward_stop` | **bind `127.0.0.1` bắt buộc** | windowing §7; PLAN §9.1 |
@@ -178,6 +182,7 @@ Quy tắc lifecycle (**chốt ở CS-06 — thay sơ đồ trên**): **mở view
 - Log stream: **drop-oldest** theo setting `logs.bufferLines` khi UI chậm (ARCHITECTURE §3: "không drop cho audit/approval" — logs được drop); scrollback ring 4MB/session ở Rust, replay khi re-attach (windowing §5).
 - Vòng đời: `logs_start`/`exec_start` → `SessionInfo` → `session_attach` (view khác) → `session_input`/`session_resize` (chỉ view giữ quyền nhập — single writer, windowing §2) → `session_detach` (đóng tab, session **vẫn sống** — W5) → `session_stop` (có confirm; audit).
 - State machine session: `live | reconnecting | ended(reason) | detached` (ui-shell §4.2); log/pf tự reconnect backoff; exec đứt = `ended`.
+- **Logs — chốt ở CS-15 (§15, thay các gạch trên cho logs):** ack = `logs_ack {sessionId, bytes}` (không `session_ack`), credit **256 KiB** (= `LOG_CREDIT_WINDOW_BYTES`); Rust **không drop, không ring** — hết credit thì ngừng đọc (backpressure tới apiserver); drop-oldest chỉ ở ring UI 50 000 dòng (đếm + hiển thị); không attach/detach/replay; không tự reconnect (đứt = `failed` + Restart). Exec/pf (CS-10/11) vẫn theo các gạch trên.
 
 ## 8. Quy tắc bảo mật (bắt buộc cho mọi command/event)
 
@@ -224,7 +229,7 @@ Không tự chọn khi nguồn mâu thuẫn/thiếu — chờ Claude review ch�
 4. **Window label + capability glob:** hoãn tới change đầu tiên mở window thứ 2 (P2). Đó là change Zone A, có spike riêng. Không chặn CS-05..CS-14 P1.
 5. Như 3.
 6. **CS-06 dùng `resource_watch_pods` (riêng pods).** Generic `resource_watch { gvr }` là command **mới** ở CS-08/CS-13; `resource_watch_pods` giữ nguyên (frozen sau khi ship), có thể chỉ là wrapper.
-7. **Credit window + `session_ack`:** con số chốt ở design.md của change stream đầu tiên dùng Channel trong UI (CS-10); CS-04 là CLI nên không bị ảnh hưởng.
+7. **Credit window + `session_ack`:** con số chốt ở design.md của change stream đầu tiên dùng Channel trong UI (CS-10); CS-04 là CLI nên không bị ảnh hưởng. **→ Đã chốt ở CS-15** (change Channel UI đầu tiên): 256 KiB + `logs_ack` — §15.
 8. Giải bởi câu 1. Deep link (dependency mới + Zone A) ngoài phạm vi P1.
 9. **Fallback age:** `createdAt` (nếu có) → `ageSecs` + thời điểm nhận snapshot. Chốt chi tiết ở CS-06 design.
 
@@ -260,3 +265,14 @@ Chốt theo `openspec/changes/cs-18b-auth-wait/design.md` (bảng §6.3/§6.4 đ
 3. Dọn theo window: reload (`PageLoadEvent::Started`) / `Destroyed` huỷ mọi connect đang chờ của label đó (như `stop_window_watches` CS-06); hoàn tất chỉ đăng ký connection khi ticket còn hiệu lực (kiểm dưới lock).
 4. Lỗi dựng client **không bao giờ** chứa argv/env/stdout/stderr của plugin (sửa lỗ rò sẵn có: `AuthExecRun` của kube Display cả `Command` Debug lẫn `Output`).
 5. `/version` vẫn không gate `Connected` (giữ §13.1). Login bật lại lúc refresh token **không** phát `cluster-connect-progress` (ngoài phạm vi CS-18b).
+
+## 15. Cập nhật CS-15 (Claude planner, 2026-11-12)
+
+Chốt theo `openspec/changes/cs-15-logs-viewer/design.md` (bảng §5.2/§6.3 + gạch cuối §7.2 đã sửa). CS-15 là change **đầu tiên dùng `Channel` ở UI** ⇒ §11.7 (credit + ack) chốt tại đây, không chờ CS-10:
+
+1. **4 command:** `logs_start(request, onEvent: Channel<LogEvent>) → LogsHandle {sessionId: "l-<n>"}`, `logs_ack(sessionId, bytes)`, `logs_stop(sessionId)`, `resource_pod_containers(clusterId, namespace, pod) → PodContainers`. Tên logs-scoped có chủ đích: logs CS-15 không attach/detach/input; `session_*` generic để CS-10 chốt (có thể bọc `logs_*`).
+2. **Channel per session, giao theo window bằng cấu tạo:** Tauri gắn Channel vào webview gọi lệnh; hàng đợi dữ liệu channel scoped theo webview sở hữu; `plugin:__TAURI_CHANNEL__|fetch` được Tauri miễn ACL ⇒ **không** cần sửa capability (Zone A). Không listener toàn cục (CS-18b LOW-3 không áp cho logs).
+3. **Payload:** `lines {seq, lines: LogLine[], bytes}` (≤ 500 dòng / 64 KiB + 1 dòng vượt; `bytes` = Σ `ts.len + text.len` UTF-8, là đơn vị credit) · `status {seq, status: live | ended{eof|stopped} | failed{error}}`; `seq` từ 1, +1 mỗi event. Dòng > 16 KiB thành chunk có hậu tố ` …[truncated]` (không drop). bindings sinh `Channel<LogEvent_Deserialize>` — adapter coi payload là `LogEvent_Serialize` (wire thật do Rust serialize).
+4. **Credit:** 256 KiB/session; gửi khi `outstanding < window`; `logs_ack` clamp (input untrusted); queue reader→pump 256 dòng ⇒ trần bộ nhớ ≈ 4 MiB + 1 batch/session. Cap 8 session/cluster, 16/window.
+5. **Vòng đời:** `logs_stop` / `cluster_disconnect` / reconnect-replace ⇒ best-effort `ended {stopped}`; window reload/destroy ⇒ dừng im lặng (`stop_window_logs`, như watch). Không ring Rust, không replay, không auto-reconnect (câu hỏi mở Q2 của CS-15).
+6. `api.ts` import `Channel` từ `@tauri-apps/api/core` (DECISIONS #14 giữ: vẫn là module duy nhất chạm Tauri ngoài `bindings.ts`).

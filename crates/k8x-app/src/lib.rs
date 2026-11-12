@@ -14,6 +14,7 @@
 pub mod commands;
 pub mod connect;
 pub mod ipc_error;
+pub mod logs;
 pub mod state;
 pub mod watch;
 
@@ -62,7 +63,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands::resource_list_pods,
             commands::resource_watch_pods,
             commands::resource_unwatch,
-            commands::cluster_server_version
+            commands::cluster_server_version,
+            logs::logs_start,
+            logs::logs_ack,
+            logs::logs_stop,
+            logs::resource_pod_containers
         ])
         .events(collect_events![
             AppReady,

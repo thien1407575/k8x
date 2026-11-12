@@ -10,6 +10,8 @@
 import type {
   AppInfo as AppInfoFixture,
   ContextInfo_Serialize as ContextInfoFixture,
+  LogLine_Serialize as LogLineFixture,
+  PodContainers_Serialize as PodContainersFixture,
   PodRow_Serialize as PodRowFixture,
 } from "./bindings";
 
@@ -152,3 +154,39 @@ export const MOCK_SERVER_VERSIONS: Readonly<Record<string, string>> = {
   "kind-k8x-test": "v1.33.12",
   "prod-eu-west": "v1.33.2",
 };
+
+/**
+ * Fixture containers per pod (CS-15 picker). Pods not listed here resolve to
+ * one main container `"app"` in fixture mode (see `api.podContainers`).
+ * Names only — no images/env (mirrors the Rust `PodContainers` contract).
+ */
+export const MOCK_POD_CONTAINERS: Readonly<Record<string, PodContainersFixture>> = {
+  "checkout-api-7d9f8b6c4-x2k9p": {
+    containers: [
+      { name: "api", kind: "main", restartCount: 7 },
+      { name: "istio-proxy", kind: "main", restartCount: 0 },
+      { name: "migrate", kind: "init", restartCount: 0 },
+    ],
+    defaultContainer: "api",
+  },
+  "checkout-api-6b8d7f5c9-q8f2j": {
+    containers: [
+      { name: "api", kind: "main", restartCount: 0 },
+      { name: "istio-proxy", kind: "main", restartCount: 0 },
+    ],
+    defaultContainer: "api",
+  },
+};
+
+/**
+ * Fixture log lines (CS-15). 40 lines, timestamps on every line; line 13
+ * carries ANSI colour codes and line 27 a bidi override (U+202E) so fixture
+ * mode exercises the sanitizer. Invented content — no real cluster data.
+ */
+export const MOCK_LOG_LINES: readonly LogLineFixture[] = Array.from({ length: 40 }, (_, i) => {
+  const ts = `2026-11-12T09:00:${String(i).padStart(2, "0")}.000000000Z`;
+  if (i === 12) return { ts, text: "\u001b[31mERROR\u001b[0m payment gateway timeout after 3000ms (order=ord-1042)" };
+  if (i === 26) return { ts, text: "WARN user-agent=\u202Etxt.exe slow request path=/api/cart" };
+  const level = i % 9 === 0 ? "WARN" : "INFO";
+  return { ts, text: `${level} checkout-api request id=req-${1000 + i} path=/api/checkout status=200 dur=${12 + i}ms` };
+});

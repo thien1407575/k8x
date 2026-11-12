@@ -21,8 +21,13 @@ import {
   type ClusterConnectProgress_Serialize,
   type ClusterDto,
   type ConnectPhase,
+  type ContainerInfo,
   type ContextInfo,
   type IpcError,
+  type LogEvent_Serialize,
+  type LogLine_Serialize,
+  type LogStatus,
+  type PodContainers_Serialize,
   type PodRow,
   type ServerVersion,
   type PodDelta_Serialize,
@@ -31,14 +36,23 @@ import {
   type WatchPodsRequest_Deserialize,
   type WatchStatus,
 } from "./bindings";
-import { MOCK_APP_INFO, MOCK_CONTEXTS, MOCK_PODS, MOCK_SERVER_VERSIONS } from "./mock-data";
+import {
+  MOCK_APP_INFO,
+  MOCK_CONTEXTS,
+  MOCK_LOG_LINES,
+  MOCK_POD_CONTAINERS,
+  MOCK_PODS,
+  MOCK_SERVER_VERSIONS,
+} from "./mock-data";
 
 export type {
   AppInfo,
   ClusterDto,
   ConnectPhase,
+  ContainerInfo,
   ContextInfo,
   IpcError,
+  LogStatus,
   PodRow,
   ServerVersion,
   WatchStatus,
@@ -48,6 +62,12 @@ export type ConnectProgress = ClusterConnectProgress_Serialize;
 /** `watch-batch` payload as received by the UI (Rust serializes it). */
 export type WatchBatch = WatchBatch_Serialize;
 export type PodDelta = PodDelta_Serialize;
+/** One log line as received by the UI (CS-15; Rust serializes it). */
+export type LogLine = LogLine_Serialize;
+/** One message of a log session Channel (CS-15). */
+export type LogEvent = LogEvent_Serialize;
+/** Container picker data (CS-15). */
+export type PodContainers = PodContainers_Serialize;
 
 /** True when running inside the Tauri webview. */
 export function isTauri(): boolean {
@@ -348,4 +368,86 @@ export async function serverVersion(clusterId: string): Promise<ServerVersion> {
     return { gitVersion: MOCK_SERVER_VERSIONS[clusterId] };
   }
   return unwrap(commands.clusterServerVersion(clusterId));
+}
+
+// ---------------------------------------------------------------------------
+// CS-15 — logs viewer (openspec/changes/cs-15-logs-viewer/design.md §UI adapter)
+// ---------------------------------------------------------------------------
+
+/** Arguments of {@link startLogs} (maps 1-1 to `LogsStartRequest`). */
+export type StartLogsArgs = {
+  clusterId: string;
+  namespace: string;
+  pod: string;
+  /** Required — resolve it with {@link podContainers} first. */
+  container: string;
+  previous: boolean;
+  /** The viewer always sends `true` (pause is a view concern). */
+  follow: boolean;
+  /** `null` = all lines (Rust caps at 50,000). */
+  tailLines: number | null;
+  sinceSeconds: number | null;
+};
+
+export type LogsSession = {
+  /** Rust session id (`l-<n>`; `mock-l-<n>` in fixture mode). */
+  sessionId: string;
+  /** Idempotent; stops delivery to `onEvent` immediately, then `logs_stop`. Never rejects. */
+  stop: () => Promise<void>;
+};
+
+/**
+ * Containers of a pod for the viewer's picker (CS-15, design.md §UI adapter —
+ * frozen). Tauri: `commands.resourcePodContainers`; errors rethrown as the
+ * typed `IpcError`.
+ *
+ * Mock mode: `MOCK_POD_CONTAINERS[pod]` (copy) when present; else, for a pod
+ * of `MOCK_PODS`, one main container `"app"` with that pod's `restarts`
+ * (`defaultContainer: "app"`); else rejects `{ kind: "k8s", code: 404,
+ * reason: "NotFound", hint }`. No network.
+ */
+export async function podContainers(
+  clusterId: string,
+  namespace: string,
+  pod: string,
+): Promise<PodContainers> {
+  // STUB (cs-15 [red]).
+  void clusterId;
+  void namespace;
+  void pod;
+  void MOCK_POD_CONTAINERS;
+  throw { kind: "invalid", message: "podContainers: not implemented (cs-15 stub)" } satisfies IpcError;
+}
+
+/**
+ * Start a log session (CS-15, design.md §UI adapter — frozen).
+ *
+ * Tauri: creates ONE `Channel` (imported from `@tauri-apps/api/core` — the
+ * only raw Tauri import besides `bindings.ts`, DECISIONS #14), invokes
+ * `commands.logsStart(request, channel)` and forwards every message to
+ * `onEvent` synchronously, in order — also messages that arrive before the
+ * command resolves. After `onEvent` returns for a `lines` event the adapter
+ * acknowledges `event.bytes` with `commands.logsAck(sessionId, bytes)`;
+ * bytes received before the id is known are summed and acked once right
+ * after it resolves. Ack failures are swallowed. A synchronous command
+ * failure rejects with the typed `IpcError` and nothing is delivered after.
+ * `stop()` is idempotent: delivery stops at once, then `commands.logsStop`
+ * (errors swallowed).
+ *
+ * Mock mode: resolves `{ sessionId: "mock-l-<n>" }` and, on a later
+ * macrotask, delivers `status live` (seq 1), then ONE `lines` event (seq 2)
+ * with the last `tailLines` of `MOCK_LOG_LINES` (all when `null`) and
+ * `bytes` = Σ (ts length + text length), then — only when `follow` is
+ * false — `status ended {reason: "eof"}` (seq 3). `stop()` cancels pending
+ * delivery. No network, no acks.
+ */
+export async function startLogs(
+  args: StartLogsArgs,
+  onEvent: (event: LogEvent) => void,
+): Promise<LogsSession> {
+  // STUB (cs-15 [red]).
+  void args;
+  void onEvent;
+  void MOCK_LOG_LINES;
+  throw { kind: "invalid", message: "startLogs: not implemented (cs-15 stub)" } satisfies IpcError;
 }
