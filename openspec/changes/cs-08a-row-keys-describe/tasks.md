@@ -89,6 +89,10 @@ just kind-up && pnpm -C ui build && KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-
 
 Tổng: **Rust 240 test (24 đỏ)** · **UI 349 test (49 đỏ)**. Sau implement: Rust 240/240 · UI 349/349. `k8x-app` không có test chạy (autotests = false, tauri#14580).
 
+> Hiệu chỉnh sau rebase lên `ai/cc/p1-integration` (đo 2026-11-12): UI tổng **429 test** (+80 test từ integration base).
+> Hiện tại: Rust **240/240** · UI **427/429** — 2 test đỏ còn lại là mâu thuẫn spec đóng băng ở bước 8 (note BLOCKED
+> phía trên), không phải regression; mọi test cũ vẫn xanh không sửa.
+
 ## Constraints
 
 - Không `unwrap`/`expect`/`panic!`/`unsafe` trong src; không `#[allow]` mới; không `todo!`.
