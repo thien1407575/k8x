@@ -110,7 +110,7 @@ Props `{ activity: Activity; loadDescribe: LoadDescribe }` (implementer được
 
 | Phần tử | Định danh | Hành vi |
 |---|---|---|
-| root | `inspector-view`, `role="region"`, `aria-label="Inspector · pod/<name>"`, `tabIndex=-1` | App focus nó khi `d` |
+| root | `inspector-view`, `role="region"`, `aria-label="Inspector · pod/<name>"`, `tabIndex=-1` | **luôn render từ lúc mount** (skeleton/lỗi/nội dung đều nằm bên trong) — App focus nó khi `d`, kể cả khi đang tải |
 | skeleton | `inspector-skeleton` | chỉ lần tải đầu |
 | lỗi | `inspector-error` + `inspector-retry` | k8s: reason + hint; khác: message; target không phải `pod/<x>` ⇒ "Unsupported inspector target", 0 call |
 | refresh | `inspector-refresh` (disabled khi đang tải) | giữ snapshot cũ trong lúc tải |

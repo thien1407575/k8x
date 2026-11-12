@@ -6,14 +6,14 @@
 
 Rust (Zone B):
 - `crates/k8x-kube/src/describe.rs` — thân `sanitize_text` / `describe_of` / `describe_pod` + helper **private** mới trong file; giữ hằng số/chữ ký/kiểu wire/derive
-- `crates/k8x-app/src/inspect.rs` — thân `validate_describe_args` / `resource_describe_pod` + helper private; giữ chữ ký
+- `crates/k8x-app/src/inspect.rs` — thân `validate_describe_args` / `resource_describe_pod` + helper private; giữ chữ ký. **Lưu ý validate:** `is_dns1123_*` là `pub(crate)` trong `k8x-kube` ⇒ không gọi được từ `k8x-app`. Được dùng `k8x_kube::log_stream::check_log_request` / `k8x_kube::resources::validate_namespace` **chỉ như phép kiểm hợp lệ** (bỏ message trả về — message CS-04 echo toàn bộ input bằng `{:?}`, sẽ trượt test `validate_rejects_bad_pod_without_echoing_long_input`), hoặc tự viết kiểm DNS-1123 private trong `inspect.rs`. Message lỗi tự dựng trong `inspect.rs`: chứa tên field (`clusterId`/`namespace`/`pod`), echo ≤ 64 ký tự đã `escape_default`; thứ tự clusterId → namespace → pod
 - `ui/src/lib/bindings.ts` (**chỉ** regen; đã regen ở `[red]` — phải không drift)
 
 UI (Zone C):
 - `ui/src/lib/table/rowKeys.ts`, `ui/src/lib/table/selection.ts` (thân hàm; giữ export/hằng số)
 - `ui/src/lib/inspect/inspect.ts` (thân hàm)
 - `ui/src/lib/api.ts` — **chỉ** thân `describePod`; không đổi adapter khác
-- `ui/src/components/PodsTable.tsx` — **chỉ** selection/phím/hint khi có `rowActions` (+ `id` row, `tabIndex`/`aria-activedescendant` trên `pods-scroll`); không đổi cột/header/nút Logs/hành vi khi prop vắng
+- `ui/src/components/PodsTable.tsx` — **chỉ** selection/phím/hint khi có `rowActions` (+ `id` row, `tabIndex`/`aria-activedescendant` trên `pods-scroll`); không đổi cột/header/nút Logs/hành vi khi prop vắng. `virtualizer.scrollToIndex` phải an toàn trong jsdom (không layout) — nếu ném lỗi thì bọc/guard, không sửa test
 - `ui/src/components/inspector/InspectorView.tsx` (+ file con mới trong `ui/src/components/inspector/` nếu cần, không test mới; được thêm prop **optional** cho focus)
 - `ui/src/App.tsx` — **chỉ** 5 điểm nối dây ở design.md §"App wiring" (callback `openInspector`, prop `rowActions`, nhánh `inspector` trong `renderTabBody` sau kiểm stale, nới điều kiện `onViewKeyDown`, focus inspector cho `d`)
 - `ui/src/index.css` (chỉ token nếu cần — không hex)
