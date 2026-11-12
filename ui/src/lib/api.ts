@@ -471,12 +471,45 @@ export async function podContainers(
  * `{ kind: "k8s", code: 404, reason: "NotFound", hint }`.
  */
 export async function describePod(clusterId: string, namespace: string, pod: string): Promise<PodDescribe> {
-  // STUB (CS-08a [red]) — implementer: see doc comment.
-  void clusterId;
-  void namespace;
-  void pod;
-  void MOCK_POD_DESCRIBE;
-  throw { kind: "invalid", message: "describePod: not implemented (CS-08a stub)" } satisfies IpcError;
+  if (isMockMode()) {
+    // `Object.hasOwn` so a prototype key ("constructor", "__proto__", …) never
+    // resolves. Deep copy so a caller mutating the result cannot touch the
+    // shared fixture.
+    if (Object.hasOwn(MOCK_POD_DESCRIBE, pod)) {
+      return structuredClone(MOCK_POD_DESCRIBE[pod]);
+    }
+    const row = MOCK_PODS.find((p) => p.name === pod);
+    if (row) {
+      return {
+        name: row.name,
+        namespace: row.namespace,
+        status: row.status,
+        phase: null,
+        node: row.node,
+        podIp: row.ip,
+        hostIp: null,
+        qosClass: null,
+        serviceAccount: null,
+        priorityClass: null,
+        controlledBy: null,
+        createdAt: null,
+        labels: [],
+        annotations: [],
+        lastAppliedBytes: null,
+        conditions: [],
+        containers: [],
+        truncated: false,
+      };
+    }
+    // Mirrors the real command's 404 for an unknown pod (no network).
+    throw {
+      kind: "k8s",
+      code: 404,
+      reason: "NotFound",
+      hint: `pod \`${pod}\` not found in namespace \`${namespace}\``,
+    } satisfies IpcError;
+  }
+  return unwrap(commands.resourceDescribePod(clusterId, namespace, pod));
 }
 
 /**
