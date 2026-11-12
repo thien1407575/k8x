@@ -9,6 +9,7 @@
 paths = [
   "crates/k8x-kube/src/auth/*",
   "crates/k8x-kube/src/kubeconfig/*",
+  "crates/k8x-kube/src/client.rs",
   "crates/k8x-agent/src/policy/*",
   "crates/k8x-agent/src/approval/*",
   "crates/k8x-store/*",
