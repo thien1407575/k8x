@@ -10,16 +10,16 @@ const AVAILABLE_POD = "checkout-api-6b8d7f5c9-q8f2j";
 
 describe("api.podUsage — fixture mode", () => {
   it("returns a deep copy of the fixture", async () => {
-    const a = await podUsage("prod-eu-west", "checkout", AVAILABLE_POD);
+    const a = await podUsage("kind-k8x-test", "checkout", AVAILABLE_POD);
     expect(a).toEqual(MOCK_POD_USAGE[AVAILABLE_POD]);
     a.containers[0].figures.usage.cpuMillis = 999_999;
-    const b = await podUsage("prod-eu-west", "checkout", AVAILABLE_POD);
+    const b = await podUsage("kind-k8x-test", "checkout", AVAILABLE_POD);
     expect(b.containers[0].figures.usage.cpuMillis).toBe(125);
     expect(MOCK_POD_USAGE[AVAILABLE_POD].containers[0].figures.usage.cpuMillis).toBe(125);
   });
 
   it("answers a known pod without fixture as metrics-unavailable, never zero", async () => {
-    const u = await podUsage("prod-eu-west", "checkout", "payments-6c7d8f9b-xk2l4");
+    const u = await podUsage("kind-k8x-test", "checkout", "payments-6c7d8f9b-xk2l4");
     expect(u).toEqual({
       namespace: "checkout",
       name: "payments-6c7d8f9b-xk2l4",
@@ -32,19 +32,19 @@ describe("api.podUsage — fixture mode", () => {
   });
 
   it("rejects an unknown pod (or prototype key) with a typed 404", async () => {
-    await expect(podUsage("prod-eu-west", "checkout", "no-such-pod")).rejects.toMatchObject({
+    await expect(podUsage("kind-k8x-test", "checkout", "no-such-pod")).rejects.toMatchObject({
       kind: "k8s",
       code: 404,
       reason: "NotFound",
     });
-    await expect(podUsage("prod-eu-west", "checkout", "constructor")).rejects.toMatchObject({ kind: "k8s", code: 404 });
+    await expect(podUsage("kind-k8x-test", "checkout", "constructor")).rejects.toMatchObject({ kind: "k8s", code: 404 });
   });
 });
 
 describe("api.podUsageList — fixture mode", () => {
   it("lists one summary per fixture pod of the namespace", async () => {
     const list = await podUsageList({
-      clusterId: "prod-eu-west",
+      clusterId: "kind-k8x-test",
       namespace: "checkout",
       allNamespaces: false,
       labelSelector: null,
@@ -63,19 +63,19 @@ describe("api.podUsageList — fixture mode", () => {
 
   it("filters by namespace unless all namespaces", async () => {
     const other = await podUsageList({
-      clusterId: "prod-eu-west",
+      clusterId: "kind-k8x-test",
       namespace: "payments",
       allNamespaces: false,
       labelSelector: null,
     });
     expect(other.items).toEqual([]);
-    const all = await podUsageList({ clusterId: "prod-eu-west", namespace: null, allNamespaces: true, labelSelector: null });
+    const all = await podUsageList({ clusterId: "kind-k8x-test", namespace: null, allNamespaces: true, labelSelector: null });
     expect(all.items).toHaveLength(Object.keys(MOCK_POD_USAGE).length);
   });
 
   it("models a cluster without metrics-server as an unavailable state, not an error", async () => {
     const list = await podUsageList({
-      clusterId: "kind-k8x-test",
+      clusterId: "prod-eu-west",
       namespace: "checkout",
       allNamespaces: false,
       labelSelector: null,

@@ -7,8 +7,12 @@ import type { PodUsage_Serialize, UsageFigures_Serialize } from "../bindings";
 
 const MI = 1024 * 1024;
 
-/** Clusters whose fixture mode behaves like a cluster without metrics-server. */
-export const MOCK_METRICS_UNAVAILABLE_CLUSTERS: readonly string[] = ["kind-k8x-test"];
+/**
+ * Clusters whose fixture mode behaves like a cluster without metrics-server.
+ * Not the current mock context (`kind-k8x-test`), so default `pnpm dev` shows
+ * usage; switch to `prod-eu-west` to see the `—` + reason path.
+ */
+export const MOCK_METRICS_UNAVAILABLE_CLUSTERS: readonly string[] = ["prod-eu-west"];
 
 /** Hint used by fixture-mode unavailable payloads. */
 export const MOCK_METRICS_HINT =
