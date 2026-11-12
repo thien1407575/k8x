@@ -45,7 +45,12 @@ fn pod() -> Pod {
 }
 
 fn env_value(d: &k8x_kube::describe::PodDescribe, name: &str) -> String {
-    match d.containers[0].env.iter().find(|e| e.name == name).map(|e| e.from.clone()) {
+    match d.containers[0]
+        .env
+        .iter()
+        .find(|e| e.name == name)
+        .map(|e| e.from.clone())
+    {
         Some(EnvSource::Value { value, .. }) => value,
         other => panic!("{name}: expected literal value, got {other:?}"),
     }
@@ -92,7 +97,12 @@ fn urls_without_userinfo_and_plain_values_are_unchanged() {
 fn secretish_env_names_are_redacted() {
     let d = describe_of(&pod());
     for name in ["DB_PASS", "DB_PWD", "JWT", "STRIPE_KEY", "SIGNING_KEY"] {
-        match d.containers[0].env.iter().find(|e| e.name == name).map(|e| e.from.clone()) {
+        match d.containers[0]
+            .env
+            .iter()
+            .find(|e| e.name == name)
+            .map(|e| e.from.clone())
+        {
             Some(EnvSource::Value { redacted, .. }) => assert!(redacted, "{name} must be redacted"),
             other => panic!("{name}: {other:?}"),
         }
