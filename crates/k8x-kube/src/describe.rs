@@ -316,6 +316,46 @@ fn is_bidi_mark(c: char) -> bool {
     )
 }
 
+/// Secret-ish NAME fragments checked on top of
+/// `k8x_core::redact::is_sensitive_key` (security review M1), case-insensitive.
+const EXTRA_SENSITIVE_FRAGMENTS: &[&str] = &["pass", "pwd", "jwt", "dsn", "_key", "-key", ".key", "auth"];
+
+/// True when an env/label/annotation NAME suggests a secret value.
+fn is_sensitive_name(name: &str) -> bool {
+    if is_sensitive_key(name) {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    EXTRA_SENSITIVE_FRAGMENTS.iter().any(|f| lower.contains(f))
+}
+
+/// Replace the userinfo of every `scheme://user:pass@host` in `s` with `***`
+/// (`postgres://***@db:5432/app`); the rest of the value is kept (review M1).
+fn mask_url_userinfo(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains("://") {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find("://") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c == '/' || c == '?' || c == '#' || c.is_whitespace())
+            .unwrap_or(tail.len());
+        let (authority, after) = tail.split_at(end);
+        match authority.rfind('@') {
+            Some(at) => {
+                out.push_str("***");
+                out.push_str(authority.split_at(at).1);
+            }
+            None => out.push_str(authority),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
 /// Pure reduction of a pod object to [`PodDescribe`] (module contract).
 #[must_use]
 pub fn describe_of(pod: &Pod) -> PodDescribe {
@@ -551,10 +591,10 @@ fn key_values_filtered(
             *truncated = true;
             break;
         }
-        let value = if is_sensitive_key(k) {
+        let value = if is_sensitive_name(k) {
             REDACTED.to_owned()
         } else {
-            sanitize_text(v, MAX_VALUE_BYTES)
+            sanitize_text(&mask_url_userinfo(v), MAX_VALUE_BYTES)
         };
         out.push(KeyValue {
             key: sanitize_text(k, MAX_NAME_BYTES),
@@ -794,14 +834,14 @@ fn env_source(raw_name: &str, e: &EnvVar) -> EnvSource {
         return EnvSource::Unknown;
     }
     let value = e.value.as_deref().unwrap_or("");
-    if is_sensitive_key(raw_name) {
+    if is_sensitive_name(raw_name) {
         EnvSource::Value {
             value: REDACTED.to_owned(),
             redacted: true,
         }
     } else {
         EnvSource::Value {
-            value: sanitize_text(value, MAX_ENV_VALUE_BYTES),
+            value: sanitize_text(&mask_url_userinfo(value), MAX_ENV_VALUE_BYTES),
             redacted: false,
         }
     }

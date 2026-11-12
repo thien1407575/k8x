@@ -37,3 +37,10 @@ Rebase note (Claude, 2026-11-12): branch rebased onto integration 35c8a4b (CS-06
 
 VERDICT: APPROVED
 Reviewed-Commit: 55ca5a921d688ad042111bdc1cb01f1381dd0da9
+
+## Post-implementation security review (Claude, 2026-11-12)
+
+security-reviewer: **MERGE-OK** (no HIGH), conditional on tracked follow-ups.
+- **M1 — fixed before merge** (`972a6f1` [red] → green): URL userinfo in literal env / label / annotation values is masked (`scheme://***@host`), and secret-ish NAMES missed by the shared list (`pass`, `pwd`, `jwt`, `dsn`, `_key`/`-key`/`.key`, `auth`) are redacted — local helpers in `describe.rs` (Zone A `redact.rs` untouched). **Rule:** `describe_of` / `PodDescribe` must not be reused for MCP/LLM output without a dedicated review.
+- **M2 — follow-up (tracked):** the pod GET uses `Api::get` → kube-client `Client::request`, which logs the whole body at `warn` on a decode error and error bodies at `debug`. Latent today (no tracing subscriber in the workspace). When a subscriber is added it MUST filter `kube_client` to `error`/`off`, with a test. Same pattern in CS-15 `log_stream.rs`; shared capped GET helper is the CS-17 Q5 follow-up.
+- **LOW follow-ups:** L1 body size bounded by time only (10 s) — transport-level body cap later; L2 `Status.reason` echoed uncapped (pre-existing `error.rs`) — restrict to short CamelCase tokens; L3 zero-width chars (U+200B–U+200D, U+2060–U+2064, U+FEFF, U+00AD, U+2028/2029) not stripped by `sanitize_text`/`sanitizeLogText`; L5 duplicate container names → React key warning.
