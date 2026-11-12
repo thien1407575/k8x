@@ -47,14 +47,14 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use k8s_openapi::api::core::v1::{
-    Container, ContainerPort, ContainerState, ContainerStatus, EnvFromSource, EnvVar, EphemeralContainer, Pod,
-    ResourceRequirements,
+    Container, ContainerPort, ContainerState, ContainerStatus, EnvFromSource, EnvVar, EphemeralContainer,
+    Pod, ResourceRequirements,
 };
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::jiff::Timestamp;
-use kube::api::Api;
 use k8x_core::redact::{REDACTED, is_sensitive_key};
 use k8x_core::{K8sErrorCode, K8xError};
+use kube::api::Api;
 use serde::Serialize;
 
 use crate::client::ClusterConnection;
@@ -365,7 +365,9 @@ pub fn describe_of(pod: &Pod) -> PodDescribe {
 
     let mut containers: Vec<ContainerDescribe> = Vec::new();
     if let Some(spec) = spec {
-        let main_statuses = status.and_then(|s| s.container_statuses.as_deref()).unwrap_or(&[]);
+        let main_statuses = status
+            .and_then(|s| s.container_statuses.as_deref())
+            .unwrap_or(&[]);
         let init_statuses = status
             .and_then(|s| s.init_container_statuses.as_deref())
             .unwrap_or(&[]);
@@ -383,7 +385,13 @@ pub fn describe_of(pod: &Pod) -> PodDescribe {
         }
         for c in spec.ephemeral_containers.iter().flatten() {
             let st = ephemeral_statuses.iter().find(|s| s.name == c.name);
-            push_container(&mut containers, &mut truncated, c.into(), ContainerKind::Ephemeral, st);
+            push_container(
+                &mut containers,
+                &mut truncated,
+                c.into(),
+                ContainerKind::Ephemeral,
+                st,
+            );
         }
     }
 
@@ -391,10 +399,18 @@ pub fn describe_of(pod: &Pod) -> PodDescribe {
         name,
         namespace,
         status: status_text,
-        phase: status.and_then(|s| s.phase.as_deref()).map(|p| sanitize_text(p, MAX_NAME_BYTES)),
-        node: spec.and_then(|s| s.node_name.as_deref()).map(|n| sanitize_text(n, MAX_NAME_BYTES)),
-        pod_ip: status.and_then(|s| s.pod_ip.as_deref()).map(|ip| sanitize_text(ip, MAX_NAME_BYTES)),
-        host_ip: status.and_then(|s| s.host_ip.as_deref()).map(|ip| sanitize_text(ip, MAX_NAME_BYTES)),
+        phase: status
+            .and_then(|s| s.phase.as_deref())
+            .map(|p| sanitize_text(p, MAX_NAME_BYTES)),
+        node: spec
+            .and_then(|s| s.node_name.as_deref())
+            .map(|n| sanitize_text(n, MAX_NAME_BYTES)),
+        pod_ip: status
+            .and_then(|s| s.pod_ip.as_deref())
+            .map(|ip| sanitize_text(ip, MAX_NAME_BYTES)),
+        host_ip: status
+            .and_then(|s| s.host_ip.as_deref())
+            .map(|ip| sanitize_text(ip, MAX_NAME_BYTES)),
         qos_class: status.and_then(|s| s.qos_class.as_deref()).and_then(qos_of),
         service_account: spec
             .and_then(|s| s.service_account_name.as_deref())
@@ -440,10 +456,18 @@ pub async fn describe_pod(
     // validate BEFORE any request so a crafted name cannot inject path
     // segments or query parameters (same rule as logs, security review M1).
     if !is_dns1123_label(namespace) {
-        return Err(invalid_name("namespace", namespace, "a lowercase DNS-1123 label (a-z, 0-9, '-', start/end alphanumeric, max 63 chars)"));
+        return Err(invalid_name(
+            "namespace",
+            namespace,
+            "a lowercase DNS-1123 label (a-z, 0-9, '-', start/end alphanumeric, max 63 chars)",
+        ));
     }
     if !is_dns1123_subdomain(pod) {
-        return Err(invalid_name("pod", pod, "a DNS-1123 subdomain (lowercase letters/digits, '-' or '.', labels start/end alphanumeric, max 253 chars)"));
+        return Err(invalid_name(
+            "pod",
+            pod,
+            "a DNS-1123 subdomain (lowercase letters/digits, '-' or '.', labels start/end alphanumeric, max 253 chars)",
+        ));
     }
 
     let pods: Api<Pod> = Api::namespaced(conn.client().clone(), namespace);
@@ -680,7 +704,10 @@ fn state_info(state: Option<&ContainerState>) -> ContainerStateInfo {
             reason: None,
             message: None,
             exit_code: None,
-            started_at: r.started_at.as_ref().map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
+            started_at: r
+                .started_at
+                .as_ref()
+                .map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
             finished_at: None,
         }
     } else if let Some(t) = state.terminated.as_ref() {
@@ -689,8 +716,14 @@ fn state_info(state: Option<&ContainerState>) -> ContainerStateInfo {
             reason: t.reason.as_deref().map(|r| sanitize_text(r, MAX_NAME_BYTES)),
             message: t.message.as_deref().map(|m| sanitize_text(m, MAX_MESSAGE_BYTES)),
             exit_code: Some(t.exit_code),
-            started_at: t.started_at.as_ref().map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
-            finished_at: t.finished_at.as_ref().map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
+            started_at: t
+                .started_at
+                .as_ref()
+                .map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
+            finished_at: t
+                .finished_at
+                .as_ref()
+                .map(|t| sanitize_text(&t.0.to_string(), MAX_NAME_BYTES)),
         }
     } else {
         unknown_state()
