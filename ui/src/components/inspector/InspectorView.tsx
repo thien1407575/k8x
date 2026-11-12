@@ -44,7 +44,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
-import type { PodDescribe } from "../../lib/api";
+import { podEvents, type PodDescribe } from "../../lib/api";
 import {
   displayText,
   envSourceText,
@@ -54,7 +54,7 @@ import {
   stateText,
 } from "../../lib/inspect/inspect";
 import { statusTone, type StatusTone } from "../PodsTable";
-import type { LoadEvents } from "./InspectorEvents";
+import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
 
@@ -87,7 +87,7 @@ function clockTime(ms: number): string {
  * from `map_kube_error`, never the apiserver body); every other kind →
  * `message` verbatim; anything unrecognised → a static fallback.
  */
-function errorText(err: unknown): string {
+export function errorText(err: unknown): string {
   if (typeof err === "object" && err !== null) {
     const e = err as { kind?: unknown; reason?: unknown; hint?: unknown; message?: unknown };
     if (e.kind === "k8s") {
@@ -146,7 +146,7 @@ function ErrorFrame({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-export default function InspectorView({ activity, loadDescribe, focusToken }: InspectorViewProps) {
+export default function InspectorView({ activity, loadDescribe, focusToken, loadEvents = podEvents }: InspectorViewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<PodDescribe | null>(null);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
@@ -392,6 +392,15 @@ export default function InspectorView({ activity, loadDescribe, focusToken }: In
             </div>
           </section>
         )}
+
+        {/* Events (CS-08b-1) — mounts only once the describe snapshot is shown. */}
+        <InspectorEvents
+          clusterId={clusterId}
+          namespace={namespace}
+          pod={pod}
+          loadEvents={loadEvents}
+          reloadToken={loadTick}
+        />
 
         {data.lastAppliedBytes !== null && (
           <p data-testid="inspector-last-applied" className="text-muted">

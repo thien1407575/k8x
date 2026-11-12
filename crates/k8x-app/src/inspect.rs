@@ -164,8 +164,42 @@ pub fn validate_events_args(
     kind: &str,
     name: &str,
 ) -> Result<(), IpcError> {
-    // CS-08b-1 STUB — implementer: contract above.
-    let _ = (cluster_id, namespace, kind, name);
+    if cluster_id.trim().is_empty() {
+        return Err(IpcError::Invalid {
+            message: "clusterId must not be empty — provide a cluster id and retry".to_owned(),
+        });
+    }
+    if cluster_id.chars().count() > MAX_CLUSTER_ID_CHARS {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "clusterId is too long (max {MAX_CLUSTER_ID_CHARS} chars) — shorten the value and retry"
+            ),
+        });
+    }
+    if !is_dns1123_label(namespace) {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "namespace \"{}\" is invalid: must be a DNS-1123 label (lowercase letters/digits or '-', start/end alphanumeric, max 63 chars)",
+                preview(namespace)
+            ),
+        });
+    }
+    if kind != EVENTS_KIND_POD {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "kind \"{}\" is not supported: only \"{EVENTS_KIND_POD}\" is accepted in this version",
+                preview(kind)
+            ),
+        });
+    }
+    if !is_dns1123_subdomain(name) {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "name \"{}\" is invalid: must be a DNS-1123 subdomain (lowercase letters/digits, '-' or '.', labels start/end alphanumeric, max 253 chars)",
+                preview(name)
+            ),
+        });
+    }
     Ok(())
 }
 
@@ -189,10 +223,22 @@ pub async fn resource_events(
     kind: String,
     name: String,
 ) -> Result<k8x_kube::events::ResourceEvents, IpcError> {
-    // CS-08b-1 STUB — implementer: contract above.
+    // CS-08b-1: validate → clone the connection Arc and release the lock
+    // BEFORE the network call (a hung API server must not block other
+    // commands). Not connected → NotFound; never auto-connect. Request/response
+    // only: no task/event/state to clean up. `kind` is validated to "Pod" above,
+    // so the pod events path is the only one (new kinds are additive).
     validate_events_args(&cluster_id, &namespace, &kind, &name)?;
-    let _ = (state, k8x_kube::events::EVENTS_TIMEOUT);
-    Err(IpcError::Invalid {
-        message: "resource_events is not implemented yet (CS-08b-1 stub)".to_owned(),
-    })
+    let conn = state
+        .connections
+        .lock()
+        .await
+        .get(&cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: format!("cluster `{}` is not connected", preview(&cluster_id)),
+        })?;
+    k8x_kube::events::pod_events(&conn, &namespace, &name, k8x_kube::events::EVENTS_TIMEOUT)
+        .await
+        .map_err(IpcError::from)
 }

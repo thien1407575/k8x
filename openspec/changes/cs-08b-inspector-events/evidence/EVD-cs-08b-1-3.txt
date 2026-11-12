@@ -1,0 +1,175 @@
+# EVD-cs-08b-1-3 — Real gate logs: just check · just ui-check · BASE_REF=ai/cc/p1-integration just guard · just it "-E 'binary(pod_events)'" (kind) · pnpm -C ui build
+# Captured: 2026-11-13 ~04:00–04:15 (machine local) · Windows 11 · worktree cs-08b · branch ai/oc/cs-08b-inspector-events
+# Env: CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2
+#      kind k8x-test (kindest/node:v1.33.12) up — node Ready, age 3d4h; kubeconfig
+#      ./.tmp/kubeconfig (cluster already existed; kubeconfig exported into this worktree
+#      via `kind get kubeconfig --name k8x-test > .tmp/kubeconfig` — same artifact
+#      `just kind-up` writes; no cluster recreation, no ~/.kube access)
+# State: HEAD b23615f (design approval carried after rebase onto 99ef60b) + uncommitted
+#      implementation; this evidence, the tasks.md ticks and the implementation are
+#      committed together as the [green] commit. No acceptance test was modified
+#      (test-integrity: OK).
+#
+# SUMMARY (all gates green):
+#   just check    exit=0 — bindings regen · fmt OK · clippy -D warnings OK ·
+#                 nextest 367/367 (1 leaky = nextest pass annotation, not a failure),
+#                 0 skipped, 44 binaries · cargo-deny OK
+#   just ui-check exit=0 — tsc OK · eslint OK · vitest 523/523 (56 files), incl.
+#                 InspectorView.events 12/12, events.test 7/7, api.events 5/5 and the
+#                 frozen CS-08a suites InspectorView.test 14/14 + App.inspector 8/8
+#   just guard    exit=0 — zoneA=0 · zoneB=7 (expected files) · test-integrity: OK
+#                 (0 manifest-dependency findings — this change adds no dependencies)
+#   just it       exit=0 — 27/27 incl. e2e_events_of_kube_system_pod on real kind (K8X_E2E=1)
+#   ui build      exit=0 — production bundle builds
+#   BINDINGS-NO-DRIFT: git diff --exit-code ui/src/lib/bindings.ts → exit=0 after regen
+#
+# Test-count note: the tasks.md [red] table (Rust 278 · UI 453) was measured at base
+#   f7bf9e1. After the rebase onto 99ef60b (merged CS-13a-1 discovery/Table + CS-17
+#   metrics tests) the workspace measures Rust 367 · UI 523. Per-file acceptance counts
+#   are unchanged: pod_events 27 · wire_events 7 · events.test 7 · api.events 5 ·
+#   InspectorView.events 12. k8x-app has no test targets (autotests=false, tauri#14580) —
+#   command body verified by review + EVD.
+
+## 1) just check → exit=0
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-08b\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.83s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.71s
+ Nextest run ID 5c834bf1-f136-4343-8671-dad91b19e3fe with nextest profile: default
+    Starting 367 tests across 44 binaries
+        PASS [   0.131s] ( 86/367) k8x-core::wire_events validate_events_accepts_valid_args
+        PASS [   0.141s] ( 87/367) k8x-core::wire_events resource_events_wire_shape
+        PASS [   0.134s] ( 88/367) k8x-core::wire_events validate_events_checks_fields_in_order
+        PASS [   0.120s] ( 89/367) k8x-core::wire_events validate_events_rejects_bad_name_without_echoing_long_input
+        PASS [   0.132s] ( 90/367) k8x-core::wire_events validate_events_rejects_bad_cluster_id
+        PASS [   0.130s] ( 91/367) k8x-core::wire_events validate_events_rejects_bad_namespace
+        PASS [   0.121s] ( 92/367) k8x-core::wire_events validate_events_rejects_unsupported_kind
+        PASS [   0.110s] (237/367) k8x-kube::pod_events cap_keeps_the_newest_and_sets_truncated
+        PASS [   0.106s] (239/367) k8x-kube::pod_events e2e_events_of_kube_system_pod
+        PASS [   0.119s] (243/367) k8x-kube::pod_events forbidden_maps_to_rbac_hint_without_body
+        PASS [   0.093s] (245/367) k8x-kube::pod_events frozen_constants
+        PASS [   0.118s] (247/367) k8x-kube::pod_events lists_events_with_field_selector_and_limit
+        PASS [   0.307s] (249/367) k8x-kube::pod_events body_exactly_at_cap_is_accepted
+        PASS [   0.150s] (250/367) k8x-kube::pod_events maps_one_event
+        PASS [   0.157s] (252/367) k8x-kube::pod_events not_found_maps_without_body
+        PASS [   0.156s] (253/367) k8x-kube::pod_events sanitize_event_text_masks_url_userinfo_and_caps
+        PASS [   0.141s] (254/367) k8x-kube::pod_events sanitize_event_text_neutralises_controls_bidi_and_zero_width
+        PASS [   0.135s] (256/367) k8x-kube::pod_events server_pagination_sets_truncated
+        PASS [   0.282s] (260/367) k8x-kube::pod_events oversized_body_is_rejected_without_echo
+        PASS [   0.129s] (261/367) k8x-kube::pod_events undecodable_body_is_a_static_error
+        PASS [   0.118s] (262/367) k8x-kube::pod_events untrusted_strings_are_sanitized_and_capped
+        PASS [   0.415s] (265/367) k8x-kube::pod_events hung_server_times_out
+        PASS [   0.446s] (277/367) k8x-kube::pod_events stalled_body_times_out
+        [... 345 more PASS lines — all 27 pod_events + all 7 wire_events green; every
+         pre-existing CS-01…05/06/06b-1/08a/13a/15/17/18a/18b suite unchanged ...]
+     Summary [   5.879s] 367 tests run: 367 passed (1 leaky), 0 skipped
+cargo deny check
+[... pre-existing duplicate-crate warnings (windows_* 0.42/0.52, winnow, base64 etc.) —
+     non-fatal, unchanged by this change ...]
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+# Note: without K8X_E2E the e2e test is a gated no-op pass (frozen guard); the REAL
+# apiserver run is §4 below (K8X_E2E=1). "1 leaky" is a nextest pass annotation.
+
+## 1b) BINDINGS-NO-DRIFT (tasks.md step 4) — after `just check` regenerated bindings:
+$ git diff --exit-code ui/src/lib/bindings.ts
+exit=0   (content identical — bindings were already regenerated at [red])
+
+## 2) just ui-check → exit=0 (523/523)
+$ just ui-check
+pnpm -C ui exec tsc --noEmit          # passed, no output
+pnpm -C ui lint
+$ eslint .                             # passed, no output
+pnpm -C ui test --run
+$ vitest --run
+ ✓ src/components/inspector/InspectorView.events.test.tsx (12 tests) 823ms
+ ✓ src/App.inspector.test.tsx (8 tests) 1613ms
+ ✓ src/components/inspector/InspectorView.test.tsx (14 tests) 628ms
+ ✓ src/lib/api.events.test.ts (5 tests) 11ms
+ ✓ src/lib/inspect/events.test.ts (7 tests) 4ms
+ ✓ src/lib/inspect/inspect.test.ts (7 tests) 7ms
+ ✓ src/lib/api.describe.test.ts (5 tests) 12ms
+ [... 49 other files green — every pre-existing CS-05/06/06b-1/08a/13a/15/17/18a/18b
+      test unchanged; no acceptance test edited by the implementer ...]
+ Test Files  56 passed (56)
+      Tests  523 passed (523)
+   Start at  04:03:55
+   Duration  22.08s (transform 2.72s, setup 38.29s, collect 9.79s, tests 19.07s, environment 119.28s, prepare 15.67s)
+exit=0
+
+## 3) BASE_REF=ai/cc/p1-integration just guard → exit=0
+$ BASE_REF=ai/cc/p1-integration just guard
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/oc/cs-08b-inspector-events base=ai/cc/p1-integration changed=26 zoneA=0 zoneB=7
+  [B] crates/k8x-app/src/inspect.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-core/tests/wire_events.rs
+  [B] crates/k8x-kube/src/describe.rs
+  [B] crates/k8x-kube/src/events.rs
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/tests/pod_events.rs
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+exit=0
+# changed=26 = the [red] planner commits (acceptance tests, lib.rs wiring, describe.rs
+# pub(crate) mask_url_userinfo, docs) + the uncommitted implementation. zoneB=7 is the
+# expected set. No "manifest dependency" findings: design.md freezes "Deps mới: không"
+# and no Cargo.toml/package.json/lockfile was touched.
+
+## 4) just it "-E 'binary(pod_events)'" → exit=0 (kind k8x-test, real apiserver)
+$ just it "-E 'binary(pod_events)'"
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-08b/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'binary(pod_events)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.71s
+ Nextest run ID f24e0092-eb75-4328-8e75-59c5f4da4963 with nextest profile: integration
+    Starting 27 tests across 1 binary (43 binaries skipped)
+        PASS [   0.031s] ( 1/27) k8x-kube::pod_events count_defaults_to_one_and_ages_never_negative
+        PASS [   0.060s] ( 2/27) k8x-kube::pod_events cap_keeps_the_newest_and_sets_truncated
+        PASS [   0.067s] ( 3/27) k8x-kube::pod_events event_type_vocabulary
+        PASS [   0.077s] ( 4/27) k8x-kube::pod_events foreign_involved_objects_are_dropped
+        PASS [   0.101s] ( 5/27) k8x-kube::pod_events empty_strings_become_none
+        PASS [   0.111s] ( 6/27) k8x-kube::pod_events empty_list_is_empty_not_truncated
+        PASS [   0.130s] ( 7/27) k8x-kube::pod_events forbidden_maps_to_rbac_hint_without_body
+        PASS [   0.155s] ( 8/27) k8x-kube::pod_events invalid_names_make_zero_requests
+        PASS [   0.164s] ( 9/27) k8x-kube::pod_events frozen_constants
+        PASS [   0.165s] (10/27) k8x-kube::pod_events e2e_events_of_kube_system_pod
+        PASS [   0.148s] (11/27) k8x-kube::pod_events lists_events_with_field_selector_and_limit
+        PASS [   0.127s] (12/27) k8x-kube::pod_events maps_one_event
+        PASS [   0.131s] (13/27) k8x-kube::pod_events newest_first_by_timestamp_not_string
+        PASS [   0.201s] (14/27) k8x-kube::pod_events body_exactly_at_cap_is_accepted
+        PASS [   0.135s] (15/27) k8x-kube::pod_events not_found_maps_without_body
+        PASS [   0.123s] (16/27) k8x-kube::pod_events sanitize_event_text_masks_url_userinfo_and_caps
+        PASS [   0.114s] (17/27) k8x-kube::pod_events sanitize_event_text_neutralises_controls_bidi_and_zero_width
+        PASS [   0.102s] (18/27) k8x-kube::pod_events series_count_and_last_seen_win
+        PASS [   0.104s] (19/27) k8x-kube::pod_events server_pagination_sets_truncated
+        PASS [   0.114s] (20/27) k8x-kube::pod_events source_falls_back_to_reporting_component
+        PASS [   0.113s] (21/27) k8x-kube::pod_events ties_keep_server_order
+        PASS [   0.112s] (22/27) k8x-kube::pod_events timestamps_fall_back_in_contract_order
+        PASS [   0.127s] (23/27) k8x-kube::pod_events undecodable_body_is_a_static_error
+        PASS [   0.121s] (24/27) k8x-kube::pod_events untrusted_strings_are_sanitized_and_capped
+        PASS [   0.350s] (25/27) k8x-kube::pod_events hung_server_times_out
+        PASS [   0.273s] (26/27) k8x-kube::pod_events oversized_body_is_rejected_without_echo
+        PASS [   0.421s] (27/27) k8x-kube::pod_events stalled_body_times_out
+     Summary [   0.602s] 27 tests run: 27 passed, 0 skipped
+exit=0
+# e2e_events_of_kube_system_pod ran with K8X_E2E=1 against the real kind apiserver:
+# ClusterConnection::connect → list kube-system (limit 1) → pod_events (GET events with
+# fieldSelector involvedObject.kind=Pod,involvedObject.name=<pod> & limit=500, bounded
+# body via request_stream + take(2MiB+1), one 10s timeout over send+body).
+# Cluster health before the run:
+$ KUBECONFIG=.tmp/kubeconfig kubectl get nodes
+NAME                     STATUS   ROLES           AGE    VERSION
+k8x-test-control-plane   Ready    control-plane   3d4h   v1.33.12
+
+## 5) pnpm -C ui build → exit=0 (production bundle, backing EVD-1/2)
+$ pnpm -C ui build
+vite v7.3.7 building client environment for production...
+✓ 72 modules transformed.
+dist/index.html                   0.40 kB │ gzip:   0.27 kB
+dist/assets/index-OPYkkr9D.css   20.49 kB │ gzip:   5.00 kB
+dist/assets/index-BhhwzXS1.js   370.06 kB │ gzip: 114.20 kB
+✓ built in 1.26s
+exit=0

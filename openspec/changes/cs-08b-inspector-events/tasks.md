@@ -35,16 +35,25 @@ export CARGO_TARGET_DIR=…/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2
 ```
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + `bindings.ts` regen + docs — commit `[red]`
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 2. `k8x-kube`: `events.rs` → `cargo nextest run -p k8x-kube --locked -E 'binary(pod_events)'`
-- [ ] 3. `k8x-app`: `inspect.rs` → `cargo nextest run -p k8x-core --locked -E 'binary(wire_events)'`; rồi `cargo clippy --workspace --all-targets --locked -- -D warnings`
-- [ ] 4. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT)
-- [ ] 5. UI thuần: `pnpm -C ui exec vitest run src/lib/inspect`
-- [ ] 6. Adapter: `pnpm -C ui exec vitest run src/lib/api.events.test.ts src/lib/api.describe.test.ts`
-- [ ] 7. `InspectorEvents` + `InspectorView`: `pnpm -C ui exec vitest run src/components/inspector src/App` (08a InspectorView + mọi App test xanh **không sửa**)
-- [ ] 8. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(pod_events)'"`
+- [x] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+  > APPROVED (commit `5616e50`, carried sau rebase `b23615f`) — khớp SHA trước khi code.
+- [x] 2. `k8x-kube`: `events.rs` → `cargo nextest run -p k8x-kube --locked -E 'binary(pod_events)'`
+  > 27/27 xanh (bounded decode ngay trong deser + sanitize + lỗi tĩnh) — EVD-3 §1/§4.
+- [x] 3. `k8x-app`: `inspect.rs` → `cargo nextest run -p k8x-core --locked -E 'binary(wire_events)'`; rồi `cargo clippy --workspace --all-targets --locked -- -D warnings`
+  > wire_events 7/7 · clippy -D warnings sạch — EVD-3 §1.
+- [x] 4. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT)
+  > exit=0 sau regen — EVD-3 §1b.
+- [x] 5. UI thuần: `pnpm -C ui exec vitest run src/lib/inspect`
+  > events.test 7/7 + inspect.test 7/7 — EVD-3 §2.
+- [x] 6. Adapter: `pnpm -C ui exec vitest run src/lib/api.events.test.ts src/lib/api.describe.test.ts`
+  > api.events 5/5 + api.describe 5/5 — EVD-3 §2.
+- [x] 7. `InspectorEvents` + `InspectorView`: `pnpm -C ui exec vitest run src/components/inspector src/App` (08a InspectorView + mọi App test xanh **không sửa**)
+  > InspectorView.events 12/12 · InspectorView.test 14/14 + App.inspector 8/8 xanh KHÔNG sửa; mọi App test xanh — EVD-3 §2.
+- [x] 8. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(pod_events)'"`
+  > check exit=0 (367/367) · ui-check exit=0 (523/523) · guard zoneA=0 / test-integrity OK · it 27/27 trên kind (cluster k8x-test đã sẵn sàng; kubeconfig export vào .tmp/kubeconfig) — EVD-3.
 - [ ] 9. `security-reviewer` (Zone B: list untrusted, đường body có trần, sanitize lên DOM) — vai trò reviewer (Claude), implementer không tự chạy
-- [ ] 10. Evidence EVD-cs-08b-1-1…3 vào `openspec/changes/cs-08b-inspector-events/evidence/` (EVD-3 output thật; EVD-1/2 "manual check needed" + quy trình chụp nếu sandbox không có GUI — tiền lệ cs-08a)
+- [x] 10. Evidence EVD-cs-08b-1-1…3 vào `openspec/changes/cs-08b-inspector-events/evidence/` (EVD-3 output thật; EVD-1/2 "manual check needed" + quy trình chụp nếu sandbox không có GUI — tiền lệ cs-08a)
+  > EVD-3 = log thật mọi gate; EVD-1/2 manual-check-needed + capture script (kind + mock) — commit cùng [green].
 
 ## Verification
 
@@ -71,6 +80,12 @@ just kind-up && pnpm -C ui build && KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-
 
 Tổng: **Rust 278 test (29 đỏ)** · **UI 453 test (23 đỏ)**. Sau implement: Rust 278/278 · UI 453/453. `k8x-app` không có test chạy (autotests = false, tauri#14580).
 
+> Hiệu chỉnh số test (implementer, 2026-11-13 — được phép theo Allowed files): bảng trên đo tại base `f7bf9e1`.
+> Sau rebase lên `99ef60b` (đã merge CS-13a-1 + CS-17), đo lại toàn workspace: **Rust 367/367** (44 binaries,
+> gồm `mod tests`; "1 leaky" là annotation pass của nextest, không phải failure) · **UI 523/523** (56 files).
+> Số test acceptance từng file không đổi (pod_events 27 · wire_events 7 · events.test 7 · api.events 5 ·
+> InspectorView.events 12); test cũ không sửa — test-integrity OK. Kết quả sau implement: Rust 367/367 · UI 523/523 (EVD-3).
+
 ## Constraints
 
 - Không `unwrap`/`expect`/`panic!`/`unsafe` trong src; không `#[allow]` mới; không `todo!`.
@@ -80,10 +95,20 @@ Tổng: **Rust 278 test (29 đỏ)** · **UI 453 test (23 đỏ)**. Sau implemen
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 278/278, UI 453/453)
-- [ ] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
-- [ ] `bindings.ts` không drift; `ipc-contract.md` §19 khớp shape thực tế (implementer báo nếu lệch)
-- [ ] Không dependency mới; không chạm file ngoài danh sách; `App.tsx` không đổi
-- [ ] `just it "-E 'binary(pod_events)'"` xanh trên kind (EVD-3)
+- [x] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (Rust 367/367, UI 523/523 — hiệu chỉnh sau rebase, xem note dưới bảng [red])
+  > pod_events 27/27 · wire_events 7/7 · events.test 7/7 · api.events 5/5 · InspectorView.events 12/12;
+  > InspectorView.test 14/14 + App.inspector 8/8 xanh không sửa; test-integrity OK.
+- [x] `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` xanh (zoneA = 0, test-integrity OK)
+  > check exit=0 (367/367, deny OK) · ui-check exit=0 (523/523) · guard zoneA=0 zoneB=7, test-integrity OK — EVD-3 §1–3.
+- [x] `bindings.ts` không drift; `ipc-contract.md` §19 khớp shape thực tế (implementer báo nếu lệch)
+  > `git diff --exit-code` = 0 sau regen; đã đối chiếu §19: chữ ký `resource_events(clusterId, ns, kind, name)`,
+  > chỉ `Pod`, GET fieldSelector + limit=500 qua `request_stream`, `take(2MiB+1)`, 1 timeout 10s bao gửi+body,
+  > lỗi tĩnh, payload `{events, truncated}`, cap 128/1024/512/253, loại involvedObject lạ — khớp, không lệch.
+- [x] Không dependency mới; không chạm file ngoài danh sách; `App.tsx` không đổi
+  > Không đụng Cargo.toml/package.json/lockfile (guard: 0 finding dependency); chỉ 6 file Allowed + tasks.md/evidence.
+- [x] `just it "-E 'binary(pod_events)'"` xanh trên kind (EVD-3)
+  > 27/27, gồm e2e_events_of_kube_system_pod (K8X_E2E=1, kind k8x-test) — EVD-3 §4.
 - [ ] `security-reviewer` đã chạy; finding HIGH/MEDIUM đã sửa
 - [ ] Evidence EVD-cs-08b-1-1…3; PR template (Zone B+C, AI disclosure)
+  > EVD-1…3 đã commit cùng [green]; EVD-3 = log thật (mọi gate xanh). EVD-1/2 manual-check-needed
+  > (người có desktop chụp theo script trước merge — tiền lệ cs-08a/cs-18a/cs-06b-1); PR template chờ mở PR.

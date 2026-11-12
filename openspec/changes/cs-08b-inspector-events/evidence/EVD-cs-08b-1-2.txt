@@ -1,0 +1,94 @@
+# EVD-cs-08b-1-2 — Screenshot: RBAC missing "list events" on kind → describe stays visible, Events section shows "Forbidden — …" + its own Retry; and the empty state (retention hint)
+# Captured: 2026-11-13 · Windows 11 · worktree cs-08b · branch ai/oc/cs-08b-inspector-events
+# STATUS: MANUAL CHECK NEEDED — the implementation sandbox has no GUI capture tooling
+#   (same reasons as EVD-cs-08b-1-1; no helper scripts for hard Windows automation;
+#   binaries never committed — 04-evidence.md). A human must capture per the script
+#   below and attach the image(s) to the PR before merge. Precedent:
+#   EVD-cs-08a-row-keys-describe-1/2, EVD-cs-18a-shell-foundation-1,
+#   EVD-cs-06b-1-filter-kubectl-1 (all merged with this status).
+#   Every state below is pinned by green acceptance tests; the capture itself remains
+#   the manual part.
+
+## Planned artifact
+Two screenshots (WebP ≤500KB preferred), real desktop app on the kind fixture cluster
+(window chrome visible), dark theme. Captions (English):
+(a) "Events RBAC error isolation (CS-08b-1): a user allowed to read pods but not list
+    events still gets the full describe snapshot; only the Events section shows
+    '⚠ Forbidden — <RBAC hint>' with its own Retry button (describe is not reloaded)."
+(b) "Events empty state: 'No events found — Kubernetes keeps events for about 1 hour
+    by default.' with heading 'Events' (no counts)."
+
+## Capture script A — kind + restricted ServiceAccount (design.md Evidence plan EVD-2)
+1. Cluster up as in EVD-1 script A (kind k8x-test, kubeconfig ./.tmp/kubeconfig).
+   Fixture pod in `default` (reuse crashloop-demo from EVD-1, or any pod):
+     KUBECONFIG=.tmp/kubeconfig kubectl run crashloop-demo --image=busybox:1.36 --restart=Always -- sh -c "exit 1"
+2. Restricted user: can get/list/watch pods (table + describe work) but NOT list events.
+   Fixture cluster only — all commands target ./.tmp/kubeconfig, never ~/.kube:
+     KUBECONFIG=.tmp/kubeconfig kubectl create serviceaccount events-viewer -n default
+     KUBECONFIG=.tmp/kubeconfig kubectl create role pod-reader -n default --verb=get,list,watch --resource=pods
+     KUBECONFIG=.tmp/kubeconfig kubectl create rolebinding events-viewer-pod-reader -n default \
+       --role=pod-reader --serviceaccount=default:events-viewer
+     TOKEN=$(KUBECONFIG=.tmp/kubeconfig kubectl create token events-viewer -n default)
+     KUBECONFIG=.tmp/kubeconfig kubectl config set-credentials events-viewer --token="$TOKEN"
+     KUBECONFIG=.tmp/kubeconfig kubectl config set-context kind-restricted --cluster=kind-k8x-test --user=events-viewer
+3. Build + run:
+     pnpm -C ui build
+     KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app
+4. Context picker → `kind-restricted` → Pods tab goes live (list/watch pods allowed).
+   Select a pod row → Enter → inspector opens:
+     - describe snapshot loads fully (get pods allowed) — status/QoS/containers visible;
+     - Events section shows the error box (role="alert", testid inspector-events-error):
+       "⚠ Forbidden — <hint mentioning RBAC verb 'list events' and the namespace>"
+       (map_kube_error, no response body echoed) + a real <button> "Retry"
+       (testid inspector-events-retry);
+     - NO inspector-error box: the describe is NOT replaced by the events failure.
+   Screenshot (a) with describe + Events error both visible.
+5. Click Retry → a new events request is made (describe NOT reloaded); RBAC unchanged ⇒
+   same Forbidden box. This proves Retry is scoped to events only.
+6. Empty state on kind: inspect a pod whose events have ALL expired (created >1h ago,
+   no restarts since — e.g. leave a quiet pod
+   `kubectl run quiet-demo --image=busybox:1.36 --restart=Never -- sleep 7200` for >1h,
+   or use any pre-existing old pod). Events section then shows EXACTLY:
+     "No events found — Kubernetes keeps events for about 1 hour by default."
+   with heading "Events" (no counts). Screenshot (b).
+   (If waiting >1h is impractical, capture the empty state via script B — same frozen
+   copy, fixture data.)
+7. Cleanup (fixture cluster only):
+     KUBECONFIG=.tmp/kubeconfig kubectl delete rolebinding events-viewer-pod-reader -n default --ignore-not-found
+     KUBECONFIG=.tmp/kubeconfig kubectl delete role pod-reader -n default --ignore-not-found
+     KUBECONFIG=.tmp/kubeconfig kubectl delete serviceaccount events-viewer -n default --ignore-not-found
+     KUBECONFIG=.tmp/kubeconfig kubectl config delete-context kind-restricted
+     KUBECONFIG=.tmp/kubeconfig kubectl config delete-user events-viewer
+     KUBECONFIG=.tmp/kubeconfig kubectl delete pod crashloop-demo quiet-demo --ignore-not-found
+8. Save as EVD-cs-08b-1-2.webp/.png (one image with both states side-by-side is fine),
+   attach to the PR (GitHub asset — never commit the binary).
+
+## Capture script B — mock mode (empty state immediately; no cluster needed)
+1. `pnpm -C ui dev` → browser URL → context picker → `prod-eu-west` (mock data chip).
+2. Select any MOCK_PODS row OTHER than `checkout-api-7d9f8b6c4-x2k9p` (only that pod has
+   a MOCK_POD_EVENTS entry), press Enter → describe loads, Events section shows the
+   empty retention hint EXACTLY:
+     "No events found — Kubernetes keeps events for about 1 hour by default."
+   heading "Events". Mock mode makes no network call (adapter returns
+   { events: [], truncated: false } for known pods without a fixture entry).
+3. The Forbidden+Retry state cannot be produced in mock mode (the mock adapter only
+   throws 404 for unknown pods) — capture it via script A on kind. Its behaviour is
+   pinned by the frozen acceptance test below.
+
+## Automated backing (real output, this branch — evidence complements, never replaces tests)
+$ pnpm -C ui exec vitest run   (2026-11-13, just ui-check, exit=0 — 523/523, 56 files)
+    ✓ InspectorView.events.test.tsx "an events error shows reason — hint with its own
+      Retry; the describe stays visible" — 403 {reason:"Forbidden", hint:"check RBAC:
+      list events"} → error box contains both; inspector-status still shows
+      CrashLoopBackOff; no inspector-error; Retry click → events loaded again (2 calls),
+      describe still 1 call, error box gone
+    ✓ InspectorView.events.test.tsx "empty list shows the retention hint" — exact copy,
+      heading "Events"
+    ✓ InspectorView.events.test.tsx "Refresh reloads describe AND events, keeping the
+      previous events visible meanwhile" → ends in inspector-events-empty
+    ✓ src/lib/api.events.test.ts (5) — adapter error propagation (unwrap IpcError)
+$ just it "-E 'binary(pod_events)'"   (kind k8x-test, K8X_E2E=1 — 27/27, EVD-cs-08b-1-3 §4)
+    PASS forbidden_maps_to_rbac_hint_without_body — 403 → static RBAC hint, no body echo
+    PASS not_found_maps_without_body — 404 → actionable hint, no body echo
+    PASS e2e_events_of_kube_system_pod — real GET events on the fixture apiserver
+$ cargo nextest run -p k8x-core --locked -E 'binary(wire_events)' → 7/7 (EVD-cs-08b-1-3 §1)

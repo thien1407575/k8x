@@ -1,0 +1,89 @@
+# EVD-cs-08b-1-1 — Screenshot: pod Inspector on kind with the Events section (CrashLoop pod: heading "Events (N · W warnings)", line "⚠ Warning BackOff 2m (x12 over 1h) from kubelet, <node>")
+# Captured: 2026-11-13 · Windows 11 · worktree cs-08b · branch ai/oc/cs-08b-inspector-events
+# STATUS: MANUAL CHECK NEEDED — the implementation sandbox has no GUI capture tooling
+#   (no screenshot/recording tool, no Playwright/Puppeteer in ui/ devDependencies and new
+#   dependencies are forbidden; binaries are never committed to git — 04-evidence.md).
+#   tasks.md §Verification marks EVD-1..2 "thủ công" (manual). Same precedent as
+#   EVD-cs-08a-row-keys-describe-1/2, EVD-cs-18a-shell-foundation-1 and
+#   EVD-cs-06b-1-filter-kubectl-1 (all merged with this status).
+#   A human with a desktop must capture per the script below and attach the image to the
+#   PR before merge (PRINCIPLES E1: no evidence → no merge). All machine-verifiable
+#   backing was captured for real (see §Automated backing and EVD-cs-08b-1-3).
+
+## Planned artifact
+Screenshot (WebP ≤500KB preferred), real desktop app on the kind fixture cluster
+(window chrome visible), dark theme. Caption (English):
+"Pod inspector Events section (CS-08b-1): after the describe snapshot, a bounded events
+list loads newest-first — heading 'Events (N · W warnings)'; Warning rows carry ⚠ icon +
+text (never colour alone, D3), reason, age '2m (x12 over 1h)', 'from kubelet, <node>' and
+the sanitized message; Refresh reloads describe AND events."
+
+## Capture script A — desktop app on kind (tasks.md §Verification; design.md Evidence plan)
+1. Cluster: `just kind-up` (already running in this session: kind k8x-test,
+   kindest/node:v1.33.12, kubeconfig ./.tmp/kubeconfig — exported via
+   `kind get kubeconfig --name k8x-test > .tmp/kubeconfig`; node Ready).
+2. Fixture pod with CrashLoopBackOff in `default` (generates kubelet BackOff events):
+     KUBECONFIG=.tmp/kubeconfig kubectl run crashloop-demo --image=busybox:1.36 --restart=Always -- sh -c "exit 1"
+   Wait ~2–3 minutes so BackOff repeats (count ≥ 2 → "(xN over …)" appears).
+   (Fixture cluster only — never a real environment; kind hostnames are fixture data
+   per 04-evidence.md.)
+3. Build + run:
+     pnpm -C ui build
+     KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app
+4. In the app: context picker → `kind-k8x-test` → Pods tab goes live (namespace default).
+5. Select the `crashloop-demo` row (click or ↑↓), press Enter — inspector tab
+   `Inspector · pod/crashloop-demo` opens in zone-right; focus stays on the grid.
+6. Verify in the inspector (design.md EVD-1 checklist; frozen copy pinned by
+   InspectorView.events.test.tsx):
+     - describe snapshot renders first; the Events section mounts BELOW Annotations
+       and loads once, only after describe is shown (sequential, Q4 default);
+     - heading `Events (N · W warnings)` (N = events shown, W = Warning count);
+     - newest first; a BackOff row reads like
+       `⚠ Warning BackOff 2m (x12 over 1h) from kubelet, <node>` + message
+       "Back-off restarting failed container …"; Warning = icon ⚠ + text + warn tone
+       (D3 — never colour alone); Normal rows have no icon;
+     - count 1 shows no "(x…)" suffix; ages never negative;
+     - provenance label `Fetched HH:MM:SS · source: kube API` and Refresh button:
+       clicking Refresh reloads describe AND events (previous events stay visible
+       while the new load is in flight);
+     - if >100 events match or the server still has pages: note
+       "Showing N events — more exist; the list may be incomplete." (neutral copy —
+       server pagination does not guarantee newest, design Q6).
+7. Screenshot with BOTH the pods row and the inspector Events section visible.
+8. Cleanup: KUBECONFIG=.tmp/kubeconfig kubectl delete pod crashloop-demo --ignore-not-found
+9. Save as EVD-cs-08b-1-1.webp/.png, attach to the PR (GitHub asset — never commit the
+   binary; curated ≤500KB WebP in docs/assets/ is the only git exception, and docs/assets
+   is outside this change's allowed files).
+
+## Capture script B — mock mode fallback (exact fixture, no cluster needed)
+1. `pnpm -C ui dev` → open the browser URL (statusbar shows the `mock data` chip).
+2. Context picker → `prod-eu-west` → pods table (MOCK_PODS, namespace checkout).
+3. Select row `checkout-api-7d9f8b6c4-x2k9p`, press Enter. MOCK_POD_EVENTS for this pod
+   pins every EVD-1 item (frozen fixture, READ-ONLY):
+     - heading EXACTLY "Events (4 · 2 warnings)";
+     - first row: "⚠ Warning BackOff 2m (x12 over 1h) from kubelet, node-eu-1b-3"
+       + message "Back-off restarting failed container api";
+     - last row: "Normal Scheduled 1h from default-scheduler" (no "(x" suffix);
+     - mock mode makes no network call (api.ts podEvents returns a deep copy of the
+       fixture; Object.hasOwn guard).
+4. Screenshot as in A7 (browser window chrome visible). Mock mode is fixture data
+   (design.md Evidence plan mask rule: "chỉ cluster kind/fixture").
+
+## Automated backing (real output, this branch — evidence complements, never replaces tests)
+$ pnpm -C ui exec vitest run   (2026-11-13, just ui-check, exit=0)
+  Test Files  56 passed (56) · Tests  523 passed (523)
+  Green suites covering everything the screenshot shows:
+    ✓ src/components/inspector/InspectorView.events.test.tsx (12 tests) — sequential
+      load after describe; no events call on describe error/foreign target; loading line;
+      error + own Retry (describe stays); Refresh reloads both keeping previous events;
+      fixture adapter default; heading "Events (4 · 2 warnings)"; newest-first row format
+      "2m (x12 over 1h)" / "from kubelet, node-eu-1b-3"; Warning ⚠ text+icon / Normal no
+      icon; empty retention hint; truncated note; untrusted strings rendered as text only
+    ✓ src/lib/inspect/events.test.ts (7) — heading/age/source/message/type pure helpers
+    ✓ src/lib/api.events.test.ts (5) — podEvents adapter (mock deep-copy, 404, unwrap)
+    ✓ src/components/inspector/InspectorView.test.tsx (14) + src/App.inspector.test.tsx (8)
+      — CS-08a frozen suites, green UNMODIFIED
+$ just it "-E 'binary(pod_events)'"   (kind k8x-test, K8X_E2E=1, KUBECONFIG=.tmp/kubeconfig)
+  PASS e2e_events_of_kube_system_pod — real GET events on the fixture apiserver
+  Summary: 27 tests run: 27 passed, 0 skipped (full log: EVD-cs-08b-1-3 §4)
+$ pnpm -C ui build → ✓ 72 modules transformed, built in 1.26s (exit=0)
