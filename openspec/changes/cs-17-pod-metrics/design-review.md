@@ -28,3 +28,10 @@ Rebase note 2 (Claude, 2026-11-13): rebased onto integration 5510717 (kube defau
 
 VERDICT: APPROVED
 Reviewed-Commit: 99bf5bccad0f37d9ea7de987c59d920dd40c918f
+
+## Step A post-implementation security review (Claude, 2026-11-13)
+
+security-reviewer (independent; the implementer-written `security-review-stepA.md` is not a review): **MERGE-OK** for Step A — no HIGH. The IPCs have no caller until Step B wires the 15 s poller, so the MEDIUMs are **mandatory before Step B merges**:
+- **M1:** 4xx/5xx metrics bodies are collected uncapped (and `debug!`-logged) inside kube's `handle_api_errors` before `request_stream` returns — `take(cap+1)` only bounds 2xx. Timeout still bounds time, not bytes. Fix = `Client::send` + own capped error-body read (needs `http-body-util` as a direct dependency → maintainer decision), or document the limit and correct the module comments (`metrics.rs` ~63-68, ~1078-1080 "Nothing here reaches tracing" is wrong for the error path).
+- **M2:** the 2000-item cap is applied after full deserialization — `{"items":[{},{},…]}` < 8 MiB inflates to ~0.5 GB. Fix without deps: bounded `SeqAccess` visitor (`IgnoredAny` beyond cap) for `items` and `containers`, + acceptance test (`{} × 100000` → `truncated`).
+- **LOW (fix with Step B):** L1 a present-but-unparseable quantity is summed as missing → totals must become `None`; L2 return normalized `ts.to_string()` not the raw timestamp; L3 far-future sample timestamps (> ~300 s) → `InvalidResponse`; L4 `RefreshGate` NaN floor disables throttling — guard with `Number.isFinite`; L5 `connected()` echoes `clusterId` unescaped (also pre-existing in `commands.rs`/`logs.rs`); L6 add a body-phase slow-loris test.
