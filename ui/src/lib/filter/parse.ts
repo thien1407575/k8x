@@ -1,31 +1,42 @@
 /**
- * Filter-bar parser (CS-06, UXR-4 + UXR-29 subset) — pure, no I/O.
+ * Filter-bar parser (CS-06 + CS-06b-1 grammar v2, UXR-4 + UXR-29) — pure, no I/O.
  *
  * Grammar intent is shared with the future palette `:` parser (UXR-15,
  * CS-16): kubectl flags + k9s-style free text. CS-06 grammar (design.md
- * §Filter grammar — frozen):
+ * §Filter grammar — frozen) extended by CS-06b-1 (design.md §Grammar v2):
  *
- *   input  := token*            whitespace-separated; '…' / "…" quote a token
+ *   input  := (≤ 8192 chars, ≤ 128 tokens) paste | typed
+ *   typed  := token*            whitespace-separated; '…' / "…" quote a token
  *   token  := flag | term
  *   flag   := (-l | --selector) SEL | (-l | --selector)=SEL          → server
  *           | --field-selector FSEL | --field-selector=FSEL          → server
  *           | (-n | --namespace) NS | (-n | --namespace)=NS          → server
  *           | -A | --all-namespaces                                  → server
+ *           | --sort-by SORT | --sort-by=SORT                        → local
+ *           | (-o | --output) wide | (-o|--output)=wide | -owide     → local (no-op)
  *   SEL    := the next token, then keeps consuming tokens while parentheses are
  *             unbalanced OR the last consumed token is `in`/`notin` OR the next
  *             token is `in`/`notin`; joined with single spaces
- *   term   := ['!'] ( '/' REGEX '/' | TEXT )                         → local
+ *   term   := ['!'] ( '/' REGEX '/' | COLUMN OP VALUE | TEXT )       → local
+ *   paste  := (kubectl|kubecolor|oc) token+ | k get token*           §Paste mode
  *
  * Rules: repeated `-l` / `--field-selector` are AND-merged with ","; `-n`
  * twice, or `-n` with `-A`, is an error; any other `-x`/`--xyz` token is an
- * "unsupported flag" error (CS-06b adds --sort-by, -L, -o wide, --show-labels,
- * pasted `kubectl get …`). Errors carry [start, end) offsets into `input`.
+ * "unsupported flag" error (name only — never its value). Errors carry
+ * [start, end) offsets into `input`.
+ *
+ * CS-06b-1: `sort` / `output` / `ignored` are ABSENT at their default so every
+ * CS-06 AST keeps its exact shape (design.md §AST v2). Paste mode extracts the
+ * filter part of a `kubectl get pods …` command — text parse only, NEVER
+ * executed; shell syntax is rejected at its position; credential/connection
+ * flags are dropped by NAME (values never reach the AST, chips or errors) and
+ * `--context`/`--kubeconfig`/`--server` are never honoured (DECISIONS #29).
  * Pure text — nothing here is ever executed or sent to a shell.
  */
 
-import { columnTermLabel, type ColumnTerm } from "./columns";
+import { columnTermLabel, parseColumnTerm, type ColumnTerm } from "./columns";
 import { compileSafeRegex } from "./regex";
-import type { SortSpec } from "./sort";
+import { parseSortPath, type SortSpec } from "./sort";
 
 export type { ColumnTerm } from "./columns";
 export type { SortSpec } from "./sort";
@@ -109,6 +120,8 @@ const LABEL_KEY_RE =
 const LABEL_VALUE_RE = /^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/;
 const NAMESPACE_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 const FIELD_PATH_RE = /^[A-Za-z][A-Za-z0-9.]*$/;
+/** DNS-1123 subdomain (pod names in a pasted command; static — never from input). */
+const POD_NAME_RE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
 
 function isValidLabelKey(k: string): boolean {
   return k.length > 0 && k.length <= 317 && LABEL_KEY_RE.test(k);
@@ -303,11 +316,277 @@ function consumeSel(
   return { sel, next: i };
 }
 
+/** Outcome of a shared flag: the next token index, or a positioned error. */
+type FlagOutcome = { next: number } | { error: FilterError };
+
+/**
+ * Flags shared by typed and paste mode (design.md §Paste mode: "supported
+ * flags exactly as typed mode"): `-l`/`--selector`, `--field-selector`,
+ * `-n`/`--namespace`, `-A`/`--all-namespaces`, `--sort-by`.
+ * Returns `null` when the token is not one of these flags.
+ */
+function consumeSharedFlag(
+  tokens: Token[],
+  idx: number,
+  ast: FilterAst,
+  labelParts: string[],
+  fieldParts: string[],
+): FlagOutcome | null {
+  const tok = tokens[idx];
+  const text = tok.text;
+  const eq = text.indexOf("=");
+  const name = eq >= 0 ? text.slice(0, eq) : text;
+  const inline = eq >= 0 ? text.slice(eq + 1) : null;
+
+  if (name === "-l" || name === "--selector") {
+    let sel: string;
+    if (inline !== null) {
+      if (inline.trim() === "") {
+        return {
+          error: {
+            message: `flag \`${name}\` needs a selector value`,
+            start: tok.start,
+            end: tok.end,
+          },
+        };
+      }
+      sel = inline;
+      idx++;
+    } else {
+      const r = consumeSel(tokens, idx + 1, tok);
+      if ("error" in r) return { error: r.error };
+      sel = r.sel;
+      idx = r.next;
+    }
+    if (parenDepth(sel) !== 0) {
+      return {
+        error: {
+          message: "unbalanced parentheses in label selector",
+          start: tok.start,
+          end: tok.end,
+        },
+      };
+    }
+    labelParts.push(sel);
+    return { next: idx };
+  }
+
+  if (name === "--field-selector") {
+    let fsel: string;
+    if (inline !== null) {
+      if (inline.trim() === "") {
+        return {
+          error: {
+            message: `flag \`${name}\` needs a selector value`,
+            start: tok.start,
+            end: tok.end,
+          },
+        };
+      }
+      fsel = inline;
+      idx++;
+    } else {
+      const valTok = tokens[idx + 1];
+      if (!valTok) {
+        return {
+          error: {
+            message: `flag \`${name}\` needs a selector value`,
+            start: tok.start,
+            end: tok.end,
+          },
+        };
+      }
+      fsel = valTok.text;
+      idx += 2;
+    }
+    fieldParts.push(fsel);
+    return { next: idx };
+  }
+
+  if (name === "-n" || name === "--namespace") {
+    let value: string;
+    let valTok: Token;
+    if (inline !== null) {
+      value = inline;
+      valTok = tok;
+      idx++;
+    } else {
+      const t = tokens[idx + 1];
+      if (!t) {
+        return {
+          error: {
+            message: `flag \`${name}\` needs a namespace value`,
+            start: tok.start,
+            end: tok.end,
+          },
+        };
+      }
+      value = t.text;
+      valTok = t;
+      idx += 2;
+    }
+    if (!isValidNamespace(value)) {
+      return {
+        error: {
+          message: `invalid namespace \`${value}\` — must be a lowercase RFC 1123 label`,
+          start: valTok.start,
+          end: valTok.end,
+        },
+      };
+    }
+    if (ast.scope !== null) {
+      const msg =
+        ast.scope.kind === "all"
+          ? "cannot combine `-n` with `-A`/all-namespaces"
+          : `only one namespace scope allowed (already \`${ast.scope.namespace}\`)`;
+      return { error: { message: msg, start: tok.start, end: tok.end } };
+    }
+    ast.scope = { kind: "namespace", namespace: value };
+    return { next: idx };
+  }
+
+  if (name === "-A" || name === "--all-namespaces") {
+    if (ast.scope !== null) {
+      const msg =
+        ast.scope.kind === "namespace"
+          ? `cannot combine \`-A\`/all-namespaces with \`-n ${ast.scope.namespace}\``
+          : "cannot repeat `-A`/all-namespaces";
+      return { error: { message: msg, start: tok.start, end: tok.end } };
+    }
+    ast.scope = { kind: "all" };
+    return { next: idx + 1 };
+  }
+
+  if (name === "--sort-by") {
+    if (ast.sort !== undefined) {
+      return {
+        error: { message: "--sort-by given twice — use it once", start: tok.start, end: tok.end },
+      };
+    }
+    let value: string;
+    let end: number;
+    if (inline !== null) {
+      if (inline === "") {
+        return {
+          error: {
+            message: "flag `--sort-by` needs a path, e.g. --sort-by=.metadata.name",
+            start: tok.start,
+            end: tok.end,
+          },
+        };
+      }
+      value = inline;
+      end = tok.end;
+      idx++;
+    } else {
+      const t = tokens[idx + 1];
+      if (!t) {
+        return {
+          error: {
+            message: "flag `--sort-by` needs a path, e.g. --sort-by=.metadata.name",
+            start: tok.start,
+            end: tok.end,
+          },
+        };
+      }
+      value = t.text;
+      end = t.end;
+      idx += 2;
+    }
+    const r = parseSortPath(value);
+    if (!r.ok) {
+      return { error: { message: `\`--sort-by\`: ${r.message}`, start: tok.start, end } };
+    }
+    ast.sort = r.sort;
+    return { next: idx };
+  }
+
+  return null;
+}
+
+/**
+ * Merge + validate the server-side selectors (shared by typed and paste mode).
+ * Returns a positioned error or `null`; mutates `ast` on success.
+ */
+function finishSelectors(
+  ast: FilterAst,
+  labelParts: string[],
+  fieldParts: string[],
+  input: string,
+): FilterError | null {
+  // Merge repeated selectors with "," (AND).
+  if (labelParts.length > 0) ast.labelSelector = labelParts.join(",");
+  if (fieldParts.length > 0) ast.fieldSelector = fieldParts.join(",");
+
+  // Length caps first (so the message names the 4096 limit).
+  if (ast.labelSelector && ast.labelSelector.length > MAX_SELECTOR_LENGTH) {
+    return {
+      message: `label selector is too long (max ${MAX_SELECTOR_LENGTH} characters)`,
+      start: 0,
+      end: input.length,
+    };
+  }
+  if (ast.fieldSelector && ast.fieldSelector.length > MAX_SELECTOR_LENGTH) {
+    return {
+      message: `field selector is too long (max ${MAX_SELECTOR_LENGTH} characters)`,
+      start: 0,
+      end: input.length,
+    };
+  }
+
+  // Client-side syntax (the API server stays the arbiter).
+  if (ast.labelSelector) {
+    const msg = validateLabelSelector(ast.labelSelector);
+    if (msg) return { message: msg, start: 0, end: input.length };
+  }
+  if (ast.fieldSelector) {
+    const msg = validateFieldSelector(ast.fieldSelector);
+    if (msg) return { message: msg, start: 0, end: input.length };
+  }
+  return null;
+}
+
+/** `-o`/`--output` flag name for a token, or `null` (incl. attached `-owide`). */
+function outputFlagName(text: string): string | null {
+  const eq = text.indexOf("=");
+  const name = eq >= 0 ? text.slice(0, eq) : text;
+  if (name === "-o" || name === "--output") return name;
+  if (text.startsWith("-o") && text.length > 2) return "-o"; // attached: -owide
+  return null;
+}
+
 export function parseFilter(input: string): ParseResult {
+  const fail = (error: FilterError): ParseResult => ({ ok: false, error });
+
+  // CS-06b-1 caps — checked FIRST, before any other processing.
+  if (input.length > MAX_FILTER_INPUT_LENGTH) {
+    return fail({
+      message: `filter is too long (max ${MAX_FILTER_INPUT_LENGTH} characters) — shorten it`,
+      start: MAX_FILTER_INPUT_LENGTH,
+      end: input.length,
+    });
+  }
   const tokens = tokenize(input);
-  // CS-06b-1 STUB: input/token caps,
-  // paste mode, column terms, --sort-by and -o are NOT implemented yet
-  // (openspec/changes/cs-06b-1-filter-kubectl/design.md §Filter grammar v2).
+  if (tokens.length > MAX_FILTER_TOKENS) {
+    return fail({
+      message: `filter has too many tokens (max ${MAX_FILTER_TOKENS}) — shorten it`,
+      start: tokens[MAX_FILTER_TOKENS].start,
+      end: input.length,
+    });
+  }
+
+  // Paste mode trigger (design.md §Paste mode, ruling Q7): kubectl/kubecolor/oc
+  // + ≥1 more token, or `k get`. Bare prefixes stay free text.
+  const first = tokens[0];
+  if (
+    first !== undefined &&
+    tokens.length >= 2 &&
+    ((first.text !== "k" && (PASTE_PREFIXES as readonly string[]).includes(first.text)) ||
+      (first.text === "k" && tokens[1].text === "get"))
+  ) {
+    return parsePaste(tokens, input);
+  }
+
   const ast: FilterAst = {
     scope: null,
     labelSelector: null,
@@ -317,8 +596,6 @@ export function parseFilter(input: string): ParseResult {
   const labelParts: string[] = [];
   const fieldParts: string[] = [];
 
-  const fail = (error: FilterError): ParseResult => ({ ok: false, error });
-
   let idx = 0;
   while (idx < tokens.length) {
     const tok = tokens[idx];
@@ -326,119 +603,52 @@ export function parseFilter(input: string): ParseResult {
 
     if (text.startsWith("-")) {
       // ---- flag ----
-      const eq = text.indexOf("=");
-      const name = eq >= 0 ? text.slice(0, eq) : text;
-      const inline = eq >= 0 ? text.slice(eq + 1) : null;
-
-      if (name === "-l" || name === "--selector") {
-        let sel: string;
-        if (inline !== null) {
-          if (inline.trim() === "") {
-            return fail({
-              message: `flag \`${name}\` needs a selector value`,
-              start: tok.start,
-              end: tok.end,
-            });
-          }
-          sel = inline;
-          idx++;
-        } else {
-          const r = consumeSel(tokens, idx + 1, tok);
-          if ("error" in r) return fail(r.error);
-          sel = r.sel;
-          idx = r.next;
-        }
-        if (parenDepth(sel) !== 0) {
-          return fail({
-            message: "unbalanced parentheses in label selector",
-            start: tok.start,
-            end: tok.end,
-          });
-        }
-        labelParts.push(sel);
+      const shared = consumeSharedFlag(tokens, idx, ast, labelParts, fieldParts);
+      if (shared !== null) {
+        if ("error" in shared) return fail(shared.error);
+        idx = shared.next;
         continue;
       }
 
-      if (name === "--field-selector") {
-        let fsel: string;
-        if (inline !== null) {
-          if (inline.trim() === "") {
-            return fail({
-              message: `flag \`${name}\` needs a selector value`,
-              start: tok.start,
-              end: tok.end,
-            });
-          }
-          fsel = inline;
-          idx++;
-        } else {
-          const valTok = tokens[idx + 1];
-          if (!valTok) {
-            return fail({
-              message: `flag \`${name}\` needs a selector value`,
-              start: tok.start,
-              end: tok.end,
-            });
-          }
-          fsel = valTok.text;
-          idx += 2;
-        }
-        fieldParts.push(fsel);
-        continue;
-      }
-
-      if (name === "-n" || name === "--namespace") {
+      // -o / --output: only `wide` (a no-op kept in the AST — ruling Q5).
+      const outName = outputFlagName(text);
+      if (outName !== null) {
+        const eq = text.indexOf("=");
+        const inline = eq >= 0 ? text.slice(eq + 1) : null;
         let value: string;
-        let valTok: Token;
         if (inline !== null) {
           value = inline;
-          valTok = tok;
+          idx++;
+        } else if (outName === "-o" && text.length > 2 && eq < 0) {
+          value = text.slice(2); // attached -owide
           idx++;
         } else {
           const t = tokens[idx + 1];
           if (!t) {
             return fail({
-              message: `flag \`${name}\` needs a namespace value`,
+              message: `flag \`${outName}\` needs a value — only \`-o wide\` is supported in the filter bar`,
               start: tok.start,
               end: tok.end,
             });
           }
           value = t.text;
-          valTok = t;
           idx += 2;
         }
-        if (!isValidNamespace(value)) {
-          return fail({
-            message: `invalid namespace \`${value}\` — must be a lowercase RFC 1123 label`,
-            start: valTok.start,
-            end: valTok.end,
-          });
+        if (value === "wide") {
+          ast.output = "wide"; // repeating is idempotent
+          continue;
         }
-        if (ast.scope !== null) {
-          const msg =
-            ast.scope.kind === "all"
-              ? "cannot combine `-n` with `-A`/all-namespaces"
-              : `only one namespace scope allowed (already \`${ast.scope.namespace}\`)`;
-          return fail({ message: msg, start: tok.start, end: tok.end });
-        }
-        ast.scope = { kind: "namespace", namespace: value };
-        continue;
+        // The bad value is never echoed.
+        return fail({
+          message: "only `-o wide` is supported in the filter bar",
+          start: tok.start,
+          end: tok.end,
+        });
       }
 
-      if (name === "-A" || name === "--all-namespaces") {
-        if (ast.scope !== null) {
-          const msg =
-            ast.scope.kind === "namespace"
-              ? `cannot combine \`-A\`/all-namespaces with \`-n ${ast.scope.namespace}\``
-              : "cannot repeat `-A`/all-namespaces";
-          return fail({ message: msg, start: tok.start, end: tok.end });
-        }
-        ast.scope = { kind: "all" };
-        idx++;
-        continue;
-      }
-
-      // unsupported flag (CS-06b adds the rest)
+      // unsupported flag — name only (text before `=`), never its value.
+      const eq = text.indexOf("=");
+      const name = eq >= 0 ? text.slice(0, eq) : text;
       return fail({
         message: `unsupported flag \`${name}\` — only -n/-A/-l/--field-selector are supported here (more land in CS-06b)`,
         start: tok.start,
@@ -475,45 +685,273 @@ export function parseFilter(input: string): ParseResult {
       }
       ast.terms.push({ kind: "regex", source, negate });
     } else {
-      ast.terms.push({ kind: "text", value: body, negate });
+      // CS-06b-1: a known column + operator is a column term; anything else
+      // stays free text (back-compat). Errors span the whole token.
+      const col = parseColumnTerm(body, negate);
+      if (col === null) {
+        ast.terms.push({ kind: "text", value: body, negate });
+      } else if (col.ok) {
+        ast.terms.push(col.term);
+      } else {
+        return fail({ message: col.message, start: tok.start, end: tok.end });
+      }
     }
     idx++;
   }
 
-  // Merge repeated selectors with "," (AND).
-  if (labelParts.length > 0) ast.labelSelector = labelParts.join(",");
-  if (fieldParts.length > 0) ast.fieldSelector = fieldParts.join(",");
-
-  // Length caps first (so the message names the 4096 limit).
-  if (ast.labelSelector && ast.labelSelector.length > MAX_SELECTOR_LENGTH) {
-    return fail({
-      message: `label selector is too long (max ${MAX_SELECTOR_LENGTH} characters)`,
-      start: 0,
-      end: input.length,
-    });
-  }
-  if (ast.fieldSelector && ast.fieldSelector.length > MAX_SELECTOR_LENGTH) {
-    return fail({
-      message: `field selector is too long (max ${MAX_SELECTOR_LENGTH} characters)`,
-      start: 0,
-      end: input.length,
-    });
-  }
-
-  // Client-side syntax (the API server stays the arbiter).
-  if (ast.labelSelector) {
-    const msg = validateLabelSelector(ast.labelSelector);
-    if (msg) return fail({ message: msg, start: 0, end: input.length });
-  }
-  if (ast.fieldSelector) {
-    const msg = validateFieldSelector(ast.fieldSelector);
-    if (msg) return fail({ message: msg, start: 0, end: input.length });
-  }
-
+  const err = finishSelectors(ast, labelParts, fieldParts, input);
+  if (err) return fail(err);
   return { ok: true, ast };
 }
 
-/** One chip per condition: scope, then -l, then --field-selector, then terms in input order. */
+// ---------------------------------------------------------------------------
+// Paste mode — `kubectl get pods …` (text parse only, NEVER executed)
+// ---------------------------------------------------------------------------
+
+/** Ignored without a value (an inline `=value` is dropped too). */
+const PASTE_IGNORED_NO_VALUE: ReadonlySet<string> = new Set([
+  "-w",
+  "--watch",
+  "--watch-only",
+  "--no-headers",
+  "--show-labels",
+  "--show-kind",
+  "--ignore-not-found",
+  "--show-managed-fields",
+  "--insecure-skip-tls-verify",
+]);
+
+/** Ignored with a value (inline `=v` or the next token; missing is not an error). */
+const PASTE_IGNORED_WITH_VALUE: ReadonlySet<string> = new Set([
+  "-L",
+  "--label-columns",
+  "--context",
+  "--cluster",
+  "--user",
+  "--kubeconfig",
+  "--token",
+  "--server",
+  "-s",
+  "--as",
+  "--as-group",
+  "--as-uid",
+  "--username",
+  "--password",
+  "--certificate-authority",
+  "--client-certificate",
+  "--client-key",
+  "--tls-server-name",
+  "--request-timeout",
+  "--chunk-size",
+  "--template",
+  "-v",
+  "--v",
+]);
+
+const POD_RESOURCE_KINDS: ReadonlySet<string> = new Set(["pods", "pod", "po"]);
+
+/** Shell metacharacters rejected by the paste pre-scan (plus `$(`). */
+const SHELL_CHARS = "|;&<>`";
+
+/**
+ * Extract the filter part of a pasted `kubectl get pods …` command. Nothing is
+ * ever executed; credential/connection flags are dropped by NAME and their
+ * values never reach the AST, chips or errors (design.md §Paste mode).
+ */
+function parsePaste(tokens: Token[], input: string): ParseResult {
+  const fail = (error: FilterError): ParseResult => ({ ok: false, error });
+
+  // Pre-scan BEFORE any other paste rule: shell syntax is rejected at its
+  // position — never truncated, never interpreted (ruling Q4).
+  for (const tok of tokens) {
+    if (tok.text === "\\") continue; // lone line-continuation token
+    let offending: string | null = null;
+    for (let i = 0; i < tok.text.length; i++) {
+      const c = tok.text[i];
+      if (SHELL_CHARS.includes(c)) {
+        offending = c;
+        break;
+      }
+      if (c === "$" && tok.text[i + 1] === "(") {
+        offending = "$(";
+        break;
+      }
+    }
+    if (offending !== null) {
+      return fail({
+        message: `shell syntax \`${offending}\` is not supported — k8x never runs commands; paste only the \`kubectl get …\` part`,
+        start: tok.start,
+        end: tok.end,
+      });
+    }
+  }
+
+  const ast: FilterAst = {
+    scope: null,
+    labelSelector: null,
+    fieldSelector: null,
+    terms: [], // no local terms are ever produced in paste mode
+  };
+  const labelParts: string[] = [];
+  const fieldParts: string[] = [];
+  const ignored: string[] = [];
+  const noteIgnored = (name: string): void => {
+    if (!ignored.includes(name)) ignored.push(name);
+  };
+
+  let sawVerb = false;
+  let sawResource = false;
+  let podName: string | null = null;
+  let podNameTok: Token | null = null;
+
+  let idx = 1; // tokens[0] is the prefix
+  while (idx < tokens.length) {
+    const tok = tokens[idx];
+    const text = tok.text;
+    if (text === "\\") {
+      idx++;
+      continue;
+    }
+
+    if (!text.startsWith("-")) {
+      // ---- positional: get <pods|pod|po>[/<name>] [name] ----
+      if (!sawVerb) {
+        if (text !== "get") {
+          return fail({
+            message: "only `kubectl get pods …` can be pasted here — expected `get`",
+            start: tok.start,
+            end: tok.end,
+          });
+        }
+        sawVerb = true;
+        idx++;
+        continue;
+      }
+      if (!sawResource) {
+        const slash = text.indexOf("/");
+        const kind = slash >= 0 ? text.slice(0, slash) : text;
+        if (!POD_RESOURCE_KINDS.has(kind) || (slash >= 0 && text.indexOf("/", slash + 1) >= 0)) {
+          return fail({
+            message: "this view shows pods — `kubectl get <kind>` lands with CS-13a",
+            start: tok.start,
+            end: tok.end,
+          });
+        }
+        sawResource = true;
+        if (slash >= 0) {
+          podName = text.slice(slash + 1);
+          podNameTok = tok;
+        }
+        idx++;
+        continue;
+      }
+      // Further positionals are pod names — at most ONE name in total.
+      if (podName !== null) {
+        return fail({
+          message: "only one pod name is supported in a pasted command",
+          start: tok.start,
+          end: tok.end,
+        });
+      }
+      podName = text;
+      podNameTok = tok;
+      idx++;
+      continue;
+    }
+
+    // ---- flag ----
+    const shared = consumeSharedFlag(tokens, idx, ast, labelParts, fieldParts);
+    if (shared !== null) {
+      if ("error" in shared) return fail(shared.error);
+      idx = shared.next;
+      continue;
+    }
+
+    const eq = text.indexOf("=");
+    const name = eq >= 0 ? text.slice(0, eq) : text;
+    const inline = eq >= 0 ? text.slice(eq + 1) : null;
+
+    // -o / --output: `wide` is kept; any other value is ignored by name.
+    const outName = outputFlagName(text);
+    if (outName !== null) {
+      let value: string | null;
+      if (inline !== null) {
+        value = inline;
+        idx++;
+      } else if (outName === "-o" && text.length > 2 && eq < 0) {
+        value = text.slice(2); // attached -oyaml etc.
+        idx++;
+      } else {
+        const t = tokens[idx + 1];
+        value = t ? t.text : null;
+        idx += t ? 2 : 1;
+      }
+      if (value === "wide") ast.output = "wide";
+      else noteIgnored(outName);
+      continue;
+    }
+
+    if (PASTE_IGNORED_NO_VALUE.has(name)) {
+      noteIgnored(name); // an inline `=value` is dropped too
+      idx++;
+      continue;
+    }
+    if (PASTE_IGNORED_WITH_VALUE.has(name)) {
+      noteIgnored(name);
+      // Consume the value (inline or next token); missing is not an error.
+      // The value NEVER enters the AST, chips or errors.
+      if (inline !== null) idx++;
+      else idx += idx + 1 < tokens.length ? 2 : 1;
+      continue;
+    }
+
+    // Unknown flag — error by NAME only; the pasted value is never echoed.
+    return fail({
+      message: `unsupported flag \`${name}\` in pasted command`,
+      start: tok.start,
+      end: tok.end,
+    });
+  }
+
+  if (!sawVerb) {
+    const anchor = tokens[0];
+    return fail({
+      message: "only `kubectl get pods …` can be pasted here — expected `get`",
+      start: anchor.start,
+      end: anchor.end,
+    });
+  }
+  if (!sawResource) {
+    const anchor = tokens[tokens.length - 1];
+    return fail({
+      message: "expected a resource after `get` — this view shows pods (e.g. `kubectl get pods …`)",
+      start: anchor.start,
+      end: anchor.end,
+    });
+  }
+  if (podName !== null && podNameTok !== null) {
+    if (podName.length === 0 || podName.length > 253 || !POD_NAME_RE.test(podName)) {
+      return fail({
+        message:
+          'invalid pod name — must be a DNS-1123 subdomain (lowercase letters, digits, "-", "."; max 253 characters)',
+        start: podNameTok.start,
+        end: podNameTok.end,
+      });
+    }
+    // Server-side requirement (ruling Q8), appended AFTER explicit parts.
+    fieldParts.push(`metadata.name=${podName}`);
+  }
+
+  const err = finishSelectors(ast, labelParts, fieldParts, input);
+  if (err) return fail(err);
+  if (ignored.length > 0) ast.ignored = ignored;
+  return { ok: true, ast };
+}
+
+/**
+ * One chip per condition: scope, then -l, then --field-selector, then terms in
+ * input order, then sort, then output (CS-06b-1). `ignored` never chips.
+ */
 export function filterChips(ast: FilterAst): FilterChip[] {
   const chips: FilterChip[] = [];
   if (ast.scope) {
@@ -550,6 +988,12 @@ export function filterChips(ast: FilterAst): FilterChip[] {
       });
     }
   });
+  if (ast.sort) {
+    chips.push({ key: "sort", label: `--sort-by=${ast.sort.path}`, source: "local" });
+  }
+  if (ast.output === "wide") {
+    chips.push({ key: "output", label: "-o wide", source: "local" });
+  }
   return chips;
 }
 
