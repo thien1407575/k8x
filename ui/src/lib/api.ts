@@ -780,6 +780,7 @@ import {
   MOCK_RESOURCE_NOT_FOUND_HINT,
   MOCK_TABLES,
 } from "./discovery/fixtures";
+import { gvrKey } from "./discovery/kinds";
 
 export type { ApiResourceInfo, ClusterDiscovery, TableColumn };
 /** One page of a server-side table as received by the UI (Rust serializes it). */
@@ -811,12 +812,14 @@ export type ListTableArgs = {
  * else a deep copy of `MOCK_DISCOVERY` (`refresh` ignored). No network.
  */
 export async function discoverResources(clusterId: string, refresh = false): Promise<ClusterDiscovery> {
-  // STUB (CS-13a-1 [red]) — implementer replaces the body.
-  void clusterId;
-  void refresh;
-  void MOCK_DISCOVERY;
-  void MOCK_DISCOVERY_CLUSTERS;
-  throw { kind: "invalid", message: "discoverResources: not implemented" } satisfies IpcError;
+  if (isMockMode()) {
+    // Own keys only (array `.includes` — never prototype lookup); no auto-connect.
+    if (!MOCK_DISCOVERY_CLUSTERS.includes(clusterId)) {
+      throw { kind: "notFound", message: `cluster \`${clusterId}\` is not connected` } satisfies IpcError;
+    }
+    return structuredClone(MOCK_DISCOVERY);
+  }
+  return unwrap(commands.resourceDiscover(clusterId, refresh));
 }
 
 /**
@@ -842,11 +845,68 @@ export async function discoverResources(clusterId: string, refresh = false): Pro
  *    `truncatedColumns` false; deep copies (fixtures never mutated).
  */
 export async function listResourceTable(args: ListTableArgs): Promise<ResourceTablePage> {
-  // STUB (CS-13a-1 [red]) — implementer replaces the body.
-  void args;
-  void MOCK_TABLES;
-  void MOCK_DEFAULT_COLUMNS;
-  void MOCK_EXPIRED_HINT;
-  void MOCK_RESOURCE_NOT_FOUND_HINT;
-  throw { kind: "invalid", message: "listResourceTable: not implemented" } satisfies IpcError;
+  if (isMockMode()) {
+    if (!MOCK_DISCOVERY_CLUSTERS.includes(args.clusterId)) {
+      throw { kind: "notFound", message: `cluster \`${args.clusterId}\` is not connected` } satisfies IpcError;
+    }
+    const info = MOCK_DISCOVERY.resources.find(
+      (r) =>
+        r.group === args.group &&
+        r.version === args.version &&
+        r.resource === args.resource &&
+        r.verbs.includes("list"),
+    );
+    if (!info) {
+      throw {
+        kind: "k8s",
+        code: 404,
+        reason: "resource type not found",
+        hint: MOCK_RESOURCE_NOT_FOUND_HINT,
+      } satisfies IpcError;
+    }
+    const key = gvrKey({ group: args.group, version: args.version, resource: args.resource });
+    const fixture = Object.hasOwn(MOCK_TABLES, key) ? MOCK_TABLES[key] : undefined;
+    const allRows = fixture ? fixture.rows : [];
+    // Cluster-scoped kinds ignore namespace arguments (kubectl parity).
+    const namespace = info.namespaced ? (args.allNamespaces ? null : (args.namespace ?? "default")) : null;
+    const rows = info.namespaced && !args.allNamespaces ? allRows.filter((r) => r.namespace === namespace) : allRows;
+    const limit = args.limit ?? 500;
+    let offset = 0;
+    if (args.continueToken !== null) {
+      const match = /^mock-(\d+)$/.exec(args.continueToken);
+      if (!match) {
+        throw { kind: "k8s", code: 410, reason: "Expired", hint: MOCK_EXPIRED_HINT } satisfies IpcError;
+      }
+      offset = Number(match[1]);
+    }
+    const pageRows = rows.slice(offset, offset + limit);
+    const remaining = rows.length - offset - pageRows.length;
+    return structuredClone({
+      clusterId: args.clusterId,
+      gvr: key,
+      namespaced: info.namespaced,
+      namespace,
+      columns: fixture ? fixture.columns : MOCK_DEFAULT_COLUMNS,
+      rows: pageRows,
+      continueToken: remaining > 0 ? `mock-${offset + limit}` : null,
+      resourceVersion: "1",
+      remainingItemCount: remaining > 0 ? remaining : null,
+      truncatedRows: false,
+      truncatedColumns: false,
+    });
+  }
+  return unwrap(
+    commands.resourceListTable({
+      clusterId: args.clusterId,
+      group: args.group,
+      version: args.version,
+      resource: args.resource,
+      namespace: args.namespace,
+      allNamespaces: args.allNamespaces,
+      labelSelector: args.labelSelector,
+      fieldSelector: args.fieldSelector,
+      limit: args.limit,
+      continueToken: args.continueToken,
+    }),
+  );
 }

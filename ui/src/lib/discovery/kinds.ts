@@ -69,40 +69,208 @@ export type KindIndex = {
 };
 
 export function gvrKey(r: Gvr): string {
-  // STUB (CS-13a-1 [red]).
-  void r;
-  return "";
+  return r.group === "" ? `${r.version}/${r.resource}` : `${r.group}/${r.version}/${r.resource}`;
 }
 
 export function parseGvrKey(key: string): Gvr | null {
-  // STUB (CS-13a-1 [red]).
-  void key;
-  return null;
+  const parts = key.split("/");
+  if (parts.length !== 2 && parts.length !== 3) return null;
+  const group = parts.length === 3 ? parts[0] : "";
+  const version = parts.length === 3 ? parts[1] : parts[0];
+  const resource = parts.length === 3 ? parts[2] : parts[1];
+  if (parts.length === 3 && !isDns1123Subdomain(group)) return null;
+  if (!isDns1035Label(version) || !isDns1123Label(resource)) return null;
+  return { group, version, resource };
 }
 
 export function isBuiltInGroup(group: string): boolean {
-  // STUB (CS-13a-1 [red]).
-  void group;
-  return false;
+  return group === "" || !group.includes(".") || group.endsWith(".k8s.io");
 }
 
 export function buildKindIndex(discovery: ClusterDiscovery): KindIndex {
-  // STUB (CS-13a-1 [red]).
-  void discovery;
-  return { entries: [], byKey: new Map() };
+  const byKey = new Map<string, KindEntry>();
+  const entries: KindEntry[] = [];
+  const kindCounts = new Map<string, number>();
+  for (const info of discovery.resources) {
+    if (!info.verbs.includes("list")) continue;
+    const entry: KindEntry = {
+      key: gvrKey(info),
+      info,
+      label: info.kind,
+      builtIn: isBuiltInGroup(info.group),
+    };
+    byKey.set(entry.key, entry);
+    if (info.preferred) {
+      entries.push(entry);
+      const kind = info.kind.toLowerCase();
+      kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1);
+    }
+  }
+  for (const entry of entries) {
+    if ((kindCounts.get(entry.info.kind.toLowerCase()) ?? 0) > 1) {
+      const group = entry.info.group === "" ? "core" : entry.info.group;
+      entry.label = `${entry.info.kind} (${group})`;
+    }
+  }
+  entries.sort(tieOrder);
+  const index: KindIndex = { entries, byKey };
+  // Precomputed once per index: queries only bucket, never re-lowercase.
+  matchKeysCache.set(
+    index,
+    entries.map((e) => matchKeysOf(e.info, e.key)),
+  );
+  return index;
 }
 
 export function searchKinds(index: KindIndex, query: string, limit: number = KIND_SEARCH_LIMIT): KindEntry[] {
-  // STUB (CS-13a-1 [red]).
-  void index;
-  void query;
-  void limit;
-  return [];
+  if (limit <= 0) return [];
+  const q = query.trim().toLowerCase();
+  if (q === "") return index.entries.slice(0, limit);
+  const keys = matchKeysFor(index);
+  // Stable buckets: entries are already tie-ordered, so concatenating the
+  // score buckets yields score → tie order without a per-query sort.
+  const buckets: KindEntry[][] = [[], [], [], []];
+  for (let i = 0; i < index.entries.length; i += 1) {
+    const score = scoreEntry(keys[i], q);
+    if (score >= 0) buckets[score].push(index.entries[i]);
+  }
+  const out: KindEntry[] = [];
+  for (const bucket of buckets) {
+    for (const entry of bucket) {
+      out.push(entry);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
 }
 
 export function resolveResource(index: KindIndex, token: string): KindEntry[] {
-  // STUB (CS-13a-1 [red]).
-  void index;
-  void token;
-  return [];
+  const t = token.trim().toLowerCase();
+  if (t === "") return [];
+  // 1. gvr key → exact lookup (byKey holds listable resources only).
+  if (t.includes("/")) {
+    const entry = index.byKey.get(t);
+    return entry ? [entry] : [];
+  }
+  const parts = t.split(".");
+  // 3a. name.version.group → the listable entry of that exact version.
+  if (parts.length >= 3 && isDns1035Label(parts[1])) {
+    const group = parts.slice(2).join(".");
+    const matches: KindEntry[] = [];
+    for (const entry of index.byKey.values()) {
+      if (entry.info.group === group && entry.info.version === parts[1] && nameMatches(entry.info, parts[0])) {
+        matches.push(entry);
+      }
+    }
+    if (matches.length > 0) return matches;
+  }
+  // 3b. name.group → the preferred entries of that group.
+  if (parts.length >= 2) {
+    const group = parts.slice(1).join(".");
+    return index.entries.filter((e) => e.info.group === group && nameMatches(e.info, parts[0]));
+  }
+  // 2. plain name → every preferred entry it matches (tie order).
+  return index.entries.filter((e) => nameMatches(e.info, t));
+}
+
+// ---------------------------------------------------------------------------
+// Private helpers
+// ---------------------------------------------------------------------------
+
+/** DNS-1123 label: ≤63 chars, `[a-z0-9-]`, first/last char alphanumeric. */
+function isDns1123Label(s: string): boolean {
+  return s.length > 0 && s.length <= 63 && /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(s);
+}
+
+/** DNS-1035 label: like DNS-1123 but must start with a letter (versions). */
+function isDns1035Label(s: string): boolean {
+  return s.length > 0 && s.length <= 63 && /^[a-z]([-a-z0-9]*[a-z0-9])?$/.test(s);
+}
+
+/** DNS-1123 subdomain: ≤253 chars, dot-separated DNS-1123 labels. */
+function isDns1123Subdomain(s: string): boolean {
+  return s.length > 0 && s.length <= 253 && s.split(".").every(isDns1123Label);
+}
+
+/** Tie order: built-in first, lowercased kind asc, group asc (code units). */
+function tieOrder(a: KindEntry, b: KindEntry): number {
+  if (a.builtIn !== b.builtIn) return a.builtIn ? -1 : 1;
+  const ak = a.info.kind.toLowerCase();
+  const bk = b.info.kind.toLowerCase();
+  if (ak !== bk) return ak < bk ? -1 : 1;
+  if (a.info.group !== b.info.group) return a.info.group < b.info.group ? -1 : 1;
+  return 0;
+}
+
+/** Step-2 name matching: plural / singular / lowercased kind / short name. */
+function nameMatches(info: ApiResourceInfo, name: string): boolean {
+  return (
+    info.resource.toLowerCase() === name ||
+    info.singular.toLowerCase() === name ||
+    info.kind.toLowerCase() === name ||
+    info.shortNames.some((s) => s.toLowerCase() === name)
+  );
+}
+
+/** Lowercased match keys, precomputed per index (never per query). */
+type MatchKeys = {
+  plural: string;
+  singular: string;
+  kind: string;
+  shorts: string[];
+  group: string;
+  segments: string[];
+  qualified: string;
+  key: string;
+};
+
+const matchKeysCache = new WeakMap<KindIndex, MatchKeys[]>();
+
+function matchKeysOf(info: ApiResourceInfo, key: string): MatchKeys {
+  const plural = info.resource.toLowerCase();
+  const group = info.group.toLowerCase();
+  return {
+    plural,
+    singular: info.singular.toLowerCase(),
+    kind: info.kind.toLowerCase(),
+    shorts: info.shortNames.map((s) => s.toLowerCase()),
+    group,
+    segments: group.split("."),
+    qualified: `${plural}.${group}`,
+    key,
+  };
+}
+
+function matchKeysFor(index: KindIndex): MatchKeys[] {
+  let keys = matchKeysCache.get(index);
+  if (!keys) {
+    keys = index.entries.map((e) => matchKeysOf(e.info, e.key));
+    matchKeysCache.set(index, keys);
+  }
+  return keys;
+}
+
+/** Best (lowest) score of one entry for a lowercased query; -1 = no match. */
+function scoreEntry(k: MatchKeys, q: string): number {
+  if (
+    k.plural === q ||
+    k.singular === q ||
+    k.kind === q ||
+    k.key === q ||
+    k.qualified === q ||
+    k.shorts.includes(q)
+  ) {
+    return 0;
+  }
+  if (
+    k.plural.startsWith(q) ||
+    k.singular.startsWith(q) ||
+    k.kind.startsWith(q) ||
+    k.shorts.some((s) => s.startsWith(q))
+  ) {
+    return 1;
+  }
+  if (k.group.startsWith(q) || k.segments.some((s) => s.startsWith(q))) return 2;
+  if (k.kind.includes(q) || k.plural.includes(q) || k.group.includes(q)) return 3;
+  return -1;
 }
