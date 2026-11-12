@@ -35,12 +35,35 @@ export function moveSelection(
   move: RowMove,
   pageSize: number,
 ): string | null {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void keys;
-  void current;
-  void move;
-  void pageSize;
-  return null;
+  const n = keys.length;
+  if (n === 0) return null;
+  const i = current === null ? -1 : keys.indexOf(current);
+  // No current row (or it vanished): End starts at the last, everything else
+  // at the first.
+  if (i < 0) return move === "end" ? keys[n - 1] : keys[0];
+  const p = Math.max(1, pageSize);
+  let next = i;
+  switch (move) {
+    case "up":
+      next = Math.max(0, i - 1);
+      break;
+    case "down":
+      next = Math.min(n - 1, i + 1);
+      break;
+    case "pageUp":
+      next = Math.max(0, i - p);
+      break;
+    case "pageDown":
+      next = Math.min(n - 1, i + p);
+      break;
+    case "home":
+      next = 0;
+      break;
+    case "end":
+      next = n - 1;
+      break;
+  }
+  return keys[next];
 }
 
 export function reconcileSelection(
@@ -48,9 +71,12 @@ export function reconcileSelection(
   previousKey: string | null,
   previousIndex: number,
 ): string | null {
-  // STUB (CS-08a [red]) — implementer: see module docs.
-  void keys;
-  void previousKey;
-  void previousIndex;
-  return null;
+  if (previousKey === null) return null;
+  // Follow the row by key when it survived (it may have moved under sorting).
+  if (keys.includes(previousKey)) return previousKey;
+  const n = keys.length;
+  if (n === 0) return null;
+  // Row deleted/filtered out: keep the cursor index, clamped (k9s behaviour).
+  const idx = Math.min(Math.max(previousIndex, 0), n - 1);
+  return keys[idx];
 }
