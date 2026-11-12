@@ -38,19 +38,73 @@ export type Segment = { text: string; hit: boolean };
 
 /** `null` for an empty source (no search active). */
 export function compileLogQuery(source: string, mode: SearchMode): QueryResult | null {
-  // STUB (cs-15 [red]).
-  void source;
-  void mode;
-  void compileSafeRegex;
-  return null;
+  if (source.length === 0) return null;
+  if (mode === "literal") {
+    if (source.length > MAX_LITERAL_QUERY) {
+      return { ok: false, message: `search text is too long (max ${MAX_LITERAL_QUERY} characters)` };
+    }
+    const needle = source.toLowerCase();
+    return {
+      ok: true,
+      query: {
+        mode: "literal",
+        matches: (text) => text.toLowerCase().includes(needle),
+        ranges: (text) => literalRanges(text.toLowerCase(), needle),
+      },
+    };
+  }
+  // Regex ONLY through the CS-06 ReDoS guard; its message passes through.
+  const compiled = compileSafeRegex(source);
+  if (!compiled.ok) return { ok: false, message: compiled.message };
+  const re = compiled.re;
+  return {
+    ok: true,
+    query: {
+      mode: "regex",
+      matches: (text) => re.test(text),
+      ranges: (text) => regexRanges(text, re),
+    },
+  };
+}
+
+/** Non-overlapping case-insensitive substring hits, capped per line. */
+function literalRanges(lowerText: string, needle: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let pos = lowerText.indexOf(needle);
+  while (pos !== -1 && ranges.length < MAX_RANGES_PER_LINE) {
+    ranges.push([pos, pos + needle.length]);
+    pos = lowerText.indexOf(needle, pos + needle.length);
+  }
+  return ranges;
+}
+
+/** Regex hits in order; zero-length matches skipped; capped per line. */
+function regexRanges(text: string, re: RegExp): Array<[number, number]> {
+  // A private global copy: the guarded `re` itself stays non-global/stateless.
+  const global = new RegExp(re.source, `${re.flags}g`);
+  const ranges: Array<[number, number]> = [];
+  let match = global.exec(text);
+  while (match !== null && ranges.length < MAX_RANGES_PER_LINE) {
+    if (match[0].length > 0) {
+      ranges.push([match.index, match.index + match[0].length]);
+    }
+    if (global.lastIndex === match.index) global.lastIndex += 1; // zero-length
+    match = global.exec(text);
+  }
+  return ranges;
 }
 
 /** Matching line indices of `buffer` (oldest first). */
 export function findMatches(buffer: LogBuffer, query: CompiledQuery): MatchSet {
-  // STUB (cs-15 [red]).
-  void buffer;
-  void query;
-  return { lines: [], capped: false };
+  const lines: number[] = [];
+  for (let i = 0; i < buffer.size; i += 1) {
+    const line = buffer.at(i);
+    if (line && query.matches(line.text)) {
+      if (lines.length >= MAX_SEARCH_MATCHES) return { lines, capped: true };
+      lines.push(i);
+    }
+  }
+  return { lines, capped: false };
 }
 
 /**
@@ -61,16 +115,32 @@ export function findMatches(buffer: LogBuffer, query: CompiledQuery): MatchSet {
  * (`-1`) it, wrapping.
  */
 export function stepMatch(matches: readonly number[], current: number | null, direction: 1 | -1): number | null {
-  // STUB (cs-15 [red]).
-  void matches;
-  void current;
-  void direction;
-  return null;
+  if (matches.length === 0) return null;
+  if (current === null) return direction === 1 ? matches[0] : matches[matches.length - 1];
+  const idx = matches.indexOf(current);
+  if (idx !== -1) {
+    return matches[(idx + direction + matches.length) % matches.length];
+  }
+  // `current` is not a match: nearest after/before, wrapping.
+  const after = matches.findIndex((v) => v > current);
+  if (direction === 1) return after === -1 ? matches[0] : matches[after];
+  if (after === -1) return matches[matches.length - 1];
+  if (after === 0) return matches[matches.length - 1];
+  return matches[after - 1];
 }
 
 /** Split `text` into plain/hit segments for rendering (`query` null → one plain segment). */
 export function highlightSegments(text: string, query: CompiledQuery | null): Segment[] {
-  // STUB (cs-15 [red]).
-  void query;
-  return [{ text, hit: false }];
+  if (query === null) return [{ text, hit: false }];
+  const ranges = query.ranges(text);
+  if (ranges.length === 0) return [{ text, hit: false }];
+  const segments: Segment[] = [];
+  let pos = 0;
+  for (const [start, end] of ranges) {
+    if (start > pos) segments.push({ text: text.slice(pos, start), hit: false });
+    segments.push({ text: text.slice(start, end), hit: true });
+    pos = end;
+  }
+  if (pos < text.length) segments.push({ text: text.slice(pos), hit: false });
+  return segments;
 }

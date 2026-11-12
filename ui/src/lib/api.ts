@@ -1,7 +1,8 @@
 /**
  * IPC adapter (CS-05) — the ONLY module allowed to talk to the Tauri backend
- * (DECISIONS #14, feature B13; it consumes the generated `bindings.ts`, never
- * raw `@tauri-apps/api`). Components and `App.tsx` import from here only.
+ * (DECISIONS #14, feature B13; it consumes the generated `bindings.ts`; the
+ * single raw `@tauri-apps/api` import is `Channel` for CS-15 log sessions).
+ * Components and `App.tsx` import from here only.
  *
  * Fixture/mock mode (B14): when not running inside Tauri (`pnpm dev` in a
  * plain browser, vitest) or when `VITE_K8X_MOCK` is set, every call resolves
@@ -14,6 +15,7 @@
  * Note: `cluster_list` (B10) is deliberately NOT wrapped here — the CS-05 UI
  * does not consume it; it is proven via the devtools console (feature §4.4).
  */
+import { Channel } from "@tauri-apps/api/core";
 import {
   commands,
   events,
@@ -24,9 +26,11 @@ import {
   type ContainerInfo,
   type ContextInfo,
   type IpcError,
+  type LogEvent_Deserialize,
   type LogEvent_Serialize,
   type LogLine_Serialize,
   type LogStatus,
+  type LogsHandle,
   type PodContainers_Serialize,
   type PodRow,
   type ServerVersion,
@@ -411,12 +415,31 @@ export async function podContainers(
   namespace: string,
   pod: string,
 ): Promise<PodContainers> {
-  // STUB (cs-15 [red]).
-  void clusterId;
-  void namespace;
-  void pod;
-  void MOCK_POD_CONTAINERS;
-  throw { kind: "invalid", message: "podContainers: not implemented (cs-15 stub)" } satisfies IpcError;
+  if (isMockMode()) {
+    // `Object.hasOwn` so a prototype key ("constructor", …) never resolves.
+    if (Object.hasOwn(MOCK_POD_CONTAINERS, pod)) {
+      const fixture = MOCK_POD_CONTAINERS[pod];
+      return {
+        containers: fixture.containers.map((c) => ({ ...c })),
+        defaultContainer: fixture.defaultContainer,
+      };
+    }
+    const row = MOCK_PODS.find((p) => p.name === pod);
+    if (row) {
+      return {
+        containers: [{ name: "app", kind: "main", restartCount: row.restarts }],
+        defaultContainer: "app",
+      };
+    }
+    // Mirrors the real command's 404 for an unknown pod (no network).
+    throw {
+      kind: "k8s",
+      code: 404,
+      reason: "NotFound",
+      hint: `pod \`${pod}\` not found in namespace \`${namespace}\``,
+    } satisfies IpcError;
+  }
+  return unwrap(commands.resourcePodContainers(clusterId, namespace, pod));
 }
 
 /**
@@ -441,13 +464,109 @@ export async function podContainers(
  * false — `status ended {reason: "eof"}` (seq 3). `stop()` cancels pending
  * delivery. No network, no acks.
  */
+/** Monotonic mock-session counter (fixture mode only; never a real id). */
+let mockLogSeq = 0;
+
+/**
+ * Fixture-mode log session: resolves a `mock-l-<n>` id and, on a later
+ * macrotask, delivers `live` → ONE `lines` batch (the tail of
+ * `MOCK_LOG_LINES`) → `ended eof` when not following. `stop` flips a flag
+ * that cancels the pending delivery (idempotent). No network, no acks.
+ */
+function startLogsMock(
+  args: StartLogsArgs,
+  onEvent: (event: LogEvent) => void,
+): Promise<LogsSession> {
+  mockLogSeq += 1;
+  const sessionId = `mock-l-${mockLogSeq}`;
+  let cancelled = false;
+  const timer = setTimeout(() => {
+    if (cancelled) return;
+    onEvent({ kind: "status", seq: 1, status: { state: "live" } });
+    const tail = args.tailLines === null ? MOCK_LOG_LINES : MOCK_LOG_LINES.slice(-args.tailLines);
+    const lines = tail.map((l) => ({ ...l }));
+    const bytes = lines.reduce((n, l) => n + (l.ts?.length ?? 0) + l.text.length, 0);
+    onEvent({ kind: "lines", seq: 2, lines, bytes });
+    if (!args.follow && !cancelled) {
+      onEvent({ kind: "status", seq: 3, status: { state: "ended", reason: "eof" } });
+    }
+  }, 0);
+  return Promise.resolve({
+    sessionId,
+    stop: async () => {
+      cancelled = true;
+      clearTimeout(timer);
+    },
+  });
+}
+
 export async function startLogs(
   args: StartLogsArgs,
   onEvent: (event: LogEvent) => void,
 ): Promise<LogsSession> {
-  // STUB (cs-15 [red]).
-  void args;
-  void onEvent;
-  void MOCK_LOG_LINES;
-  throw { kind: "invalid", message: "startLogs: not implemented (cs-15 stub)" } satisfies IpcError;
+  if (isMockMode()) return startLogsMock(args, onEvent);
+
+  // ONE Channel per session; the handler is set BEFORE the invoke so early
+  // messages are delivered too (they are acked once the id is known).
+  const channel = new Channel<LogEvent_Deserialize>();
+  let sessionId: string | null = null;
+  let stopped = false;
+  let pendingBytes = 0;
+
+  const ack = (bytes: number): void => {
+    if (sessionId === null || bytes <= 0) return;
+    // Ack failures are swallowed (window closing, session already gone).
+    void commands.logsAck(sessionId, bytes).catch(() => undefined);
+  };
+
+  channel.onmessage = (message: LogEvent_Deserialize): void => {
+    if (stopped) return;
+    // Normalize the wire type (`ts` optional) to the consumer contract.
+    const event: LogEvent =
+      message.kind === "lines"
+        ? {
+            kind: "lines",
+            seq: message.seq,
+            bytes: message.bytes,
+            lines: message.lines.map((l) => ({ ts: l.ts ?? null, text: l.text })),
+          }
+        : message;
+    onEvent(event); // synchronous, in order — ack only AFTER it returns
+    if (event.kind === "lines") {
+      if (sessionId === null) pendingBytes += event.bytes;
+      else ack(event.bytes);
+    }
+  };
+
+  let handle: LogsHandle;
+  try {
+    handle = await unwrap(commands.logsStart(args, channel));
+  } catch (err) {
+    stopped = true; // nothing is delivered after a synchronous failure
+    throw err; // the typed IpcError, verbatim
+  }
+  sessionId = handle.sessionId;
+  if (stopped) {
+    // stop() ran before the id was known — release the Rust session.
+    void commands.logsStop(sessionId).catch(() => undefined);
+  } else if (pendingBytes > 0) {
+    // Bytes received before the id: summed, acked once.
+    ack(pendingBytes);
+    pendingBytes = 0;
+  }
+
+  const id = sessionId;
+  return {
+    sessionId: id,
+    stop: async () => {
+      if (stopped) return; // idempotent
+      stopped = true; // cuts delivery at once, even before Rust confirms
+      try {
+        await unwrap(commands.logsStop(id));
+      } catch {
+        // Already gone (registry remove is idempotent) or window closing —
+        // stop must never reject during teardown.
+      }
+    },
+  };
 }

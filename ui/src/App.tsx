@@ -39,6 +39,7 @@ import {
 } from "react";
 import ContextPicker from "./components/ContextPicker";
 import FilterBar from "./components/FilterBar";
+import LogsView from "./components/logs/LogsView";
 import PodsTable from "./components/PodsTable";
 import TabStrip from "./components/shell/TabStrip";
 import {
@@ -48,6 +49,7 @@ import {
   isMockMode,
   listContexts,
   serverVersion,
+  startLogs,
   watchPods,
   type AppInfo,
   type ClusterDto,
@@ -60,6 +62,7 @@ import {
   type WatchSubscription,
 } from "./lib/api";
 import { EMPTY_FILTER, hasServerPart, type FilterAst } from "./lib/filter/parse";
+import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
 import {
@@ -72,6 +75,7 @@ import {
 } from "./lib/liveStore";
 import {
   ALL_NAMESPACES,
+  SESSION_KINDS,
   ZONE_LABELS,
   closeRequiresConfirm,
   staleLabel,
@@ -420,6 +424,18 @@ export default function App() {
 
   // CS-18a shell state (activities, zones, focus history — pure reducer).
   const [shell, dispatchShell] = useReducer(shellReducer, undefined, initialShellState);
+
+  // CS-15: ONE log-session store per window (stable ref). Session ids flow
+  // into the shell via setSession so close-confirm/Close-all/LRU see them.
+  const sessionsRef = useRef<LogSessions | null>(null);
+  if (sessionsRef.current === null) {
+    sessionsRef.current = new LogSessions(startLogs, (key, sessionId) => {
+      dispatchShell({ type: "setSession", id: key, sessionId });
+    });
+  }
+  const sessions = sessionsRef.current;
+  /** Activity id awaiting the "Stop and close" confirm (CS-15, W5/W7). */
+  const [confirmClose, setConfirmClose] = useState<string | null>(null);
   /** Bumped on every successful connect so Reconnect resubscribes even when
    *  dedupe kept the same liveId (the effect below is keyed on liveId). */
   const [watchEpoch, setWatchEpoch] = useState(0);
@@ -868,12 +884,49 @@ export default function App() {
   const onTabClose = useCallback(
     (id: string) => {
       const activity = shell.activities[id];
-      // B95 (W5/W7 fallback): live-session tabs refuse close until CS-10/15
-      // ship the confirm flow. Unreachable in CS-18a — defensive guard.
-      if (activity !== undefined && closeRequiresConfirm(activity)) return;
+      // B95 (W5/W7 fallback, CS-15): a LIVE session tab asks before stopping.
+      if (activity !== undefined && closeRequiresConfirm(activity)) {
+        setConfirmClose(id);
+        return;
+      }
+      // A session tab without a live stream (ended/failed/starting): dispose
+      // the entry, then close right away — no confirm.
+      if (activity !== undefined && SESSION_KINDS.includes(activity.kind)) {
+        void sessions.dispose(id);
+      }
       dispatchShell({ type: "close", id });
     },
-    [shell],
+    [shell, sessions],
+  );
+
+  /** Confirm "Stop and close": dispose the session, then close the tab. */
+  const confirmStopClose = useCallback(
+    async (id: string) => {
+      setConfirmClose(null);
+      await sessions.dispose(id);
+      dispatchShell({ type: "close", id });
+    },
+    [sessions],
+  );
+
+  /** CS-15 entry point: pods row → a `logs` activity in the bottom zone.
+   *  Dedupe (CS-18a) makes opening the same pod again focus the existing tab. */
+  const openLogs = useCallback(
+    (pod: PodRow) => {
+      const clusterId = liveActivity?.clusterId ?? pinned?.id;
+      if (clusterId == null) return;
+      dispatchShell({
+        type: "open",
+        request: {
+          kind: "logs",
+          clusterId,
+          namespace: pod.namespace,
+          target: logsTarget(pod.name),
+          zone: "bottom",
+        },
+      });
+    },
+    [liveActivity, pinned],
   );
 
   const onCloseAll = useCallback((zone: ZoneId) => {
@@ -1111,6 +1164,7 @@ export default function App() {
                 }
                 showNamespace={showNamespace}
                 density={density}
+                onOpenLogs={openLogs}
               />
             </div>
           )}
@@ -1126,6 +1180,11 @@ export default function App() {
    * the B96 guard placeholder (no entry point creates them in CS-18a).
    */
   const renderTabBody = (activity: Activity): ReactNode => {
+    // CS-15: session kinds render in ANY zone and are never stale — the
+    // stream stays pinned to the cluster it was opened on (UXR-1/UXR-14).
+    if (activity.kind === "logs") {
+      return <LogsView key={activity.id} activity={activity} sessions={sessions} />;
+    }
     if (activity.id === liveId) return renderPodsView();
     if (tabBadge(activity, windowClusterId).stale) {
       return (
@@ -1265,6 +1324,7 @@ export default function App() {
 
   const bottomVisible = shell.zones.bottom.visible && shell.zones.bottom.tabs.length > 0;
   const rightVisible = shell.zones.right.visible && shell.zones.right.tabs.length > 0;
+  const confirmActivity = confirmClose === null ? undefined : shell.activities[confirmClose];
 
   return (
     <div className="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto] bg-bg text-fg">
@@ -1434,6 +1494,50 @@ export default function App() {
           </>
         )}
       </footer>
+
+      {/* CS-15 (W5/W7 fallback): closing a LIVE session tab stops the stream
+          only after an explicit confirm; Cancel/Escape keep it running. */}
+      {confirmActivity !== undefined && (
+        <div
+          data-testid="confirm-stop-session"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Stop log stream"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setConfirmClose(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+        >
+          <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
+            <p className="font-medium text-fg">Stop streaming logs?</p>
+            <p className="mt-1 text-muted">
+              Closing this tab stops the log stream for{" "}
+              <span className="mono text-fg">
+                {podOfTarget(confirmActivity.target) ?? confirmActivity.target}
+              </span>
+              .
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                data-testid="confirm-cancel"
+                className="rounded border border-border bg-panel px-3 py-1 text-muted hover:text-fg"
+                onClick={() => setConfirmClose(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-stop"
+                className="rounded border border-err/40 bg-err/10 px-3 py-1 text-err hover:text-fg"
+                onClick={() => void confirmStopClose(confirmActivity.id)}
+              >
+                Stop and close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
