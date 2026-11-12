@@ -265,11 +265,11 @@ where
 fn timeout_message(timeout: Duration, plugin: Option<&str>, ctx: &str) -> String {
     let secs = timeout.as_secs() + u64::from(timeout.subsec_nanos() > 0);
     let what = match plugin {
-        Some(p) => format!("credentials from exec plugin `{p}`"),
+        Some(p) => format!("waiting for credentials from exec plugin `{p}`"),
         None => format!("building the client for context `{ctx}`"),
     };
     format!(
-        "timed out after {secs}s waiting for {what} — finish the browser/MFA login, then \
+        "timed out after {secs}s {what} — finish the browser/MFA login, then \
          Reconnect; plugins that prompt in a terminal cannot be answered by k8x: log in once in a \
          terminal first"
     )
