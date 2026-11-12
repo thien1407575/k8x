@@ -108,3 +108,26 @@ fn secretish_env_names_are_redacted() {
         }
     }
 }
+
+#[test]
+fn userinfo_with_slash_query_or_hash_is_still_masked() {
+    let pod = pod_from(json!({
+        "metadata": { "name": "api-1", "namespace": "web" },
+        "spec": { "containers": [{
+            "name": "app",
+            "image": "example/app:1",
+            "env": [
+                { "name": "REGISTRY", "value": format!("https://bot:ab/cd+{PW}==@registry.example.com/app") },
+                { "name": "MIRROR", "value": format!("https://bot:x?{PW}#y@mirror.example.com") }
+            ]
+        }]}
+    }));
+    let d = describe_of(&pod);
+    let json = serde_json::to_string(&d).expect("serialize");
+    assert!(!json.contains(PW), "credential leaked: {json}");
+    assert!(!json.contains("bot:ab"), "userinfo prefix leaked: {json}");
+    assert!(
+        json.contains("@registry.example.com/app"),
+        "host/path kept: {json}"
+    );
+}
