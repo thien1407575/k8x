@@ -16,6 +16,11 @@
  *   NOT start another `loadEvents` call — repeated Refreshes coalesce into
  *   exactly ONE follow-up load after the pending one settles (so the result
  *   is never stale). Retry keeps its behaviour above;
+ * - StrictMode-safe (CS-H1c L3): the unmount cleanup also resets the
+ *   in-flight bookkeeping, so React's dev double-mount starts a fresh load
+ *   instead of queueing behind the discarded first one — "Loading events…"
+ *   always settles (≤ 2 `loadEvents` calls per double mount); the in-flight
+ *   cap above is unchanged;
  * - `inspector-events-loading` ("Loading events…") only while the FIRST load
  *   is pending; on reload the previous list stays visible;
  * - error → `inspector-events-error` (k8s: `reason — hint`; other kinds:
@@ -124,10 +129,20 @@ export default function InspectorEvents({ clusterId, namespace, pod, loadEvents,
     }
   }, [load, reloadToken]);
 
-  // Unmount: drop any in-flight result (no state update after unmount).
+  // Unmount: drop any in-flight result (no state update after unmount) AND
+  // reset the in-flight bookkeeping (CS-H1c L3). React StrictMode (dev) runs
+  // this cleanup and then re-runs the effects on the SAME fiber: without the
+  // reset the re-run sees the discarded mount load as "still pending", only
+  // queues a reload, and the section stays on "Loading events…" forever.
+  // With the reset the re-mount starts a fresh load; the discarded result
+  // still never touches state or the bookkeeping (its req id no longer
+  // matches, so its handlers return before `settled`).
   useLayoutEffect(() => {
     return () => {
       reqRef.current++;
+      inFlightRef.current = false;
+      pendingReloadRef.current = false;
+      prevLoadRef.current = null;
     };
   }, []);
 
