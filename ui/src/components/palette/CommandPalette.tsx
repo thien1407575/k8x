@@ -64,6 +64,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import type { KindIndex } from "../../lib/discovery/kinds";
 import type { Keybinding } from "../../lib/commands/keybindings";
 import {
+  objectWanted,
   paletteItems,
   paletteNeeds,
   type KindsState,
@@ -72,7 +73,16 @@ import {
   type PaletteRequest,
   type PaletteScope,
 } from "../../lib/commands/palette";
-import type { ObjectList, ObjectListRequest } from "../../lib/commands/goto";
+import {
+  GOTO_DEBOUNCE_MS,
+  GOTO_MAX_LISTS,
+  nextObjectLoads,
+  objectListKey,
+  type ObjectList,
+  type ObjectListRequest,
+  type ObjectLoad,
+  type ObjectLoads,
+} from "../../lib/commands/goto";
 import type { RecentView } from "../../lib/commands/recent";
 import type { CommandDescriptor, CommandId } from "../../lib/commands/registry";
 
@@ -130,6 +140,10 @@ export default function CommandPalette({
   loadKinds,
   onRun,
   onClose,
+  loadObjects,
+  recent,
+  scope,
+  onTogglePin,
 }: CommandPaletteProps) {
   const uid = useId();
   const listboxId = `palette-list-${uid}`;
@@ -144,6 +158,78 @@ export default function CommandPalette({
   const nsPromise = useRef<Promise<{ names: string[]; truncated: boolean }> | null>(null);
   const kindsPromise = useRef<Promise<KindIndex> | null>(null);
 
+  // CS-16b — this mount's object loads. Refs mirror the state so timers and
+  // promise handlers always schedule against the CURRENT values; unmount
+  // drops pending timers and results (mountedRef).
+  const [loads, setLoads] = useState<ObjectLoads>(new Map());
+  const loadsRef = useRef<ObjectLoads>(new Map());
+  const startedRef = useRef(0);
+  const mountedRef = useRef(false);
+  const debouncedWantedRef = useRef<readonly ObjectListRequest[]>([]);
+  const loadObjectsRef = useRef(loadObjects);
+  loadObjectsRef.current = loadObjects;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // The lists the current text needs (empty when object search is off).
+  const wanted = useMemo(
+    () => (loadObjects === undefined ? [] : objectWanted({ text, kinds, currentNamespace, scope })),
+    [text, kinds, currentNamespace, scope, loadObjects],
+  );
+  // Debounce on the wanted KEYS only: typing another name never restarts
+  // the timer and never starts a request.
+  const wantedSignature = wanted.map((request) => objectListKey(request)).join("\u0000");
+
+  /** Start the next allowed requests for the current debounced wanted lists. */
+  function startNext(): void {
+    const loader = loadObjectsRef.current;
+    if (loader === undefined || !mountedRef.current) return;
+    const toStart = nextObjectLoads(debouncedWantedRef.current, loadsRef.current, startedRef.current);
+    if (toStart.length === 0) return;
+    const next = new Map(loadsRef.current);
+    for (const request of toStart) {
+      next.set(objectListKey(request), { request, state: "loading" });
+    }
+    startedRef.current += toStart.length;
+    loadsRef.current = next;
+    setLoads(next);
+    for (const request of toStart) {
+      const key = objectListKey(request);
+      // Deferred so a synchronous throw becomes a rejection (error state).
+      Promise.resolve()
+        .then(() => loader(request))
+        .then(
+          (list) => settle(key, { request, state: "ok", list }),
+          (err: unknown) => settle(key, { request, state: "error", reason: loaderReason(err) }),
+        );
+    }
+  }
+
+  /** A list settled: store it, then immediately start the next allowed ones. */
+  function settle(key: string, load: ObjectLoad): void {
+    if (!mountedRef.current) return;
+    const next = new Map(loadsRef.current);
+    next.set(key, load);
+    loadsRef.current = next;
+    setLoads(next);
+    startNext();
+  }
+
+  useEffect(() => {
+    if (loadObjects === undefined) return;
+    const timer = setTimeout(() => {
+      debouncedWantedRef.current = wanted;
+      startNext();
+    }, GOTO_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+    // Restart ONLY when the wanted keys change (see wantedSignature).
+  }, [wantedSignature]);
+
   const items = useMemo(
     () =>
       paletteItems({
@@ -157,8 +243,12 @@ export default function CommandPalette({
         currentNamespace,
         namespaces,
         kinds,
+        objects: loadObjects !== undefined ? loads : undefined,
+        objectsCapped: startedRef.current >= GOTO_MAX_LISTS,
+        recent,
+        scope,
       }),
-    [text, commands, isEnabled, keybindings, isMac, contexts, currentContext, currentNamespace, namespaces, kinds],
+    [text, commands, isEnabled, keybindings, isMac, contexts, currentContext, currentNamespace, namespaces, kinds, loadObjects, loads, recent, scope],
   );
 
   // Active = first actionable item; resets whenever the visible list changes
@@ -265,6 +355,14 @@ export default function CommandPalette({
       case "Enter":
         event.preventDefault();
         event.stopPropagation();
+        // CS-16b: Ctrl/Cmd+Enter pins/unpins the active item (palette stays
+        // open); without onTogglePin it behaves as plain Enter (CS-16a).
+        if ((event.ctrlKey || event.metaKey) && onTogglePin !== undefined) {
+          if (activeItem !== null && activeItem.request !== null) {
+            onTogglePin(activeItem.request);
+          }
+          return;
+        }
         runItem(activeItem);
         return;
       case "Escape":

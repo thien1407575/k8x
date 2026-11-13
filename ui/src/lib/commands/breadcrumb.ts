@@ -30,6 +30,7 @@
  *   object search among that namespace's pods).
  * Texts are cluster data — the component renders them as text only.
  */
+import { parseGvrKey } from "../discovery/kinds";
 import type { Activity } from "../shell/activity";
 import type { PaletteRequest } from "./palette";
 
@@ -37,9 +38,46 @@ export type CrumbLevel = "cluster" | "namespace" | "kind" | "name";
 
 export type Crumb = { level: CrumbLevel; text: string; request: PaletteRequest };
 
-// Stub (CS-16b [red]) — the implementer replaces the body.
 export function breadcrumbOf(activity: Activity | null, windowContext: string | null): Crumb[] {
-  void activity;
-  void windowContext;
-  return [];
+  if (windowContext === null) return [];
+  const crumbs: Crumb[] = [
+    { level: "cluster", text: windowContext, request: { id: "workbench.switchContext", args: {} } },
+  ];
+  if (activity === null || activity.clusterId !== windowContext) return crumbs;
+  const nsText = activity.namespace === "*" ? "all namespaces" : activity.namespace;
+  const kindCrumb = (): Crumb => ({
+    level: "kind",
+    text: "pods",
+    request: { id: "workbench.showPalette", args: { text: "", namespace: activity.namespace } },
+  });
+  if (activity.kind === "workloads") {
+    crumbs.push({ level: "namespace", text: nsText, request: { id: "workbench.switchNamespace", args: {} } });
+    crumbs.push(kindCrumb());
+    return crumbs;
+  }
+  if (activity.kind === "resources") {
+    const gvr = parseGvrKey(activity.target);
+    if (gvr === null) return crumbs;
+    crumbs.push({
+      level: "namespace",
+      text: nsText,
+      request: { id: "workbench.showPalette", args: { text: ":ns ", gvr: activity.target } },
+    });
+    crumbs.push({
+      level: "kind",
+      text: gvr.resource,
+      request: { id: "workbench.showPalette", args: { text: "", namespace: activity.namespace } },
+    });
+    return crumbs;
+  }
+  if ((activity.kind === "inspector" || activity.kind === "logs") && activity.target.startsWith("pod/")) {
+    crumbs.push({ level: "namespace", text: nsText, request: { id: "workbench.switchNamespace", args: {} } });
+    crumbs.push(kindCrumb());
+    crumbs.push({
+      level: "name",
+      text: activity.target.slice("pod/".length),
+      request: { id: "workbench.showPalette", args: { text: `:pods -n ${activity.namespace} ` } },
+    });
+  }
+  return crumbs;
 }

@@ -15,14 +15,27 @@
  * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md;
  * CS-16b additions: openspec/changes/cs-16b-resource-goto/design.md §palette.ts.
  */
-import { searchKinds, type KindIndex } from "../discovery/kinds";
-import type { ObjectListRequest, ObjectLoads, ObjectQuery } from "./goto";
+import { resolveResource, searchKinds, type KindIndex } from "../discovery/kinds";
+import {
+  GOTO_KIND_HITS,
+  GOTO_MAX_KIND_MATCHES,
+  GOTO_MAX_OBJECT_ITEMS,
+  GOTO_MIN_QUERY,
+  objectListKey,
+  objectRequests,
+  parseGoto,
+  type ObjectEntry,
+  type ObjectListRequest,
+  type ObjectLoads,
+  type ObjectQuery,
+} from "./goto";
 import { parseJump } from "./jump";
 import type { RecentView } from "./recent";
 import { keybindingLabel, type Keybinding } from "./keybindings";
 import type { CommandDescriptor, CommandId } from "./registry";
 import {
   DNS1123_LABEL_PATTERN,
+  DNS1123_SUBDOMAIN_PATTERN,
   validateArgs,
   type ArgsSchema,
   type CommandArgs,
@@ -120,6 +133,7 @@ export function paletteNeeds(text: string): { namespaces: boolean; kinds: boolea
     const ast = parseJump(text);
     if (ast !== null && ast.kind === "namespace") return { namespaces: true, kinds: false };
     if (ast !== null && ast.kind === "resource") return { namespaces: false, kinds: true };
+    if (ast !== null && ast.kind === "object") return { namespaces: false, kinds: true };
   }
   return { namespaces: false, kinds: false };
 }
@@ -131,7 +145,15 @@ export function paletteNeeds(text: string): { namespaces: boolean; kinds: boolea
  * `paletteItems`); command mode → `null`.
  */
 export function objectQueryOf(text: string): ObjectQuery | null {
-  void text;
+  const mode = paletteMode(text);
+  if (mode === "jump") {
+    const ast = parseJump(text);
+    return ast !== null && ast.kind === "object" ? ast.query : null;
+  }
+  if (mode === "kinds") {
+    const parsed = parseGoto(text, "plain");
+    return parsed !== null && parsed.ok ? parsed.query : null;
+  }
   return null;
 }
 
@@ -145,8 +167,25 @@ export function objectQueryOf(text: string): ObjectQuery | null {
 export function objectWanted(
   input: Pick<PaletteInput, "text" | "kinds" | "currentNamespace" | "scope">,
 ): ObjectListRequest[] {
-  void input;
-  return [];
+  const raw = objectQueryOf(input.text);
+  if (raw === null) return [];
+  const index = input.kinds.state === "ok" ? input.kinds.index : null;
+  const query = refineObjectQuery(raw, index);
+  const namespace = input.scope?.namespace ?? input.currentNamespace;
+  return objectRequests(query, index, namespace);
+}
+
+/**
+ * A flagged single word that RESOLVES to a kind is a kind query with no name
+ * (B44: `deploy -n checkout` lists the deployments of `checkout`). Bare words
+ * keep the dual kind + name search; without discovery nothing is refined.
+ */
+function refineObjectQuery(query: ObjectQuery, index: KindIndex | null): ObjectQuery {
+  if (query.kindToken !== null || query.bare || query.exact || query.name === "" || index === null) {
+    return query;
+  }
+  if (resolveResource(index, query.name).length === 0) return query;
+  return { ...query, kindToken: query.name.toLowerCase(), name: "" };
 }
 
 /**
@@ -220,7 +259,7 @@ export function paletteItems(input: PaletteInput): PaletteItem[] {
   } else if (mode === "jump") {
     items = jumpItems(input);
   } else {
-    items = kindItems(input, input.text.trim());
+    items = kindsModeItems(input);
   }
   // Cap every list; keys stay unique even with duplicate cluster names.
   const seen = new Set<string>();
@@ -302,8 +341,7 @@ function jumpItems(input: PaletteInput): PaletteItem[] {
   if (ast.kind === "error") return [inert("error", ast.message)];
   if (ast.kind === "context") return contextItems(input, ast.name ?? "");
   if (ast.kind === "namespace") return namespaceItems(input, ast.name ?? "");
-  // CS-16b [red] stub: object jumps render nothing until implemented.
-  if (ast.kind === "object") return [];
+  if (ast.kind === "object") return objectItems(input, ast.query);
   return kindItems(input, ast.token);
 }
 
@@ -330,6 +368,13 @@ function namespaceItems(input: PaletteInput, query: string): PaletteItem[] {
   if (!input.isEnabled("workbench.switchNamespace")) {
     return [inert("connect", "Connect to a cluster first")];
   }
+  // CS-16b scope: a breadcrumb `:ns ` on a resources tab reopens THE SAME
+  // KIND in the chosen namespace (never the Pods tab — design deviation 6).
+  const scopeGvr = input.scope?.gvr ?? null;
+  const nsRequest = (namespace: string): PaletteRequest =>
+    scopeGvr !== null && scopeGvr !== "v1/pods"
+      ? { id: "view.showResource", args: { gvr: scopeGvr, namespace } }
+      : { id: "workbench.switchNamespace", args: { namespace } };
   const items: PaletteItem[] = [];
   const list = input.namespaces;
   if (query === "" || query === "*") {
@@ -338,7 +383,7 @@ function namespaceItems(input: PaletteInput, query: string): PaletteItem[] {
       label: "All namespaces",
       detail: "*",
       keybinding: null,
-      request: { id: "workbench.switchNamespace", args: { namespace: "*" } },
+      request: nsRequest("*"),
       fill: null,
     });
   }
@@ -354,7 +399,7 @@ function namespaceItems(input: PaletteInput, query: string): PaletteItem[] {
         label: name,
         detail: name === input.currentNamespace ? "current" : "",
         keybinding: null,
-        request: { id: "workbench.switchNamespace", args: { namespace: name } },
+        request: nsRequest(name),
         fill: null,
       });
     }
@@ -368,7 +413,7 @@ function namespaceItems(input: PaletteInput, query: string): PaletteItem[] {
         label: `Use namespace ${query}`,
         detail: "",
         keybinding: null,
-        request: { id: "workbench.switchNamespace", args: { namespace: query } },
+        request: nsRequest(query),
         fill: null,
       });
     }
@@ -390,21 +435,41 @@ function kindItems(input: PaletteInput, token: string): PaletteItem[] {
   if (!input.isEnabled("view.showResource")) {
     return [inert("connect", "Connect to a cluster first")];
   }
-  const items: PaletteItem[] = [];
+  const { hits, status } = kindHits(input, token, MAX_PALETTE_ITEMS);
+  const items = [...hits];
+  if (status !== null) {
+    items.push(status);
+  } else if (input.kinds.state === "ok" && items.length === 0) {
+    items.push(inert("kinds:none", "No resource type matches"));
+  }
+  return items;
+}
+
+/** Kind hits (no status row) + the kinds status row, if any (CS-16b scope aware). */
+function kindHits(
+  input: PaletteInput,
+  token: string,
+  limit: number,
+): { hits: PaletteItem[]; status: PaletteItem | null } {
+  const hits: PaletteItem[] = [];
   const seen = new Set<string>();
+  const scopeNs = input.scope?.namespace ?? null;
   const pushKind = (gvr: string, label: string, detail: string, request: PaletteRequest): void => {
     if (seen.has(gvr)) return;
     seen.add(gvr);
-    items.push({ key: `kind:${gvr}`, label, detail, keybinding: null, request, fill: null });
+    hits.push({ key: `kind:${gvr}`, label, detail, keybinding: null, request, fill: null });
   };
   const pushPods = (): void => {
-    pushKind("v1/pods", "Pod", "v1 · namespaced", { id: "view.showWorkloads", args: {} });
+    pushKind("v1/pods", "Pod", "v1 · namespaced", {
+      id: "view.showWorkloads",
+      args: scopeNs !== null ? { namespace: scopeNs } : {},
+    });
   };
   // Pod aliases resolve without waiting for discovery.
   if (POD_ALIASES.includes(token)) pushPods();
   const state = input.kinds;
   if (state.state === "ok") {
-    for (const entry of searchKinds(state.index, token, MAX_PALETTE_ITEMS)) {
+    for (const entry of searchKinds(state.index, token, limit)) {
       if (entry.key === "v1/pods") {
         pushPods();
         continue;
@@ -413,17 +478,325 @@ function kindItems(input: PaletteInput, token: string): PaletteItem[] {
         entry.info.group === "" ? entry.info.version : `${entry.info.group}/${entry.info.version}`;
       const detail = `${version} · ${entry.info.namespaced ? "namespaced" : "cluster"}`;
       const args: CommandArgs = entry.info.namespaced
-        ? { gvr: entry.key }
+        ? scopeNs !== null
+          ? { gvr: entry.key, namespace: scopeNs }
+          : { gvr: entry.key }
         : { gvr: entry.key, namespace: "*" };
       pushKind(entry.key, entry.label, detail, { id: "view.showResource", args });
     }
   }
+  let status: PaletteItem | null = null;
   if (state.state === "idle" || state.state === "loading") {
-    items.push(inert("kinds:loading", "Loading resource types…"));
+    status = inert("kinds:loading", "Loading resource types…");
   } else if (state.state === "error") {
-    items.push(inert("kinds:error", `Can't load resource types — ${state.reason}`));
-  } else if (state.state === "ok" && items.length === 0) {
-    items.push(inert("kinds:none", "No resource type matches"));
+    status = inert("kinds:error", `Can't load resource types — ${state.reason}`);
+  }
+  return { hits, status };
+}
+
+// ---------------------------------------------------------------------------
+// CS-16b — go-to objects, pasted paths, recent + pinned.
+// ---------------------------------------------------------------------------
+
+/** Kinds mode: grammar errors, recent on empty, object queries, CS-16a kinds. */
+function kindsModeItems(input: PaletteInput): PaletteItem[] {
+  const text = input.text.trim();
+  const parsed = parseGoto(text, "plain");
+  if (parsed !== null && !parsed.ok) return [inert("error", parsed.message)];
+  if (parsed === null) {
+    // Empty text or a resource-type search (gvr key) → CS-16a kinds list.
+    if (text === "" && input.recent !== undefined && input.isEnabled("view.showResource")) {
+      return [...recentItems(input.recent), ...kindItems(input, "")];
+    }
+    return kindItems(input, text);
+  }
+  return objectItems(input, parsed.query);
+}
+
+function recentItems(view: RecentView): PaletteItem[] {
+  const items: PaletteItem[] = [];
+  for (const entry of view.pinned) {
+    items.push({
+      key: `pin:${entry.key}`,
+      label: entry.label,
+      detail: entry.detail === "" ? "pinned" : `pinned · ${entry.detail}`,
+      keybinding: null,
+      request: entry.request,
+      fill: null,
+    });
+  }
+  for (const entry of view.recent) {
+    items.push({
+      key: `recent:${entry.key}`,
+      label: entry.label,
+      detail: entry.detail,
+      keybinding: null,
+      request: entry.request,
+      fill: null,
+    });
   }
   return items;
+}
+
+/** Non-exact and exact object queries (kinds mode and `object` jumps). */
+function objectItems(input: PaletteInput, rawQuery: ObjectQuery): PaletteItem[] {
+  const index = input.kinds.state === "ok" ? input.kinds.index : null;
+  const query = refineObjectQuery(rawQuery, index);
+  if (query.exact) {
+    if (!input.isEnabled("view.showResource")) {
+      return [inert("connect", "Connect to a cluster first")];
+    }
+    return exactItems(input, query);
+  }
+  // A bare word without object search (or too short) is exactly CS-16a.
+  if (query.bare && (input.objects === undefined || query.name.length < GOTO_MIN_QUERY)) {
+    return kindItems(input, query.name);
+  }
+  if (input.objects === undefined) {
+    return [inert("objects:off", "Object search is not available")];
+  }
+  if (!input.isEnabled("view.showResource")) {
+    return [inert("connect", "Connect to a cluster first")];
+  }
+  const wanted = objectWanted(input);
+  if (query.bare) {
+    // ≤ GOTO_KIND_HITS kind hits first, then object hits, then status rows
+    // (kinds loading/error before object status). `kinds:none` is dropped —
+    // objects may still match.
+    const { hits, status } = kindHits(input, query.name, GOTO_KIND_HITS);
+    const objHits = objectHitItems(input, query, wanted);
+    const items = [...hits.slice(0, GOTO_KIND_HITS), ...objHits];
+    if (status !== null) items.push(status);
+    items.push(...objectStatusRows(input, query, wanted, objHits.length));
+    return items;
+  }
+  // Kind-qualified or flagged query.
+  if (query.kindToken !== null && !POD_ALIASES.includes(query.kindToken)) {
+    const state = input.kinds;
+    if (state.state === "idle" || state.state === "loading") {
+      return [inert("kinds:loading", "Loading resource types…")];
+    }
+    if (state.state === "error") {
+      return [inert("kinds:error", `Can't load resource types — ${state.reason}`)];
+    }
+    if (resolveResource(state.index, query.kindToken).length === 0) {
+      return [inert("kinds:none", "No resource type matches")];
+    }
+  }
+  const objHits = objectHitItems(input, query, wanted);
+  const items = [...objHits];
+  if (query.kindToken === null) {
+    // Flagged query without a kind while discovery is not ready: pod hits
+    // plus the kinds status row (design-review ruling 1).
+    const state = input.kinds;
+    if (state.state === "idle" || state.state === "loading") {
+      items.push(inert("kinds:loading", "Loading resource types…"));
+    } else if (state.state === "error") {
+      items.push(inert("kinds:error", `Can't load resource types — ${state.reason}`));
+    }
+  }
+  items.push(...objectStatusRows(input, query, wanted, objHits.length));
+  return items;
+}
+
+/** Pasted `kind/name` / `ctx/ns/kind/name` — open directly, no list. */
+function exactItems(input: PaletteInput, query: ObjectQuery): PaletteItem[] {
+  const context = query.context;
+  if (context !== null && context !== input.currentContext) {
+    // DECISIONS #34: only the USER's context switch — never a chained open.
+    if (input.contexts.includes(context)) {
+      return [
+        {
+          key: `ctx:${context}`,
+          label: `Switch to context ${context}`,
+          detail: "then paste again",
+          keybinding: null,
+          request: { id: "workbench.switchContext", args: { context } },
+          fill: null,
+        },
+      ];
+    }
+    return [inert("goto:context", "Unknown context")];
+  }
+  const ns = query.namespace ?? input.scope?.namespace ?? input.currentNamespace;
+  const kindToken = query.kindToken ?? "";
+  if (POD_ALIASES.includes(kindToken)) {
+    // Pods open the inspector — no discovery needed.
+    if (ns === null || ns === "*") {
+      return [inert("goto:ns", "Add -n <namespace> to open a pod")];
+    }
+    if (!isPodName(query.name)) {
+      return [inert("goto:invalid", "Not a valid pod name")];
+    }
+    return [
+      {
+        key: "goto:v1/pods",
+        label: query.name,
+        detail: `Pod · ${ns}`,
+        keybinding: null,
+        request: { id: "resource.openInspector", args: { namespace: ns, name: query.name } },
+        fill: null,
+      },
+    ];
+  }
+  const state = input.kinds;
+  if (state.state === "idle" || state.state === "loading") {
+    return [inert("kinds:loading", "Loading resource types…")];
+  }
+  if (state.state === "error") {
+    return [inert("kinds:error", `Can't load resource types — ${state.reason}`)];
+  }
+  const matches = resolveResource(state.index, kindToken).slice(0, GOTO_MAX_KIND_MATCHES);
+  if (matches.length === 0) return [inert("kinds:none", "No resource type matches")];
+  return matches.map((entry): PaletteItem => {
+    if (!entry.info.namespaced) {
+      return {
+        key: `goto:${entry.key}`,
+        label: query.name,
+        detail: `${entry.label} · cluster`,
+        keybinding: null,
+        request: { id: "view.showResource", args: { gvr: entry.key, namespace: "*", select: query.name } },
+        fill: null,
+      };
+    }
+    if (ns === null) return inert("goto:ns", "Add -n <namespace>");
+    const nsText = ns === "*" ? "all namespaces" : ns;
+    return {
+      key: `goto:${entry.key}`,
+      label: query.name,
+      detail: `${entry.label} · ${nsText}`,
+      keybinding: null,
+      request: { id: "view.showResource", args: { gvr: entry.key, namespace: ns, select: query.name } },
+      fill: null,
+    };
+  });
+}
+
+/** Object hits from the settled `ok` lists of `wanted` (≤ GOTO_MAX_OBJECT_ITEMS). */
+function objectHitItems(
+  input: PaletteInput,
+  query: ObjectQuery,
+  wanted: readonly ObjectListRequest[],
+): PaletteItem[] {
+  const loads = input.objects;
+  if (loads === undefined) return [];
+  const index = input.kinds.state === "ok" ? input.kinds.index : null;
+  const rows: { score: number; order: number; entry: ObjectEntry }[] = [];
+  const seen = new Set<string>();
+  wanted.forEach((request, order) => {
+    const load = loads.get(objectListKey(request));
+    if (load === undefined || load.state !== "ok") return;
+    for (const entry of load.list.entries) {
+      const score = query.name === "" ? 0 : fuzzyScore(query.name, entry.name);
+      if (score === null) continue;
+      const dedupe = JSON.stringify([entry.gvr, entry.namespace, entry.name]);
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      rows.push({ score, order, entry });
+    }
+  });
+  // Score desc → wanted order → namespace → name (code units, no locale).
+  rows.sort((a, b) => {
+    if (a.score !== b.score) return b.score - a.score;
+    if (a.order !== b.order) return a.order - b.order;
+    const ans = a.entry.namespace ?? "";
+    const bns = b.entry.namespace ?? "";
+    if (ans !== bns) return ans < bns ? -1 : 1;
+    if (a.entry.name !== b.entry.name) return a.entry.name < b.entry.name ? -1 : 1;
+    return 0;
+  });
+  return rows.slice(0, GOTO_MAX_OBJECT_ITEMS).map(({ entry }): PaletteItem => {
+    const kindLabel =
+      entry.gvr === "v1/pods"
+        ? "Pod"
+        : (index?.byKey.get(entry.gvr)?.label ?? resourceSegmentOf(entry.gvr));
+    const parts = [kindLabel];
+    if (entry.namespace !== null) parts.push(entry.namespace);
+    if (entry.status !== "") parts.push(entry.status);
+    const request: PaletteRequest =
+      entry.gvr === "v1/pods"
+        ? { id: "resource.openInspector", args: { namespace: entry.namespace ?? "", name: entry.name } }
+        : {
+            id: "view.showResource",
+            args: { gvr: entry.gvr, namespace: entry.namespace ?? "*", select: entry.name },
+          };
+    return {
+      key: `obj:${JSON.stringify([entry.gvr, entry.namespace, entry.name])}`,
+      label: entry.name,
+      detail: parts.join(" · "),
+      keybinding: null,
+      request,
+      fill: null,
+    };
+  });
+}
+
+/** Status rows after the hits: loading/capped → per-kind errors → truncated → none. */
+function objectStatusRows(
+  input: PaletteInput,
+  query: ObjectQuery,
+  wanted: readonly ObjectListRequest[],
+  hitCount: number,
+): PaletteItem[] {
+  if (wanted.length === 0) {
+    const ns = query.namespace ?? input.scope?.namespace ?? input.currentNamespace;
+    return [ns === null ? inert("objects:ns", "Add -n <namespace>") : inert("objects:none", "No object matches")];
+  }
+  const loads = input.objects;
+  let pending = false;
+  let truncated = false;
+  let settled = true;
+  const errors: PaletteItem[] = [];
+  const erroredGvrs = new Set<string>();
+  for (const request of wanted) {
+    const load = loads?.get(objectListKey(request));
+    if (load === undefined || load.state === "loading") {
+      pending = true;
+      settled = false;
+      continue;
+    }
+    if (load.state === "error") {
+      if (!erroredGvrs.has(request.gvr)) {
+        erroredGvrs.add(request.gvr);
+        errors.push(
+          inert(`objects:error:${request.gvr}`, `Can't list ${resourceSegmentOf(request.gvr)} — ${load.reason}`),
+        );
+      }
+      continue;
+    }
+    if (load.list.truncated) truncated = true;
+  }
+  const rows: PaletteItem[] = [];
+  if (pending) {
+    rows.push(
+      input.objectsCapped === true
+        ? inert("objects:capped", "Search limit reached — reopen the palette to search more")
+        : inert("objects:loading", "Searching objects…"),
+    );
+  }
+  rows.push(...errors);
+  if (truncated) {
+    rows.push(inert("objects:truncated", "Some lists are cut at 200 rows — narrow with -n or a kind"));
+  }
+  if (settled && hitCount === 0) rows.push(inert("objects:none", "No object matches"));
+  return rows;
+}
+
+/** Last segment of a gvr key (`apps/v1/deployments` → `deployments`). */
+function resourceSegmentOf(gvr: string): string {
+  return gvr.split("/").pop() ?? gvr;
+}
+
+/** DNS-1123 subdomain check reusing the frozen validator + pattern. */
+const POD_NAME_SCHEMA: ArgsSchema = {
+  type: "object",
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: 253, pattern: DNS1123_SUBDOMAIN_PATTERN },
+  },
+  required: ["name"],
+  additionalProperties: false,
+};
+
+function isPodName(value: string): boolean {
+  return validateArgs(POD_NAME_SCHEMA, { name: value }).ok;
 }

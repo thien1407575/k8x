@@ -190,6 +190,7 @@ export default function ResourceTable({
   discover = discoverResources,
   viewportHeight = 600,
   now = Date.now,
+  select = null,
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -387,6 +388,42 @@ export default function ResourceTable({
       ),
   });
 
+  // ---- go-to select (CS-16b) --------------------------------------------------
+  // A token is PENDING until applied once in this mount; a new token makes it
+  // pending again. While pending, each change of the displayed rows gets ONE
+  // animation frame to find the row (design ruling 8: the palette restores
+  // focus synchronously on close — this deferred focus lands after it).
+  const [appliedToken, setAppliedToken] = useState<number | null>(null);
+  const pendingSelect = select !== null && select.token !== appliedToken ? select : null;
+  const selectMatchIndex =
+    pendingSelect === null
+      ? -1
+      : displayed.findIndex(
+          (r) =>
+            r.name === pendingSelect.name &&
+            (pendingSelect.namespace === null || r.namespace === pendingSelect.namespace),
+        );
+  useEffect(() => {
+    if (pendingSelect === null) return;
+    const frame = window.requestAnimationFrame(() => {
+      const index = displayed.findIndex(
+        (r) =>
+          r.name === pendingSelect.name &&
+          (pendingSelect.namespace === null || r.namespace === pendingSelect.namespace),
+      );
+      if (index < 0) return; // stays pending — a later page may bring the row
+      setSelectedKey(rowKey(displayed[index]));
+      try {
+        virtualizer.scrollToIndex(index, { align: "auto" });
+      } catch {
+        // jsdom has no layout — the selection still applies.
+      }
+      scrollRef.current?.focus();
+      setAppliedToken(pendingSelect.token);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pendingSelect, displayed, appliedToken]);
+
   // ---- keys -------------------------------------------------------------------
   /** View-local keys on the root: `/` focus filter, `r` Refresh. */
   const onViewKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
@@ -448,6 +485,7 @@ export default function ResourceTable({
   const serverError = errorView !== null && errorView.kind === "selector" ? (errorView.lines[0] ?? null) : null;
   const missingColumns = table === null ? [] : missingFilterColumns(appliedPlan.terms, table.columns);
   const gate = loadMoreGate(load);
+  const selectSettled = load.phase === "ready" && load.pending === null && !wantsAutoPage(load);
   const loaded = table === null ? 0 : table.rows.length;
   const shown = displayed.length;
   const countText = shown < loaded ? `${shown} of ${loaded} rows` : loaded === 1 ? "1 row" : `${loaded} rows`;
@@ -640,6 +678,12 @@ export default function ResourceTable({
       {missingColumns.length > 0 && (
         <div data-testid="resource-filter-note" role="status" className="text-xs text-muted">
           No column named {missingColumns.join(", ")} in this table — that condition matches nothing
+        </div>
+      )}
+
+      {pendingSelect !== null && selectSettled && selectMatchIndex < 0 && (
+        <div data-testid="resource-select-missing" role="status" className="text-xs text-muted">
+          {pendingSelect.name} is not in the loaded rows
         </div>
       )}
 
