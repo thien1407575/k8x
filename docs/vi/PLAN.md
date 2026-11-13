@@ -9,6 +9,7 @@
 ---
 
 ## 0. TL;DR
+> **Cập nhật 2026-11-13 (DECISIONS #33):** k8x **không tự viết agent** — dùng agent có sẵn của user (OpenCode/Claude Code/Codex/Gemini CLI) qua **k8x MCP server** (cluster tools read-only + **app-control tools** điều khiển app đang chạy qua command registry) + **agent skill pack** + **ACP host** (nhúng agent của user vào chat panel). Bỏ `k8x-agent`/`LlmProvider`/rig/BYOM/RAG/MCP client trong app. CS-19 + CS-20 làm **ngay sau P1**. Các mục dưới mô tả agent tự viết chỉ còn giá trị tham khảo.
 
 k8x là **IDE desktop đa nền tảng (Windows / macOS / Linux) để quản lý nhiều cluster Kubernetes**, viết bằng Rust, có **AI agent tích hợp** và **hỗ trợ MCP hai chiều**:
 
@@ -130,6 +131,7 @@ k8x là **IDE desktop đa nền tảng (Windows / macOS / Linux) để quản l�
 - Cache discovery + OpenAPI theo cluster, TTL + invalidate khi CRD thay đổi.
 
 ### ADR-004 — MCP hai chiều, dùng `rmcp`
+> **Cập nhật 2026-11-13 (DECISIONS #33):** k8x **không tự viết agent** — dùng agent có sẵn của user (OpenCode/Claude Code/Codex/Gemini CLI) qua **k8x MCP server** (cluster tools read-only + **app-control tools** điều khiển app đang chạy qua command registry) + **agent skill pack** + **ACP host** (nhúng agent của user vào chat panel). Bỏ `k8x-agent`/`LlmProvider`/rig/BYOM/RAG/MCP client trong app. CS-19 + CS-20 làm **ngay sau P1**. Các mục dưới mô tả agent tự viết chỉ còn giá trị tham khảo.
 
 - Server: `k8x mcp serve --stdio|--http`, tool/resource/prompt; mặc định read-only; destructive cần flag + policy.
 - Client: manager kết nối MCP server ngoài, namespacing tool (`server.tool`), health check, reconnect.
@@ -143,6 +145,7 @@ k8x là **IDE desktop đa nền tảng (Windows / macOS / Linux) để quản l�
 - Dữ liệu cluster là **untrusted input** với LLM (chống prompt injection từ label/annotation/log).
 
 ### ADR-006 — Stack AI: `rig` cho provider, tự viết agent loop
+> **Cập nhật 2026-11-13 (DECISIONS #33):** k8x **không tự viết agent** — dùng agent có sẵn của user (OpenCode/Claude Code/Codex/Gemini CLI) qua **k8x MCP server** (cluster tools read-only + **app-control tools** điều khiển app đang chạy qua command registry) + **agent skill pack** + **ACP host** (nhúng agent của user vào chat panel). Bỏ `k8x-agent`/`LlmProvider`/rig/BYOM/RAG/MCP client trong app. CS-19 + CS-20 làm **ngay sau P1**. Các mục dưới mô tả agent tự viết chỉ còn giá trị tham khảo.
 
 > **Cập nhật 2026-11-09 (DECISIONS #3):** `rig` là ứng viên chính nhưng **chưa khóa** — P0–P2 chỉ dùng trait `LlmProvider` nội bộ; chốt lib bằng spike đầu P3.
 
@@ -368,6 +371,7 @@ pub enum ClusterEvent { Connected, Disconnected, ResourceChanged(ResourceDelta),
 - Resource priority/alias (như k9s) để command palette và `:pods` hoạt động.
 
 ### 5.4 `k8x-agent`
+> **Cập nhật 2026-11-13 (DECISIONS #33):** k8x **không tự viết agent** — dùng agent có sẵn của user (OpenCode/Claude Code/Codex/Gemini CLI) qua **k8x MCP server** (cluster tools read-only + **app-control tools** điều khiển app đang chạy qua command registry) + **agent skill pack** + **ACP host** (nhúng agent của user vào chat panel). Bỏ `k8x-agent`/`LlmProvider`/rig/BYOM/RAG/MCP client trong app. CS-19 + CS-20 làm **ngay sau P1**. Các mục dưới mô tả agent tự viết chỉ còn giá trị tham khảo.
 
 ```rust
 #[async_trait::async_trait]
@@ -420,6 +424,7 @@ Xem mục 8.
 ---
 
 ## 6. Tính năng theo giai đoạn
+> **Cập nhật 2026-11-13 (DECISIONS #33):** k8x **không tự viết agent** — dùng agent có sẵn của user (OpenCode/Claude Code/Codex/Gemini CLI) qua **k8x MCP server** (cluster tools read-only + **app-control tools** điều khiển app đang chạy qua command registry) + **agent skill pack** + **ACP host** (nhúng agent của user vào chat panel). Bỏ `k8x-agent`/`LlmProvider`/rig/BYOM/RAG/MCP client trong app. CS-19 + CS-20 làm **ngay sau P1**. Các mục dưới mô tả agent tự viết chỉ còn giá trị tham khảo.
 
 > Breakdown thành lát cắt OpenSpec cho subagent: **[`TASKS.md`](./TASKS.md)** (CS-01…CS-14 + dependency graph).
 
@@ -444,6 +449,7 @@ Xem mục 8.
 ---
 
 ## 7. AI agent — thiết kế chi tiết
+> **Cập nhật 2026-11-13 (DECISIONS #33):** k8x **không tự viết agent** — dùng agent có sẵn của user (OpenCode/Claude Code/Codex/Gemini CLI) qua **k8x MCP server** (cluster tools read-only + **app-control tools** điều khiển app đang chạy qua command registry) + **agent skill pack** + **ACP host** (nhúng agent của user vào chat panel). Bỏ `k8x-agent`/`LlmProvider`/rig/BYOM/RAG/MCP client trong app. CS-19 + CS-20 làm **ngay sau P1**. Các mục dưới mô tả agent tự viết chỉ còn giá trị tham khảo.
 
 ### 7.1 Năng lực
 

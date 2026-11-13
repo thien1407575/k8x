@@ -1,6 +1,7 @@
 # k8x — Tài liệu kiến trúc
 
 > **Trạng thái:** Draft v0.2 · **Ngày:** 2026-11-09 (v0.2: gỡ cycle `k8x-agent`↔`k8x-mcp`, thêm `k8x-intent`/`k8x-term`/`k8x-plugin-host`, đồng bộ DECISIONS #3 + mục E, Channel streaming, layout theo cluster)
+> **Cập nhật 2026-11-13 (DECISIONS #33):** k8x **không tự viết agent** — dùng agent có sẵn của user (OpenCode/Claude Code/Codex/Gemini CLI) qua **k8x MCP server** (cluster tools read-only + **app-control tools** điều khiển app đang chạy qua command registry) + **agent skill pack** + **ACP host** (nhúng agent của user vào chat panel). Bỏ `k8x-agent`/`LlmProvider`/rig/BYOM/RAG/MCP client trong app. CS-19 + CS-20 làm **ngay sau P1**. Các mục dưới mô tả agent tự viết chỉ còn giá trị tham khảo.
 > **Nguồn quyết định:** [`DECISIONS.md`](./DECISIONS.md) (ưu tiên khi mâu thuẫn) · [`PLAN.md`](./PLAN.md) (ADR-001…010) · [`PRINCIPLES.md`](./PRINCIPLES.md) · [`research/`](./research/)
 > **Demo thiết kế UI:** [`design/k8x-ui-demo.html`](./design/k8x-ui-demo.html) (mở bằng browser)
 >

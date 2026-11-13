@@ -1,7 +1,7 @@
 # k8x — Agent instructions
 
 k8x is a cross-platform (Windows/macOS/Linux) desktop IDE for managing Kubernetes clusters.
-Rust workspace (`crates/*`) + Tauri 2 + React/TypeScript (`ui/`). AI-agent native: MCP (server+client) and ACP.
+Rust workspace (`crates/*`) + Tauri 2 + React/TypeScript (`ui/`). AI-agent native via the user's own agents: k8x MCP server (cluster + app-control tools) + agent skill pack + ACP host — no in-app agent (DECISIONS #33).
 
 **Start here:** read [`docs/agent/00-rules.md`](docs/agent/00-rules.md) before any work.
 
