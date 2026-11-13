@@ -17,11 +17,19 @@
 import type { PodUsageListArgs, WatchPodsArgs } from "../api";
 
 export function usageListArgsOf(watch: WatchPodsArgs): PodUsageListArgs {
-  void watch;
-  throw new Error("not implemented (CS-17 Step B)");
+  return {
+    clusterId: watch.clusterId,
+    // Rust rejects `allNamespaces` together with a namespace — never send both.
+    namespace: watch.allNamespaces ? null : (watch.namespace ?? null),
+    allNamespaces: watch.allNamespaces,
+    // An empty selector is "no selector" (the adapter never sends "").
+    labelSelector: watch.labelSelector || null,
+  };
 }
 
 export function usageScopeKey(args: PodUsageListArgs): string {
-  void args;
-  throw new Error("not implemented (CS-17 Step B)");
+  // JSON array encoding: every field takes part in the identity, and quoting
+  // makes it separator-safe — a `\0` (or any character) inside a value can
+  // never collide with the structure or with another field's content.
+  return JSON.stringify([args.clusterId, args.namespace, args.allNamespaces, args.labelSelector]);
 }

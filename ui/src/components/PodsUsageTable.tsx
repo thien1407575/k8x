@@ -24,10 +24,12 @@
  *   `Usage shown for <itemCount> pods only — the metrics list was truncated.`;
  * - notice / truncated note render ABOVE the table; nothing else changes.
  */
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import type { PodUsageListArgs } from "../lib/api";
+import { usageScopeKey } from "../lib/metrics/listScope";
+import { reasonLabel } from "../lib/metrics/usage";
 import { usePodUsageList, type LoadUsageList } from "../lib/metrics/usePodUsageList";
-import PodsTable from "./PodsTable";
+import PodsTable, { type PodsUsageColumns } from "./PodsTable";
 
 export type PodsUsageTableProps = Omit<ComponentProps<typeof PodsTable>, "usage"> & {
   /** Scope of the live subscription (`usageListArgsOf`); `null` = idle. */
@@ -45,6 +47,58 @@ export default function PodsUsageTable({
   ...tableProps
 }: PodsUsageTableProps) {
   const view = usePodUsageList(usageArgs, usageRefreshToken, loadUsageList);
-  void view;
-  return <PodsTable {...tableProps} />;
+  const scopeKey = usageArgs === null ? null : usageScopeKey(usageArgs);
+  // Q10: Dismiss hides the notice for the CURRENT scope only — a new scope
+  // (different key) shows it again when still applicable.
+  const [dismissedScope, setDismissedScope] = useState<string | null>(null);
+
+  // Q7: the columns appear only once this scope was EVER available, then stay
+  // (a later unavailable refresh shows `—` + reason per cell — no flicker).
+  // `elapsedMs` is recomputed every render (App re-renders each second).
+  const usage: PodsUsageColumns | undefined = view.everAvailable
+    ? {
+        state: view.state,
+        index: view.index,
+        elapsedMs: view.receivedAt === null ? 0 : Math.max(0, Date.now() - view.receivedAt),
+      }
+    : undefined;
+
+  const unavailable = view.state !== null && view.state.state === "unavailable" ? view.state : null;
+  const showNotice = !view.everAvailable && unavailable !== null && dismissedScope !== scopeKey;
+
+  return (
+    <>
+      {/* Notice + truncated note render ABOVE the table (focus order: Dismiss
+          is reachable before the grid). Text nodes only — never raw HTML. */}
+      {showNotice && unavailable !== null && (
+        <div
+          data-testid="pods-usage-notice"
+          role="status"
+          className="flex items-center gap-2 border-b border-border bg-bg2/50 px-3 py-1.5 text-xs text-muted"
+        >
+          <span>
+            {reasonLabel(unavailable.reason)} — {unavailable.hint}
+          </span>
+          <button
+            type="button"
+            data-testid="pods-usage-notice-dismiss"
+            onClick={() => setDismissedScope(scopeKey)}
+            className="ml-auto shrink-0 rounded border border-border px-2 py-0.5 hover:text-accent"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {usage !== undefined && view.truncated && (
+        <p
+          data-testid="pods-usage-truncated"
+          role="status"
+          className="border-b border-border bg-bg2/50 px-3 py-1.5 text-xs text-warn"
+        >
+          Usage shown for {view.itemCount} pods only — the metrics list was truncated.
+        </p>
+      )}
+      <PodsTable {...tableProps} usage={usage} />
+    </>
+  );
 }
