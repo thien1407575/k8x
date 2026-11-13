@@ -145,7 +145,7 @@ describe("usePodUsageList — automatic refresh (15 s floor)", () => {
     await flush(60_000);
     expect(load).toHaveBeenCalledTimes(1);
     await act(async () => first.resolve(available()));
-    await flush(16_000);
+    await flush(5_000);
     expect(load).toHaveBeenCalledTimes(2);
   });
 
