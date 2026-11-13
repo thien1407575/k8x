@@ -17,6 +17,7 @@
  *   for entries that carry `labels` only (others are absent from the map).
  */
 import type { PodLabels } from "../bindings";
+import { rowKey } from "./selection";
 
 /** Header text of the `--show-labels` column. */
 export const LABELS_HEADER = "Labels";
@@ -26,22 +27,25 @@ export const LABEL_MISSING = "—";
 export const LABEL_TRUNCATED = "…";
 
 export function labelValue(labels: PodLabels | undefined, key: string): string {
-  // STUB (CS-06b-2a [red]) — implementer: contract above.
-  void labels;
-  void key;
-  return "";
+  if (labels === undefined) return LABEL_MISSING;
+  // kubectl prints an empty cell for an absent key; a redacted value is
+  // shown as delivered (already sanitized + capped by Rust).
+  return labels.items.find((kv) => kv.key === key)?.value ?? "";
 }
 
 export function labelsText(labels: PodLabels | undefined): string {
-  // STUB (CS-06b-2a [red]) — implementer: contract above.
-  void labels;
-  return "";
+  if (labels === undefined) return LABEL_MISSING;
+  if (labels.items.length === 0) return labels.truncated ? LABEL_TRUNCATED : "<none>";
+  const text = labels.items.map((kv) => `${kv.key}=${kv.value}`).join(",");
+  return labels.truncated ? `${text},${LABEL_TRUNCATED}` : text;
 }
 
 export function labelIndex(
   entries: readonly { row: { namespace: string; name: string }; labels?: PodLabels }[],
 ): Map<string, PodLabels> {
-  // STUB (CS-06b-2a [red]) — implementer: contract above.
-  void entries;
-  return new Map();
+  const index = new Map<string, PodLabels>();
+  for (const entry of entries) {
+    if (entry.labels !== undefined) index.set(rowKey(entry.row), entry.labels);
+  }
+  return index;
 }
