@@ -46,6 +46,7 @@ import CheatSheet from "./components/palette/CheatSheet";
 import CommandPalette from "./components/palette/CommandPalette";
 import { type PodRowActions } from "./components/PodsTable";
 import PodsUsageTable from "./components/PodsUsageTable";
+import ResourceTable from "./components/ResourceTable";
 import TabStrip from "./components/shell/TabStrip";
 import {
   appInfo,
@@ -1571,6 +1572,13 @@ export default function App() {
           focusToken={focusToken}
         />
       );
+    }
+    // CS-13a-2: `resources` is a DATA kind — like the inspector, the branch
+    // sits AFTER the stale check, so a tab pinned to another cluster shows
+    // `stale-tab` and never lists (design.md §"App wiring"). Remount per tab
+    // (`key`): each focus reloads the first page (Q6 — snapshot, no cache).
+    if (activity.kind === "resources") {
+      return <ResourceTable key={activity.id} activity={activity} />;
     }
     if (activity.kind === "workloads" && activity.clusterId === windowClusterId) {
       return (

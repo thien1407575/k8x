@@ -55,6 +55,8 @@ export type FilterBarProps = {
    * `copyText` (design.md §FilterBar v2). Omitted/null → no button.
    */
   kubectlTarget?: KubectlTarget | null;
+  /** CS-13a-2: aria-label of `filter-input` (default "Filter pods"). */
+  ariaLabel?: string;
 };
 
 export default function FilterBar({
@@ -64,6 +66,7 @@ export default function FilterBar({
   serverError,
   inputRef,
   kubectlTarget,
+  ariaLabel = "Filter pods",
 }: FilterBarProps) {
   // The input is locally editable; it re-syncs when the applied filter changes
   // externally (Enter → App echoes it back, Esc → App resets to "").
@@ -142,7 +145,7 @@ export default function FilterBar({
           data-testid="filter-input"
           type="text"
           className="mono w-full bg-transparent py-1 text-xs text-fg outline-none placeholder:text-faint"
-          aria-label="Filter pods"
+          aria-label={ariaLabel}
           aria-invalid={invalid ? "true" : undefined}
           aria-describedby={invalid ? "filter-error" : undefined}
           placeholder="Filter — text · !text · /regex/ · restarts>3 · -l app=web · --sort-by=… · or paste kubectl get pods …"

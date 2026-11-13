@@ -98,8 +98,37 @@
  * Selection is keyed by `rowKey`, reconciled when rows change
  * (`reconcileSelection`).
  */
-import type { ClusterDiscovery, ListTableArgs, ResourceTablePage } from "../lib/api";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
+import { discoverResources, listResourceTable } from "../lib/api";
+import type { ClusterDiscovery, ListTableArgs, ResourceTablePage, TableRow } from "../lib/api";
+import { EMPTY_FILTER, type FilterAst } from "../lib/filter/parse";
 import type { Activity } from "../lib/shell/activity";
+import { cellText, rowKey, showNamespaceColumn, visibleColumns } from "../lib/discovery/table";
+import {
+  describeResourceError,
+  emptyText,
+  filterResourceRows,
+  freshnessText,
+  initialLoad,
+  listArgsOf,
+  loadMoreGate,
+  loadMoreText,
+  loadReducer,
+  missingFilterColumns,
+  planResourceFilter,
+  resourceTargetOf,
+  scopeLabel,
+  sortResourceRows,
+  wantsAutoPage,
+  type LoadEvent,
+  type OkPlan,
+  type ResourceLoad,
+} from "../lib/discovery/view";
+import { notAvailableHint, rowActionForKey, rowMoveForKey } from "../lib/table/rowKeys";
+import { moveSelection, reconcileSelection } from "../lib/table/selection";
+import FilterBar from "./FilterBar";
+import { ROW_HINT_MS } from "./PodsTable";
 
 export type ListTableFn = (args: ListTableArgs) => Promise<ResourceTablePage>;
 export type DiscoverFn = (clusterId: string, refresh: boolean) => Promise<ClusterDiscovery>;
@@ -116,7 +145,542 @@ export type ResourceTableProps = {
   now?: () => number;
 };
 
-/** Stub (CS-13a-2 [red]) — the implementer renders the contract above. */
-export default function ResourceTable({ activity }: ResourceTableProps) {
-  return <div data-testid="resource-view" className="resource-view" data-activity={activity.id} />;
+/** Row height (px) — PodsTable's compact density. */
+const ROW_SIZE = 30;
+
+/** Placeholder plan for an invalid target (never requested). */
+const FALLBACK_PLAN: OkPlan = {
+  ok: true,
+  namespace: null,
+  allNamespaces: true,
+  labelSelector: null,
+  fieldSelector: null,
+  terms: [],
+  sort: null,
+  wide: false,
+};
+
+export default function ResourceTable({
+  activity,
+  listTable = listResourceTable,
+  discover = discoverResources,
+  viewportHeight = 600,
+  now = Date.now,
+}: ResourceTableProps) {
+  const target = resourceTargetOf(activity);
+
+  // ---- load state machine -------------------------------------------------
+  // `loadRef` + a synchronous dispatch wrapper (not useReducer): the new
+  // `gen` must be readable immediately when tagging a request, and late
+  // responses are dropped by the reducer even within one tick.
+  const [load, setLoad] = useState<ResourceLoad>(initialLoad);
+  const loadRef = useRef(load);
+  const mountedRef = useRef(true);
+  const dispatch = (event: LoadEvent): ResourceLoad => {
+    const next = loadReducer(loadRef.current, event);
+    loadRef.current = next;
+    if (mountedRef.current) setLoad(next);
+    return next;
+  };
+
+  // ---- applied filter -----------------------------------------------------
+  const [appliedText, setAppliedText] = useState("");
+  const [appliedPlan, setAppliedPlan] = useState<OkPlan>(() => {
+    const t = resourceTargetOf(activity);
+    if (t === null) return FALLBACK_PLAN;
+    const p = planResourceFilter(EMPTY_FILTER, t);
+    return p.ok ? p : FALLBACK_PLAN;
+  });
+  const planRef = useRef(appliedPlan);
+  const [filterError, setFilterError] = useState<string | null>(null);
+  const [wideToggle, setWideToggle] = useState(false);
+
+  // ---- freshness tick (1 s) -----------------------------------------------
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((t) => t + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // ---- request sequencing ---------------------------------------------------
+  const requestPage = (args: ListTableArgs, gen: number): void => {
+    void listTable(args).then(
+      (page) => {
+        dispatch({ type: "page", gen, page, atMs: now() });
+      },
+      (err: unknown) => {
+        dispatch({ type: "failed", gen, error: err });
+      },
+    );
+  };
+  const requestFirst = (plan: OkPlan, keep: boolean): void => {
+    if (target === null) return;
+    const started = dispatch({ type: "start", keep });
+    requestPage(listArgsOf(target, plan, null), started.gen);
+  };
+  const refresh = (): void => requestFirst(planRef.current, true);
+  const reload = (): void => requestFirst(planRef.current, false);
+  // "Refresh resource list": discover ONCE, then a new first page — whatever
+  // discover returns or throws (Rust keeps its own discovery cache).
+  const refreshDiscovery = (): void => {
+    if (target === null) return;
+    void discover(target.clusterId, true).then(
+      () => requestFirst(planRef.current, false),
+      () => requestFirst(planRef.current, false),
+    );
+  };
+
+  // Mount: ONE first page with the empty-filter plan; NO discover call.
+  // `startedRef` keeps it single under React StrictMode's dev double-mount.
+  const startedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    if (startedRef.current) return;
+    startedRef.current = true;
+    requestFirst(planRef.current, false);
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Auto-paging (UXR-10): after every settled state, at most ONE next page
+  // while below the threshold. Reads `loadRef` so a stale closure can never
+  // double-issue (the reducer also refuses `next` while pending).
+  useEffect(() => {
+    const state = loadRef.current;
+    if (target === null || state.table === null || !wantsAutoPage(state)) return;
+    const started = dispatch({ type: "next" });
+    if (started.pending !== "next") return;
+    requestPage(listArgsOf(target, planRef.current, state.table.continueToken), started.gen);
+  }, [load]);
+
+  // Load more = exactly ONE page (the gate only exists past the threshold,
+  // so the auto-page effect never continues it).
+  const onLoadMore = (): void => {
+    const state = loadRef.current;
+    if (target === null || state.table === null) return;
+    const started = dispatch({ type: "next" });
+    if (started.pending !== "next") return;
+    requestPage(listArgsOf(target, planRef.current, state.table.continueToken), started.gen);
+  };
+
+  // ---- filter application ---------------------------------------------------
+  const applyPlan = (plan: OkPlan, text: string): void => {
+    const prev = planRef.current;
+    const serverChanged =
+      plan.namespace !== prev.namespace ||
+      plan.allNamespaces !== prev.allNamespaces ||
+      plan.labelSelector !== prev.labelSelector ||
+      plan.fieldSelector !== prev.fieldSelector;
+    setFilterError(null);
+    setAppliedText(text);
+    setAppliedPlan(plan);
+    planRef.current = plan;
+    if (serverChanged) requestFirst(plan, false);
+  };
+  const onApplyFilter = (ast: FilterAst, text: string): void => {
+    if (target === null) return;
+    const plan = planResourceFilter(ast, target);
+    if (!plan.ok) {
+      // The previous filter stays applied; nothing is requested.
+      setFilterError(plan.message);
+      return;
+    }
+    applyPlan(plan, text);
+  };
+  const onClearFilter = (): void => {
+    if (target === null) return;
+    const plan = planResourceFilter(EMPTY_FILTER, target);
+    if (plan.ok) applyPlan(plan, "");
+  };
+
+  // ---- displayed rows -------------------------------------------------------
+  const table = load.table;
+  const effectiveWide = wideToggle || appliedPlan.wide;
+  const visible = useMemo(
+    () => (table === null ? [] : visibleColumns(table.columns, effectiveWide)),
+    [table, effectiveWide],
+  );
+  const displayed = useMemo(() => {
+    if (table === null) return [];
+    return sortResourceRows(
+      filterResourceRows(table.rows, table.columns, visible, appliedPlan.terms, now()),
+      appliedPlan.sort,
+    );
+    // `tick` re-evaluates age filters / freshness every second.
+  }, [table, visible, appliedPlan, tick]);
+
+  // ---- selection (keyed by rowKey, reconciled during render) ----------------
+  const keys = displayed.map(rowKey);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [prevDisplayed, setPrevDisplayed] = useState<TableRow[]>(displayed);
+  if (displayed !== prevDisplayed) {
+    const prevIndex = selectedKey === null ? -1 : prevDisplayed.findIndex((r) => rowKey(r) === selectedKey);
+    setPrevDisplayed(displayed);
+    setSelectedKey(reconcileSelection(keys, selectedKey, prevIndex));
+  }
+  const selectedIndex = selectedKey === null ? -1 : displayed.findIndex((r) => rowKey(r) === selectedKey);
+  const selectedRow = selectedIndex >= 0 ? displayed[selectedIndex] : undefined;
+
+  // ---- row-action hint (no generic row action exists yet — Q1) --------------
+  const [hint, setHint] = useState<string | null>(null);
+  const hintTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (hintTimer.current !== null) window.clearTimeout(hintTimer.current);
+    },
+    [],
+  );
+  const clearHint = (): void => {
+    if (hintTimer.current !== null) {
+      window.clearTimeout(hintTimer.current);
+      hintTimer.current = null;
+    }
+    setHint(null);
+  };
+  const showHint = (text: string): void => {
+    if (hintTimer.current !== null) window.clearTimeout(hintTimer.current);
+    setHint(text);
+    hintTimer.current = window.setTimeout(() => {
+      hintTimer.current = null;
+      setHint(null);
+    }, ROW_HINT_MS);
+  };
+
+  // ---- virtualizer (PodsTable's jsdom seam) ----------------------------------
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const virtualizer = useVirtualizer({
+    count: displayed.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_SIZE,
+    overscan: 10,
+    initialRect: { width: 1024, height: viewportHeight },
+    // jsdom seam (design.md §ResourceTable): zero-height rect → viewport.
+    observeElementRect: (instance, cb) =>
+      observeElementRect(instance, (rect) =>
+        cb(rect.height > 0 ? rect : { width: rect.width || 1024, height: viewportHeight }),
+      ),
+  });
+
+  // ---- keys -------------------------------------------------------------------
+  /** View-local keys on the root: `/` focus filter, `r` Refresh. */
+  const onViewKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
+    const tag = (e.target as HTMLElement).tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "/") {
+      e.preventDefault();
+      filterInputRef.current?.focus();
+    } else if (e.key === "r") {
+      e.preventDefault();
+      refresh();
+    }
+  };
+
+  /** Grid keys act ONLY on the grid itself — never on a child. */
+  const onGridKeyDown = (e: KeyboardEvent<HTMLDivElement>): void => {
+    if (e.target !== e.currentTarget) return;
+    const move = rowMoveForKey(e);
+    if (move !== null) {
+      e.preventDefault();
+      clearHint();
+      const next = moveSelection(keys, selectedKey, move, Math.max(1, Math.floor(viewportHeight / ROW_SIZE)));
+      setSelectedKey(next);
+      if (next !== null) {
+        const index = keys.indexOf(next);
+        if (index >= 0) {
+          try {
+            virtualizer.scrollToIndex(index, { align: "auto" });
+          } catch {
+            // jsdom has no layout — the selection still applies.
+          }
+        }
+      }
+      return;
+    }
+    if (e.key === "Escape" && appliedText !== "") {
+      e.preventDefault();
+      clearHint();
+      onClearFilter();
+      return;
+    }
+    const action = rowActionForKey(e);
+    if (action === null || selectedRow === undefined) return;
+    e.preventDefault();
+    clearHint();
+    showHint(notAvailableHint(action));
+  };
+
+  /** Click a row → select + focus the grid. */
+  const onRowClick = (e: MouseEvent<HTMLTableRowElement>, row: TableRow): void => {
+    e.preventDefault();
+    setSelectedKey(rowKey(row));
+    scrollRef.current?.focus();
+  };
+
+  // ---- derived view data --------------------------------------------------------
+  const errorView = load.error !== null && target !== null ? describeResourceError(load.error, target) : null;
+  const serverError = errorView !== null && errorView.kind === "selector" ? (errorView.lines[0] ?? null) : null;
+  const missingColumns = table === null ? [] : missingFilterColumns(appliedPlan.terms, table.columns);
+  const gate = loadMoreGate(load);
+  const loaded = table === null ? 0 : table.rows.length;
+  const shown = displayed.length;
+  const countText = shown < loaded ? `${shown} of ${loaded} rows` : loaded === 1 ? "1 row" : `${loaded} rows`;
+
+  if (target === null) {
+    return (
+      <div data-testid="resource-view" className="resource-view" data-activity={activity.id}>
+        <div data-testid="resource-invalid" role="alert" className="m-3 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs text-err">
+          Invalid resource type
+        </div>
+      </div>
+    );
+  }
+
+  // ---- body (exactly one of: loading / error / empty / no-match / grid) --------
+  let body: ReactNode;
+  if (load.phase === "loading" && table === null) {
+    body = (
+      <div data-testid="resource-loading" aria-busy="true" className="flex flex-col gap-2 p-3">
+        <span className="sr-only">Loading…</span>
+        {Array.from({ length: 8 }, (_, i) => (
+          <div key={i} aria-hidden="true" className="h-4 rounded bg-panel2" />
+        ))}
+      </div>
+    );
+  } else if (load.phase === "error" && errorView !== null) {
+    const action = errorView.action;
+    body = (
+      <div data-testid="resource-error" role="alert" className="m-3 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs">
+        <p className="font-medium text-err">⚠ {errorView.title}</p>
+        {errorView.lines.map((line, i) => (
+          <p key={i} className="mt-1 text-muted">
+            {line}
+          </p>
+        ))}
+        {action !== null && (
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              data-testid={
+                action === "retry" ? "resource-retry" : action === "refreshDiscovery" ? "resource-refresh-discovery" : "resource-reload"
+              }
+              onClick={action === "refreshDiscovery" ? refreshDiscovery : reload}
+              className="rounded border border-border bg-panel px-3 py-1 text-fg hover:text-accent"
+            >
+              {action === "retry" ? "Retry" : action === "refreshDiscovery" ? "Refresh resource list" : "Reload"}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  } else if (table !== null && table.rows.length === 0) {
+    body = (
+      <div data-testid="resource-empty" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
+        {emptyText(target, table)}
+      </div>
+    );
+  } else if (table !== null && displayed.length === 0) {
+    body = (
+      <div data-testid="resource-no-match" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
+        No rows match the filter
+      </div>
+    );
+  } else if (table !== null) {
+    const items = virtualizer.getVirtualItems();
+    const totalSize = virtualizer.getTotalSize();
+    const first = items[0];
+    const lastItem = items[items.length - 1];
+    const padTop = first ? first.start : 0;
+    const padBottom = lastItem ? Math.max(0, totalSize - lastItem.end) : 0;
+    const showNs = showNamespaceColumn(table);
+    body = (
+      <div
+        data-testid="resource-scroll"
+        ref={scrollRef}
+        tabIndex={0}
+        role="grid"
+        aria-label={target.resource}
+        aria-activedescendant={selectedRow !== undefined ? `resource-row-${selectedIndex}` : undefined}
+        onKeyDown={onGridKeyDown}
+        className="resource-grid min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
+        style={{ height: viewportHeight }}
+      >
+        <table aria-rowcount={displayed.length + 1} className="w-full border-collapse text-xs">
+          <thead className="sticky top-0 z-10 bg-bg2">
+            <tr className="border-b border-border text-left text-muted">
+              {showNs && (
+                <th scope="col" className="px-2 py-1.5 font-medium">
+                  Namespace
+                </th>
+              )}
+              {visible.map((i) => (
+                <th key={i} scope="col" className="px-2 py-1.5 font-medium" title={table.columns[i].description}>
+                  {table.columns[i].name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {/* Top spacer (aria-hidden) — pushes the virtual window into place. */}
+            <tr aria-hidden="true" style={{ height: padTop }} />
+            {items.map((v) => {
+              const row = displayed[v.index];
+              if (!row) return null;
+              const isSelected = rowKey(row) === selectedKey;
+              return (
+                <tr
+                  key={rowKey(row)}
+                  id={`resource-row-${v.index}`}
+                  data-testid="resource-row"
+                  aria-rowindex={v.index + 2}
+                  aria-selected={isSelected}
+                  onClick={(e) => onRowClick(e, row)}
+                  style={{ height: ROW_SIZE }}
+                  className={`cursor-pointer border-b border-border/40${isSelected ? " bg-accent/10" : ""}`}
+                >
+                  {showNs && <td className="px-2 py-1 text-muted">{row.namespace ?? ""}</td>}
+                  {visible.map((i) => (
+                    <td key={i} className="mono px-2 py-1">
+                      {cellText(row.cells[i] ?? null)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+            {/* Bottom spacer (aria-hidden) — keeps the scrollbar sized to the full set. */}
+            <tr aria-hidden="true" style={{ height: padBottom }} />
+          </tbody>
+        </table>
+      </div>
+    );
+  } else {
+    body = null; // unreachable: phase "ready" always carries a table
+  }
+
+  return (
+    <div
+      data-testid="resource-view"
+      className="resource-view flex min-h-0 flex-1 flex-col gap-2 p-3"
+      data-activity={activity.id}
+      onKeyDown={onViewKeyDown}
+    >
+      {/* Header row: identity · scope · freshness · Wide · Refresh. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span data-testid="resource-title" className="mono text-sm font-semibold text-fg">
+          {target.gvrKey}
+        </span>
+        {table !== null && (
+          <span data-testid="resource-scope" className="text-xs text-muted">
+            {scopeLabel(table)}
+          </span>
+        )}
+        <span data-testid="resource-freshness" className="text-xs text-faint">
+          {freshnessText(load.fetchedAtMs, now())}
+        </span>
+        <button
+          type="button"
+          data-testid="resource-wide"
+          aria-pressed={effectiveWide}
+          onClick={() => setWideToggle((w) => !w)}
+          className={`rounded border border-border px-2 py-0.5 text-xs hover:text-accent ${effectiveWide ? "text-accent" : "text-muted"}`}
+        >
+          Wide
+        </button>
+        <button
+          type="button"
+          data-testid="resource-refresh"
+          onClick={refresh}
+          className="rounded border border-border px-2 py-0.5 text-xs text-muted hover:text-accent"
+        >
+          Refresh
+        </button>
+      </div>
+
+      <FilterBar
+        appliedText={appliedText}
+        onApply={onApplyFilter}
+        onClear={onClearFilter}
+        serverError={serverError}
+        inputRef={filterInputRef}
+        ariaLabel={`Filter ${target.resource}`}
+      />
+
+      {filterError !== null && (
+        <div data-testid="resource-filter-error" role="alert" className="text-xs text-err">
+          ⚠ {filterError}
+        </div>
+      )}
+
+      {missingColumns.length > 0 && (
+        <div data-testid="resource-filter-note" role="status" className="text-xs text-muted">
+          No column named {missingColumns.join(", ")} in this table — that condition matches nothing
+        </div>
+      )}
+
+      {body}
+
+      {load.phase === "ready" && errorView !== null && (
+        <div data-testid="resource-page-error" role="alert" className="rounded border border-err/40 bg-err/10 px-3 py-2 text-xs">
+          <p className="font-medium text-err">⚠ {errorView.title}</p>
+          {errorView.lines.map((line, i) => (
+            <p key={i} className="mt-1 text-muted">
+              {line}
+            </p>
+          ))}
+          <div className="mt-2 flex justify-end">
+            <button
+              type="button"
+              data-testid="resource-reload"
+              onClick={reload}
+              className="rounded border border-border bg-panel px-3 py-1 text-fg hover:text-accent"
+            >
+              Reload
+            </button>
+          </div>
+        </div>
+      )}
+
+      {table !== null && table.truncated && (
+        <div data-testid="resource-truncated" role="status" className="text-xs text-warn">
+          List truncated — showing the first {table.rows.length} rows
+        </div>
+      )}
+
+      {table !== null && table.truncatedColumns && (
+        <div data-testid="resource-truncated-columns" role="status" className="text-xs text-muted">
+          Some columns were dropped (more than 32)
+        </div>
+      )}
+
+      {gate !== null && (
+        <div data-testid="resource-load-more" role="status" className="flex items-center gap-2 text-xs text-muted">
+          <span>{loadMoreText(gate)}</span>
+          <button
+            type="button"
+            data-testid="resource-load-more-button"
+            onClick={onLoadMore}
+            className="rounded border border-border px-2 py-0.5 text-fg hover:text-accent"
+          >
+            Load more
+          </button>
+        </div>
+      )}
+
+      {table !== null && (
+        <div data-testid="resource-count" className="text-xs text-faint">
+          {countText}
+        </div>
+      )}
+
+      {/* Row-action hint — last, below the grid so it is visible while the
+          grid keeps focus (role="status" = polite). */}
+      {hint !== null && (
+        <div data-testid="resource-row-hint" role="status" className="border-t border-border bg-bg2/50 px-3 py-1 text-xs text-muted">
+          {hint}
+        </div>
+      )}
+    </div>
+  );
 }
