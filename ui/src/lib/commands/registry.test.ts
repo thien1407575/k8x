@@ -1,0 +1,254 @@
+/**
+ * CS-16a acceptance — command registry + dispatcher (ui-shell §6.1,
+ * DECISIONS #33: agent-invocable shape for CS-20;
+ * openspec/changes/cs-16a-palette-registry/design.md §registry.ts).
+ */
+import { describe, expect, it, vi } from "vitest";
+import {
+  AUDIT_LIMIT,
+  COMMANDS,
+  COMMAND_IDS,
+  COMMAND_ID_PATTERN,
+  COMMAND_SOURCES,
+  createCommandRegistry,
+  type CommandDescriptor,
+} from "./registry";
+import { parseWhen } from "./when";
+
+const CONNECTED = { clusterConnected: true, hasTabs: true };
+
+describe("catalog (frozen shape)", () => {
+  it("lists exactly COMMAND_IDS, once each, in order", () => {
+    expect(COMMANDS.map((c) => c.id)).toEqual([...COMMAND_IDS]);
+  });
+
+  it("ids follow domain.verb camelCase", () => {
+    for (const id of COMMAND_IDS) expect(COMMAND_ID_PATTERN.test(id), id).toBe(true);
+  });
+
+  it("descriptors are pure JSON (no closures) — the CS-20 hook", () => {
+    expect(JSON.parse(JSON.stringify(COMMANDS))).toEqual(COMMANDS);
+    for (const c of COMMANDS) {
+      for (const v of Object.values(c)) expect(typeof v).not.toBe("function");
+    }
+  });
+
+  it("P1 registers no mutating command", () => {
+    expect(COMMANDS.filter((c) => c.mutating)).toEqual([]);
+  });
+
+  it("every when-clause parses and every args schema is closed", () => {
+    for (const c of COMMANDS) {
+      expect(parseWhen(c.when), c.id).not.toBeNull();
+      expect(c.args.type).toBe("object");
+      expect(c.args.additionalProperties).toBe(false);
+      for (const r of c.args.required) expect(Object.hasOwn(c.args.properties, r), `${c.id}.${r}`).toBe(true);
+      for (const p of Object.values(c.args.properties)) {
+        if (p.type === "string") expect(p.maxLength, c.id).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("no command argument can name a cluster (commands act on the window's cluster)", () => {
+    for (const c of COMMANDS) {
+      expect(Object.keys(c.args.properties), c.id).not.toContain("clusterId");
+      expect(Object.keys(c.args.properties), c.id).not.toContain("cluster");
+    }
+  });
+
+  it("sources are keyboard | palette | menu | agent", () => {
+    expect([...COMMAND_SOURCES]).toEqual(["keyboard", "palette", "menu", "agent"]);
+  });
+});
+
+describe("registry", () => {
+  it("descriptor() is an own-key lookup", () => {
+    const reg = createCommandRegistry();
+    expect(reg.descriptor("workbench.navigateBack")?.title).toBe("Go Back");
+    expect(reg.descriptor("__proto__")).toBeNull();
+    expect(reg.descriptor("toString")).toBeNull();
+    expect(reg.descriptor("nope.cmd")).toBeNull();
+    expect(reg.descriptors()).toBe(reg.descriptors());
+  });
+
+  it("dispatches a valid request to its handler with validated args and source", () => {
+    const reg = createCommandRegistry({ now: () => 1000 });
+    const handler = vi.fn(() => ({ ok: true as const, value: { opened: "kube-system" } }));
+    reg.setHandlers({ "workbench.switchNamespace": handler });
+    const r = reg.dispatch(
+      { id: "workbench.switchNamespace", args: { namespace: "kube-system" }, source: "palette" },
+      CONNECTED,
+    );
+    expect(r).toEqual({ ok: true, id: "workbench.switchNamespace", value: { opened: "kube-system" } });
+    expect(handler).toHaveBeenCalledWith({ namespace: "kube-system" }, "palette");
+    expect(reg.audit()).toEqual([
+      {
+        seq: 1,
+        atMs: 1000,
+        id: "workbench.switchNamespace",
+        source: "palette",
+        args: { namespace: "kube-system" },
+        outcome: "ok",
+      },
+    ]);
+  });
+
+  it("a handler without a value yields value null", () => {
+    const reg = createCommandRegistry();
+    reg.setHandlers({ "workbench.navigateBack": () => ({ ok: true }) });
+    expect(reg.dispatch({ id: "workbench.navigateBack", source: "keyboard" }, {})).toEqual({
+      ok: true,
+      id: "workbench.navigateBack",
+      value: null,
+    });
+  });
+
+  it("rejects an invalid source before anything else", () => {
+    const reg = createCommandRegistry();
+    const handler = vi.fn(() => ({ ok: true as const }));
+    reg.setHandlers({ "workbench.navigateBack": handler });
+    const r = reg.dispatch({ id: "workbench.navigateBack", source: "script" }, {});
+    expect(r).toMatchObject({ ok: false, code: "invalidRequest" });
+    expect(handler).not.toHaveBeenCalled();
+    expect(reg.audit()[0]).toMatchObject({ source: null, outcome: "invalidRequest", args: null });
+  });
+
+  it("unknown ids are rejected without echoing the raw id", () => {
+    const reg = createCommandRegistry();
+    for (const id of ["nope.cmd", "__proto__", "constructor", 42, null, "<img src=x>"]) {
+      const r = reg.dispatch({ id, source: "agent" }, {});
+      expect(r).toMatchObject({ ok: false, id: null, code: "unknownCommand" });
+      if (!r.ok) expect(r.message).not.toContain("<img");
+    }
+    expect(reg.audit().every((e) => e.id === null && e.outcome === "unknownCommand")).toBe(true);
+  });
+
+  it("invalid args never reach the handler and are not stored in the audit", () => {
+    const reg = createCommandRegistry();
+    const handler = vi.fn(() => ({ ok: true as const }));
+    reg.setHandlers({ "workbench.switchNamespace": handler });
+    const r = reg.dispatch(
+      { id: "workbench.switchNamespace", args: { namespace: "Evil NS\u001b" }, source: "agent" },
+      CONNECTED,
+    );
+    expect(r).toMatchObject({ ok: false, id: "workbench.switchNamespace", code: "invalidArgs" });
+    if (!r.ok) {
+      expect(r.message).toContain("namespace");
+      expect(r.message).not.toContain("Evil");
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(reg.audit()[0]).toMatchObject({ outcome: "invalidArgs", args: null });
+    const extra = reg.dispatch(
+      { id: "workbench.switchNamespace", args: { namespace: "a", clusterId: "prod" }, source: "agent" },
+      CONNECTED,
+    );
+    expect(extra).toMatchObject({ ok: false, code: "invalidArgs" });
+  });
+
+  it("a false when-clause disables the command for every source", () => {
+    const reg = createCommandRegistry();
+    const handler = vi.fn(() => ({ ok: true as const }));
+    reg.setHandlers({ "workbench.switchNamespace": handler });
+    for (const source of COMMAND_SOURCES) {
+      expect(reg.dispatch({ id: "workbench.switchNamespace", source }, { clusterConnected: false })).toMatchObject({
+        ok: false,
+        code: "disabled",
+      });
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(reg.isEnabled("workbench.switchNamespace", { clusterConnected: false })).toBe(false);
+    expect(reg.isEnabled("workbench.switchNamespace", CONNECTED)).toBe(true);
+  });
+
+  it("a command without a handler is unavailable (view-local keys like table.filter)", () => {
+    const reg = createCommandRegistry();
+    expect(reg.hasHandler("table.filter")).toBe(false);
+    expect(reg.isEnabled("table.filter", { tableFocus: true })).toBe(false);
+    expect(reg.dispatch({ id: "table.filter", source: "palette" }, { tableFocus: true })).toMatchObject({
+      ok: false,
+      code: "unavailable",
+    });
+  });
+
+  it("setHandlers replaces all handlers", () => {
+    const reg = createCommandRegistry();
+    reg.setHandlers({ "workbench.navigateBack": () => ({ ok: true }) });
+    reg.setHandlers({ "workbench.navigateForward": () => ({ ok: true }) });
+    expect(reg.hasHandler("workbench.navigateBack")).toBe(false);
+    expect(reg.hasHandler("workbench.navigateForward")).toBe(true);
+  });
+
+  it("a throwing handler becomes `failed` with a fixed message", () => {
+    const reg = createCommandRegistry();
+    reg.setHandlers({
+      "workbench.navigateBack": () => {
+        throw new Error("secret-token-abc");
+      },
+    });
+    const r = reg.dispatch({ id: "workbench.navigateBack", source: "keyboard" }, {});
+    expect(r).toEqual({ ok: false, id: "workbench.navigateBack", code: "failed", message: "command failed" });
+    expect(JSON.stringify(reg.audit())).not.toContain("secret-token");
+  });
+
+  it("a handler-reported failure is passed through", () => {
+    const reg = createCommandRegistry();
+    reg.setHandlers({
+      "workbench.refresh": () => ({ ok: false, code: "unavailable", message: "no live pods view" }),
+    });
+    expect(reg.dispatch({ id: "workbench.refresh", source: "palette" }, CONNECTED)).toEqual({
+      ok: false,
+      id: "workbench.refresh",
+      code: "unavailable",
+      message: "no live pods view",
+    });
+  });
+
+  it("mutating commands are refused for the agent source (approval comes with CS-20)", () => {
+    const mutating: CommandDescriptor = { ...COMMANDS[5], mutating: true };
+    const reg = createCommandRegistry({ catalog: [mutating] });
+    const handler = vi.fn(() => ({ ok: true as const }));
+    reg.setHandlers({ [mutating.id]: handler });
+    expect(reg.dispatch({ id: mutating.id, source: "agent" }, {})).toMatchObject({
+      ok: false,
+      code: "approvalRequired",
+    });
+    expect(handler).not.toHaveBeenCalled();
+    expect(reg.dispatch({ id: mutating.id, source: "keyboard" }, {})).toMatchObject({ ok: true });
+  });
+
+  it("results and audit entries are JSON-serializable", () => {
+    const reg = createCommandRegistry({ now: () => 5 });
+    reg.setHandlers({ "workbench.togglePanel": () => ({ ok: true, value: [1, "a", null, { b: true }] }) });
+    const r = reg.dispatch({ id: "workbench.togglePanel", source: "menu" }, {});
+    expect(JSON.parse(JSON.stringify(r))).toEqual(r);
+    expect(JSON.parse(JSON.stringify(reg.audit()))).toEqual(reg.audit());
+  });
+
+  it("the audit is a bounded ring with strictly increasing seq", () => {
+    const reg = createCommandRegistry();
+    reg.setHandlers({ "workbench.togglePanel": () => ({ ok: true }) });
+    for (let i = 0; i < AUDIT_LIMIT + 5; i += 1) reg.dispatch({ id: "workbench.togglePanel", source: "keyboard" }, {});
+    const audit = reg.audit();
+    expect(audit).toHaveLength(AUDIT_LIMIT);
+    expect(audit[0].seq).toBe(6);
+    expect(audit[audit.length - 1].seq).toBe(AUDIT_LIMIT + 5);
+  });
+
+  it("dispatch never logs", () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) =>
+      vi.spyOn(console, m).mockImplementation(() => undefined),
+    );
+    const reg = createCommandRegistry();
+    reg.setHandlers({
+      "workbench.navigateBack": () => {
+        throw new Error("x");
+      },
+    });
+    reg.dispatch({ id: "workbench.navigateBack", source: "keyboard" }, {});
+    reg.dispatch({ id: "nope", source: "keyboard" }, {});
+    for (const s of spies) {
+      expect(s).not.toHaveBeenCalled();
+      s.mockRestore();
+    }
+  });
+});

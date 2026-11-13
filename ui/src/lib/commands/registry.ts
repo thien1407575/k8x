@@ -1,0 +1,392 @@
+/**
+ * Command registry + dispatcher (CS-16a, ui-shell §6.1, DECISIONS #33).
+ *
+ * The single entry point for user actions: keyboard (global keybindings),
+ * palette, in-view UI (`menu`) and — from CS-20 — an `agent` (k8x MCP
+ * app-control tools). Shape rules frozen for CS-20:
+ *   - descriptors are pure JSON data (no closures) — `COMMANDS` survives a
+ *     `JSON.stringify` round trip unchanged;
+ *   - args are validated against the descriptor's JSON-Schema subset
+ *     (`schema.ts`) before any handler runs;
+ *   - `dispatch` is synchronous and returns a JSON-serializable result —
+ *     async effects (connect, watch) are observed through app state;
+ *   - every dispatch (accepted or rejected) appends one audit entry;
+ *   - args never carry a `clusterId`: commands act on the window's
+ *     connected cluster; `workbench.switchContext` goes through the normal
+ *     connect flow (kubeconfig never written — DECISIONS #29);
+ *   - `mutating` commands are refused for `agent` until CS-20 ships UI
+ *     approval (P1 registers none).
+ * Handlers are closures supplied by the App and are never part of a
+ * descriptor. Nothing here logs (no `console`).
+ * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md.
+ */
+import {
+  CONTEXT_NAME_PATTERN,
+  DNS1123_LABEL_PATTERN,
+  DNS1123_SUBDOMAIN_PATTERN,
+  EMPTY_ARGS,
+  GVR_KEY_PATTERN,
+  NAMESPACE_ARG_PATTERN,
+  PALETTE_TEXT_PATTERN,
+  type ArgsSchema,
+  type CommandArgs,
+  type JsonValue,
+} from "./schema";
+import type { WhenContext } from "./when";
+
+export const COMMAND_IDS = [
+  "workbench.showPalette",
+  "workbench.quickOpen",
+  "workbench.switchContext",
+  "workbench.switchNamespace",
+  "workbench.showKeybindings",
+  "workbench.navigateBack",
+  "workbench.navigateForward",
+  "workbench.togglePanel",
+  "workbench.toggleAuxBar",
+  "workbench.closeAllTabs",
+  "workbench.refresh",
+  "view.showWorkloads",
+  "view.showResource",
+  "resource.openInspector",
+  "resource.describe",
+  "resource.logs",
+  "table.filter",
+  "table.filter.clear",
+] as const;
+
+export type CommandId = (typeof COMMAND_IDS)[number];
+
+/** `domain.verb` camelCase (ui-shell §6.1); domains allowed in P1. */
+export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
+
+export const COMMAND_SOURCES = ["keyboard", "palette", "menu", "agent"] as const;
+/**
+ * `keyboard` = resolved by the global keybinding listener; `palette` = run
+ * from the command palette; `menu` = any in-view control (buttons, menus,
+ * row keys handled by a view); `agent` = CS-20 app-control (not wired yet).
+ */
+export type CommandSource = (typeof COMMAND_SOURCES)[number];
+
+export type CommandCategory = "Workbench" | "View" | "Resource" | "Table";
+
+export type CommandDescriptor = {
+  id: CommandId;
+  title: string;
+  category: CommandCategory;
+  /** when-clause (§6.2) that must hold for ANY source; `""` = always. */
+  when: string;
+  /** P1: always `false`. `true` ⇒ refused for `agent` (approvalRequired). */
+  mutating: boolean;
+  args: ArgsSchema;
+  /** `:` jump / CLI form shown in the palette (C8), or `null`. */
+  cliEquivalent: string | null;
+};
+
+const POD_ARGS: ArgsSchema = {
+  type: "object",
+  properties: {
+    namespace: { type: "string", minLength: 1, maxLength: 63, pattern: DNS1123_LABEL_PATTERN },
+    name: { type: "string", minLength: 1, maxLength: 253, pattern: DNS1123_SUBDOMAIN_PATTERN },
+  },
+  required: ["namespace", "name"],
+  additionalProperties: false,
+};
+
+const NAMESPACE_PROP = {
+  type: "string",
+  minLength: 1,
+  maxLength: 63,
+  pattern: NAMESPACE_ARG_PATTERN,
+} as const;
+
+/** The frozen P1 catalog — order = palette tie order. */
+export const COMMANDS: readonly CommandDescriptor[] = [
+  {
+    id: "workbench.showPalette",
+    title: "Show Command Palette",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    args: {
+      type: "object",
+      properties: { text: { type: "string", maxLength: 256, pattern: PALETTE_TEXT_PATTERN } },
+      required: [],
+      additionalProperties: false,
+    },
+    cliEquivalent: null,
+  },
+  {
+    id: "workbench.quickOpen",
+    title: "Go to Resource Type…",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "workbench.switchContext",
+    title: "Switch Context…",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    args: {
+      type: "object",
+      properties: {
+        context: { type: "string", minLength: 1, maxLength: 253, pattern: CONTEXT_NAME_PATTERN },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    cliEquivalent: ":ctx",
+  },
+  {
+    id: "workbench.switchNamespace",
+    title: "Switch Namespace…",
+    category: "Workbench",
+    when: "clusterConnected",
+    mutating: false,
+    args: {
+      type: "object",
+      properties: { namespace: NAMESPACE_PROP },
+      required: [],
+      additionalProperties: false,
+    },
+    cliEquivalent: ":ns",
+  },
+  {
+    id: "workbench.showKeybindings",
+    title: "Show Keyboard Shortcuts",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "workbench.navigateBack",
+    title: "Go Back",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "workbench.navigateForward",
+    title: "Go Forward",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "workbench.togglePanel",
+    title: "Toggle Bottom Panel",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "workbench.toggleAuxBar",
+    title: "Toggle Right Sidebar",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "workbench.closeAllTabs",
+    title: "Close All Tabs",
+    category: "Workbench",
+    when: "hasTabs",
+    mutating: false,
+    args: {
+      type: "object",
+      properties: { zone: { type: "string", maxLength: 6, enum: ["main", "bottom", "right"] } },
+      required: [],
+      additionalProperties: false,
+    },
+    cliEquivalent: null,
+  },
+  {
+    id: "workbench.refresh",
+    title: "Refresh",
+    category: "Workbench",
+    when: "clusterConnected",
+    mutating: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "view.showWorkloads",
+    title: "Show Pods",
+    category: "View",
+    when: "clusterConnected",
+    mutating: false,
+    args: {
+      type: "object",
+      properties: { namespace: NAMESPACE_PROP },
+      required: [],
+      additionalProperties: false,
+    },
+    cliEquivalent: ":po",
+  },
+  {
+    id: "view.showResource",
+    title: "Show Resource Type",
+    category: "View",
+    when: "clusterConnected",
+    mutating: false,
+    args: {
+      type: "object",
+      properties: {
+        gvr: { type: "string", minLength: 3, maxLength: 317, pattern: GVR_KEY_PATTERN },
+        namespace: NAMESPACE_PROP,
+      },
+      required: ["gvr"],
+      additionalProperties: false,
+    },
+    cliEquivalent: ":<kind>",
+  },
+  {
+    id: "resource.openInspector",
+    title: "Open in Inspector",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: false,
+    args: POD_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "resource.describe",
+    title: "Describe",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: false,
+    args: POD_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "resource.logs",
+    title: "Show Logs",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: false,
+    args: POD_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "table.filter",
+    title: "Filter Table",
+    category: "Table",
+    when: "tableFocus",
+    mutating: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    id: "table.filter.clear",
+    title: "Clear Table Filter",
+    category: "Table",
+    when: "tableFocus",
+    mutating: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+];
+
+/** What a handler reports back (synchronous, JSON-serializable). */
+export type CommandOutcome =
+  | { ok: true; value?: JsonValue }
+  | { ok: false; code: "unavailable" | "failed"; message: string };
+
+export type CommandHandler = (args: CommandArgs, source: CommandSource) => CommandOutcome;
+
+export type CommandHandlers = Partial<Record<CommandId, CommandHandler>>;
+
+export type DispatchErrorCode =
+  | "invalidRequest"
+  | "unknownCommand"
+  | "invalidArgs"
+  | "disabled"
+  | "approvalRequired"
+  | "unavailable"
+  | "failed";
+
+export type DispatchResult =
+  | { ok: true; id: CommandId; value: JsonValue }
+  | { ok: false; id: CommandId | null; code: DispatchErrorCode; message: string };
+
+/** Untrusted request (palette today, agent tomorrow). */
+export type CommandRequest = { id: unknown; args?: unknown; source: unknown };
+
+export type AuditEntry = {
+  /** 1-based, strictly increasing per registry, never reused. */
+  seq: number;
+  atMs: number;
+  /** `null` when the request id was not a known command. */
+  id: CommandId | null;
+  /** `null` when the request source was not a `CommandSource`. */
+  source: CommandSource | null;
+  /** Validated args; `null` when validation did not pass (or did not run). */
+  args: CommandArgs | null;
+  outcome: "ok" | DispatchErrorCode;
+};
+
+export const AUDIT_LIMIT = 200;
+
+export type CommandRegistry = {
+  /** The catalog in declaration order (same objects every call). */
+  descriptors(): readonly CommandDescriptor[];
+  /** Own-key lookup — `"__proto__"`/`"toString"` → `null`. */
+  descriptor(id: string): CommandDescriptor | null;
+  /** Replace ALL handlers (the App calls this every render). */
+  setHandlers(handlers: CommandHandlers): void;
+  hasHandler(id: CommandId): boolean;
+  /** Can `id` run now (descriptor `when` holds and a handler exists)? Args not checked. */
+  isEnabled(id: CommandId, ctx: WhenContext): boolean;
+  dispatch(request: CommandRequest, ctx: WhenContext): DispatchResult;
+  /** Oldest → newest, at most `AUDIT_LIMIT` entries (oldest dropped). */
+  audit(): readonly AuditEntry[];
+};
+
+/**
+ * Create a registry over `catalog` (default `COMMANDS`).
+ *
+ * `dispatch` steps (first failure wins; every step appends exactly one
+ * audit entry, then returns):
+ *  1. `source` ∉ `COMMAND_SOURCES` → `invalidRequest`;
+ *  2. `id` not a string naming an own catalog entry → `unknownCommand`
+ *     (result/audit `id: null` — the raw id is never echoed);
+ *  3. `validateArgs(descriptor.args, args)` fails → `invalidArgs`, message
+ *     `invalid argument <path>: <reason>` (or `invalid arguments: <reason>`
+ *     when path is null) — never the value;
+ *  4. `whenMatches(descriptor.when, ctx)` false → `disabled`;
+ *  5. `descriptor.mutating && source === "agent"` → `approvalRequired`;
+ *  6. no handler → `unavailable` (`<id> is not available here`);
+ *  7. handler throws → `failed` with the fixed message `command failed`
+ *     (the thrown value is never read); handler `{ok:false}` → its code +
+ *     message; `{ok:true}` → `value ?? null`.
+ * `now` (default `Date.now`) stamps `atMs`.
+ */
+export function createCommandRegistry(options?: {
+  catalog?: readonly CommandDescriptor[];
+  now?: () => number;
+}): CommandRegistry {
+  const catalog = options?.catalog ?? COMMANDS;
+  return {
+    descriptors: () => catalog,
+    descriptor: () => null,
+    setHandlers: () => undefined,
+    hasHandler: () => false,
+    isEnabled: () => false,
+    dispatch: () => ({ ok: false, id: null, code: "unavailable", message: "not implemented" }),
+    audit: () => [],
+  };
+}
