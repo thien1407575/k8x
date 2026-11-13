@@ -37,9 +37,17 @@
  *   `request failed`; reason cut to 120 chars. Results arriving after
  *   unmount are ignored.
  */
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { KindIndex } from "../../lib/discovery/kinds";
 import type { Keybinding } from "../../lib/commands/keybindings";
-import type { PaletteRequest } from "../../lib/commands/palette";
+import {
+  paletteItems,
+  paletteNeeds,
+  type KindsState,
+  type NamespaceList,
+  type PaletteItem,
+  type PaletteRequest,
+} from "../../lib/commands/palette";
 import type { CommandDescriptor, CommandId } from "../../lib/commands/registry";
 
 export type CommandPaletteProps = {
@@ -57,7 +65,290 @@ export type CommandPaletteProps = {
   onClose: () => void;
 };
 
-export default function CommandPalette(props: CommandPaletteProps) {
-  void props;
-  return null;
+/** An item that can run or fill (never a status/empty/error row). */
+function isActionable(item: PaletteItem): boolean {
+  return item.request !== null || item.fill !== null;
+}
+
+/**
+ * Loader failure reason: ONLY the sanitized `reason` of an IpcError-shaped
+ * object (k8s errors are sanitized Rust-side — CS-H1); never an
+ * `Error.message` (it may carry request details). Cut to 120 chars.
+ */
+function loaderReason(err: unknown): string {
+  if (typeof err === "object" && err !== null && "reason" in err) {
+    const reason = (err as { reason: unknown }).reason;
+    if (typeof reason === "string") return reason.slice(0, 120);
+  }
+  return "request failed";
+}
+
+export default function CommandPalette({
+  initialText,
+  commands,
+  isEnabled,
+  keybindings,
+  isMac,
+  contexts,
+  currentContext,
+  currentNamespace,
+  loadNamespaces,
+  loadKinds,
+  onRun,
+  onClose,
+}: CommandPaletteProps) {
+  const uid = useId();
+  const listboxId = `palette-list-${uid}`;
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [text, setText] = useState(initialText);
+  const [namespaces, setNamespaces] = useState<NamespaceList>({ state: "idle" });
+  const [kinds, setKinds] = useState<KindsState>({ state: "idle" });
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  // One promise per mount (StrictMode runs effects twice): the loader is
+  // called once; every effect pass re-attaches `.then` with a fresh `active`
+  // flag so results arriving after unmount are dropped.
+  const nsPromise = useRef<Promise<{ names: string[]; truncated: boolean }> | null>(null);
+  const kindsPromise = useRef<Promise<KindIndex> | null>(null);
+
+  const items = useMemo(
+    () =>
+      paletteItems({
+        text,
+        commands,
+        isEnabled,
+        keybindings,
+        isMac,
+        contexts,
+        currentContext,
+        currentNamespace,
+        namespaces,
+        kinds,
+      }),
+    [text, commands, isEnabled, keybindings, isMac, contexts, currentContext, currentNamespace, namespaces, kinds],
+  );
+
+  // Active = first actionable item; resets whenever the visible list changes
+  // (its keys or actionability — not on unrelated parent re-renders).
+  const signature = items.map((item) => `${item.key}:${isActionable(item) ? 1 : 0}`).join("\u0000");
+  useEffect(() => {
+    const first = items.find(isActionable);
+    setActiveKey(first === undefined ? null : first.key);
+    // `items` is this render's list — the signature identifies it.
+  }, [signature]);
+
+  const activeItem =
+    (activeKey === null
+      ? undefined
+      : items.find((item) => item.key === activeKey && isActionable(item))) ??
+    items.find(isActionable) ??
+    null;
+  const activeIndex = activeItem === null ? -1 : items.indexOf(activeItem);
+
+  // Focus the combobox on mount, caret at the end of the initial text.
+  useEffect(() => {
+    const input = inputRef.current;
+    if (input === null) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, []);
+
+  // Lazy loaders: at most one call per mount, only while the text needs them.
+  useEffect(() => {
+    let active = true;
+    const needs = paletteNeeds(text);
+    if (needs.namespaces && (namespaces.state === "idle" || namespaces.state === "loading")) {
+      if (namespaces.state === "idle") {
+        setNamespaces({ state: "loading" });
+        if (nsPromise.current === null) {
+          // Deferred so a synchronous throw becomes a rejection (error state).
+          nsPromise.current = Promise.resolve().then(() => loadNamespaces());
+        }
+      }
+      nsPromise.current?.then(
+        (page) => {
+          if (active) setNamespaces({ state: "ok", names: page.names, truncated: page.truncated });
+        },
+        (err: unknown) => {
+          if (active) setNamespaces({ state: "error", reason: loaderReason(err) });
+        },
+      );
+    }
+    if (needs.kinds && (kinds.state === "idle" || kinds.state === "loading")) {
+      if (kinds.state === "idle") {
+        setKinds({ state: "loading" });
+        if (kindsPromise.current === null) {
+          kindsPromise.current = Promise.resolve().then(() => loadKinds());
+        }
+      }
+      kindsPromise.current?.then(
+        (index) => {
+          if (active) setKinds({ state: "ok", index });
+        },
+        (err: unknown) => {
+          if (active) setKinds({ state: "error", reason: loaderReason(err) });
+        },
+      );
+    }
+    return () => {
+      active = false;
+    };
+  }, [text, namespaces.state, kinds.state, loadNamespaces, loadKinds]);
+
+  /** Enter/click: run (close FIRST, then run), fill (stay open), or nothing. */
+  function runItem(item: PaletteItem | null): void {
+    if (item === null) return;
+    if (item.request !== null) {
+      onClose();
+      onRun(item.request);
+      return;
+    }
+    if (item.fill !== null) {
+      setText(item.fill);
+      inputRef.current?.focus();
+    }
+  }
+
+  /** ArrowUp/Down among actionable items, wrapping. */
+  function moveActive(delta: number): void {
+    const actionableIndexes: number[] = [];
+    items.forEach((item, index) => {
+      if (isActionable(item)) actionableIndexes.push(index);
+    });
+    if (actionableIndexes.length === 0) return;
+    const pos = actionableIndexes.indexOf(activeIndex);
+    const nextPos =
+      pos < 0
+        ? delta > 0
+          ? 0
+          : actionableIndexes.length - 1
+        : (pos + delta + actionableIndexes.length) % actionableIndexes.length;
+    const next = items[actionableIndexes[nextPos]];
+    if (next !== undefined) setActiveKey(next.key);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    switch (event.key) {
+      case "Enter":
+        event.preventDefault();
+        event.stopPropagation();
+        runItem(activeItem);
+        return;
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      case "Tab":
+        // Modal combobox: focus stays in the input.
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      case "ArrowDown":
+      case "ArrowUp":
+        event.preventDefault();
+        event.stopPropagation();
+        moveActive(event.key === "ArrowDown" ? 1 : -1);
+        return;
+      default:
+        // Other keys propagate — global chords (Ctrl+Shift+N…) keep working.
+        return;
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-center pt-[12vh]">
+      <div
+        data-testid="palette-backdrop"
+        className="absolute inset-0 bg-bg/70"
+        onClick={onClose}
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        data-testid="command-palette"
+        onKeyDown={onKeyDown}
+        className="relative z-10 flex max-h-[70vh] w-full max-w-xl flex-col rounded border border-border2 bg-panel shadow-xl shadow-bg/60"
+      >
+        <input
+          ref={inputRef}
+          data-testid="palette-input"
+          role="combobox"
+          aria-label="Command palette input"
+          aria-expanded="true"
+          aria-controls={listboxId}
+          aria-autocomplete="list"
+          aria-activedescendant={activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          placeholder="Resource types · > commands · : jumps"
+          className="border-b border-border bg-transparent px-3.5 py-2.5 text-sm text-fg outline-none placeholder:text-faint"
+        />
+        {/* Cluster data → text nodes only (ui-shell §9). mousedown is kept
+            from moving focus so the combobox stays the one tab stop. */}
+        <ul
+          role="listbox"
+          id={listboxId}
+          data-testid="palette-list"
+          onMouseDown={(event) => event.preventDefault()}
+          className="min-h-0 flex-1 overflow-y-auto p-1"
+        >
+          {items.map((item, index) => {
+            const inert = !isActionable(item);
+            const selected = index === activeIndex;
+            return (
+              <li
+                key={item.key}
+                id={`${listboxId}-opt-${index}`}
+                role="option"
+                data-testid="palette-item"
+                data-key={item.key}
+                aria-selected={selected}
+                aria-disabled={inert ? "true" : undefined}
+                onClick={() => runItem(item)}
+                className={
+                  selected
+                    ? "flex cursor-pointer items-baseline gap-2 rounded bg-panel2 px-2.5 py-1.5 text-xs"
+                    : "flex cursor-pointer items-baseline gap-2 rounded px-2.5 py-1.5 text-xs transition-colors hover:bg-panel2/60"
+                }
+              >
+                <span
+                  data-testid="palette-item-label"
+                  className={inert ? "min-w-0 truncate text-faint" : "min-w-0 truncate text-fg"}
+                >
+                  {item.label}
+                </span>
+                {item.detail !== "" && (
+                  <span
+                    data-testid="palette-item-detail"
+                    className="mono ml-auto shrink-0 text-[10px] text-faint"
+                  >
+                    {item.detail}
+                  </span>
+                )}
+                {item.keybinding !== null && (
+                  <kbd
+                    data-testid="palette-item-keys"
+                    className={`mono shrink-0 rounded border border-border bg-bg2 px-1.5 py-0.5 text-[10px] text-muted ${item.detail === "" ? "ml-auto" : ""}`}
+                  >
+                    {item.keybinding}
+                  </kbd>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        <div
+          data-testid="palette-hint"
+          className="border-t border-border px-3.5 py-1.5 text-[10px] text-faint"
+        >
+          {"> commands · : jump · Esc close"}
+        </div>
+      </div>
+    </div>
+  );
 }

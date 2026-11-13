@@ -42,6 +42,8 @@ import ContextPicker from "./components/ContextPicker";
 import FilterBar from "./components/FilterBar";
 import InspectorView from "./components/inspector/InspectorView";
 import LogsView from "./components/logs/LogsView";
+import CheatSheet from "./components/palette/CheatSheet";
+import CommandPalette from "./components/palette/CommandPalette";
 import { type PodRowActions } from "./components/PodsTable";
 import PodsUsageTable from "./components/PodsUsageTable";
 import TabStrip from "./components/shell/TabStrip";
@@ -50,8 +52,10 @@ import {
   cancelConnect,
   connect,
   describePod,
+  discoverResources,
   isMockMode,
   listContexts,
+  listResourceTable,
   serverVersion,
   startLogs,
   watchPods,
@@ -65,6 +69,23 @@ import {
   type WatchPodsArgs,
   type WatchSubscription,
 } from "./lib/api";
+import { cheatSheet } from "./lib/commands/cheatsheet";
+import {
+  DEFAULT_KEYBINDINGS,
+  chordOf,
+  focusFacts,
+  resolveKeybinding,
+  type FocusFacts,
+} from "./lib/commands/keybindings";
+import {
+  COMMANDS,
+  createCommandRegistry,
+  type CommandOutcome,
+  type CommandRegistry,
+  type CommandSource,
+} from "./lib/commands/registry";
+import type { WhenContext } from "./lib/commands/when";
+import { buildKindIndex, parseGvrKey } from "./lib/discovery/kinds";
 import { EMPTY_FILTER, hasServerPart, type FilterAst } from "./lib/filter/parse";
 import { inspectorTarget } from "./lib/inspect/inspect";
 import { usageListArgsOf } from "./lib/metrics/listScope";
@@ -94,6 +115,7 @@ import {
 import {
   PODS_TARGET,
   activeOf,
+  focusedActivity,
   initialShellState,
   liveWorkloadsId,
   shellReducer,
@@ -102,6 +124,25 @@ import {
 
 /** Where an `IpcError` surfaced — selects the feature §6 wording row. */
 type Surface = "contexts" | "connect" | "pods";
+
+/**
+ * CS-16a overlay (design §App wiring 4): the palette captures the focus facts
+ * of the moment it opened (isEnabled/onRun combine them with CURRENT app
+ * facts); the cheat-sheet captures the FULL when-context of the dispatch that
+ * opened it — taken before the overlay steals focus, so `?` from the grid
+ * still lists the Table section. `seq` remounts the palette on reopen.
+ */
+type OverlayState =
+  | { kind: "palette"; text: string; focus: FocusFacts; seq: number }
+  | { kind: "cheatsheet"; ctx: WhenContext }
+  | null;
+
+/** The pod coordinates a resource command needs (validated args or a row). */
+type PodRef = { namespace: string; name: string };
+
+/** macOS platform test — same probe the former B97 listener used. */
+const IS_MAC =
+  /Mac|iPhone|iPad|iPod/.test(navigator.platform) || /Mac OS X/.test(navigator.userAgent);
 
 type ViewError = { surface: Surface; err: unknown; contextName?: string };
 
@@ -433,6 +474,25 @@ export default function App() {
   // CS-18a shell state (activities, zones, focus history — pure reducer).
   const [shell, dispatchShell] = useReducer(shellReducer, undefined, initialShellState);
 
+  // CS-16a: ONE command registry per window (the CS-20 app-control surface).
+  const registryRef = useRef<CommandRegistry | null>(null);
+  if (registryRef.current === null) registryRef.current = createCommandRegistry();
+  const registry = registryRef.current;
+  /** Palette / cheat-sheet overlay (design §App wiring 4). */
+  const [overlay, setOverlay] = useState<OverlayState>(null);
+  /** Latest values for the single window listener + handlers (read at call
+   *  time — the listener is registered once and never goes stale). */
+  const overlayRef = useRef<OverlayState>(null);
+  overlayRef.current = overlay;
+  const shellRef = useRef(shell);
+  shellRef.current = shell;
+  /** When-context of the last keyboard dispatch — the cheat-sheet shows it. */
+  const lastCtxRef = useRef<WhenContext>({});
+  /** Element to refocus when the overlay closes (Esc / backdrop / run). */
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  /** Remount key: reopening the palette replaces its text with fresh state. */
+  const overlaySeq = useRef(0);
+
   // CS-15: ONE log-session store per window (stable ref). Session ids flow
   // into the shell via setSession so close-confirm/Close-all/LRU see them.
   const sessionsRef = useRef<LogSessions | null>(null);
@@ -678,41 +738,98 @@ export default function App() {
   }, [pinned?.id]);
 
   /**
-   * B97 — the single window keydown listener (hardwired until the CS-16
-   * registry). Alt+←/→ ALWAYS preventDefault (WebView2 back/forward would
-   * reload the page and stop every watch); ruling Q1: on macOS editable
-   * targets keep the native Option+Arrow word-jump. Ctrl|Cmd+J toggles the
-   * bottom panel, Ctrl|Cmd+Shift+Y the right sidebar — always intercepted.
+   * CS-16a when-context: focus facts of the event target + current app facts
+   * (design §when.ts). Reads refs only — safe for the once-registered window
+   * listener and for handlers dispatched later. `terminalFocus`/`editorFocus`
+   * stay false until CS-10/09 set them; `clusterEnv`/`aiEnabled` are unset
+   * (missing ⇒ false).
+   */
+  const whenContextOf = useCallback((target: EventTarget | null): WhenContext => {
+    const shellNow = shellRef.current;
+    return {
+      ...focusFacts(target),
+      terminalFocus: false,
+      editorFocus: false,
+      paletteOpen: overlayRef.current !== null,
+      clusterConnected: pinnedRef.current !== null,
+      hasTabs: Object.keys(shellNow.activities).length > 0,
+      activeActivityKind: activeOf(shellNow, "main")?.kind ?? "",
+      focusedActivityKind: focusedActivity(shellNow)?.kind ?? "",
+      isMac: IS_MAC,
+    };
+  }, []);
+
+  /** Close the overlay and return focus to its owner (design wiring 4). */
+  const closeOverlay = useCallback(() => {
+    setOverlay(null);
+    const owner = restoreFocusRef.current;
+    restoreFocusRef.current = null;
+    owner?.focus();
+  }, []);
+
+  /** Remember the focus owner once per overlay "session" (palette reopen
+   *  and palette → cheat-sheet keep the original owner). */
+  const rememberFocusOwner = useCallback(() => {
+    if (restoreFocusRef.current === null) {
+      restoreFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+  }, []);
+
+  /** Open (or reopen with new text) the palette; `focus` = facts at open. */
+  const openPalette = useCallback(
+    (text: string, focus: FocusFacts) => {
+      rememberFocusOwner();
+      overlaySeq.current += 1;
+      setOverlay({ kind: "palette", text, focus, seq: overlaySeq.current });
+    },
+    [rememberFocusOwner],
+  );
+
+  /** Open the cheat-sheet with the when-context captured at dispatch time. */
+  const openCheatSheet = useCallback(
+    (ctx: WhenContext) => {
+      rememberFocusOwner();
+      setOverlay({ kind: "cheatsheet", ctx });
+    },
+    [rememberFocusOwner],
+  );
+
+  /** Focus facts for a palette opened by a command: the keyboard dispatch's
+   *  captured context, or the live focus for palette/menu/agent sources. */
+  const focusAtDispatch = useCallback((source: CommandSource): FocusFacts => {
+    if (source === "keyboard") {
+      const ctx = lastCtxRef.current;
+      return { inputFocus: ctx.inputFocus === true, tableFocus: ctx.tableFocus === true };
+    }
+    return focusFacts(document.activeElement);
+  }, []);
+
+  /**
+   * CS-16a — the SINGLE window keydown listener (replaces B97; design §App
+   * wiring 3). Resolves global keybindings through the registry; a matched
+   * binding ALWAYS preventDefault — even when dispatch reports `disabled`
+   * (Ctrl+P must not open the print dialog, Alt+← must not reload WebView2).
+   * Dispatch errors are silent (no console in the UI). Registered once; all
+   * state is read through refs.
    */
   useEffect(() => {
-    const mac =
-      /Mac|iPhone|iPad|iPod/.test(navigator.platform) || /Mac OS X/.test(navigator.userAgent);
-    const editable = (target: EventTarget | null): boolean =>
-      target instanceof HTMLElement &&
-      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
     function onKeyDown(event: globalThis.KeyboardEvent): void {
-      const key = event.key.toLowerCase();
-      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        if (key === "arrowleft" || key === "arrowright") {
-          if (mac && editable(event.target)) return; // Q1 macOS exemption
-          event.preventDefault();
-          dispatchShell({ type: key === "arrowleft" ? "navigateBack" : "navigateForward" });
-        }
-        return;
-      }
-      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
-        if (!event.shiftKey && key === "j") {
-          event.preventDefault();
-          dispatchShell({ type: "toggleZone", zone: "bottom" });
-        } else if (event.shiftKey && key === "y") {
-          event.preventDefault();
-          dispatchShell({ type: "toggleZone", zone: "right" });
-        }
-      }
+      const chord = chordOf(event);
+      if (chord === null) return;
+      const ctx = whenContextOf(event.target);
+      const binding = resolveKeybinding(DEFAULT_KEYBINDINGS, chord, ctx);
+      if (binding === null) return;
+      event.preventDefault();
+      lastCtxRef.current = ctx;
+      registryRef.current?.dispatch(
+        { id: binding.command, args: binding.args ?? {}, source: "keyboard" },
+        ctx,
+      );
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [whenContextOf]);
 
   /**
    * CS-05 connect flow (unchanged wording/teardown) + a shell step afterwards
@@ -925,9 +1042,10 @@ export default function App() {
   );
 
   /** CS-15 entry point: pods row → a `logs` activity in the bottom zone.
-   *  Dedupe (CS-18a) makes opening the same pod again focus the existing tab. */
+   *  Dedupe (CS-18a) makes opening the same pod again focus the existing tab.
+   *  CS-16a: takes the pod's coordinates (a row or validated command args). */
   const openLogs = useCallback(
-    (pod: PodRow) => {
+    (pod: PodRef) => {
       const clusterId = liveActivity?.clusterId ?? pinned?.id;
       if (clusterId == null) return;
       dispatchShell({
@@ -950,7 +1068,7 @@ export default function App() {
    *  `focus=false` (`Enter`) keeps DOM focus on the grid; `focus=true` (`d`)
    *  moves focus into `inspector-view` after render — even mid-load. */
   const openInspector = useCallback(
-    (pod: PodRow, focus: boolean) => {
+    (pod: PodRef, focus: boolean) => {
       const clusterId = liveActivity?.clusterId ?? pinned?.id;
       if (clusterId == null) return;
       const request = {
@@ -968,16 +1086,32 @@ export default function App() {
     [liveActivity, pinned],
   );
 
-  /** CS-08a row actions (UXR-5) — memo-stable. No `shell`/`yaml`/
-   *  `portForward` handlers yet ⇒ PodsTable shows the "not available yet"
-   *  hint for those keys (CS-10/09/11 add the handlers here). */
+  /** CS-08a row actions (UXR-5) — CS-16a: dispatched through the registry
+   *  with source `menu` (same handlers as the view keys; behavior unchanged).
+   *  No `shell`/`yaml`/`portForward` handlers yet ⇒ PodsTable shows the "not
+   *  available yet" hint for those keys (CS-10/09/11 add them here). */
   const rowActions = useMemo<PodRowActions>(
     () => ({
-      inspect: (pod) => openInspector(pod, false),
-      describe: (pod) => openInspector(pod, true),
-      logs: openLogs,
+      inspect: (pod) => {
+        registryRef.current?.dispatch(
+          { id: "resource.openInspector", args: { namespace: pod.namespace, name: pod.name }, source: "menu" },
+          whenContextOf(document.activeElement),
+        );
+      },
+      describe: (pod) => {
+        registryRef.current?.dispatch(
+          { id: "resource.describe", args: { namespace: pod.namespace, name: pod.name }, source: "menu" },
+          whenContextOf(document.activeElement),
+        );
+      },
+      logs: (pod) => {
+        registryRef.current?.dispatch(
+          { id: "resource.logs", args: { namespace: pod.namespace, name: pod.name }, source: "menu" },
+          whenContextOf(document.activeElement),
+        );
+      },
     }),
-    [openInspector, openLogs],
+    [whenContextOf],
   );
 
   const onCloseAll = useCallback((zone: ZoneId) => {
@@ -1027,6 +1161,146 @@ export default function App() {
     },
     [refresh],
   );
+
+  // ---- CS-16a command handlers (design §App wiring 2) -----------------------
+  // Re-set EVERY render so closures never go stale. Handlers return outcomes,
+  // never throw; no command takes a `clusterId` — they act on the window's
+  // cluster (`pinnedRef`). `table.filter`/`table.filter.clear` get NO handler
+  // (view-local keys) ⇒ palette hides them, dispatch ⇒ unavailable.
+  registry.setHandlers({
+    "workbench.showPalette": (args, source) => {
+      openPalette(typeof args.text === "string" ? args.text : "", focusAtDispatch(source));
+      return { ok: true };
+    },
+    "workbench.quickOpen": (_args, source) => {
+      openPalette("", focusAtDispatch(source));
+      return { ok: true };
+    },
+    "workbench.switchContext": (args, source) => {
+      if (typeof args.context !== "string") {
+        openPalette(":ctx ", focusAtDispatch(source));
+        return { ok: true };
+      }
+      const name = args.context;
+      // Only a name from listContexts — the normal connect flow (pin,
+      // auth-wait; kubeconfig never written — DECISIONS #29).
+      if (!(contexts ?? []).some((c) => c.name === name)) {
+        return { ok: false, code: "failed", message: "unknown context" };
+      }
+      void selectContext(name);
+      return { ok: true, value: { context: name } };
+    },
+    "workbench.switchNamespace": (args, source) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      if (typeof args.namespace !== "string") {
+        openPalette(":ns ", focusAtDispatch(source));
+        return { ok: true };
+      }
+      const namespace = args.namespace;
+      // Open/dedupe a Pods tab pinned to the choice (UXR-1/Q1) — the normal
+      // shell `open` + watch path keeps the UXR-10 gate (allowLarge:false).
+      dispatchShell({
+        type: "open",
+        request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET },
+      });
+      return { ok: true, value: { namespace } };
+    },
+    "workbench.showKeybindings": () => {
+      // The context captured at dispatch time — BEFORE the overlay takes
+      // focus, so `?` from the grid still shows the Table section (UXR-22).
+      openCheatSheet(lastCtxRef.current);
+      return { ok: true };
+    },
+    "workbench.navigateBack": () => {
+      dispatchShell({ type: "navigateBack" });
+      return { ok: true };
+    },
+    "workbench.navigateForward": () => {
+      dispatchShell({ type: "navigateForward" });
+      return { ok: true };
+    },
+    "workbench.togglePanel": () => {
+      dispatchShell({ type: "toggleZone", zone: "bottom" });
+      return { ok: true };
+    },
+    "workbench.toggleAuxBar": () => {
+      dispatchShell({ type: "toggleZone", zone: "right" });
+      return { ok: true };
+    },
+    "workbench.closeAllTabs": (args) => {
+      const zone = args.zone === "bottom" || args.zone === "right" ? args.zone : "main";
+      dispatchShell({ type: "closeAll", zone });
+      return { ok: true };
+    },
+    "workbench.refresh": () => {
+      if (liveActivityRef.current === null) {
+        return { ok: false, code: "unavailable", message: "no live pods view" };
+      }
+      refresh();
+      return { ok: true };
+    },
+    "view.showWorkloads": (args) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const namespace =
+        typeof args.namespace === "string"
+          ? args.namespace
+          : (liveActivityRef.current?.namespace ?? cluster.defaultNamespace);
+      dispatchShell({
+        type: "open",
+        request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET },
+      });
+      return { ok: true, value: { namespace } };
+    },
+    "view.showResource": (args): CommandOutcome => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const key = typeof args.gvr === "string" ? args.gvr : "";
+      if (parseGvrKey(key) === null) {
+        return { ok: false, code: "failed", message: "invalid resource type" };
+      }
+      const namespace =
+        typeof args.namespace === "string"
+          ? args.namespace
+          : (liveActivityRef.current?.namespace ?? cluster.defaultNamespace);
+      if (key === PODS_TARGET) {
+        dispatchShell({
+          type: "open",
+          request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET },
+        });
+        return { ok: true, value: { namespace } };
+      }
+      // `resources` activity with target = gvrKey (Q2 — placeholder body
+      // until CS-13a-2 lands).
+      dispatchShell({
+        type: "open",
+        request: { kind: "resources", clusterId: cluster.id, namespace, target: key },
+      });
+      return { ok: true, value: { gvr: key, namespace } };
+    },
+    "resource.openInspector": (args) => {
+      openInspector(
+        { namespace: typeof args.namespace === "string" ? args.namespace : "", name: typeof args.name === "string" ? args.name : "" },
+        false,
+      );
+      return { ok: true };
+    },
+    "resource.describe": (args) => {
+      openInspector(
+        { namespace: typeof args.namespace === "string" ? args.namespace : "", name: typeof args.name === "string" ? args.name : "" },
+        true,
+      );
+      return { ok: true };
+    },
+    "resource.logs": (args) => {
+      openLogs({
+        namespace: typeof args.namespace === "string" ? args.namespace : "",
+        name: typeof args.name === "string" ? args.name : "",
+      });
+      return { ok: true };
+    },
+  });
 
   // ---- derived render state -------------------------------------------------
   const status = live.status;
@@ -1117,7 +1391,7 @@ export default function App() {
         role="region"
         aria-label="Pods"
         onKeyDown={onViewKeyDown}
-        className="flex min-h-0 flex-1 flex-col outline-none focus-visible:border-accent"
+        className="pods-view flex min-h-0 flex-1 flex-col outline-none focus-visible:border-accent"
       >
         {/* Toolbar row */}
         <div className="flex items-center gap-3 border-b border-border bg-bg2/50 px-3 py-1.5 text-xs text-muted">
@@ -1620,6 +1894,66 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* CS-16a overlays (design §App wiring 8) — last in the root, outside
+          the zones. Names are untrusted cluster data → text only (§9);
+          colors via tokens. The palette remounts on reopen (key = seq). */}
+      {overlay?.kind === "palette" && (
+        <CommandPalette
+          key={overlay.seq}
+          initialText={overlay.text}
+          commands={COMMANDS}
+          isEnabled={(id) =>
+            registry.isEnabled(id, { ...whenContextOf(null), ...overlay.focus, paletteOpen: false })
+          }
+          keybindings={DEFAULT_KEYBINDINGS}
+          isMac={IS_MAC}
+          contexts={contexts?.map((c) => c.name) ?? []}
+          currentContext={pinned?.id ?? null}
+          currentNamespace={liveActivity?.namespace ?? pinned?.defaultNamespace ?? null}
+          loadNamespaces={() => {
+            const cluster = pinnedRef.current;
+            if (cluster === null) return Promise.reject(new Error("no cluster connected"));
+            return listResourceTable({
+              clusterId: cluster.id,
+              group: "",
+              version: "v1",
+              resource: "namespaces",
+              namespace: null,
+              allNamespaces: false,
+              labelSelector: null,
+              fieldSelector: null,
+              limit: 500,
+              continueToken: null,
+            }).then((page) => ({
+              names: page.rows.map((r) => r.name),
+              truncated: page.continueToken !== null,
+            }));
+          }}
+          loadKinds={() => {
+            const cluster = pinnedRef.current;
+            if (cluster === null) return Promise.reject(new Error("no cluster connected"));
+            return discoverResources(cluster.id).then(buildKindIndex);
+          }}
+          onRun={(request) => {
+            // Focus facts at open + CURRENT app facts, palette already closed.
+            const ctx = { ...whenContextOf(null), ...overlay.focus, paletteOpen: false };
+            registry.dispatch({ id: request.id, args: request.args, source: "palette" }, ctx);
+          }}
+          onClose={closeOverlay}
+        />
+      )}
+      {overlay?.kind === "cheatsheet" && (
+        <CheatSheet
+          sections={cheatSheet({
+            commands: COMMANDS,
+            keybindings: DEFAULT_KEYBINDINGS,
+            ctx: overlay.ctx,
+            isMac: IS_MAC,
+          })}
+          onClose={closeOverlay}
+        />
       )}
     </div>
   );
