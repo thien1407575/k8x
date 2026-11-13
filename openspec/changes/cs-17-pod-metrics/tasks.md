@@ -16,12 +16,22 @@ UI (Zone C):
 - `ui/src/lib/api.ts` — **chỉ** thân `podUsage` / `podUsageList` (+ import `MOCK_POD_USAGE`, `MOCK_METRICS_UNAVAILABLE_CLUSTERS`, `MOCK_METRICS_HINT`, `EMPTY_FIGURES` từ `./metrics/fixtures`); không đổi adapter khác
 - `openspec/changes/cs-17-pod-metrics/**` trừ `design.md` và phần Allowed/READ-ONLY/FORBIDDEN của `tasks.md` (evidence, tick DoD, hiệu chỉnh số test)
 
-## Allowed files — Bước B (dự kiến; chốt lại ở commit `[red]` Bước B)
+## Allowed files — Bước B (exact — CHỐT ở commit `[red]` Bước B; Zone C; design.md §"Bước B")
 
-- `ui/src/components/inspector/InspectorView.tsx` — **chỉ** prop optional `loadUsage` + render section Usage (+ file con mới `ui/src/components/inspector/UsageSection.tsx`)
-- `ui/src/components/PodsTable.tsx` — **chỉ** 2 cột usage tuỳ chọn qua cơ chế cột của CS-06b-1
-- `ui/src/App.tsx` — truyền `loadUsage={podUsage}`; vòng `podUsageList` + `RefreshGate` cho view pods live
-- `ui/src/index.css` (chỉ token nếu cần — không hex)
+> Gate B (DECISIONS #28): designer viết addendum `ui-ux.md` (Bước B: section Usage, cột bảng, notice Q7, copy đã pin trong test) → Claude `design-review.md` gate B `VERDICT: APPROVED` khớp SHA → mới code. `ai/oc/*` KHÔNG tạo/sửa `design-review.md`.
+
+- `ui/src/lib/metrics/listScope.ts` — thân `usageListArgsOf` / `usageScopeKey` (+ helper private); giữ chữ ký
+- `ui/src/lib/metrics/usePodUsageList.ts` — thân hook (+ helper private); giữ export/hằng số/kiểu (`USAGE_TICK_MS`, `USAGE_LIST_ERROR_HINT`, `IDLE_USAGE_VIEW`, `PodUsageListView`, `LoadUsageList`)
+- `ui/src/components/PodsTable.tsx` — **chỉ** render 2 cột khi có prop `usage` (header + `title`, ô `pod-cpu-*`/`pod-mem-*`); giữ export/hằng số đã thêm; không đổi hành vi khi không có `usage`
+- `ui/src/components/PodsUsageTable.tsx` — thân component (hook + notice/dismiss + ghi chú cắt + truyền `usage`); giữ props
+- `ui/src/components/inspector/InspectorUsage.tsx` — thân component; giữ export/hằng số/props
+- `ui/src/components/inspector/InspectorView.tsx` — **chỉ** phần đã thêm ở `[red]` (prop `loadUsage`, chỗ render `InspectorUsage`) nếu cần chỉnh; không đổi phần CS-08a/08b
+- `ui/src/App.tsx` — **chỉ** 3 thay đổi ở design.md §"Bước B" App wiring (import; state `usageRefreshToken` + bump trong `refresh`; `<PodsTable>` → `<PodsUsageTable usageArgs usageRefreshToken>` trong `renderPodsView`)
+- `openspec/changes/cs-17-pod-metrics/**` trừ `design.md`, `design-review.md` và phần Allowed/READ-ONLY/FORBIDDEN của `tasks.md` (evidence, tick DoD, hiệu chỉnh số test)
+
+READ-ONLY Bước B (acceptance tests): `ui/src/lib/metrics/listScope.test.ts`, `ui/src/lib/metrics/usePodUsageList.test.tsx`, `ui/src/components/PodsTable.usage.test.tsx`, `ui/src/components/PodsUsageTable.test.tsx`, `ui/src/components/inspector/InspectorView.usage.test.tsx`, `ui/src/App.usage.test.tsx` + mọi test cũ (đặc biệt `InspectorView*.test.tsx`, `InspectorEvents*.test.tsx`, `PodsTable*.test.tsx`, `App*.test.tsx`) + `ui/src/lib/metrics/{usage.ts,fixtures.ts}` + `ui/src/lib/api.ts` + `ui/src/lib/bindings.ts`.
+
+FORBIDDEN Bước B: mọi file Rust/`Cargo.*`/`package.json`/`pnpm-lock.yaml`; `ui/src/lib/filter/**` (không sort theo usage — design.md S3); `ui/src/components/inspector/InspectorEvents.tsx`; `ui/src/index.css`; IPC/bindings mới; `dangerouslySetInnerHTML`; hiện text `IpcError` của `podUsageList` (chỉ hint tĩnh).
 
 Planner / design-gate scope (không phải implementer): `docs/vi/TASKS.md` (dòng CS-17), `docs/vi/design/ipc-contract.md` (§5.2, §6.3, §17), `docs/vi/design/ui-shell.md` (§17), `feature.md` + `ui-ux.md` (designer), `design-review.md` (Claude).
 
@@ -54,10 +64,17 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 - [x] 8. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(pod_metrics)'"` (filter trần khớp tên test, không theo binary — dùng `-E`) — tất cả xanh, chạy lại sau fix M1 `d3829c1` (EVD-cs-17-1)
 - [x] 9. `security-reviewer` Bước A (Zone B: endpoint mới, body untrusted có trần, parser số) — 2 review độc lập: 1 MEDIUM (M1 unchecked u128 add) → sửa `d3829c1`; review xác minh **VERDICT: PASS**; L1/L2 accepted (`security-review-stepA.md`)
 - [x] 10. Evidence EVD-cs-17-1 vào `openspec/changes/cs-17-pod-metrics/evidence/`
-- [ ] 11. **(chờ CS-08a merge)** Rebase lên `ai/cc/p1-integration` mới. Xung đột dự kiến: `crates/k8x-app/src/lib.rs` (`pub mod` + `collect_commands!` — giữ cả hai dòng), `ui/src/lib/api.ts` (import + khối adapter cuối file — giữ cả hai), `ui/src/lib/bindings.ts` (**không** merge tay: lấy bản của base rồi `just gen-types`), `docs/vi/design/{ipc-contract,ui-shell}.md` (section mới — giữ cả hai), `docs/vi/TASKS.md`. Chạy lại toàn bộ test.
-- [ ] 12. **(Bước B)** Planner: acceptance test UI Bước B (`InspectorView.usage.test.tsx`, `PodsTable.usage.test.tsx`, `App.usage.test.tsx`) + chốt lại Allowed files B — commit `[red]` riêng; designer viết addendum `ui-ux.md` Bước B → Claude design-review lại (gate B) trước khi code B
-- [ ] 13. **(Bước B)** Implement inspector section + cột bảng + App wiring → `pnpm -C ui exec vitest run` (mọi test CS-05/06/08a/15/18 xanh **không sửa**)
-- [ ] 14. **(Bước B)** `just ui-check` · guard · `security-reviewer` (DOM) · EVD-cs-17-2/3
+- [x] 11. Rebase lên integration (CS-08a/08b-1/06b-1/13a-1/H1/H1c) — branch fast-forward tới `9d03055`; UI 570/570 xanh trước `[red]` B.
+- [x] 12. **(Bước B)** Planner: acceptance test UI Bước B (6 file, 81 test — design.md §Test strategy) + stub + chốt Allowed files B — commit `[red]` riêng
+- [ ] 12b. **(Gate B)** Designer: addendum `ui-ux.md` Bước B → Claude `design-review.md` gate B APPROVED khớp SHA (trước khi code)
+- [ ] 13. **(Bước B, theo thứ tự — mỗi bước xanh trước bước sau)**
+  - 13.1 `listScope.ts` → `pnpm -C ui exec vitest run src/lib/metrics/listScope.test.ts` (7/7)
+  - 13.2 `usePodUsageList.ts` → `pnpm -C ui exec vitest run src/lib/metrics/usePodUsageList.test.tsx` (18/18)
+  - 13.3 `PodsTable.tsx` cột usage → `pnpm -C ui exec vitest run src/components/PodsTable` (mới 13/13 + CS-05/06/08a/15 không đổi)
+  - 13.4 `PodsUsageTable.tsx` → `pnpm -C ui exec vitest run src/components/PodsUsageTable.test.tsx` (16/16)
+  - 13.5 `InspectorUsage.tsx` → `pnpm -C ui exec vitest run src/components/inspector` (mới 21/21 + CS-08a/08b-1/H1/H1c không đổi)
+  - 13.6 `App.tsx` wiring → `pnpm -C ui exec vitest run src/App` (mới 6/6 + mọi `App*.test.tsx` không đổi)
+- [ ] 14. **(Bước B)** `just ui-check` · `BASE_REF=<integration> just guard` · `security-reviewer` (DOM, polling) · EVD-cs-17-2 (log tự động; GUI EVD-cs-17-2/3 **deferred — DECISIONS #32**)
 
 ## Verification
 
@@ -102,9 +119,25 @@ Tổng: **Rust 252 test (32 đỏ)** · **UI 316 test (28 đỏ)** — đo sau `
 - [x] `security-reviewer` đã chạy, finding HIGH/MEDIUM đã sửa (M1 → `d3829c1`; review xác minh VERDICT: PASS — `security-review-stepA.md`)
 - [x] Evidence EVD-cs-17-1; PR template (Zone B+C, AI disclosure) — `pr-body.md` soạn sẵn, dán khi mở PR (agent không push)
 
-## Definition of Done (Bước B — sau CS-08a)
+## Trạng thái test Bước B lúc commit `[red]` (đo thật 2026-11-13, vitest, HEAD trước = `9d03055`)
 
-- [ ] Inspector hiện usage/request/limit/%req/%lim theo container + tổng pod, nhãn nguồn + tuổi mẫu, `—` + lý do khi không có metrics
-- [ ] Cột CPU/MEM tuỳ chọn trong bảng pods (header ghi nguồn, tooltip `usageCell`)
-- [ ] Polling bị chặn bởi `RefreshGate` (không chồng, sàn 15 s, dừng khi unmount/disconnect)
-- [ ] Test Bước B + mọi test cũ xanh; `security-reviewer`; EVD-cs-17-2/3
+| File | Test | Với stub |
+|---|---|---|
+| `ui/src/lib/metrics/listScope.test.ts` | 7 | đỏ 7 |
+| `ui/src/lib/metrics/usePodUsageList.test.tsx` | 18 | đỏ 17; xanh 1 (`args null` → idle — guard) |
+| `ui/src/components/PodsTable.usage.test.tsx` | 13 | đỏ 12; xanh 1 (không `usage` → cột frozen — guard) |
+| `ui/src/components/PodsUsageTable.test.tsx` | 16 | đỏ 14; xanh 2 (không ghi chú cắt khi list đủ; `usageArgs null` → 0 call) |
+| `ui/src/components/inspector/InspectorView.usage.test.tsx` | 21 | đỏ 20; xanh 1 (describe lỗi / target lạ → 0 call) |
+| `ui/src/App.usage.test.tsx` | 6 | đỏ 6 |
+| UI cũ | 570 | xanh, phải giữ xanh (stub không đổi hành vi) |
+
+Tổng UI: **651 test (76 đỏ)**. Mục tiêu Bước B: **UI 651/651**. Rust không đổi ở Bước B (không chạm crate; số đo cuối của Bước A + CS-H1/H1c giữ nguyên — implementer chạy `just check` để xác nhận không hồi quy).
+
+## Definition of Done (Bước B)
+
+- [ ] Gate B: addendum `ui-ux.md` + `design-review.md` gate B APPROVED khớp SHA trước khi code
+- [ ] Inspector: section Usage (usage | request | limit | % req | % lim, CPU + memory working set, sidecar `(sidecar)`, `Pod total`), nhãn `metrics-server · <w>s window · <age> ago` có tick, `—` + `reasonLabel — hint` khi không có mẫu, ghi chú cắt; nạp sau describe, Refresh chung, 1 in-flight + gộp, StrictMode-safe, không tự refresh
+- [ ] Bảng pods: cột `CPU (metrics-server)` / `MEM (metrics-server)` sau `Restarts` khi list từng `available` trong scope; ẩn + 1 notice (Dismiss theo scope) khi chưa từng available; ghi chú cắt; không sort theo usage (S3)
+- [ ] Polling: `RefreshGate` (15 s auto chỉ khi bảng hiển thị + document visible, 1 s thủ công qua `r`/Refresh, không chồng, dispose khi unmount/đổi scope/args null), kết quả muộn bị bỏ, reject → hint tĩnh
+- [ ] App: chỉ 3 thay đổi đã chốt; mọi test cũ xanh **không sửa**; UI 651/651; `just ui-check` + guard xanh (zoneA = 0, test-integrity OK)
+- [ ] `security-reviewer` (DOM text-only, polling, không rò text lỗi); EVD-cs-17-2 (log tự động); GUI EVD deferred (DECISIONS #32)

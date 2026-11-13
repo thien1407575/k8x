@@ -143,11 +143,85 @@ Hằng: `USAGE_SOURCE_LABEL = "metrics-server"`, `NO_VALUE = "—"`, `USAGE_REFR
 
 `export type PodUsage = PodUsage_Serialize` (+ `PodUsageList`, `PodUsageSummary`, `MetricsSample`, `UsageFigures`, `MetricsListState`, `UnavailableReason`); `PodUsageListArgs`; `podUsage(clusterId, namespace, pod)`, `podUsageList(args)`. Tauri: `commands.resourcePodUsage` / `commands.resourcePodUsageList`, `IpcError` reject nguyên dạng. Mock: doc comment (frozen; test `api.metrics.test.ts`) — fixture ở `ui/src/lib/metrics/fixtures.ts` (**không** ở `mock-data.ts`, file CS-08a cũng sửa).
 
-## Bước B — hợp đồng tích hợp sau CS-08a (chưa freeze testid; planner bổ sung test khi CS-08a có trên base)
+## Bước B — UI: Inspector "Usage" + cột bảng pods + nối App (FROZEN — planner, 2026-11-13)
 
-- **Inspector:** `InspectorView` (CS-08a) thêm prop **optional** `loadUsage?: (clusterId, namespace, pod) => Promise<PodUsage>`; khi có ⇒ section "Usage" ngay dưới summary: dòng nguồn `sampleLabel(...)`, bảng `container | usage | request | limit | % req | % lim` cho CPU và memory (memory ghi "working set"), hàng sidecar gắn nhãn `(sidecar)`, dòng **Pod total**; unavailable ⇒ `—` + `reasonLabel` + `hint`; requests/limits trong bảng lấy từ **`PodUsage`** (cùng snapshot), section CS-08a giữ nguyên số Quantity thô. Refresh: dùng chung nút `inspector-refresh` (gọi cả describe + usage) + tự động qua `RefreshGate` khi tab inspector đang hiển thị; `dispose()` ở unmount. Không có prop ⇒ inspector y hệt CS-08a (test CS-08a nguyên vẹn).
-- **Bảng pods:** cột tuỳ chọn `CPU (metrics-server)` / `MEM (metrics-server)` sau `Restarts`; mặc định **hiện khi list `state.available`**, ẩn được qua cơ chế cột của CS-06b-1 (không tự viết cơ chế ẩn cột riêng); ô = `usageCell` (text-only, `title` = tooltip); sort theo usage dùng comparator của CS-06b-1 nếu có (giá trị `null` luôn cuối). `podUsageList` gọi theo `RefreshGate` khi view pods live hiển thị; đổi namespace/cluster/disconnect ⇒ `dispose` + gate mới.
-- File dự kiến chạm ở B: `ui/src/components/inspector/InspectorView.tsx` (+ file con `UsageSection.tsx`), `ui/src/components/PodsTable.tsx`, `ui/src/App.tsx`, `ui/src/index.css` (token). Không đổi Rust/IPC ở B.
+- **Zone:** **C** (chỉ `ui/**` + docs). **Implementer:** OpenCode (model rẻ/Sonnet). **Không** Rust, **không** IPC mới, **không** dependency mới, **không** Zone A. Base: integration `9d03055` (CS-17 A, CS-08a, CS-08b-1, CS-06b-1, CS-13a-1, CS-H1 + CS-H1c).
+- **Không có lỗ hổng backend:** `podUsage`/`podUsageList` (Bước A) đủ cho cả hai bề mặt. Sort theo usage và request/limit trong tooltip ô bảng là việc ngoài phạm vi (S3, Q3) — không cần IPC.
+- **Security Bước A đã đóng (đối chiếu code `9d03055`):** M1 (body lỗi 4xx/5xx không trần) → CS-H1c-1 (`Client::send` + trần 64 KiB); M2 (trần item sau decode) → CS-H1a (`SeqAccess` có trần + `IgnoredAny`, `MAX_LIST_SAMPLE_CONTAINERS`); L1 (tổng khi quantity không parse được ⇒ `None`), L2 (timestamp chuẩn hoá), L3 (mẫu tương lai > 300 s ⇒ `invalidResponse`) → CS-H1a, test `response_hardening.rs`; L4 (`RefreshGate` sàn NaN) → `Number.isFinite` trong `usage.ts`; L5 (echo `clusterId`) → `escaped_preview` (`k8x-app/src/metrics.rs`); L6 (slow-loris pha body) → test CS-H1. Tồn dư còn lại của đường này: `GET pod` qua `Api::get` trong `pod_usage` (ipc-contract §20.8) — Bước B **không** tự động gọi `podUsage` (S2) nên không nhân tần suất.
+
+### Frozen interfaces (stub đã commit `[red]`; header mỗi file = hợp đồng chi tiết)
+
+**`ui/src/lib/metrics/listScope.ts` (mới, thuần)** — test `listScope.test.ts`
+```ts
+export function usageListArgsOf(watch: WatchPodsArgs): PodUsageListArgs;
+// clusterId; allNamespaces; namespace = allNamespaces ? null : (watch.namespace ?? null);
+// labelSelector = watch.labelSelector || null; fieldSelector/allowLarge bỏ.
+export function usageScopeKey(args: PodUsageListArgs): string; // định danh ổn định 4 field
+```
+
+**`ui/src/lib/metrics/usePodUsageList.ts` (mới, hook)** — test `usePodUsageList.test.tsx`
+```ts
+export type LoadUsageList = (args: PodUsageListArgs) => Promise<PodUsageList>;
+export const USAGE_TICK_MS = 1000;
+export const USAGE_LIST_ERROR_HINT = "press r to retry — check the cluster connection";
+export type PodUsageListView = { state: MetricsListState | null; index: ReadonlyMap<string, PodUsageSummary>;
+  receivedAt: number | null; truncated: boolean; itemCount: number; everAvailable: boolean };
+export const IDLE_USAGE_VIEW: PodUsageListView;
+export function usePodUsageList(args: PodUsageListArgs | null, refreshToken: number,
+  load?: LoadUsageList /* = podUsageList */): PodUsageListView;
+```
+Quy tắc: `args null` ⇒ idle; 1 `RefreshGate` / scope (`usageScopeKey`) — đổi scope ⇒ `dispose` gate cũ, reset view, tải ngay; tick `USAGE_TICK_MS` ⇒ `tryStart(false)` (sàn 15 s tính từ lần start trước) **chỉ khi `document.visibilityState !== "hidden"`**; `refreshToken` đổi ⇒ `tryStart(true)` (sàn 1 s; đang bay ⇒ **bỏ**, không xếp hàng; chạy cả khi hidden); ≤ 1 request đang bay; kết quả scope cũ / sau unmount bị bỏ; reject ⇒ `{state:"unavailable", reason:"error", hint: USAGE_LIST_ERROR_HINT}` (không bao giờ hiện text lỗi); `everAvailable` chốt `true` khi có kết quả `available` của scope; vẫn poll khi unavailable (Q11).
+
+**`ui/src/components/PodsTable.tsx`** — test `PodsTable.usage.test.tsx`
+```ts
+export type PodsUsageColumns = { state: MetricsListState | null; index: ReadonlyMap<string, PodUsageSummary>; elapsedMs: number };
+export const USAGE_CPU_HEADER = "CPU (metrics-server)";
+export const USAGE_MEM_HEADER = "MEM (metrics-server)";
+export const USAGE_CPU_HEADER_TITLE = "Current CPU usage · source: metrics-server";
+export const USAGE_MEM_HEADER_TITLE = "Current memory working set · source: metrics-server";
+// prop mới: usage?: PodsUsageColumns
+```
+Không có `usage` ⇒ bảng y hệt (test CS-05/06/08a/15 không đổi). Có ⇒ 2 cột ngay sau `Restarts` (trước `Node`; `Namespace` vẫn sau `Name`, `Actions` vẫn cuối), `th` có `title` = hằng TITLE; ô `pod-cpu-<name>` / `pod-mem-<name>` = `usageCell(index.get(rowKey(pod)), kind, state, elapsedMs)` — `text` là text node, `title` là attribute.
+
+**`ui/src/components/PodsUsageTable.tsx` (mới)** — test `PodsUsageTable.test.tsx`
+```ts
+export type PodsUsageTableProps = Omit<ComponentProps<typeof PodsTable>, "usage"> & {
+  usageArgs: PodUsageListArgs | null; usageRefreshToken: number; loadUsageList?: LoadUsageList };
+export default function PodsUsageTable(props: PodsUsageTableProps): JSX.Element;
+```
+- Cột (ruling Q7, chốt): truyền `usage` cho `PodsTable` **chỉ khi `view.everAvailable`** (`elapsedMs = max(0, Date.now() − receivedAt)`, tính mỗi lần render — App đã re-render mỗi 1 s). Đã hiện thì **giữ** trong scope dù lần sau unavailable (ô `—` + lý do trong tooltip — không nhấp nháy).
+- Notice: `!everAvailable && state.state === "unavailable"` ⇒ `pods-usage-notice` (`role="status"`, text `<reasonLabel(reason)> — <hint>`) + nút `pods-usage-notice-dismiss` ("Dismiss") ẩn notice cho **scope hiện tại**; scope mới ⇒ hiện lại nếu vẫn áp dụng. Không bao giờ hiện 2 cột toàn `—`.
+- Cắt: cột đang hiện + `truncated` ⇒ `pods-usage-truncated` (`role="status"`): `Usage shown for <itemCount> pods only — the metrics list was truncated.`
+- Notice/ghi chú nằm **trên** bảng; mọi prop khác của `PodsTable` truyền nguyên.
+
+**`ui/src/components/inspector/InspectorUsage.tsx` (mới)** — test `InspectorView.usage.test.tsx`
+```ts
+export type LoadUsage = (clusterId: string, namespace: string, pod: string) => Promise<PodUsage>;
+export const USAGE_AGE_TICK_MS = 1000;
+export type InspectorUsageProps = { clusterId: string; namespace: string; pod: string; loadUsage: LoadUsage; reloadToken: number };
+export default function InspectorUsage(props: InspectorUsageProps): JSX.Element | null;
+```
+**`InspectorView`**: prop mới `loadUsage?: LoadUsage` (mặc định `podUsage` — App **không** phải truyền, cùng mẫu `loadEvents`); render `<InspectorUsage reloadToken={loadTick}>` ngay **sau** lưới summary, **trước** card container đầu tiên (đã đặt sẵn ở `[red]`).
+- testid/copy: `<section data-testid="inspector-usage" aria-label="Usage">` + `<h3>Usage</h3>`; `inspector-usage-loading` "Loading usage…" (`role="status"`, chỉ lần tải đầu); `inspector-usage-error` (`role="alert"`, `⚠ <errorText(err)>`) + `inspector-usage-retry` "Retry" (chỉ tải lại usage); `inspector-usage-source` = `sampleLabel(sample, Date.now() − receivedAt)`; `inspector-usage-unavailable` (`role="status"`) = `<reasonLabel> — <hint>`; 2 bảng `<table>` có `<caption>`: `inspector-usage-cpu` ("CPU"), `inspector-usage-memory` ("Memory (working set)"), header `Container · Usage · Request · Limit · % req · % lim`; hàng `inspector-usage-<cpu|memory>-<name>` theo thứ tự wire, hàng cuối `…-total`; ô theo thứ tự: nhãn (`<name>`, `<name> (sidecar)`, `Pod total`) · usage · request · limit (`formatCpuMillis`/`formatMemoryBytes`, `null` ⇒ `—`) · `formatPercent(pctOfRequest, requests, "request")` · `formatPercent(pctOfLimit, limits, "limit")`; `truncated` ⇒ `inspector-usage-truncated` (`role="status"`): `Showing <n> containers — the pod has more; the total covers these <n> only.`
+- Hành vi: mount trong nội dung describe (describe chờ/lỗi/target lạ ⇒ 0 call); `reloadToken` đổi ⇒ tải lại; **in-flight cap + gộp 1 lần sau** như `InspectorEvents` (CS-H1 §5) và **StrictMode-safe** (CS-H1c L3); kết quả cũ/sau unmount bị bỏ; reload giữ số cũ; tick `USAGE_AGE_TICK_MS` khi đang hiện mẫu `available` để tuổi mẫu luôn đúng (DECISIONS #30); **không** tự refresh.
+
+**`ui/src/App.tsx` (implementer, tối thiểu & cô lập):** (1) `import PodsUsageTable` + `usageListArgsOf`; (2) state `usageRefreshToken` + bump trong `refresh` (dùng chung cho `r` và `refresh-pods`); (3) thay `<PodsTable …/>` trong `renderPodsView` bằng `<PodsUsageTable … usageArgs={liveActivity ? usageListArgsOf(buildArgs(liveActivity, appliedAst, false)) : null} usageRefreshToken={usageRefreshToken} />`. Không đụng gì khác (inspector dùng mặc định `podUsage`). Wrapper chỉ mount khi tab pods live đang là tab active của zone và bảng đang hiện ⇒ "chỉ poll khi hiển thị"; unmount/đổi cluster/disconnect ⇒ dispose.
+
+### Superseded (Bước B so với bản nháp ở trên/ui-shell §17 cũ)
+
+- **S1 — ẩn/hiện cột:** bản nháp ghi "ẩn qua cơ chế cột của CS-06b-1" — **không tồn tại** (CS-06b-1 chỉ có lọc theo cột; resize/ẩn cột = CS-06b-2, ui-shell §15.6). Thay bằng: prop `usage?` (mẫu `showNamespace`/`onOpenLogs`) + quy tắc Q7 ở trên. Toggle người dùng = CS-06b-2.
+- **S2 — inspector tự refresh:** bản nháp ghi "tự động qua `RefreshGate` khi tab inspector hiển thị" — **bỏ**: mỗi `podUsage` còn `GET pod` qua `Api::get` (tồn dư §20.8); inspector là snapshot (CS-08a) ⇒ chỉ tải khi mount + Refresh dùng chung; tuổi mẫu vẫn tăng nhờ tick hiển thị.
+- **S3 — sort theo usage:** **ngoài phạm vi**. Sort CS-06b-1 = whitelist JSONPath `kubectl get` (`SORT_PATHS satisfies Record<string, ColumnName>`) trên field `PodRow`; `kubectl get pods` không có path cho usage (chỉ `kubectl top --sort-by`), thêm vào sẽ phá "Copy as kubectl" và phải sửa `sort.ts`/`columns.ts` của CS-06b-1. Follow-up nếu cần: sort click-header (CS-06b-2).
+- **S4 — file con:** `UsageSection.tsx` ⇒ `InspectorUsage.tsx` (khớp `InspectorEvents.tsx`); thêm `PodsUsageTable.tsx`, `lib/metrics/{listScope,usePodUsageList}.ts`. `index.css` không cần.
+
+### Threat model Bước B (Zone C — bổ sung)
+
+| Nguồn | Rủi ro | Biện pháp (test) |
+|---|---|---|
+| Polling `podUsageList` | dồn request, chạy nền khi ẩn/đã đóng | `RefreshGate` 15 s/1 s, ≤ 1 bay, manual khi bay ⇒ bỏ; hidden ⇒ không auto; unmount/`args null`/đổi scope ⇒ dispose + bỏ kết quả muộn (`usePodUsageList.test.tsx`) |
+| `podUsage` trong inspector | `GET pod` lặp | không auto-refresh; Refresh dồn ⇒ 1 call + 1 follow-up (`InspectorView.usage.test.tsx`) |
+| Hint/tên container/IpcError | markup, rò text lỗi | text node + `title` attribute, không `dangerouslySetInnerHTML` (ESLint); reject list ⇒ hint tĩnh, marker không xuất hiện (tests inert/marker) |
+| Số thiếu | hiện `0` sai | `null` ⇒ `—`/"no request"/"no limit"; `0` thật vẫn `0m` (test) |
 
 ## Threat model (Zone B)
 
@@ -169,13 +243,13 @@ Read-only GET duy nhất (không verb ghi); không secret/token qua IPC; không 
 - Rust (không cần cluster): `crates/k8x-kube/tests/pod_metrics.rs` — thuần (quantity, %, window, phân loại, hint, join, stale/invalid, cap) + fake apiserver định tuyến theo path, ghi `METHOD path?query` (GET-only, 0 request khi tên xấu, selector truyền qua, body quá trần, garbage, 403/404/503, server treo với timeout 300 ms) + 1 e2e gate `K8X_E2E` (coredns trên kind: requests 100m/70Mi; kind mặc định không có metrics-server ⇒ `metricsApiUnavailable`).
 - `crates/k8x-core/tests/wire_metrics.rs` — shape wire (camelCase, tag `state`, chuỗi reason, 8 GiB là số nguyên chính xác), validate thuần của `k8x-app`.
 - UI (vitest): `ui/src/lib/metrics/usage.test.ts`, `ui/src/lib/api.metrics.test.ts`.
+- **Bước B (UI, `[red]` riêng — 81 test, 76 đỏ):** `ui/src/lib/metrics/listScope.test.ts` (7), `ui/src/lib/metrics/usePodUsageList.test.tsx` (18, fake timers), `ui/src/components/PodsTable.usage.test.tsx` (13), `ui/src/components/PodsUsageTable.test.tsx` (16, fake timers), `ui/src/components/inspector/InspectorView.usage.test.tsx` (21), `ui/src/App.usage.test.tsx` (6). Xanh sẵn với stub (guard chống hồi quy): idle `args null` (hook + wrapper), bảng không `usage` = cột frozen, không call khi describe lỗi/target lạ, không có ghi chú cắt khi list đủ.
 - `k8x-app` không có test target (tauri#14580) ⇒ thân command kiểm bằng review + EVD.
 
 ## Evidence plan (04-evidence.md)
 
 - **EVD-cs-17-1** (log thật, Bước A): `just check` + `just ui-check` + `BASE_REF=ai/cc/p1-integration just guard` + `just it "-E 'binary(pod_metrics)'"` trên kind **không** metrics-server (reason `metricsApiUnavailable`); tuỳ chọn cài metrics-server (`--kubelet-insecure-tls`) chạy lại để thấy `available`.
-- **EVD-cs-17-2** (ảnh, Bước B): inspector pod có sidecar — bảng usage/request/limit/%req/%lim + dòng tổng + nhãn `metrics-server · 30s window · Ns ago`.
-- **EVD-cs-17-3** (ảnh, Bước B): bảng pods có cột CPU/MEM (header ghi nguồn, tooltip) + cluster không metrics-server hiện `—` + lý do.
+- **EVD-cs-17-2/3** (ảnh GUI, Bước B): **hoãn** theo DECISIONS #32 (GUI evidence miễn tới demo đầu) — ghi `deferred (#32)` trong PR. Thay bằng evidence tự động **EVD-cs-17-2** (log thật): `pnpm -C ui exec vitest run` (81 test Bước B + toàn bộ cũ) + `just ui-check` + `BASE_REF=<integration> just guard` (zoneA=0, test-integrity OK).
 - Mask: chỉ cluster kind/fixture.
 
 ## Câu hỏi mở cho architect (không chặn — mặc định = phương án đã freeze)
@@ -189,3 +263,6 @@ Read-only GET duy nhất (không verb ghi); không secret/token qua IPC; không 
 7. **Cột CPU/MEM mặc định hiện khi có metrics-server** (UXR-30 #8) — khi cluster không có metrics-server, cột ẩn hẳn hay hiện `—`? → **Mặc định: ẩn cột** khi list `unavailable` lần đầu (tránh 2 cột toàn `—`), hiện banner nhỏ 1 lần "metrics-server not available — <hint>"; chốt ở ui-ux.md Bước B.
 8. **Phạm vi design gate**: một gate cho cả A+B (ui-ux phải mô tả UI của code CS-08a chưa có trên base) hay tách? → **Mặc định: tách** — gate A ngay (lib thuần + adapter + copy), gate B = addendum ui-ux + design-review lại sau rebase CS-08a.
 9. **Mock mặc định:** `MOCK_METRICS_UNAVAILABLE_CLUSTERS = ["prod-eu-west"]` ⇒ context mock hiện hành `kind-k8x-test` có usage (cột Bước B hiện khi `pnpm dev`), đổi sang `prod-eu-west` để thấy `—` + lý do. → **Mặc định: như vậy** (ngược với thực tế kind không có metrics-server, chọn vì EVD/dev).
+10. **(Bước B) Notice Q7 có nút Dismiss theo scope** hay tự ẩn sau N giây / chỉ 1 lần mỗi phiên? → **Mặc định: Dismiss theo scope** (`usageScopeKey`), scope mới hiện lại.
+11. **(Bước B) Vẫn poll mỗi 15 s khi list `unavailable`** (404 rẻ; cài metrics-server xong cột tự hiện) hay dừng sau lần đầu? → **Mặc định: vẫn poll** (chỉ khi bảng hiển thị + document visible).
+12. **(Bước B) Thứ tự nạp inspector:** usage nạp **sau** describe (như events) hay song song? → **Mặc định: sau** (không call khi describe lỗi; nhất quán CS-08b-1).
