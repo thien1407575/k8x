@@ -28,31 +28,28 @@ export interface ColorSchemeQuery {
 /**
  * Type guard for an untrusted value (future settings file, CS-07):
  * exactly `"auto" | "k8x-dark" | "k8x-light"`.
- * STUB (cs-ui-q1 [red]).
  */
 export function isThemePreference(value: unknown): value is ThemePreference {
-  void value;
-  return false;
+  return value === "auto" || value === "k8x-dark" || value === "k8x-light";
 }
 
 /**
  * Pure: `auto` → `k8x-light` iff `systemPrefersLight === true`, else
  * `k8x-dark` (unknown system preference ⇒ dark, matching the window theme);
  * an explicit theme is returned unchanged.
- * STUB (cs-ui-q1 [red]).
  */
 export function resolveTheme(pref: ThemePreference, systemPrefersLight: boolean | null): ThemeName {
-  void pref;
-  void systemPrefersLight;
-  return "k8x-dark";
+  if (pref !== "auto") return pref;
+  return systemPrefersLight === true ? "k8x-light" : "k8x-dark";
 }
 
 /**
  * `window.matchMedia(SYSTEM_LIGHT_QUERY)`, or `null` when `matchMedia` is
- * unavailable (jsdom). STUB (cs-ui-q1 [red]).
+ * unavailable (jsdom). Called as a method on `globalThis` — a detached
+ * `matchMedia` throws "Illegal invocation" in real browsers.
  */
 export function systemColorSchemeQuery(): ColorSchemeQuery | null {
-  return null;
+  return globalThis.matchMedia?.(SYSTEM_LIGHT_QUERY) ?? null;
 }
 
 /**
@@ -60,15 +57,20 @@ export function systemColorSchemeQuery(): ColorSchemeQuery | null {
  * non-null `query` it also follows `query` `change` events until the
  * returned cleanup runs (cleanup removes the listener, keeps the attribute).
  * An explicit theme subscribes to nothing. Never throws.
- * STUB (cs-ui-q1 [red]).
  */
 export function applyTheme(
   pref: ThemePreference,
   root: HTMLElement = document.documentElement,
   query: ColorSchemeQuery | null = systemColorSchemeQuery(),
 ): () => void {
-  void pref;
-  void root;
-  void query;
-  return () => {};
+  const write = (): void => {
+    root.setAttribute(THEME_ATTRIBUTE, resolveTheme(pref, query?.matches ?? null));
+  };
+  write();
+  if (pref !== "auto" || query === null) return () => {};
+  const onChange = (): void => write();
+  query.addEventListener("change", onChange);
+  return () => {
+    query.removeEventListener("change", onChange);
+  };
 }
