@@ -56,6 +56,7 @@ import {
 import { statusTone, type StatusTone } from "../PodsTable";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
+import type { LoadPodSpec } from "./InspectorPodSpec";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
 
@@ -81,7 +82,24 @@ type InspectorViewProps = {
    * reloads describe, events AND usage; no automatic usage refresh.
    */
   loadUsage?: LoadUsage;
+  /**
+   * CS-08b-2 (cs-08b-2-pod-spec design.md §InspectorView): loader for the
+   * `InspectorPodSpec` section; absent → `describePodSpec` from `lib/api` (so
+   * `App.tsx` needs no change). Refresh reloads describe, usage, events AND
+   * the pod spec.
+   */
+  loadPodSpec?: LoadPodSpec;
+  /**
+   * CS-08b-2 copy-name (UXR-16): clipboard writer used by the
+   * `inspector-copy-name` button; absent → `copyText` from `lib/clipboard`.
+   * Always called with the pod name parsed from `activity.target` (never a
+   * cluster-provided string).
+   */
+  copyName?: CopyName;
 };
+
+/** CS-08b-2: clipboard writer (resolves when written, rejects on failure). */
+export type CopyName = (text: string) => Promise<void>;
 
 /** Local 24 h `HH:MM:SS` of the last successful load (DECISIONS #30). */
 function clockTime(ms: number): string {

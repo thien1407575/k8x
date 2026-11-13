@@ -193,6 +193,21 @@ export const commands = {
 	 *  transport, timeout, size or decode failures (static, never a body).
 	 */
 	resourceEvents: (clusterId: string, namespace: string, kind: string, name: string) => typedError<ResourceEvents_Serialize, IpcError>(__TAURI_INVOKE("resource_events", { clusterId, namespace, kind, name })),
+	/**
+	 *  Volumes / mounts / probes / tolerations / nodeSelector / affinity summary of
+	 *  one pod (read-only, capped `GET pod`).
+	 * 
+	 *  [`validate_describe_args`] (same args as `resource_describe_pod`) → clone
+	 *  the connection `Arc` (`NotFound` when not connected — never auto-connect)
+	 *  and release the lock → `k8x_kube::pod_spec::describe_pod_spec(conn, ns,
+	 *  pod, POD_SPEC_TIMEOUT)` → `IpcError::from`. Request/response only: no
+	 *  task/event/state; no `tracing` of names or payloads.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] / [`IpcError::NotFound`]; [`IpcError::K8s`] on API,
+	 *  transport, timeout, size or decode failures (static, never a body).
+	 */
+	resourceDescribePodSpec: (clusterId: string, namespace: string, pod: string) => typedError<PodSpecDescribe_Serialize, IpcError>(__TAURI_INVOKE("resource_describe_pod_spec", { clusterId, namespace, pod })),
 };
 
 /** Events */
@@ -203,6 +218,17 @@ export const events = {
 };
 
 /* Types */
+/**  Affinity term counts (contents never decoded), each ≤ [`MAX_AFFINITY_TERMS`]. */
+export type AffinitySummary = {
+	/**  `nodeAffinity.requiredDuringScheduling….nodeSelectorTerms`. */
+	nodeRequiredTerms: number,
+	nodePreferredTerms: number,
+	podAffinityRequired: number,
+	podAffinityPreferred: number,
+	podAntiAffinityRequired: number,
+	podAntiAffinityPreferred: number,
+};
+
 /**  One listable-or-not API resource (one group/version/resource triple). */
 export type ApiResourceInfo = {
 	/**  `""` = core group. */
@@ -377,6 +403,31 @@ export type ContainerResources = {
 
 /**  Row kind: regular container or native sidecar (labelled, UXR-30 #3). */
 export type ContainerRole = "main" | "sidecar";
+
+/**  Mounts + probes of one container. */
+export type ContainerSpecInfo = ContainerSpecInfo_Serialize | ContainerSpecInfo_Deserialize;
+
+/**  Mounts + probes of one container. */
+export type ContainerSpecInfo_Deserialize = {
+	name: string,
+	kind: ContainerKind,
+	/**  Spec order, ≤ [`MAX_MOUNTS_PER_CONTAINER`]. */
+	mounts: VolumeMountInfo_Deserialize[],
+	liveness?: ProbeInfo_Deserialize | null,
+	readiness?: ProbeInfo_Deserialize | null,
+	startup?: ProbeInfo_Deserialize | null,
+};
+
+/**  Mounts + probes of one container. */
+export type ContainerSpecInfo_Serialize = {
+	name: string,
+	kind: ContainerKind,
+	/**  Spec order, ≤ [`MAX_MOUNTS_PER_CONTAINER`]. */
+	mounts: VolumeMountInfo_Serialize[],
+	liveness: ProbeInfo_Serialize | null,
+	readiness: ProbeInfo_Serialize | null,
+	startup: ProbeInfo_Serialize | null,
+};
 
 /**  Flattened container state (current or last). */
 export type ContainerStateInfo = ContainerStateInfo_Serialize | ContainerStateInfo_Deserialize;
@@ -907,6 +958,41 @@ export type PodRow_Serialize = {
 	node: string | null,
 };
 
+/**  Inspector pod-spec payload. Wire type (`resource_describe_pod_spec`). */
+export type PodSpecDescribe = PodSpecDescribe_Serialize | PodSpecDescribe_Deserialize;
+
+/**  Inspector pod-spec payload. Wire type (`resource_describe_pod_spec`). */
+export type PodSpecDescribe_Deserialize = {
+	/**  Spec order, ≤ [`MAX_VOLUMES`]. */
+	volumes: VolumeInfo_Deserialize[],
+	/**  main → init → ephemeral, ≤ `MAX_DESCRIBE_CONTAINERS` (shared). */
+	containers: ContainerSpecInfo_Deserialize[],
+	/**  Spec order, ≤ [`MAX_TOLERATIONS`]. */
+	tolerations: TolerationInfo_Deserialize[],
+	/**  Sorted by key, ≤ [`MAX_NODE_SELECTOR`]. */
+	nodeSelector: KeyValue[],
+	/**  `None` when absent or every count is 0. */
+	affinity?: AffinitySummary | null,
+	/**  Any cap dropped entries. */
+	truncated: boolean,
+};
+
+/**  Inspector pod-spec payload. Wire type (`resource_describe_pod_spec`). */
+export type PodSpecDescribe_Serialize = {
+	/**  Spec order, ≤ [`MAX_VOLUMES`]. */
+	volumes: VolumeInfo_Serialize[],
+	/**  main → init → ephemeral, ≤ `MAX_DESCRIBE_CONTAINERS` (shared). */
+	containers: ContainerSpecInfo_Serialize[],
+	/**  Spec order, ≤ [`MAX_TOLERATIONS`]. */
+	tolerations: TolerationInfo_Serialize[],
+	/**  Sorted by key, ≤ [`MAX_NODE_SELECTOR`]. */
+	nodeSelector: KeyValue[],
+	/**  `None` when absent or every count is 0. */
+	affinity: AffinitySummary | null,
+	/**  Any cap dropped entries. */
+	truncated: boolean,
+};
+
 /**  One upserted row (wire, camelCase). Identity = `uid`. */
 export type PodUpsert = PodUpsert_Serialize | PodUpsert_Deserialize;
 
@@ -1040,6 +1126,63 @@ export type PortInfo_Serialize = {
 	containerPort: number,
 	protocol: string | null,
 };
+
+/**  Probe handler. Wire: tagged `type`. */
+export type ProbeHandler = ProbeHandler_Serialize | ProbeHandler_Deserialize;
+
+/**  Probe handler. Wire: tagged `type`. */
+export type ProbeHandler_Deserialize = 
+/**  Basename of `argv[0]` only (allow-listed chars), never other argv. */
+{ type: "exec"; command?: string | null } | 
+/**  Path without query/fragment; header NAMES only. */
+{ type: "httpGet"; scheme: string; host?: string | null; port: string; path: string; headers: string[] } | { type: "tcpSocket"; host?: string | null; port: string } | { type: "grpc"; port: number; service?: string | null } | { type: "unknown" };
+
+/**  Probe handler. Wire: tagged `type`. */
+export type ProbeHandler_Serialize = 
+/**  Basename of `argv[0]` only (allow-listed chars), never other argv. */
+{ type: "exec"; command: string | null } | 
+/**  Path without query/fragment; header NAMES only. */
+{ type: "httpGet"; scheme: string; host: string | null; port: string; path: string; headers: string[] } | { type: "tcpSocket"; host: string | null; port: string } | { type: "grpc"; port: number; service: string | null } | { type: "unknown" };
+
+/**  One probe: handler + timing (Kubernetes defaults applied). */
+export type ProbeInfo = ProbeInfo_Serialize | ProbeInfo_Deserialize;
+
+/**  One probe: handler + timing (Kubernetes defaults applied). */
+export type ProbeInfo_Deserialize = {
+	handler: ProbeHandler_Deserialize,
+	initialDelaySecs: number,
+	timeoutSecs: number,
+	periodSecs: number,
+	successThreshold: number,
+	failureThreshold: number,
+};
+
+/**  One probe: handler + timing (Kubernetes defaults applied). */
+export type ProbeInfo_Serialize = {
+	handler: ProbeHandler_Serialize,
+	initialDelaySecs: number,
+	timeoutSecs: number,
+	periodSecs: number,
+	successThreshold: number,
+	failureThreshold: number,
+};
+
+/**  One `projected` source — type + reference name only. */
+export type ProjectedSourceInfo = ProjectedSourceInfo_Serialize | ProjectedSourceInfo_Deserialize;
+
+/**  One `projected` source — type + reference name only. */
+export type ProjectedSourceInfo_Deserialize = 
+/**  Audience / path never returned. */
+{ type: "serviceAccountToken"; expirationSeconds?: number | null } | { type: "secret"; name?: string | null; optional: boolean } | { type: "configMap"; name?: string | null; optional: boolean } | { type: "downwardApi" } | 
+/**  `clusterTrustBundle` / `podCertificate` (static name). */
+{ type: "other"; kind: string } | { type: "unknown" };
+
+/**  One `projected` source — type + reference name only. */
+export type ProjectedSourceInfo_Serialize = 
+/**  Audience / path never returned. */
+{ type: "serviceAccountToken"; expirationSeconds: number | null } | { type: "secret"; name: string | null; optional: boolean } | { type: "configMap"; name: string | null; optional: boolean } | { type: "downwardApi" } | 
+/**  `clusterTrustBundle` / `podCertificate` (static name). */
+{ type: "other"; kind: string } | { type: "unknown" };
 
 /**  Pod QoS class. Wire: `"Guaranteed" | "Burstable" | "BestEffort"`. */
 export type QosClass = "Guaranteed" | "Burstable" | "BestEffort";
@@ -1219,6 +1362,27 @@ export type TableRow_Serialize = {
 	cells: (string | null)[],
 };
 
+/**  One toleration. */
+export type TolerationInfo = TolerationInfo_Serialize | TolerationInfo_Deserialize;
+
+/**  One toleration. */
+export type TolerationInfo_Deserialize = {
+	key?: string | null,
+	operator?: string | null,
+	value?: string | null,
+	effect?: string | null,
+	tolerationSeconds?: number | null,
+};
+
+/**  One toleration. */
+export type TolerationInfo_Serialize = {
+	key: string | null,
+	operator: string | null,
+	value: string | null,
+	effect: string | null,
+	tolerationSeconds: number | null,
+};
+
 /**  Why usage is not shown (D7: rendered as `—` + reason + fix). */
 export type UnavailableReason = 
 /**  `metrics.k8s.io` not served (metrics-server missing or not ready). */
@@ -1263,6 +1427,73 @@ export type UsageFigures_Serialize = {
 
 /**  Where usage numbers come from (UXR-30 #1: every number has a source). */
 export type UsageSource = "metricsServer";
+
+/**  One pod volume. */
+export type VolumeInfo = VolumeInfo_Serialize | VolumeInfo_Deserialize;
+
+/**  One pod volume. */
+export type VolumeInfo_Deserialize = {
+	name: string,
+	source: VolumeSourceInfo_Deserialize,
+};
+
+/**  One pod volume. */
+export type VolumeInfo_Serialize = {
+	name: string,
+	source: VolumeSourceInfo_Serialize,
+};
+
+/**  One `volumeMount`. */
+export type VolumeMountInfo = VolumeMountInfo_Serialize | VolumeMountInfo_Deserialize;
+
+/**  One `volumeMount`. */
+export type VolumeMountInfo_Deserialize = {
+	name: string,
+	/**  [`MAX_PATH_BYTES`]. */
+	mountPath: string,
+	/**  `subPath`, else `subPathExpr`. */
+	subPath?: string | null,
+	readOnly: boolean,
+};
+
+/**  One `volumeMount`. */
+export type VolumeMountInfo_Serialize = {
+	name: string,
+	/**  [`MAX_PATH_BYTES`]. */
+	mountPath: string,
+	/**  `subPath`, else `subPathExpr`. */
+	subPath: string | null,
+	readOnly: boolean,
+};
+
+/**  Volume source — references/names only, never data. Wire: tagged `type`. */
+export type VolumeSourceInfo = VolumeSourceInfo_Serialize | VolumeSourceInfo_Deserialize;
+
+/**  Volume source — references/names only, never data. Wire: tagged `type`. */
+export type VolumeSourceInfo_Deserialize = { type: "secret"; secretName?: string | null; optional: boolean } | { type: "configMap"; name?: string | null; optional: boolean } | { type: "projected"; 
+/**  ≤ [`MAX_PROJECTED_SOURCES`]. */
+sources: ProjectedSourceInfo_Deserialize[] } | { type: "persistentVolumeClaim"; claimName: string; readOnly: boolean } | { type: "emptyDir"; medium?: string | null; sizeLimit?: string | null } | 
+/**  Security-relevant: the UI flags it (text + icon). */
+{ type: "hostPath"; path: string; hostPathType?: string | null } | { type: "downwardApi" } | 
+/**  `volumeAttributes` are never returned (may carry secrets). */
+{ type: "csi"; driver: string; readOnly: boolean; nodePublishSecretName?: string | null } | { type: "ephemeral"; storageClass?: string | null } | { type: "nfs"; server: string; path: string; readOnly: boolean } | 
+/**  One of [`OTHER_VOLUME_SOURCES`] (static name). */
+{ type: "other"; kind: string } | 
+/**  No recognised source. */
+{ type: "unknown" };
+
+/**  Volume source — references/names only, never data. Wire: tagged `type`. */
+export type VolumeSourceInfo_Serialize = { type: "secret"; secretName: string | null; optional: boolean } | { type: "configMap"; name: string | null; optional: boolean } | { type: "projected"; 
+/**  ≤ [`MAX_PROJECTED_SOURCES`]. */
+sources: ProjectedSourceInfo_Serialize[] } | { type: "persistentVolumeClaim"; claimName: string; readOnly: boolean } | { type: "emptyDir"; medium: string | null; sizeLimit: string | null } | 
+/**  Security-relevant: the UI flags it (text + icon). */
+{ type: "hostPath"; path: string; hostPathType: string | null } | { type: "downwardApi" } | 
+/**  `volumeAttributes` are never returned (may carry secrets). */
+{ type: "csi"; driver: string; readOnly: boolean; nodePublishSecretName: string | null } | { type: "ephemeral"; storageClass: string | null } | { type: "nfs"; server: string; path: string; readOnly: boolean } | 
+/**  One of [`OTHER_VOLUME_SOURCES`] (static name). */
+{ type: "other"; kind: string } | 
+/**  No recognised source. */
+{ type: "unknown" };
 
 /**  Event payload `watch-batch`. */
 export type WatchBatch = WatchBatch_Serialize | WatchBatch_Deserialize;
