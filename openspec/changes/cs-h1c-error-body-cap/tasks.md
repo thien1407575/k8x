@@ -8,6 +8,18 @@
 export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=4
 ```
 
+## Đỏ dự kiến còn lại sau mỗi bước (KHÔNG tính vào luật "2 lần CI đỏ")
+
+`just check` / CI chạy toàn bộ suite nên vẫn đỏ tới hết H1c-3 (Rust) và H1c-4 (UI). Mỗi commit `[green]` PHẢI trích danh sách đỏ còn lại của bước đó; **không** được làm xanh sớm test của bước sau, và một test đỏ ngoài danh sách = lỗi thật.
+
+| Sau bước | Rust đỏ còn lại | UI đỏ còn lại |
+|---|---|---|
+| `[red]` (planner) | 20 = 12 của hàng H1c-1 + `error_body_cap::{metrics,table,discovery,events}_error_body_is_capped_not_awaited`, `error_body_cap::{status_body_over_the_cap_is_classified_by_the_http_status_alone, body_code_never_overrides_the_http_status, metrics_details_over_the_cap_are_never_decoded}`, `alloc_amplification::error_body_of_64_mib_is_never_buffered` | 3 |
+| H1c-1 | 12: `alloc_amplification::{sanitize_capped_allocates_only_its_output, event_text_is_capped_before_it_is_sanitized, table_c1_heavy_string_cell_is_capped_before_it_is_sanitized, table_c1_heavy_row_name_costs_at_most_its_own_copy, metrics_list_containers_share_one_budget}`, `h1c_followups::{metrics_list_container_budget_is_shared_across_items, metrics_usage_list_over_the_container_budget_is_truncated}` + 5 của H1c-3 | 3 |
+| H1c-2 | 5: `h1c_followups::{service_and_auth_errors_get_a_static_reason, other_transport_summaries_are_sanitized_and_capped, log_request_validation_echoes_names_escaped_and_capped, pod_row_text_fields_go_through_the_shared_sanitizer}`, `echo_connect::hostile_context_names_are_escaped_and_capped` | 3 |
+| H1c-3 | 0 | 3: `InspectorEvents.strictmode.test.tsx` (cả 3) |
+| H1c-4 | 0 | 0 |
+
 ## H1c-1 — 6A: đọc body có trần qua `Client::send` (Sonnet)
 
 ### Allowed files (exact)
@@ -42,7 +54,7 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 - [ ] 6. clippy · commit `fix(cs-h1c-2): … [green]`
 
 ### DoD H1c-2
-- `alloc_amplification.rs` 10/10 xanh; `h1c_followups` các test L5/L6 xanh; `regression_table_cell_matches_cell_text_for_every_json_shape` xanh không sửa.
+- `alloc_amplification.rs` 11/11 xanh; `h1c_followups` các test L5/L6 xanh; `regression_table_cell_matches_cell_text_for_every_json_shape` xanh không sửa.
 - Không `buf.chars().count()` trong vòng lặp ghi cell (`git grep -n "chars().count()" crates/k8x-kube/src/table.rs` chỉ còn ngoài vòng lặp ghi).
 
 ## H1c-3 — L1, L2, L8 (OpenCode)

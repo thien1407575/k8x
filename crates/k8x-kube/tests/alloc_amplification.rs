@@ -33,11 +33,11 @@ use std::time::Duration;
 use k8s_openapi::jiff::Timestamp;
 use k8x_core::{K8sErrorCode, K8xError};
 use k8x_kube::client::ClusterConnection;
-use k8x_kube::discovery::parse_aggregated;
+use k8x_kube::discovery::{ApiResourceInfo, ClusterDiscovery, discover, parse_aggregated};
 use k8x_kube::events::{MAX_EVENT_MESSAGE_BYTES, pod_events, sanitize_event_text};
 use k8x_kube::metrics::{ContainerMetrics, MAX_LIST_SAMPLE_CONTAINERS, PodMetricsList, usage_summary_of};
 use k8x_kube::sanitize::sanitize_capped;
-use k8x_kube::table::{MAX_CELL_CHARS, TablePlan, parse_table};
+use k8x_kube::table::{MAX_CELL_CHARS, TableListRequest, TablePlan, list_table, parse_table};
 
 // ===========================================================================
 // Counting allocator
@@ -500,4 +500,103 @@ fn regression_events_managed_fields_are_never_materialised() {
         mib(usage.peak),
         mib(body_len)
     );
+}
+
+/// Loopback server routing on the exact path (query ignored); unknown paths
+/// get a 404. Bodies are shared, never copied per request.
+fn route_server(routes: Vec<(&'static str, Arc<Vec<u8>>)>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let port = listener.local_addr().expect("local addr").port();
+    let routes = Arc::new(routes);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let routes = Arc::clone(&routes);
+            std::thread::spawn(move || {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let text = String::from_utf8_lossy(&head);
+                let target = text.split_whitespace().nth(1).unwrap_or_default();
+                let path = target.split('?').next().unwrap_or_default();
+                let (status, body) = routes
+                    .iter()
+                    .find(|(p, _)| *p == path)
+                    .map_or(("404 Not Found", Arc::new(b"not found".to_vec())), |(_, b)| {
+                        ("200 OK", Arc::clone(b))
+                    });
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+                let _ = stream.flush();
+            });
+        }
+    });
+    port
+}
+
+#[test]
+fn regression_small_2xx_bodies_never_preallocate_the_cap() {
+    // The 2xx read buffer must grow from the bytes actually received — never
+    // `with_capacity(cap)` / Content-Length (design.md §1): a ~1 KiB table
+    // page or discovery document must not cost MAX_TABLE_BYTES (16 MiB) or
+    // 2 × MAX_DISCOVERY_BYTES.
+    let _guard = lock();
+    let table = Arc::new(table_body("\"x\"", "\"a\""));
+    let apis = Arc::new(
+        b"{\"kind\":\"APIGroupDiscoveryList\",\"apiVersion\":\"apidiscovery.k8s.io/v2\",\"items\":[]}"
+            .to_vec(),
+    );
+    let port = route_server(vec![
+        ("/apis/cert-manager.io/v1/namespaces/shop/certificates", table),
+        ("/api", Arc::new(CORE_DOC.as_bytes().to_vec())),
+        ("/apis", apis),
+    ]);
+    let rt = runtime();
+    let conn = rt.block_on(async { conn_for(port) });
+    let discovery = ClusterDiscovery {
+        resources: vec![ApiResourceInfo {
+            group: "cert-manager.io".into(),
+            version: "v1".into(),
+            resource: "certificates".into(),
+            kind: "Certificate".into(),
+            singular: "certificate".into(),
+            namespaced: true,
+            verbs: vec!["list".into()],
+            short_names: vec![],
+            categories: vec![],
+            preferred: true,
+        }],
+        stale_group_versions: vec![],
+        skipped: 0,
+        truncated: false,
+        fetched_at: "2026-11-12T10:00:00Z".into(),
+    };
+    let req = TableListRequest {
+        cluster_id: "h1c".into(),
+        group: "cert-manager.io".into(),
+        version: "v1".into(),
+        resource: "certificates".into(),
+        namespace: Some("shop".into()),
+        ..Default::default()
+    };
+    let (page, usage) = measure(|| rt.block_on(list_table(&conn, &discovery, &req, Duration::from_secs(20))));
+    assert_eq!(page.expect("page").rows.len(), 1);
+    assert!(usage.peak <= MI, "table peak {}", mib(usage.peak));
+
+    let (d, usage) = measure(|| rt.block_on(discover(&conn, Duration::from_secs(20))));
+    assert!(
+        d.expect("discovery")
+            .resources
+            .iter()
+            .any(|r| r.resource == "pods")
+    );
+    assert!(usage.peak <= MI, "discovery peak {}", mib(usage.peak));
 }

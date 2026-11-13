@@ -2,7 +2,7 @@
 
 ## Why
 
-- **6A (CS-17 M1, CS-13a M1):** kube-client `handle_api_errors` đọc body 4xx/5xx **không trần** trước khi `request_stream` trả về; CS-H1 chỉ ghi tài liệu (biến thể B). Maintainer đã duyệt 2026-11-13 (**DECISIONS #31**): `http-body = "1.0"` làm dependency trực tiếp của `k8x-kube` (commit `5094166`, Zone A — Claude) ⇒ làm biến thể (A).
+- **6A (CS-17 M1, CS-13a M1):** kube-client `handle_api_errors` đọc body 4xx/5xx **không trần** trước khi `request_stream` trả về; CS-H1 chỉ ghi tài liệu (biến thể B). Maintainer đã duyệt 2026-11-13 (**DECISIONS #31**): `http-body = "1.0"` làm dependency trực tiếp của `k8x-kube` (commit `5094166`, Claude) ⇒ làm biến thể (A).
 - **Đo khuếch đại thật (DECISIONS #31):** cho phép `unsafe` chỉ trong file test ⇒ allocator đếm byte biến các nghi vấn khuếch đại thành test đỏ thật (CS-H1 Q4).
 - **Security review CS-H1 (MERGE-OK, follow-up):** L1 nhánh `other` của `map_kube_error` echo `Display` (có thể chứa stdout/stderr exec plugin) không lọc; L2 hai chỗ echo thô (`commands.rs` connect bị huỷ, `logs.rs::validate_log_request`); L3 `InspectorEvents` kẹt "Loading events…" dưới React `StrictMode`; L5 sanitize-trước-cap (16 MiB → 48 MiB) + đếm ký tự O(cap²); L6 list metrics 2000×256 container (≈1,7 MiB body → 35 MiB); L8 `PodRow.status` không qua bộ lọc chung (chèn escape terminal vào CLI qua `pods/status`).
 
@@ -22,5 +22,5 @@ Một change, **bốn bước tuần tự** (H1c-1 → H1c-4), mỗi bước m�
 
 - Zone **B** (`crates/k8x-kube/src/*`, `crates/k8x-core/src/echo.rs`, `crates/k8x-app/src/commands.rs`) + **C** (`ui/**`, tests, docs). **Không Zone A** cho implementer (Cargo đã xong ở `5094166`; không dependency thêm; không `http-body-util`).
 - `unsafe` **chỉ** trong `crates/k8x-kube/tests/alloc_amplification.rs` (DECISIONS #31) ⇒ test-integrity báo `unsafe` ⇒ PR cần `integrity-ack`.
-- Acceptance tests (planner, `[red]`): `error_body_cap.rs` (12: 4 bỏ `#[ignore]` + 8 mới; 7 đỏ), `alloc_amplification.rs` (10: 6 đỏ), `h1c_followups.rs` (12: 6 đỏ), `k8x-core/tests/echo_connect.rs` (2: 1 đỏ), UI `InspectorEvents.strictmode.test.tsx` (3: 3 đỏ).
+- Acceptance tests (planner, `[red]`): `error_body_cap.rs` (12: 4 bỏ `#[ignore]` + 8 mới; 7 đỏ), `alloc_amplification.rs` (11: 6 đỏ), `h1c_followups.rs` (12: 6 đỏ), `k8x-core/tests/echo_connect.rs` (2: 1 đỏ), UI `InspectorEvents.strictmode.test.tsx` (3: 3 đỏ).
 - Implementer đề xuất: H1c-1, H1c-2 → **Claude Sonnet** (subagent `implementer`; serde seed + poll_frame + đường lỗi mạng); H1c-3, H1c-4 → **OpenCode (model rẻ)**. `security-reviewer` bắt buộc trước merge.
