@@ -355,3 +355,12 @@ Chốt theo `openspec/changes/cs-16a-palette-registry/design.md`. **Không đổ
 2. **Tìm loại resource** (`Ctrl+P`, `:<kind>`) = `resource_discover(clusterId, false)` (cache 300 s của CS-13a-1) + `searchKinds`/`resolveResource` phía UI.
 3. **Namespace ID UI ≠ IPC:** ID command registry (`workbench.*`, `view.*`, `resource.*`, `table.*` — ui-shell §6.1/§20) là namespace riêng của UI, không phải tên IPC (§2). CS-20 (DECISIONS #33) sẽ ánh xạ app-control MCP tools vào registry này — khi đó mới có bề mặt IPC/HTTP mới (Zone A/B, change riêng).
 4. **Agent gắn window (DECISIONS #34):** phiên agent (MCP app-control CS-20 / cluster tools CS-19 / ACP) gắn với **1 window** và dùng kube context của window đó; không tool/IPC nào cho agent nhận `clusterId`/`context`/`kubeconfig`. Trong registry, `workbench.switchContext` có `agentAllowed: false` ⇒ `agentForbidden`. Hướng CS-20: agent gửi dòng lệnh kiểu kubectl, cùng parser với CLI bar/`:` jump, ánh xạ qua `cliEquivalent`; cờ `--context`/`--kubeconfig`/`--cluster` bị từ chối.
+
+## 22. Cập nhật CS-13a-2 — bảng generic (Claude planner, 2026-11-13)
+
+Chốt theo `openspec/changes/cs-13a-2-generic-table/design.md`. **Không đổi IPC** (không command/event/type mới, `bindings.ts` không đổi):
+
+1. Bảng generic chỉ dùng `resource_list_table` (§18): trang đầu `{namespace, allNamespaces, labelSelector, fieldSelector}` theo pin của activity + filter, `limit: 500`, `continueToken: null`; trang sau cùng tham số + `continueToken` của trang trước. Tối đa 1 request in-flight mỗi bảng; tự phân trang tới 2 000 hàng, sau đó mỗi "Load more" = 1 request.
+2. `resource_discover(clusterId, refresh=true)` chỉ được gọi khi `resource_list_table` trả `resource type not found` và user bấm "Refresh resource list" (bị chặn bởi nhịp 1 lần/10 s của §20.6), sau đó tải lại trang đầu đúng 1 lần. Mở bảng **không** gọi discovery.
+3. Lỗi hiển thị: `k8s` 403 ⇒ "Forbidden — cannot list <resource>" + `reason`/`hint` nguyên văn; 410 ⇒ giữ hàng + Reload; 400/`BadRequest` ⇒ dưới ô filter; lỗi không phải IpcError ⇒ "request failed" (không bao giờ hiện `Error.message`).
+4. Describe/YAML/events cho kind generic **cần IPC mới** (đọc object untrusted, mask Secret — UXR-21) ⇒ **Zone B**, change riêng; chưa có ở CS-13a-2.
