@@ -63,11 +63,14 @@ export type SortSpec = {
 export const SORTABLE_COLUMNS = ["name", "namespace", "restarts", "node", "ip", "age"] as const;
 export type SortableColumn = (typeof SORTABLE_COLUMNS)[number];
 
+/** CS-06b-2b: column → canonical path (reverse of {@link SORT_PATHS}; total by construction). */
+const COLUMN_PATHS = Object.fromEntries(
+  Object.entries(SORT_PATHS).map(([path, column]) => [column, path]),
+) as Record<SortableColumn, SortPath>;
+
 /** CS-06b-2b: the canonical `--sort-by` path of a sortable column (reverse of {@link SORT_PATHS}). */
 export function sortPathOf(column: SortableColumn): SortPath {
-  // STUB (cs-06b-2b [red]) — implementer: reverse lookup of SORT_PATHS.
-  void column;
-  return ".metadata.name";
+  return COLUMN_PATHS[column];
 }
 
 /**
@@ -76,10 +79,10 @@ export function sortPathOf(column: SortableColumn): SortPath {
  * (no sort, another column) → `column` ascending (no `desc` key). Pure.
  */
 export function nextHeaderSort(current: SortSpec | undefined, column: SortableColumn): SortSpec | undefined {
-  // STUB (cs-06b-2b [red]) — implementer.
-  void current;
-  void column;
-  return undefined;
+  const path = sortPathOf(column);
+  if (current === undefined || current.column !== column) return { path, column };
+  if (current.desc === true) return undefined;
+  return { path, column, desc: true };
 }
 
 export const MAX_SORT_PATH_LENGTH = 256;
@@ -97,12 +100,23 @@ export function parseSortPath(raw: string): SortParse {
   };
   if (raw.length > MAX_SORT_PATH_LENGTH) return unsupported;
   let path = raw.trim();
+  // CS-06b-2b: ONE leading `-` = descending (k8x-only). Stripped after the
+  // trim, BEFORE normalisation; NO re-trim afterwards (design-review ruling 1:
+  // `- .metadata.name` stays unsupported). `-`, `--x`, `-{}` fall through to
+  // the same unsupported message.
+  let desc = false;
+  if (path.startsWith("-")) {
+    desc = true;
+    path = path.slice(1);
+  }
   // Strip ONE surrounding `{…}` (kubectl's relaxed spelling).
   if (path.startsWith("{") && path.endsWith("}")) path = path.slice(1, -1);
   if (!path.startsWith(".")) path = `.${path}`;
   if (!Object.prototype.hasOwnProperty.call(SORT_PATHS, path)) return unsupported;
   const canonical = path as SortPath;
-  return { ok: true, sort: { path: canonical, column: SORT_PATHS[canonical] } };
+  const sort: SortSpec = { path: canonical, column: SORT_PATHS[canonical] };
+  if (desc) sort.desc = true;
+  return { ok: true, sort };
 }
 
 /** UTF-16 code-unit order (NOT localeCompare — deterministic, like Go). */
@@ -115,6 +129,7 @@ export function sortRows(rows: readonly PodRow[], sort: SortSpec | null | undefi
   const copy = [...rows];
   if (sort == null) return copy;
   const column = sort.column;
+  const desc = sort.desc === true;
   copy.sort((a, b) => {
     let d = 0;
     switch (column) {
@@ -128,25 +143,30 @@ export function sortRows(rows: readonly PodRow[], sort: SortSpec | null | undefi
         d = a.restarts - b.restarts;
         break;
       case "age":
-        // Oldest first = larger ageSecs first; null/absent age last.
-        if (a.ageSecs == null && b.ageSecs == null) d = 0;
-        else if (a.ageSecs == null) d = 1;
-        else if (b.ageSecs == null) d = -1;
-        else d = b.ageSecs - a.ageSecs;
+        // Oldest first = larger ageSecs first; null/absent age LAST in both
+        // directions (CS-06b-2b: desc reverses the primary key only).
+        if (a.ageSecs == null || b.ageSecs == null) {
+          if (a.ageSecs != null) return -1;
+          if (b.ageSecs != null) return 1;
+          break; // both null → tie-break below
+        }
+        d = b.ageSecs - a.ageSecs;
         break;
       case "node":
       case "ip": {
         const av = a[column];
         const bv = b[column];
-        if (av == null && bv == null) d = 0;
-        else if (av == null) d = 1;
-        else if (bv == null) d = -1;
-        else d = cmpString(av, bv);
+        if (av == null || bv == null) {
+          if (av != null) return -1;
+          if (bv != null) return 1;
+          break; // both null → tie-break below
+        }
+        d = cmpString(av, bv);
         break;
       }
     }
-    // Ties: (namespace, name) — stable and total.
-    if (d !== 0) return d;
+    if (d !== 0) return desc ? -d : d;
+    // Ties: (namespace, name) ASCENDING — stable and total, also when desc.
     const ns = cmpString(a.namespace, b.namespace);
     return ns !== 0 ? ns : cmpString(a.name, b.name);
   });

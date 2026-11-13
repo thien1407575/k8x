@@ -22,6 +22,11 @@
  *   `ok:false` with a message containing `namespace` (never `-A`, never one of
  *   the namespaces). `-L <keys>` (keys joined by `,`, shell-quoted) and
  *   `--show-labels` are appended after `-o wide`, in that order.
+ *
+ * CS-06b-2b (openspec/changes/cs-06b-2b-columns-views/design.md §kubectl.ts —
+ * frozen; tests `sort.desc.test.ts`): the ONLY 2b change is a refusal of a
+ * DESCENDING sort (`ast.sort.desc`) — kubectl has no descending sort. Checked
+ * after the subset refusal; the message contains `descending`.
  */
 import { columnTermLabel } from "./columns";
 import type { FilterAst, FilterTerm } from "./parse";
@@ -90,6 +95,16 @@ export function toKubectl(ast: FilterAst, target: KubectlTarget): KubectlCommand
       ok: false,
       message:
         "a namespace subset has no single kubectl command — run `kubectl get pods -n <namespace>` once per namespace",
+    };
+  }
+
+  // CS-06b-2b: kubectl has no descending sort — refuse it (checked after the
+  // subset refusal; design.md §kubectl.ts, D3).
+  if (ast.sort?.desc === true) {
+    return {
+      ok: false,
+      message:
+        "a descending sort has no kubectl equivalent — kubectl sorts ascending only; remove the `-` from --sort-by to copy",
     };
   }
 
