@@ -26,14 +26,14 @@ FORBIDDEN: **Zone A** (toàn bộ `zones.toml` `[zone_a]` — đặc biệt `cra
 ## Steps (mỗi layer xanh riêng trước khi sang layer sau)
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]` (SHA trong báo cáo planner). `BASE_REF=2027e5a just guard` phải `zoneA=0`, `zoneB=0`.
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 2. `contrast.ts` + `theme.ts` → `pnpm -C ui exec vitest run src/lib/theme` (`contrast` 9/9, `theme` 11/11)
-- [ ] 3. `Icon.tsx` → `pnpm -C ui exec vitest run src/components/icons/Icon.test.tsx` (17/17)
-- [ ] 4. `index.css` → `pnpm -C ui exec vitest run src/index.css.test.ts` (22/22)
-- [ ] 5. `main.tsx` (`applyTheme`) → `pnpm -C ui exec tsc --noEmit`
-- [ ] 6. Thay glyph trong 12 file component/App → `pnpm -C ui exec vitest run src/noGlyphIcons.test.ts src/App.icons.test.tsx src/components/icons src/components/inspector src/components/shell` + **mọi** test App/component cũ xanh không sửa
-- [ ] 7. `just ui-check` · `BASE_REF=2027e5a just guard`
-- [ ] 8. Evidence EVD-cs-ui-q1-1…2 vào `evidence/` (EVD-1 = `deferred (pre-demo)` theo DECISIONS #32)
+- [x] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [x] 2. `contrast.ts` + `theme.ts` → `pnpm -C ui exec vitest run src/lib/theme` (`contrast` 9/9, `theme` 11/11)
+- [x] 3. `Icon.tsx` → `pnpm -C ui exec vitest run src/components/icons/Icon.test.tsx` (17/17)
+- [x] 4. `index.css` → `pnpm -C ui exec vitest run src/index.css.test.ts` (22/22)
+- [x] 5. `main.tsx` (`applyTheme`) → `pnpm -C ui exec tsc --noEmit`
+- [x] 6. Thay glyph trong 12 file component/App → `pnpm -C ui exec vitest run src/noGlyphIcons.test.ts src/App.icons.test.tsx src/components/icons src/components/inspector src/components/shell` + **mọi** test App/component cũ xanh không sửa
+- [x] 7. `just ui-check` · `BASE_REF=2027e5a just guard`
+- [x] 8. Evidence EVD-cs-ui-q1-1…2 vào `evidence/` (EVD-1 = `deferred (pre-demo)` theo DECISIONS #32)
 - [ ] 9. Claude review (checklist `[code/EVD]` #12–#14; threat model design.md) — kết quả trong PR
 
 ## Verification
@@ -77,8 +77,8 @@ Tổng UI: **1171 (56 đỏ, 1115 xanh)** = 67 mới (53 đỏ, 14 xanh) + 1104 
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 1171/1171; Rust không đổi)
-- [ ] `just ui-check` + `BASE_REF=2027e5a just guard` xanh (zoneA = 0, zoneB = 0, test-integrity OK, 0 manifest đổi)
-- [ ] Không dependency mới; không chạm file ngoài danh sách; `bindings.ts` không đổi
-- [ ] Evidence EVD-cs-ui-q1-2 (log thật); EVD-1 `deferred (pre-demo)`
+- [x] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 1171/1171; Rust không đổi)
+- [x] `just ui-check` + `BASE_REF=2027e5a just guard` xanh (zoneA = 0, zoneB = 0, test-integrity OK, 0 manifest đổi)
+- [x] Không dependency mới; không chạm file ngoài danh sách; `bindings.ts` không đổi
+- [x] Evidence EVD-cs-ui-q1-2 (log thật); EVD-1 `deferred (pre-demo)`
 - [ ] Review Claude — kết quả trong PR; PR template (AI disclosure)

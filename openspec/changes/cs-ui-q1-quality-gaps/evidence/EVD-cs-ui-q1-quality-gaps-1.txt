@@ -1,0 +1,32 @@
+# EVD-cs-ui-q1-1 — GUI evidence: deferred (pre-demo)
+
+Status: deferred (pre-demo) — DECISIONS #32 temporary waiver (maintainer
+2026-11-13): manual GUI evidence is not required to merge into the
+integration branch ai/cc/p1-integration until the first demo build.
+Not a finding, not a blocker; captured before the demo / any PR to main.
+
+Planned capture (tasks.md §Evidence, ui-ux.md §Evidence):
+- pnpm -C ui dev (mock mode), pods view + Inspector + palette in BOTH
+  k8x-dark and k8x-light. Light until CS-07: devtools
+  `document.documentElement.dataset.theme = "k8x-light"` (auto follows the
+  OS in the browser; the desktop WebView stays dark under auto until the
+  Zone A tauri.conf.json window-theme follow-up — design.md R3).
+- 200% zoom: icons are 1em SVG, layout holds.
+- Select + copy a pod name and an event message (content is selectable;
+  chrome — buttons/tabs/nav/th — is not). Masked Secret values unchanged.
+- OS "reduce motion" on: hover colours still change (transition-property
+  keeps colour/opacity), skeleton static (animation: none), no smooth
+  scrolling.
+- Themed scrollbar / ::selection / caret / :focus-visible ring in both
+  themes; tabular-nums in Ready/Restarts/Age columns.
+- axe: no contrast errors (dark faint raised #5c6472 -> #808898; full
+  k8x-light palette; AA enforced structurally by index.css.test.ts).
+
+Automated coverage meanwhile (committed, green — see EVD-cs-ui-q1-2):
+- ui/src/index.css.test.ts 22/22 (selectable content, reduced motion,
+  k8x-light token parity, themed surfaces, WCAG AA both themes incl. tints).
+- ui/src/lib/theme/{contrast,theme}.test.ts 9/9 + 11/11.
+- ui/src/components/icons/Icon.test.tsx 17/17 + usage.test.tsx 2/2.
+- ui/src/noGlyphIcons.test.ts 3/3 + App.icons.test.tsx 3/3.
+- Superseded S1-S3 (InspectorView.events/podSpec, Breadcrumb) pass
+  unmodified; full UI suite 1171/1171.

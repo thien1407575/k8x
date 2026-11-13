@@ -1,0 +1,256 @@
+# EVD-cs-ui-q1-2 — gate logs (CS-UI-Q1 UI quality gaps + SVG icons)
+
+Branch: ai/oc/cs-ui-q1-quality-gaps · base: 2027e5a · measured 2026-11-14 (Windows).
+Commits: 32ea230 + 4d619a2 [red] (planner) · 39b9dd6 contrast+theme [green] ·
+930c4ae Icon [green] · b5af0c4 index.css [green] · 252c40f main.tsx [green] ·
+53ead02 glyph replacement [green] · this evidence commit.
+Zone C only: no Rust source, no dependency, no Zone A/B file touched.
+All logs below are real gate output (NO_COLOR=1, ANSI-free), not paraphrased.
+GUI evidence EVD-cs-ui-q1-1 is deferred (pre-demo) per DECISIONS #32.
+
+## 1. just check → exit 0 (gen-types + fmt + clippy -D warnings + nextest + cargo-deny)
+
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-uiq1\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.70s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.80s
+    Starting 486 tests across 56 binaries
+        LEAK [   0.666s] (210/486) k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error
+     Summary [   7.865s] 486 tests run: 486 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+
+Notes:
+- (The 486 per-test PASS lines and the cargo-deny dependency tree are omitted
+  for brevity; the Summary above is verbatim. Re-run `just check` to reproduce.)
+- 1 leaky = pre-existing k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error
+  (LEAK marker subprocess, PASS; already documented in EVD-cs-08b-2-3) — not this change.
+- gen-types rewrote ui/src/lib/bindings.ts byte-identical: `git diff 2027e5a HEAD --
+  ui/src/lib/bindings.ts` is empty (bindings unchanged, DoD).
+- Rust is untouched by this change; `just check` run as a regression gate.
+
+## 2. just ui-check → exit 0 (tsc + eslint + vitest) — full output below
+
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+$ eslint .
+pnpm -C ui test --run
+$ vitest --run
+
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-uiq1/ui
+
+ ✓ src/components/logs/LogsView.test.tsx (18 tests) 1968ms
+ ✓ src/components/inspector/InspectorView.usage.test.tsx (21 tests) 2451ms
+   ✓ InspectorView usage — loading > Refresh while a usage load is pending starts no second call; one coalesced follow-up  333ms
+ ✓ src/components/palette/CommandPalette.goto.test.tsx (11 tests) 3059ms
+   ✓ CommandPalette — object search (CS-16b) > fans out after the debounce, ≤ 3 in flight, in kind order, ≤ 1 per kind  373ms
+   ✓ CommandPalette — object search (CS-16b) > typing another name never starts a request; Enter opens the hit  465ms
+   ✓ CommandPalette — object search (CS-16b) > a new -n scope loads that namespace; requests stay ≤ GOTO_MAX_LISTS per opening  841ms
+   ✓ CommandPalette — object search (CS-16b) > closing before the debounce never loads  504ms
+ ✓ src/App.usage.test.tsx (6 tests) 2139ms
+   ✓ App — pods usage columns (CS-17 Step B) > polls podUsageList for the live tab's pinned namespace and shows the columns  699ms
+   ✓ App — pods usage columns (CS-17 Step B) > follows the subscription scope: -A and -l  502ms
+   ✓ App — pods usage columns (CS-17 Step B) > a cluster without metrics-server: columns hidden + one notice  336ms
+ ✓ src/App.inspector.test.tsx (8 tests) 2483ms
+   ✓ App — row keys + inspector (CS-08a) > the pods grid is keyboard-selectable (↑↓)  353ms
+   ✓ App — row keys + inspector (CS-08a) > Enter opens a pinned inspector tab in the right zone and keeps focus on the table  546ms
+   ✓ App — row keys + inspector (CS-08a) > d opens (or re-focuses) the same inspector tab and moves focus into it  354ms
+   ✓ App — row keys + inspector (CS-08a) > l opens the logs of the selected pod in the bottom zone (same as the Logs button)  349ms
+   ✓ App — row keys + inspector (CS-08a) > an inspector tab of another cluster turns stale after a context switch (data kind)  335ms
+ ✓ src/App.subset.test.tsx (9 tests) 3114ms
+   ✓ App — namespace subset (UXR-12) > opens one watch per namespace, in order, only after the previous watch is closed  844ms
+   ✓ App — namespace subset (UXR-12) > a 403 in one namespace is isolated: the others keep their rows and stay live  332ms
+   ✓ App — namespace subset (UXR-12) > UXR-10 over the merged set: warn, close every watch; Load anyway reopens all with allowLarge  347ms
+   ✓ App — namespace subset (UXR-12) > a filter change while the subset is still opening never leaks a watch  315ms
+   ✓ App — label columns (-L / --show-labels) > -L resubscribes once with includeLabels; other key sets do not; dropping it resubscribes without  341ms
+ ✓ src/App.logs.test.tsx (7 tests) 3515ms
+   ✓ App — logs viewer (CS-15) > the pods row Logs button opens a pinned logs tab in the bottom zone and starts the stream  767ms
+   ✓ App — logs viewer (CS-15) > opening logs of the same pod again focuses the existing tab (no duplicate stream)  581ms
+   ✓ App — logs viewer (CS-15) > closing a LIVE logs tab asks to stop the stream; Cancel keeps it, Stop and close stops it  722ms
+   ✓ App — logs viewer (CS-15) > Escape in the confirm cancels  364ms
+   ✓ App — logs viewer (CS-15) > an ended logs tab closes without a confirm  472ms
+   ✓ App — logs viewer (CS-15) > switching the window context keeps the logs session running on its pinned cluster (never stale)  373ms
+ ✓ src/App.live.test.tsx (12 tests) 3641ms
+   ✓ App — live pods (CS-06) > subscribes for the pinned cluster + default namespace and renders the synced rows  333ms
+   ✓ App — live pods (CS-06) > applies live upserts and deletes without reloading  386ms
+   ✓ App — live pods (CS-06) > reconnecting keeps rows, marks them stale and shows retry count on the banner  347ms
+   ✓ App — live pods (CS-06) > server filters resubscribe with selectors and unwatch the previous subscription  354ms
+   ✓ App — live pods (CS-06) > apiserver selector errors appear under the filter, sanitized, rows kept  316ms
+   ✓ App — live pods (CS-06) > -A over the large-list threshold warns and offers Load anyway (UXR-10)  507ms
+   ✓ App — live pods (CS-06) > Refresh and 'r' resubscribe with the same arguments  320ms
+ ✓ src/App.palette.test.tsx (18 tests) 3664ms
+   ✓ App — command palette (CS-16a) > Ctrl+Shift+P opens the palette in command mode; Escape closes it and restores focus  506ms
+   ✓ App — namespace switcher Ctrl+Shift+N (UXR-3) > opens `:ns ` with the cluster's namespaces and opens a Pods tab pinned to the choice  452ms
+ ✓ src/App.shell.test.tsx (14 tests) 4786ms
+   ✓ App — shell foundation (CS-18a) > connecting opens one Pods tab pinned to the cluster + default namespace in the main zone  455ms
+   ✓ App — shell foundation (CS-18a) > switching context keeps the old tab with its context label, marked stale (UXR-1)  463ms
+   ✓ App — shell foundation (CS-18a) > a stale tab shows the pinned ≠ window label and can switch the window back without a new tab  555ms
+   ✓ App — shell foundation (CS-18a) > Alt+← / Alt+→ walk tab history and always prevent webview navigation (UXR-14)  403ms
+   ✓ App — shell foundation (CS-18a) > Move to Bottom panel moves the live view without resubscribing  324ms
+   ✓ App — shell foundation (CS-18a) > Ctrl+J hides/shows the bottom panel; a hidden view stops watching, showing it resubscribes  406ms
+   ✓ App — shell foundation (CS-18a) > only one same-cluster Pods tab is live; the other shows paused and can resume (R5)  403ms
+   ✓ App — shell foundation (CS-18a) > Close tab on a stale tab closes only that tab  334ms
+   ✓ App — shell foundation (CS-18a) > Close all closes unpinned tabs, stops the live subscription and offers to reopen Pods  369ms
+ ✓ src/App.goto.test.tsx (13 tests) 5053ms
+   ✓ App — go-to object (Ctrl+P, UXR-26/27) > a name finds objects across kinds: pods from the watch cache, other kinds from ONE Table page each  661ms
+   ✓ App — go-to object (Ctrl+P, UXR-26/27) > Enter on a non-pod hit opens its table with the row selected and focused  656ms
+   ✓ App — go-to object (Ctrl+P, UXR-26/27) > Enter on a pod hit opens its inspector  444ms
+   ✓ App — go-to object (Ctrl+P, UXR-26/27) > :po <name> narrows to pods (CS-16a error superseded)  357ms
+   ✓ App — go-to object (Ctrl+P, UXR-26/27) > Secrets are searchable by name only — cell values never reach the UI  335ms
+   ✓ App — go-to object (Ctrl+P, UXR-26/27) > -A searches all namespaces with the same one-page cap (UXR-10)  357ms
+   ✓ App — recent + pinned (in-session, per cluster) > opened objects show first on an empty palette; Ctrl+Enter pins; another cluster sees none  538ms
+   ✓ App — titlebar breadcrumb > shows cluster ▸ namespace ▸ kind of the main tab  406ms
+   ✓ App — titlebar breadcrumb > namespace level: picking a namespace reopens the SAME kind there  363ms
+ ✓ src/components/inspector/InspectorView.podSpec.test.tsx (18 tests) 1646ms
+ ✓ src/App.shell.hardening.test.tsx (4 tests) 2193ms
+   ✓ App — CS-18a hardening > rapid hide/show of the live zone never stacks concurrent watchPods calls (M1)  1289ms
+   ✓ App — CS-18a hardening > a watchPods that resolves after unmount is unwatched (L3)  357ms
+   ✓ App — CS-18a hardening > switching cluster never shows the previous cluster's version while the new one loads (L4)  305ms
+ ✓ src/components/inspector/InspectorView.test.tsx (14 tests) 1233ms
+ ✓ src/App.subset.close.test.tsx (3 tests) 1446ms
+   ✓ App — pending closes are awaited before a new run (security review LOW) > Load anyway waits for the tooLarge closes before opening any namespace  553ms
+   ✓ App — pending closes are awaited before a new run (security review LOW) > a close from stopWatch (live tab closed) is awaited by the next run  536ms
+   ✓ App — merged tooLarge keeps no rows (security review MEDIUM) > late batches of the closed watches neither render rows nor change the warning  355ms
+ ✓ src/App.resources.test.tsx (4 tests) 1619ms
+   ✓ App — resources activity (CS-13a-2) > :deploy shows the generic table for the pinned namespace  447ms
+   ✓ App — resources activity (CS-13a-2) > Ctrl+P → a cluster-scoped kind opens with all namespaces and no Namespace column  387ms
+   ✓ App — resources activity (CS-13a-2) > hostile cluster text renders as text only  301ms
+   ✓ App — resources activity (CS-13a-2) > after a window context switch the resources tab is stale and never refetches  481ms
+ ✓ src/components/ResourceTable.select.test.tsx (7 tests) 1030ms
+   ✓ ResourceTable — go-to select (CS-16b) > says so when the row is not loaded, and selects it once Load more brings it  416ms
+ ✓ src/App.route.test.tsx (6 tests) 2257ms
+   ✓ App — per-tab filter route + history (CS-06b-2b) > a tab's filter comes back when history returns to it; a new tab starts empty  668ms
+   ✓ App — per-tab filter route + history (CS-06b-2b) > Esc clears the tab's stored filter too  422ms
+   ✓ App — per-tab filter route + history (CS-06b-2b) > a pasted secret flag never reaches the stored route (only toRouteQuery is kept)  419ms
+   ✓ App — view.showWorkloads {route} deep link (CS-06b-2b) > a route for the already-live tab re-applies its filter in place (no new tab)  330ms
+ ✓ src/components/inspector/InspectorView.events.test.tsx (12 tests) 1572ms
+ ✓ src/components/ResourceTable.test.tsx (26 tests) 2228ms
+   ✓ ResourceTable — first page > lists one page with server columns (priority 0), no discovery call, exact args  301ms
+ ✓ src/lib/logs/search.hardening.test.ts (6 tests) 941ms
+   ✓ regex subject cap (H1) > worst-case two-quantifier patterns on 16 KiB lines finish quickly  933ms
+ ✓ src/App.sort.test.tsx (4 tests) 1357ms
+   ✓ App — sort by header click (CS-06b-2b) > click cycles ascending → descending → none, locally, without resubscribing  558ms
+   ✓ App — sort by header click (CS-06b-2b) > keeps every other part of the applied filter (canonical order) and never resubscribes  399ms
+ ✓ src/components/inspector/InspectorEvents.inflight.test.tsx (2 tests) 790ms
+   ✓ InspectorEvents — in-flight cap > Refresh while the first events load is pending starts no second call; one follow-up after it settles  577ms
+ ✓ src/App.authwait.test.tsx (9 tests) 1107ms
+ ✓ src/components/shell/TabStrip.test.tsx (10 tests) 961ms
+   ✓ TabStrip > renders a labelled tablist with one tab per activity and roving tabindex  352ms
+ ✓ src/App.icons.test.tsx (3 tests) 1085ms
+   ✓ App icons (cs-ui-q1) > large-list warning: warning icon + text, no glyph  503ms
+ ✓ src/App.kubectl.test.tsx (4 tests) 1124ms
+   ✓ App — filter grammar v2 (CS-06b-1) > column filter is local: hides rows without resubscribing  496ms
+ ✓ src/components/PodsTable.select.test.tsx (12 tests) 722ms
+ ✓ src/components/PodsUsageTable.test.tsx (16 tests) 809ms
+ ✓ src/components/palette/CommandPalette.test.tsx (17 tests) 698ms
+ ✓ src/App.test.tsx (4 tests) 775ms
+   ✓ App workbench (mock mode) > connects on context select and shows the pods table  385ms
+ ✓ src/components/PodsTable.usage.test.tsx (13 tests) 650ms
+ ✓ src/components/PodsTable.live.test.tsx (4 tests) 446ms
+ ✓ src/lib/logs/ring.test.ts (6 tests) 232ms
+ ✓ src/components/shell/Breadcrumb.test.tsx (4 tests) 364ms
+ ✓ src/components/PodsTable.labels.test.tsx (4 tests) 592ms
+   ✓ PodsTable label columns > absent or empty `labels` → frozen columns only  380ms
+ ✓ src/components/PodsTable.logs.test.tsx (3 tests) 542ms
+ ✓ src/components/inspector/InspectorPodSpec.loading.test.tsx (6 tests) 653ms
+ ✓ src/lib/api.logs.test.ts (8 tests) 299ms
+ ✓ src/components/PodsTable.sort.test.tsx (4 tests) 380ms
+ ✓ src/components/palette/CheatSheet.test.tsx (4 tests) 259ms
+ ✓ src/components/FilterBar.kubectl.test.tsx (9 tests) 212ms
+ ✓ src/components/icons/Icon.test.tsx (17 tests) 192ms
+ ✓ src/components/PodsTable.test.tsx (4 tests) 198ms
+ ✓ src/lib/metrics/usePodUsageList.test.tsx (18 tests) 131ms
+ ✓ src/components/inspector/InspectorEvents.strictmode.test.tsx (3 tests) 216ms
+ ✓ src/components/FilterBar.test.tsx (5 tests) 209ms
+ ✓ src/components/icons/usage.test.tsx (2 tests) 182ms
+ ✓ src/lib/api.watch.test.ts (2 tests) 109ms
+ ✓ src/lib/discovery/kinds.test.ts (17 tests) 67ms
+ ✓ src/lib/api.watch.labels.test.ts (2 tests) 128ms
+ ✓ src/lib/discovery/view.test.ts (25 tests) 44ms
+ ✓ src/lib/commands/keybindings.test.ts (20 tests) 42ms
+ ✓ src/lib/commands/registry.test.ts (25 tests) 42ms
+ ✓ src/lib/commands/palette.goto.test.ts (25 tests) 27ms
+ ✓ src/index.css.test.ts (22 tests) 26ms
+ ✓ src/lib/commands/palette.test.ts (24 tests) 24ms
+ ✓ src/lib/commands/goto.test.ts (28 tests) 25ms
+ ✓ src/lib/logs/sessions.test.ts (10 tests) 19ms
+ ✓ src/lib/shell/shellStore.test.ts (33 tests) 21ms
+ ✓ src/lib/filter/parse.kubectl.test.ts (18 tests) 21ms
+ ✓ src/lib/filter/route.labels.test.ts (7 tests) 21ms
+ ✓ src/lib/commands/registry.goto.test.ts (4 tests) 18ms
+ ✓ src/lib/logs/search.test.ts (11 tests) 18ms
+ ✓ src/lib/filter/parse.test.ts (23 tests) 20ms
+ ✓ src/lib/api.describe.test.ts (5 tests) 13ms
+ ✓ src/lib/filter/parse.subset.test.ts (13 tests) 13ms
+ ✓ src/lib/filter/security.hardening.test.ts (16 tests) 14ms
+ ✓ src/lib/filter/route.test.ts (6 tests) 19ms
+ ✓ src/lib/theme/theme.test.ts (11 tests) 18ms
+ ✓ src/lib/api.discovery.test.ts (10 tests) 15ms
+ ✓ src/lib/filter/columns.test.ts (12 tests) 12ms
+ ✓ src/lib/liveMulti.test.ts (13 tests) 14ms
+ ✓ src/lib/metrics/usage.test.ts (23 tests) 20ms
+ ✓ src/lib/commands/breadcrumb.test.ts (7 tests) 13ms
+ ✓ src/lib/api.podSpec.test.ts (5 tests) 12ms
+ ✓ src/noGlyphIcons.test.ts (3 tests) 16ms
+ ✓ src/lib/commands/recent.test.ts (8 tests) 11ms
+ ✓ src/lib/api.test.ts (6 tests) 11ms
+ ✓ src/lib/filter/sort.desc.test.ts (9 tests) 12ms
+ ✓ src/lib/filter/kubectl.subset.test.ts (4 tests) 11ms
+ ✓ src/lib/shell/layout.test.ts (7 tests) 11ms
+ ✓ src/lib/inspect/podSpec.test.ts (11 tests) 12ms
+ ✓ src/lib/liveMulti.cap.test.ts (10 tests) 11ms
+ ✓ src/lib/api.events.test.ts (5 tests) 11ms
+ ✓ src/lib/discovery/table.test.ts (11 tests) 11ms
+ ✓ src/lib/api.metrics.test.ts (6 tests) 11ms
+ ✓ src/lib/commands/when.test.ts (12 tests) 11ms
+ ✓ src/lib/commands/schema.test.ts (11 tests) 10ms
+ ✓ src/lib/commands/cheatsheet.test.ts (6 tests) 10ms
+ ✓ src/lib/logs/text.test.ts (12 tests) 10ms
+ ✓ src/lib/theme/contrast.test.ts (9 tests) 9ms
+ ✓ src/lib/logs/text.invisible.test.ts (39 tests) 9ms
+ ✓ src/lib/shell/activity.test.ts (12 tests) 12ms
+ ✓ src/lib/liveStore.test.ts (9 tests) 9ms
+ ✓ src/lib/filter/regex.test.ts (10 tests) 8ms
+ ✓ src/lib/commands/jump.test.ts (7 tests) 11ms
+ ✓ src/lib/filter/sort.test.ts (7 tests) 9ms
+ ✓ src/lib/api.connect.test.ts (5 tests) 9ms
+ ✓ src/lib/table/rowKeys.test.ts (8 tests) 9ms
+ ✓ src/lib/shell/shellStore.route.test.ts (7 tests) 9ms
+ ✓ src/lib/filter/apply.test.ts (6 tests) 9ms
+ ✓ src/lib/filter/kubectl.test.ts (8 tests) 7ms
+ ✓ src/lib/commands/registry.route.test.ts (2 tests) 9ms
+ ✓ src/lib/metrics/listScope.test.ts (7 tests) 7ms
+ ✓ src/lib/commands/jump.goto.test.ts (4 tests) 8ms
+ ✓ src/lib/api.discovery.tauri.test.ts (3 tests) 7ms
+ ✓ src/lib/inspect/inspect.test.ts (7 tests) 8ms
+ ✓ src/lib/inspect/events.test.ts (7 tests) 8ms
+ ✓ src/lib/filter/regex.redos.test.ts (18 tests) 7ms
+ ✓ src/lib/shell/shellStore.session.test.ts (4 tests) 8ms
+ ✓ src/lib/table/selection.test.ts (8 tests) 8ms
+ ✓ src/lib/table/labels.test.ts (4 tests) 6ms
+ ✓ src/lib/liveStore.labels.test.ts (2 tests) 6ms
+ ✓ src/lib/api.version.test.ts (2 tests) 6ms
+ ✓ src/lib/metrics/usage.hardening.test.ts (3 tests) 5ms
+ ✓ src/lib/shell/authWait.test.ts (3 tests) 4ms
+
+ Test Files  117 passed (117)
+      Tests  1171 passed (1171)
+   Start at  01:44:31
+   Duration  76.93s (transform 12.14s, setup 147.91s, collect 32.78s, tests 68.43s, environment 445.46s, prepare 49.33s)
+
+
+## 3. BASE_REF=2027e5a just guard → exit 0 (zone-guard + test-integrity)
+
+bash scripts/ci/zone-guard.sh 2027e5a
+zone-guard: branch=ai/oc/cs-ui-q1-quality-gaps base=2027e5a changed=40 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 2027e5a
+test-integrity: OK
+
+Notes:
+- zoneA=0 zoneB=0; test-integrity OK with ZERO findings (no manifest dependency
+  change — design.md adds no dependency; acceptance tests and ui/src/testing/*
+  untouched by the implementer, verified by `git diff d9d5fae HEAD --name-only`).
+- changed=40 includes the planner [red] commits (tests/stubs/docs) since base 2027e5a.
