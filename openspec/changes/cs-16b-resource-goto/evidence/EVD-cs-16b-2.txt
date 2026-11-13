@@ -1,0 +1,49 @@
+EVD-cs-16b-2
+============
+Change:   cs-16b-resource-goto (CS-16b)
+Branch:   ai/oc/cs-16b-resource-goto
+Base:     4cfccc3 (feat(ui): generic ResourceTable for the resources activity [green])
+Date:     2026-11-13
+Purpose:  GUI evidence — design.md Evidence plan "EVD-cs-16b-2".
+
+STATUS: deferred (pre-demo)
+---------------------------
+DECISIONS #32 (maintainer waiver, docs/agent/04-evidence.md): until the
+first demo build, manual GUI evidence (screenshots/videos of the real app)
+is not required to merge into the integration branch. This item is
+deferred — not a finding, not a blocker — and must be captured before the
+demo / any PR to main.
+
+Automated evidence for this change: EVD-cs-16b-1.txt (just check +
+just ui-check + BASE_REF=4cfccc3 just guard, real logs). Note: EVD-1
+records a BLOCKED acceptance item (B111, spec conflict with merged CS-18a
+B93) escalated to the planner; the GUI flows below that depend on the
+cross-context palette behaviour must be re-verified after the planner
+resolves the conflict.
+
+GUI SCRIPT TO CAPTURE BEFORE DEMO (from design.md Evidence plan)
+----------------------------------------------------------------
+Prereqs: fixture kind cluster `k8x-test` (`just kind-up`), kubeconfig
+./.tmp/kubeconfig only (never ~/.kube); real app via `cargo tauri dev`
+with KUBECONFIG=./.tmp/kubeconfig.
+
+1. Connect to `kind-k8x-test`; Ctrl+P → type a pod/deployment name →
+   object results (one page ≤ GOTO_PAGE_LIMIT=200/list, ≤ 18 lists per
+   palette open); Enter opens the inspector (pod) / the generic table
+   with the row selected (other kinds).
+2. Paste `pod/x -n y` and `deployment.apps/x` → same go-to resolution;
+   a path on another context offers only the user's context switch
+   (DECISIONS #34 — no automatic switch).
+3. Breadcrumb: on a Deployments tab change the namespace via the
+   breadcrumb → kind stays Deployments, scope updates, table refetches.
+4. Recent + pins: opened objects show first on an empty palette;
+   Ctrl/Cmd+Enter pins; recents/pins are in-session and per cluster.
+5. Large cluster with `-A` → `objects:truncated` cap indicator.
+
+Capture: screenshot (window chrome visible) or ≤ 90 s video per flow;
+redact tokens/Secret data/real hostnames (fixtures only); captions in
+English; attach to the PR — never commit binaries to git.
+
+RESULT
+------
+deferred (pre-demo) — to be captured before the first demo build.

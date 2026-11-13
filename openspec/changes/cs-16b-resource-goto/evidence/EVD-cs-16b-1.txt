@@ -1,0 +1,225 @@
+EVD-cs-16b-1
+============
+Change:   cs-16b-resource-goto (CS-16b)
+Branch:   ai/oc/cs-16b-resource-goto
+Base:     4cfccc3 (feat(ui): generic ResourceTable for the resources activity [green])
+Date:     2026-11-13 (Windows, bash via just)
+Env:      CARGO_BUILD_JOBS=2; default cargo target dir (no CARGO_TARGET_DIR set)
+Scope:    Zone C / UI-only. No Rust change, no new IPC, no new dependency.
+          Gates need no cluster: acceptance tests run on committed fixtures
+          (ui/src/lib/discovery/fixtures.ts, ui/src/lib/mock-data.ts).
+          kind cluster is only needed for the deferred GUI evidence (EVD-2).
+
+VERDICT OF THIS EVIDENCE: BLOCKED on one acceptance test (B111) — a genuine
+spec conflict with merged CS-18a B93, escalated to the planner per
+design.md line 204 ("Nếu một test chứng minh hợp đồng mâu thuẫn ⇒ dừng,
+escalate planner (không sửa test)"). Everything else is green. See §8.
+
+Commits under test:
+  04eef41 test(cs-16b): acceptance tests + stubs for resource go-to [red]
+  07db710 docs(cs-16b-resource-goto): feature description + ui-ux
+  c0ff679 docs(cs-16b): Claude design review — APPROVED (+ rulings on 10 contract gaps)
+          (design-review.md VERDICT: APPROVED, Reviewed-Commit: 07db710)
+  2dd73ba feat(ui): CS-16b resource go-to, pasted paths, breadcrumb, recent/pins
+          (implementation — 9 allowed UI files; deliberately NOT tagged
+           [green] because B111 cannot pass without violating a merged
+           spec; this evidence file is carried by the follow-up docs commit)
+
+NOTE ON TEST TOTALS (measured in this run, not quoted):
+  Rust 434/434 (50 binaries, 1 leaky). UI 960/961 (89 files) = 850
+  pre-existing + 111 new acceptance tests; 110/111 new green. The single
+  failure is B111 (App.goto.test.tsx:263) — spec conflict, not an
+  implementation defect (§8). No test was modified (test-integrity OK).
+
+---------------------------------------------------------------------------
+1) CARGO_BUILD_JOBS=2 just check  — EXIT 0
+---------------------------------------------------------------------------
+$ CARGO_BUILD_JOBS=2 just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-16b\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.10s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.72s
+    Starting 434 tests across 50 binaries
+     Summary [   6.897s] 434 tests run: 434 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+check EXIT=0
+(fmt: no diff; clippy: zero warnings with -D warnings; no Rust source was
+changed by this change — the gate confirms the base stays green.)
+
+BINDINGS-NO-DRIFT: `just gen-types` inside `just check` regenerated
+ui/src/lib/bindings.ts; the working-copy difference was line-ending-only
+(LF vs CRLF, zero content diff — `git diff ui/src/lib/bindings.ts` empty).
+The file was restored with `git checkout -- ui/src/lib/bindings.ts`
+(same precedent as EVD-cs-13a-2-generic-table-1). bindings.ts is NOT part
+of any commit (forbidden file; no Rust change ⇒ no binding change).
+Final `git status --porcelain` before the evidence commit lists only the
+untracked evidence directory.
+
+---------------------------------------------------------------------------
+2) just ui-check  — EXIT 1 (sole failure = B111, see §8)
+---------------------------------------------------------------------------
+$ just ui-check
+pnpm -C ui exec tsc --noEmit        (no errors)
+pnpm -C ui lint                     ($ eslint . — no errors)
+pnpm -C ui test --run               ($ vitest --run)
+ Test Files  1 failed | 88 passed (89)
+      Tests  1 failed | 960 passed (961)
+   Start at  17:24:17
+   Duration  36.42s
+The only failing test:
+  × App — pasted paths > a path on another context only offers the user's context switch
+    → Unable to find an element by: [data-testid="zone-right"]
+    ❯ zone src/App.goto.test.tsx:104:57
+    ❯ tabsIn src/App.goto.test.tsx:105:59
+    ❯ src/App.goto.test.tsx:263:12
+All 850 pre-existing UI tests pass unmodified in this run, including
+src/lib/logs/search.hardening.test.ts (6 tests, 867ms; worst-case pattern
+860ms < 1000ms budget — cargo idle during this run).
+
+FLAKE DISCLOSURE (honest, pre-existing, NOT modified): in an earlier
+full-suite run today while the cargo gate compiled in parallel on the
+same machine, search.hardening.test.ts "worst-case two-quantifier patterns
+on 16 KiB lines finish quickly" exceeded its 1000 ms budget (1052.9 ms /
+1038.2 ms in two loaded runs). It passes in isolation (903 ms) and in the
+captured run above (860 ms). It is unrelated to CS-16b (logs search
+hardening, read-only here). No test file was touched; test-integrity OK.
+
+---------------------------------------------------------------------------
+3) BASE_REF=4cfccc3 just guard  — EXIT 0
+---------------------------------------------------------------------------
+$ BASE_REF=4cfccc3 just guard
+bash scripts/ci/zone-guard.sh 4cfccc3
+zone-guard: branch=ai/oc/cs-16b-resource-goto base=4cfccc3 changed=33 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 4cfccc3
+test-integrity: OK
+guard EXIT=0
+(Zone C only: zoneA=0 AND zoneB=0 — no Rust, no bindings, no api.ts, no
+package.json/lockfile. The 33 changed paths = planner [red] tests/docs +
+design-gate docs + the 9 implementation files; every path is inside
+tasks.md Allowed files / planner-designer scope. test-integrity confirms
+no acceptance test was modified by the implementer.)
+
+---------------------------------------------------------------------------
+4) Acceptance triple (tasks.md Verification)  — 272/273 (sole failure B111)
+---------------------------------------------------------------------------
+$ pnpm -C ui exec vitest run src/lib/commands src/components/palette \
+    src/components/shell src/components/ResourceTable src/App.goto.test.tsx
+ ✓ src/lib/commands/goto.test.ts                    (28 tests)
+ ✓ src/lib/commands/recent.test.ts                  ( 8 tests)
+ ✓ src/lib/commands/breadcrumb.test.ts              ( 7 tests)
+ ✓ src/lib/commands/jump.goto.test.ts               ( 4 tests)
+ ✓ src/lib/commands/jump.test.ts        (S1, superseded at [red]) (7 tests)
+ ✓ src/lib/commands/palette.goto.test.ts            (25 tests)
+ ✓ src/lib/commands/palette.test.ts     (S2, superseded at [red]) (24 tests)
+ ✓ src/lib/commands/registry.goto.test.ts           ( 4 tests)
+ ✓ src/components/palette/CommandPalette.goto.test.tsx (11 tests)
+ ✓ src/components/palette/CommandPalette.test.tsx   (17 tests)
+ ✓ src/components/shell/Breadcrumb.test.tsx         ( 4 tests)
+ ✓ src/components/ResourceTable.select.test.tsx     ( 7 tests)
+ ✓ src/components/ResourceTable.test.tsx            (26 tests)
+ ❯ src/App.goto.test.tsx                (13 tests | 1 failed = B111)
+ Test Files  1 failed | 20 passed (21)
+      Tests  1 failed | 272 passed (273)
+   Duration  9.25s
+New acceptance tests: 111 total, 110 green. Old-suite sweep (unmodified):
+$ pnpm -C ui exec vitest run src/App
+ ✓ src/App.test.tsx (4)              ✓ src/App.palette.test.tsx (18)
+ ✓ src/App.shell.test.tsx (14)       ✓ src/App.shell.hardening.test.tsx (4)
+ ✓ src/App.live.test.tsx (12)        ✓ src/App.logs.test.tsx (7)
+ ✓ src/App.inspector.test.tsx (8)    ✓ src/App.resources.test.tsx (4)
+ ✓ src/App.kubectl.test.tsx (4)      ✓ src/App.authwait.test.tsx (9)
+ ✓ src/App.usage.test.tsx (6)        ❯ src/App.goto.test.tsx (13 | 1 failed)
+      Tests  1 failed | 102 passed (103)
+Every pre-existing App suite stays green without modification.
+
+---------------------------------------------------------------------------
+5) B111 — SPEC CONFLICT (the block; escalated to planner, no test touched)
+---------------------------------------------------------------------------
+Failing test (READ-ONLY acceptance, committed at [red] 04eef41):
+  ui/src/App.goto.test.tsx:252-264
+  "a path on another context only offers the user's context switch"
+    252  it("a path on another context only offers the user's context switch", ...
+    254    await connectTo("prod-eu-west");
+    256    typeIn("kind-k8x-test/default/pod/x");
+    258    expect(itemKeys()).toEqual(["ctx:kind-k8x-test"]);   // PASSES
+    260    enter();
+    261    await waitFor(() => expect(subs().length).toBe(before + 1)); // PASSES
+    262    expect(last().args.clusterId).toBe("kind-k8x-test"); // PASSES
+    263    expect(tabsIn("right")).toHaveLength(0);             // FAILS
+Helpers (same file, lines 104-105):
+    const zone = (z) => screen.getByTestId(`zone-${z}`);   // THROWS if absent
+    const tabsIn = (z) => within(zone(z)).queryAllByRole("tab");
+Line 263 therefore requires `zone-right` to EXIST in the DOM with 0 tabs.
+
+Merged contract it contradicts — CS-18a B93 (already on the base branch):
+  openspec/changes/cs-18a-shell-foundation/feature.md:160
+    "zone-bottom/zone-right render only when visible && tabs.length > 0
+     (hidden or empty ⇒ absent from the DOM)"
+  Implemented at ui/src/App.tsx:1843-1844 (UNCHANGED by this change —
+  `git diff 4cfccc3..2dd73ba -- ui/src/App.tsx` contains no line touching
+  bottomVisible/rightVisible/zone rendering):
+    const bottomVisible = shell.zones.bottom.visible && shell.zones.bottom.tabs.length > 0;
+    const rightVisible  = shell.zones.right.visible  && shell.zones.right.tabs.length  > 0;
+  Enforced by pre-existing GREEN acceptance tests that must stay green
+  unmodified (tasks.md READ-ONLY list), e.g.:
+    ui/src/App.logs.test.tsx:180
+      await waitFor(() => expect(screen.queryByTestId("zone-bottom")).toBeNull());
+    plus App.shell.test.tsx presence/absence tests (B93's own anchors).
+
+Why no in-scope implementation can satisfy B111:
+  In the B111 flow the right zone never receives a tab: the pasted path is
+  on ANOTHER context, so per DECISIONS #34 the palette offers only the
+  user's context switch (assertions 258/261/262 pass — the switch happens,
+  nothing is opened). With zero right tabs, B93 mandates zone-right be
+  ABSENT from the DOM; `getByTestId` then throws before `toHaveLength(0)`
+  can even evaluate. Rendering an empty zone-right to satisfy line 263
+  would (a) violate merged CS-18a B93, (b) break the green B93 anchor
+  tests (App.logs/App.shell), and (c) exceed the allowed App.tsx scope
+  (design.md §"App wiring" 1-8 does not include zone rendering).
+  This is a contract contradiction between two committed specs, not an
+  implementation defect. design.md:204 is explicit: "Nếu một test chứng
+  minh hợp đồng mâu thuẫn ⇒ dừng, escalate planner (không sửa test)".
+
+Requested planner resolution (implementer MUST NOT edit the test):
+  Option A (minimal, preserves B93 and the test's intent "no inspector is
+  opened on the other context"): replace line 263 with
+    expect(screen.queryByTestId("zone-right")).toBeNull();
+  Option B: explicitly supersede B93 for this change in the spec delta
+  (larger blast radius: CS-18a anchors would need rework — not recommended).
+Until then: step 9 / DoD item 1 remain open; the implementation commit is
+deliberately not tagged [green].
+
+---------------------------------------------------------------------------
+6) Constraint self-audit (grep over the 9 changed UI files)
+---------------------------------------------------------------------------
+console.* / eslint-disable / hex colours (#rgb/#rrggbb) /
+dangerouslySetInnerHTML / eval / new Function / throw: no matches in any
+changed file (incl. added App.tsx lines only). No RegExp at all in the
+new command modules — the go-to grammar never builds regexes from input.
+Loader errors become state (IpcError reason / "request failed"), never
+thrown out of render/effect/handler paths. UXR-10 bounds implemented as
+frozen: 1 page GOTO_PAGE_LIMIT=200/list (no continue), ≤3 in-flight,
+≤1 in-flight/kind, ≤18 lists per palette open, 150 ms debounce, unmount
+cancels timers and drops late results. Secrets: names only, never table
+cells; no data-read API. DECISIONS #34: no new command/arg carries
+cluster/context/kubeconfig; parseGoto rejects every flag except
+-n/--namespace/-A/--all-namespaces; cross-context paths yield only the
+user's switchContext item. Colours via tokens; all interactive elements
+keyboard-reachable; cluster strings rendered text-only. No new IPC, no
+lib/api.ts change, no keybinding/when/registry change beyond the [red]
+additive args.
+
+---------------------------------------------------------------------------
+7) Cross-references
+---------------------------------------------------------------------------
+- EVD-cs-16b-2.txt: GUI evidence — deferred (pre-demo) per DECISIONS #32,
+  with the capture script to run before the demo.
+- Raw gate logs (uncommitted, this machine, .tmp/ is gitignored):
+  .tmp/evd-check.txt, .tmp/evd-ui-check.txt, .tmp/evd-guard.txt,
+  .tmp/evd-acceptance.txt, .tmp/evd-app-sweep.txt
+- No `just it` for this change (tasks.md: no Rust, no new IPC).
+- Escalation target: planner (Sonnet) per tasks.md header + design.md:204.
