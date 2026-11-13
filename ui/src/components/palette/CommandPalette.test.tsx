@@ -122,6 +122,22 @@ describe("CommandPalette", () => {
     expect(props.onRun).not.toHaveBeenCalled();
   });
 
+  it("consumed keys stop at the palette; global chords still propagate", () => {
+    const spy = vi.fn();
+    window.addEventListener("keydown", spy);
+    try {
+      setup();
+      for (const k of ["ArrowDown", "ArrowUp", "Tab", "Enter"]) key(k);
+      setup();
+      fireEvent.keyDown(screen.getAllByTestId("palette-input")[1], { key: "Escape" });
+      expect(spy).not.toHaveBeenCalled();
+      fireEvent.keyDown(screen.getAllByTestId("palette-input")[1], { key: "N", ctrlKey: true, shiftKey: true });
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("keydown", spy);
+    }
+  });
+
   it("clicking the backdrop closes", () => {
     const { props } = setup();
     fireEvent.click(screen.getByTestId("palette-backdrop"));

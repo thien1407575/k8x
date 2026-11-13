@@ -10,7 +10,10 @@
  *   with the title (nothing else inside the `<li>`).
  * - close button `data-testid="cheat-close"` `aria-label="Close keyboard
  *   shortcuts"`, focused on mount. Escape or `?` (anywhere in the dialog)
- *   → `onClose()` with `preventDefault`. Tab cycles inside the dialog.
+ *   → `onClose()` with `preventDefault` AND `stopPropagation` (the App's
+ *   window listener must never see a key the overlay consumed — in the real
+ *   webview the close commits before the event reaches `window`, so `?`
+ *   would reopen the sheet). Tab cycles inside the dialog.
  * - Text only; colors via tokens.
  */
 import type { CheatSheetSection } from "../../lib/commands/cheatsheet";

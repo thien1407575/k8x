@@ -50,6 +50,22 @@ describe("CheatSheet", () => {
     expect(onClose).toHaveBeenCalledTimes(3);
   });
 
+  it("keys it consumes never reach the window listener", () => {
+    const onClose = vi.fn();
+    const spy = vi.fn();
+    window.addEventListener("keydown", spy);
+    try {
+      render(<CheatSheet sections={SECTIONS} onClose={onClose} />);
+      const close = screen.getByTestId("cheat-close");
+      fireEvent.keyDown(close, { key: "?", shiftKey: true });
+      fireEvent.keyDown(close, { key: "Escape" });
+      expect(onClose).toHaveBeenCalledTimes(2);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", spy);
+    }
+  });
+
   it("renders text only", () => {
     const evil = "<b>x</b>";
     render(<CheatSheet sections={[{ heading: evil, entries: [{ keys: evil, title: evil, commandId: null }] }]} onClose={vi.fn()} />);
