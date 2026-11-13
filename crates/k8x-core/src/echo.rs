@@ -31,3 +31,19 @@ pub fn escaped_preview(s: &str) -> String {
 pub fn not_connected_message(cluster_id: &str) -> String {
     format!("cluster `{}` is not connected", escaped_preview(cluster_id))
 }
+
+/// `Cancelled` message of `cluster_connect` (CS-H1c L2 —
+/// openspec/changes/cs-h1c-error-body-cap/design.md §6, frozen):
+/// `None` ⇒ ``connect to the current context was cancelled``;
+/// `Some(c)` ⇒ ``connect to `<escaped_preview(c)>` was cancelled``.
+/// Plain context names (`eks-prod`, `arn:aws:eks:…/x`, `user@kind`) are
+/// echoed unchanged — UI fixtures depend on the exact text.
+#[must_use]
+pub fn cancelled_connect_message(context: Option<&str>) -> String {
+    // STUB (CS-H1c planner): today's raw echo, moved verbatim from
+    // `k8x-app/src/commands.rs`. The implementer escapes + caps it.
+    context.map_or_else(
+        || "connect to the current context was cancelled".to_owned(),
+        |c| format!("connect to `{c}` was cancelled"),
+    )
+}
