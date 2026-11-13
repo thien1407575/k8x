@@ -26,6 +26,10 @@ jsonc-parser = { version = "0.34.0", features = ["serde"] }
 kube = { version = "5.0.0", features = ["runtime"] }
 # Stream combinators for watcher pipelines (CS-03, pre-approved in design.md).
 futures = "0.3"
+# Capped 4xx/5xx error-body reads via kube `Client::send` (CS-H1c 6A;
+# maintainer-approved 2026-11-13, DECISIONS #31). Already in Cargo.lock
+# transitively (kube-client) — direct use only, no new crate.
+http-body = "1.0"
 # K8s API types. NO feature here on purpose: the version feature is enabled by
 # BINARY crates only (k8s-openapi rule; libs must not pin it). v1_36 chosen:
 # kube 5 tests vs K8s >=1.33; 1.36 covers supported clusters within skew policy.
