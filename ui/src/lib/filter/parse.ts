@@ -14,6 +14,11 @@
  *           | -A | --all-namespaces                                  → server
  *           | --sort-by SORT | --sort-by=SORT                        → local
  *           | (-o | --output) wide | (-o|--output)=wide | -owide     → local (no-op)
+ *           | (-L | --label-columns) KEYS | (-L|--label-columns)=KEYS → local display (CS-06b-2a)
+ *           | --show-labels                                          → local display (CS-06b-2a)
+ *   NS     := one namespace, or (CS-06b-2a, UXR-12) a comma list of
+ *             2..MAX_NAMESPACE_SUBSET distinct namespaces → scope `namespaces`
+ *   KEYS   := comma list of label keys (repeatable, merged, ≤ MAX_LABEL_COLUMNS)
  *   SEL    := the next token, then keeps consuming tokens while parentheses are
  *             unbalanced OR the last consumed token is `in`/`notin` OR the next
  *             token is `in`/`notin`; joined with single spaces
@@ -47,7 +52,26 @@ export type FilterTerm =
   /** CS-06b-1: column filter (`restarts>3`, `status:X`, `age<10m`, `ready!=n/n`). */
   | ColumnTerm;
 
-export type FilterScope = { kind: "namespace"; namespace: string } | { kind: "all" };
+export type FilterScope =
+  | { kind: "namespace"; namespace: string }
+  | { kind: "all" }
+  /**
+   * CS-06b-2a (UXR-12): `-n a,b,c` — 2..MAX_NAMESPACE_SUBSET DISTINCT valid
+   * namespaces in input order (a list that de-duplicates to one namespace is
+   * `{ kind: "namespace" }`). Served by one pods watch PER namespace, merged
+   * in the UI (design.md §DECISION UXR-12) — never `-A` + a local filter.
+   */
+  | { kind: "namespaces"; namespaces: string[] };
+
+/** CS-06b-2a: max namespaces in a `-n a,b,…` subset (one watch each). */
+export const MAX_NAMESPACE_SUBSET = 6;
+/** CS-06b-2a: max distinct `-L` label-column keys. */
+export const MAX_LABEL_COLUMNS = 10;
+
+/** `-n` text of a namespace scope: `web` or `a,b,c`. */
+export function scopeNamespaces(scope: Exclude<FilterScope, { kind: "all" }>): string {
+  return scope.kind === "namespace" ? scope.namespace : scope.namespaces.join(",");
+}
 
 export type FilterAst = {
   /** `-n` / `-A`; `null` = the view's pinned namespace. */
@@ -72,6 +96,14 @@ export type FilterAst = {
    * Present (non-empty) only in paste mode when something was dropped.
    */
   ignored?: string[];
+  /**
+   * CS-06b-2a: `-L k1,k2` / `--label-columns` keys (valid label keys,
+   * de-duplicated, input order, ≤ MAX_LABEL_COLUMNS) — one table column each.
+   * Absent when none.
+   */
+  labelColumns?: string[];
+  /** CS-06b-2a: `--show-labels` — a `Labels` column. Absent when off. */
+  showLabels?: true;
 };
 
 export type FilterError = {
@@ -438,7 +470,7 @@ function consumeSharedFlag(
       const msg =
         ast.scope.kind === "all"
           ? "cannot combine `-n` with `-A`/all-namespaces"
-          : `only one namespace scope allowed (already \`${ast.scope.namespace}\`)`;
+          : `only one namespace scope allowed (already \`${scopeNamespaces(ast.scope)}\`)`;
       return { error: { message: msg, start: tok.start, end: tok.end } };
     }
     ast.scope = { kind: "namespace", namespace: value };
@@ -448,8 +480,8 @@ function consumeSharedFlag(
   if (name === "-A" || name === "--all-namespaces") {
     if (ast.scope !== null) {
       const msg =
-        ast.scope.kind === "namespace"
-          ? `cannot combine \`-A\`/all-namespaces with \`-n ${ast.scope.namespace}\``
+        ast.scope.kind !== "all"
+          ? `cannot combine \`-A\`/all-namespaces with \`-n ${scopeNamespaces(ast.scope)}\``
           : "cannot repeat `-A`/all-namespaces";
       return { error: { message: msg, start: tok.start, end: tok.end } };
     }
@@ -1000,7 +1032,7 @@ export function filterChips(ast: FilterAst): FilterChip[] {
     chips.push(
       ast.scope.kind === "all"
         ? { key: "scope", label: "-A", source: "server" }
-        : { key: "scope", label: `-n ${ast.scope.namespace}`, source: "server" },
+        : { key: "scope", label: `-n ${scopeNamespaces(ast.scope)}`, source: "server" },
     );
   }
   if (ast.labelSelector) {
@@ -1037,6 +1069,17 @@ export function filterChips(ast: FilterAst): FilterChip[] {
     chips.push({ key: "output", label: "-o wide", source: "local" });
   }
   return chips;
+}
+
+/**
+ * CS-06b-2a: the subscription must carry labels (`includeLabels`) — `-L`
+ * keys or `--show-labels` present. Part of the App's server key: toggling it
+ * resubscribes; changing WHICH keys does not.
+ */
+export function needsLabels(ast: FilterAst): boolean {
+  // STUB (CS-06b-2a [red]) — implementer: design.md §Grammar.
+  void ast;
+  return false;
 }
 
 /** True when the AST changes what the API server is asked for. */

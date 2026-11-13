@@ -17,6 +17,11 @@
  * - Local conditions have no kubectl form: text/regex/column terms are NOT
  *   emitted; their chip labels are returned in `omitted` (input order).
  * - `ast.ignored` (paste mode) is never emitted.
+ * - CS-06b-2a (openspec/changes/cs-06b-2a-ns-subset-labels/design.md §Copy as
+ *   kubectl): a namespace SUBSET scope (`-n a,b`) has no single kubectl form →
+ *   `ok:false` with a message containing `namespace` (never `-A`, never one of
+ *   the namespaces). `-L <keys>` (keys joined by `,`, shell-quoted) and
+ *   `--show-labels` are appended after `-o wide`, in that order.
  */
 import { columnTermLabel } from "./columns";
 import type { FilterAst, FilterTerm } from "./parse";

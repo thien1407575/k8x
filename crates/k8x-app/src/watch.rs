@@ -47,6 +47,10 @@ pub struct WatchPodsRequest {
     pub field_selector: Option<String>,
     /// UXR-10 "Load anyway": skip the size gate (hard cap still applies).
     pub allow_large: bool,
+    /// CS-06b-2a: attach sanitized, capped labels to every upsert (`-L` /
+    /// `--show-labels`). Absent → `false` (CS-06 callers unchanged).
+    #[serde(default)]
+    pub include_labels: bool,
 }
 
 /// Returned by `resource_watch_pods`.

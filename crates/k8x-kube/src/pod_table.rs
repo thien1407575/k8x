@@ -16,9 +16,19 @@
 //!   surface as [`PodWatchUpdate::Reconnecting`], fatal ones as `Err`.
 //!
 //! Security: rows are the safe [`PodRow`] DTO (+ uid / resourceVersion /
-//! creationTimestamp) — never raw objects, labels, annotations or env; every
+//! creationTimestamp) — never raw objects, annotations or env; every
 //! IPC-originated argument is validated here as well as at the command
 //! boundary (namespace RFC 1123, selectors ≤ 4 KB, no control chars).
+//!
+//! CS-06b-2a (openspec/changes/cs-06b-2a-ns-subset-labels/design.md §Rust —
+//! frozen): labels are **opt-in** per subscription
+//! ([`PodTableSync::with_labels`] / [`watch_pod_table_with`]) for `-L` /
+//! `--show-labels`. The default path ([`PodTableSync::new`],
+//! [`watch_pod_table`]) never carries labels and its wire bytes are unchanged
+//! (`labels` is omitted, not `null`). Labels are untrusted cluster data:
+//! [`pod_labels`] sanitizes + caps them (count, chars, total bytes) and
+//! redacts values of secret-looking keys (same policy as `describe`). Labels
+//! are never logged.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -33,6 +43,7 @@ use serde::Serialize;
 use k8x_core::K8xError;
 
 use crate::client::ClusterConnection;
+use crate::describe::KeyValue;
 use crate::error::map_kube_error;
 use crate::resources::{ListRequest, PodRow, pod_row, validate_namespace};
 use crate::watch::fatal_watch_error;
@@ -65,6 +76,51 @@ pub struct PodUpsert {
     /// (ipc-contract §11.9 fallback: `createdAt` → `row.ageSecs` + receive time).
     pub created_at: Option<String>,
     pub row: PodRow,
+    /// CS-06b-2a: present only on subscriptions that asked for labels
+    /// (`includeLabels`); omitted from the wire otherwise (CS-06 bytes unchanged).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub labels: Option<PodLabels>,
+}
+
+/// CS-06b-2a: max labels per row ([`pod_labels`]); more → `truncated`.
+pub const MAX_ROW_LABELS: usize = 32;
+/// CS-06b-2a: char cap of one label key (DNS-1123 prefix 253 + `/` + name 63).
+pub const MAX_ROW_LABEL_KEY_CHARS: usize = 317;
+/// CS-06b-2a: char cap of one label value (Kubernetes maximum).
+pub const MAX_ROW_LABEL_VALUE_CHARS: usize = 63;
+/// CS-06b-2a: total UTF-8 bytes (`key.len() + value.len()`, after
+/// sanitize/cap/redaction) of all labels of one row; the entry that would
+/// exceed it and every later one are dropped (`truncated`).
+pub const MAX_ROW_LABELS_BYTES: usize = 4096;
+
+/// CS-06b-2a: a row's labels (wire, camelCase) — sanitized, capped, sorted by
+/// raw key; values of secret-looking keys replaced by `k8x_core::redact::REDACTED`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PodLabels {
+    /// Sorted by raw key, ≤ [`MAX_ROW_LABELS`] items, ≤ [`MAX_ROW_LABELS_BYTES`].
+    pub items: Vec<KeyValue>,
+    /// At least one label was dropped by the count or byte cap.
+    pub truncated: bool,
+}
+
+/// CS-06b-2a: sanitized + capped labels of `pod` (design.md §Label policy —
+/// frozen). In `BTreeMap` (raw key) order:
+/// - key → `sanitize_capped(key, MAX_ROW_LABEL_KEY_CHARS)`;
+/// - value → `REDACTED` when the RAW key is secret-looking (the `describe`
+///   name policy, `describe::is_sensitive_name`), else
+///   `sanitize_capped(value, MAX_ROW_LABEL_VALUE_CHARS)`;
+/// - stop and set `truncated` when [`MAX_ROW_LABELS`] items are taken and
+///   more remain, or when adding the next entry would push
+///   `Σ key.len() + value.len()` over [`MAX_ROW_LABELS_BYTES`];
+/// - no labels → `PodLabels::default()`.
+///
+/// Never panics, never logs.
+#[must_use]
+pub fn pod_labels(pod: &Pod) -> PodLabels {
+    // STUB (CS-06b-2a [red]) — implementer: design.md §Label policy.
+    let _ = pod;
+    PodLabels::default()
 }
 
 /// Row identity for deletes (wire, camelCase).
@@ -112,13 +168,14 @@ pub enum PodWatchUpdate {
 }
 
 /// Build the upsert signal for a pod with a known `uid` (row = safe DTO;
-/// labels/annotations/spec/env never leave `pod_row`).
-fn upsert_update(pod: &Pod, uid: &str, now: Timestamp) -> PodWatchUpdate {
+/// annotations/spec/env never leave `pod_row`; labels only when opted in).
+fn upsert_update(pod: &Pod, uid: &str, now: Timestamp, include_labels: bool) -> PodWatchUpdate {
     PodWatchUpdate::Delta(PodDelta::Upsert(Box::new(PodUpsert {
         uid: uid.to_owned(),
         resource_version: pod.metadata.resource_version.clone().unwrap_or_default(),
         created_at: pod.metadata.creation_timestamp.as_ref().map(|t| t.0.to_string()),
         row: pod_row(pod, now),
+        labels: include_labels.then(|| pod_labels(pod)),
     })))
 }
 
@@ -138,6 +195,8 @@ pub struct PodTableSync {
     reconnecting: bool,
     /// `TooLarge` emitted → every later call returns `[]`.
     stopped: bool,
+    /// CS-06b-2a: attach [`pod_labels`] to every upsert.
+    include_labels: bool,
 }
 
 impl PodTableSync {
@@ -151,7 +210,17 @@ impl PodTableSync {
             errors: 0,
             reconnecting: false,
             stopped: false,
+            include_labels: false,
         }
+    }
+
+    /// CS-06b-2a: like [`PodTableSync::new`] but every `Upsert` carries
+    /// `labels: Some(pod_labels(pod))` (a pod without labels →
+    /// `Some(PodLabels::default())`). Everything else is identical.
+    #[must_use]
+    pub fn with_labels(max_rows: u32) -> Self {
+        // STUB (CS-06b-2a [red]) — implementer: set `include_labels: true`.
+        Self::new(max_rows)
     }
 
     /// Map one watcher event. Contract (design.md §PodTableSync):
@@ -185,7 +254,7 @@ impl PodTableSync {
                 if staged_len > usize::try_from(self.max_rows).unwrap_or(usize::MAX) {
                     return self.trip_hard_cap(staged_len);
                 }
-                vec![upsert_update(pod, uid, now)]
+                vec![upsert_update(pod, uid, now, self.include_labels)]
             }
             watcher::Event::InitDone => {
                 if let Some(staged) = self.resync.take() {
@@ -207,7 +276,7 @@ impl PodTableSync {
                     self.mark_live();
                     out.push(PodWatchUpdate::Live);
                 }
-                out.push(upsert_update(pod, uid, now));
+                out.push(upsert_update(pod, uid, now, self.include_labels));
                 out
             }
             watcher::Event::Delete(pod) => {
@@ -510,6 +579,27 @@ async fn probe_unless_closed(
         () = out.closed() => Ok(None),
         probe = probe_list_size(pods, req, limit, ns) => probe.map(Some),
     }
+}
+
+/// CS-06b-2a: [`watch_pod_table`] with opt-in labels — identical contract,
+/// except that with `include_labels` the feed's state machine is
+/// [`PodTableSync::with_labels`] (every upsert carries `labels`).
+/// `watch_pod_table(c, r, o, out)` ≡ `watch_pod_table_with(c, r, o, false, out)`.
+///
+/// # Errors
+/// Same as [`watch_pod_table`].
+pub async fn watch_pod_table_with(
+    conn: &ClusterConnection,
+    req: &ListRequest,
+    opts: PodWatchOptions,
+    include_labels: bool,
+    out: tokio::sync::mpsc::Sender<PodWatchUpdate>,
+) -> Result<(), K8xError> {
+    // STUB (CS-06b-2a [red]) — implementer: thread `include_labels` into the
+    // `PodTableSync` built by the watch loop (and make `watch_pod_table`
+    // delegate here with `false`).
+    let _ = include_labels;
+    watch_pod_table(conn, req, opts, out).await
 }
 
 /// Watch pods as table rows until the receiver is dropped, the size gate /

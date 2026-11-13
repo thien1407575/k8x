@@ -20,8 +20,12 @@
  * - `liveAgeSecs` = from `createdAt` when present, else `row.ageSecs` +
  *   seconds since `receivedAt` (ipc-contract §11.9); `null` when neither.
  * Never mutates its input.
+ * - CS-06b-2a (additive): an `upsert` that carries `labels` stores them as
+ *   `entry.labels`; an upsert without `labels` yields an entry WITHOUT the
+ *   key (absent, not `undefined`/`null`) — every CS-06 entry keeps its shape.
  */
 import type { PodDelta, PodRow, WatchBatch, WatchStatus } from "./api";
+import type { PodLabels } from "./bindings";
 
 export type PodEntry = {
   uid: string;
@@ -30,6 +34,8 @@ export type PodEntry = {
   row: PodRow;
   /** `now` (ms) of the batch that delivered this version. */
   receivedAt: number;
+  /** CS-06b-2a: sanitized labels — only on `includeLabels` subscriptions. */
+  labels?: PodLabels;
 };
 
 export type LiveStatus = WatchStatus | { state: "idle" };

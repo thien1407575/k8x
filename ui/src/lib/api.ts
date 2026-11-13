@@ -239,6 +239,15 @@ export type WatchPodsArgs = {
   fieldSelector?: string;
   /** UXR-10 "Load anyway". */
   allowLarge: boolean;
+  /**
+   * CS-06b-2a: ask Rust to attach sanitized labels to every upsert (`-L` /
+   * `--show-labels`). Callers OMIT it unless `true` (CS-06 args keep their
+   * exact shape); the adapter sends `includeLabels: args.includeLabels === true`.
+   * Mock mode: when `true`, every fixture upsert carries
+   * `labels: { items: [{ key: "app", value: <pod name without its last two
+   * "-" segments> }], truncated: false }`; otherwise no `labels` key.
+   */
+  includeLabels?: boolean;
 };
 
 export type WatchSubscription = {
