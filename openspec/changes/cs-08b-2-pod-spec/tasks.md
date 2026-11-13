@@ -45,16 +45,16 @@ export CARGO_TARGET_DIR=…/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2   # KHÔNG t
 ```
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + `bindings.ts` regen + docs — commit `[red]`
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 2. `k8x-kube`: `pod_spec.rs` → `cargo nextest run -p k8x-kube --locked -E 'binary(pod_spec) | binary(pod_spec_amplification)'`
-- [ ] 3. `k8x-app`: `inspect.rs` → `cargo nextest run -p k8x-core --locked -E 'binary(wire_pod_spec)'`; rồi `cargo clippy --workspace --all-targets --locked -- -D warnings`
-- [ ] 4. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT; CRLF-only noise: `git update-index --really-refresh`)
-- [ ] 5. UI thuần: `pnpm -C ui exec vitest run src/lib/inspect`
-- [ ] 6. Adapter: `pnpm -C ui exec vitest run src/lib/api.podSpec.test.ts src/lib/api.describe.test.ts`
-- [ ] 7. `InspectorPodSpec` + `InspectorView`: `pnpm -C ui exec vitest run src/components/inspector src/App` (08a/08b-1/17 + mọi App test xanh **không sửa**)
-- [ ] 8. `just check` · `just ui-check` · `BASE_REF=26c8a77 just guard` (zoneA = 0; test-integrity: chỉ được có 10 finding `unsafe` dự kiến của `pod_spec_amplification.rs` ⇒ Claude `integrity-ack` — design §Sự thật 11) · `just kind-up && just it "-E 'binary(pod_spec)'"`
+- [x] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [x] 2. `k8x-kube`: `pod_spec.rs` → `cargo nextest run -p k8x-kube --locked -E 'binary(pod_spec) | binary(pod_spec_amplification)'`
+- [x] 3. `k8x-app`: `inspect.rs` → `cargo nextest run -p k8x-core --locked -E 'binary(wire_pod_spec)'`; rồi `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- [x] 4. Bindings: `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (BINDINGS-NO-DRIFT; CRLF-only noise: `git update-index --really-refresh`)
+- [x] 5. UI thuần: `pnpm -C ui exec vitest run src/lib/inspect`
+- [x] 6. Adapter: `pnpm -C ui exec vitest run src/lib/api.podSpec.test.ts src/lib/api.describe.test.ts`
+- [x] 7. `InspectorPodSpec` + `InspectorView`: `pnpm -C ui exec vitest run src/components/inspector src/App` (08a/08b-1/17 + mọi App test xanh **không sửa**)
+- [x] 8. `just check` · `just ui-check` · `BASE_REF=26c8a77 just guard` (zoneA = 0; test-integrity: chỉ được có 10 finding `unsafe` dự kiến của `pod_spec_amplification.rs` ⇒ Claude `integrity-ack` — design §Sự thật 11) · `just kind-up && just it "-E 'binary(pod_spec)'"`
 - [ ] 9. `security-reviewer` (Zone B: pod object untrusted, allow-list secret — `Raw*` không khai báo field secret —, mảng/map cắt **khi** deserialize (test `pod_spec_amplification`), đường body có trần, sanitize lên DOM, clipboard) — vai trò reviewer (Claude), implementer không tự chạy
-- [ ] 10. Evidence: EVD-cs-08b-2-3 (log thật mọi gate, **bắt buộc**); EVD-cs-08b-2-1/2 (GUI) ghi `deferred (pre-demo)` (DECISIONS #32) + quy trình chụp
+- [x] 10. Evidence: EVD-cs-08b-2-3 (log thật mọi gate, **bắt buộc**); EVD-cs-08b-2-1/2 (GUI) ghi `deferred (pre-demo)` (DECISIONS #32) + quy trình chụp
 
 ## Verification
 
@@ -91,10 +91,19 @@ Tổng UI: **1001 test (39 đỏ, 962 xanh)**. Sau implement: Rust toàn xanh ·
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 1001/1001; Rust toàn workspace)
+- [x] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 1001/1001; Rust toàn workspace)
 - [ ] `just check` + `just ui-check` + `BASE_REF=26c8a77 just guard` xanh (zoneA = 0; test-integrity: chỉ finding `unsafe` dự kiến của `pod_spec_amplification.rs`, đã `integrity-ack`)
-- [ ] `bindings.ts` không drift; `ipc-contract.md` §24 khớp shape thực tế (implementer báo nếu lệch)
-- [ ] Không dependency mới; không chạm file ngoài danh sách; `App.tsx` không đổi
-- [ ] `just it "-E 'binary(pod_spec)'"` xanh trên kind (gồm e2e CoreDNS, EVD-3)
+- [x] `bindings.ts` không drift; `ipc-contract.md` §24 khớp shape thực tế (implementer báo nếu lệch)
+- [x] Không dependency mới; không chạm file ngoài danh sách; `App.tsx` không đổi
+- [x] `just it "-E 'binary(pod_spec)'"` xanh trên kind (gồm e2e CoreDNS, EVD-3)
 - [ ] `security-reviewer` đã chạy; finding HIGH/MEDIUM đã sửa
-- [ ] Evidence EVD-cs-08b-2-3 (log thật); EVD-1/2 `deferred (pre-demo)`; PR template (Zone B+C, AI disclosure)
+- [x] Evidence EVD-cs-08b-2-3 (log thật); EVD-1/2 `deferred (pre-demo)`; PR template (Zone B+C, AI disclosure)
+
+> Ghi chú implementer (2026-11-13, commit `dfdc1a6` + `196c7ee` + evidence):
+> `just check` exit 0 (474/474, deny ok) · `just ui-check` exit 0 (1001/1001) ·
+> guard: zoneA=0, test-integrity đúng 10 finding `unsafe` dự kiến (DECISIONS #31) —
+> exit 1 cho tới khi Claude gắn `integrity-ack` (nên ô DoD thứ 2 chưa tick).
+> `just it "-E 'binary(pod_spec)'"` 31/31 gồm e2e CoreDNS (kind k8x-test v1.33.12).
+> Còn chờ vai trò reviewer (Claude): bước 9 `security-reviewer` + `integrity-ack`;
+> mở PR (Zone B+C, AI disclosure) do maintainer — implementer không push.
+> Log thật: `evidence/EVD-cs-08b-2-3.txt`.

@@ -1,0 +1,154 @@
+# EVD-cs-08b-2-3 — gate logs (CS-08b-2 pod spec + copy name)
+
+Branch: ai/oc/cs-08b-2-pod-spec · base: 26c8a77 · đo ngày 2026-11-13 (Windows).
+Commits: 1cf5fa3 [red] · dfdc1a6 feat(k8x-kube) [green] · 196c7ee feat(ui) [green] · commit evidence này.
+Env: CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=2 (RAM hạn chế, tasks.md).
+Mọi log dưới đây là output thật của lệnh gate (đã strip ANSI màu), không diễn giải lại.
+
+## 1. just check → exit 0 (gen-types + fmt + clippy -D warnings + nextest + cargo-deny)
+
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-08b2\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.88s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.74s
+     Summary [   7.676s] 474 tests run: 474 passed (1 leaky), 0 skipped
+(1 leaky = test cũ k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error — LEAK marker subprocess, PASS; không thuộc thay đổi này)
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+
+## 2. just ui-check → exit 0 (tsc + eslint + vitest)
+
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+$ eslint .
+pnpm -C ui test --run
+$ vitest --run
+(tsc --noEmit và eslint: không output = pass)
+ Test Files  93 passed (93)
+      Tests  1001 passed (1001)
+   Start at  19:55:17
+   Duration  35.29s (transform 3.52s, setup 61.13s, collect 18.05s, tests 37.78s, environment 189.67s, prepare 26.10s)
+
+
+## 3. BASE_REF=26c8a77 just guard → zoneA=0; test-integrity: đúng 10 finding dự kiến
+
+zone-guard PASS (Zone A không bị chạm). test-integrity exit 1 với ĐÚNG 10 finding
+`unsafe` của counting allocator TEST-ONLY trong pod_spec_amplification.rs
+(DECISIONS #31, design.md §Sự thật 11) — không phải blocker; reviewer (Claude)
+gắn `integrity-ack` khi mở PR (tasks.md bước 8/9).
+
+bash scripts/ci/zone-guard.sh 26c8a77
+zone-guard: branch=ai/oc/cs-08b-2-pod-spec base=26c8a77 changed=27 zoneA=0 zoneB=7
+  [B] crates/k8x-app/src/inspect.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-core/tests/wire_pod_spec.rs
+  [B] crates/k8x-kube/src/lib.rs
+  [B] crates/k8x-kube/src/pod_spec.rs
+  [B] crates/k8x-kube/tests/pod_spec.rs
+  [B] crates/k8x-kube/tests/pod_spec_amplification.rs
+bash scripts/ci/test-integrity.sh 26c8a77
+test-integrity: 10 finding(s):
+  - crates/k8x-kube/tests/pod_spec_amplification.rs: thêm unsafe -> //! same method as CS-H1c `alloc_amplification.rs`; DECISIONS #31: `unsafe`
+  - crates/k8x-kube/tests/pod_spec_amplification.rs: thêm unsafe -> unsafe impl GlobalAlloc for Counting {
+  - crates/k8x-kube/tests/pod_spec_amplification.rs: thêm unsafe ->     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+  - crates/k8x-kube/tests/pod_spec_amplification.rs: thêm unsafe ->         let ptr = unsafe { System.alloc(layout) };
+  - crates/k8x-kube/tests/pod_spec_amplification.rs: thêm unsafe ->     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+  - crates/k8x-kube/tests/pod_spec_amplification.rs: thêm unsafe ->         let ptr = unsafe { System.alloc_zeroed(layout) };
+  - crates/k8x-kube/tests/pod_spec_amplification.rs: thêm unsafe ->     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+  - crates/k8x-kube/tests/pod_spec_amplification.rs: thêm unsafe ->         unsafe { System.dealloc(ptr, layout) }
+  - crates/k8x-kube/tests/pod_spec_amplification.rs: thêm unsafe ->     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+  - crates/k8x-kube/tests/pod_spec_amplification.rs: thêm unsafe ->         let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
+error: recipe `guard` failed on line 35 with exit code 1
+
+## 4. just it "-E 'binary(pod_spec)'" → exit 0 (kind k8x-test v1.33.12, K8X_E2E=1)
+
+Cluster kind k8x-test có sẵn; kubeconfig export vào .tmp/kubeconfig của worktree
+(kind export kubeconfig — không đọc ~/.kube). Gồm e2e thật e2e_pod_spec_of_coredns.
+(binary(pod_spec) khớp đúng binary pod_spec = 31 test; 8 test amplification chạy
+trong just check ở mục 1 và trong lần chạy bước 2 bên dưới.)
+
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-08b2/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'binary(pod_spec)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.72s
+────────────
+ Nextest run ID e0e00fed-c946-4008-a096-90a60e478e8a with nextest profile: integration
+    Starting 31 tests across 1 binary (52 binaries skipped)
+        PASS [   0.030s] ( 1/31) k8x-kube::pod_spec exec_probe_shows_only_the_argv0_basename
+        PASS [   0.039s] ( 2/31) k8x-kube::pod_spec frozen_constants
+        PASS [   0.049s] ( 3/31) k8x-kube::pod_spec affinity_is_counts_only
+        PASS [   0.127s] ( 4/31) k8x-kube::pod_spec http_get_probe_drops_query_fragment_and_header_values
+        PASS [   0.141s] ( 5/31) k8x-kube::pod_spec csi_volume_never_returns_volume_attributes
+        PASS [   0.155s] ( 6/31) k8x-kube::pod_spec empty_spec_is_empty_not_truncated
+        PASS [   0.171s] ( 7/31) k8x-kube::pod_spec forbidden_maps_to_rbac_hint_without_body
+        PASS [   0.183s] ( 8/31) k8x-kube::pod_spec gets_the_pod_once_and_reduces_it
+        PASS [   0.217s] ( 9/31) k8x-kube::pod_spec e2e_pod_spec_of_coredns
+        PASS [   0.232s] (10/31) k8x-kube::pod_spec body_exactly_at_cap_is_accepted
+        PASS [   0.250s] (11/31) k8x-kube::pod_spec every_volume_source_variant
+        PASS [   0.234s] (12/31) k8x-kube::pod_spec init_containers_report_probes
+        PASS [   0.235s] (13/31) k8x-kube::pod_spec invalid_names_make_zero_requests
+        PASS [   0.168s] (14/31) k8x-kube::pod_spec list_caps_keep_the_head_and_set_truncated
+        PASS [   0.206s] (15/31) k8x-kube::pod_spec missing_spec_is_an_empty_payload
+        PASS [   0.204s] (16/31) k8x-kube::pod_spec mounts_per_container_main_init_ephemeral
+        PASS [   0.198s] (17/31) k8x-kube::pod_spec node_selector_sorted_by_key
+        PASS [   0.203s] (18/31) k8x-kube::pod_spec not_found_maps_without_body
+        PASS [   0.173s] (19/31) k8x-kube::pod_spec poison_pod_never_leaks_secret_material
+        PASS [   0.415s] (20/31) k8x-kube::pod_spec huge_unread_fields_are_skipped
+        PASS [   0.169s] (21/31) k8x-kube::pod_spec projected_service_account_token_is_type_only
+        PASS [   0.228s] (22/31) k8x-kube::pod_spec oversized_body_is_rejected_without_echo
+        PASS [   0.201s] (23/31) k8x-kube::pod_spec secret_and_configmap_volumes_are_names_only
+        PASS [   0.201s] (24/31) k8x-kube::pod_spec tcp_grpc_unknown_handlers_and_timing
+        PASS [   0.159s] (25/31) k8x-kube::pod_spec tolerations_in_spec_order
+        PASS [   0.157s] (26/31) k8x-kube::pod_spec undecodable_bodies_are_static_errors
+        PASS [   0.541s] (27/31) k8x-kube::pod_spec hung_server_times_out
+        PASS [   0.211s] (28/31) k8x-kube::pod_spec undecodable_body_is_a_static_error
+        PASS [   0.200s] (29/31) k8x-kube::pod_spec untrusted_strings_are_sanitized_and_capped
+        PASS [   0.195s] (30/31) k8x-kube::pod_spec volume_source_precedence_is_fixed
+        PASS [   0.521s] (31/31) k8x-kube::pod_spec stalled_body_times_out
+────────────
+     Summary [   0.806s] 31 tests run: 31 passed, 0 skipped
+
+## 5. Bindings no drift (BINDINGS-NO-DRIFT)
+
+$ just gen-types && git update-index --really-refresh; git diff --exit-code ui/src/lib/bindings.ts
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-08b2\crates\k8x-app\../../ui/src/lib/bindings.ts
+exit 0 — không drift.
+
+## 6. Chạy từng layer (tasks.md bước 2–7, trước commit)
+
+- bước 2: cargo nextest run -p k8x-kube --locked -E 'binary(pod_spec) | binary(pod_spec_amplification)'
+  → Summary: 39 tests run: 39 passed, 0 skipped (31 pod_spec + 8 amplification;
+    2 lỗi lượt đầu đã sửa: rename serde "downwardAPI" + truyền truncated qua reduce_probe)
+- bước 3: cargo nextest run -p k8x-core --locked -E 'binary(wire_pod_spec)'
+  → PASS wire_pod_spec pod_spec_describe_wire_shape (1/1);
+    cargo clippy --workspace --all-targets --locked -- -D warnings → Finished, không warning;
+    cargo nextest run --workspace --locked → 474/474 (434 cũ giữ nguyên)
+- bước 5: pnpm -C ui exec vitest run src/lib/inspect → 25 passed (11 mới + 14 cũ)
+- bước 6: pnpm -C ui exec vitest run src/lib/api.podSpec.test.ts src/lib/api.describe.test.ts → 10 passed
+- bước 7: pnpm -C ui exec vitest run src/components/inspector src/App → 179 passed (19 file;
+    08a/08b-1/17 + App xanh không sửa)
+- toàn UI: pnpm -C ui exec vitest run → 1001 passed (1001) — 39 đỏ lúc [red] đã xanh
+
+## 7. EVD-cs-08b-2-1 / EVD-cs-08b-2-2 (GUI) — deferred (pre-demo) (DECISIONS #32)
+
+Chưa chụp (design.md §Evidence cho phép hoãn tới trước demo). Quy trình chụp:
+
+EVD-cs-08b-2-1 (M1 + M7):
+1. just kind-up (hoặc cluster kind có sẵn) + chạy app thật (cargo tauri dev) với
+   kubeconfig .tmp/kubeconfig; mở inspector pod CoreDNS (kube-system) bằng Enter/d.
+2. Chụp mục "Pod spec": volumes (projected token chỉ loại + expiry), mounts,
+   probes kiểu kubectl, tolerations, nodeSelector, affinity.
+3. Bấm "Copy name" → chụp trạng thái "Copied" (role=status) cạnh nút.
+   (Fixture mode: pod checkout-api-7d9f8b6c4-x2k9p cho đủ hostPath/emptyDir.)
+
+EVD-cs-08b-2-2 (M3 + M5):
+1. hostPath: fixture mode, pod checkout-api-7d9f8b6c4-x2k9p → volume host-logs
+   có ⚠ + chữ "hostPath /var/log (DirectoryOrCreate)" + warn tone (D3).
+2. Khung lỗi riêng: describe cũng cần `get pods` nên không tái tạo bằng RBAC thật;
+   chụp từ một lần chạy với loader lỗi giả — trong dev build, truyền
+   loadPodSpec={() => Promise.reject({kind:"k8s",code:403,reason:"Forbidden",hint:"check RBAC: get pods"})}
+   cho InspectorView (test InspectorView.podSpec.test.tsx "an error shows reason — hint…"
+   là bản tự động của kịch bản này): mục Pod spec hiện khung lỗi + Retry,
+   describe vẫn hiện; bấm Retry → nội dung pod spec load lại.
