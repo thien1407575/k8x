@@ -101,7 +101,59 @@ export const EMPTY_ARGS: ArgsSchema = {
  * `pattern`. Absent optional properties are omitted from `value`.
  */
 export function validateArgs(schema: ArgsSchema, args: unknown): ArgsValidation {
-  void schema;
-  void args;
-  return { ok: false, error: { path: null, reason: "notObject" } };
+  const input = args === undefined ? {} : args;
+  // Plain object only: prototype must be Object.prototype or null.
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return { ok: false, error: { path: null, reason: "notObject" } };
+  }
+  const proto = Object.getPrototypeOf(input) as unknown;
+  if (proto !== Object.prototype && proto !== null) {
+    return { ok: false, error: { path: null, reason: "notObject" } };
+  }
+  const record = input as Record<string, unknown>;
+  const ownKeys = Object.keys(record);
+  // Forbidden keys anywhere (prototype pollution) — never echo the key.
+  for (const key of ownKeys) {
+    if (FORBIDDEN_ARG_KEYS.includes(key)) {
+      return { ok: false, error: { path: null, reason: "forbiddenKey" } };
+    }
+  }
+  // Unknown keys (additionalProperties: false) — never echo the key.
+  for (const key of ownKeys) {
+    if (!Object.hasOwn(schema.properties, key)) {
+      return { ok: false, error: { path: null, reason: "unknownProperty" } };
+    }
+  }
+  const value: Record<string, string | boolean> = {};
+  // Property order = schema declaration order; first failure wins.
+  for (const name of Object.keys(schema.properties)) {
+    const prop = schema.properties[name];
+    if (!Object.hasOwn(record, name)) {
+      if (schema.required.includes(name)) {
+        return { ok: false, error: { path: name, reason: "missing" } };
+      }
+      continue; // absent optional properties are omitted
+    }
+    const raw = record[name];
+    if (prop.type === "string") {
+      if (typeof raw !== "string") return { ok: false, error: { path: name, reason: "type" } };
+      if (raw.length < (prop.minLength ?? 0)) {
+        return { ok: false, error: { path: name, reason: "tooShort" } };
+      }
+      if (raw.length > prop.maxLength) {
+        return { ok: false, error: { path: name, reason: "tooLong" } };
+      }
+      if (prop.enum !== undefined && !prop.enum.includes(raw)) {
+        return { ok: false, error: { path: name, reason: "enum" } };
+      }
+      if (prop.pattern !== undefined && !new RegExp(prop.pattern, "u").test(raw)) {
+        return { ok: false, error: { path: name, reason: "pattern" } };
+      }
+      value[name] = raw;
+    } else {
+      if (typeof raw !== "boolean") return { ok: false, error: { path: name, reason: "type" } };
+      value[name] = raw;
+    }
+  }
+  return { ok: true, value };
 }

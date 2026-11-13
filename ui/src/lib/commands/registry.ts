@@ -32,11 +32,12 @@ import {
   GVR_KEY_PATTERN,
   NAMESPACE_ARG_PATTERN,
   PALETTE_TEXT_PATTERN,
+  validateArgs,
   type ArgsSchema,
   type CommandArgs,
   type JsonValue,
 } from "./schema";
-import type { WhenContext } from "./when";
+import { whenMatches, type WhenContext } from "./when";
 
 export const COMMAND_IDS = [
   "workbench.showPalette",
@@ -412,13 +413,101 @@ export function createCommandRegistry(options?: {
   now?: () => number;
 }): CommandRegistry {
   const catalog = options?.catalog ?? COMMANDS;
+  const now = options?.now ?? Date.now;
+  // Own-key lookups only — a Map never resolves "__proto__"/"toString".
+  const byId = new Map<string, CommandDescriptor>(catalog.map((c) => [c.id, c]));
+  let handlers = new Map<CommandId, CommandHandler>();
+  const entries: AuditEntry[] = [];
+  let seq = 0;
+
+  const record = (
+    id: CommandId | null,
+    source: CommandSource | null,
+    args: CommandArgs | null,
+    outcome: AuditEntry["outcome"],
+  ): void => {
+    seq += 1;
+    entries.push({ seq, atMs: now(), id, source, args, outcome });
+    if (entries.length > AUDIT_LIMIT) entries.shift();
+  };
+  const reject = (
+    id: CommandId | null,
+    source: CommandSource | null,
+    args: CommandArgs | null,
+    code: DispatchErrorCode,
+    message: string,
+  ): DispatchResult => {
+    record(id, source, args, code);
+    return { ok: false, id, code, message };
+  };
+
   return {
     descriptors: () => catalog,
-    descriptor: () => null,
-    setHandlers: () => undefined,
-    hasHandler: () => false,
-    isEnabled: () => false,
-    dispatch: () => ({ ok: false, id: null, code: "unavailable", message: "not implemented" }),
-    audit: () => [],
+    descriptor: (id) => byId.get(id) ?? null,
+    setHandlers: (h) => {
+      handlers = new Map(Object.entries(h) as [CommandId, CommandHandler][]);
+    },
+    hasHandler: (id) => handlers.has(id),
+    isEnabled: (id, ctx) => {
+      const d = byId.get(id);
+      if (d === undefined || !handlers.has(id)) return false;
+      return whenMatches(d.when, ctx);
+    },
+    dispatch: (request, ctx) => {
+      // 1. source (before anything else — never echo the raw source).
+      const rawSource = request.source;
+      const source: CommandSource | null =
+        typeof rawSource === "string" && (COMMAND_SOURCES as readonly string[]).includes(rawSource)
+          ? (rawSource as CommandSource)
+          : null;
+      if (source === null) {
+        return reject(null, null, null, "invalidRequest", "invalid request");
+      }
+      // 2. id — own catalog entry only; the raw id is never echoed.
+      const descriptor = typeof request.id === "string" ? byId.get(request.id) : undefined;
+      if (descriptor === undefined) {
+        return reject(null, source, null, "unknownCommand", "unknown command");
+      }
+      const id = descriptor.id;
+      // 2b. agents can never run a forbidden command — args are NOT read
+      // (DECISIONS #34: an agent stays on its window's context).
+      if (source === "agent" && !descriptor.agentAllowed) {
+        return reject(id, source, null, "agentForbidden", `${id} is not available to agents`);
+      }
+      // 3. args — untrusted; validated before any handler runs.
+      const validation = validateArgs(descriptor.args, request.args);
+      if (!validation.ok) {
+        const { path, reason } = validation.error;
+        const message = path === null ? `invalid arguments: ${reason}` : `invalid argument ${path}: ${reason}`;
+        return reject(id, source, null, "invalidArgs", message);
+      }
+      const args = validation.value;
+      // 4. when-clause — disables the command for every source.
+      if (!whenMatches(descriptor.when, ctx)) {
+        return reject(id, source, args, "disabled", `${id} is disabled`);
+      }
+      // 5. mutating commands need UI approval for agents (CS-20).
+      if (descriptor.mutating && source === "agent") {
+        return reject(id, source, args, "approvalRequired", `${id} requires approval`);
+      }
+      // 6. no handler — view-local keys (table.filter) stay unavailable.
+      const handler = handlers.get(id);
+      if (handler === undefined) {
+        return reject(id, source, args, "unavailable", `${id} is not available here`);
+      }
+      // 7. run — a throw becomes a fixed message; the thrown value is never read.
+      try {
+        const outcome = handler(args, source);
+        if (outcome.ok) {
+          const value = outcome.value ?? null;
+          record(id, source, args, "ok");
+          return { ok: true, id, value };
+        }
+        return reject(id, source, args, outcome.code, outcome.message);
+      } catch {
+        return reject(id, source, args, "failed", "command failed");
+      }
+    },
+    audit: () => [...entries],
   };
 }

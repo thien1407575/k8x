@@ -13,10 +13,16 @@
  * context / namespace / kind names are untrusted cluster data).
  * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md.
  */
-import type { KindIndex } from "../discovery/kinds";
-import type { Keybinding } from "./keybindings";
+import { searchKinds, type KindIndex } from "../discovery/kinds";
+import { parseJump } from "./jump";
+import { keybindingLabel, type Keybinding } from "./keybindings";
 import type { CommandDescriptor, CommandId } from "./registry";
-import type { CommandArgs } from "./schema";
+import {
+  DNS1123_LABEL_PATTERN,
+  validateArgs,
+  type ArgsSchema,
+  type CommandArgs,
+} from "./schema";
 
 export const MAX_PALETTE_ITEMS = 50;
 /** Typed pod aliases that open Pods without waiting for discovery. */
@@ -67,7 +73,9 @@ export type PaletteInput = {
 
 /** Mode of `text` (leading whitespace ignored). */
 export function paletteMode(text: string): PaletteMode {
-  void text;
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith(">")) return "command";
+  if (trimmed.startsWith(":")) return "jump";
   return "kinds";
 }
 
@@ -77,7 +85,13 @@ export function paletteMode(text: string): PaletteMode {
  * pod aliases). Loaders run at most once per palette opening (component).
  */
 export function paletteNeeds(text: string): { namespaces: boolean; kinds: boolean } {
-  void text;
+  const mode = paletteMode(text);
+  if (mode === "kinds") return { namespaces: false, kinds: true };
+  if (mode === "jump") {
+    const ast = parseJump(text);
+    if (ast !== null && ast.kind === "namespace") return { namespaces: true, kinds: false };
+    if (ast !== null && ast.kind === "resource") return { namespaces: false, kinds: true };
+  }
   return { namespaces: false, kinds: false };
 }
 
@@ -87,8 +101,20 @@ export function paletteNeeds(text: string): { namespaces: boolean; kinds: boolea
  * subsequence; `null` when `query` is not a subsequence of `candidate`.
  */
 export function fuzzyScore(query: string, candidate: string): number | null {
-  void query;
-  void candidate;
+  const q = query.toLowerCase();
+  const c = candidate.toLowerCase();
+  if (q === "") return 0;
+  // Class bases are 1000 apart; the length bonus (< 256) never crosses a
+  // class boundary, so equal > prefix > substring > subsequence always holds.
+  const bonus = Math.max(0, 256 - c.length);
+  if (q === c) return 4000;
+  if (c.startsWith(q)) return 3000 + bonus;
+  if (c.includes(q)) return 2000 + bonus;
+  let qi = 0;
+  for (let ci = 0; ci < c.length && qi < q.length; ci += 1) {
+    if (c[ci] === q[qi]) qi += 1;
+  }
+  if (qi === q.length) return 1000 + bonus;
   return null;
 }
 
@@ -118,6 +144,215 @@ export function fuzzyScore(query: string, candidate: string): number | null {
  *    status item for loading / error / no match.
  */
 export function paletteItems(input: PaletteInput): PaletteItem[] {
-  void input;
-  return [];
+  const mode = paletteMode(input.text);
+  let items: PaletteItem[];
+  if (mode === "command") {
+    items = commandItems(input, input.text.trimStart().slice(1).trim());
+  } else if (mode === "jump") {
+    items = jumpItems(input);
+  } else {
+    items = kindItems(input, input.text.trim());
+  }
+  // Cap every list; keys stay unique even with duplicate cluster names.
+  const seen = new Set<string>();
+  const out: PaletteItem[] = [];
+  for (const item of items) {
+    if (seen.has(item.key)) continue;
+    seen.add(item.key);
+    out.push(item);
+    if (out.length >= MAX_PALETTE_ITEMS) break;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Private helpers (never exported — the frozen surface is above).
+// ---------------------------------------------------------------------------
+
+/** An item that can never run or fill (status / empty / error rows). */
+function inert(key: string, label: string, detail = ""): PaletteItem {
+  return { key, label, detail, keybinding: null, request: null, fill: null };
+}
+
+/** DNS-1123 label check reusing the frozen validator + pattern (no input regex). */
+const NS_LABEL_SCHEMA: ArgsSchema = {
+  type: "object",
+  properties: {
+    namespace: { type: "string", minLength: 1, maxLength: 63, pattern: DNS1123_LABEL_PATTERN },
+  },
+  required: ["namespace"],
+  additionalProperties: false,
+};
+
+function isNamespaceLabel(value: string): boolean {
+  return validateArgs(NS_LABEL_SCHEMA, { namespace: value }).ok;
+}
+
+/** Score desc, then the original list order (stable tie-break). */
+function byScore<T>(rows: { score: number; order: number; value: T }[]): T[] {
+  return rows
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .map((r) => r.value);
+}
+
+function commandItems(input: PaletteInput, query: string): PaletteItem[] {
+  const scored: { score: number; order: number; value: CommandDescriptor }[] = [];
+  input.commands.forEach((desc, order) => {
+    if (desc.id === "workbench.showPalette" || desc.id === "workbench.quickOpen") return;
+    if (desc.args.required.length > 0) return;
+    if (!input.isEnabled(desc.id)) return;
+    const byTitle = fuzzyScore(query, desc.title);
+    const byId = fuzzyScore(query, desc.id);
+    const score =
+      byTitle === null ? byId : byId === null ? byTitle : Math.max(byTitle, byId);
+    if (score === null) return;
+    scored.push({ score, order, value: desc });
+  });
+  const items = byScore(scored).map((desc): PaletteItem => {
+    return {
+      key: `cmd:${desc.id}`,
+      label: desc.title,
+      detail: desc.category,
+      keybinding: keybindingLabel(input.keybindings, desc.id, input.isMac),
+      request: { id: desc.id, args: {} },
+      fill: null,
+    };
+  });
+  return items.length > 0 ? items : [inert("none", "No matching commands")];
+}
+
+function jumpItems(input: PaletteInput): PaletteItem[] {
+  const ast = parseJump(input.text);
+  if (ast === null || ast.kind === "empty") {
+    return [
+      { key: "hint:po", label: ":po", detail: "Pods", keybinding: null, request: null, fill: ":po" },
+      { key: "hint:ctx", label: ":ctx", detail: "Switch context", keybinding: null, request: null, fill: ":ctx " },
+      { key: "hint:ns", label: ":ns", detail: "Switch namespace", keybinding: null, request: null, fill: ":ns " },
+    ];
+  }
+  if (ast.kind === "error") return [inert("error", ast.message)];
+  if (ast.kind === "context") return contextItems(input, ast.name ?? "");
+  if (ast.kind === "namespace") return namespaceItems(input, ast.name ?? "");
+  return kindItems(input, ast.token);
+}
+
+function contextItems(input: PaletteInput, query: string): PaletteItem[] {
+  const scored: { score: number; order: number; value: string }[] = [];
+  input.contexts.forEach((name, order) => {
+    const score = fuzzyScore(query, name);
+    if (score !== null) scored.push({ score, order, value: name });
+  });
+  const items = byScore(scored).map((name): PaletteItem => {
+    return {
+      key: `ctx:${name}`,
+      label: name,
+      detail: name === input.currentContext ? "current" : "",
+      keybinding: null,
+      request: { id: "workbench.switchContext", args: { context: name } },
+      fill: null,
+    };
+  });
+  return items.length > 0 ? items : [inert("ctx:none", "No context matches")];
+}
+
+function namespaceItems(input: PaletteInput, query: string): PaletteItem[] {
+  if (!input.isEnabled("workbench.switchNamespace")) {
+    return [inert("connect", "Connect to a cluster first")];
+  }
+  const items: PaletteItem[] = [];
+  const list = input.namespaces;
+  if (query === "" || query === "*") {
+    items.push({
+      key: "ns:*",
+      label: "All namespaces",
+      detail: "*",
+      keybinding: null,
+      request: { id: "workbench.switchNamespace", args: { namespace: "*" } },
+      fill: null,
+    });
+  }
+  if (list.state === "ok" && query !== "*") {
+    const scored: { score: number; order: number; value: string }[] = [];
+    list.names.forEach((name, order) => {
+      const score = fuzzyScore(query, name);
+      if (score !== null) scored.push({ score, order, value: name });
+    });
+    for (const name of byScore(scored)) {
+      items.push({
+        key: `ns:${name}`,
+        label: name,
+        detail: name === input.currentNamespace ? "current" : "",
+        keybinding: null,
+        request: { id: "workbench.switchNamespace", args: { namespace: name } },
+        fill: null,
+      });
+    }
+  }
+  // UXR-3: a typed DNS-1123 label works even when listing is forbidden or
+  // the name is not on the (truncated) page.
+  if (query !== "" && query !== "*" && isNamespaceLabel(query)) {
+    if (list.state !== "ok" || !list.names.includes(query)) {
+      items.push({
+        key: "ns:manual",
+        label: `Use namespace ${query}`,
+        detail: "",
+        keybinding: null,
+        request: { id: "workbench.switchNamespace", args: { namespace: query } },
+        fill: null,
+      });
+    }
+  } else if (query !== "" && query !== "*") {
+    items.push(inert("ns:invalid", "Not a valid namespace name"));
+  }
+  // Status row always comes last.
+  if (list.state === "idle" || list.state === "loading") {
+    items.push(inert("ns:loading", "Loading namespaces…"));
+  } else if (list.state === "error") {
+    items.push(inert("ns:error", `Can't list namespaces — ${list.reason}`, "Type a namespace name"));
+  } else if (list.state === "ok" && list.truncated) {
+    items.push(inert("ns:truncated", "List truncated — type a name to use any namespace"));
+  }
+  return items;
+}
+
+function kindItems(input: PaletteInput, token: string): PaletteItem[] {
+  if (!input.isEnabled("view.showResource")) {
+    return [inert("connect", "Connect to a cluster first")];
+  }
+  const items: PaletteItem[] = [];
+  const seen = new Set<string>();
+  const pushKind = (gvr: string, label: string, detail: string, request: PaletteRequest): void => {
+    if (seen.has(gvr)) return;
+    seen.add(gvr);
+    items.push({ key: `kind:${gvr}`, label, detail, keybinding: null, request, fill: null });
+  };
+  const pushPods = (): void => {
+    pushKind("v1/pods", "Pod", "v1 · namespaced", { id: "view.showWorkloads", args: {} });
+  };
+  // Pod aliases resolve without waiting for discovery.
+  if (POD_ALIASES.includes(token)) pushPods();
+  const state = input.kinds;
+  if (state.state === "ok") {
+    for (const entry of searchKinds(state.index, token, MAX_PALETTE_ITEMS)) {
+      if (entry.key === "v1/pods") {
+        pushPods();
+        continue;
+      }
+      const version =
+        entry.info.group === "" ? entry.info.version : `${entry.info.group}/${entry.info.version}`;
+      const detail = `${version} · ${entry.info.namespaced ? "namespaced" : "cluster"}`;
+      const args: CommandArgs = entry.info.namespaced
+        ? { gvr: entry.key }
+        : { gvr: entry.key, namespace: "*" };
+      pushKind(entry.key, entry.label, detail, { id: "view.showResource", args });
+    }
+  }
+  if (state.state === "idle" || state.state === "loading") {
+    items.push(inert("kinds:loading", "Loading resource types…"));
+  } else if (state.state === "error") {
+    items.push(inert("kinds:error", `Can't load resource types — ${state.reason}`));
+  } else if (state.state === "ok" && items.length === 0) {
+    items.push(inert("kinds:none", "No resource type matches"));
+  }
+  return items;
 }

@@ -19,7 +19,7 @@
  */
 import type { CommandId } from "./registry";
 import type { CommandArgs } from "./schema";
-import type { WhenContext } from "./when";
+import { whenMatches, type WhenContext } from "./when";
 
 export type KeyChord = string;
 
@@ -66,8 +66,21 @@ export type KeyInput = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altK
  * keys → `null`.
  */
 export function chordOf(event: KeyInput): KeyChord | null {
-  void event;
-  return null;
+  const key = event.key;
+  if (key === "" || key === "Dead" || key === "Unidentified" || key === "Process") return null;
+  if (key === "Control" || key === "Shift" || key === "Alt" || key === "Meta" || key === "AltGraph") {
+    return null;
+  }
+  const normalized = key === " " ? "space" : key.toLowerCase();
+  const parts: string[] = [];
+  if (event.ctrlKey || event.metaKey) parts.push("mod");
+  if (event.altKey) parts.push("alt");
+  // A single printable non-letter character already implies Shift ("?" for
+  // Shift+/); letters and named keys keep it ("mod+shift+y", "shift+enter").
+  const shiftImpliedByChar = key.length === 1 && !/[A-Za-z]/.test(key);
+  if (event.shiftKey && !shiftImpliedByChar) parts.push("shift");
+  parts.push(normalized);
+  return parts.join("+");
 }
 
 /**
@@ -81,9 +94,13 @@ export function resolveKeybinding(
   chord: KeyChord,
   ctx: WhenContext,
 ): Keybinding | null {
-  void bindings;
-  void chord;
-  void ctx;
+  // LAST match wins — user bindings are appended after the defaults.
+  for (let i = bindings.length - 1; i >= 0; i -= 1) {
+    const binding = bindings[i];
+    if (binding.handledBy === "global" && binding.key === chord && whenMatches(binding.when, ctx)) {
+      return binding;
+    }
+  }
   return null;
 }
 
@@ -96,9 +113,35 @@ export function resolveKeybinding(
  * `Cmd+Shift+P`; `alt+arrowleft` → `Alt+←` / `Option+←`; `?` → `?`.
  */
 export function formatChord(chord: KeyChord, isMac: boolean): string {
-  void chord;
-  void isMac;
-  return "";
+  const parts = chord.split("+");
+  const key = parts[parts.length - 1];
+  const mods = parts.slice(0, -1).map((m) => {
+    if (m === "mod") return isMac ? "Cmd" : "Ctrl";
+    if (m === "alt") return isMac ? "Option" : "Alt";
+    if (m === "shift") return "Shift";
+    return m;
+  });
+  let label: string;
+  if (key.length === 1) {
+    label = /[a-z]/.test(key) ? key.toUpperCase() : key;
+  } else if (key === "arrowleft") {
+    label = "←";
+  } else if (key === "arrowright") {
+    label = "→";
+  } else if (key === "arrowup") {
+    label = "↑";
+  } else if (key === "arrowdown") {
+    label = "↓";
+  } else if (key === "escape") {
+    label = "Esc";
+  } else if (key === "enter") {
+    label = "Enter";
+  } else if (key === "space") {
+    label = "Space";
+  } else {
+    label = key.charAt(0).toUpperCase() + key.slice(1);
+  }
+  return [...mods, label].join("+");
 }
 
 /** First binding of `command` (any `handledBy`) formatted, or `null`. */
@@ -107,10 +150,9 @@ export function keybindingLabel(
   command: CommandId,
   isMac: boolean,
 ): string | null {
-  void bindings;
-  void command;
-  void isMac;
-  return null;
+  const binding = bindings.find((b) => b.command === command);
+  if (binding === undefined) return null;
+  return formatChord(binding.key, isMac);
 }
 
 /** DOM focus facts for the when-context, read at keydown time. */
@@ -123,6 +165,15 @@ export type FocusFacts = { inputFocus: boolean; tableFocus: boolean };
  * (semantic markers — never a test attribute). Non-elements → both false.
  */
 export function focusFacts(target: EventTarget | null): FocusFacts {
-  void target;
-  return { inputFocus: false, tableFocus: false };
+  if (target === null || !(target instanceof Element)) {
+    return { inputFocus: false, tableFocus: false };
+  }
+  const tag = target.tagName;
+  const inputFocus =
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    (target as HTMLElement).isContentEditable === true;
+  const tableFocus = !inputFocus && target.closest(".pods-grid,.pods-view") !== null;
+  return { inputFocus, tableFocus };
 }

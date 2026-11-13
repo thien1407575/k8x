@@ -6,9 +6,9 @@
  * of CS-15 when a logs tab is focused, plus the k9s migration notes (always).
  * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md.
  */
-import type { Keybinding } from "./keybindings";
+import { formatChord, type Keybinding } from "./keybindings";
 import type { CommandDescriptor, CommandId } from "./registry";
-import type { WhenContext } from "./when";
+import { whenMatches, type WhenContext } from "./when";
 
 export type CheatSheetEntry = { keys: string; title: string; commandId: CommandId | null };
 export type CheatSheetSection = { heading: string; entries: CheatSheetEntry[] };
@@ -50,6 +50,38 @@ export type CheatSheetInput = {
  * command's title, `commandId` = the command id.
  */
 export function cheatSheet(input: CheatSheetInput): CheatSheetSection[] {
-  void input;
-  return [];
+  const { commands, keybindings, ctx, isMac } = input;
+  const byId = new Map<CommandId, CommandDescriptor>(commands.map((c) => [c.id, c]));
+  const global: CheatSheetEntry[] = [];
+  const table: CheatSheetEntry[] = [];
+  for (const binding of keybindings) {
+    const desc = byId.get(binding.command);
+    if (desc === undefined) continue;
+    if (!whenMatches(binding.when, ctx)) continue;
+    const entry: CheatSheetEntry = {
+      keys: formatChord(binding.key, isMac),
+      title: desc.title,
+      commandId: binding.command,
+    };
+    if (binding.handledBy === "global") {
+      // Global rows must also satisfy the command's own when-clause.
+      if (whenMatches(desc.when, ctx)) global.push(entry);
+    } else {
+      table.push(entry);
+    }
+  }
+  const sections: CheatSheetSection[] = [];
+  if (global.length > 0) sections.push({ heading: "Global", entries: global });
+  if (table.length > 0) sections.push({ heading: "Table", entries: table });
+  if (Object.hasOwn(ctx, "focusedActivityKind") && ctx.focusedActivityKind === "logs") {
+    sections.push({
+      heading: "Logs view",
+      entries: LOGS_VIEW_KEYS.map((k) => ({ keys: k.keys, title: k.title, commandId: null })),
+    });
+  }
+  sections.push({
+    heading: "Coming from k9s",
+    entries: K9S_MIGRATION_NOTES.map((n) => ({ keys: "", title: n, commandId: null })),
+  });
+  return sections;
 }
