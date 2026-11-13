@@ -36,6 +36,29 @@
  *   is an object with a string `reason` (IpcError k8s), else
  *   `request failed`; reason cut to 120 chars. Results arriving after
  *   unmount are ignored.
+ *
+ * CS-16b additions (openspec/changes/cs-16b-resource-goto/design.md
+ * §CommandPalette; tests CommandPalette.goto.test.tsx). Every new prop is
+ * optional; without them the palette behaves exactly as in CS-16a.
+ * - `loadObjects` given ⇒ object search ON: `paletteItems` gets `objects`
+ *   = this mount's loads map (initially empty). Whenever the KEYS of
+ *   `objectWanted(...)` change, wait `GOTO_DEBOUNCE_MS` without a further
+ *   change, then start `nextObjectLoads(wanted, loads, started)`: each
+ *   started request is stored `loading` and `loadObjects(request)` is
+ *   called (deferred like the other loaders, so a synchronous throw is an
+ *   error state); resolve → `ok` with the list, reject → `error` with
+ *   `loaderReason(err)`. Every settle immediately (no debounce) starts the
+ *   next allowed requests for the CURRENT wanted lists. `started` counts
+ *   every request of this mount (cap `GOTO_MAX_LISTS`); ≤
+ *   `GOTO_MAX_IN_FLIGHT` in flight; never two in flight for one gvr; a key
+ *   is requested at most once per mount. Typing another NAME never starts a
+ *   request (same wanted keys). Unmount drops pending timers and results.
+ *   `paletteItems` also gets `objectsCapped = started >= GOTO_MAX_LISTS`.
+ * - `recent`, `scope` → passed through to `paletteItems`.
+ * - `onTogglePin` given ⇒ Enter with `ctrlKey || metaKey` on the active
+ *   item with a `request` calls `onTogglePin(request)` and keeps the
+ *   palette open (`preventDefault` + `stopPropagation`; the item never
+ *   runs). Without `onTogglePin`, Ctrl+Enter behaves as Enter (CS-16a).
  */
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { KindIndex } from "../../lib/discovery/kinds";
@@ -47,7 +70,10 @@ import {
   type NamespaceList,
   type PaletteItem,
   type PaletteRequest,
+  type PaletteScope,
 } from "../../lib/commands/palette";
+import type { ObjectList, ObjectListRequest } from "../../lib/commands/goto";
+import type { RecentView } from "../../lib/commands/recent";
 import type { CommandDescriptor, CommandId } from "../../lib/commands/registry";
 
 export type CommandPaletteProps = {
@@ -63,6 +89,14 @@ export type CommandPaletteProps = {
   loadKinds: () => Promise<KindIndex>;
   onRun: (request: PaletteRequest) => void;
   onClose: () => void;
+  /** CS-16b — one object list (App: pods cache or ONE `resource_list_table` page). */
+  loadObjects?: (request: ObjectListRequest) => Promise<ObjectList>;
+  /** CS-16b — pinned + recent of the window's cluster. */
+  recent?: RecentView;
+  /** CS-16b — breadcrumb scope. */
+  scope?: PaletteScope | null;
+  /** CS-16b — Ctrl/Cmd+Enter on the active item. */
+  onTogglePin?: (request: PaletteRequest) => void;
 };
 
 /** An item that can run or fill (never a status/empty/error row). */

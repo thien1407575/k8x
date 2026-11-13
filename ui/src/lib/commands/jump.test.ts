@@ -43,11 +43,12 @@ describe("parseJump", () => {
     expect(parseJump(":ns a b")).toEqual({ kind: "error", message: "expected one namespace" });
   });
 
-  it("object names after a kind are CS-16b", () => {
-    expect(parseJump(":po nginx")).toEqual({
-      kind: "error",
-      message: "object names after a kind are not supported yet",
-    });
+  // SUPERSEDED by CS-16b (intentional — openspec/changes/cs-16b-resource-goto/
+  // design.md §"Intentional supersedes" S1): `:po nginx` is now an object
+  // jump; the CS-16a error "object names after a kind are not supported yet"
+  // no longer exists. Full object grammar: jump.goto.test.ts.
+  it("object names after a kind are object jumps (CS-16b)", () => {
+    expect(parseJump(":po nginx")).toMatchObject({ kind: "object", query: { kindToken: "po", name: "nginx" } });
   });
 
   it("rejects control characters and over-long input without echoing it", () => {
