@@ -52,6 +52,7 @@ import {
   isWarningEvent,
 } from "../../lib/inspect/events";
 import { errorText } from "./InspectorView";
+import Icon from "../icons/Icon";
 
 export type LoadEvents = (clusterId: string, namespace: string, pod: string) => Promise<ResourceEvents>;
 
@@ -156,7 +157,10 @@ export default function InspectorEvents({ clusterId, namespace, pod, loadEvents,
         role="alert"
         className="mt-1 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs"
       >
-        <p className="font-medium text-err">⚠ {displayText(errorText(error))}</p>
+        <p className="flex items-center gap-1 font-medium text-err">
+          <Icon name="warning" className="shrink-0" />
+          {displayText(errorText(error))}
+        </p>
         <div className="mt-3 flex justify-end">
           <button
             type="button"
@@ -195,8 +199,8 @@ export default function InspectorEvents({ clusterId, namespace, pod, loadEvents,
               >
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   {/* Warning = icon + text + warn tone, never colour alone (D3). */}
-                  <span className={`font-medium ${warning ? "text-warn" : "text-muted"}`}>
-                    {warning && <span aria-hidden="true">⚠ </span>}
+                  <span className={`inline-flex items-center gap-1 font-medium ${warning ? "text-warn" : "text-muted"}`}>
+                    {warning && <Icon name="warning" className="shrink-0" />}
                     {eventTypeText(e)}
                   </span>
                   <span className="font-medium">{displayText(e.reason)}</span>

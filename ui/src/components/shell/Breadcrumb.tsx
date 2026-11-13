@@ -10,8 +10,8 @@
  *   → one `<li>` per crumb, in order. Each `<li>` holds ONE `<button
  *   type="button">` with `data-testid="breadcrumb-<level>"`, `aria-label`
  *   = `Change <level>: <text>` and the crumb text as its only text child.
- *   Between two crumbs: a separator `<span aria-hidden="true">▸</span>`
- *   inside the later `<li>` before its button.
+ *   Between two crumbs: a separator `<Icon name="chevron-right">`
+ *   (aria-hidden SVG, cs-ui-q1) inside the later `<li>` before its button.
  * - Click / Enter / Space on a button (native button) → `onRun(crumb.request)`
  *   (App dispatches it with source `menu`). No other keys handled.
  * - Crumb texts are cluster data → TEXT ONLY (ui-shell §9); colors via
@@ -19,6 +19,7 @@
  */
 import type { Crumb } from "../../lib/commands/breadcrumb";
 import type { PaletteRequest } from "../../lib/commands/palette";
+import Icon from "../icons/Icon";
 
 export type BreadcrumbProps = {
   crumbs: readonly Crumb[];
@@ -32,11 +33,7 @@ export default function Breadcrumb({ crumbs, onRun }: BreadcrumbProps) {
       <ol className="flex min-w-0 items-center gap-1 text-xs">
         {crumbs.map((crumb, index) => (
           <li key={crumb.level} className="flex min-w-0 items-center gap-1">
-            {index > 0 && (
-              <span aria-hidden="true" className="shrink-0 text-faint">
-                ▸
-              </span>
-            )}
+            {index > 0 && <Icon name="chevron-right" className="shrink-0 text-faint" />}
             <button
               type="button"
               data-testid={`breadcrumb-${crumb.level}`}

@@ -34,6 +34,7 @@ import {
   type Activity,
   type ZoneId,
 } from "../../lib/shell/activity";
+import Icon from "../icons/Icon";
 
 export type TabStripProps = {
   zone: ZoneId;
@@ -254,7 +255,7 @@ export default function TabStrip({
               className={ICON_BUTTON}
               onClick={() => onClose(activity.id)}
             >
-              <span aria-hidden="true">×</span>
+              <Icon name="close" />
             </button>
             <button
               type="button"
@@ -266,7 +267,7 @@ export default function TabStrip({
               className={ICON_BUTTON}
               onClick={() => setMenuTabId(menuOpen ? null : activity.id)}
             >
-              <span aria-hidden="true">⋯</span>
+              <Icon name="more" />
             </button>
 
             {menuOpen && (

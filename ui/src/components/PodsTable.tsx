@@ -27,6 +27,7 @@ import { usageCell } from "../lib/metrics/usage";
 import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
+import Icon from "./icons/Icon";
 
 /**
  * CS-08a: handlers per row action (UXR-5). An action WITHOUT a handler is
@@ -532,7 +533,7 @@ export default function PodsTable({
                 >
                   <td className="px-2 py-1">
                     <span className={`inline-flex items-center gap-1.5 ${TONE_CLASS[tone]}`}>
-                      <span aria-hidden="true">⬤</span>
+                      <Icon name="status-dot" className="shrink-0" />
                       <span>{pod.status}</span>
                     </span>
                   </td>

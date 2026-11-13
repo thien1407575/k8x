@@ -143,6 +143,7 @@ import {
 import { notAvailableHint, rowActionForKey, rowMoveForKey } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection } from "../lib/table/selection";
 import FilterBar from "./FilterBar";
+import Icon from "./icons/Icon";
 import { ROW_HINT_MS } from "./PodsTable";
 
 export type ListTableFn = (args: ListTableArgs) => Promise<ResourceTablePage>;
@@ -515,7 +516,10 @@ export default function ResourceTable({
     const action = errorView.action;
     body = (
       <div data-testid="resource-error" role="alert" className="m-3 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs">
-        <p className="font-medium text-err">⚠ {errorView.title}</p>
+        <p className="flex items-center gap-1 font-medium text-err">
+          <Icon name="warning" className="shrink-0" />
+          {errorView.title}
+        </p>
         {errorView.lines.map((line, i) => (
           <p key={i} className="mt-1 text-muted">
             {line}
@@ -670,8 +674,9 @@ export default function ResourceTable({
       />
 
       {filterError !== null && (
-        <div data-testid="resource-filter-error" role="alert" className="text-xs text-err">
-          ⚠ {filterError}
+        <div data-testid="resource-filter-error" role="alert" className="flex items-center gap-1 text-xs text-err">
+          <Icon name="warning" className="shrink-0" />
+          {filterError}
         </div>
       )}
 
@@ -691,7 +696,10 @@ export default function ResourceTable({
 
       {load.phase === "ready" && errorView !== null && (
         <div data-testid="resource-page-error" role="alert" className="rounded border border-err/40 bg-err/10 px-3 py-2 text-xs">
-          <p className="font-medium text-err">⚠ {errorView.title}</p>
+          <p className="flex items-center gap-1 font-medium text-err">
+            <Icon name="warning" className="shrink-0" />
+            {errorView.title}
+          </p>
           {errorView.lines.map((line, i) => (
             <p key={i} className="mt-1 text-muted">
               {line}

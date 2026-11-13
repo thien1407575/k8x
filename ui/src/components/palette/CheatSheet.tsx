@@ -18,6 +18,7 @@
  */
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import type { CheatSheetSection } from "../../lib/commands/cheatsheet";
+import Icon from "../icons/Icon";
 
 export type CheatSheetProps = {
   sections: readonly CheatSheetSection[];
@@ -87,7 +88,7 @@ export default function CheatSheet({ sections, onClose }: CheatSheetProps) {
             onClick={onClose}
             className="rounded px-1.5 py-0.5 text-faint outline-none transition-colors hover:text-fg focus-visible:ring-1 focus-visible:ring-accent"
           >
-            <span aria-hidden="true">×</span>
+            <Icon name="close" />
           </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
