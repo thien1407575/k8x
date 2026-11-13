@@ -344,29 +344,211 @@ impl From<RawPodMetrics> for PodMetrics {
 }
 
 /// `metrics.k8s.io/v1beta1` `PodMetricsList` (untrusted).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(from = "RawPodMetricsList")]
+///
+/// Decoded by hand (CS-H1c L6): `items` is bounded by
+/// [`MAX_POD_METRICS_ITEMS`] **and** all items share one container budget of
+/// [`MAX_LIST_SAMPLE_CONTAINERS`]; both are enforced DURING decode.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PodMetricsList {
     /// At most [`MAX_POD_METRICS_ITEMS`] (capped DURING decode — CS-H1).
     pub items: Vec<PodMetrics>,
-    /// More than [`MAX_POD_METRICS_ITEMS`] items were served: elements beyond
-    /// the cap are drained with `IgnoredAny`, never decoded (CS-H1).
+    /// More than [`MAX_POD_METRICS_ITEMS`] items were served, or the shared
+    /// container budget ran out: the remaining elements are drained with
+    /// `IgnoredAny`, never decoded (CS-H1 / CS-H1c).
     pub items_truncated: bool,
 }
 
-/// Wire shape of [`PodMetricsList`]: `items` is bounded during decode.
-#[derive(Deserialize)]
-struct RawPodMetricsList {
-    #[serde(default)]
-    items: BoundedVec<PodMetrics, MAX_POD_METRICS_ITEMS>,
+impl<'de> Deserialize<'de> for PodMetricsList {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_map(PodMetricsListVisitor)
+    }
 }
 
-impl From<RawPodMetricsList> for PodMetricsList {
-    fn from(raw: RawPodMetricsList) -> Self {
-        PodMetricsList {
-            items: raw.items.items,
-            items_truncated: raw.items.overflow,
+struct PodMetricsListVisitor;
+
+impl<'de> Visitor<'de> for PodMetricsListVisitor {
+    type Value = PodMetricsList;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a PodMetricsList object")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut list = PodMetricsList::default();
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "items" {
+                list = map.next_value_seed(ItemsSeed)?;
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
         }
+        Ok(list)
+    }
+}
+
+/// Decodes the `items` array under the item cap and the shared container budget.
+struct ItemsSeed;
+
+impl<'de> de::DeserializeSeed<'de> for ItemsSeed {
+    type Value = PodMetricsList;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ItemsSeed {
+    type Value = PodMetricsList;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an array of pod metrics")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut items: Vec<PodMetrics> = Vec::new();
+        let mut truncated = false;
+        let mut remaining = MAX_LIST_SAMPLE_CONTAINERS;
+        loop {
+            if items.len() >= MAX_POD_METRICS_ITEMS {
+                // Truncated only when an element actually exists beyond the cap.
+                if seq.next_element::<IgnoredAny>()?.is_some() {
+                    truncated = true;
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                }
+                break;
+            }
+            let limit = remaining.min(MAX_SAMPLE_CONTAINERS);
+            let Some(pod) = seq.next_element_seed(PodMetricsSeed { limit })? else {
+                break;
+            };
+            if pod.containers_truncated {
+                if limit == MAX_SAMPLE_CONTAINERS {
+                    // Per-item cap with budget to spare: keep the item flagged
+                    // (⇒ `InvalidResponse` for that pod), spend a full item.
+                    remaining -= MAX_SAMPLE_CONTAINERS;
+                    items.push(pod);
+                } else {
+                    // The shared budget ran out: drop this item, drain the rest.
+                    truncated = true;
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                    break;
+                }
+            } else {
+                remaining -= pod.containers.len();
+                items.push(pod);
+            }
+        }
+        Ok(PodMetricsList {
+            items,
+            items_truncated: truncated,
+        })
+    }
+}
+
+/// Decodes one [`PodMetrics`] whose `containers` are capped at `limit`
+/// (a runtime bound, unlike the const-generic [`BoundedVec`]).
+struct PodMetricsSeed {
+    limit: usize,
+}
+
+impl<'de> de::DeserializeSeed<'de> for PodMetricsSeed {
+    type Value = PodMetrics;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for PodMetricsSeed {
+    type Value = PodMetrics;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a PodMetrics object")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut pod = PodMetrics::default();
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "metadata" => pod.metadata = map.next_value()?,
+                "timestamp" => pod.timestamp = map.next_value()?,
+                "window" => pod.window = map.next_value()?,
+                "containers" => {
+                    let (containers, overflow) = map.next_value_seed(ContainersSeed { limit: self.limit })?;
+                    pod.containers = containers;
+                    pod.containers_truncated = overflow;
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(pod)
+    }
+}
+
+/// `containers` array capped at a runtime `limit`: elements beyond it are
+/// drained with `IgnoredAny` and reported as overflow.
+struct ContainersSeed {
+    limit: usize,
+}
+
+impl<'de> de::DeserializeSeed<'de> for ContainersSeed {
+    type Value = (Vec<ContainerMetrics>, bool);
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: de::Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for ContainersSeed {
+    type Value = (Vec<ContainerMetrics>, bool);
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an array of at most {} containers", self.limit)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut items = Vec::new();
+        let mut overflow = false;
+        loop {
+            if items.len() >= self.limit {
+                if seq.next_element::<IgnoredAny>()?.is_some() {
+                    overflow = true;
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                }
+                break;
+            }
+            match seq.next_element::<ContainerMetrics>()? {
+                Some(item) => items.push(item),
+                None => break,
+            }
+        }
+        Ok((items, overflow))
     }
 }
 

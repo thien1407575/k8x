@@ -24,6 +24,10 @@
 //!
 //! [`sanitize_display`] = `neutralize_char` over every char (no cap; callers
 //! cap). Never panics, linear, allocates one `String`.
+//!
+//! [`sanitize_capped`] is the bounded path for untrusted text of unknown
+//! length: it sanitizes AND caps in one pass, reading at most `max_chars + 1`
+//! chars and allocating `O(max_chars)` (CS-H1c L5).
 
 /// The visible, inert stand-in for a neutralized character.
 pub const REPLACEMENT_CHAR: char = '\u{FFFD}';
@@ -93,17 +97,29 @@ pub const CAP_MARKER: char = '…';
 /// quadratic re-counting.
 #[must_use]
 pub fn sanitize_capped(s: &str, max_chars: usize) -> String {
-    // STUB (CS-H1c planner): correct result, but it neutralizes the WHOLE
-    // input before capping (O(len) allocation — the L5 amplification). The
-    // implementer replaces the body; the signature is frozen.
     if max_chars == 0 {
         return String::new();
     }
-    let full = sanitize_display(s);
-    if full.chars().count() <= max_chars {
-        return full;
+    let mut out = String::new();
+    // Byte length of the first `max_chars - 1` chars (the kept prefix when
+    // the text is cut); set from the running counter, never by re-counting.
+    let mut keep_len = 0usize;
+    let mut count = 0usize;
+    let mut chars = s.chars();
+    for c in chars.by_ref() {
+        out.push(neutralize_char(c));
+        count += 1;
+        if count == max_chars - 1 {
+            keep_len = out.len();
+        }
+        if count == max_chars {
+            break;
+        }
     }
-    let mut out: String = full.chars().take(max_chars - 1).collect();
-    out.push(CAP_MARKER);
+    // One more char beyond `max_chars` ⇒ the text is cut.
+    if count == max_chars && chars.next().is_some() {
+        out.truncate(keep_len);
+        out.push(CAP_MARKER);
+    }
     out
 }
