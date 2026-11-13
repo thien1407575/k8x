@@ -57,6 +57,7 @@ import {
   type UsageKind,
 } from "../../lib/metrics/usage";
 import { errorText } from "./InspectorView";
+import Icon from "../icons/Icon";
 
 export type LoadUsage = (clusterId: string, namespace: string, pod: string) => Promise<PodUsage>;
 
@@ -226,7 +227,10 @@ export default function InspectorUsage({ clusterId, namespace, pod, loadUsage, r
         role="alert"
         className="mt-1 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs"
       >
-        <p className="font-medium text-err">⚠ {displayText(errorText(error))}</p>
+        <p className="flex items-center gap-1 font-medium text-err">
+          <Icon name="warning" className="shrink-0" />
+          {displayText(errorText(error))}
+        </p>
         <div className="mt-3 flex justify-end">
           <button
             type="button"

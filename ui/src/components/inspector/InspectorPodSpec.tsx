@@ -56,6 +56,7 @@ import {
   volumeSourceText,
 } from "../../lib/inspect/podSpec";
 import { errorText } from "./InspectorView";
+import Icon from "../icons/Icon";
 
 export type LoadPodSpec = (clusterId: string, namespace: string, pod: string) => Promise<PodSpecDescribe>;
 
@@ -158,7 +159,10 @@ export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpe
         role="alert"
         className="mt-1 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs"
       >
-        <p className="font-medium text-err">⚠ {displayText(errorText(error))}</p>
+        <p className="flex items-center gap-1 font-medium text-err">
+          <Icon name="warning" className="shrink-0" />
+          {displayText(errorText(error))}
+        </p>
         <div className="mt-3 flex justify-end">
           <button
             type="button"
@@ -196,11 +200,13 @@ export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpe
                   <li
                     key={`${v.name}-${i}`}
                     data-testid={`inspector-volume-${i}`}
-                    className={`mono break-all ${hostPath ? "text-warn" : ""}`}
+                    className={`mono flex items-start gap-1 break-all ${hostPath ? "text-warn" : ""}`}
                   >
                     {/* hostPath = icon + text + warn tone, never colour alone (D3). */}
-                    {hostPath && <span aria-hidden="true">⚠ </span>}
-                    {displayText(v.name)}: {volumeSourceText(v.source)}
+                    {hostPath && <Icon name="warning" className="mt-0.5 shrink-0" />}
+                    <span className="min-w-0 break-all">
+                      {displayText(v.name)}: {volumeSourceText(v.source)}
+                    </span>
                   </li>
                 );
               })}

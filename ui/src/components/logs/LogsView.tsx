@@ -45,6 +45,7 @@ const NO_MATCHES: MatchSet = { lines: [], capped: false };
 /** Shown when a search run exceeds its time budget (security review H1). */
 const SEARCH_TOO_SLOW = "search stopped: this pattern is too slow on these lines — simplify it";
 import type { Activity } from "../../lib/shell/activity";
+import Icon from "../icons/Icon";
 
 /** Default `tailLines` of a new logs tab. */
 export const DEFAULT_TAIL_LINES = 500;
@@ -456,7 +457,7 @@ export default function LogsView({
           className={buttonClass}
           onClick={() => step(-1)}
         >
-          ↑
+          <Icon name="arrow-up" />
         </button>
         <button
           type="button"
@@ -464,7 +465,7 @@ export default function LogsView({
           className={buttonClass}
           onClick={() => step(1)}
         >
-          ↓
+          <Icon name="arrow-down" />
         </button>
         {query !== null && (
           <span data-testid="logs-match-count" className="tabular-nums text-muted">

@@ -58,6 +58,7 @@ import {
   stateText,
 } from "../../lib/inspect/inspect";
 import { statusTone, type StatusTone } from "../PodsTable";
+import Icon from "../icons/Icon";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
 import InspectorPodSpec, { type LoadPodSpec } from "./InspectorPodSpec";
@@ -161,7 +162,10 @@ function ErrorFrame({ text, onRetry }: { text: string; onRetry: () => void }) {
       role="alert"
       className="m-3 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs"
     >
-      <p className="font-medium text-err">⚠ {displayText(text)}</p>
+      <p className="flex items-center gap-1 font-medium text-err">
+        <Icon name="warning" className="shrink-0" />
+        {displayText(text)}
+      </p>
       <div className="mt-3 flex justify-end">
         <button
           type="button"
@@ -282,9 +286,10 @@ export default function InspectorView({
               data-testid="inspector-refresh"
               disabled={loading}
               onClick={reload}
-              className="rounded border border-border px-2 py-0.5 text-muted hover:text-accent disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-muted hover:text-accent disabled:opacity-50"
             >
-              {loading ? "⟳ Refreshing…" : "⟳ Refresh"}
+              <Icon name="refresh" className="shrink-0" />
+              {loading ? "Refreshing…" : "Refresh"}
             </button>
           </div>
         </div>
@@ -352,7 +357,7 @@ export default function InspectorView({
                   data-testid={`inspector-oom-${c.name}`}
                   className="inline-flex shrink-0 items-center gap-1 rounded border border-err/40 bg-err/10 px-1.5 py-0.5 font-medium text-err"
                 >
-                  <span aria-hidden="true">⚠</span> OOMKilled
+                  <Icon name="warning" className="shrink-0" /> OOMKilled
                 </span>
               )}
             </div>

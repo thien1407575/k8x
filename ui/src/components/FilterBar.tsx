@@ -37,6 +37,7 @@ import {
 } from "../lib/filter/parse";
 import { toKubectl, type KubectlTarget } from "../lib/filter/kubectl";
 import { copyText } from "../lib/clipboard";
+import Icon from "./icons/Icon";
 
 /** Q2 approximation note (feature.md §6 — designer-defined copy, untested). */
 const RESTARTS_SORT_NOTE =
@@ -170,9 +171,12 @@ export default function FilterBar({
           id="filter-error"
           data-testid="filter-error"
           role="alert"
-          className="text-xs text-err"
+          className="flex items-center gap-1 text-xs text-err"
         >
-          ⚠ {error.message} (col {error.start + 1})
+          <Icon name="warning" className="shrink-0" />
+          <span>
+            {error.message} (col {error.start + 1})
+          </span>
         </div>
       )}
 
@@ -181,9 +185,10 @@ export default function FilterBar({
           id="filter-server-error"
           data-testid="filter-server-error"
           role="alert"
-          className="text-xs text-err"
+          className="flex items-center gap-1 text-xs text-err"
         >
-          ⚠ {serverError}
+          <Icon name="warning" className="shrink-0" />
+          {serverError}
         </div>
       )}
 
@@ -192,10 +197,10 @@ export default function FilterBar({
           id="filter-ignored"
           data-testid="filter-ignored"
           role="status"
-          className="text-xs text-muted"
+          className="flex items-center gap-1 text-xs text-muted"
         >
-          <span aria-hidden="true">ⓘ</span> Ignored from pasted command:{" "}
-          {appliedAst.ignored.join(", ")}
+          <Icon name="info" className="shrink-0" />
+          <span>Ignored from pasted command: {appliedAst.ignored.join(", ")}</span>
         </div>
       )}
 
@@ -204,9 +209,10 @@ export default function FilterBar({
           id="copy-kubectl-status"
           data-testid="copy-kubectl-status"
           role="status"
-          className={copyStatus.ok ? "text-xs text-muted" : "text-xs text-err"}
+          className={copyStatus.ok ? "flex items-center gap-1 text-xs text-muted" : "flex items-center gap-1 text-xs text-err"}
         >
-          <span aria-hidden="true">{copyStatus.ok ? "✓" : "✕"}</span> {copyStatus.message}
+          <Icon name={copyStatus.ok ? "check" : "error"} className="shrink-0" />
+          {copyStatus.message}
         </div>
       )}
 

@@ -46,6 +46,7 @@ import {
 } from "react";
 import ContextPicker from "./components/ContextPicker";
 import FilterBar from "./components/FilterBar";
+import Icon, { type IconName } from "./components/icons/Icon";
 import InspectorView from "./components/inspector/InspectorView";
 import LogsView from "./components/logs/LogsView";
 import CheatSheet from "./components/palette/CheatSheet";
@@ -504,7 +505,10 @@ function ErrorState({
       className="m-3 rounded border border-err/40 bg-err/10 px-3 py-2 text-xs"
     >
       <div className="flex items-start justify-between gap-3">
-        <b className="text-err">⚠ {described.heading}</b>
+        <b className="inline-flex items-center gap-1 text-err">
+          <Icon name="warning" className="shrink-0" />
+          {described.heading}
+        </b>
         {described.action === "retry" && (
           <button
             type="button"
@@ -1795,8 +1799,8 @@ export default function App() {
     default:
       statusText = null; // tooLarge (hidden), stopped (no-op), idle
   }
-  const statusGlyph =
-    status.state === "live" ? "●" : status.state === "failed" ? "✕" : "◌";
+  const statusIcon: IconName =
+    status.state === "live" ? "status-dot" : status.state === "failed" ? "error" : "pending";
 
   const busy = connecting !== null || watching;
   const chip = pinned !== null ? envChip(pinned.contextName) : null;
@@ -1821,8 +1825,12 @@ export default function App() {
         <div className="flex items-center gap-3 border-b border-border bg-bg2/50 px-3 py-1.5 text-xs text-muted">
           <span data-testid="pods-scope">{scopeLabel}</span>
           {statusText !== null && (
-            <span data-testid="live-status" aria-live="off" className={statusToneClass}>
-              <span aria-hidden="true">{statusGlyph} </span>
+            <span
+              data-testid="live-status"
+              aria-live="off"
+              className={`inline-flex items-center gap-1 ${statusToneClass}`}
+            >
+              <Icon name={statusIcon} className="shrink-0" />
               {statusText}
             </span>
           )}
@@ -1844,10 +1852,11 @@ export default function App() {
             type="button"
             data-testid="refresh-pods"
             disabled={busy}
-            className="rounded border border-border px-2 py-0.5 hover:text-accent disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 hover:text-accent disabled:opacity-50"
             onClick={refresh}
           >
-            {busy ? "⟳ Refresh (busy)" : "⟳ Refresh"}
+            <Icon name="refresh" className="shrink-0" />
+            {busy ? "Refresh (busy)" : "Refresh"}
           </button>
         </div>
 
@@ -1868,7 +1877,8 @@ export default function App() {
         </div>
 
         {/* CS-06b-2a (design wiring 6, ui-ux §2.3): isolated namespace failures
-            — shown only when SOME (not every) namespace failed. Text only. */}
+            — shown only when SOME (not every) namespace failed. Icon + text
+            (cs-ui-q1: the ✕ glyph became <Icon name="error">). */}
         {subsetMode && nsFailures.length > 0 && nsFailures.length < multi.parts.length && (
           <div
             data-testid="ns-failures"
@@ -1876,9 +1886,11 @@ export default function App() {
             className="border-b border-warn/40 bg-warn/10 px-3 py-1.5 text-xs text-warn"
           >
             {nsFailures.map((f) => (
-              <p key={f.namespace}>
-                <span aria-hidden="true">✕ </span>
-                {f.namespace}: {sanitizedHint(f.error)}
+              <p key={f.namespace} className="flex items-center gap-1">
+                <Icon name="error" className="shrink-0" />
+                <span>
+                  {f.namespace}: {sanitizedHint(f.error)}
+                </span>
               </p>
             ))}
           </div>
@@ -1908,9 +1920,12 @@ export default function App() {
               role="status"
               className="m-3 rounded border border-warn/40 bg-warn/10 px-3 py-3 text-xs"
             >
-              <p className="font-medium text-warn">
-                ⚠ Too many pods — this scope has {tooLarge.count} pods, above the safe limit
-                of {tooLarge.limit}.
+              <p className="flex items-center gap-1 font-medium text-warn">
+                <Icon name="warning" className="shrink-0" />
+                <span>
+                  Too many pods — this scope has {tooLarge.count} pods, above the safe limit
+                  of {tooLarge.limit}.
+                </span>
               </p>
               <p className="mt-1 text-muted">
                 {"Narrow it with -n <namespace>, -l <label-selector> or --field-selector … , or load everything (may be slow)."}
@@ -1994,7 +2009,10 @@ export default function App() {
           role="status"
           className="m-3 rounded border border-warn/40 bg-warn/10 px-3 py-3 text-xs"
         >
-          <p className="font-medium text-warn">⚠ {staleLabel(activity, windowClusterId)}</p>
+          <p className="flex items-center gap-1 font-medium text-warn">
+            <Icon name="warning" className="shrink-0" />
+            {staleLabel(activity, windowClusterId)}
+          </p>
           <div className="mt-3 flex gap-2">
             <button
               type="button"
@@ -2229,7 +2247,10 @@ export default function App() {
             aria-live="polite"
             className="inline-flex items-center gap-2 rounded-full border border-border2 bg-panel2 px-3 py-0.5 text-xs text-info"
           >
-            <span>◌ Waiting for browser login… (exec plugin/MFA)</span>
+            <span className="inline-flex items-center gap-1">
+              <Icon name="pending" className="shrink-0" />
+              Waiting for browser login… (exec plugin/MFA)
+            </span>
             <span className="text-fg">{connecting}</span>
             <span data-testid="auth-wait-countdown" className="tabular-nums text-muted">
               {formatCountdown(authWait.since + authWait.timeoutSecs * 1000 - authNow)}
@@ -2250,7 +2271,10 @@ export default function App() {
             aria-live="polite"
             className="inline-flex items-center gap-2 rounded-full border border-border2 bg-panel2 px-3 py-0.5 text-xs text-info"
           >
-            ◌ Connecting {connecting}…
+            <span className="inline-flex items-center gap-1">
+              <Icon name="pending" className="shrink-0" />
+              <span>Connecting {connecting}…</span>
+            </span>
           </span>
         ) : disconnected !== null ? (
           <span
@@ -2260,7 +2284,8 @@ export default function App() {
             title={disconnected.reason}
             className="inline-flex items-center gap-2 rounded-full border border-err/40 bg-err/10 px-3 py-0.5 text-xs text-err"
           >
-            ✕ Disconnected — {disconnected.context}
+            <Icon name="error" className="shrink-0" />
+            <span>Disconnected — {disconnected.context}</span>
             <button
               type="button"
               data-testid="reconnect"
@@ -2277,10 +2302,16 @@ export default function App() {
             aria-live="polite"
             className="inline-flex items-center gap-2 rounded-full border border-warn/40 bg-warn/10 px-3 py-0.5 text-xs text-warn"
           >
-            <span className="text-fg">◆ {pinned.contextName}</span>
+            <span className="inline-flex items-center gap-1 text-fg">
+              <Icon name="context" className="shrink-0" />
+              {pinned.contextName}
+            </span>
             <span className={chip.className}>{chip.label}</span>
             <BannerVersion version={versionFor(versionOf, pinned.id)} />
-            <span>◌ Reconnecting… (retry {reconnectAttempt})</span>
+            <span className="inline-flex items-center gap-1">
+              <Icon name="pending" className="shrink-0" />
+              <span>Reconnecting… (retry {reconnectAttempt})</span>
+            </span>
           </span>
         ) : pinned !== null && chip !== null ? (
           <span
@@ -2289,10 +2320,16 @@ export default function App() {
             aria-live="polite"
             className="inline-flex items-center gap-2 rounded-full border border-border2 bg-panel2 px-3 py-0.5 text-xs"
           >
-            <span className="text-fg">◆ {pinned.contextName}</span>
+            <span className="inline-flex items-center gap-1 text-fg">
+              <Icon name="context" className="shrink-0" />
+              {pinned.contextName}
+            </span>
             <span className={chip.className}>{chip.label}</span>
             <BannerVersion version={versionFor(versionOf, pinned.id)} />
-            <span className="text-ok">● connected</span>
+            <span className="inline-flex items-center gap-1 text-ok">
+              <Icon name="status-dot" className="shrink-0" />
+              connected
+            </span>
           </span>
         ) : (
           <span
@@ -2309,15 +2346,30 @@ export default function App() {
       {/* Statusbar (ui-ux §1.1): connection line · app version · mock chip. */}
       <footer className="col-start-1 col-end-4 row-start-3 row-end-4 flex items-center gap-3 border-t border-border bg-bg2 px-3 py-1 text-[11px] text-muted">
         {connecting !== null && authWait !== null && authWait.shown ? (
-          <span className="text-warn">● waiting for login…</span>
+          <span className="inline-flex items-center gap-1 text-warn">
+            <Icon name="status-dot" className="shrink-0" />
+            waiting for login…
+          </span>
         ) : connecting !== null ? (
-          <span className="text-warn">● connecting…</span>
+          <span className="inline-flex items-center gap-1 text-warn">
+            <Icon name="status-dot" className="shrink-0" />
+            connecting…
+          </span>
         ) : disconnected !== null ? (
-          <span className="text-err">● disconnected</span>
+          <span className="inline-flex items-center gap-1 text-err">
+            <Icon name="status-dot" className="shrink-0" />
+            disconnected
+          </span>
         ) : pinned !== null ? (
-          <span className="text-ok">● {pinned.contextName} connected</span>
+          <span className="inline-flex items-center gap-1 text-ok">
+            <Icon name="status-dot" className="shrink-0" />
+            <span>{pinned.contextName} connected</span>
+          </span>
         ) : (
-          <span className="text-faint">● no cluster</span>
+          <span className="inline-flex items-center gap-1 text-faint">
+            <Icon name="status-dot" className="shrink-0" />
+            no cluster
+          </span>
         )}
         <span className="text-border2">|</span>
         <span>{info !== null ? `k8x ${info.version}` : "k8x"}</span>
