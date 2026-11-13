@@ -14,6 +14,9 @@
  * `watchPods` stream into the `liveStore` reducer. The `/` FilterBar pushes
  * server conditions into a resubscription ON THE CURRENT liveId and applies
  * local terms client-side; every liveId change resets the filter (Q4).
+ * CS-06b-2a (UXR-12): a `-n a,b,c` subset opens ONE watch PER namespace
+ * (unwatch-all-first, sequential), merged by `liveMulti` into the same
+ * render path; `-L`/`--show-labels` opt each subscription into labels.
  *
  * - all backend access goes through `lib/api.ts` (DECISIONS #14);
  * - errors render the feature §6 wording catalog with `IpcError`
@@ -106,13 +109,14 @@ import {
 } from "./lib/commands/registry";
 import type { WhenContext } from "./lib/commands/when";
 import { buildKindIndex, parseGvrKey } from "./lib/discovery/kinds";
-import { EMPTY_FILTER, hasServerPart, type FilterAst } from "./lib/filter/parse";
+import { EMPTY_FILTER, hasServerPart, needsLabels, type FilterAst } from "./lib/filter/parse";
 import { inspectorTarget } from "./lib/inspect/inspect";
 import { usageListArgsOf } from "./lib/metrics/listScope";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
 import { sortRows } from "./lib/filter/sort";
+import { labelIndex } from "./lib/table/labels";
 import {
   applyBatch,
   initialLiveState,
@@ -121,6 +125,14 @@ import {
   subscribe,
   type LiveState,
 } from "./lib/liveStore";
+import {
+  applyMultiBatch,
+  initialMultiState,
+  multiView,
+  subscribeMulti,
+  type MultiLiveState,
+  type NsOpen,
+} from "./lib/liveMulti";
 import {
   ALL_NAMESPACES,
   SESSION_KINDS,
@@ -176,7 +188,9 @@ type Described = {
 /** Actions for the `liveStore` reducer wrapper. */
 type LiveAction =
   | { type: "subscribe"; clusterId: string; subscriptionId: string }
-  | { type: "batch"; batch: WatchBatch; now: number };
+  | { type: "batch"; batch: WatchBatch; now: number }
+  /** CS-06b-2a: entering a subset — the merged multi view owns the render. */
+  | { type: "reset" };
 
 function liveReducer(state: LiveState, action: LiveAction): LiveState {
   switch (action.type) {
@@ -184,6 +198,22 @@ function liveReducer(state: LiveState, action: LiveAction): LiveState {
       return subscribe(state, action.clusterId, action.subscriptionId);
     case "batch":
       return applyBatch(state, action.batch, action.now);
+    case "reset":
+      return initialLiveState();
+  }
+}
+
+/** Actions for the `liveMulti` reducer wrapper (CS-06b-2a, design wiring 4). */
+type MultiAction =
+  | { type: "subscribeMulti"; clusterId: string; opened: readonly NsOpen[] }
+  | { type: "batch"; batch: WatchBatch; now: number };
+
+function multiReducer(state: MultiLiveState, action: MultiAction): MultiLiveState {
+  switch (action.type) {
+    case "subscribeMulti":
+      return subscribeMulti(state, action.clusterId, action.opened);
+    case "batch":
+      return applyMultiBatch(state, action.batch, action.now);
   }
 }
 
@@ -216,9 +246,46 @@ function buildArgs(activity: Activity, ast: FilterAst, allowLarge: boolean): Wat
   return args;
 }
 
-/** Identity of the server-side part of a filter (scope + selectors). */
+/**
+ * CS-06b-2a (design wiring 1): the applied filter + the live activity's pin
+ * as a LIST of `watchPods` args — a subset `-n a,b,c` opens one watch per
+ * namespace (order kept, never `-A`); every other scope is the single CS-06
+ * args. `includeLabels: true` is added ONLY when the filter needs labels.
+ */
+function buildArgsList(activity: Activity, ast: FilterAst, allowLarge: boolean): WatchPodsArgs[] {
+  if (ast.scope?.kind === "namespaces") {
+    return ast.scope.namespaces.map((namespace) => {
+      const args: WatchPodsArgs = {
+        clusterId: activity.clusterId,
+        allNamespaces: false,
+        allowLarge,
+        namespace,
+      };
+      if (ast.labelSelector) args.labelSelector = ast.labelSelector;
+      if (ast.fieldSelector) args.fieldSelector = ast.fieldSelector;
+      if (needsLabels(ast)) args.includeLabels = true;
+      return args;
+    });
+  }
+  const args = buildArgs(activity, ast, allowLarge);
+  if (needsLabels(ast)) args.includeLabels = true;
+  return [args];
+}
+
+/** Identity of the server-side part of a filter (scope + selectors + labels). */
 function serverKey(ast: FilterAst): string {
-  return JSON.stringify([ast.scope, ast.labelSelector, ast.fieldSelector]);
+  return JSON.stringify([ast.scope, ast.labelSelector, ast.fieldSelector, needsLabels(ast)]);
+}
+
+/** Best-effort sequential close of a subscription set (teardown/resubscribe). */
+async function unwatchAll(subs: readonly WatchSubscription[]): Promise<void> {
+  for (const sub of subs) {
+    try {
+      await sub.unwatch();
+    } catch {
+      // unwatch is best-effort during teardown/resubscribe.
+    }
+  }
 }
 
 /** Sanitized apiserver hint for `filter-server-error` (never a body — B21). */
@@ -568,6 +635,8 @@ export default function App() {
 
   // CS-06 live-view state.
   const [live, dispatch] = useReducer(liveReducer, undefined, initialLiveState);
+  /** CS-06b-2a: one CS-06 store per subset namespace (empty outside a subset). */
+  const [multi, dispatchMulti] = useReducer(multiReducer, undefined, initialMultiState);
   const [appliedAst, setAppliedAst] = useState<FilterAst>(EMPTY_FILTER);
   const [appliedText, setAppliedText] = useState("");
   const [density, setDensity] = useState<"compact" | "comfortable">("compact");
@@ -580,13 +649,22 @@ export default function App() {
   const pickerCell = useRef<HTMLDivElement>(null);
   const podsViewRef = useRef<HTMLDivElement>(null);
   const filterInputRef = useRef<HTMLInputElement>(null);
-  const subRef = useRef<WatchSubscription | null>(null);
+  /** Open subscriptions — ONE for a single scope, one PER namespace for a subset. */
+  const subsRef = useRef<WatchSubscription[]>([]);
   /** Bumps on every (re)connect attempt — invalidates stale in-flight results. */
   const seq = useRef(0);
   /** Guards concurrent `startWatch` calls (only the latest wins). */
   const watchToken = useRef(0);
-  /** Serializes `startWatch` runs (one `watchPods` in flight — M1). */
+  /** Serializes `startWatch` runs (one open/close run in flight — M1). */
   const watchChain = useRef<Promise<void>>(Promise.resolve());
+  /**
+   * CS-06b-2a: while a subset run is opening, the multi store does not know
+   * the new subscription ids yet — `api.ts` replays early batches BEFORE
+   * `watchPods` resolves, so `onBatch` buffers them here and the run replays
+   * them into the store right after `subscribeMulti`.
+   */
+  const multiOpeningRef = useRef(false);
+  const multiPendingRef = useRef<WatchBatch[]>([]);
   /** Latest applied AST / allowLarge for callbacks that must not go stale. */
   const appliedAstRef = useRef<FilterAst>(EMPTY_FILTER);
   const allowLargeRef = useRef(false);
@@ -602,9 +680,19 @@ export default function App() {
   liveActivityRef.current = liveActivity;
   const pinnedRef = useRef<ClusterDto | null>(null);
   pinnedRef.current = pinned;
+  /**
+   * CS-06b-2a (design wiring 4/9): a subset `-n a,b,c` renders the MERGED
+   * view of its per-namespace watches; every other scope renders the single
+   * CS-06 store. Same derived-render code for both (status line, skeleton,
+   * stale, warnings). `liveRef` (palette cache) always sees the rendered view.
+   */
+  const subsetMode = appliedAst.scope?.kind === "namespaces";
+  const multiResult = subsetMode ? multiView(multi, { allowLarge: allowLargeRef.current }) : null;
+  const liveView = multiResult !== null ? multiResult.live : live;
+  const nsFailures = multiResult !== null ? multiResult.failures : [];
   /** Latest live rows for the palette's pods cache (read at call time). */
-  const liveRef = useRef<LiveState>(live);
-  liveRef.current = live;
+  const liveRef = useRef<LiveState>(liveView);
+  liveRef.current = liveView;
 
   /**
    * CS-16b (design §App wiring 6): ONE object list for the palette. Pods
@@ -711,59 +799,107 @@ export default function App() {
       // Invalidate any in-flight startWatch so a late `watchPods` result is
       // unwatched instead of stored (security review CS-18a L3).
       watchToken.current += 1;
-      const sub = subRef.current;
-      subRef.current = null;
-      if (sub) void sub.unwatch();
+      const subs = subsRef.current;
+      subsRef.current = [];
+      for (const sub of subs) void sub.unwatch();
     };
   }, []);
 
   const onBatch = useCallback((batch: WatchBatch) => {
-    dispatch({ type: "batch", batch, now: Date.now() });
+    const now = Date.now();
+    dispatch({ type: "batch", batch, now });
+    // CS-06b-2a (design wiring 9): every batch goes to BOTH stores — each
+    // drops subscriptions it does not own. While a subset run is opening,
+    // the multi store cannot route the new ids yet → buffer (see refs above).
+    if (multiOpeningRef.current) multiPendingRef.current.push(batch);
+    else dispatchMulti({ type: "batch", batch, now });
   }, []);
 
   /**
-   * Open (or re-open) the live subscription for the live activity with the
-   * server part of `ast`. Unwatches the previous subscription first; a
-   * synchronous `watchPods` failure becomes a `pods`-surface view error.
+   * Open (or re-open) the live subscription(s) for the live activity with
+   * the server part of `ast`. Unwatches EVERY previous subscription first;
+   * a subset opens one watch per namespace SEQUENTIALLY (design §DECISION
+   * UXR-12). A synchronous `watchPods` failure becomes a `pods`-surface view
+   * error — for a subset only when EVERY namespace was rejected; a partial
+   * failure is isolated per namespace (`ns-failures`, design wiring 3/6).
    */
   const startWatch = useCallback(
     (activity: Activity, ast: FilterAst, allowLarge: boolean): Promise<void> => {
       const token = ++watchToken.current;
-      // Serialized (security review CS-18a M1): at most one `watchPods` in
+      // Serialized (security review CS-18a M1): at most one open/close run in
       // flight; a call superseded while queued or while unwatching never
       // reaches the server, so rapid liveId flips cannot stack watches up to
       // the per-cluster cap.
       const run = async (): Promise<void> => {
         if (token !== watchToken.current) return; // superseded while queued
-        const prev = subRef.current;
-        subRef.current = null;
-        if (prev) {
-          try {
-            await prev.unwatch();
-          } catch {
-            // unwatch is best-effort during teardown/resubscribe.
-          }
-        }
+        const prev = subsRef.current;
+        subsRef.current = [];
+        await unwatchAll(prev);
         if (token !== watchToken.current) return; // superseded while unwatching
-        const args = buildArgs(activity, ast, allowLarge);
+        const subset = ast.scope?.kind === "namespaces";
+        const argsList = buildArgsList(activity, ast, allowLarge);
         setWatching(true);
+        if (subset) multiOpeningRef.current = true;
+        const runSubs: WatchSubscription[] = [];
+        const opens: NsOpen[] = [];
         try {
-          const sub = await watchPods(args, onBatch);
-          if (token !== watchToken.current) {
-            // A newer startWatch superseded this one — drop the stale sub.
-            try {
-              await sub.unwatch();
-            } catch {
-              // best-effort
+          for (const args of argsList) {
+            if (token !== watchToken.current) {
+              // Superseded mid-open: close every watch THIS run opened and
+              // never request the remaining namespaces.
+              await unwatchAll(runSubs);
+              if (subsRef.current === runSubs) subsRef.current = [];
+              return;
             }
-            return;
+            try {
+              const sub = await watchPods(args, onBatch);
+              if (token !== watchToken.current) {
+                // A newer startWatch superseded this one — drop the stale sub
+                // plus everything this run already opened.
+                await unwatchAll([sub, ...runSubs]);
+                if (subsRef.current === runSubs) subsRef.current = [];
+                return;
+              }
+              runSubs.push(sub);
+              subsRef.current = runSubs;
+              if (subset) {
+                opens.push({ namespace: args.namespace ?? "", subscriptionId: sub.subscriptionId });
+              }
+            } catch (err) {
+              if (token !== watchToken.current) {
+                await unwatchAll(runSubs);
+                if (subsRef.current === runSubs) subsRef.current = [];
+                return;
+              }
+              if (!subset) throw err; // single watch: existing view-error path
+              // Synchronous rejection (cap, RBAC, …) → an isolated failed part.
+              opens.push({ namespace: args.namespace ?? "", error: err as IpcError });
+            }
           }
-          subRef.current = sub;
-          dispatch({
-            type: "subscribe",
-            clusterId: activity.clusterId,
-            subscriptionId: sub.subscriptionId,
-          });
+          if (subset) {
+            dispatchMulti({ type: "subscribeMulti", clusterId: activity.clusterId, opened: opens });
+            dispatch({ type: "reset" });
+            // Replay batches that arrived before the multi store knew the ids.
+            const pending = multiPendingRef.current;
+            multiPendingRef.current = [];
+            for (const batch of pending) {
+              dispatchMulti({ type: "batch", batch, now: Date.now() });
+            }
+            if (opens.length > 0 && opens.every((o) => "error" in o)) {
+              // Every namespace rejected → the existing whole-view error path
+              // with the FIRST error (the merged view is all-failed too).
+              const first = opens[0];
+              if ("error" in first) throw first.error;
+            }
+          } else {
+            // Single scope: the subset store is emptied (it owns nothing now).
+            dispatchMulti({ type: "subscribeMulti", clusterId: activity.clusterId, opened: [] });
+            dispatch({
+              type: "subscribe",
+              clusterId: activity.clusterId,
+              subscriptionId: runSubs[0].subscriptionId,
+            });
+          }
           setViewError(null);
           setDisconnected(null);
         } catch (err) {
@@ -778,6 +914,8 @@ export default function App() {
             });
           }
         } finally {
+          multiOpeningRef.current = false;
+          multiPendingRef.current = [];
           if (token === watchToken.current) setWatching(false);
         }
       };
@@ -788,14 +926,14 @@ export default function App() {
     [onBatch],
   );
 
-  /** Stop the current subscription (liveId became null — B92). */
+  /** Stop the current subscription(s) (liveId became null — B92). */
   const stopWatch = useCallback(() => {
     watchToken.current += 1; // invalidate any in-flight startWatch
-    const prev = subRef.current;
-    subRef.current = null;
+    const prev = subsRef.current;
+    subsRef.current = [];
     setWatching(false);
-    if (prev) {
-      void prev.unwatch().catch(() => {
+    for (const sub of prev) {
+      void sub.unwatch().catch(() => {
         // unwatch is best-effort during teardown.
       });
     }
@@ -820,6 +958,29 @@ export default function App() {
     }
     void startWatch(activity, EMPTY_FILTER, false);
   }, [liveId, watchEpoch, startWatch, stopWatch]);
+
+  /**
+   * CS-06b-2a (design wiring 4): a MERGED `tooLarge` view unwatches EVERY
+   * part once — no namespace keeps streaming behind the warning. The token
+   * is NOT bumped: a queued "Load anyway" run must survive and reopen every
+   * namespace with `allowLarge: true`. The multi state is untouched, so the
+   * warning (and its count) persists until that run resubscribes.
+   */
+  useEffect(() => {
+    if (appliedAst.scope?.kind !== "namespaces") return;
+    // A run mid-open owns subsRef (its batches are buffered, the multi state
+    // cannot change) — only the settled merged view may close watches.
+    if (multiOpeningRef.current) return;
+    const view = multiView(multi, { allowLarge: allowLargeRef.current });
+    if (view.live.status.state !== "tooLarge") return;
+    const subs = subsRef.current;
+    subsRef.current = [];
+    for (const sub of subs) {
+      void sub.unwatch().catch(() => {
+        // unwatch is best-effort during teardown.
+      });
+    }
+  }, [appliedAst, multi]);
 
   /**
    * B98 — banner version lifecycle: fetch on every window-cluster change;
@@ -1081,14 +1242,15 @@ export default function App() {
     [liveActivity, startWatch],
   );
 
-  /** FilterBar Esc: clear; if a server part was applied, resubscribe bare (B85). */
+  /** FilterBar Esc: clear; if a server part was applied, resubscribe bare (B85).
+   *  CS-06b-2a: label-only filters count too — Esc drops `includeLabels`. */
   const handleClear = useCallback(() => {
     const prev = appliedAstRef.current;
     appliedAstRef.current = EMPTY_FILTER;
     allowLargeRef.current = false;
     setAppliedAst(EMPTY_FILTER);
     setAppliedText("");
-    if (liveActivity !== null && hasServerPart(prev)) {
+    if (liveActivity !== null && serverKey(prev) !== serverKey(EMPTY_FILTER)) {
       void startWatch(liveActivity, EMPTY_FILTER, false);
     }
   }, [liveActivity, startWatch]);
@@ -1452,9 +1614,11 @@ export default function App() {
   });
 
   // ---- derived render state -------------------------------------------------
-  const status = live.status;
-  const committedCount = live.rows.size;
-  const entries = rowsOf(live);
+  // CS-06b-2a: `liveView` is the merged subset view or the single CS-06 store
+  // (computed above) — the rest of the render path is unchanged.
+  const status = liveView.status;
+  const committedCount = liveView.rows.size;
+  const entries = rowsOf(liveView);
   const rowsWithLiveAge: PodRow[] = entries.map((e) => ({
     ...e.row,
     ageSecs: liveAgeSecs(e, now),
@@ -1474,10 +1638,10 @@ export default function App() {
     !fatalNoFilter &&
     tooLarge === null &&
     committedCount === 0 &&
-    !live.synced;
+    !liveView.synced;
 
   const stale = status.state === "reconnecting" || serverFilterFailed;
-  const staleTime = live.lastUpdate ?? now;
+  const staleTime = liveView.lastUpdate ?? now;
 
   // Effective scope label (pods-scope) mirrors the subscription scope — the
   // live tab's pin, not the connection default (design deviation 5).
@@ -1485,14 +1649,17 @@ export default function App() {
   const scopeLabel =
     appliedAst.scope?.kind === "all"
       ? "Pods · all namespaces"
-      : appliedAst.scope?.kind === "namespace"
-        ? `Pods · namespace: ${appliedAst.scope.namespace}`
-        : liveNamespace === ALL_NAMESPACES
-          ? "Pods · all namespaces"
-          : `Pods · namespace: ${liveNamespace}`;
+      : appliedAst.scope?.kind === "namespaces"
+        ? `Pods · namespaces: ${appliedAst.scope.namespaces.join(", ")}`
+        : appliedAst.scope?.kind === "namespace"
+          ? `Pods · namespace: ${appliedAst.scope.namespace}`
+          : liveNamespace === ALL_NAMESPACES
+            ? "Pods · all namespaces"
+            : `Pods · namespace: ${liveNamespace}`;
 
   const showNamespace =
     appliedAst.scope?.kind === "all" ||
+    appliedAst.scope?.kind === "namespaces" ||
     (appliedAst.scope === null && liveNamespace === ALL_NAMESPACES);
 
   // Statusline (live-status) text — exact copy (feature §6 / ui-ux §2).
@@ -1504,7 +1671,7 @@ export default function App() {
       statusToneClass = "text-info";
       break;
     case "live": {
-      const n = live.lastUpdate == null ? 0 : Math.max(0, Math.floor((now - live.lastUpdate) / 1000));
+      const n = liveView.lastUpdate == null ? 0 : Math.max(0, Math.floor((now - liveView.lastUpdate) / 1000));
       statusText = `Live · updated ${n}s ago`;
       statusToneClass = "text-ok";
       break;
@@ -1592,6 +1759,23 @@ export default function App() {
           />
         </div>
 
+        {/* CS-06b-2a (design wiring 6, ui-ux §2.3): isolated namespace failures
+            — shown only when SOME (not every) namespace failed. Text only. */}
+        {subsetMode && nsFailures.length > 0 && nsFailures.length < multi.parts.length && (
+          <div
+            data-testid="ns-failures"
+            role="status"
+            className="border-b border-warn/40 bg-warn/10 px-3 py-1.5 text-xs text-warn"
+          >
+            {nsFailures.map((f) => (
+              <p key={f.namespace}>
+                <span aria-hidden="true">✕ </span>
+                {f.namespace}: {sanitizedHint(f.error)}
+              </p>
+            ))}
+          </div>
+        )}
+
         {/* Content area — exactly one of skeleton / table / warning / error */}
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {podsViewError !== null ? (
@@ -1641,17 +1825,36 @@ export default function App() {
               <PodsUsageTable
                 pods={visibleRows}
                 namespace={
-                  appliedAst.scope?.kind === "namespace"
-                    ? appliedAst.scope.namespace
-                    : liveNamespace === ALL_NAMESPACES
-                      ? ""
-                      : liveNamespace
+                  subsetMode
+                    ? ""
+                    : appliedAst.scope?.kind === "namespace"
+                      ? appliedAst.scope.namespace
+                      : liveNamespace === ALL_NAMESPACES
+                        ? ""
+                        : liveNamespace
                 }
                 showNamespace={showNamespace}
                 density={density}
                 onOpenLogs={openLogs}
                 rowActions={rowActions}
-                usageArgs={liveActivity ? usageListArgsOf(buildArgs(liveActivity, appliedAst, false)) : null}
+                labels={
+                  needsLabels(appliedAst)
+                    ? {
+                        keys: appliedAst.labelColumns ?? [],
+                        showAll: appliedAst.showLabels === true,
+                        index: labelIndex(entries),
+                      }
+                    : undefined
+                }
+                usageArgs={
+                  // CS-06b-2a (design wiring 8): no metrics list for a subset
+                  // (one per namespace is a follow-up; never an `-A` call).
+                  subsetMode
+                    ? null
+                    : liveActivity
+                      ? usageListArgsOf(buildArgs(liveActivity, appliedAst, false))
+                      : null
+                }
                 usageRefreshToken={usageRefreshToken}
               />
             </div>
