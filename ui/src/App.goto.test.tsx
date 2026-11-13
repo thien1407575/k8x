@@ -260,7 +260,12 @@ describe("App — pasted paths", () => {
     enter();
     await waitFor(() => expect(subs().length).toBe(before + 1));
     expect(last().args.clusterId).toBe("kind-k8x-test");
-    expect(tabsIn("right")).toHaveLength(0);
+    // Ruling (Claude, spec owner, 2026-11-13): CS-18a removes an empty side
+    // zone from the DOM, so "no inspector opened" = no `zone-right` or a
+    // `zone-right` without tabs (was `tabsIn("right")`, which throws when the
+    // zone is absent).
+    const right = screen.queryByTestId("zone-right");
+    expect(right ? within(right).queryAllByRole("tab") : []).toHaveLength(0);
   });
 });
 
