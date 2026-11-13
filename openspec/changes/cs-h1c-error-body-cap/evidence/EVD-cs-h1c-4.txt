@@ -1,0 +1,17 @@
+# EVD-cs-h1c-4 — integration on kind (design.md §Evidence plan; tasks.md H1c-4 step 11)
+# Captured: 2026-11-13 · Windows 11 · branch ai/cc/cs-h1c-error-body-cap
+# Cluster kind k8x-test (kindest/node v1.33.12) đang chạy; kubeconfig .tmp/kubeconfig (just kind-up).
+
+$ just kind-up && just it "-E 'binary(error_body_cap) | binary(pod_metrics) | binary(resource_table) | binary(discovery) | binary(pod_events)'"
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/h1c/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'binary(error_body_cap) | binary(pod_metrics) | binary(resource_table) | binary(discovery) | binary(pod_events)'
+Nextest run ID 1fd0e366-aa53-4628-92d5-678733f9f452 with nextest profile: integration
+Starting 118 tests across 5 binaries (45 binaries skipped)
+
+## E2E thật trên kind — đường đọc qua Client::send (capped)
+PASS [0.067s] (  2/118) k8x-kube::discovery       e2e_kind_serves_aggregated_discovery_with_core_and_apps
+PASS [0.151s] (100/118) k8x-kube::resource_table  e2e_kind_lists_built_in_tables_with_server_columns
+
+## Kết quả
+Summary [1.746s] 118 tests run: 118 passed, 0 skipped   (exit=0)
+# Mọi test đỏ của change đã xanh ở trạng thái committed; mọi test cũ xanh không sửa.
+# Filter khớp TÊN binary test (error_body_cap/pod_metrics/resource_table/discovery/pod_events) — không phải "0 tests run".

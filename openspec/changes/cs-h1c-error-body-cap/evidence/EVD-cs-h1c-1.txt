@@ -1,0 +1,38 @@
+# EVD-cs-h1c-1 — alloc amplification before/after (design.md §Evidence plan, §3)
+# Captured: 2026-11-13 · Windows 11 · branch ai/cc/cs-h1c-error-body-cap
+# Command: cargo nextest run -p k8x-kube --locked -E 'binary(alloc_amplification)' --no-capture --no-fail-fast
+# Result: 11 tests run: 11 passed, 0 skipped (exit=0). Counting #[global_allocator] (unsafe in tests only, DECISIONS #31).
+
+## Before/after table (peak; "before" = measured at [red] per design.md §3, "after" = this run)
+| test | before (peak) | after (peak) | after (total) | threshold (design.md §3) | verdict |
+|---|---|---|---|---|---|
+| error_body_of_64_mib_is_never_buffered | 192.0 MiB (total 314 MiB) | 226846 B (~221.5 KiB) | 310565 B (~303.3 KiB) | peak ≤ 4 MiB, total ≤ 16 MiB | PASS |
+| sanitize_capped_allocates_only_its_output | 48.0 MiB | 1536 B (1.5 KiB) | 2040 B (2.0 KiB) | peak ≤ 4 KiB, total ≤ 8 KiB | PASS |
+| event_text_is_capped_before_it_is_sanitized | 48.0 MiB | 24600 B (~24.0 KiB) | 33822 B (~33.0 KiB) | peak ≤ 64 KiB, total ≤ 256 KiB | PASS |
+| table_c1_heavy_string_cell_is_capped_before_it_is_sanitized | 45.0 MiB | 3379 B (~3.3 KiB) | 4395 B (~4.3 KiB) | peak ≤ 1 MiB | PASS |
+| table_c1_heavy_row_name_costs_at_most_its_own_copy | 60.0 MiB | 15731720 B (~15.0 MiB) | 15732267 B (~15.0 MiB) | peak ≤ body(15 MiB) + 1 MiB | PASS |
+| metrics_list_containers_share_one_budget | 35.5 MiB | 1199493 B (~1.14 MiB) | 2887876 B (~2.75 MiB) | peak ≤ 2×budget×size_of::<ContainerMetrics>() + 1 MiB ≈ 3.25 MiB | PASS |
+
+## Raw measured lines (this run, --no-capture)
+measured: peak 8388608 B, total 8388608 B   # counting_allocator_sees_only_the_measured_thread (control, 8 MiB visible)
+measured: peak 112 B, total 112 B           # counting_allocator control (8 MiB on another thread invisible)
+measured: peak 226846 B, total 310565 B     # error_body_of_64_mib_is_never_buffered
+measured: peak 24600 B, total 33822 B       # event_text_is_capped_before_it_is_sanitized
+measured: peak 1199493 B, total 2887876 B   # metrics_list_containers_share_one_budget
+measured: peak 1538 B, total 4001824 B      # regression_discovery_huge_verbs_and_short_names_stay_bounded
+measured: peak 4983966 B, total 6901945 B   # regression_events_managed_fields_are_never_materialised
+measured: peak 35056 B, total 41798 B       # regression_small_2xx_bodies_never_preallocate_the_cap (table page)
+measured: peak 60830 B, total 82325 B       # regression_small_2xx_bodies_never_preallocate_the_cap (discovery)
+measured: peak 3060 B, total 5380 B         # regression_table_huge_cell_array_and_cell_count_stay_bounded
+measured: peak 1536 B, total 2040 B         # sanitize_capped_allocates_only_its_output
+measured: peak 15731720 B, total 15732267 B # table_c1_heavy_row_name_costs_at_most_its_own_copy
+measured: peak 3379 B, total 4395 B         # table_c1_heavy_string_cell_is_capped_before_it_is_sanitized
+
+## Regression guards (green at [red], stay green without modification)
+regression_table_huge_cell_array_and_cell_count_stay_bounded: peak 3060 B ≤ 1 MiB — PASS
+regression_discovery_huge_verbs_and_short_names_stay_bounded: peak 1538 B ≤ 1 MiB — PASS
+regression_events_managed_fields_are_never_materialised: peak 4983966 B ≤ 3×body + 1 MiB — PASS
+regression_small_2xx_bodies_never_preallocate_the_cap: peak 35056 B / 60830 B ≤ 1 MiB per call — PASS
+counting_allocator_sees_only_the_measured_thread: 8 MiB visible / 112 B control — PASS
+
+Summary [3.333s] 11 tests run: 11 passed, 0 skipped

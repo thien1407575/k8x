@@ -31,7 +31,7 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 
 ### Steps
 - [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]`
-- [ ] 1. Design gate (feature.md → design-review.md APPROVED)
+- [x] 1. Design gate (feature.md → design-review.md APPROVED)
 - [x] 2. `fetch_capped` v2 + 5 caller → `cargo nextest run -p k8x-kube --locked -E 'binary(error_body_cap) | test(error_body_of_64_mib) | binary(pod_metrics) | binary(resource_table) | binary(discovery) | binary(pod_events) | binary(response_hardening)'`
 - [x] 3. `git grep -n "request_stream(" crates/k8x-kube/src/{metrics,table,discovery,events}.rs` rỗng
 - [x] 4. `cargo clippy --workspace --all-targets --locked -- -D warnings` · commit `fix(cs-h1c-1): … [green]`
@@ -79,11 +79,11 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 - `ui/src/components/inspector/InspectorEvents.tsx` — logic in-flight (design §8) + header doc; giữ props/testid/copy
 
 ### Steps
-- [ ] 9. Design gate UI (`ui-ux.md` + APPROVED lại)
-- [ ] 10. `pnpm -C ui exec vitest run src/components/inspector` (mọi test cũ xanh không sửa)
-- [ ] 11. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(error_body_cap) | binary(pod_metrics) | binary(resource_table) | binary(discovery) | binary(pod_events)'"` · commit `fix(cs-h1c-4): … [green]`
+- [x] 9. Design gate UI (`ui-ux.md` + APPROVED lại)
+- [x] 10. `pnpm -C ui exec vitest run src/components/inspector` (mọi test cũ xanh không sửa)
+- [x] 11. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(error_body_cap) | binary(pod_metrics) | binary(resource_table) | binary(discovery) | binary(pod_events)'"` · commit `fix(cs-h1c-4): … [green]`
 - [ ] 12. `security-reviewer` (Claude — implementer không tự chạy)
-- [ ] 13. Evidence `evidence/EVD-cs-h1c-*.txt` (design §Evidence plan)
+- [x] 13. Evidence `evidence/EVD-cs-h1c-*.txt` (design §Evidence plan)
 
 ### DoD H1c-4 (cả change)
 - Mọi test đỏ của change xanh (Rust 20, UI 3); mọi test cũ xanh không sửa.

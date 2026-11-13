@@ -1,0 +1,22 @@
+# EVD-cs-h1c-3 — UI InspectorEvents under StrictMode (design.md §Evidence plan, §8; ui-ux.md §8)
+# Captured: 2026-11-13 · Windows 11 · branch ai/cc/cs-h1c-error-body-cap
+# MANUAL CHECK NEEDED — phiên này không có tool chụp ảnh UI (Tauri dev server) và không được viết script phụ.
+# Acceptance đã xanh tự động: InspectorEvents.strictmode.test.tsx 3/3 (xem EVD-cs-h1c-2 / just ui-check).
+
+## MANUAL CHECK NEEDED — quy trình như CS-08b (người duyệt thực hiện trước merge)
+# 1. just kind-up   (cluster k8x-test, kubeconfig .tmp/kubeconfig)
+# 2. pnpm -C ui dev  (Tauri dev server, React StrictMode BẬT trong dev build)
+# 3. Mở Inspector của một pod (fixture/mock data) → tab Events.
+# 4. Chụp ảnh SAU KHI MỞ: danh sách events hiển thị (S2), KHÔNG kẹt "Loading events…".
+# 5. Bấm Refresh → chụp ảnh SAU REFRESH: danh sách cập nhật, không gọi thừa.
+# 6. Chụp cả light + dark; các biến thể S2/S3/S4/S5 nếu fixture cho phép.
+# 7. Redact trước khi chụp: token, Secret data, hostname cluster thật (dùng fixture).
+# Caption tiếng Anh. Đính kèm PR (GitHub assets), KHÔNG commit binary vào git.
+
+## Bằng chứng tự động đã có (thay cho ảnh trong phiên này)
+$ pnpm -C ui exec vitest run src/components/inspector/InspectorEvents.strictmode.test.tsx
+✓ the first load is shown (no stuck 'Loading events…')
+✓ Refresh after the load settled reloads immediately
+✓ the in-flight cap still holds: Refresh while pending coalesces into one follow-up
+Test Files  1 passed (1) · Tests  3 passed (3)
+# Frozen suites giữ nguyên xanh: InspectorEvents.inflight.test.tsx (2), InspectorView.events.test.tsx (12), InspectorView.test.tsx (14).

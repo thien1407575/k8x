@@ -1,0 +1,46 @@
+# EVD-cs-h1c-2 — error_body_cap timing + whole-change gates (design.md §Evidence plan)
+# Captured: 2026-11-13 · Windows 11 · branch ai/cc/cs-h1c-error-body-cap
+# CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=4
+
+## error_body_cap — mỗi test *_awaited < 3 s (thực tế max 0.191 s)
+$ cargo nextest run -p k8x-kube --locked -E 'binary(error_body_cap)' --no-fail-fast
+PASS [0.041s] ( 1/12) events_error_body_is_capped_not_awaited
+PASS [0.056s] ( 2/12) regression_small_status_body_keeps_its_reason_token
+PASS [0.081s] ( 3/12) status_body_over_the_cap_is_classified_by_the_http_status_alone
+PASS [0.087s] ( 4/12) table_error_body_is_capped_not_awaited
+PASS [0.088s] ( 5/12) error_body_cap_is_64_kib
+PASS [0.108s] ( 6/12) regression_non_json_error_body_is_classified_by_the_http_status
+PASS [0.121s] ( 7/12) regression_metrics_not_found_details_survive_the_capped_read
+PASS [0.139s] ( 8/12) metrics_error_body_is_capped_not_awaited
+PASS [0.151s] ( 9/12) discovery_error_body_is_capped_not_awaited
+PASS [0.168s] (10/12) regression_status_body_exactly_at_the_cap_is_still_decoded
+PASS [0.180s] (11/12) metrics_details_over_the_cap_are_never_decoded
+PASS [0.191s] (12/12) body_code_never_overrides_the_http_status
+Summary [0.191s] 12 tests run: 12 passed, 0 skipped   (exit=0)
+
+## just check → exit 0 (gen-types + fmt + clippy -D warnings + nextest + cargo-deny)
+$ just check
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings   (Finished, 0 warnings)
+cargo nextest run --workspace --locked
+Summary [7.563s] 434 tests run: 434 passed (1 leaky), 0 skipped
+cargo deny check → advisories ok, bans ok, licenses ok, sources ok
+
+## just ui-check → exit 0 (tsc --noEmit + eslint + vitest)
+$ just ui-check
+Test Files  60 passed (60)
+     Tests  570 passed (570)
+
+## BASE_REF=ai/cc/p1-integration just guard → exit 1 (finding DỰ KIẾN, cần integrity-ack)
+$ BASE_REF=ai/cc/p1-integration just guard
+zone-guard: branch=ai/cc/cs-h1c-error-body-cap base=ai/cc/p1-integration changed=32 zoneA=3 zoneB=18
+  [A] docs/agent/00-rules.md, 02-conventions.md, 03-security.md   (Claude đổi ở f48b140, DECISIONS #31 — không phải implementer)
+test-integrity: 12 finding(s):
+  - crates/k8x-kube/tests/alloc_amplification.rs: thêm unsafe ×10  (DECISIONS #31: unsafe chỉ trong test, mỗi khối // SAFETY:)
+  - manifest dependency thay đổi: Cargo.toml + crates/k8x-kube/Cargo.toml  (http-body đã duyệt ở 5094166, design.md)
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
+# Kết luận: chỉ finding dự kiến (unsafe test + manifest dep đã duyệt). KHÔNG finding khác.
+# Khi mở PR: gắn label 'integrity-ack' + người duyệt xác nhận (design-review note 4). Không tự động chấp nhận.
+
+## bindings.ts — không drift nội dung (design-review note 3)
+$ git diff --exit-code ui/src/lib/bindings.ts   (sau just gen-types; chỉ nhiễu CRLF, đã restore, KHÔNG commit)
