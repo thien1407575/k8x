@@ -13,7 +13,10 @@
  * deduped) → the subscription effect keyed on `liveId` starts the CS-06
  * `watchPods` stream into the `liveStore` reducer. The `/` FilterBar pushes
  * server conditions into a resubscription ON THE CURRENT liveId and applies
- * local terms client-side; every liveId change resets the filter (Q4).
+ * local terms client-side; CS-06b-2b supersedes Q4 for tabs that HAD a
+ * filter: every applied filter is stored on its tab as `toRouteQuery(ast)`
+ * (shell `setRoute`) and re-applied (allowLarge:false) when the tab becomes
+ * live again — a tab without a route still starts empty.
  * CS-06b-2a (UXR-12): a `-n a,b,c` subset opens ONE watch PER namespace
  * (unwatch-all-first, sequential), merged by `liveMulti` into the same
  * render path; `-L`/`--show-labels` opt each subscription into labels.
@@ -110,12 +113,13 @@ import {
 import type { WhenContext } from "./lib/commands/when";
 import { buildKindIndex, parseGvrKey } from "./lib/discovery/kinds";
 import { EMPTY_FILTER, hasServerPart, needsLabels, type FilterAst } from "./lib/filter/parse";
+import { canonicalFilter, routeToFilter, toRouteQuery } from "./lib/filter/route";
 import { inspectorTarget } from "./lib/inspect/inspect";
 import { usageListArgsOf } from "./lib/metrics/listScope";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
-import { sortRows } from "./lib/filter/sort";
+import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort";
 import { labelIndex } from "./lib/table/labels";
 import {
   applyBatch,
@@ -127,10 +131,12 @@ import {
 } from "./lib/liveStore";
 import {
   applyMultiBatch,
+  collapseMulti,
   initialMultiState,
   multiView,
   subscribeMulti,
   type MultiLiveState,
+  type MultiViewOptions,
   type NsOpen,
 } from "./lib/liveMulti";
 import {
@@ -145,6 +151,7 @@ import {
   type ZoneId,
 } from "./lib/shell/activity";
 import {
+  MAX_ACTIVITY_ROUTE_LENGTH,
   PODS_TARGET,
   activeOf,
   focusedActivity,
@@ -206,14 +213,18 @@ function liveReducer(state: LiveState, action: LiveAction): LiveState {
 /** Actions for the `liveMulti` reducer wrapper (CS-06b-2a, design wiring 4). */
 type MultiAction =
   | { type: "subscribeMulti"; clusterId: string; opened: readonly NsOpen[] }
-  | { type: "batch"; batch: WatchBatch; now: number };
+  /** CS-06b-2b: `view` = the allowLarge of the run (replay) or the live ref. */
+  | { type: "batch"; batch: WatchBatch; now: number; view: MultiViewOptions };
 
 function multiReducer(state: MultiLiveState, action: MultiAction): MultiLiveState {
   switch (action.type) {
     case "subscribeMulti":
       return subscribeMulti(state, action.clusterId, action.opened);
     case "batch":
-      return applyMultiBatch(state, action.batch, action.now);
+      // CS-06b-2b (D1): collapse IN THE REDUCER after every batch — React may
+      // apply several batches before an effect runs; late batches of the
+      // closed watches are then dropped (subscriptionId: null placeholders).
+      return collapseMulti(applyMultiBatch(state, action.batch, action.now), action.view);
   }
 }
 
@@ -658,6 +669,25 @@ export default function App() {
   /** Serializes `startWatch` runs (one open/close run in flight — M1). */
   const watchChain = useRef<Promise<void>>(Promise.resolve());
   /**
+   * CS-06b-2b (D2, security review LOW): closes started OUTSIDE a run
+   * (`stopWatch`, the merged-tooLarge effect, unmount) stay here until they
+   * settle; every run awaits them before opening anything. A ref (not
+   * `watchChain`) because a "Load anyway" run may already be queued ahead of
+   * the close, and a ref survives StrictMode cleanup → remount.
+   */
+  const closingRef = useRef<Set<Promise<void>>>(new Set());
+  /**
+   * CS-06b-2b (D5): the last (liveId, watchEpoch, route) the subscription
+   * effect applied — the effect skips when all three are unchanged, so
+   * Enter/Esc/header clicks (which store the route themselves) never
+   * double-apply.
+   */
+  const lastAppliedRef = useRef<{ liveId: string | null; epoch: number; route: string }>({
+    liveId: null,
+    epoch: -1,
+    route: "",
+  });
+  /**
    * CS-06b-2a: while a subset run is opening, the multi store does not know
    * the new subscription ids yet — `api.ts` replays early batches BEFORE
    * `watchPods` resolves, so `onBatch` buffers them here and the run replays
@@ -675,6 +705,8 @@ export default function App() {
   const windowClusterId = pinned?.id ?? null;
   const liveId = liveWorkloadsId(shell, windowClusterId);
   const liveActivity = liveId === null ? null : (shell.activities[liveId] ?? null);
+  /** CS-06b-2b (D5): the live tab's stored route ("" when it has none). */
+  const liveRoute = liveActivity?.route ?? "";
   /** Latest values for the subscription effect / async callbacks. */
   const liveActivityRef = useRef<Activity | null>(null);
   liveActivityRef.current = liveActivity;
@@ -793,6 +825,18 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  /** Best-effort sequential close of a subscription set, tracked until it
+   *  settles (CS-06b-2b D2) — the next run awaits every pending close. */
+  const trackClose = useCallback((subs: readonly WatchSubscription[]) => {
+    if (subs.length === 0) return;
+    const closing = unwatchAll(subs);
+    closingRef.current.add(closing);
+    const settled = () => {
+      closingRef.current.delete(closing);
+    };
+    void closing.then(settled, settled);
+  }, []);
+
   // Unwatch on unmount (B91/UXR-1 cleanup).
   useEffect(() => {
     return () => {
@@ -801,9 +845,9 @@ export default function App() {
       watchToken.current += 1;
       const subs = subsRef.current;
       subsRef.current = [];
-      for (const sub of subs) void sub.unwatch();
+      trackClose(subs);
     };
-  }, []);
+  }, [trackClose]);
 
   const onBatch = useCallback((batch: WatchBatch) => {
     const now = Date.now();
@@ -811,8 +855,9 @@ export default function App() {
     // CS-06b-2a (design wiring 9): every batch goes to BOTH stores — each
     // drops subscriptions it does not own. While a subset run is opening,
     // the multi store cannot route the new ids yet → buffer (see refs above).
+    // CS-06b-2b: the live allowLarge decides the merged-cap view options.
     if (multiOpeningRef.current) multiPendingRef.current.push(batch);
-    else dispatchMulti({ type: "batch", batch, now });
+    else dispatchMulti({ type: "batch", batch, now, view: { allowLarge: allowLargeRef.current } });
   }, []);
 
   /**
@@ -832,6 +877,13 @@ export default function App() {
       // the per-cluster cap.
       const run = async (): Promise<void> => {
         if (token !== watchToken.current) return; // superseded while queued
+        // CS-06b-2b (D2): await every close started outside a run BEFORE
+        // opening anything — the per-cluster cap is never hit by
+        // not-yet-closed watches. Loop: a close may start while we wait.
+        while (closingRef.current.size > 0) {
+          await Promise.all([...closingRef.current]);
+          if (token !== watchToken.current) return; // superseded while waiting
+        }
         const prev = subsRef.current;
         subsRef.current = [];
         await unwatchAll(prev);
@@ -879,11 +931,13 @@ export default function App() {
           if (subset) {
             dispatchMulti({ type: "subscribeMulti", clusterId: activity.clusterId, opened: opens });
             dispatch({ type: "reset" });
-            // Replay batches that arrived before the multi store knew the ids.
+            // Replay batches that arrived before the multi store knew the ids
+            // (CS-06b-2b: with THIS run's allowLarge — the replay path must
+            // collapse too).
             const pending = multiPendingRef.current;
             multiPendingRef.current = [];
             for (const batch of pending) {
-              dispatchMulti({ type: "batch", batch, now: Date.now() });
+              dispatchMulti({ type: "batch", batch, now: Date.now(), view: { allowLarge } });
             }
             if (opens.length > 0 && opens.every((o) => "error" in o)) {
               // Every namespace rejected → the existing whole-view error path
@@ -932,39 +986,52 @@ export default function App() {
     const prev = subsRef.current;
     subsRef.current = [];
     setWatching(false);
-    for (const sub of prev) {
-      void sub.unwatch().catch(() => {
-        // unwatch is best-effort during teardown.
-      });
-    }
-  }, []);
+    // CS-06b-2b (D2): tracked, so the next run awaits these closes.
+    trackClose(prev);
+  }, [trackClose]);
 
   /**
-   * B92 — the ONE subscription effect, keyed on `liveId`. Every change:
-   * unwatch the old subscription, reset the CS-06 filter (ruling Q4 — no
-   * per-tab filter memory), subscribe with the activity's pinned scope.
-   * `liveId === null` → unwatch, subscribe nothing. `watchEpoch` forces a
-   * resubscribe on Reconnect when dedupe kept the same liveId.
+   * B92 — the ONE subscription effect, keyed on `liveId` + `watchEpoch` + the
+   * live tab's route (CS-06b-2b D5, supersedes Q4 for tabs that HAD a filter).
+   * It skips when all three equal the last applied ones (Enter/Esc/header
+   * clicks store the route themselves — never double-apply). Otherwise the
+   * stored route is decoded through `routeToFilter` (UNTRUSTED path; failure
+   * → empty filter) and applied with `allowLarge: false`; a tab without a
+   * route starts empty. Reconnect (watchEpoch) re-applies the stored route.
+   * `liveId === null` → unwatch, subscribe nothing.
    */
   useEffect(() => {
-    appliedAstRef.current = EMPTY_FILTER;
-    allowLargeRef.current = false;
-    setAppliedAst(EMPTY_FILTER);
-    setAppliedText("");
+    const last = lastAppliedRef.current;
+    if (last.liveId === liveId && last.epoch === watchEpoch && last.route === liveRoute) return;
     const activity = liveActivityRef.current;
     if (liveId === null || activity === null) {
+      appliedAstRef.current = EMPTY_FILTER;
+      allowLargeRef.current = false;
+      setAppliedAst(EMPTY_FILTER);
+      setAppliedText("");
+      lastAppliedRef.current = { liveId, epoch: watchEpoch, route: liveRoute };
       stopWatch();
       return;
     }
-    void startWatch(activity, EMPTY_FILTER, false);
-  }, [liveId, watchEpoch, startWatch, stopWatch]);
+    const decoded = routeToFilter(liveRoute);
+    const ast = decoded.ok ? decoded.ast : EMPTY_FILTER;
+    const text = decoded.ok ? decoded.text : "";
+    appliedAstRef.current = ast;
+    allowLargeRef.current = false;
+    setAppliedAst(ast);
+    setAppliedText(text);
+    lastAppliedRef.current = { liveId, epoch: watchEpoch, route: liveRoute };
+    void startWatch(activity, ast, false);
+  }, [liveId, watchEpoch, liveRoute, startWatch, stopWatch]);
 
   /**
    * CS-06b-2a (design wiring 4): a MERGED `tooLarge` view unwatches EVERY
    * part once — no namespace keeps streaming behind the warning. The token
    * is NOT bumped: a queued "Load anyway" run must survive and reopen every
-   * namespace with `allowLarge: true`. The multi state is untouched, so the
-   * warning (and its count) persists until that run resubscribes.
+   * namespace with `allowLarge: true`. CS-06b-2b (D1): the reducer already
+   * collapsed the parts to count-only placeholders (the warning count is
+   * frozen); this effect only issues the closes — tracked (D2) so the next
+   * run awaits them.
    */
   useEffect(() => {
     if (appliedAst.scope?.kind !== "namespaces") return;
@@ -975,12 +1042,8 @@ export default function App() {
     if (view.live.status.state !== "tooLarge") return;
     const subs = subsRef.current;
     subsRef.current = [];
-    for (const sub of subs) {
-      void sub.unwatch().catch(() => {
-        // unwatch is best-effort during teardown.
-      });
-    }
-  }, [appliedAst, multi]);
+    trackClose(subs);
+  }, [appliedAst, multi, trackClose]);
 
   /**
    * B98 — banner version lifecycle: fetch on every window-cluster change;
@@ -1227,6 +1290,23 @@ export default function App() {
     [connectAnd],
   );
 
+  /**
+   * CS-06b-2b (D5, design wiring 3): store the applied filter on the live tab
+   * as `toRouteQuery(ast)` — NEVER the raw text; an oversize route stores ""
+   * so a stale route is never restored. Remembered as the applied route so
+   * the liveId effect skips its own store (no double-apply).
+   */
+  const storeRoute = useCallback(
+    (ast: FilterAst) => {
+      if (liveActivity === null) return;
+      const query = toRouteQuery(ast);
+      const route = query.length > MAX_ACTIVITY_ROUTE_LENGTH ? "" : query;
+      dispatchShell({ type: "setRoute", id: liveActivity.id, route });
+      lastAppliedRef.current = { liveId: liveActivity.id, epoch: watchEpoch, route };
+    },
+    [liveActivity, watchEpoch],
+  );
+
   /** FilterBar Enter: resubscribe only when the SERVER part changed (B82/B83). */
   const handleApply = useCallback(
     (ast: FilterAst, text: string) => {
@@ -1234,26 +1314,44 @@ export default function App() {
       appliedAstRef.current = ast;
       setAppliedAst(ast);
       setAppliedText(text);
+      storeRoute(ast);
       if (liveActivity !== null && serverKey(ast) !== serverKey(prev)) {
         allowLargeRef.current = false;
         void startWatch(liveActivity, ast, false);
       }
     },
-    [liveActivity, startWatch],
+    [liveActivity, startWatch, storeRoute],
   );
 
   /** FilterBar Esc: clear; if a server part was applied, resubscribe bare (B85).
-   *  CS-06b-2a: label-only filters count too — Esc drops `includeLabels`. */
+   *  CS-06b-2a: label-only filters count too — Esc drops `includeLabels`.
+   *  CS-06b-2b: Esc also clears the tab's stored route. */
   const handleClear = useCallback(() => {
     const prev = appliedAstRef.current;
     appliedAstRef.current = EMPTY_FILTER;
     allowLargeRef.current = false;
     setAppliedAst(EMPTY_FILTER);
     setAppliedText("");
+    storeRoute(EMPTY_FILTER);
     if (liveActivity !== null && serverKey(prev) !== serverKey(EMPTY_FILTER)) {
       void startWatch(liveActivity, EMPTY_FILTER, false);
     }
-  }, [liveActivity, startWatch]);
+  }, [liveActivity, startWatch, storeRoute]);
+
+  /**
+   * CS-06b-2b (D4, design wiring 5): a header click cycles the sort and
+   * rewrites the applied filter CANONICALLY (grammar order, paste-mode
+   * `ignored` flags dropped) through the same path as Enter. Sort is local —
+   * the server key is unchanged, so this never resubscribes.
+   */
+  const handleHeaderSort = useCallback(
+    (column: SortableColumn) => {
+      const sort = nextHeaderSort(appliedAstRef.current.sort, column);
+      const canonical = canonicalFilter({ ...appliedAstRef.current, sort });
+      if (canonical.ok) handleApply(canonical.ast, canonical.text);
+    },
+    [handleApply],
+  );
 
   /** UXR-10 "Load anyway": same scope, `allowLarge: true` (B87). */
   const loadAnyway = useCallback(() => {
@@ -1531,9 +1629,19 @@ export default function App() {
         typeof args.namespace === "string"
           ? args.namespace
           : (liveActivityRef.current?.namespace ?? cluster.defaultNamespace);
+      // CS-06b-2b (D6): the route is UNTRUSTED (palette today, agent CS-20) —
+      // decode it through routeToFilter (all filter caps) BEFORE opening
+      // anything; the error is the codec's message, never the raw route.
+      // The route's `ns` stays a filter scope — the tab pin is `namespace`.
+      let route: string | undefined;
+      if (typeof args.route === "string") {
+        const decoded = routeToFilter(args.route);
+        if (!decoded.ok) return { ok: false, code: "failed", message: decoded.message };
+        route = toRouteQuery(decoded.ast);
+      }
       dispatchShell({
         type: "open",
-        request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET },
+        request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET, route },
       });
       return { ok: true, value: { namespace } };
     },
@@ -1824,6 +1932,8 @@ export default function App() {
             <div className={`flex min-h-0 flex-1 flex-col ${stale ? "opacity-60" : ""}`}>
               <PodsUsageTable
                 pods={visibleRows}
+                sort={appliedAst.sort ?? null}
+                onSort={handleHeaderSort}
                 namespace={
                   subsetMode
                     ? ""
