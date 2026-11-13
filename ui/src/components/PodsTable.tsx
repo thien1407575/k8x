@@ -85,6 +85,16 @@ function rowHeight(density: "compact" | "comfortable"): number {
 
 const BASE_COLUMNS = ["Status", "Name", "Ready", "Restarts", "Node", "IP", "Age"] as const;
 
+/** CS-06b-2b: header text → sortable column (Status/Ready/usage/labels/actions: none). */
+const HEADER_SORT_COLUMN: Readonly<Record<string, SortableColumn>> = {
+  Name: "name",
+  Namespace: "namespace",
+  Restarts: "restarts",
+  Node: "node",
+  IP: "ip",
+  Age: "age",
+};
+
 type PodsTableProps = {
   pods: PodRow[];
   /** Pinned namespace — used for the empty-state body text (B22). */
@@ -285,6 +295,8 @@ export default function PodsTable({
   rowActions,
   usage,
   labels,
+  sort,
+  onSort,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -434,11 +446,46 @@ export default function PodsTable({
         >
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
-              {columns.map((col) => (
-                <th key={col} scope="col" className="px-2 py-1.5 font-medium" title={headerTitle(col)}>
-                  {col}
-                </th>
-              ))}
+              {columns.map((col) => {
+                // CS-06b-2b: sortable headers become buttons ONLY when onSort
+                // is given; the <th> carries aria-sort. The direction indicator
+                // is a CSS border triangle (content-[''], currentColor) — no
+                // glyph, no extra text node (DECISIONS #36, ui-ux §6).
+                const sortColumn = onSort === undefined ? undefined : HEADER_SORT_COLUMN[col];
+                if (sortColumn === undefined) {
+                  return (
+                    <th key={col} scope="col" className="px-2 py-1.5 font-medium" title={headerTitle(col)}>
+                      {col}
+                    </th>
+                  );
+                }
+                const active = sort != null && sort.column === sortColumn;
+                const descending = active && sort.desc === true;
+                return (
+                  <th
+                    key={col}
+                    scope="col"
+                    className="px-2 py-1.5 font-medium"
+                    title={headerTitle(col)}
+                    aria-sort={active ? (descending ? "descending" : "ascending") : "none"}
+                  >
+                    <button
+                      type="button"
+                      data-testid={`pods-sort-${sortColumn}`}
+                      onClick={() => onSort(sortColumn)}
+                      className={`inline-flex select-none items-center gap-1 rounded px-1 outline-none hover:text-accent focus-visible:ring-1 focus-visible:ring-accent active:text-accent${
+                        active
+                          ? descending
+                            ? " after:border-x-4 after:border-t-4 after:border-x-transparent after:border-t-current after:content-['']"
+                            : " after:border-x-4 after:border-b-4 after:border-x-transparent after:border-b-current after:content-['']"
+                          : ""
+                      }`}
+                    >
+                      {col}
+                    </button>
+                  </th>
+                );
+              })}
               {/* CS-06b-2a: -L key columns, then --show-labels — after Age,
                   before the CS-15 actions column. Header = key as typed. */}
               {labelCols?.keys.map((key) => (
