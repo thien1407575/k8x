@@ -41,6 +41,9 @@ tauri-build = { version = "2.7.4" }
 specta = "=2.0.0-rc.26"
 specta-typescript = "=0.0.13"
 tauri-specta = { version = "=2.0.0-rc.26", features = ["typescript", "derive"] }
+# Terminal pty (ADR 007 locked stack; added by CS-10a). MIT; transitive set
+# checked with `cargo deny check` (design.md "Dependencies").
+portable-pty = "=0.9.0"
 # Planned (added by approved OpenSpec changes, not yet used):
 #   rmcp = "3.9"                 (P3, ADR-006)
 #   rig-core                     (P3 spike — NOT locked, DECISIONS #3)

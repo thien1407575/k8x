@@ -49,6 +49,7 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { key: "alt+arrowright", command: "workbench.navigateForward", when: "!(isMac && inputFocus)", handledBy: "global" },
   { key: "mod+j", command: "workbench.togglePanel", when: "", handledBy: "global" },
   { key: "mod+shift+y", command: "workbench.toggleAuxBar", when: "", handledBy: "global" },
+  { key: "mod+shift+m", command: "workbench.focusMain", when: "terminalFocus", handledBy: "global" },
   { key: "/", command: "table.filter", when: "tableFocus", handledBy: "view" },
   { key: "escape", command: "table.filter.clear", when: "tableFocus", handledBy: "view" },
   { key: "r", command: "workbench.refresh", when: "tableFocus", handledBy: "view" },

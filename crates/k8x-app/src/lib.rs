@@ -19,6 +19,7 @@ pub mod ipc_error;
 pub mod logs;
 pub mod metrics;
 pub mod state;
+pub mod terminal;
 pub mod watch;
 
 use serde::Serialize;
@@ -77,7 +78,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             discovery::resource_discover,
             discovery::resource_list_table,
             inspect::resource_events,
-            inspect::resource_describe_pod_spec
+            inspect::resource_describe_pod_spec,
+            terminal::terminal_open,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_ack,
+            terminal::terminal_close
         ])
         .events(collect_events![
             AppReady,

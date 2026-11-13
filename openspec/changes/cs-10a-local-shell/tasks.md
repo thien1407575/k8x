@@ -1,0 +1,109 @@
+# CS-10a — Tasks
+
+> Routing: **Zone A → Claude / `implementer` (Sonnet) on `ai/cc/cs-10-exec-terminal`** (this branch) — then
+> `security-reviewer` (mandatory, DECISIONS #35). **Zone B/C → OpenCode** on stacked branches `ai/oc/cs-10a-term`
+> (Rust B) then `ai/oc/cs-10a-ui` (UI C), each created from the tip of the previous one after it is green.
+> Interfaces, constants, wire names, copy and test ids in `design.md` are FROZEN.
+
+## Allowed files (exact)
+
+Zone **A** (Claude/Sonnet, this branch):
+- `crates/k8x-kube/src/kubeconfig/overlay.rs` — stub → implement (design §3.1); may add private helpers in the same file only.
+- `crates/k8x-kube/src/kubeconfig/mod.rs` — **only** the `pub mod overlay;` line (already added) — no other change.
+
+Zone **B** (OpenCode `ai/oc/cs-10a-term`):
+- `crates/k8x-term/src/{shell,utf8,pin,session,wire}.rs` — stub → implement (design §3.2). New private modules inside `crates/k8x-term/src/` allowed (NOT `src/sensitive/**` = Zone A).
+- `crates/k8x-app/src/terminal.rs` — stub → implement (design §3.3).
+- `crates/k8x-app/src/state.rs` — add the `terminals` field (lazy store + manager) only.
+- `crates/k8x-app/src/lib.rs` — **only** call `terminal::stop_window_terminals` next to `stop_window_logs` (page load Started + window Destroyed). Command registration already done.
+- `ui/src/lib/bindings.ts` — regen only (`just gen-types`); must not drift from the `[red]` commit.
+
+Zone **C** (OpenCode `ai/oc/cs-10a-ui`):
+- `ui/src/lib/terminal/{ipc,session,pin,focus}.ts` — stub → implement (design §4).
+- `ui/src/components/terminal/TerminalView.tsx` — stub → implement (design §4.2 lifecycle + test ids).
+- `ui/src/App.tsx` — wire `workbench.toggleTerminal` / `workbench.focusMain` handlers; `terminalFocus` =
+  `terminalFocusOf(target)` in `whenContextOf` (when true, also `inputFocus = tableFocus = false`); bottom-zone
+  `+ Terminal` button (`Terminal · N` targets, design §4.2); render `TerminalView` for `terminal` activities with
+  `onSession` ⇒ shell `setSession`; terminal tabs never go through the logs `sessions.dispose` (close/confirm just
+  closes the tab ⇒ unmount ⇒ `terminal_close`); keep-mounted rule (design §4.2: every terminal body of a zone stays
+  mounted, a zone holding a terminal stays in the DOM with `hidden` when toggled off).
+- `ui/src/index.css` — tokens/classes for `.terminal-view` only (no hex outside tokens).
+- `openspec/changes/cs-10a-local-shell/**` — feature.md, ui-ux.md, evidence, ticking DoD (never design.md).
+
+Planner-only (already done in `[red]` — implementers MUST NOT touch): `Cargo.toml`, `Cargo.lock`,
+`crates/k8x-kube/Cargo.toml`, `crates/k8x-term/Cargo.toml`, `crates/k8x-app/Cargo.toml`, `ui/package.json`,
+`ui/pnpm-lock.yaml` (Zone B; `@xterm/xterm@6.0.0` + `@xterm/addon-fit@0.11.0`, MIT, exact),
+`ui/src/lib/commands/{registry,keybindings}.ts` descriptor/binding data, `ui/src/lib/api.ts` (header comment only),
+`docs/vi/design/{ui-shell,ipc-contract}.md`, `docs/vi/TASKS.md`.
+
+Recorded planner edits to pre-existing tests (in `[red]`; design §4.1): `ui/src/lib/commands/registry.test.ts`
+(agent-forbidden list + `workbench.toggleTerminal`), `ui/src/lib/commands/registry.goto.test.ts` (catalog 18 → 20 +
+same list), `ui/src/lib/commands/keybindings.test.ts` (frozen table + `mod+shift+m` → `workbench.focusMain`).
+
+READ-ONLY acceptance tests (never edit/skip — test-integrity):
+- `crates/k8x-kube/tests/overlay.rs`, `crates/k8x-term/tests/{session,pin,wire_terminal}.rs`
+- `ui/src/lib/terminal/*.test.ts`, `ui/src/components/terminal/TerminalView.test.tsx`,
+  `ui/src/lib/commands/registry.terminal.test.ts`, `ui/src/App.terminal.test.tsx`
+- every pre-existing test (Rust `crates/*/tests/**`, `#[cfg(test)]`; UI `**/*.test.ts(x)`).
+
+FORBIDDEN: `std::env::set_var` / `remove_var`; `unsafe`; `unwrap`/`expect`/`panic!` outside tests; new dependency
+(crate or npm) beyond design §1; writing ANY kubeconfig other than the overlay (#29); copying clusters/users into the
+overlay; logging terminal output, overlay content or kubeconfig data (path only at `debug`); IPC args carrying
+program/argv/env/cwd/cluster/user/kubeconfig; WebGL xterm addon; `dangerouslySetInnerHTML`; `eslint-disable`;
+marketing the pin as isolation ("isolated", "sandboxed") anywhere in UI/docs; other Zone A paths.
+
+## Steps
+
+- [x] 1. Planner: design + spec delta + stubs + failing tests + deps + bindings — commit `[red]`
+- [ ] 2. Zone A: `overlay.rs` → `cargo test -p k8x-kube --test overlay` 31/31 on Windows (34/34 on Linux CI)
+- [ ] 3. `security-reviewer` on Zone A diff (MUST 1–7, 9) → fix → MERGE-OK in `design-review.md`
+- [ ] 4. Zone B `k8x-term`: utf8 → pin → shell → session → wire → `cargo test -p k8x-term` (pin 5/5, wire 4/4, session 11/11)
+- [ ] 5. Zone B `k8x-app`: `terminal.rs` + state + window hooks; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts`
+- [ ] 6. Zone C UI: lib/terminal → TerminalView → App wiring; `just ui-check`
+- [ ] 7. `just it "-E 'test(e2e_kind_pin)'"` on kind (MUST 8) — log into evidence EVD-cs-10a-2
+- [ ] 8. `just check` · `just ui-check` · `BASE_REF=99c19c9 just guard` (Zone A only `crates/k8x-kube/src/kubeconfig/**` on `ai/cc/*`)
+- [ ] 9. `security-reviewer` on the full change (Zone A+B: pty env, IPC boundary, window scoping, credit) → MERGE-OK
+
+## Verification
+
+```
+export CARGO_TARGET_DIR=…/k8x-wt/.cargo-target CARGO_BUILD_JOBS=4
+cargo test --locked -p k8x-kube --test overlay -p k8x-term --test session --test pin --test wire_terminal
+just gen-types && git diff --exit-code ui/src/lib/bindings.ts
+pnpm -C ui exec vitest run src/lib/terminal src/components/terminal src/lib/commands/registry.terminal.test.ts src/App.terminal.test.tsx
+just check && just ui-check && BASE_REF=99c19c9 just guard
+just kind-up && just it "-E 'test(e2e_kind_pin)'"
+```
+
+## Status (planner, `[red]` commit)
+
+New tests: **Rust 57 fns** (51 run on Windows: 10 green / 41 red) · **UI 48** (12 green / 36 red). Pre-existing UI
+1171/1171 green.
+
+| File | Tests | With stub |
+|---|---|---|
+| `crates/k8x-kube/tests/overlay.rs` | 37 fns — 31 run on Windows, 34 on Linux (4 unix-only, 2 windows-only, 1 linux, 1 macos) | Windows: 5 green guards (`env_value_fails_closed…`, `read_back_caps_size`, `build_rejects_unknown_context`, `errors_never_echo…`, `read_back_rejects…`), 26 red |
+| `crates/k8x-term/tests/pin.rs` | 5 | 1 green (`not_applied_reason_is_wsl`), 4 red |
+| `crates/k8x-term/tests/session.rs` | 11 | 1 green (e2e skips without `K8X_E2E`), 10 red |
+| `crates/k8x-term/tests/wire_terminal.rs` | 4 | 3 green (shapes), 1 red (`to_wire`) |
+| `ui/src/lib/terminal/ipc.test.ts` | 8 | 8 red |
+| `ui/src/lib/terminal/session.test.ts` | 7 | 1 green (initial state), 6 red |
+| `ui/src/lib/terminal/pin.test.ts` | 7 | 1 green (applied ⇒ null), 6 red |
+| `ui/src/lib/terminal/focus.test.ts` | 2 | 1 green (negative cases), 1 red |
+| `ui/src/components/terminal/TerminalView.test.tsx` | 10 | 10 red |
+| `ui/src/lib/commands/registry.terminal.test.ts` | 8 | 8 green (descriptor/binding data is planner-owned, already in) |
+| `ui/src/App.terminal.test.tsx` | 6 | 1 green (not offered before connect), 5 red (incl. keep-mounted rule) |
+
+At `[red]`: `just check` / `just ui-check` are expected RED at nextest / vitest only (fmt, clippy, deny, tsc, eslint
+clean). `just guard` reports the manifest changes (Cargo.toml ×4, `ui/package.json`) — needs the human
+`integrity-ack` label (new deps: `portable-pty`, `@xterm/xterm`, `@xterm/addon-fit`).
+
+## Definition of Done
+
+- [ ] All tests above green on Windows + Linux CI (unix-only tests run on CI); no pre-existing test edited except the
+      three recorded planner edits above
+- [ ] `just check`, `just ui-check`, `just guard` (with `integrity-ack` for the manifests) green; bindings do not drift
+- [ ] `just it "-E 'test(e2e_kind_pin)'"` green on kind (MUST 8)
+- [ ] No `set_var`, `unsafe`, new dependency, credential in overlay, log of overlay/terminal content
+- [ ] `security-reviewer` MERGE-OK (Zone A + B) recorded in `design-review.md`
+- [ ] UI: both themes, `Icon` + tokens, CS-16a focus rules (`terminalFocus` passthrough, `mod+shift+m` escape)

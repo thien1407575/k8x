@@ -16,7 +16,8 @@
  *     connect flow (kubeconfig never written — DECISIONS #29);
  *   - an agent is bound to ONE window and uses that window's kube context
  *     (DECISIONS #34): it can never switch cluster/context — descriptors
- *     with `agentAllowed: false` (`workbench.switchContext`) are refused
+ *     with `agentAllowed: false` (`workbench.switchContext`,
+ *     `workbench.toggleTerminal` — CS-10a) are refused
  *     for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
  *     approval (P1 registers none).
@@ -50,6 +51,8 @@ export const COMMAND_IDS = [
   "workbench.navigateForward",
   "workbench.togglePanel",
   "workbench.toggleAuxBar",
+  "workbench.toggleTerminal",
+  "workbench.focusMain",
   "workbench.closeAllTabs",
   "workbench.refresh",
   "view.showWorkloads",
@@ -221,6 +224,30 @@ export const COMMANDS: readonly CommandDescriptor[] = [
   {
     id: "workbench.toggleAuxBar",
     title: "Toggle Right Sidebar",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: true,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-10a: local shell pinned to the window's context. Refused for agents
+    // (it spawns a local process with the user's credentials — an agent never
+    // gets a shell; DECISIONS #34/#35). No context/cluster args.
+    id: "workbench.toggleTerminal",
+    title: "Toggle Terminal",
+    category: "Workbench",
+    when: "clusterConnected",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-10a: escape hatch out of xterm (mod+shift+m when terminalFocus).
+    id: "workbench.focusMain",
+    title: "Focus Main Area",
     category: "Workbench",
     when: "",
     mutating: false,

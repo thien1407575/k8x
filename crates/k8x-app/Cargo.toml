@@ -33,6 +33,8 @@ tauri-build = { workspace = true }
 k8x-core = { path = "../k8x-core" }
 k8x-config = { path = "../k8x-config" }
 k8x-kube = { path = "../k8x-kube" }
+# CS-10a terminal sessions (pty + overlay pin).
+k8x-term = { path = "../k8x-term" }
 tauri = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

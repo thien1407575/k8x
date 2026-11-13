@@ -391,3 +391,23 @@ Chốt theo `openspec/changes/cs-06b-2a-ns-subset-labels/design.md`:
 1. **`WatchPodsRequest.includeLabels: bool`** — additive, `#[serde(default)]` (thiếu ⇒ `false`; client CS-06 không đổi). Không command/event mới. Tập con namespace (UXR-12) **không** cần IPC mới: UI mở N `resource_watch_pods` (mỗi namespace 1, ≤ 6, cap per-cluster 8 không đổi) và gộp phía UI (§6.4 `watch-batch` giữ nguyên, mỗi batch vẫn mang `subscriptionId` riêng).
 2. **`PodUpsert.labels?: PodLabels`** — chỉ có trên subscription đã yêu cầu; `None` ⇒ **bỏ khỏi wire** (`skip_serializing_if`), byte CS-06 không đổi. `PodLabels = { items: KeyValue[], truncated }` — sắp theo key thô; key `sanitize_capped` ≤ 317 ký tự, value ≤ 63; ≤ 32 label và ≤ 4096 byte (Σ key+value) mỗi pod, quá ⇒ `truncated`; value của key trông như bí mật (`is_sensitive_key` + chính sách describe) ⇒ `REDACTED`. Không bao giờ log label.
 3. Rust: `pod_table::watch_pod_table_with(conn, req, opts, include_labels, out)` (`watch_pod_table` = `…_with(…, false, …)`), `PodTableSync::with_labels`, `pod_labels(&Pod)`.
+
+## 26. Cập nhật CS-10a — terminal local, pin context best-effort (Claude planner, 2026-11-14)
+
+Chốt theo `openspec/changes/cs-10a-local-shell/design.md` §3.3/§4 (DECISIONS #35):
+
+1. **Command mới** (`k8x-app/src/terminal.rs`, owner = window gọi `terminal_open`; window khác ⇒ `notFound`):
+   `terminal_open(request: TerminalOpenRequest, onEvent: Channel<TerminalEvent>) -> TerminalHandle`,
+   `terminal_write(sessionId, data)`, `terminal_resize(sessionId, cols, rows)`, `terminal_ack(sessionId, bytes)`,
+   `terminal_close(sessionId)` (idempotent). Window reload/destroy ⇒ đóng hết terminal của window đó.
+2. **Request chỉ mang** `{ contextName, namespace: string | null, cols, rows }` (`deny_unknown_fields`) — **không bao giờ**
+   program/argv/env/cwd/cluster/user/kubeconfig. Shell do Rust chọn; kubeconfig đọc trong Rust; overlay chỉ chứa
+   1 context copy nguyên văn (không clusters/users/credential).
+3. **`TerminalEvent`** (Channel, `seq` từ 1, +1 mỗi event): `{type:"output", data, bytes}` (UTF-8, `bytes` = đơn vị
+   credit), `{type:"pin", status: PinStatus}`, `{type:"exit", code: number|null}`. Credit window 256 KiB (§7.2): reader
+   dừng khi hết credit, UI ack mỗi ≥ 64 KiB đã ghi vào xterm.
+4. **`PinStatus`** (tag `state`): `applied` | `lost{reason: overlayRemoved|overlayUnreadable|currentContextEmpty|switched{context, namespace}}`
+   | `notApplied{reason: wslShell}`. Read-back overlay ≤ 64 KiB, chỉ trích `current-context` + namespace, **không bao giờ**
+   thành state app/window/agent, không log.
+5. UI adapter: `ui/src/lib/terminal/ipc.ts` (ngoại lệ có ghi của "chỉ `lib/api.ts`", vẫn thuộc lớp adapter DECISIONS #14);
+   mock mode ⇒ reject `The terminal needs the k8x desktop app.`, không IPC. Không log output terminal.
