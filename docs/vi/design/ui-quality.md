@@ -85,6 +85,8 @@ Maintainer chốt (2026-11-13, DECISIONS #36): **không dùng emoji/unicode glyp
 
 Cũng thuộc `cs-ui-q1`: component SVG thay ✦/🔒 (§4) và type-scale token (hiện chỉ có `body font-size: 13px`, `index.css:36`).
 
+**Trạng thái (2026-11-14):** gap 1–4 + icon SVG được lên kế hoạch trong `openspec/changes/cs-ui-q1-quality-gaps/` (test đỏ trên `ai/oc/cs-ui-q1-quality-gaps`, base `2027e5a`) — chưa implement. Phát hiện thêm: token dark `--color-faint` chỉ 3.19:1 trên `bg` (2.71:1 trên `panel2`) ⇒ nâng lên ≥ 4.5:1 trong cùng change. ✦/🔒 chưa được render ở `2027e5a` ⇒ icon của chúng thêm khi bề mặt đó xuất hiện (CS-10 / AI); thay vào đó cs-ui-q1 thay mọi glyph-icon đang render (⚠ ✕ ● ◌ ◆ ⟳ ⬤ ⓘ ✓ ▸ ⋯ ×, ↑/↓). **Type-scale token** (và căn phải cột số, checklist #8) tách sang follow-up `cs-ui-q2`. Cơ chế theme: `ui-shell.md` §8/§26.
+
 ## 6. Audit frame cho UI review trước demo
 
 1. Chạy các mục `[doc]` của checklist trên `ui-ux.md` (qwen doc-reviewer + Claude).

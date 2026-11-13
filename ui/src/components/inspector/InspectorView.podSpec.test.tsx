@@ -170,9 +170,10 @@ describe("InspectorView pod spec — content", () => {
   it("hostPath volumes are flagged with icon + text (never colour alone); others are not", async () => {
     await withSpec();
     const host = screen.getByTestId("inspector-volume-4");
-    expect(host.textContent).toContain("⚠");
+    // cs-ui-q1 supersede S2 (design.md §Superseded tests): icon is an inline SVG, not the ⚠ glyph.
+    expect(host.querySelector('svg[data-icon="warning"][aria-hidden="true"]')).not.toBeNull();
     expect(host.textContent).toContain("hostPath /var/log (DirectoryOrCreate)");
-    expect(screen.getByTestId("inspector-volume-0").textContent).not.toContain("⚠");
+    expect(screen.getByTestId("inspector-volume-0").querySelector("svg[data-icon]")).toBeNull(); // cs-ui-q1 supersede S2
   });
 
   it("per container: mounts and probes; init containers are labelled", async () => {

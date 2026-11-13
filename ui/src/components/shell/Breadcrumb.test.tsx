@@ -34,9 +34,11 @@ describe("Breadcrumb", () => {
     ]);
     expect(buttons[1].getAttribute("aria-label")).toBe("Change namespace: checkout");
     expect(buttons.every((b) => b.getAttribute("type") === "button")).toBe(true);
-    const seps = nav.querySelectorAll('[aria-hidden="true"]');
+    // cs-ui-q1 supersede S3 (design.md §Superseded tests): separators are chevron SVG icons, not the ▸ glyph.
+    const seps = nav.querySelectorAll('svg[aria-hidden="true"]');
     expect(seps).toHaveLength(2);
-    expect(Array.from(seps).every((s) => s.textContent === "▸")).toBe(true);
+    expect(Array.from(seps).every((s) => s.getAttribute("data-icon") === "chevron-right")).toBe(true);
+    expect(nav.textContent).not.toContain("▸");
   });
 
   it("each level runs its request", () => {
