@@ -18,3 +18,9 @@ Reviewer: Claude (architect), per DECISIONS #28. Approves **all four steps**: H1
 
 VERDICT: APPROVED
 Reviewed-Commit: 22fb0cfd52983bc8f412d3a337f6fbf5b782b158
+
+## Post-implementation security review (Claude, 2026-11-13)
+
+security-reviewer: **MERGE-OK** — no HIGH/MEDIUM. `fetch_capped` (4xx/5xx ≤ 64 KiB+1 then drop, no pre-allocation, Status only within cap and code == HTTP status), the test-only counting allocator (sound, confined to `tests/`), window masking (no credential survives at the edge), `CapBuf` (≤ 256 chars) and the H1c-3/H1c-4 fixes verified. test-integrity: 12 findings acknowledged (`integrity-ack`, Claude — DECISIONS #31).
+- **LOW-1 fixed before merge:** `docs/agent/03-security.md` rule scoped to the four raw-GET paths, listing the tracked uncapped `Api<Pod>` exceptions.
+- **Follow-ups:** LOW-2 (Zone A) `auth/mod.rs` build-error summary and `client.rs` `KubeconfigError` formatting → `sanitize_capped(…, 160)`; LOW-3 tests for trailers / zero-length frames / mid-body disconnect in `fetch_capped`; LOW-4 duplicate `items`/`containers` keys restart decoding (bounded, informational); LOW-5 add `#![forbid(unsafe_code)]` to every crate root so DECISIONS #31 is compiler-enforced; residual uncapped `Api<Pod>` paths (shared capped GET helper).

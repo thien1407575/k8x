@@ -33,7 +33,7 @@ Never edit your own permission/config/instruction files (`AGENTS.md`, `docs/agen
 
 - Capabilities: minimal per window; plugin `shell`/`fs` broad scopes forbidden (capability files are Zone A).
 - CSP: no `unsafe-eval`, no remote scripts; Monaco/workers bundled locally, never CDN.
-- Dependencies: none added without maintainer approval. Approved direct deps beyond the locked stack: `http-body` (k8x-kube, capped 4xx/5xx error-body reads via `Client::send` — DECISIONS #31). API-server bodies are read through capped helpers only; never `Client::request`/`request_text` (kube logs raw bodies on decode errors).
+- Dependencies: none added without maintainer approval. Approved direct deps beyond the locked stack: `http-body` (k8x-kube, capped 4xx/5xx error-body reads via `Client::send` — DECISIONS #31). Raw API GETs (discovery, table, metrics, events) go only through `k8x_kube::discovery::fetch_capped` (2xx per-path caps, 4xx/5xx ≤ 64 KiB); never `Client::request`/`request_text` (kube logs raw bodies on decode errors). Known uncapped exceptions, tracked (ipc-contract §20.8): typed `Api<Pod>` get/list/log paths in `describe.rs`, `metrics.rs` (pod GET), `resources.rs`, `pod_table.rs`, `logs.rs`, `log_stream.rs`, `watch.rs`.
 - Updater: ed25519-signed manifests only; deep-link scheme validated.
 - xterm.js: sensitive escape sequences off by default (OSC 52 clipboard write, auto-open hyperlinks).
 
