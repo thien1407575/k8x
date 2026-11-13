@@ -47,6 +47,7 @@ import CommandPalette from "./components/palette/CommandPalette";
 import { type PodRowActions } from "./components/PodsTable";
 import PodsUsageTable from "./components/PodsUsageTable";
 import ResourceTable from "./components/ResourceTable";
+import Breadcrumb from "./components/shell/Breadcrumb";
 import TabStrip from "./components/shell/TabStrip";
 import {
   appInfo,
@@ -71,6 +72,24 @@ import {
   type WatchSubscription,
 } from "./lib/api";
 import { cheatSheet } from "./lib/commands/cheatsheet";
+import { breadcrumbOf } from "./lib/commands/breadcrumb";
+import {
+  GOTO_PAGE_LIMIT,
+  objectsFromPods,
+  objectsFromTablePage,
+  type ObjectList,
+  type ObjectListRequest,
+} from "./lib/commands/goto";
+import {
+  EMPTY_RECENT,
+  recentEntryOf,
+  recentFor,
+  recordRecent,
+  togglePinned,
+  type RecentState,
+} from "./lib/commands/recent";
+import type { PaletteRequest, PaletteScope } from "./lib/commands/palette";
+import { DNS1123_SUBDOMAIN_PATTERN, validateArgs, type ArgsSchema } from "./lib/commands/schema";
 import {
   DEFAULT_KEYBINDINGS,
   chordOf,
@@ -134,7 +153,7 @@ type Surface = "contexts" | "connect" | "pods";
  * still lists the Table section. `seq` remounts the palette on reopen.
  */
 type OverlayState =
-  | { kind: "palette"; text: string; focus: FocusFacts; seq: number }
+  | { kind: "palette"; text: string; focus: FocusFacts; scope: PaletteScope | null; seq: number }
   | { kind: "cheatsheet"; ctx: WhenContext }
   | null;
 
@@ -211,6 +230,24 @@ function sanitizedHint(err: IpcError): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+/**
+ * CS-16b: a pod `select` must be a DNS-1123 subdomain — reuses the frozen
+ * validator + pattern (same check as the palette's exact pod path). The
+ * name is only ever compared with listed rows / opened in the inspector.
+ */
+const POD_SELECT_SCHEMA: ArgsSchema = {
+  type: "object",
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: 253, pattern: DNS1123_SUBDOMAIN_PATTERN },
+  },
+  required: ["name"],
+  additionalProperties: false,
+};
+
+function isPodSelectName(value: string): boolean {
+  return validateArgs(POD_SELECT_SCHEMA, { name: value }).ok;
 }
 
 /**
@@ -493,6 +530,17 @@ export default function App() {
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   /** Remount key: reopening the palette replaces its text with fresh state. */
   const overlaySeq = useRef(0);
+  /** CS-16b: in-session recent + pinned palette entries, per cluster (no
+   *  persistence — CS-07). Only successful palette runs are recorded. */
+  const [recentState, setRecentState] = useState<RecentState>(EMPTY_RECENT);
+  /** CS-16b: go-to row for a `resources` tab (`key` = the tab's dedupeKey;
+   *  `token` increases so re-running the same go-to selects again). */
+  const [tableSelect, setTableSelect] = useState<{
+    key: string;
+    namespace: string | null;
+    name: string;
+    token: number;
+  } | null>(null);
 
   // CS-15: ONE log-session store per window (stable ref). Session ids flow
   // into the shell via setSession so close-confirm/Close-all/LRU see them.
@@ -554,6 +602,64 @@ export default function App() {
   liveActivityRef.current = liveActivity;
   const pinnedRef = useRef<ClusterDto | null>(null);
   pinnedRef.current = pinned;
+  /** Latest live rows for the palette's pods cache (read at call time). */
+  const liveRef = useRef<LiveState>(live);
+  liveRef.current = live;
+
+  /**
+   * CS-16b (design §App wiring 6): ONE object list for the palette. Pods
+   * come from the live watch cache when the live tab of the SAME cluster
+   * covers the scope (`*` covers any; a namespace tab only that namespace,
+   * never `-A`) — 0 requests. Every other kind is ONE `resource_list_table`
+   * page of `GOTO_PAGE_LIMIT` rows. A page of another cluster/gvr, or one
+   * arriving after the window switched cluster, is rejected as stale.
+   */
+  const loadObjects = useCallback((request: ObjectListRequest): Promise<ObjectList> => {
+    const cluster = pinnedRef.current;
+    if (cluster === null) return Promise.reject({ reason: "no cluster connected" });
+    const clusterId = cluster.id;
+    if (request.gvr === PODS_TARGET) {
+      const liveTab = liveActivityRef.current;
+      if (
+        liveTab !== null &&
+        liveTab.clusterId === clusterId &&
+        (liveTab.namespace === ALL_NAMESPACES ||
+          (!request.allNamespaces && request.namespace === liveTab.namespace))
+      ) {
+        const rows = rowsOf(liveRef.current).map((e) => ({
+          ...e.row,
+          // Watch rows are the Deserialize variant (ageSecs/ip/node optional);
+          // objectsFromPods takes the Serialize shape and reads only
+          // name/namespace/status — normalize the unused optional fields.
+          ageSecs: e.row.ageSecs ?? null,
+          ip: e.row.ip ?? null,
+          node: e.row.node ?? null,
+        }));
+        return Promise.resolve(objectsFromPods(rows, request.allNamespaces ? null : request.namespace));
+      }
+    }
+    const gvr = parseGvrKey(request.gvr);
+    if (gvr === null) return Promise.reject({ reason: "invalid resource type" });
+    return listResourceTable({
+      clusterId,
+      group: gvr.group,
+      version: gvr.version,
+      resource: gvr.resource,
+      namespace: request.namespace,
+      allNamespaces: request.allNamespaces,
+      labelSelector: null,
+      fieldSelector: null,
+      limit: GOTO_PAGE_LIMIT,
+      continueToken: null,
+    }).then((page) => {
+      if (pinnedRef.current?.id !== clusterId) {
+        return Promise.reject({ reason: "stale response" });
+      }
+      const list = objectsFromTablePage(page, { clusterId, gvr: request.gvr });
+      if (list === null) return Promise.reject({ reason: "stale response" });
+      return list;
+    });
+  }, []);
 
   const reloadContexts = useCallback(() => {
     listContexts()
@@ -777,15 +883,25 @@ export default function App() {
     }
   }, []);
 
-  /** Open (or reopen with new text) the palette; `focus` = facts at open. */
+  /** Open (or reopen with new text) the palette; `focus` = facts at open,
+   *  `scope` = the breadcrumb level being changed (CS-16b, null = none). */
   const openPalette = useCallback(
-    (text: string, focus: FocusFacts) => {
+    (text: string, focus: FocusFacts, scope: PaletteScope | null = null) => {
       rememberFocusOwner();
       overlaySeq.current += 1;
-      setOverlay({ kind: "palette", text, focus, seq: overlaySeq.current });
+      setOverlay({ kind: "palette", text, focus, scope, seq: overlaySeq.current });
     },
     [rememberFocusOwner],
   );
+
+  /** CS-16b: Ctrl/Cmd+Enter in the palette — pin/unpin the active request
+   *  for the window's cluster (in-session only). */
+  const onPaletteTogglePin = useCallback((request: PaletteRequest) => {
+    const cluster = pinnedRef.current;
+    if (cluster === null) return;
+    const entry = recentEntryOf(request, cluster.id);
+    if (entry !== null) setRecentState((s) => togglePinned(s, entry));
+  }, []);
 
   /** Open the cheat-sheet with the when-context captured at dispatch time. */
   const openCheatSheet = useCallback(
@@ -1170,7 +1286,12 @@ export default function App() {
   // (view-local keys) ⇒ palette hides them, dispatch ⇒ unavailable.
   registry.setHandlers({
     "workbench.showPalette": (args, source) => {
-      openPalette(typeof args.text === "string" ? args.text : "", focusAtDispatch(source));
+      // CS-16b scope (breadcrumb): keep the levels the caller did not name.
+      const ns = typeof args.namespace === "string" ? args.namespace : null;
+      const gvrArg = typeof args.gvr === "string" ? args.gvr : null;
+      const gvr = gvrArg !== null && parseGvrKey(gvrArg) !== null ? gvrArg : null;
+      const scope = ns !== null || gvr !== null ? { namespace: ns, gvr } : null;
+      openPalette(typeof args.text === "string" ? args.text : "", focusAtDispatch(source), scope);
       return { ok: true };
     },
     "workbench.quickOpen": (_args, source) => {
@@ -1265,20 +1386,47 @@ export default function App() {
         typeof args.namespace === "string"
           ? args.namespace
           : (liveActivityRef.current?.namespace ?? cluster.defaultNamespace);
+      const select = typeof args.select === "string" ? args.select : null;
       if (key === PODS_TARGET) {
+        // CS-16b go-to: a pod `select` opens that pod's inspector — it needs
+        // a real namespace and a valid pod name (never sent to Rust).
+        if (select !== null) {
+          if (namespace === ALL_NAMESPACES) {
+            return { ok: false, code: "failed", message: "a namespace is required to select a pod" };
+          }
+          if (!isPodSelectName(select)) {
+            return { ok: false, code: "failed", message: "invalid pod name" };
+          }
+        }
         dispatchShell({
           type: "open",
           request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET },
         });
-        return { ok: true, value: { namespace } };
+        if (select !== null) openInspector({ namespace, name: select }, false);
+        return { ok: true, value: select === null ? { namespace } : { namespace, select } };
       }
-      // `resources` activity with target = gvrKey (Q2 — placeholder body
-      // until CS-13a-2 lands).
+      // `resources` activity with target = gvrKey; a `select` becomes the
+      // tab's go-to row once the table lists it (CS-16b design wiring 3).
       dispatchShell({
         type: "open",
         request: { kind: "resources", clusterId: cluster.id, namespace, target: key },
       });
-      return { ok: true, value: { gvr: key, namespace } };
+      if (select !== null) {
+        const tab = {
+          kind: "resources" as const,
+          clusterId: cluster.id,
+          namespace,
+          target: key,
+          zone: "main" as const,
+        };
+        setTableSelect((prev) => ({
+          key: dedupeKey(tab),
+          namespace: namespace === ALL_NAMESPACES ? null : namespace,
+          name: select,
+          token: (prev?.token ?? 0) + 1,
+        }));
+      }
+      return { ok: true, value: select === null ? { gvr: key, namespace } : { gvr: key, namespace, select } };
     },
     "resource.openInspector": (args) => {
       openInspector(
@@ -1578,7 +1726,12 @@ export default function App() {
     // `stale-tab` and never lists (design.md §"App wiring"). Remount per tab
     // (`key`): each focus reloads the first page (Q6 — snapshot, no cache).
     if (activity.kind === "resources") {
-      return <ResourceTable key={activity.id} activity={activity} />;
+      // CS-16b: the go-to row applies only to the tab it was requested for.
+      const select =
+        tableSelect !== null && tableSelect.key === dedupeKey(activity)
+          ? { namespace: tableSelect.namespace, name: tableSelect.name, token: tableSelect.token }
+          : null;
+      return <ResourceTable key={activity.id} activity={activity} select={select} />;
     }
     if (activity.kind === "workloads" && activity.clusterId === windowClusterId) {
       return (
@@ -1697,10 +1850,18 @@ export default function App() {
           the banner (with Reconnect) can sit AFTER main in DOM order while
           rendering in the titlebar (tab order = ui-ux §5). */}
       <header data-testid="titlebar" className="contents">
-        <div className="col-start-1 col-end-2 row-start-1 row-end-2 flex items-center border-b border-border bg-bg2 px-3 py-2">
+        <div className="col-start-1 col-end-2 row-start-1 row-end-2 flex items-center gap-3 border-b border-border bg-bg2 px-3 py-2">
           <span data-testid="titlebar-logo" className="font-bold tracking-wide">
             k8<span className="text-accent">x</span>
           </span>
+          {/* CS-16b: the MAIN zone's active tab, editable at every level.
+              Dispatch source `menu` — a user surface, never an agent one. */}
+          <Breadcrumb
+            crumbs={breadcrumbOf(activeOf(shell, "main"), pinned?.id ?? null)}
+            onRun={(request) => {
+              registry.dispatch({ ...request, source: "menu" }, whenContextOf(document.activeElement));
+            }}
+          />
         </div>
         <div
           ref={pickerCell}
@@ -1947,9 +2108,20 @@ export default function App() {
           onRun={(request) => {
             // Focus facts at open + CURRENT app facts, palette already closed.
             const ctx = { ...whenContextOf(null), ...overlay.focus, paletteOpen: false };
-            registry.dispatch({ id: request.id, args: request.args, source: "palette" }, ctx);
+            // CS-16b: record only a successful palette run, on the cluster
+            // connected AT dispatch time (menu/breadcrumb runs never record).
+            const clusterId = pinnedRef.current?.id ?? null;
+            const outcome = registry.dispatch({ id: request.id, args: request.args, source: "palette" }, ctx);
+            if (outcome.ok && clusterId !== null) {
+              const entry = recentEntryOf(request, clusterId);
+              if (entry !== null) setRecentState((s) => recordRecent(s, entry));
+            }
           }}
           onClose={closeOverlay}
+          loadObjects={loadObjects}
+          recent={pinned !== null ? recentFor(recentState, pinned.id) : undefined}
+          scope={overlay.scope}
+          onTogglePin={onPaletteTogglePin}
         />
       )}
       {overlay?.kind === "cheatsheet" && (

@@ -76,7 +76,7 @@
  */
 import type { PodRow_Serialize as PodRow } from "../bindings";
 import type { ResourceTablePage } from "../api";
-import type { KindIndex } from "../discovery/kinds";
+import { resolveResource, type KindIndex } from "../discovery/kinds";
 
 export const MAX_GOTO_LEN = 256;
 
@@ -160,15 +160,116 @@ export type ObjectLoads = ReadonlyMap<string, ObjectLoad>;
  * version (`^v[0-9]+((alpha|beta)[0-9]+)?$` — `v1/pods`), or 3 segments
  * whose MIDDLE is one (`apps/v1/deployments`). Anything else → false.
  */
+/** A Kubernetes version segment: `v1`, `v2beta1`, `v1alpha2`… */
+const VERSION_RE = /^v[0-9]+(?:(?:alpha|beta)[0-9]+)?$/;
+
 export function isGvrLike(token: string): boolean {
-  void token;
+  const parts = token.split("/");
+  if (parts.length === 2) return VERSION_RE.test(parts[0]);
+  if (parts.length === 3) return VERSION_RE.test(parts[1]);
   return false;
 }
 
+/** Pod aliases (kept local: goto.ts must not import palette.ts — cycle). */
+const POD_ALIASES = ["po", "pod", "pods"];
+
+/** DNS-1123 label: ≤63 chars, `[a-z0-9-]`, first/last char alphanumeric. */
+function isDns1123Label(s: string): boolean {
+  return s.length > 0 && s.length <= 63 && /^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$/.test(s);
+}
+
+const PATH_ERROR = "expected kind/name or context/namespace/kind/name";
+
 export function parseGoto(text: string, mode: "plain" | "jump"): GotoParse | null {
-  void text;
-  void mode;
-  return null;
+  if (text.trim() === "") return null;
+  if (text.length > MAX_GOTO_LEN) return { ok: false, message: "query too long" };
+  // C0/C1 control characters — never echoed back. Code-unit scan (same
+  // semantics as a control-char regex, without the lint hazard).
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
+      return { ok: false, message: "invalid character" };
+    }
+  }
+  const tokens = text.trim().split(/\s+/);
+  let namespace: string | null = null;
+  let sawNamespaceFlag = false;
+  const positionals: string[] = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token === "-A" || token === "--all-namespaces") {
+      if (sawNamespaceFlag) return { ok: false, message: "conflicting namespace flags" };
+      sawNamespaceFlag = true;
+      namespace = "*";
+      continue;
+    }
+    let value: string | null = null;
+    if (token === "-n" || token === "--namespace") {
+      if (i + 1 >= tokens.length) return { ok: false, message: "expected a namespace after -n" };
+      value = tokens[i + 1];
+      i += 1;
+    } else if (token.startsWith("-n=")) {
+      value = token.slice(3);
+    } else if (token.startsWith("--namespace=")) {
+      value = token.slice("--namespace=".length);
+    } else if (token.startsWith("-") && token.length > 1) {
+      return { ok: false, message: "unknown flag" };
+    } else {
+      positionals.push(token);
+      continue;
+    }
+    if (sawNamespaceFlag) return { ok: false, message: "conflicting namespace flags" };
+    if (!isDns1123Label(value)) return { ok: false, message: "not a valid namespace name" };
+    sawNamespaceFlag = true;
+    namespace = value;
+  }
+
+  const base = { namespace, context: null as string | null, exact: false, bare: false };
+  if (positionals.length === 0) {
+    return { ok: true, query: { kindToken: null, name: "", ...base } };
+  }
+  if (positionals.length === 1) {
+    const p = positionals[0];
+    if (!p.includes("/")) {
+      if (mode === "jump") {
+        return { ok: true, query: { kindToken: p.toLowerCase(), name: "", ...base } };
+      }
+      return { ok: true, query: { kindToken: null, name: p, ...base, bare: !sawNamespaceFlag } };
+    }
+    const segments = p.split("/");
+    if (segments.some((s) => s === "")) return { ok: false, message: PATH_ERROR };
+    if (isGvrLike(p)) {
+      // A resource TYPE stays a CS-16a kinds search — unless flags narrow it.
+      if (mode === "plain" && !sawNamespaceFlag) return null;
+      return { ok: false, message: "expected [kind] name" };
+    }
+    if (segments.length === 2) {
+      return {
+        ok: true,
+        query: { kindToken: segments[0].toLowerCase(), name: segments[1], ...base, exact: true },
+      };
+    }
+    if (segments.length === 3) return { ok: false, message: PATH_ERROR };
+    // ≥ 4 segments: read from the RIGHT (context names may contain `/`).
+    const name = segments[segments.length - 1];
+    const kindToken = segments[segments.length - 2].toLowerCase();
+    const ns = segments[segments.length - 3];
+    if (sawNamespaceFlag) return { ok: false, message: "conflicting namespace flags" };
+    if (!isDns1123Label(ns)) return { ok: false, message: "not a valid namespace name" };
+    const context = segments.slice(0, segments.length - 3).join("/");
+    return {
+      ok: true,
+      query: { kindToken, name, namespace: ns, context, exact: true, bare: false },
+    };
+  }
+  if (positionals.length === 2) {
+    if (positionals.some((p) => p.includes("/"))) return { ok: false, message: "expected [kind] name" };
+    return {
+      ok: true,
+      query: { kindToken: positionals[0].toLowerCase(), name: positionals[1], ...base },
+    };
+  }
+  return { ok: false, message: "expected [kind] name" };
 }
 
 /** Collision-free key: JSON tuple `[gvr, namespace, allNamespaces]`. */
@@ -181,10 +282,40 @@ export function objectRequests(
   index: KindIndex | null,
   namespace: string | null,
 ): ObjectListRequest[] {
-  void query;
-  void index;
-  void namespace;
-  return [];
+  if (query.exact) return [];
+  if (query.kindToken === null && query.name.length < GOTO_MIN_QUERY) return [];
+  const effective = query.namespace ?? namespace;
+  // No namespace → no request, even for cluster-scoped kinds (design ruling).
+  if (effective === null) return [];
+  const scope =
+    effective === "*"
+      ? { namespace: null, allNamespaces: true }
+      : { namespace: effective, allNamespaces: false };
+  let gvrs: readonly string[];
+  if (query.kindToken === null) {
+    gvrs = index === null ? ["v1/pods"] : GOTO_KINDS.filter((k) => index.byKey.has(k));
+  } else if (POD_ALIASES.includes(query.kindToken)) {
+    gvrs = ["v1/pods"];
+  } else {
+    if (index === null) return [];
+    gvrs = resolveResource(index, query.kindToken)
+      .slice(0, GOTO_MAX_KIND_MATCHES)
+      .map((entry) => entry.key);
+  }
+  const out: ObjectListRequest[] = [];
+  const seen = new Set<string>();
+  for (const gvr of gvrs) {
+    const info = index?.byKey.get(gvr)?.info;
+    const request: ObjectListRequest =
+      info !== undefined && !info.namespaced
+        ? { gvr, namespace: null, allNamespaces: false }
+        : { gvr, namespace: scope.namespace, allNamespaces: scope.allNamespaces };
+    const key = objectListKey(request);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(request);
+  }
+  return out;
 }
 
 export function nextObjectLoads(
@@ -192,23 +323,60 @@ export function nextObjectLoads(
   loads: ObjectLoads,
   started: number,
 ): ObjectListRequest[] {
-  void wanted;
-  void loads;
-  void started;
-  return [];
+  let inFlight = 0;
+  const loadingGvrs = new Set<string>();
+  for (const load of loads.values()) {
+    if (load.state === "loading") {
+      inFlight += 1;
+      loadingGvrs.add(load.request.gvr);
+    }
+  }
+  const out: ObjectListRequest[] = [];
+  const chosenGvrs = new Set<string>();
+  for (const request of wanted) {
+    if (inFlight + out.length >= GOTO_MAX_IN_FLIGHT) break;
+    if (started + out.length >= GOTO_MAX_LISTS) break;
+    if (loads.has(objectListKey(request))) continue;
+    if (loadingGvrs.has(request.gvr) || chosenGvrs.has(request.gvr)) continue;
+    out.push(request);
+    chosenGvrs.add(request.gvr);
+  }
+  return out;
 }
 
 export function objectsFromTablePage(
   page: ResourceTablePage,
   expect: { clusterId: string; gvr: string },
 ): ObjectList | null {
-  void page;
-  void expect;
-  return null;
+  if (page.clusterId !== expect.clusterId || page.gvr !== expect.gvr) return null;
+  // UXR-21: a Secret's cells are NEVER read — names only.
+  let statusIndex = -1;
+  if (page.gvr !== SECRETS_GVR) {
+    const names = page.columns.map((c) => c.name.toLowerCase());
+    statusIndex = names.indexOf("status");
+    if (statusIndex === -1) statusIndex = names.indexOf("phase");
+    if (statusIndex === -1) statusIndex = names.indexOf("ready");
+  }
+  const entries: ObjectEntry[] = page.rows.slice(0, GOTO_PAGE_LIMIT).map((row) => ({
+    gvr: page.gvr,
+    namespace: row.namespace,
+    name: row.name,
+    status: statusIndex >= 0 ? (row.cells[statusIndex] ?? "") : "",
+  }));
+  return {
+    entries,
+    truncated: page.continueToken !== null || page.truncatedRows || page.rows.length > GOTO_PAGE_LIMIT,
+  };
 }
 
 export function objectsFromPods(rows: readonly PodRow[], namespace: string | null): ObjectList {
-  void rows;
-  void namespace;
-  return { entries: [], truncated: false };
+  const matched =
+    namespace === null || namespace === "*" ? rows : rows.filter((row) => row.namespace === namespace);
+  const entries: ObjectEntry[] = matched.slice(0, GOTO_PAGE_LIMIT).map((row) => ({
+    gvr: "v1/pods",
+    namespace: row.namespace,
+    name: row.name,
+    status: row.status,
+  }));
+  return { entries, truncated: matched.length > GOTO_PAGE_LIMIT };
 }

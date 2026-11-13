@@ -32,6 +32,7 @@
  *   cluster A never shows — nor opens — on cluster B): `pinned` in pin
  *   order; `recent` newest first WITHOUT entries that are pinned.
  */
+import type { CommandArgs } from "./schema";
 import type { PaletteRequest } from "./palette";
 
 export const RECENT_LIMIT = 8;
@@ -52,27 +53,89 @@ export type RecentView = { pinned: readonly RecentEntry[]; recent: readonly Rece
 export const EMPTY_RECENT: RecentState = { recent: [], pinned: [] };
 
 // ---------------------------------------------------------------------------
-// Stubs (CS-16b [red]) — the implementer replaces every body below.
+// Implementation (CS-16b).
 // ---------------------------------------------------------------------------
 
+/** String arg of a validated request (`CommandArgs` values are string|boolean). */
+function argOf(args: CommandArgs, key: string): string | undefined {
+  const value = args[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+/** Collision-free key: `[id, [[k, v]… sorted by k]]` — arg order irrelevant. */
+function entryKey(request: PaletteRequest): string {
+  const pairs = Object.keys(request.args)
+    .sort()
+    .map((k): [string, string | boolean] => [k, request.args[k]]);
+  return JSON.stringify([request.id, pairs]);
+}
+
 export function recentEntryOf(request: PaletteRequest, clusterId: string): RecentEntry | null {
-  void request;
-  void clusterId;
-  return null;
+  let label: string;
+  let detail: string;
+  if (request.id === "view.showWorkloads") {
+    const ns = argOf(request.args, "namespace");
+    label = "Pods";
+    detail = ns === undefined ? "current namespace" : ns === "*" ? "all namespaces" : ns;
+  } else if (request.id === "view.showResource") {
+    const gvr = argOf(request.args, "gvr");
+    if (gvr === undefined) return null;
+    const resource = gvr.split("/").pop() ?? gvr;
+    const select = argOf(request.args, "select");
+    const ns = argOf(request.args, "namespace");
+    label = select ?? resource;
+    const parts: string[] = [];
+    if (select !== undefined) parts.push(resource);
+    if (ns !== undefined) parts.push(ns === "*" ? "all namespaces" : ns);
+    detail = parts.join(" · ");
+  } else if (request.id === "resource.openInspector") {
+    const ns = argOf(request.args, "namespace");
+    const name = argOf(request.args, "name");
+    if (ns === undefined || name === undefined) return null;
+    label = name;
+    detail = `pods · ${ns}`;
+  } else if (request.id === "workbench.switchNamespace") {
+    const ns = argOf(request.args, "namespace");
+    if (ns === undefined) return null;
+    label = ns === "*" ? "All namespaces" : ns;
+    detail = "namespace";
+  } else {
+    return null;
+  }
+  return {
+    clusterId,
+    key: entryKey(request),
+    label,
+    detail,
+    request: { id: request.id, args: { ...request.args } },
+  };
 }
 
 export function recordRecent(state: RecentState, entry: RecentEntry): RecentState {
-  void entry;
-  return state;
+  const rest = state.recent.filter((e) => e.clusterId !== entry.clusterId || e.key !== entry.key);
+  // Newest first; drop only the OLDEST entries of this cluster beyond the cap.
+  let count = 0;
+  const recent = [entry, ...rest].filter((e) => {
+    if (e.clusterId !== entry.clusterId) return true;
+    count += 1;
+    return count <= RECENT_LIMIT;
+  });
+  return { recent, pinned: state.pinned };
 }
 
 export function togglePinned(state: RecentState, entry: RecentEntry): RecentState {
-  void entry;
-  return state;
+  const index = state.pinned.findIndex((e) => e.clusterId === entry.clusterId && e.key === entry.key);
+  if (index >= 0) {
+    return { recent: state.recent, pinned: state.pinned.filter((_, i) => i !== index) };
+  }
+  const count = state.pinned.filter((e) => e.clusterId === entry.clusterId).length;
+  if (count >= PINNED_LIMIT) return state;
+  return { recent: state.recent, pinned: [...state.pinned, entry] };
 }
 
 export function recentFor(state: RecentState, clusterId: string): RecentView {
-  void state;
-  void clusterId;
-  return { pinned: [], recent: [] };
+  const pinned = state.pinned.filter((e) => e.clusterId === clusterId);
+  const pinnedKeys = new Set(pinned.map((e) => e.key));
+  const recent = state.recent.filter((e) => e.clusterId === clusterId && !pinnedKeys.has(e.key));
+  return { pinned, recent };
 }

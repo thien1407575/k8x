@@ -21,7 +21,7 @@
  * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md.
  */
 
-import type { ObjectQuery } from "./goto";
+import { isGvrLike, parseGoto, type ObjectQuery } from "./goto";
 
 export const MAX_JUMP_LEN = 256;
 
@@ -74,10 +74,13 @@ export function parseJump(text: string): JumpAst | null {
     if (/\s/.test(rest)) return { kind: "error", message: "expected one namespace" };
     return { kind: "namespace", name: rest };
   }
-  // CS-16b [red] stub: the implementer replaces this branch with
-  // `parseGoto(body, "jump")` (see the contract above).
-  if (rest !== "") {
-    return { kind: "error", message: "object names after a kind are not supported yet" };
+  // CS-16b: a bare kind token (no `/`, or a gvr key) stays a CS-16a resource
+  // jump; everything else goes through the shared go-to grammar.
+  if (rest === "" && (!head.includes("/") || isGvrLike(head))) {
+    return { kind: "resource", token: head };
   }
-  return { kind: "resource", token: head };
+  const parsed = parseGoto(body, "jump");
+  if (parsed === null) return { kind: "resource", token: head };
+  if (parsed.ok) return { kind: "object", query: parsed.query };
+  return { kind: "error", message: parsed.message };
 }
