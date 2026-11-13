@@ -99,7 +99,11 @@ describe("DEFAULT_KEYBINDINGS (frozen P1 table)", () => {
       expect(parseWhen(b.when), b.key).not.toBeNull();
       const desc = COMMANDS.find((c) => c.id === b.command);
       expect(desc).toBeDefined();
-      if (desc) expect(validateArgs(desc.args, b.args).ok, b.key).toBe(true);
+      // Global bindings dispatch with their fixed args. View-handled row keys
+      // (enter/d/l) get {namespace,name} from the selected row at dispatch
+      // time, so they carry no fixed args (architect ruling, CS-16a).
+      if (desc && b.handledBy === "global") expect(validateArgs(desc.args, b.args).ok, b.key).toBe(true);
+      if (b.handledBy === "view") expect(b.args, b.key).toBeUndefined();
     }
   });
 
