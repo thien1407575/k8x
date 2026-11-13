@@ -75,6 +75,13 @@ export const NAMESPACE_ARG_PATTERN = "^(\\*|[a-z0-9]([-a-z0-9]*[a-z0-9])?)$";
 /** DNS-1123 subdomain (object name), ≤ 253. */
 export const DNS1123_SUBDOMAIN_PATTERN =
   "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$";
+/**
+ * Object name to SELECT in a listed table (CS-16b `view.showResource
+ * {select}`): any text without `/` or C0/C1 control characters (≤ 253 via
+ * `maxLength`) — RBAC names like `system:controller:x` are valid objects.
+ * Only ever compared with listed row names, never put into a request path.
+ */
+export const OBJECT_NAME_PATTERN = "^[^/\\u0000-\\u001f\\u007f-\\u009f]+$";
 /** Kubeconfig context name: any text without C0/C1 control characters. */
 export const CONTEXT_NAME_PATTERN = "^[^\\u0000-\\u001f\\u007f-\\u009f]+$";
 /** `gvrKey` shape (`v1/pods`, `apps/v1/deployments`); handlers re-check with `parseGvrKey`. */

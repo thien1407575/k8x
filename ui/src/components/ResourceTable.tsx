@@ -97,6 +97,21 @@
  * key or after `ROW_HINT_MS`. Click on a row selects it and focuses the grid.
  * Selection is keyed by `rowKey`, reconciled when rows change
  * (`reconcileSelection`).
+ *
+ * ## Go-to select (CS-16b — openspec/changes/cs-16b-resource-goto/design.md
+ * §ResourceTable; tests `ResourceTable.select.test.tsx`)
+ * Optional prop `select: TableSelect | null` (absent/null ⇒ CS-13a-2
+ * behavior, no extra DOM). A `token` is PENDING until applied once in this
+ * mount; a new `token` makes it pending again. While pending, whenever the
+ * displayed rows change: the FIRST displayed row with `row.name ===
+ * select.name` and (`select.namespace === null` or `row.namespace ===
+ * select.namespace`) becomes the selected row, is scrolled into view, and
+ * `resource-scroll` receives focus — then the token is applied. While
+ * pending and NOT found once loading has settled (`phase === "ready"`,
+ * nothing pending, no auto-page wanted) → `resource-select-missing` (role
+ * "status", text `<name> is not in the loaded rows`) placed right before
+ * the body; it disappears when the token is applied (e.g. after Load more
+ * / Refresh brings the row) or `select` changes. The name renders as text.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
@@ -143,7 +158,16 @@ export type ResourceTableProps = {
   viewportHeight?: number;
   /** Clock for freshness / `age` filters; default `Date.now`. */
   now?: () => number;
+  /** CS-16b — row to select once listed (go-to object). */
+  select?: TableSelect | null;
 };
+
+/**
+ * CS-16b go-to target row. `namespace: null` = any namespace (cluster-scoped
+ * kinds, or a table pinned to all namespaces). `token` changes per request so
+ * re-running the same go-to on an already-open tab selects again.
+ */
+export type TableSelect = { namespace: string | null; name: string; token: number };
 
 /** Row height (px) — PodsTable's compact density. */
 const ROW_SIZE = 30;

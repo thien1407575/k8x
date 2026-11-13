@@ -31,6 +31,7 @@ import {
   EMPTY_ARGS,
   GVR_KEY_PATTERN,
   NAMESPACE_ARG_PATTERN,
+  OBJECT_NAME_PATTERN,
   PALETTE_TEXT_PATTERN,
   validateArgs,
   type ArgsSchema,
@@ -122,7 +123,14 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     agentAllowed: true,
     args: {
       type: "object",
-      properties: { text: { type: "string", maxLength: 256, pattern: PALETTE_TEXT_PATTERN } },
+      properties: {
+        text: { type: "string", maxLength: 256, pattern: PALETTE_TEXT_PATTERN },
+        // CS-16b palette scope (breadcrumb: change one level, keep the
+        // others): `namespace` — kind items open there; `gvr` — `:ns` items
+        // reopen that kind. UI navigation only, never a cluster.
+        namespace: NAMESPACE_PROP,
+        gvr: { type: "string", minLength: 3, maxLength: 317, pattern: GVR_KEY_PATTERN },
+      },
       required: [],
       additionalProperties: false,
     },
@@ -272,6 +280,9 @@ export const COMMANDS: readonly CommandDescriptor[] = [
       properties: {
         gvr: { type: "string", minLength: 3, maxLength: 317, pattern: GVR_KEY_PATTERN },
         namespace: NAMESPACE_PROP,
+        // CS-16b go-to: select this object's row once the table lists it
+        // (`v1/pods` ⇒ the pod's inspector). Never sent to Rust.
+        select: { type: "string", minLength: 1, maxLength: 253, pattern: OBJECT_NAME_PATTERN },
       },
       required: ["gvr"],
       additionalProperties: false,

@@ -1,0 +1,96 @@
+# CS-16b — Tasks
+
+> Gate (DECISIONS #28): trước khi code phải có `feature.md` + `ui-ux.md` (chạm `ui/`) và `design-review.md` `VERDICT: APPROVED` khớp SHA. Planner KHÔNG viết các file đó; `ai/oc/*` KHÔNG được tạo/sửa `design-review.md`.
+
+**Implementer:** OpenCode (Zone C). **Escalation:** Sonnet (subagent `implementer`) sau 2 lần CI đỏ, hoặc khi điều phối bất đồng bộ của `CommandPalette.tsx` / bước nối `App.tsx` làm vỡ test `App.*.test.tsx` cũ. Branch `ai/oc/cs-16b-resource-goto` (base `4cfccc3`).
+
+## Allowed files (exact)
+
+UI (Zone C) — implement thân hàm theo header; **không** đổi chữ ký, type export, hằng số, test id, header hợp đồng (đã chốt ở commit `[red]`). Được thêm helper/import **không export**.
+- `ui/src/lib/commands/goto.ts` (mới — mọi thân hàm trừ `objectListKey` đã implement)
+- `ui/src/lib/commands/recent.ts` (mới)
+- `ui/src/lib/commands/breadcrumb.ts` (mới)
+- `ui/src/lib/commands/jump.ts` — **chỉ** nhánh CS-16b của `parseJump` (thay stub "object names…" bằng `parseGoto(body, "jump")` + quy tắc head có `/`); nhánh ctx/ns/resource giữ nguyên
+- `ui/src/lib/commands/palette.ts` — `objectQueryOf`, `objectWanted`, `paletteNeeds` (biến thể `object` ⇒ kinds), và phần CS-16b của `paletteItems` (helper private); không đổi hành vi CS-16a khi field mới vắng mặt
+- `ui/src/components/palette/CommandPalette.tsx` — phần "CS-16b additions" của header (loader object, debounce, fan-out, Ctrl/Cmd+Enter, truyền `recent`/`scope`/`objectsCapped`)
+- `ui/src/components/shell/Breadcrumb.tsx` (mới)
+- `ui/src/components/ResourceTable.tsx` — **chỉ** phần "Go-to select" (prop `select`, `resource-select-missing`); mọi hành vi CS-13a-2 giữ nguyên
+- `ui/src/App.tsx` — **chỉ** design.md §"App wiring" 1–8
+- `ui/src/index.css` — chỉ token nếu thật cần (không hex)
+- `openspec/changes/cs-16b-resource-goto/**` — evidence + tick checkbox (**không** sửa design/frozen interfaces)
+
+Planner / design-gate scope (không phải implementer): `docs/vi/TASKS.md` (hàng CS-16), `docs/vi/design/ui-shell.md` §22, `docs/vi/design/ipc-contract.md` §23, `ui/src/lib/commands/registry.ts` + `schema.ts` (arg additive — **đã chốt ở `[red]`**, implementer không sửa), `feature.md` + `ui-ux.md` (designer), `design-review.md` (Claude).
+
+READ-ONLY (acceptance tests + fixtures — không sửa, không skip; test-integrity chặn):
+- Mới: `ui/src/lib/commands/{goto,recent,breadcrumb,jump.goto,palette.goto,registry.goto}.test.ts`, `ui/src/components/palette/CommandPalette.goto.test.tsx`, `ui/src/components/shell/Breadcrumb.test.tsx`, `ui/src/components/ResourceTable.select.test.tsx`, `ui/src/App.goto.test.tsx`
+- Supersede đã làm ở `[red]` (design.md S1/S2): `ui/src/lib/commands/jump.test.ts`, `ui/src/lib/commands/palette.test.ts` — **không sửa thêm**
+- Mọi `ui/src/**/*.test.ts(x)` cũ khác (đặc biệt `App.palette.test.tsx`, `App.resources.test.tsx`, `App.shell*.test.tsx`, `App.test.tsx`, `App.inspector.test.tsx`, `App.logs.test.tsx`, `CommandPalette.test.tsx`, `ResourceTable.test.tsx`, `registry.test.ts`, `keybindings.test.ts`, `cheatsheet.test.ts`) — phải xanh **không sửa**
+- `ui/src/lib/discovery/fixtures.ts`, `ui/src/lib/mock-data.ts`
+
+FORBIDDEN:
+- Zone A (mọi path trong `zones.toml` [zone_a], gồm `docs/agent/**`); mọi file Rust / `crates/**`; `ui/src/lib/bindings.ts`; `ui/package.json` / lockfile (không dependency mới).
+- `ui/src/lib/api.ts` (dùng lại `listResourceTable` / `discoverResources` — **không IPC mới**; nếu thấy cần IPC ⇒ dừng, escalate: Zone B, change riêng).
+- `ui/src/lib/commands/{registry,schema,when,keybindings,cheatsheet}.ts` (registry/schema đã chốt ở `[red]`; không lệnh/phím/when mới), `ui/src/lib/discovery/**` (chỉ gọi), `ui/src/lib/shell/**` (không action shell mới), `ui/src/lib/filter/**`, `ui/src/lib/table/**`, `ui/src/lib/liveStore.ts`, `ui/src/components/{PodsTable,PodsUsageTable,ContextPicker,FilterBar}.tsx`, `ui/src/components/{inspector,logs}/**`, `ui/src/components/palette/CheatSheet.tsx`, `ui/src/components/shell/TabStrip.tsx`.
+
+## Steps
+
+- [x] 1. Planner: acceptance tests + stub (đỏ) + docs + supersede S1/S2 — commit `[red]` trên branch này
+- [ ] 2. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [ ] 3. `goto.ts` → `pnpm -C ui exec vitest run src/lib/commands/goto.test.ts` xanh
+- [ ] 4. `recent.ts`, `breadcrumb.ts` → `recent.test.ts`, `breadcrumb.test.ts` xanh
+- [ ] 5. `jump.ts` → `jump.test.ts` + `jump.goto.test.ts` xanh
+- [ ] 6. `palette.ts` → `palette.test.ts` + `palette.goto.test.ts` xanh
+- [ ] 7. `CommandPalette.tsx` → `CommandPalette.test.tsx` + `CommandPalette.goto.test.tsx` xanh
+- [ ] 8. `Breadcrumb.tsx`, `ResourceTable.tsx` (`select`) → `Breadcrumb.test.tsx`, `ResourceTable.test.tsx` + `ResourceTable.select.test.tsx` xanh
+- [ ] 9. `App.tsx` nối dây (§App wiring) → `App.goto` xanh **và** toàn bộ `App.*.test.tsx` cũ xanh không sửa
+- [ ] 10. `just ui-check` · `BASE_REF=4cfccc3 just guard` (zoneA = 0, zoneB = 0, test-integrity OK) · `just check` (không đổi Rust — phải xanh)
+- [ ] 11. Evidence EVD-cs-16b-1 (log thật) + EVD-cs-16b-2 (`deferred (pre-demo)`, DECISIONS #32)
+- [ ] 12. Claude review (+ `security-reviewer` nếu diff rời Zone C hoặc đụng registry ngoài arg đã chốt)
+
+## Verification
+
+```
+pnpm -C ui exec vitest run src/lib/commands src/components/palette src/components/shell src/components/ResourceTable src/App.goto.test.tsx
+pnpm -C ui exec vitest run src/App                       # mọi test App cũ phải xanh
+just ui-check && BASE_REF=4cfccc3 just guard
+just check                                               # không đổi Rust; CARGO_BUILD_JOBS=2
+```
+Không có `just it` mới (không Rust, không IPC mới).
+
+## Trạng thái test lúc commit `[red]` (đo thật — vitest)
+
+| File | Test | Với stub |
+|---|---|---|
+| `ui/src/lib/commands/goto.test.ts` | 28 | **đỏ 25**; xanh 3 (hằng số frozen; list rỗng cho query ngắn/exact/không ns; trang lạ ⇒ null) |
+| `ui/src/lib/commands/recent.test.ts` | 8 | **đỏ 7**; xanh 1 (picker/context không ghi) |
+| `ui/src/lib/commands/breadcrumb.test.ts` | 7 | **đỏ 6**; xanh 1 (không window ⇒ `[]`) |
+| `ui/src/lib/commands/jump.goto.test.ts` | 4 | **đỏ 3**; xanh 1 (kind trần / gvr key giữ CS-16a) |
+| `ui/src/lib/commands/palette.goto.test.ts` | 25 | **đỏ 22**; xanh 3 (object search tắt = CS-16a; chưa connect; recent chỉ khi text rỗng + connect) |
+| `ui/src/lib/commands/registry.goto.test.ts` | 4 | xanh 4 (descriptor frozen đã commit) |
+| `ui/src/components/palette/CommandPalette.goto.test.tsx` | 11 | **đỏ 9**; xanh 2 (không `loadObjects` = CS-16a; đóng trước debounce ⇒ 0 load) |
+| `ui/src/components/shell/Breadcrumb.test.tsx` | 4 | **đỏ 3**; xanh 1 (không crumb ⇒ null) |
+| `ui/src/components/ResourceTable.select.test.tsx` | 7 | **đỏ 6**; xanh 1 (không `select` ⇒ không đổi gì) |
+| `ui/src/App.goto.test.tsx` | 13 | **đỏ 13** |
+| `ui/src/lib/commands/jump.test.ts` (S1) | 7 | **đỏ 1** (khẳng định đã supersede); xanh 6 |
+| `ui/src/lib/commands/palette.test.ts` (S2) | 24 | xanh 24 |
+| Toàn bộ test UI cũ khác | 819 | xanh, phải giữ xanh |
+
+Tổng mới: **111 test (94 đỏ, 17 xanh guard)** + S1 đỏ 1. Không có reference implementation commit (planner không implement logic chính).
+
+## Constraints
+
+- Không `throw` ra khỏi render/effect/handler/loader path; lỗi loader thành state (`error` với `reason` của IpcError hoặc "request failed") — tương đương no-`unwrap`/`panic!`.
+- Không `console.*`; không log query/tên object/selector; không `dangerouslySetInnerHTML`; không `eval`/`new Function`; `new RegExp` chỉ từ `pattern` descriptor (đã có) — grammar go-to không dựng regex từ input.
+- UXR-10: 1 trang `GOTO_PAGE_LIMIT` (200)/list, không theo `continue`; ≤ 3 in-flight; ≤ 1 in-flight/kind; ≤ 18 list/lần mở palette; đổi tên không request; debounce 150 ms; unmount huỷ timer + bỏ kết quả.
+- Secret: không nằm trong `GOTO_KINDS`; ô Table của Secret **không bao giờ** được đọc; không gọi API đọc data.
+- DECISIONS #34: không lệnh/arg mới mang cluster/context/kubeconfig; `switchContext` chỉ do user (palette/menu); `parseGoto` từ chối mọi cờ ngoài `-n`/`--namespace`/`-A`/`--all-namespaces`.
+- Màu qua token (eslint C1); mọi phần tử tương tác dùng được 100% bằng bàn phím; chuỗi cluster render text-only.
+- Không IPC mới, không đổi `lib/api.ts`, không đổi keybinding/when, không lệnh registry mới.
+
+## Definition of Done
+
+- [ ] Toàn bộ acceptance test mới xanh **không sửa test**; S1/S2 xanh; mọi test UI cũ khác xanh không sửa (111 + 850)
+- [ ] `just ui-check` + `BASE_REF=4cfccc3 just guard` xanh (zoneA = 0, zoneB = 0; test-integrity OK); `just check` xanh
+- [ ] Không dependency mới; không chạm file ngoài danh sách
+- [ ] Không request `pods` khi tab Pods live phủ scope (cache); Secret không lộ ô (test App)
+- [ ] Evidence EVD-cs-16b-1 (log) + EVD-cs-16b-2 (deferred pre-demo); PR template (Zone C, AI disclosure)

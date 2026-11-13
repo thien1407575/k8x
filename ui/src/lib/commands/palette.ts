@@ -6,15 +6,19 @@
  *   `>` → command mode (registry commands)
  *   `:` → jump mode (`jump.ts`: `:po`, `:<kind>`, `:ctx`, `:ns`)
  *   else → kinds mode (`workbench.quickOpen`, Ctrl+P): resource TYPES from
- *          discovery (`searchKinds`, CS-13a-1). Object hits (go-to resource,
- *          pasted `kind/name -n ns`) are CS-16b.
+ *          discovery (`searchKinds`, CS-13a-1) + (CS-16b) OBJECTS: go-to by
+ *          name, `<kind> <name>`, `-n`/`-A`, pasted `kind/name` and
+ *          `ctx/ns/kind/name` (grammar: goto.ts); recent + pinned on empty.
  *
  * Items are data only; the component renders them as text (ui-shell §9 —
- * context / namespace / kind names are untrusted cluster data).
- * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md.
+ * context / namespace / kind / object names are untrusted cluster data).
+ * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md;
+ * CS-16b additions: openspec/changes/cs-16b-resource-goto/design.md §palette.ts.
  */
 import { searchKinds, type KindIndex } from "../discovery/kinds";
+import type { ObjectListRequest, ObjectLoads, ObjectQuery } from "./goto";
 import { parseJump } from "./jump";
+import type { RecentView } from "./recent";
 import { keybindingLabel, type Keybinding } from "./keybindings";
 import type { CommandDescriptor, CommandId } from "./registry";
 import {
@@ -44,6 +48,13 @@ export type KindsState =
 
 export type PaletteRequest = { id: CommandId; args: CommandArgs };
 
+/**
+ * CS-16b palette scope (breadcrumb → `workbench.showPalette {namespace?,
+ * gvr?}`): `namespace` = where kind items open (and the object-search
+ * default namespace); `gvr` = the kind that `:ns` items reopen.
+ */
+export type PaletteScope = { namespace: string | null; gvr: string | null };
+
 export type PaletteItem = {
   /** Unique within one list. */
   key: string;
@@ -69,6 +80,23 @@ export type PaletteInput = {
   currentNamespace: string | null;
   namespaces: NamespaceList;
   kinds: KindsState;
+  /**
+   * CS-16b — object lists loaded so far (CommandPalette). `undefined` =
+   * object search OFF: bare words behave exactly as in CS-16a; other
+   * object queries show one inert `objects:off` item (exact pasted forms
+   * still work — they need no list).
+   */
+  objects?: ObjectLoads;
+  /**
+   * CS-16b — `true` once this opening started `GOTO_MAX_LISTS` lists:
+   * wanted lists that were never started show `objects:capped` instead of
+   * `objects:loading`.
+   */
+  objectsCapped?: boolean;
+  /** CS-16b — pinned + recent of the window cluster, shown on empty text. */
+  recent?: RecentView;
+  /** CS-16b — breadcrumb scope; absent / null = CS-16a behavior. */
+  scope?: PaletteScope | null;
 };
 
 /** Mode of `text` (leading whitespace ignored). */
@@ -82,7 +110,8 @@ export function paletteMode(text: string): PaletteMode {
 /**
  * Which lazy loaders the current text needs: `namespaces` in `:ns` jump
  * mode; `kinds` in kinds mode and in `:<resource>` jump mode (including
- * pod aliases). Loaders run at most once per palette opening (component).
+ * pod aliases) and (CS-16b) in `object` jump mode. Loaders run at most once
+ * per palette opening (component). Object lists: see `objectWanted`.
  */
 export function paletteNeeds(text: string): { namespaces: boolean; kinds: boolean } {
   const mode = paletteMode(text);
@@ -93,6 +122,31 @@ export function paletteNeeds(text: string): { namespaces: boolean; kinds: boolea
     if (ast !== null && ast.kind === "resource") return { namespaces: false, kinds: true };
   }
   return { namespaces: false, kinds: false };
+}
+
+/**
+ * CS-16b — the object query of `text`: jump mode → the `object` variant of
+ * `parseJump` (anything else → `null`); kinds mode → `parseGoto(text,
+ * "plain")` when ok (`null` / error → `null`; errors are rendered by
+ * `paletteItems`); command mode → `null`.
+ */
+export function objectQueryOf(text: string): ObjectQuery | null {
+  void text;
+  return null;
+}
+
+/**
+ * CS-16b — the object lists the text needs; CommandPalette starts them and
+ * `paletteItems` reads them back from `objects`. = `objectRequests(query,
+ * kinds.state === "ok" ? kinds.index : null, scope?.namespace ??
+ * currentNamespace)` for `query = objectQueryOf(text)`; `[]` when the query
+ * is `null`.
+ */
+export function objectWanted(
+  input: Pick<PaletteInput, "text" | "kinds" | "currentNamespace" | "scope">,
+): ObjectListRequest[] {
+  void input;
+  return [];
 }
 
 /**
@@ -142,6 +196,21 @@ export function fuzzyScore(query: string, candidate: string): number | null {
  *    ⇒ `view.showResource {gvr}` (+ `namespace: "*"` for cluster-scoped);
  *    label = entry label, detail `<group/version | version> · namespaced|cluster`;
  *    status item for loading / error / no match.
+ *
+ * CS-16b (full table: design.md §Palette items; tests palette.goto.test.ts):
+ *  - kinds mode, empty text, connected, `recent` given → pinned items
+ *    (`pin:<entry.key>`, detail `pinned · <detail>`) then recent items
+ *    (`recent:<entry.key>`) BEFORE the CS-16a kinds list.
+ *  - exact (pasted) object query → direct `goto:<gvr>` items (or the
+ *    context-switch item / an inert reason); no kinds list.
+ *  - bare word, object search on, name ≥ `GOTO_MIN_QUERY` → ≤
+ *    `GOTO_KIND_HITS` kind items, then object hits `obj:<[gvr,ns,name]>`,
+ *    then status rows. A bare word otherwise → exactly CS-16a.
+ *  - other object queries → object hits + status rows (`objects:off` when
+ *    `objects` is undefined).
+ *  - `scope.gvr` re-targets `:ns` items to `view.showResource {gvr,
+ *    namespace}` (not for `v1/pods`); `scope.namespace` is added to kind
+ *    items of namespaced kinds (pods → `view.showWorkloads {namespace}`).
  */
 export function paletteItems(input: PaletteInput): PaletteItem[] {
   const mode = paletteMode(input.text);
@@ -233,6 +302,8 @@ function jumpItems(input: PaletteInput): PaletteItem[] {
   if (ast.kind === "error") return [inert("error", ast.message)];
   if (ast.kind === "context") return contextItems(input, ast.name ?? "");
   if (ast.kind === "namespace") return namespaceItems(input, ast.name ?? "");
+  // CS-16b [red] stub: object jumps render nothing until implemented.
+  if (ast.kind === "object") return [];
   return kindItems(input, ast.token);
 }
 

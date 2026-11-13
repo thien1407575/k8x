@@ -1,0 +1,77 @@
+/**
+ * CS-16b acceptance — additive args of the frozen catalog (DECISIONS #33/#34;
+ * openspec/changes/cs-16b-resource-goto/design.md §Registry).
+ * `view.showResource {select?}`, `workbench.showPalette {namespace?, gvr?}`;
+ * no new command, no cluster/context argument, agent rules unchanged.
+ */
+import { describe, expect, it, vi } from "vitest";
+import { COMMANDS, COMMAND_IDS, createCommandRegistry } from "./registry";
+import { validateArgs } from "./schema";
+
+const desc = (id: string) => {
+  const d = COMMANDS.find((c) => c.id === id);
+  if (d === undefined) throw new Error(id);
+  return d;
+};
+const CONNECTED = { clusterConnected: true, hasTabs: true };
+
+describe("catalog after CS-16b", () => {
+  it("adds no command and keeps switchContext the only agent-forbidden one", () => {
+    expect(COMMAND_IDS).toHaveLength(18);
+    expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual(["workbench.switchContext"]);
+    for (const c of COMMANDS) {
+      for (const k of ["clusterId", "cluster", "context", "kubeconfig"]) {
+        if (c.id === "workbench.switchContext" && k === "context") continue;
+        expect(Object.keys(c.args.properties), `${c.id}.${k}`).not.toContain(k);
+      }
+    }
+  });
+
+  it("view.showResource accepts an optional select (object name, no slash/control)", () => {
+    const args = desc("view.showResource").args;
+    expect(validateArgs(args, { gvr: "apps/v1/deployments", namespace: "checkout", select: "payments" })).toEqual({
+      ok: true,
+      value: { gvr: "apps/v1/deployments", namespace: "checkout", select: "payments" },
+    });
+    expect(validateArgs(args, { gvr: "rbac.authorization.k8s.io/v1/clusterroles", select: "system:aggregate-to-admin" }).ok).toBe(true);
+    expect(validateArgs(args, { gvr: "v1/pods", select: "../etc" })).toEqual({
+      ok: false,
+      error: { path: "select", reason: "pattern" },
+    });
+    expect(validateArgs(args, { gvr: "v1/pods", select: "a\u0000b" })).toEqual({ ok: false, error: { path: "select", reason: "pattern" } });
+    expect(validateArgs(args, { gvr: "v1/pods", select: "" })).toEqual({ ok: false, error: { path: "select", reason: "tooShort" } });
+    expect(validateArgs(args, { gvr: "v1/pods", select: "a".repeat(254) })).toEqual({
+      ok: false,
+      error: { path: "select", reason: "tooLong" },
+    });
+  });
+
+  it("workbench.showPalette accepts an optional scope (namespace, gvr)", () => {
+    const args = desc("workbench.showPalette").args;
+    expect(validateArgs(args, { text: ":ns ", gvr: "apps/v1/deployments" }).ok).toBe(true);
+    expect(validateArgs(args, { text: "", namespace: "checkout" }).ok).toBe(true);
+    expect(validateArgs(args, { namespace: "*" }).ok).toBe(true);
+    expect(validateArgs(args, { namespace: "Bad_NS" })).toEqual({ ok: false, error: { path: "namespace", reason: "pattern" } });
+    expect(validateArgs(args, { gvr: "../x" })).toEqual({ ok: false, error: { path: "gvr", reason: "pattern" } });
+    expect(validateArgs(args, { context: "prod" })).toEqual({ ok: false, error: { path: null, reason: "unknownProperty" } });
+  });
+
+  it("an agent may go to an object but still never switch context", () => {
+    const reg = createCommandRegistry();
+    const show = vi.fn(() => ({ ok: true as const }));
+    const ctx = vi.fn(() => ({ ok: true as const }));
+    reg.setHandlers({ "view.showResource": show, "workbench.switchContext": ctx });
+    expect(
+      reg.dispatch(
+        { id: "view.showResource", args: { gvr: "apps/v1/deployments", namespace: "checkout", select: "payments" }, source: "agent" },
+        CONNECTED,
+      ).ok,
+    ).toBe(true);
+    expect(show).toHaveBeenCalledWith({ gvr: "apps/v1/deployments", namespace: "checkout", select: "payments" }, "agent");
+    const r = reg.dispatch({ id: "workbench.switchContext", args: {}, source: "agent" }, CONNECTED);
+    expect(r).toMatchObject({ ok: false, code: "agentForbidden" });
+    expect(ctx).not.toHaveBeenCalled();
+    // The breadcrumb is a user surface (`menu`): it may OPEN the context picker.
+    expect(reg.dispatch({ id: "workbench.switchContext", args: {}, source: "menu" }, CONNECTED).ok).toBe(true);
+  });
+});

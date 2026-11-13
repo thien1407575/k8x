@@ -133,10 +133,13 @@ describe("jump mode", () => {
     expect(items.every((i) => i.request === null)).toBe(true);
   });
 
+  // SUPERSEDED input by CS-16b (intentional — openspec/changes/cs-16b-resource-goto/
+  // design.md §"Intentional supersedes" S2): `:po nginx` is no longer a parser
+  // error; the same rule is asserted with an input that still is one.
   it("parser errors become one inert item", () => {
-    const items = paletteItems(input(":po nginx"));
+    const items = paletteItems(input(":ns a b"));
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ label: "object names after a kind are not supported yet", request: null, fill: null });
+    expect(items[0]).toMatchObject({ label: "expected one namespace", request: null, fill: null });
   });
 
   it(":ctx lists contexts, fuzzy-filtered, marking the current one", () => {

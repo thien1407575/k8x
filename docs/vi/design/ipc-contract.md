@@ -364,3 +364,12 @@ Chốt theo `openspec/changes/cs-13a-2-generic-table/design.md`. **Không đổi
 2. `resource_discover(clusterId, refresh=true)` chỉ được gọi khi `resource_list_table` trả `resource type not found` và user bấm "Refresh resource list" (bị chặn bởi nhịp 1 lần/10 s của §20.6), sau đó tải lại trang đầu đúng 1 lần. Mở bảng **không** gọi discovery.
 3. Lỗi hiển thị: `k8s` 403 ⇒ "Forbidden — cannot list <resource>" + `reason`/`hint` nguyên văn; 410 ⇒ giữ hàng + Reload; 400/`BadRequest` ⇒ dưới ô filter; lỗi không phải IpcError ⇒ "request failed" (không bao giờ hiện `Error.message`).
 4. Describe/YAML/events cho kind generic **cần IPC mới** (đọc object untrusted, mask Secret — UXR-21) ⇒ **Zone B**, change riêng; chưa có ở CS-13a-2.
+
+## 23. Cập nhật CS-16b — go-to object (Claude planner, 2026-11-13)
+
+Chốt theo `openspec/changes/cs-16b-resource-goto/design.md`. **Không đổi IPC** (không command/event/type mới, `bindings.ts` không đổi):
+
+1. Index object của palette dùng `resource_list_table` (§18) với `{namespace | allNamespaces, labelSelector: null, fieldSelector: null, limit: 200, continueToken: null}` — **đúng 1 trang** mỗi (kind, scope), chỉ khi palette mở và có query; ≤ 3 request song song, ≤ 1/kind, ≤ 18/lần mở palette. Pods lấy từ watch đang chạy (`watch_pods`) khi tab Pods live phủ scope — 0 request.
+2. Chỉ dùng `rows[].name`, `rows[].namespace` và 1 ô trạng thái (cột `Status` / `Phase` / `Ready`) đã sanitize ở Rust; với `v1/secrets` **không đọc ô nào**. Trang có `clusterId`/`gvr` lệch bị bỏ.
+3. Lỗi hiển thị như §21/§22: chỉ `reason` của IpcError `k8s` hoặc "request failed" — không bao giờ `Error.message`.
+4. Registry (UI, không phải IPC — §21.3): `view.showResource` thêm `select` (chỉ so với tên hàng đã list, không bao giờ vào request); `workbench.showPalette` thêm `namespace`/`gvr`. Không tham số context/cluster/kubeconfig (DECISIONS #34) — chuẩn bị cho CS-20.

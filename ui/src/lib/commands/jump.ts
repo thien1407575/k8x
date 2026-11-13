@@ -10,11 +10,18 @@
  *
  * Head match is case-insensitive; the resource token is lowercased; the
  * context name keeps its case (kubeconfig names are case-sensitive).
- * Object names after a kind (`:po nginx`, `deploy/api`, `-n ns`) are
- * CS-16b — rejected here with an error. Text only; nothing is executed.
+ * Text only; nothing is executed.
+ *
+ * CS-16b (openspec/changes/cs-16b-resource-goto/design.md §jump.ts —
+ * INTENTIONAL SUPERSEDE of the CS-16a rule "object names after a kind are
+ * not supported yet"): `:<kind> <name>`, `:<kind> -n <ns> [name]`,
+ * `:<kind>/<name>`, `:<ctx>/<ns>/<kind>/<name>` → `object` (grammar =
+ * `parseGoto(body, "jump")` of goto.ts).
  * The future P2 CLI bar reuses this parser (no second grammar).
  * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md.
  */
+
+import type { ObjectQuery } from "./goto";
 
 export const MAX_JUMP_LEN = 256;
 
@@ -23,6 +30,7 @@ export type JumpAst =
   | { kind: "context"; name: string | null }
   | { kind: "namespace"; name: string | null }
   | { kind: "resource"; token: string }
+  | { kind: "object"; query: ObjectQuery }
   | { kind: "error"; message: string };
 
 /**
@@ -34,8 +42,10 @@ export type JumpAst =
  *  - head ∈ ctx aliases → `context`, `name` = rest or `null`;
  *  - head ∈ ns aliases → `namespace`, `name` = rest or `null`; rest with
  *    whitespace inside → error `expected one namespace`;
- *  - otherwise → `resource` with the lowercased head; any rest → error
- *    `object names after a kind are not supported yet`.
+ *  - otherwise, when there is no rest and the head has no `/` or
+ *    `isGvrLike(head)` → `resource` with the lowercased head (CS-16a);
+ *  - otherwise (CS-16b) → `parseGoto(body, "jump")`: ok → `object` with
+ *    its query; error → `error` with its message.
  * Error messages never contain the input text.
  */
 export function parseJump(text: string): JumpAst | null {
@@ -64,6 +74,8 @@ export function parseJump(text: string): JumpAst | null {
     if (/\s/.test(rest)) return { kind: "error", message: "expected one namespace" };
     return { kind: "namespace", name: rest };
   }
+  // CS-16b [red] stub: the implementer replaces this branch with
+  // `parseGoto(body, "jump")` (see the contract above).
   if (rest !== "") {
     return { kind: "error", message: "object names after a kind are not supported yet" };
   }
