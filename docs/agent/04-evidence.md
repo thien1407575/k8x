@@ -16,6 +16,8 @@ Full policy (ratified): `docs/vi/PRINCIPLES.md` §C. Summary of what YOU must pr
 
 No evidence → CI job `evidence-check` fails → no merge. Label `evidence:n/a` requires a written reason and human approval.
 
+> **Temporary waiver (DECISIONS #32, maintainer 2026-11-13):** until the **first demo build**, manual GUI evidence (screenshots/videos of the real app) is **not required** to merge into the integration branch `ai/cc/p1-integration`. Automated evidence (gate logs: `just check`, `just ui-check`, `just guard`, `just it` on kind) is still produced and committed. GUI EVD items are marked `deferred (pre-demo)` — not a finding, not a blocker — and are collected and captured before the demo / any PR to `main`.
+
 ## How to capture (automated first)
 
 1. **Storybook/Playwright (preferred, reproducible):**
