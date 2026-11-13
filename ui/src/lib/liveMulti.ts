@@ -56,8 +56,8 @@
  *   `allowLarge: true`.
  */
 import type { IpcError, WatchBatch } from "./api";
-import type { LiveState } from "./liveStore";
-import { initialLiveState } from "./liveStore";
+import type { LiveState, LiveStatus, PodEntry } from "./liveStore";
+import { applyBatch, initialLiveState, subscribe } from "./liveStore";
 
 /** UXR-10 threshold over the merged set (mirrors Rust `DEFAULT_LARGE_LIST_THRESHOLD`). */
 export const MERGED_LARGE_LIST_THRESHOLD = 2000;
@@ -105,22 +105,124 @@ export function subscribeMulti(
   clusterId: string,
   opened: readonly NsOpen[],
 ): MultiLiveState {
-  // STUB (CS-06b-2a [red]) — implementer: contract above.
-  void state;
-  void clusterId;
-  void opened;
-  return initialMultiState();
+  const sameCluster = state.clusterId === clusterId;
+  const parts = opened.map((open): NsPart => {
+    if ("error" in open) {
+      // Synchronous rejection (cap, invalid, …): a failed part, no subscription.
+      const failed: LiveStatus = { state: "failed", error: open.error };
+      return {
+        namespace: open.namespace,
+        live: { ...initialLiveState(), clusterId, status: failed },
+      };
+    }
+    // Same cluster → the namespace's committed rows stay (shown stale) until
+    // its own new resyncDone (CS-06 rule, per part).
+    const prev = sameCluster
+      ? state.parts.find((p) => p.namespace === open.namespace)
+      : undefined;
+    return {
+      namespace: open.namespace,
+      live: subscribe(prev ? prev.live : initialLiveState(), clusterId, open.subscriptionId),
+    };
+  });
+  return { clusterId, parts };
 }
 
 export function applyMultiBatch(state: MultiLiveState, batch: WatchBatch, now: number): MultiLiveState {
-  // STUB (CS-06b-2a [red]) — implementer: contract above.
-  void batch;
-  void now;
-  return state;
+  if (batch.clusterId !== state.clusterId) return state;
+  const idx = state.parts.findIndex((p) => p.live.subscriptionId === batch.subscriptionId);
+  if (idx < 0) return state; // unknown subscription — same reference
+  const part = state.parts[idx];
+  const live = applyBatch(part.live, batch, now);
+  if (live === part.live) return state; // dropped (stale seq) — same reference
+  const parts = state.parts.slice();
+  parts[idx] = { namespace: part.namespace, live };
+  return { clusterId: state.clusterId, parts };
+}
+
+/** Merged status — rules 1–8 of the file header (first match wins). */
+function mergedStatus(
+  parts: readonly NsPart[],
+  okParts: readonly NsPart[],
+  mergedCount: number,
+  allowLarge: boolean,
+  threshold: number,
+): LiveStatus {
+  // 1. A part tripped Rust's own gate → merged count = Σ (its tooLarge count,
+  //    or its committed rows for every other non-failed part).
+  if (okParts.some((p) => p.live.status.state === "tooLarge")) {
+    let count = 0;
+    for (const p of okParts) {
+      const st = p.live.status;
+      count += st.state === "tooLarge" ? st.count : p.live.rows.size;
+    }
+    return { state: "tooLarge", count, limit: allowLarge ? MERGED_HARD_MAX_ROWS : threshold };
+  }
+  // 2. UXR-10 over the MERGED set (each watch alone is gated by Rust).
+  if (!allowLarge && mergedCount > threshold) {
+    return { state: "tooLarge", count: mergedCount, limit: threshold };
+  }
+  // 3. Merged hard cap — even after "Load anyway".
+  if (mergedCount > MERGED_HARD_MAX_ROWS) {
+    return { state: "tooLarge", count: mergedCount, limit: MERGED_HARD_MAX_ROWS };
+  }
+  // 4. No parts → idle; every part failed → the FIRST failure.
+  if (parts.length === 0) return { state: "idle" };
+  if (okParts.length === 0) return parts[0].live.status;
+  // 5–7. syncing > reconnecting (max attempt) > live.
+  if (okParts.some((p) => p.live.status.state === "syncing")) return { state: "syncing" };
+  let attempt = 0;
+  let reconnecting = false;
+  for (const p of okParts) {
+    const st = p.live.status;
+    if (st.state === "reconnecting") {
+      reconnecting = true;
+      attempt = Math.max(attempt, st.attempt);
+    }
+  }
+  if (reconnecting) return { state: "reconnecting", attempt };
+  if (okParts.some((p) => p.live.status.state === "live")) return { state: "live" };
+  // 8. Otherwise stopped.
+  return { state: "stopped" };
 }
 
 export function multiView(state: MultiLiveState, opts: MultiViewOptions): MultiView {
-  // STUB (CS-06b-2a [red]) — implementer: contract above.
-  void opts;
-  return { live: { ...initialLiveState(), clusterId: state.clusterId }, failures: [] };
+  const threshold = opts.threshold ?? MERGED_LARGE_LIST_THRESHOLD;
+  const failures: NsFailure[] = [];
+  const okParts: NsPart[] = [];
+  for (const part of state.parts) {
+    const st = part.live.status;
+    if (st.state === "failed") failures.push({ namespace: part.namespace, error: st.error });
+    else okParts.push(part);
+  }
+
+  // Union of the committed rows of the non-failed parts, in part order;
+  // de-duplicated by uid (first part wins). Failed parts' rows leave the merge.
+  const rows = new Map<string, PodEntry>();
+  for (const part of okParts) {
+    for (const [uid, entry] of part.live.rows) {
+      if (!rows.has(uid)) rows.set(uid, entry);
+    }
+  }
+
+  // lastUpdate = max over ALL parts (failed ones included).
+  let lastUpdate: number | null = null;
+  for (const part of state.parts) {
+    const t = part.live.lastUpdate;
+    if (t !== null && (lastUpdate === null || t > lastUpdate)) lastUpdate = t;
+  }
+
+  return {
+    live: {
+      clusterId: state.clusterId,
+      subscriptionId: null,
+      rows,
+      staging: null,
+      synced: okParts.length > 0 && okParts.every((p) => p.live.synced),
+      status: mergedStatus(state.parts, okParts, rows.size, opts.allowLarge, threshold),
+      lastSeq: 0,
+      lastUpdate,
+    },
+    failures,
+  };
 }

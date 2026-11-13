@@ -70,13 +70,17 @@ export function initialLiveState(): LiveState {
 
 /** Build an entry from an `upsert` delta, stamping the delivery time. */
 function entryFrom(delta: Extract<PodDelta, { op: "upsert" }>, now: number): PodEntry {
-  return {
+  const entry: PodEntry = {
     uid: delta.uid,
     resourceVersion: delta.resourceVersion,
     createdAt: delta.createdAt ?? null,
     row: delta.row,
     receivedAt: now,
   };
+  // CS-06b-2a (additive): labels only when the subscription asked for them —
+  // otherwise the key is ABSENT (every CS-06 entry keeps its exact shape).
+  if (delta.labels !== undefined) entry.labels = delta.labels;
+  return entry;
 }
 
 function compareRows(a: PodEntry, b: PodEntry): number {

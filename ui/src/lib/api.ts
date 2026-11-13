@@ -287,6 +287,7 @@ function watchPodsMock(
 ): Promise<WatchSubscription> {
   mockSubSeq += 1;
   const subscriptionId = `mock-${mockSubSeq}`;
+  const includeLabels = args.includeLabels === true;
   let cancelled = false;
   const timer = setTimeout(() => {
     if (cancelled) return;
@@ -298,6 +299,16 @@ function watchPodsMock(
         resourceVersion: "1",
         createdAt: null,
         row: { ...p },
+        // CS-06b-2a: fixture labels only when asked — `app` = the pod name
+        // without its last two "-" segments (design.md §UI adapter).
+        ...(includeLabels
+          ? {
+              labels: {
+                items: [{ key: "app", value: p.name.split("-").slice(0, -2).join("-") }],
+                truncated: false,
+              },
+            }
+          : {}),
       })),
       { op: "resyncDone" },
     ];
@@ -334,6 +345,7 @@ export async function watchPods(
     labelSelector: args.labelSelector ?? null,
     fieldSelector: args.fieldSelector ?? null,
     allowLarge: args.allowLarge,
+    includeLabels: args.includeLabels === true,
   };
 
   let subscriptionId: string | null = null;
