@@ -76,8 +76,13 @@ export function toRouteQuery(ast: FilterAst): string {
   }
   if (ast.labelSelector !== null) params.set("l", ast.labelSelector);
   if (ast.fieldSelector !== null) params.set("fs", ast.fieldSelector);
-  if (ast.sort) params.set("sort", ast.sort.path);
+  if (ast.sort) params.set("sort", `${ast.sort.desc === true ? "-" : ""}${ast.sort.path}`);
   if (ast.output === "wide") params.set("o", "wide");
+  // CS-06b-2b: label display params after `o`, before `q` (ROUTE_PARAMS order).
+  if (ast.labelColumns !== undefined && ast.labelColumns.length > 0) {
+    params.set("L", ast.labelColumns.join(","));
+  }
+  if (ast.showLabels === true) params.set("sl", "1");
   if (ast.terms.length > 0) {
     // Chip labels of the local terms, in input order (same labels the bar shows).
     const labels = filterChips(ast)
@@ -122,6 +127,8 @@ export function routeToFilter(query: string): RouteDecode {
       hasServerPart(parsed.ast) ||
       parsed.ast.sort !== undefined ||
       parsed.ast.output !== undefined ||
+      parsed.ast.labelColumns !== undefined ||
+      parsed.ast.showLabels !== undefined ||
       (parsed.ast.ignored !== undefined && parsed.ast.ignored.length > 0)
     ) {
       return { ok: false, message: Q_LOCAL_ONLY_MESSAGE };
@@ -164,6 +171,20 @@ export function routeToFilter(query: string): RouteDecode {
     if (quoted === null) return bothQuoteKindsError();
     parts.push("-o", quoted);
   }
+  // CS-06b-2b: `-L <quoted L>` then `--show-labels`, then `q` (design §route.ts).
+  const labelColumns = values.get("L");
+  if (labelColumns !== undefined) {
+    const quoted = quoteRouteValue(labelColumns);
+    if (quoted === null) return bothQuoteKindsError();
+    parts.push("-L", quoted);
+  }
+  const showLabels = values.get("sl");
+  if (showLabels !== undefined) {
+    if (showLabels !== "1") {
+      return { ok: false, message: "route parameter `sl` must be exactly `1` (--show-labels)" };
+    }
+    parts.push("--show-labels");
+  }
   if (q !== undefined) parts.push(q);
 
   const text = parts.join(" ");
@@ -178,7 +199,5 @@ export function routeToFilter(query: string): RouteDecode {
  * and re-apply THIS text, never the raw `appliedText`).
  */
 export function canonicalFilter(ast: FilterAst): RouteDecode {
-  // STUB (cs-06b-2b [red]) — implementer.
-  void ast;
-  return { ok: false, message: "not implemented" };
+  return routeToFilter(toRouteQuery(ast));
 }
