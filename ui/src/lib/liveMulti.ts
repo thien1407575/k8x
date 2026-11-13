@@ -136,8 +136,12 @@ export type MultiViewOptions = {
 
 /** CS-06b-2b: rows a part holds in memory — committed + open staging. */
 export function partLoad(live: LiveState): number {
-  // STUB (cs-06b-2b [red]) — implementer: rows.size + (staging?.size ?? 0).
-  return live.rows.size;
+  return live.rows.size + (live.staging?.size ?? 0);
+}
+
+/** CS-06b-2b: the NEXT snapshot of a part — staging while a resync is open, else committed. */
+function projectedSize(live: LiveState): number {
+  return live.staging !== null ? live.staging.size : live.rows.size;
 }
 
 /**
@@ -145,9 +149,26 @@ export function partLoad(live: LiveState): number {
  * view is `tooLarge` (file header) — else `state` itself.
  */
 export function collapseMulti(state: MultiLiveState, opts: MultiViewOptions): MultiLiveState {
-  // STUB (cs-06b-2b [red]) — implementer.
-  void opts;
-  return state;
+  if (state.collapsed !== undefined) return state;
+  const status = multiView(state, opts).live.status;
+  if (status.state !== "tooLarge") return state;
+  // Count-only placeholders: rows empty, staging null, subscriptionId null —
+  // applyMultiBatch then drops every late batch of the closed watches.
+  const parts = state.parts.map(
+    (part): NsPart => ({
+      namespace: part.namespace,
+      live: {
+        ...initialLiveState(),
+        clusterId: state.clusterId,
+        status: part.live.status.state === "failed" ? part.live.status : { state: "stopped" },
+      },
+    }),
+  );
+  return {
+    clusterId: state.clusterId,
+    parts,
+    collapsed: { count: status.count, limit: status.limit },
+  };
 }
 
 export function initialMultiState(): MultiLiveState {
@@ -194,31 +215,38 @@ export function applyMultiBatch(state: MultiLiveState, batch: WatchBatch, now: n
   return { clusterId: state.clusterId, parts };
 }
 
-/** Merged status — rules 1–8 of the file header (first match wins). */
+/** Merged status — rules 1–8 of the file header (first match wins; 2b counts). */
 function mergedStatus(
   parts: readonly NsPart[],
   okParts: readonly NsPart[],
-  mergedCount: number,
   allowLarge: boolean,
   threshold: number,
+  hardMax: number,
 ): LiveStatus {
   // 1. A part tripped Rust's own gate → merged count = Σ (its tooLarge count,
-  //    or its committed rows for every other non-failed part).
+  //    or its partLoad — committed + staging — for every other non-failed part).
   if (okParts.some((p) => p.live.status.state === "tooLarge")) {
     let count = 0;
     for (const p of okParts) {
       const st = p.live.status;
-      count += st.state === "tooLarge" ? st.count : p.live.rows.size;
+      count += st.state === "tooLarge" ? st.count : partLoad(p.live);
     }
-    return { state: "tooLarge", count, limit: allowLarge ? MERGED_HARD_MAX_ROWS : threshold };
+    return { state: "tooLarge", count, limit: allowLarge ? hardMax : threshold };
   }
-  // 2. UXR-10 over the MERGED set (each watch alone is gated by Rust).
-  if (!allowLarge && mergedCount > threshold) {
-    return { state: "tooLarge", count: mergedCount, limit: threshold };
+  // 2. UXR-10 over the PROJECTED merged snapshot (staging while a resync is
+  //    open, else committed rows; no uid de-dup — namespaces are disjoint).
+  if (!allowLarge) {
+    let projected = 0;
+    for (const p of okParts) projected += projectedSize(p.live);
+    if (projected > threshold) {
+      return { state: "tooLarge", count: projected, limit: threshold };
+    }
   }
-  // 3. Merged hard cap — even after "Load anyway".
-  if (mergedCount > MERGED_HARD_MAX_ROWS) {
-    return { state: "tooLarge", count: mergedCount, limit: MERGED_HARD_MAX_ROWS };
+  // 3. Merged memory bound (committed + staging) — even after "Load anyway".
+  let load = 0;
+  for (const p of okParts) load += partLoad(p.live);
+  if (load > hardMax) {
+    return { state: "tooLarge", count: load, limit: hardMax };
   }
   // 4. No parts → idle; every part failed → the FIRST failure.
   if (parts.length === 0) return { state: "idle" };
@@ -242,12 +270,38 @@ function mergedStatus(
 
 export function multiView(state: MultiLiveState, opts: MultiViewOptions): MultiView {
   const threshold = opts.threshold ?? MERGED_LARGE_LIST_THRESHOLD;
+  const hardMax = opts.hardMax ?? MERGED_HARD_MAX_ROWS;
   const failures: NsFailure[] = [];
   const okParts: NsPart[] = [];
   for (const part of state.parts) {
     const st = part.live.status;
     if (st.state === "failed") failures.push({ namespace: part.namespace, error: st.error });
     else okParts.push(part);
+  }
+
+  // lastUpdate = max over ALL parts (failed ones included).
+  let lastUpdate: number | null = null;
+  for (const part of state.parts) {
+    const t = part.live.lastUpdate;
+    if (t !== null && (lastUpdate === null || t > lastUpdate)) lastUpdate = t;
+  }
+
+  // Rule 0 (CS-06b-2b): collapsed → count-only view with the FROZEN warning;
+  // failures stay visible, nothing else renders.
+  if (state.collapsed !== undefined) {
+    return {
+      live: {
+        clusterId: state.clusterId,
+        subscriptionId: null,
+        rows: new Map<string, PodEntry>(),
+        staging: null,
+        synced: false,
+        status: { state: "tooLarge", count: state.collapsed.count, limit: state.collapsed.limit },
+        lastSeq: 0,
+        lastUpdate,
+      },
+      failures,
+    };
   }
 
   // Union of the committed rows of the non-failed parts, in part order;
@@ -259,13 +313,6 @@ export function multiView(state: MultiLiveState, opts: MultiViewOptions): MultiV
     }
   }
 
-  // lastUpdate = max over ALL parts (failed ones included).
-  let lastUpdate: number | null = null;
-  for (const part of state.parts) {
-    const t = part.live.lastUpdate;
-    if (t !== null && (lastUpdate === null || t > lastUpdate)) lastUpdate = t;
-  }
-
   return {
     live: {
       clusterId: state.clusterId,
@@ -273,7 +320,7 @@ export function multiView(state: MultiLiveState, opts: MultiViewOptions): MultiV
       rows,
       staging: null,
       synced: okParts.length > 0 && okParts.every((p) => p.live.synced),
-      status: mergedStatus(state.parts, okParts, rows.size, opts.allowLarge, threshold),
+      status: mergedStatus(state.parts, okParts, opts.allowLarge, threshold, hardMax),
       lastSeq: 0,
       lastUpdate,
     },
