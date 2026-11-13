@@ -451,8 +451,9 @@ export default function PodsTable({
                 // is given; the <th> carries aria-sort. The direction indicator
                 // is a CSS border triangle (content-[''], currentColor) — no
                 // glyph, no extra text node (DECISIONS #36, ui-ux §6).
-                const sortColumn = onSort === undefined ? undefined : HEADER_SORT_COLUMN[col];
-                if (sortColumn === undefined) {
+                const handleSort = onSort;
+                const sortColumn = handleSort === undefined ? undefined : HEADER_SORT_COLUMN[col];
+                if (handleSort === undefined || sortColumn === undefined) {
                   return (
                     <th key={col} scope="col" className="px-2 py-1.5 font-medium" title={headerTitle(col)}>
                       {col}
@@ -472,7 +473,7 @@ export default function PodsTable({
                     <button
                       type="button"
                       data-testid={`pods-sort-${sortColumn}`}
-                      onClick={() => onSort(sortColumn)}
+                      onClick={() => handleSort(sortColumn)}
                       className={`inline-flex select-none items-center gap-1 rounded px-1 outline-none hover:text-accent focus-visible:ring-1 focus-visible:ring-accent active:text-accent${
                         active
                           ? descending
