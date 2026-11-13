@@ -37,6 +37,11 @@
  * flags are dropped by NAME (values never reach the AST, chips or errors) and
  * `--context`/`--kubeconfig`/`--server` are never honoured (DECISIONS #29).
  * Pure text — nothing here is ever executed or sent to a shell.
+ *
+ * CS-06b-2b (openspec/changes/cs-06b-2b-columns-views/design.md §parse.ts —
+ * frozen; tests `sort.desc.test.ts`): the ONLY 2b change is the sort chip
+ * label — `--sort-by=-<path>` when `sort.desc` (the grammar already accepts
+ * the `-` form through `parseSortPath`). No other grammar change.
  */
 
 import { columnTermLabel, parseColumnTerm, type ColumnTerm } from "./columns";
@@ -1175,7 +1180,12 @@ export function filterChips(ast: FilterAst): FilterChip[] {
     }
   });
   if (ast.sort) {
-    chips.push({ key: "sort", label: `--sort-by=${ast.sort.path}`, source: "local" });
+    // CS-06b-2b: descending keeps its `-` in the chip (`--sort-by=-<path>`).
+    chips.push({
+      key: "sort",
+      label: `--sort-by=${ast.sort.desc === true ? "-" : ""}${ast.sort.path}`,
+      source: "local",
+    });
   }
   if (ast.output === "wide") {
     chips.push({ key: "output", label: "-o wide", source: "local" });
