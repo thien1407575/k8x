@@ -52,6 +52,7 @@ const TINTS: [string, number][] = [
   ["err", 0.1],
   ["accent", 0.1],
   ["info", 0.15],
+  ["warn", 0.15], // ruling (Claude, 2026-11-14): TabStrip `tab-stale` renders bg-warn/15
 ];
 const THEMES = ["k8x-dark", "k8x-light"] as const;
 
