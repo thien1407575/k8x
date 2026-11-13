@@ -1,7 +1,7 @@
 # CS-06b-2b — Tasks
 
 > Gate (DECISIONS #28): trước khi code phải có `feature.md` + `ui-ux.md` (chạm `ui/`) và `design-review.md` `VERDICT: APPROVED` khớp SHA. Planner KHÔNG viết các file đó; `ai/oc/*` KHÔNG được tạo/sửa `design-review.md`.
-> Branch: `ai/oc/cs-06b-2b-columns-views` (base `ace44f4` = `ai/cc/p1-integration`).
+> Branch: `ai/oc/cs-06b-2b-columns-views` (base `2adb22f (rebased; planned on ace44f4)` = `ai/cc/p1-integration`).
 
 ## Allowed files (exact) — Zone per file
 
@@ -28,7 +28,7 @@ FORBIDDEN: **Zone A** (toàn bộ `zones.toml` `[zone_a]` — đặc biệt `cra
 
 ## Steps (mỗi layer xanh riêng trước khi sang layer sau)
 
-- [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]` (SHA trong báo cáo planner). `BASE_REF=ace44f4 just guard` phải `zoneA=0`.
+- [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]` (SHA trong báo cáo planner). `BASE_REF=2adb22f (rebased; planned on ace44f4) just guard` phải `zoneA=0`.
 - [x] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
 - [x] 2. `sort.ts` + chip `parse.ts` + `kubectl.ts` → `pnpm -C ui exec vitest run src/lib/filter` (`sort.desc` 9/9 + mọi test filter cũ)
 - [x] 3. `route.ts` → `pnpm -C ui exec vitest run src/lib/filter/route` (`route.labels` 7/7 + `route.test` 6/6)
@@ -36,7 +36,7 @@ FORBIDDEN: **Zone A** (toàn bộ `zones.toml` `[zone_a]` — đặc biệt `cra
 - [x] 5. `shellStore.ts` → `pnpm -C ui exec vitest run src/lib/shell src/lib/commands` (`shellStore.route` 7/7, `registry.route` 2/2 + cũ)
 - [x] 6. `PodsTable.tsx` → `pnpm -C ui exec vitest run src/components/PodsTable` (`PodsTable.sort` 4/4 + cũ)
 - [x] 7. `App.tsx` → `pnpm -C ui exec vitest run src/App` (`App.sort` 4/4, `App.route` 6/6, `App.subset.close` 3/3 + mọi App test cũ xanh **không sửa**)
-- [x] 8. `just ui-check` · `BASE_REF=ace44f4 just guard`
+- [x] 8. `just ui-check` · `BASE_REF=2adb22f (rebased; planned on ace44f4) just guard`
 - [x] 9. Evidence EVD-cs-06b-2b-1…2 vào `evidence/` (EVD-1 = `deferred (pre-demo)` theo DECISIONS #32)
 - [ ] 10. Claude review (+ `security-reviewer` khuyến nghị — đóng MEDIUM/LOW của 2a, thêm arg agent-reachable) — kết quả trong PR
 
@@ -44,7 +44,7 @@ FORBIDDEN: **Zone A** (toàn bộ `zones.toml` `[zone_a]` — đặc biệt `cra
 
 ```
 just ui-check                    # tsc + eslint + vitest
-BASE_REF=ace44f4 just guard      # zone-guard (zoneA=0, zoneB=0) + test-integrity
+BASE_REF=2adb22f (rebased; planned on ace44f4) just guard      # zone-guard (zoneA=0, zoneB=0) + test-integrity
 pnpm -C ui dev                   # mock mode: click headers; filter tab → Alt+← / Alt+→; -n a,b
 ```
 `just check` (Rust) không bắt buộc — 2b không được chạm Rust; chạy nếu nghi ngờ.
@@ -79,7 +79,7 @@ Tổng UI: **1104 (41 đỏ, 1063 xanh)**. Sau implement: 1104/1104 xanh.
 ## Definition of Done
 
 - [x] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 1104/1104; Rust không đổi)
-- [x] `just ui-check` + `BASE_REF=ace44f4 just guard` xanh (zoneA = 0, zoneB = 0, test-integrity OK, 0 manifest đổi)
+- [x] `just ui-check` + `BASE_REF=2adb22f (rebased; planned on ace44f4) just guard` xanh (zoneA = 0, zoneB = 0, test-integrity OK, 0 manifest đổi)
 - [x] Không dependency mới; không chạm file ngoài danh sách; `bindings.ts` không đổi
 - [x] Evidence EVD-cs-06b-2b-2 (log thật); EVD-1 `deferred (pre-demo)`
 - [ ] Review Claude (+ `security-reviewer` khuyến nghị) — kết quả trong PR; PR template (AI disclosure)

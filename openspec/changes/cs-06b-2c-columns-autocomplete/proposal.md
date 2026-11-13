@@ -21,3 +21,14 @@ Phần trình bày/nhập liệu còn lại của dòng CS-06b-2 (TASKS.md):
 1. Ẩn cột mặc định khi không `-o wide` (Node/IP)? — **không** (giữ cột P1 §5.3).
 2. Autocomplete key label khi chưa bật label — **không gợi ý** (không request thêm).
 3. Trạng thái cột (ẩn/độ rộng) theo tab hay toàn window? — **theo tab**, đi cùng route của tab (2b).
+
+## Carried over from the cs-06b-2b security review (L2/L4 must land before CS-20)
+
+- **L2:** reject decoded control/bidi characters in `routeToFilter`, with a fixed message and a test.
+- **L4:** `showWorkloads` must not report success when the route was not stored.
+- **L1:** cap `multiPendingRef` against `MERGED_HARD_MAX_ROWS`.
+- **L3:** generic error text for the route sent back to agents.
+- **Info:** add a timeout or abort to the `closingRef` wait; use `Object.hasOwn` for `HEADER_SORT_COLUMN`.
+- Add tests: close on unmount; an agent route with more than 6 namespaces.
+
+See `../cs-06b-2b-columns-views/security-review.md`.
