@@ -29,6 +29,7 @@ paths = [
   "CLAUDE.md",
   "docs/agent/*",
   "docs/vi/PRINCIPLES.md",
+  "docs/vi/design/terminal-context-pin.md",
   "opencode.json",
   ".mcp.json",
   ".pr_agent.toml",
