@@ -360,6 +360,8 @@ pub async fn resource_watch_pods(
         threshold: DEFAULT_LARGE_LIST_THRESHOLD,
         allow_large: request.allow_large,
     };
+    // CS-06b-2a: opt-in labels (`-L` / `--show-labels`); absent → false.
+    let include_labels = request.include_labels;
 
     let app = window.app_handle().clone();
     let window_label = window.label().to_owned();
@@ -379,7 +381,8 @@ pub async fn resource_watch_pods(
         if go_rx.await.is_err() {
             return; // rejected before registration — never touch the network
         }
-        let result = pod_table::watch_pod_table(&feed_conn, &feed_req, opts, tx).await;
+        let result =
+            pod_table::watch_pod_table_with(&feed_conn, &feed_req, opts, include_labels, tx).await;
         // res_tx drops if the pump already went away (RecvErr → `stopped`).
         let _ = res_tx.send(result);
     });

@@ -313,7 +313,8 @@ pub fn sanitize_text(s: &str, max_bytes: usize) -> String {
 const EXTRA_SENSITIVE_FRAGMENTS: &[&str] = &["pass", "pwd", "jwt", "dsn", "_key", "-key", ".key", "auth"];
 
 /// True when an env/label/annotation NAME suggests a secret value.
-fn is_sensitive_name(name: &str) -> bool {
+/// `pub(crate)`: reused by [`crate::pod_table::pod_labels`] (CS-06b-2a).
+pub(crate) fn is_sensitive_name(name: &str) -> bool {
     if is_sensitive_key(name) {
         return true;
     }
