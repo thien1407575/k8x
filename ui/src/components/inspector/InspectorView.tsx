@@ -2,7 +2,10 @@
  * InspectorView (CS-08a) — body of an `inspector` activity for one pod
  * (`target = "pod/<name>"`): a read-only describe snapshot (ui-shell §5.2
  * "Inspector", UXR-30 #6 / DECISIONS #30: requests/limits/QoS/OOMKilled from
- * the kube API, labelled with source + time). Events = CS-08b.
+ * the kube API, labelled with source + time). Events = CS-08b-1, usage =
+ * CS-17, pod spec + copy name = CS-08b-2 (ui-ux §1: `InspectorPodSpec` after
+ * Containers, before Conditions; header `inspector-copy-name` button copies
+ * the route-validated pod name, `inspector-copy-status` after first click).
  *
  * Contract (openspec/changes/cs-08a-row-keys-describe/design.md
  * §InspectorView — frozen testids/labels, test `InspectorView.test.tsx`):
@@ -44,7 +47,8 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
-import { podEvents, podUsage, type PodDescribe } from "../../lib/api";
+import { describePodSpec, podEvents, podUsage, type PodDescribe } from "../../lib/api";
+import { copyText } from "../../lib/clipboard";
 import {
   displayText,
   envSourceText,
@@ -56,7 +60,7 @@ import {
 import { statusTone, type StatusTone } from "../PodsTable";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
-import type { LoadPodSpec } from "./InspectorPodSpec";
+import InspectorPodSpec, { type LoadPodSpec } from "./InspectorPodSpec";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
 
@@ -178,6 +182,8 @@ export default function InspectorView({
   focusToken,
   loadEvents = podEvents,
   loadUsage = podUsage,
+  loadPodSpec = describePodSpec,
+  copyName = copyText,
 }: InspectorViewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<PodDescribe | null>(null);
@@ -190,6 +196,19 @@ export default function InspectorView({
 
   const { clusterId, namespace, target } = activity;
   const pod = podOfInspectorTarget(target);
+
+  // Copy name (CS-08b-2, UXR-16): status appears only after the first click
+  // and is replaced on each click; a failed write never throws. The copied
+  // text is ALWAYS the route-validated pod name from `activity.target` —
+  // never the cluster-provided `data.name` (spoofing, design.md deviation 8).
+  const [copyStatus, setCopyStatus] = useState<"Copied" | "Copy failed" | null>(null);
+  const onCopyName = useCallback(() => {
+    if (pod === null) return;
+    copyName(pod).then(
+      () => setCopyStatus("Copied"),
+      () => setCopyStatus("Copy failed"),
+    );
+  }, [pod, copyName]);
 
   // Mount → ONE load; Retry/Refresh re-run it. The per-run `alive` flag
   // discards results after unmount (or after a newer load superseded this
@@ -240,15 +259,34 @@ export default function InspectorView({
             </h2>
             <p className="text-muted">{displayText(data.namespace)}</p>
           </div>
-          <button
-            type="button"
-            data-testid="inspector-refresh"
-            disabled={loading}
-            onClick={reload}
-            className="shrink-0 rounded border border-border px-2 py-0.5 text-muted hover:text-accent disabled:opacity-50"
-          >
-            {loading ? "⟳ Refreshing…" : "⟳ Refresh"}
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              data-testid="inspector-copy-name"
+              onClick={onCopyName}
+              className="rounded border border-border px-2 py-0.5 text-muted hover:text-accent"
+            >
+              Copy name
+            </button>
+            {copyStatus !== null && (
+              <span
+                data-testid="inspector-copy-status"
+                role="status"
+                className={copyStatus === "Copied" ? "text-ok" : "text-err"}
+              >
+                {copyStatus}
+              </span>
+            )}
+            <button
+              type="button"
+              data-testid="inspector-refresh"
+              disabled={loading}
+              onClick={reload}
+              className="rounded border border-border px-2 py-0.5 text-muted hover:text-accent disabled:opacity-50"
+            >
+              {loading ? "⟳ Refreshing…" : "⟳ Refresh"}
+            </button>
+          </div>
         </div>
         {fetchedAt !== null && (
           <p data-testid="inspector-fetched" className="text-muted">
@@ -393,6 +431,16 @@ export default function InspectorView({
             )}
           </section>
         ))}
+
+        {/* Pod spec (CS-08b-2) — mounts only once the describe snapshot is shown;
+            position per ui-ux §1: after Containers, before Conditions. */}
+        <InspectorPodSpec
+          clusterId={clusterId}
+          namespace={namespace}
+          pod={pod}
+          loadPodSpec={loadPodSpec}
+          reloadToken={loadTick}
+        />
 
         {data.conditions.length > 0 && (
           <section>

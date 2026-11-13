@@ -65,55 +65,132 @@ import type {
   VolumeMountInfo,
   VolumeSourceInfo,
 } from "../api";
+import { displayText } from "./inspect";
 
-// CS-08b-2 [red] stubs — implementer replaces every body (contract above).
+/** `⟨x⟩` of the header contract: `displayText`, `—` when null/empty. */
+const optSuffix = (value: string | null | undefined, suffix: string): string =>
+  value ? `${suffix}${displayText(value)}` : "";
 
 export function volumeSourceText(src: VolumeSourceInfo): string {
-  void src;
-  return "";
+  switch (src.type) {
+    case "secret":
+      return `secret ${displayText(src.secretName)}${src.optional ? " (optional)" : ""}`;
+    case "configMap":
+      return `configmap ${displayText(src.name)}${src.optional ? " (optional)" : ""}`;
+    case "projected":
+      return src.sources.length === 0
+        ? "projected"
+        : `projected: ${src.sources.map(projectedSourceText).join(", ")}`;
+    case "persistentVolumeClaim":
+      return `pvc ${displayText(src.claimName)}${src.readOnly ? " (read-only)" : ""}`;
+    case "emptyDir":
+      return `emptyDir${optSuffix(src.medium, " medium=")}${optSuffix(src.sizeLimit, " limit=")}`;
+    case "hostPath":
+      return `hostPath ${displayText(src.path)}${src.hostPathType ? ` (${displayText(src.hostPathType)})` : ""}`;
+    case "downwardApi":
+      return "downward API";
+    case "csi":
+      return `csi ${displayText(src.driver)}${src.readOnly ? " (read-only)" : ""}${optSuffix(src.nodePublishSecretName, " secret ")}`;
+    case "ephemeral":
+      return `ephemeral${optSuffix(src.storageClass, " storageClass=")}`;
+    case "nfs":
+      return `nfs ${displayText(src.server)}:${displayText(src.path)}${src.readOnly ? " (read-only)" : ""}`;
+    case "other":
+      return displayText(src.kind);
+    case "unknown":
+      return "unknown source";
+  }
 }
 
 export function projectedSourceText(p: ProjectedSourceInfo): string {
-  void p;
-  return "";
+  switch (p.type) {
+    case "serviceAccountToken":
+      return p.expirationSeconds != null
+        ? `service account token (expires ${p.expirationSeconds}s)`
+        : "service account token";
+    case "secret":
+      return `secret ${displayText(p.name)}${p.optional ? " (optional)" : ""}`;
+    case "configMap":
+      return `configmap ${displayText(p.name)}${p.optional ? " (optional)" : ""}`;
+    case "downwardApi":
+      return "downward API";
+    case "other":
+      return displayText(p.kind);
+    case "unknown":
+      return "unknown";
+  }
 }
 
 export function isHostPathVolume(v: VolumeInfo): boolean {
-  void v;
-  return false;
+  return v.source.type === "hostPath";
 }
 
 export function mountText(m: VolumeMountInfo): string {
-  void m;
-  return "";
+  const sub = m.subPath ? `, subPath ${displayText(m.subPath)}` : "";
+  return `${displayText(m.mountPath)} from ${displayText(m.name)} (${m.readOnly ? "ro" : "rw"}${sub})`;
 }
 
 export function probeHandlerText(h: ProbeHandler): string {
-  void h;
-  return "";
+  switch (h.type) {
+    case "exec":
+      return h.command ? `exec (${displayText(h.command)})` : "exec";
+    case "httpGet": {
+      const host = h.host ? displayText(h.host) : "";
+      const headers = h.headers.length > 0 ? ` (headers: ${h.headers.map(displayText).join(", ")})` : "";
+      return `http-get ${displayText(h.scheme).toLowerCase()}://${host}:${displayText(h.port)}${displayText(h.path)}${headers}`;
+    }
+    case "tcpSocket": {
+      const host = h.host ? displayText(h.host) : "";
+      return `tcp-socket ${host}:${displayText(h.port)}`;
+    }
+    case "grpc":
+      return `grpc :${h.port}${optSuffix(h.service, " service=")}`;
+    case "unknown":
+      return "unknown handler";
+  }
 }
 
 export function probeText(p: ProbeInfo): string {
-  void p;
-  return "";
+  return (
+    `${probeHandlerText(p.handler)} delay=${p.initialDelaySecs}s timeout=${p.timeoutSecs}s` +
+    ` period=${p.periodSecs}s #success=${p.successThreshold} #failure=${p.failureThreshold}`
+  );
 }
 
 export function tolerationText(t: TolerationInfo): string {
-  void t;
-  return "";
+  const text =
+    (t.key ? displayText(t.key) : "") +
+    optSuffix(t.value, "=") +
+    optSuffix(t.effect, ":") +
+    (t.operator === "Exists" ? " op=Exists" : "") +
+    (t.tolerationSeconds != null ? ` for ${t.tolerationSeconds}s` : "");
+  const trimmed = text.trim();
+  return trimmed === "" ? "—" : trimmed;
 }
 
 export function nodeSelectorText(kv: KeyValue): string {
-  void kv;
-  return "";
+  return `${displayText(kv.key)}=${displayText(kv.value)}`;
 }
 
 export function affinityText(a: AffinitySummary | null): string {
-  void a;
-  return "";
+  if (a === null) return "—";
+  const parts: string[] = [];
+  if (a.nodeRequiredTerms + a.nodePreferredTerms > 0) {
+    parts.push(`node affinity: ${a.nodeRequiredTerms} required, ${a.nodePreferredTerms} preferred`);
+  }
+  if (a.podAffinityRequired + a.podAffinityPreferred > 0) {
+    parts.push(`pod affinity: ${a.podAffinityRequired} required, ${a.podAffinityPreferred} preferred`);
+  }
+  if (a.podAntiAffinityRequired + a.podAntiAffinityPreferred > 0) {
+    parts.push(`pod anti-affinity: ${a.podAntiAffinityRequired} required, ${a.podAntiAffinityPreferred} preferred`);
+  }
+  return parts.join(" · ");
 }
 
 export function hasPodSpecDetails(spec: PodSpecDescribe): boolean {
-  void spec;
-  return false;
+  if (spec.volumes.length > 0 || spec.tolerations.length > 0 || spec.nodeSelector.length > 0) return true;
+  if (spec.affinity != null) return true;
+  return spec.containers.some(
+    (c) => c.mounts.length > 0 || c.liveness != null || c.readiness != null || c.startup != null,
+  );
 }

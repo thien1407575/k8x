@@ -999,7 +999,24 @@ export type { AffinitySummary };
  * `describePod`).
  */
 export async function describePodSpec(clusterId: string, namespace: string, pod: string): Promise<PodSpecDescribe> {
-  // CS-08b-2 [red] stub — implementer writes the body (contract above).
-  void [clusterId, namespace, pod, EMPTY_POD_SPEC, MOCK_POD_SPEC];
-  throw new Error("describePodSpec is not implemented yet (CS-08b-2)");
+  if (isMockMode()) {
+    // `Object.hasOwn` so a prototype key ("constructor", "__proto__", …) never
+    // resolves. Deep copy so a caller mutating the result cannot touch the
+    // shared fixture.
+    if (Object.hasOwn(MOCK_POD_SPEC, pod)) {
+      return structuredClone(MOCK_POD_SPEC[pod]);
+    }
+    const row = MOCK_PODS.find((p) => p.name === pod);
+    if (row) {
+      return structuredClone(EMPTY_POD_SPEC);
+    }
+    // Mirrors the real command's 404 for an unknown pod (no network).
+    throw {
+      kind: "k8s",
+      code: 404,
+      reason: "NotFound",
+      hint: `pod \`${pod}\` not found in namespace \`${namespace}\``,
+    } satisfies IpcError;
+  }
+  return unwrap(commands.resourceDescribePodSpec(clusterId, namespace, pod));
 }
