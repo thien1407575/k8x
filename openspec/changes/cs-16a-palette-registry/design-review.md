@@ -21,7 +21,8 @@ Reviewer: Claude (architect), per DECISIONS #28. Zone C only (no Rust/IPC/`bindi
 
 - ui-shell §6.3 still shows the old `Ctrl+K` row for quickOpen — fix in the next ui-shell edit (§13.11 already wins).
 - CS-20: agent drives the app via the kubectl-style command line (DECISIONS #34 direction) — plan when CS-20 starts.
-- AGENTS.md #34 line lands on integration as a Claude commit at merge.
+- AGENTS.md #34 line lands on integration as a Claude commit at merge. `docs/vi/DECISIONS.md` #34 was added by Claude's ruling commit `bf0f8ec` — not an implementer file, not a scope finding.
+- Ruling (Claude, 2026-11-13): `keybindings.test.ts` "fixed args validate" applies to global bindings only; view row keys (enter/d/l) carry no fixed args — the view dispatches `{namespace,name}` of the selected row.
 
 VERDICT: APPROVED
 Reviewed-Commit: c146e31b7cab16b653bd87940b2f133c84ab15f2
