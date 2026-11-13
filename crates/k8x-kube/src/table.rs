@@ -63,11 +63,10 @@
 //!   list params and [`ACCEPT_TABLE`] (no plain-JSON fallback: a server
 //!   without Table support answers 406, it never sends full objects) ⇒ body
 //!   ≤ [`MAX_TABLE_BYTES`] (`discovery::fetch_capped`; over ⇒ `response too
-//!   large`) ⇒ [`parse_table`] with `max_rows = limit`. `request_stream`
-//!   path: 2xx bodies are read with a hard byte cap and decoded with element
-//!   caps; 4xx/5xx bodies are read by kube-client (`handle_api_errors`)
-//!   before we see them — bounded only by the call timeout, and logged by
-//!   kube at `debug`. Bounded by `timeout`
+//!   large`) ⇒ [`parse_table`] with `max_rows = limit`. The body is read
+//!   through `Client::send` with a k8x frame-level cap: 2xx ≤ the cap,
+//!   4xx/5xx ≤ 64 KiB (`MAX_ERROR_BODY_BYTES`), classified by the HTTP status;
+//!   kube-client never sees/logs these bodies. Bounded by `timeout`
 //!   ⇒ `reason: "timeout"`. Error mapping: 406 ⇒ `K8s { Unknown, reason:
 //!   "table not supported", hint }`; 410 ⇒ `K8s { Gone, reason: "Expired",
 //!   hint }` (hint says to reload the table — continue token expired); 400 ⇒
@@ -88,7 +87,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::client::ClusterConnection;
 use crate::discovery::{
-    ClusterDiscovery, FetchError, fetch_capped, is_dns1035_label, request_timeout, response_too_large,
+    CappedGet, ClusterDiscovery, FetchError, fetch_capped, is_dns1035_label, request_timeout,
+    response_too_large,
 };
 use crate::error::{map_kube_error, status_reason_token};
 use crate::logs::{is_dns1123_label, is_dns1123_subdomain};
@@ -1087,9 +1087,15 @@ pub async fn list_table(
         ..Default::default()
     };
     let run = async {
-        let body = fetch_capped(conn.client(), &plan.path, ACCEPT_TABLE, &lp, MAX_TABLE_BYTES)
-            .await
-            .map_err(|e| table_fetch_error(e, &plan, &req.resource))?;
+        let body = fetch_capped(
+            conn.client(),
+            &plan.path,
+            CappedGet::List(&lp),
+            Some(ACCEPT_TABLE),
+            MAX_TABLE_BYTES,
+        )
+        .await
+        .map_err(|e| table_fetch_error(e, &plan, &req.resource))?;
         parse_table(&body, &plan, &req.cluster_id, limit as usize)
     };
     tokio::time::timeout(timeout, run)

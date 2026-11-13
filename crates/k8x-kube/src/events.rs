@@ -49,12 +49,10 @@
 //!   and `=` out of the field selector) → [`K8xError::IpcValidation`] whose
 //!   message starts with the field name (`namespace` / `pod`); then ONE
 //!   `GET /api/v1/namespaces/<ns>/events?fieldSelector=involvedObject.kind=Pod,involvedObject.name=<pod>&limit=<MAX_EVENTS_FETCH>`
-//!   built with `kube::core::Request::list` and sent with
-//!   `Client::request_stream`: 2xx bodies are read with a hard byte cap and
-//!   decoded with element caps; 4xx/5xx bodies are read by kube-client
-//!   (`handle_api_errors`) before we see them — bounded only by the call
-//!   timeout, and logged by kube at `debug`. The body is read with a hard
-//!   cap (`take(MAX_EVENTS_LIST_BYTES + 1)`) and decoded with
+//!   built with `kube::core::Request::list` and sent through `Client::send`
+//!   with a k8x frame-level cap: 2xx bodies ≤ `MAX_EVENTS_LIST_BYTES`, 4xx/5xx
+//!   bodies ≤ 64 KiB (`MAX_ERROR_BODY_BYTES`), classified by the HTTP status;
+//!   kube-client never sees/logs these bodies. The body is decoded with
 //!   `k8s_openapi::serde_json` into a narrow, item-capped wire shape that is
 //!   rebuilt as `k8s_openapi::List<Event>`.
 //!   One `tokio::time::timeout(timeout, …)` bounds send **and** body read.
@@ -65,24 +63,22 @@
 //!   API/transport errors → `map_kube_error(err, "list", "events",
 //!   Some(namespace))`.
 //!
-//! k8x never logs or writes here, and no Secret is ever read; kube-client
-//! may log error bodies (see the `request_stream` path above).
+//! k8x never logs or writes here, and no Secret is ever read.
 
 use std::time::Duration;
 
-use futures::AsyncReadExt as _;
 use k8s_openapi::List;
 use k8s_openapi::api::core::v1::{Event, EventSeries, EventSource, ObjectReference};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ListMeta, MicroTime, ObjectMeta, Time};
 use k8s_openapi::jiff::Timestamp;
 use k8x_core::{K8sErrorCode, K8xError};
 use kube::api::ListParams;
-use kube::core::Request;
 use serde::Serialize;
 use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::client::ClusterConnection;
 use crate::describe::{mask_url_userinfo, sanitize_text};
+use crate::discovery::{CappedGet, FetchError, fetch_capped};
 use crate::error::map_kube_error;
 use crate::logs::{is_dns1123_label, is_dns1123_subdomain};
 
@@ -269,35 +265,27 @@ pub async fn pod_events(
     let path = format!("/api/v1/namespaces/{namespace}/events");
     let selector = format!("involvedObject.kind=Pod,involvedObject.name={pod}");
     let params = ListParams::default().fields(&selector).limit(MAX_EVENTS_FETCH);
-    let req = Request::new(path)
-        .list(&params)
-        .map_err(|_| invalid_events_response())?;
 
     // ONE timeout bounds send AND body read. The body goes through
-    // `request_stream`: 2xx bodies are read with a hard byte cap and decoded
-    // with element caps; 4xx/5xx bodies are read by kube-client
-    // (`handle_api_errors`) before we see them — bounded only by the call
-    // timeout, and logged by kube at `debug`. k8x never traces bodies;
-    // kube-client may (see above).
+    // `Client::send` with a k8x frame-level cap: 2xx ≤ MAX_EVENTS_LIST_BYTES,
+    // 4xx/5xx ≤ 64 KiB (`MAX_ERROR_BODY_BYTES`), classified by the HTTP
+    // status; kube-client never sees (or logs) the body. k8x never traces
+    // bodies either.
     let work = async {
-        let reader = conn
-            .client()
-            .request_stream(req)
-            .await
-            .map_err(|e| map_kube_error(&e, "list", "events", Some(namespace)))?;
-        let mut reader = std::pin::pin!(reader);
-        let mut body = Vec::new();
-        // cap + 1: one byte over the cap proves the body is too large without
-        // reading it all.
-        reader
-            .as_mut()
-            .take((MAX_EVENTS_LIST_BYTES + 1) as u64)
-            .read_to_end(&mut body)
-            .await
-            .map_err(|_| invalid_events_response())?;
-        if body.len() > MAX_EVENTS_LIST_BYTES {
-            return Err(too_large_response());
-        }
+        let body = fetch_capped(
+            conn.client(),
+            &path,
+            CappedGet::List(&params),
+            None,
+            MAX_EVENTS_LIST_BYTES,
+        )
+        .await
+        .map_err(|e| match e {
+            FetchError::Kube(kube::Error::BuildRequest(_)) => invalid_events_response(),
+            FetchError::Kube(e) => map_kube_error(&e, "list", "events", Some(namespace)),
+            FetchError::TooLarge => too_large_response(),
+            FetchError::Read => invalid_events_response(),
+        })?;
         // Bounded decode: `items` is capped DURING deserialization into
         // narrow structs (no unbounded `Vec` from an untrusted body); a wrong
         // `kind`/`apiVersion` or any malformed shape is a static error.

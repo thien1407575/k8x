@@ -61,18 +61,17 @@
 //!
 //! **Network** (read-only GETs; names validated before any request). Two
 //! body-read paths with different guarantees (ipc-contract §20.3):
-//! - Metrics bodies ([`fetch_pod_metrics`], [`pod_usage_list`]) go through
-//!   `Client::request_stream`: 2xx bodies are read with a hard byte cap and
-//!   decoded with element caps; 4xx/5xx bodies are read by kube-client
-//!   (`handle_api_errors`) before we see them — bounded only by the call
-//!   timeout, and logged by kube at `debug`.
+//! - Metrics bodies ([`fetch_pod_metrics`], [`pod_usage_list`]) are read
+//!   through `Client::send` with a k8x frame-level cap: 2xx ≤ the call's cap
+//!   (decoded with element caps), 4xx/5xx ≤ 64 KiB (`MAX_ERROR_BODY_BYTES`),
+//!   classified by the HTTP status; kube-client never sees/logs these bodies.
 //! - The pod spec GET in [`pod_usage`] goes through `Api::get`: no k8x byte
 //!   cap — bounded by the call timeout only; kube logs the whole body at
 //!   `warn` on a decode error (CS-08a M2).
 //!
 //! - [`fetch_pod_metrics`]: `GET {METRICS_API_PATH}/namespaces/<ns>/pods/<pod>`
-//!   via `kube::core::Request` + `Client::request_stream`; body read with a
-//!   hard cap (`take(cap + 1)`; over cap → `TooLarge`) and parsed with
+//!   via `kube::core::Request` + `Client::send`; body read with a
+//!   frame-level cap (over cap → `TooLarge`) and parsed with
 //!   `k8s_openapi::serde_json`. Bounded by `timeout`
 //!   (send + body read) → `Timeout`. Decode error → `InvalidResponse`.
 //!   It is `pub`, so it **re-validates** its own arguments (namespace =
@@ -94,25 +93,23 @@
 //!   list always means `MetricsApiUnavailable`). Only argument validation
 //!   returns `Err`.
 //!
-//! k8x never logs names, bodies or quantities; kube-client may log bodies
-//! (see the two paths above).
+//! k8x never logs names, bodies or quantities; the pod spec path (kube-client)
+//! may log bodies (see the two paths above).
 
 use std::collections::BTreeMap;
-use std::future::Future;
 use std::marker::PhantomData;
 use std::time::Duration;
 
-use futures::{AsyncBufRead, AsyncReadExt};
 use k8s_openapi::api::core::v1::{Container, Pod};
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::jiff::Timestamp;
 use k8x_core::{K8sErrorCode, K8xError};
-use kube::api::{Api, GetParams, ListParams};
-use kube::core::Request;
+use kube::api::{Api, ListParams};
 use serde::de::{self, DeserializeOwned, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 use crate::client::ClusterConnection;
+use crate::discovery::{CappedGet, FetchError, fetch_capped};
 use crate::error::map_kube_error;
 use crate::logs::{is_dns1123_label, is_dns1123_subdomain};
 use crate::pod_table::validate_selector;
@@ -1208,10 +1205,8 @@ pub async fn fetch_pod_metrics(
     if !is_dns1123_label(namespace) || !is_dns1123_subdomain(pod) {
         return Err(UnavailableReason::Error);
     }
-    let req = Request::new(format!("{METRICS_API_PATH}/namespaces/{namespace}/pods"))
-        .get(pod, &GetParams::default())
-        .map_err(|_| UnavailableReason::Error)?;
-    decode_capped(conn.client().request_stream(req), MAX_POD_METRICS_BYTES, timeout).await
+    let path = format!("{METRICS_API_PATH}/namespaces/{namespace}/pods");
+    decode_capped(conn, &path, CappedGet::Get(pod), MAX_POD_METRICS_BYTES, timeout).await
 }
 
 /// Inspector usage of one pod (pod spec + metrics sample).
@@ -1297,14 +1292,12 @@ pub async fn pod_usage_list(
     if let Some(sel) = label_selector {
         params = params.labels(sel);
     }
-    let req = match Request::new(path).list(&params) {
-        Ok(req) => req,
-        // Request construction failed after validation — a metrics failure,
-        // never an IPC error.
-        Err(_) => return Ok(unavailable_list(UnavailableReason::Error)),
-    };
+    // A request-construction failure after validation is a metrics failure
+    // (`Error`), never an IPC error — `decode_capped` maps it that way.
     let fetched: Result<PodMetricsList, UnavailableReason> = decode_capped(
-        conn.client().request_stream(req),
+        conn,
+        &path,
+        CappedGet::List(&params),
         MAX_POD_METRICS_LIST_BYTES,
         timeout,
     )
@@ -1355,32 +1348,27 @@ fn unavailable_list(reason: UnavailableReason) -> PodUsageList {
 /// Send a metrics GET and decode its body under a hard byte cap. The timeout
 /// covers send AND body read.
 ///
-/// Bodies go through `request_stream` + `k8s_openapi::serde_json`: 2xx bodies
-/// are read with a hard byte cap and decoded with element caps; 4xx/5xx
-/// bodies are read by kube-client (`handle_api_errors`) before we see them —
-/// bounded only by the call timeout, and logged by kube at `debug`.
-/// k8x never traces bodies; kube-client may (see above).
-async fn decode_capped<T, F, R>(send: F, cap: usize, timeout: Duration) -> Result<T, UnavailableReason>
+/// Bodies go through `Client::send` with a k8x frame-level cap (2xx ≤ `cap`,
+/// 4xx/5xx ≤ 64 KiB, classified by the HTTP status) + `k8s_openapi::serde_json`
+/// with element caps; kube-client never sees/logs these bodies.
+async fn decode_capped<T>(
+    conn: &ClusterConnection,
+    path: &str,
+    op: CappedGet<'_>,
+    cap: usize,
+    timeout: Duration,
+) -> Result<T, UnavailableReason>
 where
     T: DeserializeOwned,
-    F: Future<Output = Result<R, kube::Error>>,
-    R: AsyncBufRead,
 {
     let work = async {
-        let reader = send.await.map_err(|e| classify_metrics_error(&e))?;
-        let mut reader = std::pin::pin!(reader);
-        let mut body = Vec::new();
-        // cap + 1: one byte over the cap proves the body is too large without
-        // reading it all.
-        reader
-            .as_mut()
-            .take((cap + 1) as u64)
-            .read_to_end(&mut body)
+        let body = fetch_capped(conn.client(), path, op, None, cap)
             .await
-            .map_err(|_| UnavailableReason::Error)?;
-        if body.len() > cap {
-            return Err(UnavailableReason::TooLarge);
-        }
+            .map_err(|e| match e {
+                FetchError::Kube(e) => classify_metrics_error(&e),
+                FetchError::TooLarge => UnavailableReason::TooLarge,
+                FetchError::Read => UnavailableReason::Error,
+            })?;
         k8s_openapi::serde_json::from_slice(&body).map_err(|_| UnavailableReason::InvalidResponse)
     };
     tokio::time::timeout(timeout, work)
