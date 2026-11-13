@@ -55,11 +55,11 @@ Precedence `!` > `&&` > `||`; own keys only; không `eval`.
 export const COMMAND_IDS = [/* 18, xem bảng */] as const; export type CommandId = (typeof COMMAND_IDS)[number];
 export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
 export type CommandSource = "keyboard" | "palette" | "menu" | "agent";
-export type CommandDescriptor = { id; title; category: "Workbench"|"View"|"Resource"|"Table"; when: string; mutating: boolean; args: ArgsSchema; cliEquivalent: string | null };
+export type CommandDescriptor = { id; title; category: "Workbench"|"View"|"Resource"|"Table"; when: string; mutating: boolean; agentAllowed: boolean; args: ArgsSchema; cliEquivalent: string | null };
 export const COMMANDS: readonly CommandDescriptor[];
 export type CommandOutcome = { ok: true; value?: JsonValue } | { ok: false; code: "unavailable" | "failed"; message: string };
 export type CommandHandler = (args: CommandArgs, source: CommandSource) => CommandOutcome;
-export type DispatchErrorCode = "invalidRequest"|"unknownCommand"|"invalidArgs"|"disabled"|"approvalRequired"|"unavailable"|"failed";
+export type DispatchErrorCode = "invalidRequest"|"unknownCommand"|"agentForbidden"|"invalidArgs"|"disabled"|"approvalRequired"|"unavailable"|"failed";
 export type DispatchResult = { ok: true; id: CommandId; value: JsonValue } | { ok: false; id: CommandId | null; code: DispatchErrorCode; message: string };
 export type CommandRequest = { id: unknown; args?: unknown; source: unknown };
 export type AuditEntry = { seq; atMs; id: CommandId | null; source: CommandSource | null; args: CommandArgs | null; outcome: "ok" | DispatchErrorCode };
@@ -67,9 +67,9 @@ export const AUDIT_LIMIT = 200;
 export type CommandRegistry = { descriptors(); descriptor(id: string); setHandlers(h); hasHandler(id); isEnabled(id, ctx); dispatch(req, ctx): DispatchResult; audit() };
 export function createCommandRegistry(options?: { catalog?; now? }): CommandRegistry;
 ```
-`dispatch` **đồng bộ**, thứ tự kiểm (lỗi đầu tiên thắng, mỗi lần đúng 1 audit entry): source → id (own key) → args → `when` → `mutating && agent` ⇒ `approvalRequired` → handler thiếu ⇒ `unavailable` → handler throw ⇒ `failed` "command failed". Không log. Hiệu ứng async (connect/watch) quan sát qua state app — CS-20 đọc "user đang nhìn gì" từ shell state, không chờ trong dispatch.
+`dispatch` **đồng bộ**, thứ tự kiểm (lỗi đầu tiên thắng, mỗi lần đúng 1 audit entry): source → id (own key) → `agent && !agentAllowed` ⇒ `agentForbidden` "<id> is not available to agents" (args không đọc, audit `args: null`) → args → `when` → `mutating && agent` ⇒ `approvalRequired` → handler thiếu ⇒ `unavailable` → handler throw ⇒ `failed` "command failed". Không log. Hiệu ứng async (connect/watch) quan sát qua state app — CS-20 đọc "user đang nhìn gì" từ shell state, không chờ trong dispatch.
 
-**Bất biến cho CS-20 (DECISIONS #33):** descriptor là JSON thuần (test round-trip); **không lệnh nào nhận `clusterId`** — lệnh luôn tác động lên cluster của window, đổi cluster chỉ qua `workbench.switchContext` = luồng connect thường (không ghi kubeconfig, DECISIONS #29); lệnh `mutating` bị từ chối với `agent` tới khi CS-20 có approval trong UI; audit ring lưu args **đã validate** (tên ns/pod/context — không secret) và chỉ trong bộ nhớ.
+**Bất biến cho CS-20 (DECISIONS #33):** descriptor là JSON thuần (test round-trip); **không lệnh nào nhận `clusterId`** — lệnh luôn tác động lên cluster của window, đổi cluster chỉ qua `workbench.switchContext` = luồng connect thường (không ghi kubeconfig, DECISIONS #29); **agent gắn 1 window, không bao giờ đổi context (DECISIONS #34)** — `workbench.switchContext` có `agentAllowed: false`, mọi lệnh khác `true`; lệnh `mutating` bị từ chối với `agent` tới khi CS-20 có approval trong UI; audit ring lưu args **đã validate** (tên ns/pod/context — không secret) và chỉ trong bộ nhớ.
 
 ### Catalog P1 (18 lệnh — ID ổn định từ đây, C2)
 

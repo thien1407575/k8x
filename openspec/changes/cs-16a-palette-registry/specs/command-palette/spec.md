@@ -15,6 +15,10 @@ The system SHALL route global keyboard shortcuts, command palette selections and
 - **WHEN** a command flagged `mutating` is dispatched with source `agent`
 - **THEN** the result is `approvalRequired` and the handler does not run
 
+#### Scenario: Agent cannot switch context
+- **WHEN** `workbench.switchContext` is dispatched with source `agent` (any args)
+- **THEN** the result is `agentForbidden`, the handler does not run, and the audit entry stores no args — an agent is bound to one window and uses that window's kube context (DECISIONS #34)
+
 ### Requirement: Command palette
 The system SHALL provide a modal command palette with one input: `>` lists enabled commands (fuzzy, with their keybindings), `:` jumps (`:po`, `:<kind>`, `:ctx <name>`, `:ns <name>`), and no prefix searches resource types from API discovery (built-in and CRD). `Ctrl+Shift+P` / `Cmd+Shift+P` SHALL open it in command mode and `Ctrl+P` / `Cmd+P` in resource-type mode; `Ctrl+K` SHALL stay unbound. Escape SHALL close it and return focus to where it was. Context, namespace and kind names SHALL be rendered as text only.
 
