@@ -2,6 +2,7 @@
 
 Mandatory when the change touches `ui/`. Written by the designer agent, approved by Claude before code.
 Must follow `docs/vi/design/ui-shell.md` (layout, activities, keybindings, when-clauses) and `docs/vi/design/ipc-contract.md` (commands/events/payloads). Visual reference: `docs/vi/design/k8x-ui-demo.html`. Do not invent IPC commands or payload fields that are not in `design.md`/`ipc-contract.md`.
+Self-check the draft against the `[doc]` items of `docs/agent/ui-quality-checklist.md` and list every deviation under "open questions" (section 9).
 
 ```markdown
 # <change-id> — UI/UX
