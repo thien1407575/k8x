@@ -104,10 +104,7 @@ pub async fn cluster_connect(
     let key = context.as_deref().unwrap_or("").to_owned();
     let label = window.label().to_owned();
     let cancelled = || IpcError::Cancelled {
-        message: context.as_deref().map_or_else(
-            || "connect to the current context was cancelled".to_owned(),
-            |c| format!("connect to `{c}` was cancelled"),
-        ),
+        message: k8x_core::echo::cancelled_connect_message(context.as_deref()),
     };
 
     // Register (one attempt per window+context); a superseded older attempt

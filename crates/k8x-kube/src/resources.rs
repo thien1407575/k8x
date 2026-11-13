@@ -16,6 +16,7 @@ use k8x_core::K8xError;
 
 use crate::client::ClusterConnection;
 use crate::error::map_kube_error;
+use crate::sanitize::sanitize_capped;
 
 /// Query parameters for list operations (subset shared by list/watch).
 #[derive(Debug, Clone, Default)]
@@ -59,6 +60,11 @@ pub struct PodRow {
 ///
 /// Status precedence (design.md): deletionTimestamp → waiting reason →
 /// phase; Failed/Succeeded with `status.reason` show the reason.
+///
+/// CS-H1c L8: every free-text field (`name`, `namespace`, `status`, `ip`,
+/// `node`) goes through the shared [`sanitize_capped`] — cluster text may
+/// carry terminal escapes (CLI `pods/status` injection); valid DNS-1123
+/// values are unchanged.
 #[must_use]
 pub fn pod_row(pod: &Pod, now: Timestamp) -> PodRow {
     let meta = &pod.metadata;
@@ -100,14 +106,24 @@ pub fn pod_row(pod: &Pod, now: Timestamp) -> PodRow {
         .map(|t| (now.as_second() - t.0.as_second()).max(0));
 
     PodRow {
-        name: meta.name.clone().unwrap_or_else(|| "<unnamed>".to_owned()),
-        namespace: meta.namespace.clone().unwrap_or_default(),
+        name: meta.name.as_deref().map_or_else(
+            || "<unnamed>".to_owned(),
+            |n| sanitize_capped(n, MAX_POD_TEXT_CHARS),
+        ),
+        namespace: meta
+            .namespace
+            .as_deref()
+            .map_or_else(String::new, |n| sanitize_capped(n, MAX_POD_TEXT_CHARS)),
         ready: format!("{ready_count}/{containers_total}"),
-        status: status_str,
+        status: sanitize_capped(&status_str, MAX_POD_STATUS_CHARS),
         restarts,
         age_secs,
-        ip: status.and_then(|s| s.pod_ip.clone()),
-        node: spec.and_then(|s| s.node_name.clone()),
+        ip: status
+            .and_then(|s| s.pod_ip.as_deref())
+            .map(|ip| sanitize_capped(ip, MAX_POD_TEXT_CHARS)),
+        node: spec
+            .and_then(|s| s.node_name.as_deref())
+            .map(|n| sanitize_capped(n, MAX_POD_TEXT_CHARS)),
     }
 }
 

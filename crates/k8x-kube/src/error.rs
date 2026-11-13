@@ -85,13 +85,28 @@ pub fn map_kube_error(err: &kube::Error, verb: &str, gvr: &str, ns: Option<&str>
                    compare with `kubectl get` and check the server version"
                 .to_owned(),
         },
+        // Transport/middleware failures (CS-H1c L1): `Service` wraps every
+        // middleware/connector error — its Display can embed arbitrary text
+        // (even exec-plugin output). Static reason only + reachability hint.
+        kube::Error::Service(_) => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "request failed".to_owned(),
+            hint: "cluster unreachable or request failed — check server URL, VPN/proxy and TLS settings in kubeconfig".to_owned(),
+        },
+        // Auth failures (CS-H1c L1): `Auth` Display can print exec-plugin
+        // stdout/stderr (may hold tokens). Static reason + actionable hint.
+        kube::Error::Auth(_) => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "authentication failed".to_owned(),
+            hint: "credentials were rejected or the exec plugin failed — re-run the cluster's login command, then reconnect".to_owned(),
+        },
         other => {
-            // Transport/build errors: include a short transport-level summary
-            // (URL/host only — no bodies, no headers) + reachability hint.
-            let summary: String = other.to_string().chars().take(160).collect();
+            // Remaining transport/build errors: a sanitized, length-capped
+            // summary (may still expose URL/host — never bodies or headers)
+            // + reachability hint.
             K8xError::K8s {
                 code: K8sErrorCode::Unknown,
-                reason: summary,
+                reason: crate::sanitize::sanitize_capped(&other.to_string(), 160),
                 hint: "cluster unreachable or request failed — check server URL, VPN/proxy and TLS settings in kubeconfig".to_owned(),
             }
         }

@@ -67,8 +67,8 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 - `crates/k8x-app/src/commands.rs` — **chỉ** closure `cancelled` trong `cluster_connect`
 
 ### Steps
-- [ ] 7. `cargo nextest run --workspace --locked -E 'binary(h1c_followups) | binary(echo_connect) | binary(echo) | binary(logs) | binary(log_stream) | binary(get_pods) | binary(pod_table) | binary(pod_table_hardening) | binary(wire_connect)'`
-- [ ] 8. `git grep -n "was cancelled" crates/k8x-app/src` chỉ còn doc comment · clippy · commit `fix(cs-h1c-3): … [green]`
+- [x] 7. `cargo nextest run --workspace --locked -E 'binary(h1c_followups) | binary(echo_connect) | binary(echo) | binary(logs) | binary(log_stream) | binary(get_pods) | binary(pod_table) | binary(pod_table_hardening) | binary(wire_connect)'`
+- [x] 8. `git grep -n "was cancelled" crates/k8x-app/src` chỉ còn doc comment · clippy · commit `fix(cs-h1c-3): … [green]`
 
 ### DoD H1c-3
 - `h1c_followups.rs` 12/12, `echo_connect.rs` 2/2 xanh; `bindings.ts` không đổi (`just gen-types && git diff --exit-code ui/src/lib/bindings.ts`).

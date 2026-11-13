@@ -115,8 +115,9 @@ pub(crate) fn validate_log_request(req: &LogRequest) -> Result<(), K8xError> {
         return Err(K8xError::config(
             "pod",
             format!(
-                "invalid pod name {:?} — must be a DNS-1123 subdomain: lowercase letters/digits, '-' or '.', first/last char alphanumeric, max 253 chars (check for typos: k8x get pods -n {})",
-                req.pod, req.namespace
+                "invalid pod name \"{}\" — must be a DNS-1123 subdomain: lowercase letters/digits, '-' or '.', first/last char alphanumeric, max 253 chars (check for typos: k8x get pods -n {})",
+                k8x_core::echo::escaped_preview(&req.pod),
+                k8x_core::echo::escaped_preview(&req.namespace)
             ),
         ));
     }
@@ -124,8 +125,8 @@ pub(crate) fn validate_log_request(req: &LogRequest) -> Result<(), K8xError> {
         return Err(K8xError::config(
             "namespace",
             format!(
-                "invalid namespace {:?} — must be a DNS-1123 label: lowercase letters/digits or '-', first/last char alphanumeric, max 63 chars",
-                req.namespace
+                "invalid namespace \"{}\" — must be a DNS-1123 label: lowercase letters/digits or '-', first/last char alphanumeric, max 63 chars",
+                k8x_core::echo::escaped_preview(&req.namespace)
             ),
         ));
     }
@@ -135,8 +136,8 @@ pub(crate) fn validate_log_request(req: &LogRequest) -> Result<(), K8xError> {
         return Err(K8xError::config(
             "container",
             format!(
-                "invalid container name {:?} — must be a DNS-1123 label: lowercase letters/digits or '-', first/last char alphanumeric, max 63 chars",
-                c
+                "invalid container name \"{}\" — must be a DNS-1123 label: lowercase letters/digits or '-', first/last char alphanumeric, max 63 chars",
+                k8x_core::echo::escaped_preview(c)
             ),
         ));
     }
