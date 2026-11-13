@@ -183,7 +183,7 @@ ASCII wireframes for every state. Values = the committed mock fixture `ui/src/li
 ## 5. Interaction
 
 - Mouse: click `Copy name` (copy + status), `Retry` (section reload), `⟳ Refresh` (reload all). All three are real `<button type="button">` elements (tasks.md §Constraints; U3 asserts `tagName === "BUTTON"` for copy-name).
-- Keyboard: every action reachable by Tab + Enter/Space (native buttons). No new keybindings or command IDs in this change (design.md gate; ui-shell.md §23). Existing keys unchanged: `d` focuses the inspector region, `r`/Refresh semantics per ui-shell.md §16.2/§20.3; `Enter` on a pods row opens the inspector.
+- Keyboard: every action reachable by Tab + Enter/Space (native buttons). No new keybindings or command IDs in this change (design.md gate; ui-shell.md §23). Existing keys unchanged: `d` focuses the inspector region (ui-shell.md §16.2); `r` refreshes the pods table only — it never reloads the inspector (ui-shell.md §16.1/§20.3); `Enter` on a pods row opens the inspector. Inspector reload is button-only: `loadTick` is internal to `InspectorView`, bumped by its Refresh button (Retry reloads the section only).
 - Focus order: content header buttons (`Copy name`, then `Refresh`) → section `Retry` when present → remaining content, in DOM order. The section adds no focusable elements besides Retry; lists are plain text (no row selection model, no context menu — read-only snapshot).
 - Copy feedback is non-blocking: `Copied`/`Copy failed` appears in `role="status"` next to the button; a failed write never throws and never disturbs the describe (U3 copy tests). Status persists until the next click (no auto-hide pinned; designer proposal: keep it simple, replace on each click).
 - Refresh while a pod-spec load is pending coalesces into one follow-up (≤ 1 in-flight; U4); the shared Refresh button is disabled while the describe load is in flight (CS-08a, unchanged).
@@ -215,8 +215,8 @@ ASCII wireframes for every state. Values = the committed mock fixture `ui/src/li
 | M5 truncated | U3 "flags truncated payloads only when truncated"; "no truncated note when complete" |
 | M6 refresh | U3 "Refresh reloads describe AND pod spec, keeping the previous content visible meanwhile"; U4 "Refresh after the load settled reloads immediately"; "in-flight cap: Refresh while pending coalesces into one follow-up" (×2) |
 | M7 copy-name | U3 "copies the pod name from the activity target and reports success"; "reports a failed clipboard write without throwing"; "no copy status before the first click" |
-| M8 no section | U3 "makes no pod-spec call when the describe fails or the target is unsupported"; "uses the fixture adapter when no loader is passed (App wiring unchanged)" |
-| adapter (all states, mock) | U2 all 5 tests (`api.podSpec.test.ts`) |
+| M8 no section | U3 "makes no pod-spec call when the describe fails or the target is unsupported" |
+| adapter (all states, mock) | U2 all 5 tests (`api.podSpec.test.ts`); U3 "uses the fixture adapter when no loader is passed (App wiring unchanged)" (default adapter wiring with the section rendered — B25) |
 | untrusted rendering | U3 "renders untrusted strings as sanitized text only"; U1 "sanitizes cluster strings again (control/bidi → U+FFFD)" |
 
 (U1–U4 aliases as in `feature.md` header.)
