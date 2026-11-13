@@ -20,7 +20,7 @@
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
-import type { PodRow } from "../lib/api";
+import type { MetricsListState, PodRow, PodUsageSummary } from "../lib/api";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 
@@ -124,7 +124,34 @@ type PodsTableProps = {
    * - clicking a row (not its button) selects it and focuses the grid.
    */
   rowActions?: PodRowActions;
+  /** CS-17 Step B: optional usage columns (see {@link PodsUsageColumns}). */
+  usage?: PodsUsageColumns;
 };
+
+/**
+ * CS-17 Step B (openspec/changes/cs-17-pod-metrics/design.md §"Bước B" —
+ * frozen; test `PodsTable.usage.test.tsx`): optional usage columns.
+ * Absent → the table is unchanged (CS-05/06/08a/15 frozen columns).
+ * Given → two columns `USAGE_CPU_HEADER` / `USAGE_MEM_HEADER` right after
+ * `Restarts` (before `Node`); each header carries a `title` naming the
+ * source (`USAGE_CPU_HEADER_TITLE` / `USAGE_MEM_HEADER_TITLE`). Per row the
+ * cells `pod-cpu-<name>` / `pod-mem-<name>` render `usageCell(index.get(
+ * rowKey(pod)), "cpu" | "memory", state, elapsedMs)` from
+ * `lib/metrics/usage.ts`: `text` as the text node, `title` as the `title`
+ * attribute (text only — never raw HTML). No sort by usage (CS-06b-1 sort =
+ * kubectl JSONPath over `PodRow` fields — design.md §"Bước B" Superseded).
+ */
+export type PodsUsageColumns = {
+  state: MetricsListState | null;
+  index: ReadonlyMap<string, PodUsageSummary>;
+  /** ms since the list was received — added to every sample age. */
+  elapsedMs: number;
+};
+
+export const USAGE_CPU_HEADER = "CPU (metrics-server)";
+export const USAGE_MEM_HEADER = "MEM (metrics-server)";
+export const USAGE_CPU_HEADER_TITLE = "Current CPU usage · source: metrics-server";
+export const USAGE_MEM_HEADER_TITLE = "Current memory working set · source: metrics-server";
 
 /** CS-08a: how long a "not available yet" hint stays visible. */
 export const ROW_HINT_MS = 4000;
