@@ -135,6 +135,12 @@ pub const MAX_USAGE_CONTAINERS: usize = 64;
 /// it are drained with `IgnoredAny` during decode and flagged
 /// [`PodMetrics::containers_truncated`] (such a sample is `InvalidResponse`).
 pub const MAX_SAMPLE_CONTAINERS: usize = 256;
+/// Containers decoded across ALL items of one `PodMetricsList` (CS-H1c L6 —
+/// openspec/changes/cs-h1c-error-body-cap/design.md §5, frozen). Enforced
+/// during decode: the item whose containers would exceed the remaining
+/// budget is discarded and every later item is drained with `IgnoredAny`
+/// (`items_truncated = true`).
+pub const MAX_LIST_SAMPLE_CONTAINERS: usize = 16 * 1024;
 /// Longest quantity string accepted.
 pub const MAX_QUANTITY_LEN: usize = 64;
 /// A sample older than this is shown as unavailable (`Stale`).

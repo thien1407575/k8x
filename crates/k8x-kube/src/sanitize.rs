@@ -76,3 +76,34 @@ pub fn neutralize_char(c: char) -> char {
 pub fn sanitize_display(s: &str) -> String {
     s.chars().map(neutralize_char).collect()
 }
+
+/// Marker appended by [`sanitize_capped`] when it cuts the text.
+pub const CAP_MARKER: char = '…';
+
+/// Sanitize AND cap in one bounded pass (CS-H1c L5 —
+/// openspec/changes/cs-h1c-error-body-cap/design.md §4, frozen).
+///
+/// Result: exactly `cap(sanitize_display(s), max_chars)` where `cap` keeps a
+/// text of at most `max_chars` chars unchanged and otherwise returns its
+/// first `max_chars - 1` chars + [`CAP_MARKER`]; `max_chars == 0` ⇒ `""`.
+/// Same rule as `table::cap_chars` / `table::cell_text`.
+///
+/// Cost contract: reads at most `max_chars + 1` chars of `s` (never the
+/// rest), allocates `O(max_chars)` bytes regardless of `s.len()`, no
+/// quadratic re-counting.
+#[must_use]
+pub fn sanitize_capped(s: &str, max_chars: usize) -> String {
+    // STUB (CS-H1c planner): correct result, but it neutralizes the WHOLE
+    // input before capping (O(len) allocation — the L5 amplification). The
+    // implementer replaces the body; the signature is frozen.
+    if max_chars == 0 {
+        return String::new();
+    }
+    let full = sanitize_display(s);
+    if full.chars().count() <= max_chars {
+        return full;
+    }
+    let mut out: String = full.chars().take(max_chars - 1).collect();
+    out.push(CAP_MARKER);
+    out
+}

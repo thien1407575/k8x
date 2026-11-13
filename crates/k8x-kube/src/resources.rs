@@ -28,6 +28,13 @@ pub struct ListRequest {
     pub limit: Option<u32>,
 }
 
+/// Char cap of [`PodRow::status`] (CS-H1c L8 —
+/// openspec/changes/cs-h1c-error-body-cap/design.md §7, frozen).
+pub const MAX_POD_STATUS_CHARS: usize = 64;
+/// Char cap of every other free-text [`PodRow`] field (`name`, `namespace`,
+/// `ip`, `node`) — CS-H1c L8.
+pub const MAX_POD_TEXT_CHARS: usize = 253;
+
 /// kubectl-style pod table row (safe presentation DTO).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

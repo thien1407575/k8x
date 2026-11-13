@@ -10,6 +10,12 @@ use k8x_core::{K8sErrorCode, K8xError};
 /// Longest server `Status.reason` token ever echoed into an error (CS-H1 item 1).
 pub const MAX_STATUS_REASON_LEN: usize = 64;
 
+/// Most bytes of a 4xx/5xx response body k8x ever reads (CS-H1c 6A —
+/// openspec/changes/cs-h1c-error-body-cap/design.md §1, frozen). A body
+/// within the cap may yield a `Status.reason` token; a longer one is
+/// classified by the HTTP status code alone (the rest is never read).
+pub const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+
 /// A server `Status.reason` is echoed only when it is a short CamelCase-ish
 /// token: `^[A-Za-z]{1,64}$` (`Forbidden`, `NotFound`, `Expired`, …).
 /// Anything else (empty, spaces, digits, punctuation, control/bidi/invisible
