@@ -52,12 +52,12 @@ Không có `just it` mới (không Rust, không IPC mới). `just check` vẫn p
 | `ui/src/lib/commands/jump.test.ts` | 7 | **đỏ 6**; xanh 1 |
 | `ui/src/lib/commands/palette.test.ts` | 24 | **đỏ 23**; xanh 1 |
 | `ui/src/lib/commands/cheatsheet.test.ts` | 6 | **đỏ 6** |
-| `ui/src/components/palette/CheatSheet.test.tsx` | 3 | **đỏ 3** |
-| `ui/src/components/palette/CommandPalette.test.tsx` | 16 | **đỏ 14**; xanh 2 |
+| `ui/src/components/palette/CheatSheet.test.tsx` | 4 | **đỏ 4** |
+| `ui/src/components/palette/CommandPalette.test.tsx` | 17 | **đỏ 15**; xanh 2 |
 | `ui/src/App.palette.test.tsx` | 18 | **đỏ 16**; xanh 2 (Ctrl+K không gán; `?` trong input) |
 | Toàn bộ test cũ | (không đổi) | xanh, phải giữ xanh |
 
-Tổng mới: 139 test UI (108 đỏ, 31 xanh guard). Rust: không đổi, không test mới.
+Tổng mới: 141 test UI (110 đỏ, 31 xanh guard). Rust: không đổi, không test mới.
 
 ## Constraints
 

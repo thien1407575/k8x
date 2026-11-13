@@ -27,6 +27,9 @@
  *   inert → nothing. Enter on an empty list → nothing.
  * - Escape → `onClose()` (`preventDefault`). Tab / Shift+Tab are swallowed
  *   (focus stays in the input — modal).
+ * - Every key the palette consumes (Enter, Escape, ArrowUp, ArrowDown, Tab)
+ *   also calls `stopPropagation` — the App's window listener never sees it.
+ *   Other keys propagate (global chords like Ctrl+Shift+N keep working).
  * - Loaders: whenever `paletteNeeds(text)` asks for namespaces / kinds and
  *   that state is `idle`, set `loading` and call the loader ONCE per mount;
  *   resolve → `ok`; reject → `error` with reason = `err.reason` when `err`
