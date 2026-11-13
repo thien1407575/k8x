@@ -23,14 +23,14 @@ FORBIDDEN: Zone A (mọi path trong `zones.toml` [zone_a]); mọi file Rust / `c
 ## Steps
 
 - [x] 1. Planner: acceptance tests + stub (đỏ) — commit `[red]` trên branch này
-- [ ] 2. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 3. `schema.ts` → `when.ts` → `registry.ts` (schema/when/registry tests xanh)
-- [ ] 4. `keybindings.ts` → `jump.ts` → `palette.ts` → `cheatsheet.ts` (tests xanh)
-- [ ] 5. `CheatSheet.tsx` → `CommandPalette.tsx` (component tests xanh)
-- [ ] 6. `App.tsx` nối dây (§App wiring 1–8) → `App.palette` xanh **và** toàn bộ `App.*.test.tsx` cũ xanh không sửa
-- [ ] 7. `just ui-check` · `BASE_REF=ba01eab just guard` (zoneA = 0, test-integrity OK)
+- [x] 2. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [x] 3. `schema.ts` → `when.ts` → `registry.ts` (schema/when/registry tests xanh)
+- [x] 4. `keybindings.ts` → `jump.ts` → `palette.ts` → `cheatsheet.ts` (tests xanh)
+- [x] 5. `CheatSheet.tsx` → `CommandPalette.tsx` (component tests xanh)
+- [x] 6. `App.tsx` nối dây (§App wiring 1–8) → `App.palette` xanh **và** toàn bộ `App.*.test.tsx` cũ xanh không sửa
+- [x] 7. `just ui-check` · `BASE_REF=ba01eab just guard` (zoneA = 0, test-integrity OK)
 - [ ] 8. `security-reviewer` (registry = bề mặt CS-20: args validation, audit, không bypass guard) — kết quả ghi vào `design-review.md` §Post-implementation (Claude)
-- [ ] 9. Evidence EVD-cs-16a-1 (log thật) + EVD-cs-16a-2 (`deferred (pre-demo)`, DECISIONS #32)
+- [x] 9. Evidence EVD-cs-16a-1 (log thật) + EVD-cs-16a-2 (`deferred (pre-demo)`, DECISIONS #32)
 
 ## Verification
 
@@ -69,9 +69,16 @@ Tổng mới: 141 test UI (110 đỏ, 31 xanh guard). Rust: không đổi, khôn
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test mới xanh **không sửa test**; mọi test UI cũ xanh không sửa
-- [ ] `just ui-check` + `BASE_REF=ba01eab just guard` xanh (zoneA = 0; test-integrity OK); `just check` xanh (không đổi Rust)
-- [ ] Không dependency mới; không chạm file ngoài danh sách
-- [ ] Listener B97 đã được thay (chỉ còn **1** listener `keydown` trên `window` trong App); `Alt+←/→`, `Ctrl+J`, `Ctrl+Shift+Y` giữ hành vi CS-18a (test cũ)
+- [x] Toàn bộ acceptance test mới xanh **không sửa test**; mọi test UI cũ xanh không sửa
+- [x] `just ui-check` + `BASE_REF=ba01eab just guard` xanh (zoneA = 0; test-integrity OK); `just check` xanh (không đổi Rust)
+- [x] Không dependency mới; không chạm file ngoài danh sách
+- [x] Listener B97 đã được thay (chỉ còn **1** listener `keydown` trên `window` trong App); `Alt+←/→`, `Ctrl+J`, `Ctrl+Shift+Y` giữ hành vi CS-18a (test cũ)
 - [ ] `security-reviewer` đã chạy — MERGE-OK hoặc findings đã xử lý
 - [ ] Evidence EVD-cs-16a-1 (log) + EVD-cs-16a-2 (deferred pre-demo); PR template (Zone C, AI disclosure)
+
+## Ghi chú phạm vi (implementer, 2026-11-13)
+
+- Bước 8 và 2 ô DoD cuối chưa tick: `security-reviewer` (ghi §Post-implementation của `design-review.md`) và PR template thuộc phạm vi Claude/planner. design-review.md (dòng 4): diff chỉ Zone C nên không cần security-reviewer trừ khi diff rời Zone C — kết luận cuối thuộc Claude. Evidence EVD-cs-16a-1/2 đã có trong `evidence/`.
+- `docs/vi/DECISIONS.md` (dòng 61, #34) không thuộc Allowed files — mọi cập nhật thêm thuộc planner/Claude (design-review.md §Follow-ups); implementer giữ nguyên file.
+- `just ui-check` lần đầu flake 1 test timing có sẵn (`src/lib/logs/search.hardening.test.ts`, ngưỡng 1000ms) do chạy đồng thời với `just check` (cargo nền); chạy lại sạch đạt 795/795 — không sửa test (ghi chú trong EVD-cs-16a-1).
+- Tổng acceptance test mới sau ruling `dbbde12`: 144 (105 lib + 21 component + 18 App.palette), xanh không sửa; bảng "Trạng thái test lúc commit `[red]`" ở trên là lịch sử, giữ nguyên.

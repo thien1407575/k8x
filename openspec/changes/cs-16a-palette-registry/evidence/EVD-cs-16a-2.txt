@@ -1,0 +1,14 @@
+EVD-cs-16a-2 — GUI evidence
+Status: deferred (pre-demo)
+
+Căn cứ: DECISIONS #32 (2026-11-13) — tạm miễn EVD thủ công (ảnh/video app thật)
+cho tới bản demo đầu tiên; evidence tự động (log just check / ui-check / guard)
+vẫn bắt buộc (xem EVD-cs-16a-1). Các mục dưới đây được gom chụp/quay trước demo
+và trước mọi PR lên main.
+
+Hạng mục sẽ chụp/quay (design.md §Evidence plan):
+1. Ảnh palette mở bằng `>` (danh sách lệnh, lọc, điều hướng bàn phím).
+2. Ctrl+Shift+N → `:ns ` có danh sách namespace + chọn → tab Pods mới.
+3. `:deploy` → nhảy tới bảng deployments.
+4. `?` cheat-sheet mở từ grid (có mục Table + ghi chú k9s migration).
+5. Ctrl+P không mở hộp thoại in trên WebView2.

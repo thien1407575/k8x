@@ -1,0 +1,128 @@
+EVD-cs-16a-1 — Evidence tự động (log thật)
+Change: cs-16a-palette-registry
+Branch: ai/oc/cs-16-palette-registry
+HEAD: 2169b66 feat(ui): command registry, palette, : jumps, ns/context switchers, ? cheat-sheet [green]
+Ngày: 2026-11-13
+Guard base: BASE_REF=ba01eab
+
+Ghi chú: lần chạy `just ui-check` đầu tiên chạy đồng thời với `just check` (cargo nền)
+nên flake 1 test timing có sẵn: src/lib/logs/search.hardening.test.ts (H1, 1087ms >
+ngưỡng 1000ms). Không sửa test/code; chạy lại khi không còn tải nền: 795/795 xanh.
+Log đầy đủ `just check` (5292 dòng): check.log cùng thư mục.
+
+=== 1) just ui-check (tsc + eslint + vitest toàn bộ) — UI_CHECK_EXIT=0 ===
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+$ eslint .
+pnpm -C ui test --run
+$ vitest --run
+
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-16/ui
+
+ ✓ src/lib/logs/search.hardening.test.ts (6 tests) 757ms
+   ✓ regex subject cap (H1) > worst-case two-quantifier patterns on 16 KiB lines finish quickly  750ms
+ ✓ src/components/logs/LogsView.test.tsx (18 tests) 992ms
+ ✓ src/components/inspector/InspectorView.events.test.tsx (12 tests) 789ms
+ ✓ src/components/inspector/InspectorView.usage.test.tsx (21 tests) 1475ms
+ ✓ src/App.usage.test.tsx (6 tests) 1315ms
+   ✓ App — pods usage columns (CS-17 Step B) > polls podUsageList for the live tab's pinned namespace and shows the columns  371ms
+   ✓ App — pods usage columns (CS-17 Step B) > follows the subscription scope: -A and -l  320ms
+ ✓ src/App.shell.hardening.test.tsx (4 tests) 1458ms
+   ✓ App — CS-18a hardening > rapid hide/show of the live zone never stacks concurrent watchPods calls (M1)  828ms
+ ✓ src/App.inspector.test.tsx (8 tests) 1588ms
+   ✓ App — row keys + inspector (CS-08a) > Enter opens a pinned inspector tab in the right zone and keeps focus on the table  347ms
+ ✓ src/App.live.test.tsx (12 tests) 1953ms
+ ✓ src/App.logs.test.tsx (7 tests) 2147ms
+   ✓ App — logs viewer (CS-15) > the pods row Logs button opens a pinned logs tab in the bottom zone and starts the stream  473ms
+   ✓ App — logs viewer (CS-15) > opening logs of the same pod again focuses the existing tab (no duplicate stream)  444ms
+   ✓ App — logs viewer (CS-15) > closing a LIVE logs tab asks to stop the stream; Cancel keeps it, Stop and close stops it  363ms
+ ✓ src/App.palette.test.tsx (18 tests) 2441ms
+   ✓ App — namespace switcher Ctrl+Shift+N (UXR-3) > opens `:ns ` with the cluster's namespaces and opens a Pods tab pinned to the choice  310ms
+ ✓ src/App.shell.test.tsx (14 tests) 3006ms
+   ✓ App — shell foundation (CS-18a) > connecting opens one Pods tab pinned to the cluster + default namespace in the main zone  302ms
+   ✓ App — shell foundation (CS-18a) > a stale tab shows the pinned ≠ window label and can switch the window back without a new tab  366ms
+ ✓ src/components/inspector/InspectorView.test.tsx (14 tests) 729ms
+ ✓ src/components/PodsUsageTable.test.tsx (16 tests) 640ms
+ ✓ src/App.authwait.test.tsx (9 tests) 734ms
+ ✓ src/components/inspector/InspectorEvents.inflight.test.tsx (2 tests) 574ms
+   ✓ InspectorEvents — in-flight cap > Refresh while the first events load is pending starts no second call; one follow-up after it settles  425ms
+ ✓ src/components/palette/CommandPalette.test.tsx (17 tests) 547ms
+ ✓ src/components/shell/TabStrip.test.tsx (10 tests) 625ms
+ ✓ src/App.kubectl.test.tsx (4 tests) 698ms
+   ✓ App — filter grammar v2 (CS-06b-1) > column filter is local: hides rows without resubscribing  310ms
+ ✓ src/components/PodsTable.select.test.tsx (12 tests) 549ms
+ ✓ src/components/PodsTable.usage.test.tsx (13 tests) 519ms
+ ✓ src/App.test.tsx (4 tests) 395ms
+ ✓ src/components/PodsTable.live.test.tsx (4 tests) 341ms
+ ✓ src/components/palette/CheatSheet.test.tsx (4 tests) 166ms
+ ✓ src/components/PodsTable.logs.test.tsx (3 tests) 259ms
+ ✓ src/components/FilterBar.kubectl.test.tsx (9 tests) 138ms
+ ✓ src/lib/api.logs.test.ts (8 tests) 232ms
+ ✓ src/lib/logs/ring.test.ts (6 tests) 210ms
+ ✓ src/components/inspector/InspectorEvents.strictmode.test.tsx (3 tests) 142ms
+ ✓ src/components/PodsTable.test.tsx (4 tests) 132ms
+ ✓ src/lib/api.watch.test.ts (2 tests) 110ms
+ ✓ src/components/FilterBar.test.tsx (5 tests) 113ms
+ ✓ src/lib/metrics/usePodUsageList.test.tsx (18 tests) 103ms
+ ✓ src/lib/discovery/kinds.test.ts (17 tests) 56ms
+ ✓ src/lib/commands/registry.test.ts (25 tests) 38ms
+ ✓ src/lib/commands/keybindings.test.ts (20 tests) 40ms
+ ✓ src/lib/commands/palette.test.ts (24 tests) 24ms
+ ✓ src/lib/shell/shellStore.test.ts (33 tests) 23ms
+ ✓ src/lib/filter/parse.test.ts (23 tests) 18ms
+ ✓ src/lib/filter/parse.kubectl.test.ts (18 tests) 20ms
+ ✓ src/lib/logs/search.test.ts (11 tests) 19ms
+ ✓ src/lib/api.discovery.test.ts (10 tests) 16ms
+ ✓ src/lib/logs/sessions.test.ts (10 tests) 20ms
+ ✓ src/lib/filter/route.test.ts (6 tests) 19ms
+ ✓ src/lib/filter/security.hardening.test.ts (16 tests) 16ms
+ ✓ src/lib/api.events.test.ts (5 tests) 11ms
+ ✓ src/lib/metrics/usage.test.ts (23 tests) 14ms
+ ✓ src/lib/api.test.ts (6 tests) 11ms
+ ✓ src/lib/api.describe.test.ts (5 tests) 12ms
+ ✓ src/lib/filter/columns.test.ts (12 tests) 13ms
+ ✓ src/lib/api.connect.test.ts (5 tests) 9ms
+ ✓ src/lib/commands/when.test.ts (12 tests) 10ms
+ ✓ src/lib/api.metrics.test.ts (6 tests) 12ms
+ ✓ src/lib/commands/cheatsheet.test.ts (6 tests) 12ms
+ ✓ src/lib/discovery/table.test.ts (11 tests) 11ms
+ ✓ src/lib/shell/layout.test.ts (7 tests) 12ms
+ ✓ src/lib/logs/text.test.ts (12 tests) 11ms
+ ✓ src/lib/commands/schema.test.ts (11 tests) 10ms
+ ✓ src/lib/liveStore.test.ts (9 tests) 9ms
+ ✓ src/lib/logs/text.invisible.test.ts (39 tests) 10ms
+ ✓ src/lib/shell/activity.test.ts (12 tests) 9ms
+ ✓ src/lib/shell/shellStore.session.test.ts (4 tests) 7ms
+ ✓ src/lib/api.discovery.tauri.test.ts (3 tests) 8ms
+ ✓ src/lib/filter/sort.test.ts (7 tests) 10ms
+ ✓ src/lib/filter/apply.test.ts (6 tests) 10ms
+ ✓ src/lib/table/rowKeys.test.ts (8 tests) 8ms
+ ✓ src/lib/filter/regex.test.ts (10 tests) 8ms
+ ✓ src/lib/filter/kubectl.test.ts (8 tests) 8ms
+ ✓ src/lib/inspect/inspect.test.ts (7 tests) 8ms
+ ✓ src/lib/table/selection.test.ts (8 tests) 6ms
+ ✓ src/lib/commands/jump.test.ts (7 tests) 7ms
+ ✓ src/lib/filter/regex.redos.test.ts (18 tests) 7ms
+ ✓ src/lib/inspect/events.test.ts (7 tests) 7ms
+ ✓ src/lib/metrics/listScope.test.ts (7 tests) 7ms
+ ✓ src/lib/api.version.test.ts (2 tests) 5ms
+ ✓ src/lib/shell/authWait.test.ts (3 tests) 4ms
+ ✓ src/lib/metrics/usage.hardening.test.ts (3 tests) 5ms
+
+ Test Files  76 passed (76)
+      Tests  795 passed (795)
+   Start at  12:59:27
+   Duration  33.81s (transform 3.18s, setup 60.88s, collect 18.74s, tests 26.47s, environment 195.29s, prepare 22.98s)
+
+UI_CHECK_EXIT=0
+
+=== 2) BASE_REF=ba01eab just guard — GUARD_EXIT=0 ===
+bash scripts/ci/zone-guard.sh ba01eab
+zone-guard: branch=ai/oc/cs-16-palette-registry base=ba01eab changed=32 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh ba01eab
+test-integrity: OK
+
+=== 3) just check (gen-types + fmt + clippy + nextest + cargo-deny) — CHECK_EXIT=0 (trích; đầy đủ: check.log) ===
+     Summary [  12.498s] 434 tests run: 434 passed (1 leaky), 0 skipped
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
