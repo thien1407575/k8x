@@ -121,3 +121,128 @@ $ git diff -U0 crates/k8x-kube/src/{error,metrics,table,discovery,events,logs,de
 exit=1
 # No new #[allow(...)] either (the one clippy manual_contains lint was fixed by
 # using Vec::contains, not by an allow attribute).
+
+###########################################################################
+# H1b APPENDIX (tasks.md steps 9–16) — captured 2026-11-13, same worktree/branch
+###########################################################################
+
+===========================================================================
+9. k8x-app echo call sites (B22) — no raw "not connected" format left
+===========================================================================
+$ git grep -n "is not connected" crates/k8x-app/src
+crates/k8x-app/src/commands.rs:202:/// cluster is not connected.
+crates/k8x-app/src/commands.rs:253:/// cluster is not connected; [`IpcError::K8s`] on API failures (RBAC hint).
+crates/k8x-app/src/discovery.rs:14://!    (`NotFound` "cluster `<id>` is not connected" — never auto-connect).
+crates/k8x-app/src/ipc_error.rs:20:    /// Referenced cluster is not connected.
+exit=0
+# All 4 remaining hits are doc comments (DoD H1b). Wired call sites:
+# - commands.rs x5 (cluster_disconnect, cluster_server_version, resource_list,
+#   watch_start, one more NotFound path) -> k8x_core::echo::not_connected_message
+# - logs.rs x3 (start/stop paths)        -> not_connected_message
+# - metrics.rs connected()              -> not_connected_message;
+#   invalid() now uses escaped_preview; local fn echo() DELETED
+# - discovery.rs connected()            -> not_connected_message
+# - inspect.rs x2 NotFound              -> not_connected_message;
+#   validation echoes use escaped_preview; local fn preview() and the local
+#   MAX_ECHO_CHARS const DELETED (doc link now k8x_core::echo::MAX_ECHO_CHARS)
+# k8x-app has no test target (autotests=false, tauri#14580) — verified by
+# cargo clippy --workspace --all-targets --locked -- -D warnings (exit=0) and
+# the frozen k8x-core::echo suite (4/4 PASS, EVD-cs-h1-1).
+
+===========================================================================
+10. Discovery throttle wiring (B24, design §5) — k8x-app/src/discovery.rs
+===========================================================================
+discovery_for (lines 157-166): grant checked UNDER the discovery lock; a denied
+refresh degrades to a plain cache lookup; a miss always fetches (never throttled):
+    {
+        let mut cache = state.discovery.lock().await;
+        let now = Instant::now();
+        let force = refresh && cache.try_force_refresh(cluster_id, now);
+        if !force && let Some(value) = cache.get(cluster_id, conn, now) {
+            return Ok((value, true));
+        }
+    }
+    let value = fetch_and_cache(state, cluster_id, conn).await?;
+    Ok((value, false))
+resource_list_table unknown-GVR retry (lines 88-112): the forced run shares the
+same per-cluster throttle; when denied, the ORIGINAL error is returned unchanged:
+    let retryable = from_cache
+        && matches!(
+            &err,
+            K8xError::K8s { code: K8sErrorCode::NotFound, reason, .. }
+                if reason == "resource type not found"
+        );
+    if retryable
+        && state.discovery.lock().await
+            .try_force_refresh(&request.cluster_id, Instant::now())
+    {
+        let discovery = fetch_and_cache(&state, &request.cluster_id, &conn).await?;
+        return k8x_kube::table::list_table(&conn, &discovery, &request, TABLE_TIMEOUT)
+            .await.map_err(IpcError::from);
+    }
+    Err(IpcError::from(err))
+# Reconnect does NOT reset the throttle: force_grants is keyed by cluster id only
+# (separate from the connection-identity cache entries) — discovery.rs (k8x-kube)
+# try_force_refresh: prune expired grants (>= DISCOVERY_MIN_FORCED_REFRESH = 10s),
+# denied attempt does not reset the window, <= max_clusters ids (oldest evicted).
+# Frozen test forced_discovery_refresh_is_throttled_per_cluster PASS (EVD-cs-h1-1);
+# command signatures unchanged; module doc updated (//! steps 3/4).
+
+===========================================================================
+11. Shared sanitizer delegation (design §3) — one character policy
+===========================================================================
+# describe.rs sanitize_text  -> crate::sanitize::neutralize_char per char + byte cap/marker
+# table.rs sanitize_text     -> crate::sanitize::sanitize_display (is_dangerous_control DELETED)
+# events.rs sanitize_event_text -> sanitize_display pre-pass, then mask_url_userinfo
+#   (kept), then describe::sanitize_text (byte cap + marker). neutralize_char is
+#   idempotent, so the second pass never double-marks; U+2028/U+2029 -> space in
+#   all Rust modules (UI text.ts maps them to U+FFFD — design §3 ruling).
+# Step-10 filter: 84 tests run: 84 passed, 23 skipped — incl. the two H1b reds
+# (shared_sanitizer_*, describe_table_and_events_*) and ALL frozen describe /
+# describe_hardening / resource_table / pod_events suites, unmodified.
+
+===========================================================================
+12. DoD H1b greps — no Value / no forbidden constructs / no new deps
+===========================================================================
+$ git grep -n "serde_json::Value\|k8s_openapi::serde_json::Value" crates/k8x-kube/src/discovery.rs crates/k8x-kube/src/events.rs crates/k8x-kube/src/metrics.rs
+(empty)
+exit=1
+$ git grep -n "Value" crates/k8x-kube/src/table.rs   # JSON Value only at:
+crates/k8x-kube/src/table.rs:83:use k8x_openapi::serde_json::Value;
+crates/k8x-kube/src/table.rs:428:pub fn cell_text(value: &Value, max_chars: usize) -> Option<String>
+# (other "Value" hits are serde Visitor::Value associated types, not JSON trees)
+$ git diff -U0 -- crates ui | grep "^+" | grep -E "unwrap\(|expect\(|panic!|unsafe|allow\(|ignore|tracing::|dangerouslySetInnerHTML|eslint-disable|\.skip\("
+(empty)
+exit=1
+$ git diff --exit-code Cargo.toml Cargo.lock crates/*/Cargo.toml
+exit=0
+# 6A still DEFERRED: error_body_cap.rs keeps exactly 4 #[ignore] (git grep -c = 4).
+
+===========================================================================
+13. bindings.ts no drift (DoD H1b) — specta doc-comment pitfall recorded
+===========================================================================
+$ just gen-types && git diff --exit-code ui/src/lib/bindings.ts
+exit=0
+# NOTE: specta copies #[specta::specta] command DOC COMMENTS into bindings JSDoc.
+# An intermediate edit of the resource_discover /// doc (throttle wording) caused
+# a JSDoc-only drift; the command doc was restored VERBATIM to the original and
+# the throttle is documented in the module //! contract instead. Final state:
+# gen-types reproduces bindings.ts byte-identical (only the usual autocrlf
+# LF->CRLF notice). bindings.ts is NEVER staged/committed.
+
+===========================================================================
+14. Frozen surfaces untouched (FORBIDDEN list)
+===========================================================================
+$ git diff --exit-code ui/src/components/inspector/InspectorView.tsx
+exit=0
+$ git diff --exit-code crates/k8x-kube/tests/response_hardening.rs crates/k8x-kube/tests/error_body_cap.rs crates/k8x-core/tests/echo.rs ui/src/lib/logs/text.invisible.test.ts ui/src/lib/metrics/usage.hardening.test.ts ui/src/components/inspector/InspectorEvents.inflight.test.tsx
+exit=0
+$ git diff --name-only -- zones.toml crates/k8x-kube/src/auth crates/k8x-kube/src/kubeconfig crates/k8x-kube/src/client.rs crates/k8x-core/src/redact.rs crates/k8x-app/capabilities crates/k8x-app/tauri.conf.json docs/agent AGENTS.md CLAUDE.md opencode.json
+(empty)
+exit=0
+# UI H1b: text.ts isReplacedControl extended with the shared invisible set +
+# astral surrogate-pair scan (pair -> exactly ONE U+FFFD; lone surrogates kept);
+# usage.ts RefreshGate constructor: Number.isFinite floor fallback;
+# InspectorEvents.tsx: in-flight cap + coalesced follow-up (props/testids/copy
+# unchanged, no new indicator — design gate note). Step-13 vitest: 13 files,
+# 152/152 passed, every old suite green UNMODIFIED (EVD-cs-h1-1).

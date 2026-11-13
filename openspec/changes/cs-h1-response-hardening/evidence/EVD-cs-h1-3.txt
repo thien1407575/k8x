@@ -1,0 +1,74 @@
+# EVD-cs-h1-3 — Screenshot: logs viewer line with invisible/bidi characters rendered as visible U+FFFD (S8), dark + light
+# Captured: 2026-11-13 · Windows 11 · worktree k8x-wt/hardening · branch ai/oc/cs-h1-response-hardening
+# STATUS: MANUAL CHECK NEEDED — the implementation sandbox has no GUI capture tooling
+#   (no screenshot/recording tool, no Playwright/Puppeteer in ui/ devDependencies and new
+#   dependencies are forbidden; binaries are never committed to git — 04-evidence.md).
+#   tasks.md step 16 explicitly allows this status; same precedent as EVD-cs-08b-1-1.txt
+#   and EVD-cs-h1-2 (this change).
+#   A human with a desktop must capture per the script below and attach the images to the
+#   PR before merge (PRINCIPLES E1: no evidence → no merge). All machine-verifiable
+#   backing was captured for real (see §Automated backing and EVD-cs-h1-1).
+
+## Planned artifact
+Two screenshots (WebP ≤500KB preferred), real desktop app on the kind fixture cluster
+(window chrome visible): DARK theme and LIGHT theme. Caption (English):
+"Logs viewer (CS-H1): a log line carrying a zero-width space, a bidi override and a
+tag-character run renders every neutralized character as a visible U+FFFD — no
+invisible gaps, no reordered text; ANSI colour codes are still stripped and the
+follow/search behaviour is unchanged."
+
+## Capture script A — desktop app on kind (hostile log fixture)
+1. Cluster: `just kind-up` (kind k8x-test, kubeconfig ./.tmp/kubeconfig).
+2. Fixture pod printing hostile UTF-8 (busybox printf octal bytes; fixture cluster
+   only — never a real environment):
+     KUBECONFIG=.tmp/kubeconfig kubectl run logs-demo --image=busybox:1.36 --restart=Never -- sh -c \
+       'printf "INFO zero\342\200\213width path=/api\nWARN agent=\342\200\256txt.exe slow\nINFO tags \363\240\201\250\363\240\201\251 run\nINFO family \360\237\221\250\342\200\215\360\237\221\251 emoji\n\033[31mERROR\033[0m ansi colour line\n"; sleep 3600'
+   (bytes: U+200B zero-width space; U+202E bidi override; U+E0068 U+E0069 tag chars;
+   👨‍👩 ZWJ pair; ESC[31m … ESC[0m ANSI colour.)
+3. Build + run:
+     pnpm -C ui build
+     KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app
+4. In the app: context picker → `kind-k8x-test` → Pods tab (namespace default) →
+   select `logs-demo` → Logs activity (CS-15 viewer).
+5. Verify (S8): the lines render as
+     "INFO zero<FFFD>width path=/api"
+     "WARN agent=<FFFD>txt.exe slow"
+     "INFO tags <FFFD><FFFD> run"
+     "INFO family 👨<FFFD>👩 emoji"
+     "ERROR ansi colour line"   (ANSI stripped, not replaced)
+   — every neutralized char is a VISIBLE U+FFFD; no invisible gaps, no bidi-reordered
+   text; TAB/normal text unchanged; follow + search still work (search for "FFFD"
+   finds the lines — the replacement char is real text, not markup).
+6. Screenshot dark theme; switch to light theme and screenshot again (both with the
+   logs viewer and its status line visible).
+7. Cleanup: KUBECONFIG=.tmp/kubeconfig kubectl delete pod logs-demo --ignore-not-found
+8. Save as EVD-cs-h1-3-dark.webp / EVD-cs-h1-3-light.webp, attach to the PR (GitHub
+   asset — never commit the binary).
+
+## Capture script B — mock mode fallback (no cluster needed)
+1. `pnpm -C ui dev` → open the browser URL (statusbar shows the `mock data` chip).
+2. Context picker → `prod-eu-west` → pods table → row `checkout-api-7d9f8b6c4-x2k9p`
+   → Logs activity. MOCK_LOG_LINES (READ-ONLY fixture) already exercises the
+   sanitizer: line 13 carries ANSI colour codes (stripped → "ERROR payment gateway
+   timeout after 3000ms (order=ord-1042)") and line 27 a bidi override U+202E
+   (→ "WARN user-agent=<FFFD>txt.exe slow request path=/api/cart").
+3. Verify line 27 shows a visible U+FFFD before "txt.exe" (no reordered text) and
+   line 13 has no colour/escape residue; search for "user-agent" still matches.
+4. LIMITATION (honest): the frozen mock fixture carries no zero-width/tag/ZWJ chars,
+   so those cases are only exercised by script A or by the automated tests below —
+   do not claim them from a mock-only screenshot.
+5. Screenshot dark + light; attach to the PR; never commit the binary.
+
+## Automated backing (real output, this branch — evidence complements, never replaces tests)
+$ pnpm -C ui exec vitest run src/lib/logs src/lib/metrics src/lib/inspect src/components/inspector
+  (2026-11-13, tasks.md step 13, exit=0)
+  Test Files  13 passed (13) · Tests  152 passed (152)
+  Green suites covering everything the screenshot shows:
+    ✓ src/lib/logs/text.invisible.test.ts (39) — 29 BMP invisible/bidi code points →
+      U+FFFD; 7 astral tag/VS-supplement surrogate pairs → exactly ONE U+FFFD (no lone
+      surrogate); ASCII-smuggling tag run neutralized char by char; emoji/CJK/accents
+      and neighbours (U+2027, U+202F, U+2070, U+FE10, U+E0080, U+E01F0) kept; lone
+      surrogate untouched (CS-H1 acceptance, frozen)
+    ✓ src/lib/logs/text.test.ts — CS-15 frozen ANSI/CR/C0/C1/bidi suite (UNMODIFIED)
+    ✓ src/lib/logs/search.hardening.test.ts (6) — search subject cap stays green
+# Full gate logs (just check / just ui-check / guard / just it): EVD-cs-h1-1.

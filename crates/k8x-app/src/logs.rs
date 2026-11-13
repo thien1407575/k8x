@@ -26,6 +26,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use k8x_core::echo::not_connected_message;
 use k8x_core::{CreditWindow, K8xError};
 use k8x_kube::log_stream::{
     CONTAINERS_TIMEOUT, IPC_MAX_LINE_BYTES, LogLine, PodContainers, check_log_request, open_log_stream,
@@ -224,7 +225,7 @@ pub async fn logs_start(
         .get(&request.cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: format!("cluster `{}` is not connected", request.cluster_id),
+            message: not_connected_message(&request.cluster_id),
         })?;
 
     let app = window.app_handle().clone();
@@ -311,7 +312,7 @@ pub async fn logs_start(
             reader.abort();
             pump.abort();
             return Err(IpcError::NotFound {
-                message: format!("cluster `{cluster_id}` is not connected"),
+                message: not_connected_message(&cluster_id),
             });
         }
         if reg.count_where(|e| e.window_label == window_label) >= LOG_SESSIONS_PER_WINDOW_CAP {
@@ -458,7 +459,7 @@ pub async fn resource_pod_containers(
         .get(&cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: format!("cluster `{cluster_id}` is not connected"),
+            message: not_connected_message(&cluster_id),
         })?;
 
     k8x_kube::log_stream::pod_containers(&conn, &namespace, &pod, CONTAINERS_TIMEOUT)

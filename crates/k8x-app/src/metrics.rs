@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use k8x_core::echo::{escaped_preview, not_connected_message};
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::metrics::{PodUsage, PodUsageList, USAGE_TIMEOUT};
 use serde::Deserialize;
@@ -184,7 +185,7 @@ async fn connected(
         .get(cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: format!("cluster `{cluster_id}` is not connected"),
+            message: not_connected_message(cluster_id),
         })
 }
 
@@ -193,19 +194,9 @@ fn invalid(field: &str, rule: &str, value: &str) -> IpcError {
     IpcError::Invalid {
         message: format!(
             "`{field}` {rule} — got `{}`; fix the value and retry",
-            echo(value)
+            escaped_preview(value)
         ),
     }
-}
-
-/// At most 64 chars of an untrusted argument, each escaped so control
-/// characters and escape sequences never reach the UI/log verbatim.
-fn echo(value: &str) -> String {
-    let mut out = String::new();
-    for c in value.chars().take(64) {
-        out.extend(c.escape_default());
-    }
-    out
 }
 
 /// DNS-1123 label: ≤63 bytes, `[a-z0-9-]`, first/last char alphanumeric.

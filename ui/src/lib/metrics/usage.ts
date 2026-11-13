@@ -32,8 +32,9 @@
  * Refresh (`RefreshGate`): request/response polling guard — at most one
  * request in flight, automatic refresh no faster than
  * `USAGE_REFRESH_FLOOR_MS` (a smaller floor passed to the constructor is
- * clamped up), manual refresh no faster than `MANUAL_REFRESH_MIN_MS`, and
- * nothing after `dispose()` (unmount / disconnect / window close).
+ * clamped up; a non-finite floor — NaN/±Infinity — falls back to the default),
+ * manual refresh no faster than `MANUAL_REFRESH_MIN_MS`, and nothing after
+ * `dispose()` (unmount / disconnect / window close).
  */
 import type {
   MetricsListState,
@@ -147,8 +148,10 @@ export class RefreshGate {
 
   constructor(floorMs: number = USAGE_REFRESH_FLOOR_MS, now: () => number = Date.now) {
     // A smaller floor is clamped up — polling faster than metrics-server's
-    // resolution is useless load (design.md).
-    this.floorMs = Math.max(floorMs, USAGE_REFRESH_FLOOR_MS);
+    // resolution is useless load (design.md). A non-finite floor would
+    // silently disable throttling (NaN) or freeze it (Infinity), so it falls
+    // back to the default (CS-H1 design §5).
+    this.floorMs = Number.isFinite(floorMs) ? Math.max(floorMs, USAGE_REFRESH_FLOOR_MS) : USAGE_REFRESH_FLOOR_MS;
     this.now = now;
   }
 

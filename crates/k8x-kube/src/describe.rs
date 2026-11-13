@@ -7,11 +7,11 @@
 //! Contract (openspec/changes/cs-08a-row-keys-describe/design.md §Rust —
 //! frozen; acceptance tests `crates/k8x-kube/tests/describe.rs`):
 //!
-//! - [`sanitize_text`]: `\n`/`\r`/`\t` → space; every other control char
-//!   (`char::is_control`: C0, DEL, C1) and the bidi/format marks U+061C,
-//!   U+200E, U+200F, U+202A–U+202E, U+2066–U+2069 → U+FFFD; then, when the
-//!   result is longer than `max_bytes` UTF-8 bytes, keep the longest prefix
-//!   (whole chars) of at most `max_bytes` bytes and append
+//! - [`sanitize_text`]: the shared display policy
+//!   ([`crate::sanitize::neutralize_char`]: line breaks/tab → space; control,
+//!   bidi, invisible/format, variation-selector and tag chars → U+FFFD); then,
+//!   when the result is longer than `max_bytes` UTF-8 bytes, keep the longest
+//!   prefix (whole chars) of at most `max_bytes` bytes and append
 //!   [`TRUNCATION_MARKER`]. Linear time.
 //! - [`describe_of`] (pure): every string that leaves this module went
 //!   through [`sanitize_text`] with the cap listed on its field. Lists are
@@ -296,11 +296,7 @@ pub fn sanitize_text(s: &str, max_bytes: usize) -> String {
     let mut out = String::with_capacity(s.len().min(max_bytes));
     let mut byte_len = 0usize;
     for ch in s.chars() {
-        let repl = match ch {
-            '\n' | '\r' | '\t' => ' ',
-            c if c.is_control() || is_bidi_mark(c) => '\u{FFFD}',
-            c => c,
-        };
+        let repl = crate::sanitize::neutralize_char(ch);
         let width = repl.len_utf8();
         if byte_len + width > max_bytes {
             out.push_str(TRUNCATION_MARKER);
@@ -310,14 +306,6 @@ pub fn sanitize_text(s: &str, max_bytes: usize) -> String {
         byte_len += width;
     }
     out
-}
-
-/// Bidi / invisible format marks that can spoof rendered text (module contract).
-fn is_bidi_mark(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
 }
 
 /// Secret-ish NAME fragments checked on top of

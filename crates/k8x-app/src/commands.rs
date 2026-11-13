@@ -11,6 +11,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use k8x_core::echo::not_connected_message;
 use k8x_core::{K8sErrorCode, K8xError};
 use k8x_kube::auth::{ConnectOptions, DEFAULT_CONNECT_TIMEOUT};
 use k8x_kube::client::ClusterConnection;
@@ -209,7 +210,7 @@ pub async fn cluster_disconnect(
     let removed = state.connections.lock().await.remove(&cluster_id);
     if removed.is_none() {
         return Err(IpcError::NotFound {
-            message: format!("cluster `{cluster_id}` is not connected"),
+            message: not_connected_message(&cluster_id),
         });
     }
     // Stop every watch feed of this cluster (CS-06, design.md §Command rules):
@@ -274,7 +275,7 @@ pub async fn resource_list_pods(
         .get(&cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: format!("cluster `{cluster_id}` is not connected"),
+            message: not_connected_message(&cluster_id),
         })?;
 
     let request = ListRequest {
@@ -348,7 +349,7 @@ pub async fn resource_watch_pods(
         .get(&request.cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: format!("cluster `{}` is not connected", request.cluster_id),
+            message: not_connected_message(&request.cluster_id),
         })?;
 
     let req = ListRequest {
@@ -403,7 +404,7 @@ pub async fn resource_watch_pods(
         if !still_connected {
             feed.abort();
             return Err(IpcError::NotFound {
-                message: format!("cluster `{cluster_id}` is not connected"),
+                message: not_connected_message(&cluster_id),
             });
         }
         reg.insert(
@@ -480,7 +481,7 @@ pub async fn cluster_server_version(
         .get(&cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: format!("cluster `{cluster_id}` is not connected"),
+            message: not_connected_message(&cluster_id),
         })?;
     k8x_kube::version::server_version(&conn, k8x_kube::version::VERSION_TIMEOUT)
         .await

@@ -61,14 +61,14 @@ Docs: `openspec/changes/cs-h1-response-hardening/**` trừ `design.md` và phầ
 
 ### Steps
 
-- [ ] 9. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED (H1b)
-- [ ] 10. §3 Rust → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(sanitizer) or test(character_policy))' -E 'binary(describe) | binary(describe_hardening) | binary(resource_table) | binary(pod_events)'`
-- [ ] 11. §4 → `cargo nextest run -p k8x-core --locked -E 'binary(echo)'`; call site `k8x-app` → `cargo clippy --workspace --all-targets --locked -- -D warnings`
-- [ ] 12. §5 throttle → `cargo nextest run -p k8x-kube --locked -E 'test(forced_discovery_refresh) | binary(discovery)'`
-- [ ] 13. UI → `pnpm -C ui exec vitest run src/lib/logs src/lib/metrics src/lib/inspect src/components/inspector` (mọi test cũ xanh **không sửa**)
-- [ ] 14. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(response_hardening) | binary(pod_metrics) | binary(resource_table) | binary(discovery) | binary(pod_events)'"`
+- [x] 9. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED (H1b)
+- [x] 10. §3 Rust → `cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(sanitizer) or test(character_policy))' -E 'binary(describe) | binary(describe_hardening) | binary(resource_table) | binary(pod_events)'`
+- [x] 11. §4 → `cargo nextest run -p k8x-core --locked -E 'binary(echo)'`; call site `k8x-app` → `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- [x] 12. §5 throttle → `cargo nextest run -p k8x-kube --locked -E 'test(forced_discovery_refresh) | binary(discovery)'`
+- [x] 13. UI → `pnpm -C ui exec vitest run src/lib/logs src/lib/metrics src/lib/inspect src/components/inspector` (mọi test cũ xanh **không sửa**)
+- [x] 14. `just check` · `just ui-check` · `BASE_REF=ai/cc/p1-integration just guard` · `just kind-up && just it "-E 'binary(response_hardening) | binary(pod_metrics) | binary(resource_table) | binary(discovery) | binary(pod_events)'"`
 - [ ] 15. `security-reviewer` (Claude — implementer không tự chạy)
-- [ ] 16. Evidence `evidence/EVD-cs-h1-*.txt` (log thật mọi gate; UI: ảnh Inspector với event chứa tag chars/ZWJ trong mock — hoặc "manual check needed" + quy trình như CS-08b)
+- [x] 16. Evidence `evidence/EVD-cs-h1-*.txt` (log thật mọi gate; UI: ảnh Inspector với event chứa tag chars/ZWJ trong mock — hoặc "manual check needed" + quy trình như CS-08b)
 
 ### DoD H1b
 - Mọi test đỏ của change xanh (Rust 20, UI 40); mọi test cũ xanh không sửa; `error_body_cap.rs` vẫn ignored (trừ khi maintainer duyệt 6A — xem dưới).

@@ -54,8 +54,10 @@
 //!   number ⇒ its JSON text; bool ⇒ `"true"`/`"false"`; array/object ⇒
 //!   compact JSON then [`sanitize_text`]. Result capped at `max_chars` chars:
 //!   longer ⇒ first `max_chars - 1` chars + [`CELL_TRUNCATION_MARKER`].
-//! - [`sanitize_text`] (pure): `\t` `\n` `\r` ⇒ space; other C0, DEL, C1 and
-//!   bidi controls U+202A–U+202E, U+2066–U+2069 ⇒ U+FFFD; everything else kept.
+//! - [`sanitize_text`] (pure): the shared display policy
+//!   ([`crate::sanitize::sanitize_display`]: line breaks/tab → space; control,
+//!   bidi, invisible/format, variation-selector and tag chars → U+FFFD;
+//!   everything else kept).
 //! - [`list_table`]: validate ⇒ plan (0 requests on failure) ⇒ GET `plan.path`
 //!   with `limit` (default [`DEFAULT_PAGE_LIMIT`]), `continue`, selectors as
 //!   list params and [`ACCEPT_TABLE`] (no plain-JSON fallback: a server
@@ -713,26 +715,10 @@ where
     Ok(())
 }
 
-/// Neutralize control/bidi characters (module contract §sanitize).
+/// The shared display policy (module contract §sanitize).
 #[must_use]
 pub fn sanitize_text(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '\t' | '\n' | '\r' => ' ',
-            c if is_dangerous_control(c) => '\u{FFFD}',
-            c => c,
-        })
-        .collect()
-}
-
-/// C0 (except the whitespace handled above), DEL, C1 and bidi isolates/overrides.
-fn is_dangerous_control(c: char) -> bool {
-    let u = c as u32;
-    u < 0x20
-        || u == 0x7F
-        || (0x80..=0x9F).contains(&u)
-        || (0x202A..=0x202E).contains(&u)
-        || (0x2066..=0x2069).contains(&u)
+    crate::sanitize::sanitize_display(s)
 }
 
 /// Cap by chars (not bytes): longer ⇒ first `max - 1` chars + the marker.

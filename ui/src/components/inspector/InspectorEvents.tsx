@@ -12,6 +12,10 @@
  * - mount → `loadEvents(clusterId, namespace, pod)` once; every change of
  *   `reloadToken` (InspectorView Refresh) → load again; results of a
  *   superseded load or after unmount are dropped;
+ * - in-flight cap (CS-H1 design §5): while a load is pending, Refresh does
+ *   NOT start another `loadEvents` call — repeated Refreshes coalesce into
+ *   exactly ONE follow-up load after the pending one settles (so the result
+ *   is never stale). Retry keeps its behaviour above;
  * - `inspector-events-loading` ("Loading events…") only while the FIRST load
  *   is pending; on reload the previous list stays visible;
  * - error → `inspector-events-error` (k8s: `reason — hint`; other kinds:
@@ -31,7 +35,7 @@
  *   guaranteed to be the newest);
  * - text nodes only (no raw HTML).
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ResourceEvents } from "../../lib/api";
 import { displayText } from "../../lib/inspect/inspect";
 import {
@@ -61,29 +65,71 @@ export default function InspectorEvents({ clusterId, namespace, pod, loadEvents,
   // Per-run request id: a superseded load or an unmounted section drops its
   // result (no state update after unmount / after a newer load).
   const reqRef = useRef(0);
+  // In-flight cap (CS-H1 design §5): while a load is pending, Refresh clicks
+  // coalesce into exactly ONE follow-up load after it settles.
+  const inFlightRef = useRef(false);
+  const pendingReloadRef = useRef(false);
+  // Latest `load` for the coalesced follow-up (started from a promise handler).
+  const loadRef = useRef<() => void>(() => {});
+  const prevLoadRef = useRef<(() => void) | null>(null);
 
   const load = useCallback(() => {
     const req = ++reqRef.current;
+    inFlightRef.current = true;
+    pendingReloadRef.current = false;
     setError(null);
+    const settled = () => {
+      inFlightRef.current = false;
+      if (pendingReloadRef.current) {
+        pendingReloadRef.current = false;
+        loadRef.current();
+      }
+    };
     loadEvents(clusterId, namespace, pod).then(
       (r) => {
-        if (reqRef.current === req) setData(r);
+        if (reqRef.current !== req) return;
+        setData(r);
+        settled();
       },
       (err: unknown) => {
-        if (reqRef.current === req) setError(err);
+        if (reqRef.current !== req) return;
+        setError(err);
+        settled();
       },
     );
   }, [clusterId, namespace, pod, loadEvents]);
 
-  // Mount → ONE load; every reloadToken change (Refresh) → load again. On a
+  // Layout effects (not passive): the load must start in the SAME commit that
+  // first renders the loading line — a passive effect can lag behind the DOM
+  // mutation under load, which would let an observer see "loading" before the
+  // request exists. No visual difference; cleanup stays synchronous on unmount.
+  useLayoutEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  // Mount → ONE load; every reloadToken change (Refresh) → load again — but
+  // while a load is pending the reloads coalesce into one follow-up (CS-H1).
+  // A new target/loader supersedes any pending load and starts fresh. On a
   // reload the previous list stays visible (only the FIRST load shows the
   // loading line).
-  useEffect(() => {
-    load();
+  useLayoutEffect(() => {
+    if (prevLoadRef.current !== load) {
+      prevLoadRef.current = load;
+      reqRef.current++;
+      load();
+    } else if (inFlightRef.current) {
+      pendingReloadRef.current = true;
+    } else {
+      load();
+    }
+  }, [load, reloadToken]);
+
+  // Unmount: drop any in-flight result (no state update after unmount).
+  useLayoutEffect(() => {
     return () => {
       reqRef.current++;
     };
-  }, [load, reloadToken]);
+  }, []);
 
   const heading = data === null ? "Events" : eventsHeading(data);
 

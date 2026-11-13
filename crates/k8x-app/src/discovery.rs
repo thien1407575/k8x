@@ -12,11 +12,15 @@
 //!    (message contains `clusterId`).
 //! 2. Clone the `Arc<ClusterConnection>` and release the `connections` lock
 //!    (`NotFound` "cluster `<id>` is not connected" — never auto-connect).
-//! 3. `!refresh` ⇒ `state.discovery` `get(id, &conn, Instant::now())` hit ⇒
-//!    return a clone (lock released before returning).
-//! 4. Miss or `refresh` ⇒ `k8x_kube::discovery::discover(&conn, DISCOVERY_TIMEOUT)`
-//!    **without holding any lock**; on success `insert` (same `conn`) and
-//!    return; on error return it (`IpcError::from`) and leave the cache as is.
+//! 3. `refresh` first asks `state.discovery`
+//!    `try_force_refresh(id, Instant::now())` (CS-H1 design §5: one forced
+//!    run per 10 s per cluster; a reconnect does not reset it). Denied ⇒
+//!    treated as `refresh = false`: a cache hit ⇒ return a clone (lock
+//!    released before returning); a miss always fetches (never throttled).
+//! 4. Granted refresh or miss ⇒ `k8x_kube::discovery::discover(&conn,
+//!    DISCOVERY_TIMEOUT)` **without holding any lock**; on success `insert`
+//!    (same `conn`) and return; on error return it (`IpcError::from`) and
+//!    leave the cache as is.
 //!
 //! `resource_list_table(request)`:
 //! 1. `k8x_kube::table::validate_table_request` ⇒ `Invalid`.
@@ -24,15 +28,18 @@
 //! 3. Discovery as in `resource_discover` with `refresh = false`.
 //! 4. `k8x_kube::table::list_table(&conn, &discovery, &request, TABLE_TIMEOUT)`.
 //!    If it fails with `K8s { code: NotFound, reason: "resource type not
-//!    found" }` **and** step 3 was a cache hit ⇒ run discovery once more
-//!    (refresh, insert) and retry `list_table` once (a CRD installed after the
-//!    cached run). Never more than one retry.
+//!    found" }` **and** step 3 was a cache hit ⇒ ask the same per-cluster
+//!    throttle: granted ⇒ run discovery once more (refresh, insert) and
+//!    retry `list_table` once (a CRD installed after the cached run);
+//!    denied ⇒ return the original error unchanged. Never more than one
+//!    retry.
 //!
 //! No `tracing` of names, selectors, continue tokens or bodies.
 
 use std::sync::Arc;
 use std::time::Instant;
 
+use k8x_core::echo::not_connected_message;
 use k8x_core::{K8sErrorCode, K8xError};
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::discovery::{ClusterDiscovery, DISCOVERY_TIMEOUT};
@@ -78,19 +85,31 @@ pub async fn resource_list_table(
     let (discovery, from_cache) = discovery_for(&state, &request.cluster_id, &conn, false).await?;
     match k8x_kube::table::list_table(&conn, &discovery, &request, TABLE_TIMEOUT).await {
         Ok(page) => Ok(page),
-        Err(K8xError::K8s {
-            code: K8sErrorCode::NotFound,
-            reason,
-            ..
-        }) if from_cache && reason == "resource type not found" => {
+        Err(err) => {
             // A CRD may have been installed after the cached discovery run:
-            // refresh once, retry once — never more.
-            let discovery = fetch_and_cache(&state, &request.cluster_id, &conn).await?;
-            k8x_kube::table::list_table(&conn, &discovery, &request, TABLE_TIMEOUT)
-                .await
-                .map_err(IpcError::from)
+            // refresh once, retry once — never more. The forced run shares the
+            // per-cluster throttle (CS-H1 design §5); when denied, the original
+            // error is returned unchanged.
+            let retryable = from_cache
+                && matches!(
+                    &err,
+                    K8xError::K8s { code: K8sErrorCode::NotFound, reason, .. }
+                        if reason == "resource type not found"
+                );
+            if retryable
+                && state
+                    .discovery
+                    .lock()
+                    .await
+                    .try_force_refresh(&request.cluster_id, Instant::now())
+            {
+                let discovery = fetch_and_cache(&state, &request.cluster_id, &conn).await?;
+                return k8x_kube::table::list_table(&conn, &discovery, &request, TABLE_TIMEOUT)
+                    .await
+                    .map_err(IpcError::from);
+            }
+            Err(IpcError::from(err))
         }
-        Err(err) => Err(IpcError::from(err)),
     }
 }
 
@@ -121,21 +140,25 @@ async fn connected(
         .get(cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: format!("cluster `{cluster_id}` is not connected"),
+            message: not_connected_message(cluster_id),
         })
 }
 
-/// Cached or fresh discovery, plus whether it was a cache hit. No lock is
-/// held across the network call.
+/// Cached or fresh discovery, plus whether it was a cache hit. A `refresh`
+/// must first win the per-cluster throttle (`try_force_refresh`); a denied
+/// refresh degrades to a plain cache lookup (a miss still fetches). No lock
+/// is held across the network call.
 async fn discovery_for(
     state: &tauri::State<'_, AppState>,
     cluster_id: &str,
     conn: &Arc<ClusterConnection>,
     refresh: bool,
 ) -> Result<(Arc<ClusterDiscovery>, bool), IpcError> {
-    if !refresh {
-        let cached = state.discovery.lock().await.get(cluster_id, conn, Instant::now());
-        if let Some(value) = cached {
+    {
+        let mut cache = state.discovery.lock().await;
+        let now = Instant::now();
+        let force = refresh && cache.try_force_refresh(cluster_id, now);
+        if !force && let Some(value) = cache.get(cluster_id, conn, now) {
             return Ok((value, true));
         }
     }

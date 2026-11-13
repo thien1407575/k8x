@@ -1607,6 +1607,8 @@ pub struct DiscoveryCache<C> {
     ttl: Duration,
     max_clusters: usize,
     entries: HashMap<String, CacheEntry<C>>,
+    /// Last FORCED-refresh grant per cluster id ([`Self::try_force_refresh`]).
+    force_grants: HashMap<String, Instant>,
 }
 
 impl<C> DiscoveryCache<C> {
@@ -1617,6 +1619,7 @@ impl<C> DiscoveryCache<C> {
             ttl,
             max_clusters: max_clusters.max(1),
             entries: HashMap::new(),
+            force_grants: HashMap::new(),
         }
     }
 
@@ -1684,8 +1687,25 @@ impl<C> DiscoveryCache<C> {
     /// does not reset it — a reconnect is a plain cache miss, never throttled).
     /// Tracks at most `max_clusters` ids (expired grants pruned first, then the
     /// oldest evicted). Pure — the caller injects `now`.
-    pub fn try_force_refresh(&mut self, _cluster_id: &str, _now: Instant) -> bool {
-        // STUB (cs-h1 [red]): never throttles (today's behaviour).
+    pub fn try_force_refresh(&mut self, cluster_id: &str, now: Instant) -> bool {
+        // Prune expired grants first so a busy caller cannot grow the map.
+        self.force_grants
+            .retain(|_, at| now.duration_since(*at) < DISCOVERY_MIN_FORCED_REFRESH);
+        if self.force_grants.contains_key(cluster_id) {
+            // The window is still open; a denied attempt does not reset it.
+            return false;
+        }
+        if self.force_grants.len() >= self.max_clusters {
+            let oldest = self
+                .force_grants
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(k, _)| k.clone());
+            if let Some(key) = oldest {
+                self.force_grants.remove(&key);
+            }
+        }
+        self.force_grants.insert(cluster_id.to_owned(), now);
         true
     }
 }

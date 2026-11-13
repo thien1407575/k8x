@@ -1,0 +1,100 @@
+# EVD-cs-h1-2 — Screenshot: pod Inspector Events section with a hostile event message (tag chars / ZWJ → visible U+FFFD, S3) + Refresh coalescing (S4), dark + light
+# Captured: 2026-11-13 · Windows 11 · worktree k8x-wt/hardening · branch ai/oc/cs-h1-response-hardening
+# STATUS: MANUAL CHECK NEEDED — the implementation sandbox has no GUI capture tooling
+#   (no screenshot/recording tool, no Playwright/Puppeteer in ui/ devDependencies and new
+#   dependencies are forbidden; binaries are never committed to git — 04-evidence.md).
+#   tasks.md step 16 explicitly allows this status; same precedent as EVD-cs-08b-1-1.txt
+#   (merged with MANUAL CHECK NEEDED + capture script).
+#   A human with a desktop must capture per the script below and attach the images to the
+#   PR before merge (PRINCIPLES E1: no evidence → no merge). All machine-verifiable
+#   backing was captured for real (see §Automated backing and EVD-cs-h1-1).
+
+## Planned artifact
+Two screenshots (WebP ≤500KB preferred), real desktop app on the kind fixture cluster
+(window chrome visible): DARK theme and LIGHT theme. Caption (English):
+"Pod Inspector Events (CS-H1): an event message carrying tag characters (U+E0068…),
+a ZWJ sequence and a bidi override arrives sanitized — every neutralized character is
+a visible U+FFFD (no invisible gaps, no reordered text). Rapid Refresh clicks while a
+load is pending coalesce into one follow-up (no request stacking); the previous list
+stays visible."
+
+## Capture script A — desktop app on kind (hostile event fixture)
+1. Cluster: `just kind-up` (kind k8x-test, kubeconfig ./.tmp/kubeconfig).
+2. Fixture pod + event in `default` (fixture cluster only — never a real environment):
+     KUBECONFIG=.tmp/kubeconfig kubectl run events-demo --image=busybox:1.36 --restart=Never -- sh -c "sleep 3600"
+   Wait for Running, then create an Event whose message carries the hostile characters
+   (UTF-8 literal in the YAML; reason/type stay plain so the row format is readable):
+     apiVersion: v1
+     kind: Event
+     metadata:
+       generateName: events-demo-h1-
+       namespace: default
+     involvedObject:
+       kind: Pod
+       name: events-demo
+       namespace: default
+     reason: BackOff
+     type: Warning
+     count: 3
+     source: { component: kubelet, host: k8x-test-worker }
+     firstTimestamp: "2026-11-13T10:00:00Z"
+     lastTimestamp: "2026-11-13T11:55:00Z"
+     message: "Back-off restarting 👨‍👩‍👧 container 󠁨󠁩 api ‮exe.gpj"
+   (message contains: ZWJ family emoji 👨‍👩‍👧, tag-char run U+E0068 U+E0069,
+   bidi override U+202E before "exe.gpj". Rust `sanitize_event_text` neutralizes
+   ZWJ/tag/bidi to U+FFFD before the wire — the UI must show visible U+FFFD.)
+3. Build + run:
+     pnpm -C ui build
+     KUBECONFIG=.tmp/kubeconfig cargo run -p k8x-app
+4. In the app: context picker → `kind-k8x-test` → Pods tab (namespace default) →
+   select `events-demo`, press Enter → Inspector opens in zone-right.
+5. Verify (S3): the Events section loads after the describe snapshot; the BackOff row
+   message reads "Back-off restarting 👨<FFFD>👩<FFFD>👧 container <FFFD><FFFD> api
+   <FFFD>exe.gpj" — every neutralized char is a VISIBLE U+FFFD; no invisible gaps,
+   no bidi-reordered text; Warning row keeps ⚠ icon + text + warn tone (D3).
+6. Verify (S4): with DevTools Network open (filter `resource_events`), click Refresh
+   5× rapidly. At most ONE events request is in flight at a time; repeated clicks
+   while pending produce exactly one coalesced follow-up after it settles; the
+   previous list stays visible throughout; the Refresh button keeps its CS-08a
+   behaviour (disabled only while the describe loads).
+7. Screenshot dark theme; switch to light theme (appearance toggle) and screenshot
+   again — both with the pods row and the inspector Events section visible.
+8. Cleanup:
+     KUBECONFIG=.tmp/kubeconfig kubectl delete pod events-demo --ignore-not-found
+     KUBECONFIG=.tmp/kubeconfig kubectl delete events --field-selector involvedObject.name=events-demo
+9. Save as EVD-cs-h1-2-dark.webp / EVD-cs-h1-2-light.webp, attach to the PR (GitHub
+   asset — never commit the binary).
+
+## Capture script B — mock mode fallback (no cluster needed)
+1. `pnpm -C ui dev` → open the browser URL (statusbar shows the `mock data` chip).
+2. Context picker → `prod-eu-west` → pods table → row `checkout-api-7d9f8b6c4-x2k9p`,
+   press Enter. MOCK_POD_EVENTS (READ-ONLY fixture) renders the frozen CS-08b frames
+   (heading "Events (4 · 2 warnings)", newest first, ⚠ Warning rows).
+3. Exercise S4 exactly as A6 (rapid Refresh; mock adapter resolves async, so the
+   coalescing is observable in the Network/console timing).
+4. LIMITATION (honest): the frozen mock fixture carries no tag chars/ZWJ, so the
+   hostile-message rendering (S3) is only exercised by script A or by the automated
+   tests below — do not claim S3 from a mock-only screenshot.
+5. Screenshot dark + light; attach to the PR; never commit the binary.
+
+## Automated backing (real output, this branch — evidence complements, never replaces tests)
+$ pnpm -C ui exec vitest run src/lib/logs src/lib/metrics src/lib/inspect src/components/inspector
+  (2026-11-13, tasks.md step 13, exit=0)
+  Test Files  13 passed (13) · Tests  152 passed (152)
+  Green suites covering everything the screenshot shows:
+    ✓ src/components/inspector/InspectorEvents.inflight.test.tsx (2) — Refresh while
+      pending starts no second call; exactly one coalesced follow-up after settle;
+      Refresh after settle reloads immediately (CS-H1 acceptance, frozen)
+    ✓ src/components/inspector/InspectorView.events.test.tsx (12) — CS-08b frozen
+      frames: sequential load, loading line, error+Retry, empty, truncated, row
+      format, untrusted strings rendered as text only (UNMODIFIED)
+    ✓ src/components/inspector/InspectorView.test.tsx (14) — Refresh disabled only
+      while describe loads (UNMODIFIED)
+    ✓ src/lib/inspect/events.test.ts (7) + inspect.test.ts (7) — display helpers
+$ cargo nextest run -p k8x-kube --locked -E 'binary(response_hardening) and (test(sanitizer) or test(character_policy))' -E 'binary(describe) | binary(describe_hardening) | binary(resource_table) | binary(pod_events)'
+  (2026-11-13, tasks.md step 10, exit=0)
+  Summary: 84 tests run: 84 passed, 23 skipped — incl.
+  shared_sanitizer_neutralizes_invisible_and_control_characters and
+  describe_table_and_events_apply_the_same_character_policy (the Rust side that
+  feeds U+FFFD to this frame), pod_events sanitize_event_text suites (UNMODIFIED).
+# Full gate logs (just check / just ui-check / guard / just it): EVD-cs-h1-1.

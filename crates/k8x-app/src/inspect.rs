@@ -17,21 +17,20 @@
 //!   no event, no state, nothing to clean up on window reload. No `tracing`
 //!   of names or payloads.
 
+use k8x_core::echo::{escaped_preview, not_connected_message};
 use k8x_kube::describe::{DESCRIBE_TIMEOUT, PodDescribe};
 
 use crate::ipc_error::IpcError;
 use crate::state::AppState;
 
-/// Max chars of the caller's own input echoed back in an error (W6 no-echo).
-const MAX_ECHO_CHARS: usize = 64;
 /// `clusterId` is an opaque context/ARN string — only length/emptiness checked.
 const MAX_CLUSTER_ID_CHARS: usize = 253;
 
 /// Boundary validation for `resource_describe_pod` (module contract).
 ///
 /// Checked in order `clusterId` → `namespace` → `pod`; the message names the
-/// offending field and echoes at most [`MAX_ECHO_CHARS`] chars of the input,
-/// escaped (`char::escape_default`) — never raw control/bidi chars.
+/// offending field and echoes at most [`k8x_core::echo::MAX_ECHO_CHARS`] chars
+/// of the input, escaped (`char::escape_default`) — never raw control/bidi chars.
 ///
 /// # Errors
 /// [`IpcError::Invalid`] naming the offending field.
@@ -52,7 +51,7 @@ pub fn validate_describe_args(cluster_id: &str, namespace: &str, pod: &str) -> R
         return Err(IpcError::Invalid {
             message: format!(
                 "namespace \"{}\" is invalid: must be a DNS-1123 label (lowercase letters/digits or '-', start/end alphanumeric, max 63 chars)",
-                preview(namespace)
+                escaped_preview(namespace)
             ),
         });
     }
@@ -60,7 +59,7 @@ pub fn validate_describe_args(cluster_id: &str, namespace: &str, pod: &str) -> R
         return Err(IpcError::Invalid {
             message: format!(
                 "pod \"{}\" is invalid: must be a DNS-1123 subdomain (lowercase letters/digits, '-' or '.', labels start/end alphanumeric, max 253 chars)",
-                preview(pod)
+                escaped_preview(pod)
             ),
         });
     }
@@ -91,19 +90,11 @@ pub async fn resource_describe_pod(
         .get(&cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: format!("cluster `{}` is not connected", preview(&cluster_id)),
+            message: not_connected_message(&cluster_id),
         })?;
     k8x_kube::describe::describe_pod(&conn, &namespace, &pod, DESCRIBE_TIMEOUT)
         .await
         .map_err(IpcError::from)
-}
-
-/// Escaped, length-capped preview of the caller's own input (never cluster data).
-fn preview(s: &str) -> String {
-    s.chars()
-        .take(MAX_ECHO_CHARS)
-        .flat_map(char::escape_default)
-        .collect()
 }
 
 /// DNS-1123 label: ≤63 bytes, `[a-z0-9-]`, first/last char alphanumeric.
@@ -180,7 +171,7 @@ pub fn validate_events_args(
         return Err(IpcError::Invalid {
             message: format!(
                 "namespace \"{}\" is invalid: must be a DNS-1123 label (lowercase letters/digits or '-', start/end alphanumeric, max 63 chars)",
-                preview(namespace)
+                escaped_preview(namespace)
             ),
         });
     }
@@ -188,7 +179,7 @@ pub fn validate_events_args(
         return Err(IpcError::Invalid {
             message: format!(
                 "kind \"{}\" is not supported: only \"{EVENTS_KIND_POD}\" is accepted in this version",
-                preview(kind)
+                escaped_preview(kind)
             ),
         });
     }
@@ -196,7 +187,7 @@ pub fn validate_events_args(
         return Err(IpcError::Invalid {
             message: format!(
                 "name \"{}\" is invalid: must be a DNS-1123 subdomain (lowercase letters/digits, '-' or '.', labels start/end alphanumeric, max 253 chars)",
-                preview(name)
+                escaped_preview(name)
             ),
         });
     }
@@ -236,7 +227,7 @@ pub async fn resource_events(
         .get(&cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: format!("cluster `{}` is not connected", preview(&cluster_id)),
+            message: not_connected_message(&cluster_id),
         })?;
     k8x_kube::events::pod_events(&conn, &namespace, &name, k8x_kube::events::EVENTS_TIMEOUT)
         .await
