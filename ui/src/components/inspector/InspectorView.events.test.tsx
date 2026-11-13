@@ -153,11 +153,12 @@ describe("InspectorView events — content", () => {
   it("Warning is text + icon (never colour alone); Normal has no icon", async () => {
     await withEvents();
     const warn = screen.getByTestId("inspector-event-0");
-    expect(warn.textContent).toContain("⚠");
+    // cs-ui-q1 supersede S1 (design.md §Superseded tests): icon is an inline SVG, not the ⚠ glyph.
+    expect(warn.querySelector('svg[data-icon="warning"][aria-hidden="true"]')).not.toBeNull();
     expect(warn.textContent).toContain("Warning");
     const normal = screen.getByTestId("inspector-event-1");
     expect(normal.textContent).toContain("Normal");
-    expect(normal.textContent).not.toContain("⚠");
+    expect(normal.querySelector("svg[data-icon]")).toBeNull(); // cs-ui-q1 supersede S1
   });
 
   it("empty list shows the retention hint", async () => {

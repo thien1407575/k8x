@@ -18,5 +18,9 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["./src/test-setup.ts"],
+    // cs-ui-q1: index.css.test.ts imports `src/index.css?raw` (raw text, not
+    // compiled by Tailwind); without this include Vitest stubs it to "".
+    // Other CSS stays stubbed.
+    css: { include: [/[\\/]src[\\/]index\.css(\?|$)/] },
   },
 });
