@@ -42,7 +42,20 @@
  *   "Pod spec truncated — some entries were cut to fit the inspector bounds."
  * - text nodes only (no raw HTML).
  */
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PodSpecDescribe } from "../../lib/api";
+import { displayText } from "../../lib/inspect/inspect";
+import {
+  affinityText,
+  hasPodSpecDetails,
+  isHostPathVolume,
+  mountText,
+  nodeSelectorText,
+  probeText,
+  tolerationText,
+  volumeSourceText,
+} from "../../lib/inspect/podSpec";
+import { errorText } from "./InspectorView";
 
 export type LoadPodSpec = (clusterId: string, namespace: string, pod: string) => Promise<PodSpecDescribe>;
 
@@ -55,8 +68,226 @@ export type InspectorPodSpecProps = {
   reloadToken: number;
 };
 
-// CS-08b-2 [red] stub — implementer writes the component (contract above).
-export default function InspectorPodSpec(props: InspectorPodSpecProps) {
-  void props;
-  return null;
+export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpec, reloadToken }: InspectorPodSpecProps) {
+  const [data, setData] = useState<PodSpecDescribe | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  // Per-run request id: a superseded load or an unmounted section drops its
+  // result (no state update after unmount / after a newer load).
+  const reqRef = useRef(0);
+  // In-flight cap (CS-H1 design §5): while a load is pending, Refresh clicks
+  // coalesce into exactly ONE follow-up load after it settles.
+  const inFlightRef = useRef(false);
+  const pendingReloadRef = useRef(false);
+  // Latest `load` for the coalesced follow-up (started from a promise handler).
+  const loadRef = useRef<() => void>(() => {});
+  const prevLoadRef = useRef<(() => void) | null>(null);
+
+  const load = useCallback(() => {
+    const req = ++reqRef.current;
+    inFlightRef.current = true;
+    pendingReloadRef.current = false;
+    setError(null);
+    const settled = () => {
+      inFlightRef.current = false;
+      if (pendingReloadRef.current) {
+        pendingReloadRef.current = false;
+        loadRef.current();
+      }
+    };
+    loadPodSpec(clusterId, namespace, pod).then(
+      (r) => {
+        if (reqRef.current !== req) return;
+        setData(r);
+        settled();
+      },
+      (err: unknown) => {
+        if (reqRef.current !== req) return;
+        setError(err);
+        settled();
+      },
+    );
+  }, [clusterId, namespace, pod, loadPodSpec]);
+
+  // Layout effects (not passive): the load must start in the SAME commit that
+  // first renders the loading line — a passive effect can lag behind the DOM
+  // mutation under load, which would let an observer see "loading" before the
+  // request exists. No visual difference; cleanup stays synchronous on unmount.
+  useLayoutEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  // Mount → ONE load; every reloadToken change (Refresh) → load again — but
+  // while a load is pending the reloads coalesce into one follow-up (CS-H1).
+  // A new target/loader supersedes any pending load and starts fresh. On a
+  // reload the previous content stays visible (only the FIRST load shows the
+  // loading line).
+  useLayoutEffect(() => {
+    if (prevLoadRef.current !== load) {
+      prevLoadRef.current = load;
+      reqRef.current++;
+      load();
+    } else if (inFlightRef.current) {
+      pendingReloadRef.current = true;
+    } else {
+      load();
+    }
+  }, [load, reloadToken]);
+
+  // Unmount: drop any in-flight result (no state update after unmount) AND
+  // reset the in-flight bookkeeping (CS-H1c L3). React StrictMode (dev) runs
+  // this cleanup and then re-runs the effects on the SAME fiber: without the
+  // reset the re-run sees the discarded mount load as "still pending", only
+  // queues a reload, and the section stays on "Loading pod spec…" forever.
+  // With the reset the re-mount starts a fresh load; the discarded result
+  // still never touches state or the bookkeeping (its req id no longer
+  // matches, so its handlers return before `settled`).
+  useLayoutEffect(() => {
+    return () => {
+      reqRef.current++;
+      inFlightRef.current = false;
+      pendingReloadRef.current = false;
+      prevLoadRef.current = null;
+    };
+  }, []);
+
+  let body: ReactNode;
+  if (error !== null) {
+    body = (
+      <div
+        data-testid="inspector-podspec-error"
+        role="alert"
+        className="mt-1 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs"
+      >
+        <p className="font-medium text-err">⚠ {displayText(errorText(error))}</p>
+        <div className="mt-3 flex justify-end">
+          <button
+            type="button"
+            data-testid="inspector-podspec-retry"
+            onClick={load}
+            className="rounded border border-border bg-panel px-3 py-1 text-fg hover:text-accent"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  } else if (data === null) {
+    body = (
+      <p data-testid="inspector-podspec-loading" role="status" className="mt-1 text-muted">
+        Loading pod spec…
+      </p>
+    );
+  } else if (!hasPodSpecDetails(data)) {
+    body = (
+      <p data-testid="inspector-podspec-empty" className="mt-1 text-muted">
+        No volumes, probes or scheduling constraints.
+      </p>
+    );
+  } else {
+    body = (
+      <>
+        {data.volumes.length > 0 && (
+          <div className="mt-1">
+            <span className="text-muted">Volumes</span>
+            <ul data-testid="inspector-volumes" className="mt-0.5 flex flex-col gap-0.5">
+              {data.volumes.map((v, i) => {
+                const hostPath = isHostPathVolume(v);
+                return (
+                  <li
+                    key={`${v.name}-${i}`}
+                    data-testid={`inspector-volume-${i}`}
+                    className={`mono break-all ${hostPath ? "text-warn" : ""}`}
+                  >
+                    {/* hostPath = icon + text + warn tone, never colour alone (D3). */}
+                    {hostPath && <span aria-hidden="true">⚠ </span>}
+                    {displayText(v.name)}: {volumeSourceText(v.source)}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        {data.containers
+          .filter((c) => c.mounts.length > 0 || c.liveness !== null || c.readiness !== null || c.startup !== null)
+          .map((c) => (
+            <div key={c.name} data-testid={`inspector-podspec-container-${c.name}`} className="mt-1.5">
+              <div className="mono font-medium">
+                {displayText(c.name)}
+                {c.kind === "init" ? " (init)" : c.kind === "ephemeral" ? " (ephemeral)" : ""}
+              </div>
+              {c.mounts.length > 0 && (
+                <ul data-testid={`inspector-mounts-${c.name}`} className="mt-0.5 flex flex-col gap-0.5">
+                  {c.mounts.map((m, i) => (
+                    <li key={`${m.mountPath}-${i}`} className="mono break-all">
+                      {mountText(m)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {c.liveness !== null && (
+                <div data-testid={`inspector-probe-${c.name}-liveness`} className="mono mt-0.5 break-all">
+                  Liveness: {probeText(c.liveness)}
+                </div>
+              )}
+              {c.readiness !== null && (
+                <div data-testid={`inspector-probe-${c.name}-readiness`} className="mono mt-0.5 break-all">
+                  Readiness: {probeText(c.readiness)}
+                </div>
+              )}
+              {c.startup !== null && (
+                <div data-testid={`inspector-probe-${c.name}-startup`} className="mono mt-0.5 break-all">
+                  Startup: {probeText(c.startup)}
+                </div>
+              )}
+            </div>
+          ))}
+
+        {data.tolerations.length > 0 && (
+          <div className="mt-1.5">
+            <span className="text-muted">Tolerations</span>
+            <ul data-testid="inspector-tolerations" className="mt-0.5 flex flex-col gap-0.5">
+              {data.tolerations.map((t, i) => (
+                <li key={i} className="mono break-all">
+                  {tolerationText(t)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {data.nodeSelector.length > 0 && (
+          <div className="mt-1.5">
+            <span className="text-muted">Node-Selectors</span>
+            <ul data-testid="inspector-node-selector" className="mt-0.5 flex flex-col gap-0.5">
+              {data.nodeSelector.map((kv, i) => (
+                <li key={`${kv.key}-${i}`} className="mono break-all">
+                  {nodeSelectorText(kv)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {data.affinity !== null && (
+          <p data-testid="inspector-affinity" className="mono mt-1.5 break-all">
+            Affinity: {affinityText(data.affinity)}
+          </p>
+        )}
+
+        {data.truncated && (
+          <p data-testid="inspector-podspec-truncated" role="status" className="mt-1.5 text-warn">
+            Pod spec truncated — some entries were cut to fit the inspector bounds.
+          </p>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <section data-testid="inspector-podspec" aria-label="Pod spec">
+      <h3 className="font-medium text-muted">Pod spec</h3>
+      {body}
+    </section>
+  );
 }
