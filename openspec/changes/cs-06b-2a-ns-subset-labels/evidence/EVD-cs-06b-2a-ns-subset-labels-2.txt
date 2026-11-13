@@ -1,0 +1,10 @@
+# EVD-cs-06b-2a-2 — just it pod_table_labels_watch (kind k8x-test, 2026-11-13T14:53:02Z)
+$ just it pod_table_labels_watch
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-06b2/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration pod_table_labels_watch
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.30s
+────────────
+ Nextest run ID 11d50a28-ad6c-49fa-ac4e-0587eb8219c2 with nextest profile: integration
+    Starting 1 test across 56 binaries (485 tests skipped)
+        PASS [   0.078s] (1/1) k8x-kube::pod_table_labels_watch pod_table_labels_watch_opt_in_carries_labels_default_does_not
+────────────
+     Summary [   0.079s] 1 test run: 1 passed, 485 skipped

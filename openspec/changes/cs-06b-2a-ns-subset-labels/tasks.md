@@ -36,18 +36,18 @@ FORBIDDEN: **Zone A** (`crates/k8x-kube/src/{auth,kubeconfig}/**`, `crates/k8x-k
 ## Steps (mỗi layer xanh riêng trước khi sang layer sau)
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]` (SHA trong báo cáo planner). `BASE_REF=25be880 just guard` phải `zoneA=0`.
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 2. Rust `pod_labels` + `with_labels` + `watch_pod_table_with` + `describe::is_sensitive_name` `pub(crate)` → `cargo nextest run -p k8x-kube --test pod_labels --test pod_table` (9/9 + cũ)
-- [ ] 3. `commands.rs` truyền `include_labels` → `cargo nextest run -p k8x-core --test wire_watch_labels --test wire_watch`; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (không drift)
-- [ ] 4. `just kind-up && just it pod_table_labels_watch` (EVD-2)
-- [ ] 5. `parse.ts` → `pnpm -C ui exec vitest run src/lib/filter` (`parse.subset` 13/13 + mọi test filter cũ)
-- [ ] 6. `kubectl.ts` (+ `route.ts` nếu cần) → `pnpm -C ui exec vitest run src/lib/filter/kubectl.subset.test.ts` (4/4)
-- [ ] 7. `liveStore.ts` + `liveMulti.ts` → `pnpm -C ui exec vitest run src/lib/liveStore src/lib/liveMulti` (2/2 + 13/13 + cũ)
-- [ ] 8. `table/labels.ts` + `PodsTable.tsx` → `pnpm -C ui exec vitest run src/lib/table/labels.test.ts src/components/PodsTable` (4/4 + 4/4 + cũ)
-- [ ] 9. `api.ts` → `pnpm -C ui exec vitest run src/lib/api.watch` (2/2 + cũ)
-- [ ] 10. `App.tsx` → `pnpm -C ui exec vitest run src/App` (`App.subset` 9/9 + mọi App test cũ xanh **không sửa**)
-- [ ] 11. `just check` · `just ui-check` · `BASE_REF=25be880 just guard`
-- [ ] 12. Evidence EVD-cs-06b-2a-1…3 vào `evidence/` (EVD-1 = `deferred (pre-demo)` theo DECISIONS #32)
+- [x] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [x] 2. Rust `pod_labels` + `with_labels` + `watch_pod_table_with` + `describe::is_sensitive_name` `pub(crate)` → `cargo nextest run -p k8x-kube --test pod_labels --test pod_table` (9/9 + cũ)
+- [x] 3. `commands.rs` truyền `include_labels` → `cargo nextest run -p k8x-core --test wire_watch_labels --test wire_watch`; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts` (không drift)
+- [x] 4. `just kind-up && just it pod_table_labels_watch` (EVD-2) — cluster `k8x-test` đã có sẵn; kubeconfig tái tạo bằng `kind get kubeconfig --name k8x-test > .tmp/kubeconfig` (không `kind create` lại); 1/1 PASS
+- [x] 5. `parse.ts` → `pnpm -C ui exec vitest run src/lib/filter` (`parse.subset` 13/13 + mọi test filter cũ)
+- [x] 6. `kubectl.ts` (+ `route.ts` nếu cần) → `pnpm -C ui exec vitest run src/lib/filter/kubectl.subset.test.ts` (4/4)
+- [x] 7. `liveStore.ts` + `liveMulti.ts` → `pnpm -C ui exec vitest run src/lib/liveStore src/lib/liveMulti` (2/2 + 13/13 + cũ)
+- [x] 8. `table/labels.ts` + `PodsTable.tsx` → `pnpm -C ui exec vitest run src/lib/table/labels.test.ts src/components/PodsTable` (4/4 + 4/4 + cũ)
+- [x] 9. `api.ts` → `pnpm -C ui exec vitest run src/lib/api.watch` (2/2 + cũ)
+- [x] 10. `App.tsx` → `pnpm -C ui exec vitest run src/App` (`App.subset` 9/9 + mọi App test cũ xanh **không sửa**)
+- [x] 11. `just check` · `just ui-check` · `BASE_REF=25be880 just guard`
+- [x] 12. Evidence EVD-cs-06b-2a-1…3 vào `evidence/` (EVD-1 = `deferred (pre-demo)` theo DECISIONS #32)
 - [ ] 13. Claude review + **`security-reviewer`** (Zone B) — kết quả trong PR
 
 ## Verification
@@ -88,8 +88,8 @@ Tổng: **Rust 486 (7 đỏ, 479 xanh)** · **UI 1052 (45 đỏ, 1007 xanh)**. S
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 1052/1052; Rust toàn bộ; `just it pod_table_labels_watch` xanh trên kind)
-- [ ] `just check` + `just ui-check` + `BASE_REF=25be880 just guard` xanh (zoneA = 0, test-integrity OK, 0 manifest đổi)
-- [ ] Không dependency mới; không chạm file ngoài danh sách; `bindings.ts` chỉ đổi qua `just gen-types`
-- [ ] Evidence EVD-cs-06b-2a-2/3 (log thật); EVD-1 `deferred (pre-demo)`
+- [x] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 1052/1052; Rust toàn bộ 486/486; `just it pod_table_labels_watch` xanh trên kind)
+- [x] `just check` + `just ui-check` + `BASE_REF=25be880 just guard` xanh (zoneA = 0, test-integrity OK, 0 manifest đổi)
+- [x] Không dependency mới; không chạm file ngoài danh sách; `bindings.ts` chỉ đổi qua `just gen-types` (không drift)
+- [x] Evidence EVD-cs-06b-2a-2/3 (log thật); EVD-1 `deferred (pre-demo)`
 - [ ] Review Claude + `security-reviewer` (Zone B) — kết quả trong PR; PR template (AI disclosure)

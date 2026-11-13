@@ -1,0 +1,24 @@
+# EVD-cs-06b-2a-1 — GUI evidence: deferred (pre-demo)
+
+Status: deferred (pre-demo) — DECISIONS #32 temporary waiver (maintainer
+2026-11-13): manual GUI evidence is not required to merge into the
+integration branch ai/cc/p1-integration until the first demo build.
+Not a finding, not a blocker; captured before the demo / any PR to main.
+
+Planned capture (design.md §Evidence plan, ui-ux.md §States):
+- kind cluster k8x-test with namespaces a (allowed) / b (RBAC-denied user):
+  `-n a,b,kube-system` merged table + `ns-failures` for the denied namespace
+  (role="status", `<namespace>: <hint>`, light + dark).
+- `-L component --show-labels` label columns (key columns + Labels column,
+  secret-looking values REDACTED, truncation marker).
+- "Load anyway" over 2000 merged rows (large-list-warning with merged
+  count/limit; every watch closed; reopen with allowLarge).
+
+Automated coverage meanwhile (committed, green):
+- ui/src/App.subset.test.tsx 9/9 (merged subset, isolated 403 + sync cap
+  rejection, all-failed view, merged UXR-10 + Load anyway, superseded
+  mid-open leak guard, -L/--show-labels resubscribe semantics).
+- ui/src/components/PodsTable.labels.test.tsx 4/4 (column placement, text
+  nodes only, redacted/truncated rendering).
+- just it pod_table_labels_watch on kind — see EVD-cs-06b-2a-2.
+- Gate logs — see EVD-cs-06b-2a-3.
