@@ -223,3 +223,8 @@ additive args.
   .tmp/evd-acceptance.txt, .tmp/evd-app-sweep.txt
 - No `just it` for this change (tasks.md: no Rust, no new IPC).
 - Escalation target: planner (Sonnet) per tasks.md header + design.md:204.
+
+=== Addendum (Claude, 2026-11-13) — gates after ruling 7eda5b0 [green] ===
+just ui-check                    -> Test Files 89 passed (89); Tests 961 passed (961); EXIT 0
+BASE_REF=4cfccc3 just guard      -> zone-guard changed=35 zoneA=0 zoneB=0; test-integrity: OK; EXIT 0
+just check (verifier round 1)    -> 434/434; EXIT 0
