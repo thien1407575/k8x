@@ -222,3 +222,5 @@ Hợp đồng DOM/phím/điều phối = header từng file. Test id mới froze
 - **Q9 — Cấp `name` cho tab `resources`** (dòng đang chọn): **mặc định không** (selection là state nội bộ của ResourceTable). Follow-up: ResourceTable báo selection lên App.
 - **Q10 — Chord `g o`/`g w`, `nextTab/prevTab`:** vẫn hoãn (CS-16a Q4) — không thuộc CS-16b.
 - **Q11 — Đếm số object lười theo kind (UXR-28):** không thuộc CS-16b.
+
+> **Superseded (2026-11-14):** the breadcrumb separator is no longer the `▸` glyph. Per DECISIONS #36 and cs-ui-q1 (S3), it is the `chevron-right` SVG `Icon` (decorative, `aria-hidden`).
