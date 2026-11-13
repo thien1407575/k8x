@@ -93,6 +93,7 @@ use crate::discovery::{
 use crate::error::{map_kube_error, status_reason_token};
 use crate::logs::{is_dns1123_label, is_dns1123_subdomain};
 use crate::pod_table::{refine_selector_error, validate_selector};
+use crate::sanitize::sanitize_capped;
 
 /// Bound for one page (send + body).
 pub const TABLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -340,11 +341,11 @@ pub fn parse_table(
         .items
         .iter()
         .map(|c| TableColumn {
-            name: cap_chars(sanitize_text(&c.name), MAX_COLUMN_NAME_CHARS),
+            name: sanitize_capped(&c.name, MAX_COLUMN_NAME_CHARS),
             type_: lowercase_word(&c.type_),
             format: lowercase_word(&c.format),
             priority: c.priority.0,
-            description: cap_chars(sanitize_text(&c.description), MAX_COLUMN_DESCRIPTION_CHARS),
+            description: sanitize_capped(&c.description, MAX_COLUMN_DESCRIPTION_CHARS),
         })
         .collect();
 
@@ -371,7 +372,7 @@ pub fn parse_table(
                     .map(str::to_owned),
                 name: meta
                     .and_then(|m| m.name.as_deref())
-                    .map(|n| cap_chars(sanitize_text(n), MAX_ROW_NAME_CHARS))
+                    .map(|n| sanitize_capped(n, MAX_ROW_NAME_CHARS))
                     .unwrap_or_default(),
                 namespace: meta
                     .and_then(|m| m.namespace.as_deref())
@@ -461,9 +462,31 @@ impl<'de> Deserialize<'de> for TableCell {
 /// `MAX_CELL_CHARS - 1` chars, which is all the capped result uses).
 const CELL_BUF_CAP: usize = MAX_CELL_CHARS + 1;
 
+/// Capped cell buffer with a running char counter (no re-counting: every
+/// write is O(written), the whole cell O(cap)).
+#[derive(Default)]
+struct CapBuf {
+    s: String,
+    /// Number of chars in `s`.
+    n: usize,
+}
+
+impl CapBuf {
+    fn push(&mut self, c: char) {
+        self.s.push(c);
+        self.n += 1;
+    }
+
+    fn pop(&mut self) {
+        if self.s.pop().is_some() {
+            self.n -= 1;
+        }
+    }
+}
+
 /// Append `s` to `buf`, never growing it past [`CELL_BUF_CAP`] chars.
-fn push_capped(buf: &mut String, s: &str) {
-    let remaining = CELL_BUF_CAP.saturating_sub(buf.chars().count());
+fn push_capped(buf: &mut CapBuf, s: &str) {
+    let remaining = CELL_BUF_CAP.saturating_sub(buf.n);
     for c in s.chars().take(remaining) {
         buf.push(c);
     }
@@ -507,29 +530,29 @@ impl<'de> Visitor<'de> for TableCellVisitor {
     }
 
     fn visit_str<E>(self, s: &str) -> Result<Self::Value, E> {
-        Ok(TableCell(Some(cap_chars(sanitize_text(s), MAX_CELL_CHARS))))
+        Ok(TableCell(Some(sanitize_capped(s, MAX_CELL_CHARS))))
     }
 
     fn visit_string<E>(self, s: String) -> Result<Self::Value, E> {
-        Ok(TableCell(Some(cap_chars(sanitize_text(&s), MAX_CELL_CHARS))))
+        Ok(TableCell(Some(sanitize_capped(&s, MAX_CELL_CHARS))))
     }
 
     fn visit_seq<A>(self, seq: A) -> Result<Self::Value, A::Error>
     where
         A: SeqAccess<'de>,
     {
-        let mut buf = String::new();
+        let mut buf = CapBuf::default();
         write_seq(&mut buf, seq)?;
-        Ok(TableCell(Some(cap_chars(sanitize_text(&buf), MAX_CELL_CHARS))))
+        Ok(TableCell(Some(sanitize_capped(&buf.s, MAX_CELL_CHARS))))
     }
 
     fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
     where
         A: MapAccess<'de>,
     {
-        let mut buf = String::new();
+        let mut buf = CapBuf::default();
         write_map(&mut buf, map)?;
-        Ok(TableCell(Some(cap_chars(sanitize_text(&buf), MAX_CELL_CHARS))))
+        Ok(TableCell(Some(sanitize_capped(&buf.s, MAX_CELL_CHARS))))
     }
 }
 
@@ -544,7 +567,7 @@ fn f64_text(v: f64) -> String {
 
 /// Writes one nested JSON value into the shared capped buffer.
 struct CellSeed<'a> {
-    buf: &'a mut String,
+    buf: &'a mut CapBuf,
 }
 
 impl<'de> serde::de::DeserializeSeed<'de> for CellSeed<'_> {
@@ -561,7 +584,7 @@ impl<'de> serde::de::DeserializeSeed<'de> for CellSeed<'_> {
 /// Nested-value visitor: compact JSON (strings escaped like `serde_json`,
 /// object keys in document order), written into the capped buffer.
 struct JsonValueVisitor<'a> {
-    buf: &'a mut String,
+    buf: &'a mut CapBuf,
 }
 
 impl<'de> Visitor<'de> for JsonValueVisitor<'_> {
@@ -625,10 +648,10 @@ impl<'de> Visitor<'de> for JsonValueVisitor<'_> {
 /// capped buffer. Only control chars `< 0x20`, `"` and `\` are escaped; other
 /// characters (incl. non-ASCII) are written as-is and neutralized later by the
 /// whole-buffer sanitize, matching `cell_text`.
-fn push_json_string(buf: &mut String, s: &str) {
+fn push_json_string(buf: &mut CapBuf, s: &str) {
     push_capped(buf, "\"");
     for c in s.chars() {
-        if buf.chars().count() >= CELL_BUF_CAP {
+        if buf.n >= CELL_BUF_CAP {
             break;
         }
         match c {
@@ -641,7 +664,7 @@ fn push_json_string(buf: &mut String, s: &str) {
             '\u{0c}' => push_capped(buf, "\\f"),
             c if (c as u32) < 0x20 => push_capped(buf, &format!("\\u{:04x}", c as u32)),
             c => {
-                let remaining = CELL_BUF_CAP.saturating_sub(buf.chars().count());
+                let remaining = CELL_BUF_CAP.saturating_sub(buf.n);
                 if remaining > 0 {
                     buf.push(c);
                 }
@@ -653,14 +676,14 @@ fn push_json_string(buf: &mut String, s: &str) {
 
 /// Write `[e1,e2,…]`. Once the buffer reaches [`MAX_CELL_CHARS`], every
 /// remaining element is drained with `IgnoredAny` (never materialised).
-fn write_seq<'de, A>(buf: &mut String, mut seq: A) -> Result<(), A::Error>
+fn write_seq<'de, A>(buf: &mut CapBuf, mut seq: A) -> Result<(), A::Error>
 where
     A: SeqAccess<'de>,
 {
     push_capped(buf, "[");
     let mut first = true;
     loop {
-        if buf.chars().count() >= MAX_CELL_CHARS {
+        if buf.n >= MAX_CELL_CHARS {
             while seq.next_element::<IgnoredAny>()?.is_some() {}
             break;
         }
@@ -683,14 +706,14 @@ where
 
 /// Write `{k1:v1,k2:v2,…}` with keys in document order; same drain-past-cap
 /// behaviour as [`write_seq`].
-fn write_map<'de, A>(buf: &mut String, mut map: A) -> Result<(), A::Error>
+fn write_map<'de, A>(buf: &mut CapBuf, mut map: A) -> Result<(), A::Error>
 where
     A: MapAccess<'de>,
 {
     push_capped(buf, "{");
     let mut first = true;
     loop {
-        if buf.chars().count() >= MAX_CELL_CHARS {
+        if buf.n >= MAX_CELL_CHARS {
             while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
             break;
         }

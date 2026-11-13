@@ -32,9 +32,9 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 ### Steps
 - [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]`
 - [ ] 1. Design gate (feature.md → design-review.md APPROVED)
-- [ ] 2. `fetch_capped` v2 + 5 caller → `cargo nextest run -p k8x-kube --locked -E 'binary(error_body_cap) | test(error_body_of_64_mib) | binary(pod_metrics) | binary(resource_table) | binary(discovery) | binary(pod_events) | binary(response_hardening)'`
-- [ ] 3. `git grep -n "request_stream(" crates/k8x-kube/src/{metrics,table,discovery,events}.rs` rỗng
-- [ ] 4. `cargo clippy --workspace --all-targets --locked -- -D warnings` · commit `fix(cs-h1c-1): … [green]`
+- [x] 2. `fetch_capped` v2 + 5 caller → `cargo nextest run -p k8x-kube --locked -E 'binary(error_body_cap) | test(error_body_of_64_mib) | binary(pod_metrics) | binary(resource_table) | binary(discovery) | binary(pod_events) | binary(response_hardening)'`
+- [x] 3. `git grep -n "request_stream(" crates/k8x-kube/src/{metrics,table,discovery,events}.rs` rỗng
+- [x] 4. `cargo clippy --workspace --all-targets --locked -- -D warnings` · commit `fix(cs-h1c-1): … [green]`
 
 ### DoD H1c-1
 - `error_body_cap.rs` 12/12 xanh (mỗi test `*_awaited` < 3 s); `alloc_amplification::error_body_of_64_mib_is_never_buffered` xanh; mọi test cũ xanh **không sửa**.
@@ -50,8 +50,8 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 - `crates/k8x-kube/src/metrics.rs` — **chỉ** decode `PodMetricsList`/`RawPodMetricsList`/`PodMetrics` (seed ngân sách, design §5) + doc; giữ field/hằng số pub
 
 ### Steps
-- [ ] 5. `cargo nextest run -p k8x-kube --locked -E 'binary(alloc_amplification) | binary(h1c_followups) | binary(response_hardening) | binary(resource_table) | binary(pod_events) | binary(pod_metrics) | binary(describe)'` — các test §3/§4/§5 xanh
-- [ ] 6. clippy · commit `fix(cs-h1c-2): … [green]`
+- [x] 5. `cargo nextest run -p k8x-kube --locked -E 'binary(alloc_amplification) | binary(h1c_followups) | binary(response_hardening) | binary(resource_table) | binary(pod_events) | binary(pod_metrics) | binary(describe)'` — các test §3/§4/§5 xanh
+- [x] 6. clippy · commit `fix(cs-h1c-2): … [green]`
 
 ### DoD H1c-2
 - `alloc_amplification.rs` 11/11 xanh; `h1c_followups` các test L5/L6 xanh; `regression_table_cell_matches_cell_text_for_every_json_shape` xanh không sửa.

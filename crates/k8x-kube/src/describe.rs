@@ -353,6 +353,41 @@ pub(crate) fn mask_url_userinfo(s: &str) -> std::borrow::Cow<'_, str> {
     out.push_str(rest);
     std::borrow::Cow::Owned(out)
 }
+
+/// Like [`mask_url_userinfo`] for a text that was CUT mid-way (a bounded scan
+/// window, CS-H1c §4): an authority still open at the end of `s` (a `://`
+/// seen, no whitespace/quote after it) may hide its closing `@` beyond the
+/// cut, so the WHOLE open authority is masked as `***` (over-masking is the
+/// safe failure, CS-08b-1 M1). Closed authorities behave exactly as in
+/// [`mask_url_userinfo`].
+pub(crate) fn mask_url_userinfo_open_end(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains("://") {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find("://") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        let Some(end) = tail.find(|c: char| c.is_whitespace() || c == '"' || c == '\'') else {
+            // Open at the cut: the credential may continue past it.
+            out.push_str("***");
+            return std::borrow::Cow::Owned(out);
+        };
+        let (authority, after) = tail.split_at(end);
+        match authority.rfind('@') {
+            Some(at) => {
+                out.push_str("***");
+                out.push_str(authority.split_at(at).1);
+            }
+            None => out.push_str(authority),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
+}
+
 /// Pure reduction of a pod object to [`PodDescribe`] (module contract).
 #[must_use]
 pub fn describe_of(pod: &Pod) -> PodDescribe {

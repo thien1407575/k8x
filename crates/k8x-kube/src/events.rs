@@ -77,7 +77,7 @@ use serde::Serialize;
 use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::client::ClusterConnection;
-use crate::describe::{mask_url_userinfo, sanitize_text};
+use crate::describe::{TRUNCATION_MARKER, mask_url_userinfo, mask_url_userinfo_open_end, sanitize_text};
 use crate::discovery::{CappedGet, FetchError, fetch_capped};
 use crate::error::map_kube_error;
 use crate::logs::{is_dns1123_label, is_dns1123_subdomain};
@@ -141,16 +141,35 @@ pub struct ResourceEvents {
 }
 
 /// Sanitize one untrusted event string for display (module contract).
+///
+/// Bounded work (CS-H1c L5): only the first `W = 4 * max_bytes + 4` chars are
+/// scanned. A shorter text goes through the full pipeline unchanged. A longer
+/// one is processed as its `W`-char prefix, with a URL authority still open at
+/// the cut masked entirely (its `@` may lie beyond the cut), and the
+/// truncation marker is appended when the byte cap did not already add it.
 #[must_use]
 pub fn sanitize_event_text(s: &str, max_bytes: usize) -> String {
+    let window = max_bytes.saturating_mul(4).saturating_add(4);
+    // Byte index of the first char past the window (None ⇒ whole text fits).
+    let cut = s.char_indices().nth(window).map(|(i, _)| i);
+    let text = cut.map_or(s, |i| &s[..i]);
     // 1) Shared character policy first, so invisible characters cannot hide
     //    content from the later passes. Idempotent: the describe pass below
     //    applies the same policy again.
-    let pre = crate::sanitize::sanitize_display(s);
+    let pre = crate::sanitize::sanitize_display(text);
     // 2) Mask URL userinfo (`scheme://user:pass@host` → `scheme://***@host`).
-    let masked = mask_url_userinfo(&pre);
+    let masked = if cut.is_some() {
+        mask_url_userinfo_open_end(&pre)
+    } else {
+        mask_url_userinfo(&pre)
+    };
     // 3) Same character policy + byte cap + truncation marker.
-    sanitize_text(&masked, max_bytes)
+    let mut out = sanitize_text(&masked, max_bytes);
+    if cut.is_some() && masked.len() <= max_bytes {
+        // Cut by the scan window but not by the byte cap: still truncated.
+        out.push_str(TRUNCATION_MARKER);
+    }
+    out
 }
 
 /// Pure reduction of an events list to [`ResourceEvents`] (module contract).
