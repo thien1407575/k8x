@@ -23,3 +23,13 @@ Reviewer: Claude (architect), per DECISIONS #28. **Approves both steps, H1a then
 
 VERDICT: APPROVED
 Reviewed-Commit: cd45459c70a1428c7caf5cd46ee82dbb084f14da
+
+## Post-implementation security review (Claude, 2026-11-13)
+
+security-reviewer: **MERGE-OK** — no HIGH, no MEDIUM. Cross-check: every CS-08a/CS-13a/CS-17/CS-08b finding in scope is fixed, except 6A (deferred → now approved by the maintainer, see CS-H1c). test-integrity: the 4 `#[ignore]` findings in `error_body_cap.rs` are acknowledged (`integrity-ack`, Claude).
+Follow-ups → **CS-H1c** (with 6A `http-body` + allocator-counting tests, both approved by the maintainer 2026-11-13):
+- L1 `map_kube_error` `other` branch echoes `Display` (exec-plugin stdout/stderr fragment) unsanitized → static reason for `Service`/`Auth`, sanitize the summary, fix the comment, add a test.
+- L2 two raw echo sites: `k8x-app/src/commands.rs:109` (cancelled connect), `k8x-kube/src/logs.rs` `validate_log_request` (pod `{:?}` uncapped, namespace raw) → `escaped_preview`.
+- L3 **functional**: `InspectorEvents` deadlocks under React StrictMode (dropped result never clears `inFlightRef`) → reset refs on unmount or track in-flight req id; StrictMode test.
+- L5 sanitize-before-cap amplification + O(cap²) `chars().count()` in table cells/row names/event text → `.take(cap+1)` before `neutralize_char`, running counter.
+- Later: L4 backend single-flight + negative-cache backoff for discovery, backend caps for events/usage IPC; L6 shared container budget for metrics lists; L7 general Default_Ignorable rule; L8 `PodRow.status` unsanitized (CLI terminal-escape injection via `pods/status`).
