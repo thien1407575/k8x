@@ -20,6 +20,22 @@
  * - `.status.containerStatuses[0].restartCount` maps to the `restarts`
  *   column, which is the SUM over containers (approximation: equal for
  *   single-container pods — design.md §Open questions).
+ *
+ * CS-06b-2b (openspec/changes/cs-06b-2b-columns-views/design.md §Sort —
+ * frozen; tests `sort.desc.test.ts`):
+ * - Descending = ONE leading `-` before the path (`-.metadata.name`,
+ *   `-{.metadata.name}`, `-metadata.name`) — a k8x-only spelling (kubectl
+ *   has no descending sort; Copy as kubectl refuses it). The `-` is stripped
+ *   after the trim and BEFORE the CS-06b-1 normalisation; `--x`, `-` and
+ *   `-{}` are errors (same message). The length cap applies to the raw value.
+ *   Result: `{ path, column, desc: true }`; ascending specs carry NO `desc`
+ *   key (absent, never `false`) — every CS-06b-1 AST keeps its shape.
+ * - `sortRows` with `desc`: the PRIMARY key is reversed (`age` desc = newest
+ *   first); `null` cells stay LAST and ties stay (namespace, name) ASCENDING.
+ * - Header sort (`nextHeaderSort`): a click cycles none → asc → desc → none
+ *   on the same column; a click on another column starts ascending on it.
+ *   Only {@link SORTABLE_COLUMNS} get a header control (Status/Ready/labels/
+ *   usage have no `--sort-by` path).
  */
 import type { PodRow } from "../api";
 import type { ColumnName } from "./columns";
@@ -39,7 +55,32 @@ export type SortSpec = {
   /** Canonical JSONPath (a key of {@link SORT_PATHS}) — what Copy-as-kubectl emits. */
   path: SortPath;
   column: ColumnName;
+  /** CS-06b-2b: descending (`--sort-by=-<path>`); ABSENT when ascending. */
+  desc?: true;
 };
+
+/** CS-06b-2b: the columns a header click can sort — one per {@link SORT_PATHS} entry. */
+export const SORTABLE_COLUMNS = ["name", "namespace", "restarts", "node", "ip", "age"] as const;
+export type SortableColumn = (typeof SORTABLE_COLUMNS)[number];
+
+/** CS-06b-2b: the canonical `--sort-by` path of a sortable column (reverse of {@link SORT_PATHS}). */
+export function sortPathOf(column: SortableColumn): SortPath {
+  // STUB (cs-06b-2b [red]) — implementer: reverse lookup of SORT_PATHS.
+  void column;
+  return ".metadata.name";
+}
+
+/**
+ * CS-06b-2b header click: `current` ascending on `column` → the same column
+ * descending; descending on `column` → `undefined` (no sort); anything else
+ * (no sort, another column) → `column` ascending (no `desc` key). Pure.
+ */
+export function nextHeaderSort(current: SortSpec | undefined, column: SortableColumn): SortSpec | undefined {
+  // STUB (cs-06b-2b [red]) — implementer.
+  void current;
+  void column;
+  return undefined;
+}
 
 export const MAX_SORT_PATH_LENGTH = 256;
 

@@ -61,7 +61,16 @@ export type OpenRequest = {
   pinned?: boolean;
   /** Default `null`. */
   sessionId?: string | null;
+  /**
+   * CS-06b-2b: route query to store on the opened OR deduped `workloads`
+   * activity (same rules as `setRoute`, applied after the open). Absent →
+   * an existing activity keeps its route; a new one has none.
+   */
+  route?: string;
 };
+
+/** CS-06b-2b: longest storable activity route (= route codec `MAX_ROUTE_QUERY_LENGTH`). */
+export const MAX_ACTIVITY_ROUTE_LENGTH = 8192;
 
 export type ShellAction =
   /** Focus an existing tab with the same dedupe key, else create one (`newTab` = always create). */
@@ -81,7 +90,16 @@ export type ShellAction =
    * terminal). Unknown id, non-session kind or unchanged value → same state.
    * Never touches focus, history or recency.
    */
-  | { type: "setSession"; id: string; sessionId: string | null };
+  | { type: "setSession"; id: string; sessionId: string | null }
+  /**
+   * CS-06b-2b: record the applied pods filter of a `workloads` activity as a
+   * route query (the caller passes `toRouteQuery(ast)` — never raw filter
+   * text). Unknown id, another kind, `route.length >`
+   * {@link MAX_ACTIVITY_ROUTE_LENGTH} or an unchanged value → same state;
+   * `""` → the activity WITHOUT a `route` key. Never touches focus, history,
+   * recency or zones.
+   */
+  | { type: "setRoute"; id: string; route: string };
 
 export function initialShellState(): ShellState {
   return {
@@ -369,6 +387,9 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return toggleZone(state, action.zone);
     case "setSession":
       return setSession(state, action.id, action.sessionId);
+    case "setRoute":
+      // STUB (cs-06b-2b [red]) — implementer (also `OpenRequest.route`).
+      return state;
   }
 }
 

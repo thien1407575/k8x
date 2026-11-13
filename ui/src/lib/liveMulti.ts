@@ -54,6 +54,36 @@
  *   When the view is `tooLarge` the App unwatches EVERY part (no part keeps
  *   streaming) and "Load anyway" resubscribes every namespace with
  *   `allowLarge: true`.
+ *
+ * CS-06b-2b (security review cs-06b-2a MEDIUM Q9 — openspec/changes/
+ * cs-06b-2b-columns-views/design.md §Merged cap; tests
+ * `liveMulti.cap.test.ts`) — SUPERSEDES the counts of rules 1–3 above:
+ * - `partLoad(live)` = committed rows + open staging rows (`rows.size +
+ *   (staging?.size ?? 0)`) — what the part holds in memory.
+ * - "projected" size of a part = its staging size while a resync is open,
+ *   else its committed size (the NEXT snapshot — a same-cluster resubscribe
+ *   keeps stale committed rows next to the new staging; counting both
+ *   against the UX threshold would trip on a plain `-L` toggle).
+ * - Rule 0 (new, first): `state.collapsed` → `live.rows` empty, `synced:
+ *   false`, `status: { state: "tooLarge", ...state.collapsed }`; failures
+ *   as usual.
+ * - Rule 1: `count` = Σ over non-failed parts of (`tooLarge` ? its `count`
+ *   : `partLoad`); `limit` = `opts.allowLarge ? hardMax : threshold`.
+ * - Rule 2: `!opts.allowLarge` and Σ projected (non-failed parts) >
+ *   `threshold` → `{ count: Σ projected, limit: threshold }`.
+ * - Rule 3: Σ `partLoad` (non-failed parts) > `hardMax` → `{ count: Σ
+ *   partLoad, limit: hardMax }` — the memory bound covers staged rows.
+ *   `hardMax` = `opts.hardMax ?? MERGED_HARD_MAX_ROWS`.
+ * - `collapseMulti(state, opts)`: when `state` is not collapsed and
+ *   `multiView(state, opts).live.status` is `tooLarge` → a state whose every
+ *   part is a COUNT-ONLY placeholder `{ ...initialLiveState(), clusterId:
+ *   state.clusterId, status }` with `status` = the part's own `failed`
+ *   status for a failed part, else `{ state: "stopped" }` (rows empty,
+ *   `staging: null`, `subscriptionId: null` — late batches of the closed
+ *   watches are then dropped by `applyMultiBatch`, same reference), plus
+ *   `collapsed` = the pre-collapse `{ count, limit }` (the warning never
+ *   changes). Otherwise returns `state` itself. Never mutates.
+ * - `subscribeMulti` always returns a state WITHOUT `collapsed` (a new run).
  */
 import type { IpcError, WatchBatch } from "./api";
 import type { LiveState, LiveStatus, PodEntry } from "./liveStore";
@@ -79,6 +109,12 @@ export type MultiLiveState = {
   clusterId: string | null;
   /** In requested namespace order. */
   parts: readonly NsPart[];
+  /**
+   * CS-06b-2b: set by {@link collapseMulti} after a merged `tooLarge` — the
+   * frozen warning; every part is then a count-only placeholder. ABSENT
+   * otherwise.
+   */
+  collapsed?: { count: number; limit: number };
 };
 
 export type NsFailure = { namespace: string; error: IpcError };
@@ -94,7 +130,25 @@ export type MultiViewOptions = {
   allowLarge: boolean;
   /** Default {@link MERGED_LARGE_LIST_THRESHOLD}. */
   threshold?: number;
+  /** CS-06b-2b: merged memory ceiling, default {@link MERGED_HARD_MAX_ROWS}. */
+  hardMax?: number;
 };
+
+/** CS-06b-2b: rows a part holds in memory — committed + open staging. */
+export function partLoad(live: LiveState): number {
+  // STUB (cs-06b-2b [red]) — implementer: rows.size + (staging?.size ?? 0).
+  return live.rows.size;
+}
+
+/**
+ * CS-06b-2b: drop every part to a count-only placeholder once the merged
+ * view is `tooLarge` (file header) — else `state` itself.
+ */
+export function collapseMulti(state: MultiLiveState, opts: MultiViewOptions): MultiLiveState {
+  // STUB (cs-06b-2b [red]) — implementer.
+  void opts;
+  return state;
+}
 
 export function initialMultiState(): MultiLiveState {
   return { clusterId: null, parts: [] };

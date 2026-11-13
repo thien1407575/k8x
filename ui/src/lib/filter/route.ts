@@ -11,9 +11,20 @@
  * - Encoding = `URLSearchParams#toString()`; empty filter → `""`.
  * - `ast.ignored` is never encoded.
  * - CS-06b-2a: a namespace subset encodes as `ns=a,b,c` (decoded through
- *   `-n a,b,c`). `labelColumns` / `showLabels` are NOT encoded yet (route
- *   params for them land with CS-06b-2b — design.md §Deviations); the round
- *   trip below excludes ASTs that carry them.
+ *   `-n a,b,c`).
+ * - CS-06b-2b (openspec/changes/cs-06b-2b-columns-views/design.md §Route —
+ *   frozen; tests `route.labels.test.ts`): params are now
+ *   `ns, l, fs, sort, o, L, sl, q` (that order). `L` = `labelColumns`
+ *   joined by `,` (decoded through `-L <value>`); `sl` = `1` for
+ *   `showLabels` (decoded to `--show-labels`; any other `sl` value → error
+ *   mentioning `sl`); a descending sort encodes as `sort=-<path>` (decoded
+ *   through `--sort-by=-<path>`). The `q` guard additionally rejects a `q`
+ *   that parses to `labelColumns` or `showLabels`. The round trip below now
+ *   covers ASTs with label fields and descending sorts.
+ * - `canonicalFilter(ast)` = `routeToFilter(toRouteQuery(ast))`: the
+ *   canonical filter text + AST of `ast` (paste-mode `ignored` flags and the
+ *   raw typed text are dropped — the CS-06b-1 invariant: anything stored or
+ *   shared goes through `toRouteQuery`, never `appliedText`).
  * - Decoding treats the query as UNTRUSTED (deep link): optional leading `?`;
  *   length > {@link MAX_ROUTE_QUERY_LENGTH} → error; unknown params ignored;
  *   a known param given twice → error; `q` must parse to local terms only
@@ -28,7 +39,7 @@
 import { EMPTY_FILTER, filterChips, hasServerPart, parseFilter, scopeNamespaces, type FilterAst } from "./parse";
 
 export const MAX_ROUTE_QUERY_LENGTH = 8192;
-export const ROUTE_PARAMS = ["ns", "l", "fs", "sort", "o", "q"] as const;
+export const ROUTE_PARAMS = ["ns", "l", "fs", "sort", "o", "L", "sl", "q"] as const;
 
 export type RouteDecode =
   | { ok: true; text: string; ast: FilterAst }
@@ -159,4 +170,15 @@ export function routeToFilter(query: string): RouteDecode {
   const parsed = parseFilter(text);
   if (!parsed.ok) return { ok: false, message: parsed.error.message };
   return { ok: true, text, ast: parsed.ast };
+}
+
+/**
+ * CS-06b-2b: canonical filter text + AST of `ast` — exactly
+ * `routeToFilter(toRouteQuery(ast))` (header sort and per-tab history store
+ * and re-apply THIS text, never the raw `appliedText`).
+ */
+export function canonicalFilter(ast: FilterAst): RouteDecode {
+  // STUB (cs-06b-2b [red]) — implementer.
+  void ast;
+  return { ok: false, message: "not implemented" };
 }
