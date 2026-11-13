@@ -10,7 +10,7 @@ These rules are absolute. If a task requires breaking one, STOP and say so in th
 ## Dependencies & code
 - MUST NOT add any dependency (Cargo/pnpm). If needed: stop, write the reason in the PR.
 - MUST NOT use `unwrap()`/`expect()`/`panic!` in production paths — return `Result` (`thiserror` in crates; `anyhow` only in `k8x-cli`/`k8x-app`).
-- MUST NOT add `unsafe` without approval + `// SAFETY:` comment.
+- MUST NOT add `unsafe` in production code. Test files only may use `unsafe` (e.g. a counting `#[global_allocator]`), each block with a `// SAFETY:` comment (DECISIONS #31).
 - MUST pass `just check` (Rust) and `just ui-check` (TS) locally before opening a PR.
 
 ## Data & secrets
