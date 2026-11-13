@@ -14,6 +14,10 @@
  *   - args never carry a `clusterId`: commands act on the window's
  *     connected cluster; `workbench.switchContext` goes through the normal
  *     connect flow (kubeconfig never written — DECISIONS #29);
+ *   - an agent is bound to ONE window and uses that window's kube context
+ *     (DECISIONS #34): it can never switch cluster/context — descriptors
+ *     with `agentAllowed: false` (`workbench.switchContext`) are refused
+ *     for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
  *     approval (P1 registers none).
  * Handlers are closures supplied by the App and are never part of a
@@ -78,6 +82,12 @@ export type CommandDescriptor = {
   when: string;
   /** P1: always `false`. `true` ⇒ refused for `agent` (approvalRequired). */
   mutating: boolean;
+  /**
+   * `false` ⇒ refused for `agent` (`agentForbidden`) whatever the args.
+   * DECISIONS #34: an agent stays on its window's context, so
+   * `workbench.switchContext` is `false`; every other P1 command is `true`.
+   */
+  agentAllowed: boolean;
   args: ArgsSchema;
   /** `:` jump / CLI form shown in the palette (C8), or `null`. */
   cliEquivalent: string | null;
@@ -108,6 +118,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "",
     mutating: false,
+    agentAllowed: true,
     args: {
       type: "object",
       properties: { text: { type: "string", maxLength: 256, pattern: PALETTE_TEXT_PATTERN } },
@@ -122,6 +133,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "",
     mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
@@ -131,6 +143,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "",
     mutating: false,
+    agentAllowed: false,
     args: {
       type: "object",
       properties: {
@@ -147,6 +160,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "clusterConnected",
     mutating: false,
+    agentAllowed: true,
     args: {
       type: "object",
       properties: { namespace: NAMESPACE_PROP },
@@ -161,6 +175,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "",
     mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
@@ -170,6 +185,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "",
     mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
@@ -179,6 +195,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "",
     mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
@@ -188,6 +205,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "",
     mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
@@ -197,6 +215,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "",
     mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
@@ -206,6 +225,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "hasTabs",
     mutating: false,
+    agentAllowed: true,
     args: {
       type: "object",
       properties: { zone: { type: "string", maxLength: 6, enum: ["main", "bottom", "right"] } },
@@ -220,6 +240,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Workbench",
     when: "clusterConnected",
     mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
@@ -229,6 +250,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "View",
     when: "clusterConnected",
     mutating: false,
+    agentAllowed: true,
     args: {
       type: "object",
       properties: { namespace: NAMESPACE_PROP },
@@ -243,6 +265,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "View",
     when: "clusterConnected",
     mutating: false,
+    agentAllowed: true,
     args: {
       type: "object",
       properties: {
@@ -260,6 +283,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Resource",
     when: "clusterConnected",
     mutating: false,
+    agentAllowed: true,
     args: POD_ARGS,
     cliEquivalent: null,
   },
@@ -269,6 +293,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Resource",
     when: "clusterConnected",
     mutating: false,
+    agentAllowed: true,
     args: POD_ARGS,
     cliEquivalent: null,
   },
@@ -278,6 +303,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Resource",
     when: "clusterConnected",
     mutating: false,
+    agentAllowed: true,
     args: POD_ARGS,
     cliEquivalent: null,
   },
@@ -287,6 +313,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Table",
     when: "tableFocus",
     mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
@@ -296,6 +323,7 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     category: "Table",
     when: "tableFocus",
     mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
@@ -313,6 +341,7 @@ export type CommandHandlers = Partial<Record<CommandId, CommandHandler>>;
 export type DispatchErrorCode =
   | "invalidRequest"
   | "unknownCommand"
+  | "agentForbidden"
   | "invalidArgs"
   | "disabled"
   | "approvalRequired"
@@ -364,6 +393,9 @@ export type CommandRegistry = {
  *  1. `source` ∉ `COMMAND_SOURCES` → `invalidRequest`;
  *  2. `id` not a string naming an own catalog entry → `unknownCommand`
  *     (result/audit `id: null` — the raw id is never echoed);
+ *  2b. `source === "agent" && !descriptor.agentAllowed` → `agentForbidden`,
+ *     message `<id> is not available to agents` (args are NOT validated and
+ *     the audit stores `args: null`) — DECISIONS #34;
  *  3. `validateArgs(descriptor.args, args)` fails → `invalidArgs`, message
  *     `invalid argument <path>: <reason>` (or `invalid arguments: <reason>`
  *     when path is null) — never the value;

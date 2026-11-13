@@ -56,6 +56,11 @@ describe("catalog (frozen shape)", () => {
     }
   });
 
+  it("only switchContext is closed to agents (DECISIONS #34: agent stays on its window's context)", () => {
+    expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual(["workbench.switchContext"]);
+    for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
+  });
+
   it("sources are keyboard | palette | menu | agent", () => {
     expect([...COMMAND_SOURCES]).toEqual(["keyboard", "palette", "menu", "agent"]);
   });
@@ -214,6 +219,43 @@ describe("registry", () => {
     });
     expect(handler).not.toHaveBeenCalled();
     expect(reg.dispatch({ id: mutating.id, source: "keyboard" }, {})).toMatchObject({ ok: true });
+  });
+
+  it("an agent can never switch context — refused before args are read (DECISIONS #34)", () => {
+    const reg = createCommandRegistry();
+    const handler = vi.fn(() => ({ ok: true as const }));
+    reg.setHandlers({ "workbench.switchContext": handler });
+    for (const args of [undefined, {}, { context: "kind-k8x-test" }, { context: "Evil\u001b", clusterId: "prod" }]) {
+      const r = reg.dispatch({ id: "workbench.switchContext", args, source: "agent" }, CONNECTED);
+      expect(r).toEqual({
+        ok: false,
+        id: "workbench.switchContext",
+        code: "agentForbidden",
+        message: "workbench.switchContext is not available to agents",
+      });
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(reg.audit().every((e) => e.outcome === "agentForbidden" && e.args === null && e.source === "agent")).toBe(
+      true,
+    );
+    expect(JSON.stringify(reg.audit())).not.toContain("Evil");
+    // The user (keyboard/palette/menu) still switches context normally.
+    for (const source of ["keyboard", "palette", "menu"] as const) {
+      expect(
+        reg.dispatch({ id: "workbench.switchContext", args: { context: "kind-k8x-test" }, source }, CONNECTED),
+      ).toMatchObject({ ok: true });
+    }
+    expect(handler).toHaveBeenCalledTimes(3);
+  });
+
+  it("the agent-forbidden check runs after the source check and before arg validation", () => {
+    const reg = createCommandRegistry();
+    expect(reg.dispatch({ id: "workbench.switchContext", source: "bot" }, {})).toMatchObject({
+      code: "invalidRequest",
+    });
+    expect(reg.dispatch({ id: "workbench.switchContext", args: { nope: 1 }, source: "agent" }, {})).toMatchObject({
+      code: "agentForbidden",
+    });
   });
 
   it("results and audit entries are JSON-serializable", () => {
