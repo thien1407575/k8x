@@ -381,8 +381,7 @@ pub async fn resource_watch_pods(
         if go_rx.await.is_err() {
             return; // rejected before registration — never touch the network
         }
-        let result =
-            pod_table::watch_pod_table_with(&feed_conn, &feed_req, opts, include_labels, tx).await;
+        let result = pod_table::watch_pod_table_with(&feed_conn, &feed_req, opts, include_labels, tx).await;
         // res_tx drops if the pump already went away (RecvErr → `stopped`).
         let _ = res_tx.send(result);
     });
