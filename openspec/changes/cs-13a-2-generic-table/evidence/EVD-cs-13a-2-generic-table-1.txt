@@ -1,0 +1,142 @@
+EVD-cs-13a-2-generic-table-1
+============================
+Change:   cs-13a-2-generic-table (CS-13a-2)
+Branch:   ai/oc/cs-13a-2-generic-table
+Base:     ai/cc/p1-integration (f60a1de)
+Date:     2026-11-13 (Windows, bash via just)
+Env:      CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target
+          CARGO_BUILD_JOBS=2
+Scope:    Zone C / UI-only. No Rust change, no new IPC, no new dependency.
+          Gates need no cluster: acceptance tests run on committed fixtures
+          (ui/src/lib/discovery/fixtures.ts, ui/src/lib/mock-data.ts).
+          kind cluster is only needed for the deferred GUI evidence (EVD-2).
+
+Commits under test:
+  e7eb0fe test(cs-13a-2): acceptance tests + stubs for the generic resource table [red]
+  17489ad docs(cs-13a-2-generic-table): feature description + ui-ux
+  99c3074 docs(cs-13a-2): Claude design review — APPROVED
+          (design-review.md VERDICT: APPROVED,
+           Reviewed-Commit: 17489adb1ac245a012a71a0f42191704edd0bf84)
+  Implementation (view.ts, ResourceTable.tsx, FilterBar.tsx, App.tsx) is
+  carried by the [green] commit that also carries this evidence file.
+
+NOTE ON TEST TOTALS (measured in this run, not quoted):
+  Rust 434/434 (50 binaries; base f60a1de carries more tests than the
+  CS-13a-1 run). UI 850/850 (79 files) = 795 pre-existing + 55 new
+  acceptance tests (view 25, ResourceTable 26, App.resources 4).
+  No test was modified (test-integrity OK).
+
+---------------------------------------------------------------------------
+1) just check  — EXIT 0
+---------------------------------------------------------------------------
+$ CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target \
+    CARGO_BUILD_JOBS=2 just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-13a2\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking k8x-core v0.1.0 (...)
+    Checking k8x-kube v0.1.0 (...)
+    Checking k8x-config v0.1.0 (...)
+    [... 12 workspace crates ...]
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.11s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 10s
+ Nextest run ID db73650a-7686-43cc-b781-cb5df36aefbf with nextest profile: default
+    Starting 434 tests across 50 binaries
+     Summary [   7.083s] 434 tests run: 434 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+(fmt: no diff; clippy: zero warnings with -D warnings; cargo-deny emits
+29 pre-existing `duplicate` WARNINGS for lock entries (base64, bitflags,
+getrandom, hashbrown, ...) — warnings only, verdict ok, unrelated to this
+change; same pattern as the CS-13a-1 evidence.)
+
+BINDINGS-NO-DRIFT: `just gen-types` inside `just check` regenerated
+ui/src/lib/bindings.ts; `git diff --exit-code ui/src/lib/bindings.ts`
+→ exit 0 and `git status --porcelain` lists only the 4 allowed UI files.
+Disclosure: the first gen-types run left a line-ending-only working-copy
+difference (LF vs CRLF, zero content diff — `git diff` empty); the file
+was restored with `git checkout -- ui/src/lib/bindings.ts` and the final
+check run verified byte-identical content. bindings.ts is NOT part of the
+commit (forbidden file; no Rust change ⇒ no binding change).
+
+---------------------------------------------------------------------------
+2) just ui-check  — EXIT 0
+---------------------------------------------------------------------------
+$ just ui-check
+pnpm -C ui exec tsc --noEmit        (no errors)
+pnpm -C ui lint                     ($ eslint . — no errors)
+pnpm -C ui test --run               ($ vitest --run)
+ Test Files  79 passed (79)
+      Tests  850 passed (850)
+   Start at  14:43:18
+   Duration  35.41s
+CS-13a-2 suites inside the run (all unmodified acceptance tests):
+  ✓ src/lib/discovery/view.test.ts          (25 tests)   35ms
+  ✓ src/components/ResourceTable.test.tsx   (26 tests) 1706ms
+  ✓ src/App.resources.test.tsx              ( 4 tests) 1314ms
+Pre-existing suites stay green unmodified, incl.:
+  ✓ src/App.test.tsx (4), src/App.palette.test.tsx (18),
+    src/App.shell.test.tsx (14), src/App.shell.hardening.test.tsx (4),
+    src/components/FilterBar.test.tsx (5), FilterBar.kubectl.test.tsx (9),
+    PodsTable*.test.tsx (4+12+13+3+4), src/lib/logs/search.hardening.test.ts (6)
+
+FLAKE DISCLOSURE (honest, pre-existing, NOT modified): an earlier
+`just ui-check` run today finished 849/850 — the pre-existing perf test
+src/lib/logs/search.hardening.test.ts "worst-case two-quantifier patterns
+on 16 KiB lines finish quickly" exceeded its 1000 ms budget (1032 ms)
+while the cargo gate was compiling in parallel on the same machine.
+It passes in isolation (~650 ms) and in the captured rerun above (cargo
+idle; suite total 974 ms). No test file was touched; test-integrity OK.
+
+---------------------------------------------------------------------------
+3) BASE_REF=f60a1de just guard  — EXIT 0
+---------------------------------------------------------------------------
+$ BASE_REF=f60a1de just guard
+bash scripts/ci/zone-guard.sh f60a1de
+zone-guard: branch=ai/oc/cs-13a-2-generic-table base=f60a1de changed=15 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh f60a1de
+test-integrity: OK
+(Zone C only: zoneA=0 AND zoneB=0 — no Rust, no bindings, no api.ts,
+no package.json/lockfile. All changed paths are inside tasks.md
+"Allowed files". No "manifest dependency" finding — no new dependency.)
+
+---------------------------------------------------------------------------
+4) Acceptance triple (tasks.md Verification)  — EXIT 0
+---------------------------------------------------------------------------
+$ pnpm -C ui exec vitest run src/lib/discovery/view.test.ts \
+    src/components/ResourceTable.test.tsx src/App.resources.test.tsx
+ ✓ src/lib/discovery/view.test.ts        (25 tests)   36ms
+ ✓ src/components/ResourceTable.test.tsx (26 tests) 1808ms
+ ✓ src/App.resources.test.tsx            ( 4 tests) 1339ms
+   ✓ App — resources activity (CS-13a-2) > hostile cluster text renders as text only
+   ✓ App — resources activity (CS-13a-2) > after a window context switch the resources tab is stale and never refetches
+ Test Files  3 passed (3)
+      Tests  55 passed (55)
+   Start at  14:36:00
+   Duration  5.52s
+Old-suite sweep (unmodified): pnpm -C ui exec vitest run src/App
+src/components/FilterBar → all green (also covered by the 850/850 run).
+
+---------------------------------------------------------------------------
+5) Constraint self-audit (grep over the 4 changed UI files)
+---------------------------------------------------------------------------
+console.* / eslint-disable / hex colours (#rgb/#rrggbb) /
+dangerouslySetInnerHTML / eval / new Function / throw-out-of-render:
+no matches. Errors are state (`failed` frame), regex only via
+compileSafeRegex, ≤ 1 listTable in flight (gen guard + single-slot
+loadRef; stale-gen responses dropped), discover only from the
+"Refresh resource list" button, cluster strings rendered text-only,
+all interactions keyboard-reachable (grid keys only when the grid itself
+is focused; root shortcuts ignore INPUT/TEXTAREA/SELECT and modifiers).
+
+---------------------------------------------------------------------------
+6) Cross-references
+---------------------------------------------------------------------------
+- EVD-cs-13a-2-generic-table-2.txt: GUI evidence — deferred (pre-demo)
+  per DECISIONS #32, with the capture script to run before the demo.
+- Raw gate logs (uncommitted, this machine, .tmp/ is gitignored):
+  .tmp/evd-check.txt, .tmp/evd-ui-check.txt, .tmp/evd-guard.txt,
+  .tmp/evd-acceptance.txt
+- No `just it` for this change (tasks.md: no Rust, no new IPC).

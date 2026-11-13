@@ -1,0 +1,48 @@
+EVD-cs-13a-2-generic-table-2
+============================
+Change:   cs-13a-2-generic-table (CS-13a-2)
+Branch:   ai/oc/cs-13a-2-generic-table
+Base:     ai/cc/p1-integration (f60a1de)
+Date:     2026-11-13
+Purpose:  GUI evidence — design.md Evidence plan "EVD-cs-13a-2-2"
+          (file named per docs/agent/04-evidence.md: EVD-<change-id>-<n>).
+
+STATUS: deferred (pre-demo)
+---------------------------
+DECISIONS #32 (maintainer waiver, 2026-11-13, docs/agent/04-evidence.md):
+until the first demo build, manual GUI evidence (screenshots/videos of the
+real app) is not required to merge into the integration branch
+ai/cc/p1-integration. This item is deferred — not a finding, not a blocker —
+and must be captured before the demo / any PR to main.
+
+Automated evidence for this change is real and committed:
+EVD-cs-13a-2-generic-table-1.txt (just check + just ui-check + just guard).
+
+GUI SCRIPT TO CAPTURE BEFORE DEMO (from design.md Evidence plan)
+----------------------------------------------------------------
+Prereqs: fixture kind cluster `k8x-test` (`just kind-up`, image pin
+kindest/node:v1.33.12), kubeconfig ./.tmp/kubeconfig only (never ~/.kube);
+real app via `cargo tauri dev` with KUBECONFIG=./.tmp/kubeconfig.
+
+1. Connect to `kind-k8x-test`; Ctrl+P → `:deploy` → generic table of the
+   pinned namespace (server printer columns, scope label, freshness).
+2. Ctrl+P → a CRD with additionalPrinterColumns (e.g. cert-manager
+   `certificates` after installing the fixture CRD) → columns come from the
+   server Table, hostile/text-only rendering.
+3. `-A` in the filter bar → Namespace column first; with > 2 000 objects:
+   auto-paging stops at 2 000, `Load more` fetches exactly one 500-row page
+   per click (UXR-10); DOM stays virtualized.
+4. 403: connect with a narrow-RBAC fixture user → error frame
+   "Forbidden — cannot list <resource>" + hint + Retry.
+5. `Wide` button (aria-pressed) and `-o wide` → priority > 0 columns appear.
+6. `r` / Refresh keeps rows on screen while reloading; `/` focuses the
+   filter labelled "Filter <resource>"; row action keys show
+   "<Action> (<key>) is not available yet" (Q1 — no generic row IPC yet).
+
+Capture: screenshot (window chrome visible) or ≤ 90 s video per flow;
+redact tokens/Secret data/real hostnames (fixtures only); captions in
+English; attach to the PR — never commit binaries to git.
+
+RESULT
+------
+deferred (pre-demo) — to be captured before the first demo build.

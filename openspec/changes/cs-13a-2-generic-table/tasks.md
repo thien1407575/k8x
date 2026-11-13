@@ -29,13 +29,13 @@ FORBIDDEN:
 ## Steps
 
 - [x] 1. Planner: acceptance tests + stub (đỏ) + docs — commit `[red]` trên branch này
-- [ ] 2. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 3. `view.ts` → `pnpm -C ui exec vitest run src/lib/discovery/view.test.ts` xanh
-- [ ] 4. `FilterBar.tsx` prop `ariaLabel` → `pnpm -C ui exec vitest run src/components/FilterBar` vẫn xanh
-- [ ] 5. `ResourceTable.tsx` → `pnpm -C ui exec vitest run src/components/ResourceTable.test.tsx` xanh
-- [ ] 6. `App.tsx` nối dây (§App wiring) → `App.resources` xanh **và** toàn bộ `App.*.test.tsx` cũ xanh không sửa
-- [ ] 7. `just ui-check` · `BASE_REF=f60a1de just guard` (zoneA = 0, test-integrity OK) · `just check` (không đổi Rust — phải xanh)
-- [ ] 8. Evidence EVD-cs-13a-2-1 (log thật) + EVD-cs-13a-2-2 (`deferred (pre-demo)`, DECISIONS #32)
+- [x] 2. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [x] 3. `view.ts` → `pnpm -C ui exec vitest run src/lib/discovery/view.test.ts` xanh
+- [x] 4. `FilterBar.tsx` prop `ariaLabel` → `pnpm -C ui exec vitest run src/components/FilterBar` vẫn xanh
+- [x] 5. `ResourceTable.tsx` → `pnpm -C ui exec vitest run src/components/ResourceTable.test.tsx` xanh
+- [x] 6. `App.tsx` nối dây (§App wiring) → `App.resources` xanh **và** toàn bộ `App.*.test.tsx` cũ xanh không sửa
+- [x] 7. `just ui-check` · `BASE_REF=f60a1de just guard` (zoneA = 0, test-integrity OK) · `just check` (không đổi Rust — phải xanh)
+- [x] 8. Evidence EVD-cs-13a-2-1 (log thật) + EVD-cs-13a-2-2 (`deferred (pre-demo)`, DECISIONS #32)
 - [ ] 9. Claude review (+ `security-reviewer` chỉ nếu diff rời Zone C)
 
 ## Verification
@@ -69,8 +69,8 @@ Tổng mới: **55 test (51 đỏ, 4 xanh guard)**. Planner đã chạy một im
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test mới xanh **không sửa test**; mọi test UI cũ xanh không sửa (55 + 795)
-- [ ] `just ui-check` + `BASE_REF=f60a1de just guard` xanh (zoneA = 0; test-integrity OK); `just check` xanh
-- [ ] Không dependency mới; không chạm file ngoài danh sách
-- [ ] Tab `resources` của cluster khác chỉ hiện `stale-tab`, không gọi IPC (test App)
+- [x] Toàn bộ acceptance test mới xanh **không sửa test**; mọi test UI cũ xanh không sửa (55 + 795)
+- [x] `just ui-check` + `BASE_REF=f60a1de just guard` xanh (zoneA = 0; test-integrity OK); `just check` xanh
+- [x] Không dependency mới; không chạm file ngoài danh sách
+- [x] Tab `resources` của cluster khác chỉ hiện `stale-tab`, không gọi IPC (test App)
 - [ ] Evidence EVD-cs-13a-2-1 (log) + EVD-cs-13a-2-2 (deferred pre-demo); PR template (Zone C, AI disclosure)

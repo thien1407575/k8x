@@ -132,10 +132,13 @@
  *   about <remaining> more`; else `Showing <loaded> rows — more available`
  *   (plain digits, no locale grouping).
  */
-import type { ListTableArgs, ResourceTablePage, TableColumn, TableRow } from "../api";
-import type { FilterAst, FilterTerm, SortSpec } from "../filter/parse";
+import type { IpcError, ListTableArgs, ResourceTablePage, TableColumn, TableRow } from "../api";
+import { parseDuration } from "../filter/columns";
+import type { ColumnTerm, FilterAst, FilterTerm, SortSpec } from "../filter/parse";
+import { compileSafeRegex } from "../filter/regex";
 import type { Activity } from "../shell/activity";
-import type { TableState } from "./table";
+import { isBuiltInGroup, parseGvrKey } from "./kinds";
+import { appendTablePage, shouldAutoLoad, startTable, type TableState } from "./table";
 
 /** Rows requested per page (= Rust `MAX_PAGE_LIMIT`). */
 export const RESOURCE_PAGE_LIMIT = 500;
@@ -206,38 +209,147 @@ export type ResourceErrorView = {
 };
 
 // ---------------------------------------------------------------------------
-// Stubs (CS-13a-2 [red]) — the implementer replaces every body below.
-// Signatures, types and constants above are frozen.
+// Implementation (CS-13a-2 [green]) — contract in the module header above.
 // ---------------------------------------------------------------------------
 
 export function resourceTargetOf(
   activity: Pick<Activity, "kind" | "clusterId" | "namespace" | "target">,
 ): ResourceTarget | null {
-  void activity;
-  return null;
+  if (activity.kind !== "resources" || activity.clusterId === "") return null;
+  const gvr = parseGvrKey(activity.target);
+  if (gvr === null) return null;
+  return {
+    clusterId: activity.clusterId,
+    gvrKey: activity.target,
+    group: gvr.group,
+    version: gvr.version,
+    resource: gvr.resource,
+    namespace: activity.namespace,
+  };
+}
+
+/** Key of one field-selector requirement: text before the first `!=`/`==`/`=`. */
+function fieldSelectorKey(requirement: string): string {
+  let cut = -1;
+  for (const op of ["!=", "==", "="]) {
+    const idx = requirement.indexOf(op);
+    if (idx >= 0 && (cut < 0 || idx < cut)) cut = idx;
+  }
+  return (cut < 0 ? requirement : requirement.slice(0, cut)).trim();
 }
 
 export function planResourceFilter(ast: FilterAst, target: ResourceTarget): ResourceFilterPlan {
-  void ast;
-  void target;
-  return { ok: false, message: "not implemented" };
+  // 1. sort — only the three metadata paths (checked first).
+  const sort = ast.sort ?? null;
+  if (sort !== null && !(RESOURCE_SORT_PATHS as readonly string[]).includes(sort.path)) {
+    return {
+      ok: false,
+      message: `--sort-by=${sort.path} is not supported for ${target.resource} — use ${RESOURCE_SORT_PATHS[0]}, ${RESOURCE_SORT_PATHS[1]} or ${RESOURCE_SORT_PATHS[2]}`,
+    };
+  }
+  // 2. column comparisons — only `age` supports > < >= <= on a generic table.
+  for (const term of ast.terms) {
+    if (
+      term.kind === "column" &&
+      term.column !== "age" &&
+      (term.op === ">" || term.op === "<" || term.op === ">=" || term.op === "<=")
+    ) {
+      return {
+        ok: false,
+        message: `${term.column}${term.op} is not supported for ${target.resource} — use :, = or !=`,
+      };
+    }
+  }
+  // 3. CRD / aggregated-API field selectors: metadata.name / metadata.namespace only.
+  if (ast.fieldSelector !== null && !isBuiltInGroup(target.group)) {
+    for (const requirement of ast.fieldSelector.split(",")) {
+      const key = fieldSelectorKey(requirement);
+      if (key !== "metadata.name" && key !== "metadata.namespace") {
+        return {
+          ok: false,
+          message: `--field-selector on ${target.group} resources supports only metadata.name and metadata.namespace`,
+        };
+      }
+    }
+  }
+
+  // Scope: the AST override, else the activity pin ("*" = all namespaces).
+  let namespace: string | null;
+  let allNamespaces: boolean;
+  if (ast.scope !== null && ast.scope.kind === "namespace") {
+    namespace = ast.scope.namespace;
+    allNamespaces = false;
+  } else if (ast.scope !== null) {
+    namespace = null;
+    allNamespaces = true;
+  } else if (target.namespace === "*") {
+    namespace = null;
+    allNamespaces = true;
+  } else {
+    namespace = target.namespace;
+    allNamespaces = false;
+  }
+  return {
+    ok: true,
+    namespace,
+    allNamespaces,
+    labelSelector: ast.labelSelector,
+    fieldSelector: ast.fieldSelector,
+    terms: ast.terms,
+    sort,
+    wide: ast.output === "wide",
+  };
 }
 
 export function listArgsOf(target: ResourceTarget, plan: OkPlan, continueToken: string | null): ListTableArgs {
-  void plan;
-  void continueToken;
   return {
     clusterId: target.clusterId,
-    group: "",
-    version: "",
-    resource: "",
-    namespace: null,
-    allNamespaces: false,
-    labelSelector: null,
-    fieldSelector: null,
-    limit: null,
-    continueToken: null,
+    group: target.group,
+    version: target.version,
+    resource: target.resource,
+    namespace: plan.namespace,
+    allNamespaces: plan.allNamespaces,
+    labelSelector: plan.labelSelector,
+    fieldSelector: plan.fieldSelector,
+    limit: RESOURCE_PAGE_LIMIT,
+    continueToken,
   };
+}
+
+/** UTF-16 code-unit order (never localeCompare — deterministic, like Go). */
+function cmpString(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** `<int>/<int>` cell → the two numbers, or `null` (hand scan — no regex). */
+function splitFractionCell(s: string): [number, number] | null {
+  const slash = s.indexOf("/");
+  if (slash <= 0 || slash !== s.lastIndexOf("/") || slash === s.length - 1) return null;
+  const a = s.slice(0, slash);
+  const b = s.slice(slash + 1);
+  if (a.length > 9 || b.length > 9) return null;
+  for (const part of [a, b]) {
+    for (let i = 0; i < part.length; i += 1) {
+      const c = part.charCodeAt(i);
+      if (c < 48 || c > 57) return null;
+    }
+  }
+  return [Number(a), Number(b)];
+}
+
+/** First table column (any priority) whose lowercased name is `canonical`. */
+function columnIndexByName(columns: readonly TableColumn[], canonical: string): number {
+  for (let i = 0; i < columns.length; i += 1) {
+    if (columns[i].name.toLowerCase() === canonical) return i;
+  }
+  return -1;
+}
+
+/** String cell semantics shared by name/namespace/generic columns. */
+function matchStringCell(cell: string, op: ":" | "=" | "!=", value: string): boolean {
+  const c = cell.toLowerCase();
+  const v = value.toLowerCase();
+  return op === ":" ? c.includes(v) : op === "=" ? c === v : c !== v;
 }
 
 export function filterResourceRows(
@@ -247,22 +359,162 @@ export function filterResourceRows(
   terms: readonly FilterTerm[],
   nowMs: number,
 ): TableRow[] {
-  void columns;
-  void visible;
-  void terms;
-  void nowMs;
-  return rows;
+  if (terms.length === 0) return rows;
+
+  // Precompute one matcher per term; a term that can never match (unsafe
+  // regex, absent column) short-circuits the whole AND to [].
+  const matchers: Array<(row: TableRow) => boolean> = [];
+  for (const term of terms) {
+    if (term.kind === "text") {
+      const needle = term.value.toLowerCase();
+      matchers.push((row) => {
+        let hit = row.name.toLowerCase().includes(needle);
+        if (!hit && row.namespace !== null) hit = row.namespace.toLowerCase().includes(needle);
+        if (!hit) {
+          for (const i of visible) {
+            const cell = row.cells[i];
+            if (cell != null && cell.toLowerCase().includes(needle)) {
+              hit = true;
+              break;
+            }
+          }
+        }
+        return term.negate ? !hit : hit;
+      });
+    } else if (term.kind === "regex") {
+      const compiled = compileSafeRegex(term.source);
+      if (!compiled.ok) return []; // unsafe/invalid → matches nothing, never throws
+      const re = compiled.re;
+      matchers.push((row) => {
+        let hit = re.test(row.name);
+        if (!hit && row.namespace !== null) hit = re.test(row.namespace);
+        if (!hit) {
+          for (const i of visible) {
+            const cell = row.cells[i];
+            if (cell != null && re.test(cell)) {
+              hit = true;
+              break;
+            }
+          }
+        }
+        return term.negate ? !hit : hit;
+      });
+    } else {
+      const matcher = columnMatcher(term, columns, nowMs);
+      if (matcher === null) return []; // absent column never matches, even negated
+      matchers.push(matcher);
+    }
+  }
+  return rows.filter((row) => matchers.every((matches) => matches(row)));
+}
+
+/** Matcher for one column term; `null` = the column is absent from the table. */
+function columnMatcher(
+  term: ColumnTerm,
+  columns: readonly TableColumn[],
+  nowMs: number,
+): ((row: TableRow) => boolean) | null {
+  if (term.column === "name" || term.column === "namespace") {
+    const op = term.op;
+    if (op !== ":" && op !== "=" && op !== "!=") return () => false; // parse errors; defence
+    return (row) => {
+      const cell = term.column === "name" ? row.name : (row.namespace ?? "");
+      const matched = matchStringCell(cell, op, term.value);
+      return term.negate ? !matched : matched;
+    };
+  }
+  if (term.column === "age") {
+    const limit = parseDuration(term.value);
+    return (row) => {
+      let matched = false;
+      if (row.createdAt !== null && limit !== null) {
+        const created = Date.parse(row.createdAt);
+        if (!Number.isNaN(created)) {
+          const secs = Math.floor((nowMs - created) / 1000);
+          switch (term.op) {
+            case ">":
+              matched = secs > limit;
+              break;
+            case "<":
+              matched = secs < limit;
+              break;
+            case ">=":
+              matched = secs >= limit;
+              break;
+            case "<=":
+              matched = secs <= limit;
+              break;
+            default:
+              matched = false; // `: = !=` are parse errors; defence in depth
+          }
+        }
+      }
+      return term.negate ? !matched : matched;
+    };
+  }
+  const idx = columnIndexByName(columns, term.column);
+  if (idx < 0) return null;
+  if (term.column === "ready" && term.value === "n/n") {
+    return (row) => {
+      const cell = row.cells[idx] ?? "";
+      const parts = splitFractionCell(cell);
+      let matched = false;
+      if (parts !== null) {
+        const equal = parts[0] === parts[1];
+        matched = term.op === "!=" ? !equal : equal;
+      }
+      return term.negate ? !matched : matched;
+    };
+  }
+  const op = term.op;
+  if (op !== ":" && op !== "=" && op !== "!=") return () => false; // parse errors; defence
+  return (row) => {
+    const matched = matchStringCell(row.cells[idx] ?? "", op, term.value);
+    return term.negate ? !matched : matched;
+  };
 }
 
 export function missingFilterColumns(terms: readonly FilterTerm[], columns: readonly TableColumn[]): string[] {
-  void terms;
-  void columns;
-  return [];
+  const missing: string[] = [];
+  for (const term of terms) {
+    if (term.kind !== "column") continue;
+    if (term.column === "name" || term.column === "namespace" || term.column === "age") continue;
+    if (columnIndexByName(columns, term.column) < 0 && !missing.includes(term.column)) {
+      missing.push(term.column);
+    }
+  }
+  return missing;
 }
 
 export function sortResourceRows(rows: TableRow[], sort: SortSpec | null): TableRow[] {
-  void sort;
-  return rows;
+  if (sort === null) return rows;
+  const copy = [...rows];
+  switch (sort.path) {
+    case ".metadata.name":
+      copy.sort((a, b) => cmpString(a.name, b.name));
+      break;
+    case ".metadata.namespace":
+      copy.sort((a, b) => {
+        const ns = cmpString(a.namespace ?? "", b.namespace ?? "");
+        return ns !== 0 ? ns : cmpString(a.name, b.name);
+      });
+      break;
+    case ".metadata.creationTimestamp":
+      copy.sort((a, b) => {
+        const at = a.createdAt === null ? NaN : Date.parse(a.createdAt);
+        const bt = b.createdAt === null ? NaN : Date.parse(b.createdAt);
+        const aBad = Number.isNaN(at);
+        const bBad = Number.isNaN(bt);
+        if (aBad && bBad) return 0;
+        if (aBad) return 1; // null/unparseable last
+        if (bBad) return -1;
+        return at - bt; // oldest first
+      });
+      break;
+    default:
+      break; // unreachable via planResourceFilter; keep store order
+  }
+  return copy;
 }
 
 export function initialLoad(): ResourceLoad {
@@ -270,44 +522,172 @@ export function initialLoad(): ResourceLoad {
 }
 
 export function loadReducer(state: ResourceLoad, event: LoadEvent): ResourceLoad {
-  void event;
-  return state;
+  switch (event.type) {
+    case "start":
+      return {
+        ...state,
+        gen: state.gen + 1,
+        phase: "loading",
+        pending: "first",
+        error: null,
+        table: event.keep ? state.table : null,
+      };
+    case "page": {
+      if (event.gen !== state.gen || state.pending === null) return state;
+      if (state.pending === "first") {
+        return {
+          ...state,
+          phase: "ready",
+          table: startTable(event.page),
+          pending: null,
+          fetchedAtMs: event.atMs,
+        };
+      }
+      if (state.table === null) return state; // defence: pending "next" implies a table
+      return { ...state, table: appendTablePage(state.table, event.page), pending: null };
+    }
+    case "failed": {
+      if (event.gen !== state.gen || state.pending === null) return state;
+      if (state.pending === "first") {
+        return { ...state, phase: "error", table: null, error: event.error, pending: null };
+      }
+      return { ...state, phase: "ready", error: event.error, pending: null };
+    }
+    case "next": {
+      if (state.phase !== "ready" || state.pending !== null || state.error !== null) return state;
+      const table = state.table;
+      if (table === null || table.continueToken === null || table.truncated) return state;
+      return { ...state, pending: "next" };
+    }
+  }
 }
 
 export function wantsAutoPage(state: ResourceLoad): boolean {
-  void state;
-  return false;
+  return (
+    state.phase === "ready" &&
+    state.pending === null &&
+    state.error === null &&
+    state.table !== null &&
+    shouldAutoLoad(state.table)
+  );
 }
 
 export function loadMoreGate(state: ResourceLoad): LoadMoreGate | null {
-  void state;
-  return null;
+  const table = state.table;
+  if (
+    state.phase !== "ready" ||
+    state.pending !== null ||
+    state.error !== null ||
+    table === null ||
+    table.continueToken === null ||
+    table.truncated ||
+    shouldAutoLoad(table)
+  ) {
+    return null;
+  }
+  return { loaded: table.rows.length, remaining: table.remainingItemCount };
+}
+
+/** Recognise an IpcError by its `kind` tag only — never reads `Error.message`. */
+function asIpcError(err: unknown): IpcError | null {
+  if (typeof err !== "object" || err === null) return null;
+  switch ((err as { kind?: unknown }).kind) {
+    case "auth":
+    case "config":
+    case "k8s":
+    case "notFound":
+    case "invalid":
+    case "cancelled":
+      return err as IpcError;
+    default:
+      return null;
+  }
 }
 
 export function describeResourceError(err: unknown, target: ResourceTarget): ResourceErrorView {
-  void err;
-  void target;
-  return { kind: "other", title: "", lines: [], action: null };
+  const ipc = asIpcError(err);
+  if (ipc === null) {
+    return { kind: "other", title: `Cannot list ${target.resource}`, lines: ["request failed"], action: "retry" };
+  }
+  switch (ipc.kind) {
+    case "k8s": {
+      if (ipc.reason === "resource type not found") {
+        return {
+          kind: "gvrNotFound",
+          title: `Resource type ${target.gvrKey} not found`,
+          lines: [ipc.hint],
+          action: "refreshDiscovery",
+        };
+      }
+      if (ipc.code === 403) {
+        return {
+          kind: "forbidden",
+          title: `Forbidden — cannot list ${target.resource}`,
+          lines: [`Kubernetes API error 403 · ${ipc.reason}`, ipc.hint],
+          action: "retry",
+        };
+      }
+      if (ipc.code === 410) {
+        return {
+          kind: "expired",
+          title: "The list changed while loading more rows",
+          lines: [ipc.hint],
+          action: "reload",
+        };
+      }
+      if (ipc.code === 400 || ipc.reason === "BadRequest") {
+        return {
+          kind: "selector",
+          title: "The server rejected the filter",
+          lines: [`${ipc.reason} — ${ipc.hint}`],
+          action: null,
+        };
+      }
+      return {
+        kind: "other",
+        title: `Cannot list ${target.resource}`,
+        lines: [`Kubernetes API error ${ipc.code} · ${ipc.reason}`, ipc.hint],
+        action: "retry",
+      };
+    }
+    case "notFound":
+      return { kind: "notConnected", title: "Cluster not connected", lines: [ipc.message], action: null };
+    case "auth":
+      return {
+        kind: "other",
+        title: "Authentication failed",
+        lines: [ipc.message, "Refresh your kubeconfig credentials (token/exec plugin), then try again."],
+        action: "retry",
+      };
+    case "invalid":
+    case "config":
+    case "cancelled":
+      return { kind: "other", title: `Cannot list ${target.resource}`, lines: [ipc.message], action: null };
+  }
 }
 
 export function emptyText(target: ResourceTarget, table: Pick<TableState, "namespaced" | "namespace">): string {
-  void target;
-  void table;
-  return "";
+  if (!table.namespaced) return `No ${target.resource}`;
+  return table.namespace !== null
+    ? `No ${target.resource} in namespace ${table.namespace}`
+    : `No ${target.resource} in any namespace`;
 }
 
 export function scopeLabel(table: Pick<TableState, "namespaced" | "namespace">): string {
-  void table;
-  return "";
+  if (!table.namespaced) return "cluster-scoped";
+  return table.namespace !== null ? `namespace: ${table.namespace}` : "all namespaces";
 }
 
 export function freshnessText(fetchedAtMs: number | null, nowMs: number): string {
-  void fetchedAtMs;
-  void nowMs;
-  return "";
+  if (fetchedAtMs === null) return "";
+  const s = Math.max(0, Math.floor((nowMs - fetchedAtMs) / 1000));
+  if (s < 60) return `updated ${s}s ago`;
+  if (s < 3600) return `updated ${Math.floor(s / 60)}m ago`;
+  return `updated ${Math.floor(s / 3600)}h ago`;
 }
 
 export function loadMoreText(gate: LoadMoreGate): string {
-  void gate;
-  return "";
+  return gate.remaining !== null
+    ? `Showing ${gate.loaded} rows — about ${gate.remaining} more`
+    : `Showing ${gate.loaded} rows — more available`;
 }
