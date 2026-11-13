@@ -112,9 +112,12 @@ describe("--sort-by and -o", () => {
     ]);
   });
 
-  it("-L / --show-labels / -w stay unsupported when typed (CS-06b-2)", () => {
-    expect(err("-L app").message).toContain("-L");
-    expect(err("--show-labels").message).toContain("--show-labels");
+  // Superseded by CS-06b-2a (design.md §Superseded tests): `-L` /
+  // `--show-labels` are now supported (parse.subset.test.ts); the watch flags
+  // stay unsupported when typed.
+  it("-w / --watch / --no-headers stay unsupported when typed", () => {
+    expect(err("--watch").message).toContain("--watch");
+    expect(err("--no-headers").message).toContain("--no-headers");
     expect(err("-w").message).toContain("-w");
   });
 });
@@ -171,12 +174,15 @@ describe("paste mode — `kubectl get …` (text only, never executed)", () => {
     );
   });
 
+  // Superseded by CS-06b-2a (design.md §Superseded tests): `--show-labels` /
+  // `-L` are honoured now, so the dropped no-value flags are `--no-headers` /
+  // `--show-kind` instead (same intent: names kept, values never).
   it("drops watch/output/credential flags by NAME — values never kept", () => {
     const a = ok(
       "kubectl get pods -w --context prod-secret-ctx --token=s3cr3t-TOKEN " +
-        "--kubeconfig /home/u/.kube/config --show-labels -L app -o yaml -A",
+        "--kubeconfig /home/u/.kube/config --no-headers --show-kind -o yaml -A",
     );
-    expect(a.ignored).toEqual(["-w", "--context", "--token", "--kubeconfig", "--show-labels", "-L", "-o"]);
+    expect(a.ignored).toEqual(["-w", "--context", "--token", "--kubeconfig", "--no-headers", "--show-kind", "-o"]);
     expect(a.scope).toEqual({ kind: "all" });
     expect(a.output).toBeUndefined();
     const dump = JSON.stringify([a, filterChips(a)]);

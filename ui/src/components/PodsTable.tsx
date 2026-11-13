@@ -21,6 +21,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import type { MetricsListState, PodRow, PodUsageSummary } from "../lib/api";
+import type { PodLabels } from "../lib/bindings";
 import { usageCell } from "../lib/metrics/usage";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
@@ -127,6 +128,30 @@ type PodsTableProps = {
   rowActions?: PodRowActions;
   /** CS-17 Step B: optional usage columns (see {@link PodsUsageColumns}). */
   usage?: PodsUsageColumns;
+  /** CS-06b-2a: optional label columns (see {@link PodsLabelColumns}). */
+  labels?: PodsLabelColumns;
+};
+
+/**
+ * CS-06b-2a (openspec/changes/cs-06b-2a-ns-subset-labels/design.md §Label
+ * columns — frozen; test `PodsTable.labels.test.tsx`): optional label columns.
+ * Absent (or `keys: []` and `showAll: false`) → the table is unchanged.
+ * Given → AFTER `Age` (before the CS-15 actions column), in this order:
+ * - one column per `keys` entry: header text = the key as typed, header
+ *   `title` = `label <key>`; cell `data-testid="pod-label-<pod name>-<key>"`,
+ *   text = `labelValue(index.get(rowKey(pod)), key)`, `title` = same text;
+ * - when `showAll`: one column with header text `LABELS_HEADER`; cell
+ *   `data-testid="pod-labels-<pod name>"`, text = `labelsText(index.get(
+ *   rowKey(pod)))`, `title` = same text.
+ * Text nodes only (never raw HTML); cells truncate visually like other cells.
+ */
+export type PodsLabelColumns = {
+  /** `-L` keys, in order. */
+  keys: readonly string[];
+  /** `--show-labels`. */
+  showAll: boolean;
+  /** `rowKey(pod)` → labels (`lib/table/labels.ts` `labelIndex`). */
+  index: ReadonlyMap<string, PodLabels>;
 };
 
 /**

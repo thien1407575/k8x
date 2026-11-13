@@ -917,6 +917,17 @@ export type PodKey = {
 	uid: string,
 };
 
+/**
+ *  CS-06b-2a: a row's labels (wire, camelCase) — sanitized, capped, sorted by
+ *  raw key; values of secret-looking keys replaced by `k8x_core::redact::REDACTED`.
+ */
+export type PodLabels = {
+	/**  Sorted by raw key, ≤ [`MAX_ROW_LABELS`] items, ≤ [`MAX_ROW_LABELS_BYTES`]. */
+	items: KeyValue[],
+	/**  At least one label was dropped by the count or byte cap. */
+	truncated: boolean,
+};
+
 /**  kubectl-style pod table row (safe presentation DTO). */
 export type PodRow = PodRow_Serialize | PodRow_Deserialize;
 
@@ -1006,6 +1017,11 @@ export type PodUpsert_Deserialize = {
 	 */
 	createdAt?: string | null,
 	row: PodRow_Deserialize,
+	/**
+	 *  CS-06b-2a: present only on subscriptions that asked for labels
+	 *  (`includeLabels`); omitted from the wire otherwise (CS-06 bytes unchanged).
+	 */
+	labels?: PodLabels | null,
 };
 
 /**  One upserted row (wire, camelCase). Identity = `uid`. */
@@ -1018,6 +1034,11 @@ export type PodUpsert_Serialize = {
 	 */
 	createdAt: string | null,
 	row: PodRow_Serialize,
+	/**
+	 *  CS-06b-2a: present only on subscriptions that asked for labels
+	 *  (`includeLabels`); omitted from the wire otherwise (CS-06 bytes unchanged).
+	 */
+	labels?: PodLabels,
 };
 
 /**  Inspector payload of `resource_pod_usage`. */
@@ -1549,6 +1570,11 @@ export type WatchPodsRequest_Deserialize = {
 	fieldSelector?: string | null,
 	/**  UXR-10 "Load anyway": skip the size gate (hard cap still applies). */
 	allowLarge: boolean,
+	/**
+	 *  CS-06b-2a: attach sanitized, capped labels to every upsert (`-L` /
+	 *  `--show-labels`). Absent → `false` (CS-06 callers unchanged).
+	 */
+	includeLabels?: boolean,
 };
 
 /**
@@ -1567,6 +1593,11 @@ export type WatchPodsRequest_Serialize = {
 	fieldSelector: string | null,
 	/**  UXR-10 "Load anyway": skip the size gate (hard cap still applies). */
 	allowLarge: boolean,
+	/**
+	 *  CS-06b-2a: attach sanitized, capped labels to every upsert (`-L` /
+	 *  `--show-labels`). Absent → `false` (CS-06 callers unchanged).
+	 */
+	includeLabels: boolean,
 };
 
 /**

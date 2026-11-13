@@ -77,6 +77,8 @@ fn up(uid: &str, rv: &str) -> PodDelta {
             ip: None,
             node: None,
         },
+        // CS-06b-2a superseded (design.md §Superseded tests): additive field.
+        labels: None,
     }))
 }
 

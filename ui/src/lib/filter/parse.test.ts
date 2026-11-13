@@ -139,9 +139,11 @@ describe("parseFilter — errors carry a position", () => {
   });
 
   // Superseded by CS-06b-1 (design.md §Superseded tests): `--sort-by` is now
-  // supported, so it is replaced by `--watch` in this list.
+  // supported, so it is replaced by `--watch` in this list. Superseded again by
+  // CS-06b-2a (design.md §Superseded tests): `-L` / `--show-labels` are now
+  // supported → replaced by `--watch-only` / `--no-headers`.
   it("unsupported kubectl flags name the flag (CS-06b scope)", () => {
-    for (const flag of ["--watch", "-L", "-o", "--show-labels", "-w"]) {
+    for (const flag of ["--watch", "--watch-only", "-o", "--no-headers", "-w"]) {
       const e = err(`nginx ${flag}`);
       expect(e.start).toBe(6);
       expect(e.message).toContain(flag.split("=")[0]);

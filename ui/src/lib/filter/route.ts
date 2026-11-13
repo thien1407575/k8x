@@ -10,6 +10,10 @@
  *   whitespace wrapped in `'…'`, or `"…"` when it contains `'`).
  * - Encoding = `URLSearchParams#toString()`; empty filter → `""`.
  * - `ast.ignored` is never encoded.
+ * - CS-06b-2a: a namespace subset encodes as `ns=a,b,c` (decoded through
+ *   `-n a,b,c`). `labelColumns` / `showLabels` are NOT encoded yet (route
+ *   params for them land with CS-06b-2b — design.md §Deviations); the round
+ *   trip below excludes ASTs that carry them.
  * - Decoding treats the query as UNTRUSTED (deep link): optional leading `?`;
  *   length > {@link MAX_ROUTE_QUERY_LENGTH} → error; unknown params ignored;
  *   a known param given twice → error; `q` must parse to local terms only
@@ -21,7 +25,7 @@
  *   `routeToFilter(toRouteQuery(ast))` is ok and its `ast` deep-equals the
  *   input AST.
  */
-import { EMPTY_FILTER, filterChips, hasServerPart, parseFilter, type FilterAst } from "./parse";
+import { EMPTY_FILTER, filterChips, hasServerPart, parseFilter, scopeNamespaces, type FilterAst } from "./parse";
 
 export const MAX_ROUTE_QUERY_LENGTH = 8192;
 export const ROUTE_PARAMS = ["ns", "l", "fs", "sort", "o", "q"] as const;
@@ -57,7 +61,7 @@ function bothQuoteKindsError(): RouteDecode {
 export function toRouteQuery(ast: FilterAst): string {
   const params = new URLSearchParams();
   if (ast.scope) {
-    params.set("ns", ast.scope.kind === "all" ? "*" : ast.scope.namespace);
+    params.set("ns", ast.scope.kind === "all" ? "*" : scopeNamespaces(ast.scope));
   }
   if (ast.labelSelector !== null) params.set("l", ast.labelSelector);
   if (ast.fieldSelector !== null) params.set("fs", ast.fieldSelector);
