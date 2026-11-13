@@ -260,10 +260,21 @@ pub async fn resource_describe_pod_spec(
     namespace: String,
     pod: String,
 ) -> Result<k8x_kube::pod_spec::PodSpecDescribe, IpcError> {
-    // CS-08b-2 [red] stub — implementer writes the body per the doc above
-    // (mirror `resource_describe_pod`).
-    let _ = (state, cluster_id, namespace, pod);
-    Err(IpcError::Invalid {
-        message: "resource_describe_pod_spec is not implemented yet (CS-08b-2)".to_owned(),
-    })
+    // CS-08b-2: validate → clone the connection Arc and release the lock
+    // BEFORE the network call (a hung API server must not block other
+    // commands). Not connected → NotFound; never auto-connect. Request/response
+    // only: no task/event/state to clean up.
+    validate_describe_args(&cluster_id, &namespace, &pod)?;
+    let conn = state
+        .connections
+        .lock()
+        .await
+        .get(&cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: not_connected_message(&cluster_id),
+        })?;
+    k8x_kube::pod_spec::describe_pod_spec(&conn, &namespace, &pod, k8x_kube::pod_spec::POD_SPEC_TIMEOUT)
+        .await
+        .map_err(IpcError::from)
 }
