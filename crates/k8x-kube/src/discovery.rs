@@ -9,11 +9,11 @@
 //! Contract (openspec/changes/cs-13a-discovery-generic-table/design.md — frozen;
 //! tests `crates/k8x-kube/tests/discovery.rs`):
 //!
-//! - **Capped 2xx reads.** Bodies are read through [`fetch_capped`]
-//!   (`Client::request_stream` + `take(cap + 1)`): 2xx bodies are read with a
-//!   hard byte cap and decoded with element caps; 4xx/5xx bodies are read by
-//!   kube-client (`handle_api_errors`) before we see them — bounded only by
-//!   the call timeout, and logged by kube at `debug`. Body > cap ⇒
+//! - **Capped reads.** Bodies are read through [`fetch_capped`]
+//!   (`Client::send` with a k8x frame-level cap): 2xx bodies ≤ the call's cap
+//!   and decoded with element caps; 4xx/5xx bodies ≤ 64 KiB
+//!   (`MAX_ERROR_BODY_BYTES`), classified by the HTTP status; kube-client
+//!   never sees/logs these bodies. Body > cap ⇒
 //!   `K8s { Unknown, reason: "response too large", hint }`.
 //! - **Untrusted input.** The documents are cluster data (aggregated API
 //!   servers and CRDs are installed by anyone with cluster-admin-ish rights).
@@ -64,18 +64,19 @@
 //!   evicts the oldest entry when a new key would exceed `max_clusters`.
 
 use std::collections::{HashMap, HashSet};
+use std::pin::Pin;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use futures::AsyncReadExt as _;
+use http_body::Body as _;
 use k8s_openapi::jiff::Timestamp;
 use k8x_core::{K8sErrorCode, K8xError};
-use kube::api::ListParams;
+use kube::api::{GetParams, ListParams};
 use serde::Serialize;
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::client::ClusterConnection;
-use crate::error::map_kube_error;
+use crate::error::{MAX_ERROR_BODY_BYTES, map_kube_error};
 use crate::logs::{is_dns1123_label, is_dns1123_subdomain};
 
 /// Bound for one discovery run (both documents, send + body).
@@ -179,15 +180,15 @@ pub async fn discover(conn: &ClusterConnection, timeout: Duration) -> Result<Clu
             fetch_capped(
                 conn.client(),
                 "/api",
-                ACCEPT_AGGREGATED_DISCOVERY,
-                &lp,
+                CappedGet::List(&lp),
+                Some(ACCEPT_AGGREGATED_DISCOVERY),
                 MAX_DISCOVERY_BYTES
             ),
             fetch_capped(
                 conn.client(),
                 "/apis",
-                ACCEPT_AGGREGATED_DISCOVERY,
-                &lp,
+                CappedGet::List(&lp),
+                Some(ACCEPT_AGGREGATED_DISCOVERY),
                 MAX_DISCOVERY_BYTES
             ),
         );
@@ -1547,32 +1548,138 @@ pub(crate) enum FetchError {
     Read,
 }
 
-/// `GET <path>?<list params>` with an explicit `Accept`, body read through
-/// `request_stream` and capped at `cap` bytes (`cap + 1` read ⇒ `TooLarge`).
-/// 2xx bodies are read with a hard byte cap and decoded with element caps by
-/// the caller; 4xx/5xx bodies are read by kube-client (`handle_api_errors`)
-/// before we see them — bounded only by the call timeout, and logged by kube
-/// at `debug`.
+/// Which GET [`fetch_capped`] sends.
+pub(crate) enum CappedGet<'a> {
+    /// `GET <path>?<list params>`
+    List(&'a ListParams),
+    /// `GET <path>/<name>` (default [`GetParams`])
+    Get(&'a str),
+}
+
+/// Narrow wire shape of an error `Status` body (≤ [`MAX_ERROR_BODY_BYTES`]).
+/// Unknown keys are ignored; a wrong type anywhere ⇒ undecodable ⇒ unused.
+#[derive(serde::Deserialize)]
+struct WireStatus {
+    #[serde(default)]
+    code: Option<u16>,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    details: Option<WireStatusDetails>,
+}
+
+#[derive(serde::Deserialize)]
+struct WireStatusDetails {
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+/// Longest `details.group` / `details.kind` kept (DNS-subdomain bound).
+const MAX_STATUS_DETAIL_LEN: usize = 253;
+
+/// Rebuild an error `Status` from the HTTP status and the (already capped)
+/// body. `message` is always empty and `code` is always the HTTP status; the
+/// body only contributes `reason`/`details.group`/`details.kind`, and only
+/// when it fits the cap, decodes, and does not contradict the HTTP status.
+fn status_from_capped_body(http: u16, body: &[u8], over_cap: bool) -> kube::core::Status {
+    let wire = if over_cap {
+        None
+    } else {
+        k8s_openapi::serde_json::from_slice::<WireStatus>(body)
+            .ok()
+            .filter(|w| matches!(w.code, None | Some(0)) || w.code == Some(http))
+    };
+    let (reason, details) = match wire {
+        Some(w) => {
+            let keep = |s: Option<String>| s.filter(|s| s.len() <= MAX_STATUS_DETAIL_LEN).unwrap_or_default();
+            let details = w.details.map(|d| kube::core::response::StatusDetails {
+                group: keep(d.group),
+                kind: keep(d.kind),
+                name: String::new(),
+                uid: String::new(),
+                causes: Vec::new(),
+                retry_after_seconds: 0,
+            });
+            (w.reason.unwrap_or_default(), details)
+        }
+        None => (String::new(), None),
+    };
+    kube::core::Status {
+        status: Some(kube::core::response::StatusSummary::Failure),
+        code: http,
+        message: String::new(),
+        metadata: None,
+        reason,
+        details,
+    }
+}
+
+/// One GET sent through `Client::send` with a k8x frame-level cap on the
+/// body: 2xx (anything that is not 4xx/5xx) ≤ `cap` bytes, else
+/// [`FetchError::TooLarge`]; 4xx/5xx bodies are read only up to
+/// [`MAX_ERROR_BODY_BYTES`] + 1 bytes (then the body is dropped, never
+/// drained) and the error is classified by the HTTP status alone — see
+/// [`status_from_capped_body`]. kube-client never sees (or logs) these
+/// bodies. The buffer grows only with bytes actually received. Callers bound
+/// send + read with their own timeout.
 pub(crate) async fn fetch_capped(
     client: &kube::Client,
     path: &str,
-    accept: &'static str,
-    lp: &ListParams,
+    op: CappedGet<'_>,
+    accept: Option<&'static str>,
     cap: usize,
 ) -> Result<Vec<u8>, FetchError> {
-    let mut req = kube::core::Request::new(path)
-        .list(lp)
-        .map_err(|e| FetchError::Kube(kube::Error::BuildRequest(e)))?;
-    req.headers_mut()
-        .insert("accept", accept.parse().map_err(|_| FetchError::Read)?);
-    let body = client.request_stream(req).await.map_err(FetchError::Kube)?;
-    let limit = u64::try_from(cap).unwrap_or(u64::MAX).saturating_add(1);
-    let mut limited = Box::pin(body).take(limit);
-    let mut buf = Vec::new();
-    limited
-        .read_to_end(&mut buf)
+    let request = kube::core::Request::new(path);
+    let mut req = match op {
+        CappedGet::List(lp) => request.list(lp),
+        CappedGet::Get(name) => request.get(name, &GetParams::default()),
+    }
+    .map_err(|e| FetchError::Kube(kube::Error::BuildRequest(e)))?;
+    if let Some(accept) = accept {
+        req.headers_mut()
+            .insert("accept", accept.parse().map_err(|_| FetchError::Read)?);
+    }
+    let res = client
+        .send(req.map(kube::client::Body::from))
         .await
-        .map_err(|_| FetchError::Read)?;
+        .map_err(FetchError::Kube)?;
+    let http = res.status();
+    let is_error = http.is_client_error() || http.is_server_error();
+    let http = http.as_u16();
+    let mut body = res.into_body();
+    // Error bodies: stop at MAX_ERROR_BODY_BYTES + 1; others: cap + 1.
+    let limit = if is_error { MAX_ERROR_BODY_BYTES } else { cap }.saturating_add(1);
+    let mut buf: Vec<u8> = Vec::new();
+    let mut failed = false;
+    while buf.len() < limit {
+        let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await else {
+            break;
+        };
+        match frame {
+            Ok(frame) => {
+                if let Ok(data) = frame.into_data() {
+                    let take = data.len().min(limit - buf.len());
+                    buf.extend_from_slice(&data[..take]);
+                }
+            }
+            Err(_) => {
+                failed = true;
+                break;
+            }
+        }
+    }
+    drop(body);
+    if is_error {
+        // A mid-body failure counts as "over the cap": nothing is used.
+        let over = failed || buf.len() > MAX_ERROR_BODY_BYTES;
+        let status = status_from_capped_body(http, &buf, over);
+        return Err(FetchError::Kube(kube::Error::Api(Box::new(status))));
+    }
+    if failed {
+        return Err(FetchError::Read);
+    }
     if buf.len() > cap {
         return Err(FetchError::TooLarge);
     }
