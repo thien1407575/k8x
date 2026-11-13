@@ -35,3 +35,13 @@ security-reviewer (independent; the implementer-written `security-review-stepA.m
 - **M1:** 4xx/5xx metrics bodies are collected uncapped (and `debug!`-logged) inside kube's `handle_api_errors` before `request_stream` returns — `take(cap+1)` only bounds 2xx. Timeout still bounds time, not bytes. Fix = `Client::send` + own capped error-body read (needs `http-body-util` as a direct dependency → maintainer decision), or document the limit and correct the module comments (`metrics.rs` ~63-68, ~1078-1080 "Nothing here reaches tracing" is wrong for the error path).
 - **M2:** the 2000-item cap is applied after full deserialization — `{"items":[{},{},…]}` < 8 MiB inflates to ~0.5 GB. Fix without deps: bounded `SeqAccess` visitor (`IgnoredAny` beyond cap) for `items` and `containers`, + acceptance test (`{} × 100000` → `truncated`).
 - **LOW (fix with Step B):** L1 a present-but-unparseable quantity is summed as missing → totals must become `None`; L2 return normalized `ts.to_string()` not the raw timestamp; L3 far-future sample timestamps (> ~300 s) → `InvalidResponse`; L4 `RefreshGate` NaN floor disables throttling — guard with `Number.isFinite`; L5 `connected()` echoes `clusterId` unescaped (also pre-existing in `commands.rs`/`logs.rs`); L6 add a body-phase slow-loris test.
+
+## Gate B — Step B design review (Claude, 2026-11-13)
+
+Reviewed: `feature.md` Step B items + `ui-ux.md` addendum B.1–B.9 (commit `47aaa6b`) against design.md §Bước B (frozen, `ee803fe`, `f2eb0c4`, `b5ec78b`) and the 81 Step B tests (listScope 7, usePodUsageList 18, PodsTable.usage 13, PodsUsageTable 16, InspectorView.usage 21, App.usage 6).
+- Mockups cover every state (available, unavailable/no metrics-server, stale, partial/missing figure "—" + reason, truncated, error + Retry, loading); roles/captions pinned; text-only rendering; every number carries source + sample time (DECISIONS #30).
+- Rulings decided: Q7 columns hidden + one notice until the scope was ever available; Q10 notice dismissed per scope; Q11 keep polling every 15 s while unavailable; Q12 inspector usage loads after describe, no auto-refresh (each `podUsage` also GETs the pod — uncapped `Api::get`, ipc-contract §20.8); S1–S4 superseded items accepted. Q3 request/limit tooltip stays a follow-up. GUI evidence deferred (DECISIONS #32).
+- Implementer: Zone C only (no Rust/IPC/deps); `App.tsx` limited to the three edits in design.md; old InspectorView/App tests must stay green unchanged — if the fake-timer flush-depth tests fail only on flush depth, escalate (do not edit tests).
+
+VERDICT: APPROVED
+Reviewed-Commit: 47aaa6b16fdbfe9a102ae6800cd7246e196bc7b6
