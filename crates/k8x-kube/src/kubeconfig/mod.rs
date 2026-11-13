@@ -11,6 +11,8 @@
 //! multi-path by `kube::config::Kubeconfig::read()`; a missing config yields
 //! an empty list rather than an error.
 
+pub mod overlay;
+
 use std::path::{Path, PathBuf};
 
 use k8x_core::K8xError;

@@ -56,8 +56,11 @@ describe("catalog (frozen shape)", () => {
     }
   });
 
-  it("only switchContext is closed to agents (DECISIONS #34: agent stays on its window's context)", () => {
-    expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual(["workbench.switchContext"]);
+  it("only switchContext and toggleTerminal are closed to agents (DECISIONS #34; CS-10a planner edit)", () => {
+    expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual([
+      "workbench.switchContext",
+      "workbench.toggleTerminal",
+    ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });
 

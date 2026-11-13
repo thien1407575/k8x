@@ -1,0 +1,23 @@
+[package]
+name = "k8x-term"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# CS-10a: local interactive shell over portable-pty (ADR 007) with the
+# credential-free overlay kubeconfig pin (DECISIONS #35). Zone B except
+# `src/sensitive/*` (Zone A, later change).
+[dependencies]
+k8x-core = { path = "../k8x-core" }
+k8x-kube = { path = "../k8x-kube" }
+kube = { workspace = true }
+portable-pty = { workspace = true }
+serde = { workspace = true }
+specta = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+# k8s-openapi version feature for test binaries linking k8x-kube (CS-01 rule).
+k8s-openapi = { workspace = true, features = ["v1_36"] }
+serde_json = { workspace = true }

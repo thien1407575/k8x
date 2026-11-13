@@ -16,6 +16,9 @@ futures = { workspace = true }
 # CS-H1c 6A: poll `kube::client::Body` frames to cap error bodies (DECISIONS #31).
 http-body = { workspace = true }
 serde = { workspace = true }
+# CS-10a overlay kubeconfig (MUST 1: serde_json, never string concat) —
+# already a workspace crate (was dev-only here); no lockfile change.
+serde_json = { workspace = true }
 specta = { workspace = true, features = ["derive"] }
 # NO feature here on purpose — version feature is pinned by binary crates only
 # (k8s-openapi rule; see CS-01 design). Standalone `cargo build -p k8x-kube`

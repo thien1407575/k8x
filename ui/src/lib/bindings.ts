@@ -208,6 +208,43 @@ export const commands = {
 	 *  transport, timeout, size or decode failures (static, never a body).
 	 */
 	resourceDescribePodSpec: (clusterId: string, namespace: string, pod: string) => typedError<PodSpecDescribe_Serialize, IpcError>(__TAURI_INVOKE("resource_describe_pod_spec", { clusterId, namespace, pod })),
+	/**
+	 *  Open a local shell pinned to `request.contextName` (+ namespace).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on validation / cap; [`IpcError::Config`] when the
+	 *  kubeconfig or the overlay directory cannot be used.
+	 */
+	terminalOpen: (request: TerminalOpenRequest_Deserialize, onEvent: Channel<TerminalEvent_Deserialize>) => typedError<TerminalHandle_Serialize, IpcError>(__TAURI_INVOKE("terminal_open", { request, onEvent })),
+	/**
+	 *  Send user input (UTF-8 from xterm `onData`) to the shell.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (too large / bad id) or [`IpcError::NotFound`].
+	 */
+	terminalWrite: (sessionId: string, data: string) => typedError<null, IpcError>(__TAURI_INVOKE("terminal_write", { sessionId, data })),
+	/**
+	 *  Resize the pty.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (size out of range) or [`IpcError::NotFound`].
+	 */
+	terminalResize: (sessionId: string, cols: number, rows: number) => typedError<null, IpcError>(__TAURI_INVOKE("terminal_resize", { sessionId, cols, rows })),
+	/**
+	 *  Release output credit (`bytes` of consumed `output` events).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on a bad id.
+	 */
+	terminalAck: (sessionId: string, bytes: number) => typedError<null, IpcError>(__TAURI_INVOKE("terminal_ack", { sessionId, bytes })),
+	/**
+	 *  Stop the session: kill the shell, wait for exit, THEN remove the overlay.
+	 *  Idempotent.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on a bad id.
+	 */
+	terminalClose: (sessionId: string) => typedError<null, IpcError>(__TAURI_INVOKE("terminal_close", { sessionId })),
 };
 
 /** Events */
@@ -767,6 +804,9 @@ timestamp: string; windowSecs: number | null;
 /**  `now − timestamp` at fetch time (≥ 0). */
 ageSecs: number } | { state: "unavailable"; reason: UnavailableReason; hint: string };
 
+/**  Why the pin was never applied. Wire tag `kind`. */
+export type NotAppliedReason = { kind: "wslShell" };
+
 /**  Controlling owner reference (`controller: true`). */
 export type OwnerInfo = {
 	kind: string,
@@ -787,6 +827,49 @@ export type Percentages_Serialize = {
 	cpu: number | null,
 	memory: number | null,
 };
+
+/**  Why an applied pin is no longer in effect. Wire tag `kind`. */
+export type PinLossReason = PinLossReason_Serialize | PinLossReason_Deserialize;
+
+/**  Why an applied pin is no longer in effect. Wire tag `kind`. */
+export type PinLossReason_Deserialize = { kind: "overlayRemoved" } | { kind: "overlayUnreadable" } | { kind: "currentContextEmpty" } | 
+/**  `use-context` / namespace change inside the terminal (reflected only). */
+{ kind: "switched"; context: string; namespace?: string | null };
+
+/**  Why an applied pin is no longer in effect. Wire tag `kind`. */
+export type PinLossReason_Serialize = { kind: "overlayRemoved" } | { kind: "overlayUnreadable" } | { kind: "currentContextEmpty" } | 
+/**  `use-context` / namespace change inside the terminal (reflected only). */
+{ kind: "switched"; context: string; namespace: string | null };
+
+/**
+ *  Wire: `{"state":"applied"}` | `{"state":"lost","reason":{…}}` |
+ *  `{"state":"notApplied","reason":{…}}`.
+ */
+export type PinStatus = PinStatus_Serialize | PinStatus_Deserialize;
+
+/**
+ *  Wire: `{"state":"applied"}` | `{"state":"lost","reason":{…}}` |
+ *  `{"state":"notApplied","reason":{…}}`.
+ */
+export type PinStatus_Deserialize = 
+/**  Overlay present, current-context and namespace equal the pin. */
+{ state: "applied" } | 
+/**  The pin was applied and is no longer in effect. */
+{ state: "lost"; reason: PinLossReason_Deserialize } | 
+/**  The pin could not be applied at all. */
+{ state: "notApplied"; reason: NotAppliedReason };
+
+/**
+ *  Wire: `{"state":"applied"}` | `{"state":"lost","reason":{…}}` |
+ *  `{"state":"notApplied","reason":{…}}`.
+ */
+export type PinStatus_Serialize = 
+/**  Overlay present, current-context and namespace equal the pin. */
+{ state: "applied" } | 
+/**  The pin was applied and is no longer in effect. */
+{ state: "lost"; reason: PinLossReason_Serialize } | 
+/**  The pin could not be applied at all. */
+{ state: "notApplied"; reason: NotAppliedReason };
 
 /**  Picker data for one pod. */
 export type PodContainers = PodContainers_Serialize | PodContainers_Deserialize;
@@ -1381,6 +1464,62 @@ export type TableRow_Serialize = {
 	createdAt: string | null,
 	/**  One display string per column (`null` = no value). */
 	cells: (string | null)[],
+};
+
+/**  One event on the session Channel. `seq` starts at 1, +1 per event. */
+export type TerminalEvent = TerminalEvent_Serialize | TerminalEvent_Deserialize;
+
+/**  One event on the session Channel. `seq` starts at 1, +1 per event. */
+export type TerminalEvent_Deserialize = 
+/**  `bytes` = UTF-8 length of `data` (credit unit for `terminal_ack`). */
+{ type: "output"; seq: number; data: string; bytes: number } | { type: "pin"; seq: number; status: PinStatus_Deserialize } | { type: "exit"; seq: number; code?: number | null };
+
+/**  One event on the session Channel. `seq` starts at 1, +1 per event. */
+export type TerminalEvent_Serialize = 
+/**  `bytes` = UTF-8 length of `data` (credit unit for `terminal_ack`). */
+{ type: "output"; seq: number; data: string; bytes: number } | { type: "pin"; seq: number; status: PinStatus_Serialize } | { type: "exit"; seq: number; code: number | null };
+
+/**  Result of `terminal_open`. */
+export type TerminalHandle = TerminalHandle_Serialize | TerminalHandle_Deserialize;
+
+/**  Result of `terminal_open`. */
+export type TerminalHandle_Deserialize = {
+	sessionId: string,
+	pin: PinStatus_Deserialize,
+};
+
+/**  Result of `terminal_open`. */
+export type TerminalHandle_Serialize = {
+	sessionId: string,
+	pin: PinStatus_Serialize,
+};
+
+/**
+ *  Argument of `terminal_open`. Untrusted — context name + namespace + size
+ *  ONLY (MUST 2): no program, argv, env, cluster or kubeconfig path.
+ */
+export type TerminalOpenRequest = TerminalOpenRequest_Serialize | TerminalOpenRequest_Deserialize;
+
+/**
+ *  Argument of `terminal_open`. Untrusted — context name + namespace + size
+ *  ONLY (MUST 2): no program, argv, env, cluster or kubeconfig path.
+ */
+export type TerminalOpenRequest_Deserialize = {
+	contextName: string,
+	namespace?: string | null,
+	cols: number,
+	rows: number,
+};
+
+/**
+ *  Argument of `terminal_open`. Untrusted — context name + namespace + size
+ *  ONLY (MUST 2): no program, argv, env, cluster or kubeconfig path.
+ */
+export type TerminalOpenRequest_Serialize = {
+	contextName: string,
+	namespace: string | null,
+	cols: number,
+	rows: number,
 };
 
 /**  One toleration. */

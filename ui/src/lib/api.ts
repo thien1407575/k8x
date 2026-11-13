@@ -2,6 +2,8 @@
  * IPC adapter (CS-05) — the ONLY module allowed to talk to the Tauri backend
  * (DECISIONS #14, feature B13; it consumes the generated `bindings.ts`; the
  * single raw `@tauri-apps/api` import is `Channel` for CS-15 log sessions).
+ * Exception (CS-10a design §8 Q9): `lib/terminal/ipc.ts` — also adapter
+ * layer — owns the `terminal_*` commands and their `Channel`.
  * Components and `App.tsx` import from here only.
  *
  * Fixture/mock mode (B14): when not running inside Tauri (`pnpm dev` in a
