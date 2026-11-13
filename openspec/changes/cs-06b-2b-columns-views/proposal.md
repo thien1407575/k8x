@@ -23,3 +23,11 @@ Phần còn lại của dòng CS-06b-2 (TASKS.md) — toàn bộ là UI thuần,
 1. Giảm dần qua grammar: `--sort-by=-.metadata.name`? (kubectl không có) — **chỉ click header**, `--sort-by` vẫn tăng dần.
 2. Ẩn cột mặc định khi không `-o wide` (Node/IP)? — **không** (giữ cột P1 §5.3).
 3. Autocomplete key label khi chưa bật label — **không gợi ý** (không request thêm).
+
+## Carried over from cs-06b-2a review (must be planned here, with acceptance tests)
+
+- Security MEDIUM (Q9): the merged hard cap must count staged rows (`rows.size + staging.size`). After a merged tooLarge, drop the part rows and staging to count-only placeholders. Optionally pass a per-namespace `max_rows = ceil(50000/N)` to Rust. See `../cs-06b-2a-ns-subset-labels/security-review.md`.
+- Security LOW: await pending unwatch closes before a new subset run opens watches.
+- Security LOW (optional): a `labelKeys` allow-list on `WatchPodsRequest` when `--show-labels` is off.
+- qwen spec-review MINOR: the `route.ts` `q` guard must reject `labelColumns`/`showLabels`, together with the new route params for `-L`/`--show-labels`.
+- Verifier MINOR: this proposal file was created in the 2a `[red]` commit outside 2a's allowed list. Keep it under 2b ownership.
