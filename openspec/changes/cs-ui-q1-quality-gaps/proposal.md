@@ -25,7 +25,7 @@ Thêm (phát hiện khi planning): token dark `--color-faint` chỉ đạt **3.1
   - `--color-faint` (dark) nâng lên ≥ 4.5:1 trên 4 surface.
 - `ui/src/lib/theme/theme.ts` (mới): `resolveTheme`, `applyTheme` (ghi `data-theme` lên `<html>`; `auto` theo `matchMedia`), `isThemePreference`. `main.tsx` gọi `applyTheme("auto")` trước render.
 - `ui/src/lib/theme/contrast.ts` (mới): helper WCAG thuần (`parseHexColor`, `relativeLuminance`, `contrastRatio`, `blendOver`) — test contrast token chạy trên nó.
-- `ui/src/components/icons/Icon.tsx` (mới): `<Icon name=… />` — 13 icon SVG viết bằng JSX; thay mọi glyph-icon trong 13 file component (danh sách đầy đủ: design.md §Glyph inventory).
+- `ui/src/components/icons/Icon.tsx` (mới): `<Icon name=… />` — 13 icon SVG viết bằng JSX; thay mọi glyph-icon trong 12 file component (danh sách đầy đủ: design.md §Glyph inventory).
 - Test infra (planner): `ui/src/testing/{cssRules,glyphs}.ts`, `ui/vite.config.ts` (`test.css.include` để đọc `index.css?raw`).
 - Docs: `ui-shell.md` §8 + §26, `ui-quality.md` §5 (trạng thái), `TASKS.md` (dòng CS-UI-Q1).
 

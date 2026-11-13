@@ -1,7 +1,7 @@
 # CS-UI-Q1 — Design: selectable content, reduced motion, k8x-light, themed surfaces, SVG icons
 
 - **Zone:** **C** only (`ui/**`, docs). **Zone A: not touched. Zone B: not touched** (no Rust, no IPC, no dependency, `bindings.ts` unchanged).
-- **Implementer đề xuất:** cheap model (OpenCode qwen) — CSS, two pure helpers, one icon component, mechanical glyph → `<Icon>` replacement in 13 files. Escalation: Claude **Sonnet** (`implementer`) after 2 CI failures. `security-reviewer`: not required (Zone C, no I/O); Claude review checks the threat model below.
+- **Implementer đề xuất:** cheap model (OpenCode qwen) — CSS, two pure helpers, one icon component, mechanical glyph → `<Icon>` replacement in 12 files. Escalation: Claude **Sonnet** (`implementer`) after 2 CI failures. `security-reviewer`: not required (Zone C, no I/O); Claude review checks the threat model below.
 - **Phụ thuộc:** none beyond `2027e5a` (`ai/cc/p1-integration`).
 - **Deps mới:** none.
 - **Design gate (DECISIONS #28):** touches `ui/` → `feature.md` + `ui-ux.md` (designer) + `design-review.md` `VERDICT: APPROVED` (Claude) before code. The planner does not write them.
