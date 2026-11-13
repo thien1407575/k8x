@@ -249,7 +249,12 @@ function openActivity(state: ShellState, action: Extract<ShellAction, { type: "o
     });
     for (const id of Object.keys(state.activities)) {
       const existing = state.activities[id];
-      if (existing !== undefined && dedupeKey(existing) === key) return withFocus(state, id);
+      if (existing !== undefined && dedupeKey(existing) === key) {
+        // CS-06b-2b: a given route replaces the deduped tab's route; absent →
+        // the existing tab keeps its route (setRoute after the focus step).
+        const focused = withFocus(state, id);
+        return request.route === undefined ? focused : setRoute(focused, id, request.route);
+      }
     }
   }
 
@@ -267,7 +272,7 @@ function openActivity(state: ShellState, action: Extract<ShellAction, { type: "o
     pinned: request.pinned ?? false,
     sessionId: request.sessionId ?? null,
   };
-  return withFocus(
+  const opened = withFocus(
     {
       ...base,
       activities: { ...base.activities, [id]: activity },
@@ -276,6 +281,8 @@ function openActivity(state: ShellState, action: Extract<ShellAction, { type: "o
     },
     id,
   );
+  // CS-06b-2b: store the route on the new tab (no-op for other kinds / oversize).
+  return request.route === undefined ? opened : setRoute(opened, id, request.route);
 }
 
 function closeAllTabs(state: ShellState, zone: ZoneId | undefined): ShellState {
@@ -365,6 +372,22 @@ function setSession(state: ShellState, id: string, sessionId: string | null): Sh
   };
 }
 
+/** CS-06b-2b: record/clear the tab's route query; never touches focus/history/recency/zones. */
+function setRoute(state: ShellState, id: string, route: string): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined) return state;
+  if (activity.kind !== "workloads") return state;
+  if (route.length > MAX_ACTIVITY_ROUTE_LENGTH) return state;
+  if (route === "") {
+    if (activity.route === undefined) return state;
+    const cleared: Activity = { ...activity };
+    delete cleared.route;
+    return { ...state, activities: { ...state.activities, [id]: cleared } };
+  }
+  if (activity.route === route) return state;
+  return { ...state, activities: { ...state.activities, [id]: { ...activity, route } } };
+}
+
 export function shellReducer(state: ShellState, action: ShellAction): ShellState {
   switch (action.type) {
     case "open":
@@ -388,8 +411,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
     case "setSession":
       return setSession(state, action.id, action.sessionId);
     case "setRoute":
-      // STUB (cs-06b-2b [red]) — implementer (also `OpenRequest.route`).
-      return state;
+      return setRoute(state, action.id, action.route);
   }
 }
 
