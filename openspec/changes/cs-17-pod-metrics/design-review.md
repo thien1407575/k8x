@@ -44,4 +44,5 @@ Reviewed: `feature.md` Step B items + `ui-ux.md` addendum B.1–B.9 (commit `47a
 - Implementer: Zone C only (no Rust/IPC/deps); `App.tsx` limited to the three edits in design.md; old InspectorView/App tests must stay green unchanged — if the fake-timer flush-depth tests fail only on flush depth, escalate (do not edit tests).
 
 VERDICT: APPROVED
-Reviewed-Commit: 47aaa6b16fdbfe9a102ae6800cd7246e196bc7b6
+Reviewed-Commit: 7af996b3e0275573e091187a6525c2ba71add42d
+Rebase note (Claude, 2026-11-13): Step B rebased onto integration b403fce (DECISIONS #33 docs); range-diff 47aaa6b = 7af996b; Gate B approval carried over. Step B is Zone C only (no IPC/Rust/deps) — security-reviewer not required; Claude reviewed the App.tsx diff (3 edits) and the RefreshGate-paced poller (single in-flight, 15 s auto, 1 s manual floor, paused when hidden).
