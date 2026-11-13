@@ -79,6 +79,13 @@ export type Activity = {
   pinned: boolean;
   /** Rust session id for session kinds (CS-10/15); `null` otherwise. */
   sessionId: string | null;
+  /**
+   * CS-06b-2b: the tab's applied pods filter as a route query
+   * (`toRouteQuery(ast)` — NEVER the raw filter text), `workloads` only;
+   * ABSENT when the tab has no filter. Restored when the tab becomes live
+   * again (history, Alt+←/→). Set through the shell `setRoute` action.
+   */
+  route?: string;
 };
 
 /** Per-tab decoration relative to the window's current cluster (UXR-1). */

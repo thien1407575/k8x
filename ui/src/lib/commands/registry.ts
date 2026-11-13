@@ -262,7 +262,14 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     agentAllowed: true,
     args: {
       type: "object",
-      properties: { namespace: NAMESPACE_PROP },
+      properties: {
+        namespace: NAMESPACE_PROP,
+        // CS-06b-2b deep link: a pods route query (`ns=&l=&fs=&sort=&o=&L=&sl=&q=`)
+        // applied as the tab's filter. UNTRUSTED — the handler decodes it with
+        // `routeToFilter` (all filter caps) before opening anything; never
+        // sets allowLarge, never connects.
+        route: { type: "string", maxLength: 8192, pattern: PALETTE_TEXT_PATTERN },
+      },
       required: [],
       additionalProperties: false,
     },

@@ -22,6 +22,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import type { MetricsListState, PodRow, PodUsageSummary } from "../lib/api";
 import type { PodLabels } from "../lib/bindings";
+import type { SortableColumn, SortSpec } from "../lib/filter/sort";
 import { usageCell } from "../lib/metrics/usage";
 import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
@@ -131,6 +132,22 @@ type PodsTableProps = {
   usage?: PodsUsageColumns;
   /** CS-06b-2a: optional label columns (see {@link PodsLabelColumns}). */
   labels?: PodsLabelColumns;
+  /**
+   * CS-06b-2b header sort (openspec/changes/cs-06b-2b-columns-views/design.md
+   * §Header sort — frozen; test `PodsTable.sort.test.tsx`). `onSort` absent →
+   * headers are unchanged (no button, no `aria-sort`). Given → the header of
+   * every SORTABLE column (`Name`, `Namespace`, `Restarts`, `Node`, `IP`,
+   * `Age` — `SORTABLE_COLUMNS`) wraps its text in a
+   * `<button type="button" data-testid="pods-sort-<column>">` whose click
+   * calls `onSort(column)`, and its `<th>` carries `aria-sort` =
+   * `"ascending"` / `"descending"` when `sort?.column` is that column (by
+   * `sort.desc`), else `"none"`. The header text content is unchanged (the
+   * direction arrow is CSS-only, no extra text node). Other headers (Status,
+   * Ready, usage, labels, actions) get no button and no `aria-sort`.
+   * `sort` only drives `aria-sort` — rows are sorted by the caller.
+   */
+  sort?: SortSpec | null;
+  onSort?: (column: SortableColumn) => void;
 };
 
 /**

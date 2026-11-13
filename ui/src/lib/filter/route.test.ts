@@ -20,7 +20,8 @@ function decodeErr(query: string): string {
 
 describe("toRouteQuery", () => {
   it("empty filter encodes to an empty query; param order is fixed", () => {
-    expect(ROUTE_PARAMS).toEqual(["ns", "l", "fs", "sort", "o", "q"]);
+    // CS-06b-2b supersede: `L` + `sl` (label display flags) before `q`.
+    expect(ROUTE_PARAMS).toEqual(["ns", "l", "fs", "sort", "o", "L", "sl", "q"]);
     expect(toRouteQuery(EMPTY_FILTER)).toBe("");
   });
 
