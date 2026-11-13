@@ -354,7 +354,8 @@ type FlagOutcome = { next: number } | { error: FilterError };
 /**
  * Flags shared by typed and paste mode (design.md §Paste mode: "supported
  * flags exactly as typed mode"): `-l`/`--selector`, `--field-selector`,
- * `-n`/`--namespace`, `-A`/`--all-namespaces`, `--sort-by`.
+ * `-n`/`--namespace`, `-A`/`--all-namespaces`, `--sort-by`, and (CS-06b-2a)
+ * `-L`/`--label-columns`, `--show-labels`.
  * Returns `null` when the token is not one of these flags.
  */
 function consumeSharedFlag(
@@ -457,14 +458,57 @@ function consumeSharedFlag(
       valTok = t;
       idx += 2;
     }
-    if (!isValidNamespace(value)) {
-      return {
-        error: {
-          message: `invalid namespace \`${value}\` — must be a lowercase RFC 1123 label`,
-          start: valTok.start,
-          end: valTok.end,
-        },
-      };
+    let scope: FilterScope;
+    if (value.includes(",")) {
+      // CS-06b-2a (UXR-12): a comma list is a namespace SUBSET — one watch per
+      // namespace, merged in the UI; never widened to `-A` (design.md §DECISION).
+      const distinct: string[] = [];
+      for (const el of value.split(",")) {
+        if (el === "") {
+          return {
+            error: {
+              message: "empty namespace in the `-n` list — remove the extra `,`",
+              start: valTok.start,
+              end: valTok.end,
+            },
+          };
+        }
+        if (!isValidNamespace(el)) {
+          return {
+            error: {
+              message: `invalid namespace \`${el}\` — must be a lowercase RFC 1123 label`,
+              start: valTok.start,
+              end: valTok.end,
+            },
+          };
+        }
+        if (!distinct.includes(el)) distinct.push(el); // de-duplicate, first wins
+      }
+      if (distinct.length > MAX_NAMESPACE_SUBSET) {
+        return {
+          error: {
+            message: `too many namespaces in \`-n\` (max ${MAX_NAMESPACE_SUBSET}) — one watch per namespace`,
+            start: valTok.start,
+            end: valTok.end,
+          },
+        };
+      }
+      scope =
+        distinct.length === 1
+          ? { kind: "namespace", namespace: distinct[0] }
+          : { kind: "namespaces", namespaces: distinct };
+    } else {
+      // CS-06 path — byte-for-byte unchanged.
+      if (!isValidNamespace(value)) {
+        return {
+          error: {
+            message: `invalid namespace \`${value}\` — must be a lowercase RFC 1123 label`,
+            start: valTok.start,
+            end: valTok.end,
+          },
+        };
+      }
+      scope = { kind: "namespace", namespace: value };
     }
     if (ast.scope !== null) {
       const msg =
@@ -473,7 +517,7 @@ function consumeSharedFlag(
           : `only one namespace scope allowed (already \`${scopeNamespaces(ast.scope)}\`)`;
       return { error: { message: msg, start: tok.start, end: tok.end } };
     }
-    ast.scope = { kind: "namespace", namespace: value };
+    ast.scope = scope;
     return { next: idx };
   }
 
@@ -486,6 +530,76 @@ function consumeSharedFlag(
       return { error: { message: msg, start: tok.start, end: tok.end } };
     }
     ast.scope = { kind: "all" };
+    return { next: idx + 1 };
+  }
+
+  if (name === "-L" || name === "--label-columns") {
+    // CS-06b-2a: label columns (local display; the watch opts into labels).
+    let value: string;
+    if (inline !== null) {
+      value = inline;
+      idx++;
+    } else {
+      const t = tokens[idx + 1];
+      if (!t) {
+        return {
+          error: {
+            message: `flag \`${name}\` needs a label-key list, e.g. -L app,tier`,
+            start: tok.start,
+            end: tok.end,
+          },
+        };
+      }
+      value = t.text;
+      idx += 2;
+    }
+    const keys = ast.labelColumns ?? [];
+    for (const el of value.split(",")) {
+      if (el === "") {
+        return {
+          error: {
+            message: "`-L`: empty label key — remove the extra `,`",
+            start: tok.start,
+            end: tok.end,
+          },
+        };
+      }
+      if (!isValidLabelKey(el)) {
+        return {
+          error: {
+            message: `\`-L\`: invalid label key \`${el}\` — expected a Kubernetes label key (e.g. app or example.com/team)`,
+            start: tok.start,
+            end: tok.end,
+          },
+        };
+      }
+      if (!keys.includes(el)) keys.push(el); // merged across repeats, input order
+    }
+    if (keys.length > MAX_LABEL_COLUMNS) {
+      return {
+        error: {
+          message: `too many label columns (max ${MAX_LABEL_COLUMNS})`,
+          start: tok.start,
+          end: tok.end,
+        },
+      };
+    }
+    ast.labelColumns = keys;
+    return { next: idx };
+  }
+
+  if (name === "--show-labels") {
+    // CS-06b-2a: bare only, idempotent; a value is never echoed.
+    if (inline !== null) {
+      return {
+        error: {
+          message: "`--show-labels` takes no value — use it bare",
+          start: tok.start,
+          end: tok.end,
+        },
+      };
+    }
+    ast.showLabels = true;
     return { next: idx + 1 };
   }
 
@@ -746,7 +860,6 @@ const PASTE_IGNORED_NO_VALUE: ReadonlySet<string> = new Set([
   "--watch",
   "--watch-only",
   "--no-headers",
-  "--show-labels",
   "--show-kind",
   "--ignore-not-found",
   "--show-managed-fields",
@@ -755,8 +868,6 @@ const PASTE_IGNORED_NO_VALUE: ReadonlySet<string> = new Set([
 
 /** Ignored with a value (inline `=v` or the next token; missing is not an error). */
 const PASTE_IGNORED_WITH_VALUE: ReadonlySet<string> = new Set([
-  "-L",
-  "--label-columns",
   "--context",
   "--cluster",
   "--user",
@@ -1024,7 +1135,8 @@ function parsePaste(rawTokens: Token[], input: string): ParseResult {
 
 /**
  * One chip per condition: scope, then -l, then --field-selector, then terms in
- * input order, then sort, then output (CS-06b-1). `ignored` never chips.
+ * input order, then sort, then output (CS-06b-1), then -L / --show-labels
+ * (CS-06b-2a). `ignored` never chips.
  */
 export function filterChips(ast: FilterAst): FilterChip[] {
   const chips: FilterChip[] = [];
@@ -1068,6 +1180,13 @@ export function filterChips(ast: FilterAst): FilterChip[] {
   if (ast.output === "wide") {
     chips.push({ key: "output", label: "-o wide", source: "local" });
   }
+  // CS-06b-2a: label display flags — local, after sort/output, -L first.
+  if (ast.labelColumns !== undefined && ast.labelColumns.length > 0) {
+    chips.push({ key: "labelColumns", label: `-L ${ast.labelColumns.join(",")}`, source: "local" });
+  }
+  if (ast.showLabels === true) {
+    chips.push({ key: "showLabels", label: "--show-labels", source: "local" });
+  }
   return chips;
 }
 
@@ -1077,9 +1196,7 @@ export function filterChips(ast: FilterAst): FilterChip[] {
  * resubscribes; changing WHICH keys does not.
  */
 export function needsLabels(ast: FilterAst): boolean {
-  // STUB (CS-06b-2a [red]) — implementer: design.md §Grammar.
-  void ast;
-  return false;
+  return (ast.labelColumns !== undefined && ast.labelColumns.length > 0) || ast.showLabels === true;
 }
 
 /** True when the AST changes what the API server is asked for. */

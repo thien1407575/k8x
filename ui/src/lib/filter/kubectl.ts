@@ -83,6 +83,16 @@ export function toKubectl(ast: FilterAst, target: KubectlTarget): KubectlCommand
     };
   }
 
+  // CS-06b-2a: a namespace SUBSET has no single kubectl form — refuse it
+  // (never `-A`, never one of the namespaces; design.md §Copy as kubectl).
+  if (ast.scope !== null && ast.scope.kind === "namespaces") {
+    return {
+      ok: false,
+      message:
+        "a namespace subset has no single kubectl command — run `kubectl get pods -n <namespace>` once per namespace",
+    };
+  }
+
   // Scope: the applied AST wins; otherwise the activity pin ("*" = all).
   const namespace =
     ast.scope !== null
@@ -95,7 +105,14 @@ export function toKubectl(ast: FilterAst, target: KubectlTarget): KubectlCommand
 
   // Every value that would be emitted is untrusted — refuse control characters
   // before building anything (the message never echoes the value).
-  const emitted = [target.context, namespace, ast.labelSelector, ast.fieldSelector, ast.sort?.path];
+  const emitted = [
+    target.context,
+    namespace,
+    ast.labelSelector,
+    ast.fieldSelector,
+    ast.sort?.path,
+    ast.labelColumns?.join(","),
+  ];
   if (emitted.some((v) => v != null && hasControlChar(v))) {
     return {
       ok: false,
@@ -113,6 +130,11 @@ export function toKubectl(ast: FilterAst, target: KubectlTarget): KubectlCommand
   if (ast.fieldSelector !== null) parts.push("--field-selector", shellQuote(ast.fieldSelector));
   if (ast.sort) parts.push(`--sort-by=${shellQuote(ast.sort.path)}`);
   if (ast.output === "wide") parts.push("-o", "wide");
+  // CS-06b-2a: label display flags after `-o wide`, in this order.
+  if (ast.labelColumns !== undefined && ast.labelColumns.length > 0) {
+    parts.push("-L", shellQuote(ast.labelColumns.join(",")));
+  }
+  if (ast.showLabels === true) parts.push("--show-labels");
 
   return {
     ok: true,
