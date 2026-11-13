@@ -20,13 +20,14 @@ pub const MAX_ECHO_CHARS: usize = 64;
 /// Escaped, length-capped preview of a caller value (module contract).
 #[must_use]
 pub fn escaped_preview(s: &str) -> String {
-    // STUB (cs-h1 [red]) — today's behaviour at most call sites: verbatim.
-    s.to_owned()
+    s.chars()
+        .take(MAX_ECHO_CHARS)
+        .flat_map(char::escape_default)
+        .collect()
 }
 
 /// `NotFound` message for an unknown / disconnected cluster id (module contract).
 #[must_use]
 pub fn not_connected_message(cluster_id: &str) -> String {
-    // STUB (cs-h1 [red]) — today's message: the id is echoed unescaped.
-    format!("cluster `{cluster_id}` is not connected")
+    format!("cluster `{}` is not connected", escaped_preview(cluster_id))
 }

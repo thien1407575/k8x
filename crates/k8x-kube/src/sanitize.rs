@@ -31,13 +31,39 @@ pub const REPLACEMENT_CHAR: char = '\u{FFFD}';
 /// Map one character (module contract).
 #[must_use]
 pub fn neutralize_char(c: char) -> char {
-    // STUB (cs-h1 [red]) — today's `table::sanitize_text` set only (C0/DEL/C1,
-    // U+202A–U+202E, U+2066–U+2069). The implementer adds the full set above.
     match c {
-        '\t' | '\n' | '\r' => ' ',
+        // Line breaks / tab → space. U+2028/U+2029 are line separators, so they
+        // are treated like `\n` (design.md §3 — not U+FFFD).
+        '\t' | '\n' | '\r' | '\u{2028}' | '\u{2029}' => ' ',
+        // Every other control, bidi, invisible/format, variation-selector or tag
+        // character → the visible, inert replacement char.
         c if c.is_control()
-            || ('\u{202A}'..='\u{202E}').contains(&c)
-            || ('\u{2066}'..='\u{2069}').contains(&c) =>
+            || matches!(
+                c,
+                // bidi controls
+                '\u{061C}'
+                    | '\u{200E}'
+                    | '\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2066}'..='\u{2069}'
+                    // zero-width / invisible format chars
+                    | '\u{00AD}'
+                    | '\u{034F}'
+                    | '\u{115F}'
+                    | '\u{1160}'
+                    | '\u{180E}'
+                    | '\u{200B}'..='\u{200D}'
+                    | '\u{2060}'..='\u{2064}'
+                    | '\u{206A}'..='\u{206F}'
+                    | '\u{3164}'
+                    | '\u{FEFF}'
+                    | '\u{FFA0}'
+                    // variation selectors
+                    | '\u{FE00}'..='\u{FE0F}'
+                    | '\u{E0100}'..='\u{E01EF}'
+                    // tag characters (ASCII smuggling)
+                    | '\u{E0000}'..='\u{E007F}'
+            ) =>
         {
             REPLACEMENT_CHAR
         }

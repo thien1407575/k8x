@@ -8,12 +8,13 @@
 //! Contract (openspec/changes/cs-08b-inspector-events/design.md §Rust —
 //! frozen; acceptance tests `crates/k8x-kube/tests/pod_events.rs`):
 //!
-//! - [`sanitize_event_text`]: zero-width / invisible format chars (U+00AD,
-//!   U+180E, U+200B–U+200D, U+2060–U+2064, U+FEFF) → U+FFFD; line/paragraph
-//!   separators U+2028/U+2029 → space; then URL userinfo masked
-//!   (`scheme://user:pass@host` → `scheme://***@host`, same rule as
-//!   `describe` review M1); then [`crate::describe::sanitize_text`] with
-//!   `max_bytes` (control/bidi → U+FFFD, `\n\r\t` → space, cap + marker).
+//! - [`sanitize_event_text`]: the shared display policy
+//!   ([`crate::sanitize::sanitize_display`]: line breaks/tab → space; control,
+//!   bidi, invisible/format, variation-selector and tag chars → U+FFFD);
+//!   then URL userinfo masked (`scheme://user:pass@host` →
+//!   `scheme://***@host`, same rule as `describe` review M1); then
+//!   [`crate::describe::sanitize_text`] with `max_bytes` (same character
+//!   policy — idempotent — plus byte cap + marker).
 //! - [`events_of`] (pure):
 //!   - keeps only items whose `involvedObject.kind == "Pod"`,
 //!     `involvedObject.name == pod` and `involvedObject.namespace` is absent
@@ -146,22 +147,13 @@ pub struct ResourceEvents {
 /// Sanitize one untrusted event string for display (module contract).
 #[must_use]
 pub fn sanitize_event_text(s: &str, max_bytes: usize) -> String {
-    // 1) Neutralize invisible / zero-width format chars and line/paragraph
-    //    separators first, so they cannot hide content from the later passes
-    //    (`describe::sanitize_text` does not cover these — ruling Q8 deferred).
-    let mut pre = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '\u{00AD}' | '\u{180E}' | '\u{200B}'..='\u{200D}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' => {
-                pre.push('\u{FFFD}');
-            }
-            '\u{2028}' | '\u{2029}' => pre.push(' '),
-            c => pre.push(c),
-        }
-    }
+    // 1) Shared character policy first, so invisible characters cannot hide
+    //    content from the later passes. Idempotent: the describe pass below
+    //    applies the same policy again.
+    let pre = crate::sanitize::sanitize_display(s);
     // 2) Mask URL userinfo (`scheme://user:pass@host` → `scheme://***@host`).
     let masked = mask_url_userinfo(&pre);
-    // 3) Control/bidi → U+FFFD, `\n\r\t` → space, byte cap + truncation marker.
+    // 3) Same character policy + byte cap + truncation marker.
     sanitize_text(&masked, max_bytes)
 }
 
