@@ -41,11 +41,13 @@ use kube::runtime::{WatchStreamExt, watcher};
 use serde::Serialize;
 
 use k8x_core::K8xError;
+use k8x_core::redact::REDACTED;
 
 use crate::client::ClusterConnection;
-use crate::describe::KeyValue;
+use crate::describe::{KeyValue, is_sensitive_name};
 use crate::error::map_kube_error;
 use crate::resources::{ListRequest, PodRow, pod_row, validate_namespace};
+use crate::sanitize::sanitize_capped;
 use crate::watch::fatal_watch_error;
 
 /// UXR-10 / ui-shell §13.10: default large-list threshold (objects).
@@ -118,9 +120,33 @@ pub struct PodLabels {
 /// Never panics, never logs.
 #[must_use]
 pub fn pod_labels(pod: &Pod) -> PodLabels {
-    // STUB (CS-06b-2a [red]) — implementer: design.md §Label policy.
-    let _ = pod;
-    PodLabels::default()
+    let Some(map) = pod.metadata.labels.as_ref() else {
+        return PodLabels::default();
+    };
+    let mut out = PodLabels::default();
+    // Σ key.len() + value.len() (UTF-8 bytes, after sanitize/cap/redaction).
+    let mut bytes = 0usize;
+    for (raw_key, raw_value) in map {
+        if out.items.len() >= MAX_ROW_LABELS {
+            out.truncated = true;
+            break;
+        }
+        let key = sanitize_capped(raw_key, MAX_ROW_LABEL_KEY_CHARS);
+        // Redaction is decided on the RAW key (before sanitize/cap).
+        let value = if is_sensitive_name(raw_key) {
+            REDACTED.to_owned()
+        } else {
+            sanitize_capped(raw_value, MAX_ROW_LABEL_VALUE_CHARS)
+        };
+        let cost = key.len() + value.len();
+        if bytes + cost > MAX_ROW_LABELS_BYTES {
+            out.truncated = true;
+            break;
+        }
+        bytes += cost;
+        out.items.push(KeyValue { key, value });
+    }
+    out
 }
 
 /// Row identity for deletes (wire, camelCase).
@@ -219,8 +245,9 @@ impl PodTableSync {
     /// `Some(PodLabels::default())`). Everything else is identical.
     #[must_use]
     pub fn with_labels(max_rows: u32) -> Self {
-        // STUB (CS-06b-2a [red]) — implementer: set `include_labels: true`.
-        Self::new(max_rows)
+        let mut sync = Self::new(max_rows);
+        sync.include_labels = true;
+        sync
     }
 
     /// Map one watcher event. Contract (design.md §PodTableSync):
@@ -595,34 +622,6 @@ pub async fn watch_pod_table_with(
     include_labels: bool,
     out: tokio::sync::mpsc::Sender<PodWatchUpdate>,
 ) -> Result<(), K8xError> {
-    // STUB (CS-06b-2a [red]) — implementer: thread `include_labels` into the
-    // `PodTableSync` built by the watch loop (and make `watch_pod_table`
-    // delegate here with `false`).
-    let _ = include_labels;
-    watch_pod_table(conn, req, opts, out).await
-}
-
-/// Watch pods as table rows until the receiver is dropped, the size gate /
-/// hard cap trips (`TooLarge`, then `Ok(())`), or a fatal error occurs.
-///
-/// 1. validate namespace (`validate_namespace`) and selectors ([`validate_selector`]);
-/// 2. unless `allow_large`: probe with `list_metadata` (limit 1, then
-///    `threshold + 1` if [`SizeGate::Undetermined`]) → `TooLarge` ends here;
-/// 3. `kube::runtime::watcher` + `default_backoff()`, events through
-///    [`PodTableSync`] (cap [`HARD_MAX_ROWS`]) into `out` (bounded; `send().await`
-///    = backpressure; closed receiver → `Ok(())` promptly);
-/// 4. fatal errors (400/401/403/404/422, auth) → `Err` mapped by
-///    `map_kube_error` (never echoes response bodies); others → `Reconnecting`.
-///
-/// # Errors
-/// [`K8xError::IpcValidation`] on bad arguments; mapped [`K8xError`] on fatal
-/// API errors.
-pub async fn watch_pod_table(
-    conn: &ClusterConnection,
-    req: &ListRequest,
-    opts: PodWatchOptions,
-    out: tokio::sync::mpsc::Sender<PodWatchUpdate>,
-) -> Result<(), K8xError> {
     let client = conn.client().clone(); // Client is a cheap Arc clone
     let effective_ns: Option<String> = if req.all_namespaces {
         None
@@ -694,7 +693,11 @@ pub async fn watch_pod_table(
         ..Default::default()
     };
     let mut stream = Box::pin(watcher(pods, cfg).default_backoff());
-    let mut sync = PodTableSync::new(HARD_MAX_ROWS);
+    let mut sync = if include_labels {
+        PodTableSync::with_labels(HARD_MAX_ROWS)
+    } else {
+        PodTableSync::new(HARD_MAX_ROWS)
+    };
 
     loop {
         tokio::select! {
@@ -731,4 +734,28 @@ pub async fn watch_pod_table(
             },
         }
     }
+}
+
+/// Watch pods as table rows until the receiver is dropped, the size gate /
+/// hard cap trips (`TooLarge`, then `Ok(())`), or a fatal error occurs.
+///
+/// 1. validate namespace (`validate_namespace`) and selectors ([`validate_selector`]);
+/// 2. unless `allow_large`: probe with `list_metadata` (limit 1, then
+///    `threshold + 1` if [`SizeGate::Undetermined`]) → `TooLarge` ends here;
+/// 3. `kube::runtime::watcher` + `default_backoff()`, events through
+///    [`PodTableSync`] (cap [`HARD_MAX_ROWS`]) into `out` (bounded; `send().await`
+///    = backpressure; closed receiver → `Ok(())` promptly);
+/// 4. fatal errors (400/401/403/404/422, auth) → `Err` mapped by
+///    `map_kube_error` (never echoes response bodies); others → `Reconnecting`.
+///
+/// # Errors
+/// [`K8xError::IpcValidation`] on bad arguments; mapped [`K8xError`] on fatal
+/// API errors.
+pub async fn watch_pod_table(
+    conn: &ClusterConnection,
+    req: &ListRequest,
+    opts: PodWatchOptions,
+    out: tokio::sync::mpsc::Sender<PodWatchUpdate>,
+) -> Result<(), K8xError> {
+    watch_pod_table_with(conn, req, opts, false, out).await
 }
