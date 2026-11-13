@@ -76,7 +76,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             metrics::resource_pod_usage_list,
             discovery::resource_discover,
             discovery::resource_list_table,
-            inspect::resource_events
+            inspect::resource_events,
+            inspect::resource_describe_pod_spec
         ])
         .events(collect_events![
             AppReady,

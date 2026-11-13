@@ -13,6 +13,7 @@
 //! - **CS-13a-1**: [`discovery`] (aggregated discovery + cache) and [`table`]
 //!   (server-side Table API page for any GVR) — generic resource table (Zone B).
 //! - **CS-08b-1**: [`events`] — bounded, sanitized pod Events for the Inspector (Zone B).
+//! - **CS-08b-2**: [`pod_spec`] — bounded, sanitized pod volumes/mounts/probes/scheduling (Zone B).
 //! - **CS-18b**: [`auth`] — exec-plugin aware connect (timeout, cancel, limiter) (Zone A).
 //!
 //! Planned modules (added by their own changes):
@@ -37,6 +38,7 @@ pub mod kubeconfig;
 pub mod log_stream;
 pub mod logs;
 pub mod metrics;
+pub mod pod_spec;
 pub mod pod_table;
 pub mod resources;
 pub mod sanitize;

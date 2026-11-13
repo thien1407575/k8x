@@ -956,3 +956,50 @@ export async function podEvents(clusterId: string, namespace: string, pod: strin
   }
   return unwrap(commands.resourceEvents(clusterId, namespace, "Pod", pod));
 }
+
+// ---------------------------------------------------------------------------
+// CS-08b-2 — pod spec details (openspec/changes/cs-08b-2-pod-spec/design.md §UI adapter)
+// ---------------------------------------------------------------------------
+
+import type {
+  AffinitySummary,
+  ContainerSpecInfo_Serialize,
+  PodSpecDescribe_Serialize,
+  ProbeHandler_Serialize,
+  ProbeInfo_Serialize,
+  ProjectedSourceInfo_Serialize,
+  TolerationInfo_Serialize,
+  VolumeInfo_Serialize,
+  VolumeMountInfo_Serialize,
+  VolumeSourceInfo_Serialize,
+} from "./bindings";
+import { EMPTY_POD_SPEC, MOCK_POD_SPEC } from "./inspect/podSpec.fixtures";
+
+/** Pod-spec payload (CS-08b-2; Rust serializes it). Names/types only — never secret data. */
+export type PodSpecDescribe = PodSpecDescribe_Serialize;
+export type VolumeInfo = VolumeInfo_Serialize;
+export type VolumeSourceInfo = VolumeSourceInfo_Serialize;
+export type ProjectedSourceInfo = ProjectedSourceInfo_Serialize;
+export type ContainerSpecInfo = ContainerSpecInfo_Serialize;
+export type VolumeMountInfo = VolumeMountInfo_Serialize;
+export type ProbeInfo = ProbeInfo_Serialize;
+export type ProbeHandler = ProbeHandler_Serialize;
+export type TolerationInfo = TolerationInfo_Serialize;
+export type { AffinitySummary };
+
+/**
+ * Pod spec details for the Inspector (CS-08b-2, design.md §UI adapter — frozen).
+ *
+ * Tauri: `commands.resourceDescribePodSpec(clusterId, namespace, pod)`; an
+ * `IpcError` rejects as-is (no wrapping).
+ * Fixture mode (no network): `MOCK_POD_SPEC[pod]` (looked up with
+ * `Object.hasOwn`, returned as a deep copy) → else, for a pod of
+ * `MOCK_PODS` with that name, a deep copy of `EMPTY_POD_SPEC` → else reject
+ * `{ kind: "k8s", code: 404, reason: "NotFound", hint }` (same shape as
+ * `describePod`).
+ */
+export async function describePodSpec(clusterId: string, namespace: string, pod: string): Promise<PodSpecDescribe> {
+  // CS-08b-2 [red] stub — implementer writes the body (contract above).
+  void [clusterId, namespace, pod, EMPTY_POD_SPEC, MOCK_POD_SPEC];
+  throw new Error("describePodSpec is not implemented yet (CS-08b-2)");
+}

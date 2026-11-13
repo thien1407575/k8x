@@ -233,3 +233,37 @@ pub async fn resource_events(
         .await
         .map_err(IpcError::from)
 }
+
+// ---------------------------------------------------------------------------
+// CS-08b-2 — `resource_describe_pod_spec` (openspec/changes/cs-08b-2-pod-spec/
+// design.md §Rust — frozen; acceptance tests `crates/k8x-kube/tests/pod_spec.rs`
+// + `crates/k8x-core/tests/wire_pod_spec.rs`)
+// ---------------------------------------------------------------------------
+
+/// Volumes / mounts / probes / tolerations / nodeSelector / affinity summary of
+/// one pod (read-only, capped `GET pod`).
+///
+/// [`validate_describe_args`] (same args as `resource_describe_pod`) → clone
+/// the connection `Arc` (`NotFound` when not connected — never auto-connect)
+/// and release the lock → `k8x_kube::pod_spec::describe_pod_spec(conn, ns,
+/// pod, POD_SPEC_TIMEOUT)` → `IpcError::from`. Request/response only: no
+/// task/event/state; no `tracing` of names or payloads.
+///
+/// # Errors
+/// [`IpcError::Invalid`] / [`IpcError::NotFound`]; [`IpcError::K8s`] on API,
+/// transport, timeout, size or decode failures (static, never a body).
+#[tauri::command]
+#[specta::specta]
+pub async fn resource_describe_pod_spec(
+    state: tauri::State<'_, AppState>,
+    cluster_id: String,
+    namespace: String,
+    pod: String,
+) -> Result<k8x_kube::pod_spec::PodSpecDescribe, IpcError> {
+    // CS-08b-2 [red] stub — implementer writes the body per the doc above
+    // (mirror `resource_describe_pod`).
+    let _ = (state, cluster_id, namespace, pod);
+    Err(IpcError::Invalid {
+        message: "resource_describe_pod_spec is not implemented yet (CS-08b-2)".to_owned(),
+    })
+}
