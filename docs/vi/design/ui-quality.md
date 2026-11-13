@@ -34,7 +34,7 @@ k8x là IDE dày đặc, keyboard-first, dành cho người vận hành cluster 
 - **Modal là lựa chọn cuối**: ưu tiên inline, Inspector, palette. Dialog/popover render qua portal/popover để không bị clip bởi `overflow`; nêu focus target khi mở/đóng.
 
 ### 2.5 Harden (bảng và Inspector)
-- Chuỗi dài/không ngắt (name 100+ ký tự, UID, image có digest, label value 63+, annotation): ellipsis + giá trị đầy đủ ở tooltip/Inspector + copy. Không cột/panel nào nở vô hạn.
+- Chuỗi dài/không ngắt (name 100+ ký tự, UID, image có digest, label value 63+, annotation): ellipsis + giá trị đầy đủ ở tooltip/Inspector + copy. Không cột/panel nào nở vô hạn. Chỉ áp dụng cho giá trị đã qua IPC; giá trị bị che (Secret data, `ui-shell.md` §9.4) vẫn che ở tooltip/Inspector/copy — copy Secret chỉ qua `reveal` có audit.
 - Flex/grid item chứa text đặt `min-width: 0`; layout đứng được ở **zoom 200%** và cỡ cửa sổ tối thiểu.
 - 1000+ row: virtualize (đã có). Lỗi một component không chặn cả UI.
 - Dọn listener/subscription khi unmount.
@@ -66,9 +66,9 @@ k8x là IDE dày đặc, keyboard-first, dành cho người vận hành cluster 
 
 ## 4. Icons
 
-Maintainer chốt (2026-11-13): **không dùng emoji/unicode glyph làm icon** (✦, 🔒, ⚠ …).
+Maintainer chốt (2026-11-13, DECISIONS #36): **không dùng emoji/unicode glyph làm icon** (✦, 🔒, ⚠ …).
 
-- Dùng **inline SVG icon component** (React, không thêm dependency), `aria-hidden="true"`, luôn kèm **text label** (hoặc `aria-label` trên control cha khi icon-only + tooltip).
+- Dùng **inline SVG icon component** (React, không thêm dependency), `aria-hidden="true"`, luôn kèm **text label** (hoặc `aria-label` trên control cha khi icon-only + tooltip). SVG viết bằng JSX trong repo: không dựng SVG từ chuỗi / `dangerouslySetInnerHTML`, không `src` từ xa, không thêm thư viện icon.
 - Áp dụng cho ✦ (Ask AI / AI status) và 🔒 (overlay gutter terminal) trong `ui-shell.md`, và mọi icon về sau. Màu icon lấy từ token; status vẫn là màu + icon + chữ (D3).
 - Ký tự trong ASCII mockup chỉ là placeholder vị trí, không phải spec glyph.
 
