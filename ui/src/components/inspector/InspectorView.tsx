@@ -44,7 +44,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
-import { podEvents, type PodDescribe } from "../../lib/api";
+import { podEvents, podUsage, type PodDescribe } from "../../lib/api";
 import {
   displayText,
   envSourceText,
@@ -55,6 +55,7 @@ import {
 } from "../../lib/inspect/inspect";
 import { statusTone, type StatusTone } from "../PodsTable";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
+import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
 
@@ -73,6 +74,13 @@ type InspectorViewProps = {
    * `App.tsx` needs no change). Refresh reloads describe AND events.
    */
   loadEvents?: LoadEvents;
+  /**
+   * CS-17 Step B (cs-17-pod-metrics design.md §"Bước B"): usage loader for
+   * the `InspectorUsage` section (right after the summary); absent →
+   * `podUsage` from `lib/api` (so `App.tsx` needs no change). Refresh
+   * reloads describe, events AND usage; no automatic usage refresh.
+   */
+  loadUsage?: LoadUsage;
 };
 
 /** Local 24 h `HH:MM:SS` of the last successful load (DECISIONS #30). */
@@ -146,7 +154,13 @@ function ErrorFrame({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
-export default function InspectorView({ activity, loadDescribe, focusToken, loadEvents = podEvents }: InspectorViewProps) {
+export default function InspectorView({
+  activity,
+  loadDescribe,
+  focusToken,
+  loadEvents = podEvents,
+  loadUsage = podUsage,
+}: InspectorViewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<PodDescribe | null>(null);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
@@ -255,6 +269,15 @@ export default function InspectorView({ activity, loadDescribe, focusToken, load
           <span className="text-muted">Created</span>
           <span className="mono">{displayText(data.createdAt)}</span>
         </div>
+
+        {/* Usage (CS-17 Step B) — metrics-server figures; mounts only once the describe snapshot is shown. */}
+        <InspectorUsage
+          clusterId={clusterId}
+          namespace={namespace}
+          pod={pod}
+          loadUsage={loadUsage}
+          reloadToken={loadTick}
+        />
 
         {/* Containers — DTO order: main → init → ephemeral (B7). */}
         {data.containers.map((c) => (
