@@ -1,0 +1,83 @@
+# EVD-cs-06b-2b-2 — gate logs (just ui-check + just guard + just check)
+# Captured: 2026-11-14 · Windows 11 · worktree cs-06b2b · branch ai/oc/cs-06b-2b-columns-views
+# Implementer: opencode/qwen4-max-preview · base 2adb22f ([red] 126998e rebased per design-review.md;
+# tasks.md names the pre-rebase base ace44f4 — dispatch directive used BASE_REF=2adb22f).
+# Zone C only: no Rust/IPC/dependency change; bindings.ts content unchanged.
+
+## Commits (implementation, all with trailer AI-Assisted: opencode/qwen4-max-preview)
+4337a2d feat(ui): cs-06b-2b descending sort + header cycle + sort chip + kubectl refusal [green]
+d9cad1e feat(ui): cs-06b-2b route codec L/sl params, descending sort, q label guard, canonicalFilter [green]
+4ec9058 feat(ui): cs-06b-2b merged cap counts staging + collapseMulti placeholders [green]
+3c29ce6 feat(ui): cs-06b-2b shell setRoute action + OpenRequest.route [green]
+6c16236 feat(ui): cs-06b-2b PodsTable header sort buttons + aria-sort [green]
+005e69e feat(ui): cs-06b-2b App wiring — pending closes, collapse, tab routes, header sort, deep link [green]
+cc337c9 fix(ui): cs-06b-2b narrow onSort into a const for the header click closure
+
+## Layer gates (tasks.md Steps 2-7, each green before the next layer)
+$ pnpm -C ui exec vitest run src/lib/filter/sort.desc.test.ts src/lib/filter/sort.test.ts src/lib/filter/parse.test.ts src/lib/filter/kubectl.test.ts
+ Test Files  4 passed (4)
+      Tests  47 passed (47)            # sort.desc 9/9 + old filter tests
+$ pnpm -C ui exec vitest run src/lib/filter/route
+ Test Files  2 passed (2)
+      Tests  13 passed (13)            # route.labels 7/7 + route.test 6/6 (S1 superseded)
+$ pnpm -C ui exec vitest run src/lib/liveMulti
+ Test Files  2 passed (2)
+      Tests  23 passed (23)            # liveMulti.cap 10/10 + liveMulti 13/13
+$ pnpm -C ui exec vitest run src/lib/shell src/lib/commands
+ Test Files  20 passed (20)
+      Tests  249 passed (249)          # shellStore.route 7/7, registry.route 2/2 + old
+$ pnpm -C ui exec vitest run src/components/PodsTable
+ Test Files  7 passed (7)
+      Tests  44 passed (44)            # PodsTable.sort 4/4 + old
+$ pnpm -C ui exec vitest run src/App
+ Test Files  16 passed (16)
+      Tests  125 passed (125)          # App.sort 4/4, App.route 6/6, App.subset.close 3/3 + old
+
+## just ui-check → exit 0 (tsc + eslint + vitest, full suite)
+$ just ui-check
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+pnpm -C ui test --run
+ Test Files  110 passed (110)
+      Tests  1104 passed (1104)
+   Duration  51.17s (transform 4.86s, setup 95.56s, collect 21.34s, tests 47.42s, environment 295.14s, prepare 36.29s)
+UI_CHECK_EXIT=0
+# 1104/1104 = the tasks.md target (1052 old + 52 new; no test modified, no skip).
+
+## BASE_REF=2adb22f just guard → exit 0
+$ BASE_REF=2adb22f just guard
+bash scripts/ci/zone-guard.sh 2adb22f
+zone-guard: branch=ai/oc/cs-06b-2b-columns-views base=2adb22f changed=30 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 2adb22f
+test-integrity: OK
+GUARD_EXIT=0
+# zoneA=0, zoneB=0; test-integrity OK with 0 findings (no manifest dependency
+# change — design.md lists no new deps). Implementation commits touch ONLY:
+# ui/src/App.tsx, ui/src/components/PodsTable.tsx, ui/src/lib/filter/{sort,parse,kubectl,route}.ts,
+# ui/src/lib/liveMulti.ts, ui/src/lib/shell/shellStore.ts (allowed files, tasks.md).
+
+## just check → exit 0 (run per dispatch directive; no Rust file in this change)
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 06s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 31s
+     Summary [   7.503s] 486 tests run: 486 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+EXIT=0
+# Rust suite unchanged: 486/486 (the 1 "leaky" is a pre-existing nextest
+# leaky-marked test that PASSED; cargo-deny duplicate-base64 warnings are
+# pre-existing, exit 0). gen-types rewrote bindings.ts with LF vs the CRLF
+# working copy — `git diff --ignore-cr-at-eol` empty (content identical);
+# working copy restored, bindings.ts NOT changed by this change.
+
+## Integration (just it)
+Not required: tasks.md Verification lists no `just it` filter for 2b
+(Zone C only, no kube/Rust change). The kind cluster k8x-test was left
+untouched by this change.
+
+## GUI evidence
+EVD-cs-06b-2b-columns-views-1.txt — deferred (pre-demo), DECISIONS #32.

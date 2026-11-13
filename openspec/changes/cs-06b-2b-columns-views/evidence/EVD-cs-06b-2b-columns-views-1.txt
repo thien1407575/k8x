@@ -1,0 +1,41 @@
+# EVD-cs-06b-2b-1 — GUI evidence: deferred (pre-demo)
+
+Status: deferred (pre-demo) — DECISIONS #32 temporary waiver (maintainer
+2026-11-13): manual GUI evidence is not required to merge into the
+integration branch until the first demo build. Not a finding, not a
+blocker; captured before the demo / any PR to main.
+
+Planned capture (design.md §Evidence plan EVD-cs-06b-2b-1, ui-ux.md §States):
+- Click `Restarts` header twice: asc → desc, `aria-sort` on the <th>,
+  CSS-only direction triangle (no glyph text node), filter text becomes
+  `--sort-by=.status.containerStatuses[0].restartCount` then
+  `--sort-by=-.status.containerStatuses[0].restartCount`; third click
+  clears the sort (canonical text, no resubscribe).
+- Filter tab A (e.g. `-l app=web restarts>3`), open tab B, Alt+← restores
+  A's filter (canonical text) with allowLarge:false; Alt+→ returns to B
+  (empty filter); a pasted `--token=…` never appears in the restored text.
+- `-n a,b` subset + "Load anyway" over the merged 50 000 cap: frozen
+  `large-list-warning` (count-only, 0 rows in memory), late batches of the
+  closed watches change nothing; "Load anyway" waits for the pending
+  closes before reopening any namespace.
+- Deep link `view.showWorkloads {namespace, route}` from the palette:
+  decoded filter applied on the opened/deduped tab; an invalid route
+  fails with the codec message before anything opens.
+
+Automated coverage meanwhile (committed, green — 52 new acceptance tests):
+- ui/src/lib/filter/sort.desc.test.ts 9/9 (descending parse/sort/cycle,
+  chip, Copy-as-kubectl refusal).
+- ui/src/lib/filter/route.labels.test.ts 7/7 (L/sl params, sort=-<path>,
+  q label guard, canonicalFilter, credential flags never stored).
+- ui/src/lib/liveMulti.cap.test.ts 10/10 (staging counted, projected UX
+  threshold, collapse placeholders, late batches dropped, frozen warning).
+- ui/src/lib/shell/shellStore.route.test.ts 7/7 + registry.route 2/2.
+- ui/src/components/PodsTable.sort.test.tsx 4/4 (buttons, aria-sort,
+  unchanged header text, no onSort ⇒ unchanged headers).
+- ui/src/App.sort.test.tsx 4/4, App.route.test.tsx 6/6,
+  App.subset.close.test.tsx 3/3 (pending closes awaited, merged collapse).
+- Full suite: just ui-check → 1104/1104 (110 files), tsc + eslint clean.
+- Gate logs — see EVD-cs-06b-2b-columns-views-2.txt.
+
+No Rust change in this change (Zone C only) ⇒ no `just it` filter is
+required by tasks.md; Rust suite unchanged (486 tests, see EVD-2).
