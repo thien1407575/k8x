@@ -42,7 +42,8 @@ import ContextPicker from "./components/ContextPicker";
 import FilterBar from "./components/FilterBar";
 import InspectorView from "./components/inspector/InspectorView";
 import LogsView from "./components/logs/LogsView";
-import PodsTable, { type PodRowActions } from "./components/PodsTable";
+import { type PodRowActions } from "./components/PodsTable";
+import PodsUsageTable from "./components/PodsUsageTable";
 import TabStrip from "./components/shell/TabStrip";
 import {
   appInfo,
@@ -66,6 +67,7 @@ import {
 } from "./lib/api";
 import { EMPTY_FILTER, hasServerPart, type FilterAst } from "./lib/filter/parse";
 import { inspectorTarget } from "./lib/inspect/inspect";
+import { usageListArgsOf } from "./lib/metrics/listScope";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
@@ -463,6 +465,8 @@ export default function App() {
   const [watching, setWatching] = useState(false);
   /** 1 s tick — drives the "updated Xs ago" statusline and pod ages. */
   const [now, setNow] = useState(() => Date.now());
+  /** CS-17 Step B: bumped by Refresh / `r` → manual usage refresh (1 s floor). */
+  const [usageRefreshToken, setUsageRefreshToken] = useState(0);
 
   const pickerCell = useRef<HTMLDivElement>(null);
   const podsViewRef = useRef<HTMLDivElement>(null);
@@ -866,6 +870,7 @@ export default function App() {
   /** Refresh / `r`: resubscribe with EXACTLY the same args (B88). */
   const refresh = useCallback(() => {
     if (liveActivity === null) return;
+    setUsageRefreshToken((t) => t + 1);
     void startWatch(liveActivity, appliedAstRef.current, allowLargeRef.current);
   }, [liveActivity, startWatch]);
 
@@ -1210,7 +1215,7 @@ export default function App() {
             <TableSkeleton />
           ) : (
             <div className={`flex min-h-0 flex-1 flex-col ${stale ? "opacity-60" : ""}`}>
-              <PodsTable
+              <PodsUsageTable
                 pods={visibleRows}
                 namespace={
                   appliedAst.scope?.kind === "namespace"
@@ -1223,6 +1228,8 @@ export default function App() {
                 density={density}
                 onOpenLogs={openLogs}
                 rowActions={rowActions}
+                usageArgs={liveActivity ? usageListArgsOf(buildArgs(liveActivity, appliedAst, false)) : null}
+                usageRefreshToken={usageRefreshToken}
               />
             </div>
           )}

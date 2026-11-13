@@ -21,6 +21,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import type { MetricsListState, PodRow, PodUsageSummary } from "../lib/api";
+import { usageCell } from "../lib/metrics/usage";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 
@@ -159,11 +160,44 @@ export const ROW_HINT_MS = 4000;
 /** CS-06 virtualization default viewport (design.md §PodsTable). */
 export const DEFAULT_VIEWPORT_HEIGHT = 600;
 
-/** Column headers, with `Namespace` inserted after `Name` when requested. */
-function columnsFor(showNamespace: boolean): string[] {
-  return showNamespace
+/** Column headers, with `Namespace` inserted after `Name` when requested
+ *  and the CS-17 usage columns after `Restarts` when `usage` is given. */
+function columnsFor(showNamespace: boolean, withUsage: boolean): string[] {
+  const columns = showNamespace
     ? ["Status", "Name", "Namespace", "Ready", "Restarts", "Node", "IP", "Age"]
     : [...BASE_COLUMNS];
+  if (withUsage) {
+    columns.splice(columns.indexOf("Restarts") + 1, 0, USAGE_CPU_HEADER, USAGE_MEM_HEADER);
+  }
+  return columns;
+}
+
+/** `title` of a usage column header (source label); other headers: none. */
+function headerTitle(col: string): string | undefined {
+  if (col === USAGE_CPU_HEADER) return USAGE_CPU_HEADER_TITLE;
+  if (col === USAGE_MEM_HEADER) return USAGE_MEM_HEADER_TITLE;
+  return undefined;
+}
+
+/**
+ * CS-17 Step B: the two usage cells of one row — `usageCell` output as a text
+ * node + `title` attribute only (never raw HTML). Joined by `namespace/name`
+ * so a same-named pod in another namespace never picks up this sample.
+ */
+function UsageCells({ pod, usage }: { pod: PodRow; usage: PodsUsageColumns }) {
+  const summary = usage.index.get(rowKey(pod));
+  const cpu = usageCell(summary, "cpu", usage.state, usage.elapsedMs);
+  const mem = usageCell(summary, "memory", usage.state, usage.elapsedMs);
+  return (
+    <>
+      <td className="mono px-2 py-1 text-muted" data-testid={`pod-cpu-${pod.name}`} title={cpu.title}>
+        {cpu.text}
+      </td>
+      <td className="mono px-2 py-1 text-muted" data-testid={`pod-mem-${pod.name}`} title={mem.title}>
+        {mem.text}
+      </td>
+    </>
+  );
 }
 
 export default function PodsTable({
@@ -174,6 +208,7 @@ export default function PodsTable({
   viewportHeight = DEFAULT_VIEWPORT_HEIGHT,
   onOpenLogs,
   rowActions,
+  usage,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -292,7 +327,7 @@ export default function PodsTable({
   const lastItem = items[items.length - 1];
   const padTop = first ? first.start : 0;
   const padBottom = lastItem ? Math.max(0, totalSize - lastItem.end) : 0;
-  const columns = columnsFor(showNamespace);
+  const columns = columnsFor(showNamespace, usage !== undefined);
 
   return (
     <>
@@ -320,7 +355,7 @@ export default function PodsTable({
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
               {columns.map((col) => (
-                <th key={col} scope="col" className="px-2 py-1.5 font-medium">
+                <th key={col} scope="col" className="px-2 py-1.5 font-medium" title={headerTitle(col)}>
                   {col}
                 </th>
               ))}
@@ -372,6 +407,7 @@ export default function PodsTable({
                   <td className={`px-2 py-1 ${pod.restarts > 0 ? TONE_CLASS.err : ""}`}>
                     {pod.restarts}
                   </td>
+                  {usage !== undefined && <UsageCells pod={pod} usage={usage} />}
                   <td className="px-2 py-1 text-faint">
                     <div className="max-w-[12rem] truncate" title={pod.node ?? undefined}>
                       {pod.node ?? "—"}
