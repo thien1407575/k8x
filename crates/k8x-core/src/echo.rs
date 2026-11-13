@@ -13,6 +13,9 @@
 //!   unchanged. Same rule as the CS-08a `inspect.rs::preview` / CS-17
 //!   `metrics.rs::echo` helpers it replaces.
 //! - [`not_connected_message`]: ``cluster `<escaped_preview(id)>` is not connected``.
+//! - [`cancelled_connect_message`]: the `cluster_connect` cancelled message —
+//!   ``connect to `<escaped_preview(context)>` was cancelled`` (or "the
+//!   current context" when `None`) (CS-H1c L2).
 
 /// Chars of a caller value echoed into an error message.
 pub const MAX_ECHO_CHARS: usize = 64;
@@ -40,10 +43,8 @@ pub fn not_connected_message(cluster_id: &str) -> String {
 /// echoed unchanged — UI fixtures depend on the exact text.
 #[must_use]
 pub fn cancelled_connect_message(context: Option<&str>) -> String {
-    // STUB (CS-H1c planner): today's raw echo, moved verbatim from
-    // `k8x-app/src/commands.rs`. The implementer escapes + caps it.
     context.map_or_else(
         || "connect to the current context was cancelled".to_owned(),
-        |c| format!("connect to `{c}` was cancelled"),
+        |c| format!("connect to `{}` was cancelled", escaped_preview(c)),
     )
 }
