@@ -23,6 +23,7 @@ import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import type { MetricsListState, PodRow, PodUsageSummary } from "../lib/api";
 import type { PodLabels } from "../lib/bindings";
 import { usageCell } from "../lib/metrics/usage";
+import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 
@@ -225,6 +226,38 @@ function UsageCells({ pod, usage }: { pod: PodRow; usage: PodsUsageColumns }) {
   );
 }
 
+/**
+ * CS-06b-2a: the label cells of one row — `-L` keys first, then the
+ * `--show-labels` column. Text node + `title` attribute only (labels are
+ * untrusted cluster data, already sanitized + capped by Rust; never raw HTML).
+ */
+function LabelCells({ pod, labels }: { pod: PodRow; labels: PodsLabelColumns }) {
+  const podLabels = labels.index.get(rowKey(pod));
+  const allText = labels.showAll ? labelsText(podLabels) : null;
+  return (
+    <>
+      {labels.keys.map((key) => {
+        const text = labelValue(podLabels, key);
+        return (
+          <td
+            key={key}
+            className="px-2 py-1 text-muted"
+            data-testid={`pod-label-${pod.name}-${key}`}
+            title={text}
+          >
+            <div className="max-w-[12rem] truncate">{text}</div>
+          </td>
+        );
+      })}
+      {allText !== null && (
+        <td className="px-2 py-1 text-muted" data-testid={`pod-labels-${pod.name}`} title={allText}>
+          <div className="max-w-[16rem] truncate">{allText}</div>
+        </td>
+      )}
+    </>
+  );
+}
+
 export default function PodsTable({
   pods,
   namespace,
@@ -234,6 +267,7 @@ export default function PodsTable({
   onOpenLogs,
   rowActions,
   usage,
+  labels,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -353,6 +387,10 @@ export default function PodsTable({
   const padTop = first ? first.start : 0;
   const padBottom = lastItem ? Math.max(0, totalSize - lastItem.end) : 0;
   const columns = columnsFor(showNamespace, usage !== undefined);
+  // CS-06b-2a: label columns only when at least one is requested — absent or
+  // empty `labels` keeps the frozen CS-05/06/08a/15/17 column set.
+  const labelCols =
+    labels !== undefined && (labels.keys.length > 0 || labels.showAll) ? labels : undefined;
 
   return (
     <>
@@ -384,6 +422,23 @@ export default function PodsTable({
                   {col}
                 </th>
               ))}
+              {/* CS-06b-2a: -L key columns, then --show-labels — after Age,
+                  before the CS-15 actions column. Header = key as typed. */}
+              {labelCols?.keys.map((key) => (
+                <th
+                  key={`label-${key}`}
+                  scope="col"
+                  className="px-2 py-1.5 font-medium"
+                  title={`label ${key}`}
+                >
+                  {key}
+                </th>
+              ))}
+              {labelCols?.showAll === true && (
+                <th scope="col" className="px-2 py-1.5 font-medium">
+                  {LABELS_HEADER}
+                </th>
+              )}
               {onOpenLogs && (
                 <th scope="col" className="px-2 py-1.5 font-medium">
                   <span className="sr-only">Actions</span>
@@ -444,6 +499,7 @@ export default function PodsTable({
                     </div>
                   </td>
                   <td className="px-2 py-1 text-faint">{formatAge(pod.ageSecs)}</td>
+                  {labelCols !== undefined && <LabelCells pod={pod} labels={labelCols} />}
                   {onOpenLogs && (
                     <td className="px-2 py-1">
                       <button
