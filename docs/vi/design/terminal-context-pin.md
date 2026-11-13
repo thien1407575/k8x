@@ -28,7 +28,7 @@ Nguồn: DECISIONS #35 (sửa sau security review 2026-11-13). Reviewer đã ki�
    - Dùng thư mục local per-user của app (Windows: `%LOCALAPPDATA%`, không Roaming; Linux: ưu tiên `XDG_RUNTIME_DIR`; không dùng `/tmp` dùng chung).
    - Quyền 0700, kiểm owner, kiểm bằng `symlink_metadata` (không phải symlink).
    - File tạo bằng `create_new(true)`, mode 0600 đặt ngay lúc open (không chmod sau), tên theo session id, ghi qua handle đó, không mở lại theo path để ghi.
-   - Windows: chọn (a) dựa vào ACL kế thừa của profile và có test kiểm, hoặc (b) gọi `icacls` với mảng args. Không dùng `unsafe`, không thêm dependency.
+   - Windows: dựa vào ACL kế thừa của profile `%LOCALAPPDATA%` (owner/SYSTEM/Administrators) **và có test kiểm ACL** (DECISIONS #35). Không dùng `unsafe`, không thêm dependency.
 5. **Dọn dẹp:**
    - Thư mục con per-instance có lock "còn sống". Sweep lúc khởi động chỉ xoá thư mục của instance đã chết: file thường và `*.lock` (client-go tạo `<file>.lock`), không theo symlink, không đệ quy.
    - Khi session kết thúc, chỉ xoá overlay sau khi cây process của pty đã thoát.
