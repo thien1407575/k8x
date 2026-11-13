@@ -66,15 +66,15 @@ export CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUIL
 - [x] 10. Evidence EVD-cs-17-1 vào `openspec/changes/cs-17-pod-metrics/evidence/`
 - [x] 11. Rebase lên integration (CS-08a/08b-1/06b-1/13a-1/H1/H1c) — branch fast-forward tới `9d03055`; UI 570/570 xanh trước `[red]` B.
 - [x] 12. **(Bước B)** Planner: acceptance test UI Bước B (6 file, 81 test — design.md §Test strategy) + stub + chốt Allowed files B — commit `[red]` riêng
-- [ ] 12b. **(Gate B)** Designer: addendum `ui-ux.md` Bước B → Claude `design-review.md` gate B APPROVED khớp SHA (trước khi code)
-- [ ] 13. **(Bước B, theo thứ tự — mỗi bước xanh trước bước sau)**
-  - 13.1 `listScope.ts` → `pnpm -C ui exec vitest run src/lib/metrics/listScope.test.ts` (7/7)
-  - 13.2 `usePodUsageList.ts` → `pnpm -C ui exec vitest run src/lib/metrics/usePodUsageList.test.tsx` (18/18)
-  - 13.3 `PodsTable.tsx` cột usage → `pnpm -C ui exec vitest run src/components/PodsTable` (mới 13/13 + CS-05/06/08a/15 không đổi)
-  - 13.4 `PodsUsageTable.tsx` → `pnpm -C ui exec vitest run src/components/PodsUsageTable.test.tsx` (16/16)
-  - 13.5 `InspectorUsage.tsx` → `pnpm -C ui exec vitest run src/components/inspector` (mới 21/21 + CS-08a/08b-1/H1/H1c không đổi)
-  - 13.6 `App.tsx` wiring → `pnpm -C ui exec vitest run src/App` (mới 6/6 + mọi `App*.test.tsx` không đổi)
-- [ ] 14. **(Bước B)** `just ui-check` · `BASE_REF=<integration> just guard` · `security-reviewer` (DOM, polling) · EVD-cs-17-2 (log tự động; GUI EVD-cs-17-2/3 **deferred — DECISIONS #32**)
+- [x] 12b. **(Gate B)** Designer: addendum `ui-ux.md` Bước B → Claude `design-review.md` gate B APPROVED khớp SHA (trước khi code) — APPROVED @ `1da0f13`, Reviewed-Commit `47aaa6b` khớp SHA commit cuối chạm `ui-ux.md`/`feature.md`; code Bước B bắt đầu sau gate (`bdb4057`)
+- [x] 13. **(Bước B, theo thứ tự — mỗi bước xanh trước bước sau)** — ĐẠT: cả 6 layer xanh riêng trước khi sang layer kế; full vitest 651/651 (EVD-cs-17-2)
+  - 13.1 `listScope.ts` → `pnpm -C ui exec vitest run src/lib/metrics/listScope.test.ts` (7/7) — xanh 7/7
+  - 13.2 `usePodUsageList.ts` → `pnpm -C ui exec vitest run src/lib/metrics/usePodUsageList.test.tsx` (18/18) — xanh 18/18
+  - 13.3 `PodsTable.tsx` cột usage → `pnpm -C ui exec vitest run src/components/PodsTable` (mới 13/13 + CS-05/06/08a/15 không đổi) — xanh: cả nhóm PodsTable 36/36 (13 mới + 23 cũ)
+  - 13.4 `PodsUsageTable.tsx` → `pnpm -C ui exec vitest run src/components/PodsUsageTable.test.tsx` (16/16) — xanh 16/16
+  - 13.5 `InspectorUsage.tsx` → `pnpm -C ui exec vitest run src/components/inspector` (mới 21/21 + CS-08a/08b-1/H1/H1c không đổi) — xanh: cả nhóm inspector 52/52 (21 mới + 31 cũ, gồm InspectorEvents)
+  - 13.6 `App.tsx` wiring → `pnpm -C ui exec vitest run src/App` (mới 6/6 + mọi `App*.test.tsx` không đổi) — xanh: cả nhóm App 68/68 (6 mới + 62 cũ)
+- [ ] 14. **(Bước B)** `just ui-check` · `BASE_REF=<integration> just guard` · `security-reviewer` (DOM, polling) · EVD-cs-17-2 (log tự động; GUI EVD-cs-17-2/3 **deferred — DECISIONS #32**) — ui-check + guard + EVD-cs-17-2 XONG @ `bdb4057` (zoneA=0, test-integrity OK); **security-review độc lập CHỜ Claude** (self-assessment implementer: `security-review-stepB.md` — không thay thế review độc lập)
 
 ## Verification
 
@@ -131,13 +131,13 @@ Tổng: **Rust 252 test (32 đỏ)** · **UI 316 test (28 đỏ)** — đo sau `
 | `ui/src/App.usage.test.tsx` | 6 | đỏ 6 |
 | UI cũ | 570 | xanh, phải giữ xanh (stub không đổi hành vi) |
 
-Tổng UI: **651 test (76 đỏ)**. Mục tiêu Bước B: **UI 651/651**. Rust không đổi ở Bước B (không chạm crate; số đo cuối của Bước A + CS-H1/H1c giữ nguyên — implementer chạy `just check` để xác nhận không hồi quy).
+Tổng UI: **651 test (76 đỏ)**. Mục tiêu Bước B: **UI 651/651**. Rust không đổi ở Bước B (không chạm crate; số đo cuối của Bước A + CS-H1/H1c giữ nguyên — implementer chạy `just check` để xác nhận không hồi quy). **Kết quả Bước B (2026-11-13, HEAD `bdb4057`): UI 651/651 — ĐẠT (81 mới + 570 cũ, không sửa test); `just check` Rust 434/434 (1 leaky có sẵn) — không hồi quy; `just ui-check` + guard xanh (zoneA=0, test-integrity OK); xem EVD-cs-17-2.**
 
 ## Definition of Done (Bước B)
 
-- [ ] Gate B: addendum `ui-ux.md` + `design-review.md` gate B APPROVED khớp SHA trước khi code
-- [ ] Inspector: section Usage (usage | request | limit | % req | % lim, CPU + memory working set, sidecar `(sidecar)`, `Pod total`), nhãn `metrics-server · <w>s window · <age> ago` có tick, `—` + `reasonLabel — hint` khi không có mẫu, ghi chú cắt; nạp sau describe, Refresh chung, 1 in-flight + gộp, StrictMode-safe, không tự refresh
-- [ ] Bảng pods: cột `CPU (metrics-server)` / `MEM (metrics-server)` sau `Restarts` khi list từng `available` trong scope; ẩn + 1 notice (Dismiss theo scope) khi chưa từng available; ghi chú cắt; không sort theo usage (S3)
-- [ ] Polling: `RefreshGate` (15 s auto chỉ khi bảng hiển thị + document visible, 1 s thủ công qua `r`/Refresh, không chồng, dispose khi unmount/đổi scope/args null), kết quả muộn bị bỏ, reject → hint tĩnh
-- [ ] App: chỉ 3 thay đổi đã chốt; mọi test cũ xanh **không sửa**; UI 651/651; `just ui-check` + guard xanh (zoneA = 0, test-integrity OK)
-- [ ] `security-reviewer` (DOM text-only, polling, không rò text lỗi); EVD-cs-17-2 (log tự động); GUI EVD deferred (DECISIONS #32)
+- [x] Gate B: addendum `ui-ux.md` + `design-review.md` gate B APPROVED khớp SHA trước khi code (`1da0f13`, Reviewed-Commit `47aaa6b` khớp)
+- [x] Inspector: section Usage (usage | request | limit | % req | % lim, CPU + memory working set, sidecar `(sidecar)`, `Pod total`), nhãn `metrics-server · <w>s window · <age> ago` có tick, `—` + `reasonLabel — hint` khi không có mẫu, ghi chú cắt; nạp sau describe, Refresh chung, 1 in-flight + gộp, StrictMode-safe, không tự refresh (21/21 test mới + 31 cũ nhóm inspector xanh — EVD-cs-17-2)
+- [x] Bảng pods: cột `CPU (metrics-server)` / `MEM (metrics-server)` sau `Restarts` khi list từng `available` trong scope; ẩn + 1 notice (Dismiss theo scope) khi chưa từng available; ghi chú cắt; không sort theo usage (S3) (13/13 + 16/16 test mới, 23 cũ PodsTable xanh — EVD-cs-17-2)
+- [x] Polling: `RefreshGate` (15 s auto chỉ khi bảng hiển thị + document visible, 1 s thủ công qua `r`/Refresh, không chồng, dispose khi unmount/đổi scope/args null), kết quả muộn bị bỏ, reject → hint tĩnh (18/18 test hook xanh — EVD-cs-17-2)
+- [x] App: chỉ 3 thay đổi đã chốt; mọi test cũ xanh **không sửa**; UI 651/651; `just ui-check` + guard xanh (zoneA = 0, test-integrity OK) (@ `bdb4057` — EVD-cs-17-2)
+- [ ] `security-reviewer` (DOM text-only, polling, không rò text lỗi); EVD-cs-17-2 (log tự động); GUI EVD deferred (DECISIONS #32) — EVD-cs-17-2 XONG (log tự động, GUI deferred #32); **review độc lập CHỜ Claude** (self-assessment implementer: `security-review-stepB.md` — không thay thế review độc lập, precedent Bước A)

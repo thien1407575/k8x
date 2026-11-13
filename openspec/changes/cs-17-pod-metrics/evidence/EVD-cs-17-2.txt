@@ -1,0 +1,83 @@
+# EVD-cs-17-2 — CS-17 Bước B: gates tự động (UI-only — không chạm Rust)
+# Captured: 2026-11-13 · Windows 11 · branch ai/oc/cs-17-pod-metrics @ bdb4057 (HEAD [green] Bước B)
+# Env (just check): CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=4
+# Log đầy đủ: .tmp/evd/{ui-check,check,guard}.log (trích nguyên văn dòng chính).
+# GUI EVD-cs-17-2/3: deferred theo DECISIONS #32 — thay bằng evidence tự động này
+# (design.md §Evidence plan). Bước B không chạm Rust ⇒ không yêu cầu `just it`
+# (integration kind thật của Bước A: EVD-cs-17-1).
+# Mỗi layer 13.1→13.6 chạy xanh riêng trước khi sang layer kế (tasks.md); số đo
+# cuối cùng là full vitest trong `just ui-check` dưới đây — không sửa test nào.
+
+$ pnpm -C ui exec vitest run   (trong just ui-check — 81 test Bước B + 570 test cũ)
+ ✓ src/lib/metrics/listScope.test.ts (7 tests) 7ms                    # 13.1 — 7/7
+ ✓ src/lib/metrics/usePodUsageList.test.tsx (18 tests) 107ms          # 13.2 — 18/18
+ ✓ src/components/PodsTable.usage.test.tsx (13 tests) 420ms           # 13.3 — mới 13/13
+ ✓ src/components/PodsTable.test.tsx (4 tests) 146ms                  # cũ giữ xanh
+ ✓ src/components/PodsTable.select.test.tsx (12 tests) 579ms          # cũ giữ xanh
+ ✓ src/components/PodsTable.live.test.tsx (4 tests) 393ms             # cũ giữ xanh
+ ✓ src/components/PodsTable.logs.test.tsx (3 tests) 301ms             # cũ giữ xanh
+ ✓ src/components/PodsUsageTable.test.tsx (16 tests) 753ms            # 13.4 — 16/16
+ ✓ src/components/inspector/InspectorView.usage.test.tsx (21 tests) 1563ms  # 13.5 — mới 21/21
+ ✓ src/components/inspector/InspectorView.test.tsx (14 tests) 724ms   # cũ giữ xanh
+ ✓ src/components/inspector/InspectorView.events.test.tsx (12 tests) 981ms  # cũ giữ xanh
+ ✓ src/components/inspector/InspectorEvents.inflight.test.tsx (2 tests) 539ms    # cũ giữ xanh
+ ✓ src/components/inspector/InspectorEvents.strictmode.test.tsx (3 tests) 146ms  # cũ giữ xanh
+ ✓ src/App.usage.test.tsx (6 tests) 1357ms                            # 13.6 — mới 6/6
+ ✓ src/App.test.tsx (4 tests) 387ms                                   # cũ giữ xanh
+ ✓ src/App.shell.test.tsx (14 tests) 2899ms                           # cũ giữ xanh
+ ✓ src/App.shell.hardening.test.tsx (4 tests) 1386ms                  # cũ giữ xanh
+ ✓ src/App.inspector.test.tsx (8 tests) 1529ms                        # cũ giữ xanh
+ ✓ src/App.live.test.tsx (12 tests) 1901ms                            # cũ giữ xanh
+ ✓ src/App.logs.test.tsx (7 tests) 2244ms                             # cũ giữ xanh
+ ✓ src/App.kubectl.test.tsx (4 tests) 753ms                           # cũ giữ xanh
+ ✓ src/App.authwait.test.tsx (9 tests) 880ms                          # cũ giữ xanh
+ Test Files  66 passed (66)
+      Tests  651 passed (651)
+   Duration  26.54s
+exit=0
+# Mục tiêu Bước B ĐẠT: UI 651/651 (81 mới + 570 cũ, không sửa test chấp nhận).
+# Nhóm cũ: PodsTable 23/23 · inspector 31/31 (gồm InspectorEvents) · App 62/62.
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+$ eslint .
+pnpm -C ui test --run
+$ vitest --run
+ Test Files  66 passed (66)
+      Tests  651 passed (651)
+exit=0
+
+$ just check   (Bước B không chạm Rust — chạy xác nhận không hồi quy trên base integration hiện tại)
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-17\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.95s
+cargo nextest run --workspace --locked
+     Summary [   7.154s] 434 tests run: 434 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+# "1 leaky" là marker có sẵn (Bước A cũng vậy — EVD-cs-17-1); 434/434 = không hồi quy.
+# Base integration đã thêm test sau Bước A (286 tại d3829c1); Bước B không chạm crate nào.
+
+$ BASE_REF=ai/cc/p1-integration just guard
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/oc/cs-17-pod-metrics base=ai/cc/p1-integration changed=19 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+exit=0
+# zoneA=0, zoneB=0 (Bước B chỉ Zone C); 0 manifest đổi — không dependency mới;
+# không finding "manifest dependency"; acceptance tests không bị sửa.
+
+$ git diff --exit-code ui/src/lib/bindings.ts   (sau just check đã regen)
+BINDINGS-NO-DRIFT
+exit=0
+# Working copy chỉ có warning CRLF (autocrlf) — nội dung khớp HEAD; KHÔNG commit bindings.ts.
+
+# security-reviewer Bước B (tasks.md 14): review độc lập (DOM, polling) — CHỜ Claude
+# (precedent Bước A: review độc lập, không phải implementer tự review).
+# Self-assessment của implementer (KHÔNG thay thế review độc lập): security-review-stepB.md.
+# Gate B: design-review.md APPROVED @ 1da0f13, Reviewed-Commit 47aaa6b khớp SHA
+# commit cuối chạm ui-ux.md/feature.md — code Bước B bắt đầu sau gate (bdb4057).
