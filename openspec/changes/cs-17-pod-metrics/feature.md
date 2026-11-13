@@ -1,9 +1,9 @@
 # cs-17-pod-metrics — Feature description
 
 - Surfaces: UI (2 request/response IPC commands + pure display helpers; **no CLI surface** in this change)
-- Depends on: Step A builds on base `ai/cc/p1-integration` @ `389acea` (CS-01..06, CS-15, CS-18a, CS-18b — design.md header). Step B (inspector/table wiring, **not this gate**) additionally depends on CS-08a and CS-06b-1, which are not on the base yet (proposal.md §Why).
-- Source of truth: `proposal.md`, `design.md` (frozen interfaces — immutable), `tasks.md`, `specs/pod-usage/spec.md`; tests: `crates/k8x-kube/tests/pod_metrics.rs` (32 tests), `crates/k8x-core/tests/wire_metrics.rs` (9), `ui/src/lib/metrics/usage.test.ts` (23), `ui/src/lib/api.metrics.test.ts` (6) — all committed in `621d5a9` + `221006b` ([red]); fixture `ui/src/lib/metrics/fixtures.ts` (READ-ONLY). Stub contracts: module doc of `crates/k8x-kube/src/metrics.rs`, doc comments of `crates/k8x-app/src/metrics.rs`, header of `ui/src/lib/metrics/usage.ts`, CS-17 doc comments in `ui/src/lib/api.ts`.
-- **Gate scope: A only** (design.md Q8, architect ruling): Rust `k8x-kube/src/metrics.rs` + `k8x-app/src/metrics.rs`, pure UI lib `ui/src/lib/metrics/usage.ts`, adapters `api.podUsage`/`podUsageList`, `RefreshGate` pacing, and the copy already pinned by tests. Step B is designed later as a `ui-ux.md` addendum after CS-08a merges (tasks.md steps 11–14).
+- Depends on: Step A built on base `ai/cc/p1-integration` @ `389acea` (CS-01..06, CS-15, CS-18a, CS-18b — design.md header). Step B builds on integration `9d03055` (CS-17 A, CS-08a, CS-08b-1, CS-06b-1, CS-13a-1, CS-H1 + CS-H1c — design.md §Bước B); the rebase is done (tasks.md step 11), so the former CS-08a/CS-06b-1 dependency (proposal.md §Why) is satisfied.
+- Source of truth: `proposal.md`, `design.md` (frozen interfaces — immutable), `tasks.md`, `specs/pod-usage/spec.md`; tests: `crates/k8x-kube/tests/pod_metrics.rs` (32 tests), `crates/k8x-core/tests/wire_metrics.rs` (9), `ui/src/lib/metrics/usage.test.ts` (23), `ui/src/lib/api.metrics.test.ts` (6) — all committed in `621d5a9` + `221006b` ([red]); fixture `ui/src/lib/metrics/fixtures.ts` (READ-ONLY). Stub contracts: module doc of `crates/k8x-kube/src/metrics.rs`, doc comments of `crates/k8x-app/src/metrics.rs`, header of `ui/src/lib/metrics/usage.ts`, CS-17 doc comments in `ui/src/lib/api.ts`. **Step B (addendum)** tests: `ui/src/lib/metrics/listScope.test.ts` (7), `ui/src/lib/metrics/usePodUsageList.test.tsx` (18), `ui/src/components/PodsTable.usage.test.tsx` (13), `ui/src/components/PodsUsageTable.test.tsx` (16), `ui/src/components/inspector/InspectorView.usage.test.tsx` (21), `ui/src/App.usage.test.tsx` (6) — 81 tests committed in `ee803fe` ([red]; 76 red, 5 green anti-regression guards) + timing fix `b5ec78b` (count unchanged); Step B stub contracts: headers of `ui/src/lib/metrics/listScope.ts`, `ui/src/lib/metrics/usePodUsageList.ts`, `ui/src/components/PodsTable.tsx` (usage section), `ui/src/components/PodsUsageTable.tsx`, `ui/src/components/inspector/InspectorUsage.tsx`, `ui/src/components/inspector/InspectorView.tsx` (`loadUsage` prop + render slot).
+- **Gate scope: A (approved + shipped) + B addendum (this round)** (design.md Q8, architect ruling): Gate A covered Rust `k8x-kube/src/metrics.rs` + `k8x-app/src/metrics.rs`, pure UI lib `ui/src/lib/metrics/usage.ts`, adapters `api.podUsage`/`podUsageList`, `RefreshGate` pacing, and the copy pinned by tests — APPROVED at `99bf5bc` (design-review.md), implemented (tasks.md steps 2–10, EVD-cs-17-1). This extension adds **Step B** (B42–B94 below + ui-ux.md ADDENDUM): inspector Usage section, pods-table usage columns, the `usePodUsageList` poller, and App wiring — Zone C only, no new IPC. **No Step B code before Claude's Gate B `VERDICT: APPROVED` matching the new SHA** (tasks.md step 12b, DECISIONS #28).
 
 ## 1. Goal (1–3 sentences)
 
@@ -17,11 +17,11 @@ After Step A, k8x can report a pod's current CPU (millicores) and memory working
   - IPC `resource_pod_usage_list(request: PodUsageListRequest) → PodUsageList` — table payload; request `{clusterId, namespace?, allNamespaces, labelSelector?}` (design.md; `crates/k8x-core/tests/wire_metrics.rs` `list_request_deserializes_camel_case`).
   - TS adapters `podUsage(clusterId, namespace, pod)` / `podUsageList(args)` in `ui/src/lib/api.ts` (the only Tauri-touching module — DECISIONS #14, ipc-contract.md §2); bindings `commands.resourcePodUsage` / `commands.resourcePodUsageList` (`ui/src/lib/bindings.ts` lines 155/157, regenerated at [red], must not drift — tasks.md step 5).
   - Mock mode (`VITE_K8X_MOCK` / `!isTauri()`, ipc-contract.md §8.7): fixtures in `ui/src/lib/metrics/fixtures.ts`; `kind-k8x-test` has usage, `prod-eu-west` models a cluster without metrics-server (Q9 ruling; `api.metrics.test.ts`).
-- Step B entry points (inspector Usage section, optional CPU/MEM columns, App wiring) are **not part of this gate** — see ui-ux.md §9.1.
+- Step B entry points (addendum): the inspector **Usage** section (open a pod: `Enter` on a selected row — `resource.openInspector`, ui-shell.md §6.3), the `CPU (metrics-server)` / `MEM (metrics-server)` columns of the live pods table, and manual refresh via `r` (`workbench.refresh`, when `tableFocus`) / the `refresh-pods` button. No new IPC command, activity, or keybinding — layout and states: ui-ux.md ADDENDUM §B.1–B.4; code gated by tasks.md step 12b.
 
 ## 3. Behaviour (numbered, testable)
 
-All 70 committed acceptance tests map below (32 `pod_metrics.rs` + 9 `wire_metrics.rs` + 23 `usage.test.ts` + 6 `api.metrics.test.ts`). Test names are exact; UI tests are `describe › it`.
+All 70 Step A acceptance tests map below (32 `pod_metrics.rs` + 9 `wire_metrics.rs` + 23 `usage.test.ts` + 6 `api.metrics.test.ts`); the 81 Step B tests map in B42–B94 (addendum). Test names are exact; UI tests are `describe › it`.
 
 **Rust — pure parsing & classification (`crates/k8x-kube/src/metrics.rs`)**
 
@@ -85,6 +85,74 @@ B40. Given mock mode, when `podUsageList` is called, then `prod-eu-west` (in `MO
 
 B41. Given the kind test cluster, when `just it "-E 'binary(pod_metrics)'"` runs, then coredns rows carry spec requests 100m/70Mi; the sample is `available` (metrics-server installed) or `unavailable {metricsApiUnavailable | podTooNew}` (default kind has none); a list `unavailable` state is always `metricsApiUnavailable`. → test: `e2e_coredns_usage_has_spec_requests_and_a_labelled_sample_state`; evidence: **EVD-cs-17-1** (design.md §Evidence plan).
 
+**Step B — scope & poller (addendum; `ui/src/lib/metrics/listScope.ts`, `usePodUsageList.ts`)**
+
+B42. Given live pods watch args, when `usageListArgsOf` maps them, then `clusterId`/`allNamespaces` pass through; `namespace = watch.namespace ?? null` but always `null` when `allNamespaces` (Rust rejects both); `labelSelector` passes through, empty string → `null`; `fieldSelector`/`allowLarge` are dropped (metrics.k8s.io has no field selector; extra items are harmless — the table indexes by key). → test: `listScope.test.ts › usageListArgsOf` (4 its: `maps a namespaced watch to the same namespace`, `an all-namespaces watch never sends a namespace`, `no namespace and not all-namespaces → null (connection default)`, `passes the label selector, drops the field selector; empty selector → null`).
+B43. Given usage list args, when `usageScopeKey` runs, then equal content → equal key (fresh objects), every one of the 4 fields takes part in the identity, and separators inside values cannot forge a collision (`namespace "a" + selector "b"` ≠ `namespace "a\0b" + null selector`). The poller restarts (dispose + fresh `RefreshGate`) when the key changes. → test: `listScope.test.ts › usageScopeKey` (3 its: `equal content → equal key (fresh objects)`, `every field takes part in the identity`, `is not fooled by separators inside values`).
+B44. Given `args === null`, when `usePodUsageList` mounts, then no call and view = `IDLE_USAGE_VIEW`; given args, then exactly one immediate load with those args (state/index/itemCount/receivedAt/everAvailable populated); an equal-content args object on re-render does not reload (scope identity = `usageScopeKey`, not object reference). → test: `usePodUsageList.test.tsx › usePodUsageList — loading › args === null → idle: no call`, `› mount → exactly one immediate load with the scope args`, `› an equal-content args object on re-render does not reload`.
+B45. Given a list result, when surfaced, then `truncated` and `itemCount = items.length` pass through, and `receivedAt` is the time the result arrived (`Date.now()` at settle, not at start). → test: `usePodUsageList.test.tsx › usePodUsageList — loading › surfaces the truncated flag`; `› usePodUsageList — results › receivedAt is the time the result arrived`.
+B46. Given a mounted poller, when ticks run (`USAGE_TICK_MS` = 1000), then no second load before 15 s from the previous **start** and one per floor interval after; no automatic load while `document.visibilityState === "hidden"`, resuming on the next tick after visible; polling continues while the list is `unavailable` (Q11 ruling — an installed metrics-server lights the columns up without a reconnect). → test: `usePodUsageList.test.tsx › usePodUsageList — automatic refresh (15 s floor) › no second load before 15 s; one more once the floor has passed`, `› no automatic load while the document is hidden; resumes when visible`, `› keeps polling while the list is unavailable (Q11)`.
+B47. Given a load in flight, when ticks fire, then never a second concurrent load; after it settles the next tick may load. → test: `usePodUsageList.test.tsx › usePodUsageList — automatic refresh (15 s floor) › never a second concurrent load while one is in flight`.
+B48. Given a `refreshToken` change, when manual refresh runs, then it loads again but not within 1 s of the previous start (`MANUAL_REFRESH_MIN_MS`); a token change while a load is in flight is **dropped — never queued** (no follow-up after settle); manual refresh works while the document is hidden. → test: `usePodUsageList.test.tsx › usePodUsageList — manual refresh (r / Refresh) › a token change loads again, but not within 1 s of the previous start`, `› a token change while a load is in flight is dropped — never queued`, `› manual refresh works while the document is hidden`.
+B49. Given an `available` result, when later results arrive, then `everAvailable` latches `true` for the scope (a later `unavailable` keeps it, index empties); a scope change resets it to `false`. → test: `usePodUsageList.test.tsx › usePodUsageList — results › everAvailable latches for the scope; a later unavailable result keeps it`; `› usePodUsageList — scope changes and teardown › everAvailable resets on a scope change`.
+B50. Given `podUsageList` rejects (`IpcError`), when the result is surfaced, then `state = {state:"unavailable", reason:"error", hint: USAGE_LIST_ERROR_HINT}` (`press r to retry — check the cluster connection`), index empty, `itemCount` 0, `receivedAt` set — the error text itself is **never** shown (marker absent from the serialized state). → test: `usePodUsageList.test.tsx › usePodUsageList — results › a rejection becomes unavailable/error with the static hint — never the error text`.
+B51. Given a scope change, when the new args arrive, then the old gate is disposed, the view resets, one load starts immediately with the new args, and the old scope's late result is dropped (state stays `null` until the new result). → test: `usePodUsageList.test.tsx › usePodUsageList — scope changes and teardown › a new scope resets the view, loads immediately, and drops the old scope's late result`.
+B52. Given `args → null` or unmount, when teardown runs, then polling stops (gate disposed, tick cleared), the view returns to idle (`args null`), and a pending result after unmount is dropped without a console error. → test: `usePodUsageList.test.tsx › usePodUsageList — scope changes and teardown › args → null stops polling and returns to idle`, `› unmount stops polling; a pending result after unmount is dropped`.
+
+**Step B — pods table columns (addendum; `ui/src/components/PodsTable.tsx`)**
+
+B53. Given no `usage` prop, when `PodsTable` renders, then the columns are exactly the frozen set `Status · Name · Ready · Restarts · Node · IP · Age` and no usage cells exist (CS-05/06/08a/15 behaviour unchanged). → test: `PodsTable.usage.test.tsx › PodsTable usage columns — presence › absent \`usage\` → frozen columns only (no usage cells)`.
+B54. Given `usage`, when rendered, then `CPU (metrics-server)` / `MEM (metrics-server)` sit right after `Restarts` (before `Node`); each `th` carries `title` = `Current CPU usage · source: metrics-server` / `Current memory working set · source: metrics-server`; `Namespace` stays after `Name` and `Actions` last; every row has one cell per header (cells 4/5 = `pod-cpu-<name>` / `pod-mem-<name>`). → test: `PodsTable.usage.test.tsx › PodsTable usage columns — presence › given \`usage\` → CPU / MEM columns right after Restarts, header names the source`, `› keeps the Namespace column (after Name) and the Actions column (last)`, `› every row has one cell per header (cells line up)`.
+B55. Given any list/sample state, when a usage cell renders, then it is exactly `usageCell(index.get(rowKey(pod)), kind, state, elapsedMs)` — `text` as text node, `title` as attribute: available → value + tooltip with source, window and live age (`140m · metrics-server · 30s window · 17s ago` at elapsedMs 5000; memory adds `working set`); no item → `—` / `no sample for this pod`; item unavailable → `—` / `<reasonLabel> — <hint>`; `state null` → `—` / `metrics not loaded`; list unavailable → every cell `—` with the list reason (e.g. `no permission for metrics.k8s.io — grant get/list on pods.metrics.k8s.io (RBAC)`). → test: `PodsTable.usage.test.tsx › PodsTable usage columns — cells (usageCell)` (6 its: `available sample → value + tooltip with source, window and live age`, `a pod without a sample → — with 'no sample for this pod' (never 0)`, `a pod whose sample is unavailable → — with reason — hint`, `state null (not loaded yet) → — 'metrics not loaded'`, `list unavailable → every cell — with the list reason`, `matches usageCell for every row and kind`).
+B56. Given a same-named pod in another namespace, when joined, then the key is `namespace/name` — the other pod has no sample (`—` / `no sample for this pod`). → test: `PodsTable.usage.test.tsx › PodsTable usage columns — cells (usageCell) › joins by namespace/name — a same-named pod in another namespace has no sample`.
+B57. Given `cpuMillis = 0` with `memoryBytes = null`, when rendered, then the real zero stays a number (`0m`) and the missing figure is `—` — never `0` (DECISIONS #30). → test: `PodsTable.usage.test.tsx › PodsTable usage columns — cells (usageCell) › a real zero stays a number (0m), a missing one is —`.
+B58. Given an untrusted hint (`<img src=x onerror=alert(1)>`), when rendered, then it stays inert text in the `title` attribute — no markup element is created. → test: `PodsTable.usage.test.tsx › PodsTable usage columns — cells (usageCell) › untrusted hint text stays inert (text + title only, no markup)`.
+
+**Step B — wrapper (addendum; `ui/src/components/PodsUsageTable.tsx`)**
+
+B59. Given the first load still pending, when rendered, then the table shows without usage columns and without a notice; `load` was called once with `usageArgs`. → test: `PodsUsageTable.test.tsx › PodsUsageTable — columns › no columns and no notice before the first result`.
+B60. Given an `available` result, when rendered, then the CPU/MEM columns show values (`140m` / `176Mi`) and no notice; the tooltip age follows the time since the list arrived (`elapsedMs = max(0, Date.now() − receivedAt)`, recomputed each render — 12s → 17s after 5 s). → test: `PodsUsageTable.test.tsx › PodsUsageTable — columns › available → CPU/MEM columns with values; no notice`, `› the tooltip age follows the time since the list arrived`.
+B61. Given columns already shown (`everAvailable`), when a later refresh is `unavailable`, then the columns **stay** for this scope — cells `—` with `<reasonLabel> — <hint>` in the tooltip, no notice (no flicker; Q7 latch). → test: `PodsUsageTable.test.tsx › PodsUsageTable — columns › columns stay once shown: a later unavailable refresh shows — + reason, no notice`.
+B62. Given any other `PodsTable` prop (e.g. `onOpenLogs`), when wrapped, then it passes through unchanged (Actions column renders). → test: `PodsUsageTable.test.tsx › PodsUsageTable — columns › passes PodsTable props through (Actions column)`.
+B63. Given the scope has **never** been `available` and the state is `unavailable`, when rendered, then both columns are hidden and one notice `pods-usage-notice` (`role="status"`) shows `<reasonLabel(reason)> — <hint>` — never two columns of `—` (Q7 ruling). → test: `PodsUsageTable.test.tsx › PodsUsageTable — no metrics-server (ruling Q7) › never available → columns hidden + one notice (reason — hint)`.
+B64. Given the notice, when `pods-usage-notice-dismiss` ("Dismiss") is clicked, then it hides for the **current scope** (`usageScopeKey`), also across later polls; a new scope shows it again when still applicable (Q10 ruling). → test: `PodsUsageTable.test.tsx › PodsUsageTable — no metrics-server (ruling Q7) › Dismiss hides the notice for this scope, also across later polls`, `› a new scope shows the notice again`.
+B65. Given a dismissed/hidden state, when a later poll returns `available` (metrics-server installed), then the columns appear and the notice goes away — no reconnect needed (Q11). → test: `PodsUsageTable.test.tsx › PodsUsageTable — no metrics-server (ruling Q7) › metrics-server appears later → columns appear, notice goes away`.
+B66. Given the list call rejects, when rendered, then the notice shows the static copy `metrics request failed — press r to retry — check the cluster connection`; the error text never reaches the DOM (marker absent from `document.body`); columns stay hidden. → test: `PodsUsageTable.test.tsx › PodsUsageTable — no metrics-server (ruling Q7) › a rejected list call → notice with the static error copy, never the error text`.
+B67. Given an untrusted notice hint, when rendered, then it is inert text (no `img` element; the raw string visible as text). → test: `PodsUsageTable.test.tsx › PodsUsageTable — no metrics-server (ruling Q7) › notice hint is inert text`.
+B68. Given `truncated` with columns shown, when rendered, then `pods-usage-truncated` (`role="status"`) reads `Usage shown for <itemCount> pods only — the metrics list was truncated.`; a complete list shows no note. → test: `PodsUsageTable.test.tsx › PodsUsageTable — truncation and refresh › truncated list → a note with the item count`, `› no truncated note for a complete list`.
+B69. Given a `usageRefreshToken` bump, when manual refresh runs, then one reload ≥1 s after the previous start; `usageArgs null` → no call, no columns; unmount stops polling. → test: `PodsUsageTable.test.tsx › PodsUsageTable — truncation and refresh › usageRefreshToken bump → manual reload (≥ 1 s after the previous start)`, `› usageArgs null → no call, no columns`, `› unmount stops polling`.
+
+**Step B — inspector Usage section (addendum; `ui/src/components/inspector/InspectorUsage.tsx`, `InspectorView.tsx`)**
+
+B70. Given the inspector opens, when describe is pending, then no usage call and no `inspector-usage` section; once the describe snapshot is shown, `loadUsage(clusterId, namespace, pod)` runs exactly once (Q12 ruling — sequential after describe, like events). → test: `InspectorView.usage.test.tsx › InspectorView usage — loading › loads usage once, only after the describe snapshot is shown`.
+B71. Given describe fails or the target is unsupported, when rendered, then 0 usage calls and no section (`inspector-error` instead). → test: `InspectorView.usage.test.tsx › InspectorView usage — loading › makes no usage call when the describe fails or the target is unsupported`.
+B72. Given the first usage load pending, when rendered, then `inspector-usage-loading` shows `Loading usage…` (`role="status"`) while the describe summary stays visible; the line disappears when the result arrives. → test: `InspectorView.usage.test.tsx › InspectorView usage — loading › shows a loading line until the first usage load resolves`.
+B73. Given `loadUsage` rejects with an `IpcError`, when rendered, then `inspector-usage-error` (`role="alert"`) shows `⚠ <errorText(err)>` (k8s → `reason — hint`, e.g. `Forbidden — check RBAC: get pods`) plus `inspector-usage-retry` ("Retry") which reloads **usage only**; the describe stays visible (no `inspector-error`); after a successful retry the error box is gone. → test: `InspectorView.usage.test.tsx › InspectorView usage — loading › a usage error shows reason — hint with its own Retry; the describe stays visible`.
+B74. Given the inspector Refresh button, when clicked, then describe AND usage reload, the previous figures stay visible meanwhile (no loading line), and the new result replaces them (available → unavailable line when the sample is gone). → test: `InspectorView.usage.test.tsx › InspectorView usage — loading › Refresh reloads describe AND usage, keeping the previous figures visible meanwhile`.
+B75. Given a usage load in flight, when Refresh is pressed 5 times, then describe reloads each time (6 calls) but usage starts no second call; after it settles exactly **one** coalesced follow-up runs (2 total) — the `InspectorEvents` in-flight cap pattern (CS-H1 §5). → test: `InspectorView.usage.test.tsx › InspectorView usage — loading › Refresh while a usage load is pending starts no second call; one coalesced follow-up`.
+B76. Given React StrictMode, when double-mounted, then the section settles with no stuck loading line and ≤2 loads (StrictMode-safe cleanup, CS-H1c L3 pattern). → test: `InspectorView.usage.test.tsx › InspectorView usage — loading › settles under React StrictMode (no stuck loading line)`.
+B77. Given the section shown, when 120 s pass, then still exactly 1 load — **no automatic usage refresh** (S2 superseded: each load also GETs the pod via `Api::get`, ipc-contract.md §20.8 residual; the inspector is a snapshot). → test: `InspectorView.usage.test.tsx › InspectorView usage — loading › no automatic usage refresh (each load also GETs the pod)`.
+B78. Given no `loadUsage` prop, when rendered, then the default `podUsage` adapter is used (App passes nothing — same pattern as `loadEvents`; fixture mode returns the pod's fixture). → test: `InspectorView.usage.test.tsx › InspectorView usage — loading › uses the fixture adapter when no loader is passed (App wiring unchanged)`.
+B79. Given usage loaded, when placed, then `<section data-testid="inspector-usage" aria-label="Usage">` with `<h3>Usage</h3>` sits right after the summary grid and before the first container card. → test: `InspectorView.usage.test.tsx › InspectorView usage — content › sits right after the summary and before the first container card`.
+B80. Given an available sample, when labelled, then `inspector-usage-source` = `sampleLabel(sample, Date.now() − receivedAt)` = `metrics-server · 30s window · 12s ago`; no unavailable line. → test: `InspectorView.usage.test.tsx › InspectorView usage — content › labels the source, window and sample age`.
+B81. Given the fixture pod (api main + envoy native sidecar), when the CPU table renders, then `inspector-usage-cpu` (caption `CPU`) has headers `Container · Usage · Request · Limit · % req · % lim` and rows: `api` = 125m/250m/500m/50%/25%; `envoy (sidecar)` = 15m/100m/—/15%/no limit; `Pod total` = 140m/350m/—/40%/no limit. → test: `InspectorView.usage.test.tsx › InspectorView usage — content › CPU table: usage | request | limit | % req | % lim per container, sidecar labelled, pod total`.
+B82. Given the same pod, when the memory table renders, then `inspector-usage-memory` (caption `Memory (working set)`): `api` = 128Mi/256Mi/512Mi/50%/25%; `envoy (sidecar)` = 48Mi/64Mi/128Mi/75%/38%; `Pod total` = 176Mi/320Mi/640Mi/55%/28%. → test: `InspectorView.usage.test.tsx › InspectorView usage — content › Memory table is the working set`.
+B83. Given container rows, when ordered, then they follow wire order with the total last (`…-cpu-api`, `…-cpu-envoy`, `…-cpu-total`). → test: `InspectorView.usage.test.tsx › InspectorView usage — content › rows follow wire order, total last`.
+B84. Given the sample unavailable (`noSample`), when rendered, then `inspector-usage-unavailable` (`role="status"`) = `<reasonLabel> — <hint>`, the source line reads `metrics-server · unavailable`, requests/limits still show, and every usage/% cell is `—` — never `0`. → test: `InspectorView.usage.test.tsx › InspectorView usage — content › no sample → reason — hint; requests/limits still shown; usage and % are — (never 0)`.
+B85. Given a container with no request/limit (`EMPTY_FIGURES`), when rendered, then the % columns spell out `no request` / `no limit` (row `app` = —/—/—/no request/no limit; same for the total). → test: `InspectorView.usage.test.tsx › InspectorView usage — content › no request / no limit are spelled out in the % columns`.
+B86. Given `truncated`, when rendered, then `inspector-usage-truncated` (`role="status"`) reads `Showing <n> containers — the pod has more; the total covers these <n> only.`; a complete list shows no note. → test: `InspectorView.usage.test.tsx › InspectorView usage — content › flags truncated container lists`, `› no truncated note when complete`.
+B87. Given an available sample shown, when time passes, then the age keeps counting (`USAGE_AGE_TICK_MS` = 1000 re-render; 12s → 17s after 5 s) — every number stays labelled with a true sample time (DECISIONS #30). → test: `InspectorView.usage.test.tsx › InspectorView usage — content › the sample age keeps counting while the section is shown`.
+B88. Given the Usage section, when rendered, then the CS-08a raw requests/limits block is unchanged (`inspector-req-api-cpu` = `250m`, `source: kube API` label) — spec and metrics sources are never mixed. → test: `InspectorView.usage.test.tsx › InspectorView usage — content › keeps the CS-08a raw requests/limits block (source: kube API) unchanged`.
+B89. Given untrusted strings (hint `<img src=x onerror=alert(1)>`, container name `<marquee>api</marquee>`), when rendered, then they are text only — no `img`/`marquee` elements. → test: `InspectorView.usage.test.tsx › InspectorView usage — content › renders untrusted strings as text only`.
+
+**Step B — App wiring (addendum; `ui/src/App.tsx`, exactly 3 changes — design.md §Bước B)**
+
+B90. Given the live pods tab active, when App renders, then `PodsUsageTable` polls `podUsageList` for exactly the live subscription's scope (`usageListArgsOf(buildArgs(liveActivity, appliedAst, false))` — pinned namespace) and the columns show values. → test: `App.usage.test.tsx › App — pods usage columns (CS-17 Step B) › polls podUsageList for the live tab's pinned namespace and shows the columns`.
+B91. Given filter changes, when the subscription scope changes, then usage follows: `-A` → `{namespace: null, allNamespaces: true}`; `-n checkout -l app=web` → `{namespace: "checkout", allNamespaces: false, labelSelector: "app=web"}`. → test: `App.usage.test.tsx › App — pods usage columns (CS-17 Step B) › follows the subscription scope: -A and -l`.
+B92. Given a cluster without metrics-server, when the pods view renders, then columns are hidden + one notice (`metrics-server not available — <hint>`); the pods rows themselves still show. → test: `App.usage.test.tsx › App — pods usage columns (CS-17 Step B) › a cluster without metrics-server: columns hidden + one notice`.
+B93. Given `r` on the grid or the `refresh-pods` button, when pressed, then `usageRefreshToken` bumps and usage reloads too (manual floor 1 s — shared `refresh` path). → test: `App.usage.test.tsx › App — pods usage columns (CS-17 Step B) › \`r\` on the grid refreshes usage too (manual floor 1 s)`, `› the Refresh button refreshes usage too`.
+B94. Given `Enter` on a selected pod, when the inspector opens, then its Usage section loads `podUsage` for that pod via the default loader (App passes none) and the total row renders. → test: `App.usage.test.tsx › App — inspector usage (CS-17 Step B) › Enter opens the inspector, whose Usage section loads podUsage for that pod`.
+
 ## 4. Flows
 
 Main flow — one pod (`resource_pod_usage`; design.md §Frozen interfaces, ipc-contract.md §17):
@@ -112,6 +180,25 @@ Alternative flows:
 - **Reconnect**: `notFound` never auto-connects; the user reconnects via the existing `cluster_connect` flow (CS-05, ipc-contract.md §6.2), then refreshes through a fresh gate.
 - **Pod GET error/timeout**: the only `Err` paths besides validation/not-connected (B21, B22) → rendered per the shell error matrix (ui-shell.md §7), not as a metrics reason.
 
+**Step B flows (addendum — layout/interaction detail: ui-ux.md ADDENDUM §B.1/§B.5):**
+
+Pods table polling (`PodsUsageTable` + `usePodUsageList`):
+
+1. App `renderPodsView` mounts `PodsUsageTable` only while the live pods tab is the active tab of its zone; otherwise `usageArgs = null` → idle, no call (B44/B69/B90).
+2. `usageListArgsOf(buildArgs(liveActivity, appliedAst, false))` derives the scope from the live subscription (B42/B91); one immediate load per scope (B44).
+3. A 1 s tick (`USAGE_TICK_MS`) calls `gate.tryStart(false)` — a new load at most every 15 s from the previous start, only while `document.visibilityState !== "hidden"` (B46); polling continues while unavailable (Q11 — B46/B65).
+4. `r` / `refresh-pods` bumps `usageRefreshToken` → `tryStart(true)`: 1 s floor, in-flight → dropped (never queued), works while hidden (B48/B93).
+5. Result → view `{state, index, receivedAt, truncated, itemCount, everAvailable}` (B45/B49); `PodsTable.usage` is passed **only when `everAvailable`** (Q7 — B60/B61/B63); cells render via `usageCell` (B55). Rejection → static `unavailable/error` view (B50) → notice (B66).
+6. Scope change → dispose old gate, reset view, immediate load, drop late results (B51); unmount / disconnect / `args null` → dispose, nothing runs afterwards (B52). No Rust task exists (ipc-contract.md §17.1).
+
+Inspector (`InspectorUsage` inside `InspectorView`):
+
+1. `Enter` on a pod row → inspector activity → describe loads (CS-08a). Describe pending / failed / unsupported target → 0 usage calls (B70/B71 — Q12).
+2. Describe snapshot shown → `InspectorUsage` mounts → `loadUsage(clusterId, namespace, pod)` once (default `podUsage` — B78); `Loading usage…` on the first load only (B72).
+3. Result → source line + CPU / Memory (working set) tables (+ unavailable line / truncated note), or error frame + Retry (B73/B80–B86). The sample age ticks every 1 s while an available sample is shown (B87).
+4. Inspector Refresh (`loadTick`) → reloads describe + events + usage; in-flight cap + exactly one coalesced follow-up; previous figures stay visible (B74/B75). Retry reloads usage only (B73). **No automatic refresh** (B77 — S2).
+5. Unmount / target change → late results dropped; StrictMode-safe (B76).
+
 ## 5. States & data
 
 | State | Trigger | What user sees / CLI prints | Exit code / IPC error |
@@ -128,6 +215,25 @@ Alternative flows:
 | error: invalid input | bad clusterId/namespace/pod/allNamespaces/labelSelector (B16, B26, B28) | message names the camelCase field; echo ≤64 chars escaped | `IpcError::Invalid` |
 | error: not connected | clusterId not in `AppState` (B30) | `cluster <id> is not connected`; no auto-connect | `IpcError::NotFound` |
 | error: pod GET | apiserver error / timeout on the pod itself (B21, B22) | code + reason + hint via `map_kube_error`; timeout reason `timeout` | `IpcError::K8s` |
+
+**Step B rendering states (addendum — ASCII wireframes: ui-ux.md ADDENDUM §B.2):**
+
+| State | Trigger | What user sees | Behaviour |
+|---|---|---|---|
+| table: loading | first result pending (`state null`, `everAvailable false`) | frozen columns, no usage cells, no notice | B59 |
+| table: available | list `available` (latched `everAvailable`) | CPU/MEM columns after Restarts; values + source/window/age tooltips | B54/B55/B60 |
+| table: never available | `!everAvailable && state unavailable` | columns hidden + `pods-usage-notice` `<reasonLabel> — <hint>` + Dismiss | B63/B64 |
+| table: notice dismissed | Dismiss clicked for this scope | no notice; polling continues; new scope → notice again if applicable | B64 |
+| table: later unavailable | `everAvailable` + unavailable refresh | columns stay; cells `—` + reason tooltip; no notice | B61 |
+| table: per-pod missing | no item / item sample unavailable (incl. `stale`) | `—` + `no sample for this pod` / `<reasonLabel> — <hint>` | B55 |
+| table: truncated | columns shown + `truncated` | `pods-usage-truncated` note with itemCount | B68 |
+| table: list rejected | `podUsageList` rejects (`IpcError`) | notice `metrics request failed — press r to retry — check the cluster connection`; never the error text | B50/B66 |
+| inspector: loading | first usage load pending | `Loading usage…` (role=status); describe stays visible | B72 |
+| inspector: available | sample `available` | Usage section: source line + 2 tables, `(sidecar)` label, `Pod total` | B79–B83 |
+| inspector: unavailable | sample unavailable (any reason, incl. `stale`) | `<reasonLabel> — <hint>` line; spec numbers kept; usage/% `—` | B84 |
+| inspector: truncated | `usage.truncated` | `Showing <n> containers — the pod has more; the total covers these <n> only.` | B86 |
+| inspector: error | `loadUsage` rejects (`IpcError`) | `⚠ <errorText(err)>` (role=alert) + Retry; describe stays visible | B73 |
+| inspector: reloading | Refresh while figures shown | previous figures stay; no loading line | B74 |
 
 ## 6. Errors & messages
 
@@ -155,6 +261,15 @@ Frozen reason labels (design.md §TypeScript; pinned by `usage.test.ts › reaso
 - `IpcError` messages: `Invalid` names the field (`clusterId`, `namespace`, `pod`, `allNamespaces`, `labelSelector`), echoes ≤64 chars `escape_default`-escaped (B28); `NotFound` = `cluster <id> is not connected` (design.md §k8x-app); `K8s` carries `code/reason/hint` from `map_kube_error` or `{Unknown, "timeout", hint}` (B21/B22) — never the server body (MARKER assertion).
 - No secrets, tokens, request bodies, or untrusted cluster text in any message (design.md §Threat model; docs/agent/00-rules.md).
 
+**Step B copy (addendum — frozen in design.md §Bước B + the stub headers; pinned by the 81 tests):**
+
+- List notice (`pods-usage-notice`, `role="status"`): `<reasonLabel(reason)> — <hint>`; on a rejected call the reason is `error` → `metrics request failed — press r to retry — check the cluster connection` (`USAGE_LIST_ERROR_HINT`, `usePodUsageList.ts`). The `IpcError` text of `podUsageList` is **never** rendered (B50/B66; tasks.md §FORBIDDEN Bước B).
+- List truncation note (`pods-usage-truncated`, `role="status"`): `Usage shown for <itemCount> pods only — the metrics list was truncated.` (B68). Dismiss button label: `Dismiss` (B64).
+- Inspector loading: `Loading usage…` (`role="status"`, first load only — B72). Error frame: `⚠ <errorText(err)>` (`role="alert"`) + `Retry` (B73). `errorText` (InspectorView.tsx, CS-08a pattern): `k8s` → `reason — hint` (static tokens from `map_kube_error`; empty hint → reason alone); other kinds → `message` verbatim (k8x's own static messages, e.g. `cluster <id> is not connected`); unrecognised → `Unexpected error`. Metrics failures never reject (they arrive as `sample unavailable`), so this frame can only carry k8x-generated text — never a server body.
+- Inspector unavailable line (`inspector-usage-unavailable`, `role="status"`): `<reasonLabel> — <hint>`; source line `metrics-server · unavailable` (B84). Truncation note (`inspector-usage-truncated`, `role="status"`): `Showing <n> containers — the pod has more; the total covers these <n> only.` (B86).
+- Table headers: `CPU (metrics-server)` / `MEM (metrics-server)`; header `title`s: `Current CPU usage · source: metrics-server` / `Current memory working set · source: metrics-server`; inspector table captions: `CPU` / `Memory (working set)`; column headers `Container · Usage · Request · Limit · % req · % lim`; row labels `<name>` / `<name> (sidecar)` / `Pod total` (B54/B81–B83).
+- Missing numbers keep the Gate A copy: `—`, `no request`, `no limit`, `metrics not loaded`, `no sample for this pod` — never `0` (B57/B85).
+
 ## 7. Security & privacy notes
 
 From design.md §Threat model (Zone B) and tasks.md §Constraints:
@@ -167,6 +282,14 @@ From design.md §Threat model (Zone B) and tasks.md §Constraints:
 - Read-only GET only; no secrets/tokens over IPC; no kubeconfig writes (DECISIONS #29); no shell-out; no new dependencies (`k8s_openapi::serde_json` re-export, existing `futures`); never log pod/namespace names, bodies, or quantities (tasks.md §Constraints).
 - Mock fixtures are synthetic, no real cluster data, no network in mock mode (fixtures.ts header; ipc-contract.md §8.7).
 
+**Step B (Zone C — design.md §Threat model Bước B):**
+
+- **Polling amplification**: `RefreshGate` 15 s auto / 1 s manual, ≤1 in flight, manual-while-in-flight dropped; auto only while the wrapper is mounted (live pods tab active) **and** the document is visible; dispose on unmount / scope change / `args null`; late results dropped (B46–B52).
+- **Inspector `GET pod` amplification**: no auto-refresh (S2 — B77); Refresh coalesces to 1 call + 1 follow-up (B75). Residual: the pod GET inside `pod_usage` still goes through `Api::get` (ipc-contract.md §20.8) — recorded follow-up; Step B does not increase its frequency.
+- **DOM**: text nodes + `title` attributes only; `dangerouslySetInnerHTML` forbidden (ESLint); inert-hint tests B58/B67/B89; list rejection → static hint, the marker never renders (B50/B66).
+- **Step A security findings are closed on the integration base before Step B** (design.md §Bước B, checked against `9d03055`): M1 → CS-H1c-1 (`Client::send` + 64 KiB error-body cap); M2 → CS-H1a (bounded `SeqAccess` + `IgnoredAny`, `MAX_LIST_SAMPLE_CONTAINERS`); L1/L2/L3 → CS-H1a (`response_hardening.rs`); L4 → `Number.isFinite` in `usage.ts`; L5 → `escaped_preview`; L6 → CS-H1 slow-loris test.
+- **Missing numbers**: `null` → `—` / `no request` / `no limit`; a real `0` stays `0m` (B57/B85; DECISIONS #30).
+
 ## 8. Out of scope
 
 Implementer must not build these in Step A (tasks.md §Allowed/§FORBIDDEN; design.md):
@@ -177,9 +300,18 @@ Implementer must not build these in Step A (tasks.md §Allowed/§FORBIDDEN; desi
 - **Shared capped GET helper / kube tracing filter** for the residual body-logging risk — separate follow-up (Q5 ruling).
 - No CLI commands, no events, no long-lived Rust tasks, no settings, no capability/Zone A changes, no new dependencies, no write verbs, no `dangerouslySetInnerHTML`.
 
+**Step B (addendum — tasks.md §Allowed/§FORBIDDEN Bước B; design.md §Superseded):** the implementer must not build:
+
+- **Sort by usage** (S3): `ui/src/lib/filter/**` is READ-ONLY — CS-06b-1 sort is a whitelist of `kubectl get` JSONPaths over `PodRow` fields; usage has no such path (only `kubectl top --sort-by`), and adding one would break "Copy as kubectl". Header-click sort = CS-06b-2 follow-up.
+- **User column show/hide or resize** (S1): the CS-06b-1 column mechanism does not exist (it only filters by column; resize/hide = CS-06b-2, ui-shell.md §15.6). Visibility here is solely the `usage` prop + the Q7 `everAvailable` rule.
+- **Inspector auto-refresh** (S2) — the inspector is a snapshot: load on mount + shared Refresh only.
+- **request/limit in table-cell tooltips** (Q3 — follow-up); **Prometheus** history/throttling (P2).
+- New IPC commands/bindings, new dependencies, any Rust change, Zone A, `ui/src/index.css`, `InspectorEvents.tsx`, or any file outside tasks.md §Allowed files Bước B; App gets **exactly** the 3 frozen changes (import; `usageRefreshToken` state + bump in `refresh`; `PodsTable` → `PodsUsageTable` in `renderPodsView`).
+- Rendering the `IpcError` text of `podUsageList` (static hint only).
+
 ## 9. Spec conflicts / open questions
 
-**No unresolved conflicts.** proposal.md, design.md (frozen interfaces), specs/pod-usage/spec.md and all 70 committed acceptance tests agree; every B-item above maps to a test or an evidence ID. The questions Q1–Q9 listed as open in design.md §"Câu hỏi mở cho architect" are **resolved by architect ruling (Claude, 2026-11-12 review round)** — recorded here for traceability, not blockers:
+**No unresolved conflicts.** proposal.md, design.md (frozen interfaces), specs/pod-usage/spec.md and all 70 Step A + 81 Step B committed acceptance tests agree; every B-item above maps to a test or an evidence ID. The questions Q1–Q9 listed as open in design.md §"Câu hỏi mở cho architect" are **resolved by architect ruling (Claude, 2026-11-12 review round)** — recorded here for traceability, not blockers:
 
 - **Q1** — extra `GET pod` when the inspector opens (describe + usage): **accepted** (two small bounded GETs; join stays in Rust).
 - **Q2** — refresh pacing: **15 s auto floor / 1 s manual minimum, max 1 in flight, `dispose()` on unmount/disconnect** (B38).
@@ -193,3 +325,14 @@ Implementer must not build these in Step A (tasks.md §Allowed/§FORBIDDEN; desi
 - Standing ruling: **metrics errors are never `IpcError`** — `sample unavailable {reason, hint}` while requests/limits still show (§6).
 
 Documented mock-mode simplifications (frozen in `api.ts` doc comments + `api.metrics.test.ts`, **not** conflicts): mock `podUsageList` treats `namespace === null` as "no filter" while the real command resolves the connection's default namespace (B30/B40); mock `podUsage` fallback uses `EMPTY_FIGURES` (no spec numbers) while the real path always keeps spec requests/limits (B9/B39).
+
+**Step B rulings (addendum — Claude; design.md §Bước B freeze `f2eb0c4` + Gate B review round; decided, recorded for traceability, not blockers):**
+
+- **Q7 (instantiated)** — columns hidden + one notice until the scope has **ever** been `available` (`everAvailable` latch); once shown, columns stay for the scope (cells `—` + reason in the tooltip, no flicker). B60/B61/B63.
+- **Q10** — notice Dismiss is **per scope** (`usageScopeKey`); a new scope shows the notice again when still applicable. B64.
+- **Q11** — keep polling every 15 s while the list is `unavailable` (only while the table is shown + document visible); installing metrics-server lights the columns up without a reconnect. B46/B65.
+- **Q12** — the inspector loads usage **after** describe (sequential, like events); describe error / unsupported target → 0 usage calls. B70/B71.
+- **S1–S4 superseded items accepted**: S1 no column hiding via CS-06b-1 (mechanism does not exist) → `usage` prop + Q7 rule, user toggle = CS-06b-2; S2 no inspector auto-refresh; S3 no sort by usage; S4 file names `InspectorUsage.tsx`, `PodsUsageTable.tsx`, `lib/metrics/{listScope,usePodUsageList}.ts`; no `index.css` change.
+- **Q3** — request/limit in table tooltips stays a follow-up (CS-17 tooltip = usage · source · window · sample age).
+- **Evidence** — GUI EVD-cs-17-2/3 **deferred** (DECISIONS #32: waived until the first demo); Step B evidence = automated logs **EVD-cs-17-2** (`pnpm -C ui exec vitest run` — the 81 new tests + all existing, `just ui-check`, `BASE_REF=<integration> just guard` with zoneA=0 / test-integrity OK) — design.md §Evidence plan, tasks.md step 14.
+- **No unresolved Step B conflicts**: design.md §Bước B frozen interfaces, the stub headers and all 81 Step B tests agree; the Gate A mock-mode simplifications above are unchanged.
