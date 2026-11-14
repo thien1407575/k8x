@@ -8,7 +8,7 @@
 ## Before any code
 - [x] Q1 resolved: spec-owner commit 3ef8933 added `"ws"` to the workspace `kube` features + `Cargo.lock`
       (DECISIONS #37). Implementers never edit `Cargo.toml`/`Cargo.lock`.
-- [ ] Designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md` from this design + the committed tests;
+- [x] Designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md` from this design + the committed tests;
       Claude writes `design-review.md` (`VERDICT: APPROVED` + `Reviewed-Commit`).
 
 ## Allowed files — 10b-1 (Zone B)
@@ -56,7 +56,7 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 
 ## Definition of Done
 - [x] Q1 approved and applied (3ef8933); `cargo deny check` green.
-- [ ] `feature.md` + `ui-ux.md` approved (`design-review.md`, SHA bound) before 10b-2 code.
+- [x] `feature.md` + `ui-ux.md` approved (`design-review.md`, SHA bound) before 10b-2 code.
 - [ ] All 43 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
 - [ ] `security-reviewer` (Zone B) APPROVE on 10b-1; threat model §6 items T1–T7 checked; R1–R3 recorded.
 - [ ] PR from template: AI disclosure + Zone B/C + security checklist + evidence EVD-1/EVD-2 (EVD-3 deferred pre-demo).
