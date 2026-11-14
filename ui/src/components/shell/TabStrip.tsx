@@ -231,17 +231,17 @@ export default function TabStrip({
               {/* Cluster data → text nodes only (ui-shell §9). */}
               <span className="truncate">{title}</span>
               {badge.contextLabel !== null && (
-                <span data-testid="tab-context" className="mono shrink-0 text-[10px] text-warn">
+                <span data-testid="tab-context" className="mono shrink-0 text-2xs text-warn">
                   {badge.contextLabel}
                 </span>
               )}
               {badge.stale && (
-                <span data-testid="tab-stale" className="shrink-0 rounded bg-warn/15 px-1 text-[10px] text-warn">
+                <span data-testid="tab-stale" className="shrink-0 rounded bg-warn/15 px-1 text-2xs text-warn">
                   stale
                 </span>
               )}
               {activity.pinned && (
-                <span data-testid="tab-pinned" className="shrink-0 rounded bg-panel2 px-1 text-[10px] text-muted">
+                <span data-testid="tab-pinned" className="shrink-0 rounded bg-panel2 px-1 text-2xs text-muted">
                   pinned
                 </span>
               )}

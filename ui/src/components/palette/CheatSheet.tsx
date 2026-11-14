@@ -99,7 +99,7 @@ export default function CheatSheet({ sections, onClose }: CheatSheetProps) {
               aria-label={section.heading}
               className="mb-4 last:mb-0"
             >
-              <h3 className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-faint">
+              <h3 className="mb-1.5 text-2xs font-semibold uppercase tracking-wider text-faint">
                 {section.heading}
               </h3>
               <ul className="flex flex-col gap-1">
@@ -110,7 +110,7 @@ export default function CheatSheet({ sections, onClose }: CheatSheetProps) {
                     className="flex items-baseline gap-3 text-xs"
                   >
                     {entry.keys !== "" && (
-                      <kbd className="mono shrink-0 rounded border border-border bg-bg2 px-1.5 py-0.5 text-[11px] text-fg">
+                      <kbd className="mono shrink-0 rounded border border-border bg-bg2 px-1.5 py-0.5 text-xs text-fg">
                         {entry.keys}
                       </kbd>
                     )}
