@@ -192,10 +192,8 @@ export function bufferPending(
   buf: PendingBuffer,
   batch: WatchBatch,
   hardMax: number = MERGED_HARD_MAX_ROWS,
-  // CS-06b-2c-2 stub: not enforced yet (red) — the implementer wires it.
   maxBatches: number = MAX_PENDING_BATCHES,
 ): PendingBuffer {
-  void maxBatches; // stub (red): the cap is not enforced yet
   if (buf.overflow) return buf; // frozen — never stored/counted again
   let rows = buf.rows;
   for (const delta of batch.deltas) {
@@ -204,6 +202,12 @@ export function bufferPending(
   if (rows > hardMax) {
     // Drop the stored batches; the count freezes as the warning count.
     return { batches: [], rows, overflow: true };
+  }
+  // CS-06b-2c-2 (LOW-2, design.md D-3): ADDITIVE batch-count cap — delete-only
+  // and empty batches bypass the upsert cap above. The warning count always
+  // exceeds the limit, even when no upsert was ever seen.
+  if (buf.batches.length >= maxBatches) {
+    return { batches: [], rows: Math.max(rows, hardMax + 1), overflow: true };
   }
   return { batches: [...buf.batches, batch], rows, overflow: false };
 }
