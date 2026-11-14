@@ -160,11 +160,11 @@ const FIELD_PATH_RE = /^[A-Za-z][A-Za-z0-9.]*$/;
 /** DNS-1123 subdomain (pod names in a pasted command; static — never from input). */
 const POD_NAME_RE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
 
-function isValidLabelKey(k: string): boolean {
+export function isValidLabelKey(k: string): boolean {
   return k.length > 0 && k.length <= 317 && LABEL_KEY_RE.test(k);
 }
 
-function isValidLabelValue(v: string): boolean {
+export function isValidLabelValue(v: string): boolean {
   return v.length === 0 || (v.length <= 63 && LABEL_VALUE_RE.test(v));
 }
 
