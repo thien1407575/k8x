@@ -4,6 +4,13 @@
  * context + namespace. Frozen contract: openspec/changes/cs-10a-local-shell/
  * design.md §4 + §4.2 (test ids, copy, lifecycle).
  *
+ * CS-10b-2 (Zone C): when `activity.target` is an exec key
+ * (`exec/<ns>/<pod>/<container>/<shell>` — `parseExecTarget`), the same view
+ * hosts a POD shell via `openPodExec`; events map onto the same reducer via
+ * `toTerminalEvent`. Exec shows NO pin banner and NO About details (there is
+ * no overlay for pod exec), and its exit banner adds `execExitMessage` +
+ * `Open with /bin/sh` for a missing bash (design-review R1/R2/R6).
+ *
  * Lifecycle:
  *   - mount ⇒ `openTerminal({ contextName: activity.clusterId, namespace:
  *     activity.namespace === "*" ? null : activity.namespace, cols, rows })`
@@ -16,7 +23,7 @@
  *   - unmount ⇒ `session.close()` (closing/moving the tab ends the shell —
  *     design §8 Q8) and `term.dispose()`;
  *   - open failure ⇒ error banner (`terminal-error`) with the message as
- *     text; mock mode shows `TERMINAL_NEEDS_DESKTOP`.
+ *     text; mock mode shows `TERMINAL_NEEDS_DESKTOP` / `POD_EXEC_NEEDS_DESKTOP`.
  * Banner/copy is rendered as React text only — never HTML; terminal output
  * goes only through xterm. Theme from CSS tokens (both themes); no WebGL.
  */
@@ -31,6 +38,18 @@ import {
   type TerminalEvent,
   type TerminalSession,
 } from "../../lib/terminal/ipc";
+import {
+  DEFAULT_EXEC_SHELL,
+  execExitMessage,
+  execOpenErrorText,
+  openPodExec,
+  parseExecTarget,
+  POD_EXEC_NEEDS_DESKTOP,
+  toTerminalEvent,
+  type PodExecExit,
+  type PodExecSession,
+} from "../../lib/terminal/podExec";
+import type { ExecShell } from "../../lib/bindings";
 import {
   INITIAL_TERMINAL_STATE,
   reduceTerminalEvent,
@@ -145,7 +164,7 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const sessionRef = useRef<TerminalSession | null>(null);
+  const sessionRef = useRef<TerminalSession | PodExecSession | null>(null);
   const stateRef = useRef<TerminalState>(INITIAL_TERMINAL_STATE);
   /** Output consumed before the open resolved — acked once the id is known. */
   const pendingAckRef = useRef(0);
@@ -156,6 +175,15 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
   const [state, setState] = useState<TerminalState>(INITIAL_TERMINAL_STATE);
   /** Reopen bumps this token: cleanup closes the old shell, a new one opens. */
   const [reopenToken, setReopenToken] = useState(0);
+  // CS-10b: an exec target in `activity.target` ⇒ a pod shell, not a local
+  // one (design-review R6 — the `terminal` kind is reused).
+  const execTarget = parseExecTarget(activity.target);
+  /** `Open with /bin/sh` overrides the target's shell for later reopens. */
+  const [execShellChoice, setExecShellChoice] = useState<ExecShell | null>(null);
+  const execShell: ExecShell =
+    execTarget === null ? DEFAULT_EXEC_SHELL : (execShellChoice ?? execTarget.shell);
+  /** How the exec session ended (exit-banner text); `null` for local shells. */
+  const [execExit, setExecExit] = useState<{ exit: PodExecExit; shell: ExecShell } | null>(null);
 
   // Session lifecycle — one shell per mount (Reopen = a fresh mount cycle).
   useEffect(() => {
@@ -184,6 +212,7 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
     fitRef.current = fit;
     stateRef.current = INITIAL_TERMINAL_STATE;
     setState(INITIAL_TERMINAL_STATE);
+    setExecExit(null);
     pendingAckRef.current = 0;
 
     // Keystrokes → shell (write failures are dropped — the session may be gone).
@@ -223,15 +252,36 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
       if (r.state.phase === "exited") onSessionRef.current(activity.id, null);
     };
 
-    void openTerminal(
-      {
-        contextName: activity.clusterId,
-        namespace: activity.namespace === ALL_NAMESPACES ? null : activity.namespace,
-        cols,
-        rows,
-      },
-      handleEvent,
-    )
+    // CS-10b: an exec target opens a pod shell (same reducer contract via
+    // `toTerminalEvent`); otherwise the CS-10a local shell.
+    const opening: Promise<TerminalSession | PodExecSession> =
+      execTarget !== null
+        ? openPodExec(
+            {
+              clusterId: activity.clusterId,
+              namespace: execTarget.namespace,
+              pod: execTarget.pod,
+              container: execTarget.container,
+              shell: execShell,
+              cols,
+              rows,
+            },
+            (e) => {
+              if (e.type === "exit") setExecExit({ exit: e.exit, shell: execShell });
+              handleEvent(toTerminalEvent(e));
+            },
+          )
+        : openTerminal(
+            {
+              contextName: activity.clusterId,
+              namespace: activity.namespace === ALL_NAMESPACES ? null : activity.namespace,
+              cols,
+              rows,
+            },
+            handleEvent,
+          );
+
+    void opening
       .then((session) => {
         if (disposed) {
           // Unmounted while the open was in flight — release the shell.
@@ -239,7 +289,8 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
           return;
         }
         sessionRef.current = session;
-        if (stateRef.current.pin === null) {
+        // Local shells carry a pin; exec sessions have none (no overlay).
+        if ("pin" in session && stateRef.current.pin === null) {
           stateRef.current = { ...stateRef.current, pin: session.pin };
           setState(stateRef.current);
         }
@@ -252,7 +303,7 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
       })
       .catch((err: unknown) => {
         if (disposed) return;
-        const message = openErrorMessage(err);
+        const message = execTarget !== null ? execOpenErrorText(err) : openErrorMessage(err);
         stateRef.current = { ...stateRef.current, phase: "failed", error: message };
         setState(stateRef.current);
       });
@@ -267,7 +318,7 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [activity.id, activity.clusterId, activity.namespace, reopenToken]);
+  }, [activity.id, activity.clusterId, activity.namespace, activity.target, reopenToken, execShell]);
 
   // Showing the terminal again ⇒ refit + resize (never close/dispose).
   useEffect(() => {
@@ -322,6 +373,10 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
   }, []);
 
   const banner = pinBanner(state.pin);
+  // CS-10b: how a pod shell ended (null for local shells / a plain exit).
+  const execExitText = execExit !== null ? execExitMessage(execExit.exit, execExit.shell) : null;
+  const execOfferSh =
+    execExit !== null && execExit.exit.kind === "shellNotFound" && execExit.shell === "bash";
   return (
     <section className="terminal-view" data-testid="terminal-view">
       {banner !== null && (
@@ -353,44 +408,74 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
           <Icon name="warning" className="mt-0.5 shrink-0 text-err" />
           <div className="min-w-0">
             <p className="break-words text-fg">{state.error}</p>
-            {state.error !== TERMINAL_NEEDS_DESKTOP && (
+            {state.error !== TERMINAL_NEEDS_DESKTOP && state.error !== POD_EXEC_NEEDS_DESKTOP && (
               <p className="text-muted">Close and reopen the tab to try again.</p>
             )}
           </div>
         </div>
       )}
       {state.phase === "exited" && (
-        <div className="flex items-center justify-between gap-2 border-b border-border bg-panel px-3 py-2 text-xs">
-          <p className="text-fg">
-            {state.exitCode === null ? "Shell exited" : `Shell exited (code ${state.exitCode})`}
-          </p>
-          <button
-            type="button"
-            data-testid="terminal-reopen"
-            className="rounded border border-border bg-panel px-3 py-1 text-muted hover:text-fg"
-            onClick={() => setReopenToken((t) => t + 1)}
-          >
-            Reopen
-          </button>
+        <div
+          data-testid="terminal-exit-banner"
+          role={execExitText !== null ? "status" : undefined}
+          className={`flex items-center justify-between gap-2 border-b px-3 py-2 text-xs ${
+            execExitText !== null ? "border-warn/40 bg-warn/10" : "border-border bg-panel"
+          }`}
+        >
+          {execExitText !== null ? (
+            <div className="flex min-w-0 items-start gap-2">
+              <Icon name="warning" className="mt-0.5 shrink-0 text-warn" />
+              <p className="break-words text-fg">{execExitText}</p>
+            </div>
+          ) : (
+            <p className="text-fg">
+              {state.exitCode === null ? "Shell exited" : `Shell exited (code ${state.exitCode})`}
+            </p>
+          )}
+          <div className="flex shrink-0 items-center gap-2">
+            {execOfferSh && (
+              <button
+                type="button"
+                data-testid="terminal-open-sh"
+                className="rounded border border-border bg-panel px-3 py-1 text-muted hover:text-fg"
+                onClick={() => {
+                  setExecShellChoice("sh");
+                  setReopenToken((t) => t + 1);
+                }}
+              >
+                Open with /bin/sh
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="terminal-reopen"
+              className="rounded border border-border bg-panel px-3 py-1 text-muted hover:text-fg"
+              onClick={() => setReopenToken((t) => t + 1)}
+            >
+              Reopen
+            </button>
+          </div>
         </div>
       )}
-      <details data-testid="terminal-about" className="border-b border-border bg-panel px-3 py-1 text-xs">
-        <summary className="cursor-pointer text-muted hover:text-fg">About terminal pinning</summary>
-        <div className="flex flex-col gap-2 py-2 text-fg">
-          <p>{PIN_BEST_EFFORT_NOTE}</p>
-          <div>
-            <p className="text-muted">kubectl config commands that still edit your kubeconfig file:</p>
-            <ul className="mt-1 list-disc pl-5">
-              {PIN_USER_FILE_COMMANDS.map((command) => (
-                <li key={command} className="mono break-words">
-                  {command}
-                </li>
-              ))}
-            </ul>
+      {execTarget === null && (
+        <details data-testid="terminal-about" className="border-b border-border bg-panel px-3 py-1 text-xs">
+          <summary className="cursor-pointer text-muted hover:text-fg">About terminal pinning</summary>
+          <div className="flex flex-col gap-2 py-2 text-fg">
+            <p>{PIN_BEST_EFFORT_NOTE}</p>
+            <div>
+              <p className="text-muted">kubectl config commands that still edit your kubeconfig file:</p>
+              <ul className="mt-1 list-disc pl-5">
+                {PIN_USER_FILE_COMMANDS.map((command) => (
+                  <li key={command} className="mono break-words">
+                    {command}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <p>{PIN_TOOLS_NOTE}</p>
           </div>
-          <p>{PIN_TOOLS_NOTE}</p>
-        </div>
-      </details>
+        </details>
+      )}
       <div ref={hostRef} data-testid="terminal-host" className="terminal-host" />
     </section>
   );
