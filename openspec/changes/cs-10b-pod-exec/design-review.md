@@ -5,7 +5,7 @@ designer (Sonnet) `c37eba3`; ruling `1beff07` (spec-review BLOCKERs: evolved reg
 resolved, DECISIONS #38); qwen design review round 0 PASS (7 MINOR).
 
 VERDICT: APPROVED
-Reviewed-Commit: c37eba3
+Reviewed-Commit: 62934b4
 
 Implementation may start: 10b-1 first, then 10b-2 stacked on 10b-1 green. Rulings below are binding.
 
