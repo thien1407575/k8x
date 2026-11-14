@@ -168,9 +168,44 @@ function isValidLabelValue(v: string): boolean {
   return v.length === 0 || (v.length <= 63 && LABEL_VALUE_RE.test(v));
 }
 
-function isValidNamespace(ns: string): boolean {
+/** CS-06b-2c-2: the `-n` namespace rule (DNS-1123 label, 1..63) — shared with the titlebar picker. */
+export function isValidNamespace(ns: string): boolean {
   return ns.length >= 1 && ns.length <= 63 && NAMESPACE_RE.test(ns);
 }
+
+/**
+ * CS-06b-2c-2 (cs-06b-2c-1 security review LOW-1; openspec/changes/
+ * cs-06b-2c-2-autocomplete-views/design.md §LOW-1 — frozen): the ONE
+ * control/bidi predicate of the filter code. True when the value contains a
+ * C0 control (U+0000–U+001F), DEL / C1 (U+007F–U+009F), a bidi
+ * embedding/override (U+202A–U+202E) or isolate (U+2066–U+2069) code unit.
+ * `parseFilter` must reject such input with {@link CONTROL_CHARS_MESSAGE};
+ * `routeToFilter` (route.ts) imports this same predicate (moved here from
+ * route.ts — behaviour unchanged; route.ts imports parse.ts, never the
+ * other way). Code-unit loop, no regex (eslint `no-control-regex`).
+ */
+export function hasControlOrBidi(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (
+      (c >= 0x00 && c <= 0x1f) ||
+      (c >= 0x7f && c <= 0x9f) ||
+      (c >= 0x202a && c <= 0x202e) ||
+      (c >= 0x2066 && c <= 0x2069)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Fixed message for a filter/route value with control or bidi characters
+ * (the value is never echoed). Ruling (design.md D-1): a TYPED filter uses
+ * the same text as the route codec (`ROUTE_CONTROL_CHARS_MESSAGE` is an alias
+ * of this constant) — one string, one place to reword later.
+ */
+export const CONTROL_CHARS_MESSAGE = "route contains control or bidirectional characters";
 
 /** Tokenize on whitespace; `'…'` / `"…"` group into one token (quotes dropped). */
 function tokenize(input: string): Token[] {

@@ -178,3 +178,10 @@ export function normalizeColumnState(input: unknown): PodColumnState | null {
 
   return columnState(canonicalHidden(hidden), widths);
 }
+
+/**
+ * CS-06b-2c-2 (cs-ui-q2 folded in; design.md §Numeric columns — frozen):
+ * pod columns whose header and cells are right-aligned (`text-right`).
+ * `ready` ("1/2") and the text columns stay left-aligned.
+ */
+export const NUMERIC_POD_COLUMNS: readonly PodColumnId[] = ["restarts", "cpu", "mem", "age"];

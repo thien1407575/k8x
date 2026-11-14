@@ -177,11 +177,25 @@ export type PendingBuffer = {
 
 export const EMPTY_PENDING: PendingBuffer = { batches: [], rows: 0, overflow: false };
 
+/**
+ * CS-06b-2c-2 (security review LOW-2; design.md §LOW-2 — frozen; test
+ * `liveMulti.pending.batches.test.ts`): ADDITIVE cap on the NUMBER of
+ * buffered batches (delete-only / empty batches bypass the upsert cap). The
+ * upsert-count semantics of `rows` do not change. When storing one more batch
+ * would exceed `maxBatches` → `overflow: true`, `batches: []` and `rows`
+ * becomes `max(rows, hardMax + 1)` (so the warning count always exceeds the
+ * limit); an overflowed buffer is returned AS IS afterwards.
+ */
+export const MAX_PENDING_BATCHES = 10_000;
+
 export function bufferPending(
   buf: PendingBuffer,
   batch: WatchBatch,
   hardMax: number = MERGED_HARD_MAX_ROWS,
+  // CS-06b-2c-2 stub: not enforced yet (red) — the implementer wires it.
+  maxBatches: number = MAX_PENDING_BATCHES,
 ): PendingBuffer {
+  void maxBatches; // stub (red): the cap is not enforced yet
   if (buf.overflow) return buf; // frozen — never stored/counted again
   let rows = buf.rows;
   for (const delta of batch.deltas) {
