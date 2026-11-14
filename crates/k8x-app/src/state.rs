@@ -71,6 +71,11 @@ pub struct AppState {
     /// (overlay store + `SessionManager` + session→window map). The lock is
     /// only held for the brief get/install — never across blocking pty work.
     pub terminals: tokio::sync::Mutex<Option<Arc<crate::terminal::TerminalRuntime>>>,
+    /// Pod exec sessions (CS-10b-1). Eager and cheap: the registry owns caps,
+    /// credit, seq and window ownership internally (std locks, never held
+    /// across an await). Window reload/destroy ⇒ `close_window`; disconnect /
+    /// reconnect-replace ⇒ `close_cluster`.
+    pub pod_execs: Arc<k8x_term::pod_exec::PodExecManager>,
 }
 
 impl Default for AppState {
@@ -86,6 +91,7 @@ impl Default for AppState {
             pending_connects: tokio::sync::Mutex::new(PendingConnects::new()),
             discovery: tokio::sync::Mutex::new(DiscoveryCache::new(DISCOVERY_TTL, DISCOVERY_CACHE_CLUSTERS)),
             terminals: tokio::sync::Mutex::new(None),
+            pod_execs: Arc::new(k8x_term::pod_exec::PodExecManager::new()),
         }
     }
 }
