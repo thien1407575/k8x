@@ -45,6 +45,7 @@ describe("cheatSheet", () => {
       ["L", "Show Logs"],
       ["S", "Shell"], // evolved by cs-10b (ruling): resource.shell
       ["Shift+F", "Port Forward"], // evolved by cs-11 (planner edit): resource.portForward
+      ["Y", "Edit YAML"], // evolved by cs-09 (planner edit): resource.editYaml
     ]);
   });
 

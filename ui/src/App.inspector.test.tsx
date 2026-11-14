@@ -161,15 +161,25 @@ describe("App — row keys + inspector (CS-08a)", () => {
   // evolved by cs-11 (planner edit, design §4.2): Shift+F now opens
   // resource.portForward (App passes `rowActions.portForward`), so its hint
   // assertion moved to the positive test below.
-  it("y shows a not-available hint and opens nothing", async () => {
+  // evolved by cs-09 (planner edit, design §4.2/§4.3): `y` now opens
+  // resource.editYaml — a `yaml` tab in the main zone for the selected pod
+  // (fixture mode: the mock manifest view); the "not available yet" hint is
+  // gone in App (PodsTable alone keeps it, PodsTable.select.test.tsx).
+  it("y opens a YAML tab for the selected pod in the main zone", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
     selectPod();
     press("y");
-    expect(screen.getByTestId("row-action-hint").textContent).toBe("YAML (y) is not available yet");
+    await waitFor(() =>
+      expect(tabsIn("main").some((t) => t.textContent?.includes(`YAML · pod/${POD.name}`))).toBe(true),
+    );
+    const editor = await screen.findByTestId("manifest-editor");
+    await waitFor(() =>
+      expect((within(editor).getByTestId("manifest-text") as HTMLTextAreaElement).value).toContain(POD.name),
+    );
+    expect(screen.queryByText("YAML (y) is not available yet")).toBeNull();
     expect(tabsIn("right")).toHaveLength(0);
     expect(tabsIn("bottom")).toHaveLength(0);
-    expect(fake.describes).toHaveLength(0);
     expect(fake.logs).toHaveLength(0);
   });
 

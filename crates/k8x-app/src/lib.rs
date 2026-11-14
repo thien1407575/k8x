@@ -17,6 +17,7 @@ pub mod discovery;
 pub mod inspect;
 pub mod ipc_error;
 pub mod logs;
+pub mod manifest;
 pub mod metrics;
 pub mod pod_exec;
 pub mod port_forward;
@@ -93,7 +94,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             pod_exec::pod_exec_close,
             port_forward::port_forward_start,
             port_forward::port_forward_stop,
-            port_forward::port_forward_list
+            port_forward::port_forward_list,
+            manifest::resource_manifest_view,
+            manifest::resource_manifest_dry_run,
+            manifest::resource_manifest_apply
         ])
         .events(collect_events![
             AppReady,
