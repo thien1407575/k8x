@@ -8,4 +8,9 @@
 
 Checked OK in round 1: loopback bind (`127.0.0.1`) before any API call; listener closed on every path (stop, window close, cluster close, self-end, failed preflight); connection source `state.connections[clusterId]` only with an `Arc::ptr_eq` re-check; window ownership (foreign id == unknown id); forward caps including reservations and cancel of pending starts (CS-10b M1 pattern); connection caps reserved before the handshake under one lock; idle timeout 15 min; stream abort called exactly once on every path; `Ended` delivered once; capped preflight bodies and SSAR fail-open only when the review cannot be evaluated; static errors (no URL, token, Status message or kubelet text); validation (DNS-1123, `deny_unknown_fields`, port rules); no banned constructs (`unwrap`/`expect`/`panic!`/`unsafe` in production paths); dependencies are tokio feature flags only; no agent exposure (`agentAllowed:false`, A1 gate open before CS-19/20); e2e ran with `K8X_E2E=1`.
 
-**Round 2: TBD.**
+**Round 2 (`16f0e25..cafb31b`): APPROVE.**
+- M1 resolved: teardown holds state → counters → aborts together and decrements once per connection only when `!released.swap(true)`; release_conn swaps under the state lock; no bulk subtract; no new leak (accept loop re-checks `forwards` under the state lock).
+- L1 resolved: ConnectionAborted/Reset/Interrupted continue; other errors end the forward; cannot spin.
+- Lock order verified across all multi-lock paths: no inversion, teardown never entered with state held.
+- The race test pins the bug (fails on 16f0e25: 25 accepted vs 15 expected) and is order-independent.
+- Residuals R6 (L2) and R7 (L3) accepted.
