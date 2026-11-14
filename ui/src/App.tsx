@@ -116,7 +116,8 @@ import {
 } from "./lib/commands/registry";
 import type { WhenContext } from "./lib/commands/when";
 import { buildKindIndex, parseGvrKey } from "./lib/discovery/kinds";
-import { EMPTY_FILTER, hasServerPart, needsLabels, type FilterAst } from "./lib/filter/parse";
+import { collectLabelSuggestions } from "./lib/filter/autocomplete";
+import { EMPTY_FILTER, hasServerPart, isValidNamespace, needsLabels, type FilterAst } from "./lib/filter/parse";
 import {
   canonicalFilter,
   INVALID_ROUTE_MESSAGE,
@@ -1731,6 +1732,13 @@ export default function App() {
         return { ok: true };
       }
       const namespace = args.namespace;
+      // CS-06b-2c-3 (D-4, CS-20 gate): defence in depth — the handler
+      // validates its own argument BEFORE any dispatch (the registry schema
+      // already filters dispatches; CS-20 callers reach the handler directly).
+      // "*" (ALL_NAMESPACES) stays valid. Fixed message; never echoes the value.
+      if (namespace !== ALL_NAMESPACES && !isValidNamespace(namespace)) {
+        return { ok: false, code: "failed", message: "invalid namespace" };
+      }
       // Open/dedupe a Pods tab pinned to the choice (UXR-1/Q1) — the normal
       // shell `open` + watch path keeps the UXR-10 gate (allowLarge:false).
       dispatchShell({
@@ -2125,6 +2133,16 @@ export default function App() {
                   ? { context: liveActivity.clusterId, namespace: liveActivity.namespace }
                   : null
               }
+              // CS-06b-2c-3 (D-3): cache-only sources, computed LAZILY on input
+              // change (never per render, never a request). Namespaces = the
+              // picker's list; label keys/values only while -L/--show-labels is
+              // applied (labels: null otherwise → never suggested). Pods bar only.
+              getSuggestionSources={() => ({
+                namespaces: nsAvailable,
+                labels: needsLabels(appliedAst)
+                  ? collectLabelSuggestions(entries.map((e) => e.labels))
+                  : null,
+              })}
             />
           </div>
           {liveActivity !== null && (
