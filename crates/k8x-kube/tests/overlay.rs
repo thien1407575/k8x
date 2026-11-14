@@ -21,7 +21,7 @@ use k8x_kube::kubeconfig::overlay::{
     INSTANCE_DIR_PREFIX, INSTANCE_LOCK_FILE, KUBECONFIG_SEPARATOR, OVERLAY_FILE_SUFFIX,
     OVERLAY_MAX_CONTEXT_LEN, OVERLAY_READ_MAX_BYTES, OverlayDirEnv, OverlayPin, OverlayRead, OverlayStore,
     build_overlay, default_kubeconfig_path, kubeconfig_env_value, overlay_base_dir, read_overlay_pin,
-    sweep_dead_instances, validate_overlay_context_name, validate_overlay_namespace,
+    secure_overlay_base, sweep_dead_instances, validate_overlay_context_name, validate_overlay_namespace,
 };
 use kube::config::Kubeconfig;
 use serde_json::Value;
@@ -931,4 +931,274 @@ fn errors_never_echo_overlay_or_kubeconfig_content() {
             assert!(!shown.contains(m), "error leaks {m}: {shown}");
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Security-review ruling (spec owner: Claude) — ADDED tests, nothing above was
+// changed. Findings: ancestors / XDG root trusted blindly (MEDIUM), unverified
+// sweep base, lock create/lock race, read-back re-check (LOW).
+// Unix-only tests below cannot run on the Windows dev machine: they MUST run
+// on Linux/macOS CI.
+// ---------------------------------------------------------------------------
+
+/// Create `p` (and parents) and make it owner-only (0700 on Unix).
+fn private_dir(p: &Path) {
+    fs::create_dir_all(p).expect("create dir");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(p, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+    }
+}
+
+/// Env whose platform root is `root` (Windows: LOCALAPPDATA, Linux:
+/// XDG_RUNTIME_DIR, macOS: HOME). No other fallback is offered.
+fn env_rooted(root: &Path) -> OverlayDirEnv {
+    OverlayDirEnv {
+        local_app_data: Some(root.to_path_buf()),
+        xdg_runtime_dir: Some(root.to_path_buf()),
+        home: if cfg!(target_os = "macos") {
+            Some(root.to_path_buf())
+        } else {
+            None
+        },
+    }
+}
+
+#[cfg(unix)]
+fn chmod(p: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(mode)).expect("chmod");
+}
+
+#[test]
+fn secure_base_creates_verified_chain_and_is_idempotent() {
+    let s = Scratch::new("secure-create");
+    private_dir(s.path());
+    let env = env_rooted(s.path());
+    let want = overlay_base_dir(&env).expect("pure base dir");
+    let got = secure_overlay_base(&env, true)
+        .expect("secure base")
+        .expect("created");
+    assert_eq!(got, want);
+    assert!(got.is_dir());
+    let again = secure_overlay_base(&env, true)
+        .expect("idempotent")
+        .expect("exists");
+    assert_eq!(again, want);
+    assert!(OverlayStore::open(&got).is_ok(), "the verified base is usable");
+}
+
+#[test]
+fn secure_base_without_create_reports_missing_and_creates_nothing() {
+    let s = Scratch::new("secure-nocreate");
+    private_dir(s.path());
+    let env = env_rooted(s.path());
+    assert_eq!(secure_overlay_base(&env, false).expect("no error"), None);
+    assert!(!overlay_base_dir(&env).expect("pure").exists());
+}
+
+#[test]
+fn secure_base_fails_closed_without_usable_env() {
+    assert!(secure_overlay_base(&OverlayDirEnv::default(), true).is_err());
+    assert!(secure_overlay_base(&OverlayDirEnv::default(), false).is_err());
+}
+
+#[test]
+fn open_leaves_no_temporary_instance_dir() {
+    let s = Scratch::new("atomic-open");
+    let store = OverlayStore::open(s.path()).expect("store");
+    let names: Vec<String> = fs::read_dir(s.path())
+        .expect("list")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(names[0].starts_with(INSTANCE_DIR_PREFIX), "{names:?}");
+    assert!(store.instance_dir().join(INSTANCE_LOCK_FILE).is_file());
+}
+
+#[test]
+fn sweep_cleans_stale_temporary_dirs_but_never_fresh_ones() {
+    let s = Scratch::new("sweep-new");
+    let _live = OverlayStore::open(s.path()).expect("store");
+    let stale = fake_dead_instance(s.path(), "new-1-1", false);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let fresh = fake_dead_instance(s.path(), &format!("new-{}-{nanos}", std::process::id()), false);
+    let unparsable = fake_dead_instance(s.path(), "new-garbage", false);
+    sweep_dead_instances(s.path()).expect("sweep");
+    assert!(!stale.exists(), "stale temporary dir (grace passed) is swept");
+    assert!(
+        fresh.exists(),
+        "a fresh temporary dir may be mid-creation: untouched"
+    );
+    assert!(unparsable.exists(), "unknown age => fail closed, untouched");
+}
+
+#[test]
+fn read_back_refuses_a_directory() {
+    let s = Scratch::new("read-dir");
+    private_dir(s.path());
+    assert_eq!(read_overlay_pin(s.path()), OverlayRead::Unreadable);
+}
+
+#[cfg(unix)]
+#[test]
+fn store_open_does_not_create_missing_ancestors() {
+    let s = Scratch::new("no-ancestors");
+    assert!(
+        OverlayStore::open(&s.path().join("a").join("b")).is_err(),
+        "ancestors are verified/created by secure_overlay_base only"
+    );
+    assert!(!s.path().join("a").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn secure_base_refuses_permissive_k8x_or_term_dir() {
+    let s = Scratch::new("secure-modes");
+    private_dir(s.path());
+    let env = env_rooted(s.path());
+    let base = secure_overlay_base(&env, true).expect("ok").expect("created");
+    let k8x = base.parent().expect("term parent").to_path_buf();
+    for (dir, name) in [(&k8x, "k8x"), (&base, "term")] {
+        for bad in [0o777, 0o755, 0o750, 0o707] {
+            chmod(dir, bad);
+            assert!(
+                secure_overlay_base(&env, true).is_err(),
+                "{name} with mode {bad:o} must be refused (also when it already exists)"
+            );
+            assert!(
+                secure_overlay_base(&env, false).is_err(),
+                "{name} with mode {bad:o} must be refused without create too"
+            );
+            chmod(dir, 0o700);
+        }
+    }
+    assert!(secure_overlay_base(&env, true).is_ok(), "0700 is accepted again");
+}
+
+#[cfg(unix)]
+#[test]
+fn secure_base_refuses_symlinked_term_dir() {
+    use std::os::unix::fs::symlink;
+    let s = Scratch::new("secure-symlink");
+    private_dir(s.path());
+    let env = env_rooted(s.path());
+    let base = secure_overlay_base(&env, true).expect("ok").expect("created");
+    let real = Scratch::new("secure-symlink-target");
+    private_dir(real.path());
+    fs::remove_dir(&base).expect("rm term");
+    symlink(real.path(), &base).expect("symlinked term");
+    assert!(
+        secure_overlay_base(&env, true).is_err(),
+        "a symlinked term dir is refused even if its target is private"
+    );
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn secure_base_refuses_permissive_xdg_runtime_dir() {
+    let s = Scratch::new("xdg-perm");
+    private_dir(s.path());
+    chmod(s.path(), 0o777);
+    let env = OverlayDirEnv {
+        local_app_data: None,
+        xdg_runtime_dir: Some(s.path().to_path_buf()),
+        home: None,
+    };
+    assert!(
+        secure_overlay_base(&env, true).is_err(),
+        "0777 XDG_RUNTIME_DIR refused, no fallback => fail closed"
+    );
+    assert!(
+        !s.path().join("k8x").exists(),
+        "nothing created under a refused root"
+    );
+    chmod(s.path(), 0o755);
+    assert!(
+        secure_overlay_base(&env, true).is_err(),
+        "XDG_RUNTIME_DIR must be exactly private (mode & 0o077 == 0)"
+    );
+    chmod(s.path(), 0o700);
+    assert!(secure_overlay_base(&env, true).is_ok());
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn secure_base_falls_back_to_home_when_xdg_root_fails() {
+    let xdg = Scratch::new("xdg-bad");
+    private_dir(xdg.path());
+    chmod(xdg.path(), 0o777);
+    let home = Scratch::new("xdg-home");
+    private_dir(home.path());
+    let env = OverlayDirEnv {
+        local_app_data: None,
+        xdg_runtime_dir: Some(xdg.path().to_path_buf()),
+        home: Some(home.path().to_path_buf()),
+    };
+    let got = secure_overlay_base(&env, true)
+        .expect("fallback works")
+        .expect("created");
+    assert_eq!(
+        got,
+        home.path().join(".local").join("state").join("k8x").join("term")
+    );
+    assert!(!xdg.path().join("k8x").exists());
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn secure_base_refuses_symlinked_xdg_root_and_permissive_home() {
+    use std::os::unix::fs::symlink;
+    let real = Scratch::new("xdg-real");
+    private_dir(real.path());
+    let link = Scratch::new("xdg-link");
+    symlink(real.path(), link.path()).expect("symlink");
+    let env = OverlayDirEnv {
+        local_app_data: None,
+        xdg_runtime_dir: Some(link.path().to_path_buf()),
+        home: None,
+    };
+    assert!(
+        secure_overlay_base(&env, true).is_err(),
+        "symlinked XDG root refused"
+    );
+    // A home that is group/other writable is not a trusted root either.
+    let home = Scratch::new("home-perm");
+    private_dir(home.path());
+    chmod(home.path(), 0o777);
+    let env = OverlayDirEnv {
+        local_app_data: None,
+        xdg_runtime_dir: None,
+        home: Some(home.path().to_path_buf()),
+    };
+    assert!(
+        secure_overlay_base(&env, true).is_err(),
+        "world-writable home refused"
+    );
+    chmod(home.path(), 0o755);
+    assert!(
+        secure_overlay_base(&env, true).is_ok(),
+        "a normal 0755 home owned by the user is accepted"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn sweep_refuses_permissive_base_and_deletes_nothing() {
+    let s = Scratch::new("sweep-perm");
+    private_dir(s.path());
+    let dead = fake_dead_instance(s.path(), "inst-5-5", false);
+    chmod(s.path(), 0o777);
+    assert!(sweep_dead_instances(s.path()).is_err(), "0777 base refused");
+    chmod(s.path(), 0o755);
+    assert!(sweep_dead_instances(s.path()).is_err(), "0755 base refused");
+    assert!(dead.join(INSTANCE_LOCK_FILE).exists(), "nothing deleted");
+    chmod(s.path(), 0o700);
+    assert!(sweep_dead_instances(s.path()).is_ok());
+    assert!(!dead.exists());
 }
