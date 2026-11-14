@@ -140,6 +140,7 @@ import {
   type OkPlan,
   type ResourceLoad,
 } from "../lib/discovery/view";
+import { isNumericColumnType } from "../lib/table/numeric";
 import { notAvailableHint, rowActionForKey, rowMoveForKey } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection } from "../lib/table/selection";
 import FilterBar from "./FilterBar";
@@ -582,7 +583,12 @@ export default function ResourceTable({
                 </th>
               )}
               {visible.map((i) => (
-                <th key={i} scope="col" className="px-2 py-1.5 font-medium" title={table.columns[i].description}>
+                <th
+                  key={i}
+                  scope="col"
+                  className={`px-2 py-1.5 font-medium${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
+                  title={table.columns[i].description}
+                >
                   {table.columns[i].name}
                 </th>
               ))}
@@ -608,7 +614,10 @@ export default function ResourceTable({
                 >
                   {showNs && <td className="px-2 py-1 text-muted">{row.namespace ?? ""}</td>}
                   {visible.map((i) => (
-                    <td key={i} className="mono px-2 py-1">
+                    <td
+                      key={i}
+                      className={`mono px-2 py-1${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
+                    >
                       {cellText(row.cells[i] ?? null)}
                     </td>
                   ))}

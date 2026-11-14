@@ -32,6 +32,7 @@ import {
   EMPTY_COLUMN_STATE,
   MAX_COLUMN_WIDTH,
   MIN_COLUMN_WIDTH,
+  NUMERIC_POD_COLUMNS,
   POD_COLUMN_IDS,
   POD_COLUMN_LABELS,
   resetColumnWidth,
@@ -322,12 +323,12 @@ function UsageCells({
   return (
     <>
       {showCpu && (
-        <td className="mono px-2 py-1 text-muted" data-testid={`pod-cpu-${pod.name}`} title={cpu.title}>
+        <td className="mono px-2 py-1 text-right text-muted" data-testid={`pod-cpu-${pod.name}`} title={cpu.title}>
           {cpu.text}
         </td>
       )}
       {showMem && (
-        <td className="mono px-2 py-1 text-muted" data-testid={`pod-mem-${pod.name}`} title={mem.title}>
+        <td className="mono px-2 py-1 text-right text-muted" data-testid={`pod-mem-${pod.name}`} title={mem.title}>
           {mem.text}
         </td>
       )}
@@ -655,7 +656,7 @@ export default function PodsTable({
                   <th
                     key={col}
                     scope="col"
-                    className={`px-2 py-1.5 font-medium${withHandle ? " relative" : ""}`}
+                    className={`px-2 py-1.5 font-medium${NUMERIC_POD_COLUMNS.includes(id) ? " text-right" : ""}${withHandle ? " relative" : ""}`}
                     title={headerTitle(col)}
                     aria-sort={
                       sortColumn === undefined ? undefined : active ? (descending ? "descending" : "ascending") : "none"
@@ -779,7 +780,7 @@ export default function PodsTable({
                   )}
                   {isVisible("ready") && <td className="px-2 py-1">{pod.ready}</td>}
                   {isVisible("restarts") && (
-                    <td className={`px-2 py-1 ${pod.restarts > 0 ? TONE_CLASS.err : ""}`}>
+                    <td className={`px-2 py-1 text-right ${pod.restarts > 0 ? TONE_CLASS.err : ""}`}>
                       {pod.restarts}
                     </td>
                   )}
@@ -800,7 +801,7 @@ export default function PodsTable({
                       </div>
                     </td>
                   )}
-                  {isVisible("age") && <td className="px-2 py-1 text-faint">{formatAge(pod.ageSecs)}</td>}
+                  {isVisible("age") && <td className="px-2 py-1 text-right text-faint">{formatAge(pod.ageSecs)}</td>}
                   {labelCols !== undefined && <LabelCells pod={pod} labels={labelCols} />}
                   {onOpenLogs && (
                     <td className="px-2 py-1">
