@@ -4,7 +4,7 @@
 //!
 //! Frozen contract: `openspec/changes/cs-10b-pod-exec/design.md` §3.2 —
 //! pinned by `crates/k8x-term/tests/pod_exec.rs`. Implementers MUST NOT
-//! change signatures, constants, wire names or test ids.
+//! change signatures, constants, .filter(|r| r.owner.window_label == owner.window_label)ire names or test ids.
 //!
 //! Rules (implementer):
 //! - caps are checked BEFORE the connector is called (a refused open never
@@ -164,8 +164,16 @@ struct State {
     exited: HashMap<String, String>,
     exited_order: VecDeque<String>,
     next_id: u64,
-    /// Slots reserved by in-flight `open` calls: id → window (cap TOCTOU).
-    reserved: HashMap<String, String>,
+    /// Slots reserved by in-flight `open` calls (cap TOCTOU + cleanup visibility).
+    reserved: HashMap<String, Reserved>,
+}
+
+/// An in-flight `open` (still in its handshake): who owns it, and whether
+/// `close_window` / `close_cluster` ran meanwhile (⇒ it must not go live).
+#[derive(Debug)]
+struct Reserved {
+    owner: PodExecOwner,
+    cancelled: bool,
 }
 
 /// A cap slot reserved under the state lock; released on drop unless
@@ -178,11 +186,18 @@ struct Reservation {
 
 impl Reservation {
     /// Insert the session and convert the reservation into a live entry.
-    fn commit(mut self, id: &str, session: &Arc<Session>) {
+    /// `false` = cleanup cancelled this open while it was connecting: nothing
+    /// is registered (the caller aborts the channels).
+    fn commit(mut self, id: &str, session: &Arc<Session>) -> bool {
         let mut state = lock(&self.shared.state);
-        state.reserved.remove(id);
-        state.sessions.insert(id.to_owned(), Arc::clone(session));
         self.active = false;
+        match state.reserved.remove(id) {
+            Some(r) if !r.cancelled => {
+                state.sessions.insert(id.to_owned(), Arc::clone(session));
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -261,7 +276,7 @@ impl PodExecManager {
                 + state
                     .reserved
                     .values()
-                    .filter(|w| **w == owner.window_label)
+                    .filter(|r| r.owner.window_label == owner.window_label)
                     .count();
             if window_used >= POD_EXEC_SESSIONS_PER_WINDOW_CAP {
                 return Err(K8xError::IpcValidation(format!(
@@ -270,7 +285,13 @@ impl PodExecManager {
             }
             state.next_id += 1;
             let id = format!("{POD_EXEC_SESSION_ID_PREFIX}{}", state.next_id);
-            state.reserved.insert(id.clone(), owner.window_label.clone());
+            state.reserved.insert(
+                id.clone(),
+                Reserved {
+                    owner: owner.clone(),
+                    cancelled: false,
+                },
+            );
             (
                 id.clone(),
                 Reservation {
@@ -309,7 +330,14 @@ impl PodExecManager {
             finalized: AtomicBool::new(false),
             sink: Arc::new(Mutex::new(sink)),
         });
-        reservation.commit(&session_id, &session);
+        if !reservation.commit(&session_id, &session) {
+            // Cleanup (window/cluster close) ran during the handshake: tear the
+            // fresh connection down; nothing was registered, no event emitted.
+            stop_session(&session);
+            return Err(K8xError::IpcValidation(
+                "pod exec session was closed while connecting".to_owned(),
+            ));
+        }
         tokio::spawn(pump_loop(
             Arc::clone(&session),
             Arc::clone(&self.shared),
@@ -332,8 +360,10 @@ impl PodExecManager {
             )));
         }
         let session = self.live_session(window_label, session_id)?;
-        let mut stdin = session.stdin.lock().await;
+        // The stdin lock wait is inside the bound too (a stalled remote must
+        // not queue unbounded IPC tasks behind the lock).
         let wrote = tokio::time::timeout(POD_EXEC_WRITE_TIMEOUT, async {
+            let mut stdin = session.stdin.lock().await;
             stdin.write_all(data).await?;
             stdin.flush().await
         })
@@ -435,11 +465,17 @@ impl PodExecManager {
         }
     }
 
-    /// Remove + stop every live session whose owner matches; the state lock
+    /// Remove + stop every live session whose owner matches and cancel matching
+    /// in-flight opens (their `commit` then fails); the state lock
     /// is released before any abort runs.
     fn close_where(&self, matches: impl Fn(&PodExecOwner) -> bool) -> usize {
         let sessions = {
             let mut state = lock(&self.shared.state);
+            for reserved in state.reserved.values_mut() {
+                if matches(&reserved.owner) {
+                    reserved.cancelled = true;
+                }
+            }
             let ids: Vec<String> = state
                 .sessions
                 .iter()

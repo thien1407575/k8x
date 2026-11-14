@@ -58,7 +58,7 @@ pub async fn pod_exec_open(
 
     let window_label = window.label().to_owned();
     let manager = Arc::clone(&state.pod_execs);
-    let connector = KubeExecConnector::new(conn);
+    let connector = KubeExecConnector::new(Arc::clone(&conn));
     let owner = PodExecOwner {
         window_label: window_label.clone(),
         cluster_id: request.cluster_id.clone(),
@@ -91,6 +91,22 @@ pub async fn pod_exec_open(
         .open(&connector, owner, target, request.shell, size, sink)
         .await
         .map_err(IpcError::from)?;
+
+    // Defence in depth (T2/T6): the cluster may have been disconnected or
+    // replaced during the handshake. Never keep a shell on a stale connection.
+    let still_current = state
+        .connections
+        .lock()
+        .await
+        .get(&request.cluster_id)
+        .is_some_and(|current| Arc::ptr_eq(current, &conn));
+    if !still_current {
+        let _ = manager.close(&window_label, &session_id).await;
+        return Err(IpcError::Invalid {
+            message: "pod exec session was closed while connecting — reconnect the cluster and retry"
+                .to_owned(),
+        });
+    }
     *lock(&id_slot) = Some(session_id.clone());
 
     tracing::debug!(
