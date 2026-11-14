@@ -62,17 +62,17 @@ Focus moves into the panel on open (see §5). `aria-expanded="true"`.
 ```
 │                  │ [x] a  [x] b  [x] c  [x] d      │
 │                  │ [x] e  [x] f  [ ] g (disabled)  │  unchecked options disabled
-│                  │ At most 6 namespaces.           │  ns-picker-limit role=status, contains "6"
+│                  │ at most 6 namespaces — one watch each; uncheck one to add another │  ns-picker-limit role=status
 ```
-(The note's exact wording is not frozen; only "contains 6" is.)
+Note text = `NAMESPACE_LIMIT_MESSAGE` (frozen in `ui/src/lib/namespaces.ts:23`); it contains "6" as the test pins.
 
 ### State F — manual-entry error
 
 ```
 │                  │ [ Bad_NS...          ] [ Add ]  │  input aria-invalid="true"
-│                  │ <NAMESPACE_INVALID_MESSAGE>     │  ns-picker-error role=alert, fixed text
+│                  │ not a valid namespace name — use lowercase letters, digits and "-" (at most 63 characters) │  ns-picker-error role=alert, fixed text
 ```
-Same shape for `NAMESPACE_EMPTY_MESSAGE` (blank) and `NAMESPACE_LIMIT_MESSAGE` (7th name). The typed text is never repeated.
+Same shape for blank input → "enter a namespace name" (`NAMESPACE_EMPTY_MESSAGE`) and a 7th name → "at most 6 namespaces — one watch each; uncheck one to add another" (`NAMESPACE_LIMIT_MESSAGE`). All three literals are frozen in `ui/src/lib/namespaces.ts:20-23` (tasks.md:28 forbids editing them). The typed text is never repeated.
 
 ### State G — Apply disabled (0 checked)
 
@@ -135,17 +135,17 @@ Type scale (design D-4; tokens are the only allowed sizes):
 - **populated:** names sorted, unique, DNS-1123 valid, ≤ 200 rows (`MAX_NAMESPACE_SOURCES`), pins win the cap; selection ≤ 6; trigger shows count.
 - **error:** only local, fixed messages (State F / I). No IpcError kind is produced (no IPC).
 - **disconnected / context switched:** picker not rendered while no cluster is connected (State A); it never changes the context. **Permission denied:** n/a for the picker (no request); per-namespace 403 stays the existing `ns-failures` notice (ui-shell §24).
-- **long data:** ≤ 200 rows, panel scrolls; no virtualization (bounded). Names ≤ 63 chars. Row truncation is not specified (Q3).
+- **long data:** ≤ 200 rows, panel scrolls; no virtualization (bounded). Names ≤ 63 chars. Rule (designer proposal, Q3): option labels `truncate` with `min-width: 0` and a `title` attribute carrying the full name.
 
 ## 5. Interaction
 
 - **Mouse:** click trigger toggles; click checkbox toggles; Add; Apply.
 - **Keyboard (all reachable):** Tab order = … → `ContextPicker` → `ns-picker-trigger` → (when open) options → manual input → Add → Apply. Enter/Space on the trigger opens. Enter in `ns-picker-manual` = Add. **Esc** (keydown inside the panel) closes without applying and returns focus to the trigger. Apply closes and returns focus to the trigger.
-- **Focus target on open (checklist 4):** inside `ns-picker-panel` (frozen: "focus moves inside on open"; which element is not pinned — recommended: first option, or the manual input when the list is empty; Q4).
+- **Focus target on open (checklist 4):** inside `ns-picker-panel` (frozen: "focus moves inside on open"). Pinned here: initial focus = the first option checkbox; the `ns-picker-manual` input when the list is empty (State H). Tests only assert "inside", so either satisfies them (Q4).
 - **Popover, not a modal** (checklist 4). **Rendering: inline, no portal** — spec-owner ruling, same as cs-06b-2c-1 R2. Consequence: the panel must not be clipped by the titlebar's `overflow` and must not break tab order; the implementer must run the `App.shell*`/`App.*` suites (design D-6).
 - **Apply semantics:** 1 name → `workbench.switchNamespace` as `menu` (opens/reuses a Pods tab pinned there; current tab's filter not touched, even if it already has `-n`/`-A`); 2..6 → `-n a,b` written into the current tab's filter (other terms kept) and one watch per namespace; 0 → Apply disabled.
 - **Panel always starts from `selected`** on every open (discards unapplied toggles).
-- **Interactive states (checklist 5):** trigger, option checkboxes, Add, Apply each need default / hover / focus-visible / active / disabled using the existing shell tokens (focus ring from `index.css` `:focus-visible`, cs-ui-q1). Disabled reasons: trigger → `ns-picker-reason`; options at limit → `ns-picker-limit`; Apply with 0 checked → implied by empty selection (no text; Q4).
+- **Interactive states (checklist 5):** trigger, option checkboxes, Add, Apply each need default / hover / focus-visible / active / disabled using the existing shell tokens (focus ring from `index.css` `:focus-visible`, cs-ui-q1). Disabled reasons: trigger → `ns-picker-reason`; options at limit → `ns-picker-limit`; Apply with 0 checked → **ruling: no visible reason text**; the empty checklist and the native `disabled` attribute make the cause evident, and no test or design text pins one (same stance as the trigger's reason being optional).
 
 ## 6. Accessibility
 
@@ -181,7 +181,7 @@ Type scale (design D-4; tokens are the only allowed sizes):
 | type scale | `index.typescale` (6) | B24, B25 |
 | pending buffer | `liveMulti.pending.batches` (5) | B5 |
 
-Evidence (design.md): **EVD-cs-06b-2c-2-1** — screenshots in k8x-dark and k8x-light: picker open with 2 checked + manual entry; `-n a,b` applied in the bar; pods table with right-aligned Restarts/Age/CPU/MEM; titlebar at 200 % zoom — `deferred (pre-demo)` (DECISIONS #32). **EVD-cs-06b-2c-2-2** — gate logs (`just ui-check`, `BASE_REF=cff0c61 just guard`) in `evidence/`. Not covered by a test or planned screenshot in the real app: States B (disabled reason in App), E, F, H, I (Q4, Q6).
+Evidence (design.md): **EVD-cs-06b-2c-2-1** — screenshots in k8x-dark and k8x-light: picker open with 2 checked + manual entry; `-n a,b` applied in the bar; pods table with right-aligned Restarts/Age/CPU/MEM; titlebar at 200 % zoom — `deferred (pre-demo)` (DECISIONS #32). **EVD-cs-06b-2c-2-2** — gate logs (`just ui-check`, `BASE_REF=cff0c61 just guard`) in `evidence/`. States E/F are covered by `NamespacePicker` tests and I by `parse.control`/`FilterBar.copy` (§8 table); there is no App-level test or planned real-app screenshot for States B, E, F, H, I (Q4, Q6).
 
 ## 9. Out of scope / open questions
 
@@ -191,22 +191,22 @@ Self-check against `docs/agent/ui-quality-checklist.md` `[doc]` items:
 
 | # | Item | Result |
 |---|---|---|
-| 1 | long strings | PARTIAL: names ≤ 63 chars, ≤ 200 rows; no row truncation/tooltip rule → Q3 |
+| 1 | long strings | OK (proposal): names ≤ 63 chars, ≤ 200 rows; labels truncate + `title` with full name (§4); `selected` is rendered unvalidated, hence the rule → Q3 |
 | 2 | accent only for primary/selection/focus/state | PASS (no new accent use; Apply is the single primary action) |
 | 3 | reuse shell affordances | PASS w/ note: trigger is a plain text button next to `ContextPicker`; the checkbox panel is a new pattern, justified (no existing multi-select component) |
-| 4 | modal last resort; focus target + portal | **Deviation (ruled):** non-modal popover; focus target = inside panel (element unpinned, Q4); **inline, no portal** by spec-owner ruling (cs-06b-2c-1 R2) — clipping risk accepted, verify in EVD-1 |
-| 5 | states + disabled reason | PARTIAL: states listed; per-state token styling not pinned by design; Apply-disabled has no reason text → Q4 |
+| 4 | modal last resort; focus target + portal | **Deviation (ruled):** non-modal popover; focus target pinned = first option (manual input when list empty), §5; **inline, no portal** by spec-owner ruling (cs-06b-2c-1 R2) — clipping risk accepted, verify in EVD-1 |
+| 5 | states + disabled reason | PARTIAL: states listed; per-state token styling not pinned by design (Q4); Apply-disabled (0 checked): ruled no reason text (§5) |
 | 6 | skeleton / empty states name next action | PASS (no loading); empty-list text unspecified → Q1 |
 | 7 | motion | PASS (none) |
 | 8 | token type scale; numeric right-aligned | PASS (D-4/D-5); accepted shrink `text-sm` 14→13 px, `text-xs` 12→11.56 px (spec-owner) |
 | 9 | selectable/copyable cluster text | PASS-ish: option labels are native label text; no `select-none` introduced (global rule keeps `button`/`th` non-selectable) |
-| 10 | errors: what/why/next | **Deviation:** typed-filter error `route contains control or bidirectional characters` says what but gives no next step and says "route" for a typed filter — frozen by tests, spec-owner ruling; picker message literals unspecified → Q2 |
+| 10 | errors: what/why/next | **Deviation:** typed-filter error `route contains control or bidirectional characters` says what but gives no next step and says "route" for a typed filter — frozen by tests and spec-owner ruling — recorded deviation, no wording change possible in this slice; picker messages (State F/E literals) satisfy what/why/next |
 | 11 | no glyph icons | **Deviation vs ui-shell §2.1 mockup** (`[ns: checkout ▾]` with chevron glyph): trigger is text only `Namespaces`/`Namespaces (N)` (design D-6, DECISIONS #36) → Q5 |
 
 Open questions (carry to Claude's design-review):
 - **Q1.** Empty-list panel text not specified (State H shows only manual entry). Same as `feature.md` §9 Q1.
-- **Q2.** `NAMESPACE_EMPTY/INVALID/LIMIT_MESSAGE` literals unspecified; checklist 10 unverifiable until implementation (`feature.md` Q2).
-- **Q3.** Row truncation / tooltip / `min-width: 0` for long names is not specified (checklist 1, 13). Names from the cache are ≤ 63 chars by validation, but the component shows `selected` as given without validating it. Needs a rule (e.g. truncate with `title`, or rely on App passing only valid names).
-- **Q4.** Which element receives focus on open; per-state token classes; whether Apply-disabled needs a visible reason; the initial-`selected` table and the disabled-reason wiring have no dedicated App test (`feature.md` Q4).
+- **Q2.** CLOSED — the three message literals are frozen in `ui/src/lib/namespaces.ts:20-23` and now quoted in State E/F (`feature.md` Q2).
+- **Q3.** Proposed rule: truncate + `min-width: 0` + `title` (full name) on option labels, since the component renders `selected` without validating it (checklist 1, 13). Claude to confirm, or replace with "App validates".
+- **Q4.** Per-state token classes are not pinned; focus target and Apply-disabled reason are ruled in §5 (confirm); the initial-`selected` table and the disabled-reason wiring have no dedicated App test (`feature.md` Q4).
 - **Q5.** ui-shell §2.1 shows `[ns: checkout ▾]` (current namespace + chevron); this change ships `Namespaces (N)` text-only and the trigger does not show the current namespace (the breadcrumb does — `breadcrumb-namespace`). Confirm, or have the planner update ui-shell (`docs/vi/` is not edited here).
 - **Q6.** No acceptance test pins how `FilterBar` renders the control-char error (`feature.md` Q5).

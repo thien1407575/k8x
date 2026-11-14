@@ -34,7 +34,7 @@ Filter text safety (LOW-1)
 Bounded pending buffer (LOW-2)
 - B5. Given a namespace-subset run is opening, when more than `MAX_PENDING_BATCHES` (10 000) batches are buffered — delete-only and empty batches count — then `bufferPending` returns `{ batches: [], rows: max(rows, hardMax + 1), overflow: true }`, later batches return the overflowed buffer unchanged, the upsert cap behaves as before, and exactly 10 000 empty batches still fit.
   → tests: `liveMulti.pending.batches` › all 5 (default cap, "delete-only and empty batches count…", "an overflowed buffer is returned as is…", "the upsert cap behaves as before…", "with the defaults, 10 000 empty batches fit…").
-- B6. (Spec scenario "Delete-only flood") the app shows the large-list warning with a count above its limit and no pod row. App call sites keep default arguments (no `App.tsx` change for this).
+- B6. (Spec scenario "Delete-only flood") on overflow the buffer is dropped, later batches of that run are ignored, every subset watch stays closed (spec.md:15, pre-existing 2b `tooLarge` behaviour) and the app shows the large-list warning with a count above its limit and no pod row. App call sites keep default arguments (no `App.tsx` change for this).
   → covered at unit level by B5 only; no App-level test — see §9 Q3.
 
 Namespace helpers (cache-only)
@@ -82,7 +82,7 @@ Type scale and numeric columns
   → tests: `index.typescale` › "@theme defines --text-2xs/xs/sm/base/lg…", "consecutive steps keep a ratio…", "every step has a unitless compact line-height token", "body takes its size from the base token…".
 - B25. No production `.tsx` contains `text-[<n>px|rem|em]` or an inline px `fontSize`.
   → tests: `index.typescale` › "scans the production components", "no `text-[<number>px|rem|em]` utility and no inline px font-size".
-- B26. Pods table: Restarts, CPU, MEM, Age (`NUMERIC_POD_COLUMNS`) — header and every cell right-aligned; Ready/Status/Name/Namespace/Node/IP/label columns stay left; alignment follows the column id, not the position, when columns are hidden.
+- B26. Pods table: Restarts, CPU, MEM, Age (`NUMERIC_POD_COLUMNS`) — header and every cell right-aligned; Ready/Status/Name/Namespace/Node/IP/label/actions columns stay left (design.md D-5); alignment follows the column id, not the position, when columns are hidden.
   → tests: `numeric` › "is restarts, cpu, mem, age — all real column ids…"; `PodsTable.numeric` › "Restarts and Age…", "the other columns stay left-aligned…", "usage columns (CPU, MEM) are right-aligned too…", "alignment follows the column, not the position…".
 - B27. Server (generic) table: a column is numeric iff its type is exactly `integer` or `number` (case-sensitive); numeric header and cells are right-aligned, string/unknown stay left.
   → tests: `numeric` › "is true exactly for the OpenAPI types `integer` and `number`", "is false for every other type, case-sensitively…"; `ResourceTable.numeric` › "integer/number columns are right-aligned in header and cells…".
@@ -126,7 +126,7 @@ No IpcError kinds are produced by this change (no IPC).
 
 - Typed/pasted filter with control/bidi: `route contains control or bidirectional characters` (frozen by `parse.control`; spec-owner ruling keeps the "route" wording for a typed filter).
 - Copy as kubectl, unparseable applied text: starts with `cannot build a kubectl command` (suggested full text `cannot build a kubectl command — the applied filter is not valid`); never echoes the filter.
-- Picker: `NAMESPACE_EMPTY_MESSAGE`, `NAMESPACE_INVALID_MESSAGE`, `NAMESPACE_LIMIT_MESSAGE` (exported constants from `namespaces.ts`; the literal strings are not specified in design.md → §9 Q2); disabled reason `Open a Pods tab to filter by namespace` (frozen by `NamespacePicker.test.tsx` / design D-6).
+- Picker: `NAMESPACE_EMPTY_MESSAGE`, `NAMESPACE_INVALID_MESSAGE`, `NAMESPACE_LIMIT_MESSAGE` (exported constants frozen in the stub `ui/src/lib/namespaces.ts:20-23`; tasks.md:28 forbids editing them). Literals, verbatim: empty = "enter a namespace name"; invalid = "not a valid namespace name — use lowercase letters, digits and \"-\" (at most 63 characters)"; limit = "at most 6 namespaces — one watch each; uncheck one to add another"; disabled reason `Open a Pods tab to filter by namespace` (frozen by `NamespacePicker.test.tsx` / design D-6).
 - All messages are fixed strings and never echo user or cluster input.
 
 ## 7. Security & privacy notes
@@ -147,7 +147,7 @@ No IpcError kinds are produced by this change (no IPC).
 ## 9. Spec conflicts / open questions
 
 - Q1. No test or design text defines what the panel shows when `available` is empty (only manual entry remains). Designer proposes: the manual input stays usable and no extra text is invented; Claude to confirm or specify a string.
-- Q2. The literal texts of `NAMESPACE_EMPTY_MESSAGE` / `NAMESPACE_INVALID_MESSAGE` / `NAMESPACE_LIMIT_MESSAGE` are not given in design.md (tests compare against the constants). Checklist item 10 (what / why / next step) cannot be verified until the implementer sets them; Claude to approve wording at review.
+- Q2. CLOSED: the three literals are frozen in the stub `ui/src/lib/namespaces.ts:20-23` (quoted in §6) and satisfy checklist 10 (what / why / next step).
 - Q3. B6 (end-to-end large-list warning on a delete-only flood) has no App-level test; only `bufferPending` unit tests. Accepting unit coverage or adding evidence is Claude's call.
 - Q4. B23 (initial `selected` table; disabled reason wired in App) is only partly pinned by tests. Evidence is manual (EVD-1); consider an extra test in review (tests are frozen; none added here).
 - Q5. No acceptance test pins how `FilterBar` *renders* the control-char parse error (column marker); it relies on existing error rendering and on B1 at parse level.
