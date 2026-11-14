@@ -156,12 +156,12 @@ describe("App — row keys + inspector (CS-08a)", () => {
     expect(fake.logs[0]).toMatchObject({ clusterId: "prod-eu-west", namespace: POD.namespace, pod: POD.name });
   });
 
-  it("s / y / Shift+F show a not-available hint and open nothing", async () => {
+  // evolved by cs-10b (ruling): `s` opens resource.shell — the "not available yet"
+  // hint disappears (design §4.2); `y`/Shift+F keep the hint (CS-09/11 add them).
+  it("y / Shift+F show a not-available hint and open nothing", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
     selectPod();
-    press("s");
-    expect(screen.getByTestId("row-action-hint").textContent).toBe("Shell (s) is not available yet");
     press("y");
     expect(screen.getByTestId("row-action-hint").textContent).toBe("YAML (y) is not available yet");
     press("F", { shiftKey: true });
