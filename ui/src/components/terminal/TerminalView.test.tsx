@@ -17,6 +17,8 @@ type FakeTerm = {
   dataCb: ((d: string) => void) | null;
   cols: number;
   rows: number;
+  options: Record<string, unknown>;
+  flush: () => void;
 };
 type FakeSession = {
   args: OpenTerminalArgs;
@@ -38,14 +40,24 @@ vi.mock("@xterm/xterm", () => {
     dataCb: ((d: string) => void) | null = null;
     cols = 80;
     rows = 24;
-    constructor() {
+    options: Record<string, unknown>;
+    private pending: Array<() => void> = [];
+    constructor(options: Record<string, unknown> = {}) {
+      this.options = options;
       fake.terms.push(this);
+    }
+    /** Run queued write callbacks (xterm parses asynchronously). */
+    flush() {
+      const cbs = this.pending;
+      this.pending = [];
+      for (const cb of cbs) cb();
     }
     open() {
       this.opened = true;
     }
-    write(data: string) {
+    write(data: string, cb?: () => void) {
       this.writes.push(data);
+      if (cb) this.pending.push(cb);
     }
     onData(cb: (d: string) => void) {
       this.dataCb = cb;
@@ -168,9 +180,40 @@ describe("TerminalView", () => {
     emit(s, { type: "output", seq: 1, data: "\u001b[32mok\u001b[0m\r\n", bytes: 11 });
     expect(terms()[0].writes).toContain("\u001b[32mok\u001b[0m\r\n");
     emit(s, { type: "output", seq: 2, data: "x", bytes: 70000 });
+    act(() => terms()[0].flush());
     await waitFor(() => expect(s.calls).toContain("ack:70011"));
     emit(s, { type: "output", seq: 2, data: "dup", bytes: 1 });
     expect(terms()[0].writes).not.toContain("dup");
+  });
+
+  it("acks only after xterm has parsed the bytes (write callback)", async () => {
+    const { s } = await mount();
+    emit(s, { type: "output", seq: 1, data: "x", bytes: 70000 });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(s.calls.some((c) => c.startsWith("ack:"))).toBe(false);
+    act(() => terms()[0].flush());
+    await waitFor(() => expect(s.calls).toContain("ack:70000"));
+  });
+
+  it("OSC 8 links are never opened (linkHandler.activate is a no-op)", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    await mount();
+    const handler = terms()[0].options.linkHandler as { activate: (...a: unknown[]) => void } | undefined;
+    expect(handler).toBeDefined();
+    handler?.activate(new MouseEvent("click"), "https://example.com", { start: { x: 1, y: 1 }, end: { x: 2, y: 1 } });
+    expect(openSpy).not.toHaveBeenCalled();
+    openSpy.mockRestore();
+  });
+
+  it("an output event after unmount writes nothing", async () => {
+    const { s, unmount } = await mount();
+    unmount();
+    emit(s, { type: "output", seq: 1, data: "late", bytes: 70000 });
+    expect(terms()[0].writes).not.toContain("late");
+    act(() => terms()[0].flush());
+    expect(s.calls.some((c) => c.startsWith("ack:"))).toBe(false);
   });
 
   it("forwards keystrokes to the shell", async () => {

@@ -43,7 +43,7 @@ describe("pinBanner", () => {
       detail: "This terminal now uses prod-eu (namespace payments). The window context is unchanged.",
     });
     expect(pinBanner({ state: "lost", reason: { kind: "switched", context: "dev", namespace: null } })?.detail).toBe(
-      "This terminal now uses dev (namespace default). The window context is unchanged.",
+      "This terminal now uses dev (namespace from your kubeconfig). The window context is unchanged.",
     );
   });
 
