@@ -124,6 +124,7 @@ pub fn run() {
                     logs::stop_window_logs(&app, &label).await;
                     terminal::stop_window_terminals(&app, &label).await;
                     pod_exec::stop_window_pod_execs(&app, &label).await;
+                    port_forward::stop_window_port_forwards(&app, &label).await;
                 });
             }
         })
@@ -138,6 +139,7 @@ pub fn run() {
                     logs::stop_window_logs(&app, &label).await;
                     terminal::stop_window_terminals(&app, &label).await;
                     pod_exec::stop_window_pod_execs(&app, &label).await;
+                    port_forward::stop_window_port_forwards(&app, &label).await;
                 });
             }
         })

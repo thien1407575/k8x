@@ -165,6 +165,8 @@ pub async fn cluster_connect(
         crate::logs::stop_cluster_logs(&state, &result.id).await;
         // Pod exec sessions hold the old connection too — stop them (CS-10b).
         crate::pod_exec::stop_cluster_pod_execs(&state, &result.id).await;
+        // Port forwards hold the old connection too — stop them (CS-11).
+        crate::port_forward::stop_cluster_port_forwards(&state, &result.id).await;
     }
     Ok(result)
 }
@@ -224,6 +226,9 @@ pub async fn cluster_disconnect(
     // Stop every pod exec session of this cluster too (CS-10b): abort the
     // streams, no final event. Idempotent when there are none.
     crate::pod_exec::stop_cluster_pod_execs(&state, &cluster_id).await;
+    // Stop every port forward of this cluster too (CS-11): each gets
+    // `ended { clusterDisconnected }`. Idempotent when there are none.
+    crate::port_forward::stop_cluster_port_forwards(&state, &cluster_id).await;
     Ok(())
 }
 

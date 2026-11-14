@@ -20,16 +20,18 @@
 //! - tracing: ids, ports and counts only — never forwarded bytes, URL, tokens
 //!   or the kubelet error text.
 
-use k8x_kube::port_forward_session::{PortForwardEvent, PortForwardInfo, PortForwardStartRequest};
+use std::sync::Arc;
+
+use k8x_core::echo::not_connected_message;
+use k8x_kube::port_forward_session::{
+    KubePortForwardConnector, PortForwardEvent, PortForwardInfo, PortForwardOwner, PortForwardSink,
+    PortForwardStartRequest,
+};
+use tauri::Manager as _;
 
 use crate::ipc_error::IpcError;
+use crate::logs::MAX_SESSION_ID_LEN;
 use crate::state::AppState;
-
-fn not_implemented() -> IpcError {
-    IpcError::Invalid {
-        message: "port-forward not implemented".to_owned(),
-    }
-}
 
 /// Start forwarding `127.0.0.1:<localPort>` (0 = any free port) to
 /// `<pod>:<remotePort>`. Returns the live snapshot (bound port included).
@@ -46,8 +48,66 @@ pub async fn port_forward_start(
     request: PortForwardStartRequest,
     on_event: tauri::ipc::Channel<PortForwardEvent>,
 ) -> Result<PortForwardInfo, IpcError> {
-    let _ = (window, state, request, on_event);
-    Err(not_implemented())
+    // --- boundary validation (untrusted; before any lock/network) ---
+    let (target, local_port) = request.validate().map_err(IpcError::from)?;
+
+    // Cluster must already be connected (never auto-connect, never
+    // current-context, never a kubectl child). Clone the Arc and release the
+    // lock before any await.
+    let conn = state
+        .connections
+        .lock()
+        .await
+        .get(&request.cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: not_connected_message(&request.cluster_id),
+        })?;
+
+    let window_label = window.label().to_owned();
+    let manager = Arc::clone(&state.port_forwards);
+    let connector = Arc::new(KubePortForwardConnector::new(Arc::clone(&conn)));
+    let owner = PortForwardOwner {
+        window_label: window_label.clone(),
+        cluster_id: request.cluster_id.clone(),
+    };
+    // The sink ONLY forwards to the webview Channel (design §3.3); a failed
+    // send is ignored — the window hooks clean up a gone page.
+    let sink: PortForwardSink = Box::new(move |event| {
+        let _ = on_event.send(event);
+    });
+
+    let info = manager
+        .start(connector, owner, target, local_port, sink)
+        .await
+        .map_err(IpcError::from)?;
+
+    // Defence in depth (T2/T7): the cluster may have been disconnected or
+    // replaced during the preflight. Never keep a forward on a stale
+    // connection (CS-10b M1 pattern).
+    let still_current = state
+        .connections
+        .lock()
+        .await
+        .get(&request.cluster_id)
+        .is_some_and(|current| Arc::ptr_eq(current, &conn));
+    if !still_current {
+        let _ = manager.stop(&window_label, &info.forward_id).await;
+        return Err(IpcError::Invalid {
+            message: "port forward was closed while connecting — reconnect the cluster and retry".to_owned(),
+        });
+    }
+
+    tracing::debug!(
+        forward_id = %info.forward_id,
+        window = %window_label,
+        cluster = %request.cluster_id,
+        local_port = info.local_port,
+        remote_port = info.remote_port,
+        live = manager.len(),
+        "port forward started"
+    );
+    Ok(info)
 }
 
 /// Stop one forward of this window. Idempotent for an ended forward.
@@ -61,8 +121,14 @@ pub async fn port_forward_stop(
     state: tauri::State<'_, AppState>,
     forward_id: String,
 ) -> Result<(), IpcError> {
-    let _ = (window, state, forward_id);
-    Err(not_implemented())
+    validate_forward_id(&forward_id)?;
+    state
+        .port_forwards
+        .stop(window.label(), &forward_id)
+        .await
+        .map_err(IpcError::from)?;
+    tracing::debug!(forward_id = %forward_id, window = %window.label(), "port forward stopped");
+    Ok(())
 }
 
 /// Live forwards of THIS window (counters included), in start order.
@@ -75,17 +141,47 @@ pub async fn port_forward_list(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<PortForwardInfo>, IpcError> {
-    let _ = (window, state);
-    Err(not_implemented())
+    Ok(state.port_forwards.list(window.label()))
 }
 
 /// Stop every forward of a reloaded/destroyed window (hooked in `lib.rs`).
+/// No event (the page is gone). Idempotent.
 pub async fn stop_window_port_forwards(app: &tauri::AppHandle, label: &str) {
-    let _ = (app, label);
+    let state = app.state::<AppState>();
+    let closed = state.port_forwards.close_window(label).await;
+    if closed > 0 {
+        tracing::debug!(window = label, forwards = closed, "stopped window port forwards");
+    }
 }
 
 /// Stop every forward of a disconnected/replaced cluster (hooked in
-/// `commands.rs` next to `stop_cluster_pod_execs`).
+/// `commands.rs` next to `stop_cluster_pod_execs`). Each forward gets
+/// `Ended{clusterDisconnected}` before this returns. Idempotent.
 pub async fn stop_cluster_port_forwards(state: &AppState, cluster_id: &str) {
-    let _ = (state, cluster_id);
+    let closed = state.port_forwards.close_cluster(cluster_id).await;
+    if closed > 0 {
+        tracing::debug!(
+            cluster = cluster_id,
+            forwards = closed,
+            "stopped cluster port forwards"
+        );
+    }
+}
+
+/// Boundary check for the untrusted `forwardId` argument (same rules as the
+/// other session ids: non-blank, ≤ [`MAX_SESSION_ID_LEN`]).
+fn validate_forward_id(forward_id: &str) -> Result<(), IpcError> {
+    if forward_id.trim().is_empty() {
+        return Err(IpcError::Invalid {
+            message: "`forwardId` must not be empty — provide a value and retry".to_owned(),
+        });
+    }
+    if forward_id.chars().count() > MAX_SESSION_ID_LEN {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "`forwardId` is too long (max {MAX_SESSION_ID_LEN} chars) — shorten the value and retry"
+            ),
+        });
+    }
+    Ok(())
 }

@@ -76,6 +76,11 @@ pub struct AppState {
     /// across an await). Window reload/destroy ⇒ `close_window`; disconnect /
     /// reconnect-replace ⇒ `close_cluster`.
     pub pod_execs: Arc<k8x_term::pod_exec::PodExecManager>,
+    /// Port forwards (CS-11-1). Eager and cheap: the registry owns listeners,
+    /// caps, counters and window ownership internally (std locks, never held
+    /// across an await). Window reload/destroy ⇒ `close_window`; disconnect /
+    /// reconnect-replace ⇒ `close_cluster`.
+    pub port_forwards: Arc<k8x_kube::port_forward_session::PortForwardManager>,
 }
 
 impl Default for AppState {
@@ -92,6 +97,7 @@ impl Default for AppState {
             discovery: tokio::sync::Mutex::new(DiscoveryCache::new(DISCOVERY_TTL, DISCOVERY_CACHE_CLUSTERS)),
             terminals: tokio::sync::Mutex::new(None),
             pod_execs: Arc::new(k8x_term::pod_exec::PodExecManager::new()),
+            port_forwards: Arc::new(k8x_kube::port_forward_session::PortForwardManager::new()),
         }
     }
 }
