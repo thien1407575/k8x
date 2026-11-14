@@ -41,6 +41,29 @@ import { EMPTY_FILTER, filterChips, hasServerPart, parseFilter, scopeNamespaces,
 export const MAX_ROUTE_QUERY_LENGTH = 8192;
 export const ROUTE_PARAMS = ["ns", "l", "fs", "sort", "o", "L", "sl", "q"] as const;
 
+/**
+ * CS-06b-2c-1 (cs-06b-2b security review L2 — openspec/changes/
+ * cs-06b-2c-columns-autocomplete/design.md §Route hardening — frozen; test
+ * `route.control.test.ts`): after URL decoding, BEFORE the `q` guard and
+ * before `parseFilter`, every known param value (`ROUTE_PARAMS`) containing
+ * a C0 control (U+0000–U+001F), DEL / C1 (U+007F–U+009F) or a bidi
+ * embedding/override/isolate (U+202A–U+202E, U+2066–U+2069) fails with
+ * exactly this message (the value is never echoed).
+ */
+export const ROUTE_CONTROL_CHARS_MESSAGE = "route contains control or bidirectional characters";
+
+/**
+ * CS-06b-2c-1 (L3): the ONLY decode-failure text `view.showWorkloads`
+ * reports (agents/palette) — codec messages can echo decoded values.
+ */
+export const INVALID_ROUTE_MESSAGE = "invalid route";
+
+/**
+ * CS-06b-2c-1 (L4): `view.showWorkloads` text when the decoded route could
+ * not be kept on the tab (canonical route longer than the activity limit).
+ */
+export const ROUTE_NOT_STORED_MESSAGE = "route is too long to keep on the tab";
+
 export type RouteDecode =
   | { ok: true; text: string; ast: FilterAst }
   | { ok: false; message: string };

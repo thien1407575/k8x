@@ -10,6 +10,7 @@
  *
  * Pure module: no React, no IPC.
  */
+import type { PodColumnState } from "../table/podColumns";
 
 /** Closed enum (ui-shell §13.1). Adding a kind = edit ui-shell.md first. */
 export const ACTIVITY_KINDS = [
@@ -86,6 +87,15 @@ export type Activity = {
    * again (history, Alt+←/→). Set through the shell `setRoute` action.
    */
   route?: string;
+  /**
+   * CS-06b-2c-1 (UXR-11): the tab's pods column state (hidden columns +
+   * widths) in canonical form (`normalizeColumnState`), `workloads` only;
+   * ABSENT when the tab uses the default columns. Travels with the tab like
+   * `route` (history, Alt+←/→) but is NOT part of the filter route — a
+   * column change never reopens a watch. Set through the shell `setColumns`
+   * action. Not persisted here (CS-07).
+   */
+  columns?: PodColumnState;
 };
 
 /** Per-tab decoration relative to the window's current cluster (UXR-1). */
