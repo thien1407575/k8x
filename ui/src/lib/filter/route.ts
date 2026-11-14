@@ -34,7 +34,11 @@
  *   navigates — it only yields filter text + AST.
  * - Round trip: for any AST from `parseFilter` outside paste mode,
  *   `routeToFilter(toRouteQuery(ast))` is ok and its `ast` deep-equals the
- *   input AST.
+ *   input AST — EXCEPT (CS-06b-2c-1, D-S1) an AST whose values contain a
+ *   control or bidi code unit (`parseFilter` still accepts them in local
+ *   terms / selectors): its route fails with
+ *   {@link ROUTE_CONTROL_CHARS_MESSAGE} (header sort is then a no-op and the
+ *   tab's stored filter does not restore — design.md Deviation 5).
  */
 import { EMPTY_FILTER, filterChips, hasServerPart, parseFilter, scopeNamespaces, type FilterAst } from "./parse";
 

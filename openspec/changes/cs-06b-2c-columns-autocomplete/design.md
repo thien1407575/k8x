@@ -158,6 +158,8 @@ Contract in the file header (frozen): `pods-columns-button` (text `Columns`, `ar
 2. **`view.showWorkloads` error text** is now generic for every decode failure (D-S2) — palette users lose the codec detail (there is no palette UI that supplies a route).
 3. **Rejected open without `route`** now returns `ok: false` (D-S3) instead of a false `ok: true`.
 4. **Label / actions columns** are neither hideable nor resizable in 2c-1 (D-C2).
+5. **Route round trip narrowed** (consequence of D-S1): `parseFilter` still accepts control / bidi code units in local terms and selector values typed or pasted in the FilterBar, but their route now fails to decode. Effects on the typed path (code at `1b0fa2f`): `handleHeaderSort` calls `canonicalFilter` and does nothing when it is not ok ⇒ **header sort is a no-op** for such a filter; `storeRoute` still stores `toRouteQuery(ast)`, whose decode fails on restore ⇒ **the tab starts empty** after Alt+←/→. The `route.ts` header round-trip guarantee was amended accordingly. Rejecting these characters in `parseFilter` itself (consistent everywhere) is an open question for `security-reviewer` — `parse.ts` stays FORBIDDEN in this slice.
+6. **Not covered by a test (by design):** `Object.hasOwn` for `HEADER_SORT_COLUMN` (unreachable with fixed header strings), Deviation 3 (rejected open without `route` — needs 20 pinned tabs in the App; the pure `openOutcome` rejection is tested), and the `available` filtering of the Columns menu in the App (namespace / cpu / mem).
 
 ### Superseded tests
 
@@ -190,6 +192,8 @@ UI only: `ui/src/lib/filter/route.control.test.ts`, `ui/src/lib/shell/shellStore
 1. Should a tab opened by deep link inherit the columns of the live tab? (**No** — new tabs start default.)
 2. Resize label columns (`-L`) too? (**No** in 2c-1 — revisit with 2c-2 views.)
 3. Column state when a tab's cluster becomes stale? (**Kept** — purely presentational.)
+4. For `security-reviewer`: also reject control / bidi code units in `parseFilter` (typed / pasted filters), so Deviation 5 disappears? (**Not in 2c-1** — `parse.ts` untouched.)
+5. For `security-reviewer` (residual of D-S3): the `openOutcome` pre-check reads `shellRef.current`, which is updated on render — two `view.showWorkloads` dispatches inside one React batch pre-check against the same (stale) state, so the second could report `ok: true` while the reducer then rejects/evicts differently. Narrow window, no cross-cluster effect; accept (default) or move the check into a functional reducer path later (CS-20).
 
 ## Follow-ups (recorded, not in this change)
 
