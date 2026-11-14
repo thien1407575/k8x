@@ -3,7 +3,10 @@
 Reviewer: Claude (spec owner, DECISIONS #28). Inputs: planner output (`c1d98bf`, `056554a`, `1408727`, `11217e6`),
 designer docs `1df2d3b` (feature.md, ui-ux.md), qwen spec review PASS (1 MINOR), qwen design review PASS (5 MINOR).
 
-**Verdict: APPROVED — implementation may start.** Rulings below are binding for the implementer.
+VERDICT: APPROVED
+Reviewed-Commit: 1df2d3b
+
+Implementation may start. Rulings below are binding for the implementer.
 
 ## Rulings
 
