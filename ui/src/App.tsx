@@ -53,6 +53,9 @@ import LogsView from "./components/logs/LogsView";
 import NamespacePicker from "./components/NamespacePicker";
 import CheatSheet from "./components/palette/CheatSheet";
 import CommandPalette from "./components/palette/CommandPalette";
+import PortForwardBadge from "./components/portForward/PortForwardBadge";
+import PortForwardDialog, { type PortForwardStartChoice } from "./components/portForward/PortForwardDialog";
+import PortForwardList, { type EndedForward } from "./components/portForward/PortForwardList";
 import { type PodRowActions } from "./components/PodsTable";
 import PodsColumnsMenu from "./components/PodsColumnsMenu";
 import PodsUsageTable from "./components/PodsUsageTable";
@@ -134,6 +137,14 @@ import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
 import { usageListArgsOf } from "./lib/metrics/listScope";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
+import {
+  listPortForwards,
+  startPortForward,
+  type PortedContainer,
+  type PortForwardEndReason,
+  type PortForwardHandle,
+  type PortForwardInfo,
+} from "./lib/portForward/portForward";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
 import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort";
@@ -240,6 +251,24 @@ type ShellFlow = {
   containers: PodContainers | null;
   /** `execOpenErrorText` of the failed container resolution. */
   error: string | null;
+};
+
+/**
+ * CS-11-2 (ui-ux §2.1/§4): the port-forward dialog flow. Unlike the exec
+ * picker the dialog opens IMMEDIATELY (a skeleton while `describePod`
+ * resolves the declared ports); a failed describe behaves as "no declared
+ * ports" (free entry), never an error frame. The panel is non-modal, anchored
+ * to `trigger`, rendered inline with fixed positioning (design-review R2).
+ */
+type PfFlow = {
+  pod: PodRef;
+  clusterId: string;
+  /** `null` = describePod still resolving; `[]` = no declared ports. */
+  containers: PortedContainer[] | null;
+  /** Panel anchor (the row); null → the pods grid (palette entry). */
+  trigger: HTMLElement | null;
+  /** Focus returns here on Cancel/success (the grid); null = none. */
+  focusBack: HTMLElement | null;
 };
 
 /** macOS platform test — same probe the former B97 listener used. */
@@ -720,6 +749,23 @@ export default function App() {
   const shellFlowSeq = useRef(0);
   /** The resolution-error frame takes focus when it appears (keyboard path). */
   const shellFlowErrorRef = useRef<HTMLDivElement | null>(null);
+  /** CS-11-2: the open port-forward dialog flow (null = none). */
+  const [pfFlow, setPfFlow] = useState<PfFlow | null>(null);
+  const pfFlowRef = useRef<PfFlow | null>(null);
+  pfFlowRef.current = pfFlow;
+  /** Bumps per flow start — a late describePod result of an old flow is dropped. */
+  const pfFlowSeq = useRef(0);
+  /** CS-11-2: live forwards of this window (badge count = length, B37/B39). */
+  const [forwardInfos, setForwardInfos] = useState<PortForwardInfo[]>([]);
+  /** Handles of started forwards — stop() and the ended hook need them. */
+  const forwardHandlesRef = useRef<Map<string, PortForwardHandle>>(new Map());
+  /** Ended forwards stay in the list until Dismiss (never counted in the badge). */
+  const [endedForwards, setEndedForwards] = useState<EndedForward[]>([]);
+  /** The badge's forwards list panel (counters poll ≤ 1/s only while open). */
+  const [forwardsOpen, setForwardsOpen] = useState(false);
+  /** Statusbar anchor for the list; badge ref so Esc returns focus to it. */
+  const footerRef = useRef<HTMLElement | null>(null);
+  const badgeRef = useRef<HTMLButtonElement | null>(null);
   /** CS-08a: the inspector tab `d` last targeted (its dedupe key) + a focus
    *  token. Only that tab's InspectorView takes DOM focus — `Enter` opens
    *  the same tab without touching focus (design.md §"App wiring" 2). */
@@ -1747,6 +1793,161 @@ export default function App() {
     if (shellFlow?.status === "error") shellFlowErrorRef.current?.focus();
   }, [shellFlow?.status]);
 
+  // ---- CS-11-2 port-forward flow (ui-ux §2–§6, design §4.3) -----------------
+
+  /** Re-read the window's forwards from the backend (badge + list, B39). */
+  const refreshForwards = useCallback(async (): Promise<void> => {
+    try {
+      setForwardInfos(await listPortForwards());
+    } catch {
+      // Best-effort: keep the last snapshot; the next poll/event retries.
+    }
+  }, []);
+
+  /** An `ended` event: move the forward to the ended rows, refresh the store. */
+  const endForward = useCallback(
+    (forwardId: string, reason: PortForwardEndReason): void => {
+      const handle = forwardHandlesRef.current.get(forwardId);
+      forwardHandlesRef.current.delete(forwardId);
+      if (handle !== undefined) {
+        setEndedForwards((ended) => [
+          ...ended.filter((e) => e.info.forwardId !== forwardId),
+          { info: handle.info, reason },
+        ]);
+      }
+      setForwardInfos((infos) => infos.filter((i) => i.forwardId !== forwardId));
+      void refreshForwards();
+    },
+    [refreshForwards],
+  );
+
+  /** Start one forward; register the handle + ended hook (the dialog owns the
+   *  starting/error frames — a typed rejection propagates back to it). */
+  const startForward = useCallback(
+    async (flow: PfFlow, remotePort: number, localPort: number): Promise<void> => {
+      // An `ended` can arrive before `port_forward_start` resolves — buffer
+      // the reason until the forwardId is known, then replay it.
+      const pending: PortForwardEndReason[] = [];
+      let forwardId: string | null = null;
+      const handle = await startPortForward(
+        {
+          clusterId: flow.clusterId,
+          namespace: flow.pod.namespace,
+          pod: flow.pod.name,
+          remotePort,
+          localPort,
+        },
+        (reason) => {
+          if (forwardId === null) pending.push(reason);
+          else endForward(forwardId, reason);
+        },
+      );
+      forwardId = handle.info.forwardId;
+      forwardHandlesRef.current.set(forwardId, handle);
+      setForwardInfos((infos) => [...infos.filter((i) => i.forwardId !== forwardId), handle.info]);
+      for (const reason of pending) endForward(forwardId, reason);
+      void refreshForwards();
+    },
+    [endForward, refreshForwards],
+  );
+
+  /** Dialog Start: run the request; on success close the dialog + focus back.
+   *  Q-UX2: Cancel while starting already hid it — a late success still
+   *  registers above (visible in the badge); a late failure reaches nobody. */
+  const confirmPfFlow = useCallback(
+    async (choice: PortForwardStartChoice): Promise<void> => {
+      const flow = pfFlowRef.current;
+      if (flow === null) return;
+      await startForward(flow, choice.remotePort, choice.localPort);
+      if (pfFlowRef.current === flow) {
+        pfFlowSeq.current += 1;
+        setPfFlow(null);
+        if (flow.focusBack !== null && flow.focusBack.isConnected) flow.focusBack.focus();
+      }
+    },
+    [startForward],
+  );
+
+  /** Cancel the dialog (also while starting — Q-UX2); focus back to the grid. */
+  const cancelPfFlow = useCallback(() => {
+    const focusBack = pfFlowRef.current?.focusBack ?? null;
+    pfFlowSeq.current += 1; // drop any in-flight describePod
+    setPfFlow(null);
+    if (focusBack !== null && focusBack.isConnected) focusBack.focus();
+  }, []);
+
+  /** `resource.portForward` / Shift+F: open the dialog immediately (skeleton),
+   *  then fill the declared ports from describePod; failure ⇒ free entry. */
+  const startPfFlow = useCallback(
+    (pod: PodRef, trigger: HTMLElement | null, focusBack: HTMLElement | null) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return;
+      const clusterId = cluster.id;
+      pfFlowSeq.current += 1;
+      const seq = pfFlowSeq.current;
+      setPfFlow({ pod, clusterId, containers: null, trigger, focusBack });
+      void describePod(clusterId, pod.namespace, pod.name).then(
+        (desc) => {
+          // Stale: flow cancelled/replaced, or the window switched cluster.
+          if (seq !== pfFlowSeq.current || pinnedRef.current?.id !== clusterId) return;
+          const containers: PortedContainer[] = desc.containers.map((c) => ({
+            name: c.name,
+            kind: c.kind,
+            ports: c.ports,
+          }));
+          setPfFlow({ pod, clusterId, containers, trigger, focusBack });
+        },
+        () => {
+          if (seq !== pfFlowSeq.current || pinnedRef.current?.id !== clusterId) return;
+          // ui-ux §4: a failed describe behaves as "no declared ports" — the
+          // free-entry frame, no extra error.
+          setPfFlow({ pod, clusterId, containers: [], trigger, focusBack });
+        },
+      );
+    },
+    [],
+  );
+
+  /** List Stop: optimistic removal, then the idempotent handle.stop()
+   *  (never rejects); refresh reconciles the badge with the backend. */
+  const stopForward = useCallback(
+    (forwardId: string): void => {
+      const handle = forwardHandlesRef.current.get(forwardId);
+      if (handle === undefined) return;
+      forwardHandlesRef.current.delete(forwardId);
+      setForwardInfos((infos) => infos.filter((i) => i.forwardId !== forwardId));
+      void handle.stop().then(() => refreshForwards());
+    },
+    [refreshForwards],
+  );
+
+  /** Ended rows stay until Dismiss (ui-ux §2.5). */
+  const dismissEnded = useCallback((forwardId: string): void => {
+    setEndedForwards((ended) => ended.filter((e) => e.info.forwardId !== forwardId));
+  }, []);
+
+  // A disconnect / context switch invalidates an open dialog (its cluster pin).
+  useEffect(() => {
+    if (pfFlow !== null && (pinned === null || pinned.id !== pfFlow.clusterId)) {
+      pfFlowSeq.current += 1;
+      setPfFlow(null);
+    }
+  }, [pinned, pfFlow]);
+
+  // B39: refresh on mount and on every connect/disconnect/context switch (the
+  // backend ends the old cluster's forwards with `clusterDisconnected`).
+  useEffect(() => {
+    void refreshForwards();
+  }, [pinned?.id, refreshForwards]);
+
+  // Counters poll ≤ 1/s ONLY while the list is open (ui-ux §4, feature B38).
+  useEffect(() => {
+    if (!forwardsOpen) return;
+    void refreshForwards();
+    const timer = setInterval(() => void refreshForwards(), 1000);
+    return () => clearInterval(timer);
+  }, [forwardsOpen, refreshForwards]);
+
   /** CS-15 entry point: pods row → a `logs` activity in the bottom zone.
    *  Dedupe (CS-18a) makes opening the same pod again focus the existing tab.
    *  CS-16a: takes the pod's coordinates (a row or validated command args). */
@@ -1794,8 +1995,8 @@ export default function App() {
 
   /** CS-08a row actions (UXR-5) — CS-16a: dispatched through the registry
    *  with source `menu` (same handlers as the view keys; behavior unchanged).
-   *  CS-10b-2 adds `shell`; no `yaml`/`portForward` handlers yet ⇒ PodsTable
-   *  shows the "not available yet" hint for those keys (CS-09/11 add them). */
+   *  CS-10b-2 adds `shell`, CS-11-2 adds `portForward`; no `yaml` handler yet
+   *  ⇒ PodsTable shows the "not available yet" hint for that key (CS-09). */
   const rowActions = useMemo<PodRowActions>(
     () => ({
       inspect: (pod) => {
@@ -1819,6 +2020,12 @@ export default function App() {
       shell: (pod) => {
         registryRef.current?.dispatch(
           { id: "resource.shell", args: { namespace: pod.namespace, name: pod.name }, source: "menu" },
+          whenContextOf(document.activeElement),
+        );
+      },
+      portForward: (pod) => {
+        registryRef.current?.dispatch(
+          { id: "resource.portForward", args: { namespace: pod.namespace, name: pod.name }, source: "menu" },
           whenContextOf(document.activeElement),
         );
       },
@@ -2144,6 +2351,20 @@ export default function App() {
       // row itself is not focusable). From the palette there is no row — the
       // popover falls back to the table and the palette restores its own focus.
       startShellFlow({ namespace, name }, row ?? active, row !== null ? active : null);
+      return { ok: true };
+    },
+    // CS-11-2 (design §4.2/§4.3): port-forward — mutating like exec, never
+    // agent-reachable (the registry refuses `agent` before this handler runs).
+    // Opens the dialog; NOTHING is forwarded before the user presses Start.
+    // Anchors to the pod's row exactly like resource.shell.
+    "resource.portForward": (args) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const namespace = typeof args.namespace === "string" ? args.namespace : "";
+      const name = typeof args.name === "string" ? args.name : "";
+      const row = document.getElementById(`pod-row-${namespace}.${name}`);
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      startPfFlow({ namespace, name }, row ?? active, row !== null ? active : null);
       return { ok: true };
     },
   });
@@ -2762,6 +2983,39 @@ export default function App() {
     return { left: Math.round(left), top: Math.round(Math.max(8, top)) };
   };
 
+  /** CS-11-2: anchor of the port-forward dialog — the same rule as the exec
+   *  popover (trigger row, else the pods grid for the palette entry). Fixed
+   *  positioning because the table's overflow clips inline panels
+   *  (design-review R2); the panel itself stays inline in the App tree. */
+  const pfFlowAnchor = (): { left: number; top: number } => {
+    const trigger = pfFlow?.trigger ?? null;
+    const el =
+      trigger !== null && trigger.isConnected
+        ? trigger
+        : document.querySelector<HTMLElement>(".pods-grid");
+    const width = 320; // the dialog's `w-80`
+    if (el === null) {
+      return { left: Math.max(8, Math.round(window.innerWidth / 2 - width / 2)), top: 96 };
+    }
+    const rect = el.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const below = rect.bottom + 4;
+    const top = below + 380 > window.innerHeight && rect.top > 384 ? rect.top - 384 : below;
+    return { left: Math.round(left), top: Math.round(Math.max(8, top)) };
+  };
+
+  /** CS-11-2: the forwards list sits above the statusbar's left side (ui-ux
+   *  §1), fixed for the same clipping reason (design-review R2). */
+  const forwardsAnchor = (): { left: number; bottom: number } => {
+    const el = footerRef.current;
+    if (el === null) return { left: 8, bottom: 40 };
+    const rect = el.getBoundingClientRect();
+    return {
+      left: Math.max(8, Math.round(rect.left)),
+      bottom: Math.round(window.innerHeight - rect.top + 4),
+    };
+  };
+
   return (
     <div className="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto] bg-bg text-fg">
       {/* Titlebar row — `contents` promotes the cells to page-grid items so
@@ -2941,8 +3195,12 @@ export default function App() {
         )}
       </div>
 
-      {/* Statusbar (ui-ux §1.1): connection line · app version · mock chip. */}
-      <footer className="col-start-1 col-end-4 row-start-3 row-end-4 flex items-center gap-3 border-t border-border bg-bg2 px-3 py-1 text-xs text-muted">
+      {/* Statusbar (ui-ux §1.1): connection line · forwards badge (CS-11-2,
+          hidden at 0) · app version · mock chip. */}
+      <footer
+        ref={footerRef}
+        className="col-start-1 col-end-4 row-start-3 row-end-4 flex items-center gap-3 border-t border-border bg-bg2 px-3 py-1 text-xs text-muted"
+      >
         {connecting !== null && authWait !== null && authWait.shown ? (
           <span className="inline-flex items-center gap-1 text-warn">
             <Icon name="status-dot" className="shrink-0" />
@@ -2970,6 +3228,13 @@ export default function App() {
           </span>
         )}
         <span className="text-border2">|</span>
+        <PortForwardBadge
+          count={forwardInfos.length}
+          expanded={forwardsOpen}
+          onClick={() => setForwardsOpen((open) => !open)}
+          buttonRef={badgeRef}
+        />
+        {forwardInfos.length > 0 && <span className="text-border2">|</span>}
         <span>{info !== null ? `k8x ${info.version}` : "k8x"}</span>
         {mock && (
           <>
@@ -3177,6 +3442,47 @@ export default function App() {
           </div>,
           document.body,
         )}
+
+      {/* CS-11-2 (ui-ux §2.1/§4, design-review R2): the port-forward dialog —
+          INLINE in the App tree (no portal), position:fixed because the
+          table's overflow clips it; anchored under the selected row. Opens
+          immediately with a skeleton while describePod resolves. Nothing is
+          forwarded before Start; names are cluster data → text only (§7). */}
+      {pfFlow !== null && (
+        <div className="fixed z-40" style={pfFlowAnchor()}>
+          <PortForwardDialog
+            namespace={pfFlow.pod.namespace}
+            pod={pfFlow.pod.name}
+            containers={pfFlow.containers}
+            activeCount={forwardInfos.length}
+            onStart={confirmPfFlow}
+            onCancel={cancelPfFlow}
+            onOpenList={() => setForwardsOpen(true)}
+          />
+        </div>
+      )}
+      {/* CS-11-2 (ui-ux §2.5): the badge's forwards list — inline, fixed above
+          the statusbar; Esc closes it and returns focus to the badge (§5). */}
+      {forwardsOpen && (
+        <div
+          className="fixed z-40"
+          style={forwardsAnchor()}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              setForwardsOpen(false);
+              badgeRef.current?.focus();
+            }
+          }}
+        >
+          <PortForwardList
+            forwards={forwardInfos}
+            ended={endedForwards}
+            onStop={stopForward}
+            onDismiss={dismissEnded}
+          />
+        </div>
+      )}
     </div>
   );
 }

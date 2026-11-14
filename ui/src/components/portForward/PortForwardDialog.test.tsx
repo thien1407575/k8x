@@ -7,7 +7,7 @@
  * (verbatim message/hint, heading by kind), Retry, Cancel/Esc, Enter.
  */
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import PortForwardDialog from "./PortForwardDialog";
 import {
   PORT_FORWARD_NEEDS_DESKTOP,

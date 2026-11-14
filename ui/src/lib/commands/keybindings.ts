@@ -57,6 +57,7 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { key: "d", command: "resource.describe", when: "tableFocus", handledBy: "view" },
   { key: "l", command: "resource.logs", when: "tableFocus", handledBy: "view" },
   { key: "s", command: "resource.shell", when: "tableFocus", handledBy: "view" },
+  { key: "shift+f", command: "resource.portForward", when: "tableFocus", handledBy: "view" },
 ];
 
 /** Keyboard event fields the resolver reads (DOM `KeyboardEvent` fits). */
