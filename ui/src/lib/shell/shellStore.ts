@@ -19,7 +19,7 @@ import {
   type ActivityKind,
   type ZoneId,
 } from "./activity";
-import type { PodColumnState } from "../table/podColumns";
+import { POD_COLUMN_IDS, normalizeColumnState, type PodColumnState } from "../table/podColumns";
 
 /** Max tabs per zone (ui-shell §3, §13.9). LRU-evicts unpinned, non-session tabs. */
 export const MAX_TABS_PER_ZONE = 20;
@@ -241,6 +241,30 @@ function withRoom(state: ShellState, zone: ZoneId): ShellState | null {
   return victim === null ? null : removeActivity(state, victim);
 }
 
+/**
+ * The id of the activity an `open` request would dedupe to, or `null`
+ * (invalid request or no match). Shared by `openActivity` and `openOutcome`
+ * so both always agree on validity + the dedupe key.
+ */
+function openDedupeId(state: ShellState, request: OpenRequest): string | null {
+  const zone = request.zone ?? "main";
+  if (!isActivityKind(request.kind) || !isZoneId(zone)) return null;
+  if (request.clusterId === "" || request.namespace === "") return null;
+  const target = typeof request.target === "string" ? request.target : "";
+  const key = dedupeKey({
+    kind: request.kind,
+    clusterId: request.clusterId,
+    namespace: request.namespace,
+    target,
+    zone,
+  });
+  for (const id of Object.keys(state.activities)) {
+    const existing = state.activities[id];
+    if (existing !== undefined && dedupeKey(existing) === key) return id;
+  }
+  return null;
+}
+
 function openActivity(state: ShellState, action: Extract<ShellAction, { type: "open" }>): ShellState {
   const request = action.request;
   const zone = request.zone ?? "main";
@@ -249,21 +273,12 @@ function openActivity(state: ShellState, action: Extract<ShellAction, { type: "o
   const target = typeof request.target === "string" ? request.target : "";
 
   if (action.newTab !== true) {
-    const key = dedupeKey({
-      kind: request.kind,
-      clusterId: request.clusterId,
-      namespace: request.namespace,
-      target,
-      zone,
-    });
-    for (const id of Object.keys(state.activities)) {
-      const existing = state.activities[id];
-      if (existing !== undefined && dedupeKey(existing) === key) {
-        // CS-06b-2b: a given route replaces the deduped tab's route; absent →
-        // the existing tab keeps its route (setRoute after the focus step).
-        const focused = withFocus(state, id);
-        return request.route === undefined ? focused : setRoute(focused, id, request.route);
-      }
+    const id = openDedupeId(state, request);
+    if (id !== null) {
+      // CS-06b-2b: a given route replaces the deduped tab's route; absent →
+      // the existing tab keeps its route (setRoute after the focus step).
+      const focused = withFocus(state, id);
+      return request.route === undefined ? focused : setRoute(focused, id, request.route);
     }
   }
 
@@ -397,6 +412,39 @@ function setRoute(state: ShellState, id: string, route: string): ShellState {
   return { ...state, activities: { ...state.activities, [id]: { ...activity, route } } };
 }
 
+/** Deep equality of two CANONICAL column states (`undefined` ≡ `{}`). */
+function sameColumns(a: PodColumnState | undefined, b: PodColumnState): boolean {
+  const ah = a?.hidden ?? [];
+  const bh = b.hidden ?? [];
+  if (ah.length !== bh.length) return false;
+  for (let i = 0; i < ah.length; i += 1) {
+    if (ah[i] !== bh[i]) return false;
+  }
+  const aw = a?.widths ?? {};
+  const bw = b.widths ?? {};
+  for (const id of POD_COLUMN_IDS) {
+    if (aw[id] !== bw[id]) return false;
+  }
+  return true;
+}
+
+/** CS-06b-2c-1: record/clear the tab's column state; never touches focus/history/recency/zones/route. */
+function setColumns(state: ShellState, id: string, columns: PodColumnState): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined) return state;
+  if (activity.kind !== "workloads") return state;
+  // UNTRUSTED input (shell action today, CS-07 settings later).
+  const normalized = normalizeColumnState(columns);
+  if (normalized === null) return state;
+  if (sameColumns(activity.columns, normalized)) return state;
+  if (Object.keys(normalized).length === 0) {
+    const cleared: Activity = { ...activity };
+    delete cleared.columns;
+    return { ...state, activities: { ...state.activities, [id]: cleared } };
+  }
+  return { ...state, activities: { ...state.activities, [id]: { ...activity, columns: normalized } } };
+}
+
 export function shellReducer(state: ShellState, action: ShellAction): ShellState {
   switch (action.type) {
     case "open":
@@ -422,7 +470,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
     case "setRoute":
       return setRoute(state, action.id, action.route);
     case "setColumns":
-      return state; // CS-06b-2c-1 stub — implementer (see the action's doc)
+      return setColumns(state, action.id, action.columns);
   }
 }
 
@@ -444,8 +492,16 @@ export function openOutcome(
   request: OpenRequest,
   newTab?: boolean,
 ): { state: ShellState; id: string | null } {
-  // CS-06b-2c-1 stub — implementer
-  return { state: shellReducer(state, { type: "open", request, newTab }), id: null };
+  const next = shellReducer(state, { type: "open", request, newTab });
+  const deduped = newTab === true ? null : openDedupeId(state, request);
+  if (next !== state) {
+    // Created or deduped: a dedupe match in the INPUT state wins; otherwise
+    // the reducer created `a-<input nextId>` (eviction never bumps nextId).
+    return { state: next, id: deduped ?? `a-${state.nextId}` };
+  }
+  // Unchanged: a rejected request (invalid, or the zone is full) — unless it
+  // deduped to the already-focused tab with that route: still that tab's id.
+  return { state, id: deduped };
 }
 
 /** Activities of a zone in tab order. */

@@ -76,14 +76,37 @@ export function isPodColumnId(value: unknown): value is PodColumnId {
   return typeof value === "string" && (POD_COLUMN_IDS as readonly string[]).includes(value);
 }
 
+/** Round + clamp a width to the canonical integer bounds. */
+function clampWidth(width: number): number {
+  return Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, Math.round(width)));
+}
+
+/** `hidden` ids in POD_COLUMN_IDS order, de-duplicated, never `name`. */
+function canonicalHidden(ids: readonly PodColumnId[]): PodColumnId[] {
+  const wanted = new Set(ids);
+  return POD_COLUMN_IDS.filter((id) => id !== "name" && wanted.has(id));
+}
+
+/** Rebuild a canonical state from its two optional keys (absent when empty). */
+function columnState(
+  hidden: readonly PodColumnId[],
+  widths: Readonly<Partial<Record<PodColumnId, number>>> | undefined,
+): PodColumnState {
+  const hasWidths = widths !== undefined && Object.keys(widths).length > 0;
+  if (hidden.length === 0) return hasWidths ? { widths } : {};
+  return hasWidths ? { hidden, widths } : { hidden };
+}
+
 /**
  * Hide a visible column / show a hidden one. `name` or an unknown id →
  * `state` itself. Result in canonical form (`hidden` order, key absent when
  * empty).
  */
 export function toggleColumnHidden(state: PodColumnState, id: PodColumnId): PodColumnState {
-  void id;
-  return state; // CS-06b-2c-1 stub — implementer
+  if (!isPodColumnId(id) || id === "name") return state;
+  const hidden = state.hidden ?? [];
+  const next = hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id];
+  return columnState(canonicalHidden(next), state.widths);
 }
 
 /**
@@ -91,15 +114,29 @@ export function toggleColumnHidden(state: PodColumnState, id: PodColumnId): PodC
  * integer and clamped to [MIN, MAX]; equal to the stored width → `state`.
  */
 export function setColumnWidth(state: PodColumnState, id: PodColumnId, width: number): PodColumnState {
-  void id;
-  void width;
-  return state; // CS-06b-2c-1 stub — implementer
+  if (!isPodColumnId(id) || !Number.isFinite(width)) return state;
+  const clamped = clampWidth(width);
+  const widths = state.widths ?? {};
+  if (widths[id] === clamped) return state;
+  return columnState(state.hidden ?? [], { ...widths, [id]: clamped });
 }
 
 /** Drop the stored width of `id` (auto width); none stored → `state` itself. */
 export function resetColumnWidth(state: PodColumnState, id: PodColumnId): PodColumnState {
-  void id;
-  return state; // CS-06b-2c-1 stub — implementer
+  const widths = state.widths;
+  if (widths === undefined || !Object.hasOwn(widths, id)) return state;
+  const next: Partial<Record<PodColumnId, number>> = {};
+  for (const key of POD_COLUMN_IDS) {
+    if (key === id || !Object.hasOwn(widths, key)) continue;
+    const value = widths[key];
+    if (value !== undefined) next[key] = value;
+  }
+  return columnState(state.hidden ?? [], next);
+}
+
+/** Object (not array, not null) — the shape check for untrusted states. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -114,6 +151,30 @@ export function resetColumnWidth(state: PodColumnState, id: PodColumnId): PodCol
  * - other keys ignored.
  */
 export function normalizeColumnState(input: unknown): PodColumnState | null {
-  void input;
-  return null; // CS-06b-2c-1 stub — implementer
+  if (!isPlainObject(input)) return null;
+  const rawHidden = input.hidden;
+  if (rawHidden !== undefined && !Array.isArray(rawHidden)) return null;
+  if (Array.isArray(rawHidden) && rawHidden.length > MAX_HIDDEN_ENTRIES) return null;
+  const rawWidths = input.widths;
+  if (rawWidths !== undefined && !isPlainObject(rawWidths)) return null;
+
+  const hidden: PodColumnId[] = [];
+  if (Array.isArray(rawHidden)) {
+    for (const entry of rawHidden) {
+      if (isPodColumnId(entry) && entry !== "name" && !hidden.includes(entry)) hidden.push(entry);
+    }
+  }
+
+  // Fresh literal: prototype keys of the input can never become columns.
+  const widths: Partial<Record<PodColumnId, number>> = {};
+  if (isPlainObject(rawWidths)) {
+    for (const key of Object.keys(rawWidths)) {
+      if (!isPodColumnId(key) || !Object.hasOwn(rawWidths, key)) continue;
+      const value = rawWidths[key];
+      if (typeof value !== "number" || !Number.isFinite(value)) continue;
+      widths[key] = clampWidth(value);
+    }
+  }
+
+  return columnState(canonicalHidden(hidden), widths);
 }
