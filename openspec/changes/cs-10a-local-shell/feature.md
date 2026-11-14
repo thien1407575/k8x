@@ -131,7 +131,7 @@ Notation: `Rn › name` (Rust fn), `Un › "title"` (UI `it`). Platform-gated Ru
 
 - B72. Given `null` or `applied`, then no banner. → U3 › "no banner while the pin is applied or unknown"
 - B73. Given the lost / not-applied rows, then the frozen copy of §6 is returned (tone warning). → U3 › "lost / not-applied rows (frozen copy)"
-- B74. Given `lost/switched`, then an `info` banner `Context changed in terminal` names the new context (and `namespace default` when `null`) and says `The window context is unchanged.` → U3 › "switched: info banner names the new context and says the window context is unchanged"
+- B74. Given `lost/switched`, then an `info` banner `Context changed in terminal` names the new context (and `namespace from your kubeconfig` when `null`: kubectl then uses the context's own kubeconfig namespace) and says `The window context is unchanged.` → U3 › "switched: info banner names the new context and says the window context is unchanged"
 - B75. Given a context name `<img src=x onerror=alert(1)>`, then the detail contains it as plain text. → U3 › "context names stay plain text (rendered by React, never HTML)"
 - B76. Given the About copy, then `PIN_BEST_EFFORT_NOTE` contains `best-effort` and no copy contains `isolat` or `sandbox`. → U3 › "says best-effort and never claims isolation"
 - B77. Given `PIN_USER_FILE_COMMANDS`, then it has a `kubectl config ...` entry for `set-context`, `set-credentials`, `rename-context` and `unset current-context`. → U3 › "lists the kubectl config commands that still edit the user's kubeconfig"
@@ -182,6 +182,9 @@ Notation: `Rn › name` (Rust fn), `Un › "title"` (UI `it`). Platform-gated Ru
 - B107. Given errors from `build_overlay` / `validate_*` with marker strings in the inputs or the fixture, then no marker appears in any error's `Display` or `Debug`. → R1 › `errors_never_echo_overlay_or_kubeconfig_content`
 - B108. `k8x-app` has no test targets (`autotests = false`): per-window cap of 8, `notFound` for another window's session, `Kubeconfig::read()` in `spawn_blocking`, `stop_window_terminals` on reload/destroy, and the `SessionManager::open` WSL branch are review items. EVD: none automatic.
 - B109. GUI behaviour in both themes (xterm theme from tokens, banner contrast, 200% zoom, keyboard-only pass) → EVD-cs-10a-1, `deferred (pre-demo)`.
+- B110. Given an output event, then the credit ack is sent only after xterm has PARSED the bytes (the `term.write` callback fired; xterm parses writes in order, so earlier bytes are done too), never when the event merely arrives; a throwing `term.write` drops that ack. -> U5 > "acks only after xterm has parsed the bytes (write callback)"
+- B111. Given the xterm constructor options, then `linkHandler.activate` is a no-op: OSC 8 hyperlinks are not opened (no `window.open`). -> U5 > "OSC 8 links are never opened (linkHandler.activate is a no-op)"
+- B112. Given an output event delivered after unmount (open still in flight), then nothing is written to xterm and no state is set. -> U5 > "an output event after unmount writes nothing"
 
 ### MUST map (docs/vi/design/terminal-context-pin.md → B-items)
 

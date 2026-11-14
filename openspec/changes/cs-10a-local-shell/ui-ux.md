@@ -84,7 +84,7 @@ Pin lost - current-context unset  (warning)
 Context changed in terminal       (tone info; proposal: text-info on an info tint, [icon:info])
 | [icon:info] Context changed in terminal                                  |
 | This terminal now uses prod-eu (namespace payments). The window context  |
-| is unchanged.                         (namespace null => "namespace default") |
+| is unchanged.                         (namespace null => "namespace from your kubeconfig") |
 
 Pin not applied - WSL shell       (warning)   NOT REACHABLE IN 10a
 | [icon:warning] Pin not applied                                           |
@@ -239,6 +239,7 @@ UI acceptance tests (names `file › it`; B-ids from `feature.md`):
 | terminal focus | `focus.test.ts` — 2 tests | B79, B80 |
 | open, namespace null, output/ack, keystrokes | `TerminalView.test.tsx` › `opens one shell pinned…`, `all-namespaces activity…`, `writes output to xterm verbatim…`, `forwards keystrokes to the shell` | B81-B84 |
 | pin banner (lost / switched / applied), About | `TerminalView.test.tsx` › `shows the pin banner as text…`, `always offers 'About terminal pinning'…` | B85, B86 |
+| ack after xterm parse, OSC 8 off, post-unmount guard | `TerminalView.test.tsx` › `acks only after xterm has parsed the bytes…`, `OSC 8 links are never opened…`, `an output event after unmount writes nothing` | B110-B112 |
 | exit + Reopen, hidden, unmount, open failure | `TerminalView.test.tsx` › `exit: clears the session…`, `hiding (visible=false) keeps the shell…`, `unmount closes the session and disposes xterm`, `open failure shows the error as text and starts nothing` | B87-B90 |
 | command descriptors, agent refusal, args, enablement | `registry.terminal.test.ts` — 8 tests | B91-B98 |
 | recorded old-test edits | `registry.test.ts`, `registry.goto.test.ts`, `keybindings.test.ts` | B99 |

@@ -483,6 +483,9 @@ export const TERMINAL_NEEDS_DESKTOP = "The terminal needs the k8x desktop app.";
 export async function openTerminal(args: OpenTerminalArgs, onEvent: (e: TerminalEvent) => void): Promise<TerminalSession>;
 
 // ui/src/lib/terminal/session.ts  (pure)
+// RULING (security review r1, M1): "consumed" = parsed by xterm, i.e. the `term.write(data, cb)` callback fired.
+//   TerminalView sends `ack` from that callback (xterm parses in order, so earlier bytes are done too); `ack > 0`
+//   with nothing to write is sent at once; a throwing `term.write` drops that ack. The reducer is unchanged.
 export const TERMINAL_ACK_THRESHOLD_BYTES = 64 * 1024;  // ack when ≥ this consumed (window 256 KiB)
 export type TerminalPhase = "opening" | "live" | "exited" | "failed";
 export type TerminalState = { phase: TerminalPhase; lastSeq: number; pin: TerminalPin | null;
@@ -519,7 +522,7 @@ Pin banner copy (frozen — `pin.test.ts`):
 | `lost/overlayRemoved` | warning | `Pin lost` | `The pinned kubeconfig overlay was removed — kubectl now uses your default context.` |
 | `lost/overlayUnreadable` | warning | `Pin lost` | `The pinned kubeconfig overlay was changed and can no longer be read.` |
 | `lost/currentContextEmpty` | warning | `Pin lost` | `current-context was unset in this terminal — kubectl falls back to your kubeconfig.` |
-| `lost/switched` | info | `Context changed in terminal` | `This terminal now uses <context> (namespace <ns or "default">). The window context is unchanged.` |
+| `lost/switched` | info | `Context changed in terminal` | `This terminal now uses <context> (namespace <ns, or "from your kubeconfig" when null>). The window context is unchanged.` |
 | `notApplied/wslShell` | warning | `Pin not applied` | `WSL shells do not inherit KUBECONFIG — this terminal uses WSL's own kubeconfig.` |
 
 `<context>` is rendered as text (React escaping), never HTML.
@@ -628,9 +631,11 @@ Session/IPC plumbing (no MUST of its own): `session.rs`: `write_reaches_shell_an
 | App process env mutated (data race, `set_var` UB) | env only on CommandBuilder | MUST 6 |
 | Hostile overlay content (user/tool rewrote it) DoS / leak | 64 KiB cap, extract 2 fields, validate, never logged / never state | MUST 7 |
 | User believes terminal is isolated | best-effort banner + copy, loss detection | MUST 8/10 |
-| Terminal output flood freezes webview | credit window 256 KiB, reader blocks | `session.rs::reader_stops_without_ack_and_resumes_after_ack`; UI `session.test.ts` (ack threshold) |
+| Terminal output flood freezes webview | credit window 256 KiB, reader blocks; credit is returned only once xterm has parsed the bytes (`term.write` callback), so the window bounds webview memory | `session.rs::reader_stops_without_ack_and_resumes_after_ack`; UI `session.test.ts` (ack threshold); `TerminalView.test.tsx` (ack after write callback) |
 | Agent opens a shell | `workbench.toggleTerminal` `agentAllowed:false`; no MCP path | `registry.terminal.test.ts` |
 | Output with escape sequences | rendered only inside xterm (bytes kept); never inserted as HTML; banners are text | `TerminalView.test.tsx` (banner with `<b>` context stays text) + review |
+| OSC 8 hyperlink in output opens a URL | xterm `linkHandler.activate` is a no-op: OSC 8 links are not opened in 10a | `TerminalView.test.tsx` (no `window.open`) |
+| Output after unmount writes to a disposed xterm | `disposed` guard at the top of the event handler | `TerminalView.test.tsx` (event after unmount) |
 | Other window drives a session | session bound to `window.label()`; mismatch ⇒ `notFound` | review (k8x-app has no tests) |
 
 Not mitigated (documented, best-effort): rc files/direnv overriding `KUBECONFIG` (undetectable without shell
