@@ -56,6 +56,7 @@ import PodsUsageTable from "./components/PodsUsageTable";
 import ResourceTable from "./components/ResourceTable";
 import Breadcrumb from "./components/shell/Breadcrumb";
 import TabStrip from "./components/shell/TabStrip";
+import TerminalView from "./components/terminal/TerminalView";
 import {
   appInfo,
   cancelConnect,
@@ -144,6 +145,7 @@ import {
   ALL_NAMESPACES,
   SESSION_KINDS,
   ZONE_LABELS,
+  activityTitle,
   closeRequiresConfirm,
   dedupeKey,
   staleLabel,
@@ -161,6 +163,7 @@ import {
   shellReducer,
   tabsOf,
 } from "./lib/shell/shellStore";
+import { terminalFocusOf } from "./lib/terminal/focus";
 
 /** Where an `IpcError` surfaced — selects the feature §6 wording row. */
 type Surface = "contexts" | "connect" | "pods";
@@ -1075,15 +1078,21 @@ export default function App() {
   /**
    * CS-16a when-context: focus facts of the event target + current app facts
    * (design §when.ts). Reads refs only — safe for the once-registered window
-   * listener and for handlers dispatched later. `terminalFocus`/`editorFocus`
-   * stay false until CS-10/09 set them; `clusterEnv`/`aiEnabled` are unset
-   * (missing ⇒ false).
+   * listener and for handlers dispatched later. CS-10a: `terminalFocus` =
+   * target inside `.terminal-view`; while true, xterm's helper textarea must
+   * NOT count as an input (`inputFocus`/`tableFocus` forced false) so shell
+   * chords pass through. `editorFocus` stays false until CS-09;
+   * `clusterEnv`/`aiEnabled` are unset (missing ⇒ false).
    */
   const whenContextOf = useCallback((target: EventTarget | null): WhenContext => {
     const shellNow = shellRef.current;
+    const facts = focusFacts(target);
+    const terminalFocus = terminalFocusOf(target);
     return {
-      ...focusFacts(target),
-      terminalFocus: false,
+      ...facts,
+      inputFocus: terminalFocus ? false : facts.inputFocus,
+      tableFocus: terminalFocus ? false : facts.tableFocus,
+      terminalFocus,
       editorFocus: false,
       paletteOpen: overlayRef.current !== null,
       clusterConnected: pinnedRef.current !== null,
@@ -1403,8 +1412,10 @@ export default function App() {
         return;
       }
       // A session tab without a live stream (ended/failed/starting): dispose
-      // the entry, then close right away — no confirm.
-      if (activity !== undefined && SESSION_KINDS.includes(activity.kind)) {
+      // the entry, then close right away — no confirm. CS-10a: terminal tabs
+      // NEVER go through the logs store — unmount ⇒ TerminalView cleanup ⇒
+      // `terminal_close`.
+      if (activity !== undefined && SESSION_KINDS.includes(activity.kind) && activity.kind !== "terminal") {
         void sessions.dispose(id);
       }
       dispatchShell({ type: "close", id });
@@ -1412,15 +1423,51 @@ export default function App() {
     [shell, sessions],
   );
 
-  /** Confirm "Stop and close": dispose the session, then close the tab. */
+  /** Confirm "Stop and close": dispose the session, then close the tab.
+   *  CS-10a: for a terminal the tab close alone ends the shell (unmount ⇒
+   *  `terminal_close`); the logs store is never touched. */
   const confirmStopClose = useCallback(
     async (id: string) => {
       setConfirmClose(null);
-      await sessions.dispose(id);
+      const activity = shellRef.current.activities[id];
+      if (activity === undefined || activity.kind !== "terminal") {
+        await sessions.dispose(id);
+      }
       dispatchShell({ type: "close", id });
     },
     [sessions],
   );
+
+  /** CS-10a: TerminalView session marks flow into the shell so
+   *  close-confirm/Close-all/LRU see them (same contract as CS-15 logs). */
+  const onTerminalSession = useCallback((id: string, sessionId: string | null) => {
+    dispatchShell({ type: "setSession", id, sessionId });
+  }, []);
+
+  /** CS-10a `+ Terminal`: another shell pinned to the window's context +
+   *  namespace — `Terminal · N`, the lowest unused N among terminal tabs
+   *  with the same pin (design §4.2). Always a NEW tab (`newTab`). */
+  const openExtraTerminal = useCallback(() => {
+    const cluster = pinnedRef.current;
+    if (cluster === null) return;
+    const shellNow = shellRef.current;
+    const namespace = liveActivityRef.current?.namespace ?? cluster.defaultNamespace;
+    const samePin = Object.values(shellNow.activities).filter(
+      (a) => a.kind === "terminal" && a.clusterId === cluster.id && a.namespace === namespace,
+    );
+    let target = "";
+    if (samePin.length > 0) {
+      const used = new Set(samePin.map((a) => a.target));
+      let n = 2;
+      while (used.has(String(n))) n += 1;
+      target = String(n);
+    }
+    dispatchShell({
+      type: "open",
+      request: { kind: "terminal", clusterId: cluster.id, namespace, target, zone: "bottom" },
+      newTab: true,
+    });
+  }, []);
 
   /** CS-15 entry point: pods row → a `logs` activity in the bottom zone.
    *  Dedupe (CS-18a) makes opening the same pod again focus the existing tab.
@@ -1612,6 +1659,57 @@ export default function App() {
     },
     "workbench.toggleAuxBar": () => {
       dispatchShell({ type: "toggleZone", zone: "right" });
+      return { ok: true };
+    },
+    // CS-10a (design §4.2): never opens a second shell — first terminal,
+    // else show/focus the most recent one, or hide when focus is already
+    // inside a terminal. Hiding never stops a shell (keep-mounted rule).
+    "workbench.toggleTerminal": () => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const shellNow = shellRef.current;
+      const bottomTerminals = tabsOf(shellNow, "bottom").filter((t) => t.kind === "terminal");
+      if (bottomTerminals.length === 0) {
+        const namespace = liveActivityRef.current?.namespace ?? cluster.defaultNamespace;
+        dispatchShell({
+          type: "open",
+          request: { kind: "terminal", clusterId: cluster.id, namespace, target: "", zone: "bottom" },
+        });
+        return { ok: true };
+      }
+      if (shellNow.zones.bottom.visible && terminalFocusOf(document.activeElement)) {
+        dispatchShell({ type: "toggleZone", zone: "bottom" });
+        return { ok: true };
+      }
+      // Show + activate the most recently active terminal tab (focusCore
+      // also makes the zone visible).
+      const ids = new Set(bottomTerminals.map((t) => t.id));
+      let target = bottomTerminals[0].id;
+      for (let i = shellNow.recency.length - 1; i >= 0; i -= 1) {
+        if (ids.has(shellNow.recency[i])) {
+          target = shellNow.recency[i];
+          break;
+        }
+      }
+      dispatchShell({ type: "focus", id: target });
+      return { ok: true };
+    },
+    // CS-10a escape hatch out of xterm (mod+shift+m): focus the active
+    // main-zone tab body (the pods view when it is live).
+    "workbench.focusMain": () => {
+      const main = activeOf(shellRef.current, "main");
+      if (main?.kind === "workloads" && podsViewRef.current !== null) {
+        podsViewRef.current.focus();
+        return { ok: true };
+      }
+      const zoneEl = document.querySelector<HTMLElement>(`section[aria-label="${ZONE_LABELS.main}"]`);
+      const focusable = zoneEl?.querySelector<HTMLElement>(
+        '[tabindex="0"], button, input, select, textarea, a[href]',
+      );
+      if (focusable === undefined || focusable === null) {
+        return { ok: false, code: "unavailable", message: "no focusable main area" };
+      }
+      focusable.focus();
       return { ok: true };
     },
     "workbench.closeAllTabs": (args) => {
@@ -1996,6 +2094,9 @@ export default function App() {
    * live → paused + Resume; other kinds → the B96 guard placeholder.
    */
   const renderTabBody = (activity: Activity): ReactNode => {
+    // CS-10a: terminal bodies are rendered by the zone's keep-mounted map
+    // (every terminal tab stays mounted) — never through the active-only path.
+    if (activity.kind === "terminal") return null;
     // CS-15: session kinds render in ANY zone and are never stale — the
     // stream stays pinned to the cluster it was opened on (UXR-1/UXR-14).
     if (activity.kind === "logs") {
@@ -2147,32 +2248,73 @@ export default function App() {
     );
   };
 
-  /** One zone: section + strip (only while it has tabs) + active body (B93). */
+  /** One zone: section + strip (only while it has tabs) + bodies (B93).
+   *  CS-10a keep-mounted rule: EVERY terminal tab of the zone renders a
+   *  TerminalView (inactive ones `visible=false` inside a `hidden` wrapper);
+   *  only non-terminal bodies follow the active-tab-only rule. A zone holding
+   *  a terminal stays in the DOM with `hidden` when toggled off. */
   const renderZone = (zone: ZoneId, className: string): ReactNode => {
     const zoneTabs = tabsOf(shell, zone);
     const active = activeOf(shell, zone);
+    const shown = shell.zones[zone].visible;
+    const terminals = zoneTabs.filter((t) => t.kind === "terminal");
     return (
-      <section data-testid={`zone-${zone}`} aria-label={ZONE_LABELS[zone]} className={className}>
+      <section
+        data-testid={`zone-${zone}`}
+        aria-label={ZONE_LABELS[zone]}
+        className={className}
+        hidden={!shown}
+      >
         {zoneTabs.length > 0 && (
-          <TabStrip
-            zone={zone}
-            tabs={zoneTabs}
-            activeId={shell.zones[zone].active}
-            windowClusterId={windowClusterId}
-            onFocus={onTabFocus}
-            onClose={onTabClose}
-            onCloseAll={onCloseAll}
-            onMoveTo={onMoveTo}
-            onTogglePin={onTogglePin}
-          />
+          <div className="flex items-stretch">
+            <div className="min-w-0 flex-1">
+              <TabStrip
+                zone={zone}
+                tabs={zoneTabs}
+                activeId={shell.zones[zone].active}
+                windowClusterId={windowClusterId}
+                onFocus={onTabFocus}
+                onClose={onTabClose}
+                onCloseAll={onCloseAll}
+                onMoveTo={onMoveTo}
+                onTogglePin={onTogglePin}
+              />
+            </div>
+            {zone === "bottom" && (
+              <button
+                type="button"
+                data-testid="terminal-new"
+                aria-label="New terminal"
+                className="shrink-0 border-b border-border bg-panel px-3 text-xs text-muted hover:text-fg"
+                onClick={openExtraTerminal}
+              >
+                + Terminal
+              </button>
+            )}
+          </div>
         )}
+        {terminals.map((t) => {
+          const isActive = shown && active?.id === t.id;
+          return (
+            <div key={t.id} hidden={!isActive} className="flex min-h-0 flex-1 flex-col">
+              <TerminalView activity={t} visible={isActive} onSession={onTerminalSession} />
+            </div>
+          );
+        })}
         {zone === "main" ? renderMainBody() : active !== null ? renderTabBody(active) : null}
       </section>
     );
   };
 
-  const bottomVisible = shell.zones.bottom.visible && shell.zones.bottom.tabs.length > 0;
-  const rightVisible = shell.zones.right.visible && shell.zones.right.tabs.length > 0;
+  // CS-10a: a zone holding ≥1 terminal tab stays in the DOM (hidden) when
+  // toggled off; zones without terminals keep the CS-18a behaviour.
+  const zoneRendered = (zone: ZoneId): boolean => {
+    const z = shell.zones[zone];
+    if (zone === "main") return true;
+    return z.tabs.length > 0 && (z.visible || tabsOf(shell, zone).some((t) => t.kind === "terminal"));
+  };
+  const bottomVisible = zoneRendered("bottom");
+  const rightVisible = zoneRendered("right");
   const confirmActivity = confirmClose === null ? undefined : shell.activities[confirmClose];
 
   return (
@@ -2387,26 +2529,39 @@ export default function App() {
       </footer>
 
       {/* CS-15 (W5/W7 fallback): closing a LIVE session tab stops the stream
-          only after an explicit confirm; Cancel/Escape keep it running. */}
+          only after an explicit confirm; Cancel/Escape keep it running.
+          CS-10a (ruling A2): terminal tabs get terminal wording, never the
+          logs copy. */}
       {confirmActivity !== undefined && (
         <div
           data-testid="confirm-stop-session"
           role="alertdialog"
           aria-modal="true"
-          aria-label="Stop log stream"
+          aria-label={confirmActivity.kind === "terminal" ? "Stop terminal" : "Stop log stream"}
           onKeyDown={(e) => {
             if (e.key === "Escape") setConfirmClose(null);
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
         >
           <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
-            <p className="font-medium text-fg">Stop streaming logs?</p>
+            <p className="font-medium text-fg">
+              {confirmActivity.kind === "terminal" ? "Stop this terminal?" : "Stop streaming logs?"}
+            </p>
             <p className="mt-1 text-muted">
-              Closing this tab stops the log stream for{" "}
-              <span className="mono text-fg">
-                {podOfTarget(confirmActivity.target) ?? confirmActivity.target}
-              </span>
-              .
+              {confirmActivity.kind === "terminal" ? (
+                <>
+                  Closing this tab stops the shell in{" "}
+                  <span className="mono text-fg">{activityTitle(confirmActivity)}</span>.
+                </>
+              ) : (
+                <>
+                  Closing this tab stops the log stream for{" "}
+                  <span className="mono text-fg">
+                    {podOfTarget(confirmActivity.target) ?? confirmActivity.target}
+                  </span>
+                  .
+                </>
+              )}
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button

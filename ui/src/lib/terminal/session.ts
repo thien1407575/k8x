@@ -2,15 +2,14 @@
  * Terminal session reducer (CS-10a, Zone C, pure). Frozen contract:
  * openspec/changes/cs-10a-local-shell/design.md §4.
  *
- * Rules (implementer): events with `seq <= lastSeq` are ignored (state
- * unchanged, nothing written, no ack); `output` ⇒ phase `live`, its `data`
- * is written verbatim (xterm interprets escapes — never HTML) and `bytes`
- * are added to `unacked`; once `unacked >= TERMINAL_ACK_THRESHOLD_BYTES` the
- * whole amount is returned as `ack` and `unacked` resets to 0; `pin` ⇒ pin
+ * Events with `seq <= lastSeq` are ignored (state unchanged, nothing
+ * written, no ack); `output` ⇒ phase `live`, its `data` is written verbatim
+ * (xterm interprets escapes — never HTML) and `bytes` are added to
+ * `unacked`; once `unacked >= TERMINAL_ACK_THRESHOLD_BYTES` the whole
+ * amount is returned as `ack` and `unacked` resets to 0; `pin` ⇒ pin
  * updated (opening ⇒ live); `exit` ⇒ phase `exited`, `exitCode`, and any
- * pending `unacked` is NOT acked (the session is gone).
- *
- * STUB (`[red]` commit).
+ * pending `unacked` is NOT acked (the session is gone). Events after
+ * `exit` are ignored.
  */
 import type { TerminalEvent, TerminalPin } from "./ipc";
 
@@ -42,6 +41,25 @@ export function reduceTerminalEvent(
   s: TerminalState,
   e: TerminalEvent,
 ): { state: TerminalState; ack: number; write: string } {
-  void e;
-  return { state: s, ack: 0, write: "" };
+  // Duplicate/stale seq and anything after exit: state unchanged.
+  if (s.phase === "exited" || e.seq <= s.lastSeq) return { state: s, ack: 0, write: "" };
+  const base: TerminalState = { ...s, lastSeq: e.seq };
+  switch (e.type) {
+    case "output": {
+      const unacked = s.unacked + e.bytes;
+      if (unacked >= TERMINAL_ACK_THRESHOLD_BYTES) {
+        return { state: { ...base, phase: "live", unacked: 0 }, ack: unacked, write: e.data };
+      }
+      return { state: { ...base, phase: "live", unacked }, ack: 0, write: e.data };
+    }
+    case "pin":
+      return {
+        state: { ...base, phase: s.phase === "opening" ? "live" : s.phase, pin: e.status },
+        ack: 0,
+        write: "",
+      };
+    case "exit":
+      // Pending `unacked` is never acked — the session is gone.
+      return { state: { ...base, phase: "exited", exitCode: e.code }, ack: 0, write: "" };
+  }
 }
