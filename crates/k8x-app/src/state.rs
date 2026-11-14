@@ -67,6 +67,10 @@ pub struct AppState {
     /// so `cluster_disconnect`/`cluster_connect` need no hook. Never held
     /// across a network await; never nested with another lock.
     pub discovery: tokio::sync::Mutex<DiscoveryCache<ClusterConnection>>,
+    /// Terminal sessions (CS-10a). Lazily created on the first `terminal_open`
+    /// (overlay store + `SessionManager` + session→window map). The lock is
+    /// only held for the brief get/install — never across blocking pty work.
+    pub terminals: tokio::sync::Mutex<Option<Arc<crate::terminal::TerminalRuntime>>>,
 }
 
 impl Default for AppState {
@@ -81,6 +85,7 @@ impl Default for AppState {
             connect_limiter: k8x_kube::auth::BuildLimiter::new(k8x_kube::auth::MAX_PENDING_CLIENT_BUILDS),
             pending_connects: tokio::sync::Mutex::new(PendingConnects::new()),
             discovery: tokio::sync::Mutex::new(DiscoveryCache::new(DISCOVERY_TTL, DISCOVERY_CACHE_CLUSTERS)),
+            terminals: tokio::sync::Mutex::new(None),
         }
     }
 }

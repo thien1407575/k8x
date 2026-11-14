@@ -19,7 +19,10 @@ use k8x_core::{CreditWindow, K8xError};
 use k8x_kube::kubeconfig::overlay::{
     KUBECONFIG_SEPARATOR, OverlayFile, OverlayStore, build_overlay, kubeconfig_env_value,
 };
-use kube::config::Kubeconfig;
+// Re-exported for `k8x-app` (no direct `kube` dependency there): the caller
+// reads the user's merged kubeconfig (`Kubeconfig::read()`) and passes it to
+// [`SessionManager::open`] (design.md §2/§3.3). Additive — no signature change.
+pub use kube::config::{Kubeconfig, KubeconfigError};
 use portable_pty::{Child, ChildKiller, MasterPty, PtySize as RawPtySize, native_pty_system};
 
 use crate::pin::{NotAppliedReason, PinMonitor, PinStatus};

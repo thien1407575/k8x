@@ -10,18 +10,41 @@
 //! sessions are bound to `window.label()` (other window ⇒ `notFound`);
 //! terminal output / overlay content are never logged; overlay path only at
 //! `debug`. Window reload/destroy ⇒ `stop_window_terminals`.
-//!
-//! STUB (`[red]` commit): every command fails with `invalid` until implemented.
 
-use k8x_term::wire::{TerminalEvent, TerminalHandle, TerminalOpenRequest};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use k8x_kube::kubeconfig::overlay::{
+    OverlayDirEnv, OverlayStore, default_kubeconfig_path, overlay_base_dir, sweep_dead_instances,
+    validate_overlay_context_name, validate_overlay_namespace,
+};
+use k8x_term::session::{
+    EventSink, Kubeconfig, KubeconfigError, OpenSpec, SessionEvent, SessionManager, TERMINAL_MAX_WRITE_BYTES,
+    TERMINAL_SESSIONS_PER_WINDOW_CAP,
+};
+use k8x_term::shell::{PtySize, default_shell};
+use k8x_term::wire::{TerminalEvent, TerminalHandle, TerminalOpenRequest, to_wire};
+use tauri::Manager as _;
 
 use crate::ipc_error::IpcError;
+use crate::logs::MAX_SESSION_ID_LEN;
 use crate::state::AppState;
 
-fn not_implemented() -> IpcError {
-    IpcError::Invalid {
-        message: "terminal not implemented (CS-10a stub)".to_owned(),
-    }
+/// Ownership record of one terminal session: the window it belongs to and
+/// whether the shell is still running. Exited sessions keep their record so
+/// `terminal_close` stays idempotent; they no longer count against the cap.
+struct SessionOwner {
+    window_label: String,
+    live: bool,
+}
+
+/// Per-process terminal runtime, created lazily on the first `terminal_open`
+/// (design §3.3): the overlay-backed session manager plus the session→window
+/// map. The map lock is only held for quick bookkeeping — never across pty
+/// work. Shape is internal — never crosses IPC.
+pub struct TerminalRuntime {
+    manager: Arc<SessionManager>,
+    sessions: Mutex<HashMap<String, SessionOwner>>,
 }
 
 /// Open a local shell pinned to `request.contextName` (+ namespace).
@@ -32,12 +55,133 @@ fn not_implemented() -> IpcError {
 #[tauri::command]
 #[specta::specta]
 pub async fn terminal_open(
-    _window: tauri::WebviewWindow,
-    _state: tauri::State<'_, AppState>,
-    _request: TerminalOpenRequest,
-    _on_event: tauri::ipc::Channel<TerminalEvent>,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    request: TerminalOpenRequest,
+    on_event: tauri::ipc::Channel<TerminalEvent>,
 ) -> Result<TerminalHandle, IpcError> {
-    Err(not_implemented())
+    // --- boundary validation (untrusted; before any lock/spawn/file access) ---
+    validate_overlay_context_name(&request.context_name).map_err(IpcError::from)?;
+    if let Some(ns) = &request.namespace {
+        validate_overlay_namespace(ns).map_err(IpcError::from)?;
+    }
+    let size = PtySize::new(request.cols, request.rows).map_err(IpcError::from)?;
+    let window_label = window.label().to_owned();
+
+    let runtime = get_or_init_runtime(&state).await?;
+
+    // Per-window cap (fast path; re-checked after open for the concurrent race).
+    if live_count(&runtime, &window_label) >= TERMINAL_SESSIONS_PER_WINDOW_CAP {
+        return Err(cap_error());
+    }
+
+    // The user's KUBECONFIG is read read-only (never `set_var` — MUST 6).
+    let spec = OpenSpec {
+        context: request.context_name.clone(),
+        namespace: request.namespace.clone(),
+        size,
+        shell: default_shell(),
+        user_kubeconfig: std::env::var_os("KUBECONFIG"),
+        default_kubeconfig: default_kubeconfig_path(),
+    };
+
+    // The sink maps session events to the wire (seq starts at 1). It runs on
+    // the session threads and must never block them: a failed send self-heals
+    // on a detached thread (closing inline would deadlock the waiter, which
+    // delivers `Exit` through this same sink).
+    let id_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let sink = {
+        let manager = Arc::clone(&runtime.manager);
+        let runtime = Arc::clone(&runtime);
+        let id_slot = Arc::clone(&id_slot);
+        let mut seq: u32 = 0;
+        Box::new(move |event: SessionEvent| {
+            let is_exit = matches!(event, SessionEvent::Exit { .. });
+            seq = seq.saturating_add(1);
+            let sent = on_event.send(to_wire(seq, event));
+            let known_id = lock(&id_slot).clone();
+            if is_exit
+                && let Some(id) = &known_id
+                && let Some(owner) = lock(&runtime.sessions).get_mut(id)
+            {
+                // Keep the record (close stays idempotent) but free the cap slot.
+                owner.live = false;
+            }
+            if sent.is_err()
+                && let Some(id) = known_id
+            {
+                // The webview is gone; the window hooks normally close the
+                // session — self-heal off-thread in case they do not run.
+                let manager = Arc::clone(&manager);
+                let _ = std::thread::spawn(move || {
+                    let _ = manager.close(&id);
+                });
+            }
+        }) as EventSink
+    };
+
+    // Blocking work off the async runtime: read the user's merged kubeconfig,
+    // then spawn the shell (design §3.3). Errors never carry file content.
+    let manager = Arc::clone(&runtime.manager);
+    let opened = tauri::async_runtime::spawn_blocking(move || -> Result<_, IpcError> {
+        let kc = read_user_kubeconfig()?;
+        manager.open(&kc, spec, sink).map_err(IpcError::from)
+    })
+    .await;
+    let opened = match opened {
+        Ok(result) => result?,
+        Err(_) => return Err(task_failed()),
+    };
+    let session_id = opened.session_id.clone();
+
+    // Record ownership; re-check the cap (two opens may have raced). Insert
+    // first, then publish the id, then re-check liveness so a shell that exits
+    // during open never leaks a cap slot (the sink may have missed the id).
+    let over_cap = {
+        let mut sessions = lock(&runtime.sessions);
+        let live = sessions
+            .values()
+            .filter(|o| o.window_label == window_label && o.live)
+            .count();
+        if live >= TERMINAL_SESSIONS_PER_WINDOW_CAP {
+            true
+        } else {
+            sessions.insert(
+                session_id.clone(),
+                SessionOwner {
+                    window_label: window_label.clone(),
+                    live: true,
+                },
+            );
+            false
+        }
+    };
+    if over_cap {
+        let manager = Arc::clone(&runtime.manager);
+        let id = session_id.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || manager.close(&id)).await;
+        return Err(cap_error());
+    }
+    *lock(&id_slot) = Some(session_id.clone());
+    if runtime.manager.pin_status(&session_id).is_none()
+        && let Some(owner) = lock(&runtime.sessions).get_mut(&session_id)
+    {
+        owner.live = false;
+    }
+
+    tracing::debug!(
+        session_id = %session_id,
+        window = %window_label,
+        live = runtime.manager.len(),
+        "terminal session opened"
+    );
+    if let Some(path) = runtime.manager.overlay_path(&session_id) {
+        tracing::debug!(session_id = %session_id, path = %path.display(), "terminal overlay path");
+    }
+    Ok(TerminalHandle {
+        session_id,
+        pin: opened.pin,
+    })
 }
 
 /// Send user input (UTF-8 from xterm `onData`) to the shell.
@@ -47,12 +191,30 @@ pub async fn terminal_open(
 #[tauri::command]
 #[specta::specta]
 pub async fn terminal_write(
-    _window: tauri::WebviewWindow,
-    _state: tauri::State<'_, AppState>,
-    _session_id: String,
-    _data: String,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    session_id: String,
+    data: String,
 ) -> Result<(), IpcError> {
-    Err(not_implemented())
+    validate_session_id(&session_id)?;
+    let runtime = current_runtime(&state)
+        .await
+        .ok_or_else(|| not_found(&session_id))?;
+    ensure_owner(&runtime, &session_id, window.label(), true)?;
+    if data.len() > TERMINAL_MAX_WRITE_BYTES {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "`data` exceeds the maximum write size ({TERMINAL_MAX_WRITE_BYTES} bytes) — send smaller chunks"
+            ),
+        });
+    }
+    let manager = Arc::clone(&runtime.manager);
+    let result =
+        tauri::async_runtime::spawn_blocking(move || manager.write(&session_id, data.as_bytes())).await;
+    match result {
+        Ok(inner) => inner.map_err(IpcError::from),
+        Err(_) => Err(task_failed()),
+    }
 }
 
 /// Resize the pty.
@@ -62,13 +224,24 @@ pub async fn terminal_write(
 #[tauri::command]
 #[specta::specta]
 pub async fn terminal_resize(
-    _window: tauri::WebviewWindow,
-    _state: tauri::State<'_, AppState>,
-    _session_id: String,
-    _cols: u16,
-    _rows: u16,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    session_id: String,
+    cols: u16,
+    rows: u16,
 ) -> Result<(), IpcError> {
-    Err(not_implemented())
+    validate_session_id(&session_id)?;
+    let size = PtySize::new(cols, rows).map_err(IpcError::from)?;
+    let runtime = current_runtime(&state)
+        .await
+        .ok_or_else(|| not_found(&session_id))?;
+    ensure_owner(&runtime, &session_id, window.label(), true)?;
+    let manager = Arc::clone(&runtime.manager);
+    let result = tauri::async_runtime::spawn_blocking(move || manager.resize(&session_id, size)).await;
+    match result {
+        Ok(inner) => inner.map_err(IpcError::from),
+        Err(_) => Err(task_failed()),
+    }
 }
 
 /// Release output credit (`bytes` of consumed `output` events).
@@ -78,12 +251,18 @@ pub async fn terminal_resize(
 #[tauri::command]
 #[specta::specta]
 pub async fn terminal_ack(
-    _window: tauri::WebviewWindow,
-    _state: tauri::State<'_, AppState>,
-    _session_id: String,
-    _bytes: u32,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    session_id: String,
+    bytes: u32,
 ) -> Result<(), IpcError> {
-    Err(not_implemented())
+    validate_session_id(&session_id)?;
+    let runtime = current_runtime(&state)
+        .await
+        .ok_or_else(|| not_found(&session_id))?;
+    ensure_owner(&runtime, &session_id, window.label(), true)?;
+    // Quick bookkeeping (credit mutex + condvar wake) — no blocking pty work.
+    runtime.manager.ack(&session_id, bytes).map_err(IpcError::from)
 }
 
 /// Stop the session: kill the shell, wait for exit, THEN remove the overlay.
@@ -94,12 +273,197 @@ pub async fn terminal_ack(
 #[tauri::command]
 #[specta::specta]
 pub async fn terminal_close(
-    _window: tauri::WebviewWindow,
-    _state: tauri::State<'_, AppState>,
-    _session_id: String,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    session_id: String,
 ) -> Result<(), IpcError> {
-    Err(not_implemented())
+    validate_session_id(&session_id)?;
+    let runtime = current_runtime(&state)
+        .await
+        .ok_or_else(|| not_found(&session_id))?;
+    // Exited sessions stay closeable (idempotent); foreign windows never are.
+    ensure_owner(&runtime, &session_id, window.label(), false)?;
+    let manager = Arc::clone(&runtime.manager);
+    let id = session_id.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || manager.close(&id)).await;
+    match result {
+        Ok(inner) => {
+            lock(&runtime.sessions).remove(&session_id);
+            tracing::debug!(session_id = %session_id, "terminal session closed");
+            inner.map_err(IpcError::from)
+        }
+        Err(_) => Err(task_failed()),
+    }
 }
 
 /// Close every terminal of a reloaded/destroyed window (hooked in `lib.rs`).
-pub async fn stop_window_terminals(_app: &tauri::AppHandle, _label: &str) {}
+/// No final event (the page is gone). Idempotent.
+pub async fn stop_window_terminals(app: &tauri::AppHandle, label: &str) {
+    let state = app.state::<AppState>();
+    let Some(runtime) = state.terminals.lock().await.clone() else {
+        return;
+    };
+    let ids: Vec<String> = {
+        let mut sessions = lock(&runtime.sessions);
+        let ids = sessions
+            .iter()
+            .filter(|(_, owner)| owner.window_label == label)
+            .map(|(id, _)| id.clone())
+            .collect();
+        sessions.retain(|_, owner| owner.window_label != label);
+        ids
+    };
+    if ids.is_empty() {
+        return;
+    }
+    tracing::debug!(window = label, sessions = ids.len(), "stopping window terminals");
+    let manager = Arc::clone(&runtime.manager);
+    // close waits for the shell to exit (≤ CLOSE_EXIT_TIMEOUT each) — keep it
+    // off the async runtime; the overlays are removed only after exit (MUST 5).
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        for id in ids {
+            let _ = manager.close(&id);
+        }
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------
+// Internals
+// ---------------------------------------------------------------------------
+
+/// The current runtime, if any terminal was ever opened in this process.
+async fn current_runtime(state: &tauri::State<'_, AppState>) -> Option<Arc<TerminalRuntime>> {
+    state.terminals.lock().await.clone()
+}
+
+/// Get the runtime, creating it on first use: sweep dead instances once, then
+/// open this process's overlay store (design §3.3). The outer lock is never
+/// held across the blocking init; a concurrent first open installs only one.
+async fn get_or_init_runtime(state: &tauri::State<'_, AppState>) -> Result<Arc<TerminalRuntime>, IpcError> {
+    if let Some(runtime) = state.terminals.lock().await.clone() {
+        return Ok(runtime);
+    }
+    let init = tauri::async_runtime::spawn_blocking(init_runtime).await;
+    let runtime = match init {
+        Ok(Ok(runtime)) => Arc::new(runtime),
+        Ok(Err(err)) => return Err(err),
+        Err(_) => return Err(task_failed()),
+    };
+    let mut guard = state.terminals.lock().await;
+    Ok(match guard.as_ref() {
+        Some(existing) => Arc::clone(existing),
+        None => {
+            *guard = Some(Arc::clone(&runtime));
+            runtime
+        }
+    })
+}
+
+/// Sweep dead overlays once, then open the per-instance store. Blocking —
+/// runs in `spawn_blocking`. Paths only at `debug` (MUST 9).
+fn init_runtime() -> Result<TerminalRuntime, IpcError> {
+    let base = overlay_base_dir(&OverlayDirEnv::from_process()).map_err(IpcError::from)?;
+    let report = sweep_dead_instances(&base).map_err(IpcError::from)?;
+    tracing::debug!(
+        removed_dirs = report.removed_dirs,
+        removed_files = report.removed_files,
+        skipped_live = report.skipped_live,
+        "terminal overlay sweep"
+    );
+    let store = OverlayStore::open(&base).map_err(IpcError::from)?;
+    tracing::debug!(path = %store.instance_dir().display(), "terminal overlay store opened");
+    Ok(TerminalRuntime {
+        manager: Arc::new(SessionManager::new(store)),
+        sessions: Mutex::new(HashMap::new()),
+    })
+}
+
+/// Read the user's merged kubeconfig (`KUBECONFIG` or the default location,
+/// kubectl parity). The error names the path only — never file content.
+fn read_user_kubeconfig() -> Result<Kubeconfig, IpcError> {
+    Kubeconfig::read().map_err(|err| {
+        let path = match &err {
+            KubeconfigError::ReadConfig(_, path) => path.display().to_string(),
+            _ => kubeconfig_display(),
+        };
+        IpcError::Config {
+            path,
+            message: format!("cannot load kubeconfig: {err} — fix the file or unset KUBECONFIG, then retry"),
+        }
+    })
+}
+
+/// Display form of the user's kubeconfig location (path only, never content).
+fn kubeconfig_display() -> String {
+    match std::env::var_os("KUBECONFIG") {
+        Some(value) => std::path::PathBuf::from(&value).display().to_string(),
+        None => "~/.kube/config".to_owned(),
+    }
+}
+
+/// Live sessions of one window (cap unit; exited sessions do not count).
+fn live_count(runtime: &TerminalRuntime, window_label: &str) -> usize {
+    lock(&runtime.sessions)
+        .values()
+        .filter(|owner| owner.window_label == window_label && owner.live)
+        .count()
+}
+
+/// Ownership check: the session must exist and belong to `window_label`
+/// (foreign/unknown ⇒ `notFound`, never a cross-window handle). `require_live`
+/// rejects exited sessions for write/resize/ack; close keeps them idempotent.
+fn ensure_owner(
+    runtime: &TerminalRuntime,
+    session_id: &str,
+    window_label: &str,
+    require_live: bool,
+) -> Result<(), IpcError> {
+    let sessions = lock(&runtime.sessions);
+    match sessions.get(session_id) {
+        Some(owner) if owner.window_label == window_label && (!require_live || owner.live) => Ok(()),
+        _ => Err(not_found(session_id)),
+    }
+}
+
+/// Boundary check for the untrusted `sessionId` argument (same rules as logs).
+fn validate_session_id(session_id: &str) -> Result<(), IpcError> {
+    if session_id.trim().is_empty() {
+        return Err(IpcError::Invalid {
+            message: "`sessionId` must not be empty — provide a value and retry".to_owned(),
+        });
+    }
+    if session_id.chars().count() > MAX_SESSION_ID_LEN {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "`sessionId` is too long (max {MAX_SESSION_ID_LEN} chars) — shorten the value and retry"
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn not_found(session_id: &str) -> IpcError {
+    IpcError::NotFound {
+        message: format!("terminal session `{session_id}` not found in this window"),
+    }
+}
+
+fn cap_error() -> IpcError {
+    IpcError::Invalid {
+        message: format!(
+            "terminal limit reached ({TERMINAL_SESSIONS_PER_WINDOW_CAP} per window) — close a terminal and retry"
+        ),
+    }
+}
+
+fn task_failed() -> IpcError {
+    IpcError::Invalid {
+        message: "the terminal task failed unexpectedly — retry".to_owned(),
+    }
+}
+
+/// Recover a mutex guard even if a previous holder panicked (no `unwrap`).
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}

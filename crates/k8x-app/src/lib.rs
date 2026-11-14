@@ -112,6 +112,7 @@ pub fn run() {
                     connect::stop_window_connects(&app, &label).await;
                     watch::stop_window_watches(&app, &label).await;
                     logs::stop_window_logs(&app, &label).await;
+                    terminal::stop_window_terminals(&app, &label).await;
                 });
             }
         })
@@ -124,6 +125,7 @@ pub fn run() {
                     connect::stop_window_connects(&app, &label).await;
                     watch::stop_window_watches(&app, &label).await;
                     logs::stop_window_logs(&app, &label).await;
+                    terminal::stop_window_terminals(&app, &label).await;
                 });
             }
         })
