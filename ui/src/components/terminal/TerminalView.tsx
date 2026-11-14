@@ -267,6 +267,7 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
               rows,
             },
             (e) => {
+              if (disposed) return; // stale event from a previous cycle (Reopen)
               if (e.type === "exit") setExecExit({ exit: e.exit, shell: execShell });
               handleEvent(toTerminalEvent(e));
             },
