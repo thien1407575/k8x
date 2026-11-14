@@ -65,4 +65,10 @@ No Critical or High findings. One MEDIUM and three LOW. Rulings are the spec own
 
 ## Round 2
 
-TBD.
+**Verdict (`a3bd8b6..83ef28b`): APPROVE.**
+- M1 resolved: tickets hold a `Weak<ClusterConnection>`; apply requires `Weak::ptr_eq` (same unknown-ticket error, zero requests, ticket kept); the app re-checks `Arc::ptr_eq` after `Ready` and revokes on mismatch.
+- L1 resolved: per-window and per-cluster epochs are captured before the first await and checked in `issue_ticket` under the store lock.
+- L3 resolved: a mid-read failure on a 2xx body maps to invalid response.
+- The edited acceptance test `apply_conflict_is_an_outcome_and_consumes_the_ticket` keeps its intent (assertions unchanged, slightly stronger with a no-echo marker); the old two-server setup is impossible by design. Ruled acceptable by the spec owner.
+- Epoch maps stay unbounded on purpose (pruning would reintroduce the L1 race); they are bounded in practice by connected contexts and closed windows.
+- Residual (Low): ticket ids are sequential but bound to window, cluster, connection and epoch.
