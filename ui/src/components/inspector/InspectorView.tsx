@@ -101,6 +101,13 @@ type InspectorViewProps = {
    * cluster-provided string).
    */
   copyName?: CopyName;
+  /**
+   * CS-10b-2 (cs-10b-pod-exec ui-ux §1/§5): `Shell` header button opens the
+   * pod-exec flow for this pod (App resolves containers, picker or direct
+   * open). Absent → the button is not rendered (App passes it only while a
+   * cluster is connected).
+   */
+  onShell?: () => void;
 };
 
 /** CS-08b-2: clipboard writer (resolves when written, rejects on failure). */
@@ -188,6 +195,7 @@ export default function InspectorView({
   loadUsage = podUsage,
   loadPodSpec = describePodSpec,
   copyName = copyText,
+  onShell,
 }: InspectorViewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<PodDescribe | null>(null);
@@ -264,6 +272,17 @@ export default function InspectorView({
             <p className="text-muted">{displayText(data.namespace)}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {onShell !== undefined && (
+              <button
+                type="button"
+                data-testid="inspector-shell"
+                aria-label={`Open shell in pod ${pod}`}
+                onClick={onShell}
+                className="rounded border border-border px-2 py-0.5 text-muted hover:text-accent"
+              >
+                Shell
+              </button>
+            )}
             <button
               type="button"
               data-testid="inspector-copy-name"

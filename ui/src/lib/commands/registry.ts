@@ -17,10 +17,10 @@
  *   - an agent is bound to ONE window and uses that window's kube context
  *     (DECISIONS #34): it can never switch cluster/context — descriptors
  *     with `agentAllowed: false` (`workbench.switchContext`,
- *     `workbench.toggleTerminal` — CS-10a) are refused
- *     for `agent` with `agentForbidden`;
+ *     `workbench.toggleTerminal` — CS-10a, `resource.shell` — CS-10b) are
+ *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
- *     approval (P1 registers none).
+ *     approval (CS-10b: `resource.shell` is the only mutating command).
  * Handlers are closures supplied by the App and are never part of a
  * descriptor. Nothing here logs (no `console`).
  * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md.
@@ -60,6 +60,7 @@ export const COMMAND_IDS = [
   "resource.openInspector",
   "resource.describe",
   "resource.logs",
+  "resource.shell",
   "table.filter",
   "table.filter.clear",
 ] as const;
@@ -85,12 +86,13 @@ export type CommandDescriptor = {
   category: CommandCategory;
   /** when-clause (§6.2) that must hold for ANY source; `""` = always. */
   when: string;
-  /** P1: always `false`. `true` ⇒ refused for `agent` (approvalRequired). */
+  /** `true` ⇒ refused for `agent` (approvalRequired). Only `resource.shell` (CS-10b). */
   mutating: boolean;
   /**
    * `false` ⇒ refused for `agent` (`agentForbidden`) whatever the args.
    * DECISIONS #34: an agent stays on its window's context, so
-   * `workbench.switchContext` is `false`; every other P1 command is `true`.
+   * `workbench.switchContext` is `false`; CS-10a adds `workbench.toggleTerminal`
+   * and CS-10b adds `resource.shell` (exec is never agent-reachable).
    */
   agentAllowed: boolean;
   args: ArgsSchema;
@@ -350,6 +352,19 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     when: "clusterConnected",
     mutating: false,
     agentAllowed: true,
+    args: POD_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-10b (design §4.2): exec is a WRITE into the container — the first
+    // mutating command, and never agent-reachable (T2, DECISIONS #34/#35:
+    // agents get `agentForbidden` before args are read).
+    id: "resource.shell",
+    title: "Shell",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
     args: POD_ARGS,
     cliEquivalent: null,
   },

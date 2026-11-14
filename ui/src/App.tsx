@@ -44,6 +44,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import ContextPicker from "./components/ContextPicker";
 import FilterBar from "./components/FilterBar";
 import Icon, { type IconName } from "./components/icons/Icon";
@@ -58,6 +59,7 @@ import PodsUsageTable from "./components/PodsUsageTable";
 import ResourceTable from "./components/ResourceTable";
 import Breadcrumb from "./components/shell/Breadcrumb";
 import TabStrip from "./components/shell/TabStrip";
+import PodExecPicker, { type PodExecChoice } from "./components/terminal/PodExecPicker";
 import TerminalView from "./components/terminal/TerminalView";
 import {
   appInfo,
@@ -68,6 +70,7 @@ import {
   isMockMode,
   listContexts,
   listResourceTable,
+  podContainers,
   serverVersion,
   startLogs,
   watchPods,
@@ -76,6 +79,7 @@ import {
   type ConnectProgress,
   type ContextInfo,
   type IpcError,
+  type PodContainers,
   type PodRow,
   type WatchBatch,
   type WatchPodsArgs,
@@ -126,7 +130,7 @@ import {
   toRouteQuery,
 } from "./lib/filter/route";
 import { awaitPendingCloses } from "./lib/closeWait";
-import { inspectorTarget } from "./lib/inspect/inspect";
+import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
 import { usageListArgsOf } from "./lib/metrics/listScope";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
@@ -184,6 +188,14 @@ import {
   type ShellAction,
 } from "./lib/shell/shellStore";
 import { terminalFocusOf } from "./lib/terminal/focus";
+import {
+  DEFAULT_EXEC_SHELL,
+  execContainers,
+  execOpenErrorText,
+  execTargetKey,
+  parseExecTarget,
+  type PodExecTarget,
+} from "./lib/terminal/podExec";
 
 /**
  * CS-06b-2c-1 (D-S3, security review L4): `view.showWorkloads` text when the
@@ -209,6 +221,26 @@ type OverlayState =
 
 /** The pod coordinates a resource command needs (validated args or a row). */
 type PodRef = { namespace: string; name: string };
+
+/**
+ * CS-10b-2 (ui-ux §2.1/§4): the pod-exec entry flow. `s` / Inspector Shell /
+ * palette resolve the pod's containers (`resource_pod_containers`), then show
+ * the picker (>1 main container or none) or open directly (exactly one). The
+ * popover is non-modal, anchored to `trigger`, rendered through a portal.
+ */
+type ShellFlow = {
+  pod: PodRef;
+  clusterId: string;
+  /** Popover anchor (the row / Inspector button); null → the pods grid. */
+  trigger: HTMLElement | null;
+  /** Focus returns here on Cancel (the grid / Inspector button); null = none
+   *  (the palette restores its own focus owner when it closes). */
+  focusBack: HTMLElement | null;
+  status: "resolving" | "ready" | "error";
+  containers: PodContainers | null;
+  /** `execOpenErrorText` of the failed container resolution. */
+  error: string | null;
+};
 
 /** macOS platform test — same probe the former B97 listener used. */
 const IS_MAC =
@@ -680,6 +712,14 @@ export default function App() {
   const sessions = sessionsRef.current;
   /** Activity id awaiting the "Stop and close" confirm (CS-15, W5/W7). */
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  /** CS-10b-2: the open pod-exec picker flow (null = none). */
+  const [shellFlow, setShellFlow] = useState<ShellFlow | null>(null);
+  const shellFlowRef = useRef<ShellFlow | null>(null);
+  shellFlowRef.current = shellFlow;
+  /** Bumps per flow start — a late container result of an old flow is dropped. */
+  const shellFlowSeq = useRef(0);
+  /** The resolution-error frame takes focus when it appears (keyboard path). */
+  const shellFlowErrorRef = useRef<HTMLDivElement | null>(null);
   /** CS-08a: the inspector tab `d` last targeted (its dedupe key) + a focus
    *  token. Only that tab's InspectorView takes DOM focus — `Enter` opens
    *  the same tab without touching focus (design.md §"App wiring" 2). */
@@ -1546,15 +1586,20 @@ export default function App() {
   }, []);
 
   /** CS-10a `+ Terminal`: another shell pinned to the window's context +
-   *  namespace — `Terminal · N`, the lowest unused N among terminal tabs
-   *  with the same pin (design §4.2). Always a NEW tab (`newTab`). */
+   *  namespace — `Terminal · N`, the lowest unused N among LOCAL terminal tabs
+   *  with the same pin (design §4.2). CS-10b-2: pod-exec tabs (an exec target)
+   *  never join the numbering. Always a NEW tab (`newTab`). */
   const openExtraTerminal = useCallback(() => {
     const cluster = pinnedRef.current;
     if (cluster === null) return;
     const shellNow = shellRef.current;
     const namespace = liveActivityRef.current?.namespace ?? cluster.defaultNamespace;
     const samePin = Object.values(shellNow.activities).filter(
-      (a) => a.kind === "terminal" && a.clusterId === cluster.id && a.namespace === namespace,
+      (a) =>
+        a.kind === "terminal" &&
+        parseExecTarget(a.target) === null &&
+        a.clusterId === cluster.id &&
+        a.namespace === namespace,
     );
     let target = "";
     if (samePin.length > 0) {
@@ -1569,6 +1614,138 @@ export default function App() {
       newTab: true,
     });
   }, []);
+
+  // ---- CS-10b-2 pod-exec entry flow (ui-ux §2.1/§4, design §4.2) ------------
+
+  /** Open a pod-shell tab: kind `terminal` with an exec target (design-review
+   *  R6). Always a NEW tab — a second shell to the same target shows `· 2` in
+   *  the strip (ui-ux §4). CS-10a keep-mounted rule applies to the zone. */
+  const openExecTab = useCallback((target: PodExecTarget, clusterId: string) => {
+    dispatchShell({
+      type: "open",
+      request: {
+        kind: "terminal",
+        clusterId,
+        namespace: target.namespace,
+        target: execTargetKey(target),
+        zone: "bottom",
+      },
+      newTab: true,
+    });
+  }, []);
+
+  /** Cancel the picker flow; focus returns to the trigger (ui-ux §5). */
+  const cancelShellFlow = useCallback(() => {
+    const focusBack = shellFlowRef.current?.focusBack ?? null;
+    shellFlowSeq.current += 1; // drop any in-flight container resolution
+    setShellFlow(null);
+    if (focusBack !== null && focusBack.isConnected) focusBack.focus();
+  }, []);
+
+  /** `resource.shell` / Inspector Shell: resolve the pod's containers, then
+   *  show the picker (>1 main container, or none) or open directly with
+   *  `/bin/sh` (exactly one — design §4.2). No UI while resolving (§4). */
+  const startShellFlow = useCallback(
+    (pod: PodRef, trigger: HTMLElement | null, focusBack: HTMLElement | null) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return;
+      const clusterId = cluster.id;
+      shellFlowSeq.current += 1;
+      const seq = shellFlowSeq.current;
+      setShellFlow({
+        pod,
+        clusterId,
+        trigger,
+        focusBack,
+        status: "resolving",
+        containers: null,
+        error: null,
+      });
+      void podContainers(clusterId, pod.namespace, pod.name).then(
+        (pc) => {
+          // Stale: flow cancelled/replaced, or the window switched cluster.
+          if (seq !== shellFlowSeq.current || pinnedRef.current?.id !== clusterId) return;
+          const { names, defaultName } = execContainers(pc);
+          if (names.length === 1 && defaultName !== null) {
+            shellFlowSeq.current += 1;
+            setShellFlow(null);
+            openExecTab(
+              {
+                namespace: pod.namespace,
+                pod: pod.name,
+                container: defaultName,
+                shell: DEFAULT_EXEC_SHELL,
+              },
+              clusterId,
+            );
+            return;
+          }
+          setShellFlow({
+            pod,
+            clusterId,
+            trigger,
+            focusBack,
+            status: "ready",
+            containers: pc,
+            error: null,
+          });
+        },
+        (err: unknown) => {
+          if (seq !== shellFlowSeq.current || pinnedRef.current?.id !== clusterId) return;
+          setShellFlow({
+            pod,
+            clusterId,
+            trigger,
+            focusBack,
+            status: "error",
+            containers: null,
+            error: execOpenErrorText(err),
+          });
+        },
+      );
+    },
+    [openExecTab],
+  );
+
+  /** Picker "Open shell": the choice becomes a new bottom-zone exec tab. */
+  const confirmShellFlow = useCallback(
+    (choice: PodExecChoice) => {
+      const flow = shellFlowRef.current;
+      if (flow === null || flow.status !== "ready") return;
+      shellFlowSeq.current += 1;
+      setShellFlow(null);
+      openExecTab(
+        {
+          namespace: flow.pod.namespace,
+          pod: flow.pod.name,
+          container: choice.container,
+          shell: choice.shell,
+        },
+        flow.clusterId,
+      );
+    },
+    [openExecTab],
+  );
+
+  /** Error-frame Retry: resolve the same pod again (same trigger). */
+  const retryShellFlow = useCallback(() => {
+    const flow = shellFlowRef.current;
+    if (flow === null) return;
+    startShellFlow(flow.pod, flow.trigger, flow.focusBack);
+  }, [startShellFlow]);
+
+  // A disconnect / context switch invalidates an open picker (its cluster pin).
+  useEffect(() => {
+    if (shellFlow !== null && (pinned === null || pinned.id !== shellFlow.clusterId)) {
+      shellFlowSeq.current += 1;
+      setShellFlow(null);
+    }
+  }, [pinned, shellFlow]);
+
+  // The resolution-error frame takes DOM focus when it appears (keyboard path).
+  useEffect(() => {
+    if (shellFlow?.status === "error") shellFlowErrorRef.current?.focus();
+  }, [shellFlow?.status]);
 
   /** CS-15 entry point: pods row → a `logs` activity in the bottom zone.
    *  Dedupe (CS-18a) makes opening the same pod again focus the existing tab.
@@ -1617,8 +1794,8 @@ export default function App() {
 
   /** CS-08a row actions (UXR-5) — CS-16a: dispatched through the registry
    *  with source `menu` (same handlers as the view keys; behavior unchanged).
-   *  No `shell`/`yaml`/`portForward` handlers yet ⇒ PodsTable shows the "not
-   *  available yet" hint for those keys (CS-10/09/11 add them here). */
+   *  CS-10b-2 adds `shell`; no `yaml`/`portForward` handlers yet ⇒ PodsTable
+   *  shows the "not available yet" hint for those keys (CS-09/11 add them). */
   const rowActions = useMemo<PodRowActions>(
     () => ({
       inspect: (pod) => {
@@ -1636,6 +1813,12 @@ export default function App() {
       logs: (pod) => {
         registryRef.current?.dispatch(
           { id: "resource.logs", args: { namespace: pod.namespace, name: pod.name }, source: "menu" },
+          whenContextOf(document.activeElement),
+        );
+      },
+      shell: (pod) => {
+        registryRef.current?.dispatch(
+          { id: "resource.shell", args: { namespace: pod.namespace, name: pod.name }, source: "menu" },
           whenContextOf(document.activeElement),
         );
       },
@@ -1944,6 +2127,23 @@ export default function App() {
         namespace: typeof args.namespace === "string" ? args.namespace : "",
         name: typeof args.name === "string" ? args.name : "",
       });
+      return { ok: true };
+    },
+    // CS-10b-2 (design §4.2): the first MUTATING command — exec is a write
+    // into the container (DECISIONS #37); never agent-reachable (the registry
+    // refuses `agent` before this handler runs). Anchors the picker to the
+    // pod's row when it is in the DOM, else to the current focus target.
+    "resource.shell": (args) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const namespace = typeof args.namespace === "string" ? args.namespace : "";
+      const name = typeof args.name === "string" ? args.name : "";
+      const row = document.getElementById(`pod-row-${namespace}.${name}`);
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      // Anchor to the pod's row when present; focus returns to the grid (the
+      // row itself is not focusable). From the palette there is no row — the
+      // popover falls back to the table and the palette restores its own focus.
+      startShellFlow({ namespace, name }, row ?? active, row !== null ? active : null);
       return { ok: true };
     },
   });
@@ -2326,12 +2526,24 @@ export default function App() {
         inspectorFocus !== null && inspectorFocus.key === dedupeKey(activity)
           ? inspectorFocus.token
           : undefined;
+      // CS-10b-2 (ui-ux §5): the Shell button runs the SAME flow as row `s`.
+      // This branch sits after the stale check ⇒ the tab's cluster is the
+      // window's; the button is absent while no cluster is connected.
+      const shellPod = podOfInspectorTarget(activity.target);
+      const onShell =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? () => {
+              const trigger = document.querySelector<HTMLElement>('[data-testid="inspector-shell"]');
+              startShellFlow({ namespace: activity.namespace, name: shellPod }, trigger, trigger);
+            }
+          : undefined;
       return (
         <InspectorView
           key={activity.id}
           activity={activity}
           loadDescribe={describePod}
           focusToken={focusToken}
+          onShell={onShell}
         />
       );
     }
@@ -2430,6 +2642,27 @@ export default function App() {
     );
   };
 
+  /** CS-10b-2 (ui-ux §4, Q-UX5 proposal): exec tabs display as
+   *  `Terminal · <pod> · <container>` in the strip. TabStrip computes the
+   *  title from `target`, so it receives DISPLAY copies — the original
+   *  activities (exec key intact) still drive TerminalView and the shell
+   *  store. The k-th shell to the same pod+container gets ` · k` (k ≥ 2,
+   *  tab order), like CS-10a's `Terminal · 2`. */
+  const execDisplayTargets = useMemo(() => {
+    const byId = new Map<string, string>();
+    const count = new Map<string, number>();
+    for (const a of Object.values(shell.activities)) {
+      if (a.kind !== "terminal") continue;
+      const t = parseExecTarget(a.target);
+      if (t === null) continue;
+      const base = `${t.pod} · ${t.container}`;
+      const n = (count.get(base) ?? 0) + 1;
+      count.set(base, n);
+      byId.set(a.id, n === 1 ? base : `${base} · ${n}`);
+    }
+    return byId;
+  }, [shell.activities]);
+
   /** One zone: section + strip (only while it has tabs) + bodies (B93).
    *  CS-10a keep-mounted rule: EVERY terminal tab of the zone renders a
    *  TerminalView (inactive ones `visible=false` inside a `hidden` wrapper);
@@ -2452,7 +2685,10 @@ export default function App() {
             <div className="min-w-0 flex-1">
               <TabStrip
                 zone={zone}
-                tabs={zoneTabs}
+                tabs={zoneTabs.map((t) => {
+                  const display = execDisplayTargets.get(t.id);
+                  return display === undefined ? t : { ...t, target: display };
+                })}
                 activeId={shell.zones[zone].active}
                 windowClusterId={windowClusterId}
                 onFocus={onTabFocus}
@@ -2498,6 +2734,33 @@ export default function App() {
   const bottomVisible = zoneRendered("bottom");
   const rightVisible = zoneRendered("right");
   const confirmActivity = confirmClose === null ? undefined : shell.activities[confirmClose];
+  /** CS-10b-2: exec target of the tab awaiting confirm (`null` = local shell). */
+  const confirmExecTarget =
+    confirmActivity !== undefined && confirmActivity.kind === "terminal"
+      ? parseExecTarget(confirmActivity.target)
+      : null;
+
+  /** CS-10b-2: anchor of the exec popover — the trigger's rect, else the pods
+   *  grid (the palette entry anchors to the table), else a fixed spot.
+   *  Recomputed every render (the 1 s tick keeps it following scroll/resize
+   *  while open); prefers below the trigger, flips above when there is no
+   *  room. Fixed positioning through the portal (non-modal, ui-ux §2.1). */
+  const shellFlowAnchor = (): { left: number; top: number } => {
+    const trigger = shellFlow?.trigger ?? null;
+    const el =
+      trigger !== null && trigger.isConnected
+        ? trigger
+        : document.querySelector<HTMLElement>(".pods-grid");
+    const width = 320; // the picker's `w-80`
+    if (el === null) {
+      return { left: Math.max(8, Math.round(window.innerWidth / 2 - width / 2)), top: 96 };
+    }
+    const rect = el.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    const below = rect.bottom + 4;
+    const top = below + 340 > window.innerHeight && rect.top > 344 ? rect.top - 344 : below;
+    return { left: Math.round(left), top: Math.round(Math.max(8, top)) };
+  };
 
   return (
     <div className="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto] bg-bg text-fg">
@@ -2742,10 +3005,20 @@ export default function App() {
             </p>
             <p className="mt-1 text-muted">
               {confirmActivity.kind === "terminal" ? (
-                <>
-                  Closing this tab stops the shell in{" "}
-                  <span className="mono text-fg">{activityTitle(confirmActivity)}</span>.
-                </>
+                confirmExecTarget !== null ? (
+                  <>
+                    Closing this tab ends the shell in{" "}
+                    <span className="mono text-fg">
+                      {confirmExecTarget.pod} ({confirmExecTarget.container})
+                    </span>
+                    .
+                  </>
+                ) : (
+                  <>
+                    Closing this tab stops the shell in{" "}
+                    <span className="mono text-fg">{activityTitle(confirmActivity)}</span>.
+                  </>
+                )
               ) : (
                 <>
                   Closing this tab stops the log stream for{" "}
@@ -2848,6 +3121,62 @@ export default function App() {
           onClose={closeOverlay}
         />
       )}
+
+      {/* CS-10b-2 (ui-ux §2.1/§2.8/§4): the exec picker — a NON-modal popover
+          through a portal, anchored to its trigger; no UI while containers
+          resolve. Resolution failure shows the typed error with Retry/Cancel
+          (no tab is created). Names are cluster data → text only (§9). */}
+      {shellFlow !== null &&
+        shellFlow.status !== "resolving" &&
+        createPortal(
+          <div className="fixed z-40" style={shellFlowAnchor()}>
+            {shellFlow.status === "ready" && shellFlow.containers !== null ? (
+              <PodExecPicker
+                namespace={shellFlow.pod.namespace}
+                pod={shellFlow.pod.name}
+                containers={shellFlow.containers}
+                onConfirm={confirmShellFlow}
+                onCancel={cancelShellFlow}
+              />
+            ) : (
+              <div
+                ref={shellFlowErrorRef}
+                role="alert"
+                tabIndex={-1}
+                data-testid="pod-exec-error"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    cancelShellFlow();
+                  }
+                }}
+                className="w-80 rounded border border-err/40 bg-err/10 p-3 text-xs shadow-lg outline-none"
+              >
+                <p className="flex items-start gap-2 break-words text-fg">
+                  <Icon name="warning" className="mt-0.5 shrink-0 text-err" />
+                  {shellFlow.error}
+                </p>
+                <div className="mt-3 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={cancelShellFlow}
+                    className="rounded border border-border bg-panel px-3 py-1 text-muted hover:text-fg"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={retryShellFlow}
+                    className="rounded border border-border bg-panel px-3 py-1 text-fg hover:text-accent"
+                  >
+                    Retry
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
