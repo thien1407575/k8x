@@ -15,8 +15,10 @@
  *
  * CS-06b-1 additions (design.md §FilterBar v2, ui-ux.md §1/§2/§4 — additive):
  * - `copy-kubectl` button at the right end of the input row, only when
- *   `kubectlTarget` is non-null; click → parse `appliedText` (""/unparseable
- *   → EMPTY_FILTER) → `toKubectl` → `copyText` → `copy-kubectl-status`
+ *   `kubectlTarget` is non-null; click → parse `appliedText` ("" →
+ *   EMPTY_FILTER = the pinned scope; CS-06b-2c-2 D-2: a NON-empty text that
+ *   fails to parse → error status, nothing copied — never a broader
+ *   fallback) → `toKubectl` → `copyText` → `copy-kubectl-status`
  *   (role="status"). Builder error → status shows the builder message and
  *   `copyText` is NOT called. Never throws. Status is replaced on every
  *   click and cleared when the applied filter changes (Enter-apply / Esc).
@@ -117,6 +119,17 @@ export default function FilterBar({
   // an unsafe value (builder refusal) never reaches the clipboard (B57–B60).
   async function onCopyKubectl() {
     if (!kubectlTarget) return;
+    // CS-06b-2c-2 (LOW-1, design.md D-2): an applied text that no longer
+    // parses must NEVER fall back to EMPTY_FILTER — that would copy a BROADER
+    // (scope-only) command and silently drop the user's selector. Refuse with
+    // a fixed message; the value is never echoed and nothing is copied.
+    if (appliedText !== "" && appliedAst === null) {
+      setCopyStatus({
+        ok: false,
+        message: "cannot build a kubectl command — the applied filter is not valid",
+      });
+      return;
+    }
     const built = toKubectl(appliedAst ?? EMPTY_FILTER, kubectlTarget);
     if (!built.ok) {
       setCopyStatus({ ok: false, message: built.message });
