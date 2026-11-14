@@ -272,7 +272,8 @@ async fn exec_request_is_one_get_with_fixed_argv_tty_and_container() {
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
     assert_eq!(seen[0].path(), EXEC_PATH);
-    let mut pairs: Vec<&str> = seen[0].query().split('&').collect();
+    // ruling 2026-11-14: kube 5.0.0 emits a leading '&' in the exec query — ignore empty pairs.
+    let mut pairs: Vec<&str> = seen[0].query().split('&').filter(|p| !p.is_empty()).collect();
     pairs.sort_unstable();
     assert_eq!(
         pairs,
