@@ -20,7 +20,7 @@ use k8x_kube::kubeconfig::overlay::{
     validate_overlay_context_name, validate_overlay_namespace,
 };
 use k8x_term::session::{
-    EventSink, Kubeconfig, KubeconfigError, OpenSpec, SessionEvent, SessionManager, TERMINAL_MAX_WRITE_BYTES,
+    EventSink, Kubeconfig, OpenSpec, SessionEvent, SessionManager, TERMINAL_MAX_WRITE_BYTES,
     TERMINAL_SESSIONS_PER_WINDOW_CAP,
 };
 use k8x_term::shell::{PtySize, default_shell};
@@ -81,7 +81,7 @@ pub async fn terminal_open(
         context: request.context_name.clone(),
         namespace: request.namespace.clone(),
         size,
-        shell: default_shell(),
+        shell: default_shell().map_err(IpcError::from)?,
         user_kubeconfig: std::env::var_os("KUBECONFIG"),
         default_kubeconfig: default_kubeconfig_path(),
     };
@@ -392,58 +392,13 @@ fn init_runtime() -> Result<TerminalRuntime, IpcError> {
 }
 
 /// Read the user's merged kubeconfig (`KUBECONFIG` or the default location,
-/// kubectl parity). The error names the path only — never file content.
+/// kubectl parity). The error names the path and a static reason only — never
+/// file content (`k8x_term::kubeconfig_load`, regression-tested there).
 fn read_user_kubeconfig() -> Result<Kubeconfig, IpcError> {
-    Kubeconfig::read().map_err(|err| {
-        let path = match &err {
-            KubeconfigError::ReadConfig(_, path) => path.display().to_string(),
-            _ => kubeconfig_display(),
-        };
-        IpcError::Config {
-            path,
-            message: format!(
-                "cannot load kubeconfig: {} — fix the file or unset KUBECONFIG, then retry",
-                kubeconfig_load_reason(&err)
-            ),
-        }
+    k8x_term::kubeconfig_load::load_user_kubeconfig().map_err(|err| IpcError::Config {
+        path: err.path,
+        message: err.message,
     })
-}
-
-/// Static, content-free reason for a kubeconfig load failure (MUST 9).
-///
-/// NEVER formats the error's `Display`: `KubeconfigError::Parse` wraps a
-/// `serde_saphyr::Error` built with the default options (`with_snippet: true`,
-/// `crop_radius: 64`), so its `Display` attaches a ~64-char snippet of the file
-/// around the parse error — that snippet can land on a token / client-key line
-/// and would leak credential material into the IPC error message. Every arm
-/// returns a fixed string; inner values (context names, io/parse errors) are
-/// deliberately dropped. The catch-all keeps this safe for cfg-gated variants
-/// (e.g. `ParseNoProxy`) and any future variant — still never the error itself.
-fn kubeconfig_load_reason(err: &KubeconfigError) -> &'static str {
-    match err {
-        KubeconfigError::Parse(_) => "the kubeconfig YAML is invalid",
-        KubeconfigError::ReadConfig(_, _) => "the kubeconfig file could not be read",
-        KubeconfigError::FindPath => "no kubeconfig path could be determined",
-        KubeconfigError::CurrentContextNotSet => "the kubeconfig has no current context set",
-        KubeconfigError::LoadContext(_) => "the current context could not be loaded",
-        KubeconfigError::LoadClusterOfContext(_) => "the current context's cluster could not be loaded",
-        KubeconfigError::MissingClusterUrl => "the selected cluster has no server URL",
-        KubeconfigError::LoadCertificateAuthority(_) => "the certificate authority could not be loaded",
-        KubeconfigError::LoadClientCertificate(_) => "the client certificate could not be loaded",
-        KubeconfigError::LoadClientKey(_) => "the client key could not be loaded",
-        KubeconfigError::ParseCertificates(_) => "the PEM certificates could not be parsed",
-        // KindMismatch / ApiVersionMismatch / ParseClusterUrl / ParseProxyUrl /
-        // ParseNoProxy (cfg-gated) — rare; a fixed generic reason, never content.
-        _ => "the kubeconfig could not be used",
-    }
-}
-
-/// Display form of the user's kubeconfig location (path only, never content).
-fn kubeconfig_display() -> String {
-    match std::env::var_os("KUBECONFIG") {
-        Some(value) => std::path::PathBuf::from(&value).display().to_string(),
-        None => "~/.kube/config".to_owned(),
-    }
 }
 
 /// Live sessions of one window (cap unit; exited sessions do not count).

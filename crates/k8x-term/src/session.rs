@@ -12,6 +12,7 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,14 @@ pub const TERMINAL_READ_CHUNK: usize = 16 * 1024;
 pub const PIN_POLL_INTERVAL: Duration = Duration::from_millis(1000);
 /// Max wait for the shell to exit on close before the overlay is removed.
 pub const CLOSE_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Grace after the polite kill on close before the hard kill is used.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
+/// Max wait for the reader thread after the shell exited. A detached job that
+/// keeps the pty slave open can leave the reader blocked in `read`; it is then
+/// abandoned (it stays silent — see `Session::finalized`).
+const READER_JOIN_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Poll period of the exit waiter.
+const WAIT_POLL: Duration = Duration::from_millis(20);
 
 /// Rust-only open request (the app validates IPC input and builds this).
 #[derive(Debug, Clone)]
@@ -92,6 +101,34 @@ struct State {
     /// Ids that have exited — kept so `close` stays idempotent.
     exited: HashSet<String>,
     next_id: u64,
+    /// Slots reserved by `open` calls that are still spawning (cap TOCTOU).
+    reserved: usize,
+}
+
+/// A cap slot reserved under the state lock; released on drop unless
+/// committed (so every failing `open` path frees it).
+struct Reservation {
+    shared: Arc<Shared>,
+    active: bool,
+}
+
+impl Reservation {
+    /// Insert the session and convert the reservation into a live entry.
+    fn commit(mut self, id: &str, session: &Arc<Session>) {
+        let mut state = lock(&self.shared.state);
+        state.reserved = state.reserved.saturating_sub(1);
+        state.sessions.insert(id.to_owned(), Arc::clone(session));
+        self.active = false;
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.active {
+            let mut state = lock(&self.shared.state);
+            state.reserved = state.reserved.saturating_sub(1);
+        }
+    }
 }
 
 /// One live session. Interior mutability lets the reader/waiter/pin threads and
@@ -101,6 +138,14 @@ struct Session {
     writer: Mutex<Box<dyn Write + Send>>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// The child handle; the waiter polls it, `close` may hard-kill through it.
+    child: Mutex<Option<Box<dyn Child + Send + Sync>>>,
+    /// Set (under the `child` + `killer` locks) once the child was reaped, so
+    /// no signal is ever sent to a possibly recycled PID.
+    reaped: AtomicBool,
+    /// Set (under the sink lock) when `Exit` is delivered or the open was
+    /// aborted; a detached reader checks it and never emits afterwards.
+    finalized: AtomicBool,
     credit: Mutex<CreditWindow>,
     credit_cv: Condvar,
     stopped: AtomicBool,
@@ -144,16 +189,24 @@ impl SessionManager {
         let overlay = build_overlay(kc, &spec.context, spec.namespace.as_deref())?;
         let wsl = is_wsl_program(&spec.shell.program);
 
-        // Step 1: cap check + allocate a never-reused id.
-        let session_id = {
+        // Step 1: cap check + slot reservation (same lock, so concurrent opens
+        // cannot overshoot the cap) + a never-reused id.
+        let (session_id, reservation) = {
             let mut state = lock(&self.shared.state);
-            if state.sessions.len() >= TERMINAL_SESSIONS_CAP {
+            if state.sessions.len() + state.reserved >= TERMINAL_SESSIONS_CAP {
                 return Err(K8xError::IpcValidation(
                     "terminal session limit reached — close a terminal and retry".to_owned(),
                 ));
             }
+            state.reserved += 1;
             state.next_id += 1;
-            format!("{TERMINAL_SESSION_ID_PREFIX}{}", state.next_id)
+            (
+                format!("{TERMINAL_SESSION_ID_PREFIX}{}", state.next_id),
+                Reservation {
+                    shared: Arc::clone(&self.shared),
+                    active: true,
+                },
+            )
         };
 
         // Step 3: write the overlay + build KUBECONFIG (skipped for WSL).
@@ -203,6 +256,9 @@ impl SessionManager {
             writer: Mutex::new(writer),
             master: Mutex::new(Some(master)),
             killer: Mutex::new(killer),
+            child: Mutex::new(Some(child)),
+            reaped: AtomicBool::new(false),
+            finalized: AtomicBool::new(false),
             credit: Mutex::new(CreditWindow::new(u64::from(TERMINAL_CREDIT_WINDOW_BYTES))),
             credit_cv: Condvar::new(),
             stopped: AtomicBool::new(false),
@@ -220,15 +276,26 @@ impl SessionManager {
         // returns; if the entry were inserted only afterwards, that removal
         // would be a no-op and the dead session would leak into the map (and
         // both caps) forever. Inserting first makes the waiter's removal win.
-        lock(&self.shared.state)
-            .sessions
-            .insert(session_id.clone(), Arc::clone(&session));
+        reservation.commit(&session_id, &session);
 
-        // Step 5: reader + pin threads, then the waiter that joins them.
+        // Step 5: reader + pin threads, then the waiter that joins them. A
+        // failed thread start aborts the open: the child is killed and reaped
+        // BEFORE its overlay is removed (never an orphan with a dead pin).
+        let abort = |this: &Self| {
+            this.abort_open(&session, &session_id);
+            K8xError::config("<terminal>", "cannot start the terminal threads")
+        };
+        let (done_tx, done_rx) = channel::<()>();
         let reader_handle = {
             let session = Arc::clone(&session);
             let sink = Arc::clone(&sink);
-            std::thread::spawn(move || reader_loop(reader, &session, &sink))
+            std::thread::Builder::new().spawn(move || {
+                reader_loop(reader, &session, &sink);
+                let _ = done_tx.send(());
+            })
+        };
+        let Ok(reader_handle) = reader_handle else {
+            return Err(abort(self));
         };
         let pin_handle = if wsl {
             None
@@ -237,22 +304,58 @@ impl SessionManager {
             let monitor = PinMonitor::new(path, spec.context.clone(), pinned_namespace);
             let session = Arc::clone(&session);
             let sink = Arc::clone(&sink);
-            Some(std::thread::spawn(move || pin_loop(monitor, &session, &sink)))
+            match std::thread::Builder::new().spawn(move || pin_loop(monitor, &session, &sink)) {
+                Ok(handle) => Some(handle),
+                Err(_) => return Err(abort(self)),
+            }
         };
-        {
+        let waiter = {
             let session = Arc::clone(&session);
             let sink = Arc::clone(&sink);
             let shared = Arc::clone(&self.shared);
             let id = session_id.clone();
-            std::thread::spawn(move || {
-                waiter_loop(child, &session, &sink, &shared, &id, (reader_handle, pin_handle));
-            });
+            std::thread::Builder::new().spawn(move || {
+                waiter_loop(
+                    &session,
+                    &sink,
+                    &shared,
+                    &id,
+                    (reader_handle, done_rx),
+                    pin_handle,
+                );
+            })
+        };
+        if waiter.is_err() {
+            return Err(abort(self));
         }
 
         Ok(OpenedSession {
             session_id,
             pin: initial_pin,
         })
+    }
+
+    /// Undo a spawned-but-not-started session: stop the threads, kill + reap
+    /// the child, THEN remove the overlay and the map entry. `Exit` is never
+    /// sent (the caller gets an error and no session id).
+    fn abort_open(&self, session: &Arc<Session>, session_id: &str) {
+        session.finalized.store(true, Ordering::SeqCst);
+        session.stopped.store(true, Ordering::SeqCst);
+        session.credit_cv.notify_all();
+        {
+            let _guard = lock(&session.stop_mutex);
+            session.stop_cv.notify_all();
+        }
+        if let Some(mut child) = lock(&session.child).take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        session.reaped.store(true, Ordering::SeqCst);
+        *lock(&session.master) = None;
+        if let Some(file) = lock(&session.overlay).take() {
+            let _ = file.remove();
+        }
+        lock(&self.shared.state).sessions.remove(session_id);
     }
 
     /// Write user input (≤ [`TERMINAL_MAX_WRITE_BYTES`]).
@@ -316,23 +419,26 @@ impl SessionManager {
                 return Err(unknown_session());
             }
         };
-        // Best-effort kill; the waiter performs exit + overlay removal.
-        let _ = lock(&session.killer).kill();
-        let mut done = lock(&session.exit_done);
-        let deadline = Instant::now() + CLOSE_EXIT_TIMEOUT;
-        while !*done {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
+        // Polite kill, skipped once the child was reaped (the PID may have been
+        // recycled). `reaped` is set under the killer lock, so no race.
+        {
+            let mut killer = lock(&session.killer);
+            if !session.reaped.load(Ordering::SeqCst) {
+                let _ = killer.kill();
             }
-            let (guard, timeout) = session
-                .exit_cv
-                .wait_timeout(done, left)
-                .unwrap_or_else(|e| e.into_inner());
-            done = guard;
-            if timeout.timed_out() && !*done {
-                break;
+        }
+        let start = Instant::now();
+        if !wait_exit(&session, start + CLOSE_GRACE) {
+            // Still alive after the grace period: hard kill through the child
+            // handle (SIGHUP then SIGKILL on Unix), again only if not reaped.
+            let mut slot = lock(&session.child);
+            if !session.reaped.load(Ordering::SeqCst)
+                && let Some(child) = slot.as_mut()
+            {
+                let _ = child.kill();
             }
+            drop(slot);
+            wait_exit(&session, start + CLOSE_EXIT_TIMEOUT);
         }
         Ok(())
     }
@@ -373,6 +479,33 @@ impl SessionManager {
             .map(Arc::clone)
             .ok_or_else(unknown_session)
     }
+}
+
+/// Wait until the session finalized or `deadline`; true when finalized.
+fn wait_exit(session: &Session, deadline: Instant) -> bool {
+    let mut done = lock(&session.exit_done);
+    while !*done {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        done = session
+            .exit_cv
+            .wait_timeout(done, left)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+    }
+    *done
+}
+
+/// Deliver one event unless the session is finalized. The check and the call
+/// share the sink lock with the `Exit` delivery, so nothing follows `Exit`.
+fn emit(session: &Session, sink: &Arc<Mutex<EventSink>>, event: SessionEvent) {
+    let mut sink = lock(sink);
+    if session.finalized.load(Ordering::SeqCst) {
+        return;
+    }
+    (sink)(event);
 }
 
 /// Recover a mutex guard even if a previous holder panicked (no `unwrap`).
@@ -419,12 +552,8 @@ fn spawn_pty(
     let pair = system
         .openpty(raw_size(size))
         .map_err(|_| pty_err("cannot open a pseudo terminal"))?;
-    let child = pair
-        .slave
-        .spawn_command(builder)
-        .map_err(|_| pty_err("cannot spawn the shell"))?;
-    // Release the slave's reference so dropping the master later closes the pty.
-    drop(pair.slave);
+    // Take the reader + writer BEFORE spawning: a failure here must not leave
+    // an already-running child behind.
     let reader = pair
         .master
         .try_clone_reader()
@@ -433,6 +562,12 @@ fn spawn_pty(
         .master
         .take_writer()
         .map_err(|_| pty_err("cannot take the pty writer"))?;
+    let child = pair
+        .slave
+        .spawn_command(builder)
+        .map_err(|_| pty_err("cannot spawn the shell"))?;
+    // Release the slave's reference so dropping the master later closes the pty.
+    drop(pair.slave);
     Ok((child, pair.master, reader, writer))
 }
 
@@ -485,7 +620,7 @@ fn reader_loop(mut reader: Box<dyn Read + Send>, session: &Session, sink: &Arc<M
                 if !text.is_empty() {
                     let bytes = u64::try_from(text.len()).unwrap_or(u64::MAX);
                     lock(&session.credit).record_sent(bytes);
-                    (lock(sink))(SessionEvent::Output(text));
+                    emit(session, sink, SessionEvent::Output(text));
                 }
             }
             Err(_) => break,
@@ -495,7 +630,7 @@ fn reader_loop(mut reader: Box<dyn Read + Send>, session: &Session, sink: &Arc<M
     if !tail.is_empty() {
         let bytes = u64::try_from(tail.len()).unwrap_or(u64::MAX);
         lock(&session.credit).record_sent(bytes);
-        (lock(sink))(SessionEvent::Output(tail));
+        emit(session, sink, SessionEvent::Output(tail));
     }
 }
 
@@ -513,23 +648,47 @@ fn pin_loop(mut monitor: PinMonitor, session: &Session, sink: &Arc<Mutex<EventSi
         }
         if let Some(status) = monitor.poll() {
             *lock(&session.pin) = status.clone();
-            (lock(sink))(SessionEvent::Pin(status));
+            emit(session, sink, SessionEvent::Pin(status));
         }
     }
 }
 
 /// Wait for the shell to exit, then (in order) stop the reader/pin threads,
 /// remove the overlay (MUST 5), deliver `Exit`, and finalize the session.
+///
+/// The child is polled (`try_wait`) rather than waited on so `close` can still
+/// reach it for the hard kill; the reap and the `reaped` flag are set under the
+/// child + killer locks (no signal to a recycled PID). The reader is awaited
+/// with a bound: a detached job holding the pty slave can keep `read` blocked
+/// forever, which must not wedge the exit path.
 fn waiter_loop(
-    mut child: Box<dyn Child + Send + Sync>,
     session: &Session,
     sink: &Arc<Mutex<EventSink>>,
     shared: &Shared,
     session_id: &str,
-    threads: (std::thread::JoinHandle<()>, Option<std::thread::JoinHandle<()>>),
+    reader: (std::thread::JoinHandle<()>, Receiver<()>),
+    pin_handle: Option<std::thread::JoinHandle<()>>,
 ) {
-    let (reader_handle, pin_handle) = threads;
-    let code = child.wait().ok().map(|status| status.exit_code());
+    let (reader_handle, reader_done) = reader;
+    let code = loop {
+        {
+            let mut slot = lock(&session.child);
+            let _killer = lock(&session.killer);
+            let outcome = match slot.as_mut() {
+                Some(child) => match child.try_wait() {
+                    Ok(Some(status)) => Some(Some(status.exit_code())),
+                    Ok(None) => None,
+                    Err(_) => Some(None),
+                },
+                None => Some(None),
+            };
+            if let Some(code) = outcome {
+                session.reaped.store(true, Ordering::SeqCst);
+                break code;
+            }
+        }
+        std::thread::sleep(WAIT_POLL);
+    };
 
     // Signal the reader + pin threads to stop and wake them.
     session.stopped.store(true, Ordering::SeqCst);
@@ -541,16 +700,26 @@ fn waiter_loop(
     // Drop the master so a blocked reader sees EOF (Windows ConPTY closes the
     // output pipe only when the pseudoconsole is closed).
     *lock(&session.master) = None;
-    // Join the reader (flush all output) and the pin poller BEFORE removing the
-    // overlay, so a normal exit never reports `Lost(OverlayRemoved)`.
-    let _ = reader_handle.join();
     if let Some(handle) = pin_handle {
         let _ = handle.join();
+    }
+    // Wait (bounded) for the reader so a normal exit flushes all output before
+    // the overlay goes away. On timeout the reader is abandoned: `finalized`
+    // keeps it silent and it ends when the slave holder dies.
+    match reader_done.recv_timeout(READER_JOIN_TIMEOUT) {
+        Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+            let _ = reader_handle.join();
+        }
+        Err(RecvTimeoutError::Timeout) => drop(reader_handle),
     }
     if let Some(file) = lock(&session.overlay).take() {
         let _ = file.remove();
     }
-    (lock(sink))(SessionEvent::Exit { code });
+    {
+        let mut sink = lock(sink);
+        session.finalized.store(true, Ordering::SeqCst);
+        (sink)(SessionEvent::Exit { code });
+    }
 
     {
         let mut state = lock(&shared.state);

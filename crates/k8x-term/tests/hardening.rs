@@ -31,7 +31,10 @@ fn assert_static(err: &KubeconfigLoadError) {
         .strip_prefix(MESSAGE_PREFIX)
         .and_then(|rest| rest.strip_suffix(MESSAGE_SUFFIX))
         .expect("message has the fixed shape");
-    assert!(REASONS.contains(&reason), "reason outside the static set: {reason}");
+    assert!(
+        REASONS.contains(&reason),
+        "reason outside the static set: {reason}"
+    );
 }
 
 fn assert_no_secret(err: &KubeconfigLoadError) {

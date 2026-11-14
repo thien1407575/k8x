@@ -368,7 +368,10 @@ fn background_job_holding_pty_does_not_block_exit() {
     let (events, exited) = recv_until(&rx, Duration::from_secs(8), has_exit);
     assert!(exited, "Exit must arrive despite a detached job: {events:?}");
     assert!(started.elapsed() < Duration::from_secs(8));
-    assert!(overlay_files(&inst).is_empty(), "overlay removed once Exit is delivered");
+    assert!(
+        overlay_files(&inst).is_empty(),
+        "overlay removed once Exit is delivered"
+    );
     assert!(mgr.is_empty(), "cap slot released");
     assert!(mgr.close(&opened.session_id).is_ok(), "close is idempotent");
     std::thread::sleep(Duration::from_millis(500));
