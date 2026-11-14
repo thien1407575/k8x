@@ -313,6 +313,17 @@ apply — add `port_forward.rs` to the tracked uncapped list in `docs/agent/03-s
 merge). **R4** a pod deleted while the forward is idle is detected on the next connection only. **R5** A1 gate:
 before CS-19/20, `port_forward_*` joins `terminal_*`/`pod_exec_*` in the explicit agent-exclusion allowlist.
 
+Round-1 security review additions (Zone B, 2026-11-15; see `security-review-zone-b.md`):
+
+| # | Threat | Control |
+|---|---|---|
+| T4b (M1) | double release of a connection slot when teardown races a closing connection task drifts `live_connections` low and lifts the 32-connection process cap | `teardown` drains `forward.aborts` under the state lock (state, counters, aborts) and releases each conn once via `released.swap(true)`; `release_conn` swaps after taking the state lock, so both paths serialize; wake/abort run outside the lock |
+| T4c (L1) | a local SYN+RST makes `accept()` fail and kills the forward | `ConnectionAborted`/`ConnectionReset`/`Interrupted` continue the accept loop; any other error ends the forward (`listenerFailed`), no retry loop |
+
+Residuals added: **R6 (L2)** handshakes in flight after a teardown may briefly exceed 32 WebSockets for at most 30 s
+(`PORT_FORWARD_OPEN_TIMEOUT`); abort-once stays correct. **R7 (L3)** a window destroyed between validation and
+reservation can leave an orphan forward until cluster disconnect/app exit (same as CS-10b).
+
 ## 7. Evidence plan
 
 - EVD-cs-11-port-forward-1: `just it "-E 'test(e2e_kind_port_forward)'"` log (HTTP round trip ×2, byte counters,
