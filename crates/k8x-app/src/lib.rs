@@ -119,6 +119,7 @@ pub fn run() {
                     watch::stop_window_watches(&app, &label).await;
                     logs::stop_window_logs(&app, &label).await;
                     terminal::stop_window_terminals(&app, &label).await;
+                    pod_exec::stop_window_pod_execs(&app, &label).await;
                 });
             }
         })
@@ -132,6 +133,7 @@ pub fn run() {
                     watch::stop_window_watches(&app, &label).await;
                     logs::stop_window_logs(&app, &label).await;
                     terminal::stop_window_terminals(&app, &label).await;
+                    pod_exec::stop_window_pod_execs(&app, &label).await;
                 });
             }
         })

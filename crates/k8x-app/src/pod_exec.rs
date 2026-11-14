@@ -16,16 +16,16 @@
 //!   MCP/ACP/app-control (A1 allowlist gate before CS-19/CS-20);
 //! - tracing: ids + counts only — never stdin/stdout, URL or tokens.
 
-use k8x_term::pod_exec::{PodExecEvent, PodExecHandle, PodExecOpenRequest};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use k8x_core::echo::not_connected_message;
+use k8x_term::pod_exec::{KubeExecConnector, PodExecEvent, PodExecHandle, PodExecOpenRequest, PodExecOwner};
+use k8x_term::shell::PtySize;
+use tauri::Manager as _;
 
 use crate::ipc_error::IpcError;
+use crate::logs::MAX_SESSION_ID_LEN;
 use crate::state::AppState;
-
-fn not_implemented() -> IpcError {
-    IpcError::Invalid {
-        message: "pod exec not implemented".to_owned(),
-    }
-}
 
 /// Open an interactive exec session in a pod container.
 ///
@@ -41,9 +41,66 @@ pub async fn pod_exec_open(
     request: PodExecOpenRequest,
     on_event: tauri::ipc::Channel<PodExecEvent>,
 ) -> Result<PodExecHandle, IpcError> {
-    // CS-10b stub — implementer replaces.
-    let _ = (window, state, request, on_event);
-    Err(not_implemented())
+    // --- boundary validation (untrusted; before any lock/network) ---
+    let (target, size) = request.validate().map_err(IpcError::from)?;
+
+    // Cluster must already be connected (never auto-connect, never
+    // current-context). Clone the Arc and release the lock before any await.
+    let conn = state
+        .connections
+        .lock()
+        .await
+        .get(&request.cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: not_connected_message(&request.cluster_id),
+        })?;
+
+    let window_label = window.label().to_owned();
+    let manager = Arc::clone(&state.pod_execs);
+    let connector = KubeExecConnector::new(conn);
+    let owner = PodExecOwner {
+        window_label: window_label.clone(),
+        cluster_id: request.cluster_id.clone(),
+    };
+
+    // The sink forwards events to the webview Channel. It runs on the pump
+    // task and must never block it: a failed send self-heals off-thread
+    // (the manager's `close` is async and quick — abort + flags only).
+    let id_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let sink = {
+        let manager = Arc::clone(&manager);
+        let id_slot = Arc::clone(&id_slot);
+        let window_label = window_label.clone();
+        Box::new(move |event: PodExecEvent| {
+            if on_event.send(event).is_err()
+                && let Some(id) = lock(&id_slot).clone()
+            {
+                // The webview is gone; the window hooks normally close the
+                // session — self-heal in case they do not run.
+                let manager = Arc::clone(&manager);
+                let window_label = window_label.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = manager.close(&window_label, &id).await;
+                });
+            }
+        }) as k8x_term::pod_exec::PodExecSink
+    };
+
+    let session_id = manager
+        .open(&connector, owner, target, request.shell, size, sink)
+        .await
+        .map_err(IpcError::from)?;
+    *lock(&id_slot) = Some(session_id.clone());
+
+    tracing::debug!(
+        session_id = %session_id,
+        window = %window_label,
+        cluster = %request.cluster_id,
+        live = manager.len(),
+        "pod exec session opened"
+    );
+    Ok(PodExecHandle { session_id })
 }
 
 /// Send user input (UTF-8 from xterm `onData`) to the remote tty.
@@ -58,8 +115,12 @@ pub async fn pod_exec_write(
     session_id: String,
     data: String,
 ) -> Result<(), IpcError> {
-    let _ = (window, state, session_id, data);
-    Err(not_implemented())
+    validate_session_id(&session_id)?;
+    state
+        .pod_execs
+        .write(window.label(), &session_id, data.as_bytes())
+        .await
+        .map_err(IpcError::from)
 }
 
 /// Resize the remote tty.
@@ -75,8 +136,13 @@ pub async fn pod_exec_resize(
     cols: u16,
     rows: u16,
 ) -> Result<(), IpcError> {
-    let _ = (window, state, session_id, cols, rows);
-    Err(not_implemented())
+    validate_session_id(&session_id)?;
+    let size = PtySize::new(cols, rows).map_err(IpcError::from)?;
+    state
+        .pod_execs
+        .resize(window.label(), &session_id, size)
+        .await
+        .map_err(IpcError::from)
 }
 
 /// Release output credit (`bytes` of consumed `output` events).
@@ -91,8 +157,12 @@ pub async fn pod_exec_ack(
     session_id: String,
     bytes: u32,
 ) -> Result<(), IpcError> {
-    let _ = (window, state, session_id, bytes);
-    Err(not_implemented())
+    validate_session_id(&session_id)?;
+    // Quick bookkeeping (credit mutex + Notify wake) — no blocking work.
+    state
+        .pod_execs
+        .ack(window.label(), &session_id, bytes)
+        .map_err(IpcError::from)
 }
 
 /// Close the session (abort the stream). Idempotent for an exited session.
@@ -106,19 +176,57 @@ pub async fn pod_exec_close(
     state: tauri::State<'_, AppState>,
     session_id: String,
 ) -> Result<(), IpcError> {
-    let _ = (window, state, session_id);
-    Err(not_implemented())
+    validate_session_id(&session_id)?;
+    state
+        .pod_execs
+        .close(window.label(), &session_id)
+        .await
+        .map_err(IpcError::from)?;
+    tracing::debug!(session_id = %session_id, window = %window.label(), "pod exec session closed");
+    Ok(())
 }
 
 /// Close every exec session of a reloaded/destroyed window (hooked in `lib.rs`).
+/// No final event (the page is gone). Idempotent.
 pub async fn stop_window_pod_execs(app: &tauri::AppHandle, label: &str) {
-    // CS-10b stub — implementer replaces (`state.pod_execs.close_window`).
-    let _ = (app, label);
+    let state = app.state::<AppState>();
+    let closed = state.pod_execs.close_window(label).await;
+    if closed > 0 {
+        tracing::debug!(window = label, sessions = closed, "stopped window pod execs");
+    }
 }
 
 /// Close every exec session of a disconnected/replaced cluster (hooked in
 /// `commands.rs` next to `stop_cluster_logs`).
 pub async fn stop_cluster_pod_execs(state: &AppState, cluster_id: &str) {
-    // CS-10b stub — implementer replaces (`state.pod_execs.close_cluster`).
-    let _ = (state, cluster_id);
+    let closed = state.pod_execs.close_cluster(cluster_id).await;
+    if closed > 0 {
+        tracing::debug!(
+            cluster = cluster_id,
+            sessions = closed,
+            "stopped cluster pod execs"
+        );
+    }
+}
+
+/// Boundary check for the untrusted `sessionId` argument (same rules as logs).
+fn validate_session_id(session_id: &str) -> Result<(), IpcError> {
+    if session_id.trim().is_empty() {
+        return Err(IpcError::Invalid {
+            message: "`sessionId` must not be empty — provide a value and retry".to_owned(),
+        });
+    }
+    if session_id.chars().count() > MAX_SESSION_ID_LEN {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "`sessionId` is too long (max {MAX_SESSION_ID_LEN} chars) — shorten the value and retry"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Recover a mutex guard even if a previous holder panicked (no `unwrap`).
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
