@@ -4,11 +4,9 @@
 //! `k8x_kube::kubeconfig::overlay::read_overlay_pin` and are only REFLECTED
 //! in the UI — never app/window/agent state (#29/#34).
 //!
-//! STUB (`[red]` commit): placeholder bodies; wire shapes frozen.
-
 use std::path::PathBuf;
 
-use k8x_kube::kubeconfig::overlay::OverlayRead;
+use k8x_kube::kubeconfig::overlay::{OverlayRead, read_overlay_pin};
 use serde::Serialize;
 
 /// Wire: `{"state":"applied"}` | `{"state":"lost","reason":{…}}` |
@@ -46,12 +44,41 @@ pub enum NotAppliedReason {
 }
 
 /// Pure classification (design.md §3.2).
+///
+/// Missing ⇒ `Lost(OverlayRemoved)`; Unreadable ⇒ `Lost(OverlayUnreadable)`;
+/// no current-context ⇒ `Lost(CurrentContextEmpty)`; a different context or
+/// namespace ⇒ `Lost(Switched{…})` (reflected only, never app state); else
+/// `Applied`.
 pub fn classify_pin(
-    _pinned_context: &str,
-    _pinned_namespace: Option<&str>,
-    _observed: &OverlayRead,
+    pinned_context: &str,
+    pinned_namespace: Option<&str>,
+    observed: &OverlayRead,
 ) -> PinStatus {
-    PinStatus::Applied
+    match observed {
+        OverlayRead::Missing => PinStatus::Lost {
+            reason: PinLossReason::OverlayRemoved,
+        },
+        OverlayRead::Unreadable => PinStatus::Lost {
+            reason: PinLossReason::OverlayUnreadable,
+        },
+        OverlayRead::Pin(pin) => {
+            let Some(context) = &pin.current_context else {
+                return PinStatus::Lost {
+                    reason: PinLossReason::CurrentContextEmpty,
+                };
+            };
+            if context == pinned_context && pin.namespace.as_deref() == pinned_namespace {
+                PinStatus::Applied
+            } else {
+                PinStatus::Lost {
+                    reason: PinLossReason::Switched {
+                        context: context.clone(),
+                        namespace: pin.namespace.clone(),
+                    },
+                }
+            }
+        }
+    }
 }
 
 /// Polls one overlay; reports only status CHANGES.
@@ -81,7 +108,13 @@ impl PinMonitor {
 
     /// `Some(new)` only when the status changed since the last poll.
     pub fn poll(&mut self) -> Option<PinStatus> {
-        let _ = (&self.path, &self.context, &self.namespace);
-        None
+        let observed = read_overlay_pin(&self.path);
+        let status = classify_pin(&self.context, self.namespace.as_deref(), &observed);
+        if status != self.last {
+            self.last = status.clone();
+            Some(status)
+        } else {
+            None
+        }
     }
 }

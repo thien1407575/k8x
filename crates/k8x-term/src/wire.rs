@@ -48,7 +48,15 @@ pub enum TerminalEvent {
 
 /// Map a session event to its wire form with `seq`.
 ///
-/// STUB (`[red]` commit).
-pub fn to_wire(seq: u32, _event: SessionEvent) -> TerminalEvent {
-    TerminalEvent::Exit { seq, code: None }
+/// `bytes` is the UTF-8 length of the output text (the credit unit for
+/// `terminal_ack`).
+pub fn to_wire(seq: u32, event: SessionEvent) -> TerminalEvent {
+    match event {
+        SessionEvent::Output(data) => {
+            let bytes = u32::try_from(data.len()).unwrap_or(u32::MAX);
+            TerminalEvent::Output { seq, data, bytes }
+        }
+        SessionEvent::Pin(status) => TerminalEvent::Pin { seq, status },
+        SessionEvent::Exit { code } => TerminalEvent::Exit { seq, code },
+    }
 }
