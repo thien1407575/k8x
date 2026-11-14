@@ -449,3 +449,52 @@ Chốt theo `openspec/changes/cs-10b-pod-exec/design.md` §3.2/§3.3 + design-re
 7. **Tồn dư I1 (security review 10b-1, design §6):** tungstenite dùng mặc định frame 16 MiB / message 64 MiB và kube
    không có hook để hạ — server độc hại có thể ép cấp phát tạm thời tới ngưỡng đó cho mỗi message (cùng họ R3);
    ghi kèm R3 trong danh sách tracked §20.8 (`exec.rs::open_exec`).
+
+## 28. Cập nhật CS-11-1 — port-forward native qua WebSocket (OpenCode implementer, 2026-11-15) — DRAFT
+
+> Draft của implementer 11-1 theo design-review CS-11 ("11-1 may draft it"); spec owner chốt khi merge.
+> Chốt theo `openspec/changes/cs-11-port-forward/design.md` §3.1–§3.3 + rulings Q1/Q2 (native kube-rs, caps).
+
+1. **Command mới** (`k8x-app/src/port_forward.rs`, owner = window gọi `port_forward_start`; id của window khác ⇒
+   `invalid` "unknown port forward `<id>`" — cùng text với id không tồn tại, không lộ handle chéo window):
+   `port_forward_start(request: PortForwardStartRequest, onEvent: Channel<PortForwardEvent>) -> PortForwardInfo`,
+   `port_forward_stop(forwardId)` (idempotent với forward đã ended), `port_forward_list() -> PortForwardInfo[]`
+   (chỉ forward của window gọi, theo thứ tự start). Window reload/destroy ⇒ đóng hết forward của window đó
+   (không event); `cluster_disconnect` / reconnect-replace ⇒ đóng hết forward của cluster đó, mỗi forward nhận
+   `ended{clusterDisconnected}` **trước khi** hook trả về. Start đang pending (preflight) cũng bị cancel bởi các
+   hook này (reservation owner + cờ cancelled + wake-up `Notify`; CS-10b M1).
+2. **Request chỉ mang** `{ clusterId, namespace, pod, remotePort, localPort }` (`deny_unknown_fields`) — **không
+   bao giờ** bind address/host/context/kubeconfig/container. Listener **luôn** bind `127.0.0.1` (không `0.0.0.0`/`::`);
+   `localPort` = 0 (OS chọn, báo lại port thật) hoặc 1024–65535 (privileged bị từ chối); `remotePort` 1–65535
+   (kể cả port không khai báo trong spec — `containerPort` chỉ informational, RBAC mới là biên bảo mật).
+   Cluster phải **đã connect** (`state.connections[clusterId]`, clone `Arc` rồi nhả lock trước mọi await) — không
+   auto-connect, không current-context, không `kubectl`; chưa connect ⇒ `notFound`. Validate trước mọi lock/network:
+   `clusterId` ≤ 253 ký tự, namespace = RFC 1123 label, pod = RFC 1123 subdomain ≤ 253. Sau khi `start` trả về,
+   re-check `Arc::ptr_eq` của connection — replaced/removed ⇒ stop forward + `invalid` (M1).
+3. **`PortForwardInfo`** (camelCase): `forwardId` (`f-<n>`, không tái sử dụng), `clusterId`, `namespace`, `pod`,
+   `remotePort`, `localPort` (port thật, khác 0), `localAddress` (`127.0.0.1:<localPort>`), `activeConnections`,
+   `totalConnections`, `rejectedConnections`, `connectionErrors`, `bytesToPod`, `bytesFromPod` (TS `number`,
+   JSON u64 đầy đủ). **`PortForwardEvent`** (Channel riêng mỗi start, chỉ owner window): event duy nhất
+   `{type:"ended", reason:{kind}}` với `kind` ∈ `podNotFound` | `forbidden` | `listenerFailed` | `clusterDisconnected`.
+   `stop`/`close_window` không phát event và không phát sau khi trả về.
+4. **Preflight (trước khi listener nhận connection):** 1 pod GET có trần (`fetch_capped`, 1 MiB) — 404 ⇒ `notFound`,
+   `status.phase != Running` ⇒ `k8s{Unknown, "PodNotRunning"}`; rồi 1 SelfSubjectAccessReview POST
+   `create pods/portforward` (response ≤ 64 KiB, helper send/read có trần riêng — không `Client::request`/typed
+   `Api::create`): `allowed:false` ⇒ `k8s Forbidden` + hint `pods/portforward` + namespace +
+   `kubectl auth can-i create pods/portforward -n <ns>`; SSAR lỗi/không đánh giá được ⇒ **fail open** (handshake
+   mới là authoritative). Preflight ≤ 15 s; bind xảy ra **trước** mọi API request (port bận ⇒ `invalid` nêu port,
+   không request nào).
+5. **Mỗi TCP connection = 1 WebSocket** (`Api::<Pod>::portforward`, đúng 1 request, không retry, ≤ 30 s).
+   Caps: 8 forward/window, 16 forward/process, 16 connection/forward, 32 connection/process — slot reserve
+   **trước** handshake; quá cap ⇒ đóng socket ngay, `rejectedConnections += 1`, không handshake. Idle 15 phút
+   (không byte cả 2 chiều) ⇒ đóng connection + abort stream. Byte đếm live cả 2 chiều. Handshake 404/403 ⇒
+   **cả forward kết thúc** (`ended{podNotFound|forbidden}`); lỗi handshake khác hoặc error-channel của kubelet ⇒
+   chỉ đóng connection đó, `connectionErrors += 1`. kube `Portforwarder` không abort-on-drop: closure `abort` sở
+   hữu nó và được gọi **đúng 1 lần** trên mọi teardown path (slot take-once; stop/close gọi đồng bộ trước khi trả về).
+6. **Lỗi/log:** lỗi tĩnh/token-only — không bao giờ `Status.message`, SSAR reason, kubelet error text, URL, header,
+   token, byte forward; tracing chỉ ids/ports/counts. `port_forward_*` **không** nối vào MCP/ACP/app-control
+   (cổng A1 trước CS-19/CS-20); registry `resource.portForward` (11-2) `agentAllowed:false`, `mutating:true`.
+7. **Tồn dư R1–R5 (design §6):** R1 loopback ai cũng connect được (kubectl parity); R2 webview first-party nào cũng
+   forward được trên cluster đã connect; R3 handshake qua `Client::connect` đọc body 4xx không trần (bounded 30 s)
+   + tungstenite mặc định 16/64 MiB — spec owner thêm dòng tracked vào `docs/agent/03-security.md` (Zone A) khi merge;
+   R4 pod bị xoá lúc idle chỉ phát hiện ở connection kế tiếp; R5 cổng A1 trước CS-19/CS-20.
