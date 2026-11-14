@@ -171,6 +171,51 @@ export function collapseMulti(state: MultiLiveState, opts: MultiViewOptions): Mu
   };
 }
 
+/**
+ * CS-06b-2c-1 (cs-06b-2b security review L1 — openspec/changes/
+ * cs-06b-2c-columns-autocomplete/design.md §Pending buffer — frozen; test
+ * `liveMulti.pending.test.ts`): batches that arrive while a subset run is
+ * still opening are buffered by the App before the multi store knows the
+ * new subscription ids. The buffer is bounded by the merged memory cap.
+ * - `rows` = number of `upsert` deltas buffered so far (the batches stored
+ *   plus the batch that overflowed);
+ * - while `rows <= hardMax` the batch is appended to `batches`;
+ * - once `rows > hardMax` → `overflow: true` and `batches` becomes `[]`
+ *   (`rows` freezes — the warning count, as `collapseMulti`); an overflowed
+ *   buffer is returned AS IS for every later batch (never stored/counted);
+ * - never mutates its input. `hardMax` default {@link MERGED_HARD_MAX_ROWS}.
+ */
+export type PendingBuffer = {
+  batches: readonly WatchBatch[];
+  rows: number;
+  overflow: boolean;
+};
+
+export const EMPTY_PENDING: PendingBuffer = { batches: [], rows: 0, overflow: false };
+
+export function bufferPending(
+  buf: PendingBuffer,
+  batch: WatchBatch,
+  hardMax: number = MERGED_HARD_MAX_ROWS,
+): PendingBuffer {
+  void hardMax;
+  return { ...buf, batches: [...buf.batches, batch] }; // CS-06b-2c-1 stub — implementer
+}
+
+/**
+ * CS-06b-2c-1 (L1): collapse every part to a count-only placeholder (as
+ * {@link collapseMulti}) with the GIVEN warning — used when the pending
+ * buffer overflowed before the multi store could count it. Already
+ * collapsed → `state` itself. Never mutates.
+ */
+export function forceCollapse(
+  state: MultiLiveState,
+  collapsed: { count: number; limit: number },
+): MultiLiveState {
+  void collapsed;
+  return state; // CS-06b-2c-1 stub — implementer
+}
+
 export function initialMultiState(): MultiLiveState {
   return { clusterId: null, parts: [] };
 }

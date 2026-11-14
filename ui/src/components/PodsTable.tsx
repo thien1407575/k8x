@@ -25,6 +25,7 @@ import type { PodLabels } from "../lib/bindings";
 import type { SortableColumn, SortSpec } from "../lib/filter/sort";
 import { usageCell } from "../lib/metrics/usage";
 import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
+import type { PodColumnState } from "../lib/table/podColumns";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 import Icon from "./icons/Icon";
@@ -159,6 +160,41 @@ type PodsTableProps = {
    */
   sort?: SortSpec | null;
   onSort?: (column: SortableColumn) => void;
+  /**
+   * CS-06b-2c-1 column state (UXR-11 — openspec/changes/
+   * cs-06b-2c-columns-autocomplete/design.md §PodsTable columns — frozen;
+   * test `PodsTable.columns.test.tsx`). Absent → every column visible at
+   * auto width (the table is unchanged).
+   * - `columns.hidden`: those base columns render neither `<th>` nor `<td>`
+   *   (`name` is never hidden, whatever the state says; label/actions
+   *   columns are not affected);
+   * - `columns.widths[id]`: that column's `<th>` gets inline
+   *   `style.width = "<n>px"` (cells follow the header).
+   */
+  columns?: PodColumnState;
+  /**
+   * Absent → no resize handles (the table is unchanged). Given → the `<th>`
+   * of every visible BASE column (`POD_COLUMN_IDS`; never label/actions)
+   * ends with a resize handle: `<span role="separator"
+   * aria-orientation="vertical" tabIndex={0}
+   * data-testid="pods-resize-<id>" aria-label="Resize <header> column"
+   * aria-valuemin={MIN_COLUMN_WIDTH} aria-valuemax={MAX_COLUMN_WIDTH}
+   * aria-valuenow={current width}>` with NO text content (header
+   * `textContent` unchanged). Current width = stored width, else the
+   * header's rendered width when ≥ MIN, else `DEFAULT_COLUMN_WIDTH`.
+   * - keyboard on the handle: ArrowRight/ArrowLeft = ±`COLUMN_WIDTH_STEP`
+   *   (Shift: ±`COLUMN_WIDTH_STEP_LARGE`), Home = MIN, End = MAX, Delete =
+   *   reset; each → ONE `onColumnsChange(next)` (`setColumnWidth` /
+   *   `resetColumnWidth`), `preventDefault` + `stopPropagation`;
+   * - mouse: `mousedown` (button 0) on the handle starts a drag; document
+   *   `mousemove` previews `clamp(start width + Δx)` on the header only (no
+   *   callback); `mouseup` commits ONE `onColumnsChange` (none when the
+   *   width did not change); Escape during a drag cancels (no callback);
+   * - `dblclick` on the handle → `onColumnsChange(resetColumnWidth(…))`;
+   * - a click / mousedown on the handle never sorts, selects a row or
+   *   moves grid focus.
+   */
+  onColumnsChange?: (next: PodColumnState) => void;
 };
 
 /**
