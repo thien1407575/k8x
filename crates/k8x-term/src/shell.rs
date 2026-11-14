@@ -1,6 +1,9 @@
 //! Shell selection + pty command construction (CS-10a, design.md §3.2).
 //!
-//! STUB (`[red]` commit): placeholder bodies; signatures/constants frozen.
+//! The spawn description is built ONLY in Rust — the webview never supplies a
+//! program, argv, env, cwd, cluster or kubeconfig path (MUST 2). Environment is
+//! set on the [`portable_pty::CommandBuilder`] alone; the process env is read,
+//! never written (no `std::env::set_var` — MUST 6).
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -28,10 +31,18 @@ impl PtySize {
     ///
     /// # Errors
     /// See above.
-    pub fn new(_cols: u16, _rows: u16) -> Result<PtySize, K8xError> {
-        Err(K8xError::IpcValidation(
-            "terminal not implemented (CS-10a stub)".to_owned(),
-        ))
+    pub fn new(cols: u16, rows: u16) -> Result<PtySize, K8xError> {
+        if !(MIN_COLS..=MAX_COLS).contains(&cols) {
+            return Err(K8xError::IpcValidation(format!(
+                "cols must be between {MIN_COLS} and {MAX_COLS}"
+            )));
+        }
+        if !(MIN_ROWS..=MAX_ROWS).contains(&rows) {
+            return Err(K8xError::IpcValidation(format!(
+                "rows must be between {MIN_ROWS} and {MAX_ROWS}"
+            )));
+        }
+        Ok(PtySize { cols, rows })
     }
 }
 
@@ -46,20 +57,78 @@ pub struct ShellCommand {
 /// Platform default shell (Windows `powershell.exe -NoLogo`; Unix `$SHELL`
 /// if absolute, else `/bin/sh`), cwd = home. Env is read, never written.
 pub fn default_shell() -> ShellCommand {
-    ShellCommand {
-        program: PathBuf::new(),
-        args: Vec::new(),
-        cwd: None,
+    let cwd = std::env::home_dir();
+    if cfg!(windows) {
+        ShellCommand {
+            program: PathBuf::from("powershell.exe"),
+            args: vec![OsString::from("-NoLogo")],
+            cwd,
+        }
+    } else {
+        let program = std::env::var_os("SHELL")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| PathBuf::from("/bin/sh"));
+        ShellCommand {
+            program,
+            args: Vec::new(),
+            cwd,
+        }
     }
 }
 
 /// True for WSL launchers (pin cannot apply — design.md §3.2).
-pub fn is_wsl_program(_program: &Path) -> bool {
+///
+/// Matches (case-insensitive file name): `wsl`, `wsl.exe`, `wslhost.exe`,
+/// `ubuntu*.exe`, `debian.exe`, `kali.exe`, `opensuse*.exe`, and `bash.exe`
+/// located in a `System32`/`Sysnative` directory. WSL processes do not inherit
+/// the Windows `KUBECONFIG`, so the pin cannot apply (MUST 8 → NotApplied).
+pub fn is_wsl_program(program: &Path) -> bool {
+    let Some(name) = program
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_ascii_lowercase)
+    else {
+        return false;
+    };
+    if matches!(
+        name.as_str(),
+        "wsl" | "wsl.exe" | "wslhost.exe" | "debian.exe" | "kali.exe"
+    ) {
+        return true;
+    }
+    if (name.starts_with("ubuntu") || name.starts_with("opensuse")) && name.ends_with(".exe") {
+        return true;
+    }
+    if name == "bash.exe"
+        && let Some(dir) = program
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .map(str::to_ascii_lowercase)
+    {
+        return dir == "system32" || dir == "sysnative";
+    }
     false
 }
 
 /// portable-pty command with `KUBECONFIG` (+ `TERM`, `COLORTERM`) set ONLY
 /// on the builder — never `std::env::set_var` (MUST 6).
-pub fn build_command(cmd: &ShellCommand, _kubeconfig_env: &OsStr) -> portable_pty::CommandBuilder {
-    portable_pty::CommandBuilder::new(&cmd.program)
+pub fn build_command(cmd: &ShellCommand, kubeconfig_env: &OsStr) -> portable_pty::CommandBuilder {
+    let mut builder = base_command(cmd);
+    builder.env("KUBECONFIG", kubeconfig_env);
+    builder
+}
+
+/// Program/args/cwd + terminal env, WITHOUT touching `KUBECONFIG`. Shared by
+/// [`build_command`] and the WSL path (which must not change `KUBECONFIG`).
+pub(crate) fn base_command(cmd: &ShellCommand) -> portable_pty::CommandBuilder {
+    let mut builder = portable_pty::CommandBuilder::new(&cmd.program);
+    builder.args(&cmd.args);
+    if let Some(cwd) = &cmd.cwd {
+        builder.cwd(cwd);
+    }
+    builder.env("TERM", "xterm-256color");
+    builder.env("COLORTERM", "truecolor");
+    builder
 }
