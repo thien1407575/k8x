@@ -1,5 +1,5 @@
 //! Manifest view / dry-run / SSA apply IPC (CS-09-1, Zone B). Frozen contract:
-//! openspec/changes/cs-09-yaml-apply/design.md §3.3 — logic and wire shapes are
+//! openspec/changes/cs-09-yaml-apply/design.md §3.2 — logic and wire shapes are
 //! pinned by `crates/k8x-kube/tests/manifest.rs` (this crate has no tests).
 //!
 //! Rules (implementer):
