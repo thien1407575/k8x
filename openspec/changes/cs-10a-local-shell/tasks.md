@@ -77,7 +77,8 @@ marketing the pin as isolation ("isolated", "sandboxed") anywhere in UI/docs; ot
 - [x] 7. `just it "-E 'test(e2e_kind_pin)'"` on kind (MUST 8) — log into evidence EVD-cs-10a-2
 - [ ] 8. `just check` · `just ui-check` · `BASE_REF=99c19c9 just guard` (Zone A only `crates/k8x-kube/src/kubeconfig/**` on `ai/cc/*`)
       Zone B part done: `just check` green (537/537) · `BASE_REF=b3fe2fd just guard` zoneA=0 / integrity OK
-      (evidence/EVD-cs-10a-local-shell-3.txt; re-run after fix round 1 in EVD-cs-10a-local-shell-4.txt).
+      (evidence/EVD-cs-10a-local-shell-3.txt; re-run after fix round 1 in EVD-cs-10a-local-shell-4.txt;
+      re-run on base a2bf730 after security round 2 in EVD-cs-10a-local-shell-5.txt: 544/544, zoneA=0, integrity OK).
       `just ui-check` pending Zone C (`ai/oc/cs-10a-ui`).
 - [ ] 9. `security-reviewer` on the full change (Zone A+B: pty env, IPC boundary, window scoping, credit) → MERGE-OK
 
@@ -100,6 +101,25 @@ Fix round 1 (independent verifier `VERDICT=FAIL` → fixed, gates re-run green):
 Re-run: `just check` 537/537 (1 leaky pre-existing) · `BASE_REF=b3fe2fd just guard` zoneA=0 / integrity OK ·
 `just it "-E 'test(e2e_kind_pin)'"` 1 passed — all in `evidence/EVD-cs-10a-local-shell-4.txt`. Only Allowed files
 touched; no Zone A / test / dependency change. `just ui-check` still pending Zone C (`ai/oc/cs-10a-ui`).
+
+Security round 2 — Zone B MUST Z1–Z7 (binding `security-review-zone-a.md`, base `a2bf730`):
+commits `8a96d2d` [red] (Z4 test) → `8304afa` [green] (Z4) → `f6c0d26` [green] (Z1/Z2).
+- [Z1] `init_runtime` now obtains the base ONLY via `secure_overlay_base(&OverlayDirEnv::from_process(), true)`;
+      `Ok(None)` ⇒ error, any `Err` refuses the terminal (no `/tmp`/temp fallback); the SAME verified `PathBuf`
+      feeds `sweep_dead_instances` + `OverlayStore::open`. `overlay_base_dir` no longer used for I/O.
+- [Z2] `get_or_init_runtime` holds the `AppState.terminals` async lock across the off-runtime init ⇒ sweep + open
+      exactly once per process under concurrent first opens; store (holding the instance lock) kept in `AppState`
+      for the process lifetime. Failed init not cached (retryable).
+- [Z4] `PinMonitor` read-back now runs on a dedicated worker thread (off the async runtime) with a 2 s timeout ⇒
+      `Unreadable`/pin lost; single-flight per session (a blocked FIFO never piles up reads). New unit test
+      `blocked_pin_read_times_out_and_stays_single_flight` (additive, in `pin.rs`; no acceptance test touched).
+- [Z3/Z5/Z6/Z7] audited, already compliant (overlay removed only post-exit; `KUBECONFIG` only on `CommandBuilder`
+      via `kubeconfig_env_value`, no `set_var`; `Config` paths at `debug` only, never audit/MCP; read-back
+      `PinStatus` never app/window/agent state). Detail in `evidence/EVD-cs-10a-local-shell-5.txt`.
+Re-run: `just check` 544/544 (1 leaky pre-existing) · `cargo nextest -p k8x-kube -p k8x-term` 420/420 ·
+`BASE_REF=a2bf730 just guard` zoneA=0 / integrity OK · `just it "-E 'test(e2e_kind_pin)'"` 1 passed — all in
+`evidence/EVD-cs-10a-local-shell-5.txt`. Only Allowed files touched; no Zone A / acceptance-test / dependency
+change. `just ui-check` still pending Zone C (`ai/oc/cs-10a-ui`).
 
 ## Verification
 

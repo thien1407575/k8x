@@ -1,0 +1,114 @@
+EVD-cs-10a-local-shell-5 — Security round 2: Zone B MUST Z1–Z7 (binding security-review-zone-a.md)
+=================================================================================================
+Change: cs-10a-local-shell · Zone B (ai/oc/cs-10a-term) · 2026-11-14
+Base: a2bf730 (fixed Zone A overlay) · Env: CARGO_TARGET_DIR=../.cargo-target CARGO_BUILD_JOBS=4 · Windows
+Commits: 8a96d2d [red] (Z4 test) → 8304afa [green] (Z4) → f6c0d26 [green] (Z1/Z2)
+
+Audit of Zone B against MUST Z1–Z7 (crates/k8x-term/src/*, crates/k8x-app/src/{terminal,state,lib}.rs):
+
+[Z1] FOUND+FIXED (f6c0d26): init_runtime used overlay_base_dir() for the sweep/store base.
+  Now the base comes ONLY from secure_overlay_base(&OverlayDirEnv::from_process(), true);
+  Ok(None) ⇒ IpcError::Config (error), any Err ⇒ terminal_open refuses (no /tmp or temp-dir
+  fallback). The SAME verified PathBuf feeds sweep_dead_instances and OverlayStore::open.
+  overlay_base_dir is no longer imported/used anywhere in Zone B.
+[Z2] FOUND+FIXED (f6c0d26): get_or_init_runtime released the state lock during init, so two
+  concurrent first opens could both sweep + open two stores (one discarded). Now the
+  AppState.terminals async lock is held across the off-runtime init ⇒ sweep + open exactly
+  once per process; failed init is not cached (retryable). The OverlayStore (holding the
+  instance lock) lives in AppState.terminals → TerminalRuntime → SessionManager for the
+  whole process lifetime; stop_window_terminals closes sessions but never drops the store.
+[Z3] ALREADY COMPLIANT (verified): session.rs waiter_loop removes the overlay only after
+  child.wait() returns AND reader/pin threads are joined; close() kills then waits for the
+  waiter (≤ CLOSE_EXIT_TIMEOUT) — removal always post-exit. open() error paths remove the
+  overlay only when NO child was spawned (design §3.2 step 3/4 cleanup).
+[Z4] FOUND+FIXED (8a96d2d red → 8304afa green): PinMonitor::poll called read_overlay_pin
+  inline — a FIFO-swapped overlay would block the pin thread forever (and the waiter that
+  joins it before overlay removal). Now each PinMonitor owns one dedicated worker thread
+  ("k8x-pin-read", never the async runtime); poll waits ≤ PIN_READ_TIMEOUT (2 s) and a
+  timeout ⇒ OverlayRead::Unreadable ⇒ Lost(OverlayUnreadable) (pin lost). Single-flight:
+  while a read is outstanding, polls use try_recv and NEVER queue another request; the late
+  answer is consumed and polling resumes. Worker-spawn failure fails closed to Unreadable.
+  New unit test (pin.rs, additive — no acceptance test touched):
+  blocked_pin_read_times_out_and_stays_single_flight.
+[Z5] ALREADY COMPLIANT (verified): KUBECONFIG is built only by
+  kubeconfig_env_value(overlay, std::env::var_os("KUBECONFIG"), default_kubeconfig_path(),
+  KUBECONFIG_SEPARATOR) (terminal.rs builds OpenSpec read-only; session.rs open) and set
+  only via CommandBuilder::env in shell.rs build_command. No set_var/remove_var in Zone B.
+[Z6] ALREADY COMPLIANT (verified): terminal.rs logs ids/counts and paths at tracing::debug!
+  only; K8xError::Config → IpcError::Config goes to the calling webview per design §3.3,
+  never to audit/MCP/agents (k8x-mcp has no terminal tool — grep confirmed). Fix round 1's
+  static kubeconfig_load_reason (never KubeconfigError Display) remains in place.
+[Z7] ALREADY COMPLIANT (verified): read-back PinStatus flows only to the UI
+  (TerminalHandle.pin / TerminalEvent::Pin). terminal.rs uses pin_status() solely as a
+  liveness probe (is_none) after open; no read-back value is written to app/window state
+  or the agent pin (#29/#34).
+
+--- TDD [red] (8a96d2d) — cargo nextest run -p k8x-term -E 'test(blocked_pin_read) or test(monitor_reports)' ---
+    failures:
+        pin::tests::blocked_pin_read_times_out_and_stays_single_flight
+    thread 'pin::tests::blocked_pin_read_times_out_and_stays_single_flight' panicked at crates\k8x-term\src\pin.rs:222:9:
+    assertion `left == right` failed: blocked polls must not queue more reads (single-flight)
+      left: 2
+     right: 1
+     Summary [   0.358s] 2 tests run: 1 passed, 1 failed, 19 skipped
+        FAIL [   0.357s] (2/2) k8x-term pin::tests::blocked_pin_read_times_out_and_stays_single_flight
+(monitor_reports_changes_only stayed green; fmt + clippy -D warnings clean at [red].)
+
+--- cargo nextest run -p k8x-kube -p k8x-term --locked (after green, exit 0) ---
+        PASS [   2.323s] (419/420) k8x-term::session overlay_removed_only_after_shell_exit
+        PASS [   4.607s] (420/420) k8x-term::session reader_stops_without_ack_and_resumes_after_ack
+     Summary [  11.921s] 420 tests run: 420 passed (1 leaky), 0 skipped
+(k8x-kube 399 + k8x-term 21; 1 leaky = pre-existing auth_wait test.)
+
+--- just check (exit 0) ---
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo nextest run --workspace --locked
+        PASS [   0.132s] (521/544) k8x-term::pin monitor_reports_changes_only
+        PASS [   0.075s] (525/544) k8x-term::session e2e_kind_pin_current_context_minify_use_context_and_removal
+        PASS [   0.413s] (529/544) k8x-term pin::tests::blocked_pin_read_times_out_and_stays_single_flight
+     Summary [  11.751s] 544 tests run: 544 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+(544 = 537 at EVD-4 + 6 all-platform Zone A overlay tests now in base a2bf730 + 1 new Z4 unit
+test. e2e_* lines in `just check` are the K8X_E2E-gated early-return skips; the real kind run
+is below. 1 leaky = pre-existing auth_wait.)
+
+Bindings: just gen-types regenerated ui/src/lib/bindings.ts; git diff --exit-code => 0
+(BINDINGS-CLEAN, no drift from [red]). Working-tree `M ui/src/lib/bindings.ts` is the known
+phantom CRLF (git diff empty); not committed.
+
+--- BASE_REF=a2bf730 just guard (exit 0) ---
+bash scripts/ci/zone-guard.sh a2bf730
+zone-guard: branch=ai/oc/cs-10a-term base=a2bf730 changed=13 zoneA=0 zoneB=8
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/state.rs
+  [B] crates/k8x-app/src/terminal.rs
+  [B] crates/k8x-term/src/pin.rs
+  [B] crates/k8x-term/src/session.rs
+  [B] crates/k8x-term/src/shell.rs
+  [B] crates/k8x-term/src/utf8.rs
+  [B] crates/k8x-term/src/wire.rs
+bash scripts/ci/test-integrity.sh a2bf730
+test-integrity: OK
+(No manifest finding — Cargo.toml / ui/package.json manifests already in base a2bf730.)
+
+--- just it "-E 'test(e2e_kind_pin)'" (exit 0) — MUST 8, kind k8x-test running ---
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_pin)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.80s
+────────────
+ Nextest run ID aac183eb-19a9-4bd0-a33a-5a67a6fa2fb8 with nextest profile: integration
+    Starting 1 test across 61 binaries (543 tests skipped)
+        PASS [   2.411s] (1/1) k8x-term::session e2e_kind_pin_current_context_minify_use_context_and_removal
+────────────
+     Summary [   2.412s] 1 test run: 1 passed, 543 skipped
+
+Scope note: security round 2 touches only Allowed files (crates/k8x-term/src/pin.rs,
+crates/k8x-app/src/terminal.rs) + this evidence/tasks status. No Zone A edit, no
+acceptance-test edit (one NEW unit test added inside pin.rs), no new dependency, no
+set_var/unsafe/unwrap/expect/panic in production paths. `just ui-check` not required —
+committed diff does not touch ui/ (Zone C is the separate stacked branch ai/oc/cs-10a-ui).
+Residual (accepted, design §3.1.1): a worker blocked on a FIFO open lives until the block
+resolves or process exit — bounded to one thread per session; reads never pile up (Z4).
