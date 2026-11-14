@@ -245,6 +245,43 @@ export const commands = {
 	 *  [`IpcError::Invalid`] on a bad id.
 	 */
 	terminalClose: (sessionId: string) => typedError<null, IpcError>(__TAURI_INVOKE("terminal_close", { sessionId })),
+	/**
+	 *  Open an interactive exec session in a pod container.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation / cap), [`IpcError::NotFound`] (cluster
+	 *  not connected), [`IpcError::K8s`] (RBAC `pods/exec`, pod not found,
+	 *  timeout — sanitized).
+	 */
+	podExecOpen: (request: PodExecOpenRequest, onEvent: Channel<PodExecEvent_Deserialize>) => typedError<PodExecHandle, IpcError>(__TAURI_INVOKE("pod_exec_open", { request, onEvent })),
+	/**
+	 *  Send user input (UTF-8 from xterm `onData`) to the remote tty.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (too large / unknown or foreign id / timeout).
+	 */
+	podExecWrite: (sessionId: string, data: string) => typedError<null, IpcError>(__TAURI_INVOKE("pod_exec_write", { sessionId, data })),
+	/**
+	 *  Resize the remote tty.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (size out of range / unknown or foreign id).
+	 */
+	podExecResize: (sessionId: string, cols: number, rows: number) => typedError<null, IpcError>(__TAURI_INVOKE("pod_exec_resize", { sessionId, cols, rows })),
+	/**
+	 *  Release output credit (`bytes` of consumed `output` events).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an unknown or foreign id.
+	 */
+	podExecAck: (sessionId: string, bytes: number) => typedError<null, IpcError>(__TAURI_INVOKE("pod_exec_ack", { sessionId, bytes })),
+	/**
+	 *  Close the session (abort the stream). Idempotent for an exited session.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an unknown or foreign id.
+	 */
+	podExecClose: (sessionId: string) => typedError<null, IpcError>(__TAURI_INVOKE("pod_exec_close", { sessionId })),
 };
 
 /** Events */
@@ -598,6 +635,41 @@ export type EnvVarInfo = {
 	name: string,
 	from: EnvSource,
 };
+
+/**  How an exec ended (wire type — part of `PodExecEvent::Exit`). */
+export type ExecExit = ExecExit_Serialize | ExecExit_Deserialize;
+
+/**  How an exec ended (wire type — part of `PodExecEvent::Exit`). */
+export type ExecExit_Deserialize = 
+/**  `Success` ⇒ 0; `Failure` + reason `NonZeroExitCode` + cause `ExitCode` ⇒ that code. */
+{ kind: "exited"; code: number } | 
+/**  The chosen shell binary does not exist in the container. */
+{ kind: "shellNotFound" } | 
+/**  Any other `Failure`; `reason` = `status_reason_token(Status.reason)` (never `message`). */
+{ kind: "failed"; reason?: string | null } | 
+/**  Stream ended without a status (connection lost / aborted remotely). */
+{ kind: "connectionLost" };
+
+/**  How an exec ended (wire type — part of `PodExecEvent::Exit`). */
+export type ExecExit_Serialize = 
+/**  `Success` ⇒ 0; `Failure` + reason `NonZeroExitCode` + cause `ExitCode` ⇒ that code. */
+{ kind: "exited"; code: number } | 
+/**  The chosen shell binary does not exist in the container. */
+{ kind: "shellNotFound" } | 
+/**  Any other `Failure`; `reason` = `status_reason_token(Status.reason)` (never `message`). */
+{ kind: "failed"; reason: string | null } | 
+/**  Stream ended without a status (connection lost / aborted remotely). */
+{ kind: "connectionLost" };
+
+/**
+ *  The shell to start. IPC carries this enum (`"sh"` | `"bash"`) — never a
+ *  path or a command string.
+ */
+export type ExecShell = 
+/**  `/bin/sh` — the default. */
+"sh" | 
+/**  `/bin/bash` — only when the user explicitly picks it (no automatic fallback chain). */
+"bash";
 
 export type IpcError = 
 /**  Authentication/kubeconfig-access problem (expired token, exec plugin). */
@@ -993,6 +1065,42 @@ export type PodDescribe_Serialize = {
 	containers: ContainerDescribe_Serialize[],
 	/**  True when any list cap above dropped entries. */
 	truncated: boolean,
+};
+
+/**  One event on the session Channel. */
+export type PodExecEvent = PodExecEvent_Serialize | PodExecEvent_Deserialize;
+
+/**  One event on the session Channel. */
+export type PodExecEvent_Deserialize = 
+/**  `bytes` = UTF-8 length of `data` (credit unit for `pod_exec_ack`). */
+{ type: "output"; seq: number; data: string; bytes: number } | 
+/**  Last event of the session. */
+{ type: "exit"; seq: number; exit: ExecExit_Deserialize };
+
+/**  One event on the session Channel. */
+export type PodExecEvent_Serialize = 
+/**  `bytes` = UTF-8 length of `data` (credit unit for `pod_exec_ack`). */
+{ type: "output"; seq: number; data: string; bytes: number } | 
+/**  Last event of the session. */
+{ type: "exit"; seq: number; exit: ExecExit_Serialize };
+
+/**  Result of `pod_exec_open`. */
+export type PodExecHandle = {
+	sessionId: string,
+};
+
+/**
+ *  Argument of `pod_exec_open`. Untrusted: names + shell enum + size ONLY —
+ *  never a command, argv, env, context or kubeconfig.
+ */
+export type PodExecOpenRequest = {
+	clusterId: string,
+	namespace: string,
+	pod: string,
+	container: string,
+	shell: ExecShell,
+	cols: number,
+	rows: number,
 };
 
 /**  Row identity for deletes (wire, camelCase). */

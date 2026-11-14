@@ -12,6 +12,7 @@
 
 pub mod kubeconfig_load;
 pub mod pin;
+pub mod pod_exec;
 pub mod session;
 pub mod shell;
 pub mod utf8;
