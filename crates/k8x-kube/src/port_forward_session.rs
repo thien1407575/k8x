@@ -702,7 +702,7 @@ fn end_forward(forward: &Forward, shared: &Shared, reason: PortForwardEndReason)
 
 /// Tear a forward down (idempotent, no awaits): finalize under the sink lock
 /// (+ the one optional event, delivered before this returns), flag the
-/// connection tasks, release their slots in bulk, call every registered
+/// connection tasks, release their slots once each, call every registered
 /// abort exactly once, then end the accept loop. `stop`/`close_window` pass
 /// `None` (no event, ever); `close_cluster`/self-end pass the reason.
 fn teardown(forward: &Forward, shared: &Shared, event: Option<PortForwardEndReason>) {
@@ -715,20 +715,28 @@ fn teardown(forward: &Forward, shared: &Shared, event: Option<PortForwardEndReas
         }
     }
     forward.stopped.store(true, Ordering::SeqCst);
-    // Bulk-release the connection slots (a task exiting later sees
-    // `Conn::released` and does not subtract twice).
-    {
+    // Release each registered connection's slot ONCE, under the state lock
+    // (order state -> counters -> aborts): `released.swap` is the single
+    // arbiter shared with `release_conn`, which swaps under the same state
+    // lock, so a closing task and teardown can never both subtract (M1).
+    let conns: Vec<Arc<Conn>> = {
         let mut state = lock(&shared.state);
         let mut counters = lock(&forward.counters);
-        state.live_connections = state.live_connections.saturating_sub(counters.active as usize);
-        counters.active = 0;
-    }
-    // Wake every connection and call every registered abort exactly once.
-    // A task storing its abort after this drain sees `stopped` (set above,
-    // before the drain) under the same `conn.abort` lock and calls it itself.
-    let conns: Vec<Arc<Conn>> = lock(&forward.aborts).drain().map(|(_, conn)| conn).collect();
+        let mut aborts = lock(&forward.aborts);
+        let drained: Vec<Arc<Conn>> = aborts.drain().map(|(_, conn)| conn).collect();
+        for conn in &drained {
+            if !conn.released.swap(true, Ordering::SeqCst) {
+                state.live_connections = state.live_connections.saturating_sub(1);
+                counters.active = counters.active.saturating_sub(1);
+            }
+        }
+        drained
+    };
+    // Wake every connection and call every registered abort exactly once,
+    // outside the locks. A task storing its abort after the drain sees
+    // `stopped` (set above, before the drain) under the same `conn.abort`
+    // lock and calls it itself.
     for conn in conns {
-        conn.released.store(true, Ordering::SeqCst);
         conn.wake.notify_one();
         if let Some(abort) = lock(&conn.abort).take() {
             abort();
@@ -760,6 +768,18 @@ async fn accept_loop(
         };
         let (tcp, _peer) = match accepted {
             Ok(pair) => pair,
+            // A peer that resets before accept (SYN+RST) must not kill the
+            // forward (L1); any other error still ends it (no retry loop).
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                continue;
+            }
             Err(_) => {
                 end_forward(&forward, &shared, PortForwardEndReason::ListenerFailed);
                 break;
@@ -868,13 +888,15 @@ async fn connection_task(
     release_conn(&forward, &shared, key, &conn);
 }
 
-/// Release one connection slot exactly once (the task OR teardown's bulk
-/// release). Lock order: state → counters → aborts.
+/// Release one connection slot exactly once (this task OR teardown). The
+/// `released.swap` happens UNDER the state lock — the same lock teardown
+/// holds while it swaps — so the two paths serialize (M1). Lock order:
+/// state → counters → aborts.
 fn release_conn(forward: &Forward, shared: &Shared, key: u64, conn: &Conn) {
+    let mut state = lock(&shared.state);
     if conn.released.swap(true, Ordering::SeqCst) {
         return;
     }
-    let mut state = lock(&shared.state);
     state.live_connections = state.live_connections.saturating_sub(1);
     let mut counters = lock(&forward.counters);
     counters.active = counters.active.saturating_sub(1);
