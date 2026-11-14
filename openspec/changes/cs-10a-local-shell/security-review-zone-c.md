@@ -36,4 +36,15 @@ from your kubeconfig). The window context is unchanged.`
 
 ## Round 2
 
-TBD.
+**Verdict: APPROVE** (diff `c2d68a6..39f93c4`; RED `d09156c`, GREEN `39f93c4`).
+
+- M1 resolved: credit is returned from the `term.write` callback; writes parse in order, so the 256 KiB backend
+  window now also bounds xterm's pending buffer (max ≈ window + one chunk, far below the 50 MB watermark).
+- L1 resolved: `linkHandler.activate` is a no-op; `allowNonHttpProtocols` stays off.
+- L2 resolved: `disposed` guard first in `handleEvent` and `sendAck`; test covers a post-unmount event.
+- L3 resolved: null namespace reads `from your kubeconfig`.
+- Stall paths checked: a hidden terminal still parses (setTimeout slices); throttled timers only slow acks (intended
+  backpressure); `pendingAckRef` is per mount and never touched after dispose; no double-count.
+
+Follow-up (INFO, non-blocking): a throwing `term.write` drops its credit and the stream may stall silently; practically
+unreachable after M1. Optionally surface an error banner later.
