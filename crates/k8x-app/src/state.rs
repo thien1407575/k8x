@@ -81,6 +81,11 @@ pub struct AppState {
     /// across an await). Window reload/destroy ⇒ `close_window`; disconnect /
     /// reconnect-replace ⇒ `close_cluster`.
     pub port_forwards: Arc<k8x_kube::port_forward_session::PortForwardManager>,
+    /// Manifest apply tickets (CS-09-1). Eager and cheap: the session owns
+    /// caps, TTL and window/cluster ownership internally (std lock, never
+    /// held across an await). Window reload/destroy ⇒ `close_window`;
+    /// disconnect / reconnect-replace ⇒ `close_cluster`.
+    pub manifests: Arc<k8x_kube::manifest::ManifestSession>,
 }
 
 impl Default for AppState {
@@ -98,6 +103,7 @@ impl Default for AppState {
             terminals: tokio::sync::Mutex::new(None),
             pod_execs: Arc::new(k8x_term::pod_exec::PodExecManager::new()),
             port_forwards: Arc::new(k8x_kube::port_forward_session::PortForwardManager::new()),
+            manifests: Arc::new(k8x_kube::manifest::ManifestSession::new()),
         }
     }
 }

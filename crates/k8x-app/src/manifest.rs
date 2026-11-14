@@ -16,12 +16,16 @@
 //!   `agentAllowed: false`);
 //! - tracing: ticket ids, GVR, namespace, name, outcome kind and counts only —
 //!   never document text, bodies, URLs or tokens.
-//!
-//! Stub (`[red]`): every command returns "not implemented".
 
+use std::sync::Arc;
+
+use k8x_core::echo::not_connected_message;
+use k8x_kube::client::ClusterConnection;
 use k8x_kube::manifest::{
-    ApplyOutcome, DryRunOutcome, ManifestApplyRequest, ManifestDryRunRequest, ManifestView, ResourceRef,
+    ApplyOutcome, DryRunOutcome, MANIFEST_TIMEOUT, MAX_TICKET_ID_LEN, ManifestApplyRequest,
+    ManifestDryRunRequest, ManifestOwner, ManifestView, ResourceRef,
 };
+use tauri::Manager as _;
 
 use crate::ipc_error::IpcError;
 use crate::state::AppState;
@@ -38,8 +42,26 @@ pub async fn resource_manifest_view(
     cluster_id: String,
     target: ResourceRef,
 ) -> Result<ManifestView, IpcError> {
-    let _ = (&state, &cluster_id, &target);
-    Err(not_implemented())
+    // --- boundary validation (untrusted; before any lock/network) ---
+    target.validate().map_err(IpcError::from)?;
+
+    let conn = connected(&state, &cluster_id).await?;
+    let view = k8x_kube::manifest::view_manifest(&conn, &target, MANIFEST_TIMEOUT)
+        .await
+        .map_err(IpcError::from)?;
+    tracing::debug!(
+        cluster = %cluster_id,
+        group = %target.group,
+        version = %target.version,
+        resource = %target.resource,
+        namespace = target.namespace.as_deref().unwrap_or(""),
+        name = %target.name,
+        masked = view.masked,
+        editable = view.editable,
+        text_bytes = view.text.len(),
+        "manifest viewed"
+    );
+    Ok(view)
 }
 
 /// Server-side dry-run of an edited document; issues a single-use apply ticket.
@@ -53,8 +75,57 @@ pub async fn resource_manifest_dry_run(
     state: tauri::State<'_, AppState>,
     request: ManifestDryRunRequest,
 ) -> Result<DryRunOutcome, IpcError> {
-    let _ = (&window, &state, &request);
-    Err(not_implemented())
+    // --- boundary validation (untrusted; before any lock/network) ---
+    request.validate().map_err(IpcError::from)?;
+
+    let conn = connected(&state, &request.cluster_id).await?;
+    let owner = ManifestOwner {
+        window_label: window.label().to_owned(),
+        cluster_id: request.cluster_id.clone(),
+    };
+    let outcome = state
+        .manifests
+        .dry_run(&conn, owner, &request, MANIFEST_TIMEOUT)
+        .await
+        .map_err(IpcError::from)?;
+    // Ids / GVR / outcome kind / counts only — never the document text.
+    let target = &request.target;
+    match &outcome {
+        DryRunOutcome::Ready {
+            ticket_id,
+            changed,
+            force,
+            ..
+        } => tracing::debug!(
+            ticket_id = %ticket_id,
+            cluster = %request.cluster_id,
+            window = %window.label(),
+            resource = %target.resource,
+            namespace = target.namespace.as_deref().unwrap_or(""),
+            name = %target.name,
+            changed,
+            force,
+            tickets = state.manifests.len(),
+            "manifest dry-run ready"
+        ),
+        DryRunOutcome::Conflict { conflicts } => tracing::debug!(
+            cluster = %request.cluster_id,
+            window = %window.label(),
+            resource = %target.resource,
+            name = %target.name,
+            conflicts = conflicts.len(),
+            "manifest dry-run conflict"
+        ),
+        DryRunOutcome::Invalid { causes } => tracing::debug!(
+            cluster = %request.cluster_id,
+            window = %window.label(),
+            resource = %target.resource,
+            name = %target.name,
+            causes = causes.len(),
+            "manifest dry-run invalid"
+        ),
+    }
+    Ok(outcome)
 }
 
 /// Apply exactly what a dry-run ticket holds (consumes the ticket).
@@ -69,23 +140,98 @@ pub async fn resource_manifest_apply(
     state: tauri::State<'_, AppState>,
     request: ManifestApplyRequest,
 ) -> Result<ApplyOutcome, IpcError> {
-    let _ = (&window, &state, &request);
-    Err(not_implemented())
+    // --- boundary validation (untrusted; before any lock/network) ---
+    validate_ticket_id(&request.ticket_id)?;
+
+    let conn = connected(&state, &request.cluster_id).await?;
+    let outcome = state
+        .manifests
+        .apply(&conn, window.label(), &request, MANIFEST_TIMEOUT)
+        .await
+        .map_err(IpcError::from)?;
+    match &outcome {
+        ApplyOutcome::Applied { .. } => tracing::debug!(
+            ticket_id = %request.ticket_id,
+            cluster = %request.cluster_id,
+            window = %window.label(),
+            tickets = state.manifests.len(),
+            "manifest applied"
+        ),
+        ApplyOutcome::Conflict { conflicts } => tracing::debug!(
+            ticket_id = %request.ticket_id,
+            cluster = %request.cluster_id,
+            window = %window.label(),
+            conflicts = conflicts.len(),
+            "manifest apply conflict"
+        ),
+        ApplyOutcome::Invalid { causes } => tracing::debug!(
+            ticket_id = %request.ticket_id,
+            cluster = %request.cluster_id,
+            window = %window.label(),
+            causes = causes.len(),
+            "manifest apply invalid"
+        ),
+    }
+    Ok(outcome)
 }
 
 /// Drop every apply ticket of a reloaded/destroyed window (hook in `lib.rs`).
 pub async fn stop_window_manifest_tickets(app: &tauri::AppHandle, label: &str) {
-    let _ = (app, label);
+    let state = app.state::<AppState>();
+    let closed = state.manifests.close_window(label);
+    if closed > 0 {
+        tracing::debug!(
+            window = label,
+            tickets = closed,
+            "dropped window manifest tickets"
+        );
+    }
 }
 
 /// Drop every apply ticket of a disconnected/replaced cluster (hook in
 /// `commands.rs` next to `stop_cluster_port_forwards`).
 pub async fn stop_cluster_manifest_tickets(state: &AppState, cluster_id: &str) {
-    let _ = (state, cluster_id);
+    let closed = state.manifests.close_cluster(cluster_id);
+    if closed > 0 {
+        tracing::debug!(
+            cluster = cluster_id,
+            tickets = closed,
+            "dropped cluster manifest tickets"
+        );
+    }
 }
 
-fn not_implemented() -> IpcError {
-    IpcError::Invalid {
-        message: "manifest view/apply is not implemented yet".to_owned(),
+/// Clone the live connection's `Arc` and release the lock before any await
+/// (a hung API server must not block other commands). Never auto-connects.
+async fn connected(
+    state: &tauri::State<'_, AppState>,
+    cluster_id: &str,
+) -> Result<Arc<ClusterConnection>, IpcError> {
+    state
+        .connections
+        .lock()
+        .await
+        .get(cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: not_connected_message(cluster_id),
+        })
+}
+
+/// Boundary check for the untrusted `ticketId` argument (same rules as
+/// `ManifestSession::apply`: non-blank, ≤ [`MAX_TICKET_ID_LEN`] chars).
+fn validate_ticket_id(ticket_id: &str) -> Result<(), IpcError> {
+    if ticket_id.trim().is_empty() {
+        return Err(IpcError::Invalid {
+            message: "`ticketId` must not be empty — run a dry-run first and use its ticket".to_owned(),
+        });
     }
+    if ticket_id.chars().count() > MAX_TICKET_ID_LEN {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "`ticketId` is too long (max {MAX_TICKET_ID_LEN} chars) — run a dry-run first and use its ticket"
+            ),
+        });
+    }
+    Ok(())
 }
