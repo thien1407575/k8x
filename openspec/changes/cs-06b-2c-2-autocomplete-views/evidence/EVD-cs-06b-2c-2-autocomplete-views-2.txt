@@ -1,0 +1,90 @@
+# EVD-cs-06b-2c-2-2 — gate logs (just ui-check + BASE_REF=cff0c61 just guard + just check)
+# Captured: 2026-11-14 · Windows 11 · worktree cs-06b2c · branch ai/cc/cs-06b-2c-2-autocomplete-views
+# Implementer: opencode/qwen4-max-preview · base cff0c61 (integration; [red] 8bf42e3 + f020398,
+# design gate 1ac9d86 = Reviewed-Commit in design-review.md, VERDICT: APPROVED, rulings R1–R6).
+# Zone C only: no Rust/IPC/dependency change; bindings.ts content unchanged (see note below).
+
+## Commits (implementation, all with trailer AI-Assisted: opencode/qwen4-max-preview)
+aaeea02 feat(ui): reject control/bidi chars in parseFilter (LOW-1) [green]
+056ee58 feat(ui): enforce pending batch-count cap in bufferPending (LOW-2) [green]
+ff1654c feat(ui): implement namespace cache helpers + numeric column rule [green]
+9657f9a feat(ui): rem type scale tokens + replace ad-hoc font sizes [green]
+32ffc3b feat(ui): right-align numeric table columns (header + cells) [green]
+1eb00c7 feat(ui): Copy-as-kubectl no-fallback + titlebar NamespacePicker [green]
+fe4ef25 feat(ui): wire titlebar namespace picker into App [green]
+
+## Implementation note (D-1 vs the frozen cs-06b-1 paste test)
+design.md D-1 says a pasted Tab/newline is rejected. The frozen OLD acceptance
+test parse.kubectl.test.ts ("accepts … line continuations") requires
+`kubectl get pods \<LF>  -n web \<LF>  -owide` to parse, while the NEW frozen
+parse.control.test.ts requires a BARE newline (`kubectl get pods -n web\n-A`)
+to be rejected. Both test files are READ-ONLY. The scan therefore rejects
+every control/bidi code unit except a `\` + LF (or `\` + CRLF) line
+continuation OUTSIDE quotes (mirrors tokenize's quote spans). The newline is
+whitespace to tokenize and parsePaste drops the lone `\` token, so no control
+character can enter an accepted AST — the Deviation-5 round-trip closure and
+every frozen assertion (old and new) hold. Documented in parse.ts at the scan.
+
+## Layer gates (tasks.md Steps 2–8, each green before the next layer)
+$ pnpm -C ui exec vitest run src/lib/filter src/lib/liveMulti src/lib/namespaces src/lib/table
+ Test Files  27 passed (27)
+      Tests  246 passed (246)   # parse.control 9/9, kubectl.control 2/2, liveMulti.pending.batches 5/5,
+                                # namespaces 12/12, numeric 3/3 + every old lib test
+$ pnpm -C ui exec vitest run src/index
+ Test Files  2 passed (2)
+      Tests  28 passed (28)     # index.typescale 6/6 + index.css.test 22/22 (contrast unchanged)
+$ pnpm -C ui exec vitest run src/components   (after Step 5; remaining reds = Steps 6–7 stubs)
+ Test Files  4 failed | 30 passed (34)
+      Tests  16 failed | 290 passed (306)   # exactly the 16 known reds of FilterBar.copy(2),
+                                            # NamespacePicker(10), PodsTable.numeric(3), ResourceTable.numeric(1)
+$ pnpm -C ui exec vitest run src/components/PodsTable src/components/ResourceTable
+ Test Files  12 passed (12)
+      Tests  88 passed (88)     # PodsTable.numeric 4/4, ResourceTable.numeric 1/1 + old
+$ pnpm -C ui exec vitest run src/components/FilterBar src/components/NamespacePicker
+ Test Files  4 passed (4)
+      Tests  27 passed (27)     # FilterBar.copy 3/3, NamespacePicker 10/10 + old
+$ pnpm -C ui exec vitest run src/App
+ Test Files  22 passed (22)
+      Tests  149 passed (149)   # App.nspicker 5/5 + every old App test UNCHANGED (incl. tab-order)
+
+## just ui-check → exit 0 (tsc + eslint + vitest, full suite)
+$ just ui-check
+pnpm -C ui exec tsc --noEmit          # clean
+pnpm -C ui lint                       # clean
+pnpm -C ui test --run
+ Test Files  146 passed (146)
+      Tests  1328 passed (1328)
+   Duration  59.68s
+# Attempt 1 failed on ONE pre-existing timing-sensitive test unrelated to this
+# change: src/lib/logs/search.hardening.test.ts "worst-case two-quantifier
+# patterns on 16 KiB lines finish quickly" measured 1004.8ms vs the 1000ms cap
+# under full-suite parallel load. It passes in isolation (645ms) and the full
+# re-run (attempt 2, above) is 1328/1328 green. No test was edited.
+
+## BASE_REF=cff0c61 just guard → exit 0
+$ BASE_REF=cff0c61 just guard
+bash scripts/ci/zone-guard.sh cff0c61
+zone-guard: branch=ai/cc/cs-06b-2c-2-autocomplete-views base=cff0c61 changed=36 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh cff0c61
+test-integrity: OK
+# 0 findings: no acceptance test edited/skipped, no manifest dependency change.
+
+## just check → exit 0 (user-mandated; this change touches no Rust)
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to …\ui\src\lib\bindings.ts
+cargo fmt --all --check               # clean
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.98s
+cargo nextest run --workspace --locked
+    Starting 549 tests across 62 binaries
+     Summary [  11.327s] 549 tests run: 549 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+# NOTE: gen-types rewrote ui/src/lib/bindings.ts with CRLF line endings only
+# (content identical). Per tasks.md it was restored with `git checkout --` and
+# is NOT committed; the worktree is clean apart from the evidence/docs commit.
+
+## Not run
+just it — no kube-touching task in this change (tasks.md Verification: Rust
+check not required; run here anyway per dispatch directive, green).

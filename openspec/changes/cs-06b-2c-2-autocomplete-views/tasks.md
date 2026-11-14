@@ -29,17 +29,17 @@ FORBIDDEN: **Zone A** (all of `zones.toml` `[zone_a]` — `docs/agent/**`, `.git
 
 ## Steps (each layer green on its own before the next)
 
-- [ ] 0. Planner: acceptance tests + stubs (red) — commits `[red]`. `BASE_REF=cff0c61 just guard` must show `zoneA=0`.
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 2. `parse.ts` (+ `route.ts` comment) → `pnpm -C ui exec vitest run src/lib/filter` (`parse.control` 9/9, `kubectl.control` 2/2 + every old filter test)
-- [ ] 3. `liveMulti.ts` → `pnpm -C ui exec vitest run src/lib/liveMulti` (`pending.batches` 5/5 + old)
-- [ ] 4. `namespaces.ts` + `numeric.ts` → `pnpm -C ui exec vitest run src/lib/namespaces src/lib/table` (`namespaces` 12/12, `numeric` 3/3)
-- [ ] 5. `index.css` + token replacement in the five components → `pnpm -C ui exec vitest run src/index` (`index.typescale` 6/6, `index.css.test` still green) + `src/components`
-- [ ] 6. `PodsTable.tsx` + `ResourceTable.tsx` → `src/components/PodsTable src/components/ResourceTable` (`PodsTable.numeric` 4/4, `ResourceTable.numeric` 1/1 + old)
-- [ ] 7. `FilterBar.tsx` (copy) + `NamespacePicker.tsx` → `src/components/FilterBar src/components/NamespacePicker` (`FilterBar.copy` 3/3, `NamespacePicker` 10/10 + old)
-- [ ] 8. `App.tsx` → `pnpm -C ui exec vitest run src/App` (`App.nspicker` 5/5 + every old App test green **unchanged**, incl. tab-order tests)
-- [ ] 9. `just ui-check` · `BASE_REF=cff0c61 just guard`
-- [ ] 10. Evidence EVD-cs-06b-2c-2-1…2 in `evidence/` (EVD-1 = `deferred (pre-demo)`, DECISIONS #32)
+- [x] 0. Planner: acceptance tests + stubs (red) — commits `[red]`. `BASE_REF=cff0c61 just guard` must show `zoneA=0`.
+- [x] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [x] 2. `parse.ts` (+ `route.ts` comment) → `pnpm -C ui exec vitest run src/lib/filter` (`parse.control` 9/9, `kubectl.control` 2/2 + every old filter test)
+- [x] 3. `liveMulti.ts` → `pnpm -C ui exec vitest run src/lib/liveMulti` (`pending.batches` 5/5 + old)
+- [x] 4. `namespaces.ts` + `numeric.ts` → `pnpm -C ui exec vitest run src/lib/namespaces src/lib/table` (`namespaces` 12/12, `numeric` 3/3)
+- [x] 5. `index.css` + token replacement in the five components → `pnpm -C ui exec vitest run src/index` (`index.typescale` 6/6, `index.css.test` still green) + `src/components`
+- [x] 6. `PodsTable.tsx` + `ResourceTable.tsx` → `src/components/PodsTable src/components/ResourceTable` (`PodsTable.numeric` 4/4, `ResourceTable.numeric` 1/1 + old)
+- [x] 7. `FilterBar.tsx` (copy) + `NamespacePicker.tsx` → `src/components/FilterBar src/components/NamespacePicker` (`FilterBar.copy` 3/3, `NamespacePicker` 10/10 + old)
+- [x] 8. `App.tsx` → `pnpm -C ui exec vitest run src/App` (`App.nspicker` 5/5 + every old App test green **unchanged**, incl. tab-order tests)
+- [x] 9. `just ui-check` · `BASE_REF=cff0c61 just guard`
+- [x] 10. Evidence EVD-cs-06b-2c-2-1…2 in `evidence/` (EVD-1 = `deferred (pre-demo)`, DECISIONS #32)
 - [ ] 11. Claude review + **`security-reviewer` (required)** — result in the PR
 
 ## Verification
@@ -80,8 +80,8 @@ Total UI: **1328 (41 red, 1287 green)**. Rust unchanged. Reference implementatio
 
 ## Definition of Done
 
-- [ ] All acceptance tests green **without editing tests**; old tests still green
-- [ ] `just ui-check` + `BASE_REF=cff0c61 just guard` green (zoneA = 0, zoneB = 0, test-integrity OK, 0 manifests changed)
-- [ ] No new dependency; no file outside the list; `bindings.ts` unchanged
-- [ ] Evidence EVD-cs-06b-2c-2-2 (real logs); EVD-1 `deferred (pre-demo)`
+- [x] All acceptance tests green **without editing tests**; old tests still green
+- [x] `just ui-check` + `BASE_REF=cff0c61 just guard` green (zoneA = 0, zoneB = 0, test-integrity OK, 0 manifests changed)
+- [x] No new dependency; no file outside the list; `bindings.ts` unchanged
+- [x] Evidence EVD-cs-06b-2c-2-2 (real logs); EVD-1 `deferred (pre-demo)`
 - [ ] Claude + `security-reviewer` APPROVE — result in the PR; PR template (AI disclosure)

@@ -1,0 +1,43 @@
+# EVD-cs-06b-2c-2-1 — GUI evidence: deferred (pre-demo)
+
+Status: deferred (pre-demo) — DECISIONS #32 temporary waiver (maintainer
+2026-11-13): manual GUI evidence is not required to merge into the
+integration branch until the first demo build. Not a finding, not a
+blocker; captured before the demo / any PR to main.
+
+Planned capture (design.md §Evidence plan EVD-cs-06b-2c-2-1, ui-ux.md
+§States A–J), in BOTH k8x-dark and k8x-light:
+- Titlebar namespace picker open with 2 checked + a manual entry
+  (States C/D/E/F/G/H): trigger text `Namespaces (N)`, inline popover
+  under the trigger (no portal), option checkboxes with truncated labels
+  + full-name title, limit note at 6, manual-entry error texts, Apply
+  disabled at 0 with the `Select at least one namespace` title.
+- `-n a,b` applied in the filter bar (chip + canonical text), one watch
+  per namespace; applying exactly 1 name opens/dedupes a pinned Pods tab
+  and leaves the current tab's filter untouched (B20/B21).
+- Picker disabled state with the visible reason `Open a Pods tab to
+  filter by namespace` (State B); picker absent before connect (State A).
+- Pods table with right-aligned Restarts/Age/CPU/MEM headers and cells;
+  Ready/Status/Name/Namespace/Node/IP/labels/actions stay left (State J);
+  alignment follows the column when columns are hidden.
+- Generic resource table: integer/number columns right-aligned.
+- Type scale at 100 % and titlebar at 200 % zoom (compact density,
+  text-2xs/xs/sm/base/lg tokens; no ad-hoc px sizes).
+- Filter bar State I: a typed/pasted control character shows the frozen
+  `route contains control or bidirectional characters` error at the
+  offending column; Copy as kubectl with an unparseable applied filter
+  shows `cannot build a kubectl command — the applied filter is not
+  valid` and copies nothing.
+
+Automated coverage meanwhile (committed, green — 60 acceptance tests,
+41 previously red, all now passing; 1268 old UI tests unchanged):
+parse.control 9, kubectl.control 2, FilterBar.copy 3,
+liveMulti.pending.batches 5, namespaces 12, NamespacePicker 10,
+App.nspicker 5, index.typescale 6, numeric 3, PodsTable.numeric 4,
+ResourceTable.numeric 1. See EVD-cs-06b-2c-2-2 for the gate logs.
+
+Manual checks still owed at capture time (feature.md Q4 / ui-ux.md Q4):
+the full initial-`selected` table (B23: namespaces/namespace/all/no-scope
+rows) and the disabled-reason wiring have no dedicated App test; the
+popover must not be clipped by the titlebar at 200 % zoom (R1: switch to
+position: fixed anchored to the trigger if it is).
