@@ -28,6 +28,18 @@
  *   review ruling — no aria-label on chip spans; textContent stays frozen).
  * DOM order: input row → filter-error → filter-server-error → filter-ignored
  * → copy-kubectl-status → chip row.
+ *
+ * CS-06b-2c-3 additions (design.md D-2, ui-ux.md — additive, optional prop):
+ * - `getSuggestionSources` present → the input is a combobox controlling an
+ *   INLINE `filter-suggestions` listbox (no portal, design-review R4): ≤ 8
+ *   `filter-suggestion` options (ids by INDEX, text nodes only, `title` holds
+ *   the full label). The list opens on input CHANGE only (never on mount or
+ *   `appliedText` re-sync), option 0 highlighted. ArrowUp/ArrowDown wrap;
+ *   Tab accepts the highlighted option (never applies) and re-computes
+ *   (chaining); Enter ALWAYS applies the TYPED text via parseFilter and
+ *   closes the list; Esc closes the list first (text kept), a second Esc
+ *   clears as before; blur closes. A polite sr-only live region announces
+ *   the suggestion count (silent at 0). Absent prop → nothing changes.
  */
 import { useEffect, useMemo, useState, type KeyboardEvent, type Ref } from "react";
 import {
@@ -38,7 +50,12 @@ import {
   type FilterError,
 } from "../lib/filter/parse";
 import { toKubectl, type KubectlTarget } from "../lib/filter/kubectl";
-import type { SuggestSources } from "../lib/filter/autocomplete";
+import {
+  applySuggestion,
+  suggest,
+  type Suggestion,
+  type SuggestSources,
+} from "../lib/filter/autocomplete";
 import { copyText } from "../lib/clipboard";
 import Icon from "./icons/Icon";
 
@@ -62,9 +79,9 @@ export type FilterBarProps = {
   /** CS-13a-2: aria-label of `filter-input` (default "Filter pods"). */
   ariaLabel?: string;
   /**
-   * CS-06b-2c-3 (STUB — [red]): lazy cache-only sources for autocomplete
-   * (design.md §FilterBar). Called on input change only, never per render.
-   * Absent → no combobox, no listbox, nothing changes for other callers.
+   * CS-06b-2c-3: lazy cache-only sources for autocomplete (design.md D-2).
+   * Called on input change only, never per render. Absent → no combobox, no
+   * listbox, nothing changes for other callers.
    */
   getSuggestionSources?: () => SuggestSources;
 };
@@ -77,6 +94,7 @@ export default function FilterBar({
   inputRef,
   kubectlTarget,
   ariaLabel = "Filter pods",
+  getSuggestionSources,
 }: FilterBarProps) {
   // The input is locally editable; it re-syncs when the applied filter changes
   // externally (Enter → App echoes it back, Esc → App resets to "").
@@ -85,10 +103,19 @@ export default function FilterBar({
   // Result of the last "Copy as kubectl" click (CS-06b-1). Replaced on every
   // click; cleared when the applied filter changes (ui-ux.md §2/§5).
   const [copyStatus, setCopyStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  // CS-06b-2c-3: the suggestion list is open exactly while it has candidates;
+  // it is only ever populated on an input change / accept (never on mount or
+  // an appliedText re-sync). `highlight` is the aria-activedescendant index.
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [highlight, setHighlight] = useState(0);
+  const autocomplete = getSuggestionSources !== undefined;
+  const open = suggestions.length > 0;
 
   useEffect(() => {
     setText(appliedText);
     setCopyStatus(null);
+    setSuggestions([]);
+    setHighlight(0);
   }, [appliedText]);
 
   // Chips/notice reflect the APPLIED filter (always parseable — App only sets
@@ -100,9 +127,29 @@ export default function FilterBar({
   }, [appliedText]);
   const chips = useMemo(() => (appliedAst ? filterChips(appliedAst) : []), [appliedAst]);
 
+  // CS-06b-2c-3: recompute from the CACHE on input change only (lazy prop).
+  function onTextChange(value: string) {
+    setText(value);
+    if (getSuggestionSources !== undefined) {
+      setSuggestions(suggest(value, getSuggestionSources()));
+      setHighlight(0);
+    }
+  }
+
+  // Accepting only EDITS the input (never applies); suggestions recompute so
+  // completion can chain (`--na` → `--namespace=` → namespaces).
+  function acceptSuggestion(s: Suggestion) {
+    const next = applySuggestion(text, s);
+    setText(next);
+    setSuggestions(getSuggestionSources !== undefined ? suggest(next, getSuggestionSources()) : []);
+    setHighlight(0);
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter") {
       e.preventDefault();
+      // Enter ALWAYS applies the TYPED text — never the highlighted option.
+      setSuggestions([]);
       const result = parseFilter(text);
       if (result.ok) {
         setError(null);
@@ -114,11 +161,27 @@ export default function FilterBar({
       }
     } else if (e.key === "Escape") {
       e.preventDefault();
+      if (open) {
+        // First Esc closes ONLY the list (text kept, onClear not called).
+        setSuggestions([]);
+        return;
+      }
       setText("");
       setError(null);
       setCopyStatus(null);
       onClear();
+    } else if (open && e.key === "ArrowDown") {
+      e.preventDefault();
+      setHighlight((h) => (h + 1) % suggestions.length);
+    } else if (open && e.key === "ArrowUp") {
+      e.preventDefault();
+      setHighlight((h) => (h + suggestions.length - 1) % suggestions.length);
+    } else if (open && e.key === "Tab") {
+      e.preventDefault();
+      const s = suggestions[highlight];
+      if (s !== undefined) acceptSuggestion(s);
     }
+    // Tab with the list closed is left to the browser (focus order unchanged).
   }
 
   // CS-06b-1: build the kubectl equivalent of the APPLIED filter and write it
@@ -156,7 +219,7 @@ export default function FilterBar({
 
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-center gap-1.5 rounded border border-border bg-bg2 px-2 focus-within:border-accent">
+      <div className="relative flex items-center gap-1.5 rounded border border-border bg-bg2 px-2 focus-within:border-accent">
         {/* Decorative leading glyph (ui-ux §2) — the real input follows. */}
         <span aria-hidden="true" className="text-faint">
           /
@@ -169,10 +232,16 @@ export default function FilterBar({
           aria-label={ariaLabel}
           aria-invalid={invalid ? "true" : undefined}
           aria-describedby={invalid ? "filter-error" : undefined}
+          role={autocomplete ? "combobox" : undefined}
+          aria-autocomplete={autocomplete ? "list" : undefined}
+          aria-expanded={autocomplete ? (open ? "true" : "false") : undefined}
+          aria-controls={autocomplete ? "filter-suggestions" : undefined}
+          aria-activedescendant={autocomplete && open ? `filter-suggestion-${highlight}` : undefined}
           placeholder="Filter — text · !text · /regex/ · restarts>3 · -l app=web · --sort-by=… · or paste kubectl get pods …"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => onTextChange(e.target.value)}
           onKeyDown={onKeyDown}
+          onBlur={() => setSuggestions([])}
         />
         {kubectlTarget != null && (
           <button
@@ -184,7 +253,47 @@ export default function FilterBar({
             Copy as kubectl
           </button>
         )}
+        {/* CS-06b-2c-3: inline listbox under the input row (no portal, R4);
+            options are untrusted cache strings → text nodes only, ids by
+            index, highlight by token background (no glyph). */}
+        {open && (
+          <div
+            id="filter-suggestions"
+            data-testid="filter-suggestions"
+            role="listbox"
+            aria-label="Filter suggestions"
+            className="absolute left-0 right-0 top-full z-30 mt-1 flex flex-col gap-0.5 rounded border border-border bg-panel p-1 shadow-lg"
+          >
+            {suggestions.map((s, i) => (
+              <div
+                key={i}
+                id={`filter-suggestion-${i}`}
+                data-testid="filter-suggestion"
+                role="option"
+                aria-selected={i === highlight}
+                title={s.label}
+                className={
+                  i === highlight
+                    ? "mono cursor-pointer truncate rounded bg-panel2 px-2 py-1 text-xs text-fg"
+                    : "mono cursor-pointer truncate rounded px-2 py-1 text-xs text-fg hover:bg-panel2/60"
+                }
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => acceptSuggestion(s)}
+              >
+                {s.label}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
+
+      {/* CS-06b-2c-3: polite count announcement (silent at 0); rendered
+          whenever the prop is present so the first announcement is reliable. */}
+      {autocomplete && (
+        <div aria-live="polite" data-testid="filter-suggestion-count" className="sr-only">
+          {open ? `${suggestions.length} suggestion${suggestions.length === 1 ? "" : "s"}` : ""}
+        </div>
+      )}
 
       {error !== null && (
         <div
