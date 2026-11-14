@@ -7,10 +7,8 @@
  * Contract (openspec/changes/cs-06b-2c-2-autocomplete-views/design.md
  * §Namespace picker — frozen; tests `namespaces.test.ts`). The follow-up
  * autocomplete slice reuses {@link collectNamespaces} as its ns source.
- *
- * Planner stub — bodies are implemented in the green commit.
  */
-import { MAX_NAMESPACE_SUBSET, type FilterAst } from "./filter/parse";
+import { MAX_NAMESPACE_SUBSET, isValidNamespace, type FilterAst } from "./filter/parse";
 
 /** Max unique names {@link collectNamespaces} returns. */
 export const MAX_NAMESPACE_SOURCES = 200;
@@ -33,9 +31,19 @@ export function collectNamespaces(
   rows: ReadonlyArray<{ readonly namespace: string | null }>,
   pins: readonly string[],
 ): string[] {
-  void rows;
-  void pins;
-  return [];
+  const names = new Set<string>();
+  // Pins win the cap: every valid pin is kept first, rows fill the remainder.
+  // `isValidNamespace` already drops `"*"`, control chars and > 63 chars.
+  for (const pin of pins) {
+    if (names.size >= MAX_NAMESPACE_SOURCES) break;
+    if (isValidNamespace(pin)) names.add(pin);
+  }
+  for (const row of rows) {
+    if (names.size >= MAX_NAMESPACE_SOURCES) break;
+    const ns = row.namespace;
+    if (ns !== null && isValidNamespace(ns)) names.add(ns);
+  }
+  return [...names].sort();
 }
 
 export type ManualNamespace = { ok: true; namespace: string } | { ok: false; message: string };
@@ -48,8 +56,12 @@ export type ManualNamespace = { ok: true; namespace: string } | { ok: false; mes
  * length FIRST so a huge paste is O(1)) → {@link NAMESPACE_INVALID_MESSAGE}.
  */
 export function parseManualNamespace(text: string): ManualNamespace {
-  void text;
-  return { ok: false, message: NAMESPACE_INVALID_MESSAGE };
+  const trimmed = text.trim();
+  if (trimmed === "") return { ok: false, message: NAMESPACE_EMPTY_MESSAGE };
+  // isValidNamespace checks the length BEFORE the pattern — a huge paste is
+  // rejected in O(1) after the trim; the input is never echoed.
+  if (!isValidNamespace(trimmed)) return { ok: false, message: NAMESPACE_INVALID_MESSAGE };
+  return { ok: true, namespace: trimmed };
 }
 
 /**
@@ -58,8 +70,10 @@ export function parseManualNamespace(text: string): ManualNamespace {
  * SAME reference). An invalid name → the same reference. Never mutates.
  */
 export function toggleNamespace(selected: readonly string[], ns: string): readonly string[] {
-  void ns;
-  return selected;
+  if (!isValidNamespace(ns)) return selected;
+  if (selected.includes(ns)) return selected.filter((s) => s !== ns);
+  if (selected.length >= MAX_PICKER_SELECTION) return selected;
+  return [...selected, ns];
 }
 
 /**
@@ -68,7 +82,11 @@ export function toggleNamespace(selected: readonly string[], ns: string): readon
  * names; otherwise `null` (the caller keeps the pin path for exactly one).
  */
 export function withNamespaceScope(ast: FilterAst, namespaces: readonly string[]): FilterAst | null {
-  void ast;
-  void namespaces;
-  return null;
+  if (namespaces.length < 2 || namespaces.length > MAX_PICKER_SELECTION) return null;
+  const seen = new Set<string>();
+  for (const ns of namespaces) {
+    if (!isValidNamespace(ns) || seen.has(ns)) return null;
+    seen.add(ns);
+  }
+  return { ...ast, scope: { kind: "namespaces", namespaces: [...namespaces] } };
 }
