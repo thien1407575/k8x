@@ -8,7 +8,8 @@
  *   is empty — re-reading the set after every settle, so a close added WHILE
  *   waiting is awaited too — and resolves `"settled"` (immediately when the
  *   set is already empty, without awaiting a timer);
- * - after every settle it checks `isCurrent()`; `false` → resolves
+ * - after every awaited round (and after the deadline fires) it checks
+ *   `isCurrent()` FIRST, before re-reading the set; `false` → resolves
  *   `"superseded"` at once (the set is left as is);
  * - the deadline is `timeoutMs` from the CALL (total, not per round). When
  *   it passes with closes still pending, every still-pending promise is

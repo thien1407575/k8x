@@ -180,8 +180,12 @@ type PodsTableProps = {
    * data-testid="pods-resize-<id>" aria-label="Resize <header> column"
    * aria-valuemin={MIN_COLUMN_WIDTH} aria-valuemax={MAX_COLUMN_WIDTH}
    * aria-valuenow={current width}>` with NO text content (header
-   * `textContent` unchanged). Current width = stored width, else the
-   * header's rendered width when ≥ MIN, else `DEFAULT_COLUMN_WIDTH`.
+   * `textContent` unchanged). The handle MUST NOT change the header's
+   * accessible name (a focusable separator's `aria-label` would otherwise
+   * join it — old App tests query `columnheader` by name): the `<th>` then
+   * carries `aria-label` = its header text. Current width = stored width,
+   * else the header's rendered width when ≥ MIN, else
+   * `DEFAULT_COLUMN_WIDTH`.
    * - keyboard on the handle: ArrowRight/ArrowLeft = ±`COLUMN_WIDTH_STEP`
    *   (Shift: ±`COLUMN_WIDTH_STEP_LARGE`), Home = MIN, End = MAX, Delete =
    *   reset; each → ONE `onColumnsChange(next)` (`setColumnWidth` /
