@@ -56,6 +56,20 @@ marketing the pin as isolation ("isolated", "sandboxed") anywhere in UI/docs; ot
 
 - [x] 1. Planner: design + spec delta + stubs + failing tests + deps + bindings — commit `[red]`
 - [ ] 2. Zone A: `overlay.rs` → `cargo test -p k8x-kube --test overlay` 31/31 on Windows (34/34 on Linux CI)
+- [x] 2b. Zone A security-review fixes (design.md §3.1.1): `secure_overlay_base` (verified root + one-level
+      non-recursive create + per-level verify, XDG fallback), verified sweep base, atomic `new-*` to `inst-*` instance
+      dir (Windows: in place + young-dir grace), read-back handle re-check. Windows: `cargo nextest run -p k8x-kube`
+      399/399, clippy `-D warnings`, fmt clean. Added tests (all in `crates/k8x-kube/tests/overlay.rs`, none existing
+      changed): all-platform `secure_base_creates_verified_chain_and_is_idempotent`,
+      `secure_base_without_create_reports_missing_and_creates_nothing`, `secure_base_fails_closed_without_usable_env`,
+      `open_leaves_no_temporary_instance_dir`, `sweep_cleans_stale_temporary_dirs_but_never_fresh_ones`,
+      `read_back_refuses_a_directory`.
+      **Unix-only, written without compiling, MUST run on Linux/macOS CI:** `store_open_does_not_create_missing_ancestors`,
+      `secure_base_refuses_permissive_k8x_or_term_dir`, `secure_base_refuses_symlinked_term_dir`,
+      `sweep_refuses_permissive_base_and_deletes_nothing`; Linux only (`cfg(all(unix, not(macos)))`):
+      `secure_base_refuses_permissive_xdg_runtime_dir`, `secure_base_falls_back_to_home_when_xdg_root_fails`,
+      `secure_base_refuses_symlinked_xdg_root_and_permissive_home`. The "other uid owns `k8x`" case is simulated
+      by mode (no root on CI); the owner check itself is unexercised.
 - [ ] 3. `security-reviewer` on Zone A diff (MUST 1–7, 9) → fix → MERGE-OK in `design-review.md`
 - [ ] 4. Zone B `k8x-term`: utf8 → pin → shell → session → wire → `cargo test -p k8x-term` (pin 5/5, wire 4/4, session 11/11)
 - [ ] 5. Zone B `k8x-app`: `terminal.rs` + state + window hooks; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts`

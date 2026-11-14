@@ -38,6 +38,9 @@ pub const OVERLAY_FILE_SUFFIX: &str = ".kubeconfig.json";
 pub const INSTANCE_LOCK_FILE: &str = "instance.lock";
 /// Per-instance directory name prefix: `inst-<pid>-<nanos>`.
 pub const INSTANCE_DIR_PREFIX: &str = "inst-";
+/// Temporary name of an instance directory under construction:
+/// `new-<pid>-<nanos>`, renamed to `inst-…` once its lock is held.
+pub const INSTANCE_TEMP_DIR_PREFIX: &str = "new-";
 /// Platform separator for `KUBECONFIG` (MUST 6).
 pub const KUBECONFIG_SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
 
@@ -211,30 +214,202 @@ fn absolute(p: &Option<PathBuf>) -> Option<&Path> {
 /// # Errors
 /// [`K8xError::Config`] when no suitable per-user directory exists.
 pub fn overlay_base_dir(env: &OverlayDirEnv) -> Result<PathBuf, K8xError> {
-    let tail = Path::new("k8x").join("term");
-    let base = if cfg!(windows) {
-        absolute(&env.local_app_data).map(|p| p.join(&tail))
-    } else if cfg!(target_os = "macos") {
-        absolute(&env.home).map(|p| p.join("Library").join("Caches").join(&tail))
-    } else {
-        absolute(&env.xdg_runtime_dir)
-            .map(|p| p.join(&tail))
-            .or_else(|| absolute(&env.home).map(|p| p.join(".local").join("state").join(&tail)))
-    };
-    base.ok_or_else(|| K8xError::config("overlay", "no per-user directory available for terminal overlays"))
+    base_candidates(env)
+        .first()
+        .map(BaseCandidate::base)
+        .ok_or_else(no_base_dir_err)
 }
 
-/// Verified per-user base directory (MUST 4, security review): see design.md
-/// §3.1 "Ruling". Stub — implemented in the green commit.
+fn no_base_dir_err() -> K8xError {
+    K8xError::config("overlay", "no per-user directory available for terminal overlays")
+}
+
+/// One candidate per-user base directory: `<root>/<middle...>/k8x/term`.
+#[derive(Debug, Clone)]
+struct BaseCandidate {
+    /// Platform root (`%LOCALAPPDATA%`, `$XDG_RUNTIME_DIR` or the home dir).
+    root: PathBuf,
+    /// Directories between the root and `k8x`.
+    middle: Vec<&'static str>,
+    /// `$XDG_RUNTIME_DIR`: must be exactly private and not a symlink.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    strict_root: bool,
+}
+
+impl BaseCandidate {
+    fn base(&self) -> PathBuf {
+        let mut p = self.root.clone();
+        for m in &self.middle {
+            p.push(m);
+        }
+        p.push("k8x");
+        p.push("term");
+        p
+    }
+}
+
+/// Candidates in preference order (relative inputs ignored).
+fn base_candidates(env: &OverlayDirEnv) -> Vec<BaseCandidate> {
+    let cand = |root: &Path, middle: Vec<&'static str>, strict_root: bool| BaseCandidate {
+        root: root.to_path_buf(),
+        middle,
+        strict_root,
+    };
+    let mut out = Vec::new();
+    if cfg!(windows) {
+        if let Some(r) = absolute(&env.local_app_data) {
+            out.push(cand(r, Vec::new(), false));
+        }
+    } else if cfg!(target_os = "macos") {
+        if let Some(r) = absolute(&env.home) {
+            out.push(cand(r, vec!["Library", "Caches"], false));
+        }
+    } else {
+        if let Some(r) = absolute(&env.xdg_runtime_dir) {
+            out.push(cand(r, Vec::new(), true));
+        }
+        if let Some(r) = absolute(&env.home) {
+            out.push(cand(r, vec![".local", "state"], false));
+        }
+    }
+    out
+}
+
+/// Why a candidate failed; `try_next` is true only for a failed ROOT check.
+struct ChainFailure {
+    err: K8xError,
+    try_next: bool,
+}
+
+#[cfg(unix)]
+fn hard_failure(err: K8xError) -> ChainFailure {
+    ChainFailure { err, try_next: false }
+}
+
+/// Verified per-user base directory (MUST 4, security review; design.md §3.1
+/// "Ruling"). Unix: the platform root is verified (`$XDG_RUNTIME_DIR`: not a
+/// symlink, owned by the current uid, `mode & 0o077 == 0`; home: owned by the
+/// current uid, not group/other-writable), then `k8x` and `term` (and the
+/// home-based intermediates) are created ONE level at a time, non-recursively,
+/// each verified (owner uid, no symlink, `mode & 0o077 == 0` for `k8x`/`term`).
+/// A failed XDG root falls back to the home-based path; a failed `k8x`/`term`
+/// is a hard error. Windows: plain-directory check only (inherited ACL,
+/// DECISIONS #35).
+///
+/// `create == false` returns `Ok(None)` when the chain does not exist yet.
 ///
 /// # Errors
-/// [`K8xError::Config`] when no safe per-user directory can be used.
+/// [`K8xError::Config`] when no safe per-user directory can be used (fail closed).
 pub fn secure_overlay_base(env: &OverlayDirEnv, create: bool) -> Result<Option<PathBuf>, K8xError> {
-    let _ = (env, create);
-    Err(K8xError::config(
-        "overlay",
-        "secure_overlay_base is not implemented",
-    ))
+    let candidates = base_candidates(env);
+    let nanos = now_nanos();
+    let mut last_err = None;
+    for cand in &candidates {
+        match secure_chain(cand, create, nanos) {
+            Ok(found) => return Ok(found),
+            Err(f) if f.try_next => last_err = Some(f.err),
+            Err(f) => return Err(f.err),
+        }
+    }
+    Err(last_err.unwrap_or_else(no_base_dir_err))
+}
+
+#[cfg(not(unix))]
+fn secure_chain(cand: &BaseCandidate, create: bool, _nanos: u128) -> Result<Option<PathBuf>, ChainFailure> {
+    let fail = |err| ChainFailure { err, try_next: false };
+    let base = cand.base();
+    match fs::symlink_metadata(&base) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if !create {
+                return Ok(None);
+            }
+            make_dir(&base, true).map_err(|_| fail(io_err(&base, "cannot create overlay base directory")))?;
+        }
+        Err(_) => return Err(fail(io_err(&base, "cannot inspect overlay base directory"))),
+    }
+    verify_dir(&base, None).map_err(fail)?;
+    Ok(Some(base))
+}
+
+#[cfg(unix)]
+fn secure_chain(cand: &BaseCandidate, create: bool, nanos: u128) -> Result<Option<PathBuf>, ChainFailure> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let root_fail = |what: &str| ChainFailure {
+        err: io_err(&cand.root, what),
+        try_next: true,
+    };
+    // Root: XDG strictly (no symlink, private); home may be a symlink to the
+    // user's own directory (target checked), never group/other-writable.
+    let md = if cand.strict_root {
+        fs::symlink_metadata(&cand.root)
+    } else {
+        fs::metadata(&cand.root)
+    }
+    .map_err(|_| root_fail("cannot inspect overlay root"))?;
+    if !md.is_dir() {
+        return Err(root_fail("overlay root is not a plain directory"));
+    }
+    let forbidden = if cand.strict_root { 0o077 } else { 0o022 };
+    if md.permissions().mode() & forbidden != 0 {
+        return Err(root_fail("overlay root has unsafe permissions"));
+    }
+    // The root is not accessible to others (or only readable), so a probe file
+    // can only be created here if we may write: its uid is ours.
+    let uid = probe_uid(&cand.root, nanos)
+        .ok()
+        .flatten()
+        .ok_or_else(|| root_fail("cannot probe overlay root"))?;
+    if md.uid() != uid {
+        return Err(root_fail("overlay root has an unexpected owner"));
+    }
+
+    let strict_from = cand.middle.len();
+    let mut cur = cand.root.clone();
+    for (i, name) in cand.middle.iter().copied().chain(["k8x", "term"]).enumerate() {
+        cur.push(name);
+        match fs::symlink_metadata(&cur) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !create {
+                    return Ok(None);
+                }
+                match make_dir(&cur, false) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(_) => return Err(hard_failure(io_err(&cur, "cannot create overlay directory"))),
+                }
+            }
+            Err(_) => return Err(hard_failure(io_err(&cur, "cannot inspect overlay directory"))),
+        }
+        if i >= strict_from {
+            verify_dir(&cur, Some(uid)).map_err(hard_failure)?;
+        } else {
+            verify_shared_dir(&cur, uid).map_err(hard_failure)?;
+        }
+    }
+    Ok(Some(cur))
+}
+
+/// Intermediate directory below the root (`.local`, `Library`, ...): owned by
+/// `uid` and not group/other-writable; a symlink to such a directory is fine.
+#[cfg(unix)]
+fn verify_shared_dir(path: &Path, uid: u32) -> Result<(), K8xError> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let md = fs::metadata(path).map_err(|_| io_err(path, "cannot inspect overlay directory"))?;
+    if !md.is_dir() || md.uid() != uid || md.permissions().mode() & 0o022 != 0 {
+        return Err(io_err(
+            path,
+            "overlay parent directory is not private to this user",
+        ));
+    }
+    Ok(())
+}
+
+fn now_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
 }
 
 /// True for symlinks and (on Windows) any reparse point (junction, ...).
@@ -391,33 +566,42 @@ impl OverlayStore {
     /// [`K8xError::Config`] when the directory is not safe to use (symlink, wrong
     /// owner/mode) or cannot be created.
     pub fn open(base: &Path) -> Result<OverlayStore, K8xError> {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
+        let nanos = now_nanos();
         match fs::symlink_metadata(base) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                make_dir(base, true).map_err(|_| io_err(base, "cannot create overlay base directory"))?;
+                // Unix: only the LAST component is created (ancestors are
+                // verified/created by `secure_overlay_base`); Windows keeps
+                // the inherited-ACL model and creates the chain.
+                make_dir(base, cfg!(windows))
+                    .map_err(|_| io_err(base, "cannot create overlay base directory"))?;
             }
             Err(_) => return Err(io_err(base, "cannot inspect overlay base directory")),
         }
-        verify_dir(base, None)?;
-        let uid = probe_uid(base, nanos)?;
-        verify_dir(base, uid)?;
+        let uid = verify_base(base, nanos)?;
 
-        let instance_dir = base.join(format!("{INSTANCE_DIR_PREFIX}{}-{nanos}", std::process::id()));
-        make_dir(&instance_dir, false)
-            .map_err(|_| io_err(&instance_dir, "cannot create instance directory"))?;
-        verify_dir(&instance_dir, uid)?;
-
-        let lock_path = instance_dir.join(INSTANCE_LOCK_FILE);
-        let lock = open_new(&lock_path).map_err(|_| io_err(&lock_path, "cannot create instance lock"))?;
-        lock.try_lock()
-            .map_err(|_| io_err(&lock_path, "cannot lock instance lock"))?;
-        Ok(OverlayStore {
-            instance_dir,
-            _lock: lock,
-        })
+        let pid = std::process::id();
+        // Unix: build under a temporary name and publish by rename. Windows cannot
+        // rename a directory holding an open handle: it builds in place and the
+        // sweep ignores young `inst-*` dirs instead (see `sweep_dead_instances`).
+        let instance_dir = base.join(format!("{INSTANCE_DIR_PREFIX}{pid}-{nanos}"));
+        let tmp_dir = if cfg!(windows) {
+            instance_dir.clone()
+        } else {
+            base.join(format!("{INSTANCE_TEMP_DIR_PREFIX}{pid}-{nanos}"))
+        };
+        make_dir(&tmp_dir, false).map_err(|_| io_err(&tmp_dir, "cannot create instance directory"))?;
+        match init_instance(&tmp_dir, &instance_dir, uid) {
+            Ok(lock) => Ok(OverlayStore {
+                instance_dir,
+                _lock: lock,
+            }),
+            Err(e) => {
+                let _ = fs::remove_file(tmp_dir.join(INSTANCE_LOCK_FILE));
+                let _ = fs::remove_dir(&tmp_dir);
+                Err(e)
+            }
+        }
     }
 
     /// This process's instance directory.
@@ -447,6 +631,31 @@ impl OverlayStore {
     }
 }
 
+/// Verify `base` itself (plain directory, private; Unix: owner == uid of a
+/// probe file this process just created). Returns the probe uid (Unix).
+fn verify_base(base: &Path, nanos: u128) -> Result<Option<u32>, K8xError> {
+    verify_dir(base, None)?;
+    let uid = probe_uid(base, nanos)?;
+    verify_dir(base, uid)?;
+    Ok(uid)
+}
+
+/// Build the instance dir under a temporary name: create + lock the liveness
+/// file BEFORE the directory gets its `inst-*` name, so a sweep can never see
+/// an `inst-*` directory whose lock is not yet held.
+fn init_instance(tmp_dir: &Path, instance_dir: &Path, uid: Option<u32>) -> Result<File, K8xError> {
+    verify_dir(tmp_dir, uid)?;
+    let lock_path = tmp_dir.join(INSTANCE_LOCK_FILE);
+    let lock = open_new(&lock_path).map_err(|_| io_err(&lock_path, "cannot create instance lock"))?;
+    lock.try_lock()
+        .map_err(|_| io_err(&lock_path, "cannot lock instance lock"))?;
+    if tmp_dir != instance_dir {
+        fs::rename(tmp_dir, instance_dir)
+            .map_err(|_| io_err(instance_dir, "cannot publish instance directory"))?;
+    }
+    Ok(lock)
+}
+
 /// `^[a-z]-[0-9]{1,20}$`.
 fn validate_session_id(id: &str) -> Result<(), K8xError> {
     let b = id.as_bytes();
@@ -466,22 +675,42 @@ fn validate_session_id(id: &str) -> Result<(), K8xError> {
 
 /// Startup sweep of dead instances (MUST 5). See design.md §3.1.
 ///
-/// A missing `base` is `Ok` with an empty report (nothing to sweep).
+/// A missing `base` is `Ok` with an empty report (nothing to sweep). `base`
+/// is verified exactly like [`OverlayStore::open`] does (plain directory,
+/// private, owned by the current uid on Unix); an unverified base is an
+/// error and nothing is deleted. Callers obtain `base` from
+/// [`secure_overlay_base`] so the ancestors are verified too.
+///
+/// `inst-*` directories are swept when their lock is acquirable. `new-*`
+/// (instance under construction) are ignored unless the creation time in
+/// their name is older than [`TEMP_DIR_GRACE`] (then the same lock rule
+/// applies); an unparsable name is never touched.
 ///
 /// # Errors
-/// [`K8xError::Config`] when `base` cannot be listed.
+/// [`K8xError::Config`] when `base` is not safe or cannot be listed.
 pub fn sweep_dead_instances(base: &Path) -> Result<SweepReport, K8xError> {
     let mut report = SweepReport::default();
+    let nanos = now_nanos();
     match fs::symlink_metadata(base) {
         Ok(md) if md.is_dir() && !is_link_like(&md) => {}
         Ok(_) => return Err(io_err(base, "overlay base is not a plain directory")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(report),
         Err(_) => return Err(io_err(base, "cannot inspect overlay base directory")),
     }
+    verify_base(base, nanos)?;
     let entries = fs::read_dir(base).map_err(|_| io_err(base, "cannot list overlay base directory"))?;
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if !name.to_str().is_some_and(|n| n.starts_with(INSTANCE_DIR_PREFIX)) {
+        let Some(name) = name.to_str() else { continue };
+        // Windows builds `inst-*` in place (no rename of a dir with an open
+        // handle), so there a young `inst-*` may still be mid-creation.
+        let stale = temp_dir_is_stale(name, nanos);
+        if name.starts_with(INSTANCE_DIR_PREFIX) {
+            if cfg!(windows) && !stale {
+                report.skipped_live += 1;
+                continue;
+            }
+        } else if !(name.starts_with(INSTANCE_TEMP_DIR_PREFIX) && stale) {
             continue;
         }
         let dir = entry.path();
@@ -492,6 +721,17 @@ pub fn sweep_dead_instances(base: &Path) -> Result<SweepReport, K8xError> {
         sweep_one(&dir, &mut report);
     }
     Ok(report)
+}
+
+/// Age of a `new-<pid>-<nanos>` directory beyond which it is a leftover of a
+/// crashed `open`, not one under construction.
+pub const TEMP_DIR_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn temp_dir_is_stale(name: &str, now: u128) -> bool {
+    name.rsplit('-')
+        .next()
+        .and_then(|n| n.parse::<u128>().ok())
+        .is_some_and(|created| now.saturating_sub(created) > TEMP_DIR_GRACE.as_nanos())
 }
 
 fn sweep_one(dir: &Path, report: &mut SweepReport) {
@@ -637,6 +877,12 @@ pub fn read_overlay_pin(path: &Path) -> OverlayRead {
     let Ok(file) = File::open(path) else {
         return OverlayRead::Unreadable;
     };
+    // The path may have been swapped between the check above and the open:
+    // re-check the OPENED handle (regular file, within the cap).
+    match file.metadata() {
+        Ok(opened) if opened.is_file() && opened.len() <= OVERLAY_READ_MAX_BYTES => {}
+        _ => return OverlayRead::Unreadable,
+    }
     let mut buf = Vec::new();
     if file
         .take(OVERLAY_READ_MAX_BYTES.saturating_add(1))

@@ -238,6 +238,43 @@ pub enum OverlayRead {
 pub fn read_overlay_pin(path: &Path) -> OverlayRead;
 ```
 
+### 3.1.1 Ruling — security-review fixes to the overlay module (spec owner: Claude)
+
+Additive to §3.1 (existing signatures/tests unchanged; tests only ADDED):
+
+- **New** `pub fn secure_overlay_base(env: &OverlayDirEnv, create: bool) -> Result<Option<PathBuf>, K8xError>` —
+  Zone B MUST obtain the base through this function (not `overlay_base_dir` + `open`) and pass the result to
+  `sweep_dead_instances` / `OverlayStore::open`. Unix: the platform root is verified first (`$XDG_RUNTIME_DIR`:
+  `symlink_metadata`, not a symlink, owner == probe uid, `mode & 0o077 == 0`; home: owner == probe uid, not
+  group/other-writable, a symlinked home is followed), then `[.local/state | Library/Caches]` (owner uid, not
+  group/other-writable), `k8x`, `term` are created ONE level at a time, non-recursively (0700), and each existing
+  or just-created dir is verified (`k8x`/`term`: owner uid, no symlink, `mode & 0o077 == 0`). A failed XDG ROOT
+  falls back to the home-based path; any failure on `k8x`/`term` is a hard error (fail closed). `create == false`
+  returns `Ok(None)` when the chain does not exist. The probe uid comes from a file this process creates in the
+  already-mode-checked root. Windows: plain-directory check only.
+- `OverlayStore::open(base)`: on Unix creates only the LAST component (missing ancestors is an error); builds the
+  instance dir as `new-<pid>-<nanos>`, creates + `try_lock`s `instance.lock`, then `rename`s to `inst-...`
+  (`INSTANCE_TEMP_DIR_PREFIX`). **Windows exception:** a directory holding an open handle cannot be renamed, so it
+  builds `inst-...` in place.
+- `sweep_dead_instances(base)`: verifies `base` like `open` (plain dir, `mode & 0o077 == 0`, owner == probe uid);
+  otherwise `Err` and nothing deleted. `new-*` dirs are skipped unless the nanos in their name is older than
+  `TEMP_DIR_GRACE` (60 s) AND the lock is acquirable; an unparsable name is never touched. On Windows a young
+  (< 60 s) `inst-*` is likewise skipped (counted in `skipped_live`) because it may be mid-creation.
+- `read_overlay_pin`: after `File::open`, re-checks the OPENED handle (`metadata().is_file()` and `len <= cap`)
+  before reading; `take(cap + 1)` stays.
+
+Residual risks (accepted, documented):
+- **Windows:** no runtime ACL/owner check; security rests on the inherited `%LOCALAPPDATA%` ACL, asserted only by
+  the test `windows_acl_grants_no_broad_principals` (DECISIONS #35). Ancestors are not verified on Windows.
+- **Unix:** ancestors above the platform root (e.g. `/run/user`, the parents of `$HOME`) are trusted (root-owned by
+  convention). Ownership is compared with the uid of a probe file (no `getuid` without `unsafe` or a new dep).
+- **FIFO / blocking open:** `read_overlay_pin` opens the path; a path swapped to a FIFO between the
+  `symlink_metadata` check and `open` can block the caller. Zone B MUST call `read_overlay_pin` off the async
+  runtime (`spawn_blocking` / dedicated thread) with a timeout and treat a timeout as `Unreadable`. Not
+  implemented in Zone A (needs `O_NONBLOCK`, i.e. libc/unsafe).
+- Rename over an existing target: on Unix `rename` replaces an EMPTY existing directory of the target name; that
+  can only exist if another process already controls the (verified, 0700) base.
+
 ### 3.2 `k8x_term` (Zone B, new crate `crates/k8x-term`)
 
 ```rust
