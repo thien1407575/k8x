@@ -19,6 +19,7 @@ pub mod ipc_error;
 pub mod logs;
 pub mod metrics;
 pub mod pod_exec;
+pub mod port_forward;
 pub mod state;
 pub mod terminal;
 pub mod watch;
@@ -89,7 +90,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             pod_exec::pod_exec_write,
             pod_exec::pod_exec_resize,
             pod_exec::pod_exec_ack,
-            pod_exec::pod_exec_close
+            pod_exec::pod_exec_close,
+            port_forward::port_forward_start,
+            port_forward::port_forward_stop,
+            port_forward::port_forward_list
         ])
         .events(collect_events![
             AppReady,

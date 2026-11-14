@@ -11,7 +11,10 @@ k8x-core = { path = "../k8x-core" }
 # `runtime` feature (watcher) comes from the workspace dep (CS-03, ADR-003).
 kube = { workspace = true }
 # CS-03 (watch): bounded mpsc backpressure + stream combinators (design.md deps).
-tokio = { workspace = true, features = ["sync", "time", "macros"] }
+# CS-11-1 port-forward: `net` (127.0.0.1 listener), `rt` (accept/bridge
+# tasks), `io-util` (duplex + manual counted copy). Features of an already
+# locked crate — no new crate, no lockfile line.
+tokio = { workspace = true, features = ["sync", "time", "macros", "net", "rt", "io-util"] }
 futures = { workspace = true }
 # CS-H1c 6A: poll `kube::client::Body` frames to cap error bodies (DECISIONS #31).
 http-body = { workspace = true }
@@ -31,4 +34,4 @@ kube = { workspace = true }
 k8s-openapi = { workspace = true, features = ["v1_36"] }
 serde_json = { workspace = true }
 # `time` for test timeouts only (CS-03 acceptance tests, design.md).
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["time", "net", "io-util"] }

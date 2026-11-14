@@ -12,6 +12,7 @@ import {
   COMMAND_SOURCES,
   createCommandRegistry,
   type CommandDescriptor,
+  type CommandId,
 } from "./registry";
 import { parseWhen } from "./when";
 
@@ -33,8 +34,37 @@ describe("catalog (frozen shape)", () => {
     }
   });
 
-  it("the only mutating command is resource.shell (CS-10b planner edit, design §4.2)", () => {
-    expect(COMMANDS.filter((c) => c.mutating).map((c) => c.id)).toEqual(["resource.shell"]);
+  // evolved by cs-11 (planner edit, design §4.2): port-forward opens a network
+  // path into the pod (RBAC `create pods/portforward`) — mutating like exec.
+  it("the only mutating commands are resource.shell and resource.portForward (CS-10b/CS-11 planner edits)", () => {
+    expect(COMMANDS.filter((c) => c.mutating).map((c) => c.id)).toEqual(["resource.shell", "resource.portForward"]);
+  });
+
+  it("resource.portForward: Resource, pod args, mutating, agent-forbidden, no CLI form (CS-11)", () => {
+    const PF = "resource.portForward" as string as CommandId;
+    const d = COMMANDS.find((c) => c.id === PF);
+    expect(d).toMatchObject({
+      title: "Port Forward",
+      category: "Resource",
+      when: "clusterConnected",
+      mutating: true,
+      agentAllowed: false,
+      cliEquivalent: null,
+    });
+    expect(d?.args.required).toEqual(["namespace", "name"]);
+    expect(Object.keys(d?.args.properties ?? {}).sort()).toEqual(["name", "namespace"]);
+    const reg = createCommandRegistry();
+    const handler = vi.fn(() => ({ ok: true as const }));
+    reg.setHandlers({ [PF]: handler });
+    const r = reg.dispatch({ id: PF, args: { namespace: "shop", name: "web-0" }, source: "agent" }, CONNECTED);
+    expect(r).toMatchObject({ ok: false, code: "agentForbidden" });
+    expect(handler).not.toHaveBeenCalled();
+    expect(reg.audit().at(-1)).toMatchObject({ id: PF, source: "agent", args: null });
+    // The user (keyboard / menu) reaches it.
+    expect(reg.dispatch({ id: PF, args: { namespace: "shop", name: "web-0" }, source: "keyboard" }, CONNECTED)).toMatchObject({
+      ok: true,
+    });
+    expect(handler).toHaveBeenCalledWith({ namespace: "shop", name: "web-0" }, "keyboard");
   });
 
   it("resource.shell: Resource, pod args, agent-forbidden, no CLI form (CS-10b)", () => {
@@ -82,6 +112,7 @@ describe("catalog (frozen shape)", () => {
       "workbench.switchContext",
       "workbench.toggleTerminal",
       "resource.shell", // CS-10b planner edit (design §4.2): exec is never agent-reachable
+      "resource.portForward", // evolved by cs-11 (planner edit): port-forward is never agent-reachable
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });

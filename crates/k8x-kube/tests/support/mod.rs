@@ -61,6 +61,9 @@ pub struct Seen {
     pub target: String,
     /// `Accept` header value (empty when absent).
     pub accept: String,
+    /// Request body (UTF-8 lossy, drained up to `Content-Length`, max 64 KiB)
+    /// — CS-11: lets tests assert a POST body (SelfSubjectAccessReview).
+    pub body: String,
 }
 
 impl Seen {
@@ -124,10 +127,12 @@ fn serve(mut stream: std::net::TcpStream, log: &Mutex<Vec<Seen>>, routes: &[(&'s
         .map(|(_, v)| v.trim().to_owned())
         .unwrap_or_default();
     let path = target.split('?').next().unwrap_or_default().to_owned();
+    let body = drain_body(&mut stream, &head);
     log.lock().expect("lock").push(Seen {
         method,
         target,
         accept,
+        body,
     });
     let reply = routes
         .iter()
@@ -166,4 +171,30 @@ pub fn conn_for(port: u16) -> ClusterConnection {
 
 pub fn e2e() -> bool {
     std::env::var("K8X_E2E").is_ok()
+}
+
+/// Read the request body up to `Content-Length` (max 64 KiB) so a reply is
+/// never sent while request bytes are still unread (CS-11: POST bodies).
+fn drain_body(stream: &mut std::net::TcpStream, head: &[u8]) -> String {
+    let Some(end) = head.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return String::new();
+    };
+    let header = String::from_utf8_lossy(&head[..end]);
+    let len = header
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(64 * 1024);
+    let mut body = head[end + 4..].to_vec();
+    let mut buf = [0u8; 1024];
+    while body.len() < len {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => body.extend_from_slice(&buf[..n]),
+        }
+    }
+    body.truncate(len);
+    String::from_utf8_lossy(&body).into_owned()
 }
