@@ -4,7 +4,9 @@
 //! `k8x_kube::kubeconfig::overlay::read_overlay_pin` and are only REFLECTED
 //! in the UI — never app/window/agent state (#29/#34).
 //!
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use k8x_kube::kubeconfig::overlay::{OverlayRead, read_overlay_pin};
 use serde::Serialize;
@@ -81,23 +83,32 @@ pub fn classify_pin(
     }
 }
 
+/// Max time one overlay read-back may take (security review Z4). A path
+/// swapped to a FIFO can block `read_overlay_pin`'s open forever; a timeout
+/// counts as [`OverlayRead::Unreadable`] (pin lost) so the session keeps
+/// working. Reads run on a dedicated worker thread — never on the async
+/// runtime — and are single-flight per session: while one read is blocked,
+/// polls report `Unreadable` without queueing another read.
+const PIN_READ_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Polls one overlay; reports only status CHANGES.
 #[derive(Debug)]
 pub struct PinMonitor {
-    path: PathBuf,
     context: String,
     namespace: Option<String>,
     last: PinStatus,
+    /// Read-back worker (Z4), spawned with the monitor.
+    reader: PinReader,
 }
 
 impl PinMonitor {
     /// Starts in [`PinStatus::Applied`].
     pub fn new(path: PathBuf, pinned_context: String, pinned_namespace: Option<String>) -> Self {
         Self {
-            path,
             context: pinned_context,
             namespace: pinned_namespace,
             last: PinStatus::Applied,
+            reader: PinReader::new(path),
         }
     }
 
@@ -107,8 +118,9 @@ impl PinMonitor {
     }
 
     /// `Some(new)` only when the status changed since the last poll.
+    /// The read-back runs off the async runtime with a timeout (Z4).
     pub fn poll(&mut self) -> Option<PinStatus> {
-        let observed = read_overlay_pin(&self.path);
+        let observed = self.reader.read();
         let status = classify_pin(&self.context, self.namespace.as_deref(), &observed);
         if status != self.last {
             self.last = status.clone();
@@ -116,5 +128,112 @@ impl PinMonitor {
         } else {
             None
         }
+    }
+}
+
+/// One read-back worker per monitor (Z4). The worker performs the overlay
+/// read on request; the monitor waits at most `timeout` for the answer, so a
+/// blocked read (FIFO swap) surfaces as `Unreadable` instead of hanging the
+/// pin thread — and the waiter that joins it before removing the overlay.
+#[derive(Debug)]
+struct PinReader {
+    request: mpsc::Sender<()>,
+    result: mpsc::Receiver<OverlayRead>,
+    timeout: Duration,
+}
+
+impl PinReader {
+    fn new(path: PathBuf) -> Self {
+        Self::with_read_fn(path, PIN_READ_TIMEOUT, read_overlay_pin)
+    }
+
+    /// `read` runs on the worker thread. If the thread cannot be spawned the
+    /// channels disconnect and every read fails closed to `Unreadable`.
+    fn with_read_fn<F>(path: PathBuf, timeout: Duration, read: F) -> Self
+    where
+        F: Fn(&Path) -> OverlayRead + Send + 'static,
+    {
+        let (request, req_rx) = mpsc::channel();
+        let (res_tx, result) = mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("k8x-pin-read".to_owned())
+            .spawn(move || {
+                while req_rx.recv().is_ok() {
+                    if res_tx.send(read(&path)).is_err() {
+                        break;
+                    }
+                }
+            });
+        Self {
+            request,
+            result,
+            timeout,
+        }
+    }
+
+    /// One read-back, bounded by `timeout`; a timeout is `Unreadable`.
+    fn read(&mut self) -> OverlayRead {
+        if self.request.send(()).is_err() {
+            return OverlayRead::Unreadable;
+        }
+        match self.result.recv_timeout(self.timeout) {
+            Ok(read) => read,
+            // Timeout (blocked open) or worker gone: pin lost, never hang.
+            Err(_) => OverlayRead::Unreadable,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    /// Z4: a blocked read-back times out ⇒ `Unreadable` (pin lost), and reads
+    /// are single-flight: while one read is blocked, further polls must NOT
+    /// queue additional reads (a swapped FIFO must never pile up reads).
+    #[test]
+    fn blocked_pin_read_times_out_and_stays_single_flight() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let counted = Arc::clone(&calls);
+        let mut reader =
+            PinReader::with_read_fn(PathBuf::from("unused"), Duration::from_millis(50), move |_path| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                // Block like a FIFO-swapped overlay until released.
+                let _ = release_rx.recv();
+                OverlayRead::Missing
+            });
+
+        // Blocked read ⇒ timeout ⇒ Unreadable; further polls stay Unreadable.
+        assert_eq!(reader.read(), OverlayRead::Unreadable);
+        assert_eq!(reader.read(), OverlayRead::Unreadable);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "one blocked read");
+
+        // Release the blocked read. Single-flight: no queued follow-up reads
+        // may run afterwards (the worker goes idle, not through a queue).
+        drop(release_tx);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "blocked polls must not queue more reads (single-flight)"
+        );
+
+        // The late answer is consumed; a fresh poll issues a new read.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut observed = OverlayRead::Unreadable;
+        while Instant::now() < deadline {
+            observed = reader.read();
+            if observed == OverlayRead::Missing {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(observed, OverlayRead::Missing, "late answer recovered");
+        assert_eq!(reader.read(), OverlayRead::Missing, "fresh read works");
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "new read after recovery");
     }
 }
