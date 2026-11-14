@@ -412,7 +412,7 @@ pub fn to_wire(seq: u32, event: SessionEvent) -> TerminalEvent;
 
 | Command | Args | Returns | Rules |
 |---|---|---|---|
-| `terminal_open` | `window: tauri::Window`, `request: TerminalOpenRequest`, `onEvent: Channel<TerminalEvent>` | `TerminalHandle` | validate (context name rule, namespace DNS-1123, size); per-window cap 8; `Kubeconfig::read()` in `spawn_blocking`; `OpenSpec.shell = default_shell()`; session recorded with `window.label()` |
+| `terminal_open` | `window: tauri::WebviewWindow`, `request: TerminalOpenRequest`, `onEvent: Channel<TerminalEvent>` | `TerminalHandle` | validate (context name rule, namespace DNS-1123, size); per-window cap 8; `Kubeconfig::read()` in `spawn_blocking`; `OpenSpec.shell = default_shell()`; session recorded with `window.label()` |
 | `terminal_write` | `window`, `sessionId: string`, `data: string` | `null` | only the owning window (else `notFound`) |
 | `terminal_resize` | `window`, `sessionId`, `cols: u16`, `rows: u16` | `null` | `PtySize::new` |
 | `terminal_ack` | `window`, `sessionId`, `bytes: u32` | `null` | credit (§7.2 — 256 KiB) |
@@ -430,7 +430,7 @@ pub fn to_wire(seq: u32, event: SessionEvent) -> TerminalEvent;
 
 ```ts
 // ui/src/lib/terminal/ipc.ts
-export type TerminalPin = PinStatus;            // from bindings.ts
+export type TerminalPin = PinStatus_Serialize;   // from bindings.ts (specta-generated name)
 export type TerminalEvent = TerminalEvent_Serialize;
 export type OpenTerminalArgs = { contextName: string; namespace: string | null; cols: number; rows: number };
 export type TerminalSession = {
@@ -452,7 +452,9 @@ export type TerminalState = { phase: TerminalPhase; lastSeq: number; pin: Termin
   exitCode: number | null; unacked: number; error: string | null };
 export const INITIAL_TERMINAL_STATE: TerminalState;
 /** Returns next state + bytes to ack now (0 = none) + text to write to xterm ("" = none).
- *  Events with seq ≤ lastSeq are ignored (state unchanged, nothing written). */
+ *  Events with seq ≤ lastSeq are ignored (state unchanged, nothing written, no ack).
+ *  Events after `exit` (phase "exited") are ignored. `output` ⇒ phase "live"; `pin` ⇒ pin updated and
+ *  an "opening" session becomes "live"; `exit` ⇒ "exited" + exitCode, pending `unacked` is NOT acked. */
 export function reduceTerminalEvent(s: TerminalState, e: TerminalEvent): { state: TerminalState; ack: number; write: string };
 
 // ui/src/lib/terminal/pin.ts  (pure; copy frozen — MUST 8/10)
@@ -562,7 +564,7 @@ Rust: `crates/k8x-kube/tests/overlay.rs` (37 fns: 31 run on Windows, 34 on Linux
 |---|---|
 | 1 struct, serde_json, no creds | `overlay_json_has_only_allowed_top_level_keys`, `overlay_bytes_never_contain_credential_markers` (fixture with token/client-key/exec/auth-provider/password users), `overlay_drops_unknown_context_fields`, `overlay_bytes_are_a_kubeconfig_kube_can_read` |
 | 2 verbatim copy, only ns differs | `build_copies_cluster_user_extensions_verbatim`, `build_rejects_unknown_context`, `build_namespace_override_is_the_only_difference`, `build_without_namespace_keeps_context_namespace` |
-| 3 name validation | `context_name_injection_rejected` (`"a\nusers:"`, `"x\r"`, U+0085, U+2028, U+2029, `"\u{0}"`, empty, 254 chars) — `"x: y"` passes the char rule but is rejected as not-in-config; `namespace_must_be_dns1123_label`; `session.rs::open_rejects_bad_context_or_namespace_without_spawning` |
+| 3 name validation | `context_name_injection_rejected` (rejected by both `validate_overlay_context_name` and `build_overlay`: empty, `"a\nusers:"`, `"a\rb"`, `"a\tb"`, `"nul\u{0}"`, `"del\u{7f}"`, U+0085, U+2028, U+2029, 254 chars; `"x: y"` has no control character, so the char rule ACCEPTS it — it exists as a context in the test fixture and the overlay stays safe because it is serialized with `serde_json` (MUST 1); a name that is not in the config, e.g. `"x: z"`, is rejected by `build_overlay` as not-in-config; names such as ARN/GKE/`ctx with spaces`/`üñí-ctx`/253 chars are accepted); `namespace_must_be_dns1123_label`; `session.rs::open_rejects_bad_context_or_namespace_without_spawning` |
 | 4 storage dir | `base_dir_windows_uses_local_app_data_not_roaming` (windows), `base_dir_linux_prefers_xdg_runtime_dir` (linux), `base_dir_macos_uses_library_caches` (macos), `base_dir_never_tmp_and_requires_absolute_inputs`, `store_open_creates_instance_dir_with_held_lock`, `store_create_is_create_new_and_session_id_checked`, `store_rejects_symlinked_or_permissive_base` (unix), `unix_modes_are_0700_and_0600` (unix), `windows_acl_grants_no_broad_principals` (windows, `icacls`) |
 | 5 cleanup | `overlay_file_remove_deletes_file_and_client_go_lock`, `sweep_removes_dead_instance_files_and_locks`, `sweep_keeps_live_instance`, `sweep_does_not_follow_symlinks_or_recurse` (unix); `session.rs`: `overlay_removed_only_after_shell_exit`, `close_kills_shell_then_removes_overlay` |
 | 6 KUBECONFIG | `env_value_overlay_first_then_user_list`, `env_value_dedups_drops_empty_keeps_order`, `env_value_falls_back_to_default_path`, `env_value_fails_closed_on_separator_in_path`, `env_value_never_quotes`, `separator_matches_platform_and_default_path_is_home_kube_config`; `session.rs`: `build_command_sets_env_only_on_builder`, `pty_sees_kubeconfig_with_overlay_first_and_app_env_unchanged` |
