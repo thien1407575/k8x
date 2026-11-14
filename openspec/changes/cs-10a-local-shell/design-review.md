@@ -70,3 +70,13 @@ New dependencies `portable-pty` 0.9.0, `@xterm/xterm` 6.0.0 and `@xterm/addon-fi
 
 VERDICT: APPROVED
 Reviewed-Commit: a71e182df352ee694581d958f27fd1c79f1f2df1
+
+## Addendum (2026-11-14): Zone A security review → binding MUST Z1–Z7 for Zone B
+See `security-review-zone-a.md`. In short, Zone B must:
+- get the base only through `secure_overlay_base(env, true)` and fail closed on any error;
+- sweep once, then open, and keep the `OverlayStore` alive for the life of the process;
+- remove the overlay only after the child process has exited;
+- run read-back off the async runtime with a timeout, single-flight per session;
+- set `KUBECONFIG` only on the `CommandBuilder`;
+- log `Config` errors (they contain paths) at `debug` at most;
+- never turn read-back into app or window state.
