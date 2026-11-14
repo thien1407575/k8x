@@ -16,6 +16,8 @@
 //! - **CS-08b-2**: [`pod_spec`] — bounded, sanitized pod volumes/mounts/probes/scheduling (Zone B).
 //! - **CS-18b**: [`auth`] — exec-plugin aware connect (timeout, cancel, limiter) (Zone A).
 //! - **CS-10b-1**: [`exec`] — pod exec over the API server WebSocket (Zone B).
+//! - **CS-11-1**: [`port_forward`] (kube WebSocket adapter) and
+//!   [`port_forward_session`] (127.0.0.1 listeners, caps, window ownership) (Zone B).
 //!
 //! Planned modules (added by their own changes):
 //! - `stream/` exec+port-forward (CS-10/11),
@@ -42,6 +44,8 @@ pub mod logs;
 pub mod metrics;
 pub mod pod_spec;
 pub mod pod_table;
+pub mod port_forward;
+pub mod port_forward_session;
 pub mod resources;
 pub mod sanitize;
 pub mod table;

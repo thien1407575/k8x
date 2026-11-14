@@ -157,18 +157,35 @@ describe("App — row keys + inspector (CS-08a)", () => {
   });
 
   // evolved by cs-10b (ruling): `s` opens resource.shell — the "not available yet"
-  // hint disappears (design §4.2); `y`/Shift+F keep the hint (CS-09/11 add them).
-  it("y / Shift+F show a not-available hint and open nothing", async () => {
+  // hint disappears (design §4.2); `y` keeps the hint (CS-09 adds it).
+  // evolved by cs-11 (planner edit, design §4.2): Shift+F now opens
+  // resource.portForward (App passes `rowActions.portForward`), so its hint
+  // assertion moved to the positive test below.
+  it("y shows a not-available hint and opens nothing", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
     selectPod();
     press("y");
     expect(screen.getByTestId("row-action-hint").textContent).toBe("YAML (y) is not available yet");
-    press("F", { shiftKey: true });
-    expect(screen.getByTestId("row-action-hint").textContent).toBe("Port forward (Shift+F) is not available yet");
     expect(tabsIn("right")).toHaveLength(0);
     expect(tabsIn("bottom")).toHaveLength(0);
     expect(fake.describes).toHaveLength(0);
+    expect(fake.logs).toHaveLength(0);
+  });
+
+  // cs-11 (planner, design §4.2/§4.3): Shift+F → resource.portForward opens the
+  // port-forward dialog for the selected pod; nothing is forwarded until the
+  // user confirms, and no tab opens.
+  it("Shift+F opens the port-forward dialog for the selected pod", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    selectPod();
+    press("F", { shiftKey: true });
+    const dialog = await screen.findByTestId("port-forward-dialog");
+    expect(dialog.textContent).toContain(POD.name);
+    expect(screen.queryByText("Port forward (Shift+F) is not available yet")).toBeNull();
+    expect(tabsIn("right")).toHaveLength(0);
+    expect(tabsIn("bottom")).toHaveLength(0);
     expect(fake.logs).toHaveLength(0);
   });
 

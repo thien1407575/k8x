@@ -282,6 +282,30 @@ export const commands = {
 	 *  [`IpcError::Invalid`] on an unknown or foreign id.
 	 */
 	podExecClose: (sessionId: string) => typedError<null, IpcError>(__TAURI_INVOKE("pod_exec_close", { sessionId })),
+	/**
+	 *  Start forwarding `127.0.0.1:<localPort>` (0 = any free port) to
+	 *  `<pod>:<remotePort>`. Returns the live snapshot (bound port included).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation / cap / local port unavailable),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (pod not
+	 *  found / not running, RBAC `pods/portforward`, timeout — sanitized).
+	 */
+	portForwardStart: (request: PortForwardStartRequest, onEvent: Channel<PortForwardEvent>) => typedError<PortForwardInfo, IpcError>(__TAURI_INVOKE("port_forward_start", { request, onEvent })),
+	/**
+	 *  Stop one forward of this window. Idempotent for an ended forward.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an unknown or foreign id.
+	 */
+	portForwardStop: (forwardId: string) => typedError<null, IpcError>(__TAURI_INVOKE("port_forward_stop", { forwardId })),
+	/**
+	 *  Live forwards of THIS window (counters included), in start order.
+	 * 
+	 *  # Errors
+	 *  Never in practice (kept fallible for the IPC convention).
+	 */
+	portForwardList: () => typedError<PortForwardInfo[], IpcError>(__TAURI_INVOKE("port_forward_list")),
 };
 
 /** Events */
@@ -1320,6 +1344,61 @@ export type PodUsage_Serialize = {
 	containers: ContainerUsage_Serialize[],
 	total: UsageFigures_Serialize,
 	truncated: boolean,
+};
+
+/**  Why a forward ended on its own (or by cluster disconnect). */
+export type PortForwardEndReason = 
+/**  A connection handshake returned 404 (pod deleted / renamed). */
+{ kind: "podNotFound" } | 
+/**  A connection handshake returned 403/401 (`pods/portforward` RBAC). */
+{ kind: "forbidden" } | 
+/**  The local listener failed (accept error). */
+{ kind: "listenerFailed" } | 
+/**  The cluster was disconnected or replaced (`close_cluster`). */
+{ kind: "clusterDisconnected" };
+
+/**  Owner-only event channel of one forward (per-start `Channel`). */
+export type PortForwardEvent = 
+/**  Last and only event of a forward that ended without `stop`/`close_window`. */
+{ type: "ended"; reason: PortForwardEndReason };
+
+/**  Snapshot of one live forward (returned by `start` and `list`). */
+export type PortForwardInfo = {
+	forwardId: string,
+	clusterId: string,
+	namespace: string,
+	pod: string,
+	remotePort: number,
+	/**  The bound local port (never `0`). */
+	localPort: number,
+	/**  `listener.local_addr()` — always `127.0.0.1:<localPort>`. */
+	localAddress: string,
+	activeConnections: number,
+	totalConnections: number,
+	rejectedConnections: number,
+	connectionErrors: number,
+	/**
+	 *  Bytes written to the pod (all connections, live). specta forbids
+	 *  BigInt-family types (CS-05 rule); the override only changes the TS type
+	 *  to `number` — the JSON value is the full u64 integer (exact ≤ 2^53).
+	 */
+	bytesToPod: number,
+	/**  Bytes read from the pod (all connections, live). Same override. */
+	bytesFromPod: number,
+};
+
+/**
+ *  Argument of `port_forward_start`. Untrusted: names + two ports ONLY — never
+ *  a bind address/host, context, kubeconfig or container.
+ */
+export type PortForwardStartRequest = {
+	clusterId: string,
+	namespace: string,
+	pod: string,
+	/**  Pod port, 1..=65535. */
+	remotePort: number,
+	/**  `0` = any free port; otherwise `MIN_LOCAL_PORT..=65535`. */
+	localPort: number,
 };
 
 /**  One container port. */
