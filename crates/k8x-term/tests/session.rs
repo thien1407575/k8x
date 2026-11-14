@@ -351,6 +351,33 @@ fn close_kills_shell_then_removes_overlay() {
     assert!(mgr.write(&id, b"x").is_err(), "closed session refuses input");
 }
 
+/// Security-review M1 (Unix): a background job that keeps the pty slave open
+/// must not wedge the exit path — `Exit` still arrives (bounded reader wait),
+/// the overlay is removed, the cap slot is released, and nothing is emitted
+/// after `Exit`. Spec-owner ruling addition; compile-gated off Windows.
+#[cfg(unix)]
+#[test]
+fn background_job_holding_pty_does_not_block_exit() {
+    let s = Scratch::new("bgjob");
+    let (mgr, inst) = manager(&s);
+    let (sink, rx) = sink();
+    let opened = mgr
+        .open(&kc(), spec("ctx-a", script("", "sleep 20 & exit 0"), None), sink)
+        .expect("opens");
+    let started = Instant::now();
+    let (events, exited) = recv_until(&rx, Duration::from_secs(8), has_exit);
+    assert!(exited, "Exit must arrive despite a detached job: {events:?}");
+    assert!(started.elapsed() < Duration::from_secs(8));
+    assert!(overlay_files(&inst).is_empty(), "overlay removed once Exit is delivered");
+    assert!(mgr.is_empty(), "cap slot released");
+    assert!(mgr.close(&opened.session_id).is_ok(), "close is idempotent");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        rx.try_recv().is_err(),
+        "no event may follow Exit (detached reader must stay silent)"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // I/O, resize, validation, credit
 // ---------------------------------------------------------------------------
