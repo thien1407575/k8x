@@ -14,8 +14,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use k8x_core::K8xError;
 use k8x_kube::kubeconfig::overlay::{
-    OverlayDirEnv, OverlayStore, default_kubeconfig_path, overlay_base_dir, sweep_dead_instances,
+    OverlayDirEnv, OverlayStore, default_kubeconfig_path, secure_overlay_base, sweep_dead_instances,
     validate_overlay_context_name, validate_overlay_namespace,
 };
 use k8x_term::session::{
@@ -338,32 +339,43 @@ async fn current_runtime(state: &tauri::State<'_, AppState>) -> Option<Arc<Termi
 }
 
 /// Get the runtime, creating it on first use: sweep dead instances once, then
-/// open this process's overlay store (design §3.3). The outer lock is never
-/// held across the blocking init; a concurrent first open installs only one.
+/// open this process's overlay store (design §3.3, Z2). The lock is held across
+/// the init so the sweep + store open happen EXACTLY once per process even
+/// under concurrent first opens. This is an async mutex: awaiting
+/// `spawn_blocking` while holding it parks other openers, it does not block the
+/// runtime. On failure nothing is cached, so a later open may retry.
 async fn get_or_init_runtime(state: &tauri::State<'_, AppState>) -> Result<Arc<TerminalRuntime>, IpcError> {
-    if let Some(runtime) = state.terminals.lock().await.clone() {
-        return Ok(runtime);
+    let mut guard = state.terminals.lock().await;
+    if let Some(runtime) = guard.as_ref() {
+        return Ok(Arc::clone(runtime));
     }
-    let init = tauri::async_runtime::spawn_blocking(init_runtime).await;
-    let runtime = match init {
+    let runtime = match tauri::async_runtime::spawn_blocking(init_runtime).await {
         Ok(Ok(runtime)) => Arc::new(runtime),
         Ok(Err(err)) => return Err(err),
         Err(_) => return Err(task_failed()),
     };
-    let mut guard = state.terminals.lock().await;
-    Ok(match guard.as_ref() {
-        Some(existing) => Arc::clone(existing),
-        None => {
-            *guard = Some(Arc::clone(&runtime));
-            runtime
-        }
-    })
+    *guard = Some(Arc::clone(&runtime));
+    Ok(runtime)
 }
 
 /// Sweep dead overlays once, then open the per-instance store. Blocking —
 /// runs in `spawn_blocking`. Paths only at `debug` (MUST 9).
+///
+/// Z1: the base comes ONLY from the verified `secure_overlay_base` (never
+/// `overlay_base_dir` for I/O). `Ok(None)` is an error and any `Err` refuses to
+/// open the terminal — there is no `/tmp`/temp-dir fallback. The SAME verified
+/// `PathBuf` feeds both the sweep and the store open.
 fn init_runtime() -> Result<TerminalRuntime, IpcError> {
-    let base = overlay_base_dir(&OverlayDirEnv::from_process()).map_err(IpcError::from)?;
+    let base = match secure_overlay_base(&OverlayDirEnv::from_process(), true) {
+        Ok(Some(base)) => base,
+        Ok(None) => {
+            return Err(IpcError::from(K8xError::config(
+                "overlay",
+                "no verified per-user overlay directory is available — cannot open a terminal",
+            )));
+        }
+        Err(err) => return Err(IpcError::from(err)),
+    };
     let report = sweep_dead_instances(&base).map_err(IpcError::from)?;
     tracing::debug!(
         removed_dirs = report.removed_dirs,
