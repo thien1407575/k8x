@@ -163,7 +163,13 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
     if (host === null) return;
     let disposed = false;
 
-    const term = new Terminal({ cursorBlink: true, theme: themeFromTokens(), ...monoFont(host) });
+    const term = new Terminal({
+      cursorBlink: true,
+      theme: themeFromTokens(),
+      // OSC 8 hyperlinks from untrusted output are never opened in 10a.
+      linkHandler: { activate: () => undefined },
+      ...monoFont(host),
+    });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
@@ -185,16 +191,34 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
       void sessionRef.current?.write(data).catch(() => undefined);
     });
 
+    /** Return credit (or hold it until the session id is known). */
+    const sendAck = (bytes: number): void => {
+      if (disposed) return;
+      const session = sessionRef.current;
+      if (session !== null) void session.ack(bytes).catch(() => undefined);
+      else pendingAckRef.current += bytes;
+    };
+
     const handleEvent = (e: TerminalEvent): void => {
+      if (disposed) return;
       const r = reduceTerminalEvent(stateRef.current, e);
       if (r.state === stateRef.current) return; // duplicate/stale/after-exit
       stateRef.current = r.state;
       setState(r.state);
-      if (r.write !== "") term.write(r.write); // xterm only — never HTML
-      if (r.ack > 0) {
-        const session = sessionRef.current;
-        if (session !== null) void session.ack(r.ack).catch(() => undefined);
-        else pendingAckRef.current += r.ack;
+      if (r.write !== "") {
+        // xterm only — never HTML. Credit is returned once xterm has PARSED
+        // the bytes (writes are processed in order), so the backend window
+        // bounds webview memory. A throwing write drops that ack.
+        const ack = r.ack;
+        try {
+          term.write(r.write, () => {
+            if (ack > 0) sendAck(ack);
+          });
+        } catch {
+          // write discarded — the credit is not returned
+        }
+      } else if (r.ack > 0) {
+        sendAck(r.ack);
       }
       if (r.state.phase === "exited") onSessionRef.current(activity.id, null);
     };

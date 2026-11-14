@@ -67,7 +67,7 @@ export function pinBanner(status: TerminalPin | null): PinBanner | null {
       return {
         tone: "info",
         title: "Context changed in terminal",
-        detail: `This terminal now uses ${reason.context} (namespace ${reason.namespace ?? "default"}). The window context is unchanged.`,
+        detail: `This terminal now uses ${reason.context} (namespace ${reason.namespace ?? "from your kubeconfig"}). The window context is unchanged.`,
       };
   }
 }
