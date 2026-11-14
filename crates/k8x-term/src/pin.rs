@@ -140,6 +140,10 @@ struct PinReader {
     request: mpsc::Sender<()>,
     result: mpsc::Receiver<OverlayRead>,
     timeout: Duration,
+    /// A read is outstanding (timed out; the worker may still be blocked).
+    /// Single-flight (Z4): no new request is sent until its answer arrives,
+    /// so a blocked FIFO never piles up reads.
+    in_flight: bool,
 }
 
 impl PinReader {
@@ -168,18 +172,41 @@ impl PinReader {
             request,
             result,
             timeout,
+            in_flight: false,
         }
     }
 
     /// One read-back, bounded by `timeout`; a timeout is `Unreadable`.
+    /// Single-flight: while a previous read is still outstanding, do NOT send
+    /// another request — just report `Unreadable` until the answer arrives.
     fn read(&mut self) -> OverlayRead {
+        if self.in_flight {
+            // A read is already blocked in the worker. Never queue another.
+            return match self.result.try_recv() {
+                Ok(read) => {
+                    self.in_flight = false;
+                    read
+                }
+                Err(mpsc::TryRecvError::Empty) => OverlayRead::Unreadable,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.in_flight = false;
+                    OverlayRead::Unreadable
+                }
+            };
+        }
         if self.request.send(()).is_err() {
             return OverlayRead::Unreadable;
         }
         match self.result.recv_timeout(self.timeout) {
             Ok(read) => read,
-            // Timeout (blocked open) or worker gone: pin lost, never hang.
-            Err(_) => OverlayRead::Unreadable,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // The worker may be blocked on a FIFO open. Mark the read
+                // outstanding so subsequent polls do not pile up reads.
+                self.in_flight = true;
+                OverlayRead::Unreadable
+            }
+            // Worker gone: pin lost, never hang.
+            Err(mpsc::RecvTimeoutError::Disconnected) => OverlayRead::Unreadable,
         }
     }
 }
