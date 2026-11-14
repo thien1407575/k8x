@@ -300,7 +300,7 @@ pub struct ShellCommand { pub program: PathBuf, pub args: Vec<OsString>, pub cwd
 
 /// Windows: `powershell.exe -NoLogo`; Unix: `$SHELL` if absolute, else `/bin/sh`; `-l` not added.
 /// cwd = home dir. Env read-only.
-pub fn default_shell() -> ShellCommand;
+pub fn default_shell() -> Result<ShellCommand, K8xError>; // Windows: absolute %SystemRoot% powershell path, fail closed (security round 3)
 
 /// True for WSL launchers (case-insensitive file name): `wsl.exe`, `wsl`, `bash.exe`
 /// located in a `System32`/`Sysnative` dir, `wslhost.exe`, `ubuntu*.exe`, `debian.exe`,

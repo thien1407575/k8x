@@ -56,24 +56,29 @@ pub struct ShellCommand {
 
 /// Platform default shell (Windows `powershell.exe -NoLogo`; Unix `$SHELL`
 /// if absolute, else `/bin/sh`), cwd = home. Env is read, never written.
-pub fn default_shell() -> ShellCommand {
+///
+/// # Errors
+/// On Windows, when `SystemRoot` is missing/unusable (fail closed — the shell
+/// is never resolved by bare name).
+pub fn default_shell() -> Result<ShellCommand, K8xError> {
     let cwd = std::env::home_dir();
     if cfg!(windows) {
-        ShellCommand {
-            program: PathBuf::from("powershell.exe"),
+        let system_root = std::env::var_os("SystemRoot");
+        Ok(ShellCommand {
+            program: windows_powershell_path(system_root.as_deref())?,
             args: vec![OsString::from("-NoLogo")],
             cwd,
-        }
+        })
     } else {
         let program = std::env::var_os("SHELL")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| PathBuf::from("/bin/sh"));
-        ShellCommand {
+        Ok(ShellCommand {
             program,
             args: Vec::new(),
             cwd,
-        }
+        })
     }
 }
 
@@ -133,10 +138,29 @@ pub(crate) fn base_command(cmd: &ShellCommand) -> portable_pty::CommandBuilder {
     builder
 }
 
-/// Absolute path of Windows PowerShell under `SystemRoot` (stub for the red commit).
+/// Absolute path of Windows PowerShell under `SystemRoot`
+/// (`<root>\System32\WindowsPowerShell\v1.0\powershell.exe`).
+///
+/// Never a bare program name: a relative `powershell.exe` is resolved through
+/// the search path / current directory, which a hostile environment could
+/// redirect. A missing, empty or relative root fails closed.
 ///
 /// # Errors
-/// Never in the stub.
-pub fn windows_powershell_path(_system_root: Option<&OsStr>) -> Result<PathBuf, K8xError> {
-    Ok(PathBuf::from("powershell.exe"))
+/// [`K8xError`] when `system_root` is `None`, empty or not absolute.
+pub fn windows_powershell_path(system_root: Option<&OsStr>) -> Result<PathBuf, K8xError> {
+    let root = system_root
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .ok_or_else(|| {
+            K8xError::config(
+                "<terminal>",
+                "cannot locate Windows PowerShell (SystemRoot is not set)",
+            )
+        })?;
+    Ok(root
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe"))
 }

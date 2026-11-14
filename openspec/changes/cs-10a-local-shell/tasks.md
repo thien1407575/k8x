@@ -121,6 +121,27 @@ Re-run: `just check` 544/544 (1 leaky pre-existing) · `cargo nextest -p k8x-kub
 `evidence/EVD-cs-10a-local-shell-5.txt`. Only Allowed files touched; no Zone A / acceptance-test / dependency
 change. `just ui-check` still pending Zone C (`ai/oc/cs-10a-ui`).
 
+Security round 3 — Zone B review findings M1/M2/L1/L2/L3/L6 (commits `e187205` [red] → green fix commit):
+- [M1] exit path no longer waits unboundedly for the reader: after the child is reaped the waiter stops the
+      threads, drops the master, joins the pin thread and waits for the reader through a done-channel with a
+      1.5 s bound (a detached job holding the pty slave keeps `read` blocked on Unix). Then overlay removed, `Exit`
+      sent, caps released. `Session.finalized` (checked under the sink lock, set together with `Exit`) keeps an
+      abandoned reader silent. Test `background_job_holding_pty_does_not_block_exit` (`#[cfg(unix)]`, unverified
+      on this Windows host).
+- [M2] kubeconfig load logic moved to `k8x_term::kubeconfig_load` (static `REASONS`, never `Display`); `k8x-app`
+      delegates. Tests in `tests/hardening.rs` (invalid YAML next to `token`/`client-key-data`, missing file,
+      wrong kind; message/path secret-free and from the static set).
+- [L1] the child is polled via `try_wait`; `reaped` is set under the child+killer locks, `close` skips signals once
+      set; after `CLOSE_GRACE` (2 s) it escalates to `Child::kill()` (SIGHUP then SIGKILL on Unix).
+- [L2] reader + writer taken from the master BEFORE `spawn_command`; a thread-start failure after spawn kills and
+      reaps the child before the overlay is removed (`abort_open`).
+- [L3] cap slot reserved under the state lock (`State.reserved`, RAII `Reservation`), released on every failure.
+- [L6] `default_shell()` now returns `Result<ShellCommand, K8xError>`; Windows uses
+      `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` (`windows_powershell_path`), missing/empty/
+      relative SystemRoot fails closed. (Signature change vs design §3.2; the only caller is `k8x-app`.)
+- Follow-ups (documented, not done): L4, L5, L7 per the security review. Residual: an abandoned reader thread
+  lives until the slave holder dies (bounded, silent; no unsafe fd tricks).
+
 ## Verification
 
 ```
