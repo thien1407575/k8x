@@ -343,7 +343,7 @@ Chốt theo `openspec/changes/cs-h1-response-hardening/design.md`. **Không đ�
 5. **Metrics (`resource_pod_usage[_list]`):** `sample.timestamp` (khi `available`) là RFC 3339 UTC đã chuẩn hoá (`…Z`, phần lẻ giây không có số 0 thừa) thay vì chuỗi thô; mẫu ở tương lai > 300 s ⇒ `unavailable {invalidResponse}`; container trong mẫu có figure vắng/không parse ⇒ tổng figure đó `null`; mẫu > 256 container ⇒ `invalidResponse`.
 6. **Nhịp request:** `resource_discover(refresh=true)` và retry unknown-GVR của `resource_list_table` chạy discovery ép tối đa 1 lần / 10 s / cluster (bị chặn ⇒ dùng cache nếu có / trả nguyên `notFound`). Inspector: tối đa 1 request `resource_events` in-flight (Refresh trong lúc chờ được gộp thành 1 lần sau). `RefreshGate` (metrics) dùng sàn 15 s khi sàn truyền vào không hữu hạn.
 7. **Cập nhật CS-H1c — trần body lỗi (thay §20.3 cho 4 đường dưới; `openspec/changes/cs-h1c-error-body-cap/design.md` §1, DECISIONS #31):** metrics sample/list (`resource_pod_usage[_list]`), discovery (`resource_discover`), bảng generic (`resource_list_table`), events (`resource_events`) đọc body qua `Client::send` + trần ở mức frame của k8x: **2xx** ≤ trần hiện có, **4xx/5xx ≤ 64 KiB** (`MAX_ERROR_BODY_BYTES`, vượt ⇒ dừng đọc, bỏ phần còn lại). Phân loại theo **HTTP status**; `reason` token (§20.1) / `details.group` (metrics `noSample`) chỉ lấy từ body khi cả body ≤ 64 KiB, là `Status` JSON và `code` (nếu có) trùng HTTP status — ngược lại `http <code>` (410 bảng ⇒ `Expired`). `message` không bao giờ được giữ. kube-client không còn đọc/log body của 4 đường này.
-8. **Tồn dư sau CS-H1c (chỉ còn các đường này — không trần byte của k8x, chỉ timeout; kube có thể log body lỗi `debug`, body 2xx decode lỗi `warn`):** `Api::get` pod trong `resource_describe_pod` (`describe.rs`), `resource_pod_usage` (`metrics.rs::pod_usage`), `resource_pod_containers` (`log_stream.rs::pod_containers`), log pre-check/stream (`logs.rs::stream_logs`, `log_stream.rs::open_log_stream`); `Api::list` pods (`resources.rs`, `k8x get pods`); watcher pods (`watch.rs`, `pod_table.rs`); `/version` (`version.rs`, `apiserver_version`). Đưa các đường này sang helper có trần = follow-up riêng.
+8. **Tồn dư sau CS-H1c (chỉ còn các đường này — không trần byte của k8x, chỉ timeout; kube có thể log body lỗi `debug`, body 2xx decode lỗi `warn`):** `Api::get` pod trong `resource_describe_pod` (`describe.rs`), `resource_pod_usage` (`metrics.rs::pod_usage`), `resource_pod_containers` (`log_stream.rs::pod_containers`), log pre-check/stream (`logs.rs::stream_logs`, `log_stream.rs::open_log_stream`); `Api::list` pods (`resources.rs`, `k8x get pods`); watcher pods (`watch.rs`, `pod_table.rs`); `/version` (`version.rs`, `apiserver_version`); pod exec (`exec.rs::open_exec` — `Client::connect` của kube đọc body 4xx **không trần** trước khi upgrade WebSocket, CS-10b design §6 R3; phần `docs/agent/03-security.md` thuộc Zone A, spec owner cập nhật khi merge). Đưa các đường này sang helper có trần = follow-up riêng.
 9. **Chuỗi lỗi transport (CS-H1c L1):** lỗi middleware/kết nối (`kube::Error::Service`) ⇒ `k8s.reason = "request failed"`; lỗi auth sau khi đã kết nối (`kube::Error::Auth`) ⇒ `"authentication failed"` (không bao giờ stdout/stderr exec plugin); lỗi transport khác ⇒ tóm tắt ≤ 160 ký tự qua bộ lọc §20.4. Kind vẫn `k8s` (`code: unknown`) — không đổi wire.
 10. **Text hiển thị và echo (CS-H1c L2/L5/L6/L8):** `PodRow` (`k8x get pods`, bảng pods, watch) — `name`/`namespace`/`ip`/`node` ≤ 253 ký tự, `status` ≤ 64 ký tự, qua bộ lọc §20.4 (giá trị thường không đổi). `cancelled` của `cluster_connect` và lỗi validate log echo tên theo §20.2 (`connect to \`eks-prod\` was cancelled` giữ nguyên). Cell/tên hàng/cột bảng generic và text events bị cắt **trước** khi lọc (bộ nhớ theo trần hiển thị). `resource_pod_usage_list`: tối đa 16 384 container giải mã trên cả list; vượt ⇒ các mẫu còn lại bị bỏ, `truncated: true`.
 
@@ -411,3 +411,38 @@ Chốt theo `openspec/changes/cs-10a-local-shell/design.md` §3.3/§4 (DECISIONS
    thành state app/window/agent, không log.
 5. UI adapter: `ui/src/lib/terminal/ipc.ts` (ngoại lệ có ghi của "chỉ `lib/api.ts`", vẫn thuộc lớp adapter DECISIONS #14);
    mock mode ⇒ reject `The terminal needs the k8x desktop app.`, không IPC. Không log output terminal.
+
+## 27. Cập nhật CS-10b-1 — pod exec qua WebSocket (OpenCode implementer, 2026-11-14)
+
+Chốt theo `openspec/changes/cs-10b-pod-exec/design.md` §3.2/§3.3 + design-review R7 (DECISIONS #38):
+
+1. **Command mới** (`k8x-app/src/pod_exec.rs`, owner = window gọi `pod_exec_open`; id của window khác ⇒ `invalid`
+   "unknown pod exec session `<id>`" — cùng text với id không tồn tại, không bao giờ lộ handle chéo window):
+   `pod_exec_open(request: PodExecOpenRequest, onEvent: Channel<PodExecEvent>) -> PodExecHandle { sessionId }`,
+   `pod_exec_write(sessionId, data)`, `pod_exec_resize(sessionId, cols, rows)`, `pod_exec_ack(sessionId, bytes)`,
+   `pod_exec_close(sessionId)` (idempotent với session đã exit). Window reload/destroy ⇒ đóng hết exec session của
+   window đó; `cluster_disconnect` / reconnect-replace ⇒ đóng hết exec session của cluster đó (không event cuối).
+2. **Request chỉ mang** `{ clusterId, namespace, pod, container, shell: "sh" | "bash", cols, rows }`
+   (`deny_unknown_fields`) — **không bao giờ** command/argv/env/context/kubeconfig. argv cố định từ
+   `ExecShell::argv()` (`["/bin/sh"]` / `["/bin/bash"]`, không `sh -c`, không chuỗi ghép từ text user/cluster).
+   Cluster phải **đã connect** (`state.connections[clusterId]`, clone `Arc` rồi nhả lock trước mọi await) — không
+   auto-connect, không kubeconfig current-context; chưa connect ⇒ `notFound`. Validate trước mọi lock/network:
+   `clusterId` ≤ 253 ký tự; namespace/container = RFC 1123 label (≤ 63), pod = RFC 1123 subdomain (≤ 253);
+   `cols` 2..=1000, `rows` 1..=500 (`PtySize`).
+3. **`PodExecEvent`** (Channel, `seq` từ 1, +1 mỗi event): `{type:"output", seq, data, bytes}` (UTF-8, `bytes` = đơn
+   vị credit), `{type:"exit", seq, exit}` — **event cuối** của session. `ExecExit` (tag `kind`):
+   `exited{code}` | `shellNotFound` | `failed{reason: string|null}` (reason = token `Status.reason`, không bao giờ
+   `message`) | `connectionLost`. Credit window 256 KiB (§7.2) như terminal: pump chỉ đọc khi còn credit (một chunk
+   16 KiB có thể vượt nhẹ), UI ack mỗi ≥ 64 KiB đã ghi vào xterm; ack clamp vào outstanding.
+4. **Caps & nhịp:** 16 session/process, 8 session/window — kiểm tra **trước** khi connect (reservation dưới 1 lock,
+   không TOCTOU); open lỗi/thất bại nhả slot, **đúng 1 lần connect, không retry** (403 ⇒ `k8s` Forbidden + hint
+   `pods/exec`, không retry storm). Handshake ≤ 30 s (`EXEC_OPEN_TIMEOUT`); stdin write ≤ 64 KiB
+   (`TERMINAL_MAX_WRITE_BYTES`) và write/resize bounded 5 s (`POD_EXEC_WRITE_TIMEOUT`); resize queue 4. stdout EOF ⇒
+   chờ status ≤ 5 s (`CLOSE_EXIT_TIMEOUT`), không có ⇒ `connectionLost`. Buffer stdin/stdout của kube 64 KiB
+   (back-pressure về socket). Id session `x-<n>` không tái sử dụng (khác terminal `t-<n>`); id đã exit được nhớ
+   (bounded 256) để `close` idempotent.
+5. **Lỗi/log:** lỗi tĩnh/token-only — không bao giờ exec URL, header, bearer token, `Status.message`, output exec
+   plugin; stdin/stdout không bao giờ log; tracing chỉ ids + counts. `pod_exec_*` **không** nối vào MCP/ACP/app-control
+   (cổng A1 trước CS-19/CS-20); registry `resource.shell` (10b-2) `agentAllowed:false`, `mutating:true`.
+6. **Tồn dư R3 (design §6):** `Client::connect` của kube đọc body 4xx không trần trước khi `open_exec` trả về — đã
+   thêm vào danh sách tracked §20.8; phần `docs/agent/03-security.md` (Zone A) do spec owner cập nhật khi merge.
