@@ -651,6 +651,108 @@ async fn handshake_forbidden_ends_the_forward_with_forbidden() {
 // Stop / ownership / cleanup (T6)
 // ---------------------------------------------------------------------------
 
+/// A connector whose stream abort closures drive the M1 race: the FIRST abort
+/// teardown calls drops the armed client sockets and then stalls, so the
+/// connection tasks of the not-yet-drained connections see EOF and reach their
+/// own release while teardown is still in its drain loop.
+struct RaceConnector {
+    inner: Arc<FakeConnector>,
+    /// Client sockets dropped (once) by the first abort.
+    clients: Arc<Mutex<Vec<std::net::TcpStream>>>,
+}
+
+impl PortForwardConnector for RaceConnector {
+    fn preflight(&self, target: PortForwardTarget) -> PortForwardPreflightFuture {
+        self.inner.preflight(target)
+    }
+
+    fn connect(&self, target: PortForwardTarget) -> PortForwardConnectFuture {
+        let clients = Arc::clone(&self.clients);
+        let fut = self.inner.connect(target);
+        Box::pin(async move {
+            let mut stream = fut.await?;
+            let real = std::mem::replace(&mut stream.abort, Box::new(|| {}));
+            stream.abort = Box::new(move || {
+                let taken = std::mem::take(&mut *clients.lock().expect("lock"));
+                if !taken.is_empty() {
+                    drop(taken);
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+                real();
+            });
+            Ok(stream)
+        })
+    }
+}
+
+/// Security-review ruling M1 (cs-11 Zone B round 1): a connection closing
+/// while `stop` is draining must release its process-cap slot exactly once.
+/// A double release (teardown's bulk subtract + the task's own) drifts
+/// `live_connections` low and silently raises the effective process cap.
+/// Forward P keeps a baseline of live connections (so a drift is not hidden
+/// by `saturating_sub` at zero); forward A is stopped while its clients close
+/// (driven deterministically by `RaceConnector`); afterwards a probe forward
+/// must get exactly the remaining room.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_racing_connection_close_does_not_double_release_slots() {
+    const BASELINE: usize = 10;
+    const RACERS: usize = 12;
+    const TOTAL: usize = 25;
+    const ROOM: usize = TOTAL - BASELINE;
+    const ROUNDS: usize = 5;
+    let mgr = PortForwardManager::with_limits(small(4, 4, 20, TOTAL));
+    let fake = Arc::new(FakeConnector::default());
+    let (p, _) = start(&mgr, &fake, "main", "kind", 0).await.expect("P");
+    let mut held = Vec::new();
+    for i in 0..BASELINE {
+        let mut c = client(p.local_port).await;
+        echo(&mut c, format!("p{i}").as_bytes()).await;
+        held.push(c);
+    }
+    for _ in 0..ROUNDS {
+        let clients = Arc::new(Mutex::new(Vec::new()));
+        let race: Arc<dyn PortForwardConnector> = Arc::new(RaceConnector {
+            inner: Arc::clone(&fake),
+            clients: Arc::clone(&clients),
+        });
+        let (s, _events) = sink();
+        let a = mgr
+            .start(race, owner("main", "kind"), target(), 0, s)
+            .await
+            .expect("A");
+        let base = fake.connects();
+        for _ in 0..RACERS {
+            let c = std::net::TcpStream::connect(("127.0.0.1", a.local_port)).expect("connect A");
+            clients.lock().expect("lock").push(c);
+        }
+        wait_until("A handshakes done", || {
+            info_of(&mgr, "main", &a.forward_id).is_some_and(|i| i.active_connections as usize == RACERS)
+                && fake.connects() >= base + RACERS
+        })
+        .await;
+        mgr.stop("main", &a.forward_id).await.expect("stop A");
+        // Let every connection task finish its release before the next round.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (probe, _) = start(&mgr, &fake, "main", "kind", 0).await.expect("probe");
+    let mut accepted = Vec::new();
+    for i in 0..ROOM {
+        let mut c = client(probe.local_port).await;
+        echo(&mut c, format!("q{i}").as_bytes()).await;
+        accepted.push(c);
+    }
+    // Exactly the process cap in total: the next one is closed at once.
+    let mut over = client(probe.local_port).await;
+    assert_closed(&mut over).await;
+    let info = info_of(&mgr, "main", &probe.forward_id).expect("probe listed");
+    assert_eq!(
+        (info.active_connections as usize, info.rejected_connections),
+        (ROOM, 1),
+        "process connection cap drifted after stop/close races"
+    );
+    drop(held);
+}
+
 #[tokio::test]
 async fn stop_closes_listener_aborts_streams_and_is_idempotent() {
     let mgr = PortForwardManager::new();
