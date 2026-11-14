@@ -36,7 +36,7 @@
 //! unchanged when a YAML codec is approved.
 
 use std::pin::Pin;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use http_body::Body as _;
@@ -679,7 +679,7 @@ impl ManifestSession {
     /// for the live GET); `response too large`; `timeout`.
     pub async fn dry_run(
         &self,
-        conn: &ClusterConnection,
+        conn: &Arc<ClusterConnection>,
         owner: ManifestOwner,
         request: &ManifestDryRunRequest,
         timeout: Duration,
@@ -755,7 +755,7 @@ impl ManifestSession {
     /// As [`Self::dry_run`].
     pub async fn apply(
         &self,
-        conn: &ClusterConnection,
+        conn: &Arc<ClusterConnection>,
         window_label: &str,
         request: &ManifestApplyRequest,
         timeout: Duration,
@@ -801,6 +801,12 @@ impl ManifestSession {
             Patched::Conflict(conflicts) => Ok(ApplyOutcome::Conflict { conflicts }),
             Patched::Invalid(causes) => Ok(ApplyOutcome::Invalid { causes }),
         }
+    }
+
+    /// RED stub — the real revoke lands with the ruling.
+    pub fn revoke(&self, ticket_id: &str) -> bool {
+        let _ = ticket_id;
+        false
     }
 
     /// Drop every ticket of a window (reload/destroy). Returns how many.
