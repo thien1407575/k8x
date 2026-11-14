@@ -132,3 +132,11 @@ pub(crate) fn base_command(cmd: &ShellCommand) -> portable_pty::CommandBuilder {
     builder.env("COLORTERM", "truecolor");
     builder
 }
+
+/// Absolute path of Windows PowerShell under `SystemRoot` (stub for the red commit).
+///
+/// # Errors
+/// Never in the stub.
+pub fn windows_powershell_path(_system_root: Option<&OsStr>) -> Result<PathBuf, K8xError> {
+    Ok(PathBuf::from("powershell.exe"))
+}
