@@ -1,17 +1,19 @@
 # EVD-cs-10b-pod-exec-1 — pod exec e2e trên cluster kind thật (k8x-test, kindest/node v1.33.12)
-# Captured: 2026-11-14 · Windows 11 · branch ai/oc/cs-10b-1-exec · HEAD 59b0258
-# KUBECONFIG=.tmp/kubeconfig (just kind-up); busybox:1.36 preloaded trong kind node (IfNotPresent).
+# Captured: 2026-11-14 · Windows 11 · branch ai/oc/cs-10b-2-ui · HEAD 41059d5
+# Re-capture for slice 10b-2 (UI) — bound to the final HEAD (prior capture was 59b0258 / 10b-1).
+# KUBECONFIG=.tmp/kubeconfig (just kind-up); busybox:1.36 IfNotPresent trong kind node.
 # 3 e2e: sh round trip + resize + exit code; bash thiếu ⇒ shellNotFound; pod thiếu ⇒ notFound.
+# Backend (10b-1) không đổi ở slice này; e2e xác nhận exec vẫn xanh trên HEAD UI cuối.
 
 $ just it "-E 'test(e2e_kind_exec)'"
-KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_exec)'
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.09s
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10ui/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_exec)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.83s
 ────────────
- Nextest run ID 25b98278-cf13-41ed-b19a-068f4b7039a6 with nextest profile: integration
-    Starting 3 tests across 64 binaries (577 tests skipped)
-        PASS [   0.177s] (1/3) k8x-kube::pod_exec e2e_kind_exec_missing_pod_is_not_found
-        PASS [   5.011s] (2/3) k8x-term::pod_exec e2e_kind_exec_bash_missing_reports_shell_not_found
-        PASS [   5.301s] (3/3) k8x-term::pod_exec e2e_kind_exec_sh_roundtrip_resize_and_exit_code
+ Nextest run ID 7462afcf-7c71-4ff0-bec0-6604f1f033d2 with nextest profile: integration
+    Starting 3 tests across 64 binaries (581 tests skipped)
+        PASS [   0.066s] (1/3) k8x-kube::pod_exec e2e_kind_exec_missing_pod_is_not_found
+        PASS [   2.086s] (2/3) k8x-term::pod_exec e2e_kind_exec_sh_roundtrip_resize_and_exit_code
+        PASS [   2.759s] (3/3) k8x-term::pod_exec e2e_kind_exec_bash_missing_reports_shell_not_found
 ────────────
-     Summary [   5.303s] 3 tests run: 3 passed, 577 skipped
+     Summary [   2.760s] 3 tests run: 3 passed, 581 skipped
 IT_EXIT=0

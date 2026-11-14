@@ -60,4 +60,4 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 - [ ] All 43 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
 - [ ] `security-reviewer` (Zone B) APPROVE on 10b-1; threat model §6 items T1–T7 checked; R1–R3 recorded.
 - [ ] PR from template: AI disclosure + Zone B/C + security checklist + evidence EVD-1/EVD-2 (EVD-3 deferred pre-demo).
-- [ ] New action → command id `resource.shell` + default key `s` (done in design §4.2).
+- [x] New action → command id `resource.shell` + default key `s` (done in design §4.2).

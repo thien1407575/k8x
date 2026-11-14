@@ -1,57 +1,68 @@
-# EVD-cs-10b-pod-exec-2 — just check + just ui-check + just guard (slice 10b-1)
-# Captured: 2026-11-14 · Windows 11 · branch ai/oc/cs-10b-1-exec · HEAD 59b0258
-# NOTE: ui-check vitest ĐỎ có chủ đích — 13 test của slice 10b-2 (design §5: 7 podExec
-# + 4 registry/keybindings + 2 merged tests evolved goto/cheatsheet). UI chưa implement;
-# tsc + eslint xanh, 1365 test UI hiện có xanh. EVD-3 (GUI video) deferred pre-demo.
+# EVD-cs-10b-pod-exec-2 — just check + just ui-check + just guard (slice 10b-2, UI)
+# Captured: 2026-11-14 · Windows 11 · branch ai/oc/cs-10b-2-ui · HEAD 41059d5
+# Re-capture for slice 10b-2 (UI) — bound to the final HEAD (prior capture was 59b0258 / 10b-1).
+# NOTE: ui-check vitest còn 1 test ĐỎ — acceptance test CS-08a cũ
+# `App.inspector.test.tsx:164` ("s / y / Shift+F show a not-available hint and open nothing")
+# pin hint "Shell (s) is not available yet", trong khi design §4.2 FROZEN nói rõ:
+# "App passes rowActions.shell, so the 'not available yet' hint disappears" (design.md:208).
+# Test là READ-ONLY và không nằm trong Allowed files 10b-2 → implementer KHÔNG được sửa;
+# cần spec-owner evolve test này (blocking spec issue). Toàn bộ test 10b-2 xanh:
+# podExec 8, PodExecPicker 8, TerminalView 13, registry 26, keybindings 20,
+# registry.goto 4, cheatsheet 6, App.terminal 6. tsc + eslint xanh; 1385/1386 test pass.
+# EVD-3 (GUI video) deferred pre-demo.
 
 $ just check
 cargo run -q -p k8x-app --bin k8x-bindings --locked
-bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app\../../ui/src/lib/bindings.ts
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10ui\crates\k8x-app\../../ui/src/lib/bindings.ts
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
     (clippy: toàn bộ workspace, -D warnings, không warning)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.60s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.98s
 cargo nextest run --workspace --locked
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 52s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.78s
 ────────────
- Nextest run ID 62774ca0-2d94-40ba-939f-010739097c80 with nextest profile: default
-    Starting 580 tests across 64 binaries
-    (… 580 test; trích các test pod_exec + test LEAK:)
+ Nextest run ID 53499c83-c283-41ea-aa36-dfd773d32399 with nextest profile: default
+    Starting 584 tests across 64 binaries
+    (… 584 test; trích 35 test pod_exec + test LEAK:)
     (LEAK là test CS-18b có sẵn — cố tình để child process của exec plugin sống sót; không liên quan CS-10b.)
-        LEAK [   0.704s] (212/580) k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error
-        PASS [   0.134s] (347/580) k8x-kube::pod_exec classify_missing_shell_as_shell_not_found
-        PASS [   0.126s] (348/580) k8x-kube::pod_exec classify_other_failures_never_echo_the_message
-        PASS [   0.132s] (349/580) k8x-kube::pod_exec classify_success_and_exit_codes
-        PASS [   0.127s] (350/580) k8x-kube::pod_exec e2e_kind_exec_missing_pod_is_not_found
-        PASS [   0.123s] (351/580) k8x-kube::pod_exec exec_target_accepts_valid_names
-        PASS [   0.138s] (352/580) k8x-kube::pod_exec exec_request_is_one_get_with_fixed_argv_tty_and_container
-        PASS [   0.113s] (353/580) k8x-kube::pod_exec exec_target_rejects_invalid_names_naming_the_field
-        PASS [   0.113s] (355/580) k8x-kube::pod_exec forbidden_with_unparseable_body_is_still_forbidden
-        PASS [   0.121s] (356/580) k8x-kube::pod_exec missing_pod_maps_to_not_found
-        PASS [   0.113s] (357/580) k8x-kube::pod_exec shell_argv_is_one_fixed_absolute_path
-        PASS [   0.112s] (358/580) k8x-kube::pod_exec shell_wire_is_sh_or_bash_only
-        PASS [   0.114s] (359/580) k8x-kube::pod_exec transport_errors_map_to_static_text
-        PASS [   0.330s] (368/580) k8x-kube::pod_exec forbidden_exec_maps_to_pods_exec_rbac_hint_without_retry
-        PASS [   0.434s] (379/580) k8x-kube::pod_exec hung_handshake_times_out_with_static_error
-        PASS [   0.137s] (543/580) k8x-term::pod_exec caps_are_enforced_before_connecting
-        PASS [   0.075s] (545/580) k8x-term::pod_exec close_window_and_close_cluster_close_only_their_sessions
-        PASS [   0.073s] (546/580) k8x-term::pod_exec connect_error_is_returned_once_and_frees_the_slot
-        PASS [   0.073s] (548/580) k8x-term::pod_exec e2e_kind_exec_bash_missing_reports_shell_not_found
-        PASS [   0.063s] (549/580) k8x-term::pod_exec e2e_kind_exec_sh_roundtrip_resize_and_exit_code
-        PASS [   0.070s] (550/580) k8x-term::pod_exec event_and_handle_wire_shapes
-        PASS [   0.069s] (552/580) k8x-term::pod_exec foreign_window_is_treated_like_an_unknown_id
-        PASS [   0.090s] (553/580) k8x-term::pod_exec exit_status_is_the_last_event_and_frees_the_slot
-        PASS [   0.075s] (554/580) k8x-term::pod_exec open_request_validation_names_the_field
-        PASS [   0.091s] (555/580) k8x-term::pod_exec open_connects_once_and_streams_output_with_seq_and_bytes
-        PASS [   0.086s] (556/580) k8x-term::pod_exec open_request_wire_shape_rejects_unknown_fields_and_shell_strings
-        PASS [   0.095s] (557/580) k8x-term::pod_exec resize_is_forwarded_to_the_remote_tty
-        PASS [   0.130s] (558/580) k8x-term::pod_exec stream_lost_without_status_reports_connection_lost
-        PASS [   0.095s] (559/580) k8x-term::pod_exec write_reaches_remote_stdin_and_oversized_write_is_rejected
-        PASS [   0.295s] (560/580) k8x-term::pod_exec close_aborts_and_nothing_is_delivered_afterwards
-        PASS [   0.176s] (563/580) k8x-term::pod_exec utf8_split_across_reads_is_reassembled
-        PASS [   0.430s] (569/580) k8x-term::pod_exec output_is_credit_gated_until_ack
+        LEAK [   0.696s] (212/584) k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error
+        PASS [   0.128s] (347/584) k8x-kube::pod_exec classify_missing_shell_as_shell_not_found
+        PASS [   0.125s] (348/584) k8x-kube::pod_exec classify_other_failures_never_echo_the_message
+        PASS [   0.120s] (349/584) k8x-kube::pod_exec classify_success_and_exit_codes
+        PASS [   0.130s] (350/584) k8x-kube::pod_exec e2e_kind_exec_missing_pod_is_not_found
+        PASS [   0.125s] (351/584) k8x-kube::pod_exec exec_target_accepts_valid_names
+        PASS [   0.134s] (352/584) k8x-kube::pod_exec exec_request_is_one_get_with_fixed_argv_tty_and_container
+        PASS [   0.116s] (353/584) k8x-kube::pod_exec exec_target_rejects_invalid_names_naming_the_field
+        PASS [   0.108s] (354/584) k8x-kube::pod_exec forbidden_with_unparseable_body_is_still_forbidden
+        PASS [   0.119s] (356/584) k8x-kube::pod_exec missing_pod_maps_to_not_found
+        PASS [   0.115s] (357/584) k8x-kube::pod_exec shell_argv_is_one_fixed_absolute_path
+        PASS [   0.116s] (358/584) k8x-kube::pod_exec shell_wire_is_sh_or_bash_only
+        PASS [   0.114s] (359/584) k8x-kube::pod_exec transport_errors_map_to_static_text
+        PASS [   0.327s] (372/584) k8x-kube::pod_exec forbidden_exec_maps_to_pods_exec_rbac_hint_without_retry
+        PASS [   0.427s] (381/584) k8x-kube::pod_exec hung_handshake_times_out_with_static_error
+        PASS [   0.147s] (543/584) k8x-term::pod_exec caps_are_enforced_before_connecting
+        PASS [   0.142s] (545/584) k8x-term::pod_exec close_window_and_close_cluster_close_only_their_sessions
+        PASS [   0.148s] (547/584) k8x-term::pod_exec connect_error_is_returned_once_and_frees_the_slot
+        PASS [   0.069s] (549/584) k8x-term::pod_exec e2e_kind_exec_bash_missing_reports_shell_not_found
+        PASS [   0.061s] (550/584) k8x-term::pod_exec e2e_kind_exec_sh_roundtrip_resize_and_exit_code
+        PASS [   0.058s] (551/584) k8x-term::pod_exec event_and_handle_wire_shapes
+        PASS [   0.063s] (552/584) k8x-term::pod_exec foreign_window_is_treated_like_an_unknown_id
+        PASS [   0.084s] (553/584) k8x-term::pod_exec exit_status_is_the_last_event_and_frees_the_slot
+        PASS [   0.261s] (554/584) k8x-term::pod_exec close_cluster_cancels_a_pending_open
+        PASS [   0.082s] (555/584) k8x-term::pod_exec non_matching_close_does_not_cancel_a_pending_open
+        PASS [   0.076s] (556/584) k8x-term::pod_exec open_request_validation_names_the_field
+        PASS [   0.093s] (557/584) k8x-term::pod_exec open_connects_once_and_streams_output_with_seq_and_bytes
+        PASS [   0.076s] (558/584) k8x-term::pod_exec open_request_wire_shape_rejects_unknown_fields_and_shell_strings
+        PASS [   0.278s] (559/584) k8x-term::pod_exec close_window_cancels_a_pending_open
+        PASS [   0.062s] (560/584) k8x-term::pod_exec resize_is_forwarded_to_the_remote_tty
+        PASS [   0.077s] (561/584) k8x-term::pod_exec stream_lost_without_status_reports_connection_lost
+        PASS [   0.360s] (562/584) k8x-term::pod_exec close_aborts_and_nothing_is_delivered_afterwards
+        PASS [   0.074s] (563/584) k8x-term::pod_exec write_reaches_remote_stdin_and_oversized_write_is_rejected
+        PASS [   0.140s] (566/584) k8x-term::pod_exec utf8_split_across_reads_is_reassembled
+        PASS [   0.405s] (575/584) k8x-term::pod_exec output_is_credit_gated_until_ack
+        PASS [   5.285s] (584/584) k8x-term::pod_exec write_queued_behind_a_stalled_write_is_bounded
 ────────────
-     Summary [  12.204s] 580 tests run: 580 passed (1 leaky), 0 skipped
+     Summary [  12.750s] 584 tests run: 584 passed (1 leaky), 0 skipped
 cargo deny check
     (… cargo deny: cây dependency đầy đủ trong log gốc; kết quả:)
 advisories ok, bans ok, licenses ok, sources ok
@@ -62,36 +73,39 @@ CHECK_EXIT=0
 $ just ui-check
 pnpm -C ui exec tsc --noEmit   # PASS (không lỗi type)
 pnpm -C ui lint                # PASS (eslint ., không lỗi)
-pnpm -C ui test --run          # vitest: 13 FAIL đều là test 10b-2 chờ implement (trích):
- FAIL  src/lib/commands/cheatsheet.test.ts > cheatSheet > adds the Table section only when the grid had focus
- FAIL  src/lib/commands/keybindings.test.ts > DEFAULT_KEYBINDINGS (frozen P1 table) > binds exactly the frozen chords
- FAIL  src/lib/commands/registry.goto.test.ts > catalog after CS-16b > adds no command and keeps switchContext the only agent-forbidden one
- FAIL  src/lib/commands/registry.test.ts > catalog (frozen shape) > the only mutating command is resource.shell (CS-10b planner edit, design §4.2)
- FAIL  src/lib/commands/registry.test.ts > catalog (frozen shape) > resource.shell: Resource, pod args, agent-forbidden, no CLI form (CS-10b)
- FAIL  src/lib/commands/registry.test.ts > catalog (frozen shape) > only switchContext and toggleTerminal are closed to agents (DECISIONS #34; CS-10a planner edit)
- FAIL  src/lib/terminal/podExec.test.ts > mock mode > rejects with POD_EXEC_NEEDS_DESKTOP and never calls IPC
- FAIL  src/lib/terminal/podExec.test.ts > tauri mode > sends exactly the 7 request keys, one Channel, and delivers early events in order
- FAIL  src/lib/terminal/podExec.test.ts > tauri mode > write / resize / ack / close use the session id; close is idempotent and cuts delivery
- FAIL  src/lib/terminal/podExec.test.ts > tauri mode > a typed IpcError (e.g. RBAC 403) is rethrown verbatim and nothing is delivered
- FAIL  src/lib/terminal/podExec.test.ts > pure helpers > toTerminalEvent maps onto the CS-10a reducer contract
- FAIL  src/lib/terminal/podExec.test.ts > pure helpers > execExitMessage explains non-normal endings
- FAIL  src/lib/terminal/podExec.test.ts > pure helpers > execContainers lists main containers only and picks the default
-⎯⎯⎯⎯⎯⎯ Failed Tests 13 ⎯⎯⎯⎯⎯⎯⎯
-⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯
- Test Files  5 failed | 147 passed (152)
-      Tests  13 failed | 1365 passed (1378)
-     Errors  1 error
+pnpm -C ui test --run          # vitest: 1 FAIL duy nhất — acceptance test CS-08a cũ (xem NOTE đầu file):
+ ✓ src/lib/terminal/podExec.test.ts (8 tests) 13ms
+ ✓ src/components/terminal/PodExecPicker.test.tsx (8 tests) 320ms
+ ✓ src/components/terminal/TerminalView.test.tsx (13 tests) 544ms
+ ✓ src/lib/commands/registry.test.ts (26 tests) 40ms
+ ✓ src/lib/commands/keybindings.test.ts (20 tests) 36ms
+ ✓ src/lib/commands/registry.goto.test.ts (4 tests) 21ms
+ ✓ src/lib/commands/cheatsheet.test.ts (6 tests) 11ms
+ ✓ src/App.terminal.test.tsx (6 tests) 1921ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  src/App.inspector.test.tsx > App — row keys + inspector (CS-08a) > s / y / Shift+F show a not-available hint and open nothing
+TestingLibraryElementError: Unable to find an element by: [data-testid="row-action-hint"]
+    164|     expect(screen.getByTestId("row-action-hint").textContent).toBe("Sh…
+       |                   ^
+    165|     press("y");
+    166|     expect(screen.getByTestId("row-action-hint").textContent).toBe("YA…
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+ Test Files  1 failed | 152 passed (153)
+      Tests  1 failed | 1385 passed (1386)
+   Duration  62.84s
+[ELIFECYCLE] Test failed. See above for more details.
+error: recipe `ui-check` failed on line 30 with exit code 1
 UICHECK_EXIT=1
 
-$ BASE_REF=ca8617a just guard
-bash scripts/ci/zone-guard.sh ca8617a
-zone-guard: branch=ai/oc/cs-10b-1-exec base=ca8617a changed=7 zoneA=0 zoneB=6
-  [B] crates/k8x-app/src/commands.rs
-  [B] crates/k8x-app/src/lib.rs
-  [B] crates/k8x-app/src/pod_exec.rs
-  [B] crates/k8x-app/src/state.rs
-  [B] crates/k8x-kube/src/exec.rs
-  [B] crates/k8x-term/src/pod_exec.rs
-bash scripts/ci/test-integrity.sh ca8617a
+# Phân tích FAIL duy nhất: test CS-08a (READ-ONLY) đòi hint "Shell (s) is not available yet"
+# khi bấm `s`; design §4.2 FROZEN của CS-10b yêu cầu App truyền rowActions.shell nên hint đó
+# biến mất. Hai contract mâu thuẫn; implementation làm đúng design. Không được sửa acceptance
+# test (00-rules + tasks.md) → escalate spec-owner. Đã chạy lại 2 lần: fail deterministic,
+# không phải flake (perf flake search.hardening.test.ts ở lần 1 đã xanh ở lần 2).
+
+$ BASE_REF=ff0bf85 just guard
+bash scripts/ci/zone-guard.sh ff0bf85
+zone-guard: branch=ai/oc/cs-10b-2-ui base=ff0bf85 changed=8 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh ff0bf85
 test-integrity: OK
 GUARD_EXIT=0
