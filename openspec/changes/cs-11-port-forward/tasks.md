@@ -70,9 +70,10 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 
 ## Definition of Done
 - [x] `feature.md` + `ui-ux.md` approved (`design-review.md`, SHA bound) before 11-1/11-2 code.
-- [ ] All 50 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
+- [x] All 50 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
+      (11-1: EVD-1/EVD-2; 11-2: EVD-4 — targeted 240/240, ui-check 1426/1426, check 619/619, e2e 3/3, guard zoneA=0 zoneB=0.)
 - [ ] `security-reviewer` (Zone B) APPROVE on 11-1; threat model §6 T1–T8 checked; R1–R5 recorded.
 - [ ] `security-reviewer` (Zone C) on 11-2 (no host field, copy of `127.0.0.1:<p>` only, agent-forbidden command).
 - [ ] PR from template: AI disclosure + Zone B/C + security checklist + evidence EVD-1/EVD-2 (EVD-3 deferred pre-demo, #32).
 - [x] New action → command id `resource.portForward` + default key `Shift+F` (design §4.2).
-- [ ] No new setting (none planned) — if one appears, JSON Schema entry required.
+- [x] No new setting (none planned) — if one appears, JSON Schema entry required.
