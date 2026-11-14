@@ -1,28 +1,32 @@
-# CS-06b-2c-2 — Filter kubectl lát 2c-2: autocomplete từ cache, view có tên, picker namespace multi-select
+# CS-06b-2c-2 — Security carry-overs (LOW-1/LOW-2), type scale + numeric columns, titlebar namespace picker
 
-> **Proposal-only** (just-in-time). Tách từ CS-06b-2c (2026-11-14 — 2c-1 = follow-up bảo mật 2b + resize/ẩn cột; xem `../cs-06b-2c-columns-autocomplete/proposal.md` §Split). Phụ thuộc: **CS-06b-2c-1** (`PodColumnState`, `Activity.columns`, route hardening).
+> **Scope re-cut (2026-11-14, planner).** The proposal-only draft of this slice (autocomplete from cache + named-view shape + namespace picker, ~25–30 tests) became too big once the 2c-1 security carry-overs and the folded-in `cs-ui-q2` were added (60 acceptance tests; the rule is ~45). This change keeps **security carry-overs + type scale / numeric columns + namespace picker**. **Autocomplete and the named-view shape move to the proposal-only follow-up [`../cs-06b-2c-3-autocomplete-views/`](../cs-06b-2c-3-autocomplete-views/proposal.md)**, which reuses the cache-only namespace helper added here. The change id stays (renaming would orphan `docs/vi/TASKS.md` and the 2c-1 references).
+> Depends on **CS-06b-2c-1** (merged on integration `cff0c61`). Supersedes `../cs-ui-q2-type-scale/proposal.md` (folded in).
 
 ## Why
 
-Phần nhập liệu còn lại của dòng CS-06b-2 (TASKS.md, ui-shell §5.3):
+1. **Security (cs-06b-2c-1 review `security-review.md`, carried findings).**
+   - LOW-1: `parseFilter` still accepts control / bidi characters typed or pasted by the user. The route codec refuses to encode such a filter (fails closed), but a pasted `-l` value with a newline must also never reach "Copy as kubectl", and — found while planning — a pasted selector whose parse fails makes `FilterBar` silently copy a **broader** (scope-only) command (verified: `appliedText = "-l app=a\u0007b"` copies `kubectl get pods --context … -n …` today).
+   - LOW-2: `bufferPending` bounds only upsert rows; delete-only/empty batches still grow `batches` while a subset run is opening.
+2. **cs-ui-q2 (deferred from cs-ui-q1).** Typography is ad hoc (only `body 13px`; 10 `text-[10px|11px]` literals); numeric columns have tabular numerals but are left-aligned.
+3. **UXR-12 GUI half.** 2a only offers `-n a,b` typed in the filter. A titlebar multi-select picker (with manual entry for users who cannot list namespaces, UXR-3) writes the same `-n a,b` through the same path (CLI-first).
 
-- **Autocomplete từ cache** — tên cột, cờ, namespace (từ hàng đang có + pin của các activity), key/value label (từ `entry.labels` chỉ khi đã bật `-L`/`--show-labels`) — **0 request mới**.
-- **Shape "view có tên"** (filter + sort + cột ẩn/độ rộng) — chỉ kiểu + serialize: filter qua `toRouteQuery` (bất biến CS-06b-1: **không bao giờ `appliedText`**) + param cột từ codec của `PodColumnState` (`normalizeColumnState` khi đọc lại); persist/ghim = CS-07.
-- **Picker namespace multi-select ở titlebar** (UXR-12 phần GUI; 2a chỉ có `-n a,b`), cho phép gõ tay tên ns khi không có quyền list (UXR-3); chọn ≥ 2 ns ⇒ ghi `-n a,b` vào filter (CLI-first, cùng đường 2a); chọn 1 ns giữ hành vi pin hiện tại.
+## Scope (Zone C only — no Rust, no IPC, no dependency, no new registry command)
 
-## Scope dự kiến (~25–30 test)
+- `parse.ts`: reject control/bidi (shared predicate + fixed message with the route codec), export `isValidNamespace`.
+- `liveMulti.ts`: additive batch-count cap on the pending buffer.
+- `FilterBar.tsx`: "Copy as kubectl" refuses when the applied text does not parse (no scope-only fallback).
+- `index.css` + five components: type-scale tokens, `body` on the base token, no ad-hoc `text-[Npx]`.
+- `PodsTable.tsx`, `ResourceTable.tsx`: right-aligned numeric columns (header + cells).
+- New: `lib/namespaces.ts` (cache-only list, manual entry, selection, `-n` AST), `lib/table/numeric.ts`, `components/NamespacePicker.tsx`; `App.tsx` wiring in the titlebar.
 
-- Zone **C**: module autocomplete mới (thuần), `FilterBar.tsx` (gợi ý, listbox ARIA), module view mới (kiểu + serialize/parse), titlebar ns picker, `App.tsx`.
-- **Trần bắt buộc chốt ở design** (mặc định đề xuất): gợi ý ≤ **8** mục/lần; nguồn ns ≤ **200** tên duy nhất (hàng cache + pin), mỗi tên ≤ 63 (DNS-1123, kiểm `isValidNamespace`); picker ≤ **6** ns được chọn (= trần `-n` 2a), danh sách hiển thị ≤ **200**, ô gõ tay ≤ 63 ký tự và phải hợp lệ DNS-1123; key label gợi ý ≤ **50**, value ≤ **50**/key; tên view ≤ **64** ký tự, chuỗi serialize ≤ 8192 + param cột ≤ 512.
-- **Agent:** không command mới dự kiến. Nếu thêm command (ví dụ `view.applyView`), design phải ghi rõ `agentAllowed` và **không** command nào nhận tham số cluster/context (DECISIONS #34).
+## Out of scope
 
-## Ngoài phạm vi (follow-up riêng)
+- Autocomplete, named-view shape → `cs-06b-2c-3-autocomplete-views` (proposal-only).
+- `labelKeys` allow-list on `WatchPodsRequest` (Zone B) and persistence of views/columns (CS-07, Zone A) — unchanged from the 2c proposal.
+- Any agent path to change the namespace list or the context (DECISIONS #34): the picker is a user surface; no new command id.
 
-- **Allow-list `labelKeys`** trên `WatchPodsRequest` khi chỉ có `-L` (security LOW review 2a) — field IPC additive + lọc ở `pod_labels` Rust ⇒ **Zone B**, cần `security-reviewer`; tách lát riêng để 2c giữ Zone C thuần.
-- Persist view / cột (CS-07, Zone A).
+## Resolved open questions (from the draft)
 
-## Câu hỏi mở (mặc định)
-
-1. Autocomplete key label khi chưa bật label — **không gợi ý** (không request thêm).
-2. Picker titlebar chọn ≥ 2 ns ghi `-n a,b` vào filter của tab hiện tại hay mở tab mới? — **tab hiện tại** (như gõ Enter).
-3. Gõ tay ns không có trong cache — **cho phép** nếu hợp lệ DNS-1123 (UXR-3: không có quyền list ns).
+- Picker with ≥ 2 names writes into the **current tab's** filter (like Enter), not a new tab.
+- Manual entry of a namespace that is not in the cache is **allowed** when it is DNS-1123 valid (UXR-3).
