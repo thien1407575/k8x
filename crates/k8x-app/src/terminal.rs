@@ -389,9 +389,41 @@ fn read_user_kubeconfig() -> Result<Kubeconfig, IpcError> {
         };
         IpcError::Config {
             path,
-            message: format!("cannot load kubeconfig: {err} — fix the file or unset KUBECONFIG, then retry"),
+            message: format!(
+                "cannot load kubeconfig: {} — fix the file or unset KUBECONFIG, then retry",
+                kubeconfig_load_reason(&err)
+            ),
         }
     })
+}
+
+/// Static, content-free reason for a kubeconfig load failure (MUST 9).
+///
+/// NEVER formats the error's `Display`: `KubeconfigError::Parse` wraps a
+/// `serde_saphyr::Error` built with the default options (`with_snippet: true`,
+/// `crop_radius: 64`), so its `Display` attaches a ~64-char snippet of the file
+/// around the parse error — that snippet can land on a token / client-key line
+/// and would leak credential material into the IPC error message. Every arm
+/// returns a fixed string; inner values (context names, io/parse errors) are
+/// deliberately dropped. The catch-all keeps this safe for cfg-gated variants
+/// (e.g. `ParseNoProxy`) and any future variant — still never the error itself.
+fn kubeconfig_load_reason(err: &KubeconfigError) -> &'static str {
+    match err {
+        KubeconfigError::Parse(_) => "the kubeconfig YAML is invalid",
+        KubeconfigError::ReadConfig(_, _) => "the kubeconfig file could not be read",
+        KubeconfigError::FindPath => "no kubeconfig path could be determined",
+        KubeconfigError::CurrentContextNotSet => "the kubeconfig has no current context set",
+        KubeconfigError::LoadContext(_) => "the current context could not be loaded",
+        KubeconfigError::LoadClusterOfContext(_) => "the current context's cluster could not be loaded",
+        KubeconfigError::MissingClusterUrl => "the selected cluster has no server URL",
+        KubeconfigError::LoadCertificateAuthority(_) => "the certificate authority could not be loaded",
+        KubeconfigError::LoadClientCertificate(_) => "the client certificate could not be loaded",
+        KubeconfigError::LoadClientKey(_) => "the client key could not be loaded",
+        KubeconfigError::ParseCertificates(_) => "the PEM certificates could not be parsed",
+        // KindMismatch / ApiVersionMismatch / ParseClusterUrl / ParseProxyUrl /
+        // ParseNoProxy (cfg-gated) — rare; a fixed generic reason, never content.
+        _ => "the kubeconfig could not be used",
+    }
 }
 
 /// Display form of the user's kubeconfig location (path only, never content).
