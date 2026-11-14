@@ -2595,7 +2595,7 @@ export default function App() {
       </div>
 
       {/* Statusbar (ui-ux §1.1): connection line · app version · mock chip. */}
-      <footer className="col-start-1 col-end-4 row-start-3 row-end-4 flex items-center gap-3 border-t border-border bg-bg2 px-3 py-1 text-[11px] text-muted">
+      <footer className="col-start-1 col-end-4 row-start-3 row-end-4 flex items-center gap-3 border-t border-border bg-bg2 px-3 py-1 text-xs text-muted">
         {connecting !== null && authWait !== null && authWait.shown ? (
           <span className="inline-flex items-center gap-1 text-warn">
             <Icon name="status-dot" className="shrink-0" />
@@ -2629,7 +2629,7 @@ export default function App() {
             <span className="text-border2">|</span>
             <span
               data-testid="mock-chip"
-              className="rounded-full border border-warn/40 bg-warn/10 px-2 py-0.5 text-[10px] text-warn"
+              className="rounded-full border border-warn/40 bg-warn/10 px-2 py-0.5 text-2xs text-warn"
             >
               mock data
             </span>

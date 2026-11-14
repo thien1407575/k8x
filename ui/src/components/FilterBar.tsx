@@ -222,7 +222,7 @@ export default function FilterBar({
             <span
               key={chip.key}
               data-testid="filter-chip"
-              className="inline-flex items-center gap-1 rounded-full border border-border2 bg-panel2 px-2 py-0.5 text-[11px]"
+              className="inline-flex items-center gap-1 rounded-full border border-border2 bg-panel2 px-2 py-0.5 text-xs"
               title={
                 chip.key === "sort" && appliedAst?.sort?.column === "restarts"
                   ? RESTARTS_SORT_NOTE
@@ -233,8 +233,8 @@ export default function FilterBar({
               <span
                 className={
                   chip.source === "server"
-                    ? "rounded bg-info/15 px-1 text-[10px] text-info"
-                    : "rounded bg-panel px-1 text-[10px] text-muted"
+                    ? "rounded bg-info/15 px-1 text-2xs text-info"
+                    : "rounded bg-panel px-1 text-2xs text-muted"
                 }
               >
                 {chip.source}

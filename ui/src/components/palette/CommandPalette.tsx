@@ -457,7 +457,7 @@ export default function CommandPalette({
                 {item.detail !== "" && (
                   <span
                     data-testid="palette-item-detail"
-                    className="mono ml-auto shrink-0 text-[10px] text-faint"
+                    className="mono ml-auto shrink-0 text-2xs text-faint"
                   >
                     {item.detail}
                   </span>
@@ -465,7 +465,7 @@ export default function CommandPalette({
                 {item.keybinding !== null && (
                   <kbd
                     data-testid="palette-item-keys"
-                    className={`mono shrink-0 rounded border border-border bg-bg2 px-1.5 py-0.5 text-[10px] text-muted ${item.detail === "" ? "ml-auto" : ""}`}
+                    className={`mono shrink-0 rounded border border-border bg-bg2 px-1.5 py-0.5 text-2xs text-muted ${item.detail === "" ? "ml-auto" : ""}`}
                   >
                     {item.keybinding}
                   </kbd>
@@ -476,7 +476,7 @@ export default function CommandPalette({
         </ul>
         <div
           data-testid="palette-hint"
-          className="border-t border-border px-3.5 py-1.5 text-[10px] text-faint"
+          className="border-t border-border px-3.5 py-1.5 text-2xs text-faint"
         >
           {"> commands · : jump · Esc close"}
         </div>

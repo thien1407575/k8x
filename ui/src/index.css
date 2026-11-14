@@ -24,6 +24,22 @@
   --color-info: #58a6ff;
   --color-prod: #ff6b6b;
   --color-ai: #bc8cff;
+
+  /* Type scale (cs-ui-q2 folded into CS-06b-2c-2, design.md D-4). Tailwind v4:
+     the `--text-*` namespace IS the font-size scale, so redefining `--text-xs`
+     / `--text-sm` resizes every existing `text-xs` / `text-sm` utility. Compact
+     density, ratio ~1.125 (accepted 1.10-1.20), unitless line-heights. Only
+     these five steps are (re)defined; larger Tailwind defaults stay. */
+  --text-2xs: 0.6425rem; /* 10.3px — replaces text-[10px] */
+  --text-2xs--line-height: 1.4;
+  --text-xs: 0.7225rem; /* 11.6px — replaces text-[11px] + existing text-xs */
+  --text-xs--line-height: 1.4;
+  --text-sm: 0.8125rem; /* 13px — the body size */
+  --text-sm--line-height: 1.45;
+  --text-base: 0.9141rem; /* 14.6px */
+  --text-base--line-height: 1.5;
+  --text-lg: 1.0283rem; /* 16.5px */
+  --text-lg--line-height: 1.5;
 }
 
 html,
@@ -38,7 +54,8 @@ body {
   color: var(--color-fg);
   font-family:
     -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  font-size: 13px;
+  /* cs-ui-q2 (CS-06b-2c-2 D-4): the body sits on the type scale's sm step. */
+  font-size: var(--text-sm);
   -webkit-font-smoothing: antialiased;
   /* cs-ui-q1 R1: content (pod names, messages, events) is selectable;
      only chrome is non-selectable (see the @layer base rule below). */
