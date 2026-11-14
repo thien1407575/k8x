@@ -1,0 +1,87 @@
+EVD-cs-10a-local-shell-4 — Fix round 1 (verifier VERDICT=FAIL → gates re-run green)
+==================================================================================
+Change: cs-10a-local-shell · Zone B (ai/oc/cs-10a-term) · 2026-11-14
+Base: b3fe2fd · Env: CARGO_TARGET_DIR=../.cargo-target CARGO_BUILD_JOBS=4 · Windows
+Fix commits: 4a41907 (k8x-app, MAJOR) + b45ca89 (k8x-term, MINOR)
+
+Verifier findings addressed (independent report, ../logs/cs-10a-local-shell.verify.log):
+
+[MAJOR] crates/k8x-app/src/terminal.rs — read_user_kubeconfig formatted `{err}`
+  (KubeconfigError Display) into the IPC error. Traced: kube-client 5.0.0
+  KubeconfigError::Parse(Box<serde_saphyr::Error>) ← config/file_config.rs:579
+  serde_saphyr::from_multiple(text) uses Options::default() (with_snippet: true,
+  crop_radius: 64) → Display renders a ~64-char snippet of the kubeconfig around
+  the parse error, which can land on a token / client-key line (MUST 9 leak).
+  FIX (4a41907): new kubeconfig_load_reason(&KubeconfigError) -> &'static str maps
+  every variant to a fixed, content-free reason; the message is
+  "cannot load kubeconfig: <static reason> — fix the file or unset KUBECONFIG,
+  then retry" with path only. `{err}` is never formatted. Verified against the
+  kube-client 5.0.0 enum (all 15 non-cfg variants covered; catch-all keeps the
+  cfg-gated ParseNoProxy / future variants static too). No test pins the old
+  string; k8x-app has no test target (autotests=false), so the fix is verified by
+  clippy -D warnings + code review (no `{err}`/`{other}` remains) + full suite.
+
+[MINOR] crates/k8x-term/src/session.rs — open() inserted into state.sessions only
+  AFTER spawning reader/pin/waiter. A shell that exits immediately lets
+  waiter_loop run sessions.remove + exited.insert before that insert → removal is
+  a no-op and the dead session leaks into the map forever (counts against the
+  per-process cap 16; pin_status still Some ⇒ holds a per-window cap-8 slot).
+  FIX (b45ca89): insert into state.sessions right after building the Session,
+  BEFORE any thread spawn, so the waiter's removal always wins. No fallible op
+  between insert and return, so no rollback needed. All 11 session tests pass.
+
+--- just check (exit 0) ---
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo nextest run --workspace --locked
+        PASS [   0.114s] (518/537) k8x-term::session build_command_sets_env_only_on_builder
+        PASS [   0.087s] (519/537) k8x-term::session e2e_kind_pin_current_context_minify_use_context_and_removal
+        PASS [   0.130s] (521/537) k8x-term::session open_rejects_bad_context_or_namespace_without_spawning
+        PASS [   0.187s] (523/537) k8x-term::session size_and_input_are_validated
+        PASS [   0.379s] (526/537) k8x-term::session ids_are_unique_and_pin_status_tracks_session
+        PASS [   0.357s] (528/537) k8x-term::session pty_sees_kubeconfig_with_overlay_first_and_app_env_unchanged
+        PASS [   0.440s] (529/537) k8x-term::session close_kills_shell_then_removes_overlay
+        PASS [   0.279s] (531/537) k8x-term::session write_reaches_shell_and_output_comes_back
+        PASS [   1.137s] (535/537) k8x-term::session deleting_overlay_is_reported_as_pin_lost
+        PASS [   2.434s] (536/537) k8x-term::session overlay_removed_only_after_shell_exit
+        PASS [   4.222s] (537/537) k8x-term::session reader_stops_without_ack_and_resumes_after_ack
+     Summary [  15.981s] 537 tests run: 537 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+(1 leaky = pre-existing auth_wait test; cargo-deny duplicate thiserror-impl warning pre-existing.)
+
+Bindings: just gen-types regenerated ui/src/lib/bindings.ts; git diff --exit-code => 0
+(no drift from [red]). Working-tree `M ui/src/lib/bindings.ts` is a phantom CRLF
+(git diff is empty); not committed.
+
+--- BASE_REF=b3fe2fd just guard (exit 0) ---
+bash scripts/ci/zone-guard.sh b3fe2fd
+zone-guard: branch=ai/oc/cs-10a-term base=b3fe2fd changed=12 zoneA=0 zoneB=8
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/state.rs
+  [B] crates/k8x-app/src/terminal.rs
+  [B] crates/k8x-term/src/pin.rs
+  [B] crates/k8x-term/src/session.rs
+  [B] crates/k8x-term/src/shell.rs
+  [B] crates/k8x-term/src/utf8.rs
+  [B] crates/k8x-term/src/wire.rs
+bash scripts/ci/test-integrity.sh b3fe2fd
+test-integrity: OK
+(No manifest finding — Cargo.toml / ui/package.json manifests already in base b3fe2fd.)
+
+--- just it "-E 'test(e2e_kind_pin)'" (exit 0) — MUST 8, kind k8x-test ---
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_pin)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.15s
+────────────
+ Nextest run ID c7ad3046-3679-40ac-a6e2-8a4eeacef8a5 with nextest profile: integration
+    Starting 1 test across 61 binaries (536 tests skipped)
+        PASS [   2.923s] (1/1) k8x-term::session e2e_kind_pin_current_context_minify_use_context_and_removal
+────────────
+     Summary [   2.925s] 1 test run: 1 passed, 536 skipped
+
+Scope note: fix round touches only Allowed files (crates/k8x-app/src/terminal.rs,
+crates/k8x-term/src/session.rs). No Zone A, no acceptance-test edit, no new
+dependency, no set_var/unsafe/unwrap/expect/panic added. `just ui-check` not
+required — committed diff does not touch ui/ (Zone C is a separate stacked branch).

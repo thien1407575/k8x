@@ -77,7 +77,8 @@ marketing the pin as isolation ("isolated", "sandboxed") anywhere in UI/docs; ot
 - [x] 7. `just it "-E 'test(e2e_kind_pin)'"` on kind (MUST 8) — log into evidence EVD-cs-10a-2
 - [ ] 8. `just check` · `just ui-check` · `BASE_REF=99c19c9 just guard` (Zone A only `crates/k8x-kube/src/kubeconfig/**` on `ai/cc/*`)
       Zone B part done: `just check` green (537/537) · `BASE_REF=b3fe2fd just guard` zoneA=0 / integrity OK
-      (evidence/EVD-cs-10a-local-shell-3.txt). `just ui-check` pending Zone C (`ai/oc/cs-10a-ui`).
+      (evidence/EVD-cs-10a-local-shell-3.txt; re-run after fix round 1 in EVD-cs-10a-local-shell-4.txt).
+      `just ui-check` pending Zone C (`ai/oc/cs-10a-ui`).
 - [ ] 9. `security-reviewer` on the full change (Zone A+B: pty env, IPC boundary, window scoping, credit) → MERGE-OK
 
 ## Zone B status (OpenCode, `ai/oc/cs-10a-term`)
@@ -88,7 +89,17 @@ KubeconfigError}` — `k8x-app` has no direct `kube` dependency and must call `K
 App-layer review items (feature.md B108): per-window cap 8 (re-checked after open), foreign/unknown ⇒ `notFound`,
 lazy store after one `sweep_dead_instances`, `stop_window_terminals` on PageLoad Started + Destroyed, sink
 self-heals a dead channel off-thread (never inline — the waiter delivers `Exit` through the same sink).
-Evidence: `evidence/EVD-cs-10a-local-shell-{1,2,3}.txt` (1 = screenshot deferred, DECISIONS #32 / Zone C).
+Evidence: `evidence/EVD-cs-10a-local-shell-{1,2,3,4}.txt` (1 = screenshot deferred, DECISIONS #32 / Zone C).
+
+Fix round 1 (independent verifier `VERDICT=FAIL` → fixed, gates re-run green): commits `4a41907` + `b45ca89`.
+- [MAJOR] `k8x-app/terminal.rs`: `read_user_kubeconfig` echoed `KubeconfigError` Display into the IPC error;
+  `Parse` carries a serde-saphyr snippet (~64 char of file content, can hit a token/client-key line — MUST 9).
+  Now `kubeconfig_load_reason` maps every variant to a static, content-free reason (path only); never `{err}`.
+- [MINOR] `k8x-term/session.rs`: `open` inserted into `state.sessions` after spawning threads → an immediately
+  exiting shell leaked a dead session into the map/caps. Now inserted before any thread spawn (waiter removal wins).
+Re-run: `just check` 537/537 (1 leaky pre-existing) · `BASE_REF=b3fe2fd just guard` zoneA=0 / integrity OK ·
+`just it "-E 'test(e2e_kind_pin)'"` 1 passed — all in `evidence/EVD-cs-10a-local-shell-4.txt`. Only Allowed files
+touched; no Zone A / test / dependency change. `just ui-check` still pending Zone C (`ai/oc/cs-10a-ui`).
 
 ## Verification
 
