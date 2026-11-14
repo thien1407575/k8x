@@ -224,6 +224,19 @@ pub fn overlay_base_dir(env: &OverlayDirEnv) -> Result<PathBuf, K8xError> {
     base.ok_or_else(|| K8xError::config("overlay", "no per-user directory available for terminal overlays"))
 }
 
+/// Verified per-user base directory (MUST 4, security review): see design.md
+/// §3.1 "Ruling". Stub — implemented in the green commit.
+///
+/// # Errors
+/// [`K8xError::Config`] when no safe per-user directory can be used.
+pub fn secure_overlay_base(env: &OverlayDirEnv, create: bool) -> Result<Option<PathBuf>, K8xError> {
+    let _ = (env, create);
+    Err(K8xError::config(
+        "overlay",
+        "secure_overlay_base is not implemented",
+    ))
+}
+
 /// True for symlinks and (on Windows) any reparse point (junction, ...).
 fn is_link_like(md: &Metadata) -> bool {
     if md.file_type().is_symlink() {
