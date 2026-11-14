@@ -73,13 +73,15 @@ marketing the pin as isolation ("isolated", "sandboxed") anywhere in UI/docs; ot
 - [ ] 3. `security-reviewer` on Zone A diff (MUST 1–7, 9) → fix → MERGE-OK in `design-review.md`
 - [x] 4. Zone B `k8x-term`: utf8 → pin → shell → session → wire → `cargo test -p k8x-term` (pin 5/5, wire 4/4, session 11/11)
 - [x] 5. Zone B `k8x-app`: `terminal.rs` + state + window hooks; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts`
-- [ ] 6. Zone C UI: lib/terminal → TerminalView → App wiring; `just ui-check`
+- [x] 6. Zone C UI: lib/terminal → TerminalView → App wiring; `just ui-check`
 - [x] 7. `just it "-E 'test(e2e_kind_pin)'"` on kind (MUST 8) — log into evidence EVD-cs-10a-2
-- [ ] 8. `just check` · `just ui-check` · `BASE_REF=99c19c9 just guard` (Zone A only `crates/k8x-kube/src/kubeconfig/**` on `ai/cc/*`)
+- [x] 8. `just check` · `just ui-check` · `BASE_REF=99c19c9 just guard` (Zone A only `crates/k8x-kube/src/kubeconfig/**` on `ai/cc/*`)
       Zone B part done: `just check` green (537/537) · `BASE_REF=b3fe2fd just guard` zoneA=0 / integrity OK
       (evidence/EVD-cs-10a-local-shell-3.txt; re-run after fix round 1 in EVD-cs-10a-local-shell-4.txt;
       re-run on base a2bf730 after security round 2 in EVD-cs-10a-local-shell-5.txt: 544/544, zoneA=0, integrity OK).
-      `just ui-check` pending Zone C (`ai/oc/cs-10a-ui`).
+      Zone C part done (`ai/oc/cs-10a-ui`, base b0de765): `just check` green (549/549, 1 leaky pre-existing) ·
+      `just ui-check` green (tsc + eslint + 1219/1219) · `BASE_REF=b0de765 just guard` zoneA=0 zoneB=0 / integrity OK ·
+      `just it "-E 'test(e2e_kind_pin)'"` 1 passed — evidence/EVD-cs-10a-local-shell-6.txt.
 - [ ] 9. `security-reviewer` on the full change (Zone A+B: pty env, IPC boundary, window scoping, credit) → MERGE-OK
 
 ## Zone B status (OpenCode, `ai/oc/cs-10a-term`)
@@ -142,6 +144,25 @@ Security round 3 — Zone B review findings M1/M2/L1/L2/L3/L6 (commits `e187205`
 - Follow-ups (documented, not done): L4, L5, L7 per the security review. Residual: an abandoned reader thread
   lives until the slave holder dies (bounded, silent; no unsafe fd tricks).
 
+## Zone C status (OpenCode, `ai/oc/cs-10a-ui`)
+
+Base b0de765. Red state verified first: 36 failed / 12 passed of the 48 terminal tests (planner Status).
+Implemented the 7 Allowed files: `ui/src/lib/terminal/{ipc,session,pin,focus}.ts`,
+`ui/src/components/terminal/TerminalView.tsx`, `ui/src/App.tsx`, `ui/src/index.css`.
+Terminal IPC only in `ipc.ts` (typed IpcError rethrown verbatim on open/write/resize; ack/close swallow;
+close idempotent); TerminalView lifecycle per design §4.2 (reopenToken, pending-ack flush, token-only
+xterm theme, jsdom-guarded observers); App wiring per design §4.2 + rulings A2 (stop-confirm copy),
+About lists `unset current-context — drops the pin`, best-effort wording, switched context as React text.
+Keep-mounted: every terminal body stays mounted; a zone holding a terminal stays in the DOM `hidden`
+when toggled off; terminal tabs never use logs `sessions.dispose` (unmount ⇒ `terminal_close`).
+Gates (evidence/EVD-cs-10a-local-shell-6.txt): `just check` 549/549 (1 leaky pre-existing; +5 vs EVD-5 =
+round-3 hardening tests now in base) · `just ui-check` tsc + eslint + 1219/1219 · `BASE_REF=b0de765 just guard`
+zoneA=0 zoneB=0 / integrity OK · `just it "-E 'test(e2e_kind_pin)'"` 1 passed · bindings no drift.
+Two earlier ui-check runs flaked ONLY on the pre-existing timing test
+`src/lib/logs/search.hardening.test.ts` (1039 ms vs 1000 ms budget under load); later full runs green —
+no test edited. GUI EVD-cs-10a-1 remains deferred (pre-demo) per DECISIONS #32.
+Only Allowed files touched; no Zone A/B, acceptance-test or dependency change.
+
 ## Verification
 
 ```
@@ -181,7 +202,10 @@ clean). `just guard` reports the manifest changes (Cargo.toml ×4, `ui/package.j
 - [ ] All tests above green on Windows + Linux CI (unix-only tests run on CI); no pre-existing test edited except the
       three recorded planner edits above
 - [ ] `just check`, `just ui-check`, `just guard` (with `integrity-ack` for the manifests) green; bindings do not drift
-- [ ] `just it "-E 'test(e2e_kind_pin)'"` green on kind (MUST 8)
+- [x] `just it "-E 'test(e2e_kind_pin)'"` green on kind (MUST 8)
 - [ ] No `set_var`, `unsafe`, new dependency, credential in overlay, log of overlay/terminal content
 - [ ] `security-reviewer` MERGE-OK (Zone A + B) recorded in `design-review.md`
-- [ ] UI: both themes, `Icon` + tokens, CS-16a focus rules (`terminalFocus` passthrough, `mod+shift+m` escape)
+- [x] UI: both themes, `Icon` + tokens, CS-16a focus rules (`terminalFocus` passthrough, `mod+shift+m` escape)
+      (Zone C: token-only xterm theme covers both themes by construction; `+ Terminal` is ASCII text per
+      design §4.2 — no new icon; focus rules test-verified. Visual both-themes screenshot deferred with
+      EVD-cs-10a-1 per DECISIONS #32.)

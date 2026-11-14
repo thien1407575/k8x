@@ -1,0 +1,109 @@
+EVD-cs-10a-local-shell-6 — Zone C (UI): implementation + all gates green
+========================================================================
+Change: cs-10a-local-shell · Zone C (ai/oc/cs-10a-ui) · 2026-11-14
+Base: b0de765 (Zone B security round 3 approved) · Commit: 9f5c66b [green] · Env: CARGO_TARGET_DIR=../.cargo-target
+CARGO_BUILD_JOBS=4 · Windows · kind cluster k8x-test (kindest/node:v1.33.12)
+
+Zone C scope (Allowed files only, 7 files):
+- ui/src/lib/terminal/{ipc,session,pin,focus}.ts — stub → implement (design §4).
+  ipc.ts is the ONLY module importing terminal IPC commands; open/write/resize rethrow
+  typed IpcError verbatim, ack/close swallow, close idempotent (cuts delivery
+  synchronously); wire normalization exit.code ?? null, namespace ?? null.
+- ui/src/components/terminal/TerminalView.tsx — design §4.2 lifecycle: effect keyed
+  [activity.id, clusterId, namespace, reopenToken]; Reopen bumps the token (cleanup
+  closes the old shell, disposes xterm); pending-ack flush for acks consumed before
+  open resolves; xterm theme built ONLY from --color-* tokens; mono font probed via
+  a temporary .mono span; ResizeObserver/MutationObserver guarded for jsdom.
+- ui/src/App.tsx — workbench.toggleTerminal (show + focus most recent terminal) /
+  workbench.focusMain handlers; terminalFocus = terminalFocusOf(target) in
+  whenContextOf (inputFocus = tableFocus = false when true); bottom-zone `+ Terminal`
+  button (text `+ Terminal`, aria-label "New terminal", data-testid terminal-new,
+  lowest unused N≥2 among same-pin tabs ⇒ `Terminal · N`, newTab: true); keep-mounted
+  rule (every terminal body stays mounted; a zone holding a terminal stays in the DOM
+  with `hidden` when toggled off); terminal tabs never go through logs sessions.dispose
+  (close/confirm closes the tab ⇒ unmount ⇒ terminal_close). Stop-confirm copy per
+  design-review ruling A2: aria-label "Stop terminal", heading "Stop this terminal?",
+  body "Closing this tab stops the shell in <activityTitle>." About copy lists
+  `unset current-context — drops the pin`; best-effort wording everywhere; switched
+  context rendered as React text only (untrusted read-back).
+- ui/src/index.css — .terminal-view layout only; no hex outside tokens.
+
+Red state verified before implementing: 36 failed / 12 passed of the 48 terminal
+tests (matches planner Status). After implementation: terminal lib 24/24,
+TerminalView 10/10, App.terminal 6/6, registry.terminal 8/8; full suite green below.
+
+--- just check (exit 0) ---
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10ui\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check                      (no output = clean)
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.34s
+cargo nextest run --workspace --locked
+     Summary [  12.898s] 549 tests run: 549 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+EXIT=0
+Count note: 549 = 544 (EVD-5, base a2bf730) + 5 Windows-run tests added by security
+round 3 [red] e187205 (hardening.rs ×5); the 6th (background_job_holding_pty…) is
+#[cfg(unix)] and runs on Linux CI. The 1 leaky test is pre-existing.
+Bindings: `git diff --exit-code ui/src/lib/bindings.ts` → exit 0 (no drift; gen-types
+re-ran inside check).
+
+--- just ui-check (exit 0) ---
+pnpm -C ui exec tsc --noEmit                 (no output = clean)
+pnpm -C ui lint  →  eslint .                 (no output = clean)
+pnpm -C ui test --run  →  vitest --run
+ Test Files  124 passed (124)
+      Tests  1219 passed (1219)
+   Duration  63.98s
+EXIT=0
+Flake note (honest record): two EARLIER full `just ui-check` runs failed ONLY on the
+pre-existing load-flaky timing test src/lib/logs/search.hardening.test.ts ("worst-case
+two-quantifier patterns on 16 KiB lines finish quickly", ~1039 ms vs 1000 ms budget
+under parallel load). It passed isolated and in every later full run, including the
+final run above. No test was edited, skipped or weakened (test-integrity OK below).
+
+--- BASE_REF=b0de765 just guard (exit 0, pre-commit) ---
+bash scripts/ci/zone-guard.sh b0de765
+zone-guard: branch=ai/oc/cs-10a-ui base=b0de765 changed=0 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh b0de765
+test-integrity: OK
+EXIT=0
+(Post-commit re-run after [green] commit 9f5c66b:)
+--- BASE_REF=b0de765 just guard (exit 0, post-commit) ---
+bash scripts/ci/zone-guard.sh b0de765
+zone-guard: branch=ai/oc/cs-10a-ui base=b0de765 changed=7 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh b0de765
+test-integrity: OK
+EXIT=0
+(All 7 changed files are Zone C Allowed files; no manifest finding — the [red]
+manifests are already in base b0de765. integrity-ack vs origin/main remains a
+merge-time human gate.)
+
+--- just it "-E 'test(e2e_kind_pin)'" (exit 0) — MUST 8, kind k8x-test ---
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10ui/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_pin)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.95s
+────────────
+ Nextest run ID 5f452b75-7e25-4df7-a8f9-ed654cefccf9 with nextest profile: integration
+    Starting 1 test across 62 binaries (548 tests skipped)
+        PASS [   2.545s] (1/1) k8x-term::session e2e_kind_pin_current_context_minify_use_context_and_removal
+────────────
+     Summary [   2.546s] 1 test run: 1 passed, 548 skipped
+EXIT=0
+(.tmp/kubeconfig regenerated via `kind get kubeconfig --name k8x-test` — the cluster
+itself was untouched, up 42 h; `kubectl get nodes` → k8x-test-control-plane Ready.)
+
+--- GUI evidence ---
+EVD-cs-10a-1 (screenshot, bottom terminal in both themes with current-context =
+pinned context): deferred (pre-demo) per DECISIONS #32 — same status as
+EVD-cs-10a-local-shell-1; to be captured before the first demo / any PR to main.
+Terminal theming is token-derived only (--color-*), so both themes are covered by
+construction; focus rules covered by focus/keybindings/App.terminal tests.
+
+Scope note: only the 7 Zone C Allowed files touched (plus this evidence + tasks.md
+ticks). No Zone A / Zone B / acceptance-test / dependency change; no eslint-disable,
+no dangerouslySetInnerHTML, no hex outside tokens, no "isolat"/"sandbox" marketing
+copy (pin.test.ts enforces); terminal IPC only in ipc.ts; xterm-only output.
+DoD: step 6 + step 8 (Zone C part) ticked; DoD `just it` box ticked. Remaining DoD
+boxes stay open for Linux CI / merge-time integrity-ack on the [red] manifests /
+final security-reviewer MERGE-OK (step 9).
