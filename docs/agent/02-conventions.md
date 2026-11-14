@@ -7,7 +7,7 @@ Config dir name: `k8x`. AI features: off by default, opt-in; no default provider
 
 | Layer | Choice | ADR |
 |---|---|---|
-| K8s client | `kube` 5.x + `k8s-openapi` 0.29 (matched versions) | 002 |
+| K8s client | `kube` 5.x (features `runtime`, `ws` — `ws` for pod exec, DECISIONS #37) + `k8s-openapi` 0.29 (matched versions) | 002, DECISIONS #37 |
 | Watch/cache | `kube_runtime` watcher + reflector, demand-driven per open view | 003 |
 | MCP | `rmcp` 3.9+ (stdio + Streamable HTTP), spec 2026-07-28 | 004/006 |
 | ACP | `agent-client-protocol` 5.x (official crate) | 006 |

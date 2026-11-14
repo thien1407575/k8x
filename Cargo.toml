@@ -23,7 +23,7 @@ jsonc-parser = { version = "0.34.0", features = ["serde"] }
 # Kubernetes client (ADR-002; added by CS-01, pre-approved).
 # default features = client + rustls-tls + ring; `runtime` (CS-03, ADR-003)
 # adds kube-runtime (watcher/reflector — relist on 410 Gone + backoff).
-kube = { version = "5.0.0", features = ["runtime"] }
+kube = { version = "5.0.0", features = ["runtime", "ws"] }
 # Stream combinators for watcher pipelines (CS-03, pre-approved in design.md).
 futures = "0.3"
 # Capped 4xx/5xx error-body reads via kube `Client::send` (CS-H1c 6A;
