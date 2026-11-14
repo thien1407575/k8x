@@ -229,6 +229,13 @@ Total 43 tests (≤ 50).
   incl. `resource.shell` and 3 agent-forbidden. Reason: the new command is the 21st id and is `agentAllowed:false`.
 - `ui/src/lib/commands/cheatsheet.test.ts` (Table section frozen as `/ Esc R Enter D L`) — evolved to add the
   `S` / `Shell` row last (order = keybinding declaration order, `cheatsheet.ts`). Reason: new `s` → `resource.shell` binding when `tableFocus`.
+- `ui/src/App.inspector.test.tsx` (CS-08a freeze: "s / y / Shift+F show a not-available hint and open nothing") —
+  evolved to "y / Shift+F show a not-available hint and open nothing": the `s` keypress and the
+  "Shell (s) is not available yet" assertion are removed; `y`/Shift+F assertions unchanged. Reason: §4.2 freezes
+  that App passes `rowActions.shell`, so the `s` hint disappears; the new behaviour is pinned by the 10b-2 tests
+  (podExec/PodExecPicker/registry). Round-2 verifier BLOCKER (2026-11-14). Ruled by the spec owner (Claude) in the commit that
+  adds this entry; the edit was drafted by the implementer (which must not edit tests) and adopted after review. `PodsTable.select.test.tsx` is unaffected (it renders
+  PodsTable without a `shell` action, so the hint still shows there).
 
 e2e run: `just it "-E 'test(e2e_kind_exec)'"` (busybox:1.36, `IfNotPresent` — NOT preloaded on kind: pulled on first use, network required for e2e; per-test
 namespace `k8x-e2e-exec-*`, deleted with `--wait=false`).

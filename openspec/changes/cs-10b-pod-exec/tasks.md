@@ -32,6 +32,8 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 - `ui/src/lib/commands/keybindings.ts` — add the `s` → `resource.shell` view binding.
 - `ui/src/lib/commands/registry.goto.test.ts` + `ui/src/lib/commands/cheatsheet.test.ts` — ALREADY evolved by the
   spec-owner ruling (21 ids / 3 agent-forbidden; Table section + `S`/`Shell`); read-only for implementers.
+- `ui/src/App.inspector.test.tsx` — ALREADY evolved by the spec-owner ruling (round-2 BLOCKER: `s` hint assertion
+  removed, `y`/Shift+F kept — design §4.2/§5); read-only for implementers.
 - `ui/src/components/terminal/TerminalView.tsx` — accept a pod-exec session (via `toTerminalEvent`), no pin banner
   for exec; behaviour per approved `ui-ux.md`.
 - `ui/src/components/terminal/PodExecPicker.tsx` (new) + `PodExecPicker.test.tsx` (new, implementer tests) —
@@ -58,6 +60,6 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 - [x] Q1 approved and applied (3ef8933); `cargo deny check` green.
 - [x] `feature.md` + `ui-ux.md` approved (`design-review.md`, SHA bound) before 10b-2 code.
 - [ ] All 43 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
-- [ ] `security-reviewer` (Zone B) APPROVE on 10b-1; threat model §6 items T1–T7 checked; R1–R3 recorded.
+- [x] `security-reviewer` (Zone B) APPROVE on 10b-1 (round 2, ff0bf85 — security-review-zone-b.md); threat model §6 items T1–T7 checked; R1–R3 recorded.
 - [ ] PR from template: AI disclosure + Zone B/C + security checklist + evidence EVD-1/EVD-2 (EVD-3 deferred pre-demo).
 - [x] New action → command id `resource.shell` + default key `s` (done in design §4.2).
