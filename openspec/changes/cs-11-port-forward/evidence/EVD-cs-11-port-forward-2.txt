@@ -1,0 +1,102 @@
+# EVD-cs-11-port-forward-2 — just check + just ui-check + just guard (slice 11-1, Zone B backend + IPC)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-11-1-port-forward · HEAD 9335ebc
+# NOTE: ui-check vitest ĐỎ có chủ đích — 15 test của slice 11-2 (8 portForward + 3 registry
+# + 1 registry.goto + 1 keybindings + 1 cheatsheet + 1 App.inspector; design §5). UI chưa implement;
+# tsc + eslint xanh, 1381 test UI hiện có xanh. 1 unhandled error bắt nguồn từ stub
+# portForward.ts (throw NOT_IMPLEMENTED) — hết ở 11-2. EVD-3 (GUI video) deferred pre-demo (#32).
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.29s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.82s
+────────────
+ Nextest run ID f945fd82-53a9-4b4f-93ca-c736298e4d4b with nextest profile: default
+    Starting 618 tests across 66 binaries
+    (… 618 test; trích 34 test port_forward + test LEAK:)
+    (LEAK là test CS-18b có sẵn — cố tình để child process của exec plugin sống sót; không liên quan CS-11.)
+        LEAK [   0.710s] (205/618) k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error
+        PASS [   0.213s] (468/618) k8x-kube::port_forward e2e_kind_port_forward_preflight_missing_pod_is_not_found
+        PASS [   0.206s] (470/618) k8x-kube::port_forward local_port_is_ephemeral_or_unprivileged
+        PASS [   0.202s] (471/618) k8x-kube::port_forward open_forbidden_maps_to_portforward_rbac_hint
+        PASS [   0.201s] (472/618) k8x-kube::port_forward open_missing_pod_maps_to_not_found
+        PASS [   0.186s] (473/618) k8x-kube::port_forward preflight_allowed_passes_with_exactly_two_requests
+        PASS [   0.132s] (474/618) k8x-kube::port_forward preflight_missing_pod_is_not_found_after_one_request
+        PASS [   0.136s] (475/618) k8x-kube::port_forward preflight_pod_not_running_is_refused
+        PASS [   0.137s] (476/618) k8x-kube::port_forward preflight_ssar_denied_is_forbidden_with_portforward_hint
+        PASS [   0.122s] (477/618) k8x-kube::port_forward preflight_ssar_failure_fails_open
+        PASS [   0.120s] (478/618) k8x-kube::port_forward target_accepts_valid_names_and_ports
+        PASS [   0.132s] (479/618) k8x-kube::port_forward target_rejects_invalid_values_naming_the_field
+        PASS [   0.117s] (480/618) k8x-kube::port_forward transport_errors_map_to_static_text
+        PASS [   0.173s] (482/618) k8x-kube::port_forward_session bytes_round_trip_and_are_counted
+        PASS [   0.392s] (483/618) k8x-kube::port_forward open_request_is_one_get_for_only_the_remote_port
+        PASS [   0.209s] (484/618) k8x-kube::port_forward_session close_cluster_ends_forwards_with_cluster_disconnected
+        PASS [   0.181s] (485/618) k8x-kube::port_forward_session connection_caps_reject_excess_without_a_handshake
+        PASS [   0.178s] (486/618) k8x-kube::port_forward_session connection_error_closes_only_that_connection
+        PASS [   0.178s] (487/618) k8x-kube::port_forward_session e2e_kind_port_forward_http_round_trip
+        PASS [   0.231s] (488/618) k8x-kube::port_forward_session close_window_and_close_cluster_cancel_pending_starts
+        PASS [   0.179s] (489/618) k8x-kube::port_forward_session e2e_kind_port_forward_pod_deleted_ends_forward
+        PASS [   0.190s] (490/618) k8x-kube::port_forward_session each_tcp_connection_opens_its_own_stream
+        PASS [   0.180s] (491/618) k8x-kube::port_forward_session foreign_window_is_treated_as_unknown
+        PASS [   0.145s] (492/618) k8x-kube::port_forward_session forward_caps_per_window_and_process
+        PASS [   0.298s] (493/618) k8x-kube::port_forward_session close_window_stops_only_that_window_without_events
+        PASS [   0.177s] (494/618) k8x-kube::port_forward_session info_and_event_wire_shape
+        PASS [   0.221s] (495/618) k8x-kube::port_forward_session handshake_forbidden_ends_the_forward_with_forbidden
+        PASS [   0.187s] (496/618) k8x-kube::port_forward_session local_port_in_use_is_refused_before_any_request
+        PASS [   0.224s] (497/618) k8x-kube::port_forward_session handshake_not_found_ends_the_forward_with_pod_not_found
+        PASS [   0.192s] (498/618) k8x-kube::port_forward_session preflight_failure_releases_the_listener_and_slot
+        PASS [   0.199s] (499/618) k8x-kube::port_forward_session start_binds_loopback_and_reports_the_bound_port
+        PASS [   0.185s] (500/618) k8x-kube::port_forward_session start_request_wire_shape_and_validation
+        PASS [   0.823s] (504/618) k8x-kube::port_forward hung_preflight_and_handshake_time_out_with_static_error
+        PASS [   0.308s] (506/618) k8x-kube::port_forward_session stop_closes_listener_aborts_streams_and_is_idempotent
+        PASS [   0.486s] (513/618) k8x-kube::port_forward_session idle_connection_is_closed_and_its_stream_aborted
+────────────
+     Summary [  14.479s] 618 tests run: 618 passed (1 leaky), 0 skipped
+cargo deny check
+    (… cargo deny: cây dependency đầy đủ trong log gốc; warning[duplicate] là có sẵn từ trước
+    (windows-targets/winnow/winreg/base64 qua tauri/jni vs ring) — không phải thay đổi của CS-11; kết quả:)
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+
+# gen-types: bindings.ts không đổi shape (git diff --ignore-cr-at-eol rỗng) — chỉ CR noise, đã restore.
+# Cargo.lock không đổi (git status sạch sau check).
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit   # PASS (không lỗi type)
+pnpm -C ui lint                # PASS (eslint ., không lỗi)
+pnpm -C ui test --run          # vitest: 15 FAIL đều là test 11-2 chờ implement (trích):
+ FAIL  src/App.inspector.test.tsx > App — row keys + inspector (CS-08a) > Shift+F opens the port-forward dialog for the selected pod
+ FAIL  src/lib/commands/cheatsheet.test.ts > cheatSheet > adds the Table section only when the grid had focus
+ FAIL  src/lib/commands/keybindings.test.ts > DEFAULT_KEYBINDINGS (frozen P1 table) > binds exactly the frozen chords
+ FAIL  src/lib/commands/registry.goto.test.ts > catalog after CS-16b > adds no command and keeps switchContext the only agent-forbidden one
+ FAIL  src/lib/commands/registry.test.ts > catalog (frozen shape) > the only mutating commands are resource.shell and resource.portForward (CS-10b/CS-11 planner edits)
+ FAIL  src/lib/commands/registry.test.ts > catalog (frozen shape) > resource.portForward: Resource, pod args, mutating, agent-forbidden, no CLI form (CS-11)
+ FAIL  src/lib/commands/registry.test.ts > catalog (frozen shape) > only switchContext and toggleTerminal are closed to agents (DECISIONS #34; CS-10a planner edit)
+ FAIL  src/lib/portForward/portForward.test.ts > mock mode > start rejects with PORT_FORWARD_NEEDS_DESKTOP, list is empty, no IPC
+ FAIL  src/lib/portForward/portForward.test.ts > tauri mode > sends exactly the 5 request keys and one Channel; delivers the ended reason
+ FAIL  src/lib/portForward/portForward.test.ts > tauri mode > stop is idempotent, never rejects, and cuts event delivery
+ FAIL  src/lib/portForward/portForward.test.ts > tauri mode > a typed IpcError (port in use, RBAC) is rethrown verbatim and nothing is delivered
+ FAIL  src/lib/portForward/portForward.test.ts > tauri mode > listPortForwards returns the window's forwards; a typed error is rethrown
+ FAIL  src/lib/portForward/portForward.test.ts > pure helpers > parses local and remote ports
+ FAIL  src/lib/portForward/portForward.test.ts > pure helpers > declaredPorts offers TCP ports of main containers in spec order
+ FAIL  src/lib/portForward/portForward.test.ts > pure helpers > address, ended messages and badge label
+ Test Files  6 failed | 148 passed (154)
+      Tests  15 failed | 1381 passed (1396)
+     Errors  1 error
+UICHECK_EXIT=1
+
+$ BASE_REF=cda745d just guard
+bash scripts/ci/zone-guard.sh cda745d
+zone-guard: branch=ai/oc/cs-11-1-port-forward base=cda745d changed=7 zoneA=0 zoneB=6
+  [B] crates/k8x-app/src/commands.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/port_forward.rs
+  [B] crates/k8x-app/src/state.rs
+  [B] crates/k8x-kube/src/port_forward.rs
+  [B] crates/k8x-kube/src/port_forward_session.rs
+bash scripts/ci/test-integrity.sh cda745d
+test-integrity: OK
+GUARD_EXIT=0

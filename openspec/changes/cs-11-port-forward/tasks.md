@@ -6,10 +6,11 @@
 > `design.md` are FROZEN. Acceptance tests are READ-ONLY. Escalate (Sonnet) after 2 CI failures.
 
 ## Before any code
-- [ ] Designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md` from this design + the committed tests;
+- [x] Designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md` from this design + the committed tests;
       Claude writes `design-review.md` (`VERDICT: APPROVED` + `Reviewed-Commit`).
-- [ ] Maintainer: Q1 (DECISIONS #35 wording, design D1) and Q2 (caps) — non-blocking for 11-1 code; the
+- [x] Maintainer: Q1 (DECISIONS #35 wording, design D1) and Q2 (caps) — non-blocking for 11-1 code; the
       DECISIONS edit + `docs/agent/` mirror are spec-owner work, not the implementer's.
+      (Q1 applied in cda745d; Q2 ruled in design-review.md — caps 16/32 connections, 8/16 forwards, idle 15 min.)
 
 ## Allowed files — 11-1 (Zone B)
 - `crates/k8x-kube/src/port_forward.rs` — stub → implement (design §3.1); private helpers in the same file only
@@ -68,7 +69,7 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 - `port_forward_*` must not be wired to any MCP/ACP/agent path; `resource.portForward` stays `agentAllowed:false`.
 
 ## Definition of Done
-- [ ] `feature.md` + `ui-ux.md` approved (`design-review.md`, SHA bound) before 11-1/11-2 code.
+- [x] `feature.md` + `ui-ux.md` approved (`design-review.md`, SHA bound) before 11-1/11-2 code.
 - [ ] All 50 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
 - [ ] `security-reviewer` (Zone B) APPROVE on 11-1; threat model §6 T1–T8 checked; R1–R5 recorded.
 - [ ] `security-reviewer` (Zone C) on 11-2 (no host field, copy of `127.0.0.1:<p>` only, agent-forbidden command).
