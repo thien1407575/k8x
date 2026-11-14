@@ -17,8 +17,15 @@
  * The checked set is ordered (checking order = apply order) and resets from
  * `selected` on every open. Esc inside the panel closes without applying and
  * returns focus to the trigger.
+ *
+ * CS-06b-2c-3 (D-4, CS-20 gate): `selected` is a prop and therefore UNTRUSTED
+ * — the seeded checked set is re-validated on every open (isValidNamespace,
+ * de-duplicated, first MAX_PICKER_SELECTION, order kept). Invalid seeded
+ * names are never rendered as options and never reach onApply. The trigger
+ * label behaviour is unchanged.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { isValidNamespace } from "../lib/filter/parse";
 import {
   MAX_NAMESPACE_SOURCES,
   MAX_PICKER_SELECTION,
@@ -43,6 +50,19 @@ const EMPTY_LIST_HINT = "No namespaces loaded yet — type a namespace name.";
 /** R3: Apply-disabled reason shown as a title. */
 const APPLY_DISABLED_TITLE = "Select at least one namespace";
 
+/**
+ * CS-06b-2c-3 (D-4): re-validate the UNTRUSTED `selected` seed — valid
+ * DNS-1123 names only, de-duplicated, first MAX_PICKER_SELECTION, order kept.
+ */
+function seedSelection(selected: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const ns of selected) {
+    if (out.length >= MAX_PICKER_SELECTION) break;
+    if (isValidNamespace(ns) && !out.includes(ns)) out.push(ns);
+  }
+  return out;
+}
+
 export default function NamespacePicker({
   available,
   selected,
@@ -51,9 +71,10 @@ export default function NamespacePicker({
 }: NamespacePickerProps) {
   const disabled = disabledReason != null;
   const [open, setOpen] = useState(false);
-  // Ordered checked set (checking order = apply order). Reset from `selected`
-  // on every open so a dismissed panel never leaks its edits into the next one.
-  const [checked, setChecked] = useState<readonly string[]>(selected);
+  // Ordered checked set (checking order = apply order). Reset from the
+  // RE-VALIDATED `selected` seed on every open so a dismissed panel never
+  // leaks its edits into the next one (CS-06b-2c-3 D-4).
+  const [checked, setChecked] = useState<readonly string[]>(() => seedSelection(selected));
   // Names typed in during THIS open, so they appear as checked options even
   // though they are not in the cache-only `available` list.
   const [manualAdded, setManualAdded] = useState<readonly string[]>([]);
@@ -80,11 +101,13 @@ export default function NamespacePicker({
     else manualRef.current?.focus();
   }, [open]);
 
-  // Options = available ∪ selected ∪ manually-added, de-duplicated in that
-  // order, capped at MAX_NAMESPACE_SOURCES (text only — never raw HTML).
+  // Options = available ∪ re-validated seed ∪ manually-added, de-duplicated
+  // in that order, capped at MAX_NAMESPACE_SOURCES (text only — never raw
+  // HTML). Invalid seeded names never render (CS-06b-2c-3 D-4).
+  const seed = seedSelection(selected);
   const seen = new Set<string>();
   const optionNames: string[] = [];
-  for (const ns of [...available, ...selected, ...manualAdded]) {
+  for (const ns of [...available, ...seed, ...manualAdded]) {
     if (!seen.has(ns)) {
       seen.add(ns);
       optionNames.push(ns);
@@ -97,7 +120,7 @@ export default function NamespacePicker({
 
   function openPanel() {
     if (disabled) return;
-    setChecked([...selected]);
+    setChecked(seedSelection(selected));
     setManualAdded([]);
     setManualText("");
     setManualError(null);
