@@ -15,10 +15,13 @@ import type { SuggestSources } from "../lib/filter/autocomplete";
 const NS = ["checkout", "kube-system", "payments"];
 const sources = (namespaces: readonly string[] = NS): SuggestSources => ({ namespaces, labels: null });
 
-function setup(getSources: (() => SuggestSources) | undefined = () => sources()) {
+// `null` = render WITHOUT the prop (an `undefined` argument would pick up the default — ruling, escalation 2026-11-14).
+function setup(getSources: (() => SuggestSources) | null = () => sources()) {
   const onApply = vi.fn();
   const onClear = vi.fn();
-  render(<FilterBar appliedText="" onApply={onApply} onClear={onClear} getSuggestionSources={getSources} />);
+  render(
+    <FilterBar appliedText="" onApply={onApply} onClear={onClear} getSuggestionSources={getSources ?? undefined} />,
+  );
   const input = screen.getByTestId("filter-input") as HTMLInputElement;
   const type = (text: string) => fireEvent.change(input, { target: { value: text } });
   return { onApply, onClear, input, type };
@@ -30,7 +33,7 @@ const selectedIndex = () => options().findIndex((o) => o.getAttribute("aria-sele
 
 describe("FilterBar — autocomplete", () => {
   it("without `getSuggestionSources` nothing changes: still a plain textbox, no listbox while typing", () => {
-    const { input, type } = setup(undefined);
+    const { input, type } = setup(null);
     type("sta");
     expect(input.getAttribute("role")).toBeNull();
     expect(screen.queryByTestId("filter-suggestions")).toBeNull();
