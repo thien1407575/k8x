@@ -4,6 +4,9 @@
 # design gate 67c308d = design-review.md VERDICT: APPROVED, Reviewed-Commit 5d1ea31, rulings R1–R5).
 # Zone C only: no Rust/IPC/dependency change; bindings.ts content unchanged (see note below).
 # Repair round 1: fixes for the independent verifier's BLOCKER/MAJOR findings.
+# Repair round 2: MINOR fixed (guard changed-count re-measured at HEAD, see the
+# round-2 section at the end); MAJOR confirmed planner/spec-owner-owned by the
+# verifier — still OPEN, no implementation change possible (escalation stands).
 
 ## Commits (all with trailer AI-Assisted: opencode/qwen4-max-preview)
 692c811 test(cs-06b-2c-3): spec + stubs + 41 acceptance tests [red]   (planner)
@@ -14,7 +17,8 @@ f9ae685 feat(ui): named view shape — serialize/read with fail-closed validatio
 5a3da76 feat(ui): re-validate NamespacePicker seeded selection (CS-20 gate) [green]
 bff8f31 fix(ui): commit FilterBar autocomplete implementation (D-2, step 5)
 d5be79a fix(ui): switchNamespace CS-20 gate + Pods FilterBar suggestion sources (D-3/D-4)
-(+ the commit carrying this evidence, security-review.md, the escalation note and tasks ticks)
+6727c89 docs(cs-06b-2c-3): evidence EVD-1/2, security review (APPROVE), escalation, tasks ticks
+(+ the round-2 commit carrying the updated evidence and escalation note)
 
 Branch note (verifier MINOR): implementation now continues on
 ai/oc/cs-06b-2c-3-autocomplete-views, created at 5a3da76 per tasks.md:4.
@@ -107,3 +111,63 @@ security-review.md present (verdict APPROVE, no findings) — security-reviewer
 procedure executed read-only by an opencode subagent; the formal Claude/opus
 security-reviewer + Claude review (tasks.md Step 9) remain the maintainer's
 pre-merge gate. See the attribution note in security-review.md.
+
+## Repair round 2 (2026-11-14, independent verifier VERDICT=FAIL → this update)
+
+### MINOR — FIXED: guard changed-count re-measured at HEAD
+The round-1 guard log above (changed=18, line "zone-guard: … changed=18 …") was
+captured BEFORE the final docs commit 6727c89. Re-measured at HEAD 6727c89:
+$ BASE_REF=5d07217 just guard
+bash scripts/ci/zone-guard.sh 5d07217
+zone-guard: branch=ai/oc/cs-06b-2c-3-autocomplete-views base=5d07217 changed=22 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 5d07217
+test-integrity: OK
+# exit 0; 0 findings — no acceptance test edited/skipped, no manifest dependency
+# change (design.md "New deps: none"). The count stays 22 after this evidence
+# update: both edited files (EVD-2, escalation note) are already in the diff.
+
+### MAJOR — NOT fixable by the implementer (escalated; planner/spec-owner action)
+Verifier round 2 confirmed the round-1 analysis of FilterBar.suggest.test.tsx
+test #1 vs #2 (setup(undefined) still passes the prop via the default parameter;
+test #1 demands role=null while test #2, with the identical prop, demands
+role="combobox" per D-2). Verifier ruling: the bug belongs to the planner/spec-
+owner, NOT the implementation; the fix is the planner rendering test #1 WITHOUT
+the prop via `integrity-ack` + human approval, after which Steps 5/7 go green
+with NO implementation change. The implementer MUST NOT edit acceptance tests
+(00-rules.md Scope; tasks.md READ-ONLY) and MUST NOT set INTEGRITY_ACK
+(human-only). No implementation can pass both tests, so no code change was
+attempted (dispatch rule 7: spec contradiction → stop, no workaround).
+Full analysis + requested fix: escalation-filterbar-suggest-test.md.
+
+### Gates re-measured at HEAD 6727c89 (round 2; zero code change this round)
+$ just ui-check
+pnpm -C ui exec tsc --noEmit          # clean
+pnpm -C ui lint                       # clean
+pnpm -C ui test --run
+ Test Files  1 failed | 150 passed (151)
+      Tests  1 failed | 1368 passed (1369)
+   Duration  61.53s
+# exit 1 — the ONLY failure is FilterBar.suggest test #1 ("expected 'combobox'
+# to be null", FilterBar.suggest.test.tsx:35). No search.hardening flake this run.
+$ pnpm -C ui exec vitest run src/components/FilterBar
+ Test Files  1 failed | 3 passed (4)
+      Tests  1 failed | 26 passed (27)   # same single escalated failure; old tests green
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to …\ui\src\lib\bindings.ts
+cargo fmt --all --check               # clean
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.30s
+cargo nextest run --workspace --locked
+     Summary [ 11.271s] 549 tests run: 549 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+# exit 0 (pre-existing duplicate-crate warnings only). gen-types rewrote
+# bindings.ts with CRLF only (git diff --ignore-cr-at-eol empty); restored with
+# `git checkout --`, NOT committed (tasks.md); worktree clean afterwards.
+
+### Still open (NOT implementer actions)
+- Planner/spec-owner: `integrity-ack` + human approval fix of test #1 (render
+  without the prop) → Steps 5/7 expected green with no implementation change.
+- Maintainer: tasks.md Step 9 — formal Claude review + security-reviewer
+  (pre-merge gate; verifier round 2 restated this).

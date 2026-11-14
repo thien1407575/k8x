@@ -74,3 +74,14 @@ other suggest tests, every old FilterBar test, and the full App suite.
 
 After the planner's `integrity-ack` fix, Step 5/7 are expected to go green
 without any implementation change.
+
+## Independent verifier round 2 (2026-11-14) — CONFIRMED, still OPEN
+
+The verifier's VERDICT=FAIL carries this exact bug as its only MAJOR finding and
+rules it a planner/spec-owner defect, not an implementation defect: the fix is
+the planner rendering test #1 without the prop via `integrity-ack` + human
+approval; Steps 5/7 then go green with no implementation change. Gates
+re-measured at HEAD 6727c89 (round 2): ui-check 1368/1369 (this test only),
+guard changed=22 zoneA=0 zoneB=0 test-integrity OK, just check 549/549 — see
+EVD-cs-06b-2c-3-autocomplete-views-2.txt §Repair round 2. No test was edited;
+no implementation change was attempted (none can satisfy both tests).
