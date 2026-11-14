@@ -124,6 +124,19 @@ export async function startPortForward(
   };
 }
 
+/**
+ * Stop a forward listed by the backend that has no local handle (e.g. after a
+ * webview reload). Never rejects; mock mode is a no-op.
+ */
+export async function stopPortForwardById(forwardId: string): Promise<void> {
+  if (isMockMode()) return;
+  try {
+    await unwrap(commands.portForwardStop(forwardId));
+  } catch {
+    // Already ended, or not owned by this window — nothing to stop.
+  }
+}
+
 /** Live forwards of this window (counters included). Mock mode ⇒ `[]`. */
 export async function listPortForwards(): Promise<PortForwardInfo[]> {
   if (isMockMode()) return [];
