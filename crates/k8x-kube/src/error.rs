@@ -55,8 +55,7 @@ pub fn map_kube_error(err: &kube::Error, verb: &str, gvr: &str, ns: Option<&str>
                     format!("verify the name and namespace{scope} — list first: `k8x get {gvr}`")
                 }
                 K8sErrorCode::Conflict => {
-                    "object changed since it was read — reload and retry (SSA conflict guidance lands in CS-09)"
-                        .to_owned()
+                    "object changed since it was read — reload and retry".to_owned()
                 }
                 K8sErrorCode::Gone => {
                     "resourceVersion too old — watchers relist automatically (ADR-003)".to_owned()
