@@ -87,9 +87,12 @@ UI (C)                               k8x-app (B, glue)                         k
   UI store, refreshed by `list` on mount, after start/stop/ended and after cluster connect/disconnect).
 - **D8 — Lifecycle (interim window-scoped rule, 02-conventions).** Forwards belong to the window that started them
   (until the W7 SessionManager). `close_window` on reload/destroy; `close_cluster` on `cluster_disconnect` and
-  reconnect-replace; in-flight starts are cancelled exactly like CS-10b M1 (reservation keyed by id with owner +
+  reconnect-replace; in-flight starts are cancelled like CS-10b M1 (reservation keyed by id with owner +
   `cancelled` flag; `commit` fails when cancelled; `port_forward_start` re-checks `Arc::ptr_eq` of the connection
-  after `start` returns).
+  after `start` returns) **plus an active wake-up**: each reservation carries a cancel signal (`Notify` or oneshot)
+  and `start` races `connector.preflight` against it, so `close_window`/`close_cluster` make a pending `start` return
+  `Err` promptly (listener dropped, slot freed, no event). Deliberate difference from CS-10b, where the pending step
+  was bounded by the 30 s handshake timeout; here the test uses a preflight that never resolves.
 - **D9 — Command.** `resource.portForward`: `mutating: true` (it opens a network path into the pod — RBAC verb
   `create`, same class as exec; it is approval-gated for agents once CS-20 exists), `agentAllowed: false` (no
   MCP/ACP/agent path; A1 gate before CS-19/20, DECISIONS #37/#38).
@@ -129,7 +132,9 @@ pub async fn open_port_forward(conn: &ClusterConnection, target: &PortForwardTar
 
 | Situation | Result |
 |---|---|
-| 403/401 (pod GET, SSAR HTTP, or handshake) | `K8s{Forbidden, reason token}`; hint names `pods/portforward`, the namespace and `kubectl auth can-i create pods/portforward -n <ns>` |
+| 403/401 on the handshake | `K8s{Forbidden, reason token}`; hint names `pods/portforward`, the namespace and `kubectl auth can-i create pods/portforward -n <ns>` |
+| 403/401 on the preflight pod GET | `K8s{Forbidden}`; hint: port-forward needs `get pods` and `create pods/portforward` in the namespace (not pinned beyond `Forbidden`) |
+| 403/401 on the SSAR HTTP call itself | fail open (as any SSAR failure) |
 | SSAR `status.allowed == false` | `K8s{Forbidden}` with the same hint; SSAR `reason`/`evaluationError` never echoed |
 | SSAR request/parse failure | fail open → `Ok(())` |
 | 404 | `K8s{NotFound}`; hint names pod + namespace |
@@ -195,8 +200,14 @@ impl PortForwardManager {
 ```
 
 Manager rules (all pinned): `start` order = reserve (window + process caps, no TOCTOU) → bind `127.0.0.1:<p>` →
-`connector.preflight` → commit (fails when cancelled) → spawn the accept loop; a refused/failed start calls nothing
-further and frees listener + slot. Per accepted connection: reserve slot → `connector.connect` → counted
+`connector.preflight` raced against the reservation's cancel signal (D8) → commit (fails when cancelled) → spawn the
+accept loop; a refused/failed/cancelled start calls nothing further and frees listener + slot.
+**Abort ownership:** each live connection's `PortForwardStream::abort` sits in a shared take-once slot (e.g.
+`Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>`) registered with its forward; whichever path takes it first — the
+connection task on normal end/error/idle, or `stop`/`close_*`/forward end synchronously under the registry — calls
+it. Aborting a task or a `JoinSet` alone is NOT enough: it drops the closure without calling it and orphans kube's
+`Portforwarder` (T7). `stop` returns only after every abort of that forward has been called (pinned:
+`stop_closes_listener_aborts_streams_and_is_idempotent`). Per accepted connection: reserve slot → `connector.connect` → counted
 bidirectional copy (live counters) with idle timeout → `abort()` once → release slot. `stop`/`close_window`: no event,
 and none after they return; `close_cluster`: `Ended{clusterDisconnected}` delivered before it returns. `stop` of an
 ended id is `Ok`; a foreign id gets exactly the unknown-id error; `list` returns only the caller's forwards in start
@@ -241,7 +252,9 @@ k8x desktop app."`); `listPortForwards()` (mock ⇒ `[]`); `MIN_LOCAL_PORT = 102
 - Entry points: row `Shift+F`, palette `Port Forward`, (optional, ui-ux decides) Inspector header button.
 - Dialog — `data-testid="port-forward-dialog"`, shows the pod name; remote port = declared TCP ports picker + free
   entry; local port field (empty = any free port); Start; errors shown verbatim from the typed `IpcError`
-  (403 hint, port in use, pod not running). Nothing is forwarded before Start.
+  (403 hint, port in use, pod not running). Nothing is forwarded before Start. The dialog opens in mock mode too
+  (pinned by `App.inspector.test.tsx`, which runs in jsdom = mock mode); only Start surfaces
+  `PORT_FORWARD_NEEDS_DESKTOP`. Declared ports come from the existing `describePod` (mock data in mock mode).
 - Statusbar badge — `data-testid="port-forward-badge"`, hidden when no forward is active (keeps App.icons statusbar
   assertions intact), shows the count, `aria-label = activeForwardsLabel(n)`, opens the forwards list.
 - Forwards list — per forward: `pod:remote → 127.0.0.1:<local>`, live counters, Copy address, Stop; ended forwards
@@ -275,7 +288,9 @@ as `Seen.body` (needed for the SSAR POST; other suites unaffected).
 
 e2e: `just kind-up`, then `just it "-E 'test(e2e_kind_port_forward)'"` — busybox:1.36 `httpd` on :8080 serving a
 marker (`IfNotPresent`, NOT preloaded on kind: pulled on first use, network required for e2e); per-test namespaces
-`k8x-e2e-pf-*`, deleted with `--wait=false`.
+`k8x-e2e-pf-*`, deleted with `--wait=false`. Fixture smoke-checked by the planner on kind v1.33.12 (2026-11-14:
+pod Ready, `wget -qO- 127.0.0.1:8080` inside the pod returns `k8x-pf-ok`); the e2e helper reads until the marker
+(or EOF), so it does not depend on the in-pod close propagating as EOF through the WebSocket.
 
 ## 6. Mini threat model (Zone B)
 

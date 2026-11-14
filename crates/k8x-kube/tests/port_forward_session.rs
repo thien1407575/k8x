@@ -828,16 +828,27 @@ async fn e2e_connector() -> Arc<dyn PortForwardConnector> {
     Arc::new(KubePortForwardConnector::new(Arc::new(conn)))
 }
 
+/// Reads until the marker arrives or the stream ends (does NOT require the
+/// in-pod close to propagate as EOF), bounded by 30 s overall.
 async fn http_get(port: u16) -> String {
     let mut c = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
     c.write_all(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
         .await
         .expect("write");
     let mut body = Vec::new();
-    tokio::time::timeout(Duration::from_secs(30), c.read_to_end(&mut body))
-        .await
-        .expect("bounded")
-        .expect("read");
+    let read = async {
+        let mut buf = [0u8; 4096];
+        loop {
+            match c.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => body.extend_from_slice(&buf[..n]),
+            }
+            if String::from_utf8_lossy(&body).contains("k8x-pf-ok") {
+                break;
+            }
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(30), read).await;
     String::from_utf8_lossy(&body).into_owned()
 }
 
