@@ -215,6 +215,15 @@ impl SessionManager {
         });
         let sink = Arc::new(Mutex::new(sink));
 
+        // Register the session BEFORE spawning its threads. A shell that exits
+        // immediately can reach `waiter_loop`'s `sessions.remove` before `open`
+        // returns; if the entry were inserted only afterwards, that removal
+        // would be a no-op and the dead session would leak into the map (and
+        // both caps) forever. Inserting first makes the waiter's removal win.
+        lock(&self.shared.state)
+            .sessions
+            .insert(session_id.clone(), Arc::clone(&session));
+
         // Step 5: reader + pin threads, then the waiter that joins them.
         let reader_handle = {
             let session = Arc::clone(&session);
@@ -240,8 +249,6 @@ impl SessionManager {
             });
         }
 
-        let mut state = lock(&self.shared.state);
-        state.sessions.insert(session_id.clone(), session);
         Ok(OpenedSession {
             session_id,
             pin: initial_pin,
