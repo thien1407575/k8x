@@ -4,7 +4,7 @@
 //!
 //! Frozen contract: `openspec/changes/cs-10b-pod-exec/design.md` §3.2 —
 //! pinned by `crates/k8x-term/tests/pod_exec.rs`. Implementers MUST NOT
-//! change signatures, constants, .filter(|r| r.owner.window_label == owner.window_label)ire names or test ids.
+//! change signatures, constants, wire names or test ids.
 //!
 //! Rules (implementer):
 //! - caps are checked BEFORE the connector is called (a refused open never
