@@ -28,10 +28,15 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+use http_body::Body as _;
+use k8s_openapi::api::core::v1::Pod;
 use k8x_core::{K8sErrorCode, K8xError};
+use kube::api::{Api, PostParams};
 use tokio::io::DuplexStream;
 
 use crate::client::ClusterConnection;
+use crate::discovery::{CappedGet, FetchError, fetch_capped};
+use crate::error::status_reason_token;
 
 /// Bound on one per-connection WebSocket handshake (`open_port_forward`).
 pub const PORT_FORWARD_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -71,8 +76,20 @@ impl PortForwardTarget {
     /// # Errors
     /// [`K8xError::IpcValidation`] on any invalid value.
     pub fn new(namespace: &str, pod: &str, remote_port: u16) -> Result<PortForwardTarget, K8xError> {
-        let _ = (namespace, pod, remote_port);
-        Err(not_implemented())
+        // kube-core builds `/namespaces/{ns}/pods/{pod}/portforward` WITHOUT
+        // percent-encoding — validate before any request is built (T1).
+        crate::resources::validate_namespace(namespace)?;
+        validate_subdomain("pod", pod, MAX_POD_NAME_LEN)?;
+        if remote_port == 0 {
+            return Err(K8xError::IpcValidation(
+                "invalid remotePort 0: must be between 1 and 65535 (the pod port to forward to)".to_owned(),
+            ));
+        }
+        Ok(PortForwardTarget {
+            namespace: namespace.to_owned(),
+            pod: pod.to_owned(),
+            remote_port,
+        })
     }
 
     #[must_use]
@@ -97,8 +114,13 @@ impl PortForwardTarget {
 /// # Errors
 /// [`K8xError::IpcValidation`] for `1..MIN_LOCAL_PORT`.
 pub fn validate_local_port(port: u16) -> Result<u16, K8xError> {
-    let _ = port;
-    Err(not_implemented())
+    if port != 0 && port < MIN_LOCAL_PORT {
+        return Err(K8xError::IpcValidation(format!(
+            "invalid localPort {port}: use 0 (any free port) or an unprivileged port \
+             (1024–65535, minimum {MIN_LOCAL_PORT})"
+        )));
+    }
+    Ok(port)
 }
 
 /// Resolves when the port's error channel closes: `None` = closed without an
@@ -131,8 +153,64 @@ impl std::fmt::Debug for PortForwardStream {
 /// hint naming pod and namespace; other ⇒ `Unknown` with static text.
 #[must_use]
 pub fn map_port_forward_error(err: &kube::Error, target: &PortForwardTarget) -> K8xError {
-    let _ = (err, target);
-    not_implemented()
+    match err {
+        kube::Error::Api(status) => {
+            // Unparseable 4xx bodies arrive as a reconstructed `Status` whose
+            // reason is not a token — classify by the HTTP code alone (§3.1).
+            // The design table maps BOTH 403 and 401 to `Forbidden` (an
+            // unauthenticated handshake is the same RBAC failure class).
+            let code = match K8sErrorCode::from_u16(status.code) {
+                K8sErrorCode::Unauthorized => K8sErrorCode::Forbidden,
+                other => other,
+            };
+            let reason = status_reason_token(&status.reason)
+                .map_or_else(|| format!("http {}", status.code), str::to_owned);
+            let ns = target.namespace();
+            let hint = match code {
+                K8sErrorCode::Forbidden => portforward_rbac_hint(ns),
+                K8sErrorCode::NotFound => format!(
+                    "pod `{}` was not found in namespace `{ns}` — verify the pod name and namespace, then retry",
+                    target.pod()
+                ),
+                _ => format!(
+                    "unexpected API response for `pods/portforward` in namespace `{ns}` — retry; \
+                     if it persists, check cluster health"
+                ),
+            };
+            K8xError::K8s { code, reason, hint }
+        }
+        // Static text only below: the source error's Display can carry the
+        // port-forward URL, headers, bearer tokens or exec-plugin output (T5).
+        kube::Error::Auth(_) => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "authentication failed".to_owned(),
+            hint: "credentials were rejected or the exec plugin failed — re-run the cluster's login command, then reconnect".to_owned(),
+        },
+        kube::Error::UpgradeConnection(_) => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "websocket upgrade failed".to_owned(),
+            hint: "the API server or a proxy rejected the port-forward WebSocket upgrade — check cluster connectivity and any proxy in front of the API server".to_owned(),
+        },
+        kube::Error::SerdeError(_) | kube::Error::FromUtf8(_) => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "invalid response".to_owned(),
+            hint: "the API server returned an unreadable response — retry; if it persists, check the server version".to_owned(),
+        },
+        _ => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "request failed".to_owned(),
+            hint: "cluster unreachable or request failed — check server URL, VPN/proxy and TLS settings in kubeconfig".to_owned(),
+        },
+    }
+}
+
+/// The `pods/portforward` RBAC hint shared by the handshake and the SSAR
+/// denial (design §3.1 table).
+fn portforward_rbac_hint(ns: &str) -> String {
+    format!(
+        "check RBAC: port-forward needs `create` on `pods/portforward` in namespace `{ns}` — \
+         verify with `kubectl auth can-i create pods/portforward -n {ns}` or ask the cluster admin"
+    )
 }
 
 /// Start preflight (design §3.1): capped pod GET (404 ⇒ `NotFound`; phase not
@@ -148,8 +226,161 @@ pub async fn preflight_port_forward(
     target: &PortForwardTarget,
     timeout: Duration,
 ) -> Result<(), K8xError> {
-    let _ = (conn, target, timeout);
-    Err(not_implemented())
+    // ONE timeout bounds the pod GET AND the SSAR (send + capped body read).
+    let run = async {
+        // (1) Capped pod GET — never a typed uncapped `Api<Pod>::get` (D5).
+        let path = format!("/api/v1/namespaces/{}/pods", target.namespace());
+        let body = fetch_capped(
+            conn.client(),
+            &path,
+            CappedGet::Get(target.pod()),
+            None,
+            PREFLIGHT_POD_BODY_CAP,
+        )
+        .await
+        .map_err(|err| map_preflight_get_error(err, target))?;
+        // Only `status.phase` is read; the phase value is compared, never echoed.
+        if pod_phase_of(&body).as_deref() != Some("Running") {
+            return Err(K8xError::K8s {
+                code: K8sErrorCode::Unknown,
+                reason: "PodNotRunning".to_owned(),
+                hint: format!(
+                    "pod `{}` in namespace `{}` is not Running — port-forward needs a running pod; \
+                     wait for it to start, then retry",
+                    target.pod(),
+                    target.namespace()
+                ),
+            });
+        }
+        // (2) SSAR `create pods/portforward` — an explicit denial is Forbidden;
+        // any failure to evaluate fails OPEN (the handshake is authoritative).
+        if ssar_allowed(conn.client(), target).await == Some(false) {
+            return Err(K8xError::K8s {
+                code: K8sErrorCode::Forbidden,
+                reason: "Forbidden".to_owned(),
+                hint: portforward_rbac_hint(target.namespace()),
+            });
+        }
+        Ok(())
+    };
+    tokio::time::timeout(timeout, run)
+        .await
+        .map_err(|_| timeout_error("port-forward preflight"))?
+}
+
+/// Map a capped pod-GET failure. 403/401 here means the preflight itself was
+/// denied: the hint names BOTH verbs port-forward needs (design §3.1 table).
+fn map_preflight_get_error(err: FetchError, target: &PortForwardTarget) -> K8xError {
+    match err {
+        FetchError::Kube(err) => match map_port_forward_error(&err, target) {
+            K8xError::K8s {
+                code: code @ K8sErrorCode::Forbidden,
+                reason,
+                ..
+            } => {
+                let ns = target.namespace();
+                K8xError::K8s {
+                    code,
+                    reason,
+                    hint: format!(
+                        "check RBAC: port-forward needs `get pods` and `create pods/portforward` in \
+                         namespace `{ns}` — verify with `kubectl auth can-i get pods -n {ns}` and \
+                         `kubectl auth can-i create pods/portforward -n {ns}` or ask the cluster admin"
+                    ),
+                }
+            }
+            other => other,
+        },
+        FetchError::TooLarge => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "response too large".to_owned(),
+            hint: "the pod description is larger than 1 MiB — retry; if it persists, check cluster health"
+                .to_owned(),
+        },
+        FetchError::Read => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "invalid response".to_owned(),
+            hint: "the pod could not be read — check cluster connectivity, then retry".to_owned(),
+        },
+    }
+}
+
+/// Narrow decode: ONLY `status.phase` (everything else is drained by serde).
+fn pod_phase_of(body: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct WirePod {
+        #[serde(default)]
+        status: Option<WirePodStatus>,
+    }
+    #[derive(serde::Deserialize)]
+    struct WirePodStatus {
+        #[serde(default)]
+        phase: Option<String>,
+    }
+    serde_json::from_slice::<WirePod>(body).ok()?.status?.phase
+}
+
+/// POST one SelfSubjectAccessReview and read `status.allowed` through a capped
+/// body read (like `fetch_capped` — never `Client::request`/typed `Api::create`,
+/// which are uncapped and log bodies on decode errors). `None` = the review
+/// could not be evaluated (any failure) ⇒ the caller fails open. The SSAR
+/// `reason`/`evaluationError` fields are drained, never read into a String.
+async fn ssar_allowed(client: &kube::Client, target: &PortForwardTarget) -> Option<bool> {
+    let body = serde_json::json!({
+        "apiVersion": "authorization.k8s.io/v1",
+        "kind": "SelfSubjectAccessReview",
+        "spec": {
+            "resourceAttributes": {
+                "namespace": target.namespace(),
+                "verb": "create",
+                "resource": "pods",
+                "subresource": "portforward",
+                "name": target.pod(),
+            }
+        }
+    });
+    let bytes = serde_json::to_vec(&body).ok()?;
+    let req = kube::core::Request::new("/apis/authorization.k8s.io/v1/selfsubjectaccessreviews")
+        .create(&PostParams::default(), bytes)
+        .ok()?;
+    let res = client.send(req.map(kube::client::Body::from)).await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let mut body = res.into_body();
+    let limit = PREFLIGHT_SSAR_BODY_CAP.saturating_add(1);
+    let mut buf: Vec<u8> = Vec::new();
+    while buf.len() < limit {
+        // `None` = end of body (the server may close the connection) — keep
+        // what was read, exactly like `fetch_capped`.
+        let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await else {
+            break;
+        };
+        match frame {
+            Ok(frame) => {
+                if let Ok(data) = frame.into_data() {
+                    let take = data.len().min(limit - buf.len());
+                    buf.extend_from_slice(&data[..take]);
+                }
+            }
+            Err(_) => return None,
+        }
+    }
+    drop(body);
+    if buf.len() > PREFLIGHT_SSAR_BODY_CAP {
+        return None;
+    }
+    #[derive(serde::Deserialize)]
+    struct WireSsar {
+        #[serde(default)]
+        status: Option<WireSsarStatus>,
+    }
+    #[derive(serde::Deserialize)]
+    struct WireSsarStatus {
+        #[serde(default)]
+        allowed: Option<bool>,
+    }
+    serde_json::from_slice::<WireSsar>(&buf).ok()?.status?.allowed
 }
 
 /// Open ONE port-forward WebSocket to `target` (one request, no retry),
@@ -162,14 +393,92 @@ pub async fn open_port_forward(
     target: &PortForwardTarget,
     timeout: Duration,
 ) -> Result<PortForwardStream, K8xError> {
-    let _ = (conn, target, timeout);
-    Err(not_implemented())
+    // Exactly ONE request (no retry); the window's existing client — never a
+    // new client, never kubeconfig current-context (T2). kube-rs returns one
+    // stream per port per call, so each TCP connection calls this once (D4).
+    let handshake = async {
+        let pods: Api<Pod> = Api::namespaced(conn.client().clone(), target.namespace());
+        pods.portforward(target.pod(), &[target.remote_port()]).await
+    };
+    let mut forwarder = match tokio::time::timeout(timeout, handshake).await {
+        Ok(Ok(forwarder)) => forwarder,
+        Ok(Err(err)) => return Err(map_port_forward_error(&err, target)),
+        Err(_) => return Err(timeout_error("port-forward handshake")),
+    };
+
+    let port = target.remote_port();
+    let (Some(io), Some(error)) = (forwarder.take_stream(port), forwarder.take_error(port)) else {
+        // The kube contract changed — fail closed. The forwarder is aborted
+        // here too: kube has no abort-on-drop (T7).
+        forwarder.abort();
+        drop(forwarder);
+        return Err(K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "port-forward stream unavailable".to_owned(),
+            hint: "the port-forward connection could not be opened — retry".to_owned(),
+        });
+    };
+
+    // `forwarder` MUST be aborted explicitly on every teardown path: its
+    // `Drop` does NOT stop the WebSocket task. The closure owns it, so taking
+    // and calling the closure once always tears the connection down (T7).
+    let abort = Box::new(move || {
+        forwarder.abort();
+        drop(forwarder);
+    });
+
+    Ok(PortForwardStream {
+        io,
+        error: Box::pin(error),
+        abort,
+    })
 }
 
-fn not_implemented() -> K8xError {
+// ---------------------------------------------------------------------------
+// Private helpers (same file only — tasks.md)
+// ---------------------------------------------------------------------------
+
+fn timeout_error(what: &str) -> K8xError {
     K8xError::K8s {
         code: K8sErrorCode::Unknown,
-        reason: "not implemented".to_owned(),
-        hint: "port-forward is not implemented yet".to_owned(),
+        reason: "timeout".to_owned(),
+        hint: format!("the {what} timed out — check cluster connectivity, then retry"),
     }
+}
+
+fn is_alnum(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit()
+}
+
+/// Escaped, truncated preview — never echoes raw control characters (T1).
+fn preview(value: &str) -> String {
+    value.chars().take(64).flat_map(char::escape_default).collect()
+}
+
+/// RFC 1123 subdomain: labels separated by '.', overall ≤ `max_len`,
+/// start/end alphanumeric. Rejects empty labels (`web..0`), path characters
+/// and traversal (`../secrets`). Same shape as `exec::validate_subdomain`
+/// (private there; helpers stay same-file — tasks.md).
+fn validate_subdomain(field: &str, value: &str, max_len: usize) -> Result<(), K8xError> {
+    let bytes = value.as_bytes();
+    let valid = !bytes.is_empty()
+        && bytes.len() <= max_len
+        && bytes.iter().all(|&b| is_alnum(b) || b == b'-' || b == b'.')
+        && bytes.first().is_some_and(|&b| is_alnum(b))
+        && bytes.last().is_some_and(|&b| is_alnum(b))
+        && value.split('.').all(|label| {
+            let lb = label.as_bytes();
+            !lb.is_empty()
+                && is_alnum(lb[0])
+                && is_alnum(lb[lb.len() - 1])
+                && lb.iter().all(|&b| is_alnum(b) || b == b'-')
+        });
+    if valid {
+        return Ok(());
+    }
+    Err(K8xError::IpcValidation(format!(
+        "invalid {field} \"{}\": must be a lowercase RFC 1123 subdomain \
+         (a-z, 0-9, '-', '.', start/end alphanumeric, max {max_len} chars)",
+        preview(value)
+    )))
 }
