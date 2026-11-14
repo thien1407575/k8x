@@ -1,0 +1,28 @@
+# EVD-cs-09-yaml-apply-1 — manifest e2e trên cluster kind thật (k8x-test) + TDD red→green
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-09-1-manifest · base ca5557e → HEAD e33ff15
+# KUBECONFIG=.tmp/kubeconfig (just kind-up). Slice 09-1 (Zone B backend + IPC); UI 09-2 chưa implement.
+# EVD-3 (GUI video) deferred pre-demo theo DECISIONS #32.
+#
+# TDD [red]: acceptance tests committed by planner (847e28f, 61dc1ae) with stubs.
+# Red state verified live before implementation:
+#   $ CARGO_BUILD_JOBS=4 cargo nextest run -p k8x-kube -E 'binary(manifest)' --locked --no-fail-fast
+#   Summary: 28 tests run: 6 passed, 22 failed  (stub "not implemented" / unimplemented paths)
+# [green] commits: ce3573e (k8x-kube) + e33ff15 (k8x-app) → 28/28 (25 unit + 3 e2e;
+# unit PASS lines of all 28 in EVD-2 `just check` log).
+#
+# Implementation note: kube-core 5.0.0 `Request::patch` seeds form_urlencoded with the
+# full `path?` target at position 0, emitting `?&dryRun=All&…`; the one leading '&'
+# artifact is stripped after building so the frozen query (design §3.1) holds exactly.
+# Verified against the real apiserver below (dry-run + apply + conflict/force all pass).
+
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_manifest)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.00s
+────────────
+ Nextest run ID 876f2f3e-3b8f-46c9-b4cb-311997e8861e with nextest profile: integration
+    Starting 3 tests across 67 binaries (644 tests skipped)
+        PASS [   2.254s] (1/3) k8x-kube::manifest e2e_kind_manifest_secret_view_is_masked_and_read_only
+        PASS [   2.764s] (2/3) k8x-kube::manifest e2e_kind_manifest_configmap_view_dry_run_apply
+        PASS [   2.774s] (3/3) k8x-kube::manifest e2e_kind_manifest_conflict_then_force
+────────────
+     Summary [   2.776s] 3 tests run: 3 passed, 644 skipped
+IT_EXIT=0

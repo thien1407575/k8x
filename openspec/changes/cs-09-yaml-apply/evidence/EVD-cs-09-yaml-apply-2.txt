@@ -1,0 +1,87 @@
+# EVD-cs-09-yaml-apply-2 — just check + just ui-check + just guard (slice 09-1, Zone B)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-09-1-manifest · HEAD e33ff15 (base ca5557e)
+# CARGO_BUILD_JOBS=4, mọi cargo/pnpm chạy dưới timeout.
+#
+# bindings.ts: `just gen-types` ghi lại nội dung y hệt [red] (doc comments giữ nguyên);
+# chỉ khác LF/CRLF working-copy → đã restore, KHÔNG commit (tasks.md: never commit CR-only noise).
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking k8x-kube v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-kube)
+    Checking k8x-term v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-term)
+    Checking k8x-app v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app)
+    Checking k8x-cli v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-cli)
+    Checking k8x-core v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-core)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.62s
+    (clippy -D warnings: no warnings)
+cargo nextest run --workspace --locked
+    [... 647 tests; 28 manifest acceptance tests: ...]
+        PASS [   0.182s] (282/647) k8x-kube::manifest apply_conflict_is_an_outcome_and_consumes_the_ticket
+        PASS [   0.176s] (283/647) k8x-kube::manifest apply_consumes_the_ticket_and_sends_the_dry_run_body
+        PASS [   0.161s] (284/647) k8x-kube::manifest debug_never_prints_document_text
+        PASS [   0.180s] (285/647) k8x-kube::manifest apply_refuses_foreign_and_unknown_tickets_without_consuming
+        PASS [   0.171s] (286/647) k8x-kube::manifest dry_run_403_is_static_and_names_patch
+        PASS [   0.175s] (287/647) k8x-kube::manifest dry_run_422_returns_causes_without_messages
+        PASS [   0.172s] (288/647) k8x-kube::manifest dry_run_conflict_returns_owners_without_echo
+        PASS [   0.175s] (289/647) k8x-kube::manifest dry_run_refuses_secrets_mismatches_and_oversize_with_zero_requests
+        PASS [   0.173s] (290/647) k8x-kube::manifest dry_run_sends_one_ssa_patch_and_issues_a_ticket
+        PASS [   0.167s] (292/647) k8x-kube::manifest dry_run_without_effect_reports_unchanged
+        PASS [   0.111s] (293/647) k8x-kube::manifest e2e_kind_manifest_configmap_view_dry_run_apply
+        PASS [   0.115s] (294/647) k8x-kube::manifest e2e_kind_manifest_conflict_then_force
+        PASS [   0.109s] (295/647) k8x-kube::manifest e2e_kind_manifest_secret_view_is_masked_and_read_only
+        PASS [   0.115s] (296/647) k8x-kube::manifest frozen_constants
+        PASS [   0.136s] (297/647) k8x-kube::manifest forced_dry_run_ticket_applies_with_force_and_the_same_body
+        PASS [   0.123s] (298/647) k8x-kube::manifest invalid_refs_make_zero_requests
+        PASS [   0.117s] (299/647) k8x-kube::manifest parse_rejects_bad_documents_with_static_errors
+        PASS [   0.119s] (300/647) k8x-kube::manifest prepare_apply_body_strips_server_fields_and_checks_identity
+        PASS [   0.113s] (301/647) k8x-kube::manifest render_escapes_invisible_and_bidi_chars_losslessly
+        PASS [   0.110s] (302/647) k8x-kube::manifest resource_ref_rejects_path_injection_without_echo
+        PASS [   0.120s] (303/647) k8x-kube::manifest resource_ref_paths_and_api_version
+        PASS [   0.149s] (304/647) k8x-kube::manifest tickets_are_capped_evicted_oldest_and_closed_with_window_or_cluster
+        PASS [   0.122s] (305/647) k8x-kube::manifest view_gets_once_strips_noise_and_renders
+        PASS [   0.135s] (306/647) k8x-kube::manifest view_masks_secret_values_and_last_applied
+        PASS [   0.121s] (307/647) k8x-kube::manifest wire_shapes
+        PASS [   0.299s] (318/647) k8x-kube::manifest tickets_expire
+        PASS [   0.320s] (323/647) k8x-kube::manifest view_over_cap_is_response_too_large
+        PASS [   0.452s] (328/647) k8x-kube::manifest view_errors_are_static_and_never_echo_the_server_message
+────────────
+     Summary [  14.095s] 647 tests run: 647 passed (1 leaky), 0 skipped
+    (3 e2e PASS nhanh ở trên vì K8X_E2E unset trong `just check` — chạy thật trên kind: EVD-1.)
+cargo deny check
+    [... dependency tree omitted; pre-existing duplicate warnings only ...]
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit      # pass
+pnpm -C ui lint                   # pass (eslint .)
+pnpm -C ui test --run             # vitest: 1419 passed / 22 failed (1441), 151/159 files
+# 22 failed = 21 test [red] của slice 09-2 (Zone C, CHƯA implement — trạng thái đỏ đúng
+# kế hoạch stacked-slice): manifest.test.ts 7, ManifestEditor.test.tsx 7, registry.test.ts 3,
+# keybindings.test.ts 1, registry.goto.test.ts 1, cheatsheet.test.ts 1, App.inspector.test.tsx 1
+# (lỗi "not implemented (CS-09-2)" / stub shapes).
+# + 1 flake timing KHÔNG liên quan thay đổi này: search.hardening.test.ts "worst-case
+# two-quantifier patterns … finish quickly" — 1000.98ms > ngưỡng 1000ms khi chạy full suite
+# (máy đang tải). Chạy lại riêng file: PASS 6/6 (629ms):
+$ cd ui && pnpm exec vitest run src/lib/logs/search.hardening.test.ts
+ ✓ src/lib/logs/search.hardening.test.ts (6 tests) 629ms
+   ✓ regex subject cap (H1) > worst-case two-quantifier patterns on 16 KiB lines finish quickly 624ms
+ Test Files  1 passed (1)
+      Tests  6 passed (6)
+# ui-check exit=1 do 21 test [red] 09-2 nêu trên; tsc + eslint xanh, không test 09-1 nào fail.
+
+$ BASE_REF=ca5557e just guard
+bash scripts/ci/zone-guard.sh ca5557e
+zone-guard: branch=ai/oc/cs-09-1-manifest base=ca5557e changed=6 zoneA=0 zoneB=6
+  [B] crates/k8x-app/src/commands.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/manifest.rs
+  [B] crates/k8x-app/src/state.rs
+  [B] crates/k8x-kube/src/error.rs
+  [B] crates/k8x-kube/src/manifest.rs
+bash scripts/ci/test-integrity.sh ca5557e
+test-integrity: OK
+GUARD_EXIT=0

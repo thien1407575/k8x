@@ -6,7 +6,7 @@
 > Acceptance tests are READ-ONLY. Escalate (Sonnet) after 2 CI failures.
 
 ## Before any code
-- [ ] Designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md` from this design + the committed tests;
+- [x] Designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md` from this design + the committed tests;
       Claude writes `design-review.md` (`VERDICT: APPROVED` + `Reviewed-Commit`).
 - [ ] Maintainer: Q1 (serde-saphyr direct dep) — non-blocking: 09-1 ships JSON if unanswered. If approved BEFORE
       09-1 starts, the planner adds the 3 YAML tests + the Cargo.toml lines first (design §1).
@@ -68,7 +68,7 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 - `resource_manifest_*` must not be wired to any MCP/ACP/agent path; `resource.editYaml` stays `agentAllowed:false`.
 
 ## Definition of Done
-- [ ] `feature.md` + `ui-ux.md` approved (`design-review.md`, SHA bound) before 09-1/09-2 code.
+- [x] `feature.md` + `ui-ux.md` approved (`design-review.md`, SHA bound) before 09-1/09-2 code.
 - [ ] All 49 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
 - [ ] `security-reviewer` (Zone B) APPROVE on 09-1 — threat model T1–T8 checked, R1–R5 recorded.
 - [ ] `security-reviewer` (Zone C) on 09-2 (no apply without confirm, force double-confirm, stale-tab lock, text-only
@@ -77,3 +77,15 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
       pre-demo, #32).
 - [ ] New action → command id `resource.editYaml` + default key `y` (design D13).
 - [ ] No new setting (none planned) — if one appears, JSON Schema entry required.
+
+## 09-1 status (Zone B, 2026-11-15)
+- [green] `ce3573e` (k8x-kube) + `e33ff15` (k8x-app); red 22 fail/6 pass at the planner stubs → 28/28
+  (25 unit + 3 kind e2e via `just it`). `just check` 647/647 + clippy/fmt/deny xanh;
+  `BASE_REF=ca5557e just guard`: changed=6, zoneA=0, test-integrity OK. Evidence EVD-1/EVD-2.
+- `just ui-check`: tsc + eslint xanh; 21 test [red] của 09-2 chưa implement (đúng kế hoạch stacked-slice)
+  + 1 flake timing `search.hardening.test.ts` (1000.98ms > 1000ms full-suite; chạy riêng PASS 6/6).
+- Deviation (implementation detail, contract giữ nguyên): kube-core 5.0.0 `Request::patch` phát query
+  `?&dryRun=All&…` (form_urlencoded seed position 0); artifact `&` đầu tiên được strip sau khi build để
+  query đúng frozen string. Đã verify trên apiserver thật (EVD-1).
+- Q1 chưa trả lời → 09-1 ship JSON (design D1/Q1); `Cargo.lock`/`package.json` không đổi;
+  `bindings.ts` nội dung không đổi (chỉ CR noise, đã restore).
