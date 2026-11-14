@@ -43,6 +43,7 @@ describe("cheatSheet", () => {
       ["Enter", "Open in Inspector"],
       ["D", "Describe"],
       ["L", "Show Logs"],
+      ["S", "Shell"], // evolved by cs-10b (ruling): resource.shell
     ]);
   });
 

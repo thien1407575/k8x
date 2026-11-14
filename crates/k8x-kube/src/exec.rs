@@ -18,9 +18,9 @@
 //!   `Status.message`, never the request URL, never headers or tokens;
 //! - nothing here logs stdin/stdout bytes or the exec URL.
 //!
-//! The `ws` feature of `kube` is NOT enabled yet (design.md §1 / Q1 — spec
-//! owner decision). This file therefore names no `cfg(feature = "ws")` type
-//! in its public interface; the stubs below compile on today's lockfile.
+//! Q1 resolved: the `ws` feature of `kube` is enabled (3ef8933, DECISIONS #37).
+//! The public interface still names no `cfg(feature = "ws")` type; k8x-owned
+//! wrappers are the surface.
 
 use std::future::Future;
 use std::pin::Pin;

@@ -1,13 +1,13 @@
 # CS-10b — Tasks
 
-> Routing: **10b-1 (Zone B)** → OpenCode on `ai/oc/cs-10b-1-exec`, stacked on this branch, **only after Q1 (`kube`
-> feature `ws`) is approved and applied by the spec owner**. **10b-2 (Zone C)** → OpenCode on `ai/oc/cs-10b-2-ui`,
+> Routing: **10b-1 (Zone B)** → OpenCode on `ai/oc/cs-10b-1-exec`, stacked on this branch, (Q1 resolved:
+> `kube` feature `ws` enabled in 3ef8933, DECISIONS #37; Q2–Q5 resolved per #37; A1 gate recorded, non-blocking while CS-19/20 are on hold, #38). **10b-2 (Zone C)** → OpenCode on `ai/oc/cs-10b-2-ui`,
 > stacked on 10b-1 green, **after the design gate** (DECISIONS #28). No Zone A part (design §0).
 > Interfaces, constants, wire names, copy and test ids in `design.md` are FROZEN. Acceptance tests are READ-ONLY.
 
 ## Before any code
-- [ ] Spec owner rules on Q1 (design §1); if approved, a planner/spec-owner commit adds `"ws"` to the workspace
-      `kube` features + `Cargo.lock`, and `cargo deny check` is green. Implementers never edit `Cargo.toml`/`Cargo.lock`.
+- [x] Q1 resolved: spec-owner commit 3ef8933 added `"ws"` to the workspace `kube` features + `Cargo.lock`
+      (DECISIONS #37). Implementers never edit `Cargo.toml`/`Cargo.lock`.
 - [ ] Designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md` from this design + the committed tests;
       Claude writes `design-review.md` (`VERDICT: APPROVED` + `Reviewed-Commit`).
 
@@ -30,6 +30,8 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 - `ui/src/lib/terminal/podExec.ts` — stub → implement (design §4.1).
 - `ui/src/lib/commands/registry.ts` — add `resource.shell` to `COMMAND_IDS` + descriptor (design §4.2).
 - `ui/src/lib/commands/keybindings.ts` — add the `s` → `resource.shell` view binding.
+- `ui/src/lib/commands/registry.goto.test.ts` + `ui/src/lib/commands/cheatsheet.test.ts` — ALREADY evolved by the
+  spec-owner ruling (21 ids / 3 agent-forbidden; Table section + `S`/`Shell`); read-only for implementers.
 - `ui/src/components/terminal/TerminalView.tsx` — accept a pod-exec session (via `toTerminalEvent`), no pin banner
   for exec; behaviour per approved `ui-ux.md`.
 - `ui/src/components/terminal/PodExecPicker.tsx` (new) + `PodExecPicker.test.tsx` (new, implementer tests) —
@@ -40,7 +42,7 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 
 ## Verification
 - `cargo nextest run -p k8x-kube -p k8x-term -E 'binary(pod_exec)'` — all non-e2e acceptance tests green.
-- `just kind-up` then `just it "-E 'test(e2e_kind_exec)'"` — 3 e2e tests green (busybox:1.36 preloaded).
+- `just kind-up` then `just it "-E 'test(e2e_kind_exec)'"` — 3 e2e tests green (busybox:1.36 pulled on first use; network required for e2e).
 - `pnpm -C ui exec vitest run src/lib/terminal/podExec.test.ts src/lib/commands` (10b-2).
 - `just check`, `just ui-check`, `just guard`.
 
@@ -53,7 +55,7 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 - `pod_exec_*` must not be wired to any MCP/ACP/agent path; `resource.shell` stays `agentAllowed:false`.
 
 ## Definition of Done
-- [ ] Q1 approved and applied; `cargo deny check` green.
+- [x] Q1 approved and applied (3ef8933); `cargo deny check` green.
 - [ ] `feature.md` + `ui-ux.md` approved (`design-review.md`, SHA bound) before 10b-2 code.
 - [ ] All 43 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
 - [ ] `security-reviewer` (Zone B) APPROVE on 10b-1; threat model §6 items T1–T7 checked; R1–R3 recorded.

@@ -20,7 +20,7 @@
 are untouched. No overlay is written for pod exec (terminal-context-pin.md "out of scope": the remote shell has no
 local `KUBECONFIG`). `zones.toml`, capabilities and `tauri.conf.json` are untouched.
 
-## 1. Dependencies — decision Q1 (blocking 10b-1 implementation, not the `[red]` commit)
+## 1. Dependencies — decision Q1 (RESOLVED: approved, `ws` enabled in 3ef8933 — DECISIONS #37)
 
 kube-rs exec (`Api::<Pod>::exec`, `AttachParams`, `AttachedProcess`, `TerminalSize`) exists only behind the `ws`
 feature, which is **not enabled** (workspace `kube = { version = "5.0.0", features = ["runtime"] }`). Enabling it
@@ -217,9 +217,20 @@ normalized to `null` when absent); `POD_EXEC_NEEDS_DESKTOP = "Pod shell needs th
 | `crates/k8x-kube/tests/pod_exec.rs` | 14 (13 unit/fake-API + `e2e_kind_exec_missing_pod_is_not_found`) | 10 fail; `exec_target_accepts_valid_names`, `shell_wire_is_sh_or_bash_only`, `transport_errors_map_to_static_text` pass on stubs (guards); e2e skips |
 | `crates/k8x-term/tests/pod_exec.rs` | 17 (15 unit + `e2e_kind_exec_sh_roundtrip_resize_and_exit_code`, `e2e_kind_exec_bash_missing_reports_shell_not_found`) | 13 fail; 2 wire-shape tests pass (types are frozen in the stub); e2e skip |
 | `ui/src/lib/terminal/podExec.test.ts` | 8 | 7 fail |
-| `ui/src/lib/commands/registry.test.ts` (2 new, 1 evolved), `keybindings.test.ts` (1 evolved) | 4 | 4 fail |
+| `ui/src/lib/commands/registry.test.ts` (1 new + 2 evolved), `keybindings.test.ts` (1 evolved) | 4 | 4 fail |
 
-Total 43 tests (≤ 50). e2e run: `just it "-E 'test(e2e_kind_exec)'"` (busybox:1.36, `IfNotPresent`, per-test
+Total 43 tests (≤ 50).
+
+**Superseded / evolved merged tests (spec-owner ruling, with reasons):**
+- `registry.test.ts` "only switchContext and toggleTerminal are closed to agents" — evolved: `resource.shell` is
+  agent-forbidden (exec is never agent-reachable, T2), so the closed set becomes switchContext, toggleTerminal, resource.shell.
+- `registry.test.ts` "P1 registers no mutating command" — evolved: the only mutating command is `resource.shell`.
+- `ui/src/lib/commands/registry.goto.test.ts` (CS-16b freeze: 20 ids, exactly 2 agent-forbidden) — evolved to 21 ids
+  incl. `resource.shell` and 3 agent-forbidden. Reason: the new command is the 21st id and is `agentAllowed:false`.
+- `ui/src/lib/commands/cheatsheet.test.ts` (Table section frozen as `/ Esc R Enter D L`) — evolved to add the
+  `S` / `Shell` row last (order = keybinding declaration order, `cheatsheet.ts`). Reason: new `s` → `resource.shell` binding when `tableFocus`.
+
+e2e run: `just it "-E 'test(e2e_kind_exec)'"` (busybox:1.36, `IfNotPresent` — NOT preloaded on kind: pulled on first use, network required for e2e; per-test
 namespace `k8x-e2e-exec-*`, deleted with `--wait=false`).
 
 ## 6. Mini threat model (Zone B)
@@ -248,14 +259,13 @@ uncapped list (ipc-contract §20.8 / `docs/agent/03-security.md`, Zone A — spe
 - EVD-cs-10b-pod-exec-3: GUI video ≤ 90 s (row `s` → picker → shell → resize → exit; RBAC 403 message) —
   `deferred (pre-demo)` per DECISIONS #32.
 
-## 8. Open questions (defaults applied — changing them is a spec-owner call)
+## 8. Open questions (Q1–Q5 all RESOLVED per DECISIONS #37)
 
-- **Q1 (blocking 10b-1 code):** approve `kube` feature `ws` and the resulting new lockfile crates (§1). Default: none
-  until approved.
-- **Q2:** caps separate from local shells (8/window, 16/process each) — chosen because exec holds a WebSocket, not a
+- **Q1 — RESOLVED:** `kube` feature `ws` approved and enabled in 3ef8933 (DECISIONS #37).
+- **Q2 — RESOLVED (#37):** caps separate from local shells (8/window, 16/process each) — chosen because exec holds a WebSocket, not a
   process/pty; shared caps would let pod shells starve local shells.
-- **Q3:** confirm before exec into "production" namespaces/contexts? Default: no confirmation in 10b (no prod marker
+- **Q3 — RESOLVED (#37: no prod confirm):** confirm before exec into "production" namespaces/contexts? Default: no confirmation in 10b (no prod marker
   exists yet); revisit with context colours/UXR.
-- **Q4:** ephemeral (debug) containers excluded from the picker. Default: excluded.
-- **Q5:** record A1 (capability/app_manifest allowlist excluding `terminal_*` and `pod_exec_*` from agent paths) as a
+- **Q4 — RESOLVED (#37: excluded):** ephemeral (debug) containers excluded from the picker. Default: excluded.
+- **Q5 — RESOLVED (#37; CS-19/20 on hold since 2026-11-14 per DECISIONS #38, so A1 is non-blocking for now):** record A1 (capability/app_manifest allowlist excluding `terminal_*` and `pod_exec_*` from agent paths) as a
   DECISIONS row gating CS-19/CS-20.
