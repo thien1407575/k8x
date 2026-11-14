@@ -18,10 +18,13 @@ const CONNECTED = { clusterConnected: true, hasTabs: true };
 describe("catalog after CS-16b", () => {
   it("adds no command and keeps switchContext the only agent-forbidden one", () => {
     // CS-10a planner edit: + workbench.toggleTerminal (agent-forbidden) + workbench.focusMain.
-    expect(COMMAND_IDS).toHaveLength(20);
+    // evolved by cs-10b (ruling): resource.shell (21st id, agent-forbidden)
+    expect(COMMAND_IDS).toHaveLength(21);
+    expect(COMMAND_IDS).toContain("resource.shell");
     expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual([
       "workbench.switchContext",
       "workbench.toggleTerminal",
+      "resource.shell", // evolved by cs-10b (ruling): resource.shell
     ]);
     for (const c of COMMANDS) {
       for (const k of ["clusterId", "cluster", "context", "kubeconfig"]) {
