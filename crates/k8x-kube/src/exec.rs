@@ -27,8 +27,8 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use futures::SinkExt;
-use k8x_core::{K8sErrorCode, K8xError};
 use k8s_openapi::api::core::v1::Pod;
+use k8x_core::{K8sErrorCode, K8xError};
 use kube::api::{Api, AttachParams, TerminalSize};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -286,7 +286,8 @@ pub async fn open_exec(
         };
         // argv is ALWAYS the fixed absolute shell path — never a string built
         // from user/cluster text (T1).
-        pods.exec(target.pod(), shell.argv().iter().copied(), &params).await
+        pods.exec(target.pod(), shell.argv().iter().copied(), &params)
+            .await
     };
     let mut attached = match tokio::time::timeout(timeout, handshake).await {
         Ok(Ok(attached)) => attached,
