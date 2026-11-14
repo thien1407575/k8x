@@ -100,8 +100,13 @@ UI (C)                                k8x-app (B, glue)                       k8
   cluster, target, the exact compact-JSON body and the `force` flag; `apply` takes only `{clusterId, ticketId}`,
   so it applies exactly what was diffed, with the same `force`. Tickets: TTL 10 min, 4/window, 16/process (over a
   cap evict the window's oldest, then the process-wide oldest), dropped on window reload/destroy and cluster
-  disconnect/reconnect-replace. Foreign window/cluster, unknown, expired ⇒ the same static error, nothing sent,
-  nothing consumed. Every apply attempt with a valid ticket consumes it.
+  disconnect/reconnect-replace. Foreign window/cluster/connection, unknown ⇒ the same static error, nothing sent,
+  nothing consumed; expired ⇒ the same static error, nothing sent, and the ticket is discarded. Every apply attempt
+  with a valid ticket consumes it. **Connection + epoch binding (security review round 1, M1/L1):** `dry_run` and
+  `apply` take the `Arc<ClusterConnection>`; the ticket stores its identity (`Weak`, `ptr_eq`) and `apply` refuses
+  any other connection. The session keeps a per-window and a per-cluster epoch bumped by `close_window` /
+  `close_cluster`, captured when the dry-run starts; issuing a ticket whose epoch changed is refused (static error,
+  no ticket). The IPC layer re-checks `state.connections[clusterId]` after the dry-run and `revoke`s on mismatch.
 - **D9 — Conflicts and force.** 409 with `details.causes[].reason == "FieldManagerConflict"` ⇒ `Conflict`
   (≤ 64, causes of other types skipped): `field` sanitized/capped 512 chars; `manager` = the quoted token after
   `conflict with "` in the cause message when it is printable ASCII without `"`/`\`, ≤ 128 chars — else `None`;
@@ -301,7 +306,7 @@ dry-run refused. No image pulls. **Fixtures NOT smoke-checked on kind by the pla
 | # | Input / asset | Trust | Threat | Control |
 |---|---|---|---|---|
 | T1 | IPC `ResourceRef` / requests | untrusted webview | path injection (kube-core does not percent-encode), context/cluster smuggling | per-field validation before any request; `deny_unknown_fields`; connection by `clusterId` from window state only |
-| T2 | Cluster choice | window state | applying to a cluster the user does not see; agent hopping (#34) | `state.connections[clusterId]`; tickets bound to window + cluster; stale-tab lock (UI); `resource.editYaml` `agentAllowed:false`; no MCP/ACP path (A1) |
+| T2 | Cluster choice | window state | applying to a cluster the user does not see; agent hopping (#34) | `state.connections[clusterId]`; tickets bound to window + cluster + connection identity (`ptr_eq`) + window/cluster epoch (in-flight dry-run cannot outlive a disconnect, replace or reload); stale-tab lock (UI); `resource.editYaml` `agentAllowed:false`; no MCP/ACP path (A1) |
 | T3 | Secret values | cluster data | display, logs, agents, accidental write-back | masked view (data, stringData, last-applied); Secrets view-only by GVR and kind; manual Debug; never logged; no agent path |
 | T4 | Confirm integrity | user intent | applying something other than what was diffed; force without consent | single-use ticket with exact body + force; apply has no body/force args; force only via a second dry-run behind its own confirm, then the Apply confirm |
 | T5 | Resource exhaustion | API server / webview | huge objects, huge edits, alias bombs (YAML), deep nesting, ticket hoarding | 4 MiB / 64 KiB / 1 MiB caps; depth 64; (Q1) saphyr `Budget` aliases 0; tickets 4/window, 16/process, TTL 10 min, compact bytes |

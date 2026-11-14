@@ -12,6 +12,7 @@
 
 mod support;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use k8x_core::{K8sErrorCode, K8xError};
@@ -50,6 +51,12 @@ fn secret_ref() -> ResourceRef {
         name: "db".to_owned(),
         ..cm_ref()
     }
+}
+
+/// Connection handle in the shape `dry_run`/`apply` take (tickets are bound to
+/// its identity — spec-owner ruling after the Zone B security review).
+fn arc_conn(port: u16) -> Arc<k8x_kube::client::ClusterConnection> {
+    Arc::new(conn_for(port))
 }
 
 fn owner(window: &str) -> ManifestOwner {
@@ -598,7 +605,7 @@ async fn view_over_cap_is_response_too_large() {
 #[tokio::test]
 async fn invalid_refs_make_zero_requests() {
     let fake = fake_api(vec![]);
-    let conn = conn_for(fake.port);
+    let conn = arc_conn(fake.port);
     let bad = ResourceRef {
         name: "a/../../secrets/x".into(),
         ..cm_ref()
@@ -737,7 +744,7 @@ async fn dry_run_sends_one_ssa_patch_and_issues_a_ticket() {
     let session = ManifestSession::new();
     let outcome = session
         .dry_run(
-            &conn_for(fake.port),
+            &arc_conn(fake.port),
             owner("w1"),
             &dry_run_request(edited_text("green"), false),
             T,
@@ -780,7 +787,7 @@ async fn dry_run_without_effect_reports_unchanged() {
     let session = ManifestSession::new();
     let outcome = session
         .dry_run(
-            &conn_for(fake.port),
+            &arc_conn(fake.port),
             owner("w1"),
             &dry_run_request(edited_text("blue"), false),
             T,
@@ -816,7 +823,7 @@ async fn dry_run_conflict_returns_owners_without_echo() {
     let session = ManifestSession::new();
     let outcome = session
         .dry_run(
-            &conn_for(fake.port),
+            &arc_conn(fake.port),
             owner("w1"),
             &dry_run_request(edited_text("green"), false),
             T,
@@ -849,7 +856,7 @@ async fn dry_run_conflict_returns_owners_without_echo() {
 #[tokio::test]
 async fn forced_dry_run_ticket_applies_with_force_and_the_same_body() {
     let fake = ok_cm_fake("green");
-    let conn = conn_for(fake.port);
+    let conn = arc_conn(fake.port);
     let session = ManifestSession::new();
     let outcome = session
         .dry_run(
@@ -910,7 +917,7 @@ async fn dry_run_422_returns_causes_without_messages() {
     let session = ManifestSession::new();
     let outcome = session
         .dry_run(
-            &conn_for(fake.port),
+            &arc_conn(fake.port),
             owner("w1"),
             &dry_run_request(edited_text("green"), false),
             T,
@@ -954,7 +961,7 @@ async fn dry_run_403_is_static_and_names_patch() {
     let session = ManifestSession::new();
     let err = session
         .dry_run(
-            &conn_for(fake.port),
+            &arc_conn(fake.port),
             owner("w1"),
             &dry_run_request(edited_text("green"), false),
             T,
@@ -974,7 +981,7 @@ async fn dry_run_403_is_static_and_names_patch() {
 #[tokio::test]
 async fn dry_run_refuses_secrets_mismatches_and_oversize_with_zero_requests() {
     let fake = fake_api(vec![]);
-    let conn = conn_for(fake.port);
+    let conn = arc_conn(fake.port);
     let session = ManifestSession::new();
     let secret_doc =
         json!({ "apiVersion": "v1", "kind": "Secret", "metadata": { "name": "db", "namespace": "shop" },
@@ -1036,7 +1043,7 @@ async fn dry_run_refuses_secrets_mismatches_and_oversize_with_zero_requests() {
 #[tokio::test]
 async fn apply_consumes_the_ticket_and_sends_the_dry_run_body() {
     let fake = ok_cm_fake("green");
-    let conn = conn_for(fake.port);
+    let conn = arc_conn(fake.port);
     let session = ManifestSession::new();
     let outcome = session
         .dry_run(
@@ -1077,7 +1084,7 @@ async fn apply_consumes_the_ticket_and_sends_the_dry_run_body() {
 #[tokio::test]
 async fn apply_refuses_foreign_and_unknown_tickets_without_consuming() {
     let fake = ok_cm_fake("green");
-    let conn = conn_for(fake.port);
+    let conn = arc_conn(fake.port);
     let session = ManifestSession::new();
     let ticket = ticket_of(
         &session
@@ -1126,7 +1133,7 @@ async fn apply_conflict_is_an_outcome_and_consumes_the_ticket() {
     let ticket = ticket_of(
         &session
             .dry_run(
-                &conn_for(ok.port),
+                &arc_conn(ok.port),
                 owner("w1"),
                 &dry_run_request(edited_text("green"), false),
                 T,
@@ -1143,7 +1150,7 @@ async fn apply_conflict_is_an_outcome_and_consumes_the_ticket() {
         ),
     )]);
     let outcome = session
-        .apply(&conn_for(conflicting.port), "w1", &apply_request(&ticket), T)
+        .apply(&arc_conn(conflicting.port), "w1", &apply_request(&ticket), T)
         .await
         .expect("conflict is an outcome");
     assert_eq!(
@@ -1161,7 +1168,7 @@ async fn apply_conflict_is_an_outcome_and_consumes_the_ticket() {
 #[tokio::test]
 async fn tickets_are_capped_evicted_oldest_and_closed_with_window_or_cluster() {
     let fake = ok_cm_fake("green");
-    let conn = conn_for(fake.port);
+    let conn = arc_conn(fake.port);
     let session = ManifestSession::with_limits(ManifestLimits {
         tickets_per_window: 2,
         tickets_total: 3,
@@ -1207,7 +1214,7 @@ async fn tickets_are_capped_evicted_oldest_and_closed_with_window_or_cluster() {
 #[tokio::test]
 async fn tickets_expire() {
     let fake = ok_cm_fake("green");
-    let conn = conn_for(fake.port);
+    let conn = arc_conn(fake.port);
     let session = ManifestSession::with_limits(ManifestLimits {
         ticket_ttl: Duration::from_millis(50),
         ..ManifestLimits::default()
@@ -1233,6 +1240,252 @@ async fn tickets_expire() {
     );
     assert!(msg.contains("unknown or expired apply ticket"), "{msg}");
     assert_eq!(fake.seen().len(), before);
+}
+
+// ---------------------------------------------------------------------------
+// ruling after the Zone B security review (M1 / L1 / L3): tickets are bound to
+// the dry-run's connection identity and to the window / cluster epoch; a 2xx
+// body failing mid-read is an invalid response, not "too large".
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PatchMode {
+    /// Hold the PATCH reply until the test releases it.
+    Gated,
+    /// 2xx whose body is cut off mid-read (declared length never delivered).
+    Truncated,
+}
+
+struct GatedApi {
+    port: u16,
+    patches: Arc<std::sync::atomic::AtomicUsize>,
+    arrived: std::sync::mpsc::Receiver<()>,
+    release: std::sync::mpsc::Sender<()>,
+}
+
+/// Minimal loopback API for the ConfigMap: GET answers `live_cm("blue")`
+/// at once; the PATCH is gated or truncated per `mode`.
+fn gated_api(mode: PatchMode) -> GatedApi {
+    use std::io::{Read, Write};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let port = listener.local_addr().expect("local addr").port();
+    let patches = Arc::new(AtomicUsize::new(0));
+    let (arrived_tx, arrived) = std::sync::mpsc::channel::<()>();
+    let (release, release_rx) = std::sync::mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    let counter = Arc::clone(&patches);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let counter = Arc::clone(&counter);
+            let arrived_tx = arrived_tx.clone();
+            let release_rx = Arc::clone(&release_rx);
+            std::thread::spawn(move || {
+                let mut head = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let split = head.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(0) + 4;
+                let text = String::from_utf8_lossy(&head[..split]).to_string();
+                let method = text.split(' ').next().unwrap_or_default().to_owned();
+                let want: usize = text
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(str::to_owned)
+                    })
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                let mut have = head.len() - split;
+                while have < want {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => have += n,
+                    }
+                }
+                let ok = |v: &Value| {
+                    let body = v.to_string();
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                if method == "PATCH" {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    if mode == PatchMode::Truncated {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n{\"apiVersion\":\"v1\"",
+                        );
+                        let _ = stream.flush();
+                        return; // drop: the declared body never arrives
+                    }
+                    let _ = arrived_tx.send(());
+                    let _ = release_rx.lock().map(|rx| rx.recv());
+                    let mut result = live_cm("green");
+                    result["metadata"]["resourceVersion"] = json!("4243");
+                    let _ = stream.write_all(ok(&result).as_bytes());
+                } else {
+                    let _ = stream.write_all(ok(&live_cm("blue")).as_bytes());
+                }
+                let _ = stream.flush();
+            });
+        }
+    });
+    GatedApi {
+        port,
+        patches,
+        arrived,
+        release,
+    }
+}
+
+async fn wait_for_patch(api: &GatedApi) {
+    for _ in 0..500 {
+        if api.arrived.try_recv().is_ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the dry-run PATCH never reached the fake API");
+}
+
+fn spawn_dry_run(
+    session: &Arc<ManifestSession>,
+    conn: &Arc<k8x_kube::client::ClusterConnection>,
+    window: &str,
+) -> tokio::task::JoinHandle<Result<DryRunOutcome, K8xError>> {
+    let (session, conn, window) = (Arc::clone(session), Arc::clone(conn), window.to_owned());
+    tokio::spawn(async move {
+        session
+            .dry_run(&conn, owner(&window), &dry_run_request(edited_text("green"), false), T)
+            .await
+    })
+}
+
+fn patch_count(fake: &Fake) -> usize {
+    fake.seen().iter().filter(|s| s.method == "PATCH").count()
+}
+
+#[tokio::test]
+async fn apply_with_a_different_connection_is_refused_and_sends_nothing() {
+    let fake = ok_cm_fake("green");
+    let (conn_a, conn_b) = (arc_conn(fake.port), arc_conn(fake.port));
+    let session = ManifestSession::new();
+    let ticket = ticket_of(
+        &session
+            .dry_run(
+                &conn_a,
+                owner("w1"),
+                &dry_run_request(edited_text("green"), false),
+                T,
+            )
+            .await
+            .expect("dry-run"),
+    );
+    assert_eq!(patch_count(&fake), 1, "only the dry-run PATCH so far");
+    let msg = invalid_msg(
+        session
+            .apply(&conn_b, "w1", &apply_request(&ticket), T)
+            .await
+            .expect_err("a different connection must be refused"),
+    );
+    assert!(msg.contains("unknown or expired apply ticket"), "{msg}");
+    assert_eq!(patch_count(&fake), 1, "zero requests for the refused apply");
+    // Refusals keep the ticket (D8): the owning connection still applies it.
+    session
+        .apply(&conn_a, "w1", &apply_request(&ticket), T)
+        .await
+        .expect("same connection applies");
+    assert_eq!(patch_count(&fake), 2);
+}
+
+#[tokio::test]
+async fn revoke_drops_one_ticket() {
+    let fake = ok_cm_fake("green");
+    let conn = arc_conn(fake.port);
+    let session = ManifestSession::new();
+    let ticket = ticket_of(
+        &session
+            .dry_run(
+                &conn,
+                owner("w1"),
+                &dry_run_request(edited_text("green"), false),
+                T,
+            )
+            .await
+            .expect("dry-run"),
+    );
+    assert!(session.revoke(&ticket));
+    assert!(!session.revoke(&ticket), "second revoke finds nothing");
+    assert!(session.is_empty());
+    invalid_msg(
+        session
+            .apply(&conn, "w1", &apply_request(&ticket), T)
+            .await
+            .expect_err("revoked"),
+    );
+}
+
+#[tokio::test]
+async fn close_cluster_during_an_inflight_dry_run_leaves_no_usable_ticket() {
+    let api = gated_api(PatchMode::Gated);
+    let conn = arc_conn(api.port);
+    let session = Arc::new(ManifestSession::new());
+    let task = spawn_dry_run(&session, &conn, "w1");
+    wait_for_patch(&api).await;
+    // Disconnect / reconnect-replace runs while the dry-run awaits the PATCH.
+    assert_eq!(session.close_cluster("kind"), 0, "no ticket exists yet");
+    api.release.send(()).expect("release PATCH");
+    let outcome = task.await.expect("join");
+    let msg = invalid_msg(outcome.expect_err("no ticket may be issued after close_cluster"));
+    assert!(!msg.is_empty());
+    assert!(session.is_empty(), "no ticket survives");
+    assert_eq!(api.patches.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn close_window_during_an_inflight_dry_run_leaves_no_usable_ticket() {
+    let api = gated_api(PatchMode::Gated);
+    let conn = arc_conn(api.port);
+    let session = Arc::new(ManifestSession::new());
+    let task = spawn_dry_run(&session, &conn, "w1");
+    wait_for_patch(&api).await;
+    // The window reloads (same label) while the dry-run awaits the PATCH.
+    assert_eq!(session.close_window("w1"), 0, "no ticket exists yet");
+    api.release.send(()).expect("release PATCH");
+    let outcome = task.await.expect("join");
+    invalid_msg(outcome.expect_err("no ticket may be issued after close_window"));
+    assert!(session.is_empty(), "no ticket survives the reload");
+    // Another window is unaffected.
+    let other = spawn_dry_run(&session, &conn, "w2");
+    wait_for_patch(&api).await;
+    api.release.send(()).expect("release PATCH");
+    ticket_of(&other.await.expect("join").expect("w2 dry-run"));
+}
+
+#[tokio::test]
+async fn a_2xx_body_failing_mid_read_is_an_invalid_response_not_too_large() {
+    let api = gated_api(PatchMode::Truncated);
+    let conn = arc_conn(api.port);
+    let session = ManifestSession::new();
+    let err = session
+        .dry_run(
+            &conn,
+            owner("w1"),
+            &dry_run_request(edited_text("green"), false),
+            T,
+        )
+        .await
+        .expect_err("truncated body");
+    assert_eq!(k8s_parts(&err).1, "invalid response");
+    assert!(session.is_empty());
 }
 
 #[test]
@@ -1313,10 +1566,12 @@ fn cleanup(ns: &str) {
         .output();
 }
 
-async fn e2e_conn() -> k8x_kube::client::ClusterConnection {
-    k8x_kube::client::ClusterConnection::connect(None)
-        .await
-        .expect("kind cluster reachable via KUBECONFIG set by `just it`")
+async fn e2e_conn() -> Arc<k8x_kube::client::ClusterConnection> {
+    Arc::new(
+        k8x_kube::client::ClusterConnection::connect(None)
+            .await
+            .expect("kind cluster reachable via KUBECONFIG set by `just it`"),
+    )
 }
 
 fn ns_ref(ns: &str, resource: &str, name: &str) -> ResourceRef {
