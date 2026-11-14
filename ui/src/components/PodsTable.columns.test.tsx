@@ -60,6 +60,9 @@ describe("PodsTable columns (CS-06b-2c-1)", () => {
       expect(h.getAttribute("aria-valuemax")).toBe(String(MAX_COLUMN_WIDTH));
     }
     expect(handle("restarts").getAttribute("aria-label")).toBe("Resize Restarts column");
+    // the handle never changes the header's accessible name (old App tests query headers by name)
+    expect(screen.getByRole("columnheader", { name: "Restarts" })).toBe(thOf("restarts"));
+    expect(screen.getByRole("columnheader", { name: "Status" })).toBe(thOf("status"));
     expect(handle("restarts").getAttribute("aria-valuenow")).toBe("200");
     expect(thOf("restarts").style.width).toBe("200px");
     expect(handle("age").getAttribute("aria-valuenow")).toBe(String(DEFAULT_COLUMN_WIDTH)); // jsdom: no layout

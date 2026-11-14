@@ -39,6 +39,8 @@ describe("openOutcome (CS-06b-2c-1, L4)", () => {
     expect(out.id).toBe("a-1");
     expect(out.state.activities["a-1"].route).toBe("l=x%3Dy");
     expect(Object.keys(out.state.activities)).toHaveLength(2);
+    // the same request again (tab already focused, same route): still that tab, not "rejected"
+    expect(openOutcome(out.state, pods("web", "l=x%3Dy")).id).toBe("a-1");
     // newTab forces a new activity even when one would dedupe
     const forced = openOutcome(s0, pods("web"), true);
     expect(forced.id).toBe("a-3");

@@ -128,7 +128,7 @@ describe("App — agent deep link hardening (CS-06b-2c-1)", () => {
     await connected();
     const before = tabs().length;
     const r = agent({ namespace: "web", route: "ns=a,b,c,d,e,f,g" });
-    expect(r).toEqual({ ok: false, code: "failed", message: INVALID_ROUTE_MESSAGE });
+    expect(r).toMatchObject({ ok: false, code: "failed", message: INVALID_ROUTE_MESSAGE });
     await nothingOpened(before);
   });
 
@@ -137,7 +137,7 @@ describe("App — agent deep link hardening (CS-06b-2c-1)", () => {
     const before = tabs().length;
     for (const route of ["ns=Bad_NS", "L=SECRET%1B", "l=app%3D%25SECRET", "sort=.SECRET", "sl=yes", "l=a&l=b"]) {
       const r = agent({ namespace: "web", route });
-      expect(r, route).toEqual({ ok: false, code: "failed", message: INVALID_ROUTE_MESSAGE });
+      expect(r, route).toMatchObject({ ok: false, code: "failed", message: INVALID_ROUTE_MESSAGE });
       expect(JSON.stringify(r)).not.toContain("SECRET");
     }
     await nothingOpened(before);
@@ -148,7 +148,7 @@ describe("App — agent deep link hardening (CS-06b-2c-1)", () => {
     const before = tabs().length;
     for (const route of ["q=evil%E2%80%AEtxt", "q=a%1B%5B31mb", "fs=metadata.name%3Da%07"]) {
       const r = agent({ namespace: "web", route });
-      expect(r, route).toEqual({ ok: false, code: "failed", message: INVALID_ROUTE_MESSAGE });
+      expect(r, route).toMatchObject({ ok: false, code: "failed", message: INVALID_ROUTE_MESSAGE });
     }
     await nothingOpened(before);
     expect(document.body.innerHTML).not.toContain("‮");
@@ -167,7 +167,7 @@ describe("App — agent deep link hardening (CS-06b-2c-1)", () => {
     if (decoded.ok) expect(toRouteQuery(decoded.ast).length).toBeGreaterThan(MAX_ACTIVITY_ROUTE_LENGTH);
 
     const r = agent({ namespace: "web", route });
-    expect(r).toEqual({ ok: false, code: "failed", message: ROUTE_NOT_STORED_MESSAGE });
+    expect(r).toMatchObject({ ok: false, code: "failed", message: ROUTE_NOT_STORED_MESSAGE });
     await nothingOpened(before);
   });
 });

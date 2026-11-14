@@ -433,8 +433,11 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
  * and report WHICH activity it opened or focused (dedupe), so a caller can
  * check the result (e.g. that a deep-link route was really stored) BEFORE
  * dispatching. `state` = exactly `shellReducer(state, { type: "open",
- * request, newTab })`; `id` = the created or deduped activity id, `null`
- * when the request was rejected (`state` then is the input itself).
+ * request, newTab })`; `id` = the created or deduped activity id — ALSO
+ * when the open changed nothing (the deduped tab was already focused with
+ * that route: same `state`, id of that tab) — and `null` only when the
+ * request was rejected (invalid request, or the zone is full and nothing
+ * may be evicted; `state` then is the input itself).
  */
 export function openOutcome(
   state: ShellState,
