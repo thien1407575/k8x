@@ -36,8 +36,40 @@ describe("catalog (frozen shape)", () => {
 
   // evolved by cs-11 (planner edit, design §4.2): port-forward opens a network
   // path into the pod (RBAC `create pods/portforward`) — mutating like exec.
-  it("the only mutating commands are resource.shell and resource.portForward (CS-10b/CS-11 planner edits)", () => {
-    expect(COMMANDS.filter((c) => c.mutating).map((c) => c.id)).toEqual(["resource.shell", "resource.portForward"]);
+  // evolved by cs-09 (planner edit, design §4.2): the YAML editor can apply
+  // (SSA) — mutating, appended last.
+  it("the only mutating commands are resource.shell, resource.portForward and resource.editYaml (CS-10b/CS-11/CS-09 planner edits)", () => {
+    expect(COMMANDS.filter((c) => c.mutating).map((c) => c.id)).toEqual([
+      "resource.shell",
+      "resource.portForward",
+      "resource.editYaml",
+    ]);
+  });
+
+  it("resource.editYaml: Resource, pod args, mutating, agent-forbidden, no CLI form (CS-09)", () => {
+    const Y = "resource.editYaml" as string as CommandId;
+    const d = COMMANDS.find((c) => c.id === Y);
+    expect(d).toMatchObject({
+      title: "Edit YAML",
+      category: "Resource",
+      when: "clusterConnected",
+      mutating: true,
+      agentAllowed: false,
+      cliEquivalent: null,
+    });
+    expect(d?.args.required).toEqual(["namespace", "name"]);
+    expect(Object.keys(d?.args.properties ?? {}).sort()).toEqual(["name", "namespace"]);
+    const reg = createCommandRegistry();
+    const handler = vi.fn(() => ({ ok: true as const }));
+    reg.setHandlers({ [Y]: handler });
+    const r = reg.dispatch({ id: Y, args: { namespace: "shop", name: "web-0" }, source: "agent" }, CONNECTED);
+    expect(r).toMatchObject({ ok: false, code: "agentForbidden" });
+    expect(handler).not.toHaveBeenCalled();
+    expect(reg.audit().at(-1)).toMatchObject({ id: Y, source: "agent", args: null });
+    expect(reg.dispatch({ id: Y, args: { namespace: "shop", name: "web-0" }, source: "palette" }, CONNECTED)).toMatchObject({
+      ok: true,
+    });
+    expect(handler).toHaveBeenCalledWith({ namespace: "shop", name: "web-0" }, "palette");
   });
 
   it("resource.portForward: Resource, pod args, mutating, agent-forbidden, no CLI form (CS-11)", () => {
@@ -113,6 +145,7 @@ describe("catalog (frozen shape)", () => {
       "workbench.toggleTerminal",
       "resource.shell", // CS-10b planner edit (design §4.2): exec is never agent-reachable
       "resource.portForward", // evolved by cs-11 (planner edit): port-forward is never agent-reachable
+      "resource.editYaml", // evolved by cs-09 (planner edit): apply is never agent-reachable
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });

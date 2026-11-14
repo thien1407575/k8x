@@ -2,8 +2,12 @@
 //! (`discovery.rs`, `resource_table.rs`). `std::net` only — no new deps.
 //!
 //! Routes on the exact path (query ignored); unknown paths ⇒ plain-text 404.
-//! Every request is logged as `Seen { method, target, accept }` so tests can
-//! assert GET-only, the query string and the content negotiation.
+//! A route key may also be `"<METHOD> <path>"` (CS-09: GET and PATCH of the
+//! same object answer differently); a method-specific route wins over a
+//! plain-path one.
+//! Every request is logged as `Seen { method, target, accept, body,
+//! content_type }` so tests can assert GET-only, the query string and the
+//! content negotiation.
 
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
@@ -64,6 +68,9 @@ pub struct Seen {
     /// Request body (UTF-8 lossy, drained up to `Content-Length`, max 64 KiB)
     /// — CS-11: lets tests assert a POST body (SelfSubjectAccessReview).
     pub body: String,
+    /// `Content-Type` header value (empty when absent) — CS-09: SSA PATCH
+    /// must be `application/apply-patch+yaml`.
+    pub content_type: String,
 }
 
 impl Seen {
@@ -121,22 +128,33 @@ fn serve(mut stream: std::net::TcpStream, log: &Mutex<Vec<Seen>>, routes: &[(&'s
     let mut parts = first.split(' ');
     let method = parts.next().unwrap_or_default().to_owned();
     let target = parts.next().unwrap_or_default().to_owned();
-    let accept = lines
+    let headers: Vec<(String, String)> = lines
         .filter_map(|l| l.split_once(':'))
-        .find(|(k, _)| k.trim().eq_ignore_ascii_case("accept"))
-        .map(|(_, v)| v.trim().to_owned())
-        .unwrap_or_default();
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
+        .collect();
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    let accept = header("accept");
+    let content_type = header("content-type");
     let path = target.split('?').next().unwrap_or_default().to_owned();
+    let keyed = format!("{method} {path}");
     let body = drain_body(&mut stream, &head);
     log.lock().expect("lock").push(Seen {
         method,
         target,
         accept,
         body,
+        content_type,
     });
     let reply = routes
         .iter()
-        .find(|(p, _)| *p == path)
+        .find(|(p, _)| *p == keyed)
+        .or_else(|| routes.iter().find(|(p, _)| *p == path))
         .map(|(_, r)| r.clone())
         .unwrap_or(Reply::Respond {
             status: "404 Not Found",

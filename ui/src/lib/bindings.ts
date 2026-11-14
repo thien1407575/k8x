@@ -306,6 +306,29 @@ export const commands = {
 	 *  Never in practice (kept fallible for the IPC convention).
 	 */
 	portForwardList: () => typedError<PortForwardInfo[], IpcError>(__TAURI_INVOKE("port_forward_list")),
+	/**
+	 *  View one object (normalized; Secrets masked and read-only).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (RBAC `get`, not found, too large, timeout).
+	 */
+	resourceManifestView: (clusterId: string, target: ResourceRef_Deserialize) => typedError<ManifestView, IpcError>(__TAURI_INVOKE("resource_manifest_view", { clusterId, target })),
+	/**
+	 *  Server-side dry-run of an edited document; issues a single-use apply ticket.
+	 * 
+	 *  # Errors
+	 *  As [`resource_manifest_view`] (+ RBAC `patch`, Secret refusal).
+	 */
+	resourceManifestDryRun: (request: ManifestDryRunRequest_Deserialize) => typedError<DryRunOutcome_Serialize, IpcError>(__TAURI_INVOKE("resource_manifest_dry_run", { request })),
+	/**
+	 *  Apply exactly what a dry-run ticket holds (consumes the ticket).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an unknown / expired / foreign ticket; otherwise
+	 *  as [`resource_manifest_dry_run`].
+	 */
+	resourceManifestApply: (request: ManifestApplyRequest) => typedError<ApplyOutcome_Serialize, IpcError>(__TAURI_INVOKE("resource_manifest_apply", { request })),
 };
 
 /** Events */
@@ -356,6 +379,23 @@ export type AppInfo = {
 export type AppReady = {
 	version: string,
 };
+
+/**  Result of `resource_manifest_apply` (the ticket is consumed in every case). */
+export type ApplyOutcome = ApplyOutcome_Serialize | ApplyOutcome_Deserialize;
+
+/**  Result of `resource_manifest_apply` (the ticket is consumed in every case). */
+export type ApplyOutcome_Deserialize = 
+/**  Applied; `text` = normalized object returned by the server. */
+{ type: "applied"; text: string; format: ManifestFormat } | 
+/**  409 field-manager conflicts (the object changed after the dry-run). */
+{ type: "conflict"; conflicts: FieldConflict_Deserialize[] } | { type: "invalid"; causes: InvalidCause_Deserialize[] };
+
+/**  Result of `resource_manifest_apply` (the ticket is consumed in every case). */
+export type ApplyOutcome_Serialize = 
+/**  Applied; `text` = normalized object returned by the server. */
+{ type: "applied"; text: string; format: ManifestFormat } | 
+/**  409 field-manager conflicts (the object changed after the dry-run). */
+{ type: "conflict"; conflicts: FieldConflict_Serialize[] } | { type: "invalid"; causes: InvalidCause_Serialize[] };
 
 /**  Progress of one `cluster_connect` attempt (small/sparse event). */
 export type ClusterConnectProgress = ClusterConnectProgress_Serialize | ClusterConnectProgress_Deserialize;
@@ -621,6 +661,35 @@ export type ContextInfo_Serialize = {
 	user: string | null,
 };
 
+/**  Result of `resource_manifest_dry_run`. */
+export type DryRunOutcome = DryRunOutcome_Serialize | DryRunOutcome_Deserialize;
+
+/**  Result of `resource_manifest_dry_run`. */
+export type DryRunOutcome_Deserialize = 
+/**  Dry-run accepted: diff `live` → `result`, apply with `ticketId`. */
+{ type: "ready"; ticketId: string; live: string; result: string; format: ManifestFormat; 
+/**  `false` when the normalized result equals the normalized live object. */
+changed: boolean; 
+/**  Echo of the request flag (the ticket applies with the same flag). */
+force: boolean } | 
+/**  409 field-manager conflicts (only when `force == false`). No ticket. */
+{ type: "conflict"; conflicts: FieldConflict_Deserialize[] } | 
+/**  422: the edited document is invalid. No ticket. */
+{ type: "invalid"; causes: InvalidCause_Deserialize[] };
+
+/**  Result of `resource_manifest_dry_run`. */
+export type DryRunOutcome_Serialize = 
+/**  Dry-run accepted: diff `live` → `result`, apply with `ticketId`. */
+{ type: "ready"; ticketId: string; live: string; result: string; format: ManifestFormat; 
+/**  `false` when the normalized result equals the normalized live object. */
+changed: boolean; 
+/**  Echo of the request flag (the ticket applies with the same flag). */
+force: boolean } | 
+/**  409 field-manager conflicts (only when `force == false`). No ticket. */
+{ type: "conflict"; conflicts: FieldConflict_Serialize[] } | 
+/**  422: the edited document is invalid. No ticket. */
+{ type: "invalid"; causes: InvalidCause_Serialize[] };
+
 /**  One `envFrom` entry — reference only. */
 export type EnvFromInfo = EnvFromInfo_Serialize | EnvFromInfo_Deserialize;
 
@@ -694,6 +763,48 @@ export type ExecShell =
 "sh" | 
 /**  `/bin/bash` — only when the user explicitly picks it (no automatic fallback chain). */
 "bash";
+
+/**  One SSA field conflict (409 `FieldManagerConflict` cause). */
+export type FieldConflict = FieldConflict_Serialize | FieldConflict_Deserialize;
+
+/**  One SSA field conflict (409 `FieldManagerConflict` cause). */
+export type FieldConflict_Deserialize = {
+	/**
+	 *  Manager named in the cause (`conflict with "<manager>" …`), when it is
+	 *  a printable-ASCII token without quotes/backslash ≤ [`MAX_MANAGER_CHARS`].
+	 */
+	manager?: string | null,
+	/**  `causes[].field`, sanitized, ≤ [`MAX_FIELD_PATH_CHARS`] chars. */
+	field: string,
+};
+
+/**  One SSA field conflict (409 `FieldManagerConflict` cause). */
+export type FieldConflict_Serialize = {
+	/**
+	 *  Manager named in the cause (`conflict with "<manager>" …`), when it is
+	 *  a printable-ASCII token without quotes/backslash ≤ [`MAX_MANAGER_CHARS`].
+	 */
+	manager: string | null,
+	/**  `causes[].field`, sanitized, ≤ [`MAX_FIELD_PATH_CHARS`] chars. */
+	field: string,
+};
+
+/**  One 422 cause: field path + cause type token (never the message). */
+export type InvalidCause = InvalidCause_Serialize | InvalidCause_Deserialize;
+
+/**  One 422 cause: field path + cause type token (never the message). */
+export type InvalidCause_Deserialize = {
+	field?: string | null,
+	/**  `causes[].reason` token (`FieldValueInvalid`, …) or `"Invalid"`. */
+	reason: string,
+};
+
+/**  One 422 cause: field path + cause type token (never the message). */
+export type InvalidCause_Serialize = {
+	field: string | null,
+	/**  `causes[].reason` token (`FieldValueInvalid`, …) or `"Invalid"`. */
+	reason: string,
+};
 
 export type IpcError = 
 /**  Authentication/kubeconfig-access problem (expired token, exec plugin). */
@@ -878,6 +989,56 @@ export type LogsStartRequest_Serialize = {
 	tailLines: number | null,
 	/**  `--since`; `None` = no bound. `1..=MAX_SINCE_SECONDS`. */
 	sinceSeconds: number | null,
+};
+
+/**  Argument of `resource_manifest_apply`. Untrusted. */
+export type ManifestApplyRequest = {
+	clusterId: string,
+	ticketId: string,
+};
+
+/**  Argument of `resource_manifest_dry_run`. Untrusted. */
+export type ManifestDryRunRequest = ManifestDryRunRequest_Serialize | ManifestDryRunRequest_Deserialize;
+
+/**  Argument of `resource_manifest_dry_run`. Untrusted. */
+export type ManifestDryRunRequest_Deserialize = {
+	clusterId: string,
+	target: ResourceRef_Deserialize,
+	/**  Edited document (JSON or — after Q1 — YAML), ≤ [`MAX_MANIFEST_TEXT_BYTES`]. */
+	text: string,
+	/**  `true` only after the user confirmed overriding field owners. */
+	force: boolean,
+};
+
+/**  Argument of `resource_manifest_dry_run`. Untrusted. */
+export type ManifestDryRunRequest_Serialize = {
+	clusterId: string,
+	target: ResourceRef_Serialize,
+	/**  Edited document (JSON or — after Q1 — YAML), ≤ [`MAX_MANIFEST_TEXT_BYTES`]. */
+	text: string,
+	/**  `true` only after the user confirmed overriding field owners. */
+	force: boolean,
+};
+
+/**
+ *  Text format of every manifest string on the wire. CS-09-1 emits `json`
+ *  (valid YAML 1.2 and a valid `apply-patch+yaml` body); `yaml` once the
+ *  maintainer approves a YAML codec (design Q1).
+ */
+export type ManifestFormat = "json" | "yaml";
+
+/**  Result of `resource_manifest_view`. */
+export type ManifestView = {
+	/**  Normalized, rendered object (Secrets masked). */
+	text: string,
+	format: ManifestFormat,
+	/**  `true` when Secret values were masked. */
+	masked: boolean,
+	/**  `false` for Secrets and for texts over [`MAX_MANIFEST_TEXT_BYTES`]. */
+	editable: boolean,
+	/**  Sanitized `kind` / `apiVersion` of the object (≤ 253 chars). */
+	kind: string,
+	apiVersion: string,
 };
 
 /**  List-level state. */
@@ -1534,6 +1695,33 @@ export type ResourceEvents_Serialize = {
 export type ResourceQuantity = {
 	resource: string,
 	value: string,
+};
+
+/**  One object, addressed by GVR. Untrusted (IPC). */
+export type ResourceRef = ResourceRef_Serialize | ResourceRef_Deserialize;
+
+/**  One object, addressed by GVR. Untrusted (IPC). */
+export type ResourceRef_Deserialize = {
+	/**  `""` = core group. */
+	group: string,
+	version: string,
+	/**  Plural resource name (`pods`, `configmaps`, `deployments`, …). */
+	resource: string,
+	/**  `None` = cluster-scoped. */
+	namespace?: string | null,
+	name: string,
+};
+
+/**  One object, addressed by GVR. Untrusted (IPC). */
+export type ResourceRef_Serialize = {
+	/**  `""` = core group. */
+	group: string,
+	version: string,
+	/**  Plural resource name (`pods`, `configmaps`, `deployments`, …). */
+	resource: string,
+	/**  `None` = cluster-scoped. */
+	namespace: string | null,
+	name: string,
 };
 
 /**  One page of a generic resource table (wire, camelCase). */

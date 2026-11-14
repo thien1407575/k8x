@@ -20,14 +20,17 @@ describe("catalog after CS-16b", () => {
     // CS-10a planner edit: + workbench.toggleTerminal (agent-forbidden) + workbench.focusMain.
     // evolved by cs-10b (ruling): resource.shell (21st id, agent-forbidden)
     // evolved by cs-11 (planner edit): resource.portForward (22nd id, agent-forbidden)
-    expect(COMMAND_IDS).toHaveLength(22);
+    // evolved by cs-09 (planner edit): resource.editYaml (23rd id, agent-forbidden)
+    expect(COMMAND_IDS).toHaveLength(23);
     expect(COMMAND_IDS).toContain("resource.shell");
     expect(COMMAND_IDS).toContain("resource.portForward");
+    expect(COMMAND_IDS).toContain("resource.editYaml");
     expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual([
       "workbench.switchContext",
       "workbench.toggleTerminal",
       "resource.shell", // evolved by cs-10b (ruling): resource.shell
       "resource.portForward", // evolved by cs-11 (planner edit): resource.portForward
+      "resource.editYaml", // evolved by cs-09 (planner edit): resource.editYaml
     ]);
     for (const c of COMMANDS) {
       for (const k of ["clusterId", "cluster", "context", "kubeconfig"]) {
