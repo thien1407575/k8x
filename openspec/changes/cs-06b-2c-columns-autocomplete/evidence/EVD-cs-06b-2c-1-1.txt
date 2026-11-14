@@ -1,0 +1,46 @@
+# EVD-cs-06b-2c-1-1 — GUI evidence: deferred (pre-demo)
+
+Status: deferred (pre-demo) — DECISIONS #32 temporary waiver (maintainer
+2026-11-13): manual GUI evidence is not required to merge into the
+integration branch until the first demo build. Not a finding, not a
+blocker; captured before the demo / any PR to main.
+
+Planned capture (design.md §Evidence plan EVD-cs-06b-2c-1-1):
+- Hide Node via the Columns menu in the filter row: the column
+  disappears, `name` is never hideable, Reset is disabled while the
+  state is at its defaults (title explains why).
+- Drag-resize Restarts via the header handle: live preview on the
+  header only, ONE width commit on mouseup (none when unchanged),
+  Escape cancels, width clamped to 48-640 px.
+- Keyboard-resize with the handle focused: Arrow keys step 16 px
+  (Shift 64), Home/End jump to min/max, Delete resets the width;
+  the <th> aria-label keeps the header accessible name.
+- Alt+Left to another tab and Alt+Right back: per-tab hidden/width
+  state restored; columns never enter the route and never restart
+  the watch (D-C1).
+- Both themes: token colors only, no new glyph/icon (DECISIONS #36).
+
+Automated coverage meanwhile (committed, green — 46 new acceptance tests):
+- ui/src/lib/filter/route.control.test.ts 4/4 (L2/D-S1: control/bidi
+  code units rejected after decoding, fixed message, unknown params
+  never read).
+- ui/src/lib/closeWait.test.ts 4/4 (Info/D-S5: bounded 5 s wait —
+  settled/superseded/timedOut; empty set settles without a timer).
+- ui/src/lib/liveMulti.pending.test.ts 4/4 (L1/D-S4: bounded pending
+  buffer, overflow freeze, forceCollapse placeholders).
+- ui/src/lib/table/podColumns.test.ts 7/7 (hide/width/reset/normalize,
+  48-640 px bounds, hidden cap 32, name never hidden).
+- ui/src/lib/shell/shellStore.columns.test.ts 4/4 (setColumns deep-equal
+  no-op, per-activity isolation) + shellStore.open.test.ts 4/4
+  (openOutcome: dedupe keeps columns, rejected open returns null).
+- ui/src/components/PodsTable.columns.test.tsx 6/6 +
+  ui/src/components/PodsColumnsMenu.test.tsx 3/3.
+- ui/src/App.route.agent.test.tsx 4/4 (L3/D-S2 generic "invalid route";
+  L4/D-S3 ok:true only when the canonical route is on the tab),
+  App.close.test.tsx 3/3 (bounded close wait, overflow replay),
+  App.columns.test.tsx 3/3 (per-tab columns across history navigation).
+- Full suite: just ui-check → 1268/1268 (135 files), tsc + eslint clean.
+- Gate logs — see EVD-cs-06b-2c-1-2.txt.
+
+No Rust change in this change (Zone C only) ⇒ no `just it` required by
+tasks.md; Rust suite unchanged (549 tests, see EVD-2).

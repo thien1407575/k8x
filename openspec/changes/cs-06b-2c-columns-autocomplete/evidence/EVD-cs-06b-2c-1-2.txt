@@ -1,0 +1,80 @@
+# EVD-cs-06b-2c-1-2 — gate logs (just ui-check + just guard + just check)
+# Captured: 2026-11-14 · Windows 11 · worktree cs-06b2c · branch ai/cc/cs-06b-2c-columns-autocomplete
+# Implementer: opencode/qwen4-max-preview · base 1b0fa2f (integration; [red] c1d98bf, 056554a;
+# design approval VERDICT: APPROVED bound to 1df2d3b per design-review.md).
+# Zone C only: no Rust/IPC/dependency change; bindings.ts content unchanged.
+
+## Commits (implementation, trailer AI-Assisted: opencode/qwen4-max-preview)
+5edf0aa feat(ui): cs-06b-2c-1 per-tab pods columns + 2b security carry-overs [green]
+
+## Layer gates (tasks.md Steps 2-6, each green before the next layer; re-verified after implementation)
+$ pnpm -C ui exec vitest run src/lib/filter
+ Test Files  15 passed (15)
+      Tests  161 passed (161)           # route.control 4/4 + old filter tests
+$ pnpm -C ui exec vitest run src/lib/closeWait src/lib/liveMulti
+ Test Files  4 passed (4)
+      Tests  31 passed (31)             # closeWait 4/4, liveMulti.pending 4/4 + old
+$ pnpm -C ui exec vitest run src/lib/table src/lib/shell
+ Test Files  12 passed (12)
+      Tests  101 passed (101)           # podColumns 7/7, shellStore.columns 4/4, shellStore.open 4/4 + old
+$ pnpm -C ui exec vitest run src/components
+ Test Files  30 passed (30)
+      Tests  288 passed (288)           # PodsTable.columns 6/6, PodsColumnsMenu 3/3 + old
+$ pnpm -C ui exec vitest run src/App
+ Test Files  21 passed (21)
+      Tests  144 passed (144)           # App.route.agent 4/4, App.close 3/3, App.columns 3/3 + old App tests
+
+## just ui-check → exit 0 (tsc + eslint + vitest, full suite)
+$ just ui-check
+pnpm -C ui exec tsc --noEmit
+pnpm -C ui lint
+pnpm -C ui test --run
+ Test Files  135 passed (135)
+      Tests  1268 passed (1268)
+   Duration  55.90s (transform 6.32s, setup 99.53s, collect 30.87s, tests 62.21s, environment 300.28s, prepare 40.77s)
+UI_CHECK_EXIT=0
+# 1268/1268 = the tasks.md target (1222 old + 46 new; no test modified, no skip).
+# Attempt 1 failed tsc with TS18047 ('drag' possibly null inside the hoisted
+# document-mouseup handler); fixed by capturing the narrowed value in a const
+# (PodsTable.tsx drag effect); attempt 2 green. The xterm canvas getContext
+# stderr in App tests is a pre-existing jsdom limitation, not a failure.
+
+## BASE_REF=1b0fa2f just guard → exit 0 (after [green] commit 5edf0aa)
+$ BASE_REF=1b0fa2f just guard
+bash scripts/ci/zone-guard.sh 1b0fa2f
+zone-guard: branch=ai/cc/cs-06b-2c-columns-autocomplete base=1b0fa2f changed=29 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1b0fa2f
+test-integrity: OK
+GUARD_EXIT=0
+# zoneA=0, zoneB=0; test-integrity OK with 0 findings (no manifest dependency
+# change — design.md lists no new deps). Implementation commit touches ONLY
+# the 8 allowed files (tasks.md): ui/src/App.tsx,
+# ui/src/components/PodsTable.tsx, ui/src/components/PodsColumnsMenu.tsx,
+# ui/src/lib/closeWait.ts, ui/src/lib/filter/route.ts, ui/src/lib/liveMulti.ts,
+# ui/src/lib/shell/shellStore.ts, ui/src/lib/table/podColumns.ts.
+
+## just check → exit 0 (run per dispatch directive; no Rust file in this change)
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 40s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 38s
+     Summary [  12.463s] 549 tests run: 549 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+# Rust suite unchanged: 549/549 (the 1 "leaky" is a pre-existing nextest
+# leaky-marked test that PASSED). gen-types rewrote bindings.ts with LF vs
+# the CRLF working copy — git hash-object of the working copy equals the
+# index blob a043aa622f7a3cea976455bbb1d1bffdfc7ea996 (content identical,
+# git diff empty); working copy restored, bindings.ts NOT changed by this
+# change and NOT committed.
+
+## Integration (just it)
+Not required: tasks.md Verification lists no `just it` for 2c-1
+(Zone C only, no kube/Rust change). The kind cluster was untouched.
+
+## GUI evidence
+EVD-cs-06b-2c-1-1.txt — deferred (pre-demo), DECISIONS #32.

@@ -28,14 +28,14 @@ FORBIDDEN: **Zone A** (toàn bộ `zones.toml` `[zone_a]` — `docs/agent/**`, `
 ## Steps (mỗi layer xanh riêng trước khi sang layer sau)
 
 - [x] 0. Planner: acceptance tests + stub (đỏ) + docs — commits `[red]` `c1d98bf`, `056554a`. `BASE_REF=1b0fa2f just guard` phải `zoneA=0`.
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
-- [ ] 2. `route.ts` → `pnpm -C ui exec vitest run src/lib/filter` (`route.control` 4/4 + mọi test filter cũ)
-- [ ] 3. `closeWait.ts` + `liveMulti.ts` → `pnpm -C ui exec vitest run src/lib/closeWait src/lib/liveMulti` (`closeWait` 4/4, `liveMulti.pending` 4/4 + cũ)
-- [ ] 4. `podColumns.ts` + `shellStore.ts` → `pnpm -C ui exec vitest run src/lib/table src/lib/shell` (`podColumns` 7/7, `shellStore.columns` 4/4, `shellStore.open` 4/4 + cũ)
-- [ ] 5. `PodsTable.tsx` + `PodsColumnsMenu.tsx` → `pnpm -C ui exec vitest run src/components` (`PodsTable.columns` 6/6, `PodsColumnsMenu` 3/3 + cũ)
-- [ ] 6. `App.tsx` → `pnpm -C ui exec vitest run src/App` (`App.route.agent` 4/4, `App.close` 3/3, `App.columns` 3/3 + mọi App test cũ xanh **không sửa**)
-- [ ] 7. `just ui-check` · `BASE_REF=1b0fa2f just guard`
-- [ ] 8. Evidence EVD-cs-06b-2c-1-1…2 vào `evidence/` (EVD-1 = `deferred (pre-demo)` theo DECISIONS #32)
+- [x] 1. Design gate: `feature.md` + `ui-ux.md` → Claude `design-review.md` APPROVED
+- [x] 2. `route.ts` → `pnpm -C ui exec vitest run src/lib/filter` (`route.control` 4/4 + mọi test filter cũ)
+- [x] 3. `closeWait.ts` + `liveMulti.ts` → `pnpm -C ui exec vitest run src/lib/closeWait src/lib/liveMulti` (`closeWait` 4/4, `liveMulti.pending` 4/4 + cũ)
+- [x] 4. `podColumns.ts` + `shellStore.ts` → `pnpm -C ui exec vitest run src/lib/table src/lib/shell` (`podColumns` 7/7, `shellStore.columns` 4/4, `shellStore.open` 4/4 + cũ)
+- [x] 5. `PodsTable.tsx` + `PodsColumnsMenu.tsx` → `pnpm -C ui exec vitest run src/components` (`PodsTable.columns` 6/6, `PodsColumnsMenu` 3/3 + cũ)
+- [x] 6. `App.tsx` → `pnpm -C ui exec vitest run src/App` (`App.route.agent` 4/4, `App.close` 3/3, `App.columns` 3/3 + mọi App test cũ xanh **không sửa**)
+- [x] 7. `just ui-check` · `BASE_REF=1b0fa2f just guard`
+- [x] 8. Evidence EVD-cs-06b-2c-1-1…2 vào `evidence/` (EVD-1 = `deferred (pre-demo)` theo DECISIONS #32)
 - [ ] 9. Claude review + **`security-reviewer` (bắt buộc — đóng L1–L4 review 2b; L2/L4 chặn CS-20)** — kết quả trong PR
 
 ## Verification
@@ -78,8 +78,8 @@ Tổng UI: **1268 (38 đỏ, 1230 xanh)**. Sau implement: 1268/1268 xanh (đã c
 
 ## Definition of Done
 
-- [ ] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 1268/1268; Rust không đổi)
-- [ ] `just ui-check` + `BASE_REF=1b0fa2f just guard` xanh (zoneA = 0, zoneB = 0, test-integrity OK, 0 manifest đổi)
-- [ ] Không dependency mới; không chạm file ngoài danh sách; `bindings.ts` không đổi
-- [ ] Evidence EVD-cs-06b-2c-1-2 (log thật); EVD-1 `deferred (pre-demo)`
+- [x] Toàn bộ acceptance test xanh **không sửa test**; test cũ vẫn xanh (UI 1268/1268; Rust không đổi)
+- [x] `just ui-check` + `BASE_REF=1b0fa2f just guard` xanh (zoneA = 0, zoneB = 0, test-integrity OK, 0 manifest đổi)
+- [x] Không dependency mới; không chạm file ngoài danh sách; `bindings.ts` không đổi
+- [x] Evidence EVD-cs-06b-2c-1-2 (log thật); EVD-1 `deferred (pre-demo)`
 - [ ] Review Claude + `security-reviewer` APPROVE — kết quả trong PR; PR template (AI disclosure)
