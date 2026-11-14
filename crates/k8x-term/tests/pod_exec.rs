@@ -734,3 +734,136 @@ async fn e2e_kind_exec_bash_missing_reports_shell_not_found() {
     assert_eq!(last_exit(&events), Some(ExecExit::ShellNotFound));
     let _ = kubectl(&["delete", "namespace", ns, "--wait=false"]);
 }
+
+// ---------------------------------------------------------------------------
+// Security ruling (zone-B review round 1): M1 in-flight cancel, L1 stdin bound
+// ---------------------------------------------------------------------------
+
+/// Connector whose `connect` blocks until the test releases it.
+struct GatedConnector {
+    entered: Arc<AtomicBool>,
+    gate: Mutex<Option<oneshot::Receiver<()>>>,
+    channels: Mutex<Option<ExecChannels>>,
+}
+
+fn gated() -> (GatedConnector, oneshot::Sender<()>, Remote) {
+    let (channels, remote) = fake_channels();
+    let (tx, rx) = oneshot::channel();
+    let connector = GatedConnector {
+        entered: Arc::new(AtomicBool::new(false)),
+        gate: Mutex::new(Some(rx)),
+        channels: Mutex::new(Some(channels)),
+    };
+    (connector, tx, remote)
+}
+
+impl ExecConnector for GatedConnector {
+    fn connect(&self, _t: ExecTarget, _s: ExecShell, _z: ExecSize) -> ExecConnectFuture {
+        self.entered.store(true, Ordering::SeqCst);
+        let gate = self.gate.lock().expect("lock").take();
+        let channels = self.channels.lock().expect("lock").take();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            channels.ok_or_else(|| K8xError::IpcValidation("fake: connect reused".to_owned()))
+        })
+    }
+}
+
+type OpenTask = tokio::task::JoinHandle<Result<String, K8xError>>;
+
+/// Start an `open` that parks inside `connect`; returns once it is parked.
+async fn open_pending(
+    mgr: &Arc<PodExecManager>,
+    conn: &Arc<GatedConnector>,
+    window: &str,
+    cluster: &str,
+) -> (OpenTask, Events) {
+    let (s, events) = sink();
+    let (m, c, o) = (Arc::clone(mgr), Arc::clone(conn), owner(window, cluster));
+    let task = tokio::spawn(async move { m.open(c.as_ref(), o, target(), ExecShell::Sh, size(), s).await });
+    let entered = Arc::clone(&conn.entered);
+    wait_until("connect entered", move || entered.load(Ordering::SeqCst)).await;
+    (task, events)
+}
+
+#[tokio::test]
+async fn close_window_cancels_a_pending_open() {
+    let mgr = Arc::new(PodExecManager::new());
+    let (conn, release, remote) = gated();
+    let conn = Arc::new(conn);
+    let (task, events) = open_pending(&mgr, &conn, "main", "kind").await;
+    assert_eq!(mgr.close_window("main").await, 0, "nothing live yet");
+    release.send(()).expect("release");
+    let res = task.await.expect("join");
+    assert!(
+        matches!(res, Err(K8xError::IpcValidation(_))),
+        "open must fail after cancel"
+    );
+    wait_until("abort ran", || remote.aborted.load(Ordering::SeqCst)).await;
+    assert_eq!(mgr.len(), 0);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(events.lock().expect("lock").is_empty(), "no event after cancel");
+}
+
+#[tokio::test]
+async fn close_cluster_cancels_a_pending_open() {
+    let mgr = Arc::new(PodExecManager::new());
+    let (conn, release, remote) = gated();
+    let conn = Arc::new(conn);
+    let (task, events) = open_pending(&mgr, &conn, "main", "kind").await;
+    assert_eq!(mgr.close_cluster("kind").await, 0, "nothing live yet");
+    release.send(()).expect("release");
+    let res = task.await.expect("join");
+    assert!(
+        matches!(res, Err(K8xError::IpcValidation(_))),
+        "open must fail after cancel"
+    );
+    wait_until("abort ran", || remote.aborted.load(Ordering::SeqCst)).await;
+    assert_eq!(mgr.len(), 0);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(events.lock().expect("lock").is_empty(), "no event after cancel");
+}
+
+#[tokio::test]
+async fn non_matching_close_does_not_cancel_a_pending_open() {
+    let mgr = Arc::new(PodExecManager::new());
+    let (conn, release, remote) = gated();
+    let conn = Arc::new(conn);
+    let (task, _events) = open_pending(&mgr, &conn, "main", "kind").await;
+    assert_eq!(mgr.close_window("other").await, 0);
+    assert_eq!(mgr.close_cluster("other-cluster").await, 0);
+    release.send(()).expect("release");
+    let id = task.await.expect("join").expect("open still succeeds");
+    assert!(id.starts_with(POD_EXEC_SESSION_ID_PREFIX));
+    assert_eq!(mgr.len(), 1);
+    assert!(!remote.aborted.load(Ordering::SeqCst));
+}
+
+/// L1: a write queued behind a stalled write is bounded by
+/// `POD_EXEC_WRITE_TIMEOUT` in total (lock wait included), not 2x.
+#[tokio::test]
+async fn write_queued_behind_a_stalled_write_is_bounded() {
+    let mgr = Arc::new(PodExecManager::new());
+    let conn = FakeConnector::default();
+    let _remote = conn.push_ok();
+    let (id, _events) = open_one(&mgr, &conn, "main", "kind").await;
+    // Fill the 256 KiB stdin pipe (remote never reads) so the next write stalls.
+    let chunk = vec![b'x'; TERMINAL_MAX_WRITE_BYTES];
+    for _ in 0..(256 * 1024 / TERMINAL_MAX_WRITE_BYTES) {
+        mgr.write("main", &id, &chunk).await.expect("fill");
+    }
+    let (m1, id1) = (Arc::clone(&mgr), id.clone());
+    let first = tokio::spawn(async move { m1.write("main", &id1, b"a").await });
+    tokio::time::sleep(Duration::from_millis(200)).await; // first holds the lock
+    let started = Instant::now();
+    let second = mgr.write("main", &id, b"b").await;
+    let waited = started.elapsed();
+    assert!(second.is_err(), "queued write must fail");
+    assert!(
+        waited < Duration::from_millis(5_800),
+        "queued write took {waited:?} (> POD_EXEC_WRITE_TIMEOUT + margin)"
+    );
+    assert!(first.await.expect("join").is_err());
+}

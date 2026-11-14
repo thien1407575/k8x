@@ -242,7 +242,7 @@ namespace `k8x-e2e-exec-*`, deleted with `--wait=false`).
 | T3 | Remote stdout | untrusted container | memory exhaustion, slow consumer | credit window 256 KiB + kube buffers 64 KiB (back-pressure to the socket); `Utf8Carry`; xterm escapes per 10a (OSC 52/8 off) |
 | T4 | Errors / logs | — | leaking exec URL, bearer token, Status message, plugin output | static/token-only errors; tracing ids + counts; manual `Debug` on `ExecChannels`; tests with MARKER/`Bearer` |
 | T5 | RBAC 403 | API server | retry storm, confusing error | one request, mapped `Forbidden` + `pods/exec` hint |
-| T6 | Lifecycle | — | orphaned WebSocket after window close / disconnect; session cap exhaustion | `close_window` (reload/destroy), `close_cluster` (disconnect/replace), caps 8/16, sink-failure self-heal |
+| T6 | Lifecycle | — | orphaned WebSocket after window close / disconnect; session cap exhaustion | `close_window` (reload/destroy), `close_cluster` (disconnect/replace), caps 8/16, sink-failure self-heal; **in-flight cancellation (security review M1):** reservations carry the owner (window + cluster) and a cancelled flag, `close_where` cancels matching pending opens, `commit` fails (channels aborted, "pod exec session was closed while connecting") when cancelled, and `pod_exec_open` re-checks `Arc::ptr_eq` of `state.connections[clusterId]` after `open`; **stdin lock bound (L1):** `write` acquires the stdin lock inside `POD_EXEC_WRITE_TIMEOUT` |
 | T7 | Exec is a write | — | user runs commands in prod pods (mutation-capable) | `mutating:true`; prod confirmation is open question Q3 (no confirmation in 10b) |
 
 Residual (accepted for 10b, recorded): **R1** any first-party webview can exec on any connected `clusterId` (no
@@ -250,6 +250,13 @@ server-side window→cluster binding — same as logs today). **R2 / A1 gate:** 
 `terminal_*`) MUST be excluded from MCP/ACP/app-control by an explicit capability or `app_manifest` allowlist.
 **R3:** kube `Client::connect` reads 4xx bodies uncapped before `open_exec` returns — add `exec.rs` to the tracked
 uncapped list (ipc-contract §20.8 / `docs/agent/03-security.md`, Zone A — spec owner).
+
+Residuals recorded by security review round 1 (accepted for 10b-1): **I1** tungstenite defaults (16 MiB frame / 64 MiB
+message) apply and kube exposes no hook to lower them, so a hostile API server can force a transient allocation up to
+that bound per message (same family as R3; also listed in ipc-contract §20.8). **I2** the exit status code is read from
+the Status frame body, not the HTTP status — residual; a lying server can only mislabel the exit of its own session.
+**I5** no pong/keep-alive deadline: a silent half-open connection is detected only by TCP/kube timeouts or by the user
+closing the session — residual.
 
 ## 7. Evidence plan
 
