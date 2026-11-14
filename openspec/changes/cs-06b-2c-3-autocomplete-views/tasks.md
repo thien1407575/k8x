@@ -23,15 +23,15 @@ FORBIDDEN: **Zone A** (all of `zones.toml` `[zone_a]` — `docs/agent/**`, `.git
 
 ## Steps (each layer green on its own before the next)
 
-- [ ] 0. Planner: acceptance tests + stubs (red) — commits `[red]`. `BASE_REF=5d07217 just guard` must show `zoneA=0`.
-- [ ] 1. Design gate: `feature.md` + `ui-ux.md` -> Claude `design-review.md` APPROVED
-- [ ] 2. `autocomplete.ts` -> `pnpm -C ui exec vitest run src/lib/filter/autocomplete` (14/14)
-- [ ] 3. `views.ts` -> `pnpm -C ui exec vitest run src/lib/views` (9/9)
-- [ ] 4. `NamespacePicker.tsx` -> `pnpm -C ui exec vitest run src/components/NamespacePicker` (`seed` 3/3 + old)
+- [x] 0. Planner: acceptance tests + stubs (red) — commits `[red]`. `BASE_REF=5d07217 just guard` must show `zoneA=0`.
+- [x] 1. Design gate: `feature.md` + `ui-ux.md` -> Claude `design-review.md` APPROVED
+- [x] 2. `autocomplete.ts` -> `pnpm -C ui exec vitest run src/lib/filter/autocomplete` (14/14)
+- [x] 3. `views.ts` -> `pnpm -C ui exec vitest run src/lib/views` (9/9)
+- [x] 4. `NamespacePicker.tsx` -> `pnpm -C ui exec vitest run src/components/NamespacePicker` (`seed` 3/3 + old)
 - [ ] 5. `FilterBar.tsx` -> `pnpm -C ui exec vitest run src/components/FilterBar` (`suggest` 10/10 + every old FilterBar test **unchanged**)
-- [ ] 6. `App.tsx` -> `pnpm -C ui exec vitest run src/App` (`App.suggest` 5/5 + every old App test green **unchanged**, incl. tab-order and Esc tests)
+- [x] 6. `App.tsx` -> `pnpm -C ui exec vitest run src/App` (`App.suggest` 5/5 + every old App test green **unchanged**, incl. tab-order and Esc tests)
 - [ ] 7. `just ui-check` · `BASE_REF=5d07217 just guard`
-- [ ] 8. Evidence EVD-cs-06b-2c-3-1…2 in `evidence/` (EVD-1 = `deferred (pre-demo)`, DECISIONS #32)
+- [x] 8. Evidence EVD-cs-06b-2c-3-1…2 in `evidence/` (EVD-1 = `deferred (pre-demo)`, DECISIONS #32)
 - [ ] 9. Claude review + **`security-reviewer` (required)** — result in the PR
 
 ## Definition of Done

@@ -1,0 +1,39 @@
+# EVD-cs-06b-2c-3-1 — GUI evidence: deferred (pre-demo)
+
+Status: deferred (pre-demo) — DECISIONS #32 temporary waiver (maintainer
+2026-11-13): manual GUI evidence is not required to merge into the
+integration branch until the first demo build. Not a finding, not a
+blocker; captured before the demo / any PR to main.
+
+Planned capture (design.md §Evidence plan EVD-cs-06b-2c-3-1; design-review
+R3 extended list; feature.md B21; ui-ux.md §2 States A–I, §8), in BOTH
+k8x-dark and k8x-light:
+- State B: flag suggestions after `-` / `--` (first 8 in SUGGEST_FLAGS
+  order, option 0 highlighted by token background — no glyph/icon).
+- State C: namespace suggestions after `-n ` (cache-only list, ≤ 8).
+- State D: label key suggestions after `--show-labels -l ` and values
+  after `app=` (labels gate: nothing before --show-labels is applied).
+- State F: long suggestion truncated with CSS ellipsis, full value in
+  the option `title`.
+- State E: single suggestion ("1 suggestion" live region).
+- Keyboard-only pass: `/` focus → type → ArrowUp/ArrowDown wrap → Tab
+  accept (chaining `--na` → `--namespace=` → namespaces) → Enter applies
+  typed text → Esc #1 closes list / Esc #2 clears; Tab with list closed
+  keeps the normal focus order; focus never leaves filter-input.
+- Screen-reader / DOM check of the polite sr-only live region
+  (data-testid="filter-suggestion-count"): "N suggestions" on open/change,
+  empty at 0 (B14 — spec-owner ruling, no acceptance test).
+- 200 % zoom: listbox not clipped by an ancestor overflow (R4: switch to
+  position: fixed anchored to the input if it is); highlight stays visible
+  in high-contrast mode (ui-ux Q6); contrast ≥ 4.5:1 text / 3:1 UI parts.
+
+Automated coverage meanwhile (committed — 41 acceptance tests, 33
+previously red; 40 green, 1 blocked by an acceptance-test bug escalated to
+the planner, see escalation-filterbar-suggest-test.md): autocomplete 14/14,
+views 9/9, NamespacePicker.seed 3/3 (+ old 10/10), FilterBar.suggest 9/10
+(+ every old FilterBar test unchanged/green), App.suggest 5/5 (+ every old
+App test unchanged/green, 154/154). See EVD-cs-06b-2c-3-2 for the gate logs.
+
+Manual checks still owed at capture time: ui-ux Q1 (overlay clipping /
+stacking against the table), Q6 (high-contrast highlight), B14 live-region
+announcement, and the full keyboard-only pass above.

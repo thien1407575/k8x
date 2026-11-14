@@ -1,0 +1,109 @@
+# EVD-cs-06b-2c-3-2 — gate logs (just ui-check + BASE_REF=5d07217 just guard + just check)
+# Captured: 2026-11-14 · Windows 11 · worktree cs-06b2c · branch ai/oc/cs-06b-2c-3-autocomplete-views
+# Implementer: opencode/qwen4-max-preview · base 5d07217 (integration; [red] 692c811,
+# design gate 67c308d = design-review.md VERDICT: APPROVED, Reviewed-Commit 5d1ea31, rulings R1–R5).
+# Zone C only: no Rust/IPC/dependency change; bindings.ts content unchanged (see note below).
+# Repair round 1: fixes for the independent verifier's BLOCKER/MAJOR findings.
+
+## Commits (all with trailer AI-Assisted: opencode/qwen4-max-preview)
+692c811 test(cs-06b-2c-3): spec + stubs + 41 acceptance tests [red]   (planner)
+5d1ea31 docs: feature description + ui-ux                              (designer)
+67c308d docs: design review — APPROVED with rulings R1–R5              (Claude)
+ab91956 feat(ui): cache-only filter autocomplete engine [green]
+f9ae685 feat(ui): named view shape — serialize/read with fail-closed validation [green]
+5a3da76 feat(ui): re-validate NamespacePicker seeded selection (CS-20 gate) [green]
+bff8f31 fix(ui): commit FilterBar autocomplete implementation (D-2, step 5)
+d5be79a fix(ui): switchNamespace CS-20 gate + Pods FilterBar suggestion sources (D-3/D-4)
+(+ the commit carrying this evidence, security-review.md, the escalation note and tasks ticks)
+
+Branch note (verifier MINOR): implementation now continues on
+ai/oc/cs-06b-2c-3-autocomplete-views, created at 5a3da76 per tasks.md:4.
+ai/cc/cs-06b-2c-3-autocomplete-views was left untouched (no history rewrite).
+
+## KNOWN FAILURE — escalated acceptance-test bug (NOT an implementation defect)
+FilterBar.suggest.test.tsx test #1 ("without getSuggestionSources nothing changes…")
+calls setup(undefined); the default parameter `= () => sources()` applies for
+undefined, so the prop IS passed. Test #1 then demands role=null while test #2
+(identical props) demands role="combobox" per design.md D-2. No implementation can
+pass both. Full analysis + empirical proof + requested integrity-ack fix:
+escalation-filterbar-suggest-test.md. The test was NOT edited (READ-ONLY).
+Every other new test (40/41) and every old test is green.
+
+## Layer gates (tasks.md Steps 2–6, each measured on the committed code)
+$ pnpm -C ui exec vitest run src/lib/filter/autocomplete src/lib/views src/components/NamespacePicker
+ ✓ src/lib/filter/autocomplete.test.ts (14 tests)
+ ✓ src/lib/views.test.ts (9 tests)
+ ✓ src/components/NamespacePicker.seed.test.tsx (3 tests)
+ ✓ src/components/NamespacePicker.test.tsx (10 tests)
+ Test Files  4 passed (4)
+      Tests  36 passed (36)          # Steps 2–4: 14/14, 9/9, seed 3/3 + old 10/10
+$ pnpm -C ui exec vitest run src/components/FilterBar
+ × FilterBar.suggest.test.tsx (10 tests | 1 failed)   # the escalated test #1:
+   → expected 'combobox' to be null  (FilterBar.suggest.test.tsx:35)
+ ✓ the other 9 suggest tests + every old FilterBar test (unchanged)
+ Test Files  1 failed | 3 passed (4)
+      Tests  1 failed | 26 passed (27)   # Step 5: 9/10 + old green (10/10 blocked by test bug)
+$ pnpm -C ui exec vitest run src/App
+ Test Files  23 passed (23)
+      Tests  154 passed (154)        # Step 6: App.suggest 5/5 + every old App test UNCHANGED
+$ pnpm -C ui exec vitest run src/App.suggest
+ ✓ src/App.suggest.test.tsx (5 tests)
+ Test Files  1 passed (1)
+      Tests  5 passed (5)            # incl. CS-20 gate: "Bad_NS" → {ok:false,code:"failed",message:"invalid namespace"}
+$ pnpm -C ui exec tsc --noEmit       # clean
+$ pnpm -C ui lint                    # clean ($ eslint .)
+
+## just ui-check → exit 1 (ONLY the escalated acceptance-test bug)
+Attempt 1: tsc clean, eslint clean, vitest 1367/1369 — TWO failures:
+  1. FilterBar.suggest test #1 (the escalated bug, deterministic).
+  2. src/lib/logs/search.hardening.test.ts "worst-case two-quantifier patterns
+     on 16 KiB lines finish quickly": 1003.4ms vs the 1000ms cap under
+     full-suite parallel load — the PRE-EXISTING flake already documented in
+     cs-06b-2c-2 evidence + security-review (unrelated to this change).
+$ pnpm -C ui exec vitest run src/lib/logs/search.hardening   # isolation check
+ ✓ 6 tests, worst-case 662ms (< 1000) — passes alone, confirming load flake.
+Attempt 2 (full re-run, no test edited):
+$ just ui-check
+pnpm -C ui exec tsc --noEmit          # clean
+pnpm -C ui lint                       # clean
+pnpm -C ui test --run
+ Test Files  1 failed | 150 passed (151)
+      Tests  1 failed | 1368 passed (1369)
+   Duration  61.63s
+# The single failure = FilterBar.suggest test #1 (escalated). 1368 = 1328 old
+# + 40 of the 41 new tests. Exit 1 until the planner's integrity-ack test fix.
+
+## BASE_REF=5d07217 just guard → exit 0
+$ BASE_REF=5d07217 just guard
+bash scripts/ci/zone-guard.sh 5d07217
+zone-guard: branch=ai/oc/cs-06b-2c-3-autocomplete-views base=5d07217 changed=18 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 5d07217
+test-integrity: OK
+# 0 findings: no acceptance test edited/skipped, no manifest dependency change
+# (no dependency was added — design.md "New deps: none").
+
+## just check → exit 0 (user-mandated; this change touches no Rust)
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to …\ui\src\lib\bindings.ts
+cargo fmt --all --check               # clean
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.98s
+cargo nextest run --workspace --locked
+     Summary [ 12.074s] 549 tests run: 549 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+# NOTE: gen-types rewrote ui/src/lib/bindings.ts with CRLF line endings only
+# (git diff --ignore-cr-at-eol empty). Per tasks.md it was restored with
+# `git checkout --` and is NOT committed; the worktree is clean.
+
+## Not run
+just it — tasks.md does not require integration tests for this change
+(Verification: no kube-touching task; "just check (Rust) is not required —
+this change must not touch Rust"; run here anyway per dispatch directive, green).
+
+## Security review
+security-review.md present (verdict APPROVE, no findings) — security-reviewer
+procedure executed read-only by an opencode subagent; the formal Claude/opus
+security-reviewer + Claude review (tasks.md Step 9) remain the maintainer's
+pre-merge gate. See the attribution note in security-review.md.
