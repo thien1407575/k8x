@@ -97,7 +97,7 @@ B33. Given a connected cluster and a selected pod, when the user presses `Shift+
 
 B34. Given the same selection, `y` still shows its not-available hint and opens nothing (the Shift+F half was removed from that test). → test: App.inspector `y shows a not-available hint and opens nothing`
 
-B35. Given the registry, `resource.portForward` is the 22nd id (after `resource.shell`), title `Port Forward`, category `Resource`, `when clusterConnected`, `mutating: true`, `agentAllowed: false`, `POD_ARGS`, no CLI equivalent; an agent dispatch returns `agentForbidden` before args are read. → test: registry `resource.portForward: Resource, pod args, mutating, agent-forbidden, no CLI form (CS-11)`, `the only mutating commands are resource.shell and resource.portForward…`, `only switchContext and toggleTerminal are closed to agents…`, `lists exactly COMMAND_IDS, once each, in order`; registry.goto `adds no command and keeps switchContext the only agent-forbidden one`
+B35. Given the registry, `resource.portForward` is added to `COMMAND_IDS` (22 ids after the change; exact insertion position unresolved — see C5), title `Port Forward`, category `Resource`, `when clusterConnected`, `mutating: true`, `agentAllowed: false`, `POD_ARGS`, no CLI equivalent; an agent dispatch returns `agentForbidden` before args are read. → test: registry `resource.portForward: Resource, pod args, mutating, agent-forbidden, no CLI form (CS-11)`, `the only mutating commands are resource.shell and resource.portForward…`, `only switchContext and toggleTerminal are closed to agents…`, `lists exactly COMMAND_IDS, once each, in order`; registry.goto `adds no command and keeps switchContext the only agent-forbidden one`
 
 B36. Given the keybinding table, `shift+f` → `resource.portForward` is a `view`-handled binding (never resolved globally), shown as `Shift+F` / `Port Forward` in the cheat sheet Table section (last). → test: keybindings `binds exactly the frozen chords`; cheatsheet `adds the Table section only when the grid had focus`
 
@@ -125,11 +125,12 @@ Alternatives:
 | State | Trigger | What user sees | IPC result |
 |---|---|---|---|
 | idle / empty | no forward | badge hidden; the list, if opened, says there are none (ui-ux §2.5) | `port_forward_list` → `[]` |
-| starting | Start pressed | dialog controls disabled, `Starting…` | `port_forward_start` pending (≤ 15 s preflight) |
+| starting | Start pressed | `Starting…`; fields and Start disabled; Cancel enabled or disabled pending ui-ux Q-UX2 | `port_forward_start` pending (≤ 15 s preflight) |
 | ok | start returned | badge count n; list row with address and counters | `PortForwardInfo` |
 | ended | `ended` event | row shows `endedMessage(reason)`; count decremented | `PortForwardEvent::Ended` |
 | error: forbidden | SSAR denied / 403 | dialog error with `pods/portforward` hint | `K8s{Forbidden}` |
-| error: not found | pod gone / cluster not connected | dialog error naming pod + namespace | `K8s{NotFound}` |
+| error: not found (pod) | pod gone | dialog error naming pod + namespace | `K8s{NotFound}` |
+| error: not connected | `clusterId` has no connection | dialog error (typed message verbatim) | `IpcError::NotFound` (kind `notFound`; stub `crates/k8x-app/src/port_forward.rs`, `bindings.ts`) |
 | error: not running | phase ≠ Running | dialog error | `K8s{Unknown, "PodNotRunning"}` |
 | error: invalid input | bad port, port in use, cap reached | dialog error naming the port or cap | `IpcValidation` |
 | error: timeout / transport | slow API server | dialog error (static text) | `K8s{Unknown, "timeout"}` / `K8s{Unknown}` |
@@ -137,16 +138,16 @@ Alternatives:
 ## 6. Errors & messages
 
 - Backend errors are shown verbatim from the typed `IpcError` (message + hint) as React text; the UI does not rewrite them (B28). Backend wording is pinned only by substrings: `pods/portforward`, the namespace, `1024`, the port number, `PodNotRunning`, `timeout`.
-- Frozen UI strings: `Port forwarding needs the k8x desktop app.` (`PORT_FORWARD_NEEDS_DESKTOP`); `1 active port forward` / `N active port forwards`; `endedMessage` per reason (pinned by regex/substring only — proposed copy in `ui-ux.md` §2.6).
+- Frozen UI strings: `Port forwarding needs the k8x desktop app.` (`PORT_FORWARD_NEEDS_DESKTOP`); `1 active port forward` / `N active port forwards`; `endedMessage` per reason (pinned by regex/substring only — proposed copy in `ui-ux.md` §2.5).
 - Never echoed: server message, SSAR reason, kubelet error text, URL, headers, tokens, forwarded bytes (design T5).
 
 ## 7. Security & privacy notes
 
-Zone B/C; threat model design.md §6 T1–T8, residuals R1–R5.
+Zone B/C; threat model design.md §6 T1–T8, residuals R1–R5 (R2: any first-party webview can forward on any connected `clusterId`, design.md §6).
 - Untrusted: IPC request fields (DNS-1123 names, `u16` ports, `deny_unknown_fields`), cluster text (pod/container/port names — text nodes only), kubelet error text (classification only).
 - Loopback only, no host field in the request; connection = `state.connections[clusterId]` (no new client, no current-context, no kubectl).
 - Limits (Q2): 16 connections/forward, 32/process, 8 forwards/window, 16/process; one request per handshake, no retry; capped preflight bodies; timeouts 15 s / 30 s; idle 15 min.
-- R1 any local process can connect to the port; R3 the handshake reads a 4xx body uncapped (Zone A doc line at merge); R4 idle pod deletion; R5 A1 gate before CS-19/20.
+- R1 any local process can connect to the port; R2 any first-party webview can forward on any connected `clusterId`; R3 the handshake reads a 4xx body uncapped (Zone A doc line at merge); R4 idle pod deletion; R5 A1 gate before CS-19/20.
 - `mutating: true`, `agentAllowed: false`; no production confirmation (Q2 / #37).
 
 ## 8. Out of scope
@@ -156,6 +157,7 @@ UDP/SCTP; non-loopback bind or any host/bind field; privileged local ports; serv
 ## 9. Spec conflicts / open questions
 
 - **C1 (info, no action):** `proposal.md` and the old DECISIONS #35 text say `--context`/`--namespace`; ruling Q1 (native) governs and design.md D1 already says so. Amending #35 + the `docs/agent/` mirror is spec-owner work.
+- **C5:** `resource.portForward` position in `COMMAND_IDS` is ambiguous: design.md §4.2 / tasks.md:34 say "after `resource.shell`" but also "22 ids"; `resource.shell` is 19th of 21 (followed by `table.filter`, `table.filter.clear`), so right-after-shell gives the 20th, appending gives the 22nd. Tests pin only count/membership/order-equals-`COMMAND_IDS`. Spec owner to state the exact position.
 - **C2:** `tasks.md` allows `ui/src/components/inspector/*` only "if ui-ux.md adds an Inspector button"; `ui-ux.md` decides (its §9).
 - **C3:** B37–B39 have no pinned automated test (EVD-3 only, deferred pre-demo, DECISIONS #32); tasks.md expects implementer tests in `components/portForward/*.test.tsx`, unpinned.
 - **C4:** `endedMessage` exact copy and the `parseLocalPort`/`parseRemotePort` failure messages are pinned only by substring; proposed copy is in `ui-ux.md`.

@@ -1,8 +1,8 @@
 # cs-11-port-forward — UI/UX
 
-Follows `docs/vi/design/ui-shell.md` §2 (zones, statusbar), §6.2–§6.4 (when-clauses, keybindings, focus), §8 (theme), §9 (untrusted content), §10 (a11y), §16 (row keys + Inspector pod), §26 (CS-UI-Q1 icons). The IPC surface is only what `design.md` §3.3/§4.1 freezes: `port_forward_start` / `port_forward_stop` / `port_forward_list`, `PortForwardInfo`, `PortForwardEvent::Ended`, the helpers `startPortForward`, `listPortForwards`, `parseLocalPort`, `parseRemotePort`, `declaredPorts`, `localAddress`, `endedMessage`, `activeForwardsLabel`, and the existing `describePod` payload (declared ports). No IPC command or field is invented. B-ids refer to `feature.md` §3. Statements marked **(proposal)** are the designer's suggestions where the frozen contract is silent; acceptance tests do not pin them. Only two test ids are frozen: `port-forward-dialog`, `port-forward-badge`; every other `data-testid` below is a proposal. Icons are `[icon:name]` = inline `<svg data-icon="name" aria-hidden="true">` from the existing `Icon` component (existing names only: `warning`, `error`, `close`, `check`, `info`, `status-dot`, `pending`, `refresh`). Colour names are token names.
+Follows `docs/vi/design/ui-shell.md` §2 (zones, statusbar), §6.2–§6.4 (when-clauses, keybindings, focus), §8 (theme), §9 (untrusted content), §10 (a11y), §16 (row keys + Inspector pod), §26 (CS-UI-Q1 icons). The IPC surface is only what `design.md` §3.3/§4.1 freezes: `port_forward_start` / `port_forward_stop` / `port_forward_list`, `PortForwardInfo`, `PortForwardEvent::Ended`, the helpers `startPortForward`, `listPortForwards`, `parseLocalPort`, `parseRemotePort`, `declaredPorts`, `localAddress`, `endedMessage`, `activeForwardsLabel`, and the existing `describePod` payload (declared ports). No IPC command or field is invented. B-ids refer to `feature.md` §3. Statements marked **(proposal)** are the designer's suggestions where the frozen contract is silent; acceptance tests do not pin them. Only two test ids are frozen: `port-forward-dialog`, `port-forward-badge`; every other `data-testid` below is a proposal. Icons are `[icon:name]` = inline `<svg data-icon="name" aria-hidden="true">` from the existing `Icon` component (this change uses only these existing names: `warning`, `error`, `close`, `check`, `info`, `status-dot`, `pending`, `refresh`). Colour names are token names.
 
-Spec-owner rulings applied: **Q1** native kube-rs on the window's connection (nothing in the UI mentions `kubectl --context`); **Q2** caps as design.md, no production confirmation; **popovers inline (no portal) unless clipped**; **SVG icons only** (DECISIONS #36).
+Spec-owner rulings applied: **Q1** native kube-rs on the window's connection (nothing in the UI mentions `kubectl --context`); **Q2** caps as design.md, no production confirmation; **popovers inline (no portal) unless clipped** (this ruling was given in the designer task brief; it is not recorded in design.md or DECISIONS.md and conflicts with checklist 4 — see Q-UX4, spec owner to confirm or switch to a portal); **SVG icons only** (DECISIONS #36).
 
 ## 1. Placement
 
@@ -10,7 +10,7 @@ Spec-owner rulings applied: **Q1** native kube-rs on the window's connection (no
 - **Statusbar badge** (`port-forward-badge`): in the existing `<footer>` of `App.tsx`, after the connection segment (with the `|` separator) and before `k8x <version>`; rendered only when n ≥ 1 (keeps `App.icons` statusbar assertions intact).
 - **Forwards list** (`port-forward-list`, proposal): an inline panel opened by the badge, anchored above the statusbar's left side (same inline rule). Also reachable from the dialog footer link `Active forwards (n)` when n ≥ 1 **(proposal)**.
 - Entry points (feature §2): row `Shift+F` (`resource.portForward`, `when: tableFocus`, `handledBy: "view"`); palette `> Port Forward` (category `Resource`, enabled when `clusterConnected`, args `{namespace, name}`). **No Inspector header button** (Q-UX1): the row key and palette cover the action and a button would touch `ui/src/components/inspector/*` for no test. Default keybinding: `Shift+F` (table only; no global chord, so it never fires in inputs/terminals).
-- New command ID: `resource.portForward` (22nd). New binding: `shift+f`. No new setting.
+- New command ID: `resource.portForward` (22 ids total after it is added; exact insertion position — see feature.md C5). New binding: `shift+f`. No new setting.
 
 ## 2. Mockup
 
@@ -87,7 +87,7 @@ Mock mode (browser without Tauri) — Start pressed
 |    | [icon:warning] Port forwarding needs the k8x desktop app.|
 ```
 
-- Heading is static; the body is the typed `IpcError` message/hint as a React text node, verbatim (B28). The UI does not branch on kind. `Retry` re-runs the same request. Port in use → the user edits the local port (focus returns to it, proposal); cap → stop another forward (list link in the dialog footer).
+- The heading is a static string chosen by `IpcError` kind (the frame labels above: `Cannot forward to <pod>` for Forbidden/NotFound/Unknown, `Check the port` for IpcValidation — proposal); the body is the typed `IpcError` message/hint as a React text node, verbatim (B28). The UI never rewrites or branches on the message/hint text. `Retry` re-runs the same request. Port in use → the user edits the local port (focus returns to it, proposal); cap → stop another forward (list link in the dialog footer).
 
 ### 2.5 Forwards list
 
@@ -112,7 +112,7 @@ copy feedback (proposal)
 
 - Row text: `<pod>:<remotePort> -> 127.0.0.1:<localPort>` (`->` ASCII text, not a glyph icon), address from `localAddress(info)`; mono for pod/ports/numbers, counters tabular. Counters are `activeConnections`, `totalConnections`, `rejectedConnections`, `connectionErrors`, `bytesToPod`, `bytesFromPod` of `PortForwardInfo`; byte formatting reuses the k8x compact size format (proposal).
 - `Copy address` copies exactly `127.0.0.1:<port>`; on success the label becomes `Copied` for ~1.5 s with a polite live-region announcement.
-- Ended row text = `endedMessage(reason)` (B32). Proposed copy (pinned only by substring): `podNotFound` → `The pod no longer exists, so this forward was closed.`; `forbidden` → `Access was denied: you need permission on pods/portforward in this namespace.`; `clusterDisconnected` → `The cluster connection was lost, so this forward was closed. Start it again after reconnecting.`; `listenerFailed` → `The local listener on 127.0.0.1 failed, so this forward was closed.` Ended rows stay until `Dismiss`; they do not count in the badge.
+- Ended row text = `endedMessage(reason)` (B32). Proposed copy (pinned only by substring): `podNotFound` → `The pod no longer exists, so this forward was closed.`; `forbidden` → `Access was denied: you need permission on pods/portforward in this namespace.`; `clusterDisconnected` → `The cluster disconnected, so this forward was closed. Start it again after reconnecting.` (must match the frozen `/disconnect/i`); `listenerFailed` → `The local listener on 127.0.0.1 failed, so this forward was closed.` Ended rows stay until `Dismiss`; they do not count in the badge.
 
 ### 2.6 Statusbar badge
 
@@ -145,6 +145,16 @@ Same layout; only token values change (`k8x-light`), no per-theme branch or hex 
 ## 4. States
 
 - **resolving declared ports:** the dialog opens immediately from whatever `describePod` data is loaded; while it loads the radio area shows a one-line skeleton bar of the radio height (proposal), never a centered spinner. If it fails, the dialog behaves as 2.2 (free entry) with no extra error.
+
+```
+resolving declared ports (skeleton variant of 2.1)
+|    | Port forward  web-0                                      |
+|    | Remote port (in the pod)                                 |
+|    |  [▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒]  <- skeleton bar, radio height       |
+|    | Local port  [_______]  empty = any free port             |
+|    | Listens on 127.0.0.1 only (this computer).               |
+|    |                                  [Cancel]   [Start] (disabled) |
+```
 - **empty (no declared ports):** 2.2. **empty list:** 2.5, names the next action.
 - **populated dialog:** 2.1; ports in spec order; container (≤ 63) and port names wrap with `min-width: 0`; the pod name (≤ 253) in the heading truncates in the middle with the full name in `title` and `aria-label` (checklist 1).
 - **invalid input / starting / error per IpcError kind:** 2.3 / 2.4 — Forbidden, NotFound, Unknown (incl. `PodNotRunning`, timeout), IpcValidation (incl. port in use, caps), mock-mode text; retry = `Retry`.
@@ -216,6 +226,6 @@ Open questions:
 - **Q-UX1:** Inspector header `Port Forward` button not added (would touch `inspector/*`, no test). If wanted, name the file in tasks.md.
 - **Q-UX2:** no cancel IPC for a pending `port_forward_start`; `Cancel` while starting hides the dialog and a late success still registers (visible in the badge). Accept, or disable `Cancel` until the call returns (≤ 15 s)?
 - **Q-UX3:** no "copy" or "port forward" icon exists and `Icon.tsx` is not an allowed 11-2 file: text-only buttons + `status-dot` are used. Add icons in a separate Zone C task, or allow `Icon.tsx` here?
-- **Q-UX4:** checklist 4 (popovers via portal) vs ruling (inline unless clipped) — the deviation is intentional; the table's overflow may clip the inline panel.
+- **Q-UX4:** checklist 4 (popovers via portal) vs ruling (inline unless clipped; ruling source not in design.md/DECISIONS.md) — spec owner to confirm or switch to a portal; the deviation is intentional meanwhile; the table's overflow may clip the inline panel.
 - **Q-UX5:** `Stop` without confirmation and no production confirmation on Start (Q2) — confirm.
 - **Q-UX6:** ended-message copy (§2.5) and the `parseLocalPort` message are proposals pinned only by substring (feature C4).
