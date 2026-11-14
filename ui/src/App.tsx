@@ -49,6 +49,7 @@ import FilterBar from "./components/FilterBar";
 import Icon, { type IconName } from "./components/icons/Icon";
 import InspectorView from "./components/inspector/InspectorView";
 import LogsView from "./components/logs/LogsView";
+import NamespacePicker from "./components/NamespacePicker";
 import CheatSheet from "./components/palette/CheatSheet";
 import CommandPalette from "./components/palette/CommandPalette";
 import { type PodRowActions } from "./components/PodsTable";
@@ -127,6 +128,7 @@ import { awaitPendingCloses } from "./lib/closeWait";
 import { inspectorTarget } from "./lib/inspect/inspect";
 import { usageListArgsOf } from "./lib/metrics/listScope";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
+import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
 import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort";
@@ -1436,6 +1438,34 @@ export default function App() {
     [handleApply],
   );
 
+  /**
+   * CS-06b-2c-2 (D-6): the titlebar namespace picker's Apply. Exactly 1 name
+   * → today's pin path (`workbench.switchNamespace` dispatched as `menu` —
+   * opens/dedupes a Pods tab pinned there; the current tab's filter is NOT
+   * touched). 2..6 names → `-n a,b` written into the CURRENT tab's filter
+   * through the 2a path (withNamespaceScope → canonicalFilter → handleApply,
+   * same template as handleHeaderSort): replaces any `-n`/`-A`, keeps
+   * selectors/sort/terms, resubscribes one watch per namespace. A null scope
+   * result or a failed canonicalisation changes nothing. Never changes the
+   * cluster/context (DECISIONS #34); no new command id.
+   */
+  const handleNamespacePick = useCallback(
+    (names: readonly string[]) => {
+      if (names.length === 1) {
+        registry.dispatch(
+          { id: "workbench.switchNamespace", args: { namespace: names[0] }, source: "menu" },
+          whenContextOf(document.activeElement),
+        );
+        return;
+      }
+      const next = withNamespaceScope(appliedAstRef.current, names);
+      if (next === null) return;
+      const canonical = canonicalFilter(next);
+      if (canonical.ok) handleApply(canonical.ast, canonical.text);
+    },
+    [registry, whenContextOf, handleApply],
+  );
+
   /** UXR-10 "Load anyway": same scope, `allowLarge: true` (B87). */
   const loadAnyway = useCallback(() => {
     if (liveActivity === null) return;
@@ -1921,6 +1951,31 @@ export default function App() {
     ageSecs: liveAgeSecs(e, now),
   }));
   const visibleRows = sortRows(applyLocalFilter(rowsWithLiveAge, appliedAst.terms), appliedAst.sort);
+
+  // CS-06b-2c-2 (D-6): titlebar namespace picker — CACHE-ONLY sources: the
+  // rows already in the live/merged view + every activity pin of this cluster
+  // ("*" and invalid names are dropped by collectNamespaces). Opening the
+  // picker never sends a request. Initial checked set: the applied `-n`
+  // scope, else the live tab's pin ("*" → none).
+  const nsPins = Object.values(shell.activities)
+    .filter((a) => a.clusterId === windowClusterId)
+    .map((a) => a.namespace);
+  const nsAvailable = collectNamespaces(
+    entries.map((e) => e.row),
+    nsPins,
+  );
+  const nsSelected: readonly string[] =
+    appliedAst.scope?.kind === "namespaces"
+      ? appliedAst.scope.namespaces
+      : appliedAst.scope?.kind === "namespace"
+        ? [appliedAst.scope.namespace]
+        : appliedAst.scope?.kind === "all"
+          ? []
+          : liveActivity !== null && liveActivity.namespace !== ALL_NAMESPACES
+            ? [liveActivity.namespace]
+            : [];
+  const nsDisabledReason =
+    liveActivity === null ? "Open a Pods tab to filter by namespace" : null;
 
   const failedError = status.state === "failed" ? status.error : null;
   const serverFilterFailed = failedError !== null && hasServerPart(appliedAst);
@@ -2447,7 +2502,7 @@ export default function App() {
         </div>
         <div
           ref={pickerCell}
-          className="col-start-3 col-end-4 row-start-1 row-end-2 flex items-center border-b border-border bg-bg2 px-3 py-2"
+          className="col-start-3 col-end-4 row-start-1 row-end-2 flex items-center gap-2 border-b border-border bg-bg2 px-3 py-2"
         >
           {/* Rendered once the context list has settled (loaded, or failed):
               an options-less select during the first load is unusable and made
@@ -2457,6 +2512,17 @@ export default function App() {
               contexts={contexts ?? []}
               value={selected}
               onChange={(name) => void selectContext(name)}
+            />
+          )}
+          {/* CS-06b-2c-2 (D-6): namespace multi-select — only while a cluster
+              is connected, AFTER ContextPicker so the select stays the first
+              focusable of this cell. Cache-only; never changes the context. */}
+          {pinned !== null && (contexts !== null || viewError?.surface === "contexts") && (
+            <NamespacePicker
+              available={nsAvailable}
+              selected={nsSelected}
+              onApply={handleNamespacePick}
+              disabledReason={nsDisabledReason}
             />
           )}
         </div>
