@@ -40,7 +40,16 @@
  *   {@link ROUTE_CONTROL_CHARS_MESSAGE} (header sort is then a no-op and the
  *   tab's stored filter does not restore — design.md Deviation 5).
  */
-import { EMPTY_FILTER, filterChips, hasServerPart, parseFilter, scopeNamespaces, type FilterAst } from "./parse";
+import {
+  CONTROL_CHARS_MESSAGE,
+  EMPTY_FILTER,
+  filterChips,
+  hasControlOrBidi,
+  hasServerPart,
+  parseFilter,
+  scopeNamespaces,
+  type FilterAst,
+} from "./parse";
 
 export const MAX_ROUTE_QUERY_LENGTH = 8192;
 export const ROUTE_PARAMS = ["ns", "l", "fs", "sort", "o", "L", "sl", "q"] as const;
@@ -54,7 +63,7 @@ export const ROUTE_PARAMS = ["ns", "l", "fs", "sort", "o", "L", "sl", "q"] as co
  * embedding/override/isolate (U+202A–U+202E, U+2066–U+2069) fails with
  * exactly this message (the value is never echoed).
  */
-export const ROUTE_CONTROL_CHARS_MESSAGE = "route contains control or bidirectional characters";
+export const ROUTE_CONTROL_CHARS_MESSAGE = CONTROL_CHARS_MESSAGE;
 
 /**
  * CS-06b-2c-1 (L3): the ONLY decode-failure text `view.showWorkloads`
@@ -74,27 +83,6 @@ export type RouteDecode =
 
 const Q_LOCAL_ONLY_MESSAGE =
   "route parameter `q` must contain local filter terms only — no flags or selectors";
-
-/**
- * CS-06b-2c-1 (D-S1, security review L2): true when a decoded value contains
- * a C0 control (U+0000–U+001F), DEL / C1 (U+007F–U+009F) or a bidi
- * embedding/override (U+202A–U+202E) / isolate (U+2066–U+2069) code unit.
- * Code-unit loop (no regex — `no-control-regex`), value never echoed.
- */
-function hasControlOrBidi(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const c = value.charCodeAt(i);
-    if (
-      (c >= 0x00 && c <= 0x1f) ||
-      (c >= 0x7f && c <= 0x9f) ||
-      (c >= 0x202a && c <= 0x202e) ||
-      (c >= 0x2066 && c <= 0x2069)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
 
 /**
  * Wrap a value in `'…'` when it contains whitespace (or `"…"` when it already
