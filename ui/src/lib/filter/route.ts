@@ -34,11 +34,11 @@
  *   navigates — it only yields filter text + AST.
  * - Round trip: for any AST from `parseFilter` outside paste mode,
  *   `routeToFilter(toRouteQuery(ast))` is ok and its `ast` deep-equals the
- *   input AST — EXCEPT (CS-06b-2c-1, D-S1) an AST whose values contain a
- *   control or bidi code unit (`parseFilter` still accepts them in local
- *   terms / selectors): its route fails with
- *   {@link ROUTE_CONTROL_CHARS_MESSAGE} (header sort is then a no-op and the
- *   tab's stored filter does not restore — design.md Deviation 5).
+ *   input AST. (CS-06b-2c-1, D-S1 introduced an exception for values with a
+ *   control or bidi code unit — "Deviation 5"; CS-06b-2c-2 D-1 CLOSED it:
+ *   `parseFilter` now rejects those characters up front with
+ *   {@link ROUTE_CONTROL_CHARS_MESSAGE}, so no accepted AST can carry them.
+ *   The route codec keeps its own rejection of untrusted deep-link values.)
  */
 import {
   CONTROL_CHARS_MESSAGE,

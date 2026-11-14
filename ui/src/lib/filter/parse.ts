@@ -752,6 +752,46 @@ export function parseFilter(input: string): ParseResult {
       end: input.length,
     });
   }
+  // CS-06b-2c-2 (cs-06b-2c-1 security review LOW-1; design.md D-1 — frozen):
+  // control/bidi characters are rejected BEFORE tokenize, typed and paste mode
+  // alike — same predicate and fixed message as the route codec. The error
+  // points at the first offending code unit and never echoes the value.
+  // A bare Tab/newline is rejected, not treated as whitespace. ONE exception,
+  // required by the frozen cs-06b-1 paste test (`parse.kubectl.test.ts` line
+  // continuations): outside quotes, `\` + LF (or `\` + CRLF) stays a line
+  // continuation — tokenize drops the newline as whitespace and parsePaste
+  // drops the lone `\` token, so no control character can enter an accepted
+  // AST and every accepted AST still round-trips through the route codec
+  // (Deviation 5 closed — see the route.ts header). Inside quotes (mirrors
+  // tokenize's quote spans) there is no exception.
+  let quote: string | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const c = input[i];
+    if (quote !== null) {
+      if (c === quote) quote = null;
+      else if (hasControlOrBidi(c)) {
+        return fail({ message: CONTROL_CHARS_MESSAGE, start: i, end: i + 1 });
+      }
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      continue;
+    }
+    if (c === "\\") {
+      if (input[i + 1] === "\n") {
+        i++; // line continuation — skip the LF
+        continue;
+      }
+      if (input[i + 1] === "\r" && input[i + 2] === "\n") {
+        i += 2; // Windows line continuation — skip the CRLF
+        continue;
+      }
+    }
+    if (hasControlOrBidi(c)) {
+      return fail({ message: CONTROL_CHARS_MESSAGE, start: i, end: i + 1 });
+    }
+  }
   const tokens = tokenize(input);
   if (tokens.length > MAX_FILTER_TOKENS) {
     return fail({
