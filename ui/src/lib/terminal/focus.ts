@@ -4,10 +4,9 @@
  *
  * True when `target` is an Element (or a node inside one) within an element
  * carrying the semantic class `terminal-view`; `null`/non-node ⇒ false.
- *
- * STUB (`[red]` commit).
  */
 export function terminalFocusOf(target: EventTarget | null): boolean {
-  void target;
-  return false;
+  if (target === null || !(target instanceof Node)) return false;
+  const element = target instanceof Element ? target : target.parentElement;
+  return element !== null && element.closest(".terminal-view") !== null;
 }

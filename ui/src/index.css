@@ -59,6 +59,26 @@ tr.err > td {
   background-color: color-mix(in srgb, var(--color-err) 7%, transparent);
 }
 
+/* CS-10a (Zone C): terminal panel layout only — colours come from tokens
+   via utility classes in TerminalView. The zone section and inactive
+   terminal wrappers carry the `hidden` attribute (Tailwind preflight keeps
+   [hidden] display:none even alongside flex utilities). */
+.terminal-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.terminal-view .terminal-host {
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.terminal-view .terminal-host .xterm {
+  height: 100%;
+}
+
 /* cs-ui-q1: base layer so Tailwind utilities (select-text/select-none,
    outline-none + focus-visible:ring-*) still win over these defaults. */
 @layer base {
