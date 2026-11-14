@@ -1128,12 +1128,15 @@ async fn apply_refuses_foreign_and_unknown_tickets_without_consuming() {
 
 #[tokio::test]
 async fn apply_conflict_is_an_outcome_and_consumes_the_ticket() {
-    let ok = ok_cm_fake("green");
+    // Same connection (tickets are bound to it): the dry-run PATCH succeeds,
+    // then "someone else took the field" — the real apply answers 409.
+    let api = gated_api(PatchMode::ConflictOnApply);
+    let conn = arc_conn(api.port);
     let session = ManifestSession::new();
     let ticket = ticket_of(
         &session
             .dry_run(
-                &arc_conn(ok.port),
+                &conn,
                 owner("w1"),
                 &dry_run_request(edited_text("green"), false),
                 T,
@@ -1141,16 +1144,8 @@ async fn apply_conflict_is_an_outcome_and_consumes_the_ticket() {
             .await
             .expect("dry-run"),
     );
-    // Someone else took the field between dry-run and apply.
-    let conflicting = fake_api(vec![(
-        "PATCH /api/v1/namespaces/shop/configmaps/app-config",
-        status_409(
-            json!([{ "reason": "FieldManagerConflict", "message": "conflict with \"helm\" using v1",
-                             "field": ".data.mode" }]),
-        ),
-    )]);
     let outcome = session
-        .apply(&arc_conn(conflicting.port), "w1", &apply_request(&ticket), T)
+        .apply(&conn, "w1", &apply_request(&ticket), T)
         .await
         .expect("conflict is an outcome");
     assert_eq!(
@@ -1252,6 +1247,8 @@ async fn tickets_expire() {
 enum PatchMode {
     /// Hold the PATCH reply until the test releases it.
     Gated,
+    /// Dry-run (`dryRun=All`) succeeds at once; the real apply answers 409.
+    ConflictOnApply,
     /// 2xx whose body is cut off mid-read (declared length never delivered).
     Truncated,
 }
@@ -1326,10 +1323,35 @@ fn gated_api(mode: PatchMode) -> GatedApi {
                         let _ = stream.flush();
                         return; // drop: the declared body never arrives
                     }
-                    let _ = arrived_tx.send(());
-                    let _ = release_rx.lock().map(|rx| rx.recv());
                     let mut result = live_cm("green");
                     result["metadata"]["resourceVersion"] = json!("4243");
+                    if mode == PatchMode::ConflictOnApply {
+                        if text.split(' ').nth(1).unwrap_or_default().contains("dryRun=All") {
+                            let _ = stream.write_all(ok(&result).as_bytes());
+                        } else {
+                            let body = json!({
+                                "kind": "Status", "apiVersion": "v1", "metadata": {}, "status": "Failure",
+                                "message": format!("Apply failed with conflicts: {MARKER}"),
+                                "reason": "Conflict", "code": 409,
+                                "details": { "name": "app-config", "kind": "configmaps", "causes": [
+                                    { "reason": "FieldManagerConflict",
+                                      "message": "conflict with \"helm\" using v1", "field": ".data.mode" }
+                                ] }
+                            })
+                            .to_string();
+                            let _ = stream.write_all(
+                                format!(
+                                    "HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                    body.len()
+                                )
+                                .as_bytes(),
+                            );
+                        }
+                        let _ = stream.flush();
+                        return;
+                    }
+                    let _ = arrived_tx.send(());
+                    let _ = release_rx.lock().map(|rx| rx.recv());
                     let _ = stream.write_all(ok(&result).as_bytes());
                 } else {
                     let _ = stream.write_all(ok(&live_cm("blue")).as_bytes());
@@ -1364,7 +1386,12 @@ fn spawn_dry_run(
     let (session, conn, window) = (Arc::clone(session), Arc::clone(conn), window.to_owned());
     tokio::spawn(async move {
         session
-            .dry_run(&conn, owner(&window), &dry_run_request(edited_text("green"), false), T)
+            .dry_run(
+                &conn,
+                owner(&window),
+                &dry_run_request(edited_text("green"), false),
+                T,
+            )
             .await
     })
 }

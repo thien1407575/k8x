@@ -35,8 +35,9 @@
 //! YAML 1.2 and a valid `application/apply-patch+yaml` body — so the wire stays
 //! unchanged when a YAML codec is approved.
 
+use std::collections::HashMap;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use http_body::Body as _;
@@ -697,6 +698,9 @@ impl ManifestSession {
         }
         let doc = parse_manifest_text(&request.text)?;
         let body = prepare_apply_body(target, doc)?;
+        // Captured before any await: a window reload / cluster close during
+        // the GET + PATCH makes `issue_ticket` refuse (L1, M1).
+        let epochs = self.epochs(&owner);
 
         // ONE capped GET of the live object (its own timeout budget).
         let get = async {
@@ -736,7 +740,7 @@ impl ManifestSession {
         let live_text = render_manifest(&live)?;
         let result_text = render_manifest(&result)?;
         let body_bytes = serde_json::to_vec(&body).map_err(|_| invalid_response())?;
-        let ticket_id = self.issue_ticket(&owner, target, body_bytes, request.force);
+        let ticket_id = self.issue_ticket(&owner, conn, epochs, target, body_bytes, request.force)?;
         Ok(DryRunOutcome::Ready {
             ticket_id,
             live: live_text,
@@ -773,7 +777,10 @@ impl ManifestSession {
                 store.tickets.remove(pos);
                 return Err(unknown_ticket());
             }
-            if t.window_label != window_label || t.cluster_id != request.cluster_id {
+            if t.window_label != window_label
+                || t.cluster_id != request.cluster_id
+                || !Weak::ptr_eq(&t.conn, &Arc::downgrade(conn))
+            {
                 return Err(unknown_ticket());
             }
             store.tickets.remove(pos)
@@ -803,15 +810,22 @@ impl ManifestSession {
         }
     }
 
-    /// RED stub — the real revoke lands with the ruling.
+    /// Drop one ticket (e.g. the IPC layer found the connection replaced
+    /// after the dry-run). Returns whether a ticket was removed.
     pub fn revoke(&self, ticket_id: &str) -> bool {
-        let _ = ticket_id;
-        false
+        let mut store = lock(&self.store);
+        let before = store.tickets.len();
+        store.tickets.retain(|t| t.id != ticket_id);
+        before != store.tickets.len()
     }
 
-    /// Drop every ticket of a window (reload/destroy). Returns how many.
+    /// Drop every ticket of a window (reload/destroy) and bump the window's
+    /// epoch so an in-flight dry-run cannot issue one afterwards. Returns how
+    /// many tickets were dropped.
     pub fn close_window(&self, window_label: &str) -> usize {
         let mut store = lock(&self.store);
+        let epoch = store.window_epochs.entry(window_label.to_owned()).or_insert(0);
+        *epoch = epoch.saturating_add(1);
         let before = store.tickets.len();
         store.tickets.retain(|t| t.window_label != window_label);
         before - store.tickets.len()
@@ -820,6 +834,8 @@ impl ManifestSession {
     /// Drop every ticket of a cluster (disconnect / reconnect-replace).
     pub fn close_cluster(&self, cluster_id: &str) -> usize {
         let mut store = lock(&self.store);
+        let epoch = store.cluster_epochs.entry(cluster_id.to_owned()).or_insert(0);
+        *epoch = epoch.saturating_add(1);
         let before = store.tickets.len();
         store.tickets.retain(|t| t.cluster_id != cluster_id);
         before - store.tickets.len()
@@ -841,17 +857,23 @@ impl ManifestSession {
     fn issue_ticket(
         &self,
         owner: &ManifestOwner,
+        conn: &Arc<ClusterConnection>,
+        epochs: Epochs,
         target: &ResourceRef,
         body: Vec<u8>,
         force: bool,
-    ) -> String {
+    ) -> Result<String, K8xError> {
         let mut store = lock(&self.store);
+        if Self::epochs_of(&store, owner) != epochs {
+            return Err(connection_changed());
+        }
         let ttl = self.limits.ticket_ttl;
         store.tickets.retain(|t| t.created.elapsed() < ttl);
         store.next_id = store.next_id.saturating_add(1);
         let id = format!("{TICKET_ID_PREFIX}{}", store.next_id);
         store.tickets.push(Ticket {
             id: id.clone(),
+            conn: Arc::downgrade(conn),
             window_label: owner.window_label.clone(),
             cluster_id: owner.cluster_id.clone(),
             target: target.clone(),
@@ -880,7 +902,18 @@ impl ManifestSession {
         while store.tickets.len() > self.limits.tickets_total {
             store.tickets.remove(0);
         }
-        id
+        Ok(id)
+    }
+
+    fn epochs(&self, owner: &ManifestOwner) -> Epochs {
+        Self::epochs_of(&lock(&self.store), owner)
+    }
+
+    fn epochs_of(store: &TicketStore, owner: &ManifestOwner) -> Epochs {
+        Epochs {
+            window: store.window_epochs.get(&owner.window_label).copied().unwrap_or(0),
+            cluster: store.cluster_epochs.get(&owner.cluster_id).copied().unwrap_or(0),
+        }
     }
 }
 
@@ -893,6 +926,10 @@ impl ManifestSession {
 /// logged and never printed (`ManifestSession`'s `Debug` omits it).
 struct Ticket {
     id: String,
+    /// Identity of the connection the dry-run was diffed against (`Weak`:
+    /// a ticket never keeps a replaced connection alive; while the `Weak`
+    /// exists its allocation cannot be reused, so `ptr_eq` is exact).
+    conn: Weak<ClusterConnection>,
     window_label: String,
     cluster_id: String,
     target: ResourceRef,
@@ -901,9 +938,20 @@ struct Ticket {
     created: Instant,
 }
 
+/// Epochs captured when a dry-run starts; `issue_ticket` refuses when either
+/// changed (a `close_window` / `close_cluster` ran in between).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Epochs {
+    window: u64,
+    cluster: u64,
+}
+
 #[derive(Default)]
 struct TicketStore {
     next_id: u64,
+    /// Bumped by `close_window` / `close_cluster` (absent = 0).
+    window_epochs: HashMap<String, u64>,
+    cluster_epochs: HashMap<String, u64>,
     /// Insertion order (oldest first) — eviction scans from the front.
     tickets: Vec<Ticket>,
 }
@@ -925,9 +973,12 @@ struct PatchReply {
     http: u16,
     is_error: bool,
     body: Vec<u8>,
-    /// Read failed mid-body, or the body exceeded its cap (2xx: 4 MiB,
-    /// 4xx/5xx: 64 KiB). Over-cap error bodies contribute nothing.
+    /// The body exceeded its cap (2xx: 4 MiB, 4xx/5xx: 64 KiB). Over-cap
+    /// error bodies contribute nothing.
     over: bool,
+    /// The body read failed mid-stream (reported as an unreadable response,
+    /// never as "too large").
+    failed: bool,
 }
 
 /// Build and send ONE SSA PATCH through `Client::send`, reading the body with
@@ -1020,7 +1071,8 @@ async fn patch_capped(
     Ok(PatchReply {
         http,
         is_error,
-        over: failed || buf.len() > cap,
+        over: buf.len() > cap,
+        failed,
         body: buf,
     })
 }
@@ -1062,13 +1114,16 @@ struct WireCause {
 /// `Status` whose `message` is always empty.
 fn interpret_patch(reply: PatchReply, target: &ResourceRef) -> Result<Patched, K8xError> {
     if !reply.is_error {
+        if reply.failed {
+            return Err(invalid_response());
+        }
         if reply.over {
             return Err(response_too_large("object", MAX_MANIFEST_RESPONSE_BYTES));
         }
         let value: Value = serde_json::from_slice(&reply.body).map_err(|_| invalid_response())?;
         return Ok(Patched::Object(value));
     }
-    let wire = if reply.over {
+    let wire = if reply.over || reply.failed {
         None
     } else {
         serde_json::from_slice::<WireStatus>(&reply.body)
@@ -1244,6 +1299,12 @@ fn secrets_view_only() -> K8xError {
     K8xError::IpcValidation(
         "Secrets are view-only — values are masked; editing or applying a Secret is not allowed".to_owned(),
     )
+}
+
+/// The window reloaded or the cluster connection closed/was replaced while a
+/// dry-run was in flight — no ticket is issued (static text, no input echo).
+fn connection_changed() -> K8xError {
+    K8xError::IpcValidation("cluster connection changed — review again".to_owned())
 }
 
 fn unknown_ticket() -> K8xError {
