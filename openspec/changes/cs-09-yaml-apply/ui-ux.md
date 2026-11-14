@@ -72,6 +72,11 @@ Extra files under `ui/src/components/yaml/*` are allowed by tasks.md; the names 
 │ pod/api-7d9f · ns shop · cluster kind · edited        [ Review changes ] │
 ```
 **4.5 reviewing** — Review disabled with reason "Checking with the server…" (`role=status` text beside the button). The textarea stays editable; if the text changes before the result returns, the result is discarded (text ≠ reviewed text) and no diff/Apply is shown.
+```
+│ pod/api-7d9f · ns shop · cluster kind · edited   [ Review changes ] (disabled) │
+│ [icon:info] Checking with the server…   (role=status)                    │
+│ ┌ manifest-text (editable) ───────────────────────────────────────────┐  │
+```
 
 **4.6 diff ready** (`manifest-diff`, then Apply)
 ```
@@ -96,6 +101,15 @@ The diff is live → server result (not the textarea text). Lines are text nodes
 ```
 Focus moves to Cancel on open (safe default); Esc = Cancel; Tab cycles inside the panel; on close, focus returns to the Apply button. The panel text names the object (test requires "app-config"-style name in the dialog).
 
+**4.7b applying** (OK pressed, `applyManifest` in flight; feature.md §5 `applying`) — both panel buttons disabled, OK text "Applying…"; Esc is ignored until the call returns; the textarea is read-only meanwhile.
+```
+│ ┌ manifest-apply-confirm (role=dialog, aria-busy) ───────────────────┐   │
+│ │ Apply changes to pod/api-7d9f in shop on kind?                     │   │
+│ │ [ Cancel ] (disabled)                 [ Applying… ] (-ok, disabled)│   │
+│ └────────────────────────────────────────────────────────────────────┘   │
+```
+Result → §4.8 (applied) or §4.12 / §4.10 / §4.11 (error / conflict / invalid at apply time, B14); the panel closes in each case. Wireframe only; no acceptance test pins this state (implementer test, §8).
+
 **4.8 applied** (`manifest-status`, `role="status"`)
 ```
 │ Applied pod/api-7d9f. The text below is the server's result.             │
@@ -103,6 +117,10 @@ Focus moves to Cancel on open (safe default); Esc = Cancel; Tab cycles inside th
 Textarea = applied text; diff and Apply removed; Review disabled until the next edit.
 
 **4.9 no changes** (`manifest-no-changes`) — "The server reports no change for this edit." No Apply.
+```
+│ [icon:info] The server reports no change for this edit.  (manifest-no-changes) │
+│ (no diff, no Apply — edit the text and review again)                     │
+```
 
 **4.10 conflict** (`manifest-conflicts`) — no ticket, no Apply.
 ```
@@ -124,7 +142,14 @@ Textarea = applied text; diff and Apply removed; Review disabled until the next 
 ```
 OK → forced dry-run (`force: true`) → §4.6 with a "Forced: other managers' fields will be taken over." note above the diff, and the §4.7 confirm repeats that sentence (two explicit confirms).
 
-**4.11 invalid (422)** (`manifest-invalid`) — "The server rejected the document:" + items `data.mode: FieldValueInvalid` / `Invalid`; no Apply; field + reason only.
+**4.11 invalid (422)** (`manifest-invalid`) — "The server rejected the document:" + items `data.mode: FieldValueInvalid` / `Invalid`; no Apply; field + reason only (B33: server messages are never shown).
+```
+│ The server rejected the document:                                        │
+│ ┌ manifest-invalid ────────────────────────────────────────────────────┐ │
+│ │ data.mode: FieldValueInvalid                                         │ │
+│ │ Invalid                      (cause without a field: reason only)    │ │
+│ └──────────────────────────────────────────────────────────────────────┘ │
+```
 
 **4.12 error per IpcError kind** (`manifest-error`, `role="alert"`) — text from `errorText`: `<reason> — <hint>` for `k8s` (e.g. `Forbidden — check RBAC: patch configmaps`; 403 names verb/resource/ns, ui-shell §7 `forbidden`); `notFound`, `invalid` (field named; includes `unknown or expired apply ticket`), timeout. Followed by a next step: review/apply failures "Press Review changes to try again."; load failure "Close and reopen the tab to retry." Text is kept untouched; no auto-retry. Mock mode: `Editing YAML needs the k8x desktop app.`
 ```
@@ -141,6 +166,11 @@ OK → forced dry-run (`force: true`) → §4.6 with a "Forced: other managers' 
 Too large to edit: "This object is larger than 1 MiB and is shown read-only."
 
 **4.14 text over cap** (`manifest-too-large`) — Review disabled; "Text is over the 1 MiB limit. Remove content to review." (size via `textBytes`). No request.
+```
+│ pod/api-7d9f · ns shop · cluster kind · edited   [ Review changes ] (disabled) │
+│ [icon:warning] Text is over the 1 MiB limit. Remove content to review.   │
+│                                              (manifest-too-large)        │
+```
 
 **4.15 stale / disconnected** (ui-shell §3, §7) — pinned cluster ≠ window cluster, or cluster disconnected:
 ```
@@ -195,7 +225,9 @@ Review/Apply absent; the context-switch action from ui-shell §3 is offered only
 Out of scope: YAML text and syntax highlighting (Q1/Q2 pending), Monaco diff editor, line numbers/search/fold, Secret reveal/edit (Q3), Inspector "YAML" button, Reload action, generic `ResourceTable` `y`, CRD editing UI, kubectl-edit-style Update path (Q6).
 
 Checklist self-check (`[doc]` items 1–11) — deviations and judgement calls:
-- **Item 4 (modal last resort; dialogs via portal):** Apply and Override confirms are `role="dialog"` as pinned by tests, but rendered **inline and non-modal** under the diff (spec-owner default: no portal unless clipped). This deviates from "render via portal" on purpose; if the main zone clips the panel, switch to a portal and re-test focus. Needs reviewer ack.
+- **Item 4 (modal last resort; dialogs via portal) — OPEN, deviation not yet acknowledged:** Apply and Override confirms are `role="dialog"` as pinned by tests, but rendered **inline and non-modal** under the diff (no portal unless clipped). This deviates from "render via portal" on purpose. A designer cannot grant the ack: **reviewer must either ack this deviation or require the portal** (then focus handling in §4.7/§5 is re-tested). Until then this item is unresolved and blocks design approval.
+- **Wireframe coverage:** every state in feature.md §5 now has a wireframe: loading §4.1, reviewing §4.5, applying §4.7b, no changes §4.9, invalid §4.11, over cap §4.14 (added this round). §4.3/§4.4/§4.8/§4.16 reuse §2 or are one-line; §4.2 is N/A.
+- **Out-of-scope findings (recorded in feature.md §9):** spec.md "Edit a ConfigMap" scenario vs D7 (Q-G); stub header `design.md §3.3` erratum (Q-H).
 - **Item 6:** skeleton shown (§4.1); "empty" is N/A (§4.2).
 - **Item 7:** motion limited to skeleton and panel reveal, 150–200 ms, reduced-motion keeps the state change visible.
 - **Item 8:** mono + token sizes (`text-xs`/`text-sm`) only; no numeric columns.

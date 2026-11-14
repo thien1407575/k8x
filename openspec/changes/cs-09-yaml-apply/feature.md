@@ -5,7 +5,7 @@
 - Source of truth: `proposal.md`, `design.md` (frozen interfaces §3–§4), `specs/manifest-edit/spec.md`, `tasks.md`.
   Tests: `crates/k8x-kube/tests/manifest.rs` (28), `ui/src/lib/manifest/manifest.test.ts` (7),
   `ui/src/components/yaml/ManifestEditor.test.tsx` (7), `ui/src/lib/commands/{registry,registry.goto,keybindings,cheatsheet}.test.ts`
-  (6 new/evolved), `ui/src/App.inspector.test.tsx` (1 evolved). Total 49 (design §5).
+  (6 new/evolved), `ui/src/App.inspector.test.tsx` (1 evolved). Total 49 (design §5). Every test maps to a B-item (B1–B34).
 - Slices: **09-1** backend + IPC (Zone B), **09-2** UI (Zone C). 09-3 (Monaco) is a pending follow-up.
 
 ## Decisions applied in this document (spec-owner, review round)
@@ -73,6 +73,10 @@ B15. Given more than 4 tickets per window / 16 per process, then the window's ol
 → `K: tickets_are_capped_evicted_oldest_and_closed_with_window_or_cluster`, `tickets_expire`
 B16. Given any request/outcome type, when formatted with `Debug`, then no document text appears; wire shapes and frozen constants match the design.
 → `K: debug_never_prints_document_text`, `wire_shapes`, `frozen_constants`
+B33. Given a 422 on dry-run, when mapped, then `Invalid{causes}` is returned as an outcome (not an error): each cause carries only `field` and a `reason` that is a valid token (e.g. `FieldValueInvalid`, `FieldValueRequired`); a missing `field` is allowed, a non-token reason (`not a token!`) is normalized, and neither cause `message` nor the status `message` is ever echoed; no ticket is issued. (Extends B3's static-error rule to the 422 outcome; B14 covers the apply-time 422.)
+→ `K: dry_run_422_returns_causes_without_messages`
+B34. Given a 403 on the dry-run PATCH, when mapped, then the error is `K8s{Forbidden}` with a static hint naming the verb `patch`, the resource (`configmaps`) and the namespace (`shop`); the server `message` appears in neither reason nor hint; no ticket is stored. (Extends B3 to the dry-run write verb; the view-time hint names the GET verb.)
+→ `K: dry_run_403_is_static_and_names_patch`
 
 **TypeScript adapter (09-2)**
 
@@ -190,4 +194,6 @@ YAML text (Q1) · Monaco / `diffEditor` / schema validation (Q2, 09-3) · Secret
 - **Q-A** (gap): closing a `yaml` tab or switching away with unsent edits — design/tests are silent. Proposed default: no prompt in 09-2 (edits are lost). Needs reviewer decision.
 - **Q-B** (note): after `Applied`, Review compares against the *applied* text (`E` test 1/4; design §4.3). Server-side changes made meanwhile appear only in the next dry-run diff (R2, accepted).
 - **Q-C** (design says "ui-ux decides"): stale-tab lock shape — `ui-ux.md` §3 adopts the suggested `locked?: string | null` prop.
-- No contradiction found between design.md, tasks.md and the committed tests. Q1/Q2 remain pending maintainer approval and appear only as follow-ups.
+- **Q-G** (spec conflict, owner: planner/spec-owner — `specs/manifest-edit/spec.md` is outside this doc round's file scope): scenario "Edit a ConfigMap" (spec.md:24–26) says the user changes `data.mode` and applies. Design D7 (design.md:91–94) and the frozen e2e (design.md:293–294, `K: e2e_kind_manifest_configmap_view_dry_run_apply`) show `mode` is owned by `kubectl-create`, so editing it with `force=false` yields a Conflict, not an apply; the e2e adds the unowned field `data.extra`. Needs the spec scenario reworded to an unowned field (or an explicit override step per "Conflicts and forced apply"). This doc follows the frozen tests; nothing here promises that editing `mode` applies directly.
+- **Q-H** (erratum, owner: planner): the frozen stub header `crates/k8x-app/src/manifest.rs:2` cites "design.md §3.3", but design.md defines only §3.1/§3.2. Not changed here (code file, out of scope).
+- Apart from Q-G and Q-H, no contradiction found between design.md, tasks.md and the committed tests. Q1/Q2 remain pending maintainer approval and appear only as follow-ups.
