@@ -140,6 +140,7 @@ import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
 import {
   listPortForwards,
   startPortForward,
+  stopPortForwardById,
   type PortedContainer,
   type PortForwardEndReason,
   type PortForwardHandle,
@@ -1913,9 +1914,13 @@ export default function App() {
   const stopForward = useCallback(
     (forwardId: string): void => {
       const handle = forwardHandlesRef.current.get(forwardId);
-      if (handle === undefined) return;
-      forwardHandlesRef.current.delete(forwardId);
       setForwardInfos((infos) => infos.filter((i) => i.forwardId !== forwardId));
+      if (handle === undefined) {
+        // Listed by the backend but no local handle (e.g. after a webview reload).
+        void stopPortForwardById(forwardId).then(() => refreshForwards());
+        return;
+      }
+      forwardHandlesRef.current.delete(forwardId);
       void handle.stop().then(() => refreshForwards());
     },
     [refreshForwards],
