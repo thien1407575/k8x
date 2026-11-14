@@ -90,7 +90,11 @@ UI (C)                                k8x-app (B, glue)                       k8
   taken right before apply, shows the live value).
 - **D7 — SSA semantics recorded.** k8x applies the full edited object with `fieldManager=k8x`: it becomes
   (co-)owner of every field it sends; removing a line does not remove a field another manager owns. The dry-run
-  diff (live vs server result) is the truth the user confirms. `fieldValidation=Strict` (kubectl default): unknown
+  diff (live vs server result) is the truth the user confirms. **Consequence:** with `force=false`, changing ANY
+  field whose value is owned by another manager conflicts — including Update managers (`kubectl-create`,
+  `kubectl-edit`, `kubectl-client-side-apply`, Helm, controllers). For pods most fields are controller-owned or
+  immutable (422), so "Override field owners…" (D9) is an everyday path, not an exception (Q6).
+  `fieldValidation=Strict` (kubectl default): unknown
   or duplicate fields are 422 errors, not silently dropped.
 - **D8 — Confirm bound to the diff (tickets).** A successful dry-run issues a **single-use ticket** holding window,
   cluster, target, the exact compact-JSON body and the `force` flag; `apply` takes only `{clusterId, ticketId}`,
@@ -286,9 +290,11 @@ Test support change: `tests/support/mod.rs` routes may be keyed `"<METHOD> <path
   `ResourceTable*` (keeps its hint, D3), palette tests (no title enumeration).
 
 e2e: `just kind-up`, then `just it "-E 'test(e2e_kind_manifest)'"` — per-test namespaces `k8x-e2e-yaml-*`
-(recreated, deleted with `--wait=false`): ConfigMap view → dry-run (live unchanged) → apply (`kubectl` sees the new
+(recreated, deleted with `--wait=false`): ConfigMap view → dry-run adding `data.extra` (an unowned field — changing
+`mode` would conflict with `kubectl-create`, D7) → live unchanged → apply (`kubectl` sees the new
 value, `k8x` among managers); conflict seeded with `kubectl apply --server-side --field-manager=e2e-other` ⇒
-`Conflict` naming `e2e-other`, forced dry-run + apply wins; Secret view masked + dry-run refused. No image pulls.
+`Conflict` naming `e2e-other` (seeded with `--force-conflicts`), forced dry-run + apply wins; Secret view masked +
+dry-run refused. No image pulls. **Fixtures NOT smoke-checked on kind by the planner** (fix commit after `3ffa956`).
 
 ## 6. Mini threat model (Zone B)
 
@@ -330,3 +336,5 @@ explicit agent-exclusion allowlist.
 - **Q4 (maintainer):** ticket TTL 10 min, 4/window, 16/process; edit cap 1 MiB; no `resourceVersion` precondition (D6).
 - **Q5 (spec owner, at merge):** `docs/vi/design/ipc-contract.md` section for `resource_manifest_*`; optional
   03-security line "SSA writes only through `manifest.rs` capped PATCH sender" (Zone A).
+- **Q6 (maintainer):** accept that SSA `force=false` makes "Override field owners…" the common path for fields last
+  written by `kubectl create/edit`, Helm or controllers (D7), or consider a kubectl-edit-style Update path later?

@@ -1329,11 +1329,18 @@ fn ns_ref(ns: &str, resource: &str, name: &str) -> ResourceRef {
     }
 }
 
-/// The viewed object with `data.mode` changed, as the editor would send it.
-fn edit_mode(view_text: &str, mode: &str) -> String {
+/// The viewed object with `data.<key>` set, as the editor would send it.
+/// SSA (`force=false`) conflicts with ANY manager owning a field whose value
+/// changes — including the Update manager `kubectl-create` — so the happy path
+/// adds a field nobody owns; `edit_mode` is for the owned/conflict path.
+fn edit_key(view_text: &str, key: &str, value: &str) -> String {
     let mut v = parsed(view_text);
-    v["data"]["mode"] = json!(mode);
+    v["data"][key] = json!(value);
     v.to_string()
+}
+
+fn edit_mode(view_text: &str, mode: &str) -> String {
+    edit_key(view_text, "mode", mode)
 }
 
 #[tokio::test]
@@ -1356,7 +1363,7 @@ async fn e2e_kind_manifest_configmap_view_dry_run_apply() {
     let req = ManifestDryRunRequest {
         cluster_id: "kind".into(),
         target: target.clone(),
-        text: edit_mode(&view.text, "green"),
+        text: edit_key(&view.text, "extra", "green"),
         force: false,
     };
     let own = ManifestOwner {
@@ -1377,8 +1384,8 @@ async fn e2e_kind_manifest_configmap_view_dry_run_apply() {
     else {
         panic!("expected a changed Ready, got {outcome:?}");
     };
-    assert_eq!(parsed(live)["data"]["mode"], json!("blue"));
-    assert_eq!(parsed(result)["data"]["mode"], json!("green"));
+    assert!(parsed(live)["data"].get("extra").is_none());
+    assert_eq!(parsed(result)["data"]["extra"], json!("green"));
     assert_eq!(
         kubectl(&[
             "-n",
@@ -1387,9 +1394,9 @@ async fn e2e_kind_manifest_configmap_view_dry_run_apply() {
             "configmap",
             "app-config",
             "-o",
-            "jsonpath={.data.mode}"
+            "jsonpath={.data.extra}"
         ]),
-        "blue",
+        "",
         "dry-run must not persist"
     );
     let applied = session
@@ -1405,7 +1412,7 @@ async fn e2e_kind_manifest_configmap_view_dry_run_apply() {
             "configmap",
             "app-config",
             "-o",
-            "jsonpath={.data.mode}"
+            "jsonpath={.data.extra}"
         ]),
         "green"
     );
@@ -1440,7 +1447,7 @@ async fn e2e_kind_manifest_conflict_then_force() {
         &format!(
             "apiVersion: v1\nkind: ConfigMap\nmetadata: {{ name: app-config, namespace: {ns} }}\ndata: {{ mode: red }}\n"
         ),
-        &["--server-side", "--field-manager=e2e-other"],
+        &["--server-side", "--field-manager=e2e-other", "--force-conflicts"],
     );
     let conn = e2e_conn().await;
     let target = ns_ref(ns, "configmaps", "app-config");
