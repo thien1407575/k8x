@@ -22,7 +22,7 @@ The system SHALL replace every value of a Secret's `data` and `stringData`, and 
 Editing SHALL require a server-side dry-run (`dryRun=All`, server-side apply with field manager `k8x`, `force=false`, strict field validation) that returns the live object and the server's result for a diff, before any write. Apply SHALL write exactly the document that was dry-run (single-use ticket bound to the window, cluster, object, body and force flag; valid 10 minutes) and SHALL only happen after the user confirms. The edited document SHALL be at most 1 MiB; responses at most 4 MiB.
 
 #### Scenario: Edit a ConfigMap
-- **WHEN** the user changes `data.mode`, presses "Review changes", sees the diff and confirms Apply
+- **WHEN** the user adds an unowned field (e.g. `data.extra`), presses "Review changes", sees the diff and confirms Apply (editing a field owned by another manager such as `kubectl-create` conflicts first — design D7)
 - **THEN** the object on the cluster has the new value and `k8x` is among its field managers
 
 #### Scenario: Edit after review
