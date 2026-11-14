@@ -52,6 +52,7 @@ import LogsView from "./components/logs/LogsView";
 import CheatSheet from "./components/palette/CheatSheet";
 import CommandPalette from "./components/palette/CommandPalette";
 import { type PodRowActions } from "./components/PodsTable";
+import PodsColumnsMenu from "./components/PodsColumnsMenu";
 import PodsUsageTable from "./components/PodsUsageTable";
 import ResourceTable from "./components/ResourceTable";
 import Breadcrumb from "./components/shell/Breadcrumb";
@@ -115,7 +116,14 @@ import {
 import type { WhenContext } from "./lib/commands/when";
 import { buildKindIndex, parseGvrKey } from "./lib/discovery/kinds";
 import { EMPTY_FILTER, hasServerPart, needsLabels, type FilterAst } from "./lib/filter/parse";
-import { canonicalFilter, routeToFilter, toRouteQuery } from "./lib/filter/route";
+import {
+  canonicalFilter,
+  INVALID_ROUTE_MESSAGE,
+  ROUTE_NOT_STORED_MESSAGE,
+  routeToFilter,
+  toRouteQuery,
+} from "./lib/filter/route";
+import { awaitPendingCloses } from "./lib/closeWait";
 import { inspectorTarget } from "./lib/inspect/inspect";
 import { usageListArgsOf } from "./lib/metrics/listScope";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
@@ -123,6 +131,7 @@ import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
 import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort";
 import { labelIndex } from "./lib/table/labels";
+import { HIDEABLE_POD_COLUMNS, type PodColumnState } from "./lib/table/podColumns";
 import {
   applyBatch,
   initialLiveState,
@@ -133,13 +142,19 @@ import {
 } from "./lib/liveStore";
 import {
   applyMultiBatch,
+  bufferPending,
   collapseMulti,
+  EMPTY_PENDING,
+  forceCollapse,
   initialMultiState,
+  MERGED_HARD_MAX_ROWS,
+  MERGED_LARGE_LIST_THRESHOLD,
   multiView,
   subscribeMulti,
   type MultiLiveState,
   type MultiViewOptions,
   type NsOpen,
+  type PendingBuffer,
 } from "./lib/liveMulti";
 import {
   ALL_NAMESPACES,
@@ -160,10 +175,19 @@ import {
   focusedActivity,
   initialShellState,
   liveWorkloadsId,
+  openOutcome,
   shellReducer,
   tabsOf,
+  type ShellAction,
 } from "./lib/shell/shellStore";
 import { terminalFocusOf } from "./lib/terminal/focus";
+
+/**
+ * CS-06b-2c-1 (D-S3, security review L4): `view.showWorkloads` text when the
+ * open was rejected (zone full of pinned/session tabs, invalid request) —
+ * the handler no longer claims success for a tab that never opened.
+ */
+const TAB_NOT_OPENED_MESSAGE = "cannot open another tab — close or unpin one";
 
 /** Where an `IpcError` surfaced — selects the feature §6 wording row. */
 type Surface = "contexts" | "connect" | "pods";
@@ -218,7 +242,10 @@ function liveReducer(state: LiveState, action: LiveAction): LiveState {
 type MultiAction =
   | { type: "subscribeMulti"; clusterId: string; opened: readonly NsOpen[] }
   /** CS-06b-2b: `view` = the allowLarge of the run (replay) or the live ref. */
-  | { type: "batch"; batch: WatchBatch; now: number; view: MultiViewOptions };
+  | { type: "batch"; batch: WatchBatch; now: number; view: MultiViewOptions }
+  /** CS-06b-2c-1 (D-S4, L1): the pending buffer overflowed before the store
+   *  could count it — collapse with the frozen warning count. */
+  | { type: "forceCollapse"; collapsed: { count: number; limit: number } };
 
 function multiReducer(state: MultiLiveState, action: MultiAction): MultiLiveState {
   switch (action.type) {
@@ -229,6 +256,8 @@ function multiReducer(state: MultiLiveState, action: MultiAction): MultiLiveStat
       // apply several batches before an effect runs; late batches of the
       // closed watches are then dropped (subscriptionId: null placeholders).
       return collapseMulti(applyMultiBatch(state, action.batch, action.now), action.view);
+    case "forceCollapse":
+      return forceCollapse(state, action.collapsed);
   }
 }
 
@@ -595,7 +624,7 @@ export default function App() {
   );
 
   // CS-18a shell state (activities, zones, focus history — pure reducer).
-  const [shell, dispatchShell] = useReducer(shellReducer, undefined, initialShellState);
+  const [shell, dispatchShellState] = useReducer(shellReducer, undefined, initialShellState);
 
   // CS-16a: ONE command registry per window (the CS-20 app-control surface).
   const registryRef = useRef<CommandRegistry | null>(null);
@@ -609,6 +638,16 @@ export default function App() {
   overlayRef.current = overlay;
   const shellRef = useRef(shell);
   shellRef.current = shell;
+  /**
+   * CS-06b-2c-1 (design-review R6 — MUST): the ref advances SYNCHRONOUSLY
+   * inside the dispatch wrapper, BEFORE setState — two dispatches in one
+   * React batch never run the L4 pre-check (`openOutcome`) against stale
+   * state. The render-time sync above re-aligns the ref with committed state.
+   */
+  const dispatchShell = useCallback((action: ShellAction): void => {
+    shellRef.current = shellReducer(shellRef.current, action);
+    dispatchShellState(action);
+  }, []);
   /** When-context of the last keyboard dispatch — the cheat-sheet shows it. */
   const lastCtxRef = useRef<WhenContext>({});
   /** Element to refocus when the overlay closes (Esc / backdrop / run). */
@@ -698,10 +737,12 @@ export default function App() {
    * CS-06b-2a: while a subset run is opening, the multi store does not know
    * the new subscription ids yet — `api.ts` replays early batches BEFORE
    * `watchPods` resolves, so `onBatch` buffers them here and the run replays
-   * them into the store right after `subscribeMulti`.
+   * them into the store right after `subscribeMulti`. CS-06b-2c-1 (D-S4, L1):
+   * the buffer is BOUNDED by the merged memory cap (`bufferPending`) — an
+   * overflow drops the batches and freezes the warning count.
    */
   const multiOpeningRef = useRef(false);
-  const multiPendingRef = useRef<WatchBatch[]>([]);
+  const multiPendingRef = useRef<PendingBuffer>(EMPTY_PENDING);
   /** Latest applied AST / allowLarge for callbacks that must not go stale. */
   const appliedAstRef = useRef<FilterAst>(EMPTY_FILTER);
   const allowLargeRef = useRef(false);
@@ -863,7 +904,8 @@ export default function App() {
     // drops subscriptions it does not own. While a subset run is opening,
     // the multi store cannot route the new ids yet → buffer (see refs above).
     // CS-06b-2b: the live allowLarge decides the merged-cap view options.
-    if (multiOpeningRef.current) multiPendingRef.current.push(batch);
+    // CS-06b-2c-1 (D-S4): the buffer is bounded by the merged memory cap.
+    if (multiOpeningRef.current) multiPendingRef.current = bufferPending(multiPendingRef.current, batch);
     else dispatchMulti({ type: "batch", batch, now, view: { allowLarge: allowLargeRef.current } });
   }, []);
 
@@ -886,11 +928,12 @@ export default function App() {
         if (token !== watchToken.current) return; // superseded while queued
         // CS-06b-2b (D2): await every close started outside a run BEFORE
         // opening anything — the per-cluster cap is never hit by
-        // not-yet-closed watches. Loop: a close may start while we wait.
-        while (closingRef.current.size > 0) {
-          await Promise.all([...closingRef.current]);
-          if (token !== watchToken.current) return; // superseded while waiting
-        }
+        // not-yet-closed watches. CS-06b-2c-1 (D-S5, Info): the wait is
+        // BOUNDED (CLOSE_WAIT_TIMEOUT_MS) — a hung `unwatch` never blocks the
+        // next run forever; closes added while waiting are awaited too, and
+        // on expiry the hung closes are abandoned and the run proceeds.
+        const waited = await awaitPendingCloses(closingRef.current, () => token === watchToken.current);
+        if (waited === "superseded" || token !== watchToken.current) return;
         const prev = subsRef.current;
         subsRef.current = [];
         await unwatchAll(prev);
@@ -940,10 +983,22 @@ export default function App() {
             dispatch({ type: "reset" });
             // Replay batches that arrived before the multi store knew the ids
             // (CS-06b-2b: with THIS run's allowLarge — the replay path must
-            // collapse too).
-            const pending = multiPendingRef.current;
-            multiPendingRef.current = [];
-            for (const batch of pending) {
+            // collapse too). CS-06b-2c-1 (D-S4, L1): on overflow the stored
+            // batches are already dropped — collapse every part with the
+            // frozen count (limit as multiView rule 1); the existing tooLarge
+            // effect then closes every watch.
+            const buf = multiPendingRef.current;
+            multiPendingRef.current = EMPTY_PENDING;
+            if (buf.overflow) {
+              dispatchMulti({
+                type: "forceCollapse",
+                collapsed: {
+                  count: buf.rows,
+                  limit: allowLarge ? MERGED_HARD_MAX_ROWS : MERGED_LARGE_LIST_THRESHOLD,
+                },
+              });
+            }
+            for (const batch of buf.batches) {
               dispatchMulti({ type: "batch", batch, now: Date.now(), view: { allowLarge } });
             }
             if (opens.length > 0 && opens.every((o) => "error" in o)) {
@@ -976,7 +1031,7 @@ export default function App() {
           }
         } finally {
           multiOpeningRef.current = false;
-          multiPendingRef.current = [];
+          multiPendingRef.current = EMPTY_PENDING;
           if (token === watchToken.current) setWatching(false);
         }
       };
@@ -1350,6 +1405,21 @@ export default function App() {
       void startWatch(liveActivity, EMPTY_FILTER, false);
     }
   }, [liveActivity, startWatch, storeRoute]);
+
+  /**
+   * CS-06b-2c-1 (UXR-11, design wiring 4–6): the columns menu / resize handles
+   * store the state on the LIVE tab (`setColumns`). Column changes never
+   * resubscribe, never store a route and never touch `lastAppliedRef` — the
+   * state travels with the tab (history, Alt+←/→), not with the filter route.
+   */
+  const handleColumnsChange = useCallback(
+    (next: PodColumnState) => {
+      const activity = liveActivityRef.current;
+      if (activity === null) return;
+      dispatchShell({ type: "setColumns", id: activity.id, columns: next });
+    },
+    [dispatchShell],
+  );
 
   /**
    * CS-06b-2b (D4, design wiring 5): a header click cycles the sort and
@@ -1733,18 +1803,35 @@ export default function App() {
           : (liveActivityRef.current?.namespace ?? cluster.defaultNamespace);
       // CS-06b-2b (D6): the route is UNTRUSTED (palette today, agent CS-20) —
       // decode it through routeToFilter (all filter caps) BEFORE opening
-      // anything; the error is the codec's message, never the raw route.
-      // The route's `ns` stays a filter scope — the tab pin is `namespace`.
+      // anything. CS-06b-2c-1 (D-S2, L3): EVERY decode failure reports ONE
+      // generic message — codec messages can echo decoded values, and the
+      // agent must never get them back. The route's `ns` stays a filter
+      // scope — the tab pin is `namespace`.
       let route: string | undefined;
       if (typeof args.route === "string") {
         const decoded = routeToFilter(args.route);
-        if (!decoded.ok) return { ok: false, code: "failed", message: decoded.message };
+        if (!decoded.ok) return { ok: false, code: "failed", message: INVALID_ROUTE_MESSAGE };
         route = toRouteQuery(decoded.ast);
       }
-      dispatchShell({
-        type: "open",
-        request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET, route },
-      });
+      const request = {
+        kind: "workloads" as const,
+        clusterId: cluster.id,
+        namespace,
+        target: PODS_TARGET,
+        route,
+      };
+      // CS-06b-2c-1 (D-S3, L4): success ONLY when the tab really opened and
+      // the canonical route is on it. Pre-check against the CURRENT shell ref
+      // (R6: the dispatch wrapper keeps it synchronous) BEFORE dispatching —
+      // a rejected open or an unstorable route dispatches NOTHING.
+      const outcome = openOutcome(shellRef.current, request);
+      if (outcome.id === null) {
+        return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
+      }
+      if (route !== undefined && route !== "" && outcome.state.activities[outcome.id]?.route !== route) {
+        return { ok: false, code: "failed", message: ROUTE_NOT_STORED_MESSAGE };
+      }
+      dispatchShell({ type: "open", request });
       return { ok: true, value: { namespace } };
     },
     "view.showResource": (args): CommandOutcome => {
@@ -1872,6 +1959,16 @@ export default function App() {
     appliedAst.scope?.kind === "namespaces" ||
     (appliedAst.scope === null && liveNamespace === ALL_NAMESPACES);
 
+  // CS-06b-2c-1 (design wiring 4): the Columns menu lists only the columns
+  // this view can actually show — `namespace` only with the Namespace column,
+  // `cpu`/`mem` only where usage columns can be shown (never for a subset).
+  const usagePossible = !subsetMode && liveActivity !== null;
+  const availableColumns = HIDEABLE_POD_COLUMNS.filter((id) => {
+    if (id === "namespace") return showNamespace;
+    if (id === "cpu" || id === "mem") return usagePossible;
+    return true;
+  });
+
   // Statusline (live-status) text — exact copy (feature §6 / ui-ux §2).
   let statusText: string | null = null;
   let statusToneClass = "text-muted";
@@ -1958,20 +2055,30 @@ export default function App() {
           </button>
         </div>
 
-        {/* Filter row */}
-        <div className="border-b border-border px-3 py-2">
-          <FilterBar
-            appliedText={appliedText}
-            onApply={handleApply}
-            onClear={handleClear}
-            serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
-            inputRef={filterInputRef}
-            kubectlTarget={
-              liveActivity
-                ? { context: liveActivity.clusterId, namespace: liveActivity.namespace }
-                : null
-            }
-          />
+        {/* Filter row — CS-06b-2c-1: the Columns menu sits beside the bar
+            (live tab only; state lives on the activity, never in the route). */}
+        <div className="flex items-start gap-2 border-b border-border px-3 py-2">
+          <div className="min-w-0 flex-1">
+            <FilterBar
+              appliedText={appliedText}
+              onApply={handleApply}
+              onClear={handleClear}
+              serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
+              inputRef={filterInputRef}
+              kubectlTarget={
+                liveActivity
+                  ? { context: liveActivity.clusterId, namespace: liveActivity.namespace }
+                  : null
+              }
+            />
+          </div>
+          {liveActivity !== null && (
+            <PodsColumnsMenu
+              columns={liveActivity.columns ?? {}}
+              available={availableColumns}
+              onChange={handleColumnsChange}
+            />
+          )}
         </div>
 
         {/* CS-06b-2a (design wiring 6, ui-ux §2.3): isolated namespace failures
@@ -2047,6 +2154,8 @@ export default function App() {
                 pods={visibleRows}
                 sort={appliedAst.sort ?? null}
                 onSort={handleHeaderSort}
+                columns={liveActivity?.columns ?? {}}
+                onColumnsChange={handleColumnsChange}
                 namespace={
                   subsetMode
                     ? ""

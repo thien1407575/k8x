@@ -29,8 +29,34 @@ export async function awaitPendingCloses(
   isCurrent: () => boolean,
   timeoutMs: number = CLOSE_WAIT_TIMEOUT_MS,
 ): Promise<CloseWaitResult> {
-  void pending;
-  void isCurrent;
-  void timeoutMs;
-  return "settled"; // CS-06b-2c-1 stub — implementer
+  // Nothing pending → settled at once, without arming a timer.
+  if (pending.size === 0) return "settled";
+
+  // ONE deadline for the whole wait (from the call, not per round). A
+  // setTimeout race — not a clock read — so callers can fake timers only.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"deadline">((resolve) => {
+    timer = setTimeout(() => resolve("deadline"), timeoutMs);
+  });
+
+  try {
+    while (pending.size > 0) {
+      // Await this round's closes; a rejection counts as settled.
+      const round = Promise.allSettled([...pending]).then(() => "round" as const);
+      const outcome = await Promise.race([round, deadline]);
+      // After every awaited round (and after the deadline fires) the run's
+      // currency is checked FIRST — before re-reading the set.
+      if (!isCurrent()) return "superseded"; // set left as is
+      if (outcome === "deadline") {
+        // Abandon every still-pending close: a hung `unwatch` must never
+        // block a later run again.
+        pending.clear();
+        return "timedOut";
+      }
+      // Re-read the set: a close added WHILE waiting is awaited too.
+    }
+    return "settled";
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }

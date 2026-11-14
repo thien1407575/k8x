@@ -25,7 +25,20 @@ import type { PodLabels } from "../lib/bindings";
 import type { SortableColumn, SortSpec } from "../lib/filter/sort";
 import { usageCell } from "../lib/metrics/usage";
 import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
-import type { PodColumnState } from "../lib/table/podColumns";
+import {
+  COLUMN_WIDTH_STEP,
+  COLUMN_WIDTH_STEP_LARGE,
+  DEFAULT_COLUMN_WIDTH,
+  EMPTY_COLUMN_STATE,
+  MAX_COLUMN_WIDTH,
+  MIN_COLUMN_WIDTH,
+  POD_COLUMN_IDS,
+  POD_COLUMN_LABELS,
+  resetColumnWidth,
+  setColumnWidth,
+  type PodColumnId,
+  type PodColumnState,
+} from "../lib/table/podColumns";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 import Icon from "./icons/Icon";
@@ -96,6 +109,19 @@ const HEADER_SORT_COLUMN: Readonly<Record<string, SortableColumn>> = {
   IP: "ip",
   Age: "age",
 };
+
+/** CS-06b-2c-1: base header text → column id (the inverse of POD_COLUMN_LABELS). */
+const HEADER_COLUMN_ID: Readonly<Record<string, PodColumnId>> = Object.fromEntries(
+  POD_COLUMN_IDS.map((id) => [POD_COLUMN_LABELS[id], id] as const),
+);
+
+/** CS-06b-2c-1: an in-progress handle drag (document listeners live in an effect). */
+type ColumnDrag = { id: PodColumnId; startX: number; startWidth: number };
+
+/** Drag preview widths stay inside the canonical bounds, integer px. */
+function clampDragWidth(width: number): number {
+  return Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, Math.round(width)));
+}
 
 type PodsTableProps = {
   pods: PodRow[];
@@ -278,18 +304,33 @@ function headerTitle(col: string): string | undefined {
  * node + `title` attribute only (never raw HTML). Joined by `namespace/name`
  * so a same-named pod in another namespace never picks up this sample.
  */
-function UsageCells({ pod, usage }: { pod: PodRow; usage: PodsUsageColumns }) {
+function UsageCells({
+  pod,
+  usage,
+  showCpu = true,
+  showMem = true,
+}: {
+  pod: PodRow;
+  usage: PodsUsageColumns;
+  /** CS-06b-2c-1: each usage column is individually hideable. */
+  showCpu?: boolean;
+  showMem?: boolean;
+}) {
   const summary = usage.index.get(rowKey(pod));
   const cpu = usageCell(summary, "cpu", usage.state, usage.elapsedMs);
   const mem = usageCell(summary, "memory", usage.state, usage.elapsedMs);
   return (
     <>
-      <td className="mono px-2 py-1 text-muted" data-testid={`pod-cpu-${pod.name}`} title={cpu.title}>
-        {cpu.text}
-      </td>
-      <td className="mono px-2 py-1 text-muted" data-testid={`pod-mem-${pod.name}`} title={mem.title}>
-        {mem.text}
-      </td>
+      {showCpu && (
+        <td className="mono px-2 py-1 text-muted" data-testid={`pod-cpu-${pod.name}`} title={cpu.title}>
+          {cpu.text}
+        </td>
+      )}
+      {showMem && (
+        <td className="mono px-2 py-1 text-muted" data-testid={`pod-mem-${pod.name}`} title={mem.title}>
+          {mem.text}
+        </td>
+      )}
     </>
   );
 }
@@ -338,9 +379,109 @@ export default function PodsTable({
   labels,
   sort,
   onSort,
+  columns: columnState,
+  onColumnsChange,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
+
+  // ---- CS-06b-2c-1 column hide/width (only while the props are given) ------
+  const colState: PodColumnState = columnState ?? EMPTY_COLUMN_STATE;
+  const hiddenIds = new Set(colState.hidden ?? []);
+  /** `name` is the row identity — never hidden, whatever the state says. */
+  const isVisible = (id: PodColumnId): boolean => id === "name" || !hiddenIds.has(id);
+  const storedWidth = (id: PodColumnId): number | undefined => {
+    const widths = colState.widths;
+    return widths !== undefined && Object.hasOwn(widths, id) ? widths[id] : undefined;
+  };
+  const headerRefs = useRef(new Map<PodColumnId, HTMLTableCellElement>());
+  /** Current width: stored, else the rendered header width when ≥ MIN, else the default. */
+  const widthOf = (id: PodColumnId): number => {
+    const stored = storedWidth(id);
+    if (stored !== undefined) return stored;
+    const measured = headerRefs.current.get(id)?.offsetWidth ?? 0;
+    return measured >= MIN_COLUMN_WIDTH ? measured : DEFAULT_COLUMN_WIDTH;
+  };
+
+  // Latest props for the document drag listeners (registered once per drag).
+  const colStateRef = useRef(colState);
+  colStateRef.current = colState;
+  const columnsChangeRef = useRef(onColumnsChange);
+  columnsChangeRef.current = onColumnsChange;
+  const [drag, setDrag] = useState<ColumnDrag | null>(null);
+  const [dragPreview, setDragPreview] = useState<number | null>(null);
+
+  // Drag: preview on the header only; ONE commit on mouseup (none when the
+  // width did not change); Escape cancels. Listeners live while a drag does.
+  useEffect(() => {
+    if (drag === null) return;
+    // Capture the narrowed value: hoisted handlers must not re-read `drag`.
+    const active = drag;
+    const widthAt = (clientX: number): number => clampDragWidth(active.startWidth + (clientX - active.startX));
+    function onDocumentMouseMove(event: globalThis.MouseEvent): void {
+      setDragPreview(widthAt(event.clientX));
+    }
+    function onDocumentMouseUp(event: globalThis.MouseEvent): void {
+      const width = widthAt(event.clientX);
+      setDrag(null);
+      setDragPreview(null);
+      if (width !== active.startWidth) {
+        columnsChangeRef.current?.(setColumnWidth(colStateRef.current, active.id, width));
+      }
+    }
+    function onDocumentKeyDown(event: globalThis.KeyboardEvent): void {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDrag(null);
+      setDragPreview(null);
+    }
+    document.addEventListener("mousemove", onDocumentMouseMove);
+    document.addEventListener("mouseup", onDocumentMouseUp);
+    document.addEventListener("keydown", onDocumentKeyDown);
+    return () => {
+      document.removeEventListener("mousemove", onDocumentMouseMove);
+      document.removeEventListener("mouseup", onDocumentMouseUp);
+      document.removeEventListener("keydown", onDocumentKeyDown);
+    };
+  }, [drag]);
+
+  /** Keyboard on a handle: one onColumnsChange per handled key, never bubbles. */
+  const onHandleKeyDown = (e: KeyboardEvent<HTMLSpanElement>, id: PodColumnId): void => {
+    const step = e.shiftKey ? COLUMN_WIDTH_STEP_LARGE : COLUMN_WIDTH_STEP;
+    let next: PodColumnState;
+    switch (e.key) {
+      case "ArrowRight":
+        next = setColumnWidth(colState, id, widthOf(id) + step);
+        break;
+      case "ArrowLeft":
+        next = setColumnWidth(colState, id, widthOf(id) - step);
+        break;
+      case "Home":
+        next = setColumnWidth(colState, id, MIN_COLUMN_WIDTH);
+        break;
+      case "End":
+        next = setColumnWidth(colState, id, MAX_COLUMN_WIDTH);
+        break;
+      case "Delete":
+        next = resetColumnWidth(colState, id);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    onColumnsChange?.(next);
+  };
+
+  /** Mousedown (button 0) starts a drag — never sorts, selects or moves focus. */
+  const onHandleMouseDown = (e: MouseEvent<HTMLSpanElement>, id: PodColumnId): void => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDrag({ id, startX: e.clientX, startWidth: widthOf(id) });
+    setDragPreview(null);
+  };
 
   // ---- CS-08a selection + keys (only while `rowActions` is given) ----------
   const interactive = rowActions !== undefined;
@@ -488,43 +629,88 @@ export default function PodsTable({
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
               {columns.map((col) => {
+                // CS-06b-2c-1: hidden base columns render no header at all
+                // (`name` is never hidden). Label/actions columns are unaffected.
+                const id = HEADER_COLUMN_ID[col];
+                if (!isVisible(id)) return null;
                 // CS-06b-2b: sortable headers become buttons ONLY when onSort
                 // is given; the <th> carries aria-sort. The direction indicator
                 // is a CSS border triangle (content-[''], currentColor) — no
                 // glyph, no extra text node (DECISIONS #36, ui-ux §6).
+                // D-S5: own-property lookup — a header text can never pick up
+                // an inherited Object.prototype member.
                 const handleSort = onSort;
-                const sortColumn = handleSort === undefined ? undefined : HEADER_SORT_COLUMN[col];
-                if (handleSort === undefined || sortColumn === undefined) {
-                  return (
-                    <th key={col} scope="col" className="px-2 py-1.5 font-medium" title={headerTitle(col)}>
-                      {col}
-                    </th>
-                  );
-                }
-                const active = sort != null && sort.column === sortColumn;
+                const sortColumn =
+                  handleSort === undefined || !Object.hasOwn(HEADER_SORT_COLUMN, col)
+                    ? undefined
+                    : HEADER_SORT_COLUMN[col];
+                const active = sortColumn !== undefined && sort != null && sort.column === sortColumn;
                 const descending = active && sort.desc === true;
+                // CS-06b-2c-1: a stored width sizes the header (cells follow);
+                // a live drag previews on the header only.
+                const withHandle = onColumnsChange !== undefined;
+                const preview = drag !== null && drag.id === id ? dragPreview : null;
+                const widthPx = preview ?? storedWidth(id);
                 return (
                   <th
                     key={col}
                     scope="col"
-                    className="px-2 py-1.5 font-medium"
+                    className={`px-2 py-1.5 font-medium${withHandle ? " relative" : ""}`}
                     title={headerTitle(col)}
-                    aria-sort={active ? (descending ? "descending" : "ascending") : "none"}
+                    aria-sort={
+                      sortColumn === undefined ? undefined : active ? (descending ? "descending" : "ascending") : "none"
+                    }
+                    // The focusable separator's aria-label would otherwise JOIN
+                    // the header's accessible name (design fact 7) — pin it.
+                    aria-label={withHandle ? col : undefined}
+                    style={widthPx !== undefined ? { width: `${widthPx}px` } : undefined}
+                    ref={(el) => {
+                      if (el !== null) headerRefs.current.set(id, el);
+                      else headerRefs.current.delete(id);
+                    }}
                   >
-                    <button
-                      type="button"
-                      data-testid={`pods-sort-${sortColumn}`}
-                      onClick={() => handleSort(sortColumn)}
-                      className={`inline-flex select-none items-center gap-1 rounded px-1 outline-none hover:text-accent focus-visible:ring-1 focus-visible:ring-accent active:text-accent${
-                        active
-                          ? descending
-                            ? " after:border-x-4 after:border-t-4 after:border-x-transparent after:border-t-current after:content-['']"
-                            : " after:border-x-4 after:border-b-4 after:border-x-transparent after:border-b-current after:content-['']"
-                          : ""
-                      }`}
-                    >
-                      {col}
-                    </button>
+                    {sortColumn === undefined || handleSort === undefined ? (
+                      col
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid={`pods-sort-${sortColumn}`}
+                        onClick={() => handleSort(sortColumn)}
+                        className={`inline-flex select-none items-center gap-1 rounded px-1 outline-none hover:text-accent focus-visible:ring-1 focus-visible:ring-accent active:text-accent${
+                          active
+                            ? descending
+                              ? " after:border-x-4 after:border-t-4 after:border-x-transparent after:border-t-current after:content-['']"
+                              : " after:border-x-4 after:border-b-4 after:border-x-transparent after:border-b-current after:content-['']"
+                            : ""
+                        }`}
+                      >
+                        {col}
+                      </button>
+                    )}
+                    {withHandle && (
+                      <span
+                        role="separator"
+                        aria-orientation="vertical"
+                        tabIndex={0}
+                        data-testid={`pods-resize-${id}`}
+                        aria-label={`Resize ${col} column`}
+                        aria-valuemin={MIN_COLUMN_WIDTH}
+                        aria-valuemax={MAX_COLUMN_WIDTH}
+                        aria-valuenow={preview ?? widthOf(id)}
+                        onKeyDown={(e) => onHandleKeyDown(e, id)}
+                        onMouseDown={(e) => onHandleMouseDown(e, id)}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }}
+                        onDoubleClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onColumnsChange?.(resetColumnWidth(colState, id));
+                        }}
+                        className="absolute inset-y-0 right-0 w-1.5 cursor-col-resize select-none outline-none hover:bg-accent/30 focus-visible:bg-accent/50"
+                      />
+                    )}
                   </th>
                 );
               })}
@@ -571,40 +757,50 @@ export default function PodsTable({
                   style={{ height: size }}
                   className={`border-b border-border/40${tone === "err" ? " err" : ""}${interactive ? " cursor-pointer" : ""}${isSelected ? " bg-accent/10" : ""}`}
                 >
-                  <td className="px-2 py-1">
-                    <span className={`inline-flex items-center gap-1.5 ${TONE_CLASS[tone]}`}>
-                      <Icon name="status-dot" className="shrink-0" />
-                      <span>{pod.status}</span>
-                    </span>
-                  </td>
+                  {isVisible("status") && (
+                    <td className="px-2 py-1">
+                      <span className={`inline-flex items-center gap-1.5 ${TONE_CLASS[tone]}`}>
+                        <Icon name="status-dot" className="shrink-0" />
+                        <span>{pod.status}</span>
+                      </span>
+                    </td>
+                  )}
                   <td className="px-2 py-1">
                     <div className="mono max-w-[22rem] truncate" title={pod.name}>
                       {pod.name}
                     </div>
                   </td>
-                  {showNamespace && (
+                  {showNamespace && isVisible("namespace") && (
                     <td className="px-2 py-1 text-muted">
                       <div className="max-w-[12rem] truncate" title={pod.namespace}>
                         {pod.namespace}
                       </div>
                     </td>
                   )}
-                  <td className="px-2 py-1">{pod.ready}</td>
-                  <td className={`px-2 py-1 ${pod.restarts > 0 ? TONE_CLASS.err : ""}`}>
-                    {pod.restarts}
-                  </td>
-                  {usage !== undefined && <UsageCells pod={pod} usage={usage} />}
-                  <td className="px-2 py-1 text-faint">
-                    <div className="max-w-[12rem] truncate" title={pod.node ?? undefined}>
-                      {pod.node ?? "—"}
-                    </div>
-                  </td>
-                  <td className="mono px-2 py-1 text-muted">
-                    <div className="max-w-[10rem] truncate" title={pod.ip ?? undefined}>
-                      {pod.ip ?? "—"}
-                    </div>
-                  </td>
-                  <td className="px-2 py-1 text-faint">{formatAge(pod.ageSecs)}</td>
+                  {isVisible("ready") && <td className="px-2 py-1">{pod.ready}</td>}
+                  {isVisible("restarts") && (
+                    <td className={`px-2 py-1 ${pod.restarts > 0 ? TONE_CLASS.err : ""}`}>
+                      {pod.restarts}
+                    </td>
+                  )}
+                  {usage !== undefined && (isVisible("cpu") || isVisible("mem")) && (
+                    <UsageCells pod={pod} usage={usage} showCpu={isVisible("cpu")} showMem={isVisible("mem")} />
+                  )}
+                  {isVisible("node") && (
+                    <td className="px-2 py-1 text-faint">
+                      <div className="max-w-[12rem] truncate" title={pod.node ?? undefined}>
+                        {pod.node ?? "—"}
+                      </div>
+                    </td>
+                  )}
+                  {isVisible("ip") && (
+                    <td className="mono px-2 py-1 text-muted">
+                      <div className="max-w-[10rem] truncate" title={pod.ip ?? undefined}>
+                        {pod.ip ?? "—"}
+                      </div>
+                    </td>
+                  )}
+                  {isVisible("age") && <td className="px-2 py-1 text-faint">{formatAge(pod.ageSecs)}</td>}
                   {labelCols !== undefined && <LabelCells pod={pod} labels={labelCols} />}
                   {onOpenLogs && (
                     <td className="px-2 py-1">

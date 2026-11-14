@@ -76,6 +76,27 @@ const Q_LOCAL_ONLY_MESSAGE =
   "route parameter `q` must contain local filter terms only — no flags or selectors";
 
 /**
+ * CS-06b-2c-1 (D-S1, security review L2): true when a decoded value contains
+ * a C0 control (U+0000–U+001F), DEL / C1 (U+007F–U+009F) or a bidi
+ * embedding/override (U+202A–U+202E) / isolate (U+2066–U+2069) code unit.
+ * Code-unit loop (no regex — `no-control-regex`), value never echoed.
+ */
+function hasControlOrBidi(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (
+      (c >= 0x00 && c <= 0x1f) ||
+      (c >= 0x7f && c <= 0x9f) ||
+      (c >= 0x202a && c <= 0x202e) ||
+      (c >= 0x2066 && c <= 0x2069)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Wrap a value in `'…'` when it contains whitespace (or `"…"` when it already
  * contains `'`); a value with BOTH quote kinds cannot be re-quoted safely →
  * `null` (design.md §Route codec). Values without whitespace stay bare.
@@ -143,6 +164,15 @@ export function routeToFilter(query: string): RouteDecode {
     if (all.length === 1) values.set(key, all[0]);
   }
   // Unknown params are ignored (never read).
+
+  // CS-06b-2c-1 (D-S1, security review L2): decoded values of KNOWN params
+  // must not carry control / bidi code units — checked before the `q` guard
+  // and before `parseFilter`, with a fixed message (value never echoed).
+  for (const value of values.values()) {
+    if (hasControlOrBidi(value)) {
+      return { ok: false, message: ROUTE_CONTROL_CHARS_MESSAGE };
+    }
+  }
 
   // `q` is untrusted filter text: it must parse ALONE to local terms only —
   // no scope, selectors, sort, output or paste-mode flags may hide in it.

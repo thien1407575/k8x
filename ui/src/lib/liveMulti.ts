@@ -152,23 +152,7 @@ export function collapseMulti(state: MultiLiveState, opts: MultiViewOptions): Mu
   if (state.collapsed !== undefined) return state;
   const status = multiView(state, opts).live.status;
   if (status.state !== "tooLarge") return state;
-  // Count-only placeholders: rows empty, staging null, subscriptionId null —
-  // applyMultiBatch then drops every late batch of the closed watches.
-  const parts = state.parts.map(
-    (part): NsPart => ({
-      namespace: part.namespace,
-      live: {
-        ...initialLiveState(),
-        clusterId: state.clusterId,
-        status: part.live.status.state === "failed" ? part.live.status : { state: "stopped" },
-      },
-    }),
-  );
-  return {
-    clusterId: state.clusterId,
-    parts,
-    collapsed: { count: status.count, limit: status.limit },
-  };
+  return forceCollapse(state, { count: status.count, limit: status.limit });
 }
 
 /**
@@ -198,8 +182,16 @@ export function bufferPending(
   batch: WatchBatch,
   hardMax: number = MERGED_HARD_MAX_ROWS,
 ): PendingBuffer {
-  void hardMax;
-  return { ...buf, batches: [...buf.batches, batch] }; // CS-06b-2c-1 stub — implementer
+  if (buf.overflow) return buf; // frozen — never stored/counted again
+  let rows = buf.rows;
+  for (const delta of batch.deltas) {
+    if (delta.op === "upsert") rows += 1;
+  }
+  if (rows > hardMax) {
+    // Drop the stored batches; the count freezes as the warning count.
+    return { batches: [], rows, overflow: true };
+  }
+  return { batches: [...buf.batches, batch], rows, overflow: false };
 }
 
 /**
@@ -212,8 +204,20 @@ export function forceCollapse(
   state: MultiLiveState,
   collapsed: { count: number; limit: number },
 ): MultiLiveState {
-  void collapsed;
-  return state; // CS-06b-2c-1 stub — implementer
+  if (state.collapsed !== undefined) return state;
+  // Count-only placeholders: rows empty, staging null, subscriptionId null —
+  // applyMultiBatch then drops every late batch of the closed watches.
+  const parts = state.parts.map(
+    (part): NsPart => ({
+      namespace: part.namespace,
+      live: {
+        ...initialLiveState(),
+        clusterId: state.clusterId,
+        status: part.live.status.state === "failed" ? part.live.status : { state: "stopped" },
+      },
+    }),
+  );
+  return { clusterId: state.clusterId, parts, collapsed };
 }
 
 export function initialMultiState(): MultiLiveState {
