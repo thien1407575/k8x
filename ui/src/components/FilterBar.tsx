@@ -38,6 +38,7 @@ import {
   type FilterError,
 } from "../lib/filter/parse";
 import { toKubectl, type KubectlTarget } from "../lib/filter/kubectl";
+import type { SuggestSources } from "../lib/filter/autocomplete";
 import { copyText } from "../lib/clipboard";
 import Icon from "./icons/Icon";
 
@@ -60,6 +61,12 @@ export type FilterBarProps = {
   kubectlTarget?: KubectlTarget | null;
   /** CS-13a-2: aria-label of `filter-input` (default "Filter pods"). */
   ariaLabel?: string;
+  /**
+   * CS-06b-2c-3 (STUB — [red]): lazy cache-only sources for autocomplete
+   * (design.md §FilterBar). Called on input change only, never per render.
+   * Absent → no combobox, no listbox, nothing changes for other callers.
+   */
+  getSuggestionSources?: () => SuggestSources;
 };
 
 export default function FilterBar({

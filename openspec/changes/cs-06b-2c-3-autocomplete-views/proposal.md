@@ -1,6 +1,8 @@
 # CS-06b-2c-3 — Filter kubectl lát 2c-3: autocomplete từ cache + shape "view có tên"
 
-> **Proposal-only** (just-in-time). Tách từ `../cs-06b-2c-2-autocomplete-views/` (2026-11-14: 2c-2 giữ security carry-overs + type scale + namespace picker để không vượt ~45 test). Phụ thuộc: **CS-06b-2c-2** (`lib/namespaces.ts#collectNamespaces`, `isValidNamespace`, `NamespacePicker`).
+> **Full change (2026-11-14, planner):** `design.md`, `tasks.md`, `specs/`, frozen stubs and 41 acceptance tests exist (see tasks.md). Original proposal text follows. Added scope: CS-20 gate (`workbench.switchNamespace` handler + picker seed re-validation). Typed-filter message reword: not done (pinned by a merged test).
+
+> Original: proposal-only (just-in-time). Tách từ `../cs-06b-2c-2-autocomplete-views/` (2026-11-14: 2c-2 giữ security carry-overs + type scale + namespace picker để không vượt ~45 test). Phụ thuộc: **CS-06b-2c-2** (`lib/namespaces.ts#collectNamespaces`, `isValidNamespace`, `NamespacePicker`).
 
 ## Why
 
