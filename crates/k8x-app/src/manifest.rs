@@ -8,6 +8,8 @@
 //! - the connection is `state.connections[clusterId]` (cloned `Arc`, lock
 //!   released before any await) — never a new client, never kubeconfig
 //!   `current-context`; not connected ⇒ `IpcError::NotFound`;
+//! - tickets are bound to the dry-run `Arc` connection (`ptr_eq`); after a Ready
+//!   dry-run the connection is re-checked and the ticket revoked on mismatch;
 //! - `ManifestSession` (in `AppState.manifests`) owns the tickets; owner =
 //!   `{window.label(), clusterId}`; this file is glue only;
 //! - window reload/destroy ⇒ [`stop_window_manifest_tickets`];
@@ -88,6 +90,23 @@ pub async fn resource_manifest_dry_run(
         .dry_run(&conn, owner, &request, MANIFEST_TIMEOUT)
         .await
         .map_err(IpcError::from)?;
+    // Defence in depth (T2): the cluster may have been disconnected or
+    // replaced while the dry-run ran. A ticket diffed against another
+    // connection must never be usable — revoke it.
+    if let DryRunOutcome::Ready { ticket_id, .. } = &outcome {
+        let still_current = state
+            .connections
+            .lock()
+            .await
+            .get(&request.cluster_id)
+            .is_some_and(|current| Arc::ptr_eq(current, &conn));
+        if !still_current {
+            state.manifests.revoke(ticket_id);
+            return Err(IpcError::Invalid {
+                message: "cluster connection changed — review again".to_owned(),
+            });
+        }
+    }
     // Ids / GVR / outcome kind / counts only — never the document text.
     let target = &request.target;
     match &outcome {
