@@ -1,0 +1,15 @@
+EVD-cs-10a-local-shell-1 — Screenshot (EVD-cs-10a-1): DEFERRED
+==============================================================
+Change: cs-10a-local-shell · Zone B (ai/oc/cs-10a-term) · 2026-11-14
+Commits: fecbdcd (k8x-term) + cb2af63 (k8x-app)
+
+Design §7: "EVD deferred until first demo (DECISIONS #32). Planned:
+EVD-cs-10a-1 screenshot bottom terminal in both themes with `kubectl config
+current-context` = pinned context."
+
+Status: deferred per DECISIONS #32. The screenshot requires the Zone C UI
+(TerminalView, bottom zone), which is implemented on the stacked branch
+ai/oc/cs-10a-ui — not part of this Zone B run. The Rust-side pin behaviour the
+screenshot will show is covered automatically by EVD-cs-10a-local-shell-2
+(e2e_kind_pin on kind: current-context == pinned context, minified overlay,
+use-context reflected, overlay removed only after shell exit).

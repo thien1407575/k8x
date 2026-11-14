@@ -1,0 +1,25 @@
+EVD-cs-10a-local-shell-2 — e2e kind pin (EVD-cs-10a-2, MUST 8)
+==============================================================
+Change: cs-10a-local-shell · Zone B (ai/oc/cs-10a-term) · 2026-11-14
+Command: just it "-E 'test(e2e_kind_pin)'"
+Cluster: kind k8x-test (kindest/node:v1.33.12), kubeconfig ./.tmp/kubeconfig
+Commits: fecbdcd (k8x-term) + cb2af63 (k8x-app)
+
+--- actual output ---
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_pin)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.83s
+────────────
+ Nextest run ID 831cb157-5c51-4287-ba38-f6b209585148 with nextest profile: integration
+    Starting 1 test across 61 binaries (536 tests skipped)
+        PASS [   2.280s] (1/1) k8x-term::session e2e_kind_pin_current_context_minify_use_context_and_removal
+────────────
+     Summary [   2.282s] 1 test run: 1 passed, 536 skipped
+
+exit code: 0
+
+The test copies .tmp/kubeconfig to a scratch dir (never touches the shared
+file), opens a real shell session pinned to the kind context, and asserts:
+current-context == pinned context in the shell, overlay is minified and
+credential-free, `kubectl config use-context` in the terminal is reflected as
+PinStatus::Lost{Switched} (window context unchanged), and the overlay is
+removed only after the shell exits.

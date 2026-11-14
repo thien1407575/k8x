@@ -1,0 +1,83 @@
+EVD-cs-10a-local-shell-3 — Rust gates (just check · just guard)
+==============================================================
+Change: cs-10a-local-shell · Zone B (ai/oc/cs-10a-term) · 2026-11-14
+Commits: fecbdcd (k8x-term) + cb2af63 (k8x-app)
+Env: CARGO_TARGET_DIR=../.cargo-target CARGO_BUILD_JOBS=4 · Windows
+
+--- just check (exit 0) — commands + k8x-term / k8x-kube overlay results ---
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.15s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.79s
+        PASS [   0.098s] (281/537) k8x-kube::overlay base_dir_never_tmp_and_requires_absolute_inputs
+        PASS [   0.100s] (282/537) k8x-kube::overlay base_dir_windows_uses_local_app_data_not_roaming
+        PASS [   0.103s] (285/537) k8x-kube::overlay build_copies_cluster_user_extensions_verbatim
+        PASS [   0.099s] (286/537) k8x-kube::overlay build_namespace_override_is_the_only_difference
+        PASS [   0.104s] (287/537) k8x-kube::overlay build_rejects_unknown_context
+        PASS [   0.095s] (288/537) k8x-kube::overlay build_without_namespace_keeps_context_namespace
+        PASS [   0.086s] (289/537) k8x-kube::overlay env_value_dedups_drops_empty_keeps_order
+        PASS [   0.110s] (290/537) k8x-kube::overlay context_name_injection_rejected
+        PASS [   0.088s] (291/537) k8x-kube::overlay env_value_fails_closed_on_separator_in_path
+        PASS [   0.089s] (292/537) k8x-kube::overlay env_value_falls_back_to_default_path
+        PASS [   0.096s] (293/537) k8x-kube::overlay env_value_never_quotes
+        PASS [   0.097s] (294/537) k8x-kube::overlay env_value_overlay_first_then_user_list
+        PASS [   0.117s] (295/537) k8x-kube::overlay errors_never_echo_overlay_or_kubeconfig_content
+        PASS [   0.115s] (297/537) k8x-kube::overlay overlay_bytes_are_a_kubeconfig_kube_can_read
+        PASS [   0.131s] (298/537) k8x-kube::overlay namespace_must_be_dns1123_label
+        PASS [   0.118s] (299/537) k8x-kube::overlay overlay_bytes_never_contain_credential_markers
+        PASS [   0.110s] (300/537) k8x-kube::overlay overlay_drops_unknown_context_fields
+        PASS [   0.178s] (301/537) k8x-kube::overlay overlay_json_has_only_allowed_top_level_keys
+        PASS [   0.191s] (302/537) k8x-kube::overlay read_back_caps_size
+        PASS [   0.206s] (303/537) k8x-kube::overlay overlay_file_remove_deletes_file_and_client_go_lock
+        PASS [   0.200s] (304/537) k8x-kube::overlay read_back_context_outside_overlay_and_empty_current_context
+        PASS [   0.194s] (305/537) k8x-kube::overlay read_back_extracts_only_context_and_namespace
+        PASS [   0.179s] (306/537) k8x-kube::overlay read_back_missing_file
+        PASS [   0.175s] (307/537) k8x-kube::overlay read_back_parses_yaml_rewrite_and_ignores_credentials
+        PASS [   0.189s] (308/537) k8x-kube::overlay read_back_rejects_control_chars_invalid_ns_and_garbage
+        PASS [   0.194s] (309/537) k8x-kube::overlay separator_matches_platform_and_default_path_is_home_kube_config
+        PASS [   0.200s] (310/537) k8x-kube::overlay store_create_is_create_new_and_session_id_checked
+        PASS [   0.197s] (311/537) k8x-kube::overlay store_open_creates_instance_dir_with_held_lock
+        PASS [   0.137s] (312/537) k8x-kube::overlay sweep_keeps_live_instance
+        PASS [   0.127s] (313/537) k8x-kube::overlay sweep_removes_dead_instance_files_and_locks
+        PASS [   0.250s] (321/537) k8x-kube::overlay windows_acl_grants_no_broad_principals
+        PASS [   0.089s] (512/537) k8x-term::pin classify_table
+        PASS [   0.103s] (514/537) k8x-term::pin monitor_reports_changes_only
+        PASS [   0.073s] (515/537) k8x-term::pin not_applied_reason_is_wsl
+        PASS [   0.084s] (516/537) k8x-term::pin utf8_carry_handles_split_and_invalid_sequences
+        PASS [   0.080s] (517/537) k8x-term::pin wsl_launchers_are_detected
+        PASS [   0.100s] (518/537) k8x-term::session build_command_sets_env_only_on_builder
+        PASS [   0.081s] (519/537) k8x-term::session e2e_kind_pin_current_context_minify_use_context_and_removal
+        PASS [   0.103s] (520/537) k8x-term::session open_rejects_bad_context_or_namespace_without_spawning
+        PASS [   0.223s] (523/537) k8x-term::session pty_sees_kubeconfig_with_overlay_first_and_app_env_unchanged
+        PASS [   0.170s] (524/537) k8x-term::session size_and_input_are_validated
+        PASS [   0.069s] (525/537) k8x-term::wire_terminal event_and_handle_shapes
+        PASS [   0.300s] (526/537) k8x-term::session ids_are_unique_and_pin_status_tracks_session
+        PASS [   0.039s] (527/537) k8x-term::wire_terminal open_request_accepts_only_context_namespace_and_size
+        PASS [   0.037s] (528/537) k8x-term::wire_terminal pin_status_shapes
+        PASS [   0.036s] (529/537) k8x-term::wire_terminal to_wire_maps_events_with_seq_and_utf8_bytes
+        PASS [   0.159s] (530/537) k8x-term::session write_reaches_shell_and_output_comes_back
+        PASS [   0.433s] (531/537) k8x-term::session close_kills_shell_then_removes_overlay
+        PASS [   1.145s] (534/537) k8x-term::session deleting_overlay_is_reported_as_pin_lost
+        PASS [   2.285s] (536/537) k8x-term::session overlay_removed_only_after_shell_exit
+        PASS [   4.193s] (537/537) k8x-term::session reader_stops_without_ack_and_resumes_after_ack
+     Summary [  11.580s] 537 tests run: 537 passed (1 leaky), 0 skipped
+advisories ok, bans ok, licenses ok, sources ok
+
+Bindings: just gen-types regenerated ui/src/lib/bindings.ts; git diff --exit-code => 0 (no drift from [red]).
+
+--- BASE_REF=b3fe2fd just guard (exit 0) ---
+bash scripts/ci/zone-guard.sh b3fe2fd
+zone-guard: branch=ai/oc/cs-10a-term base=b3fe2fd changed=8 zoneA=0 zoneB=8
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/state.rs
+  [B] crates/k8x-app/src/terminal.rs
+  [B] crates/k8x-term/src/pin.rs
+  [B] crates/k8x-term/src/session.rs
+  [B] crates/k8x-term/src/shell.rs
+  [B] crates/k8x-term/src/utf8.rs
+  [B] crates/k8x-term/src/wire.rs
+bash scripts/ci/test-integrity.sh b3fe2fd
+test-integrity: OK

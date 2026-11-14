@@ -71,12 +71,24 @@ marketing the pin as isolation ("isolated", "sandboxed") anywhere in UI/docs; ot
       `secure_base_refuses_symlinked_xdg_root_and_permissive_home`. The "other uid owns `k8x`" case is simulated
       by mode (no root on CI); the owner check itself is unexercised.
 - [ ] 3. `security-reviewer` on Zone A diff (MUST 1–7, 9) → fix → MERGE-OK in `design-review.md`
-- [ ] 4. Zone B `k8x-term`: utf8 → pin → shell → session → wire → `cargo test -p k8x-term` (pin 5/5, wire 4/4, session 11/11)
-- [ ] 5. Zone B `k8x-app`: `terminal.rs` + state + window hooks; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts`
+- [x] 4. Zone B `k8x-term`: utf8 → pin → shell → session → wire → `cargo test -p k8x-term` (pin 5/5, wire 4/4, session 11/11)
+- [x] 5. Zone B `k8x-app`: `terminal.rs` + state + window hooks; `just gen-types && git diff --exit-code ui/src/lib/bindings.ts`
 - [ ] 6. Zone C UI: lib/terminal → TerminalView → App wiring; `just ui-check`
-- [ ] 7. `just it "-E 'test(e2e_kind_pin)'"` on kind (MUST 8) — log into evidence EVD-cs-10a-2
+- [x] 7. `just it "-E 'test(e2e_kind_pin)'"` on kind (MUST 8) — log into evidence EVD-cs-10a-2
 - [ ] 8. `just check` · `just ui-check` · `BASE_REF=99c19c9 just guard` (Zone A only `crates/k8x-kube/src/kubeconfig/**` on `ai/cc/*`)
+      Zone B part done: `just check` green (537/537) · `BASE_REF=b3fe2fd just guard` zoneA=0 / integrity OK
+      (evidence/EVD-cs-10a-local-shell-3.txt). `just ui-check` pending Zone C (`ai/oc/cs-10a-ui`).
 - [ ] 9. `security-reviewer` on the full change (Zone A+B: pty env, IPC boundary, window scoping, credit) → MERGE-OK
+
+## Zone B status (OpenCode, `ai/oc/cs-10a-term`)
+
+Commits: `fecbdcd` (k8x-term: utf8/pin/shell/session/wire) + `cb2af63` (k8x-app: terminal.rs/state/lib hooks).
+Additive deviation (no frozen signature change): `k8x_term::session` re-exports `kube::config::{Kubeconfig,
+KubeconfigError}` — `k8x-app` has no direct `kube` dependency and must call `Kubeconfig::read()` (design §2/§3.3).
+App-layer review items (feature.md B108): per-window cap 8 (re-checked after open), foreign/unknown ⇒ `notFound`,
+lazy store after one `sweep_dead_instances`, `stop_window_terminals` on PageLoad Started + Destroyed, sink
+self-heals a dead channel off-thread (never inline — the waiter delivers `Exit` through the same sink).
+Evidence: `evidence/EVD-cs-10a-local-shell-{1,2,3}.txt` (1 = screenshot deferred, DECISIONS #32 / Zone C).
 
 ## Verification
 
