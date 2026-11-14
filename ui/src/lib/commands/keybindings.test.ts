@@ -86,6 +86,7 @@ describe("DEFAULT_KEYBINDINGS (frozen P1 table)", () => {
       ["enter", "resource.openInspector", "view"],
       ["d", "resource.describe", "view"],
       ["l", "resource.logs", "view"],
+      ["s", "resource.shell", "view"], // CS-10b planner edit (design §4.2)
     ]);
   });
 

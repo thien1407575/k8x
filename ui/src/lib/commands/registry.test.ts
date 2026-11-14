@@ -33,8 +33,29 @@ describe("catalog (frozen shape)", () => {
     }
   });
 
-  it("P1 registers no mutating command", () => {
-    expect(COMMANDS.filter((c) => c.mutating)).toEqual([]);
+  it("the only mutating command is resource.shell (CS-10b planner edit, design §4.2)", () => {
+    expect(COMMANDS.filter((c) => c.mutating).map((c) => c.id)).toEqual(["resource.shell"]);
+  });
+
+  it("resource.shell: Resource, pod args, agent-forbidden, no CLI form (CS-10b)", () => {
+    const d = COMMANDS.find((c) => c.id === ("resource.shell" as string));
+    expect(d).toMatchObject({
+      title: "Shell",
+      category: "Resource",
+      when: "clusterConnected",
+      mutating: true,
+      agentAllowed: false,
+      cliEquivalent: null,
+    });
+    expect(d?.args.required).toEqual(["namespace", "name"]);
+    expect(Object.keys(d?.args.properties ?? {}).sort()).toEqual(["name", "namespace"]);
+    const reg = createCommandRegistry();
+    const r = reg.dispatch(
+      { id: "resource.shell", args: { namespace: "shop", name: "web-0" }, source: "agent" },
+      CONNECTED,
+    );
+    expect(r).toMatchObject({ ok: false, code: "agentForbidden" });
+    expect(reg.audit().at(-1)).toMatchObject({ id: "resource.shell", source: "agent", args: null });
   });
 
   it("every when-clause parses and every args schema is closed", () => {
@@ -60,6 +81,7 @@ describe("catalog (frozen shape)", () => {
     expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual([
       "workbench.switchContext",
       "workbench.toggleTerminal",
+      "resource.shell", // CS-10b planner edit (design §4.2): exec is never agent-reachable
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });

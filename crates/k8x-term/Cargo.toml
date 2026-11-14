@@ -16,6 +16,9 @@ kube = { workspace = true }
 portable-pty = { workspace = true }
 serde = { workspace = true }
 specta = { workspace = true, features = ["derive"] }
+# CS-10b-1 pod exec sessions (async pump over kube WebSocket streams).
+# Workspace crate, already in the lockfile — features only, no new crate.
+tokio = { workspace = true, features = ["rt", "sync", "time", "io-util", "macros"] }
 
 [dev-dependencies]
 # k8s-openapi version feature for test binaries linking k8x-kube (CS-01 rule).

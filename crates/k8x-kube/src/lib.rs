@@ -15,6 +15,7 @@
 //! - **CS-08b-1**: [`events`] — bounded, sanitized pod Events for the Inspector (Zone B).
 //! - **CS-08b-2**: [`pod_spec`] — bounded, sanitized pod volumes/mounts/probes/scheduling (Zone B).
 //! - **CS-18b**: [`auth`] — exec-plugin aware connect (timeout, cancel, limiter) (Zone A).
+//! - **CS-10b-1**: [`exec`] — pod exec over the API server WebSocket (Zone B).
 //!
 //! Planned modules (added by their own changes):
 //! - `stream/` exec+port-forward (CS-10/11),
@@ -34,6 +35,7 @@ pub mod describe;
 pub mod discovery;
 pub mod error;
 pub mod events;
+pub mod exec;
 pub mod kubeconfig;
 pub mod log_stream;
 pub mod logs;
