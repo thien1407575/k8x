@@ -26,11 +26,15 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+use futures::SinkExt;
 use k8x_core::{K8sErrorCode, K8xError};
+use k8s_openapi::api::core::v1::Pod;
+use kube::api::{Api, AttachParams, TerminalSize};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::client::ClusterConnection;
+use crate::error::status_reason_token;
 
 /// Default handshake timeout used by the app (`k8x_term::pod_exec::KubeExecConnector`).
 pub const EXEC_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -65,8 +69,10 @@ impl ExecShell {
     /// `Sh => ["/bin/sh"]`, `Bash => ["/bin/bash"]`.
     #[must_use]
     pub fn argv(self) -> &'static [&'static str] {
-        // CS-10b stub — implementer replaces.
-        &[]
+        match self {
+            ExecShell::Sh => &["/bin/sh"],
+            ExecShell::Bash => &["/bin/bash"],
+        }
     }
 }
 
@@ -89,7 +95,11 @@ impl ExecTarget {
     /// # Errors
     /// [`K8xError::IpcValidation`] on any invalid name.
     pub fn new(namespace: &str, pod: &str, container: &str) -> Result<ExecTarget, K8xError> {
-        // CS-10b stub — no validation yet; implementer replaces.
+        // kube-core builds `/namespaces/{ns}/pods/{pod}/exec` WITHOUT
+        // percent-encoding — validate before any request is built (T1).
+        crate::resources::validate_namespace(namespace)?;
+        validate_subdomain("pod", pod, MAX_POD_NAME_LEN)?;
+        validate_label("container", container, MAX_CONTAINER_NAME_LEN)?;
         Ok(ExecTarget {
             namespace: namespace.to_owned(),
             pod: pod.to_owned(),
@@ -163,10 +173,30 @@ pub enum ExecExit {
 /// Pure classification of the final status (design.md §3.1 table).
 #[must_use]
 pub fn classify_exec_status(status: Option<&kube::core::Status>) -> ExecExit {
-    // CS-10b stub — implementer replaces.
-    let _ = status;
+    let Some(status) = status else {
+        return ExecExit::ConnectionLost;
+    };
+    if status.is_success() {
+        return ExecExit::Exited { code: 0 };
+    }
+    if status.reason == "NonZeroExitCode"
+        && let Some(code) = status
+            .details
+            .as_ref()
+            .and_then(|d| d.causes.iter().find(|c| c.reason == "ExitCode"))
+            .and_then(|c| c.message.parse::<u32>().ok())
+    {
+        return ExecExit::Exited { code };
+    }
+    // The message is used ONLY to classify a missing shell binary — it is
+    // never echoed (it can embed container output).
+    if status.message.contains("no such file or directory")
+        || status.message.contains("executable file not found")
+    {
+        return ExecExit::ShellNotFound;
+    }
     ExecExit::Failed {
-        reason: Some("CS-10b stub: classify_exec_status not implemented".to_owned()),
+        reason: status_reason_token(&status.reason).map(str::to_owned),
     }
 }
 
@@ -176,12 +206,53 @@ pub fn classify_exec_status(status: Option<&kube::core::Status>) -> ExecExit {
 /// (never the server message, URL, headers or tokens).
 #[must_use]
 pub fn map_exec_error(err: &kube::Error, target: &ExecTarget) -> K8xError {
-    // CS-10b stub — implementer replaces.
-    let _ = (err, target);
-    K8xError::K8s {
-        code: K8sErrorCode::Unknown,
-        reason: "CS-10b stub: map_exec_error not implemented".to_owned(),
-        hint: String::new(),
+    match err {
+        kube::Error::Api(status) => {
+            // Unparseable 4xx bodies arrive as a reconstructed `Status` whose
+            // reason is not a token — classify by the HTTP code alone (§3.1).
+            let code = K8sErrorCode::from_u16(status.code);
+            let reason = status_reason_token(&status.reason)
+                .map_or_else(|| format!("http {}", status.code), str::to_owned);
+            let ns = target.namespace();
+            let hint = match code {
+                K8sErrorCode::Forbidden | K8sErrorCode::Unauthorized => format!(
+                    "check RBAC: pod exec needs `create` on `pods/exec` in namespace `{ns}` \
+                     (clusters without AuthorizePodWebsocketUpgradeCreatePermission authorize `get`) — \
+                     verify with `kubectl auth can-i create pods/exec -n {ns}` or ask the cluster admin"
+                ),
+                K8sErrorCode::NotFound => format!(
+                    "pod `{}` was not found in namespace `{ns}` — verify the pod name and namespace, then retry",
+                    target.pod()
+                ),
+                _ => format!(
+                    "unexpected API response for `pods/exec` in namespace `{ns}` — retry; \
+                     if it persists, check cluster health"
+                ),
+            };
+            K8xError::K8s { code, reason, hint }
+        }
+        // Static text only below: the source error's Display can carry the
+        // exec URL, headers, bearer tokens or exec-plugin output (T4).
+        kube::Error::Auth(_) => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "authentication failed".to_owned(),
+            hint: "credentials were rejected or the exec plugin failed — re-run the cluster's login command, then reconnect".to_owned(),
+        },
+        kube::Error::UpgradeConnection(_) => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "websocket upgrade failed".to_owned(),
+            hint: "the API server or a proxy rejected the exec WebSocket upgrade — check cluster connectivity and any proxy in front of the API server".to_owned(),
+        },
+        kube::Error::SerdeError(_) | kube::Error::FromUtf8(_) => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "invalid response".to_owned(),
+            hint: "the API server returned an unreadable response — retry; if it persists, check the server version".to_owned(),
+        },
+        _ => K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "request failed".to_owned(),
+            hint: "cluster unreachable or request failed — check server URL, VPN/proxy and TLS settings in kubeconfig".to_owned(),
+        },
     }
 }
 
@@ -198,11 +269,155 @@ pub async fn open_exec(
     size: ExecSize,
     timeout: Duration,
 ) -> Result<ExecChannels, K8xError> {
-    // CS-10b stub — implementer replaces (requires the `ws` feature, design.md Q1).
-    let _ = (conn, target, shell, size, timeout);
-    Err(K8xError::K8s {
-        code: K8sErrorCode::Unknown,
-        reason: "CS-10b stub: open_exec not implemented".to_owned(),
-        hint: String::new(),
+    // Exactly ONE request (no retry); the window's existing client — never a
+    // new client, never kubeconfig current-context (T2).
+    let handshake = async {
+        let pods: Api<Pod> = Api::namespaced(conn.client().clone(), target.namespace());
+        let params = AttachParams {
+            stdin: true,
+            stdout: true,
+            // tty merges stderr into stdout; kube rejects tty+stderr.
+            stderr: false,
+            tty: true,
+            container: Some(target.container().to_owned()),
+            max_stdin_buf_size: Some(EXEC_STDIO_BUF_BYTES),
+            max_stdout_buf_size: Some(EXEC_STDIO_BUF_BYTES),
+            max_stderr_buf_size: None,
+        };
+        // argv is ALWAYS the fixed absolute shell path — never a string built
+        // from user/cluster text (T1).
+        pods.exec(target.pod(), shell.argv().iter().copied(), &params).await
+    };
+    let mut attached = match tokio::time::timeout(timeout, handshake).await {
+        Ok(Ok(attached)) => attached,
+        Ok(Err(err)) => return Err(map_exec_error(&err, target)),
+        Err(_) => {
+            return Err(K8xError::K8s {
+                code: K8sErrorCode::Unknown,
+                reason: "timeout".to_owned(),
+                hint: "the exec handshake timed out — check cluster connectivity, then retry".to_owned(),
+            });
+        }
+    };
+
+    // All four are `Some` because stdin/stdout/tty were requested; a `None`
+    // would mean the kube contract changed — fail closed (dropping `attached`
+    // aborts its background task).
+    let (Some(stdin), Some(stdout), Some(resize_out), Some(status)) = (
+        attached.stdin(),
+        attached.stdout(),
+        attached.terminal_size(),
+        attached.take_status(),
+    ) else {
+        return Err(K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "exec streams unavailable".to_owned(),
+            hint: "the exec session could not be opened — retry".to_owned(),
+        });
+    };
+
+    // Bridge the bounded tokio resize queue onto kube's futures sink. The
+    // forwarder ends when the session drops `ExecChannels::resize`.
+    let (resize, mut resize_rx) = tokio::sync::mpsc::channel::<ExecSize>(EXEC_RESIZE_QUEUE);
+    // Initial tty size (kubectl parity): the queue is fresh, so this cannot
+    // fail; a later UI fit re-sizes anyway.
+    let _ = resize.try_send(size);
+    tokio::spawn(async move {
+        let mut resize_out = resize_out;
+        while let Some(size) = resize_rx.recv().await {
+            let term_size = TerminalSize {
+                width: size.cols,
+                height: size.rows,
+            };
+            if resize_out.send(term_size).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    // `attached` MUST stay alive: its `Drop` aborts the WebSocket message
+    // loop. The abort closure owns it, so aborting (or dropping the channels
+    // without aborting) always tears the connection down — no orphan (T6).
+    let abort = Box::new(move || {
+        attached.abort();
+        drop(attached);
+    });
+
+    Ok(ExecChannels {
+        stdin: Box::pin(stdin),
+        stdout: Box::pin(stdout),
+        resize,
+        status: Box::pin(async move {
+            // kube deserializes the status frame into the k8s-openapi
+            // `Status`; the frozen surface names `kube::core::Status`. Both
+            // are serde shapes of metav1.Status — round-trip once per session.
+            let raw = status.await?;
+            serde_json::to_value(raw)
+                .ok()
+                .and_then(|v| serde_json::from_value::<kube::core::Status>(v).ok())
+        }),
+        abort,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Private helpers (same file only — tasks.md)
+// ---------------------------------------------------------------------------
+
+fn is_alnum(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit()
+}
+
+/// Escaped, truncated preview — never echoes raw control characters (T1).
+fn preview(value: &str) -> String {
+    value.chars().take(64).flat_map(char::escape_default).collect()
+}
+
+/// RFC 1123 label: lowercase alphanumeric + '-', start/end alphanumeric,
+/// ≤ `max_len` (same shape as `resources::validate_namespace`).
+fn validate_label(field: &str, value: &str, max_len: usize) -> Result<(), K8xError> {
+    let bytes = value.as_bytes();
+    let valid = !bytes.is_empty()
+        && bytes.len() <= max_len
+        && bytes.iter().all(|&b| is_alnum(b) || b == b'-')
+        && bytes.first().is_some_and(|&b| is_alnum(b))
+        && bytes.last().is_some_and(|&b| is_alnum(b));
+    if valid {
+        return Ok(());
+    }
+    Err(K8xError::IpcValidation(format!(
+        "invalid {field} \"{}\": must be a lowercase RFC 1123 label \
+         (a-z, 0-9, '-', start/end alphanumeric, max {max_len} chars)",
+        preview(value)
+    )))
+}
+
+/// RFC 1123 subdomain: labels separated by '.', overall ≤ `max_len`,
+/// start/end alphanumeric. Rejects empty labels (`web..0`), path characters
+/// and traversal (`../secrets`). The overall length cap (253 for a pod name)
+/// is the bound that matters here; individual labels are not separately
+/// capped (a 253-char single-label pod name is valid — pinned by
+/// `exec_target_accepts_valid_names`).
+fn validate_subdomain(field: &str, value: &str, max_len: usize) -> Result<(), K8xError> {
+    let bytes = value.as_bytes();
+    let valid = !bytes.is_empty()
+        && bytes.len() <= max_len
+        && bytes.iter().all(|&b| is_alnum(b) || b == b'-' || b == b'.')
+        && bytes.first().is_some_and(|&b| is_alnum(b))
+        && bytes.last().is_some_and(|&b| is_alnum(b))
+        && value.split('.').all(|label| {
+            let lb = label.as_bytes();
+            !lb.is_empty()
+                && is_alnum(lb[0])
+                && is_alnum(lb[lb.len() - 1])
+                && lb.iter().all(|&b| is_alnum(b) || b == b'-')
+        });
+    if valid {
+        return Ok(());
+    }
+    Err(K8xError::IpcValidation(format!(
+        "invalid {field} \"{}\": must be a lowercase RFC 1123 subdomain \
+         (a-z, 0-9, '-', '.', start/end alphanumeric, max {max_len} chars)",
+        preview(value)
+    )))
 }
