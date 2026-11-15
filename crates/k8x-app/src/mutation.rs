@@ -19,13 +19,17 @@
 //!   `resource.scale` / `resource.restart` are `agentAllowed: false`);
 //! - tracing: confirm ids, GVR, namespace, name, action, outcome — never
 //!   bodies, URLs or tokens.
-//!
-//! Stub (`[red]`): every command returns "not implemented".
 
-use k8x_kube::manifest::ResourceRef;
+use std::sync::Arc;
+
+use k8x_core::echo::not_connected_message;
+use k8x_kube::client::ClusterConnection;
+use k8x_kube::manifest::{ManifestOwner, ResourceRef};
 use k8x_kube::mutation::{
-    MutationAccess, MutationDone, MutationExecuteRequest, MutationPlan, MutationPrepareRequest,
+    ACCESS_TIMEOUT, MAX_CONFIRM_ID_LEN, MUTATION_TIMEOUT, MutationAccess, MutationAction, MutationDone,
+    MutationExecuteRequest, MutationPlan, MutationPrepareRequest, mutation_access,
 };
+use tauri::Manager as _;
 
 use crate::ipc_error::IpcError;
 use crate::state::AppState;
@@ -43,8 +47,33 @@ pub async fn resource_mutation_access(
     cluster_id: String,
     target: ResourceRef,
 ) -> Result<MutationAccess, IpcError> {
-    let _ = (&state, &cluster_id, &target);
-    Err(not_implemented())
+    // --- boundary validation (untrusted; before any lock/network) ---
+    target.validate().map_err(IpcError::from)?;
+    if target.namespace.is_none() {
+        return Err(IpcError::Invalid {
+            message:
+                "`namespace` is required for every mutation action — cluster-scoped objects are not supported"
+                    .to_owned(),
+        });
+    }
+
+    let conn = connected(&state, &cluster_id).await?;
+    let access = mutation_access(&conn, &target, ACCESS_TIMEOUT)
+        .await
+        .map_err(IpcError::from)?;
+    tracing::debug!(
+        cluster = %cluster_id,
+        group = %target.group,
+        version = %target.version,
+        resource = %target.resource,
+        namespace = target.namespace.as_deref().unwrap_or(""),
+        name = %target.name,
+        delete = ?access.delete,
+        scale = ?access.scale,
+        restart = ?access.restart,
+        "mutation access checked"
+    );
+    Ok(access)
 }
 
 /// GET + server dry-run of one mutation; issues a single-use confirm ticket.
@@ -60,8 +89,51 @@ pub async fn resource_mutation_prepare(
     state: tauri::State<'_, AppState>,
     request: MutationPrepareRequest,
 ) -> Result<MutationPlan, IpcError> {
-    let _ = (&window, &state, &request);
-    Err(not_implemented())
+    // --- boundary validation (untrusted; before any lock/network) ---
+    request.validate().map_err(IpcError::from)?;
+
+    let conn = connected(&state, &request.cluster_id).await?;
+    let owner = ManifestOwner {
+        window_label: window.label().to_owned(),
+        cluster_id: request.cluster_id.clone(),
+    };
+    let plan = state
+        .mutations
+        .prepare(&conn, owner, &request, MUTATION_TIMEOUT)
+        .await
+        .map_err(IpcError::from)?;
+    // Defence in depth (T2): the cluster may have been disconnected or
+    // replaced while the GET + dry-run ran. A ticket reviewed against
+    // another connection must never be usable — revoke it.
+    let still_current = state
+        .connections
+        .lock()
+        .await
+        .get(&request.cluster_id)
+        .is_some_and(|current| Arc::ptr_eq(current, &conn));
+    if !still_current {
+        state.mutations.revoke(&plan.confirm_id);
+        return Err(IpcError::Invalid {
+            message: "cluster connection changed — review again".to_owned(),
+        });
+    }
+    // Ids / GVR / action / outcome only — never request bodies or object content.
+    let target = &request.target;
+    tracing::debug!(
+        confirm_id = %plan.confirm_id,
+        cluster = %request.cluster_id,
+        window = %window.label(),
+        group = %target.group,
+        version = %target.version,
+        resource = %target.resource,
+        namespace = %plan.namespace,
+        name = %plan.name,
+        action = action_label(request.action),
+        terminating = plan.terminating,
+        confirms = state.mutations.len(),
+        "mutation prepared"
+    );
+    Ok(plan)
 }
 
 /// Execute exactly what a confirm ticket holds (consumes the ticket).
@@ -76,23 +148,96 @@ pub async fn resource_mutation_execute(
     state: tauri::State<'_, AppState>,
     request: MutationExecuteRequest,
 ) -> Result<MutationDone, IpcError> {
-    let _ = (&window, &state, &request);
-    Err(not_implemented())
+    // --- boundary validation (untrusted; before any lock/network) ---
+    validate_confirm_id(&request.confirm_id)?;
+
+    let conn = connected(&state, &request.cluster_id).await?;
+    let done = state
+        .mutations
+        .execute(&conn, window.label(), &request, MUTATION_TIMEOUT)
+        .await
+        .map_err(IpcError::from)?;
+    tracing::debug!(
+        confirm_id = %request.confirm_id,
+        cluster = %request.cluster_id,
+        window = %window.label(),
+        namespace = %done.namespace,
+        name = %done.name,
+        action = action_label(done.action),
+        confirms = state.mutations.len(),
+        "mutation executed"
+    );
+    Ok(done)
 }
 
 /// Drop every confirm ticket of a reloaded/destroyed window (hook in `lib.rs`).
 pub async fn stop_window_mutation_confirms(app: &tauri::AppHandle, label: &str) {
-    let _ = (app, label);
+    let state = app.state::<AppState>();
+    let closed = state.mutations.close_window(label);
+    if closed > 0 {
+        tracing::debug!(
+            window = label,
+            confirms = closed,
+            "dropped window mutation confirms"
+        );
+    }
 }
 
 /// Drop every confirm ticket of a disconnected/replaced cluster (hook in
 /// `commands.rs` next to `stop_cluster_manifest_tickets`).
 pub async fn stop_cluster_mutation_confirms(state: &AppState, cluster_id: &str) {
-    let _ = (state, cluster_id);
+    let closed = state.mutations.close_cluster(cluster_id);
+    if closed > 0 {
+        tracing::debug!(
+            cluster = cluster_id,
+            confirms = closed,
+            "dropped cluster mutation confirms"
+        );
+    }
 }
 
-fn not_implemented() -> IpcError {
-    IpcError::Invalid {
-        message: "not implemented (CS-12-1 stub)".to_owned(),
+/// Clone the live connection's `Arc` and release the lock before any await
+/// (a hung API server must not block other commands). Never auto-connects.
+async fn connected(
+    state: &tauri::State<'_, AppState>,
+    cluster_id: &str,
+) -> Result<Arc<ClusterConnection>, IpcError> {
+    state
+        .connections
+        .lock()
+        .await
+        .get(cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: not_connected_message(cluster_id),
+        })
+}
+
+/// Boundary check for the untrusted `confirmId` argument (same rules as
+/// `MutationSession::execute`: non-blank, ≤ [`MAX_CONFIRM_ID_LEN`] chars).
+fn validate_confirm_id(confirm_id: &str) -> Result<(), IpcError> {
+    if confirm_id.trim().is_empty() {
+        return Err(IpcError::Invalid {
+            message: "`confirmId` must not be empty — review the mutation first and use its confirmation"
+                .to_owned(),
+        });
+    }
+    if confirm_id.chars().count() > MAX_CONFIRM_ID_LEN {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "`confirmId` is too long (max {MAX_CONFIRM_ID_LEN} chars) — review the mutation first and use its confirmation"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Static wire label of an action for tracing (never object content).
+fn action_label(action: MutationAction) -> &'static str {
+    match action {
+        MutationAction::Delete => "delete",
+        MutationAction::ForceDelete => "forceDelete",
+        MutationAction::Scale { .. } => "scale",
+        MutationAction::Restart => "restart",
     }
 }

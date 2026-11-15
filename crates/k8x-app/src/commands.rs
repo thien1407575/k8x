@@ -169,6 +169,8 @@ pub async fn cluster_connect(
         crate::port_forward::stop_cluster_port_forwards(&state, &result.id).await;
         // Apply tickets hold the old connection too — drop them (CS-09).
         crate::manifest::stop_cluster_manifest_tickets(&state, &result.id).await;
+        // Confirm tickets hold the old connection too — drop them (CS-12).
+        crate::mutation::stop_cluster_mutation_confirms(&state, &result.id).await;
     }
     Ok(result)
 }
@@ -234,6 +236,9 @@ pub async fn cluster_disconnect(
     // Drop every apply ticket of this cluster too (CS-09). Idempotent when
     // there are none.
     crate::manifest::stop_cluster_manifest_tickets(&state, &cluster_id).await;
+    // Drop every confirm ticket of this cluster too (CS-12). Idempotent when
+    // there are none.
+    crate::mutation::stop_cluster_mutation_confirms(&state, &cluster_id).await;
     Ok(())
 }
 

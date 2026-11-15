@@ -134,6 +134,7 @@ pub fn run() {
                     pod_exec::stop_window_pod_execs(&app, &label).await;
                     port_forward::stop_window_port_forwards(&app, &label).await;
                     manifest::stop_window_manifest_tickets(&app, &label).await;
+                    mutation::stop_window_mutation_confirms(&app, &label).await;
                 });
             }
         })
@@ -150,6 +151,7 @@ pub fn run() {
                     pod_exec::stop_window_pod_execs(&app, &label).await;
                     port_forward::stop_window_port_forwards(&app, &label).await;
                     manifest::stop_window_manifest_tickets(&app, &label).await;
+                    mutation::stop_window_mutation_confirms(&app, &label).await;
                 });
             }
         })
