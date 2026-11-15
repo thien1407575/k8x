@@ -271,7 +271,7 @@ export function ManifestEditor({
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <span className="mono font-medium text-fg">{objectLabel}</span>
         <span className="text-muted">
-          ns {nsLabel} · cluster {clusterId} · {view !== null ? view.format.toUpperCase() : "JSON"}
+          ns {nsLabel} · cluster {clusterId} · {view !== null ? view.format.toUpperCase() : "YAML"}
         </span>
         {dirty && <span className="text-warn">edited</span>}
         <span className="ml-auto flex flex-wrap items-center gap-2">
@@ -282,6 +282,13 @@ export function ManifestEditor({
           )}
           {showReview && view !== null && !dirty && review === null && (
             <span className="text-muted">Edit the text to review</span>
+          )}
+          {/* R1 (design-review): comments are dropped on Review — say so, but only
+              for an editable YAML view (mock mode stays JSON and keeps comments). */}
+          {view !== null && view.format === "yaml" && editable && (
+            <span data-testid="manifest-comment-hint" className="text-muted">
+              Comments are not kept when you review.
+            </span>
           )}
           {showReview && (
             <button
