@@ -185,3 +185,10 @@ Later hp-b sessions observed **409 Conflict** (precondition failed) deterministi
 (3 e2e runs + 2 kubectl repros), earlier sessions 422 Invalid; root cause of the 422 sessions not established. The e2e
 now accepts either 409 Conflict or 422 Invalid for scale (both are refusals); the pinned property is refusal + the
 recreated object untouched. Mapping is unchanged: 409 ⇒ Conflict + `OBJECT_CHANGED_HINT`, 422 ⇒ `Invalid`.
+
+## Spec-owner ruling — D-B1 amendment 3 (2026-11-15)
+With scale unblocked, the same kind cluster answered the restart stale-uid patch with 422 Invalid. The API server's
+status code for a uid mismatch is not stable across these sessions (both 409 and 422 seen for both actions). The e2e
+therefore accepts 409 Conflict or 422 Invalid for **both** scale and restart; the pinned property is refusal + the
+recreated object untouched (replicas and annotations asserted). Mapping unchanged (409 ⇒ `OBJECT_CHANGED_HINT`,
+422 ⇒ `Invalid`). Follow-up: when 422 is caused by a uid mismatch, consider showing the object-changed hint too.
