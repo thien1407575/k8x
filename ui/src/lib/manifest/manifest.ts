@@ -15,16 +15,18 @@
  *     `dryRunManifest` / `applyManifest` reject with
  *     `{ kind: "invalid", message: MANIFEST_NEEDS_DESKTOP }`, no IPC;
  *   - never log manifest text.
- *
- * Stub (`[red]`).
  */
-import type {
-  ApplyOutcome_Serialize,
-  DryRunOutcome_Serialize,
-  FieldConflict_Serialize,
-  InvalidCause_Serialize,
-  ManifestView,
+import { isMockMode } from "../api";
+import {
+  commands,
+  type ApplyOutcome_Serialize,
+  type DryRunOutcome_Serialize,
+  type FieldConflict_Serialize,
+  type InvalidCause_Serialize,
+  type IpcError,
+  type ManifestView,
 } from "../bindings";
+import { MOCK_PODS } from "../mock-data";
 
 export type { ManifestView };
 export type DryRunOutcome = DryRunOutcome_Serialize;
@@ -57,31 +59,149 @@ export type DiffLine = { op: "same" | "add" | "del"; text: string };
 
 /** Core `v1` pod reference. */
 export function podManifestRef(namespace: string, name: string): ResourceRef {
-  void namespace;
-  void name;
-  return { group: "", version: "", resource: "", namespace: null, name: "" };
+  return { group: "", version: "v1", resource: "pods", namespace, name };
 }
 
+/** Unwrap the tauri-specta `typedError` result; rethrow the `IpcError` as-is. */
+async function unwrap<T>(
+  result: Promise<{ status: "ok"; data: T } | { status: "error"; error: IpcError }>,
+): Promise<T> {
+  const settled = await result;
+  if (settled.status === "error") throw settled.error;
+  return settled.data;
+}
+
+/**
+ * View one object. Mock mode: a pretty-JSON pod fixture built from
+ * `MOCK_PODS` (matched by name, like `describePod`); an unknown pod is the
+ * same 404 `IpcError`. Tauri: exactly `(clusterId, target)`.
+ */
 export async function viewManifest(clusterId: string, target: ResourceRef): Promise<ManifestView> {
-  void clusterId;
-  void target;
-  throw new Error("not implemented (CS-09-2)");
+  if (isMockMode()) {
+    const pod = MOCK_PODS.find((p) => p.name === target.name);
+    if (pod === undefined) {
+      // Mirrors the real command's 404 for an unknown pod (no network).
+      throw {
+        kind: "k8s",
+        code: 404,
+        reason: "NotFound",
+        hint: `pod \`${target.name}\` not found in namespace \`${target.namespace ?? ""}\``,
+      } satisfies IpcError;
+    }
+    const doc = {
+      apiVersion: "v1",
+      kind: "Pod",
+      metadata: { name: pod.name, namespace: pod.namespace },
+      spec: { nodeName: pod.node },
+      status: { podIP: pod.ip },
+    };
+    return {
+      text: JSON.stringify(doc, null, 2),
+      format: "json",
+      masked: false,
+      editable: true,
+      kind: "Pod",
+      apiVersion: "v1",
+    };
+  }
+  return unwrap(commands.resourceManifestView(clusterId, target));
 }
 
+/**
+ * Server dry-run of the edited text. Mock mode rejects (editing needs the
+ * desktop app); Tauri sends exactly `{ clusterId, target, text, force }` —
+ * `force` lives ONLY here, never at apply time (the ticket carries it).
+ */
 export async function dryRunManifest(args: DryRunArgs): Promise<DryRunOutcome> {
-  void args;
-  throw new Error("not implemented (CS-09-2)");
+  if (isMockMode()) throw { kind: "invalid", message: MANIFEST_NEEDS_DESKTOP } satisfies IpcError;
+  return unwrap(
+    commands.resourceManifestDryRun({
+      clusterId: args.clusterId,
+      target: args.target,
+      text: args.text,
+      force: args.force,
+    }),
+  );
 }
 
+/** Apply exactly what the dry-run ticket holds. Mock mode rejects; no IPC. */
 export async function applyManifest(args: ApplyArgs): Promise<ApplyOutcome> {
-  void args;
-  throw new Error("not implemented (CS-09-2)");
+  if (isMockMode()) throw { kind: "invalid", message: MANIFEST_NEEDS_DESKTOP } satisfies IpcError;
+  return unwrap(commands.resourceManifestApply({ clusterId: args.clusterId, ticketId: args.ticketId }));
 }
 
 /** UTF-8 byte length of `text`. */
 export function textBytes(text: string): number {
-  void text;
-  return -1;
+  return new TextEncoder().encode(text).length;
+}
+
+/** Split on `"\n"`; ONE trailing newline adds no empty line; `""` = no lines. */
+function splitLines(text: string): string[] {
+  if (text === "") return [];
+  const body = text.endsWith("\n") ? text.slice(0, -1) : text;
+  return body.split("\n");
+}
+
+/**
+ * LCS diff of the middle (prefix-trimmed) region. Deletions are grouped
+ * BEFORE the additions of the same replaced block. The DP table is
+ * Uint16 (LCS length ≤ 20000 fits); a pathological middle beyond the cell
+ * budget degrades to a whole-block del/add (still del-before-add, still
+ * correct — just coarser), never an unbounded allocation.
+ */
+function lcsDiff(a: readonly string[], b: readonly string[]): DiffLine[] {
+  const n = a.length;
+  const m = b.length;
+  if (n === 0) return b.map((text) => ({ op: "add", text }));
+  if (m === 0) return a.map((text) => ({ op: "del", text }));
+  if (n * m > 4_000_000) {
+    return [...a.map((text) => ({ op: "del" as const, text })), ...b.map((text) => ({ op: "add" as const, text }))];
+  }
+  const width = m + 1;
+  const dp = new Uint16Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      dp[i * width + j] =
+        a[i] === b[j]
+          ? (dp[(i + 1) * width + (j + 1)] ?? 0) + 1
+          : Math.max(dp[(i + 1) * width + j] ?? 0, dp[i * width + (j + 1)] ?? 0);
+    }
+  }
+  const out: DiffLine[] = [];
+  let pendingDel: string[] = [];
+  let pendingAdd: string[] = [];
+  const flush = (): void => {
+    for (const text of pendingDel) out.push({ op: "del", text });
+    for (const text of pendingAdd) out.push({ op: "add", text });
+    pendingDel = [];
+    pendingAdd = [];
+  };
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      flush();
+      out.push({ op: "same", text: a[i] });
+      i += 1;
+      j += 1;
+    } else if ((dp[(i + 1) * width + j] ?? 0) >= (dp[i * width + (j + 1)] ?? 0)) {
+      pendingDel.push(a[i]);
+      i += 1;
+    } else {
+      pendingAdd.push(b[j]);
+      j += 1;
+    }
+  }
+  while (i < n) {
+    pendingDel.push(a[i]);
+    i += 1;
+  }
+  while (j < m) {
+    pendingAdd.push(b[j]);
+    j += 1;
+  }
+  flush();
+  return out;
 }
 
 /**
@@ -91,19 +211,25 @@ export function textBytes(text: string): number {
  * `{ lines: [], truncated: true }`.
  */
 export function lineDiff(before: string, after: string): { lines: DiffLine[]; truncated: boolean } {
-  void before;
-  void after;
-  return { lines: [], truncated: true };
+  const a = splitLines(before);
+  const b = splitLines(after);
+  if (a.length + b.length > MAX_DIFF_LINES) return { lines: [], truncated: true };
+  // Common prefix only — a suffix trim would regroup a trailing addition
+  // ahead of the last common line (the LCS walk must place it after).
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
+  const lines: DiffLine[] = [];
+  for (let i = 0; i < start; i += 1) lines.push({ op: "same", text: a[i] });
+  lines.push(...lcsDiff(a.slice(start), b.slice(start)));
+  return { lines, truncated: false };
 }
 
 /** `".data.mode — managed by helm"` / `"… — managed by another field manager"`. */
 export function conflictText(c: FieldConflict): string {
-  void c;
-  return "";
+  return c.manager === null ? `${c.field} — managed by another field manager` : `${c.field} — managed by ${c.manager}`;
 }
 
 /** `"data.mode: FieldValueInvalid"` / `"FieldValueRequired"` (no field). */
 export function invalidText(c: InvalidCause): string {
-  void c;
-  return "";
+  return c.field === null ? c.reason : `${c.field}: ${c.reason}`;
 }

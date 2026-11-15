@@ -18,10 +18,11 @@
  *     (DECISIONS #34): it can never switch cluster/context — descriptors
  *     with `agentAllowed: false` (`workbench.switchContext`,
  *     `workbench.toggleTerminal` — CS-10a, `resource.shell` — CS-10b,
- *     `resource.portForward` — CS-11) are refused for `agent` with
- *     `agentForbidden`;
+ *     `resource.portForward` — CS-11, `resource.editYaml` — CS-09) are
+ *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
- *     approval (CS-10b `resource.shell`, CS-11 `resource.portForward`).
+ *     approval (CS-10b `resource.shell`, CS-11 `resource.portForward`,
+ *     CS-09 `resource.editYaml`).
  * Handlers are closures supplied by the App and are never part of a
  * descriptor. Nothing here logs (no `console`).
  * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md.
@@ -65,6 +66,7 @@ export const COMMAND_IDS = [
   "table.filter",
   "table.filter.clear",
   "resource.portForward",
+  "resource.editYaml",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -88,14 +90,15 @@ export type CommandDescriptor = {
   category: CommandCategory;
   /** when-clause (§6.2) that must hold for ANY source; `""` = always. */
   when: string;
-  /** `true` ⇒ refused for `agent` (approvalRequired). `resource.shell` (CS-10b), `resource.portForward` (CS-11). */
+  /** `true` ⇒ refused for `agent` (approvalRequired). `resource.shell` (CS-10b), `resource.portForward` (CS-11), `resource.editYaml` (CS-09). */
   mutating: boolean;
   /**
    * `false` ⇒ refused for `agent` (`agentForbidden`) whatever the args.
    * DECISIONS #34: an agent stays on its window's context, so
    * `workbench.switchContext` is `false`; CS-10a adds `workbench.toggleTerminal`,
-   * CS-10b adds `resource.shell` (exec is never agent-reachable) and CS-11
-   * adds `resource.portForward` (port-forward is never agent-reachable).
+   * CS-10b adds `resource.shell` (exec is never agent-reachable), CS-11
+   * adds `resource.portForward` (port-forward is never agent-reachable) and
+   * CS-09 adds `resource.editYaml` (apply is never agent-reachable).
    */
   agentAllowed: boolean;
   args: ArgsSchema;
@@ -394,11 +397,27 @@ export const COMMANDS: readonly CommandDescriptor[] = [
   {
     // CS-11 (design §4.2): port-forward opens a network path into the pod
     // (RBAC `create pods/portforward`) — mutating like exec, and never
-    // agent-reachable (T2, DECISIONS #34/#35). Appended LAST (22nd id —
-    // feature C5: the planner's registry.goto comment pins "22nd id"; the
-    // frozen tests pin count/membership, not the slot after resource.shell).
+    // agent-reachable (T2, DECISIONS #34/#35). Appended after resource.shell
+    // (22nd id — feature C5: the planner's registry.goto comment pins "22nd
+    // id"; the frozen tests pin count/membership, not the slot). CS-09 then
+    // appends resource.editYaml LAST (23rd).
     id: "resource.portForward",
     title: "Port Forward",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: POD_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-09 (design D13): the YAML editor can APPLY (server-side apply) —
+    // mutating like exec/port-forward, and never agent-reachable (T2/T4,
+    // DECISIONS #34/#35: apply is never exposed to an agent path). Appended
+    // LAST (23rd id — design §4.2). Opening the editor is harmless; the
+    // write itself is gated by the editor's dry-run + explicit confirms.
+    id: "resource.editYaml",
+    title: "Edit YAML",
     category: "Resource",
     when: "clusterConnected",
     mutating: true,

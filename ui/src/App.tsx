@@ -64,6 +64,7 @@ import Breadcrumb from "./components/shell/Breadcrumb";
 import TabStrip from "./components/shell/TabStrip";
 import PodExecPicker, { type PodExecChoice } from "./components/terminal/PodExecPicker";
 import TerminalView from "./components/terminal/TerminalView";
+import { ManifestEditor } from "./components/yaml/ManifestEditor";
 import {
   appInfo,
   cancelConnect,
@@ -136,6 +137,7 @@ import { awaitPendingCloses } from "./lib/closeWait";
 import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
 import { usageListArgsOf } from "./lib/metrics/listScope";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
+import { podManifestRef } from "./lib/manifest/manifest";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
 import {
   listPortForwards,
@@ -742,6 +744,16 @@ export default function App() {
   const sessions = sessionsRef.current;
   /** Activity id awaiting the "Stop and close" confirm (CS-15, W5/W7). */
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  /** CS-09-2 (design-review R4): yaml tabs with unsent edits (activity id →
+   *  dirty). Reported by ManifestEditor's `onDirtyChange`; cleared on unmount. */
+  const [yamlDirty, setYamlDirty] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const yamlDirtyRef = useRef(yamlDirty);
+  yamlDirtyRef.current = yamlDirty;
+  /** The pending yaml discard confirm (R4): the dirty tab + the action to run
+   *  after "Discard changes" (close / focus another tab / open another yaml). */
+  const [discardConfirm, setDiscardConfirm] = useState<{ id: string; action: () => void } | null>(null);
+  /** Focus lands on Cancel when the discard confirm opens (safe default). */
+  const discardCancelRef = useRef<HTMLButtonElement | null>(null);
   /** CS-10b-2: the open pod-exec picker flow (null = none). */
   const [shellFlow, setShellFlow] = useState<ShellFlow | null>(null);
   const shellFlowRef = useRef<ShellFlow | null>(null);
@@ -1587,13 +1599,35 @@ export default function App() {
   }, []);
 
   // ---- shell callbacks (TabStrip props; design wiring 8) --------------------
-  const onTabFocus = useCallback((id: string) => {
-    dispatchShell({ type: "focus", id });
-  }, []);
+  const onTabFocus = useCallback(
+    (id: string) => {
+      // CS-09-2 (R4): switching away from a yaml tab with unsent edits asks
+      // once — only the ACTIVE tab of the target's zone unmounts its body.
+      const target = shellRef.current.activities[id];
+      const current = target !== undefined ? activeOf(shellRef.current, target.zone) : null;
+      if (
+        current !== null &&
+        current.id !== id &&
+        current.kind === "yaml" &&
+        yamlDirtyRef.current.get(current.id) === true
+      ) {
+        setDiscardConfirm({ id: current.id, action: () => dispatchShell({ type: "focus", id }) });
+        return;
+      }
+      dispatchShell({ type: "focus", id });
+    },
+    [dispatchShell],
+  );
 
   const onTabClose = useCallback(
     (id: string) => {
       const activity = shell.activities[id];
+      // CS-09-2 (R4): a yaml tab with unsent edits confirms before closing
+      // (the CS-15 confirm pattern). A locked/clean tab closes right away.
+      if (activity !== undefined && activity.kind === "yaml" && yamlDirtyRef.current.get(id) === true) {
+        setDiscardConfirm({ id, action: () => dispatchShell({ type: "close", id }) });
+        return;
+      }
       // B95 (W5/W7 fallback, CS-15): a LIVE session tab asks before stopping.
       if (activity !== undefined && closeRequiresConfirm(activity)) {
         setConfirmClose(id);
@@ -1608,8 +1642,39 @@ export default function App() {
       }
       dispatchShell({ type: "close", id });
     },
-    [shell, sessions],
+    [shell, sessions, dispatchShell],
   );
+
+  /** CS-09-2 (R4) "Discard changes": drop the dirty mark, then run the pending
+   *  close/focus/open. The editor's unmount report clears the mark as well. */
+  const confirmYamlDiscard = useCallback(() => {
+    if (discardConfirm === null) return;
+    const { id, action } = discardConfirm;
+    setDiscardConfirm(null);
+    setYamlDirty((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
+    action();
+  }, [discardConfirm]);
+
+  // The discard confirm opens with focus on Cancel (safe default, R1/§4.7).
+  useEffect(() => {
+    if (discardConfirm !== null) discardCancelRef.current?.focus();
+  }, [discardConfirm]);
+
+  /** CS-09-2 (R4): ManifestEditor dirty reporting → the per-tab map. */
+  const handleYamlDirty = useCallback((id: string, dirty: boolean) => {
+    setYamlDirty((prev) => {
+      if ((prev.get(id) ?? false) === dirty) return prev;
+      const next = new Map(prev);
+      if (dirty) next.set(id, true);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
 
   /** Confirm "Stop and close": dispose the session, then close the tab.
    *  CS-10a: for a terminal the tab close alone ends the shell (unmount ⇒
@@ -1998,10 +2063,40 @@ export default function App() {
     [liveActivity, pinned],
   );
 
+  /** CS-09-2 entry point: pods row → a `yaml` activity in the MAIN zone
+   *  (design §4.3). Dedupe (CS-18a) makes `y` on the same pod focus the
+   *  existing tab. R4: opening a DIFFERENT yaml tab while the active one has
+   *  unsent edits asks once before discarding them. */
+  const openYaml = useCallback(
+    (pod: PodRef) => {
+      const clusterId = liveActivity?.clusterId ?? pinned?.id;
+      if (clusterId == null) return;
+      const request = {
+        kind: "yaml" as const,
+        clusterId,
+        namespace: pod.namespace,
+        target: `pod/${pod.name}`,
+        zone: "main" as const,
+      };
+      const current = activeOf(shellRef.current, "main");
+      if (
+        current !== null &&
+        current.kind === "yaml" &&
+        yamlDirtyRef.current.get(current.id) === true &&
+        dedupeKey(current) !== dedupeKey(request)
+      ) {
+        setDiscardConfirm({ id: current.id, action: () => dispatchShell({ type: "open", request }) });
+        return;
+      }
+      dispatchShell({ type: "open", request });
+    },
+    [liveActivity, pinned, dispatchShell],
+  );
+
   /** CS-08a row actions (UXR-5) — CS-16a: dispatched through the registry
    *  with source `menu` (same handlers as the view keys; behavior unchanged).
-   *  CS-10b-2 adds `shell`, CS-11-2 adds `portForward`; no `yaml` handler yet
-   *  ⇒ PodsTable shows the "not available yet" hint for that key (CS-09). */
+   *  CS-10b-2 adds `shell`, CS-11-2 adds `portForward`, CS-09-2 adds `yaml`
+   *  (`resource.editYaml`) — the "not available yet" hint is gone in App. */
   const rowActions = useMemo<PodRowActions>(
     () => ({
       inspect: (pod) => {
@@ -2031,6 +2126,12 @@ export default function App() {
       portForward: (pod) => {
         registryRef.current?.dispatch(
           { id: "resource.portForward", args: { namespace: pod.namespace, name: pod.name }, source: "menu" },
+          whenContextOf(document.activeElement),
+        );
+      },
+      yaml: (pod) => {
+        registryRef.current?.dispatch(
+          { id: "resource.editYaml", args: { namespace: pod.namespace, name: pod.name }, source: "menu" },
           whenContextOf(document.activeElement),
         );
       },
@@ -2372,6 +2473,19 @@ export default function App() {
       startPfFlow({ namespace, name }, row ?? active, row !== null ? active : null);
       return { ok: true };
     },
+    // CS-09-2 (design §4.2/§4.3, D13): opens (or focuses) the pod's YAML
+    // editor tab. Mutating (the editor can apply) and never agent-reachable
+    // (the registry refuses `agent` before this handler runs). Opening alone
+    // writes nothing — the write is gated by dry-run + explicit confirms.
+    "resource.editYaml": (args) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      openYaml({
+        namespace: typeof args.namespace === "string" ? args.namespace : "",
+        name: typeof args.name === "string" ? args.name : "",
+      });
+      return { ok: true };
+    },
   });
 
   // ---- derived render state -------------------------------------------------
@@ -2709,6 +2823,25 @@ export default function App() {
     // stream stays pinned to the cluster it was opened on (UXR-1/UXR-14).
     if (activity.kind === "logs") {
       return <LogsView key={activity.id} activity={activity} sessions={sessions} />;
+    }
+    // CS-09-2: `yaml` is a DATA kind pinned at open time. The branch sits
+    // BEFORE the generic stale panel: a stale/disconnected yaml tab keeps its
+    // text read-only inside the editor (locked note + Close tab, NO
+    // switch-window action — design-review R6) and never re-loads for the
+    // wrong cluster. Remount per tab (`key`): each focus reloads the object.
+    if (activity.kind === "yaml") {
+      const podName = podOfInspectorTarget(activity.target);
+      const locked = tabBadge(activity, windowClusterId).stale ? staleLabel(activity, windowClusterId) : null;
+      return (
+        <ManifestEditor
+          key={activity.id}
+          clusterId={activity.clusterId}
+          target={podManifestRef(activity.namespace, podName ?? activity.target)}
+          locked={locked}
+          onDirtyChange={(dirty) => handleYamlDirty(activity.id, dirty)}
+          onClose={() => onTabClose(activity.id)}
+        />
+      );
     }
     if (activity.id === liveId) return renderPodsView();
     if (tabBadge(activity, windowClusterId).stale) {
@@ -3315,6 +3448,48 @@ export default function App() {
                 onClick={() => void confirmStopClose(confirmActivity.id)}
               >
                 Stop and close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CS-09-2 (design-review R4): closing or switching a yaml tab with
+          unsent edits asks once — the CS-15 confirm pattern. Cancel/Escape
+          keep the edits; "Discard changes" runs the pending action. */}
+      {discardConfirm !== null && (
+        <div
+          data-testid="confirm-discard-yaml"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Discard unsent changes?"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setDiscardConfirm(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+        >
+          <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
+            <p className="font-medium text-fg">Discard unsent changes?</p>
+            <p className="mt-1 text-muted">
+              This YAML tab has edits that were not applied to the cluster. Continuing discards them.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                ref={discardCancelRef}
+                data-testid="confirm-discard-cancel"
+                className="rounded border border-border bg-panel px-3 py-1 text-muted hover:text-fg"
+                onClick={() => setDiscardConfirm(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-discard-ok"
+                className="rounded border border-err/40 bg-err/10 px-3 py-1 text-err hover:text-fg"
+                onClick={confirmYamlDiscard}
+              >
+                Discard changes
               </button>
             </div>
           </div>
