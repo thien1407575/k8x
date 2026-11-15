@@ -1,7 +1,7 @@
 # cs-p1-hardening — Design review (spec owner)
 
 VERDICT: APPROVED
-Reviewed-Commit: 2d23a45
+Reviewed-Commit: 0fab8f8
 
 Reviewed `feature.md` + `ui-ux.md` (designer) against design.md, tasks.md, spec delta and the red tests.
 
