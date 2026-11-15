@@ -21,7 +21,8 @@ describe("catalog after CS-16b", () => {
     // evolved by cs-10b (ruling): resource.shell (21st id, agent-forbidden)
     // evolved by cs-11 (planner edit): resource.portForward (22nd id, agent-forbidden)
     // evolved by cs-09 (planner edit): resource.editYaml (23rd id, agent-forbidden)
-    expect(COMMAND_IDS).toHaveLength(23);
+    // evolved by cs-12 (planner edit): resource.delete/scale/restart (24th–26th ids, agent-forbidden)
+    expect(COMMAND_IDS).toHaveLength(26);
     expect(COMMAND_IDS).toContain("resource.shell");
     expect(COMMAND_IDS).toContain("resource.portForward");
     expect(COMMAND_IDS).toContain("resource.editYaml");
@@ -31,6 +32,9 @@ describe("catalog after CS-16b", () => {
       "resource.shell", // evolved by cs-10b (ruling): resource.shell
       "resource.portForward", // evolved by cs-11 (planner edit): resource.portForward
       "resource.editYaml", // evolved by cs-09 (planner edit): resource.editYaml
+      "resource.delete", // evolved by cs-12 (planner edit): resource.delete
+      "resource.scale", // evolved by cs-12 (planner edit): resource.scale
+      "resource.restart", // evolved by cs-12 (planner edit): resource.restart
     ]);
     for (const c of COMMANDS) {
       for (const k of ["clusterId", "cluster", "context", "kubeconfig"]) {

@@ -4,7 +4,9 @@
 //! Routes on the exact path (query ignored); unknown paths ⇒ plain-text 404.
 //! A route key may also be `"<METHOD> <path>"` (CS-09: GET and PATCH of the
 //! same object answer differently); a method-specific route wins over a
-//! plain-path one.
+//! plain-path one. A key `"<METHOD> <path>?<query>"` matches the exact
+//! request target and wins over both (CS-12: a dry-run and the real PATCH
+//! of the same object differ only by `dryRun=All`).
 //! Every request is logged as `Seen { method, target, accept, body,
 //! content_type }` so tests can assert GET-only, the query string and the
 //! content negotiation.
@@ -143,6 +145,7 @@ fn serve(mut stream: std::net::TcpStream, log: &Mutex<Vec<Seen>>, routes: &[(&'s
     let content_type = header("content-type");
     let path = target.split('?').next().unwrap_or_default().to_owned();
     let keyed = format!("{method} {path}");
+    let exact = format!("{method} {target}");
     let body = drain_body(&mut stream, &head);
     log.lock().expect("lock").push(Seen {
         method,
@@ -153,7 +156,8 @@ fn serve(mut stream: std::net::TcpStream, log: &Mutex<Vec<Seen>>, routes: &[(&'s
     });
     let reply = routes
         .iter()
-        .find(|(p, _)| *p == keyed)
+        .find(|(p, _)| p.contains('?') && *p == exact)
+        .or_else(|| routes.iter().find(|(p, _)| *p == keyed))
         .or_else(|| routes.iter().find(|(p, _)| *p == path))
         .map(|(_, r)| r.clone())
         .unwrap_or(Reply::Respond {

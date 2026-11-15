@@ -329,6 +329,32 @@ export const commands = {
 	 *  as [`resource_manifest_dry_run`].
 	 */
 	resourceManifestApply: (request: ManifestApplyRequest) => typedError<ApplyOutcome_Serialize, IpcError>(__TAURI_INVOKE("resource_manifest_apply", { request })),
+	/**
+	 *  RBAC preflight (SelfSubjectAccessReview per applicable action).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, cluster-scoped target),
+	 *  [`IpcError::NotFound`] (cluster not connected). Review failures are
+	 *  `unknown`, never an error.
+	 */
+	resourceMutationAccess: (clusterId: string, target: ResourceRef_Deserialize) => typedError<MutationAccess, IpcError>(__TAURI_INVOKE("resource_mutation_access", { clusterId, target })),
+	/**
+	 *  GET + server dry-run of one mutation; issues a single-use confirm ticket.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, paused Deployment, connection changed),
+	 *  [`IpcError::NotFound`] (not connected), [`IpcError::K8s`] (RBAC, not
+	 *  found, conflict, invalid, too large, timeout).
+	 */
+	resourceMutationPrepare: (request: MutationPrepareRequest_Deserialize) => typedError<MutationPlan_Serialize, IpcError>(__TAURI_INVOKE("resource_mutation_prepare", { request })),
+	/**
+	 *  Execute exactly what a confirm ticket holds (consumes the ticket).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an unknown / expired / foreign confirmation;
+	 *  otherwise as [`resource_mutation_prepare`].
+	 */
+	resourceMutationExecute: (request: MutationExecuteRequest) => typedError<MutationDone, IpcError>(__TAURI_INVOKE("resource_mutation_execute", { request })),
 };
 
 /** Events */
@@ -339,6 +365,20 @@ export const events = {
 };
 
 /* Types */
+/**  Result of one access review. */
+export type Access = 
+/**  SSAR `status.allowed == true`. */
+"allowed" | 
+/**  SSAR `status.allowed == false` — the UI disables the action. */
+"denied" | 
+/**
+ *  The review could not be evaluated (any failure) — fail-open for
+ *  display; the API server still enforces RBAC at execute.
+ */
+"unknown" | 
+/**  The action does not apply to this resource (`supports` is false). */
+"notApplicable";
+
 /**  Affinity term counts (contents never decoded), each ≤ [`MAX_AFFINITY_TERMS`]. */
 export type AffinitySummary = {
 	/**  `nodeAffinity.requiredDuringScheduling….nodeSelectorTerms`. */
@@ -1061,11 +1101,114 @@ timestamp: string; windowSecs: number | null;
 /**  `now − timestamp` at fetch time (≥ 0). */
 ageSecs: number } | { state: "unavailable"; reason: UnavailableReason; hint: string };
 
+/**  Result of `resource_mutation_access`. */
+export type MutationAccess = {
+	delete: Access,
+	scale: Access,
+	restart: Access,
+};
+
+/**
+ *  What to do with the target. Untrusted (IPC). Wire:
+ *  `{"type":"delete"}` | `{"type":"scale","replicas":N}` | `{"type":"restart"}`.
+ */
+export type MutationAction = { type: "delete" } | { type: "scale"; replicas: number } | { type: "restart" };
+
+/**  Result of a successful `execute`. */
+export type MutationDone = {
+	action: MutationAction,
+	namespace: string,
+	name: string,
+};
+
+/**
+ *  `resource_mutation_execute` request. Untrusted (IPC). Carries no target,
+ *  action or parameter: the ticket holds exactly what was reviewed.
+ */
+export type MutationExecuteRequest = {
+	clusterId: string,
+	confirmId: string,
+};
+
+/**
+ *  Result of a successful `prepare` (dry-run accepted): what the confirm
+ *  dialog shows. Contains no object content beyond these fields.
+ */
+export type MutationPlan = MutationPlan_Serialize | MutationPlan_Deserialize;
+
+/**
+ *  Result of a successful `prepare` (dry-run accepted): what the confirm
+ *  dialog shows. Contains no object content beyond these fields.
+ */
+export type MutationPlan_Deserialize = {
+	confirmId: string,
+	action: MutationAction,
+	/**  Sanitized `kind` of the object (≤ 63 chars). */
+	kind: string,
+	namespace: string,
+	name: string,
+	/**  Blast radius: the controller that will recreate / reconcile it. */
+	controller?: OwnerSummary | null,
+	/**  `spec.replicas` read by the GET (scalable kinds only, else `None`). */
+	currentReplicas?: number | null,
+	/**  `metadata.deletionTimestamp` is set (already being deleted). */
+	terminating: boolean,
+	/**  Seconds until the ticket expires (= `CONFIRM_TTL` at issue time). */
+	expiresInSecs: number,
+};
+
+/**
+ *  Result of a successful `prepare` (dry-run accepted): what the confirm
+ *  dialog shows. Contains no object content beyond these fields.
+ */
+export type MutationPlan_Serialize = {
+	confirmId: string,
+	action: MutationAction,
+	/**  Sanitized `kind` of the object (≤ 63 chars). */
+	kind: string,
+	namespace: string,
+	name: string,
+	/**  Blast radius: the controller that will recreate / reconcile it. */
+	controller: OwnerSummary | null,
+	/**  `spec.replicas` read by the GET (scalable kinds only, else `None`). */
+	currentReplicas: number | null,
+	/**  `metadata.deletionTimestamp` is set (already being deleted). */
+	terminating: boolean,
+	/**  Seconds until the ticket expires (= `CONFIRM_TTL` at issue time). */
+	expiresInSecs: number,
+};
+
+/**  `resource_mutation_prepare` request. Untrusted (IPC). */
+export type MutationPrepareRequest = MutationPrepareRequest_Serialize | MutationPrepareRequest_Deserialize;
+
+/**  `resource_mutation_prepare` request. Untrusted (IPC). */
+export type MutationPrepareRequest_Deserialize = {
+	clusterId: string,
+	target: ResourceRef_Deserialize,
+	action: MutationAction,
+};
+
+/**  `resource_mutation_prepare` request. Untrusted (IPC). */
+export type MutationPrepareRequest_Serialize = {
+	clusterId: string,
+	target: ResourceRef_Serialize,
+	action: MutationAction,
+};
+
 /**  Why the pin was never applied. Wire tag `kind`. */
 export type NotAppliedReason = { kind: "wslShell" };
 
 /**  Controlling owner reference (`controller: true`). */
 export type OwnerInfo = {
+	kind: string,
+	name: string,
+};
+
+/**
+ *  The object's controller (`ownerReferences[controller=true]`), sanitized:
+ *  kind ≤ [`MAX_OWNER_KIND_CHARS`], name ≤ [`MAX_OWNER_NAME_CHARS`].
+ */
+export type OwnerSummary = {
 	kind: string,
 	name: string,
 };
