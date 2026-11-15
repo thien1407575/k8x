@@ -1,0 +1,33 @@
+EVD-cs-14-packaging-1 (slice 14-0)
+
+Tool: tauri-cli 2.12.4 (out of repo, k8x-wt/.tools/tauri-cli, maintainer-approved Q3)
+
+Acceptance: cargo nextest run -p k8x-core --locked --no-fail-fast -E 'binary(packaging)'
+  Summary: 25 tests run: 20 passed, 5 failed (the 5 build_check_* tests = slice 14-1, expected red)
+  14-0: 9/9 green; pins: 11/11 green.
+
+Icons: `cargo-tauri icon crates/k8x-app/icons/source/k8x.svg -o crates/k8x-app/icons`
+  SVG accepted; outputs matched test expectations (ICO sizes, @2x=256, icon.png=512, icns) - no hand edits.
+  Generated then deleted: android/, ios/, Square*Logo.png (9 files), StoreLogo.png, 64x64.png.
+  Kept: 32x32.png, 128x128.png, 128x128@2x.png, icon.png, icon.ico, icon.icns, source/k8x.svg.
+
+Conf diff (design 3.1): identifier dev.k8x.app -> dev.k8x.desktop; bundle.targets "all" -> 7 explicit;
+  bundle.license Apache-2.0; bundle.icon = exact 5; bundle.macOS.minimumSystemVersion 11.0;
+  build.beforeBuildCommand -> {"script": "pnpm build", "cwd": "../../ui"} (4.3-1, see below).
+  category/shortDescription unchanged (DeveloperTool / Kubernetes IDE). app.* untouched.
+
+4.3-1 finding: `pnpm -C ../../ui build` FAILED ("canonicalizing the --dir argument: ../../ui") - the
+  command does not run with cwd = crates/k8x-app. Object form with cwd "../../ui" (resolved relative to the
+  config dir) works. beforeDevCommand left unchanged (not exercised; same cwd issue likely - not edited,
+  tasks.md allows it only if required; flag to planner).
+
+Smoke: cd crates/k8x-app && cargo-tauri build --debug --bundles nsis -- --locked
+  exit 0. Installer: .cargo-target/debug/bundle/nsis/k8x_0.1.0_x64-setup.exe (12.43 MiB).
+  Not installed (EVD GUI deferred, DECISIONS #32).
+4.3-2: --bundles nsis overrides conf targets, so the 7-entry list was NOT rejected on Windows when building
+  (config parsed fine); full no-override build on non-host OS not exercised here (CI build-check 14-1 uses --bundles).
+4.3-3: bundler downloads (both followed by "Info validating hash" = hash-verified by tauri-bundler):
+  - https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip
+  - https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.5.3/nsis_tauri_utils.dll
+  WiX/linuxdeploy not downloaded (msi/appimage not built). No identifier warning in the log.
+Cleanup: bundle outputs live in the shared CARGO_TARGET_DIR (outside repo), nothing to delete in the repo.
