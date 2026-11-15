@@ -29,4 +29,4 @@ Add `// TODO(CS-07): wire to setting confirm.typedDelete (DECISIONS #40)`.
 ### Resolution
 M: effect on `pinned`/`mutationFlow` clears the flow when the cluster id differs (null included); tests (d) switch and (e) disconnect added to `AppWiring.test.tsx` (red then green). Low: TODO comment added.
 
-## Round 2: TBD
+**Verdict (`dac627b..7208531`): APPROVE.** The dialog closes whenever the window's pinned cluster changes or becomes null (effect beside the shellFlow one), and an unmounted dialog drops any pending execute result. The one-render gap is not exploitable: React flushes passive effects before the next discrete event, and the backend ticket is bound to the original cluster and object. Optional hardening: a render-time guard. Only the implementer test file gained cases. No planner test was edited.
