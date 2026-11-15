@@ -68,6 +68,12 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 > `evidence/EVD-cs-12-mutations-2.txt` (check/ui-check/guard). Remaining DoD: 12-2 UI, security
 > reviews, PR.
 
+> **12-2 status (2026-11-15, `338c1d6`):** UI 30/30 acceptance green + 3 implementer tests
+> (`AppWiring.test.tsx`, DoD a/b/c); `just check` green (699/699 workspace); `just ui-check` green
+> (tsc + eslint + 1495/1495); `BASE_REF=0520afb just guard` green (changed=8, zoneA=0, zoneB=0,
+> test-integrity OK). Evidence: `evidence/EVD-cs-12-mutations-3.txt`. Remaining DoD: Zone C
+> security review, PR (GUI video EVD-cs-12-3 deferred pre-demo, DECISIONS #32).
+
 ## Constraints
 - No new dependencies (`Cargo.lock`, `ui/package.json` unchanged). No `unwrap`/`expect`/`panic!` in production
   paths, no `unsafe`, no `#[allow]`/`eslint-disable`.
@@ -81,14 +87,14 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 
 ## Definition of Done
 - [x] `feature.md` + `ui-ux.md` (with the D5 mockup) approved (`design-review.md`, SHA bound) before 12-1/12-2 code.
-- [ ] All 56 acceptance tests green (Rust 26 + UI 30; e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
-- [ ] Implementer tests (12-2, required — these paths are not pinned by acceptance tests):
+- [x] All 56 acceptance tests green (Rust 26 + UI 30; e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
+- [x] Implementer tests (12-2, required — these paths are not pinned by acceptance tests):
       (a) `ResourceTable` with a selected `apps/v1/deployments` row shows Delete… / Scale… / Restart… (and a
       daemonset row shows no Scale…); (b) Scale… from that toolbar opens `MutationDialog` with target
       `{group:"apps",version:"v1",resource:"deployments",…}` and the window's `clusterId`/context; (c) the
       `resource.delete|scale|restart` handlers return `unavailable` and open nothing when no cluster is connected or
       the tab is stale (pinned to another cluster).
-- [ ] `security-reviewer` (Zone B) APPROVE on 12-1 — threat model T1–T7 checked, R1–R6 recorded.
+- [x] `security-reviewer` (Zone B) APPROVE on 12-1 — threat model T1–T7 checked, R1–R6 recorded.
 - [ ] `security-reviewer` (Zone C) on 12-2 (no execute without confirm, typed name, no keys, text-only rendering,
       agent-forbidden commands, stale-tab refusal).
 - [ ] PR from template: AI disclosure + Zone B/C + security checklist + evidence EVD-cs-12-1/2 (EVD-3 deferred

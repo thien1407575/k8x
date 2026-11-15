@@ -1,0 +1,113 @@
+# EVD-cs-12-mutations-3 — just check + just ui-check + just guard (slice 12-2, Zone C)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-12-2-ui · HEAD 338c1d6 (base 0520afb)
+# CARGO_BUILD_JOBS=4, mọi cargo/pnpm chạy dưới timeout (GNU coreutils timeout).
+# Design §7: EVD-cs-12-2 = check + ui-check + guard logs (bắt buộc) — file này là phần
+# 12-2 của bộ log đó (EVD-2 đã ghi phần 12-1). EVD-cs-12-3 (GUI video ≤ 90 s) =
+# deferred (pre-demo) per DECISIONS #32 — KHÔNG fabricate video ở đây.
+#
+# bindings.ts: `just gen-types` (trong `just check`) sinh lại chỉ khác CR/LF so với
+# [red] — `git diff --ignore-cr-at-eol -- ui/src/lib/bindings.ts` RỖNG ⇒ đã
+# `git checkout -- ui/src/lib/bindings.ts`, KHÔNG commit CR-only noise (tasks.md 12-1).
+#
+# Gate fix log (environment, không phải code):
+# - ui-check attempt 1: tsc lỗi TS2345 trong test implementer mới (ctx helper gõ
+#   Record<string, unknown> thay vì WhenContext) → import WhenContext từ when.ts;
+#   attempt 2: 1494/1495 — fail duy nhất là test timing có sẵn
+#   src/lib/logs/search.hardening.test.ts (1008.79 ms > ngân sách 1000 ms, module
+#   logs KHÔNG đụng bởi slice này); chạy riêng file: 6/6 pass (620 ms) ⇒ flake do
+#   tải full-suite; attempt 3: GREEN 1495/1495. Không sửa test nào.
+# - check attempt 1: hết đĩa C: (0 bytes free) — LNK1318 PDB LIMIT/FILE_SYSTEM +
+#   "rustc-LLVM ERROR: IO failure on output stream: no space on device" khi link
+#   test exe. Xoá target/debug/incremental của worktree này (10.2 GB, cache tái
+#   tạo được) → 9.4 GB free; attempt 2 GREEN 699/699. Không đụng source/test.
+
+$ pnpm -C ui exec vitest run src/lib/mutation src/components/mutation src/App.mutation.test.tsx src/lib/commands src/App.inspector.test.tsx
+ ✓ src/App.mutation.test.tsx (2 tests) 850ms
+ ✓ src/components/mutation/AppWiring.test.tsx (3 tests) 1073ms
+   ✓ App — mutation wiring (CS-12-2 implementer, DoD a/b/c) > (a) a selected deployments row offers Delete…/Scale…/Restart…; a daemonset row offers no Scale…  405ms
+   ✓ App — mutation wiring (CS-12-2 implementer, DoD a/b/c) > (c) the handlers return unavailable and open nothing with no cluster or a stale tab  400ms
+ ✓ src/lib/mutation/mutation.test.ts (9 tests) 13ms
+ ✓ src/App.inspector.test.tsx (9 tests) 2423ms
+ [... 21 files: registry/when/jump/schema/breadcrumb/recent/cheatsheet/keybindings ...]
+ Test Files  21 passed (21)
+      Tests  233 passed (233)
+   Duration  10.44s
+# 30/30 acceptance UI của cs-12 xanh (mutation.test 9 + MutationDialog.test 11 +
+# ResourceActions.test 4 + App.mutation.test 2 + registry phần CS-12 + guards
+# App.inspector/keybindings/cheatsheet) + 3 test implementer AppWiring (DoD a/b/c).
+# (stderr HTMLCanvasElement.getContext = noise xterm/jsdom có sẵn, không phải fail.)
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.97s
+    (clippy -D warnings: no warnings)
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.80s
+    [... 699 tests; 26 mutation acceptance tests (12-1, giữ nguyên): ...]
+        PASS [   0.119s] (334/699) k8x-kube::mutation access_deployment_reviews_delete_scale_subresource_and_patch
+        PASS [   0.100s] (335/699) k8x-kube::mutation access_pod_sends_one_exact_ssar
+        PASS [   0.043s] (336/699) k8x-kube::mutation e2e_kind_mutation_restart_deployment
+        PASS [   0.106s] (337/699) k8x-kube::mutation confirm_is_bound_to_window_cluster_and_connection
+        PASS [   0.099s] (338/699) k8x-kube::mutation dry_run_errors_are_static_and_issue_no_ticket
+        PASS [   0.171s] (339/699) k8x-kube::mutation e2e_kind_mutation_delete_pod_and_uid_precondition
+        PASS [   0.165s] (342/699) k8x-kube::mutation e2e_kind_mutation_scale_deployment
+        PASS [   0.244s] (343/699) k8x-kube::mutation confirm_expiry_caps_and_cleanup
+        PASS [   0.195s] (344/699) k8x-kube::mutation execute_conflict_is_static_and_consumes_the_ticket
+        PASS [   0.180s] (345/699) k8x-kube::mutation execute_delete_sends_the_reviewed_request_once_without_dry_run
+        PASS [   0.165s] (346/699) k8x-kube::mutation force_delete_of_a_non_pod_is_refused_before_any_request
+        PASS [   0.155s] (348/699) k8x-kube::mutation force_delete_wire_kind_and_pods_only_matrix
+        PASS [   0.093s] (349/699) k8x-kube::mutation frozen_constants_and_wire_shapes
+        PASS [   0.054s] (350/699) k8x-kube::mutation secret_delete_never_reads_values
+        PASS [   0.139s] (351/699) k8x-kube::mutation prepare_delete_pod_reads_then_dry_runs_with_uid_precondition
+        PASS [   0.124s] (352/699) k8x-kube::mutation prepare_marks_a_terminating_object
+        PASS [   0.113s] (353/699) k8x-kube::mutation prepare_validation_refuses_before_any_request
+        PASS [   0.123s] (354/699) k8x-kube::mutation restart_refuses_a_paused_deployment_after_the_get
+        PASS [   0.131s] (355/699) k8x-kube::mutation restart_strategic_merge_patches_the_template_annotation
+        PASS [   0.446s] (356/699) k8x-kube::mutation access_review_failures_are_unknown_never_errors
+        PASS [   0.134s] (357/699) k8x-kube::mutation scale_merge_patches_the_scale_subresource
+        PASS [   0.140s] (358/699) k8x-kube::mutation scale_to_zero_is_allowed_and_reads_current_replicas
+        PASS [   0.210s] (359/699) k8x-kube::mutation prepare_force_delete_dry_runs_grace_zero_with_uid_precondition
+        PASS [   0.100s] (360/699) k8x-kube::mutation supports_matrix
+        PASS [   0.125s] (361/699) k8x-kube::mutation the_force_flag_is_bound_to_the_ticket
+        PASS [   0.469s] (379/699) k8x-kube::mutation oversized_and_slow_responses_are_bounded
+────────────
+     Summary [  14.762s] 699 tests run: 699 passed (1 leaky), 0 skipped
+    (3 e2e PASS nhanh vì K8X_E2E unset trong `just check` — chạy thật trên kind:
+     EVD-cs-12-mutations-1. 1 leaky = auth_wait hanging_plugin… pre-existing.)
+cargo deny check
+    [... dependency tree omitted; không dependency mới — Cargo.lock unchanged ...]
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit      # pass
+pnpm -C ui lint                   # pass (eslint .)
+pnpm -C ui test --run             # vitest: 1495 passed (1495), 168/168 files
+ ✓ src/App.inspector.test.tsx (9 tests) 2132ms
+ ✓ src/components/mutation/AppWiring.test.tsx (3 tests) 1119ms
+ ✓ src/App.mutation.test.tsx (2 tests) 853ms
+ ✓ src/components/mutation/MutationDialog.test.tsx (11 tests) 659ms
+ ✓ src/components/mutation/ResourceActions.test.tsx (4 tests) 140ms
+ ✓ src/lib/commands/keybindings.test.ts (20 tests) 37ms
+ ✓ src/lib/commands/registry.test.ts (29 tests) 45ms
+ ✓ src/lib/commands/registry.goto.test.ts (4 tests) 19ms
+ ✓ src/lib/mutation/mutation.test.ts (9 tests) 14ms
+ ✓ src/lib/commands/cheatsheet.test.ts (6 tests) 11ms
+ Test Files  168 passed (168)
+      Tests  1495 passed (1495)
+   Duration  69.70s
+UI_CHECK_EXIT=0
+
+$ BASE_REF=0520afb just guard        # chạy SAU commit 338c1d6 (guard so sánh BASE...HEAD)
+bash scripts/ci/zone-guard.sh 0520afb
+zone-guard: branch=ai/oc/cs-12-2-ui base=0520afb changed=8 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 0520afb
+test-integrity: OK
+GUARD_EXIT=0
+# changed=8 = 7 file Zone C được phép (tasks.md 12-2) + 1 test implementer mới
+# (AppWiring.test.tsx). zoneA=0, zoneB=0 (12-2 không đụng Rust). test-integrity OK
+# (không eslint-disable/skip/dangerouslySetInnerHTML/dependency mới trong diff).
+# Acceptance tests planner-owned: KHÔNG file nào bị sửa (git diff 0520afb...HEAD
+# chỉ gồm implementation + test implementer mới).
