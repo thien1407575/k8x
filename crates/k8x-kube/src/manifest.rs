@@ -63,6 +63,10 @@ pub const MAX_MANIFEST_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_MANIFEST_TEXT_BYTES: usize = 1024 * 1024;
 /// Deepest object/array nesting accepted in an edited document.
 pub const MAX_MANIFEST_DEPTH: usize = 64;
+/// Most YAML nodes (keys, values, sequence items) accepted in an edited
+/// document: the saphyr `Budget::max_nodes` (CS-09b; frozen). Above what 1 MiB
+/// of valid block YAML can hold, so an editable view always dry-runs.
+pub const MAX_MANIFEST_NODES: usize = 500_000;
 /// SSA field manager of every k8x write.
 pub const FIELD_MANAGER: &str = "k8x";
 /// Replacement for every masked Secret value (not base64 — a masked value can

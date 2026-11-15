@@ -514,7 +514,7 @@ Chốt theo `openspec/changes/cs-10b-pod-exec/design.md` §3.2/§3.3 + design-re
    ASCII in được, không có `/ % ? # \`, không phải `.`/`..`). Ref sai ⇒ 0 request.
 3. **View:** 1 GET có trần 4 MiB (`fetch_capped`), bỏ `managedFields`/`resourceVersion`. Secret (theo path
    hoặc `kind`) bị che toàn bộ `data`/`stringData` và annotation last-applied, `editable:false`. Ký tự
-   bidi/vô hình/điều khiển được escape `\uXXXX` (không mất thông tin). Wire là JSON (YAML text chờ duyệt dep).
+   bidi/vô hình/điều khiển được escape `\uXXXX` (không mất thông tin). Wire là **YAML text** (CS-09b, DECISIONS #39; body PATCH gửi API vẫn là JSON; chuỗi chứa ký tự cần escape luôn được viết double-quoted với `\uXXXX` / `\UXXXXXXXX`).
 4. **Dry-run:** text sửa ≤ 1 MiB, độ sâu ≤ 64; body phải trỏ đúng object (`metadata.name`, namespace,
    `apiVersion`/`kind` khớp ref; Secret luôn bị từ chối). PATCH apply-patch với `dryRun=All`,
    `fieldManager=k8x`, `fieldValidation=Strict`, `force` chỉ khi user chọn Override. Kết quả `ready` mang
