@@ -1,7 +1,7 @@
 # cs-p1-hardening — design
 
 - Zone: **B** (slice hp-b) and **C** (slice hp-c). No Zone A file is touched (checked against `zones.toml`).
-- Implementer: hp-b → `opencode/qwen` (bailian-cli; Zone B stays with OpenCode/Sonnet per DECISIONS #41), security
+- Implementer: hp-b → `opencode/qwen` (bailian-cli; DECISIONS #41: Zone B = OpenCode (Qwen), Sonnet on escalation), security
   review by Claude Opus. hp-c → `opencode/qwen`, review by Claude Sonnet.
 - New dependencies: NONE.
 - Design gate (DECISIONS #28): `feature.md` is REQUIRED before any code (designer = OpenCode, docs only; Claude writes
@@ -121,7 +121,7 @@ body. Work bounded (single linear pass after the existing node/depth budgets). N
 ## D-C1 — App-level `s` key test (hp-c, test only)
 
 New file `ui/src/App.shellkey.test.tsx`: (a) `s` on a selected pod row calls `podContainers(clusterId, namespace, pod)`
-once and, for exactly one main container, opens an exec tab (bottom zone) for that container with `/bin/sh`;
+once and, for exactly one main container, opens an exec tab (bottom zone) for that container with the shell enum `"sh"` (`DEFAULT_EXEC_SHELL`; `/bin/sh` is only the argv);
 (b) an init-only pod (`containers` with only `kind: "init"`, `defaultContainer: null`) shows the R5 notice from
 `openspec/changes/cs-10b-pod-exec/design-review.md` ("This pod has no container you can open a shell in. Init and
 ephemeral containers can't be opened — choose another pod.") and creates NO exec tab. Mock `./lib/api` like
@@ -164,3 +164,9 @@ Per DECISIONS #32 no manual GUI evidence is required before the first demo.
   `BASE_REF=ai/cc/p1-integration just guard` output for each slice.
 - EVD-cs-p1-hardening-2 (hp-b): `just it "-E 'test(e2e_kind_mutation_scale_and_restart_uid_precondition)'"` output on kind.
 - Capture method: command output pasted by the implementer.
+
+## Spec-owner ruling — B4 fixture amendment (2026-11-15)
+The merged round-trip fixture in `crates/k8x-kube/tests/manifest_yaml.rs` (`render_then_parse_is_the_identity_for_tricky_scalars`)
+used `"e": 1e21`, an integral f64 ≥ 2^63 that B4 now rejects by design (preserving it needs serde_json
+`arbitrary_precision`, a forbidden dependency-feature change). The fixture value is amended to `1e15` (still exercises
+exponent notation, in range). Tightening-neutral; listed for `integrity-ack`.

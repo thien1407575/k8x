@@ -46,7 +46,7 @@
 - No logging of bodies/uids/tokens; error strings static (B4 reuses the existing "number out of range" text).
 - B4 walk is linear and adds no unbounded recursion; B1 uses `json!`, never string concatenation.
 - STOP + escalate if the kind e2e shows the scale subresource ignores `metadata.uid` (design D-B1).
-- PR needs label `integrity-ack` (planner-amended assertions in `mutation.rs`; the B3 test rewrite) and says why.
+- PR needs label `integrity-ack` (planner-amended assertions in `mutation.rs`; the B3 test rewrite; the B4 `manifest_yaml.rs` fixture `1e21` → `1e15` (spec-owner ruling, design.md end)) and says why.
 
 ## Slice hp-c (Zone C) — Allowed files
 - `ui/src/lib/filter/parse.ts` — `CONTROL_CHARS_MESSAGE` value + doc comment (C3).
