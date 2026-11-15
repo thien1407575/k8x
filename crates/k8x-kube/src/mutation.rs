@@ -33,8 +33,9 @@
 //! - scale: `PATCH <collection>/<name>/scale?[dryRun=All&]fieldManager=k8x`,
 //!   `application/merge-patch+json`, body exactly
 //!   `{"metadata":{"uid":"<uid from the GET>"},"spec":{"replicas":N}}` —
-//!   the uid binds the patch to the reviewed object: the API server answers
-//!   409 when it was deleted and recreated (cs-p1-hardening B1);
+//!   the uid binds the patch to the reviewed object: a stale uid (deleted and
+//!   recreated) is refused with 422 `Invalid` on the scale subresource
+//!   (v1.33; spec-owner ruling, design D-B1 amendment — cs-p1-hardening B1);
 //! - restart: `PATCH <collection>/<name>?[dryRun=All&]fieldManager=k8x`,
 //!   `application/strategic-merge-patch+json`, body exactly
 //!   `{"metadata":{"uid":"<uid from the GET>"},"spec":{"template":{"metadata":
@@ -783,9 +784,11 @@ fn action_verb(action: MutationAction) -> &'static str {
 /// bodies are kube-core `DeleteParams` JSON (Background + uid precondition;
 /// `gracePeriodSeconds: 0` only for force delete); scale/restart bodies are
 /// the minimal merge patches of design D4/D5 plus `metadata.uid` from the
-/// prepare GET (cs-p1-hardening B1): the API server rejects the patch with
-/// 409 when the object was deleted and recreated under the same name. The
-/// uid is untrusted cluster text placed via `json!` — never concatenated.
+/// prepare GET (cs-p1-hardening B1): the API server refuses a stale uid
+/// (object deleted and recreated under the same name) — 409 for restart on
+/// the parent, 422 `Invalid` for scale on the subresource (spec-owner
+/// ruling, design D-B1 amendment). The uid is untrusted cluster text placed
+/// via `json!` — never concatenated.
 fn mutation_body(
     action: MutationAction,
     obj: &NarrowObject,
