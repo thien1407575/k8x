@@ -56,3 +56,14 @@ setup:
     cargo install --locked cargo-nextest cargo-deny rust-analyzer-mcp rust-docs-mcp
     npm install -g @fission-ai/openspec@1.16.1   # pin (DEV-WORKFLOW §4.1); nâng = PR riêng + review file sinh trong .claude/.opencode
     @echo "Cài thêm: kind, gitleaks, pre-commit (xem docs/vi/DEV-WORKFLOW.md §5)"
+
+# Regenerate desktop icons from the SVG source (CS-14). Needs tauri-cli 2.12.4 on PATH (cargo tauri).
+# Removes the mobile/Store outputs (android/, ios/, Square*Logo.png, StoreLogo.png, 64x64.png) afterwards.
+icons:
+    @echo "expects tauri-cli 2.12.4 (cargo tauri --version)"
+    cd crates/k8x-app && cargo tauri icon icons/source/k8x.svg -o icons
+    cd crates/k8x-app/icons && find . -mindepth 1 -maxdepth 1 \( -name android -o -name ios -o -name 'Square*Logo.png' -o -name StoreLogo.png -o -name 64x64.png \) -exec rm -r {} +
+
+# Host-OS release bundle (local only; CS-14)
+bundle:
+    cd crates/k8x-app && cargo tauri build -- --locked

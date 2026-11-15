@@ -2,11 +2,11 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "k8x",
   "version": "0.1.0",
-  "identifier": "dev.k8x.app",
+  "identifier": "dev.k8x.desktop",
   "build": {
     "beforeDevCommand": "pnpm -C ../../ui dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "pnpm -C ../../ui build",
+    "beforeBuildCommand": { "script": "pnpm build", "cwd": "../../ui" },
     "frontendDist": "../../ui/dist"
   },
   "app": {
@@ -27,10 +27,18 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "msi", "app", "dmg", "deb", "rpm", "appimage"],
     "category": "DeveloperTool",
     "shortDescription": "Kubernetes IDE",
     "longDescription": "k8x — cross-platform desktop IDE for managing Kubernetes clusters, AI-agent native (MCP + ACP).",
-    "icon": ["icons/icon.ico", "icons/icon.png"]
+    "license": "Apache-2.0",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": { "minimumSystemVersion": "11.0" }
   }
 }
