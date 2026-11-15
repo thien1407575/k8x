@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "dev.k8x.desktop",
   "build": {
-    "beforeDevCommand": "pnpm -C ../../ui dev",
+    "beforeDevCommand": { "script": "pnpm dev", "cwd": "../../ui" },
     "devUrl": "http://localhost:5173",
     "beforeBuildCommand": { "script": "pnpm build", "cwd": "../../ui" },
     "frontendDist": "../../ui/dist"
