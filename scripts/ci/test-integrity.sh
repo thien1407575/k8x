@@ -12,36 +12,68 @@ findings=()
 
 add() { findings+=("$1"); }
 
-# Mọi git diff dùng --no-renames (rename = xoá + thêm: đổi tên file test đi chỗ khác = xoá test)
-# và core.quotePath=false (path non-ASCII không bị quote). Phân loại PATH không phân biệt
+# Mọi git diff dùng --no-renames (rename = xoá + thêm: đổi tên file test đi chỗ khác = xoá test).
+# Danh sách path đọc bằng -z (path thô, không C-quote). Phân loại PATH không phân biệt
 # hoa/thường (Windows/macOS); regex nội dung dòng (mục 2) vẫn phân biệt hoa/thường.
+# Output git ghi ra file tạm: git lỗi (base-ref sai...) -> set -e dừng script (fail closed).
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
 gdiff() { git -c core.quotePath=false diff --no-renames "$@"; }
 
 # 1) File test bị xoá
-while IFS= read -r f; do
+gdiff --name-only -z --diff-filter=D "$BASE_REF"...HEAD > "$TMP_DIR/deleted"
+while IFS= read -r -d '' f; do
   [[ -z "$f" ]] && continue
   case "${f,,}" in
     */tests/*|tests/*|*_test.rs|*.test.ts|*.test.tsx|*.spec.ts|*.spec.tsx)
       add "test bị xoá: $f" ;;
   esac
-done < <(gdiff --name-only --diff-filter=D "$BASE_REF"...HEAD)
+done < "$TMP_DIR/deleted"
 
 # 2) Dòng thêm mới đáng ngờ (chỉ dòng '+', bỏ header '+++')
+# Diff luôn ở dạng text thô, bất kể cấu hình/attribute:
+#   --text            .gitattributes -diff/binary, byte NUL không biến file thành "binary"
+#   --no-textconv     driver textconv (diff.<x>.textconv) không viết lại nội dung
+#   --no-ext-diff     GIT_EXTERNAL_DIFF / diff.external không thay output
+#   --src/dst-prefix  diff.noprefix / diff.mnemonicPrefix không đổi tiền tố a/ b/
 # Dòng bắt đầu module test (#[cfg(test)]) trong bản HEAD của file .rs; 0 = không có.
 # Quy ước Rust: unit test đặt cuối file -> mọi dòng từ đó trở đi là code test.
 cfg_test_line() {
-  git show "HEAD:$1" 2>/dev/null | grep -nE '^[[:space:]]*#\[cfg\(test\)\]' | head -n1 | cut -d: -f1 || true
+  git show "HEAD:$1" 2>/dev/null | grep -anE '^[[:space:]]*#\[cfg\(test\)\]' | head -n1 | cut -d: -f1 || true
 }
 
-current=""; newline=0; test_start=0
+gdiff --text --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ -U0 \
+  "$BASE_REF"...HEAD -- ':(icase)*.rs' ':(icase)*.ts' ':(icase)*.tsx' > "$TMP_DIR/patch"
+
+current=""; newline=0; test_start=0; in_header=false
 while IFS= read -r line; do
-  if [[ "$line" == "+++ "* ]]; then
-    current="${line#+++ b/}"
-    test_start=0
-    if [[ "$current" == crates/*/src/*.rs ]]; then
-      test_start="$(cfg_test_line "$current")"; test_start="${test_start:-0}"
-    fi
+  # Header của một file: từ "diff --git" tới hunk "@@" đầu tiên. Chỉ trong khối này
+  # "+++ " mới là header (dòng code thêm vào bắt đầu bằng "++ " không bị hiểu nhầm).
+  if [[ "$line" == "diff --git "* ]]; then
+    in_header=true; current=""; test_start=0
     continue
+  fi
+  if [[ "$in_header" == true ]]; then
+    if [[ "$line" == "+++ "* ]]; then
+      hdr="${line#+++ }"
+      hdr="${hdr%$'\t'}"   # git thêm TAB cuối khi tên file có dấu cách
+      if [[ "$hdr" == /dev/null ]]; then
+        current=""
+      elif [[ "$hdr" == b/* ]]; then
+        current="${hdr#b/}"
+      else
+        # Path bị C-quote ("b/...") hoặc dạng lạ: không đoán, báo (fail closed).
+        add "diff header không parse được (fail closed): $hdr"
+        current=""
+      fi
+      test_start=0
+      if [[ "$current" == crates/*/src/*.rs ]]; then
+        test_start="$(cfg_test_line "$current")"; test_start="${test_start:-0}"
+      fi
+      continue
+    fi
+    [[ "$line" == @@* ]] || continue
+    in_header=false
   fi
   # Hunk header: @@ -a[,b] +c[,d] @@ -> dòng '+' kế tiếp có số dòng mới = c
   if [[ "$line" =~ ^@@\ -[0-9]+(,[0-9]+)?\ \+([0-9]+) ]]; then
@@ -75,16 +107,17 @@ while IFS= read -r line; do
       [[ "$added" =~ dangerouslySetInnerHTML ]] && add "$current: thêm dangerouslySetInnerHTML -> $added"
       ;;
   esac
-done < <(gdiff -U0 "$BASE_REF"...HEAD -- ':(icase)*.rs' ':(icase)*.ts' ':(icase)*.tsx')
+done < "$TMP_DIR/patch"
 
 # 3) Thay đổi manifest dependency (cần người duyệt — chống hallucinated/typosquat dependency)
-while IFS= read -r f; do
+gdiff --name-only -z --diff-filter=AM "$BASE_REF"...HEAD > "$TMP_DIR/manifests"
+while IFS= read -r -d '' f; do
   [[ -z "$f" ]] && continue
   case "${f,,}" in
     cargo.toml|*/cargo.toml|package.json|*/package.json)
       add "manifest dependency thay đổi: $f (cần người duyệt dependency mới)" ;;
   esac
-done < <(gdiff --name-only --diff-filter=AM "$BASE_REF"...HEAD)
+done < "$TMP_DIR/manifests"
 
 if (( ${#findings[@]} == 0 )); then
   echo "test-integrity: OK"

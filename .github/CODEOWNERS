@@ -27,6 +27,10 @@
 /crates/k8x-core/tests/packaging.rs   @thien1407575
 /crates/k8x-core/tests/guard_scripts.rs @thien1407575
 /justfile                             @thien1407575
+justfile                              @thien1407575
+.justfile                             @thien1407575
+.gitattributes                        @thien1407575
+/.gitmodules                          @thien1407575
 .cargo/                               @thien1407575
 /crates/k8x-plugin-host/src/broker/   @thien1407575
 /crates/k8x-term/src/sensitive/       @thien1407575
