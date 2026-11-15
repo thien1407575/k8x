@@ -14,7 +14,7 @@
 ## 1. Context
 
 PLAN §10 (cross-platform & release), DEV-WORKFLOW §6.2 job `build-check`, DECISIONS #2 (Apache-2.0), #32 (EVD GUI
-deferred pre-demo), #36 (icons from in-repo SVG, no icon library). Nothing in the repo has ever run `tauri build`:
+deferred pre-demo), #36 (UI icons: SVG, no glyph, no icon library — the SVG-sourced app icon is a new CS-14 decision built on that principle). Nothing in the repo has ever run `tauri build`:
 `just gen-types` uses `cargo run`, which skips `beforeBuildCommand` and bundling. Current state: placeholder icons
 (`icon.ico` holds one 32×32 image, no `.icns`), identifier `dev.k8x.app`, `bundle.targets: "all"`, no
 `minimumSystemVersion`, no license, CI builds only Linux via cargo. `@tauri-apps/api` resolves to 2.12.4 vs `tauri`

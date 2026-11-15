@@ -47,7 +47,7 @@ B7. Given a Windows machine, when `cargo tauri build --debug --bundles nsis -- -
 
 B8. Given the repo, then `icons/source/k8x.svg` exists, is ≤ 64 KiB, has a `viewBox`, and is inert: no script element, `foreignObject`, embedded image, `<style`, `on*=` attributes, `javascript:`, `data:`, DOCTYPE/ENTITY, `@import`; every `href=`/`url(` is a local `#id`; the word "kubernetes" does not appear (design.md §3.3).
     → test: `app_icon_svg_source_exists_and_is_inert`
-B9. Given `32x32.png`, `128x128.png`, `128x128@2x.png`, then each is a PNG whose pixel size equals the size in its name (`@2x` = 256 px).
+B9. Given `32x32.png`, `128x128.png`, `128x128@2x.png` and `icon.png`, then each is a PNG whose pixel size equals the size in its name (`@2x` = 256 px; `icon.png` = 512 px).
     → test: `png_icons_exist_with_the_size_in_their_name`
 B10. Given `icon.ico`, then it contains several sizes including 256 px (design.md §3.3 target set: 16/24/32/48/64/256).
     → test: `ico_contains_multiple_sizes_including_256`
@@ -142,7 +142,7 @@ fixed `k8x` dir (Q1, proposal Impact).
 Code signing (Authenticode / Developer ID), notarization, updater and ed25519 manifests, release workflow (tag `v*`,
 SBOM, provenance, artifact upload), macOS universal / x86_64, Flatpak, ARM64, `@tauri-apps/cli`, `tauri-action`,
 `sccache`, new crates / npm packages / GitHub Actions, `bundle.publisher` / `copyright` / `homepage` (Q10), making
-`build-check` a required check (Q6), any `ui/` change, any edit to CSP / capabilities / windows (design.md §4.4, §8).
+`build-check` a required check (Q6), any `ui/` change, any edit to CSP / capabilities / windows (design.md §3.2).
 
 ## 9. Spec conflicts / open questions
 

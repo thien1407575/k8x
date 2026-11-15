@@ -5,7 +5,7 @@
 PLAN §10 / P1 hứa bản cài cho Windows (NSIS/MSI), macOS (`.dmg`) và Linux (AppImage/`.deb`/`.rpm`), DEV-WORKFLOW §6.2
 có job `build-check` (`tauri build --debug` trên 3 OS) nhưng **chưa ai từng chạy `tauri build`** trong repo:
 - icon hiện là placeholder (1 ảnh 32×32 trong `icon.ico`, không có `icon.icns` ⇒ macOS bundle thiếu icon), không có
-  nguồn SVG (DECISIONS #36: icon từ SVG trong repo);
+  nguồn SVG (nguyên tắc DECISIONS #36: SVG, không glyph, không thư viện icon; nguồn SVG cho icon app là quyết định mới của CS-14);
 - `identifier` = `dev.k8x.app` — đuôi `.app` trùng phần mở rộng bundle macOS (Tauri cảnh báo);
 - `bundle.targets = "all"`, chưa có `minimumSystemVersion` (PLAN: macOS 11+), chưa có `license`;
 - CI chỉ build Linux qua `cargo`; không có kiểm tra build trên Windows/macOS ⇒ lỗi nền tảng chỉ lộ lúc release.

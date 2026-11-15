@@ -184,7 +184,7 @@ fn cargo_toml_tauri_lines(path: &Path) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// 14-0 — icons (RED until the SVG-sourced set is generated)
+// 14-0 — icons (RED until the SVG-sourced set is generated; `icons_dir_contains_only_the_desktop_set` is a PIN, green now)
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -356,12 +356,19 @@ fn bundle_targets_are_explicit_installer_formats() {
         .as_array()
         .unwrap_or_else(|| panic!("bundle.targets must be an explicit array, not {targets}"));
     assert!(!list.is_empty(), "bundle.targets must not be empty");
+    assert_eq!(
+        list.len(),
+        ALLOWED_BUNDLE_TARGETS.len(),
+        "bundle.targets must list exactly the frozen set (design §3.1, Q2)"
+    );
+    let mut seen = std::collections::BTreeSet::new();
     for t in list {
         let t = t.as_str().expect("target string");
         assert!(
             ALLOWED_BUNDLE_TARGETS.contains(&t),
             "unexpected bundle target `{t}`"
         );
+        assert!(seen.insert(t), "duplicate bundle target `{t}`");
     }
     assert_eq!(conf["bundle"]["active"], Value::Bool(true));
 }
@@ -621,7 +628,7 @@ fn build_check_matrix_covers_three_os() {
     );
     assert!(
         yml.contains("ubuntu-22.04"),
-        "matrix: ubuntu-22.04 (glibc floor, Q5)"
+        "matrix: ubuntu-22.04 (glibc floor, Q4)"
     );
     assert!(yml.contains("tauri build"), "build-check runs `tauri build`");
     assert!(
