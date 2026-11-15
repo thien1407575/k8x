@@ -4,7 +4,7 @@ Reviewer: Claude (spec owner, DECISIONS #28). Inputs: planner `86ecdc6`, `936137
 review PASS; qwen design review PASS; maintainer ruling `f21e0e9` (DECISIONS #40).
 
 VERDICT: APPROVED
-Reviewed-Commit: f21e0e9
+Reviewed-Commit: 17c6e31
 
 Implementation may start with 12-1, then 12-2 stacked on 12-1 green.
 
