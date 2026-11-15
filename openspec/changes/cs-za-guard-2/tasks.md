@@ -22,11 +22,11 @@
   - `crates/k8x-core/tests/packaging.rs`: section `cs-za-guard-2`, appended only.
 
 ## Implementation
-- [ ] g2-1 zone-guard: raw `-z`, symlink/gitlink, `$f/`, fail closed.
-- [ ] g2-2 test-integrity: `-z`, `--text --no-ext-diff --no-textconv` + explicit prefixes, header state machine, TAB
+- [x] g2-1 zone-guard: raw `-z`, symlink/gitlink, `$f/`, fail closed.
+- [x] g2-2 test-integrity: `-z`, `--text --no-ext-diff --no-textconv` + explicit prefixes, header state machine, TAB
       strip, unparsed-header finding, fail closed.
-- [ ] g2-3 zones.toml + CODEOWNERS.
-- [ ] g2-4 03-security.
+- [x] g2-3 zones.toml + CODEOWNERS.
+- [x] g2-4 03-security.
 
 ## Verification
 - Cargo env: `CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=4`; wrap in `timeout`.

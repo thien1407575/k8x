@@ -35,8 +35,36 @@ mapfile -t ZONE_B < <(read_zone zone_b)
 
 # File thay đổi so với merge-base (bao gồm file bị xoá/đổi tên).
 # --no-renames: rename = xoá + thêm -> path NGUỒN cũng được phân loại (git mv một file
-# Zone A sang path Zone C không lọt). core.quotePath=false: path non-ASCII không bị quote.
-mapfile -t CHANGED < <(git -c core.quotePath=false diff --no-renames --name-only "$BASE_REF"...HEAD)
+# Zone A sang path Zone C không lọt).
+# --raw -z: path THÔ (không C-quote: ", \, TAB, ký tự điều khiển phân loại như mọi ký tự khác)
+# kèm mode cũ/mới (symlink 120000 / gitlink 160000 -> luôn Zone A).
+# Ghi ra file tạm: git lỗi (base-ref sai...) -> set -e dừng script (fail closed), không còn
+# "0 file thay đổi".
+RAW_FILE="$(mktemp)"
+trap 'rm -f "$RAW_FILE"' EXIT
+git diff --no-renames --raw -z --no-abbrev "$BASE_REF"...HEAD > "$RAW_FILE"
+mapfile -d '' -t RAW < "$RAW_FILE"
+
+CHANGED=(); SPECIAL=()
+for (( i = 0; i < ${#RAW[@]}; i += 2 )); do
+  meta="${RAW[i]}"
+  if [[ "$meta" != :* ]] || (( i + 1 >= ${#RAW[@]} )); then
+    echo "zone-guard: không parse được output git diff --raw -z (record $i)" >&2
+    exit 2
+  fi
+  read -r old_mode new_mode _ <<< "${meta#:}"
+  f="${RAW[i + 1]}"
+  CHANGED+=("$f")
+  case "$old_mode $new_mode" in
+    *120000*|*160000*) SPECIAL+=("$f") ;;
+  esac
+done
+
+is_special() {
+  local s
+  for s in "${SPECIAL[@]}"; do [[ "$s" == "$1" ]] && return 0; done
+  return 1
+}
 
 # So khớp KHÔNG phân biệt hoa/thường (Windows/macOS: .CARGO/ == .cargo/,
 # TAURI.WINDOWS.CONF.JSON == tauri.windows.conf.json).
@@ -51,11 +79,15 @@ match_any() {
   return 1
 }
 
+# Zone A khi: symlink/gitlink (bất kỳ đâu), hoặc path khớp glob Zone A, hoặc "path/" khớp
+# (symlink/file tên trùng thư mục Zone A, vd `.cargo` -> `.cargo/*`).
 hit_a=(); hit_b=()
 for f in "${CHANGED[@]}"; do
   [[ -z "$f" ]] && continue
-  if match_any "$f" "${ZONE_A[@]}"; then hit_a+=("$f")
-  elif match_any "$f" "${ZONE_B[@]}"; then hit_b+=("$f")
+  if is_special "$f" || match_any "$f" "${ZONE_A[@]}" || match_any "$f/" "${ZONE_A[@]}"; then
+    hit_a+=("$f")
+  elif match_any "$f" "${ZONE_B[@]}" || match_any "$f/" "${ZONE_B[@]}"; then
+    hit_b+=("$f")
   fi
 done
 
