@@ -28,9 +28,13 @@ describe("hasControlOrBidi", () => {
 });
 
 describe("parseFilter — control / bidi characters (LOW-1)", () => {
-  it("uses the route codec's fixed text (ruling D-1)", () => {
-    expect(CONTROL_CHARS_MESSAGE).toBe("route contains control or bidirectional characters");
-    expect(ROUTE_CONTROL_CHARS_MESSAGE).toBe(CONTROL_CHARS_MESSAGE);
+  // cs-p1-hardening C3 (planner amendment of ruling D-1, `integrity-ack`): a
+  // TYPED filter must not say "route" — the user never typed a route. The
+  // route codec keeps its own text; the two constants are no longer aliases.
+  it("typed filters say `filter`, the route codec keeps `route` (C3)", () => {
+    expect(CONTROL_CHARS_MESSAGE).toBe("filter contains control or bidirectional characters");
+    expect(ROUTE_CONTROL_CHARS_MESSAGE).toBe("route contains control or bidirectional characters");
+    expect(ROUTE_CONTROL_CHARS_MESSAGE).not.toBe(CONTROL_CHARS_MESSAGE);
   });
 
   it("rejects them in free text, selectors, scope, quotes and flags with the fixed message", () => {
