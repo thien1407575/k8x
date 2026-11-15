@@ -18,11 +18,13 @@
  *     (DECISIONS #34): it can never switch cluster/context — descriptors
  *     with `agentAllowed: false` (`workbench.switchContext`,
  *     `workbench.toggleTerminal` — CS-10a, `resource.shell` — CS-10b,
- *     `resource.portForward` — CS-11, `resource.editYaml` — CS-09) are
+ *     `resource.portForward` — CS-11, `resource.editYaml` — CS-09,
+ *     `resource.delete` / `resource.scale` / `resource.restart` — CS-12) are
  *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
  *     approval (CS-10b `resource.shell`, CS-11 `resource.portForward`,
- *     CS-09 `resource.editYaml`).
+ *     CS-09 `resource.editYaml`, CS-12 `resource.delete` / `resource.scale` /
+ *     `resource.restart`).
  * Handlers are closures supplied by the App and are never part of a
  * descriptor. Nothing here logs (no `console`).
  * Frozen contract: openspec/changes/cs-16a-palette-registry/design.md.
@@ -67,6 +69,9 @@ export const COMMAND_IDS = [
   "table.filter.clear",
   "resource.portForward",
   "resource.editYaml",
+  "resource.delete",
+  "resource.scale",
+  "resource.restart",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -90,15 +95,17 @@ export type CommandDescriptor = {
   category: CommandCategory;
   /** when-clause (§6.2) that must hold for ANY source; `""` = always. */
   when: string;
-  /** `true` ⇒ refused for `agent` (approvalRequired). `resource.shell` (CS-10b), `resource.portForward` (CS-11), `resource.editYaml` (CS-09). */
+  /** `true` ⇒ refused for `agent` (approvalRequired). `resource.shell` (CS-10b), `resource.portForward` (CS-11), `resource.editYaml` (CS-09), `resource.delete` / `resource.scale` / `resource.restart` (CS-12). */
   mutating: boolean;
   /**
    * `false` ⇒ refused for `agent` (`agentForbidden`) whatever the args.
    * DECISIONS #34: an agent stays on its window's context, so
    * `workbench.switchContext` is `false`; CS-10a adds `workbench.toggleTerminal`,
    * CS-10b adds `resource.shell` (exec is never agent-reachable), CS-11
-   * adds `resource.portForward` (port-forward is never agent-reachable) and
-   * CS-09 adds `resource.editYaml` (apply is never agent-reachable).
+   * adds `resource.portForward` (port-forward is never agent-reachable),
+   * CS-09 adds `resource.editYaml` (apply is never agent-reachable) and
+   * CS-12 adds `resource.delete` / `resource.scale` / `resource.restart`
+   * (cluster mutations are never agent-reachable).
    */
   agentAllowed: boolean;
   args: ArgsSchema;
@@ -122,6 +129,23 @@ const NAMESPACE_PROP = {
   maxLength: 63,
   pattern: NAMESPACE_ARG_PATTERN,
 } as const;
+
+/**
+ * CS-12 (design D8): one namespaced object — `gvr` (GVR key), `namespace`
+ * (a DNS-1123 LABEL, never `*`: mutations target one real namespace) and
+ * `name`. All required, closed. No `clusterId`/context — the handler acts on
+ * the window's connected cluster.
+ */
+const TARGET_ARGS: ArgsSchema = {
+  type: "object",
+  properties: {
+    gvr: { type: "string", minLength: 3, maxLength: 317, pattern: GVR_KEY_PATTERN },
+    namespace: { type: "string", minLength: 1, maxLength: 63, pattern: DNS1123_LABEL_PATTERN },
+    name: { type: "string", minLength: 1, maxLength: 253, pattern: OBJECT_NAME_PATTERN },
+  },
+  required: ["gvr", "namespace", "name"],
+  additionalProperties: false,
+};
 
 /** The frozen P1 catalog — order = palette tie order. */
 export const COMMANDS: readonly CommandDescriptor[] = [
@@ -423,6 +447,49 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     mutating: true,
     agentAllowed: false,
     args: POD_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-12 (design D7/D8): delete a namespaced object — mutating and never
+    // agent-reachable (T2/T4, DECISIONS #33/#34/#38: no agent path until
+    // CS-20 ships UI approval). No direct key (ui-shell D5); the palette
+    // cannot host it (required args). The App opens the D5 confirm dialog;
+    // nothing is deleted before the dry-run + typed confirm. Appended LAST
+    // (24th id — design §4.2).
+    id: "resource.delete",
+    title: "Delete Resource…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: TARGET_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-12 (design D7/D8): scale a workload (apps/v1 deployments /
+    // statefulsets / replicasets) — mutating, never agent-reachable, no key.
+    // The replica count is entered in the confirm dialog, never in args.
+    // Appended LAST (25th id — design §4.2).
+    id: "resource.scale",
+    title: "Scale Workload…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: TARGET_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-12 (design D7/D8): rollout restart a workload (apps/v1 deployments /
+    // statefulsets / daemonsets) — mutating, never agent-reachable, no key.
+    // Appended LAST (26th id — design §4.2).
+    id: "resource.restart",
+    title: "Restart Workload…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: TARGET_ARGS,
     cliEquivalent: null,
   },
 ];

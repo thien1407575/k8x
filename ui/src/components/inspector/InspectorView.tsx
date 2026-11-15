@@ -108,6 +108,13 @@ type InspectorViewProps = {
    * cluster is connected).
    */
   onShell?: () => void;
+  /**
+   * CS-12-2 (cs-12-mutations design §4.5 / ui-ux §2.1): an additive actions
+   * slot rendered in the header area once the describe snapshot is shown
+   * (App passes `ResourceActions` for the pod while a cluster is connected).
+   * Absent ⇒ nothing extra is rendered (the CS-08a contract is unchanged).
+   */
+  actions?: ReactNode;
 };
 
 /** CS-08b-2: clipboard writer (resolves when written, rejects on failure). */
@@ -196,6 +203,7 @@ export default function InspectorView({
   loadPodSpec = describePodSpec,
   copyName = copyText,
   onShell,
+  actions,
 }: InspectorViewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<PodDescribe | null>(null);
@@ -312,6 +320,9 @@ export default function InspectorView({
             </button>
           </div>
         </div>
+        {/* CS-12-2: the actions slot (ResourceActions) sits on its own line
+            under the header buttons, right-aligned (ui-ux §2.1). */}
+        {actions !== undefined && actions !== null && <div className="-mt-1 flex justify-end">{actions}</div>}
         {fetchedAt !== null && (
           <p data-testid="inspector-fetched" className="text-muted">
             Fetched {clockTime(fetchedAt)} · source: kube API
