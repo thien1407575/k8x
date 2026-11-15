@@ -384,6 +384,8 @@ impl std::fmt::Debug for ApplyOutcome {
 /// ≤ [`MAX_MANIFEST_NODES`] nodes. Anchors/aliases, merge keys (`<<`), custom
 /// tags and duplicate keys are rejected; `on`/`yes` stay strings, `0644` reads
 /// as octal 420, `!!binary` is never decoded (CS-09b design §2.1, frozen).
+/// Decimal integers outside `i64::MIN ..= u64::MAX` are rejected, never
+/// silently rounded to a lossy f64 (cs-p1-hardening B4).
 /// Errors are `IpcValidation` with static text (+ `line L, column C` when
 /// known) — never the parser's Display (it echoes values / source snippets).
 ///
@@ -424,6 +426,9 @@ pub fn parse_manifest_text(text: &str) -> Result<serde_json::Value, K8xError> {
     }
     if exceeds_depth(&value, MAX_MANIFEST_DEPTH) {
         return Err(manifest_depth_error());
+    }
+    if has_out_of_range_integer(&value) {
+        return Err(number_out_of_range_error());
     }
     Ok(value)
 }
@@ -484,6 +489,15 @@ fn manifest_depth_error() -> K8xError {
     K8xError::IpcValidation(format!(
         "invalid manifest document: nesting is deeper than {MAX_MANIFEST_DEPTH} levels — flatten the document and retry"
     ))
+}
+
+/// Static refusal of an integer beyond i64/u64 (cs-p1-hardening B4). The
+/// position is unknown after parsing, so line/column are 0 (design D-B4);
+/// the phrase matches the parser's own out-of-range message. No input echo.
+fn number_out_of_range_error() -> K8xError {
+    K8xError::IpcValidation(
+        "invalid manifest document: not valid YAML: number out of range (line 0, column 0)".to_owned(),
+    )
 }
 
 /// Render a normalized object as YAML (the wire [`ManifestFormat`], 2-space
@@ -1345,6 +1359,41 @@ fn exceeds_depth(value: &Value, max: usize) -> bool {
                 }
                 for child in items {
                     stack.push((child, depth + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// 2^63 as an exact f64: the smallest magnitude a parsed integer can have
+/// once it no longer fits i64/u64 (cs-p1-hardening B4). Written in the
+/// shortest round-trip decimal form.
+const INTEGER_OVERFLOW_MAGNITUDE: f64 = 9.223372036854776e18;
+
+/// True when any number is an integer outside `i64::MIN ..= u64::MAX`
+/// (cs-p1-hardening B4): after parsing it is a lossy finite f64 with
+/// `fract() == 0` and magnitude ≥ 2^63. One linear iterative pass (like
+/// [`exceeds_depth`]) — no recursion; runs only on user-typed text in
+/// [`parse_manifest_text`], never on rendered or live objects. Known and
+/// accepted false positive (design D-B4): an explicit integral float literal
+/// ≥ 2^63 (`1e20`, `1.0e20`) is indistinguishable after parsing.
+fn has_out_of_range_integer(value: &Value) -> bool {
+    let mut stack: Vec<&Value> = vec![value];
+    while let Some(v) = stack.pop() {
+        match v {
+            Value::Object(map) => stack.extend(map.values()),
+            Value::Array(items) => stack.extend(items),
+            Value::Number(n) => {
+                if !n.is_i64()
+                    && !n.is_u64()
+                    && let Some(f) = n.as_f64()
+                    && f.is_finite()
+                    && f.fract() == 0.0
+                    && f.abs() >= INTEGER_OVERFLOW_MAGNITUDE
+                {
+                    return true;
                 }
             }
             _ => {}
