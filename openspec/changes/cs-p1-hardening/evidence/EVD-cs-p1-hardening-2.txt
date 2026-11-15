@@ -88,3 +88,30 @@ IT_EXIT=100
 ## Green in this run (stay green)
 e2e_kind_mutation_scale_deployment, e2e_kind_mutation_restart_deployment,
 e2e_kind_mutation_delete_pod_and_uid_precondition — all PASS with the B1 bodies.
+
+## Round 1 re-verification (verifier VERDICT=FAIL 2026-11-15T20:17:13+07:00)
+# Re-run at HEAD ddb31e2, same cluster (kind k8x-test, v1.33.12), code unchanged.
+$ just it "-E 'test(e2e_kind_mutation)'"
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_mutation)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.91s
+ Nextest run ID 681efa0b-406c-4635-a7b2-25e7d0f2b30f with nextest profile: integration
+    Starting 4 tests across 75 binaries (756 tests skipped)
+        PASS [  17.308s] (1/4) k8x-kube::mutation e2e_kind_mutation_scale_deployment
+        PASS [  18.224s] (2/4) k8x-kube::mutation e2e_kind_mutation_restart_deployment
+        PASS [  21.075s] (3/4) k8x-kube::mutation e2e_kind_mutation_delete_pod_and_uid_precondition
+        FAIL [  21.147s] (4/4) k8x-kube::mutation e2e_kind_mutation_scale_and_restart_uid_precondition
+  stderr ───
+    thread 'e2e_kind_mutation_scale_and_restart_uid_precondition' (31116) panicked at crates\k8x-kube\tests\mutation.rs:1708:9:
+    assertion `left == right` failed: K8s { code: Unknown, reason: "Invalid", hint: "the API server rejected the request as invalid — review the object and retry" }
+      left: Unknown
+     right: Conflict
+     Summary [  21.150s] 4 tests run: 3 passed, 1 failed, 756 skipped
+error: recipe `it` failed on line 52 with exit code 100
+IT_EXIT=100
+# Identical failure signature to the first capture ⇒ deterministic apiserver behaviour,
+# not flake. The panic is at the error-code assertion (line 1708, scale iteration):
+# `.expect_err` PASSED, i.e. execute DID refuse the stale-uid patch — the security
+# property holds; only the 409/Conflict contract differs (422/Invalid on /scale).
+# Verifier round-1 ruling: fix needs spec-owner decision per D-B1 fallback (a) parent
+# strategic-merge patch (design change) or (b) accept 422 + amend e2e/spec delta/hint
+# mapping — both outside hp-b allowed files. Escalation stands; test NOT weakened.

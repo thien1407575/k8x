@@ -98,3 +98,88 @@ GUARD_EXIT=0
   stale-uid patch on kind v1.33.12 → frozen e2e cannot pass; D-B1 fallback needs a design
   change. STOP per D-B1/R5; see EVD-cs-p1-hardening-2 for the full evidence chain.
 - DoD checkboxes left unticked (acceptance not fully green). PR would need integrity-ack.
+
+## Round 1 re-verification (verifier VERDICT=FAIL 2026-11-15T20:17:13+07:00)
+# Re-run at HEAD ddb31e2 — code unchanged since the first capture (commits c2bf8af,
+# 5633bab, 76b7eb8, e318fd0); this section only adds fresh gate output + finding
+# disposition. All three verifier findings CONFIRMED. Both BLOCKERs are outside the
+# hp-b allowed files: the prescribed fixes belong to the planner / spec owner, and any
+# implementer "fix" would break a hard rule (READ-ONLY acceptance tests, frozen
+# interfaces, no #[allow] without integrity-ack + human approval).
+
+$ just check                                    # round 1
+cargo run -q -p k8x-app --bin k8x-bindings --locked   # bindings written (CRLF noise only)
+cargo fmt --all --check                               # pass
+cargo clippy --workspace --all-targets --locked -- -D warnings
+error: very complex type used. Consider factoring parts into `type` definitions
+  --> crates\k8x-kube\tests\manifest_yaml_overflow.rs:55:16
+   |
+55 |     let cases: [(&str, fn(&Value) -> bool); 4] = [
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `-D clippy::type-complexity` implied by `-D warnings`
+error: could not compile `k8x-kube` (test "manifest_yaml_overflow") due to 1 previous error
+error: recipe `check` failed on line 18 with exit code 101
+CHECK_EXIT=101
+
+$ cargo nextest run --workspace --locked        # round 1, supplementary (clippy stops check first)
+     Summary [  30.239s] 760 tests run: 760 passed (1 leaky), 0 skipped
+NEXTEST_EXIT=0
+# Same 1 leaky = k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error
+# (pre-existing, unrelated). All hp-b acceptance green here, incl. mutation (27),
+# manifest_yaml_overflow (3), app_settings_pin (2); kind-gated uid e2e SKIPs without K8X_E2E=1.
+
+$ just ui-check                                 # round 1
+pnpm -C ui exec tsc --noEmit                    # pass
+pnpm -C ui lint                                 # pass (eslint .)
+pnpm -C ui test --run                           # vitest: 1 failed | 1537 passed (1538), 173/174 files
+ FAIL  src/lib/filter/parse.control.test.ts > parseFilter — control / bidi characters (LOW-1)
+       > typed filters say `filter`, the route codec keeps `route` (C3)
+ AssertionError: expected 'route contains control or bidirection…' to be 'filter contains control or bidirectio…'
+   ❯ src/lib/filter/parse.control.test.ts:36:35
+ Test Files  1 failed | 173 passed (174)
+      Tests  1 failed | 1537 passed (1538)
+ Duration  99.52s
+error: recipe `ui-check` failed on line 30 with exit code 1
+UI_CHECK_EXIT=1
+# search.hardening.test.ts (B3 rewrite): 6/6 PASS in this full run (rewritten it 920 ms).
+
+$ BASE_REF=14c61f6 just guard                   # round 1
+bash scripts/ci/zone-guard.sh 14c61f6
+zone-guard: branch=ai/oc/cs-p1-hardening-b base=14c61f6 changed=6 zoneA=0 zoneB=3
+  [B] crates/k8x-app/src/settings.rs
+  [B] crates/k8x-kube/src/manifest.rs
+  [B] crates/k8x-kube/src/mutation.rs
+bash scripts/ci/test-integrity.sh 14c61f6
+test-integrity: OK
+GUARD_EXIT=0
+# changed=6 = 3 Zone B src + 1 Zone C test rewrite (B3, integrity-ack) + 2 evidence files.
+# Zero integrity findings — no "manifest dependency" finding (design.md: NO new deps; none added).
+# git diff 14c61f6 HEAD --name-only = exactly those 6 files; no Zone A, no planner test edits.
+
+## Finding disposition (round 1)
+- [BLOCKER] mutation.rs:1708 — scale subresource answers 422 Invalid, not 409 Conflict.
+  CONFIRMED by a fresh kind run (EVD-2 round 1): identical failure signature, deterministic.
+  Security property holds (stale-uid patch refused), but the frozen 409/OBJECT_CHANGED_HINT
+  contract is not met for scale. Fix requires a spec-owner ruling per D-B1 fallback:
+  (a) uid-bearing strategic-merge patch on the PARENT (frozen wire shape changes → design
+  change), or (b) accept 422 for scale and amend the READ-ONLY e2e + spec delta + hint
+  mapping. Neither is implementable inside hp-b allowed files: the e2e and the unit pins
+  (body bytes incl. metadata.uid; 422 ⇒ reason "Invalid") are planner-owned READ-ONLY, and
+  D-B1 says STOP + escalate, never weaken the test. Escalation stands (verifier agrees:
+  "đã escalate đúng").
+- [BLOCKER] manifest_yaml_overflow.rs:55 — clippy type_complexity breaks `just check`.
+  CONFIRMED pre-existing at base 14c61f6: `git show 14c61f6:crates/k8x-kube/tests/manifest_yaml_overflow.rs`
+  has the identical line 55, and `git diff 14c61f6 HEAD -- <file>` is empty (last touched by
+  planner red commit 60a4ad7). Prescribed fix: planner adds a type alias (e.g.
+  `type OverflowCase = (&str, fn(&Value) -> bool);`) in their own file, no assertion change.
+  Implementer must not edit the file or add #[allow] (verifier finding + 00-rules).
+- [MINOR] parse.control.test.ts:36 — hp-c's C3 red test, pre-existing at base: hp-c is not
+  implemented on this branch; CONTROL_CHARS_MESSAGE is still "route contains…" at
+  ui/src/lib/filter/parse.ts:208 (Zone C file outside hp-b allowed files). Turns green when
+  hp-c lands on ai/oc/cs-p1-hardening-c. Not an hp-b defect; note in the PR (stacked-slice
+  precedent EVD-cs-12-mutations-2). No action taken in hp-b.
+- bindings.ts: gen-types CRLF noise restored via `git checkout -- ui/src/lib/bindings.ts`
+  (tasks.md: must NOT change / never commit CR-only noise); working tree clean afterwards.
+- DoD checkboxes remain unticked. No code fix commit is possible for either BLOCKER without
+  breaking a hard rule; this round only re-verifies and documents. Awaiting: (1) planner
+  type-alias amendment, (2) spec-owner D-B1 ruling. RESULT: BLOCKED.
