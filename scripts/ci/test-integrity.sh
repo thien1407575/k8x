@@ -42,7 +42,7 @@ cfg_test_line() {
   git show "HEAD:$1" 2>/dev/null | grep -anE '^[[:space:]]*#\[cfg\(test\)\]' | head -n1 | cut -d: -f1 || true
 }
 
-gdiff --text --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ -U0 \
+gdiff --text --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ -U0 \
   "$BASE_REF"...HEAD -- ':(icase)*.rs' ':(icase)*.ts' ':(icase)*.tsx' > "$TMP_DIR/patch"
 
 current=""; newline=0; test_start=0; in_header=false
