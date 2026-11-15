@@ -1,0 +1,91 @@
+# EVD-cs-12-mutations-2 — just check + just ui-check + just guard (slice 12-1, Zone B)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-12-1-mutations · HEAD e1f5fdd (base 2904fc6)
+# CARGO_BUILD_JOBS=4, mọi cargo/pnpm chạy dưới timeout.
+# Design §7: EVD-cs-12-2 = check + ui-check + guard logs (bắt buộc).
+#
+# bindings.ts: `just gen-types` sinh khác [red] đúng 1 doc comment (variant ForceDelete
+# của MutationAction — thêm ở implementation); shapes giữ nguyên. Đã commit phần regen
+# (tasks.md: chỉ regen khi doc comment đổi; `git diff --ignore-cr-at-eol` xác nhận không
+# có CR-only noise).
+#
+# Gate fix log (≤3 attempt): attempt 1 fail `cargo fmt --check` (2 file mutation.rs) →
+# `cargo fmt --all`; attempt 2 fail clippy too_many_arguments (issue_ticket 8/7) →
+# gộp wire+body thành struct riêng `ReviewedRequest` (không #[allow]); attempt 3 GREEN.
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 08s
+    (clippy -D warnings: no warnings)
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 31s
+    [... 699 tests; 26 mutation acceptance tests: ...]
+        PASS [   0.137s] (334/699) k8x-kube::mutation access_deployment_reviews_delete_scale_subresource_and_patch
+        PASS [   0.131s] (335/699) k8x-kube::mutation access_pod_sends_one_exact_ssar
+        PASS [   0.144s] (336/699) k8x-kube::mutation confirm_expiry_caps_and_cleanup
+        PASS [   0.172s] (338/699) k8x-kube::mutation confirm_is_bound_to_window_cluster_and_connection
+        PASS [   0.158s] (339/699) k8x-kube::mutation e2e_kind_mutation_delete_pod_and_uid_precondition
+        PASS [   0.184s] (340/699) k8x-kube::mutation dry_run_errors_are_static_and_issue_no_ticket
+        PASS [   0.163s] (341/699) k8x-kube::mutation e2e_kind_mutation_restart_deployment
+        PASS [   0.147s] (342/699) k8x-kube::mutation e2e_kind_mutation_scale_deployment
+        PASS [   0.184s] (344/699) k8x-kube::mutation execute_conflict_is_static_and_consumes_the_ticket
+        PASS [   0.155s] (345/699) k8x-kube::mutation execute_delete_sends_the_reviewed_request_once_without_dry_run
+        PASS [   0.132s] (346/699) k8x-kube::mutation force_delete_of_a_non_pod_is_refused_before_any_request
+        PASS [   0.098s] (347/699) k8x-kube::mutation force_delete_wire_kind_and_pods_only_matrix
+        PASS [   0.087s] (348/699) k8x-kube::mutation frozen_constants_and_wire_shapes
+        PASS [   0.183s] (350/699) k8x-kube::mutation prepare_delete_pod_reads_then_dry_runs_with_uid_precondition
+        PASS [   0.443s] (351/699) k8x-kube::mutation access_review_failures_are_unknown_never_errors
+        PASS [   0.190s] (352/699) k8x-kube::mutation prepare_force_delete_dry_runs_grace_zero_with_uid_precondition
+        PASS [   0.197s] (353/699) k8x-kube::mutation prepare_marks_a_terminating_object
+        PASS [   0.167s] (354/699) k8x-kube::mutation prepare_validation_refuses_before_any_request
+        PASS [   0.176s] (355/699) k8x-kube::mutation restart_refuses_a_paused_deployment_after_the_get
+        PASS [   0.183s] (356/699) k8x-kube::mutation restart_strategic_merge_patches_the_template_annotation
+        PASS [   0.189s] (357/699) k8x-kube::mutation scale_merge_patches_the_scale_subresource
+        PASS [   0.194s] (358/699) k8x-kube::mutation scale_to_zero_is_allowed_and_reads_current_replicas
+        PASS [   0.199s] (359/699) k8x-kube::mutation secret_delete_never_reads_values
+        PASS [   0.099s] (360/699) k8x-kube::mutation supports_matrix
+        PASS [   0.111s] (361/699) k8x-kube::mutation the_force_flag_is_bound_to_the_ticket
+        PASS [   0.451s] (368/699) k8x-kube::mutation oversized_and_slow_responses_are_bounded
+────────────
+     Summary [  17.084s] 699 tests run: 699 passed (1 leaky), 0 skipped
+    (3 e2e PASS nhanh ở trên vì K8X_E2E unset trong `just check` — chạy thật trên kind: EVD-1.)
+    (1 leaky = k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error —
+     pre-existing, cố tình để exec plugin chạy nền; không liên quan thay đổi này.)
+cargo deny check
+    [... dependency tree omitted; không dependency mới — Cargo.lock unchanged ...]
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit      # pass
+pnpm -C ui lint                   # pass (eslint .)
+pnpm -C ui test --run             # vitest: 1463 passed / 29 failed (1492), 161/167 files
+ ❯ src/App.mutation.test.tsx (2 tests | 2 failed) 2795ms
+ ❯ src/components/mutation/MutationDialog.test.tsx (11 tests | 11 failed) 8175ms
+ ❯ src/components/mutation/ResourceActions.test.tsx (4 tests | 3 failed) 2088ms
+ ❯ src/lib/commands/registry.goto.test.ts (4 tests | 1 failed) 27ms
+ ❯ src/lib/commands/registry.test.ts (29 tests | 3 failed) 71ms
+ ❯ src/lib/mutation/mutation.test.ts (9 tests | 9 failed) 34ms
+# 29 failed = đúng 29 test [red] của slice 12-2 (Zone C, CHƯA implement — trạng thái đỏ
+# đúng kế hoạch stacked-slice, design §5: 25 fail trong 4 mutation files + 1 pass by
+# design [ResourceActions cluster-scoped] + 4 registry fail). Lỗi toàn "not implemented
+# (CS-12-2 stub)" / stub shapes. Không test nào ngoài 6 file 12-2 fail; tsc + eslint xanh.
+# ui-check exit=1 do 29 test [red] 12-2 nêu trên (tiền lệ: EVD-cs-09-yaml-apply-2).
+UI_CHECK_EXIT=1
+
+$ BASE_REF=2904fc6 just guard
+bash scripts/ci/zone-guard.sh 2904fc6
+zone-guard: branch=ai/oc/cs-12-1-mutations base=2904fc6 changed=6 zoneA=0 zoneB=5
+  [B] crates/k8x-app/src/commands.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/mutation.rs
+  [B] crates/k8x-app/src/state.rs
+  [B] crates/k8x-kube/src/mutation.rs
+bash scripts/ci/test-integrity.sh 2904fc6
+test-integrity: OK
+GUARD_EXIT=0
+# changed=6 = 5 file Zone B + ui/src/lib/bindings.ts (Zone C, regen doc-comment;
+# 12-1 được phép theo tasks.md). zoneA=0; test-integrity OK (không unwrap/expect/
+# unsafe/#[allow]/skip/dependency mới trong diff).

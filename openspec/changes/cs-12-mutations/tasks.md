@@ -6,7 +6,7 @@
 > `design.md` are FROZEN. Acceptance tests are READ-ONLY. Escalate (Sonnet) after 2 CI failures.
 
 ## Before any code
-- [ ] Designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md` from this design + the committed tests;
+- [x] Designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md` from this design + the committed tests;
       `ui-ux.md` MUST include the **D5 destructive-dialog mockup** (ui-shell §177: required before CS-12) for delete,
       scale (incl. scale to 0) and restart, the ResourceActions placement in the Inspector header and the
       ResourceTable toolbar, focus order/return, and the denied/unverified states.
@@ -61,6 +61,13 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 - `just check`, `just ui-check`, `just guard`.
 - Run every cargo/pnpm/kubectl command under `timeout`; `CARGO_BUILD_JOBS=4`; kubectl with `--request-timeout`.
 
+> **12-1 status (2026-11-15, `a32fc8b` + `e1f5fdd`):** Rust 26/26 green (23 fake-API + 3 kind e2e via
+> `just it`); `just check` green (699/699 workspace); `BASE_REF=2904fc6 just guard` green (zoneA=0,
+> test-integrity OK); `just ui-check`: tsc + eslint green, vitest 29 fail = exactly the 12-2 `[red]`
+> tests (stacked slice, by design). Evidence: `evidence/EVD-cs-12-mutations-1.txt` (it),
+> `evidence/EVD-cs-12-mutations-2.txt` (check/ui-check/guard). Remaining DoD: 12-2 UI, security
+> reviews, PR.
+
 ## Constraints
 - No new dependencies (`Cargo.lock`, `ui/package.json` unchanged). No `unwrap`/`expect`/`panic!` in production
   paths, no `unsafe`, no `#[allow]`/`eslint-disable`.
@@ -73,7 +80,7 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
   `mutating:true`, with no keybinding.
 
 ## Definition of Done
-- [ ] `feature.md` + `ui-ux.md` (with the D5 mockup) approved (`design-review.md`, SHA bound) before 12-1/12-2 code.
+- [x] `feature.md` + `ui-ux.md` (with the D5 mockup) approved (`design-review.md`, SHA bound) before 12-1/12-2 code.
 - [ ] All 56 acceptance tests green (Rust 26 + UI 30; e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
 - [ ] Implementer tests (12-2, required — these paths are not pinned by acceptance tests):
       (a) `ResourceTable` with a selected `apps/v1/deployments` row shows Delete… / Scale… / Restart… (and a

@@ -1,0 +1,34 @@
+# EVD-cs-12-mutations-1 — just it "-E 'test(e2e_kind_mutation)'" trên cluster kind thật (slice 12-1, Zone B)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-12-1-mutations · HEAD e1f5fdd (base 2904fc6)
+# Cluster: k8x-test (kindest/node v1.33.12, just kind-up) · KUBECONFIG=.tmp/kubeconfig
+# CARGO_BUILD_JOBS=4, mọi cargo/kubectl chạy dưới timeout.
+# Design §7: EVD-cs-12-1 = just it log (bắt buộc). 3 e2e, không image pull
+# (pod dùng registry.k8s.io/pause:3.10 IfNotPresent — Pending vẫn hợp lệ).
+
+$ kubectl --kubeconfig .tmp/kubeconfig --request-timeout=20s get nodes
+NAME                     STATUS   ROLES           AGE    VERSION
+k8x-test-control-plane   Ready    control-plane   5d10h  v1.33.12
+
+$ just it "-E 'test(e2e_kind_mutation)'"
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_mutation)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.94s
+────────────
+ Nextest run ID 71240353-fb24-4af0-95a5-0344eb6cd9cf with nextest profile: integration
+    Starting 3 tests across 70 binaries (696 tests skipped)
+        PASS [   1.805s] (1/3) k8x-kube::mutation e2e_kind_mutation_scale_deployment
+        PASS [   2.136s] (2/3) k8x-kube::mutation e2e_kind_mutation_restart_deployment
+        PASS [   2.508s] (3/3) k8x-kube::mutation e2e_kind_mutation_delete_pod_and_uid_precondition
+────────────
+     Summary [   2.510s] 3 tests run: 3 passed, 696 skipped
+IT_EXIT=0
+
+# Những gì 3 e2e chứng minh trên apiserver thật (tests/mutation.rs, READ-ONLY):
+# - scale: PATCH /scale merge-patch {"spec":{"replicas":2}} (dry-run trước, fieldManager=k8x),
+#   spec.replicas đọc lại = 2; scale về 0 cũng hợp lệ.
+# - restart: strategic-merge patch annotation kubectl.kubernetes.io/restartedAt trên
+#   spec.template.metadata — body execute giống hệt body dry-run (timestamp lấy 1 lần ở
+#   prepare), metadata.generation tăng.
+# - delete: GET uid -> DELETE DeleteOptions {propagationPolicy: Background,
+#   preconditions.uid} (dry-run trong body, execute không dryRun); pod bị xóa;
+#   uid precondition: DELETE với uid cũ sau khi recreate => 409 Conflict + hint tĩnh.
+# Namespace k8x-e2e-mut-{scale,restart,delete} được recreate và dọn (--wait=false).
