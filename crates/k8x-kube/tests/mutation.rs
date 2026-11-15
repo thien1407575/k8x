@@ -1656,7 +1656,7 @@ async fn e2e_kind_mutation_delete_pod_and_uid_precondition() {
 /// cs-p1-hardening B1 (CS-12 review L2): scale and restart tickets are bound
 /// to the uid read at prepare. The reviewed Deployment is deleted and
 /// recreated under the same name before execute => both executes are
-/// refused with Conflict (OBJECT_CHANGED_HINT path) and the NEW object is
+/// refused (409 Conflict or 422 Invalid — spec-owner ruling 3) and the NEW object is
 /// untouched. If the apiserver ignored `metadata.uid` on the scale
 /// subresource this test fails — the implementer must then STOP and
 /// escalate (design D-B1), never weaken it.
