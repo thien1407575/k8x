@@ -450,7 +450,7 @@ Chốt theo `openspec/changes/cs-10b-pod-exec/design.md` §3.2/§3.3 + design-re
    không có hook để hạ — server độc hại có thể ép cấp phát tạm thời tới ngưỡng đó cho mỗi message (cùng họ R3);
    ghi kèm R3 trong danh sách tracked §20.8 (`exec.rs::open_exec`).
 
-## 28. Cập nhật CS-11-1 — port-forward native qua WebSocket (OpenCode implementer, 2026-11-15) — DRAFT
+## 28. Cập nhật CS-11-1 — port-forward native qua WebSocket (OpenCode implementer, 2026-11-15; spec owner chốt khi merge)
 
 > Draft của implementer 11-1 theo design-review CS-11 ("11-1 may draft it"); spec owner chốt khi merge.
 > Chốt theo `openspec/changes/cs-11-port-forward/design.md` §3.1–§3.3 + rulings Q1/Q2 (native kube-rs, caps).
@@ -498,3 +498,32 @@ Chốt theo `openspec/changes/cs-10b-pod-exec/design.md` §3.2/§3.3 + design-re
    forward được trên cluster đã connect; R3 handshake qua `Client::connect` đọc body 4xx không trần (bounded 30 s)
    + tungstenite mặc định 16/64 MiB — spec owner thêm dòng tracked vào `docs/agent/03-security.md` (Zone A) khi merge;
    R4 pod bị xoá lúc idle chỉ phát hiện ở connection kế tiếp; R5 cổng A1 trước CS-19/CS-20.
+
+## 29. Cập nhật CS-09 — xem / dry-run / SSA apply manifest (Claude spec owner, 2026-11-15)
+
+> Chốt theo `openspec/changes/cs-09-yaml-apply/design.md` (D1–D8), `design-review.md` (R1–R6, Q3/Q4/Q6) và hai
+> security review (Zone B, Zone C — đều APPROVE ở vòng 2).
+
+1. **Command mới** (`k8x-app/src/manifest.rs`): `resource_manifest_view(clusterId, ref) -> ManifestView`,
+   `resource_manifest_dry_run(request: ManifestDryRunRequest) -> DryRunOutcome`,
+   `resource_manifest_apply(request: ManifestApplyRequest) -> ApplyOutcome`. Cluster phải đã connect
+   (`state.connections[clusterId]`), không current-context. Agent không gọi được (`resource.editYaml`
+   `agentAllowed:false`, `mutating:true`).
+2. **`ResourceRef`** `{group, version, resource, namespace?, name}` được validate trước mọi request (group =
+   rỗng hoặc DNS-1123 subdomain; version/resource = DNS-1123 label nên không có subresource; name 1–253 byte,
+   ASCII in được, không có `/ % ? # \`, không phải `.`/`..`). Ref sai ⇒ 0 request.
+3. **View:** 1 GET có trần 4 MiB (`fetch_capped`), bỏ `managedFields`/`resourceVersion`. Secret (theo path
+   hoặc `kind`) bị che toàn bộ `data`/`stringData` và annotation last-applied, `editable:false`. Ký tự
+   bidi/vô hình/điều khiển được escape `\uXXXX` (không mất thông tin). Wire là JSON (YAML text chờ duyệt dep).
+4. **Dry-run:** text sửa ≤ 1 MiB, độ sâu ≤ 64; body phải trỏ đúng object (`metadata.name`, namespace,
+   `apiVersion`/`kind` khớp ref; Secret luôn bị từ chối). PATCH apply-patch với `dryRun=All`,
+   `fieldManager=k8x`, `fieldValidation=Strict`, `force` chỉ khi user chọn Override. Kết quả `ready` mang
+   ticket dùng **một lần**, gắn với window + cluster + **connection (Weak, `ptr_eq`)** + epoch của
+   window/cluster + body + cờ force; sống 10 phút; trần 4/window, 16/process (đuổi cái cũ nhất), mọi thứ
+   dưới một lock. Sau `ready`, app kiểm `Arc::ptr_eq` connection lần nữa — khác ⇒ revoke + lỗi tĩnh.
+5. **Apply:** chỉ `{clusterId, ticketId}`; gửi đúng body đã diff. Ticket lạ/của window khác/cluster khác/
+   connection khác/hết hạn ⇒ cùng lỗi tĩnh, 0 request.
+6. **Lỗi:** 409 ⇒ danh sách `{field, manager}` (≤ 64), 422 ⇒ `{field, causeType}` (≤ 64), 403 ⇒ hint RBAC
+   tĩnh; không bao giờ echo message của server; body lỗi ≤ 64 KiB. Không log nội dung manifest.
+7. **Window reload/destroy, `cluster_disconnect`, reconnect-replace** ⇒ hủy ticket của window/cluster đó
+   (tăng epoch nên dry-run đang chạy cũng không cấp được ticket).
