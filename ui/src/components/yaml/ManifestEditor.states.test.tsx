@@ -174,7 +174,6 @@ describe("ManifestEditor — implementer states (CS-09-2)", () => {
     fireEvent.click(screen.getByTestId("manifest-apply"));
     const dialog = screen.getByTestId("manifest-apply-confirm");
     const cancel = within(dialog).getByTestId("manifest-apply-confirm-cancel");
-    const ok = within(dialog).getByTestId("manifest-apply-confirm-ok");
     expect(document.activeElement).toBe(cancel); // safe default
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByTestId("manifest-apply-confirm")).toBeNull();
