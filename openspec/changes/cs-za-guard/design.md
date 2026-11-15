@@ -24,7 +24,11 @@ file (N4). This change closes those holes without new dependencies, actions or t
 - `test-integrity.sh`: all three `git diff` calls use `--no-renames` and `core.quotePath=false`. The deleted-test (D)
   and manifest (AM) `case` blocks match on the lower-cased path. The added-line checks (`#[ignore`, `#[allow(`,
   `unsafe`, `unwrap`/`expect`, skip, `eslint-disable`, `dangerouslySetInnerHTML`) stay case-sensitive. A global
-  `nocasematch` would flag existing code.
+  `nocasematch` would flag existing code. The added-line diff uses `:(icase)` pathspecs.
+- Consequence (intended): with `--no-renames`, a renamed file appears as fully added (and its old path as deleted).
+  The following now produce findings and need `integrity-ack` after human review:
+  - moving production code that contains `.unwrap()`, `#[allow(` and similar;
+  - renaming a test file, even within `tests/`.
 
 ### 2.2 Zone A + CODEOWNERS (N1, N2, N4)
 
