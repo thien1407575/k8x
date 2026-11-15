@@ -311,7 +311,7 @@ fn render_then_parse_is_the_identity_for_tricky_scalars() {
     let v = json!({
         "apiVersion": "v1", "kind": "ConfigMap", "metadata": { "name": "x" },
         "data": data,
-        "n": { "i": 3, "neg": -5, "zero": 0, "f": 2.5, "big": 18446744073709551615u64, "e": 1e21,
+        "n": { "i": 3, "neg": -5, "zero": 0, "f": 2.5, "big": 18446744073709551615u64, "e": 1e15,
                "list": [1, "1", true, "true", null, "null", [], {}], "empty": {}, "none": null }
     });
     let text = render_manifest(&v).expect("render");

@@ -2,7 +2,8 @@
  * CS-06b-2c-2 acceptance tests — `parseFilter` rejects control and bidi
  * characters (cs-06b-2c-1 security review LOW-1; openspec/changes/
  * cs-06b-2c-2-autocomplete-views/design.md §LOW-1). Same predicate and the
- * same fixed message as the route codec; the offending value is never echoed.
+ * same predicate as the route codec; the messages differ since cs-p1-hardening C3
+ * ("filter contains …" vs "route contains …"). The offending value is never echoed.
  * Control characters are written as string escapes (eslint `no-control-regex`).
  */
 import { describe, expect, it } from "vitest";
