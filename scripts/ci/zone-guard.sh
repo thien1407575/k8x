@@ -42,7 +42,7 @@ mapfile -t ZONE_B < <(read_zone zone_b)
 # "0 file thay đổi".
 RAW_FILE="$(mktemp)"
 trap 'rm -f "$RAW_FILE"' EXIT
-git diff --no-renames --raw -z --no-abbrev "$BASE_REF"...HEAD > "$RAW_FILE"
+git diff --no-renames --raw -z --no-abbrev --ignore-submodules=none "$BASE_REF"...HEAD > "$RAW_FILE"
 mapfile -d '' -t RAW < "$RAW_FILE"
 
 CHANGED=(); SPECIAL=()
@@ -96,8 +96,12 @@ za=false; zb=false
 (( ${#hit_b[@]} )) && zb=true
 
 echo "zone-guard: branch=$HEAD_BRANCH base=$BASE_REF changed=${#CHANGED[@]} zoneA=${#hit_a[@]} zoneB=${#hit_b[@]}"
-for f in "${hit_a[@]}"; do echo "  [A] $f"; done
-for f in "${hit_b[@]}"; do echo "  [B] $f"; done
+# In ra log: escape xuống dòng (\n, \r) để tên file không tạo dòng log mới (vd "::error::"
+# của GitHub Actions). Phân loại vẫn dùng giá trị thô.
+show() { local s="${1//$'\n'/\\n}"; printf '%s' "${s//$'\r'/\\r}"; }
+
+for f in "${hit_a[@]}"; do echo "  [A] $(show "$f")"; done
+for f in "${hit_b[@]}"; do echo "  [B] $(show "$f")"; done
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   { echo "zone_a=$za"; echo "zone_b=$zb"; } >> "$GITHUB_OUTPUT"

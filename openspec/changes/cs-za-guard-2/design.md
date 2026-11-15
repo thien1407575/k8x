@@ -119,7 +119,6 @@ were also token- or substring-based where an exact allowlist is possible.
 - Unicode / 8.3 short-name case folding. This is theoretical, since zone matching is ASCII lower-case.
 - A Zone B crate's `build.rs` could rewrite Tauri inputs at build time.
 - Shell-level obfuscation (`ta''uri`, variables) is out of reach of text pins. The justfile and workflows are Zone A.
-- Section 1/3 findings for C-quoted names now print raw names, which could include control characters, in CI logs.
 
 ## 5. Threat model (mini)
 
@@ -133,3 +132,13 @@ were also token- or substring-based where an exact allowlist is possible.
 | `cargo tauri -v build`, `cargo +stable install`, `tauri-cli@x` | exact per-file line allowlist |
 | Escaped TOML key `"bui\u006cd"` | bare keys/headers only |
 | `generate_context` alias / `config_mut` | single-occurrence + banned identifiers |
+
+## 6. Post-review hardening (implementer, in `[green]` follow-up commit)
+
+- Raw names reach CI logs since M1, and a newline in a file name could start a GitHub Actions workflow command
+  (`::error::…`). Both scripts therefore print names and findings through `show()`, which escapes `\n` and `\r`.
+  Classification still uses the raw value. TAB and other control characters are printed unchanged.
+- `--ignore-submodules=none` is added to the zone-guard `--raw` call and the test-integrity name lists, so
+  `diff.ignoreSubmodules` / `submodule.*.ignore` cannot hide a gitlink.
+- A `zones.toml` comment records the symlink/gitlink and `P/` rules, which live in `zone-guard.sh`.
+- `justfile` `import` / `mod` of non-Zone-A `.just` files remains a follow-up.

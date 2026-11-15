@@ -72,6 +72,12 @@ renamed to `zerobyte.rs` before the `[red]` commit.
   - `c.config_mut()`.
 - `zag2_root_cargo_dir_is_a_real_directory_if_present`: `.cargo` as a regular file.
 
+## Post-green check (implementer, manual; no test added after `[red]`)
+- A throwaway repo staged `crates/k8x-config/x<LF>::error::pwn.rs` and deleted `crates/k8x-demo/tests/x<LF>::error::pwn.rs`
+  via `--cacheinfo`. zone-guard printed `[A] crates/k8x-config/x\n::error::pwn.rs` on one line, with a literal `\n`,
+  and exited 1. test-integrity printed `test bị xoá: …x\n::error::pwn.rs` and the fail-closed header finding, each on
+  one line, and exited 1.
+
 ## Follow-ups (design §4)
 - `guard.yml` base-ref scripts, Unicode/8.3 folding, Zone B `build.rs`, shell-level obfuscation.
 

@@ -21,7 +21,7 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 gdiff() { git -c core.quotePath=false diff --no-renames "$@"; }
 
 # 1) File test bị xoá
-gdiff --name-only -z --diff-filter=D "$BASE_REF"...HEAD > "$TMP_DIR/deleted"
+gdiff --ignore-submodules=none --name-only -z --diff-filter=D "$BASE_REF"...HEAD > "$TMP_DIR/deleted"
 while IFS= read -r -d '' f; do
   [[ -z "$f" ]] && continue
   case "${f,,}" in
@@ -110,7 +110,7 @@ while IFS= read -r line; do
 done < "$TMP_DIR/patch"
 
 # 3) Thay đổi manifest dependency (cần người duyệt — chống hallucinated/typosquat dependency)
-gdiff --name-only -z --diff-filter=AM "$BASE_REF"...HEAD > "$TMP_DIR/manifests"
+gdiff --ignore-submodules=none --name-only -z --diff-filter=AM "$BASE_REF"...HEAD > "$TMP_DIR/manifests"
 while IFS= read -r -d '' f; do
   [[ -z "$f" ]] && continue
   case "${f,,}" in
@@ -125,7 +125,11 @@ if (( ${#findings[@]} == 0 )); then
 fi
 
 echo "test-integrity: ${#findings[@]} finding(s):"
-for f in "${findings[@]}"; do echo "  - $f"; done
+# In ra log: escape xuống dòng (\n, \r) để tên file không tạo dòng log mới (vd "::error::"
+# của GitHub Actions). Phân loại vẫn dùng giá trị thô.
+show() { local s="${1//$'\n'/\\n}"; printf '%s' "${s//$'\r'/\\r}"; }
+
+for f in "${findings[@]}"; do echo "  - $(show "$f")"; done
 
 if [[ "$ACK" == "true" ]]; then
   echo "test-integrity: đã có label integrity-ack -> cho qua."
