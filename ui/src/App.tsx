@@ -129,7 +129,7 @@ import {
 import type { WhenContext } from "./lib/commands/when";
 import { buildKindIndex, parseGvrKey } from "./lib/discovery/kinds";
 import { resourceTargetOf } from "./lib/discovery/view";
-import { collectLabelSuggestions } from "./lib/filter/autocomplete";
+import { MAX_LABEL_SCAN_ROWS, collectLabelSuggestions } from "./lib/filter/autocomplete";
 import { EMPTY_FILTER, hasServerPart, isValidNamespace, needsLabels, type FilterAst } from "./lib/filter/parse";
 import {
   canonicalFilter,
@@ -2934,7 +2934,7 @@ export default function App() {
               getSuggestionSources={() => ({
                 namespaces: nsAvailable,
                 labels: needsLabels(appliedAst)
-                  ? collectLabelSuggestions(entries.map((e) => e.labels))
+                  ? collectLabelSuggestions(entries.slice(0, MAX_LABEL_SCAN_ROWS).map((e) => e.labels))
                   : null,
               })}
             />
