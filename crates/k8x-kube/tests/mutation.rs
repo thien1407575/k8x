@@ -903,7 +903,12 @@ async fn scale_merge_patches_the_scale_subresource() {
             "{}",
             s.content_type
         );
-        assert_eq!(body_json(s), json!({"spec": {"replicas": 5}}));
+        // cs-p1-hardening B1 (CS-12 L2): the prepared uid rides in the body
+        // (apiserver answers 409 for a same-name recreated object).
+        assert_eq!(
+            body_json(s),
+            json!({"metadata": {"uid": DEPLOY_UID}, "spec": {"replicas": 5}})
+        );
     }
 }
 
@@ -920,7 +925,10 @@ async fn scale_to_zero_is_allowed_and_reads_current_replicas() {
     )
     .await;
     assert_eq!(plan.current_replicas, Some(2));
-    assert_eq!(body_json(&fake.seen()[1]), json!({"spec": {"replicas": 0}}));
+    assert_eq!(
+        body_json(&fake.seen()[1]),
+        json!({"metadata": {"uid": DEPLOY_UID}, "spec": {"replicas": 0}})
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -965,8 +973,9 @@ async fn restart_strategic_merge_patches_the_template_annotation() {
         .as_str()
         .expect("timestamp string");
     assert!(is_rfc3339_utc_seconds(stamp), "{stamp}");
-    // Exactly one path in the patch: nothing else of the object is written.
-    assert_eq!(body.as_object().map(|o| o.len()), Some(1));
+    // cs-p1-hardening B1 (CS-12 L2): `metadata.uid` (prepared uid) + `spec` only.
+    assert_eq!(body["metadata"], json!({"uid": DEPLOY_UID}), "{body}");
+    assert_eq!(body.as_object().map(|o| o.len()), Some(2));
     assert_eq!(body["spec"].as_object().map(|o| o.len()), Some(1));
     // Execute sends byte-for-byte the reviewed body (same timestamp).
     assert_eq!(seen[2].body, seen[1].body);
@@ -1640,6 +1649,87 @@ async fn e2e_kind_mutation_delete_pod_and_uid_precondition() {
             "jsonpath={.data.v}"
         ]),
         "2"
+    );
+    cleanup(ns);
+}
+
+/// cs-p1-hardening B1 (CS-12 review L2): scale and restart tickets are bound
+/// to the uid read at prepare. The reviewed Deployment is deleted and
+/// recreated under the same name before execute => both executes are
+/// refused with Conflict (OBJECT_CHANGED_HINT path) and the NEW object is
+/// untouched. If the apiserver ignored `metadata.uid` on the scale
+/// subresource this test fails — the implementer must then STOP and
+/// escalate (design D-B1), never weaken it.
+#[tokio::test]
+async fn e2e_kind_mutation_scale_and_restart_uid_precondition() {
+    if !e2e() {
+        eprintln!("SKIP: needs K8X_E2E=1 (run via `just it \"-E 'test(e2e_kind_mutation)'\"`)");
+        return;
+    }
+    let ns = "k8x-e2e-mut-uid";
+    fresh_namespace(ns);
+    deployment_fixture(ns);
+    let conn = e2e_conn().await;
+    let target = gvr("apps", "v1", "deployments", Some(ns), "api");
+    let session = MutationSession::new();
+    let scale = session
+        .prepare(
+            &conn,
+            e2e_owner(),
+            &prep(target.clone(), MutationAction::Scale { replicas: 3 }),
+            MUTATION_TIMEOUT,
+        )
+        .await
+        .expect("prepare scale");
+    let restart = session
+        .prepare(
+            &conn,
+            e2e_owner(),
+            &prep(target.clone(), MutationAction::Restart),
+            MUTATION_TIMEOUT,
+        )
+        .await
+        .expect("prepare restart");
+    kubectl(&[
+        "-n",
+        ns,
+        "delete",
+        "deployment",
+        "api",
+        "--wait=true",
+        "--timeout=60s",
+    ]);
+    deployment_fixture(ns);
+    for plan in [&scale, &restart] {
+        let err = session
+            .execute(&conn, "main", &exec_req(&plan.confirm_id), MUTATION_TIMEOUT)
+            .await
+            .expect_err("uid binding must refuse a recreated object");
+        assert_eq!(k8s_parts(&err).0, K8sErrorCode::Conflict, "{err:?}");
+    }
+    assert_eq!(
+        kubectl(&[
+            "-n",
+            ns,
+            "get",
+            "deploy",
+            "api",
+            "-o",
+            "jsonpath={.spec.replicas}"
+        ]),
+        "1"
+    );
+    assert_eq!(
+        kubectl(&[
+            "-n",
+            ns,
+            "get",
+            "deploy",
+            "api",
+            "-o",
+            "jsonpath={.spec.template.metadata.annotations}"
+        ]),
+        ""
     );
     cleanup(ns);
 }
