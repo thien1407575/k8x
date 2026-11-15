@@ -19,7 +19,8 @@
  *     with `agentAllowed: false` (`workbench.switchContext`,
  *     `workbench.toggleTerminal` — CS-10a, `resource.shell` — CS-10b,
  *     `resource.portForward` — CS-11, `resource.editYaml` — CS-09,
- *     `resource.delete` / `resource.scale` / `resource.restart` — CS-12) are
+ *     `resource.delete` / `resource.scale` / `resource.restart` — CS-12,
+ *     `workbench.openSettings` — CS-07) are
  *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
  *     approval (CS-10b `resource.shell`, CS-11 `resource.portForward`,
@@ -72,6 +73,7 @@ export const COMMAND_IDS = [
   "resource.delete",
   "resource.scale",
   "resource.restart",
+  "workbench.openSettings",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -105,7 +107,9 @@ export type CommandDescriptor = {
    * adds `resource.portForward` (port-forward is never agent-reachable),
    * CS-09 adds `resource.editYaml` (apply is never agent-reachable) and
    * CS-12 adds `resource.delete` / `resource.scale` / `resource.restart`
-   * (cluster mutations are never agent-reachable).
+   * (cluster mutations are never agent-reachable). CS-07 adds
+   * `workbench.openSettings` (settings stay user-only — design D9,
+   * DECISIONS #38; no registry command writes settings).
    */
   agentAllowed: boolean;
   args: ArgsSchema;
@@ -490,6 +494,21 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     mutating: true,
     agentAllowed: false,
     args: TARGET_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-07 (design D9/§4.4): the Settings overlay — opens with Ctrl/Cmd+,
+    // (ui-shell §6.3 `settings.open`) or the palette, works disconnected.
+    // Not mutating, but never agent-reachable: settings stay user-only
+    // (DECISIONS #38; no registry command writes settings). Appended LAST
+    // (27th id — design §4.4).
+    id: "workbench.openSettings",
+    title: "Open Settings",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
     cliEquivalent: null,
   },
 ];

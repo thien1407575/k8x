@@ -50,6 +50,8 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { key: "mod+j", command: "workbench.togglePanel", when: "", handledBy: "global" },
   { key: "mod+shift+y", command: "workbench.toggleAuxBar", when: "", handledBy: "global" },
   { key: "mod+shift+m", command: "workbench.focusMain", when: "terminalFocus", handledBy: "global" },
+  // CS-07 (design §4.4): Settings overlay — ui-shell §6.3 `settings.open`.
+  { key: "mod+,", command: "workbench.openSettings", when: "", handledBy: "global" },
   { key: "/", command: "table.filter", when: "tableFocus", handledBy: "view" },
   { key: "escape", command: "table.filter.clear", when: "tableFocus", handledBy: "view" },
   { key: "r", command: "workbench.refresh", when: "tableFocus", handledBy: "view" },

@@ -62,6 +62,7 @@ import { type PodRowActions } from "./components/PodsTable";
 import PodsColumnsMenu from "./components/PodsColumnsMenu";
 import PodsUsageTable from "./components/PodsUsageTable";
 import ResourceTable from "./components/ResourceTable";
+import SettingsPanel from "./components/settings/SettingsPanel";
 import Breadcrumb from "./components/shell/Breadcrumb";
 import TabStrip from "./components/shell/TabStrip";
 import PodExecPicker, { type PodExecChoice } from "./components/terminal/PodExecPicker";
@@ -145,6 +146,16 @@ import { podManifestRef } from "./lib/manifest/manifest";
 import { actionsFor, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
 import {
+  defaultSnapshot,
+  getSettings,
+  onSettingsChanged,
+  resetSettings,
+  setSettings,
+  type SettingKey,
+  type SettingsPatch,
+  type SettingsSnapshot,
+} from "./lib/settings/settings";
+import {
   listPortForwards,
   startPortForward,
   stopPortForwardById,
@@ -215,6 +226,7 @@ import {
   parseExecTarget,
   type PodExecTarget,
 } from "./lib/terminal/podExec";
+import { applyTheme } from "./lib/theme/theme";
 
 /**
  * CS-06b-2c-1 (D-S3, security review L4): `view.showWorkloads` text when the
@@ -222,6 +234,20 @@ import {
  * the handler no longer claims success for a tab that never opened.
  */
 const TAB_NOT_OPENED_MESSAGE = "cannot open another tab — close or unpin one";
+
+/**
+ * CS-07 (design §4.3): the text of a failed settings write — the typed
+ * `IpcError.message` verbatim (paths/operations/keys only, never values).
+ * Settings errors are `config`/`invalid`; both carry a message. The fallback
+ * is unreachable for them and never echoes the thrown value.
+ */
+function settingsErrorMessage(err: unknown): string {
+  if (typeof err === "object" && err !== null && "message" in err) {
+    const message = (err as { message: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return "settings write failed";
+}
 
 /** Where an `IpcError` surfaced — selects the feature §6 wording row. */
 type Surface = "contexts" | "connect" | "pods";
@@ -236,6 +262,7 @@ type Surface = "contexts" | "connect" | "pods";
 type OverlayState =
   | { kind: "palette"; text: string; focus: FocusFacts; scope: PaletteScope | null; seq: number }
   | { kind: "cheatsheet"; ctx: WhenContext }
+  | { kind: "settings" }
   | null;
 
 /** The pod coordinates a resource command needs (validated args or a row). */
@@ -819,7 +846,63 @@ export default function App() {
   const [multi, dispatchMulti] = useReducer(multiReducer, undefined, initialMultiState);
   const [appliedAst, setAppliedAst] = useState<FilterAst>(EMPTY_FILTER);
   const [appliedText, setAppliedText] = useState("");
+  // CS-07 (design §4.3): the effective settings snapshot — Rust owns the
+  // file; the App applies it (theme / density / typed delete) and re-applies
+  // every `config-changed` broadcast. A failed load keeps the defaults.
+  const [settings, setSettingsSnapshot] = useState<SettingsSnapshot>(defaultSnapshot);
+  /** Last failed panel write (IpcError message, plain text); null = none. */
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  /** R6: transient statusbar notice after a failed density write (panel
+   *  closed) — the in-memory value stays applied for this session. */
+  const [settingsNotice, setSettingsNotice] = useState(false);
   const [density, setDensity] = useState<"compact" | "comfortable">("compact");
+
+  // CS-07: load once on mount + subscribe for the App lifetime (unlisten on
+  // unmount). A failed load keeps `defaultSnapshot()` — no error UI.
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    getSettings()
+      .then((snapshot) => {
+        if (active) setSettingsSnapshot(snapshot);
+      })
+      .catch(() => {
+        // keep defaults (design §4.3)
+      });
+    onSettingsChanged((snapshot) => {
+      if (active) setSettingsSnapshot(snapshot);
+    })
+      .then((stop) => {
+        if (active) unlisten = stop;
+        else stop();
+      })
+      .catch(() => {
+        // no broadcast channel — the mount load still applies
+      });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  // CS-07: theme follows the snapshot (`auto` keeps following the OS until
+  // the preference changes — applyTheme's cleanup removes the OS listener).
+  const themePreference = settings.values.workbenchTheme;
+  useEffect(() => applyTheme(themePreference), [themePreference]);
+
+  // CS-07: density follows every snapshot replacement (load, broadcast,
+  // successful write). A FAILED density write does not replace the snapshot,
+  // so the optimistic value stays applied for this session (R6).
+  useEffect(() => {
+    setDensity(settings.values.tableDensity);
+  }, [settings]);
+
+  // R6: the statusbar notice is transient (auto-clears; no toast system).
+  useEffect(() => {
+    if (!settingsNotice) return;
+    const timer = setTimeout(() => setSettingsNotice(false), 5000);
+    return () => clearTimeout(timer);
+  }, [settingsNotice]);
   const [watching, setWatching] = useState(false);
   /** 1 s tick — drives the "updated Xs ago" statusline and pod ages. */
   const [now, setNow] = useState(() => Date.now());
@@ -1326,6 +1409,57 @@ export default function App() {
     },
     [rememberFocusOwner],
   );
+
+  /**
+   * CS-07 (design §4.3, D10): open the Settings overlay — works with or
+   * without a cluster. Remembers the focus owner (restored by closeOverlay),
+   * clears a stale write error (ui-ux Q-U7) and re-fetches the file so a hand
+   * edit shows up (D12/B50); a failed re-fetch keeps the current snapshot.
+   */
+  const openSettings = useCallback(() => {
+    rememberFocusOwner();
+    setSettingsError(null);
+    setOverlay({ kind: "settings" });
+    getSettings()
+      .then((snapshot) => setSettingsSnapshot(snapshot))
+      .catch(() => {
+        // keep the current snapshot (design §4.3)
+      });
+  }, [rememberFocusOwner]);
+
+  /** Panel write: snapshot = result, error cleared; reject ⇒ message text. */
+  const onSettingsChange = useCallback((patch: SettingsPatch) => {
+    setSettings(patch)
+      .then((snapshot) => {
+        setSettingsSnapshot(snapshot);
+        setSettingsError(null);
+      })
+      .catch((err: unknown) => setSettingsError(settingsErrorMessage(err)));
+  }, []);
+
+  /** Panel reset: same success/error handling as a write. */
+  const onSettingsReset = useCallback((keys: SettingKey[]) => {
+    resetSettings(keys)
+      .then((snapshot) => {
+        setSettingsSnapshot(snapshot);
+        setSettingsError(null);
+      })
+      .catch((err: unknown) => setSettingsError(settingsErrorMessage(err)));
+  }, []);
+
+  /**
+   * CS-07 D13 + design-review R6: the pods Density button applies at once
+   * (optimistic), then persists `{tableDensity}`. A rejected write keeps the
+   * in-memory value for this session and shows the transient statusbar
+   * notice "Settings not saved" (the panel shows write errors when open).
+   */
+  const toggleDensity = useCallback(() => {
+    const next = density === "compact" ? "comfortable" : "compact";
+    setDensity(next);
+    setSettings({ tableDensity: next })
+      .then((snapshot) => setSettingsSnapshot(snapshot))
+      .catch(() => setSettingsNotice(true));
+  }, [density]);
 
   /** Focus facts for a palette opened by a command: the keyboard dispatch's
    *  captured context, or the live focus for palette/menu/agent sources. */
@@ -2306,6 +2440,12 @@ export default function App() {
       openCheatSheet(lastCtxRef.current);
       return { ok: true };
     },
+    // CS-07 (design §4.4): Ctrl/Cmd+, / palette — never agent-reachable
+    // (the registry refuses `agent` before this runs; agentAllowed:false).
+    "workbench.openSettings": () => {
+      openSettings();
+      return { ok: true };
+    },
     "workbench.navigateBack": () => {
       dispatchShell({ type: "navigateBack" });
       return { ok: true };
@@ -2706,7 +2846,7 @@ export default function App() {
             data-testid="density-toggle"
             aria-pressed={density === "comfortable"}
             className="ml-auto rounded border border-border px-2 py-0.5 hover:text-accent"
-            onClick={() => setDensity((d) => (d === "compact" ? "comfortable" : "compact"))}
+            onClick={toggleDensity}
           >
             Density
           </button>
@@ -3489,6 +3629,16 @@ export default function App() {
         />
         {forwardInfos.length > 0 && <span className="text-border2">|</span>}
         <span>{info !== null ? `k8x ${info.version}` : "k8x"}</span>
+        {/* CS-07 design-review R6: a density write failed while the panel
+            was closed — transient notice; the value stays applied. */}
+        {settingsNotice && (
+          <>
+            <span className="text-border2">|</span>
+            <span data-testid="settings-not-saved" role="status" className="text-warn">
+              Settings not saved
+            </span>
+          </>
+        )}
         {mock && (
           <>
             <span className="text-border2">|</span>
@@ -3681,6 +3831,18 @@ export default function App() {
           onClose={closeOverlay}
         />
       )}
+      {/* CS-07 (design §4.3, D10): the Settings overlay — inline, modal,
+          last in the root like the cheat-sheet (ui-ux §1, R5). Works
+          disconnected; the snapshot is the single source of truth. */}
+      {overlay?.kind === "settings" && (
+        <SettingsPanel
+          snapshot={settings}
+          onChange={onSettingsChange}
+          onReset={onSettingsReset}
+          onClose={closeOverlay}
+          error={settingsError}
+        />
+      )}
 
       {/* CS-10b-2 (ui-ux §2.1/§2.8/§4): the exec picker — a NON-modal popover
           through a portal, anchored to its trigger; no UI while containers
@@ -3790,8 +3952,9 @@ export default function App() {
           contextName={mutationFlow.contextName}
           target={mutationFlow.target}
           kind={mutationFlow.kind}
-          // TODO(CS-07): wire to setting confirm.typedDelete (DECISIONS #40)
-          typedDeleteConfirm={true}
+          // CS-07 (DECISIONS #40 (2)): the live setting — force delete is
+          // always typed, whatever this says (MutationDialog, CS-12).
+          typedDeleteConfirm={settings.values.confirmTypedDelete}
           onClose={() => setMutationFlow(null)}
         />
       )}
