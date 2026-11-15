@@ -1,0 +1,23 @@
+EVD-cs-za-hardening-1 - acceptance runs (text log)
+
+Host: Windows 11 (win32), just 1.59.0. Env: CARGO_TARGET_DIR=k8x-wt/.cargo-target CARGO_BUILD_JOBS=4.
+Implementer: claude-code / claude-opus-5-5 (DECISIONS #41, Zone A).
+
+== za-14 (packaging) ==
+
+[red] before any za-14 edit (branch at 840f249):
+  cargo nextest run -p k8x-core --locked --no-fail-fast -E 'binary(packaging)'
+  Summary: 37 tests run: 33 passed, 4 failed
+    FAIL bundle_targets_are_explicit_installer_formats
+    FAIL za14_every_tauri_build_names_allowed_bundles
+    FAIL za14_tauri_recipes_enforce_the_cli_version
+    FAIL za14_zone_a_and_codeowners_cover_every_tauri_config_input
+  (matches the planner's red record in tasks.md)
+
+[green] after za-14 (zones.toml, .github/CODEOWNERS, tauri.conf.json, justfile, 03-security.md):
+  cargo nextest run -p k8x-core --locked --no-fail-fast -E 'binary(packaging)'
+  Summary: 37 tests run: 37 passed, 0 skipped
+
+justfile parse check: `just -n bundle` on Windows selects the [windows] recipe:
+  test "$(cargo tauri --version)" = "tauri-cli 2.12.4"
+  cd crates/k8x-app && cargo tauri build --bundles nsis,msi -- --locked

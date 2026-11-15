@@ -1,0 +1,75 @@
+EVD-cs-za-hardening-2 - `just bundle` / `just icons` CLI version gate on Windows (text log)
+
+Host: Windows 11, just 1.59.0, repo shell bash -euo pipefail.
+Pinned CLI: tauri-cli 2.12.4 in k8x-wt/.tools/tauri-cli/bin (outside the repo; maintainer-approved for CS-14).
+A mismatching CLI was not exercised: cargo only resolves `cargo-tauri.exe` as an external subcommand, so a fake
+version needs another binary; the absent-CLI case takes the same `test` failure path (empty substitution != pinned
+string). `just icons` was not run with the pinned CLI (it would regenerate the pinned icon set).
+
+---- Case 1: no tauri-cli on PATH -> both recipes stop at the version check, nothing built ----
+$ cargo tauri --version   # no tauri-cli on PATH
+error: no such command: `tauri`
+
+help: a command with a similar name exists: `miri`
+
+help: view all installed commands with `cargo --list`
+help: find a package to install `tauri` with `cargo search cargo-tauri`
+$ just bundle
+test "$(cargo tauri --version)" = "tauri-cli 2.12.4"
+error: no such command: `tauri`
+
+help: a command with a similar name exists: `miri`
+
+help: view all installed commands with `cargo --list`
+help: find a package to install `tauri` with `cargo search cargo-tauri`
+error: recipe `bundle` failed on line 70 with exit code 1
+exit=1
+$ just icons
+test "$(cargo tauri --version)" = "tauri-cli 2.12.4"
+error: no such command: `tauri`
+
+help: a command with a similar name exists: `miri`
+
+help: view all installed commands with `cargo --list`
+help: find a package to install `tauri` with `cargo search cargo-tauri`
+error: recipe `icons` failed on line 63 with exit code 1
+exit=1
+
+---- Case 2: pinned tauri-cli 2.12.4 prepended to PATH -> check passes, build runs with --bundles nsis,msi ----
+(stopped by `timeout 90` during the release compile; ANSI colours stripped; compile lines elided)
+$ cargo tauri --version   # pinned CLI prepended to PATH
+tauri-cli 2.12.4
+$ timeout 90 just bundle
+test "$(cargo tauri --version)" = "tauri-cli 2.12.4"
+cd crates/k8x-app && cargo tauri build --bundles nsis,msi -- --locked
+        Info `tauri-build` dependency has workspace inheritance enabled. The features array won't be automatically rewritten. Expected features: []
+        Info `tauri` dependency has workspace inheritance enabled. The features array won't be automatically rewritten. Expected features: []
+        Info Looking up installed tauri packages to check mismatched versions...
+     Running beforeBuildCommand `pnpm build`
+$ vite build
+vite v7.3.7 building client environment for production...
+transforming...
+✓ 136 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.40 kB │ gzip:   0.27 kB
+dist/assets/index-C3oz_XDJ.css   31.97 kB │ gzip:   7.15 kB
+dist/assets/index-l1WDuN6E.js   922.36 kB │ gzip: 261.05 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 2.87s
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   ... (further Compiling lines elided)
+error: recipe `bundle` failed on line 71 with exit code 143
+exit=124 (124 = stopped by timeout after bundling started)
+error: could not compile `brotli` (lib)
+
+Caused by:
+  process didn't exit successfully: rustc ... (exit code: 143)  [killed by timeout; full rustc command line elided]
+warning: build failed, waiting for other jobs to finish...
+       Error failed to build app: failed to build app

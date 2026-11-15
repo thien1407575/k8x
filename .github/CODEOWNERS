@@ -17,6 +17,11 @@
 /crates/k8x-mcp/src/http/             @thien1407575
 /crates/k8x-app/capabilities/         @thien1407575
 /crates/k8x-app/tauri.conf.json       @thien1407575
+/crates/k8x-app/tauri*                @thien1407575
+/crates/k8x-app/Tauri*                @thien1407575
+/crates/k8x-app/build.rs              @thien1407575
+/crates/k8x-app/Cargo.toml            @thien1407575
+.cargo/                               @thien1407575
 /crates/k8x-plugin-host/src/broker/   @thien1407575
 /crates/k8x-term/src/sensitive/       @thien1407575
 *redact*                              @thien1407575

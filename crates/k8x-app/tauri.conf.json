@@ -27,7 +27,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi", "app", "dmg", "deb", "rpm", "appimage"],
+    "targets": ["nsis", "msi", "app", "dmg", "deb", "rpm"],
     "category": "DeveloperTool",
     "shortDescription": "Kubernetes IDE",
     "longDescription": "k8x — cross-platform desktop IDE for managing Kubernetes clusters, AI-agent native (MCP + ACP).",
