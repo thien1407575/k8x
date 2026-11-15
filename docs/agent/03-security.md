@@ -6,7 +6,7 @@
 
 | Zone | Who | Summary |
 |---|---|---|
-| **A — red** | Claude Opus/human only (Sonnet only if `design.md` assigns it). Cheap models MUST NOT edit. | auth, kubeconfig, policy/approval, store (keychain/audit), `k8x-config` (settings engine), MCP HTTP, redaction, plugin Capability Broker (`k8x-plugin-host/src/broker`), terminal SensitiveDetector (`k8x-term/src/sensitive`), Tauri capabilities + `tauri.conf.json`, CI/`.github`, guard scripts, all agent-config & instruction files (`AGENTS.md`, `CLAUDE.md`, `docs/agent/**`, `docs/vi/PRINCIPLES.md`, `opencode.json`, `.claude/**`, `.opencode/**`, `.mcp.json`, `.pr_agent.toml`), `zones.toml`, `deny.toml`, `rust-toolchain.toml`, `SECURITY.md` |
+| **A — red** | Claude Opus/human writes; Claude Fable 5.2 security-reviews (DECISIONS #41). Sonnet and cheap models (OpenCode) MUST NOT edit. | auth, kubeconfig, policy/approval, store (keychain/audit), `k8x-config` (settings engine), MCP HTTP, redaction, plugin Capability Broker (`k8x-plugin-host/src/broker`), terminal SensitiveDetector (`k8x-term/src/sensitive`), Tauri capabilities + `tauri.conf.json`, CI/`.github`, guard scripts, all agent-config & instruction files (`AGENTS.md`, `CLAUDE.md`, `docs/agent/**`, `docs/vi/PRINCIPLES.md`, `opencode.json`, `.claude/**`, `.opencode/**`, `.mcp.json`, `.pr_agent.toml`), `zones.toml`, `deny.toml`, `rust-toolchain.toml`, `SECURITY.md` |
 | **B — yellow** | Cheap models on frozen interfaces; Claude if hard | rest of `crates/*` (core, kube, registry, agent, mcp, acp, helm, metrics, intent, term, plugin-host), `k8x-app/src`, dependency manifests (`Cargo.toml/lock`, `ui/package.json`, lockfile) |
 | **C — green** | Cheap models | `ui/**` (except untrusted-content render paths), `k8x-cli` output, `xtask/`, docs, tests, i18n |
 
