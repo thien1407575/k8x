@@ -3994,8 +3994,12 @@ export default function App() {
           inline, modal (aria-modal + dim backdrop), above the port-forward
           layer. Nothing mutates before the dry-run + typed confirm; the
           window's cluster/context are shown as text. `key` remounts per flow.
-          No onDone: the Inspector keeps showing the (terminating) pod. */}
-      {mutationFlow !== null && (
+          No onDone: the Inspector keeps showing the (terminating) pod.
+          cs-p1-hardening C2 (design D-C2): render-time cluster guard — the
+          dialog is mounted ONLY while the window still shows the flow's
+          cluster, so a disconnect / context switch removes it in the SAME
+          committed render (the close effect below still clears the flow). */}
+      {mutationFlow !== null && pinned?.id === mutationFlow.clusterId && (
         <MutationDialog
           key={`${mutationFlow.clusterId}:${mutationFlow.kind}:${mutationFlow.target.namespace ?? ""}:${mutationFlow.target.name}`}
           clusterId={mutationFlow.clusterId}
