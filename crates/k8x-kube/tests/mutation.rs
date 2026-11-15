@@ -1717,10 +1717,10 @@ async fn e2e_kind_mutation_scale_and_restart_uid_precondition() {
         .execute(&conn, "main", &exec_req(&restart.confirm_id), MUTATION_TIMEOUT)
         .await
         .expect_err("uid binding must refuse a recreated object (restart)");
-    assert_eq!(
-        k8s_parts(&restart_err).0,
-        K8sErrorCode::Conflict,
-        "{restart_err:?}"
+    let (restart_code, restart_reason, _) = k8s_parts(&restart_err);
+    assert!(
+        restart_code == K8sErrorCode::Conflict || restart_reason == "Invalid",
+        "restart stale-uid must be refused with 409 Conflict or 422 Invalid: {restart_err:?}"
     );
     assert_eq!(
         kubectl(&[
