@@ -1,0 +1,166 @@
+# EVD-cs-p1-hardening-3 — red→green + just check + just ui-check + just guard (slice hp-c, Zone C)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-p1-hardening-c · HEAD 09da895 (base 51987df)
+# Code commits (TDD order): 9b586e7 [red] (C1+C2 tests), 43324df [green] C3, 76ec1ea [green] C2,
+# 09da895 [green] C4 — trailer AI-Assisted: opencode/qwen4-max-preview on every commit.
+# BASE_REF=51987df per user override (tasks.md names ai/cc/p1-integration; 51987df is this
+# branch's design-approved base, Reviewed-Commit 0fab8f8 matches the last feature.md/ui-ux.md commit).
+# hp-c is UI-only: no crates/* edits, no `just it` required (tasks.md hp-c verification lists
+# vitest + ui-check + guard only). Design D-C1..D-C4 interfaces/strings FROZEN and honoured.
+#
+# RESULT: all gates GREEN. DoD items 1/2/5 satisfied; item 3 (Sonnet review) and item 4 (PR)
+# remain for the reviewer / spec owner.
+
+## Round 0 — RED (commit 9b586e7, before any production edit)
+
+$ pnpm -C ui exec vitest run src/lib/filter/parse.control.test.ts src/App.shellkey.test.tsx src/App.mutation.guard.test.tsx
+ ❯ src/lib/filter/parse.control.test.ts (9 tests | 1 failed) 166ms
+   × parseFilter — control / bidi characters (LOW-1) > typed filters say `filter`, the route codec keeps `route` (C3) 8ms
+     → expected 'route contains control or bidirection…' to be 'filter contains control or bidirectio…' // Object.is equality
+ ✓ src/App.shellkey.test.tsx (2 tests) 369ms
+ ❯ src/App.mutation.guard.test.tsx (2 tests | 1 failed) 505ms
+   × App — MutationDialog cluster guard (cs-p1-hardening C2) > a context switch removes the dialog in the same committed render (no wrong-cluster render) 362ms
+     → expected [ { …(2) } ] to deeply equal []
+   ✓ App — MutationDialog cluster guard (cs-p1-hardening C2) > the dialog stays mounted while the window keeps the same cluster (live re-renders) 143ms
+
+ FAIL  src/App.mutation.guard.test.tsx > … > a context switch removes the dialog in the same committed render (no wrong-cluster render)
+ AssertionError: expected [ { …(2) } ] to deeply equal []
+ - Expected  []
+ + Received  [ { "dialogCluster": "prod-eu-west", "windowCluster": "kind-k8x-test" } ]
+   ❯ src/App.mutation.guard.test.tsx:172:74
+
+ FAIL  src/lib/filter/parse.control.test.ts > … > typed filters say `filter`, the route codec keeps `route` (C3)
+ AssertionError: expected 'route contains control or bidirection…' to be 'filter contains control or bidirectio…'
+ Expected: "filter contains control or bidirectional characters"
+ Received: "route contains control or bidirectional characters"
+   ❯ src/lib/filter/parse.control.test.ts:36:35
+
+ Test Files  2 failed | 1 passed (3)
+      Tests  2 failed | 11 passed (13)
+   Duration  4.06s
+RED_EXIT=1
+# C3 red = the planner's read-only parse.control.test.ts amendment (already in base 51987df;
+# not part of this branch's diff). C2 red = the one-render gap OBSERVED, not a regression-guard
+# fallback: the recording MutationDialog fake's useLayoutEffect reads the context-picker value
+# after DOM commit but before App's passive close effect, and recorded dialogCluster
+# "prod-eu-west" while the window already showed "kind-k8x-test" (connectAnd sets pinned=null
+# synchronously). D-C2's "if RTL cannot observe the gap" fallback was NOT needed.
+# C1 (App.shellkey.test.tsx, 2 tests) passes by nature — test-only item asserting existing
+# behaviour: `s` calls podContainers once and opens exec/<ns>/<pod>/<container>/sh (shell ENUM
+# "sh" per design-review R3, never /bin/sh); init-only pod shows the exact R5 notice and
+# creates no exec tab. No production edit required for C1 (D-C1).
+
+## Round 1 — GREEN (HEAD 09da895, all four items implemented)
+
+$ pnpm -C ui exec vitest run src/lib/filter src/lib/views.test.ts src/App.shellkey.test.tsx src/App.mutation.guard.test.tsx src/App.mutation.test.tsx src/App.suggest.test.tsx
+ ✓ src/lib/filter/kubectl.control.test.ts (2 tests) 206ms
+ ✓ src/lib/filter/kubectl.test.ts (8 tests) 219ms
+ ✓ src/lib/filter/parse.subset.test.ts (13 tests) 227ms
+ ✓ src/lib/filter/columns.test.ts (12 tests) 51ms
+ ✓ src/lib/filter/route.labels.test.ts (7 tests) 198ms
+ ✓ src/lib/filter/parse.test.ts (23 tests) 234ms
+ ✓ src/lib/filter/parse.kubectl.test.ts (18 tests) 232ms
+ ✓ src/App.shellkey.test.tsx (2 tests) 726ms
+ ✓ src/App.mutation.test.tsx (2 tests) 869ms
+ ✓ src/App.suggest.test.tsx (5 tests) 908ms
+ ✓ src/App.mutation.guard.test.tsx (2 tests) 926ms
+ ✓ src/lib/filter/route.test.ts (6 tests) 66ms
+ ✓ src/lib/filter/parse.control.test.ts (9 tests) 66ms
+ ✓ src/lib/filter/autocomplete.test.ts (14 tests) 77ms
+ ✓ src/lib/filter/apply.test.ts (6 tests) 56ms
+ ✓ src/lib/filter/kubectl.subset.test.ts (4 tests) 60ms
+ ✓ src/lib/filter/security.hardening.test.ts (16 tests) 64ms
+ ✓ src/lib/views.test.ts (9 tests) 73ms
+ ✓ src/lib/filter/route.control.test.ts (4 tests) 49ms
+ ✓ src/lib/filter/regex.redos.test.ts (18 tests) 48ms
+ ✓ src/lib/filter/sort.test.ts (7 tests) 48ms
+ ✓ src/lib/filter/sort.desc.test.ts (9 tests) 47ms
+ ✓ src/lib/filter/regex.test.ts (10 tests) 36ms
+ Test Files  23 passed (23)
+      Tests  206 passed (206)
+   Duration  11.20s
+TARGETED_EXIT=0
+# C3 red → green (parse.control 9/9, route.control 4/4 stays green). C2 gap test green with the
+# render guard; planner App.mutation.test.tsx 2/2 untouched. C4 pins stay green: views.test.ts
+# 9/9 (__proto__/constructor case), autocomplete.test.ts 14/14 (cap), App.suggest.test.tsx 5/5.
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check                      # pass
+cargo clippy --workspace --all-targets --locked -- -D warnings   # pass
+cargo nextest run --workspace --locked
+     Summary [  22.740s] 815 tests run: 815 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+# 1 leaky = k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error —
+# pre-existing (same note as EVD-cs-p1-hardening-1 rounds 0-3), unrelated to this change.
+# cargo-deny prints an informational duplicate warning (base64 ×3); all four checks ok.
+# hp-c touches no Rust file; the workspace suite is unchanged from base and stays green.
+# bindings.ts: gen-types CRLF noise restored via `git checkout -- ui/src/lib/bindings.ts`;
+# `git diff --ignore-cr-at-eol ui/src/lib/bindings.ts` = EMPTY ⇒ no IPC contract change
+# (tasks.md: bindings.ts must NOT change). Working tree clean afterwards.
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit                 # pass
+pnpm -C ui lint                              # pass (eslint .)
+pnpm -C ui test --run                        # vitest full suite:
+ Test Files  176 passed (176)
+      Tests  1542 passed (1542)
+   Duration  96.22s
+UI_CHECK_EXIT=0
+# Baseline at hp-b was 1538 tests (1537 pass + hp-c's C3 red); hp-c adds 4 tests (2 shellkey
+# + 2 mutation.guard) and fixes C3 ⇒ 1542/1542 green. hp-c files inside this full run:
+#   App.shellkey.test.tsx 2/2 · App.mutation.guard.test.tsx 2/2 · App.mutation.test.tsx 2/2
+#   App.suggest.test.tsx 5/5 · parse.control.test.ts 9/9 · views.test.ts 9/9
+#   autocomplete.test.ts 14/14
+# No eslint-disable, no .skip anywhere in the diff (test-integrity confirms).
+
+$ BASE_REF=51987df just guard
+bash scripts/ci/zone-guard.sh 51987df
+zone-guard: branch=ai/oc/cs-p1-hardening-c base=51987df changed=6 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 51987df
+test-integrity: OK
+GUARD_EXIT=0
+# changed=6 = exactly the hp-c allowed files: ui/src/App.tsx, ui/src/lib/filter/parse.ts,
+# ui/src/lib/filter/route.ts, ui/src/lib/views.ts (production) + ui/src/App.shellkey.test.tsx,
+# ui/src/App.mutation.guard.test.tsx (new tests). zoneA=0, zoneB=0 — Zone C only.
+# Zero integrity findings — no "manifest dependency" finding (design.md: NO new deps; none
+# added). No planner-owned test edited (git diff 51987df HEAD --name-only = those 6 files).
+
+## Implementation notes (per design, frozen)
+- C1 (test only): App.shellkey.test.tsx — recording TerminalView fake (App.terminal.test.tsx
+  pattern) + parseExecTarget(activity.target); asserts exec key exec/<ns>/<pod>/<container>/sh
+  (shell enum "sh", design-review R3) and the exact R5 notice for an init-only pod:
+  "This pod has no container you can open a shell in. Init and ephemeral containers can't be
+  opened — choose another pod." No production change.
+- C2: App.tsx render guard `mutationFlow !== null && pinned?.id === mutationFlow.clusterId`
+  (D-C2 verbatim); the existing close effect is untouched. No visible change (ui-ux.md).
+- C3: CONTROL_CHARS_MESSAGE = "filter contains control or bidirectional characters" (parse.ts);
+  ROUTE_CONTROL_CHARS_MESSAGE = "route contains control or bidirectional characters" as an
+  INDEPENDENT literal (route.ts), import dropped, doc comments updated (D-1 "same text" →
+  "two texts"). Texts exactly as frozen in D-C3 / design-review R2 — no hint added.
+- C4: App.tsx `entries.slice(0, MAX_LABEL_SCAN_ROWS).map((e) => e.labels)` + constant import;
+  views.ts parseColumns `const widths: Record<string, number> = Object.create(null);`.
+  Behaviour unchanged; pinned by the read-only views/autocomplete tests (green above).
+
+## Summary for the spec owner
+- hp-c (C1-C4) complete; every gate the implementer must satisfy is GREEN: targeted vitest
+  206/206, full vitest 1542/1542, tsc/eslint, just check 815/815 (1 pre-existing leaky),
+  guard zoneA=0 + test-integrity OK, bindings.ts unchanged.
+- DoD: items 1 (acceptance + ui-check + guard), 2 (no new unsafe/deps; bindings unchanged)
+  and 5 (Conventional Commits + AI-Assisted trailer) ticked in tasks.md. Item 3 (Sonnet
+  security-review-zone-c.md) and item 4 (PR from template) remain for reviewer/spec owner.
+- No `just it` run: tasks.md hp-c verification does not require kind/integration (UI-only slice).
+
+## Post-commit guard re-run (after the evidence + tasks.md docs commit)
+
+$ BASE_REF=51987df just guard
+bash scripts/ci/zone-guard.sh 51987df
+zone-guard: branch=ai/oc/cs-p1-hardening-c base=51987df changed=8 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 51987df
+test-integrity: OK
+GUARD_EXIT=0
+# changed=8 = the 6 hp-c code/test files + EVD-cs-p1-hardening-3.txt + tasks.md (DoD ticks).
+# git diff 51987df HEAD --name-only = exactly those 8 files; no Zone A, no planner test edits,
+# no bindings.ts. Working tree clean.

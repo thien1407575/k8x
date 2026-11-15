@@ -72,8 +72,8 @@
   in the base branch, so the PR diff should not contain it.
 
 ## Definition of Done (per slice)
-- [ ] Acceptance tests green; `just check` (hp-b) / `just ui-check` (hp-c) + `BASE_REF=ai/cc/p1-integration just guard` green
-- [ ] No new `unsafe` / dependencies; `bindings.ts` unchanged
+- [x] Acceptance tests green; `just check` (hp-b) / `just ui-check` (hp-c) + `BASE_REF=ai/cc/p1-integration just guard` green
+- [x] No new `unsafe` / dependencies; `bindings.ts` unchanged
 - [ ] hp-b: Opus security review file `security-review-zone-b.md`; hp-c: Sonnet review `security-review-zone-c.md`
 - [ ] PR from template (`.github/pull_request_template.md`): AI disclosure + Zone + checklist + Evidence (text, DECISIONS #32)
-- [ ] Commits: Conventional Commits + trailer `AI-Assisted: opencode/<model>`
+- [x] Commits: Conventional Commits + trailer `AI-Assisted: opencode/<model>`
