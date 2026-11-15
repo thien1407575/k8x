@@ -1798,3 +1798,218 @@ fn zag_generate_context_is_called_without_arguments() {
     }
     assert_eq!(calls, 1, "exactly one tauri::generate_context!() call");
 }
+
+// ---------------------------------------------------------------------------
+// cs-za-guard-2 — Fable 5.2 review of cs-za-guard (L1–L3, M2 pin, Info)
+// (openspec/changes/cs-za-guard-2/design.md §3). Zone A, planner-owned, READ-ONLY.
+//
+// RED until cs-za-guard-2 lands:
+//   zag2_zone_a_and_codeowners_cover_justfiles_gitattributes_gitmodules
+// PIN (green now; mutation-checked by the planner, tasks.md): everything else.
+// ---------------------------------------------------------------------------
+
+/// New `[zone_a]` globs (Info + M2/M3: attributes change how the guards read diffs).
+const ZAG2_ZONE_A_GLOBS: [&str; 6] = [
+    ".justfile",
+    "*/justfile",
+    "*/.justfile",
+    ".gitattributes",
+    "*/.gitattributes",
+    ".gitmodules",
+];
+
+/// Matching `.github/CODEOWNERS` patterns (unanchored = any depth).
+const ZAG2_CODEOWNERS: [&str; 4] = ["justfile", ".justfile", ".gitattributes", "/.gitmodules"];
+
+/// Exact (trimmed) lines allowed to mention Tauri, `binstall`, or
+/// `cargo … install`, per file (L1). Anything else — `cargo tauri -v build`,
+/// `cargo +stable install`, `tauri-cli@x`, `--config` on an install line — needs
+/// a Zone A change to this list.
+fn zag2_allowed_lines(file: &str) -> &'static [&'static str] {
+    match file {
+        "justfile" => &[
+            "cargo install --locked cargo-nextest cargo-deny rust-analyzer-mcp rust-docs-mcp",
+            r#"test "$(cargo tauri --version)" = "tauri-cli 2.12.4""#,
+            "cd crates/k8x-app && cargo tauri icon icons/source/k8x.svg -o icons",
+            "cd crates/k8x-app && cargo tauri build --bundles nsis,msi -- --locked",
+            "cd crates/k8x-app && cargo tauri build --bundles app,dmg -- --locked",
+            "cd crates/k8x-app && cargo tauri build --bundles deb,rpm -- --locked",
+        ],
+        "build-check.yml" => &[
+            "- name: Tauri system deps (Linux)",
+            "- run: cargo install tauri-cli --version =2.12.4 --locked",
+            "- name: cargo tauri build (debug)",
+            r#"run: cargo tauri build --debug --bundles "$BUNDLES" -- --locked"#,
+        ],
+        "ci.yml" => &["- name: Tauri system deps (WebKitGTK)"],
+        "build.rs" => &["tauri_build::build()"],
+        _ => &[],
+    }
+}
+
+fn zag2_is_sensitive_line(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    l.contains("tauri") || l.contains("binstall") || (l.contains("cargo") && l.contains("install"))
+}
+
+// ---- Info: justfiles / .gitattributes / .gitmodules -------------------------
+
+#[test]
+fn zag2_zone_a_and_codeowners_cover_justfiles_gitattributes_gitmodules() {
+    let zone_a = zone_a_patterns();
+    for glob in ZAG2_ZONE_A_GLOBS {
+        assert!(
+            zone_a.iter().any(|p| p == glob),
+            "zones.toml [zone_a] must list \"{glob}\" (cs-za-guard-2)"
+        );
+    }
+    let owners = read_text(&repo_root().join(".github").join("CODEOWNERS"));
+    let patterns: Vec<&str> = owners
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    for p in ZAG2_CODEOWNERS {
+        assert!(
+            patterns.contains(&p),
+            ".github/CODEOWNERS must list `{p}` (must mirror zones.toml [zone_a])"
+        );
+    }
+}
+
+// ---- M2: the root .cargo, if any, is a real directory -----------------------
+
+#[test]
+fn zag2_root_cargo_dir_is_a_real_directory_if_present() {
+    let p = repo_root().join(".cargo");
+    if let Ok(md) = fs::symlink_metadata(&p) {
+        let ft = md.file_type();
+        assert!(
+            ft.is_dir() && !ft.is_symlink(),
+            ".cargo at the repo root must be a real directory (not a symlink/junction/file)"
+        );
+    }
+}
+
+// ---- L1: exact command-line allowlist ---------------------------------------
+
+#[test]
+fn zag2_tauri_and_cargo_install_lines_are_allowlisted_exactly() {
+    let mut sources: Vec<(String, String)> = vec![("justfile".to_string(), justfile_text())];
+    for p in workflow_files() {
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        sources.push((name, read_text(&p)));
+    }
+    sources.push(("build.rs".to_string(), read_text(&app_dir().join("build.rs"))));
+    for name in ["config", "config.toml"] {
+        let p = repo_root().join(".cargo").join(name);
+        if p.is_file() {
+            sources.push((format!(".cargo/{name}"), read_text(&p)));
+        }
+    }
+    for (file, text) in &sources {
+        let allowed = zag2_allowed_lines(file);
+        let mut seen = vec![false; allowed.len()];
+        for line in yaml_code_lines(text) {
+            if !zag2_is_sensitive_line(line) {
+                continue;
+            }
+            let t = line.trim();
+            let pos = allowed.iter().position(|a| *a == t);
+            assert!(
+                pos.is_some(),
+                "{file}: `{t}` is not an allowlisted Tauri / cargo install line (needs a Zone A change)"
+            );
+            if let Some(i) = pos {
+                seen[i] = true;
+            }
+        }
+        for (i, a) in allowed.iter().enumerate() {
+            assert!(seen[i], "{file}: allowlisted line no longer present: `{a}`");
+        }
+    }
+}
+
+// ---- L2: app manifest keys and headers are bare ------------------------------
+
+#[test]
+fn zag2_app_manifest_keys_and_headers_are_bare() {
+    let manifest = read_text(&app_dir().join("Cargo.toml"));
+    let bare = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    let mut seen_header = false;
+    for line in manifest.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        if t.starts_with('[') {
+            let name = t.trim_start_matches('[').split(']').next().unwrap_or("").trim();
+            assert!(
+                bare(name),
+                "crates/k8x-app/Cargo.toml: header `{t}` must be bare (no quotes/escapes)"
+            );
+            seen_header = true;
+            continue;
+        }
+        let Some((key, _)) = t.split_once('=') else {
+            continue;
+        };
+        assert!(
+            seen_header,
+            "crates/k8x-app/Cargo.toml: no root-level keys before the first header: {t}"
+        );
+        assert!(
+            bare(key.trim()),
+            "crates/k8x-app/Cargo.toml: key `{}` must be bare (no quotes/escapes)",
+            key.trim()
+        );
+    }
+}
+
+// ---- L3: no way around the default Tauri context -----------------------------
+
+#[test]
+fn zag2_generate_context_cannot_be_aliased_or_rewritten() {
+    let mut idents = 0;
+    let mut stack = vec![app_dir().join("src")];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect("src dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = read_text(&path);
+            for banned in ["config_mut", "tauri_build_context", "set_config"] {
+                assert!(
+                    !text.contains(banned),
+                    "{}: `{banned}` could replace the reviewed Tauri config",
+                    path.display()
+                );
+            }
+            for (idx, _) in text.match_indices("generate_context") {
+                idents += 1;
+                assert!(
+                    text[..idx].ends_with("tauri::")
+                        && text[idx + "generate_context".len()..].starts_with("!()"),
+                    "{}: `generate_context` may only appear as `tauri::generate_context!()`",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert_eq!(
+        idents, 1,
+        "`generate_context` appears exactly once in crates/k8x-app/src"
+    );
+}
