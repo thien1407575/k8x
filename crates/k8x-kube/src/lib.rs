@@ -22,7 +22,7 @@
 //!   dry-run + single-use apply tickets, conflict owners (Zone B).
 //!
 //! Planned modules (added by their own changes):
-//! - `write/` delete/scale/restart (CS-12).
+//! - `mutation` delete/scale/restart + RBAC preflight (CS-12).
 //!
 //! Security invariants (DEV-WORKFLOW §4.2):
 //! never log request bodies, tokens or Secret values; exec-plugin credentials
@@ -44,6 +44,7 @@ pub mod log_stream;
 pub mod logs;
 pub mod manifest;
 pub mod metrics;
+pub mod mutation;
 pub mod pod_spec;
 pub mod pod_table;
 pub mod port_forward;

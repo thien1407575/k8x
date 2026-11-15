@@ -14,6 +14,7 @@ import {
   type CommandDescriptor,
   type CommandId,
 } from "./registry";
+import { DEFAULT_KEYBINDINGS as KEYBINDINGS } from "./keybindings";
 import { parseWhen } from "./when";
 
 const CONNECTED = { clusterConnected: true, hasTabs: true };
@@ -38,12 +39,53 @@ describe("catalog (frozen shape)", () => {
   // path into the pod (RBAC `create pods/portforward`) — mutating like exec.
   // evolved by cs-09 (planner edit, design §4.2): the YAML editor can apply
   // (SSA) — mutating, appended last.
-  it("the only mutating commands are resource.shell, resource.portForward and resource.editYaml (CS-10b/CS-11/CS-09 planner edits)", () => {
+  // evolved by cs-12 (planner edit, design §4.2): delete / scale / restart —
+  // mutating, appended last.
+  it("the only mutating commands are resource.shell, resource.portForward, resource.editYaml and the CS-12 mutations (CS-10b/CS-11/CS-09/CS-12 planner edits)", () => {
     expect(COMMANDS.filter((c) => c.mutating).map((c) => c.id)).toEqual([
       "resource.shell",
       "resource.portForward",
       "resource.editYaml",
+      "resource.delete",
+      "resource.scale",
+      "resource.restart",
     ]);
+  });
+
+  it("resource.delete / scale / restart: Resource, target args, mutating, agent-forbidden, no CLI form, no key (CS-12)", () => {
+    const expected: Array<[string, string]> = [
+      ["resource.delete", "Delete Resource…"],
+      ["resource.scale", "Scale Workload…"],
+      ["resource.restart", "Restart Workload…"],
+    ];
+    for (const [id, title] of expected) {
+      const d = COMMANDS.find((c) => c.id === (id as string as CommandId));
+      expect(d, id).toMatchObject({
+        title,
+        category: "Resource",
+        when: "clusterConnected",
+        mutating: true,
+        agentAllowed: false,
+        cliEquivalent: null,
+      });
+      expect(d?.args.required, id).toEqual(["gvr", "namespace", "name"]);
+      expect(Object.keys(d?.args.properties ?? {}).sort(), id).toEqual(["gvr", "name", "namespace"]);
+      // Destructive actions never get a direct key (ui-shell D5 / §6.3).
+      expect(KEYBINDINGS.filter((k) => k.command === id), id).toEqual([]);
+      const reg = createCommandRegistry();
+      const handler = vi.fn(() => ({ ok: true as const }));
+      reg.setHandlers({ [id]: handler });
+      const args = { gvr: "apps/v1/deployments", namespace: "shop", name: "api" };
+      expect(reg.dispatch({ id: id as string as CommandId, args, source: "agent" }, CONNECTED)).toMatchObject({
+        ok: false,
+        code: "agentForbidden",
+      });
+      expect(handler).not.toHaveBeenCalled();
+      expect(
+        reg.dispatch({ id: id as string as CommandId, args: { ...args, context: "prod" }, source: "menu" }, CONNECTED),
+      ).toMatchObject({ ok: false });
+      expect(handler).not.toHaveBeenCalled();
+    }
   });
 
   it("resource.editYaml: Resource, pod args, mutating, agent-forbidden, no CLI form (CS-09)", () => {
@@ -146,6 +188,9 @@ describe("catalog (frozen shape)", () => {
       "resource.shell", // CS-10b planner edit (design §4.2): exec is never agent-reachable
       "resource.portForward", // evolved by cs-11 (planner edit): port-forward is never agent-reachable
       "resource.editYaml", // evolved by cs-09 (planner edit): apply is never agent-reachable
+      "resource.delete", // evolved by cs-12 (planner edit): mutations are never agent-reachable
+      "resource.scale",
+      "resource.restart",
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });
