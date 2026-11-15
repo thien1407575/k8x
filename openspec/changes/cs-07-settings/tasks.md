@@ -68,7 +68,7 @@
 - Tests never use the real per-user directory (temp dirs only).
 
 ## Definition of Done
-- [ ] 07-0: all `tests/settings.rs` green; security-reviewer (Zone A) APPROVE recorded in `security-review-zone-a.md`.
+- [x] 07-0 (code): all `tests/settings.rs` green (Windows 23/23; unix 2 pending Linux CI); security-reviewer (Zone A) APPROVE recorded in `security-review-zone-a.md`.
 - [ ] 07-1: wire test green; commands return the store results; broadcast reaches every window (manual: two windows).
 - [ ] 07-2: all UI acceptance tests green, no other test changed; design gate approved; `TODO(CS-07)` at
       `MutationDialog` removed.

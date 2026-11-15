@@ -1,0 +1,3 @@
+EVD-cs-07-settings-1 (07-0): cargo nextest run -p k8x-config -p k8x-core @ ab9a333
+clippy -p k8x-config --all-targets -D warnings: clean; cargo fmt: clean
+Windows: 25 settings tests -> 23 run (2 cfg(unix) not run); 128 passed, 0 skipped
