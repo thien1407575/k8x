@@ -889,9 +889,11 @@ async fn send_mutation(
     // The exact reviewed bytes (delete dry-run: + dryRun flag in the body).
     let bytes = if dry_run && matches!(wire, WireKind::Delete) {
         let mut value: Value = serde_json::from_slice(body).map_err(|_| invalid_response())?;
-        if let Some(obj) = value.as_object_mut() {
-            obj.insert("dryRun".to_owned(), json!(["All"]));
-        }
+        // Fail closed: a non-object body must never go out without the dry-run flag (review L1).
+        let Some(obj) = value.as_object_mut() else {
+            return Err(invalid_response());
+        };
+        obj.insert("dryRun".to_owned(), json!(["All"]));
         serde_json::to_vec(&value).map_err(|_| invalid_response())?
     } else {
         body.to_vec()
