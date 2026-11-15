@@ -1113,7 +1113,12 @@ export type MutationAccess = {
  *  `{"type":"delete"}` | `{"type":"forceDelete"}` (pods only, grace period 0) |
  *  `{"type":"scale","replicas":N}` | `{"type":"restart"}`.
  */
-export type MutationAction = { type: "delete" } | { type: "forceDelete" } | { type: "scale"; replicas: number } | { type: "restart" };
+export type MutationAction = { type: "delete" } | 
+/**
+ *  Delete with `gracePeriodSeconds: 0`; pods only
+ *  ([`supports_force_delete`]); still dry-run first and uid-preconditioned.
+ */
+{ type: "forceDelete" } | { type: "scale"; replicas: number } | { type: "restart" };
 
 /**  Result of a successful `execute`. */
 export type MutationDone = {

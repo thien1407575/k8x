@@ -86,6 +86,11 @@ pub struct AppState {
     /// held across an await). Window reload/destroy ⇒ `close_window`;
     /// disconnect / reconnect-replace ⇒ `close_cluster`.
     pub manifests: Arc<k8x_kube::manifest::ManifestSession>,
+    /// Mutation confirm tickets (CS-12-1). Eager and cheap: the session owns
+    /// caps, TTL and window/cluster ownership internally (std lock, never
+    /// held across an await). Window reload/destroy ⇒ `close_window`;
+    /// disconnect / reconnect-replace ⇒ `close_cluster`.
+    pub mutations: Arc<k8x_kube::mutation::MutationSession>,
 }
 
 impl Default for AppState {
@@ -104,6 +109,7 @@ impl Default for AppState {
             pod_execs: Arc::new(k8x_term::pod_exec::PodExecManager::new()),
             port_forwards: Arc::new(k8x_kube::port_forward_session::PortForwardManager::new()),
             manifests: Arc::new(k8x_kube::manifest::ManifestSession::new()),
+            mutations: Arc::new(k8x_kube::mutation::MutationSession::new()),
         }
     }
 }
