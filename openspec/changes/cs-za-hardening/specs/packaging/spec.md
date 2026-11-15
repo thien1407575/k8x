@@ -38,10 +38,10 @@ case-insensitively. Recipes and workflows SHALL NOT pass `--config`/`-c` on a Ta
 ### Requirement: Protected Tauri build inputs
 The app build script SHALL stay the stock `tauri_build::build()`, and the app manifest SHALL NOT redirect `build =`.
 `zones.toml` SHALL list `crates/k8x-app/tauri*`, `crates/k8x-app/Tauri*`, `crates/k8x-app/build.rs`,
-`crates/k8x-app/Cargo.toml` and `.cargo/*` as Zone A, and `.github/CODEOWNERS` SHALL list the same paths.
+`crates/k8x-app/Cargo.toml`, `.cargo/*` and `*/.cargo/*` as Zone A, and `.github/CODEOWNERS` SHALL list the same paths.
 
 #### Scenario: Override file is protected
-- **WHEN** a cheap-model branch adds `crates/k8x-app/tauri.linux.conf.json` or `.cargo/config.toml`
+- **WHEN** a cheap-model branch adds `crates/k8x-app/tauri.linux.conf.json` or `crates/.cargo/config.toml`
 - **THEN** zone-guard rejects it as a Zone A edit
 
 ### Requirement: Pinned Tauri CLI in every build path

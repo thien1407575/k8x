@@ -776,22 +776,26 @@ fn build_check_cache_is_written_only_from_main() {
 const TAURI_CLI_VERSION_CHECK: &str = r#"test "$(cargo tauri --version)" = "tauri-cli 2.12.4""#;
 
 /// Zone A globs `zones.toml` must list (M1): every file Tauri or Cargo reads to
-/// build the app config or run the build script.
-const ZA14_ZONE_A_GLOBS: [&str; 5] = [
+/// build the app config or run the build script. Cargo merges
+/// `.cargo/config.toml` from the working directory AND every parent, so a
+/// `.cargo/` at any depth is covered (`*/.cargo/*`).
+const ZA14_ZONE_A_GLOBS: [&str; 6] = [
     "crates/k8x-app/tauri*",
     "crates/k8x-app/Tauri*",
     "crates/k8x-app/build.rs",
     "crates/k8x-app/Cargo.toml",
     ".cargo/*",
+    "*/.cargo/*",
 ];
 
-/// Matching `.github/CODEOWNERS` patterns (first column).
+/// Matching `.github/CODEOWNERS` patterns (first column); `.cargo/` is
+/// unanchored so it matches at any depth.
 const ZA14_CODEOWNERS: [&str; 5] = [
     "/crates/k8x-app/tauri*",
     "/crates/k8x-app/Tauri*",
     "/crates/k8x-app/build.rs",
     "/crates/k8x-app/Cargo.toml",
-    "/.cargo/",
+    ".cargo/",
 ];
 
 /// The exact rust-cache save condition.
@@ -963,7 +967,24 @@ fn za14_no_platform_or_alternate_tauri_config_files() {
 fn za14_no_config_override_in_build_scripts() {
     let mut sources = build_scripts();
     sources.push(("build.rs".to_string(), read_text(&app_dir().join("build.rs"))));
-    for dir in [repo_root().join(".cargo"), app_dir().join(".cargo")] {
+    // Cargo config is merged from the build's cwd (`crates/k8x-app`) and every
+    // parent. Only a repo-root `.cargo/` may exist; none under `crates/`.
+    let crates = repo_root().join("crates");
+    let mut crate_dirs = vec![crates.clone()];
+    for entry in fs::read_dir(&crates).expect("crates dir") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            crate_dirs.push(path);
+        }
+    }
+    for dir in crate_dirs {
+        assert!(
+            !dir.join(".cargo").exists(),
+            "{}: no .cargo/ under crates/ (Cargo would merge it into the app build)",
+            dir.display()
+        );
+    }
+    for dir in [repo_root().join(".cargo")] {
         for name in ["config", "config.toml"] {
             let p = dir.join(name);
             if p.is_file() {

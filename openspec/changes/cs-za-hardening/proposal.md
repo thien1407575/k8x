@@ -23,7 +23,7 @@ mà test chấp nhận hiện tại **không pin được** (bản ghi: `openspe
 ## What Changes
 
 - **za-14 (Zone A — Claude Opus):** mở rộng Zone A + CODEOWNERS cho `crates/k8x-app/tauri*`, `Tauri*`, `build.rs`,
-  `Cargo.toml` và `.cargo/*`; bỏ `appimage` khỏi `bundle.targets` (tập đóng băng 7 → 6 — ruling của spec owner); mọi
+  `Cargo.toml` và `.cargo/` ở mọi cấp thư mục; bỏ `appimage` khỏi `bundle.targets` (tập đóng băng 7 → 6 — ruling của spec owner); mọi
   `cargo tauri build` đều có `--bundles` tường minh; recipe `just icons`/`just bundle` fail nếu CLI không phải
   `tauri-cli 2.12.4`; cập nhật dòng Packaging trong `docs/agent/03-security.md`. Test pin chặt thêm (L1–L5) đã xanh,
   đã kiểm bằng đột biến.

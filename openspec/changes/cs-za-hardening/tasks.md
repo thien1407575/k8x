@@ -17,8 +17,8 @@
       writes `design-review.md` (`VERDICT` + `Reviewed-Commit`).
 
 ## Allowed files — za-14 (Zone A, Claude Opus)
-- `zones.toml` — add the 5 `[zone_a]` patterns of design §2.1. Nothing else.
-- `.github/CODEOWNERS` — add the 5 mirror lines (design §2.1). Nothing else.
+- `zones.toml` — add the 6 `[zone_a]` patterns of design §2.1. Nothing else.
+- `.github/CODEOWNERS` — add the 5 mirror lines (design §2.1; `.cargo/` unanchored). Nothing else.
 - `crates/k8x-app/tauri.conf.json` — remove `"appimage"` from `bundle.targets`. Nothing else.
 - `justfile` — the `icons` recipe and the OS-attributed `bundle` recipes exactly as in design §2.1. Other recipes
   untouched.
@@ -56,7 +56,7 @@
   `za14_zone_a_and_codeowners_cover_every_tauri_config_input` (`crates/k8x-app/tauri*` missing),
   `za14_every_tauri_build_names_allowed_bundles` (justfile `cargo tauri build -- --locked` lacks `--bundles`),
   `za14_tauri_recipes_enforce_the_cli_version` (`icons` first command is `echo …`).
-- Settings (Windows): 39 run, **5 failed**:
+- Settings (Windows): 39 run, **5 failed** (on Linux 4 — the L4 test is `cfg(windows)`; Windows-only tests are verified locally, CI runs nextest on Ubuntu only):
   - `za07_duplicate_known_keys_parse_as_corrupt_defaults` (no warning);
   - `za07_duplicate_typed_delete_file_is_backed_up_by_apply` (no Corrupt);
   - `za07_duplicate_typed_delete_file_is_backed_up_by_reset` (no `.bak`);
@@ -67,7 +67,7 @@
 - **M1 config files:** `tauri.windows.conf.json`, `Tauri.toml`, `TAURI.LINUX.CONF.JSON` →
   `za14_no_platform_or_alternate_tauri_config_files`.
 - **M1 override flags/env:** `-c ../x.json`, `--config x` after `--`, workflow env `TAURI_CONFIG`,
-  `.cargo/config.toml [env] TAURI_CONFIG`, `TAURI_BUNDLER_TOOLS_GITHUB_MIRROR` →
+  `.cargo/config.toml [env] TAURI_CONFIG` at the root, plus any `.cargo/` in `crates/`, `crates/k8x-app/` or `crates/k8x-kube/`, `TAURI_BUNDLER_TOOLS_GITHUB_MIRROR` →
   `za14_no_config_override_in_build_scripts`.
 - **M1 build script:** `build.rs` emitting `rustc-env`; `build = "other.rs"` in the app manifest →
   `za14_build_script_is_the_stock_tauri_build`.

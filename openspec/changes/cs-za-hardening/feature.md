@@ -34,7 +34,7 @@ P3. Given a developer runs `just icons` or `just bundle` and `cargo tauri --vers
 P4. Given someone adds a platform or alternate Tauri config file in `crates/k8x-app` (any case), adds `--config`/`-c`
     to a Tauri command, or sets `TAURI_CONFIG` / `TAURI_BUNDLER_TOOLS_GITHUB_MIRROR`, then the packaging tests fail.
 P5. Given someone edits `crates/k8x-app/build.rs`, the app `Cargo.toml`, any `crates/k8x-app/tauri*`/`Tauri*` file or
-    `.cargo/*` on a cheap-model branch, then zone-guard rejects it as a Zone A edit, and CODEOWNERS names the
+    `.cargo/` at any depth on a cheap-model branch, then zone-guard rejects it as a Zone A edit, and CODEOWNERS names the
     maintainer.
 P6. Given `tauri.conf.json` gains a key outside the allowlists, or `build.*` changes, then the packaging tests fail
     until a reviewed Zone A change updates them.

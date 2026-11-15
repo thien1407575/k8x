@@ -33,11 +33,17 @@ stay; it is subsumed.
   "crates/k8x-app/build.rs",
   "crates/k8x-app/Cargo.toml",
   ".cargo/*",
+  "*/.cargo/*",
 ```
 
 **`.github/CODEOWNERS`** (Zone A section) gains the mirror lines, each owned by the maintainer:
-`/crates/k8x-app/tauri*`, `/crates/k8x-app/Tauri*`, `/crates/k8x-app/build.rs`, `/crates/k8x-app/Cargo.toml`,
-`/.cargo/`.
+`/crates/k8x-app/tauri*`, `/crates/k8x-app/Tauri*`, `/crates/k8x-app/build.rs`, `/crates/k8x-app/Cargo.toml`, and
+`.cargo/` **unanchored** so it matches at any depth.
+
+Cargo merges `.cargo/config.toml` from the working directory and **every parent**. The app build runs from
+`crates/k8x-app`, so `crates/k8x-app/.cargo/`, `crates/.cargo/` and the root `.cargo/` all reach it. The tests
+therefore forbid any `.cargo/` under `crates/` (that is, `crates/.cargo` and `crates/*/.cargo`). A root
+`.cargo/config[.toml]`, if one is ever added, must not mention `TAURI_CONFIG` or the tools mirror.
 
 - `Cargo.toml` and `.cargo/*` are a **planner addition** beyond Fable's literal list (Q1).
   - `[package] build = "x.rs"` in the app manifest replaces the Zone A `build.rs`.
@@ -88,7 +94,7 @@ bundle:
 downloads are hash-verified" with "AppImage is excluded from `bundle.targets` and from every `cargo tauri build`
 (always called with explicit `--bundles`) until linuxdeploy downloads are hash-verified". Then add one sentence:
 "Only `tauri.conf.json` configures Tauri: platform/alternate config files, `--config`/`-c`, `TAURI_CONFIG` and
-`TAURI_BUNDLER_TOOLS_GITHUB_MIRROR` are forbidden; `crates/k8x-app/{tauri*,Tauri*,build.rs,Cargo.toml}` and `.cargo/*`
+`TAURI_BUNDLER_TOOLS_GITHUB_MIRROR` are forbidden; `crates/k8x-app/{tauri*,Tauri*,build.rs,Cargo.toml}` and `.cargo/` at any depth (`.cargo/*`, `*/.cargo/*`)
 are Zone A."
 
 `build-check.yml` needs **no change**: every new workflow test is a PIN and is green on the current file.
@@ -102,7 +108,7 @@ are Zone A."
 | `za14_every_tauri_build_names_allowed_bundles` | M2 | **RED** (justfile `bundle` has no `--bundles`) |
 | `za14_tauri_recipes_enforce_the_cli_version` | L6 | **RED** (`icons` only echoes) |
 | `za14_no_platform_or_alternate_tauri_config_files` (case-insensitive scan of `crates/k8x-app`) | M1 | PIN |
-| `za14_no_config_override_in_build_scripts` (`TAURI_CONFIG`, tools mirror, `-c`/`--config` on tauri lines; justfile, workflows, `build.rs`, `.cargo/config[.toml]`) | M1 | PIN |
+| `za14_no_config_override_in_build_scripts` (`TAURI_CONFIG`, tools mirror, `-c`/`--config` on tauri lines; justfile, workflows, `build.rs`, root `.cargo/config[.toml]`; no `.cargo/` under `crates/` or `crates/*/`) | M1 | PIN |
 | `za14_build_script_is_the_stock_tauri_build` (`build.rs` exact; no `build =` in app manifest) | M1 | PIN |
 | `za14_workflow_cargo_installs_are_exact_and_locked` (all workflows: `--locked`, `--version =X.Y.Z`, no `--git/--registry/--index/--path/--branch/--tag/--rev`, no binstall; tauri-cli exactly `=2.12.4`, once; build-check uses no install-action / `tauri-cli@`) | L1 | PIN |
 | `za14_lockfiles_are_enforced_separately` (`--frozen-lockfile` on every pnpm install; every tauri build ends `-- --locked`) | L2 | PIN |
@@ -147,6 +153,8 @@ file. The full list is in `tasks.md` §Mutation record. Highlights:
   - The CLI version is enforced at run time in the justfile and pinned in CI.
 - **Residual:**
   - A developer can still run `cargo tauri build` by hand without `--bundles` (documented in `03-security.md`).
+  - Repo tests cannot pin Cargo config outside the repo: `.cargo/` in directories above the checkout, and
+    `$CARGO_HOME/config.toml`. Both are the developer's or runner's own environment.
   - WiX/NSIS downloads stay as reviewed (WiX SHA-256, NSIS SHA-1 — Info).
 
 ## 3. Slice za-07 — settings store (Fable CS-07-0 L1, L2, L4, L5)
@@ -225,8 +233,10 @@ New items must be private or `pub(crate)`.
 | `za07_hardlinked_settings_file_is_never_written_through` | L5 | PIN |
 | `za07_backup_path_occupied_by_a_directory_fails_closed` | L5 | PIN |
 
-`cfg(windows)` tests run on the maintainer's Windows machine and the Windows CI runner. Linux CI compiles them out.
-The cross-platform PINs also run on Linux.
+The `cfg(windows)` tests (the L4 RED and the junction PIN) run **only locally on Windows**. `ci.yml` runs nextest on
+Ubuntu only, and `build-check.yml` runs `cargo tauri build`, not tests. The implementer records the Windows run in
+EVD-1, and the Fable reviewer must re-run these tests on Windows. On Linux, 4 of the 5 REDs apply. The
+cross-platform PINs also run on Linux.
 
 ### 3.4 Mini threat model (za-07)
 
