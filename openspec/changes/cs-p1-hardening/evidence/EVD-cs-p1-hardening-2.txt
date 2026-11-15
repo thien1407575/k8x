@@ -1,0 +1,90 @@
+# EVD-cs-p1-hardening-2 — just it "-E 'test(e2e_kind_mutation)'" on kind (slice hp-b, Zone B)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-p1-hardening-b · HEAD e318fd0 (base 14c61f6)
+# Cluster: kind k8x-test, kindest/node:v1.33.12, kubeconfig ./.tmp/kubeconfig (just it sets KUBECONFIG + K8X_E2E=1)
+# Result: 4 tests run: 3 passed, 1 failed → exit 100.
+#
+# ⛔ STOP + ESCALATE (design D-B1 / design-review R5 / tasks.md hp-b Constraints):
+# e2e_kind_mutation_scale_and_restart_uid_precondition FAILS — the scale subresource
+# answers HTTP 422 (reason Invalid), NOT 409 Conflict, for a stale-uid patch.
+# The frozen design assumption does not hold on v1.33; no implementation inside the
+# hp-b allowed files can satisfy the frozen e2e. Details below. Test NOT weakened.
+
+$ just it "-E 'test(e2e_kind_mutation)'"
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_mutation)'
+    [build: 5 crates recompiled, Finished `test` profile in 4m 27s]
+────────────
+ Nextest run ID 97f5d1b1-1647-4ec4-9388-a97689add7f7 with nextest profile: integration
+    Starting 4 tests across 75 binaries (756 tests skipped)
+        FAIL [  10.212s] (1/4) k8x-kube::mutation e2e_kind_mutation_scale_and_restart_uid_precondition
+  stdout ───
+    running 1 test
+    test e2e_kind_mutation_scale_and_restart_uid_precondition ... FAILED
+    failures:
+        e2e_kind_mutation_scale_and_restart_uid_precondition
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 10.09s
+  stderr ───
+    thread 'e2e_kind_mutation_scale_and_restart_uid_precondition' (1460) panicked at crates\k8x-kube\tests\mutation.rs:1708:9:
+    assertion `left == right` failed: K8s { code: Unknown, reason: "Invalid", hint: "the API server rejected the request as invalid — review the object and retry" }
+      left: Unknown
+     right: Conflict
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+        PASS [  10.874s] (2/4) k8x-kube::mutation e2e_kind_mutation_scale_deployment
+        PASS [  13.005s] (3/4) k8x-kube::mutation e2e_kind_mutation_restart_deployment
+        PASS [  18.753s] (4/4) k8x-kube::mutation e2e_kind_mutation_delete_pod_and_uid_precondition
+────────────
+     Summary [  18.766s] 4 tests run: 3 passed, 1 failed, 756 skipped
+error: test run failed
+error: recipe `it` failed on line 52 with exit code 100
+IT_EXIT=100
+
+## Root-cause analysis (evidence-based)
+
+1. The failing assertion is mutation.rs:1708 inside `for plan in [&scale, &restart]` —
+   the SCALE step (first iteration; the restart step was never reached).
+   `K8s { code: Unknown, reason: "Invalid" }` is the frozen mapping of HTTP 422:
+   `interpret_mutation` (crates/k8x-kube/src/mutation.rs:999-1034): 409 ⇒ Conflict +
+   OBJECT_CHANGED_HINT; 422 ⇒ Unknown + "Invalid". That mapping is pre-existing and
+   pinned by the planner test at crates/k8x-kube/tests/mutation.rs:1167-1188 (a 422 on
+   the scale endpoint ⇒ reason "Invalid"). So the apiserver returned 422, not 409.
+
+2. The scale subresource does NOT ignore metadata.uid: the stale-uid patch WAS refused
+   (execute returned Err; the new object survived). But it refuses with 422 Invalid
+   (field-validation path — consistent with the scale strategy validating metadata.uid
+   as an immutable field), not with the generic precondition 409 the design assumed.
+
+3. Corroborating runs in the same session:
+   - e2e_kind_mutation_scale_deployment PASS: the SAME uid-bearing body
+     {"metadata":{"uid":…},"spec":{"replicas":N}} is accepted when the uid MATCHES ⇒
+     the body shape itself is valid on /scale; only the stale uid triggers the 422.
+   - e2e_kind_mutation_delete_pod_and_uid_precondition PASS: uid precondition on a
+     PARENT resource ⇒ 409 Conflict as designed (restart patches the parent with the
+     same mechanism, so it would also answer 409).
+   - e2e_kind_mutation_restart_deployment PASS: happy-path restart with uid works.
+
+4. Design D-B1 (design.md:48-52) assumed: "the scale subresource applies the same
+   check against the parent" ⇒ 409. Empirically FALSE on kind v1.33.12: scale answers
+   422. The security property (delete+recreate inside the ticket window cannot patch
+   the NEW object) HOLDS for scale, but the user-visible contract differs: generic
+   "invalid" hint instead of OBJECT_CHANGED_HINT, and the spec delta's "HTTP 409"
+   wording is not met for scale.
+
+## Why the implementer cannot fix this inside hp-b
+
+- The e2e (planner-owned, READ-ONLY) asserts K8sErrorCode::Conflict for BOTH executes.
+- The unit tests (planner-owned, READ-ONLY) pin the exact scale body bytes INCLUDING
+  metadata.uid, and pin 422 ⇒ reason "Invalid" (mapping it to Conflict would break
+  them and would be semantically wrong).
+- The 422 is produced by the apiserver's scale validation; no client-side body or
+  mapping change within the allowed files can turn it into a 409.
+⇒ Per D-B1: "the fallback needs a design change, e.g. patching the parent with a
+  uid-bearing body; never weaken the test." STOP + escalate to the spec owner.
+  Options for the ruling (not implementer decisions):
+  (a) scale via a uid-bearing strategic-merge patch on the PARENT (spec.replicas) —
+      proper 409, but changes the frozen wire shape (PATCH <name> instead of /scale);
+  (b) keep /scale and accept its 422 for uid mismatch — requires amending the e2e,
+      the spec delta ("HTTP 409") and possibly a scale-specific hint mapping;
+  (c) other fallback the spec owner chooses.
+
+## Green in this run (stay green)
+e2e_kind_mutation_scale_deployment, e2e_kind_mutation_restart_deployment,
+e2e_kind_mutation_delete_pod_and_uid_precondition — all PASS with the B1 bodies.

@@ -1,0 +1,100 @@
+# EVD-cs-p1-hardening-1 — just check + just ui-check + just guard (slice hp-b, Zone B)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-p1-hardening-b · HEAD e318fd0 (base 14c61f6)
+# Code commits: c2bf8af (B1), 5633bab (B4), 76b7eb8 (B2), e318fd0 (B3) — all [green],
+# trailer AI-Assisted: opencode/qwen4-max-preview. BASE_REF=14c61f6 per user override
+# (tasks.md names ai/cc/p1-integration; 14c61f6 is this branch's design-approved base).
+#
+# ⛔ BLOCKED — two findings need planner/spec-owner action (implementer cannot fix either
+# inside the hp-b allowed files):
+#   (1) just check: clippy type_complexity in the planner-owned READ-ONLY red test
+#       crates/k8x-kube/tests/manifest_yaml_overflow.rs:55 — pre-existing at base.
+#   (2) kind e2e uid precondition: scale subresource answers 422, not 409 → design D-B1
+#       assumption false; STOP + escalate per D-B1/R5. Full analysis: EVD-cs-p1-hardening-2.
+# Everything else is green (760/760 workspace tests, guard, vitest 3×, tsc, eslint).
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check                      # pass
+cargo clippy --workspace --all-targets --locked -- -D warnings
+error: very complex type used. Consider factoring parts into `type` definitions
+  --> crates\k8x-kube\tests\manifest_yaml_overflow.rs:55:16
+   |
+55 |     let cases: [(&str, fn(&Value) -> bool); 4] = [
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `-D clippy::type-complexity` implied by `-D warnings`
+error: could not compile `k8x-kube` (test "manifest_yaml_overflow") due to 1 previous error
+error: recipe `check` failed on line 18 with exit code 101
+CHECK_EXIT=101
+# nextest + cargo-deny steps not reached (clippy failed first).
+# The offending file is planner-owned READ-ONLY (tasks.md hp-b), last touched by the
+# planner red commit 60a4ad7; `git diff 14c61f6...HEAD --name-only` = only the 4 allowed
+# files ⇒ the violation is pre-existing at base. Fix belongs to the planner (e.g. a
+# type alias in their file); implementer must not edit acceptance tests or add #[allow].
+# bindings.ts: `git diff --ignore-cr-at-eol ui/src/lib/bindings.ts` = EMPTY ⇒ B2 changed
+# no IPC contract; the working-copy CRLF noise from gen-types is left UNCOMMITTED.
+
+$ cargo nextest run --workspace --locked     # supplementary: full suite despite clippy stop
+     Summary [  16.345s] 760 tests run: 760 passed (1 leaky), 0 skipped
+NEXTEST_EXIT=0
+# 1 leaky = k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error —
+# pre-existing (same note as EVD-cs-12-mutations-2), unrelated to this change.
+# Includes all hp-b acceptance: mutation (27), manifest_yaml_overflow (3),
+# manifest_yaml, manifest, app_settings_pin (2). The kind-gated uid e2e SKIPs without
+# K8X_E2E=1 here; its real kind run is EVD-2 (FAIL — design blocker).
+# Targeted runs earlier in the session (same HEAD content):
+#   cargo nextest run --no-fail-fast -p k8x-kube --test mutation --test manifest_yaml_overflow --test manifest_yaml
+#     → 50 tests run: 50 passed
+#   cargo nextest run -p k8x-core --test app_settings_pin
+#     → PASS from_env_marks_the_lazy_cell_resolved
+#     → PASS write_guard_is_owned_and_moved_into_the_blocking_closure  (2/2)
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit                 # pass
+pnpm -C ui lint                              # pass (eslint .)
+pnpm -C ui test --run                        # vitest: 1537 passed / 1 failed (1538), 173/174 files
+ FAIL  src/lib/filter/parse.control.test.ts > parseFilter — control / bidi characters (LOW-1)
+       > typed filters say `filter`, the route codec keeps `route` (C3)
+ AssertionError: expected 'route contains control or bidirection…' to be 'filter contains control or bidirectio…'
+   ❯ src/lib/filter/parse.control.test.ts:36:35
+ Test Files  1 failed | 173 passed (174)
+      Tests  1 failed | 1537 passed (1538)
+error: recipe `ui-check` failed on line 30 with exit code 1
+UI_CHECK_EXIT=1
+# The ONLY failure is hp-c's C3 red test — pre-existing at base 14c61f6 (hp-c not
+# implemented; CONTROL_CHARS_MESSAGE still "route contains…" in ui/src/lib/filter/parse.ts,
+# a Zone C file outside hp-b). Same stacked-slice precedent as EVD-cs-12-mutations-2.
+# search.hardening.test.ts: 6/6 PASS inside this full run.
+
+$ vitest search.hardening 3× (tasks.md hp-b: once under CPU load)
+run 1: pnpm -C ui exec vitest run src/lib/logs/search.hardening.test.ts
+  → 6 passed (6); rewritten it ~778 ms
+run 2: same command
+  → Test Files 1 passed (1); Tests 6 passed (6); it "worst-case two-quantifier patterns
+    on 16 KiB lines finish quickly" 746 ms; Duration 3.54s
+run 3 (under CPU load: full `pnpm -C ui exec vitest run` in parallel, 213.83s):
+  → Test Files 1 passed (1); Tests 6 passed (6); rewritten it 1067 ms; Duration 14.89s
+# Deterministic rewrite (D-B3): no wall-clock race; green every time, load only slows it.
+
+$ BASE_REF=14c61f6 just guard
+bash scripts/ci/zone-guard.sh 14c61f6
+zone-guard: branch=ai/oc/cs-p1-hardening-b base=14c61f6 changed=4 zoneA=0 zoneB=3
+  [B] crates/k8x-app/src/settings.rs
+  [B] crates/k8x-kube/src/manifest.rs
+  [B] crates/k8x-kube/src/mutation.rs
+bash scripts/ci/test-integrity.sh 14c61f6
+test-integrity: OK
+GUARD_EXIT=0
+# zoneA=0; the 4th changed file is the Zone C test rewrite (B3, integrity-ack noted in
+# tasks.md for the PR). Zero integrity findings: no unwrap/expect/unsafe/#[allow]/skip/
+# eslint-disable/dependency changes in the diff.
+
+## Summary for the spec owner
+- B1/B2/B3/B4 implementations are complete and green on every gate the implementer can
+  satisfy: 760/760 workspace tests, pins 2/2, vitest 3×, tsc/eslint, guard zoneA=0.
+- BLOCKER 1 (planner): clippy type_complexity in read-only manifest_yaml_overflow.rs:55
+  breaks `just check` at base; needs a planner amendment (type alias) — no assertion change.
+- BLOCKER 2 (design): scale subresource returns 422 Invalid (not 409 Conflict) for a
+  stale-uid patch on kind v1.33.12 → frozen e2e cannot pass; D-B1 fallback needs a design
+  change. STOP per D-B1/R5; see EVD-cs-p1-hardening-2 for the full evidence chain.
+- DoD checkboxes left unticked (acceptance not fully green). PR would need integrity-ack.
