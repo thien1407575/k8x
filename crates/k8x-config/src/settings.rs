@@ -18,7 +18,7 @@
 
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -26,7 +26,10 @@ use serde_json::Value;
 use specta::Type;
 
 use crate::error::ConfigError;
-use crate::jsonc::{MAX_NESTING_DEPTH, load_jsonc, nesting_exceeds, remove_key_preserve, set_path_preserve};
+use crate::jsonc::{
+    MAX_NESTING_DEPTH, has_duplicate_root_name, load_jsonc, nesting_exceeds, remove_key_preserve,
+    set_path_preserve,
+};
 
 /// Windows `FILE_ATTRIBUTE_REPARSE_POINT`.
 #[cfg(windows)]
@@ -286,6 +289,18 @@ fn parse_inner(text: &str) -> Parsed {
     let Ok(Value::Object(root)) = load_jsonc(text) else {
         return corrupt_parsed();
     };
+    // A known key named twice would be merged last-wins by serde while the
+    // splice edits the first entry: treat the whole file as corrupt (defaults,
+    // typed delete ON; the next write backs it up and starts fresh).
+    let known: [&str; 4] = [
+        SETTINGS_VERSION_KEY,
+        SettingKey::WorkbenchTheme.as_str(),
+        SettingKey::TableDensity.as_str(),
+        SettingKey::ConfirmTypedDelete.as_str(),
+    ];
+    if has_duplicate_root_name(text, &known) {
+        return corrupt_parsed();
+    }
 
     let mut file_level = Vec::new();
     let mut writable = true;
@@ -391,7 +406,9 @@ impl SettingsDirEnv {
 /// canonicalize the deepest existing ancestor):
 /// Windows `%LOCALAPPDATA%\k8x\config`; macOS
 /// `$HOME/Library/Application Support/k8x`; Linux `$XDG_CONFIG_HOME/k8x`,
-/// else `$HOME/.config/k8x`. Relative inputs are ignored. A result with a
+/// else `$HOME/.config/k8x`. Relative inputs are ignored. On Windows only a
+/// drive-letter `%LOCALAPPDATA%` (`C:\…`, `\\?\C:\…`) is accepted; UNC and
+/// device paths are refused before any file-system access. A result with a
 /// `.kube` / `.ssh` / `.aws` / `.gnupg` component is refused.
 ///
 /// # Errors
@@ -401,7 +418,16 @@ pub fn settings_dir(env: &SettingsDirEnv) -> Result<PathBuf, ConfigError> {
         p.as_deref().filter(|p| p.is_absolute())
     }
     let dir = if cfg!(windows) {
-        absolute(&env.local_app_data).map(|b| b.join("k8x").join("config"))
+        // Purely lexical, BEFORE any file-system call: a UNC / device /
+        // non-drive verbatim `%LOCALAPPDATA%` would touch SMB (NTLM) or open
+        // a device on the `canonicalize` below.
+        let base = absolute(&env.local_app_data);
+        if base.is_some_and(|b| !is_local_drive_path(b)) {
+            return Err(ConfigError::NotWritable {
+                message: "settings directory must be on a local drive".to_owned(),
+            });
+        }
+        base.map(|b| b.join("k8x").join("config"))
     } else if cfg!(target_os = "macos") {
         absolute(&env.home).map(|h| h.join("Library").join("Application Support").join("k8x"))
     } else {
@@ -426,6 +452,17 @@ pub fn settings_dir(env: &SettingsDirEnv) -> Result<PathBuf, ConfigError> {
         });
     }
     Ok(dir)
+}
+
+/// True when the path starts with a drive-letter prefix (`C:\…` or
+/// `\\?\C:\…`). UNC, `\\?\UNC\…`, device (`\\.\…`) and other verbatim
+/// prefixes are refused. Lexical only; never touches the file system.
+/// (Compiled everywhere; only Windows paths ever carry a prefix.)
+fn is_local_drive_path(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    )
 }
 
 /// True when a path component names a credential directory. On Windows
