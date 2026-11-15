@@ -306,4 +306,106 @@ describe("ManifestEditor — implementer states (CS-09-2)", () => {
     fireEvent.click(within(screen.getByTestId("manifest-apply-confirm")).getByTestId("manifest-apply-confirm-ok"));
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false)); // applied text = new base
   });
+
+  const STALE = "stale — pinned kind ≠ window prod";
+
+  it("locking with a ready diff and open confirm removes Apply/confirm; nothing is written (M, R6)", async () => {
+    const { loadManifest, dryRun, apply, rerender } = setup({ dry: [ready("m-1")] });
+    await loaded();
+    await diffReady();
+    fireEvent.click(screen.getByTestId("manifest-apply"));
+    expect(screen.getByTestId("manifest-apply-confirm")).toBeTruthy();
+    rerender(
+      <ManifestEditor clusterId="kind" target={REF} loadManifest={loadManifest} dryRun={dryRun} apply={apply} locked={STALE} />,
+    );
+    expect(screen.queryByTestId("manifest-apply")).toBeNull();
+    expect(screen.queryByTestId("manifest-apply-confirm")).toBeNull();
+    expect(screen.queryByTestId("manifest-diff")).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("locking with a conflict shown removes the Override action (M, R6)", async () => {
+    const { loadManifest, dryRun, apply, rerender } = setup({
+      dry: [{ type: "conflict", conflicts: [{ manager: "helm", field: ".data.mode" }] }],
+    });
+    await loaded();
+    edit(EDITED);
+    review();
+    await screen.findByTestId("manifest-conflicts");
+    fireEvent.click(screen.getByTestId("manifest-force"));
+    rerender(
+      <ManifestEditor clusterId="kind" target={REF} loadManifest={loadManifest} dryRun={dryRun} apply={apply} locked={STALE} />,
+    );
+    expect(screen.queryByTestId("manifest-force")).toBeNull();
+    expect(screen.queryByTestId("manifest-force-confirm")).toBeNull();
+    expect(dryRun).toHaveBeenCalledTimes(1); // no forced dry-run from a stale tab
+  });
+
+  it("a dry-run that settles after the tab was locked is dropped (M, R6)", async () => {
+    let settle: ((v: DryRunOutcome) => void) | null = null;
+    const { loadManifest, dryRun, apply, rerender } = setup({
+      dryRun: () =>
+        new Promise<DryRunOutcome>((res) => {
+          settle = res;
+        }),
+    });
+    await loaded();
+    edit(EDITED);
+    review();
+    await screen.findByText("Checking with the server…");
+    rerender(
+      <ManifestEditor clusterId="kind" target={REF} loadManifest={loadManifest} dryRun={dryRun} apply={apply} locked={STALE} />,
+    );
+    await act(async () => {
+      settle?.(ready("m-late"));
+    });
+    expect(screen.queryByTestId("manifest-apply")).toBeNull();
+    expect(screen.queryByTestId("manifest-diff")).toBeNull();
+    expect(screen.queryByText("Checking with the server…")).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("unsent edits stay dirty when the tab is locked, so closing still prompts (L2, R4)", async () => {
+    const onDirtyChange = vi.fn();
+    const { loadManifest, dryRun, apply, rerender } = setup({ onDirtyChange });
+    await loaded();
+    edit(EDITED);
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    rerender(
+      <ManifestEditor
+        clusterId="kind"
+        target={REF}
+        loadManifest={loadManifest}
+        dryRun={dryRun}
+        apply={apply}
+        locked={STALE}
+        onDirtyChange={onDirtyChange}
+      />,
+    );
+    expect(textarea().value).toBe(EDITED);
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("after an apply failure Apply is hidden until a new review; the error stays (L3)", async () => {
+    const applyCalls: ApplyArgs[] = [];
+    setup({
+      dry: [ready("m-1"), ready("m-2")],
+      apply: async (args) => {
+        applyCalls.push(args);
+        throw { kind: "k8s", code: 409, reason: "Conflict", hint: "ticket expired" };
+      },
+    });
+    await loaded();
+    await diffReady();
+    fireEvent.click(screen.getByTestId("manifest-apply"));
+    fireEvent.click(within(screen.getByTestId("manifest-apply-confirm")).getByTestId("manifest-apply-confirm-ok"));
+    const alert = await screen.findByTestId("manifest-error");
+    expect(alert.textContent).toContain("Conflict");
+    expect(screen.queryByTestId("manifest-apply")).toBeNull();
+    expect(screen.queryByTestId("manifest-apply-confirm")).toBeNull();
+    expect(applyCalls).toHaveLength(1);
+    review(); // the consumed ticket is gone — a new review is required
+    await screen.findByTestId("manifest-apply");
+    expect(screen.queryByTestId("manifest-error")).toBeNull();
+  });
 });
