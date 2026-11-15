@@ -15,9 +15,14 @@
 //!   `AppState::default()` therefore leaves the store unset; the first
 //!   settings command resolves it inside `spawn_blocking` and caches it for
 //!   the process lifetime. [`SettingsState::from_env`] is the eager variant
-//!   for callers already off the UI thread;
+//!   for callers already off the UI thread; it marks the lazy cell RESOLVED
+//!   with the same result, so a `None` is final — the first command never
+//!   re-resolves from the process env (cs-p1-hardening B2, CS-07 review L1);
 //! - file I/O runs in `tauri::async_runtime::spawn_blocking`; writes are
-//!   serialized by `SettingsState.write_lock` (held across load-modify-write);
+//!   serialized by `SettingsState.write_lock`: an OWNED guard moved into the
+//!   blocking closure, held across load-modify-write and released only when
+//!   the write ends — even if the command future is dropped
+//!   (cs-p1-hardening B2, CS-07 review L3);
 //! - `config_set` takes a typed `SettingsPatch` (`deny_unknown_fields`) — no
 //!   key/path string ever crosses IPC; an empty patch ⇒ `IpcError::Invalid`;
 //! - after a successful write, broadcast [`ConfigChanged`] to EVERY window
@@ -44,17 +49,21 @@ use crate::state::AppState;
 
 /// Settings store handle kept in [`AppState`].
 ///
-/// The two public fields are frozen (design §3.2). `lazy_store` is the N2
-/// resolve-once cache: `Default` performs no I/O (it runs on the UI thread),
-/// the first command resolves the per-user directory inside `spawn_blocking`
-/// and every later command reuses the cached result.
+/// The two public field NAMES are frozen (design §3.2); cs-p1-hardening B2
+/// changed `write_lock` to an `Arc` so the guard can move into the blocking
+/// write. `lazy_store` is the N2 resolve-once cache: `Default` performs no
+/// I/O (it runs on the UI thread), the first command resolves the per-user
+/// directory inside `spawn_blocking` and every later command reuses the
+/// cached result.
 #[derive(Debug, Default)]
 pub struct SettingsState {
     /// `None` when no per-user settings directory is available — or before
     /// the lazy resolution has run (see `lazy_store`).
     pub store: Option<SettingsStore>,
-    /// Serializes load-modify-write across windows.
-    pub write_lock: tokio::sync::Mutex<()>,
+    /// Serializes load-modify-write across windows. `Arc` so `config_set` /
+    /// `config_reset` can take an OWNED guard (`lock_owned`) and move it into
+    /// `spawn_blocking` (cs-p1-hardening B2, CS-07 review L3).
+    pub write_lock: Arc<tokio::sync::Mutex<()>>,
     /// Resolve-once cache for the lazy path (security review N2); once set,
     /// `None` inside means "resolved: no per-user directory". `Arc` so a
     /// blocking task can share it without borrowing `AppState`.
@@ -64,11 +73,16 @@ pub struct SettingsState {
 impl SettingsState {
     /// Eagerly resolve the store from `env` (design §3.2 helper). BLOCKING:
     /// `settings_dir` canonicalizes ancestors (N2) — call only off the UI
-    /// thread. `AppState::default()` uses the lazy path instead.
+    /// thread. `AppState::default()` uses the lazy path instead. The lazy
+    /// cell is marked RESOLVED with the same result, so a `None` here is
+    /// final: the first command never falls back to the process env
+    /// (cs-p1-hardening B2, CS-07 review L1).
     #[must_use]
     pub fn from_env(env: &SettingsDirEnv) -> Self {
+        let resolved = settings_dir(env).ok().map(SettingsStore::new);
         Self {
-            store: settings_dir(env).ok().map(SettingsStore::new),
+            store: resolved.clone(),
+            lazy_store: Arc::new(OnceLock::from(resolved)),
             ..Self::default()
         }
     }
@@ -136,6 +150,34 @@ pub async fn config_get(state: tauri::State<'_, AppState>) -> Result<SettingsSna
     Ok(snapshot)
 }
 
+/// Boundary validation for [`config_set`] before any I/O: an empty patch is
+/// refused with the frozen message (the store checks this first too).
+fn patch_keys(patch: &SettingsPatch) -> Result<Vec<SettingKey>, IpcError> {
+    let keys = patch.keys();
+    if keys.is_empty() {
+        return Err(IpcError::Invalid {
+            message: ConfigError::EmptyPatch.to_string(),
+        });
+    }
+    Ok(keys)
+}
+
+/// Boundary validation for [`config_reset`] before any I/O: a cheap cap
+/// (design §3.2), then normalization; serde already restricts the values to
+/// the closed enum.
+fn reset_keys_validated(keys: &[SettingKey]) -> Result<Vec<SettingKey>, IpcError> {
+    if keys.len() > SettingKey::ALL.len() * 4 {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "too many reset keys ({}) — at most {} allowed",
+                keys.len(),
+                SettingKey::ALL.len() * 4
+            ),
+        });
+    }
+    normalize_reset_keys(keys).map_err(config_error)
+}
+
 /// Write the `Some` fields of `patch`; returns the new effective settings and
 /// broadcasts [`ConfigChanged`].
 ///
@@ -150,18 +192,18 @@ pub async fn config_set(
     patch: SettingsPatch,
 ) -> Result<SettingsSnapshot, IpcError> {
     // Boundary validation before any I/O; the store checks this first too.
-    let keys = patch.keys();
-    if keys.is_empty() {
-        return Err(IpcError::Invalid {
-            message: ConfigError::EmptyPatch.to_string(),
-        });
-    }
+    let keys = patch_keys(&patch)?;
     let handle = state.settings.handle();
-    // Held across the blocking load-modify-write (design §3.2, D7).
-    let _guard = state.settings.write_lock.lock().await;
-    let result = tauri::async_runtime::spawn_blocking(move || match handle.store() {
-        Some(store) => store.apply(&patch).map_err(config_error),
-        None => Err(no_directory_error()),
+    // Owned guard moved into the blocking closure: held across the
+    // load-modify-write and released only when the write ends, even if this
+    // command future is dropped (design §3.2 D7; cs-p1-hardening B2).
+    let guard = Arc::clone(&state.settings.write_lock).lock_owned().await;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _held = guard;
+        match handle.store() {
+            Some(store) => store.apply(&patch).map_err(config_error),
+            None => Err(no_directory_error()),
+        }
     })
     .await
     .map_err(|_| task_failed())?;
@@ -181,25 +223,20 @@ pub async fn config_reset(
     state: tauri::State<'_, AppState>,
     keys: Vec<SettingKey>,
 ) -> Result<SettingsSnapshot, IpcError> {
-    // Cheap cap before any work (design §3.2); serde already restricts the
-    // values to the closed enum.
-    if keys.len() > SettingKey::ALL.len() * 4 {
-        return Err(IpcError::Invalid {
-            message: format!(
-                "too many reset keys ({}) — at most {} allowed",
-                keys.len(),
-                SettingKey::ALL.len() * 4
-            ),
-        });
-    }
-    let keys = normalize_reset_keys(&keys).map_err(config_error)?;
+    // Cheap cap + normalization before any work (design §3.2).
+    let keys = reset_keys_validated(&keys)?;
     let handle = state.settings.handle();
-    // Held across the blocking load-modify-write (design §3.2, D7).
-    let _guard = state.settings.write_lock.lock().await;
+    // Owned guard moved into the blocking closure: held across the
+    // load-modify-write and released only when the write ends, even if this
+    // command future is dropped (design §3.2 D7; cs-p1-hardening B2).
+    let guard = Arc::clone(&state.settings.write_lock).lock_owned().await;
     let reset_keys = keys.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || match handle.store() {
-        Some(store) => store.reset(&reset_keys).map_err(config_error),
-        None => Err(no_directory_error()),
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let _held = guard;
+        match handle.store() {
+            Some(store) => store.reset(&reset_keys).map_err(config_error),
+            None => Err(no_directory_error()),
+        }
     })
     .await
     .map_err(|_| task_failed())?;
