@@ -9,6 +9,13 @@
 //!   `settings_dir(&SettingsDirEnv::from_process())`, resolved ONCE into
 //!   [`SettingsState`] (`AppState.settings`); no directory ⇒ `config_get`
 //!   returns defaults with `writable: false` + `noDirectory`, writes refuse;
+//! - resolution is LAZY (Zone A security review N2): `settings_dir()`
+//!   canonicalizes ancestor directories — a blocking call on a network
+//!   `%LOCALAPPDATA%` — so it must never run on the UI thread.
+//!   `AppState::default()` therefore leaves the store unset; the first
+//!   settings command resolves it inside `spawn_blocking` and caches it for
+//!   the process lifetime. [`SettingsState::from_env`] is the eager variant
+//!   for callers already off the UI thread;
 //! - file I/O runs in `tauri::async_runtime::spawn_blocking`; writes are
 //!   serialized by `SettingsState.write_lock` (held across load-modify-write);
 //! - `config_set` takes a typed `SettingsPatch` (`deny_unknown_fields`) — no
@@ -19,10 +26,15 @@
 //! - NOT reachable from agents: no command-registry command writes settings
 //!   (DECISIONS #34/#38 — CS-19/20 on hold);
 //! - tracing: key names + outcome only — never values, never file content.
-//!
-//! Stub (`[red]`): every command returns "not implemented".
 
-use k8x_config::settings::{SettingKey, SettingsPatch, SettingsSnapshot, SettingsStore};
+use std::sync::{Arc, OnceLock};
+
+use k8x_config::ConfigError;
+use k8x_config::settings::{
+    SettingKey, SettingsDirEnv, SettingsPatch, SettingsSnapshot, SettingsStore, SettingsWarning,
+    normalize_reset_keys, settings_dir,
+};
+use k8x_core::K8xError;
 use serde::Serialize;
 use specta::Type;
 use tauri_specta::Event;
@@ -30,13 +42,69 @@ use tauri_specta::Event;
 use crate::ipc_error::IpcError;
 use crate::state::AppState;
 
-/// Settings store handle kept in [`AppState`] (implementer wires the field).
+/// Settings store handle kept in [`AppState`].
+///
+/// The two public fields are frozen (design §3.2). `lazy_store` is the N2
+/// resolve-once cache: `Default` performs no I/O (it runs on the UI thread),
+/// the first command resolves the per-user directory inside `spawn_blocking`
+/// and every later command reuses the cached result.
 #[derive(Debug, Default)]
 pub struct SettingsState {
-    /// `None` when no per-user settings directory is available.
+    /// `None` when no per-user settings directory is available — or before
+    /// the lazy resolution has run (see `lazy_store`).
     pub store: Option<SettingsStore>,
     /// Serializes load-modify-write across windows.
     pub write_lock: tokio::sync::Mutex<()>,
+    /// Resolve-once cache for the lazy path (security review N2); once set,
+    /// `None` inside means "resolved: no per-user directory". `Arc` so a
+    /// blocking task can share it without borrowing `AppState`.
+    lazy_store: Arc<OnceLock<Option<SettingsStore>>>,
+}
+
+impl SettingsState {
+    /// Eagerly resolve the store from `env` (design §3.2 helper). BLOCKING:
+    /// `settings_dir` canonicalizes ancestors (N2) — call only off the UI
+    /// thread. `AppState::default()` uses the lazy path instead.
+    #[must_use]
+    pub fn from_env(env: &SettingsDirEnv) -> Self {
+        Self {
+            store: settings_dir(env).ok().map(SettingsStore::new),
+            ..Self::default()
+        }
+    }
+
+    /// Cheap owned handle for blocking command work (`tauri::State` borrows
+    /// `AppState`, so the state itself cannot move into the task).
+    fn handle(&self) -> SettingsHandle {
+        SettingsHandle {
+            eager: self.store.clone(),
+            lazy: Arc::clone(&self.lazy_store),
+        }
+    }
+}
+
+/// Movable clone of [`SettingsState`]'s store access for `spawn_blocking`.
+#[derive(Debug, Clone)]
+struct SettingsHandle {
+    eager: Option<SettingsStore>,
+    lazy: Arc<OnceLock<Option<SettingsStore>>>,
+}
+
+impl SettingsHandle {
+    /// The store, resolving the per-user directory on first use. BLOCKING
+    /// (N2) — call only from a blocking task. `None` = no directory.
+    fn store(&self) -> Option<&SettingsStore> {
+        if let Some(store) = &self.eager {
+            return Some(store);
+        }
+        self.lazy
+            .get_or_init(|| {
+                settings_dir(&SettingsDirEnv::from_process())
+                    .ok()
+                    .map(SettingsStore::new)
+            })
+            .as_ref()
+    }
 }
 
 /// Broadcast after every successful `config_set` / `config_reset` — other
@@ -57,8 +125,15 @@ pub struct ConfigChanged {
 #[tauri::command]
 #[specta::specta]
 pub async fn config_get(state: tauri::State<'_, AppState>) -> Result<SettingsSnapshot, IpcError> {
-    let _ = state;
-    Err(not_implemented())
+    let handle = state.settings.handle();
+    let snapshot = tauri::async_runtime::spawn_blocking(move || match handle.store() {
+        Some(store) => store.load(),
+        None => no_directory_snapshot(),
+    })
+    .await
+    .map_err(|_| task_failed())?;
+    tracing::debug!(outcome = "ok", "config_get");
+    Ok(snapshot)
 }
 
 /// Write the `Some` fields of `patch`; returns the new effective settings and
@@ -74,8 +149,23 @@ pub async fn config_set(
     state: tauri::State<'_, AppState>,
     patch: SettingsPatch,
 ) -> Result<SettingsSnapshot, IpcError> {
-    let _ = (app, state, patch);
-    Err(not_implemented())
+    // Boundary validation before any I/O; the store checks this first too.
+    let keys = patch.keys();
+    if keys.is_empty() {
+        return Err(IpcError::Invalid {
+            message: ConfigError::EmptyPatch.to_string(),
+        });
+    }
+    let handle = state.settings.handle();
+    // Held across the blocking load-modify-write (design §3.2, D7).
+    let _guard = state.settings.write_lock.lock().await;
+    let result = tauri::async_runtime::spawn_blocking(move || match handle.store() {
+        Some(store) => store.apply(&patch).map_err(config_error),
+        None => Err(no_directory_error()),
+    })
+    .await
+    .map_err(|_| task_failed())?;
+    finish_write(&app, keys, result, "config_set")
 }
 
 /// Remove `keys` from the user file (empty = all) so they fall back to the
@@ -91,12 +181,86 @@ pub async fn config_reset(
     state: tauri::State<'_, AppState>,
     keys: Vec<SettingKey>,
 ) -> Result<SettingsSnapshot, IpcError> {
-    let _ = (app, state, keys);
-    Err(not_implemented())
+    // Cheap cap before any work (design §3.2); serde already restricts the
+    // values to the closed enum.
+    if keys.len() > SettingKey::ALL.len() * 4 {
+        return Err(IpcError::Invalid {
+            message: format!(
+                "too many reset keys ({}) — at most {} allowed",
+                keys.len(),
+                SettingKey::ALL.len() * 4
+            ),
+        });
+    }
+    let keys = normalize_reset_keys(&keys).map_err(config_error)?;
+    let handle = state.settings.handle();
+    // Held across the blocking load-modify-write (design §3.2, D7).
+    let _guard = state.settings.write_lock.lock().await;
+    let reset_keys = keys.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || match handle.store() {
+        Some(store) => store.reset(&reset_keys).map_err(config_error),
+        None => Err(no_directory_error()),
+    })
+    .await
+    .map_err(|_| task_failed())?;
+    finish_write(&app, keys, result, "config_reset")
 }
 
-fn not_implemented() -> IpcError {
+/// Log the outcome (key names only) and, on success, broadcast to every
+/// window. An emit failure is logged at `warn` and never fails the command
+/// (design §3.2) — the write itself already succeeded.
+fn finish_write(
+    app: &tauri::AppHandle,
+    keys: Vec<SettingKey>,
+    result: Result<SettingsSnapshot, IpcError>,
+    op: &'static str,
+) -> Result<SettingsSnapshot, IpcError> {
+    match result {
+        Ok(snapshot) => {
+            tracing::debug!(keys = ?keys, outcome = "ok", "{op}");
+            let event = ConfigChanged {
+                keys,
+                snapshot: snapshot.clone(),
+            };
+            if event.emit(app).is_err() {
+                tracing::warn!(keys = ?event.keys, outcome = "emit-failed", "{op}");
+            }
+            Ok(snapshot)
+        }
+        Err(err) => {
+            tracing::debug!(keys = ?keys, outcome = "error", "{op}");
+            Err(err)
+        }
+    }
+}
+
+/// `config_get` with no per-user directory (design §3.2, feature B28):
+/// defaults, read-only, `noDirectory` warning.
+fn no_directory_snapshot() -> SettingsSnapshot {
+    SettingsSnapshot {
+        writable: false,
+        warnings: vec![SettingsWarning::NoDirectory],
+        ..SettingsSnapshot::defaults()
+    }
+}
+
+/// Write refusal with no per-user directory (frozen message, feature B28).
+fn no_directory_error() -> IpcError {
+    IpcError::Config {
+        path: "settings".to_owned(),
+        message: "no per-user settings directory".to_owned(),
+    }
+}
+
+/// Store errors cross IPC via the shared taxonomy (design §3.1): paths,
+/// operations and key names only — never values or file content.
+fn config_error(err: ConfigError) -> IpcError {
+    IpcError::from(K8xError::from(err))
+}
+
+/// The blocking task died (should not happen — the store never panics).
+fn task_failed() -> IpcError {
     IpcError::Invalid {
-        message: "not implemented (CS-07-1 stub)".to_owned(),
+        message: "the settings task failed unexpectedly — retry".to_owned(),
     }
 }

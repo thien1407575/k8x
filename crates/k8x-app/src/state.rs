@@ -91,6 +91,11 @@ pub struct AppState {
     /// held across an await). Window reload/destroy ⇒ `close_window`;
     /// disconnect / reconnect-replace ⇒ `close_cluster`.
     pub mutations: Arc<k8x_kube::mutation::MutationSession>,
+    /// Settings store (CS-07-1). `Default` does no I/O: the per-user
+    /// directory is resolved lazily inside the first settings command's
+    /// blocking task (security review N2 — `settings_dir()` canonicalizes
+    /// ancestors, blocking on a network `%LOCALAPPDATA%`).
+    pub settings: crate::settings::SettingsState,
 }
 
 impl Default for AppState {
@@ -110,6 +115,7 @@ impl Default for AppState {
             port_forwards: Arc::new(k8x_kube::port_forward_session::PortForwardManager::new()),
             manifests: Arc::new(k8x_kube::manifest::ManifestSession::new()),
             mutations: Arc::new(k8x_kube::mutation::MutationSession::new()),
+            settings: crate::settings::SettingsState::default(),
         }
     }
 }
