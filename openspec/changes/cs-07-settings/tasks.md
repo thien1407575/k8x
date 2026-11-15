@@ -73,6 +73,9 @@
       broadcast two-window manual = EVD-3 `deferred (pre-demo)` per DECISIONS #32.
 - [x] 07-2: all UI acceptance tests green, no other test changed; design gate approved; `TODO(CS-07)` at
       `MutationDialog` removed.
+- [x] 07-2 security review (Zone C) round 2: M1/M2/L1 fixed — typed-delete gate frozen at flow open,
+      read-only fail-safe (`confirmTypedDelete || !writable`), monotonic fetch ordering; force delete
+      unchanged (EVD-cs-07-settings-4; [red] 804635a → [green] 646d567).
 - [x] `just check` + `just ui-check` + `just guard` green; no new `unsafe` / dependencies.
 - [ ] PR from template: AI disclosure + Zone + security checklist + Evidence (EVD-cs-07-settings-1/2; GUI EVD-3
       `deferred (pre-demo)` per DECISIONS #32).

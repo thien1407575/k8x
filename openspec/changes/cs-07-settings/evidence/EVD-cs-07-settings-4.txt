@@ -1,0 +1,116 @@
+EVD-cs-07-settings-4 (07-2): security review round 2 fixes — typed-delete fail-safe @ 646d567
+Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-07-2-settings-ui
+Slice 07-2 (Zone C) fix round: ui/ only, exactly the "Allowed files — 07-2"
+list in tasks.md (App.tsx + one new implementer test under
+ui/src/components/settings/). No crates/* touched, no new dependencies, no
+Zone A, no frozen/planner test modified. Numbering: EVD-3 stays reserved for
+the GUI evidence (design §7, deferred (pre-demo) per DECISIONS #32); this
+fix-round verification is EVD-4 (same convention as cs-02's EVD-2 verify log).
+
+Spec-owner rulings applied (security review 07-2, Zone C — CHANGES REQUIRED)
+---------------------------------------------------------------------------
+- M1 (G4): MutationDialog read typedDeleteConfirm LIVE — a config-changed
+  broadcast setting confirmTypedDelete=false while a Delete dialog was open
+  enabled Confirm without typing. FIX: the effective gate is captured ONCE
+  when the flow opens (effectiveTypedDelete(settingsRef.current)), stored in
+  mutationFlow.typedDeleteConfirm, and the frozen value is passed to the
+  dialog; a later change applies to the NEXT dialog only.
+- M2: effective value = settings.values.confirmTypedDelete || !writable —
+  a read-only snapshot (newerVersion / untrusted / noDirectory) always
+  requires typing 'delete' (fail-safe).
+- L1: getSettings had no ordering guard — added a monotonic settings
+  generation (settingsSeq): bumped when a fetch STARTS (mount load /
+  openSettings refetch) and whenever any snapshot is APPLIED (fetch / write
+  / broadcast). A fetch result applies only while it is still the newest
+  request and nothing newer landed in flight; unmount invalidates in-flight
+  fetches. Writes/broadcasts apply unconditionally (each bumps the counter).
+- Force delete ALWAYS requires typing 'force delete' — unchanged
+  (MutationDialog/CS-12, DECISIONS #40 (3)); regression-guard test added.
+
+TDD
+---
+- [red] 804635a — settingsSafety.test.tsx (6 implementer tests): 5 red on
+  the live-read wiring, 1 green by construction (force-delete guard):
+  $ pnpm -C ui exec vitest run src/components/settings/settingsSafety.test.tsx
+   Test Files  1 failed (1)
+        Tests  5 failed | 1 passed (6)
+  M1/M2 fail exactly at the safety assertion (phrase field gone ⇒ Confirm
+  unlocked without typing); L1×3 fail with the stale snapshot overwriting
+  the newer one (expected 'k8x-light', received 'k8x-dark').
+- [green] 646d567 — App.tsx only (78 insertions, 26 deletions).
+
+$ pnpm -C ui exec vitest run src/lib/settings src/components/settings src/App.settings.test.tsx src/lib/commands src/App.live.test.tsx src/App.mutation.test.tsx src/components/mutation
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-10ui/ui
+ ✓ src/lib/commands/registry.test.ts (30 tests) 116ms
+ ✓ src/components/mutation/ResourceActions.test.tsx (4 tests) 119ms
+ ✓ src/components/settings/SettingsPanel.test.tsx (7 tests) 310ms
+ ✓ src/components/settings/SettingsPanel.focus.test.tsx (11 tests) 371ms
+ ✓ src/components/mutation/MutationDialog.test.tsx (11 tests) 522ms
+ ✓ src/App.mutation.test.tsx (2 tests) 823ms
+ ✓ src/components/settings/settingsApp.test.tsx (4 tests) 1040ms
+ ✓ src/App.settings.test.tsx (5 tests) 1094ms
+ ✓ src/components/settings/settingsSafety.test.tsx (6 tests) 1392ms
+ ✓ src/components/mutation/AppWiring.test.tsx (5 tests) 1507ms
+ ✓ src/App.live.test.tsx (12 tests) 2175ms
+ ✓ src/lib/commands/keybindings.test.ts (20 tests) 86ms
+ ✓ src/lib/commands/goto.test.ts (28 tests) 80ms
+ ✓ src/lib/commands/jump.test.ts (7 tests) 50ms
+ ✓ src/lib/commands/palette.goto.test.ts (25 tests) 69ms
+ ✓ src/lib/commands/palette.test.ts (24 tests) 69ms
+ ✓ src/lib/commands/schema.test.ts (11 tests) 53ms
+ ✓ src/lib/commands/registry.terminal.test.ts (8 tests) 56ms
+ ✓ src/lib/commands/registry.goto.test.ts (4 tests) 64ms
+ ✓ src/lib/commands/when.test.ts (12 tests) 57ms
+ ✓ src/lib/commands/recent.test.ts (8 tests) 57ms
+ ✓ src/lib/commands/cheatsheet.test.ts (6 tests) 53ms
+ ✓ src/lib/commands/registry.route.test.ts (2 tests) 49ms
+ ✓ src/lib/commands/breadcrumb.test.ts (7 tests) 53ms
+ ✓ src/lib/commands/jump.goto.test.ts (4 tests) 39ms
+ ✓ src/lib/settings/settings.test.ts (7 tests) 13ms
+ Test Files  26 passed (26)
+      Tests  270 passed (270)
+   Duration  11.79s
+ exit=0
+(Frozen B48 "delete confirm follows confirm.typedDelete live" stays green:
+the broadcast there lands BEFORE the flow opens, so the frozen gate is
+already false. jsdom xterm canvas stderr noise omitted — pre-existing.)
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit: clean (exit=0)
+pnpm -C ui lint (eslint): clean
+pnpm -C ui test --run (FULL suite — no frozen test changed):
+ Test Files  174 passed (174)
+      Tests  1538 passed (1538)
+   Duration  72.43s
+ exit=0
+(+1 file / +6 tests vs EVD-2 = settingsSafety.test.tsx.)
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+  bindings written to ...\ui\src\lib\bindings.ts
+  $ git diff --ignore-cr-at-eol -- ui/src/lib/bindings.ts
+  (empty — shapes frozen; the working-tree CR-only noise from the previous
+   run is NOT committed, per tasks.md 07-1 rule)
+cargo fmt --all --check: clean
+cargo clippy --workspace --all-targets --locked -- -D warnings: clean
+cargo nextest run --workspace --locked:
+     Summary [  14.952s] 729 tests run: 729 passed (1 leaky), 0 skipped
+  (LEAK marker = pre-existing k8x-kube::auth_wait
+   hanging_plugin_times_out_with_actionable_auth_error — PASSES; unrelated,
+   no Rust file touched by this round.)
+cargo deny check: advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ BASE_REF=62452f3 just guard
+bash scripts/ci/zone-guard.sh 62452f3
+zone-guard: branch=ai/oc/cs-07-2-settings-ui base=62452f3 changed=12 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 62452f3
+test-integrity: OK
+exit=0
+(No findings at all — no manifest dependency change, no test skipped/changed.)
+
+Integration: none — tasks.md Verification: "No `just it` (no kube I/O)".
+
+Manual check needed: none new. EVD-cs-07-settings-3 (GUI) remains
+deferred (pre-demo) per DECISIONS #32 — its typed-delete OFF scenario now
+also covers the frozen-gate behaviour (broadcast while a dialog is open).
