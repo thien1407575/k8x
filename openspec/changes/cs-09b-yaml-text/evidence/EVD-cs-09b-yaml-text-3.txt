@@ -1,0 +1,23 @@
+# EVD-cs-09b-yaml-text-3 — just it: e2e_kind_manifest on a real kind cluster (merged 3 + new YAML e2e)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-09b-yaml-text · base c8cc083 -> HEAD 956d40d
+# Cluster: `just kind-up` test fixture kind cluster; kubeconfig -> ./.tmp/kubeconfig.
+# Full log: .tmp/it-run.txt (untracked, local).
+
+$ just it "-E 'test(e2e_kind_manifest)'"
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_manifest)'
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.00s
+────────────
+ Nextest run ID 59b63ecd-e9c8-4a14-8280-31b004cdc8bc with nextest profile: integration
+    Starting 4 tests across 69 binaries (665 tests skipped)
+        PASS [   1.346s] (1/4) k8x-kube::manifest e2e_kind_manifest_secret_view_is_masked_and_read_only
+        PASS [   1.424s] (2/4) k8x-kube::manifest_yaml e2e_kind_manifest_yaml_text_edit_apply
+        PASS [   1.888s] (3/4) k8x-kube::manifest e2e_kind_manifest_configmap_view_dry_run_apply
+        PASS [   1.910s] (4/4) k8x-kube::manifest e2e_kind_manifest_conflict_then_force
+────────────
+     Summary [   1.983s] 4 tests run: 4 passed, 665 skipped
+IT_EXIT=0
+
+# The NEW e2e e2e_kind_manifest_yaml_text_edit_apply (planner-authored, NOT smoke-checked by the
+# planner) passes on the real cluster: view -> edit YAML text -> dry-run -> apply.
+# GUI video: deferred (pre-demo) per DECISIONS #32; the automated kind log above is the mandatory
+# evidence until the first demo.

@@ -1,0 +1,46 @@
+# EVD-cs-09b-yaml-text-1 — YAML manifest acceptance tests, TDD red -> green
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-09b-yaml-text · base c8cc083 -> HEAD 956d40d
+# CARGO_BUILD_JOBS=4, cargo under timeout. Planner-owned acceptance tests are READ-ONLY.
+#
+# TDD [red]: acceptance tests committed by the planner (9beeeac) against the JSON stub.
+# Red state verified live BEFORE implementation:
+#   $ CARGO_BUILD_JOBS=4 cargo nextest run -p k8x-kube \
+#       -E 'binary(manifest_yaml) | binary(manifest_yaml_alloc)' --locked --no-fail-fast
+#   Summary [0.576s] 17 tests run: 3 passed, 14 failed, 0 skipped
+#   (3 green by design: size_cap_is_checked_before_parsing regression guard,
+#    view_failures_stay_static_in_yaml_mode, and the K8X_E2E-gated e2e which skips;
+#    the 14 red include the counting-allocator alias-bomb test.)
+#
+# [green] commits: d529c25 (k8x-kube) + 956d40d (ui). Implementer hint test committed
+# red first (7a3b34a) then made green by 956d40d. After implementation:
+
+$ CARGO_BUILD_JOBS=4 cargo nextest run -p k8x-kube -E 'binary(manifest_yaml) | binary(manifest_yaml_alloc)' --locked
+   Compiling k8x-kube v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-kube)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 01s
+────────────
+ Nextest run ID 57b60ab4-b977-4c16-bddc-888adbcb3cb1 with nextest profile: default
+    Starting 17 tests across 2 binaries (33 binaries skipped)
+        PASS [   0.044s] ( 1/17) k8x-kube::manifest_yaml secret_masking_still_applies_in_yaml
+        PASS [   0.044s] ( 2/17) k8x-kube::manifest_yaml scalar_resolution_follows_the_pinned_rules
+        PASS [   0.060s] ( 3/17) k8x-kube::manifest_yaml depth_limit_applies_to_block_yaml
+        PASS [   0.078s] ( 4/17) k8x-kube::manifest_yaml render_then_parse_is_the_identity_for_tricky_scalars
+        PASS [   0.082s] ( 5/17) k8x-kube::manifest_yaml size_cap_is_checked_before_parsing
+        PASS [   0.094s] ( 6/17) k8x-kube::manifest_yaml e2e_kind_manifest_yaml_text_edit_apply
+        PASS [   0.112s] ( 7/17) k8x-kube::manifest_yaml constructs_that_change_meaning_are_rejected
+        PASS [   0.123s] ( 8/17) k8x-kube::manifest_yaml exactly_one_mapping_document
+        PASS [   0.133s] ( 9/17) k8x-kube::manifest_yaml parse_errors_are_static_with_line_and_column_only
+        PASS [   0.155s] (10/17) k8x-kube::manifest_yaml anchors_and_aliases_are_rejected_without_expansion
+        PASS [   0.169s] (11/17) k8x-kube::manifest_yaml render_escapes_bidi_and_invisible_chars_in_every_position
+        PASS [   0.146s] (12/17) k8x-kube::manifest_yaml view_renders_a_configmap_as_yaml
+        PASS [   0.153s] (13/17) k8x-kube::manifest_yaml view_renders_a_pod_as_yaml
+        PASS [   0.141s] (14/17) k8x-kube::manifest_yaml_alloc alias_bomb_costs_bounded_memory
+        PASS [   0.149s] (15/17) k8x-kube::manifest_yaml yaml_dry_run_then_apply_happy_path
+        PASS [   0.446s] (16/17) k8x-kube::manifest_yaml view_failures_stay_static_in_yaml_mode
+        PASS [   3.473s] (17/17) k8x-kube::manifest_yaml node_budget_rejects_huge_flat_documents
+────────────
+     Summary [   3.480s] 17 tests run: 17 passed, 0 skipped
+EXIT=0
+
+# NOTE: e2e_kind_manifest_yaml_text_edit_apply above runs without K8X_E2E=1, so it
+# exercises its skip path here; the REAL cluster run is in EVD-cs-09b-yaml-text-3.
+# The merged tests/manifest.rs (33 tests) also stays green — see EVD-2 (just check).

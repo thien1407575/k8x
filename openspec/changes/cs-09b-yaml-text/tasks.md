@@ -30,9 +30,9 @@
 - Mock mode (`ui/src/lib/manifest/manifest.ts`) is NOT changed: it stays pretty JSON with `format: "json"`.
 
 ## Definition of Done
-- [ ] 17 Rust + 2 UI acceptance tests green; merged `tests/manifest.rs` (33) still green; `just check` + `just ui-check`
+- [x] 17 Rust + 2 UI acceptance tests green; merged `tests/manifest.rs` (33) still green; `just check` + `just ui-check`
       + `just guard` green
-- [ ] `render_manifest` / `parse_manifest_text` / `ManifestFormat` doc comments no longer say "JSON in CS-09-1"
+- [x] `render_manifest` / `parse_manifest_text` / `ManifestFormat` doc comments no longer say "JSON in CS-09-1"
 - [ ] `security-reviewer` (Zone B) APPROVE, focus: Y1-Y6, error hygiene, the design 2.2 escaping rule
-- [ ] No new `unsafe` or dependency; `Cargo.lock` unchanged
+- [x] No new `unsafe` or dependency; `Cargo.lock` unchanged
 - [ ] PR from template: AI disclosure + Zone B (+ C line) + security checklist + EVD-cs-09b-1..3

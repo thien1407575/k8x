@@ -1,0 +1,132 @@
+# EVD-cs-09b-yaml-text-2 — just check + just ui-check + just guard (Zone B manifest.rs + Zone C line)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-09b-yaml-text · base c8cc083 -> HEAD 956d40d
+# CARGO_BUILD_JOBS=4, cargo/pnpm under timeout.
+# Full logs: .tmp/check-run.txt, .tmp/uicheck-run.txt, .tmp/guard-run.txt (untracked, local).
+#
+# bindings.ts: `just gen-types` after the doc-comment edit gave a REAL 5-line doc diff
+# (module header, ManifestFormat, render_manifest, parse_manifest_text, ManifestDryRunRequest.text);
+# committed with the Rust slice in d529c25. No CRLF-only diff committed. Cargo.lock byte-identical.
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking k8x-core v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-core)
+    Checking k8x-kube v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-kube)
+    Checking k8x-config v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-config)
+   Compiling k8x-app v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app)
+    Checking k8x-agent v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-agent)
+    Checking k8x-store v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-store)
+    Checking k8x-registry v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-registry)
+    Checking k8x-acp v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-acp)
+    Checking k8x-metrics v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-metrics)
+    Checking k8x-helm v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-helm)
+    Checking k8x-mcp v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-mcp)
+    Checking k8x-term v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-term)
+    Checking k8x-cli v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 45.86s
+    (clippy -D warnings: no warnings)
+cargo nextest run --workspace --locked
+   Compiling k8x-core v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-core)
+   Compiling k8x-app v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-app)
+   Compiling k8x-cli v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-cli)
+   Compiling k8x-term v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-term)
+   Compiling k8x-kube v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-10term\crates\k8x-kube)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 06s
+────────────
+ Nextest run ID 85ce087b-8601-4c55-b1c6-a60ed0b922e6 with nextest profile: default
+    Starting 669 tests across 69 binaries
+    [... 669 tests; the 50 manifest / manifest_yaml / manifest_yaml_alloc PASS lines: ...]
+        PASS [   0.160s] (282/669) k8x-kube::manifest a_2xx_body_failing_mid_read_is_an_invalid_response_not_too_large
+        PASS [   0.133s] (283/669) k8x-kube::manifest apply_conflict_is_an_outcome_and_consumes_the_ticket
+        PASS [   0.138s] (284/669) k8x-kube::manifest apply_consumes_the_ticket_and_sends_the_dry_run_body
+        PASS [   0.135s] (285/669) k8x-kube::manifest apply_refuses_foreign_and_unknown_tickets_without_consuming
+        PASS [   0.140s] (286/669) k8x-kube::manifest apply_with_a_different_connection_is_refused_and_sends_nothing
+        PASS [   0.143s] (287/669) k8x-kube::manifest close_cluster_during_an_inflight_dry_run_leaves_no_usable_ticket
+        PASS [   0.123s] (288/669) k8x-kube::manifest debug_never_prints_document_text
+        PASS [   0.127s] (289/669) k8x-kube::manifest dry_run_403_is_static_and_names_patch
+        PASS [   0.166s] (291/669) k8x-kube::manifest close_window_during_an_inflight_dry_run_leaves_no_usable_ticket
+        PASS [   0.207s] (292/669) k8x-kube::manifest dry_run_422_returns_causes_without_messages
+        PASS [   0.187s] (293/669) k8x-kube::manifest dry_run_conflict_returns_owners_without_echo
+        PASS [   0.191s] (294/669) k8x-kube::manifest dry_run_refuses_secrets_mismatches_and_oversize_with_zero_requests
+        PASS [   0.189s] (295/669) k8x-kube::manifest dry_run_sends_one_ssa_patch_and_issues_a_ticket
+        PASS [   0.192s] (296/669) k8x-kube::manifest dry_run_without_effect_reports_unchanged
+        PASS [   0.181s] (297/669) k8x-kube::manifest e2e_kind_manifest_configmap_view_dry_run_apply
+        PASS [   0.165s] (298/669) k8x-kube::manifest e2e_kind_manifest_secret_view_is_masked_and_read_only
+        PASS [   0.180s] (299/669) k8x-kube::manifest e2e_kind_manifest_conflict_then_force
+        PASS [   0.171s] (300/669) k8x-kube::manifest frozen_constants
+        PASS [   0.184s] (301/669) k8x-kube::manifest forced_dry_run_ticket_applies_with_force_and_the_same_body
+        PASS [   0.186s] (302/669) k8x-kube::manifest invalid_refs_make_zero_requests
+        PASS [   0.127s] (303/669) k8x-kube::manifest parse_rejects_bad_documents_with_static_errors
+        PASS [   0.121s] (304/669) k8x-kube::manifest prepare_apply_body_strips_server_fields_and_checks_identity
+        PASS [   0.123s] (305/669) k8x-kube::manifest render_escapes_invisible_and_bidi_chars_losslessly
+        PASS [   0.114s] (306/669) k8x-kube::manifest resource_ref_paths_and_api_version
+        PASS [   0.116s] (307/669) k8x-kube::manifest resource_ref_rejects_path_injection_without_echo
+        PASS [   0.131s] (308/669) k8x-kube::manifest revoke_drops_one_ticket
+        PASS [   0.146s] (309/669) k8x-kube::manifest tickets_are_capped_evicted_oldest_and_closed_with_window_or_cluster
+        PASS [   0.197s] (310/669) k8x-kube::manifest view_gets_once_strips_noise_and_renders
+        PASS [   0.198s] (311/669) k8x-kube::manifest view_masks_secret_values_and_last_applied
+        PASS [   0.188s] (312/669) k8x-kube::manifest wire_shapes
+        PASS [   0.207s] (313/669) k8x-kube::manifest_yaml anchors_and_aliases_are_rejected_without_expansion
+        PASS [   0.212s] (314/669) k8x-kube::manifest_yaml constructs_that_change_meaning_are_rejected
+        PASS [   0.293s] (315/669) k8x-kube::manifest tickets_expire
+        PASS [   0.223s] (316/669) k8x-kube::manifest_yaml depth_limit_applies_to_block_yaml
+        PASS [   0.210s] (317/669) k8x-kube::manifest_yaml e2e_kind_manifest_yaml_text_edit_apply
+        PASS [   0.198s] (318/669) k8x-kube::manifest_yaml exactly_one_mapping_document
+        PASS [   0.116s] (319/669) k8x-kube::manifest_yaml parse_errors_are_static_with_line_and_column_only
+        PASS [   0.124s] (320/669) k8x-kube::manifest_yaml render_escapes_bidi_and_invisible_chars_in_every_position
+        PASS [   0.111s] (321/669) k8x-kube::manifest_yaml render_then_parse_is_the_identity_for_tricky_scalars
+        PASS [   0.108s] (322/669) k8x-kube::manifest_yaml scalar_resolution_follows_the_pinned_rules
+        PASS [   0.106s] (324/669) k8x-kube::manifest_yaml size_cap_is_checked_before_parsing
+        PASS [   0.124s] (325/669) k8x-kube::manifest_yaml secret_masking_still_applies_in_yaml
+        PASS [   0.400s] (326/669) k8x-kube::manifest view_over_cap_is_response_too_large
+        PASS [   0.189s] (327/669) k8x-kube::manifest_yaml view_renders_a_configmap_as_yaml
+        PASS [   0.506s] (328/669) k8x-kube::manifest view_errors_are_static_and_never_echo_the_server_message
+        PASS [   0.182s] (329/669) k8x-kube::manifest_yaml view_renders_a_pod_as_yaml
+        PASS [   0.179s] (330/669) k8x-kube::manifest_yaml yaml_dry_run_then_apply_happy_path
+        PASS [   0.169s] (331/669) k8x-kube::manifest_yaml_alloc alias_bomb_costs_bounded_memory
+        PASS [   0.446s] (345/669) k8x-kube::manifest_yaml view_failures_stay_static_in_yaml_mode
+        PASS [   4.520s] (587/669) k8x-kube::manifest_yaml node_budget_rejects_huge_flat_documents
+────────────
+     Summary [  16.342s] 669 tests run: 669 passed (1 leaky), 0 skipped
+cargo deny check
+    (1 leaky = pre-existing k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error,
+     unrelated to this slice. The 4 e2e PASS fast above because K8X_E2E is unset in `just check`;
+     the real kind run is EVD-cs-09b-yaml-text-3.)
+    [... cargo deny dependency tree omitted; pre-existing warning[duplicate] entries only,
+     no new dependency — Cargo.lock unchanged ...]
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit      # pass
+pnpm -C ui lint                   # pass (eslint .)
+pnpm -C ui test --run             # vitest v3.2.7, C:/Users/tutat/workspace/k8x-wt/cs-10term/ui
+ ✓ src/components/yaml/ManifestEditor.states.test.tsx (14 tests) 1091ms
+ ✓ src/components/yaml/App.yaml.test.tsx (4 tests) 1767ms
+ ✓ src/components/yaml/ManifestEditor.test.tsx (7 tests) 476ms
+ ✓ src/components/yaml/ManifestEditor.comment-hint.test.tsx (4 tests) 125ms
+ ✓ src/components/yaml/ManifestEditor.format.test.tsx (2 tests) 93ms
+ ✓ src/lib/manifest/manifest.test.ts (7 tests) 17ms
+    [... 163 files total; the 6 yaml/manifest files above = 38 tests, all green, incl. the
+     2 planner UI acceptance tests (ManifestEditor.format) and the 4 implementer R1 hint tests ...]
+ Test Files  163 passed (163)
+      Tests  1465 passed (1465)
+   Start at  08:51:29
+   Duration  70.69s (transform 6.88s, setup 133.90s, collect 41.29s, tests 70.85s, environment 384.55s, prepare 53.40s)
+# stderr HTMLCanvasElement.getContext "not implemented" noise = pre-existing jsdom/xterm limitation,
+# not a test failure.
+UI_CHECK_EXIT=0
+
+$ BASE_REF=c8cc083 just guard
+bash scripts/ci/zone-guard.sh c8cc083
+zone-guard: branch=ai/oc/cs-09b-yaml-text base=c8cc083 changed=5 zoneA=0 zoneB=1
+  [B] crates/k8x-kube/src/manifest.rs
+bash scripts/ci/test-integrity.sh c8cc083
+test-integrity: OK
+GUARD_EXIT=0
+# Zero findings: zones.toml untouched (zoneA=0), acceptance tests untouched (test-integrity OK),
+# no Cargo.toml change so no "manifest dependency" finding. changed=5 = exactly the tasks.md
+# allowed set: manifest.rs [B], ManifestEditor.tsx [C], bindings.ts, ipc-contract.md §29 item 4,
+# ManifestEditor.comment-hint.test.tsx (implementer test, not an acceptance test).
