@@ -1867,6 +1867,16 @@ export default function App() {
     startShellFlow(flow.pod, flow.trigger, flow.focusBack);
   }, [startShellFlow]);
 
+  // CS-12-2: a disconnect / context switch closes the mutation dialog — a
+  // ticket prepared for cluster A must never be executable while the window
+  // shows B. Unmounting drops the dialog's pending execute result; nothing
+  // here can reopen it.
+  useEffect(() => {
+    if (mutationFlow !== null && pinned?.id !== mutationFlow.clusterId) {
+      setMutationFlow(null);
+    }
+  }, [pinned, mutationFlow]);
+
   // A disconnect / context switch invalidates an open picker (its cluster pin).
   useEffect(() => {
     if (shellFlow !== null && (pinned === null || pinned.id !== shellFlow.clusterId)) {
@@ -3780,6 +3790,7 @@ export default function App() {
           contextName={mutationFlow.contextName}
           target={mutationFlow.target}
           kind={mutationFlow.kind}
+          // TODO(CS-07): wire to setting confirm.typedDelete (DECISIONS #40)
           typedDeleteConfirm={true}
           onClose={() => setMutationFlow(null)}
         />
