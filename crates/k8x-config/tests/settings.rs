@@ -794,3 +794,312 @@ fn a_trailing_comment_with_a_comma_does_not_make_the_file_uneditable() {
     assert_eq!(v["workbench.theme"], json!("k8x-dark"), "{raw}");
     assert!(raw.contains("// compact, comfortable"), "{raw}");
 }
+
+// ------------------------------------------------ cs-za-hardening za-07 (Fable 5.2 re-review)
+//
+// openspec/changes/cs-za-hardening/design.md §3. Planner-owned, READ-ONLY.
+// RED until za-07 lands: za07_duplicate_known_keys_parse_as_corrupt_defaults,
+//   za07_duplicate_typed_delete_file_is_backed_up_by_apply,
+//   za07_duplicate_typed_delete_file_is_backed_up_by_reset,
+//   za07_reset_handles_any_parser_whitespace_before_a_comma,
+//   za07_windows_settings_dir_accepts_only_drive_letter_paths (Windows).
+// PIN (green now): the rest of this section.
+
+/// `n` root entries of `confirm.typedDelete`: the first `true`, the rest `false`.
+fn dup_typed_delete(n: usize) -> String {
+    let mut entries = vec![r#""confirm.typedDelete": true"#.to_string()];
+    entries.extend((1..n).map(|_| r#""confirm.typedDelete": false"#.to_string()));
+    format!("{{\n  \"settingsVersion\": 1,\n  {}\n}}\n", entries.join(",\n  "))
+}
+
+/// Whitespace the JSONC parser skips but `u8::is_ascii_whitespace` does not.
+const PARSER_ONLY_WHITESPACE: [&str; 4] = ["\u{00A0}", "\u{000B}", "\u{3000}", "\u{2028}"];
+
+// ---- L1: duplicate known keys ------------------------------------------------
+
+#[test]
+fn za07_duplicate_known_keys_parse_as_corrupt_defaults() {
+    let cases = [
+        r#"{ "confirm.typedDelete": true, "confirm.typedDelete": false }"#.to_string(),
+        r#"{ "confirm.typedDelete": false, "confirm.typedDelete": true }"#.to_string(),
+        // Same key after escape decoding (`\u0044` = `D`).
+        "{ \"confirm.typedDelete\": true, \"confirm.typed\\u0044elete\": false }".to_string(),
+        // A duplicate version must not hide `newerVersion` (last-wins would read 1).
+        r#"{ "settingsVersion": 99, "settingsVersion": 1, "confirm.typedDelete": false }"#.to_string(),
+        r#"{ "workbench.theme": "k8x-dark", "workbench.theme": "k8x-light" }"#.to_string(),
+        dup_typed_delete(2),
+        dup_typed_delete(65),
+    ];
+    for text in &cases {
+        let snap = parse_settings(text);
+        assert_eq!(
+            snap.warnings,
+            vec![SettingsWarning::Corrupt],
+            "duplicate known key => corrupt: {text:.120}"
+        );
+        assert_eq!(snap.values, Settings::default(), "{text:.120}");
+        assert!(snap.values.confirm_typed_delete, "typed delete stays ON");
+        assert!(snap.modified.is_empty());
+        assert!(snap.writable, "next write backs the file up and rewrites it");
+    }
+}
+
+#[test]
+fn za07_unknown_duplicate_keys_stay_a_plain_unknown_key_warning() {
+    let snap = parse_settings(r#"{ "future.x": 1, "future.x": 2, "workbench.theme": "k8x-dark" }"#);
+    assert_eq!(
+        snap.warnings,
+        vec![SettingsWarning::UnknownKey {
+            key: "future.x".to_string()
+        }]
+    );
+    assert_eq!(snap.values.workbench_theme, ThemePreference::K8xDark);
+    assert_eq!(snap.modified, vec![SettingKey::WorkbenchTheme]);
+}
+
+#[test]
+fn za07_duplicate_typed_delete_file_is_backed_up_by_apply() {
+    for n in [2, 65] {
+        let t = TempDir::new(&format!("dup-apply-{n}"));
+        let dir = t.create_store_dir();
+        let text = dup_typed_delete(n);
+        write_file(&dir, &text);
+        let store = SettingsStore::new(dir.clone());
+        let before = store.load();
+        assert_eq!(before.warnings, vec![SettingsWarning::Corrupt], "n={n}");
+        assert!(before.values.confirm_typed_delete && before.writable, "n={n}");
+
+        let snap = store.apply(&dark()).expect("apply over a duplicate-key file");
+        assert!(snap.warnings.is_empty(), "n={n}");
+        assert!(snap.values.confirm_typed_delete, "n={n}");
+        assert_eq!(snap.values.workbench_theme, ThemePreference::K8xDark);
+        let bak = dir.join(format!("{SETTINGS_FILE_NAME}{SETTINGS_BACKUP_SUFFIX}"));
+        assert_eq!(
+            fs::read_to_string(&bak).expect("backup"),
+            text,
+            "byte-exact backup, n={n}"
+        );
+        assert_eq!(names_in(&dir), vec!["settings.json", "settings.json.bak"]);
+
+        let after = store.load();
+        assert!(after.warnings.is_empty(), "n={n}");
+        assert!(after.values.confirm_typed_delete, "n={n}");
+        assert_eq!(after.modified, vec![SettingKey::WorkbenchTheme], "n={n}");
+    }
+}
+
+#[test]
+fn za07_duplicate_typed_delete_file_is_backed_up_by_reset() {
+    for (n, keys) in [(2, vec![]), (65, vec![SettingKey::ConfirmTypedDelete])] {
+        let t = TempDir::new(&format!("dup-reset-{n}"));
+        let dir = t.create_store_dir();
+        let text = dup_typed_delete(n);
+        write_file(&dir, &text);
+        let store = SettingsStore::new(dir.clone());
+        let snap = store.reset(&keys).expect("reset of a duplicate-key file");
+        assert_eq!(snap.values, Settings::default(), "n={n}");
+        assert!(snap.warnings.is_empty(), "n={n}");
+        let bak = dir.join(format!("{SETTINGS_FILE_NAME}{SETTINGS_BACKUP_SUFFIX}"));
+        assert_eq!(
+            fs::read_to_string(&bak).expect("backup"),
+            text,
+            "byte-exact backup, n={n}"
+        );
+        let after = store.load();
+        assert_eq!(after.values, Settings::default(), "n={n}");
+        assert!(after.warnings.is_empty() && after.modified.is_empty(), "n={n}");
+    }
+}
+
+// ---- L2: splice trivia == parser whitespace ----------------------------------
+
+#[test]
+fn za07_reset_handles_any_parser_whitespace_before_a_comma() {
+    for ws in PARSER_ONLY_WHITESPACE {
+        let removed = remove_key_preserve(&format!("{{\"a\": 1{ws}, \"b\": 2}}"), "a")
+            .unwrap_or_else(|e| panic!("remove before {ws:?}: {e}"));
+        assert_eq!(load_jsonc(&removed).expect("valid"), json!({ "b": 2 }), "{ws:?}");
+
+        let t = TempDir::new("ws-reset");
+        let dir = t.create_store_dir();
+        write_file(
+            &dir,
+            &format!(
+                "{{\n  \"settingsVersion\": 1,\n  \"confirm.typedDelete\": false{ws},\n  \"workbench.theme\": \"k8x-dark\"\n}}\n"
+            ),
+        );
+        let store = SettingsStore::new(dir.clone());
+        let before = store.load();
+        assert!(
+            before.warnings.is_empty() && !before.values.confirm_typed_delete,
+            "the parser accepts {ws:?} as whitespace"
+        );
+        let snap = store
+            .reset(&[SettingKey::ConfirmTypedDelete])
+            .unwrap_or_else(|e| panic!("reset must succeed with {ws:?} before the comma: {e}"));
+        assert!(snap.values.confirm_typed_delete, "{ws:?}");
+        assert_eq!(snap.modified, vec![SettingKey::WorkbenchTheme], "{ws:?}");
+        let raw = fs::read_to_string(store.path()).expect("read");
+        assert_eq!(
+            load_jsonc(&raw).expect("valid"),
+            json!({ "settingsVersion": 1, "workbench.theme": "k8x-dark" }),
+            "{ws:?}"
+        );
+        assert_eq!(names_in(&dir), vec!["settings.json"], "no backup for an edit");
+    }
+}
+
+#[test]
+fn za07_apply_appends_after_any_parser_whitespace_before_a_trailing_comma() {
+    for ws in PARSER_ONLY_WHITESPACE {
+        let t = TempDir::new("ws-apply");
+        let dir = t.create_store_dir();
+        write_file(
+            &dir,
+            &format!("{{\n  \"settingsVersion\": 1,\n  \"table.density\": \"comfortable\"{ws},\n}}\n"),
+        );
+        let store = SettingsStore::new(dir);
+        store
+            .apply(&dark())
+            .unwrap_or_else(|e| panic!("apply with {ws:?} before a trailing comma: {e}"));
+        let raw = fs::read_to_string(store.path()).expect("read");
+        assert_eq!(
+            load_jsonc(&raw).expect("valid"),
+            json!({ "settingsVersion": 1, "table.density": "comfortable", "workbench.theme": "k8x-dark" }),
+            "{ws:?}"
+        );
+    }
+}
+
+// ---- L4: Windows settings dir must be a local drive path ----------------------
+
+#[cfg(windows)]
+#[test]
+fn za07_windows_settings_dir_accepts_only_drive_letter_paths() {
+    let env_of = |p: PathBuf| SettingsDirEnv {
+        local_app_data: Some(p),
+        xdg_config_home: None,
+        home: None,
+    };
+    // Refused BEFORE any file-system call (no SMB/NTLM touch, no device open).
+    for bad in [
+        r"\\127.0.0.1\k8x-za07-none$\Local",
+        r"\\localhost\k8x-za07-none\Local",
+        r"\\?\UNC\127.0.0.1\k8x-za07-none\Local",
+        r"\\.\pipe\k8x-za07",
+        r"\\.\C:\k8x-za07\Local",
+        r"\\?\GLOBALROOT\Device\k8x-za07\Local",
+    ] {
+        assert!(
+            matches!(
+                settings_dir(&env_of(PathBuf::from(bad))),
+                Err(ConfigError::NotWritable { .. })
+            ),
+            "{bad} must be refused (only Disk / VerbatimDisk prefixes)"
+        );
+    }
+    let base = std::env::temp_dir().join("k8x-za07-env").join("Local");
+    assert_eq!(
+        settings_dir(&env_of(base.clone())).expect("drive path"),
+        base.join("k8x").join("config")
+    );
+    let verbatim = PathBuf::from(format!(r"\\?\{}", base.display()));
+    assert_eq!(
+        settings_dir(&env_of(verbatim.clone())).expect("verbatim drive path"),
+        verbatim.join("k8x").join("config")
+    );
+}
+
+// ---- L5: trust-path pins (junction, hard link, .bak directory) ---------------
+
+#[cfg(windows)]
+#[test]
+fn za07_windows_junction_store_dir_is_untrusted_and_never_written() {
+    let t = TempDir::new("junction");
+    let real = t.0.join("real");
+    fs::create_dir_all(&real).expect("test-only: mkdir");
+    let text = r#"{ "settingsVersion": 1, "confirm.typedDelete": false }"#;
+    write_file(&real, text);
+    let link = t.store_dir();
+    // Junctions need no privilege (unlike symlinks); a failure here must fail
+    // the test, never skip it.
+    let status = std::process::Command::new("cmd")
+        .arg("/c")
+        .arg("mklink")
+        .arg("/J")
+        .arg(&link)
+        .arg(&real)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("test-only: run cmd");
+    assert!(status.success(), "test-only: mklink /J failed");
+    let store = SettingsStore::new(link);
+    let snap = store.load();
+    assert!(
+        snap.values.confirm_typed_delete,
+        "a junction never weakens safety"
+    );
+    assert_eq!(snap.warnings, vec![SettingsWarning::Untrusted]);
+    assert!(!snap.writable);
+    assert!(matches!(
+        store.apply(&dark()),
+        Err(ConfigError::NotWritable { .. })
+    ));
+    assert!(matches!(store.reset(&[]), Err(ConfigError::NotWritable { .. })));
+    assert_eq!(
+        fs::read_to_string(real.join(SETTINGS_FILE_NAME)).expect("read"),
+        text
+    );
+    assert_eq!(
+        names_in(&real),
+        vec!["settings.json"],
+        "nothing written behind the junction"
+    );
+}
+
+#[test]
+fn za07_hardlinked_settings_file_is_never_written_through() {
+    let t = TempDir::new("hardlink");
+    let dir = t.create_store_dir();
+    let twin = t.0.join("twin.json");
+    let text = r#"{ "settingsVersion": 1, "table.density": "comfortable" }"#;
+    fs::write(&twin, text).expect("test-only: write");
+    set_mode(&twin, 0o600);
+    fs::hard_link(&twin, dir.join(SETTINGS_FILE_NAME)).expect("test-only: hard link");
+    let store = SettingsStore::new(dir);
+    store.apply(&dark()).expect("write replaces the directory entry");
+    assert_eq!(
+        fs::read_to_string(&twin).expect("read twin"),
+        text,
+        "the other name of a hard link is never written"
+    );
+    let after = store.load();
+    assert_eq!(after.values.workbench_theme, ThemePreference::K8xDark);
+    assert_eq!(after.values.table_density, Density::Comfortable);
+}
+
+#[test]
+fn za07_backup_path_occupied_by_a_directory_fails_closed() {
+    let t = TempDir::new("bak-dir");
+    let dir = t.create_store_dir();
+    let old = "{ \"confirm.typedDelete\": oops\n";
+    write_file(&dir, old);
+    fs::create_dir(dir.join(format!("{SETTINGS_FILE_NAME}{SETTINGS_BACKUP_SUFFIX}")))
+        .expect("test-only: mkdir");
+    let store = SettingsStore::new(dir.clone());
+    assert!(matches!(store.apply(&dark()), Err(ConfigError::Io { .. })));
+    assert!(matches!(store.reset(&[]), Err(ConfigError::Io { .. })));
+    assert_eq!(
+        fs::read_to_string(store.path()).expect("read"),
+        old,
+        "original untouched"
+    );
+    assert_eq!(
+        names_in(&dir),
+        vec!["settings.json", "settings.json.bak"],
+        "no temporary file left behind"
+    );
+    let snap = store.load();
+    assert_eq!(snap.warnings, vec![SettingsWarning::Corrupt]);
+    assert!(snap.values.confirm_typed_delete);
+}
