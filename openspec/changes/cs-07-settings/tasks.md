@@ -2,17 +2,18 @@
 
 > Routing: **07-0 (Zone A)** → **Claude only** on `ai/cc/cs-07-0-settings-store`, stacked on this branch; Claude
 > `security-reviewer` before merge. **07-1 (Zone B)** → OpenCode on `ai/oc/cs-07-1-settings-ipc`, stacked on 07-0
-> green. **07-2 (Zone C)** → OpenCode on `ai/oc/cs-07-2-settings-ui`, stacked on 07-1 green, after the design gate
-> (DECISIONS #28). Interfaces, constants, wire names, pinned ids/strings in `design.md` are FROZEN. Acceptance tests
+> green. **07-2 (Zone C)** → OpenCode on `ai/oc/cs-07-2-settings-ui`, stacked on 07-1 green. **No slice starts
+> before the design gate is APPROVED** (DECISIONS #28). Interfaces, constants, wire names, pinned ids/strings in `design.md` are FROZEN. Acceptance tests
 > are READ-ONLY. Escalate (Sonnet) after 2 CI failures. No new dependencies.
 
 ## Before any code
 - [ ] Maintainer: answer design §8 Q1–Q6 (defaults chosen there apply if no answer; a changed answer = planner
       re-edits the pinned tests first).
-- [ ] 07-2 only: designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md` from this design + the committed
-      tests — `ui-ux.md` MUST include the Settings overlay mockup (3 rows, Modified + Reset, read-only note, warning
-      list, the typed-delete OFF confirm step, focus order/return, light + dark). Claude writes `design-review.md`
-      (`VERDICT: APPROVED` + `Reviewed-Commit`). 07-0/07-1 have no `ui/` and need no design gate.
+- [ ] Design gate (DECISIONS #28) — blocks ALL slices (07-0, 07-1, 07-2): designer (OpenCode, docs only) writes
+      `feature.md` for the whole change (store behaviour, IPC, two-way flow, warnings, read-only states) and
+      `ui-ux.md` for 07-2 — MUST include the Settings overlay mockup (3 rows, Modified + Reset, read-only note,
+      warning list, the typed-delete OFF confirm step, focus order/return, light + dark) — from this design + the
+      committed tests. Claude writes `design-review.md` (`VERDICT: APPROVED` + `Reviewed-Commit`).
 
 ## Allowed files — 07-0 (Zone A, Claude)
 - `crates/k8x-config/src/settings.rs` — stub → implement (design §3.1); private helpers in the same file only.
@@ -38,7 +39,7 @@
   (§4.3); remove the `TODO(CS-07)` at the `MutationDialog` call.
 - `ui/src/main.tsx` — only if `ui-ux.md` requires a boot change (default: untouched).
 - `ui/src/index.css` — only tokens/classes the approved `ui-ux.md` requires.
-- Read-only (planner-owned / planner-evolved in `[red]`): `settings.test.ts`, `SettingsPanel.test.tsx`,
+- Read-only (planner-owned / planner-evolved in `[red]`): `ui/src/test-setup.ts` (global `afterEach` → `resetMockSettings()`), `settings.test.ts`, `SettingsPanel.test.tsx`,
   `App.settings.test.tsx`, `registry.test.ts`, `registry.goto.test.ts`, `keybindings.test.ts`, and every other
   existing test (`App.live.test.tsx`, `App.mutation.test.tsx`, `AppWiring.test.tsx`, `MutationDialog.test.tsx`,
   `theme.test.ts`, `activity.test.ts`, `cheatsheet.test.ts` must stay green unchanged).

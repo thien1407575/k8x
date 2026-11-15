@@ -13,7 +13,8 @@
 
 - Zone: **A** (07-0 store) + **B** (07-1 IPC glue) + **C** (07-2 UI).
 - Implementer: 07-0 → **Claude** (Zone A — never OpenCode); 07-1 → OpenCode (cheap model) or Claude Sonnet;
-  07-2 → OpenCode after the design gate (`feature.md` + `ui-ux.md`, approved). Escalate to Sonnet after 2 CI failures.
+  07-2 → OpenCode. EVERY slice starts only after the design gate (DECISIONS #28: `feature.md` for the whole change +
+  `ui-ux.md` for 07-2, `design-review.md` APPROVED). Escalate to Sonnet after 2 CI failures.
 - New dependencies: **NONE** (no new crate in `Cargo.lock`). `k8x-config` gains `specta` (workspace dep, already
   locked via `k8x-kube`/`k8x-term`, same features); `k8x-core` gains a dev-only path dep on `k8x-config` for the
   wire test. `cargo deny check` green at `[red]`.
@@ -22,8 +23,8 @@
 
 | Stage | Part | Zone | Implementer |
 |---|---|---|---|
-| **07-0** | `crates/k8x-config/src/{settings.rs,jsonc.rs,error.rs}` — store, `remove_key_preserve`, error mapping | **A** | **Claude** on `ai/cc/cs-07-0-settings-store` (stacked on this branch); security-reviewer before merge |
-| **07-1** | `crates/k8x-app/src/{settings.rs,state.rs}` — 3 commands + broadcast, `AppState.settings` | B | OpenCode on `ai/oc/cs-07-1-settings-ipc`, stacked on 07-0 green (no design gate — no `ui/`) |
+| **07-0** | `crates/k8x-config/src/{settings.rs,jsonc.rs,error.rs}` — store, `remove_key_preserve`, error mapping | **A** | **Claude** on `ai/cc/cs-07-0-settings-store` (stacked on this branch), after the design gate; security-reviewer before merge |
+| **07-1** | `crates/k8x-app/src/{settings.rs,state.rs}` — 3 commands + broadcast, `AppState.settings` | B | OpenCode on `ai/oc/cs-07-1-settings-ipc`, stacked on 07-0 green, after the design gate |
 | **07-2** | `ui/src/lib/settings/settings.ts`, `ui/src/components/settings/SettingsPanel.tsx`, registry + keybinding, `App.tsx`, `main.tsx` | C | OpenCode on `ai/oc/cs-07-2-settings-ui`, stacked on 07-1 green, after the design gate |
 
 Already done in `[red]` (do not touch): stubs + module wiring (`k8x-config/src/lib.rs`, `k8x-app/src/lib.rs`
@@ -57,10 +58,12 @@ command/event registration), `Cargo.toml`/`Cargo.lock` edits, `ui/src/lib/bindin
   values still read, `newerVersion`, **read-only** (never clobber a newer app's file). Not a positive integer →
   `invalidVersion`, treated as 1.
 - **D6 — Integrity before convenience.** `confirm.typedDelete` is safety-relevant, so a tamperable file must never
-  weaken it: a `settings.json` (or its directory) that is a symlink / reparse point, or (Unix) group/other-writable
-  (`mode & 0o022 != 0`), is **ignored** (defaults) with `untrusted` and the store is read-only. Windows: plain-file
+  weaken it: a `settings.json` (or its directory) that is a symlink / reparse point, or (Unix) **other**-writable
+  (`mode & 0o002 != 0`), is **ignored** (defaults) with `untrusted` and the store is read-only. Group-writable is
+  accepted on purpose: with umask 002 (per-user private groups — default on Ubuntu/Fedora desktops) a hand-created
+  `settings.json` is 0664 and must not be silently ignored (pinned by the unix test; §8 Q6). Windows: plain-file
   checks only, the directory inherits the `%LOCALAPPDATA%` profile ACL (DECISIONS #35 precedent). Owner-uid check
-  is not done (needs libc) — residual risk, §6.
+  is not done (needs libc) — residual risk, §6. Files k8x creates are 0600 / dirs 0700 regardless.
 - **D7 — Atomic, owner-only writes.** Under `SettingsState.write_lock`: re-read the file (same rules as load), build
   the new text (comment-preserving edits; fresh text for missing/empty/corrupt/too-large), write
   `settings.json.tmp-<pid>-<nanos>` with `create_new` + 0600 (Unix), `sync_all`, `rename` over `settings.json`; on
@@ -160,8 +163,8 @@ Rules (implementer, all pinned by tests unless marked):
   sorted by the RAW key (byte order); truncated to `MAX_SETTINGS_WARNINGS`. An unknown key is sanitized: every
   non-ASCII-graphic char → `?`, then truncated to 64 chars.
 - `modified` = keys with a VALID value in the file, `ALL` order.
-- `load`: `symlink_metadata` first — link/reparse/non-file → `untrusted`; Unix `mode & 0o022` on the file or its
-  directory → `untrusted`; `untrusted` and `newerVersion` ⇒ `writable: false`.
+- `load`: `symlink_metadata` first — link/reparse/non-file → `untrusted`; Unix `mode & 0o002` on the file or its
+  directory → `untrusted` (group-writable is trusted — D6); `untrusted` and `newerVersion` ⇒ `writable: false`.
 - `apply`: empty patch → `EmptyPatch` (checked first); untrusted → `NotWritable`; newer → `NewerVersion`; then D7.
   Values are encoded with `serde_json::to_value` of the typed field; keys come only from `SettingKey::as_str`.
   An invalid entry for an untouched key is left as is. Missing `settingsVersion` is added (root append).
@@ -203,7 +206,9 @@ Exports: types `SettingKey`, `Settings`, `SettingsSnapshot`, `SettingsWarning` (
 `DEFAULT_SETTINGS`, `SETTING_LABELS`, `SETTINGS_EMPTY_PATCH`; functions `defaultSnapshot()`,
 `isSettingsSnapshot(v)`, `weakensSafety(patch)`, `warningText(w)`, `getSettings()`, `setSettings(patch)`,
 `resetSettings(keys)`, `onSettingsChanged(listener)`, `resetMockSettings()`. Behaviour rules are in the module
-header. `warningText` strings (exact):
+header. The mock-mode store is module state: `ui/src/test-setup.ts` (planner-owned, `[red]`) calls `resetMockSettings()`
+after every test (after unmount) so a test that changes a setting (e.g. the `App.live` density toggle) never leaks
+into the next test of the same file. `warningText` strings (exact):
 
 | kind | text |
 |---|---|
@@ -258,7 +263,9 @@ the approved `ui-ux.md` (tokens only, no emoji/glyph icons — DECISIONS #36).
 | `ui/src/App.settings.test.tsx` (07-2) | 5 | 5 |
 | `ui/src/lib/commands/registry.test.ts` — new `workbench.openSettings` test | 1 | 1 |
 
-Frozen tests evolved (planner edits, marked `evolved by cs-07`): `registry.test.ts` (agent-forbidden list +
+Verified at `[red]` by simulating the implementer's registry + keybinding edits: only the 18 new settings UI tests
+stay red, no other frozen test breaks; `chordOf`/parser accept `,`. Shared harness change: `ui/src/test-setup.ts`
+(mock store reset, above). Frozen tests evolved (planner edits, marked `evolved by cs-07`): `registry.test.ts` (agent-forbidden list +
 `workbench.openSettings`), `registry.goto.test.ts` (`toHaveLength(27)` + agent-forbidden list),
 `keybindings.test.ts` (exact table + `mod+,` row). Untouched and must stay green: `activity.test.ts` (`settings`
 kind unchanged), `theme.test.ts`, `MutationDialog.test.tsx`, `App.mutation.test.tsx`, `AppWiring.test.tsx`,
@@ -271,7 +278,7 @@ kind unchanged), `theme.test.ts`, `MutationDialog.test.tsx`, `App.mutation.test.
 |---|---|---|
 | `config_set` / `config_reset` from a (compromised) renderer | write arbitrary keys / paths, path traversal, huge values | typed patch, `deny_unknown_fields`, closed enums/bool; keys only from `SettingKey::as_str`; file path fixed at startup, never from IPC; reset key cap |
 | Agent (future MCP/ACP app-control) | weaken safety (typed delete off) | no registry command writes settings; `workbench.openSettings` `agentAllowed: false`; CS-20 must add an explicit, user-approved path if ever |
-| `settings.json` tampering by another local user / planted symlink | silently disable typed delete; redirect writes elsewhere | untrusted (link/reparse, group/other-writable) ⇒ defaults + read-only; temp file `create_new` (no follow); rename within the same dir; dir created 0700 |
+| `settings.json` tampering by another local user / planted symlink | silently disable typed delete; redirect writes elsewhere | untrusted (link/reparse, other-writable) ⇒ defaults + read-only; temp file `create_new` (no follow); rename within the same dir; dir created 0700 |
 | Malformed / hostile file content | parser stack overflow (abort), memory blow-up, panic | read ≤ 256 KiB + 1, nesting ≤ 64 pre-scan before parsing, total parse, never panic, warnings capped (16 × 64 chars, sanitized) |
 | Newer app version's file | downgrade clobbers new keys | `newerVersion` ⇒ read-only |
 | Crash mid-write | truncated/empty settings | temp + `sync_all` + rename; temp removed on error |
@@ -298,8 +305,10 @@ kind unchanged), `theme.test.ts`, `MutationDialog.test.tsx`, `App.mutation.test.
    ui-shell change).
 5. **Typed-delete off:** inline confirm in the panel (chosen). Stronger options (typing a word, per-cluster only) are
    possible — the current choice keeps DECISIONS #40 "option to only click Confirm".
-6. **Untrusted file policy:** ignoring a group/other-writable `settings.json` entirely (chosen — safety) vs reading
-   it with a warning.
+6. **Untrusted file policy (Unix):** an OTHER-writable file/dir (or a link) is ignored entirely (chosen — a tampered
+   file must not turn typed delete off). Group-writable is trusted (chosen) because umask 002 with per-user private
+   groups (Ubuntu/Fedora desktop default) makes a hand-created `settings.json` 0664; the stricter `0o022` would
+   silently ignore those users' settings. Tighten to `0o022` if shared-group machines matter more.
 
 ## 9. Follow-ups (not in CS-07)
 

@@ -32,7 +32,7 @@ not written.
   the old bytes to `settings.json.bak`
 
 #### Scenario: Tampered file cannot weaken delete confirmation
-- **WHEN** a group-writable `settings.json` sets `confirm.typedDelete` to false
+- **WHEN** a `settings.json` writable by other users sets `confirm.typedDelete` to false
 - **THEN** typed delete confirmation stays on and the Settings panel is read-only with an explanatory warning
 
 ### Requirement: Two-way settings across windows

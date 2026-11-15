@@ -36,9 +36,12 @@ impl TempDir {
     fn store_dir(&self) -> PathBuf {
         self.0.join("cfg")
     }
+    /// Creates the store directory owner-only (0700 on Unix, whatever the
+    /// umask) so trust checks never depend on the test machine.
     fn create_store_dir(&self) -> PathBuf {
         let d = self.store_dir();
         fs::create_dir_all(&d).expect("test-only: mkdir");
+        set_mode(&d, 0o700);
         d
     }
 }
@@ -49,9 +52,20 @@ impl Drop for TempDir {
     }
 }
 
+#[cfg(unix)]
+fn set_mode(p: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(p, fs::Permissions::from_mode(mode)).expect("test-only: chmod");
+}
+
+#[cfg(not(unix))]
+fn set_mode(_p: &Path, _mode: u32) {}
+
+/// Writes `settings.json` owner-only (0600 on Unix, whatever the umask).
 fn write_file(dir: &Path, text: &str) -> PathBuf {
     let p = dir.join(SETTINGS_FILE_NAME);
     fs::write(&p, text).expect("test-only: write");
+    set_mode(&p, 0o600);
     p
 }
 
@@ -633,10 +647,18 @@ fn unix_untrusted_file_or_link_is_ignored_and_not_written() {
     use std::os::unix::fs::PermissionsExt;
     let t = TempDir::new("untrusted");
     let dir = t.create_store_dir();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).expect("chmod dir");
     let p = write_file(&dir, r#"{ "confirm.typedDelete": false }"#);
-    fs::set_permissions(&p, fs::Permissions::from_mode(0o666)).expect("chmod file");
     let store = SettingsStore::new(dir.clone());
+    // Design D6: only OTHER-writable is untrusted — a group-writable file
+    // (umask 002, per-user groups) is read normally.
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o664)).expect("chmod file");
+    let snap = store.load();
+    assert!(
+        !snap.values.confirm_typed_delete,
+        "group-writable file is trusted"
+    );
+    assert!(snap.warnings.is_empty() && snap.writable);
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o666)).expect("chmod file");
     let snap = store.load();
     assert!(
         snap.values.confirm_typed_delete,
