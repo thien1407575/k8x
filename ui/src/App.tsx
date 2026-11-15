@@ -318,7 +318,24 @@ type MutationFlow = {
   target: ResourceRef;
   clusterId: string;
   contextName: string;
+  /**
+   * CS-07 security review 07-2 (M1/G4): the effective typed-delete gate
+   * captured ONCE when the flow opens (`effectiveTypedDelete`). A later
+   * `config-changed` broadcast must never unlock an open dialog — it only
+   * applies to the NEXT flow.
+   */
+  typedDeleteConfirm: boolean;
 };
+
+/**
+ * CS-07 security review 07-2 (M2): the effective typed-delete gate — the
+ * stored value OR read-only (`!writable`: newerVersion / untrusted /
+ * noDirectory). A snapshot we cannot write must never weaken the gate:
+ * fail-safe always requires typing `delete`.
+ */
+function effectiveTypedDelete(snapshot: SettingsSnapshot): boolean {
+  return snapshot.values.confirmTypedDelete || !snapshot.writable;
+}
 
 /** macOS platform test — same probe the former B97 listener used. */
 const IS_MAC =
@@ -850,6 +867,34 @@ export default function App() {
   // file; the App applies it (theme / density / typed delete) and re-applies
   // every `config-changed` broadcast. A failed load keeps the defaults.
   const [settings, setSettingsSnapshot] = useState<SettingsSnapshot>(defaultSnapshot);
+  /** Latest snapshot for handlers that must not go stale (mutation flow open). */
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  /**
+   * CS-07 security review 07-2 (L1): monotonic settings generation. Bumped
+   * when a `getSettings` request STARTS and whenever a snapshot is APPLIED
+   * (fetch / write / broadcast). A fetch result applies only while it is
+   * still the newest request and nothing newer was applied while it was in
+   * flight — a stale mount load / openSettings refetch never overwrites a
+   * newer snapshot from a write or broadcast.
+   */
+  const settingsSeq = useRef(0);
+  /** Apply a snapshot from any source; invalidates every in-flight fetch. */
+  const applySettings = useCallback((snapshot: SettingsSnapshot): void => {
+    settingsSeq.current += 1;
+    setSettingsSnapshot(snapshot);
+  }, []);
+  /** Ordered `getSettings` (mount load / openSettings refetch — L1). */
+  const fetchSettings = useCallback((): void => {
+    const token = ++settingsSeq.current;
+    getSettings()
+      .then((snapshot) => {
+        if (token === settingsSeq.current) applySettings(snapshot);
+      })
+      .catch(() => {
+        // keep the current snapshot (design §4.3)
+      });
+  }, [applySettings]);
   /** Last failed panel write (IpcError message, plain text); null = none. */
   const [settingsError, setSettingsError] = useState<string | null>(null);
   /** R6: transient statusbar notice after a failed density write (panel
@@ -858,19 +903,14 @@ export default function App() {
   const [density, setDensity] = useState<"compact" | "comfortable">("compact");
 
   // CS-07: load once on mount + subscribe for the App lifetime (unlisten on
-  // unmount). A failed load keeps `defaultSnapshot()` — no error UI.
+  // unmount). A failed load keeps `defaultSnapshot()` — no error UI. The
+  // load is ordered (L1): a late result never clobbers a newer broadcast.
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | null = null;
-    getSettings()
-      .then((snapshot) => {
-        if (active) setSettingsSnapshot(snapshot);
-      })
-      .catch(() => {
-        // keep defaults (design §4.3)
-      });
+    fetchSettings();
     onSettingsChanged((snapshot) => {
-      if (active) setSettingsSnapshot(snapshot);
+      if (active) applySettings(snapshot);
     })
       .then((stop) => {
         if (active) unlisten = stop;
@@ -881,9 +921,12 @@ export default function App() {
       });
     return () => {
       active = false;
+      // Invalidate any in-flight fetch so a result landing after unmount is
+      // dropped (L1).
+      settingsSeq.current += 1;
       unlisten?.();
     };
-  }, []);
+  }, [fetchSettings, applySettings]);
 
   // CS-07: theme follows the snapshot (`auto` keeps following the OS until
   // the preference changes — applyTheme's cleanup removes the OS listener).
@@ -1420,32 +1463,30 @@ export default function App() {
     rememberFocusOwner();
     setSettingsError(null);
     setOverlay({ kind: "settings" });
-    getSettings()
-      .then((snapshot) => setSettingsSnapshot(snapshot))
-      .catch(() => {
-        // keep the current snapshot (design §4.3)
-      });
-  }, [rememberFocusOwner]);
+    // Ordered refetch (L1): a stale result never overwrites a newer write
+    // or broadcast that lands while the file is being read.
+    fetchSettings();
+  }, [rememberFocusOwner, fetchSettings]);
 
   /** Panel write: snapshot = result, error cleared; reject ⇒ message text. */
   const onSettingsChange = useCallback((patch: SettingsPatch) => {
     setSettings(patch)
       .then((snapshot) => {
-        setSettingsSnapshot(snapshot);
+        applySettings(snapshot);
         setSettingsError(null);
       })
       .catch((err: unknown) => setSettingsError(settingsErrorMessage(err)));
-  }, []);
+  }, [applySettings]);
 
   /** Panel reset: same success/error handling as a write. */
   const onSettingsReset = useCallback((keys: SettingKey[]) => {
     resetSettings(keys)
       .then((snapshot) => {
-        setSettingsSnapshot(snapshot);
+        applySettings(snapshot);
         setSettingsError(null);
       })
       .catch((err: unknown) => setSettingsError(settingsErrorMessage(err)));
-  }, []);
+  }, [applySettings]);
 
   /**
    * CS-07 D13 + design-review R6: the pods Density button applies at once
@@ -1457,9 +1498,9 @@ export default function App() {
     const next = density === "compact" ? "comfortable" : "compact";
     setDensity(next);
     setSettings({ tableDensity: next })
-      .then((snapshot) => setSettingsSnapshot(snapshot))
+      .then((snapshot) => applySettings(snapshot))
       .catch(() => setSettingsNotice(true));
-  }, [density]);
+  }, [density, applySettings]);
 
   /** Focus facts for a palette opened by a command: the keyboard dispatch's
    *  captured context, or the live focus for palette/menu/agent sources. */
@@ -2374,7 +2415,16 @@ export default function App() {
     if (!actionsFor(target).includes(kind)) {
       return { ok: false, code: "failed", message: "action not supported for this resource" };
     }
-    setMutationFlow({ kind, target, clusterId: cluster.id, contextName: cluster.contextName });
+    setMutationFlow({
+      kind,
+      target,
+      clusterId: cluster.id,
+      contextName: cluster.contextName,
+      // Security review 07-2 (M1/M2): freeze the effective gate at flow
+      // open — read-only always requires typing; a later broadcast only
+      // affects the NEXT dialog, never this one.
+      typedDeleteConfirm: effectiveTypedDelete(settingsRef.current),
+    });
     return { ok: true };
   };
 
@@ -3952,9 +4002,11 @@ export default function App() {
           contextName={mutationFlow.contextName}
           target={mutationFlow.target}
           kind={mutationFlow.kind}
-          // CS-07 (DECISIONS #40 (2)): the live setting — force delete is
-          // always typed, whatever this says (MutationDialog, CS-12).
-          typedDeleteConfirm={settings.values.confirmTypedDelete}
+          // CS-07 (DECISIONS #40 (2)): the gate FROZEN at flow open
+          // (security review 07-2 M1/M2 — effectiveTypedDelete); force
+          // delete is always typed, whatever this says (MutationDialog,
+          // CS-12).
+          typedDeleteConfirm={mutationFlow.typedDeleteConfirm}
           onClose={() => setMutationFlow(null)}
         />
       )}
