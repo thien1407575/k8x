@@ -21,3 +21,32 @@ Implementer: claude-code / claude-opus-5-5 (DECISIONS #41, Zone A).
 justfile parse check: `just -n bundle` on Windows selects the [windows] recipe:
   test "$(cargo tauri --version)" = "tauri-cli 2.12.4"
   cd crates/k8x-app && cargo tauri build --bundles nsis,msi -- --locked
+
+== za-07 (settings store) ==
+
+[red] before any za-07 edit (Windows, branch at 840f249):
+  cargo nextest run -p k8x-config --locked
+  Summary: 53 tests run: 48 passed, 5 failed   (settings binary: 39 tests, 34 passed)
+    FAIL za07_duplicate_known_keys_parse_as_corrupt_defaults
+    FAIL za07_duplicate_typed_delete_file_is_backed_up_by_apply
+    FAIL za07_duplicate_typed_delete_file_is_backed_up_by_reset
+    FAIL za07_reset_handles_any_parser_whitespace_before_a_comma
+    FAIL za07_windows_settings_dir_accepts_only_drive_letter_paths   (cfg(windows))
+  (matches the planner's red record in tasks.md)
+
+[green] after za-07 (jsonc.rs D1 helper + D2 skip_trivia parity; settings.rs D1 check + D3 prefix check):
+  cargo nextest run -p k8x-config --locked --no-fail-fast
+  Summary: 53 tests run: 53 passed, 0 skipped   (settings binary: 39/39, Windows-only tests included, R6)
+    PASS za07_backup_path_occupied_by_a_directory_fails_closed
+    PASS za07_duplicate_known_keys_parse_as_corrupt_defaults
+    PASS za07_unknown_duplicate_keys_stay_a_plain_unknown_key_warning
+    PASS za07_windows_settings_dir_accepts_only_drive_letter_paths        (cfg(windows))
+    PASS za07_hardlinked_settings_file_is_never_written_through
+    PASS za07_duplicate_typed_delete_file_is_backed_up_by_apply
+    PASS za07_duplicate_typed_delete_file_is_backed_up_by_reset
+    PASS za07_apply_appends_after_any_parser_whitespace_before_a_trailing_comma
+    PASS za07_windows_junction_store_dir_is_untrusted_and_never_written   (cfg(windows))
+    PASS za07_reset_handles_any_parser_whitespace_before_a_comma
+
+  cargo fmt --all --check: clean
+  cargo clippy -p k8x-config -p k8x-core --all-targets --locked -- -D warnings: clean

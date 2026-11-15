@@ -175,12 +175,51 @@ pub(crate) fn nesting_exceeds(text: &str, max: usize) -> bool {
     false
 }
 
+/// True when the ROOT object of `text` names any of `names` more than once,
+/// comparing DECODED property names (`"ab"` equals `"ab"`), as serde's
+/// last-wins map would merge them. Text that does not parse to an AST counts
+/// as a duplicate (fail closed). Never echoes names or values.
+///
+/// Callers must run [`nesting_exceeds`] first (the parser is recursive).
+pub(crate) fn has_duplicate_root_name(text: &str, names: &[&str]) -> bool {
+    let Ok(parsed) = parse_to_ast(text, &CollectOptions::default(), &ParseOptions::default()) else {
+        return true;
+    };
+    let Some(AstValue::Object(obj)) = parsed.value else {
+        return false;
+    };
+    let mut seen = vec![false; names.len()];
+    for prop in &obj.properties {
+        let name = prop.name.clone().into_string();
+        if let Some(i) = names.iter().position(|n| *n == name) {
+            if seen.get(i).copied().unwrap_or(true) {
+                return true;
+            }
+            if let Some(s) = seen.get_mut(i) {
+                *s = true;
+            }
+        }
+    }
+    false
+}
+
 /// Index of the next byte that is neither whitespace nor inside a comment.
+///
+/// Whitespace is exactly what jsonc-parser 0.34.0 skips (`scanner.rs`
+/// `skip_whitespace`): ASCII space, TAB, LF, CR, VT (0x0B), FF (0x0C), and any
+/// non-ASCII `char` with `char::is_whitespace()`. Re-check parity on every
+/// jsonc-parser bump. `pos` only ever advances by whole chars (comment bodies
+/// end on an ASCII byte), so it stays on a UTF-8 boundary; a non-boundary
+/// index reads as "not whitespace".
 fn skip_trivia(raw: &str, mut pos: usize) -> usize {
     let b = raw.as_bytes();
     loop {
         match b.get(pos) {
-            Some(c) if c.is_ascii_whitespace() => pos += 1,
+            Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C) => pos += 1,
+            Some(&c) if c >= 0x80 => match raw.get(pos..).and_then(|s| s.chars().next()) {
+                Some(ch) if ch.is_whitespace() => pos += ch.len_utf8(),
+                _ => return pos,
+            },
             Some(b'/') if b.get(pos + 1) == Some(&b'/') => {
                 pos += 2;
                 while b.get(pos).is_some_and(|&c| c != b'\n' && c != b'\r') {
