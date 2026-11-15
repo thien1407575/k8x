@@ -696,3 +696,127 @@ async fn e2e_kind_manifest_yaml_text_edit_apply() {
         .args(["delete", "namespace", ns, "--wait=false", "--ignore-not-found"])
         .output();
 }
+
+// ---------------------------------------------------------------------------
+// Spec-owner ruling (Zone B security review round 1): linear sentinel prefix
+// (H1) and non-finite numbers (L1). Additions only.
+// ---------------------------------------------------------------------------
+
+/// Run `work` on its own thread and fail (instead of hanging) when it does not
+/// finish within `limit`. Returns the result and the elapsed wall time.
+fn finishes_within<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> (T, Duration) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let started = Instant::now();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    let out = rx
+        .recv_timeout(limit)
+        .unwrap_or_else(|_| panic!("render did not finish within {limit:?} (quadratic sentinel scan?)"));
+    (out, started.elapsed())
+}
+
+fn sentinel_lookalike() -> String {
+    format!("k8x-esc-{}", "x".repeat(1_000_000))
+}
+
+#[test]
+fn view_render_of_a_sentinel_lookalike_value_is_linear() {
+    let payload = sentinel_lookalike();
+    let mut live = live_cm("blue");
+    live["data"]["payload"] = json!(payload);
+    let mut shown = shown_cm("blue");
+    shown["data"]["payload"] = json!(payload);
+    let fake = fake_api(vec![(CM_PATH, json_reply("200 OK", &live))]);
+    let port = fake.port;
+    let (view, elapsed) = finishes_within(Duration::from_secs(20), move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let started = Instant::now();
+        let view = rt
+            .block_on(async { view_manifest(&conn_for(port), &cm_ref(), T).await })
+            .expect("view");
+        (view, started.elapsed())
+    })
+    .0;
+    assert!(elapsed < Duration::from_secs(1), "view render took {elapsed:?}");
+    assert_eq!(view.format, ManifestFormat::Yaml);
+    assert_eq!(parsed(&view.text), shown, "lookalike value round-trips");
+}
+
+#[test]
+fn flagged_key_plus_sentinel_lookalike_still_round_trips() {
+    let payload = sentinel_lookalike();
+    let v = json!({
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": { "name": "x" },
+        "data": { "evil\u{202E}key": "v", "payload": payload, "k8x-esc-0": "looks like a sentinel" }
+    });
+    let expected = v.clone();
+    let (text, elapsed) = finishes_within(Duration::from_secs(20), move || render_manifest(&v).expect("render"));
+    assert!(elapsed < Duration::from_secs(1), "render took {elapsed:?}");
+    assert!(!text.contains('\u{202E}'), "flagged char must not appear raw");
+    let esc = format!("{}u202e", '\\');
+    assert!(text.to_ascii_lowercase().contains(&esc), "escape must be visible");
+    assert_eq!(parsed(&text), expected, "sentinel replacement is lossless");
+}
+
+#[test]
+fn flagged_string_inside_a_sequence_is_double_quoted_and_escaped() {
+    let v = json!({
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": { "name": "x" },
+        "data": { "list": ["plain", "a\u{202E}b", ["nested\u{2066}x"]] }
+    });
+    let text = render_manifest(&v).expect("render");
+    for c in ['\u{202E}', '\u{2066}'] {
+        assert!(!text.contains(c), "{c:?} must never appear raw:\n{text}");
+    }
+    let lower = text.to_ascii_lowercase();
+    let (first, second) = (format!("\"a{}u202eb\"", '\\'), format!("\"nested{}u2066x\"", '\\'));
+    assert!(lower.contains(&first), "double-quoted escape expected:\n{text}");
+    assert!(lower.contains(&second), "double-quoted escape expected:\n{text}");
+    assert_eq!(parsed(&text), v);
+}
+
+#[tokio::test]
+async fn non_finite_yaml_numbers_are_rejected_with_a_static_message() {
+    for bad in [".nan", ".inf", "-.inf", "1e400"] {
+        let text = format!("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-config\ndata: {{}}\nspec:\n  ratio: {bad}\n");
+        // Positive control: the same shape with a finite number parses.
+        let ok = text.replace(bad, "1.5");
+        assert!(parse_manifest_text(&ok).is_ok(), "control must parse: {ok}");
+
+        let msg = rejected(&text);
+        assert!(msg.contains("number out of range"), "static message for {bad}: {msg}");
+        assert!(!msg.contains(bad), "input must not be echoed for {bad}: {msg}");
+        assert!(!msg.contains("null"), "{msg}");
+
+        let fake = fake_api(vec![]);
+        let conn = arc_conn(fake.port);
+        let session = ManifestSession::new();
+        let owner = ManifestOwner {
+            window_label: "w1".to_owned(),
+            cluster_id: "kind".to_owned(),
+        };
+        let request = ManifestDryRunRequest {
+            cluster_id: "kind".to_owned(),
+            target: cm_ref(),
+            text,
+            force: false,
+        };
+        let err = session
+            .dry_run(&conn, owner, &request, T)
+            .await
+            .expect_err("non-finite number must be rejected");
+        let msg = invalid_msg(err);
+        assert!(msg.contains("number out of range"), "{bad}: {msg}");
+        assert!(!msg.contains(bad), "{bad}: {msg}");
+        assert!(fake.seen().is_empty(), "{bad}: no request may reach the API");
+    }
+}
