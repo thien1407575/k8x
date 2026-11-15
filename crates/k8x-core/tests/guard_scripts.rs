@@ -86,17 +86,15 @@ impl Repo {
     }
 
     fn isolate(&self, cmd: &mut Command) {
-        for var in [
-            "GIT_DIR",
-            "GIT_INDEX_FILE",
-            "GIT_WORK_TREE",
-            "GIT_OBJECT_DIRECTORY",
-            "GIT_COMMON_DIR",
-            "GIT_CEILING_DIRECTORIES",
-            "INTEGRITY_ACK",
-            "GITHUB_OUTPUT",
-            "ZONES_FILE",
-        ] {
+        // cs-za-guard-2: drop EVERY inherited `GIT_*` variable (GIT_DIR,
+        // GIT_CONFIG_COUNT / GIT_CONFIG_KEY_* / GIT_CONFIG_PARAMETERS,
+        // GIT_EXTERNAL_DIFF, GIT_TEMPLATE_DIR, …), not a fixed list.
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().to_ascii_uppercase().starts_with("GIT_") {
+                cmd.env_remove(&key);
+            }
+        }
+        for var in ["INTEGRITY_ACK", "GITHUB_OUTPUT", "ZONES_FILE"] {
             cmd.env_remove(var);
         }
         cmd.env("GIT_CONFIG_NOSYSTEM", "1")
@@ -127,6 +125,51 @@ impl Repo {
             fs::create_dir_all(parent).expect("create parent");
         }
         fs::write(&p, content).expect("write file");
+    }
+
+    /// Stage an index entry directly (`git update-index --cacheinfo`), for
+    /// paths or modes the file system cannot hold (quotes, TAB, symlinks,
+    /// gitlinks). `content` is the blob (symlink target); gitlinks pass `None`
+    /// and get a fixed commit id.
+    fn stage_entry(&self, mode: &str, path: &str, content: Option<&[u8]>) {
+        let id = match content {
+            Some(bytes) => {
+                let n = SEQ.fetch_add(1, Ordering::SeqCst);
+                let blob_file = self.dir.parent().expect("temp base").join(format!("blob-{n}"));
+                fs::write(&blob_file, bytes).expect("write blob source");
+                let mut cmd = Command::new("git");
+                cmd.args(["hash-object", "-w"]).arg(&blob_file);
+                self.isolate(&mut cmd);
+                let out = cmd.output().expect("run git hash-object");
+                assert!(out.status.success(), "git hash-object failed");
+                String::from_utf8_lossy(&out.stdout).trim().to_string()
+            }
+            None => "1111111111111111111111111111111111111111".to_string(),
+        };
+        let info = format!("{mode},{id},{path}");
+        // Windows Git refuses `"`/TAB/… in index paths unless protectNTFS is off.
+        self.git(&[
+            "-c",
+            "core.protectNTFS=false",
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &info,
+        ]);
+    }
+
+    /// Commit what is staged (no `add`), e.g. after [`Repo::stage_entry`].
+    fn commit_staged(&self, msg: &str) {
+        self.git(&["-c", "core.protectNTFS=false", "commit", "-q", "-m", msg]);
+    }
+
+    /// Write `files` with exact `(path, content)` and commit them.
+    fn commit_contents(&self, files: &[(&str, &str)], msg: &str) {
+        for (f, content) in files {
+            self.write(f, content);
+        }
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", msg]);
     }
 
     /// Add `files` and commit them on the current branch.
@@ -322,4 +365,211 @@ fn zag_n0_case_variant_test_dir_deletion_is_reported() {
         "a deleted test under a case-variant tests/ dir must be reported:\n{text}"
     );
     assert_eq!(code, 1, "{text}");
+}
+
+// ===========================================================================
+// cs-za-guard-2 — Fable 5.2 review of cs-za-guard (M1–M3, Info)
+// (openspec/changes/cs-za-guard-2/design.md §3). Zone A, planner-owned.
+// ===========================================================================
+
+/// A production line test-integrity must flag (`unwrap` in `crates/*/src`).
+const UNWRAP_LINE: &str = "fn y() { let _ = z.unwrap(); }\n";
+
+/// Assert test-integrity flagged `unwrap/expect` for `path` and exited 1.
+fn assert_unwrap_flagged(repo: &Repo, path: &str) {
+    let (code, text) = repo.test_integrity();
+    assert!(
+        text.lines()
+            .any(|l| l.contains(&format!("{path}: ")) && l.contains("unwrap/expect")),
+        "test-integrity must flag the added unwrap in `{path}`:\n{text}"
+    );
+    assert_eq!(code, 1, "{text}");
+}
+
+// ---- controls (PIN) --------------------------------------------------------
+
+#[test]
+fn zag2_control_plain_unwrap_is_flagged() {
+    let repo = base_repo("c2-unwrap", "ai/oc/x");
+    repo.commit_contents(&[("crates/k8x-demo/src/plain.rs", UNWRAP_LINE)], "unwrap");
+    assert_unwrap_flagged(&repo, "crates/k8x-demo/src/plain.rs");
+}
+
+// ---- M1: C-quoted paths (RED) ----------------------------------------------
+
+#[test]
+fn zag2_m1_c_quoted_paths_are_classified_zone_a() {
+    let repo = base_repo("m1-zg", "ai/oc/x");
+    let paths = [
+        "crates/k8x-config/src/a\"b.rs",
+        ".github/workflows/t\tb.yml",
+        "crates/k8x-store/back\\slash.rs",
+        "crates/k8x-config/ctl\x01.rs",
+    ];
+    for p in paths {
+        repo.stage_entry("100644", p, Some(b"x\n"));
+    }
+    repo.commit_staged("quoted");
+    let (code, text) = repo.zone_guard("ai/oc/x");
+    let hits = zone_a_hits(&text);
+    for p in ["crates/k8x-config/src/a\"b.rs", ".github/workflows/t\tb.yml"] {
+        assert!(
+            hits.iter().any(|h| h == p),
+            "zone-guard must classify the C-quotable path {p:?} as Zone A:\n{text}"
+        );
+    }
+    assert!(
+        hits.iter().any(|h| h.starts_with("crates/k8x-store/back")),
+        "backslash path must be Zone A:\n{text}"
+    );
+    assert!(
+        hits.iter().any(|h| h.starts_with("crates/k8x-config/ctl")),
+        "control-char path must be Zone A:\n{text}"
+    );
+    assert_eq!(code, 1, "{text}");
+}
+
+#[test]
+fn zag2_m1_c_quoted_diff_header_fails_closed() {
+    let repo = base_repo("m1-ti", "ai/oc/x");
+    repo.stage_entry(
+        "100644",
+        "crates/k8x-demo/src/q\"x.rs",
+        Some(UNWRAP_LINE.as_bytes()),
+    );
+    repo.commit_staged("quoted unwrap");
+    let (code, text) = repo.test_integrity();
+    assert!(
+        text.contains("k8x-demo/src/q"),
+        "a C-quoted diff header must produce a finding (fail closed), not be skipped:\n{text}"
+    );
+    assert_eq!(code, 1, "{text}");
+}
+
+// ---- M2: symlink / gitlink named like a Zone A dir (RED) -------------------
+
+#[test]
+fn zag2_m2_symlink_named_like_a_zone_a_dir_is_zone_a() {
+    let repo = base_repo("m2-ln", "ai/oc/x");
+    repo.stage_entry("120000", ".cargo", Some(b"docs"));
+    repo.commit_staged("symlink");
+    let (code, text) = repo.zone_guard("ai/oc/x");
+    assert!(
+        zone_a_hits(&text).iter().any(|h| h == ".cargo"),
+        "a symlink named `.cargo` must be Zone A:\n{text}"
+    );
+    assert_eq!(code, 1, "{text}");
+}
+
+#[test]
+fn zag2_m2_any_symlink_or_gitlink_is_zone_a() {
+    let repo = base_repo("m2-any", "ai/oc/x");
+    repo.stage_entry("120000", "docs/link", Some(b"../crates"));
+    repo.stage_entry("160000", "docs/vendored", None);
+    repo.commit_staged("links");
+    let (code, text) = repo.zone_guard("ai/oc/x");
+    let hits = zone_a_hits(&text);
+    for p in ["docs/link", "docs/vendored"] {
+        assert!(
+            hits.iter().any(|h| h == p),
+            "symlink/gitlink `{p}` must be Zone A:\n{text}"
+        );
+    }
+    assert_eq!(code, 1, "{text}");
+}
+
+// ---- Info: justfile / .gitattributes / .gitmodules at any depth (RED) -------
+
+const ZAG2_MUST_BE_ZONE_A: [&str; 6] = [
+    ".justfile",
+    "tools/justfile",
+    "tools/sub/.justfile",
+    ".gitattributes",
+    "crates/k8x-demo/.gitattributes",
+    ".gitmodules",
+];
+
+#[test]
+fn zag2_info_justfiles_gitattributes_gitmodules_are_zone_a() {
+    let repo = base_repo("info", "ai/oc/x");
+    let files: Vec<(&str, &str)> = ZAG2_MUST_BE_ZONE_A.iter().map(|p| (*p, "# x\n")).collect();
+    repo.commit_contents(&files, "variants");
+    let (code, text) = repo.zone_guard("ai/oc/x");
+    let hits = zone_a_hits(&text);
+    for p in ZAG2_MUST_BE_ZONE_A {
+        assert!(
+            hits.iter().any(|h| h == p),
+            "zone-guard must classify `{p}` as Zone A:\n{text}"
+        );
+    }
+    assert_eq!(code, 1, "{text}");
+}
+
+// ---- M3: added-line checks cannot be switched off (RED) ---------------------
+
+#[test]
+fn zag2_m3_space_in_file_name_does_not_hide_added_lines() {
+    let repo = base_repo("m3-sp", "ai/oc/x");
+    repo.commit_contents(&[("crates/k8x-demo/src/a b.rs", UNWRAP_LINE)], "space");
+    assert_unwrap_flagged(&repo, "crates/k8x-demo/src/a b.rs");
+}
+
+#[test]
+fn zag2_m3_gitattributes_minus_diff_does_not_hide_added_lines() {
+    let repo = base_repo("m3-attr", "ai/oc/x");
+    repo.commit_contents(
+        &[
+            (".gitattributes", "*.rs -diff\n"),
+            ("crates/k8x-demo/src/attr.rs", UNWRAP_LINE),
+        ],
+        "binary attr",
+    );
+    assert_unwrap_flagged(&repo, "crates/k8x-demo/src/attr.rs");
+}
+
+#[test]
+fn zag2_m3_nul_byte_does_not_hide_added_lines() {
+    let repo = base_repo("m3-nul", "ai/oc/x");
+    let content = format!("fn x() {{}}\n// \0\n{UNWRAP_LINE}");
+    repo.commit_contents(&[("crates/k8x-demo/src/zerobyte.rs", &content)], "nul");
+    assert_unwrap_flagged(&repo, "crates/k8x-demo/src/zerobyte.rs");
+}
+
+#[test]
+fn zag2_m3_diff_noprefix_config_does_not_hide_added_lines() {
+    let repo = base_repo("m3-nopfx", "ai/oc/x");
+    repo.git(&["config", "diff.noprefix", "true"]);
+    repo.git(&["config", "diff.mnemonicPrefix", "true"]);
+    repo.commit_contents(&[("crates/k8x-demo/src/nopfx.rs", UNWRAP_LINE)], "nopfx");
+    assert_unwrap_flagged(&repo, "crates/k8x-demo/src/nopfx.rs");
+}
+
+#[test]
+fn zag2_m3_textconv_driver_does_not_hide_added_lines() {
+    let repo = base_repo("m3-tc", "ai/oc/x");
+    // A textconv driver that hides everything (repo-local config, as a dev
+    // or a CI step could set it).
+    repo.git(&["config", "diff.hide.textconv", "true"]);
+    repo.commit_contents(
+        &[
+            (".gitattributes", "*.rs diff=hide\n"),
+            ("crates/k8x-demo/src/tc.rs", UNWRAP_LINE),
+        ],
+        "textconv",
+    );
+    assert_unwrap_flagged(&repo, "crates/k8x-demo/src/tc.rs");
+}
+
+// ---- fail closed on a git error (RED) ---------------------------------------
+
+#[test]
+fn zag2_unknown_base_ref_fails_closed() {
+    let repo = base_repo("badref", "ai/oc/x");
+    repo.commit_files(&["crates/k8x-config/src/new.rs"], "zone a");
+    let out = repo.run_script("zone-guard.sh", &["no-such-ref", "ai/oc/x"]);
+    let (code, text) = report(out);
+    assert_ne!(code, 0, "zone-guard must fail when git diff fails:\n{text}");
+    let out = repo.run_script("test-integrity.sh", &["no-such-ref"]);
+    let (code, text) = report(out);
+    assert_ne!(code, 0, "test-integrity must fail when git diff fails:\n{text}");
 }
