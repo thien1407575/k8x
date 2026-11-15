@@ -28,3 +28,6 @@ Implementation may start with 09-1. The JSON wire and the textarea editor are th
 - **Security:** a Zone B security-reviewer (Opus) APPROVE is required on 09-1. It checks for path injection in
   `ResourceRef`, masking, single-use tickets, capped bodies, static 409/422 errors and no logging of document text.
   At merge, the spec owner adds a `resource_manifest_*` section to ipc-contract.md and a 03-security.md line.
+
+- **R4 known limitation (L4, accepted):** other opens into the main zone (inspect, logs, palette, cluster switch) can
+  unmount a dirty yaml editor without the R4 discard confirm. Only closing/switching the yaml tab itself prompts.
