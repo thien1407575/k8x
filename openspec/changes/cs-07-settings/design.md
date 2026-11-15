@@ -285,6 +285,7 @@ kind unchanged), `theme.test.ts`, `MutationDialog.test.tsx`, `App.mutation.test.
 | Logs / IPC errors | leak values or file content | errors/warnings carry paths, operations and key names only; tracing logs key names + outcome |
 | Credential dirs | settings written into `~/.kube` etc. | resolver refuses `.kube`/`.ssh`/`.aws`/`.gnupg` components; kubeconfig never read or written (DECISIONS #29) |
 | Residual | same-uid malware can edit the file (out of scope); Unix owner-uid not verified (no libc); Windows relies on the inherited profile ACL | documented; security-reviewer to confirm |
+| Residual (Zone A round 1, L3/L4) | ancestor directories and owner uid are not verified; no cross-process lock, so two k8x processes can lose an update or race on `settings.json.bak`; a FIFO swapped in for the file could block the open (no `O_NONBLOCK` without libc) | accepted; see `security-review-zone-a.md` |
 
 ## 7. Evidence plan
 
