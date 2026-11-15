@@ -115,3 +115,80 @@ IT_EXIT=100
 # Verifier round-1 ruling: fix needs spec-owner decision per D-B1 fallback (a) parent
 # strategic-merge patch (design change) or (b) accept 422 + amend e2e/spec delta/hint
 # mapping — both outside hp-b allowed files. Escalation stands; test NOT weakened.
+
+## Round 2 — after spec-owner ruling df321b0 (2026-11-15, HEAD df321b0 + doc-only commit)
+# Ruling applied: e2e amended (scale stale-uid ⇒ reason "Invalid"; restart keeps Conflict),
+# FitCase alias fixes clippy. Production code UNCHANGED since round 1 (git diff ddb31e2 --
+# crates/*/src = doc comments only in mutation.rs; no wire-shape change, per the ruling).
+#
+# ⛔ STOP + ESCALATE AGAIN — the ruling's 422 premise does not hold on this cluster NOW:
+# the SAME request that answered 422 in rounds 0/1 answers 409 Conflict ("Precondition
+# failed: UID in precondition") in round 2, deterministically (3 e2e runs + 2 direct
+# kubectl reproductions). The amended READ-ONLY e2e asserts "Invalid" and cannot pass.
+# The security property HOLDS (patch refused, recreated object untouched — verified).
+
+$ just it "-E 'test(e2e_kind_mutation)'"                     # round 2
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_mutation)'
+    Starting 4 tests across 75 binaries (756 tests skipped)
+        PASS [   1.770s] (1/4) k8x-kube::mutation e2e_kind_mutation_scale_deployment
+        PASS [   2.118s] (2/4) k8x-kube::mutation e2e_kind_mutation_restart_deployment
+        PASS [   2.485s] (3/4) k8x-kube::mutation e2e_kind_mutation_delete_pod_and_uid_precondition
+        FAIL [  11.742s] (4/4) k8x-kube::mutation e2e_kind_mutation_scale_and_restart_uid_precondition
+  stderr ───
+    thread 'e2e_kind_mutation_scale_and_restart_uid_precondition' (39736) panicked at crates\k8x-kube\tests\mutation.rs:1710:5:
+    assertion `left == right` failed: K8s { code: Conflict, reason: "Conflict", hint: "the object changed since it was reviewed (updated, or deleted and recreated) — review again" }
+      left: "Conflict"
+     right: "Invalid"
+     Summary [  11.744s] 4 tests run: 3 passed, 1 failed, 756 skipped
+IT_EXIT=100
+# NOTE the flipped signature vs rounds 0/1: line 1710 is the amended SCALE assertion
+# (expects reason "Invalid"); the server answered 409 ⇒ mapped reason "Conflict".
+# `.expect_err` PASSED — execute refused the stale-uid patch (uid binding works).
+
+$ just it "-E 'test(e2e_kind_mutation_scale_and_restart_uid_precondition)'"   # retry 1
+        FAIL [  11.501s] (1/1) k8x-kube::mutation e2e_kind_mutation_scale_and_restart_uid_precondition
+    panicked at crates\k8x-kube\tests\mutation.rs:1710:5:  left: "Conflict"  right: "Invalid"
+     Summary [  11.504s] 1 test run: 0 passed, 1 failed, 759 skipped
+IT_EXIT=100
+# Identical signature ⇒ deterministic within this session (round 2 = 3 consecutive 409s
+# counting the full-filter run; rounds 0/1 = 2 consecutive 422s ~30 min earlier).
+
+## Direct apiserver reproduction (fixture cluster only, via docker exec on k8x-test-control-plane)
+# Same flow as the e2e fixture: deployment api (pause:3.10, replicas 1), read uid, delete
+# --wait=true, recreate, then merge-patch /scale with the OLD uid. Raw server answers:
+uid_old=ee34c3ea-3709-4de4-9af7-6ea250c757a6 uid_new=79f9aeeb-d6dc-45d1-b459-70174925309b
+--- stale-uid scale patch (attempt 1):
+Error from server (Conflict): Operation cannot be fulfilled on deployments/scale.apps "api": Precondition failed: UID in precondition: ee34c3ea-3709-4de4-9af7-6ea250c757a6, UID in object meta: 79f9aeeb-d6dc-45d1-b459-70174925309b
+--- stale-uid scale patch (attempt 2):
+Error from server (Conflict): Operation cannot be fulfilled on deployments/scale.apps "api": Precondition failed: UID in precondition: ee34c3ea-3709-4de4-9af7-6ea250c757a6, UID in object meta: 79f9aeeb-d6dc-45d1-b459-70174925309b
+--- matching-uid scale patch (control):
+scale.autoscaling/api patched
+# ⇒ HTTP 409 Conflict, reason Conflict, "Precondition failed: UID in precondition" —
+# the GENERIC uid precondition path, i.e. exactly the behaviour the ORIGINAL design D-B1
+# assumed (and the original e2e asserted). 2/2 deterministic; matching-uid control accepted.
+# Cluster unchanged between rounds: kind k8x-test, kindest/node:v1.33.12, container
+# "Up 3 days" (docker ps) — no apiserver restart, same image, same kubeconfig.
+
+## Security property verified after the failed e2e (object untouched)
+$ docker exec k8x-test-control-plane kubectl -n k8x-e2e-mut-uid get deploy api -o jsonpath=...
+replicas=1 annotations=
+# The recreated Deployment kept replicas=1 and NO restartedAt annotation after the refused
+# scale execute ⇒ delete+recreate inside the ticket window cannot patch the NEW object.
+
+## Why the implementer cannot fix this inside hp-b (again)
+- The amended e2e is planner-owned READ-ONLY: it asserts reason "Invalid" for scale.
+- The 409 ⇒ Conflict + OBJECT_CHANGED_HINT mapping is pinned by OTHER read-only unit tests
+  and by e2e_kind_mutation_delete_pod_and_uid_precondition; remapping 409 to "Invalid"
+  would break them and be semantically wrong (the server DID answer 409).
+- The ruling froze the wire shape (no body/path change allowed); the body is accepted
+  when the uid matches (control above), so no client-side change alters the stale-uid code.
+- Rounds 0/1 observed 422 twice; round 2 observes 409 three times + 2 direct reproductions.
+  The apiserver's stale-uid scale answer is NOT stable across sessions on this cluster;
+  the ruling pinned the minority observation. (Root cause of the 422 sessions is not
+  determinable from here — no audit log; possibly a different validation path fired first.)
+⇒ Per rule 7 (spec mâu thuẫn → DỪNG) + 01-workflow escalation: STOP. Options for the spec
+  owner (not implementer decisions): (a) re-rule scale stale-uid ⇒ 409 Conflict (matches
+  the original D-B1 and today's deterministic behaviour; amend the e2e back), or
+  (b) accept BOTH 409/Conflict and 422/Invalid for scale in the e2e (security property is
+  identical: refusal + untouched object), or (c) investigate the cluster's 422 sessions.
+  Test NOT weakened; no production behaviour changed this round (doc comments only).

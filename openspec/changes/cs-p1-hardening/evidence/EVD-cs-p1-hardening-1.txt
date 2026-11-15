@@ -183,3 +183,106 @@ GUARD_EXIT=0
 - DoD checkboxes remain unticked. No code fix commit is possible for either BLOCKER without
   breaking a hard rule; this round only re-verifies and documents. Awaiting: (1) planner
   type-alias amendment, (2) spec-owner D-B1 ruling. RESULT: BLOCKED.
+
+## Round 2 — after spec-owner ruling df321b0 (2026-11-15, branch ai/oc/cs-p1-hardening-b)
+# Both round-1 blockers were resolved by the spec owner (commit df321b0): FitCase type
+# alias (clippy) + scale stale-uid ruled 422 Invalid (e2e/spec amended). This round:
+# re-verify everything, and investigate the reported B4 failure.
+#
+# (1) REPORTED B4 FAILURE DOES NOT REPRODUCE — no code change needed.
+#     The dispatch claimed manifest_yaml_overflow::integers_beyond_i64_u64_are_rejected_
+#     with_a_static_message FAILS (parse_manifest_text accepting 100000000000000000000 as
+#     Number(1e+20)). At HEAD df321b0 on THIS worktree the test PASSES — targeted run AND
+#     full workspace run (outputs below). The exact probe value is the first bad case of
+#     the test, in both doc() and nested() shapes; all 4 bad values are rejected with the
+#     static "number out of range" message. parse_manifest_text is the ONLY YAML-text
+#     parse path in production (single serde_saphyr::from_str_with_options call site,
+#     manifest.rs:421; ManifestSession::dry_run goes through it), and the B4 walk
+#     (has_out_of_range_integer, manifest.rs:1382) runs on every parsed document after
+#     the depth check. Hypothesis (unverified): the failing probe ran against a different
+#     checkout without commit 5633bab (e.g. the main worktree is on ai/cc/cs-02-connect-
+#     get-pods @ c793f90, which predates B4).
+#
+# (2) NEW BLOCKER (spec contradiction): the ruled 422 for scale stale-uid does not match
+#     the cluster's current deterministic answer 409 Conflict ("Precondition failed: UID
+#     in precondition"). Full chain + direct kubectl reproduction: EVD-cs-p1-hardening-2
+#     round 2. STOP per rule 7 / 01-workflow; e2e READ-ONLY, mapping pinned, wire frozen.
+#
+# Code delta this round: doc comments only (mutation.rs //! scale line + mutation_body
+# doc aligned with the ruling; no behaviour change). bindings.ts unchanged (CRLF noise
+# from gen-types restored via git checkout).
+
+$ cargo nextest run --no-fail-fast -p k8x-kube --test mutation --test manifest_yaml_overflow --test manifest_yaml
+     Summary [   3.654s] 50 tests run: 50 passed, 0 skipped
+$ cargo nextest run -p k8x-core --test app_settings_pin
+        PASS from_env_marks_the_lazy_cell_resolved
+        PASS write_guard_is_owned_and_moved_into_the_blocking_closure
+     Summary [   0.036s] 2 tests run: 2 passed, 0 skipped
+$ cargo nextest run --no-fail-fast -p k8x-kube --test manifest_yaml_overflow   # targeted B4
+        PASS integers_that_fit_are_preserved_exactly
+        PASS integers_beyond_i64_u64_are_rejected_with_a_static_message
+        PASS ordinary_floats_still_parse
+     Summary [   0.051s] 3 tests run: 3 passed, 0 skipped
+
+$ just check                                   # round 2, final source (doc edits included)
+cargo run -q -p k8x-app --bin k8x-bindings --locked   # bindings written (CRLF noise only)
+cargo fmt --all --check                               # pass
+cargo clippy --workspace --all-targets --locked -- -D warnings   # pass (FitCase ruling)
+cargo nextest run --workspace --locked
+     Summary [  15.924s] 760 tests run: 760 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+# 1 leaky = k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error
+# (pre-existing, unrelated — same note as rounds 0/1).
+# B4 acceptance in this run: manifest_yaml_overflow 3/3 PASS (incl. the reported test);
+# app_settings_pin 2/2 PASS; mutation 27/27 PASS; manifest_yaml + manifest green.
+# Kind-gated e2e SKIPs without K8X_E2E=1 here; the real kind run is EVD-2 round 2 (FAIL —
+# 409 vs ruled 422, escalated). bindings.ts: git diff --ignore-cr-at-eol = EMPTY.
+
+$ just ui-check                                # round 2
+pnpm -C ui exec tsc --noEmit                   # pass
+pnpm -C ui lint                                # pass (eslint .)
+pnpm -C ui test --run                          # vitest: 1 failed | 1537 passed (1538), 173/174 files
+ FAIL  src/lib/filter/parse.control.test.ts > parseFilter — control / bidi characters (LOW-1)
+       > typed filters say `filter`, the route codec keeps `route` (C3)
+ Test Files  1 failed | 173 passed (174)
+      Tests  1 failed | 1537 passed (1538)
+ Duration  74.02s
+UI_CHECK_EXIT=1
+# The ONLY failure is hp-c's C3 red test — pre-existing at base 14c61f6, hp-c not
+# implemented on this branch (Zone C file outside hp-b allowed files). Same stacked-slice
+# precedent as rounds 0/1. search.hardening.test.ts (B3): 6/6 PASS inside this full run.
+
+$ vitest search.hardening 3× (tasks.md hp-b: once under CPU load)
+run 1 (under cargo check load): 6 passed (6); rewritten it 675 ms
+run 2 (solo):                   6 passed (6); tests 1.38s
+run 3 (under full vitest load): 6 passed (6); rewritten it 700 ms
+# Deterministic rewrite (D-B3): green every time; load only slows it.
+
+$ BASE_REF=14c61f6 just guard                  # round 2
+bash scripts/ci/zone-guard.sh 14c61f6
+zone-guard: branch=ai/oc/cs-p1-hardening-b base=14c61f6 changed=10 zoneA=0 zoneB=5
+  [B] crates/k8x-app/src/settings.rs
+  [B] crates/k8x-kube/src/manifest.rs
+  [B] crates/k8x-kube/src/mutation.rs
+  [B] crates/k8x-kube/tests/manifest_yaml_overflow.rs
+  [B] crates/k8x-kube/tests/mutation.rs
+bash scripts/ci/test-integrity.sh 14c61f6
+test-integrity: OK
+GUARD_EXIT=0
+# changed=10 = 3 Zone B src + 1 Zone C test rewrite (B3, integrity-ack) + 2 evidence files
+# + 4 spec-owner ruling files (df321b0: 2 planner tests, design.md, spec delta). zoneA=0.
+# Zero integrity findings — no "manifest dependency" finding (design.md: NO new deps).
+
+## Round-2 disposition
+- B1/B2/B3/B4 implementations: complete and green on every gate the implementer can
+  satisfy (760/760, targeted 50/50 + 2/2 + 3/3, vitest 3×, tsc/eslint, guard zoneA=0).
+- The reported B4 defect does not exist at this HEAD (verified twice, targeted + full).
+- BLOCKER (spec owner): scale stale-uid answers 409 Conflict on this cluster NOW
+  (3 e2e runs + 2 direct reproductions), contradicting the ruling's 422 premise; the
+  amended READ-ONLY e2e cannot pass. Options (a) re-rule 409, (b) accept both codes,
+  (c) investigate the 422 sessions — see EVD-2 round 2. No implementer action possible
+  inside hp-b allowed files without breaking a hard rule. RESULT: BLOCKED.
+- tasks.md: design-gate checkbox ticked (APPROVED, Reviewed-Commit 2d23a45 matches the
+  last feature.md/ui-ux.md commit). DoD checkboxes left unticked (kind e2e not green).

@@ -8,7 +8,7 @@
 > failures. No new dependencies. A1 is dropped (already pinned by `packaging.rs::no_updater_and_no_signing_config`).
 
 ## Before any code
-- [ ] Design gate: designer (OpenCode, docs only) writes `feature.md` for the whole change (B1-B4, C1-C4: before/after
+- [x] Design gate: designer (OpenCode, docs only) writes `feature.md` for the whole change (B1-B4, C1-C4: before/after
       behaviour, the exact error strings, the B4 false-positive note, out of scope) and `ui-ux.md` limited to C2 ("no
       visible change") and C3 (exact message text, where it appears: FilterBar error line). Claude writes
       `design-review.md` (`VERDICT: APPROVED` + `Reviewed-Commit`).
