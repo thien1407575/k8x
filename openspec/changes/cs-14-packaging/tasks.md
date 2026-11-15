@@ -29,6 +29,10 @@
 - `openspec/changes/cs-14-packaging/evidence/EVD-cs-14-packaging-3.txt`, `security-review-14-1.md`.
 - Read-only: every other workflow (`ci.yml` SHAs are the vetted source), `zones.toml`, `deny.toml`.
 
+## Follow-ups from 14-1
+- [ ] Before release (CS-14b): add `appimage` to Linux bundles only after linuxdeploy/plugin-appimage downloads are hash-pinned or mirrored (tauri-bundler downloads them unverified; plugin uses a `continuous` URL) — see EVD-cs-14-packaging-3.txt.
+- [ ] On push: confirm "validating hash" for WiX in the Windows job log; consider taiki-e/install-action for tauri-cli if supported (speed).
+
 ## Spec-owner follow-ups (Claude, at merge — not the implementer)
 - `docs/vi/PLAN.md` §10 — glibc floor 2.35 (Q4), arm64-only build-check (Q5); `docs/vi/DEV-WORKFLOW.md` §6.2
   `build-check` row → ✅ exists (not yet required, Q6).
@@ -56,7 +60,7 @@
 ## Definition of Done
 - [ ] 14-0: 9 RED → green, 11 pins green; `just check` + `just guard` green; Windows local bundle smoke recorded
       (EVD-1); security-reviewer APPROVE in `security-review-14-0.md`.
-- [ ] 14-1: 5 RED → green (25/25); `build-check.yml` reviewed; security-reviewer APPROVE in `security-review-14-1.md`;
+- [x] 14-1 (impl): 5 RED → green (25/25); `build-check.yml` reviewed; security-reviewer APPROVE in `security-review-14-1.md`;
       EVD-3 `pending (needs push)` until the maintainer pushes, then CI links on 3 OS.
 - [ ] No new `unsafe` / dependencies; acceptance test file unchanged since `[red]`.
 - [ ] PR from template: AI disclosure + Zone A + security checklist + Evidence (EVD-1/3/4/5; EVD-2 `deferred (pre-demo)`).

@@ -1,0 +1,31 @@
+EVD-cs-14-packaging-3 — build-check CI (14-1)
+Status: pending (needs push) — CI cannot run locally; maintainer pushes, then record run links for 3 OS.
+
+Local verification (2026-11-15)
+- cargo nextest run -p k8x-core --locked --no-fail-fast -E 'binary(packaging)': 25 tests run: 25 passed
+- BASE_REF=ai/cc/p1-integration just guard: zone-guard + test-integrity OK
+- workflow YAML parses (js-yaml 4.3.2): 1 job `build-check`, 9 steps, 3 matrix entries
+
+Bundles per OS
+- windows-latest: nsis,msi   - macos-14: app,dmg   - ubuntu-22.04: deb,rpm   (appimage EXCLUDED)
+
+Security review 14-0 L2 — bundler tool download integrity
+Source: tauri-bundler 2.10.4 in local cargo registry (CLI pinned in CI is 2.12.4; 2.12.x bundler source not
+available offline, so re-check on CI logs / when bumping).
+- WiX (msi): VERIFIED. msi/mod.rs:40 URL wixtoolset/wix3 `wix3141rtm` (fixed tag), msi/mod.rs:41 WIX_SHA256,
+  msi/mod.rs:293 download_and_verify(..., HashAlgorithm::Sha256); http_utils.rs:113 logs "validating hash".
+  -> msi kept.
+- NSIS (extra check): VERIFIED SHA1 for nsis-3.13.zip (nsis/mod.rs:39,41,143), nsis_tauri_utils.dll (:43,44,154).
+- linuxdeploy AppImage: PINNED URL but NOT hash-verified. appimage/linuxdeploy.rs:209 commit 07333c6, :224-226
+  plain `download()` (no hash). AppRun-{arch} (apprun-old release) also plain download() at :213-215.
+- linuxdeploy-plugin-appimage: MOVING URL `.../releases/download/continuous/...` linuxdeploy.rs:252-254, plain
+  download(), not hash-verified (optional, falls back to built-in on failure).
+-> Decision: `appimage` left out of build-check (deb,rpm only). Residual: AppImage packaging is not exercised
+   in CI; unverified-binary supply chain avoided. Revisit before any release (CS-14b) with hash pinning/mirror.
+   Note: tests only require the 7-entry allow-list in tauri.conf.json targets; they do not require appimage in CI.
+
+Residual risks / notes for reviewer
+- tauri-cli installed via `cargo install tauri-cli --version =2.12.4 --locked` (no install-action: its support for
+  tauri-cli could not be verified offline). Cost: slower job; rust-cache restores ~/.cargo/bin on PRs.
+- Linux deps: libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+  build-essential curl wget file (Tauri v2 docs, apt only).
