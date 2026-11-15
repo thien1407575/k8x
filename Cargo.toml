@@ -30,6 +30,9 @@ futures = "0.3"
 # maintainer-approved 2026-11-13, DECISIONS #31). Already in Cargo.lock
 # transitively (kube-client) — direct use only, no new crate.
 http-body = "1.0"
+# CS-09b: YAML text for the manifest editor (maintainer-approved 2026-11-14, DECISIONS #39).
+# Already in Cargo.lock transitively (kube-client) — direct use only, no new crate.
+serde-saphyr = "2.1.1"
 # K8s API types. NO feature here on purpose: the version feature is enabled by
 # BINARY crates only (k8s-openapi rule; libs must not pin it). v1_36 chosen:
 # kube 5 tests vs K8s >=1.33; 1.36 covers supported clusters within skew policy.
