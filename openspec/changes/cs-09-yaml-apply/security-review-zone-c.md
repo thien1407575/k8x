@@ -38,4 +38,4 @@ No Critical or High findings.
 - Diff is bounded: `MAX_DIFF_LINES` before the DP, 4M-cell LCS cap with linear fallback.
 - R4/R5 behaviour as specified.
 
-## Round 2: TBD
+**Verdict (`c4b43f3..bae7618`): APPROVE.** Apply/Override and `onForce` are gated on `locked === null && editable`; locking bumps the seq and clears review/result/confirm; dirty is independent of the lock; an apply error clears the spent ticket's result; L4 is documented as a known limitation. Only the implementer test file gained tests (additions only).
