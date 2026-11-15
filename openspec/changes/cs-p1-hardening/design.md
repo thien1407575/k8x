@@ -68,7 +68,7 @@ a prepare-time 409 (static hint) — acceptable.
   process env on the first command). `Default` stays I/O-free.
 - L3: `write_lock` becomes `Arc<tokio::sync::Mutex<()>>`; `config_set` / `config_reset` do
   `let guard = Arc::clone(&state.settings.write_lock).lock_owned().await;` and move `guard` into
-  `spawn_blocking(move || { let _held = guard; ... })`, so the lock is released only when the blocking write ends, even if
+  `spawn_blocking(move || { let _held = guard; ... })`, so the lock is held across the write AND the `config-changed` broadcast (the closure returns the guard; hp-b review LOW-1) and is released even if
   the command future is dropped.
 - Verification (`k8x-app` has no test targets, tauri#14580): (1) `just check` (compile + clippy `-D warnings`);
   (2) the planner's SOURCE PIN `crates/k8x-core/tests/app_settings_pin.rs` (red now; structural; labelled a pin, not a

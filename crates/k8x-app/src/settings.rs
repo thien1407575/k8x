@@ -195,19 +195,25 @@ pub async fn config_set(
     let keys = patch_keys(&patch)?;
     let handle = state.settings.handle();
     // Owned guard moved into the blocking closure: held across the
-    // load-modify-write and released only when the write ends, even if this
-    // command future is dropped (design §3.2 D7; cs-p1-hardening B2).
+    // load-modify-write and the broadcast, and released even if this
+    // command future is dropped (the blocking task still owns it) (design §3.2 D7; cs-p1-hardening B2).
     let guard = Arc::clone(&state.settings.write_lock).lock_owned().await;
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let _held = guard;
-        match handle.store() {
+        let held = guard;
+        let result = match handle.store() {
             Some(store) => store.apply(&patch).map_err(config_error),
             None => Err(no_directory_error()),
-        }
+        };
+        (held, result)
     })
     .await
     .map_err(|_| task_failed())?;
-    finish_write(&app, keys, result, "config_set")
+    // Broadcast while still holding the lock so windows receive snapshots in
+    // write order (hp-b review LOW-1); the guard drops after the emit.
+    let (held, result) = result;
+    let out = finish_write(&app, keys, result, "config_set");
+    drop(held);
+    out
 }
 
 /// Remove `keys` from the user file (empty = all) so they fall back to the
@@ -227,20 +233,25 @@ pub async fn config_reset(
     let keys = reset_keys_validated(&keys)?;
     let handle = state.settings.handle();
     // Owned guard moved into the blocking closure: held across the
-    // load-modify-write and released only when the write ends, even if this
-    // command future is dropped (design §3.2 D7; cs-p1-hardening B2).
+    // load-modify-write and the broadcast, and released even if this
+    // command future is dropped (the blocking task still owns it) (design §3.2 D7; cs-p1-hardening B2).
     let guard = Arc::clone(&state.settings.write_lock).lock_owned().await;
     let reset_keys = keys.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let _held = guard;
-        match handle.store() {
+        let held = guard;
+        let result = match handle.store() {
             Some(store) => store.reset(&reset_keys).map_err(config_error),
             None => Err(no_directory_error()),
-        }
+        };
+        (held, result)
     })
     .await
     .map_err(|_| task_failed())?;
-    finish_write(&app, keys, result, "config_reset")
+    // Broadcast under the lock (write order preserved, hp-b review LOW-1).
+    let (held, result) = result;
+    let out = finish_write(&app, keys, result, "config_reset");
+    drop(held);
+    out
 }
 
 /// Log the outcome (key names only) and, on success, broadcast to every

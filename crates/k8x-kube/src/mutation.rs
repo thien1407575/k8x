@@ -786,9 +786,9 @@ fn action_verb(action: MutationAction) -> &'static str {
 /// `gracePeriodSeconds: 0` only for force delete); scale/restart bodies are
 /// the minimal merge patches of design D4/D5 plus `metadata.uid` from the
 /// prepare GET (cs-p1-hardening B1): the API server refuses a stale uid
-/// (object deleted and recreated under the same name) — 409 for restart on
-/// the parent, 409 `Conflict` or 422 `Invalid` for scale on the subresource
-/// (spec-owner rulings, design D-B1 amendments 1–2). The uid is untrusted
+/// (object deleted and recreated under the same name) with 409 `Conflict` or
+/// 422 `Invalid` for both restart and scale (both observed on kind v1.33;
+/// spec-owner rulings, design D-B1 amendments 1–3). The uid is untrusted
 /// cluster text placed via `json!` — never concatenated.
 fn mutation_body(
     action: MutationAction,
