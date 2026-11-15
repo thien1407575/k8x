@@ -9,7 +9,7 @@
 ## Before any code
 - [ ] Maintainer: answer design §8 Q1–Q6 (defaults chosen there apply if no answer; a changed answer = planner
       re-edits the pinned tests first).
-- [ ] Design gate (DECISIONS #28) — blocks ALL slices (07-0, 07-1, 07-2): designer (OpenCode, docs only) writes
+- [x] Design gate (DECISIONS #28) — APPROVED, `design-review.md` (Reviewed-Commit 7dc94eb) — blocks ALL slices (07-0, 07-1, 07-2): designer (OpenCode, docs only) writes
       `feature.md` for the whole change (store behaviour, IPC, two-way flow, warnings, read-only states) and
       `ui-ux.md` for 07-2 — MUST include the Settings overlay mockup (3 rows, Modified + Reset, read-only note,
       warning list, the typed-delete OFF confirm step, focus order/return, light + dark) — from this design + the

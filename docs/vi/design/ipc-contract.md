@@ -85,7 +85,7 @@
 | `LogsStartRequest` / `LogsHandle` / `LogEvent` / `LogStatus` / `LogLine` / `PodContainers` | request `{clusterId, namespace, pod, container, previous, follow, tailLines?, sinceSeconds?}`; handle `{sessionId: "l-<n>"}`; Channel payload tag `kind`: `lines {seq, lines: {ts?, text}[], bytes}` · `status {seq, status}`; `LogStatus` tag `state`: `live` · `ended {reason: "eof"\|"stopped"}` · `failed {error: IpcError}`; `PodContainers {containers: {name, kind: "main"\|"init"\|"ephemeral", restartCount}[], defaultContainer?}` | 🧊 FROZEN (CS-15) | `openspec/changes/cs-15-logs-viewer/design.md`; `crates/k8x-core/tests/wire_logs.rs` |
 | `PodUsage` / `PodUsageList` / `PodUsageSummary` / `UsageFigures` / `ResourceAmounts` / `Percentages` / `MetricsSample` / `MetricsListState` / `UnavailableReason` / `PodUsageListRequest` | `PodUsage {namespace, name, source: "metricsServer", sample, containers: {name, role: "main"\|"sidecar", figures}[], total: UsageFigures, truncated}`; `UsageFigures {usage, requests, limits: {cpuMillis, memoryBytes}, pctOfRequest, pctOfLimit: {cpu, memory}}` (mọi số `number \| null`, không bao giờ 0 giả); `MetricsSample` tag `state`: `available {timestamp, windowSecs?, ageSecs}` · `unavailable {reason, hint}`; `UnavailableReason`: `metricsApiUnavailable`·`forbidden`·`podTooNew`·`podNotRunning`·`noSample`·`stale`·`timeout`·`tooLarge`·`invalidResponse`·`error` (additive); `PodUsageList {source, state: available \| unavailable{reason,hint}, items: {namespace, name, usage, sample}[], truncated}`; request `{clusterId, namespace?, allNamespaces, labelSelector?}` | 🧊 FROZEN (CS-17) | `openspec/changes/cs-17-pod-metrics/design.md`; `crates/k8x-core/tests/wire_metrics.rs` |
 | `SessionInfo` | `{ sessionId, kind: "localShell"\|"podExec"\|…, clusterId?, state: live\|reconnecting\|ended\|detached, inputOwner? }` | 🔜 CS-10/11 (logs CS-15 dùng `LogsHandle` — §15) | foundation-review §5 + §3 BLOCKER (`SessionKind::{LocalShell, PodExec}`); ui-shell §4.2 |
-| Config types | effective value + `sourceOf` (tầng nào — C7) | 🔜 CS-07 | foundation-review §5; ARCHITECTURE §7 |
+| Config types | `SettingsSnapshot {values, modified, warnings, writable}`, `SettingsPatch`, `SettingKey` (3 key) | 🧊 FROZEN (CS-07, §31) | foundation-review §5; ARCHITECTURE §7 |
 
 ## 6. Command catalog theo CS
 
@@ -117,7 +117,7 @@ Không domain logic trong command — chỉ validate + delegate `k8x-kube` (CS-0
 | CS-06 | `resource_unwatch` | `subscriptionId: string` → `()` | 🧊 FROZEN (CS-06); idempotent; `cluster_disconnect` cũng dừng mọi watch của cluster |
 | CS-18a | `cluster_server_version` | `clusterId: string` → `ServerVersion` | 🧊 FROZEN (CS-18a); `GET /version` qua client có sẵn, timeout 10 s, lỗi qua `map_kube_error` (không body), `notFound` không tự connect; request/response — không task/event |
 | CS-18b | `cluster_connect_cancel` | `context: string?` → `null` | 🧊 FROZEN (CS-18b); huỷ attempt `cluster_connect` đang chờ **của chính window gọi** (khoá `window.label()` + context, `null` = current-context); idempotent; attempt bị huỷ reject `cancelled`; plugin exec không bị kill (kube không có handle) — kết quả bỏ |
-| CS-07 | `config_get` / `config_set` / `config_source_of` / `config_schema` | path/value theo C7 | phía `k8x-config` = **Zone A**; JSONC preserve comment (ADR-008 L1) |
+| CS-07 | `config_get` / `config_set` / `config_reset` | `()` → `SettingsSnapshot`; `patch: SettingsPatch` → `SettingsSnapshot`; `keys: SettingKey[]` → `SettingsSnapshot` | 🧊 FROZEN (CS-07) — §31; `config_source_of`/`config_schema` hoãn (design §9) |
 | CS-08a | `resource_describe_pod` | `clusterId, namespace, pod` → `PodDescribe` | 🧊 FROZEN (CS-08a); riêng pods (generic `resource_describe {gvr}` = command mới ở CS-13a); validate DNS-1123 trước mọi request; `GET pod` timeout 10 s; Secret chỉ tham chiếu; lỗi qua `map_kube_error`, body lạ → lỗi tĩnh — §16 |
 | CS-08b | `resource_events` | dự kiến `{clusterId, namespace, kind, name, uid?}` → events đã bound/sanitize | Inspector mục Events; chốt ở design CS-08b. `resource_get` (YAML đầy đủ) chuyển sang CS-09 |
 | CS-09 | `resource_dry_run` · `resource_diff` · `resource_apply` | SSA, `fieldManager = "k8x"`, `force=false` mặc định | luồng dry-run→diff→SSA→verify (ARCHITECTURE §4.3); conflict → danh sách field manager, "Force apply" = risk Destructive |
@@ -142,7 +142,7 @@ Không domain logic trong command — chỉ validate + delegate `k8x-kube` (CS-0
 | `watch-batch` | `WatchBatch` (§5.2) | 🧊 FROZEN (CS-06) | `emit_to(label window gọi)`; payload luôn có `clusterId` + `subscriptionId`, UI bỏ batch lệch (routing, không phải ranh giới bảo mật — §8.4); ≤ 1 batch/50 ms, ≤ 500 delta |
 | `cluster-connect-progress` | `ClusterConnectProgress {context: string?, phase: "awaitingCredentials", timeoutSecs}` | 🧊 FROZEN (CS-18b) | `emit_to(label window gọi)`, ≤ 1 lần/attempt, chỉ khi context dùng exec plugin / gcp `cmd-path`; `context` = tham số `cluster_connect` nguyên văn; `phase` additive (UI bỏ qua giá trị lạ) |
 | `cluster-changed` | `{clusterId, state}` (connected/reconnecting/disconnected) | 🔜 CS-06+ | window liên quan; thay `k8x://cluster.changed` của ARCHITECTURE §5.3 |
-| `config-changed` | `{paths[]}` | 🔜 CS-07 | broadcast (hot reload — ADR-008) |
+| `config-changed` | `ConfigChanged {keys: SettingKey[], snapshot: SettingsSnapshot}` | 🧊 FROZEN (CS-07) | broadcast mọi window sau mỗi ghi thành công — §31; không hot reload |
 | `window-state` | `{windowId, clusterId?, layout…}` | 🔜 P2/P3 | broadcast đồng bộ multi-window |
 
 Events chỉ cho dữ liệu **nhỏ/thưa** (ARCHITECTURE §5.1); logs/terminal/exec bytes đi qua **Channel** (§7). Các event `agent.*`, `cli.executed`, `audit.written`, `update.available` (ARCHITECTURE §5.3) = P3+, chưa chốt — sẽ vào catalog khi có CS tương ứng.
@@ -554,3 +554,27 @@ Chốt theo `openspec/changes/cs-10b-pod-exec/design.md` §3.2/§3.3 + design-re
 6. **Lỗi:** 409 ⇒ `OBJECT_CHANGED_HINT`, 422 ⇒ `Invalid`, còn lại qua `map_kube_error` với message rỗng; body lỗi
    ≤ 64 KiB, SSAR ≤ 64 KiB. Không log nội dung object. Window reload/destroy, disconnect, reconnect-replace ⇒ huỷ ticket.
 7. **Follow-up:** gắn `metadata.uid` vào patch scale/restart (L2 review Zone B) để object bị tạo lại cùng tên trả 409.
+
+## 31. Cập nhật CS-07 — Settings L1 (Claude spec owner, 2026-11-15)
+
+> Chốt theo `openspec/changes/cs-07-settings/` (design, design-review R1–R6, feature) và ba security review
+> (Zone A APPROVE vòng 2; Zone B APPROVE; Zone C APPROVE vòng 2). Thay bản nháp `config_source_of`/`config_schema`
+> và payload `{paths[]}` ở §5.2/§6.3/§6.4 (deviation D9: chỉ 1 tầng user, không `sourceOf`).
+
+1. **Store (Zone A, `k8x-config`):** `settings.json` JSONC phẳng trong `%LOCALAPPDATA%\k8x` / XDG config; 3 key
+   `workbench.theme` (`auto|k8x-dark|k8x-light`), `table.density`, `confirm.typedDelete`. File không tin được
+   (quá 256 KiB, sâu > 64, không UTF-8, other-writable trên Unix, reparse/symlink) ⇒ defaults + cảnh báo, ghi bị
+   chặn. Ghi: temp `create_new` 0600 + `sync_all` + rename; giữ comment/key lạ; kiểm toàn bộ key không đụng tới trước
+   khi ghi (fail-closed `unsafe_layout`). `settingsVersion` mới hơn ⇒ đọc được, chỉ đọc.
+2. **Command:** `config_get()`, `config_set(patch)` (patch rỗng ⇒ `Invalid`), `config_reset(keys)` (≤ 12 key). Store
+   resolve lười, một lần, trong `spawn_blocking`; không có thư mục ⇒ `config_get` trả defaults `writable:false` +
+   `NoDirectory`, ghi ⇒ `IpcError::Config {path:"settings", message:"no per-user settings directory"}`. Ghi tuần tự
+   bằng `write_lock`. Log chỉ tên key + kết quả.
+3. **Event:** `config-changed` = `{keys, snapshot}` (full snapshot) tới mọi window, kể cả window gọi; emit lỗi chỉ
+   `warn`, không làm fail command.
+4. **UI:** overlay Settings (`workbench.openSettings`, `mod+,`, `agentAllowed:false`); tắt typed delete cần inline
+   confirm. Giá trị hiệu lực `confirmTypedDelete || !writable`, **chụp một lần khi mở dialog** (broadcast không nới
+   dialog đang mở); force delete luôn gõ `force delete` (DECISIONS #40). Fetch settings có thứ tự (bỏ kết quả cũ).
+   Ghi lỗi khi panel đóng ⇒ statusbar `Settings not saved`. Cảnh báo key lạ chỉ render dạng text.
+5. **Follow-up:** `SettingsState::from_env` set ô lazy (L1 Zone B); guard sở hữu trong closure ghi (L3); compile
+   `cfg(unix)` trên Linux CI; `layout.json`/cột/recent/views (design §9).
