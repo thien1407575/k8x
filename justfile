@@ -57,13 +57,25 @@ setup:
     npm install -g @fission-ai/openspec@1.16.1   # pin (DEV-WORKFLOW §4.1); nâng = PR riêng + review file sinh trong .claude/.opencode
     @echo "Cài thêm: kind, gitleaks, pre-commit (xem docs/vi/DEV-WORKFLOW.md §5)"
 
-# Regenerate desktop icons from the SVG source (CS-14). Needs tauri-cli 2.12.4 on PATH (cargo tauri).
+# Regenerate desktop icons from the SVG source (CS-14). Fails unless `cargo tauri` is tauri-cli 2.12.4.
 # Removes the mobile/Store outputs (android/, ios/, Square*Logo.png, StoreLogo.png, 64x64.png) afterwards.
 icons:
-    @echo "expects tauri-cli 2.12.4 (cargo tauri --version)"
+    test "$(cargo tauri --version)" = "tauri-cli 2.12.4"
     cd crates/k8x-app && cargo tauri icon icons/source/k8x.svg -o icons
     cd crates/k8x-app/icons && find . -mindepth 1 -maxdepth 1 \( -name android -o -name ios -o -name 'Square*Logo.png' -o -name StoreLogo.png -o -name 64x64.png \) -exec rm -r {} +
 
-# Host-OS release bundle (local only; CS-14)
+# Host-OS release bundle (local only; CS-14). No AppImage until linuxdeploy downloads are hash-verified.
+[windows]
 bundle:
-    cd crates/k8x-app && cargo tauri build -- --locked
+    test "$(cargo tauri --version)" = "tauri-cli 2.12.4"
+    cd crates/k8x-app && cargo tauri build --bundles nsis,msi -- --locked
+
+[macos]
+bundle:
+    test "$(cargo tauri --version)" = "tauri-cli 2.12.4"
+    cd crates/k8x-app && cargo tauri build --bundles app,dmg -- --locked
+
+[linux]
+bundle:
+    test "$(cargo tauri --version)" = "tauri-cli 2.12.4"
+    cd crates/k8x-app && cargo tauri build --bundles deb,rpm -- --locked
