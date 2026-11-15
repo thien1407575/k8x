@@ -179,3 +179,9 @@ through the existing `Invalid` path (no `OBJECT_CHANGED_HINT` for scale). Restar
 409 Conflict + `OBJECT_CHANGED_HINT`. The e2e and the spec delta are amended accordingly (`integrity-ack`).
 The clippy `type_complexity` in the planner file `manifest_yaml_overflow.rs` is fixed by a `FitCase` type alias (no
 assertion change).
+
+## Spec-owner ruling — D-B1 amendment 2 (2026-11-15)
+Later hp-b sessions observed **409 Conflict** (precondition failed) deterministically for the scale stale-uid case
+(3 e2e runs + 2 kubectl repros), earlier sessions 422 Invalid; root cause of the 422 sessions not established. The e2e
+now accepts either 409 Conflict or 422 Invalid for scale (both are refusals); the pinned property is refusal + the
+recreated object untouched. Mapping is unchanged: 409 ⇒ Conflict + `OBJECT_CHANGED_HINT`, 422 ⇒ `Invalid`.

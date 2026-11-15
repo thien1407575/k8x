@@ -1700,14 +1700,19 @@ async fn e2e_kind_mutation_scale_and_restart_uid_precondition() {
         "--timeout=60s",
     ]);
     deployment_fixture(ns);
-    // Spec-owner ruling (design D-B1 amendment): kind v1.33 rejects a stale-uid merge patch on the `scale`
-    // subresource with 422 Invalid (the Scale object's uid is validated against the parent), not 409.
-    // The security property is the same: the patch is refused and the recreated object is untouched.
+    // Spec-owner ruling (design D-B1 amendment 2): on kind v1.33 a stale-uid merge patch on the `scale`
+    // subresource was observed as 422 Invalid in some sessions and 409 Conflict (precondition failed) in
+    // others. Either is a refusal; the security property (patch refused, recreated object untouched) is what
+    // is pinned, together with the unchanged replicas/annotations below.
     let scale_err = session
         .execute(&conn, "main", &exec_req(&scale.confirm_id), MUTATION_TIMEOUT)
         .await
         .expect_err("uid binding must refuse a recreated object (scale)");
-    assert_eq!(k8s_parts(&scale_err).1, "Invalid", "{scale_err:?}");
+    let (scale_code, scale_reason, _) = k8s_parts(&scale_err);
+    assert!(
+        scale_code == K8sErrorCode::Conflict || scale_reason == "Invalid",
+        "scale stale-uid must be refused with 409 Conflict or 422 Invalid: {scale_err:?}"
+    );
     let restart_err = session
         .execute(&conn, "main", &exec_req(&restart.confirm_id), MUTATION_TIMEOUT)
         .await
