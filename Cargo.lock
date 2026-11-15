@@ -2152,6 +2152,7 @@ dependencies = [
  "k8x-core",
  "kube",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "specta",
  "tokio",

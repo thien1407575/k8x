@@ -22,6 +22,8 @@ serde = { workspace = true }
 # CS-10a overlay kubeconfig (MUST 1: serde_json, never string concat) —
 # already a workspace crate (was dev-only here); no lockfile change.
 serde_json = { workspace = true }
+# CS-09b YAML text (DECISIONS #39; already in Cargo.lock via kube-client).
+serde-saphyr = { workspace = true }
 specta = { workspace = true, features = ["derive"] }
 # NO feature here on purpose — version feature is pinned by binary crates only
 # (k8s-openapi rule; see CS-01 design). Standalone `cargo build -p k8x-kube`
@@ -33,5 +35,7 @@ k8s-openapi = { workspace = true }
 kube = { workspace = true }
 k8s-openapi = { workspace = true, features = ["v1_36"] }
 serde_json = { workspace = true }
+# CS-09b YAML text (DECISIONS #39; already in Cargo.lock via kube-client).
+serde-saphyr = { workspace = true }
 # `time` for test timeouts only (CS-03 acceptance tests, design.md).
 tokio = { workspace = true, features = ["time", "net", "io-util"] }
