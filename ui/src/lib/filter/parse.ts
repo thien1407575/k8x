@@ -200,12 +200,14 @@ export function hasControlOrBidi(value: string): boolean {
 }
 
 /**
- * Fixed message for a filter/route value with control or bidi characters
- * (the value is never echoed). Ruling (design.md D-1): a TYPED filter uses
- * the same text as the route codec (`ROUTE_CONTROL_CHARS_MESSAGE` is an alias
- * of this constant) — one string, one place to reword later.
+ * Fixed message for a TYPED filter value with control or bidi characters
+ * (the value is never echoed). cs-p1-hardening C3 (design D-C3, amending
+ * ruling D-1 "same text" to "two texts"): the typed filter says `filter`,
+ * the route codec keeps its own independent literal
+ * (`ROUTE_CONTROL_CHARS_MESSAGE`, route.ts — no longer an alias of this
+ * constant). The shared predicate is `hasControlOrBidi`.
  */
-export const CONTROL_CHARS_MESSAGE = "route contains control or bidirectional characters";
+export const CONTROL_CHARS_MESSAGE = "filter contains control or bidirectional characters";
 
 /** Tokenize on whitespace; `'…'` / `"…"` group into one token (quotes dropped). */
 function tokenize(input: string): Token[] {
@@ -754,7 +756,8 @@ export function parseFilter(input: string): ParseResult {
   }
   // CS-06b-2c-2 (cs-06b-2c-1 security review LOW-1; design.md D-1 — frozen):
   // control/bidi characters are rejected BEFORE tokenize, typed and paste mode
-  // alike — same predicate and fixed message as the route codec. The error
+  // alike — same predicate as the route codec, own fixed message (cs-p1-hardening
+  // C3: the typed filter says `filter`; the route codec keeps `route`). The error
   // points at the first offending code unit and never echoes the value.
   // A bare Tab/newline is rejected, not treated as whitespace. ONE exception,
   // required by the frozen cs-06b-1 paste test (`parse.kubectl.test.ts` line

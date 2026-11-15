@@ -36,12 +36,12 @@
  *   `routeToFilter(toRouteQuery(ast))` is ok and its `ast` deep-equals the
  *   input AST. (CS-06b-2c-1, D-S1 introduced an exception for values with a
  *   control or bidi code unit — "Deviation 5"; CS-06b-2c-2 D-1 CLOSED it:
- *   `parseFilter` now rejects those characters up front with
- *   {@link ROUTE_CONTROL_CHARS_MESSAGE}, so no accepted AST can carry them.
- *   The route codec keeps its own rejection of untrusted deep-link values.)
+ *   `parseFilter` now rejects those characters up front with its own
+ *   typed-filter message (`CONTROL_CHARS_MESSAGE`), so no accepted AST can
+ *   carry them. The route codec keeps its own rejection of untrusted
+ *   deep-link values.)
  */
 import {
-  CONTROL_CHARS_MESSAGE,
   EMPTY_FILTER,
   filterChips,
   hasControlOrBidi,
@@ -62,8 +62,11 @@ export const ROUTE_PARAMS = ["ns", "l", "fs", "sort", "o", "L", "sl", "q"] as co
  * a C0 control (U+0000–U+001F), DEL / C1 (U+007F–U+009F) or a bidi
  * embedding/override/isolate (U+202A–U+202E, U+2066–U+2069) fails with
  * exactly this message (the value is never echoed).
+ * cs-p1-hardening C3 (design D-C3): an INDEPENDENT literal — no longer an
+ * alias of parse.ts's `CONTROL_CHARS_MESSAGE`, which now says `filter` for
+ * typed input; the route codec keeps `route` (ruling D-1 "two texts").
  */
-export const ROUTE_CONTROL_CHARS_MESSAGE = CONTROL_CHARS_MESSAGE;
+export const ROUTE_CONTROL_CHARS_MESSAGE = "route contains control or bidirectional characters";
 
 /**
  * CS-06b-2c-1 (L3): the ONLY decode-failure text `view.showWorkloads`
