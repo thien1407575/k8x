@@ -1459,3 +1459,342 @@ fn za14_tauri_recipes_enforce_the_cli_version() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// cs-za-guard — Fable 5.2 review of cs-za-hardening, findings N1–N4 + Info
+// (openspec/changes/cs-za-guard/design.md §2). Zone A, planner-owned, READ-ONLY.
+//
+// RED until cs-za-guard lands:
+//   zag_zone_a_and_codeowners_cover_the_new_guard_inputs   (N1, N2, N4)
+// PIN (green now; each was mutation-checked by the planner, tasks.md):
+//   everything else in this section.
+// ---------------------------------------------------------------------------
+
+/// Exact top-level entries of `crates/k8x-app` (N1). A new entry (e.g.
+/// `Info.plist`, `permissions/`, `.taurignore`, `Entitlements.plist`) may feed
+/// Tauri and needs a Zone A change + review.
+const APP_TOP_LEVEL: [&str; 7] = [
+    "Cargo.toml",
+    "build.rs",
+    "capabilities",
+    "gen",
+    "icons",
+    "src",
+    "tauri.conf.json",
+];
+
+/// New `[zone_a]` globs (N1 Tauri inputs, N2 justfile, N4 the pins themselves).
+const ZAG_ZONE_A_GLOBS: [&str; 6] = [
+    "crates/k8x-app/Info.plist",
+    "crates/k8x-app/permissions/*",
+    "crates/k8x-app/.taurignore",
+    "justfile",
+    "crates/k8x-core/tests/packaging.rs",
+    "crates/k8x-core/tests/guard_scripts.rs",
+];
+
+/// Matching `.github/CODEOWNERS` patterns.
+const ZAG_CODEOWNERS: [&str; 6] = [
+    "/crates/k8x-app/Info.plist",
+    "/crates/k8x-app/permissions/",
+    "/crates/k8x-app/.taurignore",
+    "/justfile",
+    "/crates/k8x-core/tests/packaging.rs",
+    "/crates/k8x-core/tests/guard_scripts.rs",
+];
+
+/// Environment variables that redirect or extend the Tauri config/app/frontend
+/// lookup or tool downloads. Matched upper-cased (Windows env names are
+/// case-insensitive).
+const ZAG_BANNED_ENV: [&str; 5] = [
+    "TAURI_CONFIG",
+    "TAURI_APP_PATH",
+    "TAURI_FRONTEND_PATH",
+    "TAURI_CLI_CONFIG_DEPTH",
+    "TAURI_BUNDLER_TOOLS_GITHUB_MIRROR",
+];
+
+/// Whitespace tokens with surrounding quotes removed.
+fn zag_tokens(line: &str) -> Vec<String> {
+    line.split_whitespace()
+        .map(|t| t.trim_matches(['"', '\'']).to_string())
+        .collect()
+}
+
+/// Every build script plus `build.rs` and a root `.cargo/config[.toml]`.
+fn zag_sources() -> Vec<(String, String)> {
+    let mut sources = build_scripts();
+    sources.push(("build.rs".to_string(), read_text(&app_dir().join("build.rs"))));
+    for name in ["config", "config.toml"] {
+        let p = repo_root().join(".cargo").join(name);
+        if p.is_file() {
+            sources.push((p.display().to_string(), read_text(&p)));
+        }
+    }
+    sources
+}
+
+/// True when the tokens RUN a Tauri build/bundle, however spaced or quoted
+/// (`cargo tauri build`, `cargo  tauri  "build"`, `cargo-tauri build`).
+fn zag_runs_tauri_build(tokens: &[String]) -> bool {
+    tokens.windows(2).any(|w| {
+        w[0].to_ascii_lowercase().ends_with("tauri")
+            && matches!(w[1].to_ascii_lowercase().as_str(), "build" | "bundle")
+    })
+}
+
+// ---- N1 / N2 / N4: Zone A coverage ------------------------------------------
+
+#[test]
+fn zag_zone_a_and_codeowners_cover_the_new_guard_inputs() {
+    let zone_a = zone_a_patterns();
+    for glob in ZAG_ZONE_A_GLOBS {
+        assert!(
+            zone_a.iter().any(|p| p == glob),
+            "zones.toml [zone_a] must list \"{glob}\" (cs-za-guard N1/N2/N4)"
+        );
+    }
+    let owners = read_text(&repo_root().join(".github").join("CODEOWNERS"));
+    let patterns: Vec<&str> = owners
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    for p in ZAG_CODEOWNERS {
+        assert!(
+            patterns.contains(&p),
+            ".github/CODEOWNERS must list `{p}` (must mirror zones.toml [zone_a])"
+        );
+    }
+}
+
+#[test]
+fn zag_app_crate_top_level_entries_are_exactly_the_known_set() {
+    let mut names: Vec<String> = fs::read_dir(app_dir())
+        .expect("k8x-app dir")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    let mut expected: Vec<String> = APP_TOP_LEVEL.iter().map(|s| s.to_string()).collect();
+    expected.sort();
+    assert_eq!(
+        names, expected,
+        "crates/k8x-app top-level entries changed — a new file may feed Tauri (Info.plist, permissions/, .taurignore …); needs a Zone A change"
+    );
+}
+
+// ---- N0: no case-variant .cargo on the Cargo config search path -------------
+
+#[test]
+fn zag_no_case_variant_cargo_config_dir() {
+    // Cargo merges `.cargo/config.toml` from the build cwd (`crates/k8x-app`)
+    // and every parent; case-insensitive file systems accept `.CARGO/`.
+    let root = repo_root();
+    let crates = root.join("crates");
+    let mut dirs = vec![root.clone(), crates.clone()];
+    for entry in fs::read_dir(&crates).expect("crates dir") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            dirs.push(path);
+        }
+    }
+    for dir in &dirs {
+        for entry in fs::read_dir(dir).expect("dir") {
+            let name = entry.expect("entry").file_name().to_string_lossy().to_string();
+            if !name.eq_ignore_ascii_case(".cargo") {
+                continue;
+            }
+            assert!(
+                name == ".cargo" && dir == &root,
+                "{}: `{name}` — only the repo-root `.cargo/` may exist (any case)",
+                dir.display()
+            );
+        }
+    }
+}
+
+// ---- N2: token-based justfile / workflow pins -------------------------------
+
+#[test]
+fn zag_tauri_lines_have_no_config_override_tokens_or_env() {
+    for (label, text) in zag_sources() {
+        for line in yaml_code_lines(&text) {
+            let upper = line.to_ascii_uppercase();
+            for banned in ZAG_BANNED_ENV {
+                assert!(
+                    !upper.contains(banned),
+                    "{label}: `{banned}` redirects the Tauri config/app/frontend or tool downloads: {line}"
+                );
+            }
+            if !line.to_ascii_lowercase().contains("tauri") {
+                continue;
+            }
+            assert!(
+                !line.trim_end().ends_with('\\'),
+                "{label}: keep a tauri command on one line (no continuation): {line}"
+            );
+            for tok in zag_tokens(line) {
+                assert!(
+                    !tok.starts_with("-c") && !tok.starts_with("--config"),
+                    "{label}: `{tok}` may merge extra config into a Tauri/Cargo build: {line}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn zag_tauri_build_detection_is_whitespace_normalised() {
+    let mut seen = 0;
+    for (label, text) in build_scripts() {
+        for line in yaml_code_lines(&text) {
+            let t = line.trim_start();
+            let t = t.strip_prefix("- ").unwrap_or(t).trim_start();
+            if t.starts_with("name:") {
+                continue;
+            }
+            if !zag_runs_tauri_build(&zag_tokens(line)) {
+                continue;
+            }
+            seen += 1;
+            assert!(
+                !line.contains('\t'),
+                "{label}: no tabs in a tauri build line: {line}"
+            );
+            let normalised = line.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(
+                normalised,
+                line.trim(),
+                "{label}: tauri build lines must be single-spaced so every pin sees them"
+            );
+            assert!(
+                is_tauri_build_invocation(line),
+                "{label}: tauri build written in a form the pins do not recognise: {line}"
+            );
+        }
+    }
+    assert!(seen >= 2, "justfile + build-check run tauri build");
+}
+
+#[test]
+fn zag_justfile_cargo_installs_come_from_crates_io_locked() {
+    let text = justfile_text();
+    let mut installs_seen = 0;
+    for line in yaml_code_lines(&text) {
+        assert!(
+            !line.to_ascii_lowercase().contains("binstall"),
+            "justfile: cargo-binstall fetches prebuilt binaries: {line}"
+        );
+        let toks = zag_tokens(line);
+        if !toks.windows(2).any(|w| w[0] == "cargo" && w[1] == "install") {
+            continue;
+        }
+        installs_seen += 1;
+        assert!(
+            !line.trim_end().ends_with('\\'),
+            "justfile: keep `cargo install` on one line: {line}"
+        );
+        assert!(
+            toks.iter().any(|t| t == "--locked"),
+            "justfile: cargo install needs --locked: {line}"
+        );
+        for banned in [
+            "--git",
+            "--registry",
+            "--index",
+            "--path",
+            "--branch",
+            "--tag",
+            "--rev",
+        ] {
+            assert!(
+                toks.iter()
+                    .all(|t| t != banned && !t.starts_with(&format!("{banned}="))),
+                "justfile: cargo install must come from crates.io (`{banned}`): {line}"
+            );
+        }
+        if toks.iter().any(|t| t == "tauri-cli") {
+            let pos = toks.iter().position(|t| t == "--version");
+            let ver = pos.and_then(|p| toks.get(p + 1)).map(String::as_str);
+            assert_eq!(ver, Some("=2.12.4"), "justfile: tauri-cli is frozen at =2.12.4");
+        }
+    }
+    assert!(installs_seen >= 1, "justfile `setup` runs cargo install");
+}
+
+// ---- N3: no `build` key in the app manifest, in any TOML spelling ----------
+
+#[test]
+fn zag_app_manifest_has_no_build_key_in_any_spelling() {
+    let manifest = read_text(&app_dir().join("Cargo.toml"));
+    let norm = |s: &str| -> String {
+        s.chars()
+            .filter(|c| !c.is_whitespace() && *c != '"' && *c != '\'')
+            .collect::<String>()
+            .to_ascii_lowercase()
+    };
+    let mut section = String::new();
+    for line in manifest.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        if t.starts_with('[') {
+            section = norm(t.trim_start_matches('[').split(']').next().unwrap_or(""));
+            assert_ne!(
+                section, "package.build",
+                "crates/k8x-app/Cargo.toml: `{t}` section is not allowed"
+            );
+            continue;
+        }
+        let Some((raw_key, value)) = t.split_once('=') else {
+            continue;
+        };
+        let key = norm(raw_key);
+        let full = if section.is_empty() {
+            key
+        } else {
+            format!("{section}.{key}")
+        };
+        assert_ne!(
+            full, "package.build",
+            "crates/k8x-app/Cargo.toml must not set `package.build` (any quoting/dotted form): {line}"
+        );
+        if full == "package" {
+            assert!(
+                !norm(value).contains("build="),
+                "crates/k8x-app/Cargo.toml: inline `package` table must not set build: {line}"
+            );
+        }
+    }
+}
+
+// ---- Info: Tauri context from the default config only ----------------------
+
+#[test]
+fn zag_generate_context_is_called_without_arguments() {
+    let mut calls = 0;
+    let mut stack = vec![app_dir().join("src")];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect("src dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = read_text(&path);
+            for (idx, _) in text.match_indices("generate_context!") {
+                calls += 1;
+                assert!(
+                    text[idx + "generate_context!".len()..].starts_with("()"),
+                    "{}: tauri::generate_context!() must take no argument (a path would load another config)",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert_eq!(calls, 1, "exactly one tauri::generate_context!() call");
+}

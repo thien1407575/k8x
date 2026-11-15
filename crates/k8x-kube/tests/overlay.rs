@@ -378,6 +378,42 @@ fn base_dir_windows_uses_local_app_data_not_roaming() {
     );
 }
 
+/// cs-za-guard (Fable Info): `%LOCALAPPDATA%` gets the same lexical
+/// drive-letter check as `k8x-config::settings_dir` — UNC, `\\?\UNC\`, device
+/// and non-drive verbatim prefixes are refused before any file-system access.
+/// `overlay_base_dir` is pure, so the refused inputs are never touched.
+#[cfg(windows)]
+#[test]
+fn zag_base_dir_windows_accepts_only_drive_letter_local_app_data() {
+    let with = |p: &str| OverlayDirEnv {
+        local_app_data: Some(PathBuf::from(p)),
+        xdg_runtime_dir: None,
+        home: Some(PathBuf::from(r"C:\Users\u")),
+    };
+    for bad in [
+        r"\\127.0.0.1\share\AppData\Local",
+        r"\\server\share",
+        r"\\?\UNC\server\share\AppData\Local",
+        r"\\.\pipe\x",
+        r"\\.\C:\Users\u\AppData\Local",
+        r"\\?\GLOBALROOT\Device\HarddiskVolume1\Users\u",
+        r"\\?\Volume{00000000-0000-0000-0000-000000000000}\Users\u",
+    ] {
+        assert!(
+            overlay_base_dir(&with(bad)).is_err(),
+            "LOCALAPPDATA {bad:?} must be refused (not a drive-letter path)"
+        );
+    }
+    assert_eq!(
+        overlay_base_dir(&with(r"C:\Users\u\AppData\Local")).expect("drive path"),
+        PathBuf::from(r"C:\Users\u\AppData\Local\k8x\term")
+    );
+    assert_eq!(
+        overlay_base_dir(&with(r"\\?\C:\Users\u\AppData\Local")).expect("verbatim drive path"),
+        PathBuf::from(r"\\?\C:\Users\u\AppData\Local\k8x\term")
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn base_dir_linux_prefers_xdg_runtime_dir() {
