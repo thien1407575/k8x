@@ -33,6 +33,8 @@ vi.mock("../bindings", () => ({
 }));
 
 import {
+  CONFIRM_PHRASE_DELETE,
+  CONFIRM_PHRASE_FORCE,
   MAX_SCALE_REPLICAS,
   MUTATION_KINDS,
   MUTATION_NEEDS_DESKTOP,
@@ -44,7 +46,8 @@ import {
   mutationAccess,
   planSummary,
   prepareMutation,
-  requiresTypedName,
+  requiredPhrase,
+  supportsForceDelete,
   targetFromGvr,
   type MutationPlan,
   type ResourceRef,
@@ -107,12 +110,39 @@ describe("pure helpers", () => {
     expect(at("apps/v1/deployments", null)).toEqual([]);
   });
 
-  it("typed-name rule, summary and done texts", () => {
+  it("typed phrases: the literal words, delete skippable, force never", () => {
+    expect(CONFIRM_PHRASE_DELETE).toBe("delete");
+    expect(CONFIRM_PHRASE_FORCE).toBe("force delete");
+    expect(requiredPhrase({ type: "delete" })).toBe("delete");
+    expect(requiredPhrase({ type: "delete" }, true)).toBe("delete");
+    expect(requiredPhrase({ type: "delete" }, false)).toBeNull();
+    // Force delete: always the longer phrase, the skip option never applies.
+    expect(requiredPhrase({ type: "forceDelete" })).toBe("force delete");
+    expect(requiredPhrase({ type: "forceDelete" }, true)).toBe("force delete");
+    expect(requiredPhrase({ type: "forceDelete" }, false)).toBe("force delete");
+    // Scale (including 0) and restart: Confirm only, whatever the option says.
+    for (const skip of [true, false]) {
+      expect(requiredPhrase({ type: "scale", replicas: 0 }, skip)).toBeNull();
+      expect(requiredPhrase({ type: "scale", replicas: 3 }, skip)).toBeNull();
+      expect(requiredPhrase({ type: "restart" }, skip)).toBeNull();
+    }
+  });
+
+  it("force delete is offered for namespaced core v1 pods only", () => {
+    expect(supportsForceDelete(POD)).toBe(true);
+    expect(supportsForceDelete(DEPLOY)).toBe(false);
+    expect(supportsForceDelete({ ...POD, resource: "configmaps" })).toBe(false);
+    expect(supportsForceDelete({ ...POD, group: "example.com" })).toBe(false);
+    expect(supportsForceDelete({ ...POD, version: "v1beta1" })).toBe(false);
+    expect(supportsForceDelete({ ...POD, namespace: null })).toBe(false);
+  });
+
+  it("summary and done texts", () => {
     expect(MAX_SCALE_REPLICAS).toBe(1000);
-    expect(requiresTypedName({ type: "delete" })).toBe(true);
-    expect(requiresTypedName({ type: "scale", replicas: 0 })).toBe(true);
-    expect(requiresTypedName({ type: "scale", replicas: 3 })).toBe(false);
-    expect(requiresTypedName({ type: "restart" })).toBe(false);
+    expect(planSummary(plan({ action: { type: "forceDelete" } }), "prod")).toBe(
+      "Force delete Pod web-0 in namespace shop on context prod",
+    );
+    expect(doneText({ action: { type: "forceDelete" }, namespace: "shop", name: "web-0" })).toBe("Deleted");
 
     expect(planSummary(plan(), "kind-k8x-test")).toBe("Delete Pod web-0 in namespace shop on context kind-k8x-test");
     const scale = plan({ action: { type: "scale", replicas: 5 }, kind: "Deployment", name: "api", currentReplicas: 3 });
@@ -135,6 +165,10 @@ describe("pure helpers", () => {
     expect(blastRadius(plan({ terminating: true, controller: { kind: "ReplicaSet", name: "web-7d9" } }))).toEqual([
       "Already being deleted",
       "Managed by ReplicaSet web-7d9 — it may be recreated",
+    ]);
+    expect(blastRadius(plan({ action: { type: "forceDelete" }, controller: { kind: "ReplicaSet", name: "rs" } }))).toEqual([
+      "Managed by ReplicaSet rs — it may be recreated",
+      "Grace period 0: the pod is removed immediately, without a clean shutdown",
     ]);
     expect(blastRadius(plan({ kind: "Deployment", name: "api" }))).toEqual([
       "Objects it owns are deleted too (background cascade)",

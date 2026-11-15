@@ -27,8 +27,10 @@
 //! - delete: `DELETE <collection>/<name>`, `Content-Type: application/json`,
 //!   body `DeleteOptions` with `propagationPolicy: "Background"` and
 //!   `preconditions.uid` = the uid read by the GET (+ `dryRun: ["All"]` on the
-//!   dry-run only); no `gracePeriodSeconds` (object default) — force delete is
-//!   out of scope;
+//!   dry-run only); no `gracePeriodSeconds` (object default). `ForceDelete`
+//!   (pods only, maintainer ruling 2026-11-15) is the same request plus
+//!   `gracePeriodSeconds: 0`; the ticket stores the exact body, so execute can
+//!   never upgrade a normal-delete ticket to force (or downgrade one);
 //! - scale: `PATCH <collection>/<name>/scale?[dryRun=All&]fieldManager=k8x`,
 //!   `application/merge-patch+json`, body exactly `{"spec":{"replicas":N}}`;
 //! - restart: `PATCH <collection>/<name>?[dryRun=All&]fieldManager=k8x`,
@@ -101,12 +103,18 @@ pub const RESTARTABLE: [(&str, &str, &str); 3] = [
 ];
 
 /// What to do with the target. Untrusted (IPC). Wire:
-/// `{"type":"delete"}` | `{"type":"scale","replicas":N}` | `{"type":"restart"}`.
+/// `{"type":"delete"}` | `{"type":"forceDelete"}` (pods only, grace period 0) |
+/// `{"type":"scale","replicas":N}` | `{"type":"restart"}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum MutationAction {
     Delete,
-    Scale { replicas: u32 },
+    /// Delete with `gracePeriodSeconds: 0`; pods only
+    /// ([`supports_force_delete`]); still dry-run first and uid-preconditioned.
+    ForceDelete,
+    Scale {
+        replicas: u32,
+    },
     Restart,
 }
 
@@ -123,7 +131,7 @@ impl MutationAction {
     #[must_use]
     pub fn kind(&self) -> MutationKind {
         match self {
-            MutationAction::Delete => MutationKind::Delete,
+            MutationAction::Delete | MutationAction::ForceDelete => MutationKind::Delete,
             MutationAction::Scale { .. } => MutationKind::Scale,
             MutationAction::Restart => MutationKind::Restart,
         }
@@ -167,7 +175,9 @@ impl MutationPrepareRequest {
     /// `clusterId` non-blank ≤ [`MAX_CLUSTER_ID_CHARS`] chars → `target.validate()`
     /// → `target.namespace` is `Some` (cluster-scoped objects are refused for
     /// every action) → `supports(target, action.kind())` → scale `replicas`
-    /// ≤ [`MAX_SCALE_REPLICAS`]. `IpcValidation` naming the field
+    /// ≤ [`MAX_SCALE_REPLICAS`]; `ForceDelete` additionally requires
+    /// [`supports_force_delete`] (else `IpcValidation` naming `action`).
+    /// `IpcValidation` naming the field
     /// (`clusterId` | target field | `namespace` | `action` | `replicas`).
     ///
     /// # Errors
@@ -249,6 +259,14 @@ impl Default for MutationLimits {
 #[must_use]
 pub fn supports(target: &ResourceRef, kind: MutationKind) -> bool {
     let _ = (target, kind);
+    false
+}
+
+/// Is force delete (`gracePeriodSeconds: 0`) offered for `target`? Only
+/// namespaced core `v1` `pods`.
+#[must_use]
+pub fn supports_force_delete(target: &ResourceRef) -> bool {
+    let _ = target;
     false
 }
 

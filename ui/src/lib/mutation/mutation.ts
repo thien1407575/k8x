@@ -42,6 +42,11 @@ export const MUTATION_KINDS: readonly MutationKind[] = ["delete", "scale", "rest
 
 export const MUTATION_NEEDS_DESKTOP = "Changing cluster objects needs the k8x desktop app.";
 
+/** Typed confirmation for delete (maintainer ruling 2026-11-15): the literal word, not the object name. */
+export const CONFIRM_PHRASE_DELETE = "delete";
+/** Typed confirmation for force delete (pods, grace period 0) — required even when the delete skip option is on. */
+export const CONFIRM_PHRASE_FORCE = "force delete";
+
 /** Same cap as the backend (`MAX_SCALE_REPLICAS`). */
 export const MAX_SCALE_REPLICAS = 1000;
 
@@ -71,15 +76,29 @@ export function actionsFor(target: ResourceRef): MutationKind[] {
   return [];
 }
 
-/** Delete, and scale to 0 replicas, require typing the object name (D5). */
-export function requiresTypedName(action: MutationAction): boolean {
-  void action;
+/** Force delete is offered for namespaced core v1 pods only (mirrors backend `supports_force_delete`). */
+export function supportsForceDelete(target: ResourceRef): boolean {
+  void target;
   return false;
+}
+
+/**
+ * Phrase the user must type before Confirm is enabled, or `null` (Confirm only):
+ * - delete → `CONFIRM_PHRASE_DELETE` unless `typedDeleteConfirm` is false (default true);
+ * - forceDelete → `CONFIRM_PHRASE_FORCE` ALWAYS (the skip option never applies);
+ * - scale (including 0) and restart → `null`.
+ * Comparison by the dialog is exact, case-sensitive, no trimming.
+ */
+export function requiredPhrase(action: MutationAction, typedDeleteConfirm?: boolean): string | null {
+  void action;
+  void typedDeleteConfirm;
+  return "unset";
 }
 
 /**
  * One line naming what will happen, where (design §4.1 table):
  * - delete: `Delete <Kind> <name> in namespace <ns> on context <ctx>`
+ * - forceDelete: `Force delete <Kind> <name> in namespace <ns> on context <ctx>`
  * - scale: `Scale <Kind> <name> in namespace <ns> on context <ctx> from <cur> to <n> replicas`
  *   (`currentReplicas` null → `… on context <ctx> to <n> replicas`)
  * - restart: `Restart <Kind> <name> in namespace <ns> on context <ctx>`
@@ -93,8 +112,9 @@ export function planSummary(plan: MutationPlan, contextName: string): string {
 /**
  * Blast-radius lines (design §4.1), in this order, each only when it applies:
  * - `terminating` → `Already being deleted`
- * - delete + controller → `Managed by <Kind> <name> — it may be recreated`
- * - delete + kind !== "Pod" → `Objects it owns are deleted too (background cascade)`
+ * - delete|forceDelete + controller → `Managed by <Kind> <name> — it may be recreated`
+ * - delete (not force) + kind !== "Pod" → `Objects it owns are deleted too (background cascade)`
+ * - forceDelete → `Grace period 0: the pod is removed immediately, without a clean shutdown`
  * - scale to 0 → `Scaling to 0 stops every pod`
  * - restart → `Pods are replaced one by one according to the rollout strategy`
  */
@@ -115,7 +135,7 @@ export function accessReason(kind: MutationKind, target: ResourceRef): string {
   return "";
 }
 
-/** Status text after a successful execute: `Deleted` / `Scaled` / `Restart requested`. */
+/** Status text after a successful execute: `Deleted` (delete and forceDelete) / `Scaled` / `Restart requested`. */
 export function doneText(done: MutationDone): string {
   void done;
   return "";

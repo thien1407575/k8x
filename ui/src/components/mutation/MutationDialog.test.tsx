@@ -33,8 +33,14 @@ function deployPlan(action: MutationPlan["action"]): MutationPlan {
 }
 
 function fakes(plan: MutationPlan, done?: MutationDone) {
-  const prepare = vi.fn(async () => plan);
-  const execute = vi.fn(async () => done ?? { action: plan.action, namespace: plan.namespace, name: plan.name });
+  // Pod delete dialogs may re-prepare as force delete (new ticket c-8).
+  const prepare = vi.fn(async (args: { action: MutationPlan["action"] }) =>
+    args.action.type === "forceDelete" ? { ...plan, action: args.action, confirmId: "c-8" } : plan,
+  );
+  const execute = vi.fn(async (args: { clusterId: string; confirmId: string }) => {
+    void args;
+    return done ?? { action: plan.action, namespace: plan.namespace, name: plan.name };
+  });
   return { prepare, execute };
 }
 
@@ -57,19 +63,21 @@ describe("MutationDialog — delete", () => {
     expect(f.execute).not.toHaveBeenCalled();
   });
 
-  it("Confirm needs the exact typed name, executes once, then shows Deleted", async () => {
+  it("Confirm needs the exact word delete, executes once, then shows Deleted", async () => {
     const f = fakes(podPlan());
     const onDone = vi.fn();
     render(
       <MutationDialog clusterId="c1" contextName="kind" target={POD} kind="delete" {...f} onClose={() => undefined} onDone={onDone} />,
     );
-    const input = (await screen.findByTestId("mutation-confirm-name")) as HTMLInputElement;
+    const input = (await screen.findByTestId("mutation-confirm-phrase")) as HTMLInputElement;
+    expect(screen.getByLabelText("Type delete to confirm")).toBe(input);
     expect(confirm().disabled).toBe(true);
-    for (const wrong of ["web", "WEB-0", "web-0 ", " web-0"]) {
+    // The object name is NOT the phrase any more (ruling 2026-11-15).
+    for (const wrong of ["web-0", "dele", "DELETE", "Delete", "delete ", " delete", "force delete"]) {
       fireEvent.change(input, { target: { value: wrong } });
       expect(confirm().disabled, wrong).toBe(true);
     }
-    fireEvent.change(input, { target: { value: "web-0" } });
+    fireEvent.change(input, { target: { value: "delete" } });
     expect(confirm().disabled).toBe(false);
     fireEvent.click(confirm());
     fireEvent.click(confirm());
@@ -116,7 +124,7 @@ describe("MutationDialog — delete", () => {
     render(
       <MutationDialog clusterId="c1" contextName="kind" target={POD} kind="delete" {...f} onClose={() => undefined} />,
     );
-    fireEvent.change(await screen.findByTestId("mutation-confirm-name"), { target: { value: "web-0" } });
+    fireEvent.change(await screen.findByTestId("mutation-confirm-phrase"), { target: { value: "delete" } });
     fireEvent.click(confirm());
     expect((await screen.findByTestId("mutation-error")).textContent).toContain("Conflict");
     expect(screen.queryByTestId("mutation-confirm") === null || confirm().disabled).toBe(true);
@@ -125,8 +133,107 @@ describe("MutationDialog — delete", () => {
   });
 });
 
+describe("MutationDialog — typed confirmation option and force delete", () => {
+  it("typedDeleteConfirm=false: delete needs Confirm only (after the dry-run), no phrase field", async () => {
+    const f = fakes(podPlan());
+    render(
+      <MutationDialog clusterId="c1" contextName="kind" target={POD} kind="delete" typedDeleteConfirm={false} {...f} onClose={() => undefined} />,
+    );
+    await screen.findByTestId("mutation-summary");
+    expect(screen.queryByTestId("mutation-confirm-phrase")).toBeNull();
+    expect(confirm().disabled).toBe(false);
+    expect(f.execute).not.toHaveBeenCalled();
+    fireEvent.click(confirm());
+    await waitFor(() => expect(screen.getByTestId("mutation-status").textContent).toContain("Deleted"));
+    expect(f.execute).toHaveBeenCalledWith({ clusterId: "c1", confirmId: "c-7" });
+  });
+
+  it("pods offer Force delete: re-prepares as forceDelete and needs the phrase force delete", async () => {
+    const f = fakes(podPlan());
+    render(
+      <MutationDialog clusterId="c1" contextName="kind" target={POD} kind="delete" {...f} onClose={() => undefined} />,
+    );
+    await screen.findByTestId("mutation-summary");
+    const force = screen.getByTestId("mutation-force") as HTMLInputElement;
+    expect(force.type).toBe("checkbox");
+    expect(force.checked).toBe(false);
+    fireEvent.click(force);
+    await waitFor(() =>
+      expect(f.prepare).toHaveBeenLastCalledWith({ clusterId: "c1", target: POD, action: { type: "forceDelete" } }),
+    );
+    expect(f.prepare).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      expect(screen.getByTestId("mutation-summary").textContent).toBe(
+        "Force delete Pod web-0 in namespace shop on context kind",
+      ),
+    );
+    expect(screen.getByTestId("mutation-blast").textContent).toContain(
+      "Grace period 0: the pod is removed immediately, without a clean shutdown",
+    );
+    const input = screen.getByTestId("mutation-confirm-phrase") as HTMLInputElement;
+    expect(screen.getByLabelText("Type force delete to confirm")).toBe(input);
+    for (const wrong of ["delete", "force", "Force Delete", "force delete ", "force  delete"]) {
+      fireEvent.change(input, { target: { value: wrong } });
+      expect(confirm().disabled, wrong).toBe(true);
+    }
+    fireEvent.change(input, { target: { value: "force delete" } });
+    expect(confirm().disabled).toBe(false);
+    fireEvent.click(confirm());
+    await waitFor(() => expect(screen.getByTestId("mutation-status").textContent).toContain("Deleted"));
+    // Executes the force ticket (c-8), never the normal one (c-7).
+    expect(f.execute).toHaveBeenCalledTimes(1);
+    expect(f.execute).toHaveBeenCalledWith({ clusterId: "c1", confirmId: "c-8" });
+  });
+
+  it("unchecking Force delete goes back to a normal delete review and the word delete", async () => {
+    const f = fakes(podPlan());
+    render(
+      <MutationDialog clusterId="c1" contextName="kind" target={POD} kind="delete" {...f} onClose={() => undefined} />,
+    );
+    await screen.findByTestId("mutation-summary");
+    fireEvent.click(screen.getByTestId("mutation-force"));
+    await waitFor(() => expect(f.prepare).toHaveBeenCalledTimes(2));
+    await screen.findByLabelText("Type force delete to confirm");
+    fireEvent.click(screen.getByTestId("mutation-force"));
+    await waitFor(() =>
+      expect(f.prepare).toHaveBeenLastCalledWith({ clusterId: "c1", target: POD, action: { type: "delete" } }),
+    );
+    await screen.findByLabelText("Type delete to confirm");
+    fireEvent.change(screen.getByTestId("mutation-confirm-phrase"), { target: { value: "delete" } });
+    fireEvent.click(confirm());
+    await waitFor(() => expect(f.execute).toHaveBeenCalledWith({ clusterId: "c1", confirmId: "c-7" }));
+  });
+
+  it("force delete always needs its phrase, even with the skip option on; other targets have no force option", async () => {
+    const f = fakes(podPlan());
+    const first = render(
+      <MutationDialog clusterId="c1" contextName="kind" target={POD} kind="delete" typedDeleteConfirm={false} {...f} onClose={() => undefined} />,
+    );
+    await screen.findByTestId("mutation-summary");
+    expect(confirm().disabled).toBe(false); // plain delete: Confirm only
+    fireEvent.click(screen.getByTestId("mutation-force"));
+    await screen.findByLabelText("Type force delete to confirm");
+    expect(confirm().disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("mutation-confirm-phrase"), { target: { value: "delete" } });
+    expect(confirm().disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("mutation-confirm-phrase"), { target: { value: "force delete" } });
+    expect(confirm().disabled).toBe(false);
+    first.unmount();
+
+    for (const target of [DEPLOY, { ...POD, resource: "configmaps", name: "cm" }]) {
+      const g = fakes(podPlan({ kind: "Deployment", name: target.name, controller: null }));
+      const r = render(
+        <MutationDialog clusterId="c1" contextName="kind" target={target} kind="delete" {...g} onClose={() => undefined} />,
+      );
+      await screen.findByTestId("mutation-summary");
+      expect(screen.queryByTestId("mutation-force"), target.resource).toBeNull();
+      r.unmount();
+    }
+  });
+});
+
 describe("MutationDialog — scale and restart", () => {
-  it("scale: replicas → Review → shows current → target; no typed name above 0", async () => {
+  it("scale: replicas → Review → shows current → target; Confirm only, no typed phrase", async () => {
     const f = fakes(deployPlan({ type: "scale", replicas: 5 }));
     render(
       <MutationDialog clusterId="c1" contextName="kind" target={DEPLOY} kind="scale" {...f} onClose={() => undefined} />,
@@ -138,14 +245,14 @@ describe("MutationDialog — scale and restart", () => {
       expect(f.prepare).toHaveBeenCalledWith({ clusterId: "c1", target: DEPLOY, action: { type: "scale", replicas: 5 } }),
     );
     expect((await screen.findByTestId("mutation-summary")).textContent).toContain("from 3 to 5 replicas");
-    expect(screen.queryByTestId("mutation-confirm-name")).toBeNull();
+    expect(screen.queryByTestId("mutation-confirm-phrase")).toBeNull();
     expect(confirm().disabled).toBe(false);
     fireEvent.click(confirm());
     await waitFor(() => expect(screen.getByTestId("mutation-status").textContent).toContain("Scaled"));
     expect(f.execute).toHaveBeenCalledWith({ clusterId: "c1", confirmId: "c-7" });
   });
 
-  it("scale: out-of-range or non-integer counts never prepare; 0 needs the typed name", async () => {
+  it("scale: out-of-range or non-integer counts never prepare; 0 is Confirm only", async () => {
     const f = fakes(deployPlan({ type: "scale", replicas: 0 }));
     render(
       <MutationDialog clusterId="c1" contextName="kind" target={DEPLOY} kind="scale" {...f} onClose={() => undefined} />,
@@ -161,9 +268,11 @@ describe("MutationDialog — scale and restart", () => {
     fireEvent.click(review());
     await screen.findByTestId("mutation-summary");
     expect(screen.getByTestId("mutation-blast").textContent).toContain("Scaling to 0 stops every pod");
-    expect(confirm().disabled).toBe(true);
-    fireEvent.change(screen.getByTestId("mutation-confirm-name"), { target: { value: "api" } });
+    // Ruling 2026-11-15: scale (even to 0) needs no typing, only Confirm after the dry-run.
+    expect(screen.queryByTestId("mutation-confirm-phrase")).toBeNull();
     expect(confirm().disabled).toBe(false);
+    fireEvent.click(confirm());
+    await waitFor(() => expect(f.execute).toHaveBeenCalledWith({ clusterId: "c1", confirmId: "c-7" }));
   });
 
   it("restart: prepares on open, confirm without typed name, then Restart requested", async () => {
@@ -175,7 +284,7 @@ describe("MutationDialog — scale and restart", () => {
       "Restart Deployment api in namespace shop on context kind",
     );
     expect(f.prepare).toHaveBeenCalledWith({ clusterId: "c1", target: DEPLOY, action: { type: "restart" } });
-    expect(screen.queryByTestId("mutation-confirm-name")).toBeNull();
+    expect(screen.queryByTestId("mutation-confirm-phrase")).toBeNull();
     fireEvent.click(confirm());
     await waitFor(() => expect(screen.getByTestId("mutation-status").textContent).toContain("Restart requested"));
     expect(f.execute).toHaveBeenCalledTimes(1);

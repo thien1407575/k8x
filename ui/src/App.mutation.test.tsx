@@ -2,7 +2,7 @@
  * CS-12-2 acceptance — mutations wired into the shell
  * (openspec/changes/cs-12-mutations/design.md §4.5): the pod inspector
  * offers RBAC-aware actions; Delete… opens the D5 confirm for the window's
- * cluster; nothing is sent before the typed-name confirm. Planner-owned —
+ * cluster; nothing is sent before the typed `delete` confirm. Planner-owned —
  * READ-ONLY for implementers.
  *
  * `watchPods` / `describePod` and the mutation adapter are controllable
@@ -119,7 +119,7 @@ beforeEach(() => {
 });
 
 describe("App — mutations (CS-12)", () => {
-  it("inspector Delete… opens the confirm for the window's cluster; executes only after the typed name", async () => {
+  it("inspector Delete… opens the confirm for the window's cluster; executes only after typing delete", async () => {
     await openInspector();
     const del = (await within(zone("right")).findByTestId("resource-action-delete")) as HTMLButtonElement;
     await waitFor(() => expect(del.disabled).toBe(false));
@@ -144,7 +144,7 @@ describe("App — mutations (CS-12)", () => {
     expect(ok.disabled).toBe(true);
     fireEvent.click(ok);
     expect(fake.executes).toEqual([]);
-    fireEvent.change(within(dialog).getByTestId("mutation-confirm-name"), { target: { value: POD.name } });
+    fireEvent.change(within(dialog).getByTestId("mutation-confirm-phrase"), { target: { value: "delete" } });
     fireEvent.click(ok);
     await waitFor(() => expect(fake.executes).toEqual([{ clusterId: "prod-eu-west", confirmId: "c-42" }]));
   });
