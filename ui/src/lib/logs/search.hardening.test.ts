@@ -3,7 +3,7 @@
  * Regex search runs on cluster-controlled lines (≤ 16 KiB each): matching
  * must be incremental, time-budgeted and length-bounded.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LogBuffer } from "./ring";
 import { advanceSearch, compileLogQuery, MAX_REGEX_SUBJECT, type CompiledQuery } from "./search";
 import type { LogLine } from "../api";
@@ -94,12 +94,45 @@ describe("regex subject cap (H1)", () => {
   });
 
   it("worst-case two-quantifier patterns on 16 KiB lines finish quickly", () => {
+    // cs-p1-hardening B3: the old `< 1_000` ms wall-clock bound measured the
+    // machine, not the property, and flaked under load. The property is that
+    // regex search never backtracks catastrophically on cluster-controlled
+    // lines, which is guaranteed by the subject cap — asserted structurally
+    // below, with only a load-proof HANG guard left on the clock.
     const b = new LogBuffer(100);
-    b.append(lines("a".repeat(16_384), "error ".repeat(2_730)));
+    const lineA = "a".repeat(16_384);
+    const lineB = "error ".repeat(2_730);
+    b.append(lines(lineA, lineB));
+    const queries = [q(".*a.*b", "regex"), q(".*error.*timeout", "regex")];
+    const prefixA = lineA.slice(0, MAX_REGEX_SUBJECT);
+    const prefixB = lineB.slice(0, MAX_REGEX_SUBJECT);
+
     const started = performance.now();
-    for (const p of [".*a.*b", ".*error.*timeout"]) {
-      advanceSearch(null, b, q(p, "regex"), 50);
+    const spy = vi.spyOn(RegExp.prototype, "test");
+    try {
+      for (const query of queries) {
+        // Injected clock never reaches the deadline: the full scan ran and
+        // the budget was irrelevant for these non-matching patterns.
+        const s = advanceSearch(null, b, query, 50, () => 0);
+        expect(s.timedOut).toBe(false);
+        expect(s.set).toEqual({ lines: [], capped: false });
+      }
+      // Structural bound (deterministic): EVERY regex subject is a capped
+      // prefix (<= MAX_REGEX_SUBJECT) and BOTH lines were tested. This
+      // invariant is what keeps the work polynomial; it fails immediately if
+      // the subject cap is ever removed.
+      const subjects = spy.mock.calls.map((c) => c[0]);
+      expect(subjects.length).toBe(4);
+      for (const s of subjects) {
+        expect(s.length).toBeLessThanOrEqual(MAX_REGEX_SUBJECT);
+      }
+      expect(new Set(subjects)).toEqual(new Set([prefixA, prefixB]));
+    } finally {
+      spy.mockRestore();
     }
-    expect(performance.now() - started).toBeLessThan(1_000);
+    // Wall-clock HANG guard only: exponential backtracking on 512-char
+    // subjects exceeds 20 s by orders of magnitude, and load cannot reach it
+    // (same convention as the cs-09b hard 20 s timeout).
+    expect(performance.now() - started).toBeLessThan(20_000);
   });
 });
