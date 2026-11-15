@@ -83,7 +83,7 @@ cannot "fail" through a compile error.
 - Exact versions for `just setup` dev tools; CODEOWNERS case-sensitivity; mapped/subst drives.
 
 ## Definition of Done
-- [ ] All red → green; no PIN weakened; acceptance tests unchanged since `[red]`.
+- [ ] All red → green; no PIN weakened; acceptance tests unchanged since 6b0377e (planner harness fix after `[red]`, recorded in the red/pin record).
 - [ ] `just check` + `just guard` green (output in the report).
 - [ ] Fable 5.2 security review APPROVE.
 - [ ] PR: AI disclosure (claude-code / claude-opus-5-5), Zone A, security checklist.
