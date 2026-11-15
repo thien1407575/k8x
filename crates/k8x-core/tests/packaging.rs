@@ -52,7 +52,12 @@ const ICON_DIR_FILES: [&str; 6] = [
 ];
 
 /// Installer formats CS-14 may request (design §3.1, Q2 default).
-const ALLOWED_BUNDLE_TARGETS: [&str; 7] = ["nsis", "msi", "app", "dmg", "deb", "rpm", "appimage"];
+///
+/// Spec-owner ruling (cs-za-hardening za-14, Fable re-review M2): `appimage`
+/// is REMOVED from the frozen set (7 → 6) until tauri-bundler's linuxdeploy /
+/// AppRun / plugin-appimage downloads are hash-verified. Re-adding it needs a
+/// Zone A change and a security review.
+const ALLOWED_BUNDLE_TARGETS: [&str; 6] = ["nsis", "msi", "app", "dmg", "deb", "rpm"];
 
 /// Actions `build-check.yml` may use — all already vetted and pinned in `ci.yml`.
 const VETTED_ACTIONS: [&str; 6] = [
@@ -749,6 +754,687 @@ fn build_check_cache_is_written_only_from_main() {
         assert!(
             code.contains("save-if: ${{ github.ref == 'refs/heads/main' }}"),
             "rust-cache must only save from main (PRs restore only)"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// cs-za-hardening slice za-14 — Fable 5.2 re-review follow-ups
+// (openspec/changes/cs-za-hardening/design.md §2). Planner-owned, READ-ONLY.
+//
+// RED until za-14 lands:
+//   za14_zone_a_and_codeowners_cover_every_tauri_config_input   (M1)
+//   za14_every_tauri_build_names_allowed_bundles                (M2)
+//   za14_tauri_recipes_enforce_the_cli_version                  (L6)
+//   bundle_targets_are_explicit_installer_formats (above; frozen set 7 -> 6, M2)
+// PIN (green now; each was mutation-checked by the planner, design.md §2.3):
+//   everything else in this section.
+// ---------------------------------------------------------------------------
+
+/// The one accepted tauri-cli version check line (the pinned CLI prints
+/// exactly `tauri-cli 2.12.4` for `cargo tauri --version`).
+const TAURI_CLI_VERSION_CHECK: &str = r#"test "$(cargo tauri --version)" = "tauri-cli 2.12.4""#;
+
+/// Zone A globs `zones.toml` must list (M1): every file Tauri or Cargo reads to
+/// build the app config or run the build script.
+const ZA14_ZONE_A_GLOBS: [&str; 5] = [
+    "crates/k8x-app/tauri*",
+    "crates/k8x-app/Tauri*",
+    "crates/k8x-app/build.rs",
+    "crates/k8x-app/Cargo.toml",
+    ".cargo/*",
+];
+
+/// Matching `.github/CODEOWNERS` patterns (first column).
+const ZA14_CODEOWNERS: [&str; 5] = [
+    "/crates/k8x-app/tauri*",
+    "/crates/k8x-app/Tauri*",
+    "/crates/k8x-app/build.rs",
+    "/crates/k8x-app/Cargo.toml",
+    "/.cargo/",
+];
+
+/// The exact rust-cache save condition.
+const SAVE_IF_MAIN: &str = "save-if: ${{ github.ref == 'refs/heads/main' }}";
+
+fn justfile_text() -> String {
+    read_text(&repo_root().join("justfile"))
+}
+
+/// Every `*.yml` / `*.yaml` in `.github/workflows`, sorted.
+fn workflow_files() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = fs::read_dir(workflows_dir())
+        .expect("workflows dir")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| {
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            ext == "yml" || ext == "yaml"
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// `(label, text)` of the justfile and every workflow: every place that runs
+/// the Tauri CLI.
+fn build_scripts() -> Vec<(String, String)> {
+    let mut out = vec![("justfile".to_string(), justfile_text())];
+    for p in workflow_files() {
+        out.push((p.display().to_string(), read_text(&p)));
+    }
+    out
+}
+
+/// A non-comment line that RUNS `cargo tauri build|bundle` (YAML `name:` labels excluded).
+fn is_tauri_build_invocation(line: &str) -> bool {
+    let t = line.trim_start();
+    let t = t.strip_prefix("- ").unwrap_or(t).trim_start();
+    if t.starts_with("name:") {
+        return false;
+    }
+    line.contains("tauri build") || line.contains("tauri bundle")
+}
+
+/// Leading-space count.
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+/// Comma list drawn only from the frozen bundle set (no empty entries).
+fn bundle_list_ok(v: &str) -> bool {
+    !v.is_empty() && v.split(',').all(|b| ALLOWED_BUNDLE_TARGETS.contains(&b))
+}
+
+/// Quoted values of every `bundles:` matrix key in a workflow.
+fn matrix_bundles(code: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in code {
+        for (idx, _) in line.match_indices("bundles:") {
+            let rest = line[idx + "bundles:".len()..].trim_start();
+            let value: String = rest
+                .strip_prefix('"')
+                .map(|r| r.chars().take_while(|c| *c != '"').collect())
+                .unwrap_or_else(|| panic!("matrix `bundles:` must be a double-quoted list: {line}"));
+            out.push(value);
+        }
+    }
+    out
+}
+
+/// `(name, body lines)` of every justfile recipe (attribute lines skipped,
+/// body lines trimmed, blank lines dropped).
+fn just_recipes(text: &str) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let mut current: Option<(String, Vec<String>)> = None;
+    for line in text.lines() {
+        let at_col0 = !line.is_empty() && !line.starts_with(' ') && !line.starts_with('\t');
+        if at_col0 {
+            if let Some(r) = current.take() {
+                out.push(r);
+            }
+            let is_header = !line.starts_with('#')
+                && !line.starts_with('[')
+                && !line.contains(":=")
+                && line.contains(':');
+            if is_header {
+                let name: String = line.chars().take_while(|c| *c != ' ' && *c != ':').collect();
+                current = Some((name, Vec::new()));
+            }
+        } else if let Some((_, body)) = current.as_mut()
+            && !line.trim().is_empty()
+        {
+            body.push(line.trim().to_string());
+        }
+    }
+    if let Some(r) = current.take() {
+        out.push(r);
+    }
+    out
+}
+
+/// Quoted strings of the `[zone_a]` section of `zones.toml` (comments skipped).
+fn zone_a_patterns() -> Vec<String> {
+    let text = read_text(&repo_root().join("zones.toml"));
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') && !t.contains('"') {
+            inside = t == "[zone_a]";
+            continue;
+        }
+        if !inside || t.starts_with('#') {
+            continue;
+        }
+        let mut rest = t;
+        while let Some(start) = rest.find('"') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('"') else { break };
+            out.push(after[..end].to_string());
+            rest = &after[end + 1..];
+        }
+    }
+    out
+}
+
+// ---- M1: no unpinned config input -------------------------------------------
+
+#[test]
+fn za14_zone_a_and_codeowners_cover_every_tauri_config_input() {
+    let zone_a = zone_a_patterns();
+    for glob in ZA14_ZONE_A_GLOBS {
+        assert!(
+            zone_a.iter().any(|p| p == glob),
+            "zones.toml [zone_a] must list \"{glob}\" (Fable M1: platform config overrides, build script, manifest)"
+        );
+    }
+    let owners = read_text(&repo_root().join(".github").join("CODEOWNERS"));
+    let patterns: Vec<&str> = owners
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    for p in ZA14_CODEOWNERS {
+        assert!(
+            patterns.contains(&p),
+            ".github/CODEOWNERS must list `{p}` (must mirror zones.toml [zone_a])"
+        );
+    }
+}
+
+#[test]
+fn za14_no_platform_or_alternate_tauri_config_files() {
+    // Tauri merges tauri.{windows,linux,macos,android,ios}.conf.json[5] and
+    // Tauri.<os>.toml over the base config, and reads tauri.conf.json5 /
+    // Tauri.toml instead of it. Case-insensitive: Windows/macOS file systems
+    // are, zone globs are not.
+    for entry in fs::read_dir(app_dir()).expect("k8x-app dir") {
+        let name = entry.expect("entry").file_name().to_string_lossy().to_string();
+        if name.to_ascii_lowercase().starts_with("tauri") {
+            assert_eq!(
+                name, "tauri.conf.json",
+                "crates/k8x-app/{name}: only tauri.conf.json may configure Tauri (no platform/alternate config)"
+            );
+        }
+    }
+}
+
+#[test]
+fn za14_no_config_override_in_build_scripts() {
+    let mut sources = build_scripts();
+    sources.push(("build.rs".to_string(), read_text(&app_dir().join("build.rs"))));
+    for dir in [repo_root().join(".cargo"), app_dir().join(".cargo")] {
+        for name in ["config", "config.toml"] {
+            let p = dir.join(name);
+            if p.is_file() {
+                sources.push((p.display().to_string(), read_text(&p)));
+            }
+        }
+    }
+    for (label, text) in &sources {
+        for line in yaml_code_lines(text) {
+            for banned in ["TAURI_CONFIG", "TAURI_BUNDLER_TOOLS_GITHUB_MIRROR"] {
+                assert!(
+                    !line.contains(banned),
+                    "{label}: `{banned}` would override the pinned Tauri config/tool downloads: {line}"
+                );
+            }
+            if !line.contains("tauri") {
+                continue;
+            }
+            for tok in line.split_whitespace() {
+                let tok = tok.trim_matches(['"', '\'']);
+                assert!(
+                    tok != "-c"
+                        && tok != "--config"
+                        && !tok.starts_with("--config=")
+                        && !tok.starts_with("-c="),
+                    "{label}: `{tok}` merges extra config into a Tauri build: {line}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn za14_build_script_is_the_stock_tauri_build() {
+    let build_rs = read_text(&app_dir().join("build.rs"));
+    assert_eq!(
+        build_rs.trim(),
+        "fn main() {\n    tauri_build::build()\n}",
+        "crates/k8x-app/build.rs must stay the stock tauri_build::build() (could inject config/env)"
+    );
+    let manifest = read_text(&app_dir().join("Cargo.toml"));
+    for line in manifest.lines() {
+        let key = line.split('=').next().unwrap_or("").trim();
+        assert_ne!(
+            key, "build",
+            "crates/k8x-app/Cargo.toml must not point `build =` at another build script: {line}"
+        );
+    }
+}
+
+// ---- M2: no AppImage, every build names its bundles -------------------------
+
+#[test]
+fn za14_every_tauri_build_names_allowed_bundles() {
+    let mut justfile_builds = 0;
+    let mut workflow_builds = 0;
+    for (label, text) in build_scripts() {
+        let code = yaml_code_lines(&text);
+        for line in &code {
+            assert!(
+                !line.to_ascii_lowercase().contains("appimage"),
+                "{label}: AppImage stays out until linuxdeploy downloads are hash-verified: {line}"
+            );
+        }
+        for line in code.iter().filter(|l| is_tauri_build_invocation(l)) {
+            if label == "justfile" {
+                justfile_builds += 1;
+            } else {
+                workflow_builds += 1;
+            }
+            let toks: Vec<&str> = line.split_whitespace().collect();
+            let value = if let Some(pos) = toks.iter().position(|t| *t == "--bundles") {
+                toks.get(pos + 1).copied().unwrap_or("")
+            } else if let Some(t) = toks.iter().find(|t| t.starts_with("--bundles=")) {
+                &t["--bundles=".len()..]
+            } else {
+                panic!("{label}: `cargo tauri build|bundle` must pass --bundles explicitly: {line}");
+            };
+            let value = value.trim_matches(['"', '\'']);
+            if value == "$BUNDLES" {
+                assert!(label != "justfile", "justfile: --bundles must be a literal list");
+                assert!(
+                    code.iter().any(|l| l.trim() == "BUNDLES: ${{ matrix.bundles }}"),
+                    "{label}: $BUNDLES must come from `BUNDLES: ${{{{ matrix.bundles }}}}`"
+                );
+                let values = matrix_bundles(&code);
+                assert!(!values.is_empty(), "{label}: matrix bundles missing");
+                for v in values {
+                    assert!(
+                        bundle_list_ok(&v),
+                        "{label}: matrix bundles `{v}` not within {ALLOWED_BUNDLE_TARGETS:?}"
+                    );
+                }
+            } else {
+                assert!(
+                    bundle_list_ok(value),
+                    "{label}: --bundles `{value}` not within {ALLOWED_BUNDLE_TARGETS:?}"
+                );
+            }
+        }
+    }
+    assert!(
+        justfile_builds >= 1,
+        "justfile: `bundle` recipe runs cargo tauri build"
+    );
+    assert!(workflow_builds >= 1, "build-check runs cargo tauri build");
+}
+
+// ---- L1: tauri-cli pin is exact ---------------------------------------------
+
+#[test]
+fn za14_workflow_cargo_installs_are_exact_and_locked() {
+    let mut tauri_cli_installs = 0;
+    for path in workflow_files() {
+        let text = read_text(&path);
+        let label = path.display().to_string();
+        for line in yaml_code_lines(&text) {
+            assert!(
+                !line.to_ascii_lowercase().contains("binstall"),
+                "{label}: cargo-binstall fetches prebuilt binaries: {line}"
+            );
+            if !line.contains("cargo install") {
+                continue;
+            }
+            assert!(
+                !line.trim_end().ends_with('\\'),
+                "{label}: keep `cargo install` on one line: {line}"
+            );
+            let toks: Vec<&str> = line.split_whitespace().collect();
+            assert!(
+                toks.contains(&"--locked"),
+                "{label}: cargo install needs --locked: {line}"
+            );
+            for banned in [
+                "--git",
+                "--registry",
+                "--index",
+                "--path",
+                "--branch",
+                "--tag",
+                "--rev",
+            ] {
+                assert!(
+                    toks.iter()
+                        .all(|t| *t != banned && !t.starts_with(&format!("{banned}="))),
+                    "{label}: cargo install must come from crates.io (`{banned}`): {line}"
+                );
+            }
+            let pos = toks
+                .iter()
+                .position(|t| *t == "--version")
+                .unwrap_or_else(|| panic!("{label}: cargo install needs `--version =X.Y.Z`: {line}"));
+            let ver = toks.get(pos + 1).copied().unwrap_or("");
+            assert!(
+                ver.strip_prefix('=').is_some_and(is_semver),
+                "{label}: cargo install version must be exact (`=X.Y.Z`), got `{ver}`"
+            );
+            if toks.contains(&"tauri-cli") {
+                assert_eq!(ver, "=2.12.4", "{label}: tauri-cli is frozen at =2.12.4");
+                tauri_cli_installs += 1;
+            }
+        }
+    }
+    assert_eq!(
+        tauri_cli_installs, 1,
+        "exactly one tauri-cli install (build-check)"
+    );
+    let code = yaml_code_lines(&build_check_yml()).join("\n");
+    for banned in ["taiki-e/install-action", "tauri-cli@"] {
+        assert!(
+            !code.contains(banned),
+            "build-check.yml must install tauri-cli only via `cargo install --locked` (`{banned}`)"
+        );
+    }
+}
+
+// ---- L2: both lockfiles, separately -----------------------------------------
+
+#[test]
+fn za14_lockfiles_are_enforced_separately() {
+    let yml = build_check_yml();
+    let code = yaml_code_lines(&yml);
+    let pnpm: Vec<&&str> = code
+        .iter()
+        .filter(|l| l.contains("pnpm") && l.contains(" install"))
+        .collect();
+    assert!(!pnpm.is_empty(), "build-check installs UI deps with pnpm");
+    for l in pnpm {
+        assert!(
+            l.contains("--frozen-lockfile"),
+            "pnpm install needs --frozen-lockfile: {l}"
+        );
+    }
+    for (label, text) in build_scripts() {
+        for l in yaml_code_lines(&text)
+            .into_iter()
+            .filter(|l| is_tauri_build_invocation(l))
+        {
+            assert!(
+                l.trim_end().ends_with("-- --locked"),
+                "{label}: cargo tauri build must end with `-- --locked`: {l}"
+            );
+        }
+    }
+}
+
+// ---- L3: triggers, permissions, secrets, action syntax ----------------------
+
+#[test]
+fn za14_build_check_triggers_and_permissions_are_exact() {
+    let yml = build_check_yml();
+    let code = yaml_code_lines(&yml);
+    let lower = code.join("\n").to_ascii_lowercase();
+    for banned in ["secrets", "github.event"] {
+        assert!(
+            !lower.contains(banned),
+            "build-check.yml must not contain `{banned}`"
+        );
+    }
+
+    // Top-level `on:` block.
+    let start = code
+        .iter()
+        .position(|l| *l == "on:")
+        .expect("build-check.yml: top-level `on:`");
+    let block: Vec<&str> = code[start + 1..]
+        .iter()
+        .take_while(|l| l.is_empty() || l.starts_with(' '))
+        .filter(|l| !l.trim().is_empty())
+        .copied()
+        .collect();
+    let level2: Vec<&str> = block
+        .iter()
+        .filter(|l| indent(l) == 2)
+        .map(|l| l.trim())
+        .collect();
+    assert_eq!(
+        level2,
+        vec!["pull_request:", "push:"],
+        "triggers are exactly pull_request + push"
+    );
+    let push_at = block.iter().position(|l| l.trim() == "push:").expect("push");
+    let push_body: Vec<&str> = block[push_at + 1..]
+        .iter()
+        .take_while(|l| indent(l) > 2)
+        .map(|l| l.trim())
+        .collect();
+    assert_eq!(push_body, vec!["branches: [main]"], "push only to main");
+    let pr_body: Vec<&str> = block[1..push_at]
+        .iter()
+        .filter(|l| indent(l) == 4)
+        .map(|l| l.trim())
+        .collect();
+    assert_eq!(pr_body, vec!["paths:"], "pull_request filters by paths only");
+    for l in block[1..push_at].iter().filter(|l| indent(l) > 4) {
+        assert!(
+            l.trim().starts_with("- \""),
+            "paths entries are quoted globs: {l}"
+        );
+    }
+
+    // Exactly one permissions block, top-level, `contents: read` only.
+    let perms: Vec<usize> = code
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.contains("permissions"))
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(perms.len(), 1, "one permissions key only (no job-level override)");
+    assert_eq!(code[perms[0]], "permissions:", "permissions: at column 0");
+    let perm_body: Vec<&str> = code[perms[0] + 1..]
+        .iter()
+        .take_while(|l| l.is_empty() || l.starts_with(' '))
+        .filter(|l| !l.trim().is_empty())
+        .copied()
+        .collect();
+    assert_eq!(perm_body, vec!["  contents: read"]);
+}
+
+#[test]
+fn za14_every_uses_line_is_in_the_recognised_form() {
+    for path in workflow_files() {
+        let text = read_text(&path);
+        for line in yaml_code_lines(&text) {
+            if !line.contains("uses") {
+                continue;
+            }
+            let t = line.trim_start();
+            let t = t.strip_prefix("- ").unwrap_or(t);
+            let rest = t.strip_prefix("uses: ").unwrap_or_else(|| {
+                panic!(
+                    "{}: unrecognised `uses` form (block style `uses: owner/repo@sha` only): {line}",
+                    path.display()
+                )
+            });
+            let (value, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+            assert!(
+                tail.trim().is_empty() || tail.trim_start().starts_with('#'),
+                "{}: only a comment may follow the action ref: {line}",
+                path.display()
+            );
+            if value.starts_with("./") {
+                continue;
+            }
+            let (name, reference) = value
+                .split_once('@')
+                .unwrap_or_else(|| panic!("{}: `{value}` has no @ref", path.display()));
+            assert!(
+                name.contains('/')
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+                    && is_hex40(reference),
+                "{}: `{value}` must be owner/repo[/path]@<40-hex SHA>",
+                path.display()
+            );
+        }
+    }
+}
+
+// ---- L4: every rust-cache saves only from main ------------------------------
+
+#[test]
+fn za14_every_rust_cache_saves_only_from_main() {
+    let yml = build_check_yml();
+    let code = yaml_code_lines(&yml);
+    let caches = code.iter().filter(|l| l.contains("rust-cache@")).count();
+    let save_if: Vec<&&str> = code.iter().filter(|l| l.contains("save-if")).collect();
+    assert!(
+        save_if.iter().all(|l| l.trim() == SAVE_IF_MAIN),
+        "every save-if is exactly `{SAVE_IF_MAIN}`"
+    );
+    assert_eq!(
+        caches,
+        save_if.len(),
+        "each rust-cache step carries the main-only save-if"
+    );
+}
+
+// ---- L5: tauri.conf.json allowlists -----------------------------------------
+
+fn assert_keys_within(v: &Value, allowed: &[&str], what: &str) {
+    if v.is_null() {
+        return;
+    }
+    let obj = v
+        .as_object()
+        .unwrap_or_else(|| panic!("{what} must be an object"));
+    for k in obj.keys() {
+        assert!(
+            allowed.contains(&k.as_str()),
+            "{what}.{k} is not allowlisted (needs a Zone A change + review)"
+        );
+    }
+}
+
+#[test]
+fn za14_tauri_conf_keys_are_allowlisted() {
+    let conf = tauri_conf();
+    assert_keys_within(
+        &conf,
+        &[
+            "$schema",
+            "productName",
+            "version",
+            "identifier",
+            "build",
+            "app",
+            "bundle",
+        ],
+        "<root>",
+    );
+    assert_eq!(
+        conf["build"],
+        serde_json::json!({
+            "beforeDevCommand": { "script": "pnpm dev", "cwd": "../../ui" },
+            "devUrl": "http://localhost:5173",
+            "beforeBuildCommand": { "script": "pnpm build", "cwd": "../../ui" },
+            "frontendDist": "../../ui/dist"
+        }),
+        "build.* is frozen exactly"
+    );
+    assert_keys_within(&conf["app"], &["windows", "security", "withGlobalTauri"], "app");
+    assert_keys_within(
+        &conf["app"]["windows"][0],
+        &[
+            "label",
+            "title",
+            "width",
+            "height",
+            "minWidth",
+            "minHeight",
+            "maxWidth",
+            "maxHeight",
+            "resizable",
+            "center",
+            "maximized",
+            "fullscreen",
+            "visible",
+            "decorations",
+            "focus",
+            "theme",
+        ],
+        "app.windows[0]",
+    );
+    assert_keys_within(
+        &conf["bundle"],
+        &[
+            "active",
+            "targets",
+            "category",
+            "shortDescription",
+            "longDescription",
+            "license",
+            "icon",
+            "publisher",
+            "copyright",
+            "homepage",
+            "macOS",
+            "windows",
+            "linux",
+        ],
+        "bundle",
+    );
+    assert_keys_within(
+        &conf["bundle"]["windows"],
+        &["webviewInstallMode"],
+        "bundle.windows",
+    );
+    assert_keys_within(&conf["bundle"]["linux"], &[], "bundle.linux");
+    assert_keys_within(
+        &conf["bundle"]["macOS"],
+        &["minimumSystemVersion"],
+        "bundle.macOS",
+    );
+    let install = &conf["bundle"]["windows"]["webviewInstallMode"];
+    if !install.is_null() {
+        assert_keys_within(install, &["type", "silent"], "bundle.windows.webviewInstallMode");
+        assert_eq!(install["type"].as_str(), Some("downloadBootstrapper"));
+        assert!(install["silent"].is_null() || install["silent"].is_boolean());
+    }
+}
+
+// ---- L6: just recipes refuse a different tauri-cli --------------------------
+
+#[test]
+fn za14_tauri_recipes_enforce_the_cli_version() {
+    let recipes = just_recipes(&justfile_text());
+    let mut checked = Vec::new();
+    for (name, body) in &recipes {
+        let commands: Vec<&String> = body.iter().filter(|l| !l.starts_with('#')).collect();
+        if !commands.iter().any(|l| l.contains("cargo tauri")) {
+            continue;
+        }
+        for l in &commands {
+            assert!(
+                !l.starts_with('-') && !l.starts_with("@-"),
+                "justfile `{name}`: no error-ignoring `-` lines in tauri recipes: {l}"
+            );
+        }
+        let first = commands.first().map(|l| l.trim_start_matches('@')).unwrap_or("");
+        assert_eq!(
+            first, TAURI_CLI_VERSION_CHECK,
+            "justfile `{name}`: first command must fail unless the CLI is tauri-cli 2.12.4"
+        );
+        checked.push(name.clone());
+    }
+    for required in ["icons", "bundle"] {
+        assert!(
+            checked.iter().any(|n| n == required),
+            "justfile recipe `{required}` must run cargo tauri behind the version check"
         );
     }
 }
