@@ -47,6 +47,13 @@ impl From<ConfigError> for k8x_core::K8xError {
             ConfigError::PathNotFound { path } | ConfigError::NotAnObject { path } => {
                 k8x_core::K8xError::config(path.clone(), e.to_string())
             }
+            // CS-07 (design §3.1): an empty patch is a caller error.
+            ConfigError::EmptyPatch => k8x_core::K8xError::IpcValidation(e.to_string()),
+            // CS-07: path/operation only (never file content).
+            ConfigError::Io { path, .. } => k8x_core::K8xError::config(path.clone(), e.to_string()),
+            ConfigError::NewerVersion { .. } | ConfigError::NotWritable { .. } => {
+                k8x_core::K8xError::config("settings", e.to_string())
+            }
             _ => k8x_core::K8xError::config("<file>", e.to_string()),
         }
     }

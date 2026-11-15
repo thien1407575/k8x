@@ -15,15 +15,24 @@
 //!   [`crate::jsonc::remove_key_preserve`]), atomic (temp file `create_new`
 //!   0600 + rename), and back up a corrupt file to `settings.json.bak` first.
 //! - Nothing here logs; errors and warnings carry key names, never values.
-//!
-//! Stub (`[red]`): every operation returns defaults / "not implemented".
 
-use std::path::{Path, PathBuf};
+use std::fs::{self, File, Metadata, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use specta::Type;
 
 use crate::error::ConfigError;
+use crate::jsonc::{MAX_NESTING_DEPTH, load_jsonc, nesting_exceeds, remove_key_preserve, set_path_preserve};
+
+/// Windows `FILE_ATTRIBUTE_REPARSE_POINT`.
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+/// Directory names a settings directory must never live in.
+const CREDENTIAL_DIRS: [&str; 4] = [".kube", ".ssh", ".aws", ".gnupg"];
 
 /// File name inside [`settings_dir`].
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
@@ -133,7 +142,46 @@ impl SettingsPatch {
     /// Keys this patch sets, in [`SettingKey::ALL`] order.
     #[must_use]
     pub fn keys(&self) -> Vec<SettingKey> {
-        Vec::new()
+        SettingKey::ALL
+            .into_iter()
+            .filter(|k| match k {
+                SettingKey::WorkbenchTheme => self.workbench_theme.is_some(),
+                SettingKey::TableDensity => self.table_density.is_some(),
+                SettingKey::ConfirmTypedDelete => self.confirm_typed_delete.is_some(),
+            })
+            .collect()
+    }
+
+    /// `(key, encoded value)` of every `Some` field, in [`SettingKey::ALL`]
+    /// order. Keys come only from [`SettingKey::as_str`].
+    fn entries(&self) -> Result<Vec<(SettingKey, Value)>, ConfigError> {
+        let enc = |v: Result<Value, serde_json::Error>| {
+            v.map_err(|_| ConfigError::Unsupported {
+                message: "cannot encode a setting value".to_owned(),
+            })
+        };
+        let mut out = Vec::new();
+        if let Some(v) = self.workbench_theme {
+            out.push((SettingKey::WorkbenchTheme, enc(serde_json::to_value(v))?));
+        }
+        if let Some(v) = self.table_density {
+            out.push((SettingKey::TableDensity, enc(serde_json::to_value(v))?));
+        }
+        if let Some(v) = self.confirm_typed_delete {
+            out.push((SettingKey::ConfirmTypedDelete, enc(serde_json::to_value(v))?));
+        }
+        Ok(out)
+    }
+
+    /// True when `values` carry exactly what this patch sets.
+    fn is_applied_in(&self, snap: &SettingsSnapshot) -> bool {
+        self.workbench_theme
+            .is_none_or(|v| snap.values.workbench_theme == v)
+            && self.table_density.is_none_or(|v| snap.values.table_density == v)
+            && self
+                .confirm_typed_delete
+                .is_none_or(|v| snap.values.confirm_typed_delete == v)
+            && self.keys().iter().all(|k| snap.modified.contains(k))
     }
 }
 
@@ -190,8 +238,115 @@ impl SettingsSnapshot {
 /// Empty/whitespace text = defaults, no warning. Never panics.
 #[must_use]
 pub fn parse_settings(text: &str) -> SettingsSnapshot {
-    let _ = text;
-    SettingsSnapshot::defaults()
+    parse_inner(text).snapshot
+}
+
+/// A parsed file: the snapshot plus the root object (when it was one).
+struct Parsed {
+    snapshot: SettingsSnapshot,
+    root: Option<serde_json::Map<String, Value>>,
+}
+
+fn warn_only(w: SettingsWarning, writable: bool) -> SettingsSnapshot {
+    SettingsSnapshot {
+        warnings: vec![w],
+        writable,
+        ..SettingsSnapshot::defaults()
+    }
+}
+
+fn corrupt_parsed() -> Parsed {
+    Parsed {
+        snapshot: warn_only(SettingsWarning::Corrupt, true),
+        root: None,
+    }
+}
+
+fn sanitize_key(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if c.is_ascii_graphic() { c } else { '?' })
+        .take(MAX_WARNING_KEY_LEN)
+        .collect()
+}
+
+fn parse_inner(text: &str) -> Parsed {
+    if text.trim().is_empty() {
+        return Parsed {
+            snapshot: SettingsSnapshot::defaults(),
+            root: None,
+        };
+    }
+    // Stack-overflow guard: the parser never sees deep input.
+    if nesting_exceeds(text, MAX_NESTING_DEPTH) {
+        return corrupt_parsed();
+    }
+    let Ok(Value::Object(root)) = load_jsonc(text) else {
+        return corrupt_parsed();
+    };
+
+    let mut file_level = Vec::new();
+    let mut writable = true;
+    if let Some(v) = root.get(SETTINGS_VERSION_KEY) {
+        match v.as_u64() {
+            Some(n) if n > u64::from(SETTINGS_VERSION) => {
+                let found = u32::try_from(n).unwrap_or(u32::MAX);
+                file_level.push(SettingsWarning::NewerVersion { found });
+                writable = false;
+            }
+            Some(n) if n > 0 => {}
+            _ => file_level.push(SettingsWarning::InvalidVersion),
+        }
+    }
+
+    let mut values = Settings::default();
+    let mut modified = Vec::new();
+    let mut invalid = Vec::new();
+    for key in SettingKey::ALL {
+        let Some(v) = root.get(key.as_str()) else {
+            continue;
+        };
+        let ok = match key {
+            SettingKey::WorkbenchTheme => serde_json::from_value(v.clone())
+                .map(|t| values.workbench_theme = t)
+                .is_ok(),
+            SettingKey::TableDensity => serde_json::from_value(v.clone())
+                .map(|d| values.table_density = d)
+                .is_ok(),
+            SettingKey::ConfirmTypedDelete => serde_json::from_value(v.clone())
+                .map(|b| values.confirm_typed_delete = b)
+                .is_ok(),
+        };
+        if ok {
+            modified.push(key);
+        } else {
+            invalid.push(SettingsWarning::InvalidValue { key });
+        }
+    }
+
+    let mut unknown: Vec<&String> = root
+        .keys()
+        .filter(|k| k.as_str() != SETTINGS_VERSION_KEY && SettingKey::parse(k).is_none())
+        .collect();
+    unknown.sort();
+
+    let mut warnings = file_level;
+    warnings.extend(invalid);
+    warnings.extend(
+        unknown
+            .into_iter()
+            .map(|k| SettingsWarning::UnknownKey { key: sanitize_key(k) }),
+    );
+    warnings.truncate(MAX_SETTINGS_WARNINGS);
+
+    Parsed {
+        snapshot: SettingsSnapshot {
+            values,
+            modified,
+            warnings,
+            writable,
+        },
+        root: Some(root),
+    }
 }
 
 /// Reset request → keys to reset: empty = every key; duplicates removed;
@@ -200,8 +355,10 @@ pub fn parse_settings(text: &str) -> SettingsSnapshot {
 /// # Errors
 /// Never in L1 (kept fallible for future caps).
 pub fn normalize_reset_keys(keys: &[SettingKey]) -> Result<Vec<SettingKey>, ConfigError> {
-    let _ = keys;
-    Err(not_implemented())
+    if keys.is_empty() {
+        return Ok(SettingKey::ALL.to_vec());
+    }
+    Ok(SettingKey::ALL.into_iter().filter(|k| keys.contains(k)).collect())
 }
 
 /// Inputs of the per-user settings directory (pure; tests pass fakes).
@@ -236,8 +393,112 @@ impl SettingsDirEnv {
 /// # Errors
 /// [`ConfigError::NotWritable`] when no suitable directory exists.
 pub fn settings_dir(env: &SettingsDirEnv) -> Result<PathBuf, ConfigError> {
-    let _ = env;
-    Err(not_implemented())
+    fn absolute(p: &Option<PathBuf>) -> Option<&Path> {
+        p.as_deref().filter(|p| p.is_absolute())
+    }
+    let dir = if cfg!(windows) {
+        absolute(&env.local_app_data).map(|b| b.join("k8x").join("config"))
+    } else if cfg!(target_os = "macos") {
+        absolute(&env.home).map(|h| h.join("Library").join("Application Support").join("k8x"))
+    } else {
+        absolute(&env.xdg_config_home)
+            .map(|x| x.join("k8x"))
+            .or_else(|| absolute(&env.home).map(|h| h.join(".config").join("k8x")))
+    };
+    let Some(dir) = dir else {
+        return Err(ConfigError::NotWritable {
+            message: "no per-user settings directory available".to_owned(),
+        });
+    };
+    let in_credential_dir = dir.components().any(|c| match c {
+        Component::Normal(n) => {
+            let n = n.to_string_lossy().to_ascii_lowercase();
+            CREDENTIAL_DIRS.contains(&n.as_str())
+        }
+        _ => false,
+    });
+    if in_credential_dir {
+        return Err(ConfigError::NotWritable {
+            message: "settings directory must not be inside a credential directory".to_owned(),
+        });
+    }
+    Ok(dir)
+}
+
+/// True for symlinks and (on Windows) any reparse point (junction, ...).
+fn is_link_like(md: &Metadata) -> bool {
+    if md.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Unix: writable by "other" (design D6; group-writable is trusted).
+fn other_writable(md: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        md.permissions().mode() & 0o002 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = md;
+        false
+    }
+}
+
+fn io_err(path: &Path, what: &str) -> ConfigError {
+    ConfigError::Io {
+        path: path.display().to_string(),
+        what: what.to_owned(),
+    }
+}
+
+fn nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
+/// What is on disk, after the trust and size checks.
+enum Disk {
+    Missing,
+    /// Link / reparse point / other-writable / unreadable: ignored, read-only.
+    Untrusted,
+    TooLarge,
+    /// Not UTF-8.
+    Invalid,
+    Text(String),
+}
+
+/// Defaults + the right warning for a non-text [`Disk`], else the parse.
+fn snapshot_of(disk: &Disk) -> Parsed {
+    let only = |w, writable| Parsed {
+        snapshot: warn_only(w, writable),
+        root: None,
+    };
+    match disk {
+        Disk::Missing => Parsed {
+            snapshot: SettingsSnapshot::defaults(),
+            root: None,
+        },
+        Disk::Untrusted => only(SettingsWarning::Untrusted, false),
+        Disk::TooLarge => only(SettingsWarning::TooLarge, true),
+        Disk::Invalid => only(SettingsWarning::Corrupt, true),
+        Disk::Text(t) => parse_inner(t),
+    }
+}
+
+/// Text of a brand-new file: `{ "settingsVersion": 1 }`.
+fn fresh_text() -> Result<String, ConfigError> {
+    set_path_preserve("{}\n", &[SETTINGS_VERSION_KEY], &Value::from(SETTINGS_VERSION))
 }
 
 /// The settings file under one directory. Cheap; holds no file handle.
@@ -269,7 +530,7 @@ impl SettingsStore {
     /// Never writes, never creates the directory, never fails.
     #[must_use]
     pub fn load(&self) -> SettingsSnapshot {
-        SettingsSnapshot::defaults()
+        snapshot_of(&self.read_disk()).snapshot
     }
 
     /// Write every `Some` field of `patch` (comment-preserving, atomic) and
@@ -280,8 +541,46 @@ impl SettingsStore {
     /// [`ConfigError::NotWritable`] (untrusted file/dir);
     /// [`ConfigError::Io`] (path + operation only).
     pub fn apply(&self, patch: &SettingsPatch) -> Result<SettingsSnapshot, ConfigError> {
-        let _ = patch;
-        Err(not_implemented())
+        let entries = patch.entries()?;
+        if entries.is_empty() {
+            return Err(ConfigError::EmptyPatch);
+        }
+        let disk = self.read_disk();
+        let parsed = snapshot_of(&disk);
+        guard_writable(&disk, &parsed)?;
+
+        // Existing valid object -> edit in place; otherwise a fresh file
+        // (a corrupt / oversized / non-UTF-8 original is backed up first).
+        let (mut text, backup) = match &disk {
+            Disk::Text(t) if parsed.root.is_some() => {
+                let version_ok = parsed
+                    .root
+                    .as_ref()
+                    .and_then(|r| r.get(SETTINGS_VERSION_KEY))
+                    .and_then(Value::as_u64)
+                    .is_some_and(|n| n > 0);
+                if version_ok {
+                    (t.clone(), false)
+                } else {
+                    let v = Value::from(SETTINGS_VERSION);
+                    (set_path_preserve(t, &[SETTINGS_VERSION_KEY], &v)?, false)
+                }
+            }
+            Disk::Missing => (fresh_text()?, false),
+            Disk::Text(t) if t.trim().is_empty() => (fresh_text()?, false),
+            _ => (fresh_text()?, true),
+        };
+        for (key, value) in &entries {
+            text = set_path_preserve(&text, &[key.as_str()], value)?;
+        }
+        // Never write a file we cannot read back as asked (e.g. a layout the
+        // splice cannot edit safely).
+        let out = parse_inner(&text).snapshot;
+        if out.warnings.contains(&SettingsWarning::Corrupt) || !patch.is_applied_in(&out) {
+            return Err(unsafe_layout());
+        }
+        self.write_atomic(&text, backup)?;
+        Ok(out)
     }
 
     /// Remove `keys` from the file (empty = all known keys) so they fall back
@@ -291,13 +590,178 @@ impl SettingsStore {
     /// # Errors
     /// As [`SettingsStore::apply`] (except `EmptyPatch`).
     pub fn reset(&self, keys: &[SettingKey]) -> Result<SettingsSnapshot, ConfigError> {
-        let _ = keys;
-        Err(not_implemented())
+        let keys = normalize_reset_keys(keys)?;
+        let disk = self.read_disk();
+        let parsed = snapshot_of(&disk);
+        guard_writable(&disk, &parsed)?;
+        match &disk {
+            Disk::Missing => Ok(SettingsSnapshot::defaults()),
+            Disk::Text(t) if t.trim().is_empty() => Ok(parsed.snapshot),
+            Disk::Text(t) if parsed.root.is_some() => {
+                let mut text = t.clone();
+                for key in &keys {
+                    text = remove_key_preserve(&text, key.as_str())?;
+                }
+                if text == *t {
+                    return Ok(parsed.snapshot);
+                }
+                let out = parse_inner(&text).snapshot;
+                if out.warnings.contains(&SettingsWarning::Corrupt)
+                    || keys.iter().any(|k| out.modified.contains(k))
+                {
+                    return Err(unsafe_layout());
+                }
+                self.write_atomic(&text, false)?;
+                Ok(out)
+            }
+            _ => {
+                // Corrupt / oversized / non-UTF-8: back it up, start fresh.
+                let text = fresh_text()?;
+                self.write_atomic(&text, true)?;
+                Ok(parse_inner(&text).snapshot)
+            }
+        }
+    }
+
+    /// Inspect directory + file (never follows links, never writes) and read
+    /// at most [`SETTINGS_MAX_BYTES`] + 1 bytes.
+    fn read_disk(&self) -> Disk {
+        match fs::symlink_metadata(&self.dir) {
+            Ok(md) if md.is_dir() && !is_link_like(&md) && !other_writable(&md) => {}
+            Ok(_) => return Disk::Untrusted,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Disk::Missing,
+            Err(_) => return Disk::Untrusted,
+        }
+        let path = self.path();
+        match fs::symlink_metadata(&path) {
+            Ok(md) if md.is_file() && !is_link_like(&md) && !other_writable(&md) => {}
+            Ok(_) => return Disk::Untrusted,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Disk::Missing,
+            Err(_) => return Disk::Untrusted,
+        }
+        let file = match File::open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Disk::Missing,
+            Err(_) => return Disk::Untrusted,
+        };
+        // Re-check on the handle we actually read (narrows the swap window).
+        match file.metadata() {
+            Ok(md) if md.is_file() && !other_writable(&md) => {
+                if md.len() > SETTINGS_MAX_BYTES {
+                    return Disk::TooLarge;
+                }
+            }
+            _ => return Disk::Untrusted,
+        }
+        let mut buf = Vec::new();
+        if file.take(SETTINGS_MAX_BYTES + 1).read_to_end(&mut buf).is_err() {
+            return Disk::Untrusted;
+        }
+        if u64::try_from(buf.len()).unwrap_or(u64::MAX) > SETTINGS_MAX_BYTES {
+            return Disk::TooLarge;
+        }
+        match String::from_utf8(buf) {
+            Ok(s) => match s.strip_prefix('\u{feff}') {
+                Some(rest) => Disk::Text(rest.to_owned()),
+                None => Disk::Text(s),
+            },
+            Err(_) => Disk::Invalid,
+        }
+    }
+
+    /// Temp file (`create_new`, 0600 on Unix) in the same directory, fsync,
+    /// optional backup of the old file, rename over `settings.json`. The temp
+    /// file never survives an error.
+    fn write_atomic(&self, text: &str, backup: bool) -> Result<(), ConfigError> {
+        match fs::symlink_metadata(&self.dir) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                make_dir(&self.dir).map_err(|_| io_err(&self.dir, "create directory"))?;
+            }
+            Err(_) => return Err(io_err(&self.dir, "inspect directory")),
+        }
+        let path = self.path();
+        let tmp = self.dir.join(format!(
+            "{SETTINGS_FILE_NAME}.tmp-{}-{}",
+            std::process::id(),
+            nanos()
+        ));
+        let result = (|| {
+            let mut f = open_new(&tmp).map_err(|_| io_err(&tmp, "create temporary file"))?;
+            f.write_all(text.as_bytes())
+                .map_err(|_| io_err(&tmp, "write temporary file"))?;
+            f.sync_all().map_err(|_| io_err(&tmp, "sync temporary file"))?;
+            drop(f);
+            if backup {
+                let bak = self
+                    .dir
+                    .join(format!("{SETTINGS_FILE_NAME}{SETTINGS_BACKUP_SUFFIX}"));
+                match fs::rename(&path, &bak) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(io_err(&path, "back up")),
+                }
+            }
+            fs::rename(&tmp, &path).map_err(|_| io_err(&path, "replace"))
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+            return result;
+        }
+        #[cfg(unix)]
+        {
+            if let Ok(d) = File::open(&self.dir) {
+                let _ = d.sync_all();
+            }
+        }
+        Ok(())
     }
 }
 
-fn not_implemented() -> ConfigError {
-    ConfigError::Unsupported {
-        message: "not implemented (CS-07-0 stub)".to_owned(),
+fn unsafe_layout() -> ConfigError {
+    ConfigError::Parse {
+        message: "settings file layout cannot be edited safely - fix or remove the file".to_owned(),
     }
+}
+
+/// Untrusted => `NotWritable`; newer version => `NewerVersion`.
+fn guard_writable(disk: &Disk, parsed: &Parsed) -> Result<(), ConfigError> {
+    if matches!(disk, Disk::Untrusted) {
+        return Err(ConfigError::NotWritable {
+            message: "settings file or directory is a link, writable by others or unreadable".to_owned(),
+        });
+    }
+    for w in &parsed.snapshot.warnings {
+        if let SettingsWarning::NewerVersion { found } = w {
+            return Err(ConfigError::NewerVersion {
+                found: u64::from(*found),
+                supported: SETTINGS_VERSION,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Create the settings directory (recursively), owner-only on Unix.
+fn make_dir(path: &Path) -> std::io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(path)
+}
+
+/// `create_new` write handle, 0600 at open on Unix (Windows: inherited ACL).
+fn open_new(path: &Path) -> std::io::Result<File> {
+    let mut o = OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)
 }

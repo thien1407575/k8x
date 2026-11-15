@@ -103,19 +103,173 @@ pub fn set_path_preserve(raw: &str, path: &[&str], new_value: &Value) -> Result<
     }
 }
 
+/// Max bracket nesting accepted before the JSONC parser is invoked.
+pub(crate) const MAX_NESTING_DEPTH: usize = 64;
+/// Max duplicate root entries of one key removed by [`remove_key_preserve`].
+const MAX_DUPLICATE_REMOVALS: usize = 64;
+
+/// True when `{`/`[` nesting (outside strings and comments) exceeds `max`.
+///
+/// Runs BEFORE the parser so hostile input (10 000 `[`) never reaches
+/// recursive code. It over-counts rather than under-counts: a string ends at a
+/// newline, and single-quoted strings are honoured like the parser does.
+pub(crate) fn nesting_exceeds(text: &str, max: usize) -> bool {
+    #[derive(Clone, Copy)]
+    enum St {
+        Code,
+        Str(u8),
+        Line,
+        Block,
+    }
+    let b = text.as_bytes();
+    let mut st = St::Code;
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        match st {
+            St::Code => match c {
+                b'{' | b'[' => {
+                    depth += 1;
+                    if depth > max {
+                        return true;
+                    }
+                }
+                b'}' | b']' => depth = depth.saturating_sub(1),
+                b'"' | b'\'' => st = St::Str(c),
+                b'/' => match b.get(i + 1) {
+                    Some(b'/') => {
+                        st = St::Line;
+                        i += 1;
+                    }
+                    Some(b'*') => {
+                        st = St::Block;
+                        i += 1;
+                    }
+                    _ => {}
+                },
+                _ => {}
+            },
+            St::Str(q) => {
+                if c == b'\\' {
+                    i += 1; // skip the escaped byte
+                } else if c == q || c == b'\n' {
+                    st = St::Code;
+                }
+            }
+            St::Line => {
+                if c == b'\n' {
+                    st = St::Code;
+                }
+            }
+            St::Block => {
+                if c == b'*' && b.get(i + 1) == Some(&b'/') {
+                    st = St::Code;
+                    i += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Index of the next byte that is neither whitespace nor inside a comment.
+fn skip_trivia(raw: &str, mut pos: usize) -> usize {
+    let b = raw.as_bytes();
+    loop {
+        match b.get(pos) {
+            Some(c) if c.is_ascii_whitespace() => pos += 1,
+            Some(b'/') if b.get(pos + 1) == Some(&b'/') => {
+                pos += 2;
+                while b.get(pos).is_some_and(|&c| c != b'\n') {
+                    pos += 1;
+                }
+            }
+            Some(b'/') if b.get(pos + 1) == Some(&b'*') => {
+                pos += 2;
+                while pos < b.len() && !(b[pos] == b'*' && b.get(pos + 1) == Some(&b'/')) {
+                    pos += 1;
+                }
+                pos = (pos + 2).min(b.len());
+            }
+            _ => return pos,
+        }
+    }
+}
+
+fn splice_err() -> ConfigError {
+    ConfigError::Parse {
+        message: "internal splice out of range".into(),
+    }
+}
+
 /// CS-07: remove the ROOT-object property `key` from raw JSONC text,
 /// preserving every other property and comment (the removed property's own
 /// separating comma goes with it; the result is valid JSONC). A missing key
 /// returns the text unchanged.
 ///
 /// # Errors
-/// [`ConfigError::Parse`] for invalid JSONC or an empty file;
-/// [`ConfigError::NotAnObject`] when the root is not an object.
+/// [`ConfigError::Parse`] for invalid JSONC, an empty file or nesting deeper
+/// than 64; [`ConfigError::NotAnObject`] when the root is not an object.
 pub fn remove_key_preserve(raw: &str, key: &str) -> Result<String, ConfigError> {
-    let _ = (raw, key);
+    if nesting_exceeds(raw, MAX_NESTING_DEPTH) {
+        return Err(ConfigError::Parse {
+            message: "nesting is too deep".into(),
+        });
+    }
+    let mut text = raw.to_owned();
+    for _ in 0..MAX_DUPLICATE_REMOVALS {
+        match remove_first(&text, key)? {
+            Some(next) => text = next,
+            None => return Ok(text),
+        }
+    }
     Err(ConfigError::Unsupported {
-        message: "not implemented (CS-07-0 stub)".to_owned(),
+        message: format!("too many duplicate entries of `{key}`"),
     })
+}
+
+/// Remove the first root property named `key`; `None` when absent.
+fn remove_first(raw: &str, key: &str) -> Result<Option<String>, ConfigError> {
+    let parsed = parse_to_ast(raw, &CollectOptions::default(), &ParseOptions::default()).map_err(|e| {
+        ConfigError::Parse {
+            message: e.to_string(),
+        }
+    })?;
+    let root = parsed.value.ok_or_else(|| ConfigError::Parse {
+        message: "file is empty — nothing to edit".into(),
+    })?;
+    let obj = match root {
+        AstValue::Object(obj) => obj,
+        _ => return Err(ConfigError::NotAnObject { path: key.to_owned() }),
+    };
+    let Some(idx) = obj
+        .properties
+        .iter()
+        .position(|p| p.name.clone().into_string() == key)
+    else {
+        return Ok(None);
+    };
+    let (start, end) = (obj.properties[idx].range.start, obj.properties[idx].range.end);
+    let get = |a: usize, b: usize| raw.get(a..b).ok_or_else(splice_err);
+
+    let after = skip_trivia(raw, end);
+    let out = if raw.as_bytes().get(after) == Some(&b',') {
+        // Own separating (or trailing) comma goes with the property.
+        [get(0, start)?, get(after + 1, raw.len())?].concat()
+    } else if idx > 0 {
+        // Last property without a trailing comma: drop the comma before it.
+        let comma = skip_trivia(raw, obj.properties[idx - 1].range.end);
+        if raw.as_bytes().get(comma) == Some(&b',') {
+            [get(0, comma)?, get(comma + 1, start)?, get(end, raw.len())?].concat()
+        } else {
+            [get(0, start)?, get(end, raw.len())?].concat()
+        }
+    } else {
+        [get(0, start)?, get(end, raw.len())?].concat()
+    };
+    Ok(Some(out))
 }
 
 fn find_prop<'a, 'b>(obj: &'a Object<'b>, name: &str) -> Option<&'a jsonc_parser::ast::ObjectProp<'b>> {
