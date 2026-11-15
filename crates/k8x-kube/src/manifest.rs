@@ -31,9 +31,9 @@
 //!   This crate has no tracing dependency: the IPC glue (`k8x-app::manifest`)
 //!   logs ids/GVR/counts only.
 //!
-//! Wire format (design D1/Q1): CS-09-1 renders and parses pretty JSON — valid
-//! YAML 1.2 and a valid `application/apply-patch+yaml` body — so the wire stays
-//! unchanged when a YAML codec is approved.
+//! Wire format (CS-09b, DECISIONS #39): the editor renders and parses YAML
+//! (`serde-saphyr`); the SSA request body stays compact JSON re-serialized from
+//! the parsed value — a valid `application/apply-patch+yaml` body.
 
 use std::collections::HashMap;
 use std::pin::Pin;
@@ -46,6 +46,8 @@ use k8x_core::{K8sErrorCode, K8xError};
 use kube::core::params::{Patch, PatchParams, ValidationDirective};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use serde_saphyr::budget::BudgetBreach;
+use serde_saphyr::{DoubleQuoted, DuplicateKeyPolicy, MergeKeyPolicy};
 
 use crate::client::ClusterConnection;
 use crate::discovery::{CappedGet, FetchError, fetch_capped, request_timeout, response_too_large};
@@ -190,9 +192,9 @@ impl ResourceRef {
     }
 }
 
-/// Text format of every manifest string on the wire. CS-09-1 emits `json`
-/// (valid YAML 1.2 and a valid `apply-patch+yaml` body); `yaml` once the
-/// maintainer approves a YAML codec (design Q1).
+/// Text format of every manifest string on the wire. CS-09b emits `yaml` (the
+/// editor shows and accepts YAML); the SSA request body stays compact JSON
+/// re-serialized from the parsed value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ManifestFormat {
@@ -233,7 +235,7 @@ impl std::fmt::Debug for ManifestView {
 pub struct ManifestDryRunRequest {
     pub cluster_id: String,
     pub target: ResourceRef,
-    /// Edited document (JSON or — after Q1 — YAML), ≤ [`MAX_MANIFEST_TEXT_BYTES`].
+    /// Edited YAML document, ≤ [`MAX_MANIFEST_TEXT_BYTES`].
     pub text: String,
     /// `true` only after the user confirmed overriding field owners.
     pub force: bool,
@@ -377,10 +379,13 @@ impl std::fmt::Debug for ApplyOutcome {
     }
 }
 
-/// Parse an edited document: size cap (before parsing), exactly ONE document,
-/// a JSON object at the top level, depth ≤ [`MAX_MANIFEST_DEPTH`]. Errors are
-/// `IpcValidation` with static text (+ `line L, column C` when known) — never
-/// the parser's Display (it echoes values / source snippets).
+/// Parse an edited YAML document: size cap (before parsing), exactly ONE
+/// document, a mapping at the top level, depth ≤ [`MAX_MANIFEST_DEPTH`],
+/// ≤ [`MAX_MANIFEST_NODES`] nodes. Anchors/aliases, merge keys (`<<`), custom
+/// tags and duplicate keys are rejected; `on`/`yes` stay strings, `0644` reads
+/// as octal 420, `!!binary` is never decoded (CS-09b design §2.1, frozen).
+/// Errors are `IpcValidation` with static text (+ `line L, column C` when
+/// known) — never the parser's Display (it echoes values / source snippets).
 ///
 /// # Errors
 /// [`K8xError::IpcValidation`].
@@ -389,60 +394,128 @@ pub fn parse_manifest_text(text: &str) -> Result<serde_json::Value, K8xError> {
     if text.len() > MAX_MANIFEST_TEXT_BYTES {
         return Err(text_too_large());
     }
-    // serde_json accepts exactly one JSON document (trailing content errors).
-    let value: Value = serde_json::from_str(text).map_err(|e| {
-        K8xError::IpcValidation(format!(
-            "invalid manifest document: expected one JSON object (line {}, column {})",
-            e.line(),
-            e.column()
-        ))
-    })?;
+    let options = serde_saphyr::options! {
+        budget: serde_saphyr::budget! {
+            max_documents: 1,
+            // Anchor/alias feature OFF: a billion-laughs bomb fails at the
+            // FIRST anchor, bounded by construction (design §2.1, Y1).
+            max_anchors: 0,
+            max_aliases: 0,
+            max_nodes: MAX_MANIFEST_NODES,
+            // Guardrail only — `exceeds_depth` below is the depth authority;
+            // 64 nested mappings plus a scalar leaf pass, 65 mappings fail.
+            max_depth: MAX_MANIFEST_DEPTH + 1,
+        },
+        merge_keys: MergeKeyPolicy::Error,
+        duplicate_keys: DuplicateKeyPolicy::Error,
+        reject_unsupported_tags: true,
+        ignore_binary_tag_for_string: true,
+        strict_booleans: true,
+        legacy_octal_numbers: true,
+        emit_comments: false,
+    };
+    let value: Value = serde_saphyr::from_str_with_options(text, options).map_err(yaml_parse_error)?;
     if !value.is_object() {
         return Err(K8xError::IpcValidation(
-            "invalid manifest document: the top level must be a single JSON object".to_owned(),
+            "invalid manifest document: the top level must be a single YAML mapping".to_owned(),
         ));
     }
     if exceeds_depth(&value, MAX_MANIFEST_DEPTH) {
-        return Err(K8xError::IpcValidation(format!(
-            "invalid manifest document: nesting is deeper than {MAX_MANIFEST_DEPTH} levels — flatten the document and retry"
-        )));
+        return Err(manifest_depth_error());
     }
     Ok(value)
 }
 
-/// Render a normalized object in the wire [`ManifestFormat`] (CS-09-1: pretty
-/// JSON, 2-space indent). Every char that `sanitize::neutralize_char` maps to
-/// U+FFFD, plus U+2028/U+2029, is written as a `\uXXXX` escape (lossless:
-/// `parse_manifest_text(render(v)) == v`).
+/// Static parse-error mapping (CS-09b design §2.1, frozen). NEVER uses
+/// `serde_saphyr::Error`'s Display/Debug/render: they embed a source snippet
+/// and budget payloads. The snippet wrapper is peeled; the category comes from
+/// the public variants and the position from `location()` only. No key, tag or
+/// input text is ever echoed.
+fn yaml_parse_error(err: serde_saphyr::Error) -> K8xError {
+    let err = match err {
+        serde_saphyr::Error::WithSnippet { error, .. } => *error,
+        other => other,
+    };
+    let loc = err.location().unwrap_or(serde_saphyr::Location::UNKNOWN);
+    let (line, column) = (loc.line(), loc.column());
+    let msg = match &err {
+        serde_saphyr::Error::UnknownAnchor { .. }
+        | serde_saphyr::Error::Budget {
+            breach: BudgetBreach::Anchors { .. } | BudgetBreach::Aliases { .. },
+            ..
+        } => format!("YAML anchors and aliases are not supported (line {line}, column {column})"),
+        serde_saphyr::Error::MultipleDocuments { .. }
+        | serde_saphyr::Error::Budget {
+            breach: BudgetBreach::Documents { .. },
+            ..
+        } => format!("exactly one YAML document is allowed (line {line}, column {column})"),
+        serde_saphyr::Error::MergeKeyNotAllowed { .. }
+        | serde_saphyr::Error::Budget {
+            breach: BudgetBreach::MergeKeys { .. },
+            ..
+        } => format!("YAML merge keys (<<) are not supported (line {line}, column {column})"),
+        serde_saphyr::Error::UnsupportedTag { .. } => {
+            format!("YAML tags are not supported (line {line}, column {column})")
+        }
+        serde_saphyr::Error::DuplicateMappingKey { .. } => {
+            format!("duplicate mapping key (line {line}, column {column})")
+        }
+        serde_saphyr::Error::Budget {
+            breach: BudgetBreach::Depth { .. },
+            ..
+        } => return manifest_depth_error(),
+        serde_saphyr::Error::Budget {
+            breach: BudgetBreach::Nodes { .. } | BudgetBreach::Events { .. },
+            ..
+        } => "the document has too many elements - split it up and retry".to_owned(),
+        _ => format!("not valid YAML (line {line}, column {column})"),
+    };
+    K8xError::IpcValidation(format!("invalid manifest document: {msg}"))
+}
+
+/// The one depth message (budget guardrail and `exceeds_depth` share it).
+fn manifest_depth_error() -> K8xError {
+    K8xError::IpcValidation(format!(
+        "invalid manifest document: nesting is deeper than {MAX_MANIFEST_DEPTH} levels — flatten the document and retry"
+    ))
+}
+
+/// Render a normalized object as YAML (the wire [`ManifestFormat`], 2-space
+/// indent). Every string — value OR key — containing a char that
+/// `sanitize::neutralize_char` maps to U+FFFD, plus U+2028/U+2029, is written
+/// DOUBLE-QUOTED with each such char as a visible `\uXXXX` (≤ U+FFFF) or
+/// `\UXXXXXXXX` escape; never a plain or block scalar, even when multi-line.
+/// Every other string keeps saphyr's readable style. Lossless and
+/// deterministic: `parse_manifest_text(render(v)) == v` (CS-09b design §2.2).
 ///
 /// # Errors
 /// `K8s{Unknown, "response too large"}` when the text exceeds
 /// [`MAX_MANIFEST_RESPONSE_BYTES`].
 pub fn render_manifest(value: &serde_json::Value) -> Result<String, K8xError> {
-    let pretty = serde_json::to_string_pretty(value).map_err(|_| invalid_response())?;
-    // Structural characters of pretty JSON are plain ASCII; every char that
-    // needs neutralizing can only occur INSIDE a string literal, so a whole-
-    // text scan is safe and lossless (D12). `\t`/`\n`/`\r` are already escaped
-    // by serde_json; U+2028/U+2029 and everything `neutralize_char` maps to
-    // U+FFFD are escaped here (surrogate pairs above U+FFFF).
-    let mut out = String::with_capacity(pretty.len());
-    for c in pretty.chars() {
-        if needs_escape(c) {
-            let cp = u32::from(c);
-            if cp > 0xFFFF {
-                let v = cp - 0x10000;
-                out.push_str(&format!(
-                    "\\u{:04x}\\u{:04x}",
-                    0xD800 + (v >> 10),
-                    0xDC00 + (v & 0x3FF)
-                ));
-            } else {
-                out.push_str(&format!("\\u{cp:04x}"));
-            }
-        } else {
-            out.push(c);
-        }
-    }
+    // Flagged keys cannot use `DoubleQuoted` (saphyr does not honour it for
+    // map keys), so each distinct flagged key is serialized as a unique ASCII
+    // sentinel and replaced by its escaped double-quoted form afterwards.
+    // The prefix is extended until NO string of the document contains it, so
+    // the sentinel can only occur where this function put it (design §2.2).
+    let prefix = sentinel_prefix(value);
+    let mut key_sentinels = HashMap::new();
+    collect_flagged_keys(value, &prefix, &mut key_sentinels);
+    let escaped_keys: HashMap<String, String> = key_sentinels
+        .iter()
+        .map(|(key, sentinel)| (sentinel.clone(), double_quote_escape(key)))
+        .collect();
+    let node = YamlRenderNode {
+        value,
+        key_sentinels: &key_sentinels,
+    };
+    let raw = serde_saphyr::to_string_with_options(&node, serde_saphyr::SerializerOptions::default())
+        .map_err(|_| invalid_response())?;
+    let with_keys = replace_key_sentinels(&raw, &prefix, &escaped_keys);
+    // Every remaining raw flagged char now sits INSIDE a double-quoted scalar
+    // (flagged values were wrapped, flagged keys replaced), so a whole-text
+    // escape scan is safe and lossless — YAML backslash escapes only exist in
+    // double-quoted scalars, and that is exactly where these chars are.
+    let out = escape_flagged_chars(&with_keys);
     if out.len() > MAX_MANIFEST_RESPONSE_BYTES {
         return Err(response_too_large("manifest", MAX_MANIFEST_RESPONSE_BYTES));
     }
@@ -598,7 +671,7 @@ pub async fn view_manifest(
         Ok(ManifestView {
             editable: !masked && text.len() <= MAX_MANIFEST_TEXT_BYTES,
             text,
-            format: ManifestFormat::Json,
+            format: ManifestFormat::Yaml,
             masked,
             kind,
             api_version,
@@ -749,7 +822,7 @@ impl ManifestSession {
             ticket_id,
             live: live_text,
             result: result_text,
-            format: ManifestFormat::Json,
+            format: ManifestFormat::Yaml,
             changed,
             force: request.force,
         })
@@ -806,7 +879,7 @@ impl ManifestSession {
                 let text = render_manifest(&value)?;
                 Ok(ApplyOutcome::Applied {
                     text,
-                    format: ManifestFormat::Json,
+                    format: ManifestFormat::Yaml,
                 })
             }
             Patched::Conflict(conflicts) => Ok(ApplyOutcome::Conflict { conflicts }),
@@ -1262,9 +1335,181 @@ fn exceeds_depth(value: &Value, max: usize) -> bool {
     false
 }
 
-/// Chars escaped by [`render_manifest`] on top of serde_json's own escaping.
+/// Chars [`render_manifest`] must show as a visible escape: everything
+/// `neutralize_char` maps to U+FFFD, plus the U+2028/U+2029 line separators.
 fn needs_escape(c: char) -> bool {
     neutralize_char(c) == REPLACEMENT_CHAR || c == '\u{2028}' || c == '\u{2029}'
+}
+
+/// True when a string holds at least one char that must be visibly escaped.
+fn flagged(s: &str) -> bool {
+    s.chars().any(needs_escape)
+}
+
+/// One YAML double-quoted escape for a char: `\uXXXX` up to U+FFFF,
+/// `\UXXXXXXXX` above (YAML has no surrogate pairs). Hex digits are lowercase.
+fn push_yaml_escape(out: &mut String, c: char) {
+    let cp = u32::from(c);
+    if cp > 0xFFFF {
+        out.push_str(&format!("\\U{cp:08x}"));
+    } else {
+        out.push_str(&format!("\\u{cp:04x}"));
+    }
+}
+
+/// A full double-quoted YAML scalar for a flagged KEY: every flagged char as a
+/// visible escape, plus the usual `\"`, `\\`, `\n`, `\t`, `\r` and other
+/// control escapes, so the result re-parses to exactly `s`.
+fn double_quote_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            c if needs_escape(c) || c.is_control() => push_yaml_escape(&mut out, c),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Escape every remaining raw flagged char of an already-emitted YAML text.
+/// Safe because each such char sits inside a double-quoted scalar (see
+/// [`render_manifest`]); structural YAML characters are plain ASCII.
+fn escape_flagged_chars(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if needs_escape(c) {
+            push_yaml_escape(&mut out, c);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A sentinel prefix (`k8x-esc-`, extended) that NO string of the document
+/// contains, so a sentinel occurrence in the output is always one we wrote.
+fn sentinel_prefix(value: &Value) -> String {
+    let mut prefix = String::from("k8x-esc-");
+    while any_string_contains(value, &prefix) {
+        prefix.push('x');
+    }
+    prefix
+}
+
+/// Whether any key or string value of the document contains `needle`.
+fn any_string_contains(value: &Value, needle: &str) -> bool {
+    match value {
+        Value::String(s) => s.contains(needle),
+        Value::Object(map) => map
+            .iter()
+            .any(|(k, v)| k.contains(needle) || any_string_contains(v, needle)),
+        Value::Array(items) => items.iter().any(|v| any_string_contains(v, needle)),
+        _ => false,
+    }
+}
+
+/// Assign a unique sentinel to every DISTINCT flagged key (deterministic:
+/// `serde_json` map order, first encounter wins). Recurses into values so a
+/// flagged key nested anywhere is covered.
+fn collect_flagged_keys(value: &Value, prefix: &str, out: &mut HashMap<String, String>) {
+    match value {
+        Value::Object(map) => {
+            for (k, v) in map {
+                if flagged(k) && !out.contains_key(k) {
+                    let sentinel = format!("{prefix}{}", out.len());
+                    out.insert(k.clone(), sentinel);
+                }
+                collect_flagged_keys(v, prefix, out);
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                collect_flagged_keys(v, prefix, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Replace each sentinel occurrence by its escaped double-quoted key. A single
+/// left-to-right scan reads the FULL digit run, so `…-1` never matches inside
+/// `…-10`. The prefix is document-unique, so no other text is touched.
+fn replace_key_sentinels(text: &str, prefix: &str, escaped: &HashMap<String, String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find(prefix) {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + prefix.len()..];
+        let digit_len = after.bytes().take_while(u8::is_ascii_digit).count();
+        let end = pos + prefix.len() + digit_len;
+        if digit_len > 0
+            && let Some(repl) = escaped.get(&rest[pos..end])
+        {
+            out.push_str(repl);
+        } else {
+            // Not a sentinel we wrote (cannot happen): keep the text as-is.
+            out.push_str(&rest[pos..end.max(pos + prefix.len())]);
+        }
+        rest = &rest[end.max(pos + prefix.len())..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `Serialize` walker over a `serde_json::Value` for [`render_manifest`]:
+/// flagged string VALUES are wrapped in [`DoubleQuoted`]; flagged KEYS are
+/// written as their sentinel (replaced post-serialization). Everything else
+/// keeps saphyr's normal readable style. Maps iterate in `serde_json` order.
+struct YamlRenderNode<'a> {
+    value: &'a Value,
+    key_sentinels: &'a HashMap<String, String>,
+}
+
+impl Serialize for YamlRenderNode<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.value {
+            Value::Object(map) => {
+                use serde::ser::SerializeMap;
+                let mut m = serializer.serialize_map(Some(map.len()))?;
+                for (k, v) in map {
+                    let key = if flagged(k) {
+                        self.key_sentinels
+                            .get(k)
+                            .map(String::as_str)
+                            .unwrap_or(k.as_str())
+                    } else {
+                        k.as_str()
+                    };
+                    m.serialize_key(key)?;
+                    m.serialize_value(&YamlRenderNode {
+                        value: v,
+                        key_sentinels: self.key_sentinels,
+                    })?;
+                }
+                m.end()
+            }
+            Value::Array(items) => {
+                use serde::ser::SerializeSeq;
+                let mut s = serializer.serialize_seq(Some(items.len()))?;
+                for v in items {
+                    s.serialize_element(&YamlRenderNode {
+                        value: v,
+                        key_sentinels: self.key_sentinels,
+                    })?;
+                }
+                s.end()
+            }
+            Value::String(s) if flagged(s) => DoubleQuoted(s.as_str()).serialize(serializer),
+            other => other.serialize(serializer),
+        }
+    }
 }
 
 /// Object names are path segments, not DNS: 1..=253 bytes of ASCII graphic

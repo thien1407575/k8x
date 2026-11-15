@@ -1004,7 +1004,7 @@ export type ManifestDryRunRequest = ManifestDryRunRequest_Serialize | ManifestDr
 export type ManifestDryRunRequest_Deserialize = {
 	clusterId: string,
 	target: ResourceRef_Deserialize,
-	/**  Edited document (JSON or — after Q1 — YAML), ≤ [`MAX_MANIFEST_TEXT_BYTES`]. */
+	/**  Edited YAML document, ≤ [`MAX_MANIFEST_TEXT_BYTES`]. */
 	text: string,
 	/**  `true` only after the user confirmed overriding field owners. */
 	force: boolean,
@@ -1014,16 +1014,16 @@ export type ManifestDryRunRequest_Deserialize = {
 export type ManifestDryRunRequest_Serialize = {
 	clusterId: string,
 	target: ResourceRef_Serialize,
-	/**  Edited document (JSON or — after Q1 — YAML), ≤ [`MAX_MANIFEST_TEXT_BYTES`]. */
+	/**  Edited YAML document, ≤ [`MAX_MANIFEST_TEXT_BYTES`]. */
 	text: string,
 	/**  `true` only after the user confirmed overriding field owners. */
 	force: boolean,
 };
 
 /**
- *  Text format of every manifest string on the wire. CS-09-1 emits `json`
- *  (valid YAML 1.2 and a valid `apply-patch+yaml` body); `yaml` once the
- *  maintainer approves a YAML codec (design Q1).
+ *  Text format of every manifest string on the wire. CS-09b emits `yaml` (the
+ *  editor shows and accepts YAML); the SSA request body stays compact JSON
+ *  re-serialized from the parsed value.
  */
 export type ManifestFormat = "json" | "yaml";
 
