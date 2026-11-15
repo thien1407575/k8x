@@ -77,8 +77,6 @@ vi.mock("../../lib/settings/settings", async (importOriginal) => {
 const subs = () => fake.subs as Sub[];
 const lastSub = () => subs()[subs().length - 1];
 const POD = MOCK_PODS[1];
-const zone = (z: "main" | "bottom" | "right") => screen.getByTestId(`zone-${z}`);
-const grid = () => within(zone("main")).getByTestId("pods-scroll");
 
 function snapshot(values: Partial<SettingsSnapshot["values"]> = {}): SettingsSnapshot {
   return {

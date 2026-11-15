@@ -23,7 +23,9 @@
  *   - nothing here logs.
  */
 import { isMockMode } from "../api";
+import { commands, events } from "../bindings";
 import type {
+  ConfigChanged,
   Density,
   IpcError,
   SettingKey,
@@ -64,45 +66,171 @@ export function defaultSnapshot(): SettingsSnapshot {
   return { values: { ...DEFAULT_SETTINGS }, modified: [], warnings: [], writable: true };
 }
 
+/** One warning of the closed wire set (design §3.1). */
+function isSettingsWarning(value: unknown): value is SettingsWarning {
+  if (typeof value !== "object" || value === null) return false;
+  const w = value as Record<string, unknown>;
+  switch (w.kind) {
+    case "unknownKey":
+      return typeof w.key === "string";
+    case "invalidValue":
+      return typeof w.key === "string" && (SETTING_KEYS as readonly string[]).includes(w.key);
+    case "newerVersion":
+      return typeof w.found === "number";
+    case "invalidVersion":
+    case "corrupt":
+    case "tooLarge":
+    case "untrusted":
+    case "noDirectory":
+      return true;
+    default:
+      return false;
+  }
+}
+
 /** Structural guard for an untrusted payload (event, mock store). */
 export function isSettingsSnapshot(value: unknown): value is SettingsSnapshot {
-  void value;
-  return false;
+  if (typeof value !== "object" || value === null) return false;
+  const s = value as Record<string, unknown>;
+  const values = s.values;
+  if (typeof values !== "object" || values === null) return false;
+  const v = values as Record<string, unknown>;
+  // Closed value set — exactly the three known keys, typed (design D2).
+  if (Object.keys(v).length !== 3) return false;
+  if (v.workbenchTheme !== "auto" && v.workbenchTheme !== "k8x-dark" && v.workbenchTheme !== "k8x-light") return false;
+  if (v.tableDensity !== "compact" && v.tableDensity !== "comfortable") return false;
+  if (typeof v.confirmTypedDelete !== "boolean") return false;
+  if (!Array.isArray(s.modified) || !s.modified.every((k) => (SETTING_KEYS as readonly string[]).includes(k))) {
+    return false;
+  }
+  if (!Array.isArray(s.warnings) || !s.warnings.every(isSettingsWarning)) return false;
+  if (typeof s.writable !== "boolean") return false;
+  return true;
 }
 
 /** `true` iff the patch turns typed delete confirmation OFF (needs a UI confirm). */
 export function weakensSafety(patch: SettingsPatch): boolean {
-  void patch;
-  return false;
+  return patch.confirmTypedDelete === false;
 }
 
 /** Plain-text line for one warning (design §4.1 table). */
 export function warningText(warning: SettingsWarning): string {
-  void warning;
-  return "";
+  switch (warning.kind) {
+    case "unknownKey":
+      return `Unknown setting "${warning.key}" ignored`;
+    case "invalidValue":
+      return `Invalid value for ${warning.key} — default used`;
+    case "invalidVersion":
+      return "settingsVersion is not a positive integer — treated as 1";
+    case "corrupt":
+      return "settings.json is not valid JSONC — defaults in use; the next change backs it up to settings.json.bak";
+    case "tooLarge":
+      return "settings.json is larger than 256 KiB — defaults in use; the next change backs it up to settings.json.bak";
+    case "newerVersion":
+      return `settings.json was written by a newer k8x (version ${warning.found}) — settings are read-only`;
+    case "untrusted":
+      return "settings.json is a link or writable by other users — ignored, defaults in use; settings are read-only";
+    case "noDirectory":
+      return "No per-user settings folder — defaults in use; changes are not saved";
+  }
+}
+
+/** Keys a patch touches, canonical order (`null`/absent = untouched). */
+function patchKeys(patch: SettingsPatch): SettingKey[] {
+  const keys: SettingKey[] = [];
+  if (patch.workbenchTheme != null) keys.push("workbench.theme");
+  if (patch.tableDensity != null) keys.push("table.density");
+  if (patch.confirmTypedDelete != null) keys.push("confirm.typedDelete");
+  return keys;
+}
+
+// ---- mock-mode store (tests / browser dev) --------------------------------
+// Module state; `resetMockSettings()` (test-setup afterEach) restores it.
+let mockSnapshot: SettingsSnapshot = defaultSnapshot();
+const mockModified = new Set<SettingKey>();
+const mockListeners = new Set<(snapshot: SettingsSnapshot, keys: SettingKey[]) => void>();
+
+function cloneSnapshot(s: SettingsSnapshot): SettingsSnapshot {
+  return { values: { ...s.values }, modified: [...s.modified], warnings: [...s.warnings], writable: s.writable };
+}
+
+function notifyMock(keys: SettingKey[]): void {
+  const snapshot = cloneSnapshot(mockSnapshot);
+  for (const listener of [...mockListeners]) listener(snapshot, [...keys]);
+}
+
+/** Unwrap the tauri-specta `typedError` result; rethrow `IpcError` as-is. */
+async function unwrap<T>(
+  result: Promise<{ status: "ok"; data: T } | { status: "error"; error: IpcError }>,
+): Promise<T> {
+  const settled = await result;
+  if (settled.status === "error") throw settled.error;
+  return settled.data;
 }
 
 export async function getSettings(): Promise<SettingsSnapshot> {
-  void isMockMode;
-  throw { kind: "invalid", message: "not implemented (CS-07-2 stub)" } satisfies IpcError;
+  if (isMockMode()) return cloneSnapshot(mockSnapshot);
+  return unwrap(commands.configGet());
 }
 
 export async function setSettings(patch: SettingsPatch): Promise<SettingsSnapshot> {
-  void patch;
-  throw { kind: "invalid", message: "not implemented (CS-07-2 stub)" } satisfies IpcError;
+  if (isMockMode()) {
+    const keys = patchKeys(patch);
+    if (keys.length === 0) throw { kind: "invalid", message: SETTINGS_EMPTY_PATCH } satisfies IpcError;
+    if (patch.workbenchTheme != null) mockSnapshot.values.workbenchTheme = patch.workbenchTheme;
+    if (patch.tableDensity != null) mockSnapshot.values.tableDensity = patch.tableDensity;
+    if (patch.confirmTypedDelete != null) mockSnapshot.values.confirmTypedDelete = patch.confirmTypedDelete;
+    for (const key of keys) mockModified.add(key);
+    mockSnapshot.modified = SETTING_KEYS.filter((k) => mockModified.has(k));
+    notifyMock(keys);
+    return cloneSnapshot(mockSnapshot);
+  }
+  return unwrap(commands.configSet(patch));
 }
 
 export async function resetSettings(keys: readonly SettingKey[]): Promise<SettingsSnapshot> {
-  void keys;
-  throw { kind: "invalid", message: "not implemented (CS-07-2 stub)" } satisfies IpcError;
+  if (isMockMode()) {
+    // Same normalization as Rust `normalize_reset_keys`: empty = all keys,
+    // deduped, canonical order.
+    const normalized =
+      keys.length === 0 ? [...SETTING_KEYS] : SETTING_KEYS.filter((k) => keys.includes(k));
+    for (const key of normalized) {
+      mockModified.delete(key);
+      if (key === "workbench.theme") mockSnapshot.values.workbenchTheme = DEFAULT_SETTINGS.workbenchTheme;
+      if (key === "table.density") mockSnapshot.values.tableDensity = DEFAULT_SETTINGS.tableDensity;
+      if (key === "confirm.typedDelete") mockSnapshot.values.confirmTypedDelete = DEFAULT_SETTINGS.confirmTypedDelete;
+    }
+    mockSnapshot.modified = SETTING_KEYS.filter((k) => mockModified.has(k));
+    notifyMock(normalized);
+    return cloneSnapshot(mockSnapshot);
+  }
+  return unwrap(commands.configReset([...keys]));
 }
 
 export async function onSettingsChanged(
   listener: (snapshot: SettingsSnapshot, keys: SettingKey[]) => void,
 ): Promise<() => void> {
-  void listener;
-  return () => {};
+  if (isMockMode()) {
+    mockListeners.add(listener);
+    return () => {
+      mockListeners.delete(listener);
+    };
+  }
+  // The broadcast payload is untrusted: only a full valid snapshot passes,
+  // and only known keys are forwarded (design-review R4).
+  return events.configChanged.listen((event) => {
+    const payload: unknown = event.payload;
+    if (typeof payload !== "object" || payload === null) return;
+    const changed = payload as Partial<ConfigChanged>;
+    if (!isSettingsSnapshot(changed.snapshot) || !Array.isArray(changed.keys)) return;
+    const keys = changed.keys.filter((k): k is SettingKey => (SETTING_KEYS as readonly string[]).includes(k));
+    listener(changed.snapshot, keys);
+  });
 }
 
 /** Test helper (mock mode): restore defaults and drop every listener. */
-export function resetMockSettings(): void {}
+export function resetMockSettings(): void {
+  mockSnapshot = defaultSnapshot();
+  mockModified.clear();
+  mockListeners.clear();
+}
