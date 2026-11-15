@@ -688,3 +688,102 @@ fn unix_untrusted_file_or_link_is_ignored_and_not_written() {
         "a link target is never written"
     );
 }
+
+// ------------------------------------------------ spec-owner ruling (Zone A round 1)
+
+/// `n` nested arrays: `[[[...]]]`.
+fn nested(n: usize) -> String {
+    format!("{}{}", "[".repeat(n), "]".repeat(n))
+}
+
+/// A syntactically VALID file whose 65-deep array is hidden from a pre-scan
+/// that disagrees with the parser about where a string / comment ends. The
+/// pre-scan must never under-count: such a file is Corrupt + defaults.
+fn assert_deep_file_is_corrupt(text: &str) {
+    let snap = parse_settings(text);
+    assert_eq!(snap.warnings, vec![SettingsWarning::Corrupt], "{text:.80}");
+    assert_eq!(snap.values, Settings::default());
+    assert!(snap.modified.is_empty());
+}
+
+#[test]
+fn depth_prescan_matches_the_parser_on_raw_lf_in_a_string() {
+    let deep = nested(65);
+    assert_deep_file_is_corrupt(&format!(
+        "{{\"x\": [\"a\nb\", {deep}, \"y\"], \"workbench.theme\": \"k8x-dark\"}}"
+    ));
+}
+
+#[test]
+fn depth_prescan_matches_the_parser_on_a_lone_cr_ending_a_line_comment() {
+    let deep = nested(65);
+    assert_deep_file_is_corrupt(&format!(
+        "{{\"x\": [ //c\r{deep}], \"workbench.theme\": \"k8x-dark\"}}"
+    ));
+}
+
+#[test]
+fn depth_prescan_matches_the_parser_on_backslash_crlf_in_a_string() {
+    let deep = nested(65);
+    assert_deep_file_is_corrupt(&format!(
+        "{{\"x\": [\"a\\r\nb\", {deep}, \"y\"], \"workbench.theme\": \"k8x-dark\"}}"
+    ));
+}
+
+#[test]
+fn depth_prescan_counts_brackets_after_quotes_inside_comments_and_single_quotes() {
+    let deep = nested(65);
+    assert_deep_file_is_corrupt(&format!(
+        "{{\"x\": [/* \" */ 'a\"b', {deep}], \"workbench.theme\": \"k8x-dark\"}}"
+    ));
+    assert_deep_file_is_corrupt(&format!(
+        "{{\"x\": [ // \"\n{deep}], \"workbench.theme\": \"k8x-dark\"}}"
+    ));
+    // Brackets that really are inside strings / comments do not count.
+    let in_str = format!("{{\"x\": \"{}\", \"workbench.theme\": \"k8x-dark\"}}", "[".repeat(200));
+    let snap = parse_settings(&in_str);
+    assert!(snap.warnings.iter().all(|w| *w != SettingsWarning::Corrupt));
+    assert_eq!(snap.values.workbench_theme, ThemePreference::K8xDark);
+}
+
+#[test]
+fn append_after_a_comment_containing_a_comma_keeps_untouched_keys() {
+    let t = TempDir::new("comment-comma");
+    let dir = t.create_store_dir();
+    write_file(
+        &dir,
+        "{\n  \"future.key\": [1, 2],\n  \"confirm.typedDelete\": true\n  // ,\"confirm.typedDelete\": false\n}\n",
+    );
+    let store = SettingsStore::new(dir);
+    let snap = store.apply(&dark()).expect("apply must succeed on this layout");
+    assert!(
+        snap.values.confirm_typed_delete,
+        "a safety setting must not be weakened"
+    );
+    let raw = fs::read_to_string(store.path()).expect("read");
+    let reloaded = store.load();
+    assert!(reloaded.values.confirm_typed_delete, "{raw}");
+    assert_eq!(reloaded.values.workbench_theme, ThemePreference::K8xDark);
+    let v = load_jsonc(&raw).expect("valid");
+    assert_eq!(v["confirm.typedDelete"], json!(true), "{raw}");
+    assert_eq!(v["future.key"], json!([1, 2]));
+    assert!(raw.contains("// ,\"confirm.typedDelete\": false"), "comment kept: {raw}");
+}
+
+#[test]
+fn a_trailing_comment_with_a_comma_does_not_make_the_file_uneditable() {
+    let t = TempDir::new("trailing-comment");
+    let dir = t.create_store_dir();
+    write_file(
+        &dir,
+        "{\n  \"table.density\": \"compact\" // compact, comfortable\n}\n",
+    );
+    let store = SettingsStore::new(dir);
+    let snap = store.apply(&dark()).expect("file stays editable");
+    assert_eq!(snap.values.workbench_theme, ThemePreference::K8xDark);
+    let raw = fs::read_to_string(store.path()).expect("read");
+    let v = load_jsonc(&raw).expect("valid");
+    assert_eq!(v["table.density"], json!("compact"), "{raw}");
+    assert_eq!(v["workbench.theme"], json!("k8x-dark"), "{raw}");
+    assert!(raw.contains("// compact, comfortable"), "{raw}");
+}
