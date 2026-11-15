@@ -34,12 +34,17 @@ mapfile -t ZONE_A < <(read_zone zone_a)
 mapfile -t ZONE_B < <(read_zone zone_b)
 
 # File thay đổi so với merge-base (bao gồm file bị xoá/đổi tên).
-mapfile -t CHANGED < <(git diff --name-only "$BASE_REF"...HEAD)
+# --no-renames: rename = xoá + thêm -> path NGUỒN cũng được phân loại (git mv một file
+# Zone A sang path Zone C không lọt). core.quotePath=false: path non-ASCII không bị quote.
+mapfile -t CHANGED < <(git -c core.quotePath=false diff --no-renames --name-only "$BASE_REF"...HEAD)
 
+# So khớp KHÔNG phân biệt hoa/thường (Windows/macOS: .CARGO/ == .cargo/,
+# TAURI.WINDOWS.CONF.JSON == tauri.windows.conf.json).
 match_any() {
-  local f="$1"; shift
+  local f="${1,,}"; shift
   local pat
   for pat in "$@"; do
+    pat="${pat,,}"
     # shellcheck disable=SC2053  # cố ý không quote $pat để glob hoạt động
     [[ "$f" == $pat ]] && return 0
   done
@@ -66,7 +71,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   { echo "zone_a=$za"; echo "zone_b=$zb"; } >> "$GITHUB_OUTPUT"
 fi
 
-if [[ "$HEAD_BRANCH" == ai/oc/* && "$za" == true ]]; then
+if [[ "${HEAD_BRANCH,,}" == ai/oc/* && "$za" == true ]]; then
   echo "::error::Branch $HEAD_BRANCH (implementer model giá rẻ) không được sửa Zone A. Chuyển task cho Claude/người (DEV-WORKFLOW §2)." >&2
   exit 1
 fi

@@ -176,7 +176,7 @@ pub(crate) fn nesting_exceeds(text: &str, max: usize) -> bool {
 }
 
 /// True when the ROOT object of `text` names any of `names` more than once,
-/// comparing DECODED property names (`"ab"` equals `"ab"`), as serde's
+/// comparing DECODED property names (`"a\u0062"` equals `"ab"`), as serde's
 /// last-wins map would merge them. Text that does not parse to an AST counts
 /// as a duplicate (fail closed). Never echoes names or values.
 ///
@@ -190,7 +190,7 @@ pub(crate) fn has_duplicate_root_name(text: &str, names: &[&str]) -> bool {
     };
     let mut seen = vec![false; names.len()];
     for prop in &obj.properties {
-        let name = prop.name.clone().into_string();
+        let name = prop.name.as_str();
         if let Some(i) = names.iter().position(|n| *n == name) {
             if seen.get(i).copied().unwrap_or(true) {
                 return true;
@@ -284,11 +284,7 @@ fn remove_first(raw: &str, key: &str) -> Result<Option<String>, ConfigError> {
         AstValue::Object(obj) => obj,
         _ => return Err(ConfigError::NotAnObject { path: key.to_owned() }),
     };
-    let Some(idx) = obj
-        .properties
-        .iter()
-        .position(|p| p.name.clone().into_string() == key)
-    else {
+    let Some(idx) = obj.properties.iter().position(|p| p.name.as_str() == key) else {
         return Ok(None);
     };
     let (start, end) = (obj.properties[idx].range.start, obj.properties[idx].range.end);
@@ -313,9 +309,7 @@ fn remove_first(raw: &str, key: &str) -> Result<Option<String>, ConfigError> {
 }
 
 fn find_prop<'a, 'b>(obj: &'a Object<'b>, name: &str) -> Option<&'a jsonc_parser::ast::ObjectProp<'b>> {
-    obj.properties
-        .iter()
-        .find(|p| p.name.clone().into_string() == name)
+    obj.properties.iter().find(|p| p.name.as_str() == name)
 }
 
 fn append_prop(raw: &str, obj: &Object<'_>, key: &str, encoded: &str) -> Result<String, ConfigError> {
