@@ -726,7 +726,8 @@ fn depth_prescan_matches_the_parser_on_a_lone_cr_ending_a_line_comment() {
 fn depth_prescan_matches_the_parser_on_backslash_crlf_in_a_string() {
     let deep = nested(65);
     assert_deep_file_is_corrupt(&format!(
-        "{{\"x\": [\"a\\r\nb\", {deep}, \"y\"], \"workbench.theme\": \"k8x-dark\"}}"
+        // backslash, CR, LF inside the string (N1: a real CR byte).
+        "{{\"x\": [\"a\\\r\nb\", {deep}, \"y\"], \"workbench.theme\": \"k8x-dark\"}}"
     ));
 }
 

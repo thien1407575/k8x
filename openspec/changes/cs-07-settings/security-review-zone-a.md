@@ -55,4 +55,29 @@ deps, no `unsafe`; duplicate-key handling safe; `cfg(unix)` read path OK.
 
 ## Round 2
 
-TBD.
+Reviewer: security-reviewer (Opus). Diff `2440e64..3d56500`
+(d52c90e red, 3d56500 green). **Verdict: APPROVE.**
+
+- M1 resolved. The round-1 PoC prefixes (raw LF in a string, lone CR ending a
+  line comment, backslash + CR LF, `'a<LF>b'`, `/* " */`, `"/*"`, `'"'`) now
+  all trip the pre-scan. Differential fuzz against jsonc-parser 0.34
+  (400,000 random prefixes over `[ ] { } " ' \ / * LF CR`, escapes, U+2028,
+  non-ASCII, tab, VT; 42,526 reached the parser's nesting limit): 0 bypasses.
+- M2 resolved. `append_prop` finds the comma with `skip_trivia`, bounded by
+  the object range. `apply`/`reset` verify the whole parsed root
+  (`untouched_preserved`) and every untouched key's effective value and
+  modified flag (`states_preserved`); any mismatch fails closed with
+  `unsafe_layout`.
+- L1/L2/L5 acceptable. `FILE_FLAG_OPEN_REPARSE_POINT` on Windows, dev/ino
+  comparison on Unix; canonicalize is additive to the lexical check and never
+  fails open; splices use `raw.get(..)`.
+- `cfg(unix)` code reviewed by reading only (no Unix target installed);
+  Linux CI remains required.
+
+### Non-blocking
+- N1: `depth_prescan_matches_the_parser_on_backslash_crlf_in_a_string`
+  contained no CR byte. Fixed by the spec owner (test literal now has
+  backslash, CR, LF).
+- N2: `settings_dir` canonicalizes ancestors, a blocking call on a network
+  `%LOCALAPPDATA%`. 07-1 must call it off the UI thread.
+- N3: L3/L4 and FIFO-open residuals recorded in design.md §6.
