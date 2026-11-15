@@ -286,3 +286,110 @@ GUARD_EXIT=0
   inside hp-b allowed files without breaking a hard rule. RESULT: BLOCKED.
 - tasks.md: design-gate checkbox ticked (APPROVED, Reviewed-Commit 2d23a45 matches the
   last feature.md/ui-ux.md commit). DoD checkboxes left unticked (kind e2e not green).
+
+## Round 3 — after spec-owner ruling 2 a31c52f (2026-11-15, HEAD 05dd22b)
+# Ruling 2 (e2e accepts 409 OR 422 for scale) unblocked the scale step. This round
+# re-ran every gate. Result: just check GREEN (760/760), guard GREEN (zoneA=0),
+# ui-check green except hp-c's pre-existing C3 red, B3 hardening 3× green — but the
+# kind e2e FAILS at the RESTART step, which ran for the first time (rounds 0-2 always
+# failed at scale before reaching it): stale-uid restart answers 422 Invalid, the
+# READ-ONLY e2e pins 409 Conflict. NEW spec contradiction → STOP + escalate (rule 7).
+# Full chain + direct kubectl reproduction: EVD-cs-p1-hardening-2 round 3.
+# Code delta this round: 05dd22b = mutation.rs doc comments aligned with ruling 2
+# (//! scale line + mutation_body doc: "409 Conflict or 422 Invalid"); no behaviour
+# or wire-shape change.
+
+$ just check                                   # round 3
+cargo run -q -p k8x-app --bin k8x-bindings --locked   # bindings written (CRLF noise only)
+cargo fmt --all --check                               # pass
+cargo clippy --workspace --all-targets --locked -- -D warnings   # pass (FitCase ruling df321b0)
+cargo nextest run --workspace --locked
+     Summary [  15.988s] 760 tests run: 760 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+# 1 leaky = k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error
+# (pre-existing, unrelated — same note as rounds 0/1/2). All hp-b acceptance green
+# here: mutation (27), manifest_yaml_overflow (3), manifest_yaml, manifest,
+# app_settings_pin (2). Kind-gated uid e2e SKIPs without K8X_E2E=1; real kind run
+# below. bindings.ts: git diff --ignore-cr-at-eol = EMPTY; CRLF noise restored via
+# git checkout -- ui/src/lib/bindings.ts (tasks.md: must NOT change).
+
+$ just it "-E 'test(e2e_kind_mutation)'"       # round 3
+    Starting 4 tests across 75 binaries (756 tests skipped)
+        PASS [   1.733s] (1/4) k8x-kube::mutation e2e_kind_mutation_scale_deployment
+        PASS [   2.279s] (2/4) k8x-kube::mutation e2e_kind_mutation_restart_deployment
+        PASS [   2.713s] (3/4) k8x-kube::mutation e2e_kind_mutation_delete_pod_and_uid_precondition
+        FAIL [  12.115s] (4/4) k8x-kube::mutation e2e_kind_mutation_scale_and_restart_uid_precondition
+    panicked at crates\k8x-kube\tests\mutation.rs:1720:5:
+    assertion `left == right` failed: K8s { code: Unknown, reason: "Invalid", ... }
+      left: Unknown   right: Conflict
+     Summary [  12.118s] 4 tests run: 3 passed, 1 failed, 756 skipped
+IT_EXIT=100
+# Line 1720 = RESTART assertion (scale assertion 1712-1715 PASSED under ruling 2).
+# Retry 1: identical signature (2/2 deterministic). Direct kubectl repro: stale-uid
+# strategic-merge patch on the parent ⇒ "metadata.uid: Invalid value: …: field is
+# immutable" (422), 2/2; matching-uid control accepted. The uid-in-patch-body hits
+# update validation (immutable uid ⇒ 422) before the storage precondition (⇒ 409).
+# Security property HOLDS: patch refused, recreated object untouched.
+# ⛔ STOP + ESCALATE — e2e READ-ONLY pins Conflict for restart; design/spec delta pin
+# restart ⇒ 409 + OBJECT_CHANGED_HINT; 422⇒Invalid mapping pinned by read-only unit
+# tests (mutation.rs:1167-1188); wire frozen. No implementer fix inside hp-b allowed
+# files. Options for the spec owner: EVD-cs-p1-hardening-2 round 3.
+
+$ just ui-check                                # round 3
+pnpm -C ui exec tsc --noEmit                   # pass
+pnpm -C ui lint                                # pass (eslint .)
+pnpm -C ui test --run                          # vitest: 1 failed | 1537 passed (1538), 173/174 files
+ FAIL  src/lib/filter/parse.control.test.ts > parseFilter — control / bidi characters (LOW-1)
+       > typed filters say `filter`, the route codec keeps `route` (C3)
+ AssertionError: expected 'route contains control or bidirection…' to be 'filter contains control or bidirectio…'
+   ❯ src/lib/filter/parse.control.test.ts:36:35
+ Test Files  1 failed | 173 passed (174)
+      Tests  1 failed | 1537 passed (1538)
+ Duration  74.55s
+UI_CHECK_EXIT=1
+# The ONLY failure is hp-c's C3 red test — pre-existing at base 14c61f6, hp-c not
+# implemented on this branch (Zone C file outside hp-b allowed files). Same
+# stacked-slice precedent as rounds 0/1/2. search.hardening.test.ts (B3): 6/6 PASS
+# inside this full run (rewritten it 969 ms).
+
+$ vitest search.hardening 3× (tasks.md hp-b: once under CPU load)
+run 1 (under full ui-check vitest load): 6 passed (6); rewritten it 630 ms
+run 2 (under full ui-check vitest load): 6 passed (6); rewritten it 930 ms
+run 3 (solo):                            6 passed (6); rewritten it 620 ms
+# Deterministic rewrite (D-B3): green every time; load only slows it.
+
+$ BASE_REF=14c61f6 just guard                  # round 3
+bash scripts/ci/zone-guard.sh 14c61f6
+zone-guard: branch=ai/oc/cs-p1-hardening-b base=14c61f6 changed=11 zoneA=0 zoneB=5
+  [B] crates/k8x-app/src/settings.rs
+  [B] crates/k8x-kube/src/manifest.rs
+  [B] crates/k8x-kube/src/mutation.rs
+  [B] crates/k8x-kube/tests/manifest_yaml_overflow.rs
+  [B] crates/k8x-kube/tests/mutation.rs
+bash scripts/ci/test-integrity.sh 14c61f6
+test-integrity: OK
+GUARD_EXIT=0
+# changed=11 = 3 Zone B src + 1 Zone C test rewrite (B3, integrity-ack) + 2 evidence
+# files + 4 spec-owner ruling files (df321b0/a31c52f: 2 planner tests, design.md,
+# spec.md) + tasks.md. zoneA=0. Zero integrity findings — no "manifest dependency"
+# finding (design.md: NO new deps; none added).
+
+## Round-3 disposition of the round-1 verifier findings
+- [BLOCKER] clippy type_complexity in manifest_yaml_overflow.rs:55 — RESOLVED by
+  spec-owner ruling df321b0 (FitCase type alias, no assertion change). Verified:
+  clippy -D warnings clean, just check exit 0 this round.
+- [BLOCKER] scale stale-uid 422 vs 409 — RESOLVED by spec-owner rulings df321b0 +
+  a31c52f (e2e accepts either refusal code). Verified: the scale step PASSES this
+  round (first time ever); happy-path scale/restart e2e stay green.
+- [MINOR] parse.control.test.ts:36 (hp-c C3 red) — unchanged, pre-existing at base,
+  outside hp-b allowed files; turns green when hp-c lands. No action in hp-b.
+- NEW [BLOCKER] restart stale-uid answers 422 Invalid ("metadata.uid: field is
+  immutable") while the READ-ONLY e2e + design + spec delta pin 409 Conflict +
+  OBJECT_CHANGED_HINT. Deterministic (2 e2e runs + 2 direct kubectl repros).
+  Previously unobservable: the e2e always failed at the scale step first. Needs a
+  spec-owner ruling (extend ruling 2 to restart, or a design change). Escalated per
+  rule 7 / 01-workflow; test NOT weakened; no production behaviour changed.
+- DoD checkboxes remain unticked (kind e2e not green). PR would need integrity-ack
+  (planner-amended assertions, B3 rewrite, B4 fixture ruling, rulings 1–2).

@@ -192,3 +192,93 @@ replicas=1 annotations=
   (b) accept BOTH 409/Conflict and 422/Invalid for scale in the e2e (security property is
   identical: refusal + untouched object), or (c) investigate the cluster's 422 sessions.
   Test NOT weakened; no production behaviour changed this round (doc comments only).
+
+## Round 3 — after spec-owner ruling 2 a31c52f (2026-11-15, HEAD 05dd22b)
+# Ruling 2 applied: the e2e now accepts 409 Conflict OR 422 Invalid for the SCALE
+# stale-uid step. The scale step PASSES for the first time. The RESTART step then
+# runs for the first time in any round (rounds 0-2 always failed at scale before
+# reaching it) — and it FAILS: the apiserver answers 422 Invalid, not the pinned
+# 409 Conflict. NEW spec contradiction, same class as the scale one.
+#
+# ⛔ STOP + ESCALATE (rule 7 / 01-workflow): the READ-ONLY e2e asserts
+# K8sErrorCode::Conflict for the restart execute (mutation.rs:1720); design D-B1,
+# both rulings and the spec delta pin restart ⇒ 409 + OBJECT_CHANGED_HINT.
+# The security property HOLDS (patch refused, object untouched — verified below).
+
+$ just it "-E 'test(e2e_kind_mutation)'"                     # round 3
+KUBECONFIG="C:/Users/tutat/workspace/k8x-wt/cs-10term/.tmp/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration -E 'test(e2e_kind_mutation)'
+    Starting 4 tests across 75 binaries (756 tests skipped)
+        PASS [   1.733s] (1/4) k8x-kube::mutation e2e_kind_mutation_scale_deployment
+        PASS [   2.279s] (2/4) k8x-kube::mutation e2e_kind_mutation_restart_deployment
+        PASS [   2.713s] (3/4) k8x-kube::mutation e2e_kind_mutation_delete_pod_and_uid_precondition
+        FAIL [  12.115s] (4/4) k8x-kube::mutation e2e_kind_mutation_scale_and_restart_uid_precondition
+  stderr ───
+    thread 'e2e_kind_mutation_scale_and_restart_uid_precondition' (22612) panicked at crates\k8x-kube\tests\mutation.rs:1720:5:
+    assertion `left == right` failed: K8s { code: Unknown, reason: "Invalid", hint: "the API server rejected the request as invalid — review the object and retry" }
+      left: Unknown
+     right: Conflict
+     Summary [  12.118s] 4 tests run: 3 passed, 1 failed, 756 skipped
+IT_EXIT=100
+# Line 1720 is the RESTART assertion (the scale assertion at 1712-1715 PASSED —
+# ruling 2's either-code check). `.expect_err` passed: execute refused the
+# stale-uid restart patch; only the code differs (422/Invalid vs 409/Conflict).
+
+$ just it "-E 'test(e2e_kind_mutation_scale_and_restart_uid_precondition)'"   # retry 1
+        FAIL [  11.432s] (1/1) k8x-kube::mutation e2e_kind_mutation_scale_and_restart_uid_precondition
+    panicked at crates\k8x-kube\tests\mutation.rs:1720:5:  left: Unknown  right: Conflict
+    (same K8s { code: Unknown, reason: "Invalid" } signature)
+     Summary [  11.435s] 1 test run: 0 passed, 1 failed, 759 skipped
+IT_EXIT=100
+# Identical signature ⇒ deterministic within this session (2/2).
+
+## Direct apiserver reproduction — RESTART mechanism (fixture cluster only)
+# Same flow as the e2e fixture, via docker exec on k8x-test-control-plane:
+# deployment api (pause:3.10, replicas 1), read uid, delete --wait=true, recreate,
+# then STRATEGIC-MERGE patch on the PARENT with the OLD uid (the exact restart wire).
+uid_old=0bb1d3b7-11cc-49f4-93dc-77295564d1f1 uid_new=3c10e1e0-26e3-4566-ae3b-0666057eae8c
+--- stale-uid restart patch (attempt 1):
+The Deployment "api" is invalid: metadata.uid: Invalid value: "0bb1d3b7-11cc-49f4-93dc-77295564d1f1": field is immutable
+--- stale-uid restart patch (attempt 2):
+The Deployment "api" is invalid: metadata.uid: Invalid value: "0bb1d3b7-11cc-49f4-93dc-77295564d1f1": field is immutable
+--- matching-uid restart patch (control):
+deployment.apps/api patched
+# ⇒ HTTP 422 Invalid ("field is immutable"), 2/2 deterministic; matching-uid control
+# accepted. Validation refusals write nothing: the recreated object kept replicas=1
+# and no restartedAt annotation until the matching-uid control patch added it.
+# Cluster unchanged: kind k8x-test, kindest/node:v1.33.12, "Up 3 days" (docker ps).
+
+## Root cause (evidence-based)
+1. A uid placed in a PATCH body is validated as an IMMUTABLE field by the apiserver's
+   update validation (metadata.uid immutability ⇒ 422 Invalid) BEFORE the storage-layer
+   uid precondition check (⇒ 409 "Precondition failed: UID in precondition") can fire.
+   The kubectl message "metadata.uid: Invalid value: …: field is immutable" is the
+   validation path, not the precondition path.
+2. The round-0 inference "delete-precondition on the parent ⇒ 409, therefore restart
+   (patch on the parent) ⇒ 409" was WRONG: DELETE preconditions.uid and a uid inside a
+   patch body travel different apiserver paths. The restart stale-uid behaviour was
+   never actually observed before this round — the e2e always failed at the scale step
+   first (rounds 0/1: scale 422; round 2: scale 409 vs ruled 422).
+3. This also explains why the scale subresource can answer 409 (round 2): the scale
+   strategy's validation does not reject the uid the same way, so the storage
+   precondition check fires. Ruling 2 (either code) already covers scale.
+
+## Why the implementer cannot fix this inside hp-b
+- The e2e restart assertion (planner-owned, READ-ONLY) pins K8sErrorCode::Conflict.
+- The 422 ⇒ Unknown/"Invalid" mapping is pinned by OTHER read-only unit tests; the
+  409 ⇒ Conflict + OBJECT_CHANGED_HINT mapping is pinned too. Remapping either would
+  break them and be semantically wrong (the server DID answer 422).
+- The restart wire shape (uid-bearing strategic-merge body on the parent) is frozen
+  and pinned by the planner unit tests; the body is accepted when the uid matches
+  (control above), so no client-side change alters the stale-uid code.
+⇒ Per rule 7 (spec mâu thuẫn → DỪNG) + 01-workflow escalation: STOP. Options for the
+  spec owner (not implementer decisions):
+  (a) extend ruling 2 to restart: accept 422 Invalid (or both 409/422) for the restart
+      stale-uid step; amend the e2e + spec delta + design wording. Security property
+      is identical (refusal + untouched object). Note the user-visible consequence:
+      restart stale-uid would show the generic Invalid hint, not OBJECT_CHANGED_HINT,
+      unless a separate hint ruling is made;
+  (b) change the restart mechanism to one that produces 409 (frozen wire-shape change
+      → design change);
+  (c) investigate further.
+  Test NOT weakened; no production behaviour changed this round (05dd22b = doc
+  comments aligned with ruling 2 only).
