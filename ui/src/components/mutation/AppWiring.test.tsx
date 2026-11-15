@@ -32,12 +32,17 @@ const fake = vi.hoisted(() => ({
   access: [] as unknown[],
   prepares: [] as unknown[],
   executes: [] as unknown[],
+  failConnect: false,
 }));
 
 vi.mock("../../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api")>();
   return {
     ...actual,
+    connect: async (...args: Parameters<typeof actual.connect>) => {
+      if (fake.failConnect) throw { kind: "auth", message: "boom" };
+      return actual.connect(...args);
+    },
     watchPods: async (args: WatchPodsArgs, onBatch: (b: WatchBatch) => void) => {
       const sub: Sub = { args, onBatch, id: `w-${fake.subs.length + 1}`, unwatched: false, seq: 0 };
       fake.subs.push(sub);
@@ -193,6 +198,7 @@ beforeEach(() => {
   fake.access.length = 0;
   fake.prepares.length = 0;
   fake.executes.length = 0;
+  fake.failConnect = false;
 });
 
 describe("App — mutation wiring (CS-12-2 implementer, DoD a/b/c)", () => {
@@ -298,6 +304,35 @@ describe("App — mutation wiring (CS-12-2 implementer, DoD a/b/c)", () => {
     }
     expect(screen.queryByTestId("mutation-dialog")).toBeNull();
     expect(fake.prepares).toEqual([]);
+    expect(fake.executes).toEqual([]);
+  });
+
+  it("(d) the dialog closes when the window switches to another cluster (no execute possible)", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    const view = await openAndSelectFirstRow("apps/v1/deployments", "checkout-api");
+    const del = (await within(view).findByTestId("resource-action-delete")) as HTMLButtonElement;
+    await waitFor(() => expect(del.disabled).toBe(false));
+    fireEvent.click(del);
+    await screen.findByTestId("mutation-dialog");
+
+    await connectTo("kind-k8x-test");
+    await waitFor(() => expect(screen.queryByTestId("mutation-dialog")).toBeNull());
+    expect(fake.executes).toEqual([]);
+  });
+
+  it("(e) the dialog closes when the window disconnects", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    const view = await openAndSelectFirstRow("apps/v1/deployments", "checkout-api");
+    const del = (await within(view).findByTestId("resource-action-delete")) as HTMLButtonElement;
+    await waitFor(() => expect(del.disabled).toBe(false));
+    fireEvent.click(del);
+    await screen.findByTestId("mutation-dialog");
+
+    fake.failConnect = true;
+    fireEvent.change(screen.getByTestId("context-picker"), { target: { value: "kind-k8x-test" } });
+    await waitFor(() => expect(screen.queryByTestId("mutation-dialog")).toBeNull());
     expect(fake.executes).toEqual([]);
   });
 });
