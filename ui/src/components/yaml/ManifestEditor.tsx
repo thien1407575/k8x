@@ -108,7 +108,10 @@ export function ManifestEditor({
 
   const editable = view !== null && view.editable && locked === null;
   const overCap = textBytes(text) > MAX_MANIFEST_TEXT_BYTES;
-  const dirty = editable && text !== baseText;
+  /** Independent of `locked`: a stale tab with unsent edits still prompts on close (R4). */
+  const dirty = view !== null && view.editable && text !== baseText;
+  /** Write actions exist only on a live, editable tab (R6, DECISIONS #34). */
+  const canWrite = locked === null && editable;
   const outcome = result !== null && result.text === text ? result.outcome : null;
   const ready = outcome !== null && outcome.type === "ready" ? outcome : null;
   const canReview = editable && !overCap && dirty && review === null && !applyBusy && confirm === null;
@@ -159,6 +162,16 @@ export function ManifestEditor({
     // `targetKey` stands in for `target`; the loaders are stable (adapter or
     // injected fakes) — re-running on their identity would reload every render.
   }, [clusterId, targetKey, locked]);
+
+  // R6: locking drops any diff/confirm/in-flight review so nothing on a stale
+  // tab stays actionable; the bumped seq discards late dry-run settles.
+  useEffect(() => {
+    if (locked === null) return;
+    seqRef.current += 1;
+    setReview(null);
+    setResult(null);
+    setConfirm(null);
+  }, [locked]);
 
   // R4: report unsent edits (and clean again on revert/apply/unmount).
   useEffect(() => {
@@ -212,7 +225,7 @@ export function ManifestEditor({
 
   /** Apply sends ONLY the ticket — the body/force live in the dry-run (T4). */
   const onApplyOk = (): void => {
-    if (ready === null || !ready.changed || applyBusy) return;
+    if (!canWrite || ready === null || !ready.changed || applyBusy) return;
     setApplyBusy(true);
     void apply({ clusterId, ticketId: ready.ticketId }).then(
       (out) => {
@@ -233,6 +246,7 @@ export function ManifestEditor({
         if (!aliveRef.current) return;
         setApplyBusy(false);
         setConfirm(null);
+        setResult(null); // the ticket is consumed — a new Review is required (L3)
         setApplyError(errorText(err));
       },
     );
@@ -370,7 +384,7 @@ export function ManifestEditor({
         </ManifestNote>
       )}
 
-      {ready !== null && ready.changed && (
+      {canWrite && ready !== null && ready.changed && (
         <div className="flex flex-col gap-2">
           {ready.force && (
             <ManifestNote testId="manifest-forced-note" icon="warning" className="text-warn">
@@ -411,11 +425,13 @@ export function ManifestEditor({
         </div>
       )}
 
-      {outcome !== null && outcome.type === "conflict" && (
+      {canWrite && outcome !== null && outcome.type === "conflict" && (
         <div className="flex flex-col gap-2">
           <ManifestConflicts
             conflicts={outcome.conflicts}
-            onForce={() => setConfirm("force")}
+            onForce={() => {
+              if (canWrite) setConfirm("force");
+            }}
             forceRef={forceBtnRef}
           />
           {confirm === "force" && (
