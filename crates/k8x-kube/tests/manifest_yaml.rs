@@ -758,7 +758,9 @@ fn flagged_key_plus_sentinel_lookalike_still_round_trips() {
         "data": { "evil\u{202E}key": "v", "payload": payload, "k8x-esc-0": "looks like a sentinel" }
     });
     let expected = v.clone();
-    let (text, elapsed) = finishes_within(Duration::from_secs(20), move || render_manifest(&v).expect("render"));
+    let (text, elapsed) = finishes_within(Duration::from_secs(20), move || {
+        render_manifest(&v).expect("render")
+    });
     assert!(elapsed < Duration::from_secs(1), "render took {elapsed:?}");
     assert!(!text.contains('\u{202E}'), "flagged char must not appear raw");
     let esc = format!("{}u202e", '\\');
@@ -778,7 +780,10 @@ fn flagged_string_inside_a_sequence_is_double_quoted_and_escaped() {
         assert!(!text.contains(c), "{c:?} must never appear raw:\n{text}");
     }
     let lower = text.to_ascii_lowercase();
-    let (first, second) = (format!("\"a{}u202eb\"", '\\'), format!("\"nested{}u2066x\"", '\\'));
+    let (first, second) = (
+        format!("\"a{}u202eb\"", '\\'),
+        format!("\"nested{}u2066x\"", '\\'),
+    );
     assert!(lower.contains(&first), "double-quoted escape expected:\n{text}");
     assert!(lower.contains(&second), "double-quoted escape expected:\n{text}");
     assert_eq!(parsed(&text), v);
@@ -787,13 +792,18 @@ fn flagged_string_inside_a_sequence_is_double_quoted_and_escaped() {
 #[tokio::test]
 async fn non_finite_yaml_numbers_are_rejected_with_a_static_message() {
     for bad in [".nan", ".inf", "-.inf", "1e400"] {
-        let text = format!("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-config\ndata: {{}}\nspec:\n  ratio: {bad}\n");
+        let text = format!(
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-config\ndata: {{}}\nspec:\n  ratio: {bad}\n"
+        );
         // Positive control: the same shape with a finite number parses.
         let ok = text.replace(bad, "1.5");
         assert!(parse_manifest_text(&ok).is_ok(), "control must parse: {ok}");
 
         let msg = rejected(&text);
-        assert!(msg.contains("number out of range"), "static message for {bad}: {msg}");
+        assert!(
+            msg.contains("number out of range"),
+            "static message for {bad}: {msg}"
+        );
         assert!(!msg.contains(bad), "input must not be echoed for {bad}: {msg}");
         assert!(!msg.contains("null"), "{msg}");
 
