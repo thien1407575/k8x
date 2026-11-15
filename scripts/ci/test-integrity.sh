@@ -67,7 +67,7 @@ while IFS= read -r line; do
         current=""
       fi
       test_start=0
-      if [[ "$current" == crates/*/src/*.rs ]]; then
+      if [[ "${current,,}" == crates/*/src/*.rs ]]; then
         test_start="$(cfg_test_line "$current")"; test_start="${test_start:-0}"
       fi
       continue
@@ -93,7 +93,7 @@ while IFS= read -r line; do
       # và không tính phần sau #[cfg(test)] (module unit test cuối file).
       in_test_mod=false
       (( test_start > 0 && lineno >= test_start )) && in_test_mod=true
-      if [[ "$current" == crates/*/src/* && "$current" != */tests/* && "$in_test_mod" == false ]]; then
+      if [[ "${current,,}" == crates/*/src/* && "${current,,}" != */tests/* && "$in_test_mod" == false ]]; then
         if [[ "$added" =~ \.unwrap\(\) || "$added" =~ \.expect\( ]]; then
           add "$current: thêm unwrap/expect ở production path -> $added"
         fi
