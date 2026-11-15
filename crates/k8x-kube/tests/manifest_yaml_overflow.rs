@@ -50,9 +50,11 @@ fn integers_beyond_i64_u64_are_rejected_with_a_static_message() {
     }
 }
 
+type FitCase = (&'static str, fn(&Value) -> bool);
+
 #[test]
 fn integers_that_fit_are_preserved_exactly() {
-    let cases: [(&str, fn(&Value) -> bool); 4] = [
+    let cases: [FitCase; 4] = [
         ("18446744073709551615", |v| v.as_u64() == Some(u64::MAX)),
         ("9223372036854775807", |v| v.as_i64() == Some(i64::MAX)),
         ("-9223372036854775808", |v| v.as_i64() == Some(i64::MIN)),
