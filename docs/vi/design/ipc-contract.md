@@ -529,3 +529,28 @@ Chốt theo `openspec/changes/cs-10b-pod-exec/design.md` §3.2/§3.3 + design-re
    tĩnh; không bao giờ echo message của server; body lỗi ≤ 64 KiB. Không log nội dung manifest.
 7. **Window reload/destroy, `cluster_disconnect`, reconnect-replace** ⇒ hủy ticket của window/cluster đó
    (tăng epoch nên dry-run đang chạy cũng không cấp được ticket).
+
+## 30. Cập nhật CS-12 — delete / scale / restart có xác nhận (Claude spec owner, 2026-11-15)
+
+> Chốt theo `openspec/changes/cs-12-mutations/` (design, design-review, DECISIONS #40) và hai security review (Zone B
+> APPROVE; Zone C APPROVE vòng 2). Thay cho bản nháp `resource_delete`/`workload_*`/`auth_can_i` ở §6.3.
+
+1. **Command:** `resource_mutation_access(clusterId, target, action) -> allowed|denied|unknown` (SSAR, chỉ để
+   hiển thị, fail-open), `resource_mutation_prepare(request) -> plan + confirmId`, `resource_mutation_execute({clusterId,
+   confirmId})`. Cluster phải đã connect (`state.connections[clusterId]`), không current-context. Agent không gọi được
+   (`resource.delete/scale/restart` `agentAllowed:false`, `mutating:true`, không keybinding).
+2. **Action:** `delete` (mọi resource có namespace; Background + `preconditions.uid`), `forceDelete` (chỉ core/v1 pod;
+   `gracePeriodSeconds: 0` + uid), `scale` (apps/v1 deployments/statefulsets/replicasets, subresource `scale`, 0..1000),
+   `restart` (apps/v1 deployments/statefulsets/daemonsets, strategic merge `restartedAt`, deployment paused bị từ chối).
+   Object cluster-scoped bị từ chối trước mọi request.
+3. **Prepare:** 1 GET có trần 4 MiB (đọc vài field) + server `dryRun=All` của đúng request sẽ gửi ⇒ ticket dùng một
+   lần, gắn window + cluster + connection (Weak, `ptr_eq`) + epoch window/cluster + body + loại action (force không
+   thể "nâng cấp" từ ticket thường), TTL 120 s, 4/window, 16/process. App kiểm lại `Arc::ptr_eq` sau prepare.
+4. **Execute:** gửi đúng bytes đã dry-run (chỉ bỏ cờ dry-run); ticket lạ/khác window/cluster/connection/hết hạn ⇒ lỗi
+   tĩnh, 0 request.
+5. **Xác nhận ở UI (DECISIONS #40):** delete gõ đúng `delete` (tuỳ chọn `typedDeleteConfirm` cho phép chỉ bấm
+   Confirm — CS-07 nối vào setting `confirm.typedDelete`); force delete **luôn** gõ `force delete`; scale/restart
+   chỉ Confirm sau dry-run. Dialog tự đóng khi cluster của window đổi hoặc disconnect.
+6. **Lỗi:** 409 ⇒ `OBJECT_CHANGED_HINT`, 422 ⇒ `Invalid`, còn lại qua `map_kube_error` với message rỗng; body lỗi
+   ≤ 64 KiB, SSAR ≤ 64 KiB. Không log nội dung object. Window reload/destroy, disconnect, reconnect-replace ⇒ huỷ ticket.
+7. **Follow-up:** gắn `metadata.uid` vào patch scale/restart (L2 review Zone B) để object bị tạo lại cùng tên trả 409.
