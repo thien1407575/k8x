@@ -280,7 +280,10 @@ Props `{clusterId, target, checkAccess?, onAction}`. Buttons `resource-action-<k
 | `ui/src/lib/commands/registry.test.ts` (1 new + 2 evolved), `registry.goto.test.ts` (1 evolved) | 4 | 4 fail |
 | `ui/src/App.mutation.test.tsx` | 2 | 2 fail |
 
-Total **46** (Rust 22, UI 24). Test support: `tests/support/mod.rs` route keys may be `"<METHOD> <path>?<query>"`
+Total **46** (Rust 22, UI 24). Verified 2026-11-15 on `86ecdc6`: `cargo nextest -p k8x-kube -E 'binary(mutation)'`
+18 fail / 4 pass (frozen + 3 e2e skip); rest of k8x-kube 481/481; `pnpm -C ui test --run` all suites: exactly these
+23 fail (1457 pass); `tsc`, `eslint`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`
+clean; `BASE_REF=0431968 just guard`: changed=21, zoneA=0, zoneB=6, test-integrity OK. Test support: `tests/support/mod.rs` route keys may be `"<METHOD> <path>?<query>"`
 (exact target, wins over method/path keys) — other suites unaffected (k8x-kube 481/481).
 
 **Evolved merged tests (planner edits):**
@@ -295,7 +298,7 @@ Total **46** (Rust 22, UI 24). Test support: `tests/support/mod.rs` route keys m
 e2e: `just kind-up`, then `just it "-E 'test(e2e_kind_mutation)'"` — namespaces `k8x-e2e-mut-*` (recreated, deleted
 with `--wait=false`); every kubectl call has `--request-timeout=20s`/`--timeout`; no image pulls needed (assertions
 read API objects: `spec.replicas`, template annotation + `metadata.generation`, pod gone/terminating, ConfigMap
-uid-precondition 409). **Fixtures NOT smoke-checked on kind by the planner** (fix commit allowed if a kubectl detail
+uid-precondition 409; pods use `registry.k8s.io/pause:3.10` `IfNotPresent` — Pending is fine). **Fixtures NOT smoke-checked on kind by the planner** (fix commit allowed if a kubectl detail
 is wrong — the assertions stay).
 
 ## 6. Mini threat model (Zone B)

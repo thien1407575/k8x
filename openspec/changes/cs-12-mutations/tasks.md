@@ -75,6 +75,12 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 ## Definition of Done
 - [ ] `feature.md` + `ui-ux.md` (with the D5 mockup) approved (`design-review.md`, SHA bound) before 12-1/12-2 code.
 - [ ] All 46 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
+- [ ] Implementer tests (12-2, required — these paths are not pinned by acceptance tests):
+      (a) `ResourceTable` with a selected `apps/v1/deployments` row shows Delete… / Scale… / Restart… (and a
+      daemonset row shows no Scale…); (b) Scale… from that toolbar opens `MutationDialog` with target
+      `{group:"apps",version:"v1",resource:"deployments",…}` and the window's `clusterId`/context; (c) the
+      `resource.delete|scale|restart` handlers return `unavailable` and open nothing when no cluster is connected or
+      the tab is stale (pinned to another cluster).
 - [ ] `security-reviewer` (Zone B) APPROVE on 12-1 — threat model T1–T7 checked, R1–R6 recorded.
 - [ ] `security-reviewer` (Zone C) on 12-2 (no execute without confirm, typed name, no keys, text-only rendering,
       agent-forbidden commands, stale-tab refusal).
