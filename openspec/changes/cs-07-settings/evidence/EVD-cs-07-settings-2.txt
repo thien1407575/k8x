@@ -1,0 +1,107 @@
+EVD-cs-07-settings-2 (07-2): Settings UI two-way @ 6f65704
+Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-07-2-settings-ui
+Slice 07-2 (Zone C): ui/ only, exactly the "Allowed files — 07-2" list in
+tasks.md. No crates/* touched, no new dependencies, no Zone A. Design gate
+APPROVED (design-review.md, Reviewed-Commit 7dc94eb); rulings R1–R6 applied.
+
+TDD
+---
+- Frozen acceptance tests committed [red] by the planner (b7b1247, ce39bd6).
+  Baseline verified before implementing:
+  $ pnpm -C ui exec vitest run src/lib/settings src/components/settings src/App.settings.test.tsx src/lib/commands
+   Test Files  6 failed | 12 passed (18)
+        Tests  22 failed | 193 passed (215)
+  (22 red = 18 new settings UI tests + 4 evolved registry/keybindings tests.)
+- Implementer tests committed [red] 235c7ac — 15/15 fail on the stubs:
+  settingsApp.test.tsx (R6 statusbar notice, focus return, B52 error
+  display/clear, Q-U7 stale-error clear) + SettingsPanel.focus.test.tsx
+  (ui-ux §8: initial focus, Tab order/trap, weaken-confirm focus,
+  Escape-with-confirm, aria-describedby, warnings absent, broadcast dismiss).
+- Implementation committed [green] 6f65704.
+
+$ pnpm -C ui exec vitest run src/lib/settings src/components/settings src/App.settings.test.tsx src/lib/commands
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-10ui/ui
+ ✓ src/lib/commands/recent.test.ts (8 tests) 328ms
+ ✓ src/lib/commands/when.test.ts (12 tests) 326ms
+ ✓ src/lib/commands/palette.test.ts (24 tests) 102ms
+ ✓ src/lib/commands/goto.test.ts (28 tests) 172ms
+ ✓ src/lib/commands/keybindings.test.ts (20 tests) 256ms
+ ✓ src/lib/commands/registry.test.ts (30 tests) 256ms
+ ✓ src/lib/commands/palette.goto.test.ts (25 tests) 103ms
+ ✓ src/components/settings/SettingsPanel.test.tsx (7 tests) 419ms
+ ✓ src/components/settings/SettingsPanel.focus.test.tsx (11 tests) 505ms
+ ✓ src/components/settings/settingsApp.test.tsx (4 tests) 935ms
+ ✓ src/App.settings.test.tsx (5 tests) 1121ms
+ ✓ src/lib/commands/schema.test.ts (11 tests) 71ms
+ ✓ src/lib/commands/registry.goto.test.ts (4 tests) 72ms
+ ✓ src/lib/commands/registry.terminal.test.ts (8 tests) 68ms
+ ✓ src/lib/commands/breadcrumb.test.ts (7 tests) 59ms
+ ✓ src/lib/commands/cheatsheet.test.ts (6 tests) 97ms
+ ✓ src/lib/commands/registry.route.test.ts (2 tests) 94ms
+ ✓ src/lib/commands/jump.test.ts (7 tests) 51ms
+ ✓ src/lib/commands/jump.goto.test.ts (4 tests) 51ms
+ ✓ src/lib/settings/settings.test.ts (7 tests) 11ms
+ Test Files  20 passed (20)
+      Tests  230 passed (230)
+   Duration  10.55s
+exit=0
+(jsdom stderr "HTMLCanvasElement.prototype.getContext not implemented" from
+ xterm during App renders is pre-existing noise, omitted above; not a failure.)
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit: clean
+pnpm -C ui lint (eslint): clean
+pnpm -C ui test --run (FULL suite — no frozen test changed):
+ Test Files  173 passed (173)
+      Tests  1532 passed (1532)
+   Duration  73.91s
+exit=0
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+  bindings written to ...\ui\src\lib\bindings.ts
+  $ git diff --ignore-cr-at-eol -- ui/src/lib/bindings.ts
+  (empty — shapes frozen, no doc-comment change; bindings.ts NOT committed)
+cargo fmt --all --check: clean
+cargo clippy --workspace --all-targets --locked -- -D warnings: clean
+cargo nextest run --workspace --locked:
+     Summary [  14.888s] 729 tests run: 729 passed (1 leaky), 0 skipped
+  (LEAK marker = pre-existing k8x-kube::auth_wait
+   hanging_plugin_times_out_with_actionable_auth_error — PASSES; unrelated
+   to 07-2, no Rust file touched by this slice.)
+cargo deny check: advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ BASE_REF=62452f3 just guard
+bash scripts/ci/zone-guard.sh 62452f3
+zone-guard: branch=ai/oc/cs-07-2-settings-ui base=62452f3 changed=9 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 62452f3
+test-integrity: OK
+exit=0
+(No findings at all — no manifest dependency change, no test skipped/changed.)
+
+Integration: none — tasks.md Verification: "No `just it` (no kube I/O)".
+
+Notes / rulings applied
+-----------------------
+- R6 (design-review): a density-toggle write failure while the panel is
+  CLOSED shows the transient statusbar notice "Settings not saved" (5 s) and
+  the in-memory value stays applied for this session. This supersedes the
+  D13/B51 "revert" wording (the review ruling is later and explicit; no
+  frozen test pins a revert). Implementer test: settingsApp.test.tsx "R6: …".
+- Panel write errors show IpcError.message verbatim in settings-error
+  (role=alert); retry = change the control again (approved ui-ux §2.5 — B42
+  pins textContent exactly, so no extra "Try again" chrome inside the error
+  node; the frozen SettingsPanelProps has no pending/last-patch prop, G3).
+- R1: no backdrop-click close (Escape / Close button only). R2: CheatSheet
+  Tab trap reused. R4: broadcast keys filtered to SETTING_KEYS. R5: inline
+  non-portal overlay. Warnings/errors/unknown keys render as React text
+  nodes only — no HTML parsing (B42 hostile-key test green).
+- workbench.openSettings: 27th (last) command, agentAllowed:false, mod+,
+  global binding after mod+shift+m; no registry command writes settings (D9).
+- TODO(CS-07) at the MutationDialog call removed — typedDeleteConfirm now
+  follows settings.values.confirmTypedDelete live (B48 green).
+- EVD-cs-07-settings-3 (GUI): deferred (pre-demo) per DECISIONS #32 — covers
+  two-window theme follow, Ctrl+, panel, typed-delete OFF confirm step,
+  corrupt-file warning + .bak, hand-edit refetch (B50), R6 manual, B52,
+  light + dark screenshots (B53).
