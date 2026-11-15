@@ -6,6 +6,8 @@
 
 [zone_a]
 # Model giá rẻ (branch ai/oc/*) KHÔNG được sửa. Cần Claude security-reviewer + người duyệt.
+# Ngoài các glob dưới đây, zone-guard.sh LUÔN coi mọi symlink (120000) / gitlink (160000) là
+# Zone A, và một path P là Zone A nếu "P/" khớp glob Zone A (vd symlink `.cargo`).
 paths = [
   "crates/k8x-kube/src/auth/*",
   "crates/k8x-kube/src/kubeconfig/*",
