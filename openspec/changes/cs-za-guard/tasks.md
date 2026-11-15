@@ -7,7 +7,7 @@
 > - Acceptance tests are READ-ONLY after `[red]`. No new dependencies, actions or tool versions.
 
 ## Before any code
-- [ ] Design gate: `design-review.md` (`VERDICT: APPROVED`, `Reviewed-Commit` = the last commit touching
+- [x] Design gate: `design-review.md` (`VERDICT: APPROVED`, `Reviewed-Commit` = the last commit touching
       `feature.md`). The spec owner pre-approved this guard-only change.
 
 ## Allowed files
