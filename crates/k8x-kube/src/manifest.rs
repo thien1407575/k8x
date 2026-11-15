@@ -47,7 +47,7 @@ use kube::core::params::{Patch, PatchParams, ValidationDirective};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_saphyr::budget::BudgetBreach;
-use serde_saphyr::{DoubleQuoted, DuplicateKeyPolicy, MergeKeyPolicy};
+use serde_saphyr::{DoubleQuoted, DuplicateKeyPolicy, MergeKeyPolicy, NonFiniteFloatPolicy};
 
 use crate::client::ClusterConnection;
 use crate::discovery::{CappedGet, FetchError, fetch_capped, request_timeout, response_too_large};
@@ -408,6 +408,8 @@ pub fn parse_manifest_text(text: &str) -> Result<serde_json::Value, K8xError> {
         },
         merge_keys: MergeKeyPolicy::Error,
         duplicate_keys: DuplicateKeyPolicy::Error,
+        // `.nan`, `.inf`, `1e400` would otherwise become JSON `null` in the SSA body.
+        non_finite_float_policy: NonFiniteFloatPolicy::Reject,
         reject_unsupported_tags: true,
         ignore_binary_tag_for_string: true,
         strict_booleans: true,
@@ -457,6 +459,10 @@ fn yaml_parse_error(err: serde_saphyr::Error) -> K8xError {
         serde_saphyr::Error::UnsupportedTag { .. } => {
             format!("YAML tags are not supported (line {line}, column {column})")
         }
+        // Static text: the variant carries the offending scalar, never echoed.
+        serde_saphyr::Error::NonFiniteFloat { .. } => {
+            format!("not valid YAML: number out of range (line {line}, column {column})")
+        }
         serde_saphyr::Error::DuplicateMappingKey { .. } => {
             format!("duplicate mapping key (line {line}, column {column})")
         }
@@ -497,9 +503,17 @@ pub fn render_manifest(value: &serde_json::Value) -> Result<String, K8xError> {
     // sentinel and replaced by its escaped double-quoted form afterwards.
     // The prefix is extended until NO string of the document contains it, so
     // the sentinel can only occur where this function put it (design §2.2).
-    let prefix = sentinel_prefix(value);
+    // Computed only when a flagged key exists (the common case needs none),
+    // in a single linear pass (security review H1).
+    let prefix = if has_flagged_key(value) {
+        sentinel_prefix(value)
+    } else {
+        String::new()
+    };
     let mut key_sentinels = HashMap::new();
-    collect_flagged_keys(value, &prefix, &mut key_sentinels);
+    if !prefix.is_empty() {
+        collect_flagged_keys(value, &prefix, &mut key_sentinels);
+    }
     let escaped_keys: HashMap<String, String> = key_sentinels
         .iter()
         .map(|(key, sentinel)| (sentinel.clone(), double_quote_escape(key)))
@@ -510,7 +524,11 @@ pub fn render_manifest(value: &serde_json::Value) -> Result<String, K8xError> {
     };
     let raw = serde_saphyr::to_string_with_options(&node, serde_saphyr::SerializerOptions::default())
         .map_err(|_| invalid_response())?;
-    let with_keys = replace_key_sentinels(&raw, &prefix, &escaped_keys);
+    let with_keys = if key_sentinels.is_empty() {
+        raw
+    } else {
+        replace_key_sentinels(&raw, &prefix, &escaped_keys)
+    };
     // Every remaining raw flagged char now sits INSIDE a double-quoted scalar
     // (flagged values were wrapped, flagged keys replaced), so a whole-text
     // escape scan is safe and lossless — YAML backslash escapes only exist in
@@ -1395,22 +1413,56 @@ fn escape_flagged_chars(text: &str) -> String {
 
 /// A sentinel prefix (`k8x-esc-`, extended) that NO string of the document
 /// contains, so a sentinel occurrence in the output is always one we wrote.
+///
+/// One linear pass: for every occurrence of the stem in any key or string
+/// value, count the run of `x` right after it; the prefix is the stem plus
+/// one more `x` than the longest run, so no string contains it by
+/// construction (security review H1: the old grow-and-rescan loop was
+/// quadratic on a cluster-controlled `k8x-esc-xxxx…` string).
 fn sentinel_prefix(value: &Value) -> String {
-    let mut prefix = String::from("k8x-esc-");
-    while any_string_contains(value, &prefix) {
-        prefix.push('x');
-    }
+    let longest = longest_stem_run(value);
+    let mut prefix = String::with_capacity(SENTINEL_STEM.len() + longest + 1);
+    prefix.push_str(SENTINEL_STEM);
+    prefix.extend(std::iter::repeat_n('x', longest + 1));
     prefix
 }
 
-/// Whether any key or string value of the document contains `needle`.
-fn any_string_contains(value: &Value, needle: &str) -> bool {
+const SENTINEL_STEM: &str = "k8x-esc-";
+
+/// Longest run of `x` directly following any [`SENTINEL_STEM`] occurrence in
+/// a key or string value of the document (0 when there is none).
+fn longest_stem_run(value: &Value) -> usize {
+    fn in_str(s: &str) -> usize {
+        // Every match start is found once (`match_indices` is non-overlapping,
+        // and the stem cannot overlap itself), the run scan is bounded by the
+        // string, and runs of different matches never overlap: linear.
+        s.match_indices(SENTINEL_STEM)
+            .map(|(pos, stem)| {
+                s.as_bytes()[pos + stem.len()..]
+                    .iter()
+                    .take_while(|b| **b == b'x')
+                    .count()
+            })
+            .max()
+            .unwrap_or(0)
+    }
     match value {
-        Value::String(s) => s.contains(needle),
+        Value::String(s) => in_str(s),
         Value::Object(map) => map
             .iter()
-            .any(|(k, v)| k.contains(needle) || any_string_contains(v, needle)),
-        Value::Array(items) => items.iter().any(|v| any_string_contains(v, needle)),
+            .map(|(k, v)| in_str(k).max(longest_stem_run(v)))
+            .max()
+            .unwrap_or(0),
+        Value::Array(items) => items.iter().map(longest_stem_run).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Whether any object key of the document needs the sentinel treatment.
+fn has_flagged_key(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(k, v)| flagged(k) || has_flagged_key(v)),
+        Value::Array(items) => items.iter().any(has_flagged_key),
         _ => false,
     }
 }
