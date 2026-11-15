@@ -92,11 +92,9 @@ pub fn set_path_preserve(raw: &str, path: &[&str], new_value: &Value) -> Result<
     if let Some(prop) = find_prop(current, leaf) {
         // Replace the existing value range in-place.
         let range = prop.value.range();
-        let mut out = String::with_capacity(raw.len());
-        out.push_str(&raw[..range.start]);
-        out.push_str(&encoded);
-        out.push_str(&raw[range.end..]);
-        Ok(out)
+        let head = raw.get(..range.start).ok_or_else(splice_err)?;
+        let tail = raw.get(range.end..).ok_or_else(splice_err)?;
+        Ok([head, &encoded, tail].concat())
     } else {
         // Append a new key into the existing object, keeping comments intact.
         append_prop(raw, current, leaf, &encoded)
@@ -111,8 +109,11 @@ const MAX_DUPLICATE_REMOVALS: usize = 64;
 /// True when `{`/`[` nesting (outside strings and comments) exceeds `max`.
 ///
 /// Runs BEFORE the parser so hostile input (10 000 `[`) never reaches
-/// recursive code. It over-counts rather than under-counts: a string ends at a
-/// newline, and single-quoted strings are honoured like the parser does.
+/// recursive code. It must never under-count relative to jsonc-parser: a
+/// string ends ONLY at its matching quote (raw LF and backslash+CRLF are legal
+/// inside strings; a backslash skips one byte), single-quoted strings are
+/// honoured, a line comment ends at LF or CR, a block comment at `*/`. An
+/// unterminated string or comment makes the parser fail anyway.
 pub(crate) fn nesting_exceeds(text: &str, max: usize) -> bool {
     #[derive(Clone, Copy)]
     enum St {
@@ -153,12 +154,12 @@ pub(crate) fn nesting_exceeds(text: &str, max: usize) -> bool {
             St::Str(q) => {
                 if c == b'\\' {
                     i += 1; // skip the escaped byte
-                } else if c == q || c == b'\n' {
+                } else if c == q {
                     st = St::Code;
                 }
             }
             St::Line => {
-                if c == b'\n' {
+                if c == b'\n' || c == b'\r' {
                     st = St::Code;
                 }
             }
@@ -182,7 +183,7 @@ fn skip_trivia(raw: &str, mut pos: usize) -> usize {
             Some(c) if c.is_ascii_whitespace() => pos += 1,
             Some(b'/') if b.get(pos + 1) == Some(&b'/') => {
                 pos += 2;
-                while b.get(pos).is_some_and(|&c| c != b'\n') {
+                while b.get(pos).is_some_and(|&c| c != b'\n' && c != b'\r') {
                     pos += 1;
                 }
             }
@@ -290,21 +291,22 @@ fn append_prop(raw: &str, obj: &Object<'_>, key: &str, encoded: &str) -> Result<
         }
         Some(last) => {
             let last_end = last.range.end;
-            let tail = &raw[last_end..obj_range.end];
-            match tail.find(',') {
-                // Trailing comma already present → insert after it.
-                Some(comma) => (last_end + comma + 1, format!("\n  {entry}")),
-                // No trailing comma → add one after the last property.
-                None => (last_end, format!(",\n  {entry}")),
+            // The separating comma is the next token after the last property
+            // (comments skipped) - never a comma inside a comment.
+            let after = skip_trivia(raw, last_end);
+            if after < obj_range.end && raw.as_bytes().get(after) == Some(&b',') {
+                // Trailing comma already present: insert after it.
+                (after + 1, format!("\n  {entry}"))
+            } else {
+                // No trailing comma: add one right after the last property.
+                (last_end, format!(",\n  {entry}"))
             }
         }
     };
 
-    let mut out = String::with_capacity(raw.len() + text.len());
-    out.push_str(&raw[..insert_at]);
-    out.push_str(&text);
-    out.push_str(&raw[insert_at..]);
-    Ok(out)
+    let head = raw.get(..insert_at).ok_or_else(splice_err)?;
+    let tail = raw.get(insert_at..).ok_or_else(splice_err)?;
+    Ok([head, &text, tail].concat())
 }
 
 #[cfg(test)]

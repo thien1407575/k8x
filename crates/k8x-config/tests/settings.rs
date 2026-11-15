@@ -740,7 +740,10 @@ fn depth_prescan_counts_brackets_after_quotes_inside_comments_and_single_quotes(
         "{{\"x\": [ // \"\n{deep}], \"workbench.theme\": \"k8x-dark\"}}"
     ));
     // Brackets that really are inside strings / comments do not count.
-    let in_str = format!("{{\"x\": \"{}\", \"workbench.theme\": \"k8x-dark\"}}", "[".repeat(200));
+    let in_str = format!(
+        "{{\"x\": \"{}\", \"workbench.theme\": \"k8x-dark\"}}",
+        "[".repeat(200)
+    );
     let snap = parse_settings(&in_str);
     assert!(snap.warnings.iter().all(|w| *w != SettingsWarning::Corrupt));
     assert_eq!(snap.values.workbench_theme, ThemePreference::K8xDark);
@@ -767,7 +770,10 @@ fn append_after_a_comment_containing_a_comma_keeps_untouched_keys() {
     let v = load_jsonc(&raw).expect("valid");
     assert_eq!(v["confirm.typedDelete"], json!(true), "{raw}");
     assert_eq!(v["future.key"], json!([1, 2]));
-    assert!(raw.contains("// ,\"confirm.typedDelete\": false"), "comment kept: {raw}");
+    assert!(
+        raw.contains("// ,\"confirm.typedDelete\": false"),
+        "comment kept: {raw}"
+    );
 }
 
 #[test]

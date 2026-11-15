@@ -31,6 +31,9 @@ use crate::jsonc::{MAX_NESTING_DEPTH, load_jsonc, nesting_exceeds, remove_key_pr
 /// Windows `FILE_ATTRIBUTE_REPARSE_POINT`.
 #[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+/// Windows `FILE_FLAG_OPEN_REPARSE_POINT`.
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 /// Directory names a settings directory must never live in.
 const CREDENTIAL_DIRS: [&str; 4] = [".kube", ".ssh", ".aws", ".gnupg"];
 
@@ -384,7 +387,8 @@ impl SettingsDirEnv {
     }
 }
 
-/// Per-user settings directory (design §3.1 D3):
+/// Per-user settings directory (design §3.1 D3; only reads metadata to
+/// canonicalize the deepest existing ancestor):
 /// Windows `%LOCALAPPDATA%\k8x\config`; macOS
 /// `$HOME/Library/Application Support/k8x`; Linux `$XDG_CONFIG_HOME/k8x`,
 /// else `$HOME/.config/k8x`. Relative inputs are ignored. A result with a
@@ -410,19 +414,35 @@ pub fn settings_dir(env: &SettingsDirEnv) -> Result<PathBuf, ConfigError> {
             message: "no per-user settings directory available".to_owned(),
         });
     };
-    let in_credential_dir = dir.components().any(|c| match c {
-        Component::Normal(n) => {
-            let n = n.to_string_lossy().to_ascii_lowercase();
-            CREDENTIAL_DIRS.contains(&n.as_str())
-        }
-        _ => false,
-    });
-    if in_credential_dir {
+    // Lexical check, then the same check on the canonical form of the deepest
+    // existing ancestor (resolves links / 8.3 aliases that point inside one).
+    let canonical_hit = dir
+        .ancestors()
+        .find_map(|a| fs::canonicalize(a).ok())
+        .is_some_and(|c| has_credential_component(&c));
+    if has_credential_component(&dir) || canonical_hit {
         return Err(ConfigError::NotWritable {
             message: "settings directory must not be inside a credential directory".to_owned(),
         });
     }
     Ok(dir)
+}
+
+/// True when a path component names a credential directory. On Windows
+/// trailing dots and spaces are ignored (`.kube.` is `.kube`).
+fn has_credential_component(path: &Path) -> bool {
+    path.components().any(|c| match c {
+        Component::Normal(n) => {
+            let n = n.to_string_lossy().to_ascii_lowercase();
+            let n = if cfg!(windows) {
+                n.trim_end_matches(['.', ' '])
+            } else {
+                n.as_str()
+            };
+            CREDENTIAL_DIRS.contains(&n)
+        }
+        _ => false,
+    })
 }
 
 /// True for symlinks and (on Windows) any reparse point (junction, ...).
@@ -575,9 +595,31 @@ impl SettingsStore {
         }
         // Never write a file we cannot read back as asked (e.g. a layout the
         // splice cannot edit safely).
-        let out = parse_inner(&text).snapshot;
+        let after = parse_inner(&text);
+        let out = after.snapshot;
         if out.warnings.contains(&SettingsWarning::Corrupt) || !patch.is_applied_in(&out) {
             return Err(unsafe_layout());
+        }
+        // Every key the patch does not name (unknown ones included) must be
+        // exactly as before; only a missing/invalid version may be added.
+        if let (Some(before), Some(after_root)) = (&parsed.root, &after.root) {
+            let mut touched: Vec<&str> = patch.keys().iter().map(|k| k.as_str()).collect();
+            let version_valid = before
+                .get(SETTINGS_VERSION_KEY)
+                .and_then(Value::as_u64)
+                .is_some_and(|n| n > 0);
+            if !version_valid {
+                touched.push(SETTINGS_VERSION_KEY);
+            }
+            let untouched_keys: Vec<SettingKey> = SettingKey::ALL
+                .into_iter()
+                .filter(|k| !touched.contains(&k.as_str()))
+                .collect();
+            if !untouched_preserved(before, after_root, &touched)
+                || !states_preserved(&parsed.snapshot, &out, &untouched_keys)
+            {
+                return Err(unsafe_layout());
+            }
         }
         self.write_atomic(&text, backup)?;
         Ok(out)
@@ -605,9 +647,21 @@ impl SettingsStore {
                 if text == *t {
                     return Ok(parsed.snapshot);
                 }
-                let out = parse_inner(&text).snapshot;
+                let after = parse_inner(&text);
+                let touched: Vec<&str> = keys.iter().map(|k| k.as_str()).collect();
+                let untouched_keys: Vec<SettingKey> = SettingKey::ALL
+                    .into_iter()
+                    .filter(|k| !keys.contains(k))
+                    .collect();
+                let preserved = match (&parsed.root, &after.root) {
+                    (Some(before), Some(after_root)) => untouched_preserved(before, after_root, &touched),
+                    _ => false,
+                };
+                let out = after.snapshot;
                 if out.warnings.contains(&SettingsWarning::Corrupt)
                     || keys.iter().any(|k| out.modified.contains(k))
+                    || !preserved
+                    || !states_preserved(&parsed.snapshot, &out, &untouched_keys)
                 {
                     return Err(unsafe_layout());
                 }
@@ -633,20 +687,25 @@ impl SettingsStore {
             Err(_) => return Disk::Untrusted,
         }
         let path = self.path();
-        match fs::symlink_metadata(&path) {
-            Ok(md) if md.is_file() && !is_link_like(&md) && !other_writable(&md) => {}
+        let path_md = match fs::symlink_metadata(&path) {
+            Ok(md) if md.is_file() && !is_link_like(&md) && !other_writable(&md) => md,
             Ok(_) => return Disk::Untrusted,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Disk::Missing,
             Err(_) => return Disk::Untrusted,
-        }
-        let file = match File::open(&path) {
+        };
+        let file = match open_read(&path) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Disk::Missing,
             Err(_) => return Disk::Untrusted,
         };
-        // Re-check on the handle we actually read (narrows the swap window).
+        // Re-check on the handle we actually read: a link / reparse point, or
+        // (Unix) a different file than the one inspected, means a swap.
+        // Residual: a FIFO swapped in could block the open (needs O_NONBLOCK,
+        // i.e. libc constants) - see design.md threat model.
         match file.metadata() {
-            Ok(md) if md.is_file() && !other_writable(&md) => {
+            Ok(md)
+                if md.is_file() && !is_link_like(&md) && !other_writable(&md) && same_file(&path_md, &md) =>
+            {
                 if md.len() > SETTINGS_MAX_BYTES {
                     return Disk::TooLarge;
                 }
@@ -718,6 +777,35 @@ impl SettingsStore {
     }
 }
 
+/// Every root key outside `touched` has the same value before and after, and
+/// no such key appeared or vanished (unknown keys included).
+fn untouched_preserved(
+    before: &serde_json::Map<String, Value>,
+    after: &serde_json::Map<String, Value>,
+    touched: &[&str],
+) -> bool {
+    let kept = |m: &serde_json::Map<String, Value>| {
+        m.iter()
+            .filter(|(k, _)| !touched.contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    kept(before) == kept(after)
+}
+
+/// Effective value and modified flag of each of `keys` are unchanged.
+fn states_preserved(before: &SettingsSnapshot, after: &SettingsSnapshot, keys: &[SettingKey]) -> bool {
+    let state = |s: &SettingsSnapshot, k: SettingKey| {
+        let effective = match k {
+            SettingKey::WorkbenchTheme => format!("{:?}", s.values.workbench_theme),
+            SettingKey::TableDensity => format!("{:?}", s.values.table_density),
+            SettingKey::ConfirmTypedDelete => format!("{:?}", s.values.confirm_typed_delete),
+        };
+        (effective, s.modified.contains(&k))
+    };
+    keys.iter().all(|&k| state(before, k) == state(after, k))
+}
+
 fn unsafe_layout() -> ConfigError {
     ConfigError::Parse {
         message: "settings file layout cannot be edited safely - fix or remove the file".to_owned(),
@@ -752,6 +840,34 @@ fn make_dir(path: &Path) -> std::io::Result<()> {
         b.mode(0o700);
     }
     b.create(path)
+}
+
+/// Read handle that never follows a final link on Windows
+/// (`FILE_FLAG_OPEN_REPARSE_POINT`); plain open elsewhere.
+fn open_read(path: &Path) -> std::io::Result<File> {
+    let mut o = OpenOptions::new();
+    o.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        o.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    o.open(path)
+}
+
+/// Unix: same device + inode; elsewhere the link-like check on the handle is
+/// the swap detector, so this is `true`.
+fn same_file(path_md: &Metadata, handle_md: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        path_md.dev() == handle_md.dev() && path_md.ino() == handle_md.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path_md, handle_md);
+        true
+    }
 }
 
 /// `create_new` write handle, 0600 at open on Unix (Windows: inherited ACL).
