@@ -1,3 +1,81 @@
 EVD-cs-07-settings-1 (07-0): cargo nextest run -p k8x-config -p k8x-core @ ab9a333
 clippy -p k8x-config --all-targets -D warnings: clean; cargo fmt: clean
 Windows: 25 settings tests -> 23 run (2 cfg(unix) not run); 128 passed, 0 skipped
+
+================================================================================
+EVD-cs-07-settings-1 (07-1): config IPC @ 31df8fa
+Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-07-1-settings-ipc
+Slice 07-1 (Zone B): crates/k8x-app/src/{settings.rs,state.rs} only.
+TDD: acceptance test wire_settings.rs committed [red] by the planner (b7b1247);
+it pins the wire shape and passes on the stubs by design §5 — no new test is
+possible in k8x-app (no test targets, tauri#14580). feature.md gap G1: B27–B29
+(command behaviour) covered by code review + this log, per design §7.
+
+$ cargo nextest run -p k8x-core -E 'binary(wire_settings)' --locked
+    Starting 1 test across 1 binary (18 binaries skipped)
+        PASS [   0.033s] (1/1) k8x-core::wire_settings config_changed_carries_touched_keys_and_the_full_snapshot
+     Summary [   0.048s] 1 test run: 1 passed, 0 skipped
+exit=0
+
+$ cargo nextest run -p k8x-config -p k8x-core --locked
+    Starting 134 tests across 21 binaries
+    (29 k8x-config::settings tests PASS = 23 original + 6 security-round-2
+     ruling tests; the 2 cfg(unix) tests are not run on Windows — Linux CI;
+     excerpt:)
+        PASS [   0.131s] ( 15/134) k8x-config::settings corrupt_text_never_panics_and_yields_defaults
+        PASS [   0.110s] ( 31/134) k8x-config::settings patch_rejects_unknown_fields_and_bad_values
+        PASS [   0.195s] ( 36/134) k8x-config::settings settings_dir_refuses_relative_missing_and_credential_dirs
+        PASS [   0.211s] ( 42/134) k8x-config::settings write_over_a_corrupt_file_backs_it_up_first
+        PASS [   0.122s] (127/134) k8x-core::wire_settings config_changed_carries_touched_keys_and_the_full_snapshot
+     Summary [   1.666s] 134 tests run: 134 passed, 0 skipped
+exit=0
+
+$ just gen-types
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10term\ui\src\lib\bindings.ts
+$ git diff --ignore-cr-at-eol -- ui/src/lib/bindings.ts
+(empty — CR-only noise discarded per tasks.md; shapes frozen, item doc
+ comments unchanged, so bindings.ts is NOT part of the commit)
+
+$ just check
+cargo fmt --all --check: clean
+cargo clippy --workspace --all-targets --locked -- -D warnings: clean
+cargo nextest run --workspace --locked:
+    Starting 729 tests across 72 binaries
+     Summary [  15.369s] 729 tests run: 729 passed (1 leaky), 0 skipped
+cargo deny check: advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ BASE_REF=97e7030 just guard
+bash scripts/ci/zone-guard.sh 97e7030
+zone-guard: branch=ai/oc/cs-07-1-settings-ipc base=97e7030 changed=2 zoneA=0 zoneB=2
+  [B] crates/k8x-app/src/settings.rs
+  [B] crates/k8x-app/src/state.rs
+bash scripts/ci/test-integrity.sh 97e7030
+test-integrity: OK
+(no "manifest dependency" finding — no dependency added; no other finding)
+
+Code review notes (B27–B29, gap G1 — no automated command test in k8x-app):
+- B27: config_set/config_reset hold SettingsState.write_lock across the
+  spawn_blocking load-modify-write, return the store snapshot, then
+  ConfigChanged{keys, snapshot}.emit(&app) to EVERY window (incl. caller);
+  emit error → tracing::warn with key names only, command still succeeds.
+- B28: store None → config_get = defaults + writable:false + [noDirectory];
+  config_set/config_reset = IpcError::Config{path:"settings",
+  message:"no per-user settings directory"} (frozen strings, feature §6).
+- B29: config_reset keys.len() > SettingKey::ALL.len()*4 (=12) →
+  IpcError::Invalid before any I/O.
+- Security N2 (Zone A review round 2, 97e7030): settings_dir() canonicalizes
+  ancestors — blocking on a network %LOCALAPPDATA% — so it is never called on
+  the UI thread: AppState::default() does no I/O; the first settings command
+  resolves the store ONCE inside spawn_blocking (OnceLock cache).
+  SettingsState::from_env kept as the eager helper (off-UI-thread callers);
+  frozen field names store/write_lock unchanged.
+- Empty patch → IpcError::Invalid with the frozen EmptyPatch message
+  ("settings patch is empty — set at least one key"); store errors map
+  ConfigError → K8xError → IpcError (paths/operations/key names only).
+- No unwrap/expect/panic!/unsafe in the new code; no new dependency;
+  tracing logs keys + outcome only — never values, never file content.
+
+Manual two-window broadcast check (DoD "broadcast reaches every window"):
+EVD-cs-07-settings-3 — deferred (pre-demo) per DECISIONS #32.
+No kube I/O in this slice → no `just it` required (tasks.md Verification).

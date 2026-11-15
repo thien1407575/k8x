@@ -69,7 +69,8 @@
 
 ## Definition of Done
 - [x] 07-0 (code): all `tests/settings.rs` green (Windows 23/23; unix 2 pending Linux CI); security-reviewer (Zone A) APPROVE recorded in `security-review-zone-a.md`.
-- [ ] 07-1: wire test green; commands return the store results; broadcast reaches every window (manual: two windows).
+- [x] 07-1 (code): wire test green; commands return the store results (B27–B29: code review + EVD-1, gap G1);
+      broadcast two-window manual = EVD-3 `deferred (pre-demo)` per DECISIONS #32.
 - [ ] 07-2: all UI acceptance tests green, no other test changed; design gate approved; `TODO(CS-07)` at
       `MutationDialog` removed.
 - [ ] `just check` + `just ui-check` + `just guard` green; no new `unsafe` / dependencies.
