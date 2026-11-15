@@ -113,6 +113,18 @@ Residuals: **R4** (a `Value` is fully decoded) now up to 500 k nodes (tens of Mi
 **R6** comments are not preserved across an edit. **R7** `on`/`yes` strings and `0644` octal follow 2.1, not kubectl
 in every case (documented, fail-safe through server validation).
 
+Zone B security review round 1 (`security-review-zone-b.md`), spec-owner rulings:
+
+| # | Threat | Control |
+|---|---|---|
+| Y7 (H1) | a cluster-controlled string `"k8x-esc-" + "x" * N` made the old sentinel-prefix loop (`while any_string_contains(..) { push('x') }`) rescan the whole document per iteration: O(N^2) synchronous CPU on EVERY render, inside `tokio::time::timeout` (cannot be interrupted); measured 57 s at N = 200 k | the prefix is computed only when `collect_flagged_keys` finds at least one flagged key, and in ONE pass: for every key and string value, for each occurrence of `k8x-esc-` take the run of `x` right after it, max `m`; prefix = `k8x-esc-` + `x` * (m + 1). Unique by construction, O(total length). Tests: `view_render_of_a_sentinel_lookalike_value_is_linear`, `flagged_key_plus_sentinel_lookalike_still_round_trips` |
+| Y8 (L1) | `.nan`, `.inf`, `-.inf`, `1e400` typed by the user became JSON `null` (serde_json `visit_f64`), so the SSA body silently carried `null` and could unset fields | `parse_manifest_text` rejects non-finite floats with the static `not valid YAML: number out of range (line L, column C)`; no input echo. Test: `non_finite_yaml_numbers_are_rejected_with_a_static_message` |
+
+Residual (information only): **I1** a flagged KEY longer than about 1024 escaped chars is rendered as an over-long
+implicit key and fails closed (parse error) on re-parse, never silently altered. **I2** the escape spelling may differ
+between the short forms (`\L`, `\P`, `\N`, `\x`) and `\uXXXX`; cosmetic, all parse back to the same char. **I3**
+serde-saphyr uses default features, which unify with kube-client's; no crate-graph impact (`Cargo.lock` unchanged).
+
 ## 4. Tests (committed `[red]`)
 
 `crates/k8x-kube/tests/manifest_yaml.rs`: 16 tests (13 red, 3 green: `size_cap_is_checked_before_parsing` is a
