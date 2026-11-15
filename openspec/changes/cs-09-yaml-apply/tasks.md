@@ -69,14 +69,16 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 
 ## Definition of Done
 - [x] `feature.md` + `ui-ux.md` approved (`design-review.md`, SHA bound) before 09-1/09-2 code.
-- [ ] All 49 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
-- [ ] `security-reviewer` (Zone B) APPROVE on 09-1 — threat model T1–T8 checked, R1–R5 recorded.
+- [x] All 49 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
+      (28 Rust 09-1 — e2e kind thật trong EVD-1; 21 UI 09-2 — EVD-3; 09-2 không đụng Rust.)
+- [x] `security-reviewer` (Zone B) APPROVE on 09-1 — threat model T1–T8 checked, R1–R5 recorded.
+      (`security-review-zone-b.md` round 2, verdict APPROVE `a3bd8b6..83ef28b`, commit `3bf913c`.)
 - [ ] `security-reviewer` (Zone C) on 09-2 (no apply without confirm, force double-confirm, stale-tab lock, text-only
       rendering, agent-forbidden command).
 - [ ] PR from template: AI disclosure + Zone B/C + security checklist + evidence EVD-cs-09-1/2 (EVD-3 deferred
       pre-demo, #32).
-- [ ] New action → command id `resource.editYaml` + default key `y` (design D13).
-- [ ] No new setting (none planned) — if one appears, JSON Schema entry required.
+- [x] New action → command id `resource.editYaml` + default key `y` (design D13).
+- [x] No new setting (none planned) — if one appears, JSON Schema entry required.
 
 ## 09-1 status (Zone B, 2026-11-15)
 - [green] `ce3573e` (k8x-kube) + `e33ff15` (k8x-app); red 22 fail/6 pass at the planner stubs → 28/28
@@ -89,3 +91,18 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
   query đúng frozen string. Đã verify trên apiserver thật (EVD-1).
 - Q1 chưa trả lời → 09-1 ship JSON (design D1/Q1); `Cargo.lock`/`package.json` không đổi;
   `bindings.ts` nội dung không đổi (chỉ CR noise, đã restore).
+
+## 09-2 status (Zone C, 2026-11-15)
+- [green] `5e8ea50` trên [red] `e96fdb7` (base `3bf913c`): manifest adapter, `ManifestEditor`
+  (textarea + TS line diff, dry-run → diff → Apply confirm inline, force double-confirm, Secret masked
+  read-only, stale lock), `resource.editYaml` + phím `y` (D13), yaml tab + discard confirm trong App.
+  Rulings R1–R6 của `design-review.md` đã implement đủ.
+- 21 acceptance UI xanh (manifest 7, editor 7, registry 3, registry.goto 1, keybindings 1, cheatsheet 1,
+  App.inspector 1) + 13 implementer (9 editor states + 4 App yaml). Targeted vitest 230/230 (20 files).
+- `just check`: 652/652 Rust (manifest binary 33/33; e2e PASS nhanh vì K8X_E2E unset — kind thật ở EVD-1),
+  fmt/clippy/deny xanh, CHECK_EXIT=0. `just ui-check`: tsc + eslint xanh, 1454/1454 (161 files),
+  UI_CHECK_EXIT=0, không flake. `BASE_REF=3bf913c just guard`: changed=12, zoneA=0, zoneB=0,
+  test-integrity OK. Evidence EVD-3 (gate log); GUI video deferred pre-demo (#32).
+- Không deviation: acceptance tests không sửa, không Zone A, không dependency mới, không eslint-disable;
+  `bindings.ts` chỉ CR noise sau gen-types → đã restore, không commit.
+- Còn lại cho reviewer/maintainer: Zone C security review (DoD) + PR template (DoD).

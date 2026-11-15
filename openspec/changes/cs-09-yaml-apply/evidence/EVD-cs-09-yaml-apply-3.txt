@@ -1,0 +1,93 @@
+# EVD-cs-09-yaml-apply-3 — just check + just ui-check + just guard (slice 09-2, Zone C)
+# Captured: 2026-11-15 · Windows 11 · branch ai/oc/cs-09-2-ui · HEAD 5e8ea50 (base 3bf913c)
+# CARGO_BUILD_JOBS=4, mọi cargo/pnpm chạy dưới timeout.
+#
+# bindings.ts: `just gen-types` ghi lại nội dung y hệt (shapes frozen, không đổi doc comment);
+# chỉ khác LF/CRLF working-copy → đã restore, KHÔNG commit (tasks.md: never commit CR-only noise).
+# GUI video EVD-3 (ui-ux §8: y → edit → Review → diff → Apply confirm → applied; conflict +
+# override; Secret masked) deferred pre-demo theo DECISIONS #32 — file này là gate log.
+# Zone B security-reviewer APPROVE (09-1): security-review-zone-b.md round 2, commit 3bf913c.
+# e2e kind thật của manifest: EVD-1 (09-1) — 09-2 không đụng Rust; `just check` chạy lại
+# 33/33 manifest binary (e2e PASS nhanh vì K8X_E2E unset, đúng thiết kế).
+
+$ pnpm -C ui exec vitest run src/lib/manifest src/components/yaml src/lib/commands src/App.inspector.test.tsx
+ ✓ src/components/yaml/ManifestEditor.test.tsx (7 tests) 240ms      # acceptance 09-2
+ ✓ src/components/yaml/ManifestEditor.states.test.tsx (9 tests)     # implementer (R1/R2/R4/R6, §4.5/4.7b/4.10b/4.12/4.15/§6)
+ ✓ src/components/yaml/App.yaml.test.tsx (4 tests) 825ms            # implementer (R4 discard confirm + R6 stale lock)
+ ✓ src/lib/manifest/manifest.test.ts (7 tests) 15ms                 # acceptance 09-2
+ ✓ src/App.inspector.test.tsx (9 tests) 1108ms                      # gồm "y opens a YAML tab…" (acceptance evolved)
+ ✓ src/lib/commands/* (15 files)                                    # registry/registry.goto/keybindings/cheatsheet evolved + còn lại
+ Test Files  20 passed (20)
+      Tests  230 passed (230)
+# 21 acceptance UI của CS-09 đều xanh: manifest.test.ts 7, ManifestEditor.test.tsx 7,
+# registry.test.ts 3, registry.goto.test.ts 1, keybindings.test.ts 1, cheatsheet.test.ts 1,
+# App.inspector.test.tsx 1. Implementer: 13 (9 editor states + 4 App yaml).
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-10ui\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.28s
+    (clippy -D warnings: no warnings)
+cargo nextest run --workspace --locked
+    Starting 652 tests across 67 binaries
+        PASS [   0.105s] (279/652) k8x-kube::manifest a_2xx_body_failing_mid_read_is_an_invalid_response_not_too_large
+        PASS [   0.101s] (280/652) k8x-kube::manifest apply_conflict_is_an_outcome_and_consumes_the_ticket
+        PASS [   0.155s] (284/652) k8x-kube::manifest apply_consumes_the_ticket_and_sends_the_dry_run_body
+        PASS [   0.165s] (285/652) k8x-kube::manifest apply_refuses_foreign_and_unknown_tickets_without_consuming
+        PASS [   0.162s] (286/652) k8x-kube::manifest apply_with_a_different_connection_is_refused_and_sends_nothing
+        PASS [   0.139s] (287/652) k8x-kube::manifest debug_never_prints_document_text
+        PASS [   0.178s] (288/652) k8x-kube::manifest close_cluster_during_an_inflight_dry_run_leaves_no_usable_ticket
+        PASS [   0.190s] (289/652) k8x-kube::manifest close_window_during_an_inflight_dry_run_leaves_no_usable_ticket
+        PASS [   0.152s] (290/652) k8x-kube::manifest dry_run_403_is_static_and_names_patch
+        PASS [   0.119s] (292/652) k8x-kube::manifest dry_run_422_returns_causes_without_messages
+        PASS [   0.122s] (293/652) k8x-kube::manifest dry_run_refuses_secrets_mismatches_and_oversize_with_zero_requests
+        PASS [   0.137s] (294/652) k8x-kube::manifest dry_run_conflict_returns_owners_without_echo
+        PASS [   0.122s] (295/652) k8x-kube::manifest dry_run_sends_one_ssa_patch_and_issues_a_ticket
+        PASS [   0.124s] (296/652) k8x-kube::manifest dry_run_without_effect_reports_unchanged
+        PASS [   0.110s] (297/652) k8x-kube::manifest e2e_kind_manifest_configmap_view_dry_run_apply
+        PASS [   0.105s] (298/652) k8x-kube::manifest e2e_kind_manifest_conflict_then_force
+        PASS [   0.116s] (299/652) k8x-kube::manifest e2e_kind_manifest_secret_view_is_masked_and_read_only
+        PASS [   0.124s] (300/652) k8x-kube::manifest frozen_constants
+        PASS [   0.125s] (301/652) k8x-kube::manifest forced_dry_run_ticket_applies_with_force_and_the_same_body
+        PASS [   0.139s] (302/652) k8x-kube::manifest invalid_refs_make_zero_requests
+        PASS [   0.135s] (303/652) k8x-kube::manifest parse_rejects_bad_documents_with_static_errors
+        PASS [   0.145s] (304/652) k8x-kube::manifest prepare_apply_body_strips_server_fields_and_checks_identity
+        PASS [   0.143s] (305/652) k8x-kube::manifest render_escapes_invisible_and_bidi_chars_losslessly
+        PASS [   0.141s] (306/652) k8x-kube::manifest resource_ref_paths_and_api_version
+        PASS [   0.145s] (307/652) k8x-kube::manifest resource_ref_rejects_path_injection_without_echo
+        PASS [   0.163s] (308/652) k8x-kube::manifest revoke_drops_one_ticket
+        PASS [   0.174s] (309/652) k8x-kube::manifest tickets_are_capped_evicted_oldest_and_closed_with_window_or_cluster
+        PASS [   0.154s] (310/652) k8x-kube::manifest view_gets_once_strips_noise_and_renders
+        PASS [   0.157s] (312/652) k8x-kube::manifest view_masks_secret_values_and_last_applied
+        PASS [   0.141s] (313/652) k8x-kube::manifest wire_shapes
+        PASS [   0.306s] (318/652) k8x-kube::manifest tickets_expire
+        PASS [   0.365s] (326/652) k8x-kube::manifest view_over_cap_is_response_too_large
+        PASS [   0.459s] (332/652) k8x-kube::manifest view_errors_are_static_and_never_echo_the_server_message
+     Summary [  14.243s] 652 tests run: 652 passed (1 leaky), 0 skipped
+cargo deny check
+    [... dependency tree omitted; pre-existing duplicate warnings only (base64/winreg/…) ...]
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit      # pass
+pnpm -C ui lint                   # pass (eslint .)
+pnpm -C ui test --run             # vitest 3.2.7
+ Test Files  161 passed (161)
+      Tests  1454 passed (1454)
+   Duration  90.16s
+UI_CHECK_EXIT=0
+# Không còn test [red] 09-2 (21/21 acceptance + 13 implementer đã implement).
+# Flake timing search.hardening.test.ts của lần 09-1 KHÔNG tái diễn (full suite xanh).
+
+$ BASE_REF=3bf913c just guard
+bash scripts/ci/zone-guard.sh 3bf913c
+zone-guard: branch=ai/oc/cs-09-2-ui base=3bf913c changed=12 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 3bf913c
+test-integrity: OK
+GUARD_EXIT=0
+# 12 file = 11 file [green] 5e8ea50 + App.yaml.test.tsx ([red] e96fdb7); tất cả Zone C
+# (ui/src/lib/manifest, ui/src/components/yaml, ui/src/lib/commands, ui/src/App.tsx).
+# Không sửa acceptance test, không Zone A, không dependency mới, không eslint-disable.
