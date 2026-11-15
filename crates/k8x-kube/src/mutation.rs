@@ -4,6 +4,8 @@
 //! Frozen contract: `openspec/changes/cs-12-mutations/design.md` §3.1 —
 //! pinned by `crates/k8x-kube/tests/mutation.rs`. Implementers MUST NOT
 //! change signatures, constants, wire names or the request shapes below.
+//! cs-p1-hardening B1 (CS-12 review L2) added `metadata.uid` to the
+//! scale/restart bodies; the amended tests pin the new shapes.
 //!
 //! Rules (implementer):
 //! - the client is the window's existing [`ClusterConnection`] — never a new
@@ -29,12 +31,16 @@
 //!   `gracePeriodSeconds: 0`; the ticket stores the exact body, so execute can
 //!   never upgrade a normal-delete ticket to force (or downgrade one);
 //! - scale: `PATCH <collection>/<name>/scale?[dryRun=All&]fieldManager=k8x`,
-//!   `application/merge-patch+json`, body exactly `{"spec":{"replicas":N}}`;
+//!   `application/merge-patch+json`, body exactly
+//!   `{"metadata":{"uid":"<uid from the GET>"},"spec":{"replicas":N}}` —
+//!   the uid binds the patch to the reviewed object: the API server answers
+//!   409 when it was deleted and recreated (cs-p1-hardening B1);
 //! - restart: `PATCH <collection>/<name>?[dryRun=All&]fieldManager=k8x`,
 //!   `application/strategic-merge-patch+json`, body exactly
-//!   `{"spec":{"template":{"metadata":{"annotations":{RESTARTED_AT_ANNOTATION:
-//!   "<UTC RFC 3339, seconds, Z>"}}}}}` — timestamp taken once in `prepare`;
-//!   a paused Deployment is refused after the GET (no dry-run);
+//!   `{"metadata":{"uid":"<uid from the GET>"},"spec":{"template":{"metadata":
+//!   {"annotations":{RESTARTED_AT_ANNOTATION:"<UTC RFC 3339, seconds, Z>"}}}}}`
+//!   — same uid binding; timestamp taken once in `prepare`; a paused
+//!   Deployment is refused after the GET (no dry-run);
 //! - tickets: single use, bound to window + cluster + connection identity
 //!   (`Weak`, `ptr_eq`) + window/cluster epochs captured before the first
 //!   await (same pattern as `manifest::ManifestSession`); refusals send zero
@@ -776,7 +782,10 @@ fn action_verb(action: MutationAction) -> &'static str {
 /// Build the exact real (non-dry-run) request body of an action. Delete
 /// bodies are kube-core `DeleteParams` JSON (Background + uid precondition;
 /// `gracePeriodSeconds: 0` only for force delete); scale/restart bodies are
-/// the minimal merge patches of design D4/D5.
+/// the minimal merge patches of design D4/D5 plus `metadata.uid` from the
+/// prepare GET (cs-p1-hardening B1): the API server rejects the patch with
+/// 409 when the object was deleted and recreated under the same name. The
+/// uid is untrusted cluster text placed via `json!` — never concatenated.
 fn mutation_body(
     action: MutationAction,
     obj: &NarrowObject,
@@ -800,8 +809,11 @@ fn mutation_body(
             })
         }
         MutationAction::Scale { replicas } => {
-            let bytes = serde_json::to_vec(&json!({ "spec": { "replicas": replicas } }))
-                .map_err(|_| invalid_response())?;
+            let bytes = serde_json::to_vec(&json!({
+                "metadata": { "uid": obj.uid },
+                "spec": { "replicas": replicas }
+            }))
+            .map_err(|_| invalid_response())?;
             Ok(ReviewedRequest {
                 wire: WireKind::PatchScale,
                 body: bytes,
@@ -809,6 +821,7 @@ fn mutation_body(
         }
         MutationAction::Restart => {
             let bytes = serde_json::to_vec(&json!({
+                "metadata": { "uid": obj.uid },
                 "spec": { "template": { "metadata": { "annotations": {
                     RESTARTED_AT_ANNOTATION: stamp
                 } } } }
