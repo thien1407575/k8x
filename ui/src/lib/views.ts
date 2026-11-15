@@ -73,9 +73,10 @@ export function parseColumns(text: string): PodColumnState | null {
       if (id !== "") hidden.push(id);
     }
   }
-  // Fresh plain object; normalizeColumnState keeps only OWN known-id keys,
-  // so `__proto__` / `constructor` / unknown ids can never become columns.
-  const widths: Record<string, number> = {};
+  // Fresh null-prototype object (cs-p1-hardening C4): a `w=__proto__:…` part
+  // can never touch a prototype; normalizeColumnState keeps only OWN known-id
+  // keys, so `__proto__` / `constructor` / unknown ids can never become columns.
+  const widths: Record<string, number> = Object.create(null);
   const widthRaw = params.get("w");
   if (widthRaw !== null) {
     for (const part of widthRaw.split(",")) {
