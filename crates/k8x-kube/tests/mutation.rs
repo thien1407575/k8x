@@ -1700,13 +1700,23 @@ async fn e2e_kind_mutation_scale_and_restart_uid_precondition() {
         "--timeout=60s",
     ]);
     deployment_fixture(ns);
-    for plan in [&scale, &restart] {
-        let err = session
-            .execute(&conn, "main", &exec_req(&plan.confirm_id), MUTATION_TIMEOUT)
-            .await
-            .expect_err("uid binding must refuse a recreated object");
-        assert_eq!(k8s_parts(&err).0, K8sErrorCode::Conflict, "{err:?}");
-    }
+    // Spec-owner ruling (design D-B1 amendment): kind v1.33 rejects a stale-uid merge patch on the `scale`
+    // subresource with 422 Invalid (the Scale object's uid is validated against the parent), not 409.
+    // The security property is the same: the patch is refused and the recreated object is untouched.
+    let scale_err = session
+        .execute(&conn, "main", &exec_req(&scale.confirm_id), MUTATION_TIMEOUT)
+        .await
+        .expect_err("uid binding must refuse a recreated object (scale)");
+    assert_eq!(k8s_parts(&scale_err).1, "Invalid", "{scale_err:?}");
+    let restart_err = session
+        .execute(&conn, "main", &exec_req(&restart.confirm_id), MUTATION_TIMEOUT)
+        .await
+        .expect_err("uid binding must refuse a recreated object (restart)");
+    assert_eq!(
+        k8s_parts(&restart_err).0,
+        K8sErrorCode::Conflict,
+        "{restart_err:?}"
+    );
     assert_eq!(
         kubectl(&[
             "-n",

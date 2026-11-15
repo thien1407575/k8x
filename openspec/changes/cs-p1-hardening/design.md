@@ -170,3 +170,12 @@ The merged round-trip fixture in `crates/k8x-kube/tests/manifest_yaml.rs` (`rend
 used `"e": 1e21`, an integral f64 ≥ 2^63 that B4 now rejects by design (preserving it needs serde_json
 `arbitrary_precision`, a forbidden dependency-feature change). The fixture value is amended to `1e15` (still exercises
 exponent notation, in range). Tightening-neutral; listed for `integrity-ack`.
+
+## Spec-owner ruling — D-B1 amendment: scale stale-uid ⇒ 422 (2026-11-15)
+The hp-b kind e2e (v1.33.12) shows a stale-uid merge patch on the `scale` subresource is rejected with **422 Invalid**,
+not 409. The uid binding still holds (patch refused, recreated object untouched — the e2e asserts replicas and
+annotations unchanged), so no wire-shape change (option a) is needed. Ruling (option b): accept 422 for scale; it maps
+through the existing `Invalid` path (no `OBJECT_CHANGED_HINT` for scale). Restart (strategic merge on the parent) keeps
+409 Conflict + `OBJECT_CHANGED_HINT`. The e2e and the spec delta are amended accordingly (`integrity-ack`).
+The clippy `type_complexity` in the planner file `manifest_yaml_overflow.rs` is fixed by a `FitCase` type alias (no
+assertion change).
