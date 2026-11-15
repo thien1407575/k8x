@@ -7,15 +7,20 @@
 //! - **preserve comments** when writing values back from the Settings UI
 //!   (P0 spike — DECISIONS/ARCHITECTURE §11).
 //!
+//! - CS-07: the typed L1 settings store ([`settings`] — `settings.json`,
+//!   closed flat key set, atomic owner-only writes, tolerant load).
+//!
 //! Known spike limitations (to be lifted in P1 changes):
 //! - `set_path_preserve` replaces existing leaf values and appends new keys to
-//!   *existing* objects only; it does not create intermediate objects;
+//!   *existing* objects only; it does not create intermediate objects
+//!   (CS-07 settings use flat root keys, so they never need one);
 //! - inserted values are serialized compact (no per-node formatting options).
 
 pub mod error;
 pub mod jsonc;
 pub mod layered;
+pub mod settings;
 
 pub use error::ConfigError;
-pub use jsonc::{load_jsonc, set_path_preserve};
+pub use jsonc::{load_jsonc, remove_key_preserve, set_path_preserve};
 pub use layered::{LayeredConfig, Source};

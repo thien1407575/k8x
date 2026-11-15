@@ -16,4 +16,6 @@ thiserror = { workspace = true }
 # Windows (tauri#14580) — dev-only, no production dependency direction change.
 k8x-app = { path = "../k8x-app" }
 k8x-kube = { path = "../k8x-kube" }
+# CS-07 settings wire test (`tests/wire_settings.rs`) — dev-only.
+k8x-config = { path = "../k8x-config" }
 specta = { workspace = true }

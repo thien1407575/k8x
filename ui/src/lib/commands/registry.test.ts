@@ -191,8 +191,36 @@ describe("catalog (frozen shape)", () => {
       "resource.delete", // evolved by cs-12 (planner edit): mutations are never agent-reachable
       "resource.scale",
       "resource.restart",
+      "workbench.openSettings", // evolved by cs-07 (planner edit, design D9): settings stay user-only
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
+  });
+
+  // evolved by cs-07 (planner edit, design D9 / §4.4): Settings opens from the palette and
+  // Ctrl+, (ui-shell §6.3 `settings.open`); not mutating; agent-forbidden; appended last.
+  it("workbench.openSettings: Workbench, no args, not mutating, agent-forbidden, Ctrl+, (CS-07)", () => {
+    expect(COMMAND_IDS[COMMAND_IDS.length - 1]).toBe("workbench.openSettings");
+    const d = COMMANDS.find((c) => c.id === ("workbench.openSettings" as string as CommandId));
+    expect(d).toEqual({
+      id: "workbench.openSettings",
+      title: "Open Settings",
+      category: "Workbench",
+      when: "",
+      mutating: false,
+      agentAllowed: false,
+      args: { type: "object", properties: {}, required: [], additionalProperties: false },
+      cliEquivalent: null,
+    });
+    expect(KEYBINDINGS.filter((k) => (k.command as string) === "workbench.openSettings")).toEqual([
+      { key: "mod+,", command: "workbench.openSettings", when: "", handledBy: "global" },
+    ]);
+    const reg = createCommandRegistry();
+    const handler = vi.fn(() => ({ ok: true as const }));
+    reg.setHandlers({ ["workbench.openSettings" as string as CommandId]: handler });
+    const req = { id: "workbench.openSettings" as string as CommandId, args: {}, source: "agent" as const };
+    expect(reg.dispatch(req, {})).toMatchObject({ ok: false, code: "agentForbidden" });
+    expect(reg.dispatch({ ...req, source: "palette" }, {})).toMatchObject({ ok: true });
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   it("sources are keyboard | palette | menu | agent", () => {

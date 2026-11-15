@@ -22,6 +22,7 @@ pub mod metrics;
 pub mod mutation;
 pub mod pod_exec;
 pub mod port_forward;
+pub mod settings;
 pub mod state;
 pub mod terminal;
 pub mod watch;
@@ -101,12 +102,16 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             manifest::resource_manifest_apply,
             mutation::resource_mutation_access,
             mutation::resource_mutation_prepare,
-            mutation::resource_mutation_execute
+            mutation::resource_mutation_execute,
+            settings::config_get,
+            settings::config_set,
+            settings::config_reset
         ])
         .events(collect_events![
             AppReady,
             watch::WatchBatch,
-            connect::ClusterConnectProgress
+            connect::ClusterConnectProgress,
+            settings::ConfigChanged
         ])
 }
 

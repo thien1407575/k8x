@@ -20,6 +20,25 @@ pub enum ConfigError {
     /// Operation outside current spike scope (see crate docs).
     #[error("unsupported config edit: {message}")]
     Unsupported { message: String },
+
+    /// CS-07: file-system operation failed. `path` = settings file/dir path,
+    /// `what` = static operation name — never file content.
+    #[error("cannot {what} `{path}`")]
+    Io { path: String, what: String },
+
+    /// CS-07: `settings.json` was written by a newer k8x — read-only.
+    #[error(
+        "settings file version {found} is newer than supported version {supported} — update k8x to change settings"
+    )]
+    NewerVersion { found: u64, supported: u32 },
+
+    /// CS-07: the store refuses writes (untrusted file/dir, no per-user dir).
+    #[error("settings are read-only: {message}")]
+    NotWritable { message: String },
+
+    /// CS-07: a settings patch that sets nothing.
+    #[error("settings patch is empty — set at least one key")]
+    EmptyPatch,
 }
 
 impl From<ConfigError> for k8x_core::K8xError {

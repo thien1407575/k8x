@@ -11,4 +11,7 @@ k8x-core = { path = "../k8x-core" }
 jsonc-parser = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# CS-07: settings wire types exported to TS (tauri-specta). Already in the
+# lock via k8x-kube / k8x-term — no new crate (design.md §0 Dependencies).
+specta = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
