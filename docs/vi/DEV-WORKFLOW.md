@@ -410,6 +410,7 @@ flowchart TB
 | `secrets` | `gitleaks` + GitHub push protection | PR + push | ✅ |
 | `sast` | CodeQL (JS/TS; Rust ⚠️ kiểm tra mức hỗ trợ) + Semgrep (Rust/TS) | PR | ✅ (High) |
 | `dependency-review` | `actions/dependency-review-action` | PR | ✅ |
+| `build-check` | `.github/workflows/build-check.yml` (CS-14): `cargo tauri build --debug` matrix Windows/macOS-arm64/Linux, tauri-cli =2.12.4, `contents: read`, không artifact | PR (paths) + push main | ✅ đã có — **chưa bắt buộc** (Q6) |
 | `integration` | kind/k3d: watch, 410 Gone, logs, exec, port-forward, SSA conflict, RBAC 403 | PR (Linux) | ✅ |
 | `secret-leak` | Integration với secret marker giả, grep log/audit/MCP output | PR | ✅ |
 | `build-check` | `tauri build --debug` trên Win/macOS/Linux | PR chạm `k8x-app`/`ui`/`Cargo.lock` | ✅ |

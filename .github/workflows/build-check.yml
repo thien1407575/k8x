@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   build-check:
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

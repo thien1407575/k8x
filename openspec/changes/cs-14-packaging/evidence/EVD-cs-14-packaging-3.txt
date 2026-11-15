@@ -10,8 +10,9 @@ Bundles per OS
 - windows-latest: nsis,msi   - macos-14: app,dmg   - ubuntu-22.04: deb,rpm   (appimage EXCLUDED)
 
 Security review 14-0 L2 — bundler tool download integrity
-Source: tauri-bundler 2.10.4 in local cargo registry (CLI pinned in CI is 2.12.4; 2.12.x bundler source not
-available offline, so re-check on CI logs / when bumping).
+Source: tauri-bundler 2.10.4 in the local cargo registry. tauri-cli 2.12.4 pins tauri-bundler =2.10.4
+(tauri-cli Cargo.toml:269-270, Cargo.lock:6246), so the audited source is exactly the CI bundler; re-audit
+whenever the tauri-cli pin changes (security-review-14-1 L1).
 - WiX (msi): VERIFIED. msi/mod.rs:40 URL wixtoolset/wix3 `wix3141rtm` (fixed tag), msi/mod.rs:41 WIX_SHA256,
   msi/mod.rs:293 download_and_verify(..., HashAlgorithm::Sha256); http_utils.rs:113 logs "validating hash".
   -> msi kept.

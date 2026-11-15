@@ -582,10 +582,10 @@ Ví dụ cấu hình client:
 |---|---|---|
 | Windows 10/11 x64 | WebView2 runtime (Evergreen), MSVC toolchain | NSIS `.exe`, MSI; ký Authenticode (EV nếu có) |
 | macOS 11+ | WKWebView, hardened runtime, notarization | `.dmg`, universal (arm64 + x86_64), ký Developer ID |
-| Linux | WebKitGTK 4.1, libayatana-appindicator, glibc ≥ 2.31 | AppImage, `.deb`, `.rpm`; Flatpak (sau) |
+| Linux | WebKitGTK 4.1, libayatana-appindicator, glibc ≥ 2.35 (Ubuntu 22.04 — runner 20.04 đã ngừng; CS-14 Q4) | AppImage, `.deb`, `.rpm`; Flatpak (sau) |
 
 - **Build:** GitHub Actions matrix:
-  - `windows-latest` (x64), `macos-14`+ (arm64), `ubuntu-22.04` (glibc cũ để tương thích rộng).
+  - `windows-latest` (x64), `macos-14`+ (arm64), `ubuntu-22.04` (glibc 2.35). **Đã có:** `.github/workflows/build-check.yml` (CS-14) — build debug `nsis,msi` / `app,dmg` (chỉ arm64, Q5) / `deb,rpm` (AppImage loại khỏi CI vì linuxdeploy không kiểm hash — CS-14b).
   - macOS universal: build cả `aarch64-apple-darwin` + `x86_64-apple-darwin` trên runner arm64 (`--target universal-apple-darwin`). ⚠️ Runner Intel `macos-13` có thể đã bị GitHub ngừng — kiểm tra trước khi dùng; smoke test x86_64 qua Rosetta.
   - Cache: `sccache` + cargo registry; `cargo-nextest` cho test.
 - **Release:** `tauri-action` hoặc `cargo-dist`; updater ký manifest (ed25519); changelog tự động; SBOM đính kèm.
