@@ -26,10 +26,10 @@
   `crates/k8x-kube/tests/overlay.rs` (`zag_base_dir_windows_accepts_only_drive_letter_local_app_data`, added only).
 
 ## Implementation
-- [ ] g-1 Guard scripts (N0).
-- [ ] g-2 zones.toml + CODEOWNERS (N1, N2, N4).
-- [ ] g-3 overlay `%LOCALAPPDATA%` check (Info).
-- [ ] g-4 03-security wording + entries; jsonc nits.
+- [x] g-1 Guard scripts (N0).
+- [x] g-2 zones.toml + CODEOWNERS (N1, N2, N4).
+- [x] g-3 overlay `%LOCALAPPDATA%` check (Info).
+- [x] g-4 03-security wording + entries; jsonc nits.
 
 ## Verification
 - Cargo env on this machine: `CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target CARGO_BUILD_JOBS=4`;
@@ -48,6 +48,12 @@
   - `zag_n0_case_variant_test_dir_deletion_is_reported` (no finding).
   The 3 `zag_control_*` and the 7 packaging `zag_*` PINs pass.
 - k8x-kube overlay (Windows): `zag_base_dir_windows_accepts_only_drive_letter_local_app_data` fails (UNC accepted).
+- Planner harness fix after `[red]` (separate commit, before `[green]`): in
+  `zag_n0_case_variants_and_new_zone_a_paths_are_zone_a`, the case variant `CRATES/K8X-CONFIG/src/lib.rs` was
+  replaced by `.GITHUB/workflows/evil.yml`. On a case-insensitive file system, the temp repo already had `crates/`,
+  so git recorded the file as `crates/K8X-…` and the exact-path assertion could never match. No assertion was
+  weakened. The case was re-checked RED against the pre-fix `zone-guard.sh` (fails at `.CARGO/config.toml`) and
+  green with the fix.
 
 ## Mutation record (planner; each mutation made the named PIN fail at its assert; files restored)
 Repo-file mutations were run against the built `packaging` test binary directly, so a manifest or source mutation

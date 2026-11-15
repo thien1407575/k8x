@@ -20,7 +20,7 @@ file (N4). This change closes those holes without new dependencies, actions or t
   keeps non-ASCII paths unquoted, so they still match their globs.
 - Path classification is case-insensitive: the path and every glob are lower-cased (`${var,,}`) before
   `[[ path == glob ]]`. `.CARGO/config.toml`, `crates/k8x-app/TAURI.WINDOWS.CONF.JSON`,
-  `CRATES/K8X-CONFIG/…` are Zone A. The `ai/oc/*` branch check is case-insensitive too.
+  `.GITHUB/workflows/…` are Zone A. The `ai/oc/*` branch check is case-insensitive too.
 - `test-integrity.sh`: all three `git diff` calls use `--no-renames` and `core.quotePath=false`. The deleted-test (D)
   and manifest (AM) `case` blocks match on the lower-cased path. The added-line checks (`#[ignore`, `#[allow(`,
   `unsafe`, `unwrap`/`expect`, skip, `eslint-disable`, `dangerouslySetInnerHTML`) stay case-sensitive. A global
@@ -83,7 +83,7 @@ no fallback to home, as before.
   - add the overlay rule;
   - add the new Zone A entries to the Packaging line and the zones table;
   - add one sentence on guard behaviour (renames count as delete + add, case-insensitive path matching).
-- `crates/k8x-config/src/jsonc.rs`: the `has_duplicate_root_name` doc example regains its escape (`"ab"` equals
+- `crates/k8x-config/src/jsonc.rs`: the `has_duplicate_root_name` doc example regains its escape (`"a\u0062"` equals
   `"ab"`). `prop.name.clone().into_string()` → `prop.name.as_str()`: the same decoded value (jsonc-parser 0.34
   `ObjectPropName::as_str`), without the clone. It is kept only if it borrow-checks; the za-07 escaped-duplicate test
   guards it.
