@@ -21,6 +21,12 @@
 /crates/k8x-app/Tauri*                @thien1407575
 /crates/k8x-app/build.rs              @thien1407575
 /crates/k8x-app/Cargo.toml            @thien1407575
+/crates/k8x-app/Info.plist            @thien1407575
+/crates/k8x-app/permissions/          @thien1407575
+/crates/k8x-app/.taurignore           @thien1407575
+/crates/k8x-core/tests/packaging.rs   @thien1407575
+/crates/k8x-core/tests/guard_scripts.rs @thien1407575
+/justfile                             @thien1407575
 .cargo/                               @thien1407575
 /crates/k8x-plugin-host/src/broker/   @thien1407575
 /crates/k8x-term/src/sensitive/       @thien1407575

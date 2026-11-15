@@ -21,7 +21,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use k8x_core::K8xError;
@@ -248,7 +248,20 @@ impl BaseCandidate {
     }
 }
 
-/// Candidates in preference order (relative inputs ignored).
+/// True when the path starts with a drive-letter prefix (`C:\…` or
+/// `\\?\C:\…`). UNC, `\\?\UNC\…`, device (`\\.\…`) and other verbatim
+/// prefixes are refused. Lexical only; never touches the file system. Same
+/// rule as `k8x-config` `settings_dir`. (Compiled everywhere; only Windows
+/// paths ever carry a prefix.)
+fn is_drive_letter_path(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    )
+}
+
+/// Candidates in preference order (relative inputs ignored; on Windows only a
+/// drive-letter `%LOCALAPPDATA%`).
 fn base_candidates(env: &OverlayDirEnv) -> Vec<BaseCandidate> {
     let cand = |root: &Path, middle: Vec<&'static str>, strict_root: bool| BaseCandidate {
         root: root.to_path_buf(),
@@ -257,7 +270,9 @@ fn base_candidates(env: &OverlayDirEnv) -> Vec<BaseCandidate> {
     };
     let mut out = Vec::new();
     if cfg!(windows) {
-        if let Some(r) = absolute(&env.local_app_data) {
+        // Lexical, before any file-system call: a UNC / device / non-drive
+        // verbatim `%LOCALAPPDATA%` would touch SMB (NTLM) or open a device.
+        if let Some(r) = absolute(&env.local_app_data).filter(|r| is_drive_letter_path(r)) {
             out.push(cand(r, Vec::new(), false));
         }
     } else if cfg!(target_os = "macos") {
@@ -293,8 +308,9 @@ fn hard_failure(err: K8xError) -> ChainFailure {
 /// home-based intermediates) are created ONE level at a time, non-recursively,
 /// each verified (owner uid, no symlink, `mode & 0o077 == 0` for `k8x`/`term`).
 /// A failed XDG root falls back to the home-based path; a failed `k8x`/`term`
-/// is a hard error. Windows: plain-directory check only (inherited ACL,
-/// DECISIONS #35).
+/// is a hard error. Windows: drive-letter `%LOCALAPPDATA%` only (UNC/device
+/// refused lexically, before any fs call), then plain-directory check only
+/// (inherited ACL, DECISIONS #35).
 ///
 /// `create == false` returns `Ok(None)` when the chain does not exist yet.
 ///

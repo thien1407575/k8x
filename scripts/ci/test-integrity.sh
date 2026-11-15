@@ -12,14 +12,19 @@ findings=()
 
 add() { findings+=("$1"); }
 
+# Mọi git diff dùng --no-renames (rename = xoá + thêm: đổi tên file test đi chỗ khác = xoá test)
+# và core.quotePath=false (path non-ASCII không bị quote). Phân loại PATH không phân biệt
+# hoa/thường (Windows/macOS); regex nội dung dòng (mục 2) vẫn phân biệt hoa/thường.
+gdiff() { git -c core.quotePath=false diff --no-renames "$@"; }
+
 # 1) File test bị xoá
 while IFS= read -r f; do
   [[ -z "$f" ]] && continue
-  case "$f" in
+  case "${f,,}" in
     */tests/*|tests/*|*_test.rs|*.test.ts|*.test.tsx|*.spec.ts|*.spec.tsx)
       add "test bị xoá: $f" ;;
   esac
-done < <(git diff --name-only --diff-filter=D "$BASE_REF"...HEAD)
+done < <(gdiff --name-only --diff-filter=D "$BASE_REF"...HEAD)
 
 # 2) Dòng thêm mới đáng ngờ (chỉ dòng '+', bỏ header '+++')
 # Dòng bắt đầu module test (#[cfg(test)]) trong bản HEAD của file .rs; 0 = không có.
@@ -47,7 +52,7 @@ while IFS= read -r line; do
   added="${line:1}"
   lineno="$newline"; newline=$((newline + 1))
 
-  case "$current" in
+  case "${current,,}" in
     *.rs)
       [[ "$added" =~ \#\[ignore ]] && add "$current: thêm #[ignore] -> $added"
       [[ "$added" =~ \#!?\[allow\( ]] && add "$current: thêm #[allow(...)] -> $added"
@@ -70,16 +75,16 @@ while IFS= read -r line; do
       [[ "$added" =~ dangerouslySetInnerHTML ]] && add "$current: thêm dangerouslySetInnerHTML -> $added"
       ;;
   esac
-done < <(git diff -U0 "$BASE_REF"...HEAD -- '*.rs' '*.ts' '*.tsx')
+done < <(gdiff -U0 "$BASE_REF"...HEAD -- ':(icase)*.rs' ':(icase)*.ts' ':(icase)*.tsx')
 
 # 3) Thay đổi manifest dependency (cần người duyệt — chống hallucinated/typosquat dependency)
 while IFS= read -r f; do
   [[ -z "$f" ]] && continue
-  case "$f" in
-    Cargo.toml|*/Cargo.toml|package.json|*/package.json)
+  case "${f,,}" in
+    cargo.toml|*/cargo.toml|package.json|*/package.json)
       add "manifest dependency thay đổi: $f (cần người duyệt dependency mới)" ;;
   esac
-done < <(git diff --name-only --diff-filter=AM "$BASE_REF"...HEAD)
+done < <(gdiff --name-only --diff-filter=AM "$BASE_REF"...HEAD)
 
 if (( ${#findings[@]} == 0 )); then
   echo "test-integrity: OK"
