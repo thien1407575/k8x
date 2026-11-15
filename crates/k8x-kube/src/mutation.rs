@@ -5,9 +5,6 @@
 //! pinned by `crates/k8x-kube/tests/mutation.rs`. Implementers MUST NOT
 //! change signatures, constants, wire names or the request shapes below.
 //!
-//! Stub (`[red]`): every operation returns "not implemented"; the pure
-//! helpers return a refusal. Types, constants and serde shapes are final.
-//!
 //! Rules (implementer):
 //! - the client is the window's existing [`ClusterConnection`] — never a new
 //!   client, never kubeconfig `current-context`, never a `kubectl` child;
@@ -50,14 +47,26 @@
 //!   others ⇒ `map_kube_error` with a rebuilt `Status` whose message is empty;
 //! - errors never echo a server `message`, URL, header, token or body;
 //!   tracing = ids, GVR, namespace, name, action, outcome, counts only.
+//!   This crate has no tracing dependency: the IPC glue (`k8x-app::mutation`)
+//!   logs ids/GVR/counts only.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::{Duration, Instant};
 
-use k8x_core::K8xError;
+use http_body::Body as _;
+use k8s_openapi::jiff::Timestamp;
+use k8x_core::{K8sErrorCode, K8xError};
+use kube::core::params::{DeleteParams, Patch, PatchParams, PostParams, Preconditions, PropagationPolicy};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::client::ClusterConnection;
+use crate::discovery::{CappedGet, FetchError, fetch_capped, request_timeout, response_too_large};
+use crate::error::{MAX_ERROR_BODY_BYTES, map_kube_error, status_reason_token};
 use crate::manifest::{ManifestOwner, ResourceRef};
+use crate::sanitize::sanitize_capped;
 
 /// Bound on one prepare step (GET, dry-run) and on one execute request.
 pub const MUTATION_TIMEOUT: Duration = Duration::from_secs(15);
@@ -101,6 +110,9 @@ pub const RESTARTABLE: [(&str, &str, &str); 3] = [
     ("apps", "v1", "statefulsets"),
     ("apps", "v1", "daemonsets"),
 ];
+
+/// SelfSubjectAccessReview collection (design D2).
+const SSAR_PATH: &str = "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews";
 
 /// What to do with the target. Untrusted (IPC). Wire:
 /// `{"type":"delete"}` | `{"type":"forceDelete"}` (pods only, grace period 0) |
@@ -183,7 +195,41 @@ impl MutationPrepareRequest {
     /// # Errors
     /// [`K8xError::IpcValidation`] on the first invalid field.
     pub fn validate(&self) -> Result<(), K8xError> {
-        Err(not_implemented())
+        if self.cluster_id.trim().is_empty() {
+            return Err(K8xError::IpcValidation(
+                "`clusterId` must not be empty — connect a cluster and retry".to_owned(),
+            ));
+        }
+        if self.cluster_id.chars().count() > MAX_CLUSTER_ID_CHARS {
+            return Err(K8xError::IpcValidation(format!(
+                "`clusterId` is too long (max {MAX_CLUSTER_ID_CHARS} chars) — use a valid context name"
+            )));
+        }
+        self.target.validate()?;
+        if self.target.namespace.is_none() {
+            return Err(namespace_required());
+        }
+        if !supports(&self.target, self.action.kind()) {
+            return Err(K8xError::IpcValidation(
+                "this action is not supported for the target resource — scale needs apps/v1 \
+                 deployments/statefulsets/replicasets; restart needs apps/v1 \
+                 deployments/statefulsets/daemonsets"
+                    .to_owned(),
+            ));
+        }
+        if matches!(self.action, MutationAction::ForceDelete) && !supports_force_delete(&self.target) {
+            return Err(K8xError::IpcValidation(
+                "forceDelete is a pods-only action — use a namespaced core v1 pods target".to_owned(),
+            ));
+        }
+        if let MutationAction::Scale { replicas } = self.action
+            && replicas > MAX_SCALE_REPLICAS
+        {
+            return Err(K8xError::IpcValidation(format!(
+                "`replicas` is too large (max {MAX_SCALE_REPLICAS}) — pick a smaller replica count"
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -258,16 +304,28 @@ impl Default for MutationLimits {
 /// Cluster-scoped targets (`namespace: None`) support nothing.
 #[must_use]
 pub fn supports(target: &ResourceRef, kind: MutationKind) -> bool {
-    let _ = (target, kind);
-    false
+    if target.namespace.is_none() {
+        return false;
+    }
+    let listed = |list: &[(&str, &str, &str)]| {
+        list.iter()
+            .any(|&(g, v, r)| g == target.group && v == target.version && r == target.resource)
+    };
+    match kind {
+        MutationKind::Delete => true,
+        MutationKind::Scale => listed(&SCALABLE),
+        MutationKind::Restart => listed(&RESTARTABLE),
+    }
 }
 
 /// Is force delete (`gracePeriodSeconds: 0`) offered for `target`? Only
 /// namespaced core `v1` `pods`.
 #[must_use]
 pub fn supports_force_delete(target: &ResourceRef) -> bool {
-    let _ = target;
-    false
+    target.namespace.is_some()
+        && target.group.is_empty()
+        && target.version == "v1"
+        && target.resource == "pods"
 }
 
 /// RBAC preflight for every applicable action of `target` (design §3.1:
@@ -283,14 +341,93 @@ pub async fn mutation_access(
     target: &ResourceRef,
     timeout: Duration,
 ) -> Result<MutationAccess, K8xError> {
-    let _ = (conn, target, timeout);
-    Err(not_implemented())
+    // Pure validation first: zero requests on any failure (T1).
+    target.validate()?;
+    if target.namespace.is_none() {
+        return Err(namespace_required());
+    }
+    let applicable = [
+        supports(target, MutationKind::Delete),
+        supports(target, MutationKind::Scale),
+        supports(target, MutationKind::Restart),
+    ];
+    let review = |verb: &'static str, sub: Option<&'static str>| async move {
+        match ssar_allowed(conn.client(), target, verb, sub).await {
+            Some(true) => Access::Allowed,
+            Some(false) => Access::Denied,
+            None => Access::Unknown,
+        }
+    };
+    let run = async {
+        let delete = if applicable[0] {
+            review("delete", None).await
+        } else {
+            Access::NotApplicable
+        };
+        let scale = if applicable[1] {
+            review("patch", Some("scale")).await
+        } else {
+            Access::NotApplicable
+        };
+        let restart = if applicable[2] {
+            review("patch", None).await
+        } else {
+            Access::NotApplicable
+        };
+        MutationAccess {
+            delete,
+            scale,
+            restart,
+        }
+    };
+    // The WHOLE check is bounded by `timeout`; on timeout every pending
+    // review is Unknown (fail-open for display — D2).
+    Ok(tokio::time::timeout(timeout, run)
+        .await
+        .unwrap_or(MutationAccess {
+            delete: if applicable[0] {
+                Access::Unknown
+            } else {
+                Access::NotApplicable
+            },
+            scale: if applicable[1] {
+                Access::Unknown
+            } else {
+                Access::NotApplicable
+            },
+            restart: if applicable[2] {
+                Access::Unknown
+            } else {
+                Access::NotApplicable
+            },
+        }))
 }
 
-/// Single-use confirm tickets (one per successful `prepare`).
-#[derive(Debug, Default)]
+/// Single-use confirm tickets (one per successful `prepare`). Over a cap the
+/// OLDEST ticket of the same window (then process-wide) is evicted. Bodies
+/// are stored as the exact compact JSON bytes of the reviewed request.
 pub struct MutationSession {
     limits: MutationLimits,
+    store: Mutex<TicketStore>,
+}
+
+impl std::fmt::Debug for MutationSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Manual on purpose: ticket bodies are request payloads — never printed.
+        f.debug_struct("MutationSession")
+            .field("limits", &self.limits)
+            .field("confirms", &self.len())
+            .finish()
+    }
+}
+
+impl Default for MutationSession {
+    fn default() -> Self {
+        Self {
+            limits: MutationLimits::default(),
+            store: Mutex::new(TicketStore::default()),
+        }
+    }
 }
 
 impl MutationSession {
@@ -301,7 +438,10 @@ impl MutationSession {
 
     #[must_use]
     pub fn with_limits(limits: MutationLimits) -> Self {
-        Self { limits }
+        Self {
+            limits,
+            store: Mutex::new(TicketStore::default()),
+        }
     }
 
     /// Validate → GET (narrow) → dry-run of the exact request → ticket.
@@ -315,13 +455,81 @@ impl MutationSession {
     /// `Invalid`; `response too large`; `timeout`. No ticket on any error.
     pub async fn prepare(
         &self,
-        conn: &std::sync::Arc<ClusterConnection>,
+        conn: &Arc<ClusterConnection>,
         owner: ManifestOwner,
         request: &MutationPrepareRequest,
         timeout: Duration,
     ) -> Result<MutationPlan, K8xError> {
-        let _ = (&self.limits, conn, owner, request, timeout);
-        Err(not_implemented())
+        // Everything below is pure until the GET: refusals send nothing.
+        request.validate()?;
+        if owner.cluster_id != request.cluster_id {
+            return Err(K8xError::IpcValidation(
+                "`clusterId` does not match this window's cluster — reopen the dialog and retry".to_owned(),
+            ));
+        }
+        let target = &request.target;
+        // Captured before any await: a window reload / cluster close during
+        // the GET + dry-run makes `issue_ticket` refuse (CS-09 M1/L1).
+        let epochs = self.epochs(&owner);
+
+        // ONE capped GET of the object (its own timeout budget), narrow decode.
+        let get = async {
+            let bytes = fetch_capped(
+                conn.client(),
+                &target.collection_path(),
+                CappedGet::Get(&target.name),
+                None,
+                MAX_MUTATION_GET_BYTES,
+            )
+            .await
+            .map_err(|e| get_fetch_error(e, target))?;
+            narrow_decode(&bytes)
+        };
+        let obj = tokio::time::timeout(timeout, get)
+            .await
+            .map_err(|_| request_timeout())??;
+
+        // A paused Deployment is refused after the GET, before any dry-run
+        // (kubectl refuses too — design D5).
+        if matches!(request.action, MutationAction::Restart) && obj.paused {
+            return Err(K8xError::IpcValidation(
+                "the workload is paused — resume it (`kubectl rollout resume`) before a restart".to_owned(),
+            ));
+        }
+
+        // The exact request body, built once. The restart timestamp is taken
+        // here (once) and stored in the ticket, so execute replays it
+        // byte-for-byte (D5).
+        let stamp = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let reviewed = mutation_body(request.action, &obj, &stamp)?;
+        let verb = action_verb(request.action);
+
+        // ONE server-side dry-run of the exact request (its own timeout budget).
+        let dry = async {
+            let reply =
+                send_mutation(conn.client(), target, reviewed.wire, &reviewed.body, true, verb).await?;
+            interpret_mutation(reply, verb, target)
+        };
+        tokio::time::timeout(timeout, dry)
+            .await
+            .map_err(|_| request_timeout())??;
+
+        let confirm_id = self.issue_ticket(&owner, conn, epochs, target, request.action, reviewed)?;
+        Ok(MutationPlan {
+            confirm_id,
+            action: request.action,
+            kind: obj.kind,
+            namespace: target.namespace.clone().unwrap_or_default(),
+            name: target.name.clone(),
+            controller: obj.controller,
+            current_replicas: if supports(target, MutationKind::Scale) {
+                obj.replicas
+            } else {
+                None
+            },
+            terminating: obj.terminating,
+            expires_in_secs: u32::try_from(self.limits.confirm_ttl.as_secs()).unwrap_or(u32::MAX),
+        })
     }
 
     /// Take the ticket (window + `request.cluster_id` + connection identity
@@ -333,44 +541,703 @@ impl MutationSession {
     /// As [`Self::prepare`] (verbs `"delete"`/`"patch"`).
     pub async fn execute(
         &self,
-        conn: &std::sync::Arc<ClusterConnection>,
+        conn: &Arc<ClusterConnection>,
         window_label: &str,
         request: &MutationExecuteRequest,
         timeout: Duration,
     ) -> Result<MutationDone, K8xError> {
-        let _ = (conn, window_label, request, timeout);
-        Err(not_implemented())
+        validate_confirm_id(&request.confirm_id)?;
+        // Take (consume) the ticket under the lock; refusals keep it. Every
+        // attempt with a valid ticket consumes it — even a failing request
+        // (design D1).
+        let ticket = {
+            let mut store = lock(&self.store);
+            let Some(pos) = store.tickets.iter().position(|t| t.id == request.confirm_id) else {
+                return Err(unknown_confirm());
+            };
+            let t = &store.tickets[pos];
+            if t.created.elapsed() >= self.limits.confirm_ttl {
+                store.tickets.remove(pos);
+                return Err(unknown_confirm());
+            }
+            if t.window_label != window_label
+                || t.cluster_id != request.cluster_id
+                || !Weak::ptr_eq(&t.conn, &Arc::downgrade(conn))
+            {
+                return Err(unknown_confirm());
+            }
+            store.tickets.remove(pos)
+        };
+        let verb = action_verb(ticket.action);
+        // The stored bytes ARE the reviewed real request (no dry-run flag):
+        // execute sends exactly what was dry-run, never re-derived (T3/T4).
+        let run = async {
+            let reply = send_mutation(
+                conn.client(),
+                &ticket.target,
+                ticket.wire,
+                &ticket.body,
+                false,
+                verb,
+            )
+            .await?;
+            interpret_mutation(reply, verb, &ticket.target)
+        };
+        tokio::time::timeout(timeout, run)
+            .await
+            .map_err(|_| request_timeout())??;
+        Ok(MutationDone {
+            action: ticket.action,
+            namespace: ticket.target.namespace.clone().unwrap_or_default(),
+            name: ticket.target.name.clone(),
+        })
     }
 
     /// Drop one ticket (IPC re-check found the connection replaced).
     pub fn revoke(&self, confirm_id: &str) -> bool {
-        let _ = confirm_id;
-        false
+        let mut store = lock(&self.store);
+        let before = store.tickets.len();
+        store.tickets.retain(|t| t.id != confirm_id);
+        before != store.tickets.len()
     }
 
     /// Drop every ticket of a window and bump its epoch.
     pub fn close_window(&self, window_label: &str) -> usize {
-        let _ = window_label;
-        0
+        let mut store = lock(&self.store);
+        let epoch = store.window_epochs.entry(window_label.to_owned()).or_insert(0);
+        *epoch = epoch.saturating_add(1);
+        let before = store.tickets.len();
+        store.tickets.retain(|t| t.window_label != window_label);
+        before - store.tickets.len()
     }
 
     /// Drop every ticket of a cluster and bump its epoch.
     pub fn close_cluster(&self, cluster_id: &str) -> usize {
-        let _ = cluster_id;
-        0
+        let mut store = lock(&self.store);
+        let epoch = store.cluster_epochs.entry(cluster_id.to_owned()).or_insert(0);
+        *epoch = epoch.saturating_add(1);
+        let before = store.tickets.len();
+        store.tickets.retain(|t| t.cluster_id != cluster_id);
+        before - store.tickets.len()
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        0
+        lock(&self.store).tickets.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Store a new ticket, then evict the window's oldest over the per-window
+    /// cap and the process-wide oldest over the total cap (D1). Expired
+    /// tickets are pruned first so they never occupy a slot.
+    fn issue_ticket(
+        &self,
+        owner: &ManifestOwner,
+        conn: &Arc<ClusterConnection>,
+        epochs: Epochs,
+        target: &ResourceRef,
+        action: MutationAction,
+        reviewed: ReviewedRequest,
+    ) -> Result<String, K8xError> {
+        let mut store = lock(&self.store);
+        if Self::epochs_of(&store, owner) != epochs {
+            return Err(connection_changed());
+        }
+        let ttl = self.limits.confirm_ttl;
+        store.tickets.retain(|t| t.created.elapsed() < ttl);
+        store.next_id = store.next_id.saturating_add(1);
+        let id = format!("{CONFIRM_ID_PREFIX}{}", store.next_id);
+        store.tickets.push(Ticket {
+            id: id.clone(),
+            conn: Arc::downgrade(conn),
+            window_label: owner.window_label.clone(),
+            cluster_id: owner.cluster_id.clone(),
+            target: target.clone(),
+            action,
+            wire: reviewed.wire,
+            body: reviewed.body,
+            created: Instant::now(),
+        });
+        // Insertion order == age order: the first match is the oldest.
+        while store
+            .tickets
+            .iter()
+            .filter(|t| t.window_label == owner.window_label)
+            .count()
+            > self.limits.confirms_per_window
+        {
+            if let Some(pos) = store
+                .tickets
+                .iter()
+                .position(|t| t.window_label == owner.window_label)
+            {
+                store.tickets.remove(pos);
+            } else {
+                break;
+            }
+        }
+        while store.tickets.len() > self.limits.confirms_total {
+            store.tickets.remove(0);
+        }
+        Ok(id)
+    }
+
+    fn epochs(&self, owner: &ManifestOwner) -> Epochs {
+        Self::epochs_of(&lock(&self.store), owner)
+    }
+
+    fn epochs_of(store: &TicketStore, owner: &ManifestOwner) -> Epochs {
+        Epochs {
+            window: store.window_epochs.get(&owner.window_label).copied().unwrap_or(0),
+            cluster: store.cluster_epochs.get(&owner.cluster_id).copied().unwrap_or(0),
+        }
+    }
 }
 
-fn not_implemented() -> K8xError {
-    K8xError::IpcValidation("not implemented (CS-12-1 stub)".to_owned())
+// ---------------------------------------------------------------------------
+// Private helpers — ticket store, capped DELETE/PATCH/SSAR senders + readers,
+// narrow decodes and static errors. Nothing here crosses IPC. The capped
+// frame loop is duplicated from `manifest.rs` / `discovery.rs` on purpose
+// (those modules are frozen; dedupe = follow-up, tasks.md).
+// ---------------------------------------------------------------------------
+
+/// One stored confirm ticket. `body` is the exact compact JSON of the real
+/// (non-dry-run) request: it is never logged and never printed
+/// (`MutationSession`'s `Debug` omits it).
+struct Ticket {
+    id: String,
+    /// Identity of the connection the dry-run ran against (`Weak`: a ticket
+    /// never keeps a replaced connection alive; while the `Weak` exists its
+    /// allocation cannot be reused, so `ptr_eq` is exact).
+    conn: Weak<ClusterConnection>,
+    window_label: String,
+    cluster_id: String,
+    target: ResourceRef,
+    action: MutationAction,
+    wire: WireKind,
+    body: Vec<u8>,
+    created: Instant,
+}
+
+/// Epochs captured when a prepare starts; `issue_ticket` refuses when either
+/// changed (a `close_window` / `close_cluster` ran in between).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Epochs {
+    window: u64,
+    cluster: u64,
+}
+
+#[derive(Default)]
+struct TicketStore {
+    next_id: u64,
+    /// Bumped by `close_window` / `close_cluster` (absent = 0).
+    window_epochs: HashMap<String, u64>,
+    cluster_epochs: HashMap<String, u64>,
+    /// Insertion order (oldest first) — eviction scans from the front.
+    tickets: Vec<Ticket>,
+}
+
+/// Recover a mutex guard even if a previous holder panicked (no `unwrap`).
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Which wire request a ticket holds (method + path shape + content type).
+#[derive(Clone, Copy)]
+enum WireKind {
+    /// `DELETE <collection>/<name>`, `application/json`, DeleteOptions body.
+    Delete,
+    /// `PATCH <collection>/<name>/scale`, `application/merge-patch+json`.
+    PatchScale,
+    /// `PATCH <collection>/<name>`, `application/strategic-merge-patch+json`.
+    PatchRestart,
+}
+
+/// The exact reviewed real (non-dry-run) request: wire shape + body bytes.
+/// Built once in `prepare`, dry-run with the dry-run flag added, then stored
+/// verbatim in the ticket (`execute` replays it byte-for-byte).
+struct ReviewedRequest {
+    wire: WireKind,
+    body: Vec<u8>,
+}
+
+/// The error-mapping verb of an action (delete and force delete ⇒ `delete`).
+fn action_verb(action: MutationAction) -> &'static str {
+    match action.kind() {
+        MutationKind::Delete => "delete",
+        MutationKind::Scale | MutationKind::Restart => "patch",
+    }
+}
+
+/// Build the exact real (non-dry-run) request body of an action. Delete
+/// bodies are kube-core `DeleteParams` JSON (Background + uid precondition;
+/// `gracePeriodSeconds: 0` only for force delete); scale/restart bodies are
+/// the minimal merge patches of design D4/D5.
+fn mutation_body(
+    action: MutationAction,
+    obj: &NarrowObject,
+    stamp: &str,
+) -> Result<ReviewedRequest, K8xError> {
+    match action {
+        MutationAction::Delete | MutationAction::ForceDelete => {
+            let params = DeleteParams {
+                dry_run: false,
+                grace_period_seconds: matches!(action, MutationAction::ForceDelete).then_some(0),
+                propagation_policy: Some(PropagationPolicy::Background),
+                preconditions: Some(Preconditions {
+                    resource_version: None,
+                    uid: Some(obj.uid.clone()),
+                }),
+            };
+            let bytes = serde_json::to_vec(&params).map_err(|_| invalid_response())?;
+            Ok(ReviewedRequest {
+                wire: WireKind::Delete,
+                body: bytes,
+            })
+        }
+        MutationAction::Scale { replicas } => {
+            let bytes = serde_json::to_vec(&json!({ "spec": { "replicas": replicas } }))
+                .map_err(|_| invalid_response())?;
+            Ok(ReviewedRequest {
+                wire: WireKind::PatchScale,
+                body: bytes,
+            })
+        }
+        MutationAction::Restart => {
+            let bytes = serde_json::to_vec(&json!({
+                "spec": { "template": { "metadata": { "annotations": {
+                    RESTARTED_AT_ANNOTATION: stamp
+                } } } }
+            }))
+            .map_err(|_| invalid_response())?;
+            Ok(ReviewedRequest {
+                wire: WireKind::PatchRestart,
+                body: bytes,
+            })
+        }
+    }
+}
+
+/// One capped mutation response (frame loop identical to `discovery::fetch_capped`).
+struct MutationReply {
+    http: u16,
+    is_error: bool,
+    body: Vec<u8>,
+    /// The body exceeded its cap (2xx: 4 MiB, 4xx/5xx: 64 KiB). Over-cap
+    /// error bodies contribute nothing.
+    over: bool,
+    /// The body read failed mid-stream (reported as an unreadable response,
+    /// never as "too large").
+    failed: bool,
+}
+
+/// Build and send ONE mutation request (dry-run or real) through
+/// `Client::send`, reading the body with the k8x frame-level cap (kube-client
+/// never sees or logs these bodies). The request is built with
+/// `kube::core::Request` — never a typed `Api::delete`/`Api::patch`, never
+/// `Client::request`. `body` is the exact real request body; on a delete
+/// dry-run `dryRun: ["All"]` is added to the body (kube-core puts
+/// `DeleteParams` in the body, the query stays empty); on a PATCH dry-run
+/// `dryRun=All` is added to the query and the body is unchanged.
+async fn send_mutation(
+    client: &kube::Client,
+    target: &ResourceRef,
+    wire: WireKind,
+    body: &[u8],
+    dry_run: bool,
+    verb: &'static str,
+) -> Result<MutationReply, K8xError> {
+    let build_err = |e| {
+        map_kube_error(
+            &kube::Error::BuildRequest(e),
+            verb,
+            &target.resource,
+            target.namespace.as_deref(),
+        )
+    };
+    let mut request = match wire {
+        WireKind::Delete => kube::core::Request::new(target.collection_path())
+            .delete(&target.name, &DeleteParams::default())
+            .map_err(build_err)?,
+        WireKind::PatchScale | WireKind::PatchRestart => {
+            let mut params = PatchParams::apply(FIELD_MANAGER);
+            if dry_run {
+                params = params.dry_run();
+            }
+            // The dummy payload is replaced by the exact stored bytes below;
+            // the variant only selects the content type.
+            let patch = if matches!(wire, WireKind::PatchScale) {
+                Patch::Merge(&Value::Null)
+            } else {
+                Patch::Strategic(&Value::Null)
+            };
+            if matches!(wire, WireKind::PatchScale) {
+                kube::core::Request::new(target.collection_path())
+                    .patch_subresource("scale", &target.name, &params, &patch)
+                    .map_err(build_err)?
+            } else {
+                kube::core::Request::new(target.collection_path())
+                    .patch(&target.name, &params, &patch)
+                    .map_err(build_err)?
+            }
+        }
+    };
+    // The exact reviewed bytes (delete dry-run: + dryRun flag in the body).
+    let bytes = if dry_run && matches!(wire, WireKind::Delete) {
+        let mut value: Value = serde_json::from_slice(body).map_err(|_| invalid_response())?;
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("dryRun".to_owned(), json!(["All"]));
+        }
+        serde_json::to_vec(&value).map_err(|_| invalid_response())?
+    } else {
+        body.to_vec()
+    };
+    *request.body_mut() = bytes;
+    // kube-core 5.0.0 seeds `form_urlencoded::Serializer` with the whole
+    // `path?` target at position 0, so the first query pair gets a leading
+    // `&` (`...?&dryRun=All`). The apiserver tolerates the empty pair, but
+    // the frozen wire contract (design §3.1) pins the exact query — drop
+    // that one artifact (same as CS-09). Validated paths contain no `?`, so
+    // the first `?` is always the query delimiter.
+    let uri = request.uri().to_string();
+    if let Some((path, query)) = uri.split_once('?')
+        && let Some(query) = query.strip_prefix('&')
+    {
+        let fixed = format!("{path}?{query}");
+        match fixed.parse() {
+            Ok(uri) => *request.uri_mut() = uri,
+            Err(e) => {
+                let err = kube::core::request::Error::BuildRequest(e.into());
+                return Err(map_kube_error(
+                    &kube::Error::BuildRequest(err),
+                    verb,
+                    &target.resource,
+                    target.namespace.as_deref(),
+                ));
+            }
+        }
+    }
+    let res = client
+        .send(request.map(kube::client::Body::from))
+        .await
+        .map_err(|e| map_kube_error(&e, verb, &target.resource, target.namespace.as_deref()))?;
+    let status = res.status();
+    let is_error = status.is_client_error() || status.is_server_error();
+    let http = status.as_u16();
+    let mut body = res.into_body();
+    let cap = if is_error {
+        MAX_ERROR_BODY_BYTES
+    } else {
+        MAX_MUTATION_RESPONSE_BYTES
+    };
+    let limit = cap.saturating_add(1);
+    let mut buf: Vec<u8> = Vec::new();
+    let mut failed = false;
+    while buf.len() < limit {
+        let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await else {
+            break;
+        };
+        match frame {
+            Ok(frame) => {
+                if let Ok(data) = frame.into_data() {
+                    let take = data.len().min(limit - buf.len());
+                    buf.extend_from_slice(&data[..take]);
+                }
+            }
+            Err(_) => {
+                failed = true;
+                break;
+            }
+        }
+    }
+    drop(body);
+    Ok(MutationReply {
+        http,
+        is_error,
+        over: buf.len() > cap,
+        failed,
+        body: buf,
+    })
+}
+
+/// Narrow wire shape of an error `Status` body (≤ [`MAX_ERROR_BODY_BYTES`]).
+/// Only `code`/`reason` are read; `message` is drained, never decoded into a
+/// String. Unknown keys are ignored; a wrong type anywhere ⇒ undecodable ⇒
+/// unused.
+#[derive(Deserialize)]
+struct WireStatus {
+    #[serde(default)]
+    code: Option<u16>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// Classify a capped mutation reply (static outputs only — T6): 2xx ⇒ the
+/// body is drained and discarded; 409 ⇒ `Conflict` + [`OBJECT_CHANGED_HINT`];
+/// 422 ⇒ reason `Invalid`; anything else ⇒ `map_kube_error` with a rebuilt
+/// `Status` whose `message` is always empty (the body only contributes the
+/// `reason` token, and only within the cap).
+fn interpret_mutation(reply: MutationReply, verb: &str, target: &ResourceRef) -> Result<(), K8xError> {
+    if !reply.is_error {
+        if reply.failed {
+            return Err(invalid_response());
+        }
+        if reply.over {
+            return Err(response_too_large("object", MAX_MUTATION_RESPONSE_BYTES));
+        }
+        // 2xx bodies are never decoded (they can hold object content).
+        return Ok(());
+    }
+    let wire = if reply.over || reply.failed {
+        None
+    } else {
+        serde_json::from_slice::<WireStatus>(&reply.body)
+            .ok()
+            .filter(|w| matches!(w.code, None | Some(0)) || w.code == Some(reply.http))
+    };
+    let reason = wire.and_then(|w| w.reason).unwrap_or_default();
+    match reply.http {
+        409 => {
+            return Err(K8xError::K8s {
+                code: K8sErrorCode::Conflict,
+                reason: status_reason_token(&reason)
+                    .map_or_else(|| format!("http {}", reply.http), str::to_owned),
+                hint: OBJECT_CHANGED_HINT.to_owned(),
+            });
+        }
+        422 => {
+            return Err(K8xError::K8s {
+                code: K8sErrorCode::Unknown,
+                reason: "Invalid".to_owned(),
+                hint: "the API server rejected the request as invalid — review the object and retry"
+                    .to_owned(),
+            });
+        }
+        _ => {}
+    }
+    let status = kube::core::Status {
+        status: Some(kube::core::response::StatusSummary::Failure),
+        code: reply.http,
+        message: String::new(),
+        metadata: None,
+        reason,
+        details: None,
+    };
+    Err(map_kube_error(
+        &kube::Error::Api(Box::new(status)),
+        verb,
+        &target.resource,
+        target.namespace.as_deref(),
+    ))
+}
+
+/// POST one SelfSubjectAccessReview and read `status.allowed` through a
+/// capped body read (like `fetch_capped` — never `Client::request`/typed
+/// `Api::create`, which are uncapped and log bodies on decode errors).
+/// `None` = the review could not be evaluated (any failure) ⇒ the caller
+/// fails open. The SSAR `reason`/`evaluationError` fields are drained, never
+/// read into a String. The body is built with `serde_json` (never string
+/// concat).
+async fn ssar_allowed(
+    client: &kube::Client,
+    target: &ResourceRef,
+    verb: &str,
+    subresource: Option<&str>,
+) -> Option<bool> {
+    let mut attrs = serde_json::Map::new();
+    attrs.insert("namespace".to_owned(), json!(target.namespace.as_deref()?));
+    attrs.insert("verb".to_owned(), json!(verb));
+    if !target.group.is_empty() {
+        attrs.insert("group".to_owned(), json!(target.group));
+    }
+    attrs.insert("resource".to_owned(), json!(target.resource));
+    if let Some(sub) = subresource {
+        attrs.insert("subresource".to_owned(), json!(sub));
+    }
+    attrs.insert("name".to_owned(), json!(target.name));
+    let body = json!({
+        "apiVersion": "authorization.k8s.io/v1",
+        "kind": "SelfSubjectAccessReview",
+        "spec": { "resourceAttributes": Value::Object(attrs) }
+    });
+    let bytes = serde_json::to_vec(&body).ok()?;
+    let req = kube::core::Request::new(SSAR_PATH)
+        .create(&PostParams::default(), bytes)
+        .ok()?;
+    let res = client.send(req.map(kube::client::Body::from)).await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let mut body = res.into_body();
+    let limit = MAX_SSAR_RESPONSE_BYTES.saturating_add(1);
+    let mut buf: Vec<u8> = Vec::new();
+    while buf.len() < limit {
+        // `None` = end of body (the server may close the connection) — keep
+        // what was read, exactly like `fetch_capped`.
+        let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await else {
+            break;
+        };
+        match frame {
+            Ok(frame) => {
+                if let Ok(data) = frame.into_data() {
+                    let take = data.len().min(limit - buf.len());
+                    buf.extend_from_slice(&data[..take]);
+                }
+            }
+            Err(_) => return None,
+        }
+    }
+    drop(body);
+    if buf.len() > MAX_SSAR_RESPONSE_BYTES {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct WireSsar {
+        #[serde(default)]
+        status: Option<WireSsarStatus>,
+    }
+    #[derive(Deserialize)]
+    struct WireSsarStatus {
+        #[serde(default)]
+        allowed: Option<bool>,
+    }
+    serde_json::from_slice::<WireSsar>(&buf).ok()?.status?.allowed
+}
+
+/// Narrow decode of the prepare GET: ONLY `kind`,
+/// `metadata.{uid, deletionTimestamp, ownerReferences[controller==true]}` and
+/// `spec.{replicas, paused}` are read — everything else (Secret `data`,
+/// annotations, env, …) is drained by serde, never held as a String.
+/// Missing `uid` ⇒ `invalid response`.
+fn narrow_decode(bytes: &[u8]) -> Result<NarrowObject, K8xError> {
+    #[derive(Deserialize)]
+    struct WireObject {
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        metadata: Option<WireMeta>,
+        #[serde(default)]
+        spec: Option<WireSpec>,
+    }
+    #[derive(Deserialize)]
+    struct WireMeta {
+        #[serde(default)]
+        uid: Option<String>,
+        #[serde(default, rename = "deletionTimestamp")]
+        deletion_timestamp: Option<String>,
+        #[serde(default, rename = "ownerReferences")]
+        owner_references: Vec<WireOwner>,
+    }
+    #[derive(Deserialize)]
+    struct WireOwner {
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        controller: Option<bool>,
+    }
+    #[derive(Deserialize)]
+    struct WireSpec {
+        #[serde(default)]
+        replicas: Option<u32>,
+        #[serde(default)]
+        paused: Option<bool>,
+    }
+    let wire: WireObject = serde_json::from_slice(bytes).map_err(|_| invalid_response())?;
+    let meta = wire.metadata.ok_or_else(invalid_response)?;
+    let uid = meta.uid.filter(|u| !u.is_empty()).ok_or_else(invalid_response)?;
+    let controller = meta
+        .owner_references
+        .iter()
+        .find(|o| o.controller == Some(true))
+        .and_then(|o| {
+            let kind = o.kind.as_deref().unwrap_or_default();
+            let name = o.name.as_deref().unwrap_or_default();
+            if kind.is_empty() || name.is_empty() {
+                return None;
+            }
+            Some(OwnerSummary {
+                kind: sanitize_capped(kind, MAX_OWNER_KIND_CHARS),
+                name: sanitize_capped(name, MAX_OWNER_NAME_CHARS),
+            })
+        });
+    Ok(NarrowObject {
+        kind: sanitize_capped(wire.kind.as_deref().unwrap_or_default(), MAX_OWNER_KIND_CHARS),
+        uid,
+        terminating: meta.deletion_timestamp.is_some(),
+        controller,
+        replicas: wire.spec.as_ref().and_then(|s| s.replicas),
+        paused: wire.spec.as_ref().and_then(|s| s.paused).unwrap_or(false),
+    })
+}
+
+/// The only object fields `prepare` ever reads (see [`narrow_decode`]).
+struct NarrowObject {
+    kind: String,
+    uid: String,
+    terminating: bool,
+    controller: Option<OwnerSummary>,
+    replicas: Option<u32>,
+    paused: bool,
+}
+
+/// Map a [`fetch_capped`] failure of the prepare GET (static reasons only).
+fn get_fetch_error(err: FetchError, target: &ResourceRef) -> K8xError {
+    match err {
+        FetchError::Kube(e) => map_kube_error(&e, "get", &target.resource, target.namespace.as_deref()),
+        FetchError::TooLarge => response_too_large("object", MAX_MUTATION_GET_BYTES),
+        FetchError::Read => invalid_response(),
+    }
+}
+
+/// Cluster-scoped targets support no mutation action. The message names both
+/// `namespace` (the missing field) and `action` (pinned by the force-delete
+/// refusal test, which reaches this check with a namespace-less pod).
+fn namespace_required() -> K8xError {
+    K8xError::IpcValidation(
+        "`namespace` is required for every mutation action — cluster-scoped objects are not supported"
+            .to_owned(),
+    )
+}
+
+/// The window reloaded or the cluster connection closed/was replaced while a
+/// prepare was in flight — no ticket is issued (static text, no input echo).
+fn connection_changed() -> K8xError {
+    K8xError::IpcValidation("cluster connection changed — review again".to_owned())
+}
+
+/// ONE static message for every unknown / foreign / expired confirmation.
+fn unknown_confirm() -> K8xError {
+    K8xError::IpcValidation("unknown or expired confirmation — review again".to_owned())
+}
+
+/// Boundary check for the untrusted `confirmId` argument (non-blank,
+/// ≤ [`MAX_CONFIRM_ID_LEN`] chars).
+fn validate_confirm_id(confirm_id: &str) -> Result<(), K8xError> {
+    if confirm_id.trim().is_empty() {
+        return Err(K8xError::IpcValidation(
+            "`confirmId` must not be empty — review the mutation first and use its confirmation".to_owned(),
+        ));
+    }
+    if confirm_id.chars().count() > MAX_CONFIRM_ID_LEN {
+        return Err(K8xError::IpcValidation(format!(
+            "`confirmId` is too long (max {MAX_CONFIRM_ID_LEN} chars) — review the mutation first and use its confirmation"
+        )));
+    }
+    Ok(())
+}
+
+fn invalid_response() -> K8xError {
+    K8xError::K8s {
+        code: K8sErrorCode::Unknown,
+        reason: "invalid response".to_owned(),
+        hint: "the API server returned an unreadable response — retry; if it persists, \
+               compare with `kubectl get` and check the server version"
+            .to_owned(),
+    }
 }
