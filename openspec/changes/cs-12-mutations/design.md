@@ -10,6 +10,10 @@
 > static 409/422/403); CS-11 (SSAR preflight, fail-open); CS-08a D5 (`Delete`/`Backspace` never act on a row).
 > kube-core 5.0.0 `Request::delete` (body = `DeleteParams` JSON, query empty) read 2026-11-15.
 > Everything under "Frozen" is pinned by the committed acceptance tests.
+>
+> **Ruling 2026-11-15 (maintainer, DECISIONS #40):** typed confirmation is the literal word `delete`, not the object
+> name (skippable by an option); scale (incl. 0) and restart need Confirm only; pod **force delete** (grace 0) is in
+> scope and always needs the typed phrase `force delete`. D3, D6, §3.1, §4, §5, T4 and §8 below carry the ruling.
 
 - Zone: **B** (12-1) + **C** (12-2). **No Zone A code** (§0). Spec-owner doc follow-ups only.
 - Implementer: 12-1 → OpenCode (cheap model) on the frozen interfaces, escalate to Claude Sonnet after 2 CI
@@ -57,8 +61,11 @@ host UI confirms would couple the UI to a deferred crate. `client.rs`, `auth/*`,
   `{propagationPolicy:"Background", preconditions:{uid:<uid from the GET>}}` (+ `dryRun:["All"]` on the dry-run only —
   kube-core puts `DeleteParams` in the body). The **uid precondition** guarantees the user deletes the object they
   reviewed, not a same-name object recreated meanwhile (StatefulSet pods, GitOps) ⇒ 409. Grace period = the object's
-  default. **Force delete (grace 0) is out of scope** (stuck-terminating pods = follow-up with its own double confirm).
-  Background = kubectl's default cascade. Secrets may be deleted; their GET is narrow-decoded (values never read).
+  default. **Force delete (ruling 2026-11-15): pods only** (`v1/pods`) — `MutationAction::ForceDelete`, the same
+  request plus `gracePeriodSeconds: 0` (uid precondition and Background propagation kept), dry-run first like every
+  action. A non-pod force is refused statically (`IpcValidation` naming `action`, zero requests). The ticket stores
+  the exact body, so the force flag is bound to it: execute carries no action, a normal-delete ticket can never be
+  sent as force (nor the reverse). Background = kubectl's default cascade. Secrets may be deleted; their GET is narrow-decoded (values never read).
 - **D4 — Scale.** Only `apps/v1` `deployments | statefulsets | replicasets` (`SCALABLE`). `PATCH <collection>/<name>/scale
   ?[dryRun=All&]fieldManager=k8x`, `application/merge-patch+json`, body exactly `{"spec":{"replicas":N}}` — what
   `kubectl scale` sends. `0 ≤ N ≤ 1000` (`MAX_SCALE_REPLICAS`, fat-finger guard — Q4). No `resourceVersion`
@@ -75,13 +82,16 @@ host UI confirms would couple the UI to a deferred crate. `client.rs`, `auth/*`,
   The timestamp is taken once in `prepare` (`k8s_openapi::jiff::Timestamp::now()`, formatted `%Y-%m-%dT%H:%M:%SZ`) and
   stored in the ticket, so execute sends byte-for-byte the reviewed body. A **paused Deployment** (`spec.paused`) is
   refused after the GET (static error naming "paused", no dry-run) — kubectl refuses too.
-- **D6 — Typed-name confirmation (ui-shell D5, adjusted — Q1).** Delete **always** requires typing the object name
-  (exact, case-sensitive); scale **to 0** also requires it (it stops every pod). Scale to N > 0 and restart use a plain
-  Confirm (no typed name) after the dry-run summary. ui-shell §177/§279 literally asks typed name for all three; the
-  lighter rule for non-destructive scale/restart is a policy change ⇒ maintainer Q1. **No "production-like" context
-  pattern**: a name regex would need a setting (CS-07, not built) and DECISIONS #37 declined a prod-only confirm for
-  exec; the delete rule is uniform for every context instead. The dialog always shows context, namespace and
-  kind/name as text (UXR-1) — that is the cluster-confusion control.
+- **D6 — Typed confirmation (ui-shell D5, ruled 2026-11-15, DECISIONS #40).** The typed text is the **literal
+  word**, not the object name: **delete** (any namespaced resource) requires exactly `delete`; **force delete** (pods)
+  requires exactly `force delete`; **scale (including 0) and restart** need only pressing Confirm after the dry-run
+  summary (maintainer: "tất cả chỉ gõ delete, có option cho phép chỉ cần bấm confirm"; "đúng force luôn bắt gõ").
+  Comparison is exact, case-sensitive, untrimmed. **Skip option:** a flag `typedDeleteConfirm` (default `true`;
+  prop of `MutationDialog`, constant `true` threaded from App until CS-07 wires the setting `confirm.typedDelete`)
+  lets plain delete need Confirm only; it **never** applies to force delete. **No "production-like" context
+  pattern** (no special handling of prod contexts; a name regex would need a setting and DECISIONS #37 declined a
+  prod-only confirm for exec). The dialog always shows context, namespace and kind/name as text (UXR-1) — that is the
+  cluster-confusion control now that the typed text no longer repeats the name.
 - **D7 — No direct keys; menu entries only.** Destructive actions never get a key (ui-shell D5/§279, CS-08a `rowKeys`:
   `Delete`/`Backspace` ⇒ null). The palette cannot host them (it lists only commands without required args). Entry
   points: `ResourceActions` buttons in the **pod Inspector** header (pods: Delete…) and in the **generic
@@ -147,8 +157,8 @@ pub const SCALABLE: [(&str, &str, &str); 3];     // apps/v1 deployments, statefu
 pub const RESTARTABLE: [(&str, &str, &str); 3];  // apps/v1 deployments, statefulsets, daemonsets
 
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
-pub enum MutationAction { Delete, Scale { replicas: u32 }, Restart }   // {"type":"scale","replicas":3}
-pub enum MutationKind { Delete, Scale, Restart }                        // camelCase; MutationAction::kind()
+pub enum MutationAction { Delete, ForceDelete, Scale { replicas: u32 }, Restart }   // {"type":"scale","replicas":3} | {"type":"forceDelete"}
+pub enum MutationKind { Delete, Scale, Restart }                        // camelCase; MutationAction::kind() (ForceDelete ⇒ Delete)
 pub enum Access { Allowed, Denied, Unknown, NotApplicable }             // "allowed" | … | "notApplicable"
 pub struct MutationAccess { pub delete: Access, pub scale: Access, pub restart: Access }
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -163,6 +173,7 @@ pub struct MutationDone { pub action: MutationAction, pub namespace: String, pub
 pub struct MutationLimits { pub confirms_per_window: usize, pub confirms_total: usize, pub confirm_ttl: Duration } // Default = consts
 
 pub fn supports(target: &ResourceRef, kind: MutationKind) -> bool;
+pub fn supports_force_delete(target: &ResourceRef) -> bool;   // namespaced core v1 pods only
 pub async fn mutation_access(conn: &ClusterConnection, target: &ResourceRef, timeout: Duration)
     -> Result<MutationAccess, K8xError>;                 // Err only on validation (zero requests)
 pub struct MutationSession { /* private */ }             // Debug (never bodies), Default
@@ -188,9 +199,10 @@ Rules (all pinned unless marked):
 | Topic | Rule |
 |---|---|
 | `supports` | delete: `namespace.is_some()`; scale: `(group, version, resource) ∈ SCALABLE` && namespaced; restart: `∈ RESTARTABLE` && namespaced. Lookalikes (`extensions/v1beta1`, `apps/v1beta2`) ⇒ delete only. |
-| Validation | `validate()` order: `clusterId` non-blank ≤ 253 chars → `target.validate()` (CS-09 T1, names the field) → `namespace` present (message names `namespace`) → `supports` (names `action`) → scale `replicas ≤ MAX_SCALE_REPLICAS` (names `replicas`). `prepare` also requires `owner.cluster_id == request.cluster_id` (names `clusterId`). Zero requests on any refusal. |
+| Validation | `validate()` order: `clusterId` non-blank ≤ 253 chars → `target.validate()` (CS-09 T1, names the field) → `namespace` present (message names `namespace`) → `supports` (names `action`) → `ForceDelete` ⇒ `supports_force_delete` (names `action`) → scale `replicas ≤ MAX_SCALE_REPLICAS` (names `replicas`). `prepare` also requires `owner.cluster_id == request.cluster_id` (names `clusterId`). Zero requests on any refusal. |
 | Access | Validation as above (cluster-scoped ⇒ `IpcValidation` naming `namespace`); per applicable action one `POST /apis/authorization.k8s.io/v1/selfsubjectaccessreviews` with `spec.resourceAttributes {namespace, verb, group, resource, subresource?, name}` (core: group `""`/absent; delete/restart: no subresource; scale: `subresource: "scale"`); capped read (`MAX_SSAR_RESPONSE_BYTES`); narrow decode of `status.allowed` only (`reason`/`evaluationError` drained); not applicable ⇒ `NotApplicable`, no request; the whole check bounded by `timeout` (on timeout every pending review is `Unknown`). Body built with `serde_json` (never string concat). |
 | GET | ONE `discovery::fetch_capped(.., CappedGet::Get(name), None, MAX_MUTATION_GET_BYTES)`; narrow decode: `kind`, `metadata.{uid, deletionTimestamp, ownerReferences[controller==true] (kind,name)}`, `spec.{replicas, paused}` — nothing else becomes a String (Secret data is drained). Missing `uid` ⇒ `invalid response`. `kind`/owner sanitized + capped (`sanitize_capped`). |
+| Force delete | `ForceDelete` = the delete request of D3 with `gracePeriodSeconds: 0` added to `DeleteOptions` (dry-run body and real body identical apart from `dryRun`); normal `Delete` never carries `gracePeriodSeconds`. Pods only; the ticket holds the exact body (execute has no action ⇒ no upgrade/downgrade); `MutationDone.action` echoes `forceDelete`. |
 | Dry-run / execute requests | As D3/D4/D5. Built with `kube::core::Request` (or `http::Request`) and sent with `Client::send`; bodies read by a private capped reader (2xx ≤ 4 MiB drained and discarded; 4xx/5xx ≤ 64 KiB, `reason` token only). Queries exactly `dryRun=All&fieldManager=k8x` / `fieldManager=k8x` for PATCH (strip kube-core's `?&` artifact like CS-09); DELETE: dry-run in the body (`dryRun:["All"]`), never in the query of the real call. Never `Client::request`, typed `Api::delete/patch`, `kubectl`. |
 | Errors | 409 ⇒ `K8s{Conflict, reason token, hint: OBJECT_CHANGED_HINT}`; 422 ⇒ `K8s{Unknown, "Invalid", static hint}`; other API errors ⇒ `map_kube_error` on a rebuilt `Status` with an EMPTY message (verb `delete`/`patch` for the dry-run/execute, `get` for the GET; hint names verb, resource, namespace); over-cap GET ⇒ `response too large` (no dry-run); timeout ⇒ `K8s{Unknown,"timeout"}`; paused ⇒ `IpcValidation` containing "paused". No ticket on any error. |
 | Tickets | `c-<n>`; refusal message for unknown/foreign/expired = ONE static `IpcValidation` containing "confirm" (e.g. "unknown or expired confirmation — review again"); blank / > 64 chars id ⇒ `IpcValidation` naming `confirmId`. `expires_in_secs` = TTL at issue. |
@@ -220,11 +232,12 @@ Types from bindings (`MutationAccess`, `MutationAction`, `MutationDone`, `Mutati
 |---|---|
 | `targetFromGvr(gvr, ns, name)` | `v/r` (core) or `g/v/r` → ref; other segment counts / empty segment → `null` |
 | `actionsFor(target)` | mirrors `supports` (order delete, scale, restart; cluster-scoped → `[]`) |
-| `requiresTypedName(action)` | delete → true; scale 0 → true; scale > 0, restart → false |
-| `planSummary(plan, ctx)` | `Delete <Kind> <name> in namespace <ns> on context <ctx>`; `Scale … on context <ctx> from <cur> to <n> replicas` (cur null → `… to <n> replicas`); `Restart <Kind> <name> in namespace <ns> on context <ctx>` |
-| `blastRadius(plan)` | in order when applicable: `Already being deleted`; delete+controller → `Managed by <Kind> <name> — it may be recreated`; delete+kind≠Pod → `Objects it owns are deleted too (background cascade)`; scale 0 → `Scaling to 0 stops every pod`; restart → `Pods are replaced one by one according to the rollout strategy` |
+| `requiredPhrase(action, typedDeleteConfirm = true)` | delete → `"delete"` (`null` when `typedDeleteConfirm` is false); forceDelete → `"force delete"` always (the option never applies); scale (any N incl. 0), restart → `null`. Constants `CONFIRM_PHRASE_DELETE`, `CONFIRM_PHRASE_FORCE` |
+| `supportsForceDelete(target)` | namespaced `v1/pods` only (mirrors the backend) |
+| `planSummary(plan, ctx)` | `Delete <Kind> <name> in namespace <ns> on context <ctx>`; `Force delete <Kind> <name> in namespace <ns> on context <ctx>`; `Scale … on context <ctx> from <cur> to <n> replicas` (cur null → `… to <n> replicas`); `Restart <Kind> <name> in namespace <ns> on context <ctx>` |
+| `blastRadius(plan)` | in order when applicable: `Already being deleted`; delete/forceDelete+controller → `Managed by <Kind> <name> — it may be recreated`; delete (not force)+kind≠Pod → `Objects it owns are deleted too (background cascade)`; forceDelete → `Grace period 0: the pod is removed immediately, without a clean shutdown`; scale 0 → `Scaling to 0 stops every pod`; restart → `Pods are replaced one by one according to the rollout strategy` |
 | `accessReason(kind, target)` | `Not allowed: RBAC denies <delete <res> \| patch <res>/scale \| patch <res>> in namespace <ns>` |
-| `doneText(done)` | `Deleted` / `Scaled` / `Restart requested` |
+| `doneText(done)` | `Deleted` (delete and forceDelete) / `Scaled` / `Restart requested` |
 | `mutationAccess`, `prepareMutation`, `executeMutation` | exact args `(clusterId, target)` / `{clusterId,target,action}` / `{clusterId,confirmId}`; typed `IpcError` rethrown verbatim; mock mode: access = `allowed` per `actionsFor` else `notApplicable`; prepare/execute reject `{kind:"invalid", message: MUTATION_NEEDS_DESKTOP}`; no IPC in mock mode |
 
 ### 4.2 Registry (frozen-contract evolution, planner edits)
@@ -234,7 +247,7 @@ descriptors; **no keybinding** (cheat sheet unchanged).
 
 ### 4.3 `ui/src/components/mutation/MutationDialog.tsx` — pinned by `MutationDialog.test.tsx`
 
-Props `{clusterId, contextName, target, kind, prepare?, execute?, onClose, onDone?}` (defaults = the adapter).
+Props `{clusterId, contextName, target, kind, typedDeleteConfirm?, prepare?, execute?, onClose, onDone?}` (defaults = the adapter; `typedDeleteConfirm` default `true`).
 
 | Element | Id | Behaviour |
 |---|---|---|
@@ -242,8 +255,9 @@ Props `{clusterId, contextName, target, kind, prepare?, execute?, onClose, onDon
 | summary | `mutation-summary` | `planSummary(plan, contextName)` as text (cluster strings never HTML) |
 | blast radius | `mutation-blast` | one item per `blastRadius(plan)` line |
 | replicas (scale) | `mutation-replicas` + `mutation-review` | Review disabled unless an integer 0..1000; prepare only on Review |
-| typed name | `mutation-confirm-name` | only when `requiresTypedName`; exact, case-sensitive, no trim |
-| confirm | `mutation-confirm` | disabled until the typed name matches; one `execute({clusterId, confirmId})` (double click ignored) |
+| typed phrase | `mutation-confirm-phrase` | only when `requiredPhrase(action, typedDeleteConfirm)` is non-null; label `Type delete to confirm` / `Type force delete to confirm` (accessible label, pinned); exact, case-sensitive, no trim |
+| force (pods, kind delete) | `mutation-force` | checkbox "Force delete (grace period 0)", unchecked by default, only for `supportsForceDelete(target)`; toggling runs a NEW prepare (`forceDelete` / `delete`, new confirm id, dry-run first), Confirm disabled meanwhile; the typed field resets to the new phrase |
+| confirm | `mutation-confirm` | disabled until the required phrase matches (none ⇒ enabled once the plan is ready); executes the CURRENT plan's ticket once `execute({clusterId, confirmId})` (double click ignored) |
 | cancel | `mutation-cancel` | `onClose`, no execute |
 | status | `mutation-status` | `role="status"`, `doneText`; then `onDone(done)` |
 | error | `mutation-error` | `role="alert"`, `errorText(IpcError)`; prepare error ⇒ no confirm; execute error ⇒ confirm gone/disabled + `mutation-retry` "Review again" (new prepare) |
@@ -273,14 +287,14 @@ Props `{clusterId, target, checkAccess?, onAction}`. Buttons `resource-action-<k
 
 | File | Tests | Red on stubs |
 |---|---|---|
-| `crates/k8x-kube/tests/mutation.rs` | 22 (19 unit/fake-API + 3 `e2e_kind_mutation_*`) | 18 fail; `frozen_constants_and_wire_shapes` passes (frozen in stub); e2e skip without `K8X_E2E` |
-| `ui/src/lib/mutation/mutation.test.ts` | 7 | 7 fail |
-| `ui/src/components/mutation/MutationDialog.test.tsx` | 7 | 7 fail |
+| `crates/k8x-kube/tests/mutation.rs` | 26 (23 unit/fake-API incl. 4 force-delete + 3 `e2e_kind_mutation_*`) | 22 fail; `frozen_constants_and_wire_shapes` passes (frozen in stub); e2e skip without `K8X_E2E` |
+| `ui/src/lib/mutation/mutation.test.ts` | 9 (typed phrases, force matrix evolved/added) | 9 fail |
+| `ui/src/components/mutation/MutationDialog.test.tsx` | 11 (4 new: skip option, force flow, force toggle back, force vs skip + non-pod) | 11 fail |
 | `ui/src/components/mutation/ResourceActions.test.tsx` | 4 | 3 fail (cluster-scoped renders nothing — passes on the stub by design) |
 | `ui/src/lib/commands/registry.test.ts` (1 new + 2 evolved), `registry.goto.test.ts` (1 evolved) | 4 | 4 fail |
 | `ui/src/App.mutation.test.tsx` | 2 | 2 fail |
 
-Total **46** (Rust 22, UI 24). Verified 2026-11-15 on `86ecdc6`: `cargo nextest -p k8x-kube -E 'binary(mutation)'`
+Total **56** (Rust 26, UI 30) after the 2026-11-15 ruling (original 46 verified below on `86ecdc6`; ruling commit: Rust 22 fail / 4 pass, UI 25 fail in the 4 mutation files + 1 pass by design): `cargo nextest -p k8x-kube -E 'binary(mutation)'`
 18 fail / 4 pass (frozen + 3 e2e skip); rest of k8x-kube 481/481; `pnpm -C ui test --run` all suites: exactly these
 23 fail (1457 pass); `tsc`, `eslint`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`
 clean; `BASE_REF=0431968 just guard`: changed=21, zoneA=0, zoneB=6, test-integrity OK. Test support: `tests/support/mod.rs` route keys may be `"<METHOD> <path>?<query>"`
@@ -308,7 +322,7 @@ is wrong — the assertions stay).
 | T1 | IPC `ResourceRef` / requests | untrusted webview | path injection, cluster-scoped blast radius, context smuggling | CS-09 `validate` before any request; namespaced only; `supports` allow-lists; `deny_unknown_fields` on requests; connection by `clusterId` from window state |
 | T2 | Cluster choice | window state | mutating a cluster the user does not see; agent hopping (#34) | `state.connections[clusterId]`; tickets bound to window + cluster + connection `ptr_eq` + epochs; dialog shows context/namespace/kind/name; commands `agentAllowed:false`; no MCP/ACP path (A1) |
 | T3 | Confirm integrity | user intent | executing something other than what was reviewed; replay; stale object | single-use ticket holding the exact request; execute has no target/action/params; TTL 120 s; uid precondition (delete); restart timestamp fixed at prepare |
-| T4 | Destructive misclick | user | delete/scale-to-0 by accident | no keys; typed name for delete + scale 0; dry-run before Confirm; blast-radius lines |
+| T4 | Destructive misclick | user | delete/force delete by accident | no keys; typed `delete` (skippable by option) / typed `force delete` (never skippable); scale/restart Confirm only (ruling); dry-run before Confirm; blast-radius lines; force is pods-only and a separate checkbox |
 | T5 | Exhaustion | API server / webview | huge objects, ticket hoarding, slow SSAR | 4 MiB GET cap (narrow decode), 4 MiB/64 KiB response caps, 64 KiB SSAR cap, timeouts, 4/16 tickets |
 | T6 | Errors / logs | — | echo of server `message`, Secret values in GET | static/token errors (MARKER tests); narrow decode never reads Secret data; no body logging |
 | T7 | RBAC display | API server | misleading "allowed" | SSAR is display-only (fail-open documented); the dry-run is authorized by the API server before Confirm |
@@ -323,16 +337,19 @@ explicit agent-exclusion allowlist. **R6** no persisted audit (D10).
 
 - EVD-cs-12-1: `just it "-E 'test(e2e_kind_mutation)'"` log — mandatory.
 - EVD-cs-12-2: `just check` + `just ui-check` + `just guard` logs — mandatory.
-- EVD-cs-12-3: GUI video ≤ 90 s (inspector Delete… typed name → terminating; deployment Scale… 1→2; Restart…;
+- EVD-cs-12-3: GUI video ≤ 90 s (inspector Delete… typed `delete` → terminating; Force delete checkbox → `force delete`; deployment Scale… 1→2; Restart…;
   denied button with reason) — `deferred (pre-demo)` per DECISIONS #32.
 
 ## 8. Open questions
 
-- **Q1 (maintainer — policy):** ui-shell D5 says typed name + blast radius + dry-run for delete/scale/restart. This
-  design requires the typed name for **delete and scale-to-0 only**; scale > 0 and restart get a plain Confirm after
-  the dry-run summary. OK? (If no: `requiresTypedName` returns true for all — one pinned line + 2 dialog assertions.)
-  No "production-like" context pattern (needs CS-07 settings; #37 precedent) — OK?
-- **Q2 (maintainer):** force delete (grace 0) and bulk delete stay out of scope for P1 — OK?
+- **Q1 — RESOLVED 2026-11-15 (maintainer, DECISIONS #40):** typed confirmation is the literal word `delete` (any
+  namespaced resource), not the object name; scale (incl. to 0) and restart need only Confirm after the dry-run; no
+  "production-like" context handling. Option `typedDeleteConfirm` (default true) lets plain delete need Confirm only
+  (CS-12 prop, CS-07 setting `confirm.typedDelete`). Quotes: "tất cả chỉ gõ delete, có option cho phép chỉ cần bấm
+  confirm".
+- **Q2 — RESOLVED 2026-11-15 (maintainer):** **force delete is in scope — pods only**, `gracePeriodSeconds: 0` (+ uid
+  precondition, Background), ALWAYS typing exactly `force delete` (the skip option never applies; "cho phép force
+  delete pod nhưng cần gõ đủ force delete"; "đúng force luôn bắt gõ"). **Bulk delete stays out of scope for P1.**
 - **Q3 (maintainer):** no persisted audit of mutations until `k8x-store` exists (in-memory registry audit + tracing
   only) — OK, or should CS-12 wait for an audit slice?
 - **Q4 (maintainer):** caps — confirm TTL 120 s, 4/window, 16/process; `MAX_SCALE_REPLICAS = 1000`.

@@ -1110,9 +1110,10 @@ export type MutationAccess = {
 
 /**
  *  What to do with the target. Untrusted (IPC). Wire:
- *  `{"type":"delete"}` | `{"type":"scale","replicas":N}` | `{"type":"restart"}`.
+ *  `{"type":"delete"}` | `{"type":"forceDelete"}` (pods only, grace period 0) |
+ *  `{"type":"scale","replicas":N}` | `{"type":"restart"}`.
  */
-export type MutationAction = { type: "delete" } | { type: "scale"; replicas: number } | { type: "restart" };
+export type MutationAction = { type: "delete" } | { type: "forceDelete" } | { type: "scale"; replicas: number } | { type: "restart" };
 
 /**  Result of a successful `execute`. */
 export type MutationDone = {

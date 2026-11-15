@@ -10,8 +10,18 @@
  *     user enters a replica count (0..MAX_SCALE_REPLICAS) and presses Review;
  *   - the dialog shows `planSummary(plan, contextName)` (context, namespace,
  *     kind/name as TEXT) and every `blastRadius(plan)` line;
- *   - `requiresTypedName(action)` ⇒ Confirm stays disabled until the typed
- *     text equals the object name exactly (case-sensitive, no trimming);
+ *   - `requiredPhrase(action, typedDeleteConfirm)` non-null ⇒ the field
+ *     `mutation-confirm-phrase` (label `Type <phrase> to confirm`) is shown and
+ *     Confirm stays disabled until the typed text equals the phrase exactly
+ *     (case-sensitive, no trimming); `null` ⇒ no field, Confirm only (after
+ *     the dry-run). `typedDeleteConfirm` (default true; CS-07 wires the
+ *     setting `confirm.typedDelete`) false ⇒ delete needs Confirm only;
+ *   - pods (`supportsForceDelete`) with kind "delete": checkbox
+ *     `mutation-force` ("Force delete (grace period 0)"); checking/unchecking
+ *     runs a NEW prepare with `forceDelete` / `delete` (dry-run first, new
+ *     confirm id), Confirm disabled meanwhile; force always needs the phrase
+ *     `force delete`, whatever `typedDeleteConfirm` says; no checkbox for
+ *     other targets or kinds;
  *   - Confirm calls `execute({ clusterId, confirmId })` exactly once (double
  *     clicks ignored); a successful execute shows `doneText` and calls
  *     `onDone`; an execute error shows the alert and offers "Review again"
@@ -30,6 +40,8 @@ export type MutationDialogProps = {
   contextName: string;
   target: ResourceRef;
   kind: MutationKind;
+  /** Delete needs the typed word `delete` (default true). Never affects force delete. */
+  typedDeleteConfirm?: boolean;
   prepare?: typeof prepareMutation;
   execute?: typeof executeMutation;
   onClose: () => void;

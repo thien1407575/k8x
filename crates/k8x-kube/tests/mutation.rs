@@ -20,7 +20,7 @@ use k8x_kube::mutation::{
     FIELD_MANAGER, MAX_CONFIRM_ID_LEN, MAX_MUTATION_GET_BYTES, MAX_SCALE_REPLICAS, MAX_SSAR_RESPONSE_BYTES,
     MUTATION_TIMEOUT, MutationAccess, MutationAction, MutationDone, MutationExecuteRequest, MutationKind,
     MutationLimits, MutationPlan, MutationPrepareRequest, MutationSession, OBJECT_CHANGED_HINT, OwnerSummary,
-    RESTARTABLE, RESTARTED_AT_ANNOTATION, SCALABLE, mutation_access, supports,
+    RESTARTABLE, RESTARTED_AT_ANNOTATION, SCALABLE, mutation_access, supports, supports_force_delete,
 };
 use serde_json::{Value, json};
 use support::{Fake, Reply, conn_for, e2e, fake_api, json_reply, raw_reply, status_reply};
@@ -750,6 +750,121 @@ async fn secret_delete_never_reads_values() {
     let body = body_json(&fake.seen()[1]);
     assert_no_marker(&body.to_string());
     assert_eq!(body["preconditions"]["uid"], "s-uid");
+}
+
+// ---------------------------------------------------------------------------
+// Force delete (maintainer ruling 2026-11-15): pods only, grace period 0
+// ---------------------------------------------------------------------------
+
+#[test]
+fn force_delete_wire_kind_and_pods_only_matrix() {
+    assert_eq!(
+        serde_json::to_value(MutationAction::ForceDelete).unwrap(),
+        json!({"type": "forceDelete"})
+    );
+    let back: MutationAction = serde_json::from_value(json!({"type": "forceDelete"})).unwrap();
+    assert_eq!(back, MutationAction::ForceDelete);
+    assert_eq!(MutationAction::ForceDelete.kind(), MutationKind::Delete);
+    assert_ne!(MutationAction::ForceDelete, MutationAction::Delete);
+    assert!(supports_force_delete(&pod_ref()));
+    for not_pod in [
+        deploy_ref(),
+        gvr("", "v1", "configmaps", Some("shop"), "cm"),
+        gvr("", "v1", "secrets", Some("shop"), "db"),
+        gvr("example.com", "v1", "pods", Some("shop"), "lookalike"),
+        gvr("", "v1beta1", "pods", Some("shop"), "lookalike"),
+        gvr("", "v1", "pods", None, "web-0"),
+        gvr("", "v1", "nodes", None, "n1"),
+    ] {
+        assert!(!supports_force_delete(&not_pod), "{not_pod:?}");
+    }
+    assert!(prep(pod_ref(), MutationAction::ForceDelete).validate().is_ok());
+}
+
+#[tokio::test]
+async fn force_delete_of_a_non_pod_is_refused_before_any_request() {
+    let fake = fake_api(vec![]);
+    let conn = arc_conn(fake.port);
+    let session = MutationSession::new();
+    for target in [
+        deploy_ref(),
+        gvr("", "v1", "configmaps", Some("shop"), "cm"),
+        gvr("", "v1", "pods", None, "web-0"),
+    ] {
+        let req = prep(target, MutationAction::ForceDelete);
+        assert_validation(&req.validate().expect_err("validate must refuse"), "action");
+        let err = session
+            .prepare(&conn, owner("main"), &req, T)
+            .await
+            .expect_err("prepare must refuse");
+        assert_validation(&err, "action");
+    }
+    assert!(fake.seen().is_empty(), "zero requests: {:?}", fake.seen());
+    assert!(session.is_empty());
+}
+
+#[tokio::test]
+async fn prepare_force_delete_dry_runs_grace_zero_with_uid_precondition() {
+    let fake = pod_fake(json_reply("200 OK", &live_pod(false)));
+    let conn = arc_conn(fake.port);
+    let session = MutationSession::new();
+    let plan = prepare_ok(
+        &session,
+        &conn,
+        "main",
+        &prep(pod_ref(), MutationAction::ForceDelete),
+    )
+    .await;
+    assert_eq!(plan.action, MutationAction::ForceDelete);
+    assert_eq!(session.len(), 1);
+    let seen = fake.seen();
+    assert_eq!(seen.len(), 2, "one GET then one dry-run DELETE: {seen:?}");
+    assert_eq!((seen[1].method.as_str(), seen[1].path()), ("DELETE", POD_PATH));
+    let body = body_json(&seen[1]);
+    assert_eq!(body["dryRun"], json!(["All"]), "{body}");
+    assert_eq!(body["gracePeriodSeconds"], json!(0), "{body}");
+    assert_eq!(body["propagationPolicy"], "Background");
+    assert_eq!(body["preconditions"]["uid"], POD_UID);
+}
+
+#[tokio::test]
+async fn the_force_flag_is_bound_to_the_ticket() {
+    let fake = pod_fake(json_reply("200 OK", &live_pod(false)));
+    let conn = arc_conn(fake.port);
+    let session = MutationSession::new();
+    let normal = prepare_ok(&session, &conn, "main", &prep(pod_ref(), MutationAction::Delete)).await;
+    let force = prepare_ok(
+        &session,
+        &conn,
+        "main",
+        &prep(pod_ref(), MutationAction::ForceDelete),
+    )
+    .await;
+    assert_ne!(normal.confirm_id, force.confirm_id);
+    // execute carries only the ticket id: a normal ticket cannot become force.
+    let done = session
+        .execute(&conn, "main", &exec_req(&normal.confirm_id), T)
+        .await
+        .expect("execute normal");
+    assert_eq!(done.action, MutationAction::Delete);
+    let done = session
+        .execute(&conn, "main", &exec_req(&force.confirm_id), T)
+        .await
+        .expect("execute force");
+    assert_eq!(done.action, MutationAction::ForceDelete);
+    let seen = fake.seen();
+    assert_eq!(seen.len(), 6, "2 x (GET + dry-run) then 2 real DELETEs: {seen:?}");
+    let (real_normal, real_force) = (body_json(&seen[4]), body_json(&seen[5]));
+    for real in [&real_normal, &real_force] {
+        assert!(!real.to_string().contains("dryRun\":[\"All"), "{real}");
+        assert_eq!(real["preconditions"]["uid"], POD_UID);
+    }
+    assert!(
+        real_normal.get("gracePeriodSeconds").is_none_or(Value::is_null),
+        "a normal ticket never sends a grace override: {real_normal}"
+    );
+    assert_eq!(real_force["gracePeriodSeconds"], json!(0), "{real_force}");
+    assert!(session.is_empty());
 }
 
 // ---------------------------------------------------------------------------

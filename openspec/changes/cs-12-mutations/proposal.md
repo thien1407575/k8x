@@ -20,14 +20,18 @@ user phải ra terminal `kubectl delete/scale/rollout restart` — mất ngữ c
 - `ui/` (Zone C): lệnh `resource.delete` / `resource.scale` / `resource.restart` (`mutating: true`,
   `agentAllowed: false`, **không có phím tắt**); nút `Delete… / Scale… / Restart…` (disabled + lý do khi RBAC từ
   chối) ở header Inspector pod và toolbar `ResourceTable` cho dòng đang chọn; dialog D5: context + namespace +
-  kind/name dạng text, blast radius, **gõ tên** cho delete và scale về 0.
+  kind/name dạng text, blast radius; xác nhận gõ **chữ `delete`** (có option bỏ gõ), **force delete pod** gõ **`force delete`** (luôn bắt gõ), scale/restart chỉ bấm Confirm (phán quyết 2026-11-15, DECISIONS #40).
 - Tách: **12-1** backend + IPC (Zone B), **12-2** UI (Zone C, sau design gate #28). Không có code Zone A.
 
-## Lệch có chủ đích (chờ maintainer)
+## Lệch có chủ đích (đã được maintainer phán quyết 2026-11-15, DECISIONS #40)
 
-- **Gõ tên chỉ cho delete và scale về 0** (Q1) — ui-shell D5 ghi gõ tên cho cả 3. Scale > 0 / restart dùng Confirm
-  thường sau dry-run. Không có pattern "context giống prod" (cần setting CS-07; tiền lệ #37).
-- **Không force delete, không bulk** (Q2) — selection hiện chỉ 1 dòng; force delete cần double-confirm riêng.
+- **Gõ chữ `delete` (không phải tên object)** cho delete; option `typedDeleteConfirm` (mặc định bật; CS-07 sẽ nối setting
+  `confirm.typedDelete`) cho phép chỉ bấm Confirm. **Scale (kể cả về 0) và restart chỉ bấm Confirm** sau dry-run — lệch ui-shell
+  D5 (gõ tên cho cả 3). Không có xử lý riêng cho context "giống prod".
+- **Force delete pod** (`gracePeriodSeconds: 0`, giữ precondition `uid`) có trong CS-12, **luôn bắt gõ `force delete`** (option bỏ gõ
+  không áp dụng). **Không bulk delete** (selection hiện chỉ 1 dòng).
+- **`mutating: boolean` giữ nguyên, không thêm `risk`** — ui-shell §20.1 từng ghi "CS-12 thêm `risk`"; CS-12 không làm (ghi chú đó
+  được gạch ở ui-shell §20.1).
 - **Không audit lưu đĩa** (Q3) — `k8x-store` (Zone A) chưa có SQLite; chỉ audit in-memory của registry + tracing.
 - **Không CLI-first** — CLI chưa có mô hình window/ticket/confirm; follow-up.
 - **Tên IPC khác ipc-contract §6.3 draft** (`resource_delete`/`workload_*`/`auth_can_i`) vì cần prepare/execute.
@@ -35,6 +39,6 @@ user phải ra terminal `kubectl delete/scale/rollout restart` — mất ngữ c
 
 ## Impact
 
-Zone B + C, không Zone A trong code (12-0 = chỉ doc spec-owner). Không thêm dependency. 46 acceptance test (Rust 22
-gồm 3 e2e kind, UI 24); 3 test frozen đã merge được planner tiến hoá (registry ×2, registry.goto ×1); test
+Zone B + C, không Zone A trong code (12-0 = chỉ doc spec-owner). Không thêm dependency. 56 acceptance test (Rust 26
+gồm 3 e2e kind, UI 30); 3 test frozen đã merge được planner tiến hoá (registry ×2, registry.goto ×1); test
 "no destructive or chord key" giữ nguyên làm guard. Phụ thuộc CS-09 (`ResourceRef`, pattern ticket), CS-11 (SSAR).

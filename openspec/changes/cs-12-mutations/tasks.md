@@ -11,8 +11,8 @@
       scale (incl. scale to 0) and restart, the ResourceActions placement in the Inspector header and the
       ResourceTable toolbar, focus order/return, and the denied/unverified states.
       Claude writes `design-review.md` (`VERDICT: APPROVED` + `Reviewed-Commit`).
-- [ ] Maintainer: Q1 (typed name only for delete + scale-to-0; no prod pattern) — if "typed name for all", the
-      planner updates the pinned lines first (design §8). Q2–Q4 default as designed; non-blocking for 12-1.
+- [x] Maintainer: Q1/Q2 RULED 2026-11-15 (DECISIONS #40) — typed word `delete` (option `typedDeleteConfirm`), pod force
+      delete typed `force delete`, scale/restart Confirm only; Q3/Q4 defaults accepted. Pinned lines/tests already updated.
 
 ## Allowed files — 12-1 (Zone B)
 - `crates/k8x-kube/src/mutation.rs` — stub → implement (design §3.1); private helpers in the same file only
@@ -51,7 +51,7 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 - `docs/vi/design/ipc-contract.md` — §30 `resource_mutation_*` + §6.3 row (D13); ui-shell §181 note.
 - `docs/agent/03-security.md` (Zone A) — "writes only through `mutation.rs` / `manifest.rs` capped senders".
 - `docs/vi/DECISIONS.md` + `docs/agent/` mirror — only if Q1/Q3 change policy.
-- Follow-ups: force delete (double confirm), bulk delete (multi-select), persisted audit (`k8x-store`), read-only
+- Follow-ups: bulk delete (multi-select), CS-07 setting `confirm.typedDelete` wired to the `typedDeleteConfirm` prop, persisted audit (`k8x-store`), read-only
   profile enforcement (after CS-07), CLI `k8x delete/scale/rollout restart`, HPA warning on scale, capped-sender dedupe.
 
 ## Verification
@@ -74,7 +74,7 @@ Already done in the `[red]` commit (do not touch): `crates/k8x-kube/src/lib.rs`,
 
 ## Definition of Done
 - [ ] `feature.md` + `ui-ux.md` (with the D5 mockup) approved (`design-review.md`, SHA bound) before 12-1/12-2 code.
-- [ ] All 46 acceptance tests green (e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
+- [ ] All 56 acceptance tests green (Rust 26 + UI 30; e2e via `just it`); `just check` + `just ui-check` + `just guard` green.
 - [ ] Implementer tests (12-2, required — these paths are not pinned by acceptance tests):
       (a) `ResourceTable` with a selected `apps/v1/deployments` row shows Delete… / Scale… / Restart… (and a
       daemonset row shows no Scale…); (b) Scale… from that toolbar opens `MutationDialog` with target
