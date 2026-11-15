@@ -50,6 +50,8 @@ import FilterBar from "./components/FilterBar";
 import Icon, { type IconName } from "./components/icons/Icon";
 import InspectorView from "./components/inspector/InspectorView";
 import LogsView from "./components/logs/LogsView";
+import MutationDialog from "./components/mutation/MutationDialog";
+import ResourceActions from "./components/mutation/ResourceActions";
 import NamespacePicker from "./components/NamespacePicker";
 import CheatSheet from "./components/palette/CheatSheet";
 import CommandPalette from "./components/palette/CommandPalette";
@@ -85,6 +87,7 @@ import {
   type IpcError,
   type PodContainers,
   type PodRow,
+  type TableRow,
   type WatchBatch,
   type WatchPodsArgs,
   type WatchSubscription,
@@ -107,7 +110,7 @@ import {
   type RecentState,
 } from "./lib/commands/recent";
 import type { PaletteRequest, PaletteScope } from "./lib/commands/palette";
-import { DNS1123_SUBDOMAIN_PATTERN, validateArgs, type ArgsSchema } from "./lib/commands/schema";
+import { DNS1123_SUBDOMAIN_PATTERN, validateArgs, type ArgsSchema, type CommandArgs } from "./lib/commands/schema";
 import {
   DEFAULT_KEYBINDINGS,
   chordOf,
@@ -124,6 +127,7 @@ import {
 } from "./lib/commands/registry";
 import type { WhenContext } from "./lib/commands/when";
 import { buildKindIndex, parseGvrKey } from "./lib/discovery/kinds";
+import { resourceTargetOf } from "./lib/discovery/view";
 import { collectLabelSuggestions } from "./lib/filter/autocomplete";
 import { EMPTY_FILTER, hasServerPart, isValidNamespace, needsLabels, type FilterAst } from "./lib/filter/parse";
 import {
@@ -138,6 +142,7 @@ import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
 import { usageListArgsOf } from "./lib/metrics/listScope";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { podManifestRef } from "./lib/manifest/manifest";
+import { actionsFor, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
 import {
   listPortForwards,
@@ -272,6 +277,20 @@ type PfFlow = {
   trigger: HTMLElement | null;
   /** Focus returns here on Cancel/success (the grid); null = none. */
   focusBack: HTMLElement | null;
+};
+
+/**
+ * CS-12-2 (cs-12-mutations design §4.5 / ui-ux §1): the open mutation confirm
+ * flow. ONE `MutationDialog` at the app root, bound to the window's connected
+ * cluster (`clusterId`) and its context (`contextName`). The target is built
+ * from the validated command args (`targetFromGvr`); nothing mutates before
+ * the dialog's dry-run + confirm. `key` remounts the dialog per flow.
+ */
+type MutationFlow = {
+  kind: MutationKind;
+  target: ResourceRef;
+  clusterId: string;
+  contextName: string;
 };
 
 /** macOS platform test — same probe the former B97 listener used. */
@@ -768,6 +787,8 @@ export default function App() {
   pfFlowRef.current = pfFlow;
   /** Bumps per flow start — a late describePod result of an old flow is dropped. */
   const pfFlowSeq = useRef(0);
+  /** CS-12-2: the open mutation confirm flow (null = none). One dialog. */
+  const [mutationFlow, setMutationFlow] = useState<MutationFlow | null>(null);
   /** CS-11-2: live forwards of this window (badge count = length, B37/B39). */
   const [forwardInfos, setForwardInfos] = useState<PortForwardInfo[]>([]);
   /** Handles of started forwards — stop() and the ended hook need them. */
@@ -2187,6 +2208,32 @@ export default function App() {
     [refresh],
   );
 
+  // ---- CS-12-2 mutation handlers (design §4.5, D7/D8) ----------------------
+  // Opens ONE MutationDialog for the window's cluster. Refuses (`unavailable`)
+  // when no cluster is connected or the focused tab is stale (pinned to
+  // another cluster); a bad target / unsupported action is `failed`. Nothing
+  // mutates here — the dialog's dry-run + typed confirm gate the write, and
+  // the commands are never agent-reachable (the registry refuses `agent`
+  // before this runs).
+  const openMutation = (kind: MutationKind, args: CommandArgs): CommandOutcome => {
+    const cluster = pinnedRef.current;
+    if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+    const focused = focusedActivity(shellRef.current);
+    if (focused !== null && focused.clusterId !== cluster.id) {
+      return { ok: false, code: "unavailable", message: "the focused tab belongs to another cluster" };
+    }
+    const gvr = typeof args.gvr === "string" ? args.gvr : "";
+    const namespace = typeof args.namespace === "string" ? args.namespace : "";
+    const name = typeof args.name === "string" ? args.name : "";
+    const target = targetFromGvr(gvr, namespace, name);
+    if (target === null) return { ok: false, code: "failed", message: "invalid resource target" };
+    if (!actionsFor(target).includes(kind)) {
+      return { ok: false, code: "failed", message: "action not supported for this resource" };
+    }
+    setMutationFlow({ kind, target, clusterId: cluster.id, contextName: cluster.contextName });
+    return { ok: true };
+  };
+
   // ---- CS-16a command handlers (design §App wiring 2) -----------------------
   // Re-set EVERY render so closures never go stale. Handlers return outcomes,
   // never throw; no command takes a `clusterId` — they act on the window's
@@ -2486,6 +2533,13 @@ export default function App() {
       });
       return { ok: true };
     },
+    // CS-12-2 (design D7/D8): delete / scale / rollout restart — mutating and
+    // never agent-reachable (the registry refuses `agent` first). Each opens
+    // the ONE D5 confirm dialog; no direct key, no palette entry (required
+    // args). The write is gated by the dialog's dry-run + typed confirm.
+    "resource.delete": (args) => openMutation("delete", args),
+    "resource.scale": (args) => openMutation("scale", args),
+    "resource.restart": (args) => openMutation("restart", args),
   });
 
   // ---- derived render state -------------------------------------------------
@@ -2896,6 +2950,27 @@ export default function App() {
               startShellFlow({ namespace: activity.namespace, name: shellPod }, trigger, trigger);
             }
           : undefined;
+      // CS-12-2 (design §4.5 / ui-ux §2.1): RBAC-aware Delete… for this pod of
+      // the window's cluster. Same guard as Shell (connected + real pod +
+      // namespaced); the button dispatches resource.delete (source "menu") —
+      // the handler re-checks the cluster and opens the one confirm dialog.
+      const inspectorActions =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES ? (
+          <ResourceActions
+            clusterId={pinned.id}
+            target={{ group: "", version: "v1", resource: "pods", namespace: activity.namespace, name: shellPod }}
+            onAction={(kind) => {
+              registry.dispatch(
+                {
+                  id: `resource.${kind}`,
+                  args: { gvr: "v1/pods", namespace: activity.namespace, name: shellPod },
+                  source: "menu",
+                },
+                whenContextOf(document.activeElement),
+              );
+            }}
+          />
+        ) : undefined;
       return (
         <InspectorView
           key={activity.id}
@@ -2903,6 +2978,7 @@ export default function App() {
           loadDescribe={describePod}
           focusToken={focusToken}
           onShell={onShell}
+          actions={inspectorActions}
         />
       );
     }
@@ -2916,7 +2992,36 @@ export default function App() {
         tableSelect !== null && tableSelect.key === dedupeKey(activity)
           ? { namespace: tableSelect.namespace, name: tableSelect.name, token: tableSelect.token }
           : null;
-      return <ResourceTable key={activity.id} activity={activity} select={select} />;
+      // CS-12-2 (design §4.5 / ui-ux §2.2): RBAC-aware Delete… / Scale… /
+      // Restart… for the SELECTED row of the window's cluster. A cluster-
+      // scoped row (namespace null) or a kind with no actions renders nothing.
+      const resTarget = resourceTargetOf(activity);
+      const rowActions =
+        pinned !== null && resTarget !== null
+          ? (row: TableRow): ReactNode => {
+              const ns = row.namespace;
+              if (ns === null || ns === "") return null;
+              const ref = targetFromGvr(resTarget.gvrKey, ns, row.name);
+              if (ref === null || actionsFor(ref).length === 0) return null;
+              return (
+                <ResourceActions
+                  clusterId={pinned.id}
+                  target={ref}
+                  onAction={(kind) => {
+                    registry.dispatch(
+                      {
+                        id: `resource.${kind}`,
+                        args: { gvr: resTarget.gvrKey, namespace: ns, name: row.name },
+                        source: "menu",
+                      },
+                      whenContextOf(document.activeElement),
+                    );
+                  }}
+                />
+              );
+            }
+          : undefined;
+      return <ResourceTable key={activity.id} activity={activity} select={select} rowActions={rowActions} />;
     }
     if (activity.kind === "workloads" && activity.clusterId === windowClusterId) {
       return (
@@ -3662,6 +3767,22 @@ export default function App() {
             onDismiss={dismissEnded}
           />
         </div>
+      )}
+      {/* CS-12-2 (design §4.5 / ui-ux §2): the ONE mutation confirm dialog —
+          inline, modal (aria-modal + dim backdrop), above the port-forward
+          layer. Nothing mutates before the dry-run + typed confirm; the
+          window's cluster/context are shown as text. `key` remounts per flow.
+          No onDone: the Inspector keeps showing the (terminating) pod. */}
+      {mutationFlow !== null && (
+        <MutationDialog
+          key={`${mutationFlow.clusterId}:${mutationFlow.kind}:${mutationFlow.target.namespace ?? ""}:${mutationFlow.target.name}`}
+          clusterId={mutationFlow.clusterId}
+          contextName={mutationFlow.contextName}
+          target={mutationFlow.target}
+          kind={mutationFlow.kind}
+          typedDeleteConfirm={true}
+          onClose={() => setMutationFlow(null)}
+        />
       )}
     </div>
   );

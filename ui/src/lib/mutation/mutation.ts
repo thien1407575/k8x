@@ -18,16 +18,16 @@
  *     `{ kind: "invalid", message: MUTATION_NEEDS_DESKTOP }`, no IPC;
  *   - `actionsFor` mirrors the backend `supports` matrix exactly;
  *   - every text helper returns plain text (rendered as text nodes only).
- *
- * Stub (`[red]`): helpers return placeholders; adapters reject.
  */
-import type {
-  Access,
-  IpcError,
-  MutationAccess,
-  MutationAction,
-  MutationDone,
-  MutationPlan_Serialize,
+import { isMockMode } from "../api";
+import {
+  commands,
+  type Access,
+  type IpcError,
+  type MutationAccess,
+  type MutationAction,
+  type MutationDone,
+  type MutationPlan_Serialize,
 } from "../bindings";
 import type { ResourceRef } from "../manifest/manifest";
 
@@ -50,6 +50,11 @@ export const CONFIRM_PHRASE_FORCE = "force delete";
 /** Same cap as the backend (`MAX_SCALE_REPLICAS`). */
 export const MAX_SCALE_REPLICAS = 1000;
 
+/** Backend `SCALABLE` — apps/v1 only. */
+const SCALABLE_RESOURCES: ReadonlySet<string> = new Set(["deployments", "statefulsets", "replicasets"]);
+/** Backend `RESTARTABLE` — apps/v1 only. */
+const RESTARTABLE_RESOURCES: ReadonlySet<string> = new Set(["deployments", "statefulsets", "daemonsets"]);
+
 export type PrepareArgs = { clusterId: string; target: ResourceRef; action: MutationAction };
 export type ExecuteArgs = { clusterId: string; confirmId: string };
 
@@ -59,9 +64,14 @@ export type ExecuteArgs = { clusterId: string; confirmId: string };
  * count, empty segment) → `null`.
  */
 export function targetFromGvr(gvr: string, namespace: string, name: string): ResourceRef | null {
-  void gvr;
-  void namespace;
-  void name;
+  const parts = gvr.split("/");
+  if (parts.some((p) => p === "")) return null;
+  if (parts.length === 2) {
+    return { group: "", version: parts[0], resource: parts[1], namespace, name };
+  }
+  if (parts.length === 3) {
+    return { group: parts[0], version: parts[1], resource: parts[2], namespace, name };
+  }
   return null;
 }
 
@@ -72,14 +82,23 @@ export function targetFromGvr(gvr: string, namespace: string, name: string): Res
  * (`namespace` null/absent) → `[]`. Order = `MUTATION_KINDS`.
  */
 export function actionsFor(target: ResourceRef): MutationKind[] {
-  void target;
-  return [];
+  if (target.namespace === null || target.namespace === "") return [];
+  const out: MutationKind[] = ["delete"];
+  const appsV1 = target.group === "apps" && target.version === "v1";
+  if (appsV1 && SCALABLE_RESOURCES.has(target.resource)) out.push("scale");
+  if (appsV1 && RESTARTABLE_RESOURCES.has(target.resource)) out.push("restart");
+  return out;
 }
 
 /** Force delete is offered for namespaced core v1 pods only (mirrors backend `supports_force_delete`). */
 export function supportsForceDelete(target: ResourceRef): boolean {
-  void target;
-  return false;
+  return (
+    target.group === "" &&
+    target.version === "v1" &&
+    target.resource === "pods" &&
+    target.namespace !== null &&
+    target.namespace !== ""
+  );
 }
 
 /**
@@ -89,10 +108,16 @@ export function supportsForceDelete(target: ResourceRef): boolean {
  * - scale (including 0) and restart → `null`.
  * Comparison by the dialog is exact, case-sensitive, no trimming.
  */
-export function requiredPhrase(action: MutationAction, typedDeleteConfirm?: boolean): string | null {
-  void action;
-  void typedDeleteConfirm;
-  return "unset";
+export function requiredPhrase(action: MutationAction, typedDeleteConfirm = true): string | null {
+  switch (action.type) {
+    case "delete":
+      return typedDeleteConfirm ? CONFIRM_PHRASE_DELETE : null;
+    case "forceDelete":
+      return CONFIRM_PHRASE_FORCE;
+    case "scale":
+    case "restart":
+      return null;
+  }
 }
 
 /**
@@ -104,9 +129,19 @@ export function requiredPhrase(action: MutationAction, typedDeleteConfirm?: bool
  * - restart: `Restart <Kind> <name> in namespace <ns> on context <ctx>`
  */
 export function planSummary(plan: MutationPlan, contextName: string): string {
-  void plan;
-  void contextName;
-  return "";
+  const what = `${plan.kind} ${plan.name} in namespace ${plan.namespace} on context ${contextName}`;
+  switch (plan.action.type) {
+    case "delete":
+      return `Delete ${what}`;
+    case "forceDelete":
+      return `Force delete ${what}`;
+    case "restart":
+      return `Restart ${what}`;
+    case "scale": {
+      const from = plan.currentReplicas === null ? "" : `from ${plan.currentReplicas} `;
+      return `Scale ${what} ${from}to ${plan.action.replicas} replicas`;
+    }
+  }
 }
 
 /**
@@ -119,8 +154,21 @@ export function planSummary(plan: MutationPlan, contextName: string): string {
  * - restart → `Pods are replaced one by one according to the rollout strategy`
  */
 export function blastRadius(plan: MutationPlan): string[] {
-  void plan;
-  return [];
+  const lines: string[] = [];
+  const action = plan.action;
+  if (plan.terminating) lines.push("Already being deleted");
+  if ((action.type === "delete" || action.type === "forceDelete") && plan.controller !== null) {
+    lines.push(`Managed by ${plan.controller.kind} ${plan.controller.name} — it may be recreated`);
+  }
+  if (action.type === "delete" && plan.kind !== "Pod") {
+    lines.push("Objects it owns are deleted too (background cascade)");
+  }
+  if (action.type === "forceDelete") {
+    lines.push("Grace period 0: the pod is removed immediately, without a clean shutdown");
+  }
+  if (action.type === "scale" && action.replicas === 0) lines.push("Scaling to 0 stops every pod");
+  if (action.type === "restart") lines.push("Pods are replaced one by one according to the rollout strategy");
+  return lines;
 }
 
 /**
@@ -130,33 +178,65 @@ export function blastRadius(plan: MutationPlan): string[] {
  * restart → `patch <resource>`.
  */
 export function accessReason(kind: MutationKind, target: ResourceRef): string {
-  void kind;
-  void target;
-  return "";
+  const verb =
+    kind === "delete"
+      ? `delete ${target.resource}`
+      : kind === "scale"
+        ? `patch ${target.resource}/scale`
+        : `patch ${target.resource}`;
+  return `Not allowed: RBAC denies ${verb} in namespace ${target.namespace ?? ""}`;
 }
 
 /** Status text after a successful execute: `Deleted` (delete and forceDelete) / `Scaled` / `Restart requested`. */
 export function doneText(done: MutationDone): string {
-  void done;
-  return "";
+  switch (done.action.type) {
+    case "delete":
+    case "forceDelete":
+      return "Deleted";
+    case "scale":
+      return "Scaled";
+    case "restart":
+      return "Restart requested";
+  }
+}
+
+/** Unwrap the tauri-specta `typedError` result; rethrow the `IpcError` as-is. */
+async function unwrap<T>(
+  result: Promise<{ status: "ok"; data: T } | { status: "error"; error: IpcError }>,
+): Promise<T> {
+  const settled = await result;
+  if (settled.status === "error") throw settled.error;
+  return settled.data;
 }
 
 /** RBAC preflight. Mock: allowed/notApplicable per `actionsFor`; no IPC. */
 export async function mutationAccess(clusterId: string, target: ResourceRef): Promise<MutationAccess> {
-  void clusterId;
-  void target;
-  throw { kind: "invalid", message: "not implemented (CS-12-2 stub)" } satisfies IpcError;
+  if (isMockMode()) {
+    const applicable = actionsFor(target);
+    return {
+      delete: applicable.includes("delete") ? "allowed" : "notApplicable",
+      scale: applicable.includes("scale") ? "allowed" : "notApplicable",
+      restart: applicable.includes("restart") ? "allowed" : "notApplicable",
+    };
+  }
+  return unwrap(commands.resourceMutationAccess(clusterId, target));
 }
 
 /** GET + server dry-run; returns the plan holding a single-use `confirmId`. */
 export async function prepareMutation(args: PrepareArgs): Promise<MutationPlan> {
-  void args;
-  throw { kind: "invalid", message: "not implemented (CS-12-2 stub)" } satisfies IpcError;
+  if (isMockMode()) throw { kind: "invalid", message: MUTATION_NEEDS_DESKTOP } satisfies IpcError;
+  return unwrap(
+    commands.resourceMutationPrepare({
+      clusterId: args.clusterId,
+      target: args.target,
+      action: args.action,
+    }),
+  );
 }
 
 /** Execute exactly what the confirm ticket holds. */
 export async function executeMutation(args: ExecuteArgs): Promise<MutationDone> {
-  void args;
-  throw { kind: "invalid", message: "not implemented (CS-12-2 stub)" } satisfies IpcError;
+  if (isMockMode()) throw { kind: "invalid", message: MUTATION_NEEDS_DESKTOP } satisfies IpcError;
+  return unwrap(commands.resourceMutationExecute({ clusterId: args.clusterId, confirmId: args.confirmId }));
 }
 

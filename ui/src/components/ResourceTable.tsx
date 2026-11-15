@@ -162,6 +162,13 @@ export type ResourceTableProps = {
   now?: () => number;
   /** CS-16b — row to select once listed (go-to object). */
   select?: TableSelect | null;
+  /**
+   * CS-12-2 (cs-12-mutations design §4.5 / ui-ux §2.2): an additive slot for
+   * the SELECTED row's actions, rendered on its own line in the header row
+   * (App passes `ResourceActions`). Absent, or no row selected ⇒ nothing
+   * extra is rendered (the CS-13a-2 contract is unchanged).
+   */
+  rowActions?: (row: TableRow) => ReactNode;
 };
 
 /**
@@ -193,6 +200,7 @@ export default function ResourceTable({
   viewportHeight = 600,
   now = Date.now,
   select = null,
+  rowActions,
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -491,6 +499,8 @@ export default function ResourceTable({
   const loaded = table === null ? 0 : table.rows.length;
   const shown = displayed.length;
   const countText = shown < loaded ? `${shown} of ${loaded} rows` : loaded === 1 ? "1 row" : `${loaded} rows`;
+  // CS-12-2: the selected row's actions slot (no prop / no selection ⇒ null).
+  const rowActionsNode = rowActions !== undefined && selectedRow !== undefined ? rowActions(selectedRow) : null;
 
   if (target === null) {
     return (
@@ -671,6 +681,8 @@ export default function ResourceTable({
         >
           Refresh
         </button>
+        {/* CS-12-2: the selected row's actions on their own line (ui-ux §2.2). */}
+        {rowActionsNode ? <div className="w-full">{rowActionsNode}</div> : null}
       </div>
 
       <FilterBar

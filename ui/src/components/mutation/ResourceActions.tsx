@@ -2,24 +2,26 @@
  * Delete… / Scale… / Restart… buttons for one object, RBAC-aware
  * (CS-12-2, Zone C — ui-shell D6). Frozen contract:
  * openspec/changes/cs-12-mutations/design.md §4.4 (pinned by
- * `ResourceActions.test.tsx`).
+ * `ResourceActions.test.tsx`); layout/copy from the approved `ui-ux.md` §2.3.
  *
  * Rules (implementer):
  *   - renders one button per `actionsFor(target)` (order delete, scale,
  *     restart); nothing at all when the list is empty;
- *   - calls `checkAccess(clusterId, target)` once per (clusterId, target);
- *     buttons are disabled while it is pending;
+ *   - calls `checkAccess(clusterId, target)` once per (clusterId, target) —
+ *     the check is keyed on the target's FIELD VALUES, so a parent re-render
+ *     with a fresh (but equal) target object never re-checks; buttons are
+ *     disabled while it is pending;
  *   - `denied` ⇒ disabled + the visible static `accessReason` text (never
  *     hidden silently — D6); `allowed` / `unknown` ⇒ enabled; a rejected
  *     check counts as `unknown`; any `unknown` shows the
  *     `resource-actions-unverified` note;
  *   - a click calls `onAction(kind)`; nothing here mutates anything;
- *   - a late access result for a previous target is ignored.
- *
- * Stub (`[red]`): renders nothing.
+ *   - a late access result for a previous target is ignored (the result is
+ *     stored with its own key and only rendered when the key still matches).
  */
-import type { MutationKind, ResourceRef } from "../../lib/mutation/mutation";
-import { mutationAccess } from "../../lib/mutation/mutation";
+import { useEffect, useRef, useState } from "react";
+import type { MutationAccess, MutationKind, ResourceRef } from "../../lib/mutation/mutation";
+import { accessReason, actionsFor, mutationAccess } from "../../lib/mutation/mutation";
 
 export type ResourceActionsProps = {
   clusterId: string;
@@ -28,7 +30,88 @@ export type ResourceActionsProps = {
   onAction: (kind: MutationKind) => void;
 };
 
-export default function ResourceActions(props: ResourceActionsProps) {
-  void props;
-  return null;
+/** Identity of one access check — field values, never object identity. */
+function checkKey(clusterId: string, target: ResourceRef): string {
+  return [clusterId, target.group, target.version, target.resource, target.namespace ?? "", target.name].join("\u0000");
+}
+
+type CheckState = { key: string; access: MutationAccess | null; failed: boolean };
+
+const BUTTON_LABEL: Record<MutationKind, string> = {
+  delete: "Delete…",
+  scale: "Scale…",
+  restart: "Restart…",
+};
+
+export default function ResourceActions({ clusterId, target, checkAccess = mutationAccess, onAction }: ResourceActionsProps) {
+  const actions = actionsFor(target);
+  const key = checkKey(clusterId, target);
+  const [check, setCheck] = useState<CheckState>({ key, access: null, failed: false });
+  // Latest props for the effect (which runs on KEY changes only) and a guard
+  // so React StrictMode's double effect never sends the same check twice.
+  const latest = useRef({ clusterId, target, checkAccess });
+  latest.current = { clusterId, target, checkAccess };
+  const checkedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const { clusterId: cid, target: t, checkAccess: fn } = latest.current;
+    if (actionsFor(t).length === 0) return;
+    if (checkedRef.current === key) return;
+    checkedRef.current = key;
+    setCheck({ key, access: null, failed: false });
+    fn(cid, t).then(
+      (access) => {
+        // A result only applies while its target is still the current one.
+        setCheck((prev) => (prev.key === key ? { key, access, failed: false } : prev));
+      },
+      () => {
+        setCheck((prev) => (prev.key === key ? { key, access: null, failed: true } : prev));
+      },
+    );
+  }, [key]);
+
+  if (actions.length === 0) return null;
+
+  const current = check.key === key ? check : { key, access: null, failed: false };
+  const pending = current.access === null && !current.failed;
+  const unverified =
+    current.failed || (current.access !== null && actions.some((kind) => current.access?.[kind] === "unknown"));
+
+  return (
+    <div data-testid="resource-actions" className="flex flex-wrap items-center gap-2">
+      {actions.map((kind) => {
+        const denied = current.access !== null && current.access[kind] === "denied";
+        const reasonId = `resource-action-${kind}-reason`;
+        return (
+          <span key={kind} className="inline-flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid={`resource-action-${kind}`}
+              disabled={pending || denied}
+              aria-describedby={denied ? reasonId : undefined}
+              onClick={() => onAction(kind)}
+              className="rounded border border-border px-2 py-0.5 text-xs text-muted hover:text-accent disabled:opacity-50"
+            >
+              {BUTTON_LABEL[kind]}
+            </button>
+            {denied && (
+              <span data-testid={reasonId} id={reasonId} className="text-xs text-err">
+                {accessReason(kind, target)}
+              </span>
+            )}
+          </span>
+        );
+      })}
+      {pending && (
+        <span role="status" className="text-xs text-muted">
+          Checking permissions…
+        </span>
+      )}
+      {unverified && (
+        <span data-testid="resource-actions-unverified" className="text-xs text-muted">
+          Permissions could not be checked — the server decides.
+        </span>
+      )}
+    </div>
+  );
 }
