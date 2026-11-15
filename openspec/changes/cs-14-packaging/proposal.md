@@ -29,8 +29,9 @@ có job `build-check` (`tauri build --debug` trên 3 OS) nhưng **chưa ai từn
 
 ## Impact
 
-- Zone A: `crates/k8x-app/tauri.conf.json`, `crates/k8x-app/icons/**` (asset, đi cùng conf), `.github/workflows/build-check.yml`.
-- Zone C: `justfile`, `crates/k8x-core/tests/packaging.rs` (test chấp nhận, planner sở hữu).
+- Zone A: `crates/k8x-app/tauri.conf.json`, `.github/workflows/build-check.yml`.
+- Zone B: `crates/k8x-core/tests/packaging.rs` (test chấp nhận, planner sở hữu).
+- Zone C: `justfile`, `crates/k8x-app/icons/**` (`zones.toml` không liệt kê ⇒ C; review cùng conf Zone A ở 14-0).
 - Không dependency mới (crate/npm). Tool mới **ngoài repo**: `tauri-cli` pinned (Q3 — cần maintainer xác nhận).
 - Đổi identifier ⇒ thư mục dữ liệu WebView (`%LOCALAPPDATA%\<identifier>` …) đổi; settings/overlay của k8x dùng
   thư mục cứng `k8x` nên không ảnh hưởng (chưa có bản phát hành).

@@ -1,7 +1,8 @@
 # cs-14-packaging — Packaging 3 OS (real icons, tauri build, CI build-check)
 
-- Zone: **A** (`crates/k8x-app/tauri.conf.json`, `.github/*` per `zones.toml`); icons travel with the conf (same slice,
-  same review). `justfile` and the acceptance test file are Zone C.
+- Zone: **A** (`crates/k8x-app/tauri.conf.json`, `.github/*` per `zones.toml`). `crates/k8x-app/icons/*` is
+  **Zone C by `zones.toml`** (unlisted) but is reviewed with the Zone A conf in slice 14-0. `justfile` is Zone C.
+  The acceptance test `crates/k8x-core/tests/packaging.rs` is **Zone B** (`crates/k8x-core/*`), planner-owned.
 - Implementer: **claude/sonnet** (`implementer` subagent) for both slices — assigned here per `docs/agent/03-security.md`
   ("Sonnet only if design.md assigns it"). Claude `security-reviewer` **mandatory** before merging each slice.
 - New dependencies: **NONE** (no crate, no npm package, no new GitHub Action). New **tool outside the repo**:
@@ -79,7 +80,8 @@ only `bundle.targets` — the implementer **stops and asks** the planner first (
 ### 3.3 Icon set (14-0)
 
 `crates/k8x-app/icons/` contains exactly: `source/k8x.svg`, `32x32.png`, `128x128.png`, `128x128@2x.png` (256),
-`icon.png` (512 — kept on disk as the Linux/default window icon fallback, not in `bundle.icon`), `icon.ico`
+`icon.png` (512 — the standard `tauri icon` output, kept on disk, not in `bundle.icon`; whether Tauri codegen uses
+it or the first PNG of `bundle.icon` as the default window icon is verified in §4.3-5), `icon.ico`
 (≥ 16/24/32/48/64/256), `icon.icns`. `cargo tauri icon` also emits `android/`, `ios/`, `Square*Logo.png`,
 `StoreLogo.png`, `64x64.png` — **delete them before committing**.
 
@@ -142,7 +144,8 @@ it required later means switching to the `detect`-job pattern of `ci.yml`.
 
 ### 4.1 Generating icons (14-0)
 ```
-cargo install tauri-cli --locked --version =<Q3 version> --root <scratch dir outside the repo>
+cargo install tauri-cli --locked --version =<Q3 version> --root <scratch dir> --target-dir <scratch dir>/target
+#   own target dir, deleted afterwards (disk C: is tight; do not reuse the shared CARGO_TARGET_DIR)
 <scratch>/bin/cargo-tauri icon crates/k8x-app/icons/source/k8x.svg -o crates/k8x-app/icons
 # delete android/ ios/ Square*Logo.png StoreLogo.png 64x64.png
 ```
@@ -162,6 +165,10 @@ only; not used by CI.
    and linuxdeploy at build time — note which are hash-verified in the security review).
 4. Windows local smoke: `cargo tauri build --debug --bundles nsis -- --locked` produces an installer; installing
    it is **not** required (EVD GUI deferred, DECISIONS #32).
+5. Icon outputs of the pinned CLI — pinned by read-only tests from planner recall, never observed here: SVG input
+   accepted; `icon.ico` sizes ⊇ {16, 24, 32, 48, 64, 256}; `128x128@2x.png` = 256 px; `icon.png` = 512 px; valid
+   `icon.icns`; which PNG becomes the default window icon. If the CLI emits a different set, **stop and ask the
+   planner** — never hand-craft or post-process icons to satisfy a test.
 
 ### 4.4 Out of scope
 Code signing (Authenticode/Developer ID), notarization, updater + ed25519 manifest, release workflow (tag `v*`,
