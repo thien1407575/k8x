@@ -184,10 +184,12 @@ pub struct ConfigChanged { pub keys: Vec<SettingKey>, pub snapshot: SettingsSnap
 #[tauri::command] pub async fn config_reset(app, state, keys: Vec<SettingKey>) -> Result<SettingsSnapshot, IpcError>;
 ```
 
-- `AppState` gains `pub settings: crate::settings::SettingsState` (built in `AppState::default()` from
-  `settings_dir(&SettingsDirEnv::from_process()).ok().map(SettingsStore::new)`; `SettingsState` gets a
-  `pub fn from_env(env: &SettingsDirEnv) -> Self` helper — the implementer may replace the derived `Default` by a
-  manual one; field names are frozen).
+- `AppState` gains `pub settings: crate::settings::SettingsState` (field names are frozen). As built (Zone A
+  review N2): `AppState::default()` does no I/O; the store is resolved lazily, once, from
+  `settings_dir(&SettingsDirEnv::from_process()).ok().map(SettingsStore::new)` inside `spawn_blocking` on the first
+  command (`OnceLock`). A first-call failure (e.g. a network `%LOCALAPPDATA%` briefly unavailable) is cached as "no
+  directory" until restart — fail-safe read-only. `SettingsState::from_env(env)` is a test helper; with no usable
+  directory it currently falls back to the lazy process-env path (07-1 review L1, follow-up).
 - `store == None`: `config_get` → `SettingsSnapshot { writable: false, warnings: [NoDirectory], ..defaults }`;
   `config_set`/`config_reset` → `IpcError::Config { path: "settings", message: "no per-user settings directory" }`.
 - Blocking file I/O in `tauri::async_runtime::spawn_blocking`; `write_lock` held across the blocking write.
