@@ -279,7 +279,7 @@ const MUST_BE_ZONE_A: [&str; 10] = [
     ".CARGO/config.toml",
     "crates/k8x-kube/.Cargo/config.toml",
     "crates/k8x-app/TAURI.WINDOWS.CONF.JSON",
-    "CRATES/K8X-CONFIG/src/lib.rs",
+    ".GITHUB/workflows/evil.yml",
     "crates/k8x-app/Info.plist",
     "crates/k8x-app/permissions/extra.toml",
     "crates/k8x-app/.taurignore",
