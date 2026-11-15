@@ -355,12 +355,38 @@ export const commands = {
 	 *  otherwise as [`resource_mutation_prepare`].
 	 */
 	resourceMutationExecute: (request: MutationExecuteRequest) => typedError<MutationDone, IpcError>(__TAURI_INVOKE("resource_mutation_execute", { request })),
+	/**
+	 *  Effective settings (defaults merged with the user's `settings.json`).
+	 * 
+	 *  # Errors
+	 *  Never in L1 (load is total); kept `Result` for the IPC error contract.
+	 */
+	configGet: () => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_get")),
+	/**
+	 *  Write the `Some` fields of `patch`; returns the new effective settings and
+	 *  broadcasts [`ConfigChanged`].
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (empty patch), [`IpcError::Config`] (read-only
+	 *  store, newer file version, I/O — path + operation only).
+	 */
+	configSet: (patch: SettingsPatch_Deserialize) => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_set", { patch })),
+	/**
+	 *  Remove `keys` from the user file (empty = all) so they fall back to the
+	 *  defaults; returns the new effective settings and broadcasts
+	 *  [`ConfigChanged`] (keys = the normalized reset set).
+	 * 
+	 *  # Errors
+	 *  As [`config_set`] (no empty error: `[]` = all).
+	 */
+	configReset: (keys: SettingKey[]) => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_reset", { keys })),
 };
 
 /** Events */
 export const events = {
 	appReady: makeEvent<AppReady, AppReady>("app-ready"),
 	clusterConnectProgress: makeEvent<ClusterConnectProgress_Serialize, ClusterConnectProgress_Deserialize>("cluster-connect-progress"),
+	configChanged: makeEvent<ConfigChanged, ConfigChanged>("config-changed"),
 	watchBatch: makeEvent<WatchBatch_Serialize, WatchBatch_Deserialize>("watch-batch"),
 };
 
@@ -502,6 +528,17 @@ export type ConditionInfo_Serialize = {
 	/**  Untrusted; [`MAX_MESSAGE_BYTES`]. */
 	message: string | null,
 	lastTransition: string | null,
+};
+
+/**
+ *  Broadcast after every successful `config_set` / `config_reset` — other
+ *  windows apply `snapshot` live (two-way settings, ADR-008 L1).
+ */
+export type ConfigChanged = {
+	/**  Keys the write touched, [`SettingKey::ALL`] order. */
+	keys: SettingKey[],
+	/**  Effective settings after the write. */
+	snapshot: SettingsSnapshot,
 };
 
 /**
@@ -700,6 +737,9 @@ export type ContextInfo_Serialize = {
 	/**  Referenced user (AuthInfo) name — a reference, not a credential. */
 	user: string | null,
 };
+
+/**  `table.density` — row height of the resource tables. */
+export type Density = "compact" | "comfortable";
 
 /**  Result of `resource_manifest_dry_run`. */
 export type DryRunOutcome = DryRunOutcome_Serialize | DryRunOutcome_Deserialize;
@@ -1912,6 +1952,79 @@ export type ServerVersion = {
 	gitVersion: string,
 };
 
+/**  The closed set of L1 setting keys (file key = serde name). */
+export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete";
+
+/**  Effective L1 settings (defaults merged with the user file). */
+export type Settings = {
+	workbenchTheme: ThemePreference,
+	tableDensity: Density,
+	/**
+	 *  DECISIONS #40 (2): delete needs the typed word `delete` when true.
+	 *  Force delete is always typed, whatever this says.
+	 */
+	confirmTypedDelete: boolean,
+};
+
+/**
+ *  A partial update. Unknown fields are rejected at deserialization, so an
+ *  IPC caller can only address the closed key set.
+ */
+export type SettingsPatch = SettingsPatch_Serialize | SettingsPatch_Deserialize;
+
+/**
+ *  A partial update. Unknown fields are rejected at deserialization, so an
+ *  IPC caller can only address the closed key set.
+ */
+export type SettingsPatch_Deserialize = {
+	workbenchTheme?: ThemePreference | null,
+	tableDensity?: Density | null,
+	confirmTypedDelete?: boolean | null,
+};
+
+/**
+ *  A partial update. Unknown fields are rejected at deserialization, so an
+ *  IPC caller can only address the closed key set.
+ */
+export type SettingsPatch_Serialize = {
+	workbenchTheme: ThemePreference | null,
+	tableDensity: Density | null,
+	confirmTypedDelete: boolean | null,
+};
+
+/**  What the UI shows: effective values + which keys come from the file. */
+export type SettingsSnapshot = {
+	values: Settings,
+	/**  Keys with a valid value in the user file, [`SettingKey::ALL`] order. */
+	modified: SettingKey[],
+	/**  ≤ [`MAX_SETTINGS_WARNINGS`]. */
+	warnings: SettingsWarning[],
+	/**  `false` ⇒ `apply`/`reset` refuse (newer version, untrusted, no dir). */
+	writable: boolean,
+};
+
+/**  Why (part of) the user file was not applied. Never carries a value. */
+export type SettingsWarning = 
+/**  Root key outside the closed set (sanitized, ≤ [`MAX_WARNING_KEY_LEN`]). */
+{ kind: "unknownKey"; key: string } | 
+/**  Known key with a value of the wrong type/enum — default used. */
+{ kind: "invalidValue"; key: SettingKey } | 
+/**  `settingsVersion` is not a positive integer — treated as current. */
+{ kind: "invalidVersion" } | 
+/**  File is not a JSONC object — defaults in use; next write backs it up. */
+{ kind: "corrupt" } | 
+/**  File exceeds [`SETTINGS_MAX_BYTES`] — defaults in use; next write backs it up. */
+{ kind: "tooLarge" } | 
+/**  Written by a newer k8x — values read, store is read-only. */
+{ kind: "newerVersion"; found: number } | 
+/**
+ *  File or directory is a link / reparse point or writable by others —
+ *  ignored (defaults), store is read-only.
+ */
+{ kind: "untrusted" } | 
+/**  No per-user settings directory — defaults, store is read-only. */
+{ kind: "noDirectory" };
+
 /**  One server-side printer column (wire, camelCase). */
 export type TableColumn = {
 	name: string,
@@ -2045,6 +2158,9 @@ export type TerminalOpenRequest_Serialize = {
 	cols: number,
 	rows: number,
 };
+
+/**  `workbench.theme` — mirrors `ui/src/lib/theme/theme.ts` `ThemePreference`. */
+export type ThemePreference = "auto" | "k8x-dark" | "k8x-light";
 
 /**  One toleration. */
 export type TolerationInfo = TolerationInfo_Serialize | TolerationInfo_Deserialize;

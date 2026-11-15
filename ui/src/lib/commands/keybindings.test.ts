@@ -80,6 +80,7 @@ describe("DEFAULT_KEYBINDINGS (frozen P1 table)", () => {
       ["mod+j", "workbench.togglePanel", "global"],
       ["mod+shift+y", "workbench.toggleAuxBar", "global"],
       ["mod+shift+m", "workbench.focusMain", "global"], // CS-10a planner edit (design §4.1)
+      ["mod+,", "workbench.openSettings", "global"], // evolved by cs-07 (planner edit, design §4.4)
       ["/", "table.filter", "view"],
       ["escape", "table.filter.clear", "view"],
       ["r", "workbench.refresh", "view"],

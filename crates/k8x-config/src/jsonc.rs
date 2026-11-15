@@ -103,6 +103,21 @@ pub fn set_path_preserve(raw: &str, path: &[&str], new_value: &Value) -> Result<
     }
 }
 
+/// CS-07: remove the ROOT-object property `key` from raw JSONC text,
+/// preserving every other property and comment (the removed property's own
+/// separating comma goes with it; the result is valid JSONC). A missing key
+/// returns the text unchanged.
+///
+/// # Errors
+/// [`ConfigError::Parse`] for invalid JSONC or an empty file;
+/// [`ConfigError::NotAnObject`] when the root is not an object.
+pub fn remove_key_preserve(raw: &str, key: &str) -> Result<String, ConfigError> {
+    let _ = (raw, key);
+    Err(ConfigError::Unsupported {
+        message: "not implemented (CS-07-0 stub)".to_owned(),
+    })
+}
+
 fn find_prop<'a, 'b>(obj: &'a Object<'b>, name: &str) -> Option<&'a jsonc_parser::ast::ObjectProp<'b>> {
     obj.properties
         .iter()
