@@ -48,3 +48,11 @@ OQ-5 UI warns at 4 windows, Rust hard cap 16, no setting · OQ-6 unbound window 
 OQ-7 shared cluster reconnect reuses the live connection · OQ-8 focus-or-open (unminimize + focus) ·
 OQ-9 Rust sets title `k8x — <context>` truncated to 80 chars · OQ-10 keepTabs rebind stops old-cluster sessions; old tabs stale.
 Integrity-ack pins: `SettingKey::ALL` 3→4, command registry 28→29.
+
+### Opus provisional rulings on feature.md §9 (Q1–Q7)
+- Q1 copy: cap error "Window limit reached (16). Close a window to open another."; stale tabs reuse the existing UXR-1 stale badge/text; setting label "On cluster switch" with options "Open in a new window" (newWindow) / "Switch this window, keep tabs" (keepTabs).
+- Q2 the 4-window UI warning (OQ-5) is DEFERRED to a follow-up — no window-count IPC in CS-23; only the Rust hard cap 16 ships.
+- Q3 banner/accent reads the existing `windowContext` / `cluster_connect` result — no new IPC.
+- Q4/Q5 the 23-4 kickoff planner enumerates every `mod+shift+n` pin (keybindings/palette/cheatsheet tests) and records the stale-behaviour grep; changed pins → integrity-ack.
+- Q6 design approval now covers 23-0..23-3; 23-4 red tests (`clusterSwitch.test.ts`) are written at its kickoff.
+- Q7 single source of `ClusterSwitchPolicy` = generated `ui/src/lib/bindings.ts`; `clusterSwitch.ts` imports it.
