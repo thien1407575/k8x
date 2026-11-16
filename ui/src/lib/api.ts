@@ -839,12 +839,12 @@ export type ListTableArgs = {
  * rejects `{ kind: "notFound", message: "cluster `<id>` is not connected" }`;
  * else a deep copy of `MOCK_DISCOVERY` (`refresh` ignored). No network.
  *
- * CS-21-0 note: `demoDiscovery()` (the demo superset) is deliberately NOT
- * served here — the CS-13a acceptance test pins this result to
- * `MOCK_DISCOVERY` verbatim (`api.discovery.test.ts`). Wiring the superset
- * into this branch conflicts with that pinned test; design.md §21-0 says
- * such a conflict goes to the planner (no test edits). The demo tables are
- * still served by `listResourceTable` below.
+ * CS-21-1 (spec-owner ruling B): inside this mock branch ONLY,
+ * `VITE_K8X_DEMO` exactly `"1"`/`"true"` (case-sensitive, no trim) serves a
+ * deep copy of `demoDiscovery()` (the demo superset) instead. Any other
+ * value keeps `MOCK_DISCOVERY` verbatim (`api.discovery.test.ts` pin). The
+ * flag never changes `isMockMode()`: a real Tauri build stays on real IPC
+ * even with the flag set. Web demo: `VITE_K8X_DEMO=1 pnpm -C ui build`.
  */
 export async function discoverResources(clusterId: string, refresh = false): Promise<ClusterDiscovery> {
   if (isMockMode()) {
@@ -852,6 +852,8 @@ export async function discoverResources(clusterId: string, refresh = false): Pro
     if (!MOCK_DISCOVERY_CLUSTERS.includes(clusterId)) {
       throw { kind: "notFound", message: `cluster \`${clusterId}\` is not connected` } satisfies IpcError;
     }
+    const demoFlag = import.meta.env.VITE_K8X_DEMO;
+    if (demoFlag === "1" || demoFlag === "true") return structuredClone(demoDiscovery());
     return structuredClone(MOCK_DISCOVERY);
   }
   return unwrap(commands.resourceDiscover(clusterId, refresh));

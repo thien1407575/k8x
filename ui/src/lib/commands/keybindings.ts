@@ -52,6 +52,9 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { key: "mod+shift+m", command: "workbench.focusMain", when: "terminalFocus", handledBy: "global" },
   // CS-07 (design §4.4): Settings overlay — ui-shell §6.3 `settings.open`.
   { key: "mod+,", command: "workbench.openSettings", when: "", handledBy: "global" },
+  // CS-21-1 (ruling A): Ctrl+B is readline backward-char / tmux prefix inside
+  // a terminal ⇒ locked out while terminalFocus (same pattern as mod+p).
+  { key: "mod+b", command: "workbench.toggleSideBar", when: "!terminalFocus", handledBy: "global" },
   { key: "/", command: "table.filter", when: "tableFocus", handledBy: "view" },
   { key: "escape", command: "table.filter.clear", when: "tableFocus", handledBy: "view" },
   { key: "r", command: "workbench.refresh", when: "tableFocus", handledBy: "view" },
