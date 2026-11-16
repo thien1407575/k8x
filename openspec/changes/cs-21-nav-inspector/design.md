@@ -24,6 +24,8 @@ Mục tiêu: build web (`pnpm build` + `pnpm preview`, `isMockMode()` ⇒ `!isTa
 
 **Implementer được làm:** tạo `ui/src/lib/mock/*.ts` (tách theo kind-group cho gọn), nối **chỉ các nhánh mock** trong `ui/src/lib/api.ts` (`discoverResources`, `listResourceTable`), `ui/src/lib/manifest/manifest.ts` (`viewManifest` mock) và thêm mock cho lệnh events mới khi 21-2b có (21-0 chỉ tạo `demoEvents`; nối vào IPC ở 21-2c). **Không** đổi nhánh Tauri; luật B14/L3 (`isMockMode`) giữ nguyên; `demo.ts` không đọc env/`window`, không import `@tauri-apps/*`.
 **Ràng buộc test cũ:** `MOCK_DISCOVERY`/`MOCK_TABLES`/`MOCK_PODS` bị test cũ ghim ⇒ demo là **lớp superset** (thêm, không đổi giá trị cũ). Nếu một test cũ xung đột ⇒ dừng, escalate planner (không sửa test). Bảng pods demo vẫn từ `MOCK_PODS`.
+
+**Demo discovery flag (spec-owner ruling B, 2026-11-16 — thay phương án "append vào `MOCK_DISCOVERY`" đã rút):** test giữ `MOCK_DISCOVERY` nguyên vẹn. Nhánh mock của `discoverResources()` (trong `isMockMode()`) trả `demoDiscovery()` **chỉ khi** `import.meta.env.VITE_K8X_DEMO` đúng `"1"` hoặc `"true"` (so sánh chính xác, phân biệt hoa/thường); ngược lại trả `structuredClone(MOCK_DISCOVERY)` như cũ. Cờ chỉ được đọc BÊN TRONG nhánh `isMockMode()` đó, không bao giờ đổi `isMockMode()` và không ảnh hưởng build Tauri thật (cờ bật + Tauri ⇒ vẫn IPC thật). Web demo của maintainer build bằng `VITE_K8X_DEMO=1 pnpm -C ui build` (rồi `pnpm -C ui preview`). Không có file typing `vite-env.d.ts` trong repo ⇒ không thêm khai báo kiểu. Test: `ui/src/lib/api.demo.test.ts`.
 **Zone:** C. **Threat model:** không có đường thật; rủi ro duy nhất là fixture lọt vào bản Tauri ⇒ test "no `isTauri`" hiện có cho `isMockMode` phải xanh; fixture không chứa dữ liệu thật.
 
 ## 21-1 Navigation (Zone C)
@@ -46,6 +48,9 @@ Mục tiêu: build web (`pnpm build` + `pnpm preview`, `isMockMode()` ⇒ `!isTa
 4. `activeId = activeNavId(activeOf(shell,"main"))`; khi tab active đổi ⇒ `revealItem` (mở group chứa item).
 5. Titlebar: chỉ **thứ bậc thị giác** (khoảng cách/typography/phân tách theo `ui-quality.md`) — không đổi DOM contract/test id của `Breadcrumb`/`ContextPicker`/`NamespacePicker`. (Hướng cụ thể: Q-titlebar.)
 6. Main area per kind theo FreeLens (tiêu đề kind + số hàng, ns selector + filter bên phải) — `ResourceTable` đã có `FilterBar`/count; chỉ chỉnh bố cục header, không đổi test id.
+
+### `workbench.toggleSideBar` (registry id thứ 28, spec-owner ruling A, 2026-11-16)
+`COMMAND_IDS` thêm `"workbench.toggleSideBar"` **ở cuối** (sau `workbench.openSettings`). Descriptor: `{ title: "Toggle Sidebar", category: "Workbench", when: "", mutating: false, agentAllowed: true, args: EMPTY_ARGS, cliEquivalent: null }` (`agentAllowed: true` theo proposal Q-toggle, giống `toggleAuxBar`; danh sách agent-forbidden không đổi). Keybinding: `{ key: "mod+b", command: "workbench.toggleSideBar", when: "!terminalFocus", handledBy: "global" }` — `!terminalFocus` vì Ctrl+B là readline backward-char / tmux prefix (cùng lý do `mod+p`); không chord `mod+b` nào khác tồn tại. Handler trong `App.tsx`: `setNavState((s) => setCollapsed(s, !s.collapsed))` (chung state với nút rail `nav-toggle`; không lưu persist). Test: `registry.sidebar.test.ts`, `App.navToggle.test.tsx`.
 
 ### Hành vi bắt buộc khác
 - Kind không list được/bị RBAC chặn: group `custom` vẫn hiện với trạng thái "no permission" (Q-rbac, nếu maintainer đồng ý).
