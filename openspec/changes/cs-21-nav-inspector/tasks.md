@@ -231,3 +231,11 @@ Việc còn lại cho implementer: 21-2a.4 thêm `onSelectionChange` (+ `columns
 - OQ5: cluster-scoped events — Node events usually have an empty `involvedObject.namespace`; events with a non-empty namespace for the same kind/name are currently neither required nor forbidden by tests.
 
 Measured red baseline (`cargo nextest run -p k8x-kube -E 'binary(object_view)'`): **20 tests, 18 FAIL, 2 PASS** (`wire_shape_…` by construction; `e2e_kind_…` skips without `K8X_E2E=1`). Note: the plain filter `object_view` matches test names only (1 test) — use the `binary(object_view)` filter.
+
+### 21-2b.1 Opus rulings (interactive 060af4bf, 2026-11-16)
+- Pins P1–P5 RATIFIED as written by the planner.
+- OQ1 → `resource_object_events` derives `kind` server-side, never from the UI: prefer an existing discovery cache (gvr→kind) if reachable without touching frozen files; otherwise GET the object via `view_object` and use its `kind` (double GET accepted, bounded by the 4 MiB cap).
+- OQ2 → new constant `MAX_OBJECT_EVENTS = 200` in `object_view.rs` (do not change `events::MAX_EVENTS`); P4 range 100–200 still holds.
+- OQ3 → accept `normalize_for_display` stripping `managedFields`/`resourceVersion` (`manifest.rs` stays frozen); design note superseded; revisit in a later slice if users need managedFields.
+- OQ4 → when truncated, return `json = ""` with `truncated = true` (UI shows a "too large — open YAML" notice). Evolved pin: 21-2b.2 may add `assert!(v.json.is_empty())` to the truncation test (tightening only; integrity-ack).
+- OQ5 → for a cluster-scoped target keep events whose `involvedObject.namespace` is empty, regardless of the Event's own `metadata.namespace`; drop the rest.
