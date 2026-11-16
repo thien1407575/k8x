@@ -282,3 +282,14 @@ Measured (`binary(object_view)`): **30 tests, 27 FAIL, 3 PASS** (wire shape, Deb
   - OQ-f: scope. Only Overview(Metadata)/JSON/Events are pinned. The ui-ux 5.2 kind sections (Pod reuse, Deployment, Service, ConfigMap/Secret keys, Node), Controlled By link (`view.showResource`), Annotations/Finalizers rows, UID/resourceVersion collapse and the CRD spec/status tree (depth 6, 200 nodes, string 512) have NO tests: 21-2c as scoped here or a follow-up slice? Also `managedFields`/`resourceVersion` are stripped by the backend (OQ3 ruling), so the "Show UID, resourceVersion, managed fields" fold cannot show them.
   - OQ-g: exact copy for the too-large notice and the error alerts is only loosely pinned (/too large/i, /YAML/, non-empty static text). Events copy is exact (ui-ux). "Retarget shows loading, never old data" is a planner pin (not in ui-ux).
   - OQ-h: `ObjectMeta` in `objectView.ts` carries no `ownerReferences`/`uid`; add when OQ-f is answered.
+
+### 21-2c Opus provisional rulings (headless ops tick, 2026-11-16 ~21:00; maintainer ratifies per CS batch)
+
+- OQ-a: NO App-level red test now. Implementer fixes A1 (prune `objectSnapshotRef` on retarget and tab close) in `App.tsx`; the 21-2c review checks it by reading.
+- OQ-b: KEEP the legacy YAML `object-inspector-manifest` section as fallback (rendered only when the new loaders are absent). `loadManifest` stays as-is; `ObjectInspector.test.tsx` stays read-only. Removal is a later cleanup.
+- OQ-c: Option (2): NEW `ui/src/lib/mock/demoObject.ts` builds JSON from `demoTable` with a small YAML-free builder. `demo.ts` stays frozen. No YAML parser.
+- OQ-d: Mock mode WITHOUT `VITE_K8X_DEMO` rejects like `MANIFEST_NEEDS_DESKTOP` (no fixtures outside demo).
+- OQ-e: Confirmed: unknown demo object -> `{kind:"k8s",code:404}` (mirrors `podEvents`).
+- OQ-f: 21-2c scope = the pinned surface only (Overview/Metadata, JSON, Events, too-large notice, errors). Kind sections, Controlled By link, Annotations/Finalizers rows and the CRD spec/status tree move to a follow-up slice 21-2d (planner kickoff after 21-2c merges). The UID/resourceVersion/managedFields fold is dropped (backend strips them, OQ3).
+- OQ-g: Loose pins accepted. Use ui-ux copy where ui-ux defines it; otherwise short static text. "Retarget shows loading, never old data" stays pinned.
+- OQ-h: Deferred with OQ-f to 21-2d (`ownerReferences`/`uid` added there).
