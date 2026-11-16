@@ -52,6 +52,9 @@ export type ObjectInspectorProps = {
   loadObject?: (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
   loadEvents?: (clusterId: string, target: ResourceRef) => Promise<ResourceEvents>;
   actions?: ReactNode;
+  /** CS-21-2d pass-through to ObjectBody (see its props). */
+  resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
+  onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
   onClose: () => void;
 };
 
@@ -62,6 +65,8 @@ export default function ObjectInspector({
   loadObject,
   loadEvents,
   actions,
+  resolveOwner,
+  onShowResource,
   onClose,
 }: ObjectInspectorProps) {
   const [view, setView] = useState<ManifestView | null>(null);
@@ -130,7 +135,16 @@ export default function ObjectInspector({
   } else if (loadObject !== undefined && loadEvents !== undefined) {
     // CS-21-2c: the new body (Metadata + JSON + Events) replaces the YAML
     // manifest section; `loadManifest` is never called on this path.
-    body = <ObjectBody clusterId={clusterId} target={ref} loadView={loadObject} loadEvents={loadEvents} />;
+    body = (
+      <ObjectBody
+        clusterId={clusterId}
+        target={ref}
+        loadView={loadObject}
+        loadEvents={loadEvents}
+        resolveOwner={resolveOwner}
+        onShowResource={onShowResource}
+      />
+    );
   } else if (error !== null) {
     body = (
       <div
