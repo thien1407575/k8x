@@ -36,3 +36,15 @@ Planner writes `clusterSwitch.test.ts` (red) when scheduling this slice. Check: 
 
 ## Open questions
 OQ-1..OQ-10 with defaults: see design.md. OQ-4 (`mod+shift+n` already bound to `workbench.switchNamespace`) needs maintainer confirmation before 23-4.
+
+## Opus provisional rulings (2026-11-16, interactive 060af4bf — maintainer ratifies per CS, no gate)
+
+OQ-1..OQ-10: **all accepted as the proposed defaults in design.md**:
+OQ-1 kill-on-close (re-attach deferred) · OQ-2 reload = stop all + unbind + disconnect if unused ·
+OQ-3 keep `clusterId` as an assertion, binding is authority (param removal = follow-up) ·
+OQ-4 `workbench.newWindow` takes `mod+shift+n`; `workbench.switchNamespace` moves to `mod+alt+n`
+(23-4 must verify it is free; `keybindings.test.ts` change → integrity-ack) ·
+OQ-5 UI warns at 4 windows, Rust hard cap 16, no setting · OQ-6 unbound window connects in place ·
+OQ-7 shared cluster reconnect reuses the live connection · OQ-8 focus-or-open (unminimize + focus) ·
+OQ-9 Rust sets title `k8x — <context>` truncated to 80 chars · OQ-10 keepTabs rebind stops old-cluster sessions; old tabs stale.
+Integrity-ack pins: `SettingKey::ALL` 3→4, command registry 28→29.
