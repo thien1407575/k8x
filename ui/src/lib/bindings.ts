@@ -330,6 +330,23 @@ export const commands = {
 	 */
 	resourceManifestApply: (request: ManifestApplyRequest) => typedError<ApplyOutcome_Serialize, IpcError>(__TAURI_INVOKE("resource_manifest_apply", { request })),
 	/**
+	 *  GET one object of any GVR as masked, capped, compact JSON.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (RBAC `get`, not found, too large, timeout).
+	 */
+	resourceObjectView: (clusterId: string, target: ResourceRef_Deserialize) => typedError<ObjectView, IpcError>(__TAURI_INVOKE("resource_object_view", { clusterId, target })),
+	/**
+	 *  Events of one object of any GVR (cluster-scoped included). The event
+	 *  `kind` is derived server-side from discovery, never from the UI.
+	 * 
+	 *  # Errors
+	 *  As [`resource_object_view`]; a GVR unknown to discovery is
+	 *  [`IpcError::NotFound`].
+	 */
+	resourceObjectEvents: (clusterId: string, target: ResourceRef_Deserialize) => typedError<ResourceEvents_Serialize, IpcError>(__TAURI_INVOKE("resource_object_events", { clusterId, target })),
+	/**
 	 *  RBAC preflight (SelfSubjectAccessReview per applicable action).
 	 * 
 	 *  # Errors
@@ -1243,6 +1260,21 @@ export type MutationPrepareRequest_Serialize = {
 
 /**  Why the pin was never applied. Wire tag `kind`. */
 export type NotAppliedReason = { kind: "wslShell" };
+
+/**  Wire payload of `resource_object_view`. */
+export type ObjectView = {
+	/**
+	 *  Compact JSON of the normalized object (Secret values masked); empty
+	 *  when `truncated`.
+	 */
+	json: string,
+	kind: string,
+	apiVersion: string,
+	/**  A Secret document was masked. */
+	masked: boolean,
+	/**  The JSON text exceeded the text cap; `json` is empty. */
+	truncated: boolean,
+};
 
 /**  Controlling owner reference (`controller: true`). */
 export type OwnerInfo = {
