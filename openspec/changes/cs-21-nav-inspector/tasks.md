@@ -239,3 +239,8 @@ Measured red baseline (`cargo nextest run -p k8x-kube -E 'binary(object_view)'`)
 - OQ3 → accept `normalize_for_display` stripping `managedFields`/`resourceVersion` (`manifest.rs` stays frozen); design note superseded; revisit in a later slice if users need managedFields.
 - OQ4 → when truncated, return `json = ""` with `truncated = true` (UI shows a "too large — open YAML" notice). Evolved pin: 21-2b.2 may add `assert!(v.json.is_empty())` to the truncation test (tightening only; integrity-ack).
 - OQ5 → for a cluster-scoped target keep events whose `involvedObject.namespace` is empty, regardless of the Event's own `metadata.namespace`; drop the rest.
+- **Amended after security-reviewer threat-model review (CHANGES REQUIRED, F4/F5):**
+  - OQ1 (supersedes above) → discovery (gvr→kind via `AppState.discovery` / `ApiResourceInfo.kind`) is MANDATORY; GVR missing from discovery → static error. NEVER GET an object (esp. a Secret) to learn its kind — no double GET. Optional static allowlist for core types (`v1/secrets → Secret`) only. Discovery-derived kind still goes through `object_events` validation.
+  - OQ4 → "may" becomes MUST: `truncated ⇒ json.is_empty()`, asserted in the test, plus a multi-byte filler variant (no char-boundary slicing).
+  - F9 → in `object_view.rs`, when `masked`, replace non-object `data`/`stringData` with `SECRET_MASK` (manifest.rs stays frozen).
+  - Reviewer's 10 additional tests (F1–F3, F5–F10) to be added by the planner before 21-2b.2 (integrity-ack).
