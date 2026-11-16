@@ -47,7 +47,7 @@ Acceptance tests đang đỏ (commit `[red]` trên `ai/cc/cs-21-nav-inspector`):
 - [ ] 21-0.1 Design gate (`feature.md`/`ui-ux.md` → `design-review.md` APPROVED) → 21-0.2 `demo.ts` + dữ liệu → `vitest run src/lib/mock` xanh → 21-0.3 nối nhánh mock `api.ts`/`manifest.ts` → `just ui-check` → 21-0.4 **web demo: `pnpm -C ui build` + `pnpm -C ui preview`, maintainer review** → merge
 - [ ] 21-1.1 Design gate → 21-1.2 `tree.ts`, `navState.ts` → `vitest run src/lib/nav` xanh → 21-1.3 `Sidebar.tsx` → `Sidebar.test.tsx` xanh → 21-1.4 `App.tsx` wiring → `App.nav.test.tsx` **và** toàn bộ `App.*.test.tsx` cũ xanh không sửa → 21-1.5 `just ui-check` + `just guard` → 21-1.6 **web demo review** → merge
 - [x] 21-2a.1 Planner kickoff: test registry `gvr?` + `onSelectionChange` `[red]` (xong, xem "21-2a.1 kickoff" cuối file); Design gate → 21-2a.2 `object.ts` → 21-2a.3 `ObjectInspector.tsx` → 21-2a.4 Pods/ResourceTable props → 21-2a.5 `App.tsx` wiring + toàn bộ test cũ xanh → 21-2a.6 `just ui-check` + `just guard` → 21-2a.7 **web demo review** → merge
-- [ ] 21-2b.1 Planner viết Rust red tests + `security-reviewer` đọc threat model → 21-2b.2 implement → `cargo nextest run -p k8x-kube object_view` + `just check && just guard` (+ `just it object_view` trên kind) → 21-2b.3 `security-reviewer` APPROVE → merge (không có web demo — backend; demo cùng 21-2c)
+- [x] 21-2b.1 Planner viết Rust red tests + `security-reviewer` đọc threat model → 21-2b.2 implement → `cargo nextest run -p k8x-kube object_view` + `just check && just guard` (+ `just it object_view` trên kind) → 21-2b.3 `security-reviewer` APPROVE → merge (không có web demo — backend; demo cùng 21-2c)
 - [ ] 21-2c.1 Planner viết red tests; Design gate → 21-2c.2 implement → `just ui-check` + `just guard` → 21-2c.3 **web demo review** → merge
 
 ## Verification
@@ -196,3 +196,64 @@ Việc còn lại cho implementer: 21-2a.4 thêm `onSelectionChange` (+ `columns
 - Evidence: `evidence/EVD-cs-21-nav-inspector-10.txt` (red 14→green + suite + RBAC count), `evidence/EVD-cs-21-nav-inspector-11.txt` (gates + build + manual check).
 - Commits: `a9191ca` `feat(ui): … [green]` (code) + commit docs kèm evidence này.
 - Checkbox step 21-2a / DoD giữ chưa tick theo precedent (EVD-5/7/9): DoD mục 1–2 ĐÃ đạt cho 21-2a (đo thật ở trên), mục 3 (maintainer web demo review) + 4 (PR/merge) còn chờ ⇒ slice chưa xong. **integrity-ack (maintainer)**: 3 pin tiến hoá do planner commit `6c86b20` (`App.inspector.test.tsx`, `registry.test.ts`, `AppWiring.test.tsx`) — guard OK, ack thuộc maintainer như ghi chú kickoff. Không Zone A, không dependency, không unsafe, không push.
+
+### 21-2b.1 kickoff — object_view red tests (planner, 2026-11-16)
+
+- **Branch**: 21-2b branch cut from `ai/cc/cs-21-nav-inspector`, not integration, because the cs-21 change folder is not on integration yet (maintainer 2026-11-16). Worktree `k8x-wt/cs-21`, branch `ai/cc/cs-21-2b-object-view`, base `cf87175`.
+- **Files added (this commit)**: `crates/k8x-kube/src/object_view.rs` (compile stub: `ObjectView` + `view_object` / `object_events` returning a static `K8s { Unknown, "not implemented" }` error — no `todo!`/`unimplemented!`), `crates/k8x-kube/src/lib.rs` (`pub mod object_view;` only), `crates/k8x-kube/tests/object_view.rs`. `crates/k8x-app/*` and `bindings.ts` are NOT touched yet (21-2b.2 does them; no app-level tests: `k8x-app` has no test targets).
+- **Implementer allowed files (21-2b.2)**: unchanged from the 21-2b list above. `tests/object_view.rs` is READ-ONLY. `manifest.rs`/`events.rs` stay untouched: reuse only their `pub` items (`ResourceRef`, `normalize_for_display`, `render`-free JSON via `serde_json`, `sanitize_event_text`, `fetch_capped`, `map_kube_error`, consts). `events_of` is pod-only (filters `involvedObject.kind == "Pod"`), so `object_events` needs its own reduction in `object_view.rs`.
+
+**Red tests** (`cargo nextest run -p k8x-kube object_view`):
+- `wire_shape_is_camel_case_with_five_fields` (green on stub by construction — pins the serde shape).
+- view: `view_object_returns_compact_json_of_any_gvr_with_one_get`, `…_cluster_scoped_node_is_ok`, `…_masks_secret_values_everywhere`, `…_masks_a_secret_document_behind_a_non_secret_gvr`, `…_masks_before_capping_so_a_huge_secret_is_not_truncated`, `…_text_over_cap_is_truncated_not_an_error`, `…_response_over_cap_is_response_too_large`, `…_errors_are_static_and_never_echo_the_server_message` (403/404/garbage/timeout), `…_hostile_refs_make_zero_requests`.
+- events: `events_namespaced_uses_namespace_path_and_exact_field_selector`, `events_fetch_is_bounded_by_the_events_fetch_limit`, `events_cluster_scoped_lists_all_namespaces_by_kind_and_name`, `events_namespaced_drops_foreign_namespace_and_mismatched_objects`, `events_over_the_cap_are_truncated_newest_first`, `events_text_is_sanitized_and_secret_events_do_not_fetch_the_secret`, `events_errors_are_static_and_never_echo_the_server_message`, `events_hostile_inputs_make_zero_requests`, `both_entry_points_are_get_only_on_the_connections_own_server`.
+- e2e (gated `K8X_E2E=1`, skips otherwise): `e2e_kind_object_view_configmap_and_cluster_scoped_namespace`.
+
+**Pins chosen by the planner where design.md is silent (ratify or override)**:
+1. `view_object`: JSON via `serde_json` after `normalize_for_display` (so mask happens BEFORE the text cap); `truncated` iff compact JSON > `MAX_MANIFEST_TEXT_BYTES` (then `json.len() <= cap`); response > `MAX_MANIFEST_RESPONSE_BYTES` is an ERROR (`"response too large"`), not `truncated`. Garbage body ⇒ `"invalid response"`.
+2. `object_events` selector is exactly `involvedObject.kind=<kind>,involvedObject.name=<name>`; namespaced ⇒ `/api/v1/namespaces/<ns>/events`, cluster-scoped ⇒ `/api/v1/events`; `limit=MAX_EVENTS_FETCH`; response client-filtered again by kind/name (and namespace when namespaced); newest first; error hint mentions `events`.
+3. `kind` must be a plain Kind identifier (`[A-Za-z][A-Za-z0-9]*`, ≤ 63); `name` containing `,` `=` `\` is rejected for events (it stays valid for `view_object`) — both `IpcValidation`, zero requests.
+4. Result cap is only pinned as `100 <= len <= 200` with `truncated = true` for 250 matches (see OQ2).
+5. `ObjectView` has a custom `Debug` (no `json` content) in the stub; keep it.
+
+**Threat-model notes for `security-reviewer`**:
+- Inputs: `ResourceRef` (UI, untrusted) and `kind` (design says it must come from the sanitized `view_object` response or an allowlist, NOT from UI input — see OQ1); cluster response bodies (untrusted: object JSON, event text).
+- Trust boundaries: IPC → `ResourceRef::validate()` (+ kind/name selector validation) before any request; k8x → API server (GET/list only, own connection, no context/cluster param); API response → UI (capped, sanitized).
+- Redaction points: (a) `normalize_for_display` on the parsed document before serialization and before the cap (GVR OR document `kind=Secret`; `data`, `stringData`, last-applied annotation) — `managedFields` of a Secret hold key names only; (b) event text through `sanitize_event_text` (control/bidi chars, URL userinfo) — free-text event messages cannot be proven value-free; (c) error paths static (no body echo, `map_kube_error`); (d) `Debug` of `ObjectView` must not print `json` (ConfigMap data is not masked); (e) tracing: no body/values (not testable — `tracing` is not a dev-dep of k8x-kube; reviewer to check by reading).
+- DoS: 2xx body ≤ 4 MiB (events list ≤ `MAX_EVENTS_LIST_BYTES`), 4xx/5xx ≤ 64 KiB, one timeout over send + read, events decoded with a bounded `items` cap, depth/nodes of the object must not overflow the stack when serialized/truncated.
+- Injection: field selector built only from validated `kind` and `name`; paths from `ResourceRef::collection_path` after `validate()`.
+
+**Open questions (do not guess in 21-2b.2; maintainer/architect to answer)**:
+- OQ1: `object_events(conn, target, kind, timeout)` takes `kind`, but `resource_object_events(state, cluster_id, target)` (app) has no kind. Where does the app get it? Options: (a) app calls `view_object` first and passes the response `kind` (double GET, trustworthy); (b) discovery lookup by GVR (needs the discovery cache API from k8x-app); (c) UI passes it (rejected by design: untrusted). Tests only pin the k8x-kube layer validation either way.
+- OQ2: events cap — `events::MAX_EVENTS` is 100 but feature.md says "at most 200". `object_events` needs its own cap/constant; confirm 200 (and the "showing latest 200" UI note) or 100.
+- OQ3: design says "`managedFields` giữ nhưng UI thu gọn", but `normalize_for_display` strips `managedFields` and `resourceVersion` (and we may not modify `manifest.rs`). Tests do not pin either way. Confirm: accept stripping (UI shows resourceVersion/managedFields hidden anyway) or keep them (then 21-2b.2 must not call `normalize_for_display` as-is — would need a manifest.rs change = escalate).
+- OQ4: when text > cap, what is in `json`? A byte-cut string is not valid JSON, so the UI `JSON.parse` fails. Proposal: on truncation return a valid minimal document (e.g. `{"apiVersion":…,"kind":…,"metadata":{name,namespace,labels,…}}` without `spec`/`status`) or an empty string; tests pin only `truncated` and `json.len() <= cap`. Confirm before 21-2c depends on it.
+- OQ5: cluster-scoped events — Node events usually have an empty `involvedObject.namespace`; events with a non-empty namespace for the same kind/name are currently neither required nor forbidden by tests.
+
+Measured red baseline (`cargo nextest run -p k8x-kube -E 'binary(object_view)'`): **20 tests, 18 FAIL, 2 PASS** (`wire_shape_…` by construction; `e2e_kind_…` skips without `K8X_E2E=1`). Note: the plain filter `object_view` matches test names only (1 test) — use the `binary(object_view)` filter.
+
+### 21-2b.1 Opus rulings (interactive 060af4bf, 2026-11-16)
+- Pins P1–P5 RATIFIED as written by the planner.
+- OQ1 → `resource_object_events` derives `kind` server-side, never from the UI: prefer an existing discovery cache (gvr→kind) if reachable without touching frozen files; otherwise GET the object via `view_object` and use its `kind` (double GET accepted, bounded by the 4 MiB cap).
+- OQ2 → new constant `MAX_OBJECT_EVENTS = 200` in `object_view.rs` (do not change `events::MAX_EVENTS`); P4 range 100–200 still holds.
+- OQ3 → accept `normalize_for_display` stripping `managedFields`/`resourceVersion` (`manifest.rs` stays frozen); design note superseded; revisit in a later slice if users need managedFields.
+- OQ4 → when truncated, return `json = ""` with `truncated = true` (UI shows a "too large — open YAML" notice). Evolved pin: 21-2b.2 may add `assert!(v.json.is_empty())` to the truncation test (tightening only; integrity-ack).
+- OQ5 → for a cluster-scoped target keep events whose `involvedObject.namespace` is empty, regardless of the Event's own `metadata.namespace`; drop the rest.
+- **Amended after security-reviewer threat-model review (CHANGES REQUIRED, F4/F5):**
+  - OQ1 (supersedes above) → discovery (gvr→kind via `AppState.discovery` / `ApiResourceInfo.kind`) is MANDATORY; GVR missing from discovery → static error. NEVER GET an object (esp. a Secret) to learn its kind — no double GET. Optional static allowlist for core types (`v1/secrets → Secret`) only. Discovery-derived kind still goes through `object_events` validation.
+  - OQ4 → "may" becomes MUST: `truncated ⇒ json.is_empty()`, asserted in the test, plus a multi-byte filler variant (no char-boundary slicing).
+  - F9 → in `object_view.rs`, when `masked`, replace non-object `data`/`stringData` with `SECRET_MASK` (manifest.rs stays frozen).
+  - Reviewer's 10 additional tests (F1–F3, F5–F10) to be added by the planner before 21-2b.2 (integrity-ack).
+
+**21-2b.1b security-reviewer tests (added before 21-2b.2; integrity-ack)** — 10 new/tightened in `tests/object_view.rs`: `object_view_debug_never_prints_json` (green on stub by design), `events_response_over_list_cap_is_response_too_large`, `events_garbage_body_is_invalid_response_without_echo`, `events_text_fields_are_capped` (uses existing `MAX_EVENT_MESSAGE_BYTES`/`MAX_EVENT_REASON_BYTES`), `events_selector_is_url_encoded_for_odd_but_valid_names`, `view_object_text_over_cap_is_truncated_not_an_error` (tightened: `json.is_empty()`), `view_object_truncation_with_multibyte_filler_is_empty_json`, `view_object_kind_and_api_version_are_sanitized_and_capped`, `events_cluster_scoped_keeps_empty_involved_namespace_only`, `view_object_deeply_nested_body_is_invalid_response`, `view_object_masks_non_object_secret_data`. The stub doc on `object_events` now states kind comes from discovery (OQ1); no assertion weakened.
+Measured (`binary(object_view)`): **30 tests, 27 FAIL, 3 PASS** (wire shape, Debug redaction, e2e skip).
+
+### 21-2b.3 security-reviewer code review (2026-11-16) — VERDICT: APPROVE
+- Scope `3507e07..3035a34`; zoneA=0, zoneB=3 (`k8x-app/src/lib.rs`, `k8x-app/src/object_view.rs`, `k8x-kube/src/object_view.rs`); `bindings.ts` adds only `resourceObjectView`, `resourceObjectEvents`, `ObjectView`.
+- Opus ratifies the 21-2b.2 implementer provisional decisions (command shape mirrors `resource_manifest_view`, copied lock-free discovery-miss logic, `OBJECT_VIEW_TIMEOUT`/`OBJECT_EVENTS_TIMEOUT`, own `RawEvent` reduction, 2 MiB events cap + 500-item parse, serde_json recursion limit) — provisional until maintainer CS-21 batch review.
+- Follow-ups (non-blocking, Low/Info):
+  - F1 commands are not bound to the calling window's cluster (pre-existing, same as `resource_manifest_view`) → CS-23 (DECISIONS #34/#43).
+  - F2 repeated full discovery per events call while discovery keeps failing → reuse per-cluster throttle / cache failures (CS-H2 candidate).
+  - F3 events body parsed to full `Value` before 500-item cap (bounded ≤2 MiB) → optional streaming decode.
+  - Nit: hard-coded `253` in cluster-id error text → use `MAX_CLUSTER_ID_CHARS`.
+  - 21-2c MUST render `json` as text only (no `dangerouslySetInnerHTML`).
