@@ -131,7 +131,7 @@ import type { WhenContext } from "./lib/commands/when";
 import { buildKindIndex, parseGvrKey, type KindIndex } from "./lib/discovery/kinds";
 import { resourceTargetOf } from "./lib/discovery/view";
 import { activeNavId, buildNavTree, navRequest, type NavItem } from "./lib/nav/tree";
-import { initialNavState, revealItem, type NavState } from "./lib/nav/navState";
+import { initialNavState, revealItem, setCollapsed, type NavState } from "./lib/nav/navState";
 import { MAX_LABEL_SCAN_ROWS, collectLabelSuggestions } from "./lib/filter/autocomplete";
 import { EMPTY_FILTER, hasServerPart, isValidNamespace, needsLabels, type FilterAst } from "./lib/filter/parse";
 import {
@@ -2555,6 +2555,12 @@ export default function App() {
     },
     "workbench.toggleAuxBar": () => {
       dispatchShell({ type: "toggleZone", zone: "right" });
+      return { ok: true };
+    },
+    // CS-21-1 (ruling A): Ctrl/Cmd+B — same navState as the rail `nav-toggle`
+    // button; in-session only (persist = CS-07), never steals focus.
+    "workbench.toggleSideBar": () => {
+      setNavState((s) => setCollapsed(s, !s.collapsed));
       return { ok: true };
     },
     // CS-10a (design §4.2): never opens a second shell — first terminal,

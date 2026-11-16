@@ -74,6 +74,7 @@ export const COMMAND_IDS = [
   "resource.scale",
   "resource.restart",
   "workbench.openSettings",
+  "workbench.toggleSideBar",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -508,6 +509,20 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     when: "",
     mutating: false,
     agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-21-1 (spec-owner ruling A, proposal Q-toggle): collapse/expand the
+    // resource navigation sidebar — sibling of `workbench.toggleAuxBar`,
+    // agent-ALLOWED (pure UI state, no process, no cluster mutation;
+    // DECISIONS #34: no cluster/context args). Appended LAST (28th id).
+    id: "workbench.toggleSideBar",
+    title: "Toggle Sidebar",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
