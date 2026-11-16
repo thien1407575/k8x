@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unused-vars -- cs-22 red stub: the implementer deletes this line with the stubs */
 /**
  * Workload operations (rollout status / history / undo, node cordon / uncordon
  * / drain) — IPC adapter + pure helpers (CS-22-4/5, Zone C). STUB (red):
@@ -98,15 +97,22 @@ export const DRAIN_MAX_TIMEOUT_SECS = 1800;
 
 const NOT_IMPLEMENTED: IpcError = { kind: "invalid", message: "not implemented (cs-22 stub)" };
 
+/** Marks the stub parameters as used (the implementer deletes this helper with the stubs). */
+function stub(...args: unknown[]): void {
+  void args;
+}
+
 // ---- pure helpers (STUB) ----------------------------------------------------
 
 /** `ResourceRef` of a node: core `v1/nodes`, `namespace: null`. */
-export function nodeTarget(_name: string): ResourceRef {
+export function nodeTarget(name: string): ResourceRef {
+  stub(name);
   return { group: "", version: "v1", resource: "nodes", namespace: null, name: "" };
 }
 
 /** Rollout status / history / undo are offered for namespaced apps/v1 deployments|statefulsets|daemonsets. */
-export function rolloutSupported(_target: ResourceRef): boolean {
+export function rolloutSupported(target: ResourceRef): boolean {
+  stub(target);
   return true;
 }
 
@@ -116,7 +122,8 @@ export function rolloutSupported(_target: ResourceRef): boolean {
  * `false` ⇒ `["cordon","drain"]`, `null`/`undefined` (unknown) ⇒ `["cordon","uncordon","drain"]`;
  * anything else ⇒ `[]`.
  */
-export function opsActionsFor(_target: ResourceRef, _unschedulable?: boolean | null): OpsKind[] {
+export function opsActionsFor(target: ResourceRef, unschedulable?: boolean | null): OpsKind[] {
+  stub(target, unschedulable);
   return ["undo"];
 }
 
@@ -124,82 +131,97 @@ export function opsActionsFor(_target: ResourceRef, _unschedulable?: boolean | n
  * Drain phrase — ALWAYS non-null: `force drain` when `force` or
  * `deleteEmptydirData` is on, else `drain`. No skip option exists for drain.
  */
-export function requiredDrainPhrase(_options: DrainOptions): string {
+export function requiredDrainPhrase(options: DrainOptions): string {
+  stub(options);
   return "";
 }
 
 /** undo / cordon / uncordon need Confirm only (`null`); delete/scale/restart keep the CS-12 rules. */
-export function requiredOpsPhrase(_action: { type: string }): string | null {
+export function requiredOpsPhrase(action: { type: string }): string | null {
+  stub(action);
   return "";
 }
 
 /** `{ tone, label }` of a rollout status badge (tone: ok | progress | warn | muted). */
-export function rolloutBadge(_status: RolloutStatus): { tone: "ok" | "progress" | "warn" | "muted"; label: string } {
+export function rolloutBadge(status: RolloutStatus): { tone: "ok" | "progress" | "warn" | "muted"; label: string } {
+  stub(status);
   return { tone: "muted", label: "" };
 }
 
 /** One line per revision: `#<n> <images joined ", "> — <changeCause>` + ` (current)`. */
-export function revisionLabel(_rev: RolloutRevision): string {
+export function revisionLabel(rev: RolloutRevision): string {
+  stub(rev);
   return "";
 }
 
 /** `Undo <Kind> <name> in namespace <ns> on context <ctx> to revision <n> (<images>)`. */
 export function undoSummary(
-  _target: ResourceRef,
-  _kind: string,
-  _revision: RolloutRevision,
-  _contextName: string,
+  target: ResourceRef,
+  kind: string,
+  revision: RolloutRevision,
+  contextName: string,
 ): string {
+  stub(target, kind, revision, contextName);
   return "";
 }
 
 /** `Cordon node <name> on context <ctx>` / `Uncordon node <name> on context <ctx>`. */
-export function cordonSummary(_kind: "cordon" | "uncordon", _node: string, _contextName: string): string {
+export function cordonSummary(kind: "cordon" | "uncordon", node: string, contextName: string): string {
+  stub(kind, node, contextName);
   return "";
 }
 
 /** One line per pod in the drain preview (see design §4.1). */
-export function drainPodLine(_pod: DrainPodPlan): string {
+export function drainPodLine(pod: DrainPodPlan): string {
+  stub(pod);
   return "";
 }
 
 /** One actionable hint per blocked pod, naming the option that unblocks it. */
-export function drainBlockerHints(_plan: DrainPlan): string[] {
+export function drainBlockerHints(plan: DrainPlan): string[] {
+  stub(plan);
   return [];
 }
 
 /** Final sentence of a drain summary (see design §4.1). */
-export function drainSummaryText(_summary: DrainSummary): string {
+export function drainSummaryText(summary: DrainSummary): string {
+  stub(summary);
   return "";
 }
 
 /** `Not allowed: RBAC denies <verbs> …` for a denied ops kind (see design §4.1). */
-export function opsAccessReason(_kind: OpsKind, _target: ResourceRef): string {
+export function opsAccessReason(kind: OpsKind, target: ResourceRef): string {
+  stub(kind, target);
   return "";
 }
 
 // ---- IPC adapter (STUB) -----------------------------------------------------
 
-export async function opsAccess(_clusterId: string, _target: ResourceRef): Promise<OpsAccess> {
+export async function opsAccess(clusterId: string, target: ResourceRef): Promise<OpsAccess> {
+  stub(clusterId, target);
   throw NOT_IMPLEMENTED;
 }
 
-export async function rolloutStatus(_clusterId: string, _target: ResourceRef): Promise<RolloutStatus> {
+export async function rolloutStatus(clusterId: string, target: ResourceRef): Promise<RolloutStatus> {
+  stub(clusterId, target);
   throw NOT_IMPLEMENTED;
 }
 
-export async function rolloutHistory(_clusterId: string, _target: ResourceRef): Promise<RolloutHistory> {
+export async function rolloutHistory(clusterId: string, target: ResourceRef): Promise<RolloutHistory> {
+  stub(clusterId, target);
   throw NOT_IMPLEMENTED;
 }
 
-export async function prepareDrain(_args: {
+export async function prepareDrain(args: {
   clusterId: string;
   node: string;
   options: DrainOptions;
 }): Promise<DrainPlan> {
+  stub(args);
   throw NOT_IMPLEMENTED;
 }
 
-export async function cancelDrain(_drainId: string): Promise<boolean> {
+export async function cancelDrain(drainId: string): Promise<boolean> {
+  stub(drainId);
   throw NOT_IMPLEMENTED;
 }
