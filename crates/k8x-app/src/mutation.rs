@@ -239,5 +239,8 @@ fn action_label(action: MutationAction) -> &'static str {
         MutationAction::ForceDelete => "forceDelete",
         MutationAction::Scale { .. } => "scale",
         MutationAction::Restart => "restart",
+        MutationAction::Undo { .. } => "undo",
+        MutationAction::Cordon => "cordon",
+        MutationAction::Uncordon => "uncordon",
     }
 }

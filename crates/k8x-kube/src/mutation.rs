@@ -136,6 +136,15 @@ pub enum MutationAction {
         replicas: u32,
     },
     Restart,
+    /// CS-22: roll a Deployment / StatefulSet / DaemonSet back to a recorded
+    /// revision (`revision >= 1`). JSON-patch `replace /spec/template`.
+    Undo {
+        revision: u64,
+    },
+    /// CS-22: `spec.unschedulable = true` on a `v1` node (cluster-scoped).
+    Cordon,
+    /// CS-22: `spec.unschedulable = false` on a `v1` node.
+    Uncordon,
 }
 
 /// Action without parameters (access matrix, `supports`).
@@ -145,6 +154,10 @@ pub enum MutationKind {
     Delete,
     Scale,
     Restart,
+    /// CS-22 (`Undo`).
+    Undo,
+    /// CS-22 (`Cordon` and `Uncordon`).
+    Cordon,
 }
 
 impl MutationAction {
@@ -154,6 +167,8 @@ impl MutationAction {
             MutationAction::Delete | MutationAction::ForceDelete => MutationKind::Delete,
             MutationAction::Scale { .. } => MutationKind::Scale,
             MutationAction::Restart => MutationKind::Restart,
+            MutationAction::Undo { .. } => MutationKind::Undo,
+            MutationAction::Cordon | MutationAction::Uncordon => MutationKind::Cordon,
         }
     }
 }
@@ -323,6 +338,8 @@ pub fn supports(target: &ResourceRef, kind: MutationKind) -> bool {
         MutationKind::Delete => true,
         MutationKind::Scale => listed(&SCALABLE),
         MutationKind::Restart => listed(&RESTARTABLE),
+        // CS-22 stub (red): implemented by slice 22-2.
+        MutationKind::Undo | MutationKind::Cordon => false,
     }
 }
 
@@ -409,6 +426,31 @@ pub async fn mutation_access(
                 Access::NotApplicable
             },
         }))
+}
+
+/// CS-22: access matrix of the workload / node operations (separate from
+/// [`MutationAccess`], which is frozen by CS-12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsAccess {
+    /// `patch <resource>` (deploy / sts / ds) — rollout undo.
+    pub undo: Access,
+    /// `patch nodes` — cordon / uncordon.
+    pub cordon: Access,
+    /// `patch nodes` + `list pods` + `create pods/eviction` — drain.
+    pub drain: Access,
+}
+
+/// CS-22 stub (red): implemented by slice 22-2 (design.md §3.3).
+///
+/// # Errors
+/// [`K8xError::IpcValidation`] for an invalid target (zero requests).
+pub async fn ops_access(
+    _conn: &ClusterConnection,
+    _target: &ResourceRef,
+    _timeout: Duration,
+) -> Result<OpsAccess, K8xError> {
+    Err(K8xError::IpcValidation("not implemented (cs-22 stub)".to_owned()))
 }
 
 /// Single-use confirm tickets (one per successful `prepare`). Over a cap the
@@ -777,7 +819,7 @@ struct ReviewedRequest {
 fn action_verb(action: MutationAction) -> &'static str {
     match action.kind() {
         MutationKind::Delete => "delete",
-        MutationKind::Scale | MutationKind::Restart => "patch",
+        MutationKind::Scale | MutationKind::Restart | MutationKind::Undo | MutationKind::Cordon => "patch",
     }
 }
 
@@ -835,6 +877,10 @@ fn mutation_body(
                 wire: WireKind::PatchRestart,
                 body: bytes,
             })
+        }
+        // CS-22 stub (red): implemented by slice 22-2.
+        MutationAction::Undo { .. } | MutationAction::Cordon | MutationAction::Uncordon => {
+            Err(K8xError::IpcValidation("not implemented (cs-22 stub)".to_owned()))
         }
     }
 }

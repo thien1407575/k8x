@@ -26,6 +26,31 @@ pub enum Reply {
         body: Vec<u8>,
     },
     Hang,
+    /// CS-22: answers with the first reply, then the next one on each
+    /// further request; the LAST reply repeats forever (429-then-201 flows).
+    #[allow(dead_code)] // constructed by `seq_reply`, used by drain.rs only
+    Seq(Arc<Mutex<Vec<Reply>>>),
+}
+
+/// Build a [`Reply::Seq`] (CS-22). Cloning the route clones the shared queue.
+#[allow(dead_code)] // drain.rs only
+pub fn seq_reply(replies: Vec<Reply>) -> Reply {
+    Reply::Seq(Arc::new(Mutex::new(replies)))
+}
+
+/// Unwrap a [`Reply::Seq`] to the reply for THIS request.
+fn resolve(reply: Reply) -> Reply {
+    match reply {
+        Reply::Seq(queue) => {
+            let mut queue = queue.lock().expect("lock");
+            if queue.len() > 1 {
+                queue.remove(0)
+            } else {
+                queue.first().cloned().unwrap_or(Reply::Hang)
+            }
+        }
+        other => other,
+    }
 }
 
 pub fn json_reply(status: &'static str, body: &Value) -> Reply {
@@ -159,14 +184,14 @@ fn serve(mut stream: std::net::TcpStream, log: &Mutex<Vec<Seen>>, routes: &[(&'s
         .find(|(p, _)| p.contains('?') && *p == exact)
         .or_else(|| routes.iter().find(|(p, _)| *p == keyed))
         .or_else(|| routes.iter().find(|(p, _)| *p == path))
-        .map(|(_, r)| r.clone())
+        .map(|(_, r)| resolve(r.clone()))
         .unwrap_or(Reply::Respond {
             status: "404 Not Found",
             content_type: "text/plain",
             body: b"404 page not found".to_vec(),
         });
     match reply {
-        Reply::Hang => std::thread::sleep(Duration::from_secs(30)),
+        Reply::Hang | Reply::Seq(_) => std::thread::sleep(Duration::from_secs(30)),
         Reply::Respond {
             status,
             content_type,
