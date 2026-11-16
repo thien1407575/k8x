@@ -18,7 +18,7 @@
 pub const MAIN_WINDOW_LABEL: &str = "main";
 /// Prefix of every Rust-allocated extra window label.
 pub const WINDOW_LABEL_PREFIX: &str = "cw-";
-/// Hard cap of registered windows (the UI warns at `windows.maxParallel`).
+/// Hard cap of registered windows (no setting; UI warning deferred — OQ-5/Q2).
 pub const MAX_WINDOWS: usize = 16;
 /// Maximum cluster id length accepted by [`WindowManager::bind`].
 pub const MAX_BOUND_CLUSTER_ID_CHARS: usize = 253;
@@ -107,7 +107,8 @@ impl WindowManager {
     #[must_use]
     pub fn new(max_windows: usize) -> Self {
         Self {
-            max_windows,
+            // Callers can lower the cap but never raise it above MAX_WINDOWS.
+            max_windows: max_windows.min(MAX_WINDOWS),
             windows: Vec::new(),
             next_number: 1,
         }
