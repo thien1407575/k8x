@@ -804,9 +804,11 @@ import {
   MOCK_DISCOVERY_CLUSTERS,
   MOCK_EXPIRED_HINT,
   MOCK_RESOURCE_NOT_FOUND_HINT,
-  MOCK_TABLES,
 } from "./discovery/fixtures";
 import { gvrKey } from "./discovery/kinds";
+// CS-21-0: demo fixtures are a SUPERSET of the CS-13a fixtures (same rows,
+// order and columns for the pinned kinds; extra kinds/rows/namespaces added).
+import { demoDiscovery, demoTable } from "./mock/demo";
 
 export type { ApiResourceInfo, ClusterDiscovery, TableColumn };
 /** One page of a server-side table as received by the UI (Rust serializes it). */
@@ -836,6 +838,13 @@ export type ListTableArgs = {
  * Mock mode: `clusterId` not in `MOCK_DISCOVERY_CLUSTERS` (own keys only) →
  * rejects `{ kind: "notFound", message: "cluster `<id>` is not connected" }`;
  * else a deep copy of `MOCK_DISCOVERY` (`refresh` ignored). No network.
+ *
+ * CS-21-0 note: `demoDiscovery()` (the demo superset) is deliberately NOT
+ * served here — the CS-13a acceptance test pins this result to
+ * `MOCK_DISCOVERY` verbatim (`api.discovery.test.ts`). Wiring the superset
+ * into this branch conflicts with that pinned test; design.md §21-0 says
+ * such a conflict goes to the planner (no test edits). The demo tables are
+ * still served by `listResourceTable` below.
  */
 export async function discoverResources(clusterId: string, refresh = false): Promise<ClusterDiscovery> {
   if (isMockMode()) {
@@ -855,10 +864,12 @@ export async function discoverResources(clusterId: string, refresh = false): Pro
  *
  * Mock mode (no network; selectors ignored):
  * 1. unknown cluster → `notFound` as in `discoverResources`;
- * 2. GVR not a **listable** resource of `MOCK_DISCOVERY` → rejects
+ * 2. GVR not a **listable** resource of the demo discovery (CS-21-0 superset
+ *    of `MOCK_DISCOVERY`) → rejects
  *    `{ kind: "k8s", code: 404, reason: "resource type not found",
  *    hint: MOCK_RESOURCE_NOT_FOUND_HINT }`;
- * 3. rows = `MOCK_TABLES[gvrKey]` (else `MOCK_DEFAULT_COLUMNS` + no rows);
+ * 3. rows = `demoTable(gvrKey)` (superset of `MOCK_TABLES`: pinned rows,
+ *    order and columns unchanged; else `MOCK_DEFAULT_COLUMNS` + no rows);
  *    namespaced kind: `allNamespaces` → all rows, page `namespace: null`;
  *    else `namespace ?? "default"` → rows of that namespace, page
  *    `namespace` = it. Cluster-scoped: all rows, `namespace: null`.
@@ -875,7 +886,7 @@ export async function listResourceTable(args: ListTableArgs): Promise<ResourceTa
     if (!MOCK_DISCOVERY_CLUSTERS.includes(args.clusterId)) {
       throw { kind: "notFound", message: `cluster \`${args.clusterId}\` is not connected` } satisfies IpcError;
     }
-    const info = MOCK_DISCOVERY.resources.find(
+    const info = demoDiscovery().resources.find(
       (r) =>
         r.group === args.group &&
         r.version === args.version &&
@@ -891,7 +902,7 @@ export async function listResourceTable(args: ListTableArgs): Promise<ResourceTa
       } satisfies IpcError;
     }
     const key = gvrKey({ group: args.group, version: args.version, resource: args.resource });
-    const fixture = Object.hasOwn(MOCK_TABLES, key) ? MOCK_TABLES[key] : undefined;
+    const fixture = demoTable(key);
     const allRows = fixture ? fixture.rows : [];
     // Cluster-scoped kinds ignore namespace arguments (kubectl parity).
     const namespace = info.namespaced ? (args.allNamespaces ? null : (args.namespace ?? "default")) : null;
