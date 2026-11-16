@@ -18,6 +18,10 @@
  *   only, never HTML). `view.masked` shows `object-inspector-masked`
  *   ("Secret values are hidden"). A cluster-scoped ref works (namespace null).
  * - invalid target: `object-inspector-invalid` (role alert), no load.
+ * - CS-21-2c: when BOTH optional `loadObject` and `loadEvents` are given, the
+ *   body is `ObjectBody` (Metadata + JSON + Events, `object-body*` testids)
+ *   and the manifest section/load above is skipped entirely (OQ-b ruling:
+ *   either loader absent ⇒ the legacy YAML path, unchanged).
  *
  * Every cluster string (overview cells, manifest text, error hint) renders as
  * a React text node — never raw HTML (ESLint-enforced; ui-ux §7). The panel is
@@ -27,10 +31,12 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
 import type { ManifestView, ResourceRef } from "../../lib/bindings";
-import type { ObjectView, ResourceEvents } from "../../lib/bindings";
-import type { TableColumn, TableRow } from "../../lib/api";
+// CS-21-2c: use the api aliases (`ResourceEvents_Serialize`), NOT the bindings
+// union — the loaders resolve to the Serialize shapes, same as ObjectBody.
+import type { ObjectView, ResourceEvents, TableColumn, TableRow } from "../../lib/api";
 import { objectRefOf, overviewRows } from "../../lib/inspect/object";
 import Icon from "../icons/Icon";
+import ObjectBody from "./object/ObjectBody";
 import { errorText } from "./InspectorView";
 
 export type ObjectSnapshot = { kindLabel: string; columns: readonly TableColumn[]; row: TableRow };
@@ -41,14 +47,23 @@ export type ObjectInspectorProps = {
   loadManifest: (clusterId: string, target: ResourceRef) => Promise<ManifestView>;
   /** CS-21-2c (additive): when BOTH `loadObject` and `loadEvents` are given the
    *  body is `ObjectBody` (Overview + JSON + Events) and `loadManifest` is not
-   *  called. STUB prop: not wired yet. */
+   *  called. Either one absent ⇒ the legacy YAML manifest path (OQ-b ruling:
+   *  the fallback stays; `ObjectInspector.test.tsx` is unchanged). */
   loadObject?: (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
   loadEvents?: (clusterId: string, target: ResourceRef) => Promise<ResourceEvents>;
   actions?: ReactNode;
   onClose: () => void;
 };
 
-export default function ObjectInspector({ activity, snapshot, loadManifest, actions, onClose }: ObjectInspectorProps) {
+export default function ObjectInspector({
+  activity,
+  snapshot,
+  loadManifest,
+  loadObject,
+  loadEvents,
+  actions,
+  onClose,
+}: ObjectInspectorProps) {
   const [view, setView] = useState<ManifestView | null>(null);
   const [error, setError] = useState<unknown>(null);
   // Bumped by Retry to re-run the load effect (same activity args).
@@ -57,6 +72,9 @@ export default function ObjectInspector({ activity, snapshot, loadManifest, acti
 
   const { clusterId, namespace, target } = activity;
   const ref = objectRefOf(activity);
+  // CS-21-2c: both new loaders given ⇒ ObjectBody owns the load; the legacy
+  // manifest effect below must not fire (OQ-b: either absent ⇒ legacy path).
+  const useObjectBody = loadObject !== undefined && loadEvents !== undefined;
   // Latest loader without making it an effect dependency: callers often pass
   // an inline closure (a new identity each render) — the load must still fire
   // exactly once per mount / target / retry, not once per render.
@@ -66,6 +84,7 @@ export default function ObjectInspector({ activity, snapshot, loadManifest, acti
   // Mount → ONE load; Retry re-runs it. The per-run `alive` flag discards a
   // result after unmount (or after a newer load superseded this one).
   useEffect(() => {
+    if (useObjectBody) return; // ObjectBody loads the view + events itself
     const r = objectRefOf({ namespace, target });
     if (r === null) return; // invalid target: alert frame, zero calls
     let alive = true;
@@ -83,7 +102,7 @@ export default function ObjectInspector({ activity, snapshot, loadManifest, acti
     return () => {
       alive = false;
     };
-  }, [clusterId, namespace, target, loadTick]);
+  }, [clusterId, namespace, target, loadTick, useObjectBody]);
 
   /** Esc closes the panel (focus anywhere inside it); never bubbles to App. */
   const onKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
@@ -108,6 +127,10 @@ export default function ObjectInspector({ activity, snapshot, loadManifest, acti
         Invalid inspector target
       </div>
     );
+  } else if (loadObject !== undefined && loadEvents !== undefined) {
+    // CS-21-2c: the new body (Metadata + JSON + Events) replaces the YAML
+    // manifest section; `loadManifest` is never called on this path.
+    body = <ObjectBody clusterId={clusterId} target={ref} loadView={loadObject} loadEvents={loadEvents} />;
   } else if (error !== null) {
     body = (
       <div
