@@ -1,0 +1,192 @@
+# EVD-cs-23-window-per-cluster-2a — CS-23 slice 23-2a: binding + F1 resolve_cluster (Zone B)
+# Captured: 2026-11-17 · Windows 11 · worktree k8x-wt/cs-23 · branch ai/cc/cs-23-window-per-cluster
+# Spec: openspec/changes/cs-23-window-per-cluster/{design.md §23-2a, tasks.md 23-2a, review-23-1.md (a)-(c)}
+# Commits: red e177141 "test(core): CS-23-2a window F1 guard [red]" (planner, pre-existing)
+#          green 03d9754 "feat(app): CS-23-2a window binding + F1 resolve_cluster [green]"
+# Acceptance tests (READ-ONLY, unmodified): crates/k8x-core/tests/window_binding_ops.rs (11 tests:
+# 10 red + 1 regression pin) and window_f1_guard.rs (9 tests: 6 red + 3 regression pins) = 20 tests.
+# (tasks.md says "10 tests / 19 total"; the files actually contain 11 + 9 = 20 — all green.)
+# Maps to design.md Evidence plan EVD-cs23-3 (F1 guard-test output + checklist table; the
+# window_manager part was captured in EVD-1). EVD-cs23-1/2 (GUI video/web demo) deferred pre-demo
+# per DECISIONS #32 — this slice has no UI surface (bindings.ts zero diff).
+# No `just it` required for 23-2a (tasks.md Check = nextest 3 files + just check + gen-types +
+# just guard; kind integration `just it window-binding` belongs to 23-2b). No ui/ change in the
+# final diff → `just ui-check` not required.
+
+## 1. RED — committed stubs fail the acceptance tests (before implementation)
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --locked --test window_f1_guard --test window_binding_ops
+     Summary [   0.099s] 12/20 tests run: 1 passed, 11 failed, 0 skipped
+        FAIL [   0.015s] ( 1/20) k8x-core::window_binding_ops terminal_context_comes_from_binding_not_from_client
+        FAIL [   0.021s] ( 2/20) k8x-core::window_binding_ops resolve_owned_bound_match_returns_owned_binding
+        FAIL [   0.029s] ( 3/20) k8x-core::window_binding_ops disconnect_sole_window_unbinds_and_orphans
+        FAIL [   0.035s] ( 4/20) k8x-core::window_binding_ops disconnect_unbound_or_unknown_window_fails_closed
+        FAIL [   0.042s] ( 5/20) k8x-core::window_binding_ops shares_cluster_is_true_only_for_other_bound_windows
+        FAIL [   0.054s] ( 6/20) k8x-core::window_f1_guard f1_cluster_connect_binds_in_commit_section_and_respects_shared_clusters
+        FAIL [   0.070s] ( 7/20) k8x-core::window_binding_ops disconnect_twice_second_call_is_not_bound
+        FAIL [   0.076s] ( 8/20) k8x-core::window_binding_ops resolve_owned_f1_other_windows_cluster_is_rejected
+        FAIL [   0.081s] ( 9/20) k8x-core::window_binding_ops disconnect_shared_cluster_is_not_orphaned_until_last_window
+        FAIL [   0.093s] (11/20) k8x-core::window_binding_ops resolve_owned_unbound_unknown_and_mismatch_are_distinct_errors
+        FAIL [   0.098s] (12/20) k8x-core::window_binding_ops disconnect_with_foreign_cluster_id_fails_and_changes_nothing
+warning: 8/20 tests were not run due to test failure (run with --no-fail-fast to run all tests, or run with --max-fail)
+error: test run failed
+exit=1
+# (fail-fast stopped at 12; the 1 pass is the regression pin disconnect_errors_do_not_echo_names.
+#  Stub behaviour: resolve_owned/release_for_disconnect always Err(UnknownWindow), shares_cluster
+#  always false; window.rs/bind_window/resolve_cluster absent from k8x-app → guard tests red.)
+
+## 2. GREEN — acceptance tests after implementation
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --locked --test window_f1_guard --test window_binding_ops --test window_manager --no-fail-fast
+ Nextest run ID 34ae45da-aeda-4d07-b690-2f576bdbe9b4 with nextest profile: default
+    Starting 37 tests across 3 binaries
+        PASS [   0.030s] ( 1/37) k8x-core::window_binding_ops shares_cluster_is_true_only_for_other_bound_windows
+        PASS [   0.035s] ( 2/37) k8x-core::window_binding_ops disconnect_twice_second_call_is_not_bound
+        PASS [   0.041s] ( 3/37) k8x-core::window_binding_ops resolve_owned_bound_match_returns_owned_binding
+        PASS [   0.047s] ( 4/37) k8x-core::window_binding_ops resolve_owned_f1_other_windows_cluster_is_rejected
+        PASS [   0.060s] ( 5/37) k8x-core::window_binding_ops disconnect_shared_cluster_is_not_orphaned_until_last_window
+        PASS [   0.066s] ( 6/37) k8x-core::window_binding_ops disconnect_errors_do_not_echo_names
+        PASS [   0.073s] ( 7/37) k8x-core::window_binding_ops disconnect_sole_window_unbinds_and_orphans
+        PASS [   0.079s] ( 8/37) k8x-core::window_binding_ops disconnect_with_foreign_cluster_id_fails_and_changes_nothing
+        PASS [   0.085s] ( 9/37) k8x-core::window_binding_ops terminal_context_comes_from_binding_not_from_client
+        PASS [   0.092s] (10/37) k8x-core::window_binding_ops resolve_owned_unbound_unknown_and_mismatch_are_distinct_errors
+        PASS [   0.099s] (11/37) k8x-core::window_binding_ops disconnect_unbound_or_unknown_window_fails_closed
+        PASS [   0.241s] (29/37) k8x-core::window_f1_guard f1_terminal_open_never_feeds_client_context_to_the_overlay
+        PASS [   0.267s] (30/37) k8x-core::window_f1_guard f1_owner_only_commands_carry_no_cluster_selector
+        PASS [   0.254s] (31/37) k8x-core::window_f1_guard f1_resolve_cluster_is_the_single_resolve_site
+        PASS [   0.315s] (32/37) k8x-core::window_f1_guard f1_cluster_connect_binds_in_commit_section_and_respects_shared_clusters
+        PASS [   0.280s] (33/37) k8x-core::window_f1_guard f1_command_inventory_is_exact
+        PASS [   0.236s] (34/37) k8x-core::window_f1_guard f1_windows_mutex_is_a_std_mutex_locked_only_in_sync_window_helpers
+        PASS [   0.286s] (35/37) k8x-core::window_f1_guard f1_cluster_disconnect_decides_under_one_lock_then_tears_down_only_if_orphaned
+        PASS [   0.274s] (36/37) k8x-core::window_f1_guard f1_no_broadcast_emit_outside_settings
+        PASS [   0.249s] (37/37) k8x-core::window_f1_guard f1_resolved_commands_take_window_and_resolve_before_any_lookup
+    [... 17/17 window_manager PASS lines elided — unchanged from EVD-1, no FAIL ...]
+     Summary [   0.316s] 37 tests run: 37 passed, 0 skipped
+exit=0
+# 20/20 acceptance (11 binding_ops + 9 f1_guard) + 17/17 window_manager regression.
+
+## 3. just check (full workspace gate: gen-types + fmt + clippy -D warnings + nextest + cargo-deny)
+
+$ CARGO_BUILD_JOBS=2 just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-23\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.03s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 47.71s
+ Nextest run ID c7419b34-fbc9-4ac3-845c-8bd6e7a6c5e3 with nextest profile: default
+    Starting 884 tests across 80 binaries
+    [... 884 PASS lines elided — no FAIL ...]
+     Summary [  21.216s] 884 tests run: 884 passed (1 leaky), 0 skipped
+cargo deny check
+    [... pre-existing duplicate-version warnings (thiserror-impl 1/2, windows_*, winnow, winreg) elided ...]
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+# gen-types: bindings.ts ZERO content diff (window: tauri::WebviewWindow is injected — specta
+# skips it; no wire change). An intermediate run leaked two Rust doc-comment edits into
+# bindings.ts; the original command docs were restored (CS-23 notes moved to body comments)
+# and the file regenerated identical — `git diff --ignore-cr-at-eol ui/src/lib/bindings.ts`
+# empty; only LF/CRLF normalization remained and was restored (not part of this change).
+# "(1 leaky)" is the pre-existing nextest process-leak annotation, not a failure.
+
+## 4. just guard (BASE_REF=ai/cc/p1-integration, per task instruction)
+
+$ BASE_REF=ai/cc/p1-integration just guard
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/cc/cs-23-window-per-cluster base=ai/cc/p1-integration changed=31 zoneA=4 zoneB=6
+  [A] crates/k8x-app/capabilities/default.json
+  [A] crates/k8x-config/src/settings.rs
+  [A] crates/k8x-config/tests/settings.rs
+  [A] crates/k8x-core/tests/packaging.rs
+  [B] crates/k8x-core/src/lib.rs
+  [B] crates/k8x-core/src/window.rs
+  [B] crates/k8x-core/tests/window_binding_ops.rs
+  [B] crates/k8x-core/tests/window_f1_guard.rs
+  [B] crates/k8x-core/tests/window_manager.rs
+  [B] crates/k8x-core/tests/wire_settings.rs
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+exit=0
+# zoneA=4 are the PRE-EXISTING slice 23-0 commits on this branch (Opus + Fable APPROVE,
+# integrity-ack pins — see EVD-0/review-23-0.md); THIS slice touched no Zone A file.
+# test-integrity: zero findings (no "manifest dependency" finding either — design.md lists
+# New dependencies: NONE; Cargo.toml/Cargo.lock untouched).
+
+## 5. F1 checklist — 23 resolved commands (each: window injected + resolve_cluster BEFORE any lookup)
+
+| # | command | file | claim source |
+|---|---------|------|--------------|
+| 1 | resource_list_pods | commands.rs | cluster_id |
+| 2 | resource_watch_pods | commands.rs | request.cluster_id |
+| 3 | cluster_server_version | commands.rs | cluster_id |
+| 4 | resource_discover | discovery.rs | cluster_id |
+| 5 | resource_list_table | discovery.rs | request.cluster_id |
+| 6 | resource_describe_pod | inspect.rs | cluster_id |
+| 7 | resource_events | inspect.rs | cluster_id |
+| 8 | resource_describe_pod_spec | inspect.rs | cluster_id |
+| 9 | resource_pod_containers | logs.rs | cluster_id |
+| 10 | resource_pod_usage | metrics.rs | cluster_id |
+| 11 | resource_pod_usage_list | metrics.rs | request.cluster_id |
+| 12 | resource_manifest_view | manifest.rs | cluster_id |
+| 13 | resource_manifest_dry_run | manifest.rs | request.cluster_id |
+| 14 | resource_manifest_apply | manifest.rs | request.cluster_id |
+| 15 | resource_mutation_access | mutation.rs | cluster_id |
+| 16 | resource_mutation_prepare | mutation.rs | request.cluster_id |
+| 17 | resource_mutation_execute | mutation.rs | request.cluster_id |
+| 18 | resource_object_view | object_view.rs | cluster_id |
+| 19 | resource_object_events | object_view.rs | cluster_id |
+| 20 | logs_start | logs.rs | request.cluster_id |
+| 21 | pod_exec_open | pod_exec.rs | request.cluster_id |
+| 22 | port_forward_start | port_forward.rs | request.cluster_id |
+| 23 | terminal_open | terminal.rs | request.context_name (OpenSpec.context = resolve result) |
+
+Special: cluster_connect binds via bind_window between pending.finish( and drop(pending);
+reconnect teardown gated on !shares_cluster (OQ-2a-5 interim; OQ-7 reuse = 23-2b).
+cluster_disconnect = disconnect_window (atomic resolve+unbind under one lock) then global
+teardown ONLY if cluster_orphaned (OQ-2a-2). Owner-only commands unchanged (no resolve).
+
+## 6. Implementation notes / rulings applied (OQ-2a-1..7 ACCEPT)
+
+- OQ-2a-1: `windows` std Mutex locked ONLY in sync fns of crates/k8x-app/src/window.rs
+  (resolve_cluster, bind_window, disconnect_window, shares_cluster, register_main);
+  poison → static IpcError::Invalid; to_owned() before guard drop; no .await (guard-enforced).
+- OQ-2a-2: cluster_disconnect uses disconnect_window (release_for_disconnect), not
+  resolve_cluster + separate unbind.
+- OQ-2a-3: port_forward_list stays owner-only (lists caller-window forwards).
+- OQ-2a-4: resolve_owned is the single resolve API; .resolve(/.resolve_owned( banned outside
+  window.rs; cluster_of( banned in all of k8x-app (guard-enforced).
+- OQ-2a-5: shared-cluster reconnect skips global teardown only; Arc replacement while another
+  window holds sessions tolerated on this branch until 23-2b (OQ-7).
+- OQ-2a-6: VERIFIED — the assumption "resource_unwatch cross-window NotFound already holds"
+  was FALSE: SubscriptionRegistry::remove had no owner check (any window could abort another
+  window's feed). FIXED in commands.rs (allowed file): resource_unwatch now takes `window`
+  and checks `entry.window_label == window.label()` under the watches lock (logs_stop
+  pattern); foreign id → NotFound (static message), unknown/ended stays idempotent Ok.
+  No new domain test possible within the allowed test dirs (k8x-term/k8x-kube): the watch
+  owner check lives in k8x-app glue (no test target, tauri#14580); classification is pinned
+  by f1_command_inventory_is_exact + f1_owner_only_commands_carry_no_cluster_selector.
+- OQ-2a-7: NotBound|UnknownWindow → Invalid "this window is not connected to a cluster";
+  ClusterMismatch → Invalid "this tab belongs to another cluster — reopen it in the window
+  for that cluster"; bad label → Invalid "window label is not valid" (NIT-1; IpcError has no
+  InvalidLabel variant). All static — no cluster/label echo (disconnect_errors_do_not_echo_names).
+- Cross-window owner tests for pod_exec / port_forward / manifest / mutation ALREADY exist
+  (k8x-term/tests/pod_exec.rs foreign_window_is_treated_like_an_unknown_id;
+  k8x-kube/tests/port_forward_session.rs foreign_window_is_treated_as_unknown;
+  k8x-kube/tests/manifest.rs apply_refuses_foreign_and_unknown_tickets_without_consuming;
+  k8x-kube/tests/mutation.rs confirm_is_bound_to_window_cluster_and_connection) — none added.
+- register_main in lib.rs setup via window::register_main; failure = static setup error, no log.
+- Lock order preserved: pending_connects → connections → windows, released before watches/logs.
+- Only allowed files changed (14 modified + 1 new): k8x-core/src/window.rs (3 stub bodies only),
+  k8x-app/src/{window.rs(new),state.rs,lib.rs,commands.rs,discovery.rs,inspect.rs,logs.rs,
+  manifest.rs,metrics.rs,mutation.rs,object_view.rs,pod_exec.rs,port_forward.rs,terminal.rs}.
+  watch.rs listed but contains no #[tauri::command] — no change needed. No new dependency,
+  no unwrap/expect/panic/unsafe added, no Zone A edit, acceptance tests unmodified.
+
+## 7. DoD summary (tasks.md 23-2a)
+
+- [x] all 20 tests in the two acceptance files green (17 were red, 3 regression pins) — section 2
+- [x] mismatch errors static (no cluster/label echo) — window_error mapping + pin test
+- [x] just check exit=0 (884/884), gen-types zero bindings.ts diff — section 3
+- [x] BASE_REF=ai/cc/p1-integration just guard exit=0, test-integrity OK — section 4
+- [ ] security-reviewer APPROVE — reviewer gate, pending (not an implementer action)
