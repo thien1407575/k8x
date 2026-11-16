@@ -246,6 +246,41 @@ impl WindowManager {
         Ok(bound)
     }
 
+    /// [`resolve`](Self::resolve) with an owned result: the cluster id is
+    /// copied while the caller still holds the lock, so no `&str` borrowed
+    /// from the manager outlives the guard (review 23-1 (b)).
+    ///
+    /// # Errors
+    /// Same as [`resolve`](Self::resolve).
+    ///
+    /// CS-23-2a RED STUB: always fails closed until implemented.
+    pub fn resolve_owned(&self, _window: &str, _claimed: &str) -> Result<String, WindowError> {
+        Err(WindowError::UnknownWindow)
+    }
+
+    /// `cluster_disconnect` decision in ONE call (review 23-1 (c)): resolve
+    /// `claimed` against the binding of `window`, then unbind it, reporting
+    /// whether the cluster is now orphaned, all under the caller's single
+    /// lock. A failed resolve changes nothing.
+    ///
+    /// # Errors
+    /// Same as [`resolve`](Self::resolve); the binding is untouched on error.
+    ///
+    /// CS-23-2a RED STUB: always fails closed until implemented.
+    pub fn release_for_disconnect(&mut self, _window: &str, _claimed: &str) -> Result<Released, WindowError> {
+        Err(WindowError::UnknownWindow)
+    }
+
+    /// `true` when a window OTHER than `window` is bound to `cluster` (the
+    /// connection is shared: a reconnect/disconnect must not tear down
+    /// resources of those windows).
+    ///
+    /// CS-23-2a RED STUB: always `false` until implemented.
+    #[must_use]
+    pub fn shares_cluster(&self, _window: &str, _cluster: &str) -> bool {
+        false
+    }
+
     fn index_of(&self, window: &str) -> Option<usize> {
         self.windows.iter().position(|w| w.label == window)
     }
