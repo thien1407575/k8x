@@ -28,6 +28,7 @@ import type { KubeEvent, ResourceEvents } from "../../../lib/api";
 import type { ResourceRef } from "../../../lib/bindings";
 import { displayText } from "../../../lib/inspect/inspect";
 import { ageText, isWarningEvent } from "../../../lib/inspect/events";
+import { sanitizeStripped } from "../../../lib/inspect/objectSections";
 import { capObjectEvents } from "../../../lib/inspect/objectView";
 import Icon from "../../icons/Icon";
 
@@ -142,7 +143,9 @@ export default function ObjectEvents({ clusterId, target, loadEvents }: ObjectEv
                   {displayText(e.message)}
                 </div>
                 <div className="mt-0.5 break-all text-muted">
-                  {e.type} · {displayText(e.reason)} · x{e.count} · {ageText(e.ageSecs)}
+                  {/* CS-21-2d NIT: `type` is cluster text too — strip
+                      control/bidi so it cannot visually reorder the line. */}
+                  {sanitizeStripped(e.type)} · {displayText(e.reason)} · x{e.count} · {ageText(e.ageSecs)}
                   {e.source !== null ? ` · from ${displayText(e.source)}` : ""}
                 </div>
               </li>
