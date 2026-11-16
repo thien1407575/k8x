@@ -100,3 +100,8 @@ Integrity-ack pins: `SettingKey::ALL` 3→4, command registry 28→29.
 - Q4/Q5 the 23-4 kickoff planner enumerates every `mod+shift+n` pin (keybindings/palette/cheatsheet tests) and records the stale-behaviour grep; changed pins → integrity-ack.
 - Q6 design approval now covers 23-0..23-3; 23-4 red tests (`clusterSwitch.test.ts`) are written at its kickoff.
 - Q7 single source of `ClusterSwitchPolicy` = generated `ui/src/lib/bindings.ts`; `clusterSwitch.ts` imports it.
+
+### 23-2a Opus rulings (provisional, maintainer may override)
+- OQ-2a-1..4, 6, 7: ACCEPT planner defaults (sync-only `windows` lock helpers in `k8x-app/src/window.rs`; atomic `disconnect_window`; `port_forward_list` owner-only → 23 resolved commands; `resolve_owned` is the single resolve API; verify `resource_unwatch` cross-window NotFound; static `IpcError::Invalid` messages, `InvalidLabel` for bad labels).
+- OQ-2a-5: ACCEPT. The interim shared-cluster reconnect gap (Arc replaced while another window holds sessions) is tolerated only on the CS-23 branch; 23-2b MUST close it (OQ-7 reuse) before CS-23 merges into integration.
+- Guard parser limitation (body = up to first `\n}\n`) accepted; implementer keeps commands rustfmt-formatted and non-nested.
