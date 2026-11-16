@@ -1,0 +1,72 @@
+EVD-cs-21-nav-inspector-13 — 21-2c.2 gates + web demo build + manual check
+Worktree: cs-21, branch ai/oc/cs-21-2c-object-panel. Date: 2026-11-16.
+Implementer: opencode/qwen4-max-preview. Code commit: de9f169 [green]
+(parent f2ddc34 rulings; red tests 87e3236 của planner). Đo SAU commit code,
+worktree sạch (chỉ còn docs chưa commit).
+
+== A. just check — exit 0 ==
+  cargo run -q -p k8x-app --bin k8x-bindings --locked
+    → bindings written to ui/src/lib/bindings.ts (regen IDENTICAL về nội dung:
+      git diff rỗng, chỉ khác line-ending LF/CRLF làm stat-dirty; đã
+      `git checkout --` khôi phục bản HEAD — KHÔNG commit bindings.ts)
+  cargo fmt --all --check                      → OK
+  cargo clippy --workspace --all-targets --locked -- -D warnings → OK
+  cargo nextest run --workspace --locked
+    → Summary [15.770s] 845 tests run: 845 passed (1 leaky), 0 skipped
+      (815 của các slice trước + 30 test object_view của 21-2b đã merge;
+      "1 leaky" = annotation nextest có sẵn, test vẫn PASS)
+  cargo deny check → advisories ok, bans ok, licenses ok, sources ok
+
+== B. BASE_REF=ai/cc/p1-integration just guard — exit 0 ==
+  bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+    → zone-guard: branch=ai/oc/cs-21-2c-object-panel base=ai/cc/p1-integration
+      changed=80 zoneA=0 zoneB=5
+      5 file zoneB [B] = backend 21-2b ĐÃ merge trong lịch sử branch
+      (842bebd, security-reviewer APPROVE ở tasks.md §21-2b.3):
+      crates/k8x-app/src/{lib,object_view}.rs,
+      crates/k8x-kube/src/{lib,object_view}.rs, crates/k8x-kube/tests/object_view.rs
+      — KHÔNG thuộc diff 21-2c (de9f169 chỉ 7 file UI Zone C, xem EVD-12).
+  bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+    → test-integrity: OK (không finding — toàn bộ test mới do PLANNER commit
+      87e3236 trong kickoff [red]; implementer không sửa test nào)
+  (Chạy lại với docs trong working tree trước commit docs: changed=80 KHÔNG
+  đổi, zoneA=0, test-integrity OK — guard đếm diff đã commit. Kết quả chạy
+  lại SAU commit docs: xem cuối file.)
+
+== C. just ui-check — exit 0 ==
+  tsc --noEmit → OK; eslint → OK; vitest run:
+    Test Files 195 passed (195) | Tests 1717 passed (1717)
+  (Toàn bộ test cũ xanh KHÔNG sửa — ObjectInspector.test.tsx legacy YAML 9/9,
+  object.test.ts 8/8, demo.test.ts đóng băng 10/10; targeted 8 file 91/91,
+  red baseline 54 đỏ/64 → xanh hết, xem EVD-12.)
+
+== D. Web demo build — exit 0 ==
+  VITE_K8X_DEMO=1 pnpm -C ui build
+    → ✓ 156 modules transformed, ✓ built in 2.60s
+      dist/index.html 0.40 kB · assets/index-*.css 32.88 kB ·
+      assets/index-*.js 973.30 kB (gzip 274.11 kB)
+      (warning chunk >500 kB có sẵn từ trước, không phải lỗi)
+  Demo: click hàng resources → ObjectInspector giờ render ObjectBody
+  (Overview/Metadata + JSON + Events demo, Secret <masked>); ↑↓ retarget
+  150 ms prune snapshot cũ (A1); y/YAML vẫn mở editor obj/ (legacy fallback
+  còn cho đường không truyền loader).
+
+== E. Maintainer visual review = MANUAL CHECK NEEDED ==
+  `pnpm -C ui preview` + maintainer duyệt bằng mắt (21-2c.3) — agent không tự
+  duyệt được (precedent EVD-2/4/7/9/11). Không merge; không push.
+  `just it` KHÔNG yêu cầu cho slice Zone C này (21-2b mới cần kind).
+
+== F. Kết luận ==
+  21-2c.2 XONG (đo thật): kickoff red 54/64 → green 91/91 targeted (64 mới +
+  27 đóng băng), 1717/1717 full suite; mọi gate exit 0; Zone C đúng 7 allowed
+  files (6 sửa + 1 mới demoObject.ts theo OQ-c); không dependency/unsafe/
+  test-edit/Zone A; bindings regen identical không commit. Còn 21-2c.3
+  (maintainer web demo review) + merge ⇒ checkbox step/DoD giữ chưa tick theo
+  precedent các slice trước (EVD-5/7/9/11).
+
+== G. Guard chạy lại SAU commit docs — exit 0 ==
+  zone-guard: branch=ai/oc/cs-21-2c-object-panel base=ai/cc/p1-integration
+    changed=82 zoneA=0 zoneB=5 (delta 80→82 = 2 file evidence EVD-12/13 mới;
+    tasks.md đã có trong diff từ commit rulings f2ddc34; 5 file zoneB vẫn là
+    backend 21-2b đã merge, không thuộc 21-2c).
+  test-integrity: OK (không finding).

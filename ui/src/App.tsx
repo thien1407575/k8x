@@ -80,6 +80,8 @@ import {
   listContexts,
   listResourceTable,
   podContainers,
+  resourceObjectEvents,
+  resourceObjectView,
   serverVersion,
   startLogs,
   watchPods,
@@ -866,7 +868,9 @@ export default function App() {
    *  inspector tab, keyed by the activity's dedupeKey, captured from the table
    *  row at open time. A reloaded tab has no entry ⇒ manifest only, no
    *  overview. A ref (not state): it is written synchronously right before the
-   *  shell dispatch that re-renders, so the panel reads the fresh value. */
+   *  shell dispatch that re-renders, so the panel reads the fresh value.
+   *  CS-21-2c (review A1): entries are PRUNED on retarget and tab close — a
+   *  snapshot is only valid for the open-at-that-moment row, never reused. */
   const objectSnapshotRef = useRef<Map<string, ObjectSnapshot>>(new Map());
   /** CS-21-2a (R3): ↑↓ retarget debounce (150 ms) — ONE shared timer for the
    *  pods grid and every resources table; rapid moves collapse to the last. */
@@ -1901,6 +1905,11 @@ export default function App() {
       if (activity !== undefined && SESSION_KINDS.includes(activity.kind) && activity.kind !== "terminal") {
         void sessions.dispose(id);
       }
+      // CS-21-2c (review A1): drop the closed inspector tab's row snapshot so
+      // reopening the same object later never shows a stale overview.
+      if (activity !== undefined && activity.kind === "inspector") {
+        objectSnapshotRef.current.delete(dedupeKey(activity));
+      }
       dispatchShell({ type: "close", id });
     },
     [shell, sessions, dispatchShell],
@@ -2430,7 +2439,9 @@ export default function App() {
    *  shared timer; rapid moves collapse to the last target). NEVER opens a
    *  panel when none is open: the check runs at schedule time AND again when
    *  the timer fires (the panel may have closed in between). Retarget passes
-   *  NO snapshot — manifest only, like a reloaded tab. */
+   *  NO snapshot — manifest only, like a reloaded tab; the retargeted panel's
+   *  old snapshot is pruned (CS-21-2c review A1: click A, ↓B, ↑A must never
+   *  show A's stale overview). */
   const retargetInspector = useCallback(
     (gvr: string, namespace: string | null, name: string) => {
       if (retargetTimerRef.current !== null) window.clearTimeout(retargetTimerRef.current);
@@ -2441,6 +2452,8 @@ export default function App() {
         retargetTimerRef.current = null;
         const now = activeOf(shellRef.current, "right");
         if (now === null || now.kind !== "inspector") return;
+        // A1: the row snapshot of the panel being retargeted is stale now.
+        objectSnapshotRef.current.delete(dedupeKey(now));
         if (gvr === "v1/pods") openInspector({ namespace: namespace ?? "", name }, false);
         else openObjectInspector(gvr, namespace, name);
       }, 150);
@@ -3382,6 +3395,8 @@ export default function App() {
             activity={activity}
             snapshot={snapshot}
             loadManifest={(cid, t) => viewManifest(cid, { ...t, namespace: t.namespace ?? null })}
+            loadObject={resourceObjectView}
+            loadEvents={resourceObjectEvents}
             actions={objActions}
             onClose={() => onTabClose(activity.id)}
           />
