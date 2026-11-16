@@ -1,0 +1,94 @@
+# CS-21 — Tasks
+
+> Gate (DECISIONS #28): trước khi code mỗi slice phải có `feature.md` + `ui-ux.md` (chạm `ui/`) và `design-review.md` `VERDICT: APPROVED` khớp SHA. Planner KHÔNG viết các file đó; `ai/oc/*` KHÔNG tạo/sửa `design-review.md`. Mỗi slice = 1 branch `ai/oc/cs-21-<slice>` (21-2b: `ai/cc/cs-21-2b-object-view`) từ HEAD integration lúc bắt đầu. **Một heavy worker tại một thời điểm.** Thứ tự: 21-0 → 21-1 → 21-2a → 21-2b (song song được) → 21-2c.
+
+Acceptance tests đang đỏ (commit `[red]` trên `ai/cc/cs-21-nav-inspector`): xem bảng cuối. Test của slice sau (21-2c, 21-2b Rust) do planner viết khi slice được xếp lịch.
+
+## Allowed files (exact)
+
+### 21-0 Demo fixtures (OpenCode)
+- `ui/src/lib/mock/demo.ts` (thân hàm; **không** đổi chữ ký/`DEMO_GVRS`) và `ui/src/lib/mock/*.ts` mới (dữ liệu tách file)
+- `ui/src/lib/api.ts` — **chỉ** nhánh `isMockMode()` của `discoverResources`, `listResourceTable`
+- `ui/src/lib/manifest/manifest.ts` — **chỉ** nhánh mock của `viewManifest`
+- `openspec/changes/cs-21-nav-inspector/**` — evidence + tick checkbox
+- READ-ONLY: `ui/src/lib/mock/demo.test.ts`, `ui/src/lib/discovery/fixtures.ts`, `ui/src/lib/mock-data.ts`, mọi test cũ
+
+### 21-1 Navigation (OpenCode; escalation Sonnet)
+- `ui/src/lib/nav/tree.ts`, `ui/src/lib/nav/navState.ts` (thân hàm)
+- `ui/src/components/shell/Sidebar.tsx`
+- `ui/src/App.tsx` — **chỉ** design.md §21-1 "App wiring" 1–6
+- `ui/src/components/ResourceTable.tsx` — **chỉ** bố cục header (tiêu đề kind + count), không đổi test id/hành vi
+- `ui/src/index.css` — chỉ token nếu thật cần (không hex)
+- READ-ONLY: `ui/src/lib/nav/{tree,navState}.test.ts`, `ui/src/components/shell/Sidebar.test.tsx`, `ui/src/App.nav.test.tsx`, mọi test cũ (đặc biệt `App.*.test.tsx`, `Breadcrumb.test.tsx`, `ResourceTable*.test.tsx`)
+
+### 21-2a Mở panel + ObjectInspector (OpenCode; escalation Sonnet)
+- `ui/src/lib/inspect/object.ts`, `ui/src/components/inspector/ObjectInspector.tsx` (thân)
+- `ui/src/components/PodsTable.tsx` — **chỉ** `openOnClick` (nhánh `onRowClick`)
+- `ui/src/components/ResourceTable.tsx` — **chỉ** `onRowAction` (`onKeyDown` + `onRowClick`); `onSelectionChange` nếu kickoff chốt
+- `ui/src/App.tsx` — **chỉ** wiring 21-2a (snapshot map, `openInspector`/`openYaml` generic, nhánh `inspector`/`yaml` render, truyền `openOnClick`/`onRowAction`)
+- `ui/src/lib/commands/registry.ts` + `schema.ts` — **chỉ** arg additive `gvr?` đã chốt ở commit `[red]` kickoff (implementer không tự sửa)
+- READ-ONLY: `ui/src/lib/inspect/object.test.ts`, `ObjectInspector.test.tsx`, `PodsTable.click.test.tsx`, `ResourceTable.rowaction.test.tsx` + mọi test cũ
+
+### 21-2b Backend (Sonnet + security-reviewer) — Zone B
+- `crates/k8x-kube/src/object_view.rs` (mới), `crates/k8x-kube/src/lib.rs` (chỉ `mod`), `crates/k8x-app/src/object_view.rs` (mới), `crates/k8x-app/src/lib.rs` (chỉ đăng ký lệnh), `crates/k8x-kube/tests/object_view*.rs`, `ui/src/lib/bindings.ts` (regenerate)
+- FORBIDDEN: mọi Zone A (`client.rs`, `auth/*`, `capabilities/*`, `tauri.conf.json`…), sửa `resource_events`/`resource_manifest_view`/`manifest.rs`/`events.rs` có sẵn (chỉ import helper nếu cần ⇒ nếu phải sửa, dừng + escalate)
+
+### 21-2c Thân panel (OpenCode) — tạo file khi kickoff
+- `ui/src/components/inspector/object/*.tsx` (mới), `ui/src/lib/inspect/objectView.ts` (mới, JSON parse + cap), `ui/src/lib/api.ts` (wrapper 2 lệnh + nhánh mock dùng `demoEvents`/`demoManifest`), `ui/src/components/inspector/ObjectInspector.tsx`, `ui/src/App.tsx` (nối loader)
+
+### FORBIDDEN (mọi slice Zone C)
+- Zone A (`zones.toml`, `docs/agent/**`, `AGENTS.md`…); mọi `crates/**`; `ui/src/lib/bindings.ts`; `ui/package.json`/lockfile (không dependency mới); `registry.ts`/`schema.ts`/`keybindings.ts` ngoài ngoại lệ ghi ở 21-2a; `ui/src/lib/discovery/**`, `ui/src/lib/shell/**`, `ui/src/lib/filter/**`, `ui/src/lib/liveStore.ts`, `ContextPicker`, `NamespacePicker`, `FilterBar`, `components/{logs,terminal,yaml,mutation}/**`, `Breadcrumb.tsx`/`TabStrip.tsx` (trừ khi design gate ghi rõ).
+
+## Steps
+
+- [x] 0. Planner: spec + acceptance tests `[red]` + stub (commit này)
+- [ ] 21-0.1 Design gate (`feature.md`/`ui-ux.md` → `design-review.md` APPROVED) → 21-0.2 `demo.ts` + dữ liệu → `vitest run src/lib/mock` xanh → 21-0.3 nối nhánh mock `api.ts`/`manifest.ts` → `just ui-check` → 21-0.4 **web demo: `pnpm -C ui build` + `pnpm -C ui preview`, maintainer review** → merge
+- [ ] 21-1.1 Design gate → 21-1.2 `tree.ts`, `navState.ts` → `vitest run src/lib/nav` xanh → 21-1.3 `Sidebar.tsx` → `Sidebar.test.tsx` xanh → 21-1.4 `App.tsx` wiring → `App.nav.test.tsx` **và** toàn bộ `App.*.test.tsx` cũ xanh không sửa → 21-1.5 `just ui-check` + `just guard` → 21-1.6 **web demo review** → merge
+- [ ] 21-2a.1 Planner kickoff: test registry `gvr?` + `onSelectionChange` `[red]`; Design gate → 21-2a.2 `object.ts` → 21-2a.3 `ObjectInspector.tsx` → 21-2a.4 Pods/ResourceTable props → 21-2a.5 `App.tsx` wiring + toàn bộ test cũ xanh → 21-2a.6 `just ui-check` + `just guard` → 21-2a.7 **web demo review** → merge
+- [ ] 21-2b.1 Planner viết Rust red tests + `security-reviewer` đọc threat model → 21-2b.2 implement → `cargo nextest run -p k8x-kube object_view` + `just check && just guard` (+ `just it object_view` trên kind) → 21-2b.3 `security-reviewer` APPROVE → merge (không có web demo — backend; demo cùng 21-2c)
+- [ ] 21-2c.1 Planner viết red tests; Design gate → 21-2c.2 implement → `just ui-check` + `just guard` → 21-2c.3 **web demo review** → merge
+
+## Verification
+
+```
+pnpm -C ui exec vitest run src/lib/mock src/lib/nav src/lib/inspect/object.test.ts \
+  src/components/shell/Sidebar.test.tsx src/components/inspector/ObjectInspector.test.tsx \
+  src/components/PodsTable.click.test.tsx src/components/ResourceTable.rowaction.test.tsx src/App.nav.test.tsx
+pnpm -C ui exec vitest run src/App                    # mọi test App cũ phải xanh không sửa
+just ui-check && BASE_REF=<base> just guard
+pnpm -C ui build && pnpm -C ui preview                # web demo (fixture mode) — maintainer review
+just check                                            # chỉ bắt buộc cho 21-2b (CARGO_BUILD_JOBS=4)
+```
+
+## Constraints
+
+- Không `unwrap/expect/panic!` ở production path (Rust 21-2b); không `unsafe`; không log body/token/Secret value; không dependency mới.
+- Không sửa acceptance test để xanh; escalate sau 2 lần CI đỏ.
+- Mọi chuỗi từ cluster = text; cap độ dài; không auto-link; Secret không reveal.
+- Navigation không bao giờ mang cluster/context (DECISIONS #34).
+
+## Definition of Done (mỗi slice)
+
+- [ ] Acceptance tests của slice xanh; test cũ xanh không sửa; `just ui-check` + `just guard` xanh
+- [ ] Không dependency/`unsafe` mới; Zone đúng (21-2b: `security-reviewer` APPROVE)
+- [ ] **Web demo (`pnpm build` + `pnpm preview`) đã được maintainer xem và duyệt**
+- [ ] PR từ template: AI disclosure + Zone + checklist + Evidence (EVD GUI thủ công hoãn theo DECISIONS #32)
+
+## Gap đã biết (planner ghi thẳng, không giấu)
+
+- Chưa có red test cho: registry `gvr?` (21-2a), `onSelectionChange` (21-2a), RBAC "no permission" group (21-1, nếu Q-rbac được duyệt), Rust 21-2b, toàn bộ 21-2c — theo nguyên tắc spec just-in-time; kickoff của slice đó thêm.
+- `resource.delete` cho kind cluster-scoped: không hỗ trợ (backend), follow-up.
+
+## Trạng thái test lúc commit `[red]` (đo thật — vitest, worktree `cs-21`)
+
+| File | Test | Với stub |
+|---|---|---|
+| `ui/src/lib/mock/demo.test.ts` | 10 | **đỏ 10** (stub ném lỗi) |
+| `ui/src/lib/nav/tree.test.ts` | 12 | **đỏ 12** |
+| `ui/src/lib/nav/navState.test.ts` | 9 | **đỏ 9** |
+| `ui/src/components/shell/Sidebar.test.tsx` | 9 | **đỏ 9** (stub render `null`) |
+| `ui/src/App.nav.test.tsx` | 4 | **đỏ 4** |
+| `ui/src/lib/inspect/object.test.ts` | 8 | **đỏ 8** |
+| `ui/src/components/inspector/ObjectInspector.test.tsx` | 9 | **đỏ 9** |
+| `ui/src/components/PodsTable.click.test.tsx` | 5 | **đỏ 2** (click mở; click đổi đích); xanh 3 (nút Logs không mở; mặc định chỉ chọn; ↑↓ không mở + Enter mở) |
+| `ui/src/components/ResourceTable.rowaction.test.tsx` | 4 | **đỏ 2** (click mở; Enter/y/d); xanh 2 (phím khác vẫn hint; không prop = cũ) |
