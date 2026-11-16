@@ -7,6 +7,7 @@
  */
 import type { KubeEvent, ObjectView, ResourceEvents } from "../api";
 import { sanitizeLogText } from "../logs/text";
+import type { ObjectSection, TreeResult } from "./objectSections";
 
 /** Max chars of one label/annotation key or value chip (ui-ux §5.2: chip 128). */
 export const CHIP_MAX = 128;
@@ -24,10 +25,20 @@ export type ObjectMeta = {
   labels: ReadonlyArray<{ key: string; value: string }>;
   annotations: ReadonlyArray<{ key: string; value: string }>;
   finalizers: readonly string[];
+  /** CS-21-2d: `metadata.uid`, `null` when absent. */
+  uid: string | null;
+  /** CS-21-2d: sanitized + capped `metadata.ownerReferences` (non-objects skipped). */
+  ownerReferences: ReadonlyArray<{ apiVersion: string; kind: string; name: string; controller: boolean }>;
 };
 
 export type ParsedObjectView =
-  | { state: "ok"; kind: string; apiVersion: string; masked: boolean; meta: ObjectMeta; jsonText: string }
+  | { state: "ok"; kind: string; apiVersion: string; masked: boolean; meta: ObjectMeta;
+      jsonText: string;
+      /** CS-21-2d kind sections (`[]` for generic kinds). */
+      sections: readonly ObjectSection[];
+      /** CS-21-2d conditions + spec/status trees (generic kinds only). */
+      generic: { conditions: readonly string[]; spec: TreeResult | null; status: TreeResult | null };
+    }
   /** `truncated === true`: `json` is empty by contract; the UI says "too large". */
   | { state: "tooLarge"; kind: string; apiVersion: string }
   /** Not truncated but `json` is not a JSON object. */
@@ -97,9 +108,13 @@ export function parseObjectView(view: ObjectView): ParsedObjectView {
       deletedAt: typeof meta.deletionTimestamp === "string" ? cappedText(meta.deletionTimestamp, TIMESTAMP_MAX) : null,
       labels: chipsOf(meta.labels),
       annotations: chipsOf(meta.annotations),
+      uid: null, // 21-2d stub
+      ownerReferences: [], // 21-2d stub
       finalizers: rawFinalizers.filter((f): f is string => typeof f === "string").map((f) => cappedText(f, NAME_MAX)),
     },
     jsonText,
+    sections: [], // 21-2d stub
+    generic: { conditions: [], spec: null, status: null }, // 21-2d stub
   };
 }
 

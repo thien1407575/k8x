@@ -42,6 +42,10 @@ export type ObjectBodyProps = {
   target: ResourceRef;
   loadView: LoadObjectView;
   loadEvents: LoadObjectEvents;
+  /** CS-21-2d: owner (apiVersion, kind) -> served resource, `null` if not served. */
+  resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
+  /** CS-21-2d: Controlled By click => registry `view.showResource {gvr, namespace, select}`. */
+  onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
 };
 
 /** View state tagged with the target key it belongs to (see ObjectEvents). */

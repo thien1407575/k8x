@@ -52,6 +52,9 @@ export type ObjectInspectorProps = {
   loadObject?: (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
   loadEvents?: (clusterId: string, target: ResourceRef) => Promise<ResourceEvents>;
   actions?: ReactNode;
+  /** CS-21-2d pass-through to ObjectBody (see its props). */
+  resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
+  onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
   onClose: () => void;
 };
 
