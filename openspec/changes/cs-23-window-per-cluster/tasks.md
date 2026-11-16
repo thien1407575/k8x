@@ -12,6 +12,7 @@ Allowed files: `crates/k8x-core/src/window.rs`, `crates/k8x-core/src/lib.rs` (ex
 READ-ONLY: `crates/k8x-core/tests/window_manager.rs` (17 tests, committed red). Signatures frozen (design.md section 23-1).
 Check: `cargo nextest run -p k8x-core --test window_manager`, `just check`.
 DoD: 17/17 green; clippy -D warnings; no new dependency.
+- [x] 23-1 implement `WindowManager` — red `4dac405` → green `650a7d9`; nextest `window_manager` 17/17, `just check` exit=0 (862/862 workspace), clippy `-D warnings` clean, `BASE_REF=ai/cc/p1-integration just guard` exit=0 (zoneA=0, test-integrity OK, no new deps). Evidence: `evidence/EVD-cs-23-window-per-cluster-1.txt`.
 
 ## 23-2a [Zone B] binding + F1 resolve_cluster — Sonnet + security-reviewer
 Allowed files: `crates/k8x-app/src/state.rs`, `crates/k8x-app/src/window.rs` (new), `crates/k8x-app/src/lib.rs`, every `crates/k8x-app/src/*.rs` command file in the checklist, `crates/k8x-core/tests/window_f1_guard.rs` (new), tests only in `crates/k8x-term/*` and `crates/k8x-kube/*` for cross-window owner checks.

@@ -1,0 +1,113 @@
+# EVD-cs-23-window-per-cluster-1 — CS-23 slice 23-1: k8x_core::window::WindowManager (Zone B, pure Rust)
+# Captured: 2026-11-16 · Windows 11 · worktree k8x-wt/cs-23 · branch ai/cc/cs-23-window-per-cluster
+# Spec: openspec/changes/cs-23-window-per-cluster/design.md §23-1 (frozen interface)
+# Commits: red 4dac405 "test(core): CS-23-1 window manager [red]" (planner, pre-existing)
+#          green 650a7d9 "feat(core): implement WindowManager for window-per-cluster (CS-23 23-1) [green]"
+# Acceptance test (READ-ONLY, unmodified): crates/k8x-core/tests/window_manager.rs — 17 tests
+# Maps to design.md Evidence plan EVD-cs23-3 (window_manager test output; the F1 guard-test
+# part of EVD-cs23-3 belongs to slice 23-2a). EVD-cs23-1/2 (GUI video/web demo) are deferred
+# pre-demo per DECISIONS #32 — this slice is pure Rust with no UI surface.
+# No `just it` required for 23-1 (tasks.md Check = nextest + just check; kind integration is 23-2b).
+
+## 1. RED — stub fails the committed acceptance tests (before implementation)
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --test window_manager --locked
+     Summary [   0.082s] 12/17 tests run: 0 passed, 12 failed, 0 skipped
+        FAIL [   0.014s] ( 1/17) k8x-core::window_manager cap_counts_registered_windows_and_a_failed_allocate_consumes_no_label
+        FAIL [   0.020s] ( 2/17) k8x-core::window_manager a_removed_main_can_be_registered_again_but_cw_labels_stay_monotonic
+        FAIL [   0.026s] ( 3/17) k8x-core::window_manager remove_window_is_idempotent_and_ignores_unknown_labels
+        FAIL [   0.033s] ( 4/17) k8x-core::window_manager resolve_rejects_a_claim_for_another_cluster_f1
+        FAIL [   0.039s] ( 5/17) k8x-core::window_manager rebind_to_another_cluster_reports_previous_and_orphan_state
+        FAIL [   0.045s] ( 6/17) k8x-core::window_manager bind_rejects_invalid_cluster_ids
+        FAIL [   0.051s] ( 7/17) k8x-core::window_manager rebind_same_cluster_is_idempotent_and_never_orphans
+        FAIL [   0.057s] ( 8/17) k8x-core::window_manager register_main_is_once_and_makes_main_known
+        FAIL [   0.063s] ( 9/17) k8x-core::window_manager remove_window_releases_the_binding_and_only_the_last_one_orphans
+        FAIL [   0.070s] (10/17) k8x-core::window_manager only_main_and_canonical_cw_labels_are_valid
+        FAIL [   0.075s] (11/17) k8x-core::window_manager allocate_is_monotonic_and_labels_are_never_reused
+        FAIL [   0.081s] (12/17) k8x-core::window_manager first_bind_and_resolve_round_trip
+warning: 5/17 tests were not run due to test failure (run with --no-fail-fast to run all tests, or run with --max-fail)
+error: test run failed
+exit=1
+# (fail-fast stopped the run at 12; all 17 fail against the stub — every stub body returns
+#  a placeholder error/empty value.)
+
+## 2. GREEN — acceptance tests after implementation (commit 650a7d9)
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --test window_manager --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.74s
+────────────
+ Nextest run ID 2b6e1973-adfa-4f80-bb81-a879f24db4b1 with nextest profile: default
+    Starting 17 tests across 1 binary
+        PASS [   0.016s] ( 1/17) k8x-core::window_manager cap_counts_registered_windows_and_a_failed_allocate_consumes_no_label
+        PASS [   0.022s] ( 2/17) k8x-core::window_manager rebind_to_another_cluster_reports_previous_and_orphan_state
+        PASS [   0.027s] ( 3/17) k8x-core::window_manager resolve_rejects_a_claim_for_another_cluster_f1
+        PASS [   0.035s] ( 4/17) k8x-core::window_manager allocate_is_monotonic_and_labels_are_never_reused
+        PASS [   0.041s] ( 5/17) k8x-core::window_manager only_main_and_canonical_cw_labels_are_valid
+        PASS [   0.046s] ( 6/17) k8x-core::window_manager register_main_is_once_and_makes_main_known
+        PASS [   0.054s] ( 7/17) k8x-core::window_manager rebind_same_cluster_is_idempotent_and_never_orphans
+        PASS [   0.061s] ( 8/17) k8x-core::window_manager a_removed_main_can_be_registered_again_but_cw_labels_stay_monotonic
+        PASS [   0.067s] ( 9/17) k8x-core::window_manager first_bind_and_resolve_round_trip
+        PASS [   0.074s] (10/17) k8x-core::window_manager bind_rejects_invalid_cluster_ids
+        PASS [   0.079s] (11/17) k8x-core::window_manager remove_window_releases_the_binding_and_only_the_last_one_orphans
+        PASS [   0.086s] (12/17) k8x-core::window_manager remove_window_is_idempotent_and_ignores_unknown_labels
+        PASS [   0.076s] (13/17) k8x-core::window_manager two_windows_may_share_one_cluster
+        PASS [   0.076s] (14/17) k8x-core::window_manager unbind_keeps_the_window_registered_and_is_idempotent
+        PASS [   0.076s] (15/17) k8x-core::window_manager unbind_of_one_sharer_does_not_orphan_the_cluster
+        PASS [   0.075s] (16/17) k8x-core::window_manager unknown_window_cannot_bind_unbind_or_resolve
+        PASS [   0.076s] (17/17) k8x-core::window_manager window_errors_never_echo_cluster_ids_or_labels
+────────────
+     Summary [   0.117s] 17 tests run: 17 passed, 0 skipped
+exit=0
+
+## 3. Clippy (DoD: -D warnings clean)
+
+$ CARGO_BUILD_JOBS=2 cargo clippy -p k8x-core --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.87s
+exit=0
+
+## 4. just check (full workspace gate: gen-types + fmt + clippy + nextest + cargo-deny)
+
+$ CARGO_BUILD_JOBS=2 just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-23\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.07s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.87s
+────────────
+ Nextest run ID 03c17f4e-877e-461a-8982-cc56b6b80efe with nextest profile: default
+    Starting 862 tests across 78 binaries
+    [... 862 PASS lines elided — full log was 6414 lines, no FAIL ...]
+     Summary [  17.990s] 862 tests run: 862 passed (1 leaky), 0 skipped
+cargo deny check
+    [... pre-existing duplicate-version warnings for windows_*/winnow/winreg elided ...]
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+# Notes: bindings.ts regenerated with zero content diff (no IPC change in this slice; only
+# Windows LF/CRLF normalization, file restored — not part of this change).
+# "(1 leaky)" is a pre-existing nextest process-leak annotation on an unrelated test, not a failure.
+# cargo-deny duplicate warnings are pre-existing on the base branch (warnings, not errors).
+
+## 5. just guard (BASE_REF=ai/cc/p1-integration, per task instruction)
+
+$ BASE_REF=ai/cc/p1-integration just guard
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/cc/cs-23-window-per-cluster base=ai/cc/p1-integration changed=11 zoneA=0 zoneB=3
+  [B] crates/k8x-core/src/lib.rs
+  [B] crates/k8x-core/src/window.rs
+  [B] crates/k8x-core/tests/window_manager.rs
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+exit=0
+# zoneA=0 (Zone A untouched); test-integrity zero findings (no manifest dependency change —
+# design.md lists New dependencies: NONE, and none were added).
+
+## 6. DoD summary (tasks.md 23-1)
+
+- [x] 17/17 acceptance tests green (section 2)
+- [x] clippy -D warnings clean (sections 3-4)
+- [x] no new dependency (thiserror already present; Cargo.toml/Cargo.lock untouched)
+- [x] no unwrap/expect/panic/unsafe in production code (window.rs; test-integrity OK)
+- [x] only allowed files changed: crates/k8x-core/src/window.rs (lib.rs exports already
+      present from the red commit — no edit needed)
