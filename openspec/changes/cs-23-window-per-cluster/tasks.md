@@ -50,7 +50,7 @@ Owner-only (unchanged, no resolve): resource_unwatch, logs_ack/stop, pod_exec_wr
 Guard-enforced rules (see test header): single resolve site; `cluster_of(` banned in k8x-app; `windows.lock(` only in `window.rs` sync fns with `map_err`; no broadcast `.emit(` outside `settings.rs`; command inventory is explicit (new command => classify in the guard, which is planner-owned: escalate).
 
 Check: `CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --test window_f1_guard --test window_binding_ops --test window_manager`, `just check`, `just gen-types` (no `bindings.ts` diff), `just guard`.
-DoD: 19 red tests green; mismatch errors static (no cluster/label echo); security-reviewer APPROVE.
+DoD: all 19 tests in the two files green (16 are red now, 3 are regression pins); mismatch errors static (no cluster/label echo); security-reviewer APPROVE.
 
 ### Red tests (23-2a) and why each fails now
 `window_binding_ops` (core stubs fail closed): resolve_owned_bound_match_returns_owned_binding, resolve_owned_unbound_unknown_and_mismatch_are_distinct_errors, resolve_owned_f1_other_windows_cluster_is_rejected, terminal_context_comes_from_binding_not_from_client, disconnect_sole_window_unbinds_and_orphans, disconnect_shared_cluster_is_not_orphaned_until_last_window, disconnect_with_foreign_cluster_id_fails_and_changes_nothing, disconnect_unbound_or_unknown_window_fails_closed, disconnect_twice_second_call_is_not_bound, shares_cluster_is_true_only_for_other_bound_windows. (`disconnect_errors_do_not_echo_names` passes on the stub by design: a regression pin.)
