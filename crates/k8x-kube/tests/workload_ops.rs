@@ -584,6 +584,21 @@ async fn cordon_errors_are_static_and_issue_no_ticket() {
     );
     assert!(session.is_empty());
 
+    // A hanging server is bounded by the caller's timeout and issues no ticket.
+    let fake = fake_api(vec![("GET /api/v1/nodes/n1", Reply::Hang)]);
+    let conn = arc_conn(fake.port);
+    let started = std::time::Instant::now();
+    let slow = session
+        .prepare(
+            &conn,
+            owner("w1"),
+            &prep(node_ref(), MutationAction::Cordon),
+            Duration::from_millis(300),
+        )
+        .await;
+    assert!(slow.is_err() && started.elapsed() < Duration::from_secs(5));
+    assert!(session.is_empty());
+
     // The node object's annotations (cluster text) never reach the plan.
     let fake = node_fake(false);
     let conn = arc_conn(fake.port);

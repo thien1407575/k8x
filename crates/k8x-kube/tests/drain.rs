@@ -24,7 +24,7 @@ use k8x_kube::drain::{
 };
 use k8x_kube::manifest::ManifestOwner;
 use serde_json::{Value, json};
-use support::{Fake, Reply, conn_for, e2e, fake_api, json_reply, raw_reply, seq_reply, status_reply};
+use support::{Fake, Reply, conn_for, e2e, fake_api, json_reply, raw_reply, status_reply};
 
 const MARKER: &str = "SECRET-BODY-MARKER-CS22";
 const T: Duration = Duration::from_secs(5);
@@ -131,7 +131,14 @@ fn created() -> Reply {
 }
 
 /// Base routes: node GET/PATCH, pod LIST, every eviction (dry-run and real)
-/// accepted. `seq_reply` routes: the first entry is consumed by prepare's dry-run. `extra` routes take precedence (listed first).
+/// accepted. `extra` routes take precedence (listed first). Convention for `seq` routes: the FIRST entry
+/// answers prepare's dry-run of that pod/node, the rest answer the real execute calls.
+/// Several routes with the same key answer successive requests in order, the last repeats
+/// (`support::serve`).
+fn seq(key: &'static str, replies: Vec<Reply>) -> Vec<(&'static str, Reply)> {
+    replies.into_iter().map(|r| (key, r)).collect()
+}
+
 fn drain_fake(pods: Vec<Value>, extra: Vec<(&'static str, Reply)>) -> Fake {
     let mut routes = extra;
     routes.extend([
@@ -722,6 +729,21 @@ async fn prepare_errors_are_static_and_issue_no_ticket() {
         .await
         .unwrap_err();
     assert!(!format!("{err:?} {err}").contains(MARKER));
+
+    // A hanging server is bounded by the caller's timeout and issues no ticket.
+    let fake = fake_api(vec![("GET /api/v1/nodes/n1", Reply::Hang)]);
+    let conn = arc_conn(fake.port);
+    let started = Instant::now();
+    let slow = session
+        .prepare(
+            &conn,
+            owner("w1"),
+            &request(DrainOptions::default()),
+            Duration::from_millis(300),
+        )
+        .await;
+    assert!(slow.is_err() && started.elapsed() < Duration::from_secs(5));
+    assert!(session.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -806,17 +828,15 @@ async fn execute_cordons_then_evicts_only_the_reviewed_pods() {
 async fn a_pdb_429_is_retried_with_backoff_until_it_succeeds() {
     let fake = drain_fake(
         standard_pods(),
-        vec![(
+        seq(
             "POST /api/v1/namespaces/shop/pods/web-0/eviction",
-            // Convention: the FIRST entry answers prepare's dry-run eviction of this pod
-            // (no exact `?dryRun=All` route here); the rest answer the real execute calls.
-            seq_reply(vec![
+            vec![
                 created(),
                 status_reply("429 Too Many Requests", 429, "TooManyRequests", MARKER),
                 status_reply("429 Too Many Requests", 429, "TooManyRequests", MARKER),
                 created(),
-            ]),
-        )],
+            ],
+        ),
     );
     let conn = arc_conn(fake.port);
     let session = DrainSession::with_limits(fast());
@@ -1009,13 +1029,13 @@ async fn conflict_gone_failure_and_forbidden_are_reported_per_pod() {
     // 500: Failed, the drain continues with the next pod; no body echoed.
     let fake = drain_fake(
         standard_pods(),
-        vec![(
+        seq(
             "POST /api/v1/namespaces/shop/pods/web-0/eviction",
-            seq_reply(vec![
+            vec![
                 created(),
                 status_reply("500 Internal Server Error", 500, "InternalError", MARKER),
-            ]),
-        )],
+            ],
+        ),
     );
     let conn = arc_conn(fake.port);
     let id = session
@@ -1039,13 +1059,10 @@ async fn conflict_gone_failure_and_forbidden_are_reported_per_pod() {
     // 403 on an eviction: RBAC will not improve — abort, nothing more is sent.
     let fake = drain_fake(
         standard_pods(),
-        vec![(
+        seq(
             "POST /api/v1/namespaces/shop/pods/web-0/eviction",
-            seq_reply(vec![
-                created(),
-                status_reply("403 Forbidden", 403, "Forbidden", MARKER),
-            ]),
-        )],
+            vec![created(), status_reply("403 Forbidden", 403, "Forbidden", MARKER)],
+        ),
     );
     let conn = arc_conn(fake.port);
     let id = session
@@ -1076,13 +1093,13 @@ async fn conflict_gone_failure_and_forbidden_are_reported_per_pod() {
 async fn a_failing_cordon_aborts_before_any_eviction() {
     let fake = drain_fake(
         standard_pods(),
-        vec![(
+        seq(
             "PATCH /api/v1/nodes/n1",
-            seq_reply(vec![
+            vec![
                 json_reply("200 OK", &node_object(true)),
                 status_reply("403 Forbidden", 403, "Forbidden", MARKER),
-            ]),
-        )],
+            ],
+        ),
     );
     let conn = arc_conn(fake.port);
     let session = DrainSession::with_limits(fast());

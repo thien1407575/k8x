@@ -312,8 +312,9 @@ matches exactly (case-sensitive, untrimmed), Cancel button live during execute, 
 Total **60** (Rust 50, UI 10): **53 red**, 7 green by design (3 frozen-surface tests, 4 e2e that skip without
 `K8X_E2E`). Verified: `cargo nextest run -p k8x-kube` (whole crate) ⇒ 583 run, 540 pass, **43 fail** (exactly the new
 red tests; CS-12 `mutation.rs` and every other suite green); `pnpm -C ui exec vitest run src/lib/workload` ⇒ 10/10 fail.
-Shared test-support change (additive, other suites unaffected): `crates/k8x-kube/tests/support/mod.rs` gains
-`Reply::Seq` + `seq_reply` (reply sequence, last repeats) for 429-then-201 flows.
+Shared test-support change (additive, other suites unaffected): `crates/k8x-kube/tests/support/mod.rs`: several
+routes with the SAME key now answer successive requests in order (the last repeats) for 429-then-201 flows; unique
+keys behave exactly as before (no new pub item, no `#[allow]`).
 e2e (`K8X_E2E=1`, `just it`): cordon→uncordon round-trip with a revert guard, undo on a Deployment, and the dry-run
 eviction inertness probe; **the kind node is never drained by a test** (`justfile` is Zone A; a drain e2e on a
 single-node kind would evict system pods). Fixtures are **not** smoke-checked on kind by the planner (a fix commit is

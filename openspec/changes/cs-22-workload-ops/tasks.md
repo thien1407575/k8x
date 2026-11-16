@@ -94,7 +94,7 @@ Allowed files: the CS-21 ObjectInspector header file(s) (additive slot), `ui/src
 - `crates/k8x-kube/src/mutation.rs` (stub arms for the 3 new `MutationAction` variants + `OpsAccess`/`ops_access` stub)
 - `crates/k8x-app/src/mutation.rs` (3 `action_name` arms so the app still compiles)
 - `crates/k8x-kube/tests/{rollout.rs,workload_ops.rs,drain.rs}` (new acceptance tests)
-- `crates/k8x-kube/tests/support/mod.rs` (additive `Reply::Seq` + `seq_reply`)
+- `crates/k8x-kube/tests/support/mod.rs` (additive: duplicate route keys answer successive requests in order, last repeats)
 - `ui/src/lib/workload/{workload.ts,workload.test.ts}` (stub + acceptance test)
 
 ## Constraints
@@ -113,8 +113,9 @@ Verified on base `5f71a87` + the red commits:
 - `pnpm -C ui exec vitest run src/lib/workload` ⇒ **10/10 fail**; `tsc --noEmit` and eslint clean.
 - `cargo fmt --all --check` and `cargo clippy -p k8x-kube -p k8x-app --all-targets --locked -- -D warnings` clean.
 - Total **60 acceptance tests, 53 red** (Rust 50 / UI 10). CS-12 suites untouched.
-- Convention in `tests/drain.rs`: a `seq_reply` route's FIRST entry answers prepare's dry-run of that pod/node,
-  the rest answer execute.
+- Convention in `tests/drain.rs`: a `seq(..)` route's FIRST entry answers prepare's dry-run of that pod/node,
+  the rest answer execute. Every test binary must use every `support::Reply` variant (`Hang`) or clippy
+  `-D warnings` fails on dead code — the new suites do (a hanging-server bound test each).
 
 ## Definition of Done (per slice)
 - [ ] Slice's acceptance tests green; `just check` + `just guard` green (+ `just ui-check` for UI slices)
