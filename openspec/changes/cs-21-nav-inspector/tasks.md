@@ -47,7 +47,7 @@ Acceptance tests đang đỏ (commit `[red]` trên `ai/cc/cs-21-nav-inspector`):
 - [ ] 21-0.1 Design gate (`feature.md`/`ui-ux.md` → `design-review.md` APPROVED) → 21-0.2 `demo.ts` + dữ liệu → `vitest run src/lib/mock` xanh → 21-0.3 nối nhánh mock `api.ts`/`manifest.ts` → `just ui-check` → 21-0.4 **web demo: `pnpm -C ui build` + `pnpm -C ui preview`, maintainer review** → merge
 - [ ] 21-1.1 Design gate → 21-1.2 `tree.ts`, `navState.ts` → `vitest run src/lib/nav` xanh → 21-1.3 `Sidebar.tsx` → `Sidebar.test.tsx` xanh → 21-1.4 `App.tsx` wiring → `App.nav.test.tsx` **và** toàn bộ `App.*.test.tsx` cũ xanh không sửa → 21-1.5 `just ui-check` + `just guard` → 21-1.6 **web demo review** → merge
 - [x] 21-2a.1 Planner kickoff: test registry `gvr?` + `onSelectionChange` `[red]` (xong, xem "21-2a.1 kickoff" cuối file); Design gate → 21-2a.2 `object.ts` → 21-2a.3 `ObjectInspector.tsx` → 21-2a.4 Pods/ResourceTable props → 21-2a.5 `App.tsx` wiring + toàn bộ test cũ xanh → 21-2a.6 `just ui-check` + `just guard` → 21-2a.7 **web demo review** → merge
-- [ ] 21-2b.1 Planner viết Rust red tests + `security-reviewer` đọc threat model → 21-2b.2 implement → `cargo nextest run -p k8x-kube object_view` + `just check && just guard` (+ `just it object_view` trên kind) → 21-2b.3 `security-reviewer` APPROVE → merge (không có web demo — backend; demo cùng 21-2c)
+- [x] 21-2b.1 Planner viết Rust red tests + `security-reviewer` đọc threat model → 21-2b.2 implement → `cargo nextest run -p k8x-kube object_view` + `just check && just guard` (+ `just it object_view` trên kind) → 21-2b.3 `security-reviewer` APPROVE → merge (không có web demo — backend; demo cùng 21-2c)
 - [ ] 21-2c.1 Planner viết red tests; Design gate → 21-2c.2 implement → `just ui-check` + `just guard` → 21-2c.3 **web demo review** → merge
 
 ## Verification
@@ -247,3 +247,13 @@ Measured red baseline (`cargo nextest run -p k8x-kube -E 'binary(object_view)'`)
 
 **21-2b.1b security-reviewer tests (added before 21-2b.2; integrity-ack)** — 10 new/tightened in `tests/object_view.rs`: `object_view_debug_never_prints_json` (green on stub by design), `events_response_over_list_cap_is_response_too_large`, `events_garbage_body_is_invalid_response_without_echo`, `events_text_fields_are_capped` (uses existing `MAX_EVENT_MESSAGE_BYTES`/`MAX_EVENT_REASON_BYTES`), `events_selector_is_url_encoded_for_odd_but_valid_names`, `view_object_text_over_cap_is_truncated_not_an_error` (tightened: `json.is_empty()`), `view_object_truncation_with_multibyte_filler_is_empty_json`, `view_object_kind_and_api_version_are_sanitized_and_capped`, `events_cluster_scoped_keeps_empty_involved_namespace_only`, `view_object_deeply_nested_body_is_invalid_response`, `view_object_masks_non_object_secret_data`. The stub doc on `object_events` now states kind comes from discovery (OQ1); no assertion weakened.
 Measured (`binary(object_view)`): **30 tests, 27 FAIL, 3 PASS** (wire shape, Debug redaction, e2e skip).
+
+### 21-2b.3 security-reviewer code review (2026-11-16) — VERDICT: APPROVE
+- Scope `3507e07..3035a34`; zoneA=0, zoneB=3 (`k8x-app/src/lib.rs`, `k8x-app/src/object_view.rs`, `k8x-kube/src/object_view.rs`); `bindings.ts` adds only `resourceObjectView`, `resourceObjectEvents`, `ObjectView`.
+- Opus ratifies the 21-2b.2 implementer provisional decisions (command shape mirrors `resource_manifest_view`, copied lock-free discovery-miss logic, `OBJECT_VIEW_TIMEOUT`/`OBJECT_EVENTS_TIMEOUT`, own `RawEvent` reduction, 2 MiB events cap + 500-item parse, serde_json recursion limit) — provisional until maintainer CS-21 batch review.
+- Follow-ups (non-blocking, Low/Info):
+  - F1 commands are not bound to the calling window's cluster (pre-existing, same as `resource_manifest_view`) → CS-23 (DECISIONS #34/#43).
+  - F2 repeated full discovery per events call while discovery keeps failing → reuse per-cluster throttle / cache failures (CS-H2 candidate).
+  - F3 events body parsed to full `Value` before 500-item cap (bounded ≤2 MiB) → optional streaming decode.
+  - Nit: hard-coded `253` in cluster-id error text → use `MAX_CLUSTER_ID_CHARS`.
+  - 21-2c MUST render `json` as text only (no `dangerouslySetInnerHTML`).
