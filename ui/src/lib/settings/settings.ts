@@ -25,6 +25,7 @@
 import { isMockMode } from "../api";
 import { commands, events } from "../bindings";
 import type {
+  ClusterSwitchPolicy,
   ConfigChanged,
   Density,
   IpcError,
@@ -43,13 +44,28 @@ export type ThemeSetting = ThemePreference;
 export type DensitySetting = Density;
 
 /** Canonical order (UI rows, `modified`, reset-all). */
-export const SETTING_KEYS: readonly SettingKey[] = ["workbench.theme", "table.density", "confirm.typedDelete"];
+export const SETTING_KEYS: readonly SettingKey[] = [
+  "workbench.theme",
+  "table.density",
+  "confirm.typedDelete",
+  "window.onClusterSwitch",
+];
+
+/** Allowed `windowOnClusterSwitch` values; the Record forces exhaustiveness vs bindings. */
+const CLUSTER_SWITCH_SET: Readonly<Record<ClusterSwitchPolicy, true>> = { newWindow: true, keepTabs: true };
+export const CLUSTER_SWITCH_VALUES = Object.keys(CLUSTER_SWITCH_SET) as readonly ClusterSwitchPolicy[];
+/** Option labels (Opus ruling Q1). */
+export const CLUSTER_SWITCH_LABELS: Readonly<Record<ClusterSwitchPolicy, string>> = {
+  newWindow: "Open in a new window",
+  keepTabs: "Switch this window, keep tabs",
+};
 
 /** Same defaults as Rust `Settings::default()` (DECISIONS #40: typed delete ON). */
 export const DEFAULT_SETTINGS: Readonly<Settings> = {
   workbenchTheme: "auto",
   tableDensity: "compact",
   confirmTypedDelete: true,
+  windowOnClusterSwitch: "newWindow",
 };
 
 /** Row labels (also the controls' accessible names). */
@@ -57,6 +73,7 @@ export const SETTING_LABELS: Readonly<Record<SettingKey, string>> = {
   "workbench.theme": "Theme",
   "table.density": "Table density",
   "confirm.typedDelete": 'Require typing "delete" to confirm deletes',
+  "window.onClusterSwitch": "On cluster switch",
 };
 
 export const SETTINGS_EMPTY_PATCH = "settings patch is empty — set at least one key";
@@ -95,11 +112,14 @@ export function isSettingsSnapshot(value: unknown): value is SettingsSnapshot {
   const values = s.values;
   if (typeof values !== "object" || values === null) return false;
   const v = values as Record<string, unknown>;
-  // Closed value set — exactly the three known keys, typed (design D2).
-  if (Object.keys(v).length !== 3) return false;
+  // Closed value set — exactly the four known keys, typed (design D2).
+  if (Object.keys(v).length !== 4) return false;
   if (v.workbenchTheme !== "auto" && v.workbenchTheme !== "k8x-dark" && v.workbenchTheme !== "k8x-light") return false;
   if (v.tableDensity !== "compact" && v.tableDensity !== "comfortable") return false;
   if (typeof v.confirmTypedDelete !== "boolean") return false;
+  if (typeof v.windowOnClusterSwitch !== "string" || !(CLUSTER_SWITCH_VALUES as readonly string[]).includes(v.windowOnClusterSwitch)) {
+    return false;
+  }
   if (!Array.isArray(s.modified) || !s.modified.every((k) => (SETTING_KEYS as readonly string[]).includes(k))) {
     return false;
   }
@@ -141,6 +161,7 @@ function patchKeys(patch: SettingsPatch): SettingKey[] {
   if (patch.workbenchTheme != null) keys.push("workbench.theme");
   if (patch.tableDensity != null) keys.push("table.density");
   if (patch.confirmTypedDelete != null) keys.push("confirm.typedDelete");
+  if (patch.windowOnClusterSwitch != null) keys.push("window.onClusterSwitch");
   return keys;
 }
 
@@ -180,6 +201,7 @@ export async function setSettings(patch: SettingsPatch): Promise<SettingsSnapsho
     if (patch.workbenchTheme != null) mockSnapshot.values.workbenchTheme = patch.workbenchTheme;
     if (patch.tableDensity != null) mockSnapshot.values.tableDensity = patch.tableDensity;
     if (patch.confirmTypedDelete != null) mockSnapshot.values.confirmTypedDelete = patch.confirmTypedDelete;
+    if (patch.windowOnClusterSwitch != null) mockSnapshot.values.windowOnClusterSwitch = patch.windowOnClusterSwitch;
     for (const key of keys) mockModified.add(key);
     mockSnapshot.modified = SETTING_KEYS.filter((k) => mockModified.has(k));
     notifyMock(keys);
@@ -199,6 +221,9 @@ export async function resetSettings(keys: readonly SettingKey[]): Promise<Settin
       if (key === "workbench.theme") mockSnapshot.values.workbenchTheme = DEFAULT_SETTINGS.workbenchTheme;
       if (key === "table.density") mockSnapshot.values.tableDensity = DEFAULT_SETTINGS.tableDensity;
       if (key === "confirm.typedDelete") mockSnapshot.values.confirmTypedDelete = DEFAULT_SETTINGS.confirmTypedDelete;
+      if (key === "window.onClusterSwitch") {
+        mockSnapshot.values.windowOnClusterSwitch = DEFAULT_SETTINGS.windowOnClusterSwitch;
+      }
     }
     mockSnapshot.modified = SETTING_KEYS.filter((k) => mockModified.has(k));
     notifyMock(normalized);
@@ -218,12 +243,26 @@ export async function onSettingsChanged(
   }
   // The broadcast payload is untrusted: only a full valid snapshot passes,
   // and only known keys are forwarded (design-review R4).
+  // A rejected payload is never dropped silently: re-read the store via
+  // `config_get` (the source of truth) and apply that instead.
+  const refetch = (keys: SettingKey[]): void => {
+    getSettings().then(
+      (fresh) => {
+        if (isSettingsSnapshot(fresh)) listener(fresh, keys);
+      },
+      () => undefined,
+    );
+  };
   return events.configChanged.listen((event) => {
     const payload: unknown = event.payload;
-    if (typeof payload !== "object" || payload === null) return;
-    const changed = payload as Partial<ConfigChanged>;
-    if (!isSettingsSnapshot(changed.snapshot) || !Array.isArray(changed.keys)) return;
-    const keys = changed.keys.filter((k): k is SettingKey => (SETTING_KEYS as readonly string[]).includes(k));
+    const changed = (typeof payload === "object" && payload !== null ? payload : {}) as Partial<ConfigChanged>;
+    const keys = Array.isArray(changed.keys)
+      ? changed.keys.filter((k): k is SettingKey => (SETTING_KEYS as readonly string[]).includes(k))
+      : [];
+    if (!isSettingsSnapshot(changed.snapshot) || !Array.isArray(changed.keys)) {
+      refetch(keys);
+      return;
+    }
     listener(changed.snapshot, keys);
   });
 }
