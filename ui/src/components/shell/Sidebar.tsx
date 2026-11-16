@@ -1,7 +1,6 @@
 /**
  * Left resource sidebar (CS-21-1; design.md section 21-1 "Sidebar DOM
- * contract"). STUB - renders nothing until implemented; props and test ids
- * are frozen by `Sidebar.test.tsx`.
+ * contract"; ui-ux.md §2). Props and test ids are frozen by `Sidebar.test.tsx`.
  *
  * DOM contract:
  * - root `<nav aria-label="Resources" data-testid="nav-sidebar">`. When
@@ -19,8 +18,10 @@
  *   `onOpen(item)`; click on a group: toggles it (`onState`).
  * - icons are SVG (`Icon`), aria-hidden (DECISIONS #36).
  */
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { NavGroup, NavItem } from "../../lib/nav/tree";
-import type { NavState } from "../../lib/nav/navState";
+import { flattenNav, navKey, setCollapsed, toggleGroup, type NavRow, type NavState } from "../../lib/nav/navState";
+import Icon from "../icons/Icon";
 
 export type SidebarProps = {
   tree: readonly NavGroup[];
@@ -30,7 +31,172 @@ export type SidebarProps = {
   onOpen: (item: NavItem) => void;
 };
 
-export default function Sidebar(_props: SidebarProps) {
-  void [_props];
+/** Find an item by id anywhere in the tree (items live in groups). */
+function itemOf(tree: readonly NavGroup[], id: string): NavItem | null {
+  for (const group of tree) {
+    const hit = group.items.find((item) => item.id === id);
+    if (hit !== undefined) return hit;
+    const nested = itemOf(group.groups, id);
+    if (nested !== null) return nested;
+  }
   return null;
+}
+
+export default function Sidebar({ tree, state, activeId, onState, onOpen }: SidebarProps) {
+  const rows = flattenNav(tree, state);
+  /** Roving focus: the focused visible row, else the first row. */
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const rowEls = useRef(new Map<string, HTMLLIElement>());
+  const tabbableId = rows.some((r) => r.id === focusId) ? focusId : (rows[0]?.id ?? null);
+
+  const register = (id: string) => (el: HTMLLIElement | null): void => {
+    if (el === null) rowEls.current.delete(id);
+    else rowEls.current.set(id, el);
+  };
+
+  const focusRow = (id: string): void => {
+    setFocusId(id);
+    rowEls.current.get(id)?.focus();
+  };
+
+  const onRowKeyDown = (e: KeyboardEvent<HTMLLIElement>, row: NavRow): void => {
+    const result = navKey(rows, row.id, e.key);
+    if (result === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (result.type === "focus") {
+      focusRow(result.id);
+    } else if (result.type === "toggle") {
+      setFocusId(result.id);
+      onState(toggleGroup(state, result.id));
+    } else {
+      const item = itemOf(tree, result.id);
+      if (item !== null) onOpen(item);
+    }
+  };
+
+  const onGroupClick = (e: MouseEvent<HTMLLIElement>, groupId: string): void => {
+    e.stopPropagation();
+    setFocusId(groupId);
+    onState(toggleGroup(state, groupId));
+  };
+
+  const onItemClick = (e: MouseEvent<HTMLLIElement>, item: NavItem): void => {
+    e.stopPropagation();
+    setFocusId(item.id);
+    onOpen(item);
+  };
+
+  const renderItem = (item: NavItem, row: NavRow): ReactNode => {
+    const active = item.id === activeId;
+    return (
+      <li
+        key={item.id}
+        ref={register(item.id)}
+        role="treeitem"
+        aria-level={row.depth + 1}
+        aria-current={active ? "page" : undefined}
+        data-testid={`nav-item-${item.id}`}
+        tabIndex={tabbableId === item.id ? 0 : -1}
+        title={item.label}
+        onClick={(e) => onItemClick(e, item)}
+        onKeyDown={(e) => onRowKeyDown(e, row)}
+        className={`flex h-6.5 cursor-pointer items-center rounded pr-1.5 text-sm outline-none ${
+          row.depth > 1 ? "pl-8" : "pl-5"
+        } ${
+          active
+            ? "border-l-2 border-accent bg-panel2 font-medium text-fg"
+            : "border-l-2 border-transparent text-muted hover:bg-panel hover:text-fg"
+        }`}
+      >
+        <span className="truncate">{item.label}</span>
+      </li>
+    );
+  };
+
+  const renderGroup = (group: NavGroup, row: NavRow): ReactNode => {
+    const expanded = state.expanded.includes(group.id);
+    return (
+      <li
+        key={group.id}
+        ref={register(group.id)}
+        role="treeitem"
+        aria-level={row.depth + 1}
+        aria-expanded={expanded}
+        data-testid={`nav-group-${group.id}`}
+        tabIndex={tabbableId === group.id ? 0 : -1}
+        onClick={(e) => onGroupClick(e, group.id)}
+        onKeyDown={(e) => onRowKeyDown(e, row)}
+        className="outline-none"
+      >
+        <div
+          title={group.label}
+          className={`flex h-6.5 cursor-pointer items-center gap-1 rounded pr-1.5 text-sm font-semibold text-fg hover:bg-panel ${
+            row.depth > 0 ? "pl-4" : "pl-1.5"
+          }`}
+        >
+          <Icon
+            name="chevron-right"
+            className={`shrink-0 text-faint transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}
+          />
+          <span className="truncate">{group.label}</span>
+        </div>
+        {expanded && (
+          <ul role="group">
+            {group.items.map((item) => {
+              const itemRow = rows.find((r) => r.kind === "item" && r.id === item.id);
+              return itemRow === undefined ? null : renderItem(item, itemRow);
+            })}
+            {group.groups.map((nested) => {
+              const nestedRow = rows.find((r) => r.kind === "group" && r.id === nested.id);
+              return nestedRow === undefined ? null : renderGroup(nested, nestedRow);
+            })}
+          </ul>
+        )}
+      </li>
+    );
+  };
+
+  const toggleButton = (collapsed: boolean) => (
+    <button
+      type="button"
+      data-testid="nav-toggle"
+      aria-label={collapsed ? "Show sidebar" : "Hide sidebar"}
+      aria-expanded={!collapsed}
+      title={`${collapsed ? "Show" : "Hide"} sidebar (Ctrl+B)`}
+      onClick={() => onState(setCollapsed(state, !collapsed))}
+      className="rounded p-1 text-muted hover:bg-panel hover:text-fg"
+    >
+      <Icon name="chevron-right" className={collapsed ? "" : "rotate-180"} />
+    </button>
+  );
+
+  if (state.collapsed) {
+    return (
+      <nav aria-label="Resources" data-testid="nav-sidebar" className="flex w-9 shrink-0 flex-col border-r border-border bg-bg2">
+        <div data-testid="nav-rail" className="flex flex-col items-center py-1.5">
+          {toggleButton(true)}
+        </div>
+      </nav>
+    );
+  }
+
+  return (
+    <nav
+      aria-label="Resources"
+      data-testid="nav-sidebar"
+      className="flex w-58 shrink-0 flex-col border-r border-border bg-bg2"
+    >
+      <div className="flex items-center justify-between py-1.5 pl-3 pr-1.5">
+        <span className="text-2xs uppercase tracking-wider text-faint">Resources</span>
+        {toggleButton(false)}
+      </div>
+      <ul role="tree" aria-label="Resource types" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+        {tree.map((group) => {
+          const row = rows.find((r) => r.kind === "group" && r.id === group.id);
+          return row === undefined ? null : renderGroup(group, row);
+        })}
+      </ul>
+    </nav>
+  );
 }

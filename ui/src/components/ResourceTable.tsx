@@ -30,7 +30,10 @@
  *
  * ## Layout (DOM order)
  * Root `resource-view` (class `resource-view`, `onKeyDown` below) →
- * header row: `resource-title` (= `target.gvrKey`), `resource-scope`
+ * header row: `resource-title` (= `target.gvrKey`), `resource-count`
+ * (`<shown> of <loaded> rows` when the local filter hides rows, else
+ * `<loaded> rows` — exactly `1 row` when one row is loaded and none is
+ * hidden; CS-21-1 moved it next to the title), `resource-scope`
  * (`scopeLabel(table)`; only once a table exists), `resource-freshness`
  * (`freshnessText(fetchedAtMs, now())`, re-rendered by a 1 s interval),
  * `resource-wide` (`<button aria-pressed>` "Wide" — toggles `-o wide`; wide
@@ -63,9 +66,7 @@
  *   `List truncated — showing the first <n> rows`;
  *   `resource-truncated-columns` (role "status") when
  *   `table.truncatedColumns`: `Some columns were dropped (more than 32)`.
- * → `resource-load-more` (above) → `resource-count` (`<shown> of <loaded>
- *   rows` when the local filter hides rows, else `<loaded> rows` —
- *   exactly `1 row` when one row is loaded and none is hidden).
+ * → `resource-load-more` (above).
  *
  * ## Grid
  * `resource-scroll`: focusable (`tabIndex=0`), class `resource-grid`,
@@ -659,11 +660,17 @@ export default function ResourceTable({
       data-activity={activity.id}
       onKeyDown={onViewKeyDown}
     >
-      {/* Header row: identity · scope · freshness · Wide · Refresh. */}
+      {/* Header row (CS-21-1 layout, design wiring 6): kind title + count ·
+          scope · freshness · Wide · Refresh. Test ids/texts unchanged. */}
       <div className="flex flex-wrap items-center gap-2">
-        <span data-testid="resource-title" className="mono text-sm font-semibold text-fg">
+        <span data-testid="resource-title" className="mono text-lg font-semibold text-fg">
           {target.gvrKey}
         </span>
+        {table !== null && (
+          <span data-testid="resource-count" className="text-xs text-faint">
+            {countText}
+          </span>
+        )}
         {table !== null && (
           <span data-testid="resource-scope" className="text-xs text-muted">
             {scopeLabel(table)}
@@ -770,12 +777,6 @@ export default function ResourceTable({
           >
             Load more
           </button>
-        </div>
-      )}
-
-      {table !== null && (
-        <div data-testid="resource-count" className="text-xs text-faint">
-          {countText}
         </div>
       )}
 

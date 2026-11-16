@@ -64,6 +64,7 @@ import PodsUsageTable from "./components/PodsUsageTable";
 import ResourceTable from "./components/ResourceTable";
 import SettingsPanel from "./components/settings/SettingsPanel";
 import Breadcrumb from "./components/shell/Breadcrumb";
+import Sidebar from "./components/shell/Sidebar";
 import TabStrip from "./components/shell/TabStrip";
 import PodExecPicker, { type PodExecChoice } from "./components/terminal/PodExecPicker";
 import TerminalView from "./components/terminal/TerminalView";
@@ -127,8 +128,10 @@ import {
   type CommandSource,
 } from "./lib/commands/registry";
 import type { WhenContext } from "./lib/commands/when";
-import { buildKindIndex, parseGvrKey } from "./lib/discovery/kinds";
+import { buildKindIndex, parseGvrKey, type KindIndex } from "./lib/discovery/kinds";
 import { resourceTargetOf } from "./lib/discovery/view";
+import { activeNavId, buildNavTree, navRequest, type NavItem } from "./lib/nav/tree";
+import { initialNavState, revealItem, type NavState } from "./lib/nav/navState";
 import { MAX_LABEL_SCAN_ROWS, collectLabelSuggestions } from "./lib/filter/autocomplete";
 import { EMPTY_FILTER, hasServerPart, isValidNamespace, needsLabels, type FilterAst } from "./lib/filter/parse";
 import {
@@ -796,6 +799,12 @@ export default function App() {
     token: number;
   } | null>(null);
 
+  /** CS-21-1 (design wiring 1): sidebar state — in-session only (Q-persist;
+   *  persistence across runs = CS-07, Zone A). */
+  const [navState, setNavState] = useState<NavState>(initialNavState);
+  /** CS-21-1: kind index of the window's cluster (sidebar tree source). */
+  const [navKindIndex, setNavKindIndex] = useState<KindIndex | null>(null);
+
   // CS-15: ONE log-session store per window (stable ref). Session ids flow
   // into the shell via setSession so close-confirm/Close-all/LRU see them.
   const sessionsRef = useRef<LogSessions | null>(null);
@@ -1378,6 +1387,42 @@ export default function App() {
       active = false;
     };
   }, [pinned?.id]);
+
+  /**
+   * CS-21-1 (design wiring 1): the sidebar tree comes from the SAME
+   * `discoverResources` the palette/goto uses (Rust keeps its own discovery
+   * cache — no new IPC). One load per window cluster; the cleanup flag drops
+   * late results of a previous cluster. Failure ⇒ empty tree (the palette
+   * still surfaces the discovery error).
+   */
+  useEffect(() => {
+    const clusterId = pinned?.id;
+    if (clusterId === undefined) {
+      setNavKindIndex(null);
+      return;
+    }
+    let active = true;
+    discoverResources(clusterId).then(
+      (discovery) => {
+        if (active) setNavKindIndex(buildKindIndex(discovery));
+      },
+      () => {
+        if (active) setNavKindIndex(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [pinned?.id]);
+
+  /** CS-21-1 (design wiring 4): highlight the main zone's active tab and
+   *  reveal its group (manual collapse of other groups is preserved). */
+  const navTree = useMemo(() => buildNavTree(navKindIndex), [navKindIndex]);
+  const activeNav = activeNavId(activeOf(shell, "main"));
+  useEffect(() => {
+    if (activeNav === null) return;
+    setNavState((s) => revealItem(s, navTree, activeNav));
+  }, [activeNav, navTree]);
 
   /**
    * CS-16a when-context: focus facts of the event target + current app facts
@@ -2800,6 +2845,16 @@ export default function App() {
   // Effective scope label (pods-scope) mirrors the subscription scope — the
   // live tab's pin, not the connection default (design deviation 5).
   const liveNamespace = liveActivity?.namespace ?? pinned?.defaultNamespace ?? "";
+
+  /** CS-21-1 (design wiring 3): a sidebar click dispatches the EXISTING
+   *  registry commands (`view.showWorkloads` / `view.showResource`) with
+   *  source `menu` — dedupe/focus is CS-18a's `open`. Namespace = the
+   *  window's current scope, `"*"` kept (Q-ns); cluster-scoped kinds carry
+   *  no namespace key and NO command ever carries a cluster (DECISIONS #34). */
+  const onNavOpen = (item: NavItem): void => {
+    const namespace = liveNamespace === "" ? ALL_NAMESPACES : liveNamespace;
+    registry.dispatch({ ...navRequest(item, namespace), source: "menu" }, whenContextOf(document.activeElement));
+  };
   const scopeLabel =
     appliedAst.scope?.kind === "all"
       ? "Pods · all namespaces"
@@ -3465,8 +3520,8 @@ export default function App() {
           the banner (with Reconnect) can sit AFTER main in DOM order while
           rendering in the titlebar (tab order = ui-ux §5). */}
       <header data-testid="titlebar" className="contents">
-        <div className="col-start-1 col-end-2 row-start-1 row-end-2 flex items-center gap-3 border-b border-border bg-bg2 px-3 py-2">
-          <span data-testid="titlebar-logo" className="font-bold tracking-wide">
+        <div className="col-start-1 col-end-2 row-start-1 row-end-2 flex min-w-0 items-center gap-3 border-b border-border bg-bg2 px-3 py-2 text-sm">
+          <span data-testid="titlebar-logo" className="shrink-0 font-bold tracking-wide">
             k8<span className="text-accent">x</span>
           </span>
           {/* CS-16b: the MAIN zone's active tab, editable at every level.
@@ -3480,7 +3535,7 @@ export default function App() {
         </div>
         <div
           ref={pickerCell}
-          className="col-start-3 col-end-4 row-start-1 row-end-2 flex items-center gap-2 border-b border-border bg-bg2 px-3 py-2"
+          className="col-start-3 col-end-4 row-start-1 row-end-2 flex items-center justify-end gap-2 border-b border-border bg-bg2 px-3 py-2"
         >
           {/* Rendered once the context list has settled (loaded, or failed):
               an options-less select during the first load is unusable and made
@@ -3507,15 +3562,12 @@ export default function App() {
       </header>
 
       <main className="col-start-1 col-end-4 row-start-2 row-end-3 flex min-h-0">
-        {/* Static P0-scaffold sidebar placeholder (interactive nav → CS-16). */}
-        <nav className="w-48 shrink-0 border-r border-border bg-bg2 p-2 text-xs text-faint">
-          <p className="mb-2 uppercase tracking-wider">Navigate</p>
-          <p>· Overview</p>
-          <p>· Workloads</p>
-          <p>· Terminal ⇄ UI</p>
-          <p>· AI Assistant</p>
-          <p>· Settings</p>
-        </nav>
+        {/* CS-21-1 (design wiring 2): the resource sidebar replaces the P0
+            scaffold placeholder and exists ONLY while a cluster is connected
+            (ui-ux §1: DOM order = tab order, titlebar → sidebar → main). */}
+        {pinned !== null && (
+          <Sidebar tree={navTree} state={navState} activeId={activeNav} onState={setNavState} onOpen={onNavOpen} />
+        )}
 
         {/* Zones — DOM order main → bottom → right = tab order (B93). Bottom
             is a ≈40 % strip under main; right a ≈380 px column (fixed sizes,
