@@ -12,8 +12,6 @@
 //!   caller can disconnect; releasing one of several does not;
 //! - errors are static (never echo a cluster id or label).
 //!
-//! STUB: bodies are placeholders; the implementer replaces them.
-//!
 //! [`resolve`]: WindowManager::resolve
 
 /// Label of the first window (declared in `tauri.conf.json`, Zone A).
@@ -24,6 +22,10 @@ pub const WINDOW_LABEL_PREFIX: &str = "cw-";
 pub const MAX_WINDOWS: usize = 16;
 /// Maximum cluster id length accepted by [`WindowManager::bind`].
 pub const MAX_BOUND_CLUSTER_ID_CHARS: usize = 253;
+
+/// Largest `cw-<n>` number that is still a canonical valid label
+/// (9 decimal digits, no leading zero).
+const MAX_WINDOW_NUMBER: u64 = 999_999_999;
 
 /// Static, name-free window errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -65,20 +67,50 @@ pub struct Released {
 
 /// `true` for `main` and canonical `cw-<n>` (n in 1..=999_999_999).
 #[must_use]
-pub fn is_valid_window_label(_label: &str) -> bool {
-    false
+pub fn is_valid_window_label(label: &str) -> bool {
+    if label == MAIN_WINDOW_LABEL {
+        return true;
+    }
+    let Some(digits) = label.strip_prefix(WINDOW_LABEL_PREFIX) else {
+        return false;
+    };
+    // Canonical decimal: 1..=9 ASCII digits, first one non-zero. This rejects
+    // `cw-0`, `cw-01`, signs, unicode digits, whitespace and >9-digit numbers.
+    let length_ok = (1..=9).contains(&digits.len());
+    let first_ok = matches!(digits.as_bytes().first(), Some(b'1'..=b'9'));
+    length_ok && first_ok && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// A registered window and its (at most one) cluster binding.
+#[derive(Debug)]
+struct WindowEntry {
+    label: String,
+    cluster: Option<String>,
+}
+
+/// Registry of windows and their cluster bindings, in registration order.
+///
+/// Pure bookkeeping: no IO, no async. The caller (`k8x-app`, slices 23-2a/b)
+/// serialises access behind a mutex and acts on the orphan flags.
 #[derive(Debug)]
 pub struct WindowManager {
-    #[allow(dead_code)] // stub
     max_windows: usize,
+    /// Registration order — `windows_bound_to` / `window_for_cluster` report
+    /// in this order (earliest registered window is the focus target).
+    windows: Vec<WindowEntry>,
+    /// Monotonic `cw-<n>` counter; never decremented, never reused — a late
+    /// event for a destroyed window must never hit a new one.
+    next_number: u64,
 }
 
 impl WindowManager {
     #[must_use]
     pub fn new(max_windows: usize) -> Self {
-        Self { max_windows }
+        Self {
+            max_windows,
+            windows: Vec::new(),
+            next_number: 1,
+        }
     }
 
     /// Register the `main` window (unbound).
@@ -86,7 +118,17 @@ impl WindowManager {
     /// # Errors
     /// [`WindowError::AlreadyRegistered`], [`WindowError::TooManyWindows`].
     pub fn register_main(&mut self) -> Result<(), WindowError> {
-        Err(WindowError::UnknownWindow)
+        if self.is_registered(MAIN_WINDOW_LABEL) {
+            return Err(WindowError::AlreadyRegistered);
+        }
+        if self.windows.len() >= self.max_windows {
+            return Err(WindowError::TooManyWindows);
+        }
+        self.windows.push(WindowEntry {
+            label: MAIN_WINDOW_LABEL.to_owned(),
+            cluster: None,
+        });
+        Ok(())
     }
 
     /// Allocate + register the next `cw-<n>` label (unbound).
@@ -94,22 +136,31 @@ impl WindowManager {
     /// # Errors
     /// [`WindowError::TooManyWindows`] at the cap (no number is consumed).
     pub fn allocate(&mut self) -> Result<String, WindowError> {
-        Err(WindowError::UnknownWindow)
+        if self.windows.len() >= self.max_windows || self.next_number > MAX_WINDOW_NUMBER {
+            return Err(WindowError::TooManyWindows);
+        }
+        let label = format!("{WINDOW_LABEL_PREFIX}{}", self.next_number);
+        self.next_number += 1;
+        self.windows.push(WindowEntry {
+            label: label.clone(),
+            cluster: None,
+        });
+        Ok(label)
     }
 
     #[must_use]
-    pub fn is_registered(&self, _window: &str) -> bool {
-        false
+    pub fn is_registered(&self, window: &str) -> bool {
+        self.index_of(window).is_some()
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        0
+        self.windows.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        true
+        self.windows.is_empty()
     }
 
     /// Bind `window` to `cluster` atomically (replaces a previous binding).
@@ -117,39 +168,62 @@ impl WindowManager {
     /// # Errors
     /// [`WindowError::UnknownWindow`], [`WindowError::InvalidCluster`]
     /// (empty, > [`MAX_BOUND_CLUSTER_ID_CHARS`] chars, or a control char).
-    pub fn bind(&mut self, _window: &str, _cluster: &str) -> Result<BindOutcome, WindowError> {
-        Err(WindowError::TooManyWindows)
+    pub fn bind(&mut self, window: &str, cluster: &str) -> Result<BindOutcome, WindowError> {
+        let idx = self.index_of(window).ok_or(WindowError::UnknownWindow)?;
+        validate_cluster_id(cluster)?;
+        let entry = &mut self.windows[idx];
+        if entry.cluster.as_deref() == Some(cluster) {
+            // Idempotent re-bind: nothing changes, nothing is orphaned.
+            return Ok(BindOutcome::default());
+        }
+        let previous = entry.cluster.replace(cluster.to_owned());
+        // The entry now holds the new cluster, so any remaining holder of
+        // `previous` is a different window.
+        let previous_orphaned = previous
+            .as_deref()
+            .is_some_and(|old| self.bound_to(old).next().is_none());
+        Ok(BindOutcome {
+            previous,
+            previous_orphaned,
+        })
     }
 
     /// Clear the binding; the window stays registered. Idempotent.
     ///
     /// # Errors
     /// [`WindowError::UnknownWindow`].
-    pub fn unbind(&mut self, _window: &str) -> Result<Released, WindowError> {
-        Err(WindowError::TooManyWindows)
+    pub fn unbind(&mut self, window: &str) -> Result<Released, WindowError> {
+        let idx = self.index_of(window).ok_or(WindowError::UnknownWindow)?;
+        let cluster = self.windows[idx].cluster.take();
+        Ok(self.released(cluster))
     }
 
     /// Window destroyed: drop it (label never reused). Idempotent — an
     /// unknown label yields `Released::default()`.
-    pub fn remove_window(&mut self, _window: &str) -> Released {
-        Released::default()
+    pub fn remove_window(&mut self, window: &str) -> Released {
+        let Some(idx) = self.index_of(window) else {
+            return Released::default();
+        };
+        let entry = self.windows.remove(idx);
+        self.released(entry.cluster)
     }
 
     #[must_use]
-    pub fn cluster_of(&self, _window: &str) -> Option<&str> {
-        None
+    pub fn cluster_of(&self, window: &str) -> Option<&str> {
+        self.index_of(window)
+            .and_then(|idx| self.windows[idx].cluster.as_deref())
     }
 
     /// Windows bound to `cluster`, in registration order.
     #[must_use]
-    pub fn windows_bound_to(&self, _cluster: &str) -> Vec<String> {
-        Vec::new()
+    pub fn windows_bound_to(&self, cluster: &str) -> Vec<String> {
+        self.bound_to(cluster).map(str::to_owned).collect()
     }
 
     /// First window (registration order) bound to `cluster` — focus target.
     #[must_use]
-    pub fn window_for_cluster(&self, _cluster: &str) -> Option<String> {
-        None
+    pub fn window_for_cluster(&self, cluster: &str) -> Option<String> {
+        self.bound_to(cluster).next().map(str::to_owned)
     }
 
     /// The cluster a command from `window` may act on. `claimed` is the
@@ -159,7 +233,51 @@ impl WindowManager {
     /// # Errors
     /// [`WindowError::UnknownWindow`], [`WindowError::NotBound`],
     /// [`WindowError::ClusterMismatch`].
-    pub fn resolve(&self, _window: &str, _claimed: &str) -> Result<&str, WindowError> {
-        Err(WindowError::TooManyWindows)
+    pub fn resolve(&self, window: &str, claimed: &str) -> Result<&str, WindowError> {
+        let idx = self.index_of(window).ok_or(WindowError::UnknownWindow)?;
+        let bound = self.windows[idx]
+            .cluster
+            .as_deref()
+            .ok_or(WindowError::NotBound)?;
+        if claimed != bound {
+            return Err(WindowError::ClusterMismatch);
+        }
+        Ok(bound)
     }
+
+    fn index_of(&self, window: &str) -> Option<usize> {
+        self.windows.iter().position(|w| w.label == window)
+    }
+
+    /// Labels of windows bound to `cluster`, in registration order.
+    fn bound_to(&self, cluster: &str) -> impl Iterator<Item = &str> {
+        self.windows
+            .iter()
+            .filter(move |w| w.cluster.as_deref() == Some(cluster))
+            .map(|w| w.label.as_str())
+    }
+
+    /// Orphan report for a binding that was just cleared: the cluster is
+    /// orphaned only when no *other* registered window still holds it.
+    fn released(&self, cluster: Option<String>) -> Released {
+        let cluster_orphaned = cluster
+            .as_deref()
+            .is_some_and(|c| self.bound_to(c).next().is_none());
+        Released {
+            cluster,
+            cluster_orphaned,
+        }
+    }
+}
+
+/// Cluster ids are context names: non-empty, at most
+/// [`MAX_BOUND_CLUSTER_ID_CHARS`] chars, no control characters.
+fn validate_cluster_id(cluster: &str) -> Result<(), WindowError> {
+    if cluster.is_empty()
+        || cluster.chars().count() > MAX_BOUND_CLUSTER_ID_CHARS
+        || cluster.chars().any(char::is_control)
+    {
+        return Err(WindowError::InvalidCluster);
+    }
+    Ok(())
 }
