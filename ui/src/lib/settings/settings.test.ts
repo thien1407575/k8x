@@ -154,7 +154,7 @@ describe("mock mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     const stop = await onSettingsChanged((s, k) => seen.push([s, k]));
     const after = await setSettings({ tableDensity: "comfortable", confirmTypedDelete: false });
-    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false });
+    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow" });
     expect(after.modified).toEqual(["table.density", "confirm.typedDelete"]);
     expect(seen).toEqual([[after, ["table.density", "confirm.typedDelete"]]]);
     await expect(getSettings()).resolves.toEqual(after);
