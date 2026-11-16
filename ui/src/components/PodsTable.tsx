@@ -169,6 +169,13 @@ type PodsTableProps = {
   rowActions?: PodRowActions;
   /** CS-21-2a (cs-21-nav-inspector design §21-2a): plain click also calls `rowActions.inspect(pod)`. Default false. */
   openOnClick?: boolean;
+  /**
+   * CS-21-2a (R3, kickoff 21-2a.1): called with the newly selected pod when a
+   * move key (`rowMoveForKey`) CHANGES the selection — never on mount, never
+   * on click, never when the selection stays the same. Absent ⇒ unchanged.
+   * App uses it to retarget an open inspector after a 150 ms debounce.
+   */
+  onSelectionChange?: (pod: PodRow) => void;
   /** CS-17 Step B: optional usage columns (see {@link PodsUsageColumns}). */
   usage?: PodsUsageColumns;
   /** CS-06b-2a: optional label columns (see {@link PodsLabelColumns}). */
@@ -379,6 +386,7 @@ export default function PodsTable({
   onOpenLogs,
   rowActions,
   openOnClick = false,
+  onSelectionChange,
   usage,
   labels,
   sort,
@@ -563,6 +571,12 @@ export default function PodsTable({
             // jsdom has no layout — scrolling may be unavailable; the
             // selection still applies (design.md §PodsTable, jsdom-safe).
           }
+        }
+        // CS-21-2a (R3): a move that CHANGES the selection notifies the caller
+        // (App retargets an open panel after 150 ms). Never on mount / click.
+        if (next !== selectedKey) {
+          const pod = pods.find((p) => rowKey(p) === next);
+          if (pod !== undefined) onSelectionChange?.(pod);
         }
       }
       return;

@@ -119,7 +119,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { discoverResources, listResourceTable } from "../lib/api";
-import type { ClusterDiscovery, ListTableArgs, ResourceTablePage, TableRow } from "../lib/api";
+import type { ClusterDiscovery, ListTableArgs, ResourceTablePage, TableColumn, TableRow } from "../lib/api";
 import { EMPTY_FILTER, type FilterAst } from "../lib/filter/parse";
 import type { Activity } from "../lib/shell/activity";
 import { cellText, rowKey, showNamespaceColumn, visibleColumns } from "../lib/discovery/table";
@@ -178,8 +178,19 @@ export type ResourceTableProps = {
    * `("yaml", row)`, `d` `("describe", row)` for the selected row, and a plain
    * click on a row (not on a button) selects it AND calls `("inspect", row)`.
    * Other letter keys keep `notAvailableHint`. Absent: CS-13a-2 unchanged.
+   * R4 (kickoff 21-2a.1): the additive 3rd argument is the table's CURRENTLY
+   * RENDERED columns (`visibleColumns` per the wide toggle, in render order,
+   * WITHOUT the optional `Namespace` column) — the App captures it as the
+   * inspector overview snapshot.
    */
-  onRowAction?: (action: RowAction, row: TableRow) => void;
+  onRowAction?: (action: RowAction, row: TableRow, columns?: readonly TableColumn[]) => void;
+  /**
+   * CS-21-2a (R3, kickoff 21-2a.1): called with the newly selected row when a
+   * move key (`rowMoveForKey`) CHANGES the selection — never on mount, never
+   * on click, never when the selection stays the same. Absent ⇒ unchanged.
+   * App uses it to retarget an open inspector after a 150 ms debounce.
+   */
+  onSelectionChange?: (row: TableRow) => void;
 };
 
 /**
@@ -213,6 +224,7 @@ export default function ResourceTable({
   select = null,
   rowActions,
   onRowAction,
+  onSelectionChange,
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -357,6 +369,13 @@ export default function ResourceTable({
     // `tick` re-evaluates age filters / freshness every second.
   }, [table, visible, appliedPlan, tick]);
 
+  // CS-21-2a (R4): the columns actually rendered right now — `visible` indices
+  // resolved against the table, in header order, WITHOUT the optional
+  // Namespace column (it is not part of `visibleColumns`). Follows the wide
+  // toggle (`effectiveWide`); rides the 3rd arg of `onRowAction` so the App
+  // can snapshot the row's overview.
+  const renderedColumns: readonly TableColumn[] = table === null ? [] : visible.map((i) => table.columns[i]);
+
   // ---- selection (keyed by rowKey, reconciled during render) ----------------
   const keys = displayed.map(rowKey);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -479,6 +498,12 @@ export default function ResourceTable({
             // jsdom has no layout — the selection still applies.
           }
         }
+        // CS-21-2a (R3): a move that CHANGES the selection notifies the caller
+        // (App retargets an open panel after 150 ms). Never on mount / click.
+        if (next !== selectedKey) {
+          const row = displayed.find((r) => rowKey(r) === next);
+          if (row !== undefined) onSelectionChange?.(row);
+        }
       }
       return;
     }
@@ -495,7 +520,7 @@ export default function ResourceTable({
     // CS-21-2a: with `onRowAction`, Enter/y/d reach the caller (inspect /
     // YAML / describe); every other action key keeps the CS-13a-2 hint.
     if (onRowAction !== undefined && (action === "inspect" || action === "yaml" || action === "describe")) {
-      onRowAction(action, selectedRow);
+      onRowAction(action, selectedRow, renderedColumns);
       return;
     }
     showHint(notAvailableHint(action));
@@ -508,7 +533,7 @@ export default function ResourceTable({
     e.preventDefault();
     setSelectedKey(rowKey(row));
     scrollRef.current?.focus();
-    if (onRowAction !== undefined) onRowAction("inspect", row);
+    if (onRowAction !== undefined) onRowAction("inspect", row, renderedColumns);
   };
 
   // ---- derived view data --------------------------------------------------------
