@@ -1,0 +1,58 @@
+EVD-cs-21-nav-inspector-9 — 21-2a partial: gates + web demo build (manual review pending)
+Worktree: cs-21, branch ai/cc/cs-21-nav-inspector. Date: 2026-11-16.
+Implementer: opencode/qwen4-max-preview. Code commit: f69cfa5 [green] (see EVD-8).
+
+== A. just ui-check (exit 0) ==
+  pnpm -C ui exec tsc --noEmit        → exit 0
+  pnpm -C ui lint                     → exit 0
+  pnpm -C ui test --run               → Test Files 188 passed (188) | Tests 1631 passed (1631)
+                                        Duration 67.85s
+  (Unlike 21-0/21-1, the FULL command passes: the only reds in the repo were the 21
+   slice-21-2a acceptance tests, now green; 21-2b/21-2c tests do not exist yet.)
+
+== B. just check (exit 0) ==
+  gen-types: cargo run -q -p k8x-app --bin k8x-bindings --locked
+    → ui/src/lib/bindings.ts regenerated IDENTICAL (git status clean after check;
+      not committed — Zone C slice must not change bindings.ts)
+  cargo fmt --all --check             → ok
+  cargo clippy --workspace --all-targets --locked -- -D warnings → Finished, no warnings
+  cargo nextest run --workspace --locked
+    → Summary [15.523s] 815 tests run: 815 passed (1 leaky), 0 skipped
+  cargo deny check                    → advisories ok, bans ok, licenses ok, sources ok
+    (pre-existing warning[duplicate]: 3 duplicate entries for crate 'base64' — exit 0)
+
+== C. BASE_REF=ai/cc/p1-integration just guard (exit 0) ==
+  zone-guard: branch=ai/cc/cs-21-nav-inspector base=ai/cc/p1-integration changed=55 zoneA=0 zoneB=0
+  test-integrity: OK
+  (No findings: no test file modified by this run. The 21-1 planner-evolved tests were
+   already acked in the ruling; nothing new to ack. The temporary measurement edits in
+   EVD-8 §C/D were reverted BEFORE commit — guard sees only the 4 source files + docs.)
+
+== D. Web demo build (VITE_K8X_DEMO=1 pnpm -C ui build, exit 0) ==
+  ✓ built in 2.98s
+  dist/assets/index-DqHZsm_Z.css   32.84 kB │ gzip: 7.26 kB
+  dist/assets/index-3rjz4pA5.js   951.98 kB │ gzip: 269.36 kB
+  (chunk-size warning pre-existing, not an error)
+
+== E. pnpm -C ui preview — MANUAL CHECK NEEDED ==
+  Preview server started: pnpm -C ui preview --port 4173 --strictPort (background).
+  Smoke (2 attempts, per the 2-try rule):
+    1) curl http://localhost:4173/  → permission.rejected (shell) — blocked, not retried
+    2) node fetch http://localhost:4173/ → HTTP OK, bytes: 400 | title: k8x
+  Maintainer visual approval of the demo = manual check needed (agent cannot approve by
+  eye; DECISIONS #32 / design-review "Every slice ends with a web demo … maintainer review").
+  NOTE: with the App wiring escalated (EVD-8 §C/D/E), the demo does NOT yet open the
+  ObjectInspector from rows — the panel component exists but is unreachable from the UI
+  until the planner kickoff lands and 21-2a.5 is wired. The meaningful 21-2a demo review
+  should happen AFTER that continuation; this build only proves the slice compiles and
+  serves in fixture mode.
+
+== F. just it — not required ==
+  Slice 21-2a is Zone C (ui/ only); no crates/** change ⇒ no integration test filter applies
+  (tasks.md Verification: "just check chỉ bắt buộc cho 21-2b"; it runs with the Rust slice).
+
+== G. Status ==
+  Steps 21-2a.2/.3/.4 DONE (26/26 acceptance green, full suite 1631 green, gates green).
+  Steps 21-2a.1 (planner kickoff), .5 (App wiring + retarget), .6/.7 (demo review/merge)
+  PENDING — blocked on the kickoff, see EVD-8 §C/D/E/F and the escalation note in tasks.md.
+  Checkboxes left unticked. No push.
