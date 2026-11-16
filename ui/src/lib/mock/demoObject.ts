@@ -66,6 +66,33 @@ export function demoObjectView(ref: ResourceRef): ObjectView | null {
   const masked = info.kind === "Secret";
   const apiVersion = info.group === "" ? info.version : `${info.group}/${info.version}`;
   const doc: DemoDoc = { apiVersion, kind: info.kind, ...DOCS[key](row) };
+  // CS-21-2d OQ-k (cheap only): `uid` already comes from the builders
+  // (`meta(r)`); give pods ONE controller ownerReference so the web demo
+  // shows Controlled By. A demo Deployment of the same app + namespace when
+  // it exists (the link resolves through discovery); otherwise the pod's
+  // ReplicaSet (not a demo kind ⇒ the plain-text path). No new demo kinds.
+  if (info.kind === "Pod") {
+    const m = doc.metadata;
+    if (typeof m === "object" && m !== null && !Array.isArray(m)) {
+      // Same app rule as demoCore's `appName` (pod name minus the two
+      // generated suffix segments); the ReplicaSet name drops only the last.
+      const app = row.name.split("-").slice(0, -2).join("-") || row.name;
+      const deployment = demoTable("apps/v1/deployments")?.rows.find(
+        (r) => r.name === app && r.namespace === row.namespace,
+      );
+      const owner =
+        deployment !== undefined
+          ? { apiVersion: "apps/v1", kind: "Deployment", name: deployment.name, uid: deployment.uid, controller: true }
+          : {
+              apiVersion: "apps/v1",
+              kind: "ReplicaSet",
+              name: row.name.split("-").slice(0, -1).join("-") || row.name,
+              uid: `demo-rs-${row.uid}`,
+              controller: true,
+            };
+      (m as Record<string, unknown>).ownerReferences = [owner];
+    }
+  }
   return {
     json: JSON.stringify(doc),
     kind: info.kind,

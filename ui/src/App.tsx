@@ -2461,6 +2461,41 @@ export default function App() {
     [openInspector, openObjectInspector],
   );
 
+  /** CS-21-2d (OQ-l): resolve an ownerReference (apiVersion, kind) to a
+   *  served resource of the WINDOW's cluster via the discovery kind index
+   *  (preferred + listable entries). Unknown owner kinds ⇒ null — the panel
+   *  renders plain text then. Never a cluster/context argument (DECISIONS
+   *  #34): the index belongs to the connected cluster already. */
+  const resolveOwner = useCallback(
+    (apiVersion: string, kind: string): { gvr: string; namespaced: boolean } | null => {
+      if (navKindIndex === null) return null;
+      for (const entry of navKindIndex.entries) {
+        const info = entry.info;
+        const av = info.group === "" ? info.version : `${info.group}/${info.version}`;
+        if (info.kind === kind && av === apiVersion) return { gvr: entry.key, namespaced: info.namespaced };
+      }
+      return null;
+    },
+    [navKindIndex],
+  );
+
+  /** CS-21-2d (OQ-l): Controlled By click ⇒ registry `view.showResource`
+   *  (opens the owner's table + go-to row), source "menu" like the sidebar —
+   *  never a direct shell dispatch. */
+  const showOwnerResource = useCallback(
+    (args: { gvr: string; namespace: string; select: string }) => {
+      registry.dispatch(
+        {
+          id: "view.showResource",
+          args: { gvr: args.gvr, namespace: args.namespace, select: args.select },
+          source: "menu",
+        },
+        whenContextOf(document.activeElement),
+      );
+    },
+    [registry],
+  );
+
   /** CS-08a row actions (UXR-5) — CS-16a: dispatched through the registry
    *  with source `menu` (same handlers as the view keys; behavior unchanged).
    *  CS-10b-2 adds `shell`, CS-11-2 adds `portForward`, CS-09-2 adds `yaml`
@@ -3397,6 +3432,8 @@ export default function App() {
             loadManifest={(cid, t) => viewManifest(cid, { ...t, namespace: t.namespace ?? null })}
             loadObject={resourceObjectView}
             loadEvents={resourceObjectEvents}
+            resolveOwner={resolveOwner}
+            onShowResource={showOwnerResource}
             actions={objActions}
             onClose={() => onTabClose(activity.id)}
           />
