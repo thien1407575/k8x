@@ -1,0 +1,71 @@
+EVD-cs-21-nav-inspector-6 — 21-1 continuation (spec-owner rulings A+B, kickoff dc2db00)
+Worktree: cs-21, branch ai/cc/cs-21-nav-inspector. Date: 2026-11-16.
+Implementer: opencode/qwen4-max-preview. Scope: slice 21-1 ONLY, rulings A+B.
+
+== A. RED baseline at dc2db00 (measured, before any code change) ==
+Command: pnpm -C ui exec vitest run src/lib/commands/registry.sidebar.test.ts \
+  src/App.navToggle.test.tsx src/lib/api.demo.test.ts \
+  src/lib/commands/registry.goto.test.ts src/lib/commands/registry.test.ts \
+  src/lib/commands/keybindings.test.ts
+Result: Test Files 6 failed (6) | Tests 13 failed | 60 passed (73)
+Failed tests (13 — tasks.md kickoff table said 12; api.demo has 3 red, not 2:
+the deep-copy/notFound test also needs the flag branch):
+  src/lib/commands/registry.sidebar.test.ts (5):
+    - is the 28th and LAST registry id
+    - descriptor: Workbench, no args, not mutating, agent-allowed (like toggleAuxBar)
+    - is bound to Ctrl/Cmd+B, handledBy global, not while a terminal has focus
+    - Ctrl+B resolves to the command from the grid, not from a terminal
+    - dispatch: palette/keyboard/menu/agent all reach the handler; extra args rejected
+  src/App.navToggle.test.tsx (2):
+    - Ctrl+B collapses to the rail and a second Ctrl+B restores the tree
+    - shares state with the rail button (button collapse, Ctrl+B expands)
+    (3rd test "no-op while terminal focus" was already green — guard test)
+  src/lib/api.demo.test.ts (3):
+    - flag "1" (mock mode) → the demo superset
+    - flag "true" (mock mode) → the demo superset
+    - unknown cluster still rejects notFound with flag on + deep copy
+  evolved old tests (3):
+    - registry.goto.test.ts > catalog after CS-16b … (27→28 pin)
+    - registry.test.ts > workbench.openSettings … (COMMAND_IDS[length-2] pin)
+    - keybindings.test.ts > binds exactly the frozen chords (mod+b row)
+
+== B. Implementation (allowed files only, no test edits) ==
+- ui/src/lib/commands/registry.ts: "workbench.toggleSideBar" appended LAST to
+  COMMAND_IDS (28th) + descriptor { title:"Toggle Sidebar", category:"Workbench",
+  when:"", mutating:false, agentAllowed:true, args:EMPTY_ARGS, cliEquivalent:null }
+  (ruling A; agentAllowed:true per proposal Q-toggle, sibling of toggleAuxBar).
+- ui/src/lib/commands/keybindings.ts: one row after mod+, :
+  { key:"mod+b", command:"workbench.toggleSideBar", when:"!terminalFocus",
+  handledBy:"global" } (readline/tmux Ctrl+B locked out, same pattern as mod+p).
+- ui/src/App.tsx: import setCollapsed; handler "workbench.toggleSideBar":
+  setNavState((s) => setCollapsed(s, !s.collapsed)) — same navState as the rail
+  nav-toggle button; in-session only (persist = CS-07).
+- ui/src/lib/api.ts: discoverResources() mock branch ONLY — reads
+  import.meta.env.VITE_K8X_DEMO inside the existing isMockMode() branch;
+  exactly "1"/"true" (case-sensitive, no trim) → structuredClone(demoDiscovery()),
+  else structuredClone(MOCK_DISCOVERY) unchanged. isMockMode() untouched;
+  Tauri path untouched. Stale CS-21-0 escalation note replaced by ruling-B note.
+- MOCK_DISCOVERY / ui/src/lib/discovery/fixtures.ts / demo.ts NOT modified
+  (withdrawn append ruling). Worktree was clean at dc2db00 — no leftovers to revert.
+- No test file edited. No Zone A. No dependency. No bindings.ts change.
+
+== C. GREEN (same command as A, after implementation) ==
+  Test Files  6 passed (6)
+       Tests  73 passed (73)
+   Duration  8.31s
+
+== D. Full UI suite (pnpm -C ui exec vitest run) ==
+  Test Files  4 failed | 184 passed (188)
+       Tests  21 failed | 1610 passed (1631)
+The 21 red are EXACTLY the other-slice (21-2a) red table from tasks.md —
+no old test broken (per-file count from vitest --reporter=json):
+  components/PodsTable.click.test.tsx: 2
+  components/ResourceTable.rowaction.test.tsx: 2
+  components/inspector/ObjectInspector.test.tsx: 9
+  lib/inspect/object.test.ts: 8
+All App.*.test.tsx (incl. new App.navToggle), registry*, keybindings, api.demo,
+api.discovery, nav, Sidebar, mock suites green.
+
+== E. Typecheck / lint ==
+pnpm -C ui exec tsc --noEmit  → exit 0
+pnpm -C ui exec eslint src --max-warnings 0 → exit 0
