@@ -1,7 +1,6 @@
 /**
  * Generic object Inspector (CS-21-2a; design.md section 21-2a "ObjectInspector
- * DOM contract"). STUB - renders nothing; props + test ids frozen by
- * `ObjectInspector.test.tsx`.
+ * DOM contract"). Props + test ids frozen by `ObjectInspector.test.tsx`.
  *
  * - root `<section data-testid="object-inspector" aria-label="Inspector">`;
  *   header: `object-inspector-kind` (text = `snapshot.kindLabel` or the gvr
@@ -19,11 +18,19 @@
  *   only, never HTML). `view.masked` shows `object-inspector-masked`
  *   ("Secret values are hidden"). A cluster-scoped ref works (namespace null).
  * - invalid target: `object-inspector-invalid` (role alert), no load.
+ *
+ * Every cluster string (overview cells, manifest text, error hint) renders as
+ * a React text node — never raw HTML (ESLint-enforced; ui-ux §7). The panel is
+ * docked in the right zone: it closes ONLY by Esc or the X button, never on an
+ * outside click (maintainer ruling, design-review.md).
  */
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
 import type { ManifestView, ResourceRef } from "../../lib/bindings";
 import type { TableColumn, TableRow } from "../../lib/api";
+import { objectRefOf, overviewRows } from "../../lib/inspect/object";
+import Icon from "../icons/Icon";
+import { errorText } from "./InspectorView";
 
 export type ObjectSnapshot = { kindLabel: string; columns: readonly TableColumn[]; row: TableRow };
 
@@ -35,7 +42,159 @@ export type ObjectInspectorProps = {
   onClose: () => void;
 };
 
-export default function ObjectInspector(_props: ObjectInspectorProps) {
-  void [_props];
-  return null;
+export default function ObjectInspector({ activity, snapshot, loadManifest, actions, onClose }: ObjectInspectorProps) {
+  const [view, setView] = useState<ManifestView | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  // Bumped by Retry to re-run the load effect (same activity args).
+  const [loadTick, setLoadTick] = useState(0);
+  const reload = useCallback(() => setLoadTick((t) => t + 1), []);
+
+  const { clusterId, namespace, target } = activity;
+  const ref = objectRefOf(activity);
+  // Latest loader without making it an effect dependency: callers often pass
+  // an inline closure (a new identity each render) — the load must still fire
+  // exactly once per mount / target / retry, not once per render.
+  const loadRef = useRef(loadManifest);
+  loadRef.current = loadManifest;
+
+  // Mount → ONE load; Retry re-runs it. The per-run `alive` flag discards a
+  // result after unmount (or after a newer load superseded this one).
+  useEffect(() => {
+    const r = objectRefOf({ namespace, target });
+    if (r === null) return; // invalid target: alert frame, zero calls
+    let alive = true;
+    setError(null);
+    loadRef.current(clusterId, r).then(
+      (v) => {
+        if (!alive) return;
+        setView(v);
+      },
+      (err: unknown) => {
+        if (!alive) return;
+        setError(err);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [clusterId, namespace, target, loadTick]);
+
+  /** Esc closes the panel (focus anywhere inside it); never bubbles to App. */
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    onClose();
+  };
+
+  const kindLabel = snapshot?.kindLabel ?? ref?.resource ?? "";
+  const name = ref?.name ?? "";
+  const overview = snapshot != null ? overviewRows(snapshot.columns, snapshot.row) : null;
+
+  let body: ReactNode;
+  if (ref === null) {
+    body = (
+      <div
+        data-testid="object-inspector-invalid"
+        role="alert"
+        className="m-3 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs text-err"
+      >
+        Invalid inspector target
+      </div>
+    );
+  } else if (error !== null) {
+    body = (
+      <div
+        data-testid="object-inspector-error"
+        role="alert"
+        className="m-3 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs"
+      >
+        <p className="flex items-center gap-1 font-medium text-err">
+          <Icon name="warning" className="shrink-0" />
+          {errorText(error)}
+        </p>
+        <div className="mt-3 flex justify-end">
+          <button
+            type="button"
+            data-testid="object-inspector-retry"
+            onClick={reload}
+            className="rounded border border-border bg-panel px-3 py-1 text-fg hover:text-accent"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  } else if (view === null) {
+    body = (
+      <div data-testid="object-inspector-loading" aria-busy="true" className="flex flex-col gap-2 p-3">
+        <span className="sr-only">Loading…</span>
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} aria-hidden="true" className="h-4 rounded bg-panel2" />
+        ))}
+      </div>
+    );
+  } else {
+    body = (
+      <div className="flex flex-col">
+        {view.masked && (
+          <p data-testid="object-inspector-masked" className="border-b border-border px-3 py-2 text-xs text-muted">
+            Secret values are hidden
+          </p>
+        )}
+        <pre
+          data-testid="object-inspector-manifest"
+          className="mono whitespace-pre-wrap break-all p-3 text-xs text-fg"
+        >
+          {view.text}
+        </pre>
+      </div>
+    );
+  }
+
+  return (
+    <section
+      data-testid="object-inspector"
+      aria-label="Inspector"
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="flex min-h-0 flex-1 flex-col overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
+    >
+      {/* Header: kind + name on the left, the actions toolbar on the right. */}
+      <div className="flex items-start justify-between gap-2 border-b border-border px-3 py-2">
+        <div className="min-w-0">
+          <p data-testid="object-inspector-kind" className="truncate text-xs text-muted">
+            {kindLabel}
+          </p>
+          <h2 data-testid="object-inspector-name" className="mono truncate text-sm font-semibold" title={name}>
+            {name}
+          </h2>
+        </div>
+        <div role="toolbar" aria-label="Object actions" className="flex shrink-0 items-center gap-1">
+          {actions}
+          <button
+            type="button"
+            data-testid="object-inspector-close"
+            aria-label="Close inspector"
+            onClick={onClose}
+            className="rounded border border-border px-1.5 py-0.5 text-muted hover:text-fg"
+          >
+            <Icon name="close" className="shrink-0" />
+          </button>
+        </div>
+      </div>
+      {/* Overview from the table-row snapshot (absent on a reloaded tab). */}
+      {overview !== null && (
+        <div data-testid="object-inspector-overview" className="border-b border-border px-3 py-2 text-xs">
+          {overview.map((r) => (
+            <div key={r.label} className="flex gap-2 py-0.5">
+              <span className="w-28 shrink-0 text-muted">{r.label}</span>
+              <span className="mono min-w-0 break-all text-fg">{r.value}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {body}
+    </section>
+  );
 }

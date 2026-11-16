@@ -378,6 +378,7 @@ export default function PodsTable({
   viewportHeight = DEFAULT_VIEWPORT_HEIGHT,
   onOpenLogs,
   rowActions,
+  openOnClick = false,
   usage,
   labels,
   sort,
@@ -575,11 +576,14 @@ export default function PodsTable({
     else showHint(notAvailableHint(action));
   };
 
-  /** Click a row (not its button) → select + focus the grid. */
+  /** Click a row (not its button) → select + focus the grid. CS-21-2a:
+   *  `openOnClick` additionally opens the inspector (same handler as Enter);
+   *  default false keeps the CS-08a click-to-select behavior. */
   const onRowClick = (e: MouseEvent<HTMLTableRowElement>, pod: PodRow) => {
     if ((e.target as HTMLElement).closest("button") !== null) return;
     setSelectedKey(rowKey(pod));
     scrollRef.current?.focus();
+    if (openOnClick) rowActions?.inspect?.(pod);
   };
 
   if (pods.length === 0) {
