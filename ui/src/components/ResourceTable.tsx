@@ -141,7 +141,7 @@ import {
   type ResourceLoad,
 } from "../lib/discovery/view";
 import { isNumericColumnType } from "../lib/table/numeric";
-import { notAvailableHint, rowActionForKey, rowMoveForKey } from "../lib/table/rowKeys";
+import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection } from "../lib/table/selection";
 import FilterBar from "./FilterBar";
 import Icon from "./icons/Icon";
@@ -169,6 +169,14 @@ export type ResourceTableProps = {
    * extra is rendered (the CS-13a-2 contract is unchanged).
    */
   rowActions?: (row: TableRow) => ReactNode;
+  /**
+   * CS-21-2a (openspec/changes/cs-21-nav-inspector/design.md §21-2a): row
+   * action handler. When given: `Enter` calls `("inspect", row)`, `y`
+   * `("yaml", row)`, `d` `("describe", row)` for the selected row, and a plain
+   * click on a row (not on a button) selects it AND calls `("inspect", row)`.
+   * Other letter keys keep `notAvailableHint`. Absent: CS-13a-2 unchanged.
+   */
+  onRowAction?: (action: RowAction, row: TableRow) => void;
 };
 
 /**
