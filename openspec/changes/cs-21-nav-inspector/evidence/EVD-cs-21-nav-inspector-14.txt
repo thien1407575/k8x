@@ -1,0 +1,126 @@
+EVD-cs-21-nav-inspector-14 — 21-2d.2: red 32/39 -> green (measured)
+Worktree: cs-21, branch ai/oc/cs-21-2d-object-sections. Date: 2026-11-16.
+Implementer: opencode/qwen4-max-preview. Scope: slice 21-2d ONLY (object
+sections per tasks.md "21-2d kickoff" + Opus provisional rulings OQ-i..n,
+commit 1b11d8d). Commit [green]: b206361 (parent 1b11d8d = rulings; red tests
++ stubs ở b5fca50 của planner). NO test file touched — git diff của b206361
+chỉ gồm đúng 7 allowed files (21-2d.2): lib/inspect/objectSections.ts,
+lib/inspect/objectView.ts, object/ObjectBody.tsx, object/ObjectEvents.tsx,
+ObjectInspector.tsx (pass-through), App.tsx (resolveOwner + onShowResource
+wiring, nothing else), lib/mock/demoObject.ts (OQ-k "yes, cheap only").
+demo.ts / bindings.ts đóng băng KHÔNG sửa; không dependency mới; Zone C.
+
+== A. RED baseline (đo tại HEAD 1b11d8d trước khi sửa, worktree sạch) ==
+Command: cd ui && pnpm vitest run src/lib/inspect/objectSections.test.ts \
+  src/components/inspector/object/ObjectBody.sections.test.tsx \
+  src/components/inspector/object/ObjectEvents.type.test.tsx
+Result (output thật):
+  Test Files  3 failed (3)
+       Tests  32 failed | 7 passed (39)
+  Duration  18.91s
+Đúng pin kickoff (tasks.md "21-2d kickoff": 32 failed / 7 passed). 7 xanh sẵn
+trên stub là các pin tầm thường: constants, gating [], empty-input null,
+missing uid => null, no-controller row absent, too-large hides section,
+generic-empty. Ví dụ failure cuối (ObjectEvents.type):
+  AssertionError: expected 'assignedNor\u202emal\u001b[31m · Sche…'
+  not to contain '\u202e'
+
+== B. GREEN after implementation (đo TRƯỚC commit, cùng worktree) ==
+Targeted 8 file (3 mới + 5 đóng băng 21-2a/2c):
+  cd ui && pnpm vitest run src/lib/inspect/objectSections.test.ts \
+    src/components/inspector/object/ObjectBody.sections.test.tsx \
+    src/components/inspector/object/ObjectEvents.type.test.tsx \
+    src/components/inspector/object/ObjectBody.test.tsx \
+    src/components/inspector/object/ObjectEvents.test.tsx \
+    src/components/inspector/ObjectInspector.test.tsx \
+    src/components/inspector/ObjectInspector.body.test.tsx \
+    src/lib/inspect/objectView.test.ts
+  → Test Files 8 passed (8) | Tests 99 passed (99)   [output thật, 22:07:47]
+    objectSections 19/19 · ObjectBody.sections 19/19 · ObjectEvents.type 1/1 ·
+    ObjectBody 15/15 (đóng băng) · ObjectEvents 13/13 (đóng băng) ·
+    ObjectInspector 9/9 (đóng băng) · ObjectInspector.body 4/4 (đóng băng) ·
+    objectView 19/19 (đóng băng).
+Full suite: cd ui && pnpm vitest run
+  → Test Files 198 passed (198) | Tests 1756 passed (1756)  [22:08:54]
+    (1717 của 21-2c + 39 test mới = 1756; hết đúng 32 đỏ; KHÔNG test cũ nào đỏ).
+pnpm tsc --noEmit exit 0; eslint 7 file sửa exit 0 (just ui-check exit 0 — EVD-15).
+
+== C. What was implemented (rulings OQ-i..n) ==
+objectSections.ts (thân stub, chữ ký + constants frozen):
+  - sanitizeStripped(raw) = sanitizeLogText(raw) rồi bỏ U+FFFD: control/bidi/
+    invisible bị LOẠI (không thay thế) — "k‮e"→"ke", "Foo‮"→"Foo",
+    "Nor‮mal\u001b[31m"→"Normal" (ANSI do sanitizeLogText gỡ trước). Emoji
+    giữ nguyên; U+FFFD thật trong data cũng bị bỏ (inert). Export cho
+    objectView.ts (uid/ownerReferences) + ObjectEvents.tsx (e.type) dùng chung.
+  - kindSections gate theo kind AND apiVersion: Deployment chỉ apps/v1;
+    Service/ConfigMap/Secret/Node chỉ v1; CRD trùng tên built-in ⇒ [].
+    Deployment: Replicas "N desired, N updated, N ready, N unavailable"
+    (count thiếu = 0), Strategy, Selector "k=v, k=v" (matchLabels, key sort).
+    Service: Type, Cluster IP, mỗi port một row "name 80/TCP → targetPort"
+    (name vắng thì bỏ, protocol mặc định TCP), Selector, Session affinity.
+    ConfigMap: Keys chips sort từ data+binaryData + notice "Read-only. Open
+    YAML to see values." Secret: Type + Keys chips (data+stringData) + notice
+    "Secret values are hidden. Only key names are shown." — chỉ đọc KEY,
+    không bao giờ đọc value (kể cả khi backend gửi unmasked). Node:
+    Conditions chips Type=Status, Taints key=value:Effect / key:Effect,
+    Addresses "Type addr", OS/Kubelet/Runtime (nodeInfo), Capacity/Allocatable
+    "cpu 4, memory 8Gi". Mọi chuỗi cluster qua sanitizeStripped + cap
+    (row 512, chip 128); mọi accessor chịu shape thiếu/hostile, không throw.
+  - buildTree: null cho non-container/empty; leaf String(v) sanitize+cap 512;
+    branch {n}/[n] + children; cap đúng 6 level (nhánh level 6 không phát
+    children — depth-drop KHÔNG tính vào more); cap 200 node đếm PREORDER
+    (nhánh tính 1 trước khi tới con) bằng budget chung, more = số node sẽ
+    phát bị rơi (potentialNodes đếm cùng luật, đệ quy giới hạn depth 6);
+    managedFields loại mọi độ sâu; Object.entries only-own ⇒ __proto__ là
+    data, không prototype write.
+  - genericSections: chỉ kind KHÔNG có section (kindSections khác [] ⇒
+    conditions/spec/status đều rỗng/null); conditions chips Type=Status từ
+    status.conditions; spec/status = buildTree.
+objectView.ts — parseObjectView thêm: meta.uid (string sanitize+cap 253,
+  null khi vắng), meta.ownerReferences (chỉ object có kind+name string khác
+  rỗng; apiVersion/kind/name strip+cap; controller === true; uid owner không
+  mang ra), sections = kindSections(view.kind, view.apiVersion, doc),
+  generic = genericSections(...). Trường 21-2c giữ nguyên (chipText/
+  cappedText vẫn sanitizeLogText — pin đóng băng không đổi).
+ObjectBody.tsx — Metadata thêm sau Labels: Annotations (2 chip đầu
+  object-body-annotation, loại kubectl.kubernetes.io/last-applied-configuration,
+  "+N more" object-body-annotations-more, em dash khi không còn), Finalizers
+  (object-body-finalizer hoặc em dash), Controlled By (chỉ owner controller:
+  button object-body-controlledby khi resolveOwner trả gvr VÀ có
+  onShowResource — click => onShowResource({gvr, namespace: child's hoặc "*",
+  select}); ngược lại object-body-controlledby-text thuần, không click;
+  không controller ⇒ không row), object-body-ids <details> ĐÓNG chứa
+  object-body-uid (chỉ UID — OQ-m). Giữa Overview và JSON:
+  object-body-section-<id> (rows + chips object-body-chip +
+  object-body-section-notice); kind generic: object-body-conditions +
+  object-body-tree-spec/status — mỗi node một object-body-tree-node (leaf
+  key|value; nhánh native <details> level 1 open, nested closed — OQ-n),
+  object-body-tree-more "… N more". Tất cả text node, không <a>/<img>,
+  không title attribute chứa text cluster (pin innerHTML đóng băng).
+  Copy NIT: too-large/invalid nay "… Open YAML to view it." (khớp /Open YAML/,
+  không "YAML tab"; pin /too large/i + /YAML/ của 21-2c vẫn khớp).
+ObjectEvents.tsx — meta line: e.type qua sanitizeStripped (NIT 21-2c review;
+  displayText thay-bằng-U+FFFD không đủ cho pin "Normal" liền mạch).
+ObjectInspector.tsx — chỉ pass-through resolveOwner/onShowResource xuống
+  ObjectBody (nhánh BOTH loaders; legacy YAML fallback OQ-b giữ nguyên).
+App.tsx — chỉ wiring OQ-l: resolveOwner duyệt navKindIndex.entries
+  (preferred+listable, discovery của cluster đang connect) khớp kind+apiVersion
+  ⇒ {gvr: entry.key, namespaced}; kind lạ ⇒ null (plain text).
+  showOwnerResource dispatch registry view.showResource {gvr, namespace,
+  select} source "menu" + whenContextOf (R2 — không direct dispatch).
+  Truyền cả hai vào ObjectInspector nhánh obj/. Không đụng wiring khác.
+demoObject.ts — OQ-k (cheap only): uid ĐÃ có sẵn từ builders (meta(r));
+  thêm đúng 1 controller ownerReference cho Pod: Deployment cùng app+namespace
+  nếu có hàng demo (link resolve được — vd checkout-api), ngược lại ReplicaSet
+  tên pod-bỏ-segment-cuối (không phải demo kind ⇒ plain-text path). Không
+  demo kind mới; doc dựng mới mỗi call nên mutation không leak.
+OQ-i: KHÔNG Pod section (pods giữ pod/<name> + InspectorView; Pod mở qua
+  obj/ rơi vào generic tree). OQ-j: conditions/ReplicaSets/Pods links,
+  Endpoints/LB ingress, printer columns = slice sau (không làm).
+
+== D. Notes ==
+- Không sửa test nào (mới hay cũ); không Zone A/B; không dependency; không
+  unsafe; không push. bindings.ts regen identical (stat-dirty LF/CRLF) đã
+  khôi phục, KHÔNG commit (EVD-15).
+- Checkbox step/DoD giữ chưa tick theo precedent EVD-5/7/9/11/12: còn
+  maintainer web-demo review (21-2d.3, batched CS-21) + merge.

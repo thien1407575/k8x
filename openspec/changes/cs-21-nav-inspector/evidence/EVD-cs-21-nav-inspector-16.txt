@@ -1,0 +1,8 @@
+EVD-16 — 21-2b object_view e2e on kind (closes verifier MINOR from 21-2c pipeline)
+Branch: ai/cc/cs-21-nav-inspector @ 2ec9ea1
+Date: 2026-11-16T22:27:50+07:00
+Command: CARGO_BUILD_JOBS=2 just it e2e_kind_object_view
+---
+        PASS [   0.055s] (1/1) k8x-kube::object_view e2e_kind_object_view_configmap_and_cluster_scoped_namespace
+     Summary [   0.057s] 1 test run: 1 passed, 844 skipped
+rc=0

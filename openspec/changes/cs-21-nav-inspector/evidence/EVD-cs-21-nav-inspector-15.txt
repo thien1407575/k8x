@@ -1,0 +1,56 @@
+EVD-cs-21-nav-inspector-15 — 21-2d.2 gates: just check / ui-check / guard / build
+Worktree: cs-21, branch ai/oc/cs-21-2d-object-sections. Date: 2026-11-16.
+Implementer: opencode/qwen4-max-preview. Slice 21-2d (Zone C, UI-only).
+Commit [green]: b206361. Evidence red→green + suite: EVD-14.
+
+== A. just ui-check (nguyên lệnh, exit 0) ==
+  tsc --noEmit: exit 0 · eslint: exit 0 · vitest run:
+  Test Files  198 passed (198)
+       Tests  1756 passed (1756)
+  Duration  74.17s   [22:10:27]
+  (1717 cũ + 39 mới 21-2d; không test cũ nào đỏ.)
+
+== B. just check (nguyên lệnh, exit 0) ==
+  gen-types + fmt + clippy -D warnings + nextest + cargo-deny.
+  cargo nextest run (đo lại summary):
+    Summary [19.732s] 845 tests run: 845 passed (1 leaky), 0 skipped
+    (845 = 815 nền + 30 object_view của 21-2b đã merge; 1 leaky annotation
+    có sẵn, không mới.)
+  cargo-deny: advisories ok, bans ok, licenses ok, sources ok.
+  bindings.ts regen: git diff RỖNG (chỉ warning LF→CRLF stat-dirty) ⇒
+  `git checkout -- ui/src/lib/bindings.ts` khôi phục, KHÔNG commit
+  (precedent 21-2c EVD-13). Zone C không đổi wire type.
+
+== C. BASE_REF=ai/cc/p1-integration just guard (exit 0, chạy 2 lần:
+      trước và sau commit [green] — kết quả như nhau) ==
+  bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+  zone-guard: branch=ai/oc/cs-21-2d-object-sections base=ai/cc/p1-integration changed=87 zoneA=0 zoneB=5
+    [B] crates/k8x-app/src/lib.rs
+    [B] crates/k8x-app/src/object_view.rs
+    [B] crates/k8x-kube/src/lib.rs
+    [B] crates/k8x-kube/src/object_view.rs
+    [B] crates/k8x-kube/tests/object_view.rs
+  bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+  test-integrity: OK
+  zoneB=5 là backend 21-2b ĐÃ merge + security-reviewer APPROVE (tasks.md
+  §21-2b.3), KHÔNG thuộc diff 21-2d (7 file ui/ — EVD-14). zoneA=0.
+  test-integrity KHÔNG finding (không "manifest dependency" — không
+  dependency mới; không test nào bị sửa).
+
+== D. Web demo build (exit 0) ==
+  VITE_K8X_DEMO=1 pnpm -C ui build
+  → ✓ built in 2.69s (chunk-size warning có sẵn, không lỗi).
+  Demo 21-2d thấy được: mở hàng Deployment/Service/ConfigMap/Secret/Node →
+  section theo kind; CRD (Certificate) → conditions + spec/status tree;
+  Pod → Controlled By (Deployment checkout-api resolve thành button;
+  ReplicaSet plain text), Annotations/Finalizers/UID fold.
+
+== E. 21-2d.3 — manual check needed ==
+  pnpm -C ui preview + maintainer duyệt bằng mắt = MANUAL CHECK NEEDED
+  (agent không tự duyệt được; precedent EVD-2/4/7/9/11/13; batched với
+  CS-21 batch review). Chưa merge; không push.
+
+== F. just it ==
+  Không yêu cầu cho 21-2d (Zone C, không chạm crates/kube — tasks.md
+  "21-2d kickoff": UI only, backend check đã xác nhận ownerReferences/uid
+  có sẵn trong json, không Zone B work).

@@ -1,0 +1,116 @@
+EVD-cs-21-nav-inspector-8 — 21-2a partial (model + component + row props; App wiring ESCALATED)
+Worktree: cs-21, branch ai/cc/cs-21-nav-inspector. Date: 2026-11-16.
+Implementer: opencode/qwen4-max-preview. Scope: slice 21-2a ONLY (retry after ECONNRESET).
+Commit [green]: f69cfa5 (parent e9600a5). Acceptance tests red since planner commit
+b4e7e2e; NO test file touched (git diff confirms: only 4 allowed source files).
+
+== A. RED baseline (state at session start, HEAD e9600a5) ==
+21-2a acceptance red = 21 (tasks.md red table, re-measured in EVD-6 §suite at 4d9ea6d:
+1610 xanh / 21 đỏ = object 8 + ObjectInspector 9 + PodsTable.click 2 + ResourceTable.rowaction 2).
+The 21-2a stubs/tests are unchanged between b4e7e2e and e9600a5 (git log: only 21-1 files moved).
+Session start: ui/src/lib/inspect/object.ts had an UNCOMMITTED partial edit from the dead
+worker (objectInspectorTarget/parseObjectTarget/objectRefOf implemented; overviewRows stub).
+Measured: pnpm -C ui exec vitest run src/lib/inspect/object.test.ts
+  → Tests 3 failed | 5 passed (8)  [3 overviewRows stub throws]
+Decision: KEEP the partial edit (verified correct against the frozen tests), complete
+overviewRows. The other 3 files were stubs (ObjectInspector renders null; openOnClick /
+onRowAction props declared but not destructured/used).
+
+== B. GREEN after f69cfa5 (measured) ==
+Command: pnpm -C ui exec vitest run src/lib/inspect/object.test.ts \
+  src/components/inspector/ObjectInspector.test.tsx \
+  src/components/PodsTable.click.test.tsx src/components/ResourceTable.rowaction.test.tsx
+Result: Test Files 4 passed (4) | Tests 26 passed (26)
+  object.test.ts 8/8 · ObjectInspector.test.tsx 9/9 · PodsTable.click 5/5 · ResourceTable.rowaction 4/4
+Full suite: pnpm -C ui exec vitest run
+  → Test Files 188 passed (188) | Tests 1631 passed (1631)   [was 1610+21 đỏ]
+  ⇒ every old test green WITHOUT modification; the 21 reds were exactly slice 21-2a.
+tsc --noEmit exit 0; eslint (4 changed files) exit 0.
+Note: object.ts NAME_FORBIDDEN regex from the dead worker tripped eslint no-control-regex;
+rewritten as a code-unit loop (repo convention, lib/filter/parse.ts:185). Tests unchanged.
+Note: ObjectInspector.tsx was re-written on disk at 15:08 by a lingering flush of the dead
+worker's queued edit (one-off; file stable afterwards). The on-disk version was reviewed
+line-by-line against the frozen DOM contract, kept, and re-measured 9/9 + eslint clean.
+
+== C. ESCALATION 1 — App `openOnClick` wiring vs old App.inspector.test.tsx (MEASURED) ==
+design.md §21-2a: "PodsTable … App truyền true". Measured by TEMPORARILY adding
+`openOnClick` to the PodsTable render in App.tsx (allowed file), then reverting:
+Command: pnpm -C ui exec vitest run src/App.inspector.test.tsx
+Result: Tests 3 failed | 6 passed (9). Failed (all use selectPod() = CLICK on a pod row,
+then assert the right zone stays EMPTY — click must not open under the old contract):
+  - "y opens a YAML tab for the selected pod in the main zone"
+      → expected [ …(1) ] to have a length of +0 but got 1   (line 181: tabsIn("right"))
+  - "Shift+F opens the port-forward dialog for the selected pod"
+      → expected [ …(1) ] to have a length of +0 but got 1   (line 197: tabsIn("right"))
+  - "no destructive or chord key does anything on a selected row"
+      → expected [ …(1) ] to have a length of +0 but got 1   (line 214: tabsIn("right");
+        line 216 fake.describes would also fail)
+App.tsx REVERTED to HEAD (git diff empty). Per 00-rules + tasks.md READ-ONLY ("mọi test cũ")
+the implementer MUST NOT evolve these pins — the planner kickoff must (precedent: 21-1
+ruling A evolved registry pins in dc2db00 with "// evolved by cs-21 (planner edit)" +
+integrity-ack). proposal.md "mọi test cũ xanh không sửa" is NOT achievable for the App
+wiring as designed ⇒ blocking spec/test conflict, escalated, not worked around.
+
+== D. ESCALATION 2 — registry additive `gvr?` (kickoff [red] MISSING + old pin, MEASURED) ==
+design.md §21-2a: openInspector + editYaml receive additive `gvr?` (default v1/pods),
+"planner chốt [red] ở kickoff 21-2a". tasks.md 21-2a allowed files: registry.ts/schema.ts
+"chỉ arg additive gvr? đã chốt ở commit [red] kickoff (implementer không tự sửa)".
+NO 21-2a kickoff commit exists (git log --all: only 21-1 kickoff dc2db00).
+Measured by TEMPORARILY adding optional gvr to the editYaml descriptor, then reverting
+(git checkout -- registry.ts; git diff empty):
+Command: pnpm -C ui exec vitest run src/lib/commands/registry.test.ts
+Result: Tests 1 failed | 29 passed (30). Failed:
+  - "resource.editYaml: Resource, pod args, mutating, agent-forbidden, no CLI form (CS-09)"
+      → expected [ 'gvr', 'name', 'namespace' ] to deeply equal [ 'name', 'namespace' ]
+      (registry.test.ts:103 pins Object.keys(args.properties).sort())
+resource.openInspector has NO old args pin (grep registry.test.ts/schema.test.ts/mcp: none)
+— but the additive change is ONE unit finalized by the planner kickoff, and validateArgs
+(schema.ts:129, additionalProperties:false) REJECTS unknown keys for every source ⇒ without
+the kickoff, dispatch({id:"resource.openInspector"|"resource.editYaml", args:{gvr,…}})
+(design.md §21-2a Wiring) fails invalidArgs; POD_ARGS also REQUIRES namespace, which
+cluster-scoped kinds cannot supply. Generic App wiring is therefore impossible today
+without either breaking the old pin or bypassing the registry (forbidden: CS-16a/C2,
+design-review "mọi điều hướng đi qua command registry"). NOT done; escalated.
+
+== E. ESCALATION 3 — `onSelectionChange` / 150 ms retarget (kickoff test MISSING) ==
+proposal Q-retarget (maintainer chốt) + design.md §21-2a: ↑↓ retargets the open panel,
+debounce 150 ms, "cần prop onSelectionChange — thêm ở kickoff, kèm test".
+tasks.md 21-2a: ResourceTable.tsx "onSelectionChange nếu kickoff chốt".
+No kickoff ⇒ no red test, prop not sanctioned yet ⇒ NOT added (no test to drive it;
+adding untested behavior = inventing scope). Also unspecified at the frozen contract level:
+the snapshot source — design says App keeps Map<dedupeKey,{kindLabel,columns,row}> "lúc mở
+từ hàng", but the frozen onRowAction signature is (action, row) with NO columns, and
+ResourceTable exposes no columns prop/callback ⇒ the kickoff must also specify how App
+obtains `columns` for the overview (e.g. a 3rd callback arg or an onSnapshot prop).
+
+== F. What the planner kickoff 21-2a.1 must contain (for the next run) ==
+1. [red] evolve App.inspector.test.tsx: selectPod() click now opens the inspector —
+   the 3 right-zone-empty pins (y / Shift+F / no-op keys) need evolved assertions
+   (e.g. select via keyboard, or assert the deduped tab), with "// evolved by cs-21
+   (planner edit)" + integrity-ack (maintainer).
+2. [red] evolve registry.test.ts:103 editYaml properties pin to include optional gvr;
+   add red tests: openInspector/editYaml accept gvr? (default v1/pods when absent),
+   namespace optional for cluster-scoped (or "*" sentinel), backward compat.
+3. [red] onSelectionChange test(s) for ResourceTable (+ PodsTable if needed) and the
+   App-level 150 ms debounce retarget + remount-on-target-change behavior.
+4. Specify the snapshot columns source for App's Map (frozen onRowAction has no columns).
+Then implementer wires App.tsx (openOnClick, onRowAction→dispatch gvr, snapshot map,
+inspector/yaml obj/ render branches, onSelectionChange debounce) — all files already allowed.
+
+== G. Delivered in f69cfa5 (steps 21-2a.2 / .3 / .4) ==
+- ui/src/lib/inspect/object.ts: objectInspectorTarget, parseObjectTarget (first-@ split,
+  name ≤253, no / @ C0/DEL/C1 via code-unit loop), objectRefOf ("*"→namespace null),
+  overviewRows (skip format:"name", null cells skipped, sanitizeLogText, cap 512+"...",
+  pair up to the shorter). 8/8.
+- ui/src/components/inspector/ObjectInspector.tsx: full frozen DOM contract — section
+  aria-label Inspector, kind/name header, toolbar "Object actions" + Close (X icon),
+  Esc closes (stopPropagation), overview from snapshot, manifest load-once (alive flag,
+  loader in ref so inline closures don't retrigger; deps = primitive activity fields),
+  loading/error+Retry/masked note/<pre> text node, invalid target alert + zero calls. 9/9.
+- ui/src/components/PodsTable.tsx: openOnClick (default false) — row click (not button)
+  selects + rowActions.inspect(pod); arrows/Enter unchanged. 5/5.
+- ui/src/components/ResourceTable.tsx: onRowAction (optional) — Enter/y/d →
+  ("inspect"|"yaml"|"describe", selectedRow); click → select + ("inspect", row);
+  other action keys keep notAvailableHint; absent prop = CS-13a-2 unchanged. 4/4.
+NOT delivered (blocked, see C/D/E): App.tsx wiring (21-2a.5), ↑↓ 150 ms retarget,
+registry gvr?. No Zone A, no dependency, no test edit, no push.

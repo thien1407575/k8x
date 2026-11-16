@@ -74,6 +74,7 @@ export const COMMAND_IDS = [
   "resource.scale",
   "resource.restart",
   "workbench.openSettings",
+  "workbench.toggleSideBar",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -133,6 +134,27 @@ const NAMESPACE_PROP = {
   maxLength: 63,
   pattern: NAMESPACE_ARG_PATTERN,
 } as const;
+
+/**
+ * CS-21-2a (R2, kickoff 21-2a.1): `resource.openInspector` / `resource.editYaml`
+ * address ONE object of any kind — additive optional `gvr` (absent ⇒ `v1/pods`,
+ * backward compatible) and optional `namespace` (cluster-scoped kinds have
+ * none; never the `"*"` sentinel — a DNS-1123 label only). `name` stays
+ * required; the object-name pattern allows `:` (RBAC names like `system:node`),
+ * same as CS-12 `TARGET_ARGS`. Dispatch refuses a pod (absent gvr or `v1/pods`)
+ * without a namespace (`invalidArgs`) — the schema alone cannot express that
+ * conditional requirement.
+ */
+const INSPECTOR_ARGS: ArgsSchema = {
+  type: "object",
+  properties: {
+    gvr: { type: "string", minLength: 3, maxLength: 317, pattern: GVR_KEY_PATTERN },
+    namespace: { type: "string", minLength: 1, maxLength: 63, pattern: DNS1123_LABEL_PATTERN },
+    name: { type: "string", minLength: 1, maxLength: 253, pattern: OBJECT_NAME_PATTERN },
+  },
+  required: ["name"],
+  additionalProperties: false,
+};
 
 /**
  * CS-12 (design D8): one namespaced object — `gvr` (GVR key), `namespace`
@@ -366,7 +388,9 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     when: "clusterConnected",
     mutating: false,
     agentAllowed: true,
-    args: POD_ARGS,
+    // CS-21-2a (R2): additive optional `gvr` (absent ⇒ v1/pods); pods still
+    // need a namespace — enforced by dispatch (INSPECTOR_ARGS doc).
+    args: INSPECTOR_ARGS,
     cliEquivalent: null,
   },
   {
@@ -450,7 +474,9 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     when: "clusterConnected",
     mutating: true,
     agentAllowed: false,
-    args: POD_ARGS,
+    // CS-21-2a (R2): additive optional `gvr` (absent ⇒ v1/pods); stays
+    // mutating + agent-forbidden + no CLI form. Pods still need a namespace.
+    args: INSPECTOR_ARGS,
     cliEquivalent: null,
   },
   {
@@ -508,6 +534,20 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     when: "",
     mutating: false,
     agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-21-1 (spec-owner ruling A, proposal Q-toggle): collapse/expand the
+    // resource navigation sidebar — sibling of `workbench.toggleAuxBar`,
+    // agent-ALLOWED (pure UI state, no process, no cluster mutation;
+    // DECISIONS #34: no cluster/context args). Appended LAST (28th id).
+    id: "workbench.toggleSideBar",
+    title: "Toggle Sidebar",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: true,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
@@ -583,6 +623,9 @@ export type CommandRegistry = {
  *  3. `validateArgs(descriptor.args, args)` fails → `invalidArgs`, message
  *     `invalid argument <path>: <reason>` (or `invalid arguments: <reason>`
  *     when path is null) — never the value;
+ *  3b. CS-21-2a (R2): `resource.openInspector` / `resource.editYaml` with a
+ *     pod gvr (absent ⇒ `v1/pods`) but no `namespace` → `invalidArgs`
+ *     (`invalid argument namespace: missing`);
  *  4. `whenMatches(descriptor.when, ctx)` false → `disabled`;
  *  5. `descriptor.mutating && source === "agent"` → `approvalRequired`;
  *  6. no handler → `unavailable` (`<id> is not available here`);
@@ -665,6 +708,16 @@ export function createCommandRegistry(options?: {
         return reject(id, source, null, "invalidArgs", message);
       }
       const args = validation.value;
+      // 3b. CS-21-2a (R2): a pod (absent gvr ⇒ v1/pods, or explicit v1/pods)
+      // always needs a real namespace — the schema marks it optional for
+      // cluster-scoped kinds, so the conditional requirement lives here.
+      if (
+        (id === "resource.openInspector" || id === "resource.editYaml") &&
+        (args.gvr === undefined || args.gvr === "v1/pods") &&
+        args.namespace === undefined
+      ) {
+        return reject(id, source, null, "invalidArgs", "invalid argument namespace: missing");
+      }
       // 4. when-clause — disables the command for every source.
       if (!whenMatches(descriptor.when, ctx)) {
         return reject(id, source, args, "disabled", `${id} is disabled`);

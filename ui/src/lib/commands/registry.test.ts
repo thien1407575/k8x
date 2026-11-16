@@ -99,8 +99,10 @@ describe("catalog (frozen shape)", () => {
       agentAllowed: false,
       cliEquivalent: null,
     });
-    expect(d?.args.required).toEqual(["namespace", "name"]);
-    expect(Object.keys(d?.args.properties ?? {}).sort()).toEqual(["name", "namespace"]);
+    // evolved by cs-21 (planner edit, R2): optional `gvr`; `namespace` optional in the
+    // schema (cluster-scoped kinds) — pods without namespace are refused by dispatch.
+    expect(d?.args.required).toEqual(["name"]);
+    expect(Object.keys(d?.args.properties ?? {}).sort()).toEqual(["gvr", "name", "namespace"]);
     const reg = createCommandRegistry();
     const handler = vi.fn(() => ({ ok: true as const }));
     reg.setHandlers({ [Y]: handler });
@@ -199,7 +201,8 @@ describe("catalog (frozen shape)", () => {
   // evolved by cs-07 (planner edit, design D9 / §4.4): Settings opens from the palette and
   // Ctrl+, (ui-shell §6.3 `settings.open`); not mutating; agent-forbidden; appended last.
   it("workbench.openSettings: Workbench, no args, not mutating, agent-forbidden, Ctrl+, (CS-07)", () => {
-    expect(COMMAND_IDS[COMMAND_IDS.length - 1]).toBe("workbench.openSettings");
+    // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id) is now appended last; openSettings is the 27th (second to last).
+    expect(COMMAND_IDS[COMMAND_IDS.length - 2]).toBe("workbench.openSettings");
     const d = COMMANDS.find((c) => c.id === ("workbench.openSettings" as string as CommandId));
     expect(d).toEqual({
       id: "workbench.openSettings",

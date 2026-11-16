@@ -1,0 +1,53 @@
+EVD-cs-21-nav-inspector-7 — 21-1 continuation gates (rulings A+B)
+Worktree: cs-21, branch ai/cc/cs-21-nav-inspector. Date: 2026-11-16.
+Implementer: opencode/qwen4-max-preview. Code diff = 4 files (allowed list):
+  ui/src/App.tsx                     |  8 +++++++-
+  ui/src/lib/api.ts                  | 14 ++++++++------
+  ui/src/lib/commands/keybindings.ts |  3 +++
+  ui/src/lib/commands/registry.ts    | 15 +++++++++++++++
+  4 files changed, 33 insertions(+), 7 deletions(-)
+
+== A. just check ==  exit 0
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+  bindings written to …/ui/src/lib/bindings.ts  (regen identical — git diff
+  shows NO bindings.ts change; Zone C rule kept)
+cargo clippy --workspace --all-targets --locked -- -D warnings → clean
+cargo nextest: Summary [17.245s] 815 tests run: 815 passed (1 leaky), 0 skipped
+cargo-deny: advisories ok, bans ok, licenses ok, sources ok
+  (pre-existing duplicate-crate warnings only; exit 0)
+
+== B. BASE_REF=ai/cc/p1-integration just guard ==  exit 0
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/cc/cs-21-nav-inspector base=ai/cc/p1-integration changed=51 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+No findings. The 3 evolved old tests (registry.goto/registry/keybindings) were
+planner-edited in kickoff dc2db00 with "// evolved by cs-21 (planner edit)"
+comments; integrity-ack for those belongs to the maintainer per tasks.md
+ruling note — guard itself reports OK against ai/cc/p1-integration.
+
+== C. just ui-check ==  exit 1 — ONLY the 21 other-slice (21-2a) reds
+Steps measured individually (same pattern as 21-0/21-1 EVD-2/4):
+  pnpm -C ui exec tsc --noEmit               → exit 0
+  pnpm -C ui exec eslint src --max-warnings 0 → exit 0
+  pnpm -C ui test --run (vitest)             → 21 failed | 1610 passed (1631)
+    red files = exactly the 21-2a stub table: object.test.ts 8,
+    ObjectInspector.test.tsx 9, PodsTable.click.test.tsx 2,
+    ResourceTable.rowaction.test.tsx 2 (see EVD-6 §D). No old test red.
+
+== D. Web demo build (ruling B flag) ==
+VITE_K8X_DEMO=1 pnpm -C ui build → exit 0 (✓ built in 3.90s;
+  dist/assets/index-BV8IX9uT.js 951.78 kB — pre-existing chunk-size warning)
+Maintainer preview command: VITE_K8X_DEMO=1 pnpm -C ui build && pnpm -C ui preview
+pnpm -C ui preview + maintainer duyệt bằng mắt = manual check needed
+(agent cannot self-approve the visual demo review; DECISIONS #32 web demo).
+
+== E. Integration ==
+just it: NOT required for 21-1 (Zone C UI-only; tasks.md Verification).
+
+== F. Notes ==
+- No test file edited; no Zone A; no new dependency; no push; no git config.
+- Both 21-1 escalations from EVD-3 are now RESOLVED by spec-owner rulings
+  A+B (dc2db00): toggleSideBar landed (28th id, mod+b, !terminalFocus,
+  agentAllowed:true, App handler shares rail navState); demo discovery served
+  via VITE_K8X_DEMO inside the mock branch only; MOCK_DISCOVERY untouched.

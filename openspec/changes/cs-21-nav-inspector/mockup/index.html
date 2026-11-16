@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>k8x CS-21 mockup</title>
+<style>
+/* Tokens copied from ui/src/index.css (@theme = dark, k8x-light overrides). */
+:root {
+  color-scheme: light;
+  --bg:#ffffff; --bg2:#f6f8fa; --panel:#f0f3f6; --panel2:#e8ecf0; --border:#d0d7de; --border2:#afb8c1;
+  --fg:#1f2328; --muted:#4f5862; --faint:#5a636d; --accent:#0a58c2; --ok:#17702f; --warn:#7d5200;
+  --err:#b4232b; --info:#0a5bb8; --prod:#b3261e; --ai:#7136d6;
+  --text-2xs:.6425rem; --text-xs:.7225rem; --text-sm:.8125rem; --text-base:.9141rem; --text-lg:1.0283rem;
+  --r-sm:4px; --r-md:6px;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg:#0d1015; --bg2:#12161d; --panel:#161b23; --panel2:#1b212b; --border:#252c38; --border2:#2e3644;
+    --fg:#d9dee7; --muted:#8b93a3; --faint:#808898; --accent:#4c8dff; --ok:#3fb950; --warn:#d29922;
+    --err:#f85149; --info:#58a6ff; --prod:#ff6b6b; --ai:#bc8cff;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg:#0d1015; --bg2:#12161d; --panel:#161b23; --panel2:#1b212b; --border:#252c38; --border2:#2e3644;
+  --fg:#d9dee7; --muted:#8b93a3; --faint:#808898; --accent:#4c8dff; --ok:#3fb950; --warn:#d29922;
+  --err:#f85149; --info:#58a6ff; --prod:#ff6b6b; --ai:#bc8cff;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:var(--text-sm)/1.45 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mono,code{font-family:var(--mono)}
+svg.i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.app{display:grid;grid-template-rows:40px 1fr auto 24px;height:100vh}
+.titlebar{display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.logo{font-weight:700;letter-spacing:.02em;display:flex;gap:6px;align-items:center}
+.crumb{display:flex;gap:4px;align-items:center;color:var(--muted);min-width:0;white-space:nowrap;overflow:hidden}
+.crumb b{color:var(--fg);font-weight:600}
+.crumb .sep{color:var(--faint)}
+.tb-right{margin-left:auto;display:flex;gap:8px;align-items:center}
+.picker{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;border:1px solid var(--border2);border-radius:var(--r-md);background:var(--panel)}
+.picker:hover{background:var(--panel2)}
+.picker .lbl{color:var(--faint);font-size:var(--text-2xs);text-transform:uppercase;letter-spacing:.06em}
+.ver{color:var(--faint);font-size:var(--text-xs)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+.chip{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:9px;font-size:var(--text-2xs);border:1px solid var(--border2);color:var(--muted);white-space:nowrap}
+.chip.ok{color:var(--ok);border-color:currentColor}.chip.warn{color:var(--warn);border-color:currentColor}
+.iconbtn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:var(--r-sm);color:var(--muted)}
+.iconbtn:hover{background:var(--panel2);color:var(--fg)}
+.iconbtn.danger:hover{color:var(--err)}
+.body{display:grid;grid-template-columns:auto minmax(0,1fr) auto;min-height:0}
+.sidebar{width:232px;background:var(--bg2);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.sidebar.collapsed{width:36px}
+.sb-head{display:flex;align-items:center;justify-content:space-between;height:30px;padding:0 6px 0 10px;color:var(--faint);font-size:var(--text-2xs);text-transform:uppercase;letter-spacing:.08em}
+.sidebar.collapsed .sb-head span,.sidebar.collapsed .tree{display:none}
+.sidebar.collapsed .sb-head{justify-content:center;padding:0}
+.tree{list-style:none;margin:0;padding:0 0 8px;overflow-y:auto;overflow-x:hidden;flex:1}
+.tree ul{list-style:none;margin:0;padding:0}
+.ti{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px 0 calc(8px + var(--lvl,0) * 14px);color:var(--muted);cursor:pointer;white-space:nowrap;position:relative}
+.ti:hover{background:var(--panel)}
+.ti.group{color:var(--fg);font-weight:600}
+.ti .chev{transition:transform .15s}
+li[aria-expanded="true"]>.ti .chev{transform:rotate(90deg)}
+li[aria-expanded="false"]>ul{display:none}
+.ti[aria-current="page"]{background:var(--panel2);color:var(--fg)}
+.ti[aria-current="page"]::before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:2px;background:var(--accent);border-radius:1px}
+li:focus{outline:none}
+.ti.focus{outline:2px solid var(--accent);outline-offset:-2px}
+.tree:not(:focus-within) .ti.focus{outline:none}
+.ti .note{margin-left:auto;font-size:var(--text-2xs);color:var(--warn)}
+.ti.denied{color:var(--faint)}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{display:flex;height:30px;background:var(--bg2);border-bottom:1px solid var(--border);align-items:flex-end;padding:0 6px;gap:2px}
+.tab{height:28px;padding:0 10px;display:flex;align-items:center;gap:6px;border:1px solid transparent;border-bottom:0;border-radius:var(--r-sm) var(--r-sm) 0 0;color:var(--muted)}
+.tab[aria-selected="true"]{background:var(--bg);border-color:var(--border);color:var(--fg)}
+.lh{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.lh h1{font-size:var(--text-lg);margin:0;font-weight:600}
+.lh .count{color:var(--faint);font-size:var(--text-xs)}
+.lh .sp{margin-left:auto}
+select,input.filter{height:26px;border:1px solid var(--border2);background:var(--panel);border-radius:var(--r-md);padding:0 8px}
+input.filter{width:220px}
+input.filter::placeholder{color:var(--faint)}
+.tablewrap{flex:1;overflow:auto;min-height:0}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:var(--bg2);text-align:left;font-weight:600;color:var(--muted);height:26px;padding:0 10px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{height:28px;padding:0 10px;border-bottom:1px solid var(--border);max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+td.num,th.num{text-align:right}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:var(--panel)}
+tbody tr[aria-selected="true"]{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+tbody tr:focus{outline:none}
+tbody tr:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+tr.err>td{background-color:color-mix(in srgb,var(--err) 7%,transparent)}
+.st-ok{color:var(--ok)}.st-warn{color:var(--warn)}.st-err{color:var(--err)}
+.skel{height:10px;border-radius:3px;background:linear-gradient(90deg,var(--panel),var(--panel2),var(--panel));background-size:200% 100%;animation:sh 1.4s linear infinite}
+@keyframes sh{to{background-position:-200% 0}}
+.statebox{padding:40px 24px;text-align:center;color:var(--muted)}
+.statebox h2{color:var(--fg);font-size:var(--text-base);margin:0 0 6px}
+.btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--border2);border-radius:var(--r-md);background:var(--panel)}
+.btn:hover{background:var(--panel2)}
+.panel{width:400px;min-width:300px;border-left:1px solid var(--border);background:var(--bg);display:flex;flex-direction:column;min-height:0}
+.panel[hidden]{display:none}
+.ph{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--border);background:var(--bg2)}
+.ph .kind{color:var(--faint);font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.06em}
+.ph .nm{font-family:var(--mono);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ph .tools{margin-left:auto;display:flex;gap:2px;flex:none}
+.pbody{overflow:auto;flex:1;padding:4px 12px 16px}
+.sec{margin-top:14px}
+.sec h3{margin:0 0 4px;font-size:var(--text-xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;font-weight:600;border-bottom:1px solid var(--border);padding-bottom:3px}
+.kv{display:grid;grid-template-columns:116px minmax(0,1fr);gap:2px 10px;padding:3px 0}
+.kv .k{color:var(--muted)}
+.kv .v{min-width:0;overflow-wrap:anywhere}
+.badges{display:flex;flex-wrap:wrap;gap:4px}
+.badge{font-family:var(--mono);font-size:var(--text-xs);padding:1px 6px;border-radius:var(--r-sm);background:var(--panel);border:1px solid var(--border);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge.more{font-family:inherit;color:var(--muted)}
+.ev{padding:5px 0;border-bottom:1px solid var(--border)}
+.ev.w .msg{color:var(--warn)}
+.ev .meta{color:var(--faint);font-size:var(--text-xs)}
+.card{border:1px solid var(--border);border-radius:var(--r-md);padding:6px 8px;margin:4px 0;background:var(--bg2)}
+.card .t{font-weight:600;display:flex;gap:6px;align-items:center}
+details{margin:2px 0}
+details>summary{cursor:pointer;color:var(--muted);list-style:none;display:flex;gap:6px;align-items:center;min-height:22px}
+details>summary::-webkit-details-marker{display:none}
+details>summary .chev{transition:transform .15s}
+details[open]>summary .chev{transform:rotate(90deg)}
+details .inner{margin-left:14px;border-left:1px solid var(--border);padding-left:8px}
+.hidden-note{display:flex;gap:6px;align-items:center;color:var(--muted);padding:6px 8px;border:1px dashed var(--border2);border-radius:var(--r-md);margin:4px 0}
+.dock{height:120px;border-top:1px solid var(--border);background:var(--bg2);display:flex;flex-direction:column}
+.dock[hidden]{display:none}
+.dtabs{display:flex;gap:2px;padding:0 6px;height:26px;align-items:flex-end;border-bottom:1px solid var(--border)}
+.dtabs .tab{height:24px}
+.dbody{padding:8px 12px;color:var(--faint);font-family:var(--mono);font-size:var(--text-xs)}
+.status{display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--bg2);border-top:1px solid var(--border);color:var(--faint);font-size:var(--text-xs)}
+.mocklabel{position:fixed;right:10px;bottom:30px;z-index:9;display:flex;gap:6px;align-items:center;padding:4px 8px;background:var(--panel2);border:1px solid var(--border2);border-radius:var(--r-md);font-size:var(--text-xs)}
+.mocklabel select{height:22px}
+kbd{font-family:var(--mono);font-size:var(--text-2xs);border:1px solid var(--border2);border-radius:3px;padding:0 4px;color:var(--muted)}
+@media (max-width:1100px){.panel{width:320px}input.filter{width:150px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="titlebar" role="banner">
+    <div class="logo"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 14 5v6L8 14.5 2 11V5z"/><path d="M8 5v6M5 6.8l3 1.7 3-1.7"/></svg>k8x</div>
+    <nav class="crumb" aria-label="Breadcrumb" id="crumb"></nav>
+    <div class="tb-right">
+      <button class="picker" aria-haspopup="listbox"><span class="lbl">Context</span><span class="mono">prod-eu-west</span><span class="chip warn">PROD</span></button>
+      <button class="picker" aria-haspopup="listbox"><span class="lbl">Namespace</span><span class="mono" id="nsTop">checkout</span></button>
+      <span class="ver mono" title="Server version">v1.33.2</span>
+      <span class="chip ok"><span class="dot" aria-hidden="true"></span>&nbsp;connected</span>
+      <button class="iconbtn" id="themeBtn" aria-label="Toggle light or dark theme (mockup only)" title="Toggle light/dark (mockup only)"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"/></svg></button>
+    </div>
+  </header>
+
+  <div class="body">
+    <nav class="sidebar" id="sidebar" aria-label="Resources">
+      <div class="sb-head"><span>Resources</span>
+        <button class="iconbtn" id="navToggle" aria-label="Hide sidebar" aria-expanded="true" title="Hide sidebar (Ctrl+B)"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/></svg></button></div>
+      <ul class="tree" role="tree" aria-label="Resource types" id="tree"></ul>
+    </nav>
+
+    <main class="main" aria-label="Main area">
+      <div class="tabs" role="tablist" aria-label="Main tabs"><button class="tab" role="tab" aria-selected="true" id="mainTab"></button></div>
+      <div class="lh">
+        <h1 id="title"></h1><span class="count" id="count"></span>
+        <span class="sp"></span>
+        <label class="ver" for="nsSel" id="nsLbl">Namespace</label>
+        <select id="nsSel" aria-label="Namespace"><option value="checkout">checkout</option><option value="*">All namespaces</option><option value="payments">payments</option></select>
+        <input class="filter" id="filter" type="search" aria-label="Filter rows" placeholder="Filter Pods...">
+      </div>
+      <div class="tablewrap" id="tablewrap"></div>
+    </main>
+
+    <aside class="panel" id="panel" aria-label="Details panel" hidden></aside>
+  </div>
+
+  <section class="dock" id="dock" aria-label="Bottom panel">
+    <div class="dtabs" role="tablist"><button class="tab" role="tab" aria-selected="true">Terminal</button><button class="tab" role="tab" aria-selected="false">Logs</button></div>
+    <div class="dbody">$ (terminal placeholder - Terminal/Logs keep working as in CS-10; Ctrl+J toggles this zone)</div>
+  </section>
+  <footer class="status"><span><span class="dot" aria-hidden="true"></span> prod-eu-west connected</span><span>k8x 0.1</span><span class="chip">mock data</span><span style="margin-left:auto"><kbd>Ctrl+B</kbd> sidebar &middot; <kbd>&uarr;&darr;</kbd> select &middot; <kbd>Enter</kbd> open &middot; <kbd>Esc</kbd> close panel</span></footer>
+</div>
+<div class="mocklabel" role="note">Mockup CS-21 &mdash; not the real app
+  <label for="demoState" class="ver">state</label>
+  <select id="demoState" aria-label="Demo state (mockup only)"><option value="ok">Normal</option><option value="loading">List loading</option><option value="empty">List empty</option><option value="error">List error</option><option value="deleted">Object deleted</option></select>
+</div>
+
+<script>
+(function(){
+"use strict";
+var SVG={
+ chev:'<path d="M6 3.5 10.5 8 6 12.5"/>',
+ grid:'<rect x="2" y="2" width="5" height="5"/><rect x="9" y="2" width="5" height="5"/><rect x="2" y="9" width="5" height="5"/><rect x="9" y="9" width="5" height="5"/>',
+ x:'<path d="m4 4 8 8M12 4l-8 8"/>',
+ doc:'<path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/>',
+ trash:'<path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.7 9h5.6l.7-9"/>',
+ copy:'<rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 10V3h7"/>',
+ lock:'<rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
+ logs:'<path d="M3 4h10M3 8h10M3 12h6"/>',
+ term:'<path d="m3 4 4 4-4 4M8 12.5h5"/>'
+};
+function icon(n,cls){var s=document.createElementNS("http://www.w3.org/2000/svg","svg");s.setAttribute("viewBox","0 0 16 16");s.setAttribute("class","i "+(cls||""));s.setAttribute("aria-hidden","true");s.innerHTML=SVG[n]||SVG.grid;return s}
+function h(tag,attrs,kids){var e=document.createElement(tag);attrs=attrs||{};for(var k in attrs){if(k==="class")e.className=attrs[k];else if(k==="text")e.textContent=attrs[k];else e.setAttribute(k,attrs[k])}(kids||[]).forEach(function(c){if(c==null)return;e.appendChild(typeof c==="string"?document.createTextNode(c):c)});return e}
+
+/* All values are inserted with textContent (cluster text is untrusted: no HTML, no auto-links). */
+var K={
+ pods:{label:"Pod",ns:true,cols:["Name","Namespace","Ready","Status","Restarts","Node","Age"],num:[4],
+  rows:[
+   ["web-7d9c5b6f8-x2k4p","checkout","1/1","Running","0","node-a1","3d"],
+   ["web-7d9c5b6f8-q8m2z","checkout","1/1","Running","0","node-a2","3d"],
+   ["worker-5f6d8c9b4-lp7wd","checkout","0/1","CrashLoopBackOff","14","node-a2","3d"],
+   ["cache-0","checkout","1/1","Running","1","node-a1","12d"],
+   ["migrate-20261116-abcde","checkout","0/1","Completed","0","node-a3","2h"],
+   ["a-very-long-pod-name-for-truncation-checks-0123456789-abcdefghijklmnopqrstuvwxyz-5d8f7c6b9-zzzzz","checkout","1/1","Running","0","node-a3","9h"],
+   ["ledger-6c7b9d5f4-m3n8v","payments","1/1","Running","0","node-a1","7d"]]},
+ deployments:{label:"Deployment",ns:true,cols:["Name","Namespace","Ready","Up-to-date","Available","Age"],num:[3,4],
+  rows:[["web","checkout","2/2","2","2","30d"],["worker","checkout","0/1","1","0","30d"],["gateway","checkout","3/3","3","3","61d"],["ledger","payments","1/1","1","1","40d"]]},
+ services:{label:"Service",ns:true,cols:["Name","Namespace","Type","Cluster IP","Ports","Age"],num:[],
+  rows:[["web","checkout","ClusterIP","10.0.12.41","80/TCP,443/TCP","30d"],["cache","checkout","ClusterIP","None","6379/TCP","30d"],["edge","checkout","LoadBalancer","10.0.12.77","443/TCP","61d"]]},
+ configmaps:{label:"ConfigMap",ns:true,cols:["Name","Namespace","Keys","Age"],num:[2],
+  rows:[["web-config","checkout","3","30d"],["kube-root-ca.crt","checkout","1","61d"]]},
+ secrets:{label:"Secret",ns:true,cols:["Name","Namespace","Type","Keys","Age"],num:[3],
+  rows:[["web-tls","checkout","kubernetes.io/tls","2","30d"],["db-credentials","checkout","Opaque","3","30d"]]},
+ nodes:{label:"Node",ns:false,cols:["Name","Status","Roles","Version","Internal IP","Age"],num:[],
+  rows:[["node-a1","Ready","worker","v1.33.2","10.0.1.11","90d"],["node-a2","Ready","worker","v1.33.2","10.0.1.12","90d"],["node-a3","NotReady","worker","v1.33.2","10.0.1.13","90d"],["cp-1","Ready","control-plane","v1.33.2","10.0.1.1","90d"]]},
+ certificates:{label:"Certificate",ns:true,cols:["Name","Namespace","Ready","Secret","Issuer","Age"],num:[],
+  rows:[["web-example-com","checkout","True","web-tls","letsencrypt-demo","30d"],["api-example-com","checkout","False","api-tls","letsencrypt-demo","3d"]]}
+};
+var TREE=[
+ {id:"cluster",label:"Cluster",items:[["nodes","Nodes"],["namespaces","Namespaces"],["events","Events"]]},
+ {id:"workloads",label:"Workloads",items:[["pods","Pods"],["deployments","Deployments"],["daemonsets","DaemonSets"],["statefulsets","StatefulSets"],["replicasets","ReplicaSets"],["jobs","Jobs"],["cronjobs","CronJobs"]]},
+ {id:"config",label:"Config",items:[["configmaps","ConfigMaps"],["secrets","Secrets"],["resourcequotas","ResourceQuotas"],["limitranges","LimitRanges"],["hpa","HorizontalPodAutoscalers"],["pdb","PodDisruptionBudgets"],["leases","Leases"]]},
+ {id:"network",label:"Network",items:[["services","Services"],["endpoints","Endpoints"],["endpointslices","EndpointSlices"],["ingresses","Ingresses"],["networkpolicies","NetworkPolicies"]]},
+ {id:"storage",label:"Storage",items:[["pvc","PersistentVolumeClaims"],["pv","PersistentVolumes"],["storageclasses","StorageClasses"]]},
+ {id:"access",label:"Access Control",items:[["serviceaccounts","ServiceAccounts"],["clusterroles","ClusterRoles"],["roles","Roles"],["clusterrolebindings","ClusterRoleBindings"],["rolebindings","RoleBindings"]]},
+ {id:"custom",label:"Custom Resources",items:[["crds","Definitions"]],groups:[
+   {id:"crd:cert-manager.io",label:"cert-manager.io",items:[["certificates","Certificates"],["issuers","Issuers"],["clusterissuers","ClusterIssuers"]]},
+   {id:"crd:gateway.example.com",label:"gateway.example.com",denied:true,items:[]}]}
+];
+var NAMES={};TREE.forEach(function(g){g.items.forEach(function(i){NAMES[i[0]]=i[1]});(g.groups||[]).forEach(function(s){s.items.forEach(function(i){NAMES[i[0]]=i[1]})})});
+
+var st={kind:"pods",sel:-1,open:false,nsel:"checkout",filter:"",demo:"ok",collapsed:false,
+  expanded:{cluster:1,workloads:1,config:1,network:1,storage:0,access:0,custom:1,"crd:cert-manager.io":1,"crd:gateway.example.com":1}};
+var $=function(i){return document.getElementById(i)};
+var timer=null;
+
+/* ---------- sidebar ---------- */
+function buildTree(){
+  var t=$("tree");t.textContent="";
+  function grp(g,lvl){
+    var li=h("li",{role:"treeitem","aria-expanded":st.expanded[g.id]?"true":"false","data-id":g.id,tabindex:"-1","aria-level":String(lvl+1)});
+    var row=h("div",{class:"ti group"+(g.denied?" denied":""),style:"--lvl:"+lvl},[icon("chev","chev"),h("span",{text:g.label})]);
+    if(g.denied)row.appendChild(h("span",{class:"note",text:"no permission"}));
+    li.appendChild(row);
+    var ul=h("ul",{role:"group"});
+    (g.items||[]).forEach(function(it){ul.appendChild(item(it,lvl+1))});
+    (g.groups||[]).forEach(function(s){ul.appendChild(grp(s,lvl+1))});
+    if(g.denied)ul.appendChild(h("li",{role:"none"},[h("div",{class:"ti denied",style:"padding-left:"+(26+lvl*14)+"px;cursor:default",title:"RBAC denied listing this API group"},[h("span",{text:"Not listable - ask a cluster admin"})])]));
+    li.appendChild(ul);
+    row.addEventListener("click",function(){st.expanded[g.id]=st.expanded[g.id]?0:1;li.setAttribute("aria-expanded",st.expanded[g.id]?"true":"false");focusTi(li)});
+    return li;
+  }
+  function item(it,lvl){
+    var li=h("li",{role:"treeitem","data-id":it[0],"data-leaf":"1",tabindex:"-1","aria-level":String(lvl+1)});
+    var row=h("div",{class:"ti",style:"padding-left:"+(26+(lvl-1)*14)+"px"},[h("span",{text:it[1]})]);
+    li.appendChild(row);
+    row.addEventListener("click",function(){openKind(it[0]);focusTi(li)});
+    return li;
+  }
+  TREE.forEach(function(g){t.appendChild(grp(g,0))});
+  markActive();
+  t.querySelector("li").tabIndex=0;
+}
+function allTis(){return Array.prototype.slice.call($("tree").querySelectorAll("li[role=treeitem]"))}
+function visibleTis(){return allTis().filter(function(l){var p=l.parentElement&&l.parentElement.closest("li[role=treeitem]");while(p){if(p.getAttribute("aria-expanded")==="false")return false;p=p.parentElement&&p.parentElement.closest("li[role=treeitem]")}return true})}
+function focusTi(li){allTis().forEach(function(l){l.tabIndex=-1;l.firstChild.classList.remove("focus")});li.tabIndex=0;li.firstChild.classList.add("focus");li.focus()}
+function markActive(){allTis().forEach(function(l){if(!l.hasAttribute("data-leaf"))return;var on=l.getAttribute("data-id")===st.kind;if(on)l.firstChild.setAttribute("aria-current","page");else l.firstChild.removeAttribute("aria-current")})}
+$("tree").addEventListener("keydown",function(e){
+  var li=e.target;if(!li||li.getAttribute("role")!=="treeitem")return;
+  var v=visibleTis(),i=v.indexOf(li),isG=!li.hasAttribute("data-leaf"),k=e.key;
+  function go(n){if(n){focusTi(n);e.preventDefault()}}
+  function setOpen(o){st.expanded[li.dataset.id]=o?1:0;li.setAttribute("aria-expanded",o?"true":"false")}
+  if(k==="ArrowDown")go(v[i+1]);
+  else if(k==="ArrowUp")go(v[i-1]);
+  else if(k==="Home")go(v[0]);
+  else if(k==="End")go(v[v.length-1]);
+  else if(k==="ArrowRight"&&isG){if(li.getAttribute("aria-expanded")==="false")setOpen(true);else go(v[i+1]);e.preventDefault()}
+  else if(k==="ArrowLeft"){if(isG&&li.getAttribute("aria-expanded")==="true"){setOpen(false);e.preventDefault()}else{go(li.parentElement.closest("li[role=treeitem]"))}}
+  else if(k==="Enter"||k===" "){if(isG)setOpen(li.getAttribute("aria-expanded")!=="true");else openKind(li.dataset.id);e.preventDefault()}
+});
+function setSidebar(collapsed){
+  st.collapsed=collapsed;$("sidebar").classList.toggle("collapsed",collapsed);
+  var b=$("navToggle");b.setAttribute("aria-expanded",collapsed?"false":"true");b.setAttribute("aria-label",collapsed?"Show sidebar":"Hide sidebar");b.title=(collapsed?"Show sidebar":"Hide sidebar")+" (Ctrl+B)";
+}
+$("navToggle").addEventListener("click",function(){setSidebar(!st.collapsed)});
+
+/* ---------- list ---------- */
+function openKind(id){st.kind=id;st.sel=-1;st.filter="";$("filter").value="";closePanel();markActive();renderList();renderCrumb()}
+function renderCrumb(){
+  var c=$("crumb");c.textContent="";
+  var parts=["prod-eu-west",(K[st.kind]&&!K[st.kind].ns)?null:(st.nsel==="*"?"all namespaces":st.nsel),NAMES[st.kind]||st.kind];
+  if(st.open&&st.sel>=0){var r=currentRows()[st.sel];if(r)parts.push(r[0])}
+  parts=parts.filter(Boolean);
+  parts.forEach(function(p,i){if(i)c.appendChild(h("span",{class:"sep","aria-hidden":"true",text:">"}));c.appendChild(h(i===parts.length-1?"b":"span",{text:p}))});
+}
+function data(){return K[st.kind]}
+function currentRows(){
+  var d=data();if(!d)return [];
+  return d.rows.filter(function(r){
+    if(d.ns&&st.nsel!=="*"&&r[1]!==st.nsel)return false;
+    if(st.filter&&r.join(" ").toLowerCase().indexOf(st.filter.toLowerCase())<0)return false;return true});
+}
+function renderList(){
+  var w=$("tablewrap");w.textContent="";var d=data(),name=NAMES[st.kind]||st.kind;
+  $("title").textContent=name;$("mainTab").textContent=name+(d&&d.ns?" · "+(st.nsel==="*"?"all":st.nsel):"");
+  $("filter").placeholder="Filter "+name+"...";
+  var nsOn=!!(d&&d.ns);$("nsSel").style.display=nsOn?"":"none";$("nsLbl").style.display=nsOn?"":"none";$("nsTop").textContent=st.nsel==="*"?"all":st.nsel;
+  if(!d){$("count").textContent="";w.appendChild(h("div",{class:"statebox"},[h("h2",{text:name+" is not part of this mockup"}),h("p",{text:"The real list works the same way. Try Pods, Deployments, Services, ConfigMaps, Secrets, Nodes or Certificates."})]));return}
+  if(st.demo==="loading"){$("count").textContent="loading...";var t0=h("table",{"aria-busy":"true"});for(var i=0;i<7;i++){var tr=h("tr");d.cols.forEach(function(){tr.appendChild(h("td",{},[h("div",{class:"skel",style:"width:"+(40+((i*17)%50))+"%"})]))});t0.appendChild(tr)}w.appendChild(t0);return}
+  if(st.demo==="error"){$("count").textContent="";w.appendChild(h("div",{class:"statebox",role:"alert"},[h("h2",{text:"Couldn't list "+name}),h("p",{text:"The API server did not answer within 10 s (timeout). Check connectivity, then retry."}),h("button",{class:"btn",id:"retry"},["Retry"])]));$("retry").onclick=function(){$("demoState").value="ok";st.demo="ok";renderList()};return}
+  var rows=st.demo==="empty"?[]:currentRows(),total=st.demo==="empty"?0:d.rows.filter(function(r){return !d.ns||st.nsel==="*"||r[1]===st.nsel}).length;
+  $("count").textContent=(st.filter?rows.length+" / "+total:String(rows.length))+" items";
+  if(!rows.length){w.appendChild(h("div",{class:"statebox"},[h("h2",{text:st.filter?"No "+name+" match \""+st.filter+"\"":"No "+name+" in "+(st.nsel==="*"?"any namespace":st.nsel)}),h("p",{text:st.filter?"Clear the filter to see all rows.":"Switch namespace or create one with kubectl."})]));return}
+  var tb=h("table",{role:"grid","aria-label":name+" table"}),hd=h("tr");
+  d.cols.forEach(function(c,i){hd.appendChild(h("th",{class:d.num.indexOf(i)>=0?"num":"",scope:"col",text:c}))});
+  tb.appendChild(h("thead",{},[hd]));var body=h("tbody");
+  rows.forEach(function(r,ri){
+    var txt=r.join(" ");
+    var tr=h("tr",{role:"row",tabindex:ri===Math.max(st.sel,0)?"0":"-1","aria-selected":ri===st.sel?"true":"false",class:/CrashLoop|NotReady|\bFalse\b/.test(txt)?"err":""});
+    r.forEach(function(v,ci){var cls=(d.num.indexOf(ci)>=0?"num ":"")+(ci===0?"mono ":"");
+      if(/^(Running|Ready|True)$/.test(v))cls+="st-ok";if(/^(CrashLoopBackOff|NotReady|False)$/.test(v))cls+="st-err";
+      tr.appendChild(h("td",{class:cls,title:v,text:v}))});
+    tr.addEventListener("click",function(){select(ri,true)});
+    body.appendChild(tr)});
+  tb.appendChild(body);w.appendChild(tb);
+}
+function select(i,open){
+  st.sel=i;var rows=$("tablewrap").querySelectorAll("tbody tr");
+  Array.prototype.forEach.call(rows,function(r,k){r.setAttribute("aria-selected",k===i?"true":"false");r.tabIndex=k===i?0:-1});
+  if(rows[i])rows[i].focus();
+  if(open)showPanel();
+}
+$("tablewrap").addEventListener("keydown",function(e){
+  var rows=$("tablewrap").querySelectorAll("tbody tr");if(!rows.length)return;
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();var n=st.sel<0?0:Math.min(rows.length-1,Math.max(0,st.sel+(e.key==="ArrowDown"?1:-1)));
+    select(n,false);if(st.open){clearTimeout(timer);timer=setTimeout(showPanel,150)}}
+  else if(e.key==="Enter"&&st.sel>=0){e.preventDefault();showPanel()}
+});
+$("filter").addEventListener("input",function(e){st.filter=e.target.value;st.sel=-1;closePanel();renderList()});
+$("nsSel").addEventListener("change",function(e){st.nsel=e.target.value;st.sel=-1;closePanel();renderList();renderCrumb()});
+$("demoState").addEventListener("change",function(e){st.demo=e.target.value;renderList();if(st.open)showPanel()});
+
+/* ---------- details panel ---------- */
+function closePanel(){st.open=false;$("panel").hidden=true;renderCrumb()}
+function refocusRow(){var r=$("tablewrap").querySelector('tbody tr[aria-selected="true"]');if(r)r.focus()}
+function sec(title,kids){return h("div",{class:"sec"},[h("h3",{text:title})].concat(kids))}
+function kv(k,v,mono){var vv=h("div",{class:"v"+(mono?" mono":"")});if(v instanceof Node)vv.appendChild(v);else vv.textContent=v;return h("div",{class:"kv"},[h("div",{class:"k",text:k}),vv])}
+function badges(list,max){max=max||4;var w=h("div",{class:"badges"});list.slice(0,max).forEach(function(b){w.appendChild(h("span",{class:"badge",title:b,text:b}))});if(list.length>max)w.appendChild(h("span",{class:"badge more",text:"+"+(list.length-max)+" more"}));return w}
+function status(txt,cls){return h("span",{class:cls,text:txt})}
+function meta(name,ns,extra){
+  extra=extra||{};
+  var out=[kv("Created","3d ago (2026-11-13 09:14 UTC)"),kv("Name",name,true)];
+  if(ns)out.push(kv("Namespace",ns));
+  out.push(kv("Labels",badges(["app.kubernetes.io/name="+name.split("-")[0],"tier=web","env=prod","team=checkout","version=1.4.2"],3)));
+  out.push(kv("Annotations",badges(["deployment.example.com/revision=7","note=fake"],2)));
+  out.push(kv("Finalizers","—"));
+  if(extra.owner)out.push(kv("Controlled By",h("a",{href:"#",class:"owner",text:extra.owner})));
+  out.push(h("details",{},[h("summary",{},[icon("chev","chev"),"Show UID, resourceVersion, managed fields"]),h("div",{class:"inner"},[kv("UID","00000000-0000-4000-8000-000000000001",true),kv("resourceVersion","4821937",true),kv("Managed fields","kube-controller-manager: Update; kubectl: Apply")])]));
+  return sec("Metadata",out);
+}
+function tree(label,val,depth){
+  if(val&&typeof val==="object"){var keys=Object.keys(val);
+    var d=h("details",depth<1?{open:""}:{});
+    d.appendChild(h("summary",{},[icon("chev","chev"),h("span",{text:label}),h("span",{class:"ver",text:Array.isArray(val)?"["+keys.length+"]":"{"+keys.length+"}"})]));
+    var inn=h("div",{class:"inner"});keys.forEach(function(k){inn.appendChild(tree(k,val[k],depth+1))});d.appendChild(inn);return d}
+  return kv(label,String(val),true);
+}
+function events(list){
+  var kids=list.length?list.map(function(e){return h("div",{class:"ev"+(e[0]==="Warning"?" w":"")},[h("div",{class:"msg",text:(e[0]==="Warning"?"Warning: ":"")+e[3]}),h("div",{class:"meta",text:e[0]+" · "+e[1]+" · x"+e[2]+" · "+e[4]})])}):[h("div",{class:"ver",text:"No events found."})];
+  return sec("Events",kids);
+}
+var EV={
+ pods:[["Warning","BackOff",14,"Back-off restarting failed container worker","2m ago"],["Normal","Pulled",15,"Container image already present on machine","2m ago"],["Normal","Scheduled",1,"Successfully assigned to node-a2","3d ago"]],
+ def:[["Normal","ScalingReplicaSet",1,"Scaled up replica set to 2","3d ago"]],
+ node:[["Warning","NodeNotReady",1,"Node node-a3 status is now NodeNotReady","6m ago"],["Normal","Starting",1,"Starting kubelet","90d ago"]],
+ none:[]
+};
+function bodyFor(kind,row){
+  var n=row[0],ns=K[kind].ns?row[1]:null,b=[];
+  if(kind==="pods"){
+    var crash=/CrashLoop/.test(row[3]);
+    b.push(meta(n,ns,{owner:"ReplicaSet "+n.replace(/-[a-z0-9]{5}$/,"")}));
+    b.push(sec("Pod",[kv("Status",status(row[3],crash?"st-err":/Running/.test(row[3])?"st-ok":"")),kv("Node",row[5]),kv("Pod IPs","10.0.4.17",true),kv("Service Account","default"),kv("QoS Class","Burstable"),kv("Restarts",row[4]),
+      h("div",{class:"card"},[h("div",{class:"t"},[icon("grid"),"app",status(crash?"waiting: CrashLoopBackOff":"running, ready",crash?"st-err":"st-ok"),h("span",{style:"margin-left:auto"},[h("button",{class:"iconbtn",title:"Logs (opens bottom dock)","aria-label":"Logs for container app"},[icon("logs")]),h("button",{class:"iconbtn",title:"Shell","aria-label":"Shell in container app"},[icon("term")])])]),kv("Image","registry.example.com/shop/"+n.split("-")[0]+":1.4.2",true),kv("Ports","8080/TCP"),kv("Requests","cpu 100m, mem 128Mi"),kv("Limits","cpu 500m, mem 256Mi")]),
+      kv("Conditions",badges(["Initialized","Ready","ContainersReady","PodScheduled"],4)),kv("Volumes","config (ConfigMap), tls (Secret)")]));
+    b.push(events(EV.pods));
+  }else if(kind==="deployments"){
+    b.push(meta(n,ns));
+    b.push(sec("Deployment",[kv("Replicas","2 desired, 2 updated, 2 ready, 0 unavailable"),kv("Strategy","RollingUpdate (max surge 25%, max unavailable 25%)"),kv("Selector",badges(["app.kubernetes.io/name="+n],1)),kv("Conditions",badges(["Available","Progressing"],2)),kv("ReplicaSets","web-7d9c5b6f8 (2/2)"),kv("Pods","web-7d9c5b6f8-x2k4p, web-7d9c5b6f8-q8m2z")]));
+    b.push(events(EV.def));
+  }else if(kind==="services"){
+    b.push(meta(n,ns));
+    b.push(sec("Service",[kv("Type",row[2]),kv("Cluster IP",row[3],true),kv("Ports",row[4],true),kv("Selector",badges(["app.kubernetes.io/name="+n],1)),kv("Session affinity","None"),kv("Endpoints","10.0.4.17:8080, 10.0.4.18:8080",true)]));
+    b.push(events(EV.def));
+  }else if(kind==="configmaps"){
+    b.push(meta(n,ns));
+    b.push(sec("ConfigMap",[kv("Keys",badges(["app.properties","log-level","feature-flags.json"],3)),h("div",{class:"ver",text:"Read-only. Open YAML to see values."})]));
+    b.push(events(EV.none));
+  }else if(kind==="secrets"){
+    b.push(meta(n,ns));
+    b.push(sec("Secret",[kv("Type",row[2]),h("div",{class:"hidden-note"},[icon("lock"),"Secret values are hidden. Only key names are shown."]),kv("Keys",badges(row[2]==="Opaque"?["username","password","dsn"]:["tls.crt","tls.key"],3))]));
+    b.push(events(EV.none));
+  }else if(kind==="nodes"){
+    var down=row[1]!=="Ready";
+    b.push(meta(n,null));
+    b.push(sec("Node",[kv("Conditions",h("div",{class:"badges"},[h("span",{class:"badge "+(down?"st-err":"st-ok"),text:"Ready="+(down?"False":"True")}),h("span",{class:"badge",text:"MemoryPressure=False"}),h("span",{class:"badge",text:"DiskPressure=False"})])),kv("Taints",badges(["node.example.com/maintenance=true:NoSchedule"],1)),kv("Addresses","InternalIP "+row[4]+", Hostname "+n,true),kv("OS","linux amd64, demo-os 1.0"),kv("Kubelet",row[3],true),kv("Runtime","containerd://1.7.0"),
+      kv("Capacity","cpu 4, mem 16Gi, pods 110"),kv("Allocatable","cpu 3920m, mem 15Gi, pods 110")]));
+    b.push(events(EV.node));
+  }else if(kind==="certificates"){
+    var okc=row[2]==="True";
+    b.push(meta(n,ns,{owner:"Ingress "+n.split("-")[0]}));
+    b.push(sec("Summary (printer columns)",[kv("Ready",status(row[2],okc?"st-ok":"st-err")),kv("Secret",row[3],true),kv("Issuer",row[4],true),kv("Age",row[5])]));
+    b.push(sec("Conditions",[h("div",{class:"badges"},[h("span",{class:"badge "+(okc?"st-ok":"st-warn"),title:okc?"Ready: Certificate is up to date":"Ready: Issuing certificate as requested",text:"Ready="+row[2]})])]));
+    var spec={secretName:row[3],dnsNames:[n.replace(/-example-com/,".example.com")],issuerRef:{name:row[4],kind:"ClusterIssuer",group:"cert-manager.io"},duration:"2160h",privateKey:{algorithm:"RSA",size:2048}};
+    var stt={notAfter:"2027-02-11T09:14:00Z",renewalTime:"2027-01-12T09:14:00Z",revision:1,conditions:[{type:"Ready",status:row[2]}]};
+    b.push(sec("spec",[tree("spec",spec,0)]));b.push(sec("status",[tree("status",stt,0)]));
+    b.push(events(okc?EV.def:[["Warning","Failed",2,"Failed to verify ACME challenge for api.example.com","3h ago"]]));
+  }
+  return b;
+}
+function ib(ic,label,cls){var b=h("button",{class:"iconbtn "+(cls||""),"aria-label":label,title:label});b.appendChild(icon(ic));return b}
+function showPanel(){
+  var rows=currentRows(),row=rows[st.sel],p=$("panel");if(!row)return;
+  st.open=true;p.hidden=false;p.textContent="";renderCrumb();
+  var d=K[st.kind];
+  var tools=h("div",{class:"tools",role:"toolbar","aria-label":"Object actions"});
+  tools.appendChild(ib("doc","Open YAML (y)"));tools.appendChild(ib("copy","Copy name"));
+  if(d.ns)tools.appendChild(ib("trash","Delete (typed confirmation)","danger"));
+  var cl=ib("x","Close inspector");cl.addEventListener("click",function(){closePanel();refocusRow()});tools.appendChild(cl);
+  p.appendChild(h("div",{class:"ph"},[h("span",{class:"kind",text:d.label}),h("span",{class:"nm",title:row[0],text:row[0]}),tools]));
+  var pb=h("div",{class:"pbody"});
+  if(st.demo==="deleted"){pb.appendChild(h("div",{class:"statebox",role:"alert"},[h("h2",{text:"This "+d.label.toLowerCase()+" no longer exists"}),h("p",{text:"It was deleted from the cluster while the panel was open. The last known name is kept above."}),h("button",{class:"btn",id:"closeDel"},["Close panel"])]));
+    p.appendChild(pb);$("closeDel").onclick=function(){closePanel();refocusRow()};return}
+  bodyFor(st.kind,row).forEach(function(x){pb.appendChild(x)});p.appendChild(pb);
+}
+$("panel").addEventListener("keydown",function(e){if(e.key==="Escape"){closePanel();refocusRow()}});
+$("panel").addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a.owner");if(a)e.preventDefault()});
+
+/* ---------- globals ---------- */
+document.addEventListener("keydown",function(e){
+  var k=e.key.toLowerCase();
+  if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&k==="b"){e.preventDefault();setSidebar(!st.collapsed)}
+  else if((e.ctrlKey||e.metaKey)&&k==="j"){e.preventDefault();$("dock").hidden=!$("dock").hidden}
+  else if(e.key==="Escape"&&st.open&&!$("panel").contains(document.activeElement)){closePanel();refocusRow()}
+});
+$("themeBtn").addEventListener("click",function(){var r=document.documentElement,cur=r.getAttribute("data-theme");
+  var dark=cur?cur==="dark":window.matchMedia("(prefers-color-scheme: dark)").matches;r.setAttribute("data-theme",dark?"light":"dark")});
+function auto(){if(window.innerWidth<1100&&!st.collapsed)setSidebar(true)}
+window.addEventListener("resize",auto);
+buildTree();renderList();renderCrumb();auto();
+})();
+</script>
+</body>
+</html>

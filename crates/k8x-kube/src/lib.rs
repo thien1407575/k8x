@@ -45,6 +45,7 @@ pub mod logs;
 pub mod manifest;
 pub mod metrics;
 pub mod mutation;
+pub mod object_view;
 pub mod pod_spec;
 pub mod pod_table;
 pub mod port_forward;

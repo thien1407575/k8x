@@ -23,7 +23,8 @@ describe("catalog after CS-16b", () => {
     // evolved by cs-09 (planner edit): resource.editYaml (23rd id, agent-forbidden)
     // evolved by cs-12 (planner edit): resource.delete/scale/restart (24th–26th ids, agent-forbidden)
     // evolved by cs-07 (planner edit): workbench.openSettings (27th id, agent-forbidden)
-    expect(COMMAND_IDS).toHaveLength(27);
+    // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id, agent-ALLOWED like toggleAuxBar, so the agent-forbidden list below is unchanged)
+    expect(COMMAND_IDS).toHaveLength(28);
     expect(COMMAND_IDS).toContain("resource.shell");
     expect(COMMAND_IDS).toContain("resource.portForward");
     expect(COMMAND_IDS).toContain("resource.editYaml");

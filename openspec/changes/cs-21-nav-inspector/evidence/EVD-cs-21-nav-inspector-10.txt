@@ -1,0 +1,95 @@
+EVD-cs-21-nav-inspector-10 — 21-2a.4/.5 kickoff R1-R4: red 14 -> green (measured)
+Worktree: cs-21, branch ai/cc/cs-21-nav-inspector. Date: 2026-11-16.
+Implementer: opencode/qwen4-max-preview. Scope: slice 21-2a ONLY (App wiring +
+registry gvr? + onSelectionChange/retarget + onRowAction columns).
+Commit [green]: a9191ca (parent 6c86b20 = planner kickoff [red] R1-R4).
+NO test file touched (git diff confirms: only the 4 allowed source files —
+App.tsx, registry.ts, ResourceTable.tsx, PodsTable.tsx; schema.ts UNCHANGED,
+all needed patterns already exported).
+
+== A. RED baseline (measured at HEAD 6c86b20, before any edit) ==
+Command: pnpm -C ui exec vitest run src/App.inspector.test.tsx \
+  src/lib/commands/registry.gvr.test.ts src/lib/commands/registry.test.ts \
+  src/components/ResourceTable.rowaction.test.tsx src/components/PodsTable.selection.test.tsx
+Result: Tests 14 failed | 51 passed (65) — exactly the kickoff red table:
+  - App.inspector.test.tsx (3): "clicking a pod row opens the inspector in the
+    right zone; clicking it again does not add a tab" (R1: App chưa truyền
+    openOnClick); "no retarget at 149 ms, retargets at 150 ms (panel remounts
+    on the new target)" + "rapid moves retarget only to the last target"
+    (R3: click chưa mở panel nên tabsIn("right") rỗng).
+  - registry.gvr.test.ts (6): schema keys/required pin ×2 id; "accepts an
+    explicit gvr with a namespace" ×2; "cluster-scoped kind without namespace
+    is accepted" ×2 (R2: INSPECTOR_ARGS chưa có).
+  - ResourceTable.rowaction.test.tsx (3): 2 R4 ("click, Enter, y and d pass the
+    rendered columns as the 3rd argument", "the columns follow the wide toggle")
+    + 1 R3 ("is not called on mount; arrows call it with the newly selected row").
+  - PodsTable.selection.test.tsx (1): R3 onSelectionChange chưa tồn tại.
+  - registry.test.ts (1): evolved editYaml pin (planner, R2) — required
+    ["name"] + keys ["gvr","name","namespace"].
+Guard "with no panel open, arrows do not open one" xanh sẵn (giữ xanh).
+
+== B. GREEN after a9191ca (measured) ==
+Same targeted command:
+  Test Files 5 passed (5) | Tests 65 passed (65)
+  App.inspector 13/13 · registry.gvr 14/14 · registry.test 30/30 ·
+  ResourceTable.rowaction 7/7 · PodsTable.selection 1/1.
+Full suite: pnpm -C ui exec vitest run
+  → Test Files 190 passed (190) | Tests 1653 passed (1653)
+  (1631 trước kickoff + 22 test kickoff mới = 1653; hết đúng 14 đỏ;
+  KHÔNG test cũ nào đỏ — kể cả AppWiring RBAC pin tiến hoá, xem §D).
+tsc --noEmit exit 0; eslint (4 file đổi) exit 0.
+
+== C. What was implemented (rulings R1-R4, kickoff 6c86b20) ==
+R2 — ui/src/lib/commands/registry.ts: INSPECTOR_ARGS cho cả
+  resource.openInspector + resource.editYaml: gvr optional (GVR_KEY_PATTERN,
+  3..317), namespace optional (DNS1123_LABEL_PATTERN — KHÔNG sentinel "*"),
+  name required (OBJECT_NAME_PATTERN, cho phép ":"), required:["name"],
+  additionalProperties:false. Dispatch bước 3b: gvr vắng/v1/pods mà thiếu
+  namespace → invalidArgs "invalid argument namespace: missing", audit args
+  null. validateArgs giữ nguyên (arg vắng không inject default) ⇒ pin
+  registry.test editYaml handler({namespace:"shop",name:"web-0"}) xanh.
+  editYaml vẫn mutating + agentAllowed:false + cliEquivalent:null.
+  schema.ts KHÔNG sửa (pattern đã có sẵn).
+R3 — PodsTable.tsx + ResourceTable.tsx: onSelectionChange chỉ bắn khi phím
+  move ĐỔI selection (next !== selectedKey), không mount/click; App
+  retargetInspector: MỘT timer chung 150 ms (retargetTimerRef), check panel
+  inspector active của right zone LÚC đặt hẹn VÀ LÚC timer nổ (không bao giờ
+  mở panel khi chưa có); retarget KHÔNG kèm snapshot (manifest-only như tab
+  reload); rapid moves chỉ retarget đích cuối.
+R4 — ResourceTable.tsx: onRowAction(action, row, columns?) — columns =
+  visible.map(i => table.columns[i]) (thứ tự render, KHÔNG gồm cột Namespace,
+  theo effectiveWide = wideToggle || appliedPlan.wide).
+R1 + wiring — App.tsx (chỉ wiring 21-2a):
+  - PodsUsageTable render: openOnClick + onSelectionChange(pod →
+    retargetInspector("v1/pods", …)). PodsUsageTable.tsx KHÔNG sửa (forbidden;
+    forward mọi prop qua ...tableProps).
+  - Row actions resources ĐI QUA registry (source "menu"): generic
+    inspect/describe → resource.openInspector {gvr, namespace?, name}
+    (generic d KHÔNG steal focus); yaml → resource.editYaml; nhánh phòng thủ
+    v1/pods → openInspector/describe/editYaml không gvr.
+  - Snapshot Map<dedupeKey, ObjectSnapshot> (objectSnapshotRef) ghi TRƯỚC
+    dispatch; helper chung objectInspectorRequest dựng request giống hệt
+    handler ⇒ key khớp; kindLabel = navKindIndex.byKey.label ?? resource seg.
+  - Nhánh render inspector: obj/ → ObjectInspector (snapshot từ map,
+    loadManifest = viewManifest chuẩn hoá namespace ?? null, toolbar
+    object-inspector-yaml dispatch resource.editYaml + object-inspector-copy
+    copyText + ResourceActions chỉ khi pinned !== null && objNs !== null —
+    cluster-scoped không Delete); pod/ giữ InspectorView nguyên vẹn.
+  - Nhánh render yaml: objectRefOf(activity) !== null → ref đó (namespace
+    ?? null) cho ManifestEditor; pod/ giữ podManifestRef.
+  - Handler resource.openInspector / resource.editYaml: gvr vắng/v1/pods →
+    đường pod cũ (openInspector/openYaml, editYaml giữ guard pinned); gvr
+    khác → openObjectInspector/openObjectYaml (namespace "" → null → "*";
+    openObjectYaml giữ R4 dirty-guard như openYaml).
+
+== D. RBAC count (pin tiến hoá AppWiring.test.tsx — đo, không escalate) ==
+Click hàng deployments/daemonsets giờ mở ObjectInspector có toolbar
+ResourceActions (namespaced) — đúng nguồn extra check duy nhất mà kickoff
+tiên đoán: mỗi target xuất hiện 2 lần (row toolbar + inspector toolbar),
+uniq 2 target, thứ tự không đổi; pin 1..2/target xanh. App.mutation.test
+(access đúng 1 entry pod) xanh: click + Enter dedupe 1 tab ⇒ 1 instance
+InspectorView ⇒ 1 check. Không nguồn check nào khác ⇒ không escalate.
+
+== E. Gates / build / manual ==
+Xem EVD-cs-21-nav-inspector-11.txt (check/guard/ui-check/build + manual check).
+Không Zone A, không dependency mới, không unsafe, không sửa test, không push.

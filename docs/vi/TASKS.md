@@ -44,7 +44,7 @@
 | CS-za-guard | Zone guard: rename/case, Zone A cho input Tauri + pin, overlay drive-letter | A | CS-za-hardening | ✅ `cs-za-guard/` | ✅ **Merged** vào `ai/cc/p1-integration` (`7d26218`; Fable 5.2 APPROVE) |
 | CS-za-guard-2 | Guard vòng 2: đọc raw git output, symlink/gitlink Zone A, fail closed, test-integrity bỏ color config | A | CS-za-guard | ✅ `cs-za-guard-2/` | ✅ **Merged** vào `ai/cc/p1-integration` (`e46bd98`; Fable APPROVE) |
 | CS-P1-hardening | Sweep follow-up P1: patch scale/restart bind uid, YAML integer overflow, settings pin, filter message, MutationDialog theo pinned cluster | B+C | CS-12, CS-09b | ✅ `cs-p1-hardening/` | ✅ **Merged** vào `ai/cc/p1-integration` (`5f71a87`; hp-b Zone B + hp-c Zone C APPROVE, EVD-3 all gates green) |
-| CS-21 | **Sidebar + inspector chung** (nav-inspector): sidebar điều hướng, inspector generic, demo fixtures | C (+B follow-up) | CS-13a, CS-16 | 📋 `cs-21-nav-inspector/` (design APPROVED `843a8fa`, test đỏ `b4e7e2e`) trên branch `ai/cc/cs-21-nav-inspector` — **chưa merge vào p1-integration** | 🟡 **Đang làm** (P1 close-out). Follow-up Zone B: delete cho resource cluster-scoped |
+| CS-21 | **Sidebar + inspector chung** (nav-inspector): sidebar điều hướng, inspector generic, demo fixtures | C (+B follow-up) | CS-13a, CS-16 | 📋 `cs-21-nav-inspector/` (design APPROVED `843a8fa`, test đỏ `b4e7e2e`) trên branch `ai/cc/cs-21-nav-inspector` — **chưa merge vào p1-integration** | ✅ **Merged** vào `ai/cc/p1-integration` (slices 21-0..21-2d; 21-2b security APPROVE; maintainer duyệt demo sau — không chặn) |
 | CS-22 | **P2-1 workload ops** (rollout status/undo, cordon/drain, scale/restart còn thiếu) | B+C | CS-21 | ⏳ spec đang lập song song với CS-21 (branch `ai/cc/cs-22-workload-ops`; change `cs-22-workload-ops`) | ⏳ DECISIONS #42 |
 | CS-23 | **Window per cluster** (W4 kéo lên từ P3 — DECISIONS #43): nút **New window** (`workbench.newWindow`, `mod+shift+n`), setting `window.onClusterSwitch` = `newWindow` (mặc định) \| `keepTabs`; Zone A: sơ đồ label `main`/`cw-<n>` + capability theo label, `window_open` async; `WindowManager` route event theo `windowId` + cluster binding; banner/accent mỗi cửa sổ | A+B+C | CS-21 | ⏳ chưa tạo spec | ⏳ Đã chốt: làm ngay sau CS-21 merge, trước code CS-22 (DECISIONS #43) |
 | UX-R1 | Nghiên cứu thói quen sử dụng của người dùng mục tiêu → yêu cầu `UXR-n` cho UI/UX | C (doc) | — | ✅ `ux-r1-user-habits-research/` | ✅ **DONE** — `docs/vi/research/user-habits.md` (APPROVED) |
@@ -63,7 +63,7 @@
 
 | # | Hạng mục | Change |
 |---|---|---|
-| a | Sidebar + inspector chung | **CS-21** (đang làm) |
+| a | Sidebar + inspector chung | **CS-21** (✅ merged) |
 | b | Monaco + YAML schema (09-3) | **CS-13** (chưa tạo spec) |
 | c | Delete cho resource cluster-scoped (follow-up Zone B của CS-21) | chưa tạo |
 | d | Hardening: clippy `unwrap_used`, `guard.yml` chạy từ base ref, CSP `base-uri`/`form-action`/`object-src` | **CS-H2** (chưa tạo) |

@@ -1,0 +1,115 @@
+EVD-cs-21-nav-inspector-3 — CS-21-1 navigation: TDD red→green + UI gates + escalations
+Branch: ai/cc/cs-21-nav-inspector · Worktree: cs-21 · Date: 2026-11-16
+Acceptance (READ-ONLY; planner [red] commit b4e7e2e):
+  ui/src/lib/nav/tree.test.ts (12), ui/src/lib/nav/navState.test.ts (9),
+  ui/src/components/shell/Sidebar.test.tsx (9), ui/src/App.nav.test.tsx (4).
+Design gate: design-review.md VERDICT: APPROVED (Reviewed-Commit e9d2754).
+Implementation (5 files, all in the 21-1 allowed list):
+  ui/src/lib/nav/tree.ts        — GROUP_SLOTS + buildNavTree (incl. custom/crd
+                                  groups), navRequest, activeNavId
+  ui/src/lib/nav/navState.ts    — all 6 functions (collapse/expand/reveal/…)
+  ui/src/components/shell/Sidebar.tsx — full DOM contract, roving tabindex,
+                                  navKey, rail/toggle button
+  ui/src/App.tsx                — design.md §21-1 "App wiring" 1–6 only
+  ui/src/components/ResourceTable.tsx — header layout only (kind title + count
+                                  adjacent); no test-id/behavior change
+No acceptance/old test edited. No new dependency. Zone C only. index.css not
+needed (existing tokens suffice). Icon.tsx frozen → reuse `chevron-right`.
+
+=== A. RED baseline (measured in this worktree before implementation) ===
+pnpm -C ui exec vitest run src/lib/nav src/components/shell/Sidebar.test.tsx src/App.nav.test.tsx
+  tree.test.ts        12 failed / 12  ("CS-21-1 stub: … not implemented")
+  navState.test.ts     9 failed / 9   ("CS-21-1 stub: … not implemented")
+  Sidebar.test.tsx     9 failed / 9   (stub renders null)
+  App.nav.test.tsx     4 failed / 4   (sidebar not wired)
+  Tests  34 failed (34) — matches the planner [red] table in tasks.md exactly.
+(The red tests themselves are already committed at b4e7e2e; no new [red]
+commit was needed for this slice.)
+
+=== B. GREEN — acceptance, no test edits ===
+$ pnpm -C ui exec vitest run src/lib/nav src/components/shell/Sidebar.test.tsx src/App.nav.test.tsx
+ ✓ src/lib/nav/navState.test.ts (9 tests) 300ms
+ ✓ src/lib/nav/tree.test.ts (12 tests) 28ms
+ ✓ src/components/shell/Sidebar.test.tsx (9 tests) 277ms
+ ✓ src/App.nav.test.tsx (4 tests) 495ms
+ Test Files  4 passed (4)
+      Tests  34 passed (34)
+vitest exit=0
+(stderr "Not implemented: HTMLCanvasElement.prototype.getContext" from
+@xterm/xterm under jsdom is pre-existing noise, present in every App.* run;
+not a failure.)
+
+=== C. Full UI suite + old tests — pnpm -C ui exec vitest run ===
+ ❯ src/lib/inspect/object.test.ts (8 tests | 8 failed)
+ ❯ src/components/PodsTable.click.test.tsx (5 tests | 2 failed)
+ ❯ src/components/ResourceTable.rowaction.test.tsx (4 tests | 2 failed)
+ ❯ src/components/inspector/ObjectInspector.test.tsx (9 tests | 9 failed)
+ Test Files  4 failed | 181 passed (185)
+      Tests  21 failed | 1591 passed (1612)
+
+All 21 failures are EXACTLY the other-slice acceptance reds from the planner
+[red] table (object 8 + ObjectInspector 9 + PodsTable.click 2 +
+ResourceTable.rowaction 2 = 21; slices 21-2a/21-2c, not yet implemented).
+Zero failures in any pre-CS-21 test. Every old App.*.test.tsx green UNEDITED
+(App.goto 13, App.palette 18, App.resources 4, App.settings, App.nav is this
+slice's acceptance). Before this slice the suite was 1557/55 (EVD-1 §C);
+1557 + 34 = 1591 and 55 − 34 = 21 — the delta is exactly this slice's tests.
+
+$ pnpm -C ui exec tsc --noEmit   → TSC_EXIT=0
+$ pnpm -C ui exec eslint .       → ESLINT_EXIT=0
+(`just ui-check` as a single command exits nonzero ONLY because its vitest
+step includes the 21 committed other-slice reds above; per-step results are
+green, documented here as 21-0 did in EVD-1 §D.)
+
+=== D. Escalation 1 — MOCK_DISCOVERY superset append (SPEC-OWNER ruling) ===
+Ruling: discoverResources() keeps returning a deep copy of MOCK_DISCOVERY;
+APPEND the extra demo resources to MOCK_DISCOVERY in
+ui/src/lib/discovery/fixtures.ts (append-only); if any existing test asserting
+exact MOCK_DISCOVERY size/content fails → STOP that part, escalate, do not
+edit tests.
+Attempted: appended the 11 EXTRA_RESOURCES entries (demo.ts, verbatim:
+persistentvolumeclaims, persistentvolumes, serviceaccounts, events,
+daemonsets, cronjobs, storageclasses, roles, rolebindings, clusterroles,
+clusterrolebindings) to MOCK_DISCOVERY.resources. Measured full suite: 30 failed =
+the 21 other-slice reds + 9 OLD tests that pin the exact MOCK_DISCOVERY kind
+set/order:
+  ui/src/lib/discovery/kinds.test.ts (4):
+    - "indexes preferred listable kinds and keeps every listable version by key"
+    - "orders built-in first, then kind, then group"
+    - "breaks ties built-in first, then by kind"
+    - "matches groups and substrings"
+  ui/src/lib/commands/goto.test.ts (1):
+    - "a bare name lists the common kinds the cluster serves, in order, in the
+      namespace" (comment pins "MOCK_DISCOVERY has no daemonsets / cronjobs")
+  ui/src/lib/commands/palette.goto.test.ts (1):
+    - "wanted lists follow the query, the scope and discovery"
+  ui/src/components/palette/CommandPalette.goto.test.tsx (3):
+    - fan-out kind-order / per-namespace list assertions that pin the
+      MOCK_DISCOVERY kind set (file-level count from the measured run)
+Per the ruling's stop condition the append was REVERTED
+(git checkout -- ui/src/lib/discovery/fixtures.ts); fixtures.ts is clean at
+HEAD. No test was edited. demo.test.ts stayed green during the attempt.
+Additional conflict: demoDiscovery() (frozen demo.ts, 21-0) builds
+[...MOCK_DISCOVERY.resources, ...EXTRA_RESOURCES]; appending the same entries
+to MOCK_DISCOVERY without editing demo.ts would DUPLICATE them in the demo
+superset. A clean fix needs planner-owned changes (relax the 9 pins in a [red]
+kickoff, or a separate demo-discovery entry point for the sidebar, or dedupe
+in demo.ts) — all outside the 21-1 allowed files.
+Consequence for 21-1: the sidebar tree is built from discoverResources() =
+MOCK_DISCOVERY (base kinds). All 34 acceptance tests pass (they feed their own
+discovery fixtures / the unchanged mock branch). The demo superset richness
+in the sidebar is deferred to the planner decision. PLANNER DECISION NEEDED.
+
+=== E. Escalation 2 — workbench.toggleSideBar (Ctrl+B) not implementable here ===
+design.md §21-1 lists a 28th registry command `workbench.toggleSideBar`
+(Ctrl+B). It CANNOT be added by the 21-1 implementer:
+  - registry.ts / keybindings.ts are FORBIDDEN for 21-1 (tasks.md; the 21-2a
+    additive-arg exception does not cover new command IDs);
+  - the planner [red] kickoff for this command never happened (no red test);
+  - ui/src/lib/commands/registry.goto.test.ts pins
+    `expect(COMMAND_IDS).toHaveLength(27)` — a 28th ID breaks an old test.
+Delivered instead: the sidebar collapse/expand works via the rail toggle
+BUTTON (navState.setCollapsed, Sidebar.test.tsx covers it). No 21-1 acceptance
+test requires the registry command. Planner kickoff needed (red test + relax
+the 27-pin + registry/keybindings edit) before Ctrl+B can land. Same precedent
+as 21-0 ("XONG (1 ngoại lệ escalate)").
