@@ -99,8 +99,10 @@ describe("catalog (frozen shape)", () => {
       agentAllowed: false,
       cliEquivalent: null,
     });
-    expect(d?.args.required).toEqual(["namespace", "name"]);
-    expect(Object.keys(d?.args.properties ?? {}).sort()).toEqual(["name", "namespace"]);
+    // evolved by cs-21 (planner edit, R2): optional `gvr`; `namespace` optional in the
+    // schema (cluster-scoped kinds) — pods without namespace are refused by dispatch.
+    expect(d?.args.required).toEqual(["name"]);
+    expect(Object.keys(d?.args.properties ?? {}).sort()).toEqual(["gvr", "name", "namespace"]);
     const reg = createCommandRegistry();
     const handler = vi.fn(() => ({ ok: true as const }));
     reg.setHandlers({ [Y]: handler });
