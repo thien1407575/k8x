@@ -1,0 +1,53 @@
+EVD-cs-23-window-per-cluster-0 — slice 23-0 [Zone A] (Opus writer; Fable 5.2 review pending)
+Date: 2026-11-17  Branch: ai/cc/cs-23-window-per-cluster  Base: e996b3f  CARGO_BUILD_JOBS=2
+
+== just gen-types ==
+bindings written to ui/src/lib/bindings.ts (+ClusterSwitchPolicy, SettingKey +window.onClusterSwitch, Settings/SettingsPatch +windowOnClusterSwitch)
+
+== just check (gen-types + fmt --check + clippy -D warnings + nextest + cargo-deny) — exit=0 ==
+        PASS [   0.099s] ( 44/864) k8x-config::settings invalid_values_fall_back_to_defaults_with_a_warning
+        PASS [   0.089s] ( 50/864) k8x-config::settings patch_rejects_unknown_fields_and_bad_values
+        PASS [   0.071s] ( 60/864) k8x-config::settings window_on_cluster_switch_round_trips_and_rejects_unknown_values
+        PASS [   0.077s] ( 61/864) k8x-config::settings wire_shapes_are_camel_case_with_dotted_keys
+        PASS [   0.130s] ( 64/864) k8x-config::settings window_on_cluster_switch_writes_and_resets_through_the_store
+        PASS [   0.089s] ( 65/864) k8x-config::settings za07_duplicate_known_keys_parse_as_corrupt_defaults
+        PASS [   0.153s] ( 69/864) k8x-config::settings za07_duplicate_typed_delete_file_is_backed_up_by_apply
+        PASS [   0.149s] ( 71/864) k8x-config::settings za07_duplicate_typed_delete_file_is_backed_up_by_reset
+        PASS [   0.059s] (127/864) k8x-core::packaging capabilities_are_unchanged
+        PASS [   0.125s] (249/864) k8x-core::wire_settings config_changed_carries_touched_keys_and_the_full_snapshot
+     Summary [  17.146s] 864 tests run: 864 passed (1 leaky), 0 skipped
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+== just ui-check ==
+-- tsc --noEmit: RED (expected; UI follow-up 23-0d, files outside 23-0 allowed list)
+src/App.settings.test.tsx(113,5): error TS2322: Type '{ workbenchTheme: ThemePreference; tableDensity: Density; confirmTypedDelete: boolean; windowOnClusterSwitch?: ClusterSwitchPolicy | undefined; }' is not assignable to type 'Settings'.
+src/components/settings/settingsApp.test.tsx(83,5): error TS2322: Type '{ workbenchTheme: ThemePreference; tableDensity: Density; confirmTypedDelete: boolean; windowOnClusterSwitch?: ClusterSwitchPolicy | undefined; }' is not assignable to type 'Settings'.
+src/components/settings/SettingsPanel.test.tsx(24,7): error TS2741: Property 'windowOnClusterSwitch' is missing in type '{ workbenchTheme: "k8x-light"; tableDensity: "comfortable"; confirmTypedDelete: true; }' but required in type 'Settings'.
+src/components/settings/settingsSafety.test.tsx(128,5): error TS2322: Type '{ workbenchTheme: ThemePreference; tableDensity: Density; confirmTypedDelete: boolean; windowOnClusterSwitch?: ClusterSwitchPolicy | undefined; }' is not assignable to type 'Settings'.
+src/lib/settings/settings.ts(49,14): error TS2741: Property 'windowOnClusterSwitch' is missing in type '{ workbenchTheme: "auto"; tableDensity: "compact"; confirmTypedDelete: true; }' but required in type 'Readonly<Settings>'.
+src/lib/settings/settings.ts(56,14): error TS2741: Property '"window.onClusterSwitch"' is missing in type '{ "workbench.theme": string; "table.density": string; "confirm.typedDelete": string; }' but required in type 'Readonly<Record<SettingKey, string>>'.
+tsc errors: 6
+-- eslint / vitest:
+$ eslint .
+lint exit=0
+ Test Files  198 passed (198)
+      Tests  1756 passed (1756)
+
+== Capability (crates/k8x-app/capabilities/default.json) ==
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window + Rust-created cluster windows (cw-<n>, CS-23) — minimal permissions (DEV-WORKFLOW §4.3: no shell/fs scope; no window/webview create; capabilities are Zone A)",
+  "windows": ["main", "cw-*"],
+  "permissions": ["core:default"]
+}
+
+== ACL evidence: core:default cannot create windows (crates/k8x-app/gen/schemas/acl-manifests.json) ==
+core:default -> ['core:path:default', 'core:event:default', 'core:window:default', 'core:webview:default', 'core:app:default', 'core:image:default', 'core:resources:default', 'core:menu:default', 'core:tray:default']
+core:window:default (28) ['allow-get-all-windows', 'allow-scale-factor', 'allow-inner-position', 'allow-outer-position', 'allow-inner-size', 'allow-outer-size', 'allow-is-fullscreen', 'allow-is-minimized', 'allow-is-maximized', 'allow-is-focused', 'allow-is-decorated', 'allow-is-resizable', 'allow-is-maximizable', 'allow-is-minimizable', 'allow-is-closable', 'allow-is-visible', 'allow-is-enabled', 'allow-title', 'allow-current-monitor', 'allow-primary-monitor', 'allow-monitor-from-point', 'allow-available-monitors', 'allow-cursor-position', 'allow-theme', 'allow-is-always-on-top', 'allow-activity-name', 'allow-scene-identifier', 'allow-internal-toggle-maximize']
+  contains allow-create / allow-create-webview-window: []
+core:webview:default (4) ['allow-get-all-webviews', 'allow-webview-position', 'allow-webview-size', 'allow-internal-toggle-devtools']
+  contains allow-create / allow-create-webview-window: []
+core:event:default (4) ['allow-listen', 'allow-unlisten', 'allow-emit', 'allow-emit-to']
+  contains allow-create / allow-create-webview-window: []

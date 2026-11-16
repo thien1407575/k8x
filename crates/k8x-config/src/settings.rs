@@ -74,6 +74,18 @@ pub enum Density {
     Comfortable,
 }
 
+/// `window.onClusterSwitch` — what picking another cluster in a window that
+/// is already bound to one does (CS-23, DECISIONS #43). A UI preference only:
+/// Rust enforces the window binding either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ClusterSwitchPolicy {
+    /// Open (or focus) a separate window for the other cluster (default).
+    NewWindow,
+    /// Rebind this window; tabs of the old cluster stay, marked stale.
+    KeepTabs,
+}
+
 /// The closed set of L1 setting keys (file key = serde name).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
 pub enum SettingKey {
@@ -83,14 +95,17 @@ pub enum SettingKey {
     TableDensity,
     #[serde(rename = "confirm.typedDelete")]
     ConfirmTypedDelete,
+    #[serde(rename = "window.onClusterSwitch")]
+    WindowOnClusterSwitch,
 }
 
 impl SettingKey {
     /// Canonical order (UI order, `modified` order, reset-all order).
-    pub const ALL: [SettingKey; 3] = [
+    pub const ALL: [SettingKey; 4] = [
         SettingKey::WorkbenchTheme,
         SettingKey::TableDensity,
         SettingKey::ConfirmTypedDelete,
+        SettingKey::WindowOnClusterSwitch,
     ];
 
     /// File key (`"workbench.theme"`, ...).
@@ -100,6 +115,7 @@ impl SettingKey {
             SettingKey::WorkbenchTheme => "workbench.theme",
             SettingKey::TableDensity => "table.density",
             SettingKey::ConfirmTypedDelete => "confirm.typedDelete",
+            SettingKey::WindowOnClusterSwitch => "window.onClusterSwitch",
         }
     }
 
@@ -119,6 +135,8 @@ pub struct Settings {
     /// DECISIONS #40 (2): delete needs the typed word `delete` when true.
     /// Force delete is always typed, whatever this says.
     pub confirm_typed_delete: bool,
+    /// CS-23: cluster switch in a bound window (default: new window).
+    pub window_on_cluster_switch: ClusterSwitchPolicy,
 }
 
 impl Default for Settings {
@@ -127,6 +145,7 @@ impl Default for Settings {
             workbench_theme: ThemePreference::Auto,
             table_density: Density::Compact,
             confirm_typed_delete: true,
+            window_on_cluster_switch: ClusterSwitchPolicy::NewWindow,
         }
     }
 }
@@ -142,6 +161,8 @@ pub struct SettingsPatch {
     pub table_density: Option<Density>,
     #[serde(default)]
     pub confirm_typed_delete: Option<bool>,
+    #[serde(default)]
+    pub window_on_cluster_switch: Option<ClusterSwitchPolicy>,
 }
 
 impl SettingsPatch {
@@ -154,6 +175,7 @@ impl SettingsPatch {
                 SettingKey::WorkbenchTheme => self.workbench_theme.is_some(),
                 SettingKey::TableDensity => self.table_density.is_some(),
                 SettingKey::ConfirmTypedDelete => self.confirm_typed_delete.is_some(),
+                SettingKey::WindowOnClusterSwitch => self.window_on_cluster_switch.is_some(),
             })
             .collect()
     }
@@ -176,6 +198,9 @@ impl SettingsPatch {
         if let Some(v) = self.confirm_typed_delete {
             out.push((SettingKey::ConfirmTypedDelete, enc(serde_json::to_value(v))?));
         }
+        if let Some(v) = self.window_on_cluster_switch {
+            out.push((SettingKey::WindowOnClusterSwitch, enc(serde_json::to_value(v))?));
+        }
         Ok(out)
     }
 
@@ -187,6 +212,9 @@ impl SettingsPatch {
             && self
                 .confirm_typed_delete
                 .is_none_or(|v| snap.values.confirm_typed_delete == v)
+            && self
+                .window_on_cluster_switch
+                .is_none_or(|v| snap.values.window_on_cluster_switch == v)
             && self.keys().iter().all(|k| snap.modified.contains(k))
     }
 }
@@ -292,11 +320,12 @@ fn parse_inner(text: &str) -> Parsed {
     // A known key named twice would be merged last-wins by serde while the
     // splice edits the first entry: treat the whole file as corrupt (defaults,
     // typed delete ON; the next write backs it up and starts fresh).
-    let known: [&str; 4] = [
+    let known: [&str; 5] = [
         SETTINGS_VERSION_KEY,
         SettingKey::WorkbenchTheme.as_str(),
         SettingKey::TableDensity.as_str(),
         SettingKey::ConfirmTypedDelete.as_str(),
+        SettingKey::WindowOnClusterSwitch.as_str(),
     ];
     if has_duplicate_root_name(text, &known) {
         return corrupt_parsed();
@@ -332,6 +361,9 @@ fn parse_inner(text: &str) -> Parsed {
                 .is_ok(),
             SettingKey::ConfirmTypedDelete => serde_json::from_value(v.clone())
                 .map(|b| values.confirm_typed_delete = b)
+                .is_ok(),
+            SettingKey::WindowOnClusterSwitch => serde_json::from_value(v.clone())
+                .map(|p| values.window_on_cluster_switch = p)
                 .is_ok(),
         };
         if ok {
@@ -837,6 +869,7 @@ fn states_preserved(before: &SettingsSnapshot, after: &SettingsSnapshot, keys: &
             SettingKey::WorkbenchTheme => format!("{:?}", s.values.workbench_theme),
             SettingKey::TableDensity => format!("{:?}", s.values.table_density),
             SettingKey::ConfirmTypedDelete => format!("{:?}", s.values.confirm_typed_delete),
+            SettingKey::WindowOnClusterSwitch => format!("{:?}", s.values.window_on_cluster_switch),
         };
         (effective, s.modified.contains(&k))
     };
