@@ -51,3 +51,17 @@ core:webview:default (4) ['allow-get-all-webviews', 'allow-webview-position', 'a
   contains allow-create / allow-create-webview-window: []
 core:event:default (4) ['allow-listen', 'allow-unlisten', 'allow-emit', 'allow-emit-to']
   contains allow-create / allow-create-webview-window: []
+
+== BASE_REF=ai/cc/p1-integration just guard — exit=0 (zoneA files expected: 23-0 is a Zone A slice) ==
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/cc/cs-23-window-per-cluster base=ai/cc/p1-integration changed=21 zoneA=4 zoneB=4
+  [A] crates/k8x-app/capabilities/default.json
+  [A] crates/k8x-config/src/settings.rs
+  [A] crates/k8x-config/tests/settings.rs
+  [A] crates/k8x-core/tests/packaging.rs
+  [B] crates/k8x-core/src/lib.rs
+  [B] crates/k8x-core/src/window.rs
+  [B] crates/k8x-core/tests/window_manager.rs
+  [B] crates/k8x-core/tests/wire_settings.rs
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
