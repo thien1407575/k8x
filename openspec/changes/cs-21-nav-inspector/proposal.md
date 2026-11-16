@@ -35,16 +35,20 @@ Hoãn (follow-up, không trong CS-21): Helm; dashboard metrics của Cluster Ove
 
 ⇒ **21-0, 21-1, 21-2a thuần UI (Zone C)**; **chỉ 21-2b chạm Rust (Zone B)**, tách riêng và nói rõ. Không Zone A: không đụng `zones.toml`, capabilities, `redact`, registry mới (xem Q-toggle).
 
-## Câu hỏi mở cho maintainer (designer viết `feature.md` / `ui-ux.md` sau; khuyến nghị kèm theo)
+## Đã chốt (maintainer, 2026-11-16) — thay cho "câu hỏi mở"
 
-1. **Q-toggle — phím/lệnh ẩn hiện sidebar.** Registry đang đóng ở 27 ID (test `registry.goto.test.ts`). Khuyến nghị: thêm `workbench.toggleSideBar` (ID thứ 28, `Ctrl+B`, `agentAllowed: true` vì không đổi cluster) ở **21-1 kickoff** (planner commit `[red]` kèm supersede số đếm 27→28). Mặc định hiện tại trong test: chỉ có nút `nav-toggle`; **chưa** có lệnh/phím.
-2. **Q-persist — nhớ trạng thái mở/đóng group + sidebar thu gọn.** Lưu lâu dài thuộc CS-07 (Zone A). Khuyến nghị: trong phiên (in-memory) ở CS-21, persist khi CS-07 xong.
-3. **Q-ns — click item sidebar dùng namespace nào?** Khuyến nghị: namespace hiện tại của window (`"*"` được giữ); kind cluster-scoped bỏ qua namespace.
-4. **Q-rbac — người dùng không có quyền list CRD** (FreeLens: nhóm Custom Resources rỗng — khiếu nại #2677). Khuyến nghị: luôn hiện group "Custom Resources" với trạng thái "no permission / not discoverable" thay vì biến mất. (Sẽ thành test ở 21-1 kickoff nếu đồng ý.)
-5. **Q-retarget — chọn bằng phím có đổi đích panel đang mở không?** Đây là *lựa chọn thiết kế*, không phải câu hỏi: **có**, debounce 150 ms, chỉ khi panel đang mở cho bảng đó; panel luôn remount khi đổi đối tượng (không rò state — research §3). Cần prop `onSelectionChange` thêm ở 21-2a kickoff.
-6. **Q-titlebar — mức "dọn titlebar".** Khuyến nghị tối thiểu: logo · breadcrumb (trái) | context + namespace (phải) giữ nguyên hàng, tách bằng khoảng cách/typography theo `ui-quality.md`, không đổi hành vi. Cần maintainer duyệt hướng trước khi designer vẽ.
-7. **Q-events-cluster — Events của kind cluster-scoped (Node, PV…).** Khuyến nghị: backend tra theo `involvedObject.kind/name` (+ `uid` khi biết) ở mọi namespace Events của cluster, cap 200 sự kiện, `truncated` khi vượt.
-8. **Q-delete-cs — Delete cho kind cluster-scoped.** Khuyến nghị: để follow-up (Zone B riêng).
+Cả 7 câu hỏi mở đều được duyệt đúng theo khuyến nghị của planner; không còn câu hỏi mở.
+
+1. **Q-toggle — chốt:** thêm `workbench.toggleSideBar` (`Ctrl+B`, `agentAllowed: true`) làm registry ID thứ **28**; planner commit `[red]` ở kickoff 21-1 kèm supersede số đếm 27 → 28.
+2. **Q-persist — chốt:** trạng thái mở/đóng group + sidebar thu gọn chỉ **trong bộ nhớ** ở CS-21; lưu qua lần chạy app làm sau (cần đổi settings = Zone A, thuộc CS-07).
+3. **Q-ns — chốt:** click item sidebar dùng namespace hiện tại của window (giữ `"*"`); kind cluster-scoped bỏ qua namespace.
+4. **Q-rbac — chốt:** group "Custom Resources" luôn hiện; khi RBAC từ chối thì hiện trạng thái "no permission" thay vì biến mất.
+5. **Q-retarget — chốt (lựa chọn thiết kế):** ↑↓ đổi đích panel đang mở, debounce 150 ms, panel remount khi đổi đối tượng; cần prop `onSelectionChange` ở kickoff 21-2a.
+6. **Q-titlebar — chốt:** dọn titlebar chỉ là **thứ bậc thị giác** (khoảng cách/typography/phân tách); không đổi DOM, test id hay hành vi.
+7. **Q-events-cluster — chốt:** Events của kind cluster-scoped tra theo `involvedObject.kind` + `name` ở mọi namespace, cap 200 sự kiện, `truncated` khi vượt.
+8. **Q-delete-cs — chốt:** Delete cho kind cluster-scoped **hoãn** sang follow-up Zone B riêng (CS-21 không có Delete cho Node/PV/…).
+
+Tài liệu thiết kế: `feature.md`, `ui-ux.md`, `mockup/index.html` (mockup tĩnh cho maintainer duyệt).
 
 ## Design inputs cho designer (gate DECISIONS #28)
 
