@@ -86,7 +86,19 @@ Zone B + C + 1 dòng docs Zone A. Không thêm dependency. **60 acceptance test,
 CS-12 đóng băng **không** bị sửa (đã thiết kế để không đụng: `MutationAccess`/`MutationPlan` giữ nguyên, kind mới ở enum
 riêng). Thay đổi `ui/src/lib/bindings.ts` (3 biến thể `MutationAction` mới) buộc `mutation.ts` xử lý đủ nhánh — thuộc 22-2.
 
-## Câu hỏi mở (mỗi dòng có đề xuất)
+## Đã chốt (2026-11-16)
+
+Maintainer: "1 chỉ cần bấm confirm, còn lại làm theo đề xuất".
+
+1. **Mọi thao tác của CS-22 chỉ cần bấm Confirm** (sau dry-run): undo, cordon, uncordon **và drain** — kể cả khi bật
+   option `force` / `deleteEmptydirData`. Không có câu gõ xác nhận cho drain (khác đề xuất ban đầu). Option rủi ro vẫn là
+   checkbox tường minh, mặc định tắt; dialog phải hiện rõ danh sách pod bị evict/bị chặn trước khi Confirm.
+   Không đổi quy tắc của CS-12 (delete gõ `delete`, force delete pod gõ `force delete` — DECISIONS #40).
+2. Ngân sách drain 300 s / tối đa 1800 s. 3. Không chờ pod terminate ở v1. 4. Trần 200 pod/node.
+5. Hoãn scale RC / CRD `/scale`. 6. Sao chép ràng buộc ticket trong 22-3, trích store chung sau (Fable review).
+7. Rollout cho agent giữ `agentAllowed: false`. 8. CLI `k8x rollout status|history` ở change sau CS-22.
+
+## Câu hỏi mở (mỗi dòng có đề xuất) — đã trả lời ở trên
 
 1. Gõ xác nhận: undo / cordon / uncordon chỉ bấm Confirm (như scale/restart), drain luôn gõ `drain`, drain kèm option
    force/emptyDir gõ `force drain`, không có option bỏ gõ? **Đề xuất: đúng như vậy** (drain có hiệu ứng lên mọi pod trên node).

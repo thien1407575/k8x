@@ -42,8 +42,6 @@ vi.mock("../bindings", () => ({
 }));
 
 import {
-  CONFIRM_PHRASE_DRAIN,
-  CONFIRM_PHRASE_FORCE_DRAIN,
   DRAIN_MAX_TIMEOUT_SECS,
   WORKLOAD_NEEDS_DESKTOP,
   cancelDrain,
@@ -138,15 +136,13 @@ describe("pure helpers", () => {
     expect(opsActionsFor({ ...NODE, namespace: "shop" })).toEqual([]);
   });
 
-  it("typed phrases: drain always typed, risk options escalate, cordon/uncordon/undo need Confirm only", () => {
-    expect(CONFIRM_PHRASE_DRAIN).toBe("drain");
-    expect(CONFIRM_PHRASE_FORCE_DRAIN).toBe("force drain");
+  it("maintainer ruling 2026-11-16: drain, undo, cordon and uncordon need Confirm only (no typed phrase)", () => {
     expect(DRAIN_MAX_TIMEOUT_SECS).toBe(1800);
-    expect(requiredDrainPhrase(NO_OPTS)).toBe("drain");
-    expect(requiredDrainPhrase({ ...NO_OPTS, timeoutSecs: 60 })).toBe("drain");
-    expect(requiredDrainPhrase({ ...NO_OPTS, force: true })).toBe("force drain");
-    expect(requiredDrainPhrase({ ...NO_OPTS, deleteEmptydirData: true })).toBe("force drain");
-    expect(requiredDrainPhrase({ deleteEmptydirData: true, force: true, timeoutSecs: null })).toBe("force drain");
+    expect(requiredDrainPhrase(NO_OPTS)).toBeNull();
+    expect(requiredDrainPhrase({ ...NO_OPTS, timeoutSecs: 60 })).toBeNull();
+    expect(requiredDrainPhrase({ ...NO_OPTS, force: true })).toBeNull();
+    expect(requiredDrainPhrase({ ...NO_OPTS, deleteEmptydirData: true })).toBeNull();
+    expect(requiredDrainPhrase({ deleteEmptydirData: true, force: true, timeoutSecs: null })).toBeNull();
     expect(requiredOpsPhrase({ type: "undo" })).toBeNull();
     expect(requiredOpsPhrase({ type: "cordon" })).toBeNull();
     expect(requiredOpsPhrase({ type: "uncordon" })).toBeNull();

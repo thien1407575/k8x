@@ -118,8 +118,8 @@ capability is required after all, that becomes its own Opus/Fable slice (stop an
   glue forwards to a `tauri::ipc::Channel<DrainEvent>` (CS-15 pattern, never the event bus); a `Channel::send` failure
   (window gone) sets the cancel flag. The command returns the final `DrainSummary` as well.
 - **D11 — Typed confirmation (DECISIONS #40 style; proposal Q1).** `undo`, `cordon`, `uncordon`: Confirm only after
-  the dry-run summary (like scale/restart). **`drain` always requires typing `drain`; with `force` or
-  `deleteEmptydirData` on it requires `force drain`; neither is skippable by any option.** The dialog always shows
+  the dry-run summary (like scale/restart). **`drain` is also Confirm-only, risk options included
+  (maintainer ruling 2026-11-16, overrides the original typed-phrase proposal).** The dialog always shows
   context + node + the pod preview as text (cluster-confusion control, UXR-1). Drain's options live in the dialog;
   toggling an option runs a NEW prepare (new drain id, dry-runs again), Confirm disabled meanwhile.
 - **D12 — No direct keys, no agent path.** Four new commands appended last to `COMMAND_IDS` (26 → 30):
@@ -260,14 +260,14 @@ spawns no detached task: it awaits `DrainSession::execute` inside the command fu
 
 Hand-written wire types mirror the Rust DTOs until `just gen-types` emits them (then swap to the generated types; no
 field changes). Constants: `WORKLOAD_NEEDS_DESKTOP = "Workload operations need the k8x desktop app."`,
-`CONFIRM_PHRASE_DRAIN = "drain"`, `CONFIRM_PHRASE_FORCE_DRAIN = "force drain"`, `DRAIN_MAX_TIMEOUT_SECS = 1800`.
+`DRAIN_MAX_TIMEOUT_SECS = 1800`. (No typed drain phrase — maintainer ruling 2026-11-16, proposal "Đã chốt".)
 
 | Function | Pinned behaviour |
 |---|---|
 | `nodeTarget(name)` | `{group:"",version:"v1",resource:"nodes",namespace:null,name}` |
 | `rolloutSupported(t)` | namespaced apps/v1 deployments\|statefulsets\|daemonsets only |
 | `opsActionsFor(t, unschedulable?)` | rollout kinds ⇒ `["undo"]`; nodes: `false` ⇒ `["cordon","drain"]`, `true` ⇒ `["uncordon","drain"]`, unknown ⇒ `["cordon","uncordon","drain"]`; else `[]` |
-| `requiredDrainPhrase(o)` | `"force drain"` iff `o.force \|\| o.deleteEmptydirData`, else `"drain"`; never null |
+| `requiredDrainPhrase(o)` | always `null` — drain is Confirm-only, risk options included (ruling 2026-11-16) |
 | `requiredOpsPhrase(a)` | undo / cordon / uncordon ⇒ `null` |
 | `rolloutBadge(s)` | complete ⇒ ok `Rolled out`; inProgress ⇒ progress `Rolling out: <message>`; stalled ⇒ warn `Stalled: <message>`; paused ⇒ warn `Paused`; notTracked ⇒ muted `Not tracked (OnDelete)` |
 | `revisionLabel(r)` | `#<n>` + ` <images, ", ">` + ` — <changeCause>` + ` (current)` (each part only when present) |
@@ -328,7 +328,7 @@ the design gate: the registry evolution of §4.2.
 | # | Input / asset | Trust | Threat | Control |
 |---|---|---|---|---|
 | T1 | IPC targets / requests | untrusted webview | path injection, cluster-scoped blast radius, context smuggling, wrong node | `ResourceRef::validate`; `supports`/`supports_rollout` allow-lists; node relaxation only for Cordon/Uncordon on `v1/nodes`; `deny_unknown_fields`; node name validated before it enters a path or `fieldSelector`; connection from `clusterId` of window state |
-| T2 | Drain scope | user intent | evicting more than reviewed; pods that appear later; unmanaged/emptyDir data loss | pod set (ns/name/uid) frozen at prepare; execute never lists; eviction `preconditions.uid`; blockers prevent the ticket; both risk options default off and force `force drain`; DaemonSet/mirror/terminating always skipped |
+| T2 | Drain scope | user intent | evicting more than reviewed; pods that appear later; unmanaged/emptyDir data loss | pod set (ns/name/uid) frozen at prepare; execute never lists; eviction `preconditions.uid`; blockers prevent the ticket; both risk options default off (explicit checkboxes, Confirm-only per 2026-11-16 ruling); DaemonSet/mirror/terminating always skipped |
 | T3 | PDB / availability | cluster policy | bypassing PDBs (`delete` instead of evict), retry storms | Eviction API only (never `DELETE`, no force-delete); 429 retried with bounded doubling backoff inside a hard deadline; one drain per node; sequential evictions |
 | T4 | Confirm integrity | user intent | executing something other than reviewed; replay; stale object | single-use tickets bound to window + cluster + connection `ptr_eq` + epochs; execute carries no target/options; TTL; uid `test`/precondition on undo/cordon; undo patch stored byte-exact |
 | T5 | Cluster-supplied template / revision data (undo) | untrusted cluster data | smuggling fields into a PATCH via `ControllerRevision.data` (replicas, metadata, `$patch` directives), huge templates, foreign owners | `data` must be `{spec:{template}}` only; other `$` directives refused; 256 KiB template cap; ownerReferences uid check; template stripped of `pod-template-hash`; body built with `json!` from decoded values, never concatenated |
