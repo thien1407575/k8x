@@ -1056,3 +1056,34 @@ export async function describePodSpec(clusterId: string, namespace: string, pod:
   }
   return unwrap(commands.resourceDescribePodSpec(clusterId, namespace, pod));
 }
+
+// ---------------------------------------------------------------------------
+// CS-21-2c — generic object view + events (openspec/changes/cs-21-nav-inspector,
+// tasks.md "21-2c kickoff"). STUBS: the implementer replaces the bodies.
+// ---------------------------------------------------------------------------
+
+import type { ObjectView, ResourceRef as ObjectRefArg } from "./bindings";
+
+export type { ObjectView };
+
+/**
+ * `commands.resourceObjectView(clusterId, ref)`; an `IpcError` rejects as-is.
+ * Fixture mode with `VITE_K8X_DEMO` "1"/"true": a demo object as compact JSON
+ * (Secret masked). Frozen by `api.objectView.test.ts`.
+ */
+export async function resourceObjectView(clusterId: string, ref: ObjectRefArg): Promise<ObjectView> {
+  void clusterId;
+  void ref;
+  throw { kind: "invalid", message: "not implemented" } satisfies IpcError;
+}
+
+/**
+ * `commands.resourceObjectEvents(clusterId, ref)`; an `IpcError` rejects as-is.
+ * Fixture mode with the demo flag: `demoEvents(ns ?? "", kind, name)` with
+ * `kind` taken from `demoDiscovery()` by gvr (never from the caller).
+ */
+export async function resourceObjectEvents(clusterId: string, ref: ObjectRefArg): Promise<ResourceEvents> {
+  void clusterId;
+  void ref;
+  throw { kind: "invalid", message: "not implemented" } satisfies IpcError;
+}

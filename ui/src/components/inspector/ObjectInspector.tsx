@@ -27,6 +27,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
 import type { ManifestView, ResourceRef } from "../../lib/bindings";
+import type { ObjectView, ResourceEvents } from "../../lib/bindings";
 import type { TableColumn, TableRow } from "../../lib/api";
 import { objectRefOf, overviewRows } from "../../lib/inspect/object";
 import Icon from "../icons/Icon";
@@ -38,6 +39,11 @@ export type ObjectInspectorProps = {
   activity: Activity;
   snapshot?: ObjectSnapshot | null;
   loadManifest: (clusterId: string, target: ResourceRef) => Promise<ManifestView>;
+  /** CS-21-2c (additive): when BOTH `loadObject` and `loadEvents` are given the
+   *  body is `ObjectBody` (Overview + JSON + Events) and `loadManifest` is not
+   *  called. STUB prop: not wired yet. */
+  loadObject?: (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
+  loadEvents?: (clusterId: string, target: ResourceRef) => Promise<ResourceEvents>;
   actions?: ReactNode;
   onClose: () => void;
 };
