@@ -51,6 +51,10 @@ pub async fn port_forward_start(
     // --- boundary validation (untrusted; before any lock/network) ---
     let (target, local_port) = request.validate().map_err(IpcError::from)?;
 
+    // CS-23 F1: resolve the claim against this window's binding BEFORE any
+    // connection/session lookup; the forward owner records the resolved id.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+
     // Cluster must already be connected (never auto-connect, never
     // current-context, never a kubectl child). Clone the Arc and release the
     // lock before any await.
@@ -58,10 +62,10 @@ pub async fn port_forward_start(
         .connections
         .lock()
         .await
-        .get(&request.cluster_id)
+        .get(&cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: not_connected_message(&request.cluster_id),
+            message: not_connected_message(&cluster_id),
         })?;
 
     let window_label = window.label().to_owned();
@@ -69,7 +73,7 @@ pub async fn port_forward_start(
     let connector = Arc::new(KubePortForwardConnector::new(Arc::clone(&conn)));
     let owner = PortForwardOwner {
         window_label: window_label.clone(),
-        cluster_id: request.cluster_id.clone(),
+        cluster_id: cluster_id.clone(),
     };
     // The sink ONLY forwards to the webview Channel (design §3.3); a failed
     // send is ignored — the window hooks clean up a gone page.
@@ -89,7 +93,7 @@ pub async fn port_forward_start(
         .connections
         .lock()
         .await
-        .get(&request.cluster_id)
+        .get(&cluster_id)
         .is_some_and(|current| Arc::ptr_eq(current, &conn));
     if !still_current {
         let _ = manager.stop(&window_label, &info.forward_id).await;

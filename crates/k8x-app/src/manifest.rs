@@ -40,6 +40,7 @@ use crate::state::AppState;
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_manifest_view(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     target: ResourceRef,
@@ -47,6 +48,8 @@ pub async fn resource_manifest_view(
     // --- boundary validation (untrusted; before any lock/network) ---
     target.validate().map_err(IpcError::from)?;
 
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     let view = k8x_kube::manifest::view_manifest(&conn, &target, MANIFEST_TIMEOUT)
         .await
@@ -80,10 +83,13 @@ pub async fn resource_manifest_dry_run(
     // --- boundary validation (untrusted; before any lock/network) ---
     request.validate().map_err(IpcError::from)?;
 
-    let conn = connected(&state, &request.cluster_id).await?;
+    // CS-23 F1: resolve the claim against this window's binding BEFORE any
+    // connection/ticket lookup; the ticket owner records the resolved id.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
     let owner = ManifestOwner {
         window_label: window.label().to_owned(),
-        cluster_id: request.cluster_id.clone(),
+        cluster_id: cluster_id.clone(),
     };
     let outcome = state
         .manifests
@@ -98,7 +104,7 @@ pub async fn resource_manifest_dry_run(
             .connections
             .lock()
             .await
-            .get(&request.cluster_id)
+            .get(&cluster_id)
             .is_some_and(|current| Arc::ptr_eq(current, &conn));
         if !still_current {
             state.manifests.revoke(ticket_id);
@@ -162,7 +168,9 @@ pub async fn resource_manifest_apply(
     // --- boundary validation (untrusted; before any lock/network) ---
     validate_ticket_id(&request.ticket_id)?;
 
-    let conn = connected(&state, &request.cluster_id).await?;
+    // CS-23 F1: resolve the claim against this window's binding first.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
     let outcome = state
         .manifests
         .apply(&conn, window.label(), &request, MANIFEST_TIMEOUT)

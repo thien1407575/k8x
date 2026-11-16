@@ -27,6 +27,7 @@ pub mod settings;
 pub mod state;
 pub mod terminal;
 pub mod watch;
+pub mod window;
 
 use serde::Serialize;
 use specta::Type;
@@ -165,6 +166,12 @@ pub fn run() {
         })
         .setup(move |app| {
             builder.mount_events(app);
+            // CS-23: register the `main` window before any command can run.
+            // Failure is a static setup error (no logging; the registry is
+            // the authority for every cluster-bound command).
+            use tauri::Manager as _;
+            let state = app.state::<AppState>();
+            crate::window::register_main(&state).map_err(|_| "k8x: failed to register the main window")?;
             Ok(())
         })
         .run(tauri::generate_context!());

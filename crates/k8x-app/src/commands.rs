@@ -149,13 +149,20 @@ pub async fn cluster_connect(
     }
     let conn = outcome?;
     let result = dto(&conn);
+    // CS-23: bind in the SAME commit section (pending_connects still held) —
+    // never a connection without its window binding. Lock order: pending ->
+    // windows. A rebind's `previous` cleanup is slice 23-2b.
+    crate::window::bind_window(&state, &label, &result.id)?;
     let replaced = state
         .connections
         .lock()
         .await
         .insert(result.id.clone(), Arc::new(conn));
     drop(pending);
-    if replaced.is_some() {
+    // CS-23 (OQ-2a-5): reconnect teardown only when NO other window shares
+    // this cluster — a shared connection's other-window sessions stay alive
+    // (full live-connection reuse is 23-2b / OQ-7).
+    if replaced.is_some() && !crate::window::shares_cluster(&state, &label, &result.id)? {
         // Reconnect (e.g. after a webview reload): feeds still hold the old
         // connection — stop them (security-review MEDIUM-1).
         for entry in state.watches.lock().await.remove_by_cluster(&result.id) {
@@ -208,10 +215,22 @@ pub async fn cluster_connect_cancel(
 #[tauri::command]
 #[specta::specta]
 pub async fn cluster_disconnect(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
 ) -> Result<(), IpcError> {
+    // CS-23: unbind THIS window; the connection is torn down only when it
+    // was the last window bound to the cluster (a shared connection
+    // survives; per-window session teardown is slice 23-2b).
     validate_arg(&cluster_id, "cluster_id", MAX_CONTEXT_LEN)?;
+    // CS-23 (review 23-1 (c)): resolve + unbind atomically under ONE windows
+    // lock; a foreign cluster id fails closed and changes nothing.
+    let released = crate::window::disconnect_window(&state, &window, &cluster_id)?;
+    if !released.cluster_orphaned {
+        // Another window still holds this cluster: keep the connection and
+        // every session on it.
+        return Ok(());
+    }
     let removed = state.connections.lock().await.remove(&cluster_id);
     if removed.is_none() {
         return Err(IpcError::NotFound {
@@ -271,12 +290,16 @@ pub async fn cluster_list(app: tauri::AppHandle) -> Vec<ClusterDto> {
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_list_pods(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     namespace: Option<String>,
     label_selector: Option<String>,
 ) -> Result<Vec<PodRow>, IpcError> {
     validate_arg(&cluster_id, "cluster_id", MAX_CONTEXT_LEN)?;
+    // CS-23 F1: the window's binding is the authority; the client id is only
+    // a claim (mismatch → static error, never another window's cluster).
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     if let Some(ns) = namespace.as_deref() {
         // RFC 1123 label: the value ends up in the API URL path unencoded.
         resources::validate_namespace(ns).map_err(IpcError::from)?;
@@ -357,16 +380,20 @@ pub async fn resource_watch_pods(
         pod_table::validate_selector("field_selector", sel).map_err(IpcError::from)?;
     }
 
+    // CS-23 F1: resolve the claim against this window's binding BEFORE any
+    // connection/session lookup (the client id never selects the cluster).
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+
     // Cluster must already be connected (never auto-connect). Clone the Arc and
     // release the lock before spawning (a hung API server must not block us).
     let conn = state
         .connections
         .lock()
         .await
-        .get(&request.cluster_id)
+        .get(&cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: not_connected_message(&request.cluster_id),
+            message: not_connected_message(&cluster_id),
         })?;
 
     let req = ListRequest {
@@ -385,7 +412,6 @@ pub async fn resource_watch_pods(
 
     let app = window.app_handle().clone();
     let window_label = window.label().to_owned();
-    let cluster_id = request.cluster_id.clone();
 
     // Spawn the feed task first so the registry has an abort handle, but gate
     // it on `go`: it does no network work until the subscription is
@@ -460,12 +486,28 @@ pub async fn resource_watch_pods(
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_unwatch(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     subscription_id: String,
 ) -> Result<(), IpcError> {
+    // CS-23 F1: only the OWNING window may unsubscribe — another window's
+    // id is NotFound (never a cross-window handle).
     validate_arg(&subscription_id, "subscription_id", MAX_SUBSCRIPTION_ID_LEN)?;
+    // Owner check under the registry lock (same pattern as `logs_stop`);
     // remove is idempotent: unknown/already-ended id → None → Ok(()).
-    if let Some(entry) = state.watches.lock().await.remove(&subscription_id) {
+    let entry = {
+        let mut reg = state.watches.lock().await;
+        match reg.get(&subscription_id) {
+            Some(e) if e.window_label == window.label() => reg.remove(&subscription_id),
+            Some(_) => {
+                return Err(IpcError::NotFound {
+                    message: "watch subscription not found in this window".to_owned(),
+                });
+            }
+            None => None,
+        }
+    };
+    if let Some(entry) = entry {
         // Aborting the feed cascades to the pump (channel closes → the pump
         // emits a best-effort `stopped` the UI ignores for an unknown id).
         entry.feed.abort();
@@ -487,10 +529,13 @@ pub async fn resource_unwatch(
 #[tauri::command]
 #[specta::specta]
 pub async fn cluster_server_version(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
 ) -> Result<k8x_kube::version::ServerVersion, IpcError> {
     validate_arg(&cluster_id, "cluster_id", MAX_CONTEXT_LEN)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     // Clone the Arc and release the lock BEFORE the network call (a hung API
     // server or exec plugin must not block other commands).
     let conn = state

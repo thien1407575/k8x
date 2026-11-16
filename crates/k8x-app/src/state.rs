@@ -96,6 +96,11 @@ pub struct AppState {
     /// blocking task (security review N2 — `settings_dir()` canonicalizes
     /// ancestors, blocking on a network `%LOCALAPPDATA%`).
     pub settings: crate::settings::SettingsState,
+    /// Window registry + cluster bindings (CS-23). std mutex: locked ONLY in
+    /// the sync helpers of `crate::window`, never across an await. Lock
+    /// order: `pending_connects` -> `connections` -> `windows` (released
+    /// before `watches`/`logs`/session registries).
+    pub windows: std::sync::Mutex<k8x_core::window::WindowManager>,
 }
 
 impl Default for AppState {
@@ -116,6 +121,9 @@ impl Default for AppState {
             manifests: Arc::new(k8x_kube::manifest::ManifestSession::new()),
             mutations: Arc::new(k8x_kube::mutation::MutationSession::new()),
             settings: crate::settings::SettingsState::default(),
+            windows: std::sync::Mutex::new(k8x_core::window::WindowManager::new(
+                k8x_core::window::MAX_WINDOWS,
+            )),
         }
     }
 }

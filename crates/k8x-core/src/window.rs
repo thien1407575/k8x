@@ -252,10 +252,8 @@ impl WindowManager {
     ///
     /// # Errors
     /// Same as [`resolve`](Self::resolve).
-    ///
-    /// CS-23-2a RED STUB: always fails closed until implemented.
-    pub fn resolve_owned(&self, _window: &str, _claimed: &str) -> Result<String, WindowError> {
-        Err(WindowError::UnknownWindow)
+    pub fn resolve_owned(&self, window: &str, claimed: &str) -> Result<String, WindowError> {
+        self.resolve(window, claimed).map(str::to_owned)
     }
 
     /// `cluster_disconnect` decision in ONE call (review 23-1 (c)): resolve
@@ -265,20 +263,19 @@ impl WindowManager {
     ///
     /// # Errors
     /// Same as [`resolve`](Self::resolve); the binding is untouched on error.
-    ///
-    /// CS-23-2a RED STUB: always fails closed until implemented.
-    pub fn release_for_disconnect(&mut self, _window: &str, _claimed: &str) -> Result<Released, WindowError> {
-        Err(WindowError::UnknownWindow)
+    pub fn release_for_disconnect(&mut self, window: &str, claimed: &str) -> Result<Released, WindowError> {
+        // Resolve first: a failed claim (unknown/unbound/foreign) changes
+        // nothing. Only then clear the binding and report the orphan state.
+        self.resolve(window, claimed)?;
+        self.unbind(window)
     }
 
     /// `true` when a window OTHER than `window` is bound to `cluster` (the
     /// connection is shared: a reconnect/disconnect must not tear down
-    /// resources of those windows).
-    ///
-    /// CS-23-2a RED STUB: always `false` until implemented.
+    /// resources of those windows). An unknown window shares nothing.
     #[must_use]
-    pub fn shares_cluster(&self, _window: &str, _cluster: &str) -> bool {
-        false
+    pub fn shares_cluster(&self, window: &str, cluster: &str) -> bool {
+        self.bound_to(cluster).any(|label| label != window)
     }
 
     fn index_of(&self, window: &str) -> Option<usize> {
