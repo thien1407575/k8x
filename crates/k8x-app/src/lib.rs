@@ -20,6 +20,7 @@ pub mod logs;
 pub mod manifest;
 pub mod metrics;
 pub mod mutation;
+pub mod object_view;
 pub mod pod_exec;
 pub mod port_forward;
 pub mod settings;
@@ -100,6 +101,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             manifest::resource_manifest_view,
             manifest::resource_manifest_dry_run,
             manifest::resource_manifest_apply,
+            object_view::resource_object_view,
+            object_view::resource_object_events,
             mutation::resource_mutation_access,
             mutation::resource_mutation_prepare,
             mutation::resource_mutation_execute,
