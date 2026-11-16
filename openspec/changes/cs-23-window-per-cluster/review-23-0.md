@@ -29,3 +29,10 @@ VERDICT: APPROVE (Opus ratified). No BLOCKER.
 
 ## Implementer deviations (accepted)
 Generated `capabilities.json` committed; capability description text changed; evidence in a separate commit (amend blocked).
+
+## 23-0d review (Opus, Zone C) — 632e96a..8a6637c: APPROVE
+- `isSettingsSnapshot` requires 4 keys + valid `windowOnClusterSwitch`; values derived from `Record<ClusterSwitchPolicy, true>` (drift-checked vs bindings).
+- Rejected `config-changed` payload → re-fetch via `config_get`; only a valid snapshot is applied (no fail-open; spoofed payloads become a harmless refetch). Closes MINOR-3.
+- tsc clean; ui-check 1759/1759; guard exit 0.
+- Pins changed (integrity-ack, additions only): settings.test.ts ×4 (defaults/keys set, isSettingsSnapshot cases, mock store values, onSettingsChanged now expects 2 refetch `get` calls).
+- Deferred to 23-4: Settings panel control for "On cluster switch" (use `CLUSTER_SWITCH_LABELS`).
