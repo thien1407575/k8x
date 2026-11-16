@@ -72,8 +72,19 @@ beforeEach(() => {
 
 describe("constants + pure helpers", () => {
   it("defaults mirror Rust Settings::default and keys are the closed canonical set", () => {
-    expect(DEFAULT_SETTINGS).toEqual({ workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: true });
-    expect([...SETTING_KEYS]).toEqual(["workbench.theme", "table.density", "confirm.typedDelete"]);
+    expect(DEFAULT_SETTINGS).toEqual({
+      workbenchTheme: "auto",
+      tableDensity: "compact",
+      confirmTypedDelete: true,
+      windowOnClusterSwitch: "newWindow",
+    });
+    expect([...SETTING_KEYS]).toEqual([
+      "workbench.theme",
+      "table.density",
+      "confirm.typedDelete",
+      "window.onClusterSwitch",
+    ]);
+    expect(SETTING_LABELS["window.onClusterSwitch"]).toBe("On cluster switch");
     expect(SETTING_LABELS["confirm.typedDelete"]).toBe('Require typing "delete" to confirm deletes');
     const a = defaultSnapshot();
     a.values.tableDensity = "comfortable";
@@ -90,6 +101,7 @@ describe("constants + pure helpers", () => {
 
   it("isSettingsSnapshot accepts exactly the wire shape", () => {
     expect(isSettingsSnapshot(defaultSnapshot())).toBe(true);
+    expect(isSettingsSnapshot(snap({ values: { ...DEFAULT_SETTINGS, windowOnClusterSwitch: "keepTabs" } }))).toBe(true);
     expect(
       isSettingsSnapshot(
         snap({ modified: ["table.density"], warnings: [{ kind: "unknownKey", key: "x" }, { kind: "corrupt" }] }),
@@ -102,6 +114,9 @@ describe("constants + pure helpers", () => {
       { ...defaultSnapshot(), values: { ...DEFAULT_SETTINGS, workbenchTheme: "solarized" } },
       { ...defaultSnapshot(), values: { ...DEFAULT_SETTINGS, confirmTypedDelete: "no" } },
       { ...defaultSnapshot(), values: { ...DEFAULT_SETTINGS, tableDensity: "huge" } },
+      { ...defaultSnapshot(), values: { ...DEFAULT_SETTINGS, windowOnClusterSwitch: "evil" } },
+      { ...defaultSnapshot(), values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: true } },
+      { ...defaultSnapshot(), values: { ...DEFAULT_SETTINGS, extra: 1 } },
       { ...defaultSnapshot(), modified: ["../../.kube/config"] },
       { ...defaultSnapshot(), writable: "yes" },
       { ...defaultSnapshot(), warnings: "none" },
@@ -199,6 +214,41 @@ describe("tauri mode", () => {
     ]);
     stop();
     expect(fake.unlistened).toBe(1);
+    // Rejected payloads (2 here) trigger a re-fetch instead of a silent drop.
+    await vi.waitFor(() => expect(fake.calls).toEqual([{ cmd: "get", args: [] }, { cmd: "get", args: [] }]));
+  });
+
+  it("applies a real 4-key config-changed broadcast changing confirmTypedDelete", async () => {
+    const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
+    await onSettingsChanged((s, k) => seen.push([s, k]));
+    const real = snap({
+      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow" },
+      modified: ["confirm.typedDelete"],
+    });
+    fake.listeners[0]({ payload: { keys: ["confirm.typedDelete"], snapshot: real } });
+    expect(seen).toEqual([[real, ["confirm.typedDelete"]]]);
     expect(fake.calls).toEqual([]);
+  });
+
+  it("re-fetches via config_get when a payload is rejected and applies the fetched snapshot", async () => {
+    const fresh = snap({ values: { ...DEFAULT_SETTINGS, confirmTypedDelete: false }, modified: ["confirm.typedDelete"] });
+    fake.reply = { status: "ok", data: fresh };
+    const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
+    await onSettingsChanged((s, k) => seen.push([s, k]));
+    fake.listeners[0]({
+      payload: { keys: ["confirm.typedDelete"], snapshot: { values: { workbenchTheme: "auto" } } },
+    });
+    await vi.waitFor(() => expect(seen).toEqual([[fresh, ["confirm.typedDelete"]]]));
+    expect(fake.calls).toEqual([{ cmd: "get", args: [] }]);
+  });
+
+  it("a failed or invalid re-fetch is swallowed (no listener call, no throw)", async () => {
+    fake.reply = { status: "error", error: { kind: "invalid", message: "x" } };
+    const seen: unknown[] = [];
+    await onSettingsChanged((s) => seen.push(s));
+    fake.listeners[0]({ payload: { keys: [], snapshot: null } });
+    await vi.waitFor(() => expect(fake.calls).toHaveLength(1));
+    await Promise.resolve();
+    expect(seen).toEqual([]);
   });
 });
