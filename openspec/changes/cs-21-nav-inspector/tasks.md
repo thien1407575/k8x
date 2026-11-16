@@ -325,3 +325,10 @@ Measured (`binary(object_view)`): **30 tests, 27 FAIL, 3 PASS** (wire shape, Deb
   - OQ-l: `resolveOwner` source = discovery kinds (apiVersion+kind -> gvr key, `namespaced`) in `App.tsx`; owner kinds missing from discovery render plain text. Confirm; `view.showResource` goes through the registry (R2), not a direct dispatch.
   - OQ-m: UID fold keeps UID only (resourceVersion/managedFields stripped by backend, last-applied excluded from Annotations and not shown elsewhere in 21-2d). Confirm dropping the "last-applied configuration" line of ui-ux 5.2 item 9.
   - OQ-n: tree node expand/collapse is native `details` (first level open); not pinned beyond node count/text.
+- **Opus provisional rulings (2026-11-16, interactive 060af4bf; maintainer ratifies in CS-21 batch)**:
+  - OQ-i: CONFIRMED - no Pod section in 21-2d; pods keep `pod/<name>` + InspectorView.
+  - OQ-j: CONFIRMED deferred to a later slice (21-2e or P2); Deployment condition chips optional, not required.
+  - OQ-k: YES, cheap only - add `uid` + one controller ownerReference (pod -> ReplicaSet/Deployment) to demo docs in `demoObject.ts`; no new demo kinds.
+  - OQ-l: CONFIRMED - discovery kinds in App.tsx; registry `view.showResource`; unknown owner kinds plain text.
+  - OQ-m: CONFIRMED - UID only; drop the last-applied line.
+  - OQ-n: CONFIRMED - native `details`, first level open.
