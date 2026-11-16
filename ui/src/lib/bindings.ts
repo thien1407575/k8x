@@ -524,6 +524,17 @@ export type ClusterDto = {
 	defaultNamespace: string,
 };
 
+/**
+ *  `window.onClusterSwitch` — what picking another cluster in a window that
+ *  is already bound to one does (CS-23, DECISIONS #43). A UI preference only:
+ *  Rust enforces the window binding either way.
+ */
+export type ClusterSwitchPolicy = 
+/**  Open (or focus) a separate window for the other cluster (default). */
+"newWindow" | 
+/**  Rebind this window; tabs of the old cluster stay, marked stale. */
+"keepTabs";
+
 /**  One pod condition. Wire field `type` (not `type_`). */
 export type ConditionInfo = ConditionInfo_Serialize | ConditionInfo_Deserialize;
 
@@ -1985,7 +1996,7 @@ export type ServerVersion = {
 };
 
 /**  The closed set of L1 setting keys (file key = serde name). */
-export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete";
+export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch";
 
 /**  Effective L1 settings (defaults merged with the user file). */
 export type Settings = {
@@ -1996,6 +2007,8 @@ export type Settings = {
 	 *  Force delete is always typed, whatever this says.
 	 */
 	confirmTypedDelete: boolean,
+	/**  CS-23: cluster switch in a bound window (default: new window). */
+	windowOnClusterSwitch: ClusterSwitchPolicy,
 };
 
 /**
@@ -2012,6 +2025,7 @@ export type SettingsPatch_Deserialize = {
 	workbenchTheme?: ThemePreference | null,
 	tableDensity?: Density | null,
 	confirmTypedDelete?: boolean | null,
+	windowOnClusterSwitch?: ClusterSwitchPolicy | null,
 };
 
 /**
@@ -2022,6 +2036,7 @@ export type SettingsPatch_Serialize = {
 	workbenchTheme: ThemePreference | null,
 	tableDensity: Density | null,
 	confirmTypedDelete: boolean | null,
+	windowOnClusterSwitch: ClusterSwitchPolicy | null,
 };
 
 /**  What the UI shows: effective values + which keys come from the file. */

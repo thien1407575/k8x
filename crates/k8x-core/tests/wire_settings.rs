@@ -23,7 +23,12 @@ fn config_changed_carries_touched_keys_and_the_full_snapshot() {
         serde_json::json!({
             "keys": ["table.density"],
             "snapshot": {
-                "values": { "workbenchTheme": "auto", "tableDensity": "compact", "confirmTypedDelete": true },
+                "values": {
+                    "workbenchTheme": "auto",
+                    "tableDensity": "compact",
+                    "confirmTypedDelete": true,
+                    "windowOnClusterSwitch": "newWindow"
+                },
                 "modified": [],
                 "warnings": [],
                 "writable": true

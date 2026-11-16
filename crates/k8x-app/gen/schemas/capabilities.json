@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Main window — minimal permissions (DEV-WORKFLOW §4.3: no shell/fs scope; capabilities are Zone A)","local":true,"windows":["main"],"permissions":["core:default"]}}
+{"default":{"identifier":"default","description":"Main window + Rust-created cluster windows (cw-<n>, CS-23) — minimal permissions (DEV-WORKFLOW §4.3: no shell/fs scope; no window/webview create; capabilities are Zone A)","local":true,"windows":["main","cw-*"],"permissions":["core:default"]}}
