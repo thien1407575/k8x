@@ -1,0 +1,120 @@
+# CS-22 — Tasks
+
+> Routing (design §0): **22-0** Claude Opus (docs, Zone A) + Fable review · **22-1/22-2** Sonnet (or OpenCode for 22-1) ·
+> **22-3 drain** Sonnet, Opus review + `security-reviewer` · **22-4/22-5** OpenCode/Qwen after the design gate (DECISIONS
+> #28) · **22-6** after CS-21 merges. Slices are sequential: 22-1 → 22-2 → 22-3 (backend), then 22-4 → 22-5 (UI).
+> One branch per slice, stacked: `ai/oc/cs-22-1-rollout`, `ai/cc/cs-22-2-ops`, `ai/cc/cs-22-3-drain`,
+> `ai/oc/cs-22-4-ui`, `ai/oc/cs-22-5-drain-ui`. No Zone A **code** anywhere; if a task seems to need
+> `crates/k8x-app/capabilities/*`, `client.rs`, `auth/*`, `justfile` or `zones.toml`, STOP and escalate (Opus + Fable slice).
+> Interfaces, constants, wire shapes and pinned strings in `design.md` are FROZEN. Acceptance tests are READ-ONLY.
+> Escalate after 2 CI failures. Never `git push`, never commit to `main`.
+
+## Before any code
+- [ ] **Design gate (22-4/22-5 only, DECISIONS #28):** designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md`
+      (rollout panel, undo dialog, cordon/uncordon buttons incl. denied/unverified states, **drain dialog mockup**:
+      preview list with dispositions + PDB badge, blocker hints, option checkboxes (re-prepare on toggle), typed phrase,
+      progress list, Cancel, final summary, focus order/return). Claude writes `design-review.md`
+      (`VERDICT: APPROVED` + `Reviewed-Commit`). Backend slices 22-1..22-3 do **not** wait for the gate.
+- [ ] At the gate opening the planner commits `test(cs-22): evolve registry [red]` (design §4.2) and the component /
+      App-wiring acceptance tests (`RolloutPanel`, `NodeActions`, `DrainDialog`, `App.workload.test.tsx`).
+- [ ] Maintainer answers the open questions in `proposal.md` (recommendations are the defaults).
+
+## 22-0 — spec-owner docs (Zone A docs; Claude Opus, Fable review)
+Allowed: `docs/agent/03-security.md` (one line, design §0), `docs/vi/DECISIONS.md` (new decision row after the maintainer
+answers Q1/Q2/Q4, if any answer deviates from the defaults). Nothing else.
+
+## 22-1 — rollout status / history (Zone B)
+Allowed files:
+- `crates/k8x-kube/src/rollout.rs` — stub → implement (design §3.1); private helpers in the same file.
+- `crates/k8x-app/src/workload.rs` (new) — commands `workload_rollout_status`, `workload_rollout_history`.
+- `crates/k8x-app/src/lib.rs` — `mod workload;` + command registration only.
+- `ui/src/lib/bindings.ts` — `just gen-types` output only (never CR-only noise: `git diff --ignore-cr-at-eol`).
+Do NOT edit: `crates/k8x-kube/src/{discovery,manifest}.rs` (reuse `fetch_capped`, `sanitize_capped`).
+Verification: `cargo nextest run -p k8x-kube -E 'binary(rollout)'` → all green · `just check && just guard`.
+
+## 22-2 — undo, cordon / uncordon, `ops_access` (Zone B + 1 Zone C file)
+Allowed files:
+- `crates/k8x-kube/src/mutation.rs` — implement the stubbed `Undo` / `Cordon` / `Uncordon` arms, `supports`,
+  `validate`, `ops_access` (design §3.2/§3.3, D1–D4); add `WireKind` variants + private helpers. **Existing signatures,
+  constants and CS-12 behaviours do not change** (`tests/mutation.rs` stays green untouched).
+- `crates/k8x-kube/src/rollout.rs` — only to share private-to-crate helpers (`pub(crate)`) for the history LIST.
+- `crates/k8x-app/src/workload.rs` — add `workload_ops_access`.
+- `crates/k8x-app/src/mutation.rs` — only the three `action_name` arms already stubbed (logging token).
+- `crates/k8x-app/src/lib.rs` — command registration only.
+- `ui/src/lib/bindings.ts` — `just gen-types` output (adds the 3 `MutationAction` variants — **known drift**: the
+  red commit deliberately did not regenerate it).
+- `ui/src/lib/mutation/mutation.ts` — **only** the exhaustive `switch`es that the new `MutationAction` variants break
+  (`requiredPhrase`, `planSummary`, `blastRadius`, `doneText`; undo/cordon/uncordon ⇒ no phrase, summaries per design
+  §4.1, done text `Undone` / `Cordoned` / `Uncordoned`). No behaviour change for existing actions
+  (`mutation.test.ts` stays green untouched).
+Verification: `cargo nextest run -p k8x-kube -E 'binary(workload_ops) | binary(mutation)'` (all green) ·
+`just ui-check` · `just check && just guard` · `just it "-E 'test(e2e_kind_workload)'"` (kind).
+
+## 22-3 — drain (Zone B)
+Allowed files:
+- `crates/k8x-kube/src/drain.rs` — stub → implement (design §3.4, D6–D10); private helpers in the same file.
+- `crates/k8x-kube/src/mutation.rs` — **additive only**: `pub(crate)` capped sender(s) for the eviction POST / node
+  PATCH and one `WireKind` variant; no change to any existing signature or behaviour.
+- `crates/k8x-app/src/workload.rs` — `node_drain_prepare`, `node_drain_execute` (Channel), `node_drain_cancel`.
+- `crates/k8x-app/src/state.rs` — `pub drains: Arc<k8x_kube::drain::DrainSession>` (+ `Default`) only.
+- `crates/k8x-app/src/lib.rs` — `DrainSession::close_window` next to the CS-12 `stop_window_mutation_confirms` calls
+  (both) + command registration.
+- `crates/k8x-app/src/commands.rs` — `DrainSession::close_cluster` next to the CS-12 `stop_cluster_mutation_confirms`
+  calls only.
+- `ui/src/lib/bindings.ts` — `just gen-types` output only.
+Verification: `cargo nextest run -p k8x-kube -E 'binary(drain)'` (all green) · **run the kind probe**
+`just it "-E 'test(e2e_kind_drain)'"` BEFORE asking for review (design R5) · `just check && just guard`. The kind node is
+never drained by any test.
+Security: `security-reviewer` + Opus review on the diff; MARKER tests prove no server message/annotation leaks.
+
+## 22-4 — UI: rollout panel, undo, cordon / uncordon (Zone C) — after the design gate
+Allowed files:
+- `ui/src/lib/workload/workload.ts` — stub → implement (design §4.1) except `executeDrain` (22-5).
+- `ui/src/components/workload/*` (new): `RolloutPanel.tsx`, `UndoDialog.tsx`, `NodeActions.tsx` + implementer tests
+  `*.test.tsx` (names per approved `ui-ux.md`).
+- `ui/src/components/ResourceTable.tsx` — additive toolbar slot/props only (absent ⇒ unchanged render).
+- `ui/src/components/mutation/MutationDialog.tsx` — only if reusing its shell requires an additive prop.
+- `ui/src/lib/commands/registry.ts` — append `resource.rolloutUndo`, `resource.cordon`, `resource.uncordon`,
+  `resource.drain` LAST (design D12); `ui/src/App.tsx` — handlers + modal wiring only.
+- `ui/src/lib/bindings.ts` — NOT edited by hand.
+Verification: `pnpm -C ui exec vitest run src/lib/workload src/components/workload` · `just ui-check` · `just guard`.
+
+## 22-5 — UI: DrainDialog (Zone C) — after 22-3 and the design gate
+Allowed files: `ui/src/components/workload/DrainDialog.tsx` (+ test), `ui/src/lib/workload/workload.ts`
+(`executeDrain` with the `Channel`, replace hand-written wire types by generated ones), `ui/src/App.tsx` wiring only.
+Verification as 22-4.
+
+## 22-6 — ObjectInspector header (Zone C) — **waits for CS-21 merge**
+Allowed files: the CS-21 ObjectInspector header file(s) (additive slot), `ui/src/App.tsx` wiring. Not started until
+`ai/cc/cs-21-nav-inspector` is merged into `ai/cc/p1-integration`; no CS-22 slice before it depends on CS-21 files.
+
+## Files touched by the planner (this change's red commits)
+- `openspec/changes/cs-22-workload-ops/{proposal,design,tasks}.md`, `openspec/changes/cs-22-workload-ops/specs/workload-ops/spec.md`
+- `crates/k8x-kube/src/{rollout.rs,drain.rs}` (new stubs), `crates/k8x-kube/src/lib.rs` (`pub mod drain; pub mod rollout;`)
+- `crates/k8x-kube/src/mutation.rs` (stub arms for the 3 new `MutationAction` variants + `OpsAccess`/`ops_access` stub)
+- `crates/k8x-app/src/mutation.rs` (3 `action_name` arms so the app still compiles)
+- `crates/k8x-kube/tests/{rollout.rs,workload_ops.rs,drain.rs}` (new acceptance tests)
+- `crates/k8x-kube/tests/support/mod.rs` (additive `Reply::Seq` + `seq_reply`)
+- `ui/src/lib/workload/{workload.ts,workload.test.ts}` (stub + acceptance test)
+
+## Constraints
+- No `unwrap()`/`expect()`/`panic!` in production paths; no `unsafe`; no new dependencies.
+- Never log bodies, tokens, pod specs, annotations, server messages; static/token errors only.
+- Every list/body capped, every request bounded by a timeout (design T7); `fetch_capped` for GETs.
+- Never modify the user's kubeconfig, never take a context/cluster/kubeconfig parameter (DECISIONS #29/#34).
+- Drain: Eviction API only; no `DELETE`, no uncordon, no re-list at execute, no `force` defaults.
+- No keyboard shortcut and no agent path for any new action (`agentAllowed: false`).
+
+## Red status
+Verified on base `5f71a87` + the red commits:
+- `cargo nextest run -p k8x-kube --locked -E 'binary(rollout) | binary(workload_ops) | binary(drain)'` ⇒ 49 run,
+  **43 fail**, 6 pass (3 frozen-surface tests + 3 e2e that skip without `K8X_E2E`).
+- `pnpm -C ui exec vitest run src/lib/workload` ⇒ **10/10 fail**.
+- Total **59 acceptance tests, 53 red** (Rust 49 / UI 10). CS-12 suites untouched.
+
+## Definition of Done (per slice)
+- [ ] Slice's acceptance tests green; `just check` + `just guard` green (+ `just ui-check` for UI slices)
+- [ ] No new `unsafe` / dependencies; existing CS-12 suites untouched and green
+- [ ] Zone B/A diffs reviewed by `security-reviewer` (22-3 mandatory); Zone A docs (22-0) by Fable
+- [ ] PR from template: AI disclosure + Zone + checklist + Evidence (`deferred (pre-demo)` for GUI, DECISIONS #32)
+- [ ] New action ⇒ command ID registered (no default keybinding by design); no new setting
