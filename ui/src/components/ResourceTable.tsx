@@ -95,7 +95,9 @@
  * (as FilterBar's Esc); `rowActionForKey` with a selected row →
  * `resource-row-hint` (role "status") = `notAvailableHint(action)` (no
  * generic describe/YAML IPC exists yet — Q1), cleared by the next handled
- * key or after `ROW_HINT_MS`. Click on a row selects it and focuses the grid.
+ * key or after `ROW_HINT_MS`. With `onRowAction` (CS-21-2a): Enter/y/d call
+ * it instead of the hint; other action keys keep the hint. Click on a row
+ * selects it and focuses the grid (with `onRowAction`: also `"inspect"`).
  * Selection is keyed by `rowKey`, reconciled when rows change
  * (`reconcileSelection`).
  *
@@ -210,6 +212,7 @@ export default function ResourceTable({
   now = Date.now,
   select = null,
   rowActions,
+  onRowAction,
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -489,14 +492,23 @@ export default function ResourceTable({
     if (action === null || selectedRow === undefined) return;
     e.preventDefault();
     clearHint();
+    // CS-21-2a: with `onRowAction`, Enter/y/d reach the caller (inspect /
+    // YAML / describe); every other action key keeps the CS-13a-2 hint.
+    if (onRowAction !== undefined && (action === "inspect" || action === "yaml" || action === "describe")) {
+      onRowAction(action, selectedRow);
+      return;
+    }
     showHint(notAvailableHint(action));
   };
 
-  /** Click a row → select + focus the grid. */
+  /** Click a row → select + focus the grid. CS-21-2a: `onRowAction` also
+   *  opens the inspector for that row (single click, design §21-2a);
+   *  absent prop keeps the CS-13a-2 click-to-select behavior. */
   const onRowClick = (e: MouseEvent<HTMLTableRowElement>, row: TableRow): void => {
     e.preventDefault();
     setSelectedKey(rowKey(row));
     scrollRef.current?.focus();
+    if (onRowAction !== undefined) onRowAction("inspect", row);
   };
 
   // ---- derived view data --------------------------------------------------------
