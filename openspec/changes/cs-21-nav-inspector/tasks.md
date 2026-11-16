@@ -116,3 +116,11 @@ just check                                            # chỉ bắt buộc cho 2
 - Gates: `just check` exit 0 (815 Rust tests passed; bindings regen identical, không commit); `BASE_REF=ai/cc/p1-integration just guard` exit 0 (zoneA=0 zoneB=0, test-integrity OK; chạy 2 lần trước/sau commit [green], changed=41→42). `just it` không yêu cầu cho 21-1.
 - Evidence: `evidence/EVD-cs-21-nav-inspector-3.txt` (red 34/34→green + suite + 2 escalation), `evidence/EVD-cs-21-nav-inspector-4.txt` (check/guard/build + manual check).
 - Commits: `df09e85` `feat(ui): … [green]` (code) + commit docs kèm evidence này. Không sửa test/Zone A/dependency; không push.
+
+### 21-1 chạy tiếp (implementer OpenCode, 2026-11-16 — worktree sạch tại `4d9ea6d`)
+
+- Đối chiếu lại spec: code `df09e85` khớp design.md §21-1 (wiring 1–6, DOM contract, navState in-memory, titlebar chỉ className, ResourceTable chỉ bố cục header) — **không cần sửa code**.
+- **Escalation 1 đo lại lần 2** (ruling SPEC-OWNER): append 11 entry vào `MOCK_DISCOVERY` → **đúng 9 test cũ đỏ** như EVD-3 §D (kinds 4, goto 1, palette.goto 1, CommandPalette.goto 3; file ghim không đổi từ lần đo trước); `demo.test.ts` + `api.discovery.test.ts` vẫn xanh → **revert theo điều kiện dừng của ruling**, không sửa test. Chờ planner quyết định (nới pin / entry point discovery riêng / dedupe demo.ts).
+- **Escalation 2 xác nhận lại**: không có `toggleSideBar` trong `ui/src` (chưa kickoff `[red]`); `registry.goto.test.ts:26` ghim 27, `registry.test.ts:202` ghim id cuối = `workbench.openSettings`; `registry.ts`/`keybindings.ts` FORBIDDEN ở 21-1 → chờ planner kickoff (supersede 27→28 theo proposal Q-toggle).
+- Gates chạy lại mới: acceptance **34/34 xanh**; full suite **1591 xanh / 21 đỏ = đúng đỏ slice khác** (8+9+2+2, đo lại bằng targeted run); `tsc`/`eslint` exit 0; `just check` exit 0 (815 Rust tests, deny ok, bindings regen identical); `BASE_REF=ai/cc/p1-integration just guard` exit 0 (changed=44, zoneA=0 zoneB=0, test-integrity OK); `pnpm -C ui build` exit 0. `just it` không yêu cầu cho 21-1.
+- Evidence: `evidence/EVD-cs-21-nav-inspector-5.txt`. Checkbox step/DoD giữ chưa tick vì còn 2 escalation + maintainer web-demo review (manual). Không commit code mới; không push.
