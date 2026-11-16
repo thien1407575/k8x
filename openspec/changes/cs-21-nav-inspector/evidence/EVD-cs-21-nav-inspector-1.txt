@@ -1,0 +1,297 @@
+EVD-cs-21-nav-inspector-1 — CS-21-0 demo fixtures: TDD red→green + UI gates
+Branch: ai/cc/cs-21-nav-inspector · Worktree: cs-21 · Date: 2026-11-16
+Acceptance: ui/src/lib/mock/demo.test.ts (10 tests, READ-ONLY; planner [red] commit b4e7e2e)
+Design gate: design-review.md VERDICT: APPROVED (Reviewed-Commit e9d2754)
+Implementation: demo.ts bodies + 10 new ui/src/lib/mock/demo*.ts fixture files;
+mock branches of api.ts (listResourceTable) and manifest.ts (viewManifest) wired.
+No acceptance/old test edited. No new dependency. Zone C only.
+
+=== A. RED baseline (before implementation) — pnpm -C ui exec vitest run src/lib/mock ===
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/tutat/workspace/k8x-wt/cs-21/ui[39m
+
+ [31m❯[39m src/lib/mock/demo.test.ts [2m([22m[2m10 tests[22m[2m | [22m[31m10 failed[39m[2m)[22m[32m 165[2mms[22m[39m
+[31m   [31m×[31m demo discovery[2m > [22mserves every DEMO_GVRS kind as listable and spans all required groups[39m[32m 160[2mms[22m[39m
+[31m     → CS-21-0 stub: demoDiscovery not implemented[39m
+[31m   [31m×[31m demo discovery[2m > [22mis deterministic[39m[32m 1[2mms[22m[39m
+[31m     → CS-21-0 stub: demoDiscovery not implemented[39m
+[31m   [31m×[31m demo tables[2m > [22mevery DEMO_GVRS kind has a well-formed table[39m[32m 1[2mms[22m[39m
+[31m     → CS-21-0 stub: demoDiscovery not implemented[39m
+[31m   [31m×[31m demo tables[2m > [22munknown gvr -> null; deterministic[39m[32m 0[2mms[22m[39m
+[31m     → CS-21-0 stub: demoTable not implemented[39m
+[31m   [31m×[31m demo manifests[2m > [22mevery table row has a YAML manifest of the right kind[39m[32m 1[2mms[22m[39m
+[31m     → CS-21-0 stub: demoDiscovery not implemented[39m
+[31m   [31m×[31m demo manifests[2m > [22mSecrets are masked exactly like the backend (<masked>, not editable, no raw value)[39m[32m 0[2mms[22m[39m
+[31m     → CS-21-0 stub: demoTable not implemented[39m
+[31m   [31m×[31m demo manifests[2m > [22mnon-secret manifests are not masked[39m[32m 0[2mms[22m[39m
+[31m     → CS-21-0 stub: demoTable not implemented[39m
+[31m   [31m×[31m demo manifests[2m > [22man object that is not a demo row -> null[39m[32m 1[2mms[22m[39m
+[31m     → CS-21-0 stub: demoManifest not implemented[39m
+[31m   [31m×[31m demo events[2m > [22mmixes Normal and Warning, newest first, valid counts[39m[32m 0[2mms[22m[39m
+[31m     → CS-21-0 stub: demoDiscovery not implemented[39m
+[31m   [31m×[31m demo data is obviously fake[2m > [22mcontains no real-looking hosts, IPs or credentials[39m[32m 1[2mms[22m[39m
+[31m     → CS-21-0 stub: demoTable not implemented[39m
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 10 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/lib/mock/demo.test.ts[2m > [22mdemo discovery[2m > [22mserves every DEMO_GVRS kind as listable and spans all required groups
+[31m[1mError[22m: CS-21-0 stub: demoDiscovery not implemented[39m
+[36m [2m❯[22m demoDiscovery src/lib/mock/demo.ts:[2m44:9[22m[39m
+    [90m 42| [39m *  storage.k8s.io/cert-manager.io. */[39m
+    [90m 43| [39m[35mexport[39m [35mfunction[39m [34mdemoDiscovery[39m()[33m:[39m [33mClusterDiscovery[39m {
+    [90m 44| [39m  [35mthrow[39m [35mnew[39m [33mError[39m([32m"CS-21-0 stub: demoDiscovery not implemented"[39m)[33m;[39m
+    [90m   | [39m        [31m^[39m
+    [90m 45| [39m}
+    [90m 46| [39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m28:34[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/10]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/lib/mock/demo.test.ts[2m > [22mdemo discovery[2m > [22mis deterministic
+[31m[1mError[22m: CS-21-0 stub: demoDiscovery not implemented[39m
+[36m [2m❯[22m demoDiscovery src/lib/mock/demo.ts:[2m44:9[22m[39m
+    [90m 42| [39m *  storage.k8s.io/cert-manager.io. */[39m
+    [90m 43| [39m[35mexport[39m [35mfunction[39m [34mdemoDiscovery[39m()[33m:[39m [33mClusterDiscovery[39m {
+    [90m 44| [39m  [35mthrow[39m [35mnew[39m [33mError[39m([32m"CS-21-0 stub: demoDiscovery not implemented"[39m)[33m;[39m
+    [90m   | [39m        [31m^[39m
+    [90m 45| [39m}
+    [90m 46| [39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m35:12[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/10]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/lib/mock/demo.test.ts[2m > [22mdemo tables[2m > [22mevery DEMO_GVRS kind has a well-formed table
+[31m[1mError[22m: CS-21-0 stub: demoDiscovery not implemented[39m
+[36m [2m❯[22m demoDiscovery src/lib/mock/demo.ts:[2m44:9[22m[39m
+    [90m 42| [39m *  storage.k8s.io/cert-manager.io. */[39m
+    [90m 43| [39m[35mexport[39m [35mfunction[39m [34mdemoDiscovery[39m()[33m:[39m [33mClusterDiscovery[39m {
+    [90m 44| [39m  [35mthrow[39m [35mnew[39m [33mError[39m([32m"CS-21-0 stub: demoDiscovery not implemented"[39m)[33m;[39m
+    [90m   | [39m        [31m^[39m
+    [90m 45| [39m}
+    [90m 46| [39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m41:34[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/10]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/lib/mock/demo.test.ts[2m > [22mdemo tables[2m > [22munknown gvr -> null; deterministic
+[31m[1mError[22m: CS-21-0 stub: demoTable not implemented[39m
+[36m [2m❯[22m demoTable src/lib/mock/demo.ts:[2m52:9[22m[39m
+    [90m 50| [39mexport function demoTable(_gvr: string): { columns: TableColumn[]; row…
+    [90m 51| [39m  [35mvoid[39m [_gvr][33m;[39m
+    [90m 52| [39m  [35mthrow[39m [35mnew[39m [33mError[39m([32m"CS-21-0 stub: demoTable not implemented"[39m)[33m;[39m
+    [90m   | [39m        [31m^[39m
+    [90m 53| [39m}
+    [90m 54| [39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m64:12[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/10]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/lib/mock/demo.test.ts[2m > [22mdemo manifests[2m > [22mevery table row has a YAML manifest of the right kind
+[31m[1mError[22m: CS-21-0 stub: demoDiscovery not implemented[39m
+[36m [2m❯[22m demoDiscovery src/lib/mock/demo.ts:[2m44:9[22m[39m
+    [90m 42| [39m *  storage.k8s.io/cert-manager.io. */[39m
+    [90m 43| [39m[35mexport[39m [35mfunction[39m [34mdemoDiscovery[39m()[33m:[39m [33mClusterDiscovery[39m {
+    [90m 44| [39m  [35mthrow[39m [35mnew[39m [33mError[39m([32m"CS-21-0 stub: demoDiscovery not implemented"[39m)[33m;[39m
+    [90m   | [39m        [31m^[39m
+    [90m 45| [39m}
+    [90m 46| [39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m71:34[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/10]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/lib/mock/demo.test.ts[2m > [22mdemo manifests[2m > [22mSecrets are masked exactly like the backend (<masked>, not editable, no raw value)
+[31m[1mError[22m: CS-21-0 stub: demoTable not implemented[39m
+[36m [2m❯[22m demoTable src/lib/mock/demo.ts:[2m52:9[22m[39m
+    [90m 50| [39mexport function demoTable(_gvr: string): { columns: TableColumn[]; row…
+    [90m 51| [39m  [35mvoid[39m [_gvr][33m;[39m
+    [90m 52| [39m  [35mthrow[39m [35mnew[39m [33mError[39m([32m"CS-21-0 stub: demoTable not implemented"[39m)[33m;[39m
+    [90m   | [39m        [31m^[39m
+    [90m 53| [39m}
+    [90m 54| [39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m86:15[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/10]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/lib/mock/demo.test.ts[2m > [22mdemo manifests[2m > [22mnon-secret manifests are not masked
+[31m[1mError[22m: CS-21-0 stub: demoTable not implemented[39m
+[36m [2m❯[22m demoTable src/lib/mock/demo.ts:[2m52:9[22m[39m
+    [90m 50| [39mexport function demoTable(_gvr: string): { columns: TableColumn[]; row…
+    [90m 51| [39m  [35mvoid[39m [_gvr][33m;[39m
+    [90m 52| [39m  [35mthrow[39m [35mnew[39m [33mError[39m([32m"CS-21-0 stub: demoTable not implemented"[39m)[33m;[39m
+    [90m   | [39m        [31m^[39m
+    [90m 53| [39m}
+    [90m 54| [39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m102:15[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/10]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/lib/mock/demo.test.ts[2m > [22mdemo manifests[2m > [22man object that is not a demo row -> null
+[31m[1mError[22m: CS-21-0 stub: demoManifest not implemented[39m
+[36m [2m❯[22m demoManifest src/lib/mock/demo.ts:[2m60:9[22m[39m
+    [90m 58| [39m[35mexport[39m [35mfunction[39m [34mdemoManifest[39m(_ref[33m:[39m [33mResourceRef[39m)[33m:[39m [33mManifestView[39m [33m|[39m [35mnull[39m {
+    [90m 59| [39m  [35mvoid[39m [_ref][33m;[39m
+    [90m 60| [39m  [35mthrow[39m [35mnew[39m [33mError[39m([32m"CS-21-0 stub: demoManifest not implemented"[39m)[33m;[39m
+    [90m   | [39m        [31m^[39m
+    [90m 61| [39m}
+    [90m 62| [39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m109:12[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/10]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/lib/mock/demo.test.ts[2m > [22mdemo events[2m > [22mmixes Normal and Warning, newest first, valid counts
+[31m[1mError[22m: CS-21-0 stub: demoDiscovery not implemented[39m
+[36m [2m❯[22m demoDiscovery src/lib/mock/demo.ts:[2m44:9[22m[39m
+    [90m 42| [39m *  storage.k8s.io/cert-manager.io. */[39m
+    [90m 43| [39m[35mexport[39m [35mfunction[39m [34mdemoDiscovery[39m()[33m:[39m [33mClusterDiscovery[39m {
+    [90m 44| [39m  [35mthrow[39m [35mnew[39m [33mError[39m([32m"CS-21-0 stub: demoDiscovery not implemented"[39m)[33m;[39m
+    [90m   | [39m        [31m^[39m
+    [90m 45| [39m}
+    [90m 46| [39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m117:35[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/10]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/lib/mock/demo.test.ts[2m > [22mdemo data is obviously fake[2m > [22mcontains no real-looking hosts, IPs or credentials
+[31m[1mError[22m: CS-21-0 stub: demoTable not implemented[39m
+[36m [2m❯[22m demoTable src/lib/mock/demo.ts:[2m52:9[22m[39m
+    [90m 50| [39mexport function demoTable(_gvr: string): { columns: TableColumn[]; row…
+    [90m 51| [39m  [35mvoid[39m [_gvr][33m;[39m
+    [90m 52| [39m  [35mthrow[39m [35mnew[39m [33mError[39m([32m"CS-21-0 stub: demoTable not implemented"[39m)[33m;[39m
+    [90m   | [39m        [31m^[39m
+    [90m 53| [39m}
+    [90m 54| [39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m139:19[22m[39m
+[90m [2m❯[22m src/lib/mock/demo.test.ts:[2m138:17[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/10]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m10 failed[39m[22m[90m (10)[39m
+[2m   Start at [22m 11:53:54
+[2m   Duration [22m 2.71s[2m (transform 165ms, setup 471ms, collect 53ms, tests 165ms, environment 1.23s, prepare 311ms)[22m
+
+vitest exit=1
+
+=== B. GREEN — acceptance + every old test touched by the mock wiring (no test edits) ===
+$ pnpm -C ui exec vitest run src/lib/mock src/lib/api.discovery.test.ts src/lib/manifest \
+    src/App.goto.test.tsx src/App.resources.test.tsx src/App.palette.test.tsx \
+    src/components/mutation/AppWiring.test.tsx
+
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-21/ui
+
+ ✓ src/lib/api.discovery.test.ts (10 tests) 25ms
+ ✓ src/lib/manifest/manifest.test.ts (7 tests) 32ms
+ ✓ src/lib/mock/demo.test.ts (10 tests) 359ms
+stderr | src/App.goto.test.tsx
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\browser\not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\living\nodes\HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\living\generated\HTMLCanvasElement.js:131:58)
+    at C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\common\Color.ts:127:24
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\common\Color.ts:118:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32)
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\browser\renderer\dom\DomRendererRowFactory.ts:11:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32)
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\browser\renderer\dom\DomRenderer.ts:6:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32) undefined
+
+stderr | src/components/mutation/AppWiring.test.tsx
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\browser\not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\living\nodes\HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\living\generated\HTMLCanvasElement.js:131:58)
+    at C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\common\Color.ts:127:24
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\common\Color.ts:118:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32)
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\browser\renderer\dom\DomRendererRowFactory.ts:11:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32)
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\browser\renderer\dom\DomRenderer.ts:6:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32) undefined
+
+stderr | src/App.palette.test.tsx
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\browser\not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\living\nodes\HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\living\generated\HTMLCanvasElement.js:131:58)
+    at C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\common\Color.ts:127:24
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\common\Color.ts:118:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32)
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\browser\renderer\dom\DomRendererRowFactory.ts:11:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32)
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\browser\renderer\dom\DomRenderer.ts:6:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32) undefined
+
+stderr | src/App.resources.test.tsx
+Error: Not implemented: HTMLCanvasElement.prototype.getContext (without installing the canvas npm package)
+    at module.exports (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\browser\not-implemented.js:9:17)
+    at HTMLCanvasElementImpl.getContext (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\living\nodes\HTMLCanvasElement-impl.js:42:5)
+    at HTMLCanvasElement.getContext (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\jsdom@26.1.0_supports-color@7.2.0\node_modules\jsdom\lib\jsdom\living\generated\HTMLCanvasElement.js:131:58)
+    at C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\common\Color.ts:127:24
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\common\Color.ts:118:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32)
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\browser\renderer\dom\DomRendererRowFactory.ts:11:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32)
+    at Object.call (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\src\browser\renderer\dom\DomRenderer.ts:6:1)
+    at i (C:\Users\tutat\workspace\k8x-wt\build\ui\node_modules\.pnpm\@xterm+xterm@6.0.0\node_modules\@xterm\xterm\lib\webpack:\@xterm\xterm\webpack\bootstrap:19:32) undefined
+
+ ✓ src/App.resources.test.tsx (4 tests) 1351ms
+   ✓ App — resources activity (CS-13a-2) > :deploy shows the generic table for the pinned namespace  550ms
+   ✓ App — resources activity (CS-13a-2) > Ctrl+P → a cluster-scoped kind opens with all namespaces and no Namespace column  341ms
+ ✓ src/components/mutation/AppWiring.test.tsx (5 tests) 1581ms
+   ✓ App — mutation wiring (CS-12-2 implementer, DoD a/b/c) > (a) a selected deployments row offers Delete…/Scale…/Restart…; a daemonset row offers no Scale…  595ms
+ ✓ src/App.palette.test.tsx (18 tests) 2400ms
+   ✓ App — command palette (CS-16a) > Ctrl+Shift+P opens the palette in command mode; Escape closes it and restores focus  432ms
+ ✓ src/App.goto.test.tsx (13 tests) 3170ms
+   ✓ App — go-to object (Ctrl+P, UXR-26/27) > a name finds objects across kinds: pods from the watch cache, other kinds from ONE Table page each  618ms
+   ✓ App — go-to object (Ctrl+P, UXR-26/27) > Enter on a non-pod hit opens its table with the row selected and focused  498ms
+   ✓ App — recent + pinned (in-session, per cluster) > opened objects show first on an empty palette; Ctrl+Enter pins; another cluster sees none  316ms
+
+ Test Files  7 passed (7)
+      Tests  67 passed (67)
+   Start at  12:17:51
+   Duration  94.75s (transform 30.65s, setup 224.08s, collect 107.88s, tests 8.92s, environment 169.10s, prepare 4.66s)
+
+vitest exit=0
+
+=== C. Full UI suite — pnpm -C ui exec vitest run (3 consecutive runs, stable) ===
+      4  FAIL  src/App.nav.test.tsx
+      9  FAIL  src/components/inspector/ObjectInspector.test.tsx
+      2  FAIL  src/components/PodsTable.click.test.tsx
+      2  FAIL  src/components/ResourceTable.rowaction.test.tsx
+      9  FAIL  src/components/shell/Sidebar.test.tsx
+      8  FAIL  src/lib/inspect/object.test.ts
+      9  FAIL  src/lib/nav/navState.test.ts
+     12  FAIL  src/lib/nav/tree.test.ts
+      Tests  55 failed | 1557 passed (1612)
+   Start at  12:12:33
+   Duration  120.50s (transform 18.90s, setup 262.67s, collect 88.00s, tests 128.42s, environment 659.74s, prepare 61.76s)
+
+
+All 55 failures are EXACTLY the other-slice acceptance reds from the planner's
+[red] table in tasks.md (tree 12 + navState 9 + Sidebar 9 + App.nav 4 + object 8
++ ObjectInspector 9 + PodsTable.click 2 + ResourceTable.rowaction 2 = 55).
+Failure causes: "CS-21-1 stub"/"CS-21-2a stub" throws; jsdom canvas not
+implemented (Sidebar/ObjectInspector stubs); openOnClick/onRowAction props not
+yet implemented (slice 21-2a). They stay red until slices 21-1/21-2 land.
+Zero failures in any pre-CS-21 test; demo.test.ts 10/10 green (section B).
+
+=== D. just ui-check — tsc + eslint steps ===
+$ pnpm -C ui exec tsc --noEmit
+TSC_EXIT=0
+$ pnpm -C ui lint   (eslint .)
+LINT_EXIT=0
+(vitest step of ui-check = full suite in section C; other-slice reds expected.)
+
+=== E. Escalation to planner — design.md §21-0 old-test conflict clause ===
+Clause: "Nếu một test cũ xung đột ⇒ dừng, escalate planner (không sửa test)".
+discoverResources mock branch was NOT wired to demoDiscovery(): the old test
+api.discovery.test.ts pins `expect(a).toEqual(MOCK_DISCOVERY)` verbatim, so even
+a pure superset breaks it. Per the clause the branch is left unchanged (an
+explanatory comment was added in api.ts); no test was edited. The two
+non-conflicting wiring points were completed: listResourceTable mock uses
+demoDiscovery() for listability + demoTable() for rows; viewManifest mock keeps
+the CS-09 pod JSON fixture and serves demoManifest() for every other GVR
+(unknown ref → 404 IpcError). Planner decision needed before 21-1: the sidebar
+tree needs the demo superset from discoverResources (or a new entry point),
+which requires relaxing the old pin or a design amendment.

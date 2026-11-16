@@ -92,3 +92,13 @@ just check                                            # chỉ bắt buộc cho 2
 | `ui/src/components/inspector/ObjectInspector.test.tsx` | 9 | **đỏ 9** |
 | `ui/src/components/PodsTable.click.test.tsx` | 5 | **đỏ 2** (click mở; click đổi đích); xanh 3 (nút Logs không mở; mặc định chỉ chọn; ↑↓ không mở + Enter mở) |
 | `ui/src/components/ResourceTable.rowaction.test.tsx` | 4 | **đỏ 2** (click mở; Enter/y/d); xanh 2 (phím khác vẫn hint; không prop = cũ) |
+
+## Trạng thái 21-0 (implementer OpenCode, 2026-11-16 — worktree `cs-21`)
+
+- **21-0.1** Design gate: APPROVED sẵn (commit `843a8fa`, Reviewed-Commit `e9d2754`).
+- **21-0.2 XONG**: thân `demo.ts` (chữ ký + `DEMO_GVRS` giữ nguyên) + 10 file dữ liệu `ui/src/lib/mock/demo*.ts` mới. `vitest run src/lib/mock` **10/10 xanh** (đỏ 10 ở `b4e7e2e`); superset đúng luật ghim (certs/nodes/deployments/configmaps giữ nguyên hàng/cột; pods từ `MOCK_PODS`); YAML tự viết, không dependency; Secret luôn `<masked>`; IP `10.0.x.x`, host `example.com/.svc/.local`; timestamp từ `DEMO_ANCHOR` cố định.
+- **21-0.3 XONG (1 ngoại lệ escalate)**: nhánh mock `listResourceTable` (api.ts) dùng `demoDiscovery()` + `demoTable()`; nhánh mock `viewManifest` (manifest.ts) giữ JSON pod CS-09, GVR khác → `demoManifest()` (lạ → 404). **`discoverResources` KHÔNG nối superset**: `api.discovery.test.ts` ghim `toEqual(MOCK_DISCOVERY)` tuyệt đối ⇒ xung đột test cũ theo design.md §21-0 ("dừng, escalate planner, không sửa test") — nhánh giữ nguyên + comment giải thích; **planner quyết định trước 21-1** (sidebar cần superset). `tsc` + `eslint` exit 0; toàn suite: **1557 xanh / 55 đỏ = đúng bảng đỏ slice khác ở trên** (không test cũ nào đỏ).
+- **21-0.4 CHỜ**: `pnpm -C ui build` exit 0; `pnpm -C ui preview` + maintainer duyệt bằng mắt = **manual check needed** (agent không tự duyệt được). Chưa merge.
+- Gates: `just check` exit 0 (815 Rust tests passed; bindings regen identical, không commit); `BASE_REF=ai/cc/p1-integration just guard` exit 0 (zoneA=0 zoneB=0, test-integrity OK). `just it` không yêu cầu cho 21-0.
+- Evidence: `evidence/EVD-cs-21-nav-inspector-1.txt` (red→green + suite + escalation), `evidence/EVD-cs-21-nav-inspector-2.txt` (check/guard/build + manual check).
+- Commits: `7cc935f` `feat(ui): … [green]` (code) + commit docs kèm evidence này. Không sửa test/Zone A/dependency; không push.
