@@ -22,15 +22,32 @@
  * - `ObjectEvents` is ALWAYS mounted below (a failing/too-large view never
  *   hides or blocks events).
  *
- * Scope (OQ-f ruling): the pinned surface only — kind sections, Controlled
- * By, Annotations/Finalizers rows and the CRD spec/status tree are 21-2d.
- * Every cluster string is sanitized + capped by `parseObjectView` and
- * rendered as a React text node (no raw HTML, no auto-link).
+ * CS-21-2d (ui-ux §5.2, OQ-f..n rulings) adds, in document order:
+ * - Metadata rows after Labels: Annotations (first 2 chips
+ *   `object-body-annotation` + `object-body-annotations-more` "+N more",
+ *   `kubectl.kubernetes.io/last-applied-configuration` excluded, em dash when
+ *   none), Finalizers (`object-body-finalizer` chips or em dash), Controlled
+ *   By (the CONTROLLER owner only: `object-body-controlledby` button when
+ *   `resolveOwner` serves the kind AND `onShowResource` is given — click =>
+ *   `onShowResource({gvr, namespace, select})`, namespace = the child's or
+ *   "*" for a cluster-scoped owner; else `object-body-controlledby-text`
+ *   plain text; row absent without a controller owner), and a CLOSED
+ *   `object-body-ids` `<details>` holding `object-body-uid` (UID only — the
+ *   backend strips resourceVersion/managedFields, OQ-m);
+ * - kind sections `object-body-section-<id>` between Overview and JSON
+ *   (chips `object-body-chip`, `object-body-section-notice`);
+ * - generic kinds: `object-body-conditions` chips + `object-body-tree-spec` /
+ *   `object-body-tree-status` (`object-body-tree-node` per node, native
+ *   `details` first level open — OQ-n; `object-body-tree-more` "… N more").
+ * Every cluster string is sanitized + capped by `parseObjectView` /
+ * `objectSections` and rendered as a React text node (no raw HTML, no
+ * auto-link, no untrusted text in attributes).
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ObjectView } from "../../../lib/api";
 import type { ResourceRef } from "../../../lib/bindings";
 import { ageText } from "../../../lib/inspect/events";
+import type { TreeNode, TreeResult } from "../../../lib/inspect/objectSections";
 import { parseObjectView, type ParsedObjectView } from "../../../lib/inspect/objectView";
 import Icon from "../../icons/Icon";
 import ObjectEvents, { type LoadObjectEvents } from "./ObjectEvents";
@@ -91,7 +108,55 @@ function MetaRow({
   );
 }
 
-export default function ObjectBody({ clusterId, target, loadView, loadEvents }: ObjectBodyProps) {
+/** Excluded from the Annotations row (OQ-m: not shown elsewhere in 21-2d). */
+const LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration";
+
+/** Shared chip look (ui-ux §5.2: mono text-xs on panel with border). */
+const CHIP_CLASS = "mono max-w-full truncate rounded border border-border bg-panel px-1.5 py-0.5 text-xs text-fg";
+
+/** One tree level: leaves are `key | value` rows; branches are native
+ *  `details` (first level open, nested closed — OQ-n). EVERY node element
+ *  carries `object-body-tree-node`; values are text nodes only. */
+function TreeNodes({ nodes, depth }: { nodes: readonly TreeNode[]; depth: number }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      {nodes.map((n, i) =>
+        n.kind === "leaf" ? (
+          <div key={`${n.key}-${i}`} data-testid="object-body-tree-node" className="flex gap-2">
+            <span className="mono shrink-0 text-muted">{n.key}</span>
+            <span className="mono min-w-0 break-all text-fg">{n.value}</span>
+          </div>
+        ) : (
+          <details key={`${n.key}-${i}`} data-testid="object-body-tree-node" open={depth === 0}>
+            <summary className="mono cursor-pointer text-muted">
+              {n.key} {n.kind === "array" ? `[${n.count ?? 0}]` : `{${n.count ?? 0}}`}
+            </summary>
+            <div className="pl-3">
+              {n.children !== undefined && n.children.length > 0 && <TreeNodes nodes={n.children} depth={depth + 1} />}
+            </div>
+          </details>
+        ),
+      )}
+    </div>
+  );
+}
+
+/** A spec/status tree section (generic kinds only). */
+function TreeSection({ title, testId, tree }: { title: string; testId: string; tree: TreeResult }) {
+  return (
+    <div data-testid={testId} className="border-b border-border px-3 py-2 text-xs">
+      <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">{title}</h3>
+      <TreeNodes nodes={tree.nodes} depth={0} />
+      {tree.more > 0 && (
+        <p data-testid="object-body-tree-more" className="pt-1 text-muted">
+          … {tree.more} more
+        </p>
+      )}
+    </div>
+  );
+}
+
+export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource }: ObjectBodyProps) {
   const { group, version, resource, namespace, name } = target;
   // Value identity: a new object with the same fields is the SAME target.
   const key = JSON.stringify([clusterId, group, version, resource, namespace, name]);
@@ -167,7 +232,7 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents }: 
         role="alert"
         className="m-3 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs text-err"
       >
-        The object response could not be read. Open the YAML tab to view it.
+        The object response could not be read. Open YAML to view it.
       </div>
     );
   } else if (current.parsed.state === "tooLarge") {
@@ -177,13 +242,20 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents }: 
         role="status"
         className="m-3 rounded border border-border bg-panel px-3 py-3 text-xs text-muted"
       >
-        This object is too large to display here. Open the YAML tab to view it.
+        This object is too large to display here. Open YAML to view it.
       </div>
     );
   } else {
-    const { meta, masked, jsonText } = current.parsed;
+    const { meta, masked, jsonText, sections, generic } = current.parsed;
     const shownLabels = meta.labels.slice(0, 3);
     const moreLabels = meta.labels.length - shownLabels.length;
+    const annotations = meta.annotations.filter((a) => a.key !== LAST_APPLIED);
+    const shownAnnotations = annotations.slice(0, 2);
+    const moreAnnotations = annotations.length - shownAnnotations.length;
+    // Controlled By: the CONTROLLER owner only (ui-ux §5.2 item 8).
+    const controller = meta.ownerReferences.find((o) => o.controller);
+    const controllerGvr =
+      controller !== undefined ? (resolveOwner?.(controller.apiVersion, controller.kind) ?? null) : null;
     body = (
       <>
         <div data-testid="object-body-overview" className="border-b border-border px-3 py-2 text-xs">
@@ -212,7 +284,115 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents }: 
               )}
             </span>
           </div>
+          {/* CS-21-2d: Annotations — first 2 chips, last-applied excluded. */}
+          <div className="flex gap-2 py-0.5">
+            <span className="w-28 shrink-0 text-muted">Annotations</span>
+            <span data-testid="object-body-annotations" className="flex min-w-0 flex-wrap items-center gap-1">
+              {annotations.length === 0 && <span className="text-fg">—</span>}
+              {shownAnnotations.map((a, i) => (
+                <span key={`${a.key}-${i}`} data-testid="object-body-annotation" className={CHIP_CLASS}>
+                  {a.key}={a.value}
+                </span>
+              ))}
+              {moreAnnotations > 0 && (
+                <span data-testid="object-body-annotations-more" className="text-muted">
+                  +{moreAnnotations} more
+                </span>
+              )}
+            </span>
+          </div>
+          {/* CS-21-2d: Finalizers — chips or em dash. */}
+          <div className="flex gap-2 py-0.5">
+            <span className="w-28 shrink-0 text-muted">Finalizers</span>
+            <span data-testid="object-body-finalizers" className="flex min-w-0 flex-wrap items-center gap-1">
+              {meta.finalizers.length === 0 && <span className="text-fg">—</span>}
+              {meta.finalizers.map((f, i) => (
+                <span key={`${f}-${i}`} data-testid="object-body-finalizer" className={CHIP_CLASS}>
+                  {f}
+                </span>
+              ))}
+            </span>
+          </div>
+          {/* CS-21-2d: Controlled By — button when the owner kind is served
+              (click => registry view.showResource via onShowResource), plain
+              text otherwise; absent without a controller owner. */}
+          {controller !== undefined && (
+            <div className="flex gap-2 py-0.5">
+              <span className="w-28 shrink-0 text-muted">Controlled By</span>
+              {controllerGvr !== null && onShowResource !== undefined ? (
+                <button
+                  type="button"
+                  data-testid="object-body-controlledby"
+                  onClick={() =>
+                    onShowResource({
+                      gvr: controllerGvr.gvr,
+                      namespace: controllerGvr.namespaced ? (meta.namespace ?? "*") : "*",
+                      select: controller.name,
+                    })
+                  }
+                  className="mono min-w-0 break-all text-left text-accent hover:underline"
+                >
+                  {controller.kind} {controller.name}
+                </button>
+              ) : (
+                <span data-testid="object-body-controlledby-text" className="mono min-w-0 break-all text-fg">
+                  {controller.kind} {controller.name}
+                </span>
+              )}
+            </div>
+          )}
+          {/* CS-21-2d: UID fold — closed by default; UID only (OQ-m: the
+              backend strips resourceVersion/managedFields). */}
+          {meta.uid !== null && (
+            <details data-testid="object-body-ids" className="py-0.5">
+              <summary className="cursor-pointer text-muted">IDs</summary>
+              <MetaRow label="UID" testId="object-body-uid" value={meta.uid} />
+            </details>
+          )}
         </div>
+        {/* CS-21-2d: kind sections between Overview and JSON. */}
+        {sections.map((s) => (
+          <div key={s.id} data-testid={`object-body-section-${s.id}`} className="border-b border-border px-3 py-2 text-xs">
+            <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">{s.title}</h3>
+            {s.rows.map((r, i) =>
+              r.chips !== undefined ? (
+                <div key={`${r.label}-${i}`} className="flex gap-2 py-0.5">
+                  <span className="w-28 shrink-0 text-muted">{r.label}</span>
+                  <span className="flex min-w-0 flex-wrap items-center gap-1">
+                    {r.chips.length === 0 && <span className="text-fg">—</span>}
+                    {r.chips.map((c, j) => (
+                      <span key={`${c}-${j}`} data-testid="object-body-chip" className={CHIP_CLASS}>
+                        {c}
+                      </span>
+                    ))}
+                  </span>
+                </div>
+              ) : (
+                <MetaRow key={`${r.label}-${i}`} label={r.label} value={r.value ?? "—"} />
+              ),
+            )}
+            {s.notice !== undefined && (
+              <p data-testid="object-body-section-notice" className="pt-1 text-muted">
+                {s.notice}
+              </p>
+            )}
+          </div>
+        ))}
+        {/* CS-21-2d: generic kinds — conditions chips + spec/status trees. */}
+        {generic.conditions.length > 0 && (
+          <div className="border-b border-border px-3 py-2 text-xs">
+            <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">Conditions</h3>
+            <span data-testid="object-body-conditions" className="flex min-w-0 flex-wrap items-center gap-1">
+              {generic.conditions.map((c, i) => (
+                <span key={`${c}-${i}`} data-testid="object-body-chip" className={CHIP_CLASS}>
+                  {c}
+                </span>
+              ))}
+            </span>
+          </div>
+        )}
+        {generic.spec !== null && <TreeSection title="Spec" testId="object-body-tree-spec" tree={generic.spec} />}
+        {generic.status !== null && <TreeSection title="Status" testId="object-body-tree-status" tree={generic.status} />}
         {masked && (
           <p data-testid="object-body-masked" className="border-b border-border px-3 py-2 text-xs text-muted">
             Secret values are hidden
