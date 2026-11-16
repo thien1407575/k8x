@@ -225,7 +225,12 @@ describe("App — mutation wiring (CS-12-2 implementer, DoD a/b/c)", () => {
     expect(within(dsView).getByTestId("resource-action-restart").textContent).toBe("Restart…");
 
     // The RBAC preflight ran for the WINDOW's cluster with each row's target.
-    expect(fake.access).toEqual([
+    // evolved by cs-21 (planner edit): a row click now also opens the generic
+    // inspector, whose toolbar (ResourceActions, by design) re-checks the SAME
+    // target once per instance — each target appears 1..2 times, order-agnostic.
+    const keyOf = (a: unknown) => JSON.stringify(a);
+    const uniq = [...new Set(fake.access.map(keyOf))];
+    expect(uniq.map((k) => JSON.parse(k))).toEqual([
       {
         clusterId: "prod-eu-west",
         target: { group: "apps", version: "v1", resource: "deployments", namespace: "checkout", name: "checkout-api" },
@@ -235,6 +240,11 @@ describe("App — mutation wiring (CS-12-2 implementer, DoD a/b/c)", () => {
         target: { group: "apps", version: "v1", resource: "daemonsets", namespace: "checkout", name: "node-agent" },
       },
     ]);
+    for (const k of uniq) {
+      const n = fake.access.filter((a) => keyOf(a) === k).length;
+      expect(n).toBeGreaterThanOrEqual(1);
+      expect(n).toBeLessThanOrEqual(2);
+    }
     expect(fake.prepares).toEqual([]);
     expect(fake.executes).toEqual([]);
   });

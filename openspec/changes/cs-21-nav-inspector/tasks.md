@@ -46,7 +46,7 @@ Acceptance tests đang đỏ (commit `[red]` trên `ai/cc/cs-21-nav-inspector`):
 - [x] 0. Planner: spec + acceptance tests `[red]` + stub (commit này)
 - [ ] 21-0.1 Design gate (`feature.md`/`ui-ux.md` → `design-review.md` APPROVED) → 21-0.2 `demo.ts` + dữ liệu → `vitest run src/lib/mock` xanh → 21-0.3 nối nhánh mock `api.ts`/`manifest.ts` → `just ui-check` → 21-0.4 **web demo: `pnpm -C ui build` + `pnpm -C ui preview`, maintainer review** → merge
 - [ ] 21-1.1 Design gate → 21-1.2 `tree.ts`, `navState.ts` → `vitest run src/lib/nav` xanh → 21-1.3 `Sidebar.tsx` → `Sidebar.test.tsx` xanh → 21-1.4 `App.tsx` wiring → `App.nav.test.tsx` **và** toàn bộ `App.*.test.tsx` cũ xanh không sửa → 21-1.5 `just ui-check` + `just guard` → 21-1.6 **web demo review** → merge
-- [ ] 21-2a.1 Planner kickoff: test registry `gvr?` + `onSelectionChange` `[red]`; Design gate → 21-2a.2 `object.ts` → 21-2a.3 `ObjectInspector.tsx` → 21-2a.4 Pods/ResourceTable props → 21-2a.5 `App.tsx` wiring + toàn bộ test cũ xanh → 21-2a.6 `just ui-check` + `just guard` → 21-2a.7 **web demo review** → merge
+- [x] 21-2a.1 Planner kickoff: test registry `gvr?` + `onSelectionChange` `[red]` (xong, xem "21-2a.1 kickoff" cuối file); Design gate → 21-2a.2 `object.ts` → 21-2a.3 `ObjectInspector.tsx` → 21-2a.4 Pods/ResourceTable props → 21-2a.5 `App.tsx` wiring + toàn bộ test cũ xanh → 21-2a.6 `just ui-check` + `just guard` → 21-2a.7 **web demo review** → merge
 - [ ] 21-2b.1 Planner viết Rust red tests + `security-reviewer` đọc threat model → 21-2b.2 implement → `cargo nextest run -p k8x-kube object_view` + `just check && just guard` (+ `just it object_view` trên kind) → 21-2b.3 `security-reviewer` APPROVE → merge (không có web demo — backend; demo cùng 21-2c)
 - [ ] 21-2c.1 Planner viết red tests; Design gate → 21-2c.2 implement → `just ui-check` + `just guard` → 21-2c.3 **web demo review** → merge
 
@@ -160,3 +160,24 @@ just check                                            # chỉ bắt buộc cho 2
 - Gates (EVD-9): `just ui-check` **exit 0** (1631/1631); `just check` **exit 0** (815 Rust tests, bindings regen identical — không commit, deny ok); `BASE_REF=ai/cc/p1-integration just guard` **exit 0** (changed=55, zoneA=0 zoneB=0, test-integrity OK — không finding). `VITE_K8X_DEMO=1 pnpm -C ui build` exit 0; preview smoke HTTP OK (title k8x) — **maintainer visual review = manual check needed**; lưu ý demo CHƯA mở được panel từ hàng (App wiring đang escalate) nên review 21-2a có ý nghĩa sẽ sau khi nối xong. `just it` không yêu cầu (Zone C).
 - Evidence: `evidence/EVD-cs-21-nav-inspector-8.txt` (red→green + 3 escalation đo thật), `evidence/EVD-cs-21-nav-inspector-9.txt` (gates + build + manual).
 - Checkbox 21-2a / DoD giữ chưa tick (slice chưa xong: kickoff + wiring + demo review). Không Zone A, không dependency, không sửa test, không push.
+
+### 21-2a.1 kickoff `[red]` — rulings R1-R4 (planner, Opus)
+
+Rulings (đã chốt, implementer KHÔNG tự quyết lại):
+- **R1** App truyền `openOnClick` cho PodsTable. **R2** `resource.openInspector`/`resource.editYaml` thêm `gvr?` (vắng ⇒ `v1/pods`); `namespace` optional trong schema (`required: ["name"]`), dispatch từ chối `invalidArgs` khi gvr vắng/`v1/pods` mà thiếu namespace; không sentinel `"*"` trong args; editYaml vẫn agent-forbidden/mutating/không CLI. **R3** `onSelectionChange` (ResourceTable `(row)`, PodsTable `(pod)`) bắn khi phím mũi tên đổi selection (không bắn lúc mount); App retarget panel đang mở sau debounce 150 ms, không mở panel khi chưa có. **R4** `onRowAction(action, row, columns?)` — `columns` = các cột đang render (`visibleColumns` theo wide toggle, không gồm cột Namespace).
+
+Test mới `[red]` (14 đỏ, đã đo; lý do đều là thiếu prop/arg/hành vi, không phải lỗi cú pháp/import):
+- `App.inspector.test.tsx`: "clicking a pod row opens the inspector…no second tab" (right zone rỗng — chưa `openOnClick`); 2 test retarget (`no retarget at 149 ms, retargets at 150 ms`, `rapid moves…last target`) đỏ vì click chưa mở panel nên `tabsIn("right")` rỗng. Guard `with no panel open, arrows do not open one` xanh sẵn (cố ý, giữ xanh).
+- `registry.gvr.test.ts` (mới): 6 đỏ (schema thiếu `gvr`/`required` ≠ `["name"]`; "accepts explicit gvr"; "cluster-scoped without namespace" — cho cả 2 id). Các case default v1/pods, pod thiếu namespace, key lạ, editYaml agent-forbidden, openInspector agent-allowed đã xanh sẵn (guard tương thích ngược).
+- `ResourceTable.rowaction.test.tsx`: 2 đỏ R4 (`call[2]` undefined) + 1 đỏ `onSelectionChange` (prop chưa tồn tại).
+- `PodsTable.selection.test.tsx` (mới): 1 đỏ (`onSelectionChange` chưa tồn tại).
+- `tsc --noEmit`: chỉ 2 lỗi, đều `onSelectionChange` chưa có trong `PodsTableProps`/`ResourceTableProps` (dự kiến, hết khi 21-2a.4/.5). eslint sạch.
+
+Pin cũ TIẾN HOÁ (comment `// evolved by cs-21 (planner edit)`; **integrity-ack cho maintainer** — `docs/vi/TASKS.md` không liệt kê pin theo change nên ghi tại đây, như ruling A của 21-1 `dc2db00`):
+1. `ui/src/App.inspector.test.tsx` — `y opens a YAML tab…`, `Shift+F opens the port-forward dialog…`, `no destructive or chord key…`: `selectPod()` (click) → `selectPodByKeyboard()` (helper mới; giữ nguyên ý: right zone rỗng). Hiện vẫn xanh.
+2. `ui/src/lib/commands/registry.test.ts` pin `resource.editYaml` (~dòng 102-103): `required` `["namespace","name"]` → `["name"]` và keys → `["gvr","name","namespace"]` (R2 buộc cả `required`, không chỉ keys). **Đỏ cho tới khi implement R2** (21-2a.5) — đây là tiến hoá có chủ đích.
+3. `ui/src/components/mutation/AppWiring.test.tsx` (RBAC check, xem dưới): `toEqual` 2 mục → duyệt theo target duy nhất, mỗi target xuất hiện 1..2 lần.
+
+Quyết định RBAC count: theo `evidence/app-wiring-21-2a.patch.txt`, click hàng deployments/daemonsets giờ mở ObjectInspector có toolbar `ResourceActions` (namespaced) — mỗi instance gọi `mutationAccess` đúng 1 lần cho CÙNG target ⇒ tối đa 4 (mỗi target 2). Đây là hệ quả by-design của inspector mới nên pin được tiến hoá (order-agnostic vì thứ tự effect giữa zone main/right không đo được trước). Nếu implementer thấy extra check đến từ nguồn khác ⇒ escalate, không tự sửa.
+
+Việc còn lại cho implementer: 21-2a.4 thêm `onSelectionChange` (+ `columns` ở `onRowAction`), 21-2a.5 nối App (`openOnClick`, snapshot Map từ `columns` arg, retarget 150 ms, registry `gvr?` cần sửa `registry.ts` — ngoại lệ đã ghi ở 21-2a), 21-2a.6/.7 như trên.
