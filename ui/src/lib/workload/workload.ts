@@ -88,10 +88,6 @@ export type DrainEvent =
 export type OpsKind = "undo" | "cordon" | "uncordon" | "drain";
 
 export const WORKLOAD_NEEDS_DESKTOP = "Workload operations need the k8x desktop app.";
-/** Typed confirmation of a plain drain (always required). */
-export const CONFIRM_PHRASE_DRAIN = "drain";
-/** Typed confirmation when `force` or `deleteEmptydirData` is on (never skippable). */
-export const CONFIRM_PHRASE_FORCE_DRAIN = "force drain";
 /** Mirrors the backend `DRAIN_MAX_TIMEOUT_SECS`. */
 export const DRAIN_MAX_TIMEOUT_SECS = 1800;
 
@@ -128,10 +124,11 @@ export function opsActionsFor(target: ResourceRef, unschedulable?: boolean | nul
 }
 
 /**
- * Drain phrase — ALWAYS non-null: `force drain` when `force` or
- * `deleteEmptydirData` is on, else `drain`. No skip option exists for drain.
+ * Drain phrase — maintainer ruling 2026-11-16: drain needs Confirm only, with
+ * or without `force` / `deleteEmptydirData`, so this is always `null`. The
+ * risk options stay explicit opt-in checkboxes (default off).
  */
-export function requiredDrainPhrase(options: DrainOptions): string {
+export function requiredDrainPhrase(options: DrainOptions): string | null {
   stub(options);
   return "";
 }
