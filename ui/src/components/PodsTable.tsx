@@ -167,6 +167,8 @@ type PodsTableProps = {
    * - clicking a row (not its button) selects it and focuses the grid.
    */
   rowActions?: PodRowActions;
+  /** CS-21-2a (cs-21-nav-inspector design §21-2a): plain click also calls `rowActions.inspect(pod)`. Default false. */
+  openOnClick?: boolean;
   /** CS-17 Step B: optional usage columns (see {@link PodsUsageColumns}). */
   usage?: PodsUsageColumns;
   /** CS-06b-2a: optional label columns (see {@link PodsLabelColumns}). */
