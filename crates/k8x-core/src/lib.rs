@@ -13,6 +13,7 @@ pub mod pending;
 pub mod redact;
 pub mod risk;
 pub mod subscription;
+pub mod window;
 
 pub use credit::CreditWindow;
 pub use error::{K8sErrorCode, K8xError};
@@ -20,3 +21,4 @@ pub use id::{ClusterId, Gvr, ResourceId};
 pub use pending::{ConnectTicket, PendingConnects};
 pub use risk::Risk;
 pub use subscription::SubscriptionRegistry;
+pub use window::{WindowError, WindowManager};
