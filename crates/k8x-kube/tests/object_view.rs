@@ -9,9 +9,12 @@ mod support;
 use std::time::Duration;
 
 use k8x_core::{K8sErrorCode, K8xError};
-use k8x_kube::events::{KubeEventType, MAX_EVENTS_FETCH};
+use k8x_kube::events::{
+    KubeEventType, MAX_EVENT_MESSAGE_BYTES, MAX_EVENT_REASON_BYTES, MAX_EVENTS_FETCH, MAX_EVENTS_LIST_BYTES,
+};
 use k8x_kube::manifest::{
-    LAST_APPLIED_ANNOTATION, MAX_MANIFEST_RESPONSE_BYTES, MAX_MANIFEST_TEXT_BYTES, ResourceRef, SECRET_MASK,
+    LAST_APPLIED_ANNOTATION, MAX_MANIFEST_RESPONSE_BYTES, MAX_MANIFEST_TEXT_BYTES, MAX_OBJECT_NAME_LEN,
+    ResourceRef, SECRET_MASK,
 };
 use k8x_kube::object_view::{ObjectView, object_events, view_object};
 use serde_json::{Value, json};
@@ -268,6 +271,184 @@ async fn view_object_text_over_cap_is_truncated_not_an_error() {
         .expect("truncated, not error");
     assert!(view.truncated);
     assert!(view.json.len() <= MAX_MANIFEST_TEXT_BYTES);
+    assert!(view.json.is_empty(), "truncation MUST yield empty json (OQ4)");
+}
+
+// ---------------------------------------------------------------------------
+// 21-2b.1b — security-reviewer additions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn object_view_debug_never_prints_json() {
+    let v = ObjectView {
+        json: json!({ "kind": "ConfigMap", "data": { "k": MARKER } }).to_string(),
+        kind: "ConfigMap".to_owned(),
+        api_version: "v1".to_owned(),
+        masked: false,
+        truncated: false,
+    };
+    assert!(!format!("{v:?}").contains(MARKER));
+}
+
+#[tokio::test]
+async fn events_response_over_list_cap_is_response_too_large() {
+    let items = vec![ev(
+        "big",
+        "Deployment",
+        "web",
+        Some("shop"),
+        "2026-11-13T11:00:00Z",
+        json!({ "message": "m".repeat(MAX_EVENTS_LIST_BYTES + 1024) }),
+    )];
+    let fake = fake_api(vec![(NS_EVENTS, json_reply("200 OK", &list(items)))]);
+    let err = object_events(&conn_for(fake.port), &deploy_ref(), "Deployment", T)
+        .await
+        .expect_err("too large");
+    assert_eq!(k8s_parts(&err).1, "response too large");
+}
+
+#[tokio::test]
+async fn events_garbage_body_is_invalid_response_without_echo() {
+    let fake = fake_api(vec![(
+        NS_EVENTS,
+        raw_reply("200 OK", format!("{{\"items\": {MARKER}").into_bytes()),
+    )]);
+    let err = object_events(&conn_for(fake.port), &deploy_ref(), "Deployment", T)
+        .await
+        .expect_err("garbage");
+    assert_eq!(k8s_parts(&err).1, "invalid response");
+    assert!(!format!("{err:?}").contains(MARKER));
+}
+
+#[tokio::test]
+async fn events_text_fields_are_capped() {
+    // Constants are the ones events.rs applies to message / reason.
+    let items = vec![ev(
+        "long",
+        "Deployment",
+        "web",
+        Some("shop"),
+        "2026-11-13T11:00:00Z",
+        json!({ "message": "m".repeat(10_000), "reason": "r".repeat(1_000) }),
+    )];
+    let fake = fake_api(vec![(NS_EVENTS, json_reply("200 OK", &list(items)))]);
+    let out = object_events(&conn_for(fake.port), &deploy_ref(), "Deployment", T)
+        .await
+        .expect("events");
+    assert_eq!(out.events.len(), 1);
+    assert!(out.events[0].message.as_deref().unwrap_or_default().len() <= MAX_EVENT_MESSAGE_BYTES);
+    assert!(out.events[0].reason.as_deref().unwrap_or_default().len() <= MAX_EVENT_REASON_BYTES);
+}
+
+#[tokio::test]
+async fn events_selector_is_url_encoded_for_odd_but_valid_names() {
+    for name in ["a+b&c", "system:x;y"] {
+        let fake = fake_api(vec![(NS_EVENTS, json_reply("200 OK", &list(vec![])))]);
+        let target = ResourceRef {
+            name: name.to_owned(),
+            ..deploy_ref()
+        };
+        object_events(&conn_for(fake.port), &target, "Deployment", T)
+            .await
+            .unwrap_or_else(|e| panic!("name {name:?} must be sent, got {e:?}"));
+        assert_eq!(
+            query_param(&fake, "fieldSelector").as_deref(),
+            Some(format!("involvedObject.kind=Deployment,involvedObject.name={name}").as_str())
+        );
+        let mut keys: Vec<String> = fake.seen()[0]
+            .query()
+            .split('&')
+            .map(|kv| kv.split('=').next().unwrap_or_default().to_owned())
+            .collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec!["fieldSelector", "limit"],
+            "raw query {}",
+            fake.seen()[0].query()
+        );
+    }
+}
+
+#[tokio::test]
+async fn view_object_truncation_with_multibyte_filler_is_empty_json() {
+    let mut big = live_deploy();
+    big["status"]["blob"] = json!("é".repeat(MAX_MANIFEST_TEXT_BYTES / 2 + 4096));
+    let fake = fake_api(vec![(DEPLOY_PATH, json_reply("200 OK", &big))]);
+    let view = view_object(&conn_for(fake.port), &deploy_ref(), T)
+        .await
+        .expect("truncated, no panic");
+    assert!(view.truncated && view.json.is_empty());
+}
+
+#[tokio::test]
+async fn view_object_kind_and_api_version_are_sanitized_and_capped() {
+    let mut doc = live_deploy();
+    doc["kind"] = json!(format!("Dep\u{202e}\u{1b}[31m{}", "k".repeat(10_000)));
+    doc["apiVersion"] = json!(format!("apps\u{202e}\u{1b}[31m/{}", "v".repeat(10_000)));
+    let fake = fake_api(vec![(DEPLOY_PATH, json_reply("200 OK", &doc))]);
+    let view = view_object(&conn_for(fake.port), &deploy_ref(), T)
+        .await
+        .expect("view");
+    for s in [&view.kind, &view.api_version] {
+        assert!(!s.chars().any(|c| c == '\u{202e}' || c.is_control()), "{s:?}");
+        assert!(s.len() <= MAX_OBJECT_NAME_LEN, "{}", s.len());
+    }
+}
+
+#[tokio::test]
+async fn events_cluster_scoped_keeps_empty_involved_namespace_only() {
+    let a = ev(
+        "a",
+        "Node",
+        "worker-1",
+        None,
+        "2026-11-13T11:00:00Z",
+        json!({
+            "reason": "Keep",
+            "metadata": { "name": "a", "namespace": "kube-system", "creationTimestamp": "2026-11-13T11:00:00Z" }
+        }),
+    );
+    let b = ev(
+        "b",
+        "Node",
+        "worker-1",
+        Some("shop"),
+        "2026-11-13T11:01:00Z",
+        json!({ "reason": "Drop" }),
+    );
+    let fake = fake_api(vec![(ALL_EVENTS, json_reply("200 OK", &list(vec![a, b])))]);
+    let out = object_events(&conn_for(fake.port), &node_ref(), "Node", T)
+        .await
+        .expect("events");
+    assert_eq!(reasons(&out), vec!["Keep"]);
+}
+
+#[tokio::test]
+async fn view_object_deeply_nested_body_is_invalid_response() {
+    let depth = 200;
+    let nested = format!("{}1{}", "{\"a\":".repeat(depth), "}".repeat(depth));
+    let body = format!(
+        "{{\"apiVersion\":\"apps/v1\",\"kind\":\"Deployment\",\"metadata\":{{\"name\":\"web\"}},\"status\":{{\"x\":{nested}}}}}"
+    );
+    let fake = fake_api(vec![(DEPLOY_PATH, raw_reply("200 OK", body.into_bytes()))]);
+    let err = view_object(&conn_for(fake.port), &deploy_ref(), T)
+        .await
+        .expect_err("too deep");
+    assert_eq!(k8s_parts(&err).1, "invalid response");
+}
+
+#[tokio::test]
+async fn view_object_masks_non_object_secret_data() {
+    let mut doc = live_secret();
+    doc["data"] = json!([B64_MARKER]);
+    doc["stringData"] = json!(MARKER);
+    let fake = fake_api(vec![(DEPLOY_PATH, json_reply("200 OK", &doc))]);
+    let view = view_object(&conn_for(fake.port), &deploy_ref(), T)
+        .await
+        .expect("view");
+    assert!(view.masked);
+    assert!(!view.json.contains(MARKER) && !view.json.contains(B64_MARKER));
 }
 
 #[tokio::test]

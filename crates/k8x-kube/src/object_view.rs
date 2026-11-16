@@ -53,6 +53,9 @@ pub async fn view_object(
 
 /// List the events of one object of any kind (cluster-scoped included).
 ///
+/// `kind` comes from discovery (gvr -> kind) in the app layer, never from the
+/// UI and never by GETting the object (OQ1); it is still validated here.
+///
 /// # Errors
 /// Stub: always `K8s { Unknown, "not implemented" }`.
 pub async fn object_events(
