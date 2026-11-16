@@ -28,12 +28,12 @@ B1. Given a window bound to no cluster, when the user picks any context (any pol
 B2. Given a window bound to cluster X and the user picks X again, then nothing happens: `{kind:"noop"}` (design.md frozen type, any policy).   → test: T-planned
 B3. Given policy `newWindow` and a window bound to X, when the user picks Y ≠ X, then `{kind:"openOrFocusWindow", cluster:Y}`: the UI calls `window_open(Y)` and the current window stays on X (spec scenario "newWindow policy").   → test: T-planned; EVD-cs23-2
 B4. Given policy `keepTabs` and a window bound to X, when the user picks Y ≠ X, then `{kind:"rebindInPlace", staleFrom:X}`: the window connects to Y in place and all tabs holding X are marked `stale` (UXR-1).   → test: T-planned; EVD-cs23-2
-B5. Given tabs marked stale after B4, when a stale tab issues a cluster IPC, then the backend returns the static mismatch error and the UI shows the stale state without retrying; no data of the new cluster is rendered under the old tab/banner (design.md §23-4 "App.tsx"; spec "Stale tab after rebind"). Stale tab content is limited to what was already rendered (OQ-10).   → manual: EVD-cs23-2 (+ existing stale tests must keep passing, see §9-Q5)
+B5. Given tabs marked stale after B4, when a stale tab issues a cluster IPC, then the backend returns the static mismatch error and the UI shows the stale state without retrying; no data of the new cluster is rendered under the old tab/banner (design.md §23-4 "App.tsx"; spec "Stale tab after rebind"). Stale tab content is limited to what was already rendered (OQ-10).   → manual: EVD-cs23-2 (+ existing stale tests must keep passing, §9-Q5)
 B6. Given the user presses `mod+shift+n` (Ctrl+Shift+N / Cmd+Shift+N) outside a focused terminal, or clicks the titlebar button, then an empty unbound window opens showing "No cluster" + ContextPicker (OQ-4 ruling; design.md §23-4).   → manual: EVD-cs23-1; keybinding pins in `keybindings.test.ts` (integrity-ack)
 B7. Given the command registry, then it contains 29 commands including `workbench.newWindow` with `agentAllowed:false`, and `workbench.switchNamespace` is rebound from `mod+shift+n` to `mod+alt+n` (OQ-4 ruling; 23-4 must first verify `mod+alt+n` is free). Pin updates (registry 28→29, `switchNamespace` key) require the `integrity-ack` label (tasks.md 23-4).   → test: updated pin tests `ui/src/lib/commands/keybindings.test.ts` + registry count test (integrity-ack)
 B8. Given Settings, then `window.onClusterSwitch` is a 2-option select (`newWindow` default, `keepTabs`); changing it persists via `config_set` and applies to the next cluster pick in every window. An unknown stored value is read as the default with a warning (parser behaviour from 23-0).   → manual: EVD-cs23-2
 B9. Given any window, then it shows a cluster banner and an accent derived from **that window's own** binding (prod accent via design tokens, no hex literals); an unbound window shows banner "No cluster" and the ContextPicker (design.md §23-4).   → manual: EVD-cs23-1
-B10. Given 4 or more windows are open and the user opens another, then the UI shows a warning toast but still opens it; the hard cap (16) is enforced by Rust, not the UI; there is no setting (OQ-5).   → manual: EVD-cs23-1 (see §9-Q2 for exact wording)
+B10. **DEFERRED to a follow-up (Q2 ruling, tasks.md).** The 4-window UI warning (OQ-5) is not built in CS-23: there is no window-count IPC. Only the Rust hard cap (16) ships, covered by B13; there is no setting.   → none in CS-23
 B11. Given a window just created by `window_open(cluster)`, when it boots, then it calls `window_take_intent`; a returned context triggers the normal `cluster_connect` flow (auth-wait UX unchanged), `null` leaves the window unbound (design.md §23-3/§23-4).   → manual: EVD-cs23-1
 B12. Given `window_open` returns `focusedExisting:true` (a window already bound to that cluster, possibly minimized — OQ-8), then the UI creates nothing and shows no error; the existing window is brought to front by Rust.   → manual: EVD-cs23-1
 B13. Given `window_open` fails because the cap is reached, then the UI shows the static error (§6) and the current window is unchanged (spec "Cap reached").   → manual: EVD-cs23-1
@@ -86,7 +86,7 @@ Reload of a window: Rust unbinds fail-closed and stops everything the window own
 | connecting | `cluster_connect` after pick/intent | existing connect progress / auth-wait UX | — |
 | ok (bound) | connect succeeded | per-window banner + accent of this window's cluster | — |
 | stale tab | `keepTabs` rebind from X to Y | tab keeps X's `clusterId` and context label, marked `stale`; no live data | static mismatch (`Invalid`/`NotFound`) |
-| warning | ≥ 4 windows | toast, window still opens | — |
+| warning | ≥ 4 windows | **deferred (Q2)** — not built in CS-23 | — |
 | error: cap | 16 windows | static cap message (§6), nothing opens | `IpcError::Invalid` (static) |
 | error: invalid input | `window_open` with invalid cluster string (`validate_arg`, ≤ `MAX_CONTEXT_LEN`) | static error | `IpcError::Invalid` |
 | error: unreachable / auth / forbidden on connect | existing `cluster_connect` errors | unchanged from CS-21 behaviour | unchanged |
@@ -98,7 +98,10 @@ Data: `window.onClusterSwitch` ∈ {`newWindow`,`keepTabs`}, default `newWindow`
 - Mismatch (stale tab, cross-window id): "this tab belongs to another cluster — reopen it in the window for that cluster" (design.md §23-2a.3; static, never contains the cluster name).
 - Banner for unbound window: "No cluster" (design.md §23-4).
 - Button: "New window" (`aria-label` and tooltip; tooltip appends the platform shortcut label).
-- Cap reached, 4-window warning, stale-tab badge text, Settings option labels: **wording not defined in the sources** → §9-Q1/Q2. Implementer must not invent; the designer/planner fixes strings before 23-4 is built.
+- Cap reached (Q1 ruling, tasks.md): "Window limit reached (16). Close a window to open another."
+- Stale tabs: reuse the existing UXR-1 stale badge/text (`data-testid="stale-label"`); no new string.
+- Settings (Q1 ruling): label "On cluster switch"; options "Open in a new window" (`newWindow`) / "Switch this window, keep tabs" (`keepTabs`).
+- 4-window warning: deferred (Q2), no string. Full UI copy/layout: `ui-ux.md`.
 - Mapping: `WindowError::{ClusterMismatch,NotBound,UnknownWindow}` → `IpcError::Invalid`/`NotFound` with static text; `TooManyWindows` → `IpcError::Invalid` static. Errors never echo cluster names, labels, tokens or request bodies.
 
 ## 7. Security & privacy notes
@@ -118,10 +121,12 @@ Allowed files for 23-4 (tasks.md): `ui/src/lib/window/clusterSwitch.ts` (+ test)
 
 ## 9. Spec conflicts / open questions
 
-- Q1. No exact wording is specified for: cap-reached error text, stale-tab badge/state text, Settings label/option text for `window.onClusterSwitch`. Needs designer/planner decision before 23-4 (§6 left open, not invented).
-- Q2. The 4-window warning: design.md says "toast" at 4 windows but not whether it triggers when opening the 4th or the 5th window, nor its text, nor how the UI counts windows (no IPC for window count exists in design.md; `window_open` returns only `focusedExisting`). Needs a decision — otherwise it would require a Rust/Zone A change not scheduled in any slice.
-- Q3. How the UI learns its own binding for the banner/accent (B9): design.md says "binding của cửa sổ đó" but defines no IPC to read it; the existing `cluster_connect` result / `windowContext` (used in `ui/src/lib/commands/breadcrumb.ts`) may suffice — implementer must confirm; if not, an IPC is needed that is not in design.md.
-- Q4. `mod+alt+n` free-check (OQ-4) and the exact set of pin tests to update are not enumerated in tasks.md. Known hits for `mod+shift+n`→`switchNamespace`: `ui/src/lib/commands/keybindings.ts:41`, `keybindings.test.ts` lines 76, 130, 147, 199; `palette.test.ts` / `cheatsheet.test.ts` may assert the shortcut label. The planner should list them and require `integrity-ack`.
-- Q5. Planner's pre-code check (design.md §23-4): `grep` `stale`/UXR-1 in `App.shell*.test.tsx`, `App.live.test.tsx`, `App.inspector.test.tsx` to confirm existing stale behaviour (`breadcrumb.ts` already treats `activity.clusterId !== windowContext` as stale) is preserved; result not yet recorded.
-- Q6. 23-4 has no committed acceptance test: `clusterSwitch.test.ts` and `window_f1_guard.rs` do not exist yet. B1–B4 are specifiable as pure-function tests; B5–B13 currently rely on EVD only. Approval of this doc should wait for the red `clusterSwitch.test.ts` (tasks.md: "Planner writes … when scheduling this slice").
-- Q7. The frozen TS `ClusterSwitchPolicy` in `clusterSwitch.ts` duplicates the type generated into `bindings.ts` by 23-0; design.md does not say which is the single source.
+All of Q1–Q7 are **RESOLVED** by the Opus rulings at the end of `tasks.md` ("Opus provisional rulings on feature.md §9"). Full UI detail: `ui-ux.md`.
+
+- Q1 RESOLVED — copy fixed: cap error "Window limit reached (16). Close a window to open another."; stale tabs reuse the existing UXR-1 stale badge/text; Settings label "On cluster switch", options "Open in a new window" (`newWindow`) / "Switch this window, keep tabs" (`keepTabs`). Applied in §6.
+- Q2 RESOLVED — the 4-window UI warning (OQ-5) is DEFERRED to a follow-up; no window-count IPC in CS-23; only the Rust hard cap 16 ships. B10 marked deferred.
+- Q3 RESOLVED — banner/accent read the existing `windowContext` / `cluster_connect` result; no new IPC.
+- Q4 RESOLVED (procedure) — the 23-4 kickoff planner enumerates every `mod+shift+n` pin (`keybindings.ts:41`, `keybindings.test.ts`, palette/cheatsheet tests) and checks `mod+alt+n` is free; changed pins need the `integrity-ack` label.
+- Q5 RESOLVED (procedure) — the same kickoff records the `stale`/UXR-1 grep over `App.shell*.test.tsx`, `App.live.test.tsx`, `App.inspector.test.tsx`; existing behaviour must be preserved.
+- Q6 RESOLVED — design approval covers 23-0..23-3 only; 23-4 red tests (`clusterSwitch.test.ts`) are written at its kickoff. B1–B4 map to that planned test; B5–B9, B11–B13 rely on EVD.
+- Q7 RESOLVED — single source of `ClusterSwitchPolicy` is the generated `ui/src/lib/bindings.ts`; `clusterSwitch.ts` imports it.
