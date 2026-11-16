@@ -1059,31 +1059,72 @@ export async function describePodSpec(clusterId: string, namespace: string, pod:
 
 // ---------------------------------------------------------------------------
 // CS-21-2c — generic object view + events (openspec/changes/cs-21-nav-inspector,
-// tasks.md "21-2c kickoff"). STUBS: the implementer replaces the bodies.
+// tasks.md "21-2c kickoff"). Frozen by `api.objectView.test.ts`.
 // ---------------------------------------------------------------------------
 
 import type { ObjectView, ResourceRef as ObjectRefArg } from "./bindings";
+// `demoDiscovery`/`gvrKey` are already imported by the CS-13a block above.
+import { demoEvents } from "./mock/demo";
+import { demoObjectView } from "./mock/demoObject";
 
 export type { ObjectView };
 
+/** OQ-d ruling: mock mode WITHOUT `VITE_K8X_DEMO` rejects like
+ *  `MANIFEST_NEEDS_DESKTOP` — no fixtures outside the web demo. */
+const OBJECT_VIEW_NEEDS_DESKTOP = "Object details need the k8x desktop app.";
+
 /**
  * `commands.resourceObjectView(clusterId, ref)`; an `IpcError` rejects as-is.
- * Fixture mode with `VITE_K8X_DEMO` "1"/"true": a demo object as compact JSON
- * (Secret masked). Frozen by `api.objectView.test.ts`.
+ * Mock mode: only `VITE_K8X_DEMO` exactly "1"/"true" serves a demo object as
+ * compact JSON (Secret masked, `demoObjectView`); any other value rejects
+ * `{ kind: "invalid" }` (OQ-d), an unknown ref rejects the same
+ * `{ kind: "k8s", code: 404 }` as `viewManifest`. The flag never changes
+ * `isMockMode()`: a real Tauri build stays on real IPC.
  */
 export async function resourceObjectView(clusterId: string, ref: ObjectRefArg): Promise<ObjectView> {
-  void clusterId;
-  void ref;
-  throw { kind: "invalid", message: "not implemented" } satisfies IpcError;
+  if (isMockMode()) {
+    const demoFlag = import.meta.env.VITE_K8X_DEMO;
+    if (demoFlag !== "1" && demoFlag !== "true") {
+      throw { kind: "invalid", message: OBJECT_VIEW_NEEDS_DESKTOP } satisfies IpcError;
+    }
+    const view = demoObjectView(ref);
+    if (view !== null) return view;
+    // Mirrors the real command's 404 for an unknown object (no network).
+    throw {
+      kind: "k8s",
+      code: 404,
+      reason: "NotFound",
+      hint: `${ref.resource} \`${ref.name}\` not found in namespace \`${ref.namespace ?? ""}\``,
+    } satisfies IpcError;
+  }
+  return unwrap(commands.resourceObjectView(clusterId, ref));
 }
 
 /**
  * `commands.resourceObjectEvents(clusterId, ref)`; an `IpcError` rejects as-is.
- * Fixture mode with the demo flag: `demoEvents(ns ?? "", kind, name)` with
- * `kind` taken from `demoDiscovery()` by gvr (never from the caller).
+ * Mock mode with the demo flag: `demoEvents(ns ?? "", kind, name)` with `kind`
+ * taken from `demoDiscovery()` by gvr (never from the caller — the 21-2b OQ1
+ * rule); an unknown gvr rejects 404. Without the flag: `{ kind: "invalid" }`
+ * (OQ-d). Cluster-scoped refs resolve (namespace "").
  */
 export async function resourceObjectEvents(clusterId: string, ref: ObjectRefArg): Promise<ResourceEvents> {
-  void clusterId;
-  void ref;
-  throw { kind: "invalid", message: "not implemented" } satisfies IpcError;
+  if (isMockMode()) {
+    const demoFlag = import.meta.env.VITE_K8X_DEMO;
+    if (demoFlag !== "1" && demoFlag !== "true") {
+      throw { kind: "invalid", message: OBJECT_VIEW_NEEDS_DESKTOP } satisfies IpcError;
+    }
+    const key = gvrKey(ref);
+    const info = demoDiscovery().resources.find((r) => gvrKey(r) === key);
+    if (info === undefined) {
+      throw {
+        kind: "k8s",
+        code: 404,
+        reason: "NotFound",
+        hint: `${ref.resource} \`${ref.name}\` not found in namespace \`${ref.namespace ?? ""}\``,
+      } satisfies IpcError;
+    }
+    // Deep copy so a caller mutating the result cannot touch the fixture.
+    return structuredClone(demoEvents(ref.namespace ?? "", info.kind, ref.name));
+  }
+  return unwrap(commands.resourceObjectEvents(clusterId, ref));
 }
