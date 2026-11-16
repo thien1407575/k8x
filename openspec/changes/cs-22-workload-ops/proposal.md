@@ -82,7 +82,7 @@ viết, Fable review (DECISIONS #41). Chi tiết lát ở `tasks.md`.
 
 ## Impact
 
-Zone B + C + 1 dòng docs Zone A. Không thêm dependency. **59 acceptance test, 53 đỏ** (Rust 49: rollout 13 + workload_ops 18 + drain 18; UI 10; 6 test xanh có chủ đích: 3 frozen + 3 e2e kind bỏ qua khi không có `K8X_E2E`). Test
+Zone B + C + 1 dòng docs Zone A. Không thêm dependency. **60 acceptance test, 53 đỏ** (Rust 50: rollout 14 + workload_ops 18 + drain 18; UI 10; 7 test xanh có chủ đích: 3 frozen + 4 e2e kind bỏ qua khi không có `K8X_E2E`). Test
 CS-12 đóng băng **không** bị sửa (đã thiết kế để không đụng: `MutationAccess`/`MutationPlan` giữ nguyên, kind mới ở enum
 riêng). Thay đổi `ui/src/lib/bindings.ts` (3 biến thể `MutationAction` mới) buộc `mutation.ts` xử lý đủ nhánh — thuộc 22-2.
 

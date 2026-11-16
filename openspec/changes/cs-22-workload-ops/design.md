@@ -304,14 +304,14 @@ matches exactly (case-sensitive, untrimmed), Cancel button live during execute, 
 
 | File | Tests | Red on stubs |
 |---|---|---|
-| `crates/k8x-kube/tests/rollout.rs` | 13 | 12 fail; `frozen_constants_and_wire_shapes` passes (frozen in stub) |
+| `crates/k8x-kube/tests/rollout.rs` | 14 (13 unit/fake-API + 1 e2e kind) | 12 fail; frozen-constants test passes; e2e skips |
 | `crates/k8x-kube/tests/workload_ops.rs` | 18 (16 unit/fake-API + 2 e2e kind) | 15 fail; 2 e2e skip without `K8X_E2E` (pass); frozen-shape test passes |
 | `crates/k8x-kube/tests/drain.rs` | 18 (17 unit/fake-API + 1 e2e kind) | 16 fail; frozen-constants test passes; e2e skips |
 | `ui/src/lib/workload/workload.test.ts` | 10 | all 10 fail |
 
-Total **59** (Rust 49, UI 10): **53 red**, 6 green by design (3 frozen-surface tests, 3 e2e that skip without
-`K8X_E2E`). Verified: `cargo nextest run -p k8x-kube -E 'binary(rollout) | binary(workload_ops) | binary(drain)'` ⇒
-49 run, 43 fail, 6 pass; `pnpm -C ui exec vitest run src/lib/workload` ⇒ 10/10 fail.
+Total **60** (Rust 50, UI 10): **53 red**, 7 green by design (3 frozen-surface tests, 4 e2e that skip without
+`K8X_E2E`). Verified: `cargo nextest run -p k8x-kube` (whole crate) ⇒ 583 run, 540 pass, **43 fail** (exactly the new
+red tests; CS-12 `mutation.rs` and every other suite green); `pnpm -C ui exec vitest run src/lib/workload` ⇒ 10/10 fail.
 Shared test-support change (additive, other suites unaffected): `crates/k8x-kube/tests/support/mod.rs` gains
 `Reply::Seq` + `seq_reply` (reply sequence, last repeats) for 429-then-201 flows.
 e2e (`K8X_E2E=1`, `just it`): cordon→uncordon round-trip with a revert guard, undo on a Deployment, and the dry-run

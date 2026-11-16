@@ -107,10 +107,14 @@ Allowed files: the CS-21 ObjectInspector header file(s) (additive slot), `ui/src
 
 ## Red status
 Verified on base `5f71a87` + the red commits:
-- `cargo nextest run -p k8x-kube --locked -E 'binary(rollout) | binary(workload_ops) | binary(drain)'` ⇒ 49 run,
-  **43 fail**, 6 pass (3 frozen-surface tests + 3 e2e that skip without `K8X_E2E`).
-- `pnpm -C ui exec vitest run src/lib/workload` ⇒ **10/10 fail**.
-- Total **59 acceptance tests, 53 red** (Rust 49 / UI 10). CS-12 suites untouched.
+- `cargo nextest run -p k8x-kube --locked` (whole crate) ⇒ 583 run, 540 pass, **43 fail** — exactly the new tests
+  (rollout 12, workload_ops 15, drain 16); the rest of k8x-kube incl. CS-12 `mutation.rs` is green (540/540).
+  The 7 green new tests are by design: 3 frozen-surface tests + 4 e2e that skip without `K8X_E2E`.
+- `pnpm -C ui exec vitest run src/lib/workload` ⇒ **10/10 fail**; `tsc --noEmit` and eslint clean.
+- `cargo fmt --all --check` and `cargo clippy -p k8x-kube -p k8x-app --all-targets --locked -- -D warnings` clean.
+- Total **60 acceptance tests, 53 red** (Rust 50 / UI 10). CS-12 suites untouched.
+- Convention in `tests/drain.rs`: a `seq_reply` route's FIRST entry answers prepare's dry-run of that pod/node,
+  the rest answer execute.
 
 ## Definition of Done (per slice)
 - [ ] Slice's acceptance tests green; `just check` + `just guard` green (+ `just ui-check` for UI slices)
