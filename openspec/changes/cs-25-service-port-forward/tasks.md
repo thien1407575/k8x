@@ -124,3 +124,4 @@ EVD-cs-25-1..3 as in `design.md`; attach IDs in PRs.
 - OQ-25-7 closed: no `podGone`; `podNotFound` covers it.
 - IA-25-1 (port_forward_session.rs struct literal gains `service: None, service_port: None`; JSON assertion unchanged) — Opus accepts; listed for maintainer integrity-ack.
 - IA-25-2 03-security capped-read note: Opus writes in Zone A before 25-1 merge, Fable reviews.
+- **Ruling OQ-25-14 (Opus provisional, 2026-11-17):** recommended option — a 403 on the EndpointSlice or Pod list maps to `K8s{Forbidden}` with an RBAC hint naming `list endpointslices`/`list pods`; over-cap/decode keep falling back to `NoReadyEndpoints`. Not blocking 25-1 merge; implemented as a small Zone B fix in 25-3 (with a Kiri RBAC e2e if feasible). IA-25-2 note added to `docs/agent/03-security.md` (Zone A, Opus).
