@@ -482,3 +482,81 @@ fn validate_subdomain(field: &str, value: &str, max_len: usize) -> Result<(), K8
         preview(value)
     )))
 }
+
+// ---------------------------------------------------------------------------
+// CS-25-1 — Service port-forward resolution (Zone B).
+// Contract: `openspec/changes/cs-25-service-port-forward/design.md` §1-§2,
+// pinned by `crates/k8x-kube/tests/service_port_forward*.rs`.
+// STUBS: the planner committed signatures only; the implementer fills bodies.
+// ---------------------------------------------------------------------------
+
+use k8s_openapi::api::core::v1::Service;
+use k8s_openapi::api::discovery::v1::EndpointSlice;
+
+use crate::port_forward_session::ServicePortForwardRequest;
+
+/// Cap on the Service GET body.
+pub const SERVICE_BODY_CAP: usize = 1024 * 1024;
+/// Cap on each capped LIST body (EndpointSlices, pods by selector).
+pub const SERVICE_LIST_BODY_CAP: usize = 4 * 1024 * 1024;
+/// `limit` sent on the EndpointSlice and pod lists (bounded candidate set).
+pub const SERVICE_LIST_LIMIT: u32 = 500;
+
+/// Pod + pod port a Service port resolves to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTarget {
+    pub pod: String,
+    pub pod_port: u16,
+}
+
+/// Why a Service cannot be forwarded at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotForwardableReason {
+    ExternalName,
+    NoSelector,
+}
+
+/// Pure-resolution failure. Mapped to wire errors by [`ServiceForwardError::to_k8x_error`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceForwardError {
+    NotForwardable(NotForwardableReason),
+    /// `service_port` is not in `spec.ports`.
+    PortNotDeclared,
+    /// Declared, but the protocol is not TCP (`protocol` = e.g. `UDP`, `SCTP`).
+    NotTcp {
+        protocol: String,
+    },
+    NoReadyEndpoints,
+}
+
+impl ServiceForwardError {
+    /// Wire mapping (all `K8xError::IpcValidation`, exact texts pinned by tests).
+    #[must_use]
+    pub fn to_k8x_error(&self, _service_port: u16) -> K8xError {
+        todo!("CS-25-1: map to pinned IpcValidation texts")
+    }
+}
+
+/// Pure target choice (design §2 rules 1-3). No I/O.
+///
+/// # Errors
+/// [`ServiceForwardError`].
+pub fn pick_target(
+    _svc: &Service,
+    _slices: &[EndpointSlice],
+    _pods: &[Pod],
+    _service_port: u16,
+) -> Result<ResolvedTarget, ServiceForwardError> {
+    todo!("CS-25-1: pick_target")
+}
+
+/// Capped GETs (Service, EndpointSlices, selector pods) + [`pick_target`].
+///
+/// # Errors
+/// Mapped, static [`K8xError`]s only.
+pub async fn resolve_service_target(
+    _client: &kube::Client,
+    _req: &ServicePortForwardRequest,
+) -> Result<ResolvedTarget, K8xError> {
+    todo!("CS-25-1: resolve_service_target")
+}

@@ -578,3 +578,29 @@ Chốt theo `openspec/changes/cs-10b-pod-exec/design.md` §3.2/§3.3 + design-re
    Ghi lỗi khi panel đóng ⇒ statusbar `Settings not saved`. Cảnh báo key lạ chỉ render dạng text.
 5. **Follow-up:** `SettingsState::from_env` set ô lazy (L1 Zone B); guard sở hữu trong closure ghi (L3); compile
    `cfg(unix)` trên Linux CI; `layout.json`/cột/recent/views (design §9).
+
+## 32. Cập nhật CS-25 — port-forward từ Service (Claude planner, 2026-11-17; spec owner chốt khi merge)
+
+> Draft theo `openspec/changes/cs-25-service-port-forward/design.md` §1–§3 + design-gate rulings. Pin bởi
+> `crates/k8x-kube/tests/service_port_forward.rs` (25-1).
+
+1. **Command mới** (`k8x-app/src/port_forward.rs`): `service_port_forward_start(request: ServicePortForwardRequest,
+   onEvent: Channel<PortForwardEvent>) -> PortForwardInfo`. Cùng owner/caps (8 forward/window, 16/process)/events/hook
+   cluster-disconnect với `port_forward_start`; `port_forward_stop` / `port_forward_list` không đổi. **Không** nối
+   MCP/ACP/app-control; registry id `resource.portForwardService` (`agentAllowed:false`, `mutating:true`) thêm ở 25-2.
+2. **Request** `{ clusterId, namespace, service, servicePort, localPort }` (`deny_unknown_fields`) — không pod,
+   bind address, host, context, kubeconfig. Validate trước mọi lock/network: `clusterId` ≤ 253 ký tự, namespace =
+   RFC 1123 label, service = RFC 1123 subdomain ≤ 253, `servicePort` 1–65535, `localPort` = 0 hoặc 1024–65535.
+   Listener luôn bind `127.0.0.1`.
+3. **Resolve** (backend, trước preflight CS-11): GET Service có trần 1 MiB; `ExternalName` / không selector ⇒ `invalid`
+   ("ExternalName services cannot be port-forwarded" / "Service has no selector, so there are no pods to forward to");
+   `servicePort` không khai báo ⇒ `invalid` ("Port N is not declared on this Service"); protocol UDP/SCTP ⇒ `invalid`
+   ("Port N is UDP; only TCP can be forwarded"). Chọn pod: EndpointSlice (label `kubernetes.io/service-name`, list có
+   trần + `limit`) → fallback list pod theo selector (cũng khi slice list bị RBAC từ chối); chỉ endpoint/pod Ready,
+   targetRef kind Pod cùng namespace; `targetPort` số / tên (resolve theo container port của pod được chọn) /
+   vắng (= servicePort); chọn xác định (pod name nhỏ nhất). Không có ứng viên ⇒ `invalid` đúng chuỗi `No ready endpoints`.
+   Forward pod-direct; pod cố định lúc start (chết ⇒ `ended{podNotFound}`, UI Restart gửi lại request).
+4. **`PortForwardInfo`** thêm tùy chọn `service?` / `servicePort?` (vắng với forward theo pod; JSON pod forward không đổi).
+   `PortForwardEvent` **không** thêm `podGone` (`podNotFound` đủ biểu đạt pod đã chọn biến mất — quyết định 25-1).
+5. **Lỗi/log:** token-only như §28 mục 6; không `Status.message`, không body, không log text từ cluster.
+   RBAC: `get services`, `list endpointslices` (tùy chọn, thiếu ⇒ fallback), `list pods`, `create pods/portforward`.

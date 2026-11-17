@@ -1,6 +1,6 @@
 # CS-25 — Tasks
 
-> Gate (DECISIONS #28): before code, each slice needs `feature.md` + `ui-ux.md` (UI slices) and `design-review.md` `VERDICT: APPROVED` matching the SHA. Planner writes red tests at slice kickoff (not yet written). Order 25-1 -> 25-2 -> 25-3; 25-2 may start in mock mode once the 25-1 wire types are committed. One heavy worker at a time. Acceptance tests READ-ONLY; escalate after 2 CI failures.
+> Gate (DECISIONS #28): before code, each slice needs `feature.md` + `ui-ux.md` (UI slices) and `design-review.md` `VERDICT: APPROVED` matching the SHA. Planner wrote the 25-1 red tests at kickoff (see "25-1 kickoff" below). Order 25-1 -> 25-2 -> 25-3; 25-2 may start in mock mode once the 25-1 wire types are committed. One heavy worker at a time. Acceptance tests READ-ONLY; escalate after 2 CI failures.
 
 ## Open questions - Opus provisional rulings (maintainer ratifies via DECISIONS #45)
 - **OQ-25-1** Target resolution: EndpointSlice -> selector fallback -> pod targetPort (named resolved via container ports); pod-direct forwarding; no new deps; none ready = `No ready endpoints`; ExternalName / no-selector not forwardable, reason shown on the port.
@@ -72,3 +72,39 @@ EVD-cs-25-1..3 as in `design.md`; attach IDs in PRs.
 9. Default local port: service port if >= 1024 and not used by another active forward in this window, else 0 (auto); pinned in design.md.
 10. "Port N is already in use" and disabled-reason strings marked as proposed UI copy; the backend message is passed through when present.
 11. Cap reached (8 per window, 16 per process): disabled state with reason "Port-forward limit reached (8 per window)" in ui-ux.md, feature.md, spec and mockup.
+
+## 25-1 kickoff (planner, 2026-11-17) - red tests + implementer steps
+
+### Red tests (READ-ONLY for the implementer)
+- `crates/k8x-kube/tests/service_port_forward.rs` - 34 tests: pure `pick_target` (Service gate, EndpointSlice path, selector fallback), `ServicePortForwardRequest` wire/validate, `PortForwardInfo` additive fields, `PortForwardManager::start_service` caps/ownership reuse, `resolve_service_target` on the fake API server. Location note: the resolver lives in `k8x-kube` per design (`k8x-core` has no k8s-openapi dependency), so tests are in `k8x-kube`, not `k8x-core`.
+- Planner-edited existing test: `crates/k8x-kube/tests/port_forward_session.rs` `info_and_event_wire_shape` gains `service: None, service_port: None` in the struct literal only (JSON pin unchanged because the fields are skipped when `None`). Integrity-ack item.
+- Stubs committed (signatures only, `todo!()`): `k8x-kube/src/port_forward.rs` (end of file), `k8x-kube/src/port_forward_session.rs` (`ServicePortForwardRequest`, `ServiceOrigin`, `PortForwardInfo.service/service_port`, `PortForwardManager::start_service`). `start_service` currently delegates to `start` without recording the origin.
+
+### Steps (implementer)
+1. `port_forward.rs`: implement `pick_target` exactly per design section 2 plus the pins below; no I/O.
+   - Gate order: `ExternalName` -> `NoSelector` (absent or empty) -> `PortNotDeclared` (match `spec.ports[].port == service_port`) -> `NotTcp{protocol}` (anything but `TCP`/absent).
+   - Slices: ignore slices whose `kubernetes.io/service-name` label is not the Service name; endpoint ready = `conditions.ready != Some(false)`; `targetRef.kind == "Pod"`, `targetRef.namespace` absent or == Service namespace, pod name passes RFC 1123 subdomain (<= 253, `../` rejected); slice port chosen by the Service port `name` (absent/empty name matches an absent/empty slice port name); lowest pod name across all slices wins; a slice port that does not match = no candidate (falls back).
+   - Fallback pods: keep `phase == Running`, `Ready` condition `True`, no `deletionTimestamp`, labels satisfy `spec.selector`, name valid; resolve `targetPort` (int / named via container `ports[].name` of THAT pod / absent = service port); a pod that cannot resolve is skipped; lowest name wins; none -> `NoReadyEndpoints`.
+2. `ServiceForwardError::to_k8x_error(service_port)` -> `K8xError::IpcValidation` with the exact pinned texts (see tests `error_texts_are_pinned`).
+3. `resolve_service_target`: `Service` GET via `fetch_capped(..., SERVICE_BODY_CAP)`; then EndpointSlice list (`labelSelector=kubernetes.io/service-name=<svc>`, `limit=SERVICE_LIST_LIMIT`, cap `SERVICE_LIST_BODY_CAP`); on any list failure (403/404/too large/read) or no candidate -> pod list (`labelSelector` built from `spec.selector`, sorted keys, `limit=SERVICE_LIST_LIMIT`). GET only, one overall timeout `PORT_FORWARD_PREFLIGHT_TIMEOUT`. Service GET errors map like the CS-11 preflight (token-only, never `Status.message`). Over-cap Service body -> error without echo. Re-validate every name before building a path.
+4. `ServicePortForwardRequest::validate` (same rules/messages style as `PortForwardStartRequest::validate`, naming `clusterId` / `namespace` / `service` / `servicePort` / `localPort`).
+5. `PortForwardManager::start_service` shares ALL logic with `start` (cap reservation, ownership, events); store `ServiceOrigin` in `Forward` and report it from `info()`. Do not duplicate the start body.
+6. `k8x-app/src/port_forward.rs`: `service_port_forward_start` = validate -> connection lookup (same not-connected `NotFound`) -> `resolve_service_target` (map via `IpcError::from`) -> `PortForwardTarget::new` -> `start_service` -> same `ptr_eq` re-check. Register in `k8x-app/src/lib.rs` (command list only). `just gen-types` regenerates `bindings.ts`.
+7. `ipc-contract.md` section 32 already drafted by the planner; implementer only fixes it if behaviour differs (tell the planner).
+8. Decision `podGone`: NOT added (`podNotFound` from a handshake 404 on the chosen pod covers pod death) - closes OQ-25-7 for 25-1; the `PortForwardEndReason` enum is unchanged.
+
+### Integrity-ack items (batch list)
+- IA-25-1: `crates/k8x-kube/tests/port_forward_session.rs` `info_and_event_wire_shape` - struct literal gains `service: None, service_port: None` (planner edit; assertion unchanged).
+- IA-25-2 (pending, owner Opus, Zone A doc): `docs/agent/03-security.md` capped-read sentence (new list paths: endpointslices, pods by selector). Not touched by the planner.
+- IA-25-3 (25-2 kickoff, not now): frozen registry-count pins for `resource.portForwardService`.
+
+### 25-3 placeholder
+- (later) `crates/k8x-kube/tests/service_port_forward_e2e.rs` on Kiri: named targetPort, HTTP 200 via local port, pod delete -> `ended`, no-ready -> `No ready endpoints`. Not written at 25-1 kickoff.
+
+### Open questions (planner; recommended answers - maintainer ratifies via DECISIONS #45)
+- OQ-25-8 `No ready endpoints` wire kind: `IpcError::Invalid` (via `K8xError::IpcValidation`) so the exact string reaches the UI; the alternative `K8s{reason}` obscures it. Recommended: Invalid (pinned by the tests).
+- OQ-25-9 Pinned proposed copy: `Port N is not declared on this Service`, `ExternalName services cannot be port-forwarded`, `Service has no selector, so there are no pods to forward to` (UDP and `No ready endpoints` come from the design). Recommended: accept; 25-2 may show them verbatim.
+- OQ-25-10 `PortForwardInfo.service/servicePort` serialize as omitted (not `null`) for pod forwards (`skip_serializing_if` + `specta(optional)`) so the existing JSON pin and UI test fixtures stay valid; TS type becomes `service?: string`. Recommended: omitted.
+- OQ-25-11 Selector fallback also runs when slices exist but none yields a candidate (design rule 3, literal). Risk: a pod excluded by a not-ready slice endpoint can be re-picked only if it is Ready by its own condition (so rare). Recommended: keep as designed.
+- OQ-25-12 Service port lookup is by port NUMBER only (the request carries `servicePort`); no name lookup. Recommended: keep.
+- OQ-25-13 `start_service` + `ServiceOrigin` added as an extra manager entry point (design froze only the request type); alternative: a new field on `PortForwardTarget` (rejected: it is validated/reused by CS-11 tests). Recommended: keep.
