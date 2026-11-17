@@ -202,7 +202,7 @@ describe("catalog (frozen shape)", () => {
   // Ctrl+, (ui-shell §6.3 `settings.open`); not mutating; agent-forbidden; appended last.
   it("workbench.openSettings: Workbench, no args, not mutating, agent-forbidden, Ctrl+, (CS-07)", () => {
     // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id) is now appended last; openSettings is the 27th (second to last).
-    expect(COMMAND_IDS[COMMAND_IDS.length - 2]).toBe("workbench.openSettings");
+    expect(COMMAND_IDS[COMMAND_IDS.length - 3]).toBe("workbench.openSettings");
     const d = COMMANDS.find((c) => c.id === ("workbench.openSettings" as string as CommandId));
     expect(d).toEqual({
       id: "workbench.openSettings",
