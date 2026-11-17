@@ -1,6 +1,7 @@
 /**
- * CS-23-4 stub (planner). The implementer replaces the body; the exported
- * signature is frozen by design.md section 23-4. See clusterSwitch.test.ts.
+ * CS-23-4 — pure decision for a "choose cluster X" request in a window
+ * (design.md 23-4, feature B1-B5). Names compare exactly (no trim, no case
+ * folding): a context name is an opaque id.
  */
 import type { ClusterSwitchPolicy } from "../bindings";
 
@@ -16,6 +17,8 @@ export function decideClusterSwitch(
   boundCluster: string | null,
   target: string,
 ): SwitchDecision {
-  void [policy, boundCluster, target];
-  throw new Error("CS-23-4: decideClusterSwitch not implemented");
+  if (boundCluster === null) return { kind: "connectInPlace" };
+  if (boundCluster === target) return { kind: "noop" };
+  if (policy === "newWindow") return { kind: "openOrFocusWindow", cluster: target };
+  return { kind: "rebindInPlace", staleFrom: boundCluster };
 }

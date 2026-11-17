@@ -1,18 +1,28 @@
 /**
- * CS-23-4 stub (planner): the ONLY UI module that calls `window_open` /
- * `window_take_intent`. App.tsx imports these (tests `vi.mock` this module).
- * The implementer wires them to `commands.windowOpen` / `commands.windowTakeIntent`
- * (unwrap `typedError`, rethrow `IpcError` as-is; fixture mode: `openWindow`
- * resolves `{ focusedExisting: false }` without IPC, `takeWindowIntent` -> null).
- * No label argument or return value, ever (design.md invariant 1).
+ * CS-23-4 — the ONLY UI module that calls `window_open` / `window_take_intent`.
+ * `typedError` results are unwrapped and the `IpcError` is rethrown as-is.
+ * Fixture mode: no IPC (`openWindow` resolves `{ focusedExisting: false }`,
+ * `takeWindowIntent` resolves null). No label argument or return value, ever
+ * (design.md invariant 1).
  */
-import type { WindowOpened } from "../bindings";
+import { isMockMode } from "../api";
+import { commands } from "../bindings";
+import type { IpcError, WindowOpened } from "../bindings";
+
+async function unwrap<T>(
+  result: Promise<{ status: "ok"; data: T } | { status: "error"; error: IpcError }>,
+): Promise<T> {
+  const settled = await result;
+  if (settled.status === "error") throw settled.error;
+  return settled.data;
+}
 
 export async function openWindow(cluster: string | null): Promise<WindowOpened> {
-  void cluster;
-  throw new Error("CS-23-4: openWindow not implemented");
+  if (isMockMode()) return { focusedExisting: false };
+  return unwrap(commands.windowOpen(cluster));
 }
 
 export async function takeWindowIntent(): Promise<string | null> {
-  throw new Error("CS-23-4: takeWindowIntent not implemented");
+  if (isMockMode()) return null;
+  return unwrap(commands.windowTakeIntent());
 }
