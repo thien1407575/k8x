@@ -216,6 +216,11 @@ pub async fn cluster_connect(
         crate::lifecycle::teardown_connection(&state, old).await;
     }
     drop(pending);
+    // CS-23-4e (OQ-9): the title is set from Rust only (the webview has no
+    // window permission). `window_title` strips control/bidi/invisible chars
+    // and caps the length. Best effort: a failure never fails the connect and
+    // nothing is logged (the title carries the context name).
+    let _ = window.set_title(&k8x_core::window::window_title(&result.id));
     Ok(result)
 }
 
@@ -261,6 +266,9 @@ pub async fn cluster_disconnect(
     // CS-23 (review 23-1 (c)): resolve + unbind atomically under ONE windows
     // lock; a foreign cluster id fails closed and changes nothing.
     let released = crate::window::disconnect_window(&state, &window, &cluster_id)?;
+    // CS-23-4e (OQ-23-4-5): the window is unbound again, so its title goes
+    // back to the plain app name (best effort, nothing logged).
+    let _ = window.set_title(&k8x_core::window::window_title(""));
     // Stop THIS window's sessions (its UI left the cluster); other windows'
     // sessions are never touched. A window has at most one binding, so all
     // of its sessions belong to this cluster (OQ-2b-1).
