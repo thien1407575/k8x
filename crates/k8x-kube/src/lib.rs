@@ -52,6 +52,7 @@ pub mod port_forward;
 pub mod port_forward_session;
 pub mod resources;
 pub mod sanitize;
+pub mod secret_reveal;
 pub mod table;
 pub mod version;
 pub mod watch;
