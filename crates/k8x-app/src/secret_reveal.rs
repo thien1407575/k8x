@@ -25,9 +25,11 @@
 //! The decoded value lives only in `SecretBytes` / [`SecretValue`] (redacting
 //! `Debug`, no `Display`) and in the serialized IPC response; it never
 //! reaches `tracing`, the audit record or an [`IpcError`]. A typed `Secret`
-//! is never held (its derived `Debug` prints `data`). Audit sink: `tracing`
-//! target `k8x::audit` (`k8x-store` audit is not wired into k8x-app —
-//! OQ-24-8), fields from [`k8x_core::redact::SecretAuditRecord`] only.
+//! is never held (its derived `Debug` prints `data`). Audit sink: durable
+//! owner-only JSONL file ([`crate::audit_sink`], R-24-0-f/i; a reveal whose
+//! record cannot be written fails closed), plus the `tracing` target
+//! `k8x::audit` as a secondary signal; fields from
+//! [`k8x_core::redact::SecretAuditRecord`] only.
 
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
@@ -172,6 +174,7 @@ pub async fn secret_reveal(
     let pending = match decision {
         SlotDecision::Allowed { pending } => pending,
         SlotDecision::Throttled { audit } => {
+            // A refusal carries no value: a failed audit write changes nothing.
             if let Some(suppressed) = audit {
                 audit_secret_reveal(
                     &SecretAuditRecord {
@@ -193,7 +196,7 @@ pub async fn secret_reveal(
 
     // 2-5. The audit names no cluster until `resolve_cluster` succeeds (L-6).
     let mut audit_cluster = String::new();
-    let result = async {
+    let mut result = async {
         validate_reveal_request(&cluster_id, &target, &key)?;
         // CS-23 F1: the binding is the authority; the client id is only a
         // claim. From here on only the resolved id is used.
@@ -208,7 +211,7 @@ pub async fn secret_reveal(
         Ok(reveal) => (reveal.outcome(), Some(reveal.byte_len())),
         Err(err) => (outcome_of_error(err), None),
     };
-    audit_secret_reveal(
+    let durable = audit_secret_reveal(
         &SecretAuditRecord {
             window: &label,
             cluster: &audit_cluster,
@@ -220,6 +223,10 @@ pub async fn secret_reveal(
         },
         pending,
     );
+    // 7. Fail closed (R-24-0-f): no durable record ⇒ no value leaves.
+    if !durable {
+        result = result.and(Err(audit_unavailable_error()));
+    }
     result
 }
 
@@ -315,13 +322,16 @@ pub fn throttled_error() -> IpcError {
     }
 }
 
-/// Write the value-free audit record of one attempt (sink: `tracing`
-/// target `k8x::audit`). Text fields are escaped and bounded by
+/// Write the value-free audit record of one attempt to the durable file
+/// sink ([`crate::audit_sink`], R-24-0-f/i) and, as a secondary signal, the
+/// `tracing` target `k8x::audit`. Returns `true` only when the durable line
+/// was written. Text fields are escaped and bounded by
 /// [`SecretAuditRecord::fields`]; `suppressed` counts the refusals of this
 /// window not audited one by one since its previous throttled line (set on
 /// throttled lines, on the first allowed attempt after an episode, and on
 /// prune summary lines).
-pub fn audit_secret_reveal(rec: &SecretAuditRecord<'_>, suppressed: Option<u64>) {
+pub fn audit_secret_reveal(rec: &SecretAuditRecord<'_>, suppressed: Option<u64>) -> bool {
+    let durable = crate::audit_sink::append_secret_audit(rec, suppressed);
     let [window, cluster, namespace, name, key] = rec.fields();
     tracing::info!(
         target: "k8x::audit",
@@ -335,6 +345,19 @@ pub fn audit_secret_reveal(rec: &SecretAuditRecord<'_>, suppressed: Option<u64>)
         suppressed = suppressed,
         "secret reveal"
     );
+    durable
+}
+
+/// The reveal succeeded but its audit record could not be written: the value
+/// is dropped (static copy, no path).
+#[must_use]
+pub fn audit_unavailable_error() -> IpcError {
+    IpcError::Config {
+        path: "audit".to_owned(),
+        message:
+            "the reveal could not be audited — value withheld; check that the k8x audit folder is writable"
+                .to_owned(),
+    }
 }
 
 /// Audit class of a failed attempt: `Invalid` ⇒ `invalid`, k8s 403/404 ⇒

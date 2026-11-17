@@ -201,16 +201,13 @@ impl SecretAuditRecord<'_> {
 }
 
 /// Size cap of the durable reveal audit file; on overflow it is rotated to
-/// one `.1` file (R-24-0-f).
+/// one `.1` file (R-24-0-f; rotation in
+/// `k8x_config::settings::append_line_rotating`).
 pub const SECRET_AUDIT_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-/// `true` when appending `line_len` bytes (plus the newline) to a file of
-/// `current_len` bytes would pass [`SECRET_AUDIT_MAX_BYTES`].
-#[must_use]
-pub fn secret_audit_needs_rotation(current_len: u64, line_len: usize) -> bool {
-    let add = u64::try_from(line_len).unwrap_or(u64::MAX).saturating_add(1);
-    current_len > 0 && current_len.saturating_add(add) > SECRET_AUDIT_MAX_BYTES
-}
+/// File name of the durable reveal audit (in the per-user audit directory,
+/// `k8x_config::settings::audit_dir`; R-24-0-f/i).
+pub const SECRET_AUDIT_FILE_NAME: &str = "secret-reveal.jsonl";
 
 impl std::fmt::Display for SecretAuditRecord<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -470,16 +467,6 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&rec.json_line(0, None)).unwrap_or_default();
         assert!(v["byteLen"].is_null() && v["suppressed"].is_null());
         assert_eq!(v["cluster"], "");
-    }
-
-    #[test]
-    fn audit_rotation_triggers_only_past_the_cap() {
-        assert!(!secret_audit_needs_rotation(0, 10_000_000));
-        assert!(!secret_audit_needs_rotation(10, 100));
-        let max = SECRET_AUDIT_MAX_BYTES;
-        assert!(!secret_audit_needs_rotation(max - 101, 100));
-        assert!(secret_audit_needs_rotation(max - 100, 100));
-        assert!(secret_audit_needs_rotation(max, 1));
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //! - no domain logic here — delegate to domain crates;
 //! - no secret ever crosses IPC unredacted.
 
+pub mod audit_sink;
 pub mod commands;
 pub mod connect;
 pub mod discovery;
