@@ -38,7 +38,10 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { key: "mod+shift+p", command: "workbench.showPalette", args: { text: ">" }, when: "", handledBy: "global" },
   { key: "mod+p", command: "workbench.quickOpen", when: "!terminalFocus", handledBy: "global" },
   { key: "mod+shift+k", command: "workbench.switchContext", when: "!terminalFocus", handledBy: "global" },
-  { key: "mod+shift+n", command: "workbench.switchNamespace", when: "!terminalFocus", handledBy: "global" },
+  // CS-23-4 (OQ-4): Ctrl+Shift+N opens a new window (global; readline passthrough in a terminal).
+  { key: "mod+shift+n", command: "workbench.newWindow", when: "!terminalFocus", handledBy: "global" },
+  // CS-23-4 (OQ-23-4-1): switchNamespace moved off mod+shift+n; mod+alt+* is forbidden (AltGr).
+  { key: "mod+shift+o", command: "workbench.switchNamespace", when: "!terminalFocus", handledBy: "global" },
   {
     key: "?",
     command: "workbench.showKeybindings",

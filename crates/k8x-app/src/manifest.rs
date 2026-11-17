@@ -40,6 +40,7 @@ use crate::state::AppState;
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_manifest_view(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     target: ResourceRef,
@@ -47,6 +48,8 @@ pub async fn resource_manifest_view(
     // --- boundary validation (untrusted; before any lock/network) ---
     target.validate().map_err(IpcError::from)?;
 
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     let view = k8x_kube::manifest::view_manifest(&conn, &target, MANIFEST_TIMEOUT)
         .await
@@ -80,10 +83,14 @@ pub async fn resource_manifest_dry_run(
     // --- boundary validation (untrusted; before any lock/network) ---
     request.validate().map_err(IpcError::from)?;
 
-    let conn = connected(&state, &request.cluster_id).await?;
+    // CS-23 F1: resolve the claim against this window's binding BEFORE any
+    // connection/ticket lookup; the ticket owner records the resolved id.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
+    let window_label = window.label().to_owned();
     let owner = ManifestOwner {
-        window_label: window.label().to_owned(),
-        cluster_id: request.cluster_id.clone(),
+        window_label: window_label.clone(),
+        cluster_id: cluster_id.clone(),
     };
     let outcome = state
         .manifests
@@ -91,15 +98,17 @@ pub async fn resource_manifest_dry_run(
         .await
         .map_err(IpcError::from)?;
     // Defence in depth (T2): the cluster may have been disconnected or
-    // replaced while the dry-run ran. A ticket diffed against another
-    // connection must never be usable — revoke it.
+    // replaced while the dry-run ran, or the window rebound/unbound
+    // (CS-23-2c MEDIUM-1). A ticket diffed against another connection or a
+    // dead binding must never be usable — revoke it (OQ-2c-3).
     if let DryRunOutcome::Ready { ticket_id, .. } = &outcome {
         let still_current = state
             .connections
             .lock()
             .await
-            .get(&request.cluster_id)
-            .is_some_and(|current| Arc::ptr_eq(current, &conn));
+            .get(&cluster_id)
+            .is_some_and(|current| Arc::ptr_eq(current, &conn))
+            && crate::window::window_is_bound(&state, &window_label, &cluster_id);
         if !still_current {
             state.manifests.revoke(ticket_id);
             return Err(IpcError::Invalid {
@@ -117,7 +126,7 @@ pub async fn resource_manifest_dry_run(
             ..
         } => tracing::debug!(
             ticket_id = %ticket_id,
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             resource = %target.resource,
             namespace = target.namespace.as_deref().unwrap_or(""),
@@ -128,7 +137,7 @@ pub async fn resource_manifest_dry_run(
             "manifest dry-run ready"
         ),
         DryRunOutcome::Conflict { conflicts } => tracing::debug!(
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             resource = %target.resource,
             name = %target.name,
@@ -136,7 +145,7 @@ pub async fn resource_manifest_dry_run(
             "manifest dry-run conflict"
         ),
         DryRunOutcome::Invalid { causes } => tracing::debug!(
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             resource = %target.resource,
             name = %target.name,
@@ -162,7 +171,9 @@ pub async fn resource_manifest_apply(
     // --- boundary validation (untrusted; before any lock/network) ---
     validate_ticket_id(&request.ticket_id)?;
 
-    let conn = connected(&state, &request.cluster_id).await?;
+    // CS-23 F1: resolve the claim against this window's binding first.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
     let outcome = state
         .manifests
         .apply(&conn, window.label(), &request, MANIFEST_TIMEOUT)
@@ -171,21 +182,21 @@ pub async fn resource_manifest_apply(
     match &outcome {
         ApplyOutcome::Applied { .. } => tracing::debug!(
             ticket_id = %request.ticket_id,
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             tickets = state.manifests.len(),
             "manifest applied"
         ),
         ApplyOutcome::Conflict { conflicts } => tracing::debug!(
             ticket_id = %request.ticket_id,
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             conflicts = conflicts.len(),
             "manifest apply conflict"
         ),
         ApplyOutcome::Invalid { causes } => tracing::debug!(
             ticket_id = %request.ticket_id,
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             causes = causes.len(),
             "manifest apply invalid"

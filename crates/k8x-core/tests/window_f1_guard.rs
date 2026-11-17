@@ -1,0 +1,466 @@
+//! CS-23 slice 23-2a source-lint guard (review F1 class, DECISIONS #34).
+//!
+//! `k8x-app` has no test targets (tauri#14580), so this reads its sources as
+//! text, the same technique as `guard_scripts.rs`. Planner-owned: READ-ONLY
+//! for the implementer. The command inventory is explicit on purpose: adding
+//! a `#[tauri::command]` without classifying it here turns this red.
+//!
+//! Rules (openspec/changes/cs-23-window-per-cluster/{design.md 23-2a,
+//! review-23-1.md (a)-(c)}):
+//! - every cluster-scoped command takes `window: tauri::WebviewWindow` and
+//!   resolves its cluster through `resolve_cluster(` BEFORE any connection /
+//!   session lookup;
+//! - `resolve_cluster` (in `crates/k8x-app/src/window.rs`) is the only caller
+//!   of `WindowManager::resolve*`; `cluster_of(` is banned in k8x-app;
+//! - the `windows` mutex is only locked inside sync fns of `window.rs`,
+//!   poison maps to a static error, never `unwrap`/`expect`, never `.await`
+//!   in a fn that locks it;
+//! - `cluster_disconnect` decides under one lock (`disconnect_window(`);
+//!   `cluster_connect` binds in the commit section and consults
+//!   `shares_cluster(`;
+//! - cluster-data events are never broadcast.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Cluster-scoped commands: MUST contain `resolve_cluster(` (23 names).
+const RESOLVED: &[&str] = &[
+    "resource_list_pods",
+    "resource_watch_pods",
+    "cluster_server_version",
+    "resource_discover",
+    "resource_list_table",
+    "resource_describe_pod",
+    "resource_events",
+    "resource_describe_pod_spec",
+    "resource_pod_containers",
+    "resource_pod_usage",
+    "resource_pod_usage_list",
+    "resource_manifest_view",
+    "resource_manifest_dry_run",
+    "resource_manifest_apply",
+    "resource_mutation_access",
+    "resource_mutation_prepare",
+    "resource_mutation_execute",
+    "resource_object_view",
+    "resource_object_events",
+    "logs_start",
+    "pod_exec_open",
+    "port_forward_start",
+    "terminal_open",
+];
+
+/// Commands that act by session/ticket/subscription id (owner-checked in the
+/// domain managers), by window, or on app settings: they carry NO cluster
+/// selector. `cluster_disconnect` / `cluster_connect` have dedicated tests.
+const OWNER_ONLY: &[&str] = &[
+    "app_info",
+    "cluster_list_contexts",
+    "cluster_connect_cancel",
+    "cluster_list",
+    "resource_unwatch",
+    "logs_ack",
+    "logs_stop",
+    "pod_exec_write",
+    "pod_exec_resize",
+    "pod_exec_ack",
+    "pod_exec_close",
+    "port_forward_stop",
+    "port_forward_list",
+    "terminal_write",
+    "terminal_resize",
+    "terminal_ack",
+    "terminal_close",
+    "config_get",
+    "config_set",
+    "config_reset",
+];
+
+const SPECIAL: &[&str] = &["cluster_connect", "cluster_disconnect"];
+/// Window-control commands (CS-23-3): no cluster selector, Rust-allocated
+/// labels only; shape pinned by `window_open_guard.rs`.
+const WINDOW_CONTROL: &[&str] = &["window_open", "window_take_intent"];
+
+/// Markers of "the connection / session registry is being touched".
+const LOOKUP_MARKERS: &[&str] = &[
+    "connected(",
+    "connections.lock(",
+    "get_or_init_runtime(",
+    ".port_forwards.",
+    ".pod_execs.",
+    ".manifests.",
+    ".mutations.",
+    "watches.lock(",
+    "logs.lock(",
+];
+
+struct Command {
+    file: String,
+    name: String,
+    sig: String,
+    body: String,
+}
+
+fn app_src() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("k8x-app")
+        .join("src")
+}
+
+/// Normalised source with whole-line and trailing `//` comments removed.
+fn read_code(path: &Path) -> String {
+    let text = fs::read_to_string(path)
+        .expect("read k8x-app source")
+        .replace("\r\n", "\n");
+    text.lines()
+        .map(|l| match l.find("//") {
+            Some(i) if !l[..i].contains('"') => &l[..i],
+            _ => l,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn sources() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(app_src()).expect("k8x-app/src") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().is_some_and(|e| e == "rs") {
+            let name = path.file_name().expect("name").to_string_lossy().into_owned();
+            out.push((name, read_code(&path)));
+        }
+    }
+    out.sort();
+    out
+}
+
+fn commands() -> Vec<Command> {
+    let mut out = Vec::new();
+    for (file, code) in sources() {
+        let mut rest = code.as_str();
+        while let Some(at) = rest.find("#[tauri::command]") {
+            let after = &rest[at + "#[tauri::command]".len()..];
+            let Some(fn_at) = after.find("fn ") else { break };
+            let from_fn = &after[fn_at + 3..];
+            let name: String = from_fn
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            let sig_end = from_fn.find('{').unwrap_or(from_fn.len());
+            let sig = from_fn[..sig_end].to_owned();
+            let body_end = from_fn[sig_end..]
+                .find("\n}\n")
+                .map_or(from_fn.len(), |i| sig_end + i);
+            let body = from_fn[sig_end..body_end].to_owned();
+            out.push(Command {
+                file: file.clone(),
+                name,
+                sig,
+                body,
+            });
+            rest = &from_fn[body_end.min(from_fn.len())..];
+        }
+    }
+    out
+}
+
+fn command<'a>(all: &'a [Command], name: &str) -> &'a Command {
+    all.iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("command `{name}` not found in k8x-app/src"))
+}
+
+fn file_code(name: &str) -> String {
+    let path = app_src().join(name);
+    assert!(path.is_file(), "crates/k8x-app/src/{name} must exist (CS-23-2a)");
+    read_code(&path)
+}
+
+/// Top-level-ish fn chunks of a source: (header line, text up to next fn).
+fn fn_chunks(code: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in code.lines() {
+        let t = line.trim_start();
+        let is_fn = [
+            "fn ",
+            "pub fn ",
+            "pub(crate) fn ",
+            "async fn ",
+            "pub async fn ",
+            "pub(crate) async fn ",
+        ]
+        .iter()
+        .any(|p| t.starts_with(p));
+        if is_fn {
+            out.push((t.to_owned(), String::new()));
+        }
+        if let Some(last) = out.last_mut() {
+            last.1.push_str(line);
+            last.1.push('\n');
+        }
+    }
+    out
+}
+
+// ---- inventory -------------------------------------------------------------
+
+#[test]
+fn f1_command_inventory_is_exact() {
+    let all = commands();
+    let mut found: Vec<&str> = all.iter().map(|c| c.name.as_str()).collect();
+    found.sort_unstable();
+    let mut expected: Vec<&str> = RESOLVED
+        .iter()
+        .chain(OWNER_ONLY)
+        .chain(SPECIAL)
+        .chain(WINDOW_CONTROL)
+        .copied()
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(
+        found, expected,
+        "a #[tauri::command] was added/removed/renamed: classify it in RESOLVED / OWNER_ONLY (window_f1_guard.rs)"
+    );
+}
+
+// ---- (a) every cluster-scoped command goes through resolve_cluster ----------
+
+#[test]
+fn f1_resolved_commands_take_window_and_resolve_before_any_lookup() {
+    let all = commands();
+    let mut bad = Vec::new();
+    for name in RESOLVED {
+        let c = command(&all, name);
+        if !c.sig.contains("tauri::WebviewWindow") {
+            bad.push(format!(
+                "{}::{name}: missing `window: tauri::WebviewWindow`",
+                c.file
+            ));
+        }
+        let Some(resolve_at) = c.body.find("resolve_cluster(") else {
+            bad.push(format!("{}::{name}: no resolve_cluster( call", c.file));
+            continue;
+        };
+        let first_lookup = LOOKUP_MARKERS.iter().filter_map(|m| c.body.find(m)).min();
+        if first_lookup.is_some_and(|at| at < resolve_at) {
+            bad.push(format!(
+                "{}::{name}: connection/session lookup before resolve_cluster(",
+                c.file
+            ));
+        }
+        if c.body.contains(".windows") || c.body.contains("cluster_of(") {
+            bad.push(format!(
+                "{}::{name}: touches the window registry directly",
+                c.file
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "F1 violations:\n{}", bad.join("\n"));
+}
+
+#[test]
+fn f1_owner_only_commands_carry_no_cluster_selector() {
+    let all = commands();
+    for name in OWNER_ONLY {
+        let c = command(&all, name);
+        for needle in ["cluster_id", "clusterId", "context_name", "contextName"] {
+            assert!(
+                !c.sig.contains(needle),
+                "{}::{name} takes `{needle}` but is classified owner-only: move it to RESOLVED",
+                c.file
+            );
+        }
+    }
+}
+
+#[test]
+fn f1_resolve_cluster_is_the_single_resolve_site() {
+    let window_rs = file_code("window.rs");
+    let chunks = fn_chunks(&window_rs);
+    let helper = chunks
+        .iter()
+        .find(|(h, _)| h.contains("fn resolve_cluster("))
+        .expect("window.rs must define fn resolve_cluster(");
+    assert!(
+        helper.1.contains("resolve_owned("),
+        "resolve_cluster must call WindowManager::resolve_owned"
+    );
+    assert!(
+        helper.1.contains("window.label()"),
+        "resolve_cluster must key on window.label()"
+    );
+    assert!(
+        helper.0.contains("claimed"),
+        "resolve_cluster(state, window, claimed): the client id is only a claim"
+    );
+    for (file, code) in sources() {
+        if file != "window.rs" {
+            for banned in [".resolve(", ".resolve_owned("] {
+                assert!(
+                    !code.contains(banned),
+                    "{file}: `{banned}` allowed only inside window.rs::resolve_cluster"
+                );
+            }
+        }
+        assert!(
+            !code.contains("cluster_of("),
+            "{file}: cluster_of() is banned in k8x-app (no claimed fallback)"
+        );
+    }
+}
+
+// ---- (b) lock discipline ------------------------------------------------------
+
+#[test]
+fn f1_windows_mutex_is_a_std_mutex_locked_only_in_sync_window_helpers() {
+    let state = file_code("state.rs");
+    let line = state
+        .lines()
+        .find(|l| l.trim_start().starts_with("pub windows:"))
+        .expect("AppState must have `pub windows:` (design 23-2a.1)");
+    assert!(
+        line.contains("WindowManager") && line.contains("Mutex") && !line.contains("tokio"),
+        "AppState.windows must be std::sync::Mutex<WindowManager>: {line}"
+    );
+    for (file, code) in sources() {
+        if file != "window.rs" {
+            assert!(
+                !code.contains("windows.lock("),
+                "{file}: lock `windows` only inside window.rs helpers"
+            );
+        }
+    }
+    let window_rs = file_code("window.rs");
+    let mut locking = 0;
+    for (header, chunk) in fn_chunks(&window_rs) {
+        if !chunk.contains("windows.lock(") {
+            continue;
+        }
+        locking += 1;
+        assert!(
+            !header.contains("async fn"),
+            "`{header}` locks `windows`: must be sync"
+        );
+        assert!(
+            !chunk.contains(".await"),
+            "`{header}` holds the `windows` guard across .await"
+        );
+        assert!(
+            chunk.contains("map_err("),
+            "`{header}`: poisoned lock must map to a static error"
+        );
+        for banned in [".unwrap(", ".expect(", "into_inner", "unwrap_or_else"] {
+            assert!(
+                !chunk.contains(banned),
+                "`{header}`: `{banned}` on the windows lock"
+            );
+        }
+    }
+    assert!(
+        locking >= 3,
+        "expected resolve_cluster, bind_window, disconnect_window to lock `windows` (found {locking})"
+    );
+}
+
+// ---- (c) disconnect / connect decisions under the lock -----------------------
+
+#[test]
+fn f1_cluster_disconnect_decides_under_one_lock_then_tears_down_only_if_orphaned() {
+    let all = commands();
+    let c = command(&all, "cluster_disconnect");
+    assert!(
+        c.sig.contains("tauri::WebviewWindow"),
+        "cluster_disconnect needs `window`"
+    );
+    let decide = c
+        .body
+        .find("disconnect_window(")
+        .expect("cluster_disconnect must call disconnect_window(");
+    assert!(
+        c.body.find("cluster_orphaned").is_some_and(|i| i > decide),
+        "teardown must be conditional on `cluster_orphaned`"
+    );
+    let remove_at = c.body.find("connections.lock()").expect("connection removal");
+    assert!(
+        decide < remove_at,
+        "decision (disconnect_window) must precede connections removal"
+    );
+    assert!(
+        !c.body.contains(".windows"),
+        "no direct registry access in the command"
+    );
+    let window_rs = file_code("window.rs");
+    let helper = fn_chunks(&window_rs)
+        .into_iter()
+        .find(|(h, _)| h.contains("fn disconnect_window("))
+        .expect("window.rs must define fn disconnect_window(");
+    assert!(
+        helper.1.contains("release_for_disconnect("),
+        "disconnect_window must use release_for_disconnect"
+    );
+}
+
+#[test]
+fn f1_cluster_connect_binds_in_commit_section_and_respects_shared_clusters() {
+    let all = commands();
+    let c = command(&all, "cluster_connect");
+    let finish = c
+        .body
+        .find("pending.finish(")
+        .expect("commit section (pending.finish)");
+    let bind = c
+        .body
+        .find("bind_window(")
+        .expect("cluster_connect must call bind_window(");
+    let drop_at = c.body.find("drop(pending)").expect("drop(pending)");
+    assert!(
+        finish < bind && bind < drop_at,
+        "bind_window must run inside the pending_connects commit section"
+    );
+    let shares = c
+        .body
+        .find("shares_cluster(")
+        .expect("reconnect branch must consult shares_cluster(");
+    assert!(
+        c.body.find("remove_by_cluster(").is_none_or(|r| shares < r),
+        "shares_cluster( must be evaluated before any remove_by_cluster( teardown"
+    );
+    assert!(
+        !c.body.contains(".windows"),
+        "no direct registry access in the command"
+    );
+}
+
+#[test]
+fn f1_terminal_open_never_feeds_client_context_to_the_overlay() {
+    let all = commands();
+    let c = command(&all, "terminal_open");
+    assert!(
+        !c.body.contains("context: request.context_name"),
+        "OpenSpec.context must be the resolve_cluster() result, not the client's contextName"
+    );
+}
+
+// ---- event routing (design 23-2a.6) -------------------------------------------
+
+#[test]
+fn f1_no_broadcast_emit_outside_settings() {
+    for (file, code) in sources() {
+        if file == "settings.rs" {
+            continue;
+        }
+        for banned in [
+            ".emit(",
+            ".emit_all(",
+            ".emit_filter(",
+            ".emit_str(",
+            ".emit_str_filter(",
+        ] {
+            assert!(
+                !code.contains(banned),
+                "{file}: broadcast `{banned}` carries cluster data: use emit_to(label) or a Channel"
+            );
+        }
+    }
+}

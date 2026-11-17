@@ -62,7 +62,7 @@ describe("CommandPalette", () => {
     expect(ns).toBeDefined();
     if (!ns) return;
     expect(within(ns).getByTestId("palette-item-label").textContent).toBe("Switch Namespace…");
-    expect(within(ns).getByTestId("palette-item-keys").textContent).toBe("Ctrl+Shift+N");
+    expect(within(ns).getByTestId("palette-item-keys").textContent).toBe("Ctrl+Shift+O");
   });
 
   it("ArrowDown/ArrowUp move among actionable items and wrap", () => {
