@@ -47,6 +47,9 @@ pub enum WindowError {
 }
 
 /// Result of [`WindowManager::bind`].
+///
+/// `#[must_use]` lives on [`WindowManager::bind`] (review-23-2a MINOR-1, ruling B): a rebind's `previous` cluster needs
+/// session cleanup + orphan teardown — discarding the outcome leaks them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BindOutcome {
     /// Cluster this window was bound to before, only when it differs from the
@@ -93,39 +96,49 @@ pub enum ConnectPlan {
 /// the cluster id is registered; `shared_by_other` = a window other than the
 /// caller is bound to that cluster (see [`WindowManager::shares_cluster`]).
 ///
-/// CS-23-2b RED STUB: always `ConnectFresh` until implemented.
+/// A binding without a live connection cannot be reused (`ConnectFresh`);
+/// reuse never replaces the `Arc` nor tears down the sharers' sessions (OQ-7).
 #[must_use]
-pub fn plan_connect(_live: bool, _shared_by_other: bool) -> ConnectPlan {
-    ConnectPlan::ConnectFresh
+pub fn plan_connect(live: bool, shared_by_other: bool) -> ConnectPlan {
+    if !live {
+        return ConnectPlan::ConnectFresh;
+    }
+    if shared_by_other {
+        ConnectPlan::ReuseLive
+    } else {
+        ConnectPlan::ConnectReplace
+    }
 }
 
 impl BindOutcome {
     /// The window moved A -> B: its sessions on A must be stopped (OQ-10).
-    ///
-    /// CS-23-2b RED STUB: always `false` until implemented.
     #[must_use]
     pub fn rebound(&self) -> bool {
-        false
+        self.previous.is_some()
     }
 
     /// Previous cluster to disconnect: `Some(A)` only when the rebind left it
     /// without any bound window.
-    ///
-    /// CS-23-2b RED STUB: always `None` until implemented.
     #[must_use]
     pub fn orphaned_previous(&self) -> Option<&str> {
-        None
+        if self.previous_orphaned {
+            self.previous.as_deref()
+        } else {
+            None
+        }
     }
 }
 
 impl Released {
     /// The cluster whose connection must now be closed (`Some` only when the
     /// release orphaned it).
-    ///
-    /// CS-23-2b RED STUB: always `None` until implemented.
     #[must_use]
     pub fn orphaned_cluster(&self) -> Option<&str> {
-        None
+        if self.cluster_orphaned {
+            self.cluster.as_deref()
+        } else {
+            None
+        }
     }
 }
 
@@ -233,6 +246,7 @@ impl WindowManager {
     /// # Errors
     /// [`WindowError::UnknownWindow`], [`WindowError::InvalidCluster`]
     /// (empty, > [`MAX_BOUND_CLUSTER_ID_CHARS`] chars, or a control char).
+    #[must_use = "a rebind's `previous` cluster needs session cleanup + orphan teardown"]
     pub fn bind(&mut self, window: &str, cluster: &str) -> Result<BindOutcome, WindowError> {
         let idx = self.index_of(window).ok_or(WindowError::UnknownWindow)?;
         validate_cluster_id(cluster)?;
@@ -344,21 +358,26 @@ impl WindowManager {
 
     /// Window destroyed / webview reloaded: release its binding. `Destroyed`
     /// unregisters (like [`remove_window`](Self::remove_window)), `Reload`
-    /// keeps the registration but unbinds. Idempotent: an unknown label
-    /// yields `Released::default()`.
-    ///
-    /// CS-23-2b RED STUB: changes nothing, reports nothing.
-    pub fn release_for_close(&mut self, _window: &str, _kind: CloseKind) -> Released {
-        Released::default()
+    /// keeps the registration but unbinds (fail-closed, OQ-2). Idempotent: an
+    /// unknown label yields `Released::default()`.
+    pub fn release_for_close(&mut self, window: &str, kind: CloseKind) -> Released {
+        match kind {
+            CloseKind::Destroyed => self.remove_window(window),
+            // Unknown label: nothing to release (review-23-1 (d) — the
+            // caller still stops the window's sessions).
+            CloseKind::Reload => self.unbind(window).unwrap_or_default(),
+        }
     }
 
     /// Subset of `all` the window may see in `cluster_list`: at most its own
-    /// binding (empty for unbound/unknown windows). Order of `all` is kept.
-    ///
-    /// CS-23-2b RED STUB: returns everything.
+    /// binding (empty for unbound/unknown windows, or when the binding has no
+    /// live connection in `all`). Order of `all` is kept.
     #[must_use]
-    pub fn visible_clusters(&self, _window: &str, all: &[String]) -> Vec<String> {
-        all.to_vec()
+    pub fn visible_clusters(&self, window: &str, all: &[String]) -> Vec<String> {
+        let Some(bound) = self.cluster_of(window) else {
+            return Vec::new();
+        };
+        all.iter().filter(|id| id.as_str() == bound).cloned().collect()
     }
 
     fn index_of(&self, window: &str) -> Option<usize> {

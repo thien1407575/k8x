@@ -16,6 +16,7 @@ pub mod connect;
 pub mod discovery;
 pub mod inspect;
 pub mod ipc_error;
+pub mod lifecycle;
 pub mod logs;
 pub mod manifest;
 pub mod metrics;
@@ -126,24 +127,18 @@ pub fn run() {
     let result = tauri::Builder::default()
         .manage(AppState::default())
         .invoke_handler(builder.invoke_handler())
-        // Security-review MEDIUM-1: a reload (Ctrl+R/F5) or a destroyed window
-        // never runs React cleanup — abort that webview's watch subscriptions
-        // from the Rust side. (A reloaded page subscribes only after it has
-        // loaded and reconnected, long after this cleanup has run.)
+        // Security-review MEDIUM-1 + CS-23-2b: a reload (Ctrl+R/F5) or a
+        // destroyed window never runs React cleanup — Rust stops everything
+        // that webview owns, releases its cluster binding (reload keeps the
+        // registration, fail-closed unbound) and disconnects the cluster if
+        // it was orphaned. Both hooks delegate to lifecycle::on_window_closed.
         .on_page_load(|webview, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 use tauri::Manager as _;
                 let app = webview.app_handle().clone();
                 let label = webview.label().to_owned();
                 tauri::async_runtime::spawn(async move {
-                    connect::stop_window_connects(&app, &label).await;
-                    watch::stop_window_watches(&app, &label).await;
-                    logs::stop_window_logs(&app, &label).await;
-                    terminal::stop_window_terminals(&app, &label).await;
-                    pod_exec::stop_window_pod_execs(&app, &label).await;
-                    port_forward::stop_window_port_forwards(&app, &label).await;
-                    manifest::stop_window_manifest_tickets(&app, &label).await;
-                    mutation::stop_window_mutation_confirms(&app, &label).await;
+                    lifecycle::on_window_closed(&app, &label, k8x_core::window::CloseKind::Reload).await;
                 });
             }
         })
@@ -153,14 +148,7 @@ pub fn run() {
                 let app = window.app_handle().clone();
                 let label = window.label().to_owned();
                 tauri::async_runtime::spawn(async move {
-                    connect::stop_window_connects(&app, &label).await;
-                    watch::stop_window_watches(&app, &label).await;
-                    logs::stop_window_logs(&app, &label).await;
-                    terminal::stop_window_terminals(&app, &label).await;
-                    pod_exec::stop_window_pod_execs(&app, &label).await;
-                    port_forward::stop_window_port_forwards(&app, &label).await;
-                    manifest::stop_window_manifest_tickets(&app, &label).await;
-                    mutation::stop_window_mutation_confirms(&app, &label).await;
+                    lifecycle::on_window_closed(&app, &label, k8x_core::window::CloseKind::Destroyed).await;
                 });
             }
         })

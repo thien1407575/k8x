@@ -8,10 +8,12 @@
 //! - `resolve_cluster` is the single resolve site: the client-supplied id is
 //!   only a CLAIM that must equal the window's binding (F1, DECISIONS #34);
 //!   errors are static — never echo a cluster id or window label;
-//! - lock order: `pending_connects` -> `connections` -> `windows`, released
-//!   before `watches`/`logs`/session registries.
+//! - `windows` is a leaf lock (NIT-1): never held while acquiring another
+//!   lock. Callers may hold `pending_connects`/`connections` around these
+//!   helpers, but the guard is always dropped before any session-registry
+//!   lock or `.await`.
 
-use k8x_core::window::{BindOutcome, Released, WindowError, is_valid_window_label};
+use k8x_core::window::{BindOutcome, CloseKind, Released, WindowError, is_valid_window_label};
 use tauri::WebviewWindow;
 
 use crate::ipc_error::IpcError;
@@ -106,6 +108,48 @@ pub fn register_main(state: &AppState) -> Result<(), IpcError> {
         message: LOCK_POISONED.to_owned(),
     })?;
     windows.register_main().map_err(window_error)
+}
+
+/// Release a closing/reloading window's registration + binding (CS-23-2b,
+/// called by `lifecycle::on_window_closed` AFTER the window's sessions are
+/// stopped). `Destroyed` unregisters; `Reload` keeps the registration but
+/// unbinds (fail-closed, OQ-2).
+///
+/// Infallible by design (review-23-1 (d)): an unknown label or a poisoned
+/// registry lock yields `Released::default()` — the lifecycle hook must run
+/// every step, and an unavailable registry never licenses a teardown.
+pub fn release_window(state: &AppState, window_label: &str, kind: CloseKind) -> Released {
+    let locked = state.windows.lock().map_err(|_| LOCK_POISONED);
+    let Ok(mut windows) = locked else {
+        return Released::default();
+    };
+    windows.release_for_close(window_label, kind)
+}
+
+/// `true` when ANY window is still bound to `cluster` — the MAJOR-1 re-check
+/// every teardown site runs under `pending_connects` before removing the
+/// connection (bindings change only under that lock or via these sync
+/// helpers, so the re-check is atomic with the teardown decision).
+///
+/// A poisoned lock reports `true` (fail-safe: keep the connection — an
+/// unavailable registry must never license killing a shared connection).
+pub fn cluster_is_bound(state: &AppState, cluster: &str) -> bool {
+    let locked = state.windows.lock().map_err(|_| LOCK_POISONED);
+    let Ok(windows) = locked else {
+        return true;
+    };
+    !windows.windows_bound_to(cluster).is_empty()
+}
+
+/// The connected clusters `window_label` may see in `cluster_list` (MINOR-2):
+/// at most its own binding, and only when that binding has a live connection
+/// in `all`. A poisoned lock yields an empty list (fail-closed visibility).
+pub fn visible_clusters(state: &AppState, window_label: &str, all: &[String]) -> Vec<String> {
+    let locked = state.windows.lock().map_err(|_| LOCK_POISONED);
+    let Ok(windows) = locked else {
+        return Vec::new();
+    };
+    windows.visible_clusters(window_label, all)
 }
 
 /// Static IPC mapping of [`WindowError`] (OQ-2a-7): never echo a cluster id

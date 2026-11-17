@@ -97,9 +97,10 @@ pub struct AppState {
     /// ancestors, blocking on a network `%LOCALAPPDATA%`).
     pub settings: crate::settings::SettingsState,
     /// Window registry + cluster bindings (CS-23). std mutex: locked ONLY in
-    /// the sync helpers of `crate::window`, never across an await. Lock
-    /// order: `pending_connects` -> `connections` -> `windows` (released
-    /// before `watches`/`logs`/session registries).
+    /// the sync helpers of `crate::window`, never across an await. It is a
+    /// leaf lock (NIT-1): never held while acquiring another lock — callers
+    /// may hold `pending_connects`/`connections` around the helpers, but the
+    /// guard drops before any session-registry lock.
     pub windows: std::sync::Mutex<k8x_core::window::WindowManager>,
 }
 

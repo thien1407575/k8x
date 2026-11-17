@@ -119,14 +119,16 @@ fn ridx(hay: &str, needle: &str, what: &str) -> usize {
 
 #[test]
 fn bind_outcome_is_must_use() {
+    // Ruling B (OQ-2b-12): `#[must_use]` sits on the bind fn, not the type, so
+    // read-only tests that only inspect outcomes do not trip clippy.
     let src = raw(&Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src")
         .join("window.rs"));
-    let at = idx(&src, "pub struct BindOutcome", "core window.rs");
-    let head: Vec<&str> = src[..at].lines().rev().take(6).collect();
+    let at = idx(&src, "pub fn bind(", "core window.rs");
+    let head: Vec<&str> = src[..at].lines().rev().take(3).collect();
     assert!(
-        head.iter().any(|l| l.trim() == "#[must_use]"),
-        "BindOutcome needs #[must_use] directly above the struct (review-23-2a MINOR-1)"
+        head.iter().any(|l| l.trim().starts_with("#[must_use")),
+        "WindowManager::bind needs #[must_use] directly above the fn (review-23-2a MINOR-1, ruling B)"
     );
 }
 
