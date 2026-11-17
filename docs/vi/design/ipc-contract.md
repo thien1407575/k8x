@@ -131,7 +131,8 @@ Không domain logic trong command — chỉ validate + delegate `k8x-kube` (CS-0
 | CS-10 | `exec_start(kind: localShell\|podExec, …, channel)` → `SessionInfo` | `kind` bắt buộc — không tiêm shell-integration vào pod exec (foundation-review §3 BLOCKER) | |
 | CS-10 | `session_attach(sessionId, channel)` · `session_input` · `session_resize` · `session_detach` · `session_stop` · `session_list` | attach/detach theo `sessionId`, không theo window (W5) | single writer + Take control có audit (windowing §2/§4.4) |
 | CS-11 | `portforward_start` / `portforward_stop` | **bind `127.0.0.1` bắt buộc** | windowing §7; PLAN §9.1 |
-| P1 | `secret_reveal(resourceId, key)` | trả **từng key**, có audit | không command nào trả `Secret.data` thô trong P1 (foundation-review §5; redaction `crates/k8x-core/src/redact.rs`) |
+| CS-24 | `secret_reveal(clusterId, ResourceRef, key)` → `SecretReveal` (`text{value,byteLen}` \| `binary{byteLen}` \| `tooLarge{byteLen}`) | trả **từng key**, có audit không chứa value, `agentAllowed:false`; đổi chữ ký từ `resourceId` (đề xuất, DECISIONS #44) | `openspec/changes/cs-24-config-secret-data/`; thay dòng P1 cũ bên dưới |
+| ~~P1~~ | ~~`secret_reveal(resourceId, key)`~~ | không command nào trả `Secret.data` thô trong P1 (foundation-review §5; redaction `crates/k8x-core/src/redact.rs`) |
 | P2/P3 | `window_open {cluster?}` (**async**) · `window_layout_get` / `window_layout_set` | multi-window | command tạo window phải async — deadlock Tauri/Windows (foundation-review §2 MAJOR); label/capability = Zone A (§10 câu 4) |
 
 ### 6.4 Event catalog
