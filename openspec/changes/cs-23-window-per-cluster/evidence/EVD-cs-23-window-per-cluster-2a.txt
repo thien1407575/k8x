@@ -189,4 +189,4 @@ teardown ONLY if cluster_orphaned (OQ-2a-2). Owner-only commands unchanged (no r
 - [x] mismatch errors static (no cluster/label echo) — window_error mapping + pin test
 - [x] just check exit=0 (884/884), gen-types zero bindings.ts diff — section 3
 - [x] BASE_REF=ai/cc/p1-integration just guard exit=0, test-integrity OK — section 4
-- [ ] security-reviewer APPROVE — reviewer gate, pending (not an implementer action)
+- [x] security-reviewer APPROVE — review-23-2a.md "## Verdict: APPROVE" (commit 695b2fe; note updated fix round 1 — was pending at capture time)
