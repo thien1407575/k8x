@@ -318,14 +318,8 @@ fn capability_is_an_explicit_list_without_emit_or_window_control() {
     assert!(cap.get("remote").is_none(), "no remote capability (req 5)");
     assert_eq!(
         cap["permissions"],
-        serde_json::json!([
-            "core:event:allow-listen",
-            "core:event:allow-unlisten",
-            "core:window:default",
-            "core:webview:default",
-            "core:app:default"
-        ]),
-        "explicit list (MAJOR-1): no core:default, no emit, no menu/tray/image/path/resources"
+        serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"]),
+        "explicit list (MAJOR-1; LOW-4 23-3f): no core:default, no emit, no window/webview/app"
     );
     for banned in [
         "core:default",
