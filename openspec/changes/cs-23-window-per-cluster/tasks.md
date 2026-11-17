@@ -163,6 +163,43 @@ DoD: the 39 tests in the two new files green (35 red now; 4 are pins) and the 2a
 - OQ-2b-10: `cluster_list` hides a binding that is not connected. Default: yes (the pinned core test).
 - OQ-2b-11: `just it window-binding` (kind) optional, not DoD. Default: skip.
 
+## 23-2c [Zone B] binding re-check on session start + close-hook atomicity — implementer OpenCode
+Fix slice from review-23-2b ruling OQ-2b-13 (MEDIUM-1, LOW-1, LOW-2, NIT-3, optional must_use). Runs BEFORE 23-3. Zone B (no Zone A file; `capabilities/` untouched).
+
+Allowed files (exactly):
+- `crates/k8x-core/src/window.rs` (replace the two planner stubs `WindowManager::is_bound_to`, `page_load_started`; add a private `loaded: bool` to `WindowEntry`; no other API change)
+- `crates/k8x-app/src/window.rs` (new sync helpers `window_is_bound`, `note_page_load_started`; optional `#[must_use = "..."]` on `bind_window`)
+- `crates/k8x-app/src/commands.rs` (resource_watch_pods re-check)
+- `crates/k8x-app/src/logs.rs`, `pod_exec.rs`, `port_forward.rs`, `manifest.rs`, `mutation.rs` (re-check only)
+- `crates/k8x-app/src/lifecycle.rs`, `crates/k8x-app/src/connect.rs` (locked variants), `crates/k8x-app/src/lib.rs` (page-load gate only)
+Planner-owned, READ-ONLY: `crates/k8x-core/tests/window_binding_recheck.rs`, `window_start_recheck_guard.rs`, all existing tests.
+
+Steps:
+1. core: `is_bound_to(window, cluster)` = registered AND `cluster_of(window) == Some(cluster)`. `page_load_started(window)`: registered window, first call sets `loaded=true` and returns `false`; later calls `true`; unknown label `true`.
+2. app `window.rs`: `pub fn window_is_bound(state, window_label, cluster) -> bool` (sync; poisoned lock -> `false`); `pub fn note_page_load_started(state, label) -> bool` (sync; poisoned lock -> `true`).
+3. Each start path (resource_watch_pods, logs_start, pod_exec_open, port_forward_start, resource_manifest_dry_run, resource_mutation_prepare): fold `&& crate::window::window_is_bound(&state, &window_label, &cluster_id)` into the SAME condition as `Arc::ptr_eq` (watch/logs: inside the registry lock before `reg.insert`), same failure branch and cleanup, `return Err(...)` with the existing static not-connected/changed messages (no new oracle text).
+4. `connect.rs`: `stop_window_connects_locked(pending: &mut PendingConnects<..>, label)` (no locking). `lifecycle.rs`: `disconnect_orphaned_locked(state, cluster)` (caller holds pending; re-check `cluster_is_bound` then `teardown_connection`). `on_window_closed`: ONE `let pending = state.pending_connects.lock().await;` then cancel connects -> `stop_window_sessions` -> `release_window` -> `disconnect_orphaned_locked`; drop after. Keep `stop_window_connects` / `disconnect_orphaned` only if still used elsewhere, else delete.
+5. `lib.rs` on_page_load: gate `on_window_closed(.., Reload)` behind `window::note_page_load_started(&state, &label)`.
+6. Document in `lifecycle.rs` (doc of `stop_window_sessions`): a rebind/disconnect stops the window's local terminals too (NIT-3; local PTYs are window-scoped, not cluster-scoped; accepted, UI shows closed tab).
+7. Optional: `#[must_use = "a rebind's `previous` cluster needs session cleanup + orphan teardown"]` on `bind_window` if `just check` (clippy double_must_use) passes; otherwise skip and say so.
+
+Integrity-ack required (NOT done by implementer; planner/Opus amends after maintainer ack): two 2b guard tests in `window_lifecycle_guard.rs` pin the self-locking names and become obsolete: `on_window_closed_stops_sessions_unconditionally_then_releases` (needs `stop_window_connects(` / `disconnect_orphaned(` tokens) and `orphan_disconnect_rechecks_under_pending_connects_and_stops_before_release` (still valid if `disconnect_orphaned` is kept as-is). The new `on_window_closed_takes_pending_connects_once_for_the_whole_close` supersedes the first. Until acked, implementer keeps `disconnect_orphaned` unchanged (pinned) and must report the one expected red `on_window_closed_stops_sessions...` with its exact failure; do NOT edit it.
+
+Checks: `just check`; `just it window-binding` optional (kind/Kiri); targeted: `cargo test -p k8x-core --test window_binding_recheck --test window_start_recheck_guard`.
+DoD: both new test files green; `just check` + `just guard` exit 0 (apart from the single acked guard amendment); no new `unwrap`/`unsafe`/deps; security-reviewer (Opus) re-review of the diff.
+Evidence plan: no GUI evidence (EVD deferred, DECISIONS #32); evidence = test output + reviewer note. Optional kind e2e: rebind during in-flight watch start leaves zero sessions.
+
+Red tests (23-2c): `window_binding_recheck` 7 red (bound_window_is_bound_to_its_cluster, rebind_moves_the_binding, a_shared_binding_is_per_window, first_page_load_is_not_a_reload_and_keeps_a_prebound_binding, second_page_load_is_a_reload, reload_after_first_load_still_unbinds_via_release_for_close, page_load_tracking_is_per_window) + 4 pins green; `window_start_recheck_guard` 8 red + 1 pin green.
+
+### 23-2c open questions (planner recommendation; Opus ratifies)
+- OQ-2c-1: amend the 2b guard `on_window_closed_stops_sessions_unconditionally_then_releases` (self-locking names) via integrity-ack. Default: yes, amend to the `_locked` names; the new guard already pins the new order.
+- OQ-2c-2: `window_is_bound` is a separate sync helper next to `Arc::ptr_eq`, not a new `resolve` call (no error text, no oracle). Default: yes.
+- OQ-2c-3: exec/port-forward/ticket paths check AFTER the start returned (session already registered in its manager) and clean up on failure; a later unbind+stop also reaps it. Default: yes (no pre-check, a pre-check alone is racy).
+- OQ-2c-4: first-load gate lives in k8x-core (`page_load_started`, per-window `loaded` flag) rather than a lib.rs-local set. Default: core (testable).
+- OQ-2c-5: `bind_window` `#[must_use = ".."]` is not test-pinned (clippy may refuse). Default: try, skip silently if clippy objects.
+- OQ-2c-6: lock order `pending_connects -> {watches, logs, ...}` for the close hook is guard-pinned (only commands/connect/lifecycle lock pending). Default: yes.
+- OQ-2b-8 (reopened by review): closed by this slice for in-process races; the maintainer ratifies.
+
 ## 23-3 [Zone A] window_open + window_take_intent — Opus + Fable 5.2 review
 Allowed files: `crates/k8x-app/src/window.rs`, `crates/k8x-app/src/lib.rs`, `crates/k8x-app/capabilities/default.json` (only if needed), `ui/src/lib/bindings.ts` (generated).
 Depends on 23-0 + 23-2b. design.md section 23-3. DoD: async command, no label arg or return, cap enforced, focus-existing, intent one-shot.
