@@ -43,7 +43,10 @@ fn text_reveal_debug_never_prints_the_value() {
     let reveal = classify_secret_bytes(MARKER.as_bytes().to_vec());
     let dbg = format!("{reveal:?} {reveal:#?}");
     assert!(!dbg.contains(MARKER), "Debug leaked the value: {dbg}");
-    assert!(dbg.contains("redacted"), "Debug should say the value is redacted: {dbg}");
+    assert!(
+        dbg.contains("redacted"),
+        "Debug should say the value is redacted: {dbg}"
+    );
     let value = SecretValue::from(MARKER.to_owned());
     assert!(!format!("{value:?}").contains(MARKER));
 }
@@ -72,7 +75,9 @@ fn binary_value_carries_length_only() {
 
 #[test]
 fn value_over_cap_is_too_large_without_value() {
-    let mut big = MARKER.repeat(SECRET_REVEAL_MAX_BYTES / MARKER.len() + 1).into_bytes();
+    let mut big = MARKER
+        .repeat(SECRET_REVEAL_MAX_BYTES / MARKER.len() + 1)
+        .into_bytes();
     big.truncate(SECRET_REVEAL_MAX_BYTES + 1);
     let reveal = classify_secret_bytes(big);
     assert!(matches!(
@@ -95,7 +100,10 @@ fn value_exactly_at_cap_is_revealed() {
 
 #[test]
 fn outcome_of_a_reveal_matches_its_variant() {
-    assert_eq!(classify_secret_bytes(b"x".to_vec()).outcome(), RevealOutcome::Revealed);
+    assert_eq!(
+        classify_secret_bytes(b"x".to_vec()).outcome(),
+        RevealOutcome::Revealed
+    );
     assert_eq!(classify_secret_bytes(vec![0xFF]).outcome(), RevealOutcome::Binary);
     assert_eq!(
         classify_secret_bytes(vec![b'a'; SECRET_REVEAL_MAX_BYTES + 1]).outcome(),
@@ -148,7 +156,13 @@ fn invalid_keys_are_rejected_without_echo() {
         let text = ipc_text(&err);
         assert!(!text.contains(MARKER), "key echoed in error: {text}");
     }
-    for key in ["password", "tls.crt", ".dockerconfigjson", "A-b_c.9", &"k".repeat(253)] {
+    for key in [
+        "password",
+        "tls.crt",
+        ".dockerconfigjson",
+        "A-b_c.9",
+        &"k".repeat(253),
+    ] {
         assert!(is_valid_secret_key(key), "{key:?} must be valid");
     }
 }
@@ -215,10 +229,17 @@ fn audit_record_without_length_and_hostile_fields_is_escaped_and_bounded() {
     assert!(!line.contains('\n') && !line.contains('\u{1b}') && !line.contains('\u{202e}'));
     // each field: escaped (quote, newline, ESC, bidi), at most 253 input chars kept
     assert!(line.contains(r#"cluster="x\"\n\u{1b}[31m\u{202e}yyy"#), "{line}");
-    assert!(line.len() < 4 * (253 * 10 + 16) + 128, "audit line unbounded: {}", line.len());
+    assert!(
+        line.len() < 4 * (253 * 10 + 16) + 128,
+        "audit line unbounded: {}",
+        line.len()
+    );
     for field in rec.fields() {
         assert!(field.chars().count() <= 253 * 10, "field unbounded");
-        assert!(field.chars().all(|c| (' '..='~').contains(&c)), "non-printable: {field:?}");
+        assert!(
+            field.chars().all(|c| (' '..='~').contains(&c)),
+            "non-printable: {field:?}"
+        );
     }
 }
 
@@ -231,10 +252,19 @@ fn thirty_first_reveal_in_a_minute_is_throttled() {
     let mut t = RevealThrottle::new(SECRET_REVEAL_THROTTLE_LIMIT, SECRET_REVEAL_THROTTLE_WINDOW);
     let t0 = Instant::now();
     for i in 0..30 {
-        assert!(t.try_acquire("main", t0 + Duration::from_millis(i)), "call {i} allowed");
+        assert!(
+            t.try_acquire("main", t0 + Duration::from_millis(i)),
+            "call {i} allowed"
+        );
     }
-    assert!(!t.try_acquire("main", t0 + Duration::from_secs(1)), "31st throttled");
-    assert!(!t.try_acquire("main", t0 + Duration::from_secs(59)), "still throttled");
+    assert!(
+        !t.try_acquire("main", t0 + Duration::from_secs(1)),
+        "31st throttled"
+    );
+    assert!(
+        !t.try_acquire("main", t0 + Duration::from_secs(59)),
+        "still throttled"
+    );
     // other windows are independent
     assert!(t.try_acquire("w-2", t0 + Duration::from_secs(1)));
     // the oldest hit leaves the window after 60 s
@@ -330,8 +360,17 @@ fn tracing_in_secret_reveal_uses_only_value_free_fields() {
                 .rev()
                 .collect();
             assert!(
-                ["window", "cluster", "namespace", "name", "key", "outcome", "byte_len", "target"]
-                    .contains(&field.as_str()),
+                [
+                    "window",
+                    "cluster",
+                    "namespace",
+                    "name",
+                    "key",
+                    "outcome",
+                    "byte_len",
+                    "target"
+                ]
+                .contains(&field.as_str()),
                 "tracing field `{field}` is not on the value-free allowlist: {call}"
             );
         }
