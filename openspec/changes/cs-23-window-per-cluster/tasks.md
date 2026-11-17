@@ -204,3 +204,4 @@ OQ-2b-1..11: all planner defaults ACCEPTED (provisional, maintainer ratifies per
 - OQ-2b-2/4 are the MAJOR-1/2 closure: bind-then-stop and the orphan re-check both happen while `pending_connects` is held; the lock is held across the `stop_cluster_*` awaits. The reviewer must verify that no other lock is held across those awaits.
 - OQ-2b-8 residual watch/log start race: accepted only because the start path resolves under the (released) binding and fails closed; the 23-2b review must confirm it.
 - OQ-2b-11: kind e2e optional; DoD = just check + guard + lint/behaviour tests green.
+- OQ-2b-12 (Opus, ruling B): #[must_use] on WindowManager::bind fn not BindOutcome type; guard bind_outcome_is_must_use amended — integrity-ack pending maintainer. (Note: clippy double_must_use forces a message: `#[must_use = "..."]`; guard matches `starts_with("#[must_use")`.)
