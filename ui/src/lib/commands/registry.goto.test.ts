@@ -38,6 +38,7 @@ describe("catalog after CS-16b", () => {
       "resource.scale", // evolved by cs-12 (planner edit): resource.scale
       "resource.restart", // evolved by cs-12 (planner edit): resource.restart
       "workbench.openSettings", // evolved by cs-07 (planner edit): workbench.openSettings
+      "workbench.newWindow", // evolved by cs-23 (23-4f): workbench.newWindow
     ]);
     for (const c of COMMANDS) {
       for (const k of ["clusterId", "cluster", "context", "kubeconfig"]) {
