@@ -10,7 +10,9 @@
 //! 1. per-window throttle FIRST — every attempt takes a slot, valid or not,
 //!    so a hostile renderer cannot flood the audit sink with unthrottled
 //!    `invalid` records; a throttled window gets at most one `throttled`
-//!    audit line per period, the rest are counted (`suppressed`);
+//!    audit line per period, the rest are counted (`suppressed`) and the
+//!    count is always written later (next throttled line, the window's next
+//!    allowed attempt, or a summary line when the idle entry is pruned);
 //! 2. static validation (`clusterId`, Secret-only `ResourceRef`, key rule)
 //!    ⇒ zero requests;
 //! 3. `window::resolve_cluster` (CS-23 F1) before any lookup; from here on
@@ -160,23 +162,30 @@ pub async fn secret_reveal(
     let namespace = target.namespace.as_deref().unwrap_or_default();
 
     // 1. Throttle FIRST (R-24-0-c): every attempt takes a slot.
-    if let SlotDecision::Throttled { audit } = take_reveal_slot(&label) {
-        if let Some(suppressed) = audit {
-            audit_secret_reveal(
-                &SecretAuditRecord {
-                    window: &label,
-                    cluster: &cluster_id,
-                    namespace,
-                    name: &target.name,
-                    key: &key,
-                    outcome: RevealOutcome::Throttled,
-                    byte_len: None,
-                },
-                Some(suppressed),
-            );
-        }
-        return Err(throttled_error());
+    let (decision, flushed) = take_reveal_slot(&label);
+    for (gone, suppressed) in &flushed {
+        audit_suppressed_summary(gone, *suppressed);
     }
+    let pending = match decision {
+        SlotDecision::Allowed { pending } => pending,
+        SlotDecision::Throttled { audit } => {
+            if let Some(suppressed) = audit {
+                audit_secret_reveal(
+                    &SecretAuditRecord {
+                        window: &label,
+                        cluster: &cluster_id,
+                        namespace,
+                        name: &target.name,
+                        key: &key,
+                        outcome: RevealOutcome::Throttled,
+                        byte_len: None,
+                    },
+                    Some(suppressed),
+                );
+            }
+            return Err(throttled_error());
+        }
+    };
 
     // 2-5. The audit names the claimed cluster until it is resolved.
     let mut audit_cluster = cluster_id.clone();
@@ -205,7 +214,7 @@ pub async fn secret_reveal(
             outcome,
             byte_len,
         },
-        None,
+        pending,
     );
     result
 }
@@ -250,11 +259,11 @@ async fn read_and_classify(
 
 /// Outcome of the throttle step.
 enum SlotDecision {
-    Allowed,
+    /// `pending`: refusals of the window's last throttling episode not yet
+    /// reported; written on this attempt's audit record.
+    Allowed { pending: Option<u64> },
     /// `audit`: `Some(suppressed)` ⇒ write one `throttled` line now.
-    Throttled {
-        audit: Option<u64>,
-    },
+    Throttled { audit: Option<u64> },
 }
 
 /// Throttle + audit gate, one lock (OQ-24-11, R-24-0-c). Lives here rather
@@ -272,20 +281,42 @@ static LIMITER: LazyLock<Mutex<RevealLimiter>> = LazyLock::new(|| {
     })
 });
 
-/// Take one reveal slot for `window_label`. A poisoned lock fails closed
-/// (throttled, and audited).
-fn take_reveal_slot(window_label: &str) -> SlotDecision {
+/// Take one reveal slot for `window_label`; also returns the idle gate
+/// entries whose unreported count must be written now (outside the lock).
+/// A poisoned lock fails closed (throttled, and audited).
+fn take_reveal_slot(window_label: &str) -> (SlotDecision, Vec<(String, u64)>) {
     let now = Instant::now();
     let Ok(mut limiter) = LIMITER.lock() else {
-        return SlotDecision::Throttled { audit: Some(0) };
+        return (SlotDecision::Throttled { audit: Some(0) }, Vec::new());
     };
-    if limiter.throttle.try_acquire(window_label, now) {
-        SlotDecision::Allowed
+    let flushed = limiter.gate.prune(now);
+    let decision = if limiter.throttle.try_acquire(window_label, now) {
+        SlotDecision::Allowed {
+            pending: limiter.gate.on_allowed(window_label),
+        }
     } else {
         SlotDecision::Throttled {
             audit: limiter.gate.on_throttled(window_label, now),
         }
-    }
+    };
+    (decision, flushed)
+}
+
+/// Summary line for a pruned throttled window: only the label and the
+/// count of refusals not audited one by one (no target is known).
+fn audit_suppressed_summary(window_label: &str, suppressed: u64) {
+    audit_secret_reveal(
+        &SecretAuditRecord {
+            window: window_label,
+            cluster: "",
+            namespace: "",
+            name: "",
+            key: "",
+            outcome: RevealOutcome::Throttled,
+            byte_len: None,
+        },
+        Some(suppressed),
+    );
 }
 
 /// Distinct throttle error (UI copy keys on the reason token, not on 429).
@@ -300,8 +331,10 @@ pub fn throttled_error() -> IpcError {
 
 /// Write the value-free audit record of one attempt (sink: `tracing`
 /// target `k8x::audit`). Text fields are escaped and bounded by
-/// [`SecretAuditRecord::fields`]; `suppressed` (throttled lines only) counts
-/// the refusals not audited one by one since the previous throttled line.
+/// [`SecretAuditRecord::fields`]; `suppressed` counts the refusals of this
+/// window not audited one by one since its previous throttled line (set on
+/// throttled lines, on the first allowed attempt after an episode, and on
+/// prune summary lines).
 pub fn audit_secret_reveal(rec: &SecretAuditRecord<'_>, suppressed: Option<u64>) {
     let [window, cluster, namespace, name, key] = rec.fields();
     tracing::info!(
