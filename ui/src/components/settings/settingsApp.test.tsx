@@ -80,7 +80,7 @@ const POD = MOCK_PODS[1];
 
 function snapshot(values: Partial<SettingsSnapshot["values"]> = {}): SettingsSnapshot {
   return {
-    values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: true, ...values },
+    values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow", ...values },
     modified: [],
     warnings: [],
     writable: true,

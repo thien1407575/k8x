@@ -43,6 +43,7 @@ use crate::state::AppState;
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_mutation_access(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     target: ResourceRef,
@@ -57,6 +58,8 @@ pub async fn resource_mutation_access(
         });
     }
 
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     let access = mutation_access(&conn, &target, ACCESS_TIMEOUT)
         .await
@@ -92,10 +95,14 @@ pub async fn resource_mutation_prepare(
     // --- boundary validation (untrusted; before any lock/network) ---
     request.validate().map_err(IpcError::from)?;
 
-    let conn = connected(&state, &request.cluster_id).await?;
+    // CS-23 F1: resolve the claim against this window's binding BEFORE any
+    // connection/ticket lookup; the ticket owner records the resolved id.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
+    let window_label = window.label().to_owned();
     let owner = ManifestOwner {
-        window_label: window.label().to_owned(),
-        cluster_id: request.cluster_id.clone(),
+        window_label: window_label.clone(),
+        cluster_id: cluster_id.clone(),
     };
     let plan = state
         .mutations
@@ -103,14 +110,16 @@ pub async fn resource_mutation_prepare(
         .await
         .map_err(IpcError::from)?;
     // Defence in depth (T2): the cluster may have been disconnected or
-    // replaced while the GET + dry-run ran. A ticket reviewed against
-    // another connection must never be usable — revoke it.
+    // replaced while the GET + dry-run ran, or the window rebound/unbound
+    // (CS-23-2c MEDIUM-1). A ticket reviewed against another connection or a
+    // dead binding must never be usable — revoke it (OQ-2c-3).
     let still_current = state
         .connections
         .lock()
         .await
-        .get(&request.cluster_id)
-        .is_some_and(|current| Arc::ptr_eq(current, &conn));
+        .get(&cluster_id)
+        .is_some_and(|current| Arc::ptr_eq(current, &conn))
+        && crate::window::window_is_bound(&state, &window_label, &cluster_id);
     if !still_current {
         state.mutations.revoke(&plan.confirm_id);
         return Err(IpcError::Invalid {
@@ -121,7 +130,7 @@ pub async fn resource_mutation_prepare(
     let target = &request.target;
     tracing::debug!(
         confirm_id = %plan.confirm_id,
-        cluster = %request.cluster_id,
+        cluster = %cluster_id,
         window = %window.label(),
         group = %target.group,
         version = %target.version,
@@ -151,7 +160,9 @@ pub async fn resource_mutation_execute(
     // --- boundary validation (untrusted; before any lock/network) ---
     validate_confirm_id(&request.confirm_id)?;
 
-    let conn = connected(&state, &request.cluster_id).await?;
+    // CS-23 F1: resolve the claim against this window's binding first.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
     let done = state
         .mutations
         .execute(&conn, window.label(), &request, MUTATION_TIMEOUT)
@@ -159,7 +170,7 @@ pub async fn resource_mutation_execute(
         .map_err(IpcError::from)?;
     tracing::debug!(
         confirm_id = %request.confirm_id,
-        cluster = %request.cluster_id,
+        cluster = %cluster_id,
         window = %window.label(),
         namespace = %done.namespace,
         name = %done.name,
