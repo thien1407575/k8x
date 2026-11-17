@@ -55,3 +55,8 @@ EVD-cs-25-1..3 as in `design.md`; attach IDs in PRs.
 - [ ] PR from template: AI disclosure + Zone + checklist + Evidence
 - [ ] ipc-contract §29 + `docs/agent/03-security.md` capped-read note updated
 - [ ] New command id has descriptor; no new setting
+
+## Opus rulings on planner questions (2026-11-17, interactive 060af4bf — provisional, maintainer ratifies per CS)
+- OQ-25-6: ACCEPT the new registry id `resource.portForwardService` (`agentAllowed:false`). The 25-2 [red] kickoff bumps the frozen registry-count pins. Those pin changes need an integrity-ack in the batch list.
+- OQ-25-7: ACCEPT the additive `PortForwardInfo.service` / `servicePort` fields (optional, null for pod forwards). Add a `podGone` event kind ONLY if `podNotFound` cannot express that the chosen pod died. The 25-1 kickoff decides after reading port_forward.rs.
+- docs/agent/03-security.md note (capped reads): the Opus spec owner adds it in the 25-1 kickoff commit.
