@@ -83,7 +83,9 @@ impl SecretReveal {
     #[must_use]
     pub fn byte_len(&self) -> u32 {
         match self {
-            Self::Text { byte_len, .. } | Self::Binary { byte_len } | Self::TooLarge { byte_len } => *byte_len,
+            Self::Text { byte_len, .. } | Self::Binary { byte_len } | Self::TooLarge { byte_len } => {
+                *byte_len
+            }
         }
     }
 }
@@ -113,7 +115,9 @@ pub fn classify_secret_bytes(bytes: Vec<u8>) -> SecretReveal {
 /// [`IpcError::Invalid`] naming the field.
 pub fn validate_reveal_target(target: &ResourceRef, key: &str) -> Result<(), IpcError> {
     if !target.group.is_empty() || target.version != "v1" || target.resource != "secrets" {
-        return Err(invalid("`target` must be a core v1 Secret — only Secret keys can be revealed"));
+        return Err(invalid(
+            "`target` must be a core v1 Secret — only Secret keys can be revealed",
+        ));
     }
     if target.namespace.is_none() {
         return Err(invalid("`target.namespace` is required — Secrets are namespaced"));
@@ -130,8 +134,12 @@ pub fn validate_reveal_target(target: &ResourceRef, key: &str) -> Result<(), Ipc
 /// Process-wide reveal throttle keyed by window label (OQ-24-11). Lives here
 /// rather than in `AppState` because `state.rs` is outside the 24-0 files;
 /// expired buckets are pruned on every call (no close-hook reset).
-static THROTTLE: LazyLock<Mutex<RevealThrottle>> =
-    LazyLock::new(|| Mutex::new(RevealThrottle::new(SECRET_REVEAL_THROTTLE_LIMIT, SECRET_REVEAL_THROTTLE_WINDOW)));
+static THROTTLE: LazyLock<Mutex<RevealThrottle>> = LazyLock::new(|| {
+    Mutex::new(RevealThrottle::new(
+        SECRET_REVEAL_THROTTLE_LIMIT,
+        SECRET_REVEAL_THROTTLE_WINDOW,
+    ))
+});
 
 /// Take one reveal slot for `window_label`. A poisoned lock fails closed
 /// (treated as throttled).
