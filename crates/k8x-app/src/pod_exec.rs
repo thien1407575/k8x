@@ -97,13 +97,16 @@ pub async fn pod_exec_open(
         .map_err(IpcError::from)?;
 
     // Defence in depth (T2/T6): the cluster may have been disconnected or
-    // replaced during the handshake. Never keep a shell on a stale connection.
+    // replaced during the handshake, or the window rebound/unbound (CS-23-2c
+    // MEDIUM-1). Never keep a shell on a stale connection or a dead binding;
+    // the session is already registered, so close it on failure (OQ-2c-3).
     let still_current = state
         .connections
         .lock()
         .await
         .get(&cluster_id)
-        .is_some_and(|current| Arc::ptr_eq(current, &conn));
+        .is_some_and(|current| Arc::ptr_eq(current, &conn))
+        && crate::window::window_is_bound(&state, &window_label, &cluster_id);
     if !still_current {
         let _ = manager.close(&window_label, &session_id).await;
         return Err(IpcError::Invalid {

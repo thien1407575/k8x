@@ -50,6 +50,7 @@ pub fn resolve_cluster(state: &AppState, window: &WebviewWindow, claimed: &str) 
 /// # Errors
 /// [`IpcError::Invalid`] with a static message (unknown window, invalid
 /// cluster id, poisoned lock).
+#[must_use = "a rebind's `previous` cluster needs session cleanup + orphan teardown"]
 pub fn bind_window(state: &AppState, window_label: &str, cluster: &str) -> Result<BindOutcome, IpcError> {
     let mut windows = state.windows.lock().map_err(|_| IpcError::Invalid {
         message: LOCK_POISONED.to_owned(),
@@ -150,6 +151,35 @@ pub fn visible_clusters(state: &AppState, window_label: &str, all: &[String]) ->
         return Vec::new();
     };
     windows.visible_clusters(window_label, all)
+}
+
+/// `true` when `window_label` is STILL bound to exactly `cluster` — the
+/// CS-23-2c MEDIUM-1 re-check every session start path folds into its
+/// `Arc::ptr_eq` connection check (same critical section, same failure
+/// branch). No error text: a `false` just fails the start closed.
+///
+/// A poisoned lock reports `false` (fail closed: no session may start when
+/// the binding cannot be proven).
+pub fn window_is_bound(state: &AppState, window_label: &str, cluster: &str) -> bool {
+    let locked = state.windows.lock().map_err(|_| LOCK_POISONED);
+    let Ok(windows) = locked else {
+        return false;
+    };
+    windows.is_bound_to(window_label, cluster)
+}
+
+/// Record a webview page load for `window_label`; `true` when it is a RELOAD
+/// (CS-23-2c LOW-2): the first load of a registered window keeps a pre-bound
+/// binding (23-3 new-window flow), later loads run the fail-closed teardown.
+///
+/// A poisoned lock reports `true` (fail closed: run the reload teardown) and
+/// an unknown label is treated as a reload (teardown of nothing is a no-op).
+pub fn note_page_load_started(state: &AppState, window_label: &str) -> bool {
+    let locked = state.windows.lock().map_err(|_| LOCK_POISONED);
+    let Ok(mut windows) = locked else {
+        return true;
+    };
+    windows.page_load_started(window_label)
 }
 
 /// Static IPC mapping of [`WindowError`] (OQ-2a-7): never echo a cluster id

@@ -468,10 +468,12 @@ pub async fn resource_watch_pods(
 
     // Reserve the subscription id (enforces the per-cluster cap). Lock order:
     // watches → connections (no other path nests them). Re-check under the
-    // watches lock that the same connection is still registered, so a
-    // concurrent disconnect/reconnect cannot leave an orphan feed
-    // (security-review LOW-1): disconnect removes the connection first and
-    // then drains the registry.
+    // watches lock that the same connection is still registered AND this
+    // window is still bound to the cluster (CS-23-2c MEDIUM-1), so a
+    // concurrent disconnect/reconnect/rebind cannot leave an orphan feed
+    // (security-review LOW-1): teardown unbinds first, removes the connection
+    // and then drains the registry — a start passing both checks is always
+    // visible to that later stop.
     let subscription_id = {
         let mut reg = state.watches.lock().await;
         let still_connected = state
@@ -479,7 +481,8 @@ pub async fn resource_watch_pods(
             .lock()
             .await
             .get(&cluster_id)
-            .is_some_and(|c| Arc::ptr_eq(c, &conn_check));
+            .is_some_and(|c| Arc::ptr_eq(c, &conn_check))
+            && crate::window::window_is_bound(&state, &window_label, &cluster_id);
         if !still_connected {
             feed.abort();
             return Err(IpcError::NotFound {

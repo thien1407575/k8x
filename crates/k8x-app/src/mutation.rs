@@ -99,8 +99,9 @@ pub async fn resource_mutation_prepare(
     // connection/ticket lookup; the ticket owner records the resolved id.
     let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
+    let window_label = window.label().to_owned();
     let owner = ManifestOwner {
-        window_label: window.label().to_owned(),
+        window_label: window_label.clone(),
         cluster_id: cluster_id.clone(),
     };
     let plan = state
@@ -109,14 +110,16 @@ pub async fn resource_mutation_prepare(
         .await
         .map_err(IpcError::from)?;
     // Defence in depth (T2): the cluster may have been disconnected or
-    // replaced while the GET + dry-run ran. A ticket reviewed against
-    // another connection must never be usable — revoke it.
+    // replaced while the GET + dry-run ran, or the window rebound/unbound
+    // (CS-23-2c MEDIUM-1). A ticket reviewed against another connection or a
+    // dead binding must never be usable — revoke it (OQ-2c-3).
     let still_current = state
         .connections
         .lock()
         .await
         .get(&cluster_id)
-        .is_some_and(|current| Arc::ptr_eq(current, &conn));
+        .is_some_and(|current| Arc::ptr_eq(current, &conn))
+        && crate::window::window_is_bound(&state, &window_label, &cluster_id);
     if !still_current {
         state.mutations.revoke(&plan.confirm_id);
         return Err(IpcError::Invalid {
