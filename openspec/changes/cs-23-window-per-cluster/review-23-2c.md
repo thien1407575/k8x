@@ -22,3 +22,9 @@ connections → windows; no std mutex across await; poisoned locks fail closed; 
 secret logging, no new deps, no unsafe.
 
 Verdict after fix: APPROVE (pending reviewer confirmation of the fix).
+
+## Re-review fd7f5f8 (security-reviewer, opus) — 2026-11-17
+
+APPROVE. The second sweep runs after `release_window` while `pending_connects` is still held. A start after the unbind fails `window_is_bound` and cleans up after itself. A start that passed the check earlier is already registered, so the second sweep stops it. The new pin matches code, not the comment. LOW deferred to 23-3 (OQ-2c-7) is accepted.
+
+**FINAL VERDICT: APPROVE** — 23-2c is code-complete. Next: 23-3 (Zone A, Opus + Fable).
