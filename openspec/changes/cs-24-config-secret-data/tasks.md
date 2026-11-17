@@ -105,3 +105,8 @@ See `design.md` (EVD-cs-24-1..4). Manual GUI evidence deferred until the first d
 | 24-1 | design proposed; red tests at kickoff |
 | 24-2 | blocked on 24-0 + 24-1 |
 | 24-3 | blocked on 24-2 |
+
+## Opus rulings on planner proposals (2026-11-17, interactive 060af4bf — provisional, maintainer ratifies per CS)
+- OQ-24-6..9 and OQ-24-11: ACCEPTED as proposed. OQ-24-10 stays DEFERRED.
+- The planner (Sonnet) edited Zone A doc `docs/agent/03-security.md` in 2308c29. Opus reviewed the text and adopts it as author of record. It restates existing policy: masked by default, one audited key per reveal, no agent/MCP access. It adds no new permission. The Fable review of slice 24-0 MUST re-review this rule together with the code. The rule is listed under STATE.md "Maintainer pending" as a Zone A doc change to ratify.
+- CS-08 "never read the Secret object" is narrowed for CS-24 only: 24-1 reads Secret objects to list keys and byte sizes (no value field leaves k8x-kube), and 24-0 decodes one key per audited reveal. Frozen `PodDescribe`/`PodSpec` stay unchanged.
