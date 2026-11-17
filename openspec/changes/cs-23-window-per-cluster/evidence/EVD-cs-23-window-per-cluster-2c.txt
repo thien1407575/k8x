@@ -3,13 +3,12 @@
 # Toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13), rustfmt 1.10.0-stable (pinned rust-toolchain.toml)
 # Spec: openspec/changes/cs-23-window-per-cluster/{design.md, tasks.md 23-2c, review-23-2b ruling
 #       OQ-2b-13, Opus rulings OQ-2c-1..6 (commit f9c3950)}
-# Status: BLOCKED — implementation COMPLETE and green in this worktree but UNCOMMITTED (23-2b
-# escalation precedent). `just check` cannot exit 0 because the planner's READ-ONLY red-commit
-# test files (72e12cc) are not rustfmt-clean and carry one clippy unused_mut. Both failures
-# pre-exist at the red commit and are independent of the implementation; fixing them requires
-# editing READ-ONLY tests (forbidden: tasks.md 23-2c "Planner-owned, READ-ONLY ... all existing
-# tests"; 00-rules; dispatch instruction "Do not edit existing tests"). Planner-owned fix needed
-# (section 8). No [green] commit yet — nothing was weakened or bypassed.
+# Status: GREEN (fix round 1, 2026-11-17) — verifier BLOCKER repaired exactly as prescribed
+# (commit 8444407, whitespace-only, no assertion change — verification in §11.1), implementation
+# committed [green] 7122e9d; just check exit 0, just guard exit 0 (§11). Sections 1–10 below are
+# the pre-fix BLOCKED capture, kept as the audit trail; §11 supersedes the §10 verdict.
+# Pending (not implementer actions): Opus security re-review of the diff; maintainer approval of
+# the integrity-ack register in tasks.md (merge gate, verifier MAJOR).
 # Commits: red 72e12cc "test(cs-23): 23-2c binding re-check + close-hook atomicity [red]" (planner,
 # pre-existing); rulings f9c3950 (Opus amended the 2b close-hook guard, integrity-ack).
 # Acceptance tests (READ-ONLY, byte-identical to 72e12cc — verified `git diff 72e12cc HEAD` empty
@@ -206,3 +205,104 @@ RESULT: BLOCKED — planner must apply the two whitespace-level fixes of section
 READ-ONLY test files; implementation is complete, all 96 window tests + 943 workspace tests
 green, no rule was broken or bypassed. Security re-review (Opus) of the diff pending with the
 [green] commit.
+(Superseded by §11 — fix round 1, verifier VERDICT=FAIL findings addressed.)
+
+## 11. Fix round 1 (2026-11-17, verifier VERDICT=FAIL) — repair + final gates, GREEN
+
+Verifier findings and disposition:
+- BLOCKER (planner red-commit fmt/clippy errors): repaired EXACTLY as prescribed, executed by
+  the implementer under the fix-round dispatch instruction ("Sửa ĐÚNG các finding BLOCKER/MAJOR").
+- MAJOR (integrity-ack approvals pending maintainer): a MERGE gate, not an implementation gate.
+  Recorded in the new "Integrity-ack register" in tasks.md (3 items, justifications + commits);
+  nothing self-approved. test-integrity.sh cannot detect content amendments — noted explicitly.
+- MINOR (tasks.md:103 stale 23-2b status / missing 23-2c checkbox): fixed — 23-2b now [x] with
+  green f9e114b + security APPROVE be18812; 23-2c checkbox added ([x], review/ack pending noted).
+- MINOR (design.md:87 `just it window-binding` e2e missing): planner-owned; design.md is not on
+  the implementer allowed list. OQ-2b-11 skip ratified (optional, not DoD); re-confirmed below.
+
+### 11.1 BLOCKER repair — commit 8444407 (whitespace-only, verified no assertion change)
+
+$ git show --stat 8444407
+ crates/k8x-core/tests/window_binding_recheck.rs    | 12 +++++++---
+ crates/k8x-core/tests/window_start_recheck_guard.rs | 26 ++++++++++++++++------
+ 2 files changed, 28 insertions(+), 10 deletions(-)
+# Changes: (1) drop unused `mut` at window_binding_recheck.rs:32
+# (unbound_or_unknown_window_is_bound_to_nothing only calls &self is_bound_to);
+# (2) rustfmt --edition 2024 (repo rustfmt.toml: max_width=110) on both files — the exact 6
+# hunks of §5 (recheck 107/114, start-recheck-guard 86/114/205/224).
+# Verification (no assertion/semantics change):
+#   - whitespace-stripped content of window_binding_recheck.rs == red 72e12cc version with the
+#     single `mut` removed (byte compare after `tr -d '[:space:]'`);
+#   - window_start_recheck_guard.rs: equal modulo whitespace + braces; brace count 114 -> 112 =
+#     exactly one pair, rustfmt's closure simplification `|| { panic!(..) }` -> `|| panic!(..)`
+#     (1 such site; the other 2 `|| panic!` sites pre-exist);
+#   - `git diff -w --word-diff=porcelain` word list contains ONLY the rewrapped assert! fragments,
+#     the `mut` token, and that closure brace pair — no condition/message token changed.
+# Ownership: files remain planner-owned; repair tracked in the Integrity-ack register (item 3)
+# for maintainer ratification alongside OQ-2b-12 / OQ-2c-1.
+
+### 11.2 Targeted window tests (after repair, with the implementation)
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --locked --test window_binding_recheck --test window_start_recheck_guard --test window_lifecycle --test window_lifecycle_guard --test window_f1_guard --test window_binding_ops --test window_manager
+     Summary [   0.702s] 96 tests run: 96 passed, 0 skipped
+# 11 binding-recheck + 9 start-recheck-guard (15 red now green) + 21 lifecycle + 18 lifecycle-guard
+# (incl. the OQ-2c-1-amended close-hook guard) + 11 f1-guard + 9 binding-ops + 17 manager.
+
+### 11.3 just check — exit 0 (full gate, implementation in tree)
+
+$ CARGO_BUILD_JOBS=2 just check
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-23\crates\k8x-app\../../ui/src/lib/bindings.ts
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.93s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.42s
+     Summary [  19.274s] 943 tests run: 943 passed (1 leaky), 0 skipped
+advisories ok, bans ok, licenses ok, sources ok
+JUST_CHECK_EXIT=0
+# gen-types + cargo fmt --all --check + cargo clippy --workspace --all-targets --locked -D warnings
+# + nextest workspace + cargo deny, all green. The 1 leaky test is pre-existing (same as 23-2b).
+$ git status --porcelain ui/src/lib/bindings.ts
+# (empty — zero bindings.ts diff; no wire change, just ui-check not required)
+# The optional #[must_use = "..."] on bind_window stays (clippy accepts; §4 note unchanged).
+
+### 11.4 just guard — exit 0 (now covers the committed 23-2c)
+
+$ BASE_REF=ai/cc/p1-integration just guard
+zone-guard: branch=ai/cc/cs-23-window-per-cluster base=ai/cc/p1-integration changed=55 zoneA=4 zoneB=25
+  [A] crates/k8x-app/capabilities/default.json      <- pre-existing 23-0 commits (same as 2a/2b EVD)
+  [A] crates/k8x-config/src/settings.rs
+  [A] crates/k8x-config/tests/settings.rs
+  [A] crates/k8x-core/tests/packaging.rs
+  [B] ... (23-1..23-2c src + test files, incl. window_binding_recheck.rs / window_start_recheck_guard.rs)
+test-integrity: OK
+GUARD_EXIT=0
+# No manifest-dependency finding (no Cargo.toml/package.json change). zoneA=4 are the pre-existing
+# 23-0 commits, unchanged since 2a/2b. NOTE (verifier MAJOR): test-integrity OK does NOT ack the
+# guard content amendments — maintainer approval tracked in the tasks.md Integrity-ack register.
+
+### 11.5 Optional kind e2e — still planner-owned (not DoD, OQ-2b-11)
+
+$ just it window-binding
+    Starting 0 tests across 84 binaries (943 tests skipped)
+     Summary [   0.002s] 0 tests run: 0 passed, 943 skipped
+error: no tests to run
+error: recipe `it` failed on line 52 with exit code 4
+IT_EXIT=4
+# The `window-binding` kind e2e referenced by design.md §23-2b / Evidence plan does not exist yet
+# (planner-owned MINOR, design.md:87). ./.tmp/kubeconfig present (cluster k8x-test). Not a filter
+# typo: no e2e test of that name exists in the workspace (grep K8X_E2E tests). OQ-2b-11 ratified
+# skip; optional per tasks.md 23-2c Checks. Planner: write the e2e before the consolidated CS-23
+# review / EVD-cs23-1, or drop the reference.
+
+### 11.6 Commits (fix round 1)
+
+8444407 fix(core): CS-23-2c lint repair of planner red tests (verifier BLOCKER, whitespace-only)
+7122e9d feat(app): CS-23-2c binding re-check on session start + close-hook atomicity [green]
+(docs commit: tasks.md checkboxes + Integrity-ack register + this evidence section)
+All with trailer AI-Assisted: opencode/qwen4-max-preview. No push, no git config change.
+
+## 12. Final verdict (fix round 1)
+
+RESULT: DONE — BLOCKER repaired as prescribed (whitespace-only, verified), MAJOR recorded as a
+pending-maintainer merge gate (Integrity-ack register), both MINORs dispositioned (tasks.md fixed;
+design.md e2e reference left planner-owned). just check exit 0 (943/943), just guard exit 0,
+96/96 window tests; [green] 7122e9d committed. Remaining non-implementer actions: Opus security
+re-review of the 23-2c diff; maintainer approval of the 3 integrity-ack items before merge.

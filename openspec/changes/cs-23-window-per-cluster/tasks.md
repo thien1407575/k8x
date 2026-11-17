@@ -100,7 +100,7 @@ Mini threat model (attacker = compromised webview of window W): (T1) disconnect/
 
 Check: `CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --test window_lifecycle --test window_lifecycle_guard --test window_f1_guard --test window_binding_ops --test window_manager`, `just check`, `just gen-types` (no `bindings.ts` diff), `just guard`. Optional (not blocking): `just it window-binding`.
 DoD: the 39 tests in the two new files green (35 red now; 4 are pins) and the 2a files still green; closing/reconnecting/rebinding one window never stops another window's sessions or connection; an orphaned cluster closes its connection and sessions; security-reviewer APPROVE (review-23-2a binding reqs 1-5 + NIT-1..3 and review-23-1 (c)/(d) each traced to a test).
-- [ ] 23-2b implement. **BLOCKED (fix rounds 1–2) — escalation below; WIP complete but uncommitted.**
+- [x] 23-2b implement — red `c0039c8` → green `f9e114b`; security-reviewer APPROVE `be18812` (`review-23-2b.md`: "just check exit 0, just guard exit 0 (implementer f9e114b)"). Fix-round-1 verifier MINOR: the old "[ ] BLOCKED ... uncommitted" wording was stale — the must_use escalation (fix rounds 1–2 below) was resolved by Opus ruling OQ-2b-12/B (`d93931f`) + the acked guard amendment in `f9e114b`. **Merge gate still open:** maintainer approval of the integrity-ack amendments (see "Integrity-ack register" below). Evidence: `evidence/EVD-cs-23-window-per-cluster-2b.txt`.
 
 ### 23-2b implementation notes (fix round 1, 2026-11-17 — implementer)
 
@@ -187,6 +187,7 @@ Integrity-ack required (NOT done by implementer; planner/Opus amends after maint
 
 Checks: `just check`; `just it window-binding` optional (kind/Kiri); targeted: `cargo test -p k8x-core --test window_binding_recheck --test window_start_recheck_guard`.
 DoD: both new test files green; `just check` + `just guard` exit 0 (apart from the single acked guard amendment); no new `unwrap`/`unsafe`/deps; security-reviewer (Opus) re-review of the diff.
+- [x] 23-2c implement — red `72e12cc` → planner-test lint repair `8444407` (verifier fix-round-1 BLOCKER, whitespace-only, no assertion change) → green `7122e9d`; `just check` exit 0 (943/943 nextest, fmt/clippy `-D warnings` clean, deny ok, zero `bindings.ts` diff), 96/96 window tests, `BASE_REF=ai/cc/p1-integration just guard` exit 0 (zoneA=4 pre-existing 23-0, test-integrity OK). `just it window-binding`: 0 tests run exit 4 — e2e planner-owned, OQ-2b-11 skip stands (not DoD). **Pending (not implementer actions):** security re-review (Opus) of the diff; maintainer approval of the integrity-ack register (merge gate). Evidence: `evidence/EVD-cs-23-window-per-cluster-2c.txt` §11.
 Evidence plan: no GUI evidence (EVD deferred, DECISIONS #32); evidence = test output + reviewer note. Optional kind e2e: rebind during in-flight watch start leaves zero sessions.
 
 Red tests (23-2c): `window_binding_recheck` 7 red (bound_window_is_bound_to_its_cluster, rebind_moves_the_binding, a_shared_binding_is_per_window, first_page_load_is_not_a_reload_and_keeps_a_prebound_binding, second_page_load_is_a_reload, reload_after_first_load_still_unbinds_via_release_for_close, page_load_tracking_is_per_window) + 4 pins green; `window_start_recheck_guard` 8 red + 1 pin green.
@@ -218,6 +219,20 @@ Red tests (23-2c): `window_binding_recheck` 7 red (bound_window_is_bound_to_its_
   `just check` is expected to pass with the WIP as-is; then commit `[green]` + final evidence.
   Implementation details + guard-parser note (the 2b `must be async` assert needs the literal
   "async fn on_window_closed" inside the fn body — block comment kept): EVD-2c section 9.
+- **Fix round 1 (verifier VERDICT=FAIL, 2026-11-17 — implementer):** the BLOCKER (planner red-commit
+  lint errors) was repaired EXACTLY as the finding prescribes, executed by the implementer under the
+  fix-round dispatch instruction ("Sửa ĐÚNG các finding BLOCKER/MAJOR"): commit `8444407`
+  `fix(core): CS-23-2c lint repair of planner red tests (verifier BLOCKER, whitespace-only)` —
+  drop the unused `mut` at `window_binding_recheck.rs:32` + rustfmt the two files. Verified
+  no assertion/semantics change: whitespace-stripped content byte-identical to `72e12cc` except the
+  single `mut` removal and rustfmt's closure-brace simplification `|| { panic!(..) }` →
+  `|| panic!(..)` (one pair, brace count 114 → 112); word-diff shows no other token change.
+  Ownership note: the files remain planner-owned; the repair is whitespace-level and tracked in the
+  Integrity-ack register below for maintainer ratification. The WIP then committed [green] with
+  `just check` exit 0 (EVD-2c §11). MAJOR (integrity-ack approvals pending maintainer) is a MERGE
+  gate, not an implementation gate — recorded in the register; nothing was self-approved.
+  MINOR design.md:87 (`just it window-binding` e2e does not exist) stays planner-owned: OQ-2b-11
+  skip ratified, optional/not DoD; design.md is not on the implementer allowed list.
 - `disconnect_orphaned` kept UNCHANGED (READ-ONLY guard pins its self-locking body);
   `stop_window_connects` deleted (no remaining caller; replaced by `stop_window_connects_locked`).
 - MINOR: `just it window-binding` still 0 tests run (exit=4) — the kind e2e does not exist yet
@@ -279,3 +294,17 @@ OQ-2b-1..11: all planner defaults ACCEPTED (provisional, maintainer ratifies per
 - OQ-2c-1: ACCEPT. Opus amended guard `on_window_closed_stops_sessions_unconditionally_then_releases` in this commit (last-occurrence prefix match `stop_window_connects` / `disconnect_orphaned` so `_locked` variants pass and the doc comment is ignored); order + no-`?`/return asserts unchanged. Integrity-ack pending. Implementer must not edit any existing test.
 - OQ-2c-2..6: defaults accepted (separate sync `window_is_bound` helper, no resolve/error oracle; register-then-check-then-cleanup for exec/port-forward/tickets; per-window `loaded` flag in k8x-core; optional `#[must_use]` on bind_window skipped if clippy objects; lock order pending_connects → registries, only commands/connect/lifecycle lock pending_connects).
 - OQ-2b-8: closed for in-process races by 23-2c; maintainer ratifies.
+
+## Integrity-ack register — PENDING MAINTAINER APPROVAL (merge gate, fix-round-1 verifier MAJOR)
+
+`test-integrity.sh` only detects deleted tests / added `#[ignore]`/`#[allow]`/`unsafe`/production
+unwrap / manifest changes — it does NOT detect content amendments of READ-ONLY guards, so
+`test-integrity: OK` is NOT an acknowledgement. Per 00-rules, each amendment below needs the
+`integrity-ack` label + human approval BEFORE merge. Justifications are recorded; none is
+self-approved by the implementer.
+
+| # | Amendment | Commit | Justification (written) | Approval |
+|---|---|---|---|---|
+| 1 | `window_lifecycle_guard.rs::bind_outcome_is_must_use` — pin moved from `#[must_use]` on `BindOutcome` type to the `WindowManager::bind` fn | `f9e114b` (ruling `d93931f`, OQ-2b-12/B) | READ-ONLY acceptance tests discard `m.bind(..).expect(..)` (34 sites in 3 files) → `unused_must_use` under `-D warnings`; type-level must_use made `just check` impossible. Opus ruling B: must_use on the bind fn (clippy `double_must_use` forces a message); guard matches `starts_with("#[must_use")`. No assertion weakened — the guard still pins must_use presence. | pending maintainer |
+| 2 | `window_lifecycle_guard.rs::on_window_closed_stops_sessions_unconditionally_then_releases` — last-occurrence prefix match accepts `stop_window_connects_locked` / `disconnect_orphaned_locked` | `f9c3950` (OQ-2c-1) | 23-2c LOW-1: `on_window_closed` holds `pending_connects` once for the whole close; the self-locking names would deadlock. Opus amended the guard (order + no-`?`/return asserts unchanged); the new guard `on_window_closed_takes_pending_connects_once_for_the_whole_close` pins the replacement contract. `disconnect_orphaned` kept unchanged (still pinned by `orphan_disconnect_rechecks...`). | pending maintainer |
+| 3 | `window_binding_recheck.rs` + `window_start_recheck_guard.rs` — whitespace-only lint repair of the planner red commit (`mut` removal at recheck:32 + rustfmt; one closure-brace simplification) | `8444407` | Verifier fix-round-1 BLOCKER prescribed exactly this repair; errors pre-exist at red commit `72e12cc` (fmt exit 1, clippy `unused_mut`), independent of the implementation. Verified byte-identical modulo whitespace + the single `mut` + one `|| { panic! }` → `|| panic!` brace pair; no assertion/semantics change. Executed by implementer under the fix-round dispatch; files remain planner-owned. | pending maintainer |
