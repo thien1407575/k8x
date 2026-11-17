@@ -356,6 +356,29 @@ impl WindowManager {
         self.bound_to(cluster).any(|label| label != window)
     }
 
+    /// `true` when `window` is registered AND currently bound to exactly
+    /// `cluster` (CS-23-2c MEDIUM-1): the re-check every session start path
+    /// runs in its registration critical section. Unknown/unbound window or
+    /// another cluster -> `false` (fail closed).
+    #[must_use]
+    pub fn is_bound_to(&self, window: &str, cluster: &str) -> bool {
+        // 23-2c STUB: implementer replaces (red until then).
+        let _ = (window, cluster);
+        false
+    }
+
+    /// A webview page load started for `window` (CS-23-2c LOW-2). Returns
+    /// `true` when this is a RELOAD (the window's page was loaded before) —
+    /// the caller then runs the reload teardown. The FIRST load of a
+    /// registered window returns `false` and must not touch its binding (a
+    /// window bound before its page loaded, e.g. the 23-3 new-window flow).
+    /// Unknown label -> `true` (fail closed: teardown of nothing is a no-op).
+    pub fn page_load_started(&mut self, window: &str) -> bool {
+        // 23-2c STUB: implementer replaces (red until then).
+        let _ = window;
+        true
+    }
+
     /// Window destroyed / webview reloaded: release its binding. `Destroyed`
     /// unregisters (like [`remove_window`](Self::remove_window)), `Reload`
     /// keeps the registration but unbinds (fail-closed, OQ-2). Idempotent: an
