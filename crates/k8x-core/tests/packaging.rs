@@ -534,8 +534,18 @@ fn capabilities_are_unchanged() {
     assert_eq!(cap["identifier"].as_str(), Some("default"));
     // CS-23-0: `main` + Rust-allocated `cw-<n>` windows only (no `*`).
     assert_eq!(cap["windows"], serde_json::json!(["main", "cw-*"]));
-    // Unchanged: no permission beyond `core:default` (no window/webview create).
-    assert_eq!(cap["permissions"], serde_json::json!(["core:default"]));
+    // CS-23-3 (review-23-0 MAJOR-1): explicit list — listen only, no emit,
+    // no menu/tray/image/path/resources; no window/webview create.
+    assert_eq!(
+        cap["permissions"],
+        serde_json::json!([
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
+            "core:window:default",
+            "core:webview:default",
+            "core:app:default"
+        ])
+    );
     assert!(cap["remote"].is_null(), "no remote URL capability");
     assert!(cap["platforms"].is_null());
 }
