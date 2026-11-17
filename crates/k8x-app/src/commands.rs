@@ -471,9 +471,9 @@ pub async fn resource_watch_pods(
     // watches lock that the same connection is still registered AND this
     // window is still bound to the cluster (CS-23-2c MEDIUM-1), so a
     // concurrent disconnect/reconnect/rebind cannot leave an orphan feed
-    // (security-review LOW-1): teardown unbinds first, removes the connection
-    // and then drains the registry — a start passing both checks is always
-    // visible to that later stop.
+    // (security-review LOW-1): every teardown unbinds before (or, for a window
+    // close, also after) its stop sweep — a start passing both checks is
+    // always visible to a later stop.
     let subscription_id = {
         let mut reg = state.watches.lock().await;
         let still_connected = state
