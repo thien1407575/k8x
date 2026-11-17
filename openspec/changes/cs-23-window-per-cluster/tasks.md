@@ -363,3 +363,9 @@ self-approved by the implementer.
 - OQ-23-4-5: ACCEPT reset title to app name on cluster_disconnect; reload unchanged.
 - OQ-23-4-6: ACCEPT fixture-mode stubs; newWindow evidence deferred to CS demo.
 - 23-4f: stale pins listed above are updated in a SEPARATE commit `test(cs-23): 23-4f re-pin stale shortcut/registry pins [integrity-ack]`, changing only the values this design changed (registry count 28→29, mod+shift+n owner, switchNamespace chord, palette entries). Listed in STATE.md Maintainer pending.
+
+### 23-4 Opus review rulings (2026-11-17, provisional; maintainer ratifies per CS)
+- R-23-4-a ACCEPT the extra re-pins in 642fd7b: agent-forbidden list gains `workbench.newWindow`; SettingsPanel "Tab wraps" last control = "On cluster switch"; ten App-level suites seed `windowOnClusterSwitch: "keepTabs"` (they predate the newWindow default and test in-place connect). Additions only; listed for integrity-ack.
+- R-23-4-b ACCEPT `whenContextOf` treating a `.xterm` ancestor as terminalFocus (superset of `.terminal-view`; real terminals sit in both). Follow-up (CS-H2): fold into `lib/terminal/focus.ts`.
+- R-23-4-c ACCEPT "On cluster switch" row after typed-delete in Settings tab order.
+- Fix-up: b7a8e71 committed App.tsx with CRLF; normalized to LF in a separate commit (content unchanged).
