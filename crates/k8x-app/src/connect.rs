@@ -7,9 +7,10 @@
 //! - `context` echoes the `cluster_connect` argument verbatim (`null` =
 //!   kubeconfig current-context) — names only, never credentials or argv;
 //! - a window reload (`PageLoadEvent::Started`) or destroy cancels every
-//!   pending connect of that window ([`stop_window_connects`]) so no orphan
-//!   connection is ever registered for a gone webview.
+//!   pending connect of that window ([`stop_window_connects_locked`]) so no
+//!   orphan connection is ever registered for a gone webview.
 
+use k8x_core::PendingConnects;
 use k8x_kube::auth::ConnectPhase;
 use serde::Serialize;
 use tauri_specta::Event;
@@ -30,10 +31,16 @@ pub const CLUSTER_CONNECT_PROGRESS_EVENT: &str = <ClusterConnectProgress as Even
 
 /// Cancel every pending connect owned by `window_label` (page reload or
 /// window destroyed). Idempotent.
-pub async fn stop_window_connects(app: &tauri::AppHandle, window_label: &str) {
-    use tauri::Manager as _;
-    let state = app.state::<crate::state::AppState>();
+///
+/// CS-23-2c LOW-1: runs under the CALLER's `pending_connects` guard (it does
+/// not lock it itself) — `lifecycle::on_window_closed` holds the lock once
+/// for the whole close, so a late connect commit can neither race the
+/// teardown nor slip in between its steps.
+pub fn stop_window_connects_locked(
+    pending: &mut PendingConnects<tokio::sync::oneshot::Sender<()>>,
+    window_label: &str,
+) {
     // Dropping a sender cancels its attempt (the receiver resolves).
-    let gone = state.pending_connects.lock().await.remove_window(window_label);
+    let gone = pending.remove_window(window_label);
     drop(gone);
 }

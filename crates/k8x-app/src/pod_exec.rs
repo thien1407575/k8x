@@ -44,16 +44,20 @@ pub async fn pod_exec_open(
     // --- boundary validation (untrusted; before any lock/network) ---
     let (target, size) = request.validate().map_err(IpcError::from)?;
 
+    // CS-23 F1: resolve the claim against this window's binding BEFORE any
+    // connection/session lookup; the session owner records the resolved id.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+
     // Cluster must already be connected (never auto-connect, never
     // current-context). Clone the Arc and release the lock before any await.
     let conn = state
         .connections
         .lock()
         .await
-        .get(&request.cluster_id)
+        .get(&cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: not_connected_message(&request.cluster_id),
+            message: not_connected_message(&cluster_id),
         })?;
 
     let window_label = window.label().to_owned();
@@ -61,7 +65,7 @@ pub async fn pod_exec_open(
     let connector = KubeExecConnector::new(Arc::clone(&conn));
     let owner = PodExecOwner {
         window_label: window_label.clone(),
-        cluster_id: request.cluster_id.clone(),
+        cluster_id: cluster_id.clone(),
     };
 
     // The sink forwards events to the webview Channel. It runs on the pump
@@ -93,13 +97,16 @@ pub async fn pod_exec_open(
         .map_err(IpcError::from)?;
 
     // Defence in depth (T2/T6): the cluster may have been disconnected or
-    // replaced during the handshake. Never keep a shell on a stale connection.
+    // replaced during the handshake, or the window rebound/unbound (CS-23-2c
+    // MEDIUM-1). Never keep a shell on a stale connection or a dead binding;
+    // the session is already registered, so close it on failure (OQ-2c-3).
     let still_current = state
         .connections
         .lock()
         .await
-        .get(&request.cluster_id)
-        .is_some_and(|current| Arc::ptr_eq(current, &conn));
+        .get(&cluster_id)
+        .is_some_and(|current| Arc::ptr_eq(current, &conn))
+        && crate::window::window_is_bound(&state, &window_label, &cluster_id);
     if !still_current {
         let _ = manager.close(&window_label, &session_id).await;
         return Err(IpcError::Invalid {
@@ -112,7 +119,7 @@ pub async fn pod_exec_open(
     tracing::debug!(
         session_id = %session_id,
         window = %window_label,
-        cluster = %request.cluster_id,
+        cluster = %cluster_id,
         live = manager.len(),
         "pod exec session opened"
     );

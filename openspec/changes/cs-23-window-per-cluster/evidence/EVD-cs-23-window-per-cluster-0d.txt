@@ -1,0 +1,8 @@
+CS-23-0d evidence
+cd ui && pnpm exec tsc --noEmit        -> clean (0 errors; was 6)
+just ui-check                          -> Test Files 198 passed (198); Tests 1759 passed (1759)
+BASE_REF=ai/cc/p1-integration just guard -> test-integrity: OK
+Pinned tests changed (integrity-ack), settings.test.ts: "defaults mirror Rust Settings::default..." (key added),
+ "isSettingsSnapshot accepts exactly the wire shape" (cases added), "serves an in-memory store..." (values gained windowOnClusterSwitch),
+ "onSettingsChanged forwards valid broadcasts only and unlistens" (calls now 2x get: rejected payloads re-fetch).
+New tests: 3 (4-key broadcast applied, re-fetch applies, failed re-fetch swallowed).

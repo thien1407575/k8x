@@ -33,6 +33,8 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
+  CLUSTER_SWITCH_LABELS,
+  CLUSTER_SWITCH_VALUES,
   SETTING_LABELS,
   warningText,
   type DensitySetting,
@@ -41,6 +43,7 @@ import {
   type SettingsSnapshot,
   type ThemeSetting,
 } from "../../lib/settings/settings";
+import type { ClusterSwitchPolicy } from "../../lib/bindings";
 import Icon from "../icons/Icon";
 import SettingRow from "./SettingRow";
 import WeakenConfirm from "./WeakenConfirm";
@@ -75,6 +78,7 @@ export default function SettingsPanel({ snapshot, onChange, onReset, onClose, er
   const themeId = useId();
   const densityId = useId();
   const typedId = useId();
+  const clusterSwitchId = useId();
   const hintId = useId();
   const readonlyId = useId();
 
@@ -277,6 +281,33 @@ export default function SettingsPanel({ snapshot, onChange, onReset, onClose, er
             <p id={hintId} className="text-xs text-faint">
               {FORCE_DELETE_HINT}
             </p>
+            <SettingRow
+              settingKey="window.onClusterSwitch"
+              label={SETTING_LABELS["window.onClusterSwitch"]}
+              controlId={clusterSwitchId}
+              modified={isModified("window.onClusterSwitch")}
+              disabled={!writable}
+              describedBy={controlDescribedBy}
+              onReset={() => onReset(["window.onClusterSwitch"])}
+              control={
+                <select
+                  id={clusterSwitchId}
+                  value={values.windowOnClusterSwitch}
+                  disabled={!writable}
+                  aria-describedby={controlDescribedBy}
+                  onChange={(event) =>
+                    onChange({ windowOnClusterSwitch: event.target.value as ClusterSwitchPolicy })
+                  }
+                  className={CONTROL_CLASS}
+                >
+                  {CLUSTER_SWITCH_VALUES.map((value) => (
+                    <option key={value} value={value}>
+                      {CLUSTER_SWITCH_LABELS[value]}
+                    </option>
+                  ))}
+                </select>
+              }
+            />
           </div>
         </div>
       </div>

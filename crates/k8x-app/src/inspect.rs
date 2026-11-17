@@ -74,12 +74,15 @@ pub fn validate_describe_args(cluster_id: &str, namespace: &str, pod: &str) -> R
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_describe_pod(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     namespace: String,
     pod: String,
 ) -> Result<PodDescribe, IpcError> {
     validate_describe_args(&cluster_id, &namespace, &pod)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     // Clone the Arc and release the lock BEFORE the network call (a hung API
     // server must not block other commands). Not connected → NotFound; never
     // auto-connect. Request/response only: no task/event/state to clean up.
@@ -208,6 +211,7 @@ pub fn validate_events_args(
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_events(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     namespace: String,
@@ -220,6 +224,8 @@ pub async fn resource_events(
     // only: no task/event/state to clean up. `kind` is validated to "Pod" above,
     // so the pod events path is the only one (new kinds are additive).
     validate_events_args(&cluster_id, &namespace, &kind, &name)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     let conn = state
         .connections
         .lock()
@@ -255,6 +261,7 @@ pub async fn resource_events(
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_describe_pod_spec(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     namespace: String,
@@ -265,6 +272,8 @@ pub async fn resource_describe_pod_spec(
     // commands). Not connected → NotFound; never auto-connect. Request/response
     // only: no task/event/state to clean up.
     validate_describe_args(&cluster_id, &namespace, &pod)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     let conn = state
         .connections
         .lock()
