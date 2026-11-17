@@ -77,6 +77,9 @@ const OWNER_ONLY: &[&str] = &[
 ];
 
 const SPECIAL: &[&str] = &["cluster_connect", "cluster_disconnect"];
+/// Window-control commands (CS-23-3): no cluster selector, Rust-allocated
+/// labels only; shape pinned by `window_open_guard.rs`.
+const WINDOW_CONTROL: &[&str] = &["window_open", "window_take_intent"];
 
 /// Markers of "the connection / session registry is being touched".
 const LOOKUP_MARKERS: &[&str] = &[
@@ -211,6 +214,7 @@ fn f1_command_inventory_is_exact() {
         .iter()
         .chain(OWNER_ONLY)
         .chain(SPECIAL)
+        .chain(WINDOW_CONTROL)
         .copied()
         .collect();
     expected.sort_unstable();
