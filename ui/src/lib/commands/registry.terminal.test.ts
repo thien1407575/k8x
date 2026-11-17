@@ -93,7 +93,7 @@ describe("workbench.focusMain + terminalFocus", () => {
 
   it("shell-owned chords pass through to the terminal; Shift/Cmd globals still fire", () => {
     const inTerm = { ...CONNECTED, terminalFocus: true, inputFocus: false, tableFocus: false };
-    for (const key of ["mod+p", "mod+shift+k", "mod+shift+n", "?", "/", "r", "l", "d", "enter", "escape"]) {
+    for (const key of ["mod+p", "mod+shift+k", "mod+shift+n", "mod+shift+o", "?", "/", "r", "l", "d", "enter", "escape"]) {
       expect(resolveKeybinding(DEFAULT_KEYBINDINGS, key, inTerm), key).toBeNull();
     }
     expect(resolveKeybinding(DEFAULT_KEYBINDINGS, "mod+shift+p", inTerm)?.command).toBe("workbench.showPalette");

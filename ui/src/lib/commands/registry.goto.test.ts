@@ -24,7 +24,7 @@ describe("catalog after CS-16b", () => {
     // evolved by cs-12 (planner edit): resource.delete/scale/restart (24th–26th ids, agent-forbidden)
     // evolved by cs-07 (planner edit): workbench.openSettings (27th id, agent-forbidden)
     // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id, agent-ALLOWED like toggleAuxBar, so the agent-forbidden list below is unchanged)
-    expect(COMMAND_IDS).toHaveLength(28);
+    expect(COMMAND_IDS).toHaveLength(29);
     expect(COMMAND_IDS).toContain("resource.shell");
     expect(COMMAND_IDS).toContain("resource.portForward");
     expect(COMMAND_IDS).toContain("resource.editYaml");
@@ -38,6 +38,7 @@ describe("catalog after CS-16b", () => {
       "resource.scale", // evolved by cs-12 (planner edit): resource.scale
       "resource.restart", // evolved by cs-12 (planner edit): resource.restart
       "workbench.openSettings", // evolved by cs-07 (planner edit): workbench.openSettings
+      "workbench.newWindow", // evolved by cs-23 (23-4f): workbench.newWindow
     ]);
     for (const c of COMMANDS) {
       for (const k of ["clusterId", "cluster", "context", "kubeconfig"]) {

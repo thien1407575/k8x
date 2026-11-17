@@ -1,0 +1,75 @@
+EVD cs-23-window-per-cluster slice 23-3 (Zone A, Opus) — red dbd447a, green 0c470cb
+Machine: Windows 11, CARGO_BUILD_JOBS=2. No GUI evidence (DECISIONS #32, EVD deferred until demo).
+
+== just gen-types: bindings.ts +windowOpen(cluster) +windowTakeIntent() +WindowOpened{focusedExisting} (no label) ==
+
+== just check: fmt OK, clippy -D warnings OK, nextest stops at the first known red pin (tail) ==
+────────────
+     Summary [   6.112s] 139/980 tests run: 138 passed, 1 failed, 0 skipped
+        FAIL [   0.051s] (128/980) k8x-core::packaging capabilities_are_unchanged
+warning: 841/980 tests were not run due to test failure (run with --no-fail-fast to run all tests, or run with --max-fail)
+error: test run failed
+error: recipe `check` failed on line 19 with exit code 100
+
+== cargo nextest run --workspace --locked --no-fail-fast (tail) ==
+        FAIL [   0.085s] (128/980) k8x-core::packaging capabilities_are_unchanged
+        FAIL [   0.193s] (208/980) k8x-core::window_f1_guard f1_command_inventory_is_exact
+     Summary [  18.630s] 980 tests run: 978 passed (1 leaky), 2 failed, 0 skipped
+New tests: window_open.rs 23/23 PASS, window_open_guard.rs 13/13 PASS.
+
+== cargo deny check ==
+advisories ok, bans ok, licenses ok, sources ok
+
+== just guard ==
+zone-guard: branch=ai/cc/cs-23-window-per-cluster base=origin/main changed=150 zoneA=4 zoneB=31
+  [A] crates/k8x-app/capabilities/default.json
+  [A] crates/k8x-config/src/settings.rs
+  [A] crates/k8x-config/tests/settings.rs
+  [A] crates/k8x-core/tests/packaging.rs
+bash scripts/ci/test-integrity.sh origin/main
+test-integrity: OK
+(guard exit 0; ui: tsc --noEmit exit 0)
+
+== Known red: 2 READ-ONLY pins (integrity-ack; implementer did NOT edit them) ==
+Proposed patch 1 — crates/k8x-core/tests/packaging.rs (capabilities_are_unchanged, ~line 537):
+-    // Unchanged: no permission beyond `core:default` (no window/webview create).
+-    assert_eq!(cap["permissions"], serde_json::json!(["core:default"]));
++    // CS-23-3 (review-23-0 MAJOR-1): explicit list — listen only, no emit,
++    // no menu/tray/image/path/resources; no window/webview create.
++    assert_eq!(
++        cap["permissions"],
++        serde_json::json!([
++            "core:event:allow-listen",
++            "core:event:allow-unlisten",
++            "core:window:default",
++            "core:webview:default",
++            "core:app:default"
++        ])
++    );
+
+Proposed patch 2 — crates/k8x-core/tests/window_f1_guard.rs:
++/// Window-control commands (CS-23-3): no cluster selector, Rust-allocated
++/// labels only; shape pinned by `window_open_guard.rs`.
++const WINDOW_CONTROL: &[&str] = &["window_open", "window_take_intent"];
+ ...
+     let mut expected: Vec<&str> = RESOLVED
+         .iter()
+         .chain(OWNER_ONLY)
+         .chain(SPECIAL)
++        .chain(WINDOW_CONTROL)
+         .copied()
+         .collect();
+
+== Review reqs ==
+review-23-0 req 1 (explicit cap, exact pin): code + new guard DONE; packaging.rs pin = patch 1 (pending).
+req 2 (labels from allocate, is_valid_window_label before builder, fixed index.html, no label/URL from client): DONE (guard).
+req 3 (builder in one file, no "cw-" literal): DONE (guard).
+req 4 (no create/focus/close/destroy/set-title perms): DONE (guard checks capability + expansion of kept defaults in acl-manifests.json).
+req 5 (no remote, index.html only): DONE (guard).
+req 6 (UI listeners -> getCurrentWebviewWindow().listen): DEFERRED to 23-4 (UI); emit_to(label) unchanged.
+req 7 (23-0d merged first): already satisfied (23-0d review APPROVE).
+req 8 (cap, one-shot intent cleared on Destroyed, no cluster names in logs): DONE (core tests + guard: window.rs has no log macros).
+MAJOR-1 / MINOR-1 / MINOR-2: DONE in default.json; pin pending (patch 1).
+review-23-2b LOW-2: closed in 23-2c (first-load gate); 23-3 does not pre-bind (intent, not binding), new windows start loaded=false.
+review-23-2c OQ-2c-7: CLOSED — register_main runs before tauri::Builder::default() (guard main_is_registered_before_the_tauri_builder_runs + core test).
+Deferred: set_title at bind time for main/rebind (connect path outside 23-3 files); new windows get the title in the builder.
