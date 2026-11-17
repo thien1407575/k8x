@@ -191,6 +191,38 @@ Evidence plan: no GUI evidence (EVD deferred, DECISIONS #32); evidence = test ou
 
 Red tests (23-2c): `window_binding_recheck` 7 red (bound_window_is_bound_to_its_cluster, rebind_moves_the_binding, a_shared_binding_is_per_window, first_page_load_is_not_a_reload_and_keeps_a_prebound_binding, second_page_load_is_a_reload, reload_after_first_load_still_unbinds_via_release_for_close, page_load_tracking_is_per_window) + 4 pins green; `window_start_recheck_guard` 8 red + 1 pin green.
 
+### 23-2c implementation notes (2026-11-17 — implementer)
+
+- **BLOCKED — ESCALATION to planner: two whitespace-level fixes in the planner-owned READ-ONLY
+  test files (red commit `72e12cc`), both PRE-EXISTING and independent of the implementation.**
+  The WIP (uncommitted in this worktree, exactly the 23-2c allowed list: `k8x-core/src/window.rs`
+  stub bodies + private `loaded` flag; `k8x-app/src/{window,commands,logs,pod_exec,port_forward,
+  manifest,mutation,lifecycle,connect,lib}.rs`) is complete and green: 96/96 tests in the seven
+  window files (11 binding-recheck + 9 start-recheck-guard, the 15 red now green, + 21 lifecycle
+  + 18 lifecycle-guard incl. the OQ-2c-1-amended close-hook guard + 11 f1-guard + 9 binding-ops
+  + 17 manager), 943/943 workspace nextest, `k8x-app` clippy `-D warnings` clean (optional
+  `#[must_use]` on `bind_window` accepted — kept), `cargo deny` ok, `just gen-types` zero
+  `bindings.ts` diff, `BASE_REF=ai/cc/p1-integration just guard` exit=0 (test-integrity OK;
+  zoneA=4 pre-existing 23-0). Evidence: `evidence/EVD-cs-23-window-per-cluster-2c.txt`.
+  But `just check` cannot exit 0:
+  1. clippy `unused_mut` at `window_binding_recheck.rs:32` — `let mut m = manager();` in
+     `unbound_or_unknown_window_is_bound_to_nothing`, which only calls `&self` `is_bound_to`
+     (the stub at `72e12cc` was already `&self`, so this failed at the red commit too).
+     Fix: planner removes the `mut`.
+  2. `cargo fmt --all --check` reports 6 hunks, ALL in `window_binding_recheck.rs` (107, 114)
+     and `window_start_recheck_guard.rs` (86, 114, 205, 224) — the red-commit files are not
+     rustfmt-clean (files byte-identical to `72e12cc`). Fix: planner runs `cargo fmt` on them.
+  No implementer path: both files are "Planner-owned, READ-ONLY" (above) + dispatch instruction
+  "Do not edit existing tests"; changing `is_bound_to` to `&mut self` to consume the `mut` would
+  break the frozen signature ("no other API change") and is lint-gaming. After the planner fix,
+  `just check` is expected to pass with the WIP as-is; then commit `[green]` + final evidence.
+  Implementation details + guard-parser note (the 2b `must be async` assert needs the literal
+  "async fn on_window_closed" inside the fn body — block comment kept): EVD-2c section 9.
+- `disconnect_orphaned` kept UNCHANGED (READ-ONLY guard pins its self-locking body);
+  `stop_window_connects` deleted (no remaining caller; replaced by `stop_window_connects_locked`).
+- MINOR: `just it window-binding` still 0 tests run (exit=4) — the kind e2e does not exist yet
+  (planner-owned, same as 23-2b; optional per OQ-2b-11, not a DoD gap).
+
 ### 23-2c open questions (planner recommendation; Opus ratifies)
 - OQ-2c-1: amend the 2b guard `on_window_closed_stops_sessions_unconditionally_then_releases` (self-locking names) via integrity-ack. Default: yes, amend to the `_locked` names; the new guard already pins the new order.
 - OQ-2c-2: `window_is_bound` is a separate sync helper next to `Arc::ptr_eq`, not a new `resolve` call (no error text, no oracle). Default: yes.

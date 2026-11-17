@@ -1,0 +1,208 @@
+# EVD-cs-23-window-per-cluster-2c — CS-23 slice 23-2c: binding re-check on start paths + close-hook atomicity (Zone B)
+# Captured: 2026-11-17 · Windows 11 · worktree k8x-wt/cs-23 · branch ai/cc/cs-23-window-per-cluster
+# Toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13), rustfmt 1.10.0-stable (pinned rust-toolchain.toml)
+# Spec: openspec/changes/cs-23-window-per-cluster/{design.md, tasks.md 23-2c, review-23-2b ruling
+#       OQ-2b-13, Opus rulings OQ-2c-1..6 (commit f9c3950)}
+# Status: BLOCKED — implementation COMPLETE and green in this worktree but UNCOMMITTED (23-2b
+# escalation precedent). `just check` cannot exit 0 because the planner's READ-ONLY red-commit
+# test files (72e12cc) are not rustfmt-clean and carry one clippy unused_mut. Both failures
+# pre-exist at the red commit and are independent of the implementation; fixing them requires
+# editing READ-ONLY tests (forbidden: tasks.md 23-2c "Planner-owned, READ-ONLY ... all existing
+# tests"; 00-rules; dispatch instruction "Do not edit existing tests"). Planner-owned fix needed
+# (section 8). No [green] commit yet — nothing was weakened or bypassed.
+# Commits: red 72e12cc "test(cs-23): 23-2c binding re-check + close-hook atomicity [red]" (planner,
+# pre-existing); rulings f9c3950 (Opus amended the 2b close-hook guard, integrity-ack).
+# Acceptance tests (READ-ONLY, byte-identical to 72e12cc — verified `git diff 72e12cc HEAD` empty
+# for both files): window_binding_recheck.rs (11: 7 red + 4 pins), window_start_recheck_guard.rs
+# (9: 8 red + 1 pin). All prior-slice files stay green and unmodified: window_manager.rs (17),
+# window_f1_guard.rs (11), window_binding_ops.rs (9), window_lifecycle.rs (21),
+# window_lifecycle_guard.rs (18, incl. the OQ-2c-1-amended close-hook guard).
+# WIP diff (uncommitted, exactly the 23-2c allowed list): crates/k8x-core/src/window.rs;
+# crates/k8x-app/src/{window.rs, commands.rs, logs.rs, pod_exec.rs, port_forward.rs, manifest.rs,
+# mutation.rs, lifecycle.rs, connect.rs, lib.rs}. No Cargo.* change, no Zone A file, no ui/ change
+# (bindings.ts zero diff -> just ui-check not required), no new dependency, no unwrap/expect/
+# panic/unsafe added, no test file touched.
+
+## 1. RED baseline (before implementation, stubs in place)
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --test window_binding_recheck --test window_start_recheck_guard --no-fail-fast
+     Summary [   0.317s] 20 tests run: 5 passed, 15 failed, 0 skipped
+        FAIL k8x-core::window_binding_recheck page_load_tracking_is_per_window
+        FAIL k8x-core::window_binding_recheck first_page_load_is_not_a_reload_and_keeps_a_prebound_binding
+        FAIL k8x-core::window_start_recheck_guard every_start_path_rechecks_the_window_binding_next_to_ptr_eq
+        FAIL k8x-core::window_binding_recheck second_page_load_is_a_reload
+        FAIL k8x-core::window_binding_recheck a_shared_binding_is_per_window
+        FAIL k8x-core::window_binding_recheck bound_window_is_bound_to_its_cluster
+        FAIL k8x-core::window_binding_recheck rebind_moves_the_binding
+        FAIL k8x-core::window_binding_recheck reload_after_first_load_still_unbinds_via_release_for_close
+        FAIL k8x-core::window_start_recheck_guard locked_variants_do_not_lock_pending_connects_themselves
+        FAIL k8x-core::window_start_recheck_guard page_load_hook_skips_teardown_on_the_first_load
+        FAIL k8x-core::window_start_recheck_guard on_window_closed_takes_pending_connects_once_for_the_whole_close
+        FAIL k8x-core::window_start_recheck_guard no_start_path_is_missed
+        FAIL k8x-core::window_start_recheck_guard rebind_disconnect_stopping_local_terminals_is_documented
+        FAIL k8x-core::window_start_recheck_guard watch_and_log_rechecks_are_inside_the_registry_lock_before_insert
+        FAIL k8x-core::window_start_recheck_guard window_is_bound_helper_is_sync_and_owns_the_windows_lock
+# 15 red = 7 behaviour (is_bound_to/page_load_started stubs) + 8 source-lint, exactly as tasks.md
+# "Red tests (23-2c)" lists; 5 pins green.
+
+## 2. GREEN — all seven window test files (implementation in worktree)
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --test window_binding_recheck --test window_start_recheck_guard --test window_lifecycle --test window_lifecycle_guard --test window_f1_guard --test window_binding_ops --test window_manager --no-fail-fast
+     Summary [   0.750s] 96 tests run: 96 passed, 0 skipped
+# 11 window_binding_recheck + 9 window_start_recheck_guard (the 15 red now green)
+# + 21 window_lifecycle + 18 window_lifecycle_guard + 11 window_f1_guard + 9 window_binding_ops
+# + 17 window_manager (23-1/2a/2b regression, still green, files unmodified).
+# The amended 2b guard on_window_closed_stops_sessions_unconditionally_then_releases passes with
+# the _locked variants (OQ-2c-1 prefix/ridx match); orphan_disconnect_rechecks_under_pending_
+# connects_and_stops_before_release passes because disconnect_orphaned is kept UNCHANGED (pinned).
+
+## 3. Full workspace nextest
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run --workspace --locked
+     Summary [  18.242s] 943 tests run: 943 passed (1 leaky), 0 skipped
+# 923 (23-2b) + 20 new 23-2c tests = 943. The 1 leaky is pre-existing (unchanged from 23-2b runs).
+
+## 4. clippy — production code clean; ONE error in a READ-ONLY test (pre-existing)
+
+$ CARGO_BUILD_JOBS=2 cargo clippy -p k8x-app --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.79s
+# exit=0. Includes the optional step 7: #[must_use = "a rebind's `previous` cluster needs session
+# cleanup + orphan teardown"] on bind_window — clippy does NOT object (no double_must_use: the
+# type-level must_use was moved to WindowManager::bind by ruling OQ-2b-12), so it is KEPT.
+
+$ CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --locked -- -D warnings
+error: variable does not need to be mutable
+  --> crates\k8x-core\tests\window_binding_recheck.rs:32:9
+   |
+32 |     let mut m = manager();
+   |         ----^
+   |         |
+   |         help: remove this `mut`
+   = note: `-D unused-mut` implied by `-D warnings`
+error: could not compile `k8x-core` (test "window_binding_recheck") due to 1 previous error
+# PRE-EXISTING at red commit 72e12cc, independent of the implementation:
+#   git show 72e12cc:crates/k8x-core/src/window.rs  -> stub `pub fn is_bound_to(&self, ...)`
+#   git show 72e12cc:crates/k8x-core/tests/window_binding_recheck.rs lines 30-35:
+#     fn unbound_or_unknown_window_is_bound_to_nothing() {
+#         let mut m = manager();
+#         assert!(!m.is_bound_to("main", "x"), "registered but unbound");
+#         assert!(!m.is_bound_to("cw-9", "x"), "unknown window");
+#     }
+# The test only calls &self methods, so `mut m` is unused with the stub AND with the frozen
+# final signature (&self — a read-only query; tasks.md step 1 "no other API change"). The
+# planner's red commit therefore already failed `just check` at clippy. Fix = planner removes
+# the `mut` at line 32 (their file). NOT done by implementer (READ-ONLY).
+
+## 5. fmt — production code clean; READ-ONLY tests not rustfmt-clean (pre-existing)
+
+$ cargo fmt --all --check   # (after cargo fmt --all; the two test files were reverted to HEAD)
+Diff in crates\k8x-core\tests\window_binding_recheck.rs:107
+Diff in crates\k8x-core\tests\window_binding_recheck.rs:114
+Diff in crates\k8x-core\tests\window_start_recheck_guard.rs:86
+Diff in crates\k8x-core\tests\window_start_recheck_guard.rs:114
+Diff in crates\k8x-core\tests\window_start_recheck_guard.rs:205
+Diff in crates\k8x-core\tests\window_start_recheck_guard.rs:224
+# ALL 6 diffs are in the two planner-owned READ-ONLY test files; zero diffs in any production
+# file. The files are byte-identical to red commit 72e12cc (`git diff 72e12cc HEAD -- <files>`
+# empty), so `just check` already failed at fmt before this slice. Example (rustfmt wants the
+# assert! split across lines):
+#   - assert!(!m.page_load_started(&label), "cw-1's first load is independent of main");
+#   + assert!(
+#   +     !m.page_load_started(&label),
+#   +     "cw-1's first load is independent of main"
+#   + );
+# Fix = planner runs `cargo fmt` on their two test files. NOT done by implementer (READ-ONLY;
+# `cargo fmt --all` initially reformatted them and the change was immediately reverted via
+# `git checkout -- <the two test files>`).
+
+## 6. gen-types / deny / guard
+
+$ just gen-types
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-23\crates\k8x-app\../../ui/src/lib/bindings.ts
+$ git status --porcelain ui/src/lib/bindings.ts
+# (empty — zero bindings.ts diff; no wire change, just ui-check not required)
+
+$ cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+# exit=0
+
+$ BASE_REF=ai/cc/p1-integration just guard
+zone-guard: branch=ai/cc/cs-23-window-per-cluster base=ai/cc/p1-integration changed=54 zoneA=4 zoneB=25
+  [A] crates/k8x-app/capabilities/default.json      <- pre-existing 23-0 commits (same as 2a/2b EVD)
+  [A] crates/k8x-config/src/settings.rs
+  [A] crates/k8x-config/tests/settings.rs
+  [A] crates/k8x-core/tests/packaging.rs
+  ... (Zone B files of slices 23-1..23-2c)
+test-integrity: OK
+# exit=0. NOTE: guard diffs BASE...HEAD; the 23-2c WIP is uncommitted, so this run covers the
+# committed slices. The WIP diff itself is integrity-trivial: only the 11 allowed Zone B src
+# files, no test/manifest/Zone A change, no unwrap/expect/unsafe/allow/ignore added (sections 4-5
+# show the only lint findings are in the planner's untouched test files).
+
+## 7. Optional kind e2e (not DoD — OQ-2b-11 skip stands)
+
+$ just it window-binding
+     Summary [   0.002s] 0 tests run: 0 passed, 943 skipped
+error: no tests to run
+error: recipe `it` failed on line 52 with exit code 4
+# The `window-binding` kind e2e referenced by design.md still does not exist (planner-owned;
+# same MINOR as 23-2b fix round 2). 23-2c tasks.md marks `just it window-binding` OPTIONAL.
+# ./.tmp/kubeconfig exists (restored in 23-2b round 2); no e2e test name matches the filter.
+
+## 8. ESCALATION — planner-owned fix required (2 items, both in READ-ONLY test files)
+
+`just check` = gen-types + fmt + clippy + nextest + deny. With the WIP: gen-types OK, nextest
+943/943, deny OK, k8x-app clippy OK; fmt and workspace clippy fail ONLY on the planner's red
+commit files (pre-existing at 72e12cc, proven in sections 4-5). Requested planner fix (one
+commit, whitespace-level, no assertion/semantics change):
+  1. crates/k8x-core/tests/window_binding_recheck.rs:32 — `let mut m = manager();` ->
+     `let m = manager();` (test only calls &self is_bound_to; clippy unused_mut under -D warnings).
+  2. `cargo fmt` on crates/k8x-core/tests/window_binding_recheck.rs and
+     crates/k8x-core/tests/window_start_recheck_guard.rs (6 hunks, section 5).
+After that fix, `just check` is expected to exit 0 with the WIP as-is; then commit [green] +
+capture final evidence + tick tasks.md. No integrity-ack needed for the implementer diff itself
+(test-integrity: OK); the planner amends their own files.
+
+## 9. Implementation summary (WIP, per tasks.md steps 1-7 + rulings OQ-2c-1..6)
+
+- core window.rs: WindowEntry gains private `loaded: bool` (false at register_main/allocate);
+  is_bound_to = cluster_of(window) == Some(cluster) (registered AND bound; fail closed);
+  page_load_started = mem::replace(&mut entry.loaded, true) for registered windows (first load
+  false, later true), unknown label true. Stub bodies replaced only; no other API change.
+- app window.rs: sync leaf-lock helpers window_is_bound (poisoned -> false) and
+  note_page_load_started (poisoned -> true), same let-else/map_err style as the 2b helpers;
+  optional #[must_use = "..."] on bind_window (step 7) — clippy accepts, kept.
+- Start paths (MEDIUM-1): `&& crate::window::window_is_bound(&state, &window_label, &cluster_id)`
+  folded into the SAME condition as Arc::ptr_eq, same failure branch/cleanup/static messages:
+  resource_watch_pods + logs_start inside the registry lock before reg.insert (teardown unbinds
+  first, so a start passing both checks is always visible to the later stop — closes OQ-2b-8
+  in-process races); pod_exec_open/port_forward_start check AFTER start and close/stop the
+  registered session on failure; resource_manifest_dry_run/resource_mutation_prepare revoke the
+  ticket on failure (OQ-2c-3 register-then-check-then-cleanup). manifest/mutation introduce a
+  local window_label (also used by the owner struct) so the re-check call stays flat.
+- connect.rs: stop_window_connects replaced by sync stop_window_connects_locked(&mut
+  PendingConnects<oneshot::Sender<()>>, label) (no locking; drops the window's senders). The
+  self-locking variant had no remaining caller (tasks.md step 4: delete if unused).
+- lifecycle.rs: disconnect_orphaned_locked (caller holds pending; cluster_is_bound re-check then
+  teardown_connection); on_window_closed takes pending_connects ONCE: stop_window_connects_locked
+  -> stop_window_sessions -> release_window -> disconnect_orphaned_locked -> drop(pending); no
+  ?/return, every step unconditional (review-23-1 (d)). disconnect_orphaned kept UNCHANGED
+  (READ-ONLY guard orphan_disconnect_rechecks... pins its self-locking body; tasks.md integrity
+  note). NIT-3 documented on stop_window_sessions: a rebind/disconnect stops the window's local
+  terminals too (window-scoped PTYs, accepted, UI shows closed tab).
+  Guard-parser note: the 2b guard's `must be async` assert reads fn_text starting AT
+  "fn on_window_closed(", so the literal "async fn on_window_closed" must appear inside the fn
+  body — the pre-existing block comment is kept (updated to the _locked contract wording; block
+  comments are NOT stripped by code_of, and it contains no '?'/return/forbidden tokens).
+- lib.rs: on_page_load Started gated by window::note_page_load_started(&state, &label) — first
+  load keeps a pre-bound binding (LOW-2, 23-3 flow), later loads run on_window_closed(Reload).
+  Destroyed hook unchanged. Lock order pending_connects -> registries (OQ-2c-6): only
+  commands/connect/lifecycle lock pending_connects (guard no_other_module_locks_pending_connects
+  green); windows stays a leaf std lock taken only in sync window.rs helpers (f1 guard green).
+
+## 10. Verdict
+
+RESULT: BLOCKED — planner must apply the two whitespace-level fixes of section 8 to their own
+READ-ONLY test files; implementation is complete, all 96 window tests + 943 workspace tests
+green, no rule was broken or bypassed. Security re-review (Opus) of the diff pending with the
+[green] commit.
