@@ -93,6 +93,37 @@ fn reload_clears_a_pending_intent_fail_closed() {
     assert!(m.is_registered(&label), "reload keeps the registration");
 }
 
+#[test]
+fn manual_bind_to_another_cluster_clears_a_pending_intent() {
+    // review-23-3 LOW-1: an intent must not outlive a manual bind.
+    let mut m = manager();
+    let label = created(m.plan_open(Some("prod")).expect("open"));
+    let _ = m.bind(&label, "staging").expect("bind");
+    assert_eq!(m.take_intent(&label), None, "bind drops the intent");
+    // `prod` is no longer pending on `label`: a new open creates a window.
+    let next = created(m.plan_open(Some("prod")).expect("reopen"));
+    assert_ne!(next, label);
+}
+
+#[test]
+fn manual_bind_to_the_intended_cluster_also_clears_the_intent() {
+    let mut m = manager();
+    let label = created(m.plan_open(Some("prod")).expect("open"));
+    let _ = m.bind(&label, "prod").expect("bind");
+    assert_eq!(m.take_intent(&label), None, "bind drops the intent");
+    // An idempotent re-bind keeps it cleared.
+    let _ = m.bind(&label, "prod").expect("rebind");
+    assert_eq!(m.take_intent(&label), None);
+}
+
+#[test]
+fn failed_bind_keeps_the_pending_intent() {
+    let mut m = manager();
+    let label = created(m.plan_open(Some("prod")).expect("open"));
+    assert_eq!(m.bind(&label, ""), Err(WindowError::InvalidCluster));
+    assert_eq!(m.take_intent(&label).as_deref(), Some("prod"));
+}
+
 // ---- plan_open: focus existing (OQ-8) ------------------------------------------------
 
 #[test]
@@ -266,4 +297,39 @@ fn title_strips_control_and_bidi_override_chars() {
         assert!(!t.contains(c), "bidi {c:?} stripped: {t:?}");
     }
     assert_eq!(t, "k8x \u{2014} prod[31mevilx");
+}
+
+#[test]
+fn title_strips_line_separators_and_zero_width_chars() {
+    // review-23-3 LOW-3.
+    let evil = "p\u{2028}r\u{2029}o\u{200b}d\u{200c}x\u{200d}y\u{2060}z\u{feff}w";
+    assert_eq!(window_title(evil), "k8x \u{2014} prodxyzw");
+}
+
+#[test]
+fn title_strips_tag_chars() {
+    let tags: String = ('\u{e0000}'..='\u{e007f}').collect();
+    assert_eq!(window_title(&format!("a{tags}b")), "k8x \u{2014} ab");
+    assert_eq!(window_title(&tags), "k8x", "only tag chars");
+}
+
+#[test]
+fn title_strips_every_bidi_control() {
+    let bidi = [
+        '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+        '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+    ];
+    let s: String = bidi.iter().flat_map(|c| [*c, 'x']).collect();
+    assert_eq!(
+        window_title(&s),
+        format!("k8x \u{2014} {}", "x".repeat(bidi.len()))
+    );
+}
+
+#[test]
+fn title_keeps_ordinary_non_ascii_text() {
+    assert_eq!(
+        window_title("c\u{1ea1}m-\u{65e5}\u{672c}"),
+        "k8x \u{2014} c\u{1ea1}m-\u{65e5}\u{672c}"
+    );
 }
