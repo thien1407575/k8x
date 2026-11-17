@@ -13,7 +13,9 @@
 use std::time::{Duration, Instant};
 
 use k8x_app_lib::ipc_error::IpcError;
+use k8x_app_lib::secret_reveal::outcome_of_error;
 use k8x_app_lib::secret_reveal::{SecretReveal, SecretValue, classify_secret_bytes, validate_reveal_target};
+use k8x_core::redact::{RevealLimiter, SlotDecision};
 use k8x_core::redact::{
     RevealOutcome, RevealThrottle, SECRET_REVEAL_MAX_BYTES, SECRET_REVEAL_THROTTLE_LIMIT,
     SECRET_REVEAL_THROTTLE_WINDOW, SecretAuditRecord, is_valid_secret_key,
@@ -444,5 +446,81 @@ fn command_audits_every_attempt_through_a_single_exit() {
     assert!(
         body.find("take_reveal_slot(").expect("throttle") < block,
         "throttle runs before validation"
+    );
+}
+
+// ---- M-2 (Fable review): pure limiter + error classification ---------------
+
+#[test]
+fn limiter_throttles_audits_once_then_reports_pending_on_next_allow() {
+    let mut lim = RevealLimiter::new(SECRET_REVEAL_THROTTLE_LIMIT, SECRET_REVEAL_THROTTLE_WINDOW);
+    let t0 = Instant::now();
+    for _ in 0..SECRET_REVEAL_THROTTLE_LIMIT {
+        let (d, flushed) = lim.take("w1", t0);
+        assert_eq!(d, SlotDecision::Allowed { pending: None });
+        assert!(flushed.is_empty());
+    }
+    // Call 31: throttled, audited now with nothing suppressed yet.
+    assert_eq!(lim.take("w1", t0).0, SlotDecision::Throttled { audit: Some(0) });
+    // Call 32 (same period): throttled, not audited (counted).
+    assert_eq!(lim.take("w1", t0).0, SlotDecision::Throttled { audit: None });
+    assert_eq!(lim.take("w1", t0).0, SlotDecision::Throttled { audit: None });
+    // First allowed call after the window carries the unreported count.
+    let later = t0 + SECRET_REVEAL_THROTTLE_WINDOW + Duration::from_secs(1);
+    let (d, _) = lim.take("w1", later);
+    assert_eq!(d, SlotDecision::Allowed { pending: Some(2) });
+    let (d, _) = lim.take("w1", later);
+    assert_eq!(d, SlotDecision::Allowed { pending: None });
+}
+
+#[test]
+fn limiter_flushes_an_idle_labels_count_exactly_once() {
+    let mut lim = RevealLimiter::new(1, SECRET_REVEAL_THROTTLE_WINDOW);
+    let t0 = Instant::now();
+    assert_eq!(lim.take("idle", t0).0, SlotDecision::Allowed { pending: None });
+    assert_eq!(lim.take("idle", t0).0, SlotDecision::Throttled { audit: Some(0) });
+    assert_eq!(lim.take("idle", t0).0, SlotDecision::Throttled { audit: None });
+    // "idle" never calls again; another window's call prunes and flushes it.
+    let later = t0 + SECRET_REVEAL_THROTTLE_WINDOW * 3;
+    let (_, flushed) = lim.take("other", later);
+    assert_eq!(flushed, vec![("idle".to_owned(), 1)]);
+    let (_, flushed) = lim.take("other", later + SECRET_REVEAL_THROTTLE_WINDOW * 3);
+    assert!(flushed.is_empty(), "flushed twice: {flushed:?}");
+}
+
+#[test]
+fn outcome_of_error_maps_the_taxonomy() {
+    let s = |m: &str| m.to_owned();
+    assert_eq!(
+        outcome_of_error(&IpcError::Invalid { message: s("x") }),
+        RevealOutcome::Invalid
+    );
+    let k8s = |code| IpcError::K8s {
+        code,
+        reason: s("r"),
+        hint: s("h"),
+    };
+    assert_eq!(outcome_of_error(&k8s(403)), RevealOutcome::Forbidden);
+    assert_eq!(outcome_of_error(&k8s(404)), RevealOutcome::NotFound);
+    assert_eq!(outcome_of_error(&k8s(500)), RevealOutcome::Failed);
+    assert_eq!(outcome_of_error(&k8s(401)), RevealOutcome::Failed);
+    assert_eq!(
+        outcome_of_error(&IpcError::NotFound { message: s("x") }),
+        RevealOutcome::Failed
+    );
+    assert_eq!(
+        outcome_of_error(&IpcError::Auth { message: s("x") }),
+        RevealOutcome::Failed
+    );
+    assert_eq!(
+        outcome_of_error(&IpcError::Cancelled { message: s("x") }),
+        RevealOutcome::Failed
+    );
+    assert_eq!(
+        outcome_of_error(&IpcError::Config {
+            path: s("p"),
+            message: s("x")
+        }),
+        RevealOutcome::Failed
     );
 }
