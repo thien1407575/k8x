@@ -242,3 +242,8 @@ OQ-2b-1..11: all planner defaults ACCEPTED (provisional, maintainer ratifies per
 - OQ-2b-8 residual watch/log start race: accepted only because the start path resolves under the (released) binding and fails closed; the 23-2b review must confirm it.
 - OQ-2b-11: kind e2e optional; DoD = just check + guard + lint/behaviour tests green.
 - OQ-2b-12 (Opus, ruling B): #[must_use] on WindowManager::bind fn not BindOutcome type; guard bind_outcome_is_must_use amended — integrity-ack pending maintainer. (Note: clippy double_must_use forces a message: `#[must_use = "..."]`; guard matches `starts_with("#[must_use")`.)
+
+### 23-2c Opus rulings (2026-11-17, provisional — maintainer ratifies)
+- OQ-2c-1: ACCEPT. Opus amended guard `on_window_closed_stops_sessions_unconditionally_then_releases` in this commit (last-occurrence prefix match `stop_window_connects` / `disconnect_orphaned` so `_locked` variants pass and the doc comment is ignored); order + no-`?`/return asserts unchanged. Integrity-ack pending. Implementer must not edit any existing test.
+- OQ-2c-2..6: defaults accepted (separate sync `window_is_bound` helper, no resolve/error oracle; register-then-check-then-cleanup for exec/port-forward/tickets; per-window `loaded` flag in k8x-core; optional `#[must_use]` on bind_window skipped if clippy objects; lock order pending_connects → registries, only commands/connect/lifecycle lock pending_connects).
+- OQ-2b-8: closed for in-process races by 23-2c; maintainer ratifies.
