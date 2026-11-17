@@ -86,8 +86,14 @@ fn rs_files() -> Vec<(String, PathBuf)> {
 fn window_is_bound_helper_is_sync_and_owns_the_windows_lock() {
     let code = app_file("window.rs");
     let f = fn_text(&code, "window_is_bound");
-    assert!(!f.contains("async fn"), "window_is_bound must be sync (leaf lock)");
-    assert!(f.contains("windows.lock("), "window_is_bound owns the windows lock");
+    assert!(
+        !f.contains("async fn"),
+        "window_is_bound must be sync (leaf lock)"
+    );
+    assert!(
+        f.contains("windows.lock("),
+        "window_is_bound owns the windows lock"
+    );
     assert!(
         f.contains(".is_bound_to("),
         "window_is_bound must use WindowManager::is_bound_to"
@@ -114,9 +120,9 @@ fn every_start_path_rechecks_the_window_binding_next_to_ptr_eq() {
         let code = app_file(file);
         let f = fn_text(&code, name);
         let eq = idx(&f, "Arc::ptr_eq(", &format!("{file}::{name}"));
-        let bound = f.find("window_is_bound(").unwrap_or_else(|| {
-            panic!("{file}::{name}: must call window::window_is_bound(..) (MEDIUM-1)")
-        });
+        let bound = f
+            .find("window_is_bound(")
+            .unwrap_or_else(|| panic!("{file}::{name}: must call window::window_is_bound(..) (MEDIUM-1)"));
         // The re-check feeds the SAME failure branch as the connection check:
         // no `if !` between the ptr_eq and the window_is_bound call.
         let (lo, hi) = (eq.min(bound), eq.max(bound));
@@ -205,7 +211,10 @@ fn on_window_closed_takes_pending_connects_once_for_the_whole_close() {
         "the self-locking variants would re-take (deadlock) or release the lock mid-close"
     );
     if let Some(dp) = f.find("drop(pending") {
-        assert!(dp > d, "pending_connects must be held until the orphan teardown is done");
+        assert!(
+            dp > d,
+            "pending_connects must be held until the orphan teardown is done"
+        );
     }
     assert!(
         !f.contains('?') && !f.contains("return"),
@@ -224,7 +233,10 @@ fn locked_variants_do_not_lock_pending_connects_themselves() {
     let conn = app_file("connect.rs");
     let c = fn_text(&conn, "stop_window_connects_locked");
     assert!(!c.contains("pending_connects.lock()"), "caller holds the guard");
-    assert!(c.contains(".remove_window("), "cancels the window's pending connects");
+    assert!(
+        c.contains(".remove_window("),
+        "cancels the window's pending connects"
+    );
 }
 
 #[test]
