@@ -11,3 +11,11 @@ Findings and Opus rulings (provisional, maintainer ratifies per CS):
 - INFO allow-listen cross-target: track with req 6 in 23-4.
 
 23-3f: Zone A fix-up. The Opus implementer writes it and Fable re-reviews the fix-up diff only.
+
+## Re-review 23-3f (Fable 5.2, 2026-11-17) — diff 2f14531..42bd8f8: **APPROVE**
+(a) LOW-1, (b) LOW-3, (c) LOW-4, (d) pins and (e) hygiene: all PASS. The window_open_guard.rs re-pin (6808549) is legitimate under the LOW-4 integrity-ack; the maintainer ratifies it with packaging.rs.
+- LOW-A: more invisible/blank code points get through, e.g. U+3164, U+2800, U+00AD, wide spaces, variation selectors. Cosmetic only, the title is display-only. → Opus: DEFER to the "reject unknown contexts" follow-up (post-CS-23 backlog).
+- INFO-3: stale comment window_open_guard.rs:343-346. Fix it at the next integrity-ack.
+- INFO-4 (for 23-4): no core:window permission, so drag regions, setTitle and getVersion are denied. Route these through Rust commands, or open a new Zone A review.
+
+FINAL VERDICT 23-3: APPROVE. Next: 23-4 UI.
