@@ -100,7 +100,7 @@ Mini threat model (attacker = compromised webview of window W): (T1) disconnect/
 
 Check: `CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --test window_lifecycle --test window_lifecycle_guard --test window_f1_guard --test window_binding_ops --test window_manager`, `just check`, `just gen-types` (no `bindings.ts` diff), `just guard`. Optional (not blocking): `just it window-binding`.
 DoD: the 39 tests in the two new files green (35 red now; 4 are pins) and the 2a files still green; closing/reconnecting/rebinding one window never stops another window's sessions or connection; an orphaned cluster closes its connection and sessions; security-reviewer APPROVE (review-23-2a binding reqs 1-5 + NIT-1..3 and review-23-1 (c)/(d) each traced to a test).
-- [ ] 23-2b implement. **BLOCKED (fix round 1) — escalation below; WIP complete but uncommitted.**
+- [ ] 23-2b implement. **BLOCKED (fix rounds 1–2) — escalation below; WIP complete but uncommitted.**
 
 ### 23-2b implementation notes (fix round 1, 2026-11-17 — implementer)
 
@@ -127,6 +127,16 @@ DoD: the 39 tests in the two new files green (35 red now; 4 are pins) and the 2a
   `let _ = m.bind(..).expect(..);` at the 34 sites (rustc's own suggestion; no assertion/semantics
   change), or a planner-owned relaxation of `bind_outcome_is_must_use`. With the ack, `just check`
   is expected to pass with the WIP as-is; then commit `[green]` + capture final evidence.
+- **Fix round 2 (2026-11-17 — implementer):** verifier FAIL repeats the same BLOCKER; no
+  `integrity-ack` + human approval has been granted since round 1 (checked change docs,
+  `docs/vi/DECISIONS.md`, `git log --all`). All gates re-run on the unchanged WIP: `just check`
+  exit=101 at clippy (34 `unused_must_use` sites: 15 lifecycle + 6 binding-ops + 13 manager),
+  76/76 window tests, 923/923 workspace, clippy `k8x-app`/fmt/deny clean, gen-types zero
+  `bindings.ts` diff, `BASE_REF=ai/cc/p1-integration just guard` exit=0 (test-integrity OK,
+  zoneA=4 pre-existing 23-0). READ-ONLY tests verified untouched since red commit `c0039c8`.
+  Evidence: EVD-2b section 8. Still BLOCKED pending the planner/maintainer ack; WIP remains
+  uncommitted. MINOR `just it window-binding` re-confirmed: 0 tests run, exit=4 (planner-owned,
+  OQ-2b-11 skip stands; design.md not on the implementer allowed list).
 - **MINOR (verifier fix round 1) — `docs/vi/TASKS.md:49`:** the CS-23 status line was updated by the
   planner in the spec commit `e5c3341` ("docs(cs-23): OpenSpec window per cluster"), not by an
   implementer slice. Recorded here as a planner-owned doc update; no slice allowed-list entry needed.

@@ -1,5 +1,6 @@
 # EVD-cs-23-window-per-cluster-2b — CS-23 slice 23-2b: window lifecycle + refcount (Zone B)
-# Captured: 2026-11-17 (fix round 1) · Windows 11 · worktree k8x-wt/cs-23 · branch ai/cc/cs-23-window-per-cluster
+# Captured: 2026-11-17 (fix round 1; fix round 2 re-verification appended in section 8)
+# Windows 11 · worktree k8x-wt/cs-23 · branch ai/cc/cs-23-window-per-cluster
 # Spec: openspec/changes/cs-23-window-per-cluster/{design.md §23-2b, tasks.md 23-2b,
 #       review-23-2a.md binding reqs 1-5 + NIT-1..3, review-23-1 (c)/(d)}
 # Status: BLOCKED — the implementation WIP is UNCOMMITTED in this worktree; `just check` fails at
@@ -132,3 +133,85 @@ error: recipe `it` failed on line 52 with exit code 4
 - [x] BASE_REF=ai/cc/p1-integration just guard exit=0, test-integrity OK — section 5
 - [ ] security-reviewer APPROVE (review-23-2a binding reqs 1-5 + NIT-1..3, review-23-1 (c)/(d)
       traced to tests) — after the blocker is resolved; guard mapping in section 1
+
+## 8. Fix round 2 (2026-11-17) — independent re-verification; BLOCKER unchanged
+
+# Verifier round 2 (VERDICT=FAIL, 2026-11-17T09:34+07:00) repeats the same BLOCKER: #[must_use]
+# BindOutcome (READ-ONLY guard bind_outcome_is_must_use) vs 34 discarded m.bind(..).expect(..)
+# sites in READ-ONLY tests. No integrity-ack + human approval has been granted since round 1
+# (checked tasks.md, design.md, review-*.md, design-review.md, docs/vi/DECISIONS.md, git log --all).
+# The fix is planner/maintainer-owned; no legitimate implementer path exists (00-rules Scope:
+# READ-ONLY tests may not be edited without the ack; 01-workflow rule 3: never weaken tests/lints).
+# WIP left UNCOMMITTED and unchanged; nothing was weakened or bypassed.
+
+$ just check        (CARGO_BUILD_JOBS=2)
+# gen-types OK (zero bindings.ts diff), cargo fmt --all --check OK, then line 18:
+# cargo clippy --workspace --all-targets --locked -- -D warnings
+error: unused `k8x_core::window::BindOutcome` that must be used
+  --> crates\k8x-core\tests\window_lifecycle.rs:22:5
+   |
+22 |         m.bind(w, "x").expect("bind");
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: use `let _ = ...` to ignore the resulting value
+# ... 15 errors total in window_lifecycle.rs (lines 22, 68, 123, 137, 143, 194, 207, 217, 218,
+#     248, 249, 265, 273, 280, 281)
+error: could not compile `k8x-core` (test "window_lifecycle") due to 15 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: recipe `check` failed on line 18 with exit code 101
+exit=101
+
+$ CARGO_BUILD_JOBS=2 cargo clippy -p k8x-core --test window_manager --test window_binding_ops --locked -- -D warnings
+error: unused `k8x_core::window::BindOutcome` that must be used   (x6)
+  --> crates\k8x-core\tests\window_binding_ops.rs:15,16,38,65,91,157
+error: could not compile `k8x-core` (test "window_binding_ops") due to 6 previous errors
+error: unused `k8x_core::window::BindOutcome` that must be used   (x13)
+  --> crates\k8x-core\tests\window_manager.rs:134,135,150,179,180,192,208,225,240,260,261,281,282
+error: could not compile `k8x-core` (test "window_manager") due to 13 previous errors
+# 15 + 6 + 13 = 34 sites — identical to round 1 and to the verifier finding.
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --locked --test window_lifecycle --test window_lifecycle_guard --test window_f1_guard --test window_binding_ops --test window_manager
+     Summary [   0.517s] 76 tests run: 76 passed, 0 skipped
+$ CARGO_BUILD_JOBS=2 cargo nextest run --workspace --locked
+     Summary [  20.043s] 923 tests run: 923 passed (1 leaky), 0 skipped
+$ CARGO_BUILD_JOBS=2 cargo clippy -p k8x-app --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.95s
+exit=0
+$ cargo fmt --all --check
+exit=0
+$ git diff --stat -- ui/src/lib/bindings.ts
+(empty — zero diff after just check's gen-types step)
+$ cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+$ BASE_REF=ai/cc/p1-integration just guard
+zone-guard: branch=ai/cc/cs-23-window-per-cluster base=ai/cc/p1-integration changed=50 zoneA=4 zoneB=22
+  [A] capabilities/default.json, k8x-config/src/settings.rs, k8x-config/tests/settings.rs,
+      k8x-core/tests/packaging.rs   (pre-existing 23-0 commits, Zone A slice — not this round)
+test-integrity: OK
+exit=0
+$ git diff c0039c8 HEAD --stat -- crates/k8x-core/tests/
+(empty — READ-ONLY acceptance tests untouched since the planner's red commit)
+$ git status --porcelain
+ M crates/k8x-app/src/{commands,lib,manifest,mutation,pod_exec,port_forward,state,window}.rs
+ M crates/k8x-core/src/window.rs
+?? crates/k8x-app/src/lifecycle.rs
+# (exactly the 23-2b allowed list; WIP uncommitted)
+$ git diff --stat -- Cargo.lock Cargo.toml crates/*/Cargo.toml ui/pnpm-lock.yaml
+(empty — no dependency change)
+
+$ just it window-binding    (verifier MINOR — planner-owned; OQ-2b-11 ratified skip, not DoD)
+ Nextest run with nextest profile: integration
+    Starting 0 tests across 82 binaries (923 tests skipped)
+     Summary [   0.002s] 0 tests run: 0 passed, 923 skipped
+error: no tests to run
+error: recipe `it` failed on line 52 with exit code 4
+exit=4
+# ./.tmp/kubeconfig present (cluster k8x-test). The kind e2e referenced by design.md §23-2b /
+# Evidence plan still does not exist. Planner: write it before the consolidated CS-23 review /
+# EVD-cs23-1, or drop the reference. design.md is not on the implementer allowed list.
+
+# Round 2 conclusion: BLOCKED, unchanged from round 1. Required planner/maintainer action (either):
+#  (a) integrity-ack + human approval for the additive `let _ = m.bind(..).expect(..);` at the
+#      34 READ-ONLY sites (rustc's own suggestion; no assertion/semantics change), or
+#  (b) planner-owned relaxation of window_lifecycle_guard.rs::bind_outcome_is_must_use.
+# With (a) or (b), `just check` is expected to pass with the WIP as-is; then commit [green],
+# capture final evidence, and request the security-reviewer APPROVE.
