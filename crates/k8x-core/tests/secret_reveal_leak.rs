@@ -524,3 +524,28 @@ fn outcome_of_error_maps_the_taxonomy() {
         RevealOutcome::Failed
     );
 }
+
+// ---- R-24-0-f/i: durable sink, fail closed ----------------------------------
+
+#[test]
+fn command_fails_closed_when_the_durable_audit_is_not_written() {
+    let src = secret_reveal_src();
+    let body = command_body(&src);
+    let last_audit = body.rfind("audit_secret_reveal(").expect("final audit");
+    let gate = body
+        .find("if !durable {")
+        .expect("the final audit result gates the value");
+    let withheld = body
+        .find("result = result.and(Err(audit_unavailable_error()));")
+        .expect("a failed durable write drops the value");
+    assert!(
+        last_audit < gate && gate < withheld,
+        "fail-closed gate follows the final audit:\n{body}"
+    );
+    assert!(
+        body[..last_audit].trim_end().ends_with("let durable ="),
+        "the final audit's result is captured:\n{body}"
+    );
+    // The audit fn reports the durable sink, not the tracing signal.
+    assert!(src.contains("let durable = crate::audit_sink::append_secret_audit(rec, suppressed);"));
+}
