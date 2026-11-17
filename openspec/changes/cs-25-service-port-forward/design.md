@@ -37,7 +37,7 @@ pub async fn service_port_forward_start(request: ServicePortForwardRequest,
 `PortForwardInfo` gains additive optional `service` / `servicePort` (None for pod forwards) so the UI can match a forward to a Service row. `port_forward_stop` / `port_forward_list` unchanged. `PortForwardEvent` `ended.reason.kind` gains `podGone` only if existing `podNotFound` cannot express death of the chosen pod (OQ-25-7).
 
 ## 2. Resolution rules (OQ-25-1)
-1. GET Service (capped via `fetch_capped`, 1 MiB). `type=ExternalName` -> `NotForwardable(ExternalName)`; empty/absent `spec.selector` -> `NotForwardable(NoSelector)`. `service_port` not in `spec.ports` -> `PortNotDeclared` (`invalid`).
+1. GET Service (capped via `fetch_capped`, 1 MiB). `type=ExternalName` -> `NotForwardable(ExternalName)`; empty/absent `spec.selector` -> `NotForwardable(NoSelector)`. `service_port` must match a `spec.ports` entry whose `protocol` is `TCP` or absent (defaults to TCP); not declared -> `PortNotDeclared` (`invalid`); declared but UDP/SCTP -> `invalid` with a clear message, e.g. `Port 53 is UDP; only TCP can be forwarded` (the port number and protocol are request/Service-derived scalars, no free cluster text).
 2. Prefer EndpointSlices labelled `kubernetes.io/service-name=<svc>` (capped list). Candidate = endpoint with `conditions.ready` true (absent = ready per API), `targetRef.kind=Pod` in the same namespace; the slice port matched by the service port's `name` (or the single unnamed port) gives `pod_port`. Pick deterministically (lowest pod name).
 3. Fallback when no slice yields a candidate (slices empty or list denied by RBAC): list pods by `spec.selector` (capped, limit), keep Running + Ready condition true + no `deletionTimestamp`; resolve `targetPort`: integer -> itself; string -> container port with that name (unresolved -> `No ready endpoints`); absent -> `service_port`.
 4. No candidate in either path -> error text exactly `No ready endpoints` (token-only, no cluster text). Then the existing CS-11 preflight (pod GET, Running, SSAR `create pods/portforward`) runs against the chosen pod.
@@ -50,8 +50,10 @@ pub async fn service_port_forward_start(request: ServicePortForwardRequest,
 
 ## 4. UI (25-2; detail in feature.md / ui-ux.md at the design gate)
 - Service inspector (CS-21-2d Service section of `ObjectBody`): each port row is a button (TCP only; UDP/SCTP disabled with reason). Unforwardable Service (ExternalName / no selector): rows disabled with the reason as text (computed from the object view; backend re-checks).
-- Popover (reuse `PortForwardDialog` pieces where possible): local port input (default = service port if free, else 0/auto; "free" is best-effort from the registry list, backend authoritative), fixed read-only `127.0.0.1`, Start. Header "Port-forward" button -> same popover plus port picker.
-- Active forward on the row: `localhost:NNNN`, open-in-browser (http-ish only: ports 80, 443, 3000, 5000, 8000, 8080, 8443, 8888, 9000 or port name starting `http`; opens `http://127.0.0.1:N` only), copy, stop. Matching via `PortForwardInfo.service/servicePort`.
+- Popover (reuse `PortForwardDialog` pieces where possible): local port input, fixed read-only `127.0.0.1`, Start. Default local port (pinned): the service port if it is >= 1024 and not used as `localPort` by another active forward in this window (from the registry list, best-effort; backend authoritative), otherwise 0 (auto). Header "Port-forward" button -> same popover plus port picker.
+- Row structure: the port description button is the single click target and starts the forward popover (one tab stop per row; no separate Forward button). Active forward on the row: `localhost:NNNN`, Copy, Stop. Matching via `PortForwardInfo.service/servicePort`.
+- Ended / Restart: for a Service forward the UI keeps `{namespace, service, servicePort, localPort}` client-side. The ended row stays until Restart or Dismiss (reusing the existing `PortForwardList` ended-item pattern). Restart re-sends `ServicePortForwardRequest` with those values. Rows are matched by `(service, servicePort)`.
+- Deferred (not in v1): an "Open in browser" action. It needs a separate Zone A change (opener capability, loopback-http-only scope, security review) and is not part of this change; no http-ish heuristic exists.
 - All cluster-derived values render as text; no HTML.
 
 ## 5. Mini threat model (Zone B)
@@ -67,7 +69,7 @@ Tests: tokens/bodies absent from errors and tracing; hostile Service (huge port 
 RBAC: `get services`, `list endpointslices` (optional), `list pods`, `create pods/portforward`; a missing permission degrades per §2 or reports `Forbidden` with the existing hint.
 
 ## 6. Docs to update in the same PRs
-- `docs/vi/design/ipc-contract.md`: new §29 (service request, `PortForwardInfo` additive fields, optional `podGone`).
+- `docs/vi/design/ipc-contract.md`: new §32 (service request, `PortForwardInfo` additive fields, optional `podGone`).
 - `docs/agent/03-security.md` (Zone A doc, spec owner on merge): add the new capped list paths to the capped-reads sentence. No rule in `docs/agent/00-rules.md` changes.
 
 ## Evidence plan (mandatory — docs/agent/04-evidence.md)

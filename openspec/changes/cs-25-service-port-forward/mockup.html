@@ -46,6 +46,7 @@
     <option value="ext">ExternalName Service</option>
     <option value="nosel">Service without selector</option>
     <option value="noports">Service with no ports</option>
+    <option value="cap">Forward limit reached</option>
   </select>
   <span>Start outcome:</span>
   <select id="out" aria-label="Start outcome">
@@ -55,6 +56,7 @@
     <option value="forbidden">forbidden</option>
   </select>
   <button id="theme" type="button">Toggle light/dark</button>
+  <button id="disc" type="button" aria-pressed="false">Simulate disconnect</button>
   <button id="reset" type="button">Reset</button>
 </div>
 
@@ -75,7 +77,8 @@
   </div>
 </div>
 
-<p class="note">Illustrative mockup for the design gate (openspec/changes/cs-25-service-port-forward/ui-ux.md). Pods, ports and messages are static samples. Click a port row or the header button, press Start; Enter = Start, Esc = Cancel. Use "Simulate pod deleted" after a forward is active to see the ended row with Restart.
+<div id="live" class="hidden" role="status" aria-live="polite"></div>
+<p class="note">Illustrative mockup for the design gate (openspec/changes/cs-25-service-port-forward/ui-ux.md). Pods, ports and messages are static samples. Click a port row or the header button, press Start; Enter = Start, Esc = Cancel. Use "Simulate pod deleted" after a forward is active to see the ended row with Restart and Dismiss; "Simulate disconnect" ends active forwards as cluster disconnected and disables Restart until toggled off. Proposed copy: disabled-reason strings and "Port N is already in use" (backend message is passed through when present). No Open-in-browser in v1 (deferred).
 <br><button id="kill" type="button">Simulate pod deleted</button></p>
 
 <script>
@@ -85,18 +88,18 @@
     { name: "metrics", port: 9100, proto: "TCP", target: "metrics" },
     { name: "dns", port: 53, proto: "UDP", target: "53" }
   ];
-  var HTTPISH = [80, 443, 3000, 5000, 8000, 8080, 8443, 8888, 9000];
-  var state = { scn: "ok", fwd: {}, starting: null, popPort: null, nextLocal: 41000 };
+  var state = { disc: false, scn: "ok", fwd: {}, starting: null, popPort: null, nextLocal: 41000 };
   var $ = function (id) { return document.getElementById(id); };
 
-  function isHttpish(p) { return HTTPISH.indexOf(p.port) >= 0 || p.name.indexOf("http") === 0; }
   function reasonFor(p) {
     if (state.scn === "ext") return "ExternalName Services cannot be forwarded";
     if (state.scn === "nosel") return "Service has no selector";
+    if (state.scn === "cap") return "Port-forward limit reached (8 per window)";
     if (p.proto !== "TCP") return p.proto + " is not supported";
     return null;
   }
   function activePorts() { return state.scn === "noports" ? [] : PORTS; }
+  function say(t) { var l = $("live"); l.classList.remove("hidden"); l.className = ""; l.style.cssText = "position:absolute;left:-9999px"; l.textContent = t; }
   function mk(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 
   function render() {
@@ -114,21 +117,19 @@
       var desc = mk("button", "desc mono", (p.name + " " + p.port + "/" + p.proto + " → " + p.target));
       desc.type = "button"; desc.title = desc.textContent;
       desc.setAttribute("aria-label", "Forward port " + p.port + "/" + p.proto + " of Service web");
-      if (why) { desc.disabled = true; desc.setAttribute("aria-disabled", "true"); }
+      if (why) { desc.disabled = true; desc.setAttribute("aria-disabled", "true"); desc.setAttribute("aria-describedby", "why-" + p.port); }
       desc.onclick = function () { if (!why && !(f && f.kind === "active")) openPop(p, false); };
       row.appendChild(desc);
-      if (why) row.appendChild(mk("span", "reason", why));
+      if (why) { var ws = mk("span", "reason", why); ws.id = "why-" + p.port; row.appendChild(ws); }
       else if (state.starting === p.port) row.appendChild(mk("span", "reason", "Starting…"));
       else if (f && f.kind === "active") {
         row.appendChild(mk("span", "status mono", "localhost:" + f.local));
-        if (isHttpish(p)) { var o = mk("button", "", "Open"); o.type = "button"; o.title = "Opens http://127.0.0.1:" + f.local; row.appendChild(o); }
         var c = mk("button", "", "Copy"); c.type = "button"; row.appendChild(c);
         var s = mk("button", "", "Stop"); s.type = "button"; s.onclick = function () { delete state.fwd[p.port]; render(); }; row.appendChild(s);
       } else if (f && f.kind === "ended") {
-        row.appendChild(mk("span", "ended", "Ended: pod no longer exists"));
-        var rs = mk("button", "", "Restart"); rs.type = "button"; rs.onclick = function () { delete state.fwd[p.port]; openPop(p, false); }; row.appendChild(rs);
-      } else {
-        var b = mk("button", "", "Forward"); b.type = "button"; b.onclick = function () { openPop(p, false); }; row.appendChild(b);
+        row.appendChild(mk("span", "ended", "Ended: " + f.reason));
+        var rs = mk("button", "", "Restart"); rs.type = "button"; rs.disabled = state.disc; if (state.disc) rs.title = "Reconnect the cluster first"; rs.onclick = function () { delete state.fwd[p.port]; openPop(p, false); }; row.appendChild(rs);
+        var dm = mk("button", "", "Dismiss"); dm.type = "button"; dm.onclick = function () { delete state.fwd[p.port]; render(); }; row.appendChild(dm);
       }
       box.appendChild(row);
     });
@@ -178,7 +179,7 @@
       if (o === "noready") { render(); showErr("Cannot forward to web", "No ready endpoints", false); }
       else if (o === "invalid") { render(); showErr("Check the port", "Port " + (n || 41000) + " is already in use.", true); }
       else if (o === "forbidden") { render(); showErr("Cannot forward to web", "Forbidden — create pods/portforward in namespace shop", false); }
-      else { state.fwd[p.port] = { kind: "active", local: n === 0 ? (state.nextLocal++) : n }; closePop(); render(); }
+      else { state.fwd[p.port] = { kind: "active", local: n === 0 ? (state.nextLocal++) : n }; closePop(); render(); say("Forward started on localhost:" + state.fwd[p.port].local); }
     }, 600);
   }
 
@@ -190,9 +191,10 @@
   });
   $("hdrbtn").onclick = function () { openPop(PORTS[0], true); };
   $("scn").onchange = function () { state.scn = this.value; state.fwd = {}; closePop(); render(); };
-  $("reset").onclick = function () { state.fwd = {}; state.starting = null; closePop(); render(); };
+  $("reset").onclick = function () { state.disc = false; $("disc").setAttribute("aria-pressed", "false"); state.fwd = {}; state.starting = null; closePop(); render(); };
   $("theme").onclick = function () { document.body.classList.toggle("light"); };
-  $("kill").onclick = function () { Object.keys(state.fwd).forEach(function (k) { if (state.fwd[k].kind === "active") state.fwd[k] = { kind: "ended" }; }); render(); };
+  $("kill").onclick = function () { Object.keys(state.fwd).forEach(function (k) { if (state.fwd[k].kind === "active") state.fwd[k] = { kind: "ended", reason: "pod no longer exists" }; }); render(); say("Forward ended: pod no longer exists"); };
+  $("disc").onclick = function () { state.disc = !state.disc; this.setAttribute("aria-pressed", String(state.disc)); if (state.disc) { Object.keys(state.fwd).forEach(function (k) { if (state.fwd[k].kind === "active") state.fwd[k] = { kind: "ended", reason: "cluster disconnected" }; }); say("Forward ended: cluster disconnected"); } render(); };
   render();
 })();
 </script>

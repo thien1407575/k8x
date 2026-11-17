@@ -5,7 +5,7 @@ The system SHALL let the user start a port-forward for a Service port from the S
 
 #### Scenario: Click a port
 - **WHEN** the user clicks port `80/TCP` of Service `web` and confirms the popover with local port 8080
-- **THEN** a forward `localhost:8080` to a Ready pod of `web` is active and the port row shows `localhost:8080` with copy and stop actions
+- **THEN** a forward `localhost:8080` to a Ready pod of `web` is active and the port row shows `localhost:8080` with Copy and Stop actions (no Open-in-browser in v1)
 
 #### Scenario: Named targetPort
 - **WHEN** the Service port has `targetPort: http` and the pod container port named `http` is 8080
@@ -19,6 +19,10 @@ The system SHALL let the user start a port-forward for a Service port from the S
 - **WHEN** no Ready backing pod exists
 - **THEN** the start fails with the message `No ready endpoints` and no listener remains bound
 
+#### Scenario: Non-TCP port rejected
+- **WHEN** a start request names a declared Service port whose protocol is UDP or SCTP
+- **THEN** the backend rejects it with `invalid` and a clear message such as `Port 53 is UDP; only TCP can be forwarded`, and no listener is bound
+
 #### Scenario: Not forwardable
 - **WHEN** the Service is `ExternalName` or has no selector
 - **THEN** its port rows are disabled and show the reason, and a start request is rejected by the backend
@@ -28,7 +32,15 @@ A Service forward SHALL belong to the window that started it, appear in the exis
 
 #### Scenario: Pod dies
 - **WHEN** the chosen pod is deleted while the forward is active
-- **THEN** the forward ends with an `ended` event and the row offers Restart, which re-resolves the Service
+- **THEN** the forward ends with an `ended` event and the ended row stays until Restart or Dismiss; Restart re-sends the original `ServicePortForwardRequest` (kept client-side as namespace, service, servicePort, localPort) and re-resolves the Service
+
+#### Scenario: Ended while disconnected
+- **WHEN** the forward ended because the cluster disconnected (`clusterDisconnected`)
+- **THEN** the row shows `Ended: cluster disconnected` with Restart disabled until the cluster is connected again; `forbidden` shows `Ended: permission denied` and `listenerFailed` shows `Ended: local listener failed`
+
+#### Scenario: Forward limit reached
+- **WHEN** the window already has 8 active forwards (CS-11 caps: 8 per window, 16 per process)
+- **THEN** the port rows and header button are disabled with the reason `Port-forward limit reached (8 per window)`
 
 #### Scenario: Agent attempt
 - **WHEN** an agent source invokes `resource.portForwardService`

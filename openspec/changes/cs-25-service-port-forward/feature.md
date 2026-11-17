@@ -27,22 +27,22 @@ B4. Given an endpoint with `conditions.ready` false, or a `targetRef` that is no
 B5. Given no slice yields a candidate (slices empty, or listing slices denied by RBAC), when resolving, then the backend lists pods by `spec.selector` (capped), keeps Running + Ready + no `deletionTimestamp`, and resolves `targetPort` (integer as is; string = container port of that name; absent = service port). RBAC denial on slices is not a hard error. → test: planned 25-1; EVD-cs-25-1
 B6. Given the Service port has `targetPort: http` and the pod container port named `http` is 8080, when resolving, then the pod port is 8080. A named port with no matching container port is "no candidate". → test: planned 25-1; EVD-cs-25-1, EVD-cs-25-3
 B7. Given no candidate in either path, when starting, then the start fails with exactly `No ready endpoints` and no listener remains bound. → test: planned 25-1; EVD-cs-25-1, EVD-cs-25-3
-B8. Given the Service is `ExternalName` or has an empty/absent selector, when starting, then the backend returns `NotForwardable` (reason ExternalName / NoSelector). A `service_port` not declared in `spec.ports` returns `invalid` (`PortNotDeclared`). → test: planned 25-1; EVD-cs-25-1
+B8. Given the Service is `ExternalName` or has an empty/absent selector, when starting, then the backend returns `NotForwardable` (reason ExternalName / NoSelector). A `service_port` not declared in `spec.ports` returns `invalid` (`PortNotDeclared`). A declared port whose protocol is not TCP (or absent) returns `invalid` with e.g. `Port 53 is UDP; only TCP can be forwarded`. → test: planned 25-1; EVD-cs-25-1
 B9. Given a resolved pod, when starting, then the existing CS-11 preflight (pod GET, Running, SSAR `create pods/portforward`) runs against that pod, and the CS-11 caps (8/window, 16/process) apply to Service forwards too. → test: planned 25-1
 B10. Given an invalid request (`service`/`namespace` not RFC 1123, `localPort` not 0 or 1024..=65535, unknown field), when starting, then `validate()` rejects it before any lock or network call; the request has no bind/host/context/kubeconfig field and the listener binds `127.0.0.1` only. → test: planned 25-1
 
 UI (design §4, spec):
 
-B11. Given a forwardable Service, when the user clicks a TCP port row, then a popover opens for that port with local port prefilled (the service port if free, otherwise auto) and a fixed read-only `127.0.0.1`; confirming calls `service_port_forward_start`. → test: planned 25-2; EVD-cs-25-2
+B11. Given a forwardable Service, when the user clicks a TCP port row, then a popover opens for that port with local port prefilled (the service port if >= 1024 and not used by another active forward in this window, otherwise 0/auto) and a fixed read-only `127.0.0.1`; confirming calls `service_port_forward_start`. → test: planned 25-2; EVD-cs-25-2
 B12. Given the user presses the header "Port-forward" button, then the same popover opens with a port picker listing the Service's TCP ports. → test: planned 25-2; EVD-cs-25-2
 B13. Given a UDP or SCTP port, or a non-forwardable Service (ExternalName / no selector), then the affected port rows are disabled and show the reason as text; the header button is disabled with the reason. → test: planned 25-2 (`ui/src/lib/portForward/service.ts` forwardability helper); EVD-cs-25-2
-B14. Given an active forward for a Service port (matched through `PortForwardInfo.service`/`servicePort`), then the row shows `localhost:NNNN` with copy and stop; open-in-browser appears only for http-ish ports (80, 443, 3000, 5000, 8000, 8080, 8443, 8888, 9000, or port name starting `http`) and opens `http://127.0.0.1:N` only. → test: planned 25-2; EVD-cs-25-2
+B14. Given an active forward for a Service port (matched through `PortForwardInfo.service`/`servicePort`), then the row shows `localhost:NNNN` with Copy and Stop (no Open-in-browser in v1; see §8 Deferred). → test: planned 25-2; EVD-cs-25-2
 B15. Given a start error, then the popover stays open with the error text; `No ready endpoints` is shown verbatim. → test: planned 25-2; EVD-cs-25-2
 
 Lifecycle and security:
 
 B16. Given a Service forward, then it is owned by the window that started it, appears in the existing registry/panel (`port_forward_list`), and ends silently on window close/reload; on `cluster_disconnect` / reconnect-replace / rebind it ends with `ended{clusterDisconnected}`. → test: planned 25-1 (same hooks as CS-11); EVD-cs-25-3
-B17. Given the chosen pod is deleted while the forward is active, then the forward ends with an `ended` event (`podNotFound`, or `podGone` per OQ-25-7) and the row offers Restart, which re-issues the original Service request (re-resolves). No automatic re-pick. → test: planned 25-1 (event) + 25-2 (Restart); EVD-cs-25-3
+B17. Given the chosen pod is deleted while the forward is active, then the forward ends with an `ended` event (`podNotFound`, or `podGone` per OQ-25-7) and the ended row stays until Restart or Dismiss; the UI keeps `{namespace, service, servicePort, localPort}` client-side and Restart re-sends `ServicePortForwardRequest` with them (re-resolves). Rows match by `(service, servicePort)`. No automatic re-pick. → test: planned 25-1 (event) + 25-2 (Restart); EVD-cs-25-3
 B18. Given an agent source, when it invokes `resource.portForwardService` or any Service forward IPC, then it is refused: the command is `agentAllowed:false` and not wired to MCP/ACP/app-control. → test: planned 25-2 (registry pin, count bump per OQ-25-6); EVD-cs-25-1
 B19. Given errors, logs or tracing from the resolver, then they contain only static tokens, ids, ports and counts — no Service/EndpointSlice/Pod text, bodies or tokens; reads are capped (`fetch_capped`). → test: planned 25-1; EVD-cs-25-1
 
@@ -51,7 +51,7 @@ Main flow:
 1. User opens a Service in the object inspector; port rows are listed (`80/TCP → 8080`).
 2. User clicks a row → popover (focus on Local port field).
 3. User confirms → `service_port_forward_start` → backend: validate → GET Service → slices (or selector fallback) → CS-11 preflight on the chosen pod → bind `127.0.0.1` → `PortForwardInfo`.
-4. Popover closes; row shows `localhost:NNNN` + open/copy/stop; the forward also appears in the existing port-forward panel.
+4. Popover closes; row shows `localhost:NNNN` + Copy/Stop; the forward also appears in the existing port-forward panel.
 
 Alternative flows:
 - Header button: same popover with a port picker (B12).
@@ -67,13 +67,13 @@ Alternative flows:
 | idle (forwardable) | Service loaded | port rows are buttons | — |
 | disabled row | UDP/SCTP port, ExternalName, no selector | row disabled + reason text | backend re-check → `NotForwardable` |
 | starting | popover Start | Start shows "Starting…", Cancel stays enabled | — |
-| active | start OK | row `localhost:NNNN`, open (http-ish), copy, stop | — |
+| active | start OK | row `localhost:NNNN`, Copy, Stop | — |
 | ended (pod gone / disconnected / forbidden / listener failed) | `ended` event | row shows ended reason + Restart | event `ended.reason.kind` |
 | error: no ready endpoints | no candidate | popover error `No ready endpoints` | see §6 |
 | error: invalid input | port in use, undeclared port, bad local port | popover error, focus on Local port | `invalid` |
 | error: forbidden | SSAR denied / RBAC | popover error with existing CS-11 hint (`pods/portforward`, namespace, `kubectl auth can-i`) | `k8s Forbidden` |
 | error: not found / not connected | cluster not connected, Service or pod gone | popover error | `notFound` |
-| error: cap reached | 8/window or 16/process | popover error | existing CS-11 error |
+| disabled: cap reached | 8/window or 16/process already active | rows and header button disabled, reason `Port-forward limit reached (8 per window)` (proposed copy); backend re-checks with the existing CS-11 error | existing CS-11 error |
 
 ## 6. Errors & messages
 - `No ready endpoints` — exact, token-only (design §2.4, spec scenario "No ready pod").
@@ -86,20 +86,19 @@ Source: design §5.
 - Cluster objects are untrusted: capped reads, bounded candidate lists, ports range-checked, pod name re-validated RFC 1123 before building API paths, foreign-namespace `targetRef` ignored.
 - Cluster-derived values (Service/port names, pod names, error text) render as text only; no HTML.
 - Not agent-reachable (B18).
-- Open-in-browser targets only `http://127.0.0.1:<localPort>`, never a cluster-derived host.
 - Required RBAC: `get services`, `list endpointslices` (optional), `list pods`, `create pods/portforward`.
 
 ## 8. Out of scope
-Bind address other than `127.0.0.1`; agent/MCP/ACP access; automatic re-pick on pod churn; UDP/SCTP; ExternalName and selector-less Services; load balancing across pods; persisting forwards across restarts; new settings; new dependencies; changing the existing pod `PortForwardStartRequest` (proposal.md, tasks.md).
+**Deferred:** an "Open in browser" action. It needs a separate Zone A change (opener capability, loopback-http-only scope, security review). Out of scope: bind address other than `127.0.0.1`; agent/MCP/ACP access; automatic re-pick on pod churn; UDP/SCTP; ExternalName and selector-less Services; load balancing across pods; persisting forwards across restarts; new settings; new dependencies; changing the existing pod `PortForwardStartRequest` (proposal.md, tasks.md).
 
 ## 9. Spec conflicts / open questions
 - **C1 (no tests):** no acceptance test is committed for this change (`tasks.md`: red tests not yet written; glob `**/*service_port_forward*` is empty). The "every acceptance test maps to a B-item" rule is vacuous until kickoff; the planner must map the red tests to B1–B19 then.
-- **C2 (§29 collision):** design.md §6 / tasks.md say "new §29" in `docs/vi/design/ipc-contract.md`, but §29 already exists ("Cập nhật CS-09", `ipc-contract.md:502`). The spec owner must assign a new section number.
-- **Q1 (default local port):** design says default = service port "if free, else auto", but the backend accepts only `localPort` 0 or 1024..=65535 (ipc §28.2). Presumed: service ports < 1024 (e.g. 80) default to auto (0). Needs confirmation.
-- **Q2 (reason wording):** exact UI strings for ExternalName / NoSelector / UDP-SCTP disabled reasons and for `PortNotDeclared` (`invalid`) are not pinned in design.
-- **Q3 (ended rows):** design does not say whether an ended forward stays in `port_forward_list` (needed for Restart to render on the Service row) or the UI retains the last Service request client-side.
+- **C2 (§ number) RESOLVED:** §29 is taken (CS-09); the highest existing section is §31, so this change uses the next free **§32** (design.md, tasks.md). `ipc-contract.md` is not edited until the 25-1 kickoff.
+- **Q1 (default local port) CLOSED (Opus 2026-11-17):** default = service port if >= 1024 and not used by another active forward in this window, otherwise 0 (auto).
+- **Q2 (reason wording):** proposed UI copy, not pinned by design: exact UI strings for ExternalName / NoSelector / UDP-SCTP disabled reasons and for `PortNotDeclared` (`invalid`) are not pinned in design.
+- **Q3 (ended rows) CLOSED (Opus 2026-11-17):** the UI keeps `{namespace, service, servicePort, localPort}` client-side; the ended row stays until Restart or Dismiss (existing `PortForwardList` ended-item pattern); Restart re-sends `ServicePortForwardRequest`; rows match by `(service, servicePort)`.
 - **Q4 (late success):** behaviour when the popover is cancelled while a start is pending and the start then succeeds is not specified for Service (CS-11 dialog: App closes the dialog, forward stays active).
 - **Q5 (multiple forwards per port):** whether one Service port may be forwarded to several local ports at once, and how the row then displays them, is unspecified.
-- **Q6 (open-in-browser mechanism):** design names the action but no IPC/opener command; none is invented here. 25-2 must reuse an existing opener, otherwise the item is blocked.
+- **Q6 (open-in-browser) CLOSED (Opus 2026-11-17):** dropped from v1; deferred to a separate Zone A change.
 - **Q7 (`podGone`):** undecided until the 25-1 kickoff (OQ-25-7); the UI must treat both `podNotFound` and `podGone` as "pod ended" until then.
 - **Q8 (registry pin):** B18's test depends on the OQ-25-6 registry-count bump; the integrity-ack is pending.
