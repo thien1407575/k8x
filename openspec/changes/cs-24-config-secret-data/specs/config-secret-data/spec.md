@@ -11,6 +11,10 @@ The object panel SHALL show a ConfigMap's `data` as key/value pairs rendered as 
 - **WHEN** a value exceeds 64 KiB
 - **THEN** it is cut at the cap and marked truncated
 
+#### Scenario: ConfigMap value copy
+- **WHEN** the user presses Copy on a ConfigMap value
+- **THEN** that value goes to the clipboard and "Copied" or "Copy failed" is announced (ConfigMap values are not secret; Secret Copy rules are unchanged)
+
 ### Requirement: Secret values masked by default
 The object panel SHALL list a Secret's keys with a masked value and byte size. The backend SHALL NOT return any Secret value in a list or object view.
 
@@ -29,16 +33,40 @@ A user SHALL be able to reveal one Secret key at a time. The backend SHALL decod
 - **WHEN** the user presses Reveal on a non-UTF-8 value
 - **THEN** the panel shows "binary, N bytes" and no text
 
+#### Scenario: Value over the cap
+- **WHEN** the user presses Reveal on a value larger than 64 KiB
+- **THEN** the command returns `tooLarge` with the byte length only and no value is returned
+
+#### Scenario: Reveal throttle
+- **WHEN** one window has made 30 reveals in the last minute and requests another
+- **THEN** the command refuses with a distinct throttled error, the row shows "Too many reveals — wait a minute and try again", and other rows stay usable
+
+#### Scenario: Audit on every attempt
+- **WHEN** a reveal is attempted and it succeeds, returns binary or too large, finds no key or object, is forbidden, is invalid or is throttled
+- **THEN** exactly one value-free audit record is written for that attempt
+
 #### Scenario: Agent attempt
 - **WHEN** an agent tries to invoke the reveal command
 - **THEN** it is refused as agent-forbidden
 
 ### Requirement: Re-masking
-A revealed value SHALL be masked again when the panel closes, when another object is opened, and 30 seconds after reveal. Copy SHALL be enabled only for a revealed value.
+A revealed value SHALL be masked again when the panel closes, when another object or target is opened, when the object panel is refreshed, when the connection goes stale or disconnects, when the pod "Config & env" section is collapsed, when the tab changes, and 30 seconds after reveal. After a mask event no value SHALL remain in the DOM. A reveal response that resolves after a mask event (an older generation) SHALL be discarded and never rendered. Copy of a Secret value SHALL be enabled only for a revealed value.
 
 #### Scenario: Timeout
 - **WHEN** 30 seconds pass after a reveal
 - **THEN** the value is masked again and Copy is disabled
+
+#### Scenario: Refresh, stale or disconnect
+- **WHEN** the user refreshes the object panel, or the connection becomes stale or disconnected
+- **THEN** every revealed value is masked again at once
+
+#### Scenario: Section collapse
+- **WHEN** the user collapses the pod "Config & env" section while values are revealed
+- **THEN** all values are masked and none remains in the DOM; re-expanding may reuse the cached masked references
+
+#### Scenario: Stale reveal response
+- **WHEN** a reveal is in flight and a mask event occurs (unmount, object switch, stale, Refresh, collapse, timer, tab change) before the response arrives
+- **THEN** the late response is dropped and the value is never rendered
 
 ### Requirement: Pod config references
 Pod detail SHALL, on expanding the env/config section, resolve: `configMapKeyRef` env values (shown), `secretKeyRef` env values (masked, revealable per key through the same command), and `envFrom` and ConfigMap/Secret volumes (key lists with a link to the object). Nothing SHALL be fetched before the section is expanded.
@@ -57,3 +85,11 @@ A forbidden read SHALL show "No permission to read <kind>"; a missing object or 
 #### Scenario: Forbidden
 - **WHEN** the user lacks permission to read a referenced Secret
 - **THEN** that row shows "No permission to read Secret" and other rows still render
+
+#### Scenario: Panel-level forbidden or not found
+- **WHEN** reading the ConfigMap or Secret of the object panel returns k8s 403 or 404
+- **THEN** the data section shows "No permission to read <Kind>" or "<Kind> not found" and the rest of the panel renders
+
+#### Scenario: Other reveal failures
+- **WHEN** a reveal fails as invalid or on transport
+- **THEN** the row shows "Could not reveal this key." and no server message is shown

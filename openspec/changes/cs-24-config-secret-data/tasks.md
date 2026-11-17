@@ -50,19 +50,25 @@ Status: provisional until the maintainer ratifies DECISIONS #44.
 24-0
 - Reveal returns exactly one key's decoded UTF-8 text; non-UTF-8 -> `binary` with length; > 64 KiB -> `tooLarge`.
 - Marker value absent from tracing, audit, `IpcError`, DTO `Debug`/`Display`.
-- Every call (success or failure) writes one value-free audit record.
+- Every call (success, failure or throttled) writes one value-free audit record.
+- Value > 64 KiB -> `tooLarge`, no value returned; the 31st reveal in a minute from one window -> distinct throttled error (`IpcError::K8s{code:429, reason:"RevealThrottled"}`), audited.
 - `secret.reveal` is `agentAllowed:false`; no MCP exposure; non-Secret `ResourceRef` rejected with 0 requests.
 
 24-1
 - ConfigMap DTO: sanitized values, per-value 64 KiB cap + flag, `binaryData` size only.
 - Secret DTO has no value-bearing field; marker value absent from every serialized output (test).
+- 24-1 maps k8s 403/404 on `resource_configmap_data` / `resource_secret_keys` / `secret_reveal` to `IpcError::K8s{code:403|404}` (never `kind:"notFound"`, which means cluster not connected); see design.md "Error mapping".
 - Pod refs: configMapKeyRef resolved; secretKeyRef `Masked`; envFrom/volumes key lists; 403 -> `Forbidden`, 404 -> `NotFound` inside the DTO; objects deduped; caps and timeouts hold.
 - Invalid names -> 0 requests.
 
 24-2
 - ConfigMap section shows key/value; Secret section masked by default; Reveal per key; re-mask on unmount / object switch / 30 s (fake timers); Copy disabled until revealed; no reveal-all control.
 - Pod detail: lazy fetch on expand (0 calls before expand); configMapKeyRef value; secretKeyRef masked + reveal; envFrom/volume lists + inspector link.
-- Error states "No permission to read <kind>" / "Not found" non-fatal; all text-only.
+- Error states "No permission to read <kind>" / "Not found" non-fatal; all text-only. Panel-level k8s 403/404 -> "No permission to read <Kind>" / "<Kind> not found"; throttled -> "Too many reveals — wait a minute and try again"; invalid/transport -> "Could not reveal this key."
+- Stale reveal dropped: a `secret_reveal` response that resolves after any mask event (unmount, target switch, stale/disconnect, Refresh, collapse, 30 s timer, tab change) is discarded and never rendered (test: resolve a deferred reveal after each event; assert no value in state or DOM).
+- B28 re-mask on object-panel Refresh, stale and disconnect: acceptance test reveals a key, triggers each of Refresh / stale / disconnect, and asserts the value is masked at once and Copy is disabled.
+- B29 collapsing pod "Config & env" re-masks every value (no value in DOM); re-expand reuses cached masked refs without a new `resource_pod_config_refs` call.
+- B30 ConfigMap per-value Copy works without reveal; B32 truncated ConfigMap env value shows the "truncated" badge in pod rows.
 
 24-3
 - On Kiri: ConfigMap values shown; Secret list masked with sizes; reveal of one fixture key returns the fixture marker and writes an audit record; pod env resolves; restricted-RBAC user gets 403 text. Kubeconfig never read or printed.
@@ -110,3 +116,22 @@ See `design.md` (EVD-cs-24-1..4). Manual GUI evidence deferred until the first d
 - OQ-24-6..9 and OQ-24-11: ACCEPTED as proposed. OQ-24-10 stays DEFERRED.
 - The planner (Sonnet) edited Zone A doc `docs/agent/03-security.md` in 2308c29. Opus reviewed the text and adopts it as author of record. It restates existing policy: masked by default, one audited key per reveal, no agent/MCP access. It adds no new permission. The Fable review of slice 24-0 MUST re-review this rule together with the code. The rule is listed under STATE.md "Maintainer pending" as a Zone A doc change to ratify.
 - CS-08 "never read the Secret object" is narrowed for CS-24 only: 24-1 reads Secret objects to list keys and byte sizes (no value field leaves k8x-kube), and 24-0 decodes one key per audited reveal. Frozen `PodDescribe`/`PodSpec` stay unchanged.
+
+## Design-gate rulings (Opus, 2026-11-17)
+
+1. spec.md gains scenarios: value over 64 KiB -> `tooLarge` with no value; reveal throttle (30/min/window) -> distinct throttled error; audit on every attempt including failures.
+2. `useSecretReveal` keeps a generation per key; any mask event bumps it and a reveal response resolving under an older generation is dropped (feature B10, ui-ux §5, planned hook tests).
+3. Re-mask also on object-panel Refresh, stale and disconnect (U3 accepted): feature B28, acceptance line under 24-2, design.md re-mask list updated.
+4. Collapsing pod "Config & env" equals unmount for reveal state; no value stays in the DOM; cached masked refs may be reused on re-expand (feature B29).
+5. Panel-level 403/404: no `forbidden`/`notFound`-for-object kind exists in `IpcError`; 24-1 maps them to `IpcError::K8s{code:403|404}` as `object_view` does; UI shows "No permission to read <Kind>" / "<Kind> not found"; notFound state added to ui-ux §2.5 and the mockup.
+6. Reveal strings: throttled -> "Too many reveals — wait a minute and try again" (proposed copy); invalid and transport -> "Could not reveal this key."; throttled state in the mockup; C2/C3/U7 closed.
+7. Focus stays on the same DOM node when Reveal/Hide toggle, or is restored (ui-ux §5/§6, mockup).
+8. `aria-disabled` instead of `disabled` while revealing.
+9. Disabled reasons via `aria-describedby` hint text, not tooltips only.
+10. One persistent polite live region at inspector level outliving rows; identical messages re-announced by clearing first.
+11. Mask uses visually-hidden text, not `aria-label` on a span; pod section header is `<button aria-expanded aria-controls>` (mockup fixed, no `<details>`).
+12. "truncated" badge for a truncated ConfigMap env value in pod rows (wireframe, mockup; feature B32).
+13. Pod Secret reveal target documented: `ResourceRef{group:"", version:"v1", resource:"secrets", namespace: pod namespace, name: EnvRef.object}` (design.md, feature B17).
+14. Wireframe byte sizes aligned to the mockup values.
+15. Per-value Copy for ConfigMap APPROVED (spec scenario "ConfigMap value copy", feature B30); Secret Copy rules unchanged.
+16. C6 (independent reveal state per place, per-key timer) and C7 (`optional` + NotFound -> "optional, not found") accepted as assumed.

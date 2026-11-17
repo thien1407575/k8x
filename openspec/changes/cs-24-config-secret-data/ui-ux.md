@@ -1,6 +1,6 @@
 # cs-24-config-secret-data — UI/UX
 
-Sources: `design.md` (frozen interfaces, behaviour details), `proposal.md`, `spec.md`, `docs/vi/design/ui-shell.md` §7 (state matrix), §9.4 (Secret), §10 (a11y), §23 (pod inspector sections), `docs/vi/design/ipc-contract.md` §6.3/§8, existing CS-21/CS-08 components (`ObjectBody.tsx`, `InspectorPodSpec.tsx`). Clickable mockup: `mockup.html` (same folder; fake marker values only). Behaviour IDs B1–B27 are in `feature.md`.
+Sources: `design.md` (frozen interfaces, behaviour details), `proposal.md`, `spec.md`, `docs/vi/design/ui-shell.md` §7 (state matrix), §9.4 (Secret), §10 (a11y), §23 (pod inspector sections), `docs/vi/design/ipc-contract.md` §6.3/§8, existing CS-21/CS-08 components (`ObjectBody.tsx`, `InspectorPodSpec.tsx`). Clickable mockup: `mockup.html` (same folder; fake marker values only). Behaviour IDs B1–B32 are in `feature.md`.
 
 ## 1. Placement
 
@@ -42,31 +42,33 @@ Legend: `[Btn]` button, `(chip)` chip, `▓` skeleton. Components are named as i
 
 ```
 │ ┌ SecretSection (aria-label "Secret data") ───────────────────────────────────┐ │
-│ │ DATA  3 keys   (Type: Opaque)                                               │ │
+│ │ DATA  6 keys   (Type: Opaque)                                               │ │
 │ │ ┌ SecretKeyRow ──────────────────────────────────────────────────────────┐ │ │
-│ │ │ api-token        ••••••••   24 bytes        [Reveal]   [Copy] disabled │ │ │
+│ │ │ api-token        ••••••••   20 bytes        [Reveal]   [Copy] disabled │ │ │
 │ │ │ tls.crt          ••••••••   1,204 bytes     [Reveal]   [Copy] disabled │ │ │
 │ │ │ blob.bin         ••••••••   512 bytes       [Reveal]   [Copy] disabled │ │ │
+│ │ │ big.txt          ••••••••   70,000 bytes    [Reveal]   [Copy] disabled │ │ │
+│ │ │ locked, gone     (same row shape, 8 bytes each; fail only after Reveal) │ │ │
 │ │ └────────────────────────────────────────────────────────────────────────┘ │ │
 │ │ Values are hidden. Reveal one key at a time; every reveal is recorded.      │ │
 │ └─────────────────────────────────────────────────────────────────────────────┘ │
 ```
-No "Reveal all" control exists (B12). Disabled `Copy` has tooltip "Reveal the value first to copy it".
+No "Reveal all" control exists (B12). Disabled `Copy` is `aria-disabled` with the hint text "Reveal the value first to copy it" referenced by `aria-describedby` (not tooltip only).
 
 ### 2.3 Secret — revealing / revealed / re-masked
 
 ```
-│ api-token   Revealing…                                  [Reveal] disabled        │   revealing
+│ api-token   Revealing…                                  [Reveal] aria-disabled    │   revealing
 
-│ api-token   ┌─────────────────────────────┐ 24 bytes  [Hide]  [Copy]            │   revealed
+│ api-token   ┌─────────────────────────────┐ 20 bytes  [Hide]  [Copy]            │   revealed
 │             │ K8X-FAKE-MARKER-0001        │ masks again in 30 s                  │   (text only, wrapped)
 │             └─────────────────────────────┘                                      │
 │ (live region, visually hidden) "api-token revealed. It will be hidden in 30 s."  │
 
-│ api-token   ••••••••   24 bytes   [Reveal]  [Copy] disabled                      │   re-masked
-│ (live region) "api-token hidden."                                               │   (Hide / 30 s / unmount / object switch)
+│ api-token   ••••••••   20 bytes   [Reveal]  [Copy] disabled                      │   re-masked
+│ (live region) "api-token hidden."                                               │   (Hide / 30 s / unmount / object switch / Refresh / stale / collapse / tab change)
 
-│ api-token   ••••••••   24 bytes  [Reveal] [Copy] disabled   Copied               │   after Copy: status text "Copied" or "Copy failed"
+│ api-token   ••••••••   20 bytes  [Reveal] [Copy] disabled   Copied               │   after Copy: status text "Copied" or "Copy failed"
 ```
 
 ### 2.4 Secret — binary, too large, row errors
@@ -76,7 +78,8 @@ No "Reveal all" control exists (B12). Disabled `Copy` has tooltip "Reveal the va
 │ big.txt     too large, 70,000 bytes  [Reveal] [Copy] disabled                    │   after Reveal (B9)
 │ api-token   No permission to read Secret                  [Reveal]               │   reveal 403 (B13)
 │ api-token   Not found                                     [Reveal]               │   key/object removed
-│ api-token   Could not reveal this key.                    [Reveal]               │   other failure (wording: feature.md C3)
+│ api-token   Could not reveal this key.                    [Reveal]               │   invalid / transport (ruling 6)
+│ api-token   Too many reveals — wait a minute and try again [Reveal]              │   throttled, 30/min/window (proposed copy)
 ```
 Static labels (`binary`, `too large`) carry an icon + text status; no value; Copy stays disabled.
 
@@ -89,10 +92,11 @@ loading (aria-busy)          empty                               section error (
 │ ▓▓▓▓    ▓▓▓▓▓▓▓▓      │    │ ConfigMap.                   │    │ [Retry]                               │
 │ ▓▓▓▓▓▓  ▓▓▓▓▓▓▓▓▓▓    │    │ (Secret: "…in this Secret.") │    │ (rest of the panel stays usable)      │
 
-forbidden (panel level, ConfigMap/Secret itself)             stale (disconnected / pinned ctx != window ctx)
-│ DATA                                                   │   │ DATA   stale — updated 2m ago  (dimmed)       │
-│ No permission to read <kind>                           │   │ Revealed values are masked immediately.        │
+forbidden (panel level, k8s 403)    notFound (panel level, k8s 404)    stale (disconnected / pinned ctx != window ctx)
+│ DATA                          │   │ DATA                          │   │ DATA   stale — updated 2m ago  (dimmed)  │
+│ No permission to read <Kind>  │   │ <Kind> not found              │   │ Revealed values are masked immediately.   │
 ```
+Panel-level mapping (`design.md` "Error mapping"): `IpcError.kind:"k8s"` with `code:403` -> "No permission to read <Kind>"; `code:404` -> "<Kind> not found". `kind:"notFound"` (cluster not connected) is connection-level and stays a banner, never this state.
 Skeleton rows match the `ConfigValueRow` / `SecretKeyRow` shape (key bar + value bar); shown from the first frame of the request (as CS-21 `object-body-loading`); no centered spinner.
 
 ### 2.6 Pod detail — "Config & env" (`InspectorPodConfig`)
@@ -100,16 +104,18 @@ Skeleton rows match the `ConfigValueRow` / `SecretKeyRow` shape (key bar + value
 Collapsed (nothing fetched):
 ```
 │ POD SPEC ...                                                                    │
-│ ▸ Config & env                                                                  │
+│ [▸ Config & env]   <button aria-expanded="false" aria-controls="…">             │
 ```
 Expanded, populated:
 ```
-│ ▾ Config & env                                          [Refresh]               │
+│ [▾ Config & env]   <button aria-expanded="true">          [Refresh]              │
 │ ┌ Environment (EnvRefRow) ───────────────────────────────────────────────────┐ │
 │ │ container web                                                              │ │
 │ │  LOG_LEVEL   <- ConfigMap app-config / LOG_LEVEL     info                  │ │
-│ │  DB_PASSWORD <- Secret db-creds / password           ••••••••  16 bytes    │ │
+│ │  DB_PASSWORD <- Secret db-creds / password           ••••••••  20 bytes    │ │
 │ │                                                       [Reveal] [Copy] dis. │ │
+│ │  APP_CONFIG  <- ConfigMap app-config / app.properties server.port=8080…    │ │
+│ │                                                       (truncated)          │ │
 │ │  API_URL     <- ConfigMap missing-cm / url           Not found             │ │
 │ │  TOKEN       <- Secret locked / token                No permission to      │ │
 │ │                                                       read Secret          │ │
@@ -133,7 +139,7 @@ loading (first expand)       empty                                        sectio
 │ ▓▓▓▓ ▓▓▓▓▓▓  ▓▓▓▓▓▓   │    │ This pod references no ConfigMaps or │    │ Could not load config references.   │
 │ ▓▓▓▓ ▓▓▓▓▓▓▓▓ ▓▓▓▓    │    │ Secrets.                             │    │ [Retry]   (Pod spec, Events intact) │
 ```
-Reload (Refresh) keeps previous rows visible and dimmed while loading, then re-masks every value (B15).
+Reload (Refresh) keeps previous rows visible and dimmed while loading, then re-masks every value (B15). Collapsing the section re-masks every value and leaves no value in the DOM (B29); the cached masked refs are reused on re-expand. A `secretKeyRef` row reveals via target `ResourceRef{group:"", version:"v1", resource:"secrets", namespace: <pod namespace>, name: EnvRef.object}` (B17).
 
 ## 3. Components
 
@@ -142,10 +148,10 @@ Reload (Refresh) keeps previous rows visible and dimmed while loading, then re-m
 | `ConfigMapSection` (`ui/src/components/inspector/object/ConfigMapSection.tsx`) | `resource_configmap_data` (`ConfigMapData`) via `ui/src/lib/api.ts` | Key/value rows, binary rows, truncated notice, §2.5 states |
 | `SecretSection` (`.../object/SecretSection.tsx`) | `resource_secret_keys` (`SecretKeys`); `useSecretReveal(target)` | Masked key rows, type chip, Reveal/Hide/Copy wiring, §2.5 states |
 | `SecretKeyRow` (same file or `ui/src/components/inspector/object/SecretKeyRow.tsx`) | `SecretKeyInfo` + `RevealState` | One key: mask, size, button states, live-region text |
-| `ConfigValueRow` (new, shared by object panel and pod env) | `{key, value, truncated}` | Wrapped `<pre>` text, 2 KiB expand, optional Copy (feature.md C4) |
+| `ConfigValueRow` (new, shared by object panel and pod env) | `{key, value, truncated}` | Wrapped `<pre>` text, 2 KiB expand, `truncated` badge, per-value Copy (approved, B30) |
 | `ObjectBody` (existing) | kind switch | Only ConfigMap/Secret cases changed (tasks.md 24-2) |
 | `InspectorPodConfig` (`ui/src/components/inspector/InspectorPodConfig.tsx`, name proposed — feature.md C5) | `resource_pod_config_refs` (`PodConfigRefs`), lazy on expand; `useSecretReveal` per Secret object | Collapsible section; Environment / envFrom / Volumes groups; row-level `Forbidden`/`NotFound`; Refresh; link via `view.showResource` |
-| `useSecretReveal` (`ui/src/lib/configData/`) | `secret_reveal(clusterId, ref, key)` | Frozen shape in `design.md`: state per key, `reveal`/`mask`/`maskAll`, re-mask on unmount, target change, 30 000 ms |
+| `useSecretReveal` (`ui/src/lib/configData/`) | `secret_reveal(clusterId, ref, key)` | Frozen shape in `design.md`: state per key, `reveal`/`mask`/`maskAll`, generation per key, re-mask on unmount, target change, stale/disconnect, Refresh, collapse, tab change, 30 000 ms; drops responses of older generations |
 | `ui/src/lib/api.ts` wrappers (+ `isMockMode()` branches) | the four frozen commands | Typed calls; mock returns fake marker values only |
 
 No other IPC command or field is used.
@@ -160,27 +166,28 @@ Wireframes: section 2. Per area:
   - ConfigMap: keys in the order returned by the backend (no sort specified — U2). Value in wrapped mono `<pre>`; >2 KiB collapsed with "Expand value" (B5); `truncated` badge when the 64 KiB cap hit; binary rows show key + size.
   - Secret: key, `••••••••`, byte size (thousands separators, right-aligned size column, tabular numbers), type chip. The mask has a fixed width so it does not leak the value length; size comes from `byteLen`.
   - Pod: grouped by container for env; refs shown as `<ENV> <- <Kind> <object> / <key>`.
-- **error per `IpcError.kind` (section level):** text from `ui-shell.md` §7 (`auth`, `config`, `k8s`, `notFound`, `invalid`) with `Retry`; this is the existing shell template, not new copy. Row level: only `No permission to read <kind>` and `Not found`.
-- **disconnected / context switched / permission denied:** §7 `disconnected|reconnecting|stale`: data kept dimmed with stale label; all revealed values re-mask at once (a connection change is treated as a target change — assumption, U3). 403 on the object itself: "No permission to read <kind>" in the section; the rest of the panel renders.
+- **error per `IpcError.kind` (section level):** text from `ui-shell.md` §7 (`auth`, `config`, `k8s`, `notFound`, `invalid`) with `Retry`; this is the existing shell template, not new copy. Row level: `No permission to read <kind>`, `Not found` (`optional` ref: "optional, not found"), `Too many reveals — wait a minute and try again` (throttled), `Could not reveal this key.` (invalid, transport).
+- **disconnected / context switched / permission denied:** §7 `disconnected|reconnecting|stale`: data kept dimmed with stale label; all revealed values re-mask at once and in-flight reveal responses are dropped (a connection change is treated as a target change; U3 accepted). Panel-level k8s 403 / 404 on the object itself: "No permission to read <Kind>" / "<Kind> not found" in the section; the rest of the panel renders.
 - **long data:** ConfigMap list capped by backend at 256 entries (B4), values at 64 KiB; no virtualization specified and none proposed — expected row counts are small; the section scrolls with the panel (U4). Pod refs capped 128/64/64, 16 objects (B20).
 
 ## 5. Interaction
 
 - **Mouse:** `Reveal`/`Hide` toggle one key; `Copy` after reveal; `Expand value`; "Open in inspector" link; `Refresh`; section header toggles collapse.
-- **Keyboard (all actions reachable):** Tab order = row order, within a row: Reveal/Hide -> Copy. Buttons are real `<button>`; Enter/Space activate. Section header is a real `<button aria-expanded>`. After Reveal succeeds, focus stays on the same button (now `Hide`); after auto re-mask, focus is not moved (the label returns to `Reveal`). No default keybinding for reveal; `secret.reveal` is a registry descriptor only: not bound, `agentAllowed:false`.
+- **Keyboard (all actions reachable):** Tab order = row order, within a row: Reveal/Hide -> Copy. Buttons are real `<button>`; Enter/Space activate. Section header is a real `<button aria-expanded aria-controls>` (not `<details>`). Reveal and Hide are one persistent DOM node whose label toggles, so focus stays on it; where a re-render replaces the node, focus is restored to the same key's button. After auto re-mask, focus is not moved (the label returns to `Reveal`). No default keybinding for reveal; `secret.reveal` is a registry descriptor only: not bound, `agentAllowed:false`.
 - **Focus order / selection:** no selection model; rows are not selectable objects. Cluster text (keys, ConfigMap values, revealed values) is selectable/copyable (`user-select` stays default).
 - **Context menu:** none added.
-- **Button states** (checklist 5): `Reveal` default / hover / focus-visible / active; disabled while `revealing`. `Hide` same. `Copy` disabled when not revealed — tooltip "Reveal the value first to copy it"; also disabled for `binary`/`tooLarge` — tooltip "No text value to copy". `Refresh` disabled while loading — tooltip "Loading…".
+- **Re-mask events and stale responses:** every revealed value re-masks on unmount, object/target switch, stale/disconnect, Refresh, section collapse, the 30 s timer and tab change. `useSecretReveal` keeps a generation per key; each mask event bumps it. `reveal(key)` captures the generation before the call; a response that resolves under an older generation is dropped (no state update, nothing rendered, row stays masked). Planned hook tests: resolve a deferred reveal after each mask event and assert no value in state or DOM.
+- **Button states** (checklist 5): `Reveal` default / hover / focus-visible / active; `aria-disabled="true"` (not `disabled`, so focus is kept; activation ignored) while `revealing`. `Hide` same. `Copy` is `aria-disabled` when not revealed, with hint text "Reveal the value first to copy it" referenced by `aria-describedby`; also for `binary`/`tooLarge`, hint "No text value to copy". `Refresh` is `aria-disabled` while loading, hint "Loading…". A `title` tooltip may repeat the reason but is never the only carrier. ConfigMap `Copy` is always enabled.
 
 ## 6. Accessibility
 
 - Sections are `<section aria-label="ConfigMap data|Secret data|Config & env">` (pattern: `InspectorPodSpec`).
-- Each row's buttons carry the key in their name: "Reveal api-token", "Hide api-token", "Copy api-token". The masked value is a span with `aria-label="hidden, 24 bytes"` (the bullets are not read as characters).
-- A visually hidden `role="status"` live region announces: "api-token revealed. It will be hidden in 30 seconds.", "api-token hidden.", "Copied", "Copy failed", and row errors. The revealed value itself is never put in the live region.
+- Each row's buttons carry the key in their name: "Reveal api-token", "Hide api-token", "Copy api-token". The masked value is a bullet span with `aria-hidden="true"` followed by visually-hidden text "hidden, 20 bytes" (no `aria-label` on a span; the bullets are not read as characters).
+- ONE persistent visually hidden `role="status"` (`aria-live="polite"`) live region is mounted at inspector level, outside the rows, so it outlives row unmount and re-mask. To re-announce an identical message (for example "Copied" twice) the hook clears the region first and sets the text on the next tick. It announces: "api-token revealed. It will be hidden in 30 seconds.", "api-token hidden.", "Copied", "Copy failed", and row errors. The revealed value itself is never put in the live region.
 - Status is never color only: `binary`, `too large`, `truncated`, `optional`, errors use icon (inline SVG component, `aria-hidden`) + text.
 - Focus-visible ring from tokens; contrast per tokens in k8x-dark and k8x-light (verified by EVD screenshots, checklist 12).
 - `prefers-reduced-motion`: mask/reveal swaps are instant; no motion is required to perceive a state change. Any transition used is 150–250 ms and not blanket-disabled.
-- Collapsible "Config & env": `aria-expanded`, `aria-controls`.
+- Collapsible "Config & env": header is `<button aria-expanded aria-controls>` controlling the section body (not `<details>`).
 
 ## 7. Untrusted content rendering
 
@@ -199,7 +206,7 @@ Test names are placeholders for kickoff (no tests committed yet, feature.md C1);
 | ConfigMap rows, truncated badge, binary rows, 2 KiB expand (B1–B5) | `configData.ConfigMapSection.*` | EVD-cs-24-1 (light + dark) |
 | Secret masked, no value in DOM (B6, B12) | `configData.SecretSection.masked` | EVD-cs-24-1 |
 | Reveal / Hide / Copy enable rules (B7, B11) | `configData.useSecretReveal.reveal`, `.copy` | EVD-cs-24-1 |
-| Re-mask on unmount, target change, 30 000 ms with fake timers (B10) | `configData.useSecretReveal.remask*` | EVD-cs-24-1 |
+| Re-mask on unmount, target change, 30 000 ms with fake timers (B10); Refresh/stale/disconnect (B28); stale reveal response dropped | `configData.useSecretReveal.remask*`, `.staleResponse` | EVD-cs-24-1 |
 | binary / too large (B8, B9) | `configData.SecretKeyRow.binary`, `.tooLarge` | EVD-cs-24-1 |
 | 403 / not found rows (B13, B19) | `configData.errors.*` | EVD-cs-24-1 (403 + not-found screenshots) |
 | Pod lazy fetch: 0 calls before expand (B14), cache + refresh (B15) | `configData.InspectorPodConfig.lazy` | EVD-cs-24-2 |
@@ -217,7 +224,7 @@ Out of scope: see `feature.md` §8 (reveal-all, editing, MCP/LLM exposure, expor
 
 **Self-check against `docs/agent/ui-quality-checklist.md` `[doc]` items**
 
-1. Long strings: ConfigMap values wrapped + 2 KiB expand; names ellipsis + tooltip + selectable. Secret values stay masked in tooltip/Inspector/copy; copy only after audited reveal. **Deviation:** ConfigMap per-value Copy is proposed but unconfirmed (feature.md C4).
+1. Long strings: ConfigMap values wrapped + 2 KiB expand; names ellipsis + tooltip + selectable. Secret values stay masked in tooltip/Inspector/copy; copy only after audited reveal. ConfigMap per-value Copy is approved (ruling 15; ConfigMap values are not secret).
 2. Accent only for primary action/selection/focus/state: `Reveal` is a neutral secondary button, not accent. OK.
 3. Reuses shell patterns (`<h3>` section titles, chips as in `ObjectBody`, collapsible like pod spec). New styles: the mask span and the hint "masks again in 30 s" — justified: they convey the auto re-mask; no new button style.
 4. No modal; inline only; no popover/dialog introduced. OK.
@@ -233,10 +240,11 @@ Out of scope: see `feature.md` §8 (reveal-all, editing, MCP/LLM exposure, expor
 
 - U1 Skeleton delay threshold (ms) is not specified anywhere; proposed: immediate.
 - U2 ConfigMap key ordering is unspecified (backend order assumed).
-- U3 Treating disconnect/stale as a re-mask trigger is not in `design.md` (only unmount, target change, 30 s). Proposed safe extension; needs approval.
+- U3 (CLOSED, accepted 2026-11-17) Re-mask on Refresh, stale and disconnect; `design.md` list updated (feature B28).
 - U4 No virtualization/pagination; bounded by backend caps (256 entries, 64 KiB, 4 MiB).
 - U5 Empty-state call to action is only Refresh (checklist 6 wants a named next action).
 - U6 Fixed row error strings lack a next step (checklist 10).
-- U7 Reveal error wording/kinds beyond 403/404 (feature.md C3) and Reveal on binary-flagged keys (feature.md C2).
+- U7 (CLOSED) Reveal error wording/kinds (feature.md C3, section 6 strings). Reveal on binary-flagged keys (feature.md C2) follows the spec scenario.
+- C6 (30 s timer scope) and C7 (`optional` + NotFound) accepted as assumed (ruling 16).
 - U8 The per-key countdown hint ("masks again in 30 s") is proposed copy, not in `design.md`.
 - U9 Pod section file name/position (feature.md C5).

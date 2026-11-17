@@ -15,7 +15,7 @@
   button, select { font:inherit; color:var(--fg); background:var(--chip); border:1px solid var(--border); border-radius:4px; padding:2px 8px; cursor:pointer; }
   button:hover:not(:disabled) { border-color:var(--muted); }
   button:focus-visible, summary:focus-visible, select:focus-visible { outline:2px solid var(--focus); outline-offset:1px; }
-  button:disabled { opacity:.55; cursor:not-allowed; }
+  button:disabled, button[aria-disabled="true"] { opacity:.55; cursor:not-allowed; }
   button.tab[aria-selected="true"], button[aria-pressed="true"] { border-color:var(--accent); }
   .wrap { max-width:760px; margin:12px auto; padding:0 12px; }
   .panel { background:var(--panel); border:1px solid var(--border); border-radius:6px; }
@@ -75,12 +75,14 @@ const FAKE = {
   ] }
 };
 const STATES = {
-  cm: ["populated","loading","empty","section error","forbidden","stale"],
-  sec: ["populated","loading","empty","section error","forbidden","stale"],
+  cm: ["populated","loading","empty","section error","forbidden","not found","stale"],
+  sec: ["populated","loading","empty","section error","forbidden","not found","reveal throttled","reveal failed","stale"],
   pod: ["collapsed","loading","populated","empty","section error","truncated refs"]
 };
 const $ = (id) => document.getElementById(id);
-const live = (t) => { $("live").textContent = t; };
+const live = (t) => { const r = $("live"); r.textContent = ""; setTimeout(() => { r.textContent = t; }, 30); };
+const ROW_ERR = { forbidden: "No permission to read Secret", notFound: "Not found", throttled: "Too many reveals — wait a minute and try again", failed: "Could not reveal this key." };
+const gen = new Map(); let epoch = 0; // per-key generation + global epoch: drop stale reveal responses
 let tab = "cm";
 const timers = new Map();   // id -> {timeout, interval}
 const revealed = new Map(); // id -> {kind, value?, left?}
@@ -96,9 +98,10 @@ function chip(text, cls) { const c = el("span", "chip" + (cls ? " " + cls : ""))
 function errLine(text) { const d = el("div","err-text"); d.appendChild(icon("err")); d.appendChild(document.createTextNode(" " + text)); return d; }
 function fmt(n) { return n.toLocaleString("en-US") + " bytes"; }
 function skeleton(n) { const w = el("div"); w.setAttribute("aria-busy","true"); for (let i=0;i<n;i++){ const r = el("div","skel"); r.style.width = (40 + (i*17)%50) + "%"; w.appendChild(r);} return w; }
-function maskAll() { for (const id of Array.from(revealed.keys())) mask(id, false, true); }
+function maskAll() { epoch++; for (const id of Array.from(revealed.keys())) mask(id, false, true); }
 function mask(id, announce, skipRender) {
   const t = timers.get(id); if (t) { clearTimeout(t.timeout); clearInterval(t.interval); timers.delete(id); }
+  gen.set(id, (gen.get(id) || 0) + 1);
   revealed.delete(id); if (announce) live(id.split("/").pop() + " hidden."); if (!skipRender) render();
 }
 function startTimer(id) {
@@ -109,10 +112,11 @@ function startTimer(id) {
   timers.set(id, { timeout, interval });
 }
 function doReveal(id, info) {
-  if (info.kind === "forbidden" || info.kind === "notFound") { revealed.set(id, { kind: info.kind }); render(); live(info.key + ": " + (info.kind === "forbidden" ? "No permission to read Secret" : "Not found")); return; }
+  if (ROW_ERR[info.kind]) { revealed.set(id, { kind: info.kind }); render(); live(info.key + ": " + ROW_ERR[info.kind]); return; }
+  const g = gen.get(id) || 0, ep = epoch;
   revealed.set(id, { kind: "revealing" }); render();
   setTimeout(() => {
-    if (!revealed.has(id)) return; // masked meanwhile (object switch / unmount)
+    if (g !== (gen.get(id) || 0) || ep !== epoch) return; // stale response (masked / switched meanwhile): dropped
     if (info.kind === "text") { revealed.set(id, { kind:"text", value: info.value }); startTimer(id); live(info.key + " revealed. It will be hidden in " + ($("fast").checked?5:30) + " seconds."); }
     else { revealed.set(id, { kind: info.kind }); live(info.key + (info.kind==="binary" ? ": binary, " : ": too large, ") + fmt(info.byteLen)); }
     render();
@@ -129,24 +133,29 @@ function secretRow(scope, info) {
   const val = el("div","val"); const act = el("div","actions");
   const status = el("span","hint");
   const isText = st && st.kind === "text";
+  const busy = st && st.kind === "revealing";
   const reveal = el("button", "", isText ? "Hide" : "Reveal");
   reveal.setAttribute("aria-label", (isText ? "Hide " : "Reveal ") + info.key);
-  const cp = el("button","","Copy"); cp.setAttribute("aria-label","Copy " + info.key);
-  cp.disabled = !isText;
-  cp.title = isText ? "" : (st && (st.kind==="binary"||st.kind==="tooLarge") ? "No text value to copy" : "Reveal the value first to copy it");
-  if (!st || st.kind === "forbidden" || st.kind === "notFound") {
-    const m = el("span","mask","••••••••"); m.setAttribute("aria-label","hidden, " + info.byteLen + " bytes");
-    val.appendChild(m); val.appendChild(document.createTextNode("  ")); val.appendChild(el("span","size",fmt(info.byteLen)));
-    if (st) val.appendChild(errLine(st.kind==="forbidden" ? "No permission to read Secret" : "Not found"));
+  reveal.setAttribute("data-fk", id + ":reveal");
+  const cp = el("button","","Copy"); cp.setAttribute("aria-label","Copy " + info.key); cp.setAttribute("data-fk", id + ":copy");
+  const cpReason = isText ? "" : (st && (st.kind==="binary"||st.kind==="tooLarge") ? "No text value to copy" : "Reveal the value first to copy it");
+  cp.setAttribute("aria-disabled", String(!isText));
+  const cph = el("span","sr", cpReason); cph.id = "cph-" + id; cp.setAttribute("aria-describedby", cph.id);
+  if (!isText) cp.title = cpReason;
+  if (!st || ROW_ERR[st.kind]) {
+    const m = el("span","mask","••••••••"); m.setAttribute("aria-hidden","true");
+    val.appendChild(m); val.appendChild(el("span","sr","hidden, " + info.byteLen + " bytes"));
+    val.appendChild(document.createTextNode("  ")); val.appendChild(el("span","size",fmt(info.byteLen)));
+    if (st) val.appendChild(errLine(ROW_ERR[st.kind]));
     reveal.onclick = () => doReveal(id, info);
-  } else if (st.kind === "revealing") { val.appendChild(el("span","hint","Revealing…")); reveal.disabled = true; }
+  } else if (busy) { val.appendChild(el("span","hint","Revealing…")); reveal.setAttribute("aria-disabled","true"); reveal.onclick = (e) => e.preventDefault(); }
   else if (isText) {
     val.appendChild(el("pre","", st.value)); val.appendChild(el("span","size",fmt(info.byteLen) + "  "));
     const h = el("span","hint","masks again in " + (st.left||30) + " s"); h.setAttribute("data-hint", id); val.appendChild(h);
     reveal.onclick = () => mask(id, true);
   } else { val.appendChild(chip(st.kind==="binary" ? "binary, " + fmt(info.byteLen) : "too large, " + fmt(info.byteLen), "warn")); reveal.onclick = () => doReveal(id, info); }
-  cp.onclick = () => copyRevealed(id, status);
-  act.append(reveal, cp, status); row.append(val, act); return row;
+  cp.onclick = () => { if (cp.getAttribute("aria-disabled") === "true") return; copyRevealed(id, status); };
+  act.append(reveal, cp, cph, status); row.append(val, act); return row;
 }
 function frame(titleText, bodyNodes, stale) {
   const root = $("root"); root.replaceChildren();
@@ -169,6 +178,7 @@ function renderCm(state) {
   else if (state === "empty") body = sec([el("div","note","No data keys in this ConfigMap.")]);
   else if (state === "section error") body = sec([errBlock("Could not load data. Check the connection and retry.", true)]);
   else if (state === "forbidden") body = sec([errLine("No permission to read ConfigMap")]);
+  else if (state === "not found") body = sec([errLine("ConfigMap not found")]);
   else {
     const kids = [];
     FAKE.cm.entries.forEach(e => {
@@ -193,8 +203,11 @@ function renderSec(state) {
   else if (state === "empty") body = sec([el("div","note","No data keys in this Secret.")]);
   else if (state === "section error") body = sec([errBlock("Could not load data. Check the connection and retry.", true)]);
   else if (state === "forbidden") body = sec([errLine("No permission to read Secret")]);
+  else if (state === "not found") body = sec([errLine("Secret not found")]);
   else {
     if (state === "stale") maskAll();
+    if (state === "reveal throttled") revealed.set("sec/api-token", { kind: "throttled" });
+    if (state === "reveal failed") revealed.set("sec/api-token", { kind: "failed" });
     const kids = [chip("Type: " + FAKE.sec.type)];
     FAKE.sec.keys.forEach(k => kids.push(secretRow("sec", k)));
     kids.push(el("div","note","Values are hidden. Reveal one key at a time; every reveal is recorded."));
@@ -215,10 +228,13 @@ function renderPod(state) {
   const root = $("root"); root.replaceChildren();
   const head = el("div","head"); head.appendChild(el("strong","","Pod  web-7d9c  · ns demo")); root.appendChild(head);
   const spec = el("section"); spec.appendChild(el("h3","","Pod spec")); spec.appendChild(el("div","note","(unchanged CS-08b-2 section)")); root.appendChild(spec);
-  const det = document.createElement("details"); det.open = state !== "collapsed";
-  const sm = document.createElement("summary"); sm.textContent = "Config & env"; det.appendChild(sm);
-  const body = el("div"); body.style.padding = "0 10px 8px"; det.appendChild(body);
-  if (state === "collapsed") body.appendChild(el("div","note","Collapsed: nothing is fetched until this section is expanded."));
+  const open = state !== "collapsed";
+  const hdr = el("button","", (open ? "\u25be " : "\u25b8 ") + "Config & env");
+  hdr.setAttribute("aria-expanded", String(open)); hdr.setAttribute("aria-controls", "pod-config-body"); hdr.setAttribute("data-fk", "podhdr");
+  hdr.onclick = () => { if (open) maskAll(); $("state").value = open ? "collapsed" : "populated"; render(); };
+  const det = el("section"); det.setAttribute("aria-label", "Config & env"); det.appendChild(hdr);
+  const body = el("div"); body.id = "pod-config-body"; body.style.padding = "0 10px 8px"; if (open) det.appendChild(body);
+  if (state === "collapsed") { det.appendChild(el("div","note","Collapsed: nothing is fetched until expanded; collapsing re-masks every value.")); }
   else {
     const refresh = el("button","","Refresh"); refresh.onclick = () => { maskAll(); render(); }; body.appendChild(refresh);
     if (state === "loading") body.appendChild(skeleton(5));
@@ -227,6 +243,8 @@ function renderPod(state) {
     else {
       body.appendChild(el("h3","","Environment · container web"));
       body.appendChild(podRow("LOG_LEVEL","ConfigMap app-config / LOG_LEVEL", el("pre","","info")));
+      const tv = el("div"); tv.appendChild(el("pre","","server.port=8080\nserver.name=demo\u2026")); tv.appendChild(chip("truncated","warn"));
+      body.appendChild(podRow("APP_CONFIG","ConfigMap app-config / app.properties", tv));
       body.appendChild(podSecret("DB_PASSWORD","Secret db-creds / password", { key:"DB_PASSWORD", byteLen:20, value:"K8X-FAKE-MARKER-0003", kind:"text" }));
       body.appendChild(podSecret("BIN_KEY","Secret db-creds / bin", { key:"BIN_KEY", byteLen:64, kind:"binary" }));
       body.appendChild(podRow("API_URL","ConfigMap missing-cm / url", errLine("Not found")));
@@ -242,7 +260,11 @@ function renderPod(state) {
   }
   root.appendChild(det);
 }
-function render() { const s = $("state").value || STATES[tab][0]; if (tab === "cm") renderCm(s); else if (tab === "sec") renderSec(s); else renderPod(s); }
+function render() {
+  const a = document.activeElement; const fk = a && a.getAttribute ? a.getAttribute("data-fk") : null;
+  const s = $("state").value || STATES[tab][0]; if (tab === "cm") renderCm(s); else if (tab === "sec") renderSec(s); else renderPod(s);
+  if (fk) { const n = document.querySelector('[data-fk="' + fk + '"]'); if (n) n.focus(); }
+}
 function select(t) {
   maskAll(); tab = t; ["cm","sec","pod"].forEach(x => $("t-" + x).setAttribute("aria-selected", String(x === t)));
   const sel = $("state"); sel.replaceChildren(); STATES[t].forEach(s => { const o = document.createElement("option"); o.value = s; o.textContent = s; sel.appendChild(o); }); render();

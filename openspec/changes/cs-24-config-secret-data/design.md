@@ -16,11 +16,11 @@ The CS-21 object panel (`resource_object_view`, Secret `data` masked `<masked>`)
 | ConfigMap values | untrusted text (may hold misplaced secrets) | control/bidi spoofing, huge payload | `sanitize_text` + 64 KiB cap per value, 4 MiB per GET, 256 entries (`truncated`). Values shown as-is after sanitize (OQ-24-2); never logged. |
 | `ResourceRef` / key from UI | untrusted | path injection, enumeration | Reuse `ResourceRef` validation (CS-09). Key must match `[-._a-zA-Z0-9]{1,253}` and exist in `data`; invalid -> 0 request. |
 | Agent / MCP caller | untrusted | agent reads Secret | `secret.reveal` registered `agentAllowed:false`; absent from MCP tool list and from the "what the user is looking at" snapshot; a registry test asserts it. Window-bound `clusterId` only (DECISIONS #34). |
-| Reveal state in UI | local | shoulder-surfing, leftovers | Session-only React state; re-mask on unmount, object switch and 30 s; never in route, history, persisted store, command args or mock fixtures. |
+| Reveal state in UI | local | shoulder-surfing, leftovers | Session-only React state; re-mask on unmount, object or target switch, panel Refresh, stale/disconnect, pod section collapse, tab change and 30 s after each reveal; a reveal response that resolves under an older generation is dropped (see 24-2); never in route, history, persisted store, command args or mock fixtures. |
 | Audit record | trusted sink | value leak, repudiation | Record `{ts, window, cluster, namespace, name, key, outcome}`. The key NAME is recorded (accountability; not secret). Value, length-of-value-derived hash and the value itself are never recorded. |
-| RBAC | server | 403 | Static message "No permission to read Secret"; never echo the server message. |
+| RBAC | server | 403/404 | Static message "No permission to read <Kind>" / "<Kind> not found"; never echo the server message. Mapping rule: see "Error mapping" below. |
 
-Mandatory tests (24-0): marker value `K8X-LEAK-MARKER-xyz` never appears in tracing output, audit record, `IpcError`, `Debug`/`Display` of any DTO or the serialized list DTO; reveal of missing key/object/forbidden gives static errors; non-UTF-8 gives the `binary` variant with length only; each reveal is audited (including repeats and failures); value > cap gives `tooLarge` without the value.
+Mandatory tests (24-0): marker value `K8X-LEAK-MARKER-xyz` never appears in tracing output, audit record, `IpcError`, `Debug`/`Display` of any DTO or the serialized list DTO; reveal of missing key/object/forbidden gives static errors; non-UTF-8 gives the `binary` variant with length only; each reveal is audited (including repeats and failures); value > cap gives `tooLarge` without the value; the 31st reveal in a minute from one window gets the throttled error (and is audited with outcome `Throttled`); the audit record is written for every attempt, including failed and throttled ones.
 
 ## Frozen interfaces
 
@@ -40,7 +40,7 @@ pub async fn secret_reveal(state: State<'_, AppState>, window: Window,
 
 // k8x-core/src/redact.rs (Zone A) — additive
 pub const SECRET_REVEAL_MAX_BYTES: usize = 64 * 1024;
-pub enum RevealOutcome { Revealed, Binary, TooLarge, NotFound, Forbidden, Invalid }
+pub enum RevealOutcome { Revealed, Binary, TooLarge, NotFound, Forbidden, Invalid, Throttled }
 pub struct SecretAuditRecord<'a> { pub cluster: &'a str, pub namespace: &'a str, pub name: &'a str, pub key: &'a str, pub outcome: RevealOutcome }
 pub fn audit_secret_reveal(rec: &SecretAuditRecord<'_>);   // value-free by construction
 ```
@@ -79,13 +79,24 @@ export type RevealState = { key: string; status: "masked" | "revealing" | "revea
 export function useSecretReveal(target: ResourceRef): {
   state: Record<string, RevealState>; reveal(key: string): Promise<void>; mask(key: string): void; maskAll(): void };
 ```
-Re-mask on unmount, on `target` change, and 30 000 ms after each reveal (fake-timer testable). Copy is disabled unless `revealed`. `binary` / `tooLarge` render a static label. Values render as text only (no HTML, no auto-links). A value is never stored outside the hook state and never passed to route, history, command registry or `console`. Mock mode: fixtures hold only obviously fake marker values.
+Re-mask on unmount, on `target` change, on stale/disconnect, on panel Refresh, on pod-section collapse, on tab change and 30 000 ms after each reveal (fake-timer testable). The hook keeps a generation counter per key (plus one for the whole hook). Every mask event above bumps it; `reveal(key)` captures the generation before calling `secret_reveal` and, when the response resolves under an older generation, drops it: the value is never stored in state and never rendered (the row stays `masked`). Collapsing the pod "Config & env" section counts as unmount for reveal state: all values re-mask and no value stays in the DOM; the cached masked refs (`PodConfigRefs`) may be reused on re-expand. Copy is disabled unless `revealed`. `binary` / `tooLarge` render a static label. Values render as text only (no HTML, no auto-links). A value is never stored outside the hook state and never passed to route, history, command registry or `console`. Mock mode: fixtures hold only obviously fake marker values.
+
+### Error mapping (design-gate rulings 5, 6, 13)
+
+The shared `IpcError` (`crates/k8x-app/src/ipc_error.rs:13-27`) has no `forbidden` kind. Its `NotFound { message }` kind (line 21) means "referenced cluster is not connected" and the UI treats it as connection-level (`ui/src/App.tsx:613-615`: `auth`/`notFound` -> banner `Disconnected`), so it MUST NOT be used for a missing ConfigMap/Secret. `K8xError::K8s` already carries the HTTP status (`K8sErrorCode::Forbidden` = 403, `NotFound` = 404, `crates/k8x-core/src/error.rs:68-69,82-83`) and maps 1-1 to `IpcError::K8s { code, reason, hint }`. This is the same mapping `resource_object_view` (CS-21) uses for an unknown object (`ui/src/lib/api.ts:970`, mock rejects `{ kind: "k8s", code: 404, reason: "NotFound", hint }`). Rule, no new `IpcError` variant:
+
+- 24-1 maps a k8s 403 or 404 on `resource_configmap_data` / `resource_secret_keys` / `secret_reveal` to `Err(IpcError::K8s { code: 403 | 404, .. })` with the existing reason token and a static hint (server message never echoed).
+- UI (24-2): `kind:"k8s"` and `code:403` -> "No permission to read <Kind>"; `code:404` -> "<Kind> not found" (`<Kind>` = `ConfigMap` or `Secret`). Any other `IpcError` -> the `ui-shell.md` §7 section template with `Retry`. `kind:"notFound"` stays connection-level (banner), unchanged.
+- Row-level 403/404 inside `PodConfigRefs` stay DTO variants (`Forbidden` / `NotFound`), not `Err`.
+- `secret_reveal` row errors: k8s 403 -> "No permission to read Secret"; k8s 404 (object or key) -> "Not found"; throttle -> `Err(IpcError::K8s { code: 429, reason: "RevealThrottled", hint: <static> })`, distinguished from a server 429 by the reason token, shown as "Too many reveals — wait a minute and try again" (proposed copy); `invalid` and every other failure (transport, auth) -> "Could not reveal this key."
+
+Pod Secret reveal target (ruling 13): for a `secretKeyRef` row, the UI calls `secret_reveal(clusterId, target, key)` with `target = ResourceRef { group: "", version: "v1", resource: "secrets", namespace: <pod namespace>, name: EnvRef.object }` and `key = EnvRef.key`. The namespace is always the pod's namespace, never taken from the ref.
 
 ## Behaviour details
 
-- Pod detail calls `resource_pod_config_refs` on first expand of the env/config section, not on panel open. Re-expand reuses the cached result for the panel lifetime; a refresh button re-fetches and re-masks.
+- Pod detail calls `resource_pod_config_refs` on first expand of the env/config section, not on panel open. Re-expand reuses the cached masked refs for the panel lifetime (collapse itself re-masks every revealed value); a refresh button re-fetches and re-masks.
 - "Open in inspector" link uses existing `view.showResource {gvr, select}` (CS-21), same cluster pin.
-- ConfigMap value in a wrapped `<pre>`; per-value expand above 2 KiB; "truncated" badge when the cap hits.
+- ConfigMap value in a wrapped `<pre>`; per-value expand above 2 KiB; "truncated" badge when the cap hits (object panel and pod env rows); per-value Copy for ConfigMap values (not secret; approved).
 - `resource_object_view` is unchanged: a Secret never appears unmasked there.
 
 ## Evidence plan (docs/agent/04-evidence.md; first-demo deferral per DECISIONS #32 applies)
