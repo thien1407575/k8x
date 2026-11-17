@@ -108,3 +108,14 @@ EVD-cs-25-1..3 as in `design.md`; attach IDs in PRs.
 - OQ-25-11 Selector fallback also runs when slices exist but none yields a candidate (design rule 3, literal). Risk: a pod excluded by a not-ready slice endpoint can be re-picked only if it is Ready by its own condition (so rare). Recommended: keep as designed.
 - OQ-25-12 Service port lookup is by port NUMBER only (the request carries `servicePort`); no name lookup. Recommended: keep.
 - OQ-25-13 `start_service` + `ServiceOrigin` added as an extra manager entry point (design froze only the request type); alternative: a new field on `PortForwardTarget` (rejected: it is validated/reused by CS-11 tests). Recommended: keep.
+
+### 25-1 Opus provisional rulings (2026-11-17, maintainer ratifies per CS)
+- OQ-25-8 ACCEPT: `No ready endpoints` → `K8xError::IpcValidation` (wire `invalid`).
+- OQ-25-9 ACCEPT the pinned copy verbatim; 25-2 shows it as-is.
+- OQ-25-10 ACCEPT omitted (not `null`) for pod forwards; supersedes the earlier design-gate wording "null". TS `service?: string`, `servicePort?: number`.
+- OQ-25-11 KEEP selector fallback when slices yield no candidate (design rule 3).
+- OQ-25-12 KEEP lookup by port number only.
+- OQ-25-13 KEEP `start_service` + `ServiceOrigin`; `PortForwardTarget` unchanged.
+- OQ-25-7 closed: no `podGone`; `podNotFound` covers it.
+- IA-25-1 (port_forward_session.rs struct literal gains `service: None, service_port: None`; JSON assertion unchanged) — Opus accepts; listed for maintainer integrity-ack.
+- IA-25-2 03-security capped-read note: Opus writes in Zone A before 25-1 merge, Fable reviews.
