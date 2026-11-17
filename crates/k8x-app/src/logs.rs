@@ -216,21 +216,24 @@ pub async fn logs_start(
     // --- boundary validation (untrusted; before any lock/spawn/network) ---
     let log_req = validate_logs_request(&request)?;
 
+    // CS-23 F1: resolve the claim against this window's binding BEFORE any
+    // connection/session lookup (the client id never selects the cluster).
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+
     // Cluster must already be connected (never auto-connect). Clone the Arc
     // and release the lock before spawning.
     let conn = state
         .connections
         .lock()
         .await
-        .get(&request.cluster_id)
+        .get(&cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: not_connected_message(&request.cluster_id),
+            message: not_connected_message(&cluster_id),
         })?;
 
     let app = window.app_handle().clone();
     let window_label = window.label().to_owned();
-    let cluster_id = request.cluster_id.clone();
 
     let (line_tx, line_rx) = mpsc::channel(LOG_LINE_QUEUE);
     let (open_tx, open_rx) = oneshot::channel::<Result<(), K8xError>>();
@@ -296,9 +299,10 @@ pub async fn logs_start(
     let pump = tauri::async_runtime::spawn(run_pump(pump_ctx, pump_io));
 
     // Reserve the session id under the logs lock: re-check the connection is
-    // still the same Arc (disconnect/reconnect cannot orphan a session),
-    // enforce the per-window cap, then insert (per-cluster cap). Lock order:
-    // logs → connections (never nested with watches).
+    // still the same Arc AND this window is still bound to the cluster
+    // (CS-23-2c MEDIUM-1 — disconnect/reconnect/rebind cannot orphan a
+    // session), enforce the per-window cap, then insert (per-cluster cap).
+    // Lock order: logs → connections (never nested with watches).
     let conn_check = Arc::clone(&conn);
     let inserted = {
         let mut reg = state.logs.lock().await;
@@ -307,7 +311,8 @@ pub async fn logs_start(
             .lock()
             .await
             .get(&cluster_id)
-            .is_some_and(|c| Arc::ptr_eq(c, &conn_check));
+            .is_some_and(|c| Arc::ptr_eq(c, &conn_check))
+            && crate::window::window_is_bound(&state, &window_label, &cluster_id);
         if !still_connected {
             reader.abort();
             pump.abort();
@@ -432,12 +437,15 @@ pub async fn logs_stop(
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_pod_containers(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     namespace: String,
     pod: String,
 ) -> Result<PodContainers, IpcError> {
     validate_cluster_id(&cluster_id)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     // ns/pod: CS-04 DNS-1123 rules, surfaced as Invalid (0-request guarantee).
     check_log_request(&LogRequest {
         namespace: namespace.clone(),

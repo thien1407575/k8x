@@ -75,6 +75,7 @@ export const COMMAND_IDS = [
   "resource.restart",
   "workbench.openSettings",
   "workbench.toggleSideBar",
+  "workbench.newWindow",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -548,6 +549,19 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     when: "",
     mutating: false,
     agentAllowed: true,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-23-4 (design 23-4, OQ-4): open an empty window (no cluster bound).
+    // User-only: never agent-reachable (DECISIONS #34 - agents never change
+    // cluster/context; opening windows is a user gesture). Appended LAST (29th id).
+    id: "workbench.newWindow",
+    title: "New window",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: false,
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },

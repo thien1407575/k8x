@@ -35,12 +35,15 @@ use crate::state::AppState;
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_object_view(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     target: ResourceRef,
 ) -> Result<ObjectView, IpcError> {
     validate_cluster_id(&cluster_id)?;
     target.validate().map_err(IpcError::from)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     k8x_kube::object_view::view_object(&conn, &target, OBJECT_VIEW_TIMEOUT)
         .await
@@ -56,12 +59,15 @@ pub async fn resource_object_view(
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_object_events(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     target: ResourceRef,
 ) -> Result<ResourceEvents, IpcError> {
     validate_cluster_id(&cluster_id)?;
     target.validate().map_err(IpcError::from)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     let discovery = discovery_for(&state, &cluster_id, &conn).await?;
     let kind = discovery

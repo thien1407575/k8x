@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
+import { setSettings as seedSettings } from "./lib/settings/settings";
 import type { ListTableArgs, PodDelta, WatchBatch, WatchPodsArgs, WatchStatus } from "./lib/api";
 import type { PodRow_Serialize as PodRow } from "./lib/bindings";
 import { MOCK_PODS } from "./lib/mock-data";
@@ -106,6 +107,8 @@ const selectedTitle = (z: "main" | "bottom" | "right") =>
   tabsIn(z).find((t) => t.getAttribute("aria-selected") === "true")?.textContent ?? "";
 
 beforeEach(() => {
+  // evolved by cs-23 (23-4f): this test predates per-window clusters; pin the keepTabs policy (switch in place) it was written for.
+  void seedSettings({ windowOnClusterSwitch: "keepTabs" });
   fake.subs.length = 0;
   fake.tableCalls.length = 0;
   fake.nsMode = "ok";
@@ -158,11 +161,11 @@ describe("App — command palette (CS-16a)", () => {
   });
 });
 
-describe("App — namespace switcher Ctrl+Shift+N (UXR-3)", () => {
+describe("App — namespace switcher Ctrl+Shift+O (UXR-3)", () => {
   it("opens `:ns ` with the cluster's namespaces and opens a Pods tab pinned to the choice", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
-    expect(winKey("N", { ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(winKey("O", { ctrlKey: true, shiftKey: true })).toBe(false);
     expect(paletteInput().value).toBe(":ns ");
     expect(await screen.findByText("kube-system")).toBeTruthy();
     expect(fake.tableCalls).toContainEqual(
@@ -179,7 +182,7 @@ describe("App — namespace switcher Ctrl+Shift+N (UXR-3)", () => {
   it("choosing the current namespace again focuses the existing tab (dedupe)", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
-    winKey("N", { ctrlKey: true, shiftKey: true });
+    winKey("O", { ctrlKey: true, shiftKey: true });
     await screen.findByText("kube-system");
     typeIn(":ns checkout");
     enter();
@@ -189,7 +192,7 @@ describe("App — namespace switcher Ctrl+Shift+N (UXR-3)", () => {
   it("all namespaces goes through the normal watch path (UXR-10 gate applies)", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
-    winKey("N", { ctrlKey: true, shiftKey: true });
+    winKey("O", { ctrlKey: true, shiftKey: true });
     typeIn(":ns *");
     enter();
     await waitFor(() => expect(last().args).toMatchObject({ clusterId: "prod-eu-west", allNamespaces: true, allowLarge: false }));
@@ -200,7 +203,7 @@ describe("App — namespace switcher Ctrl+Shift+N (UXR-3)", () => {
     fake.nsMode = "forbidden";
     render(<App />);
     await connectTo("prod-eu-west");
-    winKey("N", { ctrlKey: true, shiftKey: true });
+    winKey("O", { ctrlKey: true, shiftKey: true });
     expect(await screen.findByText("Can't list namespaces — forbidden")).toBeTruthy();
     typeIn(":ns team-a");
     enter();
@@ -211,7 +214,7 @@ describe("App — namespace switcher Ctrl+Shift+N (UXR-3)", () => {
   it("is disabled before a cluster is connected (key still swallowed)", async () => {
     render(<App />);
     await screen.findByTestId("context-picker");
-    expect(winKey("N", { ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(winKey("O", { ctrlKey: true, shiftKey: true })).toBe(false);
     expect(palette()).toBeNull();
   });
 });
@@ -294,6 +297,7 @@ describe("App — `?` cheat-sheet (UXR-22)", () => {
       .map((s) => s.getAttribute("aria-label"));
     expect(headings).toEqual(["Global", "Table", "Coming from k9s"]);
     expect(sheet.textContent).toContain("Ctrl+Shift+N");
+    expect(sheet.textContent).toContain("Ctrl+Shift+O");
     expect(sheet.textContent).toContain("Ctrl+K");
     fireEvent.keyDown(screen.getByTestId("cheat-close"), { key: "Escape" });
     expect(screen.queryByTestId("cheat-sheet")).toBeNull();

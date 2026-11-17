@@ -24,6 +24,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import App from "./App";
+import { setSettings as seedSettings } from "./lib/settings/settings";
 import type { PodDelta, PodDescribe, WatchBatch, WatchPodsArgs } from "./lib/api";
 import type { PodRow_Serialize as PodRow } from "./lib/bindings";
 import type { MutationAccess, MutationPlan, PrepareArgs, ExecuteArgs } from "./lib/mutation/mutation";
@@ -147,6 +148,8 @@ async function openMutationDialog() {
 }
 
 beforeEach(() => {
+  // evolved by cs-23 (23-4f): this test predates per-window clusters; pin the keepTabs policy (switch in place) it was written for.
+  void seedSettings({ windowOnClusterSwitch: "keepTabs" });
   fake.subs.length = 0;
   fake.renders.length = 0;
   fake.access.length = 0;

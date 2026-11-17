@@ -46,6 +46,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import ContextPicker from "./components/ContextPicker";
+import ClusterBanner from "./components/shell/ClusterBanner";
+import NewWindowButton from "./components/shell/NewWindowButton";
+import { decideClusterSwitch } from "./lib/window/clusterSwitch";
+import { openWindow, takeWindowIntent } from "./lib/window/windowIpc";
 import FilterBar from "./components/FilterBar";
 import Icon, { type IconName } from "./components/icons/Icon";
 import InspectorView from "./components/inspector/InspectorView";
@@ -121,6 +125,7 @@ import {
   DEFAULT_KEYBINDINGS,
   chordOf,
   focusFacts,
+  keybindingLabel,
   resolveKeybinding,
   type FocusFacts,
 } from "./lib/commands/keybindings";
@@ -1460,7 +1465,10 @@ export default function App() {
   const whenContextOf = useCallback((target: EventTarget | null): WhenContext => {
     const shellNow = shellRef.current;
     const facts = focusFacts(target);
-    const terminalFocus = terminalFocusOf(target);
+    // CS-23-4: also treat any xterm host as terminal (readline passthrough for
+    // Ctrl+Shift+N); real terminals always sit inside `.terminal-view` too.
+    const terminalFocus =
+      terminalFocusOf(target) || (target instanceof Element && target.closest(".xterm") !== null);
     return {
       ...facts,
       inputFocus: terminalFocus ? false : facts.inputFocus,
@@ -1711,6 +1719,72 @@ export default function App() {
       }),
     [connectAnd],
   );
+
+  // ---- CS-23-4: per-window cluster binding (design 23-4) --------------------
+  /** Shown as `window-error`: IpcError.message for `invalid`, else static text. */
+  const [windowError, setWindowError] = useState<string | null>(null);
+  /** LOW-2 UI guard: targets with a `window_open` in flight (cleared in finally). */
+  const pendingOpens = useRef<Set<string>>(new Set());
+  const intentTaken = useRef(false);
+
+  /** `openWindow(target)`; `null` = an empty window. Never throws. */
+  const requestWindow = useCallback(async (target: string | null) => {
+    const key = target === null ? " empty" : target;
+    if (pendingOpens.current.has(key)) return;
+    pendingOpens.current.add(key);
+    setWindowError(null);
+    try {
+      await openWindow(target);
+    } catch (err) {
+      setWindowError(
+        isRecord(err) && err.kind === "invalid" && typeof err.message === "string"
+          ? err.message
+          : "Could not open a new window.",
+      );
+    } finally {
+      pendingOpens.current.delete(key);
+    }
+  }, []);
+
+  /**
+   * Picker / `workbench.switchContext`: ONLY these go through the policy
+   * (OQ-23-4-2). Reconnect / retry / "Switch window to X" call `connectAnd`
+   * directly (explicit intent or same cluster).
+   */
+  const chooseContext = useCallback(
+    (name: string) => {
+      const decision = decideClusterSwitch(
+        settingsRef.current.values.windowOnClusterSwitch,
+        pinnedRef.current?.id ?? null,
+        name,
+      );
+      switch (decision.kind) {
+        case "connectInPlace":
+        case "rebindInPlace":
+          void selectContext(name);
+          return;
+        case "noop":
+          return;
+        case "openOrFocusWindow":
+          void requestWindow(decision.cluster);
+          return;
+      }
+    },
+    [selectContext, requestWindow],
+  );
+
+  // Mount: ask Rust once for this window's intent cluster (ref guard keeps it
+  // single under StrictMode double effects). Connect in place, never openWindow.
+  useEffect(() => {
+    if (intentTaken.current) return;
+    intentTaken.current = true;
+    void takeWindowIntent().then(
+      (name) => {
+        if (name !== null) void selectContext(name);
+      },
+      () => undefined,
+    );
+  }, [selectContext]);
 
   /**
    * B80 — "Switch window to <ctx>": connect like the picker, then FOCUS the
@@ -2655,8 +2729,13 @@ export default function App() {
       if (!(contexts ?? []).some((c) => c.name === name)) {
         return { ok: false, code: "failed", message: "unknown context" };
       }
-      void selectContext(name);
+      chooseContext(name);
       return { ok: true, value: { context: name } };
+    },
+    // CS-23-4: user-only (agentAllowed:false) — opens an empty window.
+    "workbench.newWindow": () => {
+      void requestWindow(null);
+      return { ok: true };
     },
     "workbench.switchNamespace": (args, source) => {
       const cluster = pinnedRef.current;
@@ -3826,6 +3905,7 @@ export default function App() {
           </span>
           {/* CS-16b: the MAIN zone's active tab, editable at every level.
               Dispatch source `menu` — a user surface, never an agent one. */}
+          <ClusterBanner cluster={pinned?.id ?? null} accentClass={chip?.label === "PROD" ? "text-prod" : undefined} />
           <Breadcrumb
             crumbs={breadcrumbOf(activeOf(shell, "main"), pinned?.id ?? null)}
             onRun={(request) => {
@@ -3840,12 +3920,21 @@ export default function App() {
           {/* Rendered once the context list has settled (loaded, or failed):
               an options-less select during the first load is unusable and made
               "pick right after first paint" racy (CS-18b). */}
+          <NewWindowButton
+            onClick={() => void requestWindow(null)}
+            shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newWindow", IS_MAC)}
+          />
           {(contexts !== null || viewError?.surface === "contexts") && (
             <ContextPicker
               contexts={contexts ?? []}
               value={selected}
-              onChange={(name) => void selectContext(name)}
+              onChange={chooseContext}
             />
+          )}
+          {windowError !== null && (
+            <span data-testid="window-error" role="alert" className="text-xs text-err">
+              {windowError}
+            </span>
           )}
           {/* CS-06b-2c-2 (D-6): namespace multi-select — only while a cluster
               is connected, AFTER ContextPicker so the select stays the first

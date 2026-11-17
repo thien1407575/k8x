@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
+import { setSettings as seedSettings } from "./lib/settings/settings";
 import type { PodDelta, WatchBatch, WatchPodsArgs, WatchStatus } from "./lib/api";
 import type { PodRow_Serialize as PodRow } from "./lib/bindings";
 import { MOCK_PODS } from "./lib/mock-data";
@@ -95,6 +96,8 @@ function menuAction(tabTitle: string, item: string) {
 }
 
 beforeEach(() => {
+  // evolved by cs-23 (23-4f): this test predates per-window clusters; pin the keepTabs policy (switch in place) it was written for.
+  void seedSettings({ windowOnClusterSwitch: "keepTabs" });
   fake.subs.length = 0;
   fake.failVersion = false;
 });
