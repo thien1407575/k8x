@@ -23,9 +23,10 @@
 use std::sync::Arc;
 
 use k8x_core::echo::not_connected_message;
+use k8x_kube::port_forward::{PortForwardTarget, resolve_service_target};
 use k8x_kube::port_forward_session::{
     KubePortForwardConnector, PortForwardEvent, PortForwardInfo, PortForwardOwner, PortForwardSink,
-    PortForwardStartRequest,
+    PortForwardStartRequest, ServiceOrigin, ServicePortForwardRequest,
 };
 use tauri::Manager as _;
 
@@ -106,6 +107,87 @@ pub async fn port_forward_start(
         remote_port = info.remote_port,
         live = manager.len(),
         "port forward started"
+    );
+    Ok(info)
+}
+
+/// CS-25: start forwarding `127.0.0.1:<localPort>` (0 = any free port) to a
+/// ready pod behind a Service port. The pod is resolved once at start (no
+/// re-pick). Same ownership, caps, events and re-check as [`port_forward_start`].
+///
+/// # Errors
+/// [`IpcError::Invalid`] (validation, "No ready endpoints", non-TCP / undeclared
+/// port, ExternalName / no selector, cap, local port unavailable),
+/// [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (sanitized).
+#[tauri::command]
+#[specta::specta]
+pub async fn service_port_forward_start(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    request: ServicePortForwardRequest,
+    on_event: tauri::ipc::Channel<PortForwardEvent>,
+) -> Result<PortForwardInfo, IpcError> {
+    request.validate().map_err(IpcError::from)?;
+
+    let conn = state
+        .connections
+        .lock()
+        .await
+        .get(&request.cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: not_connected_message(&request.cluster_id),
+        })?;
+
+    let resolved = resolve_service_target(conn.client(), &request)
+        .await
+        .map_err(IpcError::from)?;
+    let target = PortForwardTarget::new(&request.namespace, &resolved.pod, resolved.pod_port)
+        .map_err(IpcError::from)?;
+
+    let window_label = window.label().to_owned();
+    let manager = Arc::clone(&state.port_forwards);
+    let connector = Arc::new(KubePortForwardConnector::new(Arc::clone(&conn)));
+    let owner = PortForwardOwner {
+        window_label: window_label.clone(),
+        cluster_id: request.cluster_id.clone(),
+    };
+    let sink: PortForwardSink = Box::new(move |event| {
+        let _ = on_event.send(event);
+    });
+    let origin = ServiceOrigin {
+        service: request.service.clone(),
+        service_port: request.service_port,
+    };
+
+    let info = manager
+        .start_service(connector, owner, target, request.local_port, origin, sink)
+        .await
+        .map_err(IpcError::from)?;
+
+    // Same stale-connection re-check as the pod path (CS-10b M1 pattern).
+    let still_current = state
+        .connections
+        .lock()
+        .await
+        .get(&request.cluster_id)
+        .is_some_and(|current| Arc::ptr_eq(current, &conn));
+    if !still_current {
+        let _ = manager.stop(&window_label, &info.forward_id).await;
+        return Err(IpcError::Invalid {
+            message: "port forward was closed while connecting — reconnect the cluster and retry".to_owned(),
+        });
+    }
+
+    tracing::debug!(
+        forward_id = %info.forward_id,
+        window = %window_label,
+        cluster = %request.cluster_id,
+        local_port = info.local_port,
+        remote_port = info.remote_port,
+        service_port = request.service_port,
+        live = manager.len(),
+        "service port forward started"
     );
     Ok(info)
 }
