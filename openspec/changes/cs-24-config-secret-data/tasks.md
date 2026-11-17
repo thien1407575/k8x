@@ -107,7 +107,7 @@ See `design.md` (EVD-cs-24-1..4). Manual GUI evidence deferred until the first d
 
 | Slice | Status |
 |---|---|
-| 24-0 | design proposed; red tests at kickoff |
+| 24-0 | in progress: pure parts green; command blocked on k8x-kube GET helper (see notes) |
 | 24-1 | design proposed; red tests at kickoff |
 | 24-2 | blocked on 24-0 + 24-1 |
 | 24-3 | blocked on 24-2 |
@@ -135,3 +135,30 @@ See `design.md` (EVD-cs-24-1..4). Manual GUI evidence deferred until the first d
 14. Wireframe byte sizes aligned to the mockup values.
 15. Per-value Copy for ConfigMap APPROVED (spec scenario "ConfigMap value copy", feature B30); Secret Copy rules unchanged.
 16. C6 (independent reveal state per place, per-key timer) and C7 (`optional` + NotFound -> "optional, not found") accepted as assumed.
+
+## 24-0 implementation notes (Opus, 2026-11-17)
+
+Done in this slice (pure parts, green):
+- [x] Red tests `crates/k8x-core/tests/secret_reveal_leak.rs` (marker absent from DTO `Debug`, audit text, `IpcError`; binary/tooLarge; Secret-only target + key rule, no echo; outcome tokens; 30/min/window throttle; source guard on `tracing` fields in `secret_reveal.rs`).
+- [x] `crates/k8x-core/src/redact.rs` (additive): `SECRET_REVEAL_MAX_BYTES` (64 KiB), `SECRET_REVEAL_THROTTLE_{LIMIT,WINDOW}` (30 / 60 s), `MAX_SECRET_KEY_LEN`, `is_valid_secret_key`, `RevealOutcome` (+ `Failed` for transport/auth/other, additive to the design list), `SecretAuditRecord` (adds `window` and `byte_len`; escaped + 253-char-bounded text fields; `Display` = one audit line), `RevealThrottle` (pure sliding window, injected `Instant`, prunes every expired bucket on each call).
+- [x] `crates/k8x-app/src/secret_reveal.rs` (new): `SecretValue` (redacting `Debug`, `#[serde(transparent)]`, no `Display`/`Clone`), `SecretReveal` DTO, `classify_secret_bytes`, `validate_reveal_target`, process-wide throttle (`LazyLock<Mutex<RevealThrottle>>`, poison fails closed), `throttled_error` (`K8s{429,"RevealThrottled"}`), `audit_secret_reveal`.
+- [x] `crates/k8x-app/src/lib.rs`: `pub mod secret_reveal;` only.
+
+Decisions recorded:
+- **Audit sink (OQ-24-8):** `tracing` target `k8x::audit`. `k8x-store` is not a dependency of k8x-app, so no store audit is wired. k8x-core has no `tracing` dependency, so `redact.rs` holds the pure record/formatter and the emitting call `audit_secret_reveal` lives in `crates/k8x-app/src/secret_reveal.rs` (deviation from the design signature location). Fields: window, cluster, namespace, name, key, outcome, byte_len; no value, no hash.
+- **Base64 (OQ-24-9):** no base64 crate. The GET body is decoded with `k8s_openapi::ByteString` (`data: BTreeMap<String, ByteString>` in a narrow private wire struct without `Debug`), which yields decoded bytes; k8x-app and k8x-kube already depend on k8s-openapi. No new dependency.
+- **Throttle reset:** no close-hook reset — `lifecycle.rs`/`state.rs` are outside the 24-0 files. A dead label's bucket expires within 60 s and is pruned on the next call from any window. `RevealThrottle::forget` exists for a later hook.
+- **Text values** are returned unsanitized (exact bytes for Copy); the UI renders them as text only.
+
+### 24-0 scope blocker (needs architect decision)
+
+The `#[tauri::command] secret_reveal` cannot be written inside the allowed files:
+- `k8x_kube::discovery::fetch_capped` is `pub(crate)`; no public k8x-kube fn returns Secret values (`view_manifest`/`view_object` mask them by design).
+- k8x-app has no `kube` dependency and k8x-kube re-exports nothing of it, so `Api<Secret>` or a raw request cannot be named from k8x-app. Adding `kube` means editing `crates/k8x-app/Cargo.toml` (Zone A, not allowed) and would add a new uncapped exception.
+- A hand-rolled request would break the 03-security rule "raw API GETs only through `fetch_capped`".
+
+Proposed fix (needs the allowed list extended): new `crates/k8x-kube/src/secret_reveal.rs` + `pub mod secret_reveal;` in `crates/k8x-kube/src/lib.rs`, one fn
+`pub async fn read_secret_key(conn: &ClusterConnection, namespace: &str, name: &str, key: &str) -> Result<Option<Vec<u8>>, K8xError>`
+— one `fetch_capped` GET of `/api/v1/namespaces/{ns}/secrets` `Get(name)`, cap 4 MiB (a 1 MiB Secret is ~1.33 MiB of base64 plus metadata), 10 s timeout, error via `map_kube_error` (no `Status.message`), over-cap ⇒ static `response too large`, narrow decode keeping only `key` (other values skipped with `IgnoredAny` via a key-seeded visitor, or a `BTreeMap<String, ByteString>` dropped at once), `Ok(None)` = key absent (⇒ k8s 404). Plus k8x-kube tests for it.
+
+Pending after the blocker is lifted (same slice): the command (`window: tauri::WebviewWindow`; validate → `resolve_cluster` → throttle → connection lookup → `read_secret_key` → `classify_secret_bytes` → `window_is_bound` re-check → audit on every return path), registration in `lib.rs`, `"secret_reveal"` in `RESOLVED` of `crates/k8x-core/tests/window_f1_guard.rs` (23 → 24 names), command-level source-guard tests (audit on every path, resolve before lookup), `just gen-types`, `ui/src/lib/commands/registry.ts` `secret.reveal` (`agentAllowed:false`) + its test.

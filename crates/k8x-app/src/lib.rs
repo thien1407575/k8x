@@ -24,6 +24,7 @@ pub mod mutation;
 pub mod object_view;
 pub mod pod_exec;
 pub mod port_forward;
+pub mod secret_reveal;
 pub mod settings;
 pub mod state;
 pub mod terminal;
