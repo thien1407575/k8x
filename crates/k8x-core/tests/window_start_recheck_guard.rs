@@ -287,3 +287,18 @@ fn rebind_disconnect_stopping_local_terminals_is_documented() {
         "lifecycle.rs: document that a rebind/disconnect also stops the window's local terminals (review-23-2b NIT-3)"
     );
 }
+
+/// review-23-2c MEDIUM (Opus fix): start paths do not take pending_connects,
+/// so the close must sweep sessions again AFTER release_window (unbind, then
+/// stop) — otherwise a start racing the close survives on a shared cluster.
+#[test]
+fn on_window_closed_sweeps_sessions_again_after_the_release() {
+    let code = app_file("lifecycle.rs");
+    let f = fn_text(&code, "on_window_closed");
+    let r = idx(&f, "release_window(", "on_window_closed");
+    let after = &f[r..];
+    assert!(
+        after.contains("stop_window_sessions("),
+        "on_window_closed must call stop_window_sessions again after release_window"
+    );
+}

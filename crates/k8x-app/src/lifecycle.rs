@@ -101,17 +101,25 @@ pub async fn on_window_closed(app: &tauri::AppHandle, label: &str, kind: CloseKi
     /* Hook contract (guard-pinned): async fn on_window_closed(app, label, kind)
     takes pending_connects ONCE (CS-23-2c LOW-1), then runs
     stop_window_connects_locked -> stop_window_sessions -> release_window ->
+    stop_window_sessions (again, review-23-2c MEDIUM) ->
     disconnect_orphaned_locked, in that order and unconditionally — every
     step executes even for an unknown label or a poisoned registry lock
     (review-23-1 (d)). Holding the lock throughout makes the close atomic
     against a concurrent cluster_connect commit: no connect can bind a
     cluster this close is about to orphan, and no start can pass its
-    binding re-check after the release. */
+    binding re-check after the release; the post-release sweep stops any
+    start that registered before it. */
     let state = app.state::<AppState>();
     let mut pending = state.pending_connects.lock().await;
     crate::connect::stop_window_connects_locked(&mut pending, label);
     stop_window_sessions(app, label).await;
     let released = crate::window::release_window(&state, label, kind);
+    // Second, idempotent sweep AFTER the release (review-23-2c MEDIUM): start
+    // paths do not take pending_connects, so a start that registered between
+    // the first sweep and the release passed its binding re-check; once the
+    // window is unbound no later start can pass, and this sweep stops any
+    // that slipped in. Unbind-then-stop, like cluster_disconnect.
+    stop_window_sessions(app, label).await;
     if let Some(cluster) = released.orphaned_cluster() {
         disconnect_orphaned_locked(&state, cluster).await;
     }
