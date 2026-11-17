@@ -8,6 +8,7 @@
 //! runs against the loopback fake API server (`tests/support`). The Kiri e2e is
 //! 25-3 (`service_port_forward_e2e.rs`), not here.
 
+#[allow(dead_code)] // shared fake API server; this suite uses a subset of its helpers
 mod support;
 
 use std::sync::Arc;
