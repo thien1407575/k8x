@@ -69,6 +69,197 @@ pub fn redact_secret_object(value: &serde_json::Value) -> serde_json::Value {
     out
 }
 
+// ---------------------------------------------------------------------------
+// CS-24-0: per-key Secret reveal — audit record, outcome, throttle (pure).
+// The decoded value never enters this module: nothing here can hold it.
+// ---------------------------------------------------------------------------
+
+/// Largest decoded Secret value returned as text by `secret_reveal`
+/// (OQ-24-7); larger ⇒ `tooLarge` with the length only.
+pub const SECRET_REVEAL_MAX_BYTES: usize = 64 * 1024;
+
+/// Reveals allowed per window within [`SECRET_REVEAL_THROTTLE_WINDOW`] (OQ-24-11).
+pub const SECRET_REVEAL_THROTTLE_LIMIT: usize = 30;
+
+/// Sliding window of the reveal throttle.
+pub const SECRET_REVEAL_THROTTLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Longest Secret/ConfigMap data key (Kubernetes `IsConfigMapKey`).
+pub const MAX_SECRET_KEY_LEN: usize = 253;
+
+/// Longest input kept per audit text field (before escaping).
+const MAX_AUDIT_FIELD_CHARS: usize = 253;
+
+/// Kubernetes data-key rule: 1..=253 chars of `[-._a-zA-Z0-9]`, not `.`,
+/// `..` or starting with `..`.
+#[must_use]
+pub fn is_valid_secret_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_SECRET_KEY_LEN
+        && key != "."
+        && !key.starts_with("..")
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+}
+
+/// Result class of one reveal attempt, as written to the audit record.
+/// `Failed` covers transport/auth/other API errors (additive to the design's
+/// list so those attempts are not misreported as `Invalid`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevealOutcome {
+    Revealed,
+    Binary,
+    TooLarge,
+    NotFound,
+    Forbidden,
+    Invalid,
+    Throttled,
+    Failed,
+}
+
+impl RevealOutcome {
+    /// Stable lower-camel token for audit output.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Revealed => "revealed",
+            Self::Binary => "binary",
+            Self::TooLarge => "tooLarge",
+            Self::NotFound => "notFound",
+            Self::Forbidden => "forbidden",
+            Self::Invalid => "invalid",
+            Self::Throttled => "throttled",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// Classify an API error by its HTTP status (403/404; everything else `Failed`).
+    #[must_use]
+    pub fn from_http_status(code: u16) -> Self {
+        match code {
+            403 => Self::Forbidden,
+            404 => Self::NotFound,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// One value-free audit record per reveal attempt. There is no field that
+/// could carry the value or anything derived from it (no hash); `byte_len` is
+/// the decoded length, known only once the key was read (`None` otherwise).
+/// Text fields are escaped and bounded when rendered (they may be untrusted
+/// IPC input on the `Invalid` path).
+#[derive(Debug, Clone, Copy)]
+pub struct SecretAuditRecord<'a> {
+    pub window: &'a str,
+    pub cluster: &'a str,
+    pub namespace: &'a str,
+    pub name: &'a str,
+    pub key: &'a str,
+    pub outcome: RevealOutcome,
+    pub byte_len: Option<u32>,
+}
+
+impl SecretAuditRecord<'_> {
+    /// `[window, cluster, namespace, name, key]`, each escaped to printable
+    /// ASCII (`char::escape_default`) after keeping at most 253 input chars.
+    #[must_use]
+    pub fn fields(&self) -> [String; 5] {
+        [
+            audit_text(self.window),
+            audit_text(self.cluster),
+            audit_text(self.namespace),
+            audit_text(self.name),
+            audit_text(self.key),
+        ]
+    }
+}
+
+impl std::fmt::Display for SecretAuditRecord<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [window, cluster, namespace, name, key] = self.fields();
+        write!(
+            f,
+            "secret_reveal window=\"{window}\" cluster=\"{cluster}\" namespace=\"{namespace}\" \
+             name=\"{name}\" key=\"{key}\" outcome={}",
+            self.outcome.as_str()
+        )?;
+        match self.byte_len {
+            Some(n) => write!(f, " bytes={n}"),
+            None => f.write_str(" bytes=-"),
+        }
+    }
+}
+
+/// Escaped, bounded rendering of one audit text field.
+fn audit_text(s: &str) -> String {
+    s.chars()
+        .take(MAX_AUDIT_FIELD_CHARS)
+        .flat_map(char::escape_default)
+        .collect()
+}
+
+/// Sliding-window reveal throttle keyed by window label (pure; the caller
+/// injects `now`). Throttled attempts are not recorded, so a refused caller
+/// is free again exactly one window after its oldest accepted reveal. Every
+/// call prunes all expired buckets, so labels of closed windows do not
+/// accumulate.
+#[derive(Debug)]
+pub struct RevealThrottle {
+    limit: usize,
+    window: std::time::Duration,
+    buckets: std::collections::HashMap<String, std::collections::VecDeque<std::time::Instant>>,
+}
+
+impl RevealThrottle {
+    #[must_use]
+    pub fn new(limit: usize, window: std::time::Duration) -> Self {
+        Self {
+            limit,
+            window,
+            buckets: std::collections::HashMap::new(),
+        }
+    }
+
+    /// Record one reveal for `label` at `now` if under the limit; `false` = throttled.
+    pub fn try_acquire(&mut self, label: &str, now: std::time::Instant) -> bool {
+        let window = self.window;
+        let live = |t: &std::time::Instant| now.saturating_duration_since(*t) < window;
+        self.buckets.retain(|_, hits| {
+            while hits.front().is_some_and(|t| !live(t)) {
+                hits.pop_front();
+            }
+            !hits.is_empty()
+        });
+        if self.limit == 0 {
+            return false;
+        }
+        let hits = self.buckets.entry(label.to_owned()).or_default();
+        if hits.len() >= self.limit {
+            return false;
+        }
+        hits.push_back(now);
+        true
+    }
+
+    /// Drop the bucket of a closed window.
+    pub fn forget(&mut self, label: &str) {
+        self.buckets.remove(label);
+    }
+
+    /// Number of labels with live hits.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.buckets.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.buckets.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
