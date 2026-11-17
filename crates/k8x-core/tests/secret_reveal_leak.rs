@@ -368,6 +368,8 @@ fn tracing_in_secret_reveal_uses_only_value_free_fields() {
                     "key",
                     "outcome",
                     "byte_len",
+                    // R-24-0-c: count of throttled refusals not audited one by one
+                    "suppressed",
                     "target"
                 ]
                 .contains(&field.as_str()),

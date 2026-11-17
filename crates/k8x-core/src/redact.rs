@@ -260,10 +260,98 @@ impl RevealThrottle {
     }
 }
 
+/// Bounds the audit volume of a throttled window (R-24-0-c): at most one
+/// `throttled` audit line per label per `period`; the refusals in between
+/// are counted and reported on the next emitted line. Entries idle for
+/// more than two periods are pruned (an unreported count is then dropped —
+/// the volume bound wins over completeness).
+#[derive(Debug)]
+pub struct ThrottleAuditGate {
+    period: std::time::Duration,
+    /// label ⇒ (last emitted line, refusals suppressed since then)
+    entries: std::collections::HashMap<String, (std::time::Instant, u64)>,
+}
+
+impl ThrottleAuditGate {
+    #[must_use]
+    pub fn new(period: std::time::Duration) -> Self {
+        Self {
+            period,
+            entries: std::collections::HashMap::new(),
+        }
+    }
+
+    /// One throttled refusal for `label` at `now`. `Some(suppressed)` ⇒ emit
+    /// one audit line now, reporting `suppressed` earlier silent refusals;
+    /// `None` ⇒ stay silent (counted).
+    pub fn on_throttled(&mut self, label: &str, now: std::time::Instant) -> Option<u64> {
+        let keep = self.period.saturating_mul(2);
+        self.entries
+            .retain(|_, (last, _)| now.saturating_duration_since(*last) < keep);
+        let period = self.period;
+        match self.entries.get_mut(label) {
+            Some((last, suppressed)) if now.saturating_duration_since(*last) < period => {
+                *suppressed = suppressed.saturating_add(1);
+                None
+            }
+            Some((last, suppressed)) => {
+                let reported = *suppressed;
+                *last = now;
+                *suppressed = 0;
+                Some(reported)
+            }
+            None => {
+                self.entries.insert(label.to_owned(), (now, 0));
+                Some(0)
+            }
+        }
+    }
+
+    /// Number of tracked labels.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn throttle_audit_gate_emits_once_per_period_and_counts_the_rest() {
+        let mut gate = ThrottleAuditGate::new(Duration::from_secs(60));
+        let t0 = Instant::now();
+        assert_eq!(gate.on_throttled("main", t0), Some(0));
+        for i in 1..=5 {
+            assert_eq!(gate.on_throttled("main", t0 + Duration::from_secs(i)), None);
+        }
+        // another window is independent
+        assert_eq!(gate.on_throttled("w2", t0 + Duration::from_secs(1)), Some(0));
+        // next period: one line reporting the 5 silent refusals
+        assert_eq!(gate.on_throttled("main", t0 + Duration::from_secs(60)), Some(5));
+        assert_eq!(gate.on_throttled("main", t0 + Duration::from_secs(61)), None);
+        assert_eq!(gate.len(), 2);
+    }
+
+    #[test]
+    fn throttle_audit_gate_prunes_idle_labels() {
+        let mut gate = ThrottleAuditGate::new(Duration::from_secs(60));
+        let t0 = Instant::now();
+        for label in ["a", "b", "c"] {
+            assert_eq!(gate.on_throttled(label, t0), Some(0));
+        }
+        assert_eq!(gate.on_throttled("d", t0 + Duration::from_secs(120)), Some(0));
+        assert_eq!(gate.len(), 1);
+        assert!(!gate.is_empty());
+    }
 
     #[test]
     fn detects_sensitive_keys_case_insensitively() {

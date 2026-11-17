@@ -1,39 +1,48 @@
 //! Per-key Secret reveal (CS-24-0, treated as Zone A — Opus writes, Fable
-//! reviews; openspec/changes/cs-24-config-secret-data/design.md).
+//! reviews; openspec/changes/cs-24-config-secret-data/design.md, rulings
+//! R-24-0-a..d in its tasks.md).
 //!
 //! The ONLY path by which a Secret value leaves the backend: one key per
 //! call, every attempt audited (value-free), `agentAllowed:false`, never
 //! reachable from MCP/agents (DECISIONS #33/#34/#44).
 //!
-//! Rules:
-//! - static validation first (Secret-only `ResourceRef`, key rule) ⇒ 0 requests;
-//! - then `window::resolve_cluster` (CS-23 F1), then the per-window throttle,
-//!   then the connection lookup; only the resolved cluster id is used;
-//! - the decoded value lives only in [`SecretValue`] (redacting `Debug`, no
-//!   `Display`) and in the serialized IPC response; it never reaches
-//!   `tracing`, the audit record or an [`IpcError`];
-//! - a typed `Secret` is never held (its derived `Debug` prints `data`);
-//! - audit sink: `tracing` target `k8x::audit` (`k8x-store` audit is not
-//!   wired into k8x-app — OQ-24-8), fields from
-//!   [`k8x_core::redact::SecretAuditRecord`] only.
+//! Order of `secret_reveal` (R-24-0-c):
+//! 1. per-window throttle FIRST — every attempt takes a slot, valid or not,
+//!    so a hostile renderer cannot flood the audit sink with unthrottled
+//!    `invalid` records; a throttled window gets at most one `throttled`
+//!    audit line per period, the rest are counted (`suppressed`);
+//! 2. static validation (`clusterId`, Secret-only `ResourceRef`, key rule)
+//!    ⇒ zero requests;
+//! 3. `window::resolve_cluster` (CS-23 F1) before any lookup; from here on
+//!    only the resolved id is used;
+//! 4. connection lookup (never auto-connect), ONE capped GET
+//!    (`k8x_kube::secret_reveal::read_secret_key`), classification;
+//! 5. `window_is_bound` re-check before the value is returned;
+//! 6. exactly one audit record per attempt (except suppressed throttled ones).
 //!
-//! STATUS: the `#[tauri::command] secret_reveal` and its capped Secret GET
-//! are pending — `discovery::fetch_capped` is `pub(crate)` in k8x-kube and
-//! k8x-app has no `kube` dependency, so the GET needs a k8x-kube helper
-//! outside the 24-0 allowed files (see tasks.md "24-0 scope blocker").
+//! The decoded value lives only in `SecretBytes` / [`SecretValue`] (redacting
+//! `Debug`, no `Display`) and in the serialized IPC response; it never
+//! reaches `tracing`, the audit record or an [`IpcError`]. A typed `Secret`
+//! is never held (its derived `Debug` prints `data`). Audit sink: `tracing`
+//! target `k8x::audit` (`k8x-store` audit is not wired into k8x-app —
+//! OQ-24-8), fields from [`k8x_core::redact::SecretAuditRecord`] only.
 
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
+use k8x_core::echo::not_connected_message;
 use k8x_core::redact::{
     RevealOutcome, RevealThrottle, SECRET_REVEAL_MAX_BYTES, SECRET_REVEAL_THROTTLE_LIMIT,
-    SECRET_REVEAL_THROTTLE_WINDOW, SecretAuditRecord, is_valid_secret_key,
+    SECRET_REVEAL_THROTTLE_WINDOW, SecretAuditRecord, ThrottleAuditGate, is_valid_secret_key,
 };
-use k8x_kube::manifest::ResourceRef;
+use k8x_kube::client::ClusterConnection;
+use k8x_kube::manifest::{MAX_CLUSTER_ID_CHARS, ResourceRef};
+use k8x_kube::secret_reveal::{SECRET_REVEAL_TIMEOUT, read_secret_key};
 use serde::Serialize;
 use specta::Type;
 
 use crate::ipc_error::IpcError;
+use crate::state::AppState;
 
 /// A decoded UTF-8 Secret value. Serializes as a plain string (IPC response
 /// only); `Debug` never prints it; no `Display`, no `Clone`.
@@ -131,27 +140,152 @@ pub fn validate_reveal_target(target: &ResourceRef, key: &str) -> Result<(), Ipc
     Ok(())
 }
 
-/// Process-wide reveal throttle keyed by window label (OQ-24-11). Lives here
-/// rather than in `AppState` because `state.rs` is outside the 24-0 files;
-/// expired buckets are pruned on every call (no close-hook reset).
-static THROTTLE: LazyLock<Mutex<RevealThrottle>> = LazyLock::new(|| {
-    Mutex::new(RevealThrottle::new(
-        SECRET_REVEAL_THROTTLE_LIMIT,
-        SECRET_REVEAL_THROTTLE_WINDOW,
-    ))
+/// Reveal one key of one Secret of this window's cluster.
+///
+/// # Errors
+/// [`IpcError::K8s`] `429 RevealThrottled` (throttle), [`IpcError::Invalid`]
+/// (validation, foreign cluster claim, window rebound mid-call),
+/// [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] 403 /
+/// 404 (object or key) / too large / timeout — static hints only.
+#[tauri::command]
+#[specta::specta]
+pub async fn secret_reveal(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    cluster_id: String,
+    target: ResourceRef,
+    key: String,
+) -> Result<SecretReveal, IpcError> {
+    let label = window.label().to_owned();
+    let namespace = target.namespace.as_deref().unwrap_or_default();
+
+    // 1. Throttle FIRST (R-24-0-c): every attempt takes a slot.
+    if let SlotDecision::Throttled { audit } = take_reveal_slot(&label) {
+        if let Some(suppressed) = audit {
+            audit_secret_reveal(
+                &SecretAuditRecord {
+                    window: &label,
+                    cluster: &cluster_id,
+                    namespace,
+                    name: &target.name,
+                    key: &key,
+                    outcome: RevealOutcome::Throttled,
+                    byte_len: None,
+                },
+                Some(suppressed),
+            );
+        }
+        return Err(throttled_error());
+    }
+
+    // 2-5. The audit names the claimed cluster until it is resolved.
+    let mut audit_cluster = cluster_id.clone();
+    let result = async {
+        validate_reveal_request(&cluster_id, &target, &key)?;
+        // CS-23 F1: the binding is the authority; the client id is only a
+        // claim. From here on only the resolved id is used.
+        let resolved = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
+        audit_cluster.clone_from(&resolved);
+        read_and_classify(&state, &label, &resolved, &target, &key).await
+    }
+    .await;
+
+    // 6. Exactly one value-free audit record for this attempt.
+    let (outcome, byte_len) = match &result {
+        Ok(reveal) => (reveal.outcome(), Some(reveal.byte_len())),
+        Err(err) => (outcome_of_error(err), None),
+    };
+    audit_secret_reveal(
+        &SecretAuditRecord {
+            window: &label,
+            cluster: &audit_cluster,
+            namespace,
+            name: &target.name,
+            key: &key,
+            outcome,
+            byte_len,
+        },
+        None,
+    );
+    result
+}
+
+/// Step 2 of [`secret_reveal`]: static checks, zero requests.
+fn validate_reveal_request(cluster_id: &str, target: &ResourceRef, key: &str) -> Result<(), IpcError> {
+    if cluster_id.trim().is_empty() || cluster_id.chars().count() > MAX_CLUSTER_ID_CHARS {
+        return Err(invalid(
+            "`clusterId` must be non-blank and at most 253 characters",
+        ));
+    }
+    validate_reveal_target(target, key)
+}
+
+/// Steps 4-5 of [`secret_reveal`], on the RESOLVED cluster id only.
+async fn read_and_classify(
+    state: &tauri::State<'_, AppState>,
+    label: &str,
+    cluster_id: &str,
+    target: &ResourceRef,
+    key: &str,
+) -> Result<SecretReveal, IpcError> {
+    let conn = connected(state, cluster_id).await?;
+    let namespace = target
+        .namespace
+        .as_deref()
+        .ok_or_else(|| invalid("`target.namespace` is required — Secrets are namespaced"))?;
+    let bytes = read_secret_key(&conn, namespace, &target.name, key, SECRET_REVEAL_TIMEOUT)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(key_not_found)?;
+    let revealed = classify_secret_bytes(bytes.into_bytes());
+
+    // Defence in depth (CS-23-2c MEDIUM-1): never hand a value to a window
+    // that was rebound or unbound while the GET was in flight.
+    if !crate::window::window_is_bound(state, label, cluster_id) {
+        drop(revealed);
+        return Err(invalid("this window's cluster changed while revealing — retry"));
+    }
+    Ok(revealed)
+}
+
+/// Outcome of the throttle step.
+enum SlotDecision {
+    Allowed,
+    /// `audit`: `Some(suppressed)` ⇒ write one `throttled` line now.
+    Throttled {
+        audit: Option<u64>,
+    },
+}
+
+/// Throttle + audit gate, one lock (OQ-24-11, R-24-0-c). Lives here rather
+/// than in `AppState` because `state.rs` is outside the 24-0 files; expired
+/// entries are pruned on every call (no close-hook reset — R-24-0-d).
+struct RevealLimiter {
+    throttle: RevealThrottle,
+    gate: ThrottleAuditGate,
+}
+
+static LIMITER: LazyLock<Mutex<RevealLimiter>> = LazyLock::new(|| {
+    Mutex::new(RevealLimiter {
+        throttle: RevealThrottle::new(SECRET_REVEAL_THROTTLE_LIMIT, SECRET_REVEAL_THROTTLE_WINDOW),
+        gate: ThrottleAuditGate::new(SECRET_REVEAL_THROTTLE_WINDOW),
+    })
 });
 
 /// Take one reveal slot for `window_label`. A poisoned lock fails closed
-/// (treated as throttled).
-///
-/// # Errors
-/// [`throttled_error`] when the window used its 30 reveals in the last minute.
-pub fn acquire_reveal_slot(window_label: &str) -> Result<(), IpcError> {
-    let allowed = THROTTLE
-        .lock()
-        .map(|mut t| t.try_acquire(window_label, Instant::now()))
-        .unwrap_or(false);
-    if allowed { Ok(()) } else { Err(throttled_error()) }
+/// (throttled, and audited).
+fn take_reveal_slot(window_label: &str) -> SlotDecision {
+    let now = Instant::now();
+    let Ok(mut limiter) = LIMITER.lock() else {
+        return SlotDecision::Throttled { audit: Some(0) };
+    };
+    if limiter.throttle.try_acquire(window_label, now) {
+        SlotDecision::Allowed
+    } else {
+        SlotDecision::Throttled {
+            audit: limiter.gate.on_throttled(window_label, now),
+        }
+    }
 }
 
 /// Distinct throttle error (UI copy keys on the reason token, not on 429).
@@ -166,8 +300,9 @@ pub fn throttled_error() -> IpcError {
 
 /// Write the value-free audit record of one attempt (sink: `tracing`
 /// target `k8x::audit`). Text fields are escaped and bounded by
-/// [`SecretAuditRecord::fields`].
-pub fn audit_secret_reveal(rec: &SecretAuditRecord<'_>) {
+/// [`SecretAuditRecord::fields`]; `suppressed` (throttled lines only) counts
+/// the refusals not audited one by one since the previous throttled line.
+pub fn audit_secret_reveal(rec: &SecretAuditRecord<'_>, suppressed: Option<u64>) {
     let [window, cluster, namespace, name, key] = rec.fields();
     tracing::info!(
         target: "k8x::audit",
@@ -178,8 +313,43 @@ pub fn audit_secret_reveal(rec: &SecretAuditRecord<'_>) {
         key = %key,
         outcome = rec.outcome.as_str(),
         byte_len = rec.byte_len,
+        suppressed = suppressed,
         "secret reveal"
     );
+}
+
+/// Audit class of a failed attempt.
+fn outcome_of_error(err: &IpcError) -> RevealOutcome {
+    match err {
+        IpcError::Invalid { .. } => RevealOutcome::Invalid,
+        IpcError::K8s { code, .. } => RevealOutcome::from_http_status(*code),
+        _ => RevealOutcome::Failed,
+    }
+}
+
+/// The Secret exists but has no such key (same row copy as a missing object).
+fn key_not_found() -> IpcError {
+    IpcError::K8s {
+        code: 404,
+        reason: "NotFound".to_owned(),
+        hint: "the Secret has no such key — refresh the panel and retry".to_owned(),
+    }
+}
+
+/// Clone the connection `Arc` and release the lock before any network call.
+async fn connected(
+    state: &tauri::State<'_, AppState>,
+    cluster_id: &str,
+) -> Result<Arc<ClusterConnection>, IpcError> {
+    state
+        .connections
+        .lock()
+        .await
+        .get(cluster_id)
+        .cloned()
+        .ok_or_else(|| IpcError::NotFound {
+            message: not_connected_message(cluster_id),
+        })
 }
 
 fn invalid(message: &str) -> IpcError {

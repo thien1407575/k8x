@@ -347,6 +347,16 @@ export const commands = {
 	 */
 	resourceObjectEvents: (clusterId: string, target: ResourceRef_Deserialize) => typedError<ResourceEvents_Serialize, IpcError>(__TAURI_INVOKE("resource_object_events", { clusterId, target })),
 	/**
+	 *  Reveal one key of one Secret of this window's cluster.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::K8s`] `429 RevealThrottled` (throttle), [`IpcError::Invalid`]
+	 *  (validation, foreign cluster claim, window rebound mid-call),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] 403 /
+	 *  404 (object or key) / too large / timeout — static hints only.
+	 */
+	secretReveal: (clusterId: string, target: ResourceRef_Deserialize, key: string) => typedError<SecretReveal, IpcError>(__TAURI_INVOKE("secret_reveal", { clusterId, target, key })),
+	/**
 	 *  RBAC preflight (SelfSubjectAccessReview per applicable action).
 	 * 
 	 *  # Errors
@@ -2014,6 +2024,21 @@ export type ResourceTablePage_Serialize = {
 	truncatedRows: boolean,
 	truncatedColumns: boolean,
 };
+
+/**  Result of one reveal (wire: camelCase, tag `type`). */
+export type SecretReveal = 
+/**  UTF-8 value, decoded server side, ≤ [`SECRET_REVEAL_MAX_BYTES`]. */
+{ type: "text"; value: SecretValue; byteLen: number } | 
+/**  Not UTF-8: length only, never the bytes. */
+{ type: "binary"; byteLen: number } | 
+/**  Over [`SECRET_REVEAL_MAX_BYTES`]: length only. */
+{ type: "tooLarge"; byteLen: number };
+
+/**
+ *  A decoded UTF-8 Secret value. Serializes as a plain string (IPC response
+ *  only); `Debug` never prints it; no `Display`, no `Clone`.
+ */
+export type SecretValue = string;
 
 /**  Sanitized API server version — the ONLY shape that leaves this module. */
 export type ServerVersion = {

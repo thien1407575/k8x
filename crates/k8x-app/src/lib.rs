@@ -106,6 +106,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             manifest::resource_manifest_apply,
             object_view::resource_object_view,
             object_view::resource_object_events,
+            secret_reveal::secret_reveal,
             mutation::resource_mutation_access,
             mutation::resource_mutation_prepare,
             mutation::resource_mutation_execute,
