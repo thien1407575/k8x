@@ -107,7 +107,7 @@ See `design.md` (EVD-cs-24-1..4). Manual GUI evidence deferred until the first d
 
 | Slice | Status |
 |---|---|
-| 24-0 | in progress: pure parts green; command blocked on k8x-kube GET helper (see notes) |
+| 24-0 | code done (command + k8x-kube helper + tests); awaiting Fable security review; `secret.reveal` registry descriptor blocked (see notes) |
 | 24-1 | design proposed; red tests at kickoff |
 | 24-2 | blocked on 24-0 + 24-1 |
 | 24-3 | blocked on 24-2 |
@@ -150,15 +150,22 @@ Decisions recorded:
 - **Throttle reset:** no close-hook reset — `lifecycle.rs`/`state.rs` are outside the 24-0 files. A dead label's bucket expires within 60 s and is pruned on the next call from any window. `RevealThrottle::forget` exists for a later hook.
 - **Text values** are returned unsanitized (exact bytes for Copy); the UI renders them as text only.
 
-### 24-0 scope blocker (needs architect decision)
+### 24-0 scope blocker — RESOLVED by architect rulings R-24-0-a..d
 
-The `#[tauri::command] secret_reveal` cannot be written inside the allowed files:
-- `k8x_kube::discovery::fetch_capped` is `pub(crate)`; no public k8x-kube fn returns Secret values (`view_manifest`/`view_object` mask them by design).
-- k8x-app has no `kube` dependency and k8x-kube re-exports nothing of it, so `Api<Secret>` or a raw request cannot be named from k8x-app. Adding `kube` means editing `crates/k8x-app/Cargo.toml` (Zone A, not allowed) and would add a new uncapped exception.
-- A hand-rolled request would break the 03-security rule "raw API GETs only through `fetch_capped`".
+Rulings (architect, 2026-11-17 — each **provisional, maintainer ratifies per CS**):
+- **R-24-0-a (provisional, maintainer ratifies per CS) — allowed files extended:** new `crates/k8x-kube/src/secret_reveal.rs`; the `pub mod secret_reveal;` line in `crates/k8x-kube/src/lib.rs`; new `crates/k8x-kube/tests/secret_reveal.rs` (may reuse `tests/support`); `crates/k8x-core/tests/window_f1_guard.rs` (additive `RESOLVED` entry + count in the comment); `ui/src/lib/bindings.ts` (generated); `ui/src/lib/commands/registry.ts` + `registry.secretReveal.test.ts`. `read_secret_key`: one `fetch_capped` GET, 10 s timeout, errors via `map_kube_error` (never `Status.message`), decode only `data[key]` via `ByteString`, `Ok(None)` for a missing key (⇒ not found), parse into a minimal private struct holding only `data: Option<BTreeMap<String, ByteString>>` without `Debug`, other entries dropped early.
+- **R-24-0-b (provisional, maintainer ratifies per CS):** GET body cap 2 MiB (`SECRET_REVEAL_RESPONSE_MAX_BYTES`); the 64 KiB per-key `tooLarge` cap stays.
+- **R-24-0-c (provisional, maintainer ratifies per CS):** throttle BEFORE validation — every attempt counts, including invalid ones; exactly one audit record per attempt; once a window is throttled, at most one `throttled` audit line per window per period carrying a count of suppressed ones (fallback "audit every throttled call" allowed if stated).
+- **R-24-0-d (provisional, maintainer ratifies per CS):** the throttle does not reset when a window closes (buckets expire after 60 s and are pruned); a close-hook reset is a follow-up for CS-H2.
 
-Proposed fix (needs the allowed list extended): new `crates/k8x-kube/src/secret_reveal.rs` + `pub mod secret_reveal;` in `crates/k8x-kube/src/lib.rs`, one fn
-`pub async fn read_secret_key(conn: &ClusterConnection, namespace: &str, name: &str, key: &str) -> Result<Option<Vec<u8>>, K8xError>`
-— one `fetch_capped` GET of `/api/v1/namespaces/{ns}/secrets` `Get(name)`, cap 4 MiB (a 1 MiB Secret is ~1.33 MiB of base64 plus metadata), 10 s timeout, error via `map_kube_error` (no `Status.message`), over-cap ⇒ static `response too large`, narrow decode keeping only `key` (other values skipped with `IgnoredAny` via a key-seeded visitor, or a `BTreeMap<String, ByteString>` dropped at once), `Ok(None)` = key absent (⇒ k8s 404). Plus k8x-kube tests for it.
+Done after the rulings:
+- [x] `crates/k8x-kube/src/secret_reveal.rs`: `read_secret_key(conn, ns, name, key, timeout) -> Result<Option<SecretBytes>, K8xError>`; `SECRET_REVEAL_RESPONSE_MAX_BYTES` (2 MiB), `SECRET_REVEAL_TIMEOUT` (10 s); validation first (0 requests); over-cap ⇒ static `response too large`; unreadable body / bad base64 ⇒ static `invalid response`; hang ⇒ `timeout`. The value is returned in `SecretBytes` (redacting `Debug`, no `Display`/`Clone`) rather than a bare `Vec<u8>`.
+- [x] `crates/k8x-kube/tests/secret_reveal.rs` (fake API, 9 tests): text, binary, > 64 KiB still read whole, missing key / missing `data` ⇒ `None`, 403/404 static without the server message, unreadable body + bad base64 never echoed, 2 MiB cap (≈1 MiB passes, over cap refused), invalid names/key ⇒ 0 requests, hanging server times out. Marker never in error `Debug`/`Display` or `SecretBytes` `Debug`.
+- [x] `#[tauri::command] secret_reveal(window, state, cluster_id, target, key)` in `crates/k8x-app/src/secret_reveal.rs` — separate args as in design.md / OQ-24-6 (not a request struct), matching the other resource commands. Order: throttle → validation (clusterId, Secret-only target, key rule) → `window::resolve_cluster` (only the resolved id after) → connection lookup (never auto-connect) → `read_secret_key` → `classify_secret_bytes` → `window_is_bound` re-check (value dropped if the window was rebound) → one audit record.
+- [x] R-24-0-c choice: the **gate** (not the fallback). `ThrottleAuditGate` (pure, `redact.rs`) emits one `throttled` audit line per window per 60 s with `suppressed = N` (refusals since the previous throttled line); idle labels pruned after 2 periods. Throttle + gate share one process-wide lock; a poisoned lock fails closed (throttled + audited). Throttled attempts do not extend the sliding window (existing test `throttled_attempts_do_not_extend_the_window`); they are counted by the gate instead.
+- [x] Audit field allowlist in `secret_reveal_leak.rs` gained `suppressed` (additive, R-24-0-c count; not a value-bearing field).
+- [x] Registration in `crates/k8x-app/src/lib.rs`; `"secret_reveal"` in `RESOLVED` of `window_f1_guard.rs` (23 → 24 names) — the F1 guard checks `WebviewWindow` in the signature and `resolve_cluster(` before any lookup in the command body.
+- [x] `just gen-types`: `commands.secretReveal(clusterId, target, key)`, `SecretReveal`, `SecretValue` added to `bindings.ts` (content-only diff, LF).
 
-Pending after the blocker is lifted (same slice): the command (`window: tauri::WebviewWindow`; validate → `resolve_cluster` → throttle → connection lookup → `read_secret_key` → `classify_secret_bytes` → `window_is_bound` re-check → audit on every return path), registration in `lib.rs`, `"secret_reveal"` in `RESOLVED` of `crates/k8x-core/tests/window_f1_guard.rs` (23 → 24 names), command-level source-guard tests (audit on every path, resolve before lookup), `just gen-types`, `ui/src/lib/commands/registry.ts` `secret.reveal` (`agentAllowed:false`) + its test.
+Blocked — needs planner (frozen tests):
+- [ ] `secret.reveal` registry descriptor (`agentAllowed:false`). `ui/src/lib/commands/registry.test.ts` asserts every id matches `/^(workbench|view|resource|table)\./`, and `newWindow.test.ts` / `registry.goto.test.ts` / `registry.sidebar.test.ts` pin the command count (29, `newWindow` last). Adding `secret.reveal` breaks those acceptance tests. Options for the planner: rename the id into an allowed domain (e.g. `resource.revealSecretKey`) or update the frozen tests in a planner-owned commit. Not added in 24-0; the IPC command itself has no MCP/agent exposure either way.
