@@ -123,7 +123,7 @@ pub async fn resource_manifest_dry_run(
             ..
         } => tracing::debug!(
             ticket_id = %ticket_id,
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             resource = %target.resource,
             namespace = target.namespace.as_deref().unwrap_or(""),
@@ -134,7 +134,7 @@ pub async fn resource_manifest_dry_run(
             "manifest dry-run ready"
         ),
         DryRunOutcome::Conflict { conflicts } => tracing::debug!(
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             resource = %target.resource,
             name = %target.name,
@@ -142,7 +142,7 @@ pub async fn resource_manifest_dry_run(
             "manifest dry-run conflict"
         ),
         DryRunOutcome::Invalid { causes } => tracing::debug!(
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             resource = %target.resource,
             name = %target.name,
@@ -179,21 +179,21 @@ pub async fn resource_manifest_apply(
     match &outcome {
         ApplyOutcome::Applied { .. } => tracing::debug!(
             ticket_id = %request.ticket_id,
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             tickets = state.manifests.len(),
             "manifest applied"
         ),
         ApplyOutcome::Conflict { conflicts } => tracing::debug!(
             ticket_id = %request.ticket_id,
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             conflicts = conflicts.len(),
             "manifest apply conflict"
         ),
         ApplyOutcome::Invalid { causes } => tracing::debug!(
             ticket_id = %request.ticket_id,
-            cluster = %request.cluster_id,
+            cluster = %cluster_id,
             window = %window.label(),
             causes = causes.len(),
             "manifest apply invalid"

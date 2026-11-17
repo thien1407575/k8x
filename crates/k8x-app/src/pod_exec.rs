@@ -116,7 +116,7 @@ pub async fn pod_exec_open(
     tracing::debug!(
         session_id = %session_id,
         window = %window_label,
-        cluster = %request.cluster_id,
+        cluster = %cluster_id,
         live = manager.len(),
         "pod exec session opened"
     );

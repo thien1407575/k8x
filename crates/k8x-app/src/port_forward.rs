@@ -105,7 +105,7 @@ pub async fn port_forward_start(
     tracing::debug!(
         forward_id = %info.forward_id,
         window = %window_label,
-        cluster = %request.cluster_id,
+        cluster = %cluster_id,
         local_port = info.local_port,
         remote_port = info.remote_port,
         live = manager.len(),

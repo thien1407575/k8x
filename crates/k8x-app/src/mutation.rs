@@ -127,7 +127,7 @@ pub async fn resource_mutation_prepare(
     let target = &request.target;
     tracing::debug!(
         confirm_id = %plan.confirm_id,
-        cluster = %request.cluster_id,
+        cluster = %cluster_id,
         window = %window.label(),
         group = %target.group,
         version = %target.version,
@@ -167,7 +167,7 @@ pub async fn resource_mutation_execute(
         .map_err(IpcError::from)?;
     tracing::debug!(
         confirm_id = %request.confirm_id,
-        cluster = %request.cluster_id,
+        cluster = %cluster_id,
         window = %window.label(),
         namespace = %done.namespace,
         name = %done.name,
