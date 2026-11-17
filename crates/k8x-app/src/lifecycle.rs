@@ -20,8 +20,13 @@ use crate::state::AppState;
 /// Stop every session owned by `window_label` across ALL registries (watch,
 /// log, terminal, pod exec, port forward, manifest ticket, mutation confirm).
 /// NOT pending connects: a rebind must not cancel the window's in-flight
-/// connect (only close/reload does, via `stop_window_connects` first).
+/// connect (only close/reload does, via `stop_window_connects_locked` first).
 /// Idempotent; safe for an unknown label.
+///
+/// NIT-3 (review-23-2b): a rebind/disconnect stops the window's
+/// local terminals too. Local PTYs are window-scoped, not cluster-scoped —
+/// there is no per-cluster terminal session to keep; this is accepted and
+/// the UI shows a closed tab.
 pub async fn stop_window_sessions(app: &tauri::AppHandle, label: &str) {
     crate::watch::stop_window_watches(app, label).await;
     crate::logs::stop_window_logs(app, label).await;
@@ -59,6 +64,10 @@ pub async fn teardown_connection(state: &AppState, cluster: &str) {
 /// under `pending_connects` that no window bound it again meanwhile (a
 /// concurrent `cluster_connect` commit), then tear down. The lock is held
 /// across the teardown and released only AFTER the sessions are stopped.
+///
+/// Self-locking variant, kept unchanged (guard-pinned by
+/// `window_lifecycle_guard.rs`). `on_window_closed` already holds the lock
+/// for the whole close and uses [`disconnect_orphaned_locked`] instead.
 pub async fn disconnect_orphaned(state: &AppState, cluster: &str) {
     let pending = state.pending_connects.lock().await;
     if crate::window::cluster_is_bound(state, cluster) {
@@ -67,6 +76,18 @@ pub async fn disconnect_orphaned(state: &AppState, cluster: &str) {
     }
     teardown_connection(state, cluster).await;
     drop(pending);
+}
+
+/// [`disconnect_orphaned`] for a caller that ALREADY holds the
+/// `pending_connects` guard (CS-23-2c LOW-1): re-check `cluster_is_bound`
+/// then tear down, without re-taking (deadlock) or releasing the lock
+/// mid-close. The caller drops the guard only after this completes.
+pub async fn disconnect_orphaned_locked(state: &AppState, cluster: &str) {
+    if crate::window::cluster_is_bound(state, cluster) {
+        // Bound again meanwhile: keep the connection and every session.
+        return;
+    }
+    teardown_connection(state, cluster).await;
 }
 
 /// A window was destroyed or its webview reloaded: stop its pending connects
@@ -78,15 +99,21 @@ pub async fn disconnect_orphaned(state: &AppState, cluster: &str) {
 /// `Released::default()` in those cases, so no teardown is licensed.
 pub async fn on_window_closed(app: &tauri::AppHandle, label: &str, kind: CloseKind) {
     /* Hook contract (guard-pinned): async fn on_window_closed(app, label, kind)
-    runs stop_window_connects -> stop_window_sessions -> release_window ->
-    disconnect_orphaned, in that order and unconditionally — every step
-    executes even for an unknown label or a poisoned registry lock
-    (review-23-1 (d)). */
-    crate::connect::stop_window_connects(app, label).await;
-    stop_window_sessions(app, label).await;
+    takes pending_connects ONCE (CS-23-2c LOW-1), then runs
+    stop_window_connects_locked -> stop_window_sessions -> release_window ->
+    disconnect_orphaned_locked, in that order and unconditionally — every
+    step executes even for an unknown label or a poisoned registry lock
+    (review-23-1 (d)). Holding the lock throughout makes the close atomic
+    against a concurrent cluster_connect commit: no connect can bind a
+    cluster this close is about to orphan, and no start can pass its
+    binding re-check after the release. */
     let state = app.state::<AppState>();
+    let mut pending = state.pending_connects.lock().await;
+    crate::connect::stop_window_connects_locked(&mut pending, label);
+    stop_window_sessions(app, label).await;
     let released = crate::window::release_window(&state, label, kind);
     if let Some(cluster) = released.orphaned_cluster() {
-        disconnect_orphaned(&state, cluster).await;
+        disconnect_orphaned_locked(&state, cluster).await;
     }
+    drop(pending);
 }

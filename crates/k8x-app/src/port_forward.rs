@@ -87,14 +87,17 @@ pub async fn port_forward_start(
         .map_err(IpcError::from)?;
 
     // Defence in depth (T2/T7): the cluster may have been disconnected or
-    // replaced during the preflight. Never keep a forward on a stale
-    // connection (CS-10b M1 pattern).
+    // replaced during the preflight, or the window rebound/unbound (CS-23-2c
+    // MEDIUM-1). Never keep a forward on a stale connection or a dead
+    // binding; the forward is already registered, so stop it on failure
+    // (OQ-2c-3, CS-10b M1 pattern).
     let still_current = state
         .connections
         .lock()
         .await
         .get(&cluster_id)
-        .is_some_and(|current| Arc::ptr_eq(current, &conn));
+        .is_some_and(|current| Arc::ptr_eq(current, &conn))
+        && crate::window::window_is_bound(&state, &window_label, &cluster_id);
     if !still_current {
         let _ = manager.stop(&window_label, &info.forward_id).await;
         return Err(IpcError::Invalid {

@@ -137,9 +137,15 @@ pub fn run() {
                 use tauri::Manager as _;
                 let app = webview.app_handle().clone();
                 let label = webview.label().to_owned();
-                tauri::async_runtime::spawn(async move {
-                    lifecycle::on_window_closed(&app, &label, k8x_core::window::CloseKind::Reload).await;
-                });
+                // CS-23-2c LOW-2: the FIRST page load of a window is not a
+                // reload — keep a pre-bound binding (23-3 new-window flow).
+                // Every later Started event is a reload: fail-closed teardown.
+                let reload = window::note_page_load_started(&app.state::<AppState>(), &label);
+                if reload {
+                    tauri::async_runtime::spawn(async move {
+                        lifecycle::on_window_closed(&app, &label, k8x_core::window::CloseKind::Reload).await;
+                    });
+                }
             }
         })
         .on_window_event(|window, event| {

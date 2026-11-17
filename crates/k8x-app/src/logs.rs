@@ -299,9 +299,10 @@ pub async fn logs_start(
     let pump = tauri::async_runtime::spawn(run_pump(pump_ctx, pump_io));
 
     // Reserve the session id under the logs lock: re-check the connection is
-    // still the same Arc (disconnect/reconnect cannot orphan a session),
-    // enforce the per-window cap, then insert (per-cluster cap). Lock order:
-    // logs → connections (never nested with watches).
+    // still the same Arc AND this window is still bound to the cluster
+    // (CS-23-2c MEDIUM-1 — disconnect/reconnect/rebind cannot orphan a
+    // session), enforce the per-window cap, then insert (per-cluster cap).
+    // Lock order: logs → connections (never nested with watches).
     let conn_check = Arc::clone(&conn);
     let inserted = {
         let mut reg = state.logs.lock().await;
@@ -310,7 +311,8 @@ pub async fn logs_start(
             .lock()
             .await
             .get(&cluster_id)
-            .is_some_and(|c| Arc::ptr_eq(c, &conn_check));
+            .is_some_and(|c| Arc::ptr_eq(c, &conn_check))
+            && crate::window::window_is_bound(&state, &window_label, &cluster_id);
         if !still_connected {
             reader.abort();
             pump.abort();

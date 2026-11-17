@@ -163,6 +163,10 @@ pub fn is_valid_window_label(label: &str) -> bool {
 struct WindowEntry {
     label: String,
     cluster: Option<String>,
+    /// A page load has already started for this window (CS-23-2c LOW-2):
+    /// the FIRST `Started` is the initial load (keep a pre-bound binding),
+    /// every later one is a reload (fail-closed teardown).
+    loaded: bool,
 }
 
 /// Registry of windows and their cluster bindings, in registration order.
@@ -205,6 +209,7 @@ impl WindowManager {
         self.windows.push(WindowEntry {
             label: MAIN_WINDOW_LABEL.to_owned(),
             cluster: None,
+            loaded: false,
         });
         Ok(())
     }
@@ -222,6 +227,7 @@ impl WindowManager {
         self.windows.push(WindowEntry {
             label: label.clone(),
             cluster: None,
+            loaded: false,
         });
         Ok(label)
     }
@@ -362,9 +368,9 @@ impl WindowManager {
     /// another cluster -> `false` (fail closed).
     #[must_use]
     pub fn is_bound_to(&self, window: &str, cluster: &str) -> bool {
-        // 23-2c STUB: implementer replaces (red until then).
-        let _ = (window, cluster);
-        false
+        // `cluster_of` is `None` for an unknown OR unbound window, so this is
+        // exactly: registered AND bound to `cluster` (fail closed otherwise).
+        self.cluster_of(window) == Some(cluster)
     }
 
     /// A webview page load started for `window` (CS-23-2c LOW-2). Returns
@@ -374,9 +380,13 @@ impl WindowManager {
     /// window bound before its page loaded, e.g. the 23-3 new-window flow).
     /// Unknown label -> `true` (fail closed: teardown of nothing is a no-op).
     pub fn page_load_started(&mut self, window: &str) -> bool {
-        // 23-2c STUB: implementer replaces (red until then).
-        let _ = window;
-        true
+        let Some(idx) = self.index_of(window) else {
+            // Unknown label: fail closed as a reload (teardown of nothing).
+            return true;
+        };
+        // First load: mark loaded, report `false` (not a reload). Every later
+        // load reports the previous `true` — a reload.
+        std::mem::replace(&mut self.windows[idx].loaded, true)
     }
 
     /// Window destroyed / webview reloaded: release its binding. `Destroyed`
