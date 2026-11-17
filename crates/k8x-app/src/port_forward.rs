@@ -136,14 +136,19 @@ pub async fn service_port_forward_start(
 ) -> Result<PortForwardInfo, IpcError> {
     request.validate().map_err(IpcError::from)?;
 
+    // CS-23 F1 (review CS-25-1 HIGH): resolve the claim against this window's
+    // binding BEFORE any connection lookup or Service read; every later use
+    // (lookup, owner, re-check, tracing) takes the resolved id.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+
     let conn = state
         .connections
         .lock()
         .await
-        .get(&request.cluster_id)
+        .get(&cluster_id)
         .cloned()
         .ok_or_else(|| IpcError::NotFound {
-            message: not_connected_message(&request.cluster_id),
+            message: not_connected_message(&cluster_id),
         })?;
 
     let resolved = resolve_service_target(conn.client(), &request)
@@ -157,7 +162,7 @@ pub async fn service_port_forward_start(
     let connector = Arc::new(KubePortForwardConnector::new(Arc::clone(&conn)));
     let owner = PortForwardOwner {
         window_label: window_label.clone(),
-        cluster_id: request.cluster_id.clone(),
+        cluster_id: cluster_id.clone(),
     };
     let sink: PortForwardSink = Box::new(move |event| {
         let _ = on_event.send(event);
@@ -172,13 +177,15 @@ pub async fn service_port_forward_start(
         .await
         .map_err(IpcError::from)?;
 
-    // Same stale-connection re-check as the pod path (CS-10b M1 pattern).
+    // Same re-check as the pod path: stale connection (CS-10b M1) or a
+    // window rebound/unbound during resolve + preflight (CS-23-2c MEDIUM-1).
     let still_current = state
         .connections
         .lock()
         .await
-        .get(&request.cluster_id)
-        .is_some_and(|current| Arc::ptr_eq(current, &conn));
+        .get(&cluster_id)
+        .is_some_and(|current| Arc::ptr_eq(current, &conn))
+        && crate::window::window_is_bound(&state, &window_label, &cluster_id);
     if !still_current {
         let _ = manager.stop(&window_label, &info.forward_id).await;
         return Err(IpcError::Invalid {
@@ -189,7 +196,7 @@ pub async fn service_port_forward_start(
     tracing::debug!(
         forward_id = %info.forward_id,
         window = %window_label,
-        cluster = %request.cluster_id,
+        cluster = %cluster_id,
         local_port = info.local_port,
         remote_port = info.remote_port,
         service_port = request.service_port,
