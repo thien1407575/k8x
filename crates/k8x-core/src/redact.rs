@@ -176,6 +176,42 @@ impl SecretAuditRecord<'_> {
     }
 }
 
+impl SecretAuditRecord<'_> {
+    /// One value-free JSON line (no trailing newline) for the durable audit
+    /// file (R-24-0-f). `unix_ms` is injected by the caller; `suppressed`
+    /// counts throttled refusals not written one by one. Text fields are the
+    /// escaped, bounded [`Self::fields`].
+    #[must_use]
+    pub fn json_line(&self, unix_ms: u64, suppressed: Option<u64>) -> String {
+        let [window, cluster, namespace, name, key] = self.fields();
+        serde_json::json!({
+            "ts": unix_ms,
+            "event": "secret_reveal",
+            "window": window,
+            "cluster": cluster,
+            "namespace": namespace,
+            "name": name,
+            "key": key,
+            "outcome": self.outcome.as_str(),
+            "byteLen": self.byte_len,
+            "suppressed": suppressed,
+        })
+        .to_string()
+    }
+}
+
+/// Size cap of the durable reveal audit file; on overflow it is rotated to
+/// one `.1` file (R-24-0-f).
+pub const SECRET_AUDIT_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// `true` when appending `line_len` bytes (plus the newline) to a file of
+/// `current_len` bytes would pass [`SECRET_AUDIT_MAX_BYTES`].
+#[must_use]
+pub fn secret_audit_needs_rotation(current_len: u64, line_len: usize) -> bool {
+    let add = u64::try_from(line_len).unwrap_or(u64::MAX).saturating_add(1);
+    current_len > 0 && current_len.saturating_add(add) > SECRET_AUDIT_MAX_BYTES
+}
+
 impl std::fmt::Display for SecretAuditRecord<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let [window, cluster, namespace, name, key] = self.fields();
@@ -341,11 +377,110 @@ impl ThrottleAuditGate {
     }
 }
 
+/// Outcome of the throttle step of one reveal attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotDecision {
+    /// `pending`: refusals of the window's last throttling episode not yet
+    /// reported; written on this attempt's audit record.
+    Allowed { pending: Option<u64> },
+    /// `audit`: `Some(suppressed)` ⇒ write one `throttled` line now;
+    /// `None` ⇒ silent (counted).
+    Throttled { audit: Option<u64> },
+}
+
+/// Per-window reveal throttle + audit gate (R-24-0-c), pure: the caller
+/// owns the lock and injects `now`.
+#[derive(Debug)]
+pub struct RevealLimiter {
+    throttle: RevealThrottle,
+    gate: ThrottleAuditGate,
+}
+
+impl RevealLimiter {
+    /// `limit` reveals per label per `window`; the gate period is `window`.
+    #[must_use]
+    pub fn new(limit: usize, window: std::time::Duration) -> Self {
+        Self {
+            throttle: RevealThrottle::new(limit, window),
+            gate: ThrottleAuditGate::new(window),
+        }
+    }
+
+    /// Take one slot for `label`. Also returns the idle gate entries whose
+    /// unreported count must be written now as summary lines.
+    pub fn take(&mut self, label: &str, now: std::time::Instant) -> (SlotDecision, Vec<(String, u64)>) {
+        let flushed = self.gate.prune(now);
+        let decision = if self.throttle.try_acquire(label, now) {
+            SlotDecision::Allowed {
+                pending: self.gate.on_allowed(label),
+            }
+        } else {
+            SlotDecision::Throttled {
+                audit: self.gate.on_throttled(label, now),
+            }
+        };
+        (decision, flushed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn audit_json_line_is_one_value_free_line() {
+        let rec = SecretAuditRecord {
+            window: "main",
+            cluster: "kind-a",
+            namespace: "ns",
+            name: "db\n{\"x\":1}",
+            key: "password",
+            outcome: RevealOutcome::Revealed,
+            byte_len: Some(12),
+        };
+        let line = rec.json_line(1_700_000_000_000, Some(3));
+        assert!(!line.contains('\n'), "{line}");
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+        assert_eq!(v["event"], "secret_reveal");
+        assert_eq!(v["ts"], 1_700_000_000_000_u64);
+        assert_eq!(v["window"], "main");
+        assert_eq!(v["cluster"], "kind-a");
+        assert_eq!(v["key"], "password");
+        assert_eq!(v["outcome"], "revealed");
+        assert_eq!(v["byteLen"], 12);
+        assert_eq!(v["suppressed"], 3);
+        let keys: Vec<&String> = v.as_object().map(|o| o.keys().collect()).unwrap_or_default();
+        assert_eq!(keys.len(), 10, "{keys:?}");
+        assert!(v.get("value").is_none() && v.get("data").is_none());
+    }
+
+    #[test]
+    fn audit_json_line_nulls_absent_numbers() {
+        let rec = SecretAuditRecord {
+            window: "w",
+            cluster: "",
+            namespace: "",
+            name: "",
+            key: "",
+            outcome: RevealOutcome::Throttled,
+            byte_len: None,
+        };
+        let v: serde_json::Value = serde_json::from_str(&rec.json_line(0, None)).unwrap_or_default();
+        assert!(v["byteLen"].is_null() && v["suppressed"].is_null());
+        assert_eq!(v["cluster"], "");
+    }
+
+    #[test]
+    fn audit_rotation_triggers_only_past_the_cap() {
+        assert!(!secret_audit_needs_rotation(0, 10_000_000));
+        assert!(!secret_audit_needs_rotation(10, 100));
+        let max = SECRET_AUDIT_MAX_BYTES;
+        assert!(!secret_audit_needs_rotation(max - 101, 100));
+        assert!(secret_audit_needs_rotation(max - 100, 100));
+        assert!(secret_audit_needs_rotation(max, 1));
+    }
 
     #[test]
     fn throttle_audit_gate_emits_once_per_period_and_counts_the_rest() {

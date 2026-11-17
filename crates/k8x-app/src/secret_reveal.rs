@@ -29,13 +29,13 @@
 //! target `k8x::audit` (`k8x-store` audit is not wired into k8x-app —
 //! OQ-24-8), fields from [`k8x_core::redact::SecretAuditRecord`] only.
 
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
 
 use k8x_core::echo::not_connected_message;
 use k8x_core::redact::{
-    RevealOutcome, RevealThrottle, SECRET_REVEAL_MAX_BYTES, SECRET_REVEAL_THROTTLE_LIMIT,
-    SECRET_REVEAL_THROTTLE_WINDOW, SecretAuditRecord, ThrottleAuditGate, is_valid_secret_key,
+    RevealLimiter, RevealOutcome, SECRET_REVEAL_MAX_BYTES, SECRET_REVEAL_THROTTLE_LIMIT,
+    SECRET_REVEAL_THROTTLE_WINDOW, SecretAuditRecord, SlotDecision, is_valid_secret_key,
 };
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::manifest::{MAX_CLUSTER_ID_CHARS, ResourceRef};
@@ -133,7 +133,10 @@ pub fn validate_reveal_target(target: &ResourceRef, key: &str) -> Result<(), Ipc
     if target.namespace.is_none() {
         return Err(invalid("`target.namespace` is required — Secrets are namespaced"));
     }
-    target.validate().map_err(IpcError::from)?;
+    // Static message: the k8x-kube validator text may quote the input.
+    target
+        .validate()
+        .map_err(|_| invalid("invalid `target`: namespace and name must be valid Kubernetes object names"))?;
     if !is_valid_secret_key(key) {
         return Err(invalid(
             "invalid `key`: must be 1-253 characters of letters, digits, '-', '_' or '.' (not '.', '..' or starting with '..')",
@@ -173,7 +176,8 @@ pub async fn secret_reveal(
                 audit_secret_reveal(
                     &SecretAuditRecord {
                         window: &label,
-                        cluster: &cluster_id,
+                        // L-6: never record an unresolved (claimed) cluster.
+                        cluster: "",
                         namespace,
                         name: &target.name,
                         key: &key,
@@ -187,8 +191,8 @@ pub async fn secret_reveal(
         }
     };
 
-    // 2-5. The audit names the claimed cluster until it is resolved.
-    let mut audit_cluster = cluster_id.clone();
+    // 2-5. The audit names no cluster until `resolve_cluster` succeeds (L-6).
+    let mut audit_cluster = String::new();
     let result = async {
         validate_reveal_request(&cluster_id, &target, &key)?;
         // CS-23 F1: the binding is the authority; the client id is only a
@@ -248,58 +252,40 @@ async fn read_and_classify(
         .ok_or_else(key_not_found)?;
     let revealed = classify_secret_bytes(bytes.into_bytes());
 
-    // Defence in depth (CS-23-2c MEDIUM-1): never hand a value to a window
-    // that was rebound or unbound while the GET was in flight.
-    if !crate::window::window_is_bound(state, label, cluster_id) {
+    // Defence in depth (CS-23-2c MEDIUM-1, CS-10b M1): never hand a value to
+    // a window that was rebound/unbound, or whose connection was replaced or
+    // removed, while the GET was in flight.
+    let still_current = state
+        .connections
+        .lock()
+        .await
+        .get(cluster_id)
+        .is_some_and(|current| Arc::ptr_eq(current, &conn))
+        && crate::window::window_is_bound(state, label, cluster_id);
+    if !still_current {
         drop(revealed);
         return Err(invalid("this window's cluster changed while revealing — retry"));
     }
     Ok(revealed)
 }
 
-/// Outcome of the throttle step.
-enum SlotDecision {
-    /// `pending`: refusals of the window's last throttling episode not yet
-    /// reported; written on this attempt's audit record.
-    Allowed { pending: Option<u64> },
-    /// `audit`: `Some(suppressed)` ⇒ write one `throttled` line now.
-    Throttled { audit: Option<u64> },
-}
-
-/// Throttle + audit gate, one lock (OQ-24-11, R-24-0-c). Lives here rather
-/// than in `AppState` because `state.rs` is outside the 24-0 files; expired
-/// entries are pruned on every call (no close-hook reset — R-24-0-d).
-struct RevealLimiter {
-    throttle: RevealThrottle,
-    gate: ThrottleAuditGate,
-}
-
+/// Process-wide limiter (pure logic in [`RevealLimiter`]). Lives here
+/// rather than in `AppState` because `state.rs` is outside the 24-0 files;
+/// expired entries are pruned on every call (no close-hook reset — R-24-0-d).
 static LIMITER: LazyLock<Mutex<RevealLimiter>> = LazyLock::new(|| {
-    Mutex::new(RevealLimiter {
-        throttle: RevealThrottle::new(SECRET_REVEAL_THROTTLE_LIMIT, SECRET_REVEAL_THROTTLE_WINDOW),
-        gate: ThrottleAuditGate::new(SECRET_REVEAL_THROTTLE_WINDOW),
-    })
+    Mutex::new(RevealLimiter::new(
+        SECRET_REVEAL_THROTTLE_LIMIT,
+        SECRET_REVEAL_THROTTLE_WINDOW,
+    ))
 });
 
 /// Take one reveal slot for `window_label`; also returns the idle gate
 /// entries whose unreported count must be written now (outside the lock).
-/// A poisoned lock fails closed (throttled, and audited).
+/// A poisoned lock is recovered (L-5): the state is plain counters, and a
+/// panic elsewhere must not disable the throttle or the audit.
 fn take_reveal_slot(window_label: &str) -> (SlotDecision, Vec<(String, u64)>) {
-    let now = Instant::now();
-    let Ok(mut limiter) = LIMITER.lock() else {
-        return (SlotDecision::Throttled { audit: Some(0) }, Vec::new());
-    };
-    let flushed = limiter.gate.prune(now);
-    let decision = if limiter.throttle.try_acquire(window_label, now) {
-        SlotDecision::Allowed {
-            pending: limiter.gate.on_allowed(window_label),
-        }
-    } else {
-        SlotDecision::Throttled {
-            audit: limiter.gate.on_throttled(window_label, now),
-        }
-    };
-    (decision, flushed)
+    let mut limiter = LIMITER.lock().unwrap_or_else(PoisonError::into_inner);
+    limiter.take(window_label, Instant::now())
 }
 
 /// Summary line for a pruned throttled window: only the label and the
@@ -351,8 +337,10 @@ pub fn audit_secret_reveal(rec: &SecretAuditRecord<'_>, suppressed: Option<u64>)
     );
 }
 
-/// Audit class of a failed attempt.
-fn outcome_of_error(err: &IpcError) -> RevealOutcome {
+/// Audit class of a failed attempt: `Invalid` ⇒ `invalid`, k8s 403/404 ⇒
+/// `forbidden`/`notFound`, any other error ⇒ `failed`.
+#[must_use]
+pub fn outcome_of_error(err: &IpcError) -> RevealOutcome {
     match err {
         IpcError::Invalid { .. } => RevealOutcome::Invalid,
         IpcError::K8s { code, .. } => RevealOutcome::from_http_status(*code),
