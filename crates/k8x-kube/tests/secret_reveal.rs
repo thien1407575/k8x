@@ -1,17 +1,17 @@
 //! CS-24-0 — `read_secret_key` against the loopback fake API server
 //! (rulings R-24-0-a/b, openspec/changes/cs-24-config-secret-data/tasks.md).
-//! No cluster needed.
+//! No cluster needed except `e2e_kind_secret_reveal_*` (`K8X_E2E=1`, `just it`).
 
-#[allow(dead_code)] // shared helper `e2e` is unused here
 mod support;
 
 use std::time::Duration;
 
 use k8s_openapi::ByteString;
 use k8x_core::{K8sErrorCode, K8xError};
+use k8x_kube::client::ClusterConnection;
 use k8x_kube::secret_reveal::{SECRET_REVEAL_RESPONSE_MAX_BYTES, read_secret_key};
 use serde_json::{Value, json};
-use support::{Reply, conn_for, fake_api, json_reply, raw_reply, status_reply};
+use support::{Reply, conn_for, e2e, fake_api, json_reply, raw_reply, status_reply};
 
 const MARKER: &str = "K8X-LEAK-MARKER-cs24-kube";
 const T: Duration = Duration::from_secs(5);
@@ -209,4 +209,21 @@ async fn a_hanging_server_times_out() {
     .await
     .expect_err("hang");
     assert_eq!(k8s_parts(&err).1, "timeout");
+}
+
+// e2e on the test cluster (K8X_E2E=1): `just it "-E 'binary(secret_reveal)'"`.
+// Reads only a Secret name that does not exist, so no value is ever fetched.
+#[tokio::test]
+async fn e2e_kind_secret_reveal_missing_secret_is_not_found() {
+    if !e2e() {
+        eprintln!("SKIP: needs K8X_E2E=1 (run via `just it \"-E 'binary(secret_reveal)'\"`)");
+        return;
+    }
+    let conn = ClusterConnection::connect(None)
+        .await
+        .expect("test cluster reachable via KUBECONFIG set by `just it`");
+    let err = read_secret_key(&conn, "default", "k8x-cs24-no-such-secret", "password", T)
+        .await
+        .expect_err("missing Secret");
+    assert_eq!(k8s_parts(&err).0, K8sErrorCode::NotFound);
 }
