@@ -262,9 +262,9 @@ impl RevealThrottle {
 
 /// Bounds the audit volume of a throttled window (R-24-0-c): at most one
 /// `throttled` audit line per label per `period`; the refusals in between
-/// are counted and reported on the next emitted line. Entries idle for
-/// more than two periods are pruned (an unreported count is then dropped —
-/// the volume bound wins over completeness).
+/// are counted and never lost: the count is reported on the next throttled
+/// line, or on the label's next allowed attempt ([`Self::on_allowed`]), or
+/// by [`Self::prune`] when the label has been idle for two periods.
 #[derive(Debug)]
 pub struct ThrottleAuditGate {
     period: std::time::Duration,
@@ -285,9 +285,6 @@ impl ThrottleAuditGate {
     /// one audit line now, reporting `suppressed` earlier silent refusals;
     /// `None` ⇒ stay silent (counted).
     pub fn on_throttled(&mut self, label: &str, now: std::time::Instant) -> Option<u64> {
-        let keep = self.period.saturating_mul(2);
-        self.entries
-            .retain(|_, (last, _)| now.saturating_duration_since(*last) < keep);
         let period = self.period;
         match self.entries.get_mut(label) {
             Some((last, suppressed)) if now.saturating_duration_since(*last) < period => {
@@ -305,6 +302,31 @@ impl ThrottleAuditGate {
                 Some(0)
             }
         }
+    }
+
+    /// `label` was allowed again: its throttling episode ends. Returns the
+    /// refusals not yet reported (`Some(n)`, `n > 0`) so the caller puts
+    /// them on this attempt's audit record.
+    pub fn on_allowed(&mut self, label: &str) -> Option<u64> {
+        self.entries
+            .remove(label)
+            .and_then(|(_, suppressed)| (suppressed > 0).then_some(suppressed))
+    }
+
+    /// Drop labels whose last throttled line is two periods old. Returns
+    /// `(label, n)` for each dropped label with `n > 0` unreported refusals;
+    /// the caller writes one summary line per entry.
+    pub fn prune(&mut self, now: std::time::Instant) -> Vec<(String, u64)> {
+        let keep = self.period.saturating_mul(2);
+        let mut flushed = Vec::new();
+        self.entries.retain(|label, (last, suppressed)| {
+            let live = now.saturating_duration_since(*last) < keep;
+            if !live && *suppressed > 0 {
+                flushed.push((label.clone(), *suppressed));
+            }
+            live
+        });
+        flushed
     }
 
     /// Number of tracked labels.
@@ -348,9 +370,43 @@ mod tests {
         for label in ["a", "b", "c"] {
             assert_eq!(gate.on_throttled(label, t0), Some(0));
         }
+        assert!(gate.prune(t0 + Duration::from_secs(119)).is_empty());
+        assert_eq!(gate.len(), 3);
         assert_eq!(gate.on_throttled("d", t0 + Duration::from_secs(120)), Some(0));
+        // a/b/c had nothing unreported: dropped silently
+        assert!(gate.prune(t0 + Duration::from_secs(120)).is_empty());
         assert_eq!(gate.len(), 1);
         assert!(!gate.is_empty());
+    }
+
+    #[test]
+    fn throttle_audit_gate_never_loses_a_suppressed_count() {
+        let t0 = Instant::now();
+        // burst, then the window is allowed again: the count rides on the
+        // allowed attempt's record
+        let mut gate = ThrottleAuditGate::new(Duration::from_secs(60));
+        assert_eq!(gate.on_throttled("main", t0), Some(0));
+        for i in 1..=969 {
+            assert_eq!(gate.on_throttled("main", t0 + Duration::from_millis(i)), None);
+        }
+        assert_eq!(gate.on_allowed("main"), Some(969));
+        assert_eq!(gate.on_allowed("main"), None, "reported once");
+        assert!(gate.is_empty());
+        // allowed with nothing pending reports nothing
+        assert_eq!(gate.on_allowed("other"), None);
+
+        // burst, then the window goes silent (closed): prune flushes it
+        let mut gate = ThrottleAuditGate::new(Duration::from_secs(60));
+        assert_eq!(gate.on_throttled("gone", t0), Some(0));
+        for i in 1..=7 {
+            assert_eq!(gate.on_throttled("gone", t0 + Duration::from_secs(i)), None);
+        }
+        assert!(gate.prune(t0 + Duration::from_secs(60)).is_empty());
+        assert_eq!(
+            gate.prune(t0 + Duration::from_secs(120)),
+            vec![("gone".to_owned(), 7)]
+        );
+        assert!(gate.is_empty());
     }
 
     #[test]

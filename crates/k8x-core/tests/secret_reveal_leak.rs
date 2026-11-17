@@ -392,3 +392,57 @@ fn secret_reveal_never_derives_debug_on_a_value_holder_or_display() {
         "never hold a typed Secret (its derived Debug prints data)"
     );
 }
+
+/// Body of `pub async fn secret_reveal(` up to its closing `\n}\n`.
+fn command_body(src: &str) -> String {
+    let start = src
+        .find("pub async fn secret_reveal(")
+        .expect("secret_reveal.rs must define the command");
+    let tail = &src[start..];
+    let end = tail.find("\n}\n").map_or(tail.len(), |i| i + 3);
+    tail[..end].to_owned()
+}
+
+/// R-24-0-c: one audit record per attempt. The command has exactly two
+/// exits — the throttled refusal (audited by the gate just before it) and
+/// the final `result` after the audit call — and every fallible step (`?`)
+/// lives inside the one `async { .. }` block whose result is audited.
+#[test]
+fn command_audits_every_attempt_through_a_single_exit() {
+    let body = command_body(&secret_reveal_src());
+    assert_eq!(
+        body.matches("return ").count(),
+        1,
+        "only the throttled refusal may return early:\n{body}"
+    );
+    let throttled = body
+        .find("return Err(throttled_error());")
+        .expect("throttled refusal returns throttled_error()");
+    let first_audit = body.find("audit_secret_reveal(").expect("command audits");
+    assert!(
+        first_audit < throttled,
+        "throttled line is audited before the refusal"
+    );
+    let block = body
+        .find("async {")
+        .expect("fallible steps run in one async block");
+    let block_end = body[block..]
+        .find("\n    .await;")
+        .map(|i| block + i)
+        .expect("the async block is awaited once");
+    let outside = format!("{}{}", &body[..block], &body[block_end..]);
+    assert!(
+        !outside.contains(")?") && !outside.contains("?;"),
+        "no `?` outside the audited block:\n{outside}"
+    );
+    let last_audit = body.rfind("audit_secret_reveal(").expect("final audit");
+    assert!(last_audit > block_end, "final audit follows the reveal block");
+    assert!(
+        body.trim_end().ends_with("result\n}"),
+        "the command returns the audited result last:\n{body}"
+    );
+    assert!(
+        body.find("take_reveal_slot(").expect("throttle") < block,
+        "throttle runs before validation"
+    );
+}
