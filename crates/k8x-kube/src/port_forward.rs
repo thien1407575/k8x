@@ -546,10 +546,14 @@ impl ServiceForwardError {
                 format!("Port {service_port} is not declared on this Service")
             }
             ServiceForwardError::NotTcp { protocol } => {
-                format!(
-                    "Port {service_port} is {}; only TCP can be forwarded",
-                    preview(protocol)
-                )
+                // Token-only (review CS-25-1 LOW): never echo an unknown
+                // server-supplied protocol string.
+                let shown = match protocol.as_str() {
+                    "UDP" => "UDP",
+                    "SCTP" => "SCTP",
+                    _ => "not TCP",
+                };
+                format!("Port {service_port} is {shown}; only TCP can be forwarded")
             }
             ServiceForwardError::NoReadyEndpoints => "No ready endpoints".to_owned(),
         };

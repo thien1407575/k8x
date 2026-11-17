@@ -47,6 +47,7 @@ const RESOLVED: &[&str] = &[
     "logs_start",
     "pod_exec_open",
     "port_forward_start",
+    "service_port_forward_start",
     "terminal_open",
 ];
 
