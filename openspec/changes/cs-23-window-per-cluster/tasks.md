@@ -154,3 +154,9 @@ Integrity-ack pins: `SettingKey::ALL` 3→4, command registry 28→29.
 - OQ-2a-1..4, 6, 7: ACCEPT planner defaults (sync-only `windows` lock helpers in `k8x-app/src/window.rs`; atomic `disconnect_window`; `port_forward_list` owner-only → 23 resolved commands; `resolve_owned` is the single resolve API; verify `resource_unwatch` cross-window NotFound; static `IpcError::Invalid` messages, `InvalidLabel` for bad labels).
 - OQ-2a-5: ACCEPT. The interim shared-cluster reconnect gap (Arc replaced while another window holds sessions) is tolerated only on the CS-23 branch; 23-2b MUST close it (OQ-7 reuse) before CS-23 merges into integration.
 - Guard parser limitation (body = up to first `\n}\n`) accepted; implementer keeps commands rustfmt-formatted and non-nested.
+
+### 23-2b Opus rulings (interactive 060af4bf, 2026-11-17)
+OQ-2b-1..11: all planner defaults ACCEPTED (provisional, maintainer ratifies per CS).
+- OQ-2b-2/4 are the MAJOR-1/2 closure: bind-then-stop and the orphan re-check both happen while `pending_connects` is held; the lock is held across the `stop_cluster_*` awaits. The reviewer must verify that no other lock is held across those awaits.
+- OQ-2b-8 residual watch/log start race: accepted only because the start path resolves under the (released) binding and fails closed; the 23-2b review must confirm it.
+- OQ-2b-11: kind e2e optional; DoD = just check + guard + lint/behaviour tests green.
