@@ -194,6 +194,7 @@ describe("catalog (frozen shape)", () => {
       "resource.scale",
       "resource.restart",
       "workbench.openSettings", // evolved by cs-07 (planner edit, design D9): settings stay user-only
+      "workbench.newWindow", // evolved by cs-23 (23-4f): opening windows is user-only (DECISIONS #34)
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });
