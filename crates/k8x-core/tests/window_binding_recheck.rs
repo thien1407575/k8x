@@ -29,7 +29,7 @@ fn window_is_not_bound_to_another_cluster() {
 
 #[test]
 fn unbound_or_unknown_window_is_bound_to_nothing() {
-    let mut m = manager();
+    let m = manager();
     assert!(!m.is_bound_to("main", "x"), "registered but unbound");
     assert!(!m.is_bound_to("cw-9", "x"), "unknown window");
 }
@@ -107,12 +107,18 @@ fn page_load_tracking_is_per_window() {
     let mut m = manager();
     let label = m.allocate().expect("cw-1");
     assert!(!m.page_load_started("main"));
-    assert!(!m.page_load_started(&label), "cw-1's first load is independent of main");
+    assert!(
+        !m.page_load_started(&label),
+        "cw-1's first load is independent of main"
+    );
     assert!(m.page_load_started("main"));
 }
 
 #[test]
 fn unknown_label_page_load_fails_closed_as_reload() {
     let mut m = manager();
-    assert!(m.page_load_started("cw-9"), "unknown label: run the (no-op) teardown");
+    assert!(
+        m.page_load_started("cw-9"),
+        "unknown label: run the (no-op) teardown"
+    );
 }
