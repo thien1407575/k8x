@@ -15,7 +15,7 @@ error: recipe `check` failed on line 19 with exit code 100
         FAIL [   0.085s] (128/980) k8x-core::packaging capabilities_are_unchanged
         FAIL [   0.193s] (208/980) k8x-core::window_f1_guard f1_command_inventory_is_exact
      Summary [  18.630s] 980 tests run: 978 passed (1 leaky), 2 failed, 0 skipped
-New tests: window_open.rs 25/25 PASS, window_open_guard.rs 13/13 PASS.
+New tests: window_open.rs 23/23 PASS, window_open_guard.rs 13/13 PASS.
 
 == cargo deny check ==
 advisories ok, bans ok, licenses ok, sources ok
