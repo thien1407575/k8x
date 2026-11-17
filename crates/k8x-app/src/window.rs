@@ -13,7 +13,10 @@
 //!   helpers, but the guard is always dropped before any session-registry
 //!   lock or `.await`.
 
-use k8x_core::window::{BindOutcome, CloseKind, Released, WindowError, is_valid_window_label};
+use k8x_core::window::{
+    BindOutcome, CloseKind, OpenPlan, Released, WindowError, is_valid_window_label, window_title,
+};
+use serde::Serialize;
 use tauri::WebviewWindow;
 
 use crate::ipc_error::IpcError;
@@ -180,6 +183,138 @@ pub fn note_page_load_started(state: &AppState, window_label: &str) -> bool {
         return true;
     };
     windows.page_load_started(window_label)
+}
+
+/// Static message at the window cap (feature.md Q1 copy).
+const WINDOW_LIMIT: &str = "Window limit reached (16). Close a window to open another.";
+
+/// Initial size of a Rust-created window (same as `main` in tauri.conf.json).
+const WINDOW_SIZE: (f64, f64) = (1280.0, 800.0);
+const WINDOW_MIN_SIZE: (f64, f64) = (1100.0, 700.0);
+
+/// `window_open` result (CS-23-3). Deliberately carries NO label: labels are
+/// Rust-internal and never handed to a webview (review-23-0 req 2).
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowOpened {
+    pub focused_existing: bool,
+}
+
+/// Open a window for `cluster` or focus the one that already has it
+/// (CS-23-3, OQ-8). `None` opens an empty window.
+///
+/// Async on purpose: building a `WebviewWindow` inside a sync command
+/// deadlocks on Windows. The label comes from [`plan_window_open`] (Rust
+/// allocation, cap enforced) and the URL is fixed to `index.html` — the
+/// cluster never travels in the URL; the new window reads it once through
+/// [`window_take_intent`] and then runs the normal `cluster_connect` flow.
+///
+/// # Errors
+/// [`IpcError::Invalid`] with a static message (invalid cluster, window
+/// limit, poisoned registry, build failure).
+#[tauri::command]
+#[specta::specta]
+pub async fn window_open(app: tauri::AppHandle, cluster: Option<String>) -> Result<WindowOpened, IpcError> {
+    use tauri::Manager as _;
+    let state = app.state::<AppState>();
+    let plan = plan_window_open(&state, cluster.as_deref())?;
+    match plan {
+        OpenPlan::FocusExisting(label) => {
+            // A pending window may not have been built yet (between plan and
+            // build of a concurrent open): nothing to focus, still no new one.
+            if let Some(existing) = app.get_webview_window(&label) {
+                existing.unminimize().map_err(|_| focus_failed())?;
+                existing.show().map_err(|_| focus_failed())?;
+                existing.set_focus().map_err(|_| focus_failed())?;
+            }
+            Ok(WindowOpened {
+                focused_existing: true,
+            })
+        }
+        OpenPlan::Create(label) => {
+            if !is_valid_window_label(&label) {
+                abort_window_open(&state, &label);
+                return Err(invalid("window label is not valid"));
+            }
+            let built =
+                tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::App("index.html".into()))
+                    .title(window_title(cluster.as_deref().unwrap_or("")))
+                    .inner_size(WINDOW_SIZE.0, WINDOW_SIZE.1)
+                    .min_inner_size(WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1)
+                    .resizable(true)
+                    .visible(true)
+                    .build();
+            if built.is_err() {
+                abort_window_open(&state, &label);
+                return Err(invalid("the window could not be created"));
+            }
+            Ok(WindowOpened {
+                focused_existing: false,
+            })
+        }
+    }
+}
+
+/// One-shot: the cluster this window was opened for by [`window_open`], then
+/// cleared. Keyed by the CALLER's own Rust-assigned label (never a client
+/// argument), so a window can only read its own intent. `None` for `main`,
+/// an empty window, or any later call.
+///
+/// # Errors
+/// [`IpcError::Invalid`] with a static message (invalid label, poisoned
+/// registry).
+#[tauri::command]
+#[specta::specta]
+pub async fn window_take_intent(window: tauri::WebviewWindow) -> Result<Option<String>, IpcError> {
+    use tauri::Manager as _;
+    let label = window.label();
+    if !is_valid_window_label(label) {
+        return Err(invalid("window label is not valid"));
+    }
+    let state = window.state::<AppState>();
+    take_window_intent(&state, label)
+}
+
+/// `window_open` decision under ONE `windows` lock: focus target or a new
+/// Rust-allocated label (+ one-shot intent). Sync; never held across await.
+///
+/// # Errors
+/// [`IpcError::Invalid`] — static Q1 copy at the cap, otherwise static.
+pub fn plan_window_open(state: &AppState, cluster: Option<&str>) -> Result<OpenPlan, IpcError> {
+    let mut windows = state.windows.lock().map_err(|_| invalid(LOCK_POISONED))?;
+    windows.plan_open(cluster).map_err(|err| match err {
+        WindowError::TooManyWindows => invalid(WINDOW_LIMIT),
+        WindowError::InvalidCluster => invalid("context is not valid"),
+        other => window_error(other),
+    })
+}
+
+/// Take `window_label`'s one-shot intent (see [`window_take_intent`]).
+///
+/// # Errors
+/// [`IpcError::Invalid`] with a static message when the lock is poisoned.
+pub fn take_window_intent(state: &AppState, window_label: &str) -> Result<Option<String>, IpcError> {
+    let mut windows = state.windows.lock().map_err(|_| invalid(LOCK_POISONED))?;
+    Ok(windows.take_intent(window_label))
+}
+
+/// Roll back a planned window whose build failed (frees the cap slot). A
+/// poisoned lock leaves the slot taken (fail closed: no extra window).
+pub fn abort_window_open(state: &AppState, window_label: &str) {
+    let locked = state.windows.lock().map_err(|_| LOCK_POISONED);
+    if let Ok(mut windows) = locked {
+        windows.abort_open(window_label);
+    }
+}
+
+fn focus_failed() -> IpcError {
+    invalid("the existing window could not be focused")
+}
+
+fn invalid(message: &str) -> IpcError {
+    IpcError::Invalid {
+        message: message.to_owned(),
+    }
 }
 
 /// Static IPC mapping of [`WindowError`] (OQ-2a-7): never echo a cluster id

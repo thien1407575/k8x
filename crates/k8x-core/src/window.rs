@@ -22,6 +22,13 @@ pub const WINDOW_LABEL_PREFIX: &str = "cw-";
 pub const MAX_WINDOWS: usize = 16;
 /// Maximum cluster id length accepted by [`WindowManager::bind`].
 pub const MAX_BOUND_CLUSTER_ID_CHARS: usize = 253;
+/// Maximum window title length in chars (OQ-9), prefix included.
+pub const MAX_WINDOW_TITLE_CHARS: usize = 80;
+
+/// Title parts of every window bound to a context (OQ-9).
+const TITLE_APP: &str = "k8x";
+const TITLE_SEPARATOR: &str = " \u{2014} ";
+const TITLE_ELLIPSIS: char = '\u{2026}';
 
 /// Largest `cw-<n>` number that is still a canonical valid label
 /// (9 decimal digits, no leading zero).
@@ -77,6 +84,18 @@ pub enum CloseKind {
     /// Webview reload: the window stays registered but UNBOUND (fail-closed,
     /// OQ-2); the reloaded UI reconnects.
     Reload,
+}
+
+/// What `window_open` must do (CS-23-3, OQ-8 focus-or-open).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenPlan {
+    /// A window is already bound to (or about to connect to) the cluster:
+    /// unminimize + show + focus it; create nothing.
+    FocusExisting(String),
+    /// A freshly allocated, Rust-owned label to build a window for. Any
+    /// cluster intent is already stored on it (one-shot, see
+    /// [`WindowManager::take_intent`]).
+    Create(String),
 }
 
 /// What `cluster_connect` does about the connection registry (OQ-7).
@@ -167,6 +186,12 @@ struct WindowEntry {
     /// the FIRST `Started` is the initial load (keep a pre-bound binding),
     /// every later one is a reload (fail-closed teardown).
     loaded: bool,
+    /// One-shot cluster intent set by [`WindowManager::plan_open`] for a
+    /// window it created (CS-23-3). Not a binding: the new window reads it
+    /// once via [`WindowManager::take_intent`] and then runs the normal
+    /// `cluster_connect` flow. Dropped with the entry on `Destroyed`, cleared
+    /// on `Reload` (fail-closed: a reload never replays it).
+    intent: Option<String>,
 }
 
 /// Registry of windows and their cluster bindings, in registration order.
@@ -210,6 +235,7 @@ impl WindowManager {
             label: MAIN_WINDOW_LABEL.to_owned(),
             cluster: None,
             loaded: false,
+            intent: None,
         });
         Ok(())
     }
@@ -228,8 +254,57 @@ impl WindowManager {
             label: label.clone(),
             cluster: None,
             loaded: false,
+            intent: None,
         });
         Ok(label)
+    }
+
+    /// `window_open` decision in ONE call under the caller's lock (CS-23-3).
+    ///
+    /// `Some(cluster)`: validate it; when a window is bound to it — or still
+    /// has a pending intent for it, so two quick opens never create two
+    /// windows — return [`OpenPlan::FocusExisting`] (bound windows first,
+    /// registration order). Otherwise allocate a `cw-<n>` label and store
+    /// the intent on it. `None`: always allocate an empty window.
+    ///
+    /// # Errors
+    /// [`WindowError::InvalidCluster`] (nothing allocated),
+    /// [`WindowError::TooManyWindows`] at the cap (focusing still works).
+    pub fn plan_open(&mut self, cluster: Option<&str>) -> Result<OpenPlan, WindowError> {
+        let Some(cluster) = cluster else {
+            return self.allocate().map(OpenPlan::Create);
+        };
+        validate_cluster_id(cluster)?;
+        if let Some(label) = self.window_for_cluster(cluster) {
+            return Ok(OpenPlan::FocusExisting(label));
+        }
+        if let Some(entry) = self.windows.iter().find(|w| w.intent.as_deref() == Some(cluster)) {
+            return Ok(OpenPlan::FocusExisting(entry.label.clone()));
+        }
+        let label = self.allocate()?;
+        // `allocate` just pushed the new entry: it is the last one.
+        if let Some(entry) = self.windows.last_mut() {
+            entry.intent = Some(cluster.to_owned());
+        }
+        Ok(OpenPlan::Create(label))
+    }
+
+    /// Take (and clear) the one-shot intent of `window`. `None` for an
+    /// unknown window, `main`, an empty window, or any later call.
+    pub fn take_intent(&mut self, window: &str) -> Option<String> {
+        let idx = self.index_of(window)?;
+        self.windows[idx].intent.take()
+    }
+
+    /// Roll back an [`OpenPlan::Create`] whose window failed to build: frees
+    /// the cap slot and drops the intent (the label is still never reused).
+    /// `main` is never removed.
+    pub fn abort_open(&mut self, window: &str) {
+        if window == MAIN_WINDOW_LABEL {
+            return;
+        }
+        // A never-built window has no binding: the release report is empty.
+        let _ = self.remove_window(window);
     }
 
     #[must_use]
@@ -398,7 +473,13 @@ impl WindowManager {
             CloseKind::Destroyed => self.remove_window(window),
             // Unknown label: nothing to release (review-23-1 (d) — the
             // caller still stops the window's sessions).
-            CloseKind::Reload => self.unbind(window).unwrap_or_default(),
+            CloseKind::Reload => {
+                // Fail closed: a reload never replays a pending intent.
+                if let Some(idx) = self.index_of(window) {
+                    self.windows[idx].intent = None;
+                }
+                self.unbind(window).unwrap_or_default()
+            }
         }
     }
 
@@ -448,4 +529,32 @@ fn validate_cluster_id(cluster: &str) -> Result<(), WindowError> {
         return Err(WindowError::InvalidCluster);
     }
     Ok(())
+}
+
+/// Window title for a bound context (OQ-9): `k8x — <context>`, at most
+/// [`MAX_WINDOW_TITLE_CHARS`] chars (an ellipsis marks truncation). Control
+/// chars and bidi marks/overrides/isolates are dropped so a context name
+/// cannot spoof the title; an empty result is the plain app name.
+#[must_use]
+pub fn window_title(context: &str) -> String {
+    let clean: String = context.chars().filter(|c| !is_unsafe_title_char(*c)).collect();
+    if clean.is_empty() {
+        return TITLE_APP.to_owned();
+    }
+    let title = format!("{TITLE_APP}{TITLE_SEPARATOR}{clean}");
+    if title.chars().count() <= MAX_WINDOW_TITLE_CHARS {
+        return title;
+    }
+    let mut cut: String = title.chars().take(MAX_WINDOW_TITLE_CHARS - 1).collect();
+    cut.push(TITLE_ELLIPSIS);
+    cut
+}
+
+/// Control chars plus bidi marks, embeddings, overrides and isolates.
+fn is_unsafe_title_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
 }

@@ -397,6 +397,32 @@ export const commands = {
 	 *  As [`config_set`] (no empty error: `[]` = all).
 	 */
 	configReset: (keys: SettingKey[]) => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_reset", { keys })),
+	/**
+	 *  Open a window for `cluster` or focus the one that already has it
+	 *  (CS-23-3, OQ-8). `None` opens an empty window.
+	 * 
+	 *  Async on purpose: building a `WebviewWindow` inside a sync command
+	 *  deadlocks on Windows. The label comes from [`plan_window_open`] (Rust
+	 *  allocation, cap enforced) and the URL is fixed to `index.html` — the
+	 *  cluster never travels in the URL; the new window reads it once through
+	 *  [`window_take_intent`] and then runs the normal `cluster_connect` flow.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (invalid cluster, window
+	 *  limit, poisoned registry, build failure).
+	 */
+	windowOpen: (cluster: string | null) => typedError<WindowOpened, IpcError>(__TAURI_INVOKE("window_open", { cluster })),
+	/**
+	 *  One-shot: the cluster this window was opened for by [`window_open`], then
+	 *  cleared. Keyed by the CALLER's own Rust-assigned label (never a client
+	 *  argument), so a window can only read its own intent. `None` for `main`,
+	 *  an empty window, or any later call.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (invalid label, poisoned
+	 *  registry).
+	 */
+	windowTakeIntent: () => typedError<string | null, IpcError>(__TAURI_INVOKE("window_take_intent")),
 };
 
 /** Events */
@@ -2443,6 +2469,14 @@ export type WatchStatus =
 { state: "failed"; error: IpcError } | 
 /**  Ended by unwatch/disconnect (terminal). */
 { state: "stopped" };
+
+/**
+ *  `window_open` result (CS-23-3). Deliberately carries NO label: labels are
+ *  Rust-internal and never handed to a webview (review-23-0 req 2).
+ */
+export type WindowOpened = {
+	focusedExisting: boolean,
+};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

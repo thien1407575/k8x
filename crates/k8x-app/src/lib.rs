@@ -110,7 +110,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             mutation::resource_mutation_execute,
             settings::config_get,
             settings::config_set,
-            settings::config_reset
+            settings::config_reset,
+            window::window_open,
+            window::window_take_intent
         ])
         .events(collect_events![
             AppReady,
@@ -124,8 +126,18 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
 /// (application boundary — the only place `process::exit` is acceptable).
 pub fn run() {
     let builder = specta_builder();
+    // CS-23 (review-23-2c OQ-2c-7): register `main` BEFORE the Tauri builder
+    // exists, so no page-load event for `main` can ever precede its
+    // registration — its first `Started` is always seen as the initial load
+    // (accurate `loaded`), every later one as a reload. Failure is a static
+    // startup error (no names logged).
+    let state = AppState::default();
+    if crate::window::register_main(&state).is_err() {
+        eprintln!("k8x failed to start: the main window could not be registered");
+        std::process::exit(1);
+    }
     let result = tauri::Builder::default()
-        .manage(AppState::default())
+        .manage(state)
         .invoke_handler(builder.invoke_handler())
         // Security-review MEDIUM-1 + CS-23-2b: a reload (Ctrl+R/F5) or a
         // destroyed window never runs React cleanup — Rust stops everything
@@ -160,12 +172,6 @@ pub fn run() {
         })
         .setup(move |app| {
             builder.mount_events(app);
-            // CS-23: register the `main` window before any command can run.
-            // Failure is a static setup error (no logging; the registry is
-            // the authority for every cluster-bound command).
-            use tauri::Manager as _;
-            let state = app.state::<AppState>();
-            crate::window::register_main(&state).map_err(|_| "k8x: failed to register the main window")?;
             Ok(())
         })
         .run(tauri::generate_context!());
