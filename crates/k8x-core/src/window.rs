@@ -65,6 +65,70 @@ pub struct Released {
     pub cluster_orphaned: bool,
 }
 
+/// Why a window's registration/binding is being released (CS-23-2b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseKind {
+    /// `WindowEvent::Destroyed`: the window is gone — unregister it (label
+    /// never reused).
+    Destroyed,
+    /// Webview reload: the window stays registered but UNBOUND (fail-closed,
+    /// OQ-2); the reloaded UI reconnects.
+    Reload,
+}
+
+/// What `cluster_connect` does about the connection registry (OQ-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectPlan {
+    /// No live connection: connect and insert.
+    ConnectFresh,
+    /// A live connection is held by ANOTHER bound window: reuse it (no new
+    /// `Arc`, no teardown of that window's sessions).
+    ReuseLive,
+    /// A live connection exists but nobody else is bound: connect anew,
+    /// replace the `Arc`, stop the old connection's sessions.
+    ConnectReplace,
+}
+
+/// Decide the `cluster_connect` registry action. `live` = a connection for
+/// the cluster id is registered; `shared_by_other` = a window other than the
+/// caller is bound to that cluster (see [`WindowManager::shares_cluster`]).
+///
+/// CS-23-2b RED STUB: always `ConnectFresh` until implemented.
+#[must_use]
+pub fn plan_connect(_live: bool, _shared_by_other: bool) -> ConnectPlan {
+    ConnectPlan::ConnectFresh
+}
+
+impl BindOutcome {
+    /// The window moved A -> B: its sessions on A must be stopped (OQ-10).
+    ///
+    /// CS-23-2b RED STUB: always `false` until implemented.
+    #[must_use]
+    pub fn rebound(&self) -> bool {
+        false
+    }
+
+    /// Previous cluster to disconnect: `Some(A)` only when the rebind left it
+    /// without any bound window.
+    ///
+    /// CS-23-2b RED STUB: always `None` until implemented.
+    #[must_use]
+    pub fn orphaned_previous(&self) -> Option<&str> {
+        None
+    }
+}
+
+impl Released {
+    /// The cluster whose connection must now be closed (`Some` only when the
+    /// release orphaned it).
+    ///
+    /// CS-23-2b RED STUB: always `None` until implemented.
+    #[must_use]
+    pub fn orphaned_cluster(&self) -> Option<&str> {
+        None
+    }
+}
+
 /// `true` for `main` and canonical `cw-<n>` (n in 1..=999_999_999).
 #[must_use]
 pub fn is_valid_window_label(label: &str) -> bool {
@@ -276,6 +340,25 @@ impl WindowManager {
     #[must_use]
     pub fn shares_cluster(&self, window: &str, cluster: &str) -> bool {
         self.bound_to(cluster).any(|label| label != window)
+    }
+
+    /// Window destroyed / webview reloaded: release its binding. `Destroyed`
+    /// unregisters (like [`remove_window`](Self::remove_window)), `Reload`
+    /// keeps the registration but unbinds. Idempotent: an unknown label
+    /// yields `Released::default()`.
+    ///
+    /// CS-23-2b RED STUB: changes nothing, reports nothing.
+    pub fn release_for_close(&mut self, _window: &str, _kind: CloseKind) -> Released {
+        Released::default()
+    }
+
+    /// Subset of `all` the window may see in `cluster_list`: at most its own
+    /// binding (empty for unbound/unknown windows). Order of `all` is kept.
+    ///
+    /// CS-23-2b RED STUB: returns everything.
+    #[must_use]
+    pub fn visible_clusters(&self, _window: &str, all: &[String]) -> Vec<String> {
+        all.to_vec()
     }
 
     fn index_of(&self, window: &str) -> Option<usize> {

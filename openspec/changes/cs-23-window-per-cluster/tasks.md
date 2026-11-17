@@ -66,10 +66,58 @@ DoD: all 19 tests in the two files green (16 are red now, 3 are regression pins)
 - OQ-2a-6: resource_unwatch cross-window `NotFound` already holds (watch registry owner); no new test unless the implementer finds it missing. Default: verify only.
 - OQ-2a-7: `resolve_cluster` error mapping: `NotBound|UnknownWindow|ClusterMismatch` -> `IpcError::Invalid` with static messages ("this window is not connected to a cluster", "this tab belongs to another cluster, reopen it in the window for that cluster"); `InvalidLabel` (NIT-1) if `window.label()` fails `is_valid_window_label`. Default: yes.
 
-## 23-2b [Zone B] window-scoped lifecycle — Sonnet + security-reviewer
-Allowed files: `crates/k8x-app/src/{state,lib,cluster,watch,logs,pod_exec,port_forward,terminal,manifest,mutation}.rs`, `close_window_cluster` additions in `crates/k8x-term/src/*` and `crates/k8x-kube/src/*` with domain tests (new `crates/k8x-term/tests/window_cluster.rs`, `crates/k8x-kube/tests/window_cluster.rs`), optional `just it window-binding` test in `crates/k8x-kube/tests/`.
-Work: design.md section 23-2b. Check: `just check`, `just it window-binding`.
-DoD: closing/reconnecting/rebinding one window never stops another's resources; orphaned cluster closes its connection.
+## 23-2b [Zone B] window-scoped lifecycle + refcount disconnect — Sonnet + security-reviewer
+RED committed: `test(core): CS-23-2b window lifecycle + refcount [red]` (stubs in `k8x_core::window` + 2 test files). READ-ONLY for implementer: `crates/k8x-core/tests/window_lifecycle.rs` (21 tests, 17 red), `crates/k8x-core/tests/window_lifecycle_guard.rs` (18 tests, all red). The 2a files (`window_f1_guard.rs`, `window_binding_ops.rs`, `window_manager.rs`) stay green and unmodified.
+
+Allowed files (exact):
+- `crates/k8x-core/src/window.rs` — replace the CS-23-2b RED STUB bodies only (`plan_connect`, `BindOutcome::{rebound,orphaned_previous}`, `Released::orphaned_cluster`, `WindowManager::{release_for_close,visible_clusters}`) and add `#[must_use]` on `BindOutcome`; signatures frozen.
+- `crates/k8x-core/src/lib.rs` — re-export only if needed.
+- `crates/k8x-app/src/lifecycle.rs` (new) + `crates/k8x-app/src/lib.rs` (`mod lifecycle;`, hooks).
+- `crates/k8x-app/src/window.rs` — new sync helpers `release_window`, `cluster_is_bound`, `visible_clusters`; NIT-1 doc ("leaf lock").
+- `crates/k8x-app/src/state.rs` — NIT-1 doc only.
+- `crates/k8x-app/src/commands.rs` — `cluster_connect`, `cluster_disconnect`, `cluster_list` (+ `window: tauri::WebviewWindow`), `resource_unwatch` (NIT-2).
+- `crates/k8x-app/src/{manifest,mutation,pod_exec,port_forward}.rs` — NIT-3 only (log the resolved `cluster_id`).
+- `watch.rs`, `logs.rs`, `terminal.rs`, `connect.rs` only if a stop helper needs adaptation.
+No new dependency; no `k8x-term`/`k8x-kube` change (OQ-2b-1). No Zone A file.
+
+Design (all lintable; see guard file header):
+1. `lifecycle.rs` (async; no direct registry access):
+   - `stop_window_sessions(app, label)`: the 7 existing `stop_window_*` (watches, logs, terminals, pod_execs, port_forwards, manifest_tickets, mutation_confirms; NOT connects).
+   - `stop_cluster_sessions(state, cluster)`: `watches.remove_by_cluster` + `stop_cluster_{logs,pod_execs,port_forwards,manifest_tickets,mutation_confirms}` (moved out of `commands.rs`; single teardown path).
+   - `teardown_connection(state, cluster)`: `connections` remove + `stop_cluster_sessions`; runs under the CALLER's `pending_connects` guard (does not lock it itself).
+   - `disconnect_orphaned(state, cluster)`: lock `pending_connects`, re-check `window::cluster_is_bound` (MAJOR-1: bindings change only under `pending_connects`, so the re-check is atomic), `teardown_connection`, release `pending_connects` AFTER the sessions are stopped.
+   - `on_window_closed(app, label, kind: CloseKind)`: `stop_window_connects` -> `stop_window_sessions` -> `window::release_window` (-> `release_for_close`) -> `disconnect_orphaned` if `Released::orphaned_cluster()`. No `?`/`return`: every step runs even for an unknown label or poisoned lock (review-23-1 (d)).
+2. `lib.rs` hooks: `on_page_load(Started)` -> `on_window_closed(.., CloseKind::Reload)`; `WindowEvent::Destroyed` -> `on_window_closed(.., CloseKind::Destroyed)`; no inline `stop_window_*` chains remain.
+3. `cluster_disconnect`: `disconnect_window` (atomic resolve+unbind, 2a) -> if orphaned: lock `pending_connects` -> `cluster_is_bound` re-check (bound again => `Ok(())`, keep everything) -> `connections.lock()` remove (inline: the 2a guard pins it) -> `lifecycle::stop_cluster_sessions` -> drop pending.
+4. `cluster_connect` (keeps the 2a guard: `bind_window(` after `pending.finish(`, first `drop(pending)` after bind, `shares_cluster(` before any `remove_by_cluster(`; do NOT name any other guard `pending` or drop one earlier):
+   - Before `connect_with`, only when `context` is `Some(name)`: lock pending with a variable NOT named `pending` (scoped block), `plan_connect(connections.contains(name), shares_cluster(..))`; `ReuseLive` => skip `connect_with`, use the existing `Arc` (OQ-7, closes OQ-2a-5). Then the single commit path (begin/finish/bind unchanged).
+   - Commit section (pending held): `let outcome = bind_window(..)?;` -> `shared = shares_cluster(..)` (after bind, MAJOR-2) -> re-evaluate `plan_connect(live_now, shared)`: `ReuseLive` keeps the registered `Arc` and discards a freshly built one; `ConnectReplace` inserts + `stop_cluster_sessions`; `ConnectFresh` inserts. `None` context (id unknown until connected) is decided only here.
+   - Rebind, still before `drop(pending)`: `if outcome.rebound() { stop_window_sessions(..) }` then `if let Some(old) = outcome.orphaned_previous() { teardown_connection(old) }` (MINOR-1).
+5. `cluster_list(window, app)`: still infallible `Vec<ClusterDto>`; `window::visible_clusters(state, label, &all_ids)`; no `.values()` over all windows' connections (MINOR-2). No wire change: `just gen-types` must show zero `bindings.ts` diff.
+6. NIT-2 `resource_unwatch`: foreign id = same `Ok(())` as unknown (no `NotFound`). NIT-3: no `%request.cluster_id` in the 4 files.
+
+Mini threat model (attacker = compromised webview of window W): (T1) disconnect/close race killing a connection another window just bound: closed by the under-`pending_connects` re-check + sessions stopped before release. (T2) cross-window kill via cluster-id teardown: only when orphaned or replace-with-no-sharer. (T3) stale session leak after rebind/reload: `stop_window_sessions` under `pending_connects`; bind already killed old claims. (T4) existence oracle (unwatch) and cluster-name enumeration (`cluster_list`): closed. (T5) credentials of an orphaned old cluster kept alive: `orphaned_previous` teardown.
+
+Check: `CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --test window_lifecycle --test window_lifecycle_guard --test window_f1_guard --test window_binding_ops --test window_manager`, `just check`, `just gen-types` (no `bindings.ts` diff), `just guard`. Optional (not blocking): `just it window-binding`.
+DoD: the 39 tests in the two new files green (35 red now; 4 are pins) and the 2a files still green; closing/reconnecting/rebinding one window never stops another window's sessions or connection; an orphaned cluster closes its connection and sessions; security-reviewer APPROVE (review-23-2a binding reqs 1-5 + NIT-1..3 and review-23-1 (c)/(d) each traced to a test).
+- [ ] 23-2b implement.
+
+### Red tests (23-2b)
+`window_lifecycle` (core stubs return wrong values; 17 red): plan_reuses_a_live_connection_held_by_another_window, plan_replaces_a_live_connection_nobody_else_holds, plan_inputs_follow_the_manager_shares_cluster, destroyed_{sole_window_unregisters_and_orphans, shared_window_does_not_orphan, label_is_never_reused, twice_second_is_default}, reload_{unbinds_but_keeps_the_registration, of_a_shared_window_does_not_orphan}, connection_is_orphaned_only_when_the_last_window_leaves, closing_after_disconnect_does_not_orphan_twice, rebind_{sole_window_reports_rebound_and_orphaned_previous, shared_previous_is_rebound_but_not_orphaned}, cluster_list_{shows_only_the_callers_binding, is_empty_for_unbound_or_unknown_windows, hides_a_binding_that_is_not_connected, follows_a_rebind}. Pins (green): plan_connects_fresh_when_nothing_is_live, destroyed_unknown_label_is_a_no_op_default, reload_of_an_unbound_registered_window_is_default_and_stays_registered, first_bind_and_idempotent_rebind_are_not_rebound.
+`window_lifecycle_guard` (source lint, 18 red): see test names in the file (must_use, lifecycle module, on_window_closed order, stop_* registry coverage, orphan re-check under pending, lib hooks, window helpers, cluster_disconnect/cluster_connect ordering, cluster_list filter, leaf-lock docs, NIT-2, NIT-3, lifecycle never touches registries).
+
+### 23-2b open questions (planner recommendation; Opus ratifies)
+- OQ-2b-1: window-scoped stop reuses the existing `stop_window_*` (no per-(window,cluster) `close_window_cluster` in k8x-term/k8x-kube). A window has at most one binding and every session is created via the bound cluster, so at rebind ALL of its sessions belong to the old cluster. Default: yes.
+- OQ-2b-2: rebind is bind-then-stop inside the commit section (`pending_connects` held), not literally stop-before-bind; stop-before-bind leaves an in-flight start window. Default: bind-then-stop.
+- OQ-2b-3: `cluster_connect` with `context = None` cannot be reuse-checked before `connect_with` (id unknown); decided at commit (`ReuseLive` discards the fresh connection; one extra auth round-trip accepted). Default: yes.
+- OQ-2b-4: MAJOR-1 satisfied by re-check under `pending_connects` (not hold-from-before-decision), kept across the `stop_cluster_*` awaits (quick aborts). Default: yes.
+- OQ-2b-5: `cluster_disconnect` keeps `connections.lock()` inline (2a guard READ-ONLY; unifying needs an integrity-ack). Default: inline + shared `stop_cluster_sessions`.
+- OQ-2b-6: no discovery-cache hook for orphaned clusters (entries are tied to the `Arc` and capped). Default: no change.
+- OQ-2b-7: `ReuseLive` returns the existing connection's `ClusterDto`; no force-reconnect flag. Default: yes.
+- OQ-2b-8: residual in-flight race (a watch/log start inserting after the stop) is accepted: the start path resolves under the binding, which is already gone. Default: accept, note in review.
+- OQ-2b-9: a superseded in-flight `pending_connects` attempt is left alone. Default: yes.
+- OQ-2b-10: `cluster_list` hides a binding that is not connected. Default: yes (the pinned core test).
+- OQ-2b-11: `just it window-binding` (kind) optional, not DoD. Default: skip.
 
 ## 23-3 [Zone A] window_open + window_take_intent — Opus + Fable 5.2 review
 Allowed files: `crates/k8x-app/src/window.rs`, `crates/k8x-app/src/lib.rs`, `crates/k8x-app/capabilities/default.json` (only if needed), `ui/src/lib/bindings.ts` (generated).
