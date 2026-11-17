@@ -323,6 +323,7 @@ impl WindowManager {
     }
 
     /// Bind `window` to `cluster` atomically (replaces a previous binding).
+    /// A successful bind also drops the window's pending open intent.
     ///
     /// # Errors
     /// [`WindowError::UnknownWindow`], [`WindowError::InvalidCluster`]
@@ -332,6 +333,8 @@ impl WindowManager {
         let idx = self.index_of(window).ok_or(WindowError::UnknownWindow)?;
         validate_cluster_id(cluster)?;
         let entry = &mut self.windows[idx];
+        // review-23-3 LOW-1: a pending open intent never outlives a bind.
+        entry.intent = None;
         if entry.cluster.as_deref() == Some(cluster) {
             // Idempotent re-bind: nothing changes, nothing is orphaned.
             return Ok(BindOutcome::default());
@@ -533,7 +536,8 @@ fn validate_cluster_id(cluster: &str) -> Result<(), WindowError> {
 
 /// Window title for a bound context (OQ-9): `k8x — <context>`, at most
 /// [`MAX_WINDOW_TITLE_CHARS`] chars (an ellipsis marks truncation). Control
-/// chars and bidi marks/overrides/isolates are dropped so a context name
+/// chars, bidi marks/overrides/isolates, line/paragraph separators,
+/// zero-width/invisible chars and tag chars are dropped so a context name
 /// cannot spoof the title; an empty result is the plain app name.
 #[must_use]
 pub fn window_title(context: &str) -> String {
@@ -550,11 +554,21 @@ pub fn window_title(context: &str) -> String {
     cut
 }
 
-/// Control chars plus bidi marks, embeddings, overrides and isolates.
+/// Control chars, bidi marks/embeddings/overrides/isolates, line and
+/// paragraph separators, zero-width and invisible format chars (incl. the
+/// BOM) and tag chars (review-23-3 LOW-3).
 fn is_unsafe_title_char(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
+            // Bidi: ALM, LRM/RLM, LRE..RLO, LRI..PDI.
             '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            // Zero-width space/non-joiner/joiner, word joiner + invisible
+            // operators, deprecated format chars, BOM / ZWNBSP.
+            | '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2064}' | '\u{206a}'..='\u{206f}' | '\u{feff}'
+            // Line / paragraph separators.
+            | '\u{2028}' | '\u{2029}'
+            // Tag chars.
+            | '\u{e0000}'..='\u{e007f}'
         )
 }
