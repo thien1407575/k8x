@@ -160,10 +160,12 @@ fn on_window_closed_stops_sessions_unconditionally_then_releases() {
     let code = app_file("lifecycle.rs");
     let f = fn_text(&code, "on_window_closed");
     assert!(f.contains("async fn on_window_closed"), "must be async");
-    let c = idx(&f, "stop_window_connects(", "on_window_closed");
+    // 23-2c OQ-2c-1 (Opus): prefix match accepts the `_locked` variants used
+    // when on_window_closed holds pending_connects once (review-23-2b LOW-1).
+    let c = ridx(&f, "stop_window_connects", "on_window_closed");
     let s = idx(&f, "stop_window_sessions(", "on_window_closed");
     let r = idx(&f, "release_window(", "on_window_closed");
-    let d = idx(&f, "disconnect_orphaned(", "on_window_closed");
+    let d = ridx(&f, "disconnect_orphaned", "on_window_closed");
     assert!(
         c < s && s < r && r < d,
         "order: stop_window_connects -> stop_window_sessions -> release_window -> disconnect_orphaned"
