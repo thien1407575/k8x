@@ -38,7 +38,7 @@ function setup(over: Over = {}) {
   const base = { clusterId: "prod", namespace: "checkout", pod: "web-pod", loadRefs, revealSecret, copy, onShowResource, ...over };
   const utils = render(<InspectorPodConfig {...base} />);
   const rerender = (next: Over = {}) => utils.rerender(<InspectorPodConfig {...base} {...next} />);
-  return { ...utils, rerender, loadRefs, revealSecret, copy, onShowResource };
+  return { ...utils, rerender, loadRefs: base.loadRefs as typeof loadRefs, revealSecret: base.revealSecret as typeof revealSecret, copy: base.copy as typeof copy, onShowResource: base.onShowResource as typeof onShowResource };
 }
 const toggle = () => screen.getByTestId("pod-config-toggle");
 const envRow = (n: string) => screen.getByTestId(`pod-env-web-${n}`);

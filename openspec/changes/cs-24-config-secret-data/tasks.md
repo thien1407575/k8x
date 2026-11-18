@@ -427,3 +427,10 @@ call counts/args are already exercised by neighbouring green tests that assert t
 own override spies. Not worked around (00-rules: never modify acceptance tests to
 pass). Worker stops here; planner/architect to fix the helpers and re-run
 `just ui-check`.
+
+### IA-24-2-a — setup() helpers return the effective spy (Opus, headless tick 2026-11-19)
+Planner-owned test fix, not a weakening: the three `setup()` helpers in
+`ConfigMapSection.test.tsx`, `SecretSection.test.tsx` and `InspectorPodConfig.test.tsx`
+now return `base.<spy>` (override or default) instead of the closure-local default spy.
+No assertion changed. Verified: `just ui-check` 1898/1898, `just guard` vs 3f40e76 OK.
+Needs maintainer integrity-ack (batched per CS).
