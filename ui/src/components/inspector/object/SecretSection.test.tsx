@@ -46,7 +46,7 @@ function setup(over: Over = {}) {
   const base = { clusterId: "prod", target: secretTarget, loadKeys, revealSecret, copy, ...over };
   const utils = render(<SecretSection {...base} />);
   const rerender = (next: Over = {}) => utils.rerender(<SecretSection {...base} {...next} />);
-  return { ...utils, rerender, loadKeys, revealSecret, copy, base };
+  return { ...utils, rerender, loadKeys: base.loadKeys as typeof loadKeys, revealSecret: base.revealSecret as typeof revealSecret, copy: base.copy as typeof copy, base };
 }
 const row = (key: string) => screen.getByTestId(`secret-row-${key}`);
 const reveal = (key: string) => within(row(key)).getByTestId("secret-reveal");

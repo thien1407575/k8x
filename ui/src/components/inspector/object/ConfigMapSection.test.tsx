@@ -28,7 +28,7 @@ function setup(over: Over = {}) {
   const base = { clusterId: "prod", target: cmTarget, loadData, copy, ...over };
   const utils = render(<ConfigMapSection {...base} />);
   const rerender = (next: Over = {}) => utils.rerender(<ConfigMapSection {...base} {...next} />);
-  return { ...utils, rerender, loadData, copy };
+  return { ...utils, rerender, loadData: base.loadData as typeof loadData, copy: base.copy as typeof copy };
 }
 const row = (key: string) => screen.getByTestId(`config-row-${key}`);
 
