@@ -1,11 +1,10 @@
-/* eslint-disable @typescript-eslint/no-unused-vars -- CS-25-2 red-kickoff stub; the implementer deletes this line */
 /**
  * CS-25-2 (Zone C) - pure helpers + frozen types for Service port-forward.
  * Openspec: openspec/changes/cs-25-service-port-forward (design.md §4,
  * ui-ux.md §4, tasks.md "25-2 kickoff"). Contract pinned by `service.test.ts`.
  *
- * STUB (planner [red] kickoff): the types are final, the functions throw.
- * The 25-2 implementer replaces every body; no IO, no React, no IPC here.
+ * No IO, no React, no IPC here. Cluster JSON is untrusted DATA: every reader
+ * tolerates missing/hostile shapes (never throws, never reads prototypes).
  */
 import type { PortForwardEndReason, PortForwardInfo } from "./portForward";
 
@@ -14,6 +13,21 @@ export const MAX_FORWARDS_PER_WINDOW = 8;
 
 /** Disabled reason shown on every row + the header button at the cap. */
 export const CAP_REACHED_REASON = "Port-forward limit reached (8 per window)";
+
+/** Service-level disabled reasons (ui-ux.md §4 proposed copy). */
+export const EXTERNAL_NAME_REASON = "ExternalName Services cannot be forwarded";
+export const NO_SELECTOR_REASON = "Service has no selector";
+
+/**
+ * The three Service-state failures the backend sends as wire kind `invalid`
+ * (OQ-25-8/9/15). ONE shared constant: the popover heading rule matches on
+ * these exact strings; every other `invalid` is a port problem.
+ */
+export const SERVICE_STATE_MESSAGES: readonly string[] = [
+  "No ready endpoints",
+  "ExternalName services cannot be port-forwarded",
+  "Service has no selector, so there are no pods to forward to",
+];
 
 /** One declared Service port as the UI needs it. `reason === null` => forwardable. */
 export type ServicePortRow = {
@@ -71,9 +85,36 @@ export type ServiceForwardController = {
   dismiss: (forwardId: string) => void;
 };
 
+/** Plain-object reader (never arrays, never prototypes). */
+function rec(v: unknown): Record<string, unknown> | null {
+  return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
 /** Forwardability of a Service object (parsed JSON document). Never throws on hostile shapes. */
-export function serviceForwardModel(_doc: unknown): ServiceForwardModel {
-  throw new Error("not implemented: CS-25-2 serviceForwardModel");
+export function serviceForwardModel(doc: unknown): ServiceForwardModel {
+  const spec = rec(rec(doc)?.spec) ?? {};
+  // Gate order mirrors the backend resolver: ExternalName -> no selector ->
+  // per-port protocol (design.md §2; a Service-level reason wins).
+  let blockedReason: string | null = null;
+  if (spec.type === "ExternalName") blockedReason = EXTERNAL_NAME_REASON;
+  else {
+    const selector = rec(spec.selector);
+    if (selector === null || Object.keys(selector).length === 0) blockedReason = NO_SELECTOR_REASON;
+  }
+  const ports: ServicePortRow[] = [];
+  for (const entry of Array.isArray(spec.ports) ? spec.ports : []) {
+    const p = rec(entry);
+    if (p === null) continue;
+    const port = p.port;
+    // A declared port is an integer 1..=65535; anything else is skipped.
+    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) continue;
+    const name = typeof p.name === "string" && p.name !== "" ? p.name : null;
+    const protocol = typeof p.protocol === "string" && p.protocol !== "" ? p.protocol : "TCP";
+    const targetPort = typeof p.targetPort === "string" || typeof p.targetPort === "number" ? p.targetPort : null;
+    const reason = blockedReason ?? (protocol === "TCP" ? null : `${protocol} is not supported`);
+    ports.push({ name, port, protocol, targetPort, reason });
+  }
+  return { ports, blockedReason };
 }
 
 /**
@@ -81,43 +122,76 @@ export function serviceForwardModel(_doc: unknown): ServiceForwardModel {
  * by any forward in `forwards` (this window), else `0` (auto).
  */
 export function defaultLocalPort(
-  _servicePort: number,
-  _forwards: ReadonlyArray<Pick<PortForwardInfo, "localPort">>,
+  servicePort: number,
+  forwards: ReadonlyArray<Pick<PortForwardInfo, "localPort">>,
 ): number {
-  throw new Error("not implemented: CS-25-2 defaultLocalPort");
+  if (servicePort < 1024) return 0;
+  return forwards.some((f) => f.localPort === servicePort) ? 0 : servicePort;
 }
 
 /** The forward started from `(namespace, service, servicePort)`; the LAST match wins; none => `undefined`. */
 export function findServiceForward(
-  _forwards: ReadonlyArray<PortForwardInfo>,
-  _namespace: string,
-  _service: string,
-  _servicePort: number,
+  forwards: ReadonlyArray<PortForwardInfo>,
+  namespace: string,
+  service: string,
+  servicePort: number,
 ): PortForwardInfo | undefined {
-  throw new Error("not implemented: CS-25-2 findServiceForward");
+  let found: PortForwardInfo | undefined;
+  for (const f of forwards) {
+    if (f.namespace === namespace && f.service === service && f.servicePort === servicePort) found = f;
+  }
+  return found;
 }
 
 /** `true` when the window is at the CS-11 cap (`forwards.length >= MAX_FORWARDS_PER_WINDOW`). */
-export function capReached(_forwards: ReadonlyArray<unknown>): boolean {
-  throw new Error("not implemented: CS-25-2 capReached");
+export function capReached(forwards: ReadonlyArray<unknown>): boolean {
+  return forwards.length >= MAX_FORWARDS_PER_WINDOW;
 }
 
 /** `localhost:<localPort>` - built from the numeric port only, never from cluster text. */
-export function localhostAddress(_localPort: number): string {
-  throw new Error("not implemented: CS-25-2 localhostAddress");
+export function localhostAddress(localPort: number): string {
+  return `localhost:${localPort}`;
 }
 
 /** `Ended: ...` row label per reason (ui-ux.md §4). */
-export function serviceEndedLabel(_reason: PortForwardEndReason): string {
-  throw new Error("not implemented: CS-25-2 serviceEndedLabel");
+export function serviceEndedLabel(reason: PortForwardEndReason): string {
+  switch (reason.kind) {
+    case "podNotFound":
+      return "Ended: pod no longer exists";
+    case "clusterDisconnected":
+      return "Ended: cluster disconnected";
+    case "forbidden":
+      return "Ended: permission denied";
+    case "listenerFailed":
+      return "Ended: local listener failed";
+  }
 }
 
 /** Popover error heading: `Check the port` for a port-type `invalid`, else `Cannot forward to <service>`. */
-export function serviceErrorHeading(_err: unknown, _service: string): string {
-  throw new Error("not implemented: CS-25-2 serviceErrorHeading");
+export function serviceErrorHeading(err: unknown, service: string): string {
+  if (typeof err === "object" && err !== null) {
+    const e = err as { kind?: unknown; message?: unknown };
+    // OQ-25-15: the three Service-state invalids keep the Service heading;
+    // every other `invalid` is a port problem.
+    if (e.kind === "invalid" && !SERVICE_STATE_MESSAGES.includes(e.message as string)) {
+      return "Check the port";
+    }
+  }
+  return `Cannot forward to ${service}`;
 }
 
 /** Popover error body: `k8s` => `reason — hint`; else `message`; static fallback otherwise. Verbatim, never rewritten. */
-export function serviceErrorText(_err: unknown): string {
-  throw new Error("not implemented: CS-25-2 serviceErrorText");
+export function serviceErrorText(err: unknown): string {
+  if (err instanceof Error && err.message !== "") return err.message;
+  if (typeof err === "string" && err !== "") return err;
+  if (typeof err === "object" && err !== null) {
+    const e = err as { kind?: unknown; message?: unknown; reason?: unknown; hint?: unknown };
+    if (e.kind === "k8s") {
+      const reason = typeof e.reason === "string" ? e.reason : "Error";
+      const hint = typeof e.hint === "string" ? e.hint : "";
+      return hint === "" ? reason : `${reason} — ${hint}`;
+    }
+    if (typeof e.message === "string" && e.message !== "") return e.message;
+  }
+  return "The forward could not be started.";
 }

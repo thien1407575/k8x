@@ -18,12 +18,14 @@
  *     (DECISIONS #34): it can never switch cluster/context — descriptors
  *     with `agentAllowed: false` (`workbench.switchContext`,
  *     `workbench.toggleTerminal` — CS-10a, `resource.shell` — CS-10b,
- *     `resource.portForward` — CS-11, `resource.editYaml` — CS-09,
+ *     `resource.portForward` — CS-11, `resource.portForwardService` — CS-25,
+ *     `resource.editYaml` — CS-09,
  *     `resource.delete` / `resource.scale` / `resource.restart` — CS-12,
  *     `workbench.openSettings` — CS-07) are
  *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
  *     approval (CS-10b `resource.shell`, CS-11 `resource.portForward`,
+ *     CS-25 `resource.portForwardService`,
  *     CS-09 `resource.editYaml`, CS-12 `resource.delete` / `resource.scale` /
  *     `resource.restart`).
  * Handlers are closures supplied by the App and are never part of a
@@ -69,6 +71,7 @@ export const COMMAND_IDS = [
   "table.filter",
   "table.filter.clear",
   "resource.portForward",
+  "resource.portForwardService",
   "resource.editYaml",
   "resource.delete",
   "resource.scale",
@@ -99,7 +102,7 @@ export type CommandDescriptor = {
   category: CommandCategory;
   /** when-clause (§6.2) that must hold for ANY source; `""` = always. */
   when: string;
-  /** `true` ⇒ refused for `agent` (approvalRequired). `resource.shell` (CS-10b), `resource.portForward` (CS-11), `resource.editYaml` (CS-09), `resource.delete` / `resource.scale` / `resource.restart` (CS-12). */
+  /** `true` ⇒ refused for `agent` (approvalRequired). `resource.shell` (CS-10b), `resource.portForward` (CS-11), `resource.portForwardService` (CS-25), `resource.editYaml` (CS-09), `resource.delete` / `resource.scale` / `resource.restart` (CS-12). */
   mutating: boolean;
   /**
    * `false` ⇒ refused for `agent` (`agentForbidden`) whatever the args.
@@ -107,6 +110,7 @@ export type CommandDescriptor = {
    * `workbench.switchContext` is `false`; CS-10a adds `workbench.toggleTerminal`,
    * CS-10b adds `resource.shell` (exec is never agent-reachable), CS-11
    * adds `resource.portForward` (port-forward is never agent-reachable),
+   * CS-25 adds `resource.portForwardService` (same rule for Service targets),
    * CS-09 adds `resource.editYaml` (apply is never agent-reachable) and
    * CS-12 adds `resource.delete` / `resource.scale` / `resource.restart`
    * (cluster mutations are never agent-reachable). CS-07 adds
@@ -456,6 +460,21 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     // appends resource.editYaml LAST (23rd).
     id: "resource.portForward",
     title: "Port Forward",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: POD_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-25-2 (design §3/§4): port-forward from a Service — resolves to a
+    // Ready backing pod, then forwards exactly like resource.portForward.
+    // Mutating and never agent-reachable (DECISIONS #34/#45). Args are the
+    // Service's `{namespace, name}` (OQ-25-21); the port is chosen in the
+    // popover, never in args. Inserted right AFTER resource.portForward.
+    id: "resource.portForwardService",
+    title: "Port Forward Service",
     category: "Resource",
     when: "clusterConnected",
     mutating: true,
