@@ -86,6 +86,92 @@ pub enum ClusterSwitchPolicy {
     KeepTabs,
 }
 
+/// A validated `#rrggbb` colour (CS-26 R-26-3). Wire/file form: a string
+/// matching `^#[0-9a-fA-F]{6}$`, always written lowercase. Copy-able so
+/// [`Settings`] stays `Copy`; the private bytes can only be built by
+/// [`HexColor::parse`], so an invalid colour is unrepresentable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(try_from = "String", into = "String")]
+#[specta(type = String)]
+pub struct HexColor([u8; 3]);
+
+/// A string that is not `#rrggbb`. Carries no value (never echoed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidHexColor;
+
+impl std::fmt::Display for InvalidHexColor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("colour must be #rrggbb (6 hex digits)")
+    }
+}
+
+impl std::error::Error for InvalidHexColor {}
+
+impl HexColor {
+    /// Strict `^#[0-9a-fA-F]{6}$` (no whitespace, no 3-digit form, no
+    /// alpha, no names). Anything else: `None`.
+    ///
+    /// RED STUB (CS-26-0, planner): always `None`; the implementer writes it.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<HexColor> {
+        let _ = text;
+        None
+    }
+
+    /// Lowercase `#rrggbb`.
+    ///
+    /// RED STUB (CS-26-0, planner): the implementer writes it.
+    #[must_use]
+    pub fn to_hex(self) -> String {
+        let _ = self.0;
+        String::new()
+    }
+}
+
+impl TryFrom<String> for HexColor {
+    type Error = InvalidHexColor;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        HexColor::parse(&value).ok_or(InvalidHexColor)
+    }
+}
+
+impl From<HexColor> for String {
+    fn from(value: HexColor) -> Self {
+        value.to_hex()
+    }
+}
+
+/// `workbench.groupColors` — per-sidebar-group tab colour overrides
+/// (CS-26 R-26-1/R-26-3). Keys = the 7 group ids of `ui/src/lib/nav/tree.ts`
+/// (same order); an absent key = the theme default. One override applies to
+/// both themes. Unknown keys are rejected (`deny_unknown_fields`); `None`
+/// fields are omitted on the wire and in the file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupColors {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub cluster: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub workloads: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub config: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub network: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub storage: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub access: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub custom: Option<HexColor>,
+}
+
 /// The closed set of L1 setting keys (file key = serde name).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
 pub enum SettingKey {
@@ -97,15 +183,18 @@ pub enum SettingKey {
     ConfirmTypedDelete,
     #[serde(rename = "window.onClusterSwitch")]
     WindowOnClusterSwitch,
+    #[serde(rename = "workbench.groupColors")]
+    WorkbenchGroupColors,
 }
 
 impl SettingKey {
     /// Canonical order (UI order, `modified` order, reset-all order).
-    pub const ALL: [SettingKey; 4] = [
+    pub const ALL: [SettingKey; 5] = [
         SettingKey::WorkbenchTheme,
         SettingKey::TableDensity,
         SettingKey::ConfirmTypedDelete,
         SettingKey::WindowOnClusterSwitch,
+        SettingKey::WorkbenchGroupColors,
     ];
 
     /// File key (`"workbench.theme"`, ...).
@@ -116,6 +205,7 @@ impl SettingKey {
             SettingKey::TableDensity => "table.density",
             SettingKey::ConfirmTypedDelete => "confirm.typedDelete",
             SettingKey::WindowOnClusterSwitch => "window.onClusterSwitch",
+            SettingKey::WorkbenchGroupColors => "workbench.groupColors",
         }
     }
 
@@ -137,6 +227,8 @@ pub struct Settings {
     pub confirm_typed_delete: bool,
     /// CS-23: cluster switch in a bound window (default: new window).
     pub window_on_cluster_switch: ClusterSwitchPolicy,
+    /// CS-26: tab colour overrides per sidebar group (default: none).
+    pub workbench_group_colors: GroupColors,
 }
 
 impl Default for Settings {
@@ -146,6 +238,7 @@ impl Default for Settings {
             table_density: Density::Compact,
             confirm_typed_delete: true,
             window_on_cluster_switch: ClusterSwitchPolicy::NewWindow,
+            workbench_group_colors: GroupColors::default(),
         }
     }
 }
@@ -163,6 +256,9 @@ pub struct SettingsPatch {
     pub confirm_typed_delete: Option<bool>,
     #[serde(default)]
     pub window_on_cluster_switch: Option<ClusterSwitchPolicy>,
+    /// CS-26: replaces the WHOLE `workbench.groupColors` object.
+    #[serde(default)]
+    pub workbench_group_colors: Option<GroupColors>,
 }
 
 impl SettingsPatch {
@@ -176,6 +272,8 @@ impl SettingsPatch {
                 SettingKey::TableDensity => self.table_density.is_some(),
                 SettingKey::ConfirmTypedDelete => self.confirm_typed_delete.is_some(),
                 SettingKey::WindowOnClusterSwitch => self.window_on_cluster_switch.is_some(),
+                // RED STUB (CS-26-0): the implementer returns `is_some()`.
+                SettingKey::WorkbenchGroupColors => false,
             })
             .collect()
     }
@@ -365,6 +463,8 @@ fn parse_inner(text: &str) -> Parsed {
             SettingKey::WindowOnClusterSwitch => serde_json::from_value(v.clone())
                 .map(|p| values.window_on_cluster_switch = p)
                 .is_ok(),
+            // RED STUB (CS-26-0): the implementer decodes `GroupColors`.
+            SettingKey::WorkbenchGroupColors => false,
         };
         if ok {
             modified.push(key);
@@ -870,6 +970,7 @@ fn states_preserved(before: &SettingsSnapshot, after: &SettingsSnapshot, keys: &
             SettingKey::TableDensity => format!("{:?}", s.values.table_density),
             SettingKey::ConfirmTypedDelete => format!("{:?}", s.values.confirm_typed_delete),
             SettingKey::WindowOnClusterSwitch => format!("{:?}", s.values.window_on_cluster_switch),
+            SettingKey::WorkbenchGroupColors => format!("{:?}", s.values.workbench_group_colors),
         };
         (effective, s.modified.contains(&k))
     };

@@ -229,3 +229,41 @@ export function activeNavId(activity: { kind: string; target: string } | null): 
   if (activity.kind === "resources") return activity.target;
   return null;
 }
+
+// ---- CS-26-1: sidebar group lookup (additive) ------------------------------
+// openspec/changes/cs-26-kind-colors/design.md R-26-1. The tab colour of a
+// resource = the sidebar group it sits in; this is the ONE lookup (kindMeta
+// and the Settings "Tab colors" section use it, never a copy of the table).
+
+/** The 7 sidebar group ids, sidebar order (= `buildNavTree` order). */
+export const NAV_GROUP_IDS = ["cluster", "workloads", "config", "network", "storage", "access", "custom"] as const;
+export type NavGroupId = (typeof NAV_GROUP_IDS)[number];
+
+/** Group header labels (same text as the sidebar headers). */
+export const NAV_GROUP_LABELS: Readonly<Record<NavGroupId, string>> = {
+  cluster: "Cluster",
+  workloads: "Workloads",
+  config: "Config",
+  network: "Network",
+  storage: "Storage",
+  access: "Access Control",
+  custom: "Custom Resources",
+};
+
+/**
+ * Sidebar group of an API `group` + plural `resource` (version-agnostic):
+ * - a kind in the built-in table above -> its group;
+ * - `apiextensions.k8s.io/customresourcedefinitions` -> `custom`;
+ * - any other kind whose API group contains a dot -> `custom` (CRD groups
+ *   always contain a dot; built-in `*.k8s.io` kinds outside the table, e.g.
+ *   CSRs, also land here - accepted, design.md OQ-26-7);
+ * - otherwise (core `""` or a dotless built-in group such as `apps`, `batch`,
+ *   `autoscaling`, `policy`, outside the table) -> `null` (neutral).
+ *
+ * STUB (planner): the implementer replaces the body (26-1).
+ */
+export function navGroupOf(group: string, resource: string): NavGroupId | null {
+  void group;
+  void resource;
+  return null;
+}

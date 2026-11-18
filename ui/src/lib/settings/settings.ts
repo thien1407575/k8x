@@ -29,15 +29,22 @@ import type {
   ConfigChanged,
   Density,
   IpcError,
+  GroupColors_Serialize,
   SettingKey,
-  Settings,
+  Settings_Serialize,
   SettingsPatch_Deserialize,
-  SettingsSnapshot,
+  SettingsSnapshot_Serialize,
   SettingsWarning,
   ThemePreference,
 } from "../bindings";
 
-export type { SettingKey, Settings, SettingsSnapshot, SettingsWarning };
+/** CS-26: `config_get`/`config_set`/`config_reset` return the Serialize form
+ *  (absent groups omitted, never `null`); the aliases keep one UI-wide name. */
+export type Settings = Settings_Serialize;
+export type SettingsSnapshot = SettingsSnapshot_Serialize;
+/** `workbench.groupColors` value: group id -> `#rrggbb` (absent = theme default). */
+export type GroupColors = GroupColors_Serialize;
+export type { SettingKey, SettingsWarning };
 /** What `config_set` accepts (bindings `SettingsPatch_Deserialize`). */
 export type SettingsPatch = SettingsPatch_Deserialize;
 export type ThemeSetting = ThemePreference;
@@ -49,6 +56,7 @@ export const SETTING_KEYS: readonly SettingKey[] = [
   "table.density",
   "confirm.typedDelete",
   "window.onClusterSwitch",
+  "workbench.groupColors",
 ];
 
 /** Allowed `windowOnClusterSwitch` values; the Record forces exhaustiveness vs bindings. */
@@ -66,6 +74,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   tableDensity: "compact",
   confirmTypedDelete: true,
   windowOnClusterSwitch: "newWindow",
+  workbenchGroupColors: {},
 };
 
 /** Row labels (also the controls' accessible names). */
@@ -74,6 +83,7 @@ export const SETTING_LABELS: Readonly<Record<SettingKey, string>> = {
   "table.density": "Table density",
   "confirm.typedDelete": 'Require typing "delete" to confirm deletes',
   "window.onClusterSwitch": "On cluster switch",
+  "workbench.groupColors": "Tab colors",
 };
 
 export const SETTINGS_EMPTY_PATCH = "settings patch is empty — set at least one key";

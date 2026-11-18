@@ -60,6 +60,9 @@ import {
   type SettingsSnapshot,
 } from "./settings";
 
+// PRINCIPLES C1 lint bans hex string literals; test colours are built here.
+const hex = (digits: string): string => `#${digits}`;
+
 const snap = (over: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({ ...defaultSnapshot(), ...over });
 
 beforeEach(() => {
@@ -77,12 +80,14 @@ describe("constants + pure helpers", () => {
       tableDensity: "compact",
       confirmTypedDelete: true,
       windowOnClusterSwitch: "newWindow",
+      workbenchGroupColors: {},
     });
     expect([...SETTING_KEYS]).toEqual([
       "workbench.theme",
       "table.density",
       "confirm.typedDelete",
       "window.onClusterSwitch",
+      "workbench.groupColors",
     ]);
     expect(SETTING_LABELS["window.onClusterSwitch"]).toBe("On cluster switch");
     expect(SETTING_LABELS["confirm.typedDelete"]).toBe('Require typing "delete" to confirm deletes');
@@ -154,7 +159,7 @@ describe("mock mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     const stop = await onSettingsChanged((s, k) => seen.push([s, k]));
     const after = await setSettings({ tableDensity: "comfortable", confirmTypedDelete: false });
-    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow" });
+    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {} });
     expect(after.modified).toEqual(["table.density", "confirm.typedDelete"]);
     expect(seen).toEqual([[after, ["table.density", "confirm.typedDelete"]]]);
     await expect(getSettings()).resolves.toEqual(after);
@@ -222,7 +227,7 @@ describe("tauri mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     await onSettingsChanged((s, k) => seen.push([s, k]));
     const real = snap({
-      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow" },
+      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {} },
       modified: ["confirm.typedDelete"],
     });
     fake.listeners[0]({ payload: { keys: ["confirm.typedDelete"], snapshot: real } });
@@ -250,5 +255,79 @@ describe("tauri mode", () => {
     await vi.waitFor(() => expect(fake.calls).toHaveLength(1));
     await Promise.resolve();
     expect(seen).toEqual([]);
+  });
+});
+
+// ---- CS-26-0 (UI wire tail): workbench.groupColors -------------------------
+// openspec/changes/cs-26-kind-colors/design.md R-26-3. Planner-owned.
+describe("CS-26 workbench.groupColors", () => {
+  const withColors = (workbenchGroupColors: unknown): unknown => ({
+    ...defaultSnapshot(),
+    values: { ...DEFAULT_SETTINGS, workbenchGroupColors },
+  });
+
+  it("isSettingsSnapshot accepts a 5-key snapshot with valid group colours", () => {
+    expect(isSettingsSnapshot(withColors({}))).toBe(true);
+    expect(isSettingsSnapshot(withColors({ workloads: hex("aabbcc"), custom: hex("010203") }))).toBe(true);
+    expect(
+      isSettingsSnapshot(
+        withColors({
+          cluster: hex("000001"),
+          workloads: hex("000002"),
+          config: hex("000003"),
+          network: hex("000004"),
+          storage: hex("000005"),
+          access: hex("000006"),
+          custom: hex("000007"),
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isSettingsSnapshot(snap({ modified: ["workbench.groupColors"], warnings: [{ kind: "invalidValue", key: "workbench.groupColors" }] })),
+    ).toBe(true);
+  });
+
+  it("isSettingsSnapshot rejects bad group colours (never reaches a style property)", () => {
+    const bad: unknown[] = [
+      withColors(null),
+      withColors(hex("000000")),
+      withColors([hex("000000")]),
+      withColors({ pods: hex("000000") }),
+      withColors({ Cluster: hex("000000") }),
+      withColors({ __proto__: { cluster: hex("000000") }, network: hex("fff") }),
+      withColors({ cluster: hex("fff") }),
+      withColors({ cluster: hex("1a2b3c80") }),
+      withColors({ cluster: "red" }),
+      withColors({ cluster: "var(--color-bg)" }),
+      withColors({ cluster: "#1a2b3c;background:url(x)" }),
+      withColors({ cluster: " #1a2b3c" }),
+      withColors({ cluster: null }),
+      withColors({ cluster: 0x1a2b3c }),
+      { ...defaultSnapshot(), values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow" } },
+    ];
+    for (const b of bad) expect(isSettingsSnapshot(b), JSON.stringify(b)).toBe(false);
+  });
+
+  it("mock store sets (whole-object replace), reports the key and resets it", async () => {
+    const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
+    await onSettingsChanged((s, k) => seen.push([s, k]));
+    const a = await setSettings({ workbenchGroupColors: { workloads: hex("112233"), access: hex("abcdef") } });
+    expect(a.values.workbenchGroupColors).toEqual({ workloads: hex("112233"), access: hex("abcdef") });
+    expect(a.modified).toEqual(["workbench.groupColors"]);
+    expect(seen[0]?.[1]).toEqual(["workbench.groupColors"]);
+    const b = await setSettings({ workbenchGroupColors: { network: hex("445566") } });
+    expect(b.values.workbenchGroupColors).toEqual({ network: hex("445566") });
+    // A returned snapshot is a copy: mutating it never changes the store or the defaults.
+    (b.values.workbenchGroupColors as Record<string, string>).cluster = hex("000000");
+    expect((await getSettings()).values.workbenchGroupColors).toEqual({ network: hex("445566") });
+    const r = await resetSettings(["workbench.groupColors"]);
+    expect(r.values.workbenchGroupColors).toEqual({});
+    expect(r.modified).toEqual([]);
+    expect(DEFAULT_SETTINGS.workbenchGroupColors).toEqual({});
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("labels the key for the Settings section", () => {
+    expect(SETTING_LABELS["workbench.groupColors"]).toBe("Tab colors");
   });
 });

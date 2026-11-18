@@ -10,7 +10,7 @@
  * are controllable fakes; the rest runs in fixture mode (as
  * App.mutation.test.tsx).
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
 import type { PodDelta, PodDescribe, WatchBatch, WatchPodsArgs } from "./lib/api";
@@ -18,6 +18,9 @@ import type { PodRow_Serialize as PodRow } from "./lib/bindings";
 import type { MutationAccess, MutationPlan, PrepareArgs } from "./lib/mutation/mutation";
 import type { SettingKey, SettingsPatch, SettingsSnapshot } from "./lib/settings/settings";
 import { MOCK_POD_DESCRIBE, MOCK_PODS } from "./lib/mock-data";
+
+// PRINCIPLES C1 lint bans hex string literals; test colours are built here.
+const hex = (digits: string): string => `#${digits}`;
 
 type Sub = { args: WatchPodsArgs; onBatch: (b: WatchBatch) => void; id: string; seq: number };
 type Listener = (snapshot: SettingsSnapshot, keys: SettingKey[]) => void;
@@ -110,7 +113,7 @@ const html = () => document.documentElement;
 
 function snapshot(values: Partial<SettingsSnapshot["values"]> = {}): SettingsSnapshot {
   return {
-    values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow", ...values },
+    values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, ...values },
     modified: [],
     warnings: [],
     writable: true,
@@ -220,5 +223,27 @@ describe("App — settings (CS-07)", () => {
     await waitFor(() =>
       expect((within(dialog).getByTestId("mutation-confirm") as HTMLButtonElement).disabled).toBe(false),
     );
+  });
+});
+
+// ---- CS-26-3: workbench.groupColors applied live (R-26-3) -------------------
+describe("App — tab colours (CS-26)", () => {
+  const prop = (id: string) => html().style.getPropertyValue(`--color-group-${id}`);
+  afterEach(() => {
+    html().removeAttribute("style");
+  });
+
+  it("applies the loaded overrides and follows config-changed broadcasts", async () => {
+    fake.snapshot = snapshot({ workbenchGroupColors: { workloads: hex("112233") } });
+    await connectedPods();
+    await waitFor(() => expect(prop("workloads")).toBe(hex("112233")));
+    expect(prop("network")).toBe("");
+
+    broadcast(snapshot({ workbenchGroupColors: { network: hex("445566") } }), ["workbench.groupColors"]);
+    await waitFor(() => expect(prop("network")).toBe(hex("445566")));
+    expect(prop("workloads")).toBe("");
+
+    broadcast(snapshot(), ["workbench.groupColors"]);
+    await waitFor(() => expect(prop("network")).toBe(""));
   });
 });

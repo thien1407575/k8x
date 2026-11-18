@@ -1,10 +1,12 @@
 /**
  * CS-26-1 acceptance - two-line tab title model (small kind above, main name).
+ * Colour = the sidebar group of the kind (R-26-1); label = kind short name
+ * (R-26-2). Planner-owned - READ-ONLY for implementers.
  */
 import { describe, expect, it } from "vitest";
 import { tabTitleParts } from "./tabTitle";
 import { activityTitle, type Activity } from "./activity";
-import { kindMetaOfGvr } from "../nav/kindMeta";
+import { NEUTRAL_COLOR_VAR, kindMetaOfGvr } from "../nav/kindMeta";
 
 function act(over: Partial<Activity> = {}): Activity {
   return {
@@ -21,11 +23,11 @@ function act(over: Partial<Activity> = {}): Activity {
 }
 
 describe("tabTitleParts", () => {
-  it("pods list: kind `pod`, main = namespace, pod colour", () => {
+  it("pods list: kind `pod`, main = namespace, workloads colour", () => {
     expect(tabTitleParts(act())).toEqual({
       kindShort: "pod",
       name: "checkout",
-      colorVar: kindMetaOfGvr("v1/pods").colorVar,
+      colorVar: "--color-group-workloads",
     });
     expect(tabTitleParts(act({ namespace: "*" })).name).toBe("all namespaces");
   });
@@ -48,39 +50,41 @@ describe("tabTitleParts", () => {
     );
     expect(parts.kindShort).toBe("crole");
     expect(parts.name).toBe("system:node");
+    expect(parts.colorVar).toBe("--color-group-access");
   });
 
-  it("custom resource inspector uses the truncated plural and a custom slot", () => {
+  it("custom resource inspector uses the truncated plural and the custom group colour", () => {
     const parts = tabTitleParts(
       act({ kind: "inspector", zone: "right", target: "obj/cert-manager.io/v1/certificates@web-tls" }),
     );
     expect(parts.kindShort).toBe("certifi…");
     expect(parts.name).toBe("web-tls");
-    expect(parts.colorVar).toBe(kindMetaOfGvr("cert-manager.io/v1/certificates").colorVar);
+    expect(parts.colorVar).toBe("--color-group-custom");
   });
 
-  it("logs tab: kind `logs`, main = pod name without the `pod/` prefix, neutral colour", () => {
+  it("logs tab of a pod: kind `logs`, main = pod name without the `pod/` prefix, workloads colour", () => {
     expect(tabTitleParts(act({ kind: "logs", zone: "bottom", target: "pod/api-1" }))).toEqual({
       kindShort: "logs",
       name: "api-1",
-      colorVar: "--color-kind-tool",
+      colorVar: kindMetaOfGvr("v1/pods").colorVar,
     });
+    expect(kindMetaOfGvr("v1/pods").colorVar).toBe("--color-group-workloads");
   });
 
   it("terminal and settings tabs are neutral and always have a non-empty name", () => {
     const term = tabTitleParts(act({ kind: "terminal", zone: "bottom", target: "" }));
     expect(term.kindShort).toBe("term");
     expect(term.name).toBe("Terminal");
-    expect(term.colorVar).toBe("--color-kind-tool");
+    expect(term.colorVar).toBe(NEUTRAL_COLOR_VAR);
     const settings = tabTitleParts(act({ kind: "settings", target: "" }));
     expect(settings.kindShort).toBe("app");
     expect(settings.name).toBe("Settings");
-    expect(settings.colorVar).toBe("--color-kind-tool");
+    expect(settings.colorVar).toBe(NEUTRAL_COLOR_VAR);
   });
 
   it("an unparseable resources target never throws and stays neutral", () => {
     const parts = tabTitleParts(act({ kind: "resources", target: "???" }));
-    expect(parts.colorVar).toBe("--color-kind-tool");
+    expect(parts.colorVar).toBe(NEUTRAL_COLOR_VAR);
     expect(parts.name).not.toBe("");
   });
 

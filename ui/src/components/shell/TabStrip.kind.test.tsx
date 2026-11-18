@@ -2,12 +2,14 @@
  * CS-26-2 acceptance - TabStrip two-line, kind-coloured title
  * (openspec/changes/cs-26-kind-colors/design.md section "TabStrip DOM").
  * Additive: the CS-18a contract in TabStrip.test.tsx still holds.
+ * R-26-1: colour = sidebar group of the kind (7 colours); R-26-2: the small
+ * line is the kind short name. Planner-owned - READ-ONLY for implementers.
  */
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import TabStrip from "./TabStrip";
 import type { Activity } from "../../lib/shell/activity";
-import { kindMetaOfGvr } from "../../lib/nav/kindMeta";
+import { NEUTRAL_COLOR_VAR, kindMetaOfGvr } from "../../lib/nav/kindMeta";
 
 function act(id: string, over: Partial<Activity> = {}): Activity {
   return {
@@ -68,13 +70,28 @@ describe("TabStrip - two-line kind-coloured title (CS-26)", () => {
     expect(order).toEqual(["tab-kind", "tab-name"]);
   });
 
-  it("the tab carries its kind colour token; tools are neutral", () => {
+  it("the tab carries its group colour token; a pod's logs tab is workloads; tools are neutral", () => {
+    const tabs = mount(
+      [...TABS, act("a-5", { kind: "terminal", target: "" }), act("a-6", { kind: "settings", target: "" })],
+      "a-2",
+    );
+    const color = (i: number) => tabs[i].getAttribute("data-kind-color");
+    expect(color(0)).toBe("--color-group-workloads");
+    expect(color(0)).toBe(kindMetaOfGvr("apps/v1/deployments").colorVar);
+    expect(color(1)).toBe("--color-group-network");
+    expect(color(2)).toBe("--color-group-workloads");
+    expect(color(3)).toBe("--color-group-config");
+    expect(color(4)).toBe(NEUTRAL_COLOR_VAR);
+    expect(color(5)).toBe(NEUTRAL_COLOR_VAR);
+  });
+
+  it("the colour is painted from the token (var(), never a literal colour)", () => {
     const tabs = mount(TABS, "a-2");
-    expect(tabs[0].getAttribute("data-kind-color")).toBe(kindMetaOfGvr("apps/v1/deployments").colorVar);
-    expect(tabs[1].getAttribute("data-kind-color")).toBe(kindMetaOfGvr("v1/services").colorVar);
-    expect(tabs[3].getAttribute("data-kind-color")).toBe(kindMetaOfGvr("v1/secrets").colorVar);
-    expect(tabs[2].getAttribute("data-kind-color")).toBe("--color-kind-tool");
-    expect(tabs[0].getAttribute("data-kind-color")).not.toBe(tabs[1].getAttribute("data-kind-color"));
+    const styled = [tabs[1], ...Array.from(tabs[1].querySelectorAll<HTMLElement>("[style]"))]
+      .map((el) => el.getAttribute("style") ?? "")
+      .join(" ");
+    expect(styled).toContain("var(--color-group-network)");
+    expect(styled).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgb\(/);
   });
 
   it("the active tab is marked beside aria-selected (accent bar), inactive ones are not", () => {

@@ -378,7 +378,7 @@ export const commands = {
 	 *  # Errors
 	 *  Never in L1 (load is total); kept `Result` for the IPC error contract.
 	 */
-	configGet: () => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_get")),
+	configGet: () => typedError<SettingsSnapshot_Serialize, IpcError>(__TAURI_INVOKE("config_get")),
 	/**
 	 *  Write the `Some` fields of `patch`; returns the new effective settings and
 	 *  broadcasts [`ConfigChanged`].
@@ -387,7 +387,7 @@ export const commands = {
 	 *  [`IpcError::Invalid`] (empty patch), [`IpcError::Config`] (read-only
 	 *  store, newer file version, I/O — path + operation only).
 	 */
-	configSet: (patch: SettingsPatch_Deserialize) => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_set", { patch })),
+	configSet: (patch: SettingsPatch_Deserialize) => typedError<SettingsSnapshot_Serialize, IpcError>(__TAURI_INVOKE("config_set", { patch })),
 	/**
 	 *  Remove `keys` from the user file (empty = all) so they fall back to the
 	 *  defaults; returns the new effective settings and broadcasts
@@ -396,7 +396,7 @@ export const commands = {
 	 *  # Errors
 	 *  As [`config_set`] (no empty error: `[]` = all).
 	 */
-	configReset: (keys: SettingKey[]) => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_reset", { keys })),
+	configReset: (keys: SettingKey[]) => typedError<SettingsSnapshot_Serialize, IpcError>(__TAURI_INVOKE("config_reset", { keys })),
 	/**
 	 *  Open a window for `cluster` or focus the one that already has it
 	 *  (CS-23-3, OQ-8). `None` opens an empty window.
@@ -429,7 +429,7 @@ export const commands = {
 export const events = {
 	appReady: makeEvent<AppReady, AppReady>("app-ready"),
 	clusterConnectProgress: makeEvent<ClusterConnectProgress_Serialize, ClusterConnectProgress_Deserialize>("cluster-connect-progress"),
-	configChanged: makeEvent<ConfigChanged, ConfigChanged>("config-changed"),
+	configChanged: makeEvent<ConfigChanged_Serialize, ConfigChanged_Deserialize>("config-changed"),
 	watchBatch: makeEvent<WatchBatch_Serialize, WatchBatch_Deserialize>("watch-batch"),
 };
 
@@ -588,11 +588,28 @@ export type ConditionInfo_Serialize = {
  *  Broadcast after every successful `config_set` / `config_reset` — other
  *  windows apply `snapshot` live (two-way settings, ADR-008 L1).
  */
-export type ConfigChanged = {
+export type ConfigChanged = ConfigChanged_Serialize | ConfigChanged_Deserialize;
+
+/**
+ *  Broadcast after every successful `config_set` / `config_reset` — other
+ *  windows apply `snapshot` live (two-way settings, ADR-008 L1).
+ */
+export type ConfigChanged_Deserialize = {
 	/**  Keys the write touched, [`SettingKey::ALL`] order. */
 	keys: SettingKey[],
 	/**  Effective settings after the write. */
-	snapshot: SettingsSnapshot,
+	snapshot: SettingsSnapshot_Deserialize,
+};
+
+/**
+ *  Broadcast after every successful `config_set` / `config_reset` — other
+ *  windows apply `snapshot` live (two-way settings, ADR-008 L1).
+ */
+export type ConfigChanged_Serialize = {
+	/**  Keys the write touched, [`SettingKey::ALL`] order. */
+	keys: SettingKey[],
+	/**  Effective settings after the write. */
+	snapshot: SettingsSnapshot_Serialize,
 };
 
 /**
@@ -922,6 +939,57 @@ export type FieldConflict_Serialize = {
 	/**  `causes[].field`, sanitized, ≤ [`MAX_FIELD_PATH_CHARS`] chars. */
 	field: string,
 };
+
+/**
+ *  `workbench.groupColors` — per-sidebar-group tab colour overrides
+ *  (CS-26 R-26-1/R-26-3). Keys = the 7 group ids of `ui/src/lib/nav/tree.ts`
+ *  (same order); an absent key = the theme default. One override applies to
+ *  both themes. Unknown keys are rejected (`deny_unknown_fields`); `None`
+ *  fields are omitted on the wire and in the file.
+ */
+export type GroupColors = GroupColors_Serialize | GroupColors_Deserialize;
+
+/**
+ *  `workbench.groupColors` — per-sidebar-group tab colour overrides
+ *  (CS-26 R-26-1/R-26-3). Keys = the 7 group ids of `ui/src/lib/nav/tree.ts`
+ *  (same order); an absent key = the theme default. One override applies to
+ *  both themes. Unknown keys are rejected (`deny_unknown_fields`); `None`
+ *  fields are omitted on the wire and in the file.
+ */
+export type GroupColors_Deserialize = {
+	cluster?: HexColor | null,
+	workloads?: HexColor | null,
+	config?: HexColor | null,
+	network?: HexColor | null,
+	storage?: HexColor | null,
+	access?: HexColor | null,
+	custom?: HexColor | null,
+};
+
+/**
+ *  `workbench.groupColors` — per-sidebar-group tab colour overrides
+ *  (CS-26 R-26-1/R-26-3). Keys = the 7 group ids of `ui/src/lib/nav/tree.ts`
+ *  (same order); an absent key = the theme default. One override applies to
+ *  both themes. Unknown keys are rejected (`deny_unknown_fields`); `None`
+ *  fields are omitted on the wire and in the file.
+ */
+export type GroupColors_Serialize = {
+	cluster?: HexColor,
+	workloads?: HexColor,
+	config?: HexColor,
+	network?: HexColor,
+	storage?: HexColor,
+	access?: HexColor,
+	custom?: HexColor,
+};
+
+/**
+ *  A validated `#rrggbb` colour (CS-26 R-26-3). Wire/file form: a string
+ *  matching `^#[0-9a-fA-F]{6}$`, always written lowercase. Copy-able so
+ *  [`Settings`] stays `Copy`; the private bytes can only be built by
+ *  [`HexColor::parse`], so an invalid colour is unrepresentable.
+ */
+export type HexColor = string;
 
 /**  One 422 cause: field path + cause type token (never the message). */
 export type InvalidCause = InvalidCause_Serialize | InvalidCause_Deserialize;
@@ -2022,20 +2090,10 @@ export type ServerVersion = {
 };
 
 /**  The closed set of L1 setting keys (file key = serde name). */
-export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch";
+export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors";
 
 /**  Effective L1 settings (defaults merged with the user file). */
-export type Settings = {
-	workbenchTheme: ThemePreference,
-	tableDensity: Density,
-	/**
-	 *  DECISIONS #40 (2): delete needs the typed word `delete` when true.
-	 *  Force delete is always typed, whatever this says.
-	 */
-	confirmTypedDelete: boolean,
-	/**  CS-23: cluster switch in a bound window (default: new window). */
-	windowOnClusterSwitch: ClusterSwitchPolicy,
-};
+export type Settings = Settings_Serialize | Settings_Deserialize;
 
 /**
  *  A partial update. Unknown fields are rejected at deserialization, so an
@@ -2052,6 +2110,8 @@ export type SettingsPatch_Deserialize = {
 	tableDensity?: Density | null,
 	confirmTypedDelete?: boolean | null,
 	windowOnClusterSwitch?: ClusterSwitchPolicy | null,
+	/**  CS-26: replaces the WHOLE `workbench.groupColors` object. */
+	workbenchGroupColors?: GroupColors_Deserialize | null,
 };
 
 /**
@@ -2063,11 +2123,27 @@ export type SettingsPatch_Serialize = {
 	tableDensity: Density | null,
 	confirmTypedDelete: boolean | null,
 	windowOnClusterSwitch: ClusterSwitchPolicy | null,
+	/**  CS-26: replaces the WHOLE `workbench.groupColors` object. */
+	workbenchGroupColors: GroupColors_Serialize | null,
 };
 
 /**  What the UI shows: effective values + which keys come from the file. */
-export type SettingsSnapshot = {
-	values: Settings,
+export type SettingsSnapshot = SettingsSnapshot_Serialize | SettingsSnapshot_Deserialize;
+
+/**  What the UI shows: effective values + which keys come from the file. */
+export type SettingsSnapshot_Deserialize = {
+	values: Settings_Deserialize,
+	/**  Keys with a valid value in the user file, [`SettingKey::ALL`] order. */
+	modified: SettingKey[],
+	/**  ≤ [`MAX_SETTINGS_WARNINGS`]. */
+	warnings: SettingsWarning[],
+	/**  `false` ⇒ `apply`/`reset` refuse (newer version, untrusted, no dir). */
+	writable: boolean,
+};
+
+/**  What the UI shows: effective values + which keys come from the file. */
+export type SettingsSnapshot_Serialize = {
+	values: Settings_Serialize,
 	/**  Keys with a valid value in the user file, [`SettingKey::ALL`] order. */
 	modified: SettingKey[],
 	/**  ≤ [`MAX_SETTINGS_WARNINGS`]. */
@@ -2097,6 +2173,36 @@ export type SettingsWarning =
 { kind: "untrusted" } | 
 /**  No per-user settings directory — defaults, store is read-only. */
 { kind: "noDirectory" };
+
+/**  Effective L1 settings (defaults merged with the user file). */
+export type Settings_Deserialize = {
+	workbenchTheme: ThemePreference,
+	tableDensity: Density,
+	/**
+	 *  DECISIONS #40 (2): delete needs the typed word `delete` when true.
+	 *  Force delete is always typed, whatever this says.
+	 */
+	confirmTypedDelete: boolean,
+	/**  CS-23: cluster switch in a bound window (default: new window). */
+	windowOnClusterSwitch: ClusterSwitchPolicy,
+	/**  CS-26: tab colour overrides per sidebar group (default: none). */
+	workbenchGroupColors: GroupColors_Deserialize,
+};
+
+/**  Effective L1 settings (defaults merged with the user file). */
+export type Settings_Serialize = {
+	workbenchTheme: ThemePreference,
+	tableDensity: Density,
+	/**
+	 *  DECISIONS #40 (2): delete needs the typed word `delete` when true.
+	 *  Force delete is always typed, whatever this says.
+	 */
+	confirmTypedDelete: boolean,
+	/**  CS-23: cluster switch in a bound window (default: new window). */
+	windowOnClusterSwitch: ClusterSwitchPolicy,
+	/**  CS-26: tab colour overrides per sidebar group (default: none). */
+	workbenchGroupColors: GroupColors_Serialize,
+};
 
 /**  One server-side printer column (wire, camelCase). */
 export type TableColumn = {
