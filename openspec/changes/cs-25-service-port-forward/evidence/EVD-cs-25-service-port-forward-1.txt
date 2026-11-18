@@ -1,0 +1,50 @@
+# EVD-cs-25-service-port-forward-1 — CS-25-2 [red] confirmation (planner acceptance tests, READ-ONLY)
+# Captured: 2026-11-18 · Windows 11 · branch ai/cc/cs-25-service-port-forward · HEAD 2f98ba8 (kickoff)
+# Red tests committed by the planner at 028a894 (test(cs-25): 25-2 [red] kickoff).
+# Implementer ran them BEFORE implementing to confirm the red state (TDD).
+
+$ pnpm -C ui vitest run src/lib/portForward/service.test.ts src/lib/api.servicePortForward.test.ts src/components/inspector/object/ObjectBody.serviceForward.test.tsx src/components/portForward/PortForwardList.service.test.tsx src/lib/commands/registry.portForwardService.test.ts
+ ❯ src/lib/commands/registry.portForwardService.test.ts (4 tests | 4 failed) 256ms
+ ❯ src/lib/portForward/service.test.ts (20 tests | 20 failed) 328ms
+     → not implemented: CS-25-2 serviceForwardModel
+     → not implemented: CS-25-2 serviceForwardModel
+     → not implemented: CS-25-2 serviceForwardModel
+     → not implemented: CS-25-2 serviceForwardModel
+     → not implemented: CS-25-2 serviceForwardModel
+     → not implemented: CS-25-2 serviceForwardModel
+     → not implemented: CS-25-2 serviceForwardModel
+     → expected [Function] to not throw an error but 'Error: not implemented: CS-25-2 servi…' was thrown
+     → not implemented: CS-25-2 defaultLocalPort
+     → not implemented: CS-25-2 defaultLocalPort
+     → not implemented: CS-25-2 defaultLocalPort
+     → not implemented: CS-25-2 findServiceForward
+     → not implemented: CS-25-2 findServiceForward
+     → not implemented: CS-25-2 capReached
+     → not implemented: CS-25-2 localhostAddress
+     → not implemented: CS-25-2 serviceEndedLabel
+     → not implemented: CS-25-2 serviceErrorHeading
+     → not implemented: CS-25-2 serviceErrorHeading
+     → not implemented: CS-25-2 serviceErrorHeading
+     → not implemented: CS-25-2 serviceErrorText
+ ❯ src/lib/api.servicePortForward.test.ts (8 tests | 8 failed) 28ms
+     → not implemented: CS-25-2 startServicePortForward
+     → not implemented: CS-25-2 startServicePortForward
+     → not implemented: CS-25-2 startServicePortForward
+     → not implemented: CS-25-2 startServicePortForward
+     → not implemented: CS-25-2 startServicePortForward
+     → expected Error: not implemented: CS-25-2 startServ… to be { kind: 'invalid', …(1) } // Object.is equality
+     → not implemented: CS-25-2 startServicePortForward
+     → not implemented: CS-25-2 startServicePortForward
+ ❯ src/components/portForward/PortForwardList.service.test.tsx (4 tests | 2 failed) 156ms
+ ❯ src/components/inspector/object/ObjectBody.serviceForward.test.tsx (26 tests | 24 failed) 998ms
+ FAIL  src/lib/api.servicePortForward.test.ts > startServicePortForward (desktop) > invokes servicePortForwardStart with EXACTLY the five request keys and ONE channel
+Error: not implemented: CS-25-2 startServicePortForward
+ ❯ Module.startServicePortForward src/lib/api.ts:1151:9
+    1151|   throw new Error("not implemented: CS-25-2 startServicePortForward");
+ ❯ src/lib/api.servicePortForward.test.ts:86:11
+ FAIL  src/lib/api.servicePortForward.test.ts > startServicePortForward (desktop) > never forwards extra caller fields (no host/bind/pod/context/kubeconfig crosses the boundary)
+Error: not implemented: CS-25-2 startServicePortForward
+
+# Summary: 58 of 62 new tests FAIL at kickoff (4 guard-style negatives pass) — matches tasks.md
+# "25-2 kickoff" red-state note. Stubs throw "not implemented: CS-25-2 ..."; tsc is clean.
+exit=1

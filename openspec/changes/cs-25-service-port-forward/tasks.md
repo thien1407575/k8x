@@ -165,11 +165,22 @@ Compile stubs committed with the tests (the implementer replaces them): `ui/src/
 No membership assertion was loosened: the agent-allowed / agent-forbidden / mutating sets remain exact pins and now include the new id on the forbidden/mutating side.
 
 ### Steps (implementer)
-1. [ ] `service.ts`: implement the helpers per the tests (gate order ExternalName -> no selector -> per-port protocol; default port rule; last-match-wins; cap 8; labels; error heading/text).
-2. [ ] `api.ts`: `startServicePortForward` mirrors `startPortForward` (one Channel, `onmessage` before invoke, idempotent stop, request exactly five keys); mock branch returns a synthetic handle without IPC.
-3. [ ] Registry: new id + descriptor; palette/cheatsheet must still pass.
-4. [ ] `ServicePortPopover.tsx` + ObjectBody Service section + PortForwardList label; App wiring (controller state, 8-cap from the live forwards list, ended list kept until Dismiss, Restart = start again with the same ports).
-5. [ ] `just ui-check`, `just guard`; no new dependencies, no `any`, cluster text only as React text nodes.
+1. [x] `service.ts`: implement the helpers per the tests (gate order ExternalName -> no selector -> per-port protocol; default port rule; last-match-wins; cap 8; labels; error heading/text).
+2. [x] `api.ts`: `startServicePortForward` mirrors `startPortForward` (one Channel, `onmessage` before invoke, idempotent stop, request exactly five keys); mock branch returns a synthetic handle without IPC.
+3. [x] Registry: new id + descriptor; palette/cheatsheet must still pass.
+4. [x] `ServicePortPopover.tsx` + ObjectBody Service section + PortForwardList label; App wiring (controller state, 8-cap from the live forwards list, ended list kept until Dismiss, Restart = start again with the same ports).
+5. [x] `just ui-check`, `just guard`; no new dependencies, no `any`, cluster text only as React text nodes.
+
+### 25-2 implementation status (opencode/qwen4-max-preview, 2026-11-18)
+- Done: steps 1-5 in commit 2eb345f (`feat(ui): CS-25-2 [green]`). Red state confirmed first
+  (58/62 fail at kickoff, EVD-1); all 62 new tests green, full `just ui-check` 1856/1856 (206 files),
+  `BASE_REF=2f98ba8 just guard` OK (changed=8, zoneA=0, zoneB=0, test-integrity OK) — EVD-2.
+- `schema.ts` needed no edit: the descriptor reuses `POD_ARGS` (`{namespace, name}`, OQ-25-21).
+- OQ-25-18: Copy on an active row copies `localhost:NNNN` (the displayed value).
+- Restart dismisses the ended row on success; a failed Restart shows the typed error under the rows.
+- `ui/src/lib/bindings.ts` pre-existing drift left unstaged (kickoff ruling). No test file touched.
+- GUI/web-demo screenshots: deferred (pre-demo) per DECISIONS #32; mock mode pinned by tests (OQ-25-17).
+- Evidence: `evidence/EVD-cs-25-service-port-forward-1.txt` (red), `-2.txt` (green gates).
 
 ### Open questions (planner; recommended answers - maintainer ratifies via DECISIONS #45)
 - OQ-25-15 Heading rule: the three Service-state failures (`No ready endpoints`, `ExternalName services cannot be port-forwarded`, `Service has no selector, so there are no pods to forward to`) arrive as wire kind `invalid` (OQ-25-8), but ui-ux wants "Cannot forward to <service>" for them and "Check the port" for port problems. Recommended: heading chosen by message match on those three strings; every other `invalid` => "Check the port"; k8s / notFound / auth => "Cannot forward to <service>". Pinned in `service.test.ts`.
