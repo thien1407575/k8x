@@ -50,6 +50,7 @@ import { ageText } from "../../../lib/inspect/events";
 import type { TreeNode, TreeResult } from "../../../lib/inspect/objectSections";
 import { parseObjectView, type ParsedObjectView } from "../../../lib/inspect/objectView";
 import Icon from "../../icons/Icon";
+import type { ConfigDataLoaders } from "../../../lib/configData/types";
 import ObjectEvents, { type LoadObjectEvents } from "./ObjectEvents";
 
 export type LoadObjectView = (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
@@ -63,6 +64,12 @@ export type ObjectBodyProps = {
   resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
   /** CS-21-2d: Controlled By click => registry `view.showResource {gvr, namespace, select}`. */
   onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
+  /** CS-24 24-2 (kickoff stub): loaders for the ConfigMap/Secret data sections; absent => none rendered. */
+  configData?: ConfigDataLoaders;
+  /** CS-24 24-2 (kickoff stub): true = stale/disconnected (re-mask at once). */
+  stale?: boolean;
+  /** CS-24 24-2 (kickoff stub): change = reload data + re-mask. */
+  refreshToken?: number;
 };
 
 /** View state tagged with the target key it belongs to (see ObjectEvents). */
