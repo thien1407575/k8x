@@ -126,3 +126,56 @@ EVD-cs-25-1..3 as in `design.md`; attach IDs in PRs.
 - IA-25-2 03-security capped-read note: Opus writes in Zone A before 25-1 merge, Fable reviews.
 - **Ruling OQ-25-14 (Opus provisional, 2026-11-17):** recommended option — a 403 on the EndpointSlice or Pod list maps to `K8s{Forbidden}` with an RBAC hint naming `list endpointslices`/`list pods`; over-cap/decode keep falling back to `NoReadyEndpoints`. Not blocking 25-1 merge; implemented as a small Zone B fix in 25-3 (with a Kiri RBAC e2e if feasible). IA-25-2 note added to `docs/agent/03-security.md` (Zone A, Opus).
 - **25-1 DONE (2026-11-17):** integration (CS-23) merged into branch 8aabc5e; security review CHANGES (HIGH: missing CS-23 window binding) → fix 326acf6 → Fable re-review **APPROVE**; `just check` 1023/1023 green. Follow-ups: test for the `not TCP` fallback arm (hostile protocol string) → 25-3; UI shows resolved pod/port (EndpointSlice steering, accepted LOW) → 25-2; OQ-25-14 → 25-3.
+
+## 25-2 kickoff (planner, 2026-11-18) - red tests + implementer steps
+
+Zone C, lane `ui`. Pin contract, not structure (DECISIONS #46): tests pin test ids, accessible names, copy, the `resource.portForwardService` descriptor and the IPC call arguments - not component internals.
+
+### Red tests (READ-ONLY for the implementer)
+- `ui/src/lib/portForward/service.test.ts` (pure helpers: forwardability + reasons, default local port, row match, cap, ended labels, error copy/heading)
+- `ui/src/lib/api.servicePortForward.test.ts` (`startServicePortForward`: five request keys, one channel, onmessage before invoke, ended delivery, idempotent stop, typed error rethrown, mock mode)
+- `ui/src/components/inspector/object/ObjectBody.serviceForward.test.tsx` (row click -> popover, default port rule, 127.0.0.1 only, header button + picker, error copy, disabled states, cap, active row `localhost:NNNN` + Copy + Stop, ended row Restart/Dismiss)
+- `ui/src/components/portForward/PortForwardList.service.test.tsx` (service label in the badge panel; pod rows unchanged)
+- `ui/src/lib/commands/registry.portForwardService.test.ts` (new id: `agentAllowed:false`, `mutating:true`, args `namespace,name`, agent refused)
+
+Compile stubs committed with the tests (the implementer replaces them): `ui/src/lib/portForward/service.ts` (all functions throw `not implemented: CS-25-2 ...`; delete its file-level eslint-disable), `startServicePortForward` in `ui/src/lib/api.ts` (throws; delete its eslint-disable block), and the type-only optional prop `serviceForward?: ServiceForwardController` on `ObjectBodyProps`. `pnpm -C ui tsc --noEmit` is CLEAN because of these stubs (tests import real symbols); the red state is runtime only.
+
+### Run commands
+- `pnpm -C ui vitest run src/lib/portForward/service.test.ts src/lib/api.servicePortForward.test.ts src/components/inspector/object/ObjectBody.serviceForward.test.tsx src/components/portForward/PortForwardList.service.test.tsx src/lib/commands/registry.portForwardService.test.ts`
+- Pins edited by the planner (must go green once the id exists): `pnpm -C ui vitest run src/lib/commands`
+- Full gate: `just ui-check` (tsc + eslint + vitest), then `just guard`.
+- Red state at kickoff: 58 of the 62 new tests fail (4 guard-style negatives pass), plus 3 edited pin tests fail until the id is added (`registry.test.ts` x2, `registry.goto.test.ts` x1).
+
+### Implementer file allowlist (exact)
+- `ui/src/components/inspector/object/ObjectBody.tsx` (Service section + `serviceForward` prop use only)
+- `ui/src/components/inspector/ObjectInspector.tsx` (pass-through of `serviceForward` only; OQ-25-16)
+- `ui/src/components/portForward/ServicePortPopover.tsx` (new)
+- `ui/src/components/portForward/PortForwardList.tsx` (service label only)
+- `ui/src/lib/portForward/service.ts` (replace stubs; keep exported names/signatures)
+- `ui/src/lib/api.ts` (`startServicePortForward` + mock branch)
+- `ui/src/lib/commands/registry.ts` + `ui/src/lib/commands/schema.ts` (id inserted right AFTER `resource.portForward`, `title` matching /port.?forward/i, `when: "clusterConnected"`, args `{required:[namespace,name], properties: namespace,name}`; update the header comments)
+- `ui/src/App.tsx` (wiring only: controller built from the existing forwards state, handler for the new id)
+- NOT allowed: any test file, `ui/src/lib/bindings.ts` (dirty, pre-existing drift; leave it), `zones.toml`, any spec doc of this change.
+
+### Integrity-ack list (IA-25-3) - pre-existing tests edited by the planner (OQ-25-6)
+1. `ui/src/lib/commands/registry.test.ts`: `resource.portForwardService` added after `resource.portForward` in the exact mutating list and in the exact agent-forbidden list (exact pins KEPT; one line each).
+2. `ui/src/lib/commands/registry.goto.test.ts`: `toHaveLength(29)` replaced by a uniqueness + `COMMANDS.length === COMMAND_IDS.length` invariant; added `toContain("resource.portForwardService")`; the id added to the exact agent-forbidden list after `resource.portForward`.
+3. `ui/src/lib/commands/newWindow.test.ts`: both `toHaveLength(29)` replaced by `COMMANDS.length === COMMAND_IDS.length`; the "LAST id" pin is kept; test title no longer says "29th".
+4. `ui/src/lib/commands/registry.sidebar.test.ts`: `toHaveLength(29)` dropped; the "second to last" position pin is kept (title reworded).
+No membership assertion was loosened: the agent-allowed / agent-forbidden / mutating sets remain exact pins and now include the new id on the forbidden/mutating side.
+
+### Steps (implementer)
+1. [ ] `service.ts`: implement the helpers per the tests (gate order ExternalName -> no selector -> per-port protocol; default port rule; last-match-wins; cap 8; labels; error heading/text).
+2. [ ] `api.ts`: `startServicePortForward` mirrors `startPortForward` (one Channel, `onmessage` before invoke, idempotent stop, request exactly five keys); mock branch returns a synthetic handle without IPC.
+3. [ ] Registry: new id + descriptor; palette/cheatsheet must still pass.
+4. [ ] `ServicePortPopover.tsx` + ObjectBody Service section + PortForwardList label; App wiring (controller state, 8-cap from the live forwards list, ended list kept until Dismiss, Restart = start again with the same ports).
+5. [ ] `just ui-check`, `just guard`; no new dependencies, no `any`, cluster text only as React text nodes.
+
+### Open questions (planner; recommended answers - maintainer ratifies via DECISIONS #45)
+- OQ-25-15 Heading rule: the three Service-state failures (`No ready endpoints`, `ExternalName services cannot be port-forwarded`, `Service has no selector, so there are no pods to forward to`) arrive as wire kind `invalid` (OQ-25-8), but ui-ux wants "Cannot forward to <service>" for them and "Check the port" for port problems. Recommended: heading chosen by message match on those three strings; every other `invalid` => "Check the port"; k8s / notFound / auth => "Cannot forward to <service>". Pinned in `service.test.ts`.
+- OQ-25-16 `ObjectInspector.tsx` must pass `serviceForward` through but is not in the "25-2 UI" allowlist above. Recommended: add it (pass-through only), as in the list above.
+- OQ-25-17 Mock mode (web demo, no `__TAURI_INTERNALS__`): `startServicePortForward` makes no IPC and resolves a synthetic handle (`localPort` = requested, else >= 1024; `localAddress` `127.0.0.1:<port>`). Recommended: accept; pinned.
+- OQ-25-18 Copy value on an active row: the row shows `localhost:NNNN` (ui-ux) while CS-11 copies `127.0.0.1:NNNN`. Recommended: copy `localhost:NNNN` to match what is displayed; the test accepts either, so the implementer chooses without a re-red.
+- OQ-25-19 Badge panel label for a Service forward is unspecified. Recommended: `<service>:<servicePort>` prefix in front of the existing text (`web:80 -> web-abc:8080 -> 127.0.0.1:8080`); the test pins only `web:80` + the loopback address and leaves pod rows byte-identical.
+- OQ-25-20 Row matching also compares `namespace` (design says `(service, servicePort)`): two namespaces can hold a Service of the same name and the window can forward both. Recommended: match `(namespace, service, servicePort)`, last match wins; pinned.
+- OQ-25-21 Registry args for `resource.portForwardService` are `{namespace, name}` (the Service) with no port, like `resource.portForward`; the port is chosen in the popover (picker). Recommended: accept; pinned.

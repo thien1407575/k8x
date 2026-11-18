@@ -1128,3 +1128,26 @@ export async function resourceObjectEvents(clusterId: string, ref: ObjectRefArg)
   }
   return unwrap(commands.resourceObjectEvents(clusterId, ref));
 }
+
+/**
+ * CS-25-2 (stub, planner [red] kickoff; contract pinned by
+ * `api.servicePortForward.test.ts`): start a Service port-forward through
+ * `commands.servicePortForwardStart`. Same handle shape/rules as
+ * `startPortForward` (one Channel, `onmessage` before the invoke, idempotent
+ * `stop`), request keys exactly `clusterId, namespace, service, servicePort,
+ * localPort`. The 25-2 implementer replaces the body.
+ */
+/* eslint-disable @typescript-eslint/no-unused-vars -- CS-25-2 red-kickoff stub; remove with the stub body */
+export async function startServicePortForward(
+  _args: {
+    clusterId: string;
+    namespace: string;
+    service: string;
+    servicePort: number;
+    localPort: number;
+  },
+  _onEnded: (reason: import("./bindings").PortForwardEndReason) => void,
+): Promise<{ info: import("./bindings").PortForwardInfo; stop(): Promise<void> }> {
+  throw new Error("not implemented: CS-25-2 startServicePortForward");
+}
+/* eslint-enable @typescript-eslint/no-unused-vars */
