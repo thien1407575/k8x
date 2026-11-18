@@ -72,7 +72,7 @@ async fn connect() -> ClusterConnection {
 }
 
 // ---------------------------------------------------------------------------
-// Fixture documents (pure JSON; applied by `fixture` in the [green] commit)
+// Fixture documents (pure JSON, applied by `fixture`)
 // ---------------------------------------------------------------------------
 
 fn cm_doc(ns: &str) -> Value {
@@ -160,14 +160,18 @@ fn kubectl_secret_output(args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-/// Fresh namespace + the given fixture documents.
+/// Fresh namespace + the given fixture documents (kubectl against the
+/// KUBECONFIG set by `just it`; marker-only fixtures, deleted by `cleanup`).
 fn fixture(ns: &str, docs: &[(&str, Value)]) {
-    let _ = docs;
     let _ = std::process::Command::new("kubectl")
         .args(["delete", "namespace", ns, "--wait=true", "--ignore-not-found"])
         .output();
     kubectl(&["create", "namespace", ns]);
-    unimplemented!("24-3 [green]: object manifests land in the implementation commit");
+    for (name, doc) in docs {
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{ns}-{name}.json"));
+        std::fs::write(&path, doc.to_string()).expect("write fixture manifest");
+        kubectl(&["apply", "-f", path.to_str().expect("utf8 path")]);
+    }
 }
 
 fn cleanup(ns: &str) {
@@ -225,17 +229,54 @@ async fn cluster_ca(conn: &ClusterConnection, ns: &str) -> String {
     panic!("kube-root-ca.crt not published in {ns} within 10 s");
 }
 
+/// PEM -> DER via the base64 decoder already used for Secret data
+/// (`k8s_openapi::ByteString`): kube 5's `Config::root_cert` feeds rustls
+/// `CertificateDer` directly (PEM armor is rejected with `BadEncoding`).
+fn pem_to_der(pem: &str) -> Vec<u8> {
+    let body: String = pem
+        .lines()
+        .filter(|l| !l.starts_with("-----"))
+        .collect::<Vec<_>>()
+        .join("");
+    let quoted = format!("\"{body}\"");
+    let bs: ByteString = serde_json::from_str(&quoted).expect("base64 CA body");
+    bs.0
+}
+
 /// A connection authenticated as the fixture SA (no RBAC bindings). The token
 /// is never printed; `Debug` of the connection hides config details.
-fn restricted_conn(token: &str, ip: &str, port: u64, ca: &str, ns: &str) -> ClusterConnection {
-    let uri = format!("https://{ip}:{port}").parse().expect("valid uri");
-    let mut cfg = kube::Config::new(uri);
-    cfg.default_namespace = ns.to_owned();
-    cfg.root_cert = Some(vec![ca.as_bytes().to_vec()]);
-    cfg.auth_info.token = Some(token.to_owned().into());
-    cfg.default_retry = false;
-    let client = kube::Client::try_from(cfg).expect("restricted client");
-    ClusterConnection::from_client(client, "kiri-restricted")
+///
+/// The kubeconfig is never read here, so the server URL is probed from
+/// cluster-derived candidates (the `kubernetes` endpoint address, then
+/// loopback with the same / the default k3s port — a local forward may sit in
+/// front of the node). The first candidate whose probe read is REFUSED (403)
+/// proves both reachability and the RBAC denial; timeouts / transport errors
+/// move on to the next candidate.
+async fn restricted_conn(token: &str, candidates: &[(String, u64)], ca: &str, ns: &str) -> ClusterConnection {
+    let der = pem_to_der(ca);
+    let mut last = String::from("no candidate");
+    for (host, port) in candidates {
+        let uri = format!("https://{host}:{port}").parse().expect("valid uri");
+        let mut cfg = kube::Config::new(uri);
+        cfg.default_namespace = ns.to_owned();
+        cfg.root_cert = Some(vec![der.clone()]);
+        cfg.auth_info.token = Some(token.to_owned().into());
+        cfg.default_retry = false;
+        let client = match kube::Client::try_from(cfg) {
+            Ok(c) => c,
+            Err(_) => {
+                last = "client build failed".to_owned();
+                continue;
+            }
+        };
+        let conn = ClusterConnection::from_client(client, "kiri-restricted");
+        match get_configmap_data(&conn, ns, "app-config", Duration::from_secs(4)).await {
+            Err(e) if k8s_parts(&e).0 == K8sErrorCode::Forbidden => return conn,
+            Err(e) => last = k8s_parts(&e).1,
+            Ok(_) => panic!("fixture SA must not be able to read configmaps"),
+        }
+    }
+    panic!("no reachable API endpoint for the restricted client (last: {last})");
 }
 
 // ---------------------------------------------------------------------------
@@ -322,18 +363,16 @@ async fn e2e_kiri_config_data_pod_refs_resolve() {
     let conn = connect().await;
     fixture(
         ns,
-        &[("cm", cm_doc(ns)), ("secret", secret_doc(ns)), ("pod", pod_doc(ns))],
+        &[
+            ("cm", cm_doc(ns)),
+            ("secret", secret_doc(ns)),
+            ("pod", pod_doc(ns)),
+        ],
     );
     let refs = get_pod_config_refs(&conn, ns, "app-pod", POD_T)
         .await
         .expect("pod refs");
-    let env = |name: &str| {
-        refs.env
-            .iter()
-            .find(|e| e.name == name)
-            .expect("env row")
-            .clone()
-    };
+    let env = |name: &str| refs.env.iter().find(|e| e.name == name).expect("env row").clone();
     // configMapKeyRef resolved.
     let mode = env("MODE");
     assert_eq!(mode.container, "app");
@@ -341,7 +380,10 @@ async fn e2e_kiri_config_data_pod_refs_resolve() {
     assert_eq!(mode.object, "app-config");
     assert_eq!(
         mode.value,
-        RefValue::Value { value: "blue".to_owned(), truncated: false }
+        RefValue::Value {
+            value: "blue".to_owned(),
+            truncated: false
+        }
     );
     // secretKeyRef masked with the decoded size, never a value.
     let pw = env("DB_PASSWORD");
@@ -349,7 +391,10 @@ async fn e2e_kiri_config_data_pod_refs_resolve() {
     assert_eq!(pw.object, "db");
     assert_eq!(
         pw.value,
-        RefValue::Masked { byte_len: MARKER.len() as u32, binary: false }
+        RefValue::Masked {
+            byte_len: MARKER.len() as u32,
+            binary: false
+        }
     );
     // Missing key behind a ref -> NotFound row (OQ-24-14).
     assert_eq!(env("MISSING_KEY").value, RefValue::NotFound);
@@ -467,7 +512,12 @@ async fn e2e_kiri_config_data_forbidden_restricted_rbac() {
     let token = kubectl_secret_output(&["create", "token", SA, "-n", ns, "--duration=10m"]);
     let (ip, port) = apiserver_endpoint(&conn).await;
     let ca = cluster_ca(&conn, ns).await;
-    let restricted = restricted_conn(&token, &ip, port, &ca, ns);
+    let candidates = vec![
+        (ip, port),
+        ("127.0.0.1".to_owned(), port),
+        ("127.0.0.1".to_owned(), 6443),
+    ];
+    let restricted = restricted_conn(&token, &candidates, &ca, ns).await;
     drop(token);
     let cm = get_configmap_data(&restricted, ns, "app-config", T)
         .await
@@ -481,9 +531,18 @@ async fn e2e_kiri_config_data_forbidden_restricted_rbac() {
     let pod = get_pod_config_refs(&restricted, ns, "app-pod", POD_T)
         .await
         .expect_err("restricted pod");
-    for err in [&cm, &sec, &rev, &pod] {
+    for (what, err) in [
+        ("configmap", &cm),
+        ("secret", &sec),
+        ("reveal", &rev),
+        ("pod", &pod),
+    ] {
         let (code, reason, hint) = k8s_parts(err);
-        assert_eq!(code, K8sErrorCode::Forbidden);
+        assert_eq!(
+            code,
+            K8sErrorCode::Forbidden,
+            "{what}: reason={reason} hint={hint}"
+        );
         assert_eq!(reason, "Forbidden");
         // The static 403 text: actionable RBAC hint, never the server message.
         assert!(hint.contains("RBAC"), "hint must mention RBAC: {hint}");

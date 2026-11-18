@@ -113,7 +113,7 @@ See `design.md` (EVD-cs-24-1..4). Manual GUI evidence deferred until the first d
 | 24-0 | code done (command + k8x-kube helper + tests); Fable re-review #2 CHANGES fixed (M-3 R-24-0-j, L-8, NIT); awaiting Fable re-review #3 + green Linux CI (L-10); `secret.reveal` registry descriptor blocked (see notes) |
 | 24-1 | code done; acceptance tests green (27 kube + 7 wire + 9 F1); BLOCKED at `just check`: clippy `-D warnings` dead_code in frozen test support (planner fix needed, see notes); awaiting blocking review |
 | 24-2 | code done (6436816); 100/104 acceptance tests green, full ui suite 1894/1898 (tsc+eslint green); BLOCKED on 4 frozen tests: setup() helpers return the ORIGINAL spy while the override goes to the component, so the call-count assertions can never pass (planner fix needed, see "24-2 implementation notes"); `BASE_REF=3f40e76 just guard` OK |
-| 24-3 | blocked on 24-2 |
+| 24-3 | code done (red 043da99, green this commit); Kiri e2e 12/12 `it config_data` + 3/3 `it secret_reveal`; `just check` 1077/1077; `BASE_REF=00fd8c6 just guard` OK; EVD-3 committed; manual GUI evidence deferred (pre-demo, DECISIONS #32) |
 
 ## Opus rulings on planner proposals (2026-11-17, interactive 060af4bf — provisional, maintainer ratifies per CS)
 - OQ-24-6..9 and OQ-24-11: ACCEPTED as proposed. OQ-24-10 stays DEFERRED.
@@ -434,3 +434,42 @@ Planner-owned test fix, not a weakening: the three `setup()` helpers in
 now return `base.<spy>` (override or default) instead of the closure-local default spy.
 No assertion changed. Verified: `just ui-check` 1898/1898, `just guard` vs 3f40e76 OK.
 Needs maintainer integrity-ack (batched per CS).
+
+## 24-3 implementation notes (implementer, 2026-11-19 — Kiri e2e evidence only)
+
+Done (allowlist only: `crates/k8x-kube/tests/it_config_data.rs` + `evidence/**`
++ these ticks; no production code, no dependency, no frozen test touched):
+- [x] [red] 043da99: 5 K8X_E2E-gated e2e tests committed with fixture
+      provisioning unimplemented; red run on Kiri: 8 passed / 4 failed
+      (the not-found e2e already green against the real cluster).
+- [x] [green] fixture provisioning (kubectl, marker-only ConfigMap/Secret/Pod/
+      ServiceAccount in throwaway `k8x-e2e-cs24-*` namespaces, deleted after
+      each test — same pattern as tests/manifest.rs). Assertions unchanged
+      between red and green (diagnostic reason/hint added to one message).
+- [x] ConfigMap values shown (multi-line kept, binaryData key+size only);
+      Secret keys masked with decoded sizes + binary flag, marker and its
+      base64 absent from JSON/Debug; one-key reveal returns the fixture marker
+      (`read_secret_key`), missing key -> Ok(None); pod refs resolved
+      (configMapKeyRef value, secretKeyRef Masked, envFrom/volume key lists).
+- [x] 404 -> static NotFound on all four reads (server message never echoed);
+      restricted-RBAC SA (no bindings) -> 403 Forbidden + static RBAC hint on
+      all four reads. SA token via `kubectl create token`, memory-only, never
+      printed; restricted client built from cluster-derived data only
+      (kubernetes endpoints + kube-root-ca.crt), kubeconfig never read/printed.
+- [x] `just kubeconfig=<Kiri> it config_data` 12/12 and `it secret_reveal` 3/3
+      (exit 0); `just check` exit 0 (1077/1077, clippy -D warnings clean,
+      cargo-deny ok, bindings.ts unchanged); `BASE_REF=00fd8c6 just guard`
+      exit 0 (zoneA=0, test-integrity OK, no manifest-dependency finding).
+- [x] Evidence: `evidence/EVD-cs-24-config-secret-data-3.txt` (EVD-cs-24-3,
+      log only; red + green runs, check/guard output, fix notes).
+- Audit-record acceptance: the durable sink lives in the k8x-app command layer
+  (cannot run from k8x-kube tests — dependency direction + tauri test-exe
+  issue); pinned by the 24-0 tests inside the 1077 green (`secret_reveal_leak.rs`,
+  `audit_file.rs`). The e2e pins the kube read path the command calls.
+- Fixes while greening (documented in EVD-3, no test weakened): kube 5
+  `root_cert` wants DER (PEM->DER via the existing ByteString decoder); the
+  k3s node endpoint IP is unreachable from the Windows host, so the restricted
+  client probes cluster-derived loopback candidates until a 403 probe wins.
+- [ ] Manual GUI/web-demo evidence (EVD-cs-24-1/-2) — deferred (pre-demo,
+      DECISIONS #32); manual check needed at first demo. No browser tooling
+      in this lane.
