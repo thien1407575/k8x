@@ -329,9 +329,14 @@ pub fn throttled_error() -> IpcError {
 /// [`SecretAuditRecord::fields`]; `suppressed` counts the refusals of this
 /// window not audited one by one since its previous throttled line (set on
 /// throttled lines, on the first allowed attempt after an episode, and on
-/// prune summary lines).
+/// prune summary lines). The `tracing` line mirrors a durable record only:
+/// when the write failed the sink's field-free warning is the only signal,
+/// so no `outcome=revealed` line exists for a value that was withheld.
 pub fn audit_secret_reveal(rec: &SecretAuditRecord<'_>, suppressed: Option<u64>) -> bool {
     let durable = crate::audit_sink::append_secret_audit(rec, suppressed);
+    if !durable {
+        return false;
+    }
     let [window, cluster, namespace, name, key] = rec.fields();
     tracing::info!(
         target: "k8x::audit",
