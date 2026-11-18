@@ -3,7 +3,7 @@
 - Zone: C (UI only; verified against `zones.toml`: no Zone A/B path touched)
 - Implementer: claude/sonnet or opencode/<cheap-model> (26-1 and 26-2); no Opus/Fable needed
 - New dependencies: NONE
-- Mockup: (link added by Opus)
+- Mockup: https://claude.ai/artifact/TSfF4GbMPJkNeH2VqfbtNS (v2, aligned with this design; Opus provisional ruling R-26-0: accept OQ-26-1..8 recommendations, pending maintainer)
 
 ## Context
 

@@ -31,4 +31,4 @@ Zone C only. Verified against `zones.toml`: every touched path (`ui/src/componen
 | 26-2 | Sidebar dot + TabStrip two-line title (red: `Sidebar.kind.test.tsx`, `TabStrip.kind.test.tsx`) | C | cheap model / Sonnet |
 | 26-3 (optional) | web-demo screenshots (light + dark) as evidence | C | Sonnet |
 
-Mockup: (link added by Opus)
+Mockup: https://claude.ai/artifact/TSfF4GbMPJkNeH2VqfbtNS (v2, aligned with this design; Opus provisional ruling R-26-0: accept OQ-26-1..8 recommendations, pending maintainer)
