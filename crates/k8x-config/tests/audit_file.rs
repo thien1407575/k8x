@@ -284,3 +284,30 @@ mod unix {
         assert_eq!(read(&target), "");
     }
 }
+
+/// L-8: the file name is one plain component; anything that could escape
+/// `dir` (or put `.1` elsewhere) is refused before any file system access.
+#[test]
+fn file_names_that_are_not_one_plain_component_are_refused() {
+    let t = TempDir::new("fname");
+    let dir = t.audit();
+    let absolute = std::env::temp_dir().join(format!("k8x-cs24-abs-{}", std::process::id()));
+    let absolute = absolute.to_string_lossy().into_owned();
+    for bad in ["../x", "a/b", r"a\b", "x/", ".", "..", "", absolute.as_str()] {
+        if bad == r"a\b" && !cfg!(windows) {
+            continue; // a plain (odd) file name on Unix
+        }
+        assert!(
+            matches!(
+                append_line_rotating(&dir, bad, "x", 1024),
+                Err(ConfigError::Unsupported { .. })
+            ),
+            "{bad:?} accepted"
+        );
+    }
+    assert!(!t.0.exists(), "nothing created for a refused name");
+    assert!(!Path::new(&absolute).exists());
+    // the plain name still works
+    append_line_rotating(&dir, SECRET_AUDIT_FILE_NAME, "x", 1024).expect("test-only: append");
+    assert_eq!(read(&dir.join(SECRET_AUDIT_FILE_NAME)), "x\n");
+}
