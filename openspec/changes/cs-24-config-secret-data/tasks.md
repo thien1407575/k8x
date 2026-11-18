@@ -112,7 +112,7 @@ See `design.md` (EVD-cs-24-1..4). Manual GUI evidence deferred until the first d
 |---|---|
 | 24-0 | code done (command + k8x-kube helper + tests); Fable re-review #2 CHANGES fixed (M-3 R-24-0-j, L-8, NIT); awaiting Fable re-review #3 + green Linux CI (L-10); `secret.reveal` registry descriptor blocked (see notes) |
 | 24-1 | code done; acceptance tests green (27 kube + 7 wire + 9 F1); BLOCKED at `just check`: clippy `-D warnings` dead_code in frozen test support (planner fix needed, see notes); awaiting blocking review |
-| 24-2 | [red] kickoff done (7 test files, tsc green via compile stubs; see "24-2 kickoff"); worker next |
+| 24-2 | code done (6436816); 100/104 acceptance tests green, full ui suite 1894/1898 (tsc+eslint green); BLOCKED on 4 frozen tests: setup() helpers return the ORIGINAL spy while the override goes to the component, so the call-count assertions can never pass (planner fix needed, see "24-2 implementation notes"); `BASE_REF=3f40e76 just guard` OK |
 | 24-3 | blocked on 24-2 |
 
 ## Opus rulings on planner proposals (2026-11-17, interactive 060af4bf — provisional, maintainer ratifies per CS)
@@ -348,3 +348,82 @@ Red tests (all new, READ-ONLY for the worker): `useSecretReveal.test.tsx` (17), 
 - **OQ-24-23 InspectorView.** Extra optional props `loadPodConfigRefs`, `revealSecret`, `onShowResource`; defaults call the api wrappers.
 - **OQ-24-24 api / mock.** Wrappers delegate to `commands.*` (IpcError rejected as-is). Browser mock without `VITE_K8X_DEMO=1` rejects `{kind:"invalid"}`; with the flag it serves demo data from the `v1/configmaps` / `v1/secrets` demo rows; Secret keys never include values; `secretReveal` returns a fake `K8X-FAKE-MARKER-*` text.
 - **OQ-24-25 Copy and errors.** ConfigMap per-value Copy needs no reveal; Secret Copy is `aria-disabled` (not `disabled`) with a described hint until revealed and copies exactly the revealed text; there is no reveal-all control. All error copy is static (403 "No permission to read Secret", 404 "Not found", reason `RevealThrottled` -> "Too many reveals — wait a minute and try again", anything else "Could not reveal this key."); server text is never echoed. Values render as text nodes only (`<pre>` for ConfigMap), never HTML or links (R-24-0-h).
+
+## 24-2 implementation notes (worker, 2026-11-19 — Zone C, commit 6436816)
+
+Done (all inside the 24-2 allowlist; frozen tests/fixtures untouched):
+- [x] `useSecretReveal.ts`: epoch + per-key generation guard (mask / maskAll / target
+      change / unmount bump; a reveal AFTER a mask event is a new generation and goes
+      through; a second press under the same generation is ignored), per-key 30 000 ms
+      re-mask timer, binary/tooLarge => static label (status `error` + `outcome` +
+      `byteLen`, never a value), static error copy. Mount-time mask bumps are skipped
+      (state is empty on mount) so a passive-effect flush landing after the first click
+      cannot discard a reveal started before it — a real race observed under parallel
+      load; all 17 hook tests + all discard tests stay green.
+- [x] `errors.ts` (new under `configData/`): static row/panel/ref copy per OQ-24-25 and
+      design-gate rulings 5/6; server text never kept.
+- [x] `SecretSection.tsx` / `ConfigMapSection.tsx`: full DOM contract; values as React
+      text nodes only (`<pre>` for ConfigMap, multi-line preserved); Secret Copy
+      `aria-disabled` + `aria-describedby` hint until revealed; no reveal-all; ONE
+      persistent row `secret-status` node (updates in place — required so the frozen
+      error tests read the updated notice, and better a11y); section-level polite live
+      region (clear-then-set re-announce); retarget renders loading immediately;
+      Refresh/refreshToken/stale re-mask per OQ-24-20. Shared `SecretValueRow` exported
+      for the pod env rows (no new component files outside the allowlist).
+- [x] `InspectorPodConfig.tsx`: lazy first-expand fetch (0 calls before), collapse =
+      unmount re-mask, re-expand reuses cached masked refs (no refetch), Refresh
+      refetches + re-masks, refreshToken/stale re-mask only; reveal target per ruling 13;
+      ONE `pod-open-<kind>-<object>` per distinct (kind,object); "optional, not found";
+      truncated notice (OQ-24-15).
+- [x] `ObjectBody.tsx` (sections gated by `configData` + kind, before `object-body-json`,
+      CS-21 chips untouched), `ObjectInspector.tsx` (module-level `CONFIG_DATA_LOADERS`
+      in the ObjectBody branch only — existing tests stay green), `InspectorView.tsx`
+      (pod section after `inspector-podspec`, api defaults, `refreshToken=loadTick`).
+- [x] `api.ts`: the four stubs -> real wrappers (Tauri `unwrap(commands.*)`, IpcError
+      as-is; mock `VITE_K8X_DEMO` exactly "1"/"true" else `{kind:"invalid"}`;
+      `secretReveal` mirrors the real Secret-only target validation and maps a missing
+      key of a known demo Secret to the same static-hint 404 as `key_not_found()`).
+- [x] `mock/demoConfigData.ts` (new): fake deterministic demo data; Secret key lists
+      carry names + fake sizes only; values ONLY via `demoSecretReveal`
+      (`K8X-FAKE-MARKER-<name>-<key>`); generic fallback for unknown names/pods
+      (documented mock convenience — the real commands 404 there).
+- [x] Checks: `pnpm -C ui exec tsc --noEmit` green; `pnpm -C ui lint` green;
+      targeted vitest 100/104; `just ui-check` full suite 1894/1898 (the only 4 failures
+      are the frozen-helper bugs below; zero regressions); `BASE_REF=3f40e76 just guard`
+      zone-guard + test-integrity OK (10 files, zoneA=0 zoneB=0). Evidence:
+      `evidence/EVD-cs-24-config-secret-data-2.txt`.
+- [ ] Manual GUI/web-demo check — not performed in this lane (no browser tooling);
+      deferred to 24-3 / first demo (DECISIONS #32). Demo-flag behaviour is covered by
+      `api.configData.test.ts`.
+
+### 24-2 BLOCKER — 4 frozen tests assert the WRONG spy instance (needs planner)
+
+`ConfigMapSection.test.tsx:42`, `InspectorPodConfig.test.tsx:77`,
+`SecretSection.test.tsx:140` and `:339` override a loader/reveal spy via `setup(over)`
+but then assert the call count on the spy that `setup` RETURNS — which is the ORIGINAL
+default spy, not the override:
+
+```ts
+const loadData = vi.fn(async () => configMapData());        // ORIGINAL
+const base = { ..., loadData, copy, ...over };              // component gets the OVERRIDE
+return { ...utils, rerender, loadData, copy };              // test gets the ORIGINAL
+```
+
+The component can only call `base.loadData` (the override); the original closure-local
+spy can never receive a call, so `expect(loadData).toHaveBeenCalledTimes(1)` is
+unpassable by ANY implementation. Empirically verified: temporary instrumentation in
+`ConfigMapSection`'s load effect printed the override's implementation
+(`DEBUG-CM-LOADER () => d.promise`) while the returned-spy assertion reported 0 calls
+(instrumentation removed; output captured in EVD-2). In the retry test the override
+demonstrably drives the component (the value appears, line 338 passes) while the
+original-spy count at line 339 is 0.
+
+The verified-green CS-09 pattern wraps the override INTO the returned spy
+(`ManifestEditor.states.test.tsx:52`: `vi.fn(opts.loadManifest ?? default)`). Minimal
+planner fix (frozen files are planner-owned): return the effective spies, e.g.
+`return { ...utils, rerender, ...base };` in the three setups (or adopt the CS-09
+shape). With that one-line fix all 4 tests pass against commit 6436816 — the override
+call counts/args are already exercised by neighbouring green tests that assert their
+own override spies. Not worked around (00-rules: never modify acceptance tests to
+pass). Worker stops here; planner/architect to fix the helpers and re-run
+`just ui-check`.
