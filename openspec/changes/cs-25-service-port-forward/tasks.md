@@ -49,12 +49,12 @@
 EVD-cs-25-1..3 as in `design.md`; attach IDs in PRs.
 
 ## Definition of Done
-- [ ] Acceptance tests green; `just check` + `just guard` green
-- [ ] No new `unsafe` / dependencies
-- [ ] security-reviewer (opus) APPROVE for 25-1
+- [x] Acceptance tests green; `just check` + `just guard` green
+- [x] No new `unsafe` / dependencies
+- [x] security-reviewer (opus) APPROVE for 25-1
 - [ ] PR from template: AI disclosure + Zone + checklist + Evidence
-- [ ] ipc-contract §32 + `docs/agent/03-security.md` capped-read note updated
-- [ ] New command id has descriptor; no new setting
+- [x] ipc-contract §32 + `docs/agent/03-security.md` capped-read note updated
+- [x] New command id has descriptor; no new setting
 
 ## Opus rulings on planner questions (2026-11-17, interactive 060af4bf — provisional, maintainer ratifies per CS)
 - OQ-25-6: ACCEPT the new registry id `resource.portForwardService` (`agentAllowed:false`). The 25-2 [red] kickoff bumps the frozen registry-count pins. Those pin changes need an integrity-ack in the batch list.
@@ -104,7 +104,7 @@ EVD-cs-25-1..3 as in `design.md`; attach IDs in PRs.
 - IA-25-3 (25-2 kickoff, not now): frozen registry-count pins for `resource.portForwardService`.
 
 ### 25-3 placeholder
-- (later) `crates/k8x-kube/tests/service_port_forward_e2e.rs` on Kiri: named targetPort, HTTP 200 via local port, pod delete -> `ended`, no-ready -> `No ready endpoints`. Not written at 25-1 kickoff.
+- (done, 25-3) `crates/k8x-kube/tests/service_port_forward_e2e.rs` on Kiri: named targetPort, HTTP 200 via local port, pod delete -> `ended`, no-ready -> `No ready endpoints`. Written 2026-11-19; see "25-3 implementation status" below.
 
 ### Open questions (planner; recommended answers - maintainer ratifies via DECISIONS #45)
 - OQ-25-8 `No ready endpoints` wire kind: `IpcError::Invalid` (via `K8xError::IpcValidation`) so the exact string reaches the UI; the alternative `K8s{reason}` obscures it. Recommended: Invalid (pinned by the tests).
@@ -201,3 +201,10 @@ No membership assertion was loosened: the agent-allowed / agent-forbidden / muta
 - OQ-25-21 ACCEPT: registry args `{namespace, name}`, no port.
 - Integrity-ack IA-25-3 (batched, maintainer): `registry.test.ts`, `registry.goto.test.ts`, `newWindow.test.ts`, `registry.sidebar.test.ts` — total-count pins (29) replaced by invariants; the mutating / agent-forbidden membership lists stay exact and gain `resource.portForwardService`.
 - Never stage `ui/src/lib/bindings.ts` (pre-existing drift in this worktree).
+
+### 25-3 implementation status (opencode/qwen4-max-preview, 2026-11-19)
+- Scope per dispatch: Kiri e2e evidence ONLY (allowed files = `crates/k8x-kube/tests/service_port_forward_e2e.rs` + `evidence/**`). No production code changed, so no [red]/[green] pair — the tests exercise the already-merged 25-1 implementation; the first Kiri run is the acceptance run.
+- Done: 3 e2e tests, all PASS on first Kiri run (`just kubeconfig=C:/Users/tutat/AppData/Local/Kiri/kubeconfig it e2e_kiri_service_port_forward`): named targetPort 8080 -> named container port `http` (80) + HTTP 200 via the local port (nginx:1.27-alpine, two connections); pod delete -> `ended{podNotFound}` + forward removed; Running-not-Ready pod -> exactly `No ready endpoints`. Start flow mirrors `service_port_forward_start` (validate -> resolve -> target -> `start_service`). EVD-3.
+- Gates: `just check` + `BASE_REF=e1c8e31 just guard` — see EVD-4. `ui/src/lib/bindings.ts` drift left unstaged (kickoff ruling); no test of another change touched; no new dependencies / `unsafe` / `#[allow]` / `#[ignore]`.
+- Left open for the planner (outside the 25-3 allowlist): OQ-25-14 Zone B fix (list 403 -> `K8s{Forbidden}` + RBAC hint) and its Kiri RBAC e2e; the hostile-protocol `not TCP` unit-test follow-up from the 25-1 DONE note.
+- Evidence: `evidence/EVD-cs-25-service-port-forward-3.txt` (Kiri e2e), `-4.txt` (check + guard).
