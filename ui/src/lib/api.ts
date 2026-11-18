@@ -1128,3 +1128,28 @@ export async function resourceObjectEvents(clusterId: string, ref: ObjectRefArg)
   }
   return unwrap(commands.resourceObjectEvents(clusterId, ref));
 }
+
+// ---------------------------------------------------------------------------
+// CS-24 24-2 kickoff STUBS — config/secret data wrappers (worker implements;
+// frozen by `api.configData.test.ts`). Tauri: `commands.*`; mock mode: demo
+// flag fixtures with fake marker values only, otherwise `{ kind: "invalid" }`.
+// ---------------------------------------------------------------------------
+
+import type { ConfigMapData, PodConfigRefs, SecretKeys, SecretReveal } from "./bindings";
+
+export type { ConfigMapData, PodConfigRefs, SecretKeys, SecretReveal };
+
+const CS24_STUB: IpcError = { kind: "invalid", message: "not implemented (CS-24 24-2)" };
+
+export async function resourceConfigmapData(_clusterId: string, _namespace: string, _name: string): Promise<ConfigMapData> {
+  throw CS24_STUB;
+}
+export async function resourceSecretKeys(_clusterId: string, _namespace: string, _name: string): Promise<SecretKeys> {
+  throw CS24_STUB;
+}
+export async function resourcePodConfigRefs(_clusterId: string, _namespace: string, _pod: string): Promise<PodConfigRefs> {
+  throw CS24_STUB;
+}
+export async function secretReveal(_clusterId: string, _target: ObjectRefArg, _key: string): Promise<SecretReveal> {
+  throw CS24_STUB;
+}

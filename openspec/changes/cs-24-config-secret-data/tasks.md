@@ -36,11 +36,14 @@ Status: provisional until the maintainer ratifies DECISIONS #44.
 - FORBIDDEN: Zone A; editing `object_view.rs`, `manifest.rs`, describe/`PodSpec` DTOs (FROZEN); any `secret_reveal` code
 
 ### 24-2 UI (Zone C — cheap model; escalation Sonnet)
-- `ui/src/lib/configData/*.ts` (new), `ui/src/components/inspector/object/ConfigMapSection.tsx`, `SecretSection.tsx` (new or replace CS-21 key-list bodies)
-- `ui/src/components/inspector/object/ObjectBody.tsx` (or the CS-21 file that switches sections by kind — only the ConfigMap/Secret cases)
-- Pod detail env/config section component under `ui/src/components/inspector/` (kickoff names the file) and `ui/src/lib/api.ts` (wrappers + `isMockMode()` branches only)
-- `ui/src/lib/mock/*.ts` (fake marker data only)
-- READ-ONLY: all existing tests and kickoff red tests
+- `ui/src/lib/configData/useSecretReveal.ts`, `ui/src/lib/configData/types.ts` (kickoff stubs -> implement; extra new files only under `ui/src/lib/configData/`, excluding `*.test.*` and `configData.fixtures.ts`)
+- `ui/src/components/inspector/object/ConfigMapSection.tsx`, `ui/src/components/inspector/object/SecretSection.tsx` (kickoff stubs -> implement; additive, the CS-21 chip sections stay)
+- `ui/src/components/inspector/InspectorPodConfig.tsx` (the pod-detail "Config & env" component; kickoff stub -> implement)
+- `ui/src/components/inspector/object/ObjectBody.tsx` (mount the sections gated by `configData`; only the ConfigMap/Secret cases) and `ui/src/components/inspector/InspectorView.tsx` (mount `InspectorPodConfig` after `inspector-podspec`, pass `refreshToken` bumped by `inspector-refresh`, `stale`, `onShowResource`)
+- `ui/src/components/inspector/ObjectInspector.tsx` ONLY IF needed to pass the `configData` bundle / `stale` / `refreshToken` into `ObjectBody`; if an existing test breaks, stop and escalate (OQ-24-22)
+- `ui/src/lib/api.ts` (stubs -> real wrappers + `isMockMode()` branches only), `ui/src/lib/mock/*.ts` (fake marker data only)
+- READ-ONLY (kickoff red tests and fixtures): `ui/src/lib/configData/useSecretReveal.test.tsx`, `ui/src/lib/configData/configData.fixtures.ts`, `ui/src/lib/api.configData.test.ts`, `ui/src/components/inspector/object/SecretSection.test.tsx`, `ConfigMapSection.test.tsx`, `ObjectBody.configData.test.tsx`, `ui/src/components/inspector/InspectorPodConfig.test.tsx`, `InspectorView.podConfig.test.tsx`; plus all existing tests
+- Check: `pnpm -C ui exec tsc --noEmit`, `pnpm -C ui vitest run configData SecretSection ConfigMapSection InspectorPodConfig podConfig`, `just ui-check`
 
 ### 24-3 Evidence (Kiri e2e)
 - `crates/k8x-app/tests/e2e_config_data.rs` or `crates/k8x-kube/tests/it_config_data.rs` (kickoff names it), `openspec/changes/cs-24-config-secret-data/evidence/**`, tick boxes
@@ -109,7 +112,7 @@ See `design.md` (EVD-cs-24-1..4). Manual GUI evidence deferred until the first d
 |---|---|
 | 24-0 | code done (command + k8x-kube helper + tests); Fable re-review #2 CHANGES fixed (M-3 R-24-0-j, L-8, NIT); awaiting Fable re-review #3 + green Linux CI (L-10); `secret.reveal` registry descriptor blocked (see notes) |
 | 24-1 | code done; acceptance tests green (27 kube + 7 wire + 9 F1); BLOCKED at `just check`: clippy `-D warnings` dead_code in frozen test support (planner fix needed, see notes); awaiting blocking review |
-| 24-2 | blocked on 24-0 + 24-1 |
+| 24-2 | [red] kickoff done (7 test files, tsc green via compile stubs; see "24-2 kickoff"); worker next |
 | 24-3 | blocked on 24-2 |
 
 ## Opus rulings on planner proposals (2026-11-17, interactive 060af4bf — provisional, maintainer ratifies per CS)
@@ -332,3 +335,16 @@ allowlist ("nothing else", tests READ-ONLY). Not worked around (rule 7).
 Everything else in `just check` passes up to that point; acceptance tests are
 green. Planner: extend the allowlist or fix the support module, then re-run
 `just check`. Evidence: `evidence/EVD-cs-24-config-secret-data-1.txt`.
+
+## 24-2 kickoff (planner, [red] — Zone C)
+
+Red tests (all new, READ-ONLY for the worker): `useSecretReveal.test.tsx` (17), `SecretSection.test.tsx` (35), `ConfigMapSection.test.tsx` (14), `InspectorPodConfig.test.tsx` (25), `ObjectBody.configData.test.tsx` (6), `InspectorView.podConfig.test.tsx` (3), `api.configData.test.ts` (4). Stubs (components return null, hook throws, api wrappers reject `invalid`) keep `tsc` green; tests fail by behaviour. The DOM contract (test ids, texts) is in each test file header. Guard tests that already pass (no `configData` prop renders nothing; mock wrappers without the demo flag reject) must stay green.
+
+### 24-2 kickoff rulings (architect, provisional, 2026-11-18)
+- **OQ-24-19 Hook.** `useSecretReveal(target, {clusterId, revealSecret})` -> `{state, reveal(key), mask(key), maskAll()}`; per-key status `masked|revealing|revealed|error`; each reveal has its own 30 000 ms timer; a per-key generation counter, bumped by every mask event (mask, maskAll, target change, unmount), drops older responses. Binary / tooLarge outcomes are never `revealed` and carry no value (row shows a static label).
+- **OQ-24-20 Refresh / stale / disconnect (U3/B28).** Sections take `refreshToken?: number` and `stale?: boolean`; a token change or `stale === true` masks at once (and reloads for the object sections; the pod section only re-masks on a token change). Disconnect is expressed as `stale`. Each section also has its own Refresh button (`secret-refresh`, `configmap-refresh`, `pod-config-refresh`). `InspectorView` bumps the pod token on `inspector-refresh`.
+- **OQ-24-21 Pod section.** Collapsed by default; first expand fetches once (0 calls before); collapse re-masks but keeps the fetched refs; Refresh refetches. Reveal target is `{group:"",version:"v1",resource:"secrets",namespace:<pod ns>,name:EnvRef.object}` with key `EnvRef.key`. "Open in inspector" calls `onShowResource({gvr:"v1/configmaps"|"v1/secrets", namespace:<pod ns>, select:<object>})` and is absent without the callback. optional+notFound reads "optional, not found". `truncated` shows a notice so NotFound past the 16-object cap is not read as "missing" (OQ-24-15).
+- **OQ-24-22 ObjectBody.** The data sections are additive and gated by the optional `configData: ConfigDataLoaders` bundle (+ `stale`, `refreshToken`); the CS-21 chip sections and their tests are untouched; the data section sits before `object-body-json`. Wiring in `ObjectInspector` only if necessary; if existing tests break, escalate.
+- **OQ-24-23 InspectorView.** Extra optional props `loadPodConfigRefs`, `revealSecret`, `onShowResource`; defaults call the api wrappers.
+- **OQ-24-24 api / mock.** Wrappers delegate to `commands.*` (IpcError rejected as-is). Browser mock without `VITE_K8X_DEMO=1` rejects `{kind:"invalid"}`; with the flag it serves demo data from the `v1/configmaps` / `v1/secrets` demo rows; Secret keys never include values; `secretReveal` returns a fake `K8X-FAKE-MARKER-*` text.
+- **OQ-24-25 Copy and errors.** ConfigMap per-value Copy needs no reveal; Secret Copy is `aria-disabled` (not `disabled`) with a described hint until revealed and copies exactly the revealed text; there is no reveal-all control. All error copy is static (403 "No permission to read Secret", 404 "Not found", reason `RevealThrottled` -> "Too many reveals — wait a minute and try again", anything else "Could not reveal this key."); server text is never echoed. Values render as text nodes only (`<pre>` for ConfigMap), never HTML or links (R-24-0-h).

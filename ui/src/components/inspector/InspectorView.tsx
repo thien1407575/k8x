@@ -62,6 +62,7 @@ import Icon from "../icons/Icon";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
 import InspectorPodSpec, { type LoadPodSpec } from "./InspectorPodSpec";
+import type { LoadPodConfigRefs, RevealSecret, ShowResource } from "../../lib/configData/types";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
 
@@ -115,6 +116,12 @@ type InspectorViewProps = {
    * Absent ⇒ nothing extra is rendered (the CS-08a contract is unchanged).
    */
   actions?: ReactNode;
+  /** CS-24 24-2 (kickoff stub): "Config & env" loader; absent => `resourcePodConfigRefs` from `lib/api`. */
+  loadPodConfigRefs?: LoadPodConfigRefs;
+  /** CS-24 24-2 (kickoff stub): reveal fn; absent => `secretReveal` from `lib/api`. */
+  revealSecret?: RevealSecret;
+  /** CS-24 24-2 (kickoff stub): "Open in inspector" => registry `view.showResource`. */
+  onShowResource?: ShowResource;
 };
 
 /** CS-08b-2: clipboard writer (resolves when written, rejects on failure). */
