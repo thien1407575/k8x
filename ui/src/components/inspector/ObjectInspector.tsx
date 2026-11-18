@@ -34,12 +34,24 @@ import type { ManifestView, ResourceRef } from "../../lib/bindings";
 // CS-21-2c: use the api aliases (`ResourceEvents_Serialize`), NOT the bindings
 // union — the loaders resolve to the Serialize shapes, same as ObjectBody.
 import type { ObjectView, ResourceEvents, TableColumn, TableRow } from "../../lib/api";
+import { resourceConfigmapData, resourceSecretKeys, secretReveal } from "../../lib/api";
+import type { ConfigDataLoaders } from "../../lib/configData/types";
 import { objectRefOf, overviewRows } from "../../lib/inspect/object";
 import Icon from "../icons/Icon";
 import ObjectBody from "./object/ObjectBody";
 import { errorText } from "./InspectorView";
 
 export type ObjectSnapshot = { kindLabel: string; columns: readonly TableColumn[]; row: TableRow };
+
+/** CS-24 24-2 (OQ-24-22): default config-data loaders for the ObjectBody
+ *  path — module-level constant (stable identity). ObjectBody renders the
+ *  ConfigMap/Secret data sections ONLY for those two kinds; every other
+ *  kind and the legacy manifest path are unchanged. */
+const CONFIG_DATA_LOADERS: ConfigDataLoaders = {
+  loadConfigMapData: resourceConfigmapData,
+  loadSecretKeys: resourceSecretKeys,
+  revealSecret: secretReveal,
+};
 
 export type ObjectInspectorProps = {
   activity: Activity;
@@ -143,6 +155,7 @@ export default function ObjectInspector({
         loadEvents={loadEvents}
         resolveOwner={resolveOwner}
         onShowResource={onShowResource}
+        configData={CONFIG_DATA_LOADERS}
       />
     );
   } else if (error !== null) {
