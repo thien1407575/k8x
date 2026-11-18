@@ -213,3 +213,50 @@ Done after the rulings:
 
 Blocked — needs planner (frozen tests):
 - [ ] `secret.reveal` registry descriptor (`agentAllowed:false`). `ui/src/lib/commands/registry.test.ts` asserts every id matches `/^(workbench|view|resource|table)\./`, and `newWindow.test.ts` / `registry.goto.test.ts` / `registry.sidebar.test.ts` pin the command count (29, `newWindow` last). Adding `secret.reveal` breaks those acceptance tests. Options for the planner: rename the id into an allowed domain (e.g. `resource.revealSecretKey`) or update the frozen tests in a planner-owned commit. Not added in 24-0; the IPC command itself has no MCP/agent exposure either way.
+
+## 24-1 kickoff (planner, [red] — Zone B)
+
+Red tests (all fail now: `k8x_kube::config_data` does not exist, so the three new test targets do not compile; the extended F1 guard fails on the missing commands). No stubs were added, same as the 24-0 kickoff.
+
+| File | Pins |
+|---|---|
+| `crates/k8x-kube/tests/config_data.rs` | `get_configmap_data` / `get_secret_keys` on the fake API: sanitized values, 64 KiB per-value cap + flag, `binaryData` key + size only, no key-name redaction, 256-entry cap, 4 MiB body cap (`reason == "response too large"`), 403/404 -> `K8xError::K8s{Forbidden|NotFound}` static, invalid names -> 0 requests, timeout; Secret: names + decoded sizes + `binary` only, marker and its base64 absent from DTO JSON / `Debug` / errors |
+| `crates/k8x-kube/tests/config_data_pod_refs.rs` | `get_pod_config_refs`: configMapKeyRef resolved, every secretKeyRef `Masked`, envFrom / volume key lists, 403/404 as row variants (not `Err`), dedupe (one GET per object), 16-object cap, 128/64/64 caps, untrusted ref names never reach a path, pod 403/404 = `Err`, invalid ns/pod -> 0 requests, budget |
+| `crates/k8x-core/tests/wire_config_data.rs` | DTO `specta::Type` + exact serde shape (exhaustive literals: a value field on `SecretKeyInfo` / `RefValue::Masked` does not compile), k8s 403/404 serialize as `kind:"k8s"` never `"notFound"`, source guards for `crates/k8x-app/src/config_data.rs` (3 commands take `WebviewWindow`, `resolve_cluster(` before any lookup, shared `IpcError::from` mapping, no `IpcError::NotFound`, registered in `lib.rs`) and no `tracing`/`println`/`unwrap`/`expect`/`unsafe`/`secret_reveal`/`is_sensitive_key` in either `config_data.rs` |
+
+Path change: the wire test lives at `crates/k8x-core/tests/wire_config_data.rs`, not `crates/k8x-app/tests/wire_config_data.rs` (`k8x-app` has `autotests = false`; every existing `wire_*` test is in `k8x-core/tests`). The "Verification" line `cargo nextest run -p k8x-app wire_config_data` is replaced by `cargo nextest run -p k8x-core wire_config_data`.
+
+Commands (set `CARGO_BUILD_JOBS=2`):
+- `cargo nextest run -p k8x-kube config_data` (both kube targets)
+- `cargo nextest run -p k8x-core wire_config_data`
+- `cargo nextest run -p k8x-core window_f1_guard`
+- then `just gen-types`, `just check`, `just guard`
+
+Frozen signatures the tests compile against (`crates/k8x-kube/src/config_data.rs`; DTOs exactly as design.md "24-1", plus `Serialize`, `specta::Type`, `Debug`; enums `#[serde(tag = "type", rename_all = "camelCase")]` with camelCase variant fields; `ConfigKind` camelCase `configMap` / `secret`):
+
+```rust
+pub async fn get_configmap_data(conn: &ClusterConnection, ns: &str, name: &str, timeout: Duration) -> Result<ConfigMapData, K8xError>;
+pub async fn get_secret_keys(conn: &ClusterConnection, ns: &str, name: &str, timeout: Duration) -> Result<SecretKeys, K8xError>;
+pub async fn get_pod_config_refs(conn: &ClusterConnection, ns: &str, pod: &str, timeout: Duration) -> Result<PodConfigRefs, K8xError>;
+```
+App commands (`crates/k8x-app/src/config_data.rs`): `resource_configmap_data`, `resource_secret_keys` (`window: WebviewWindow, state, cluster_id, namespace, name`), `resource_pod_config_refs` (`..., cluster_id, namespace, pod`) — same prologue as `resource_object_view` (validate -> `resolve_cluster` -> `connected` -> domain call -> `map_err(IpcError::from)`).
+
+Implementer file allowlist (24-1; nothing else):
+- `crates/k8x-kube/src/config_data.rs` (new), `crates/k8x-kube/src/lib.rs` (only `pub mod config_data;`)
+- `crates/k8x-app/src/config_data.rs` (new), `crates/k8x-app/src/lib.rs` (only `pub mod config_data;` + 3 entries in `collect_commands!`)
+- `ui/src/lib/bindings.ts` via `just gen-types` only
+- READ-ONLY: every test file above, `window_f1_guard.rs`, `object_view.rs`, `manifest.rs`, `describe.rs`, `pod_spec.rs`, all `secret_reveal*` code. Reuse (do not edit) `fetch_capped`, `map_kube_error`, `sanitize`, `ResourceRef` validators.
+
+Edited pre-existing tests (integrity-ack list): `crates/k8x-core/tests/window_f1_guard.rs` only — additive: `RESOLVED` gains `resource_configmap_data`, `resource_secret_keys`, `resource_pod_config_refs` (24 -> 27 names, comment updated). No assertion weakened; it is red until the commands exist (`f1_command_inventory_is_exact`, `f1_resolved_commands_take_window_and_resolve_before_any_lookup`). Without this edit the guard would turn red the moment the implementer adds the commands, and the implementer may not touch it.
+
+Interface-defining slice: 24-1 fixes the DTOs and command shapes that 24-2 (UI, `bindings.ts`, mocks) builds on. BLOCKING review before 24-2 starts: Opus review of the frozen interface and the OQs below, plus `security-reviewer` on the Secret path (no value leaves `k8x-kube`; static 403/404; ref-name validation). No 24-2 kickoff before both return APPROVE.
+
+### New open questions (24-1, planner proposals, provisional)
+
+- **OQ-24-12 ConfigMap sanitize and line breaks.** `sanitize_display` flattens `\n`/`\t` to a space, which would destroy multi-line values (nginx.conf, YAML) that the UI shows in a wrapped `<pre>` (design.md). The tests pin only that every other control / bidi / zero-width / tag char is neutralized (ESC -> U+FFFD) and allow either behaviour for `\n`/`\t`. Recommended: keep `\n` and `\t`, neutralize everything else with `neutralize_char` (new small helper inside `config_data.rs`; no edit of `sanitize.rs`); cap on chars as `sanitize_capped`.
+- **OQ-24-13 Function signature vs design.md.** design.md writes `client: &Client` and no timeout; every existing domain fn takes `&ClusterConnection` + `Duration` (and `fetch_capped` needs the connection client). Tests use `(conn: &ClusterConnection, ns, name, timeout)`. Recommended: adopt this (consistent with `read_secret_key` / `view_object`); `resource_pod_config_refs` passes 15 s as the total budget, per-GET 10 s inside.
+- **OQ-24-14 Missing key behind a ref.** A `configMapKeyRef` / `secretKeyRef` whose object exists but lacks the key, and a ref whose name fails validation (never sent), render as `RefValue::NotFound`. Recommended: as tested (the design only names 404 of the object).
+- **OQ-24-15 Ordering and rows past the caps.** `entries`, `binary`, `keys` and envFrom/volume key lists are sorted by key ascending (deterministic for the UI and tests). Rows beyond the 16-distinct-object cap stay listed but unresolved: the frozen enums have no "skipped" variant, so they use `NotFound` and `PodConfigRefs.truncated == true`; the test pins `truncated` and exactly 16 resolved envFrom rows, plus 17 GETs in total. Recommended: as tested (document the choice in code); a dedicated `Skipped` variant would need a design change and is not proposed.
+- **OQ-24-16 Budget semantics.** The timeout argument is the total budget for `get_pod_config_refs`; on expiry either `Err(K8s timeout)` or already-resolved rows (never a value, never a hang) is accepted. Recommended: `Err` with the static `timeout` error, like other composite reads.
+- **OQ-24-17 `secret_type` and `stringData`.** `secretType` is the `type` field verbatim (sanitized, <= 253 chars); `stringData` is never decoded. Recommended: as tested.
+- **OQ-24-18 `resource_secret_keys` base64 decode.** Decoded length is computed without retaining decoded bytes where the decoder allows; the invalid base64 case returns the static `invalid response` error (as `read_secret_key`). No new dependency (`k8s_openapi::ByteString` is already used by 24-0).
