@@ -14,8 +14,8 @@ const ID = "workbench.toggleSideBar";
 const idOf = (c: { id: string }) => c.id;
 
 describe("workbench.toggleSideBar (CS-21-1)", () => {
-  it("is the 28th registry id (second to last since CS-23-4: workbench.newWindow is 29th)", () => {
-    expect(COMMAND_IDS).toHaveLength(29);
+  it("is the second-to-last registry id (since CS-23-4 workbench.newWindow is last)", () => {
+    // evolved by cs-25-2 (planner edit, OQ-25-6): the total-count pin was dropped; the position pin below stays.
     expect(COMMAND_IDS[COMMAND_IDS.length - 2]).toBe(ID);
     expect(COMMANDS.map(idOf)).toEqual([...COMMAND_IDS]);
   });

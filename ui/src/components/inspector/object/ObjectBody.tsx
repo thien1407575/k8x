@@ -50,6 +50,7 @@ import { ageText } from "../../../lib/inspect/events";
 import type { TreeNode, TreeResult } from "../../../lib/inspect/objectSections";
 import { parseObjectView, type ParsedObjectView } from "../../../lib/inspect/objectView";
 import Icon from "../../icons/Icon";
+import type { ServiceForwardController } from "../../../lib/portForward/service";
 import ObjectEvents, { type LoadObjectEvents } from "./ObjectEvents";
 
 export type LoadObjectView = (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
@@ -63,6 +64,8 @@ export type ObjectBodyProps = {
   resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
   /** CS-21-2d: Controlled By click => registry `view.showResource {gvr, namespace, select}`. */
   onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
+  /** CS-25-2 (stub, planner kickoff): Service port-forward wiring; see `lib/portForward/service.ts`. */
+  serviceForward?: ServiceForwardController;
 };
 
 /** View state tagged with the target key it belongs to (see ObjectEvents). */

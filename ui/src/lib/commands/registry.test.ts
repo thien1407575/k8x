@@ -45,6 +45,7 @@ describe("catalog (frozen shape)", () => {
     expect(COMMANDS.filter((c) => c.mutating).map((c) => c.id)).toEqual([
       "resource.shell",
       "resource.portForward",
+      "resource.portForwardService", // evolved by cs-25-2 (planner edit, OQ-25-6): Service port-forward is mutating
       "resource.editYaml",
       "resource.delete",
       "resource.scale",
@@ -189,6 +190,7 @@ describe("catalog (frozen shape)", () => {
       "workbench.toggleTerminal",
       "resource.shell", // CS-10b planner edit (design §4.2): exec is never agent-reachable
       "resource.portForward", // evolved by cs-11 (planner edit): port-forward is never agent-reachable
+      "resource.portForwardService", // evolved by cs-25-2 (planner edit, OQ-25-6): Service port-forward is never agent-reachable
       "resource.editYaml", // evolved by cs-09 (planner edit): apply is never agent-reachable
       "resource.delete", // evolved by cs-12 (planner edit): mutations are never agent-reachable
       "resource.scale",
