@@ -97,7 +97,7 @@ See `design.md` (EVD-cs-24-1..4). Manual GUI evidence deferred until the first d
 - [ ] Design gate: `feature.md`, `ui-ux.md`, `design-review.md` APPROVED for each slice
 - [ ] Acceptance tests green; `just check` + `just guard` (+ `just ui-check`) green
 - [ ] security-reviewer APPROVE (24-0 on Fable 5.2; 24-1 Zone B)
-- [ ] No new unsafe / dependencies
+- [x] No new unsafe / dependencies
 - [ ] PR from template: AI disclosure + Zone + checklist + Evidence
 - [ ] Evidence IDs match the plan
 - [ ] `docs/agent/03-security.md` rule added (this commit); `ipc-contract.md` §6.3 updated
@@ -108,7 +108,7 @@ See `design.md` (EVD-cs-24-1..4). Manual GUI evidence deferred until the first d
 | Slice | Status |
 |---|---|
 | 24-0 | code done (command + k8x-kube helper + tests); Fable re-review #2 CHANGES fixed (M-3 R-24-0-j, L-8, NIT); awaiting Fable re-review #3 + green Linux CI (L-10); `secret.reveal` registry descriptor blocked (see notes) |
-| 24-1 | design proposed; red tests at kickoff |
+| 24-1 | code done; acceptance tests green (27 kube + 7 wire + 9 F1); BLOCKED at `just check`: clippy `-D warnings` dead_code in frozen test support (planner fix needed, see notes); awaiting blocking review |
 | 24-2 | blocked on 24-0 + 24-1 |
 | 24-3 | blocked on 24-2 |
 
@@ -270,3 +270,65 @@ Interface-defining slice: 24-1 fixes the DTOs and command shapes that 24-2 (UI, 
 - OQ-24-17, OQ-24-18 ACCEPT as tested. No new dependency.
 - Wire test location `crates/k8x-core/tests/wire_config_data.rs` ACCEPT (`k8x-app` has `autotests = false`).
 - Integrity-ack (batched, maintainer): `crates/k8x-core/tests/window_f1_guard.rs` `RESOLVED` 24 -> 27 names (additive).
+
+## 24-1 implementation notes (implementer, 2026-11-18)
+
+Done (allowlist only: `crates/k8x-kube/src/config_data.rs` + `pub mod` line,
+`crates/k8x-app/src/config_data.rs` + `pub mod` + 3 `collect_commands!` entries,
+`ui/src/lib/bindings.ts` via `just gen-types`):
+
+- [x] `k8x_kube::config_data`: frozen DTOs (`Serialize` + `specta::Type` + `Debug`,
+      camelCase, enums tagged `type` with `rename_all_fields = "camelCase"`);
+      `get_configmap_data` / `get_secret_keys` / `get_pod_config_refs` with the
+      frozen `(conn, ns, name, timeout)` signatures (OQ-24-13).
+- [x] OQ-24-12: local `value_char` / `sanitize_value_capped` in `config_data.rs`
+      keep `\n`/`\t`, neutralize every other control/bidi/zero-width/tag char via
+      the shared `neutralize_char`; char cap 64 KiB with the `sanitize_capped`
+      cut shape (prefix + `…`). No edit of `sanitize.rs`.
+- [x] OQ-24-14/15: invalid ref names/keys -> `NotFound` rows, never sent, no
+      object slot consumed; rows sorted by key; past the 16-object cap rows stay
+      listed as `NotFound` + `truncated == true` (documented in code).
+- [x] OQ-24-16: `timeout` is the total budget of `get_pod_config_refs`; expiry ->
+      static `timeout` error; per-GET bound `min(10 s, budget)`.
+- [x] OQ-24-17/18: `secretType` sanitized ≤ 253 chars (`Opaque` when absent);
+      `stringData` never decoded (absent from the narrow wire struct); decoded
+      bytes reduced to (length, UTF-8 validity) and dropped at once; invalid
+      base64 -> static `invalid response` (`k8s_openapi::ByteString`, no new dep).
+- [x] Validation errors mapped to a STATIC message (`validate_static`): the
+      shared `ResourceRef::validate` echoes an escaped preview, and the red tests
+      pin that a marker embedded in an invalid name never appears in the error
+      (same shape as the 24-0 NIT ruling). Zero requests either way.
+- [x] Object GET failures inside pod refs: 403/401 -> `Forbidden` row, every
+      other failure -> `NotFound` row (frozen enums have no transport variant;
+      OQ-24-15 precedent; documented in code). The pod GET itself failing is `Err`.
+- [x] App commands: `resource_object_view` prologue (validate `clusterId` ->
+      `resolve_cluster` -> `connected` -> domain -> `map_err(IpcError::from)`);
+      403/404 cross IPC as `kind:"k8s"`; no `IpcError::NotFound` in command bodies.
+- [x] Tests green: `cargo nextest run -p k8x-kube -E 'binary(config_data) or
+      binary(config_data_pod_refs)'` 27/27; `-p k8x-core -E 'binary(wire_config_data)
+      or binary(window_f1_guard)'` 16/16. (The kickoff's plain `config_data`
+      filter matches TEST names, not binaries — 0 tests run; use `-E binary(...)`.)
+- [x] `just gen-types`: +129 lines, content-only (3 commands + 12 DTO types).
+- [x] `BASE_REF=729351b just guard`: zone-guard + test-integrity OK (re-run after
+      the implementation commit).
+
+### 24-1 BLOCKER — clippy dead_code in frozen test support (needs planner)
+
+`just check` fails at `cargo clippy --workspace --all-targets -- -D warnings`:
+
+```
+error: function `raw_reply` is never used  --> crates/k8x-kube/tests/support/mod.rs:39:8
+error: function `e2e` is never used        --> crates/k8x-kube/tests/support/mod.rs:194:8
+error: could not compile `k8x-kube` (test "config_data_pod_refs") due to 2 previous errors
+```
+
+(`e2e` also unused in the `config_data` binary.) Cause: the two new frozen test
+binaries are the only ones in the crate that do not call `support::e2e` /
+`support::raw_reply`; every pre-existing binary uses them, so main is clean.
+The fix lives in `crates/k8x-kube/tests/support/mod.rs` (e.g. one
+`#![allow(dead_code)]` — shared test infrastructure, each binary uses a subset)
+or in the frozen tests themselves; BOTH are outside the 24-1 implementer
+allowlist ("nothing else", tests READ-ONLY). Not worked around (rule 7).
+Everything else in `just check` passes up to that point; acceptance tests are
+green. Planner: extend the allowlist or fix the support module, then re-run
+`just check`. Evidence: `evidence/EVD-cs-24-config-secret-data-1.txt`.
