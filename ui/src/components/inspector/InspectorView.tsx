@@ -47,7 +47,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
-import { describePodSpec, podEvents, podUsage, type PodDescribe } from "../../lib/api";
+import { describePodSpec, podEvents, podUsage, resourcePodConfigRefs, secretReveal, type PodDescribe } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import {
   displayText,
@@ -62,6 +62,7 @@ import Icon from "../icons/Icon";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
 import InspectorPodSpec, { type LoadPodSpec } from "./InspectorPodSpec";
+import InspectorPodConfig from "./InspectorPodConfig";
 import type { LoadPodConfigRefs, RevealSecret, ShowResource } from "../../lib/configData/types";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
@@ -116,11 +117,11 @@ type InspectorViewProps = {
    * Absent ⇒ nothing extra is rendered (the CS-08a contract is unchanged).
    */
   actions?: ReactNode;
-  /** CS-24 24-2 (kickoff stub): "Config & env" loader; absent => `resourcePodConfigRefs` from `lib/api`. */
+  /** CS-24 24-2: "Config & env" loader; absent => `resourcePodConfigRefs` from `lib/api`. */
   loadPodConfigRefs?: LoadPodConfigRefs;
-  /** CS-24 24-2 (kickoff stub): reveal fn; absent => `secretReveal` from `lib/api`. */
+  /** CS-24 24-2: reveal fn; absent => `secretReveal` from `lib/api`. */
   revealSecret?: RevealSecret;
-  /** CS-24 24-2 (kickoff stub): "Open in inspector" => registry `view.showResource`. */
+  /** CS-24 24-2: "Open in inspector" => registry `view.showResource`. */
   onShowResource?: ShowResource;
 };
 
@@ -211,6 +212,9 @@ export default function InspectorView({
   copyName = copyText,
   onShell,
   actions,
+  loadPodConfigRefs = resourcePodConfigRefs,
+  revealSecret = secretReveal,
+  onShowResource,
 }: InspectorViewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<PodDescribe | null>(null);
@@ -482,6 +486,19 @@ export default function InspectorView({
           pod={pod}
           loadPodSpec={loadPodSpec}
           reloadToken={loadTick}
+        />
+
+        {/* CS-24 24-2 (OQ-24-23): "Config & env" after the Pod spec section;
+            collapsed + lazy (0 calls before expand). `inspector-refresh`
+            bumps loadTick → the section re-masks every revealed value. */}
+        <InspectorPodConfig
+          clusterId={clusterId}
+          namespace={namespace}
+          pod={pod}
+          loadRefs={loadPodConfigRefs}
+          revealSecret={revealSecret}
+          onShowResource={onShowResource}
+          refreshToken={loadTick}
         />
 
         {data.conditions.length > 0 && (
