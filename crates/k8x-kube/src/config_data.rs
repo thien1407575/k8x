@@ -639,8 +639,10 @@ async fn resolve_pod_refs(
                 container: row.container,
                 name: row.name,
                 kind: row.kind,
-                object: row.object,
-                key: row.key,
+                // Raw ref names/keys are only used for lookup; what crosses
+                // IPC is sanitized and capped like every other cluster text.
+                object: sanitize_capped(&row.object, MAX_TEXT_CHARS),
+                key: sanitize_capped(&row.key, MAX_TEXT_CHARS),
                 value,
             }
         })
@@ -650,7 +652,7 @@ async fn resolve_pod_refs(
         .map(|row| EnvFromRef {
             container: row.container,
             kind: row.kind,
-            object: row.object.clone(),
+            object: sanitize_capped(&row.object, MAX_TEXT_CHARS),
             prefix: row.prefix,
             optional: row.optional,
             keys: key_list(lookup(row.kind, &row.object)),
@@ -661,7 +663,7 @@ async fn resolve_pod_refs(
         .map(|row| VolumeRef {
             volume: row.volume,
             kind: row.kind,
-            object: row.object.clone(),
+            object: sanitize_capped(&row.object, MAX_TEXT_CHARS),
             optional: row.optional,
             keys: key_list(lookup(row.kind, &row.object)),
         })
