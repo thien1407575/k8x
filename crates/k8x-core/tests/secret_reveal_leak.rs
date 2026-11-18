@@ -307,11 +307,23 @@ fn largest_valid_audit_json_line_is_bounded() {
     let [_, _, f_ns, f_name, f_key] = rec.fields();
     assert_eq!(
         [f_ns, f_name, f_key],
-        [ns, name, key],
+        [ns.clone(), name.clone(), key.clone()],
         "valid shapes are kept verbatim"
     );
     // measured: exactly 1_020 bytes (+1 newline in the file)
     assert!(line.len() <= 1_020, "{} bytes", line.len());
+
+    // Worst case: the user's own context name is 253 supplementary-plane
+    // chars (escaped `\u{10ffff}`, JSON-escaped backslash = 11 bytes each).
+    // Not renderer-chosen, but it bounds the documented retention.
+    let cluster = "\u{10ffff}".repeat(253);
+    let rec = SecretAuditRecord {
+        cluster: &cluster,
+        ..rec
+    };
+    let line = rec.json_line(u64::MAX, Some(u64::MAX));
+    // measured: exactly 3_550 bytes (+1 newline in the file)
+    assert!(line.len() <= 3_550, "{} bytes", line.len());
 }
 
 // ---- throttle (OQ-24-11: 30 per window per minute) --------------------------------
