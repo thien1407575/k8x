@@ -260,3 +260,13 @@ Interface-defining slice: 24-1 fixes the DTOs and command shapes that 24-2 (UI, 
 - **OQ-24-16 Budget semantics.** The timeout argument is the total budget for `get_pod_config_refs`; on expiry either `Err(K8s timeout)` or already-resolved rows (never a value, never a hang) is accepted. Recommended: `Err` with the static `timeout` error, like other composite reads.
 - **OQ-24-17 `secret_type` and `stringData`.** `secretType` is the `type` field verbatim (sanitized, <= 253 chars); `stringData` is never decoded. Recommended: as tested.
 - **OQ-24-18 `resource_secret_keys` base64 decode.** Decoded length is computed without retaining decoded bytes where the decoder allows; the invalid base64 case returns the static `invalid response` error (as `read_secret_key`). No new dependency (`k8s_openapi::ByteString` is already used by 24-0).
+
+### 24-1 kickoff rulings (architect, provisional, 2026-11-18 — re-checked at the blocking 24-1 review)
+- OQ-24-12 ACCEPT: keep `\n` and `\t` in ConfigMap values via a local helper in `config_data.rs`; every other control / bidi / zero-width / tag character is still neutralized. Security-reviewer confirms the helper at the 24-1 review (the UI must render values as text in a `<pre>`, never as HTML).
+- OQ-24-13 ACCEPT: `(conn: &ClusterConnection, ns, name, timeout: Duration)` as tested. `design.md` wording is not edited now (that would void G1); the contract is the tests. Reconcile the doc at G2.
+- OQ-24-14 ACCEPT as tested (`RefValue::NotFound`; invalid ref names are never sent).
+- OQ-24-15 ACCEPT as tested (sorted by key; rows past the 16-object cap are `NotFound` + `truncated == true`). 24-2 must show the truncated notice so `NotFound` is not read as "object missing".
+- OQ-24-16 ACCEPT the recommended option: `Err` with the static `timeout` error.
+- OQ-24-17, OQ-24-18 ACCEPT as tested. No new dependency.
+- Wire test location `crates/k8x-core/tests/wire_config_data.rs` ACCEPT (`k8x-app` has `autotests = false`).
+- Integrity-ack (batched, maintainer): `crates/k8x-core/tests/window_f1_guard.rs` `RESOLVED` 24 -> 27 names (additive).
