@@ -347,6 +347,32 @@ export const commands = {
 	 */
 	resourceObjectEvents: (clusterId: string, target: ResourceRef_Deserialize) => typedError<ResourceEvents_Serialize, IpcError>(__TAURI_INVOKE("resource_object_events", { clusterId, target })),
 	/**
+	 *  ConfigMap `data` values (sanitized, capped) + `binaryData` key sizes.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (RBAC `get`, not found, too large, timeout).
+	 */
+	resourceConfigmapData: (clusterId: string, namespace: string, name: string) => typedError<ConfigMapData, IpcError>(__TAURI_INVOKE("resource_configmap_data", { clusterId, namespace, name })),
+	/**
+	 *  Secret key names + decoded sizes (NEVER values; reveal is a separate,
+	 *  audited per-key path).
+	 * 
+	 *  # Errors
+	 *  As [`resource_configmap_data`].
+	 */
+	resourceSecretKeys: (clusterId: string, namespace: string, name: string) => typedError<SecretKeys, IpcError>(__TAURI_INVOKE("resource_secret_keys", { clusterId, namespace, name })),
+	/**
+	 *  Env / envFrom / volume ConfigMap+Secret refs of one pod, resolved in the
+	 *  pod's namespace: ConfigMap env values resolved, every Secret env ref
+	 *  masked, envFrom/volumes key lists only.
+	 * 
+	 *  # Errors
+	 *  As [`resource_configmap_data`]; a referenced object's 403/404 is a row
+	 *  variant inside the DTO, not an error.
+	 */
+	resourcePodConfigRefs: (clusterId: string, namespace: string, pod: string) => typedError<PodConfigRefs, IpcError>(__TAURI_INVOKE("resource_pod_config_refs", { clusterId, namespace, pod })),
+	/**
 	 *  Reveal one key of one Secret of this window's cluster.
 	 * 
 	 *  # Errors
@@ -516,6 +542,12 @@ export type ApplyOutcome_Serialize =
 /**  409 field-manager conflicts (the object changed after the dry-run). */
 { type: "conflict"; conflicts: FieldConflict_Serialize[] } | { type: "invalid"; causes: InvalidCause_Serialize[] };
 
+/**  One ConfigMap `binaryData` key: decoded size only, never bytes. */
+export type BinaryEntry = {
+	key: string,
+	byteLen: number,
+};
+
 /**  Progress of one `cluster_connect` attempt (small/sparse event). */
 export type ClusterConnectProgress = ClusterConnectProgress_Serialize | ClusterConnectProgress_Deserialize;
 
@@ -603,6 +635,28 @@ export type ConfigChanged = {
 	keys: SettingKey[],
 	/**  Effective settings after the write. */
 	snapshot: SettingsSnapshot,
+};
+
+/**  One sanitized ConfigMap `data` value. */
+export type ConfigEntry = {
+	key: string,
+	/**  Sanitized for display; at most [`CONFIG_VALUE_MAX_CHARS`] chars. */
+	value: string,
+	/**  The value exceeded the per-value cap and was cut. */
+	truncated: boolean,
+};
+
+/**  Which config object a ref points at. */
+export type ConfigKind = "configMap" | "secret";
+
+/**  ConfigMap `data` (sanitized, capped) + `binaryData` (key + size only). */
+export type ConfigMapData = {
+	/**  Sorted by key ascending; at most [`CONFIG_ENTRIES_MAX`]. */
+	entries: ConfigEntry[],
+	/**  Sorted by key ascending; at most [`CONFIG_ENTRIES_MAX`]; never bytes. */
+	binary: BinaryEntry[],
+	/**  More entries or binary keys than the cap were served. */
+	truncated: boolean,
 };
 
 /**
@@ -854,6 +908,26 @@ export type EnvFromInfo_Serialize = {
 /**  `envFrom` source kind. Wire: `"secret" | "configMap"`. */
 export type EnvFromKind = "secret" | "configMap";
 
+/**  One env `envFrom` row. */
+export type EnvFromRef = {
+	container: string,
+	kind: ConfigKind,
+	object: string,
+	prefix: string,
+	optional: boolean,
+	keys: KeyList,
+};
+
+/**  One env `configMapKeyRef` / `secretKeyRef` row. */
+export type EnvRef = {
+	container: string,
+	name: string,
+	kind: ConfigKind,
+	object: string,
+	key: string,
+	value: RefValue,
+};
+
 /**
  *  Where an env var's value comes from. Wire: internally tagged `source`.
  *  **Secret references never carry a value** (design.md threat model).
@@ -967,6 +1041,11 @@ export type IpcError =
  *  Additive — UI treats it as "back to No cluster", never an error frame.
  */
 { kind: "cancelled"; message: string };
+
+/**  Key list of one envFrom/volume ref. */
+export type KeyList = 
+/**  Sorted by key ascending; at most [`CONFIG_ENTRIES_MAX`]. */
+{ type: "keys"; keys: string[]; truncated: boolean } | { type: "notFound" } | { type: "forbidden" };
 
 /**  One label / annotation (sanitized; sensitive keys → value redacted). */
 export type KeyValue = {
@@ -1395,6 +1474,18 @@ export type PinStatus_Serialize =
 { state: "lost"; reason: PinLossReason_Serialize } | 
 /**  The pin could not be applied at all. */
 { state: "notApplied"; reason: NotAppliedReason };
+
+/**  All config refs of one pod, resolved lazily by `resource_pod_config_refs`. */
+export type PodConfigRefs = {
+	env: EnvRef[],
+	envFrom: EnvFromRef[],
+	volumes: VolumeRef[],
+	/**
+	 *  A row cap or the 16-distinct-object cap was hit; rows past the object
+	 *  cap are listed as `NotFound` (OQ-24-15 — show the truncated notice).
+	 */
+	truncated: boolean,
+};
 
 /**  Picker data for one pod. */
 export type PodContainers = PodContainers_Serialize | PodContainers_Deserialize;
@@ -1907,6 +1998,17 @@ export type ProjectedSourceInfo_Serialize =
 /**  Pod QoS class. Wire: `"Guaranteed" | "Burstable" | "BestEffort"`. */
 export type QosClass = "Guaranteed" | "Burstable" | "BestEffort";
 
+/**  Resolved value of one env `valueFrom` ref. A Secret ref is ALWAYS `Masked`. */
+export type RefValue = 
+/**  A ConfigMap value (sanitized, capped). */
+{ type: "value"; value: string; truncated: boolean } | 
+/**  A Secret key: decoded length + UTF-8 validity only, never a value. */
+{ type: "masked"; byteLen: number; binary: boolean } | 
+/**  Object or key missing, ref name invalid, or past the object cap. */
+{ type: "notFound" } | 
+/**  The object GET was refused (403/401). */
+{ type: "forbidden" };
+
 /**
  *  CPU in millicores + memory (working set) in bytes. `None` = unknown /
  *  unset — the UI shows `—` (or "no request"/"no limit"), never `0`.
@@ -2023,6 +2125,24 @@ export type ResourceTablePage_Serialize = {
 	remainingItemCount: number | null,
 	truncatedRows: boolean,
 	truncatedColumns: boolean,
+};
+
+/**  One Secret data key: decoded length + UTF-8 validity. NO value field. */
+export type SecretKeyInfo = {
+	key: string,
+	byteLen: number,
+	/**  The decoded bytes are not valid UTF-8 (not revealable as text). */
+	binary: boolean,
+};
+
+/**  Secret key list: names + decoded sizes. NO value field, by construction. */
+export type SecretKeys = {
+	/**  Sorted by key ascending; at most [`CONFIG_ENTRIES_MAX`]. */
+	keys: SecretKeyInfo[],
+	/**  The Secret `type` field, sanitized (≤ 253 chars); `Opaque` if absent. */
+	secretType: string,
+	/**  More keys than the cap were served. */
+	truncated: boolean,
 };
 
 /**  Result of one reveal (wire: camelCase, tag `type`). */
@@ -2362,6 +2482,15 @@ export type VolumeMountInfo_Serialize = {
 	/**  `subPath`, else `subPathExpr`. */
 	subPath: string | null,
 	readOnly: boolean,
+};
+
+/**  One ConfigMap/Secret volume row. */
+export type VolumeRef = {
+	volume: string,
+	kind: ConfigKind,
+	object: string,
+	optional: boolean,
+	keys: KeyList,
 };
 
 /**  Volume source — references/names only, never data. Wire: tagged `type`. */

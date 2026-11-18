@@ -34,6 +34,7 @@
 
 pub mod auth;
 pub mod client;
+pub mod config_data;
 pub mod describe;
 pub mod discovery;
 pub mod error;
