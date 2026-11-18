@@ -179,3 +179,14 @@ No membership assertion was loosened: the agent-allowed / agent-forbidden / muta
 - OQ-25-19 Badge panel label for a Service forward is unspecified. Recommended: `<service>:<servicePort>` prefix in front of the existing text (`web:80 -> web-abc:8080 -> 127.0.0.1:8080`); the test pins only `web:80` + the loopback address and leaves pod rows byte-identical.
 - OQ-25-20 Row matching also compares `namespace` (design says `(service, servicePort)`): two namespaces can hold a Service of the same name and the window can forward both. Recommended: match `(namespace, service, servicePort)`, last match wins; pinned.
 - OQ-25-21 Registry args for `resource.portForwardService` are `{namespace, name}` (the Service) with no port, like `resource.portForward`; the port is chosen in the popover (picker). Recommended: accept; pinned.
+
+### 25-2 kickoff rulings (architect, provisional, 2026-11-18 — re-checked at G2)
+- OQ-25-15 ACCEPT: heading chosen by exact match on the three pinned Service-state strings; any other `invalid` shows "Check the port". The strings live in one shared constant; a typed wire reason is a follow-up (CS-H2), not 25-2.
+- OQ-25-16 ACCEPT: `ui/src/components/inspector/ObjectInspector.tsx` joins the 25-2 allowlist, pass-through of `serviceForward` only.
+- OQ-25-17 ACCEPT: mock mode makes no IPC and returns a synthetic handle.
+- OQ-25-18 ACCEPT the recommended option: copy `localhost:NNNN` (what is displayed).
+- OQ-25-19 ACCEPT: `<service>:<servicePort>` prefix; pod rows stay byte-identical.
+- OQ-25-20 ACCEPT: match `(namespace, service, servicePort)`. This is stricter than `design.md`; the doc is reconciled at G2, not now (editing it would void G1).
+- OQ-25-21 ACCEPT: registry args `{namespace, name}`, no port.
+- Integrity-ack IA-25-3 (batched, maintainer): `registry.test.ts`, `registry.goto.test.ts`, `newWindow.test.ts`, `registry.sidebar.test.ts` — total-count pins (29) replaced by invariants; the mutating / agent-forbidden membership lists stay exact and gain `resource.portForwardService`.
+- Never stage `ui/src/lib/bindings.ts` (pre-existing drift in this worktree).
