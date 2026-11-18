@@ -88,6 +88,7 @@ import {
   resourceObjectView,
   serverVersion,
   startLogs,
+  startServicePortForward,
   watchPods,
   type AppInfo,
   type ClusterDto,
@@ -178,6 +179,11 @@ import {
   type PortForwardHandle,
   type PortForwardInfo,
 } from "./lib/portForward/portForward";
+import {
+  type EndedServiceForward,
+  type ServiceForwardController,
+  type StartServiceForwardArgs,
+} from "./lib/portForward/service";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
 import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort";
@@ -2271,6 +2277,42 @@ export default function App() {
     [endForward, refreshForwards],
   );
 
+  /** CS-25-2: start one SERVICE forward — the backend resolves the Service
+   *  port to a Ready backing pod, then forwards pod-direct with the SAME
+   *  handle/ended machinery as CS-11 (caps/ownership included). A typed
+   *  rejection propagates back to the popover's error frame. */
+  const startServiceForward = useCallback(
+    async (args: StartServiceForwardArgs): Promise<void> => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) {
+        throw { kind: "notFound", message: "Cluster is not connected" } satisfies IpcError;
+      }
+      // An `ended` can arrive before the start resolves — buffer the reason
+      // until the forwardId is known, then replay it (as startForward).
+      const pending: PortForwardEndReason[] = [];
+      let forwardId: string | null = null;
+      const handle = await startServicePortForward(
+        {
+          clusterId: cluster.id,
+          namespace: args.namespace,
+          service: args.service,
+          servicePort: args.servicePort,
+          localPort: args.localPort,
+        },
+        (reason) => {
+          if (forwardId === null) pending.push(reason);
+          else endForward(forwardId, reason);
+        },
+      );
+      forwardId = handle.info.forwardId;
+      forwardHandlesRef.current.set(forwardId, handle);
+      setForwardInfos((infos) => [...infos.filter((i) => i.forwardId !== forwardId), handle.info]);
+      for (const reason of pending) endForward(forwardId, reason);
+      void refreshForwards();
+    },
+    [endForward, refreshForwards],
+  );
+
   /** Dialog Start: run the request; on success close the dialog + focus back.
    *  Q-UX2: Cancel while starting already hid it — a late success still
    *  registers above (visible in the badge); a late failure reaches nobody. */
@@ -2349,6 +2391,34 @@ export default function App() {
   const dismissEnded = useCallback((forwardId: string): void => {
     setEndedForwards((ended) => ended.filter((e) => e.info.forwardId !== forwardId));
   }, []);
+
+  /** CS-25-2: the Service-section controller — built from the EXISTING
+   *  forwards state (the 8-cap counts all kinds), ended Service forwards
+   *  derived from the shared ended list (kept until Restart/Dismiss),
+   *  stop/dismiss reuse the CS-11 handlers. IPC stays in startServiceForward. */
+  const serviceForwardController = useMemo<ServiceForwardController>(() => {
+    const serviceEnded: EndedServiceForward[] = [];
+    for (const { info, reason } of endedForwards) {
+      if (typeof info.service === "string" && typeof info.servicePort === "number") {
+        serviceEnded.push({
+          forwardId: info.forwardId,
+          namespace: info.namespace,
+          service: info.service,
+          servicePort: info.servicePort,
+          localPort: info.localPort,
+          reason,
+        });
+      }
+    }
+    return {
+      forwards: forwardInfos,
+      ended: serviceEnded,
+      connected: pinned !== null,
+      start: startServiceForward,
+      stop: stopForward,
+      dismiss: dismissEnded,
+    };
+  }, [forwardInfos, endedForwards, pinned, startServiceForward, stopForward, dismissEnded]);
 
   // A disconnect / context switch invalidates an open dialog (its cluster pin).
   useEffect(() => {
@@ -3006,6 +3076,19 @@ export default function App() {
       startPfFlow({ namespace, name }, row ?? active, row !== null ? active : null);
       return { ok: true };
     },
+    // CS-25-2 (design §3/§4): port-forward from a Service — opens the
+    // Service's object inspector, whose port rows / header button open the
+    // forward popover. Mutating and never agent-reachable (the registry
+    // refuses `agent` before this handler runs). NOTHING is forwarded before
+    // the user presses Start in the popover.
+    "resource.portForwardService": (args) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const namespace = typeof args.namespace === "string" ? args.namespace : "";
+      const name = typeof args.name === "string" ? args.name : "";
+      openObjectInspector("v1/services", namespace, name);
+      return { ok: true };
+    },
     // CS-09-2 (design §4.2/§4.3, D13): opens (or focuses) the pod's YAML
     // editor tab. Mutating (the editor can apply) and never agent-reachable
     // (the registry refuses `agent` before this handler runs). Opening alone
@@ -3513,6 +3596,7 @@ export default function App() {
             loadEvents={resourceObjectEvents}
             resolveOwner={resolveOwner}
             onShowResource={showOwnerResource}
+            serviceForward={serviceForwardController}
             actions={objActions}
             onClose={() => onTabClose(activity.id)}
           />

@@ -48,6 +48,9 @@ import {
   type PodUsageList_Serialize,
   type PodUsageSummary_Serialize,
   type PodUsage_Serialize,
+  type PortForwardEndReason,
+  type PortForwardEvent,
+  type PortForwardInfo,
   type ServerVersion,
   type PodDelta_Serialize,
   type UnavailableReason,
@@ -1130,24 +1133,87 @@ export async function resourceObjectEvents(clusterId: string, ref: ObjectRefArg)
 }
 
 /**
- * CS-25-2 (stub, planner [red] kickoff; contract pinned by
- * `api.servicePortForward.test.ts`): start a Service port-forward through
- * `commands.servicePortForwardStart`. Same handle shape/rules as
- * `startPortForward` (one Channel, `onmessage` before the invoke, idempotent
- * `stop`), request keys exactly `clusterId, namespace, service, servicePort,
- * localPort`. The 25-2 implementer replaces the body.
+ * CS-25-2 (contract pinned by `api.servicePortForward.test.ts`): start a
+ * Service port-forward through `commands.servicePortForwardStart`. Same
+ * handle shape/rules as `startPortForward` (one Channel, `onmessage` before
+ * the invoke, idempotent `stop`, typed `IpcError` rethrown verbatim); the
+ * request carries exactly `clusterId, namespace, service, servicePort,
+ * localPort` — never a host/bind address, pod, context or kubeconfig.
+ * Mock mode (OQ-25-17): no IPC — a synthetic handle for the web demo
+ * (`localPort` = requested when >= 1024, else an auto port).
  */
-/* eslint-disable @typescript-eslint/no-unused-vars -- CS-25-2 red-kickoff stub; remove with the stub body */
 export async function startServicePortForward(
-  _args: {
+  args: {
     clusterId: string;
     namespace: string;
     service: string;
     servicePort: number;
     localPort: number;
   },
-  _onEnded: (reason: import("./bindings").PortForwardEndReason) => void,
-): Promise<{ info: import("./bindings").PortForwardInfo; stop(): Promise<void> }> {
-  throw new Error("not implemented: CS-25-2 startServicePortForward");
+  onEnded: (reason: PortForwardEndReason) => void,
+): Promise<{ info: PortForwardInfo; stop(): Promise<void> }> {
+  if (isMockMode()) {
+    const localPort = args.localPort >= 1024 ? args.localPort : 49152;
+    const info: PortForwardInfo = {
+      forwardId: `mock-svc-${args.namespace}-${args.service}-${args.servicePort}`,
+      clusterId: args.clusterId,
+      namespace: args.namespace,
+      pod: `${args.service}-mock`,
+      remotePort: args.servicePort,
+      localPort,
+      localAddress: `127.0.0.1:${localPort}`,
+      activeConnections: 0,
+      totalConnections: 0,
+      rejectedConnections: 0,
+      connectionErrors: 0,
+      bytesToPod: 0,
+      bytesFromPod: 0,
+      service: args.service,
+      servicePort: args.servicePort,
+    };
+    return { info, stop: async (): Promise<void> => undefined };
+  }
+
+  // ONE Channel per forward; the handler is set BEFORE the invoke so an
+  // early `ended` is delivered too. The only event is `ended`.
+  const channel = new Channel<PortForwardEvent>();
+  let stopped = false;
+
+  channel.onmessage = (message: PortForwardEvent): void => {
+    if (stopped) return;
+    if (message.type === "ended") onEnded(message.reason);
+  };
+
+  // ONLY these five keys cross the boundary (design §1 — never a host/bind
+  // address, pod, context or kubeconfig, whatever the caller passed).
+  const request = {
+    clusterId: args.clusterId,
+    namespace: args.namespace,
+    service: args.service,
+    servicePort: args.servicePort,
+    localPort: args.localPort,
+  };
+
+  let info: PortForwardInfo;
+  try {
+    info = await unwrap(commands.servicePortForwardStart(request, channel));
+  } catch (err) {
+    stopped = true; // nothing is delivered after a failed start
+    throw err; // the typed IpcError, verbatim
+  }
+  const id = info.forwardId;
+
+  return {
+    info,
+    stop: async (): Promise<void> => {
+      if (stopped) return; // idempotent — no second IPC
+      stopped = true; // cuts delivery at once, even before Rust confirms
+      try {
+        await unwrap(commands.portForwardStop(id));
+      } catch {
+        // Already gone (ended removes the forward) or window closing —
+        // stop must never reject during teardown.
+      }
+    },
+  };
 }
-/* eslint-enable @typescript-eslint/no-unused-vars */

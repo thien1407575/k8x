@@ -43,14 +43,33 @@
  * `objectSections` and rendered as a React text node (no raw HTML, no
  * auto-link, no untrusted text in attributes).
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import type { ObjectView } from "../../../lib/api";
 import type { ResourceRef } from "../../../lib/bindings";
+import { copyText } from "../../../lib/clipboard";
 import { ageText } from "../../../lib/inspect/events";
-import type { TreeNode, TreeResult } from "../../../lib/inspect/objectSections";
+import {
+  sanitizeStripped,
+  type ObjectSection,
+  type SectionRow,
+  type TreeNode,
+  type TreeResult,
+} from "../../../lib/inspect/objectSections";
 import { parseObjectView, type ParsedObjectView } from "../../../lib/inspect/objectView";
+import {
+  CAP_REACHED_REASON,
+  capReached,
+  findServiceForward,
+  localhostAddress,
+  serviceEndedLabel,
+  serviceErrorHeading,
+  serviceErrorText,
+  serviceForwardModel,
+  type EndedServiceForward,
+  type ServiceForwardController,
+} from "../../../lib/portForward/service";
 import Icon from "../../icons/Icon";
-import type { ServiceForwardController } from "../../../lib/portForward/service";
+import ServicePortPopover, { servicePortDescription, type ServicePortChoice } from "../../portForward/ServicePortPopover";
 import ObjectEvents, { type LoadObjectEvents } from "./ObjectEvents";
 
 export type LoadObjectView = (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
@@ -64,7 +83,8 @@ export type ObjectBodyProps = {
   resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
   /** CS-21-2d: Controlled By click => registry `view.showResource {gvr, namespace, select}`. */
   onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
-  /** CS-25-2 (stub, planner kickoff): Service port-forward wiring; see `lib/portForward/service.ts`. */
+  /** CS-25-2: Service port-forward wiring (App-owned); absent ⇒ the Service
+   *  section stays read-only exactly as in 21-2d. See `lib/portForward/service.ts`. */
   serviceForward?: ServiceForwardController;
 };
 
@@ -159,7 +179,336 @@ function TreeSection({ title, testId, tree }: { title: string; testId: string; t
   );
 }
 
-export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource }: ObjectBodyProps) {
+/** The kv/chip rows of a kind section (CS-21-2d markup, unchanged). */
+function SectionRows({ rows }: { rows: readonly SectionRow[] }) {
+  return (
+    <>
+      {rows.map((r, i) =>
+        r.chips !== undefined ? (
+          <div key={`${r.label}-${i}`} className="flex gap-2 py-0.5">
+            <span className="w-28 shrink-0 text-muted">{r.label}</span>
+            <span className="flex min-w-0 flex-wrap items-center gap-1">
+              {r.chips.length === 0 && <span className="text-fg">—</span>}
+              {r.chips.map((c, j) => (
+                <span key={`${c}-${j}`} data-testid="object-body-chip" className={CHIP_CLASS}>
+                  {c}
+                </span>
+              ))}
+            </span>
+          </div>
+        ) : (
+          <MetaRow key={`${r.label}-${i}`} label={r.label} value={r.value ?? "—"} />
+        ),
+      )}
+    </>
+  );
+}
+
+/** One kind section (CS-21-2d): header + rows + optional notice. */
+function KindSection({ section }: { section: ObjectSection }) {
+  return (
+    <div data-testid={`object-body-section-${section.id}`} className="border-b border-border px-3 py-2 text-xs">
+      <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">{section.title}</h3>
+      <SectionRows rows={section.rows} />
+      {section.notice !== undefined && (
+        <p data-testid="object-body-section-notice" className="pt-1 text-muted">
+          {section.notice}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** CS-25-2: attribute-safe text — sanitized, `<`/`>` stripped (the frozen
+ *  innerHTML pin forbids literal markup in attributes), capped. */
+function attrText(raw: string): string {
+  const s = sanitizeStripped(raw).replaceAll("<", "").replaceAll(">", "");
+  return s.length > 128 ? s.slice(0, 128) : s;
+}
+
+const ROW_BUTTON = "rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg disabled:opacity-50";
+
+/**
+ * CS-25-2 (Zone C) — the Service section WITH forward wiring (ui-ux.md of
+ * openspec/changes/cs-25-service-port-forward). The port description is ONE
+ * button per row (click ⇒ popover); the header "Port-forward" button opens
+ * the same popover with a port picker. Active rows show `localhost:NNNN` +
+ * Copy + Stop; ended rows show the reason + Restart + Dismiss. Disabled
+ * rows carry `aria-disabled` + the visible reason (`aria-describedby`).
+ * IPC lives in the controller (App wiring) — never here. All cluster text
+ * renders as React text nodes; the model comes from the already loaded
+ * object (no extra fetch).
+ */
+function ServiceForwardSection({
+  section,
+  jsonText,
+  serviceName,
+  namespace,
+  controller,
+}: {
+  section: ObjectSection;
+  jsonText: string;
+  serviceName: string;
+  namespace: string;
+  controller: ServiceForwardController;
+}): ReactElement {
+  // The parsed document is re-read from the pretty JSON the body already
+  // holds (parseObjectView keeps no raw doc); a parse failure falls back to
+  // the read-only 21-2d section.
+  const model = useMemo(() => {
+    try {
+      return serviceForwardModel(JSON.parse(jsonText));
+    } catch {
+      return null;
+    }
+  }, [jsonText]);
+
+  const [popover, setPopover] = useState<{ preselected: number | null; seq: number } | null>(null);
+  const popoverSeq = useRef(0);
+  const focusBackRef = useRef<HTMLElement | null>(null);
+  const [startingPort, setStartingPort] = useState<number | null>(null);
+  const [rowError, setRowError] = useState<{ port: number; err: unknown } | null>(null);
+  const [copiedPort, setCopiedPort] = useState<number | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+
+  const activeServiceCount = controller.forwards.filter(
+    (f) => f.namespace === namespace && f.service === serviceName,
+  ).length;
+  const endedServiceCount = controller.ended.filter(
+    (e) => e.namespace === namespace && e.service === serviceName,
+  ).length;
+  const prevCountsRef = useRef({ active: activeServiceCount, ended: endedServiceCount });
+
+  // Polite live region (ui-ux §6 requirement 2): started / ended.
+  useEffect(() => {
+    const prev = prevCountsRef.current;
+    if (activeServiceCount > prev.active) setAnnouncement(`Port forward started for ${serviceName}`);
+    else if (activeServiceCount < prev.active || endedServiceCount > prev.ended) {
+      setAnnouncement(`Port forward ended for ${serviceName}`);
+    }
+    prevCountsRef.current = { active: activeServiceCount, ended: endedServiceCount };
+  }, [activeServiceCount, endedServiceCount, serviceName]);
+
+  // Clear the copy-feedback timer on unmount (the panel closes freely).
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  if (model === null) return <KindSection section={section} />;
+
+  const cap = capReached(controller.forwards);
+  const forwardable = model.ports.filter((p) => p.reason === null);
+  const headerDisabled =
+    model.blockedReason !== null || forwardable.length === 0 || cap || !controller.connected;
+  const notice = cap
+    ? CAP_REACHED_REASON
+    : (model.blockedReason ??
+      (!controller.connected
+        ? "Cluster is not connected"
+        : model.ports.length === 0
+          ? "No ports declared"
+          : null));
+
+  const openPopover = (preselected: number | null, trigger: HTMLElement): void => {
+    focusBackRef.current = trigger;
+    popoverSeq.current += 1;
+    setPopover({ preselected, seq: popoverSeq.current });
+  };
+  const closePopover = (): void => {
+    setPopover(null);
+    const back = focusBackRef.current;
+    if (back !== null && back.isConnected) back.focus();
+  };
+
+  /** Popover Start: the controller owns the IPC; success closes, a typed
+   *  rejection propagates back to the popover's error frame. */
+  const startFromPopover = async (choice: ServicePortChoice): Promise<void> => {
+    setRowError(null);
+    await controller.start({
+      namespace,
+      service: serviceName,
+      servicePort: choice.servicePort,
+      localPort: choice.localPort,
+    });
+    closePopover();
+  };
+
+  /** Restart re-sends the original request (re-resolves); on success the
+   *  ended row is dismissed, on failure the error shows under the rows. */
+  const restart = (e: EndedServiceForward): void => {
+    setStartingPort(e.servicePort);
+    setRowError(null);
+    void controller
+      .start({ namespace: e.namespace, service: e.service, servicePort: e.servicePort, localPort: e.localPort })
+      .then(
+        () => {
+          setStartingPort(null);
+          controller.dismiss(e.forwardId);
+        },
+        (err: unknown) => {
+          setStartingPort(null);
+          setRowError({ port: e.servicePort, err });
+        },
+      );
+  };
+
+  const copyAddress = (port: number, localPort: number): void => {
+    // The ONLY clipboard value is built from the numeric local port
+    // (OQ-25-18: copy what the row displays) — never cluster text.
+    void copyText(localhostAddress(localPort)).then(
+      () => {
+        setCopiedPort(port);
+        if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedPort(null);
+        }, 1500);
+      },
+      () => undefined,
+    );
+  };
+
+  const endedFor = (port: number): EndedServiceForward | undefined => {
+    let found: EndedServiceForward | undefined;
+    for (const e of controller.ended) {
+      if (e.namespace === namespace && e.service === serviceName && e.servicePort === port) found = e;
+    }
+    return found;
+  };
+
+  // Keep the 21-2d row order: rows before the first Port row, the port
+  // block, then the rows after the last Port row.
+  let firstPort = -1;
+  let lastPort = -1;
+  section.rows.forEach((r, i) => {
+    if (r.label !== "Port") return;
+    if (firstPort === -1) firstPort = i;
+    lastPort = i;
+  });
+  const preRows = firstPort === -1 ? section.rows : section.rows.slice(0, firstPort);
+  const postRows = lastPort === -1 ? [] : section.rows.slice(lastPort + 1);
+
+  return (
+    <div data-testid="object-body-section-service" className="border-b border-border px-3 py-2 text-xs">
+      <div className="flex items-center justify-between gap-2 pb-1">
+        <h3 className="text-xs font-medium uppercase tracking-wide text-faint">{section.title}</h3>
+        <button
+          type="button"
+          data-testid="service-forward-header"
+          aria-disabled={headerDisabled ? "true" : undefined}
+          aria-describedby={headerDisabled && notice !== null ? "service-forward-notice" : undefined}
+          onClick={headerDisabled ? undefined : (e) => openPopover(null, e.currentTarget)}
+          className={ROW_BUTTON}
+        >
+          Port-forward
+        </button>
+      </div>
+      <SectionRows rows={preRows} />
+      <div className="flex gap-2 py-0.5">
+        <span className="w-28 shrink-0 text-muted">Port</span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          {model.ports.length === 0 && <span className="text-fg">No ports declared</span>}
+          {model.ports.map((p) => {
+            const forward = findServiceForward(controller.forwards, namespace, serviceName, p.port);
+            const ended = forward === undefined ? endedFor(p.port) : undefined;
+            const rowDisabled = p.reason !== null || cap || !controller.connected || startingPort === p.port;
+            const reason =
+              p.reason ?? (cap ? CAP_REACHED_REASON : !controller.connected ? "Cluster is not connected" : null);
+            const reasonId = `service-port-reason-${p.port}`;
+            return (
+              <div key={p.port} data-testid="service-port-row" className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  aria-label={`Forward port ${p.port}/${attrText(p.protocol)} of Service ${attrText(serviceName)}`}
+                  aria-disabled={rowDisabled ? "true" : undefined}
+                  aria-describedby={rowDisabled && reason !== null ? reasonId : undefined}
+                  onClick={rowDisabled ? undefined : (e) => openPopover(p.port, e.currentTarget)}
+                  title={servicePortDescription(p)}
+                  className={`mono min-w-0 truncate text-left ${
+                    rowDisabled ? "cursor-default text-muted" : "text-fg hover:text-accent"
+                  }`}
+                >
+                  {servicePortDescription(p)}
+                </button>
+                {rowDisabled && reason !== null && (
+                  <span id={reasonId} className="text-muted">
+                    {reason}
+                  </span>
+                )}
+                {startingPort === p.port && <span className="text-muted">Starting…</span>}
+                {forward !== undefined && (
+                  <>
+                    <span
+                      data-testid="service-port-address"
+                      className="mono rounded border border-border bg-panel px-1.5 py-0.5 text-fg"
+                    >
+                      {localhostAddress(forward.localPort)}
+                    </span>
+                    <button type="button" onClick={() => copyAddress(p.port, forward.localPort)} className={ROW_BUTTON}>
+                      {copiedPort === p.port ? "Copied" : "Copy"}
+                    </button>
+                    <button type="button" onClick={() => controller.stop(forward.forwardId)} className={ROW_BUTTON}>
+                      Stop
+                    </button>
+                  </>
+                )}
+                {ended !== undefined && (
+                  <>
+                    <span className="text-warn">{serviceEndedLabel(ended.reason)}</span>
+                    <button
+                      type="button"
+                      disabled={ended.reason.kind === "clusterDisconnected" && !controller.connected}
+                      onClick={() => restart(ended)}
+                      className={ROW_BUTTON}
+                    >
+                      Restart
+                    </button>
+                    <button type="button" onClick={() => controller.dismiss(ended.forwardId)} className={ROW_BUTTON}>
+                      Dismiss
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })}
+          {rowError !== null && (
+            <div role="alert" className="rounded border border-err/40 bg-err/10 p-2">
+              <p className="break-words font-medium text-fg">{serviceErrorHeading(rowError.err, serviceName)}</p>
+              <p className="mt-1 break-words text-muted">{serviceErrorText(rowError.err)}</p>
+            </div>
+          )}
+        </div>
+      </div>
+      <SectionRows rows={postRows} />
+      {notice !== null && (
+        <p id="service-forward-notice" data-testid="object-body-section-notice" className="pt-1 text-muted">
+          {notice}
+        </p>
+      )}
+      {popover !== null && forwardable.length > 0 && (
+        <ServicePortPopover
+          key={popover.seq}
+          namespace={namespace}
+          service={serviceName}
+          ports={forwardable}
+          preselected={popover.preselected}
+          forwards={controller.forwards}
+          onStart={startFromPopover}
+          onCancel={closePopover}
+        />
+      )}
+      {/* Polite started/ended announcement (ui-ux §6 requirement 2). */}
+      <p role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
+    </div>
+  );
+}
+
+export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource, serviceForward }: ObjectBodyProps) {
   const { group, version, resource, namespace, name } = target;
   // Value identity: a new object with the same fields is the SAME target.
   const key = JSON.stringify([clusterId, group, version, resource, namespace, name]);
@@ -353,34 +702,22 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
             </details>
           )}
         </div>
-        {/* CS-21-2d: kind sections between Overview and JSON. */}
-        {sections.map((s) => (
-          <div key={s.id} data-testid={`object-body-section-${s.id}`} className="border-b border-border px-3 py-2 text-xs">
-            <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">{s.title}</h3>
-            {s.rows.map((r, i) =>
-              r.chips !== undefined ? (
-                <div key={`${r.label}-${i}`} className="flex gap-2 py-0.5">
-                  <span className="w-28 shrink-0 text-muted">{r.label}</span>
-                  <span className="flex min-w-0 flex-wrap items-center gap-1">
-                    {r.chips.length === 0 && <span className="text-fg">—</span>}
-                    {r.chips.map((c, j) => (
-                      <span key={`${c}-${j}`} data-testid="object-body-chip" className={CHIP_CLASS}>
-                        {c}
-                      </span>
-                    ))}
-                  </span>
-                </div>
-              ) : (
-                <MetaRow key={`${r.label}-${i}`} label={r.label} value={r.value ?? "—"} />
-              ),
-            )}
-            {s.notice !== undefined && (
-              <p data-testid="object-body-section-notice" className="pt-1 text-muted">
-                {s.notice}
-              </p>
-            )}
-          </div>
-        ))}
+        {/* CS-21-2d: kind sections between Overview and JSON. CS-25-2: the
+            Service section gains forward wiring when the controller is given. */}
+        {sections.map((s) =>
+          s.id === "service" && serviceForward !== undefined ? (
+            <ServiceForwardSection
+              key={s.id}
+              section={s}
+              jsonText={jsonText}
+              serviceName={meta.name}
+              namespace={namespace ?? meta.namespace ?? ""}
+              controller={serviceForward}
+            />
+          ) : (
+            <KindSection key={s.id} section={s} />
+          ),
+        )}
         {/* CS-21-2d: generic kinds — conditions chips + spec/status trees. */}
         {generic.conditions.length > 0 && (
           <div className="border-b border-border px-3 py-2 text-xs">
