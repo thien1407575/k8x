@@ -1039,16 +1039,25 @@ pub fn open_owner_only_append(path: &Path) -> Result<File, ConfigError> {
 /// with [`open_owner_only_append`]. When a non-empty file would grow past
 /// `max_bytes`, it is first renamed to `<file_name>.1` (replacing an older
 /// `.1`) and a fresh file is started. `line` must not contain a line break.
+/// `file_name` must be one plain path component (no separator, `.`, `..`,
+/// root or prefix) so the file and its `.1` stay inside `dir` (L-8).
 ///
 /// # Errors
-/// [`ConfigError::Unsupported`] for a line containing `\n`/`\r`; the errors
-/// of the two helpers; [`ConfigError::Io`] for rotate / write / sync.
+/// [`ConfigError::Unsupported`] for a `file_name` that is not one plain
+/// component or a line containing `\n`/`\r` (both checked before any file
+/// system access); the errors of the two helpers; [`ConfigError::Io`] for
+/// rotate / write / sync.
 pub fn append_line_rotating(
     dir: &Path,
     file_name: &str,
     line: &str,
     max_bytes: u64,
 ) -> Result<(), ConfigError> {
+    if !is_single_file_name(file_name) {
+        return Err(ConfigError::Unsupported {
+            message: "an append-only file name must be a single plain path component".to_owned(),
+        });
+    }
     if line.contains(['\n', '\r']) {
         return Err(ConfigError::Unsupported {
             message: "an append-only record must be a single line".to_owned(),
@@ -1070,6 +1079,16 @@ pub fn append_line_rotating(
     }
     file.write_all(&buf).map_err(|_| io_err(&path, "append"))?;
     file.sync_data().map_err(|_| io_err(&path, "sync"))
+}
+
+/// Exactly one `Component::Normal` equal to the whole input (so a trailing
+/// separator, `a/b`, `..`, `.`, a root or a drive prefix are all refused).
+fn is_single_file_name(file_name: &str) -> bool {
+    let mut parts = Path::new(file_name).components();
+    matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(n)), None) if n == std::ffi::OsStr::new(file_name)
+    )
 }
 
 fn untrusted_append_target() -> ConfigError {
