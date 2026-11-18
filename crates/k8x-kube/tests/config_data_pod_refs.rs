@@ -405,3 +405,36 @@ async fn total_budget_bounds_a_hanging_object_get() {
         assert!(!to_json(&refs).to_string().contains(MARKER));
     }
 }
+
+// Security review 24-1 MEDIUM-1 (additive): untrusted ref object names/keys
+// that fail validation still render as rows, but neutralized and capped.
+#[tokio::test]
+async fn hostile_ref_names_and_keys_are_neutralized_and_capped_in_rows() {
+    let hostile = format!("evil\u{1b}[31m\u{202e}{}", "x".repeat(5000));
+    let doc = pod(json!({
+        "containers": [{
+            "name": "app", "image": "x",
+            "env": [{ "name": "BAD", "valueFrom": { "secretKeyRef": { "name": hostile, "key": hostile } } }],
+            "envFrom": [{ "configMapRef": { "name": hostile } }]
+        }],
+        "volumes": [{ "name": "v", "secret": { "secretName": hostile } }]
+    }));
+    let fake = fake_api(vec![(POD_PATH, json_reply("200 OK", &doc))]);
+    let v = to_json(
+        &get_pod_config_refs(&conn_for(fake.port), "shop", "api-1", T)
+            .await
+            .expect("hostile ref names are data, not a failure"),
+    );
+    assert_eq!(get_paths(&fake), vec![POD_PATH.to_owned()]);
+    assert_eq!(v["env"][0]["value"], json!({ "type": "notFound" }));
+    for s in [
+        &v["env"][0]["object"],
+        &v["env"][0]["key"],
+        &v["envFrom"][0]["object"],
+        &v["volumes"][0]["object"],
+    ] {
+        let s = s.as_str().expect("string field");
+        assert!(s.chars().count() <= 253, "capped: {}", s.chars().count());
+        assert!(!s.contains('\u{1b}') && !s.contains('\u{202e}'), "neutralized");
+    }
+}
