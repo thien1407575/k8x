@@ -1,40 +1,51 @@
 /**
  * CS-26 kind metadata (openspec/changes/cs-26-kind-colors/design.md section
- * "Frozen interfaces"). Pure: no React, no IPC. Signatures frozen by
- * `kindMeta.test.ts`.
+ * "Frozen interfaces", rulings R-26-1/R-26-2). Pure: no React, no IPC.
+ * Signatures frozen by `kindMeta.test.ts`.
+ *
+ * Colour = the sidebar group of the kind (7 groups, `navGroupOf` in
+ * `tree.ts` - never a second copy of the table); the short label is per kind.
  *
  * STUB (planner): returns neutral placeholders so the acceptance tests compile
- * and fail for the right reason. The implementer replaces the bodies.
+ * and fail for the right reason. The implementer replaces the bodies (26-1).
  */
 import type { ActivityKind } from "../shell/activity";
+import type { NavGroupId } from "./tree";
 
-/** Colour slots 1..12 = built-in kind families, 13..16 = custom resources
- *  (hash of the API group), 0 = tool tab (neutral, no resource kind). */
-export const KIND_SLOT_COUNT = 16;
 /** Max length of a short kind label, ellipsis included. */
 export const SHORT_KIND_MAX = 8;
+/** Neutral colour token: tool tabs and kinds outside every sidebar group. */
+export const NEUTRAL_COLOR_VAR = "--color-group-neutral";
+
+export type GroupColorVar = `--color-group-${NavGroupId}`;
 
 export type KindMeta = {
-  /** 0 = tool/neutral, 1..12 built-in family, 13..16 custom resource. */
-  slot: number;
-  /** CSS custom property of the colour token, e.g. `--color-kind-6`; `--color-kind-tool` for slot 0. */
-  colorVar: string;
+  /** Sidebar group (= colour), `null` = neutral (tool tab / unknown kind). */
+  group: NavGroupId | null;
+  /** `--color-group-<group>`, or `NEUTRAL_COLOR_VAR` when `group` is null. */
+  colorVar: GroupColorVar | typeof NEUTRAL_COLOR_VAR;
   /** Short kind label for the tab (kubectl short name or truncated), lowercase, <= SHORT_KIND_MAX chars. */
   short: string;
   /** Full plural title, e.g. `Deployments`. */
   label: string;
 };
 
+/** CSS custom property of a group colour. */
+export function groupColorVar(group: NavGroupId): GroupColorVar {
+  void group;
+  return "--color-group-cluster";
+}
+
 /** Meta of a resource by gvr key (`v1/pods`, `apps/v1/deployments`, `cert-manager.io/v1/certificates`). */
 export function kindMetaOfGvr(gvr: string): KindMeta {
   void gvr;
-  return { slot: -1, colorVar: "", short: "", label: "" };
+  return { group: null, colorVar: NEUTRAL_COLOR_VAR, short: "", label: "" };
 }
 
 /** Neutral meta of a non-resource (tool) tab kind: logs, terminal, yaml, settings, ... */
 export function toolKindMeta(kind: ActivityKind): KindMeta {
   void kind;
-  return { slot: -1, colorVar: "", short: "", label: "" };
+  return { group: null, colorVar: NEUTRAL_COLOR_VAR, short: "", label: "" };
 }
 
 /** Truncation rule for kinds without a short-name entry: lowercase; when longer

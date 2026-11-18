@@ -1,4 +1,5 @@
 //! CS-07-0 acceptance tests — typed settings store (Zone A).
+//! CS-26-0 (`workbench.groupColors`) tests are at the end (prefix `cs26_`).
 //!
 //! Frozen interface: `openspec/changes/cs-07-settings/design.md` §3.1.
 //! Planner-owned — READ-ONLY for the implementer.
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use k8x_config::settings::{
-    ClusterSwitchPolicy, Density, MAX_SETTINGS_WARNINGS, MAX_WARNING_KEY_LEN, SETTINGS_BACKUP_SUFFIX,
+    ClusterSwitchPolicy, Density, GroupColors, HexColor, MAX_SETTINGS_WARNINGS, MAX_WARNING_KEY_LEN, SETTINGS_BACKUP_SUFFIX,
     SETTINGS_FILE_NAME, SETTINGS_MAX_BYTES, SETTINGS_VERSION, SETTINGS_VERSION_KEY, SettingKey, Settings,
     SettingsDirEnv, SettingsPatch, SettingsSnapshot, SettingsStore, SettingsWarning, ThemePreference,
     normalize_reset_keys, parse_settings, settings_dir,
@@ -106,6 +107,11 @@ fn defaults_follow_decisions_40_and_ui_shell() {
         ClusterSwitchPolicy::NewWindow,
         "DECISIONS #43: a cluster switch opens a new window by default"
     );
+    assert_eq!(
+        s.workbench_group_colors,
+        GroupColors::default(),
+        "CS-26 R-26-3: no colour override by default (theme defaults)"
+    );
     let snap = SettingsSnapshot::defaults();
     assert!(snap.modified.is_empty() && snap.warnings.is_empty() && snap.writable);
     assert_eq!(SETTINGS_FILE_NAME, "settings.json");
@@ -139,7 +145,8 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
                 "workbenchTheme": "auto",
                 "tableDensity": "compact",
                 "confirmTypedDelete": true,
-                "windowOnClusterSwitch": "newWindow"
+                "windowOnClusterSwitch": "newWindow",
+                "workbenchGroupColors": {}
             },
             "modified": ["confirm.typedDelete"],
             "warnings": [
@@ -156,7 +163,8 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
             "workbench.theme",
             "table.density",
             "confirm.typedDelete",
-            "window.onClusterSwitch"
+            "window.onClusterSwitch",
+            "workbench.groupColors"
         ]
     );
     assert_eq!(SettingKey::parse("table.density"), Some(SettingKey::TableDensity));
@@ -190,6 +198,7 @@ fn patch_rejects_unknown_fields_and_bad_values() {
         table_density: Some(Density::Compact),
         confirm_typed_delete: Some(false),
         window_on_cluster_switch: Some(ClusterSwitchPolicy::KeepTabs),
+        workbench_group_colors: Some(GroupColors::default()),
     };
     assert_eq!(all.keys(), SettingKey::ALL.to_vec());
 }
@@ -1221,4 +1230,303 @@ fn za07_backup_path_occupied_by_a_directory_fails_closed() {
     let snap = store.load();
     assert_eq!(snap.warnings, vec![SettingsWarning::Corrupt]);
     assert!(snap.values.confirm_typed_delete);
+}
+
+// ---------------------------------------------------------------- CS-26-0 workbench.groupColors
+// openspec/changes/cs-26-kind-colors/design.md section "26-0" (R-26-3).
+// Maintainer 2026-11-18: 7 colours, one per sidebar group; palette
+// user-editable in Settings.
+
+fn hex(text: &str) -> HexColor {
+    HexColor::parse(text).expect("test-only: valid hex")
+}
+
+#[test]
+fn cs26_hex_color_parse_is_strict_and_normalizes_to_lowercase() {
+    for (input, out) in [
+        ("#1a2b3c", "#1a2b3c"),
+        ("#1A2B3C", "#1a2b3c"),
+        ("#000000", "#000000"),
+        ("#FFFFFF", "#ffffff"),
+    ] {
+        let c = HexColor::parse(input).unwrap_or_else(|| panic!("{input} must parse"));
+        assert_eq!(c.to_hex(), out, "{input}");
+        assert_eq!(serde_json::to_value(c).expect("test-only"), json!(out), "{input}");
+        let back: HexColor = serde_json::from_value(json!(input)).expect("test-only: valid");
+        assert_eq!(back, c, "{input}");
+    }
+    for bad in [
+        "",
+        "#",
+        "#fff",
+        "#12345",
+        "#1234567",
+        "#1a2b3c80",
+        "1a2b3c",
+        " #1a2b3c",
+        "#1a2b3c ",
+        "#1a2b3c\n",
+        "#gggggg",
+        "red",
+        "var(--color-bg)",
+        "#1a2b3c;background:url(x)",
+        "\u{ff03}1a2b3c",
+        "#\u{ff11}a2b3c",
+    ] {
+        assert_eq!(HexColor::parse(bad), None, "{bad:?}");
+        assert!(serde_json::from_value::<HexColor>(json!(bad)).is_err(), "{bad:?}");
+    }
+    assert!(serde_json::from_value::<HexColor>(json!(0x1a2b3c)).is_err());
+    assert!(serde_json::from_value::<HexColor>(json!(null)).is_err());
+}
+
+#[test]
+fn cs26_settings_and_patch_stay_copy_and_specta() {
+    fn assert_copy<T: Copy>() {}
+    fn assert_specta<T: specta::Type>() {}
+    assert_copy::<Settings>();
+    assert_copy::<SettingsPatch>();
+    assert_copy::<GroupColors>();
+    assert_copy::<HexColor>();
+    assert_specta::<GroupColors>();
+    assert_specta::<HexColor>();
+}
+
+#[test]
+fn cs26_group_colors_wire_shape_omits_absent_groups() {
+    assert_eq!(
+        serde_json::to_value(GroupColors::default()).expect("test-only"),
+        json!({})
+    );
+    let g = GroupColors {
+        workloads: Some(hex("#AABBCC")),
+        custom: Some(hex("#010203")),
+        ..GroupColors::default()
+    };
+    assert_eq!(
+        serde_json::to_value(g).expect("test-only"),
+        json!({ "workloads": "#aabbcc", "custom": "#010203" })
+    );
+    let all: GroupColors = serde_json::from_value(json!({
+        "cluster": "#000001", "workloads": "#000002", "config": "#000003", "network": "#000004",
+        "storage": "#000005", "access": "#000006", "custom": "#000007"
+    }))
+    .expect("all 7 group ids are accepted");
+    assert_eq!(all.cluster, Some(hex("#000001")));
+    assert_eq!(all.access, Some(hex("#000006")));
+    assert_eq!(all.custom, Some(hex("#000007")));
+    // `null` = absent (theme default).
+    let null_ok: GroupColors =
+        serde_json::from_value(json!({ "cluster": null })).expect("null = absent");
+    assert_eq!(null_ok, GroupColors::default());
+}
+
+#[test]
+fn cs26_patch_accepts_group_colors_and_rejects_bad_ones() {
+    let ok: SettingsPatch = serde_json::from_value(json!({
+        "workbenchGroupColors": { "network": "#00ff00" }
+    }))
+    .expect("valid patch");
+    assert_eq!(
+        ok.workbench_group_colors,
+        Some(GroupColors {
+            network: Some(hex("#00ff00")),
+            ..GroupColors::default()
+        })
+    );
+    assert_eq!(ok.keys(), vec![SettingKey::WorkbenchGroupColors]);
+    let empty_obj: SettingsPatch =
+        serde_json::from_value(json!({ "workbenchGroupColors": {} })).expect("{} is a valid value");
+    assert_eq!(empty_obj.keys(), vec![SettingKey::WorkbenchGroupColors]);
+    for bad in [
+        json!({ "workbenchGroupColors": "#000000" }),
+        json!({ "workbenchGroupColors": ["#000000"] }),
+        json!({ "workbenchGroupColors": { "pods": "#000000" } }),
+        json!({ "workbenchGroupColors": { "Cluster": "#000000" } }),
+        json!({ "workbenchGroupColors": { "cluster": "#fff" } }),
+        json!({ "workbenchGroupColors": { "cluster": "red; background:url(x)" } }),
+        json!({ "workbenchGroupColors": { "cluster": 123 } }),
+        json!({ "workbench.groupColors": {} }),
+    ] {
+        assert!(
+            serde_json::from_value::<SettingsPatch>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        SettingKey::parse("workbench.groupColors"),
+        Some(SettingKey::WorkbenchGroupColors)
+    );
+    assert_eq!(SettingKey::ALL.last(), Some(&SettingKey::WorkbenchGroupColors));
+}
+
+#[test]
+fn cs26_group_colors_parse_from_file() {
+    let snap = parse_settings(
+        r##"{
+  // user palette
+  "workbench.groupColors": { "workloads": "#AABBCC", "network": "#102030" }
+}"##,
+    );
+    assert!(snap.warnings.is_empty(), "{:?}", snap.warnings);
+    assert_eq!(snap.modified, vec![SettingKey::WorkbenchGroupColors]);
+    assert_eq!(
+        snap.values.workbench_group_colors,
+        GroupColors {
+            workloads: Some(hex("#aabbcc")),
+            network: Some(hex("#102030")),
+            ..GroupColors::default()
+        }
+    );
+    let wire = serde_json::to_value(&snap).expect("test-only");
+    assert_eq!(
+        wire["values"]["workbenchGroupColors"],
+        json!({ "workloads": "#aabbcc", "network": "#102030" })
+    );
+    // An empty object is a valid (all-defaults) value.
+    let empty = parse_settings(r#"{ "workbench.groupColors": {} }"#);
+    assert!(empty.warnings.is_empty(), "{:?}", empty.warnings);
+    assert_eq!(empty.modified, vec![SettingKey::WorkbenchGroupColors]);
+    assert_eq!(empty.values, Settings::default());
+}
+
+#[test]
+fn cs26_invalid_group_colors_fall_back_whole_key_and_never_echo() {
+    for bad in [
+        r##"{ "pods": "#000000" }"##,
+        r##"{ "cluster": "#SECRET-MARKER" }"##,
+        r##"{ "cluster": "#000000", "network": "SECRET-MARKER" }"##,
+        r##"{ "cluster": "#000000", "SECRET-MARKER": "#000000" }"##,
+        r##"{ "cluster": "#fff" }"##,
+        r##"{ "cluster": 7 }"##,
+        r##""#000000""##,
+        r##"["#000000"]"##,
+        "true",
+        "null",
+    ] {
+        let snap = parse_settings(&format!(
+            r#"{{ "confirm.typedDelete": false, "workbench.groupColors": {bad} }}"#
+        ));
+        assert_eq!(
+            snap.values.workbench_group_colors,
+            GroupColors::default(),
+            "whole key falls back: {bad}"
+        );
+        assert!(!snap.values.confirm_typed_delete, "other keys still read: {bad}");
+        assert_eq!(snap.modified, vec![SettingKey::ConfirmTypedDelete], "{bad}");
+        assert_eq!(
+            snap.warnings,
+            vec![SettingsWarning::InvalidValue {
+                key: SettingKey::WorkbenchGroupColors
+            }],
+            "{bad}"
+        );
+        let wire = serde_json::to_string(&snap).expect("test-only");
+        assert!(!wire.contains("MARKER"), "values must never be echoed: {wire}");
+    }
+    // Duplicate root key: last-wins serde vs first-entry splice => corrupt.
+    let dup = parse_settings(
+        r##"{ "workbench.groupColors": { "cluster": "#000000" }, "workbench.groupColors": {} }"##,
+    );
+    assert_eq!(dup.warnings, vec![SettingsWarning::Corrupt]);
+    assert_eq!(dup.values, Settings::default());
+}
+
+#[test]
+fn cs26_group_colors_write_replace_and_reset_through_the_store() {
+    let t = TempDir::new("group-colors");
+    let dir = t.create_store_dir();
+    let store = SettingsStore::new(dir.clone());
+    write_file(
+        &dir,
+        "{\n  // keep\n  \"settingsVersion\": 1,\n  \"table.density\": \"comfortable\",\n  \"x.unknown\": 1\n}\n",
+    );
+    let first = GroupColors {
+        workloads: Some(hex("#112233")),
+        access: Some(hex("#ABCDEF")),
+        ..GroupColors::default()
+    };
+    let snap = store
+        .apply(&SettingsPatch {
+            workbench_group_colors: Some(first),
+            ..SettingsPatch::default()
+        })
+        .expect("apply");
+    assert_eq!(snap.values.workbench_group_colors, first);
+    assert_eq!(snap.values.table_density, Density::Comfortable, "untouched key kept");
+    assert_eq!(
+        snap.modified,
+        vec![SettingKey::TableDensity, SettingKey::WorkbenchGroupColors]
+    );
+    let raw = fs::read_to_string(store.path()).expect("read");
+    assert!(raw.contains("// keep"), "{raw}");
+    let v = load_jsonc(&raw).expect("valid");
+    assert_eq!(
+        v["workbench.groupColors"],
+        json!({ "workloads": "#112233", "access": "#abcdef" }),
+        "stored lowercase, absent groups omitted"
+    );
+    assert_eq!(v["x.unknown"], json!(1), "unknown key kept");
+    assert_eq!(store.load(), snap);
+
+    // A second patch REPLACES the whole object (no merge).
+    let second = GroupColors {
+        network: Some(hex("#445566")),
+        ..GroupColors::default()
+    };
+    let snap2 = store
+        .apply(&SettingsPatch {
+            workbench_group_colors: Some(second),
+            ..SettingsPatch::default()
+        })
+        .expect("apply 2");
+    assert_eq!(snap2.values.workbench_group_colors, second);
+    let v2 = load_jsonc(&fs::read_to_string(store.path()).expect("read")).expect("valid");
+    assert_eq!(v2["workbench.groupColors"], json!({ "network": "#445566" }));
+
+    let reset = store.reset(&[SettingKey::WorkbenchGroupColors]).expect("reset");
+    assert_eq!(reset.values.workbench_group_colors, GroupColors::default());
+    assert_eq!(reset.values.table_density, Density::Comfortable);
+    assert_eq!(reset.modified, vec![SettingKey::TableDensity]);
+    let v3 = load_jsonc(&fs::read_to_string(store.path()).expect("read")).expect("valid");
+    assert!(v3.get("workbench.groupColors").is_none(), "{v3}");
+}
+
+#[test]
+fn cs26_group_colors_write_keeps_an_invalid_untouched_entry_and_refuses_newer_files() {
+    // Writing another key leaves an invalid groupColors entry as is.
+    let t = TempDir::new("group-colors-invalid");
+    let dir = t.create_store_dir();
+    let store = SettingsStore::new(dir.clone());
+    write_file(
+        &dir,
+        "{ \"settingsVersion\": 1, \"workbench.groupColors\": { \"pods\": \"#000000\" } }",
+    );
+    let snap = store.apply(&dark()).expect("apply");
+    assert_eq!(
+        snap.warnings,
+        vec![SettingsWarning::InvalidValue {
+            key: SettingKey::WorkbenchGroupColors
+        }]
+    );
+    let v = load_jsonc(&fs::read_to_string(store.path()).expect("read")).expect("valid");
+    assert_eq!(v["workbench.groupColors"], json!({ "pods": "#000000" }));
+
+    // Newer file version: read-only, refused, file untouched.
+    let t2 = TempDir::new("group-colors-newer");
+    let dir2 = t2.create_store_dir();
+    let store2 = SettingsStore::new(dir2.clone());
+    let text = "{ \"settingsVersion\": 2 }";
+    write_file(&dir2, text);
+    let err = store2
+        .apply(&SettingsPatch {
+            workbench_group_colors: Some(GroupColors {
+                cluster: Some(hex("#000000")),
+                ..GroupColors::default()
+            }),
+            ..SettingsPatch::default()
+        })
+        .expect_err("newer version is read-only");
+    assert!(matches!(err, ConfigError::NewerVersion { .. }), "{err:?}");
+    assert_eq!(fs::read_to_string(store2.path()).expect("read"), text);
 }

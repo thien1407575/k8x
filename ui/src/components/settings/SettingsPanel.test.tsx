@@ -21,7 +21,7 @@ describe("SettingsPanel", () => {
   it("is a labelled modal dialog showing the current values", () => {
     const { panel } = setup({
       ...defaultSnapshot(),
-      values: { workbenchTheme: "k8x-light", tableDensity: "comfortable", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow" },
+      values: { workbenchTheme: "k8x-light", tableDensity: "comfortable", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {} },
     });
     expect(panel.getAttribute("role")).toBe("dialog");
     expect(panel.getAttribute("aria-modal")).toBe("true");

@@ -1,5 +1,7 @@
 /**
- * CS-26-2 acceptance - Sidebar kind colour dots (additive to Sidebar.test.tsx).
+ * CS-26-2 acceptance - Sidebar group colour dots (additive to Sidebar.test.tsx).
+ * R-26-1/R-26-2: every item row has a 6px dot in its sidebar group's colour.
+ * Planner-owned - READ-ONLY for implementers.
  */
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
@@ -49,7 +51,7 @@ function mount(activeId: string | null = null) {
 }
 
 describe("Sidebar - kind colours (CS-26)", () => {
-  it("every item row has a decorative dot carrying its kind colour token; the label text stays", () => {
+  it("every item row has a decorative dot carrying its group colour token; the label text stays", () => {
     mount();
     const cases: [string, string][] = [
       ["nav-item-pods", "v1/pods"],
@@ -74,10 +76,19 @@ describe("Sidebar - kind colours (CS-26)", () => {
     );
   });
 
-  it("group headers carry no kind dot", () => {
+  it("items of one group share the group colour; nested CRD groups use the custom colour", () => {
     mount();
-    const header = screen.getByTestId("nav-group-network").firstElementChild as HTMLElement;
-    expect(within(header).queryByTestId("nav-kind-dot")).toBeNull();
+    const color = (id: string) => screen.getByTestId(id).getAttribute("data-kind-color");
+    expect(color("nav-item-pods")).toBe("--color-group-workloads");
+    expect(color("nav-item-apps/v1/deployments")).toBe("--color-group-workloads");
+    expect(color("nav-item-v1/services")).toBe("--color-group-network");
+    expect(color("nav-item-cert-manager.io/v1/certificates")).toBe("--color-group-custom");
+  });
+
+  it("the dot is painted from the token (var(), never a literal colour)", () => {
+    mount();
+    const dot = within(screen.getByTestId("nav-item-v1/services")).getByTestId("nav-kind-dot");
+    expect(dot.getAttribute("style") ?? "").toContain("var(--color-group-network)");
   });
 
   it("the active item keeps aria-current and its dot", () => {

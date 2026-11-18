@@ -58,6 +58,7 @@ vi.mock("./lib/settings/settings", async (importOriginal) => {
       tableDensity: "compact",
       confirmTypedDelete: true,
       windowOnClusterSwitch: fake.policy as ClusterSwitchPolicy,
+      workbenchGroupColors: {},
     },
     modified: [],
     warnings: [],
