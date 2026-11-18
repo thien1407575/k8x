@@ -203,6 +203,12 @@ Done after the rulings:
 - Deferred to CS-H2:
   - **L-7:** the Unix "owner-only" check refuses only other-writable (`0o002`); require no group/other bits (`0o077`) or reword "owner-only".
   - **L-9:** a rotation race between two k8x processes (the sink mutex is per process) can lose a generation.
+  - **L-11:** Windows audit file-name allowlist (`[A-Za-z0-9._-]`, no leading/trailing dot, no reserved device stems such as `CON`/`NUL`/`COM1`).
+  - **L-13:** Windows-specific refusal tests for those names.
+### 24-0 Fable re-review #3 — VERDICT APPROVE
+
+- [x] **L-12:** the 256-byte bound is stated for a line whose target fields are malformed (not "invalid/throttled": a throttled line with valid-shaped fields can be larger) in `docs/agent/03-security.md` and `docs/vi/design/ipc-contract.md`.
+- L-11, L-13 deferred to CS-H2 (above).
 - Merge precondition (NOT deferred): **L-10** — a green Linux CI run (it executes the Unix-only owner-only/symlink tests in `audit_file.rs`, which do not run on Windows) is required before CS-24 merges.
 
 Blocked — needs planner (frozen tests):
