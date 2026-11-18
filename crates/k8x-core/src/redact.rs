@@ -162,18 +162,55 @@ pub struct SecretAuditRecord<'a> {
 }
 
 impl SecretAuditRecord<'_> {
-    /// `[window, cluster, namespace, name, key]`, each escaped to printable
-    /// ASCII (`char::escape_default`) after keeping at most 253 input chars.
+    /// `[window, cluster, namespace, name, key]`. `window` and `cluster`
+    /// (app-assigned label; empty or the resolved binding id) are escaped to
+    /// printable ASCII (`char::escape_default`) after keeping at most 253
+    /// input chars. `namespace`, `name` and `key` are renderer-controlled
+    /// (R-24-0-j): each is kept verbatim only if it has the shape a revealable
+    /// Secret target can have (see [`audit_target_text`]); an empty field
+    /// stays empty and anything else becomes [`AUDIT_INVALID_FIELD`]. A
+    /// hostile caller therefore cannot inflate the audit line.
     #[must_use]
     pub fn fields(&self) -> [String; 5] {
         [
             audit_text(self.window),
             audit_text(self.cluster),
-            audit_text(self.namespace),
-            audit_text(self.name),
-            audit_text(self.key),
+            audit_target_text(self.namespace, is_audit_namespace),
+            audit_target_text(self.name, is_audit_object_name),
+            audit_target_text(self.key, is_valid_secret_key),
         ]
     }
+}
+
+/// Placeholder written instead of a renderer-supplied target field that does
+/// not have a valid shape (R-24-0-j).
+pub const AUDIT_INVALID_FIELD: &str = "<invalid>";
+
+/// Renderer-controlled audit field: empty ⇒ empty, valid shape ⇒ verbatim
+/// (plain ASCII, nothing to escape), else [`AUDIT_INVALID_FIELD`].
+fn audit_target_text(s: &str, valid: fn(&str) -> bool) -> String {
+    if s.is_empty() || valid(s) {
+        s.to_owned()
+    } else {
+        AUDIT_INVALID_FIELD.to_owned()
+    }
+}
+
+/// DNS-1123 label charset and length (a Secret's namespace): 1..=63 of
+/// `[a-z0-9-]`.
+fn is_audit_namespace(s: &str) -> bool {
+    (1..=63).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// DNS-1123 subdomain charset and length (a Secret's name): 1..=253 of
+/// `[a-z0-9.-]`. A name the API server could never store as a Secret is
+/// recorded as [`AUDIT_INVALID_FIELD`] even if the IPC validator let it pass.
+fn is_audit_object_name(s: &str) -> bool {
+    (1..=253).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'))
 }
 
 impl SecretAuditRecord<'_> {

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use k8x_app_lib::ipc_error::IpcError;
 use k8x_app_lib::secret_reveal::outcome_of_error;
 use k8x_app_lib::secret_reveal::{SecretReveal, SecretValue, classify_secret_bytes, validate_reveal_target};
+use k8x_core::redact::AUDIT_INVALID_FIELD;
 use k8x_core::redact::{RevealLimiter, SlotDecision};
 use k8x_core::redact::{
     RevealOutcome, RevealThrottle, SECRET_REVEAL_MAX_BYTES, SECRET_REVEAL_THROTTLE_LIMIT,
@@ -243,6 +244,74 @@ fn audit_record_without_length_and_hostile_fields_is_escaped_and_bounded() {
             "non-printable: {field:?}"
         );
     }
+}
+
+/// M-3 / R-24-0-j: renderer-controlled target fields (namespace, name, key)
+/// cannot inflate a durable audit line — an invalid or throttled attempt with
+/// maximal hostile fields (non-ASCII, control, bidi, quotes) stays small, so a
+/// hostile renderer cannot rotate earlier `revealed` records out cheaply.
+#[test]
+fn hostile_target_fields_cannot_inflate_the_audit_json_line() {
+    let worst_char = "\u{10ffff}\u{1b}\u{202e}\"\\\n";
+    let hostile = worst_char.repeat(2_000);
+    let long = "a".repeat(254);
+    for outcome in [RevealOutcome::Invalid, RevealOutcome::Throttled] {
+        let rec = SecretAuditRecord {
+            window: "cw-999999999",
+            cluster: "",
+            namespace: &hostile,
+            name: &hostile,
+            key: &hostile,
+            outcome,
+            byte_len: None,
+        };
+        let line = rec.json_line(u64::MAX, Some(u64::MAX));
+        // measured: 218 bytes with the widest numbers
+        assert!(line.len() <= 256, "{} bytes: {line}", line.len());
+        let [_, _, namespace, name, key] = rec.fields();
+        for field in [namespace, name, key] {
+            assert_eq!(field, AUDIT_INVALID_FIELD);
+        }
+        // value-shaped but over-long fields are refused as well
+        let rec = SecretAuditRecord {
+            namespace: &long[..64],
+            name: &long,
+            key: &long,
+            ..rec
+        };
+        assert!(rec.json_line(u64::MAX, Some(u64::MAX)).len() <= 256);
+        assert!(rec.fields()[2..].iter().all(|f| f == AUDIT_INVALID_FIELD));
+    }
+}
+
+/// M-3 / R-24-0-j: the largest line a renderer can force with VALID shapes
+/// (namespace 63, name 253, key 253; cluster = the user's own 253-char ASCII
+/// context name; widest numbers). This number feeds the retention bound in
+/// 03-security.md / ipc-contract.md §6.3 / tasks.md (R-24-0-j).
+#[test]
+fn largest_valid_audit_json_line_is_bounded() {
+    let ns = "n".repeat(63);
+    let name = "a".repeat(253);
+    let key = "k".repeat(253);
+    let cluster = "c".repeat(253);
+    let rec = SecretAuditRecord {
+        window: "cw-999999999",
+        cluster: &cluster,
+        namespace: &ns,
+        name: &name,
+        key: &key,
+        outcome: RevealOutcome::TooLarge,
+        byte_len: Some(u32::MAX),
+    };
+    let line = rec.json_line(u64::MAX, Some(u64::MAX));
+    let [_, _, f_ns, f_name, f_key] = rec.fields();
+    assert_eq!(
+        [f_ns, f_name, f_key],
+        [ns, name, key],
+        "valid shapes are kept verbatim"
+    );
+    // measured: exactly 1_020 bytes (+1 newline in the file)
+    assert!(line.len() <= 1_020, "{} bytes", line.len());
 }
 
 // ---- throttle (OQ-24-11: 30 per window per minute) --------------------------------
