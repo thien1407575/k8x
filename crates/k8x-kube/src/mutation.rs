@@ -436,15 +436,29 @@ impl ClusterScopeProof {
 /// `namespace` key). `scale`/`restart` are [`Access::NotApplicable`] with no
 /// request; any failure of the review is [`Access::Unknown`].
 pub async fn mutation_access_cluster_scoped(
-    _conn: &ClusterConnection,
-    _proof: &ClusterScopeProof,
-    _timeout: Duration,
+    conn: &ClusterConnection,
+    proof: &ClusterScopeProof,
+    timeout: Duration,
 ) -> MutationAccess {
-    // CS-28 [red] stub — implemented in slice 28-1b.
+    // The proof already validated the target (zero-request path on refusal).
+    // ONE review for `delete`; scale/restart never apply on the cluster path
+    // (D5/D8) — no request for them.
+    let run = async {
+        match cluster_ssar_allowed(conn.client(), proof.target()).await {
+            Some(true) => Access::Allowed,
+            Some(false) => Access::Denied,
+            None => Access::Unknown,
+        }
+    };
+    // The whole check is bounded by `timeout`; on timeout the review is
+    // Unknown (fail-open for display — the API server enforces RBAC).
+    let delete = tokio::time::timeout(timeout, run)
+        .await
+        .unwrap_or(Access::Unknown);
     MutationAccess {
-        delete: Access::Unknown,
-        scale: Access::Unknown,
-        restart: Access::Unknown,
+        delete,
+        scale: Access::NotApplicable,
+        restart: Access::NotApplicable,
     }
 }
 
@@ -666,14 +680,105 @@ impl MutationSession {
     /// As [`Self::prepare`].
     pub async fn prepare_cluster_scoped(
         &self,
-        _conn: &Arc<ClusterConnection>,
-        _owner: ManifestOwner,
-        _request: &MutationPrepareRequest,
-        _proof: &ClusterScopeProof,
-        _timeout: Duration,
+        conn: &Arc<ClusterConnection>,
+        owner: ManifestOwner,
+        request: &MutationPrepareRequest,
+        proof: &ClusterScopeProof,
+        timeout: Duration,
     ) -> Result<MutationPlan, K8xError> {
-        // CS-28 [red] stub — implemented in slice 28-1b.
-        Err(K8xError::IpcValidation("cs-28 stub: not implemented".to_owned()))
+        // Pure validation first — refusals send zero requests. The namespaced
+        // `request.validate()` contract (namespace required) does not apply
+        // here: the scope was PROVEN by `ClusterScopeProof::verify` (D1), and
+        // the request must name exactly the proven target (D2).
+        if request.cluster_id.trim().is_empty() {
+            return Err(K8xError::IpcValidation(
+                "`clusterId` must not be empty — connect a cluster and retry".to_owned(),
+            ));
+        }
+        if request.cluster_id.chars().count() > MAX_CLUSTER_ID_CHARS {
+            return Err(K8xError::IpcValidation(format!(
+                "`clusterId` is too long (max {MAX_CLUSTER_ID_CHARS} chars) — use a valid context name"
+            )));
+        }
+        if owner.cluster_id != request.cluster_id {
+            return Err(K8xError::IpcValidation(
+                "`clusterId` does not match this window's cluster — reopen the dialog and retry".to_owned(),
+            ));
+        }
+        let target = proof.target();
+        if &request.target != target {
+            return Err(K8xError::IpcValidation(
+                "`target` does not match the verified cluster-scoped object — review again".to_owned(),
+            ));
+        }
+        // Delete only (D8): force delete / scale / restart never reach the wire.
+        if !matches!(request.action, MutationAction::Delete) {
+            return Err(K8xError::IpcValidation(
+                "`action` is not supported for cluster-scoped objects — only delete is offered".to_owned(),
+            ));
+        }
+        // Captured before any await (same pattern as `prepare`).
+        let epochs = self.epochs(&owner);
+
+        // ONE capped GET of the object (its own timeout budget), narrow decode.
+        let get = async {
+            let bytes = fetch_capped(
+                conn.client(),
+                &target.collection_path(),
+                CappedGet::Get(&target.name),
+                None,
+                MAX_MUTATION_GET_BYTES,
+            )
+            .await
+            .map_err(|e| get_fetch_error(e, target))?;
+            let obj = narrow_decode(&bytes)?;
+            // Defence in depth (D6): discovery said cluster-scoped, but the
+            // object itself must agree — a response carrying
+            // `metadata.namespace` is refused before any dry-run or ticket.
+            if response_has_namespace(&bytes)? {
+                return Err(invalid_response());
+            }
+            Ok(obj)
+        };
+        let obj = tokio::time::timeout(timeout, get)
+            .await
+            .map_err(|_| request_timeout())??;
+
+        // The exact request body, built once — same shape as a namespaced
+        // delete (Background + uid precondition, no gracePeriodSeconds). The
+        // restart timestamp argument is unused for delete.
+        let reviewed = mutation_body(MutationAction::Delete, &obj, "")?;
+
+        // ONE server-side dry-run of the exact request (its own timeout budget).
+        let dry = async {
+            let reply = send_mutation(
+                conn.client(),
+                target,
+                reviewed.wire,
+                &reviewed.body,
+                true,
+                "delete",
+            )
+            .await?;
+            interpret_mutation(reply, "delete", target)
+        };
+        tokio::time::timeout(timeout, dry)
+            .await
+            .map_err(|_| request_timeout())??;
+
+        let confirm_id = self.issue_ticket(&owner, conn, epochs, target, MutationAction::Delete, reviewed)?;
+        Ok(MutationPlan {
+            confirm_id,
+            action: MutationAction::Delete,
+            kind: obj.kind,
+            // Frozen wire shape (D3): cluster-scoped ⇒ namespace "".
+            namespace: String::new(),
+            name: target.name.clone(),
+            controller: None,
+            current_replicas: None,
+            terminating: obj.terminating,
+            expires_in_secs: u32::try_from(self.limits.confirm_ttl.as_secs()).unwrap_or(u32::MAX),
+        })
     }
 
     /// Take the ticket (window + `request.cluster_id` + connection identity
@@ -1263,6 +1368,67 @@ async fn ssar_allowed(
     serde_json::from_slice::<WireSsar>(&buf).ok()?.status?.allowed
 }
 
+/// Cluster-scoped counterpart of [`ssar_allowed`] (CS-28 design D5): ONE
+/// SelfSubjectAccessReview for `verb: delete` with group/resource/name and
+/// NO `namespace` key at all (not even `""`). Same capped body read; `None` =
+/// the review could not be evaluated ⇒ the caller fails open for display.
+/// Kept separate from [`ssar_allowed`] on purpose: the CS-12 helper is frozen
+/// and must keep refusing a missing namespace.
+async fn cluster_ssar_allowed(client: &kube::Client, target: &ResourceRef) -> Option<bool> {
+    let mut attrs = serde_json::Map::new();
+    attrs.insert("verb".to_owned(), json!("delete"));
+    if !target.group.is_empty() {
+        attrs.insert("group".to_owned(), json!(target.group));
+    }
+    attrs.insert("resource".to_owned(), json!(target.resource));
+    attrs.insert("name".to_owned(), json!(target.name));
+    let body = json!({
+        "apiVersion": "authorization.k8s.io/v1",
+        "kind": "SelfSubjectAccessReview",
+        "spec": { "resourceAttributes": Value::Object(attrs) }
+    });
+    let bytes = serde_json::to_vec(&body).ok()?;
+    let req = kube::core::Request::new(SSAR_PATH)
+        .create(&PostParams::default(), bytes)
+        .ok()?;
+    let res = client.send(req.map(kube::client::Body::from)).await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let mut body = res.into_body();
+    let limit = MAX_SSAR_RESPONSE_BYTES.saturating_add(1);
+    let mut buf: Vec<u8> = Vec::new();
+    while buf.len() < limit {
+        let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await else {
+            break;
+        };
+        match frame {
+            Ok(frame) => {
+                if let Ok(data) = frame.into_data() {
+                    let take = data.len().min(limit - buf.len());
+                    buf.extend_from_slice(&data[..take]);
+                }
+            }
+            Err(_) => return None,
+        }
+    }
+    drop(body);
+    if buf.len() > MAX_SSAR_RESPONSE_BYTES {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct WireSsar {
+        #[serde(default)]
+        status: Option<WireSsarStatus>,
+    }
+    #[derive(Deserialize)]
+    struct WireSsarStatus {
+        #[serde(default)]
+        allowed: Option<bool>,
+    }
+    serde_json::from_slice::<WireSsar>(&buf).ok()?.status?.allowed
+}
+
 /// Narrow decode of the prepare GET: ONLY `kind`,
 /// `metadata.{uid, deletionTimestamp, ownerReferences[controller==true]}` and
 /// `spec.{replicas, paused}` are read — everything else (Secret `data`,
@@ -1339,6 +1505,27 @@ struct NarrowObject {
     controller: Option<OwnerSummary>,
     replicas: Option<u32>,
     paused: bool,
+}
+
+/// CS-28 defence in depth (D6): does the cluster-path GET response carry
+/// `metadata.namespace`? Minimal decode — ONLY that one field is read,
+/// everything else is drained by serde, never held as a String. A present
+/// namespace (even `""`) or an undecodable body ⇒ the caller refuses before
+/// any dry-run. Separate from [`narrow_decode`] on purpose: the CS-12 helper
+/// is frozen and reused unchanged.
+fn response_has_namespace(bytes: &[u8]) -> Result<bool, K8xError> {
+    #[derive(Deserialize)]
+    struct WireObject {
+        #[serde(default)]
+        metadata: Option<WireMeta>,
+    }
+    #[derive(Deserialize)]
+    struct WireMeta {
+        #[serde(default)]
+        namespace: Option<String>,
+    }
+    let wire: WireObject = serde_json::from_slice(bytes).map_err(|_| invalid_response())?;
+    Ok(wire.metadata.and_then(|m| m.namespace).is_some())
 }
 
 /// Map a [`fetch_capped`] failure of the prepare GET (static reasons only).
