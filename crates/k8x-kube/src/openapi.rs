@@ -2,8 +2,8 @@
 //!
 //! Signatures and constants are frozen by
 //! `openspec/changes/cs-13-monaco-schema/design.md` section 3. Slice 13-1
-//! implements [`parse_index`] and [`schema_for_gvk`]; [`fetch_kind_schema`]
-//! is still a stub (slice 13-2).
+//! implements [`parse_index`] and [`schema_for_gvk`]; slice 13-2 implements
+//! [`fetch_kind_schema`] (capped GETs, folding, one shared timeout).
 //!
 //! Cluster-served schemas are untrusted (CRD authors): the output is an
 //! allowlisted, size-bounded, self-contained draft-07 document with only
@@ -13,12 +13,15 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
+use kube::api::ListParams;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use k8x_core::{K8sErrorCode, K8xError};
 
 use crate::client::ClusterConnection;
+use crate::discovery::{CappedGet, FetchError, fetch_capped};
+use crate::error::map_kube_error;
 
 /// Whole fetch (index + one group-version document).
 pub const SCHEMA_TIMEOUT: Duration = Duration::from_secs(20);
@@ -184,17 +187,98 @@ pub fn schema_for_gvk(doc: &[u8], group: &str, version: &str, kind: &str) -> Res
 
 /// Fetch index + document through `fetch_capped` and convert (slice 13-2).
 ///
+/// Exactly two GETs: `/openapi/v3` (cap [`MAX_OPENAPI_INDEX_BYTES`]), then the
+/// validated server-relative URL of [`gv_index_key`] (cap
+/// [`MAX_OPENAPI_DOC_BYTES`]); an index entry that is absent or fails
+/// [`parse_index`] validation is never requested. The whole call (index +
+/// document) shares one `timeout`. Folding keeps the editor error-path-free:
+/// 403 -> `Ok(Unavailable { Forbidden })`, 404 / missing index entry ->
+/// `Ok(Unavailable { NoOpenapi })`, over-cap body -> `Ok(TooLarge)`, timeout
+/// -> `Ok(Unavailable { Timeout })`.
+///
 /// # Errors
-/// Mapped transport errors; Forbidden/NotFound/Timeout are folded into
-/// `Ok(Unavailable { reason })` by the implementation.
+/// Mapped transport/server errors (static reasons, never server text) and
+/// `K8s { Unknown, "invalid openapi response" }` for an unparseable document.
 pub async fn fetch_kind_schema(
-    _conn: &ClusterConnection,
-    _group: &str,
-    _version: &str,
-    _kind: &str,
-    _timeout: Duration,
+    conn: &ClusterConnection,
+    group: &str,
+    version: &str,
+    kind: &str,
+    timeout: Duration,
 ) -> Result<KindSchema, K8xError> {
-    Err(K8xError::IpcValidation("cs-13 stub: fetch_kind_schema".into()))
+    let base = KindSchema {
+        status: SchemaStatus::Unavailable,
+        reason: None,
+        schema_json: None,
+        crd: false,
+        group: group.to_owned(),
+        version: version.to_owned(),
+        kind: kind.to_owned(),
+    };
+    let unavailable = |reason: SchemaReason| KindSchema {
+        reason: Some(reason),
+        ..base.clone()
+    };
+    let too_large = || KindSchema {
+        status: SchemaStatus::TooLarge,
+        ..base.clone()
+    };
+    // Fold a capped-GET failure (design §3). The hint path is the static
+    // endpoint name: the validated document URL is cluster data and is never
+    // echoed into errors (T8).
+    let fold = |err: FetchError| -> Result<KindSchema, K8xError> {
+        match err {
+            FetchError::Kube(kube::Error::Api(status)) if status.code == 403 => {
+                Ok(unavailable(SchemaReason::Forbidden))
+            }
+            FetchError::Kube(kube::Error::Api(status)) if status.code == 404 => {
+                Ok(unavailable(SchemaReason::NoOpenapi))
+            }
+            FetchError::TooLarge => Ok(too_large()),
+            FetchError::Kube(e) => Err(map_kube_error(&e, "get", "/openapi/v3", None)),
+            FetchError::Read => Err(invalid_openapi()),
+        }
+    };
+    let run = async {
+        let lp = ListParams::default();
+        let index = match fetch_capped(
+            conn.client(),
+            "/openapi/v3",
+            CappedGet::List(&lp),
+            Some("application/json"),
+            MAX_OPENAPI_INDEX_BYTES,
+        )
+        .await
+        {
+            Ok(body) => body,
+            Err(e) => return fold(e),
+        };
+        let paths = parse_index(&index)?;
+        let key = gv_index_key(group, version);
+        let Some(entry) = paths.iter().find(|p| p.key == key) else {
+            return Ok(unavailable(SchemaReason::NoOpenapi));
+        };
+        // `entry.url` passed `is_valid_index_url` in `parse_index`: only a
+        // server-relative `/openapi/v3/...?hash=<alnum>` — never an absolute
+        // URL or another host (T5).
+        let doc = match fetch_capped(
+            conn.client(),
+            &entry.url,
+            CappedGet::List(&lp),
+            Some("application/json"),
+            MAX_OPENAPI_DOC_BYTES,
+        )
+        .await
+        {
+            Ok(body) => body,
+            Err(e) => return fold(e),
+        };
+        schema_for_gvk(&doc, group, version, kind)
+    };
+    match tokio::time::timeout(timeout, run).await {
+        Ok(res) => res,
+        Err(_) => Ok(unavailable(SchemaReason::Timeout)),
+    }
 }
 
 // ---------------------------------------------------------------------------
