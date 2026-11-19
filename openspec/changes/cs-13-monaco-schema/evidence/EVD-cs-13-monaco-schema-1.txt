@@ -25,4 +25,81 @@ Every failure is the frozen stub body, e.g.:
     panicked at crates\k8x-kube\tests\openapi.rs:275:80:
     Ok: IpcValidation("cs-13 stub: schema_for_gvk")
 
-## GREEN — (appended after implementation)
+## GREEN — CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-kube --test openapi --locked (implementation 78dccfe)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 26s
+     Summary [   1.531s] 10 tests run: 10 passed, 0 skipped
+        PASS [   0.022s] ( 1/10) k8x-kube::openapi extensions_are_translated_or_dropped
+        PASS [   0.040s] ( 2/10) k8x-kube::openapi external_and_malformed_refs_become_any
+        PASS [   0.059s] ( 3/10) k8x-kube::openapi kind_lookup_uses_group_version_kind_and_misses_are_not_errors
+        PASS [   0.062s] ( 4/10) k8x-kube::openapi definition_cap_yields_too_large_without_a_schema
+        PASS [   0.067s] ( 5/10) k8x-kube::openapi index_key_and_validated_urls
+        PASS [   0.089s] ( 6/10) k8x-kube::openapi pattern_enum_and_description_are_bounded_plain_text
+        PASS [   0.093s] ( 7/10) k8x-kube::openapi depth_cap_yields_too_large
+        PASS [   0.096s] ( 8/10) k8x-kube::openapi builds_self_contained_schema_with_only_reachable_definitions
+        PASS [   0.105s] ( 9/10) k8x-kube::openapi recursive_types_terminate
+        PASS [   1.531s] (10/10) k8x-kube::openapi output_never_exceeds_the_byte_cap
+
+Acceptance tests READ-ONLY and untouched: `git diff 2cc5f38 HEAD -- crates/k8x-kube/tests/openapi.rs`
+and `git diff -- crates/k8x-kube/tests/openapi.rs` both EMPTY (byte-identical to the red commit).
+
+## Gates (implementation 78dccfe)
+
+$ CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4m 11s
+exit=0
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run --workspace --locked
+     Summary [  23.052s] 1036 tests run: 1036 passed (1 leaky), 0 skipped
+exit=0   (the 1 "leaky" marker is a pre-existing nextest test attribute, not a failure)
+
+$ cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ BASE_REF=2cc5f38 just guard   (final slice diff: openapi.rs + evidence + tasks)
+zone-guard: branch=ai/cc/cs-13-monaco-schema base=2cc5f38 changed=4 zoneA=0 zoneB=1
+  [B] crates/k8x-kube/src/openapi.rs
+test-integrity: OK
+exit=0
+
+$ just gen-types (first step of just check)
+ui/src/lib/bindings.ts: ZERO content drift (git diff --ignore-cr-at-eol empty; only
+CRLF/LF working-copy noise, restored with git checkout — bindings.ts NOT committed, per
+design-review condition for 13-1).
+
+$ rustfmt --edition 2024 --check crates/k8x-kube/src/openapi.rs
+exit=0 (implementation file fmt-clean)
+
+## just check — BLOCKED at the fmt step by a BASE defect outside slice scope (B1)
+
+$ CARGO_BUILD_JOBS=2 just check
+cargo fmt --all --check  ->  exit 1, 9 hunks, ALL in crates/k8x-kube/tests/openapi.rs
+(the planner's READ-ONLY acceptance test file; lines 3/84/97/167/202/212/233/261/268).
+The planner red commit 2cc5f38 states "cargo and vitest were not run"; the file is not
+rustfmt-clean AT BASE:
+  $ git show 2cc5f38:crates/k8x-kube/tests/openapi.rs | rustfmt --edition 2024 --check
+  -> 9 "Diff in" hunks (same file, before any implementation).
+Every later just check step was run separately and is green (clippy / nextest 1036/1036 /
+cargo-deny above; gen-types no drift). Fix = format-only commit by planner/Claude on the
+READ-ONLY test file (test-integrity does not flag format-only test changes; design-review
+condition: test-only commits do not void G1). Implementer must not edit acceptance tests
+(tasks.md 13-1 READ-ONLY; 00-rules; dispatch). Same pattern as cs-28 B1 (f27a761) and
+cs-23 (7151c09 -> planner fix 8444407). NOT a finding against this slice; nothing weakened.
+
+## Scope / security notes (13-1, Zone B)
+
+- Only allowed file edited: crates/k8x-kube/src/openapi.rs (parse_index, schema_for_gvk
+  bodies + private helpers). gv_index_key, constants, DTO signatures FROZEN as committed;
+  fetch_kind_schema left as the 13-2 stub. No Cargo.* change, no Zone A, no ui/ change,
+  no new dependency, no unwrap/expect/panic/unsafe added (test-integrity OK).
+- No document text logged or echoed: errors carry the static reason "invalid openapi
+  response" + static hint; Unavailable/TooLarge use static SchemaReason tokens.
+- Caps enforced as the frozen constants: input doc bytes (16 MiB), JSON structure depth
+  (private 512, iterative parser), schema depth 64, definitions 512, properties/object 512,
+  enum 256, pattern 256 chars, description/title 600 chars, output 2 MiB (early abort).
+- `just it` NOT run in this slice per dispatch (pure converter; e2e Kiri runs in the
+  separate e2e slice / merge train). `just ui-check` not required (no ui/ change).
+- GUI evidence deferred until first demo (DECISIONS #32); this file is the automated
+  gate-log evidence (cs-02 EVD-2 pattern; cs-13 design.md has no separate Evidence plan
+  section, so the cs-02 gate-log format is used).

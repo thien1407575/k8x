@@ -10,6 +10,7 @@ Allowed (edit): `crates/k8x-kube/src/openapi.rs` (replace the stub bodies of `pa
 READ-ONLY: `crates/k8x-kube/tests/openapi.rs` (10 tests), `crates/k8x-kube/src/lib.rs` (`pub mod openapi;` already added).
 Check: `just it openapi` is NOT needed (pure); `CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-kube --test openapi` (or `just check`).
 DoD: 10 tests green; `just check`; no `unwrap/expect/panic` in production code; caps as constants; security-reviewer G2.
+- [x] Implemented (78dccfe): 10/10 acceptance tests green (read-only tests byte-identical to 2cc5f38), workspace nextest 1036/1036, clippy -D warnings clean, cargo-deny ok, `BASE_REF=2cc5f38 just guard` OK, gen-types bindings.ts zero drift (not committed). `just check` fmt step fails AT BASE on the planner's READ-ONLY test file (9 rustfmt hunks at 2cc5f38) — planner/Claude format-only commit needed (cs-28 B1 precedent); all other steps green — see evidence/EVD-cs-13-monaco-schema-1.txt.
 
 ## 13-2 Fetch (Zone B, 40-50 min, rust lane) — red tests: planner pass pending (DECISIONS #47 rule 3)
 
