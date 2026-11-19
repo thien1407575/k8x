@@ -401,6 +401,20 @@ export const commands = {
 	 */
 	workloadRolloutHistory: (clusterId: string, target: ResourceRef_Deserialize) => typedError<RolloutHistory_Serialize, IpcError>(__TAURI_INVOKE("workload_rollout_history", { clusterId, target })),
 	/**
+	 *  RBAC access matrix of the workload / node operations (CS-22 slice 22-2,
+	 *  design §3.3): `undo` (rollout kinds), `cordon` / `drain` (cluster-scoped
+	 *  `v1/nodes`). Display-only SSAR preflight — fail-open `Unknown`, never an
+	 *  error on review failure; the API server still enforces RBAC at execute.
+	 *  Unlike the rollout reads, a node target legitimately has NO namespace, so
+	 *  there is no namespace-required check here (the domain `ops_access` decides
+	 *  applicability).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (invalid target), [`IpcError::NotFound`] (cluster not
+	 *  connected). Review failures are reported as `Access::Unknown`, not errors.
+	 */
+	workloadOpsAccess: (clusterId: string, target: ResourceRef_Deserialize) => typedError<OpsAccess, IpcError>(__TAURI_INVOKE("workload_ops_access", { clusterId, target })),
+	/**
 	 *  Effective settings (defaults merged with the user's `settings.json`).
 	 * 
 	 *  # Errors
@@ -1354,6 +1368,19 @@ export type ObjectView = {
 	masked: boolean,
 	/**  The JSON text exceeded the text cap; `json` is empty. */
 	truncated: boolean,
+};
+
+/**
+ *  CS-22: access matrix of the workload / node operations (separate from
+ *  [`MutationAccess`], which is frozen by CS-12).
+ */
+export type OpsAccess = {
+	/**  `patch <resource>` (deploy / sts / ds) — rollout undo. */
+	undo: Access,
+	/**  `patch nodes` — cordon / uncordon. */
+	cordon: Access,
+	/**  `patch nodes` + `list pods` + `create pods/eviction` — drain. */
+	drain: Access,
 };
 
 /**  Controlling owner reference (`controller: true`). */

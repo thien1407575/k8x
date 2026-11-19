@@ -112,6 +112,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             mutation::resource_mutation_execute,
             workload::workload_rollout_status,
             workload::workload_rollout_history,
+            workload::workload_ops_access,
             settings::config_get,
             settings::config_set,
             settings::config_reset,
