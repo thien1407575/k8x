@@ -66,3 +66,11 @@ eslint-disable / .skip / unwrap / expect / panic added; ui/src/lib/bindings.ts u
 # 26-4 stays [ ] (Opus review pending) with a note that acceptance is now 65/65.
 # Visual evidence EVD-cs-26-1..6 remains deferred to the first demo per DECISIONS #32
 # (manual check needed); Opus reviews of 26-2/26-3/26-4/26-5/26-6 still PENDING.
+
+# Addendum (post-commit, same pattern as EVD-4/5/6):
+$ BASE_REF=1781a24 just guard   (after commits 0edc91c [fix ui] + 5220659 [fix cs-26])
+bash scripts/ci/zone-guard.sh 1781a24
+zone-guard: branch=ai/cc/cs-26-kind-colors base=1781a24 changed=19 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1781a24
+test-integrity: OK
+exit=0 — changed=19 adds EVD-7; zoneA=0, zoneB=0, no findings. Working tree clean.
