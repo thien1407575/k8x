@@ -90,25 +90,64 @@ export function actionsFor(target: ResourceRef): MutationKind[] {
   return out;
 }
 
-/** CS-28: impact class of a high-impact cluster-scoped kind (copy + typed-name confirm). */
+/** CS-28: impact class of a high-impact cluster-scoped kind (warning copy, design D7). */
 export type ClusterImpact = "namespace" | "crd" | "node" | "volume" | "webhook" | "apiService" | "accessControl";
 
 /**
- * CS-28 stub — actions for a cluster-scoped target (namespace null/""):
- * `["delete"]` only; `[]` for namespaced targets. Contract:
- * openspec/changes/cs-28-cluster-scoped-delete/design.md §4.
+ * CS-28 — actions for a cluster-scoped target (namespace null/""):
+ * `["delete"]` only; `[]` for namespaced targets. Scope is the CALLER's
+ * claim — the backend proves it from discovery (`ClusterScopeProof`); this
+ * helper never offers scale/restart. Contract:
+ * openspec/changes/cs-28-cluster-scoped-delete/design.md §4 (D8).
  */
-export function clusterActionsFor(_target: ResourceRef): MutationKind[] {
+export function clusterActionsFor(target: ResourceRef): MutationKind[] {
+  if (target.namespace === null || target.namespace === "") return ["delete"];
   return [];
 }
 
-/** CS-28 stub — mirrors the backend protected list (design §4.1). */
-export function isProtectedClusterObject(_target: ResourceRef): boolean {
-  return false;
+/** Backend `PROTECTED_NAMESPACES` (CS-28 design D4) — hard refusal, no override. */
+const PROTECTED_NAMESPACES: ReadonlySet<string> = new Set(["default", "kube-system", "kube-public", "kube-node-lease"]);
+const RBAC_GROUP = "rbac.authorization.k8s.io";
+
+/**
+ * CS-28 — mirrors the backend `protected_cluster_object` (design D4):
+ * core-group namespaces on the system list; ClusterRole/ClusterRoleBinding
+ * in the exact RBAC group named `cluster-admin` or starting `system:`.
+ * Match is group+resource+name — version ignored, lookalike groups are NOT
+ * protected. Pure display hint; the backend refuses again before any request.
+ */
+export function isProtectedClusterObject(target: ResourceRef): boolean {
+  if (target.group === "" && target.resource === "namespaces" && PROTECTED_NAMESPACES.has(target.name)) return true;
+  return (
+    target.group === RBAC_GROUP &&
+    (target.resource === "clusterroles" || target.resource === "clusterrolebindings") &&
+    (target.name === "cluster-admin" || target.name.startsWith("system:"))
+  );
 }
 
-/** CS-28 stub — impact class from group+resource, `null` for ordinary kinds (design §4.1). */
-export function clusterImpact(_target: ResourceRef): ClusterImpact | null {
+/**
+ * CS-28 — impact class from group+resource only (design D7), for
+ * cluster-scoped targets; `null` for ordinary kinds, lookalike groups and
+ * namespaced targets. Version is ignored.
+ */
+export function clusterImpact(target: ResourceRef): ClusterImpact | null {
+  if (target.namespace !== null && target.namespace !== "") return null;
+  const { group, resource } = target;
+  if (group === "") {
+    if (resource === "namespaces") return "namespace";
+    if (resource === "nodes") return "node";
+    if (resource === "persistentvolumes") return "volume";
+    return null;
+  }
+  if (group === "apiextensions.k8s.io" && resource === "customresourcedefinitions") return "crd";
+  if (
+    group === "admissionregistration.k8s.io" &&
+    (resource === "validatingwebhookconfigurations" || resource === "mutatingwebhookconfigurations")
+  ) {
+    return "webhook";
+  }
+  if (group === "apiregistration.k8s.io" && resource === "apiservices") return "apiService";
+  if (group === RBAC_GROUP && (resource === "clusterroles" || resource === "clusterrolebindings")) return "accessControl";
   return null;
 }
 
@@ -197,7 +236,8 @@ export function blastRadius(plan: MutationPlan): string[] {
  * Static reason shown next to a denied action:
  * `Not allowed: RBAC denies <verb> <resource>[/scale] in namespace <ns>` —
  * delete → `delete <resource>`, scale → `patch <resource>/scale`,
- * restart → `patch <resource>`.
+ * restart → `patch <resource>`. CS-28: a cluster-scoped target (namespace
+ * null/"") names verb + resource only — no namespace part (design §4).
  */
 export function accessReason(kind: MutationKind, target: ResourceRef): string {
   const verb =
@@ -206,7 +246,9 @@ export function accessReason(kind: MutationKind, target: ResourceRef): string {
       : kind === "scale"
         ? `patch ${target.resource}/scale`
         : `patch ${target.resource}`;
-  return `Not allowed: RBAC denies ${verb} in namespace ${target.namespace ?? ""}`;
+  const where =
+    target.namespace === null || target.namespace === "" ? "" : ` in namespace ${target.namespace}`;
+  return `Not allowed: RBAC denies ${verb}${where}`;
 }
 
 /** Status text after a successful execute: `Deleted` (delete and forceDelete) / `Scaled` / `Restart requested`. */
