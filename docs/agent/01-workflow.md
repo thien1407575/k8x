@@ -43,6 +43,15 @@ Every task = one **OpenSpec change** in `openspec/changes/<change-id>/` (created
 - **One writer per worktree.** Worktrees may share one cargo target dir; `CARGO_BUILD_JOBS=2`.
 - At most **2 Rust workers + 1 UI worker** at a time. The UI lane verifier runs `just ui-check` and `just guard`; the slice fails if its diff contains any path outside `ui/` and the change's `openspec/changes/<id>/` dir, or contains `ui/src/lib/bindings.ts`, `ui/package.json` or `ui/pnpm-lock.yaml` — such a slice belongs to the Rust lane. A UI-lane change is still covered by `just check` in the merge train and by CI before merge; rule 4 applies at change level.
 - Changes touching the same hot files (`ui/src/App.tsx`, the command registry, `ui/src/lib/bindings.ts`, `docs/vi/TASKS.md`) MUST NOT run in parallel.
+
+## Keep the queue running (DECISIONS #47)
+
+- The lane queue MUST NOT sit idle while eligible work exists. Every Claude Opus turn (interactive or headless tick) checks `queue.sh status` and whether a queue process is alive before other work.
+- **Stopped row (rc != 0):** in the same turn, triage it, then either fix/ack and record the outcome (append `lane|wt|change|slice|0|<date>` with the accepting commit to `logs/queue.done`, or delete the row's line to re-run it), or move the row to `hold` with a reason. Never leave a lane blocked on a row that is already resolved.
+- **Lane out of rows:** refill it at once with the next Zone C/B slice that has committed red tests and an approved G1. If no slice has red tests yet, start the planner (Sonnet) red-test pass now so rows exist. Zone A is still never queued; Opus writes it in parallel.
+- After any fix or refill, restart the queue immediately (`nohup bash queue.sh run </dev/null >>logs/queue.out 2>&1 &`).
+- The queue may be empty only when all remaining work is Zone A, waits on the maintainer (design, principle, push) or is on `hold` with a stated reason; write that reason in `STATE.md`.
+- This does not relax any DECISIONS #46 gate (fail closed, one fix round, G1/G2, Zone A authorship and review).
 - **Merge train:** 2–3 change branches that passed G2 and are green are merged into the integration branch, then **one** `just check` + integration run; on red, bisect by branch.
 
 ## Lifecycle
