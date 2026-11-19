@@ -23,7 +23,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Cluster-scoped commands: MUST contain `resolve_cluster(` (24 names).
+/// Cluster-scoped commands: MUST contain `resolve_cluster(` (25 names).
 const RESOLVED: &[&str] = &[
     "resource_list_pods",
     "resource_watch_pods",
@@ -49,6 +49,8 @@ const RESOLVED: &[&str] = &[
     "port_forward_start",
     "service_port_forward_start",
     "terminal_open",
+    // CS-29 29-2 (IA-29-2-a): node usage list, cluster-scoped.
+    "resource_node_usage_list",
 ];
 
 /// Commands that act by session/ticket/subscription id (owner-checked in the
