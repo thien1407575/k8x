@@ -91,9 +91,12 @@ Editor seam (13-5/13-6, signatures frozen here, bodies later):
 ```ts
 // ui/src/components/yaml/CodeEditor.tsx
 export type CodeEditorProps = { value: string; onChange: (v: string) => void; readOnly: boolean;
-  ariaLabel: string; schema: SchemaEntry | null; editorId: number };
+  ariaLabel: string; schema: SchemaEntry | null; editorId: number;
+  describedBy?: string;                    // amendment 2026-11-19: forwarded as aria-describedby (textarea and Monaco)
+  onProblemCount?: (n: number) => void };  // amendment 2026-11-19: Monaco marker count for U1; the textarea never calls it
 export function CodeEditor(props: CodeEditorProps): JSX.Element;  // lazy-loads MonacoYamlEditor when `Worker` exists; else <textarea>
 ```
+Amendment (Opus, 2026-11-19, planner open questions 3 and 5): both props are optional and backwards compatible. `describedBy` keeps the existing `manifest-stale` / `manifest-readonly` / `manifest-too-large` description on the editor. `onProblemCount` reports the number of Monaco validation markers for this editor's model only; `ManifestEditor` renders U1 ("N schema problems", plain text, polite live region, hidden at 0).
 `ManifestEditor` keeps rendering a textarea through `CodeEditor`'s fallback in jsdom, so the ~640 lines of existing `ManifestEditor.*.test.tsx` stay valid (no integrity-ack). `monaco-yaml` is configured with remote schema fetching off (`enableSchemaRequest: false`), `validate`, `completion`, `hover`, `format: false`, and one `schemas[]` entry per open editor, `fileMatch` = that editor's model URI only. Monaco is a dynamic import (own chunk); `just ui-check` + `vite build` report must show JS core still <= 400 KB gz.
 
 ## 5. Mini threat model (Zone B)
