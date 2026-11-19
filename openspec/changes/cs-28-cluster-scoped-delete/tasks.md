@@ -3,7 +3,8 @@
 > Acceptance tests are READ-ONLY for implementers; escalate after 2 CI failures. Interfaces in `design.md` §3/§4 are FROZEN. No `bindings.ts` change, no new dependencies, no new IPC commands.
 
 ## Before any code
-- [ ] Maintainer rules Q1, Q2, Q3 (design §6); the answer to Q2 gates 28-3's dialog tests.
+- [x] Q2/Q3 ruled by the maintainer 2026-11-19; Q1/Q4-Q6 per design §6 recommendations.
+- [ ] Maintainer approves `mockup.html`; this gates 28-3's dialog tests.
 - [ ] `ui-ux.md` approved (dialog variants) before 28-3 starts (design gate).
 
 ## 28-1a — Zone B, ~30 min (pure functions)

@@ -45,7 +45,7 @@ export function clusterImpact(target: ResourceRef): ClusterImpact | null;     //
 // ResourceActions gains optional `scope?: "namespaced" | "cluster"` (default namespaced = CS-12 behaviour)
 ```
 - 4.2 `ResourceActions scope="cluster"`: Delete… only; protected -> disabled + `resource-actions-protected` text "Protected: k8x does not delete system namespaces or system RBAC objects." and no access check.
-- 4.3 `MutationDialog`: cluster-scope copy (kube context + kind + name, no namespace row), impact warning lines per `ClusterImpact` (copy in `ui-ux.md`), typed phrase per Q2. Dialog tests are written after the ui-ux gate and the Q2 ruling.
+- 4.3 `MutationDialog`: cluster-scope copy (kube context + kind + name, no namespace row), impact warning lines per `ClusterImpact` (copy in `ui-ux.md`), typed phrase `delete` (Q2 ruling). Dialog tests are written after the mockup approval.
 
 ## 5. Threat model (Zone B)
 | Threat | Mitigation | Test |
@@ -55,7 +55,7 @@ export function clusterImpact(target: ResourceRef): ClusterImpact | null;     //
 | Wrong or recreated object deleted (confirm TOCTOU) | uid precondition + exact request replay + single-use 120 s ticket bound to window/cluster | execute test, e2e uid-conflict |
 | Wrong cluster/window | ticket binds window+cluster+connection (CS-12, unchanged) | `a_cluster_scoped_ticket_is_bound_to_its_window` |
 | Agent/MCP triggers it | commands stay `agentAllowed:false`, `mutating:true`; no new commands | CS-12 AppWiring tests (unchanged) |
-| Blast-radius surprise (Namespace/CRD/Node/webhook/RBAC) | impact copy + typed name for high-impact kinds (Q2); server dry-run first | UI tests (28-3) |
+| Blast-radius surprise (Namespace/CRD/Node/webhook/RBAC) | impact warning for high-impact kinds; typed `delete` as for every delete (Q2 ruling); server dry-run first | UI tests (28-3) |
 | Lockout via RBAC/webhook/APIService delete | system RBAC protected; webhooks/APIService carry an explicit warning; RBAC preflight shows denial | UI tests |
 | Server text/secret leakage in errors | static error mapping, no body echo (CS-12 helpers) | `cluster_scoped_errors_are_static...` |
 | Dialog says "namespace" for a node | `namespace ""` handled in copy | dialog tests |
@@ -63,7 +63,7 @@ export function clusterImpact(target: ResourceRef): ClusterImpact | null;     //
 Input trust: `ResourceRef` from UI = untrusted (re-validated, proven); discovery = cluster output = DATA, used only to *refuse*; object body = DATA.
 
 ## 6. Open questions (maintainer rulings)
-Q1 protected list + no override; Q2 typed object name for high-impact kinds (amends DECISIONS #40); Q3 sticky namespace (CS-27) when the pinned namespace is deleted; Q4 palette stays closed; Q5 namespace content counts (follow-up); Q6 discovery staleness fail-closed.
+Q1 protected list + no override; Q2 RULED 2026-11-19: high-impact kinds keep typed `delete` (no typed name; #40 unchanged), warning block only; Q3 RULED 2026-11-19: deleting the window's pinned namespace resets it to All namespaces with a one-line notice; Q4 palette stays closed; Q5 namespace content counts (follow-up); Q6 discovery staleness fail-closed.
 
 ## 7. Evidence plan
 - EVD-cs-28-1: screenshot of the Namespace delete dialog (warning + typed name) on the Kiri fixture.

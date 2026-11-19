@@ -1,6 +1,6 @@
 # CS-28 — UI/UX (DRAFT for the design gate; reuses CS-12 `ui-ux.md` layout, focus order and return rules)
 
-Only the deltas to the CS-12 dialog are specified. A mockup of the three variants below is required before 28-3 starts (D5 destructive-dialog rule).
+Only the deltas to the CS-12 dialog are specified. Mockup: `mockup.html` (button states, variants A/B/C, Q3 notice); pending maintainer approval before 28-3 starts (D5 destructive-dialog rule).
 
 ## 1. ResourceActions (scope="cluster")
 - Same placement as CS-12: ObjectInspector header and ResourceTable toolbar. Single button `Delete…`.
@@ -20,7 +20,7 @@ Only the deltas to the CS-12 dialog are specified. A mockup of the three variant
   - webhook: `Removing an admission webhook changes what the API server accepts. It may also unblock or break workloads.`
   - apiService: `Removing an APIService can make an aggregated API (for example metrics) unavailable.`
   - accessControl: `Removing a role or binding can lock users or workloads out.`
-- Typed phrase: the object name (Q2 recommendation) with the label `Type <name> to confirm`; copy-paste allowed; button label `Delete <Kind>`.
+- Typed phrase: `delete`, same as variant A (maintainer Q2 ruling 2026-11-19: "q2 có nhập nhưng chỉ nhập delete xác nhận"; DECISIONS #40 unchanged). Button label `Delete <Kind>` (`Delete CRD` for CustomResourceDefinition).
 - Terminating namespace: the existing CS-12 "already terminating" note is shown.
 
 ## 4. Dialog variant C — protected refusal (not reachable from the UI button, which is disabled; shown if the backend refuses)
@@ -30,4 +30,4 @@ Only the deltas to the CS-12 dialog are specified. A mockup of the three variant
 Unchanged from CS-12: focus the phrase input on open, Esc closes, focus returns to the Delete… button, no shortcut triggers a mutation.
 
 ## 6. After deletion
-Dialog shows `Deleted` (or `Terminating` for namespaces). If the deleted namespace was the window's pinned namespace (CS-27), see Q3: reset to All namespaces with a one-line notice (needs maintainer approval).
+Dialog shows `Deleted` (or `Terminating` for namespaces). If the deleted namespace was the window's pinned namespace (CS-27), reset to All namespaces with a one-line dismissible notice `Namespace <name> was deleted. Showing all namespaces.` (maintainer Q3 ruling 2026-11-19: "q3 đúng cho quay về all ns").
