@@ -195,6 +195,7 @@ describe("catalog (frozen shape)", () => {
       "resource.restart",
       "workbench.openSettings", // evolved by cs-07 (planner edit, design D9): settings stay user-only
       "workbench.newWindow", // evolved by cs-23 (23-4f): opening windows is user-only (DECISIONS #34)
+      "workbench.newTerminal", // evolved by cs-26 (IA-26-5-a): spawns a local shell, never agent-reachable (DECISIONS #34/#35)
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });
@@ -203,7 +204,8 @@ describe("catalog (frozen shape)", () => {
   // Ctrl+, (ui-shell §6.3 `settings.open`); not mutating; agent-forbidden; appended last.
   it("workbench.openSettings: Workbench, no args, not mutating, agent-forbidden, Ctrl+, (CS-07)", () => {
     // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id) is now appended last; openSettings is the 27th (second to last).
-    expect(COMMAND_IDS[COMMAND_IDS.length - 3]).toBe("workbench.openSettings");
+    // evolved by cs-26 (IA-26-5-a): workbench.newWindow (29th) + workbench.newTerminal (30th) follow, so openSettings is index -4.
+    expect(COMMAND_IDS[COMMAND_IDS.length - 4]).toBe("workbench.openSettings");
     const d = COMMANDS.find((c) => c.id === ("workbench.openSettings" as string as CommandId));
     expect(d).toEqual({
       id: "workbench.openSettings",

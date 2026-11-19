@@ -14,9 +14,10 @@ const ID = "workbench.toggleSideBar";
 const idOf = (c: { id: string }) => c.id;
 
 describe("workbench.toggleSideBar (CS-21-1)", () => {
-  it("is the 28th registry id (second to last since CS-23-4: workbench.newWindow is 29th)", () => {
-    expect(COMMAND_IDS).toHaveLength(29);
-    expect(COMMAND_IDS[COMMAND_IDS.length - 2]).toBe(ID);
+  it("is the 28th registry id (third to last since CS-26-5: newWindow is 29th, workbench.newTerminal 30th)", () => {
+    // evolved by cs-26 (IA-26-5-b): count 29 -> 30, index -2 -> -3 (workbench.newTerminal appended last)
+    expect(COMMAND_IDS).toHaveLength(30);
+    expect(COMMAND_IDS[COMMAND_IDS.length - 3]).toBe(ID);
     expect(COMMANDS.map(idOf)).toEqual([...COMMAND_IDS]);
   });
 
