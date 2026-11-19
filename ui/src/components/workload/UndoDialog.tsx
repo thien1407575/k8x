@@ -1,8 +1,8 @@
 /**
  * CS-22-4 (Zone C) — Confirm-only rollout undo dialog on the CS-12
- * MutationDialog shell. STUB (red): signatures are final; bodies are
- * implemented by slice 22-4. Behaviour: approved ui-ux.md §3/§6 + feature.md
- * §4.2; `undoSummary` pinned by `workload.test.ts` (READ-ONLY).
+ * MutationDialog shell. Behaviour: approved ui-ux.md §3/§6 + feature.md
+ * §4.2; `undoSummary` pinned by `workload.test.ts` (READ-ONLY). Implementer
+ * tests: `UndoDialog.test.tsx`.
  *
  * Rules (implementer):
  *   - prepare once on mount with `{ type: "undo", revision }` (the revision
@@ -14,7 +14,8 @@
  */
 import type { ReactElement } from "react";
 import type { MutationDone, executeMutation, prepareMutation } from "../../lib/mutation/mutation";
-import type { ResourceRef, RolloutRevision } from "../../lib/workload/workload";
+import MutationDialog from "../mutation/MutationDialog";
+import { undoSummary, type ResourceRef, type RolloutRevision } from "../../lib/workload/workload";
 
 export type UndoDialogProps = {
   clusterId: string;
@@ -31,7 +32,37 @@ export type UndoDialogProps = {
   onDone?: (done: MutationDone) => void;
 };
 
-export default function UndoDialog(props: UndoDialogProps): ReactElement | null {
-  void props;
-  return null;
+export default function UndoDialog({
+  clusterId,
+  contextName,
+  target,
+  kindLabel,
+  revision,
+  prepare,
+  execute,
+  onClose,
+  onDone,
+}: UndoDialogProps): ReactElement {
+  return (
+    <MutationDialog
+      clusterId={clusterId}
+      contextName={contextName}
+      target={target}
+      ops={{
+        action: { type: "undo", revision: revision.revision },
+        heading: "Undo Rollout",
+        summary: undoSummary(target, kindLabel, revision, contextName),
+        blast: [
+          `The pod template is replaced with the one from revision ${revision.revision}; a new rollout starts and pods are replaced one by one`,
+          "Replica count and other settings are not changed",
+          "An autoscaler or GitOps tool may change it back",
+        ],
+        done: `Rollout of ${target.name} to revision ${revision.revision} started.`,
+      }}
+      prepare={prepare}
+      execute={execute}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  );
 }
