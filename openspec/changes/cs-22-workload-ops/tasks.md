@@ -183,3 +183,16 @@ Verified on base `5f71a87` + the red commits:
   undo/cordon/uncordon per ui-ux §3/§4 (Undo/Undoing…, Cordon/Cordoning…, Uncordon/Uncordoning…).
   B2/B5 (22-3 drain, 22-4 workload.test.ts) red by design; B3 = pre-existing CS-25 guard finding (acked).
   Verified: tsc 0, window_f1_guard 9/9, mutation vitest 20/20, eslint clean. 22-2 accepted.
+
+- **IA-22-3-a (Opus, 2026-11-19 headless tick):** 22-3 escalation B6+B1''+D-22-3-a resolved.
+  B6: `tests/support/mod.rs::conn_for` sets `config.default_retry = false` (matches production
+  auth/mod.rs). That alone left 5 drain tests red: `drain_fake` appended default `created()` routes
+  under the SAME keys as scripted ones, so the dry-run consumed the scripted 409/404/429 and the real
+  eviction saw 201 (contradicting the tests' own "dry-runs also see 409/404" intent). Fix: defaults
+  now fill only unscripted keys (last scripted reply repeats). No assertion changed.
+  B1'': `node_drain_prepare`/`node_drain_execute` -> RESOLVED (call `resolve_cluster(`), 
+  `node_drain_cancel` -> OWNER_ONLY (drain id, owner-checked by window label); RESOLVED 27->29.
+  D-22-3-a ratified (provisional, maintainer batch): drain hook lines live in `lifecycle.rs` as
+  pinned by CS-23 `window_lifecycle_guard.rs`; commands.rs untouched.
+  Verified: workspace nextest 1076/1076, drain 18/18, window_f1_guard 9/9, clippy -D warnings +
+  fmt clean. R5 kind/Kiri probe still REQUIRED before G2/merge. 22-3 accepted.
