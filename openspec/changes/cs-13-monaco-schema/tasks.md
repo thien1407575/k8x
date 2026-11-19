@@ -34,6 +34,7 @@ Allowed (edit): `ui/src/lib/schema/schemaEntry.ts`, `ui/src/lib/schema/schemaCac
 READ-ONLY: `ui/src/lib/schema/schemaEntry.test.ts` (7 tests), `ui/src/lib/schema/schemaCache.test.ts` (8 tests).
 Check: `pnpm -C ui exec vitest run src/lib/schema`, `pnpm -C ui exec tsc --noEmit`, `just ui-check`.
 DoD: all 15 tests green; no other test touched.
+- [x] Implemented (4f6c8ec): 15/15 acceptance tests green (read-only tests byte-identical to 2cc5f38), `just ui-check` exit 0 (tsc + eslint + vitest 211 files / 1892 tests), `BASE_REF=2cc5f38 just guard` OK (zoneA=0, test-integrity OK). Red run recorded at 68208ec — see evidence/EVD-cs-13-monaco-schema-2.txt.
 
 ## 13-5 Editor component (Zone B because `ui/package.json`, 50-60 min) — BLOCKED on Q1
 
