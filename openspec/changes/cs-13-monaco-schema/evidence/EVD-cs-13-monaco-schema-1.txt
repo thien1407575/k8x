@@ -1,0 +1,28 @@
+# EVD-cs-13-monaco-schema-1 — slice 13-1 converter: red -> green acceptance tests
+# Captured: 2026-11-19 · Windows 11 · worktree cs-13 · branch ai/cc/cs-13-monaco-schema
+# Acceptance tests committed by planner at 2cc5f38 (read-only for implementer).
+# NOTE (build): worktrees share CARGO_TARGET_DIR=C:/Users/tutat/workspace/k8x-wt/.cargo-target;
+# a stale libk8x_kube rlib from another lane (dep-info without openapi.rs) was served as
+# "fresh" (mtime-based fingerprint). Fixed by `touch crates/k8x-kube/src/lib.rs`
+# (mtime only, no content change) to force a rebuild. No source outside Allowed files touched.
+
+## RED — CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-kube --test openapi --locked (stubs, pre-implementation)
+
+     Summary [   0.819s] 10 tests run: 0 passed, 10 failed, 0 skipped
+        FAIL [   0.020s] ( 1/10) k8x-kube::openapi pattern_enum_and_description_are_bounded_plain_text
+        FAIL [   0.028s] ( 2/10) k8x-kube::openapi extensions_are_translated_or_dropped
+        FAIL [   0.037s] ( 3/10) k8x-kube::openapi kind_lookup_uses_group_version_kind_and_misses_are_not_errors
+        FAIL [   0.078s] ( 4/10) k8x-kube::openapi recursive_types_terminate
+        FAIL [   0.082s] ( 5/10) k8x-kube::openapi definition_cap_yields_too_large_without_a_schema
+        FAIL [   0.095s] ( 6/10) k8x-kube::openapi index_key_and_validated_urls
+        FAIL [   0.102s] ( 7/10) k8x-kube::openapi depth_cap_yields_too_large
+        FAIL [   0.106s] ( 8/10) k8x-kube::openapi builds_self_contained_schema_with_only_reachable_definitions
+        FAIL [   0.124s] ( 9/10) k8x-kube::openapi external_and_malformed_refs_become_any
+        FAIL [   0.818s] (10/10) k8x-kube::openapi output_never_exceeds_the_byte_cap
+error: test run failed
+
+Every failure is the frozen stub body, e.g.:
+    panicked at crates\k8x-kube\tests\openapi.rs:275:80:
+    Ok: IpcValidation("cs-13 stub: schema_for_gvk")
+
+## GREEN — (appended after implementation)
