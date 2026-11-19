@@ -6,6 +6,13 @@
 
 Replaces the 12+4 per-kind slot scheme (old OQ-26-1/-2/-6) with 7 group colours + a user setting. Adds Zone A slice 26-0 and Zone C slice 26-3. Rulings R-26-1..4 in `design.md`.
 
+## Mockup v7 fold-in (2026-11-19)
+
+> Maintainer, verbatim: "duyệt v7 và #45" (approves `mockup.html` v7). Adds slices 26-0b (Zone A) and 26-4..26-6 (Zone C): Terminal button, tab preview/pin, Inspector preview/pin, panel pin settings. Rulings R-26-5..9 and OQ-26-14..19 in `design.md`; behaviour in `feature.md`, a11y in `ui-ux.md`. Tab tear-off is P2-4 (out of scope).
+- [x] Mockup v7 APPROVED by the maintainer 2026-11-19.
+- [ ] G1 spec gate (DECISIONS #46): Opus answers OQ-26-14..19 and writes `design-review.md` (only Opus writes it). No implementation of 26-0b/26-4/26-5/26-6 before that.
+- [ ] Planner follow-up pass (red tests + Rust stubs for 26-0b/26-4/26-5/26-6): NOT done in this commit (docs only).
+
 ## Design gate (DECISIONS #28)
 
 - [x] **APPROVED by the maintainer 2026-11-18** - verbatim "thiết kế đã oke", after mockup v3 https://claude.ai/artifact/TSfF4GbMPJkNeH2VqfbtNS (7 group colours + Settings > Tab colors). Relayed to the planner by the coordinator agent (recorded as relayed; the maintainer's own message is the source of record).
@@ -41,7 +48,41 @@ Acceptance tests are READ-ONLY for implementers; escalate after 2 CI failures. O
 - `ui/src/App.tsx` - call `applyGroupColors` on load and on every accepted `config-changed`
 - READ-ONLY: `SettingsPanel.groupColors.test.tsx`, `SettingsPanel.test.tsx`, `SettingsPanel.focus.test.tsx`, `groupColors.test.ts`, `App.settings.test.tsx`
 
-FORBIDDEN in every slice: `zones.toml`, `ui/package.json`, `ui/pnpm-lock.yaml`, any crate other than `k8x-config` (26-0 only), `lib/shell/activity.ts` (`activityTitle` unchanged), `Breadcrumb.tsx`, any acceptance test, new dependencies, `eslint-disable`, `.skip`, `unsafe`, `unwrap`/`expect`/`panic!` in production paths.
+### 26-0b panel pin settings (Zone A - Claude Opus writes, Claude Fable 5.2 security review; after 26-0 merged)
+- `crates/k8x-config/src/settings.rs` - three bool keys per design.md R-26-9 (`SettingKey`, `Settings`, `SettingsPatch`, `keys`, `parse_inner`, `entries`, `is_applied_in`, duplicate-key `known` list); defaults `true`
+- `ui/src/lib/bindings.ts` - only via `just gen-types`
+- `ui/src/lib/settings/settings.ts` - `isSettingsSnapshot` exactly 8 value keys (booleans), `patchKeys`, mock store set/reset, `cloneSnapshot`/`defaultSnapshot`
+- `openspec/changes/cs-26-kind-colors/**` (ticks, review notes)
+- Planner-owned pins (written in the red-test pass, READ-ONLY for the implementer): `crates/k8x-config/tests/settings.rs`, `crates/k8x-core/tests/wire_settings.rs`, `ui/src/lib/settings/settings.test.ts`, UI fixtures adding the 3 booleans (same list as the groupColors integrity-ack register)
+- Acceptance tests to add (planner): Rust `cs26b_*` in `crates/k8x-config/tests/settings.rs` (defaults `true`; wire shape; patch accepts bool and rejects string/number/unknown; file parse; invalid value -> default + warning without echo; write/reset through the store; `Settings`/`SettingsPatch` stay `Copy`+specta; `SettingKey::ALL.len() == 8`); `wire_settings.rs` pin; `settings.test.ts` "CS-26b panel pins" describe
+
+### 26-4 preview / pin model (Zone C)
+- `ui/src/lib/shell/shellStore.ts` - `OpenRequest.preview`, `isPreviewActivity`, `previewIdOf`, `open` preview rules (R-26-5), `duplicate` action
+- `ui/src/lib/shell/layout.ts` - skip/ignore `right` zone entries (R-26-6)
+- `ui/src/components/shell/TabStrip.tsx` - pin toggle button, `data-preview`/`data-pinned`, italic preview name, Duplicate + disabled "Open in new window - P2-4" menu items, optional `onDuplicate`
+- `ui/src/components/shell/Sidebar.tsx` - Ctrl/Cmd+click and middle-click -> `onOpen(id, { newTab: true })`, tooltip
+- `ui/src/App.tsx` - `onNavOpen` (`preview: true`, `newTab` pass-through), `openInspector` and `openObjectInspector` (`preview: true`), `onDuplicate` wiring to `TabStrip`
+- READ-ONLY: `TabStrip.test.tsx`, `TabStrip.kind.test.tsx`, `Sidebar.test.tsx`, `shellStore*.test.ts`, `layout.test.ts` (existing assertions stay green: new behaviour is opt-in via `preview`; the one planner edit to `layout.test.ts` is listed in the integrity-ack addendum below), every `App.*.test.tsx`
+- Acceptance tests to add (planner): `lib/shell/shellStore.preview.test.ts` (main replace-in-place keeps index; unpinned dedupe switches; pinned same resource opens a second tab; no preview -> append after active; `newTab` always appends; session / `closeRequiresConfirm` / `yaml` never replaced; right zone dedupes against pinned and unpinned; one preview max; 20-cap with pins; `duplicate` copies, pins both, focuses copy, no-op for sessions), `lib/shell/layout.right.test.ts` (right-zone pinned tab not snapshotted; old file right entry ignored; main pinned round-trip), `components/shell/TabStrip.pin.test.tsx` (roles/aria-selected/labels, italic only when preview, pin toggle calls `onTogglePin`, menu order + disabled P2-4 item, Esc returns focus, no `onDuplicate` -> no item), `components/shell/Sidebar.open.test.tsx` (click, Ctrl+click, Cmd+click, middle-click), `App.preview.test.tsx` (sidebar click replaces preview, pin then click opens beside, Inspector row click replace / pin / reopen switches, `d`/Enter and "Open inspector" same rule)
+
+### 26-5 Terminal button (Zone C)
+- `ui/src/components/shell/NewTerminalButton.tsx` - new
+- `ui/src/lib/commands/registry.ts` - `workbench.newTerminal` (`agentAllowed: false`, `when: clusterConnected`)
+- `ui/src/lib/commands/keybindings.ts` - default chord (OQ-26-14)
+- `ui/src/App.tsx` - handler + button next to `NewWindowButton`
+- READ-ONLY: `registry*.test.ts`, `keybindings.test.ts`, `cheatsheet.test.ts` (integrity-ack addendum lists the pins the planner updates), `App.*.test.tsx`
+- Acceptance tests to add (planner): `components/shell/NewTerminalButton.test.tsx` (disabled, label, `aria-keyshortcuts`, click), `lib/commands/registry.newTerminal.test.ts` (id present, `agentAllowed: false`, `when`, not in agent-visible list, chord, no duplicate chord), `App.newTerminal.test.tsx` (each click opens a NEW bottom terminal on the window context, shows a hidden bottom zone, disabled without cluster, `toggleTerminal` behaviour unchanged)
+
+### 26-6 panel pin / auto-hide UI (Zone C; needs 26-0b and 26-2)
+- `ui/src/lib/shell/dock.ts` - new, pure (`dockMode`, delays, `shouldAutoHide`)
+- `ui/src/components/shell/DockHeader.tsx`, `ui/src/components/shell/DockRail.tsx` - new
+- `ui/src/components/shell/Sidebar.tsx` - header slot only (no change to 26-2 DOM contracts)
+- `ui/src/index.css` - overlay slide + `prefers-reduced-motion` (additive; tokens from 26-1 untouched)
+- `ui/src/App.tsx` - dock state, settings read/write (`config_set` of the three keys, whole-snapshot `config-changed`), overlay wiring, chords unchanged
+- READ-ONLY: `Sidebar.test.tsx`, `Sidebar.kind.test.tsx`, `App.settings.test.tsx`, `App.window.test.tsx`, every other test
+- Acceptance tests to add (planner): `lib/shell/dock.test.ts`, `components/shell/Dock.test.tsx` (header buttons aria, rail contents per panel, no rail when panel empty, Esc returns focus, reduced motion), `App.dock.test.tsx` (pin toggle persists through the mock store, other window follows `config-changed`, auto-hide with fake timers 150/400 ms, never hides while focus is inside, shells/log streams stay mounted)
+
+FORBIDDEN in every slice: `zones.toml`, `ui/package.json`, `ui/pnpm-lock.yaml`, any crate other than `k8x-config` (26-0 and 26-0b only), `lib/shell/activity.ts` (`activityTitle` unchanged), `crates/k8x-app/**`, `Breadcrumb.tsx`, any acceptance test, new dependencies, `eslint-disable`, `.skip`, `unsafe`, `unwrap`/`expect`/`panic!` in production paths.
 
 ## Commands
 
@@ -49,6 +90,10 @@ FORBIDDEN in every slice: `zones.toml`, `ui/package.json`, `ui/pnpm-lock.yaml`, 
 - 26-1: `pnpm -C ui exec vitest run src/lib/nav src/lib/shell/tabTitle.test.ts src/kindColors.css.test.ts src/index.css.test.ts`
 - 26-2: `pnpm -C ui exec vitest run src/components/shell`
 - 26-3: `pnpm -C ui exec vitest run src/components/settings src/lib/theme src/App.settings.test.tsx`
+- 26-0b: `CARGO_BUILD_JOBS=2 cargo test -p k8x-config --test settings`, `cargo nextest run -p k8x-core --test wire_settings`, `just gen-types` (no diff), `pnpm -C ui exec vitest run src/lib/settings src/App.settings.test.tsx src/App.window.test.tsx src/components/settings`, then `just check` + `just ui-check`
+- 26-4: `pnpm -C ui exec vitest run src/lib/shell src/components/shell src/App.preview.test.tsx`
+- 26-5: `pnpm -C ui exec vitest run src/lib/commands src/components/shell/NewTerminalButton.test.tsx src/App.newTerminal.test.tsx`
+- 26-6: `pnpm -C ui exec vitest run src/lib/shell/dock.test.ts src/components/shell src/App.dock.test.tsx`
 - every slice: `just ui-check`, `just guard`; 26-0 also `just check`. No `just it` (no cluster behaviour).
 
 ## Integrity-ack register (planner edits to existing tests, maintainer acks once per CS)
@@ -71,5 +116,16 @@ Pins changed because the settings wire shape grows by one key (5th key `workbenc
 - [ ] 26-1: acceptance files green; no `--color-kind-*` left; `buildNavTree` output unchanged
 - [ ] 26-2: shell acceptance + existing `TabStrip.test.tsx` / `Sidebar.test.tsx` / `App.*` green with no frozen test edited; Opus visual review (both themes)
 - [ ] 26-3: Settings + App CS-26 tests green; Opus review
+- [ ] 26-0b: Rust + UI tests green; `just check`, `just ui-check`, `just guard`; `just gen-types` no diff; Fable 5.2 security review APPROVE recorded
+- [ ] 26-4: acceptance green; no frozen test edited; Inspector no longer accumulates tabs; right-zone pins never persisted; Opus review
+- [ ] 26-5: acceptance green; `workbench.newTerminal` refused for agents; `toggleTerminal` unchanged
+- [ ] 26-6: acceptance green; sessions stay mounted when a panel hides; Opus review
 - [ ] No new dependency / `unsafe` / `eslint-disable` / `.skip`
-- [ ] PR: AI disclosure + zones (A for 26-0, C otherwise) + checklist + Evidence EVD-cs-26-1..3 (batched at first demo, DECISIONS #32)
+- [ ] PR: AI disclosure + zones (A for 26-0 and 26-0b, C otherwise) + checklist + Evidence EVD-cs-26-1..6 (batched at first demo, DECISIONS #32)
+
+## Integrity-ack addendum (v7 fold-in; planner edits in the red-test pass, maintainer acks once per CS)
+
+- 26-0b: the same settings pins as the groupColors register gain the 3 booleans (`settings.rs`, `wire_settings.rs`, `settings.test.ts`, UI fixtures) - key count 5 -> 8.
+- 26-4: `layout.test.ts` assertions that a right-zone pinned tab round-trips must change to "right entries are dropped" (R-26-6) - the only existing test whose meaning changes.
+- 26-5: `registry.test.ts` / `registry.terminal.test.ts` / `keybindings.test.ts` / `cheatsheet.test.ts` command-count or id-list pins gain `workbench.newTerminal`.
+- Order for the planner pass: only after Opus G1 answers OQ-26-14..19.

@@ -58,3 +58,67 @@ The system SHALL provide a setting `workbench.groupColors` holding optional per-
 #### Scenario: Read-only settings
 - **WHEN** the settings store is read-only
 - **THEN** every colour input and reset button in Tab colors is disabled
+
+### Requirement: Terminal button
+The system SHALL provide a Terminal button in the titlebar and a command `workbench.newTerminal` that open a NEW terminal session in the bottom panel on every activation, bound to the window's cluster context. The button and command SHALL be unavailable while no cluster is connected and SHALL NOT be invocable by an agent.
+
+#### Scenario: Second terminal
+- **WHEN** a terminal is already open and the user activates the Terminal button
+- **THEN** a second terminal tab opens in the bottom panel, which is shown if it was hidden
+
+#### Scenario: No cluster
+- **WHEN** the window has no connected cluster
+- **THEN** the Terminal button is disabled
+
+#### Scenario: Agent
+- **WHEN** an agent requests `workbench.newTerminal`
+- **THEN** the request is refused
+
+### Requirement: Preview and pinned tabs
+Tabs SHALL be either preview or pinned. A preview tab (unpinned, non-session) SHALL show its name in italics, at most one preview tab SHALL exist per zone, and opening another resource from the sidebar SHALL replace it in place. Pinning a tab SHALL keep it: the next open creates a new preview tab, and opening the same resource that a pinned tab shows SHALL open a second tab. Ctrl/Cmd+click or middle-click on a sidebar item and Duplicate in the tab context menu SHALL always open a new tab. Pinned main-zone tabs SHALL survive the tab cap, Close all and an app restart. Preview state SHALL NOT be conveyed by italics alone (accessible name and data attribute).
+
+#### Scenario: Preview replaced
+- **WHEN** the preview tab shows Pods and the user clicks Deployments in the sidebar
+- **THEN** the same tab now shows Deployments and no tab is added
+
+#### Scenario: Pin and open again
+- **WHEN** the user pins the Pods tab and clicks Pods in the sidebar again
+- **THEN** a second Pods tab opens as the preview tab
+
+#### Scenario: Session tabs
+- **WHEN** a logs or terminal tab is open and a resource is opened from the sidebar
+- **THEN** the session tab is never replaced
+
+### Requirement: Inspector keeps only pinned tabs
+The Inspector SHALL open an object in a single preview tab (italic name); opening another object SHALL replace it; pinning SHALL keep it and the next object SHALL open in a new preview tab. Re-opening an object that already has an Inspector tab SHALL switch to that tab. Row click, `d`, Enter and the "Open inspector" command SHALL follow the same rule. Close and the context menu SHALL match the main tabs. Inspector pin state SHALL NOT be persisted across restarts.
+
+#### Scenario: Browse rows
+- **WHEN** the user clicks pod A then pod B without pinning
+- **THEN** the Inspector shows one tab, now for pod B
+
+#### Scenario: Pin then browse
+- **WHEN** the user pins pod A and clicks pod B
+- **THEN** the Inspector shows a pinned tab A and a preview tab B
+
+#### Scenario: Reopen
+- **WHEN** the user clicks pod A, which already has a tab
+- **THEN** that tab is selected and none is added
+
+#### Scenario: Restart
+- **WHEN** the app restarts
+- **THEN** the Inspector has no tabs, while pinned main tabs are restored
+
+### Requirement: Panel pin and auto-hide settings
+Each of the three panels (Resources, Terminal/Logs, Inspector) SHALL offer Pin and Hide. A pinned panel docks; hide collapses it to a rail. An unpinned panel SHALL auto-hide behind a rail, appear over the content on rail hover (about 150 ms) and hide after the pointer leaves (about 400 ms), on Esc, outside click or item selection, but NEVER while focus is inside it. Hiding SHALL NOT stop a shell or log stream. Pin state SHALL be stored in `workbench.sideBar.pinned`, `workbench.panel.pinned` and `workbench.auxBar.pinned` (strict booleans, default `true`, shared by all windows); any non-boolean value SHALL be rejected on write and ignored with a warning that does not echo it in the file.
+
+#### Scenario: Unpin the Inspector
+- **WHEN** the user unpins the Inspector
+- **THEN** it collapses to a rail, the setting `workbench.auxBar.pinned` becomes `false` in every window, and hovering the rail shows it over the content
+
+#### Scenario: Typing in a terminal
+- **WHEN** the unpinned bottom panel is open and focus is in the terminal
+- **THEN** moving the pointer away does not hide it
+
+#### Scenario: Bad value
+- **WHEN** settings.json contains `"workbench.panel.pinned": "yes"`
+- **THEN** the key falls back to `true` and a warning without the value is shown
