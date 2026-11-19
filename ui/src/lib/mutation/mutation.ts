@@ -273,6 +273,17 @@ async function unwrap<T>(
   return settled.data;
 }
 
+/**
+ * CS-28 (G2 L2): the wire names cluster scope with `null`; some UI paths
+ * carry `""` (an absent command arg, a legacy row). Normalize BEFORE IPC —
+ * the backend refuses `Some("")` (it is not a namespace), so a
+ * cluster-scoped target must travel as `null`. Pure copy; a target whose
+ * namespace is not `""` is returned unchanged (same reference).
+ */
+function ipcTarget(target: ResourceRef): ResourceRef {
+  return target.namespace === "" ? { ...target, namespace: null } : target;
+}
+
 /** RBAC preflight. Mock: allowed/notApplicable per `actionsFor`; no IPC. */
 export async function mutationAccess(clusterId: string, target: ResourceRef): Promise<MutationAccess> {
   if (isMockMode()) {
@@ -283,7 +294,7 @@ export async function mutationAccess(clusterId: string, target: ResourceRef): Pr
       restart: applicable.includes("restart") ? "allowed" : "notApplicable",
     };
   }
-  return unwrap(commands.resourceMutationAccess(clusterId, target));
+  return unwrap(commands.resourceMutationAccess(clusterId, ipcTarget(target)));
 }
 
 /** GET + server dry-run; returns the plan holding a single-use `confirmId`. */
@@ -292,7 +303,7 @@ export async function prepareMutation(args: PrepareArgs): Promise<MutationPlan> 
   return unwrap(
     commands.resourceMutationPrepare({
       clusterId: args.clusterId,
-      target: args.target,
+      target: ipcTarget(args.target),
       action: args.action,
     }),
   );
