@@ -68,7 +68,22 @@ export type OpenRequest = {
    * an existing activity keeps its route; a new one has none.
    */
   route?: string;
+  /**
+   * CS-26-4 (R-26-5): open as / replace the zone's PREVIEW tab. Default
+   * `false` = today's behaviour. FROZEN STUB: not honoured yet (red tests).
+   */
+  preview?: boolean;
 };
+
+/** CS-26-4 (R-26-5): preview-eligible AND unpinned. FROZEN STUB (placeholder `false`). */
+export function isPreviewActivity(activity: Activity): boolean {
+  return activity.id === "" && activity.pinned;
+}
+
+/** CS-26-4: id of the single preview tab of `main`/`right`, else `null`. FROZEN STUB. */
+export function previewIdOf(state: ShellState, zone: ZoneId): string | null {
+  return zone === "bottom" ? null : (state.zones[zone].tabs.find((id) => id === "") ?? null);
+}
 
 /** CS-06b-2b: longest storable activity route (= route codec `MAX_ROUTE_QUERY_LENGTH`). */
 export const MAX_ACTIVITY_ROUTE_LENGTH = 8192;
@@ -108,7 +123,12 @@ export type ShellAction =
    * stored one → same state; the empty state `{}` → the activity WITHOUT a
    * `columns` key. Never touches focus, history, recency, zones or `route`.
    */
-  | { type: "setColumns"; id: string; columns: PodColumnState };
+  | { type: "setColumns"; id: string; columns: PodColumnState }
+  /**
+   * CS-26-4 (R-26-5): append a copy of a non-session tab right after the
+   * source, pin both, focus the copy. FROZEN STUB: currently a no-op.
+   */
+  | { type: "duplicate"; id: string };
 
 export function initialShellState(): ShellState {
   return {
@@ -471,6 +491,8 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return setRoute(state, action.id, action.route);
     case "setColumns":
       return setColumns(state, action.id, action.columns);
+    case "duplicate":
+      return state;
   }
 }
 

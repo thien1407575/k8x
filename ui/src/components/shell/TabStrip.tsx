@@ -56,6 +56,8 @@ export type TabStripProps = {
   onCloseAll: (zone: ZoneId) => void;
   onMoveTo: (id: string, zone: ZoneId) => void;
   onTogglePin: (id: string) => void;
+  /** CS-26-4 (R-26-7): optional; when absent the Duplicate item is omitted. */
+  onDuplicate?: (id: string) => void;
 };
 
 /** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */

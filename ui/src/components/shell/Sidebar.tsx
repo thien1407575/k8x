@@ -38,7 +38,8 @@ export type SidebarProps = {
   state: NavState;
   activeId: string | null;
   onState: (next: NavState) => void;
-  onOpen: (item: NavItem) => void;
+  /** CS-26-4 (R-26-7): `opts.newTab` on Ctrl/Cmd+click and middle-click. */
+  onOpen: (item: NavItem, opts?: { newTab?: boolean }) => void;
 };
 
 /** Find an item by id anywhere in the tree (items live in groups). */
