@@ -415,6 +415,42 @@ export const commands = {
 	 */
 	workloadOpsAccess: (clusterId: string, target: ResourceRef_Deserialize) => typedError<OpsAccess, IpcError>(__TAURI_INVOKE("workload_ops_access", { clusterId, target })),
 	/**
+	 *  Drain preview of one node (CS-22 slice 22-3, design §3.4): ONE capped node
+	 *  GET + ONE capped pod LIST + dry-run cordon + one dry-run eviction per
+	 *  evictable pod; issues a single-use drain ticket only when no pod is
+	 *  blocked. The node is NOT cordoned by the preview.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, too many pods, connection changed),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (RBAC,
+	 *  not found, too large, timeout).
+	 */
+	nodeDrainPrepare: (request: DrainPrepareRequest_Deserialize) => typedError<DrainPlan_Serialize, IpcError>(__TAURI_INVOKE("node_drain_prepare", { request })),
+	/**
+	 *  Execute exactly what a drain ticket holds (consumes the ticket): cordon
+	 *  the node, then evict the frozen pod set in listing order. Progress is
+	 *  pushed on `on_event` (one Channel per execute, CS-15 pattern); the final
+	 *  [`DrainSummary`] is also returned. No detached task (design §3.5): the
+	 *  command future awaits the whole run; a `Channel::send` failure (window
+	 *  gone) sets the cancel flag. The node stays cordoned whatever happens.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an unknown / expired / foreign drain id or a
+	 *  drain of this node already running; [`IpcError::NotFound`] (cluster not
+	 *  connected). Request failures are reported in the summary, not as errors.
+	 */
+	nodeDrainExecute: (request: DrainExecuteRequest, onEvent: Channel<DrainEvent>) => typedError<DrainSummary, IpcError>(__TAURI_INVOKE("node_drain_execute", { request, onEvent })),
+	/**
+	 *  Ask a running drain of THIS window to stop (no further evictions; the
+	 *  node stays cordoned). Window-scoped by design (D13): no cluster selector —
+	 *  the session only matches drains registered under this window's label.
+	 *  Returns whether a running drain was found and signalled.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] when `drainId` is blank or too long.
+	 */
+	nodeDrainCancel: (drainId: string) => typedError<boolean, IpcError>(__TAURI_INVOKE("node_drain_cancel", { drainId })),
+	/**
 	 *  Effective settings (defaults merged with the user's `settings.json`).
 	 * 
 	 *  # Errors
@@ -836,6 +872,119 @@ export type ContextInfo_Serialize = {
 
 /**  `table.density` — row height of the resource tables. */
 export type Density = "compact" | "comfortable";
+
+/**  Progress pushed to the UI Channel. Wire: internally tagged `kind`. */
+export type DrainEvent = { kind: "started"; total: number } | { kind: "cordoned" } | { kind: "podRetrying"; namespace: string; name: string; attempt: number } | { kind: "podDone"; result: PodResult } | { kind: "finished"; summary: DrainSummary };
+
+export type DrainExecuteRequest = {
+	clusterId: string,
+	drainId: string,
+};
+
+/**
+ *  Explicit risk options; both default `false`. `ignoreDaemonSets` is not an
+ *  option: DaemonSet pods are always skipped.
+ */
+export type DrainOptions = DrainOptions_Serialize | DrainOptions_Deserialize;
+
+/**
+ *  Explicit risk options; both default `false`. `ignoreDaemonSets` is not an
+ *  option: DaemonSet pods are always skipped.
+ */
+export type DrainOptions_Deserialize = {
+	/**  Allow evicting pods with `emptyDir` volumes (their data is lost). */
+	deleteEmptydirData?: boolean,
+	/**  Allow evicting pods without a controller (never recreated). */
+	force?: boolean,
+	/**
+	 *  Overall execute budget; `None` means [`DRAIN_DEFAULT_TIMEOUT_SECS`];
+	 *  `1..=`[`DRAIN_MAX_TIMEOUT_SECS`].
+	 */
+	timeoutSecs?: number | null,
+};
+
+/**
+ *  Explicit risk options; both default `false`. `ignoreDaemonSets` is not an
+ *  option: DaemonSet pods are always skipped.
+ */
+export type DrainOptions_Serialize = {
+	/**  Allow evicting pods with `emptyDir` volumes (their data is lost). */
+	deleteEmptydirData: boolean,
+	/**  Allow evicting pods without a controller (never recreated). */
+	force: boolean,
+	/**
+	 *  Overall execute budget; `None` means [`DRAIN_DEFAULT_TIMEOUT_SECS`];
+	 *  `1..=`[`DRAIN_MAX_TIMEOUT_SECS`].
+	 */
+	timeoutSecs: number | null,
+};
+
+export type DrainPlan = DrainPlan_Serialize | DrainPlan_Deserialize;
+
+export type DrainPlan_Deserialize = {
+	/**  `Some` only when no pod is blocked (a drain with blockers has no ticket). */
+	drainId?: string | null,
+	node: string,
+	alreadyCordoned: boolean,
+	/**  Listing order (the order `execute` evicts in). */
+	pods: DrainPodPlan[],
+	evictCount: number,
+	skipCount: number,
+	blockedCount: number,
+	options: DrainOptions_Deserialize,
+	expiresInSecs: number,
+};
+
+export type DrainPlan_Serialize = {
+	/**  `Some` only when no pod is blocked (a drain with blockers has no ticket). */
+	drainId: string | null,
+	node: string,
+	alreadyCordoned: boolean,
+	/**  Listing order (the order `execute` evicts in). */
+	pods: DrainPodPlan[],
+	evictCount: number,
+	skipCount: number,
+	blockedCount: number,
+	options: DrainOptions_Serialize,
+	expiresInSecs: number,
+};
+
+export type DrainPodPlan = {
+	namespace: string,
+	name: string,
+	disposition: PodDisposition,
+	pdb: PdbPreview,
+};
+
+export type DrainPrepareRequest = DrainPrepareRequest_Serialize | DrainPrepareRequest_Deserialize;
+
+export type DrainPrepareRequest_Deserialize = {
+	clusterId: string,
+	/**  Node name (validated like an object name). */
+	node: string,
+	options?: DrainOptions_Deserialize,
+};
+
+export type DrainPrepareRequest_Serialize = {
+	clusterId: string,
+	/**  Node name (validated like an object name). */
+	node: string,
+	options: DrainOptions_Serialize,
+};
+
+export type DrainState = 
+/**  Every planned pod is `Evicted` or `Gone`. */
+"completed" | 
+/**  Some pod `Changed` / `Blocked` / `Failed`, run finished normally. */
+"incomplete" | "cancelled" | "timedOut" | 
+/**  Cordon failed or an eviction answered 403 — nothing more is sent. */
+"aborted";
+
+export type DrainSummary = {
+	state: DrainState,
+	cordoned: boolean,
+	results: PodResult[],
+};
 
 /**  Result of `resource_manifest_dry_run`. */
 export type DryRunOutcome = DryRunOutcome_Serialize | DryRunOutcome_Deserialize;
@@ -1398,6 +1547,13 @@ export type OwnerSummary = {
 	name: string,
 };
 
+/**  Result of the per-pod server dry-run of the eviction (PDB preview). */
+export type PdbPreview = "allowed" | 
+/**  Dry-run eviction answered 429 (a PodDisruptionBudget blocks it now). */
+"blocked" | "unknown" | 
+/**  Not evictable (skipped / blocked) — no dry-run sent. */
+"notChecked";
+
 /**  Whole percentages (may exceed 100). `None` = not computable. */
 export type Percentages = Percentages_Serialize | Percentages_Deserialize;
 
@@ -1580,6 +1736,8 @@ export type PodDescribe_Serialize = {
 	truncated: boolean,
 };
 
+export type PodDisposition = "evict" | "skipDaemonSet" | "skipMirror" | "skipTerminating" | "blockedUnmanaged" | "blockedEmptyDir";
+
 /**  One event on the session Channel. */
 export type PodExecEvent = PodExecEvent_Serialize | PodExecEvent_Deserialize;
 
@@ -1630,6 +1788,27 @@ export type PodLabels = {
 	items: KeyValue[],
 	/**  At least one label was dropped by the count or byte cap. */
 	truncated: boolean,
+};
+
+export type PodOutcome = 
+/**  Eviction accepted (201). */
+"evicted" | 
+/**  404: already gone (counts as success). */
+"gone" | 
+/**  409: the pod is no longer the reviewed one (uid precondition) — skipped. */
+"changed" | 
+/**  429 until the deadline: a PodDisruptionBudget kept blocking it. */
+"blocked" | 
+/**  Any other error (static token). */
+"failed" | 
+/**  The drain stopped before this pod. */
+"notAttempted";
+
+export type PodResult = {
+	namespace: string,
+	name: string,
+	outcome: PodOutcome,
+	attempts: number,
 };
 
 /**  kubectl-style pod table row (safe presentation DTO). */
