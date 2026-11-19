@@ -172,6 +172,24 @@ Allowed files: `ui/src/components/workload/DrainDialog.tsx` (+ test), `ui/src/li
 (`executeDrain` with the `Channel`, replace hand-written wire types by generated ones), `ui/src/App.tsx` wiring only.
 Verification as 22-4.
 
+> **22-5 status (2026-11-20, commits b4d9911 [red] + 3920cce [green]):** in-allowlist work COMPLETE.
+> DrainDialog.tsx (options+preparing → preview → progress → summary/error per approved ui-ux §5/§6,
+> Confirm-only, new prepare on every option change, execute = {clusterId,drainId}, Esc inert during a
+> run, node stays cordoned) + implementer tests 19/19 green (red baseline re-verified LIVE at b4d9911:
+> 19 fail / workload.test.ts 10 pass). workload.ts: executeDrain Channel adapter (CS-15 pattern,
+> onmessage before invoke, IpcError verbatim, mock rejects) + hand-written wire types replaced by
+> generated `_Serialize` aliases (no field changes; bindings.ts read-only). App.tsx wiring only:
+> `resource.drain` handler + DrainDialog modal (clusterName from context list Q13, cluster-switch
+> close + render-time guard, Uncordon… swap Q11). Acceptance untouched-green: workload.test.ts 10/10,
+> registry.workload 5/5, App.workload 5/5; 22-4 components 25/25. `just ui-check` EXIT=0: tsc/eslint
+> clean, vitest 216 files / 1941/1941. `BASE_REF=73f3075 just guard` exit 1 ONLY from pre-existing B3
+> (CS-25 dead_code, acked IA-22-2-a); slice-only `BASE_REF=8eb0bea just guard` EXIT=0: changed=4
+> zoneA=0 zoneB=0, test-integrity OK. One implementer-test harness correction (DrainDialog.test.tsx
+> Q7 `reject`: sync→async act to flush the promise-rejection microtask; assertions unchanged — not a
+> planner acceptance test). `just check` NOT run — UI lane per dispatch (DoD line 1 left unticked).
+> Web demo (design-review.md) unblocked — designer/reviewer step before merge. Evidence:
+> `evidence/EVD-cs-22-workload-ops-6.txt`.
+
 ## 22-6 — ObjectInspector header (Zone C) — **waits for CS-21 merge**
 Allowed files: the CS-21 ObjectInspector header file(s) (additive slot), `ui/src/App.tsx` wiring. Not started until
 `ai/cc/cs-21-nav-inspector` is merged into `ai/cc/p1-integration`; no CS-22 slice before it depends on CS-21 files.
@@ -225,6 +243,13 @@ Verified on base `5f71a87` + the red commits:
 > Line 1: 22-4 acceptance + `just ui-check` + `BASE_REF=ba40e9e just guard` green, but `just check` (cargo)
 > NOT run — UI lane per dispatch; left unticked until a cargo lane runs it. Lines 3/4: reviewer/PR process
 > steps (22-4 is Zone C; no push per rules).
+>
+> DoD note (22-5, 2026-11-20): lines 2 + 5 hold for 22-5 (EVD-6: no new deps/unsafe, CS-12 suites
+> untouched-green in the 1941/1941 full run, `resource.drain` id already registered in 22-4 with no
+> keybinding, no new setting). Line 1: 22-5 acceptance (DrainDialog 19/19) + `just ui-check` (216/1941) +
+> slice-only `BASE_REF=8eb0bea just guard` (clean) green; `BASE_REF=73f3075 just guard` exit 1 only from
+> pre-existing B3 (acked). `just check` (cargo) NOT run — UI lane per dispatch; left unticked until a cargo
+> lane runs it. Lines 3/4: reviewer/PR process steps (22-5 is Zone C; no push per rules).
 
 - **IA-22-2-a / R-22-2-b (Opus, 2026-11-19 headless tick):** 22-2 escalation B1'+B4 resolved.
   B1': `workload_ops_access` added to `RESOLVED` in `window_f1_guard.rs` (handler calls

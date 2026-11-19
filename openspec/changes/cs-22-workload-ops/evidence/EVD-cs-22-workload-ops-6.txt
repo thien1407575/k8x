@@ -1,0 +1,278 @@
+# EVD-cs-22-workload-ops-6 — slice 22-5: DrainDialog + executeDrain (Channel) + App drain wiring, TDD red→green + gates
+# Captured: 2026-11-20 · Windows 11 · branch ai/cc/cs-22-workload-ops
+# Pre-slice HEAD: 8eb0bea (22-4 rerun docs). Red HEAD: b4d9911 "test(ui): cs-22-5 DrainDialog
+#      implementer tests + stubs [red]" (DrainDialog.test.tsx 19 tests + null stub + executeDrain
+#      throwing stub; tasks.md 22-5 allowlist "+ test" — the planner left DrainDialog tests to 22-5,
+#      precedent 22-4 b2ca267). Implementation commit: 3920cce [green].
+# Guard BASE_REF: 73f3075 (dispatch) AND 8eb0bea (slice-only, pre-slice HEAD — EVD-5 precedent).
+# Lane: UI (dispatch) — gates are `just ui-check` + `BASE_REF=… just guard` ONLY. No cargo /
+#      `just check` / `just gen-types` / `just it` this slice. Edits confined to ui/ +
+#      openspec/changes/cs-22-workload-ops/. ui/src/lib/bindings.ts NOT touched (read-only).
+# Scope: tasks.md 22-5 "Allowed files" — DrainDialog.tsx (+ its implementer test), workload.ts
+#      (executeDrain with the Channel; hand-written wire types → generated ones), App.tsx wiring only.
+#      Planner acceptance tests (workload.test.ts, registry.workload.test.ts, App.workload.test.tsx)
+#      READ-ONLY, untouched. GUI screenshots/video deferred until first demo (DECISIONS #32).
+#
+# ============================ SUMMARY ============================
+# Slice 22-5: COMPLETE (in-allowlist).
+#   - DrainDialog.tsx: options+preparing → preview (blocked/evict/skipped groups, PDB summary,
+#     freshness) → progress (Channel events, Cancel drain, elapsed clock) → summary/error, per
+#     approved ui-ux.md §5/§6. Confirm-only (maintainer ruling 2026-11-16, no phrase); every option
+#     change runs a NEW prepare; execute sends exactly {clusterId,drainId}; Esc does NOT close a
+#     running drain; node stays cordoned in every outcome; cluster strings are text nodes only.
+#   - workload.ts: executeDrain(args,onEvent) — ONE Channel per execute (CS-15), onmessage set BEFORE
+#     invoke, events forwarded synchronously in order, typed IpcError rethrown verbatim, mock mode
+#     rejects. Hand-written wire types replaced by generated bindings _Serialize aliases (no field
+#     changes); Channel imported from @tauri-apps/api/core (workload.test.ts mocks ../bindings with
+#     commands+events only).
+#   - App.tsx: resource.drain handler (openNodeOps "drain") + DrainDialog modal wiring; clusterName
+#     from the window's context list (ui-ux Q13); cluster-switch close effect + render-time guard
+#     already cover the drain flow; Uncordon… swaps to the uncordon flow (Q11).
+# TDD: red baseline re-verified LIVE at b4d9911 = 19 failed (DrainDialog null stub) / 10 passed
+#      (workload.test.ts untouched-green).
+# `just ui-check` EXIT=0: tsc 0 errors, eslint clean, vitest 216 files / 1941 tests ALL PASS.
+# `BASE_REF=73f3075 just guard` EXIT=1 — ONLY the pre-existing B3 (CS-25 #[allow(dead_code)],
+#      acked IA-22-2-a); outside this slice's allowlist. `BASE_REF=8eb0bea just guard` EXIT=0:
+#      changed=4 zoneA=0 zoneB=0, test-integrity OK (slice-only clean).
+# No blockers remain in the UI lane. DoD line 1 left unticked: `just check` (cargo) NOT run — UI lane.
+# =================================================================
+
+---------------------------------------------------------------------------
+1) TDD [red] — re-verified LIVE at red HEAD b4d9911 (green impl files restored to red stubs)
+---------------------------------------------------------------------------
+# Method: git checkout b4d9911 -- DrainDialog.tsx DrainDialog.test.tsx workload.ts  (working tree
+#         == red stubs) → vitest run (2 files) → git checkout HEAD -- <same files> (green restored,
+#         git status clean afterwards).
+$ pnpm -C ui exec vitest run src/components/workload/DrainDialog.test.tsx src/lib/workload/workload.test.ts
+ ✓ src/lib/workload/workload.test.ts (10 tests)
+ ❯ src/components/workload/DrainDialog.test.tsx (19 tests | 19 failed)
+   × DrainDialog — options + preparing (ui-ux §5.2) > opens with default options, prepares once, skeleton + disabled Preparing…, Cancel focused
+   × DrainDialog — preview (ui-ux §5.3) > context block, counts, cordon note, groups, pod lines, PDB summary, freshness; Drain enabled, no phrase
+   × DrainDialog — preview (ui-ux §5.3) > no PDB blocked and none unknown ⇒ the plain no-budget sentence
+   × DrainDialog — preview (ui-ux §5.3) > an already cordoned node shows the alternate note
+   × DrainDialog — preview (ui-ux §5.3) > the Cluster row is dropped when the window knows no cluster name (ui-ux Q13)
+   × DrainDialog — blocked (ui-ux §5.4) > alert + verbatim hints, BLOCKED group first, Drain disabled with aria-describedby; blocked announcement
+   × DrainDialog — blocked (ui-ux §5.4) > ticking Force re-prepares with the new options; Confirm disabled meanwhile; focus stays on the checkbox; unblocked ⇒ Drain enabled
+   × DrainDialog — time budget (ui-ux §5.2, Q10) > invalid values show the inline error and never prepare; a valid commit on blur/Enter re-prepares
+   × DrainDialog — progress (ui-ux §5.5) > Confirm executes exactly {clusterId, drainId}; cordoning → cordoned; per-pod states; retry row; options hidden
+   × DrainDialog — progress (ui-ux §5.5) > Cancel drain calls cancel(drainId) once, shows Cancelling… until Finished, then the cancelled summary
+   × DrainDialog — progress (ui-ux §5.5) > an execute rejection without Finished shows the error + the may-have-started sentence (Q7)
+   × DrainDialog — summary (ui-ux §5.6) > completed: ok sentence, no extra note, no Review again; Uncordon… and Close work
+   × DrainDialog — summary (ui-ux §5.6) > incomplete and timedOut carry their warn notes; aborted-cordoned the permission note
+   × DrainDialog — summary (ui-ux §5.6) > aborted without cordon: the nothing-evicted sentence and no extra note
+   × DrainDialog — summary (ui-ux §5.6) > Review again runs a NEW prepare from the options screen — never the old ticket
+   × DrainDialog — errors and closing (ui-ux §5.7/§5.8/§6) > prepare failure: static alert + Close + Review again; Review again re-prepares
+   × DrainDialog — errors and closing (ui-ux §5.7/§5.8/§6) > expired/unknown ticket ⇒ the fixed review-again sentence; too many pods ⇒ the kubectl hint
+   × DrainDialog — errors and closing (ui-ux §5.7/§5.8/§6) > Esc closes the preview; backdrop click does not; focus returns to the opener on unmount
+   × DrainDialog — errors and closing (ui-ux §5.7/§5.8/§6) > Tab is trapped inside the dialog
+ Test Files  1 failed | 1 passed (2)
+      Tests  19 failed | 10 passed (29)
+EXIT=1
+# All 19 fail because DrainDialog returns null (red stub) and executeDrain throws (red stub).
+# workload.test.ts 10/10 stay green (the adapter helpers were implemented in 22-4; executeDrain is
+# not pinned there — design §4.1 leaves the Channel adapter to implementer tests).
+
+---------------------------------------------------------------------------
+2) [green] commit 3920cce — targeted suites 64/64
+---------------------------------------------------------------------------
+$ pnpm -C ui exec vitest run src/components/workload src/lib/workload src/App.workload.test.tsx \
+    src/lib/commands/registry.workload.test.ts
+ ✓ src/lib/commands/registry.workload.test.ts (5 tests) 216ms
+ ✓ src/lib/workload/workload.test.ts (10 tests) 18ms
+ ✓ src/components/workload/UndoDialog.test.tsx (4 tests) 200ms
+ ✓ src/components/workload/NodeActions.test.tsx (9 tests) 278ms
+ ✓ src/components/workload/RolloutPanel.test.tsx (12 tests) 551ms
+ ✓ src/components/workload/DrainDialog.test.tsx (19 tests) 714ms
+ ✓ src/App.workload.test.tsx (5 tests) 940ms
+ Test Files  7 passed (7)
+      Tests  64 passed (64)
+EXIT=0
+# DrainDialog implementer tests 19/19 (the 22-5 contract). Acceptance authority untouched-green:
+# workload.test.ts 10/10, registry.workload.test.ts 5/5, App.workload.test.tsx 5/5 (resource.drain
+# is NOT pinned in App.workload.test.tsx — its header says "not pinned here"; the new handler does
+# not disturb (a)–(e)). 22-4 components (RolloutPanel/UndoDialog/NodeActions) 25/25 untouched-green.
+
+---------------------------------------------------------------------------
+3) just ui-check — tsc + eslint + vitest ALL GREEN; EXIT=0
+---------------------------------------------------------------------------
+$ just ui-check
+pnpm -C ui exec tsc --noEmit        # clean, 0 errors
+pnpm -C ui lint                     # eslint clean
+pnpm -C ui test --run
+ Test Files  216 passed (216)
+      Tests  1941 passed (1941)
+   Start at  01:28:17
+   Duration  83.23s
+EXIT=0
+# Merged suites untouched-green (excerpt from the full run): MutationDialog.test.tsx 11,
+# mutation/AppWiring.test.tsx 5, App.mutation.test.tsx 2, mutation.test.ts 9, registry.test.ts 30,
+# keybindings.test.ts 20, ResourceTable.test.tsx 26, registry.workload.test.ts 5, App.workload.test.tsx 5,
+# workload.test.ts 10, DrainDialog.test.tsx 19.
+# Compared with EVD-5's 215 files / 1922 tests: +19 DrainDialog implementer tests in +1 file
+# ⇒ 216 files / 1941 tests. (jsdom canvas / xterm stderr in App.* tests is pre-existing noise,
+# not a failure.)
+
+---------------------------------------------------------------------------
+4) just guard — dispatch base 73f3075 (B3 pre-existing) + slice-only base 8eb0bea (clean)
+---------------------------------------------------------------------------
+$ BASE_REF=73f3075 just guard        # after implementation commit 3920cce
+bash scripts/ci/zone-guard.sh 73f3075
+zone-guard: branch=ai/cc/cs-22-workload-ops base=73f3075 changed=245 zoneA=6 zoneB=43
+bash scripts/ci/test-integrity.sh 73f3075
+test-integrity: 1 finding(s):
+  - crates/k8x-kube/tests/service_port_forward.rs: thêm #[allow(...)] -> #[allow(dead_code)] // shared fake API server; this suite uses a subset of its helpers
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
+error: recipe `guard` failed on line 35 with exit code 1
+EXIT=1
+# The ONLY finding is the pre-existing B3 (CS-25 #[allow(dead_code)] in service_port_forward.rs,
+# commit 24955c1 merged 99d7dbd, acked IA-22-2-a) — OUTSIDE the 22-5 allowlist, not fixable here.
+# changed=245 / zoneA=6 / zoneB=43 are ALL the merged slices between 73f3075 and HEAD (CS-25,
+# CS-22 backend 22-1..22-3, CS-23, etc.), NOT this slice; zone-guard reports them informationally
+# and does not fail on them — the exit 1 is solely test-integrity's B3 finding. Same as EVD-1..5.
+
+$ BASE_REF=8eb0bea just guard        # slice-only vs pre-slice HEAD (EVD-5 precedent)
+bash scripts/ci/zone-guard.sh 8eb0bea
+zone-guard: branch=ai/cc/cs-22-workload-ops base=8eb0bea changed=4 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 8eb0bea
+test-integrity: OK
+EXIT=0
+# changed=4 = exactly the 22-5 allowlist files (DrainDialog.tsx, DrainDialog.test.tsx, workload.ts,
+# App.tsx). zoneA=0 zoneB=0, test-integrity OK — the slice touches NO Zone A/B file, adds no
+# #[allow]/#[ignore]/unsafe, no dependency/manifest change. B3 pre-dates 8eb0bea ⇒ zero findings.
+
+$ BASE_REF=8eb0bea just guard        # FINAL run at the docs commit (this evidence + tasks note)
+bash scripts/ci/zone-guard.sh 8eb0bea
+zone-guard: branch=ai/cc/cs-22-workload-ops base=8eb0bea changed=6 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 8eb0bea
+test-integrity: OK
+EXIT=0
+# changed=6 = the 4 allowlist files + EVD-6 + tasks.md. Zero findings at final HEAD.
+# BASE_REF=73f3075 just guard at the docs commit: EXIT=1, still ONLY the pre-existing B3 finding.
+
+---------------------------------------------------------------------------
+5) Slice scope — commits b4d9911 [red] + 3920cce [green], all in the 22-5 allowlist
+---------------------------------------------------------------------------
+$ git show --stat b4d9911            # [red] implementer tests + stubs
+ ui/src/components/workload/DrainDialog.test.tsx | 520 ++++++++++++++++++++++++
+ ui/src/components/workload/DrainDialog.tsx      |  43 ++
+ ui/src/lib/workload/workload.ts                 |  18 +
+ 3 files changed, 581 insertions(+)
+
+$ git show --stat 3920cce            # [green] implementation
+ ui/src/App.tsx                                  |  86 ++-
+ ui/src/components/workload/DrainDialog.test.tsx |   4 +-
+ ui/src/components/workload/DrainDialog.tsx      | 785 +++++++++++++++++++++++-
+ ui/src/lib/workload/workload.ts                 | 125 ++--
+ 4 files changed, 901 insertions(+), 99 deletions(-)
+
+$ git diff --stat 8eb0bea..3920cce   # full slice delta (red + green)
+ ui/src/App.tsx                                  |  86 ++-
+ ui/src/components/workload/DrainDialog.test.tsx | 520 +++++++++++++++
+ ui/src/components/workload/DrainDialog.tsx      | 814 ++++++++++++++++++++++++
+ ui/src/lib/workload/workload.ts                 | 135 ++--
+ 4 files changed, 1469 insertions(+), 86 deletions(-)
+# bindings.ts NOT touched (no Rust/DTO change — the generated types already exist from 22-3).
+# No new dependency (package.json unchanged). The ONLY test-file delta is DrainDialog.test.tsx
+# (implementer-owned, in the 22-5 allowlist "+ test"); its green-commit change is a 2-line harness
+# timing correction (§7), NOT an assertion change. Planner acceptance tests untouched.
+
+---------------------------------------------------------------------------
+6) Implementation notes (design §4.1 / D9–D13, ui-ux §5/§6)
+---------------------------------------------------------------------------
+# workload.ts:
+# - Wire types: the hand-written mirrors are replaced by the generated bindings. The IPC commands
+#   return the _Serialize shapes, so the exported aliases name exactly those: RolloutRevision =
+#   RolloutRevision_Serialize, RolloutHistory = RolloutHistory_Serialize, DrainOptions =
+#   DrainOptions_Serialize, DrainPlan = DrainPlan_Serialize. Plain DTOs (DrainEvent, DrainPodPlan,
+#   DrainState, DrainSummary, PdbPreview, PodDisposition, PodOutcome, PodResult, RolloutPhase,
+#   RolloutStatus, Access, OpsAccess) re-exported unchanged. The _Serialize aliases (not the
+#   _Serialize|_Deserialize unions) are used because every consumer builds full literals; the
+#   unions would add `undefined` to optional fields and break RolloutPanel.tsx formatCreated
+#   (outside the allowlist). No field changes (design §4.1).
+# - executeDrain(args,onEvent): mock mode ⇒ throw NEEDS_DESKTOP (no IPC). ONE Channel<DrainEvent>
+#   per execute; channel.onmessage set BEFORE the invoke (an early event is delivered too); every
+#   event forwarded synchronously in order; a `stopped` flag cuts delivery on a failed invoke and
+#   after the run settles. The request carries exactly {clusterId,drainId} (target/options live in
+#   the ticket — D9/D13). unwrap(commands.nodeDrainExecute(request, channel)) awaits the whole run
+#   and resolves the final DrainSummary (D10); typed IpcError rethrown verbatim. Channel imported
+#   from @tauri-apps/api/core (portForward.ts precedent) — workload.test.ts mocks ../bindings with
+#   commands+events only, so Channel must not come from bindings.
+# DrainDialog.tsx (phase machine preparing → ready → executing → summary/error):
+# - prepare runs ONCE on mount with defaults {deleteEmptydirData:false, force:false, timeoutSecs:300}
+#   (StrictMode startedRef guard; prepareSeq + mountedRef drop late/superseded results). Initial
+#   focus = Cancel; aria-busy true while preparing/executing.
+# - Options editable in preparing/ready: Time budget (text, inputMode numeric, 1..1800; invalid ⇒
+#   inline role=status "Enter a whole number from 1 to 1800." and NO prepare; valid commit on
+#   blur/Enter ⇒ new prepare). Force / Delete emptyDir data checkboxes default OFF, each with a
+#   visible label + risk hint via aria-describedby; toggling runs a NEW prepare and KEEPS focus on
+#   the toggled checkbox (forceRef/emptydirRef.focus()). Confirm disabled meanwhile ("Preparing…").
+# - Preview: context block (Context/Cluster/Node; Cluster row dropped when clusterName null, Q13),
+#   counts sentence (id drain-counts), cordon note (alreadyCordoned alternate), groups Blocked →
+#   Will be evicted → Skipped (only non-empty; plan order; per-pod line = drainPodLine minus the
+#   ns/name prefix; right cell evict/skip/blocked text), PDB summary (blocked-of-evictCount + unknown
+#   "could not be checked" appendix), freshness note. Blocked plan (drainId null) ⇒ role=alert +
+#   verbatim drainBlockerHints, Drain disabled with aria-describedby=drain-counts; the blocked alert
+#   is NOT focused (focus stays on the checkbox).
+# - Confirm enabled iff preview && plan.drainId !== null; executes exactly {clusterId,drainId}.
+#   Progress: heading Cordoning… → Draining {done} of {total} → Cancelling…; EVICTIONS group (plan
+#   evict pods) with per-pod status (result label / retry {attempt} / first-without-result Evicting…
+#   after Cordoned (Q8) / Pending), SKIPPED group; elapsed clock "Time budget {n} s · elapsed {m} s"
+#   (client-side, Q5 — never a remaining time); options hidden, context block shown. Cancel drain ⇒
+#   cancel(drainId) once, "Cancelling…" disabled until Finished. Esc during a run does NOT close —
+#   reveals the hint. A runSeq + mountedRef guard drops late events after unmount/supersede.
+# - Summary: drainSummaryText exactly (role=status, focused); extra warn note by state (§5.6 table;
+#   completed ⇒ none + no Review again; aborted-not-cordoned ⇒ none); RESULTS group with outcome
+#   labels + " · {n} attempts" when attempts>1; Uncordon… (onUncordon) + Close + Review again (new
+#   prepare from the options screen — never the old ticket). finishRun is idempotent: BOTH the
+#   Finished event AND the execute promise resolution deliver the summary (finishedShownRef).
+# - Error: role=alert focused; errorText(error) + fixed sentences — invalid containing "confirm" ⇒
+#   "This review expired or is no longer valid. Review it again to confirm."; "too many" ⇒ the
+#   kubectl hint; execute rejection without Finished ⇒ "The drain may have started. Check the node
+#   before trying again." (Q7, finishedRef). Close + Review again.
+# - A11y: one sr-only role=status aria-live=polite aria-atomic region (drain-live) carries the
+#   announcements (preview ready / drain started / node cordoned / pod retry / evicted / cancelling /
+#   final summary); pod rows + elapsed clock are NOT live. Tab trapped (DOM-order wrap); focus returns
+#   to the opener on unmount; backdrop click inert. Tokens only (rem widths, w-[40rem], max-h-[85vh],
+#   text-xs); no new colours; cluster strings render as text nodes only.
+# App.tsx (wiring only):
+# - OpsFlow gains {kind:"drain"; clusterId; contextName; node; clusterName:string|null}. openNodeOps
+#   accepts "drain" (same CS-12 refusals: unavailable no-cluster/stale-tab, failed invalid name);
+#   clusterName = contexts.find(c=>c.name===cluster.contextName)?.cluster ?? ?.server ?? null (Q13,
+#   no new IPC). "resource.drain" handler registered (replaces the 22-4 "NO handler" comment).
+# - DrainDialog rendered in the opsFlow block with the same render-time cluster guard
+#   (pinned?.id===opsFlow.clusterId) + key remount; the existing cluster-switch close effect already
+#   clears opsFlow. onUncordon swaps opsFlow to {kind:"uncordon",…} for the same node (Q11). Stale
+#   toolbar comment updated (drain now opens its dialog).
+
+---------------------------------------------------------------------------
+7) Notes / observations for planner / reviewer
+---------------------------------------------------------------------------
+# - Implementer-test harness correction (DrainDialog.test.tsx, 2 lines, in-allowlist): the Q7
+#   `reject` helper was `act(() => fail(e))` (sync). A promise-rejection reaction is a microtask
+#   that sync act does NOT flush (verified: a plain-flag probe stays false after sync act, true
+#   after async act), so the error phase could never be observed synchronously. Changed to
+#   `act(async () => { fail(e); })` + `await reject(...)` at the call site. EVERY assertion is
+#   unchanged — this only flushes microtasks so the existing assertions can be evaluated. The
+#   `finish` helper already worked because it emits the Finished event synchronously inside act.
+#   This is an implementer-owned test (22-5 "+ test"), NOT a planner acceptance test; no behaviour
+#   was weakened. (Two real impl fixes were also needed: context-block spacing — &nbsp; rendered
+#   U+00A0 vs the expected plain space; and focusing the toggled checkbox — jsdom fireEvent.click
+#   does not auto-focus.)
+# - DoD (tasks.md): 22-5 acceptance (DrainDialog 19/19) + `just ui-check` (216/1941) + slice-only
+#   `BASE_REF=8eb0bea just guard` (clean) verified; `BASE_REF=73f3075 just guard` exit 1 ONLY from
+#   pre-existing B3 (acked). `just check` (cargo) NOT run — UI lane per dispatch (no cargo/gen-types/
+#   it). DoD line 1 left unticked for that reason (lane limitation, not a failure). Lines 2 + 5 hold
+#   (no new deps/unsafe, CS-12 suites untouched-green, resource.drain id already registered in 22-4
+#   with no keybinding, no new setting). Lines 3/4 are reviewer/PR process steps (Zone C; no push).
+# - design-review.md VERDICT: APPROVED (Reviewed-Commit 58752f2). The web demo (fixture mode) is a
+#   designer/reviewer step before merge — not part of this implementer dispatch. GUI evidence
+#   deferred (DECISIONS #32). design-review.md still has no `Security-Design-Review:` line — reviewer
+#   matter (carried from EVD-1..5), not implementer's to add.
+# - 22-6 waits for CS-21 merge (ObjectInspector header). No further UI slice before it.
+# - No new dependencies, no unsafe, no unwrap/expect/panic! in production UI paths; tsc + eslint
+#   clean; test-integrity OK (slice-only). bindings.ts read-only. Mock mode: executeDrain/prepareDrain/
+#   cancelDrain reject NEEDS_DESKTOP; App handlers refuse on no-cluster before any IPC.
+# - Commits (Conventional Commits, trailer AI-Assisted: opencode/qwen4-max-preview):
+#     b4d9911 test(ui): cs-22-5 DrainDialog implementer tests + stubs [red]
+#     3920cce feat(ui): cs-22-5 DrainDialog + executeDrain Channel + App drain wiring [green]
+#     + docs(cs-22) commit: this evidence + tasks 22-5 status note
