@@ -47,6 +47,7 @@ pub mod metrics;
 pub mod mutation;
 pub mod node_metrics;
 pub mod object_view;
+pub mod openapi;
 pub mod pod_spec;
 pub mod pod_table;
 pub mod port_forward;
