@@ -4,7 +4,7 @@
 
 ## Before any code
 - [x] Q2/Q3 ruled by the maintainer 2026-11-19; Q1/Q4-Q6 per design §6 recommendations.
-- [ ] Maintainer approves `mockup.html`; this gates 28-3's dialog tests.
+- [x] Maintainer approved `mockup.html` 2026-11-19 ("approve mockup"); 28-3 dialog tests may now be written.
 - [ ] `ui-ux.md` approved (dialog variants) before 28-3 starts (design gate).
 
 ## 28-1a — Zone B, ~30 min (pure functions)

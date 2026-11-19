@@ -1,6 +1,6 @@
 # CS-28 — UI/UX (DRAFT for the design gate; reuses CS-12 `ui-ux.md` layout, focus order and return rules)
 
-Only the deltas to the CS-12 dialog are specified. Mockup: `mockup.html` (button states, variants A/B/C, Q3 notice); pending maintainer approval before 28-3 starts (D5 destructive-dialog rule).
+Only the deltas to the CS-12 dialog are specified. Mockup: `mockup.html` (button states, variants A/B/C, Q3 notice); approved by the maintainer 2026-11-19 ("approve mockup").
 
 ## 1. ResourceActions (scope="cluster")
 - Same placement as CS-12: ObjectInspector header and ResourceTable toolbar. Single button `Delete…`.
