@@ -114,7 +114,7 @@ Pins changed because the settings wire shape grows by one key (5th key `workbenc
 
 - [ ] 26-0: Rust + UI 26-0 tests green; `just check`, `just ui-check`, `just guard` green; `just gen-types` no diff; Fable 5.2 security review APPROVE recorded in this folder
 - [x] 26-1: acceptance files green; no `--color-kind-*` left; `buildNavTree` output unchanged (commit 70ffe76; evidence/EVD-cs-26-kind-colors-1.txt; remaining suite reds = 26-0/26-2/26-3 only)
-- [ ] 26-2: shell acceptance + existing `TabStrip.test.tsx` / `Sidebar.test.tsx` / `App.*` green with no frozen test edited; Opus visual review (both themes)
+- [x] 26-2: shell acceptance + existing `TabStrip.test.tsx` / `Sidebar.test.tsx` / `App.*` green with no frozen test edited (commit fa17322; evidence/EVD-cs-26-kind-colors-2.txt; remaining suite reds = 26-0/26-3 only). Opus visual review (both themes) PENDING — see evidence note on the `TabName` two-span name line.
 - [ ] 26-3: Settings + App CS-26 tests green; Opus review
 - [ ] 26-0b: Rust + UI tests green; `just check`, `just ui-check`, `just guard`; `just gen-types` no diff; Fable 5.2 security review APPROVE recorded
 - [ ] 26-4: acceptance green; no frozen test edited; Inspector no longer accumulates tabs; right-zone pins never persisted; Opus review
