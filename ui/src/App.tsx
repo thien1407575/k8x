@@ -48,6 +48,7 @@ import { createPortal } from "react-dom";
 import ContextPicker from "./components/ContextPicker";
 import ClusterBanner from "./components/shell/ClusterBanner";
 import NewWindowButton from "./components/shell/NewWindowButton";
+import NewTerminalButton from "./components/shell/NewTerminalButton";
 import { decideClusterSwitch } from "./lib/window/clusterSwitch";
 import { openWindow, takeWindowIntent } from "./lib/window/windowIpc";
 import FilterBar from "./components/FilterBar";
@@ -2854,6 +2855,22 @@ export default function App() {
       dispatchShell({ type: "focus", id: target });
       return { ok: true };
     },
+    // CS-26-5 (R-26-8): ALWAYS opens a NEW bottom terminal on the window's
+    // pinned context — the same request shape as toggleTerminal's first
+    // shell plus `newTab: true` (DECISIONS #35). `open` focuses the new tab,
+    // which also makes a hidden bottom zone visible; shells keep running.
+    // Never agent-reachable (the registry refuses `agent` before this runs).
+    "workbench.newTerminal": () => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const namespace = liveActivityRef.current?.namespace ?? cluster.defaultNamespace;
+      dispatchShell({
+        type: "open",
+        request: { kind: "terminal", clusterId: cluster.id, namespace, target: "", zone: "bottom" },
+        newTab: true,
+      });
+      return { ok: true };
+    },
     // CS-10a escape hatch out of xterm (mod+shift+m): focus the active
     // main-zone tab body (the pods view when it is live).
     "workbench.focusMain": () => {
@@ -3972,6 +3989,18 @@ export default function App() {
           <NewWindowButton
             onClick={() => void requestWindow(null)}
             shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newWindow", IS_MAC)}
+          />
+          {/* CS-26-5 (R-26-8): right after the New window button; disabled
+              without a cluster. Dispatch source `menu` — a user surface. */}
+          <NewTerminalButton
+            onClick={() =>
+              registryRef.current?.dispatch(
+                { id: "workbench.newTerminal", args: {}, source: "menu" },
+                whenContextOf(document.activeElement),
+              )
+            }
+            disabled={pinned === null}
+            shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newTerminal", IS_MAC) ?? ""}
           />
           {(contexts !== null || viewError?.surface === "contexts") && (
             <ContextPicker
