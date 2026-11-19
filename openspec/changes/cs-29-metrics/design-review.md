@@ -3,7 +3,7 @@
 Reviewer: Opus 5.5 (interactive session 060af4bf), 2026-11-19.
 
 ## Maintainer design approval
-- `mockup.html` and `ui-ux.md` (Nodes CPU/MEM columns, sortable usage, 29b/29c charts) are still waiting for the maintainer (jobs.tsv `cs29-mockup`). UI slices 29-3..29-5 MUST NOT start before that approval (tasks.md). This review clears the backend slices 29-1 and 29-2 only.
+- `mockup.html` and `ui-ux.md` (Nodes CPU/MEM columns, sortable usage, 29b/29c charts as context): maintainer approved 2026-11-19 "ok approve mockup". UI slices 29-3..29-5 may be armed once their red tests are committed (planner pass after 29-2 gen-types). The 29b/29c chart section is approved as a direction only; Q1-Q3 remain for the 29b G1.
 
 ## Technical rulings (Opus)
 - The frozen Rust interfaces are accepted. They copy the CS-17 pattern: bounded `fetch_capped` (4 MiB / 5000 items), typed decode with no `serde_json::Value`, names re-validated, a metrics failure is `Ok` + `Unavailable` and never `Err`, and only a failing Node list is `Err`.
