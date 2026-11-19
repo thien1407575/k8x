@@ -24,6 +24,8 @@
  */
 import { isMockMode } from "../api";
 import { commands, events } from "../bindings";
+import { NAV_GROUP_IDS } from "../nav/tree";
+import { isGroupColors, isHexColor } from "../theme/groupColors";
 import type {
   ClusterSwitchPolicy,
   ConfigChanged,
@@ -90,7 +92,12 @@ export const SETTINGS_EMPTY_PATCH = "settings patch is empty — set at least on
 
 /** A fresh defaults snapshot (writable, nothing modified, no warnings). */
 export function defaultSnapshot(): SettingsSnapshot {
-  return { values: { ...DEFAULT_SETTINGS }, modified: [], warnings: [], writable: true };
+  return {
+    values: { ...DEFAULT_SETTINGS, workbenchGroupColors: { ...DEFAULT_SETTINGS.workbenchGroupColors } },
+    modified: [],
+    warnings: [],
+    writable: true,
+  };
 }
 
 /** One warning of the closed wire set (design §3.1). */
@@ -122,14 +129,16 @@ export function isSettingsSnapshot(value: unknown): value is SettingsSnapshot {
   const values = s.values;
   if (typeof values !== "object" || values === null) return false;
   const v = values as Record<string, unknown>;
-  // Closed value set — exactly the four known keys, typed (design D2).
-  if (Object.keys(v).length !== 4) return false;
+  // Closed value set — exactly the five known keys, typed (design D2).
+  if (Object.keys(v).length !== 5) return false;
   if (v.workbenchTheme !== "auto" && v.workbenchTheme !== "k8x-dark" && v.workbenchTheme !== "k8x-light") return false;
   if (v.tableDensity !== "compact" && v.tableDensity !== "comfortable") return false;
   if (typeof v.confirmTypedDelete !== "boolean") return false;
   if (typeof v.windowOnClusterSwitch !== "string" || !(CLUSTER_SWITCH_VALUES as readonly string[]).includes(v.windowOnClusterSwitch)) {
     return false;
   }
+  // CS-26: only validated `#rrggbb` values under the 7 group ids (R-26-3).
+  if (!isGroupColors(v.workbenchGroupColors)) return false;
   if (!Array.isArray(s.modified) || !s.modified.every((k) => (SETTING_KEYS as readonly string[]).includes(k))) {
     return false;
   }
@@ -172,6 +181,7 @@ function patchKeys(patch: SettingsPatch): SettingKey[] {
   if (patch.tableDensity != null) keys.push("table.density");
   if (patch.confirmTypedDelete != null) keys.push("confirm.typedDelete");
   if (patch.windowOnClusterSwitch != null) keys.push("window.onClusterSwitch");
+  if (patch.workbenchGroupColors != null) keys.push("workbench.groupColors");
   return keys;
 }
 
@@ -182,7 +192,29 @@ const mockModified = new Set<SettingKey>();
 const mockListeners = new Set<(snapshot: SettingsSnapshot, keys: SettingKey[]) => void>();
 
 function cloneSnapshot(s: SettingsSnapshot): SettingsSnapshot {
-  return { values: { ...s.values }, modified: [...s.modified], warnings: [...s.warnings], writable: s.writable };
+  return {
+    values: { ...s.values, workbenchGroupColors: { ...s.values.workbenchGroupColors } },
+    modified: [...s.modified],
+    warnings: [...s.warnings],
+    writable: s.writable,
+  };
+}
+
+/** Mock `config_set` of `workbench.groupColors`: a FRESH object (whole
+ *  replace, as Rust), `null` entries dropped, values lowercased; an unknown
+ *  id or a non-`#rrggbb` value rejects like the Rust deserializer. */
+function mockGroupColors(patch: NonNullable<SettingsPatch["workbenchGroupColors"]>): GroupColors {
+  const entries = Object.entries(patch).filter(([, value]) => value != null);
+  const candidate = Object.fromEntries(entries) as Record<string, unknown>;
+  if (!isGroupColors(candidate)) {
+    throw { kind: "invalid", message: "workbenchGroupColors: keys must be sidebar group ids, values #rrggbb" } satisfies IpcError;
+  }
+  const out: Record<string, string> = {};
+  for (const id of NAV_GROUP_IDS) {
+    const value = candidate[id];
+    if (isHexColor(value)) out[id] = value.toLowerCase();
+  }
+  return out as GroupColors;
 }
 
 function notifyMock(keys: SettingKey[]): void {
@@ -208,10 +240,13 @@ export async function setSettings(patch: SettingsPatch): Promise<SettingsSnapsho
   if (isMockMode()) {
     const keys = patchKeys(patch);
     if (keys.length === 0) throw { kind: "invalid", message: SETTINGS_EMPTY_PATCH } satisfies IpcError;
+    // Validate before any write so a rejected patch changes nothing.
+    const groupColors = patch.workbenchGroupColors != null ? mockGroupColors(patch.workbenchGroupColors) : null;
     if (patch.workbenchTheme != null) mockSnapshot.values.workbenchTheme = patch.workbenchTheme;
     if (patch.tableDensity != null) mockSnapshot.values.tableDensity = patch.tableDensity;
     if (patch.confirmTypedDelete != null) mockSnapshot.values.confirmTypedDelete = patch.confirmTypedDelete;
     if (patch.windowOnClusterSwitch != null) mockSnapshot.values.windowOnClusterSwitch = patch.windowOnClusterSwitch;
+    if (groupColors !== null) mockSnapshot.values.workbenchGroupColors = groupColors;
     for (const key of keys) mockModified.add(key);
     mockSnapshot.modified = SETTING_KEYS.filter((k) => mockModified.has(k));
     notifyMock(keys);
@@ -234,6 +269,7 @@ export async function resetSettings(keys: readonly SettingKey[]): Promise<Settin
       if (key === "window.onClusterSwitch") {
         mockSnapshot.values.windowOnClusterSwitch = DEFAULT_SETTINGS.windowOnClusterSwitch;
       }
+      if (key === "workbench.groupColors") mockSnapshot.values.workbenchGroupColors = {};
     }
     mockSnapshot.modified = SETTING_KEYS.filter((k) => mockModified.has(k));
     notifyMock(normalized);

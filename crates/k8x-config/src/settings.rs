@@ -7,7 +7,9 @@
 //!   VS Code-style root keys (`"workbench.theme": "auto"`) plus
 //!   `"settingsVersion": 1`. Nested objects are unknown keys.
 //! - Only the closed [`SettingKey`] set is ever written; values are typed
-//!   enums/bools — a caller cannot name an arbitrary key or path.
+//!   enums/bools plus one closed object (`workbench.groupColors`: the 7
+//!   sidebar group ids -> strict `#rrggbb`, CS-26) — a caller cannot name an
+//!   arbitrary key or path.
 //! - [`SettingsStore::load`] never fails, never writes and never panics:
 //!   unknown keys → warning, invalid values → default + warning, corrupt /
 //!   oversized / untrusted file → defaults + warning.
@@ -111,21 +113,36 @@ impl HexColor {
     /// Strict `^#[0-9a-fA-F]{6}$` (no whitespace, no 3-digit form, no
     /// alpha, no names). Anything else: `None`.
     ///
-    /// RED STUB (CS-26-0, planner): always `None`; the implementer writes it.
     #[must_use]
     pub fn parse(text: &str) -> Option<HexColor> {
-        let _ = text;
-        None
+        let &[b'#', r1, r2, g1, g2, b1, b2] = text.as_bytes() else {
+            return None;
+        };
+        Some(HexColor([byte(r1, r2)?, byte(g1, g2)?, byte(b1, b2)?]))
     }
 
     /// Lowercase `#rrggbb`.
-    ///
-    /// RED STUB (CS-26-0, planner): the implementer writes it.
     #[must_use]
     pub fn to_hex(self) -> String {
-        let _ = self.0;
-        String::new()
+        let [r, g, b] = self.0;
+        format!("#{r:02x}{g:02x}{b:02x}")
     }
+}
+
+/// One ASCII hex digit (`0-9a-fA-F`) -> its value; anything else `None`.
+/// (Not `u8::from_str_radix`: that accepts a leading `+`.)
+fn nibble(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Two hex digits (high, low) -> one byte.
+fn byte(hi: u8, lo: u8) -> Option<u8> {
+    Some((nibble(hi)? << 4) | nibble(lo)?)
 }
 
 impl TryFrom<String> for HexColor {
@@ -245,7 +262,11 @@ impl Default for Settings {
 
 /// A partial update. Unknown fields are rejected at deserialization, so an
 /// IPC caller can only address the closed key set.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+// `Deserialize` is implemented by hand (via `SettingsPatchWire`) only to
+// accept `workbenchGroupColors` as a JSON object exclusively; the wire shape
+// and the `serde` attributes below (which drive the specta bindings) are
+// unchanged. Plain comments here: doc comments are exported to bindings.ts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettingsPatch {
     #[serde(default)]
@@ -257,8 +278,62 @@ pub struct SettingsPatch {
     #[serde(default)]
     pub window_on_cluster_switch: Option<ClusterSwitchPolicy>,
     /// CS-26: replaces the WHOLE `workbench.groupColors` object.
+    // Only a JSON object is accepted (see `patch_group_colors`).
     #[serde(default)]
     pub workbench_group_colors: Option<GroupColors>,
+}
+
+/// Deserialization twin of [`SettingsPatch`] (same names, same rules) with
+/// the object-only check on `workbench_group_colors`. Kept separate because
+/// specta refuses `deserialize_with` on a type it exports.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SettingsPatchWire {
+    #[serde(default)]
+    workbench_theme: Option<ThemePreference>,
+    #[serde(default)]
+    table_density: Option<Density>,
+    #[serde(default)]
+    confirm_typed_delete: Option<bool>,
+    #[serde(default)]
+    window_on_cluster_switch: Option<ClusterSwitchPolicy>,
+    #[serde(default, deserialize_with = "patch_group_colors")]
+    workbench_group_colors: Option<GroupColors>,
+}
+
+impl<'de> Deserialize<'de> for SettingsPatch {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let w = SettingsPatchWire::deserialize(deserializer)?;
+        Ok(SettingsPatch {
+            workbench_theme: w.workbench_theme,
+            table_density: w.table_density,
+            confirm_typed_delete: w.confirm_typed_delete,
+            window_on_cluster_switch: w.window_on_cluster_switch,
+            workbench_group_colors: w.workbench_group_colors,
+        })
+    }
+}
+
+/// `SettingsPatch::workbench_group_colors`: `null`/absent = untouched, a JSON
+/// object = the new value, anything else is rejected. The derived
+/// `GroupColors` deserializer would also take the sequence form
+/// (`["#000000"]` -> `cluster`), so the shape is checked first. Errors are
+/// static text and never echo the rejected value.
+fn patch_group_colors<'de, D>(deserializer: D) -> Result<Option<GroupColors>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error as _;
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(v @ Value::Object(_)) => serde_json::from_value(v).map(Some).map_err(|_| {
+            D::Error::custom("workbenchGroupColors: keys must be sidebar group ids, values #rrggbb")
+        }),
+        Some(_) => Err(D::Error::custom("workbenchGroupColors must be an object")),
+    }
 }
 
 impl SettingsPatch {
@@ -272,8 +347,7 @@ impl SettingsPatch {
                 SettingKey::TableDensity => self.table_density.is_some(),
                 SettingKey::ConfirmTypedDelete => self.confirm_typed_delete.is_some(),
                 SettingKey::WindowOnClusterSwitch => self.window_on_cluster_switch.is_some(),
-                // RED STUB (CS-26-0): the implementer returns `is_some()`.
-                SettingKey::WorkbenchGroupColors => false,
+                SettingKey::WorkbenchGroupColors => self.workbench_group_colors.is_some(),
             })
             .collect()
     }
@@ -299,6 +373,9 @@ impl SettingsPatch {
         if let Some(v) = self.window_on_cluster_switch {
             out.push((SettingKey::WindowOnClusterSwitch, enc(serde_json::to_value(v))?));
         }
+        if let Some(v) = self.workbench_group_colors {
+            out.push((SettingKey::WorkbenchGroupColors, enc(serde_json::to_value(v))?));
+        }
         Ok(out)
     }
 
@@ -313,6 +390,9 @@ impl SettingsPatch {
             && self
                 .window_on_cluster_switch
                 .is_none_or(|v| snap.values.window_on_cluster_switch == v)
+            && self
+                .workbench_group_colors
+                .is_none_or(|v| snap.values.workbench_group_colors == v)
             && self.keys().iter().all(|k| snap.modified.contains(k))
     }
 }
@@ -418,12 +498,13 @@ fn parse_inner(text: &str) -> Parsed {
     // A known key named twice would be merged last-wins by serde while the
     // splice edits the first entry: treat the whole file as corrupt (defaults,
     // typed delete ON; the next write backs it up and starts fresh).
-    let known: [&str; 5] = [
+    let known: [&str; 6] = [
         SETTINGS_VERSION_KEY,
         SettingKey::WorkbenchTheme.as_str(),
         SettingKey::TableDensity.as_str(),
         SettingKey::ConfirmTypedDelete.as_str(),
         SettingKey::WindowOnClusterSwitch.as_str(),
+        SettingKey::WorkbenchGroupColors.as_str(),
     ];
     if has_duplicate_root_name(text, &known) {
         return corrupt_parsed();
@@ -463,8 +544,14 @@ fn parse_inner(text: &str) -> Parsed {
             SettingKey::WindowOnClusterSwitch => serde_json::from_value(v.clone())
                 .map(|p| values.window_on_cluster_switch = p)
                 .is_ok(),
-            // RED STUB (CS-26-0): the implementer decodes `GroupColors`.
-            SettingKey::WorkbenchGroupColors => false,
+            // Only a JSON object (serde would also take the sequence form);
+            // any bad entry rejects the WHOLE key (default `{}` + warning).
+            SettingKey::WorkbenchGroupColors => {
+                v.is_object()
+                    && serde_json::from_value(v.clone())
+                        .map(|g| values.workbench_group_colors = g)
+                        .is_ok()
+            }
         };
         if ok {
             modified.push(key);
