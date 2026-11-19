@@ -242,6 +242,7 @@ import {
   type PodExecTarget,
 } from "./lib/terminal/podExec";
 import { applyTheme } from "./lib/theme/theme";
+import { applyGroupColors } from "./lib/theme/groupColors";
 
 /**
  * CS-06b-2c-1 (D-S3, security review L4): `view.showWorkloads` text when the
@@ -976,6 +977,13 @@ export default function App() {
   // so the optimistic value stays applied for this session (R6).
   useEffect(() => {
     setDensity(settings.values.tableDensity);
+  }, [settings]);
+
+  // CS-26 (R-26-3): user group colours follow every snapshot replacement —
+  // mount load, successful write and each accepted `config-changed`
+  // broadcast. applyGroupColors re-validates and fails closed to the theme.
+  useEffect(() => {
+    applyGroupColors(settings.values.workbenchGroupColors);
   }, [settings]);
 
   // R6: the statusbar notice is transient (auto-clears; no toast system).
