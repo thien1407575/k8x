@@ -134,8 +134,26 @@ async fn e2e_kind_openapi_deployment_schema() {
     assert_eq!(schema["$ref"], json!(format!("#/definitions/{DEP}")));
     let def = &schema["definitions"][DEP];
     assert!(def.is_object(), "{schema}");
+    // Real kube-openapi v3 documents wrap a `$ref` that has siblings
+    // (description) in `allOf` — `spec` is `{"description":..., "allOf":
+    // [{"$ref":...}]}`, not a bare `$ref` (that is the v2 shape). Accept
+    // both; the contract is that the ref is rewritten to #/definitions/
+    // and the target definition is reachable (design §3: allOf allowlisted,
+    // refs rewritten, never inlined).
+    let spec = &def["properties"]["spec"];
+    let spec_ref = spec.get("$ref").or_else(|| {
+        spec.get("allOf")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(|s| s.get("$ref"))
+    });
     assert_eq!(
-        def["properties"]["spec"]["$ref"],
-        json!("#/definitions/io.k8s.api.apps.v1.DeploymentSpec")
+        spec_ref,
+        Some(&json!("#/definitions/io.k8s.api.apps.v1.DeploymentSpec")),
+        "spec node: {spec}"
+    );
+    assert!(
+        schema["definitions"]["io.k8s.api.apps.v1.DeploymentSpec"].is_object(),
+        "DeploymentSpec definition must be reachable through the spec ref"
     );
 }
