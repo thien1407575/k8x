@@ -71,7 +71,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::client::ClusterConnection;
-use crate::discovery::{CappedGet, FetchError, fetch_capped, request_timeout, response_too_large};
+use crate::discovery::{
+    CappedGet, ClusterDiscovery, FetchError, fetch_capped, request_timeout, response_too_large,
+};
 use crate::error::{MAX_ERROR_BODY_BYTES, map_kube_error, status_reason_token};
 use crate::manifest::{ManifestOwner, ResourceRef};
 use crate::sanitize::sanitize_capped;
@@ -336,6 +338,68 @@ pub fn supports_force_delete(target: &ResourceRef) -> bool {
         && target.resource == "pods"
 }
 
+/// Cluster-scoped objects that are never deletable from k8x (CS-28 design
+/// D4): namespaces `default`, `kube-system`, `kube-public`, `kube-node-lease`;
+/// ClusterRoles / ClusterRoleBindings named `cluster-admin` or `system:*`.
+pub const PROTECTED_NAMESPACES: [&str; 4] = ["default", "kube-system", "kube-public", "kube-node-lease"];
+
+/// Is `target` on the protected list (CS-28 design D4)? Pure; ignores
+/// `target.namespace` and the version, matches group + resource + name.
+#[must_use]
+pub fn protected_cluster_object(_target: &ResourceRef) -> bool {
+    // CS-28 [red] stub — implemented in slice 28-1a.
+    false
+}
+
+/// Proof that a target is a cluster-scoped, deletable, unprotected object:
+/// the ONLY way to reach the cluster-scoped delete path (CS-28 design D1/D2).
+/// The field is private — it cannot be forged outside [`Self::verify`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClusterScopeProof {
+    target: ResourceRef,
+}
+
+impl ClusterScopeProof {
+    /// Pure, zero requests. `target.validate()` → `namespace` is `None` →
+    /// the exact `(group, version, resource)` is in `discovery.resources`,
+    /// its group/version is not in `stale_group_versions`, `namespaced` is
+    /// `false` and `verbs` contains `delete` → not
+    /// [`protected_cluster_object`]. Fail closed. `IpcValidation` naming the
+    /// field: `namespace` (given, or the resource is namespaced) | `resource`
+    /// (unknown or stale in discovery) | `action` (no `delete` verb) | `name`
+    /// (protected object) | the `validate()` field.
+    ///
+    /// # Errors
+    /// [`K8xError::IpcValidation`] as above.
+    pub fn verify(_discovery: &ClusterDiscovery, _target: &ResourceRef) -> Result<Self, K8xError> {
+        // CS-28 [red] stub — implemented in slice 28-1a.
+        Err(K8xError::IpcValidation("cs-28 stub: not implemented".to_owned()))
+    }
+
+    /// The verified target.
+    #[must_use]
+    pub fn target(&self) -> &ResourceRef {
+        &self.target
+    }
+}
+
+/// RBAC preflight for a verified cluster-scoped target: ONE
+/// SelfSubjectAccessReview (`verb: delete`, group/resource/name, NO
+/// `namespace` key). `scale`/`restart` are [`Access::NotApplicable`] with no
+/// request; any failure of the review is [`Access::Unknown`].
+pub async fn mutation_access_cluster_scoped(
+    _conn: &ClusterConnection,
+    _proof: &ClusterScopeProof,
+    _timeout: Duration,
+) -> MutationAccess {
+    // CS-28 [red] stub — implemented in slice 28-1b.
+    MutationAccess {
+        delete: Access::Unknown,
+        scale: Access::Unknown,
+        restart: Access::Unknown,
+    }
+}
+
 /// RBAC preflight for every applicable action of `target` (design §3.1:
 /// delete ⇒ `delete <resource>`; scale ⇒ `patch <resource>/scale`; restart ⇒
 /// `patch <resource>`; group/namespace/name exact). Not applicable ⇒
@@ -538,6 +602,30 @@ impl MutationSession {
             terminating: obj.terminating,
             expires_in_secs: u32::try_from(self.limits.confirm_ttl.as_secs()).unwrap_or(u32::MAX),
         })
+    }
+
+    /// Cluster-scoped counterpart of [`Self::prepare`] (CS-28 design D2):
+    /// `request.target` must equal `proof.target()` and `request.action` must
+    /// be `Delete` (else `IpcValidation` naming `target` / `action`, zero
+    /// requests); `owner.cluster_id` must equal `request.cluster_id`. ONE
+    /// capped GET of `<collection>/<name>` (a response whose
+    /// `metadata.namespace` is set is refused — `invalid response`, no
+    /// dry-run) → ONE dry-run `DELETE` (same body shape as namespaced delete:
+    /// `propagationPolicy: Background`, `preconditions.uid`, `dryRun: ["All"]`)
+    /// → ticket. `MutationPlan.namespace` is `""`. `execute` is unchanged.
+    ///
+    /// # Errors
+    /// As [`Self::prepare`].
+    pub async fn prepare_cluster_scoped(
+        &self,
+        _conn: &Arc<ClusterConnection>,
+        _owner: ManifestOwner,
+        _request: &MutationPrepareRequest,
+        _proof: &ClusterScopeProof,
+        _timeout: Duration,
+    ) -> Result<MutationPlan, K8xError> {
+        // CS-28 [red] stub — implemented in slice 28-1b.
+        Err(K8xError::IpcValidation("cs-28 stub: not implemented".to_owned()))
     }
 
     /// Take the ticket (window + `request.cluster_id` + connection identity
