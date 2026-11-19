@@ -203,6 +203,20 @@ Verification as 22-4.
 > no CS-22 commit touches that file) — per the finding itself, planner/human must attach the
 > `integrity-ack` label at PR review or ratify a new guard base. Evidence:
 > `evidence/EVD-cs-22-workload-ops-7.txt`.
+>
+> **22-5 FIX ROUND 2 (2026-11-20, verifier VERDICT=FAIL again — sole finding = round-1 MAJOR-2):**
+> NO code change possible or made. Re-verified LIVE at 4cd5684: `BASE_REF=73f3075 just guard` EXIT=1
+> with exactly ONE finding — the CS-25 `#[allow(dead_code)]` (24955c1 NOT an ancestor of base 73f3075;
+> whole 833-line READ-ONLY CS-25 test file entered via integration merge 99d7dbd; `git log
+> --full-history 73f3075..HEAD` on the file shows only CS-25 commits/merges). All three routes to a
+> green guard are outside CS-22 authority: editing the file (outside allowlist + another change's
+> READ-ONLY test, forbidden by the finding itself), INTEGRITY_ACK=true (the human PR label per
+> guard.yml:33 — self-attaching = lách), or a new ratified BASE_REF (dispatch mandates 73f3075).
+> `just ui-check` re-run EXIT=0: tsc/eslint clean, vitest 216 files / 1941/1941 (code identical to
+> round-1 fix 2c72615). Second consecutive round failing on the same out-of-scope finding ⇒ STOP +
+> escalate per dispatch rule 7. **Planner/human action required:** attach `integrity-ack` to the CS-25
+> attribute at PR review, or ratify a guard base including merge 99d7dbd. Evidence:
+> `evidence/EVD-cs-22-workload-ops-8.txt`. RESULT: BLOCKED.
 
 ## 22-6 — ObjectInspector header (Zone C) — **waits for CS-21 merge**
 Allowed files: the CS-21 ObjectInspector header file(s) (additive slot), `ui/src/App.tsx` wiring. Not started until
