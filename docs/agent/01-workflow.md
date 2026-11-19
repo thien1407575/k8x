@@ -60,6 +60,16 @@ Every task = one **OpenSpec change** in `openspec/changes/<change-id>/` (created
 - Planners never edit `docs/vi/TASKS.md`, `ui/src/lib/bindings.ts` or Zone A files; Opus updates TASKS.md when it accepts the result.
 - Goal: keep 1-2 CS with approved G1 and committed red tests waiting at all times, so code lanes never run dry (#47).
 - New UI mockups are batched for maintainer design approval.
+
+## Typed job queues (DECISIONS #49)
+
+- The scheduler is `k8x-wt/jobs.sh run|status|check` reading `k8x-wt/jobs.tsv`; it replaces the lane-only `queue.sh` (#46).
+- Row: `type|id|wt|change|base|zone|deps|cond|model|note` (`-` = empty).
+- Executed types and caps: `plan` 4 (Sonnet planner, brief in `k8x-wt/briefs/`), `rust` 2, `ui` 1, `e2e` 1 (runs alone).
+- `zonea`, `g2`, `merge` are never run headless; `status` shows them READY for Opus. Opus closes them by appending `<type>|<wt>|<change>|<id>|0|<date>` to `logs/queue.done`.
+- `maint` rows list what waits on the maintainer (design, principle, push), so an idle queue always has a visible reason.
+- Start conditions: `deps` (listed ids PASS), `g1` (design-review `VERDICT: APPROVED` and design files unchanged since `Reviewed-Commit`), `red` (base commit is an ancestor of the worktree HEAD). Zone A rows of an executed type are rejected. One writer per worktree for every type.
+- A failed job blocks only its dependents (`BLOCKED by <id>`); triage it in the same turn (#47). #46 gates still apply.
 - **Merge train:** 2–3 change branches that passed G2 and are green are merged into the integration branch, then **one** `just check` + integration run; on red, bisect by branch.
 
 ## Lifecycle
