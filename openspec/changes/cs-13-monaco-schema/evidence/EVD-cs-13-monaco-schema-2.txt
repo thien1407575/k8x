@@ -1,0 +1,34 @@
+# EVD-cs-13-monaco-schema-2 — slice 13-4 UI lib: red -> green acceptance tests
+# Captured: 2026-11-19 · Windows 11 · worktree cs-13 · branch ai/cc/cs-13-monaco-schema
+# Acceptance tests committed by planner at 2cc5f38 (read-only for implementer):
+# ui/src/lib/schema/schemaEntry.test.ts (7 tests), schemaCache.test.ts (8 tests).
+# `git diff 2cc5f38 HEAD -- ui/src/lib/schema/` EMPTY before this slice (stubs + tests
+# byte-identical to base). GUI evidence deferred until first demo (DECISIONS #32);
+# cs-02 gate-log format (cs-13 design.md has no separate Evidence plan section).
+
+## RED — pnpm -C ui exec vitest run src/lib/schema (stubs, pre-implementation)
+
+   × modelUri > is opaque and per editor
+   × toSchemaEntry > binds the parsed schema to exactly its own model uri
+   × toSchemaEntry > is null unless available with a schema
+   × toSchemaEntry > rejects malformed, non-object and oversize JSON
+   × toSchemaEntry > rejects any remote or non-local reference and any $id / $schema
+   × schemaChip > maps every state to a label
+   × schemaChip > renders core-group kinds without a leading slash and never echoes markup
+   ✓ createSchemaCache > exports the frozen limits   (constants already frozen in stub)
+   × createSchemaCache > fetches once per cluster+gvr and serves the rest from cache
+   × createSchemaCache > de-duplicates concurrent requests
+   × createSchemaCache > expires entries after the ttl
+   × createSchemaCache > never rejects and does not cache failures, timeouts or forbidden
+   × createSchemaCache > caches stable negatives (kindNotFound, noOpenapi, tooLarge)
+   × createSchemaCache > invalidates one cluster only
+   × createSchemaCache > is bounded: the oldest entry is evicted past max
+
+ Test Files  2 failed (2)
+      Tests  14 failed | 1 passed (15)
+
+Every failure is the frozen stub body, e.g.:
+    schemaChip: expected { state: 'loaded', label: '' } to deeply equal
+      { state: 'loading', label: 'Schema: loading' }
+    schemaCache.get: Promise rejected with Error("cs-13 stub")
+    modelUri: expected '' to be 'inmemory://k8x/manifest-3.yaml'
