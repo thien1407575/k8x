@@ -36,7 +36,7 @@ Not allowed: `docs/vi/*`, Zone A (`zones.toml`), any file not listed.
 
 ## Work
 
-- [ ] 29-1 `node_metrics.rs` bodies; `just it`-free (pure + loopback): `cargo nextest run -p k8x-kube node_metrics`
+- [x] 29-1 `node_metrics.rs` bodies; `just it`-free (pure + loopback): `cargo nextest run -p k8x-kube node_metrics` (run as `--test node_metrics --test node_metrics_net`: a bare `node_metrics` filter matches test names, not binary names → 0 tests; 23/23 green, see evidence/EVD-cs-29-metrics-1.txt)
 - [ ] 29-2 command + validation + registration + `just gen-types`; `cargo nextest run -p k8x-core wire_node_metrics`; `just check`
 - [ ] 29-3 UI pure helpers + hook (+ planner-provided red tests)
 - [ ] 29-4 Nodes table extra columns
