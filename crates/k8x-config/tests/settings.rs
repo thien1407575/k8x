@@ -13,10 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use k8x_config::settings::{
-    ClusterSwitchPolicy, Density, GroupColors, HexColor, MAX_SETTINGS_WARNINGS, MAX_WARNING_KEY_LEN, SETTINGS_BACKUP_SUFFIX,
-    SETTINGS_FILE_NAME, SETTINGS_MAX_BYTES, SETTINGS_VERSION, SETTINGS_VERSION_KEY, SettingKey, Settings,
-    SettingsDirEnv, SettingsPatch, SettingsSnapshot, SettingsStore, SettingsWarning, ThemePreference,
-    normalize_reset_keys, parse_settings, settings_dir,
+    ClusterSwitchPolicy, Density, GroupColors, HexColor, MAX_SETTINGS_WARNINGS, MAX_WARNING_KEY_LEN,
+    SETTINGS_BACKUP_SUFFIX, SETTINGS_FILE_NAME, SETTINGS_MAX_BYTES, SETTINGS_VERSION, SETTINGS_VERSION_KEY,
+    SettingKey, Settings, SettingsDirEnv, SettingsPatch, SettingsSnapshot, SettingsStore, SettingsWarning,
+    ThemePreference, normalize_reset_keys, parse_settings, settings_dir,
 };
 use k8x_config::{ConfigError, load_jsonc, remove_key_preserve};
 use serde_json::{Value, json};
@@ -363,7 +363,7 @@ fn unknown_and_nested_keys_are_ignored_with_a_warning() {
 #[test]
 fn invalid_values_fall_back_to_defaults_with_a_warning() {
     let snap = parse_settings(
-        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways" }"#,
+        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7 }"#,
     );
     assert_eq!(
         snap.values,
@@ -1316,8 +1316,7 @@ fn cs26_group_colors_wire_shape_omits_absent_groups() {
     assert_eq!(all.access, Some(hex("#000006")));
     assert_eq!(all.custom, Some(hex("#000007")));
     // `null` = absent (theme default).
-    let null_ok: GroupColors =
-        serde_json::from_value(json!({ "cluster": null })).expect("null = absent");
+    let null_ok: GroupColors = serde_json::from_value(json!({ "cluster": null })).expect("null = absent");
     assert_eq!(null_ok, GroupColors::default());
 }
 
@@ -1453,7 +1452,11 @@ fn cs26_group_colors_write_replace_and_reset_through_the_store() {
         })
         .expect("apply");
     assert_eq!(snap.values.workbench_group_colors, first);
-    assert_eq!(snap.values.table_density, Density::Comfortable, "untouched key kept");
+    assert_eq!(
+        snap.values.table_density,
+        Density::Comfortable,
+        "untouched key kept"
+    );
     assert_eq!(
         snap.modified,
         vec![SettingKey::TableDensity, SettingKey::WorkbenchGroupColors]
