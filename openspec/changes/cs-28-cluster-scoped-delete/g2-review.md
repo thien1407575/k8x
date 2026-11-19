@@ -17,3 +17,13 @@ Follow-ups:
 - L3: Wiring pass (tasks.md 28-3) still open -> queued as slice 28-3w; gets its own G2 look.
 - L4: protected-list policy (Q1) has no docs/vi/DECISIONS.md entry -> add with the wiring pass merge.
 Info (accepted, CS-12 trust model): typed confirm UI-only; no read-only gate / audit sink on mutation path (pre-existing).
+
+## G2 round 2 — wiring pass 28-3w (7a82970..4b462d7), 2026-11-20
+Reviewer: Sonnet security-reviewer (headless tick). VERDICT: APPROVE-WITH-NITS (0 BLOCKER/HIGH/MED).
+- scope="cluster" only when namespace is null/""; namespaced targets keep registry.dispatch with namespace; clusterActionsFor = delete only.
+- One MutationDialog (dry-run + typed confirm); registry `resource.delete` still requires namespace (Q4 palette closed); protected refusal enforced by backend (D4), UI check is a hint.
+- L2 fixed: `ipcTarget` (mutation.ts) rewrites only namespace === "" to null; real namespaces pass through; applied to access + prepare.
+- Q3 pin reset via registry `workbench.switchNamespace` `*` (source menu) only when the deleted namespace equals the pin.
+- Only new test files (App.clusterDelete.test.tsx, mutation.normalize.test.tsx); vitest 27/27 on those files.
+NITs -> CS-H2: (1) openMutation treats missing namespace as a cluster claim — add a pin that the backend refuses a namespaced kind with "" (mock mode shows Delete); (2) inspector cluster-scope button shows for any null-namespace target (backend is the gate, matches D1); (3) EVD-6 is a text transcript (EVD deferred, #32).
+L4 (DECISIONS entry for the protected list) is added on integration at merge time.
