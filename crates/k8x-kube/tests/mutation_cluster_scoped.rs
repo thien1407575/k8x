@@ -52,7 +52,14 @@ fn ns_ref(name: &str) -> ResourceRef {
     cluster_ref("", "v1", "namespaces", name)
 }
 
-fn info(group: &str, version: &str, resource: &str, kind: &str, namespaced: bool, verbs: &[&str]) -> ApiResourceInfo {
+fn info(
+    group: &str,
+    version: &str,
+    resource: &str,
+    kind: &str,
+    namespaced: bool,
+    verbs: &[&str],
+) -> ApiResourceInfo {
     ApiResourceInfo {
         group: group.to_owned(),
         version: version.to_owned(),
@@ -83,7 +90,14 @@ fn discovery_with(stale: &[&str]) -> ClusterDiscovery {
                 false,
                 &all,
             ),
-            info("rbac.authorization.k8s.io", "v1", "clusterroles", "ClusterRole", false, &all),
+            info(
+                "rbac.authorization.k8s.io",
+                "v1",
+                "clusterroles",
+                "ClusterRole",
+                false,
+                &all,
+            ),
             info(
                 "rbac.authorization.k8s.io",
                 "v1",
@@ -93,7 +107,14 @@ fn discovery_with(stale: &[&str]) -> ClusterDiscovery {
                 &all,
             ),
             // A cluster-scoped kind the API does not allow to delete.
-            info("example.com", "v1", "readonlies", "Readonly", false, &["get", "list"]),
+            info(
+                "example.com",
+                "v1",
+                "readonlies",
+                "Readonly",
+                false,
+                &["get", "list"],
+            ),
         ],
         stale_group_versions: stale.iter().map(|s| (*s).to_owned()).collect(),
         skipped: 0,
@@ -191,7 +212,11 @@ fn k8s_code(err: &K8xError) -> K8sErrorCode {
     }
 }
 
-async fn prepare_ok(session: &MutationSession, conn: &Arc<ClusterConnection>, target: &ResourceRef) -> MutationPlan {
+async fn prepare_ok(
+    session: &MutationSession,
+    conn: &Arc<ClusterConnection>,
+    target: &ResourceRef,
+) -> MutationPlan {
     let proof = proof_for(target);
     session
         .prepare_cluster_scoped(
@@ -216,7 +241,10 @@ fn protected_list_is_pinned() {
         ["default", "kube-system", "kube-public", "kube-node-lease"]
     );
     for ns in PROTECTED_NAMESPACES {
-        assert!(protected_cluster_object(&ns_ref(ns)), "namespace {ns} is protected");
+        assert!(
+            protected_cluster_object(&ns_ref(ns)),
+            "namespace {ns} is protected"
+        );
     }
     let rbac = "rbac.authorization.k8s.io";
     for resource in ["clusterroles", "clusterrolebindings"] {
@@ -236,7 +264,12 @@ fn protected_list_is_pinned() {
     // Everything else is deletable: user namespaces, nodes, CRDs, lookalikes.
     assert!(!protected_cluster_object(&ns_ref("scratch")));
     assert!(!protected_cluster_object(&ns_ref("kube-system2")));
-    assert!(!protected_cluster_object(&cluster_ref("", "v1", "nodes", "kube-system")));
+    assert!(!protected_cluster_object(&cluster_ref(
+        "",
+        "v1",
+        "nodes",
+        "kube-system"
+    )));
     assert!(!protected_cluster_object(&cluster_ref(
         "apiextensions.k8s.io",
         "v1",
@@ -275,7 +308,12 @@ fn proof_accepts_verified_cluster_scoped_targets() {
             "customresourcedefinitions",
             "widgets.example.com",
         ),
-        cluster_ref("rbac.authorization.k8s.io", "v1", "clusterroles", "scratch-reader"),
+        cluster_ref(
+            "rbac.authorization.k8s.io",
+            "v1",
+            "clusterroles",
+            "scratch-reader",
+        ),
     ] {
         let proof = ClusterScopeProof::verify(&d, &target).expect("cluster-scoped target verifies");
         assert_eq!(proof.target(), &target);
@@ -311,7 +349,12 @@ fn proof_refusals_name_the_field() {
             "name",
         ),
         (
-            cluster_ref("rbac.authorization.k8s.io", "v1", "clusterrolebindings", "system:node"),
+            cluster_ref(
+                "rbac.authorization.k8s.io",
+                "v1",
+                "clusterrolebindings",
+                "system:node",
+            ),
             "name",
         ),
         // validate() fields come first.
@@ -326,7 +369,12 @@ fn proof_refusals_name_the_field() {
     let stale = discovery_with(&["rbac.authorization.k8s.io/v1"]);
     let err = ClusterScopeProof::verify(
         &stale,
-        &cluster_ref("rbac.authorization.k8s.io", "v1", "clusterroles", "scratch-reader"),
+        &cluster_ref(
+            "rbac.authorization.k8s.io",
+            "v1",
+            "clusterroles",
+            "scratch-reader",
+        ),
     )
     .expect_err("stale group");
     assert_validation(&err, "resource");
@@ -410,7 +458,8 @@ async fn cluster_access_failures_are_unknown_never_errors() {
     let conn = conn_for(fake.port);
     let started = std::time::Instant::now();
     let access =
-        mutation_access_cluster_scoped(&conn, &proof_for(&ns_ref("scratch")), Duration::from_millis(300)).await;
+        mutation_access_cluster_scoped(&conn, &proof_for(&ns_ref("scratch")), Duration::from_millis(300))
+            .await;
     assert_eq!(access.delete, Access::Unknown);
     assert!(started.elapsed() < Duration::from_secs(5));
 }
@@ -458,7 +507,10 @@ async fn namespace_delete_reads_then_dry_runs_then_executes_the_same_request() {
     assert_eq!(body["dryRun"], json!(["All"]), "{body}");
     assert_eq!(body["propagationPolicy"], "Background");
     assert_eq!(body["preconditions"]["uid"], NS_UID);
-    assert!(body.get("gracePeriodSeconds").is_none_or(Value::is_null), "{body}");
+    assert!(
+        body.get("gracePeriodSeconds").is_none_or(Value::is_null),
+        "{body}"
+    );
 
     let done = session
         .execute(&conn, "main", &exec_req(&plan.confirm_id), T)
@@ -504,7 +556,12 @@ async fn crd_and_clusterrole_use_the_group_collection_path_without_namespace_seg
             "CustomResourceDefinition",
         ),
         (
-            cluster_ref("rbac.authorization.k8s.io", "v1", "clusterroles", "scratch-reader"),
+            cluster_ref(
+                "rbac.authorization.k8s.io",
+                "v1",
+                "clusterroles",
+                "scratch-reader",
+            ),
             CR_PATH,
             "rbac.authorization.k8s.io/v1",
             "ClusterRole",
@@ -552,7 +609,10 @@ async fn other_actions_and_mismatched_targets_are_refused_before_any_request() {
     let proof = proof_for(&ns_ref("scratch"));
     let cases: Vec<(MutationPrepareRequest, &str)> = vec![
         (prep(ns_ref("scratch"), MutationAction::ForceDelete), "action"),
-        (prep(ns_ref("scratch"), MutationAction::Scale { replicas: 1 }), "action"),
+        (
+            prep(ns_ref("scratch"), MutationAction::Scale { replicas: 1 }),
+            "action",
+        ),
         (prep(ns_ref("scratch"), MutationAction::Restart), "action"),
         // The request names another object than the proof verified.
         (prep(ns_ref("other"), MutationAction::Delete), "target"),
@@ -635,7 +695,10 @@ async fn an_object_that_comes_back_with_a_namespace_is_refused_before_the_dry_ru
         )
         .await
         .expect_err("namespaced object on the cluster path");
-    assert!(matches!(err, K8xError::K8s { .. } | K8xError::IpcValidation(_)), "{err:?}");
+    assert!(
+        matches!(err, K8xError::K8s { .. } | K8xError::IpcValidation(_)),
+        "{err:?}"
+    );
     let seen = fake.seen();
     assert_eq!(seen.len(), 1, "GET only: {seen:?}");
     assert!(session.is_empty());
@@ -754,7 +817,14 @@ async fn e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole() {
     }
     let ns = "k8x-e2e-cs28-scratch";
     let role = "k8x-e2e-cs28-reader";
-    kubectl_quiet(&["delete", "namespace", ns, "--wait=true", "--timeout=60s", "--ignore-not-found"]);
+    kubectl_quiet(&[
+        "delete",
+        "namespace",
+        ns,
+        "--wait=true",
+        "--timeout=60s",
+        "--ignore-not-found",
+    ]);
     kubectl_quiet(&["delete", "clusterrole", role, "--ignore-not-found"]);
     kubectl(&["create", "namespace", ns]);
     kubectl(&["create", "clusterrole", role, "--verb=get", "--resource=pods"]);
@@ -788,13 +858,30 @@ async fn e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole() {
         .expect("prepare namespace");
     assert_eq!((plan.kind.as_str(), plan.namespace.as_str()), ("Namespace", ""));
     assert!(!plan.terminating);
-    assert_eq!(kubectl(&["get", "namespace", ns, "-o", "jsonpath={.metadata.deletionTimestamp}"]), "");
+    assert_eq!(
+        kubectl(&[
+            "get",
+            "namespace",
+            ns,
+            "-o",
+            "jsonpath={.metadata.deletionTimestamp}"
+        ]),
+        ""
+    );
     session
         .execute(&conn, "main", &exec_req(&plan.confirm_id), MUTATION_TIMEOUT)
         .await
         .expect("execute namespace");
     let gone = kubectl(&["get", "namespace", ns, "--ignore-not-found", "-o", "name"]).is_empty();
-    let terminating = !kubectl(&["get", "namespace", ns, "--ignore-not-found", "-o", "jsonpath={.metadata.deletionTimestamp}"]).is_empty();
+    let terminating = !kubectl(&[
+        "get",
+        "namespace",
+        ns,
+        "--ignore-not-found",
+        "-o",
+        "jsonpath={.metadata.deletionTimestamp}",
+    ])
+    .is_empty();
     assert!(gone || terminating, "namespace neither gone nor terminating");
 
     // ClusterRole + uid precondition: deleted and recreated before execute.
@@ -817,7 +904,10 @@ async fn e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole() {
         .await
         .expect_err("uid precondition must fail");
     assert_eq!(k8s_code(&err), K8sErrorCode::Conflict);
-    assert!(!kubectl(&["get", "clusterrole", role, "-o", "name"]).is_empty(), "recreated role survives");
+    assert!(
+        !kubectl(&["get", "clusterrole", role, "-o", "name"]).is_empty(),
+        "recreated role survives"
+    );
 
     kubectl_quiet(&["delete", "clusterrole", role, "--ignore-not-found"]);
     kubectl_quiet(&["delete", "namespace", ns, "--wait=false", "--ignore-not-found"]);
