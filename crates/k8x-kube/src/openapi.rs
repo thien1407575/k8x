@@ -281,6 +281,67 @@ pub async fn fetch_kind_schema(
     }
 }
 
+/// Boundary decision of `resource_schema` (CS-13-3, Opus ruling 6): GVR
+/// validation (the exact rules of [`crate::manifest::ResourceRef::validate`])
+/// plus the Secrets refusal (threat model T6). Pure — no lock, no network;
+/// pinned by `crates/k8x-kube/tests/schema_gate.rs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaGate {
+    /// Valid, non-Secret GVR: resolve the kind from discovery and fetch.
+    Fetch,
+    /// Core `v1/secrets`: static refusal — no schema is ever sent for
+    /// Secrets (no discovery run, no fetch, no object data).
+    Refuse(KindSchema),
+}
+
+/// Validate an untrusted GVR and decide whether a schema may be fetched.
+///
+/// # Errors
+/// [`K8xError::IpcValidation`] naming the first invalid field
+/// (`group` | `version` | `resource`); never echoes control characters.
+pub fn schema_gate(group: &str, version: &str, resource: &str) -> Result<SchemaGate, K8xError> {
+    // Reuse the frozen GVR validation verbatim through a probe ref with a
+    // constant valid name: only group/version/resource are untrusted here,
+    // and the name field is validated last (it can never fail or be used).
+    let probe = crate::manifest::ResourceRef {
+        group: group.to_owned(),
+        version: version.to_owned(),
+        resource: resource.to_owned(),
+        namespace: None,
+        name: "schema".to_owned(),
+    };
+    probe.validate()?;
+    if probe.is_secret() {
+        return Ok(SchemaGate::Refuse(KindSchema {
+            status: SchemaStatus::Unavailable,
+            reason: Some(SchemaReason::KindNotFound),
+            schema_json: None,
+            crd: false,
+            group: group.to_owned(),
+            version: version.to_owned(),
+            kind: String::new(),
+        }));
+    }
+    Ok(SchemaGate::Fetch)
+}
+
+/// The kind of one exact GVR in a discovery run (`None` = unknown GVR).
+/// Discovery already deduplicated `(group, version, resource)` (first wins),
+/// so at most one entry matches. Pure — tested in `tests/schema_gate.rs`.
+#[must_use]
+pub fn kind_for_gvr<'a>(
+    discovery: &'a crate::discovery::ClusterDiscovery,
+    group: &str,
+    version: &str,
+    resource: &str,
+) -> Option<&'a str> {
+    discovery
+        .resources
+        .iter()
+        .find(|r| r.group == group && r.version == version && r.resource == resource)
+        .map(|r| r.kind.as_str())
+}
+
 // ---------------------------------------------------------------------------
 // Bounded input parsing
 // ---------------------------------------------------------------------------
