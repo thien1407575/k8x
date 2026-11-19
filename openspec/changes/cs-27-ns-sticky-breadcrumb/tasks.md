@@ -52,4 +52,4 @@ Red baseline (this commit): `tsc` clean; full vitest = 22 failed / 1793 passed (
 - Deployments in ns X → sidebar StatefulSets opens in X; Pods → Nodes → Deployments keeps X; all-namespaces preserved; default namespace only when nothing namespaced was opened.
 - Titlebar shows the cluster once (banner button `Change cluster: <name>`), breadcrumb starts at the namespace.
 - Only allowed files changed; no `unwrap`-style shortcuts, no hex colours, text-only rendering.
-- Maintainer integrity-ack of IA-27-a and rulings R-27-a/b before merge.
+- IA-27-a and rulings R-27-a/b: Opus self-acked 2026-11-19 (maintainer policy: "tao chỉ duyệt thiết kế và các nguyên tắc. còn lại mày tự approve"); edits are assertion-preserving apart from the removed cluster crumb required by R-27-b.
