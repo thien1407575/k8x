@@ -26,11 +26,12 @@ const BASE = {
 };
 
 describe("workbench.newWindow registry entry (CS-23-4)", () => {
-  it("is the 29th and LAST id, in COMMANDS and COMMAND_IDS", () => {
-    expect(COMMAND_IDS).toHaveLength(29);
-    expect<string>(COMMAND_IDS[COMMAND_IDS.length - 1]).toBe(ID);
-    expect(COMMANDS).toHaveLength(29);
-    expect<string>(COMMANDS[COMMANDS.length - 1].id).toBe(ID);
+  it("is the 29th id (second to last since CS-26-5), in COMMANDS and COMMAND_IDS", () => {
+    // evolved by cs-26 (IA-26-5-d): workbench.newTerminal is now the 30th and LAST id
+    expect(COMMAND_IDS).toHaveLength(30);
+    expect<string>(COMMAND_IDS[COMMAND_IDS.length - 2]).toBe(ID);
+    expect(COMMANDS).toHaveLength(30);
+    expect<string>(COMMANDS[COMMANDS.length - 2].id).toBe(ID);
   });
 
   it("is a user-only, non-mutating, argument-less Workbench command available with no cluster", () => {
