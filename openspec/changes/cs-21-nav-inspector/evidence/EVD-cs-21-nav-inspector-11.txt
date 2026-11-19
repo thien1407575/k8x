@@ -1,0 +1,54 @@
+EVD-cs-21-nav-inspector-11 — 21-2a.5/.6 gates + web demo build + manual check
+Worktree: cs-21, branch ai/cc/cs-21-nav-inspector. Date: 2026-11-16.
+Implementer: opencode/qwen4-max-preview. Code commit: a9191ca [green]
+(parent 6c86b20 kickoff). Đo SAU commit code, worktree chỉ còn docs chưa commit.
+
+== A. just check — exit 0 ==
+  cargo run -q -p k8x-app --bin k8x-bindings --locked
+    → bindings written to ui/src/lib/bindings.ts (regen IDENTICAL — git status
+      không thấy bindings.ts đổi; KHÔNG commit)
+  cargo fmt --all --check                      → OK
+  cargo clippy --workspace --all-targets --locked -- -D warnings → OK
+  cargo nextest run --workspace --locked
+    → Summary [19.375s] 815 tests run: 815 passed (1 leaky), 0 skipped
+      ("1 leaky" = annotation nextest có sẵn từ các slice trước, test vẫn PASS)
+  cargo deny check → advisories ok, bans ok, licenses ok, sources ok
+
+== B. BASE_REF=ai/cc/p1-integration just guard — exit 0 ==
+  bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+    → zone-guard: branch=ai/cc/cs-21-nav-inspector base=ai/cc/p1-integration
+      changed=62 zoneA=0 zoneB=0
+  bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+    → test-integrity: OK (không finding — pin tiến hoá do PLANNER commit
+      6c86b20 trong kickoff [red]; integrity-ack thuộc maintainer, ghi ở
+      tasks.md §21-2a.1 kickoff như ruling A của 21-1)
+  (Chạy lại sau commit docs: xem cuối file.)
+
+== C. just ui-check — exit 0 ==
+  tsc --noEmit → OK; eslint → OK; vitest run:
+    Test Files 190 passed (190) | Tests 1653 passed (1653)
+  (Toàn bộ test cũ xanh KHÔNG sửa — kể cả 3 pin App.inspector tiến hoá,
+  pin editYaml registry.test, pin RBAC AppWiring 1..2/target.)
+
+== D. Web demo build — exit 0 ==
+  VITE_K8X_DEMO=1 pnpm -C ui build
+    → ✓ 152 modules transformed, ✓ built in 2.65s
+      dist/index.html 0.40 kB · assets/index-*.css 32.84 kB ·
+      assets/index-*.js 960.28 kB (gzip 271.29 kB)
+      (warning chunk >500 kB có sẵn từ trước, không phải lỗi)
+  Demo giờ ĐÃ mở được panel từ hàng (hết trạng thái escalate của EVD-9):
+  click hàng pods → inspector phải; click hàng resources → ObjectInspector
+  (overview + manifest demo, Secret masked); ↑↓ retarget 150 ms; y/YAML mở
+  editor obj/.
+
+== E. Maintainer visual review = MANUAL CHECK NEEDED ==
+  `pnpm -C ui preview` + maintainer duyệt bằng mắt (21-2a.7) — agent không tự
+  duyệt được (precedent EVD-2/4/7/9). Không merge; không push.
+  `just it` KHÔNG yêu cầu cho slice Zone C này (21-2b mới cần kind).
+
+== F. Kết luận ==
+  21-2a.4/.5/.6 XONG (đo thật): kickoff red 14 → green 65/65 targeted,
+  1653/1653 full suite; mọi gate exit 0; Zone C đúng allowed files (4 file
+  code; schema.ts không cần sửa); không dependency/unsafe/test-edit/Zone A.
+  Còn 21-2a.7 (maintainer web demo review) + merge ⇒ checkbox step/DoD giữ
+  chưa tick theo precedent các slice trước (EVD-5/7/9).

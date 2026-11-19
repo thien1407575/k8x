@@ -81,7 +81,8 @@ flowchart TB
 - Floating window cũng là "window" đầy đủ với WindowManager (có thể bind cluster khác nếu muốn).
 
 ### 4.3 Window per cluster (W4)
-- Mở: palette/CLI `window.open prod-eu-west` · context-menu cluster pill → **"Open Window for Cluster"** · tray menu.
+- Mở: nút **"New window"** (titlebar; lệnh `workbench.newWindow`, `mod+shift+n` — mở cửa sổ trống có ContextPicker, DECISIONS #43) · palette/CLI `window.open prod-eu-west` · context-menu cluster pill → **"Open Window for Cluster"** · tray menu.
+- **Đổi cluster trong cửa sổ đã gắn cluster** theo setting `window.onClusterSwitch` (DECISIONS #43): `"newWindow"` (mặc định) — mở cửa sổ mới cho cluster đó hoặc focus cửa sổ đã gắn nó, cửa sổ hiện tại giữ nguyên; `"keepTabs"` — đổi tại chỗ, tab cũ giữ pin + `stale` (ui-shell §3, UXR-1). Cửa sổ chưa gắn cluster luôn connect tại chỗ.
 - Window mới: khởi động ở Overview của cluster đó; taskbar/dock title = `k8x — prod-eu-west`; **viền accent màu cluster** (prod = đỏ, W6).
 - 2 window cùng 1 cluster: chia sẻ watcher/cache/session; activity mở ở window này có thể "Open in other window" từ context menu.
 - Startup restore (setting `window.restorePrevious`, default true): khôi phục danh sách window + zone + tab + session còn sống (PTY sống sót trong phiên app; sau khi app restart → tab terminal mở lại shell mới, cảnh báo "session trước đã kết thúc"). Trên Wayland không khôi phục vị trí (§3).
@@ -139,7 +140,7 @@ Tất cả có command ID + CLI grammar (`: open-window staging-eu`, `: move ter
 |---|---|
 | **P1** | Activity/tab model + zones (main/bottom/right/left) + **Move-to-zone** (W1/W2 — terminal đẩy sang sidebar) + layout.json persist + SessionManager nền (PTY/log sống trong Rust, **Channel streaming**) + **Sessions panel + idle timeout** (W7) + **keybinding passthrough** terminal |
 | **P2** | Pop-out floating window + re-dock bằng command (W3); split main area; **single writer / Take control** (cần khi cùng session hiện ở 2 view) |
-| **P3** | **Window per cluster** (W4): WindowManager routing đầy đủ, cluster binding + đổi cluster nguyên tử, **fleet window** (read-only), restore multi-window, tray menu; agent pause khi không có window (cùng P3 AI) |
+| **CS-23 (kéo lên từ P3 — DECISIONS #43)** | **Window per cluster** (W4) + nút New window + setting `window.onClusterSwitch`: WindowManager routing đầy đủ, cluster binding + đổi cluster nguyên tử, **fleet window** (read-only), restore multi-window, tray menu; agent pause khi không có window (cùng P3 AI) |
 | P4+ | Multi-webview trong 1 window (nếu cần perf), native tab tear-off nếu Tauri hỗ trợ, session persist qua app restart (opt-in) |
 
 > W2 (đẩy terminal sang sidebar) cố tình đặt ở **P1** vì rẻ và là trải nghiệm lõi; W4 đắt nhất (routing + restore) đặt P3 nhưng `WindowManager` stub phải có từ P1 để không phải đập lại.

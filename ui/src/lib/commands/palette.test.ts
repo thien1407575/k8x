@@ -98,9 +98,9 @@ describe("command mode", () => {
 
   it("shows category and keybinding", () => {
     const ns = paletteItems(input(">")).find((i) => i.request?.id === "workbench.switchNamespace");
-    expect(ns).toMatchObject({ label: "Switch Namespace…", detail: "Workbench", keybinding: "Ctrl+Shift+N" });
+    expect(ns).toMatchObject({ label: "Switch Namespace…", detail: "Workbench", keybinding: "Ctrl+Shift+O" });
     const mac = paletteItems(input(">", { isMac: true })).find((i) => i.request?.id === "workbench.switchNamespace");
-    expect(mac?.keybinding).toBe("Cmd+Shift+N");
+    expect(mac?.keybinding).toBe("Cmd+Shift+O");
   });
 
   it("fuzzy-filters by title, best first", () => {

@@ -73,7 +73,8 @@ describe("DEFAULT_KEYBINDINGS (frozen P1 table)", () => {
       ["mod+shift+p", "workbench.showPalette", "global"],
       ["mod+p", "workbench.quickOpen", "global"],
       ["mod+shift+k", "workbench.switchContext", "global"],
-      ["mod+shift+n", "workbench.switchNamespace", "global"],
+      ["mod+shift+n", "workbench.newWindow", "global"], // evolved by cs-23 (23-4f, design OQ-4)
+      ["mod+shift+o", "workbench.switchNamespace", "global"], // evolved by cs-23 (23-4f, OQ-23-4-1: moved off mod+shift+n)
       ["?", "workbench.showKeybindings", "global"],
       ["alt+arrowleft", "workbench.navigateBack", "global"],
       ["alt+arrowright", "workbench.navigateForward", "global"],
@@ -81,6 +82,7 @@ describe("DEFAULT_KEYBINDINGS (frozen P1 table)", () => {
       ["mod+shift+y", "workbench.toggleAuxBar", "global"],
       ["mod+shift+m", "workbench.focusMain", "global"], // CS-10a planner edit (design §4.1)
       ["mod+,", "workbench.openSettings", "global"], // evolved by cs-07 (planner edit, design §4.4)
+      ["mod+b", "workbench.toggleSideBar", "global"], // evolved by cs-21 (planner edit, design §21-1 Ctrl+B)
       ["/", "table.filter", "view"],
       ["escape", "table.filter.clear", "view"],
       ["r", "workbench.refresh", "view"],
@@ -126,7 +128,8 @@ describe("resolveKeybinding", () => {
   it("resolves global chords under their when-clause", () => {
     expect(resolveKeybinding(DEFAULT_KEYBINDINGS, "mod+shift+p", BASE)?.command).toBe("workbench.showPalette");
     expect(resolveKeybinding(DEFAULT_KEYBINDINGS, "mod+shift+p", BASE)?.args).toEqual({ text: ">" });
-    expect(resolveKeybinding(DEFAULT_KEYBINDINGS, "mod+shift+n", BASE)?.command).toBe("workbench.switchNamespace");
+    expect(resolveKeybinding(DEFAULT_KEYBINDINGS, "mod+shift+n", BASE)?.command).toBe("workbench.newWindow");
+    expect(resolveKeybinding(DEFAULT_KEYBINDINGS, "mod+shift+o", BASE)?.command).toBe("workbench.switchNamespace");
     expect(resolveKeybinding(DEFAULT_KEYBINDINGS, "mod+p", BASE)?.command).toBe("workbench.quickOpen");
   });
 
@@ -195,7 +198,7 @@ describe("formatChord / keybindingLabel", () => {
   });
 
   it("labels a command by its first binding", () => {
-    expect(keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.switchNamespace", false)).toBe("Ctrl+Shift+N");
+    expect(keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.switchNamespace", false)).toBe("Ctrl+Shift+O");
     expect(keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.refresh", false)).toBe("R");
     expect(keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.closeAllTabs", false)).toBeNull();
   });

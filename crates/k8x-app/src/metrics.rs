@@ -112,12 +112,15 @@ pub fn validate_usage_list_request(request: &PodUsageListRequest) -> Result<(), 
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_pod_usage(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     namespace: String,
     pod: String,
 ) -> Result<PodUsage, IpcError> {
     validate_usage_args(&cluster_id, &namespace, &pod)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     k8x_kube::metrics::pod_usage(&conn, &namespace, &pod, USAGE_TIMEOUT)
         .await
@@ -128,11 +131,14 @@ pub async fn resource_pod_usage(
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_pod_usage_list(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     request: PodUsageListRequest,
 ) -> Result<PodUsageList, IpcError> {
     validate_usage_list_request(&request)?;
-    let conn = connected(&state, &request.cluster_id).await?;
+    // CS-23 F1: resolve the claim against this window's binding first.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
     // `all_namespaces` → every namespace (`None`); otherwise the explicit
     // namespace, falling back to the connection's default when absent.
     let namespace = if request.all_namespaces {

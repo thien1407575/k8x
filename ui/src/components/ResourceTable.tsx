@@ -30,7 +30,10 @@
  *
  * ## Layout (DOM order)
  * Root `resource-view` (class `resource-view`, `onKeyDown` below) →
- * header row: `resource-title` (= `target.gvrKey`), `resource-scope`
+ * header row: `resource-title` (= `target.gvrKey`), `resource-count`
+ * (`<shown> of <loaded> rows` when the local filter hides rows, else
+ * `<loaded> rows` — exactly `1 row` when one row is loaded and none is
+ * hidden; CS-21-1 moved it next to the title), `resource-scope`
  * (`scopeLabel(table)`; only once a table exists), `resource-freshness`
  * (`freshnessText(fetchedAtMs, now())`, re-rendered by a 1 s interval),
  * `resource-wide` (`<button aria-pressed>` "Wide" — toggles `-o wide`; wide
@@ -63,9 +66,7 @@
  *   `List truncated — showing the first <n> rows`;
  *   `resource-truncated-columns` (role "status") when
  *   `table.truncatedColumns`: `Some columns were dropped (more than 32)`.
- * → `resource-load-more` (above) → `resource-count` (`<shown> of <loaded>
- *   rows` when the local filter hides rows, else `<loaded> rows` —
- *   exactly `1 row` when one row is loaded and none is hidden).
+ * → `resource-load-more` (above).
  *
  * ## Grid
  * `resource-scroll`: focusable (`tabIndex=0`), class `resource-grid`,
@@ -94,7 +95,9 @@
  * (as FilterBar's Esc); `rowActionForKey` with a selected row →
  * `resource-row-hint` (role "status") = `notAvailableHint(action)` (no
  * generic describe/YAML IPC exists yet — Q1), cleared by the next handled
- * key or after `ROW_HINT_MS`. Click on a row selects it and focuses the grid.
+ * key or after `ROW_HINT_MS`. With `onRowAction` (CS-21-2a): Enter/y/d call
+ * it instead of the hint; other action keys keep the hint. Click on a row
+ * selects it and focuses the grid (with `onRowAction`: also `"inspect"`).
  * Selection is keyed by `rowKey`, reconciled when rows change
  * (`reconcileSelection`).
  *
@@ -116,7 +119,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { discoverResources, listResourceTable } from "../lib/api";
-import type { ClusterDiscovery, ListTableArgs, ResourceTablePage, TableRow } from "../lib/api";
+import type { ClusterDiscovery, ListTableArgs, ResourceTablePage, TableColumn, TableRow } from "../lib/api";
 import { EMPTY_FILTER, type FilterAst } from "../lib/filter/parse";
 import type { Activity } from "../lib/shell/activity";
 import { cellText, rowKey, showNamespaceColumn, visibleColumns } from "../lib/discovery/table";
@@ -141,7 +144,7 @@ import {
   type ResourceLoad,
 } from "../lib/discovery/view";
 import { isNumericColumnType } from "../lib/table/numeric";
-import { notAvailableHint, rowActionForKey, rowMoveForKey } from "../lib/table/rowKeys";
+import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection } from "../lib/table/selection";
 import FilterBar from "./FilterBar";
 import Icon from "./icons/Icon";
@@ -169,6 +172,25 @@ export type ResourceTableProps = {
    * extra is rendered (the CS-13a-2 contract is unchanged).
    */
   rowActions?: (row: TableRow) => ReactNode;
+  /**
+   * CS-21-2a (openspec/changes/cs-21-nav-inspector/design.md §21-2a): row
+   * action handler. When given: `Enter` calls `("inspect", row)`, `y`
+   * `("yaml", row)`, `d` `("describe", row)` for the selected row, and a plain
+   * click on a row (not on a button) selects it AND calls `("inspect", row)`.
+   * Other letter keys keep `notAvailableHint`. Absent: CS-13a-2 unchanged.
+   * R4 (kickoff 21-2a.1): the additive 3rd argument is the table's CURRENTLY
+   * RENDERED columns (`visibleColumns` per the wide toggle, in render order,
+   * WITHOUT the optional `Namespace` column) — the App captures it as the
+   * inspector overview snapshot.
+   */
+  onRowAction?: (action: RowAction, row: TableRow, columns?: readonly TableColumn[]) => void;
+  /**
+   * CS-21-2a (R3, kickoff 21-2a.1): called with the newly selected row when a
+   * move key (`rowMoveForKey`) CHANGES the selection — never on mount, never
+   * on click, never when the selection stays the same. Absent ⇒ unchanged.
+   * App uses it to retarget an open inspector after a 150 ms debounce.
+   */
+  onSelectionChange?: (row: TableRow) => void;
 };
 
 /**
@@ -201,6 +223,8 @@ export default function ResourceTable({
   now = Date.now,
   select = null,
   rowActions,
+  onRowAction,
+  onSelectionChange,
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -345,6 +369,13 @@ export default function ResourceTable({
     // `tick` re-evaluates age filters / freshness every second.
   }, [table, visible, appliedPlan, tick]);
 
+  // CS-21-2a (R4): the columns actually rendered right now — `visible` indices
+  // resolved against the table, in header order, WITHOUT the optional
+  // Namespace column (it is not part of `visibleColumns`). Follows the wide
+  // toggle (`effectiveWide`); rides the 3rd arg of `onRowAction` so the App
+  // can snapshot the row's overview.
+  const renderedColumns: readonly TableColumn[] = table === null ? [] : visible.map((i) => table.columns[i]);
+
   // ---- selection (keyed by rowKey, reconciled during render) ----------------
   const keys = displayed.map(rowKey);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -467,6 +498,12 @@ export default function ResourceTable({
             // jsdom has no layout — the selection still applies.
           }
         }
+        // CS-21-2a (R3): a move that CHANGES the selection notifies the caller
+        // (App retargets an open panel after 150 ms). Never on mount / click.
+        if (next !== selectedKey) {
+          const row = displayed.find((r) => rowKey(r) === next);
+          if (row !== undefined) onSelectionChange?.(row);
+        }
       }
       return;
     }
@@ -480,14 +517,23 @@ export default function ResourceTable({
     if (action === null || selectedRow === undefined) return;
     e.preventDefault();
     clearHint();
+    // CS-21-2a: with `onRowAction`, Enter/y/d reach the caller (inspect /
+    // YAML / describe); every other action key keeps the CS-13a-2 hint.
+    if (onRowAction !== undefined && (action === "inspect" || action === "yaml" || action === "describe")) {
+      onRowAction(action, selectedRow, renderedColumns);
+      return;
+    }
     showHint(notAvailableHint(action));
   };
 
-  /** Click a row → select + focus the grid. */
+  /** Click a row → select + focus the grid. CS-21-2a: `onRowAction` also
+   *  opens the inspector for that row (single click, design §21-2a);
+   *  absent prop keeps the CS-13a-2 click-to-select behavior. */
   const onRowClick = (e: MouseEvent<HTMLTableRowElement>, row: TableRow): void => {
     e.preventDefault();
     setSelectedKey(rowKey(row));
     scrollRef.current?.focus();
+    if (onRowAction !== undefined) onRowAction("inspect", row, renderedColumns);
   };
 
   // ---- derived view data --------------------------------------------------------
@@ -651,11 +697,17 @@ export default function ResourceTable({
       data-activity={activity.id}
       onKeyDown={onViewKeyDown}
     >
-      {/* Header row: identity · scope · freshness · Wide · Refresh. */}
+      {/* Header row (CS-21-1 layout, design wiring 6): kind title + count ·
+          scope · freshness · Wide · Refresh. Test ids/texts unchanged. */}
       <div className="flex flex-wrap items-center gap-2">
-        <span data-testid="resource-title" className="mono text-sm font-semibold text-fg">
+        <span data-testid="resource-title" className="mono text-lg font-semibold text-fg">
           {target.gvrKey}
         </span>
+        {table !== null && (
+          <span data-testid="resource-count" className="text-xs text-faint">
+            {countText}
+          </span>
+        )}
         {table !== null && (
           <span data-testid="resource-scope" className="text-xs text-muted">
             {scopeLabel(table)}
@@ -762,12 +814,6 @@ export default function ResourceTable({
           >
             Load more
           </button>
-        </div>
-      )}
-
-      {table !== null && (
-        <div data-testid="resource-count" className="text-xs text-faint">
-          {countText}
         </div>
       )}
 

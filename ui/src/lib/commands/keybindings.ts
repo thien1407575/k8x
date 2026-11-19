@@ -38,7 +38,10 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { key: "mod+shift+p", command: "workbench.showPalette", args: { text: ">" }, when: "", handledBy: "global" },
   { key: "mod+p", command: "workbench.quickOpen", when: "!terminalFocus", handledBy: "global" },
   { key: "mod+shift+k", command: "workbench.switchContext", when: "!terminalFocus", handledBy: "global" },
-  { key: "mod+shift+n", command: "workbench.switchNamespace", when: "!terminalFocus", handledBy: "global" },
+  // CS-23-4 (OQ-4): Ctrl+Shift+N opens a new window (global; readline passthrough in a terminal).
+  { key: "mod+shift+n", command: "workbench.newWindow", when: "!terminalFocus", handledBy: "global" },
+  // CS-23-4 (OQ-23-4-1): switchNamespace moved off mod+shift+n; mod+alt+* is forbidden (AltGr).
+  { key: "mod+shift+o", command: "workbench.switchNamespace", when: "!terminalFocus", handledBy: "global" },
   {
     key: "?",
     command: "workbench.showKeybindings",
@@ -52,6 +55,9 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { key: "mod+shift+m", command: "workbench.focusMain", when: "terminalFocus", handledBy: "global" },
   // CS-07 (design §4.4): Settings overlay — ui-shell §6.3 `settings.open`.
   { key: "mod+,", command: "workbench.openSettings", when: "", handledBy: "global" },
+  // CS-21-1 (ruling A): Ctrl+B is readline backward-char / tmux prefix inside
+  // a terminal ⇒ locked out while terminalFocus (same pattern as mod+p).
+  { key: "mod+b", command: "workbench.toggleSideBar", when: "!terminalFocus", handledBy: "global" },
   { key: "/", command: "table.filter", when: "tableFocus", handledBy: "view" },
   { key: "escape", command: "table.filter.clear", when: "tableFocus", handledBy: "view" },
   { key: "r", command: "workbench.refresh", when: "tableFocus", handledBy: "view" },

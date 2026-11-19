@@ -11,6 +11,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
+import { setSettings as seedSettings } from "./lib/settings/settings";
 import type { ListTableArgs, PodDelta, WatchBatch, WatchPodsArgs, WatchStatus } from "./lib/api";
 import type { PodRow_Serialize as PodRow } from "./lib/bindings";
 import { MOCK_PODS } from "./lib/mock-data";
@@ -126,6 +127,8 @@ function runItem(key: string) {
 }
 
 beforeEach(() => {
+  // evolved by cs-23 (23-4f): this test predates per-window clusters; pin the keepTabs policy (switch in place) it was written for.
+  void seedSettings({ windowOnClusterSwitch: "keepTabs" });
   fake.subs.length = 0;
   fake.tableCalls.length = 0;
 });
@@ -301,15 +304,15 @@ describe("App — recent + pinned (in-session, per cluster)", () => {
 });
 
 describe("App — titlebar breadcrumb", () => {
-  it("shows cluster ▸ namespace ▸ kind of the main tab", async () => {
+  it("shows namespace ▸ kind of the main tab (the cluster is the banner's, R-27-b)", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
-    expect(crumbs()).toEqual(["prod-eu-west", "checkout", "pods"]);
+    expect(crumbs()).toEqual(["checkout", "pods"]);
     fireEvent.keyDown(window, { key: "P", ctrlKey: true, shiftKey: true });
     typeIn(":deploy");
     await screen.findByText("Deployment");
     enter();
-    await waitFor(() => expect(crumbs()).toEqual(["prod-eu-west", "checkout", "deployments"]));
+    await waitFor(() => expect(crumbs()).toEqual(["checkout", "deployments"]));
   });
 
   it("namespace level: picking a namespace reopens the SAME kind there", async () => {
@@ -319,7 +322,7 @@ describe("App — titlebar breadcrumb", () => {
     typeIn(":deploy");
     await screen.findByText("Deployment");
     enter();
-    await waitFor(() => expect(crumbs()[2]).toBe("deployments"));
+    await waitFor(() => expect(crumbs()[1]).toBe("deployments"));
     fireEvent.click(screen.getByTestId("breadcrumb-namespace"));
     expect(paletteInput().value).toBe(":ns ");
     await within(screen.getByTestId("command-palette")).findByText("kube-system");
@@ -329,10 +332,10 @@ describe("App — titlebar breadcrumb", () => {
     await waitFor(() =>
       expect(tableCalls().some((a) => a.resource === "deployments" && a.namespace === "kube-system" && a.limit === 500)).toBe(true),
     );
-    expect(crumbs()).toEqual(["prod-eu-west", "kube-system", "deployments"]);
+    expect(crumbs()).toEqual(["kube-system", "deployments"]);
   });
 
-  it("kind level keeps the namespace; cluster level opens the context picker", async () => {
+  it("kind level keeps the namespace; the cluster banner opens the context picker", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
     fireEvent.click(screen.getByTestId("breadcrumb-kind"));
@@ -344,7 +347,7 @@ describe("App — titlebar breadcrumb", () => {
     await waitFor(() =>
       expect(tableCalls().some((a) => a.resource === "configmaps" && a.namespace === "checkout" && a.limit === 500)).toBe(true),
     );
-    fireEvent.click(screen.getByTestId("breadcrumb-cluster"));
+    fireEvent.click(screen.getByRole("button", { name: "Change cluster: prod-eu-west" }));
     expect(paletteInput().value).toBe(":ctx ");
   });
 });

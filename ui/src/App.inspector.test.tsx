@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
+import { setSettings as seedSettings } from "./lib/settings/settings";
 import type { PodDelta, PodDescribe, StartLogsArgs, WatchBatch, WatchPodsArgs } from "./lib/api";
 import type { PodRow_Serialize as PodRow } from "./lib/bindings";
 import { MOCK_POD_DESCRIBE, MOCK_PODS } from "./lib/mock-data";
@@ -101,7 +102,22 @@ function selectPod(pod: PodRow = POD) {
   expect(document.activeElement).toBe(grid());
 }
 
+/** Keyboard selection (focus grid + ArrowDown until the pod row is selected).
+ *  cs-21 (planner edit): with `openOnClick` a CLICK also opens the inspector, so
+ *  pins that assert an EMPTY right zone select by keyboard instead. */
+function selectPodByKeyboard(pod: PodRow = POD) {
+  grid().focus();
+  for (let i = 0; i < 4; i++) {
+    if (screen.getByTestId(`pod-row-${pod.name}`).getAttribute("aria-selected") === "true") break;
+    press("ArrowDown");
+  }
+  expect(screen.getByTestId(`pod-row-${pod.name}`).getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(grid());
+}
+
 beforeEach(() => {
+  // evolved by cs-23 (23-4f): this test predates per-window clusters; pin the keepTabs policy (switch in place) it was written for.
+  void seedSettings({ windowOnClusterSwitch: "keepTabs" });
   fake.subs.length = 0;
   fake.logs.length = 0;
   fake.describes.length = 0;
@@ -165,10 +181,11 @@ describe("App — row keys + inspector (CS-08a)", () => {
   // resource.editYaml — a `yaml` tab in the main zone for the selected pod
   // (fixture mode: the mock manifest view); the "not available yet" hint is
   // gone in App (PodsTable alone keeps it, PodsTable.select.test.tsx).
+  // evolved by cs-21 (planner edit): selects by keyboard (a click now opens the inspector, R1).
   it("y opens a YAML tab for the selected pod in the main zone", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
-    selectPod();
+    selectPodByKeyboard();
     press("y");
     await waitFor(() =>
       expect(tabsIn("main").some((t) => t.textContent?.includes(`YAML · pod/${POD.name}`))).toBe(true),
@@ -186,10 +203,11 @@ describe("App — row keys + inspector (CS-08a)", () => {
   // cs-11 (planner, design §4.2/§4.3): Shift+F → resource.portForward opens the
   // port-forward dialog for the selected pod; nothing is forwarded until the
   // user confirms, and no tab opens.
+  // evolved by cs-21 (planner edit): selects by keyboard (a click now opens the inspector, R1).
   it("Shift+F opens the port-forward dialog for the selected pod", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
-    selectPod();
+    selectPodByKeyboard();
     press("F", { shiftKey: true });
     const dialog = await screen.findByTestId("port-forward-dialog");
     expect(dialog.textContent).toContain(POD.name);
@@ -199,10 +217,11 @@ describe("App — row keys + inspector (CS-08a)", () => {
     expect(fake.logs).toHaveLength(0);
   });
 
+  // evolved by cs-21 (planner edit): selects by keyboard (a click now opens the inspector, R1).
   it("no destructive or chord key does anything on a selected row", async () => {
     render(<App />);
     await connectTo("prod-eu-west");
-    selectPod();
+    selectPodByKeyboard();
     for (const [key, mods] of [
       ["Delete", {}],
       ["d", { ctrlKey: true }],
@@ -214,6 +233,21 @@ describe("App — row keys + inspector (CS-08a)", () => {
     expect(tabsIn("right")).toHaveLength(0);
     expect(tabsIn("bottom")).toHaveLength(0);
     expect(fake.describes).toHaveLength(0);
+  });
+
+  // cs-21 21-2a.1 (R1, Opus): App passes `openOnClick` to PodsTable.
+  it("clicking a pod row opens the inspector in the right zone; clicking it again does not add a tab", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    expect(tabsIn("right")).toHaveLength(0);
+    selectPod();
+    await waitFor(() => expect(tabsIn("right")).toHaveLength(1));
+    expect(tabsIn("right")[0].textContent).toMatch(INSPECTOR_TITLE);
+    expect(tabsIn("right")[0].getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(within(zone("main")).getByText(POD.name));
+    await act(async () => {});
+    expect(tabsIn("right")).toHaveLength(1);
+    expect(fake.describes).toEqual([`prod-eu-west:${POD.namespace}:${POD.name}`]);
   });
 
   it("/ and r still work while the grid has focus (tableFocus)", async () => {
@@ -241,5 +275,88 @@ describe("App — row keys + inspector (CS-08a)", () => {
     expect(await within(zone("right")).findByTestId("stale-tab")).toBeTruthy();
     expect(within(zone("right")).queryByTestId("inspector-view")).toBeNull();
     expect(fake.describes).toHaveLength(1);
+  });
+});
+
+// cs-21 21-2a.1 (R3, Opus): while an inspector panel is open, arrows retarget it
+// after a 150 ms debounce; with no panel open arrows never open one.
+describe("App — arrow retarget of the open inspector (cs-21 R3)", () => {
+  const THIRD = MOCK_PODS[3];
+  const names = () => screen.getAllByTestId(/^pod-row-/).map((el) => (el.getAttribute("data-testid") ?? "").slice(8));
+  const rightTabs = () => tabsIn("right").map((t) => t.textContent ?? "");
+
+  async function openOnFirstOfThree() {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    sync(lastSub(), [POD, OTHER, THIRD]);
+    await screen.findByText(THIRD.name);
+    const order = names();
+    fireEvent.click(within(zone("main")).getByText(order[0]));
+    await waitFor(() => expect(tabsIn("right")).toHaveLength(1));
+    await waitFor(() => expect(fake.describes).toHaveLength(1));
+    return order;
+  }
+
+  // Fake timers are switched on AFTER setup (waitFor would hang under them).
+  it("no retarget at 149 ms, retargets at 150 ms (panel remounts on the new target)", async () => {
+    const order = await openOnFirstOfThree();
+    vi.useFakeTimers();
+    try {
+      press("ArrowDown");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(149);
+      });
+      expect(fake.describes).toHaveLength(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(fake.describes).toHaveLength(2);
+      expect(fake.describes[1].endsWith(`:${order[1]}`)).toBe(true);
+      expect(rightTabs().some((t) => t.includes(`pod/${order[1]}`))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rapid moves retarget only to the last target", async () => {
+    const order = await openOnFirstOfThree();
+    vi.useFakeTimers();
+    try {
+      press("ArrowDown");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      press("ArrowDown");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      press("ArrowUp");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(fake.describes).toHaveLength(2);
+      expect(fake.describes[1].endsWith(`:${order[1]}`)).toBe(true);
+      expect(fake.describes.some((d) => d.endsWith(`:${order[2]}`))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Guard (already green before 21-2a.5): arrows alone never open a panel.
+  it("with no panel open, arrows do not open one", async () => {
+    render(<App />);
+    await connectTo("prod-eu-west");
+    selectPodByKeyboard();
+    press("ArrowDown");
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+      expect(tabsIn("right")).toHaveLength(0);
+      expect(fake.describes).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

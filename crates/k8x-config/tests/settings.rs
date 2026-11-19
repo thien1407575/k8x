@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use k8x_config::settings::{
-    Density, MAX_SETTINGS_WARNINGS, MAX_WARNING_KEY_LEN, SETTINGS_BACKUP_SUFFIX, SETTINGS_FILE_NAME,
-    SETTINGS_MAX_BYTES, SETTINGS_VERSION, SETTINGS_VERSION_KEY, SettingKey, Settings, SettingsDirEnv,
-    SettingsPatch, SettingsSnapshot, SettingsStore, SettingsWarning, ThemePreference, normalize_reset_keys,
-    parse_settings, settings_dir,
+    ClusterSwitchPolicy, Density, MAX_SETTINGS_WARNINGS, MAX_WARNING_KEY_LEN, SETTINGS_BACKUP_SUFFIX,
+    SETTINGS_FILE_NAME, SETTINGS_MAX_BYTES, SETTINGS_VERSION, SETTINGS_VERSION_KEY, SettingKey, Settings,
+    SettingsDirEnv, SettingsPatch, SettingsSnapshot, SettingsStore, SettingsWarning, ThemePreference,
+    normalize_reset_keys, parse_settings, settings_dir,
 };
 use k8x_config::{ConfigError, load_jsonc, remove_key_preserve};
 use serde_json::{Value, json};
@@ -101,6 +101,11 @@ fn defaults_follow_decisions_40_and_ui_shell() {
         s.confirm_typed_delete,
         "DECISIONS #40: typed delete on by default"
     );
+    assert_eq!(
+        s.window_on_cluster_switch,
+        ClusterSwitchPolicy::NewWindow,
+        "DECISIONS #43: a cluster switch opens a new window by default"
+    );
     let snap = SettingsSnapshot::defaults();
     assert!(snap.modified.is_empty() && snap.warnings.is_empty() && snap.writable);
     assert_eq!(SETTINGS_FILE_NAME, "settings.json");
@@ -130,7 +135,12 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
     assert_eq!(
         serde_json::to_value(&snap).expect("test-only"),
         json!({
-            "values": { "workbenchTheme": "auto", "tableDensity": "compact", "confirmTypedDelete": true },
+            "values": {
+                "workbenchTheme": "auto",
+                "tableDensity": "compact",
+                "confirmTypedDelete": true,
+                "windowOnClusterSwitch": "newWindow"
+            },
             "modified": ["confirm.typedDelete"],
             "warnings": [
                 { "kind": "invalidValue", "key": "table.density" },
@@ -140,7 +150,15 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
         })
     );
     let keys: Vec<&str> = SettingKey::ALL.iter().map(|k| k.as_str()).collect();
-    assert_eq!(keys, ["workbench.theme", "table.density", "confirm.typedDelete"]);
+    assert_eq!(
+        keys,
+        [
+            "workbench.theme",
+            "table.density",
+            "confirm.typedDelete",
+            "window.onClusterSwitch"
+        ]
+    );
     assert_eq!(SettingKey::parse("table.density"), Some(SettingKey::TableDensity));
     assert_eq!(SettingKey::parse("table.Density"), None);
     assert_eq!(
@@ -171,8 +189,109 @@ fn patch_rejects_unknown_fields_and_bad_values() {
         workbench_theme: Some(ThemePreference::Auto),
         table_density: Some(Density::Compact),
         confirm_typed_delete: Some(false),
+        window_on_cluster_switch: Some(ClusterSwitchPolicy::KeepTabs),
     };
     assert_eq!(all.keys(), SettingKey::ALL.to_vec());
+}
+
+// CS-23-0: `window.onClusterSwitch` (DECISIONS #43; cs-23 design.md 23-0).
+#[test]
+fn window_on_cluster_switch_round_trips_and_rejects_unknown_values() {
+    fn assert_specta<T: specta::Type>() {}
+    assert_specta::<ClusterSwitchPolicy>();
+    for (policy, wire) in [
+        (ClusterSwitchPolicy::NewWindow, "newWindow"),
+        (ClusterSwitchPolicy::KeepTabs, "keepTabs"),
+    ] {
+        assert_eq!(serde_json::to_value(policy).expect("test-only"), json!(wire));
+        let snap = parse_settings(&format!(r#"{{ "window.onClusterSwitch": "{wire}" }}"#));
+        assert_eq!(snap.values.window_on_cluster_switch, policy, "{wire}");
+        assert_eq!(snap.modified, vec![SettingKey::WindowOnClusterSwitch], "{wire}");
+        assert!(snap.warnings.is_empty(), "{wire}: {:?}", snap.warnings);
+        let patch: SettingsPatch =
+            serde_json::from_value(json!({ "windowOnClusterSwitch": wire })).expect("valid patch");
+        assert_eq!(patch.window_on_cluster_switch, Some(policy));
+        assert_eq!(patch.keys(), vec![SettingKey::WindowOnClusterSwitch]);
+    }
+    assert_eq!(
+        SettingKey::parse("window.onClusterSwitch"),
+        Some(SettingKey::WindowOnClusterSwitch)
+    );
+    // Unknown / mis-cased / wrong-typed values: default + invalidValue, never echoed.
+    for bad in [
+        r#""NewWindow""#,
+        r#""SECRET-MARKER""#,
+        "true",
+        "1",
+        "null",
+        r#"["keepTabs"]"#,
+    ] {
+        let snap = parse_settings(&format!(r#"{{ "window.onClusterSwitch": {bad} }}"#));
+        assert_eq!(snap.values, Settings::default(), "{bad}");
+        assert!(snap.modified.is_empty(), "{bad}");
+        assert_eq!(
+            snap.warnings,
+            vec![SettingsWarning::InvalidValue {
+                key: SettingKey::WindowOnClusterSwitch
+            }],
+            "{bad}"
+        );
+        let wire = serde_json::to_string(&snap).expect("test-only");
+        assert!(!wire.contains("MARKER"), "values must never be echoed: {wire}");
+    }
+    for bad in [
+        json!({ "windowOnClusterSwitch": "NewWindow" }),
+        json!({ "windowOnClusterSwitch": "sideways" }),
+        json!({ "windowOnClusterSwitch": true }),
+        json!({ "window.onClusterSwitch": "keepTabs" }),
+    ] {
+        assert!(
+            serde_json::from_value::<SettingsPatch>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+    // Duplicate key: last-wins serde vs first-entry splice => whole file corrupt.
+    let dup =
+        parse_settings(r#"{ "window.onClusterSwitch": "newWindow", "window.onClusterSwitch": "keepTabs" }"#);
+    assert_eq!(dup.warnings, vec![SettingsWarning::Corrupt]);
+    assert_eq!(dup.values, Settings::default());
+}
+
+#[test]
+fn window_on_cluster_switch_writes_and_resets_through_the_store() {
+    let t = TempDir::new("cluster-switch");
+    let dir = t.create_store_dir();
+    let store = SettingsStore::new(dir.clone());
+    write_file(
+        &dir,
+        "{\n  // keep\n  \"settingsVersion\": 1,\n  \"confirm.typedDelete\": false\n}\n",
+    );
+    let snap = store
+        .apply(&SettingsPatch {
+            window_on_cluster_switch: Some(ClusterSwitchPolicy::KeepTabs),
+            ..SettingsPatch::default()
+        })
+        .expect("apply");
+    assert_eq!(
+        snap.values.window_on_cluster_switch,
+        ClusterSwitchPolicy::KeepTabs
+    );
+    assert!(!snap.values.confirm_typed_delete, "untouched key kept");
+    assert_eq!(
+        snap.modified,
+        vec![SettingKey::ConfirmTypedDelete, SettingKey::WindowOnClusterSwitch]
+    );
+    let raw = fs::read_to_string(store.path()).expect("read");
+    assert!(raw.contains("// keep"), "{raw}");
+    let v = load_jsonc(&raw).expect("valid");
+    assert_eq!(v["window.onClusterSwitch"], json!("keepTabs"));
+    assert_eq!(store.load(), snap);
+    let reset = store.reset(&[SettingKey::WindowOnClusterSwitch]).expect("reset");
+    assert_eq!(
+        reset.values.window_on_cluster_switch,
+        ClusterSwitchPolicy::NewWindow
+    );
+    assert_eq!(reset.modified, vec![SettingKey::ConfirmTypedDelete]);
 }
 
 #[test]
@@ -235,7 +354,7 @@ fn unknown_and_nested_keys_are_ignored_with_a_warning() {
 #[test]
 fn invalid_values_fall_back_to_defaults_with_a_warning() {
     let snap = parse_settings(
-        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no" }"#,
+        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways" }"#,
     );
     assert_eq!(
         snap.values,

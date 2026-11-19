@@ -1,0 +1,262 @@
+diff --git a/ui/src/App.tsx b/ui/src/App.tsx
+index a3ffcc0..099b382 100644
+--- a/ui/src/App.tsx
++++ b/ui/src/App.tsx
+@@ -89,6 +89,7 @@ import {
+   type IpcError,
+   type PodContainers,
+   type PodRow,
++  type TableColumn,
+   type TableRow,
+   type WatchBatch,
+   type WatchPodsArgs,
+@@ -145,7 +146,11 @@ import { awaitPendingCloses } from "./lib/closeWait";
+ import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
+ import { usageListArgsOf } from "./lib/metrics/listScope";
+ import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
+-import { podManifestRef } from "./lib/manifest/manifest";
++import { podManifestRef, viewManifest } from "./lib/manifest/manifest";
++import { copyText } from "./lib/clipboard";
++import ObjectInspector, { type ObjectSnapshot } from "./components/inspector/ObjectInspector";
++import { objectInspectorTarget, objectRefOf, parseObjectTarget } from "./lib/inspect/object";
++import { type RowAction } from "./lib/table/rowKeys";
+ import { actionsFor, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
+ import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
+ import {
+@@ -857,6 +862,20 @@ export default function App() {
+    *  token. Only that tab's InspectorView takes DOM focus — `Enter` opens
+    *  the same tab without touching focus (design.md §"App wiring" 2). */
+   const [inspectorFocus, setInspectorFocus] = useState<{ key: string; token: number } | null>(null);
++  /** CS-21-2a (design §21-2a "Snapshot"): overview snapshot per generic
++   *  inspector tab, keyed by the activity's dedupeKey, captured from the table
++   *  row at open time. A reloaded tab has no entry ⇒ manifest only, no
++   *  overview. A ref (not state): it is written synchronously right before the
++   *  shell dispatch that re-renders, so the panel reads the fresh value. */
++  const objectSnapshotRef = useRef<Map<string, ObjectSnapshot>>(new Map());
++  /** CS-21-2a: ↑↓ retarget debounce (150 ms) while a panel is open. */
++  const retargetTimerRef = useRef<number | null>(null);
++  useEffect(
++    () => () => {
++      if (retargetTimerRef.current !== null) window.clearTimeout(retargetTimerRef.current);
++    },
++    [],
++  );
+   /** Bumped on every successful connect so Reconnect resubscribes even when
+    *  dedupe kept the same liveId (the effect below is keyed on liveId). */
+   const [watchEpoch, setWatchEpoch] = useState(0);
+@@ -2344,6 +2363,63 @@ export default function App() {
+     [liveActivity, pinned, dispatchShell],
+   );
+ 
++  /** CS-21-2a (design §21-2a): generic object → an `inspector` activity in the
++   *  right zone with target `obj/<gvrKey>@<name>` (pods keep `pod/<name>` +
++   *  InspectorView). `namespace` null (cluster-scoped) ⇒ `"*"` (ui-shell
++   *  §13.9). The overview snapshot is stored under the tab's dedupeKey before
++   *  the dispatch so the panel reads it on first render. `focus=false` (click /
++   *  Enter / retarget) keeps DOM focus on the grid; `focus=true` (`d`) moves
++   *  focus into the panel. NOTE: opened directly (not via the registry) — the
++   *  additive `gvr?` arg on `resource.openInspector`/`resource.editYaml` needs
++   *  the planner `[red]` kickoff (tasks.md "Gap đã biết"); see escalation. */
++  const openObjectInspector = useCallback(
++    (gvr: string, namespace: string | null, name: string, snapshot: ObjectSnapshot | null, focus: boolean) => {
++      const clusterId = liveActivity?.clusterId ?? pinned?.id;
++      if (clusterId == null) return;
++      const request = {
++        kind: "inspector" as const,
++        clusterId,
++        namespace: namespace ?? ALL_NAMESPACES,
++        target: objectInspectorTarget(gvr, name),
++        zone: "right" as const,
++      };
++      if (snapshot !== null) objectSnapshotRef.current.set(dedupeKey(request), snapshot);
++      dispatchShell({ type: "open", request });
++      if (focus) {
++        setInspectorFocus((prev) => ({ key: dedupeKey(request), token: (prev?.token ?? 0) + 1 }));
++      }
++    },
++    [liveActivity, pinned, dispatchShell],
++  );
++
++  /** CS-21-2a: generic object → a `yaml` activity in the MAIN zone (target
++   *  `obj/<gvrKey>@<name>`). Same R4 dirty-guard as the pod `openYaml`. */
++  const openObjectYaml = useCallback(
++    (gvr: string, namespace: string | null, name: string) => {
++      const clusterId = liveActivity?.clusterId ?? pinned?.id;
++      if (clusterId == null) return;
++      const request = {
++        kind: "yaml" as const,
++        clusterId,
++        namespace: namespace ?? ALL_NAMESPACES,
++        target: objectInspectorTarget(gvr, name),
++        zone: "main" as const,
++      };
++      const current = activeOf(shellRef.current, "main");
++      if (
++        current !== null &&
++        current.kind === "yaml" &&
++        yamlDirtyRef.current.get(current.id) === true &&
++        dedupeKey(current) !== dedupeKey(request)
++      ) {
++        setDiscardConfirm({ id: current.id, action: () => dispatchShell({ type: "open", request }) });
++        return;
++      }
++      dispatchShell({ type: "open", request });
++    },
++    [liveActivity, pinned, dispatchShell],
++  );
++
+   /** CS-08a row actions (UXR-5) — CS-16a: dispatched through the registry
+    *  with source `menu` (same handlers as the view keys; behavior unchanged).
+    *  CS-10b-2 adds `shell`, CS-11-2 adds `portForward`, CS-09-2 adds `yaml`
+@@ -3147,11 +3223,19 @@ export default function App() {
+     if (activity.kind === "yaml") {
+       const podName = podOfInspectorTarget(activity.target);
+       const locked = tabBadge(activity, windowClusterId).stale ? staleLabel(activity, windowClusterId) : null;
++      // CS-21-2a: a generic `obj/<gvr>@<name>` target resolves through
++      // objectRefOf; pods keep the podManifestRef path (objectRefOf is null
++      // for `pod/...`). Normalize namespace to string|null for the editor.
++      const objYamlRef = objectRefOf(activity);
++      const yamlTarget =
++        objYamlRef !== null
++          ? { ...objYamlRef, namespace: objYamlRef.namespace ?? null }
++          : podManifestRef(activity.namespace, podName ?? activity.target);
+       return (
+         <ManifestEditor
+           key={activity.id}
+           clusterId={activity.clusterId}
+-          target={podManifestRef(activity.namespace, podName ?? activity.target)}
++          target={yamlTarget}
+           locked={locked}
+           onDirtyChange={(dirty) => handleYamlDirty(activity.id, dirty)}
+           onClose={() => onTabClose(activity.id)}
+@@ -3196,6 +3280,66 @@ export default function App() {
+     // re-describes (design.md §"App wiring" 3). `focusToken` is set only for
+     // the tab `d` last targeted; `Enter` leaves DOM focus on the grid.
+     if (activity.kind === "inspector") {
++      // CS-21-2a: a generic `obj/<gvr>@<name>` target renders ObjectInspector
++      // (manifest + overview snapshot); pods keep `pod/<name>` + InspectorView.
++      const objRefRaw = objectRefOf(activity);
++      if (objRefRaw !== null) {
++        // Normalize namespace to string|null (bindings.ResourceRef permits
++        // undefined; the manifest/mutation ref types require string|null).
++        const objRef = { ...objRefRaw, namespace: objRefRaw.namespace ?? null };
++        const snapshot = objectSnapshotRef.current.get(dedupeKey(activity)) ?? null;
++        const gvr = parseObjectTarget(activity.target)?.gvr ?? "";
++        const { namespace: objNs, name: objName } = objRef;
++        // Toolbar (ui-ux §5.1): Open YAML · Copy name · Delete… (namespaced
++        // kinds only; cluster-scoped has no Delete — Q-delete-cs).
++        // ResourceActions renders nothing when the kind has no actions.
++        const objActions = (
++          <>
++            <button
++              type="button"
++              data-testid="object-inspector-yaml"
++              aria-label="Open YAML"
++              title="Open YAML (y)"
++              onClick={() => openObjectYaml(gvr, objNs, objName)}
++              className="rounded border border-border px-1.5 py-0.5 text-xs text-muted hover:text-fg"
++            >
++              YAML
++            </button>
++            <button
++              type="button"
++              data-testid="object-inspector-copy"
++              aria-label="Copy name"
++              title="Copy name"
++              onClick={() => void copyText(objName).catch(() => undefined)}
++              className="rounded border border-border px-1.5 py-0.5 text-xs text-muted hover:text-fg"
++            >
++              Copy
++            </button>
++            {pinned !== null && objNs !== null ? (
++              <ResourceActions
++                clusterId={pinned.id}
++                target={objRef}
++                onAction={(kind) => {
++                  registry.dispatch(
++                    { id: `resource.${kind}`, args: { gvr, namespace: objNs, name: objName }, source: "menu" },
++                    whenContextOf(document.activeElement),
++                  );
++                }}
++              />
++            ) : null}
++          </>
++        );
++        return (
++          <ObjectInspector
++            key={activity.id}
++            activity={activity}
++            snapshot={snapshot}
++            loadManifest={(cid, t) => viewManifest(cid, { ...t, namespace: t.namespace ?? null })}
++            actions={objActions}
++            onClose={() => onTabClose(activity.id)}
++          />
++        );
++      }
+       const focusToken =
+         inspectorFocus !== null && inspectorFocus.key === dedupeKey(activity)
+           ? inspectorFocus.token
+@@ -3282,7 +3426,62 @@ export default function App() {
+               );
+             }
+           : undefined;
+-      return <ResourceTable key={activity.id} activity={activity} select={select} rowActions={rowActions} />;
++      // CS-21-2a (design §21-2a "Wiring"): a row action opens the generic
++      // inspector / YAML for that object. Pods keep `pod/<name>` +
++      // InspectorView; other kinds use `obj/<gvr>@<name>` + ObjectInspector.
++      // The overview snapshot (columns + row) rides the additive 3rd arg of
++      // onRowAction — columns cannot cross the frozen (action, row) boundary
++      // otherwise (see escalation; planner kickoff to ratify).
++      const onRowAction = (action: RowAction, row: TableRow, snap?: { columns: readonly TableColumn[] }): void => {
++        if (resTarget === null) return;
++        const gvr = resTarget.gvrKey;
++        const ns = row.namespace;
++        if (gvr === "v1/pods") {
++          if (action === "yaml") openYaml({ namespace: ns ?? "", name: row.name });
++          else if (action === "inspect" || action === "describe") {
++            openInspector({ namespace: ns ?? "", name: row.name }, action === "describe");
++          }
++          return;
++        }
++        if (action === "yaml") {
++          openObjectYaml(gvr, ns, row.name);
++          return;
++        }
++        if (action === "inspect" || action === "describe") {
++          const kindLabel = navKindIndex?.byKey.get(gvr)?.label ?? gvr.split("/").pop() ?? gvr;
++          const snapshot = snap ? { kindLabel, columns: snap.columns, row } : null;
++          openObjectInspector(gvr, ns, row.name, snapshot, action === "describe");
++        }
++      };
++      // CS-21-2a: ↑↓ moves selection; while an inspector panel is open in the
++      // right zone, retarget it to the selected row after a 150 ms debounce
++      // (design §21-2a "Tương tác hàng"). Retarget reloads manifest only (no
++      // overview snapshot — like a reloaded tab).
++      const onSelectionChange = (row: TableRow | null): void => {
++        if (retargetTimerRef.current !== null) window.clearTimeout(retargetTimerRef.current);
++        retargetTimerRef.current = null;
++        if (row === null || resTarget === null) return;
++        const panel = activeOf(shellRef.current, "right");
++        if (panel === null || panel.kind !== "inspector") return;
++        const gvr = resTarget.gvrKey;
++        const ns = row.namespace;
++        const name = row.name;
++        retargetTimerRef.current = window.setTimeout(() => {
++          retargetTimerRef.current = null;
++          if (gvr === "v1/pods") openInspector({ namespace: ns ?? "", name }, false);
++          else openObjectInspector(gvr, ns, name, null, false);
++        }, 150);
++      };
++      return (
++        <ResourceTable
++          key={activity.id}
++          activity={activity}
++          select={select}
++          rowActions={rowActions}
++          onRowAction={onRowAction}
++          onSelectionChange={onSelectionChange}
++        />
++      );
+     }
+     if (activity.kind === "workloads" && activity.clusterId === windowClusterId) {
+       return (

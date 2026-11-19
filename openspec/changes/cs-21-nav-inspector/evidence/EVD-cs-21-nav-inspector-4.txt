@@ -1,0 +1,62 @@
+EVD-cs-21-nav-inspector-4 — CS-21-1 gates: just check + just guard + web build
+Branch: ai/cc/cs-21-nav-inspector · Worktree: cs-21 · Date: 2026-11-16
+Code under test: df09e85 [green] (5 files: nav/tree.ts, nav/navState.ts,
+shell/Sidebar.tsx, App.tsx wiring 1–6, ResourceTable.tsx header layout).
+Base: ai/cc/p1-integration.
+
+=== A. just check (gen-types + fmt + clippy -D warnings + nextest + cargo-deny) ===
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo nextest run --workspace --locked
+     Summary [  15.271s] 815 tests run: 815 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+JUST_CHECK_EXIT=0
+(gen-types regenerated ui/src/lib/bindings.ts byte-identical to HEAD — git
+diff 0 lines, only a CRLF/LF stat-cache phantom cleared by re-staging the
+identical content; no contract drift, bindings.ts NOT committed, per slice
+FORBIDDEN list. nextest summary re-captured after the full check run; all
+815 Rust tests pass, unchanged from 21-0 — this slice touches no Rust.)
+
+=== B. BASE_REF=ai/cc/p1-integration just guard ===
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/cc/cs-21-nav-inspector base=ai/cc/p1-integration changed=42 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+GUARD_EXIT=0
+(Run twice, both green: before the [green] commit changed=41, after it
+changed=42 — the delta is this evidence file entering the working tree.
+No test file modified by this slice; test-integrity OK. Zone A untouched.)
+
+=== C. Web demo build — pnpm -C ui build ===
+vite v7.3.7 building client environment for production...
+✓ 150 modules transformed.
+dist/index.html                   0.40 kB │ gzip:   0.27 kB
+dist/assets/index-ClyrAkLW.css   32.78 kB │ gzip:   7.25 kB
+dist/assets/index-DIp-sB-9.js   951.48 kB │ gzip: 269.16 kB
+(!) Some chunks are larger than 500 kB after minification. (pre-existing)
+✓ built in 2.53s
+BUILD_EXIT=0
+
+=== D. Web demo visual review (task 21-1.6) — manual check needed ===
+`pnpm -C ui preview --port 4173 --strictPort` was started in the background
+to serve the built fixture-mode app for maintainer review. Automated smoke
+verification of the served page was attempted twice and both attempts were
+denied by the agent tool permission layer (curl → permission.rejected;
+reading the background shell log outside the workspace → external_directory
+denied). Per the 2-attempt rule: MANUAL CHECK NEEDED, move on.
+An agent cannot perform the human visual review anyway (DECISIONS #32 /
+design.md Evidence plan: maintainer duyệt bằng mắt). MANUAL CHECK NEEDED:
+maintainer to open http://localhost:4173/ (or run `pnpm -C ui preview`),
+connect the demo cluster, and confirm: sidebar groups/items per ui-ux.md §2
+(Cluster/Workloads/Config/Network/Storage/Access Control/Custom Resources),
+collapse rail + toggle button, keyboard navigation, active-item highlight
+following the open tab, titlebar cleanup per ui-ux.md §3, ResourceTable
+header (kind title + count adjacent). Known gap pending planner decision:
+sidebar shows base MOCK_DISCOVERY kinds, not the demo superset (EVD-3 §D);
+Ctrl+B command pending planner kickoff (EVD-3 §E). Not a code blocker;
+21-1 merge is gated on this review per tasks.md.
+
+=== E. just it ===
+Not required for 21-1 (pure UI Zone C; tasks.md mandates it only for 21-2b).

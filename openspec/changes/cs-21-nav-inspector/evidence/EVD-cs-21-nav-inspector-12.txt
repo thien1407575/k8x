@@ -1,0 +1,88 @@
+EVD-cs-21-nav-inspector-12 — 21-2c.2 kickoff: red 54/64 -> green (measured)
+Worktree: cs-21, branch ai/oc/cs-21-2c-object-panel. Date: 2026-11-16.
+Implementer: opencode/qwen4-max-preview. Scope: slice 21-2c ONLY (object panel
+body: Overview/Metadata + JSON + Events, rulings OQ-a..h của Opus, tasks.md
+dòng 286-295). Commit [green]: de9f169 (parent f2ddc34 = rulings; red tests ở
+87e3236 của planner). NO test file touched — git diff của de9f169 chỉ gồm đúng
+7 allowed files: App.tsx, ObjectInspector.tsx, object/ObjectBody.tsx,
+object/ObjectEvents.tsx, lib/api.ts (2 wrapper + nhánh mock), lib/inspect/
+objectView.ts, NEW lib/mock/demoObject.ts (OQ-c "yes"). demo.ts đóng băng
+KHÔNG sửa; bindings.ts KHÔNG sửa/commit.
+
+== A. RED baseline (đo tại 87e3236 trước khi sửa, worktree sạch f2ddc34) ==
+Command: pnpm -C ui exec vitest run src/lib/inspect/objectView.test.ts \
+  src/lib/api.objectView.test.ts src/components/inspector/object/ObjectEvents.test.tsx \
+  src/components/inspector/object/ObjectBody.test.tsx \
+  src/components/inspector/ObjectInspector.body.test.tsx
+Result: Tests 54 failed | 10 passed (64) — đúng pin kickoff (tasks.md dòng 269).
+10 xanh sẵn trên stub là các pin tầm thường: loading shown, invalid-target
+alert, loader-not-called, legacy path. 3 file đóng băng đi kèm
+(ObjectInspector.test.tsx 9, object.test.ts 8, demo.test.ts 10) xanh 27/27.
+
+== B. GREEN after de9f169 (đo lại SAU commit, worktree sạch) ==
+Targeted 8 file (5 mới + 3 đóng băng):
+  Test Files 8 passed (8) | Tests 91 passed (91)
+  objectView 19/19 · api.objectView 13/13 · ObjectEvents 13/13 ·
+  ObjectBody 15/15 · ObjectInspector.body 4/4 · ObjectInspector 9/9 ·
+  object 8/8 · demo 10/10.
+Full suite: pnpm -C ui exec vitest run
+  → Test Files 195 passed (195) | Tests 1717 passed (1717)
+  (1653 trước kickoff + 64 test mới = 1717; hết đúng 54 đỏ; KHÔNG test cũ
+  nào đỏ — kể cả ObjectInspector.test.tsx legacy YAML, demo.test.ts đóng băng).
+tsc --noEmit exit 0; eslint exit 0 (trong just ui-check, xem EVD-13).
+
+== C. What was implemented (rulings OQ-a..h, kickoff 87e3236/f2ddc34) ==
+OQ-c (option 2) — NEW ui/src/lib/mock/demoObject.ts: dựng ObjectView JSON từ
+  các builder *_DOCS per-group ĐÃ export sẵn (CORE_DOCS, APPS_DOCS, …) +
+  hàng demoTable ⇒ JSON khớp manifest YAML demo; compact (không newline);
+  Secret dùng SECRET_MASK (<masked>) + masked:true; demo.ts giữ đóng băng,
+  KHÔNG YAML parser, KHÔNG dependency.
+OQ-d — api.ts: mock mode KHÔNG có VITE_K8X_DEMO đúng "1"/"true" ⇒ reject
+  {kind:"invalid", message:"Object details need the k8x desktop app."}
+  (OBJECT_VIEW_NEEDS_DESKTOP, mirrors MANIFEST_NEEDS_DESKTOP); cờ không đổi
+  isMockMode(), build Tauri vẫn IPC thật.
+OQ-e — unknown demo ref ⇒ {kind:"k8s", code:404, reason:"NotFound"} (mirrors
+  viewManifest/podEvents); events lấy kind từ demoDiscovery() theo gvrKey
+  (luật OQ1 21-2b: không bao giờ từ caller), structuredClone(demoEvents(…))
+  deep-copy; Tauri path unwrap(commands.resourceObjectView/Events), IpcError
+  reject as-is.
+objectView.ts — parseObjectView: truncated thắng trước (json==="" ⇒ tooLarge);
+  JSON.parse + JSON.stringify(doc,null,2) đều trong try/catch ⇒ invalid khi
+  throw; bắt buộc doc object + metadata object + name string; Object.entries
+  cho labels/annotations (an toàn __proto__); mọi chuỗi qua sanitizeLogText
+  (bidi/control → U+FFFD); cap: chip 128 (CHIP_MAX), name/namespace/finalizers
+  253, timestamp 64. capObjectEvents: cap 200 (OBJECT_EVENTS_MAX) + truncated.
+ObjectEvents.tsx — load keyed by VALUE (JSON.stringify của [clusterId, group,
+  version, resource, namespace, name]) + deps primitive + loadRef ⇒ inline
+  loader không reload; runRef per-run guard + cleanup bump (StrictMode-safe;
+  A→B→A = 3 loads, kết quả sau unmount bị loại bỏ, không console.error); retarget
+  clear ngay trong render (state.key !== key ⇒ loading); giữ thứ tự server,
+  "Warning:" prefix (isWarningEvent), displayText(null) → "—", "No events
+  found.", cap notice "Showing latest 200 events.", error alert TEXT TĨNH +
+  Retry (không bao giờ echo server text).
+ObjectBody.tsx — thứ tự Overview(Metadata)/JSON/Events; labels 3 đầu + "+N
+  more"; bỏ hàng Namespace khi cluster-scoped; hàng Deleted khi deletedAt;
+  render TEXT-ONLY (bỏ title tooltip: React không escape < > trong attribute
+  value — pin đóng băng `innerHTML not.toContain("<img")` bắt đúng chỗ này,
+  có comment trong file); masked note; tooLarge notice (/too large/i + /YAML/,
+  không JSON, events VẪN load); invalid alert; error alert + Retry chỉ reload
+  view; events lỗi không ẩn object; A→B→A guard + retarget hiện loading đồng
+  bộ, không bao giờ data A dưới header B.
+ObjectInspector.tsx — BOTH loadObject+loadEvents ⇒ nhánh ObjectBody, effect
+  manifest legacy bị gate (useObjectBody) ⇒ loadManifest không bao giờ gọi ở
+  nhánh mới; thiếu 1 trong 2 ⇒ legacy YAML nguyên vẹn (OQ-b KEEP fallback;
+  ObjectInspector.test.tsx đóng băng vẫn 9/9). Import type ObjectView/
+  ResourceEvents từ lib/api (alias _Serialize) thay vì union bindings —
+  sửa lỗi tsc TS2322 duy nhất gặp trong lúc làm.
+OQ-a + A1 — App.tsx: truyền loadObject={resourceObjectView}
+  loadEvents={resourceObjectEvents}; prune objectSnapshotRef.delete(dedupeKey)
+  ở retargetInspector (lúc timer 150 ms nổ, trước open lại) VÀ ở onTabClose
+  (kind inspector, trước dispatchShell close) ⇒ click A, ↓B, ↑A không bao giờ
+  hiện overview cũ của A. KHÔNG App-level test (OQ-a: review-by-reading).
+OQ-f/h — scope đúng mặt pinned: Overview/Metadata, JSON, Events, too-large,
+  errors. Kind sections/Controlled By/Annotations+Finalizers rows/CRD tree/
+  ownerReferences+uid ⇒ 21-2d (planner kickoff sau merge).
+
+== D. Gates / build / manual ==
+Xem EVD-cs-21-nav-inspector-13.txt (check/guard/ui-check/build + manual check).
+Không Zone A, không dependency mới, không unsafe, không sửa test, không push.

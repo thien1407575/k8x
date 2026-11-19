@@ -459,7 +459,7 @@ fn preview(value: &str) -> String {
 /// start/end alphanumeric. Rejects empty labels (`web..0`), path characters
 /// and traversal (`../secrets`). Same shape as `exec::validate_subdomain`
 /// (private there; helpers stay same-file — tasks.md).
-fn validate_subdomain(field: &str, value: &str, max_len: usize) -> Result<(), K8xError> {
+pub(crate) fn validate_subdomain(field: &str, value: &str, max_len: usize) -> Result<(), K8xError> {
     let bytes = value.as_bytes();
     let valid = !bytes.is_empty()
         && bytes.len() <= max_len
@@ -481,4 +481,341 @@ fn validate_subdomain(field: &str, value: &str, max_len: usize) -> Result<(), K8
          (a-z, 0-9, '-', '.', start/end alphanumeric, max {max_len} chars)",
         preview(value)
     )))
+}
+
+// ---------------------------------------------------------------------------
+// CS-25-1 — Service port-forward resolution (Zone B).
+// Contract: `openspec/changes/cs-25-service-port-forward/design.md` §1-§2,
+// pinned by `crates/k8x-kube/tests/service_port_forward*.rs`.
+// STUBS: the planner committed signatures only; the implementer fills bodies.
+// ---------------------------------------------------------------------------
+
+use k8s_openapi::api::core::v1::Service;
+use k8s_openapi::api::discovery::v1::EndpointSlice;
+use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
+use kube::api::ListParams;
+
+use crate::port_forward_session::ServicePortForwardRequest;
+
+/// Cap on the Service GET body.
+pub const SERVICE_BODY_CAP: usize = 1024 * 1024;
+/// Cap on each capped LIST body (EndpointSlices, pods by selector).
+pub const SERVICE_LIST_BODY_CAP: usize = 4 * 1024 * 1024;
+/// `limit` sent on the EndpointSlice and pod lists (bounded candidate set).
+pub const SERVICE_LIST_LIMIT: u32 = 500;
+
+/// Pod + pod port a Service port resolves to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedTarget {
+    pub pod: String,
+    pub pod_port: u16,
+}
+
+/// Why a Service cannot be forwarded at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotForwardableReason {
+    ExternalName,
+    NoSelector,
+}
+
+/// Pure-resolution failure. Mapped to wire errors by [`ServiceForwardError::to_k8x_error`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceForwardError {
+    NotForwardable(NotForwardableReason),
+    /// `service_port` is not in `spec.ports`.
+    PortNotDeclared,
+    /// Declared, but the protocol is not TCP (`protocol` = e.g. `UDP`, `SCTP`).
+    NotTcp {
+        protocol: String,
+    },
+    NoReadyEndpoints,
+}
+
+impl ServiceForwardError {
+    /// Wire mapping (all `K8xError::IpcValidation`, exact texts pinned by tests).
+    #[must_use]
+    pub fn to_k8x_error(&self, service_port: u16) -> K8xError {
+        let text = match self {
+            ServiceForwardError::NotForwardable(NotForwardableReason::ExternalName) => {
+                "ExternalName services cannot be port-forwarded".to_owned()
+            }
+            ServiceForwardError::NotForwardable(NotForwardableReason::NoSelector) => {
+                "Service has no selector, so there are no pods to forward to".to_owned()
+            }
+            ServiceForwardError::PortNotDeclared => {
+                format!("Port {service_port} is not declared on this Service")
+            }
+            ServiceForwardError::NotTcp { protocol } => {
+                // Token-only (review CS-25-1 LOW): never echo an unknown
+                // server-supplied protocol string.
+                let shown = match protocol.as_str() {
+                    "UDP" => "UDP",
+                    "SCTP" => "SCTP",
+                    _ => "not TCP",
+                };
+                format!("Port {service_port} is {shown}; only TCP can be forwarded")
+            }
+            ServiceForwardError::NoReadyEndpoints => "No ready endpoints".to_owned(),
+        };
+        K8xError::IpcValidation(text)
+    }
+}
+
+/// Pure target choice (design §2 rules 1-3). No I/O.
+///
+/// # Errors
+/// [`ServiceForwardError`].
+pub fn pick_target(
+    svc: &Service,
+    slices: &[EndpointSlice],
+    pods: &[Pod],
+    service_port: u16,
+) -> Result<ResolvedTarget, ServiceForwardError> {
+    // Rule 1: the Service gate (order is pinned).
+    let spec = svc.spec.as_ref();
+    if spec.and_then(|s| s.type_.as_deref()) == Some("ExternalName") {
+        return Err(ServiceForwardError::NotForwardable(
+            NotForwardableReason::ExternalName,
+        ));
+    }
+    let selector = spec
+        .and_then(|s| s.selector.as_ref())
+        .filter(|sel| !sel.is_empty())
+        .ok_or(ServiceForwardError::NotForwardable(
+            NotForwardableReason::NoSelector,
+        ))?;
+    let port = spec
+        .and_then(|s| s.ports.as_ref())
+        .and_then(|ports| ports.iter().find(|p| p.port == i32::from(service_port)))
+        .ok_or(ServiceForwardError::PortNotDeclared)?;
+    if let Some(protocol) = port.protocol.as_deref()
+        && protocol != "TCP"
+    {
+        return Err(ServiceForwardError::NotTcp {
+            protocol: protocol.to_owned(),
+        });
+    }
+
+    // Rule 2: ready EndpointSlice endpoints.
+    if let Some(found) = pick_from_slices(svc, slices, port.name.as_deref().unwrap_or_default()) {
+        return Ok(found);
+    }
+    // Rule 3: selector fallback.
+    pick_from_pods(pods, selector, port, service_port).ok_or(ServiceForwardError::NoReadyEndpoints)
+}
+
+fn pick_from_slices(svc: &Service, slices: &[EndpointSlice], port_name: &str) -> Option<ResolvedTarget> {
+    let svc_name = svc.metadata.name.as_deref();
+    let svc_ns = svc.metadata.namespace.as_deref();
+    let mut best: Option<ResolvedTarget> = None;
+    for slice in slices {
+        let labelled = slice
+            .metadata
+            .labels
+            .as_ref()
+            .and_then(|l| l.get("kubernetes.io/service-name"))
+            .map(String::as_str);
+        if labelled.is_none() || labelled != svc_name {
+            continue;
+        }
+        let Some(pod_port) = slice
+            .ports
+            .iter()
+            .flatten()
+            .find(|p| p.name.as_deref().unwrap_or_default() == port_name)
+            .and_then(|p| p.port)
+            .and_then(|p| u16::try_from(p).ok())
+            .filter(|p| *p != 0)
+        else {
+            continue;
+        };
+        for endpoint in slice.endpoints.iter().flatten() {
+            if endpoint.conditions.as_ref().and_then(|c| c.ready) == Some(false) {
+                continue;
+            }
+            let Some(target_ref) = endpoint.target_ref.as_ref() else {
+                continue;
+            };
+            let Some(name) = target_ref.name.as_deref() else {
+                continue;
+            };
+            if target_ref.kind.as_deref() != Some("Pod")
+                || target_ref
+                    .namespace
+                    .as_deref()
+                    .is_some_and(|ns| Some(ns) != svc_ns)
+                || validate_subdomain("pod", name, MAX_POD_NAME_LEN).is_err()
+            {
+                continue;
+            }
+            if best.as_ref().is_none_or(|b| name < b.pod.as_str()) {
+                best = Some(ResolvedTarget {
+                    pod: name.to_owned(),
+                    pod_port,
+                });
+            }
+        }
+    }
+    best
+}
+
+fn pick_from_pods(
+    pods: &[Pod],
+    selector: &std::collections::BTreeMap<String, String>,
+    port: &k8s_openapi::api::core::v1::ServicePort,
+    service_port: u16,
+) -> Option<ResolvedTarget> {
+    let mut best: Option<ResolvedTarget> = None;
+    for pod in pods {
+        let Some(name) = pod.metadata.name.as_deref() else {
+            continue;
+        };
+        if pod.metadata.deletion_timestamp.is_some()
+            || validate_subdomain("pod", name, MAX_POD_NAME_LEN).is_err()
+            || best.as_ref().is_some_and(|b| name >= b.pod.as_str())
+        {
+            continue;
+        }
+        let status = pod.status.as_ref();
+        let ready = status
+            .and_then(|s| s.conditions.as_ref())
+            .is_some_and(|cs| cs.iter().any(|c| c.type_ == "Ready" && c.status == "True"));
+        if status.and_then(|s| s.phase.as_deref()) != Some("Running") || !ready {
+            continue;
+        }
+        let labels = pod.metadata.labels.as_ref();
+        if !selector
+            .iter()
+            .all(|(k, v)| labels.and_then(|l| l.get(k)) == Some(v))
+        {
+            continue;
+        }
+        let pod_port = match port.target_port.as_ref() {
+            None => Some(service_port),
+            Some(IntOrString::Int(n)) => u16::try_from(*n).ok().filter(|p| *p != 0),
+            Some(IntOrString::String(named)) => pod
+                .spec
+                .iter()
+                .flat_map(|s| s.containers.iter())
+                .flat_map(|c| c.ports.iter().flatten())
+                .find(|p| p.name.as_deref() == Some(named.as_str()))
+                .and_then(|p| u16::try_from(p.container_port).ok())
+                .filter(|p| *p != 0),
+        };
+        if let Some(pod_port) = pod_port {
+            best = Some(ResolvedTarget {
+                pod: name.to_owned(),
+                pod_port,
+            });
+        }
+    }
+    best
+}
+
+/// Narrow list wrapper: only `items` is read (capped body already in memory).
+#[derive(serde::Deserialize)]
+struct WireItems<T> {
+    #[serde(default = "Vec::new")]
+    items: Vec<T>,
+}
+
+/// Capped list GET + narrow decode; `None` on any failure (callers fall back).
+async fn list_capped<T: serde::de::DeserializeOwned>(
+    client: &kube::Client,
+    path: &str,
+    params: &ListParams,
+) -> Option<Vec<T>> {
+    let body = fetch_capped(client, path, CappedGet::List(params), None, SERVICE_LIST_BODY_CAP)
+        .await
+        .ok()?;
+    serde_json::from_slice::<WireItems<T>>(&body)
+        .ok()
+        .map(|w| w.items)
+}
+
+fn service_read_error(hint: &str) -> K8xError {
+    K8xError::K8s {
+        code: K8sErrorCode::Unknown,
+        reason: "invalid response".to_owned(),
+        hint: hint.to_owned(),
+    }
+}
+
+/// Capped GETs (Service, EndpointSlices, selector pods) + [`pick_target`].
+///
+/// # Errors
+/// Mapped, static [`K8xError`]s only.
+pub async fn resolve_service_target(
+    client: &kube::Client,
+    req: &ServicePortForwardRequest,
+) -> Result<ResolvedTarget, K8xError> {
+    // Names are re-validated before any request path is built (kube-core does
+    // not percent-encode path segments).
+    req.validate()?;
+    let ns = req.namespace.as_str();
+    let run = async {
+        let path = format!("/api/v1/namespaces/{ns}/services");
+        let body = fetch_capped(
+            client,
+            &path,
+            CappedGet::Get(&req.service),
+            None,
+            SERVICE_BODY_CAP,
+        )
+        .await
+        .map_err(|err| match err {
+            FetchError::Kube(err) => crate::error::map_kube_error(&err, "get", "services", Some(ns)),
+            FetchError::TooLarge => {
+                crate::discovery::response_too_large("service description", SERVICE_BODY_CAP)
+            }
+            FetchError::Read => {
+                service_read_error("the Service could not be read — check cluster connectivity, then retry")
+            }
+        })?;
+        let svc: Service = serde_json::from_slice(&body).map_err(|_| {
+            service_read_error(
+                "the API server returned an unreadable Service — retry; if it persists, check the server version",
+            )
+        })?;
+        // Gate first: Service-level refusals need no list requests.
+        match pick_target(&svc, &[], &[], req.service_port) {
+            Err(ServiceForwardError::NoReadyEndpoints) => {}
+            Err(err) => return Err(err.to_k8x_error(req.service_port)),
+            Ok(found) => return Ok(found),
+        }
+        let slice_params = ListParams::default()
+            .labels(&format!("kubernetes.io/service-name={}", req.service))
+            .limit(SERVICE_LIST_LIMIT);
+        let slice_path = format!("/apis/discovery.k8s.io/v1/namespaces/{ns}/endpointslices");
+        let slices: Vec<EndpointSlice> = list_capped(client, &slice_path, &slice_params)
+            .await
+            .unwrap_or_default();
+        match pick_target(&svc, &slices, &[], req.service_port) {
+            Err(ServiceForwardError::NoReadyEndpoints) => {}
+            Err(err) => return Err(err.to_k8x_error(req.service_port)),
+            Ok(found) => return Ok(found),
+        }
+        // Selector fallback (design rule 3).
+        let mut pairs: Vec<(&String, &String)> = svc
+            .spec
+            .as_ref()
+            .and_then(|s| s.selector.as_ref())
+            .map(|sel| sel.iter().collect())
+            .unwrap_or_default();
+        pairs.sort();
+        let selector = pairs
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let pod_params = ListParams::default().labels(&selector).limit(SERVICE_LIST_LIMIT);
+        let pod_path = format!("/api/v1/namespaces/{ns}/pods");
+        let pods: Vec<Pod> = list_capped(client, &pod_path, &pod_params)
+            .await
+            .unwrap_or_default();
+        pick_target(&svc, &slices, &pods, req.service_port).map_err(|err| err.to_k8x_error(req.service_port))
+    };
+    tokio::time::timeout(PORT_FORWARD_PREFLIGHT_TIMEOUT, run)
+        .await
+        .map_err(|_| timeout_error("service port-forward resolution"))?
 }

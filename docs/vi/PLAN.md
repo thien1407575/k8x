@@ -437,6 +437,8 @@ Xem mục 8.
 | **P4 — Hardening** (4–6 tuần) | Hiệu năng cluster lớn (10k+ resource), reconnect/offline, i18n, accessibility, auto-update ký, telemetry opt-in, security review, docs, beta | Beta công khai |
 | **P5 — GA** | **Plugin ecosystem L3: host API iframe/WASM, capability grant UI, registry OCI + Artifact Hub, signing**, GitOps read (Argo/Flux), policy insights (OPA/Kyverno), cost (OpenCost), drift detection, team features (tuỳ chọn) | GA |
 
+> **Thứ tự P2 đã chốt 2026-11-16 (DECISIONS #42):** đóng P1 (CS-21, CS-13 Monaco, delete cluster-scoped, CS-H2, M2) → P2-1 workload ops → P2-2 metrics → P2-3 Terminal ⇄ UI → P2-4 layout → P2-5 Helm/topology/multi-doc YAML; CS-19/20 (MCP) hoãn đến sau P2-2 — chi tiết ở [`TASKS.md`](./TASKS.md) mục "P2 — thứ tự đã chốt".
+
 ### 6.1 Chi tiết MVP (P1)
 
 - **Cluster**: thêm/xoá/sửa cluster, context switcher, health/version, proxy/cert config.

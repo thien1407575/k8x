@@ -1,0 +1,42 @@
+# EVD-cs-25-service-port-forward-3 — CS-25-3 Kiri k3s e2e (EVD-cs-25-3 per design.md Evidence plan)
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-25-service-port-forward · base HEAD e1c8e31
+# Cluster: Kiri k3s, kubeconfig C:/Users/tutat/AppData/Local/Kiri/kubeconfig (PATH only —
+#          its content is never read or printed; `just it` hands it to the client/kubectl).
+# Test file: crates/k8x-kube/tests/service_port_forward_e2e.rs (new, just-it gated, K8X_E2E=1).
+# Scenarios (tasks.md "25-3 placeholder"):
+#   1. named targetPort: Service 8080 -> container port named "http" (80); HTTP GET via the
+#      bound local port returns 200 (nginx:1.27-alpine); second connection also 200;
+#      info.service/servicePort reported; stop delivers no event.
+#   2. delete the chosen pod -> next handshake 404 -> ended{podNotFound}, forward removed.
+#   3. Running but not-Ready pod (failing readiness probe) -> exactly "No ready endpoints".
+# Start flow mirrors k8x-app service_port_forward_start: validate -> resolve_service_target
+# -> PortForwardTarget::new -> PortForwardManager::start_service (CS-11 machinery unchanged).
+# Note: 25-3 is evidence-only (allowed files = this test + evidence/**); there is no
+#       production code to implement, hence no [red] phase — the tests exercise the 25-1
+#       implementation already merged green (5ba2610, 5b456c5, window-binding fix 326acf6).
+#       First Kiri run below is the acceptance run; all 3 passed on the first attempt.
+
+$ just kubeconfig=C:/Users/tutat/AppData/Local/Kiri/kubeconfig it e2e_kiri_service_port_forward
+KUBECONFIG="C:/Users/tutat/AppData/Local/Kiri/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration e2e_kiri_service_port_forward
+   Compiling k8x-kube v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-25\crates\k8x-kube)
+   Compiling k8x-app v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-25\crates\k8x-app)
+   Compiling k8x-term v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-25\crates\k8x-term)
+   Compiling k8x-core v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-25\crates\k8x-core)
+   Compiling k8x-cli v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-25\crates\k8x-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7m 51s
+────────────
+ Nextest run ID 040ec01a-1813-4ed2-947c-2a1b46ac5777 with nextest profile: integration
+    Starting 3 tests across 89 binaries (1023 tests skipped)
+        PASS [  10.680s] (1/3) k8x-kube::service_port_forward_e2e e2e_kiri_service_port_forward_no_ready_endpoints
+        PASS [  13.769s] (2/3) k8x-kube::service_port_forward_e2e e2e_kiri_service_port_forward_named_target_port_http_200
+        PASS [  14.699s] (3/3) k8x-kube::service_port_forward_e2e e2e_kiri_service_port_forward_pod_deleted_ends_forward
+────────────
+     Summary [  14.702s] 3 tests run: 3 passed, 1023 skipped
+exit=0
+
+# Without K8X_E2E=1 (the `just check` unit lane) the same 3 tests print SKIP and pass —
+# no cluster is touched outside `just it`. Fixture namespaces (k8x-e2e-spf-http/-gone/-nr)
+# are deleted by each test on success (kubectl delete namespace --wait=false).
+# Follow-ups NOT in this slice's allowlist (left open for the planner):
+# - OQ-25-14 Zone B fix (list 403 -> K8s{Forbidden} + RBAC hint) + its Kiri RBAC e2e;
+# - the hostile-protocol "not TCP" unit test follow-up from the 25-1 DONE note.

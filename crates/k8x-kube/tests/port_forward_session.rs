@@ -316,6 +316,8 @@ fn info_and_event_wire_shape() {
         connection_errors: 4,
         bytes_to_pod: 5_000_000_000,
         bytes_from_pod: 7,
+        service: None,
+        service_port: None,
     };
     assert_eq!(
         serde_json::to_value(&info).expect("json"),

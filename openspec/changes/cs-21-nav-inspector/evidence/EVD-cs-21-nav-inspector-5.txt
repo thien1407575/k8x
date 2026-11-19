@@ -1,0 +1,164 @@
+EVD-cs-21-nav-inspector-5 — CS-21-1 continuation run: re-verification + fresh gates
+Branch: ai/cc/cs-21-nav-inspector · Worktree: cs-21 · Date: 2026-11-16
+Context: worktree was CLEAN at 4d9ea6d (previous run delivered the 21-1 code at
+df09e85 [green] + docs at 4d9ea6d, with 2 escalations in EVD-3). Per dispatch
+rule "continue from existing state, do not redo", this run: (1) re-read the
+spec and audited the delivered code against design.md §21-1, (2) re-measured
+the SPEC-OWNER MOCK_DISCOVERY ruling experiment, (3) re-ran every gate fresh.
+No code change was needed; no test, Zone A file or dependency touched.
+
+=== A. Code audit vs design.md §21-1 (read-only) ===
+- tree.ts: GROUP_SLOTS order cluster/workloads/config/network/storage/access
+  + custom (Definitions + crd:<group> nested, non-builtIn only, sorted);
+  only listable served kinds; navRequest never carries a cluster arg
+  (DECISIONS #34), cluster-scoped => no namespace key; activeNavId. OK.
+- navState.ts: in-memory only (Q-persist), all 6 functions, WAI-ARIA navKey. OK.
+- Sidebar.tsx: DOM contract (nav-sidebar / nav-rail / nav-toggle / role=tree /
+  nav-group-<id> / nav-item-<id> / aria-current / roving tabindex). OK.
+- App.tsx wiring 1-6 only: navState useState(initialNavState); discovery effect
+  keyed [pinned?.id] with stale-guard; navTree memo + activeNav + revealItem;
+  onNavOpen dispatches {...navRequest, source:"menu"} via whenContextOf;
+  Sidebar rendered only when pinned !== null (replaces P0 placeholder nav);
+  titlebar cleanup = className only (text-sm/min-w-0/shrink-0/justify-end),
+  no DOM/test-id change (Q-titlebar). Verified in git show df09e85.
+- ResourceTable.tsx: header layout only — resource-count moved next to
+  resource-title, title text-sm -> text-lg; test ids/texts/behavior unchanged
+  (design wiring 6). Verified in git show df09e85.
+
+=== B. Acceptance re-run (fresh, this run) ===
+$ pnpm -C ui exec vitest run src/lib/nav src/components/shell/Sidebar.test.tsx src/App.nav.test.tsx
+ ✓ src/lib/nav/navState.test.ts (9 tests)
+ ✓ src/lib/nav/tree.test.ts (12 tests)
+ ✓ src/components/shell/Sidebar.test.tsx (9 tests)
+ ✓ src/App.nav.test.tsx (4 tests) 496ms
+ Test Files  4 passed (4)
+      Tests  34 passed (34)
+(Red baseline 34/34 at planner commit b4e7e2e — measured in EVD-3 §A; the
+[red] commit already exists, no new [red] commit needed for this slice.)
+
+=== C. SPEC-OWNER ruling experiment — RE-MEASURED this run (Escalation 1) ===
+Ruling: discoverResources() keeps returning a deep copy of MOCK_DISCOVERY;
+APPEND the extra demo resources to MOCK_DISCOVERY in
+ui/src/lib/discovery/fixtures.ts (append-only, keep entries/order); if any
+existing test asserting exact MOCK_DISCOVERY size/content fails -> STOP,
+write escalation note, never edit tests.
+Attempt (2nd measurement; 1st was EVD-3 §D): appended the 11 EXTRA_RESOURCES
+entries verbatim (persistentvolumeclaims, persistentvolumes, serviceaccounts,
+events, daemonsets, cronjobs, storageclasses, roles, rolebindings,
+clusterroles, clusterrolebindings) after the last existing entry.
+$ pnpm -C ui exec vitest run src/lib/discovery/kinds.test.ts \
+    src/lib/commands/goto.test.ts src/lib/commands/palette.goto.test.ts \
+    src/components/palette/CommandPalette.goto.test.tsx \
+    src/lib/mock/demo.test.ts src/lib/api.discovery.test.ts
+ Test Files  4 failed | 2 passed (6)
+      Tests  9 failed | 92 passed (101)
+The 9 failures are OLD tests pinning the exact MOCK_DISCOVERY kind set/order:
+  kinds.test.ts (4): "indexes preferred listable kinds and keeps every
+    listable version by key" (pins toHaveLength(13)), "orders built-in first,
+    then kind, then group", "breaks ties built-in first, then by kind",
+    "matches groups and substrings"
+  goto.test.ts (1): "a bare name lists the common kinds the cluster serves,
+    in order, in the namespace" (comment: "MOCK_DISCOVERY has no daemonsets /
+    cronjobs -> skipped")
+  palette.goto.test.ts (1): "wanted lists follow the query, the scope and
+    discovery"
+  CommandPalette.goto.test.tsx (3): "fans out after the debounce, <= 3 in
+    flight, in kind order, <= 1 per kind", "typing another name never starts
+    a request; Enter opens the hit", "a new -n scope loads that namespace;
+    requests stay <= GOTO_MAX_LISTS per opening"
+demo.test.ts (10) and api.discovery.test.ts (10) stayed GREEN during the attempt.
+These pin files are UNCHANGED since the first measurement (git log: kinds/
+goto/palette tests last touched at b4e7e2e / 04eef41; fixtures.ts at a833c0a).
+=> Ruling stop condition triggered (again). Append REVERTED:
+$ git checkout -- ui/src/lib/discovery/fixtures.ts   (git status clean after)
+No test edited. ESCALATION 1 STANDS — planner decision needed: relax the 9
+pins in a [red] kickoff, or a separate demo-discovery entry point for the
+sidebar, or dedupe in demo.ts. Additional conflict unchanged: frozen
+demoDiscovery() = [...MOCK_DISCOVERY.resources, ...EXTRA_RESOURCES] (demo.ts
+line 99), so appending the same entries to MOCK_DISCOVERY without editing
+demo.ts would DUPLICATE them in the demo superset. All fixes are outside the
+21-1 allowed files. Consequence: demo sidebar shows the base MOCK_DISCOVERY
+kinds; acceptance tests unaffected (they feed their own fixtures).
+
+=== D. Escalation 2 re-confirmed — workbench.toggleSideBar (Ctrl+B) ===
+Fresh checks this run:
+- grep "toggleSideBar" ui/src -> NO match (no planner [red] kickoff happened).
+- ui/src/lib/commands/registry.goto.test.ts:26 pins
+  expect(COMMAND_IDS).toHaveLength(27); registry.test.ts:202 pins the LAST id
+  = "workbench.openSettings". Both are old tests (read-only).
+- registry.ts / keybindings.ts are FORBIDDEN for 21-1 (tasks.md; the 21-2a
+  exception covers only the additive gvr? arg, not new command IDs).
+- proposal.md Q-toggle: "planner commit [red] ở kickoff 21-1 kèm supersede số
+  đếm 27 -> 28" — that kickoff commit does not exist on this branch.
+=> Cannot be implemented by the 21-1 implementer without breaking forbidden
+-file / never-edit-tests rules. ESCALATION 2 STANDS — planner kickoff needed
+(red test + supersede the 27-pin + allow registry/keybindings edits).
+Delivered meanwhile: collapse/expand via the rail toggle BUTTON
+(navState.setCollapsed; covered by Sidebar.test.tsx). The toggle button's
+title already reads "… (Ctrl+B)" as the intended affordance; the keybinding
+itself lands with the planner kickoff. No 21-1 acceptance test requires the
+registry command.
+
+=== E. Full UI suite (fresh, this run) ===
+$ pnpm -C ui exec vitest run
+ Test Files  4 failed | 181 passed (185)
+      Tests  21 failed | 1591 passed (1612)
+The 21 failures are EXACTLY the other-slice committed reds (planner [red]
+table), re-confirmed by a targeted run this run:
+$ pnpm -C ui exec vitest run src/lib/inspect/object.test.ts \
+    src/components/inspector/ObjectInspector.test.tsx \
+    src/components/PodsTable.click.test.tsx src/components/ResourceTable.rowaction.test.tsx
+ ❯ src/lib/inspect/object.test.ts (8 tests | 8 failed)
+ ❯ src/components/PodsTable.click.test.tsx (5 tests | 2 failed)
+ ❯ src/components/ResourceTable.rowaction.test.tsx (4 tests | 2 failed)
+ ❯ src/components/inspector/ObjectInspector.test.tsx (9 tests | 9 failed)
+      Tests  21 failed | 5 passed (26)
+8+9+2+2 = 21 = the full-suite failure count. ZERO old-test failures; every
+App.*.test.tsx green UNEDITED. Same numbers as EVD-3 §C (1591/21).
+$ pnpm -C ui exec tsc --noEmit   -> TSC_EXIT=0
+$ pnpm -C ui exec eslint .       -> ESLINT_EXIT=0
+(`just ui-check` as one command exits nonzero ONLY because its vitest step
+includes the 21 committed other-slice reds; per-step results green, as 21-0.)
+
+=== F. just check (fresh, this run) ===
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to …/ui/src/lib/bindings.ts   (regen identical — git clean)
+cargo fmt --all --check                        (ok)
+cargo clippy --workspace --all-targets --locked -- -D warnings   (ok)
+nextest: Summary [21.605s] 815 tests run: 815 passed (1 leaky), 0 skipped
+cargo deny check: advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+
+=== G. just guard (fresh, this run) ===
+$ BASE_REF=ai/cc/p1-integration just guard
+zone-guard: branch=ai/cc/cs-21-nav-inspector base=ai/cc/p1-integration changed=44 zoneA=0 zoneB=0
+test-integrity: OK
+GUARD_EXIT=0
+(No "manifest dependency" finding — no dependency added; no finding at all.)
+
+=== H. Web demo build + maintainer review ===
+$ pnpm -C ui build
+ ✓ built in 6.75s   (dist/assets/index-DIp-sB-9.js 951.48 kB │ gzip 269.16 kB;
+ chunk-size warning is pre-existing, not an error)
+BUILD_EXIT=0
+`pnpm -C ui preview` + maintainer duyệt bằng mắt = manual check needed
+(agent cannot self-approve; same as EVD-2/EVD-4). NOT merged.
+
+=== I. Integration tests ===
+`just it` not required for 21-1 (pure UI slice; tasks.md reserves it for
+21-2b). Not run.
+
+=== Conclusion ===
+Slice 21-1 code (sidebar tree from discovery, in-memory nav state, App
+wiring, titlebar visual cleanup, ResourceTable header layout) is COMPLETE
+and green: acceptance 34/34, old tests unedited and green, all gates pass.
+Two items remain BLOCKED on planner action (not implementable within the
+21-1 allowed files / never-edit-tests rules):
+  1. Demo-kind richness in the sidebar (MOCK_DISCOVERY append) — ruling stop
+     condition re-measured: 9 old pins fail; reverted; planner decision needed.
+  2. workbench.toggleSideBar Ctrl+B (28th registry id) — planner [red] kickoff
+     + supersede of the 27-pin required; registry/keybindings forbidden here.
+Plus the standing manual step: maintainer web-demo review before merge.
+This run created NO code commit (nothing to change); docs commit carries
+this evidence + the tasks.md status update.

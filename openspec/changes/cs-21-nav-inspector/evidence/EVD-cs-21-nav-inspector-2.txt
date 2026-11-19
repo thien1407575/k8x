@@ -1,0 +1,50 @@
+EVD-cs-21-nav-inspector-2 — CS-21-0 gates: just check + just guard + web build
+Branch: ai/cc/cs-21-nav-inspector · Worktree: cs-21 · Date: 2026-11-16
+Code commit under test: 7cc935f [green] (base ai/cc/p1-integration = 5f71a87)
+
+=== A. just check (gen-types + fmt + clippy -D warnings + nextest + cargo-deny) ===
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 24s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9m 00s
+     Summary [  17.687s] 815 tests run: 815 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+JUST_CHECK_EXIT=0
+(Full log: 6674 lines; clippy compiled all crates with -D warnings, no errors.
+gen-types regenerated ui/src/lib/bindings.ts byte-identical to HEAD — only a
+CRLF/LF working-copy phantom, restored with git checkout; no contract drift,
+bindings.ts NOT committed, per slice FORBIDDEN list.)
+
+=== B. BASE_REF=ai/cc/p1-integration just guard (after [green] commit) ===
+bash scripts/ci/zone-guard.sh ai/cc/p1-integration
+zone-guard: branch=ai/cc/cs-21-nav-inspector base=ai/cc/p1-integration changed=39 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh ai/cc/p1-integration
+test-integrity: OK
+
+=== C. Web demo build — pnpm -C ui build ===
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.40 kB │ gzip:   0.27 kB
+dist/assets/index-C3oz_XDJ.css   31.97 kB │ gzip:   7.15 kB
+dist/assets/index-xdS2KnKN.js   942.22 kB │ gzip: 266.45 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 29.73s
+BUILD_EXIT=0
+
+=== D. Web demo visual review (task 21-0.4) — manual check needed ===
+`pnpm -C ui preview` serves the built fixture-mode app for maintainer review.
+An agent cannot perform the human visual review (DECISIONS #32 / design.md
+Evidence plan: maintainer duyệt bằng mắt). MANUAL CHECK NEEDED: maintainer to
+open the preview, connect the demo cluster, browse the extra kinds/namespaces
+and confirm the data looks obviously fake. Not a code blocker; 21-0 merge is
+gated on this review per tasks.md.
+
+=== E. just it ===
+Not required for 21-0 (no kube touch; tasks.md mandates it only for 21-2b).
