@@ -17,10 +17,25 @@ Check: `cargo nextest run -p k8x-intent` · `cargo nextest run -p k8x-term --tes
 
 ## 30-2 — Zone B, lane **rust**, ~2 h (shell integration + detector wiring + wire) — **blocking G2 incl. `security-reviewer`**
 Allowed: `crates/k8x-term/src/session.rs` (`open_detected`, `DetectOptions`), `crates/k8x-term/src/shell.rs` (integration args/env only), `crates/k8x-term/src/wire.rs` (two variants + DTOs), `crates/k8x-term/src/integration/*` (new: per-shell script constants + private script dir), `crates/k8x-term/Cargo.toml` + root `Cargo.toml` only if Q2 is approved (`getrandom`), `crates/k8x-app/src/terminal.rs` (call `open_detected`; map events), `ui/src/lib/bindings.ts` (via `just gen-types`), `ui/src/lib/terminal/ipc.ts`, `ui/src/lib/terminal/session.ts` (additive cases only: new variants leave the state unchanged).
-Tests: written by the planner after G1 approval: `crates/k8x-term/tests/detect_session.rs` (injection per shell kind, pod exec gets none, `KUBECONFIG` untouched, WSL skipped, output byte-identical + split at `C`, credit sums, forged marks through a real PTY echo), `crates/k8x-term/tests/wire_detected.rs` (camelCase shapes, label charset, no raw argv), `ui/src/lib/terminal/ipc.detected.test.ts`.
+Also allowed (frozen stubs already exist; implement the bodies): `crates/k8x-term/src/integration/{mod,dir,nonce,pump}.rs`, `crates/k8x-term/src/lib.rs` (module line already added), `session.rs` / `wire.rs` stub bodies.
+Tests (READ-ONLY, written by the planner after G1; commits `c088879` stubs, `90fbf72` Rust tests, `eb568a6` UI test): `crates/k8x-term/tests/detect_options.rs` (M2/M3), `integration_scripts.rs` (M5/L1, generated script text), `integration_dir.rs` (L2), `detect_pump.rs` (D10 split, byte identity, credit sums, forged marks, M7 at the pump, L3 pins), `wire_detected.rs` (camelCase shapes, pinned label grammar, M7 charset, no raw argv), `detect_session.rs` (real pty: no integration for cmd/sh, `KUBECONFIG` stays the pin overlay, RNG failure fails closed, forged marks via `type`/`cat`, pod exec source guard; unix-only: valid marks end-to-end + integrated bash), `ui/src/lib/terminal/ipc.detected.test.ts`.
 First task: probe that ConPTY passes OSC 133/633 through on Windows 11 (Q5); record the result in `evidence/`.
 Check: `just gen-types` (diff = the two variants only) · `just check` · `just ui-check` · `just guard`.
-- [ ] Not started (waits for G1 + its red tests).
+Test-pinned details the design left open: see Open questions Q11–Q17 (label grammar, extra API surface, `exitCode` rename, zsh/pwsh script delivery).
+
+### Red status (30-2)
+Rust (`cargo nextest run -p k8x-term --no-run` compiles): **56 tests, 45 red, 11 pass on the stubs.**
+| File | tests | red | pass on the stubs (regression pins — keep them) |
+|---|---|---|---|
+| `detect_options.rs` | 10 | 8 | `detect_options_is_not_serialize_nor_specta`, `rng_failure_fails_closed` |
+| `integration_scripts.rs` | 12 | 12 | — |
+| `integration_dir.rs` | 7 (+5 `cfg(unix)`) | 7 | — |
+| `detect_pump.rs` | 13 | 7 | `rejects_an_invalid_nonce`, `plain_output_passes_through_byte_identical`, `only_navigation_commands_are_detected`, `m7_homoglyph_selector_yields_no_detected_event_but_bytes_flow` (negatives), `l3_nonce_is_the_last_n_field`, `l3_skipped_osc_never_buffers_and_marks_stay_bounded` (30-1 already satisfies L3) |
+| `wire_detected.rs` | 10 | 8 | `command_finished_event_shape`, `namespace_and_verb_wire_forms` (serde attributes are part of the frozen stub) |
+| `detect_session.rs` | 4 (+2 `cfg(unix)`) | 3 | `pod_exec_has_no_shell_integration` (source guard) |
+`cfg(unix)` tests (symlink/mode in `integration_dir.rs`; valid-mark and integrated-bash e2e in `detect_session.rs`) are not built on this Windows host — they must run on Linux/macOS CI. The Windows-independent behaviour is pinned by `detect_pump.rs`; ConPTY passthrough is the Q5 probe.
+UI: `ui/src/lib/terminal/ipc.detected.test.ts` — 7 tests, **expected red 3** (normalize optional `detected` fields to null; normalize missing `exitCode`; reducer must not return `undefined` for the new events). **NOT EXECUTED in the planner pass** (the shell approval gate blocked `pnpm`/`npx vitest`): the implementer runs it first and reports the real count.
+- [ ] Red tests + frozen stubs committed. Implement until green. `os_random_yields_valid_distinct_nonces` also waits for the Q2 ruling (Q11).
 
 ## 30-3 — Zone C, lane **ui**, ~3 passes (spike → chip + linkify → CLI bar + aliases)
 Allowed: `ui/src/lib/terminal/detect.ts`, `ui/src/lib/terminal/linkify.ts`, `ui/src/lib/commands/aliases.ts` (new), `ui/src/components/terminal/ChipDecoration.tsx` (new), `ui/src/components/terminal/TerminalView.tsx`, `ui/src/components/shell/CliBar.tsx` (new), `ui/src/App.tsx` (wiring only), the command-registry file(s) named in the approved `ui-ux.md` (`workbench.openCliBar`, `terminal.focusLastChip`, both `agentAllowed:false`), the palette `:`-resolution call site only if Q7 = yes, new `*.test.ts(x)` by the implementer, `openspec/changes/cs-30-terminal-ui/evidence/*`. Not allowed: `bindings.ts`, `package.json`, `pnpm-lock.yaml` (such a change belongs to the rust lane).
