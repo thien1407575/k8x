@@ -1,0 +1,126 @@
+# EVD-cs-27-ns-sticky-breadcrumb-1 — slice 27-1 gate logs (ui lane) + BLOCKED analysis
+# Captured: 2026-11-19 · Windows 11 · worktree k8x-wt/cs-27 · branch ai/cc/cs-27-ns-sticky-breadcrumb
+# Base: 42b2f0e (red tests committed in c521f9f "[red]"). Implementer: opencode/qwen4-max-preview.
+# NOTE: design.md has no "Evidence plan" section; per DECISIONS #32 waiver (pre-demo) automated
+# gate logs are the evidence; GUI screenshots/video are deferred (pre-demo), not a finding.
+# STATUS: 20 of 22 red acceptance tests now green; 2 assertions BLOCKED on a spec conflict
+# (analysis in §5). No test was edited; no file outside the Allowed files list was changed.
+
+## 1. Red baseline verified BEFORE implementing (at 42b2f0e, clean worktree)
+
+$ pnpm -C ui exec vitest run src/lib/shell/stickyNamespace.test.ts src/components/shell/ClusterBanner.test.tsx \
+    src/components/shell/Breadcrumb.test.tsx src/lib/commands/breadcrumb.test.ts src/App.stickyns.test.tsx src/App.goto.test.tsx
+ Test Files  5 failed | 1 passed (6)
+      Tests  22 failed | 23 passed (45)
+exit=1
+# Matches tasks.md "Red baseline": 22 failed (stickyNamespace 8, ClusterBanner 1,
+# breadcrumb.test.ts 6, App.goto 2, App.stickyns 5).
+
+## 2. Implementation (Allowed files only)
+
+- ui/src/lib/shell/stickyNamespace.ts — body: walk state.recency backwards, first
+  activity of the bound cluster with kind workloads, or resources whose gvr
+  isNamespaced; return its namespace ("*" kept); else null. Signature unchanged.
+- ui/src/components/shell/ClusterBanner.tsx — bound + onChange ⇒ native button
+  (aria-label "Change cluster: <name>", same text/title/accent, token hover/focus
+  classes); otherwise the existing span. "No cluster" never interactive.
+- ui/src/lib/commands/breadcrumb.ts — cluster crumb removed; CrumbLevel without
+  "cluster"; doc comment now "namespace ▸ kind ▸ name" (CS-27 R-27-b).
+- ui/src/components/shell/Breadcrumb.tsx — doc comment only.
+- ui/src/App.tsx — currentNamespace = stickyNamespace(shell, pinned?.id ?? null,
+  isNamespaced) ?? pinned?.defaultNamespace ?? ""; isNamespaced from the existing
+  sidebar discovery index (navKindIndex.byKey, unknown gvr ⇒ false; no new IPC);
+  mirrored into currentNamespaceRef. Replaced the new-tab namespace fallbacks in
+  onNavOpen, view.showWorkloads, view.showResource (absent args.namespace only),
+  workbench.toggleTerminal, openExtraTerminal, CommandPalette currentNamespace prop.
+  Live-Pods-tab logic (scope label, showNamespace, columns, statusline, subscription)
+  untouched. ClusterBanner onChange dispatches workbench.switchContext {} source menu.
+
+## 3. Targeted suite AFTER implementation (tasks.md Checks list)
+
+$ pnpm -C ui exec vitest run src/lib/shell/stickyNamespace.test.ts src/components/shell \
+    src/lib/commands/breadcrumb.test.ts src/App.stickyns.test.tsx src/App.goto.test.tsx \
+    src/App.window.test.tsx src/App.nspicker.test.tsx src/App.nav.test.tsx
+ ✓ src/lib/shell/stickyNamespace.test.ts (9 tests)
+ ✓ src/lib/commands/breadcrumb.test.ts (7 tests)
+ ✓ src/components/shell/ClusterBanner.test.tsx (5 tests)
+ ✓ src/components/shell/Breadcrumb.test.tsx (4 tests)
+ ✓ src/components/shell/Sidebar.test.tsx (9 tests)
+ ✓ src/components/shell/TabStrip.test.tsx (10 tests)
+ ✓ src/App.nspicker.test.tsx (5 tests)
+ ✓ src/App.nav.test.tsx (4 tests)
+ ✓ src/App.window.test.tsx (16 tests)
+ ✓ src/App.goto.test.tsx (all tests, incl. the R-27-b banner-button test)
+ ❯ src/App.stickyns.test.tsx (7 tests | 2 failed)
+ Test Files  1 failed | 10 passed (11)
+      Tests  2 failed | 87 passed (89)
+exit=1
+
+## 4. Full gates
+
+$ just ui-check        # tsc --noEmit: clean · eslint: clean · vitest full suite:
+ Test Files  1 failed | 203 passed (204)
+      Tests  2 failed | 1813 passed (1815)
+exit=1
+# Red baseline was 22 failed / 1793 passed → 20 fixed, 0 regressions (1793+20=1813).
+# The only 2 failures are the blocked assertions of §5.
+
+$ BASE_REF=42b2f0e just guard        # re-run AFTER the implementation commit aae96ab
+bash scripts/ci/zone-guard.sh 42b2f0e
+zone-guard: branch=ai/cc/cs-27-ns-sticky-breadcrumb base=42b2f0e changed=7 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 42b2f0e
+test-integrity: OK
+exit=0
+# Rust lane not run (ui lane rule): no cargo / just check / gen-types / just it.
+
+## 5. BLOCKED — 2 acceptance assertions conflict with the frozen design / Allowed files
+
+### 5a. App.stickyns.test.tsx:164 — "Deployments in kube-system -> Pods -> Nodes ->
+### Deployments: still kube-system" expects exactly ONE deployments tab.
+
+Observed tab list at the final sidebar click (temporary debug log in App.tsx,
+removed afterwards; sticky namespace itself works — final click uses kube-system
+and dedupes to the existing kube-system tab):
+  workloads:v1/pods:checkout
+  resources:apps/v1/deployments:checkout      <-- created by deploymentsIn()'s FIRST
+  resources:apps/v1/deployments:kube-system       sidebar click (sticky=checkout then)
+  workloads:v1/pods:kube-system
+  resources:v1/nodes:kube-system
+The test's own helper deploymentsIn() first opens Deployments in the CURRENT
+namespace (checkout — only the initial Pods tab exists), then switches via the
+breadcrumb ":ns kube-system", which per frozen CS-16b semantics dispatches
+view.showResource {gvr, namespace} and OPENS A NEW TAB (cs-16b design.md fact 6 /
+wiring 6; shellStore dedupe key includes namespace; R-27-a: "it opens a tab").
+So two deployments tabs exist by design; the count can only be 1 if the ":ns"
+switch CLOSED/REPLACED the source tab — a behavior change specified nowhere in
+cs-27 design.md (which freezes handler changes to the namespace fallback only).
+Not implementable within the Allowed files + frozen design without inventing
+semantics. Needs architect ruling: amend the assertion, or amend the design.
+
+### 5b. App.stickyns.test.tsx:204 — "the cluster name appears only in the banner"
+### expects within(titlebar).getAllByText("prod-eu-west") to have length 1.
+
+The titlebar ALSO contains the ContextPicker <select> (CS-05, unchanged tests
+App.window/App.nspicker/App.goto depend on it, incl. while bound). Its selected
+<option> has the exact text "prod-eu-west" and IS matched by getAllByText.
+Empirical proof (temporary scratch render, deleted afterwards):
+  render(<div data-testid="titlebar"><button>prod-eu-west</button>
+         <select defaultValue="prod-eu-west"><option value="prod-eu-west">prod-eu-west</option></select></div>)
+  screen.getAllByText("prod-eu-west") → [BUTTON, OPTION]  (length 2)
+ContextPicker.tsx is NOT in the Allowed files; design.md does not change it;
+hiding/moving the picker when bound would break the unchanged acceptance tests
+and ui-ux §3 (picker stays in the titlebar). The assertion as written cannot
+pass under the frozen design. Needs architect ruling (e.g. scope the query to
+exclude the picker, or count only visible non-option text).
+
+### What IS verified green for both bugs
+- BUG-1: all other sticky-namespace scenarios pass (StatefulSets inherits
+  kube-system; "*" preserved; Nodes does not reset; default only when nothing
+  namespaced was opened; the Pods->Nodes->Deployments flow KEEPS kube-system —
+  only the tab-count assertion fails).
+- BUG-2: breadcrumb-cluster is gone, crumbs()[0] = "checkout", the banner is the
+  "Change cluster: prod-eu-west" button and opens the ":ctx " palette
+  (App.goto.test.tsx green) — only the getAllByText count assertion fails.
+
+## 6. GUI evidence
+deferred (pre-demo) per DECISIONS #32 — to be captured before the demo / PR to main.

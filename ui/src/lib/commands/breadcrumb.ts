@@ -1,30 +1,30 @@
 /**
- * Titlebar breadcrumb model `cluster ▸ namespace ▸ kind ▸ name` (CS-16b,
- * ui-shell §5.1 UXR-27 "breadcrumb editable at every level"). Pure.
- * Frozen contract: openspec/changes/cs-16b-resource-goto/design.md §breadcrumb.ts.
+ * Titlebar breadcrumb model `namespace ▸ kind ▸ name` (CS-16b, ui-shell
+ * §5.1 UXR-27 "breadcrumb editable at every level"; CS-27 R-27-b: the
+ * cluster is shown ONCE, by the ClusterBanner button — never a crumb). Pure.
+ * Frozen contract: openspec/changes/cs-16b-resource-goto/design.md
+ * §breadcrumb.ts, amended by openspec/changes/cs-27-ns-sticky-breadcrumb/
+ * design.md §Breadcrumb model.
  *
  * `breadcrumbOf(activity, windowContext)` — `activity` = the ACTIVE tab of
  * the MAIN zone (App), `windowContext` = the window's connected context.
  * Every crumb carries a registry request the breadcrumb dispatches with
- * source `menu` (a user surface). No request names a cluster: the cluster
- * crumb only OPENS the context picker (`workbench.switchContext {}` →
- * palette `:ctx `) — choosing a context is the user's palette action
- * (DECISIONS #34: `switchContext` stays `agentAllowed: false`).
+ * source `menu` (a user surface). No request names a cluster (DECISIONS
+ * #34); switching context is the banner's `workbench.switchContext {}`
+ * (`agentAllowed: false`), not a crumb.
  *
  * - `windowContext === null` → `[]`.
- * - cluster crumb (always first): text = `windowContext`, request
- *   `workbench.switchContext {}`.
  * - `activity === null`, or `activity.clusterId !== windowContext` (stale
- *   tab), or a kind other than below → only the cluster crumb.
+ *   tab), or a kind other than below → `[]`.
  * - namespace text: `all namespaces` for `"*"`, else the namespace.
- * - `workloads` → + namespace (`workbench.switchNamespace {}`) + kind
+ * - `workloads` → namespace (`workbench.switchNamespace {}`) + kind
  *   `pods` (`workbench.showPalette {text: "", namespace}`).
- * - `resources` with a valid gvr target (`parseGvrKey`) → + namespace
+ * - `resources` with a valid gvr target (`parseGvrKey`) → namespace
  *   (`workbench.showPalette {text: ":ns ", gvr: target}` — choosing a
  *   namespace reopens THE SAME KIND there) + kind = the resource segment
  *   (`workbench.showPalette {text: "", namespace}` — choosing a kind keeps
- *   the namespace). Invalid target → only the cluster crumb.
- * - `inspector` / `logs` with a `pod/<name>` target → + namespace
+ *   the namespace). Invalid target → `[]`.
+ * - `inspector` / `logs` with a `pod/<name>` target → namespace
  *   (`workbench.switchNamespace {}`) + kind `pods` (as workloads) + name =
  *   the pod (`workbench.showPalette {text: ":pods -n <namespace> "}` —
  *   object search among that namespace's pods).
@@ -34,15 +34,13 @@ import { parseGvrKey } from "../discovery/kinds";
 import type { Activity } from "../shell/activity";
 import type { PaletteRequest } from "./palette";
 
-export type CrumbLevel = "cluster" | "namespace" | "kind" | "name";
+export type CrumbLevel = "namespace" | "kind" | "name";
 
 export type Crumb = { level: CrumbLevel; text: string; request: PaletteRequest };
 
 export function breadcrumbOf(activity: Activity | null, windowContext: string | null): Crumb[] {
   if (windowContext === null) return [];
-  const crumbs: Crumb[] = [
-    { level: "cluster", text: windowContext, request: { id: "workbench.switchContext", args: {} } },
-  ];
+  const crumbs: Crumb[] = [];
   if (activity === null || activity.clusterId !== windowContext) return crumbs;
   const nsText = activity.namespace === "*" ? "all namespaces" : activity.namespace;
   const kindCrumb = (): Crumb => ({
