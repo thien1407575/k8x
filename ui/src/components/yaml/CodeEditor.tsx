@@ -16,6 +16,10 @@ export type CodeEditorProps = {
   schema: SchemaEntry | null;
   /** Unique per mounted editor; the model URI is `modelUri(editorId)`. */
   editorId: number;
+  /** Amendment fee7656: forwarded as `aria-describedby` (textarea and Monaco). */
+  describedBy?: string;
+  /** Amendment fee7656: Monaco marker count for U1; the textarea never calls it. */
+  onProblemCount?: (n: number) => void;
 };
 
 export function CodeEditor(props: CodeEditorProps): ReactElement {
