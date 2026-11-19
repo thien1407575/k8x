@@ -13,7 +13,7 @@ Allowed:
 
 Tests (READ-ONLY): `crates/k8x-intent/tests/cli_parser.rs`, `crates/k8x-term/tests/osc_detector.rs`
 Check: `cargo nextest run -p k8x-intent` · `cargo nextest run -p k8x-term --test osc_detector` · existing `-p k8x-term` tests stay green · `just check` · `just guard`
-- [ ] Red tests + frozen stubs committed (this pass). Implement until green.
+- [x] Red tests + frozen stubs committed (this pass). Implement until green. — red `1c9e882`, green `663bb1f`; 44/44 acceptance + 91/91 crate tests; guard PASS (0 findings); `just check` fmt step red on PRE-EXISTING unformatted `crates/k8x-core/tests/hardening_h2.rs` (cs-h2 READ-ONLY, at base 7ce7903) — all other steps green individually, see `evidence/EVD-cs-30-terminal-ui-1.txt`.
 
 ## 30-2 — Zone B, lane **rust**, ~2 h (shell integration + detector wiring + wire) — **blocking G2 incl. `security-reviewer`**
 Allowed: `crates/k8x-term/src/session.rs` (`open_detected`, `DetectOptions`), `crates/k8x-term/src/shell.rs` (integration args/env only), `crates/k8x-term/src/wire.rs` (two variants + DTOs), `crates/k8x-term/src/integration/*` (new: per-shell script constants + private script dir), `crates/k8x-term/Cargo.toml` + root `Cargo.toml` only if Q2 is approved (`getrandom`), `crates/k8x-app/src/terminal.rs` (call `open_detected`; map events), `ui/src/lib/bindings.ts` (via `just gen-types`), `ui/src/lib/terminal/ipc.ts`, `ui/src/lib/terminal/session.ts` (additive cases only: new variants leave the state unchanged).

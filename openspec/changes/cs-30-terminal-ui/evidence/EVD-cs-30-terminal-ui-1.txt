@@ -1,0 +1,125 @@
+# EVD-cs-30-terminal-ui-1 — CS-30 slice 30-1 (pure core) verification log
+# Captured: 2026-11-20 · Windows 11 · worktree k8x-wt/cs-30 · branch ai/cc/cs-30-terminal-ui
+# Base: 7ce7903 (G1 APPROVED, Reviewed-Commit 597dcbd) · Red commit: 1c9e882 [red]
+# Green commit: 663bb1f feat(k8x-term): CS-30-1 pure core [green]
+# (amend of 43854e2 with a 1-line clippy collapsible_if fix; no push)
+# Implementer: opencode/qwen4-max-preview · Tests READ-ONLY, untouched.
+# Evidence plan design §7 (EVD-cs-30-1..4: spike/demo) deferred to first demo per
+# DECISIONS #32 — this file is the slice verification log (cs-02 style).
+# `just it` NOT run in this slice (e2e runs in the separate e2e slice / merge train).
+
+== 1. Red baseline (stubs at 1c9e882, before implementation) ==
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-intent -p k8x-term --locked \
+    -E 'binary(cli_parser) or binary(osc_detector)' --no-fail-fast   # (first run fail-fast)
+    Summary [0.125s] 12/44 tests run: 0 passed, 12 failed, 0 skipped
+        FAIL k8x-intent::cli_parser a_single_pipe_is_allowed
+        FAIL k8x-intent::cli_parser exec_stops_at_double_dash
+        FAIL k8x-intent::cli_parser env_prefix_is_refused
+        FAIL k8x-intent::cli_parser arity_is_refused
+        FAIL k8x-intent::cli_parser get_name_forms
+        FAIL k8x-intent::cli_parser invalid_names_are_refused
+        FAIL k8x-intent::cli_parser file_arguments_are_refused
+        FAIL k8x-intent::cli_parser all_namespaces_flag
+        FAIL k8x-intent::cli_parser context_override_flags_are_refused
+        FAIL k8x-intent::cli_parser describe_forms
+        FAIL k8x-intent::cli_parser logs_flags
+        FAIL k8x-intent::cli_parser get_pods_in_namespace
+        (fail-fast stopped the run; osc_detector stubs return Err/empty as well)
+exit=1 (red confirmed)
+
+== 2. Green — acceptance tests + existing k8x-term tests ==
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-intent -p k8x-term --locked \
+    -E 'binary(cli_parser) or binary(osc_detector)' --no-fail-fast
+    Summary [0.587s] 44 tests run: 44 passed, 0 skipped
+    (22 cli_parser + 22 osc_detector, incl. forged_marks_without_the_nonce_are_dropped,
+     wrong_nonce_is_dropped, debug_never_prints_nonce, overlong_osc_is_dropped_and_scanner_recovers,
+     marks_are_identical_for_every_split_point, detector_events_are_identical_for_every_split_point,
+     scanner_never_panics_on_arbitrary_bytes, detector_never_panics_on_arbitrary_bytes,
+     parse_command_line_never_panics_on_arbitrary_input)
+exit=0
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-intent -p k8x-term --locked   # full crates, re-run after clippy fix
+    Summary [5.991s] 91 tests run: 91 passed, 0 skipped
+exit=0   (existing CS-10a/b session/pin/pod_exec/wire/hardening tests stay green)
+
+== 3. just check — FAILS at fmt step: PRE-EXISTING base defect, outside slice scope ==
+
+$ CARGO_BUILD_JOBS=2 just check
+    (gen-types OK — ui/src/lib/bindings.ts byte-identical, no wire change in 30-1)
+    cargo fmt --all --check  ->  Diff in crates/k8x-core/tests/hardening_h2.rs
+    (9 diff sites: lines 26, 45, 52, 64, 76, 85, 99, 129, 136 — ALL in that one file,
+     none in any cs-30 file)
+error: recipe `check` failed on line 17 with exit code 1
+
+Proof it is pre-existing at base 7ce7903 and NOT introduced/touched by this slice:
+$ git diff 7ce7903 HEAD --stat -- crates/k8x-core/tests/hardening_h2.rs
+    (empty — file identical to base)
+$ git show 7ce7903:crates/k8x-core/tests/hardening_h2.rs | rustfmt --check --edition 2024 --config-path rustfmt.toml
+    9 "Diff in" sites — the base blob itself fails rustfmt (rustfmt 1.10.0-stable, rustc 1.99.1 pinned)
+$ cargo fmt -p k8x-intent -p k8x-term --check
+    FMT-OK (all slice files clean)
+
+Scope: hardening_h2.rs is the READ-ONLY acceptance test of change cs-h2-hardening
+(committed unformatted by the planner in d1f7f93; also unformatted on ai/cc/cs-h2-hardening).
+It is NOT in cs-30 tasks.md Allowed files; rules forbid editing another change's tests.
+NOT fixed here — escalated to maintainer / cs-h2 lane (whitespace-only rustfmt fix needed,
+or merge-train handling). Remaining just check steps run individually below (all green).
+
+== 4. Remaining just check steps (run individually) ==
+
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+exit=0
+$ cargo clippy --workspace --lib --bins --locked -- -D clippy::unwrap_used -D clippy::expect_used
+exit=0
+    (one clippy::collapsible_if warning in parser.rs found on first pass, fixed via
+     let-chain before the green commit amend; final runs clean)
+
+$ cargo nextest run --workspace --locked
+    Summary [30.300s] 1184 tests run: 1184 passed (1 leaky), 0 skipped
+exit=0   ("1 leaky" = nextest leaky-test annotation, not a failure; pre-existing)
+
+$ cargo deny check
+    advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+== 5. just guard (BASE_REF=7ce7903) ==
+
+$ BASE_REF=7ce7903 just guard
+bash scripts/ci/zone-guard.sh 7ce7903
+zone-guard: branch=ai/cc/cs-30-terminal-ui base=7ce7903 changed=4 zoneA=0 zoneB=4
+  [B] crates/k8x-intent/src/lib.rs
+  [B] crates/k8x-intent/src/parser.rs
+  [B] crates/k8x-term/src/detector.rs
+  [B] crates/k8x-term/src/osc.rs
+bash scripts/ci/test-integrity.sh 7ce7903
+test-integrity: OK
+exit=0   (0 findings — no manifest change in this slice: k8x-intent path dep + Cargo.lock
+          were already committed in the red pass 1c9e882, part of base 7ce7903;
+          Q1 internal-crate ruling APPROVED at G1)
+
+== 6. Scope / constraints conformance ==
+
+- Files changed: exactly the 4 source files allowed by tasks.md 30-1
+  (lib.rs module lines / Cargo.toml path dep / Cargo.lock were pre-committed in the red pass).
+- Frozen interfaces design §3.1/§3.2 unchanged; acceptance tests READ-ONLY, untouched.
+- No external dependencies added (k8x-intent std only). No unsafe. No unwrap/expect/panic!
+  or panicking indexing in production paths (all slicing via .get()/split_first()/let-else;
+  clippy unwrap/expect gate clean). Saturating counters/ids.
+- G1 L3 honored: nonce = LAST `;n=` field (reverse scan, rsplit semantics); skipped OSC
+  never buffers > MAX_OSC_PAYLOAD (non-133/633 OSC skipped without buffering once ps known;
+  overlong 133/633 stops appending at 4096, pending_bytes() <= 4096 pinned by tests).
+- No terminal output / command line / nonce logged; manual Debug prints neither nonce nor buffer
+  (debug_never_prints_nonce green). No PTY write path. No Zone A file. No git push, no git config.
+- ui/src/lib/bindings.ts: regenerated by just check gen-types, byte-identical (restored CRLF
+  working-copy noise; not committed). 30-1 adds no wire variant.
+
+== 7. Outstanding (escalated, not blockers of the slice code) ==
+
+- PRE-EXISTING fmt violation in crates/k8x-core/tests/hardening_h2.rs at base 7ce7903 makes
+  `just check` red for EVERY slice on this base until the cs-h2 lane / maintainer applies a
+  whitespace-only rustfmt fix (file is READ-ONLY for cs-30). All other gates green.
+- EVD-cs-30-1..4 (spike table, demo video, screenshots, forged-mark demo) deferred to first
+  demo per DECISIONS #32 / design §7; forged-mark behavior already pinned by green unit tests
+  (forged_marks_without_the_nonce_are_dropped, detector_ignores_forged_command_line).
