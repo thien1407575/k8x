@@ -384,6 +384,23 @@ export const commands = {
 	 */
 	resourceMutationExecute: (request: MutationExecuteRequest) => typedError<MutationDone, IpcError>(__TAURI_INVOKE("resource_mutation_execute", { request })),
 	/**
+	 *  Rollout status of one Deployment / StatefulSet / DaemonSet (ONE capped GET).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, unsupported kind, cluster-scoped target),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (RBAC
+	 *  `get`, not found, too large, timeout).
+	 */
+	workloadRolloutStatus: (clusterId: string, target: ResourceRef_Deserialize) => typedError<RolloutStatus, IpcError>(__TAURI_INVOKE("workload_rollout_status", { clusterId, target })),
+	/**
+	 *  Rollout history of one workload (ONE capped GET + ONE capped LIST of owned
+	 *  ReplicaSets / ControllerRevisions; newest 50 revisions).
+	 * 
+	 *  # Errors
+	 *  As [`workload_rollout_status`] (RBAC verbs `get` + `list`).
+	 */
+	workloadRolloutHistory: (clusterId: string, target: ResourceRef_Deserialize) => typedError<RolloutHistory_Serialize, IpcError>(__TAURI_INVOKE("workload_rollout_history", { clusterId, target })),
+	/**
 	 *  Effective settings (defaults merged with the user's `settings.json`).
 	 * 
 	 *  # Errors
@@ -1223,7 +1240,22 @@ export type MutationAction = { type: "delete" } |
  *  Delete with `gracePeriodSeconds: 0`; pods only
  *  ([`supports_force_delete`]); still dry-run first and uid-preconditioned.
  */
-{ type: "forceDelete" } | { type: "scale"; replicas: number } | { type: "restart" };
+{ type: "forceDelete" } | { type: "scale"; replicas: number } | { type: "restart" } | 
+/**
+ *  CS-22: roll a Deployment / StatefulSet / DaemonSet back to a recorded
+ *  revision (`revision >= 1`). JSON-patch `replace /spec/template`.
+ */
+{ type: "undo"; 
+/**
+ *  CS-05: specta forbids BigInt-family types (u64); the override only
+ *  changes the TS type to `number` — the JSON wire value is unchanged
+ *  (`{"type":"undo","revision":N}`). Rust logic keeps `u64`.
+ */
+revision: number } | 
+/**  CS-22: `spec.unschedulable = true` on a `v1` node (cluster-scoped). */
+{ type: "cordon" } | 
+/**  CS-22: `spec.unschedulable = false` on a `v1` node. */
+{ type: "uncordon" };
 
 /**  Result of a successful `execute`. */
 export type MutationDone = {
@@ -2060,6 +2092,85 @@ export type ResourceTablePage_Serialize = {
 	remainingItemCount: number | null,
 	truncatedRows: boolean,
 	truncatedColumns: boolean,
+};
+
+export type RolloutHistory = RolloutHistory_Serialize | RolloutHistory_Deserialize;
+
+export type RolloutHistory_Deserialize = {
+	/**  Newest first, at most [`MAX_HISTORY_REVISIONS`]. */
+	revisions: RolloutRevision_Deserialize[],
+	/**  More revisions exist than were returned (cap or LIST `continue`). */
+	truncated: boolean,
+};
+
+export type RolloutHistory_Serialize = {
+	/**  Newest first, at most [`MAX_HISTORY_REVISIONS`]. */
+	revisions: RolloutRevision_Serialize[],
+	/**  More revisions exist than were returned (cap or LIST `continue`). */
+	truncated: boolean,
+};
+
+export type RolloutPhase = "complete" | "inProgress" | 
+/**  Deployment `ProgressDeadlineExceeded`. */
+"stalled" | "paused" | 
+/**  `OnDelete` update strategy: nothing to track. */
+"notTracked";
+
+export type RolloutRevision = RolloutRevision_Serialize | RolloutRevision_Deserialize;
+
+export type RolloutRevision_Deserialize = {
+	/**
+	 *  CS-05: specta forbids BigInt-family types (u64); the override only
+	 *  changes the TS type to `number` — the JSON value is the full integer
+	 *  (revisions are far below 2^53). Rust logic keeps `u64`.
+	 */
+	revision: number,
+	/**  RFC 3339 `creationTimestamp` of the ReplicaSet / ControllerRevision. */
+	created?: string | null,
+	/**
+	 *  Container images of the revision's pod template (at most
+	 *  [`MAX_REVISION_IMAGES`], each sanitized to [`MAX_IMAGE_CHARS`] chars).
+	 */
+	images: string[],
+	/**  `kubernetes.io/change-cause`, sanitized to [`MAX_CHANGE_CAUSE_CHARS`] chars. */
+	changeCause?: string | null,
+	current: boolean,
+};
+
+export type RolloutRevision_Serialize = {
+	/**
+	 *  CS-05: specta forbids BigInt-family types (u64); the override only
+	 *  changes the TS type to `number` — the JSON value is the full integer
+	 *  (revisions are far below 2^53). Rust logic keeps `u64`.
+	 */
+	revision: number,
+	/**  RFC 3339 `creationTimestamp` of the ReplicaSet / ControllerRevision. */
+	created: string | null,
+	/**
+	 *  Container images of the revision's pod template (at most
+	 *  [`MAX_REVISION_IMAGES`], each sanitized to [`MAX_IMAGE_CHARS`] chars).
+	 */
+	images: string[],
+	/**  `kubernetes.io/change-cause`, sanitized to [`MAX_CHANGE_CAUSE_CHARS`] chars. */
+	changeCause: string | null,
+	current: boolean,
+};
+
+export type RolloutStatus = {
+	phase: RolloutPhase,
+	/**  Static template + numbers only (never cluster text). */
+	message: string,
+	/**
+	 *  CS-05: specta forbids BigInt-family types (i64); the override keeps the
+	 *  JSON wire value identical while making `just gen-types` succeed.
+	 */
+	generation: number,
+	/**  Same CS-05 override as [`Self::generation`]. */
+	observedGeneration: number,
+	desired: number,
+	updated: number,
+	ready: number,
+	available: number,
 };
 
 /**  Sanitized API server version — the ONLY shape that leaves this module. */
