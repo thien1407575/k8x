@@ -70,19 +70,42 @@ export type OpenRequest = {
   route?: string;
   /**
    * CS-26-4 (R-26-5): open as / replace the zone's PREVIEW tab. Default
-   * `false` = today's behaviour. FROZEN STUB: not honoured yet (red tests).
+   * `false` = today's behaviour for every existing caller. Only honoured for
+   * preview-eligible kinds in `main`/`right` and when `newTab` is not true.
    */
   preview?: boolean;
 };
 
-/** CS-26-4 (R-26-5): preview-eligible AND unpinned. FROZEN STUB (placeholder `false`). */
-export function isPreviewActivity(activity: Activity): boolean {
-  return activity.id === "" && activity.pinned;
+/**
+ * CS-26-4 (R-26-5, OQ-26-16): kinds that may be a preview tab. `yaml`/`diff`
+ * (unsent edits) and session kinds are never eligible; tool tabs are not
+ * either. Zones: `main` and `right` only.
+ */
+const PREVIEW_KINDS: readonly ActivityKind[] = ["overview", "workloads", "resources", "inspector"];
+
+/** Preview eligibility of a kind+zone pair (R-26-5, OQ-26-16). */
+function previewEligible(kind: ActivityKind, zone: ZoneId): boolean {
+  return (zone === "main" || zone === "right") && PREVIEW_KINDS.includes(kind);
 }
 
-/** CS-26-4: id of the single preview tab of `main`/`right`, else `null`. FROZEN STUB. */
+/** CS-26-4 (R-26-5): preview-eligible AND unpinned (never a live session). */
+export function isPreviewActivity(activity: Activity): boolean {
+  return (
+    !activity.pinned &&
+    previewEligible(activity.kind, activity.zone) &&
+    !SESSION_KINDS.includes(activity.kind) &&
+    !closeRequiresConfirm(activity)
+  );
+}
+
+/** CS-26-4: id of the single preview tab of `main`/`right`, else `null`. */
 export function previewIdOf(state: ShellState, zone: ZoneId): string | null {
-  return zone === "bottom" ? null : (state.zones[zone].tabs.find((id) => id === "") ?? null);
+  if (zone !== "main" && zone !== "right") return null;
+  for (const id of state.zones[zone].tabs) {
+    const activity = state.activities[id];
+    if (activity !== undefined && isPreviewActivity(activity)) return id;
+  }
+  return null;
 }
 
 /** CS-06b-2b: longest storable activity route (= route codec `MAX_ROUTE_QUERY_LENGTH`). */
@@ -125,8 +148,9 @@ export type ShellAction =
    */
   | { type: "setColumns"; id: string; columns: PodColumnState }
   /**
-   * CS-26-4 (R-26-5): append a copy of a non-session tab right after the
-   * source, pin both, focus the copy. FROZEN STUB: currently a no-op.
+   * CS-26-4 (R-26-5, OQ-26-18): append a copy of a non-session tab right
+   * after the source, pin both, focus the copy. No-op for session kinds /
+   * `closeRequiresConfirm` tabs / unknown ids / a zone full of pinned tabs.
    */
   | { type: "duplicate"; id: string };
 
@@ -265,6 +289,9 @@ function withRoom(state: ShellState, zone: ZoneId): ShellState | null {
  * The id of the activity an `open` request would dedupe to, or `null`
  * (invalid request or no match). Shared by `openActivity` and `openOutcome`
  * so both always agree on validity + the dedupe key.
+ * CS-26-4 (R-26-5 rule 2): a `preview` open in `main` dedupes only against
+ * UNPINNED tabs — a pinned tab of the same resource opens a second tab.
+ * `right` keeps today's rule (dedupe against ALL tabs, pinned or not).
  */
 function openDedupeId(state: ShellState, request: OpenRequest): string | null {
   const zone = request.zone ?? "main";
@@ -278,11 +305,63 @@ function openDedupeId(state: ShellState, request: OpenRequest): string | null {
     target,
     zone,
   });
+  const skipPinned = request.preview === true && zone === "main" && previewEligible(request.kind, zone);
   for (const id of Object.keys(state.activities)) {
     const existing = state.activities[id];
-    if (existing !== undefined && dedupeKey(existing) === key) return id;
+    if (existing !== undefined && dedupeKey(existing) === key) {
+      if (skipPinned && existing.pinned) continue;
+      return id;
+    }
   }
   return null;
+}
+
+/**
+ * CS-26-4 (R-26-5 rule 3): replace the zone's preview tab IN PLACE — same
+ * index, new activity id, old id forgotten (activities/recency/history), new
+ * id focused. The tab count never changes, so the 20-cap needs no eviction.
+ */
+function replacePreview(
+  state: ShellState,
+  request: OpenRequest,
+  zone: ZoneId,
+  target: string,
+  previewId: string,
+): ShellState {
+  const zoneState = state.zones[zone];
+  const id = `a-${state.nextId}`;
+  const activity: Activity = {
+    id,
+    kind: request.kind,
+    clusterId: request.clusterId,
+    namespace: request.namespace,
+    target,
+    zone,
+    pinned: false,
+    sessionId: null,
+  };
+  const activities: Record<string, Activity> = { ...state.activities };
+  delete activities[previewId];
+  activities[id] = activity;
+  // Forget the replaced id in the focus history too; entries after the old
+  // position shift left, an emptied history resets to -1.
+  const removedBefore = state.history.slice(0, state.historyIndex + 1).filter((x) => x === previewId).length;
+  const history = state.history.filter((x) => x !== previewId);
+  const historyIndex = history.length === 0 ? -1 : state.historyIndex - removedBefore;
+  const replaced: ShellState = {
+    ...state,
+    activities,
+    zones: {
+      ...state.zones,
+      [zone]: { ...zoneState, tabs: zoneState.tabs.map((t) => (t === previewId ? id : t)) },
+    },
+    history,
+    historyIndex,
+    recency: state.recency.filter((x) => x !== previewId),
+    nextId: state.nextId + 1,
+  };
+  const focused = withFocus(replaced, id);
+  return request.route === undefined ? focused : setRoute(focused, id, request.route);
 }
 
 function openActivity(state: ShellState, action: Extract<ShellAction, { type: "open" }>): ShellState {
@@ -302,6 +381,15 @@ function openActivity(state: ShellState, action: Extract<ShellAction, { type: "o
     }
   }
 
+  // CS-26-4 (R-26-5): preview open without a dedupe hit replaces the zone's
+  // preview tab in place; `newTab` always appends, ineligible kinds/zones
+  // keep today's behaviour.
+  const usePreview = action.newTab !== true && request.preview === true && previewEligible(request.kind, zone);
+  if (usePreview) {
+    const previewId = previewIdOf(state, zone);
+    if (previewId !== null) return replacePreview(state, request, zone, target, previewId);
+  }
+
   const base = withRoom(state, zone);
   if (base === null) return state;
 
@@ -316,17 +404,60 @@ function openActivity(state: ShellState, action: Extract<ShellAction, { type: "o
     pinned: request.pinned ?? false,
     sessionId: request.sessionId ?? null,
   };
+  // CS-26-4 (R-26-5 rule 3): a preview append in `main` lands right AFTER
+  // the active tab; every other open appends at the zone end as today.
+  const baseTabs = base.zones[zone].tabs;
+  const activeIndex = usePreview && zone === "main" ? baseTabs.indexOf(base.zones[zone].active ?? "") : -1;
+  const insertAt = activeIndex >= 0 ? activeIndex + 1 : baseTabs.length;
   const opened = withFocus(
     {
       ...base,
       activities: { ...base.activities, [id]: activity },
-      zones: { ...base.zones, [zone]: { ...base.zones[zone], tabs: [...base.zones[zone].tabs, id] } },
+      zones: {
+        ...base.zones,
+        [zone]: { ...base.zones[zone], tabs: [...baseTabs.slice(0, insertAt), id, ...baseTabs.slice(insertAt)] },
+      },
       nextId: base.nextId + 1,
     },
     id,
   );
   // CS-06b-2b: store the route on the new tab (no-op for other kinds / oversize).
   return request.route === undefined ? opened : setRoute(opened, id, request.route);
+}
+
+/**
+ * CS-26-4 (R-26-5, OQ-26-18): copy a non-session tab right after the source,
+ * pin BOTH, focus the copy. The copy keeps kind/cluster/namespace/target/
+ * zone/route/columns but never a `sessionId`. The source is pinned BEFORE
+ * `withRoom` so the cap can never evict it; a zone full of pinned tabs
+ * refuses the duplicate (same state).
+ */
+function duplicateTab(state: ShellState, id: string): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined) return state;
+  if (SESSION_KINDS.includes(activity.kind) || closeRequiresConfirm(activity)) return state;
+  const zone = activity.zone;
+  const pinnedSource: ShellState = activity.pinned
+    ? state
+    : { ...state, activities: { ...state.activities, [id]: { ...activity, pinned: true } } };
+  const base = withRoom(pinnedSource, zone);
+  if (base === null) return state;
+  const copyId = `a-${base.nextId}`;
+  const copy: Activity = { ...activity, id: copyId, pinned: true, sessionId: null };
+  const tabs = base.zones[zone].tabs;
+  const index = tabs.indexOf(id);
+  return withFocus(
+    {
+      ...base,
+      activities: { ...base.activities, [copyId]: copy },
+      zones: {
+        ...base.zones,
+        [zone]: { ...base.zones[zone], tabs: [...tabs.slice(0, index + 1), copyId, ...tabs.slice(index + 1)] },
+      },
+      nextId: base.nextId + 1,
+    },
+    copyId,
+  );
 }
 
 function closeAllTabs(state: ShellState, zone: ZoneId | undefined): ShellState {
@@ -492,7 +623,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
     case "setColumns":
       return setColumns(state, action.id, action.columns);
     case "duplicate":
-      return state;
+      return duplicateTab(state, action.id);
   }
 }
 

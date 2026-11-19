@@ -794,6 +794,15 @@ export default function App() {
     shellRef.current = shellReducer(shellRef.current, action);
     dispatchShellState(action);
   }, []);
+  /**
+   * CS-26-4 (R-26-5, OQ-26-17): open context of a SIDEBAR click, read by the
+   * `view.showWorkloads` / `view.showResource` handlers while the synchronous
+   * `registry.dispatch` runs. The command arg schemas are frozen
+   * (`additionalProperties: false`), so the preview/newTab intent travels
+   * here — palette goto, breadcrumb and agent dispatches never set it and
+   * keep today's dedupe+append behaviour.
+   */
+  const navOpenOptsRef = useRef<{ newTab: boolean } | null>(null);
   /** When-context of the last keyboard dispatch — the cheat-sheet shows it. */
   const lastCtxRef = useRef<WhenContext>({});
   /** Element to refocus when the overlay closes (Esc / backdrop / run). */
@@ -2416,6 +2425,9 @@ export default function App() {
         namespace: pod.namespace,
         target: inspectorTarget(pod.name),
         zone: "right" as const,
+        // CS-26-4 (R-26-5/F3): the Inspector keeps ONE preview tab; a pinned
+        // tab of the same object still dedupes (right-zone rule 1).
+        preview: true,
       };
       dispatchShell({ type: "open", request });
       if (focus) {
@@ -2483,7 +2495,8 @@ export default function App() {
     (gvr: string, namespace: string | null, name: string) => {
       const request = objectInspectorRequest(gvr, namespace, name);
       if (request === null) return;
-      dispatchShell({ type: "open", request });
+      // CS-26-4 (R-26-5/F3): same preview rule as the pod Inspector.
+      dispatchShell({ type: "open", request: { ...request, preview: true } });
     },
     [objectInspectorRequest, dispatchShell],
   );
@@ -2634,6 +2647,12 @@ export default function App() {
 
   const onTogglePin = useCallback((id: string) => {
     dispatchShell({ type: "togglePin", id });
+  }, []);
+
+  /** CS-26-4 (R-26-5, OQ-26-18): Duplicate — copy the tab, pin both, focus
+   *  the copy (the reducer no-ops for sessions / a full zone). */
+  const onDuplicateTab = useCallback((id: string) => {
+    dispatchShell({ type: "duplicate", id });
   }, []);
 
   /** empty-main "Open Pods" (B87/B94d): the window's cluster + default ns. */
@@ -2884,25 +2903,31 @@ export default function App() {
         if (!decoded.ok) return { ok: false, code: "failed", message: INVALID_ROUTE_MESSAGE };
         route = toRouteQuery(decoded.ast);
       }
+      // CS-26-4 (R-26-5, OQ-26-17): a sidebar click opens in preview
+      // (Ctrl/Cmd/middle-click = newTab); palette/agent dispatches carry no
+      // nav context and keep today's dedupe+append behaviour.
+      const navOpts = navOpenOptsRef.current;
+      const newTab = navOpts?.newTab === true ? true : undefined;
       const request = {
         kind: "workloads" as const,
         clusterId: cluster.id,
         namespace,
         target: PODS_TARGET,
         route,
+        ...(navOpts !== null ? { preview: true } : {}),
       };
       // CS-06b-2c-1 (D-S3, L4): success ONLY when the tab really opened and
       // the canonical route is on it. Pre-check against the CURRENT shell ref
       // (R6: the dispatch wrapper keeps it synchronous) BEFORE dispatching —
       // a rejected open or an unstorable route dispatches NOTHING.
-      const outcome = openOutcome(shellRef.current, request);
+      const outcome = openOutcome(shellRef.current, request, newTab);
       if (outcome.id === null) {
         return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
       }
       if (route !== undefined && route !== "" && outcome.state.activities[outcome.id]?.route !== route) {
         return { ok: false, code: "failed", message: ROUTE_NOT_STORED_MESSAGE };
       }
-      dispatchShell({ type: "open", request });
+      dispatchShell({ type: "open", request, newTab });
       return { ok: true, value: { namespace } };
     },
     "view.showResource": (args): CommandOutcome => {
@@ -2917,6 +2942,11 @@ export default function App() {
           ? args.namespace
           : (liveActivityRef.current?.namespace ?? cluster.defaultNamespace);
       const select = typeof args.select === "string" ? args.select : null;
+      // CS-26-4 (R-26-5, OQ-26-17): sidebar-click context only (see
+      // navOpenOptsRef) — palette goto keeps today's behaviour.
+      const navOpts = navOpenOptsRef.current;
+      const newTab = navOpts?.newTab === true ? true : undefined;
+      const preview = navOpts !== null ? { preview: true } : {};
       if (key === PODS_TARGET) {
         // CS-16b go-to: a pod `select` opens that pod's inspector — it needs
         // a real namespace and a valid pod name (never sent to Rust).
@@ -2930,7 +2960,8 @@ export default function App() {
         }
         dispatchShell({
           type: "open",
-          request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET },
+          request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET, ...preview },
+          newTab,
         });
         if (select !== null) openInspector({ namespace, name: select }, false);
         return { ok: true, value: select === null ? { namespace } : { namespace, select } };
@@ -2939,7 +2970,8 @@ export default function App() {
       // tab's go-to row once the table lists it (CS-16b design wiring 3).
       dispatchShell({
         type: "open",
-        request: { kind: "resources", clusterId: cluster.id, namespace, target: key },
+        request: { kind: "resources", clusterId: cluster.id, namespace, target: key, ...preview },
+        newTab,
       });
       if (select !== null) {
         const tab = {
@@ -3102,10 +3134,18 @@ export default function App() {
    *  registry commands (`view.showWorkloads` / `view.showResource`) with
    *  source `menu` — dedupe/focus is CS-18a's `open`. Namespace = the
    *  window's current scope, `"*"` kept (Q-ns); cluster-scoped kinds carry
-   *  no namespace key and NO command ever carries a cluster (DECISIONS #34). */
-  const onNavOpen = (item: NavItem): void => {
+   *  no namespace key and NO command ever carries a cluster (DECISIONS #34).
+   *  CS-26-4 (R-26-5/R-26-7): the click opens in PREVIEW; Ctrl/Cmd+click and
+   *  middle-click (`opts.newTab`) always append a new tab. The intent rides
+   *  `navOpenOptsRef` for the synchronous dispatch (arg schemas are frozen). */
+  const onNavOpen = (item: NavItem, opts?: { newTab?: boolean }): void => {
     const namespace = liveNamespace === "" ? ALL_NAMESPACES : liveNamespace;
-    registry.dispatch({ ...navRequest(item, namespace), source: "menu" }, whenContextOf(document.activeElement));
+    navOpenOptsRef.current = { newTab: opts?.newTab === true };
+    try {
+      registry.dispatch({ ...navRequest(item, namespace), source: "menu" }, whenContextOf(document.activeElement));
+    } finally {
+      navOpenOptsRef.current = null;
+    }
   };
   const scopeLabel =
     appliedAst.scope?.kind === "all"
@@ -3802,6 +3842,7 @@ export default function App() {
                 onCloseAll={onCloseAll}
                 onMoveTo={onMoveTo}
                 onTogglePin={onTogglePin}
+                onDuplicate={onDuplicateTab}
               />
             </div>
             {zone === "bottom" && (
