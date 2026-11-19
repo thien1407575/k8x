@@ -788,6 +788,75 @@ export async function podUsageList(args: PodUsageListArgs): Promise<PodUsageList
 }
 
 // ---------------------------------------------------------------------------
+// CS-29a — node resource usage (openspec/changes/cs-29-metrics/design.md).
+// Separate import block on purpose: keeps this append-only section free of
+// merge conflicts with parallel changes editing the header imports.
+// ---------------------------------------------------------------------------
+
+import type { NodeUsageList_Serialize, NodeUsageSummary_Serialize } from "./bindings";
+
+/** Table usage payload (CS-29a; Rust serializes it). */
+export type NodeUsageList = NodeUsageList_Serialize;
+export type NodeUsageSummary = NodeUsageSummary_Serialize;
+
+/**
+ * Mock-mode node usage fixtures (CS-29-2): the two pinned `v1/nodes` rows of
+ * `discovery/fixtures.ts` (`node-eu-1a-1`, `node-eu-1a-2`). Fake numbers only,
+ * no real cluster data. Kept here because `metrics/fixtures.ts` belongs to
+ * slice 29-3; `node-eu-1a-2` has no memory sample on purpose — missing is
+ * `null`, never `0` (UXR-30 #6).
+ */
+const MOCK_NODE_USAGE: Record<string, NodeUsageSummary> = {
+  "node-eu-1a-1": {
+    name: "node-eu-1a-1",
+    usage: { cpuMillis: 1500, memoryBytes: 2147483648 },
+    allocatable: { cpuMillis: 2000, memoryBytes: 8589934592 },
+    pctOfAllocatable: { cpu: 75, memory: 25 },
+    sample: { state: "available", timestamp: "2026-11-12T09:59:48Z", windowSecs: 20, ageSecs: 10 },
+  },
+  "node-eu-1a-2": {
+    name: "node-eu-1a-2",
+    usage: { cpuMillis: 300, memoryBytes: null },
+    allocatable: { cpuMillis: 2000, memoryBytes: 8589934592 },
+    pctOfAllocatable: { cpu: 15, memory: null },
+    sample: { state: "available", timestamp: "2026-11-12T09:59:46Z", windowSecs: 20, ageSecs: 12 },
+  },
+};
+
+/**
+ * Node usage totals for the Nodes table (CS-29a, mirrors `podUsageList`).
+ * Tauri: `commands.resourceNodeUsageList(clusterId)`; errors rethrown as the
+ * typed `IpcError` (metrics-server problems are NOT errors — they arrive as
+ * `state.state === "unavailable"` with the node rows still listed).
+ *
+ * Mock mode (no network): `clusterId` in `MOCK_METRICS_UNAVAILABLE_CLUSTERS`
+ * → `{ source: "metricsServer", state: { state: "unavailable", reason:
+ * "metricsApiUnavailable", hint: MOCK_METRICS_HINT }, items: [], truncated:
+ * false }`; else `state: available` and one item per `MOCK_NODE_USAGE` entry
+ * (fixture order), deep-copied so callers cannot touch the fixture.
+ */
+export async function nodeUsageList(clusterId: string): Promise<NodeUsageList> {
+  if (isMockMode()) {
+    // A cluster without metrics-server is an unavailable STATE, not an error.
+    if (MOCK_METRICS_UNAVAILABLE_CLUSTERS.includes(clusterId)) {
+      return {
+        source: "metricsServer",
+        state: { state: "unavailable", reason: "metricsApiUnavailable", hint: MOCK_METRICS_HINT },
+        items: [],
+        truncated: false,
+      };
+    }
+    return {
+      source: "metricsServer",
+      state: { state: "available" },
+      items: Object.values(MOCK_NODE_USAGE).map((u) => structuredClone(u)),
+      truncated: false,
+    };
+  }
+  return unwrap(commands.resourceNodeUsageList(clusterId));
+}
+
+// ---------------------------------------------------------------------------
 // CS-13a-1 — discovery + generic table
 // (openspec/changes/cs-13a-discovery-generic-table/design.md §UI adapter).
 // Separate import block on purpose: keeps this append-only section free of

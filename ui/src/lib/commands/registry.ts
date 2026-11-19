@@ -21,7 +21,8 @@
  *     `resource.portForward` — CS-11, `resource.portForwardService` — CS-25,
  *     `resource.editYaml` — CS-09,
  *     `resource.delete` / `resource.scale` / `resource.restart` — CS-12,
- *     `workbench.openSettings` — CS-07) are
+ *     `workbench.openSettings` — CS-07,
+ *     `view.topNodes` / `view.topPods` — CS-29a) are
  *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
  *     approval (CS-10b `resource.shell`, CS-11 `resource.portForward`,
@@ -64,6 +65,8 @@ export const COMMAND_IDS = [
   "workbench.refresh",
   "view.showWorkloads",
   "view.showResource",
+  "view.topNodes",
+  "view.topPods",
   "resource.openInspector",
   "resource.describe",
   "resource.logs",
@@ -115,7 +118,9 @@ export type CommandDescriptor = {
    * CS-12 adds `resource.delete` / `resource.scale` / `resource.restart`
    * (cluster mutations are never agent-reachable). CS-07 adds
    * `workbench.openSettings` (settings stay user-only — design D9,
-   * DECISIONS #38; no registry command writes settings).
+   * DECISIONS #38; no registry command writes settings). CS-29a adds
+   * `view.topNodes` / `view.topPods` (design Q5: user-only until CS-20
+   * app-control un-holds).
    */
   agentAllowed: boolean;
   args: ArgsSchema;
@@ -385,6 +390,34 @@ export const COMMANDS: readonly CommandDescriptor[] = [
       additionalProperties: false,
     },
     cliEquivalent: ":<kind>",
+  },
+  {
+    // CS-29a (29-5, design Q5): "top" view — opens/focuses the Nodes list
+    // sorted by CPU descending (handler in App). No args (never a
+    // cluster/context — DECISIONS #34), no default keybinding. User-only
+    // while CS-20 (app-control tools) is on hold: agentAllowed:false.
+    // Inserted right AFTER view.showResource so the tail pins hold.
+    id: "view.topNodes",
+    title: "Top: nodes by CPU",
+    category: "View",
+    when: "clusterConnected",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-29a (29-5, design Q5): same rule for the Pods list — opens/focuses
+    // the live pods view with the usage sort = CPU descending (App state,
+    // not a --sort-by filter). User-only until CS-20 un-holds.
+    id: "view.topPods",
+    title: "Top: pods by CPU",
+    category: "View",
+    when: "clusterConnected",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
   },
   {
     id: "resource.openInspector",

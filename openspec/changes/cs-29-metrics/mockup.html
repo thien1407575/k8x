@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CS-29 Metrics — mockup (illustrative, not the shipped UI)</title>
+<style>
+  :root { --bg:#14161a; --bg2:#1c1f25; --fg:#e6e8eb; --muted:#9aa1ab; --faint:#6f7782; --border:#2e333b; --accent:#4c8dff; --err:#ff7a7a; --ok:#5fd08a; --warn:#e6b450; }
+  body.light { --bg:#fafafa; --bg2:#ffffff; --fg:#1a1d21; --muted:#4f5662; --faint:#6a717c; --border:#cfd4db; --accent:#1f5fd6; --err:#b3261e; --ok:#1b7a43; --warn:#8a5a00; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:13px system-ui, sans-serif; }
+  .mono { font-family: ui-monospace, Consolas, monospace; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; color:var(--muted); }
+  button, select { font:inherit; color:var(--fg); background:var(--bg2); border:1px solid var(--border); border-radius:4px; padding:2px 8px; cursor:pointer; }
+  button:hover { background:var(--border); }
+  button:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); }
+  h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); margin:20px 0 6px; }
+  .card { border:1px solid var(--border); background:var(--bg2); max-width:880px; }
+  .banner { padding:6px 12px; border-bottom:1px solid var(--border); color:var(--warn); }
+  .status { padding:4px 12px; border-top:1px solid var(--border); color:var(--faint); }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:4px 12px; border-bottom:1px solid var(--border); white-space:nowrap; }
+  th { color:var(--faint); font-weight:600; }
+  th.num, td.num { text-align:right; }
+  th button { border:none; background:none; padding:0; color:inherit; font-weight:inherit; }
+  th button:hover { background:none; color:var(--fg); }
+  td.na { color:var(--faint); }
+  .over { color:var(--err); }
+  .hist { padding:8px 12px; }
+  .chips { display:flex; gap:6px; margin-bottom:8px; }
+  .src { color:var(--muted); margin:4px 0; }
+  svg { width:100%; height:90px; background:var(--bg); border:1px solid var(--border); }
+  svg polyline { fill:none; stroke:var(--accent); stroke-width:1.5; }
+  svg polyline.mem { stroke:var(--ok); }
+  svg line.lim { stroke:var(--err); stroke-dasharray:4 3; }
+  .row { display:flex; gap:8px; align-items:center; padding:3px 0; }
+  .row .k { width:130px; color:var(--muted); }
+  .note { color:var(--muted); margin-top:12px; max-width:880px; }
+  .hidden { display:none; }
+  code { background:var(--bg); border:1px solid var(--border); padding:1px 4px; border-radius:3px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span>29a scenario:</span>
+  <select id="scn" aria-label="Scenario">
+    <option value="ok">metrics available</option>
+    <option value="none">metrics-server not installed</option>
+    <option value="forbidden">forbidden (403)</option>
+  </select>
+  <span>29b panel:</span>
+  <select id="pscn" aria-label="Prometheus scenario">
+    <option value="ok">Prometheus found</option>
+    <option value="missing">not found</option>
+    <option value="forbidden">forbidden (services/proxy)</option>
+    <option value="nodata">no data for this pod</option>
+  </select>
+  <button id="theme" type="button">Toggle light/dark</button>
+</div>
+
+<h2>CS-29a — Nodes (resources tab, gvr nodes) <small>· built in this change</small></h2>
+<div class="card">
+  <div id="banner" class="banner hidden" role="status"></div>
+  <table>
+    <thead><tr>
+      <th>Name</th><th>Status</th><th>Roles</th><th>Version</th>
+      <th class="num" aria-sort="descending"><button id="sortcpu" type="button" title="Current CPU usage · source: metrics-server">CPU (metrics-server) ▼</button></th>
+      <th class="num" aria-sort="none"><button id="sortmem" type="button" title="Current memory working set · source: metrics-server">MEM (metrics-server)</button></th>
+    </tr></thead>
+    <tbody id="nodes"></tbody>
+  </table>
+  <div class="status" id="stat">metrics-server · refreshed 12s ago</div>
+</div>
+<p class="note">Cell = usage · % of <b>allocatable</b>; over 100% is shown as is (red). Hover title: "75% of allocatable (2) · metrics-server · 20s window · 10s ago". Missing is <code>—</code> with the reason in the title and in the banner, never 0. Header buttons cycle asc, desc, off. <code>view.topNodes</code> / <code>view.topPods</code> open the list pre-sorted by CPU desc (as shown).</p>
+
+<h2>CS-29b/29c — Pod inspector, Usage section <small>· context only, built later</small></h2>
+<div class="card hist" id="hist">
+  <div class="row"><span class="k">Now</span><span class="mono">CPU 120m · 48% of request · memory 310Mi (working set) — metrics-server · 15s window · 8s ago</span></div>
+  <div class="row"><span class="k">Throttling</span><span id="thr" class="mono">CPU throttled 12% · prometheus · rate[5m]</span></div>
+  <div class="chips" role="group" aria-label="Range">
+    <button type="button" aria-pressed="false">15m</button><button type="button" aria-pressed="true">1h</button>
+    <button type="button" aria-pressed="false">6h</button><button type="button" aria-pressed="false">24h</button>
+  </div>
+  <div id="charts">
+    <div class="src">CPU (cores) — prometheus · rate[5m] · monitoring/prometheus-operated:9090</div>
+    <svg viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="CPU history, last hour">
+      <line class="lim" x1="0" y1="20" x2="300" y2="20"></line>
+      <polyline points="0,70 30,62 60,66 90,50 120,55 150,40 180,48 210,35 240,52 270,44 300,46"></polyline>
+    </svg>
+    <div class="src">Memory working set — prometheus · container_memory_working_set_bytes</div>
+    <svg viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Memory history, last hour">
+      <polyline class="mem" points="0,60 50,58 100,56 150,52 200,50 250,48 300,47"></polyline>
+    </svg>
+    <div class="row"><span class="k">PromQL</span><code class="mono">sum(rate(container_cpu_usage_seconds_total{namespace="shop",pod="web-1",container!="",container!="POD"}[5m]))</code><button type="button">Copy PromQL</button></div>
+  </div>
+  <div id="pstate" class="hidden"></div>
+</div>
+<p class="note">Chart: hand-rolled SVG (no library), tokens only. Dashed red line = CPU limit (from the pod spec, labelled <code>spec</code> in the tooltip). The current numbers keep the <code>metrics-server</code> label; chart/throttling numbers carry <code>prometheus</code>; the two are never merged into one figure (UXR-30).</p>
+
+<script>
+  const nodes = [
+    ["kiri-1","Ready","control-plane","v1.31.4+k3s1",1500,2000,6.1,8,"20s","10s"],
+    ["kiri-2","Ready","worker","v1.31.4+k3s1",300,2000,2.2,8,"20s","12s"],
+    ["kiri-3","Ready","worker","v1.31.4+k3s1",3000,2000,7.6,8,"20s","9s"],
+  ];
+  const reasons = { none: "metrics unavailable: metrics-server not found — install it to see usage",
+                    forbidden: "metrics unavailable: forbidden — your account cannot read metrics.k8s.io" };
+  function fmtCpu(m){ return m<1000 ? m+"m" : (m/1000).toFixed(2).replace(/\.?0+$/,""); }
+  function render(){
+    const s = document.getElementById("scn").value, b = document.getElementById("banner");
+    b.classList.toggle("hidden", s==="ok"); b.textContent = reasons[s] || "";
+    document.getElementById("stat").textContent = s==="ok" ? "metrics-server · refreshed 12s ago" : "metrics-server · unavailable";
+    const rows = [...nodes].sort((a,b)=>b[4]-a[4]);
+    document.getElementById("nodes").innerHTML = rows.map(n=>{
+      const [name,st,role,ver,cpu,cpuAlloc,mem,memAlloc,win,age] = n;
+      if (s!=="ok") return `<tr><td>${name}</td><td>${st}</td><td>${role}</td><td>${ver}</td><td class="num na" title="${reasons[s]}">—</td><td class="num na" title="${reasons[s]}">—</td></tr>`;
+      const pc = Math.round(cpu*100/cpuAlloc), pm = Math.round(mem*100/memAlloc);
+      return `<tr><td>${name}</td><td>${st}</td><td>${role}</td><td>${ver}</td>
+        <td class="num ${pc>100?"over":""}" title="${pc}% of allocatable (${fmtCpu(cpuAlloc)}) · metrics-server · ${win} window · ${age} ago">${fmtCpu(cpu)} · ${pc}%</td>
+        <td class="num" title="${pm}% of allocatable (${memAlloc}Gi) · metrics-server · ${win} window · ${age} ago">${mem}Gi · ${pm}%</td></tr>`;
+    }).join("");
+  }
+  function pstate(){
+    const p = document.getElementById("pscn").value, ps = document.getElementById("pstate"), ch = document.getElementById("charts"), thr = document.getElementById("thr");
+    const msgs = {
+      missing: "Prometheus not found in this cluster. Pick a service: monitoring/prometheus-operated:9090, observability/prometheus:80 — or enter namespace/service:port.",
+      forbidden: "Forbidden: your account cannot proxy to services (services/proxy). Ask for access or pick another service.",
+      nodata: "No Prometheus data for this pod in the last hour (new pod or series not scraped)." };
+    ps.classList.toggle("hidden", p==="ok"); ps.textContent = msgs[p] || ""; ps.className = p==="ok" ? "hidden" : "src";
+    ch.classList.toggle("hidden", p!=="ok");
+    thr.textContent = p==="ok" ? "CPU throttled 12% · prometheus · rate[5m]" : "— (Prometheus unavailable)";
+  }
+  document.getElementById("scn").onchange = render;
+  document.getElementById("pscn").onchange = pstate;
+  document.getElementById("theme").onclick = ()=>document.body.classList.toggle("light");
+  render(); pstate();
+</script>
+</body>
+</html>

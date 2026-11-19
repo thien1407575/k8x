@@ -1,4 +1,5 @@
-//! Pod resource usage commands (CS-17, Zone B) — request/response only.
+//! Pod (CS-17) and node (CS-29a) resource usage commands (Zone B) —
+//! request/response only.
 //!
 //! Contract (openspec/changes/cs-17-pod-metrics/design.md — frozen; tests
 //! `crates/k8x-core/tests/wire_metrics.rs`):
@@ -18,6 +19,7 @@ use std::sync::Arc;
 use k8x_core::echo::{escaped_preview, not_connected_message};
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::metrics::{PodUsage, PodUsageList, USAGE_TIMEOUT};
+use k8x_kube::node_metrics::NodeUsageList;
 use serde::Deserialize;
 
 use crate::ipc_error::IpcError;
@@ -220,4 +222,41 @@ fn is_dns1123_label(s: &str) -> bool {
 /// DNS-1123 subdomain: ≤253 bytes, dot-separated DNS-1123 labels.
 fn is_dns1123_subdomain(s: &str) -> bool {
     !s.is_empty() && s.len() <= 253 && s.split('.').all(is_dns1123_label)
+}
+
+// ---------------------------------------------------------------------------
+// CS-29a - node usage (design.md 29a; tests
+// `crates/k8x-core/tests/wire_node_metrics.rs` + `window_f1_guard.rs`).
+// Same shape as the pod commands above: validate -> resolve_cluster (CS-23
+// F1) -> connected() (never auto-connect) -> k8x_kube::node_metrics.
+// ---------------------------------------------------------------------------
+
+/// Boundary validation of `resource_node_usage_list` (pure): `clusterId`
+/// blank or > [`MAX_CLUSTER_ID_LEN`] chars -> `Invalid` containing `clusterId`.
+///
+/// # Errors
+/// [`IpcError::Invalid`] as above.
+pub fn validate_node_usage_args(cluster_id: &str) -> Result<(), IpcError> {
+    validate_cluster_id(cluster_id)
+}
+
+/// Node usage totals for the Nodes table (CS-29a, metrics-server only).
+///
+/// A metrics failure is NOT an error: it arrives as
+/// `state.state === "unavailable"` with the node rows still listed; only a
+/// failing Node list rejects (see `k8x_kube::node_metrics::node_usage_list`).
+#[tauri::command]
+#[specta::specta]
+pub async fn resource_node_usage_list(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    cluster_id: String,
+) -> Result<NodeUsageList, IpcError> {
+    validate_node_usage_args(&cluster_id)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
+    k8x_kube::node_metrics::node_usage_list(&conn, USAGE_TIMEOUT)
+        .await
+        .map_err(IpcError::from)
 }

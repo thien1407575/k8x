@@ -1,0 +1,140 @@
+# EVD-cs-29-metrics-5 — CS-29a slice 29-5: sortable Pods usage headers + view.topNodes/view.topPods
+# Captured: 2026-11-19 (final guard re-run 2026-11-20) · Windows 11 · branch ai/cc/cs-29-metrics · worktree k8x-wt/cs-29
+# Commits: cdd58ee test(ui) [red] (IA-29-b insert-only agent-forbidden list pins in
+# registry.test.ts + registry.goto.test.ts; the 9 acceptance reds were planner-
+# pre-committed in 5f88195, read-only) · b9f9877 feat(ui) [green] (registry ids +
+# descriptors, PodsTable sortable usage headers, App handlers/sort wiring).
+# Evidence plan (design.md): EVD-cs-29-1..3 (UI screenshots on Kiri) deferred until
+# first demo per DECISIONS #32 — this file records the slice-29-5 test/gate output
+# (same pattern as EVD-cs-29-metrics-1/2/3/4).
+# UI lane (dispatch rule 5): only `just ui-check` + `just guard` run. NO cargo /
+# `just check` / `just gen-types` / `just it` in this slice; bindings.ts untouched.
+# Changed files (exact allowed list of 29-5): ui/src/components/PodsTable.tsx,
+# ui/src/lib/commands/registry.ts, ui/src/App.tsx, plus the IA-29-b insert-only
+# edits to ui/src/lib/commands/registry.test.ts + registry.goto.test.ts (Opus ack
+# OQ2: ONLY insert "view.topNodes", "view.topPods" after "workbench.toggleTerminal"
+# and before "resource.shell" in the agent-forbidden lists; no other assertion
+# changed). PodsTable.sort.test.tsx + registry.top.test.ts NOT edited (read-only).
+# PodsUsageTable.tsx NOT in the allowed list and NOT edited: the new optional
+# `usageSortable` prop lives on PodsTable and is merged into the `usage` object
+# that PodsUsageTable already spreads onto PodsUsageColumns.
+
+$ pnpm -C ui exec vitest run src/components/PodsTable.sort.test.tsx src/lib/commands/registry.top.test.ts src/lib/commands/registry.test.ts src/lib/commands/registry.goto.test.ts   # RED (commit cdd58ee)
+ Test Files  4 failed (4)
+      Tests  11 failed | 40 passed (51)
+exit=1
+# The 11 reds = 9 planner-pre-committed acceptance reds (5f88195) + the 2 IA-29-b
+# list pins turned red by the insert-only edit:
+#  PodsTable.sort.test.tsx (4):
+#   - with `sortable` both usage headers become buttons; text and title are unchanged
+#   - clicking a usage header calls sortable.onSort with its kind (cpu / memory)
+#   - aria-sort reflects the current usage sort and its direction
+#   - a hidden usage column renders no header; the other stays sortable
+#  registry.top.test.ts (5):
+#   - are registered once each, right after view.showResource; the tail pins hold
+#   - view.topNodes: View category, connected cluster, no args, not mutating, closed to agents
+#   - view.topNodes: palette / keyboard / menu reach the handler, agent is refused, extra args are rejected
+#   - view.topPods: View category, connected cluster, no args, not mutating, closed to agents
+#   - view.topPods: palette / keyboard / menu reach the handler, agent is refused, extra args are rejected
+#  registry.test.ts (1): only switchContext and toggleTerminal are closed to agents (DECISIONS #34; CS-10a planner edit)
+#  registry.goto.test.ts (1): adds no command and keeps switchContext the only agent-forbidden one
+# The 40 passers include all guards: the 4 CS-06b-2b kubectl-sort tests, the 2
+# sortable-absent CS-17 guards, the 2 registry.top keybinding guards, and the
+# rest of both frozen catalogs.
+# Capture note: the original red run at cdd58ee was not log-saved; this output was
+# reproduced verbatim by temporarily restoring the 3 source files (App.tsx,
+# PodsTable.tsx, registry.ts) to their cdd58ee state (identical to 132bee3 — the
+# red commit touched only the 2 test files), running the 4 files, then restoring
+# the green state (worktree verified clean at b9f9877 afterwards).
+
+$ pnpm -C ui exec vitest run src/components/PodsTable.sort.test.tsx src/lib/commands/registry.top.test.ts src/lib/commands/registry.test.ts src/lib/commands/registry.goto.test.ts   # GREEN (commit b9f9877)
+ ✓ src/lib/commands/registry.goto.test.ts (4 tests) 330ms
+ ✓ src/lib/commands/registry.top.test.ts (7 tests) 317ms
+ ✓ src/lib/commands/registry.test.ts (30 tests) 350ms
+ ✓ src/components/PodsTable.sort.test.tsx (10 tests) 453ms
+ Test Files  4 passed (4)
+      Tests  51 passed (51)
+exit=0
+# No edit to either read-only acceptance test was needed (first implementation
+# pass green after one tsc fix: FilterAst.sort is `SortSpec | undefined`, so the
+# usage-sort takeover clears it with `sort: undefined`, guarded `!== undefined`).
+
+$ just ui-check   # tsc + eslint + vitest (full suite)
+# pnpm -C ui exec tsc --noEmit: OK
+# pnpm -C ui lint (eslint .): OK
+# pnpm -C ui test --run:
+ Test Files  213 passed (213)
+      Tests  1952 passed (1952)
+exit=0
+# Full suite green — DoD line 1 satisfied for the UI lane (the 9 reds recorded in
+# EVD-4 are now green; 1943 + 9 = 1952). `just check` / cargo lanes belong to the
+# Zone B slices (29-1/2 evidence); this slice runs no cargo per dispatch rule 5.
+
+$ BASE_REF=59b3b9b just guard
+bash scripts/ci/zone-guard.sh 59b3b9b
+zone-guard: branch=ai/cc/cs-29-metrics base=59b3b9b changed=11 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 59b3b9b
+test-integrity: OK
+exit=0
+# IA-29-b ack (Opus OQ2): the only test edits are the two insertions of
+# "view.topNodes", "view.topPods" into the agent-forbidden lists (after
+# "workbench.toggleTerminal", before "resource.shell") — insert-only, no
+# assertion deleted/weakened; test-integrity confirms OK.
+# IA-29-a (Opus OQ1): n/a — no assertion changed. The CS-17 "no sort by usage"
+# rule existed only in prose; the stale PodsTable.tsx doc comments were updated
+# and the sortable-absent guard keeps the CS-17 default pinned (green).
+
+# Implementation notes (G2 review checklist — no App-level test, planner OQ3 /
+# Opus ruling: checked by ui-check + G2 review):
+# - registry.ts: ids "view.topNodes"/"view.topPods" inserted right after
+#   "view.showResource" in COMMAND_IDS; descriptors right after view.showResource
+#   (title "Top: nodes by CPU" / "Top: pods by CPU", category View,
+#   when clusterConnected, mutating:false, agentAllowed:false, EMPTY_ARGS,
+#   cliEquivalent:null, no keybinding). Tail pins hold (registry.top green).
+# - PodsTable.tsx: additive `usageSortable?: UsageSortable` prop; when given it
+#   is merged into `usage` ({...usage, sortable}) so PodsUsageTable's existing
+#   spread renders sortable headers WITHOUT editing PodsUsageTable.tsx. Absent
+#   ⇒ CS-17 unchanged (plain headers, no button, no aria-sort). Given ⇒
+#   <button type="button" data-testid="pods-sort-cpu"|"pods-sort-mem"> with
+#   unchanged text/title, onSort("cpu"|"memory"), <th aria-sort> from
+#   sortable.sort; hidden usage column ⇒ no header, the other stays sortable.
+# - App capture seam: `loadPodUsageList` wraps `podUsageList` through the
+#   table's `loadUsageList` prop — the poller stays the SINGLE usePodUsageList
+#   instance (no second subscription). Every settled list (success OR
+#   rejection) is captured as {scope: usageScopeKey(args), index}; rejection
+#   captures the empty index (rows fall back to null-last). Only a capture
+#   whose scope matches the CURRENT podsUsageArgs scope may sort rows.
+# - App usage sort: `podsUsageSort {key: dedupeKey(tab), sort}` — one sort per
+#   tab, never leaks across tabs. handleUsageSort cycles none→asc→desc→none
+#   (nextUsageSort; other kind starts asc). Rows sorted in App derived state:
+#   stable Array#sort on RAW usageSortValue (millicores/bytes) via compareUsage,
+#   null last BOTH directions, ties keep filtered order — never a --sort-by
+#   filter. Mutually exclusive with the kubectl column sort: handleHeaderSort
+#   clears podsUsageSort; handleUsageSort clears the AST sort canonically
+#   (sort: undefined, local only — server key unchanged, no resubscribe);
+#   while a usage sort is active the table gets sort={null} so no column
+#   header claims the order.
+# - view.topNodes handler: same open pre-check as view.showWorkloads (success
+#   ONLY when the tab really opened); sets nodesTopRequest {key, token+1}.
+#   The token rides the NodesUsageTable remount key (`${activity.id}:top:${token}`)
+#   because ResourceTable seeds initialSort only at mount — re-running the
+#   command on an ALREADY-open tab re-opens it CPU-desc (TOP_BY_CPU). A plain
+#   view.showResource open of v1/nodes clears the request ⇒ server order.
+# - view.topPods handler: opens/focuses the live pods view and seeds
+#   podsUsageSort with TOP_BY_CPU (CPU desc) keyed by the tab's dedupeKey.
+#   Both handlers: no cluster ⇒ {ok:false, code:"unavailable"}; never
+#   agent-reachable (registry refuses `agent` first; agentAllowed:false).
+# Screenshot evidence on the fixture cluster: deferred until first demo
+# (DECISIONS #32) — manual check needed at demo time (EVD-cs-29-1..3 plan):
+# palette/menu "Top: nodes by CPU" / "Top: pods by CPU" open CPU-desc tabs;
+# usage header click cycles asc→desc→off; column click takes over; agent
+# dispatch of view.topNodes/view.topPods is refused.
+
+$ BASE_REF=59b3b9b just guard   # re-run at the docs commit (final HEAD of the slice)
+bash scripts/ci/zone-guard.sh 59b3b9b
+zone-guard: branch=ai/cc/cs-29-metrics base=59b3b9b changed=12 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 59b3b9b
+test-integrity: OK
+exit=0
+# changed=12 = the 11 files above + this evidence file (tasks.md already
+# counted); the docs commit adds no code and trips nothing.
