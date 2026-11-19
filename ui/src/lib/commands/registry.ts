@@ -21,6 +21,8 @@
  *     `resource.portForward` — CS-11, `resource.portForwardService` — CS-25,
  *     `resource.editYaml` — CS-09,
  *     `resource.delete` / `resource.scale` / `resource.restart` — CS-12,
+ *     `resource.rolloutUndo` / `resource.cordon` / `resource.uncordon` /
+ *     `resource.drain` — CS-22,
  *     `workbench.openSettings` — CS-07) are
  *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
@@ -79,6 +81,12 @@ export const COMMAND_IDS = [
   "workbench.openSettings",
   "workbench.toggleSideBar",
   "workbench.newWindow",
+  // CS-22 (design D12/§4.2): workload operations appended LAST — rollout
+  // undo, node cordon / uncordon / drain. Mutating, agent-forbidden, no key.
+  "resource.rolloutUndo",
+  "resource.cordon",
+  "resource.uncordon",
+  "resource.drain",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -115,7 +123,9 @@ export type CommandDescriptor = {
    * CS-12 adds `resource.delete` / `resource.scale` / `resource.restart`
    * (cluster mutations are never agent-reachable). CS-07 adds
    * `workbench.openSettings` (settings stay user-only — design D9,
-   * DECISIONS #38; no registry command writes settings).
+   * DECISIONS #38; no registry command writes settings). CS-22 adds
+   * `resource.rolloutUndo` / `resource.cordon` / `resource.uncordon` /
+   * `resource.drain` (workload ops are never agent-reachable — D12).
    */
   agentAllowed: boolean;
   args: ArgsSchema;
@@ -175,6 +185,21 @@ const TARGET_ARGS: ArgsSchema = {
     name: { type: "string", minLength: 1, maxLength: 253, pattern: OBJECT_NAME_PATTERN },
   },
   required: ["gvr", "namespace", "name"],
+  additionalProperties: false,
+};
+
+/**
+ * CS-22 (design D12): one cluster-scoped node — `{name}` only, closed
+ * (`OBJECT_NAME_PATTERN`, same object-name rules as CS-12 `TARGET_ARGS`).
+ * No namespace (nodes are cluster-scoped), no `clusterId`/context — the
+ * handler acts on the window's connected cluster.
+ */
+const NODE_ARGS: ArgsSchema = {
+  type: "object",
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: 253, pattern: OBJECT_NAME_PATTERN },
+  },
+  required: ["name"],
   additionalProperties: false,
 };
 
@@ -582,6 +607,58 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     mutating: false,
     agentAllowed: false,
     args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-22 (design D12/§4.2, ui-ux Q1): opens the rollout panel for the
+    // target workload — the revision is chosen from a history row, never
+    // from args. Mutating (the panel's Undo-to writes), never agent-reachable
+    // (DECISIONS #33/#34/#38), no direct key, no CLI form. Appended LAST.
+    id: "resource.rolloutUndo",
+    title: "Undo Rollout…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: TARGET_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-22 (design D12/§4.2): cordon a node (spec.unschedulable=true) —
+    // Confirm-only after the dry-run (maintainer ruling 2026-11-16).
+    // Mutating, never agent-reachable, no key, no CLI form. Appended LAST.
+    id: "resource.cordon",
+    title: "Cordon Node…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: NODE_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-22 (design D12/§4.2): uncordon a node (spec.unschedulable=false) —
+    // same Confirm-only flow as cordon. Appended LAST.
+    id: "resource.uncordon",
+    title: "Uncordon Node…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: NODE_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-22 (design D12/§4.2): drain a node (cordon + evict, its own session).
+    // The DrainDialog is slice 22-5; until then the App registers no handler
+    // and dispatch answers `unavailable` (OQ-22-4-a). Appended LAST.
+    id: "resource.drain",
+    title: "Drain Node…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: NODE_ARGS,
     cliEquivalent: null,
   },
 ];
