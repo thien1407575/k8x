@@ -3,10 +3,10 @@
 //! `crates/k8x-kube/src/openapi.rs`). Pure: no cluster, no network.
 
 use k8x_kube::openapi::{
-    gv_index_key, parse_index, schema_for_gvk, KindSchema, SchemaReason, SchemaStatus,
-    MAX_DESCRIPTION_CHARS, MAX_PATTERN_CHARS, MAX_SCHEMA_BYTES, MAX_SCHEMA_DEFINITIONS,
+    KindSchema, MAX_DESCRIPTION_CHARS, MAX_PATTERN_CHARS, MAX_SCHEMA_BYTES, MAX_SCHEMA_DEFINITIONS,
+    SchemaReason, SchemaStatus, gv_index_key, parse_index, schema_for_gvk,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const DEP: &str = "io.k8s.api.apps.v1.Deployment";
 
@@ -84,7 +84,8 @@ fn index_key_and_validated_urls() {
         "apis/other/v1": { "serverRelativeURL": "/api/v1/secrets?hash=A" },
         "apis/dots/v1": { "serverRelativeURL": "/openapi/v3/../../x?hash=A" },
         "apis/hash/v1": { "serverRelativeURL": "/openapi/v3/apis/hash/v1?hash=A&x=../" }
-    }})).unwrap();
+    }}))
+    .unwrap();
     let mut got = parse_index(&body).expect("index parses");
     got.sort_by(|a, b| a.key.cmp(&b.key));
     let keys: Vec<&str> = got.iter().map(|p| p.key.as_str()).collect();
@@ -97,7 +98,10 @@ fn index_key_and_validated_urls() {
 fn builds_self_contained_schema_with_only_reachable_definitions() {
     let (s, v) = ok(&deployment_doc(), "apps", "v1", "Deployment");
     assert!(!s.crd);
-    assert_eq!((s.group.as_str(), s.version.as_str(), s.kind.as_str()), ("apps", "v1", "Deployment"));
+    assert_eq!(
+        (s.group.as_str(), s.version.as_str(), s.kind.as_str()),
+        ("apps", "v1", "Deployment")
+    );
     assert_eq!(v["$ref"], json!(format!("#/definitions/{DEP}")));
     let defs = v["definitions"].as_object().unwrap();
     assert!(defs.contains_key(DEP));
@@ -167,7 +171,11 @@ fn external_and_malformed_refs_become_any() {
     }));
     let (_, v) = ok(&d, "x.io", "v1", "Thing");
     let (_, strings) = all(&v);
-    assert!(!strings.iter().any(|s| s.contains("evil.example") || s.contains("other.json")));
+    assert!(
+        !strings
+            .iter()
+            .any(|s| s.contains("evil.example") || s.contains("other.json"))
+    );
     let p = &v["definitions"]["io.x.v1.Thing"]["properties"];
     for k in ["a", "b", "c"] {
         assert!(p[k].get("$ref").is_none(), "{k}: dangling/external ref replaced");
@@ -202,7 +210,11 @@ fn pattern_enum_and_description_are_bounded_plain_text() {
     assert!(b["properties"]["many"].get("enum").is_none());
     assert_eq!(b["properties"]["few"]["enum"], json!(["a", "b"]));
     let d = b["description"].as_str().unwrap();
-    assert!(d.chars().count() <= MAX_DESCRIPTION_CHARS, "{}", d.chars().count());
+    assert!(
+        d.chars().count() <= MAX_DESCRIPTION_CHARS,
+        "{}",
+        d.chars().count()
+    );
     for bad in ["https://", "command:", "<", ">", "\u{202e}", "\u{0007}"] {
         assert!(!d.contains(bad), "description still contains {bad:?}");
     }
@@ -212,8 +224,15 @@ fn pattern_enum_and_description_are_bounded_plain_text() {
 #[test]
 fn kind_lookup_uses_group_version_kind_and_misses_are_not_errors() {
     let (_, v) = ok(&deployment_doc(), "apps", "v1", "DeploymentList");
-    assert_eq!(v["$ref"], json!("#/definitions/io.k8s.api.apps.v1.DeploymentList"));
-    for (g, ver, k) in [("apps", "v1", "Nope"), ("batch", "v1", "Deployment"), ("apps", "v2", "Deployment")] {
+    assert_eq!(
+        v["$ref"],
+        json!("#/definitions/io.k8s.api.apps.v1.DeploymentList")
+    );
+    for (g, ver, k) in [
+        ("apps", "v1", "Nope"),
+        ("batch", "v1", "Deployment"),
+        ("apps", "v2", "Deployment"),
+    ] {
         let s = schema_for_gvk(&deployment_doc(), g, ver, k).expect("miss is Ok");
         assert_eq!(s.status, SchemaStatus::Unavailable);
         assert_eq!(s.reason, Some(SchemaReason::KindNotFound));
@@ -233,7 +252,8 @@ fn definition_cap_yields_too_large_without_a_schema() {
             node["x-kubernetes-group-version-kind"] = gvk("x.io", "v1", "Chain");
         }
         if i + 1 < n {
-            node["properties"] = json!({ "next": { "$ref": format!("#/components/schemas/io.x.v1.D{}", i + 1) } });
+            node["properties"] =
+                json!({ "next": { "$ref": format!("#/components/schemas/io.x.v1.D{}", i + 1) } });
         }
         schemas.insert(format!("io.x.v1.D{i}"), node);
     }
@@ -261,12 +281,18 @@ fn output_never_exceeds_the_byte_cap() {
     let mut props = serde_json::Map::new();
     let mut schemas = serde_json::Map::new();
     for i in 0..400 {
-        props.insert(format!("p{i}"), json!({ "$ref": format!("#/components/schemas/io.x.v1.F{i}") }));
+        props.insert(
+            format!("p{i}"),
+            json!({ "$ref": format!("#/components/schemas/io.x.v1.F{i}") }),
+        );
         let mut f = serde_json::Map::new();
         for j in 0..40 {
             f.insert(format!("f{j}"), json!({ "type": "string", "description": fat }));
         }
-        schemas.insert(format!("io.x.v1.F{i}"), json!({ "type": "object", "properties": f }));
+        schemas.insert(
+            format!("io.x.v1.F{i}"),
+            json!({ "type": "object", "properties": f }),
+        );
     }
     schemas.insert(
         "io.x.v1.Fat".into(),
