@@ -1,0 +1,161 @@
+# EVD-cs-13-monaco-schema-6 — G2 fix round (#46): M1 exact document query (red -> green) + IA-13-2-a
+# Captured: 2026-11-19/20 · Windows 11 · worktree cs-13 · branch ai/cc/cs-13-monaco-schema
+# Implementer: opencode/qwen4-max-preview (AI-Assisted trailer on every commit).
+# Session start HEAD: cff2cb9 (fix round 1 complete; G2 finding M1 open).
+# Fix-round commits (this session):
+#   7252c6e test(k8x-kube): cs-13 G2 M1 exact document-query pin + Kiri e2e [red]
+#   0bb8bad fix(k8x-kube): cs-13 G2 M1 plain GET keeps the exact hash query [green 31/31]
+#   (this commit) docs(cs-13): evidence + tasks.md (IA-13-2-a, fix-round ticks)
+# GUI evidence deferred until first demo (DECISIONS #32); cs-02 gate-log format.
+# Scope per dispatch: M1 only (L1-L5 go to CS-H2). No `just it` in this slice —
+# the Kiri e2e compiles and runs in the e2e lane / merge train.
+
+## Finding (G2 #46, M1)
+
+crates/k8x-kube/src/openapi.rs ~264-270 fetched the group-version URL (already
+`?hash=X` from the validated index entry) via `CappedGet::List`. kube-core
+5.0.0 `Request::list` formats `"{path}?"` unconditionally (verified in
+kube-core-5.0.0/src/request.rs:59-67; `ListParams::default().populate_qp`
+adds no pairs), so the wire target became `/openapi/v3/apis/apps/v1?hash=X?`
+and the server parsed hash="X?". The planner pin in openapi_fetch.rs only
+asserts `query().contains("hash=ABC123")`, which the corrupted query still
+satisfies — hence the new exact-equality pin.
+
+## Fix
+
+- discovery.rs: additive `CappedGet::Plain` variant. Builds the GET through
+  kube (`http` is NOT a direct dependency of k8x-kube — no manifest change)
+  and restores the byte-exact validated target via `*req.uri_mut() = path.parse()`
+  (same pattern as CS-09 manifest.rs:1134 / CS-12 mutation.rs:931 /
+  object_view.rs:448). List/Get arms and the capped body read (16 MiB doc cap,
+  error-body cap, status classification) are reused unchanged.
+- openapi.rs: the document GET uses `CappedGet::Plain`. Index GET, folding
+  (403/404/TooLarge/timeout), `is_valid_index_url` validation and the one
+  shared 20 s timeout are unchanged.
+- kube-client `BaseUri` middleware preserves path+query verbatim (verified in
+  kube-client-5.0.0/src/client/middleware/base_uri.rs), so the exact target
+  reaches the server.
+
+## RED — 7252c6e (new tests on the unfixed CappedGet::List path)
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-kube --test openapi_query --locked --no-fail-fast
+    Summary: 3 tests run: 1 passed, 2 failed, 0 skipped
+    FAIL document_get_query_is_exactly_the_validated_hash
+      panicked at crates\k8x-kube\tests\openapi_query.rs:71:5:
+      assertion `left == right` failed: KindSchema { status: Unavailable,
+        reason: Some(Forbidden), schema_json: None, ... }
+        left: Unavailable   right: Available
+      (corrupted query `hash=ABC123?` misses the exact-target route and falls
+       through to the 403 route — the fetch itself fails, not just the pin)
+    FAIL hung_document_get_still_times_out_as_unavailable
+      panicked at crates\k8x-kube\tests\openapi_query.rs:103:5:
+        left: Some(NoOpenapi)   right: Some(Timeout)
+      (corrupted query misses the exact-target Hang route -> fake 404)
+    PASS e2e_kind_openapi_deployment_schema  (SKIP path: K8X_E2E unset)
+
+The exact-query pin asserts `seen[1].query() == "hash=ABC123"` and
+`seen[1].target == "/openapi/v3/apis/apps/v1?hash=ABC123"` (no extra `?`,
+no list params), plus GET-only and exactly two requests.
+
+## GREEN — 0bb8bad
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-kube --test openapi_query --locked
+    PASS [0.095s] document_get_query_is_exactly_the_validated_hash
+    PASS [0.097s] e2e_kind_openapi_deployment_schema   (SKIP: needs K8X_E2E=1)
+    PASS [0.338s] hung_document_get_still_times_out_as_unavailable
+    Summary: 3 tests run: 3 passed, 0 skipped
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-kube --test openapi_query --test openapi_fetch --test openapi --test schema_gate --locked
+    Summary: 31 tests run: 31 passed, 0 skipped
+    (openapi_query 3 + openapi_fetch 10 + openapi 10 + schema_gate 8)
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-kube --locked --no-fail-fast
+    Summary: 631 tests run: 631 passed (1 leaky), 0 skipped
+    (the 1 leaky is the pre-existing auth_wait, unchanged — EVD-5)
+
+$ CARGO_BUILD_JOBS=2 cargo clippy -p k8x-kube --all-targets --locked -- -D warnings
+    Finished `dev` profile ... in 12.51s   (clean; the new test file needs NO
+    #[allow(dead_code)] — it uses every support helper, mutation.rs pattern)
+
+$ cargo fmt --all --check
+    (exit 0)
+
+READ-ONLY proof:
+$ git diff 13d17ac HEAD -- crates/k8x-kube/tests/openapi_fetch.rs
+    EMPTY (byte-identical to the planner red commit; the existing 10 tests
+    were not edited — the new pins live in the NEW file openapi_query.rs)
+$ git diff cff2cb9 0bb8bad --name-only
+    crates/k8x-kube/src/discovery.rs
+    crates/k8x-kube/src/openapi.rs
+    crates/k8x-kube/tests/openapi_query.rs
+
+## Kiri e2e (compiles; execution in the e2e lane, NOT this slice)
+
+`e2e_kind_openapi_deployment_schema` in crates/k8x-kube/tests/openapi_query.rs
+follows the e2e_kind_* pattern (cs-28 mutation.rs / cs-13a object_view.rs):
+K8X_E2E gate + SKIP note, ClusterConnection::connect(None) via the KUBECONFIG
+set by `just it`, fetch_kind_schema(apps, v1, Deployment, SCHEMA_TIMEOUT),
+asserts Available / reason None / crd false / GVK, `$ref` ==
+#/definitions/io.k8s.api.apps.v1.Deployment and definitions[...].properties.spec.$ref
+== #/definitions/io.k8s.api.apps.v1.DeploymentSpec. Read-only against the cluster.
+Run: just it "-E 'test(e2e_kind_openapi)'"  (e2e lane / merge train).
+
+## IA ack (P1) — recorded in tasks.md
+
+IA-13-2-a: integrity-ack for the planner-owned `#[allow(dead_code)]` on
+`mod support` in crates/k8x-kube/tests/openapi_fetch.rs:14 (13d17ac): shared
+fake API server compiled into several test binaries; this suite uses only a
+subset of the helpers (support::e2e unused). Lint attribute only, no
+assertion changed, file untouched by this round.
+
+## Gates
+
+$ just check
+    exit 0 (check-rc=0)
+    - gen-types: cargo run -q -p k8x-app --bin k8x-bindings --locked — OK;
+      ui/src/lib/bindings.ts ZERO drift (git status clean, not committed).
+    - cargo fmt --all --check — OK.
+    - cargo clippy --workspace --all-targets --locked -- -D warnings — OK.
+    - cargo nextest run --workspace --locked:
+        Summary [24.238s] 1092 tests run: 1092 passed (1 leaky), 0 skipped
+        (the 1 leaky is the pre-existing auth_wait, unchanged — EVD-5;
+         build took 7m34s sharing the target dir with other lanes)
+    - cargo deny check: advisories ok, bans ok, licenses ok, sources ok
+      (informational duplicate-base64 warning only, exit 0).
+
+$ BASE_REF=- just guard
+    NOT a valid git ref: git diff "-...HEAD" -> "error: invalid option: -...HEAD"
+    (usage dump), recipe exit 129. Recorded verbatim; the default base
+    (origin/main) and the fix-round base (cff2cb9) were used instead.
+
+$ BASE_REF=cff2cb9 just guard        (fix-round diff, at the final docs HEAD)
+    zone-guard: branch=ai/cc/cs-13-monaco-schema base=cff2cb9 changed=5 zoneA=0 zoneB=3
+      [B] crates/k8x-kube/src/discovery.rs
+      [B] crates/k8x-kube/src/openapi.rs
+      [B] crates/k8x-kube/tests/openapi_query.rs
+      (+ tasks.md + this evidence file, Zone C)
+    test-integrity: OK
+    exit 0
+    (Same run at the code-only HEAD 0bb8bad: changed=3, zoneA=0, test-integrity OK.)
+
+$ just guard                          (default base origin/main, whole unmerged diff)
+    zone-guard: changed=262 zoneA=6 zoneB=46
+    The 6 Zone A paths are ALL from other changes already in the branch base
+    (none touched by any cs-13 commit; verified via git log origin/main..HEAD):
+      crates/k8x-app/capabilities/default.json  — cs-23 (0c470cb/42bd8f8, Opus Zone A)
+      crates/k8x-config/src/settings.rs         — cs-23 (aaf478b, Zone A)
+      crates/k8x-config/tests/settings.rs       — cs-23
+      crates/k8x-core/tests/packaging.rs        — cs-23 (b900f2a/8026b48)
+      docs/agent/01-workflow.md                 — DECISIONS #46/#47 (Opus/maintainer)
+      docs/agent/03-security.md                 — cs-25 IA-25-2 (Opus)
+    test-integrity: 4 finding(s), each accounted for:
+      - crates/k8x-cli/tests/schema.rs allow marker      -> IA-13-2c-a (Opus, tasks.md)
+      - crates/k8x-kube/tests/openapi_fetch.rs allow     -> IA-13-2-a (this round, tasks.md)
+      - crates/k8x-kube/tests/service_port_forward.rs allow
+          -> cs-25, maintainer's own commit 24955c1 ("Lint attribute only; no
+             assertion changed", maintainer note in the commit message);
+             outside this change's Allowed files — not touched.
+      - manifest dependency: ui/package.json             -> Q1 deps monaco-editor
+             0.57.0 + monaco-yaml 5.5.1, listed in design.md (approved, merged
+             in cac87da); the ONLY manifest finding, as the dispatch allows.
+    No finding was introduced by this fix round (fix-round guard above: OK).

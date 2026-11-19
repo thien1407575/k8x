@@ -99,3 +99,29 @@ All slices merged to `ai/cc/p1-integration`; `just check`, `just ui-check`, `jus
   module in `crates/k8x-cli/tests/schema.rs:11` (planner ea7b47b) — required because the binary
   crate's `commands.rs` is compiled into the test and only the schema seams are used.
   13-2c/13-3/13-6 implemented in fix round 1 (5dd1221, fd9c1b1, bc390fc, evidence fc51891).
+
+- **IA-13-2-a (G2 fix-round #46 dispatch, P1; recorded by implementer 2026-11-19):** integrity-ack
+  for the `#[allow(dead_code)]` on `mod support` in `crates/k8x-kube/tests/openapi_fetch.rs:14`
+  (planner commit 13d17ac): the shared fake API server module is compiled into several test
+  binaries and this suite uses only a subset of its helpers (`support::e2e` unused here).
+  Lint attribute only — no assertion changed; the READ-ONLY file stays byte-identical to 13d17ac.
+
+## G2 fix round (#46) — M1 only (one round; L1-L5 go to CS-H2)
+
+Allowed (edit): `crates/k8x-kube/src/openapi.rs` (document GET), `crates/k8x-kube/src/discovery.rs`
+(additive `CappedGet::Plain` variant only; List/Get behaviour unchanged), NEW
+`crates/k8x-kube/tests/openapi_query.rs`, this file, `evidence/`.
+READ-ONLY: `crates/k8x-kube/tests/openapi_fetch.rs` and every other planner suite.
+Check: `cargo nextest run -p k8x-kube --test openapi_query` (or `just check`); Kiri e2e runs in the
+e2e lane (`just it "-E 'test(e2e_kind_openapi)'"`), NOT in this slice per dispatch.
+- [x] M1 implemented (7252c6e [red] -> 0bb8bad [green]): the document GET is a plain byte-exact
+  GET of the validated `?hash=<alnum>` URL (`CappedGet::Plain`; kube-core `Request::list` appends
+  `"{path}?"` unconditionally, corrupting the hash to `X?`). 16 MiB body cap, 20 s shared timeout
+  and `is_valid_index_url` unchanged. New pins: exact query == `hash=ABC123` (no extra `?`/params;
+  exact-target fake route + 403 fallthrough), hang still folds `Timeout`. openapi_query 3/3,
+  openapi_fetch 10/10 + openapi 10/10 + schema_gate 8/8 (READ-ONLY byte-identical), k8x-kube
+  631/631. See evidence/EVD-cs-13-monaco-schema-6.txt.
+- [x] Kiri e2e `e2e_kind_openapi_deployment_schema` added (follows `e2e_kind_*` pattern): fetches
+  the apps/v1 Deployment schema end-to-end; compiles, SKIPs without `K8X_E2E=1`; execution belongs
+  to the e2e lane / merge train (not run in this slice per dispatch).
+- [x] IA-13-2-a ack line recorded above (P1).
