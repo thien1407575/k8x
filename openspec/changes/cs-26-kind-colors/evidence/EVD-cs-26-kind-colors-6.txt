@@ -81,3 +81,11 @@ test-integrity: OK
 exit=0 — no findings. zones.toml untouched; no acceptance test modified; no new
 dependency, no unsafe / eslint-disable / .skip / unwrap / expect / panic added.
 changed=16 = the 26-4/26-5 commits after base 1781a24 plus the 6 files of 26-6.
+
+# Addendum (post-commit, same pattern as EVD-4/EVD-5 / commits 98a8bd3, cf63b0d):
+$ BASE_REF=1781a24 just guard   (after commits 0e9bab3 [green] + babf8ee [docs])
+bash scripts/ci/zone-guard.sh 1781a24
+zone-guard: branch=ai/cc/cs-26-kind-colors base=1781a24 changed=17 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1781a24
+test-integrity: OK
+exit=0 — changed=17 adds the EVD-6 evidence file; zoneA=0, no findings.
