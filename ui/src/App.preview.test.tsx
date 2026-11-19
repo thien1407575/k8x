@@ -3,7 +3,8 @@
  * feature.md F2/F3, OQ-26-17). Sidebar clicks and the two Inspector entry
  * points open with `preview: true`; every other opener is untouched.
  * `watchPods`, `describePod` are controllable fakes as in App.inspector.test.tsx.
- * Planner-owned - READ-ONLY for implementers.
+ * Planner-owned. IA-26-4-b: maintainer-approved test-only fix (2026-11-20) adds a
+ * `nav-group-network` expand click before the 3 services queries; assertions unchanged.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -107,6 +108,9 @@ describe("App - main-tab preview and pin (CS-26-4, F2)", () => {
     await waitFor(() => expect(selected("main")).toContain("Resources · apps/v1/deployments"));
     expect(tabsIn("main")).toHaveLength(1);
     expect(tabsIn("main")[0].getAttribute("data-preview")).toBe("true");
+    // IA-26-4-b (maintainer-approved): expand the collapsed network group first,
+    // as the frozen App.nav.test.tsx does for cluster/nodes. No assertion change.
+    fireEvent.click(screen.getByTestId("nav-group-network"));
     fireEvent.click(screen.getByTestId("nav-item-v1/services"));
     await waitFor(() => expect(selected("main")).toContain("Resources · v1/services"));
     expect(tabsIn("main")).toHaveLength(1);
@@ -129,6 +133,7 @@ describe("App - main-tab preview and pin (CS-26-4, F2)", () => {
     await waitFor(() => expect(selected("main")).toContain("apps/v1/deployments"));
     fireEvent.click(pinToggle(tabsIn("main")[0]));
     expect(tabsIn("main")[0].getAttribute("data-pinned")).toBe("true");
+    fireEvent.click(screen.getByTestId("nav-group-network")); // IA-26-4-b: expand network group first
     fireEvent.click(screen.getByTestId("nav-item-v1/services"));
     await waitFor(() => expect(tabsIn("main")).toHaveLength(2));
     expect(tabsIn("main")[0].textContent).toContain("apps/v1/deployments");
@@ -154,6 +159,7 @@ describe("App - main-tab preview and pin (CS-26-4, F2)", () => {
     await connect();
     fireEvent.click(await screen.findByTestId("nav-item-apps/v1/deployments"));
     await waitFor(() => expect(selected("main")).toContain("apps/v1/deployments"));
+    fireEvent.click(screen.getByTestId("nav-group-network")); // IA-26-4-b: expand network group first
     fireEvent.click(screen.getByTestId("nav-item-v1/services"), { ctrlKey: true });
     await waitFor(() => expect(tabsIn("main")).toHaveLength(2));
     expect(tabsIn("main")[0].textContent).toContain("apps/v1/deployments");

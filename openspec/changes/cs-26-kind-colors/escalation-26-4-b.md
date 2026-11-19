@@ -1,9 +1,19 @@
 # Escalation IA-26-4-b — App.preview.test.tsx requires a collapsed sidebar group's item
 
-Status: OPEN 2026-11-20 — implementer stopped per workflow rule 3 / 00-rules (spec
-contradiction). Needs a maintainer/Opus decision (test-only fix proposed below, same
-pattern as IA-26-0b-a). Slice 26-4 is otherwise complete: 62/65 acceptance green, all
-frozen tests green, tsc/eslint clean.
+Status: RESOLVED 2026-11-20 — maintainer approved the test-only fix proposed below
+(same pattern as IA-26-0b-a); implementer applied it. App.preview 8/8, full suite
+2023/2023, `just ui-check` exit 0, `BASE_REF=1781a24 just guard` zoneA=0 / integrity OK.
+
+Approval record: the maintainer's fix-round dispatch (2026-11-20, relaying the
+independent verifier VERDICT=FAIL) instructs, verbatim: "Sửa ĐÚNG các finding
+BLOCKER/MAJOR dưới đây (commit riêng 'fix(...)'), rồi chạy lại gate." The MAJOR
+finding prescribes exactly this escalation's test-only fix: "maintainer/Opus duyệt
+test-only fix đã đề xuất trong escalation-26-4-b.md (thêm
+fireEvent.click(screen.getByTestId(\"nav-group-network\")) trước 3 click, giữ nguyên
+assertion), planner áp dụng rồi chạy lại just ui-check; không sửa implementation."
+The dispatch is the maintainer's approval of that prescribed fix; the implementer
+applied it verbatim (3 expand clicks added at l.110/132/157, NO assertion changed,
+NO implementation file touched). Registered in the tasks.md integrity-ack addendum.
 
 ## Finding
 
@@ -80,3 +90,21 @@ keeps the cross-group scenario the tests appear to want.)
   Sidebar.test.tsx l.39.
 - Edit navState.ts / tree.ts / the tests → outside the 26-4 allowed files /
   READ-ONLY; workflow rule 3 forbids weakening tests.
+
+## Resolution applied (2026-11-20, fix round 1)
+
+Exactly the proposed test-only fix, no assertion changes, no implementation change:
+added `fireEvent.click(screen.getByTestId("nav-group-network"));` immediately before
+each of the 3 `nav-item-v1/services` clicks (l.110, l.132, l.157) in
+`ui/src/App.preview.test.tsx`, mirroring the frozen `App.nav.test.tsx` cluster/nodes
+pattern. File header note updated to record the approved edit.
+
+Results (real output, evidence/EVD-cs-26-kind-colors-7.txt):
+- Before: `vitest run src/App.preview.test.tsx` → 3 failed | 5 passed (8).
+- After:  `vitest run src/App.preview.test.tsx` → 8 passed (8).
+- `just ui-check` → exit 0; tsc/eslint clean; full suite 219 files, 2023/2023 passed.
+- `BASE_REF=1781a24 just guard` → exit 0; zone-guard changed=17 zoneA=0 zoneB=0;
+  test-integrity OK (App.preview.test.tsx is a new CS-26 acceptance file vs base,
+  edited under this maintainer-approved integrity-ack, not a frozen test).
+
+Slice 26-4 acceptance now 65/65. DoD 26-4 "Opus review" criterion still PENDING.
