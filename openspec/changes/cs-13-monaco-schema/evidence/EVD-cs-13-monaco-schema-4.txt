@@ -1,0 +1,159 @@
+# EVD-cs-13-monaco-schema-4 — slice 13-2 fetch: red -> green acceptance tests
+# Captured: 2026-11-19 · Windows 11 · worktree cs-13 · branch ai/cc/cs-13-monaco-schema
+# Acceptance tests committed by planner at 13d17ac (read-only for implementer):
+# crates/k8x-kube/tests/openapi_fetch.rs (10 tests, tests/support unchanged).
+# Implementation: 80aba54 (fetch_kind_schema body only; signature/constants frozen).
+# GUI evidence deferred until first demo (DECISIONS #32); cs-02 gate-log format
+# (cs-13 design.md has no separate Evidence plan section).
+
+## RED — CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-kube --test openapi_fetch --locked (stub, pre-implementation)
+
+     Summary [   0.226s] 10 tests run: 0 passed, 10 failed, 0 skipped
+        FAIL [   0.041s] ( 1/10) k8x-kube::openapi_fetch a_group_version_missing_from_the_index_is_no_openapi
+        FAIL [   0.057s] ( 2/10) k8x-kube::openapi_fetch bodies_over_their_cap_are_too_large
+        FAIL [   0.123s] ( 3/10) k8x-kube::openapi_fetch a_kind_absent_from_the_document_is_kind_not_found
+        FAIL [   0.136s] ( 4/10) k8x-kube::openapi_fetch absolute_or_foreign_index_urls_are_never_followed
+        FAIL [   0.146s] ( 5/10) k8x-kube::openapi_fetch forbidden_folds_into_unavailable_without_echoing_the_body
+        FAIL [   0.156s] ( 6/10) k8x-kube::openapi_fetch a_hung_server_times_out_as_unavailable
+        FAIL [   0.168s] ( 7/10) k8x-kube::openapi_fetch not_found_folds_into_no_openapi
+        FAIL [   0.202s] ( 8/10) k8x-kube::openapi_fetch happy_path_gets_index_then_the_validated_document
+        FAIL [   0.215s] ( 9/10) k8x-kube::openapi_fetch server_errors_and_garbage_stay_errors_without_server_text
+        FAIL [   0.225s] (10/10) k8x-kube::openapi_fetch core_group_uses_the_api_v1_index_key
+error: test run failed
+
+Every failure is the frozen stub body, e.g.:
+    panicked at crates\k8x-kube\tests\openapi_fetch.rs:139:10:
+    schema: IpcValidation("cs-13 stub: fetch_kind_schema")
+
+## GREEN — CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-kube --test openapi_fetch --locked (implementation 80aba54)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.64s
+     Summary [   0.709s] 10 tests run: 10 passed, 0 skipped
+        PASS [   0.041s] ( 1/10) k8x-kube::openapi_fetch absolute_or_foreign_index_urls_are_never_followed
+        PASS [   0.087s] ( 2/10) k8x-kube::openapi_fetch not_found_folds_into_no_openapi
+        PASS [   0.110s] ( 3/10) k8x-kube::openapi_fetch server_errors_and_garbage_stay_errors_without_server_text
+        PASS [   0.113s] ( 4/10) k8x-kube::openapi_fetch core_group_uses_the_api_v1_index_key
+        PASS [   0.134s] ( 5/10) k8x-kube::openapi_fetch a_group_version_missing_from_the_index_is_no_openapi
+        PASS [   0.152s] ( 6/10) k8x-kube::openapi_fetch a_kind_absent_from_the_document_is_kind_not_found
+        PASS [   0.162s] ( 7/10) k8x-kube::openapi_fetch happy_path_gets_index_then_the_validated_document
+        PASS [   0.170s] ( 8/10) k8x-kube::openapi_fetch forbidden_folds_into_unavailable_without_echoing_the_body
+        PASS [   0.338s] ( 9/10) k8x-kube::openapi_fetch bodies_over_their_cap_are_too_large
+        PASS [   0.708s] (10/10) k8x-kube::openapi_fetch a_hung_server_times_out_as_unavailable
+
+Acceptance tests READ-ONLY and untouched: `git diff 13d17ac HEAD -- crates/k8x-kube/tests/`
+EMPTY (openapi_fetch.rs + support byte-identical to the red commit).
+
+## Gates (implementation 80aba54)
+
+$ cargo fmt --all --check
+exit=0
+
+$ CARGO_BUILD_JOBS=2 cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.77s
+exit=0
+
+$ CARGO_BUILD_JOBS=2 cargo clippy -p k8x-kube --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 35.25s
+exit=0
+
+$ cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ just gen-types (first step of just check)
+ui/src/lib/bindings.ts: ZERO content drift (git diff --ignore-cr-at-eol empty; only
+CRLF/LF working-copy noise, restored with git checkout — bindings.ts NOT committed;
+it is regenerated only in 13-3 per design-review condition).
+
+$ BASE_REF=f3d42fd just guard   (f3d42fd = parent of 80aba54, this slice's actual base)
+zone-guard: branch=ai/cc/cs-13-monaco-schema base=f3d42fd changed=1 zoneA=0 zoneB=1
+  [B] crates/k8x-kube/src/openapi.rs
+test-integrity: OK
+exit=0
+
+## just check — nextest step fails ONLY on slice 13-2c's committed red stubs (other slice)
+
+$ CARGO_BUILD_JOBS=2 just check
+gen-types OK (zero drift, above) -> cargo fmt --all --check OK -> clippy -D warnings OK
+(recipe runs under bash -euo pipefail; reaching the nextest line proves the prior steps
+exited 0) -> cargo nextest run --workspace --locked: exit 100, fail-fast cancelled the
+run after the first 3 failures, ALL in k8x-cli::schema:
+    panicked at crates\k8x-cli\tests\schema.rs:79:9:
+    usage text missing for []: cs-13 stub: parse_schema_args
+    left: Err("cs-13 stub: parse_schema_args")
+
+Full picture with --no-fail-fast:
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run --workspace --locked --no-fail-fast
+     Summary [  26.979s] 1069 tests run: 1064 passed (1 leaky), 5 failed, 0 skipped
+        FAIL [   0.029s] (   1/1069) k8x-cli::schema available_schema_prints_only_the_json
+        FAIL [   0.121s] (   6/1069) k8x-cli::schema args_parse_resource_and_flags
+        FAIL [   0.183s] (  12/1069) k8x-cli::schema args_reject_bad_input_with_a_usage_line
+        FAIL [   0.132s] (  24/1069) k8x-cli::schema output_never_echoes_cluster_supplied_names
+        FAIL [   0.132s] (  25/1069) k8x-cli::schema unavailable_and_too_large_exit_1_with_one_static_token
+error: test run failed
+
+The 5 failures are EXACTLY the 5 red acceptance tests of slice 13-2c (planner commit
+ea7b47b, tasks.md 13-2c "Red status: 5/5 new tests fail on the stubs (the 18 duplicated
+unit tests pass)"). They fail on the frozen planner stubs `parse_schema_args` /
+`render_schema` in crates/k8x-cli/src/commands.rs — files owned by slice 13-2c, NOT in
+this slice's Allowed files. The 18 duplicated commands.rs unit tests pass; the 10
+openapi_fetch tests of THIS slice pass inside the workspace run; no other test regressed
+(1064 passed; the 1 "leaky" marker is a pre-existing nextest test attribute). Same
+pattern as EVD-1 (13-1 base fmt defect) and EVD-3 (13-5 expected reds of 13-3/13-6):
+the branch carries committed red tests of not-yet-implemented slices, so workspace
+`just check` cannot be fully green until 13-2c lands. NOT a finding against 13-2;
+nothing weakened, no test edited.
+
+## BASE_REF=13d17ac just guard — 5 findings, all from interleaved slice 13-2c (not this slice)
+
+$ BASE_REF=13d17ac just guard
+zone-guard: branch=ai/cc/cs-13-monaco-schema base=13d17ac changed=21 zoneA=0 zoneB=1
+  [B] crates/k8x-kube/src/openapi.rs
+test-integrity: 5 finding(s):
+  - crates/k8x-cli/src/commands.rs: thêm #[allow(...)] -> #[allow(dead_code)] // cs-13 stub: wired into `run` by slice 13-2c   (x4)
+  - crates/k8x-cli/tests/schema.rs: thêm #[allow(...)] -> #[allow(dead_code, unused_imports)]
+exit=1
+
+13d17ac is this slice's red commit, but 11 commits of OTHER slices landed after it on
+the shared branch (ea7b47b 13-2c red, c0d564d 13-3 red, cac87da/831fcde/ec53812 13-5,
+b84b54c 13-6 red, 484dde2 13-7 pins, docs). All 5 findings are additions of planner
+commit ea7b47b (13-2c frozen stubs; `git diff 13d17ac f3d42fd -- crates/k8x-cli/` =
++183 lines, commands.rs + tests/schema.rs only) — present BEFORE this slice's commit
+80aba54 and outside its Allowed files. tasks.md 13-2c instructs THAT slice's implementer
+to remove the #[allow(dead_code)] markers. This slice's own diff (BASE_REF=f3d42fd,
+the parent of 80aba54) is clean: changed=1 (openapi.rs), zoneA=0, test-integrity OK,
+exit=0 (above). No manifest-dependency finding (no dependency added). Nothing to fix
+within 13-2 scope; fixing k8x-cli here would violate the Allowed-files rule.
+
+## Scope / security notes (13-2, Zone B)
+
+- Only allowed file edited: crates/k8x-kube/src/openapi.rs (fetch_kind_schema body +
+  its doc comment, module-doc slice status line, 3 use lines — same precedent as 13-1
+  commit 78dccfe). discovery.rs NOT touched (fetch_capped/CappedGet/FetchError already
+  pub(crate)). Signature + constants FROZEN as committed. No Cargo.* change, no Zone A,
+  no ui/ change, no new dependency, no unwrap/expect/panic/unsafe added.
+- Exactly two GETs via discovery::fetch_capped (frame-level caps, error bodies <= 64 KiB,
+  kube-client never sees/logs bodies): /openapi/v3 (1 MiB) then the parse_index-validated
+  server-relative URL of gv_index_key (16 MiB). Absolute/foreign/out-of-prefix index URLs
+  are never requested (T5; positive control test: index WAS requested, second fake server
+  saw nothing). GET only.
+- One tokio::time::timeout wraps index + document (shared budget); expiry folds to
+  Ok(Unavailable{Timeout}) — hang tests return in ~300 ms.
+- Folding per design §3 + Opus ruling 1: 403 -> Ok(Unavailable{Forbidden}); 404 or
+  missing/invalid index entry -> Ok(Unavailable{NoOpenapi}); over-cap body (index AND
+  document) -> Ok(TooLarge{schema_json: None}); kind miss -> schema_for_gvk
+  Ok(Unavailable{KindNotFound}). Other failures stay Err: map_kube_error (500 ->
+  K8sErrorCode::ServerError) and static "invalid openapi response" for garbage.
+- No server text echoed (T8): error hints use the STATIC endpoint name "/openapi/v3"
+  (the validated document URL is cluster data and never reaches an error); Status.message
+  is always empty in fetch_capped's rebuild; acceptance tests assert the SECRET-MARKER
+  never appears in any result. No logging added.
+- Known kube-core artifact (documented in object_view.rs): Request::list seeds the query
+  serializer with `path?`, so the document GET carries a trailing `?` after the hash
+  (query = `hash=ABC123?`). The planner's pin is `query().contains("hash=ABC123")` and
+  design §3 prescribes fetch_capped on the validated URL; the hash is a client cache
+  buster (server ETag/If-None-Match is header-based). Real-cluster behaviour is verified
+  by the optional K8X_E2E kind/Kiri smoke in the e2e slice.
+- `just it` NOT run in this slice per dispatch (e2e Kiri runs in the separate e2e slice /
+  merge train). `just ui-check` not required (no ui/ change).

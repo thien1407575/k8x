@@ -1286,3 +1286,35 @@ export async function startServicePortForward(
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// CS-13-3 — kind schema for the manifest editor (openspec/changes/
+// cs-13-monaco-schema/design.md §4). `commands.resourceSchema` is generated
+// by `just gen-types`; the Rust boundary decision is `openapi::schema_gate`.
+// ---------------------------------------------------------------------------
+
+import type { SchemaGvr } from "./schema/schemaCache";
+import type { KindSchemaWire } from "./schema/schemaEntry";
+
+/**
+ * Self-contained schema of the kind behind `gvr` on `clusterId` (CS-13-3).
+ * Tauri: `commands.resourceSchema(clusterId, group, version, resource)` —
+ * positional args, core group as `""` (never null); the typed `IpcError` is
+ * rethrown as-is. Mock mode: no IPC, resolves
+ * `{ status: "unavailable", reason: "noOpenapi", schemaJson: null, ... }`.
+ * Same shape as `FetchKindSchema`, so it plugs into `createSchemaCache`.
+ */
+export async function resourceSchema(clusterId: string, gvr: SchemaGvr): Promise<KindSchemaWire> {
+  if (isMockMode()) {
+    return {
+      status: "unavailable",
+      reason: "noOpenapi",
+      schemaJson: null,
+      crd: false,
+      group: gvr.group,
+      version: gvr.version,
+      kind: "",
+    };
+  }
+  return unwrap(commands.resourceSchema(clusterId, gvr.group, gvr.version, gvr.resource));
+}

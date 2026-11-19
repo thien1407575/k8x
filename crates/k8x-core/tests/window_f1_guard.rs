@@ -51,6 +51,8 @@ const RESOLVED: &[&str] = &[
     "terminal_open",
     // CS-29 29-2 (IA-29-2-a): node usage list, cluster-scoped.
     "resource_node_usage_list",
+    // CS-13 13-3 (IA-13-3-a): schema fetch, cluster-scoped.
+    "resource_schema",
 ];
 
 /// Commands that act by session/ticket/subscription id (owner-checked in the

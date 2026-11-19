@@ -1,0 +1,115 @@
+# EVD-cs-13-monaco-schema-7 — e2e lane: Kiri run of e2e_kind_openapi_deployment_schema (red -> green)
+# Captured: 2026-11-20 · Windows 11 · worktree cs-13 · branch ai/cc/cs-13-monaco-schema
+# Implementer: opencode/qwen4-max-preview (AI-Assisted trailer on every commit).
+# Session start HEAD: fc6d18b (G2 fix round M1 complete; e2e execution pending in the e2e lane).
+# This session's commits:
+#   0a050eb test(k8x-kube): cs-13 Kiri e2e spec-ref pin accepts the OpenAPI v3 allOf shape [green]
+#   (this commit) docs(cs-13): EVD-7 + tasks.md tick (Kiri e2e executed)
+# GUI evidence deferred until first demo (DECISIONS #32); cs-02 gate-log format.
+# Scope per dispatch: run ONLY the e2e filter added by the 13 fix round.
+# Kubeconfig handling: the Kiri kubeconfig path was passed ONLY as the `just`
+# variable (KUBECONFIG env for the test process). Its content was never read,
+# printed, or logged. No ~/.kube access. Cluster interaction is the read-only
+# schema fetch performed by the test itself (GET /openapi/v3 + one document).
+
+## RED — at fc6d18b (first Kiri run, filter = test name)
+
+$ CARGO_BUILD_JOBS=2 just kubeconfig=<Kiri> it e2e_kind_openapi_deployment_schema
+  (recipe expands to: KUBECONFIG="<Kiri>" K8X_E2E=1 cargo nextest run --workspace
+   --locked --profile integration e2e_kind_openapi_deployment_schema)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.36s
+    Starting 1 test across 94 binaries (1091 tests skipped)
+        FAIL [0.173s] (1/1) k8x-kube::openapi_query e2e_kind_openapi_deployment_schema
+    stderr:
+      thread 'e2e_kind_openapi_deployment_schema' panicked at
+      crates\k8x-kube\tests\openapi_query.rs:137:5:
+      assertion `left == right` failed
+        left: Null
+       right: String("#/definitions/io.k8s.api.apps.v1.DeploymentSpec")
+    Summary [0.176s] 1 test run: 0 passed, 1 failed, 1091 skipped
+    it-rc=100
+
+Everything before the last pin passed on the real cluster: connect, index GET,
+validated-hash document GET, conversion, status Available / reason None /
+crd false / GVK (apps, v1, Deployment), root $ref ==
+#/definitions/io.k8s.api.apps.v1.Deployment, definitions[Deployment] is object.
+
+## Diagnosis (product correct; implementer-added e2e pin assumed the v2 shape)
+
+- The failing pin asserted `def["properties"]["spec"]["$ref"]` — a BARE $ref.
+  That is the OpenAPI v2 (swagger) shape. Real kube-openapi v3 documents wrap
+  a `$ref` that has sibling keywords (here `description`) in `allOf`:
+  `spec = {"description": ..., "allOf": [{"$ref": ".../DeploymentSpec"}]}`.
+  The red run proves Kiri's document is not the bare-$ref shape (left: Null).
+- The converter is correct per design.md §3: `allOf` is allowlisted
+  (openapi.rs:801-811), each part is converted, local refs are rewritten to
+  `#/definitions/<name>` and the target is enqueued (openapi.rs:681-689) —
+  refs rewritten, never inlined. No product change was needed or made.
+- openapi_query.rs is the implementer-added fix-round file (tasks.md G2 fix
+  round Allowed: NEW crates/k8x-kube/tests/openapi_query.rs); it is NOT a
+  planner READ-ONLY suite (openapi_fetch.rs and the other planner suites were
+  not touched). Fixing its wrong shape assumption is not weakening a planner
+  acceptance pin: the new assertion is shape-agnostic (bare $ref OR
+  allOf[0].$ref), still demands EXACTLY the rewritten
+  #/definitions/io.k8s.api.apps.v1.DeploymentSpec ref, and ADDS a pin that the
+  DeploymentSpec definition is present (reachable through the allOf ref).
+  The failure message carries the actual spec node for future diagnosis.
+- Verification constraints this session: kubectl and network fetch were
+  permission-denied, so the real-document shape was confirmed through the
+  test itself: the green run can only pass via the allOf branch (the bare
+  branch was proven Null by the red run), and the reachable-definition pin
+  passed — i.e. on Kiri the converter rewrites and resolves the allOf ref.
+
+## GREEN — 0a050eb (second Kiri run, same filter)
+
+$ CARGO_BUILD_JOBS=2 just kubeconfig=<Kiri> it e2e_kind_openapi_deployment_schema
+   Compiling k8x-kube v0.1.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.46s
+    Starting 1 test across 94 binaries (1091 tests skipped)
+        PASS [0.157s] (1/1) k8x-kube::openapi_query e2e_kind_openapi_deployment_schema
+    Summary [0.160s] 1 test run: 1 passed, 1091 skipped
+    it-rc=0
+
+End-to-end on Kiri: GET /openapi/v3 -> validated ?hash=<alnum> document GET
+(the M1 plain-GET fix) -> Rust conversion -> Available schema with the
+Deployment root and a reachable DeploymentSpec definition.
+
+## Regression suites (no K8X_E2E; e2e takes its SKIP path)
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-kube --test openapi_query --test openapi_fetch --test openapi --test schema_gate --locked
+    Summary [1.555s] 31 tests run: 31 passed, 0 skipped
+    (openapi_query 3 + openapi_fetch 10 + openapi 10 + schema_gate 8;
+     planner suites byte-identical — this session touched only openapi_query.rs)
+
+## Gates (at the code HEAD 0a050eb)
+
+$ CARGO_BUILD_JOBS=2 just check
+    exit 0 (check-rc=0)
+    - gen-types: OK; ui/src/lib/bindings.ts ZERO drift (git status clean).
+    - cargo fmt --all --check — OK.
+    - cargo clippy --workspace --all-targets --locked -- -D warnings — OK.
+    - cargo nextest run --workspace --locked:
+        Summary [21.538s] 1092 tests run: 1092 passed (1 leaky), 0 skipped
+        (the 1 leaky is the pre-existing auth_wait, unchanged — EVD-5/EVD-6;
+         e2e_kind_openapi_deployment_schema passes via its SKIP path here,
+         K8X_E2E unset — the real-cluster run is the `just it` section above)
+    - cargo deny check: advisories ok, bans ok, licenses ok, sources ok.
+
+$ BASE_REF=cff2cb9 just guard
+    zone-guard: branch=ai/cc/cs-13-monaco-schema base=cff2cb9 changed=5 zoneA=0 zoneB=3
+      [B] crates/k8x-kube/src/discovery.rs
+      [B] crates/k8x-kube/src/openapi.rs
+      [B] crates/k8x-kube/tests/openapi_query.rs
+      (+ tasks.md + this evidence file, Zone C)
+    test-integrity: OK
+    guard-rc=0
+    (No manifest-dependency finding in this diff; the Q1 monaco deps are
+     already in the branch base — EVD-6 records the origin/main-base view.)
+
+$ just ui-check — NOT run: this session touched no ui/ file (dispatch rule 5).
+
+## Diff of this session (code)
+
+$ git diff fc6d18b 0a050eb --name-only
+    crates/k8x-kube/tests/openapi_query.rs
+    (e2e assertion only: +20/-2; no production code, no planner test touched)

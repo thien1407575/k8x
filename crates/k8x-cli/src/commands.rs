@@ -1,8 +1,10 @@
 //! Command dispatch. Exit codes: 0 ok · 1 usage error · 2 not-implemented · 3 runtime error.
 
 use k8x_kube::client::ClusterConnection;
+use k8x_kube::discovery::{ApiResourceInfo, ClusterDiscovery, DISCOVERY_TIMEOUT, discover};
 use k8x_kube::kubeconfig::{self, ContextInfo};
 use k8x_kube::logs::{LogRequest, stream_logs};
+use k8x_kube::openapi::{KindSchema, SCHEMA_TIMEOUT, SchemaReason, SchemaStatus, fetch_kind_schema};
 use k8x_kube::resources::{ListRequest, PodRow, list_pod_rows};
 use k8x_kube::watch::{ResourceEvent, ResourceEventKind, watch_pods};
 use std::io::Write as _;
@@ -29,6 +31,7 @@ pub async fn run(args: Vec<String>) -> i32 {
         "contexts" => run_contexts(rest),
         "get" => run_get(rest).await,
         "logs" => run_logs(rest).await,
+        "schema" => run_schema(rest).await,
         cmd @ ("apply" | "doctor" | "mcp" | "acp") => {
             eprintln!(
                 "`k8x {cmd}` is not implemented yet — scheduled by the P0/P1 plan (see docs/vi/PLAN.md §6)."
@@ -620,11 +623,226 @@ fn pad_row(cells: &[String], widths: &[usize]) -> String {
         .to_owned()
 }
 
+// --- CS-13 (slice 13-2c): `k8x schema <resource>` — OpenAPI schema of one kind ---
+
+/// Parsed `k8x schema <resource> [--context CTX] [-n/--namespace NS]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaArgs {
+    /// Plural/short name or kind as typed (resolved through discovery later).
+    pub resource: String,
+    pub context: Option<String>,
+    pub namespace: Option<String>,
+}
+
+/// What `k8x schema` prints: stdout is only the schema JSON, stderr only a
+/// one-line static reason token (never server text).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaOutput {
+    pub exit: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Usage line shared by every `k8x schema` argument error (one line, always
+/// names the command so scripts can show it verbatim).
+const SCHEMA_USAGE: &str = "usage: k8x schema <resource> [--context CTX] [-n/--namespace NS]";
+
+/// One dot-separated part of a typed resource: letters/digits/'-', start and
+/// end alphanumeric, ≤ 63 chars. Kinds may be uppercase (discovery matches
+/// them case-insensitively); slashes, whitespace, `..` and other path-like
+/// shapes are rejected here, before any network call.
+fn is_schema_name_part(part: &str) -> bool {
+    !part.is_empty()
+        && part.len() <= 63
+        && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && part.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && part.ends_with(|c: char| c.is_ascii_alphanumeric())
+}
+
+/// Pure flag parser for `k8x schema` — `Err` = usage message.
+pub fn parse_schema_args(args: &[String]) -> Result<SchemaArgs, String> {
+    let mut resource: Option<String> = None;
+    let mut context: Option<String> = None;
+    let mut namespace: Option<String> = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut need = |flag: &str| -> Result<String, String> {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("flag `{flag}` requires a value — {SCHEMA_USAGE}"))
+        };
+        match arg.as_str() {
+            "--context" => context = Some(need(arg)?),
+            "-n" | "--namespace" => namespace = Some(need(arg)?),
+            other if other.starts_with('-') => {
+                return Err(format!(
+                    "unknown option `{other}` for `k8x schema` — {SCHEMA_USAGE}"
+                ));
+            }
+            _ => {
+                if resource.is_some() {
+                    return Err(format!("unexpected extra argument `{arg}` — {SCHEMA_USAGE}"));
+                }
+                resource = Some(arg.clone());
+            }
+        }
+    }
+    let resource = resource.ok_or_else(|| format!("missing resource — {SCHEMA_USAGE}"))?;
+    // `<name>` or `<name>.<group>`: the name is one label; the group is a
+    // DNS-1123 subdomain (dot-separated labels, ≤ 253 chars — CRD groups like
+    // `example.io` are legal). No paths, no GVR slashes, no whitespace.
+    let (name, group) = match resource.split_once('.') {
+        Some((n, g)) => (n, Some(g)),
+        None => (resource.as_str(), None),
+    };
+    let group_ok = group.is_none_or(|g| g.len() <= 253 && g.split('.').all(is_schema_name_part));
+    if !is_schema_name_part(name) || !group_ok {
+        return Err(format!(
+            "invalid resource `{resource}` — expected a kind, plural or short name, optionally `<name>.<group>` — {SCHEMA_USAGE}"
+        ));
+    }
+    Ok(SchemaArgs {
+        resource,
+        context,
+        namespace,
+    })
+}
+
+/// Static stderr token of a [`SchemaReason`] (never server text, T8).
+fn schema_reason_token(reason: SchemaReason) -> &'static str {
+    match reason {
+        SchemaReason::NoOpenapi => "noOpenapi",
+        SchemaReason::KindNotFound => "kindNotFound",
+        SchemaReason::Forbidden => "forbidden",
+        SchemaReason::Timeout => "timeout",
+        SchemaReason::Invalid => "invalid",
+    }
+}
+
+/// Pure renderer of one fetched schema (no I/O): `Available` → exit 0 and the
+/// `schema_json` on stdout; `Unavailable`/`TooLarge` → exit 1, empty stdout,
+/// one-line static reason token on stderr.
+pub fn render_schema(schema: &KindSchema) -> SchemaOutput {
+    match schema.status {
+        SchemaStatus::Available => match &schema.schema_json {
+            Some(json) => SchemaOutput {
+                exit: EXIT_OK,
+                stdout: format!("{json}\n"),
+                stderr: String::new(),
+            },
+            // Defensive: `Available` always carries json (converter contract);
+            // if it ever does not, a static token — never cluster text.
+            None => SchemaOutput {
+                exit: EXIT_USAGE,
+                stdout: String::new(),
+                stderr: "invalid\n".to_owned(),
+            },
+        },
+        SchemaStatus::Unavailable => SchemaOutput {
+            exit: EXIT_USAGE,
+            stdout: String::new(),
+            stderr: format!("{}\n", schema.reason.map_or("invalid", schema_reason_token)),
+        },
+        SchemaStatus::TooLarge => SchemaOutput {
+            exit: EXIT_USAGE,
+            stdout: String::new(),
+            stderr: "tooLarge\n".to_owned(),
+        },
+    }
+}
+
+/// Resolve a typed resource (`deployments`, `deployments.apps`, `po`,
+/// `Deployment`) to one discovery entry: plural/singular/short name or kind
+/// (case-insensitive), optionally qualified by `.<group>`. When several
+/// versions match, the group's preferred version wins, else the first listed.
+/// Pure — unit-testable, no I/O.
+fn resolve_schema_target<'a>(discovery: &'a ClusterDiscovery, typed: &str) -> Option<&'a ApiResourceInfo> {
+    let (name, group) = match typed.split_once('.') {
+        Some((n, g)) => (n, Some(g)),
+        None => (typed, None),
+    };
+    let name = name.to_lowercase();
+    let matches = |r: &ApiResourceInfo| -> bool {
+        if let Some(g) = group
+            && r.group != g
+        {
+            return false;
+        }
+        r.resource == name
+            || r.singular == name
+            || r.short_names.contains(&name)
+            || r.kind.to_lowercase() == name
+    };
+    let mut found = discovery.resources.iter().filter(|r| matches(r));
+    let first = found.next()?;
+    Some(found.fold(
+        first,
+        |acc, r| {
+            if r.preferred && !acc.preferred { r } else { acc }
+        },
+    ))
+}
+
+/// `k8x schema <resource> [--context CTX] [-n/--namespace NS]` — CS-13-2c.
+/// Prints ONLY the schema JSON on stdout; `Unavailable`/`TooLarge` exit 1
+/// with one static camelCase token on stderr. The network leg is thin:
+/// discovery (resource → GVK) then `fetch_kind_schema` (pinned by
+/// `k8x-kube/tests/openapi_fetch.rs`). `-n/--namespace` is accepted for CLI
+/// consistency; a kind schema is cluster-wide, so it does not change the
+/// request. Cluster-supplied names are never echoed (T8).
+async fn run_schema(args: &[String]) -> i32 {
+    let parsed = match parse_schema_args(args) {
+        Ok(p) => p,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return EXIT_USAGE;
+        }
+    };
+    let conn = match ClusterConnection::connect(parsed.context.as_deref()).await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("connect failed: {e}");
+            return EXIT_RUNTIME;
+        }
+    };
+    let discovery = match discover(&conn, DISCOVERY_TIMEOUT).await {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("k8x schema failed: {e}");
+            return EXIT_RUNTIME;
+        }
+    };
+    let Some(info) = resolve_schema_target(&discovery, &parsed.resource) else {
+        // Static token only — the typed name may be attacker-influenced and
+        // discovery names are cluster data; neither is echoed.
+        eprintln!("kindNotFound");
+        return EXIT_USAGE;
+    };
+    let out = match fetch_kind_schema(&conn, &info.group, &info.version, &info.kind, SCHEMA_TIMEOUT).await {
+        Ok(schema) => render_schema(&schema),
+        Err(e) => {
+            eprintln!("k8x schema failed: {e}");
+            return EXIT_RUNTIME;
+        }
+    };
+    if !out.stdout.is_empty() {
+        // Never panic on a closed pipe (`k8x schema … | head`): BrokenPipe is
+        // the conventional clean stop, any other write error is runtime (L4).
+        if let Err(e) = write!(std::io::stdout().lock(), "{}", out.stdout) {
+            return stdout_error_exit_code(e.kind());
+        }
+    }
+    if !out.stderr.is_empty() {
+        let _ = write!(std::io::stderr(), "{}", out.stderr);
+    }
+    out.exit
+}
+
 fn print_help() {
     println!(
         "k8x {} — Kubernetes IDE (CLI surface)\n\n\
          USAGE:\n    k8x <COMMAND> [OPTIONS]\n\n\
-         COMMANDS:\n    version          Print version\n    contexts         List kubeconfig contexts [--json]  (CS-01)\n    get pods         List pods [-n NS|-A] [-l SEL] [--limit N] [--context CTX] [--json]\n                     ... or watch them live: [-n NS|-A] [-l SEL] --watch  (CS-03)\n    logs             Stream pod logs POD [-n NS] [-c C] [--tail N] [-f/--follow]\n                     [--previous] [--timestamps] [--since SECS] [--context CTX]  (CS-04)\n    apply            Dry-run/apply manifests            (P1)\n    doctor           Diagnose local setup               (P1)\n    mcp              Run k8x as MCP server              (P3)\n    acp              Run k8x as ACP agent               (P3)\n    help             This message\n\n\
+         COMMANDS:\n    version          Print version\n    contexts         List kubeconfig contexts [--json]  (CS-01)\n    get pods         List pods [-n NS|-A] [-l SEL] [--limit N] [--context CTX] [--json]\n                     ... or watch them live: [-n NS|-A] [-l SEL] --watch  (CS-03)\n    logs             Stream pod logs POD [-n NS] [-c C] [--tail N] [-f/--follow]\n                     [--previous] [--timestamps] [--since SECS] [--context CTX]  (CS-04)\n    schema           Print the OpenAPI schema of one kind: <resource> [--context CTX] [-n NS]  (CS-13)\n    apply            Dry-run/apply manifests            (P1)\n    doctor           Diagnose local setup               (P1)\n    mcp              Run k8x as MCP server              (P3)\n    acp              Run k8x as ACP agent               (P3)\n    help             This message\n\n\
          CONTEXT:\n    Reads KUBECONFIG (multi-path merge, kubectl semantics) or ~/.kube/config.\n    Credentials never leave the machine; output contains names/URLs only.",
         env!("CARGO_PKG_VERSION")
     );
@@ -821,5 +1039,167 @@ mod tests {
             EXIT_RUNTIME
         );
         assert_eq!(stdout_error_exit_code(std::io::ErrorKind::Other), EXIT_RUNTIME);
+    }
+
+    // --- CS-13-2c: schema ---
+
+    #[test]
+    fn schema_args_parse_flags_in_any_order() {
+        let a = parse_schema_args(&s(&["--context", "c1", "-n", "ns1", "po"])).expect("valid");
+        assert_eq!(a.resource, "po");
+        assert_eq!(a.context.as_deref(), Some("c1"));
+        assert_eq!(a.namespace.as_deref(), Some("ns1"));
+        let b = parse_schema_args(&s(&["widgets.example.io", "--namespace", "shop"])).expect("valid");
+        assert_eq!(b.resource, "widgets.example.io");
+        assert_eq!(b.namespace.as_deref(), Some("shop"));
+        assert_eq!(b.context, None);
+    }
+
+    #[test]
+    fn schema_args_reject_path_like_and_malformed_resources() {
+        for bad in [
+            "",
+            "../secrets",
+            "apps/v1/deployments",
+            "deploy ments",
+            "a..b",
+            "deployments.",
+            ".deployments",
+            "-x",
+            "x-",
+            "a/b",
+            "a\\b",
+        ] {
+            let err = parse_schema_args(&s(&[bad])).expect_err("must be rejected");
+            assert!(err.contains("k8x schema"), "{bad:?}: {err}");
+            assert!(!err.contains('\n'), "{bad:?}: one line: {err}");
+        }
+        // A 64-char part is over the DNS-1123 label cap.
+        let long = "a".repeat(64);
+        assert!(parse_schema_args(&s(&[&long])).is_err());
+    }
+
+    #[test]
+    fn schema_render_available_prints_only_json() {
+        let json = r#"{"type":"object"}"#;
+        let out = render_schema(&KindSchema {
+            status: SchemaStatus::Available,
+            reason: None,
+            schema_json: Some(json.to_owned()),
+            crd: false,
+            group: "apps".to_owned(),
+            version: "v1".to_owned(),
+            kind: "Deployment".to_owned(),
+        });
+        assert_eq!(out.exit, EXIT_OK);
+        assert_eq!(out.stdout.trim_end(), json);
+        assert!(out.stderr.is_empty());
+    }
+
+    #[test]
+    fn schema_render_unavailable_uses_static_tokens_only() {
+        for (reason, token) in [
+            (SchemaReason::NoOpenapi, "noOpenapi"),
+            (SchemaReason::KindNotFound, "kindNotFound"),
+            (SchemaReason::Forbidden, "forbidden"),
+            (SchemaReason::Timeout, "timeout"),
+            (SchemaReason::Invalid, "invalid"),
+        ] {
+            let out = render_schema(&KindSchema {
+                status: SchemaStatus::Unavailable,
+                reason: Some(reason),
+                schema_json: None,
+                crd: false,
+                group: "HOSTILE".to_owned(),
+                version: "v1".to_owned(),
+                kind: "HOSTILE\u{1b}[31m".to_owned(),
+            });
+            assert_eq!(out.exit, EXIT_USAGE);
+            assert!(out.stdout.is_empty());
+            assert_eq!(out.stderr.trim_end(), token);
+            assert!(!out.stderr.contains("HOSTILE"));
+        }
+        let too_large = render_schema(&KindSchema {
+            status: SchemaStatus::TooLarge,
+            reason: None,
+            schema_json: None,
+            crd: false,
+            group: String::new(),
+            version: "v1".to_owned(),
+            kind: "ConfigMap".to_owned(),
+        });
+        assert_eq!(too_large.exit, EXIT_USAGE);
+        assert_eq!(too_large.stderr.trim_end(), "tooLarge");
+    }
+
+    fn schema_resource(
+        group: &str,
+        version: &str,
+        resource: &str,
+        kind: &str,
+        preferred: bool,
+    ) -> ApiResourceInfo {
+        ApiResourceInfo {
+            group: group.to_owned(),
+            version: version.to_owned(),
+            resource: resource.to_owned(),
+            kind: kind.to_owned(),
+            singular: kind.to_lowercase(),
+            namespaced: true,
+            verbs: vec!["get".to_owned(), "list".to_owned()],
+            short_names: Vec::new(),
+            categories: Vec::new(),
+            preferred,
+        }
+    }
+
+    fn schema_discovery(resources: Vec<ApiResourceInfo>) -> ClusterDiscovery {
+        ClusterDiscovery {
+            resources,
+            stale_group_versions: Vec::new(),
+            skipped: 0,
+            truncated: false,
+            fetched_at: "2026-01-01T00:00:00Z".to_owned(),
+        }
+    }
+
+    #[test]
+    fn schema_resolve_matches_plural_short_kind_and_group() {
+        let mut po = schema_resource("", "v1", "pods", "Pod", true);
+        po.short_names = vec!["po".to_owned()];
+        let disc = schema_discovery(vec![
+            po,
+            schema_resource("apps", "v1", "deployments", "Deployment", true),
+            schema_resource("example.io", "v1", "widgets", "Widget", true),
+        ]);
+        for typed in ["pods", "pod", "po", "Pod"] {
+            let r = resolve_schema_target(&disc, typed).expect(typed);
+            assert_eq!(r.kind, "Pod", "{typed}");
+        }
+        assert_eq!(
+            resolve_schema_target(&disc, "deployments.apps")
+                .expect("qualified")
+                .kind,
+            "Deployment"
+        );
+        assert_eq!(
+            resolve_schema_target(&disc, "widgets.example.io")
+                .expect("crd")
+                .kind,
+            "Widget"
+        );
+        // Wrong group qualifier never matches another group's resource.
+        assert!(resolve_schema_target(&disc, "deployments.example.io").is_none());
+        assert!(resolve_schema_target(&disc, "frobnicates").is_none());
+    }
+
+    #[test]
+    fn schema_resolve_prefers_the_preferred_version() {
+        let disc = schema_discovery(vec![
+            schema_resource("apps", "v1beta1", "deployments", "Deployment", false),
+            schema_resource("apps", "v1", "deployments", "Deployment", true),
+        ]);
+        let r = resolve_schema_target(&disc, "deployments").expect("found");
+        assert_eq!(r.version, "v1");
     }
 }

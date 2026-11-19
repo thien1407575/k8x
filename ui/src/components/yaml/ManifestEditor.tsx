@@ -5,7 +5,8 @@
  * `ManifestEditor.test.tsx`); layout/copy beyond the pinned ids and strings
  * come from the approved `ui-ux.md` (design gate, DECISIONS #28).
  *
- * Editor = plain `<textarea>` (Monaco is design Q2 — not installed). Diff =
+ * Editor = the `CodeEditor` seam (CS-13): Monaco YAML when a Worker exists,
+ * the plain `<textarea>` fallback otherwise (same contract as CS-09). Diff =
  * `lineDiff` (pure TS). Nothing is written to the cluster before the user
  * confirms Apply; overriding field owners needs its own confirm AND a new
  * forced dry-run + diff + Apply confirm (two explicit confirms, D9/T4).
@@ -17,7 +18,7 @@
  * never loads, keeps the text read-only and hides Review/Apply. Dirty
  * reporting (`onDirtyChange`) backs the App-level discard confirm (R4).
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "../icons/Icon";
 import { errorText } from "../inspector/InspectorView";
 import {
@@ -33,11 +34,15 @@ import {
   type ManifestView,
   type ResourceRef,
 } from "../../lib/manifest/manifest";
+import type { SchemaCache } from "../../lib/schema/schemaCache";
+import { toSchemaEntry, type KindSchemaWire } from "../../lib/schema/schemaEntry";
+import { CodeEditor } from "./CodeEditor";
 import { ConfirmPanel } from "./ConfirmPanel";
 import { ManifestConflicts } from "./ManifestConflicts";
 import { ManifestDiff } from "./ManifestDiff";
 import { ManifestInvalid } from "./ManifestInvalid";
 import { ManifestNote } from "./ManifestNote";
+import { SchemaChip } from "./SchemaChip";
 
 export type LoadManifest = (clusterId: string, target: ResourceRef) => Promise<ManifestView>;
 export type DryRunManifest = (args: DryRunArgs) => Promise<DryRunOutcome>;
@@ -58,6 +63,13 @@ export type ManifestEditorProps = {
   onDirtyChange?: (dirty: boolean) => void;
   /** The locked tab's "Close tab" action (§4.15). */
   onClose?: () => void;
+  /**
+   * CS-13-6 (frozen): shared kind-schema cache. Absent ⇒
+   * no schema request and no chip (existing tests stay IPC-free). Present ⇒
+   * `get(clusterId, gvr)` runs in parallel with the manifest load, never for
+   * core `secrets` and never while `locked`.
+   */
+  schemaCache?: SchemaCache;
 };
 
 /** The forced-apply warning — above the diff AND repeated in the Apply confirm (§4.10b). */
@@ -65,6 +77,15 @@ const FORCED_NOTICE = "Forced: other managers' fields will be taken over.";
 
 /** Skeleton bar widths (%), content-shaped like the textarea (§4.1). */
 const SKELETON_WIDTHS = [55, 80, 40, 70, 62, 30, 75, 48];
+
+/** CS-13-6: unique model-URI id per mounted editor (`modelUri(editorId)`). */
+let nextEditorId = 0;
+
+/** Core `secrets` never get a schema request (design T6); a CR named
+ *  `secrets` in a non-core group is not a Secret and does. */
+function isCoreSecret(target: ResourceRef): boolean {
+  return target.group === "" && target.version === "v1" && target.resource === "secrets";
+}
 
 export function ManifestEditor({
   clusterId,
@@ -75,6 +96,7 @@ export function ManifestEditor({
   locked = null,
   onDirtyChange,
   onClose,
+  schemaCache,
 }: ManifestEditorProps) {
   const [view, setView] = useState<ManifestView | null>(null);
   const [text, setText] = useState("");
@@ -90,6 +112,12 @@ export function ManifestEditor({
   const [applyError, setApplyError] = useState<string | null>(null);
   const [applied, setApplied] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"apply" | "force" | null>(null);
+  /** CS-13-6: settled kind schema of the current target; null = loading/none. */
+  const [schemaWire, setSchemaWire] = useState<KindSchemaWire | null>(null);
+  /** CS-13-6 U1: Monaco marker count of this editor (textarea never reports). */
+  const [problemCount, setProblemCount] = useState(0);
+  /** One id per mounted editor — the model URI is `modelUri(editorId)`. */
+  const [editorId] = useState(() => nextEditorId++);
 
   /** Bumps per dry-run — a superseded settle never touches the new run's state. */
   const seqRef = useRef(0);
@@ -144,6 +172,20 @@ export function ManifestEditor({
     setApplyError(null);
     setApplied(null);
     setConfirm(null);
+    setSchemaWire(null);
+    setProblemCount(0);
+    // CS-13-6: the kind schema is requested in parallel with the manifest
+    // load — never for core Secrets (T6) and never while locked (early
+    // return above). `get` never rejects; a late settle of a superseded
+    // target is dropped by `cancelled`. The chip shows loading until then.
+    if (schemaCache !== undefined && !isCoreSecret(target)) {
+      schemaCache
+        .get(clusterId, { group: target.group, version: target.version, resource: target.resource })
+        .then((wire) => {
+          if (cancelled) return;
+          setSchemaWire(wire);
+        });
+    }
     loadManifest(clusterId, target).then(
       (v) => {
         if (cancelled) return;
@@ -261,6 +303,15 @@ export function ManifestEditor({
           ? "manifest-too-large"
           : undefined;
 
+  /** CS-13-6: chip + editor schema only on a live tab with a cache; core
+   *  Secrets never participate (T6). Memoised: parsing a 2 MiB schema on
+   *  every keystroke would block the UI thread. */
+  const showSchema = schemaCache !== undefined && locked === null && !isCoreSecret(target);
+  const schemaEntry = useMemo(
+    () => (schemaWire === null ? null : toSchemaEntry(editorId, schemaWire)),
+    [editorId, schemaWire],
+  );
+
   return (
     <section
       data-testid="manifest-editor"
@@ -275,6 +326,14 @@ export function ManifestEditor({
         </span>
         {dirty && <span className="text-warn">edited</span>}
         <span className="ml-auto flex flex-wrap items-center gap-2">
+          {showSchema && <SchemaChip wire={schemaWire} />}
+          {/* CS-13-6 U1 (amendment fee7656): Monaco marker count, plain text
+              in a polite live region, hidden at 0. Never blocks Review. */}
+          {problemCount > 0 && (
+            <span data-testid="manifest-problem-count" aria-live="polite" className="text-warn">
+              {problemCount} schema problem{problemCount === 1 ? "" : "s"}
+            </span>
+          )}
           {review !== null && (
             <span role="status" className="text-muted">
               Checking with the server…
@@ -361,20 +420,15 @@ export function ManifestEditor({
           </div>
         ) : null
       ) : (
-        <textarea
-          data-testid="manifest-text"
-          aria-label={`Manifest of ${objectLabel}`}
-          aria-readonly={readOnly || undefined}
-          aria-describedby={describedBy}
-          readOnly={readOnly}
-          spellCheck={false}
-          autoCorrect="off"
-          autoCapitalize="off"
+        <CodeEditor
           value={text}
-          onChange={(e) => onEdit(e.target.value)}
-          className={`mono min-h-64 flex-1 resize-none rounded border border-border bg-panel2 p-3 text-xs text-fg ${
-            locked !== null ? "opacity-60" : ""
-          }`}
+          onChange={onEdit}
+          readOnly={readOnly}
+          ariaLabel={`Manifest of ${objectLabel}`}
+          schema={schemaEntry}
+          editorId={editorId}
+          describedBy={describedBy}
+          onProblemCount={setProblemCount}
         />
       )}
 
