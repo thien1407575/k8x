@@ -1,8 +1,8 @@
 //! Session nonce generation (CS-30 30-2, G1 M3). FROZEN STUBS.
 //!
-//! >= 128 bits from an injectable [`RandomSource`], unbiased encoding (hex or
-//! base32 — power-of-two alphabets, no modulo bias), fresh per session. Any
-//! source failure fails closed: no nonce, so no integration and no chips.
+//! At least 128 bits from an injectable [`RandomSource`], unbiased encoding
+//! (hex or base32: power-of-two alphabets, no modulo bias), fresh per session.
+//! Any source failure fails closed: no nonce, so no integration and no chips.
 //! No external RNG crate here (Q2 is maintainer-pending).
 
 use std::fmt;
