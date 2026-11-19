@@ -620,6 +620,46 @@ fn pad_row(cells: &[String], widths: &[usize]) -> String {
         .to_owned()
 }
 
+// --- CS-13 (slice 13-2c): `k8x schema` — frozen stubs, bodies land in 13-2c ---
+
+/// Parsed `k8x schema <resource> [--context CTX] [-n/--namespace NS]`.
+#[allow(dead_code)] // cs-13 stub: wired into `run` by slice 13-2c
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaArgs {
+    /// Plural/short name or kind as typed (resolved through discovery later).
+    pub resource: String,
+    pub context: Option<String>,
+    pub namespace: Option<String>,
+}
+
+/// What `k8x schema` prints: stdout is only the schema JSON, stderr only a
+/// one-line static reason token (never server text).
+#[allow(dead_code)] // cs-13 stub: wired into `run` by slice 13-2c
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaOutput {
+    pub exit: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Pure flag parser for `k8x schema` — `Err` = usage message.
+#[allow(dead_code)] // cs-13 stub: wired into `run` by slice 13-2c
+pub fn parse_schema_args(_args: &[String]) -> Result<SchemaArgs, String> {
+    Err("cs-13 stub: parse_schema_args".to_owned())
+}
+
+/// Pure renderer of one fetched schema (no I/O): `Available` → exit 0 and the
+/// `schema_json` on stdout; `Unavailable`/`TooLarge` → exit 1, empty stdout,
+/// one-line static reason token on stderr.
+#[allow(dead_code)] // cs-13 stub: wired into `run` by slice 13-2c
+pub fn render_schema(_schema: &k8x_kube::openapi::KindSchema) -> SchemaOutput {
+    SchemaOutput {
+        exit: EXIT_RUNTIME,
+        stdout: String::new(),
+        stderr: "cs-13 stub: render_schema".to_owned(),
+    }
+}
+
 fn print_help() {
     println!(
         "k8x {} — Kubernetes IDE (CLI surface)\n\n\
