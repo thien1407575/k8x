@@ -128,6 +128,14 @@ Verified on base `5f71a87` + the red commits:
   the rest answer execute. Every test binary must use every `support::Reply` variant (`Hang`) or clippy
   `-D warnings` fails on dead code — the new suites do (a hanging-server bound test each).
 
+## Integrity acks (Opus rulings)
+- **IA-22-1-a** (2026-11-19, Opus): `crates/k8x-core/tests/window_f1_guard.rs` (CS-23 READ-ONLY inventory)
+  gains `workload_rollout_status` and `workload_rollout_history` in `RESOLVED` (count 24 -> 26). Semantic
+  change required by the approved CS-22 design: 22-1 adds these two cluster-scoped `#[tauri::command]`s, and
+  the inventory test turns red by design until they are classified. Both take `window: tauri::WebviewWindow`
+  and call `resolve_cluster(` before `connected(`, so the stricter RESOLVED rules (F1 a) apply. No assertion
+  was weakened.
+
 ## Definition of Done (per slice)
 - [ ] Slice's acceptance tests green; `just check` + `just guard` green (+ `just ui-check` for UI slices)
 - [ ] No new `unsafe` / dependencies; existing CS-12 suites untouched and green
