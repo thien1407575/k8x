@@ -358,6 +358,16 @@ export const commands = {
 	 */
 	resourceObjectEvents: (clusterId: string, target: ResourceRef_Deserialize) => typedError<ResourceEvents_Serialize, IpcError>(__TAURI_INVOKE("resource_object_events", { clusterId, target })),
 	/**
+	 *  Self-contained, bounded JSON Schema of the kind behind one GVR, for the
+	 *  manifest editor's validation/completion (advisory only — the server
+	 *  dry-run stays authoritative).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (transport/parse failures of the fetch).
+	 */
+	resourceSchema: (clusterId: string, group: string, version: string, resource: string) => typedError<KindSchema_Serialize, IpcError>(__TAURI_INVOKE("resource_schema", { clusterId, group, version, resource })),
+	/**
 	 *  RBAC preflight (SelfSubjectAccessReview per applicable action).
 	 * 
 	 *  # Errors
@@ -973,6 +983,41 @@ export type IpcError =
 export type KeyValue = {
 	key: string,
 	value: string,
+};
+
+/**  Self-contained schema of one kind (wire, camelCase). */
+export type KindSchema = KindSchema_Serialize | KindSchema_Deserialize;
+
+/**  Self-contained schema of one kind (wire, camelCase). */
+export type KindSchema_Deserialize = {
+	status: SchemaStatus,
+	reason?: SchemaReason | null,
+	/**  Draft-07 JSON text; `Some` only when `status == Available`. */
+	schemaJson?: string | null,
+	/**
+	 *  `true` when the schema name does not start with `io.k8s.` (a CRD or
+	 *  aggregated API).
+	 */
+	crd: boolean,
+	group: string,
+	version: string,
+	kind: string,
+};
+
+/**  Self-contained schema of one kind (wire, camelCase). */
+export type KindSchema_Serialize = {
+	status: SchemaStatus,
+	reason: SchemaReason | null,
+	/**  Draft-07 JSON text; `Some` only when `status == Available`. */
+	schemaJson: string | null,
+	/**
+	 *  `true` when the schema name does not start with `io.k8s.` (a CRD or
+	 *  aggregated API).
+	 */
+	crd: boolean,
+	group: string,
+	version: string,
+	kind: string,
 };
 
 /**  One event of the involved object (sanitized, bounded). */
@@ -2061,6 +2106,18 @@ export type ResourceTablePage_Serialize = {
 	truncatedRows: boolean,
 	truncatedColumns: boolean,
 };
+
+/**  Why no schema is available (static tokens, never server text). */
+export type SchemaReason = 
+/**  Server has no OpenAPI v3 (pre-1.24) or the group-version is absent. */
+"noOpenapi" | 
+/**  The kind has no schema in the group-version document. */
+"kindNotFound" | "forbidden" | "timeout" | 
+/**  Unparseable document. */
+"invalid";
+
+/**  Outcome class of one schema request (wire, camelCase). */
+export type SchemaStatus = "available" | "unavailable" | "tooLarge";
 
 /**  Sanitized API server version — the ONLY shape that leaves this module. */
 export type ServerVersion = {
