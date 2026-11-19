@@ -2090,7 +2090,7 @@ export type ServerVersion = {
 };
 
 /**  The closed set of L1 setting keys (file key = serde name). */
-export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors";
+export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors" | "workbench.sideBar.pinned" | "workbench.panel.pinned" | "workbench.auxBar.pinned";
 
 /**  Effective L1 settings (defaults merged with the user file). */
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -2112,6 +2112,12 @@ export type SettingsPatch_Deserialize = {
 	windowOnClusterSwitch?: ClusterSwitchPolicy | null,
 	/**  CS-26: replaces the WHOLE `workbench.groupColors` object. */
 	workbenchGroupColors?: GroupColors_Deserialize | null,
+	/**  CS-26 R-26-9: `workbench.sideBar.pinned`. */
+	workbenchSideBarPinned?: boolean | null,
+	/**  CS-26 R-26-9: `workbench.panel.pinned`. */
+	workbenchPanelPinned?: boolean | null,
+	/**  CS-26 R-26-9: `workbench.auxBar.pinned`. */
+	workbenchAuxBarPinned?: boolean | null,
 };
 
 /**
@@ -2125,6 +2131,12 @@ export type SettingsPatch_Serialize = {
 	windowOnClusterSwitch: ClusterSwitchPolicy | null,
 	/**  CS-26: replaces the WHOLE `workbench.groupColors` object. */
 	workbenchGroupColors: GroupColors_Serialize | null,
+	/**  CS-26 R-26-9: `workbench.sideBar.pinned`. */
+	workbenchSideBarPinned: boolean | null,
+	/**  CS-26 R-26-9: `workbench.panel.pinned`. */
+	workbenchPanelPinned: boolean | null,
+	/**  CS-26 R-26-9: `workbench.auxBar.pinned`. */
+	workbenchAuxBarPinned: boolean | null,
 };
 
 /**  What the UI shows: effective values + which keys come from the file. */
@@ -2187,6 +2199,12 @@ export type Settings_Deserialize = {
 	windowOnClusterSwitch: ClusterSwitchPolicy,
 	/**  CS-26: tab colour overrides per sidebar group (default: none). */
 	workbenchGroupColors: GroupColors_Deserialize,
+	/**  CS-26 R-26-9: primary side bar pinned (default: true). */
+	workbenchSideBarPinned: boolean,
+	/**  CS-26 R-26-9: bottom panel pinned (default: true). */
+	workbenchPanelPinned: boolean,
+	/**  CS-26 R-26-9: secondary side bar pinned (default: true). */
+	workbenchAuxBarPinned: boolean,
 };
 
 /**  Effective L1 settings (defaults merged with the user file). */
@@ -2202,6 +2220,12 @@ export type Settings_Serialize = {
 	windowOnClusterSwitch: ClusterSwitchPolicy,
 	/**  CS-26: tab colour overrides per sidebar group (default: none). */
 	workbenchGroupColors: GroupColors_Serialize,
+	/**  CS-26 R-26-9: primary side bar pinned (default: true). */
+	workbenchSideBarPinned: boolean,
+	/**  CS-26 R-26-9: bottom panel pinned (default: true). */
+	workbenchPanelPinned: boolean,
+	/**  CS-26 R-26-9: secondary side bar pinned (default: true). */
+	workbenchAuxBarPinned: boolean,
 };
 
 /**  One server-side printer column (wire, camelCase). */

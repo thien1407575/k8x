@@ -66,6 +66,12 @@ const hex = (digits: string): string => `#${digits}`;
 // CS-26-0b: the three panel-pin booleans (default true). Kept as a loose const so the file type-checks before and after `just gen-types`.
 const PINS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true };
 const PIN_KEYS = ["workbench.sideBar.pinned", "workbench.panel.pinned", "workbench.auxBar.pinned"];
+// IA-26-0b-a (maintainer-approved): the pre-CS-26 five-key value set, built explicitly (DEFAULT_SETTINGS itself carries the pins).
+const fiveKeyValues = (): Record<string, unknown> => {
+  const v: Record<string, unknown> = { ...DEFAULT_SETTINGS };
+  for (const k of Object.keys(PINS)) delete v[k];
+  return v;
+};
 const asPatch = (p: Record<string, unknown>): Parameters<typeof setSettings>[0] => p as unknown as Parameters<typeof setSettings>[0];
 const asKeys = (k: string[]): SettingKey[] => k as unknown as SettingKey[];
 
@@ -385,7 +391,7 @@ describe("CS-26b panel pins", () => {
     delete sevenKeys.workbenchSideBarPinned;
     const bad: unknown[] = [
       // the old 5-key shape
-      { ...defaultSnapshot(), values: { ...DEFAULT_SETTINGS } },
+      { ...defaultSnapshot(), values: fiveKeyValues() },
       { ...defaultSnapshot(), values: sevenKeys },
       { ...defaultSnapshot(), modified: ["workbench.bogus.pinned"] },
       withValues({ extra: true }),
@@ -443,7 +449,7 @@ describe("CS-26b panel pins", () => {
       expect(seen).toEqual([[eight, ["workbench.auxBar.pinned"]]]);
       expect(fake.calls).toEqual([]);
       // A stale/forged 5-key snapshot is rejected and replaced by a fetch.
-      fake.listeners[0]({ payload: { keys: ["workbench.panel.pinned"], snapshot: { ...defaultSnapshot(), values: { ...DEFAULT_SETTINGS } } } });
+      fake.listeners[0]({ payload: { keys: ["workbench.panel.pinned"], snapshot: { ...defaultSnapshot(), values: fiveKeyValues() } } });
       await vi.waitFor(() => expect(fake.calls).toEqual([{ cmd: "get", args: [] }]));
       await vi.waitFor(() => expect(seen).toHaveLength(2));
     });

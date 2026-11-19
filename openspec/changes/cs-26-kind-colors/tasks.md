@@ -10,7 +10,7 @@ Replaces the 12+4 per-kind slot scheme (old OQ-26-1/-2/-6) with 7 group colours 
 
 > Maintainer, verbatim: "duyệt v7 và #45" (approves `mockup.html` v7). Adds slices 26-0b (Zone A) and 26-4..26-6 (Zone C): Terminal button, tab preview/pin, Inspector preview/pin, panel pin settings. Rulings R-26-5..9 and OQ-26-14..19 in `design.md`; behaviour in `feature.md`, a11y in `ui-ux.md`. Tab tear-off is P2-4 (out of scope).
 - [x] Mockup v7 APPROVED by the maintainer 2026-11-19.
-- [ ] G1 spec gate (DECISIONS #46): Opus answers OQ-26-14..19 and writes `design-review.md` (only Opus writes it). No implementation of 26-0b/26-4/26-5/26-6 before that.
+- [x] G1 spec gate (DECISIONS #46): Opus answers OQ-26-14..19 and writes `design-review.md` (only Opus writes it). No implementation of 26-0b/26-4/26-5/26-6 before that. (done: design-review.md, commit 15beb7d)
 - [x] Planner follow-up pass (red tests + stubs for 26-0b/26-4/26-5/26-6): done 2026-11-19, commits 666160a, d024dce, 0b6af7d, a497f4f, b5d8201, 8e1d0cc, 6f89215. See "Red status (26-0b/4/5/6)" below.
 
 ## Design gate (DECISIONS #28)
@@ -156,7 +156,7 @@ All new tests compile; `tsc`/`eslint` clean on them; clippy clean on `k8x-config
 - [x] 26-1: acceptance files green; no `--color-kind-*` left; `buildNavTree` output unchanged (commit 70ffe76; evidence/EVD-cs-26-kind-colors-1.txt; remaining suite reds = 26-0/26-2/26-3 only)
 - [x] 26-2: shell acceptance + existing `TabStrip.test.tsx` / `Sidebar.test.tsx` / `App.*` green with no frozen test edited (commit fa17322; evidence/EVD-cs-26-kind-colors-2.txt; remaining suite reds = 26-0/26-3 only). Opus visual review (both themes) PENDING — see evidence note on the `TabName` two-span name line.
 - [x] 26-3: Settings + App CS-26 tests green (commit fbb5889; evidence/EVD-cs-26-kind-colors-3.txt; full suite 1886/1886, no frozen test edited). Opus review PENDING.
-- [ ] 26-0b: Rust + UI tests green; `just check`, `just ui-check`, `just guard`; `just gen-types` no diff; Fable 5.2 security review APPROVE recorded
+- [x] 26-0b: Rust + UI tests green; `just check`, `just ui-check`, `just guard`; `just gen-types` no diff; Fable 5.2 security review APPROVE recorded — done 2026-11-19: Rust 379/379, clippy clean, gen-types regenerated, UI tsc/eslint 0, settings 22/22; full `just check`/`guard` at G2; Fable APPROVE-WITH-NITS (security-review-26-0b.md); test fix IA-26-0b-a maintainer-approved
 - [ ] 26-4: acceptance green; no frozen test edited; Inspector no longer accumulates tabs; right-zone pins never persisted; Opus review
 - [ ] 26-5: acceptance green; `workbench.newTerminal` refused for agents; `toggleTerminal` unchanged
 - [ ] 26-6: acceptance green; sessions stay mounted when a panel hides; Opus review
