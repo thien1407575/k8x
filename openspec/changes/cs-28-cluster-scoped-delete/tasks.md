@@ -1,0 +1,38 @@
+# CS-28 — Tasks
+
+> Acceptance tests are READ-ONLY for implementers; escalate after 2 CI failures. Interfaces in `design.md` §3/§4 are FROZEN. No `bindings.ts` change, no new dependencies, no new IPC commands.
+
+## Before any code
+- [ ] Maintainer rules Q1, Q2, Q3 (design §6); the answer to Q2 gates 28-3's dialog tests.
+- [ ] `ui-ux.md` approved (dialog variants) before 28-3 starts (design gate).
+
+## 28-1a — Zone B, ~30 min (pure functions)
+Allowed: `crates/k8x-kube/src/mutation.rs` (`protected_cluster_object`, `ClusterScopeProof::verify`; private helpers in the file only).
+Tests: `cargo nextest run -p k8x-kube --test mutation_cluster_scoped protected_list proof_`
+
+## 28-1b — Zone B, ~60 min (network path)
+Allowed: `crates/k8x-kube/src/mutation.rs` (`mutation_access_cluster_scoped`, `prepare_cluster_scoped`; reuse CS-12 private helpers, do not refactor them).
+Tests: `cargo nextest run -p k8x-kube --test mutation_cluster_scoped` (all non-e2e). The existing `--test mutation` MUST stay green.
+
+## 28-2 — Zone B, ~30 min (app glue)
+Allowed: `crates/k8x-app/src/mutation.rs` — in `mutation_access` / `mutation_prepare` / `mutation_execute` branch on `namespace` None: `discovery_for` -> `ClusterScopeProof::verify` -> cluster functions; any failure maps to a static error (fail closed, no request). Namespaced behaviour byte-identical. Testable logic goes in k8x-kube (k8x-app has no test targets).
+Check: `just check`; `just gen-types` produces no diff.
+
+## 28-3 — Zone C, ~60 min x2 (UI)
+Allowed: `ui/src/lib/mutation/mutation.ts`, `ui/src/components/mutation/ResourceActions.tsx`, `ui/src/components/mutation/MutationDialog.tsx`, the ObjectInspector / ResourceTable wiring files named in the approved `ui-ux.md`, new `*.test.tsx` by the implementer. Dialog tests are added by the planner after Q2 and the ui-ux gate.
+Tests: `just ui-check` (red now: `mutation.clusterScoped.test.ts`, `ResourceActions.clusterScoped.test.tsx`).
+
+## 28-4 — Zone C, ~30 min (e2e)
+Run `e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole` on Kiri k3s: `just kubeconfig=C:/Users/tutat/AppData/Local/Kiri/kubeconfig it e2e_kind_mutation_cluster_scoped`. No new files.
+
+## 28-5 — Zone A, Opus (docs)
+Allowed: `docs/agent/03-security.md` — one line: cluster-scoped delete requires `ClusterScopeProof` + protected list. Fable 5.2 review.
+
+## Constraints
+No unwrap/expect/panic in production paths; no unsafe; no body/token logging; static errors only; CS-12 tests untouched.
+
+## Definition of Done
+- [ ] All non-e2e acceptance tests green; `just check`, `just ui-check`, `just guard` green; CS-12 tests unmodified
+- [ ] `security-reviewer` APPROVE on 28-1/28-2; Fable review of 28-5
+- [ ] e2e green on Kiri; no new deps/unsafe; `bindings.ts` diff empty
+- [ ] PR from template with AI disclosure; evidence per design §7 (deferred until first demo)
