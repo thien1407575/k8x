@@ -152,6 +152,11 @@ describe("App — sticky namespace across resource types (CS-27, BUG-1)", () => 
     render(<App />);
     await connectTo("prod-eu-west");
     await deploymentsIn("kube-system");
+    // IA-27-1-a: deploymentsIn() opens checkout then kube-system (two tabs by CS-16b dedupe);
+    // the invariant is that returning to Deployments reuses a tab instead of adding one.
+    const deploymentTabs = () =>
+      within(zone("main")).getAllByRole("tab").filter((t) => t.textContent?.includes("deployments")).length;
+    const deploymentTabsBefore = deploymentTabs();
     nav("pods");
     await waitFor(() => expect(selectedTitle()).toContain("Pods"));
     await waitFor(() => expect(last().args.namespace).toBe("kube-system"));
@@ -161,7 +166,7 @@ describe("App — sticky namespace across resource types (CS-27, BUG-1)", () => 
     await waitFor(() => expect(selectedTitle()).toContain("Resources · apps/v1/deployments"));
     await waitFor(() => expect(nsCrumb()).toBe("kube-system"));
     expect(kindCrumb()).toBe("deployments");
-    expect(within(zone("main")).getAllByRole("tab").filter((t) => t.textContent?.includes("deployments"))).toHaveLength(1);
+    expect(deploymentTabs()).toBe(deploymentTabsBefore);
   });
 
   it("all namespaces is preserved too", async () => {
@@ -201,7 +206,7 @@ describe("App — cluster shown once in the titlebar (CS-27, BUG-2)", () => {
     await connectTo("prod-eu-west");
     expect(screen.queryByTestId("breadcrumb-cluster")).toBeNull();
     expect(crumbs()[0]).toBe("checkout");
-    expect(within(screen.getByTestId("titlebar")).getAllByText("prod-eu-west")).toHaveLength(1);
+    expect(within(screen.getByTestId("titlebar")).getAllByText("prod-eu-west", { ignore: "option, script, style" })).toHaveLength(1); // IA-27-1-b: ContextPicker <option> is not visible text
     expect(screen.getByRole("button", { name: "Change cluster: prod-eu-west" }).getAttribute("data-testid")).toBe("cluster-banner");
   });
 
