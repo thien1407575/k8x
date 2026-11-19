@@ -197,8 +197,11 @@ const NS_TARGET = { group: "", version: "v1", resource: "namespaces", namespace:
 /** Run the typed-delete confirm flow; returns after execute resolved. */
 async function confirmDelete(dialog: HTMLElement) {
   const ok = within(dialog).getByTestId("mutation-confirm") as HTMLButtonElement;
-  await waitFor(() => expect(ok.disabled).toBe(false));
+  // Wait for the dry-run plan (the label leaves "Preparing…"), then type the
+  // phrase — Confirm only enables once the typed text matches exactly.
+  await waitFor(() => expect(ok.textContent).not.toBe("Preparing…"));
   fireEvent.change(within(dialog).getByTestId("mutation-confirm-phrase"), { target: { value: "delete" } });
+  await waitFor(() => expect(ok.disabled).toBe(false));
   fireEvent.click(ok);
   await waitFor(() => expect(fake.executes.length).toBeGreaterThan(0));
 }
