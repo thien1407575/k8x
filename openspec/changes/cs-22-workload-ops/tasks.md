@@ -15,8 +15,10 @@
       preview list with dispositions + PDB badge, blocker hints, option checkboxes (re-prepare on toggle), typed phrase,
       progress list, Cancel, final summary, focus order/return). Claude writes `design-review.md`
       (`VERDICT: APPROVED` + `Reviewed-Commit`). Backend slices 22-1..22-3 do **not** wait for the gate.
-- [ ] At the gate opening the planner commits `test(cs-22): evolve registry [red]` (design §4.2) and the component /
+- [x] At the gate opening the planner commits `test(cs-22): evolve registry [red]` (design §4.2) and the component /
       App-wiring acceptance tests (`RolloutPanel`, `NodeActions`, `DrainDialog`, `App.workload.test.tsx`).
+      Done 2026-11-19 (B7 resolved: evolve-registry [red] + `registry.workload.test.ts` + `App.workload.test.tsx`);
+      the `DrainDialog` test stays with slice 22-5 (not part of the 22-4 gate).
 - [x] Maintainer answers the open questions in `proposal.md` (recommendations are the defaults).
       Ruling recorded 2026-11-16 in proposal "Đã chốt" (drain Confirm-only overrides Q1 typed phrase; design D11 updated).
 
@@ -138,6 +140,15 @@ Verification: `pnpm -C ui exec vitest run src/lib/workload src/components/worklo
 > (no in-allowlist workaround; evolving merged tests is planner-owned). Remaining: evolve [red] → append
 > 4 D12 commands LAST → App handlers/modal wiring → design-review web demo. Evidence:
 > `evidence/EVD-cs-22-workload-ops-4.txt`. DoD left unticked until B7 resolved.
+>
+> **B7 RESOLVED (2026-11-19, planner):** gate-opening tests committed (see IA-22-4-a..f below). READ-ONLY for the
+> worker: `ui/src/lib/commands/{registry,registry.goto,registry.sidebar,newWindow}.test.ts`,
+> `ui/src/lib/commands/registry.workload.test.ts` (new), `ui/src/App.workload.test.tsx` (new). Expected red before
+> the worker's registry.ts + App.tsx work: 15 tests = registry.test.ts 3, registry.goto 1, registry.sidebar 1,
+> newWindow 1, registry.workload 4, App.workload 5. Everything else stays green (full vitest: 1906 pass; one
+> `RolloutPanel` poll test is timing-flaky under full-suite load, green in isolation). Remaining for the worker:
+> append the 4 ids LAST in `registry.ts` (D12 flags/args), App handlers (`unavailable` with no cluster/stale tab,
+> `failed` on unsupported target) + rollout panel / Undo / Cordon dialog wiring, close on cluster switch.
 
 ## 22-5 — UI: DrainDialog (Zone C) — after 22-3 and the design gate
 Allowed files: `ui/src/components/workload/DrainDialog.tsx` (+ test), `ui/src/lib/workload/workload.ts`
@@ -212,3 +223,23 @@ Verified on base `5f71a87` + the red commits:
   pinned by CS-23 `window_lifecycle_guard.rs`; commands.rs untouched.
   Verified: workspace nextest 1076/1076, drain 18/18, window_f1_guard 9/9, clippy -D warnings +
   fmt clean. R5 kind/Kiri probe still REQUIRED before G2/merge. 22-3 accepted.
+
+- **IA-22-4-a..f (planner, Sonnet, 2026-11-19 — B7 gate-opening, design §4.2/D12):** merged registry pins evolved
+  for the 4 CS-22 commands appended LAST (`resource.rolloutUndo|cordon|uncordon|drain`; real count on this branch
+  30 → 34 ids — there are no total-count pins, only position/list pins). Assertions only EXTENDED, never weakened:
+  - **a** `registry.test.ts` exact mutating list: + the 4 ids after `resource.restart`.
+  - **b** `registry.test.ts` exact agent-forbidden list: + the 4 ids after `workbench.newWindow`.
+  - **c** `registry.test.ts` openSettings position: `length - 3` → `length - 7` (same id, 4 more appended after it).
+  - **d** `registry.sidebar.test.ts` toggleSideBar position: `length - 2` → `length - 6`.
+  - **e** `newWindow.test.ts` newWindow position: `length - 1` → `length - 5` (+ the last-4 order pin; test renamed
+    "5th-from-last"); COMMANDS/COMMAND_IDS parallel-order invariant unchanged.
+  - **f** `registry.goto.test.ts` agent-forbidden list: + the 4 ids after `workbench.newWindow`.
+  `registry.goto.test.ts` has no count pin to change (dropped by IA cs-25-2); `keybindings.test.ts` needs nothing.
+
+## Open questions (planner)
+
+- **OQ-22-4-a** `resource.drain` has no App behaviour pinned in 22-4 (DrainDialog is 22-5); the 22-4 worker either
+  registers a handler that returns `unavailable` until 22-5 or no handler (registry then answers `unavailable` too).
+  Either is accepted by the gate; 22-5 owns the real tests.
+- **OQ-22-4-b** Titles of the 4 commands are not pinned (design D12 gives ids/args/flags only); `when` is pinned to
+  `clusterConnected` and category to `Resource` by analogy with CS-12 (`resource.delete|scale|restart`).
