@@ -49,5 +49,18 @@ Reviewer: Opus 5.5 (interactive session 060af4bf), 2026-11-19.
   - U3: the fallback label stays "Basic editor".
 - 13-5/13-6 may be armed after the deps branch is merged into cs-13.
 
+## Re-review after the red-test pass (Opus, 2026-11-19)
+
+- Diff reviewed: 03baf3f..fee7656 on design docs. The only design change is fee7656: two optional, backwards-compatible `CodeEditorProps` (`describedBy`, `onProblemCount`). No new trust boundary; the marker count is a number from this editor's own model.
+- Rulings on the planner open questions (tasks.md):
+  1. 13-2 over-cap: `Ok(KindSchema{status: TooLarge, schema_json: None})` for both the index and the document.
+  2. 13-2c exit code: keep 1 as the tests pin. Moving "no schema" to `EXIT_RUNTIME` (3) is a later change.
+  3. U1: implemented through `onProblemCount` (13-5 adds it to `CodeEditor`/`MonacoYamlEditor` plus a test; 13-6 renders the live region plus a test).
+  4. Editor `aria-label`: keep the existing `Manifest of <resource>/<name>`.
+  5. `describedBy`: 13-5 forwards it (textarea and Monaco) plus a test; 13-6 passes the existing ids.
+  6. 13-3: the implementer extracts the Secrets/GVR decision into a pure `k8x-kube` function with its own test file.
+- 13-7: closed as verified by existing behaviour (CS-21-2a, pins 484dde2). No implementer. Hand check on Kiri with a real CRD during the 13-6 smoke; a gap becomes a new failing test.
+- 13-5 and 13-6 are approved to run: Q1 deps merged, Q8 mockup approved, red tests committed.
+
 VERDICT: APPROVED
-Reviewed-Commit: 03baf3f
+Reviewed-Commit: fee7656
