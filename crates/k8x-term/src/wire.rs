@@ -44,6 +44,66 @@ pub enum TerminalEvent {
         seq: u32,
         code: Option<u32>,
     },
+    /// CS-30: a navigation command's output starts (trusted mark only).
+    Detected {
+        seq: u32,
+        id: u32,
+        intent: DetectedIntent,
+    },
+    /// CS-30: the detected command `id` finished.
+    CommandFinished {
+        seq: u32,
+        id: u32,
+        #[serde(rename = "exitCode")]
+        exit_code: Option<i32>,
+    },
+}
+
+/// Detected verb (navigation verbs only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DetectedVerb {
+    Get,
+    Describe,
+    Logs,
+    Exec,
+}
+
+/// Detected namespace scope: `{kind:"unspecified"}` | `{kind:"named",name}` | `{kind:"all"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum DetectedNs {
+    Unspecified,
+    Named { name: String },
+    All,
+}
+
+/// Intent fields + display label — NEVER the raw command line (D9). Every
+/// string is charset-validated and bounded (G1 M7); `label` ≤ 128 chars.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedIntent {
+    pub verb: DetectedVerb,
+    pub resource: String,
+    pub name: Option<String>,
+    pub namespace: DetectedNs,
+    pub selector: Option<String>,
+    pub container: Option<String>,
+    pub follow: bool,
+    pub watch: bool,
+    pub touches_secrets: bool,
+    pub label: String,
+}
+
+impl DetectedIntent {
+    /// Validate `intent` for the wire and build the label. `None` when any
+    /// string leaves its charset/length (non-ASCII, bidi, homoglyph, control)
+    /// — the pump then emits no `Detected` (G1 M7). FROZEN STUB.
+    #[must_use]
+    pub fn try_from_intent(intent: &k8x_intent::NavIntent) -> Option<DetectedIntent> {
+        let _ = intent;
+        None // placeholder
+    }
 }
 
 /// Map a session event to its wire form with `seq`.
@@ -58,5 +118,9 @@ pub fn to_wire(seq: u32, event: SessionEvent) -> TerminalEvent {
         }
         SessionEvent::Pin(status) => TerminalEvent::Pin { seq, status },
         SessionEvent::Exit { code } => TerminalEvent::Exit { seq, code },
+        SessionEvent::Detected { id, intent } => TerminalEvent::Detected { seq, id, intent },
+        SessionEvent::CommandFinished { id, exit_code } => {
+            TerminalEvent::CommandFinished { seq, id, exit_code }
+        }
     }
 }
