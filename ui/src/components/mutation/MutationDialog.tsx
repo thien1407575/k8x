@@ -92,6 +92,12 @@ function confirmLabel(action: MutationAction): string {
       return action.replicas === 0 ? "Scale to 0" : "Scale";
     case "restart":
       return "Restart";
+    case "undo":
+      return "Undo";
+    case "cordon":
+      return "Cordon";
+    case "uncordon":
+      return "Uncordon";
   }
 }
 
@@ -105,6 +111,12 @@ function executingLabel(action: MutationAction): string {
       return "Scaling…";
     case "restart":
       return "Restarting…";
+    case "undo":
+      return "Undoing…";
+    case "cordon":
+      return "Cordoning…";
+    case "uncordon":
+      return "Uncordoning…";
   }
 }
 
