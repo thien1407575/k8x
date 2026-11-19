@@ -155,3 +155,11 @@ Verified on base `5f71a87` + the red commits:
 - [ ] Zone B/A diffs reviewed by `security-reviewer` (22-3 mandatory); Zone A docs (22-0) by Fable
 - [ ] PR from template: AI disclosure + Zone + checklist + Evidence (`deferred (pre-demo)` for GUI, DECISIONS #32)
 - [ ] New action ⇒ command ID registered (no default keybinding by design); no new setting
+
+- **IA-22-2-a / R-22-2-b (Opus, 2026-11-19 headless tick):** 22-2 escalation B1'+B4 resolved.
+  B1': `workload_ops_access` added to `RESOLVED` in `window_f1_guard.rs` (handler calls
+  `resolve_cluster(` at workload.rs:124; count 26->27; additive classification, no assertion changed).
+  B4: allowlist of 22-2 widened to `MutationDialog.tsx` — `confirmLabel`/`executingLabel` arms for
+  undo/cordon/uncordon per ui-ux §3/§4 (Undo/Undoing…, Cordon/Cordoning…, Uncordon/Uncordoning…).
+  B2/B5 (22-3 drain, 22-4 workload.test.ts) red by design; B3 = pre-existing CS-25 guard finding (acked).
+  Verified: tsc 0, window_f1_guard 9/9, mutation vitest 20/20, eslint clean. 22-2 accepted.
