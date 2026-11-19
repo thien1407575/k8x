@@ -1,0 +1,68 @@
+# EVD-cs-26-kind-colors-7 — fix round 1: IA-26-4-b test-only fix + DoD 26-6 checkbox (Zone C, ui/ + openspec only)
+# Captured: 2026-11-20 · Windows 11 · branch ai/cc/cs-26-kind-colors · worktree k8x-wt/cs-26
+# STATUS: GREEN — full suite 2023/2023 (was 2020/2023). Resolves verifier VERDICT=FAIL:
+#   [MAJOR] App.preview.test.tsx:110/132/157 (3 red, IA-26-4-b) — fixed.
+#   [MINOR] tasks.md DoD 26-6 ticked while "Opus review" pending — split into 2 boxes.
+# LANE UI: no cargo / just check / just gen-types / just it run (no Rust/DTO/bindings
+# change). Only ui/src/App.preview.test.tsx + openspec/changes/cs-26-kind-colors/** touched.
+#
+# Approval: maintainer's fix-round dispatch (2026-11-20) instructs "Sửa ĐÚNG các finding
+# BLOCKER/MAJOR dưới đây (commit riêng 'fix(...)'), rồi chạy lại gate"; the MAJOR finding
+# prescribes exactly the escalation-26-4-b.md test-only fix (add nav-group-network expand
+# click before the 3 services clicks, keep assertions, do not touch implementation).
+# Applied verbatim. NO assertion changed, NO implementation file changed. Same pattern as
+# the maintainer-approved IA-26-0b-a. Registered in tasks.md integrity-ack addendum.
+
+$ pnpm -C ui exec vitest run src/App.preview.test.tsx
+  (BEFORE the fix — red baseline this session, on committed HEAD 610d0fb)
+ ❯ src/App.preview.test.tsx (8 tests | 3 failed)
+   x a sidebar click replaces the preview tab instead of appending        (l.110)
+   x pinning the tab keeps it: the next sidebar click opens a new preview tab beside it (l.132)
+   x Ctrl+click on a sidebar item always opens a new tab                  (l.157)
+   all 3: Unable to find an element by: [data-testid="nav-item-v1/services"]
+ Test Files  1 failed (1)
+      Tests  3 failed | 5 passed (8)
+exit=1
+  The Services row is absent because the network group starts collapsed (frozen
+  tree.ts/navState.ts; only workloads expanded). Planner defect, independent of the
+  implementation — confirmed in escalation-26-4-b.md.
+
+$ pnpm -C ui exec vitest run src/App.preview.test.tsx
+  (AFTER the fix — added fireEvent.click(screen.getByTestId("nav-group-network"))
+   before each of the 3 nav-item-v1/services clicks; assertions unchanged)
+ ✓ src/App.preview.test.tsx (8 tests) 1436ms
+ Test Files  1 passed (1)
+      Tests  8 passed (8)
+exit=0
+  Slice 26-4 acceptance now 65/65 (shellStore.preview 31, layout.right 5,
+  TabStrip.pin 15, Sidebar.open 6, App.preview 8).
+
+$ just ui-check   (tsc + eslint + vitest full suite)
+pnpm -C ui exec tsc --noEmit      -> clean (no output, exit 0)
+pnpm -C ui lint (eslint .)        -> clean (no output, exit 0)
+pnpm -C ui test --run (vitest)
+ Test Files  219 passed (219)
+      Tests  2023 passed (2023)
+   Start at  03:20:47
+   Duration  78.41s
+exit=0
+  Full suite GREEN. The only previous reds (the 3 IA-26-4-b App.preview cases) are
+  now green; zero reds remain. (jsdom "HTMLCanvasElement.getContext not implemented"
+  console noise from xterm is benign and present in green runs; not a test failure.)
+
+$ BASE_REF=1781a24 just guard   (before the fix-round commits)
+bash scripts/ci/zone-guard.sh 1781a24
+zone-guard: branch=ai/cc/cs-26-kind-colors base=1781a24 changed=17 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1781a24
+test-integrity: OK
+exit=0 — no findings. zones.toml untouched; no frozen acceptance test modified
+(App.preview.test.tsx is a NEW CS-26 acceptance file vs base 1781a24, edited under the
+maintainer-approved IA-26-4-b integrity-ack); no new dependency, no unsafe /
+eslint-disable / .skip / unwrap / expect / panic added; ui/src/lib/bindings.ts untouched.
+
+# DoD checkbox correction (verifier MINOR): tasks.md 26-6 split into
+#   [x] 26-6 (implementation): acceptance green; sessions stay mounted ...
+#   [ ] 26-6 (Opus review): PENDING — part of the original criterion, still open.
+# 26-4 stays [ ] (Opus review pending) with a note that acceptance is now 65/65.
+# Visual evidence EVD-cs-26-1..6 remains deferred to the first demo per DECISIONS #32
+# (manual check needed); Opus reviews of 26-2/26-3/26-4/26-5/26-6 still PENDING.
