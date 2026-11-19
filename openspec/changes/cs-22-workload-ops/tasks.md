@@ -149,6 +149,23 @@ Verification: `pnpm -C ui exec vitest run src/lib/workload src/components/worklo
 > `RolloutPanel` poll test is timing-flaky under full-suite load, green in isolation). Remaining for the worker:
 > append the 4 ids LAST in `registry.ts` (D12 flags/args), App handlers (`unavailable` with no cluster/stale tab,
 > `failed` on unsupported target) + rollout panel / Undo / Cordon dialog wiring, close on cluster switch.
+>
+> **22-4 RERUN status (2026-11-20, commit b25c7bc [green]):** B7 resolved ⇒ remaining work COMPLETE.
+> registry.ts: 4 D12 ids appended LAST (30→34; mutating, agent-forbidden, clusterConnected, Resource, no key,
+> no CLI; rolloutUndo ⇒ TARGET_ARGS, node cmds ⇒ closed NODE_ARGS {name} OBJECT_NAME_PATTERN maxLength 253;
+> titles per OQ-22-4-b: "Undo Rollout…"/"Cordon Node…"/"Uncordon Node…"/"Drain Node…"). App.tsx: handlers +
+> modal wiring only — rollout panel docked beside the anchor main-zone tab (430 px, hides on other-tab focus),
+> Confirm-only Undo/Cordon dialogs on the CS-12 ops shell, RolloutButton/NodeActions toolbar (source "menu",
+> nodes unschedulable=null ⇒ cordon+uncordon+drain), CS-12-pattern refusals, cluster-switch close effect +
+> render-time guard, reloadToken bump after undo. `resource.drain`: NO handler (OQ-22-4-a accepted option) —
+> dispatch answers `unavailable` until 22-5. Red baseline re-verified LIVE at f6ac6f5: exactly 15 fail / 41 pass
+> (56) across the 6 evolved/new files (planner prediction exact). Acceptance registry.workload 5/5 +
+> App.workload 5/5 green; evolved pins green (registry.test 30, goto 4, sidebar 5, newWindow 7); workload
+> adapter + components 35/35 untouched-green. `just ui-check` EXIT=0: tsc/eslint clean, vitest 215 files /
+> 1922/1922. `BASE_REF=ba40e9e just guard` EXIT=0: changed=9 zoneA=0 zoneB=0, test-integrity OK (B3 pre-dates
+> this base). Implementer commit touches NO test file; bindings.ts untouched; no new deps. `just check` NOT
+> run — UI lane per dispatch (DoD line 1 left unticked for that reason). Web demo (design-review.md line 23)
+> now unblocked — designer/reviewer step before merge. Evidence: `evidence/EVD-cs-22-workload-ops-5.txt`.
 
 ## 22-5 — UI: DrainDialog (Zone C) — after 22-3 and the design gate
 Allowed files: `ui/src/components/workload/DrainDialog.tsx` (+ test), `ui/src/lib/workload/workload.ts`
@@ -198,10 +215,16 @@ Verified on base `5f71a87` + the red commits:
 
 ## Definition of Done (per slice)
 - [ ] Slice's acceptance tests green; `just check` + `just guard` green (+ `just ui-check` for UI slices)
-- [ ] No new `unsafe` / dependencies; existing CS-12 suites untouched and green
+- [x] No new `unsafe` / dependencies; existing CS-12 suites untouched and green
 - [ ] Zone B/A diffs reviewed by `security-reviewer` (22-3 mandatory); Zone A docs (22-0) by Fable
 - [ ] PR from template: AI disclosure + Zone + checklist + Evidence (`deferred (pre-demo)` for GUI, DECISIONS #32)
-- [ ] New action ⇒ command ID registered (no default keybinding by design); no new setting
+- [x] New action ⇒ command ID registered (no default keybinding by design); no new setting
+
+> DoD note (22-4 rerun, 2026-11-20): lines 2 + 5 verified for 22-4 (EVD-5: no new deps/unsafe, CS-12 suites
+> untouched-green in the 1922/1922 full run, 4 D12 ids registered LAST with no keybinding, no new setting).
+> Line 1: 22-4 acceptance + `just ui-check` + `BASE_REF=ba40e9e just guard` green, but `just check` (cargo)
+> NOT run — UI lane per dispatch; left unticked until a cargo lane runs it. Lines 3/4: reviewer/PR process
+> steps (22-4 is Zone C; no push per rules).
 
 - **IA-22-2-a / R-22-2-b (Opus, 2026-11-19 headless tick):** 22-2 escalation B1'+B4 resolved.
   B1': `workload_ops_access` added to `RESOLVED` in `window_f1_guard.rs` (handler calls
