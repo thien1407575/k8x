@@ -23,7 +23,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Cluster-scoped commands: MUST contain `resolve_cluster(` (24 names).
+/// Cluster-scoped commands: MUST contain `resolve_cluster(` (25 names).
 const RESOLVED: &[&str] = &[
     "resource_list_pods",
     "resource_watch_pods",
@@ -49,6 +49,8 @@ const RESOLVED: &[&str] = &[
     "port_forward_start",
     "service_port_forward_start",
     "terminal_open",
+    // CS-13 13-3 (IA-13-3-a): schema fetch, cluster-scoped.
+    "resource_schema",
 ];
 
 /// Commands that act by session/ticket/subscription id (owner-checked in the
