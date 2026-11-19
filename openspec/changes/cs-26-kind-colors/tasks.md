@@ -11,7 +11,7 @@ Replaces the 12+4 per-kind slot scheme (old OQ-26-1/-2/-6) with 7 group colours 
 > Maintainer, verbatim: "duyệt v7 và #45" (approves `mockup.html` v7). Adds slices 26-0b (Zone A) and 26-4..26-6 (Zone C): Terminal button, tab preview/pin, Inspector preview/pin, panel pin settings. Rulings R-26-5..9 and OQ-26-14..19 in `design.md`; behaviour in `feature.md`, a11y in `ui-ux.md`. Tab tear-off is P2-4 (out of scope).
 - [x] Mockup v7 APPROVED by the maintainer 2026-11-19.
 - [ ] G1 spec gate (DECISIONS #46): Opus answers OQ-26-14..19 and writes `design-review.md` (only Opus writes it). No implementation of 26-0b/26-4/26-5/26-6 before that.
-- [ ] Planner follow-up pass (red tests + Rust stubs for 26-0b/26-4/26-5/26-6): NOT done in this commit (docs only).
+- [x] Planner follow-up pass (red tests + stubs for 26-0b/26-4/26-5/26-6): done 2026-11-19, commits 666160a, d024dce, 0b6af7d, a497f4f, b5d8201, 8e1d0cc, 6f89215. See "Red status (26-0b/4/5/6)" below.
 
 ## Design gate (DECISIONS #28)
 
@@ -110,6 +110,46 @@ Pins changed because the settings wire shape grows by one key (5th key `workbenc
 - Rust: `cargo test -p k8x-config --test settings` compiles; 40 pass, 9 fail (the 7 `cs26_*` + the 2 updated pins) - runtime failures from the stubs.
 - UI: `tsc --noEmit` and `eslint` clean. Red: every 26-1/26-2 acceptance file; `groupColors.test.ts` (26-0 + most 26-3); `SettingsPanel.groupColors.test.tsx`; `settings.test.ts` CS-26 describe; `App.settings.test.tsx` CS-26 describe. Also red until 26-0's UI tail lands (expected - `isSettingsSnapshot` still requires exactly 4 keys and now sees 5): 4 existing tests in `settings.test.ts` - "isSettingsSnapshot accepts exactly the wire shape", "onSettingsChanged forwards valid broadcasts only and unlistens", "applies a real 4-key config-changed broadcast changing confirmTypedDelete", "re-fetches via config_get when a payload is rejected ...". Full suite: 1886 tests, 86 red, all in the CS-26 list above + these. Note: two 26-3 tests pass vacuously on the stub (`applyGroupColors` fail-closed, `withGroupColor` invalid -> unchanged); they become meaningful once the sibling tests pass.
 
+## Red status (26-0b/4/5/6)
+
+All new tests compile; `tsc`/`eslint` clean on them; clippy clean on `k8x-config`/`k8x-core`; `cargo fmt` unchanged. Stubs hold no behaviour. Nothing previously green went red except the pins listed as expected-red.
+
+**26-0b** (Zone A, tests only; Opus implements `settings.rs` + `settings.ts`)
+- READ-ONLY: `crates/k8x-config/tests/settings.rs`, `crates/k8x-core/tests/wire_settings.rs`, `ui/src/lib/settings/settings.test.ts`, `App.settings.test.tsx`, `App.window.test.tsx`, `components/settings/{SettingsPanel,settingsApp,settingsSafety}.test.tsx`.
+- Red: Rust `settings` 13 of 61 (8 `cs26b_*` + 5 updated pins); `wire_settings` 1; UI `settings.test.ts` 11 (8 in "CS-26b panel pins" + 3 updated). Vacuous green until implemented: `cs26b_rejected_patch_error_text_never_echoes_the_value`, `cs26b_settings_and_patch_stay_copy_and_specta`.
+- Fable Low-1/Low-2 pins included (all-Some round-trip + exact 8-key set; per-field wrong-type/unknown rejection; no value echo via MARKER; `null` group colours -> empty `keys()`; sequence form rejected).
+- Implementer note: `SettingsPatch` AND the private `SettingsPatchWire` twin must BOTH gain the 3 fields. The patch deserializer must be object-only (sequence form, even `[]`, is rejected). The 3 booleans (and `workbenchGroupColors`) need static error text (no serde `invalid type: string "..."` echo), like `patch_group_colors`.
+- Integrity-ack: `settings.rs` `wire_shapes`, `invalid_values_fall_back...`, `patch_rejects_unknown_fields_and_bad_values`, cs26 pin `ALL.last()` -> `ALL.get(4)`; `wire_settings.rs` snapshot +3 booleans; `settings.test.ts` DEFAULT_SETTINGS/SETTING_KEYS/mock-store/config-changed fixtures; 5 UI fixture files gain the 3 booleans via `PIN_DEFAULTS` spread. Expected red until UI tail: "defaults mirror...", "serves an in-memory store...", "applies a real 4-key config-changed broadcast...".
+
+**26-4** (Zone C)
+- READ-ONLY: `lib/shell/shellStore.preview.test.ts`, `lib/shell/layout.right.test.ts`, `components/shell/TabStrip.pin.test.tsx`, `components/shell/Sidebar.open.test.tsx`, `App.preview.test.tsx`.
+- Stubs: `shellStore.ts` (`OpenRequest.preview`, inert `isPreviewActivity`/`previewIdOf`, `duplicate` returns state unchanged), `TabStrip.tsx` (optional `onDuplicate` prop), `Sidebar.tsx` (`onOpen(item, opts?)` type).
+- Red: preview 14, layout.right 3, TabStrip.pin 11, Sidebar.open 4, App.preview 8 = 40.
+- IA-26-4-a turned out unnecessary: `layout.test.ts` has no right-zone pin round-trip assertion; no existing test edited.
+
+**26-5** (Zone C)
+- READ-ONLY: `NewTerminalButton.test.tsx`, `lib/commands/registry.newTerminal.test.ts`, `App.newTerminal.test.tsx`, and the edited pins `registry.test.ts`, `registry.goto.test.ts`, `registry.sidebar.test.ts`, `newWindow.test.ts`, `keybindings.test.ts` (`cheatsheet.test.ts` and `registry.terminal.test.ts` needed no edit - addendum corrected here).
+- Stub: `NewTerminalButton.tsx` placeholder. Red: 5 + 9 + 6 = 20, plus 6 existing pins red on purpose (catalog lacks `workbench.newTerminal`: keybindings 1, newWindow 1, registry.goto 1, registry.sidebar 1, registry 2).
+- Integrity-ack: IA-26-5-a `registry.test.ts` agent-forbidden list + `openSettings` index -3 -> -4; -b `registry.sidebar.test.ts` count 29 -> 30, index -2 -> -3; -c `registry.goto.test.ts` count 29 -> 30 + forbidden list; -d `newWindow.test.ts` count 29 -> 30; -e `keybindings.test.ts` + `["mod+\`", "workbench.newTerminal", "global"]`.
+- Contracts pinned: id appended last (30th), title "New Terminal"; button `data-testid="new-terminal-button"`, title `New terminal (<chord>)`, `aria-keyshortcuts` = `shortcut` prop, placed right after the New window button; chord `mod+\``, global (OQ-26-14 fallback `mod+shift+\`` needs a planner edit of `registry.newTerminal.test.ts`); `when` not pinned.
+
+**26-6** (Zone C; needs 26-0b UI keys and 26-2)
+- READ-ONLY: `lib/shell/dock.test.ts`, `components/shell/Dock.test.tsx`, `App.dock.test.tsx`.
+- Stubs: `lib/shell/dock.ts` (final signatures + constants 150/400), `DockHeader.tsx`, `DockRail.tsx` placeholders.
+- Red: App.dock 16, Dock 10, dock.test 4 (listed counts are the red ones; a few trivial cases are green on the stub).
+- Contracts pinned: panel names left "Resources", bottom "Terminal · Logs", right "Inspector"; test ids `dock-<id>` (`data-mode`, `data-peek`), `dock-header-<id>`, `dock-pin-<id>`, `dock-hide-<id>`, `dock-rail-<id>` (`role="group"`, `aria-label="<name> rail"`), `dock-show-<id>` (hidden mode only); `DockHeader {dock,label,pinned,onTogglePin,onHide}`, `DockRail {dock,label,mode,items,onShow,onItem,onHover}` (null when docked or no items); timers live in App; hover peek 150 ms, leave hide 400 ms, re-enter cancels; Esc on a panel control closes + focuses rail, Esc inside xterm passes through; each pin toggle sends one key (`workbenchSideBarPinned` / `workbenchPanelPinned` / `workbenchAuxBarPinned`); Hide is session-only; `index.css` `.dock-overlay` transform + transition <= 120 ms, tokens only, no `!important` on the transition.
+- `App.dock` tests build 3-boolean snapshots via a cast, so they compile before 26-0b but also depend on it.
+
+## Open questions (planner)
+
+- TabStrip menu order: frozen `TabStrip.test.tsx` pins `[Move to..., Pin, Close, Close all]` without `onDuplicate`; R-26-7 order (Pin, Duplicate, Move, Close, Close all, disabled P2-4 item) is pinned only when `onDuplicate` is passed.
+- R-26-5 "append after active" vs reducer appending at zone end: only the active-is-last case is pinned.
+- Any unpinned eligible tab counts as the preview, so the first sidebar click replaces the initial unpinned Pods tab (pinned by a test; implementer must keep `App.nav.test.tsx` green).
+- Not tested: "Open inspector" command path, palette-goto unchanged (OQ-26-17).
+- Read-only store: pin-toggle disabled state unspecified; not pinned. Esc vs terminal pass-through resolved as above.
+- No-echo pin covers the 4 new keys only; the 4 older patch fields still echo serde text. Ask Opus whether to harden them.
+- `SETTING_LABELS` text for the 3 pin keys unspecified (only non-empty pinned). `aria-keyshortcuts` is the display string, not W3C form.
+
 ## Definition of Done
 
 - [x] 26-0: Rust + UI 26-0 tests green; `just check`, `just ui-check`, `just guard` green; `just gen-types` no diff; Fable 5.2 security review APPROVE recorded in this folder (security-review-26-0.md; Low-1/Low-2 pins carried into the 26-0b red-test pass)
@@ -127,5 +167,5 @@ Pins changed because the settings wire shape grows by one key (5th key `workbenc
 
 - 26-0b: the same settings pins as the groupColors register gain the 3 booleans (`settings.rs`, `wire_settings.rs`, `settings.test.ts`, UI fixtures) - key count 5 -> 8.
 - 26-4: `layout.test.ts` assertions that a right-zone pinned tab round-trips must change to "right entries are dropped" (R-26-6) - the only existing test whose meaning changes.
-- 26-5: `registry.test.ts` / `registry.terminal.test.ts` / `keybindings.test.ts` / `cheatsheet.test.ts` command-count or id-list pins gain `workbench.newTerminal`.
+- 26-5: `registry.test.ts` / `registry.goto.test.ts` / `registry.sidebar.test.ts` / `newWindow.test.ts` / `keybindings.test.ts` command-count or id-list pins gain `workbench.newTerminal` (corrected: `registry.terminal.test.ts` and `cheatsheet.test.ts` needed no edit).
 - Order for the planner pass: only after Opus G1 answers OQ-26-14..19.
