@@ -1,0 +1,80 @@
+# EVD-cs-26-kind-colors-5 — slice 26-5: Terminal button + workbench.newTerminal (Zone C, ui/ only)
+# Captured: 2026-11-20 · Windows 11 · branch ai/cc/cs-26-kind-colors · worktree k8x-wt/cs-26
+# STATUS: GREEN — slice acceptance 246/246 (20 new acceptance + 6 planner pins IA-26-5-a..e
+# + 220 frozen). No frozen test edited (test-integrity OK). Implementation commit d75d5d6.
+# Red baseline: planner commit 8e1d0cc "[red]" (acceptance tests READ-ONLY, already
+# committed — same pattern as EVD-1/2/3/4). Baseline re-run this session BEFORE implementing.
+# LANE UI: no cargo / just check / just gen-types / just it run (no Rust/DTO change;
+# tasks.md Commands 26-5: vitest slice + just ui-check + just guard, no just it).
+# Visual evidence EVD-cs-26-5 (Terminal button opens a second terminal; disabled without
+# a cluster — design.md Evidence plan) is DEFERRED to the first demo per DECISIONS #32:
+# manual check needed. Opus review of the 26-5 diff is a DoD item still pending.
+
+$ pnpm -C ui exec vitest run src/lib/commands src/components/shell/NewTerminalButton.test.tsx src/App.newTerminal.test.tsx
+  (BEFORE implementation — red baseline on the planner stubs, this session)
+ Test Files  8 failed | 13 passed (21)
+      Tests  26 failed | 220 passed (246)
+exit=1
+  26 reds = 20 acceptance (NewTerminalButton 5, registry.newTerminal 9, App.newTerminal 6)
+  + 6 existing pins red on purpose (catalog lacks workbench.newTerminal: keybindings 1,
+  newWindow 1, registry.goto 1, registry.sidebar 1, registry 2) — exactly the tasks.md
+  "Red status (26-5)" register.
+
+$ pnpm -C ui exec vitest run src/lib/commands src/components/shell/NewTerminalButton.test.tsx src/App.newTerminal.test.tsx
+  (AFTER implementation — commit d75d5d6, 4 allowed files only:
+   ui/src/lib/commands/registry.ts, ui/src/lib/commands/keybindings.ts,
+   ui/src/components/shell/NewTerminalButton.tsx, ui/src/App.tsx)
+ ✓ src/components/shell/NewTerminalButton.test.tsx (6 tests)
+ ✓ src/lib/commands/registry.newTerminal.test.ts (11 tests)
+ ✓ src/App.newTerminal.test.tsx (7 tests)
+ ✓ src/lib/commands/registry.test.ts (30 tests)          [pin IA-26-5-a]
+ ✓ src/lib/commands/registry.sidebar.test.ts (5 tests)   [pin IA-26-5-b]
+ ✓ src/lib/commands/registry.goto.test.ts (4 tests)      [pin IA-26-5-c]
+ ✓ src/lib/commands/newWindow.test.ts (7 tests)          [pin IA-26-5-d]
+ ✓ src/lib/commands/keybindings.test.ts (20 tests)       [pin IA-26-5-e]
+ ✓ src/lib/commands/registry.terminal.test.ts (8 tests)  [frozen, no edit needed]
+ ✓ src/lib/commands/cheatsheet.test.ts (6 tests)         [frozen, no edit needed]
+ ✓ palette (24) ✓ palette.goto (25) ✓ goto (28) ✓ jump (7) ✓ jump.goto (4)
+ ✓ registry.gvr (14) ✓ registry.route (2) ✓ schema (11) ✓ when (12)
+ ✓ breadcrumb (7) ✓ recent (8)
+ Test Files  21 passed (21)
+      Tests  246 passed (246)
+exit=0
+  Contracts honoured: id appended LAST (30th) in COMMAND_IDS and COMMANDS; title
+  "New Terminal"; agentAllowed:false (agent refused before any handler runs);
+  when clusterConnected; no args accepted; chord mod+` global (OQ-26-14, no clash,
+  no fallback needed); keybinding when=clusterConnected so Ctrl+` stays unhandled
+  (no preventDefault) before a cluster is connected; button data-testid
+  new-terminal-button, title "New terminal (<chord>)", aria-keyshortcuts = shortcut
+  prop, placed immediately after NewWindowButton (same parent, next sibling);
+  each click opens a NEW bottom terminal on the window's pinned context
+  (toggleTerminal first-shell request + newTab:true); hidden bottom zone is shown
+  without stopping shells; workbench.toggleTerminal unchanged (never a 2nd shell).
+
+$ just ui-check   (tsc + eslint + vitest full suite)
+pnpm -C ui exec tsc --noEmit      -> clean (no output, exit 0)
+pnpm -C ui lint (eslint .)        -> clean (no output, exit 0)
+pnpm -C ui test --run (vitest)
+ Test Files  4 failed | 215 passed (219)
+      Tests  33 failed | 1990 passed (2023)
+exit=1 (recipe ui-check failed on line 30 — EXPECTED: reds of OTHER slices only)
+  All 33 reds belong to slices not implemented in this pass:
+  - src/App.dock.test.tsx        16 failed  [CS-26-6 stubs]
+  - src/components/shell/Dock.test.tsx 10 failed  [CS-26-6 stubs]
+  - src/lib/shell/dock.test.ts    4 failed  [CS-26-6 stubs]
+  - src/App.preview.test.tsx      3 failed  [CS-26-4 blocked cases, IA-26-4-b:
+    "a sidebar click replaces the preview tab instead of appending",
+    "Ctrl+click on a sidebar item always opens a new tab",
+    "pinning the tab keeps it: the next sidebar click opens a new preview tab beside it"
+    — planner test defect escalated in escalation-26-4-b.md, awaiting decision]
+  Zero reds attributable to 26-5: the slice's 26 reds (20 acceptance + 6 pins)
+  all flipped red->green; the remaining 33 are exactly the tasks.md red register
+  of 26-6 (30) plus the 3 IA-26-4-b blocked cases of 26-4.
+
+$ BASE_REF=1781a24 just guard   (run on the working tree before the [green] commit)
+bash scripts/ci/zone-guard.sh 1781a24
+zone-guard: branch=ai/cc/cs-26-kind-colors base=1781a24 changed=8 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1781a24
+test-integrity: OK
+exit=0 — no findings. zones.toml untouched; no acceptance test modified; no new
+dependency, no unsafe / eslint-disable / .skip / unwrap / expect / panic added.

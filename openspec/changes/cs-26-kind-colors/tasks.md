@@ -133,6 +133,7 @@ All new tests compile; `tsc`/`eslint` clean on them; clippy clean on `k8x-config
 - Stub: `NewTerminalButton.tsx` placeholder. Red: 5 + 9 + 6 = 20, plus 6 existing pins red on purpose (catalog lacks `workbench.newTerminal`: keybindings 1, newWindow 1, registry.goto 1, registry.sidebar 1, registry 2).
 - Integrity-ack: IA-26-5-a `registry.test.ts` agent-forbidden list + `openSettings` index -3 -> -4; -b `registry.sidebar.test.ts` count 29 -> 30, index -2 -> -3; -c `registry.goto.test.ts` count 29 -> 30 + forbidden list; -d `newWindow.test.ts` count 29 -> 30; -e `keybindings.test.ts` + `["mod+\`", "workbench.newTerminal", "global"]`.
 - Contracts pinned: id appended last (30th), title "New Terminal"; button `data-testid="new-terminal-button"`, title `New terminal (<chord>)`, `aria-keyshortcuts` = `shortcut` prop, placed right after the New window button; chord `mod+\``, global (OQ-26-14 fallback `mod+shift+\`` needs a planner edit of `registry.newTerminal.test.ts`); `when` not pinned.
+- Implementer pass 2026-11-20: 246/246 slice tests green (20 acceptance + 6 pins IA-26-5-a..e + 220 frozen); chord `mod+\`` works, no fallback needed; keybinding `when: "clusterConnected"` keeps Ctrl+` unhandled before connect (App pin). `just ui-check`: tsc/eslint clean, full suite 33 red = 26-6 stubs (30) + 3 IA-26-4-b blocked cases only. `BASE_REF=1781a24 just guard`: zoneA=0, integrity OK. Evidence: evidence/EVD-cs-26-kind-colors-5.txt.
 
 **26-6** (Zone C; needs 26-0b UI keys and 26-2)
 - READ-ONLY: `lib/shell/dock.test.ts`, `components/shell/Dock.test.tsx`, `App.dock.test.tsx`.
@@ -159,7 +160,7 @@ All new tests compile; `tsc`/`eslint` clean on them; clippy clean on `k8x-config
 - [x] 26-3: Settings + App CS-26 tests green (commit fbb5889; evidence/EVD-cs-26-kind-colors-3.txt; full suite 1886/1886, no frozen test edited). Opus review PENDING.
 - [x] 26-0b: Rust + UI tests green; `just check`, `just ui-check`, `just guard`; `just gen-types` no diff; Fable 5.2 security review APPROVE recorded — done 2026-11-19: Rust 379/379, clippy clean, gen-types regenerated, UI tsc/eslint 0, settings 22/22; full `just check`/`guard` at G2; Fable APPROVE-WITH-NITS (security-review-26-0b.md); test fix IA-26-0b-a maintainer-approved
 - [ ] 26-4: acceptance green; no frozen test edited; Inspector no longer accumulates tabs; right-zone pins never persisted; Opus review
-- [ ] 26-5: acceptance green; `workbench.newTerminal` refused for agents; `toggleTerminal` unchanged
+- [x] 26-5: acceptance green; `workbench.newTerminal` refused for agents; `toggleTerminal` unchanged (commit d75d5d6; evidence/EVD-cs-26-kind-colors-5.txt; slice 246/246, remaining suite reds = 26-6 stubs + 3 IA-26-4-b blocked cases only). Opus review PENDING.
 - [ ] 26-6: acceptance green; sessions stay mounted when a panel hides; Opus review
 - [ ] No new dependency / `unsafe` / `eslint-disable` / `.skip`
 - [ ] PR: AI disclosure + zones (A for 26-0 and 26-0b, C otherwise) + checklist + Evidence EVD-cs-26-1..6 (batched at first demo, DECISIONS #32)
