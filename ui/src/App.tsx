@@ -41,6 +41,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -156,6 +157,14 @@ import { copyText } from "./lib/clipboard";
 import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
 import { objectInspectorTarget, objectRefOf, parseObjectTarget } from "./lib/inspect/object";
 import { usageListArgsOf } from "./lib/metrics/listScope";
+import {
+  nodeUsageBanner,
+  nodeUsageCell,
+  nodeUsageKey,
+  usageSortValue,
+  type ResourceExtraColumns,
+} from "./lib/metrics/nodeUsage";
+import { useNodeUsageList } from "./lib/metrics/useNodeUsageList";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { podManifestRef, viewManifest } from "./lib/manifest/manifest";
 import { actionsFor, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
@@ -249,6 +258,35 @@ import {
   type PodExecTarget,
 } from "./lib/terminal/podExec";
 import { applyTheme } from "./lib/theme/theme";
+
+/**
+ * CS-29a (slice 29-4) — the generic resource table plus the metrics-server
+ * CPU/MEM columns, mounted by App ONLY for the `v1/nodes` resources tab
+ * (same pattern as PodsUsageTable: the poller runs only while the table is
+ * rendered and stops on unmount). Cells / raw sort values / banner come
+ * from the pure helpers of `lib/metrics/nodeUsage` (29-3); the extra-column
+ * rendering and the LOCAL header sort live in ResourceTable (test
+ * `ResourceTable.usage.test.tsx`). App re-renders each second (freshness
+ * tick), so `elapsedMs` stays current between the 15 s usage polls.
+ */
+function NodesUsageTable({
+  clusterId,
+  ...tableProps
+}: Omit<ComponentProps<typeof ResourceTable>, "extraColumns"> & { clusterId: string | null }) {
+  const view = useNodeUsageList(clusterId, clusterId !== null);
+  const elapsedMs = view.receivedAt === null ? 0 : Math.max(0, Date.now() - view.receivedAt);
+  const extraColumns: ResourceExtraColumns = {
+    headers: [
+      { id: "cpu", label: "CPU (metrics-server)", title: "Current CPU usage · source: metrics-server", sortable: true },
+      { id: "mem", label: "MEM (metrics-server)", title: "Current memory working set · source: metrics-server", sortable: true },
+    ],
+    cell: (row, id) =>
+      nodeUsageCell(view.index.get(nodeUsageKey(row.name)), id === "cpu" ? "cpu" : "memory", view.state, elapsedMs),
+    sortValue: (row, id) => usageSortValue(view.index.get(nodeUsageKey(row.name)), id === "cpu" ? "cpu" : "memory"),
+    banner: nodeUsageBanner(view.state),
+  };
+  return <ResourceTable {...tableProps} extraColumns={extraColumns} />;
+}
 
 /**
  * CS-06b-2c-1 (D-S3, security review L4): `view.showWorkloads` text when the
@@ -3752,6 +3790,23 @@ export default function App() {
           retargetInspector(resTarget.gvrKey, row.namespace === "" ? null : row.namespace, row.name);
         }
       };
+      // CS-29a (29-4): CPU/MEM usage columns for gvr `v1/nodes` ONLY. The
+      // wrapper mounts `useNodeUsageList` only while THIS tab is rendered
+      // (the stale check above already froze other-cluster tabs); every
+      // other kind keeps the plain CS-13a-2 table.
+      if (resTarget !== null && resTarget.gvrKey === "v1/nodes") {
+        return (
+          <NodesUsageTable
+            key={activity.id}
+            activity={activity}
+            clusterId={pinned !== null ? pinned.id : null}
+            select={select}
+            rowActions={rowActions}
+            onRowAction={onRowAction}
+            onSelectionChange={onSelectionChange}
+          />
+        );
+      }
       return (
         <ResourceTable
           key={activity.id}
