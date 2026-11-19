@@ -32,6 +32,7 @@
 | 15 | Chip trong terminal | ✅ **xterm.js decorations** (cần spike) | Fallback DOM overlay nếu spike fail |
 | 16 | Mirror `-f`/`-w` | ✅ Mặc định **OFF + suggest** | |
 | 17 | CLI detect ở P2 | ✅ `kubectl`, alias `k`, `oc` (+ `kubecolor` nếu rẻ) | |
+| 50 | Xoá object cluster-scoped: có danh sách object được bảo vệ không? (CS-28, 2026-11-20) | ✅ **Có, từ chối cứng, không override ở v1.** Bảo vệ: namespace `default`, `kube-system`, `kube-public`, `kube-node-lease`; ClusterRole/ClusterRoleBinding nhóm `rbac.authorization.k8s.io` tên `cluster-admin` hoặc bắt đầu `system:`. So khớp theo group+resource+name (bỏ qua version; group giả mạo không được bảo vệ). Backend từ chối trước mọi request (`ClusterScopeProof`, design D1/D4); UI chỉ hiển thị nút disabled + dòng giải thích | Opus G1 CS-28 Q1 (provisional, chờ maintainer ratify); G2 L4. Kind tác động lớn vẫn gõ `delete` (#40 giữ nguyên) |
 
 ## C. Trước P3 (AI)
 
