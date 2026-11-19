@@ -79,7 +79,7 @@ Not allowed: `docs/vi/*`, Zone A (`zones.toml`), any file not listed.
 - [x] 29-2 command + validation + registration + `just gen-types`; `cargo nextest run -p k8x-core wire_node_metrics`; `just check` (12/12 wire+f1 green, `just check` 1052/1052, `just ui-check` 1881/1881, guard OK — see evidence/EVD-cs-29-metrics-2.txt)
 - [x] 29-3 UI pure helpers + hook (+ planner-provided red tests) — 43/43 green; ui-check tsc/eslint OK, the only vitest failures are the pre-committed 29-4/29-5 red tests (22, read-only); guard OK — see evidence/EVD-cs-29-metrics-3.txt
 - [x] 29-4 Nodes table extra columns — `ResourceTable.usage.test.tsx` 15/15 green (read-only test untouched); App wires `NodesUsageTable` for gvr `v1/nodes` only; ui-check tsc/eslint OK, the only vitest failures are the pre-committed 29-5 red tests (9, read-only); guard OK — see evidence/EVD-cs-29-metrics-4.txt
-- [ ] 29-5 sortable usage headers + `view.topNodes` / `view.topPods`
+- [x] 29-5 sortable usage headers + `view.topNodes` / `view.topPods` — 51/51 green across the 4 slice files (read-only `PodsTable.sort.test.tsx` 10/10 + `registry.top.test.ts` 7/7 untouched; IA-29-b insert-only list pins in `registry.test.ts` 30/30 + `registry.goto.test.ts` 4/4); `just ui-check` 1952/1952 (213 files, tsc/eslint OK); guard OK (zoneA=0, test-integrity OK); IA-29-a n/a — no assertion changed (stale doc comments updated) — see evidence/EVD-cs-29-metrics-5.txt
 - [ ] Security review (Zone B): `security-reviewer` on 29-1 + 29-2 diff
 
 ## Checks
@@ -107,5 +107,5 @@ Red baseline (this commit): `cargo check --tests -p k8x-kube -p k8x-core` compil
 - [ ] No new unsafe / dependencies; only allowed files changed
 - [ ] `security-reviewer` APPROVE on Zone B slices
 - [ ] PR from template: AI disclosure + Zone + checklist; evidence plan EVD-cs-29-1..3 (deferred until first demo, DECISIONS #32)
-- [ ] New commands registered (`view.topNodes`, `view.topPods`), no new setting
-- [ ] IA-29-a recorded for the lifted CS-17 sort assertion
+- [x] New commands registered (`view.topNodes`, `view.topPods`), no new setting (registry.top.test.ts 7/7 green: ids right after `view.showResource`, View/clusterConnected/no args/agentAllowed:false, tail pins hold)
+- [x] IA-29-a recorded for the lifted CS-17 sort assertion — n/a — no assertion changed (Opus OQ1: the rule existed only in prose; stale PodsTable.tsx doc comments updated, sortable-absent guard keeps CS-17 default pinned)
