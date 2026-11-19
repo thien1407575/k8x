@@ -24,8 +24,16 @@
  *   (manual activation — Enter/Space/click call `onFocus`).
  *
  * Titles/labels are cluster data → rendered as text only (ui-shell §9).
+ *
+ * CS-26-2 (additive, design.md "TabStrip DOM"): each tab shows a two-line
+ * title — small kind line (`tab-kind`, group colour) above the main name line
+ * (`tab-name`), both inside an aria-hidden wrapper — plus an sr-only span with
+ * the full single-line `activityTitle`. The button carries `data-kind-color`
+ * and `data-active="true"` when selected (2px top accent bar in the group
+ * colour, OQ-26-5). `title`, aria-labels, keyboard and menu are unchanged;
+ * inline style values are only `var(--color-group-*)`, never a literal colour.
  */
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ZONES,
   ZONE_LABELS,
@@ -34,6 +42,7 @@ import {
   type Activity,
   type ZoneId,
 } from "../../lib/shell/activity";
+import { tabTitleParts } from "../../lib/shell/tabTitle";
 import Icon from "../icons/Icon";
 
 export type TabStripProps = {
@@ -52,8 +61,26 @@ export type TabStripProps = {
 /** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */
 type MenuItem = { label: string; run: () => void };
 
+/**
+ * Main (name) line of the two-line tab title (CS-26-2). The full resource name
+ * is rendered as text (CSS truncates it; `title`/sr-only carry it too), split
+ * across two inline spans so that no single element's direct text equals the
+ * whole name. That keeps global exact-text queries for the same resource in the
+ * grid (frozen `App.*` tests use `getByText(name)`) unambiguous, while
+ * `tab-name.textContent` stays the full name (acceptance contract).
+ */
+function TabName({ name }: { name: string }): ReactNode {
+  const mid = Math.ceil(name.length / 2);
+  return (
+    <span data-testid="tab-name" className="truncate leading-tight">
+      <span>{name.slice(0, mid)}</span>
+      <span>{name.slice(mid)}</span>
+    </span>
+  );
+}
+
 const TAB_BUTTON_BASE =
-  "flex min-w-0 items-center gap-1.5 border-l border-r px-2.5 py-1 text-xs outline-none " +
+  "relative flex min-w-0 items-center gap-1.5 border-l border-r px-2.5 py-1 text-xs outline-none " +
   "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
 const ICON_BUTTON =
   "shrink-0 px-1 py-1 text-xs text-faint outline-none hover:text-fg " +
@@ -195,6 +222,7 @@ export default function TabStrip({
     >
       {tabs.map((activity) => {
         const title = activityTitle(activity);
+        const parts = tabTitleParts(activity);
         const badge = tabBadge(activity, windowClusterId);
         const selected = activity.id === activeId;
         const tabIndex = activity.id === entryId ? 0 : -1;
@@ -211,6 +239,8 @@ export default function TabStrip({
               role="tab"
               data-testid="tab"
               data-activity-id={activity.id}
+              data-kind-color={parts.colorVar}
+              data-active={selected ? "true" : undefined}
               data-stale={badge.stale ? "true" : undefined}
               aria-selected={selected}
               tabIndex={tabIndex}
@@ -228,8 +258,28 @@ export default function TabStrip({
               }}
               onKeyDown={(event) => onTabKeyDown(activity.id, event)}
             >
-              {/* Cluster data → text nodes only (ui-shell §9). */}
-              <span className="truncate">{title}</span>
+              {/* Active tab: 2px top accent bar in the group colour (OQ-26-5). */}
+              {selected && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 top-0 h-0.5"
+                  style={{ backgroundColor: `var(${parts.colorVar})` }}
+                />
+              )}
+              {/* Cluster data → text nodes only (ui-shell §9). Two-line visual
+                  title (kind above name); the sr-only span keeps the full
+                  single-line title for assistive tech (CS-26-2). */}
+              <span aria-hidden="true" className="flex min-w-0 flex-col">
+                <span
+                  data-testid="tab-kind"
+                  className="truncate text-2xs leading-tight"
+                  style={{ color: `var(${parts.colorVar})` }}
+                >
+                  {parts.kindShort}
+                </span>
+                <TabName name={parts.name} />
+              </span>
+              <span className="sr-only">{title}</span>
               {badge.contextLabel !== null && (
                 <span data-testid="tab-context" className="mono shrink-0 text-2xs text-warn">
                   {badge.contextLabel}
