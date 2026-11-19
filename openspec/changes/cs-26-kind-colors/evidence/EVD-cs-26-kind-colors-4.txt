@@ -110,3 +110,13 @@ exit=0
 # - DoD line "26-4" in tasks.md stays UNCHECKED: acceptance not fully green pending the
 #   maintainer/Opus decision on IA-26-4-b; Opus review + visual demo also pending.
 # - Lane discipline: UI lane only — no cargo / just check / just gen-types / just it run.
+
+# Addendum — guard re-run AFTER commits ab0db6a (code) + 9689db0 (docs):
+$ BASE_REF=1781a24 just guard
+bash scripts/ci/zone-guard.sh 1781a24
+zone-guard: branch=ai/cc/cs-26-kind-colors base=1781a24 changed=8 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1781a24
+test-integrity: OK
+exit=0
+  changed=8 = the 5 allowed ui files + tasks.md + escalation-26-4-b.md + this evidence
+  file. zoneA=0 zoneB=0; test-integrity OK (no acceptance/frozen test touched).
