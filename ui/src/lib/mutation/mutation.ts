@@ -105,7 +105,8 @@ export function supportsForceDelete(target: ResourceRef): boolean {
  * Phrase the user must type before Confirm is enabled, or `null` (Confirm only):
  * - delete → `CONFIRM_PHRASE_DELETE` unless `typedDeleteConfirm` is false (default true);
  * - forceDelete → `CONFIRM_PHRASE_FORCE` ALWAYS (the skip option never applies);
- * - scale (including 0) and restart → `null`.
+ * - scale (including 0) and restart → `null`;
+ * - undo / cordon / uncordon (CS-22) → `null` (Confirm-only, design D11).
  * Comparison by the dialog is exact, case-sensitive, no trimming.
  */
 export function requiredPhrase(action: MutationAction, typedDeleteConfirm = true): string | null {
@@ -116,6 +117,9 @@ export function requiredPhrase(action: MutationAction, typedDeleteConfirm = true
       return CONFIRM_PHRASE_FORCE;
     case "scale":
     case "restart":
+    case "undo":
+    case "cordon":
+    case "uncordon":
       return null;
   }
 }
@@ -127,6 +131,9 @@ export function requiredPhrase(action: MutationAction, typedDeleteConfirm = true
  * - scale: `Scale <Kind> <name> in namespace <ns> on context <ctx> from <cur> to <n> replicas`
  *   (`currentReplicas` null → `… on context <ctx> to <n> replicas`)
  * - restart: `Restart <Kind> <name> in namespace <ns> on context <ctx>`
+ * - undo (CS-22): `Undo <Kind> <name> in namespace <ns> on context <ctx> to revision <n>`
+ *   (revision images come from rollout history, not the plan — design D1)
+ * - cordon / uncordon (CS-22): `Cordon node <name> on context <ctx>` / `Uncordon node …`
  */
 export function planSummary(plan: MutationPlan, contextName: string): string {
   const what = `${plan.kind} ${plan.name} in namespace ${plan.namespace} on context ${contextName}`;
@@ -141,6 +148,12 @@ export function planSummary(plan: MutationPlan, contextName: string): string {
       const from = plan.currentReplicas === null ? "" : `from ${plan.currentReplicas} `;
       return `Scale ${what} ${from}to ${plan.action.replicas} replicas`;
     }
+    case "undo":
+      return `Undo ${what} to revision ${plan.action.revision}`;
+    case "cordon":
+      return `Cordon node ${plan.name} on context ${contextName}`;
+    case "uncordon":
+      return `Uncordon node ${plan.name} on context ${contextName}`;
   }
 }
 
@@ -187,7 +200,7 @@ export function accessReason(kind: MutationKind, target: ResourceRef): string {
   return `Not allowed: RBAC denies ${verb} in namespace ${target.namespace ?? ""}`;
 }
 
-/** Status text after a successful execute: `Deleted` (delete and forceDelete) / `Scaled` / `Restart requested`. */
+/** Status text after a successful execute: `Deleted` (delete and forceDelete) / `Scaled` / `Restart requested` / `Undone` / `Cordoned` / `Uncordoned` (CS-22). */
 export function doneText(done: MutationDone): string {
   switch (done.action.type) {
     case "delete":
@@ -197,6 +210,12 @@ export function doneText(done: MutationDone): string {
       return "Scaled";
     case "restart":
       return "Restart requested";
+    case "undo":
+      return "Undone";
+    case "cordon":
+      return "Cordoned";
+    case "uncordon":
+      return "Uncordoned";
   }
 }
 
