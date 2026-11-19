@@ -72,6 +72,8 @@ import SettingsPanel from "./components/settings/SettingsPanel";
 import Breadcrumb from "./components/shell/Breadcrumb";
 import Sidebar from "./components/shell/Sidebar";
 import TabStrip from "./components/shell/TabStrip";
+import DockHeader from "./components/shell/DockHeader";
+import DockRail from "./components/shell/DockRail";
 import PodExecPicker, { type PodExecChoice } from "./components/terminal/PodExecPicker";
 import TerminalView from "./components/terminal/TerminalView";
 import { ManifestEditor } from "./components/yaml/ManifestEditor";
@@ -140,7 +142,15 @@ import {
 import type { WhenContext } from "./lib/commands/when";
 import { buildKindIndex, parseGvrKey, type KindIndex } from "./lib/discovery/kinds";
 import { resourceTargetOf } from "./lib/discovery/view";
-import { activeNavId, buildNavTree, navRequest, type NavItem } from "./lib/nav/tree";
+import {
+  NAV_GROUP_IDS,
+  NAV_GROUP_LABELS,
+  activeNavId,
+  buildNavTree,
+  navRequest,
+  type NavGroupId,
+  type NavItem,
+} from "./lib/nav/tree";
 import { initialNavState, revealItem, setCollapsed, type NavState } from "./lib/nav/navState";
 import { MAX_LABEL_SCAN_ROWS, collectLabelSuggestions } from "./lib/filter/autocomplete";
 import { EMPTY_FILTER, hasServerPart, isValidNamespace, needsLabels, type FilterAst } from "./lib/filter/parse";
@@ -233,6 +243,14 @@ import {
   tabsOf,
   type ShellAction,
 } from "./lib/shell/shellStore";
+import {
+  DOCK_LEAVE_DELAY_MS,
+  DOCK_PEEK_DELAY_MS,
+  dockMode,
+  shouldAutoHide,
+  type DockId,
+  type DockMode,
+} from "./lib/shell/dock";
 import { terminalFocusOf } from "./lib/terminal/focus";
 import {
   DEFAULT_EXEC_SHELL,
@@ -251,6 +269,33 @@ import { applyGroupColors } from "./lib/theme/groupColors";
  * the handler no longer claims success for a tab that never opened.
  */
 const TAB_NOT_OPENED_MESSAGE = "cannot open another tab — close or unpin one";
+
+/**
+ * CS-26-6 (R-26-9): the three dockable panels. left = Resources sidebar,
+ * bottom = Terminal · Logs panel, right = Inspector aux bar. `pinned` comes
+ * from the settings snapshot; "hidden" (collapsed to a rail) is session state.
+ */
+const DOCK_IDS: readonly DockId[] = ["left", "bottom", "right"];
+const DOCK_LABELS: Readonly<Record<DockId, string>> = {
+  left: "Resources",
+  bottom: "Terminal · Logs",
+  right: "Inspector",
+};
+/** One camelCase wire key per pin toggle (26-0b); ONE key per `config_set`. */
+const DOCK_PIN_FIELD: Readonly<
+  Record<DockId, "workbenchSideBarPinned" | "workbenchPanelPinned" | "workbenchAuxBarPinned">
+> = {
+  left: "workbenchSideBarPinned",
+  bottom: "workbenchPanelPinned",
+  right: "workbenchAuxBarPinned",
+};
+/** Left rail: one group-colour dot per nav group, in sidebar order (R-26-1). */
+const LEFT_RAIL_ITEMS: readonly { id: NavGroupId; label: string }[] = NAV_GROUP_IDS.map((id) => ({
+  id,
+  label: NAV_GROUP_LABELS[id],
+}));
+/** Right rail reads vertically as a single "Inspector" button (feature F4). */
+const RIGHT_RAIL_ITEMS: readonly { id: string; label: string }[] = [{ id: "inspector", label: "Inspector" }];
 
 /**
  * CS-07 (design §4.3): the text of a failed settings write — the typed
@@ -995,6 +1040,278 @@ export default function App() {
   useEffect(() => {
     applyGroupColors(settings.values.workbenchGroupColors);
   }, [settings]);
+
+  // CS-26-6 (R-26-9): dock session state. `dockHidden` = a pinned panel
+  // collapsed to its rail via Hide (never persisted); `dockPeek` = the
+  // auto-hide overlay is open. `pinned` lives in the settings snapshot; the
+  // effective mode is dockMode(pinned, hidden). The 150/400 ms timers and the
+  // native hover listeners live here (the pure model stays timer/DOM-free).
+  const [dockHidden, setDockHidden] = useState<Record<DockId, boolean>>({
+    left: false,
+    bottom: false,
+    right: false,
+  });
+  const [dockPeek, setDockPeek] = useState<Record<DockId, boolean>>({
+    left: false,
+    bottom: false,
+    right: false,
+  });
+  const dockHiddenRef = useRef(dockHidden);
+  dockHiddenRef.current = dockHidden;
+  const dockPeekRef = useRef(dockPeek);
+  dockPeekRef.current = dockPeek;
+  /** Live wrapper elements: native hover listeners, focus guard, click-outside. */
+  const dockEls = useRef<Record<DockId, HTMLElement | null>>({ left: null, bottom: null, right: null });
+  /** One pending peek/hide timer per dock (they can never both be pending). */
+  const dockTimers = useRef<Record<DockId, number | null>>({ left: null, bottom: null, right: null });
+  const dockEnterFn = useRef<Record<DockId, (() => void) | null>>({ left: null, bottom: null, right: null });
+  const dockLeaveFn = useRef<Record<DockId, (() => void) | null>>({ left: null, bottom: null, right: null });
+
+  /** Effective mode from the LIVE snapshot + session state (never stale). */
+  const dockModeOf = useCallback((id: DockId): DockMode => {
+    const values = settingsRef.current.values;
+    const pinned =
+      id === "left"
+        ? values.workbenchSideBarPinned
+        : id === "bottom"
+          ? values.workbenchPanelPinned
+          : values.workbenchAuxBarPinned;
+    return dockMode(pinned, dockHiddenRef.current[id]);
+  }, []);
+
+  const clearDockTimer = useCallback((id: DockId): void => {
+    const timer = dockTimers.current[id];
+    if (timer !== null) {
+      clearTimeout(timer);
+      dockTimers.current[id] = null;
+    }
+  }, []);
+
+  /** Open the overlay now (cancels any pending peek/hide). */
+  const peekDock = useCallback(
+    (id: DockId): void => {
+      clearDockTimer(id);
+      setDockPeek((p) => (p[id] ? p : { ...p, [id]: true }));
+    },
+    [clearDockTimer],
+  );
+
+  /** Close the overlay now (Esc, click outside, choosing an item, the chord). */
+  const closeDockPeek = useCallback(
+    (id: DockId): void => {
+      clearDockTimer(id);
+      setDockPeek((p) => (p[id] ? { ...p, [id]: false } : p));
+    },
+    [clearDockTimer],
+  );
+
+  /** Chord in auto mode: toggle the overlay. */
+  const toggleDockPeek = useCallback(
+    (id: DockId): void => {
+      clearDockTimer(id);
+      setDockPeek((p) => ({ ...p, [id]: !p[id] }));
+    },
+    [clearDockTimer],
+  );
+
+  /** Mouse-leave: hide after 400 ms unless focus is inside at fire time. */
+  const scheduleDockHide = useCallback(
+    (id: DockId): void => {
+      clearDockTimer(id);
+      dockTimers.current[id] = window.setTimeout(() => {
+        dockTimers.current[id] = null;
+        const el = dockEls.current[id];
+        const focusInside = el !== null && el.contains(document.activeElement);
+        if (shouldAutoHide(focusInside)) {
+          setDockPeek((p) => (p[id] ? { ...p, [id]: false } : p));
+        }
+      }, DOCK_LEAVE_DELAY_MS);
+    },
+    [clearDockTimer],
+  );
+
+  /** Rail hover: peek after 150 ms; leaving before it fires cancels it. */
+  const onDockRailHover = useCallback(
+    (id: DockId, entered: boolean): void => {
+      if (dockModeOf(id) !== "auto") return;
+      if (entered) {
+        clearDockTimer(id);
+        dockTimers.current[id] = window.setTimeout(() => {
+          dockTimers.current[id] = null;
+          peekDock(id);
+        }, DOCK_PEEK_DELAY_MS);
+      } else if (!dockPeekRef.current[id]) {
+        clearDockTimer(id);
+      }
+    },
+    [dockModeOf, clearDockTimer, peekDock],
+  );
+
+  /** Re-entering the panel cancels a pending hide. */
+  const onDockEnter = useCallback(
+    (id: DockId): void => {
+      if (dockModeOf(id) !== "auto") return;
+      clearDockTimer(id);
+    },
+    [dockModeOf, clearDockTimer],
+  );
+
+  /** Leaving the panel schedules the 400 ms hide (only while peeked). */
+  const onDockLeave = useCallback(
+    (id: DockId): void => {
+      if (dockModeOf(id) !== "auto") return;
+      if (dockPeekRef.current[id]) scheduleDockHide(id);
+    },
+    [dockModeOf, scheduleDockHide],
+  );
+
+  /** Callback ref: native mouseenter/mouseleave follow the element (React's
+   *  synthetic onMouseEnter/Leave are derived from mouseover/mouseout, so a
+   *  plain `mouseenter` must still reach us). Handlers read state via refs. */
+  const attachDock = useCallback(
+    (id: DockId, el: HTMLElement | null): void => {
+      const prev = dockEls.current[id];
+      if (prev === el) return;
+      if (prev !== null) {
+        const enter = dockEnterFn.current[id];
+        const leave = dockLeaveFn.current[id];
+        if (enter !== null) prev.removeEventListener("mouseenter", enter);
+        if (leave !== null) prev.removeEventListener("mouseleave", leave);
+      }
+      dockEls.current[id] = el;
+      if (el !== null) {
+        let enter = dockEnterFn.current[id];
+        let leave = dockLeaveFn.current[id];
+        if (enter === null) {
+          enter = () => onDockEnter(id);
+          dockEnterFn.current[id] = enter;
+        }
+        if (leave === null) {
+          leave = () => onDockLeave(id);
+          dockLeaveFn.current[id] = leave;
+        }
+        el.addEventListener("mouseenter", enter);
+        el.addEventListener("mouseleave", leave);
+      }
+    },
+    [onDockEnter, onDockLeave],
+  );
+  const leftDockRef = useCallback((el: HTMLElement | null) => attachDock("left", el), [attachDock]);
+  const bottomDockRef = useCallback((el: HTMLElement | null) => attachDock("bottom", el), [attachDock]);
+  const rightDockRef = useCallback((el: HTMLElement | null) => attachDock("right", el), [attachDock]);
+
+  /** Esc on a panel control closes the overlay and returns focus to the rail;
+   *  Esc inside xterm passes through (the shell owns it). */
+  const onDockKeyDown = useCallback(
+    (id: DockId, e: KeyboardEvent<HTMLElement>): void => {
+      if (e.key !== "Escape") return;
+      if (terminalFocusOf(e.target)) return;
+      if (dockModeOf(id) !== "auto" || !dockPeekRef.current[id]) return;
+      e.preventDefault();
+      closeDockPeek(id);
+      const railButton = dockEls.current[id]?.querySelector<HTMLElement>(
+        `[data-testid="dock-rail-${id}"] button`,
+      );
+      railButton?.focus();
+    },
+    [dockModeOf, closeDockPeek],
+  );
+
+  /** Pin toggle: ONE camelCase key per config_set (A4); same write/error path
+   *  as the settings panel. A rejected write keeps the current snapshot. */
+  const onDockTogglePin = useCallback(
+    (id: DockId): void => {
+      const next = !settingsRef.current.values[DOCK_PIN_FIELD[id]];
+      const patch: SettingsPatch =
+        id === "left"
+          ? { workbenchSideBarPinned: next }
+          : id === "bottom"
+            ? { workbenchPanelPinned: next }
+            : { workbenchAuxBarPinned: next };
+      setSettings(patch)
+        .then((snapshot) => {
+          applySettings(snapshot);
+          setSettingsError(null);
+        })
+        .catch((err: unknown) => setSettingsError(settingsErrorMessage(err)));
+    },
+    [applySettings],
+  );
+
+  /** Hide: session-only collapse to the rail (never persisted). */
+  const onDockHide = useCallback(
+    (id: DockId): void => {
+      closeDockPeek(id);
+      setDockHidden((h) => (h[id] ? h : { ...h, [id]: true }));
+    },
+    [closeDockPeek],
+  );
+
+  /** Show: restore a hidden panel (rail button / chord). */
+  const onDockShow = useCallback((id: DockId): void => {
+    setDockHidden((h) => (h[id] ? { ...h, [id]: false } : h));
+  }, []);
+
+  /** Rail item click peeks at once (no 150 ms wait). Left expands the group;
+   *  bottom/right focus the tab then peek. */
+  const onDockRailItem = useCallback(
+    (id: DockId, itemId: string): void => {
+      if (id === "left") {
+        setNavState((s) => ({
+          ...s,
+          collapsed: false,
+          expanded: s.expanded.includes(itemId) ? s.expanded : [...s.expanded, itemId],
+        }));
+        peekDock("left");
+        return;
+      }
+      const zone: ZoneId = id === "bottom" ? "bottom" : "right";
+      const target =
+        id === "bottom" ? (shellRef.current.activities[itemId] ?? null) : activeOf(shellRef.current, zone);
+      if (target !== null) dispatchShell({ type: "focus", id: target.id });
+      peekDock(id);
+    },
+    [peekDock, dispatchShell],
+  );
+
+  /** Opening/showing a terminal reveals the bottom dock (clears Hide; peeks
+   *  when unpinned) so a new shell is never hidden behind a rail. */
+  const revealBottomDock = useCallback((): void => {
+    setDockHidden((h) => (h.bottom ? { ...h, bottom: false } : h));
+    if (dockModeOf("bottom") === "auto") {
+      setDockPeek((p) => (p.bottom ? p : { ...p, bottom: true }));
+    }
+  }, [dockModeOf]);
+
+  // Click outside a peeked overlay closes it (a click inside a dock keeps that
+  // dock's peek). Registered once; reads the live elements/peek via refs.
+  useEffect(() => {
+    const onDown = (e: globalThis.MouseEvent): void => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      for (const id of DOCK_IDS) {
+        const el = dockEls.current[id];
+        const inside = el !== null && el.contains(target);
+        if (!inside && dockPeekRef.current[id]) {
+          clearDockTimer(id);
+          setDockPeek((p) => (p[id] ? { ...p, [id]: false } : p));
+        }
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [clearDockTimer]);
+
+  // Cancel any pending peek/hide timers on unmount.
+  useEffect(
+    () => () => {
+      for (const id of DOCK_IDS) {
+        const timer = dockTimers.current[id];
+        if (timer !== null) clearTimeout(timer);
+      }
+    },
+    [],
+  );
 
   // R6: the statusbar notice is transient (auto-clears; no toast system).
   useEffect(() => {
@@ -2808,17 +3125,46 @@ export default function App() {
       dispatchShell({ type: "navigateForward" });
       return { ok: true };
     },
+    // CS-26-6: the panel chords keep their meaning per mode (ui-ux "Panels"):
+    // docked -> today's zone toggle; hidden -> Show; auto -> toggle the peek.
     "workbench.togglePanel": () => {
+      const mode = dockModeOf("bottom");
+      if (mode === "hidden") {
+        onDockShow("bottom");
+        return { ok: true };
+      }
+      if (mode === "auto") {
+        toggleDockPeek("bottom");
+        return { ok: true };
+      }
       dispatchShell({ type: "toggleZone", zone: "bottom" });
       return { ok: true };
     },
     "workbench.toggleAuxBar": () => {
+      const mode = dockModeOf("right");
+      if (mode === "hidden") {
+        onDockShow("right");
+        return { ok: true };
+      }
+      if (mode === "auto") {
+        toggleDockPeek("right");
+        return { ok: true };
+      }
       dispatchShell({ type: "toggleZone", zone: "right" });
       return { ok: true };
     },
     // CS-21-1 (ruling A): Ctrl/Cmd+B — same navState as the rail `nav-toggle`
     // button; in-session only (persist = CS-07), never steals focus.
     "workbench.toggleSideBar": () => {
+      const mode = dockModeOf("left");
+      if (mode === "hidden") {
+        onDockShow("left");
+        return { ok: true };
+      }
+      if (mode === "auto") {
+        toggleDockPeek("left");
+        return { ok: true };
+      }
       setNavState((s) => setCollapsed(s, !s.collapsed));
       return { ok: true };
     },
@@ -2836,6 +3182,7 @@ export default function App() {
           type: "open",
           request: { kind: "terminal", clusterId: cluster.id, namespace, target: "", zone: "bottom" },
         });
+        revealBottomDock();
         return { ok: true };
       }
       if (shellNow.zones.bottom.visible && terminalFocusOf(document.activeElement)) {
@@ -2853,6 +3200,7 @@ export default function App() {
         }
       }
       dispatchShell({ type: "focus", id: target });
+      revealBottomDock();
       return { ok: true };
     },
     // CS-26-5 (R-26-8): ALWAYS opens a NEW bottom terminal on the window's
@@ -2869,6 +3217,7 @@ export default function App() {
         request: { kind: "terminal", clusterId: cluster.id, namespace, target: "", zone: "bottom" },
         newTab: true,
       });
+      revealBottomDock();
       return { ok: true };
     },
     // CS-10a escape hatch out of xterm (mod+shift+m): focus the active
@@ -3156,6 +3505,8 @@ export default function App() {
    *  middle-click (`opts.newTab`) always append a new tab. The intent rides
    *  `navOpenOptsRef` for the synchronous dispatch (arg schemas are frozen). */
   const onNavOpen = (item: NavItem, opts?: { newTab?: boolean }): void => {
+    // CS-26-6: choosing an item in the peeked left overlay closes it (F4).
+    if (dockModeOf("left") === "auto") closeDockPeek("left");
     const namespace = liveNamespace === "" ? ALL_NAMESPACES : liveNamespace;
     navOpenOptsRef.current = { newTab: opts?.newTab === true };
     try {
@@ -3834,7 +4185,15 @@ export default function App() {
   const renderZone = (zone: ZoneId, className: string): ReactNode => {
     const zoneTabs = tabsOf(shell, zone);
     const active = activeOf(shell, zone);
-    const shown = shell.zones[zone].visible;
+    // CS-26-6: bottom/right are docks. docked -> today's zone.visible; hidden ->
+    // always collapsed; auto -> shown only while peeked. The section stays
+    // MOUNTED either way (keep-mounted rule); `hidden` does the collapsing.
+    const dockId: DockId | null = zone === "bottom" ? "bottom" : zone === "right" ? "right" : null;
+    const mode: DockMode = dockId === null ? "docked" : dockModeOf(dockId);
+    const shown =
+      mode === "docked"
+        ? shell.zones[zone].visible
+        : mode === "auto" && dockId !== null && dockPeek[dockId];
     const terminals = zoneTabs.filter((t) => t.kind === "terminal");
     return (
       <section
@@ -3873,6 +4232,17 @@ export default function App() {
                 + Terminal
               </button>
             )}
+            {dockId !== null && (
+              <div className="flex shrink-0 items-center border-b border-border bg-panel px-1">
+                <DockHeader
+                  dock={dockId}
+                  label={DOCK_LABELS[dockId]}
+                  pinned={mode !== "auto"}
+                  onTogglePin={() => onDockTogglePin(dockId)}
+                  onHide={() => onDockHide(dockId)}
+                />
+              </div>
+            )}
           </div>
         )}
         {terminals.map((t) => {
@@ -3893,7 +4263,11 @@ export default function App() {
   const zoneRendered = (zone: ZoneId): boolean => {
     const z = shell.zones[zone];
     if (zone === "main") return true;
-    return z.tabs.length > 0 && (z.visible || tabsOf(shell, zone).some((t) => t.kind === "terminal"));
+    if (z.tabs.length === 0) return false;
+    // CS-26-6: a hidden/auto dock keeps its panel mounted (rail + overlay).
+    const dockId: DockId = zone === "bottom" ? "bottom" : "right";
+    if (dockModeOf(dockId) !== "docked") return true;
+    return z.visible || tabsOf(shell, zone).some((t) => t.kind === "terminal");
   };
   const bottomVisible = zoneRendered("bottom");
   const rightVisible = zoneRendered("right");
@@ -3958,6 +4332,28 @@ export default function App() {
       bottom: Math.round(window.innerHeight - rect.top + 4),
     };
   };
+
+  // CS-26-6: per-dock render state. `peek` only means anything in auto mode;
+  // masking it here keeps data-peek and the overlay correct across mode flips.
+  const leftMode = dockModeOf("left");
+  const bottomMode = dockModeOf("bottom");
+  const rightMode = dockModeOf("right");
+  const leftPeek = leftMode === "auto" && dockPeek.left;
+  const bottomPeek = bottomMode === "auto" && dockPeek.bottom;
+  const rightPeek = rightMode === "auto" && dockPeek.right;
+  const bottomRailItems = tabsOf(shell, "bottom").map((t) => ({ id: t.id, label: activityTitle(t) }));
+  // In hidden/auto the left overlay always shows the EXPANDED sidebar (the
+  // DockRail replaces the sidebar's own collapsed rail).
+  const leftSidebarState = leftMode === "docked" ? navState : { ...navState, collapsed: false };
+  const leftHeaderActions = (
+    <DockHeader
+      dock="left"
+      label={DOCK_LABELS.left}
+      pinned={leftMode !== "auto"}
+      onTogglePin={() => onDockTogglePin("left")}
+      onHide={() => onDockHide("left")}
+    />
+  );
 
   return (
     <div className="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto] bg-bg text-fg">
@@ -4033,19 +4429,121 @@ export default function App() {
             scaffold placeholder and exists ONLY while a cluster is connected
             (ui-ux §1: DOM order = tab order, titlebar → sidebar → main). */}
         {pinned !== null && (
-          <Sidebar tree={navTree} state={navState} activeId={activeNav} onState={setNavState} onOpen={onNavOpen} />
+          <div
+            data-testid="dock-left"
+            data-mode={leftMode}
+            data-peek={leftPeek ? "true" : "false"}
+            ref={leftDockRef}
+            onKeyDown={(e) => onDockKeyDown("left", e)}
+            className={leftMode === "docked" ? "contents" : "relative flex shrink-0"}
+          >
+            {leftMode !== "docked" && (
+              <DockRail
+                dock="left"
+                label={DOCK_LABELS.left}
+                mode={leftMode}
+                items={LEFT_RAIL_ITEMS}
+                onShow={() => onDockShow("left")}
+                onItem={(id) => onDockRailItem("left", id)}
+                onHover={(entered) => onDockRailHover("left", entered)}
+              />
+            )}
+            <div
+              className={leftMode === "docked" ? "contents" : "dock-overlay absolute inset-y-0 left-0 z-30 flex"}
+              hidden={leftMode !== "docked" && !leftPeek}
+            >
+              <Sidebar
+                tree={navTree}
+                state={leftSidebarState}
+                activeId={activeNav}
+                onState={setNavState}
+                onOpen={onNavOpen}
+                headerActions={leftHeaderActions}
+              />
+            </div>
+          </div>
         )}
 
         {/* Zones — DOM order main → bottom → right = tab order (B93). Bottom
             is a ≈40 % strip under main; right a ≈380 px column (fixed sizes,
             resize = P2/CS-07). Hidden or empty side zones leave the DOM. */}
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="relative flex min-w-0 flex-1 flex-col">
           {renderZone("main", "flex min-h-0 flex-1 flex-col")}
-          {bottomVisible &&
-            renderZone("bottom", "flex h-2/5 min-h-0 shrink-0 flex-col border-t border-border")}
+          {bottomVisible && (
+            <div
+              data-testid="dock-bottom"
+              data-mode={bottomMode}
+              data-peek={bottomPeek ? "true" : "false"}
+              ref={bottomDockRef}
+              onKeyDown={(e) => onDockKeyDown("bottom", e)}
+              className={bottomMode === "docked" ? "contents" : "flex shrink-0 flex-col"}
+            >
+              {bottomMode !== "docked" && (
+                <DockRail
+                  dock="bottom"
+                  label={DOCK_LABELS.bottom}
+                  mode={bottomMode}
+                  items={bottomRailItems}
+                  onShow={() => onDockShow("bottom")}
+                  onItem={(id) => onDockRailItem("bottom", id)}
+                  onHover={(entered) => onDockRailHover("bottom", entered)}
+                />
+              )}
+              <div
+                className={
+                  bottomMode === "docked"
+                    ? "contents"
+                    : "dock-overlay dock-overlay-bottom absolute inset-x-0 bottom-0 z-30 flex h-2/5 min-h-0 flex-col"
+                }
+                hidden={bottomMode !== "docked" && !bottomPeek}
+              >
+                {renderZone(
+                  "bottom",
+                  bottomMode === "docked"
+                    ? "flex h-2/5 min-h-0 shrink-0 flex-col border-t border-border"
+                    : "flex min-h-0 flex-1 flex-col border-t border-border",
+                )}
+              </div>
+            </div>
+          )}
         </div>
-        {rightVisible &&
-          renderZone("right", "flex w-95 min-h-0 shrink-0 flex-col border-l border-border")}
+        {rightVisible && (
+          <div
+            data-testid="dock-right"
+            data-mode={rightMode}
+            data-peek={rightPeek ? "true" : "false"}
+            ref={rightDockRef}
+            onKeyDown={(e) => onDockKeyDown("right", e)}
+            className={rightMode === "docked" ? "contents" : "relative flex shrink-0"}
+          >
+            {rightMode !== "docked" && (
+              <DockRail
+                dock="right"
+                label={DOCK_LABELS.right}
+                mode={rightMode}
+                items={RIGHT_RAIL_ITEMS}
+                onShow={() => onDockShow("right")}
+                onItem={(id) => onDockRailItem("right", id)}
+                onHover={(entered) => onDockRailHover("right", entered)}
+              />
+            )}
+            <div
+              className={
+                rightMode === "docked"
+                  ? "contents"
+                  : "dock-overlay dock-overlay-right absolute inset-y-0 right-0 z-30 flex w-95 min-h-0 flex-col"
+              }
+              hidden={rightMode !== "docked" && !rightPeek}
+            >
+              {renderZone(
+                "right",
+                rightMode === "docked"
+                  ? "flex w-95 min-h-0 shrink-0 flex-col border-l border-border"
+                  : "flex min-h-0 flex-1 flex-col border-l border-border",
+              )}
+            </div>
+          </div>
+        )}
       </main>
 
       {/* BannerPill (B16, D4 — always visible; ui-shell §4.2 state machine).

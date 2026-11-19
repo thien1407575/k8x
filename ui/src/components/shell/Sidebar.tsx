@@ -28,6 +28,11 @@
  * preview open (`onOpen(item)`); Ctrl/Cmd+click and middle-click (auxclick,
  * button 1) = `onOpen(item, { newTab: true })`. The item tooltip keeps the
  * label and mentions the new-tab gesture.
+ *
+ * CS-26-6 (additive, header slot only): optional `headerActions` ReactNode
+ * rendered in the expanded header row next to `nav-toggle` (App passes the
+ * left `DockHeader`). No change to the 26-2 DOM contracts; absent prop =
+ * exactly the previous header.
  */
 import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { NavGroup, NavItem } from "../../lib/nav/tree";
@@ -45,6 +50,8 @@ export type SidebarProps = {
   onState: (next: NavState) => void;
   /** CS-26-4 (R-26-7): `opts.newTab` on Ctrl/Cmd+click and middle-click. */
   onOpen: (item: NavItem, opts?: { newTab?: boolean }) => void;
+  /** CS-26-6: panel-header controls (the left DockHeader); header slot only. */
+  headerActions?: ReactNode;
 };
 
 /** Find an item by id anywhere in the tree (items live in groups). */
@@ -58,7 +65,7 @@ function itemOf(tree: readonly NavGroup[], id: string): NavItem | null {
   return null;
 }
 
-export default function Sidebar({ tree, state, activeId, onState, onOpen }: SidebarProps) {
+export default function Sidebar({ tree, state, activeId, onState, onOpen, headerActions }: SidebarProps) {
   const rows = flattenNav(tree, state);
   /** Roving focus: the focused visible row, else the first row. */
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -230,7 +237,10 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen }: Side
     >
       <div className="flex items-center justify-between py-1.5 pl-3 pr-1.5">
         <span className="text-2xs uppercase tracking-wider text-faint">Resources</span>
-        {toggleButton(false)}
+        <div className="flex items-center">
+          {headerActions}
+          {toggleButton(false)}
+        </div>
       </div>
       <ul role="tree" aria-label="Resource types" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {tree.map((group) => {
