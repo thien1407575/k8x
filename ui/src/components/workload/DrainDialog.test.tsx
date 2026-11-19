@@ -92,7 +92,7 @@ function fakeExecute() {
         emit({ kind: "finished", summary: s });
         settle(s);
       }),
-    reject: (e: unknown) => act(() => fail(e)),
+    reject: (e: unknown) => act(async () => { fail(e); }),
   };
 }
 
@@ -376,7 +376,7 @@ describe("DrainDialog — progress (ui-ux §5.5)", () => {
 
   it("an execute rejection without Finished shows the error + the may-have-started sentence (Q7)", async () => {
     const { reject } = await startRun();
-    reject({ kind: "invalid", message: "a drain of this node is already running" });
+    await reject({ kind: "invalid", message: "a drain of this node is already running" });
     const alert = screen.getByTestId("drain-error");
     expect(alert.getAttribute("role")).toBe("alert");
     expect(alert.textContent).toContain("a drain of this node is already running");

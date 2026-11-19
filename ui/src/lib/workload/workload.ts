@@ -1,7 +1,8 @@
 /**
  * Workload operations (rollout status / history / undo, node cordon / uncordon
  * / drain) — IPC adapter + pure helpers (CS-22-4/5, Zone C). Implemented by
- * slice 22-4 (everything except `executeDrain`, which is 22-5).
+ * slice 22-4 (everything except `executeDrain`) and 22-5 (`executeDrain` +
+ * the generated wire types).
  * Frozen contract: openspec/changes/cs-22-workload-ops/design.md §4.1, pinned
  * by `workload.test.ts` (READ-ONLY).
  *
@@ -14,72 +15,44 @@
  *     strings are never HTML;
  *   - typed `IpcError`s are rethrown verbatim; mock mode: no IPC.
  *
- * The wire types below mirror the Rust DTOs (`k8x_kube::rollout`,
- * `k8x_kube::drain`). Slice 22-5 replaces them with the generated bindings
- * types (same shapes — do not change a field).
+ * Wire types come from the generated bindings (CS-22-5: the hand-written
+ * mirrors were replaced). The IPC commands return the `_Serialize` shapes,
+ * so the exported aliases name exactly those — no field changes.
  */
+import { Channel } from "@tauri-apps/api/core";
 import { isMockMode } from "../api";
-import { commands, type IpcError } from "../bindings";
+import {
+  commands,
+  type Access,
+  type DrainEvent,
+  type DrainOptions_Serialize,
+  type DrainPlan_Serialize,
+  type DrainPodPlan,
+  type DrainState,
+  type DrainSummary,
+  type IpcError,
+  type OpsAccess,
+  type PdbPreview,
+  type PodDisposition,
+  type PodOutcome,
+  type PodResult,
+  type RolloutHistory_Serialize,
+  type RolloutPhase,
+  type RolloutRevision_Serialize,
+  type RolloutStatus,
+} from "../bindings";
 import type { ResourceRef } from "../manifest/manifest";
 
 export type { ResourceRef };
 
-// ---- wire types (mirror of the Rust DTOs) -----------------------------------
+// ---- wire types (generated bindings — the shapes the IPC returns) ----------
 
-export type Access = "allowed" | "denied" | "unknown" | "notApplicable";
-export type OpsAccess = { undo: Access; cordon: Access; drain: Access };
+export type { Access, DrainEvent, DrainPodPlan, DrainState, DrainSummary, OpsAccess, PdbPreview, PodDisposition, PodOutcome, PodResult, RolloutPhase, RolloutStatus };
 
-export type RolloutPhase = "complete" | "inProgress" | "stalled" | "paused" | "notTracked";
-export type RolloutStatus = {
-  phase: RolloutPhase;
-  message: string;
-  generation: number;
-  observedGeneration: number;
-  desired: number;
-  updated: number;
-  ready: number;
-  available: number;
-};
-export type RolloutRevision = {
-  revision: number;
-  created: string | null;
-  images: string[];
-  changeCause: string | null;
-  current: boolean;
-};
-export type RolloutHistory = { revisions: RolloutRevision[]; truncated: boolean };
-
-export type DrainOptions = { deleteEmptydirData: boolean; force: boolean; timeoutSecs: number | null };
-export type PodDisposition =
-  | "evict"
-  | "skipDaemonSet"
-  | "skipMirror"
-  | "skipTerminating"
-  | "blockedUnmanaged"
-  | "blockedEmptyDir";
-export type PdbPreview = "allowed" | "blocked" | "unknown" | "notChecked";
-export type DrainPodPlan = { namespace: string; name: string; disposition: PodDisposition; pdb: PdbPreview };
-export type DrainPlan = {
-  drainId: string | null;
-  node: string;
-  alreadyCordoned: boolean;
-  pods: DrainPodPlan[];
-  evictCount: number;
-  skipCount: number;
-  blockedCount: number;
-  options: DrainOptions;
-  expiresInSecs: number;
-};
-export type PodOutcome = "evicted" | "gone" | "changed" | "blocked" | "failed" | "notAttempted";
-export type PodResult = { namespace: string; name: string; outcome: PodOutcome; attempts: number };
-export type DrainState = "completed" | "incomplete" | "cancelled" | "timedOut" | "aborted";
-export type DrainSummary = { state: DrainState; cordoned: boolean; results: PodResult[] };
-export type DrainEvent =
-  | { kind: "started"; total: number }
-  | { kind: "cordoned" }
-  | { kind: "podRetrying"; namespace: string; name: string; attempt: number }
-  | { kind: "podDone"; result: PodResult }
-  | { kind: "finished"; summary: DrainSummary };
+export type RolloutRevision = RolloutRevision_Serialize;
+export type RolloutHistory = RolloutHistory_Serialize;
+export type DrainOptions = DrainOptions_Serialize;
+export type DrainPlan = DrainPlan_Serialize;
 
 // ---- constants --------------------------------------------------------------
 
@@ -324,13 +297,35 @@ export async function cancelDrain(drainId: string): Promise<boolean> {
  * future awaits the whole run and also resolves the final `DrainSummary`.
  * The request carries exactly `{ clusterId, drainId }` — never a target or
  * options (they live in the ticket). Mock mode: rejects, no IPC.
- * STUB (red): implemented by slice 22-5.
  */
 export async function executeDrain(
   args: { clusterId: string; drainId: string },
   onEvent: (event: DrainEvent) => void,
 ): Promise<DrainSummary> {
-  void args;
-  void onEvent;
-  throw new Error("executeDrain: not implemented (CS-22-5 red stub)");
+  if (isMockMode()) throw NEEDS_DESKTOP;
+
+  // ONE Channel per execute (CS-15 pattern); the handler is set BEFORE the
+  // invoke so an early event is delivered too. Every DrainEvent is forwarded
+  // synchronously in order; delivery stops once the run settles.
+  const channel = new Channel<DrainEvent>();
+  let stopped = false;
+  channel.onmessage = (event: DrainEvent): void => {
+    if (stopped) return;
+    onEvent(event);
+  };
+
+  let summary: DrainSummary;
+  try {
+    // ONLY these two keys cross the boundary — target/options live in the
+    // ticket (design D9/D13). The future awaits the whole run and also
+    // resolves the final DrainSummary (D10).
+    summary = await unwrap(
+      commands.nodeDrainExecute({ clusterId: args.clusterId, drainId: args.drainId }, channel),
+    );
+  } catch (err) {
+    stopped = true; // nothing is delivered after a failed execute
+    throw err; // the typed IpcError, verbatim
+  }
+  stopped = true; // the run is over — no events after the summary
+  return summary;
 }
