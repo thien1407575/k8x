@@ -12,22 +12,28 @@
  * tail), `applyGroupColors`/`withGroupColor` in 26-3.
  */
 import type { GroupColors } from "../settings/settings";
-import type { NavGroupId } from "../nav/tree";
+import { NAV_GROUP_IDS, type NavGroupId } from "../nav/tree";
 
 /** Same rule as Rust `HexColor::parse` (strict, 6 hex digits). */
 export const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 /** `true` iff `value` is a `#rrggbb` string. */
 export function isHexColor(value: unknown): value is string {
-  void value;
-  return false;
+  return typeof value === "string" && HEX_COLOR_RE.test(value);
 }
 
 /** Structural guard: a plain object whose own keys are a subset of the 7
  *  group ids and whose values are all `isHexColor`. Anything else is false. */
 export function isGroupColors(value: unknown): value is GroupColors {
-  void value;
-  return false;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  // Plain objects only (no class instances, no prototype-carried keys).
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return false;
+  const ids: readonly string[] = NAV_GROUP_IDS;
+  const record = value as Record<string, unknown>;
+  // Membership by array lookup on OWN keys only - never `in` / an object
+  // lookup (`constructor`, a JSON `__proto__` own key must fail).
+  return Object.keys(record).every((key) => ids.includes(key) && isHexColor(record[key]));
 }
 
 /**
