@@ -238,6 +238,7 @@ import {
   tabsOf,
   type ShellAction,
 } from "./lib/shell/shellStore";
+import { stickyNamespace } from "./lib/shell/stickyNamespace";
 import { terminalFocusOf } from "./lib/terminal/focus";
 import {
   DEFAULT_EXEC_SHELL,
@@ -1053,6 +1054,25 @@ export default function App() {
   liveActivityRef.current = liveActivity;
   const pinnedRef = useRef<ClusterDto | null>(null);
   pinnedRef.current = pinned;
+  /**
+   * CS-27 (R-27-a): the window's sticky "current namespace" — the namespace
+   * of the most recently active NAMESPACED list tab of the bound cluster
+   * (all zones; `"*"` kept), else the context default. Only the namespace of
+   * NEW tabs reads it (`onNavOpen`, `view.showWorkloads`/`view.showResource`
+   * without an explicit namespace, terminals, palette hint); the live Pods
+   * tab keeps its own pin for scope label/columns/statusline/subscription.
+   * `isNamespaced` comes from the sidebar's discovery index (no new IPC);
+   * an unknown gvr answers `false` and never becomes sticky.
+   */
+  const isNamespaced = useCallback(
+    (gvr: string): boolean => navKindIndex?.byKey.get(gvr)?.info.namespaced ?? false,
+    [navKindIndex],
+  );
+  const currentNamespace =
+    stickyNamespace(shell, windowClusterId, isNamespaced) ?? pinned?.defaultNamespace ?? "";
+  /** Latest value for command handlers / async callbacks (like liveActivityRef). */
+  const currentNamespaceRef = useRef(currentNamespace);
+  currentNamespaceRef.current = currentNamespace;
   /**
    * CS-06b-2a (design wiring 4/9): a subset `-n a,b,c` renders the MERGED
    * view of its per-namespace watches; every other scope renders the single
@@ -2055,7 +2075,8 @@ export default function App() {
     const cluster = pinnedRef.current;
     if (cluster === null) return;
     const shellNow = shellRef.current;
-    const namespace = liveActivityRef.current?.namespace ?? cluster.defaultNamespace;
+    // CS-27 (R-27-a): the window's sticky namespace, not the live Pods pin.
+    const namespace = currentNamespaceRef.current;
     const samePin = Object.values(shellNow.activities).filter(
       (a) =>
         a.kind === "terminal" &&
@@ -2873,7 +2894,8 @@ export default function App() {
       const shellNow = shellRef.current;
       const bottomTerminals = tabsOf(shellNow, "bottom").filter((t) => t.kind === "terminal");
       if (bottomTerminals.length === 0) {
-        const namespace = liveActivityRef.current?.namespace ?? cluster.defaultNamespace;
+        // CS-27 (R-27-a): the window's sticky namespace, not the live Pods pin.
+        const namespace = currentNamespaceRef.current;
         dispatchShell({
           type: "open",
           request: { kind: "terminal", clusterId: cluster.id, namespace, target: "", zone: "bottom" },
@@ -2930,10 +2952,9 @@ export default function App() {
     "view.showWorkloads": (args) => {
       const cluster = pinnedRef.current;
       if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      // CS-27 (R-27-a): no explicit namespace ⇒ the window's sticky one.
       const namespace =
-        typeof args.namespace === "string"
-          ? args.namespace
-          : (liveActivityRef.current?.namespace ?? cluster.defaultNamespace);
+        typeof args.namespace === "string" ? args.namespace : currentNamespaceRef.current;
       // CS-06b-2b (D6): the route is UNTRUSTED (palette today, agent CS-20) —
       // decode it through routeToFilter (all filter caps) BEFORE opening
       // anything. CS-06b-2c-1 (D-S2, L3): EVERY decode failure reports ONE
@@ -2974,10 +2995,9 @@ export default function App() {
       if (parseGvrKey(key) === null) {
         return { ok: false, code: "failed", message: "invalid resource type" };
       }
+      // CS-27 (R-27-a): no explicit namespace ⇒ the window's sticky one.
       const namespace =
-        typeof args.namespace === "string"
-          ? args.namespace
-          : (liveActivityRef.current?.namespace ?? cluster.defaultNamespace);
+        typeof args.namespace === "string" ? args.namespace : currentNamespaceRef.current;
       const select = typeof args.select === "string" ? args.select : null;
       if (key === PODS_TARGET) {
         // CS-16b go-to: a pod `select` opens that pod's inspector — it needs
@@ -3179,7 +3199,9 @@ export default function App() {
    *  window's current scope, `"*"` kept (Q-ns); cluster-scoped kinds carry
    *  no namespace key and NO command ever carries a cluster (DECISIONS #34). */
   const onNavOpen = (item: NavItem): void => {
-    const namespace = liveNamespace === "" ? ALL_NAMESPACES : liveNamespace;
+    // CS-27 (R-27-a): a new tab inherits the window's sticky namespace
+    // (BUG-1: switching resource kind must not fall back to the default).
+    const namespace = currentNamespace === "" ? ALL_NAMESPACES : currentNamespace;
     registry.dispatch({ ...navRequest(item, namespace), source: "menu" }, whenContextOf(document.activeElement));
   };
   const scopeLabel =
@@ -3989,7 +4011,19 @@ export default function App() {
           </span>
           {/* CS-16b: the MAIN zone's active tab, editable at every level.
               Dispatch source `menu` — a user surface, never an agent one. */}
-          <ClusterBanner cluster={pinned?.id ?? null} accentClass={chip?.label === "PROD" ? "text-prod" : undefined} />
+          {/* CS-27 (R-27-b): the cluster appears ONCE in the titlebar — this
+              button opens the context picker (source `menu`, DECISIONS #34);
+              the breadcrumb starts at the namespace. */}
+          <ClusterBanner
+            cluster={pinned?.id ?? null}
+            accentClass={chip?.label === "PROD" ? "text-prod" : undefined}
+            onChange={() =>
+              registry.dispatch(
+                { id: "workbench.switchContext", args: {}, source: "menu" },
+                whenContextOf(document.activeElement),
+              )
+            }
+          />
           <Breadcrumb
             crumbs={breadcrumbOf(activeOf(shell, "main"), pinned?.id ?? null)}
             onRun={(request) => {
@@ -4351,7 +4385,7 @@ export default function App() {
           isMac={IS_MAC}
           contexts={contexts?.map((c) => c.name) ?? []}
           currentContext={pinned?.id ?? null}
-          currentNamespace={liveActivity?.namespace ?? pinned?.defaultNamespace ?? null}
+          currentNamespace={currentNamespace === "" ? null : currentNamespace}
           loadNamespaces={() => {
             const cluster = pinnedRef.current;
             if (cluster === null) return Promise.reject(new Error("no cluster connected"));
