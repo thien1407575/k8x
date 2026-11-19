@@ -37,6 +37,33 @@ before any connection lookup. Same pattern as IA-22-1-a. The implementer does no
 READ-ONLY (committed red, do not edit to pass):
 - `crates/k8x-kube/tests/node_metrics.rs` (11 tests), `crates/k8x-core/tests/wire_node_metrics.rs` (3 tests), `crates/k8x-core/tests/window_f1_guard.rs` (IA-29-2-a)
 
+## Red status (UI) — planner pass 2026-11-19 (commits `db702f5`, `adaaf95`, `5f88195`)
+
+`pnpm -C ui exec tsc --noEmit` and `eslint` are clean; the tests fail on the stubs for behaviour reasons. READ-ONLY for the implementer (do not edit to pass):
+
+- **29-3** — `ui/src/lib/metrics/nodeUsage.test.ts` (24/24 red), `ui/src/lib/metrics/useNodeUsageList.test.tsx` (17 red; the 2 idle guards pass on the stub by design). `ui/src/lib/metrics/fixtures.ts`: the `NODE_USAGE_*` block is frozen, append-only.
+  Frozen stubs (signatures final, bodies `// PLACEHOLDER (red)` — replace the bodies only): `nodeUsage.ts`, `useNodeUsageList.ts`. Exports beyond the design.md list (needed by the tests): `UsageSort`, `UsageSortDir`, `UsageSortable`, `ResourceExtraColumns` (+ optional `initialSort`, `banner`), `TOP_BY_CPU`, `nextUsageSort`, `nodeUsageBanner`; hook: `NodeUsageListView`, `IDLE_NODE_USAGE_VIEW`, `LoadNodeUsageList`.
+- **29-4** — `ui/src/components/ResourceTable.usage.test.tsx` (13 red; 2 guards pass: prop absent = unchanged table, no banner).
+- **29-5** — `ui/src/components/PodsTable.sort.test.tsx` (new `describe` appended; 4 red + 2 guards pass; the 4 CS-06b-2b tests untouched and green), `ui/src/lib/commands/registry.top.test.ts` (NEW; 5 red + 2 keybinding guards pass).
+
+Contract notes (what the tests pin; implement to these):
+- 29-4 `ResourceTable` prop `extraColumns?: ResourceExtraColumns` (type from `nodeUsage.ts`; re-export from `ResourceTable.tsx` is fine): headers appended after the server columns, `<th scope="col" title>`; sortable header = `<button type="button" data-testid="resource-sort-<id>">` + `aria-sort`; cells `data-testid="resource-extra-<id>"` with `title`; local sort (no new request), numeric on `sortValue`, null last both directions, ties = server order, cycle asc → desc → off, another column starts asc; `initialSort` opens pre-sorted; `banner` → one `data-testid="resource-extra-banner"` `role="status"` before the grid. App wiring (`App.tsx`, gvr `v1/nodes` only): build `extraColumns` from `nodeUsageCell` / `usageSortValue` / `nodeUsageBanner`.
+- 29-5 `PodsUsageColumns.sortable?: UsageSortable`: absent = CS-17 (plain headers); given = `pods-sort-cpu` / `pods-sort-mem` buttons (text/title unchanged), `onSort("cpu" | "memory")`, `aria-sort` from `sortable.sort`; rows are sorted by the caller (App state, not the `--sort-by` filter). `view.topNodes` / `view.topPods`: ids inserted right after `view.showResource` (tail pins hold), `view.*` category, `when: "clusterConnected"`, `agentAllowed: false`, empty args, no keybinding; App handlers open the tab with `TOP_BY_CPU` (CPU desc).
+- **IA-29-a** (pre-acked): see Open questions 1 — no existing assertion had to change.
+
+## Open questions (planner)
+
+1. **IA-29-a has no assertion to lift.** The "no sort by usage" rule exists only in prose (`PodsTable.tsx` doc comment, `usage.ts`/`sort.ts` headers); `PodsTable.sort.test.tsx` and `PodsTable.usage.test.tsx` never assert it. Nothing existing was edited; the new `sortable`-absent guard keeps the CS-17 default pinned. The implementer should update the stale doc comments in `PodsTable.tsx`. Tick the DoD "IA-29-a recorded" line as "n/a — no assertion changed".
+2. **IA-29-b needed (existing tests pin the agent-forbidden list).** `registry.test.ts` ("only switchContext and toggleTerminal…", ~line 188) and `registry.goto.test.ts` (~line 34) assert the exact ordered list of `agentAllowed: false` commands. Adding `view.topNodes` / `view.topPods` (Q5) turns both red. Required edit (Opus ack): insert `"view.topNodes", "view.topPods"` after `"workbench.toggleTerminal"` and before `"resource.shell"` in both lists. Not done here (rules: no edits to other existing tests).
+3. **No App-level test for the wiring.** The task list names no App test, so these are untested until ui-check/evidence: Nodes columns wired for gvr `v1/nodes` only, `useNodeUsageList` mounted only on that tab, `view.topNodes` / `view.topPods` handlers opening CPU desc, pods usage sort state in App. Proposal: add `ui/src/App.nodeusage.test.tsx` to the allowed files of 29-4/29-5 and run a short planner follow-up (App.tsx is ~4k lines; needs a harness decision).
+4. **Hook signature differs from design.md.** design.md: `useNodeUsageList(clusterId, enabled): { list, ... }`. Frozen instead: `(clusterId, enabled, refreshToken = 0, load = nodeUsageList) => NodeUsageListView` mirroring `usePodUsageList` (state/index/receivedAt/truncated/itemCount/everAvailable) — needed for the same polling/manual-refresh tests. design.md not edited (would invalidate G1); please confirm.
+5. **`nodeUsageCell` state param is `MetricsListState | null`** (design.md: non-null). `null` = not loaded → text `…`, title mentions loading (ui-ux "loading (cells `…`)"); this deliberately differs from the pods cell (`—` / "metrics not loaded").
+6. **Copy ruling needed.** (a) `reasonLabel("noSample")` reads "no sample for this pod" — shown for nodes too (ui-ux: "same copy table as CS-17"); a node variant would touch `usage.ts` (not in the allowed list). (b) ui-ux banner example "metrics-server not found — install it to see usage" ≠ the table-driven `metrics unavailable: <reasonLabel> — <Rust hint>` the test pins. Tests follow the single reasonLabel table; ruling welcome before the implementer starts.
+7. **Memory tooltip format** is only partly pinned (`contains "25% of allocatable (8Gi)"` + source/window/age); CPU is exact (`75% of allocatable (2) · metrics-server · 20s window · 10s ago`). Missing-memory-on-sampled-node title text is free (non-empty).
+8. **Additive props beyond design.md** (`ResourceExtraColumns.initialSort`, `.banner`) are required by ui-ux (pre-sorted Top view, banner above the table) but absent from the frozen type in design.md.
+9. **`registry.top.test.ts` is a NEW file** (the allowed list says "registry file + its test"; existing registry tests must stay untouched). Insert position (after `view.showResource`) is dictated by the pins in `newWindow.test.ts`, `registry.sidebar.test.ts` and `registry.test.ts` (tail order).
+10. Commit trailers carry `AI-Assisted: claude-code/claude-sonnet-5-5` (00-rules) in addition to the requested `Co-Authored-By`.
+
 Not allowed: `docs/vi/*`, Zone A (`zones.toml`), any file not listed.
 
 ## Work
