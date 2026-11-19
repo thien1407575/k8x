@@ -189,6 +189,20 @@ Verification as 22-4.
 > planner acceptance test). `just check` NOT run — UI lane per dispatch (DoD line 1 left unticked).
 > Web demo (design-review.md) unblocked — designer/reviewer step before merge. Evidence:
 > `evidence/EVD-cs-22-workload-ops-6.txt`.
+>
+> **22-5 FIX ROUND 1 (2026-11-20, commit 2c72615, verifier VERDICT=FAIL):** MAJOR-1 fixed —
+> DrainDialog.test.tsx focus asserts raced the passive `useEffect([phase])` focus (verifier: full-suite
+> ui-check red 1/2 runs at 994cdb3; EVD-6 single-run claim superseded). The three phase-transition
+> focus asserts (L466 prepare-failure alert — the finding's site; L386 Q7 reject alert; L367 cancelled
+> summary — same race against the same effect) now `await waitFor(() => expect(document.activeElement)
+> .toBe(node))`; assertions unchanged, implementer-owned test (22-5 "+ test"), DrainDialog.tsx untouched.
+> `just ui-check` run TWICE consecutively: EXIT=0 both, 216 files / 1941/1941. Fix-only
+> `BASE_REF=994cdb3 just guard` EXIT=0: changed=1 zoneA=0 zoneB=0, test-integrity OK.
+> MAJOR-2 NOT fixable in CS-22: `BASE_REF=73f3075 just guard` EXIT=1 ONLY from pre-existing B3
+> (CS-25 `#[allow(dead_code)]` service_port_forward.rs, 24955c1 via merge 99d7dbd, acked IA-22-2-a;
+> no CS-22 commit touches that file) — per the finding itself, planner/human must attach the
+> `integrity-ack` label at PR review or ratify a new guard base. Evidence:
+> `evidence/EVD-cs-22-workload-ops-7.txt`.
 
 ## 22-6 — ObjectInspector header (Zone C) — **waits for CS-21 merge**
 Allowed files: the CS-21 ObjectInspector header file(s) (additive slot), `ui/src/App.tsx` wiring. Not started until
