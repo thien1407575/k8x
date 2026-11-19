@@ -7,9 +7,6 @@
  * Security: values come from settings.json / an IPC broadcast (untrusted).
  * Only strings matching HEX_COLOR_RE ever reach `style.setProperty`, and only
  * under the 7 fixed property names - never a key or value taken from input.
- *
- * STUB (planner): `isHexColor`/`isGroupColors` are implemented in 26-0 (UI wire
- * tail), `applyGroupColors`/`withGroupColor` in 26-3.
  */
 import type { GroupColors } from "../settings/settings";
 import { NAV_GROUP_IDS, type NavGroupId } from "../nav/tree";
@@ -44,15 +41,27 @@ export function isGroupColors(value: unknown): value is GroupColors {
  * Touches no other property.
  */
 export function applyGroupColors(colors: unknown, root: HTMLElement = document.documentElement): void {
-  void colors;
-  void root;
+  // Fail closed: anything that is not a validated GroupColors clears ALL 7
+  // overrides (the theme defaults apply). Never write an unvalidated value.
+  const valid: GroupColors = isGroupColors(colors) ? colors : {};
+  for (const id of NAV_GROUP_IDS) {
+    const property = `--color-group-${id}`;
+    const value = valid[id];
+    if (isHexColor(value)) root.style.setProperty(property, value.toLowerCase());
+    else root.style.removeProperty(property);
+  }
 }
 
 /** A NEW object with group `id` set to `hex` (lowercased) or removed when
  *  `hex` is null; `colors` is not mutated. Throws nothing; an invalid `hex`
  *  returns `colors` unchanged (copied). */
 export function withGroupColor(colors: GroupColors, id: NavGroupId, hex: string | null): GroupColors {
-  void id;
-  void hex;
-  return { ...colors };
+  const next: GroupColors = { ...colors };
+  if (hex === null) {
+    delete next[id];
+    return next;
+  }
+  // Invalid colour: return the copy unchanged (never throw, never mutate).
+  if (isHexColor(hex)) next[id] = hex.toLowerCase();
+  return next;
 }
