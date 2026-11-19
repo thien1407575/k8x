@@ -91,6 +91,26 @@ Verification: `cargo nextest run -p k8x-kube -E 'binary(drain)'` (all green) · 
 never drained by any test.
 Security: `security-reviewer` + Opus review on the diff; MARKER tests prove no server message/annotation leaks.
 
+> **22-3 status (2026-11-19, commits f4f78c0 + aa89839):** drain 11/18 green (red baseline: 16 acceptance
+> not green); the 7 failures are ALL **B6 (NEW)**: kube-client 5.0.0 `Config::default_retry=true` installs an
+> internal 429/503/504 retry layer on test clients (`support::conn_for` uses `Config::new` without disabling
+> it; production auth/mod.rs:229 sets it false), which consumes the fake's seq routes ("first entry = dry-run,
+> rest = execute") and hangs always-429 routes in backoff. Planner fix = ONE line in READ-ONLY
+> `tests/support/mod.rs::conn_for`: `config.default_retry = false;` (precedents: tests/no_default_retry.rs,
+> pod_metrics.rs:772). No in-allowlist workaround exists; retry/cancel/timeout logic implemented per D8/D9 but
+> unverified until the fix. CS-12 mutation 27/27 + rollout 14/14 + workload_ops 18/18 untouched-green (59/59),
+> fmt/clippy/deny/gen-types clean, bindings +179/−0 no CR noise, slice-only zone-guard zoneA=0 +
+> test-integrity OK vs c9f2f28. `just check` NOT green — **B1''**: READ-ONLY `window_f1_guard.rs`
+> `f1_command_inventory_is_exact` needs Opus to classify `node_drain_prepare`/`node_drain_execute` in RESOLVED
+> and `node_drain_cancel` in OWNER_ONLY (27→30; precedents IA-22-1-a/IA-22-2-a); workspace 1076 run, 8 fail =
+> exactly B1''+B6. **D-22-3-a deviation (ratification needed)**: the CS-12 hook calls live in `lifecycle.rs`
+> (CS-23-2b), not lib.rs/commands.rs as written above, and `window_lifecycle_guard.rs` pins lib.rs to delegate —
+> the 2 drain hook lines are in lifecycle.rs (outside the allowlist), helpers in the allowed workload.rs;
+> commands.rs untouched. `just ui-check`: tsc/eslint clean, vitest 1877/1887 (10 = B5 22-4 stubs by design).
+> `BASE_REF=73f3075 just guard` exit 1 only from pre-existing B3 (CS-25 dead_code, acked). `just it` NOT run
+> per dispatch — **R5 kind probe REQUIRED before G2/merge**. Evidence: `evidence/EVD-cs-22-workload-ops-3.txt`.
+> DoD left unticked until B6 + B1'' resolved and D-22-3-a ratified.
+
 ## 22-4 — UI: rollout panel, undo, cordon / uncordon (Zone C) — after the design gate
 Allowed files:
 - `ui/src/lib/workload/workload.ts` — stub → implement (design §4.1) except `executeDrain` (22-5).
