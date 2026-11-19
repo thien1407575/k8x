@@ -10,14 +10,15 @@
 > Escalate after 2 CI failures. Never `git push`, never commit to `main`.
 
 ## Before any code
-- [ ] **Design gate (22-4/22-5 only, DECISIONS #28):** designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md`
+- [x] **Design gate (22-4/22-5 only, DECISIONS #28):** designer (OpenCode, docs only) writes `feature.md` + `ui-ux.md`
       (rollout panel, undo dialog, cordon/uncordon buttons incl. denied/unverified states, **drain dialog mockup**:
       preview list with dispositions + PDB badge, blocker hints, option checkboxes (re-prepare on toggle), typed phrase,
       progress list, Cancel, final summary, focus order/return). Claude writes `design-review.md`
       (`VERDICT: APPROVED` + `Reviewed-Commit`). Backend slices 22-1..22-3 do **not** wait for the gate.
 - [ ] At the gate opening the planner commits `test(cs-22): evolve registry [red]` (design §4.2) and the component /
       App-wiring acceptance tests (`RolloutPanel`, `NodeActions`, `DrainDialog`, `App.workload.test.tsx`).
-- [ ] Maintainer answers the open questions in `proposal.md` (recommendations are the defaults).
+- [x] Maintainer answers the open questions in `proposal.md` (recommendations are the defaults).
+      Ruling recorded 2026-11-16 in proposal "Đã chốt" (drain Confirm-only overrides Q1 typed phrase; design D11 updated).
 
 ## 22-0 — spec-owner docs (Zone A docs; Claude Opus, Fable review)
 Allowed: `docs/agent/03-security.md` (one line, design §0), `docs/vi/DECISIONS.md` (new decision row after the maintainer
@@ -31,6 +32,16 @@ Allowed files:
 - `ui/src/lib/bindings.ts` — `just gen-types` output only (never CR-only noise: `git diff --ignore-cr-at-eol`).
 Do NOT edit: `crates/k8x-kube/src/{discovery,manifest}.rs` (reuse `fetch_capped`, `sanitize_capped`).
 Verification: `cargo nextest run -p k8x-kube -E 'binary(rollout)'` → all green · `just check && just guard`.
+
+> **22-1 status (2026-11-19, commits f6cfec7 + 002e115):** rollout 14/14 green (red baseline: 12 acceptance not green),
+> CS-12 mutation 27/27 untouched-green, fmt/clippy/deny/gen-types clean, bindings +112/−1 no CR noise.
+> `just check` NOT green — B1: CS-23 READ-ONLY `window_f1_guard.rs` `f1_command_inventory_is_exact` needs
+> planner/Claude to classify `workload_rollout_status`/`workload_rollout_history` in `RESOLVED` (precedent 326acf6);
+> B2: 22-2 (15) + 22-3 (16) acceptance stubs red by design (stacked slices). `BASE_REF=73f3075 just guard` exit 1
+> only from the pre-existing CS-25 `#[allow(dead_code)]` finding (24955c1, merged 99d7dbd); slice-only integrity
+> vs a457be6 = OK. One documented deviation: `#[specta(type = u32)]` on `MutationAction::Undo.revision`
+> (mutation.rs, CS-05 precedent; wire unchanged) — gen-types was broken at base without it.
+> Evidence: `evidence/EVD-cs-22-workload-ops-1.txt`. DoD left unticked until B1 resolved.
 
 ## 22-2 — undo, cordon / uncordon, `ops_access` (Zone B + 1 Zone C file)
 Allowed files:
