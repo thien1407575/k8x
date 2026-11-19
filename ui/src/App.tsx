@@ -74,6 +74,7 @@ import TabStrip from "./components/shell/TabStrip";
 import PodExecPicker, { type PodExecChoice } from "./components/terminal/PodExecPicker";
 import TerminalView from "./components/terminal/TerminalView";
 import { ManifestEditor } from "./components/yaml/ManifestEditor";
+import { createSchemaCache } from "./lib/schema/schemaCache";
 import {
   appInfo,
   cancelConnect,
@@ -86,6 +87,7 @@ import {
   podContainers,
   resourceObjectEvents,
   resourceObjectView,
+  resourceSchema,
   serverVersion,
   startLogs,
   startServicePortForward,
@@ -2217,6 +2219,19 @@ export default function App() {
     startShellFlow(flow.pod, flow.trigger, flow.focusBack);
   }, [startShellFlow]);
 
+  // CS-13-6: one shared kind-schema cache per window (design §4/T7). A
+  // disconnect / context switch drops the previous cluster's entries so a
+  // schema can never leak across clusters; the epoch bump also discards
+  // in-flight fetches of the old cluster.
+  const schemaCache = useMemo(() => createSchemaCache({ fetch: resourceSchema }), []);
+  const prevSchemaClusterRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = prevSchemaClusterRef.current;
+    const cur = pinned?.id ?? null;
+    if (prev !== null && prev !== cur) schemaCache.invalidateCluster(prev);
+    prevSchemaClusterRef.current = cur;
+  }, [pinned?.id, schemaCache]);
+
   // CS-12-2: a disconnect / context switch closes the mutation dialog — a
   // ticket prepared for cluster A must never be executable while the window
   // shows B. Unmounting drops the dialog's pending execute result; nothing
@@ -3508,6 +3523,7 @@ export default function App() {
           locked={locked}
           onDirtyChange={(dirty) => handleYamlDirty(activity.id, dirty)}
           onClose={() => onTabClose(activity.id)}
+          schemaCache={schemaCache}
         />
       );
     }
