@@ -1,0 +1,146 @@
+# EVD-cs-28-cluster-scoped-delete-2 — slice 28-1b (Zone B, network path): TDD red→green + gates
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-28-cluster-scoped-delete
+# Base: 3654d02 (planner red tests + stubs) · HEAD: e2a1cf09411003073f6aa4aeadf1e71b902d7bcc
+# Env: CARGO_BUILD_JOBS=2. No cluster needed (fake API server; e2e SKIP-passes without K8X_E2E=1).
+# Scope: ONLY `mutation_access_cluster_scoped` + `MutationSession::prepare_cluster_scoped`
+# (+ 2 new private helpers `cluster_ssar_allowed`, `response_has_namespace`) in
+# crates/k8x-kube/src/mutation.rs (tasks.md 28-1b "Allowed files"). CS-12 private
+# helpers reused UNCHANGED (no refactor); CS-12 tests untouched.
+# Design §7 EVD-cs-28-1/2/3 (dialog screenshots + e2e) are UI/e2e-slice evidence,
+# deferred until first demo (DECISIONS #32) — not this slice.
+#
+# ================================ SUMMARY ================================
+# Slice 28-1b DONE and green:
+#   - 15/15 mutation_cluster_scoped tests pass (the 9 red stubs of 28-1b now
+#     green; 3 slice-28-1a tests + 2 D2 regression guards stay green; e2e
+#     SKIP-passes without K8X_E2E=1).
+#   - CS-12 --test mutation: 27/27 green, file unmodified.
+#   - just check: EXIT 0 (fmt clean — planner's format-only commit ca2c727
+#     resolved EVD-1 blocker B1; B2 resolved by this slice; clippy -D warnings
+#     clean; nextest 1041/1041 passed (1 leaky = pre-existing marker);
+#     cargo-deny ok; gen-types ran, bindings.ts zero content diff).
+#   - BASE_REF=3654d02 just guard: EXIT 0, test-integrity OK (no findings;
+#     no new dependencies — design.md lists NONE).
+# just it NOT run in this slice per dispatch (e2e Kiri runs in the separate
+# e2e slice / merge train). Integration debt unchanged:
+# e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole.
+# =========================================================================
+
+---------------------------------------------------------------------------
+1) TDD [red] — verified LIVE before implementation (stubs at HEAD ca2c727)
+---------------------------------------------------------------------------
+# (Red acceptance tests + stubs were committed by the planner at 3654d02;
+#  no separate [red] commit was created by the implementer — tests are
+#  planner-owned / READ-ONLY, same precedent as slice 28-1a / EVD-1.)
+$ cargo nextest run -p k8x-kube --locked --test mutation_cluster_scoped --no-fail-fast        FAIL [   0.029s] ( 1/15) k8x-kube::mutation_cluster_scoped cluster_access_sends_one_exact_ssar_without_namespace
+        FAIL [   0.046s] ( 3/15) k8x-kube::mutation_cluster_scoped a_cluster_scoped_ticket_is_bound_to_its_window
+        FAIL [   0.064s] ( 5/15) k8x-kube::mutation_cluster_scoped crd_and_clusterrole_use_the_group_collection_path_without_namespace_segment
+        FAIL [   0.073s] ( 6/15) k8x-kube::mutation_cluster_scoped cluster_access_failures_are_unknown_never_errors
+        FAIL [   0.083s] ( 7/15) k8x-kube::mutation_cluster_scoped an_object_that_comes_back_with_a_namespace_is_refused_before_the_dry_run
+        FAIL [   0.094s] ( 8/15) k8x-kube::mutation_cluster_scoped namespace_delete_reads_then_dry_runs_then_executes_the_same_request
+        FAIL [   0.102s] ( 9/15) k8x-kube::mutation_cluster_scoped other_actions_and_mismatched_targets_are_refused_before_any_request
+        FAIL [   0.119s] (11/15) k8x-kube::mutation_cluster_scoped cluster_scoped_errors_are_static_and_issue_no_ticket
+        FAIL [   0.128s] (12/15) k8x-kube::mutation_cluster_scoped prepare_marks_a_terminating_cluster_scoped_object
+     Summary [   0.151s] 15 tests run: 6 passed, 9 failed, 0 skipped
+        FAIL [   0.029s] ( 1/15) k8x-kube::mutation_cluster_scoped cluster_access_sends_one_exact_ssar_without_namespace
+        FAIL [   0.046s] ( 3/15) k8x-kube::mutation_cluster_scoped a_cluster_scoped_ticket_is_bound_to_its_window
+        FAIL [   0.064s] ( 5/15) k8x-kube::mutation_cluster_scoped crd_and_clusterrole_use_the_group_collection_path_without_namespace_segment
+        FAIL [   0.073s] ( 6/15) k8x-kube::mutation_cluster_scoped cluster_access_failures_are_unknown_never_errors
+        FAIL [   0.083s] ( 7/15) k8x-kube::mutation_cluster_scoped an_object_that_comes_back_with_a_namespace_is_refused_before_the_dry_run
+        FAIL [   0.094s] ( 8/15) k8x-kube::mutation_cluster_scoped namespace_delete_reads_then_dry_runs_then_executes_the_same_request
+        FAIL [   0.102s] ( 9/15) k8x-kube::mutation_cluster_scoped other_actions_and_mismatched_targets_are_refused_before_any_request
+        FAIL [   0.119s] (11/15) k8x-kube::mutation_cluster_scoped cluster_scoped_errors_are_static_and_issue_no_ticket
+        FAIL [   0.128s] (12/15) k8x-kube::mutation_cluster_scoped prepare_marks_a_terminating_cluster_scoped_object
+error: test run failed
+# Exactly the 9 slice-28-1b stubs fail ("cs-28 stub: not implemented"); the 3
+# slice-28-1a tests, both D2 regression guards and the e2e SKIP pass.
+
+---------------------------------------------------------------------------
+2) [green] commit e2a1cf0 — slice tests 15/15 PASS
+---------------------------------------------------------------------------
+$ cargo nextest run -p k8x-kube --locked --test mutation_cluster_scoped
+────────────
+ Nextest run ID 795c7e5e-4a2a-4a6a-a731-43265170244c with nextest profile: default
+    Starting 15 tests across 1 binary
+        PASS [   0.042s] ( 1/15) k8x-kube::mutation_cluster_scoped cluster_access_sends_one_exact_ssar_without_namespace
+        PASS [   0.047s] ( 2/15) k8x-kube::mutation_cluster_scoped other_actions_and_mismatched_targets_are_refused_before_any_request
+        PASS [   0.061s] ( 3/15) k8x-kube::mutation_cluster_scoped namespace_delete_reads_then_dry_runs_then_executes_the_same_request
+        PASS [   0.070s] ( 4/15) k8x-kube::mutation_cluster_scoped a_cluster_scoped_ticket_is_bound_to_its_window
+        PASS [   0.075s] ( 5/15) k8x-kube::mutation_cluster_scoped namespaced_access_still_refuses_cluster_targets
+        PASS [   0.081s] ( 6/15) k8x-kube::mutation_cluster_scoped e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole
+        PASS [   0.104s] ( 7/15) k8x-kube::mutation_cluster_scoped cluster_scoped_errors_are_static_and_issue_no_ticket
+        PASS [   0.107s] ( 8/15) k8x-kube::mutation_cluster_scoped prepare_marks_a_terminating_cluster_scoped_object
+        PASS [   0.124s] ( 9/15) k8x-kube::mutation_cluster_scoped crd_and_clusterrole_use_the_group_collection_path_without_namespace_segment
+        PASS [   0.129s] (10/15) k8x-kube::mutation_cluster_scoped an_object_that_comes_back_with_a_namespace_is_refused_before_the_dry_run
+        PASS [   0.135s] (11/15) k8x-kube::mutation_cluster_scoped namespaced_prepare_still_refuses_cluster_targets
+        PASS [   0.099s] (12/15) k8x-kube::mutation_cluster_scoped proof_accepts_verified_cluster_scoped_targets
+        PASS [   0.103s] (13/15) k8x-kube::mutation_cluster_scoped proof_refusals_name_the_field
+        PASS [   0.100s] (14/15) k8x-kube::mutation_cluster_scoped protected_list_is_pinned
+        PASS [   0.349s] (15/15) k8x-kube::mutation_cluster_scoped cluster_access_failures_are_unknown_never_errors
+────────────
+     Summary [   0.349s] 15 tests run: 15 passed, 0 skipped
+
+$ cargo nextest run -p k8x-kube --locked --test mutation        # CS-12 regression
+     Summary [   0.755s] 27 tests run: 27 passed, 0 skipped
+# (27/27 PASS lines in the run; CS-12 test file byte-identical to base.)
+
+---------------------------------------------------------------------------
+3) just check — EXIT 0 (full workspace, all steps green)
+---------------------------------------------------------------------------
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-28\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check                       # clean (B1 fixed by planner ca2c727)
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 35s
+cargo nextest run --workspace --locked
+    Starting 1041 tests across 90 binaries
+     Summary [  21.033s] 1041 tests run: 1041 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+JUST_CHECK_EXIT=0
+# "(1 leaky)" is the pre-existing nextest leaky marker (same as EVD-1 /
+# CS-13a evidence), not a failure. The 9 expected-red failures of EVD-1 (B2)
+# are gone — this slice implemented them.
+# bindings drift after gen-types:
+$ git diff ui/src/lib/bindings.ts | wc -l
+0        # line-ending-only working-copy artifact (LF/CRLF), zero content diff;
+         # restored with `git checkout -- ui/src/lib/bindings.ts` (same quirk
+         # as EVD-1). Wire unchanged, no new IPC commands.
+
+---------------------------------------------------------------------------
+4) BASE_REF=3654d02 just guard — EXIT 0
+---------------------------------------------------------------------------
+$ BASE_REF=3654d02 just guard
+bash scripts/ci/zone-guard.sh 3654d02
+zone-guard: branch=ai/cc/cs-28-cluster-scoped-delete base=3654d02 changed=9 zoneA=0 zoneB=2
+  [B] crates/k8x-kube/src/mutation.rs
+  [B] crates/k8x-kube/tests/mutation_cluster_scoped.rs
+bash scripts/ci/test-integrity.sh 3654d02
+test-integrity: OK
+GUARD_EXIT=0
+# zone-guard lists tests/mutation_cluster_scoped.rs as Zone B because of the
+# planner's format-only commit ca2c727 (EVD-1 B1 fix); test-integrity: OK —
+# no findings, no manifest-dependency change (design.md: new deps NONE).
+
+---------------------------------------------------------------------------
+5) Diff audit vs base (self-check)
+---------------------------------------------------------------------------
+$ git diff 3654d02...HEAD --name-only
+crates/k8x-kube/src/mutation.rs                       <- only code file (Allowed)
+crates/k8x-kube/tests/mutation_cluster_scoped.rs      <- planner fmt-only ca2c727
+openspec/changes/cs-28-cluster-scoped-delete/...      <- planner/reviewer docs + tasks/evidence
+$ git diff 3654d02...HEAD -- Cargo.lock | grep -c '^-[^-]'
+0        # no dependency change, no lockfile churn
+$ git diff 3654d02...HEAD -- crates/k8x-kube/tests/mutation.rs | wc -l
+0        # CS-12 acceptance tests unmodified
+# No Zone A path touched by the implementer; no acceptance-test edit by the
+# implementer; no new unsafe/unwrap/expect/panic in production code; frozen
+# signatures unchanged; CS-12 helpers reused, not refactored. New private
+# helpers: cluster_ssar_allowed (SSAR without namespace key, capped read),
+# response_has_namespace (D6 minimal decode).
+#
+# just it: NOT run (dispatch rule 5 — e2e Kiri in the separate e2e slice /
+# merge train). e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole
+# SKIP-passes without K8X_E2E=1 and is now unblocked (28-1b landed; 28-2 app
+# glue not needed by the e2e test, which calls k8x-kube directly).

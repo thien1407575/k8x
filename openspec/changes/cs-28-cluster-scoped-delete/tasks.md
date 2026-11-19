@@ -15,6 +15,7 @@ Tests: `cargo nextest run -p k8x-kube --test mutation_cluster_scoped protected_l
 ## 28-1b — Zone B, ~60 min (network path)
 Allowed: `crates/k8x-kube/src/mutation.rs` (`mutation_access_cluster_scoped`, `prepare_cluster_scoped`; reuse CS-12 private helpers, do not refactor them).
 Tests: `cargo nextest run -p k8x-kube --test mutation_cluster_scoped` (all non-e2e). The existing `--test mutation` MUST stay green.
+- [x] Implemented (e2a1cf0): 15/15 slice tests green (9 red stubs now green; e2e SKIP-passes without K8X_E2E=1), CS-12 `--test mutation` 27/27 green, `just check` EXIT 0 (1041/1041), `BASE_REF=3654d02 just guard` OK — see evidence/EVD-cs-28-cluster-scoped-delete-2.txt. `just it` deferred to the e2e slice per dispatch.
 
 ## 28-2 — Zone B, ~30 min (app glue)
 Allowed: `crates/k8x-app/src/mutation.rs` — in `mutation_access` / `mutation_prepare` / `mutation_execute` branch on `namespace` None: `discovery_for` -> `ClusterScopeProof::verify` -> cluster functions; any failure maps to a static error (fail closed, no request). Namespaced behaviour byte-identical. Testable logic goes in k8x-kube (k8x-app has no test targets).
