@@ -59,6 +59,9 @@ export const SETTING_KEYS: readonly SettingKey[] = [
   "confirm.typedDelete",
   "window.onClusterSwitch",
   "workbench.groupColors",
+  "workbench.sideBar.pinned",
+  "workbench.panel.pinned",
+  "workbench.auxBar.pinned",
 ];
 
 /** Allowed `windowOnClusterSwitch` values; the Record forces exhaustiveness vs bindings. */
@@ -77,6 +80,9 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   confirmTypedDelete: true,
   windowOnClusterSwitch: "newWindow",
   workbenchGroupColors: {},
+  workbenchSideBarPinned: true,
+  workbenchPanelPinned: true,
+  workbenchAuxBarPinned: true,
 };
 
 /** Row labels (also the controls' accessible names). */
@@ -86,6 +92,9 @@ export const SETTING_LABELS: Readonly<Record<SettingKey, string>> = {
   "confirm.typedDelete": 'Require typing "delete" to confirm deletes',
   "window.onClusterSwitch": "On cluster switch",
   "workbench.groupColors": "Tab colors",
+  "workbench.sideBar.pinned": "Pin primary side bar",
+  "workbench.panel.pinned": "Pin panel",
+  "workbench.auxBar.pinned": "Pin secondary side bar",
 };
 
 export const SETTINGS_EMPTY_PATCH = "settings patch is empty — set at least one key";
@@ -129,8 +138,8 @@ export function isSettingsSnapshot(value: unknown): value is SettingsSnapshot {
   const values = s.values;
   if (typeof values !== "object" || values === null) return false;
   const v = values as Record<string, unknown>;
-  // Closed value set — exactly the five known keys, typed (design D2).
-  if (Object.keys(v).length !== 5) return false;
+  // Closed value set — exactly the eight known keys, typed (design D2).
+  if (Object.keys(v).length !== 8) return false;
   if (v.workbenchTheme !== "auto" && v.workbenchTheme !== "k8x-dark" && v.workbenchTheme !== "k8x-light") return false;
   if (v.tableDensity !== "compact" && v.tableDensity !== "comfortable") return false;
   if (typeof v.confirmTypedDelete !== "boolean") return false;
@@ -139,6 +148,8 @@ export function isSettingsSnapshot(value: unknown): value is SettingsSnapshot {
   }
   // CS-26: only validated `#rrggbb` values under the 7 group ids (R-26-3).
   if (!isGroupColors(v.workbenchGroupColors)) return false;
+  // CS-26 R-26-9: the panel pins are strict booleans.
+  if (!PIN_FIELDS.every((f) => typeof v[f] === "boolean")) return false;
   if (!Array.isArray(s.modified) || !s.modified.every((k) => (SETTING_KEYS as readonly string[]).includes(k))) {
     return false;
   }
@@ -146,6 +157,9 @@ export function isSettingsSnapshot(value: unknown): value is SettingsSnapshot {
   if (typeof s.writable !== "boolean") return false;
   return true;
 }
+
+/** Snapshot value field of each panel pin (CS-26 R-26-9). */
+const PIN_FIELDS = ["workbenchSideBarPinned", "workbenchPanelPinned", "workbenchAuxBarPinned"] as const;
 
 /** `true` iff the patch turns typed delete confirmation OFF (needs a UI confirm). */
 export function weakensSafety(patch: SettingsPatch): boolean {
@@ -182,6 +196,9 @@ function patchKeys(patch: SettingsPatch): SettingKey[] {
   if (patch.confirmTypedDelete != null) keys.push("confirm.typedDelete");
   if (patch.windowOnClusterSwitch != null) keys.push("window.onClusterSwitch");
   if (patch.workbenchGroupColors != null) keys.push("workbench.groupColors");
+  if (patch.workbenchSideBarPinned != null) keys.push("workbench.sideBar.pinned");
+  if (patch.workbenchPanelPinned != null) keys.push("workbench.panel.pinned");
+  if (patch.workbenchAuxBarPinned != null) keys.push("workbench.auxBar.pinned");
   return keys;
 }
 
@@ -242,11 +259,22 @@ export async function setSettings(patch: SettingsPatch): Promise<SettingsSnapsho
     if (keys.length === 0) throw { kind: "invalid", message: SETTINGS_EMPTY_PATCH } satisfies IpcError;
     // Validate before any write so a rejected patch changes nothing.
     const groupColors = patch.workbenchGroupColors != null ? mockGroupColors(patch.workbenchGroupColors) : null;
+    // Pins: a JSON boolean only, as the Rust deserializer (static error text).
+    for (const f of PIN_FIELDS) {
+      const pin: unknown = patch[f];
+      if (pin != null && typeof pin !== "boolean") {
+        throw { kind: "invalid", message: "pinned settings must be true or false" } satisfies IpcError;
+      }
+    }
     if (patch.workbenchTheme != null) mockSnapshot.values.workbenchTheme = patch.workbenchTheme;
     if (patch.tableDensity != null) mockSnapshot.values.tableDensity = patch.tableDensity;
     if (patch.confirmTypedDelete != null) mockSnapshot.values.confirmTypedDelete = patch.confirmTypedDelete;
     if (patch.windowOnClusterSwitch != null) mockSnapshot.values.windowOnClusterSwitch = patch.windowOnClusterSwitch;
     if (groupColors !== null) mockSnapshot.values.workbenchGroupColors = groupColors;
+    for (const f of PIN_FIELDS) {
+      const pin = patch[f];
+      if (pin != null) mockSnapshot.values[f] = pin;
+    }
     for (const key of keys) mockModified.add(key);
     mockSnapshot.modified = SETTING_KEYS.filter((k) => mockModified.has(k));
     notifyMock(keys);
@@ -270,6 +298,9 @@ export async function resetSettings(keys: readonly SettingKey[]): Promise<Settin
         mockSnapshot.values.windowOnClusterSwitch = DEFAULT_SETTINGS.windowOnClusterSwitch;
       }
       if (key === "workbench.groupColors") mockSnapshot.values.workbenchGroupColors = {};
+      if (key === "workbench.sideBar.pinned") mockSnapshot.values.workbenchSideBarPinned = true;
+      if (key === "workbench.panel.pinned") mockSnapshot.values.workbenchPanelPinned = true;
+      if (key === "workbench.auxBar.pinned") mockSnapshot.values.workbenchAuxBarPinned = true;
     }
     mockSnapshot.modified = SETTING_KEYS.filter((k) => mockModified.has(k));
     notifyMock(normalized);
