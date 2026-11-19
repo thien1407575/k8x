@@ -294,46 +294,7 @@ pub async fn rollout_history(
             .as_deref()
             .and_then(|s| s.parse::<u64>().ok());
         let update_revision_name = doc.status.update_revision.clone();
-        let (list_resource, path) = match kind {
-            RolloutKind::Deployment => (
-                "replicasets",
-                format!(
-                    "/apis/{}/{}/namespaces/{}/replicasets",
-                    target.group,
-                    target.version,
-                    target.namespace.as_deref().unwrap_or_default()
-                ),
-            ),
-            RolloutKind::StatefulSet | RolloutKind::DaemonSet => (
-                "controllerrevisions",
-                format!(
-                    "/apis/{}/{}/namespaces/{}/controllerrevisions",
-                    target.group,
-                    target.version,
-                    target.namespace.as_deref().unwrap_or_default()
-                ),
-            ),
-        };
-        let params = ListParams::default().limit(HISTORY_LIST_LIMIT);
-        let body = fetch_capped(
-            conn.client(),
-            &path,
-            CappedGet::List(&params),
-            None,
-            MAX_HISTORY_LIST_BYTES,
-        )
-        .await
-        .map_err(|e| {
-            map_fetch_error(
-                e,
-                "list",
-                list_resource,
-                target.namespace.as_deref(),
-                MAX_HISTORY_LIST_BYTES,
-                "revision list",
-            )
-        })?;
-        let list: WireHistoryList = serde_json::from_slice(&body).map_err(|_| invalid_response())?;
+        let list = fetch_history_list(conn.client(), target, kind).await?;
         let mut revisions: Vec<RolloutRevision> = Vec::new();
         for item in &list.items {
             // Owned by THIS workload only (uid, never just the selector).
@@ -424,7 +385,7 @@ fn validate_target(target: &ResourceRef) -> Result<RolloutKind, K8xError> {
     })
 }
 
-fn rollout_kind(target: &ResourceRef) -> Option<RolloutKind> {
+pub(crate) fn rollout_kind(target: &ResourceRef) -> Option<RolloutKind> {
     match (
         target.group.as_str(),
         target.version.as_str(),
@@ -455,6 +416,64 @@ async fn get_workload(conn: &ClusterConnection, target: &ResourceRef) -> Result<
             target.namespace.as_deref(),
             MAX_ROLLOUT_GET_BYTES,
             "workload",
+        )
+    })?;
+    serde_json::from_slice(&body).map_err(|_| invalid_response())
+}
+
+/// `(list resource, collection path)` of the owned-history LIST (design §3.1):
+/// Deployment ⇒ ReplicaSets, StatefulSet / DaemonSet ⇒ ControllerRevisions.
+/// Shared with `mutation::undo_reviewed` (CS-22-2).
+pub(crate) fn history_list_path(target: &ResourceRef, kind: RolloutKind) -> (&'static str, String) {
+    let ns = target.namespace.as_deref().unwrap_or_default();
+    match kind {
+        RolloutKind::Deployment => (
+            "replicasets",
+            format!(
+                "/apis/{}/{}/namespaces/{}/replicasets",
+                target.group, target.version, ns
+            ),
+        ),
+        RolloutKind::StatefulSet | RolloutKind::DaemonSet => (
+            "controllerrevisions",
+            format!(
+                "/apis/{}/{}/namespaces/{}/controllerrevisions",
+                target.group, target.version, ns
+            ),
+        ),
+    }
+}
+
+/// ONE capped LIST of the owned history objects (limit [`HISTORY_LIST_LIMIT`],
+/// ≤ [`MAX_HISTORY_LIST_BYTES`]) + narrow decode. No internal timeout — the
+/// caller bounds it (rollout_history's outer budget; undo_reviewed's own).
+/// Shared with `mutation::undo_reviewed` (CS-22-2).
+///
+/// # Errors
+/// Mapped API errors (`"list"`); `response too large`; `invalid response`.
+pub(crate) async fn fetch_history_list(
+    client: &kube::Client,
+    target: &ResourceRef,
+    kind: RolloutKind,
+) -> Result<WireHistoryList, K8xError> {
+    let (list_resource, path) = history_list_path(target, kind);
+    let params = ListParams::default().limit(HISTORY_LIST_LIMIT);
+    let body = fetch_capped(
+        client,
+        &path,
+        CappedGet::List(&params),
+        None,
+        MAX_HISTORY_LIST_BYTES,
+    )
+    .await
+    .map_err(|e| {
+        map_fetch_error(
+            e,
+            "list",
+            list_resource,
+            target.namespace.as_deref(),
+            MAX_HISTORY_LIST_BYTES,
+            "revision list",
         )
     })?;
     serde_json::from_slice(&body).map_err(|_| invalid_response())
@@ -597,11 +616,11 @@ struct WireWorkloadMeta {
 /// Only the two rollout annotations are ever read into a String.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct WireAnnotations {
+pub(crate) struct WireAnnotations {
     #[serde(rename = "deployment.kubernetes.io/revision")]
-    deployment_revision: Option<String>,
+    pub(crate) deployment_revision: Option<String>,
     #[serde(rename = "kubernetes.io/change-cause")]
-    change_cause: Option<String>,
+    pub(crate) change_cause: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -654,42 +673,42 @@ struct WireCondition {
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct WireHistoryList {
-    metadata: WireListMeta,
-    items: Vec<WireHistoryItem>,
+pub(crate) struct WireHistoryList {
+    pub(crate) metadata: WireListMeta,
+    pub(crate) items: Vec<WireHistoryItem>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct WireListMeta {
+pub(crate) struct WireListMeta {
     #[serde(rename = "continue")]
-    continue_token: Option<String>,
+    pub(crate) continue_token: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct WireHistoryItem {
-    metadata: WireItemMeta,
+pub(crate) struct WireHistoryItem {
+    pub(crate) metadata: WireItemMeta,
     /// ControllerRevision top-level `revision` (absent on ReplicaSets).
-    revision: Option<u64>,
+    pub(crate) revision: Option<u64>,
     /// ReplicaSet `spec` (only `template` is read).
-    spec: Value,
+    pub(crate) spec: Value,
     /// ControllerRevision `data` (only `spec.template` is read).
-    data: Option<Value>,
+    pub(crate) data: Option<Value>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct WireItemMeta {
-    name: String,
-    creation_timestamp: Option<String>,
-    annotations: WireAnnotations,
-    owner_references: Vec<WireOwnerRef>,
+pub(crate) struct WireItemMeta {
+    pub(crate) name: String,
+    pub(crate) creation_timestamp: Option<String>,
+    pub(crate) annotations: WireAnnotations,
+    pub(crate) owner_references: Vec<WireOwnerRef>,
 }
 
 /// Only the owner `uid` is read (never name/selector).
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct WireOwnerRef {
-    uid: String,
+pub(crate) struct WireOwnerRef {
+    pub(crate) uid: String,
 }
