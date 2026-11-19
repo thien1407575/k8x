@@ -11,6 +11,7 @@
 //! webview never chooses the program, argv, env, cluster or kubeconfig path.
 
 pub mod detector;
+pub mod integration;
 pub mod kubeconfig_load;
 pub mod osc;
 pub mod pin;

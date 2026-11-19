@@ -26,9 +26,13 @@ use k8x_kube::kubeconfig::overlay::{
 pub use kube::config::{Kubeconfig, KubeconfigError};
 use portable_pty::{Child, ChildKiller, MasterPty, PtySize as RawPtySize, native_pty_system};
 
+use crate::integration::dir::ScriptStore;
+use crate::integration::nonce::{OsRandom, RandomError, RandomSource, generate_nonce};
+use crate::osc::NonceError;
 use crate::pin::{NotAppliedReason, PinMonitor, PinStatus};
 use crate::shell::{PtySize, ShellCommand, base_command, build_command, is_wsl_program};
 use crate::utf8::Utf8Carry;
+use crate::wire::DetectedIntent;
 
 /// Session ids are `t-<n>` (opaque; never reused).
 pub const TERMINAL_SESSION_ID_PREFIX: &str = "t-";
@@ -77,6 +81,73 @@ pub enum SessionEvent {
     Exit {
         code: Option<u32>,
     },
+    /// CS-30: output of a detected navigation command starts (trusted mark).
+    Detected {
+        id: u32,
+        intent: DetectedIntent,
+    },
+    /// CS-30: the detected command finished.
+    CommandFinished {
+        id: u32,
+        exit_code: Option<i32>,
+    },
+}
+
+/// CS-30 (G1 M2): per-session detection options. The nonce is PRIVATE; there
+/// is no `Serialize`/specta, and `Debug` never prints it.
+#[derive(Clone)]
+pub struct DetectOptions {
+    nonce: String,
+}
+
+impl std::fmt::Debug for DetectOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DetectOptions").finish_non_exhaustive()
+    }
+}
+
+impl DetectOptions {
+    /// Fresh nonce from the OS source (G1 M3).
+    ///
+    /// # Errors
+    /// [`RandomError`] — fail closed: the caller opens a plain session.
+    pub fn random() -> Result<Self, RandomError> {
+        Self::from_source(&mut OsRandom)
+    }
+
+    /// Fresh nonce from an injected source (tests).
+    ///
+    /// # Errors
+    /// [`RandomError`] when the source fails.
+    pub fn from_source(source: &mut dyn RandomSource) -> Result<Self, RandomError> {
+        Ok(Self {
+            nonce: generate_nonce(source)?,
+        })
+    }
+
+    /// Accept a caller-supplied nonce (`[A-Za-z0-9]{16,64}`).
+    ///
+    /// # Errors
+    /// [`NonceError`] when it is not valid. FROZEN STUB: always rejects.
+    pub fn from_validated(nonce: &str) -> Result<Self, NonceError> {
+        let _ = nonce;
+        Err(NonceError) // placeholder
+    }
+
+    /// The nonce, crate-private (G1 M2: never public, never serialized).
+    pub(crate) fn nonce(&self) -> &str {
+        &self.nonce
+    }
+}
+
+/// Whether detection is running for an opened session (CS-30, fail closed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetectionState {
+    /// Integration injected AND detector running.
+    Active,
+    /// No integration and no chips (RNG failure, unsupported shell, WSL,
+    /// missing script store, user args conflict).
+    Unavailable,
 }
 
 /// Receives the events of one session (called from session threads).
@@ -168,6 +239,8 @@ impl std::fmt::Debug for Session {
 #[derive(Debug)]
 pub struct SessionManager {
     store: OverlayStore,
+    /// CS-30: private script dir store; `None` ⇒ no shell integration.
+    scripts: Option<ScriptStore>,
     shared: Arc<Shared>,
 }
 
@@ -176,8 +249,53 @@ impl SessionManager {
     pub fn new(store: OverlayStore) -> Self {
         Self {
             store,
+            scripts: None,
             shared: Arc::new(Shared::default()),
         }
+    }
+
+    /// CS-30: manager that can inject shell integration (private script dirs).
+    pub fn with_scripts(store: OverlayStore, scripts: ScriptStore) -> Self {
+        Self {
+            store,
+            scripts: Some(scripts),
+            shared: Arc::new(Shared::default()),
+        }
+    }
+
+    /// CS-30 `open` + integration for local shells + detector on the reader
+    /// thread + output split at `C` (design §3.3, D7, D8, D10). FROZEN STUB:
+    /// placeholder delegates to [`SessionManager::open`] (no detection).
+    ///
+    /// # Errors
+    /// As [`SessionManager::open`]; a nonce that fails re-validation is
+    /// rejected with static text (G1 M2).
+    pub fn open_detected(
+        &self,
+        kc: &Kubeconfig,
+        spec: OpenSpec,
+        detect: DetectOptions,
+        sink: EventSink,
+    ) -> Result<OpenedSession, K8xError> {
+        let _ = (detect.nonce(), &self.scripts);
+        self.open(kc, spec, sink)
+    }
+
+    /// CS-30 fail-closed entry (G1 M3): draw a nonce from `rng`; on RNG failure
+    /// open a PLAIN session (no integration, no detector) and report
+    /// [`DetectionState::Unavailable`]. FROZEN STUB (placeholder: plain open).
+    ///
+    /// # Errors
+    /// As [`SessionManager::open`].
+    pub fn open_with_detection(
+        &self,
+        kc: &Kubeconfig,
+        spec: OpenSpec,
+        rng: &mut dyn RandomSource,
+        sink: EventSink,
+    ) -> Result<(OpenedSession, DetectionState), K8xError> {
+        let _ = rng;
+        Ok((self.open(kc, spec, sink)?, DetectionState::Unavailable))
     }
 
     /// Open one session (design.md §3.2 steps 1–5).
