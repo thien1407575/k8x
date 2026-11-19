@@ -90,6 +90,28 @@ export function actionsFor(target: ResourceRef): MutationKind[] {
   return out;
 }
 
+/** CS-28: impact class of a high-impact cluster-scoped kind (copy + typed-name confirm). */
+export type ClusterImpact = "namespace" | "crd" | "node" | "volume" | "webhook" | "apiService" | "accessControl";
+
+/**
+ * CS-28 stub — actions for a cluster-scoped target (namespace null/""):
+ * `["delete"]` only; `[]` for namespaced targets. Contract:
+ * openspec/changes/cs-28-cluster-scoped-delete/design.md §4.
+ */
+export function clusterActionsFor(_target: ResourceRef): MutationKind[] {
+  return [];
+}
+
+/** CS-28 stub — mirrors the backend protected list (design §4.1). */
+export function isProtectedClusterObject(_target: ResourceRef): boolean {
+  return false;
+}
+
+/** CS-28 stub — impact class from group+resource, `null` for ordinary kinds (design §4.1). */
+export function clusterImpact(_target: ResourceRef): ClusterImpact | null {
+  return null;
+}
+
 /** Force delete is offered for namespaced core v1 pods only (mirrors backend `supports_force_delete`). */
 export function supportsForceDelete(target: ResourceRef): boolean {
   return (

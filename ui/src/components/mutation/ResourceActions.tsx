@@ -27,6 +27,8 @@ export type ResourceActionsProps = {
   clusterId: string;
   target: ResourceRef;
   checkAccess?: typeof mutationAccess;
+  /** CS-28: `"cluster"` = cluster-scoped target (Delete… only). Default `"namespaced"`. */
+  scope?: "namespaced" | "cluster";
   onAction: (kind: MutationKind) => void;
 };
 
