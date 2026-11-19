@@ -124,4 +124,12 @@ e2e lane (`just it "-E 'test(e2e_kind_openapi)'"`), NOT in this slice per dispat
 - [x] Kiri e2e `e2e_kind_openapi_deployment_schema` added (follows `e2e_kind_*` pattern): fetches
   the apps/v1 Deployment schema end-to-end; compiles, SKIPs without `K8X_E2E=1`; execution belongs
   to the e2e lane / merge train (not run in this slice per dispatch).
+- [x] Kiri e2e EXECUTED (e2e lane dispatch, 2026-11-20): `just kubeconfig=<Kiri> it
+  e2e_kind_openapi_deployment_schema` — red at fc6d18b (the implementer-added spec-ref pin assumed
+  the v2 bare-`$ref` shape; real kube-openapi v3 wraps the `spec` `$ref` in `allOf` — converter
+  correct per design §3, no product change). Pin fixed to accept both shapes + reachable-
+  definition assertion (0a050eb [green], openapi_query.rs only; planner suites untouched):
+  1/1 PASS on Kiri, suites 31/31, `just check` exit 0 (1092/1092, 1 pre-existing leaky),
+  `BASE_REF=cff2cb9 just guard` OK (zoneA=0, test-integrity OK). Kubeconfig passed only as the
+  `just` variable; content never read/printed. See evidence/EVD-cs-13-monaco-schema-7.txt.
 - [x] IA-13-2-a ack line recorded above (P1).
