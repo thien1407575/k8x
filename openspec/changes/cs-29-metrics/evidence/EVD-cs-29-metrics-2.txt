@@ -1,0 +1,110 @@
+# EVD-cs-29-metrics-2 — CS-29a slice 29-2: resource_node_usage_list command + nodeUsageList adapter
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-29-metrics · worktree k8x-wt/cs-29
+# Commits: bdedb7d test(ui) [red] · 782b6c9 feat(k8x-app) [green]
+# Rust red baseline was already committed read-only: wire_node_metrics.rs (5283689,
+# red output in EVD-cs-29-metrics-1.txt) and window_f1_guard.rs IA-29-2-a (49767bf,
+# inventory lists resource_node_usage_list before the command exists).
+# Evidence plan (design.md): EVD-cs-29-1..3 (UI screenshots on Kiri) deferred until
+# first demo per DECISIONS #32 — this file records the slice-29-2 test/gate output.
+# `just it` NOT run in this slice (per dispatch: e2e Kiri runs in the dedicated e2e
+# slice / merge train, when no lane is building).
+
+$ pnpm -C ui exec vitest run src/lib/api.metrics.test.ts   # RED (commit bdedb7d, before the wrapper exists)
+ FAIL  src/lib/api.metrics.test.ts > api.nodeUsageList — fixture mode > lists one summary per fixture node with source, allocatable and sample
+TypeError: (0 , nodeUsageList) is not a function
+ FAIL  src/lib/api.metrics.test.ts > api.nodeUsageList — fixture mode > returns deep copies so callers cannot touch the fixture
+TypeError: (0 , nodeUsageList) is not a function
+ FAIL  src/lib/api.metrics.test.ts > api.nodeUsageList — fixture mode > keeps a missing quantity null, never zero (UXR-30 #6)
+TypeError: (0 , nodeUsageList) is not a function
+ FAIL  src/lib/api.metrics.test.ts > api.nodeUsageList — fixture mode > models a cluster without metrics-server as an unavailable state, not an error
+TypeError: (0 , nodeUsageList) is not a function
+ Test Files  1 failed (1)
+      Tests  4 failed | 6 passed (10)   # the 6 CS-17 pod tests stay green
+exit=1
+
+$ CARGO_BUILD_JOBS=2 just gen-types   # after registering the command (commit 782b6c9)
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-29\crates\k8x-app\../../ui/src/lib/bindings.ts
+# git diff --stat: ui/src/lib/bindings.ts | 56 ++++++++++++++++++ (1 file, 56 insertions, 0 deletions)
+# additive only: commands.resourceNodeUsageList + NodeUsageList/NodeUsageSummary
+# (_Serialize/_Deserialize) types. No hand edits.
+# NOTE (environment, not code): the first two gen-types runs failed with
+# "could not find node_metrics in k8x_kube" while `cargo check -p k8x-app`
+# passed. Cause: the shared target dir (CARGO_TARGET_DIR=k8x-wt/.cargo-target)
+# held stale k8x_kube rlibs whose dep-info did not list node_metrics.rs
+# (built by another lane); cargo's freshness check considered them current.
+# Fix: `touch crates/k8x-kube/src/lib.rs` (mtime only, no content change) to
+# dirty the fingerprint; gen-types then rebuilt k8x-kube from this worktree
+# and succeeded. No source workaround, no dependency change.
+
+$ CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-core --test wire_node_metrics --test window_f1_guard --locked   # GREEN
+    Starting 12 tests across 2 binaries
+        PASS [   0.039s] ( 1/12) k8x-core::wire_node_metrics validate_node_usage_args_rejects_blank_and_oversized_cluster_id
+        PASS [   0.129s] ( 2/12) k8x-core::wire_node_metrics validate_node_usage_args_accepts_opaque_cluster_ids
+        PASS [   0.161s] ( 3/12) k8x-core::wire_node_metrics node_usage_list_wire_shape
+        PASS [   0.335s] ( 4/12) k8x-core::window_f1_guard f1_resolve_cluster_is_the_single_resolve_site
+        PASS [   0.335s] ( 5/12) k8x-core::window_f1_guard f1_owner_only_commands_carry_no_cluster_selector
+        PASS [   0.335s] ( 6/12) k8x-core::window_f1_guard f1_terminal_open_never_feeds_client_context_to_the_overlay
+        PASS [   0.335s] ( 7/12) k8x-core::window_f1_guard f1_cluster_connect_binds_in_commit_section_and_respects_shared_clusters
+        PASS [   0.336s] ( 8/12) k8x-core::window_f1_guard f1_windows_mutex_is_a_std_mutex_locked_only_in_sync_window_helpers
+        PASS [   0.336s] ( 9/12) k8x-core::window_f1_guard f1_no_broadcast_emit_outside_settings
+        PASS [   0.336s] (10/12) k8x-core::window_f1_guard f1_command_inventory_is_exact
+        PASS [   0.336s] (11/12) k8x-core::window_f1_guard f1_cluster_disconnect_decides_under_one_lock_then_tears_down_only_if_orphaned
+        PASS [   0.336s] (12/12) k8x-core::window_f1_guard f1_resolved_commands_take_window_and_resolve_before_any_lookup
+     Summary [   0.336s] 12 tests run: 12 passed, 0 skipped
+exit=0
+# IA-29-2-a satisfied: the command takes `window: tauri::WebviewWindow` and
+# calls resolve_cluster( before connected( (same shape as resource_pod_usage_list).
+# window_f1_guard.rs NOT edited by the implementer (read-only).
+
+$ pnpm -C ui exec vitest run src/lib/api.metrics.test.ts   # GREEN (commit 782b6c9)
+ ✓ src/lib/api.metrics.test.ts (10 tests) 31ms
+ Test Files  1 passed (1)
+      Tests  10 passed (10)
+exit=0
+
+$ CARGO_BUILD_JOBS=2 just check   # gen-types + fmt + clippy -D warnings + nextest + deny
+# gen-types: OK (bindings.ts unchanged vs HEAD after the green commit).
+# cargo fmt --all --check: OK
+# cargo clippy --workspace --all-targets --locked -- -D warnings: OK
+# cargo nextest run --workspace --locked:
+     Summary [  29.982s] 1052 tests run: 1052 passed (1 leaky), 0 skipped
+# ("1 leaky" = pre-existing leaky-marked test, unchanged; EVD-1 had the same mark.)
+# cargo deny check: advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ just ui-check   # tsc + eslint + vitest
+# pnpm -C ui exec tsc --noEmit: OK
+# pnpm -C ui lint: OK
+# pnpm -C ui test --run:
+ Test Files  209 passed (209)
+      Tests  1881 passed (1881)
+exit=0
+
+$ BASE_REF=5283689 just guard
+bash scripts/ci/zone-guard.sh 5283689
+zone-guard: branch=ai/cc/cs-29-metrics base=5283689 changed=12 zoneA=0 zoneB=6
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/metrics.rs
+  [B] crates/k8x-core/tests/window_f1_guard.rs
+  [B] crates/k8x-kube/src/metrics.rs
+  [B] crates/k8x-kube/src/node_metrics.rs
+  [B] crates/k8x-kube/tests/node_metrics_net.rs
+bash scripts/ci/test-integrity.sh 5283689
+test-integrity: OK
+exit=0
+# No findings: no manifest-dependency change (design.md: new dependencies NONE),
+# no acceptance-test edit by the implementer (window_f1_guard.rs change is the
+# pre-committed Opus integrity-ack IA-29-2-a at 49767bf, read-only for 29-2).
+
+# Notes / decisions:
+# - Mock contract of nodeUsageList is NOT frozen in design.md (only "mirroring
+#   podUsageList", tasks.md 29-2). metrics/fixtures.ts is a slice-29-3 file, so
+#   the mock branch is self-contained in api.ts: MOCK_METRICS_UNAVAILABLE_CLUSTERS
+#   -> unavailable state (items []); else available with one deep-copied item per
+#   inline fixture entry for the two pinned v1/nodes rows of discovery/fixtures.ts
+#   (node-eu-1a-1, node-eu-1a-2); node-eu-1a-2 memory = null (never 0, UXR-30 #6).
+#   Fake numbers only; pinned by the 4 new tests in api.metrics.test.ts.
+# - Only allowed files touched: crates/k8x-app/src/metrics.rs, crates/k8x-app/src/lib.rs,
+#   ui/src/lib/bindings.ts (just gen-types), ui/src/lib/api.ts, ui/src/lib/api.metrics.test.ts.
+# - `just it` NOT run (dispatch rule 5); no new dependency, no unsafe, no
+#   unwrap/expect/panic added in production paths.
