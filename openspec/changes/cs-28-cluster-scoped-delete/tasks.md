@@ -30,6 +30,7 @@ Tests: `just ui-check` (red now: `mutation.clusterScoped.test.ts`, `ResourceActi
 
 ## 28-4 — Zone C, ~30 min (e2e)
 Run `e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole` on Kiri k3s: `just kubeconfig=C:/Users/tutat/AppData/Local/Kiri/kubeconfig it e2e_kind_mutation_cluster_scoped`. No new files.
+- [x] Ran on Kiri (HEAD c3e305f): e2e PASS 1/1 (3.156s; 1040 skipped), `just check` EXIT 0 (1041/1041), `BASE_REF=3654d02 just guard` OK (test-integrity no findings), bindings.ts zero content diff — see evidence/EVD-cs-28-cluster-scoped-delete-5.txt. No code/test files added or modified; kubeconfig never read (existence check only).
 
 ## 28-5 — Zone A, Opus (docs)
 Allowed: `docs/agent/03-security.md` — one line: cluster-scoped delete requires `ClusterScopeProof` + protected list. Fable 5.2 review.
