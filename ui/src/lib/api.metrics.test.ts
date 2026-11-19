@@ -1,9 +1,11 @@
 /**
  * CS-17 acceptance tests — `podUsage` / `podUsageList` adapters in fixture
  * mode (openspec/changes/cs-17-pod-metrics/design.md §UI adapter).
+ * CS-29-2 adds the `nodeUsageList` describe block at the bottom (same file,
+ * mirroring `podUsageList`; openspec/changes/cs-29-metrics/tasks.md 29-2).
  */
 import { describe, expect, it } from "vitest";
-import { podUsage, podUsageList } from "./api";
+import { nodeUsageList, podUsage, podUsageList } from "./api";
 import { EMPTY_FIGURES, MOCK_METRICS_HINT, MOCK_POD_USAGE } from "./metrics/fixtures";
 
 const AVAILABLE_POD = "checkout-api-6b8d7f5c9-q8f2j";
@@ -80,6 +82,55 @@ describe("api.podUsageList — fixture mode", () => {
       allNamespaces: false,
       labelSelector: null,
     });
+    expect(list).toEqual({
+      source: "metricsServer",
+      state: { state: "unavailable", reason: "metricsApiUnavailable", hint: MOCK_METRICS_HINT },
+      items: [],
+      truncated: false,
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CS-29-2 — nodeUsageList (mirrors podUsageList; fixture mode). The mock
+// fixture nodes are the two pinned `v1/nodes` rows of discovery/fixtures.ts
+// (`node-eu-1a-1`, `node-eu-1a-2`); fake numbers only, no real cluster data.
+// ---------------------------------------------------------------------------
+
+describe("api.nodeUsageList — fixture mode", () => {
+  it("lists one summary per fixture node with source, allocatable and sample", async () => {
+    const list = await nodeUsageList("kind-k8x-test");
+    expect(list.source).toBe("metricsServer");
+    expect(list.state).toEqual({ state: "available" });
+    expect(list.truncated).toBe(false);
+    expect(list.items.map((i) => i.name)).toEqual(["node-eu-1a-1", "node-eu-1a-2"]);
+    expect(list.items[0]).toEqual({
+      name: "node-eu-1a-1",
+      usage: { cpuMillis: 1500, memoryBytes: 2147483648 },
+      allocatable: { cpuMillis: 2000, memoryBytes: 8589934592 },
+      pctOfAllocatable: { cpu: 75, memory: 25 },
+      sample: { state: "available", timestamp: "2026-11-12T09:59:48Z", windowSecs: 20, ageSecs: 10 },
+    });
+  });
+
+  it("returns deep copies so callers cannot touch the fixture", async () => {
+    const a = await nodeUsageList("kind-k8x-test");
+    a.items[0].usage.cpuMillis = 999_999;
+    const b = await nodeUsageList("kind-k8x-test");
+    expect(b.items[0].usage.cpuMillis).toBe(1500);
+  });
+
+  it("keeps a missing quantity null, never zero (UXR-30 #6)", async () => {
+    const list = await nodeUsageList("kind-k8x-test");
+    const second = list.items[1];
+    expect(second.usage.cpuMillis).toBe(300);
+    expect(second.usage.memoryBytes).toBeNull();
+    expect(second.pctOfAllocatable).toEqual({ cpu: 15, memory: null });
+    expect(second.allocatable.memoryBytes).toBe(8589934592);
+  });
+
+  it("models a cluster without metrics-server as an unavailable state, not an error", async () => {
+    const list = await nodeUsageList("prod-eu-west");
     expect(list).toEqual({
       source: "metricsServer",
       state: { state: "unavailable", reason: "metricsApiUnavailable", hint: MOCK_METRICS_HINT },
