@@ -1,8 +1,10 @@
 /**
- * Titlebar breadcrumb `cluster ▸ namespace ▸ kind ▸ name` (CS-16b,
- * ui-shell §2.2 titlebar, §5.1 UXR-27). Model: `breadcrumbOf` (lib/commands/
+ * Titlebar breadcrumb `namespace ▸ kind ▸ name` (CS-16b, ui-shell §2.2
+ * titlebar, §5.1 UXR-27; CS-27 R-27-b: the cluster appears once, as the
+ * ClusterBanner button — never a crumb). Model: `breadcrumbOf` (lib/commands/
  * breadcrumb.ts). Frozen contract: openspec/changes/cs-16b-resource-goto/
- * design.md §Breadcrumb; tests `Breadcrumb.test.tsx`, `App.goto.test.tsx`.
+ * design.md §Breadcrumb, amended by cs-27-ns-sticky-breadcrumb design.md;
+ * tests `Breadcrumb.test.tsx`, `App.goto.test.tsx`.
  *
  * DOM contract:
  * - `crumbs.length === 0` → renders nothing (`null`).
