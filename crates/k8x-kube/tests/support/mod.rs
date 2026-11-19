@@ -211,6 +211,9 @@ pub fn conn_for(port: u16) -> ClusterConnection {
     let uri = format!("http://127.0.0.1:{port}").parse().expect("valid uri");
     let mut config = kube::Config::new(uri);
     config.default_namespace = "team-a".to_owned();
+    // Match production (auth/mod.rs): no hidden client retry, so fake-server
+    // seq routes and always-429 routes are seen exactly once (IA-22-3-a).
+    config.default_retry = false;
     let client = kube::Client::try_from(config).expect("client");
     ClusterConnection::from_client(client, "table-test")
 }

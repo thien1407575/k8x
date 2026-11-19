@@ -140,8 +140,10 @@ fn seq(key: &'static str, replies: Vec<Reply>) -> Vec<(&'static str, Reply)> {
 }
 
 fn drain_fake(pods: Vec<Value>, extra: Vec<(&'static str, Reply)>) -> Fake {
-    let mut routes = extra;
-    routes.extend([
+    // IA-22-3-a: a default only fills keys the test did not script, so a
+    // scripted reply (or sequence) is what BOTH the dry-run and the real
+    // eviction see — the last scripted reply repeats (support::fake_api).
+    let defaults = [
         ("GET /api/v1/nodes/n1", json_reply("200 OK", &node_object(false))),
         ("PATCH /api/v1/nodes/n1", json_reply("200 OK", &node_object(true))),
         ("GET /api/v1/pods", pod_list(pods)),
@@ -149,7 +151,13 @@ fn drain_fake(pods: Vec<Value>, extra: Vec<(&'static str, Reply)>) -> Fake {
         ("POST /api/v1/namespaces/shop/pods/web-1/eviction", created()),
         ("POST /api/v1/namespaces/shop/pods/cache-0/eviction", created()),
         ("POST /api/v1/namespaces/shop/pods/bare/eviction", created()),
-    ]);
+    ];
+    let mut routes = extra;
+    for (key, reply) in defaults {
+        if !routes.iter().any(|(k, _)| *k == key) {
+            routes.push((key, reply));
+        }
+    }
     fake_api(routes)
 }
 
