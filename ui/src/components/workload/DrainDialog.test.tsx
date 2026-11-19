@@ -364,7 +364,8 @@ describe("DrainDialog — progress (ui-ux §5.5)", () => {
     expect(sentence.textContent).toBe(drainSummaryText(summary));
     expect(sentence.textContent).toBe("Drain cancelled: 1 evicted, 3 not evicted. Node stays cordoned.");
     expect(sentence.getAttribute("role")).toBe("status");
-    expect(document.activeElement).toBe(sentence);
+    // Focus is set by the [phase] passive effect — waitFor avoids racing it under load.
+    await waitFor(() => expect(document.activeElement).toBe(sentence));
     expect(screen.getByTestId("drain-note").textContent).toBe(
       "You cancelled. No further pods were evicted. The node is still cordoned; uncordon it if you do not plan to continue.",
     );
@@ -383,7 +384,8 @@ describe("DrainDialog — progress (ui-ux §5.5)", () => {
     expect(alert.textContent).toContain("The drain may have started. Check the node before trying again.");
     expect(screen.getByTestId("drain-review")).toBeTruthy();
     expect(screen.getByTestId("drain-close")).toBeTruthy();
-    expect(document.activeElement).toBe(alert);
+    // Focus is set by the [phase] passive effect — waitFor avoids racing it under load.
+    await waitFor(() => expect(document.activeElement).toBe(alert));
   });
 });
 
@@ -463,7 +465,8 @@ describe("DrainDialog — errors and closing (ui-ux §5.7/§5.8/§6)", () => {
     const alert = screen.getByTestId("drain-error");
     expect(alert.getAttribute("role")).toBe("alert");
     expect(alert.textContent).toContain("forbidden — needs patch nodes");
-    expect(document.activeElement).toBe(alert);
+    // Focus is set by the [phase] passive effect — waitFor avoids racing it under load.
+    await waitFor(() => expect(document.activeElement).toBe(alert));
     expect(execute).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("drain-review"));
     await waitFor(() => expect(confirmBtn().disabled).toBe(false));
