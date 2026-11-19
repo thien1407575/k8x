@@ -123,6 +123,22 @@ Allowed files:
 - `ui/src/lib/bindings.ts` — NOT edited by hand.
 Verification: `pnpm -C ui exec vitest run src/lib/workload src/components/workload` · `just ui-check` · `just guard`.
 
+> **22-4 status (2026-11-19, commits b2ca267 [red] + 3916910 [green]):** in-allowlist work COMPLETE —
+> workload.ts adapter (§4.1, except executeDrain = 22-5) acceptance 10/10 green (B5 resolved);
+> RolloutPanel/UndoDialog/NodeActions+CordonDialog implementer tests 25/25 green (red baseline 24 fail /
+> 1 green-by-design); MutationDialog additive `ops` prop + ResourceTable additive `sidePanel` prop
+> (absent ⇒ unchanged render; CS-12 suites untouched-green). `just ui-check` EXIT=0: tsc/eslint clean,
+> vitest 213 files / 1912/1912. `BASE_REF=73f3075 just guard` exit 1 only from pre-existing B3 (CS-25
+> dead_code, acked IA-22-2-a); slice-only guard vs 5c8c2ac: changed=9 zoneA=0 zoneB=0, test-integrity OK.
+> **B7 (NEW, planner-owned):** the gate-opening `test(cs-22): evolve registry [red]` commit (design §4.2,
+> checkbox above) was never made — merged READ-ONLY pins (registry.test.ts exact mutating 7-id list L45–53,
+> exact agent-forbidden 11-id list L188–200, openSettings length-3 L208; registry.sidebar.test.ts
+> toggleSideBar length-2 L19; newWindow.test.ts newWindow length-1 L32–33) redden on any append, and
+> `CommandId` blocks App handlers until the ids exist. registry.ts + App.tsx wiring therefore NOT done
+> (no in-allowlist workaround; evolving merged tests is planner-owned). Remaining: evolve [red] → append
+> 4 D12 commands LAST → App handlers/modal wiring → design-review web demo. Evidence:
+> `evidence/EVD-cs-22-workload-ops-4.txt`. DoD left unticked until B7 resolved.
+
 ## 22-5 — UI: DrainDialog (Zone C) — after 22-3 and the design gate
 Allowed files: `ui/src/components/workload/DrainDialog.tsx` (+ test), `ui/src/lib/workload/workload.ts`
 (`executeDrain` with the `Channel`, replace hand-written wire types by generated ones), `ui/src/App.tsx` wiring only.
