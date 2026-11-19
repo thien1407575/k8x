@@ -28,7 +28,7 @@ The system SHALL treat an object as cluster-scoped only when the window's API di
 - **THEN** it is refused naming `namespace` and no request is sent
 
 ### Requirement: High-impact delete confirmation
-Deleting a Namespace, CustomResourceDefinition, Node, PersistentVolume, webhook configuration, APIService, ClusterRole or ClusterRoleBinding SHALL show an impact warning for that kind in the confirmation. The confirmation SHALL name the kube context, kind and name and SHALL require typing the confirmation text (design Q2).
+Deleting a Namespace, CustomResourceDefinition, Node, PersistentVolume, webhook configuration, APIService, ClusterRole or ClusterRoleBinding SHALL show an impact warning for that kind in the confirmation. The confirmation SHALL name the kube context, kind and name and SHALL require typing `delete`, the same confirmation text as every delete (DECISIONS #40, Q2 ruling).
 
 #### Scenario: Delete a namespace
 - **WHEN** the user deletes the Namespace scratch and confirms

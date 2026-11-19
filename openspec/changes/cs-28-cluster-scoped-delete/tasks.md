@@ -5,7 +5,7 @@
 ## Before any code
 - [x] Q2/Q3 ruled by the maintainer 2026-11-19; Q1/Q4-Q6 per design §6 recommendations.
 - [x] Maintainer approved `mockup.html` 2026-11-19 ("approve mockup"); 28-3 dialog tests may now be written.
-- [ ] `ui-ux.md` approved (dialog variants) before 28-3 starts (design gate).
+- [x] `ui-ux.md` dialog variants approved via the mockup (2026-11-19).
 
 ## 28-1a — Zone B, ~30 min (pure functions)
 Allowed: `crates/k8x-kube/src/mutation.rs` (`protected_cluster_object`, `ClusterScopeProof::verify`; private helpers in the file only).

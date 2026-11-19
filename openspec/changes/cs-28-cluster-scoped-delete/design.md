@@ -66,6 +66,6 @@ Input trust: `ResourceRef` from UI = untrusted (re-validated, proven); discovery
 Q1 protected list + no override; Q2 RULED 2026-11-19: high-impact kinds keep typed `delete` (no typed name; #40 unchanged), warning block only; Q3 RULED 2026-11-19: deleting the window's pinned namespace resets it to All namespaces with a one-line notice; Q4 palette stays closed; Q5 namespace content counts (follow-up); Q6 discovery staleness fail-closed.
 
 ## 7. Evidence plan
-- EVD-cs-28-1: screenshot of the Namespace delete dialog (warning + typed name) on the Kiri fixture.
+- EVD-cs-28-1: screenshot of the Namespace delete dialog (warning + typed `delete`) on the Kiri fixture.
 - EVD-cs-28-2: screenshot of a protected-namespace disabled Delete….
 - EVD-cs-28-3: e2e output (`e2e_kind_mutation_cluster_scoped_*`). Deferred until first demo (DECISIONS #32).
