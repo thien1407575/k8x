@@ -64,6 +64,13 @@ Contract notes (what the tests pin; implement to these):
 9. **`registry.top.test.ts` is a NEW file** (the allowed list says "registry file + its test"; existing registry tests must stay untouched). Insert position (after `view.showResource`) is dictated by the pins in `newWindow.test.ts`, `registry.sidebar.test.ts` and `registry.test.ts` (tail order).
 10. Commit trailers carry `AI-Assisted: claude-code/claude-sonnet-5-5` (00-rules) in addition to the requested `Co-Authored-By`.
 
+### Opus rulings on planner OQs (headless tick 9342911f, 2026-11-19; provisional, maintainer batch)
+- OQ1: accepted — DoD line "IA-29-a recorded" ticks as "n/a — no assertion changed"; 29-5 updates the stale PodsTable.tsx doc comments.
+- OQ2 **IA-29-b (Opus ack)**: 29-5 may edit `registry.test.ts` and `registry.goto.test.ts` ONLY to insert `"view.topNodes", "view.topPods"` after `"workbench.toggleTerminal"` and before `"resource.shell"` in the agent-forbidden lists; no other assertion changes.
+- OQ3: no App-level test now; App wiring is checked by ui-check + G2 review (logged as G2 checklist item, not a blocker).
+- OQ4/OQ5/OQ7/OQ8/OQ9: accepted as frozen in the tests (design.md is reconciled at G2, not edited now).
+- OQ6: the single table-driven copy (`metrics unavailable: <reasonLabel> — <hint>`, shared "no sample" text) wins over the ui-ux examples; a node-specific copy is a follow-up, not in scope.
+
 Not allowed: `docs/vi/*`, Zone A (`zones.toml`), any file not listed.
 
 ## Work
