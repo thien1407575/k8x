@@ -10,6 +10,7 @@
 ## 28-1a — Zone B, ~30 min (pure functions)
 Allowed: `crates/k8x-kube/src/mutation.rs` (`protected_cluster_object`, `ClusterScopeProof::verify`; private helpers in the file only).
 Tests: `cargo nextest run -p k8x-kube --test mutation_cluster_scoped protected_list proof_`
+- [x] Implemented (ada8b3d): 3/3 slice tests green, CS-12 `--test mutation` 27/27 green, `BASE_REF=3654d02 just guard` OK. `just check` NOT green at this slice for reasons outside 28-1a scope (pre-existing fmt defect in the READ-ONLY acceptance test at base 3654d02 + 28-1b red stubs) — see evidence/EVD-cs-28-cluster-scoped-delete-1.txt.
 
 ## 28-1b — Zone B, ~60 min (network path)
 Allowed: `crates/k8x-kube/src/mutation.rs` (`mutation_access_cluster_scoped`, `prepare_cluster_scoped`; reuse CS-12 private helpers, do not refactor them).
