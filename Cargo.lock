@@ -2145,6 +2145,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "k8x-intent"
+version = "0.1.0"
+
+[[package]]
 name = "k8x-kube"
 version = "0.1.0"
 dependencies = [
@@ -2194,6 +2198,7 @@ version = "0.1.0"
 dependencies = [
  "k8s-openapi",
  "k8x-core",
+ "k8x-intent",
  "k8x-kube",
  "kube",
  "portable-pty",
