@@ -346,9 +346,19 @@ pub const PROTECTED_NAMESPACES: [&str; 4] = ["default", "kube-system", "kube-pub
 /// Is `target` on the protected list (CS-28 design D4)? Pure; ignores
 /// `target.namespace` and the version, matches group + resource + name.
 #[must_use]
-pub fn protected_cluster_object(_target: &ResourceRef) -> bool {
-    // CS-28 [red] stub — implemented in slice 28-1a.
-    false
+pub fn protected_cluster_object(target: &ResourceRef) -> bool {
+    // Core-group namespaces only: a lookalike group/resource is not protected.
+    if target.group.is_empty()
+        && target.resource == "namespaces"
+        && PROTECTED_NAMESPACES.contains(&target.name.as_str())
+    {
+        return true;
+    }
+    // System RBAC: exact group + resource, `cluster-admin` or `system:*`
+    // (version ignored; `cluster-admins` / `systemx:` are NOT protected).
+    target.group == "rbac.authorization.k8s.io"
+        && matches!(target.resource.as_str(), "clusterroles" | "clusterrolebindings")
+        && (target.name == "cluster-admin" || target.name.starts_with("system:"))
 }
 
 /// Proof that a target is a cluster-scoped, deletable, unprotected object:
@@ -371,9 +381,47 @@ impl ClusterScopeProof {
     ///
     /// # Errors
     /// [`K8xError::IpcValidation`] as above.
-    pub fn verify(_discovery: &ClusterDiscovery, _target: &ResourceRef) -> Result<Self, K8xError> {
-        // CS-28 [red] stub — implemented in slice 28-1a.
-        Err(K8xError::IpcValidation("cs-28 stub: not implemented".to_owned()))
+    pub fn verify(discovery: &ClusterDiscovery, target: &ResourceRef) -> Result<Self, K8xError> {
+        // Pure, zero requests. Fail closed at the first unmet condition; the
+        // error names the offending field (design D1). Untrusted input is never
+        // echoed — every message below is static.
+        target.validate()?;
+        if target.namespace.is_some() {
+            return Err(K8xError::IpcValidation(
+                "`namespace` must be absent for a cluster-scoped delete — use the namespaced delete path"
+                    .to_owned(),
+            ));
+        }
+        // The exact (group, version, resource) must be present in discovery.
+        let Some(info) = discovery.resources.iter().find(|r| {
+            r.group == target.group && r.version == target.version && r.resource == target.resource
+        }) else {
+            return Err(scope_resource_unknown());
+        };
+        // A stale (unavailable aggregated) group/version is not trusted (Q6).
+        if discovery.stale_group_versions.contains(&target.api_version()) {
+            return Err(scope_resource_unknown());
+        }
+        // A namespaced kind with a missing namespace is NOT cluster-scoped:
+        // refuse it as `namespace`, never turn it into a cluster-wide request.
+        if info.namespaced {
+            return Err(K8xError::IpcValidation(
+                "`namespace` is required — this resource is namespaced, not cluster-scoped".to_owned(),
+            ));
+        }
+        if !info.verbs.iter().any(|v| v == "delete") {
+            return Err(K8xError::IpcValidation(
+                "`action` delete is not offered by the API for this resource".to_owned(),
+            ));
+        }
+        if protected_cluster_object(target) {
+            return Err(K8xError::IpcValidation(
+                "`name` is a protected system object — k8x does not delete it".to_owned(),
+            ));
+        }
+        Ok(Self {
+            target: target.clone(),
+        })
     }
 
     /// The verified target.
@@ -1308,6 +1356,15 @@ fn get_fetch_error(err: FetchError, target: &ResourceRef) -> K8xError {
 fn namespace_required() -> K8xError {
     K8xError::IpcValidation(
         "`namespace` is required for every mutation action — cluster-scoped objects are not supported"
+            .to_owned(),
+    )
+}
+
+/// ONE static message for a scope proof whose GVR is unknown to discovery or
+/// served by a stale group/version (CS-28 design D1/Q6 — fail closed).
+fn scope_resource_unknown() -> K8xError {
+    K8xError::IpcValidation(
+        "`resource` is unknown to cluster discovery or its group/version is stale — refresh discovery and retry"
             .to_owned(),
     )
 }
