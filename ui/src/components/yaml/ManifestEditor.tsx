@@ -33,6 +33,7 @@ import {
   type ManifestView,
   type ResourceRef,
 } from "../../lib/manifest/manifest";
+import type { SchemaCache } from "../../lib/schema/schemaCache";
 import { ConfirmPanel } from "./ConfirmPanel";
 import { ManifestConflicts } from "./ManifestConflicts";
 import { ManifestDiff } from "./ManifestDiff";
@@ -58,6 +59,13 @@ export type ManifestEditorProps = {
   onDirtyChange?: (dirty: boolean) => void;
   /** The locked tab's "Close tab" action (§4.15). */
   onClose?: () => void;
+  /**
+   * CS-13-6 (frozen, body lands in 13-6): shared kind-schema cache. Absent ⇒
+   * no schema request and no chip (existing tests stay IPC-free). Present ⇒
+   * `get(clusterId, gvr)` runs in parallel with the manifest load, never for
+   * core `secrets` and never while `locked`.
+   */
+  schemaCache?: SchemaCache;
 };
 
 /** The forced-apply warning — above the diff AND repeated in the Apply confirm (§4.10b). */
