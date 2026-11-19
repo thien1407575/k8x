@@ -5,8 +5,7 @@
  * `"*"` (all namespaces) is a valid value. Cluster-scoped list tabs and
  * non-list tabs (inspector, logs, terminal, settings, ...) never change it.
  * Pure: no React, no IPC.
- *
- * STUB — the implementer replaces the body (see openspec/changes/cs-27-ns-sticky-breadcrumb/design.md).
+ * openspec/changes/cs-27-ns-sticky-breadcrumb/design.md §Interfaces.
  */
 import type { ShellState } from "./shellStore";
 
@@ -21,8 +20,15 @@ export function stickyNamespace(
   windowClusterId: string | null,
   isNamespaced: (gvr: string) => boolean,
 ): string | null {
-  void state;
-  void windowClusterId;
-  void isNamespaced;
+  if (windowClusterId === null) return null;
+  // Recency is least-recent first: walk it backwards and take the FIRST
+  // candidate — the most recently focused namespaced list tab of the bound
+  // cluster, whatever zone it lives in. Non-candidates never stop the walk.
+  for (let i = state.recency.length - 1; i >= 0; i -= 1) {
+    const activity = state.activities[state.recency[i]];
+    if (activity === undefined || activity.clusterId !== windowClusterId) continue;
+    if (activity.kind === "workloads") return activity.namespace;
+    if (activity.kind === "resources" && isNamespaced(activity.target)) return activity.namespace;
+  }
   return null;
 }

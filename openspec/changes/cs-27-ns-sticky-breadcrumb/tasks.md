@@ -29,11 +29,22 @@ Reason for every item: "R-27-b ruling (maintainer report 2026-11-19)"; only the 
 
 ## Work (one slice)
 
-- [ ] 1. `stickyNamespace` body (design.md §Interfaces); `just ui-check` for `stickyNamespace.test.ts` green.
-- [ ] 2. `ClusterBanner`: button variant (`onChange`); `ClusterBanner.test.tsx` green.
-- [ ] 3. `breadcrumbOf` without the cluster crumb, `CrumbLevel` without `"cluster"`, doc comments (`breadcrumb.ts`, `Breadcrumb.tsx`); `breadcrumb.test.ts`, `Breadcrumb.test.tsx` green.
+- [x] 1. `stickyNamespace` body (design.md §Interfaces); `just ui-check` for `stickyNamespace.test.ts` green.
+- [x] 2. `ClusterBanner`: button variant (`onChange`); `ClusterBanner.test.tsx` green.
+- [x] 3. `breadcrumbOf` without the cluster crumb, `CrumbLevel` without `"cluster"`, doc comments (`breadcrumb.ts`, `Breadcrumb.tsx`); `breadcrumb.test.ts`, `Breadcrumb.test.tsx` green.
 - [ ] 4. `App.tsx` wiring (design.md §App wiring 1-4); `App.stickyns.test.tsx`, `App.goto.test.tsx` green.
 - [ ] 5. Full `just ui-check` green (tsc + eslint + vitest), no other test touched.
+
+> Implementer note (2026-11-19, opencode/qwen4-max-preview): wiring 1-4 IS implemented;
+> `App.goto.test.tsx` fully green; 20/22 red tests fixed, 0 regressions (full vitest
+> 1813 passed / 2 failed; tsc + eslint clean; `BASE_REF=42b2f0e just guard` OK).
+> BLOCKED on 2 `App.stickyns.test.tsx` assertions that conflict with the frozen design /
+> Allowed files: line 164 (one deployments tab — the `:ns` switch opens a NEW tab per
+> frozen CS-16b semantics, so the helper's first click leaves a `checkout` tab) and
+> line 204 (`getAllByText` in titlebar = 1 — the ContextPicker `<option>` also matches;
+> `ContextPicker.tsx` not allowed). Analysis + real outputs:
+> `evidence/EVD-cs-27-ns-sticky-breadcrumb-1.txt` §5. Architect ruling needed; no test
+> edited, no workaround applied.
 
 ## Checks
 
