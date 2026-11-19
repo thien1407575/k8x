@@ -28,7 +28,10 @@ fn config_changed_carries_touched_keys_and_the_full_snapshot() {
                     "tableDensity": "compact",
                     "confirmTypedDelete": true,
                     "windowOnClusterSwitch": "newWindow",
-                    "workbenchGroupColors": {}
+                    "workbenchGroupColors": {},
+                    "workbenchSideBarPinned": true,
+                    "workbenchPanelPinned": true,
+                    "workbenchAuxBarPinned": true
                 },
                 "modified": [],
                 "warnings": [],

@@ -1,5 +1,6 @@
 //! CS-07-0 acceptance tests — typed settings store (Zone A).
-//! CS-26-0 (`workbench.groupColors`) tests are at the end (prefix `cs26_`).
+//! CS-26-0 (`workbench.groupColors`) tests are at the end (prefix `cs26_`);
+//! CS-26-0b (three panel-pin booleans) follow them (prefix `cs26b_`).
 //!
 //! Frozen interface: `openspec/changes/cs-07-settings/design.md` §3.1.
 //! Planner-owned — READ-ONLY for the implementer.
@@ -84,6 +85,20 @@ fn names_in(dir: &Path) -> Vec<String> {
     v
 }
 
+/// Wire form of a patch that sets every key (8 after CS-26-0b).
+fn all_some_patch_wire() -> Value {
+    json!({
+        "workbenchTheme": "auto",
+        "tableDensity": "compact",
+        "confirmTypedDelete": false,
+        "windowOnClusterSwitch": "keepTabs",
+        "workbenchGroupColors": { "network": "#00ff00" },
+        "workbenchSideBarPinned": false,
+        "workbenchPanelPinned": false,
+        "workbenchAuxBarPinned": false
+    })
+}
+
 fn dark() -> SettingsPatch {
     SettingsPatch {
         workbench_theme: Some(ThemePreference::K8xDark),
@@ -146,7 +161,10 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
                 "tableDensity": "compact",
                 "confirmTypedDelete": true,
                 "windowOnClusterSwitch": "newWindow",
-                "workbenchGroupColors": {}
+                "workbenchGroupColors": {},
+                "workbenchSideBarPinned": true,
+                "workbenchPanelPinned": true,
+                "workbenchAuxBarPinned": true
             },
             "modified": ["confirm.typedDelete"],
             "warnings": [
@@ -164,7 +182,10 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
             "table.density",
             "confirm.typedDelete",
             "window.onClusterSwitch",
-            "workbench.groupColors"
+            "workbench.groupColors",
+            "workbench.sideBar.pinned",
+            "workbench.panel.pinned",
+            "workbench.auxBar.pinned"
         ]
     );
     assert_eq!(SettingKey::parse("table.density"), Some(SettingKey::TableDensity));
@@ -193,13 +214,9 @@ fn patch_rejects_unknown_fields_and_bad_values() {
             "{bad}"
         );
     }
-    let all = SettingsPatch {
-        workbench_theme: Some(ThemePreference::Auto),
-        table_density: Some(Density::Compact),
-        confirm_typed_delete: Some(false),
-        window_on_cluster_switch: Some(ClusterSwitchPolicy::KeepTabs),
-        workbench_group_colors: Some(GroupColors::default()),
-    };
+    // Built from the wire form so the literal does not depend on how many
+    // fields the struct has (26-0b grows it 5 -> 8).
+    let all: SettingsPatch = serde_json::from_value(all_some_patch_wire()).expect("all-Some patch");
     assert_eq!(all.keys(), SettingKey::ALL.to_vec());
 }
 
@@ -363,7 +380,7 @@ fn unknown_and_nested_keys_are_ignored_with_a_warning() {
 #[test]
 fn invalid_values_fall_back_to_defaults_with_a_warning() {
     let snap = parse_settings(
-        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7 }"#,
+        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7, "workbench.sideBar.pinned": "yes", "workbench.panel.pinned": 1, "workbench.auxBar.pinned": "false" }"#,
     );
     assert_eq!(
         snap.values,
@@ -1356,7 +1373,7 @@ fn cs26_patch_accepts_group_colors_and_rejects_bad_ones() {
         SettingKey::parse("workbench.groupColors"),
         Some(SettingKey::WorkbenchGroupColors)
     );
-    assert_eq!(SettingKey::ALL.last(), Some(&SettingKey::WorkbenchGroupColors));
+    assert_eq!(SettingKey::ALL.get(4), Some(&SettingKey::WorkbenchGroupColors));
 }
 
 #[test]
@@ -1532,4 +1549,335 @@ fn cs26_group_colors_write_keeps_an_invalid_untouched_entry_and_refuses_newer_fi
         .expect_err("newer version is read-only");
     assert!(matches!(err, ConfigError::NewerVersion { .. }), "{err:?}");
     assert_eq!(fs::read_to_string(store2.path()).expect("read"), text);
+}
+
+// ---------------------------------------------------------------- CS-26-0b
+// openspec/changes/cs-26-kind-colors/design.md R-26-9 (Zone A): three strict
+// boolean panel-pin settings, default `true`. Written against the wire/JSON
+// form so the file compiles before the new fields exist (red at runtime).
+// Implementer note: `SettingsPatch` AND the private `SettingsPatchWire` twin
+// must both gain the 3 fields.
+
+/// (patch/`Settings` wire field, setting key) of each 26-0b setting.
+const PIN_FIELDS: [(&str, &str); 3] = [
+    ("workbenchSideBarPinned", "workbench.sideBar.pinned"),
+    ("workbenchPanelPinned", "workbench.panel.pinned"),
+    ("workbenchAuxBarPinned", "workbench.auxBar.pinned"),
+];
+
+/// Exact camelCase key set of `SettingsPatch` / `Settings` after 26-0b.
+const PATCH_WIRE_KEYS: [&str; 8] = [
+    "confirmTypedDelete",
+    "tableDensity",
+    "windowOnClusterSwitch",
+    "workbenchAuxBarPinned",
+    "workbenchGroupColors",
+    "workbenchPanelPinned",
+    "workbenchSideBarPinned",
+    "workbenchTheme",
+];
+
+fn sorted_keys(v: &Value) -> Vec<String> {
+    let mut k: Vec<String> = v
+        .as_object()
+        .expect("test-only: object")
+        .keys()
+        .cloned()
+        .collect();
+    k.sort();
+    k
+}
+
+#[test]
+fn cs26b_key_set_grows_to_eight_with_pins_defaulting_true() {
+    assert_eq!(SettingKey::ALL.len(), 8);
+    let tail: Vec<&str> = SettingKey::ALL.iter().skip(5).map(|k| k.as_str()).collect();
+    assert_eq!(
+        tail,
+        [
+            "workbench.sideBar.pinned",
+            "workbench.panel.pinned",
+            "workbench.auxBar.pinned"
+        ]
+    );
+    for (_, key) in PIN_FIELDS {
+        let parsed = SettingKey::parse(key).unwrap_or_else(|| panic!("{key} must parse"));
+        assert_eq!(parsed.as_str(), key);
+    }
+    let wire = serde_json::to_value(Settings::default()).expect("test-only");
+    assert_eq!(sorted_keys(&wire), PATCH_WIRE_KEYS);
+    for (field, _) in PIN_FIELDS {
+        assert_eq!(wire[field], json!(true), "{field} defaults to true (OQ-26-19)");
+    }
+    let snap = serde_json::to_value(SettingsSnapshot::defaults()).expect("test-only");
+    assert_eq!(snap["modified"], json!([]));
+}
+
+#[test]
+fn cs26b_patch_accepts_bool_and_rejects_bad_values() {
+    for (field, key) in PIN_FIELDS {
+        for b in [true, false] {
+            let p: SettingsPatch =
+                serde_json::from_value(json!({ field: b })).unwrap_or_else(|e| panic!("{field}: {e}"));
+            let keys: Vec<&str> = p.keys().iter().map(|k| k.as_str()).collect();
+            assert_eq!(keys, [key], "{field}");
+            assert_eq!(serde_json::to_value(p).expect("test-only")[field], json!(b));
+        }
+        for bad in [
+            json!("true"),
+            json!("false"),
+            json!(0),
+            json!(1),
+            json!([true]),
+            json!({ "pinned": true }),
+        ] {
+            let patch = json!({ field: bad });
+            assert!(
+                serde_json::from_value::<SettingsPatch>(patch.clone()).is_err(),
+                "{patch}"
+            );
+        }
+        // The dotted setting name and lookalikes are not patch fields.
+        for name in [key, "workbenchSidebarPinned", "workbenchSideBarPinned2"] {
+            assert!(
+                serde_json::from_value::<SettingsPatch>(json!({ name: true })).is_err(),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cs26b_every_patch_field_rejects_wrong_types_and_unknown_siblings() {
+    // Each of the 8 fields: a wrong-typed value is rejected, and so is an
+    // unknown field next to valid ones (Fable 26-0 Low-1: patch/wire drift).
+    let wrong: [(&str, Value); 8] = [
+        ("workbenchTheme", json!(1)),
+        ("tableDensity", json!(true)),
+        ("confirmTypedDelete", json!("yes")),
+        ("windowOnClusterSwitch", json!([])),
+        ("workbenchGroupColors", json!(false)),
+        ("workbenchSideBarPinned", json!("yes")),
+        ("workbenchPanelPinned", json!(2)),
+        ("workbenchAuxBarPinned", json!({})),
+    ];
+    let valid = all_some_patch_wire();
+    assert!(serde_json::from_value::<SettingsPatch>(valid.clone()).is_ok());
+    for (field, bad) in wrong {
+        let mut p = valid.clone();
+        p[field] = bad;
+        assert!(serde_json::from_value::<SettingsPatch>(p.clone()).is_err(), "{p}");
+    }
+    let mut q = valid;
+    q["extraField"] = json!(true);
+    assert!(serde_json::from_value::<SettingsPatch>(q.clone()).is_err(), "{q}");
+}
+
+#[test]
+fn cs26b_all_some_patch_round_trips_with_the_exact_key_set() {
+    let patch: SettingsPatch =
+        serde_json::from_value(all_some_patch_wire()).expect("all-Some patch is valid");
+    assert_eq!(patch.keys(), SettingKey::ALL.to_vec());
+    let wire = serde_json::to_value(patch).expect("test-only");
+    assert_eq!(sorted_keys(&wire), PATCH_WIRE_KEYS, "serialized key set");
+    assert_eq!(
+        wire,
+        all_some_patch_wire(),
+        "serialize is the inverse of deserialize"
+    );
+    let back: SettingsPatch = serde_json::from_value(wire).expect("round trip");
+    assert_eq!(back, patch);
+}
+
+#[test]
+fn cs26b_rejected_patch_error_text_never_echoes_the_value() {
+    // Fable 26-0 Low-2. Values only: serde's own `unknown field` text for a
+    // stray key is not pinned. Needs static error text for the new booleans
+    // (serde would print `invalid type: string "..."`).
+    const MARKER: &str = "ZZ-MARKER-0b17";
+    for field in [
+        "workbenchGroupColors",
+        "workbenchSideBarPinned",
+        "workbenchPanelPinned",
+        "workbenchAuxBarPinned",
+    ] {
+        for bad in [json!(MARKER), json!([MARKER]), json!({ "cluster": MARKER })] {
+            let patch = json!({ field: bad });
+            let err = serde_json::from_value::<SettingsPatch>(patch.clone()).expect_err("rejected");
+            assert!(!err.to_string().contains(MARKER), "{patch} -> {err}");
+            assert!(!format!("{err:?}").contains(MARKER), "{patch}");
+        }
+    }
+}
+
+#[test]
+fn cs26b_group_colors_null_is_untouched_and_the_sequence_form_is_rejected() {
+    let p: SettingsPatch =
+        serde_json::from_value(json!({ "workbenchGroupColors": null })).expect("null = absent");
+    assert!(p.keys().is_empty(), "{:?}", p.keys());
+    assert_eq!(p, SettingsPatch::default());
+    // Serde maps a JSON array onto struct fields positionally; a patch is an
+    // object only: the 5-element form of Fable 26-0 Low-2 ...
+    assert!(serde_json::from_value::<SettingsPatch>(json!([null, null, null, null, ["#000000"]])).is_err());
+    // ... and the 8-field forms that would silently set a pin boolean.
+    for seq in [
+        json!([null, null, null, null, null, false, null, null]),
+        json!([null, null, null, null, null, null, false, null]),
+        json!([null, null, null, null, null, null, null, false]),
+        json!([]),
+    ] {
+        assert!(
+            serde_json::from_value::<SettingsPatch>(seq.clone()).is_err(),
+            "sequence form accepted: {seq}"
+        );
+    }
+}
+
+#[test]
+fn cs26b_pins_parse_from_file_and_report_modified() {
+    let snap = parse_settings(
+        r#"{
+  // panels
+  "workbench.sideBar.pinned": false,
+  "workbench.auxBar.pinned": false
+}"#,
+    );
+    assert!(snap.warnings.is_empty(), "{:?}", snap.warnings);
+    assert_eq!(
+        serde_json::to_value(&snap.modified).expect("test-only"),
+        json!(["workbench.sideBar.pinned", "workbench.auxBar.pinned"])
+    );
+    let wire = serde_json::to_value(&snap).expect("test-only");
+    assert_eq!(wire["values"]["workbenchSideBarPinned"], json!(false));
+    assert_eq!(wire["values"]["workbenchPanelPinned"], json!(true));
+    assert_eq!(wire["values"]["workbenchAuxBarPinned"], json!(false));
+}
+
+#[test]
+fn cs26b_invalid_pin_values_fall_back_to_true_with_a_warning_and_never_echo() {
+    for (field, key) in PIN_FIELDS {
+        for bad in [
+            r#""MARKER-yes""#,
+            "0",
+            "1",
+            "null",
+            r#"["MARKER"]"#,
+            r#"{ "MARKER": true }"#,
+        ] {
+            let snap = parse_settings(&format!(r#"{{ "confirm.typedDelete": false, "{key}": {bad} }}"#));
+            let wire = serde_json::to_value(&snap).expect("test-only");
+            assert_eq!(wire["values"][field], json!(true), "{key} = {bad}: default");
+            assert_eq!(
+                wire["warnings"],
+                json!([{ "kind": "invalidValue", "key": key }]),
+                "{key} = {bad}"
+            );
+            assert_eq!(wire["modified"], json!(["confirm.typedDelete"]), "{key} = {bad}");
+            assert!(!wire.to_string().contains("MARKER"), "{key} = {bad}: echoed");
+        }
+    }
+}
+
+#[test]
+fn cs26b_duplicate_pin_keys_are_corrupt() {
+    for (_, key) in PIN_FIELDS {
+        let snap = parse_settings(&format!(r#"{{ "{key}": true, "{key}": false }}"#));
+        assert_eq!(snap.warnings, vec![SettingsWarning::Corrupt], "{key}");
+        assert_eq!(snap.values, Settings::default(), "{key}");
+    }
+}
+
+#[test]
+fn cs26b_pins_write_and_reset_through_the_store() {
+    let t = TempDir::new("pins");
+    let dir = t.create_store_dir();
+    let store = SettingsStore::new(dir.clone());
+    write_file(
+        &dir,
+        "{\n  // keep\n  \"settingsVersion\": 1,\n  \"table.density\": \"comfortable\",\n  \"x.unknown\": 1\n}\n",
+    );
+    let patch: SettingsPatch = serde_json::from_value(json!({
+        "workbenchPanelPinned": false,
+        "workbenchAuxBarPinned": true
+    }))
+    .expect("valid patch");
+    let snap = store.apply(&patch).expect("apply");
+    let wire = serde_json::to_value(&snap).expect("test-only");
+    assert_eq!(wire["values"]["workbenchPanelPinned"], json!(false));
+    assert_eq!(wire["values"]["workbenchAuxBarPinned"], json!(true));
+    assert_eq!(wire["values"]["workbenchSideBarPinned"], json!(true));
+    assert_eq!(
+        wire["modified"],
+        json!([
+            "table.density",
+            "workbench.panel.pinned",
+            "workbench.auxBar.pinned"
+        ]),
+        "written pins count as modified, in canonical order"
+    );
+    let raw = fs::read_to_string(store.path()).expect("read");
+    assert!(raw.contains("// keep"), "{raw}");
+    let v = load_jsonc(&raw).expect("valid");
+    assert_eq!(v["workbench.panel.pinned"], json!(false));
+    assert_eq!(v["workbench.auxBar.pinned"], json!(true));
+    assert!(
+        v.get("workbench.sideBar.pinned").is_none(),
+        "untouched key not written"
+    );
+    assert_eq!(v["x.unknown"], json!(1));
+    assert_eq!(store.load(), snap);
+
+    let key = SettingKey::parse("workbench.panel.pinned").expect("test-only: 26-0b key");
+    let reset = store.reset(&[key]).expect("reset");
+    let rwire = serde_json::to_value(&reset).expect("test-only");
+    assert_eq!(rwire["values"]["workbenchPanelPinned"], json!(true));
+    assert_eq!(rwire["values"]["tableDensity"], json!("comfortable"));
+    let v2 = load_jsonc(&fs::read_to_string(store.path()).expect("read")).expect("valid");
+    assert!(v2.get("workbench.panel.pinned").is_none(), "{v2}");
+    assert_eq!(v2["workbench.auxBar.pinned"], json!(true), "other pin kept");
+}
+
+#[test]
+fn cs26b_pin_write_is_refused_on_a_newer_file_and_keeps_an_invalid_entry() {
+    let t = TempDir::new("pins-newer");
+    let dir = t.create_store_dir();
+    let store = SettingsStore::new(dir.clone());
+    let text = "{ \"settingsVersion\": 2 }";
+    write_file(&dir, text);
+    let patch: SettingsPatch =
+        serde_json::from_value(json!({ "workbenchSideBarPinned": false })).expect("valid patch");
+    let err = store.apply(&patch).expect_err("newer version is read-only");
+    assert!(matches!(err, ConfigError::NewerVersion { .. }), "{err:?}");
+    assert_eq!(fs::read_to_string(store.path()).expect("read"), text);
+
+    let t2 = TempDir::new("pins-invalid");
+    let dir2 = t2.create_store_dir();
+    let store2 = SettingsStore::new(dir2.clone());
+    write_file(
+        &dir2,
+        "{ \"settingsVersion\": 1, \"workbench.auxBar.pinned\": \"MARKER\" }",
+    );
+    let snap = store2.apply(&dark()).expect("apply");
+    assert_eq!(
+        serde_json::to_value(&snap.warnings).expect("test-only"),
+        json!([{ "kind": "invalidValue", "key": "workbench.auxBar.pinned" }])
+    );
+    let v = load_jsonc(&fs::read_to_string(store2.path()).expect("read")).expect("valid");
+    assert_eq!(
+        v["workbench.auxBar.pinned"],
+        json!("MARKER"),
+        "untouched invalid entry kept"
+    );
+}
+
+#[test]
+fn cs26b_settings_and_patch_stay_copy_and_specta() {
+    fn assert_copy<T: Copy>() {}
+    fn assert_specta<T: specta::Type>() {}
+    assert_copy::<Settings>();
+    assert_copy::<SettingsPatch>();
+    assert_specta::<Settings>();
+    assert_specta::<SettingsPatch>();
+    assert_specta::<SettingsSnapshot>();
+    assert_specta::<SettingKey>();
 }
