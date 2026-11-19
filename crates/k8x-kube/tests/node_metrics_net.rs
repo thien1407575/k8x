@@ -128,7 +128,9 @@ fn serve(mut stream: TcpStream, log: &Mutex<Vec<String>>, routes: &[(&'static st
                 "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 64 * 1024 * 1024
             );
-            if stream.write_all(head.as_bytes()).is_err() || stream.write_all(&vec![b'x'; 256 * 1024]).is_err() {
+            if stream.write_all(head.as_bytes()).is_err()
+                || stream.write_all(&vec![b'x'; 256 * 1024]).is_err()
+            {
                 return;
             }
             let _ = stream.flush();
@@ -299,7 +301,13 @@ async fn node_usage_list_joins_nodes_and_metrics_over_http() {
         "node list must be capped: {reqs:?}"
     );
     assert!(
-        reqs.iter().any(|r| r == &format!("GET {NODE_METRICS_PATH}")),
+        reqs.iter().any(|r| {
+            // kube serializes empty list params as a bare `?` — the path
+            // must be exact and the query must carry no parameters.
+            let mut parts = r.splitn(2, '?');
+            parts.next() == Some(format!("GET {NODE_METRICS_PATH}").as_str())
+                && parts.next().unwrap_or("").trim_matches('&').is_empty()
+        }),
         "metrics collection path: {reqs:?}"
     );
 }
@@ -314,7 +322,9 @@ async fn metrics_403_keeps_node_rows_without_usage() {
         nodes_ok(&["n1"]),
         (NODE_METRICS_PATH, json_reply("403 Forbidden", &status_body(403))),
     ]);
-    let out = call(fake.port, CALL_TIMEOUT).await.expect("metrics failure is not Err");
+    let out = call(fake.port, CALL_TIMEOUT)
+        .await
+        .expect("metrics failure is not Err");
     assert_eq!(list_reason(&out), Some(UnavailableReason::Forbidden));
     assert_eq!(out.items.len(), 1);
     let row = &out.items[0];
@@ -355,7 +365,10 @@ async fn metrics_bare_404_is_api_unavailable() {
 async fn metrics_503_is_api_unavailable() {
     let fake = fake_api(vec![
         nodes_ok(&["n1"]),
-        (NODE_METRICS_PATH, json_reply("503 Service Unavailable", &status_body(503))),
+        (
+            NODE_METRICS_PATH,
+            json_reply("503 Service Unavailable", &status_body(503)),
+        ),
     ]);
     let out = call(fake.port, CALL_TIMEOUT).await.expect("ok");
     assert_eq!(list_reason(&out), Some(UnavailableReason::MetricsApiUnavailable));
@@ -367,10 +380,7 @@ async fn metrics_503_is_api_unavailable() {
 #[tokio::test]
 async fn metrics_body_over_cap_is_too_large() {
     // One byte over the 4 MiB cap (unknown keys are drained, never decoded).
-    let body = format!(
-        r#"{{"items":[],"pad":"{}"}}"#,
-        "x".repeat(MAX_NODE_METRICS_BYTES)
-    );
+    let body = format!(r#"{{"items":[],"pad":"{}"}}"#, "x".repeat(MAX_NODE_METRICS_BYTES));
     assert!(body.len() > MAX_NODE_METRICS_BYTES);
     let fake = fake_api(vec![
         nodes_ok(&["n1"]),
@@ -392,7 +402,10 @@ async fn metrics_body_over_cap_is_too_large() {
 
 #[tokio::test]
 async fn metrics_stalled_error_body_is_classified_fast() {
-    let fake = fake_api(vec![nodes_ok(&["n1"]), (NODE_METRICS_PATH, Reply::StalledForbidden)]);
+    let fake = fake_api(vec![
+        nodes_ok(&["n1"]),
+        (NODE_METRICS_PATH, Reply::StalledForbidden),
+    ]);
     let start = Instant::now();
     let out = call(fake.port, CALL_TIMEOUT).await.expect("ok");
     assert_eq!(list_reason(&out), Some(UnavailableReason::Forbidden));
@@ -429,7 +442,10 @@ async fn metrics_timeout_keeps_node_rows() {
     assert_eq!(list_reason(&out), Some(UnavailableReason::Timeout));
     assert_eq!(out.items.len(), 1);
     assert_eq!(out.items[0].usage, ResourceAmounts::default());
-    assert_eq!(sample_reason(&out.items[0].sample), Some(UnavailableReason::Timeout));
+    assert_eq!(
+        sample_reason(&out.items[0].sample),
+        Some(UnavailableReason::Timeout)
+    );
     assert!(start.elapsed() < FAST, "took {:?}", start.elapsed());
     assert_no_marker(&out);
 }
@@ -441,10 +457,15 @@ async fn metrics_timeout_keeps_node_rows() {
 #[tokio::test]
 async fn node_list_failure_is_err() {
     let fake = fake_api(vec![
-        (NODES_PATH, json_reply("500 Internal Server Error", &status_body(500))),
+        (
+            NODES_PATH,
+            json_reply("500 Internal Server Error", &status_body(500)),
+        ),
         (NODE_METRICS_PATH, json_reply("200 OK", &metrics_ok_body())),
     ]);
-    let err = call(fake.port, CALL_TIMEOUT).await.expect_err("node list failure is Err");
+    let err = call(fake.port, CALL_TIMEOUT)
+        .await
+        .expect_err("node list failure is Err");
     match &err {
         K8xError::K8s { code, reason, .. } => {
             assert_eq!(*code, K8sErrorCode::ServerError);

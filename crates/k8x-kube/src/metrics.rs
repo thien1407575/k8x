@@ -1337,7 +1337,7 @@ fn refine_no_sample(pod: &Pod, now: Timestamp) -> UnavailableReason {
 /// [`STALE_AFTER_SECS`] → `Stale`; else `Available` with the timestamp
 /// normalized to canonical RFC 3339 (L2) and a small future skew clamped to
 /// age 0.
-fn sample_state(timestamp: Option<&str>, window: Option<&str>, now: Timestamp) -> MetricsSample {
+pub(crate) fn sample_state(timestamp: Option<&str>, window: Option<&str>, now: Timestamp) -> MetricsSample {
     let Some(raw) = timestamp else {
         return unavailable_sample(UnavailableReason::InvalidResponse);
     };
@@ -1533,7 +1533,7 @@ fn unavailable_list(reason: UnavailableReason) -> PodUsageList {
 /// Bodies go through `Client::send` with a k8x frame-level cap (2xx ≤ `cap`,
 /// 4xx/5xx ≤ 64 KiB, classified by the HTTP status) + `k8s_openapi::serde_json`
 /// with element caps; kube-client never sees/logs these bodies.
-async fn decode_capped<T>(
+pub(crate) async fn decode_capped<T>(
     conn: &ClusterConnection,
     path: &str,
     op: CappedGet<'_>,
