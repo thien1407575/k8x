@@ -9,6 +9,9 @@ type ClusterBannerProps = {
   cluster: string | null;
   /** Token class for the accent (e.g. `text-prod`); optional. */
   accentClass?: string;
+  /** CS-27 (R-27-b): when set AND a cluster is bound, the banner is a native
+   *  button (`aria-label` `Change cluster: <name>`) that calls this. STUB: not wired yet. */
+  onChange?: () => void;
 };
 
 export default function ClusterBanner({ cluster, accentClass }: ClusterBannerProps) {
