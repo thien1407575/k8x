@@ -61,6 +61,19 @@ Allowed files:
 Verification: `cargo nextest run -p k8x-kube -E 'binary(workload_ops) | binary(mutation)'` (all green) ·
 `just ui-check` · `just check && just guard` · `just it "-E 'test(e2e_kind_workload)'"` (kind).
 
+> **22-2 status (2026-11-19, commits d555a73 + 8439f5a + 7651ec9):** workload_ops 18/18 green (red baseline:
+> 15 acceptance not green), CS-12 mutation 27/27 untouched-green, 22-1 rollout 14/14 still green (59/59 combined),
+> mutation.test.ts 9/9 untouched-green, fmt/clippy/deny/gen-types clean, bindings +27/−0 no CR noise, slice-only
+> zone-guard zoneA=0 + test-integrity OK vs 53f54b1. `just check` NOT green — B1': CS-23 READ-ONLY
+> `window_f1_guard.rs` `f1_command_inventory_is_exact` needs planner/Claude to classify `workload_ops_access` in
+> `RESOLVED` (precedent IA-22-1-a / 53f54b1, count 26→27); B2: 22-3 drain (16) stubs red by design (workspace
+> 1076 run, 17 fail = exactly B1'+B2). `just ui-check` NOT green — B4: `MutationDialog.tsx` confirmLabel/executingLabel
+> TS2366 ×2 is OUT of the 22-2 allowlist (only mutation.ts is listed; EVD-1 §6 claim wrong — planner ruling needed,
+> left untouched); B5: 22-4 workload.test.ts (10) red by design (1877/1887 pass, eslint clean).
+> `BASE_REF=73f3075 just guard` exit 1 only from the pre-existing CS-25 `#[allow(dead_code)]` finding (24955c1,
+> merged 99d7dbd). `just it` not run per dispatch. Evidence: `evidence/EVD-cs-22-workload-ops-2.txt`.
+> DoD left unticked until B1'/B4 resolved.
+
 ## 22-3 — drain (Zone B)
 Allowed files:
 - `crates/k8x-kube/src/drain.rs` — stub → implement (design §3.4, D6–D10); private helpers in the same file.
