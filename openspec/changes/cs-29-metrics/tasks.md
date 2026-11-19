@@ -78,7 +78,7 @@ Not allowed: `docs/vi/*`, Zone A (`zones.toml`), any file not listed.
 - [x] 29-1 `node_metrics.rs` bodies; `just it`-free (pure + loopback): `cargo nextest run -p k8x-kube node_metrics` (run as `--test node_metrics --test node_metrics_net`: a bare `node_metrics` filter matches test names, not binary names → 0 tests; 23/23 green, see evidence/EVD-cs-29-metrics-1.txt)
 - [x] 29-2 command + validation + registration + `just gen-types`; `cargo nextest run -p k8x-core wire_node_metrics`; `just check` (12/12 wire+f1 green, `just check` 1052/1052, `just ui-check` 1881/1881, guard OK — see evidence/EVD-cs-29-metrics-2.txt)
 - [x] 29-3 UI pure helpers + hook (+ planner-provided red tests) — 43/43 green; ui-check tsc/eslint OK, the only vitest failures are the pre-committed 29-4/29-5 red tests (22, read-only); guard OK — see evidence/EVD-cs-29-metrics-3.txt
-- [ ] 29-4 Nodes table extra columns
+- [x] 29-4 Nodes table extra columns — `ResourceTable.usage.test.tsx` 15/15 green (read-only test untouched); App wires `NodesUsageTable` for gvr `v1/nodes` only; ui-check tsc/eslint OK, the only vitest failures are the pre-committed 29-5 red tests (9, read-only); guard OK — see evidence/EVD-cs-29-metrics-4.txt
 - [ ] 29-5 sortable usage headers + `view.topNodes` / `view.topPods`
 - [ ] Security review (Zone B): `security-reviewer` on 29-1 + 29-2 diff
 
