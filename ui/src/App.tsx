@@ -158,7 +158,7 @@ import { objectInspectorTarget, objectRefOf, parseObjectTarget } from "./lib/ins
 import { usageListArgsOf } from "./lib/metrics/listScope";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { podManifestRef, viewManifest } from "./lib/manifest/manifest";
-import { actionsFor, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
+import { actionsFor, clusterActionsFor, clusterImpact, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
 import {
   defaultSnapshot,
@@ -347,6 +347,13 @@ type MutationFlow = {
    * applies to the NEXT flow.
    */
   typedDeleteConfirm: boolean;
+  /**
+   * CS-28 Q3 (CS-27): the window's sticky namespace captured ONCE when the
+   * flow opens. The dialog shows the "Showing all namespaces" notice when
+   * the deleted Namespace is exactly this pin; App resets the pin to All
+   * namespaces in `onDone`. `""` / `"*"` ⇒ no notice, no reset.
+   */
+  pinnedNamespace: string;
 };
 
 /**
@@ -2762,6 +2769,11 @@ export default function App() {
   // mutates here — the dialog's dry-run + typed confirm gate the write, and
   // the commands are never agent-reachable (the registry refuses `agent`
   // before this runs).
+  // CS-28 (28-3w): this SAME handler serves cluster-scoped Delete (no
+  // namespace ⇒ Delete only, scope proven by the backend). The registry
+  // `resource.delete` schema keeps `namespace` REQUIRED (frozen TARGET_ARGS,
+  // Q4: the command/palette path stays closed for cluster-scoped objects),
+  // so the cluster UI surfaces call this handler directly.
   const openMutation = (kind: MutationKind, args: CommandArgs): CommandOutcome => {
     const cluster = pinnedRef.current;
     if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
@@ -2774,18 +2786,28 @@ export default function App() {
     const name = typeof args.name === "string" ? args.name : "";
     const target = targetFromGvr(gvr, namespace, name);
     if (target === null) return { ok: false, code: "failed", message: "invalid resource target" };
-    if (!actionsFor(target).includes(kind)) {
+    // CS-28 (design D1/D8): no namespace = a cluster-scoped CLAIM — Delete
+    // only; the backend PROVES the scope from discovery before any dry-run
+    // and refuses a namespaced kind without a namespace. Canonicalize the
+    // claim to `null` (the wire's cluster-scope value, G2 L2).
+    const clusterScope = target.namespace === "";
+    const flowTarget = clusterScope ? { ...target, namespace: null } : target;
+    const supported = clusterScope ? clusterActionsFor(flowTarget) : actionsFor(flowTarget);
+    if (!supported.includes(kind)) {
       return { ok: false, code: "failed", message: "action not supported for this resource" };
     }
     setMutationFlow({
       kind,
-      target,
+      target: flowTarget,
       clusterId: cluster.id,
       contextName: cluster.contextName,
       // Security review 07-2 (M1/M2): freeze the effective gate at flow
       // open — read-only always requires typing; a later broadcast only
       // affects the NEXT dialog, never this one.
       typedDeleteConfirm: effectiveTypedDelete(settingsRef.current),
+      // CS-28 Q3: freeze the window's pin at flow open (same pattern) — the
+      // notice/reset compare against the pin the user started the flow with.
+      pinnedNamespace: currentNamespaceRef.current,
     });
     return { ok: true };
   };
@@ -3559,10 +3581,12 @@ export default function App() {
         const snapshot = objectSnapshotRef.current.get(dedupeKey(activity)) ?? null;
         const gvr = parseObjectTarget(activity.target)?.gvr ?? "";
         const { namespace: objNs, name: objName } = objRef;
-        // Toolbar (ui-ux §5.1): Open YAML · Copy name · Delete… — the mutation
-        // buttons only for a connected cluster + namespaced kind (cluster-
-        // scoped has no Delete, Q-delete-cs); ResourceActions renders nothing
-        // when the kind has no actions. YAML goes THROUGH the registry (R2).
+        // Toolbar (ui-ux §5.1): Open YAML · Copy name · Delete… — mutation
+        // buttons for a connected cluster. CS-28 (28-3w, ui-ux §1): a
+        // cluster-scoped object (no namespace) gets ResourceActions
+        // scope="cluster" (Delete… only, protected/RBAC-aware); namespaced
+        // objects keep the CS-12 behaviour. YAML goes THROUGH the registry (R2).
+        const objClusterScope = objNs === null || objNs === "";
         const objActions = (
           <>
             <button
@@ -3594,11 +3618,22 @@ export default function App() {
             >
               Copy
             </button>
-            {pinned !== null && objNs !== null ? (
+            {pinned !== null ? (
               <ResourceActions
                 clusterId={pinned.id}
                 target={objRef}
+                scope={objClusterScope ? "cluster" : "namespaced"}
                 onAction={(kind) => {
+                  if (objClusterScope) {
+                    // CS-28: the cluster surface uses the SAME resource.delete
+                    // handler (openMutation). The registry schema keeps
+                    // `namespace` required (frozen TARGET_ARGS; Q4: the
+                    // command path stays closed for cluster-scoped objects),
+                    // so the button calls the handler directly — same guards,
+                    // same ONE dialog; the backend proves the scope.
+                    openMutation(kind, { gvr, name: objName });
+                    return;
+                  }
                   registry.dispatch(
                     { id: `resource.${kind}`, args: { gvr, namespace: objNs, name: objName }, source: "menu" },
                     whenContextOf(document.activeElement),
@@ -3682,14 +3717,34 @@ export default function App() {
           ? { namespace: tableSelect.namespace, name: tableSelect.name, token: tableSelect.token }
           : null;
       // CS-12-2 (design §4.5 / ui-ux §2.2): RBAC-aware Delete… / Scale… /
-      // Restart… for the SELECTED row of the window's cluster. A cluster-
-      // scoped row (namespace null) or a kind with no actions renders nothing.
+      // Restart… for the SELECTED row of the window's cluster.
+      // CS-28 (28-3w, ui-ux §1): a row without a namespace is a cluster-
+      // scoped claim (the server-side table only returns such rows for
+      // cluster-scoped kinds) — Delete… ONLY via scope="cluster"; the
+      // backend proves the scope. A kind with no actions renders nothing.
       const resTarget = resourceTargetOf(activity);
       const rowActions =
         pinned !== null && resTarget !== null
           ? (row: TableRow): ReactNode => {
               const ns = row.namespace;
-              if (ns === null || ns === "") return null;
+              if (ns === null || ns === "") {
+                const ref = targetFromGvr(resTarget.gvrKey, "", row.name);
+                if (ref === null || clusterActionsFor(ref).length === 0) return null;
+                return (
+                  <ResourceActions
+                    clusterId={pinned.id}
+                    target={{ ...ref, namespace: null }}
+                    scope="cluster"
+                    onAction={(kind) => {
+                      // CS-28: same resource.delete handler as the registry
+                      // path (openMutation) — the frozen TARGET_ARGS keeps
+                      // `namespace` required, so the cluster surface calls
+                      // the handler directly (Q4: command path stays closed).
+                      openMutation(kind, { gvr: resTarget.gvrKey, name: row.name });
+                    }}
+                  />
+                );
+              }
               const ref = targetFromGvr(resTarget.gvrKey, ns, row.name);
               if (ref === null || actionsFor(ref).length === 0) return null;
               return (
@@ -4553,11 +4608,16 @@ export default function App() {
           inline, modal (aria-modal + dim backdrop), above the port-forward
           layer. Nothing mutates before the dry-run + typed confirm; the
           window's cluster/context are shown as text. `key` remounts per flow.
-          No onDone: the Inspector keeps showing the (terminating) pod.
           cs-p1-hardening C2 (design D-C2): render-time cluster guard — the
           dialog is mounted ONLY while the window still shows the flow's
           cluster, so a disconnect / context switch removes it in the SAME
-          committed render (the close effect below still clears the flow). */}
+          committed render (the close effect below still clears the flow).
+          CS-28 (28-3w, ui-ux §6 / Q3): `pinnedNamespace` (frozen at flow
+          open) drives the "Showing all namespaces" notice; `onDone` resets
+          the window's pin to All namespaces when the deleted Namespace WAS
+          the pin. Namespaced flows keep the CS-12 behaviour (the Inspector
+          keeps showing the terminating pod; the reset condition never
+          matches a namespaced target). */}
       {mutationFlow !== null && pinned?.id === mutationFlow.clusterId && (
         <MutationDialog
           key={`${mutationFlow.clusterId}:${mutationFlow.kind}:${mutationFlow.target.namespace ?? ""}:${mutationFlow.target.name}`}
@@ -4568,9 +4628,28 @@ export default function App() {
           // CS-07 (DECISIONS #40 (2)): the gate FROZEN at flow open
           // (security review 07-2 M1/M2 — effectiveTypedDelete); force
           // delete is always typed, whatever this says (MutationDialog,
-          // CS-12).
+          // CS-12). Cluster delete is ALWAYS typed (Q2, MutationDialog).
           typedDeleteConfirm={mutationFlow.typedDeleteConfirm}
+          pinnedNamespace={mutationFlow.pinnedNamespace}
           onClose={() => setMutationFlow(null)}
+          onDone={(done) => {
+            // CS-28 Q3: deleting the window's pinned Namespace resets the
+            // pin to All namespaces through the SAME command the namespace
+            // picker uses (opens/focuses the `*` Pods tab ⇒ the sticky pin
+            // becomes `*`). The dialog shows the one-line notice itself.
+            if (
+              done.action.type === "delete" &&
+              clusterImpact(mutationFlow.target) === "namespace" &&
+              mutationFlow.pinnedNamespace !== "" &&
+              mutationFlow.pinnedNamespace !== ALL_NAMESPACES &&
+              done.name === mutationFlow.pinnedNamespace
+            ) {
+              registry.dispatch(
+                { id: "workbench.switchNamespace", args: { namespace: ALL_NAMESPACES }, source: "menu" },
+                whenContextOf(document.activeElement),
+              );
+            }
+          }}
         />
       )}
     </div>
