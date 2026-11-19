@@ -166,7 +166,7 @@ fn from_source_builds_options_from_a_good_source() {
 fn os_random_yields_valid_distinct_nonces() {
     // Needs the real OS CSPRNG (Q2: `getrandom`, or a maintainer-approved
     // alternative). Planner note: with no dependency this cannot be satisfied
-    // without `unsafe`/FFI — escalate (tasks.md Open questions) if Q2 is refused.
+    // without platform FFI — escalate (tasks.md Open questions Q11) if Q2 is refused.
     let a = generate_nonce(&mut OsRandom).expect("OS random available");
     let b = generate_nonce(&mut OsRandom).expect("OS random available");
     assert!(valid_nonce(&a) && valid_nonce(&b));

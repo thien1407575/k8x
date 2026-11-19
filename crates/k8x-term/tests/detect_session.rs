@@ -18,7 +18,7 @@ use k8x_kube::kubeconfig::overlay::OverlayStore;
 use k8x_term::integration::dir::ScriptStore;
 use k8x_term::integration::nonce::{RandomError, RandomSource};
 use k8x_term::session::{DetectOptions, DetectionState, EventSink, OpenSpec, SessionEvent, SessionManager};
-use k8x_term::shell::{PtySize, ShellCommand};
+use k8x_term::shell::{PtySize, ShellCommand, windows_powershell_path};
 use kube::config::Kubeconfig;
 
 const NONCE: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
@@ -241,6 +241,73 @@ fn rng_failure_opens_a_plain_session_with_no_integration() {
     assert!(
         session_dirs(&r.script_instance).is_empty(),
         "no script written without a nonce"
+    );
+}
+
+/// Deterministic good source (bytes 0,1,2,…).
+struct Counting(u8);
+impl RandomSource for Counting {
+    fn fill(&mut self, buf: &mut [u8]) -> Result<(), RandomError> {
+        for b in buf.iter_mut() {
+            *b = self.0;
+            self.0 = self.0.wrapping_add(1);
+        }
+        Ok(())
+    }
+}
+
+/// An interactive shell that gets integration on this host, if any:
+/// Windows PowerShell on Windows, `/bin/bash` elsewhere.
+fn integrable_shell() -> Option<ShellCommand> {
+    if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot");
+        let program = windows_powershell_path(root.as_deref()).ok()?;
+        program.exists().then(|| ShellCommand {
+            program,
+            args: vec!["-NoLogo".into(), "-NoProfile".into()],
+            cwd: None,
+        })
+    } else {
+        let bash = PathBuf::from("/bin/bash");
+        bash.exists().then(|| ShellCommand {
+            program: bash,
+            args: vec!["-i".into()],
+            cwd: None,
+        })
+    }
+}
+
+#[test]
+fn integrable_shell_with_a_good_rng_reports_active_and_cleans_its_dir() {
+    // The only test that fails for a "never integrates" implementation: it
+    // reads the state right after `open` returns, no marks needed (so ConPTY
+    // passthrough, Q5, is irrelevant here). Planner note: early return on a
+    // host that has neither PowerShell (Windows) nor /bin/bash (Unix).
+    let Some(shell) = integrable_shell() else {
+        return;
+    };
+    let s = Scratch::new();
+    let r = rig(&s);
+    let (sink, rx) = sink();
+    let (opened, state) = r
+        .mgr
+        .open_with_detection(&kc(), spec(shell), &mut Counting(0), sink)
+        .expect("opens");
+    assert_eq!(
+        state,
+        DetectionState::Active,
+        "good RNG + local pwsh/bash ⇒ integration runs"
+    );
+    assert!(
+        !session_dirs(&r.script_instance).is_empty(),
+        "the private script dir exists while the session is open"
+    );
+    r.mgr.close(&opened.session_id).expect("close");
+    let events = collect_until(&rx, Duration::from_secs(15), has_exit);
+    assert!(has_exit(&events));
+    assert!(
+        session_dirs(&r.script_instance).is_empty(),
+        "session dir removed on session end"
     );
 }
 
