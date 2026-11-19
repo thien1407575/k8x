@@ -139,6 +139,10 @@ pub enum MutationAction {
     /// CS-22: roll a Deployment / StatefulSet / DaemonSet back to a recorded
     /// revision (`revision >= 1`). JSON-patch `replace /spec/template`.
     Undo {
+        /// CS-05: specta forbids BigInt-family types (u64); the override only
+        /// changes the TS type to `number` — the JSON wire value is unchanged
+        /// (`{"type":"undo","revision":N}`). Rust logic keeps `u64`.
+        #[specta(type = u32)]
         revision: u64,
     },
     /// CS-22: `spec.unschedulable = true` on a `v1` node (cluster-scoped).
