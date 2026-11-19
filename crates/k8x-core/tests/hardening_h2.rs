@@ -26,8 +26,12 @@ const OLD_CSP: &str = concat!(
 );
 
 fn csp_directives() -> (String, BTreeMap<String, Vec<String>>) {
-    let conf: Value = serde_json::from_str(&read("crates/k8x-app/tauri.conf.json")).expect("tauri.conf.json parses");
-    let csp = conf["app"]["security"]["csp"].as_str().expect("csp is a string").to_owned();
+    let conf: Value =
+        serde_json::from_str(&read("crates/k8x-app/tauri.conf.json")).expect("tauri.conf.json parses");
+    let csp = conf["app"]["security"]["csp"]
+        .as_str()
+        .expect("csp is a string")
+        .to_owned();
     let mut map = BTreeMap::new();
     for part in csp.split(';') {
         let mut it = part.split_whitespace();
@@ -45,14 +49,21 @@ fn csp_directives() -> (String, BTreeMap<String, Vec<String>>) {
 fn csp_locks_base_uri_form_action_object_src_to_none() {
     let (_, d) = csp_directives();
     for name in ["base-uri", "form-action", "object-src"] {
-        assert_eq!(d.get(name), Some(&vec!["'none'".to_owned()]), "{name} must be exactly 'none'");
+        assert_eq!(
+            d.get(name),
+            Some(&vec!["'none'".to_owned()]),
+            "{name} must be exactly 'none'"
+        );
     }
 }
 
 #[test]
 fn csp_keeps_every_pre_h2_directive_unchanged() {
     let (csp, _) = csp_directives();
-    assert!(csp.starts_with(OLD_CSP), "the pre-H2 directives must stay byte-identical and first; got: {csp}");
+    assert!(
+        csp.starts_with(OLD_CSP),
+        "the pre-H2 directives must stay byte-identical and first; got: {csp}"
+    );
     let tail = &csp[OLD_CSP.len()..];
     // Only the three new directives may follow, in this order, nothing else.
     assert_eq!(tail, "; base-uri 'none'; form-action 'none'; object-src 'none'");
@@ -64,20 +75,43 @@ fn csp_keeps_every_pre_h2_directive_unchanged() {
 fn guard_workflow_runs_scripts_from_the_base_ref_not_the_pr_head() {
     let y = read(".github/workflows/guard.yml");
     // A second checkout of the BASE commit into a separate directory.
-    assert!(y.contains("ref: ${{ github.event.pull_request.base.sha }}"), "base checkout missing");
-    assert!(y.contains("path: base-ref"), "base checkout must go to path: base-ref");
+    assert!(
+        y.contains("ref: ${{ github.event.pull_request.base.sha }}"),
+        "base checkout missing"
+    );
+    assert!(
+        y.contains("path: base-ref"),
+        "base checkout must go to path: base-ref"
+    );
     // Scripts and zones come from that checkout.
-    assert!(y.contains("bash base-ref/scripts/ci/zone-guard.sh"), "zone-guard must run from base-ref");
-    assert!(y.contains("bash base-ref/scripts/ci/test-integrity.sh"), "test-integrity must run from base-ref");
-    assert!(y.contains("ZONES_FILE: base-ref/zones.toml"), "zones.toml must come from the base checkout");
+    assert!(
+        y.contains("bash base-ref/scripts/ci/zone-guard.sh"),
+        "zone-guard must run from base-ref"
+    );
+    assert!(
+        y.contains("bash base-ref/scripts/ci/test-integrity.sh"),
+        "test-integrity must run from base-ref"
+    );
+    assert!(
+        y.contains("ZONES_FILE: base-ref/zones.toml"),
+        "zones.toml must come from the base checkout"
+    );
     // No step may execute a script from the PR head tree.
     for (i, line) in y.lines().enumerate() {
         let t = line.trim();
         if t.starts_with('#') {
             continue;
         }
-        assert!(!t.contains("bash scripts/"), "line {}: runs a PR-head script: {t}", i + 1);
-        assert!(!t.contains("./scripts/"), "line {}: runs a PR-head script: {t}", i + 1);
+        assert!(
+            !t.contains("bash scripts/"),
+            "line {}: runs a PR-head script: {t}",
+            i + 1
+        );
+        assert!(
+            !t.contains("./scripts/"),
+            "line {}: runs a PR-head script: {t}",
+            i + 1
+        );
     }
 }
 
@@ -85,9 +119,15 @@ fn guard_workflow_runs_scripts_from_the_base_ref_not_the_pr_head() {
 fn guard_workflow_stays_unprivileged() {
     let y = read(".github/workflows/guard.yml");
     assert!(y.contains("pull_request:"), "must remain a pull_request workflow");
-    assert!(!y.contains("pull_request_target"), "pull_request_target is forbidden for the guard");
+    assert!(
+        !y.contains("pull_request_target"),
+        "pull_request_target is forbidden for the guard"
+    );
     assert!(y.contains("contents: read"));
-    assert!(y.matches("persist-credentials: false").count() >= 2, "both checkouts drop credentials");
+    assert!(
+        y.matches("persist-credentials: false").count() >= 2,
+        "both checkouts drop credentials"
+    );
 }
 
 // ---- Slice H2-1: clippy gate ------------------------------------------------
@@ -99,8 +139,14 @@ const CLIPPY_GATE: &str = concat!(
 
 #[test]
 fn clippy_gate_is_in_ci_and_in_just_check() {
-    assert!(read(".github/workflows/ci.yml").contains(CLIPPY_GATE), "ci.yml missing the production-code gate");
-    assert!(read("justfile").contains(CLIPPY_GATE), "justfile `check` missing the production-code gate");
+    assert!(
+        read(".github/workflows/ci.yml").contains(CLIPPY_GATE),
+        "ci.yml missing the production-code gate"
+    );
+    assert!(
+        read("justfile").contains(CLIPPY_GATE),
+        "justfile `check` missing the production-code gate"
+    );
 }
 
 #[test]
@@ -129,14 +175,21 @@ fn no_production_unwrap_expect_in_src() {
     let pat_unwrap = concat!(".unw", "rap()");
     let pat_expect = concat!(".exp", "ect(");
     let mut files = Vec::new();
-    for c in fs::read_dir(repo_root().join("crates")).expect("crates dir").flatten() {
+    for c in fs::read_dir(repo_root().join("crates"))
+        .expect("crates dir")
+        .flatten()
+    {
         rs_files(&c.path().join("src"), &mut files);
         let build = c.path().join("build.rs");
         if build.is_file() {
             files.push(build);
         }
     }
-    assert!(files.len() > 50, "scan found suspiciously few files: {}", files.len());
+    assert!(
+        files.len() > 50,
+        "scan found suspiciously few files: {}",
+        files.len()
+    );
     let mut bad = Vec::new();
     for f in files {
         let text = fs::read_to_string(&f).expect("read source");
