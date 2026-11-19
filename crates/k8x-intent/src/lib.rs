@@ -7,6 +7,8 @@
 //! The input is untrusted terminal text; it is parsed, never executed, and the
 //! result never carries the raw command line.
 
+mod parser;
+
 /// Longer command lines are refused (`Refusal::TooLong`).
 pub const MAX_LINE_BYTES: usize = 2048;
 /// More tokens than this are refused (`Refusal::TooLong`).
@@ -74,7 +76,6 @@ pub enum ParseOutcome {
 
 /// Parse one command line (design §3.1 rules).
 #[must_use]
-pub fn parse_command_line(_line: &str) -> ParseOutcome {
-    // CS-30 [red] stub — implemented in slice 30-1.
-    ParseOutcome::NotKube
+pub fn parse_command_line(line: &str) -> ParseOutcome {
+    parser::parse(line)
 }
