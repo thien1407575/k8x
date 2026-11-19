@@ -260,10 +260,16 @@ export const NAV_GROUP_LABELS: Readonly<Record<NavGroupId, string>> = {
  * - otherwise (core `""` or a dotless built-in group such as `apps`, `batch`,
  *   `autoscaling`, `policy`, outside the table) -> `null` (neutral).
  *
- * STUB (planner): the implementer replaces the body (26-1).
+ * Reads the SAME `GROUP_SLOTS` table `buildNavTree` uses (R-26-1: one lookup,
+ * no second copy); version-agnostic like the sidebar itself.
  */
 export function navGroupOf(group: string, resource: string): NavGroupId | null {
-  void group;
-  void resource;
+  for (const g of GROUP_SLOTS) {
+    if (g.slots.some((slot) => slot.group === group && slot.resource === resource)) {
+      return g.id as NavGroupId;
+    }
+  }
+  if (group === CRD_GROUP && resource === CRD_RESOURCE) return "custom";
+  if (group.includes(".")) return "custom";
   return null;
 }
