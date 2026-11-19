@@ -11,6 +11,8 @@ publish = false
 # `src/sensitive/*` (Zone A, later change).
 [dependencies]
 k8x-core = { path = "../k8x-core" }
+# CS-30: workspace-internal, std-only crate (no external dependency).
+k8x-intent = { path = "../k8x-intent" }
 k8x-kube = { path = "../k8x-kube" }
 kube = { workspace = true }
 portable-pty = { workspace = true }
