@@ -316,3 +316,21 @@ export async function cancelDrain(drainId: string): Promise<boolean> {
   if (isMockMode()) throw NEEDS_DESKTOP;
   return unwrap(commands.nodeDrainCancel(drainId));
 }
+
+/**
+ * Execute exactly what the drain ticket holds (CS-22-5, design D9/D10/D13):
+ * ONE `Channel` per execute (CS-15 pattern), `onmessage` set BEFORE the
+ * invoke, every `DrainEvent` forwarded synchronously in order; the command
+ * future awaits the whole run and also resolves the final `DrainSummary`.
+ * The request carries exactly `{ clusterId, drainId }` — never a target or
+ * options (they live in the ticket). Mock mode: rejects, no IPC.
+ * STUB (red): implemented by slice 22-5.
+ */
+export async function executeDrain(
+  args: { clusterId: string; drainId: string },
+  onEvent: (event: DrainEvent) => void,
+): Promise<DrainSummary> {
+  void args;
+  void onEvent;
+  throw new Error("executeDrain: not implemented (CS-22-5 red stub)");
+}
