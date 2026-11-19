@@ -29,8 +29,13 @@ Slice 29-5 (Zone C, ~50 min):
 - `ui/src/components/PodsTable.tsx` (sortable usage headers), `ui/src/components/PodsTable.sort.test.tsx` (extend; the CS-17 "no sort by usage" assertion changes -> integrity-ack IA-29-a, reason "CS-29 lifts CS-17 non-goal")
 - `ui/src/lib/commands/*` registry file that holds `view.*` commands (+ its test), `ui/src/App.tsx` (handlers for `view.topNodes` / `view.topPods`)
 
+Integrity ack (Opus, 2026-11-19) — **IA-29-2-a**: `crates/k8x-core/tests/window_f1_guard.rs` (CS-23 READ-ONLY
+inventory) lists `resource_node_usage_list` in `RESOLVED` (24 -> 25), committed ahead of 29-2 so the inventory test
+is red until 29-2 adds the command. The command MUST take `window: tauri::WebviewWindow` and call `resolve_cluster(`
+before any connection lookup. Same pattern as IA-22-1-a. The implementer does not edit this file.
+
 READ-ONLY (committed red, do not edit to pass):
-- `crates/k8x-kube/tests/node_metrics.rs` (11 tests), `crates/k8x-core/tests/wire_node_metrics.rs` (3 tests)
+- `crates/k8x-kube/tests/node_metrics.rs` (11 tests), `crates/k8x-core/tests/wire_node_metrics.rs` (3 tests), `crates/k8x-core/tests/window_f1_guard.rs` (IA-29-2-a)
 
 Not allowed: `docs/vi/*`, Zone A (`zones.toml`), any file not listed.
 
