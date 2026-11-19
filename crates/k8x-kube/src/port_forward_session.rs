@@ -51,8 +51,9 @@ use tokio::sync::{Notify, oneshot};
 
 use crate::client::ClusterConnection;
 use crate::port_forward::{
-    PORT_FORWARD_OPEN_TIMEOUT, PORT_FORWARD_PREFLIGHT_TIMEOUT, PortForwardErrorFuture, PortForwardStream,
-    PortForwardTarget, open_port_forward, preflight_port_forward, validate_local_port,
+    MAX_POD_NAME_LEN, PORT_FORWARD_OPEN_TIMEOUT, PORT_FORWARD_PREFLIGHT_TIMEOUT, PortForwardErrorFuture,
+    PortForwardStream, PortForwardTarget, open_port_forward, preflight_port_forward, validate_local_port,
+    validate_subdomain,
 };
 
 /// Forward ids are `f-<n>`, never reused.
@@ -106,6 +107,55 @@ impl PortForwardStartRequest {
     }
 }
 
+/// Argument of `service_port_forward_start` (CS-25). Untrusted: names + two
+/// ports ONLY — never a bind address/host, context, kubeconfig or pod.
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServicePortForwardRequest {
+    pub cluster_id: String,
+    /// RFC 1123 label.
+    pub namespace: String,
+    /// RFC 1123 subdomain, <= 253.
+    pub service: String,
+    /// Must be declared in `Service.spec.ports`, 1..=65535.
+    pub service_port: u16,
+    /// `0` = any free port; otherwise `MIN_LOCAL_PORT..=65535`.
+    pub local_port: u16,
+}
+
+impl ServicePortForwardRequest {
+    /// Boundary validation (before any lock/network): `clusterId`, `namespace`,
+    /// `service`, `servicePort` (non-zero), `localPort` — `IpcValidation`
+    /// naming the first invalid field.
+    ///
+    /// # Errors
+    /// [`K8xError::IpcValidation`].
+    pub fn validate(&self) -> Result<(), K8xError> {
+        if self.cluster_id.trim().is_empty() || self.cluster_id.chars().count() > MAX_CLUSTER_ID_CHARS {
+            return Err(K8xError::IpcValidation(format!(
+                "clusterId must be a non-empty cluster id (max {MAX_CLUSTER_ID_CHARS} characters)"
+            )));
+        }
+        crate::resources::validate_namespace(&self.namespace)?;
+        validate_subdomain("service", &self.service, MAX_POD_NAME_LEN)?;
+        if self.service_port == 0 {
+            return Err(K8xError::IpcValidation(
+                "invalid servicePort 0: must be between 1 and 65535 (a port declared on the Service)"
+                    .to_owned(),
+            ));
+        }
+        validate_local_port(self.local_port)?;
+        Ok(())
+    }
+}
+
+/// Which Service port a forward was started from (reported on [`PortForwardInfo`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceOrigin {
+    pub service: String,
+    pub service_port: u16,
+}
+
 /// Snapshot of one live forward (returned by `start` and `list`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -131,6 +181,14 @@ pub struct PortForwardInfo {
     /// Bytes read from the pod (all connections, live). Same override.
     #[specta(type = u32)]
     pub bytes_from_pod: u64,
+    /// CS-25: Service name when started from a Service port; omitted for pod forwards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub service: Option<String>,
+    /// CS-25: the Service port; omitted for pod forwards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub service_port: Option<u16>,
 }
 
 /// Why a forward ended on its own (or by cluster disconnect).
@@ -345,6 +403,8 @@ struct Forward {
     id: String,
     owner: PortForwardOwner,
     target: PortForwardTarget,
+    /// CS-25: the Service port this forward was started from (reported only).
+    origin: Option<ServiceOrigin>,
     local_port: u16,
     local_address: String,
     idle_timeout: Duration,
@@ -393,6 +453,8 @@ impl Forward {
             connection_errors: c.errors,
             bytes_to_pod: c.bytes_to_pod,
             bytes_from_pod: c.bytes_from_pod,
+            service: self.origin.as_ref().map(|o| o.service.clone()),
+            service_port: self.origin.as_ref().map(|o| o.service_port),
         }
     }
 }
@@ -414,6 +476,25 @@ impl PortForwardManager {
         }
     }
 
+    /// CS-25: like [`PortForwardManager::start`] for a target resolved from a
+    /// Service port; same caps/ownership/events. `origin` is reported as
+    /// `PortForwardInfo.service` / `service_port` by `start` and `list`.
+    ///
+    /// # Errors
+    /// As [`PortForwardManager::start`].
+    pub async fn start_service(
+        &self,
+        connector: Arc<dyn PortForwardConnector>,
+        owner: PortForwardOwner,
+        target: PortForwardTarget,
+        local_port: u16,
+        origin: ServiceOrigin,
+        sink: PortForwardSink,
+    ) -> Result<PortForwardInfo, K8xError> {
+        self.start_inner(connector, owner, target, local_port, Some(origin), sink)
+            .await
+    }
+
     /// Start a forward (design §3.2 order). Returns the live snapshot.
     ///
     /// # Errors
@@ -425,6 +506,20 @@ impl PortForwardManager {
         owner: PortForwardOwner,
         target: PortForwardTarget,
         local_port: u16,
+        sink: PortForwardSink,
+    ) -> Result<PortForwardInfo, K8xError> {
+        self.start_inner(connector, owner, target, local_port, None, sink)
+            .await
+    }
+
+    /// Shared body of `start` / `start_service` (caps, ownership, events).
+    async fn start_inner(
+        &self,
+        connector: Arc<dyn PortForwardConnector>,
+        owner: PortForwardOwner,
+        target: PortForwardTarget,
+        local_port: u16,
+        origin: Option<ServiceOrigin>,
         sink: PortForwardSink,
     ) -> Result<PortForwardInfo, K8xError> {
         validate_local_port(local_port)?;
@@ -517,6 +612,7 @@ impl PortForwardManager {
             id: id.clone(),
             owner,
             target,
+            origin,
             local_port: local_addr.port(),
             local_address,
             idle_timeout: self.limits.idle_timeout,

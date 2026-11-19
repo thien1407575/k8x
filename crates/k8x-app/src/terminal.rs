@@ -69,6 +69,11 @@ pub async fn terminal_open(
     let size = PtySize::new(request.cols, request.rows).map_err(IpcError::from)?;
     let window_label = window.label().to_owned();
 
+    // CS-23 F1: the client's `contextName` is only a CLAIM — it must equal
+    // this window's binding BEFORE anything reaches the kubeconfig overlay.
+    // The resolved binding (never the raw claim) pins the shell's context.
+    let context = crate::window::resolve_cluster(&state, &window, &request.context_name)?;
+
     let runtime = get_or_init_runtime(&state).await?;
 
     // Per-window cap (fast path; re-checked after open for the concurrent race).
@@ -78,7 +83,7 @@ pub async fn terminal_open(
 
     // The user's KUBECONFIG is read read-only (never `set_var` — MUST 6).
     let spec = OpenSpec {
-        context: request.context_name.clone(),
+        context,
         namespace: request.namespace.clone(),
         size,
         shell: default_shell().map_err(IpcError::from)?,

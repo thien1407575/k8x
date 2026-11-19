@@ -60,11 +60,14 @@ pub const MAX_CLUSTER_ID_LEN: usize = 253;
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_discover(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     cluster_id: String,
     refresh: bool,
 ) -> Result<ClusterDiscovery, IpcError> {
     validate_cluster_id(&cluster_id)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     let (discovery, _from_cache) = discovery_for(&state, &cluster_id, &conn, refresh).await?;
     Ok(discovery.as_ref().clone())
@@ -77,12 +80,16 @@ pub async fn resource_discover(
 #[tauri::command]
 #[specta::specta]
 pub async fn resource_list_table(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     request: TableListRequest,
 ) -> Result<ResourceTablePage, IpcError> {
     k8x_kube::table::validate_table_request(&request).map_err(IpcError::from)?;
-    let conn = connected(&state, &request.cluster_id).await?;
-    let (discovery, from_cache) = discovery_for(&state, &request.cluster_id, &conn, false).await?;
+    // CS-23 F1: resolve the claim against this window's binding BEFORE any
+    // connection/discovery lookup.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
+    let (discovery, from_cache) = discovery_for(&state, &cluster_id, &conn, false).await?;
     match k8x_kube::table::list_table(&conn, &discovery, &request, TABLE_TIMEOUT).await {
         Ok(page) => Ok(page),
         Err(err) => {
@@ -101,9 +108,9 @@ pub async fn resource_list_table(
                     .discovery
                     .lock()
                     .await
-                    .try_force_refresh(&request.cluster_id, Instant::now())
+                    .try_force_refresh(&cluster_id, Instant::now())
             {
-                let discovery = fetch_and_cache(&state, &request.cluster_id, &conn).await?;
+                let discovery = fetch_and_cache(&state, &cluster_id, &conn).await?;
                 return k8x_kube::table::list_table(&conn, &discovery, &request, TABLE_TIMEOUT)
                     .await
                     .map_err(IpcError::from);

@@ -291,7 +291,7 @@ export const commands = {
 	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (pod not
 	 *  found / not running, RBAC `pods/portforward`, timeout — sanitized).
 	 */
-	portForwardStart: (request: PortForwardStartRequest, onEvent: Channel<PortForwardEvent>) => typedError<PortForwardInfo, IpcError>(__TAURI_INVOKE("port_forward_start", { request, onEvent })),
+	portForwardStart: (request: PortForwardStartRequest, onEvent: Channel<PortForwardEvent>) => typedError<PortForwardInfo_Serialize, IpcError>(__TAURI_INVOKE("port_forward_start", { request, onEvent })),
 	/**
 	 *  Stop one forward of this window. Idempotent for an ended forward.
 	 * 
@@ -305,7 +305,18 @@ export const commands = {
 	 *  # Errors
 	 *  Never in practice (kept fallible for the IPC convention).
 	 */
-	portForwardList: () => typedError<PortForwardInfo[], IpcError>(__TAURI_INVOKE("port_forward_list")),
+	portForwardList: () => typedError<PortForwardInfo_Serialize[], IpcError>(__TAURI_INVOKE("port_forward_list")),
+	/**
+	 *  CS-25: start forwarding `127.0.0.1:<localPort>` (0 = any free port) to a
+	 *  ready pod behind a Service port. The pod is resolved once at start (no
+	 *  re-pick). Same ownership, caps, events and re-check as [`port_forward_start`].
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, "No ready endpoints", non-TCP / undeclared
+	 *  port, ExternalName / no selector, cap, local port unavailable),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (sanitized).
+	 */
+	servicePortForwardStart: (request: ServicePortForwardRequest, onEvent: Channel<PortForwardEvent>) => typedError<PortForwardInfo_Serialize, IpcError>(__TAURI_INVOKE("service_port_forward_start", { request, onEvent })),
 	/**
 	 *  View one object (normalized; Secrets masked and read-only).
 	 * 
@@ -329,6 +340,23 @@ export const commands = {
 	 *  as [`resource_manifest_dry_run`].
 	 */
 	resourceManifestApply: (request: ManifestApplyRequest) => typedError<ApplyOutcome_Serialize, IpcError>(__TAURI_INVOKE("resource_manifest_apply", { request })),
+	/**
+	 *  GET one object of any GVR as masked, capped, compact JSON.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (RBAC `get`, not found, too large, timeout).
+	 */
+	resourceObjectView: (clusterId: string, target: ResourceRef_Deserialize) => typedError<ObjectView, IpcError>(__TAURI_INVOKE("resource_object_view", { clusterId, target })),
+	/**
+	 *  Events of one object of any GVR (cluster-scoped included). The event
+	 *  `kind` is derived server-side from discovery, never from the UI.
+	 * 
+	 *  # Errors
+	 *  As [`resource_object_view`]; a GVR unknown to discovery is
+	 *  [`IpcError::NotFound`].
+	 */
+	resourceObjectEvents: (clusterId: string, target: ResourceRef_Deserialize) => typedError<ResourceEvents_Serialize, IpcError>(__TAURI_INVOKE("resource_object_events", { clusterId, target })),
 	/**
 	 *  RBAC preflight (SelfSubjectAccessReview per applicable action).
 	 * 
@@ -380,6 +408,32 @@ export const commands = {
 	 *  As [`config_set`] (no empty error: `[]` = all).
 	 */
 	configReset: (keys: SettingKey[]) => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_reset", { keys })),
+	/**
+	 *  Open a window for `cluster` or focus the one that already has it
+	 *  (CS-23-3, OQ-8). `None` opens an empty window.
+	 * 
+	 *  Async on purpose: building a `WebviewWindow` inside a sync command
+	 *  deadlocks on Windows. The label comes from [`plan_window_open`] (Rust
+	 *  allocation, cap enforced) and the URL is fixed to `index.html` — the
+	 *  cluster never travels in the URL; the new window reads it once through
+	 *  [`window_take_intent`] and then runs the normal `cluster_connect` flow.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (invalid cluster, window
+	 *  limit, poisoned registry, build failure).
+	 */
+	windowOpen: (cluster: string | null) => typedError<WindowOpened, IpcError>(__TAURI_INVOKE("window_open", { cluster })),
+	/**
+	 *  One-shot: the cluster this window was opened for by [`window_open`], then
+	 *  cleared. Keyed by the CALLER's own Rust-assigned label (never a client
+	 *  argument), so a window can only read its own intent. `None` for `main`,
+	 *  an empty window, or any later call.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (invalid label, poisoned
+	 *  registry).
+	 */
+	windowTakeIntent: () => typedError<string | null, IpcError>(__TAURI_INVOKE("window_take_intent")),
 };
 
 /** Events */
@@ -506,6 +560,17 @@ export type ClusterDto = {
 	contextName: string,
 	defaultNamespace: string,
 };
+
+/**
+ *  `window.onClusterSwitch` — what picking another cluster in a window that
+ *  is already bound to one does (CS-23, DECISIONS #43). A UI preference only:
+ *  Rust enforces the window binding either way.
+ */
+export type ClusterSwitchPolicy = 
+/**  Open (or focus) a separate window for the other cluster (default). */
+"newWindow" | 
+/**  Rebind this window; tabs of the old cluster stay, marked stale. */
+"keepTabs";
 
 /**  One pod condition. Wire field `type` (not `type_`). */
 export type ConditionInfo = ConditionInfo_Serialize | ConditionInfo_Deserialize;
@@ -1244,6 +1309,21 @@ export type MutationPrepareRequest_Serialize = {
 /**  Why the pin was never applied. Wire tag `kind`. */
 export type NotAppliedReason = { kind: "wslShell" };
 
+/**  Wire payload of `resource_object_view`. */
+export type ObjectView = {
+	/**
+	 *  Compact JSON of the normalized object (Secret values masked); empty
+	 *  when `truncated`.
+	 */
+	json: string,
+	kind: string,
+	apiVersion: string,
+	/**  A Secret document was masked. */
+	masked: boolean,
+	/**  The JSON text exceeded the text cap; `json` is empty. */
+	truncated: boolean,
+};
+
 /**  Controlling owner reference (`controller: true`). */
 export type OwnerInfo = {
 	kind: string,
@@ -1713,7 +1793,10 @@ export type PortForwardEvent =
 { type: "ended"; reason: PortForwardEndReason };
 
 /**  Snapshot of one live forward (returned by `start` and `list`). */
-export type PortForwardInfo = {
+export type PortForwardInfo = PortForwardInfo_Serialize | PortForwardInfo_Deserialize;
+
+/**  Snapshot of one live forward (returned by `start` and `list`). */
+export type PortForwardInfo_Deserialize = {
 	forwardId: string,
 	clusterId: string,
 	namespace: string,
@@ -1735,6 +1818,39 @@ export type PortForwardInfo = {
 	bytesToPod: number,
 	/**  Bytes read from the pod (all connections, live). Same override. */
 	bytesFromPod: number,
+	/**  CS-25: Service name when started from a Service port; omitted for pod forwards. */
+	service?: string | null,
+	/**  CS-25: the Service port; omitted for pod forwards. */
+	servicePort?: number | null,
+};
+
+/**  Snapshot of one live forward (returned by `start` and `list`). */
+export type PortForwardInfo_Serialize = {
+	forwardId: string,
+	clusterId: string,
+	namespace: string,
+	pod: string,
+	remotePort: number,
+	/**  The bound local port (never `0`). */
+	localPort: number,
+	/**  `listener.local_addr()` — always `127.0.0.1:<localPort>`. */
+	localAddress: string,
+	activeConnections: number,
+	totalConnections: number,
+	rejectedConnections: number,
+	connectionErrors: number,
+	/**
+	 *  Bytes written to the pod (all connections, live). specta forbids
+	 *  BigInt-family types (CS-05 rule); the override only changes the TS type
+	 *  to `number` — the JSON value is the full u64 integer (exact ≤ 2^53).
+	 */
+	bytesToPod: number,
+	/**  Bytes read from the pod (all connections, live). Same override. */
+	bytesFromPod: number,
+	/**  CS-25: Service name when started from a Service port; omitted for pod forwards. */
+	service?: string,
+	/**  CS-25: the Service port; omitted for pod forwards. */
+	servicePort?: number,
 };
 
 /**
@@ -1952,8 +2068,24 @@ export type ServerVersion = {
 	gitVersion: string,
 };
 
+/**
+ *  Argument of `service_port_forward_start` (CS-25). Untrusted: names + two
+ *  ports ONLY — never a bind address/host, context, kubeconfig or pod.
+ */
+export type ServicePortForwardRequest = {
+	clusterId: string,
+	/**  RFC 1123 label. */
+	namespace: string,
+	/**  RFC 1123 subdomain, <= 253. */
+	service: string,
+	/**  Must be declared in `Service.spec.ports`, 1..=65535. */
+	servicePort: number,
+	/**  `0` = any free port; otherwise `MIN_LOCAL_PORT..=65535`. */
+	localPort: number,
+};
+
 /**  The closed set of L1 setting keys (file key = serde name). */
-export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete";
+export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch";
 
 /**  Effective L1 settings (defaults merged with the user file). */
 export type Settings = {
@@ -1964,6 +2096,8 @@ export type Settings = {
 	 *  Force delete is always typed, whatever this says.
 	 */
 	confirmTypedDelete: boolean,
+	/**  CS-23: cluster switch in a bound window (default: new window). */
+	windowOnClusterSwitch: ClusterSwitchPolicy,
 };
 
 /**
@@ -1980,6 +2114,7 @@ export type SettingsPatch_Deserialize = {
 	workbenchTheme?: ThemePreference | null,
 	tableDensity?: Density | null,
 	confirmTypedDelete?: boolean | null,
+	windowOnClusterSwitch?: ClusterSwitchPolicy | null,
 };
 
 /**
@@ -1990,6 +2125,7 @@ export type SettingsPatch_Serialize = {
 	workbenchTheme: ThemePreference | null,
 	tableDensity: Density | null,
 	confirmTypedDelete: boolean | null,
+	windowOnClusterSwitch: ClusterSwitchPolicy | null,
 };
 
 /**  What the UI shows: effective values + which keys come from the file. */
@@ -2396,6 +2532,14 @@ export type WatchStatus =
 { state: "failed"; error: IpcError } | 
 /**  Ended by unwatch/disconnect (terminal). */
 { state: "stopped" };
+
+/**
+ *  `window_open` result (CS-23-3). Deliberately carries NO label: labels are
+ *  Rust-internal and never handed to a webview (review-23-0 req 2).
+ */
+export type WindowOpened = {
+	focusedExisting: boolean,
+};
 
 /* Tauri Specta runtime */
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {

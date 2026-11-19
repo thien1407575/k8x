@@ -48,6 +48,9 @@ import {
   type PodUsageList_Serialize,
   type PodUsageSummary_Serialize,
   type PodUsage_Serialize,
+  type PortForwardEndReason,
+  type PortForwardEvent,
+  type PortForwardInfo,
   type ServerVersion,
   type PodDelta_Serialize,
   type UnavailableReason,
@@ -804,9 +807,11 @@ import {
   MOCK_DISCOVERY_CLUSTERS,
   MOCK_EXPIRED_HINT,
   MOCK_RESOURCE_NOT_FOUND_HINT,
-  MOCK_TABLES,
 } from "./discovery/fixtures";
 import { gvrKey } from "./discovery/kinds";
+// CS-21-0: demo fixtures are a SUPERSET of the CS-13a fixtures (same rows,
+// order and columns for the pinned kinds; extra kinds/rows/namespaces added).
+import { demoDiscovery, demoTable } from "./mock/demo";
 
 export type { ApiResourceInfo, ClusterDiscovery, TableColumn };
 /** One page of a server-side table as received by the UI (Rust serializes it). */
@@ -836,6 +841,13 @@ export type ListTableArgs = {
  * Mock mode: `clusterId` not in `MOCK_DISCOVERY_CLUSTERS` (own keys only) →
  * rejects `{ kind: "notFound", message: "cluster `<id>` is not connected" }`;
  * else a deep copy of `MOCK_DISCOVERY` (`refresh` ignored). No network.
+ *
+ * CS-21-1 (spec-owner ruling B): inside this mock branch ONLY,
+ * `VITE_K8X_DEMO` exactly `"1"`/`"true"` (case-sensitive, no trim) serves a
+ * deep copy of `demoDiscovery()` (the demo superset) instead. Any other
+ * value keeps `MOCK_DISCOVERY` verbatim (`api.discovery.test.ts` pin). The
+ * flag never changes `isMockMode()`: a real Tauri build stays on real IPC
+ * even with the flag set. Web demo: `VITE_K8X_DEMO=1 pnpm -C ui build`.
  */
 export async function discoverResources(clusterId: string, refresh = false): Promise<ClusterDiscovery> {
   if (isMockMode()) {
@@ -843,6 +855,8 @@ export async function discoverResources(clusterId: string, refresh = false): Pro
     if (!MOCK_DISCOVERY_CLUSTERS.includes(clusterId)) {
       throw { kind: "notFound", message: `cluster \`${clusterId}\` is not connected` } satisfies IpcError;
     }
+    const demoFlag = import.meta.env.VITE_K8X_DEMO;
+    if (demoFlag === "1" || demoFlag === "true") return structuredClone(demoDiscovery());
     return structuredClone(MOCK_DISCOVERY);
   }
   return unwrap(commands.resourceDiscover(clusterId, refresh));
@@ -855,10 +869,12 @@ export async function discoverResources(clusterId: string, refresh = false): Pro
  *
  * Mock mode (no network; selectors ignored):
  * 1. unknown cluster → `notFound` as in `discoverResources`;
- * 2. GVR not a **listable** resource of `MOCK_DISCOVERY` → rejects
+ * 2. GVR not a **listable** resource of the demo discovery (CS-21-0 superset
+ *    of `MOCK_DISCOVERY`) → rejects
  *    `{ kind: "k8s", code: 404, reason: "resource type not found",
  *    hint: MOCK_RESOURCE_NOT_FOUND_HINT }`;
- * 3. rows = `MOCK_TABLES[gvrKey]` (else `MOCK_DEFAULT_COLUMNS` + no rows);
+ * 3. rows = `demoTable(gvrKey)` (superset of `MOCK_TABLES`: pinned rows,
+ *    order and columns unchanged; else `MOCK_DEFAULT_COLUMNS` + no rows);
  *    namespaced kind: `allNamespaces` → all rows, page `namespace: null`;
  *    else `namespace ?? "default"` → rows of that namespace, page
  *    `namespace` = it. Cluster-scoped: all rows, `namespace: null`.
@@ -875,7 +891,7 @@ export async function listResourceTable(args: ListTableArgs): Promise<ResourceTa
     if (!MOCK_DISCOVERY_CLUSTERS.includes(args.clusterId)) {
       throw { kind: "notFound", message: `cluster \`${args.clusterId}\` is not connected` } satisfies IpcError;
     }
-    const info = MOCK_DISCOVERY.resources.find(
+    const info = demoDiscovery().resources.find(
       (r) =>
         r.group === args.group &&
         r.version === args.version &&
@@ -891,7 +907,7 @@ export async function listResourceTable(args: ListTableArgs): Promise<ResourceTa
       } satisfies IpcError;
     }
     const key = gvrKey({ group: args.group, version: args.version, resource: args.resource });
-    const fixture = Object.hasOwn(MOCK_TABLES, key) ? MOCK_TABLES[key] : undefined;
+    const fixture = demoTable(key);
     const allRows = fixture ? fixture.rows : [];
     // Cluster-scoped kinds ignore namespace arguments (kubectl parity).
     const namespace = info.namespaced ? (args.allNamespaces ? null : (args.namespace ?? "default")) : null;
@@ -1042,4 +1058,162 @@ export async function describePodSpec(clusterId: string, namespace: string, pod:
     } satisfies IpcError;
   }
   return unwrap(commands.resourceDescribePodSpec(clusterId, namespace, pod));
+}
+
+// ---------------------------------------------------------------------------
+// CS-21-2c — generic object view + events (openspec/changes/cs-21-nav-inspector,
+// tasks.md "21-2c kickoff"). Frozen by `api.objectView.test.ts`.
+// ---------------------------------------------------------------------------
+
+import type { ObjectView, ResourceRef as ObjectRefArg } from "./bindings";
+// `demoDiscovery`/`gvrKey` are already imported by the CS-13a block above.
+import { demoEvents } from "./mock/demo";
+import { demoObjectView } from "./mock/demoObject";
+
+export type { ObjectView };
+
+/** OQ-d ruling: mock mode WITHOUT `VITE_K8X_DEMO` rejects like
+ *  `MANIFEST_NEEDS_DESKTOP` — no fixtures outside the web demo. */
+const OBJECT_VIEW_NEEDS_DESKTOP = "Object details need the k8x desktop app.";
+
+/**
+ * `commands.resourceObjectView(clusterId, ref)`; an `IpcError` rejects as-is.
+ * Mock mode: only `VITE_K8X_DEMO` exactly "1"/"true" serves a demo object as
+ * compact JSON (Secret masked, `demoObjectView`); any other value rejects
+ * `{ kind: "invalid" }` (OQ-d), an unknown ref rejects the same
+ * `{ kind: "k8s", code: 404 }` as `viewManifest`. The flag never changes
+ * `isMockMode()`: a real Tauri build stays on real IPC.
+ */
+export async function resourceObjectView(clusterId: string, ref: ObjectRefArg): Promise<ObjectView> {
+  if (isMockMode()) {
+    const demoFlag = import.meta.env.VITE_K8X_DEMO;
+    if (demoFlag !== "1" && demoFlag !== "true") {
+      throw { kind: "invalid", message: OBJECT_VIEW_NEEDS_DESKTOP } satisfies IpcError;
+    }
+    const view = demoObjectView(ref);
+    if (view !== null) return view;
+    // Mirrors the real command's 404 for an unknown object (no network).
+    throw {
+      kind: "k8s",
+      code: 404,
+      reason: "NotFound",
+      hint: `${ref.resource} \`${ref.name}\` not found in namespace \`${ref.namespace ?? ""}\``,
+    } satisfies IpcError;
+  }
+  return unwrap(commands.resourceObjectView(clusterId, ref));
+}
+
+/**
+ * `commands.resourceObjectEvents(clusterId, ref)`; an `IpcError` rejects as-is.
+ * Mock mode with the demo flag: `demoEvents(ns ?? "", kind, name)` with `kind`
+ * taken from `demoDiscovery()` by gvr (never from the caller — the 21-2b OQ1
+ * rule); an unknown gvr rejects 404. Without the flag: `{ kind: "invalid" }`
+ * (OQ-d). Cluster-scoped refs resolve (namespace "").
+ */
+export async function resourceObjectEvents(clusterId: string, ref: ObjectRefArg): Promise<ResourceEvents> {
+  if (isMockMode()) {
+    const demoFlag = import.meta.env.VITE_K8X_DEMO;
+    if (demoFlag !== "1" && demoFlag !== "true") {
+      throw { kind: "invalid", message: OBJECT_VIEW_NEEDS_DESKTOP } satisfies IpcError;
+    }
+    const key = gvrKey(ref);
+    const info = demoDiscovery().resources.find((r) => gvrKey(r) === key);
+    if (info === undefined) {
+      throw {
+        kind: "k8s",
+        code: 404,
+        reason: "NotFound",
+        hint: `${ref.resource} \`${ref.name}\` not found in namespace \`${ref.namespace ?? ""}\``,
+      } satisfies IpcError;
+    }
+    // Deep copy so a caller mutating the result cannot touch the fixture.
+    return structuredClone(demoEvents(ref.namespace ?? "", info.kind, ref.name));
+  }
+  return unwrap(commands.resourceObjectEvents(clusterId, ref));
+}
+
+/**
+ * CS-25-2 (contract pinned by `api.servicePortForward.test.ts`): start a
+ * Service port-forward through `commands.servicePortForwardStart`. Same
+ * handle shape/rules as `startPortForward` (one Channel, `onmessage` before
+ * the invoke, idempotent `stop`, typed `IpcError` rethrown verbatim); the
+ * request carries exactly `clusterId, namespace, service, servicePort,
+ * localPort` — never a host/bind address, pod, context or kubeconfig.
+ * Mock mode (OQ-25-17): no IPC — a synthetic handle for the web demo
+ * (`localPort` = requested when >= 1024, else an auto port).
+ */
+export async function startServicePortForward(
+  args: {
+    clusterId: string;
+    namespace: string;
+    service: string;
+    servicePort: number;
+    localPort: number;
+  },
+  onEnded: (reason: PortForwardEndReason) => void,
+): Promise<{ info: PortForwardInfo; stop(): Promise<void> }> {
+  if (isMockMode()) {
+    const localPort = args.localPort >= 1024 ? args.localPort : 49152;
+    const info: PortForwardInfo = {
+      forwardId: `mock-svc-${args.namespace}-${args.service}-${args.servicePort}`,
+      clusterId: args.clusterId,
+      namespace: args.namespace,
+      pod: `${args.service}-mock`,
+      remotePort: args.servicePort,
+      localPort,
+      localAddress: `127.0.0.1:${localPort}`,
+      activeConnections: 0,
+      totalConnections: 0,
+      rejectedConnections: 0,
+      connectionErrors: 0,
+      bytesToPod: 0,
+      bytesFromPod: 0,
+      service: args.service,
+      servicePort: args.servicePort,
+    };
+    return { info, stop: async (): Promise<void> => undefined };
+  }
+
+  // ONE Channel per forward; the handler is set BEFORE the invoke so an
+  // early `ended` is delivered too. The only event is `ended`.
+  const channel = new Channel<PortForwardEvent>();
+  let stopped = false;
+
+  channel.onmessage = (message: PortForwardEvent): void => {
+    if (stopped) return;
+    if (message.type === "ended") onEnded(message.reason);
+  };
+
+  // ONLY these five keys cross the boundary (design §1 — never a host/bind
+  // address, pod, context or kubeconfig, whatever the caller passed).
+  const request = {
+    clusterId: args.clusterId,
+    namespace: args.namespace,
+    service: args.service,
+    servicePort: args.servicePort,
+    localPort: args.localPort,
+  };
+
+  let info: PortForwardInfo;
+  try {
+    info = await unwrap(commands.servicePortForwardStart(request, channel));
+  } catch (err) {
+    stopped = true; // nothing is delivered after a failed start
+    throw err; // the typed IpcError, verbatim
+  }
+  const id = info.forwardId;
+
+  return {
+    info,
+    stop: async (): Promise<void> => {
+      if (stopped) return; // idempotent — no second IPC
+      stopped = true; // cuts delivery at once, even before Rust confirms
+      try {
+        await unwrap(commands.portForwardStop(id));
+      } catch {
+        // Already gone (ended removes the forward) or window closing —
+        // stop must never reject during teardown.
+      }
+    },
+  };
 }

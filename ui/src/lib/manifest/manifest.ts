@@ -27,6 +27,7 @@ import {
   type ManifestView,
 } from "../bindings";
 import { MOCK_PODS } from "../mock-data";
+import { demoManifest } from "../mock/demo";
 
 export type { ManifestView };
 export type DryRunOutcome = DryRunOutcome_Serialize;
@@ -72,37 +73,50 @@ async function unwrap<T>(
 }
 
 /**
- * View one object. Mock mode: a pretty-JSON pod fixture built from
- * `MOCK_PODS` (matched by name, like `describePod`); an unknown pod is the
- * same 404 `IpcError`. Tauri: exactly `(clusterId, target)`.
+ * View one object. Mock mode: core/v1 pods keep the CS-09 pretty-JSON fixture
+ * built from `MOCK_PODS` (matched by name, like `describePod`; an unknown pod
+ * is the same 404 `IpcError`); every other GVR resolves the CS-21-0 demo
+ * manifest (`demoManifest`, YAML, Secrets masked) — a ref that is not a demo
+ * row is a 404 `IpcError`. Tauri: exactly `(clusterId, target)`.
  */
 export async function viewManifest(clusterId: string, target: ResourceRef): Promise<ManifestView> {
   if (isMockMode()) {
-    const pod = MOCK_PODS.find((p) => p.name === target.name);
-    if (pod === undefined) {
-      // Mirrors the real command's 404 for an unknown pod (no network).
-      throw {
-        kind: "k8s",
-        code: 404,
-        reason: "NotFound",
-        hint: `pod \`${target.name}\` not found in namespace \`${target.namespace ?? ""}\``,
-      } satisfies IpcError;
+    if (target.group === "" && target.version === "v1" && target.resource === "pods") {
+      const pod = MOCK_PODS.find((p) => p.name === target.name);
+      if (pod === undefined) {
+        // Mirrors the real command's 404 for an unknown pod (no network).
+        throw {
+          kind: "k8s",
+          code: 404,
+          reason: "NotFound",
+          hint: `pod \`${target.name}\` not found in namespace \`${target.namespace ?? ""}\``,
+        } satisfies IpcError;
+      }
+      const doc = {
+        apiVersion: "v1",
+        kind: "Pod",
+        metadata: { name: pod.name, namespace: pod.namespace },
+        spec: { nodeName: pod.node },
+        status: { podIP: pod.ip },
+      };
+      return {
+        text: JSON.stringify(doc, null, 2),
+        format: "json",
+        masked: false,
+        editable: true,
+        kind: "Pod",
+        apiVersion: "v1",
+      };
     }
-    const doc = {
-      apiVersion: "v1",
-      kind: "Pod",
-      metadata: { name: pod.name, namespace: pod.namespace },
-      spec: { nodeName: pod.node },
-      status: { podIP: pod.ip },
-    };
-    return {
-      text: JSON.stringify(doc, null, 2),
-      format: "json",
-      masked: false,
-      editable: true,
-      kind: "Pod",
-      apiVersion: "v1",
-    };
+    const demo = demoManifest(target);
+    if (demo !== null) return demo;
+    // Mirrors the real command's 404 for an unknown object (no network).
+    throw {
+      kind: "k8s",
+      code: 404,
+      reason: "NotFound",
+      hint: `${target.resource} \`${target.name}\` not found in namespace \`${target.namespace ?? ""}\``,
+    } satisfies IpcError;
   }
   return unwrap(commands.resourceManifestView(clusterId, target));
 }

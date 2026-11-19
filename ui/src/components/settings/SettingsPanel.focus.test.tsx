@@ -60,7 +60,8 @@ describe("SettingsPanel — focus + a11y (implementer)", () => {
 
   it("Tab wraps from the last control back to the Close button", () => {
     const { panel } = setup();
-    const box = within(panel).getByLabelText(TYPED);
+    // evolved by cs-23 (23-4f): the last control is now the cluster-switch select.
+    const box = within(panel).getByLabelText("On cluster switch");
     box.focus();
     fireEvent.keyDown(panel, { key: "Tab" });
     expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Close settings" }));

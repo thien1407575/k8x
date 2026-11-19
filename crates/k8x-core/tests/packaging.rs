@@ -532,8 +532,17 @@ fn capabilities_are_unchanged() {
     );
     let cap: Value = serde_json::from_str(&read_text(&dir.join("default.json"))).expect("JSON");
     assert_eq!(cap["identifier"].as_str(), Some("default"));
-    assert_eq!(cap["windows"], serde_json::json!(["main"]));
-    assert_eq!(cap["permissions"], serde_json::json!(["core:default"]));
+    // CS-23-0: `main` + Rust-allocated `cw-<n>` windows only (no `*`).
+    assert_eq!(cap["windows"], serde_json::json!(["main", "cw-*"]));
+    // CS-23-3 (review-23-0 MAJOR-1): explicit list — listen only, no emit,
+    // no menu/tray/image/path/resources; no window/webview create.
+    // CS-23-3f (review-23-3 LOW-4, Opus integrity-ack): no window/webview/app
+    // defaults either; the UI uses none of them (invoke + Channel are not
+    // ACL-gated).
+    assert_eq!(
+        cap["permissions"],
+        serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"])
+    );
     assert!(cap["remote"].is_null(), "no remote URL capability");
     assert!(cap["platforms"].is_null());
 }

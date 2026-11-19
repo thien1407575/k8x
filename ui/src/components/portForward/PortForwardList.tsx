@@ -4,7 +4,9 @@
  * props (the App polls `port_forward_list` ≤ 1/s ONLY while this is open),
  * Stop/Dismiss go out as callbacks — no IPC of its own.
  *
- * - row text `<pod>:<remotePort> -> 127.0.0.1:<localPort>` (`->` ASCII text),
+ * - row text `<pod>:<remotePort> -> 127.0.0.1:<localPort>` (`->` ASCII text);
+ *   CS-25-2: a Service forward gains a `<service>:<servicePort> -> ` prefix
+ *   (OQ-25-19), pod rows stay byte-identical;
  *   address from `localAddress(info)`; counters are the PortForwardInfo
  *   fields; bytes use the R1 DECIMAL formatter (never formatMemoryBytes);
  * - `Copy address` copies exactly `127.0.0.1:<port>` (never cluster text);
@@ -118,8 +120,15 @@ export default function PortForwardList({
     onStop(id);
   };
 
-  const rowText = (info: PortForwardInfo): string =>
-    `${info.pod}:${info.remotePort} -> ${localAddress(info)}`;
+  const rowText = (info: PortForwardInfo): string => {
+    // CS-25-2 (OQ-25-19): a Service forward is labelled by its Service port
+    // first; pod forwards keep the CS-11 text byte for byte.
+    const target = `${info.pod}:${info.remotePort} -> ${localAddress(info)}`;
+    if (typeof info.service === "string" && typeof info.servicePort === "number") {
+      return `${info.service}:${info.servicePort} -> ${target}`;
+    }
+    return target;
+  };
 
   return (
     <div

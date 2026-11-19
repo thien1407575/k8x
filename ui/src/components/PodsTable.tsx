@@ -167,6 +167,15 @@ type PodsTableProps = {
    * - clicking a row (not its button) selects it and focuses the grid.
    */
   rowActions?: PodRowActions;
+  /** CS-21-2a (cs-21-nav-inspector design §21-2a): plain click also calls `rowActions.inspect(pod)`. Default false. */
+  openOnClick?: boolean;
+  /**
+   * CS-21-2a (R3, kickoff 21-2a.1): called with the newly selected pod when a
+   * move key (`rowMoveForKey`) CHANGES the selection — never on mount, never
+   * on click, never when the selection stays the same. Absent ⇒ unchanged.
+   * App uses it to retarget an open inspector after a 150 ms debounce.
+   */
+  onSelectionChange?: (pod: PodRow) => void;
   /** CS-17 Step B: optional usage columns (see {@link PodsUsageColumns}). */
   usage?: PodsUsageColumns;
   /** CS-06b-2a: optional label columns (see {@link PodsLabelColumns}). */
@@ -376,6 +385,8 @@ export default function PodsTable({
   viewportHeight = DEFAULT_VIEWPORT_HEIGHT,
   onOpenLogs,
   rowActions,
+  openOnClick = false,
+  onSelectionChange,
   usage,
   labels,
   sort,
@@ -561,6 +572,12 @@ export default function PodsTable({
             // selection still applies (design.md §PodsTable, jsdom-safe).
           }
         }
+        // CS-21-2a (R3): a move that CHANGES the selection notifies the caller
+        // (App retargets an open panel after 150 ms). Never on mount / click.
+        if (next !== selectedKey) {
+          const pod = pods.find((p) => rowKey(p) === next);
+          if (pod !== undefined) onSelectionChange?.(pod);
+        }
       }
       return;
     }
@@ -573,11 +590,14 @@ export default function PodsTable({
     else showHint(notAvailableHint(action));
   };
 
-  /** Click a row (not its button) → select + focus the grid. */
+  /** Click a row (not its button) → select + focus the grid. CS-21-2a:
+   *  `openOnClick` additionally opens the inspector (same handler as Enter);
+   *  default false keeps the CS-08a click-to-select behavior. */
   const onRowClick = (e: MouseEvent<HTMLTableRowElement>, pod: PodRow) => {
     if ((e.target as HTMLElement).closest("button") !== null) return;
     setSelectedKey(rowKey(pod));
     scrollRef.current?.focus();
+    if (openOnClick) rowActions?.inspect?.(pod);
   };
 
   if (pods.length === 0) {

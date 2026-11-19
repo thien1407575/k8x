@@ -18,12 +18,14 @@
  *     (DECISIONS #34): it can never switch cluster/context — descriptors
  *     with `agentAllowed: false` (`workbench.switchContext`,
  *     `workbench.toggleTerminal` — CS-10a, `resource.shell` — CS-10b,
- *     `resource.portForward` — CS-11, `resource.editYaml` — CS-09,
+ *     `resource.portForward` — CS-11, `resource.portForwardService` — CS-25,
+ *     `resource.editYaml` — CS-09,
  *     `resource.delete` / `resource.scale` / `resource.restart` — CS-12,
  *     `workbench.openSettings` — CS-07) are
  *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
  *     approval (CS-10b `resource.shell`, CS-11 `resource.portForward`,
+ *     CS-25 `resource.portForwardService`,
  *     CS-09 `resource.editYaml`, CS-12 `resource.delete` / `resource.scale` /
  *     `resource.restart`).
  * Handlers are closures supplied by the App and are never part of a
@@ -69,11 +71,14 @@ export const COMMAND_IDS = [
   "table.filter",
   "table.filter.clear",
   "resource.portForward",
+  "resource.portForwardService",
   "resource.editYaml",
   "resource.delete",
   "resource.scale",
   "resource.restart",
   "workbench.openSettings",
+  "workbench.toggleSideBar",
+  "workbench.newWindow",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -97,7 +102,7 @@ export type CommandDescriptor = {
   category: CommandCategory;
   /** when-clause (§6.2) that must hold for ANY source; `""` = always. */
   when: string;
-  /** `true` ⇒ refused for `agent` (approvalRequired). `resource.shell` (CS-10b), `resource.portForward` (CS-11), `resource.editYaml` (CS-09), `resource.delete` / `resource.scale` / `resource.restart` (CS-12). */
+  /** `true` ⇒ refused for `agent` (approvalRequired). `resource.shell` (CS-10b), `resource.portForward` (CS-11), `resource.portForwardService` (CS-25), `resource.editYaml` (CS-09), `resource.delete` / `resource.scale` / `resource.restart` (CS-12). */
   mutating: boolean;
   /**
    * `false` ⇒ refused for `agent` (`agentForbidden`) whatever the args.
@@ -105,6 +110,7 @@ export type CommandDescriptor = {
    * `workbench.switchContext` is `false`; CS-10a adds `workbench.toggleTerminal`,
    * CS-10b adds `resource.shell` (exec is never agent-reachable), CS-11
    * adds `resource.portForward` (port-forward is never agent-reachable),
+   * CS-25 adds `resource.portForwardService` (same rule for Service targets),
    * CS-09 adds `resource.editYaml` (apply is never agent-reachable) and
    * CS-12 adds `resource.delete` / `resource.scale` / `resource.restart`
    * (cluster mutations are never agent-reachable). CS-07 adds
@@ -133,6 +139,27 @@ const NAMESPACE_PROP = {
   maxLength: 63,
   pattern: NAMESPACE_ARG_PATTERN,
 } as const;
+
+/**
+ * CS-21-2a (R2, kickoff 21-2a.1): `resource.openInspector` / `resource.editYaml`
+ * address ONE object of any kind — additive optional `gvr` (absent ⇒ `v1/pods`,
+ * backward compatible) and optional `namespace` (cluster-scoped kinds have
+ * none; never the `"*"` sentinel — a DNS-1123 label only). `name` stays
+ * required; the object-name pattern allows `:` (RBAC names like `system:node`),
+ * same as CS-12 `TARGET_ARGS`. Dispatch refuses a pod (absent gvr or `v1/pods`)
+ * without a namespace (`invalidArgs`) — the schema alone cannot express that
+ * conditional requirement.
+ */
+const INSPECTOR_ARGS: ArgsSchema = {
+  type: "object",
+  properties: {
+    gvr: { type: "string", minLength: 3, maxLength: 317, pattern: GVR_KEY_PATTERN },
+    namespace: { type: "string", minLength: 1, maxLength: 63, pattern: DNS1123_LABEL_PATTERN },
+    name: { type: "string", minLength: 1, maxLength: 253, pattern: OBJECT_NAME_PATTERN },
+  },
+  required: ["name"],
+  additionalProperties: false,
+};
 
 /**
  * CS-12 (design D8): one namespaced object — `gvr` (GVR key), `namespace`
@@ -366,7 +393,9 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     when: "clusterConnected",
     mutating: false,
     agentAllowed: true,
-    args: POD_ARGS,
+    // CS-21-2a (R2): additive optional `gvr` (absent ⇒ v1/pods); pods still
+    // need a namespace — enforced by dispatch (INSPECTOR_ARGS doc).
+    args: INSPECTOR_ARGS,
     cliEquivalent: null,
   },
   {
@@ -439,6 +468,21 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     cliEquivalent: null,
   },
   {
+    // CS-25-2 (design §3/§4): port-forward from a Service — resolves to a
+    // Ready backing pod, then forwards exactly like resource.portForward.
+    // Mutating and never agent-reachable (DECISIONS #34/#45). Args are the
+    // Service's `{namespace, name}` (OQ-25-21); the port is chosen in the
+    // popover, never in args. Inserted right AFTER resource.portForward.
+    id: "resource.portForwardService",
+    title: "Port Forward Service",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: POD_ARGS,
+    cliEquivalent: null,
+  },
+  {
     // CS-09 (design D13): the YAML editor can APPLY (server-side apply) —
     // mutating like exec/port-forward, and never agent-reachable (T2/T4,
     // DECISIONS #34/#35: apply is never exposed to an agent path). Appended
@@ -450,7 +494,9 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     when: "clusterConnected",
     mutating: true,
     agentAllowed: false,
-    args: POD_ARGS,
+    // CS-21-2a (R2): additive optional `gvr` (absent ⇒ v1/pods); stays
+    // mutating + agent-forbidden + no CLI form. Pods still need a namespace.
+    args: INSPECTOR_ARGS,
     cliEquivalent: null,
   },
   {
@@ -504,6 +550,33 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     // (27th id — design §4.4).
     id: "workbench.openSettings",
     title: "Open Settings",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-21-1 (spec-owner ruling A, proposal Q-toggle): collapse/expand the
+    // resource navigation sidebar — sibling of `workbench.toggleAuxBar`,
+    // agent-ALLOWED (pure UI state, no process, no cluster mutation;
+    // DECISIONS #34: no cluster/context args). Appended LAST (28th id).
+    id: "workbench.toggleSideBar",
+    title: "Toggle Sidebar",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: true,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-23-4 (design 23-4, OQ-4): open an empty window (no cluster bound).
+    // User-only: never agent-reachable (DECISIONS #34 - agents never change
+    // cluster/context; opening windows is a user gesture). Appended LAST (29th id).
+    id: "workbench.newWindow",
+    title: "New window",
     category: "Workbench",
     when: "",
     mutating: false,
@@ -583,6 +656,9 @@ export type CommandRegistry = {
  *  3. `validateArgs(descriptor.args, args)` fails → `invalidArgs`, message
  *     `invalid argument <path>: <reason>` (or `invalid arguments: <reason>`
  *     when path is null) — never the value;
+ *  3b. CS-21-2a (R2): `resource.openInspector` / `resource.editYaml` with a
+ *     pod gvr (absent ⇒ `v1/pods`) but no `namespace` → `invalidArgs`
+ *     (`invalid argument namespace: missing`);
  *  4. `whenMatches(descriptor.when, ctx)` false → `disabled`;
  *  5. `descriptor.mutating && source === "agent"` → `approvalRequired`;
  *  6. no handler → `unavailable` (`<id> is not available here`);
@@ -665,6 +741,16 @@ export function createCommandRegistry(options?: {
         return reject(id, source, null, "invalidArgs", message);
       }
       const args = validation.value;
+      // 3b. CS-21-2a (R2): a pod (absent gvr ⇒ v1/pods, or explicit v1/pods)
+      // always needs a real namespace — the schema marks it optional for
+      // cluster-scoped kinds, so the conditional requirement lives here.
+      if (
+        (id === "resource.openInspector" || id === "resource.editYaml") &&
+        (args.gvr === undefined || args.gvr === "v1/pods") &&
+        args.namespace === undefined
+      ) {
+        return reject(id, source, null, "invalidArgs", "invalid argument namespace: missing");
+      }
       // 4. when-clause — disables the command for every source.
       if (!whenMatches(descriptor.when, ctx)) {
         return reject(id, source, args, "disabled", `${id} is disabled`);

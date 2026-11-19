@@ -45,6 +45,7 @@ describe("catalog (frozen shape)", () => {
     expect(COMMANDS.filter((c) => c.mutating).map((c) => c.id)).toEqual([
       "resource.shell",
       "resource.portForward",
+      "resource.portForwardService", // evolved by cs-25-2 (planner edit, OQ-25-6): Service port-forward is mutating
       "resource.editYaml",
       "resource.delete",
       "resource.scale",
@@ -99,8 +100,10 @@ describe("catalog (frozen shape)", () => {
       agentAllowed: false,
       cliEquivalent: null,
     });
-    expect(d?.args.required).toEqual(["namespace", "name"]);
-    expect(Object.keys(d?.args.properties ?? {}).sort()).toEqual(["name", "namespace"]);
+    // evolved by cs-21 (planner edit, R2): optional `gvr`; `namespace` optional in the
+    // schema (cluster-scoped kinds) — pods without namespace are refused by dispatch.
+    expect(d?.args.required).toEqual(["name"]);
+    expect(Object.keys(d?.args.properties ?? {}).sort()).toEqual(["gvr", "name", "namespace"]);
     const reg = createCommandRegistry();
     const handler = vi.fn(() => ({ ok: true as const }));
     reg.setHandlers({ [Y]: handler });
@@ -187,11 +190,13 @@ describe("catalog (frozen shape)", () => {
       "workbench.toggleTerminal",
       "resource.shell", // CS-10b planner edit (design §4.2): exec is never agent-reachable
       "resource.portForward", // evolved by cs-11 (planner edit): port-forward is never agent-reachable
+      "resource.portForwardService", // evolved by cs-25-2 (planner edit, OQ-25-6): Service port-forward is never agent-reachable
       "resource.editYaml", // evolved by cs-09 (planner edit): apply is never agent-reachable
       "resource.delete", // evolved by cs-12 (planner edit): mutations are never agent-reachable
       "resource.scale",
       "resource.restart",
       "workbench.openSettings", // evolved by cs-07 (planner edit, design D9): settings stay user-only
+      "workbench.newWindow", // evolved by cs-23 (23-4f): opening windows is user-only (DECISIONS #34)
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });
@@ -199,7 +204,8 @@ describe("catalog (frozen shape)", () => {
   // evolved by cs-07 (planner edit, design D9 / §4.4): Settings opens from the palette and
   // Ctrl+, (ui-shell §6.3 `settings.open`); not mutating; agent-forbidden; appended last.
   it("workbench.openSettings: Workbench, no args, not mutating, agent-forbidden, Ctrl+, (CS-07)", () => {
-    expect(COMMAND_IDS[COMMAND_IDS.length - 1]).toBe("workbench.openSettings");
+    // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id) is now appended last; openSettings is the 27th (second to last).
+    expect(COMMAND_IDS[COMMAND_IDS.length - 3]).toBe("workbench.openSettings");
     const d = COMMANDS.find((c) => c.id === ("workbench.openSettings" as string as CommandId));
     expect(d).toEqual({
       id: "workbench.openSettings",

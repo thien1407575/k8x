@@ -17,6 +17,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "../../App";
+import { setSettings as seedSettings } from "../../lib/settings/settings";
 import type { ListTableArgs, PodDelta, ResourceTablePage, WatchBatch, WatchPodsArgs, WatchStatus } from "../../lib/api";
 import type { PodRow_Serialize as PodRow } from "../../lib/bindings";
 import type { CommandRegistry, DispatchResult } from "../../lib/commands/registry";
@@ -193,6 +194,8 @@ const TARGET_ARGS = { gvr: "apps/v1/deployments", namespace: "checkout", name: "
 const MUTATION_IDS = ["resource.delete", "resource.scale", "resource.restart"] as const;
 
 beforeEach(() => {
+  // evolved by cs-23 (23-4f): this test predates per-window clusters; pin the keepTabs policy (switch in place) it was written for.
+  void seedSettings({ windowOnClusterSwitch: "keepTabs" });
   fake.subs.length = 0;
   fake.registry = null;
   fake.access.length = 0;
@@ -225,7 +228,12 @@ describe("App — mutation wiring (CS-12-2 implementer, DoD a/b/c)", () => {
     expect(within(dsView).getByTestId("resource-action-restart").textContent).toBe("Restart…");
 
     // The RBAC preflight ran for the WINDOW's cluster with each row's target.
-    expect(fake.access).toEqual([
+    // evolved by cs-21 (planner edit): a row click now also opens the generic
+    // inspector, whose toolbar (ResourceActions, by design) re-checks the SAME
+    // target once per instance — each target appears 1..2 times, order-agnostic.
+    const keyOf = (a: unknown) => JSON.stringify(a);
+    const uniq = [...new Set(fake.access.map(keyOf))];
+    expect(uniq.map((k) => JSON.parse(k))).toEqual([
       {
         clusterId: "prod-eu-west",
         target: { group: "apps", version: "v1", resource: "deployments", namespace: "checkout", name: "checkout-api" },
@@ -235,6 +243,11 @@ describe("App — mutation wiring (CS-12-2 implementer, DoD a/b/c)", () => {
         target: { group: "apps", version: "v1", resource: "daemonsets", namespace: "checkout", name: "node-agent" },
       },
     ]);
+    for (const k of uniq) {
+      const n = fake.access.filter((a) => keyOf(a) === k).length;
+      expect(n).toBeGreaterThanOrEqual(1);
+      expect(n).toBeLessThanOrEqual(2);
+    }
     expect(fake.prepares).toEqual([]);
     expect(fake.executes).toEqual([]);
   });
