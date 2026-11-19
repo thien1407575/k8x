@@ -52,6 +52,14 @@ Every task = one **OpenSpec change** in `openspec/changes/<change-id>/` (created
 - After any fix or refill, restart the queue immediately (`nohup bash queue.sh run </dev/null >>logs/queue.out 2>&1 &`).
 - The queue may be empty only when all remaining work is Zone A, waits on the maintainer (design, principle, push) or is on `hold` with a stated reason; write that reason in `STATE.md`.
 - This does not relax any DECISIONS #46 gate (fail closed, one fix round, G1/G2, Zone A authorship and review).
+
+## Parallel docs lane (DECISIONS #48)
+
+- Spec/plan/design work (Sonnet task-planner, G1) does not build, so it is NOT limited by the 2 Rust + 1 UI code lanes.
+- Opus runs up to 4 planners in parallel, each in its own worktree and branch cut from the integration branch.
+- Planners never edit `docs/vi/TASKS.md`, `ui/src/lib/bindings.ts` or Zone A files; Opus updates TASKS.md when it accepts the result.
+- Goal: keep 1-2 CS with approved G1 and committed red tests waiting at all times, so code lanes never run dry (#47).
+- New UI mockups are batched for maintainer design approval.
 - **Merge train:** 2–3 change branches that passed G2 and are green are merged into the integration branch, then **one** `just check` + integration run; on red, bisect by branch.
 
 ## Lifecycle
