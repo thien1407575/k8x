@@ -33,12 +33,34 @@
  * plan ready → the typed phrase field if required, else Cancel; error → the
  * alert; Tab is trapped; on unmount focus returns to the trigger (or the
  * Inspector / table container when it is gone).
+ *
+ * CS-28 (slice 28-3, Zone C; design §4.3, ui-ux §2–4/§6): a cluster-scoped
+ * target (`namespace` null/"") gets variant A copy — title
+ * `Delete <Kind> <name>?`, rows Cluster/Kind/Name and the line
+ * `Cluster-scoped object (not in any namespace)` instead of the namespace
+ * summary; high-impact kinds (variant B) add the role=alert impact warning
+ * and label the button `Delete <Kind>` (`Delete CRD` for CRDs). The typed
+ * phrase is ALWAYS `delete` for cluster delete — the DECISIONS #40 skip
+ * option applies to namespaced delete only (Q2 ruling). The backend's
+ * static protected refusal renders variant C (Close only). After execute a
+ * Namespace reports `Terminating`; deleting the window's pinned namespace
+ * (`pinnedNamespace`, CS-27/Q3) shows the dismissible one-line notice —
+ * `onDone` still fires so App can reset the pin to All namespaces.
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
-import type { MutationAction, MutationDone, MutationKind, MutationPlan, ResourceRef } from "../../lib/mutation/mutation";
+import type {
+  ClusterImpact,
+  MutationAction,
+  MutationDone,
+  MutationKind,
+  MutationPlan,
+  ResourceRef,
+} from "../../lib/mutation/mutation";
 import {
+  CONFIRM_PHRASE_DELETE,
   MAX_SCALE_REPLICAS,
   blastRadius,
+  clusterImpact,
   doneText,
   executeMutation,
   planSummary,
@@ -46,6 +68,7 @@ import {
   requiredPhrase,
   supportsForceDelete,
 } from "../../lib/mutation/mutation";
+import { ALL_NAMESPACES } from "../../lib/shell/activity";
 import { errorText } from "../inspector/InspectorView";
 import Icon from "../icons/Icon";
 
@@ -55,8 +78,15 @@ export type MutationDialogProps = {
   contextName: string;
   target: ResourceRef;
   kind: MutationKind;
-  /** Delete needs the typed word `delete` (default true). Never affects force delete. */
+  /** Delete needs the typed word `delete` (default true). Never affects force
+   * delete. CS-28: cluster-scoped delete ALWAYS needs the phrase — this
+   * namespaced-only skip option never unlocks it (DECISIONS #40, Q2). */
   typedDeleteConfirm?: boolean;
+  /** CS-28 Q3 (CS-27): the window's pinned namespace. When the deleted
+   * object is exactly this Namespace, the done state shows the dismissible
+   * "Showing all namespaces" notice; App resets the pin via `onDone`.
+   * `null`/absent or `ALL_NAMESPACES` ⇒ no notice. Default null. */
+  pinnedNamespace?: string | null;
   prepare?: typeof prepareMutation;
   execute?: typeof executeMutation;
   onClose: () => void;
@@ -113,12 +143,39 @@ function isDestructive(action: MutationAction): boolean {
   return action.type === "delete" || action.type === "forceDelete" || (action.type === "scale" && action.replicas === 0);
 }
 
+/** CS-28 ui-ux §3 — impact warning copy per `ClusterImpact` (verbatim). */
+const CLUSTER_IMPACT_TEXT: Record<ClusterImpact, string> = {
+  namespace: "Deletes the namespace and everything inside it (workloads, services, secrets, volumes claims).",
+  crd: "Deletes this resource type and every custom resource of it in every namespace.",
+  node: "Removes the Node object. Pods on it are evicted and rescheduled; the machine itself is not touched.",
+  volume: "Deletes the PersistentVolume object. Data may be lost depending on its reclaim policy.",
+  webhook: "Removing an admission webhook changes what the API server accepts. It may also unblock or break workloads.",
+  apiService: "Removing an APIService can make an aggregated API (for example metrics) unavailable.",
+  accessControl: "Removing a role or binding can lock users or workloads out.",
+};
+
+/** CS-28 variant C static message (ui-ux §4). */
+const PROTECTED_REFUSAL_TEXT = "This object is protected and cannot be deleted from k8x.";
+
+/**
+ * CS-28 variant C: the backend's STATIC protected refusal (k8x-kube
+ * `ClusterScopeProof::verify`, design D4: "`name` is a protected system
+ * object — k8x does not delete it", serialized as `IpcError::Invalid`).
+ * Matched on the fixed token only — never on cluster-provided text.
+ */
+function isProtectedRefusal(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as { kind?: unknown; message?: unknown };
+  return e.kind === "invalid" && typeof e.message === "string" && e.message.includes("protected system object");
+}
+
 export default function MutationDialog({
   clusterId,
   contextName,
   target,
   kind,
   typedDeleteConfirm = true,
+  pinnedNamespace = null,
   prepare = prepareMutation,
   execute = executeMutation,
   onClose,
@@ -131,6 +188,7 @@ export default function MutationDialog({
   const [force, setForce] = useState(false);
   const [replicasText, setReplicasText] = useState("");
   const [typed, setTyped] = useState("");
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const replicasRef = useRef<HTMLInputElement | null>(null);
@@ -150,6 +208,12 @@ export default function MutationDialog({
   const offerForce = kind === "delete" && supportsForceDelete(target);
   const replicasValue = parseReplicas(replicasText);
 
+  // CS-28: cluster scope = the target carries no namespace (the backend
+  // PROVES it from discovery before any dry-run; the dialog adapts copy).
+  const clusterScope = target.namespace === null || target.namespace === "";
+  const impact = clusterScope ? clusterImpact(target) : null;
+  const protectedRefusal = phase === "error" && isProtectedRefusal(error);
+
   // The action the CURRENT ticket holds once a plan is shown; otherwise the
   // action being (re-)prepared — so the phrase field keeps the right label
   // while a force toggle re-prepares (ui-ux §2.5b).
@@ -163,7 +227,11 @@ export default function MutationDialog({
         : { type: "scale", replicas: replicasValue ?? 0 };
   const showPlan = plan !== null && phase !== "input" && phase !== "error";
   const action: MutationAction = showPlan && plan !== null ? plan.action : pendingAction;
-  const phrase = requiredPhrase(action, typedDeleteConfirm);
+  // CS-28: cluster delete ALWAYS needs the typed word `delete` — the
+  // DECISIONS #40 skip option (`typedDeleteConfirm`) is namespaced-only
+  // (ui-ux §2–3, Q2 ruling: high-impact kinds keep typed `delete`).
+  const phrase =
+    clusterScope && kind === "delete" ? CONFIRM_PHRASE_DELETE : requiredPhrase(action, typedDeleteConfirm);
   const phraseMatches = phrase === null || typed === phrase;
   const confirmDisabled = phase !== "ready" || !phraseMatches;
   const destructive = isDestructive(action);
@@ -297,13 +365,47 @@ export default function MutationDialog({
     }
   };
 
-  const heading = kind === "scale" ? "Scale Workload" : kind === "restart" ? "Restart Workload" : offerForce ? "Delete Pod" : "Delete Resource";
+  // CS-28 ui-ux §2/§4: cluster title names kind + name once the plan is
+  // ready; variant C (backend protected refusal) says "Cannot delete".
+  const heading = clusterScope
+    ? protectedRefusal
+      ? `Cannot delete ${target.name}`
+      : showPlan && plan !== null
+        ? `Delete ${plan.kind} ${plan.name}?`
+        : "Delete Resource"
+    : kind === "scale"
+      ? "Scale Workload"
+      : kind === "restart"
+        ? "Restart Workload"
+        : offerForce
+          ? "Delete Pod"
+          : "Delete Resource";
   const showPhraseField = phrase !== null && (phase === "preparing" || phase === "ready" || phase === "executing");
   const showConfirm = phase === "preparing" || phase === "ready" || phase === "executing";
   const showForce = offerForce && (phase === "preparing" || phase === "ready" || phase === "executing");
   const mismatch = phase === "ready" && phrase !== null && typed !== "" && typed !== phrase;
   const replicasInvalid = replicasText !== "" && replicasValue === null;
   const blast = showPlan && plan !== null ? blastRadius(plan) : [];
+  // CS-28 ui-ux §3: high-impact kinds label the button `Delete <Kind>`
+  // (`Delete CRD` for CustomResourceDefinition); ordinary kinds keep `Delete`.
+  const clusterConfirmLabel =
+    clusterScope && impact !== null && plan !== null
+      ? `Delete ${plan.kind === "CustomResourceDefinition" ? "CRD" : plan.kind}`
+      : null;
+  // CS-28 ui-ux §6: a deleted Namespace reports `Terminating`, not `Deleted`.
+  const statusText = done === null ? "" : clusterScope && plan?.kind === "Namespace" ? "Terminating" : doneText(done);
+  // CS-28 Q3: the deleted Namespace was the window's pinned one — one-line
+  // dismissible notice; App resets the pin to All namespaces via onDone.
+  const q3Notice =
+    phase === "done" &&
+    done !== null &&
+    !noticeDismissed &&
+    clusterScope &&
+    plan?.kind === "Namespace" &&
+    pinnedNamespace !== null &&
+    pinnedNamespace !== "" &&
+    pinnedNamespace !== ALL_NAMESPACES &&
+    pinnedNamespace === done.name;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -368,13 +470,42 @@ export default function MutationDialog({
 
         {showPlan && plan !== null && (
           <>
-            <p
-              id="mutation-summary"
-              data-testid="mutation-summary"
-              className="break-words font-medium text-fg [overflow-wrap:anywhere]"
-            >
-              {planSummary(plan, contextName)}
-            </p>
+            {clusterScope ? (
+              /* CS-28 variant A (ui-ux §2): Cluster/Kind/Name rows as TEXT;
+                 the cluster-scoped line replaces the namespace row. */
+              <div id="mutation-summary" data-testid="mutation-summary" className="flex flex-col gap-1">
+                <dl className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+                  <dt className="text-muted">Cluster</dt>
+                  <dd className="mono break-words text-fg [overflow-wrap:anywhere]">{contextName}</dd>
+                  <dt className="text-muted">Kind</dt>
+                  <dd className="mono break-words text-fg [overflow-wrap:anywhere]">{plan.kind}</dd>
+                  <dt className="text-muted">Name</dt>
+                  <dd className="mono break-words text-fg [overflow-wrap:anywhere]">{plan.name}</dd>
+                </dl>
+                <p className="text-muted">Cluster-scoped object (not in any namespace)</p>
+              </div>
+            ) : (
+              <p
+                id="mutation-summary"
+                data-testid="mutation-summary"
+                className="break-words font-medium text-fg [overflow-wrap:anywhere]"
+              >
+                {planSummary(plan, contextName)}
+              </p>
+            )}
+            {clusterScope && impact !== null && (
+              /* CS-28 variant B (ui-ux §3): icon + text, never colour only. */
+              <div
+                data-testid="mutation-cluster-impact"
+                role="alert"
+                className="flex items-start gap-2 rounded border border-warn/40 bg-warn/10 p-2"
+              >
+                <Icon name="warning" className="mt-0.5 shrink-0 text-warn" />
+                <p className="break-words [overflow-wrap:anywhere]">
+                  <strong>High impact.</strong> {CLUSTER_IMPACT_TEXT[impact]}
+                </p>
+              </div>
+            )}
             {blast.length > 0 && (
               <ul data-testid="mutation-blast" className="flex list-disc flex-col gap-1 pl-5 text-muted">
                 {blast.map((line) => (
@@ -427,7 +558,24 @@ export default function MutationDialog({
           </div>
         )}
 
-        {phase === "error" && (
+        {phase === "error" && protectedRefusal && (
+          /* CS-28 variant C (ui-ux §4): static protected refusal — Close
+             only, no Confirm and no Review again (a retry cannot succeed). */
+          <div
+            ref={errorRef}
+            data-testid="mutation-protected"
+            role="alert"
+            tabIndex={-1}
+            className="rounded border border-border bg-panel2 p-2 outline-none"
+          >
+            <p className="flex items-start gap-2 break-words font-medium text-muted [overflow-wrap:anywhere]">
+              <Icon name="warning" className="mt-0.5 shrink-0" />
+              {PROTECTED_REFUSAL_TEXT}
+            </p>
+          </div>
+        )}
+
+        {phase === "error" && !protectedRefusal && (
           <div
             ref={errorRef}
             data-testid="mutation-error"
@@ -443,9 +591,28 @@ export default function MutationDialog({
         )}
 
         {phase === "done" && done !== null && (
-          <p data-testid="mutation-status" role="status" className="font-medium text-ok">
-            {doneText(done)}
-          </p>
+          <>
+            <p data-testid="mutation-status" role="status" className="font-medium text-ok">
+              {statusText}
+            </p>
+            {q3Notice && (
+              <div
+                data-testid="mutation-ns-deleted-notice"
+                role="status"
+                className="flex flex-wrap items-center gap-2 text-muted"
+              >
+                <span>Namespace {done.name} was deleted. Showing all namespaces.</span>
+                <button
+                  type="button"
+                  data-testid="mutation-ns-deleted-notice-dismiss"
+                  onClick={() => setNoticeDismissed(true)}
+                  className="text-accent hover:underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </>
         )}
 
         <div className="flex items-center justify-end gap-2">
@@ -459,7 +626,7 @@ export default function MutationDialog({
               Close
             </button>
           )}
-          {phase === "error" && (
+          {phase === "error" && !protectedRefusal && (
             <button type="button" data-testid="mutation-retry" onClick={onRetry} className={ACCENT_BUTTON}>
               Review again
             </button>
@@ -483,7 +650,11 @@ export default function MutationDialog({
               onClick={onConfirm}
               className={destructive ? DESTRUCTIVE_BUTTON : ACCENT_BUTTON}
             >
-              {phase === "preparing" ? "Preparing…" : phase === "executing" ? executingLabel(action) : confirmLabel(action)}
+              {phase === "preparing"
+                ? "Preparing…"
+                : phase === "executing"
+                  ? executingLabel(action)
+                  : (clusterConfirmLabel ?? confirmLabel(action))}
             </button>
           )}
         </div>
