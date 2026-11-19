@@ -40,5 +40,14 @@ Reviewer: Opus 5.5 (interactive session 060af4bf), 2026-11-19.
 - Never commit `ui/src/lib/bindings.ts` from 13-1. It is regenerated only in 13-3, with `just gen-types`.
 - Any later edit to feature.md, ui-ux.md, design.md or specs/ invalidates this approval until the diff is re-reviewed.
 
+## Maintainer mockup approval (Q8)
+
+- `mockup.html` (published as an artifact) was approved by the maintainer on 2026-11-19: "ok approve mockup".
+- U1-U3 take the mockup recommendations, which the maintainer approved with the mockup:
+  - U1: show "N schema problems" in the note line as plain text in a polite live region.
+  - U2: minimap off.
+  - U3: the fallback label stays "Basic editor".
+- 13-5/13-6 may be armed after the deps branch is merged into cs-13.
+
 VERDICT: APPROVED
 Reviewed-Commit: 03baf3f
