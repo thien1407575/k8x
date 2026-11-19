@@ -1,0 +1,175 @@
+# EVD-cs-28-cluster-scoped-delete-6 — slice 28-3w (Zone C, UI wiring pass): gates green
+# Captured: 2026-11-20 · Windows 11 · branch ai/cc/cs-28-cluster-scoped-delete
+# Base: 7a82970 (G2 APPROVE-WITH-NITS; wiring follow-ups queued as 28-3w)
+# HEAD: 105e5bf (slice 28-3w [green]) · red commit: e65227f
+# Lane: UI — verifier is `just ui-check` + `BASE_REF=7a82970 just guard`
+# (dispatch rule 5: NO cargo / just check / just gen-types / just it in this
+# lane; the change is still covered by just check in the merge train + CI).
+# Scope: ONLY files allowed by tasks.md 28-3 + the dispatch:
+#   ui/src/App.tsx                              (wiring: inspector header,
+#     table toolbar, openMutation, ONE dialog + pinnedNamespace/onDone Q3)
+#   ui/src/lib/mutation/mutation.ts             (G2 L2: "" -> null before IPC)
+#   ui/src/App.clusterDelete.test.tsx           (NEW implementer test, 7 tests)
+#   ui/src/lib/mutation/mutation.normalize.test.tsx (NEW implementer test, 3)
+# No bindings.ts / package.json / pnpm-lock.yaml change; no Rust change; no
+# new dependencies; no Zone A; no acceptance-test edit (CS-12 + planner red
+# tests + registry.test.ts byte-identical to base, verified below).
+# Design §7 EVD-cs-28-1/2 (dialog screenshots on the Kiri fixture) remain
+# deferred until first demo (DECISIONS #32) — they need a running window;
+# this slice's gates are all automated (as EVD-4).
+#
+# ================================ SUMMARY ================================
+# Slice 28-3w (wiring pass) DONE and green:
+#   - TDD: [red] e65227f (9 new tests fail: 9 failed | 1 passed)
+#     -> [green] 105e5bf (10/10 new tests pass; 38/38 cluster-scoped UI tests).
+#   - just ui-check: EXIT 0 (tsc --noEmit clean; eslint clean; vitest
+#     214 files / 1915 tests passed — includes all CS-12 mutation tests).
+#   - BASE_REF=7a82970 just guard: EXIT 0, zoneA=0, zoneB=0, test-integrity OK.
+# CS-28 28-3 is now complete (component pass EVD-4 + this wiring pass); the
+# UI surfaces reach the backend cluster path (28-1/28-2, G2-approved).
+# =========================================================================
+
+---------------------------------------------------------------------------
+1) TDD — red baseline measured LIVE before implementing (at e65227f)
+---------------------------------------------------------------------------
+$ pnpm -C ui exec vitest run src/App.clusterDelete.test.tsx \
+    src/lib/mutation/mutation.normalize.test.tsx
+ ❯ src/App.clusterDelete.test.tsx (7 tests | 7 failed)
+   × (a) a namespaces row offers Delete… only, in the toolbar AND the
+       inspector; access targets namespace null
+   × (b) inspector Delete… opens the one cluster dialog; typed delete;
+       execute once; Terminating
+   × (c) toolbar Delete… opens the same one dialog; the registry command
+       path stays closed (Q4); scale/restart refused
+   × (d) a protected namespace: disabled Delete… + static reason, no
+       access check, no dialog
+   × (e) Q3: deleting the pinned Namespace shows the notice and resets
+       the pin to All namespaces
+   × (f) Q3 negative: deleting a NON-pinned Namespace keeps the pin and
+       shows no notice
+   × (g) a denied cluster delete is disabled with the reason naming
+       verb + resource only
+ ❯ src/lib/mutation/mutation.normalize.test.tsx (3 tests | 2 failed)
+   × mutationAccess sends null for a cluster-scoped target carried as "";
+     null stays null
+   × prepareMutation sends null for ""; a namespaced target passes through
+     unchanged
+   ✓ executeMutation is unchanged — it carries no target (the ticket holds it)
+ Test Files  2 failed (2)
+      Tests  9 failed | 1 passed (10)
+# The 1 pass is a regression guard (execute carries no target — already
+# true). The 9 failures pin the NEW wiring behaviour: before this slice no
+# UI surface offered cluster delete (toolbar/inspector rendered nothing for
+# namespace-less rows; openMutation refused them; "" travelled to IPC).
+# Honest note: the first green attempt scored 8/10 — a bug in the NEW
+# implementer helper `confirmDelete` (waited for Confirm to enable BEFORE
+# typing the phrase; Confirm only enables once the phrase matches). Fixed
+# the helper in the same [green] commit (implementer-owned file; no frozen
+# test touched, no assertion weakened); then 10/10.
+
+---------------------------------------------------------------------------
+2) [green] commit 105e5bf — 38/38 cluster-scoped UI tests PASS
+---------------------------------------------------------------------------
+$ pnpm -C ui exec vitest run src/lib/mutation/mutation.clusterScoped.test.ts \
+    src/components/mutation/ResourceActions.clusterScoped.test.tsx \
+    src/components/mutation/MutationDialog.clusterScoped.test.tsx \
+    src/App.clusterDelete.test.tsx src/lib/mutation/mutation.normalize.test.tsx
+ ✓ src/lib/mutation/mutation.normalize.test.tsx (3 tests) 32ms
+ ✓ src/lib/mutation/mutation.clusterScoped.test.ts (8 tests) 33ms
+ ✓ src/components/mutation/ResourceActions.clusterScoped.test.tsx (4 tests) 87ms
+ ✓ src/components/mutation/MutationDialog.clusterScoped.test.tsx (16 tests) 435ms
+ ✓ src/App.clusterDelete.test.tsx (7 tests) 1486ms
+ Test Files  5 passed (5)
+      Tests  38 passed (38)
+
+---------------------------------------------------------------------------
+3) just ui-check — EXIT 0 (tsc + eslint + vitest, full UI suite)
+---------------------------------------------------------------------------
+$ just ui-check
+pnpm -C ui exec tsc --noEmit                  # clean, no output
+pnpm -C ui lint
+$ eslint .                                    # clean, no output
+pnpm -C ui test --run
+$ vitest --run
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-28/ui
+ Test Files  214 passed (214)
+      Tests  1915 passed (1915)
+   Duration  75.40s
+UI_CHECK_EXIT=0
+# All CS-12 mutation acceptance tests (mutation.test.ts,
+# MutationDialog.test.tsx, ResourceActions.test.tsx, AppWiring.test.tsx,
+# App.mutation.test.tsx, App.mutation.guard.test.tsx) and the frozen
+# registry.test.ts pass UNMODIFIED — namespaced behaviour is byte-identical.
+
+---------------------------------------------------------------------------
+4) BASE_REF=7a82970 just guard — EXIT 0 (measured on committed HEAD 105e5bf)
+---------------------------------------------------------------------------
+$ BASE_REF=7a82970 just guard
+bash scripts/ci/zone-guard.sh 7a82970
+zone-guard: branch=ai/cc/cs-28-cluster-scoped-delete base=7a82970 changed=4 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 7a82970
+test-integrity: OK
+GUARD_EXIT=0
+# changed=4 are all ui/ paths (Zone C). No findings to fix.
+
+---------------------------------------------------------------------------
+5) Diff audit vs base (self-check, UI-lane rules)
+---------------------------------------------------------------------------
+$ git diff 7a82970 --name-only          # this slice only
+ui/src/App.clusterDelete.test.tsx              <- NEW test (Allowed)
+ui/src/App.tsx                                 <- Allowed (dispatch-named wiring file)
+ui/src/lib/mutation/mutation.normalize.test.tsx <- NEW test (Allowed)
+ui/src/lib/mutation/mutation.ts                <- Allowed
+$ git diff 7a82970 -- ui/src/lib/mutation/mutation.test.ts \
+    ui/src/components/mutation/MutationDialog.test.tsx \
+    ui/src/components/mutation/ResourceActions.test.tsx \
+    ui/src/components/mutation/AppWiring.test.tsx \
+    ui/src/lib/mutation/mutation.clusterScoped.test.ts \
+    ui/src/components/mutation/ResourceActions.clusterScoped.test.tsx \
+    ui/src/components/mutation/MutationDialog.clusterScoped.test.tsx \
+    ui/src/App.mutation.test.tsx ui/src/App.mutation.guard.test.tsx \
+    ui/src/lib/commands/registry.test.ts | wc -l
+0        # CS-12 + planner acceptance tests byte-identical to base
+$ git diff 7a82970 -- ui/src/lib/bindings.ts ui/package.json ui/pnpm-lock.yaml | wc -l
+0        # no wire / dependency change (design.md: wire NONE, deps NONE)
+# No path outside ui/ (+ this change's openspec dir for evidence/tasks).
+# No non-null assertions on untrusted data; cluster strings render as text
+# nodes only; no dangerouslySetInnerHTML; no new eslint-disable.
+
+---------------------------------------------------------------------------
+6) Implementation notes (contract decisions inside the frozen spec)
+---------------------------------------------------------------------------
+# - Registry path vs frozen schema (Q4): `resource.delete` keeps the frozen
+#   TARGET_ARGS (`namespace` REQUIRED, DNS-1123 label, never "*"; pinned by
+#   registry.test.ts line "args.required = [gvr, namespace, name]"). A
+#   namespace-less dispatch is therefore `invalidArgs` — the command/palette
+#   path stays CLOSED for cluster-scoped objects exactly as Q4 ruled. The
+#   toolbar/inspector cluster buttons call `openMutation` DIRECTLY — the
+#   same handler the registry binds to `resource.delete` (same cluster /
+#   stale-tab / target / action guards, same ONE dialog). App.test (c) pins
+#   both facts: the button opens the dialog; the dispatch stays invalidArgs.
+#   registry.ts (hot file, frozen schema) was NOT touched.
+# - openMutation canonicalizes a namespace-less target to `namespace: null`
+#   (the wire's cluster-scope value) and offers Delete only via
+#   `clusterActionsFor` (D8). The backend still PROVES scope from discovery
+#   (ClusterScopeProof, 28-1/28-2) — a namespaced kind without a namespace
+#   is refused at prepare naming `namespace`, zero requests (spec scenario).
+# - Q3: MutationFlow freezes `pinnedNamespace` (the CS-27 sticky pin) at
+#   flow open — same freeze pattern as typedDeleteConfirm (07-2 M1). The
+#   dialog shows the notice; App's onDone resets the pin through the SAME
+#   command the namespace picker uses (`workbench.switchNamespace` with
+#   "*"), only when the deleted object is a Namespace equal to the frozen
+#   pin (clusterImpact === "namespace", done.action delete, pin not ""/"*").
+#   Tests (e)/(f) pin reset + notice and the no-reset negative.
+# - G2 L2: mutationAccess/prepareMutation normalize `namespace "" -> null`
+#   before IPC (ipcTarget, pure copy; namespaced targets pass through by
+#   reference). executeMutation unchanged (no target). The CS-12 frozen
+#   "exactly the frozen arguments" pins still pass (namespaced fixtures).
+# - G2 M1 (cs-22 merge-semantic): cs-22 node cordon/uncordon is NOT in this
+#   branch; the cluster branch only ADDS a Delete surface for namespace-less
+#   rows/objects and never removes namespaced buttons. The cs-22 merge must
+#   still apply its own M1 fix (cluster branch only for Delete) as recorded.
+# - just it: NOT run (UI lane, dispatch rule 5; e2e Kiri was slice 28-4,
+#   EVD-5). Screenshots EVD-cs-28-1/2 deferred to first demo (design §7,
+#   DECISIONS #32) — no manual check was needed for this slice's gates
+#   (all automated, all green).
