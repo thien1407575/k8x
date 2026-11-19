@@ -13,7 +13,7 @@
  * mocked; no `?worker` module is ever imported in jsdom.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MonacoYamlEditor } from "./MonacoYamlEditor";
 import MonacoDefault from "./MonacoYamlEditor";
 import { modelUri, type SchemaEntry } from "../../lib/schema/schemaEntry";
@@ -39,9 +39,10 @@ const h = vi.hoisted(() => ({
   yamlUpdateCalls: [] as Array<Record<string, unknown>>,
   yamlDisposeCount: 0,
   envSetupCount: 0,
+  envFail: false,
 }));
 
-vi.mock("monaco-editor/esm/vs/editor/editor.api", () => ({
+vi.mock("monaco-editor/editor/editor.api", () => ({
   Uri: { parse: (s: string) => ({ toString: () => s }) },
   editor: {
     createModel: (value: string, _language: string, uri: { toString(): string }) => {
@@ -116,6 +117,7 @@ vi.mock("monaco-yaml", () => ({
 vi.mock("../../lib/schema/monacoEnv", () => ({
   setupMonacoEnvironment: async () => {
     h.envSetupCount += 1;
+    if (h.envFail) throw new Error("worker setup failed");
   },
 }));
 
@@ -158,6 +160,7 @@ beforeEach(() => {
   h.yamlUpdateCalls.length = 0;
   h.yamlDisposeCount = 0;
   h.envSetupCount = 0;
+  h.envFail = false;
 });
 
 afterEach(() => {
@@ -260,7 +263,7 @@ describe("MonacoYamlEditor — editor options (U2) and controlled behaviour", ()
     const p = props();
     const { rerender } = render(<MonacoYamlEditor {...p} />);
     await waitFor(() => expect(h.models.length).toBe(1));
-    rerender(<MonacoYamlEditor {...p} value="kind: Deployment\n" />);
+    rerender(<MonacoYamlEditor {...p} value={"kind: Deployment\n"} />);
     expect(h.models[0].setValueCalls).toEqual(["kind: Deployment\n"]);
     expect(p.onChange).not.toHaveBeenCalled();
   });
@@ -312,5 +315,17 @@ describe("MonacoYamlEditor — fee7656 amendment props", () => {
     // Markers of another editor's model must not leak into this count (T7).
     act(() => h.markerCb?.([{ toString: () => modelUri(999) }]));
     expect(onProblemCount).not.toHaveBeenCalled();
+  });
+
+  it("a runtime worker-setup failure falls back to the editable textarea + note (ui-ux §6)", async () => {
+    h.envFail = true;
+    const p = props();
+    render(<MonacoYamlEditor {...p} />);
+    const ta = (await screen.findByTestId("manifest-text")) as HTMLTextAreaElement;
+    expect(ta.value).toBe("kind: ConfigMap\n");
+    expect(screen.getByTestId("code-editor-fallback-note").textContent).toBe("Basic editor");
+    expect(h.yamlConfigureCalls.length).toBe(0);
+    fireEvent.change(ta, { target: { value: "kind: Secret\n" } });
+    expect(p.onChange).toHaveBeenCalledWith("kind: Secret\n");
   });
 });
