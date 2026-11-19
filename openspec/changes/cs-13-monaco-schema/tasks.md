@@ -90,3 +90,12 @@ Opus rulings (2026-11-19): see design-review.md "Re-review after the red-test pa
 ## Definition of Done (change)
 
 All slices merged to `ai/cc/p1-integration`; `just check`, `just ui-check`, `just guard` green; G2 review (security-reviewer on 13-1/13-2/13-3/13-5); evidence deferred until the first demo (DECISIONS #32); STATE.md/TASKS.md updated by the architect, not the implementer.
+
+- **IA-13-3-a / IA-13-5-a / IA-13-2c-a (Opus, 2026-11-19 headless tick):** 13-2 fix-round escalation resolved.
+  IA-13-3-a: `resource_schema` -> RESOLVED in `window_f1_guard.rs` (handler calls `resolve_cluster(`);
+  additive classification, 24->25. IA-13-5-a: `CodeEditor.loadfail.test.tsx` passes `value={"a: 1\n"}`
+  (JSX attribute string kept a literal backslash-n; the assertion wants a real newline) — assertion
+  unchanged. IA-13-2c-a: integrity-ack for `#[allow(dead_code, unused_imports)]` on the `#[path]`
+  module in `crates/k8x-cli/tests/schema.rs:11` (planner ea7b47b) — required because the binary
+  crate's `commands.rs` is compiled into the test and only the schema seams are used.
+  13-2c/13-3/13-6 implemented in fix round 1 (5dd1221, fd9c1b1, bc390fc, evidence fc51891).

@@ -22,7 +22,7 @@ describe("CodeEditor — Monaco chunk load failure", () => {
     const onChange = vi.fn();
     render(
       <CodeEditor
-        value="a: 1\n"
+        value={"a: 1\n"}
         onChange={onChange}
         readOnly={false}
         ariaLabel="Manifest of configmap/x"
