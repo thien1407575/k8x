@@ -26,6 +26,10 @@ Reviewer: Opus 5.5 (interactive session 060af4bf), 2026-11-19.
 
 26-0b adds three boolean keys with absent-key defaults to the settings schema. There is no new IPC surface, no path or command input, and no secret material. The threat model rows in design.md cover the schema and the inline style sink. Fable 5.2 reviews the 26-0/26-0b code at G2.
 
+## Maintainer pin ratification (DECISIONS #48, 2026-11-19)
+
+The maintainer ratified the pin principles: main-zone pins persist, Inspector pins are not persisted, and the v7 panel-pin section is approved. This matches R-26-5..9; no design doc changes.
+
 ## Conditions
 
 - The 26-0b/26-4/26-5/26-6 red tests must be committed before their slices run. Commits that only add tests do not invalidate this approval.
