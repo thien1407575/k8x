@@ -31,6 +31,7 @@ Config dir name: `k8x`. AI features: off by default, opt-in; no default provider
 - Errors: `thiserror` inside crates, `anyhow` only at `k8x-cli`/`k8x-app` boundaries.
 - Async: Tokio. Logging: `tracing` spans (`cluster`, `gvr`, `ns`, `status`, `latency_ms`) — never log bodies/tokens/Secrets.
 - No `unwrap`/`expect`/`panic!` in production paths; no `unsafe` (test files only, with `// SAFETY:` — DECISIONS #31); `cargo clippy -- -D warnings` clean.
+- Enforced in CI and `just check` by `cargo clippy --workspace --lib --bins --locked -- -D clippy::unwrap_used -D clippy::expect_used` (CS-H2).
 - Feature flags for optional weight: `helm`, `metrics`, `agent`, `mcp-http`, `plugins`.
 - Crate dependency direction (no cycles — see `docs/vi/ARCHITECTURE.md` §2): `k8x-core` ← everything; `k8x-kube`/`k8x-registry` ← `k8x-agent`; `k8x-agent` ← `k8x-mcp` (server reuses the agent's tool registry + policy). **`k8x-agent` MUST NOT depend on `k8x-mcp`**: it consumes external MCP tools through the `ToolSource` trait it defines; `k8x-mcp` implements it and `k8x-app`/`k8x-cli` wire it in. `k8x-intent` (CLI grammar → `Intent`) depends only on `k8x-core`; `k8x-term` (PTY/grid/detectors) on `k8x-core` + `k8x-intent`. `ui/` is not a crate — it talks to Rust only via `k8x-app` IPC.
 
