@@ -23,6 +23,11 @@
  * (`data-testid="nav-kind-dot"`, aria-hidden) painted from the group colour
  * token before the label (R-26-1/R-26-2). Inline style values are only
  * `var(--color-group-*)`, never a literal colour.
+ *
+ * CS-26-4 (additive, design.md R-26-7 / ui-ux.md "Sidebar"): click / Enter =
+ * preview open (`onOpen(item)`); Ctrl/Cmd+click and middle-click (auxclick,
+ * button 1) = `onOpen(item, { newTab: true })`. The item tooltip keeps the
+ * label and mentions the new-tab gesture.
  */
 import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { NavGroup, NavItem } from "../../lib/nav/tree";
@@ -94,8 +99,21 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen }: Side
 
   const onItemClick = (e: MouseEvent<HTMLLIElement>, item: NavItem): void => {
     e.stopPropagation();
+    // Middle-click is handled by onAuxClick (some browsers also fire click
+    // for button 1 — never open twice).
+    if (e.button === 1) return;
     setFocusId(item.id);
-    onOpen(item);
+    // CS-26-4 (R-26-7): Ctrl/Cmd+click always opens a NEW tab.
+    if (e.ctrlKey || e.metaKey) onOpen(item, { newTab: true });
+    else onOpen(item);
+  };
+
+  /** CS-26-4 (R-26-7): middle-click opens a new tab, exactly once. */
+  const onItemAuxClick = (e: MouseEvent<HTMLLIElement>, item: NavItem): void => {
+    if (e.button !== 1) return;
+    e.stopPropagation();
+    setFocusId(item.id);
+    onOpen(item, { newTab: true });
   };
 
   const renderItem = (item: NavItem, row: NavRow): ReactNode => {
@@ -113,8 +131,9 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen }: Side
         data-testid={`nav-item-${item.id}`}
         data-kind-color={colorVar}
         tabIndex={tabbableId === item.id ? 0 : -1}
-        title={item.label}
+        title={`${item.label} — click opens a preview; Ctrl/Cmd+click or middle-click opens a new tab`}
         onClick={(e) => onItemClick(e, item)}
+        onAuxClick={(e) => onItemAuxClick(e, item)}
         onKeyDown={(e) => onRowKeyDown(e, row)}
         className={`flex h-6.5 cursor-pointer items-center gap-1.5 rounded pr-1.5 text-sm outline-none ${
           row.depth > 1 ? "pl-8" : "pl-5"
