@@ -188,6 +188,8 @@ describe("catalog (frozen shape)", () => {
     expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual([
       "workbench.switchContext",
       "workbench.toggleTerminal",
+      "view.topNodes", // evolved by cs-29 (29-5, IA-29-b insert-only ack): top views stay user-only until CS-20
+      "view.topPods", // evolved by cs-29 (29-5, IA-29-b insert-only ack): same rule for pods
       "resource.shell", // CS-10b planner edit (design §4.2): exec is never agent-reachable
       "resource.portForward", // evolved by cs-11 (planner edit): port-forward is never agent-reachable
       "resource.portForwardService", // evolved by cs-25-2 (planner edit, OQ-25-6): Service port-forward is never agent-reachable
