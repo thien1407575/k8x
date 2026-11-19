@@ -126,6 +126,7 @@ All new tests compile; `tsc`/`eslint` clean on them; clippy clean on `k8x-config
 - Stubs: `shellStore.ts` (`OpenRequest.preview`, inert `isPreviewActivity`/`previewIdOf`, `duplicate` returns state unchanged), `TabStrip.tsx` (optional `onDuplicate` prop), `Sidebar.tsx` (`onOpen(item, opts?)` type).
 - Red: preview 14, layout.right 3, TabStrip.pin 11, Sidebar.open 4, App.preview 8 = 40.
 - IA-26-4-a turned out unnecessary: `layout.test.ts` has no right-zone pin round-trip assertion; no existing test edited.
+- Implementer pass 2026-11-20: 62/65 acceptance green (shellStore.preview 31, layout.right 5, TabStrip.pin 15, Sidebar.open 6, App.preview 5/8); all frozen tests green; tsc/eslint clean. BLOCKED on 3 App.preview cases (l.110/132/157) that query `nav-item-v1/services` without expanding the collapsed `network` group — contradicts frozen tree.ts/navState.ts/Sidebar.test.tsx/App.nav.test.tsx; no in-slice fix possible. Escalation IA-26-4-b (escalation-26-4-b.md) proposes a test-only fix (click `nav-group-network` first, as App.nav.test.tsx does for cluster/nodes). Evidence: evidence/EVD-cs-26-kind-colors-4.txt. DoD stays unchecked pending maintainer/Opus decision.
 
 **26-5** (Zone C)
 - READ-ONLY: `NewTerminalButton.test.tsx`, `lib/commands/registry.newTerminal.test.ts`, `App.newTerminal.test.tsx`, and the edited pins `registry.test.ts`, `registry.goto.test.ts`, `registry.sidebar.test.ts`, `newWindow.test.ts`, `keybindings.test.ts` (`cheatsheet.test.ts` and `registry.terminal.test.ts` needed no edit - addendum corrected here).
