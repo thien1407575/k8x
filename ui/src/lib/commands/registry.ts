@@ -20,7 +20,7 @@
  *     `workbench.toggleTerminal` — CS-10a, `resource.shell` — CS-10b,
  *     `resource.portForward` — CS-11, `resource.editYaml` — CS-09,
  *     `resource.delete` / `resource.scale` / `resource.restart` — CS-12,
- *     `workbench.openSettings` — CS-07) are
+ *     `workbench.openSettings` — CS-07, `workbench.newTerminal` — CS-26-5) are
  *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
  *     approval (CS-10b `resource.shell`, CS-11 `resource.portForward`,
@@ -76,6 +76,7 @@ export const COMMAND_IDS = [
   "workbench.openSettings",
   "workbench.toggleSideBar",
   "workbench.newWindow",
+  "workbench.newTerminal",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -111,7 +112,9 @@ export type CommandDescriptor = {
    * CS-12 adds `resource.delete` / `resource.scale` / `resource.restart`
    * (cluster mutations are never agent-reachable). CS-07 adds
    * `workbench.openSettings` (settings stay user-only — design D9,
-   * DECISIONS #38; no registry command writes settings).
+   * DECISIONS #38; no registry command writes settings). CS-26-5 adds
+   * `workbench.newTerminal` (a local shell is never agent-reachable —
+   * R-26-8, DECISIONS #34/#35).
    */
   agentAllowed: boolean;
   args: ArgsSchema;
@@ -560,6 +563,22 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     title: "New window",
     category: "Workbench",
     when: "",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-26-5 (R-26-8, OQ-26-14): open a NEW bottom-panel terminal on the
+    // window's pinned context (same request shape as the first shell of
+    // workbench.toggleTerminal — DECISIONS #35). User-only: it spawns a
+    // local process with the user's credentials, so never agent-reachable
+    // (DECISIONS #34/#35). No args — no context/cluster/kubeconfig/program.
+    // Appended LAST (30th id).
+    id: "workbench.newTerminal",
+    title: "New Terminal",
+    category: "Workbench",
+    when: "clusterConnected",
     mutating: false,
     agentAllowed: false,
     args: EMPTY_ARGS,
