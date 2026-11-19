@@ -221,3 +221,18 @@ fn is_dns1123_label(s: &str) -> bool {
 fn is_dns1123_subdomain(s: &str) -> bool {
     !s.is_empty() && s.len() <= 253 && s.split('.').all(is_dns1123_label)
 }
+
+// ---------------------------------------------------------------------------
+// CS-29a - node usage (STUB, red; design.md 29a). Not registered in `lib.rs`
+// until slice 29-2 (the implementer registers it and runs `just gen-types`).
+// ---------------------------------------------------------------------------
+
+/// Boundary validation of `resource_node_usage_list` (pure): `clusterId`
+/// blank or > [`MAX_CLUSTER_ID_LEN`] chars -> `Invalid` containing `clusterId`.
+///
+/// # Errors
+/// [`IpcError::Invalid`] as above.
+pub fn validate_node_usage_args(_cluster_id: &str) -> Result<(), IpcError> {
+    // STUB (red) - CS-29-2.
+    Ok(())
+}
