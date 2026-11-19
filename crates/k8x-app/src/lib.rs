@@ -100,6 +100,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             port_forward::port_forward_start,
             port_forward::port_forward_stop,
             port_forward::port_forward_list,
+            port_forward::service_port_forward_start,
             manifest::resource_manifest_view,
             manifest::resource_manifest_dry_run,
             manifest::resource_manifest_apply,

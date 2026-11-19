@@ -291,7 +291,7 @@ export const commands = {
 	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (pod not
 	 *  found / not running, RBAC `pods/portforward`, timeout — sanitized).
 	 */
-	portForwardStart: (request: PortForwardStartRequest, onEvent: Channel<PortForwardEvent>) => typedError<PortForwardInfo, IpcError>(__TAURI_INVOKE("port_forward_start", { request, onEvent })),
+	portForwardStart: (request: PortForwardStartRequest, onEvent: Channel<PortForwardEvent>) => typedError<PortForwardInfo_Serialize, IpcError>(__TAURI_INVOKE("port_forward_start", { request, onEvent })),
 	/**
 	 *  Stop one forward of this window. Idempotent for an ended forward.
 	 * 
@@ -305,7 +305,18 @@ export const commands = {
 	 *  # Errors
 	 *  Never in practice (kept fallible for the IPC convention).
 	 */
-	portForwardList: () => typedError<PortForwardInfo[], IpcError>(__TAURI_INVOKE("port_forward_list")),
+	portForwardList: () => typedError<PortForwardInfo_Serialize[], IpcError>(__TAURI_INVOKE("port_forward_list")),
+	/**
+	 *  CS-25: start forwarding `127.0.0.1:<localPort>` (0 = any free port) to a
+	 *  ready pod behind a Service port. The pod is resolved once at start (no
+	 *  re-pick). Same ownership, caps, events and re-check as [`port_forward_start`].
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, "No ready endpoints", non-TCP / undeclared
+	 *  port, ExternalName / no selector, cap, local port unavailable),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (sanitized).
+	 */
+	servicePortForwardStart: (request: ServicePortForwardRequest, onEvent: Channel<PortForwardEvent>) => typedError<PortForwardInfo_Serialize, IpcError>(__TAURI_INVOKE("service_port_forward_start", { request, onEvent })),
 	/**
 	 *  View one object (normalized; Secrets masked and read-only).
 	 * 
@@ -1782,7 +1793,10 @@ export type PortForwardEvent =
 { type: "ended"; reason: PortForwardEndReason };
 
 /**  Snapshot of one live forward (returned by `start` and `list`). */
-export type PortForwardInfo = {
+export type PortForwardInfo = PortForwardInfo_Serialize | PortForwardInfo_Deserialize;
+
+/**  Snapshot of one live forward (returned by `start` and `list`). */
+export type PortForwardInfo_Deserialize = {
 	forwardId: string,
 	clusterId: string,
 	namespace: string,
@@ -1804,6 +1818,39 @@ export type PortForwardInfo = {
 	bytesToPod: number,
 	/**  Bytes read from the pod (all connections, live). Same override. */
 	bytesFromPod: number,
+	/**  CS-25: Service name when started from a Service port; omitted for pod forwards. */
+	service?: string | null,
+	/**  CS-25: the Service port; omitted for pod forwards. */
+	servicePort?: number | null,
+};
+
+/**  Snapshot of one live forward (returned by `start` and `list`). */
+export type PortForwardInfo_Serialize = {
+	forwardId: string,
+	clusterId: string,
+	namespace: string,
+	pod: string,
+	remotePort: number,
+	/**  The bound local port (never `0`). */
+	localPort: number,
+	/**  `listener.local_addr()` — always `127.0.0.1:<localPort>`. */
+	localAddress: string,
+	activeConnections: number,
+	totalConnections: number,
+	rejectedConnections: number,
+	connectionErrors: number,
+	/**
+	 *  Bytes written to the pod (all connections, live). specta forbids
+	 *  BigInt-family types (CS-05 rule); the override only changes the TS type
+	 *  to `number` — the JSON value is the full u64 integer (exact ≤ 2^53).
+	 */
+	bytesToPod: number,
+	/**  Bytes read from the pod (all connections, live). Same override. */
+	bytesFromPod: number,
+	/**  CS-25: Service name when started from a Service port; omitted for pod forwards. */
+	service?: string,
+	/**  CS-25: the Service port; omitted for pod forwards. */
+	servicePort?: number,
 };
 
 /**
@@ -2019,6 +2066,22 @@ export type ResourceTablePage_Serialize = {
 export type ServerVersion = {
 	/**  e.g. `v1.33.2` or `v1.30.4-eks-a737599` (ASCII graphic, ≤ 64 chars). */
 	gitVersion: string,
+};
+
+/**
+ *  Argument of `service_port_forward_start` (CS-25). Untrusted: names + two
+ *  ports ONLY — never a bind address/host, context, kubeconfig or pod.
+ */
+export type ServicePortForwardRequest = {
+	clusterId: string,
+	/**  RFC 1123 label. */
+	namespace: string,
+	/**  RFC 1123 subdomain, <= 253. */
+	service: string,
+	/**  Must be declared in `Service.spec.ports`, 1..=65535. */
+	servicePort: number,
+	/**  `0` = any free port; otherwise `MIN_LOCAL_PORT..=65535`. */
+	localPort: number,
 };
 
 /**  The closed set of L1 setting keys (file key = serde name). */

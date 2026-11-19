@@ -35,6 +35,7 @@ import type { ManifestView, ResourceRef } from "../../lib/bindings";
 // union — the loaders resolve to the Serialize shapes, same as ObjectBody.
 import type { ObjectView, ResourceEvents, TableColumn, TableRow } from "../../lib/api";
 import { objectRefOf, overviewRows } from "../../lib/inspect/object";
+import type { ServiceForwardController } from "../../lib/portForward/service";
 import Icon from "../icons/Icon";
 import ObjectBody from "./object/ObjectBody";
 import { errorText } from "./InspectorView";
@@ -55,6 +56,9 @@ export type ObjectInspectorProps = {
   /** CS-21-2d pass-through to ObjectBody (see its props). */
   resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
   onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
+  /** CS-25-2 pass-through to ObjectBody (OQ-25-16): Service port-forward
+   *  wiring; absent ⇒ the Service section stays read-only. */
+  serviceForward?: ServiceForwardController;
   onClose: () => void;
 };
 
@@ -67,6 +71,7 @@ export default function ObjectInspector({
   actions,
   resolveOwner,
   onShowResource,
+  serviceForward,
   onClose,
 }: ObjectInspectorProps) {
   const [view, setView] = useState<ManifestView | null>(null);
@@ -143,6 +148,7 @@ export default function ObjectInspector({
         loadEvents={loadEvents}
         resolveOwner={resolveOwner}
         onShowResource={onShowResource}
+        serviceForward={serviceForward}
       />
     );
   } else if (error !== null) {

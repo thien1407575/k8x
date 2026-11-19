@@ -1,0 +1,44 @@
+# EVD-cs-25-service-port-forward-2 — CS-25-2 [green] just ui-check + BASE_REF=2f98ba8 just guard (Zone C UI)
+# Captured: 2026-11-18 · Windows 11 · branch ai/cc/cs-25-service-port-forward · HEAD 2eb345f
+# Lane UI: just ui-check only (no cargo / just check / gen-types / it — Rust lane).
+# EVD-cs-25-2 web-demo screenshots: deferred (pre-demo) per DECISIONS #32; mock-mode
+# behaviour is pinned by api.servicePortForward.test.ts (OQ-25-17) and the ObjectBody suite.
+
+$ just ui-check
+pnpm -C ui exec tsc --noEmit   # clean, no output
+pnpm -C ui lint                # eslint . — clean, no output
+pnpm -C ui test --run
+ ✓ src/lib/commands/registry.goto.test.ts (4 tests) 463ms
+ ✓ src/lib/commands/registry.test.ts (30 tests) 469ms
+ ✓ src/App.palette.test.tsx (18 tests) 4135ms
+ ✓ src/components/inspector/object/ObjectBody.serviceForward.test.tsx (26 tests) 2022ms
+ ✓ src/components/inspector/object/ObjectBody.test.tsx (15 tests) 764ms
+ ✓ src/components/portForward/PortForwardDialog.test.tsx (16 tests) 845ms
+ ✓ src/lib/portForward/service.test.ts (20 tests) 96ms
+ ✓ src/components/inspector/ObjectInspector.test.tsx (9 tests) 384ms
+ ✓ src/lib/commands/registry.portForwardService.test.ts (4 tests) 89ms
+ ✓ src/components/portForward/PortForwardList.service.test.tsx (4 tests) 189ms
+ ✓ src/lib/commands/newWindow.test.ts (7 tests) 103ms
+ ✓ src/lib/commands/palette.test.ts (24 tests) 110ms
+ ✓ src/lib/commands/registry.sidebar.test.ts (5 tests) 88ms
+ ✓ src/lib/commands/cheatsheet.test.ts (6 tests) 93ms
+ ✓ src/lib/portForward/portForward.test.ts (8 tests) 21ms
+ ✓ src/lib/api.servicePortForward.test.ts (8 tests) 18ms
+ ✓ src/App.inspector.test.tsx (13 tests) 4257ms
+ ✓ src/lib/commands/keybindings.test.ts (20 tests) 147ms
+ Test Files  206 passed (206)
+      Tests  1856 passed (1856)
+   Duration  83.47s (transform 8.88s, setup 151.38s, collect 62.43s, tests 111.73s, environment 446.32s, prepare 54.10s)
+(… 206 test files total; excerpt above = the CS-25 suites + the IA-25-3 pin suites + CS-11/CS-21 neighbours …)
+exit=0
+
+$ BASE_REF=2f98ba8 just guard   # after committing the implementation (2eb345f)
+bash scripts/ci/zone-guard.sh 2f98ba8
+zone-guard: branch=ai/cc/cs-25-service-port-forward base=2f98ba8 changed=8 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 2f98ba8
+test-integrity: OK
+exit=0
+
+# New acceptance tests: 62/62 green (were 58 failed / 4 passed at kickoff, see EVD-1).
+# Full UI suite: 1856/1856 green across 206 files. No test file was modified by the implementer.
+# ui/src/lib/bindings.ts: pre-existing worktree drift, NOT staged (kickoff ruling).

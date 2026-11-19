@@ -24,15 +24,19 @@ describe("catalog after CS-16b", () => {
     // evolved by cs-12 (planner edit): resource.delete/scale/restart (24th–26th ids, agent-forbidden)
     // evolved by cs-07 (planner edit): workbench.openSettings (27th id, agent-forbidden)
     // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id, agent-ALLOWED like toggleAuxBar, so the agent-forbidden list below is unchanged)
-    expect(COMMAND_IDS).toHaveLength(29);
+    // evolved by cs-25-2 (planner edit, OQ-25-6): resource.portForwardService (agent-forbidden); the total-count pin became an invariant.
+    expect(new Set(COMMAND_IDS).size).toBe(COMMAND_IDS.length);
+    expect(COMMANDS.length).toBe(COMMAND_IDS.length);
     expect(COMMAND_IDS).toContain("resource.shell");
     expect(COMMAND_IDS).toContain("resource.portForward");
+    expect(COMMAND_IDS).toContain("resource.portForwardService");
     expect(COMMAND_IDS).toContain("resource.editYaml");
     expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual([
       "workbench.switchContext",
       "workbench.toggleTerminal",
       "resource.shell", // evolved by cs-10b (ruling): resource.shell
       "resource.portForward", // evolved by cs-11 (planner edit): resource.portForward
+      "resource.portForwardService", // evolved by cs-25-2 (planner edit, OQ-25-6): resource.portForwardService
       "resource.editYaml", // evolved by cs-09 (planner edit): resource.editYaml
       "resource.delete", // evolved by cs-12 (planner edit): resource.delete
       "resource.scale", // evolved by cs-12 (planner edit): resource.scale
