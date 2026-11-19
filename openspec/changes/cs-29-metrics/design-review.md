@@ -21,4 +21,4 @@ The input-trust table is correct. The metrics body is untrusted: it is capped, t
 - Any later edit to feature.md, ui-ux.md, design.md or specs/ invalidates this approval until the diff is re-reviewed. This includes edits made after the mockup approval.
 
 VERDICT: APPROVED
-Reviewed-Commit: 5283689
+Reviewed-Commit: b57b6ef
