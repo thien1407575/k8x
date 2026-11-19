@@ -23,7 +23,8 @@ import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import type { MetricsListState, PodRow, PodUsageSummary } from "../lib/api";
 import type { PodLabels } from "../lib/bindings";
 import type { SortableColumn, SortSpec } from "../lib/filter/sort";
-import { usageCell } from "../lib/metrics/usage";
+import type { UsageSortable } from "../lib/metrics/nodeUsage";
+import { usageCell, type UsageKind } from "../lib/metrics/usage";
 import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
 import {
   COLUMN_WIDTH_STEP,
@@ -101,7 +102,8 @@ function rowHeight(density: "compact" | "comfortable"): number {
 
 const BASE_COLUMNS = ["Status", "Name", "Ready", "Restarts", "Node", "IP", "Age"] as const;
 
-/** CS-06b-2b: header text → sortable column (Status/Ready/usage/labels/actions: none). */
+/** CS-06b-2b: header text → sortable column (Status/Ready/labels/actions: none;
+ *  the usage headers sort via `usage.sortable` instead — CS-29a 29-5). */
 const HEADER_SORT_COLUMN: Readonly<Record<string, SortableColumn>> = {
   Name: "name",
   Namespace: "namespace",
@@ -191,11 +193,21 @@ type PodsTableProps = {
    * `"ascending"` / `"descending"` when `sort?.column` is that column (by
    * `sort.desc`), else `"none"`. The header text content is unchanged (the
    * direction arrow is CSS-only, no extra text node). Other headers (Status,
-   * Ready, usage, labels, actions) get no button and no `aria-sort`.
+   * Ready, labels, actions) get no button and no `aria-sort`; the usage
+   * headers are driven by `usage.sortable` instead (CS-29a 29-5).
    * `sort` only drives `aria-sort` — rows are sorted by the caller.
    */
   sort?: SortSpec | null;
   onSort?: (column: SortableColumn) => void;
+  /**
+   * CS-29a (29-5): additive injection of `usage.sortable` for callers that
+   * do not own the `usage` object (App wires it through `PodsUsageTable`,
+   * which computes `usage` itself and spreads every other prop). When
+   * given together with `usage`, it is merged in as `usage.sortable` (the
+   * prop wins — the App owns the one usage-sort state); absent ⇒ `usage`
+   * is used unchanged. Without `usage` it has no effect.
+   */
+  usageSortable?: UsageSortable;
   /**
    * CS-06b-2c-1 column state (UXR-11 — openspec/changes/
    * cs-06b-2c-columns-autocomplete/design.md §PodsTable columns — frozen;
@@ -269,14 +281,26 @@ export type PodsLabelColumns = {
  * cells `pod-cpu-<name>` / `pod-mem-<name>` render `usageCell(index.get(
  * rowKey(pod)), "cpu" | "memory", state, elapsedMs)` from
  * `lib/metrics/usage.ts`: `text` as the text node, `title` as the `title`
- * attribute (text only — never raw HTML). No sort by usage (CS-06b-1 sort =
- * kubectl JSONPath over `PodRow` fields — design.md §"Bước B" Superseded).
+ * attribute (text only — never raw HTML).
+ *
+ * CS-29a (29-5, IA-29-a — DECISIONS #42 lifts the CS-17 "no sort by usage"
+ * non-goal): optional `sortable` makes the two usage headers sortable.
+ * Absent ⇒ the CS-17 behaviour is kept (plain headers: no button, no
+ * `aria-sort`). Given ⇒ each header wraps its text in a
+ * `<button type="button" data-testid="pods-sort-cpu" | "pods-sort-mem">`
+ * (header text and `title` unchanged), click calls `sortable.onSort("cpu" |
+ * "memory")`, and the `<th>` carries `aria-sort` from `sortable.sort`
+ * (`ascending` / `descending` on the sorted kind, else `none`). Like the
+ * CS-06b-2b column sort, rows are sorted by the CALLER (App state, not the
+ * `--sort-by` filter) — this table only renders the header state.
  */
 export type PodsUsageColumns = {
   state: MetricsListState | null;
   index: ReadonlyMap<string, PodUsageSummary>;
   /** ms since the list was received — added to every sample age. */
   elapsedMs: number;
+  /** CS-29a (29-5): header-sort wiring; absent = CS-17 plain headers. */
+  sortable?: UsageSortable;
 };
 
 export const USAGE_CPU_HEADER = "CPU (metrics-server)";
@@ -307,6 +331,21 @@ function headerTitle(col: string): string | undefined {
   if (col === USAGE_CPU_HEADER) return USAGE_CPU_HEADER_TITLE;
   if (col === USAGE_MEM_HEADER) return USAGE_MEM_HEADER_TITLE;
   return undefined;
+}
+
+/**
+ * Sort-button classes (CS-06b-2b columns + CS-29a usage headers). The
+ * direction indicator is a CSS border triangle (content-[''], currentColor)
+ * — no glyph, no extra text node (DECISIONS #36, ui-ux §6).
+ */
+function sortButtonClass(active: boolean, descending: boolean): string {
+  return `inline-flex select-none items-center gap-1 rounded px-1 outline-none hover:text-accent focus-visible:ring-1 focus-visible:ring-accent active:text-accent${
+    active
+      ? descending
+        ? " after:border-x-4 after:border-t-4 after:border-x-transparent after:border-t-current after:content-['']"
+        : " after:border-x-4 after:border-b-4 after:border-x-transparent after:border-b-current after:content-['']"
+      : ""
+  }`;
 }
 
 /**
@@ -391,11 +430,18 @@ export default function PodsTable({
   labels,
   sort,
   onSort,
+  usageSortable,
   columns: columnState,
   onColumnsChange,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
+
+  // CS-29a (29-5): the App injects the usage-sort wiring via `usageSortable`
+  // (PodsUsageTable owns `usage` and spreads this prop through). Merge it in
+  // so `PodsUsageColumns.sortable` stays the single rendering contract.
+  const effectiveUsage: PodsUsageColumns | undefined =
+    usage !== undefined && usageSortable !== undefined ? { ...usage, sortable: usageSortable } : usage;
 
   // ---- CS-06b-2c-1 column hide/width (only while the props are given) ------
   const colState: PodColumnState = columnState ?? EMPTY_COLUMN_STATE;
@@ -618,7 +664,7 @@ export default function PodsTable({
   const lastItem = items[items.length - 1];
   const padTop = first ? first.start : 0;
   const padBottom = lastItem ? Math.max(0, totalSize - lastItem.end) : 0;
-  const columns = columnsFor(showNamespace, usage !== undefined);
+  const columns = columnsFor(showNamespace, effectiveUsage !== undefined);
   // CS-06b-2a: label columns only when at least one is requested — absent or
   // empty `labels` keeps the frozen CS-05/06/08a/15/17 column set.
   const labelCols =
@@ -667,6 +713,16 @@ export default function PodsTable({
                     : HEADER_SORT_COLUMN[col];
                 const active = sortColumn !== undefined && sort != null && sort.column === sortColumn;
                 const descending = active && sort.desc === true;
+                // CS-29a (29-5): the usage headers sort via `usage.sortable`
+                // (App-owned state) — independent of the CS-06b-2b column
+                // sort above. Absent `sortable` keeps the CS-17 plain header.
+                const usageSort =
+                  col === USAGE_CPU_HEADER || col === USAGE_MEM_HEADER ? effectiveUsage?.sortable : undefined;
+                const usageKind: UsageKind | undefined =
+                  usageSort === undefined ? undefined : col === USAGE_CPU_HEADER ? "cpu" : "memory";
+                const usageActive =
+                  usageSort !== undefined && usageSort.sort !== null && usageSort.sort.kind === usageKind;
+                const usageDescending = usageActive && usageSort?.sort?.dir === "desc";
                 // CS-06b-2c-1: a stored width sizes the header (cells follow);
                 // a live drag previews on the header only.
                 const withHandle = onColumnsChange !== undefined;
@@ -679,7 +735,19 @@ export default function PodsTable({
                     className={`px-2 py-1.5 font-medium${NUMERIC_POD_COLUMNS.includes(id) ? " text-right" : ""}${withHandle ? " relative" : ""}`}
                     title={headerTitle(col)}
                     aria-sort={
-                      sortColumn === undefined ? undefined : active ? (descending ? "descending" : "ascending") : "none"
+                      usageKind !== undefined
+                        ? usageActive
+                          ? usageDescending
+                            ? "descending"
+                            : "ascending"
+                          : "none"
+                        : sortColumn === undefined
+                          ? undefined
+                          : active
+                            ? descending
+                              ? "descending"
+                              : "ascending"
+                            : "none"
                     }
                     // The focusable separator's aria-label would otherwise JOIN
                     // the header's accessible name (design fact 7) — pin it.
@@ -690,20 +758,23 @@ export default function PodsTable({
                       else headerRefs.current.delete(id);
                     }}
                   >
-                    {sortColumn === undefined || handleSort === undefined ? (
+                    {usageKind !== undefined && usageSort !== undefined ? (
+                      <button
+                        type="button"
+                        data-testid={`pods-sort-${usageKind === "cpu" ? "cpu" : "mem"}`}
+                        onClick={() => usageSort.onSort(usageKind)}
+                        className={sortButtonClass(usageActive, usageDescending)}
+                      >
+                        {col}
+                      </button>
+                    ) : sortColumn === undefined || handleSort === undefined ? (
                       col
                     ) : (
                       <button
                         type="button"
                         data-testid={`pods-sort-${sortColumn}`}
                         onClick={() => handleSort(sortColumn)}
-                        className={`inline-flex select-none items-center gap-1 rounded px-1 outline-none hover:text-accent focus-visible:ring-1 focus-visible:ring-accent active:text-accent${
-                          active
-                            ? descending
-                              ? " after:border-x-4 after:border-t-4 after:border-x-transparent after:border-t-current after:content-['']"
-                              : " after:border-x-4 after:border-b-4 after:border-x-transparent after:border-b-current after:content-['']"
-                            : ""
-                        }`}
+                        className={sortButtonClass(active, descending)}
                       >
                         {col}
                       </button>
@@ -804,8 +875,13 @@ export default function PodsTable({
                       {pod.restarts}
                     </td>
                   )}
-                  {usage !== undefined && (isVisible("cpu") || isVisible("mem")) && (
-                    <UsageCells pod={pod} usage={usage} showCpu={isVisible("cpu")} showMem={isVisible("mem")} />
+                  {effectiveUsage !== undefined && (isVisible("cpu") || isVisible("mem")) && (
+                    <UsageCells
+                      pod={pod}
+                      usage={effectiveUsage}
+                      showCpu={isVisible("cpu")}
+                      showMem={isVisible("mem")}
+                    />
                   )}
                   {isVisible("node") && (
                     <td className="px-2 py-1 text-faint">

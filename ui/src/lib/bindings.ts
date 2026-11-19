@@ -164,6 +164,14 @@ export const commands = {
 	/**  Usage totals for the pods table (metrics-server only). */
 	resourcePodUsageList: (request: PodUsageListRequest_Deserialize) => typedError<PodUsageList_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_usage_list", { request })),
 	/**
+	 *  Node usage totals for the Nodes table (CS-29a, metrics-server only).
+	 * 
+	 *  A metrics failure is NOT an error: it arrives as
+	 *  `state.state === "unavailable"` with the node rows still listed; only a
+	 *  failing Node list rejects (see `k8x_kube::node_metrics::node_usage_list`).
+	 */
+	resourceNodeUsageList: (clusterId: string) => typedError<NodeUsageList_Serialize, IpcError>(__TAURI_INVOKE("resource_node_usage_list", { clusterId })),
+	/**
 	 *  Aggregated discovery of a connected cluster (cached per connection, TTL
 	 *  `k8x_kube::discovery::DISCOVERY_TTL`; `refresh` bypasses the cache).
 	 * 
@@ -1304,6 +1312,54 @@ export type MutationPrepareRequest_Serialize = {
 	clusterId: string,
 	target: ResourceRef_Serialize,
 	action: MutationAction,
+};
+
+/**  Table payload of `resource_node_usage_list`. */
+export type NodeUsageList = NodeUsageList_Serialize | NodeUsageList_Deserialize;
+
+/**  Table payload of `resource_node_usage_list`. */
+export type NodeUsageList_Deserialize = {
+	source: UsageSource,
+	state: MetricsListState,
+	/**  Sorted by node name; one row per listed node. */
+	items: NodeUsageSummary_Deserialize[],
+	truncated: boolean,
+};
+
+/**  Table payload of `resource_node_usage_list`. */
+export type NodeUsageList_Serialize = {
+	source: UsageSource,
+	state: MetricsListState,
+	/**  Sorted by node name; one row per listed node. */
+	items: NodeUsageSummary_Serialize[],
+	truncated: boolean,
+};
+
+/**  One row of `resource_node_usage_list`. */
+export type NodeUsageSummary = NodeUsageSummary_Serialize | NodeUsageSummary_Deserialize;
+
+/**  One row of `resource_node_usage_list`. */
+export type NodeUsageSummary_Deserialize = {
+	name: string,
+	/**  Current usage (metrics-server); CPU millicores, memory working set. */
+	usage: ResourceAmounts_Deserialize,
+	/**  `status.allocatable` of the node (kube API). */
+	allocatable: ResourceAmounts_Deserialize,
+	/**  `usage / allocatable`, whole percent (may exceed 100). */
+	pctOfAllocatable: Percentages_Deserialize,
+	sample: MetricsSample_Deserialize,
+};
+
+/**  One row of `resource_node_usage_list`. */
+export type NodeUsageSummary_Serialize = {
+	name: string,
+	/**  Current usage (metrics-server); CPU millicores, memory working set. */
+	usage: ResourceAmounts_Serialize,
+	/**  `status.allocatable` of the node (kube API). */
+	allocatable: ResourceAmounts_Serialize,
+	/**  `usage / allocatable`, whole percent (may exceed 100). */
+	pctOfAllocatable: Percentages_Serialize,
+	sample: MetricsSample_Serialize,
 };
 
 /**  Why the pin was never applied. Wire tag `kind`. */

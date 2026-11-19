@@ -3,7 +3,12 @@
  * purpose (CS-08a edits that file in parallel). Shapes come from the
  * generated bindings; no real cluster data. Pods match `MOCK_PODS`.
  */
-import type { PodUsage_Serialize, UsageFigures_Serialize } from "../bindings";
+import type {
+  MetricsSample_Serialize,
+  NodeUsageSummary_Serialize,
+  PodUsage_Serialize,
+  UsageFigures_Serialize,
+} from "../bindings";
 
 const MI = 1024 * 1024;
 
@@ -92,5 +97,75 @@ export const MOCK_POD_USAGE: Record<string, PodUsage_Serialize> = {
       limits: { cpuMillis: 500, memoryBytes: 256 * MI },
     },
     truncated: false,
+  },
+};
+
+// ---------------------------------------------------------------------------
+// CS-29a node usage fixtures (slice 29-3; used by the 29-3..29-5 red tests —
+// frozen, append-only). Fake numbers, % of ALLOCATABLE. `GI` = 1024 MiB.
+// ---------------------------------------------------------------------------
+const GI = 1024 * MI;
+const NODE_SAMPLE_OK: MetricsSample_Serialize = {
+  state: "available",
+  timestamp: "2026-11-12T09:59:48Z",
+  windowSecs: 20,
+  ageSecs: 10,
+};
+
+/** 1.5 cores of 2 allocatable (75%); 2Gi of 8Gi (25%). */
+export const NODE_USAGE_OK: NodeUsageSummary_Serialize = {
+  name: "node-a",
+  usage: { cpuMillis: 1500, memoryBytes: 2 * GI },
+  allocatable: { cpuMillis: 2000, memoryBytes: 8 * GI },
+  pctOfAllocatable: { cpu: 75, memory: 25 },
+  sample: NODE_SAMPLE_OK,
+};
+
+/** 3 cores of 2 allocatable = 150% (over 100, never clamped). */
+export const NODE_USAGE_OVER: NodeUsageSummary_Serialize = {
+  name: "node-over",
+  usage: { cpuMillis: 3000, memoryBytes: 10 * GI },
+  allocatable: { cpuMillis: 2000, memoryBytes: 8 * GI },
+  pctOfAllocatable: { cpu: 150, memory: 125 },
+  sample: NODE_SAMPLE_OK,
+};
+
+/** CPU sample present, memory missing (`null`, never 0). */
+export const NODE_USAGE_NO_MEM: NodeUsageSummary_Serialize = {
+  name: "node-nomem",
+  usage: { cpuMillis: 300, memoryBytes: null },
+  allocatable: { cpuMillis: 2000, memoryBytes: 8 * GI },
+  pctOfAllocatable: { cpu: 15, memory: null },
+  sample: NODE_SAMPLE_OK,
+};
+
+/** Usage known, allocatable unknown: usage only, no percent. */
+export const NODE_USAGE_NO_ALLOC: NodeUsageSummary_Serialize = {
+  name: "node-noalloc",
+  usage: { cpuMillis: 500, memoryBytes: GI },
+  allocatable: { cpuMillis: null, memoryBytes: null },
+  pctOfAllocatable: { cpu: null, memory: null },
+  sample: NODE_SAMPLE_OK,
+};
+
+/** A real zero is a number (`0m · 0%`), not a missing value. */
+export const NODE_USAGE_ZERO: NodeUsageSummary_Serialize = {
+  name: "node-zero",
+  usage: { cpuMillis: 0, memoryBytes: 0 },
+  allocatable: { cpuMillis: 2000, memoryBytes: 8 * GI },
+  pctOfAllocatable: { cpu: 0, memory: 0 },
+  sample: NODE_SAMPLE_OK,
+};
+
+/** Node listed but metrics-server has no sample for it. */
+export const NODE_USAGE_NO_SAMPLE: NodeUsageSummary_Serialize = {
+  name: "node-nosample",
+  usage: { cpuMillis: null, memoryBytes: null },
+  allocatable: { cpuMillis: 2000, memoryBytes: 8 * GI },
+  pctOfAllocatable: { cpu: null, memory: null },
+  sample: {
+    state: "unavailable",
+    reason: "noSample",
+    hint: "metrics-server has no sample for this node yet; retry in ~1 min",
   },
 };
