@@ -41,4 +41,4 @@ Reviewer: Opus 5.5 (interactive session 060af4bf), 2026-11-19.
 - Any later edit to feature.md, ui-ux.md, design.md or specs/ invalidates this approval until the diff is re-reviewed.
 
 VERDICT: APPROVED
-Reviewed-Commit: 2cc5f38
+Reviewed-Commit: 03baf3f
