@@ -1,10 +1,9 @@
 /**
  * Workload operations (rollout status / history / undo, node cordon / uncordon
- * / drain) — IPC adapter + pure helpers (CS-22-4/5, Zone C). STUB (red):
- * exports, signatures and constants are final; bodies are implemented by
- * slices 22-4 (everything except drain) and 22-5 (drain dialog wiring).
+ * / drain) — IPC adapter + pure helpers (CS-22-4/5, Zone C). Implemented by
+ * slice 22-4 (everything except `executeDrain`, which is 22-5).
  * Frozen contract: openspec/changes/cs-22-workload-ops/design.md §4.1, pinned
- * by `workload.test.ts`.
+ * by `workload.test.ts` (READ-ONLY).
  *
  * Rules (implementer):
  *   - undo / cordon / uncordon go through the CS-12 adapter
@@ -16,11 +15,11 @@
  *   - typed `IpcError`s are rethrown verbatim; mock mode: no IPC.
  *
  * The wire types below mirror the Rust DTOs (`k8x_kube::rollout`,
- * `k8x_kube::drain`). Slices 22-1/22-3 register the commands; once
- * `just gen-types` emits them, replace these hand-written types with the
- * generated ones (same shapes — do not change a field).
+ * `k8x_kube::drain`). Slice 22-5 replaces them with the generated bindings
+ * types (same shapes — do not change a field).
  */
-import type { IpcError } from "../bindings";
+import { isMockMode } from "../api";
+import { commands, type IpcError } from "../bindings";
 import type { ResourceRef } from "../manifest/manifest";
 
 export type { ResourceRef };
@@ -91,25 +90,37 @@ export const WORKLOAD_NEEDS_DESKTOP = "Workload operations need the k8x desktop 
 /** Mirrors the backend `DRAIN_MAX_TIMEOUT_SECS`. */
 export const DRAIN_MAX_TIMEOUT_SECS = 1800;
 
-const NOT_IMPLEMENTED: IpcError = { kind: "invalid", message: "not implemented (cs-22 stub)" };
+/** Backend `ROLLOUT_KINDS` — apps/v1 only. */
+const ROLLOUT_RESOURCES: ReadonlySet<string> = new Set(["deployments", "statefulsets", "daemonsets"]);
 
-/** Marks the stub parameters as used (the implementer deletes this helper with the stubs). */
-function stub(...args: unknown[]): void {
-  void args;
-}
+const NEEDS_DESKTOP: IpcError = { kind: "invalid", message: WORKLOAD_NEEDS_DESKTOP };
 
-// ---- pure helpers (STUB) ----------------------------------------------------
+// ---- pure helpers -----------------------------------------------------------
 
 /** `ResourceRef` of a node: core `v1/nodes`, `namespace: null`. */
 export function nodeTarget(name: string): ResourceRef {
-  stub(name);
-  return { group: "", version: "v1", resource: "nodes", namespace: null, name: "" };
+  return { group: "", version: "v1", resource: "nodes", namespace: null, name };
 }
 
 /** Rollout status / history / undo are offered for namespaced apps/v1 deployments|statefulsets|daemonsets. */
 export function rolloutSupported(target: ResourceRef): boolean {
-  stub(target);
-  return true;
+  return (
+    target.namespace !== null &&
+    target.namespace !== "" &&
+    target.group === "apps" &&
+    target.version === "v1" &&
+    ROLLOUT_RESOURCES.has(target.resource)
+  );
+}
+
+/** True for the cluster-scoped core v1 nodes target (the one CS-12 D3 relaxation, design D2). */
+function isNode(target: ResourceRef): boolean {
+  return (
+    target.group === "" &&
+    target.version === "v1" &&
+    target.resource === "nodes" &&
+    (target.namespace === null || target.namespace === "")
+  );
 }
 
 /**
@@ -119,8 +130,13 @@ export function rolloutSupported(target: ResourceRef): boolean {
  * anything else ⇒ `[]`.
  */
 export function opsActionsFor(target: ResourceRef, unschedulable?: boolean | null): OpsKind[] {
-  stub(target, unschedulable);
-  return ["undo"];
+  if (rolloutSupported(target)) return ["undo"];
+  if (isNode(target)) {
+    if (unschedulable === true) return ["uncordon", "drain"];
+    if (unschedulable === false) return ["cordon", "drain"];
+    return ["cordon", "uncordon", "drain"];
+  }
+  return [];
 }
 
 /**
@@ -129,26 +145,39 @@ export function opsActionsFor(target: ResourceRef, unschedulable?: boolean | nul
  * risk options stay explicit opt-in checkboxes (default off).
  */
 export function requiredDrainPhrase(options: DrainOptions): string | null {
-  stub(options);
-  return "";
+  void options;
+  return null;
 }
 
 /** undo / cordon / uncordon need Confirm only (`null`); delete/scale/restart keep the CS-12 rules. */
 export function requiredOpsPhrase(action: { type: string }): string | null {
-  stub(action);
-  return "";
+  void action;
+  return null;
 }
 
 /** `{ tone, label }` of a rollout status badge (tone: ok | progress | warn | muted). */
 export function rolloutBadge(status: RolloutStatus): { tone: "ok" | "progress" | "warn" | "muted"; label: string } {
-  stub(status);
-  return { tone: "muted", label: "" };
+  switch (status.phase) {
+    case "complete":
+      return { tone: "ok", label: "Rolled out" };
+    case "inProgress":
+      return { tone: "progress", label: `Rolling out: ${status.message}` };
+    case "stalled":
+      return { tone: "warn", label: `Stalled: ${status.message}` };
+    case "paused":
+      return { tone: "warn", label: "Paused" };
+    case "notTracked":
+      return { tone: "muted", label: "Not tracked (OnDelete)" };
+  }
 }
 
 /** One line per revision: `#<n> <images joined ", "> — <changeCause>` + ` (current)`. */
 export function revisionLabel(rev: RolloutRevision): string {
-  stub(rev);
-  return "";
+  let out = `#${rev.revision}`;
+  if (rev.images.length > 0) out += ` ${rev.images.join(", ")}`;
+  if (rev.changeCause !== null && rev.changeCause !== "") out += ` — ${rev.changeCause}`;
+  if (rev.current) out += " (current)";
+  return out;
 }
 
 /** `Undo <Kind> <name> in namespace <ns> on context <ctx> to revision <n> (<images>)`. */
@@ -158,67 +187,132 @@ export function undoSummary(
   revision: RolloutRevision,
   contextName: string,
 ): string {
-  stub(target, kind, revision, contextName);
-  return "";
+  const base = `Undo ${kind} ${target.name} in namespace ${target.namespace ?? ""} on context ${contextName} to revision ${revision.revision}`;
+  return revision.images.length > 0 ? `${base} (${revision.images.join(", ")})` : base;
 }
 
 /** `Cordon node <name> on context <ctx>` / `Uncordon node <name> on context <ctx>`. */
 export function cordonSummary(kind: "cordon" | "uncordon", node: string, contextName: string): string {
-  stub(kind, node, contextName);
-  return "";
+  return `${kind === "cordon" ? "Cordon" : "Uncordon"} node ${node} on context ${contextName}`;
 }
 
-/** One line per pod in the drain preview (see design §4.1). */
+/** One line per pod in the drain preview (design §4.1). */
 export function drainPodLine(pod: DrainPodPlan): string {
-  stub(pod);
-  return "";
+  const id = `${pod.namespace}/${pod.name}`;
+  switch (pod.disposition) {
+    case "evict":
+      return pod.pdb === "blocked"
+        ? `${id} — will be evicted (a PodDisruptionBudget blocks it right now; k8x retries)`
+        : `${id} — will be evicted`;
+    case "skipDaemonSet":
+      return `${id} — skipped (DaemonSet pod)`;
+    case "skipMirror":
+      return `${id} — skipped (static pod)`;
+    case "skipTerminating":
+      return `${id} — skipped (already terminating)`;
+    case "blockedUnmanaged":
+      return `${id} — blocked (not managed by a controller; needs Force)`;
+    case "blockedEmptyDir":
+      return `${id} — blocked (uses emptyDir; needs Delete emptyDir data)`;
+  }
 }
 
 /** One actionable hint per blocked pod, naming the option that unblocks it. */
 export function drainBlockerHints(plan: DrainPlan): string[] {
-  stub(plan);
-  return [];
+  const hints: string[] = [];
+  for (const pod of plan.pods) {
+    const id = `${pod.namespace}/${pod.name}`;
+    if (pod.disposition === "blockedUnmanaged") {
+      hints.push(`${id} is not managed by a controller — enable "Force" to evict it (it will not be recreated)`);
+    } else if (pod.disposition === "blockedEmptyDir") {
+      hints.push(`${id} uses emptyDir — enable "Delete emptyDir data" to evict it (its data is lost)`);
+    }
+  }
+  return hints;
 }
 
-/** Final sentence of a drain summary (see design §4.1). */
+/** Final sentence of a drain summary (design §4.1; pluralization pinned by workload.test.ts). */
 export function drainSummaryText(summary: DrainSummary): string {
-  stub(summary);
-  return "";
+  const evicted = summary.results.filter((r) => r.outcome === "evicted" || r.outcome === "gone").length;
+  if (summary.state === "completed") {
+    return `Drain complete: ${evicted} ${evicted === 1 ? "pod" : "pods"} evicted. Node stays cordoned.`;
+  }
+  if (summary.state === "aborted" && !summary.cordoned) {
+    return "Drain aborted: the node could not be cordoned. Nothing was evicted.";
+  }
+  const stateText =
+    summary.state === "timedOut"
+      ? "timed out"
+      : summary.state === "incomplete"
+        ? "incomplete"
+        : summary.state === "cancelled"
+          ? "cancelled"
+          : "aborted";
+  const rest = summary.results.length - evicted;
+  return `Drain ${stateText}: ${evicted} evicted, ${rest} not evicted. Node stays cordoned.`;
 }
 
-/** `Not allowed: RBAC denies <verbs> …` for a denied ops kind (see design §4.1). */
+/** `Not allowed: RBAC denies <verbs> …` for a denied ops kind (design §4.1). */
 export function opsAccessReason(kind: OpsKind, target: ResourceRef): string {
-  stub(kind, target);
-  return "";
+  switch (kind) {
+    case "undo":
+      return `Not allowed: RBAC denies patch ${target.resource} in namespace ${target.namespace ?? ""}`;
+    case "cordon":
+    case "uncordon":
+      return "Not allowed: RBAC denies patch nodes";
+    case "drain":
+      return "Not allowed: RBAC denies patch nodes, list pods, create pods/eviction";
+  }
 }
 
-// ---- IPC adapter (STUB) -----------------------------------------------------
+// ---- IPC adapter ------------------------------------------------------------
 
+/** Unwrap the tauri-specta `typedError` result; rethrow the `IpcError` as-is. */
+async function unwrap<T>(
+  result: Promise<{ status: "ok"; data: T } | { status: "error"; error: IpcError }>,
+): Promise<T> {
+  const settled = await result;
+  if (settled.status === "error") throw settled.error;
+  return settled.data;
+}
+
+/** RBAC preflight (display-only, fail-open). Mock: allowed/notApplicable per `opsActionsFor`; no IPC. */
 export async function opsAccess(clusterId: string, target: ResourceRef): Promise<OpsAccess> {
-  stub(clusterId, target);
-  throw NOT_IMPLEMENTED;
+  if (isMockMode()) {
+    const actions = opsActionsFor(target);
+    return {
+      undo: actions.includes("undo") ? "allowed" : "notApplicable",
+      cordon: actions.includes("cordon") || actions.includes("uncordon") ? "allowed" : "notApplicable",
+      drain: actions.includes("drain") ? "allowed" : "notApplicable",
+    };
+  }
+  return unwrap(commands.workloadOpsAccess(clusterId, target));
 }
 
+/** Live rollout status (the panel polls this every 2 s while open — design D5). */
 export async function rolloutStatus(clusterId: string, target: ResourceRef): Promise<RolloutStatus> {
-  stub(clusterId, target);
-  throw NOT_IMPLEMENTED;
+  if (isMockMode()) throw NEEDS_DESKTOP;
+  return unwrap(commands.workloadRolloutStatus(clusterId, target));
 }
 
+/** Revision history, newest first (≤ 50). */
 export async function rolloutHistory(clusterId: string, target: ResourceRef): Promise<RolloutHistory> {
-  stub(clusterId, target);
-  throw NOT_IMPLEMENTED;
+  if (isMockMode()) throw NEEDS_DESKTOP;
+  return unwrap(commands.workloadRolloutHistory(clusterId, target));
 }
 
+/** Drain preview + ticket (22-5 wires the dialog; the adapter is pinned here). */
 export async function prepareDrain(args: {
   clusterId: string;
   node: string;
   options: DrainOptions;
 }): Promise<DrainPlan> {
-  stub(args);
-  throw NOT_IMPLEMENTED;
+  if (isMockMode()) throw NEEDS_DESKTOP;
+  return unwrap(commands.nodeDrainPrepare({ clusterId: args.clusterId, node: args.node, options: args.options }));
 }
 
+/** Cancel a running drain (the safe direction — no confirmation step). */
 export async function cancelDrain(drainId: string): Promise<boolean> {
-  stub(drainId);
-  throw NOT_IMPLEMENTED;
+  if (isMockMode()) throw NEEDS_DESKTOP;
+  return unwrap(commands.nodeDrainCancel(drainId));
 }
