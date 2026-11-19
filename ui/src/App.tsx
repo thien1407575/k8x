@@ -85,6 +85,7 @@ import {
   listContexts,
   listResourceTable,
   podContainers,
+  podUsageList,
   resourceObjectEvents,
   resourceObjectView,
   serverVersion,
@@ -98,6 +99,9 @@ import {
   type IpcError,
   type PodContainers,
   type PodRow,
+  type PodUsageList,
+  type PodUsageListArgs,
+  type PodUsageSummary,
   type TableColumn,
   type TableRow,
   type WatchBatch,
@@ -156,14 +160,19 @@ import { awaitPendingCloses } from "./lib/closeWait";
 import { copyText } from "./lib/clipboard";
 import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
 import { objectInspectorTarget, objectRefOf, parseObjectTarget } from "./lib/inspect/object";
-import { usageListArgsOf } from "./lib/metrics/listScope";
+import { usageListArgsOf, usageScopeKey } from "./lib/metrics/listScope";
 import {
+  compareUsage,
+  nextUsageSort,
   nodeUsageBanner,
   nodeUsageCell,
   nodeUsageKey,
+  TOP_BY_CPU,
   usageSortValue,
   type ResourceExtraColumns,
+  type UsageSort,
 } from "./lib/metrics/nodeUsage";
+import { indexUsage, type UsageKind } from "./lib/metrics/usage";
 import { useNodeUsageList } from "./lib/metrics/useNodeUsageList";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { podManifestRef, viewManifest } from "./lib/manifest/manifest";
@@ -199,6 +208,7 @@ import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort
 import { labelIndex } from "./lib/table/labels";
 import { HIDEABLE_POD_COLUMNS, type PodColumnState } from "./lib/table/podColumns";
 import type { RowAction } from "./lib/table/rowKeys";
+import { rowKey } from "./lib/table/selection";
 import {
   applyBatch,
   initialLiveState,
@@ -271,8 +281,16 @@ import { applyTheme } from "./lib/theme/theme";
  */
 function NodesUsageTable({
   clusterId,
+  initialSort,
   ...tableProps
-}: Omit<ComponentProps<typeof ResourceTable>, "extraColumns"> & { clusterId: string | null }) {
+}: Omit<ComponentProps<typeof ResourceTable>, "extraColumns"> & {
+  clusterId: string | null;
+  /** CS-29a (29-5): `view.topNodes` opens the tab pre-sorted (CPU desc).
+   *  ResourceTable seeds its local extra sort at MOUNT — the App rides a
+   *  token on the remount key so re-running the command re-sorts an
+   *  already-open tab too. Absent ⇒ the 29-4 behaviour (server order). */
+  initialSort?: ResourceExtraColumns["initialSort"];
+}) {
   const view = useNodeUsageList(clusterId, clusterId !== null);
   const elapsedMs = view.receivedAt === null ? 0 : Math.max(0, Date.now() - view.receivedAt);
   const extraColumns: ResourceExtraColumns = {
@@ -284,9 +302,13 @@ function NodesUsageTable({
       nodeUsageCell(view.index.get(nodeUsageKey(row.name)), id === "cpu" ? "cpu" : "memory", view.state, elapsedMs),
     sortValue: (row, id) => usageSortValue(view.index.get(nodeUsageKey(row.name)), id === "cpu" ? "cpu" : "memory"),
     banner: nodeUsageBanner(view.state),
+    initialSort,
   };
   return <ResourceTable {...tableProps} extraColumns={extraColumns} />;
 }
+
+/** CS-29a (29-5): stable empty usage index (no capture / other scope). */
+const EMPTY_USAGE_INDEX: ReadonlyMap<string, PodUsageSummary> = new Map();
 
 /**
  * CS-06b-2c-1 (D-S3, security review L4): `view.showWorkloads` text when the
@@ -855,6 +877,39 @@ export default function App() {
     name: string;
     token: number;
   } | null>(null);
+  /** CS-29a (29-5): the pending `view.topNodes` request (`key` = the tab's
+   *  dedupeKey; `token` increases so re-running the command remounts the
+   *  Nodes table pre-sorted even when the tab is already open). A plain
+   *  `view.showResource` open of `v1/nodes` clears it (server order). */
+  const [nodesTopRequest, setNodesTopRequest] = useState<{ key: string; token: number } | null>(null);
+  /** CS-29a (29-5): the ONE usage sort of the live pods view (App state,
+   *  not a `--sort-by` filter — the caller sorts the rows). Keyed by the
+   *  tab's dedupeKey so a sort requested for one pods tab never applies to
+   *  another; `view.topPods` seeds it with TOP_BY_CPU (CPU desc). */
+  const [podsUsageSort, setPodsUsageSort] = useState<{ key: string; sort: UsageSort } | null>(null);
+  /** CS-29a (29-5): the latest pod usage index, captured through the
+   *  `loadUsageList` seam of PodsUsageTable (the poller stays the SINGLE
+   *  usePodUsageList instance — no second subscription). Tagged with its
+   *  scope key: a capture of another scope is never used for sorting. */
+  const [podUsageCapture, setPodUsageCapture] = useState<{
+    scope: string;
+    index: ReadonlyMap<string, PodUsageSummary>;
+  } | null>(null);
+  /** Stable loader wrapper: observes every settled usage list (success OR
+   *  rejection) for the row sort, then behaves exactly like `podUsageList`
+   *  (the hook owns the gate / epoch / state). Never logs anything. */
+  const loadPodUsageList = useCallback(async (args: PodUsageListArgs): Promise<PodUsageList> => {
+    const scope = usageScopeKey(args);
+    try {
+      const list = await podUsageList(args);
+      setPodUsageCapture({ scope, index: indexUsage(list) });
+      return list;
+    } catch (err) {
+      // Unavailable ⇒ no numbers to sort on (rows fall back to null-last).
+      setPodUsageCapture({ scope, index: EMPTY_USAGE_INDEX });
+      throw err;
+    }
+  }, []);
 
   /** CS-21-1 (design wiring 1): sidebar state — in-session only (Q-persist;
    *  persistence across runs = CS-07, Zone A). */
@@ -1934,9 +1989,40 @@ export default function App() {
    */
   const handleHeaderSort = useCallback(
     (column: SortableColumn) => {
+      // CS-29a (29-5): a column sort takes over from any usage sort — one
+      // row order, and the usage headers go back to `aria-sort="none"`.
+      setPodsUsageSort(null);
       const sort = nextHeaderSort(appliedAstRef.current.sort, column);
       const canonical = canonicalFilter({ ...appliedAstRef.current, sort });
       if (canonical.ok) handleApply(canonical.ast, canonical.text);
+    },
+    [handleApply],
+  );
+
+  /**
+   * CS-29a (29-5): a usage header click (CPU / MEM) cycles the App-owned
+   * usage sort none → asc → desc → none on the same kind; the other kind
+   * starts ascending (`nextUsageSort`, CS-06b-2b behaviour). Rows are
+   * sorted HERE (the caller), numerically on the raw captured values —
+   * never through the `--sort-by` filter. While a usage sort is active it
+   * supersedes the kubectl column sort: the AST sort is cleared
+   * canonically (local only — the server key is unchanged, so this never
+   * resubscribes), exactly like a column header click.
+   */
+  const handleUsageSort = useCallback(
+    (kind: UsageKind) => {
+      const activity = liveActivityRef.current;
+      if (activity === null) return;
+      const key = dedupeKey(activity);
+      setPodsUsageSort((cur) => {
+        const current = cur !== null && cur.key === key ? cur.sort : null;
+        const next = nextUsageSort(current, kind);
+        return next === null ? null : { key, sort: next };
+      });
+      if (appliedAstRef.current.sort !== undefined) {
+        const canonical = canonicalFilter({ ...appliedAstRef.current, sort: undefined });
+        if (canonical.ok) handleApply(canonical.ast, canonical.text);
+      }
     },
     [handleApply],
   );
@@ -3055,6 +3141,9 @@ export default function App() {
         if (select !== null) openInspector({ namespace, name: select }, false);
         return { ok: true, value: select === null ? { namespace } : { namespace, select } };
       }
+      // CS-29a (29-5): a PLAIN open of the Nodes tab drops any pending
+      // `view.topNodes` request — the tab (re)opens in server order.
+      if (key === "v1/nodes") setNodesTopRequest(null);
       // `resources` activity with target = gvrKey; a `select` becomes the
       // tab's go-to row once the table lists it (CS-16b design wiring 3).
       dispatchShell({
@@ -3077,6 +3166,42 @@ export default function App() {
         }));
       }
       return { ok: true, value: select === null ? { gvr: key, namespace } : { gvr: key, namespace, select } };
+    },
+    // CS-29a (29-5, design Q5): "Top: nodes by CPU" — opens/focuses the
+    // Nodes resources tab pre-sorted by CPU descending (TOP_BY_CPU). No
+    // args, never agent-reachable (the registry refuses `agent` first).
+    // The request token rides the NodesUsageTable remount key, so an
+    // ALREADY-open tab also re-opens sorted (ResourceTable seeds its local
+    // extra sort at mount only). Same open pre-check as view.showWorkloads
+    // (D-S3): success ONLY when the tab really opened.
+    "view.topNodes": (): CommandOutcome => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      // Nodes are cluster-scoped; the sticky namespace rides along like
+      // view.showResource (the table plan ignores it for cluster kinds).
+      const namespace = currentNamespaceRef.current;
+      const request = { kind: "resources" as const, clusterId: cluster.id, namespace, target: "v1/nodes" };
+      const outcome = openOutcome(shellRef.current, request);
+      if (outcome.id === null) return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
+      dispatchShell({ type: "open", request });
+      const key = dedupeKey({ ...request, zone: "main" as const });
+      setNodesTopRequest((prev) => ({ key, token: (prev?.token ?? 0) + 1 }));
+      return { ok: true, value: { gvr: "v1/nodes", namespace } };
+    },
+    // CS-29a (29-5, design Q5): "Top: pods by CPU" — opens/focuses the
+    // live pods view with the App-owned usage sort = CPU descending
+    // (TOP_BY_CPU). Rows are sorted by the App on the captured usage
+    // index, NOT through a --sort-by filter. User-only until CS-20.
+    "view.topPods": (): CommandOutcome => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const namespace = currentNamespaceRef.current;
+      const request = { kind: "workloads" as const, clusterId: cluster.id, namespace, target: PODS_TARGET };
+      const outcome = openOutcome(shellRef.current, request);
+      if (outcome.id === null) return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
+      dispatchShell({ type: "open", request });
+      setPodsUsageSort({ key: dedupeKey({ ...request, zone: "main" as const }), sort: TOP_BY_CPU });
+      return { ok: true, value: { namespace } };
     },
     "resource.openInspector": (args) => {
       const namespace = typeof args.namespace === "string" ? args.namespace : "";
@@ -3182,7 +3307,37 @@ export default function App() {
     ...e.row,
     ageSecs: liveAgeSecs(e, now),
   }));
-  const visibleRows = sortRows(applyLocalFilter(rowsWithLiveAge, appliedAst.terms), appliedAst.sort);
+  // CS-29a (29-5): the live pods view's usage scope — the SAME expression
+  // the table's poller gets (hoisted so the row sort and the poller can
+  // never drift apart). Subset views have no metrics list (CS-06b-2a).
+  const podsUsageArgs = subsetMode
+    ? null
+    : liveActivity
+      ? usageListArgsOf(buildArgs(liveActivity, appliedAst, false))
+      : null;
+  // The usage sort applies only to the tab it was requested for (a header
+  // click or view.topPods); another live tab keeps the kubectl sort.
+  const activeUsageSort =
+    podsUsageSort !== null && liveActivity !== null && podsUsageSort.key === dedupeKey(liveActivity)
+      ? podsUsageSort.sort
+      : null;
+  // Only a capture of the CURRENT scope may sort rows (a stale scope's
+  // numbers never leak into a new one — same identity the poller uses).
+  const usageIndex =
+    podUsageCapture !== null && podsUsageArgs !== null && podUsageCapture.scope === usageScopeKey(podsUsageArgs)
+      ? podUsageCapture.index
+      : EMPTY_USAGE_INDEX;
+  const filteredRows = applyLocalFilter(rowsWithLiveAge, appliedAst.terms);
+  // CS-29a (29-5): with a usage sort the CALLER sorts the rows numerically
+  // on the raw millicores / bytes (never the cell text); `null` last in
+  // BOTH directions; Array#sort is stable ⇒ ties keep the filtered order.
+  const visibleRows =
+    activeUsageSort === null
+      ? sortRows(filteredRows, appliedAst.sort)
+      : filteredRows
+          .map((pod) => ({ pod, value: usageSortValue(usageIndex.get(rowKey(pod)), activeUsageSort.kind) }))
+          .sort((a, b) => compareUsage(a.value, b.value, activeUsageSort.dir))
+          .map((d) => d.pod);
 
   // CS-06b-2c-2 (D-6): titlebar namespace picker — CACHE-ONLY sources: the
   // rows already in the live/merged view + every activity pin of this cluster
@@ -3461,8 +3616,13 @@ export default function App() {
             <div className={`flex min-h-0 flex-1 flex-col ${stale ? "opacity-60" : ""}`}>
               <PodsUsageTable
                 pods={visibleRows}
-                sort={appliedAst.sort ?? null}
+                // CS-29a (29-5): while a usage sort is active the rows are
+                // usage-sorted — no column header may claim the order
+                // (aria-sort "none"); the kubectl sort resumes when it ends.
+                sort={activeUsageSort !== null ? null : (appliedAst.sort ?? null)}
                 onSort={handleHeaderSort}
+                usageSortable={{ sort: activeUsageSort, onSort: handleUsageSort }}
+                loadUsageList={loadPodUsageList}
                 columns={liveActivity?.columns ?? {}}
                 onColumnsChange={handleColumnsChange}
                 namespace={
@@ -3489,15 +3649,11 @@ export default function App() {
                       }
                     : undefined
                 }
-                usageArgs={
-                  // CS-06b-2a (design wiring 8): no metrics list for a subset
-                  // (one per namespace is a follow-up; never an `-A` call).
-                  subsetMode
-                    ? null
-                    : liveActivity
-                      ? usageListArgsOf(buildArgs(liveActivity, appliedAst, false))
-                      : null
-                }
+                // CS-06b-2a (design wiring 8): no metrics list for a subset
+                // (one per namespace is a follow-up; never an `-A` call).
+                // CS-29a (29-5): hoisted to `podsUsageArgs` (derived render
+                // state) so the row sort reads the SAME scope identity.
+                usageArgs={podsUsageArgs}
                 usageRefreshToken={usageRefreshToken}
               />
             </div>
@@ -3795,9 +3951,17 @@ export default function App() {
       // (the stale check above already froze other-cluster tabs); every
       // other kind keeps the plain CS-13a-2 table.
       if (resTarget !== null && resTarget.gvrKey === "v1/nodes") {
+        // CS-29a (29-5): a matching `view.topNodes` request opens the tab
+        // pre-sorted by CPU descending (TOP_BY_CPU). The token rides the
+        // remount key so re-running the command on an ALREADY-open tab
+        // re-sorts it too (ResourceTable seeds its local sort at mount);
+        // a plain open clears the request (view.showResource) ⇒ server order.
+        const top =
+          nodesTopRequest !== null && nodesTopRequest.key === dedupeKey(activity) ? nodesTopRequest : null;
         return (
           <NodesUsageTable
-            key={activity.id}
+            key={top !== null ? `${activity.id}:top:${top.token}` : activity.id}
+            initialSort={top !== null ? { id: TOP_BY_CPU.kind === "cpu" ? "cpu" : "mem", dir: TOP_BY_CPU.dir } : undefined}
             activity={activity}
             clusterId={pinned !== null ? pinned.id : null}
             select={select}
