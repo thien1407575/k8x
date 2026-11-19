@@ -32,8 +32,8 @@ Reason for every item: "R-27-b ruling (maintainer report 2026-11-19)"; only the 
 - [x] 1. `stickyNamespace` body (design.md §Interfaces); `just ui-check` for `stickyNamespace.test.ts` green.
 - [x] 2. `ClusterBanner`: button variant (`onChange`); `ClusterBanner.test.tsx` green.
 - [x] 3. `breadcrumbOf` without the cluster crumb, `CrumbLevel` without `"cluster"`, doc comments (`breadcrumb.ts`, `Breadcrumb.tsx`); `breadcrumb.test.ts`, `Breadcrumb.test.tsx` green.
-- [ ] 4. `App.tsx` wiring (design.md §App wiring 1-4); `App.stickyns.test.tsx`, `App.goto.test.tsx` green.
-- [ ] 5. Full `just ui-check` green (tsc + eslint + vitest), no other test touched.
+- [x] 4. `App.tsx` wiring (design.md §App wiring 1-4); `App.stickyns.test.tsx`, `App.goto.test.tsx` green.
+- [x] 5. Full `just ui-check` green (tsc + eslint + vitest), no other test touched. (1815/1815 after e0d297f, headless tick 5afa73cb)
 
 > Implementer note (2026-11-19, opencode/qwen4-max-preview): wiring 1-4 IS implemented;
 > `App.goto.test.tsx` fully green; 20/22 red tests fixed, 0 regressions (full vitest

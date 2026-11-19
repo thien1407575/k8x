@@ -10,3 +10,7 @@ Reviewer: Opus 2026-11-19 (G1, DECISIONS #46). Bugfix whose behaviour the mainta
 
 VERDICT: APPROVED
 Reviewed-Commit: 1e0117d
+
+## Maintainer mockup approval (2026-11-19)
+
+Mockup v7 approved: "duyệt v7 và #45". The integration merge hold for the mockup is lifted.
