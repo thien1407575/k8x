@@ -967,8 +967,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Which wire request a ticket holds (method + path shape + content type).
+/// `pub(crate)` since CS-22-3: `drain.rs` sends through the same capped sender.
 #[derive(Clone, Copy)]
-enum WireKind {
+pub(crate) enum WireKind {
     /// `DELETE <collection>/<name>`, `application/json`, DeleteOptions body.
     Delete,
     /// `PATCH <collection>/<name>/scale`, `application/merge-patch+json`.
@@ -981,6 +982,11 @@ enum WireKind {
     /// CS-22 cordon/uncordon: `PATCH /api/v1/nodes/<name>`,
     /// `application/merge-patch+json` (`spec.unschedulable`).
     PatchNode,
+    /// CS-22-3 drain: `POST <collection>/<name>/eviction`, `application/json`
+    /// (`policy/v1` Eviction body built by `drain.rs`; dry-run adds
+    /// `dryRun=All` to the query via `PostParams` — the body carries
+    /// `deleteOptions.dryRun` already).
+    Eviction,
 }
 
 /// The exact reviewed real (non-dry-run) request: wire shape + body bytes.
@@ -1260,16 +1266,18 @@ fn revision_is_current() -> K8xError {
 }
 
 /// One capped mutation response (frame loop identical to `discovery::fetch_capped`).
-struct MutationReply {
-    http: u16,
-    is_error: bool,
-    body: Vec<u8>,
+/// `pub(crate)` since CS-22-3: `drain.rs` interprets replies with its own
+/// static outcome map (the drain status map differs from `interpret_mutation`).
+pub(crate) struct MutationReply {
+    pub(crate) http: u16,
+    pub(crate) is_error: bool,
+    pub(crate) body: Vec<u8>,
     /// The body exceeded its cap (2xx: 4 MiB, 4xx/5xx: 64 KiB). Over-cap
     /// error bodies contribute nothing.
-    over: bool,
+    pub(crate) over: bool,
     /// The body read failed mid-stream (reported as an unreadable response,
     /// never as "too large").
-    failed: bool,
+    pub(crate) failed: bool,
 }
 
 /// Build and send ONE mutation request (dry-run or real) through
@@ -1279,8 +1287,11 @@ struct MutationReply {
 /// `Client::request`. `body` is the exact real request body; on a delete
 /// dry-run `dryRun: ["All"]` is added to the body (kube-core puts
 /// `DeleteParams` in the body, the query stays empty); on a PATCH dry-run
-/// `dryRun=All` is added to the query and the body is unchanged.
-async fn send_mutation(
+/// `dryRun=All` is added to the query and the body is unchanged. On an
+/// Eviction (CS-22-3) the dry-run flag goes into the query via `PostParams`
+/// and the caller's body already carries `deleteOptions.dryRun`.
+/// `pub(crate)` since CS-22-3: `drain.rs` sends through this same capped path.
+pub(crate) async fn send_mutation(
     client: &kube::Client,
     target: &ResourceRef,
     wire: WireKind,
@@ -1322,6 +1333,18 @@ async fn send_mutation(
                     .patch(&target.name, &params, &patch)
                     .map_err(build_err)?
             }
+        }
+        // CS-22-3: POST eviction. No fieldManager — the frozen dry-run wire
+        // query is exactly `dryRun=All` (tests/drain.rs). The dummy body is
+        // replaced by the exact Eviction JSON below.
+        WireKind::Eviction => {
+            let params = PostParams {
+                dry_run,
+                field_manager: None,
+            };
+            kube::core::Request::new(target.collection_path())
+                .create_subresource("eviction", &target.name, &params, Vec::new())
+                .map_err(build_err)?
         }
     };
     // kube-core 5.0.0 gates `Patch::Json` behind the optional `json-patch`
