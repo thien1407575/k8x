@@ -110,6 +110,58 @@ tr.err > td {
   height: 100%;
 }
 
+/* CS-26-6 (feature.md F4, ui-ux.md "Panels"): the auto-hide overlay. The
+   panel stays MOUNTED while collapsed (keep-mounted rule) and slides OVER
+   the content when peeked. Slide <= 120 ms, tokens only (C1), no !important:
+   the global reduced-motion block below stops the keyframe slide and strips
+   transform/opacity transitions, so the overlay appears instantly there. */
+.dock-overlay {
+  transform: translateX(0);
+  transition: transform 100ms ease-out, opacity 100ms ease-out;
+  animation: dock-slide-left 100ms ease-out;
+}
+
+.dock-overlay-bottom {
+  animation-name: dock-slide-bottom;
+}
+
+.dock-overlay-right {
+  animation-name: dock-slide-right;
+}
+
+@keyframes dock-slide-left {
+  from {
+    transform: translateX(-8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes dock-slide-bottom {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes dock-slide-right {
+  from {
+    transform: translateX(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
 /* cs-ui-q1: base layer so Tailwind utilities (select-text/select-none,
    outline-none + focus-visible:ring-*) still win over these defaults. */
 @layer base {
