@@ -260,11 +260,15 @@ pub async fn fetch_kind_schema(
         };
         // `entry.url` passed `is_valid_index_url` in `parse_index`: only a
         // server-relative `/openapi/v3/...?hash=<alnum>` — never an absolute
-        // URL or another host (T5).
+        // URL or another host (T5). The GET must be byte-exact: the URL
+        // already carries the validated query, and `CappedGet::List` would
+        // append another `?` (kube-core `Request::list` formats `"{path}?"`),
+        // corrupting the hash to `X?` (G2 M1). `Plain` keeps the 16 MiB body
+        // cap and the shared timeout; nothing is appended to the target.
         let doc = match fetch_capped(
             conn.client(),
             &entry.url,
-            CappedGet::List(&lp),
+            CappedGet::Plain,
             Some("application/json"),
             MAX_OPENAPI_DOC_BYTES,
         )
