@@ -20,6 +20,7 @@ Tests: `cargo nextest run -p k8x-kube --test mutation_cluster_scoped` (all non-e
 ## 28-2 — Zone B, ~30 min (app glue)
 Allowed: `crates/k8x-app/src/mutation.rs` — in `mutation_access` / `mutation_prepare` / `mutation_execute` branch on `namespace` None: `discovery_for` -> `ClusterScopeProof::verify` -> cluster functions; any failure maps to a static error (fail closed, no request). Namespaced behaviour byte-identical. Testable logic goes in k8x-kube (k8x-app has no test targets).
 Check: `just check`; `just gen-types` produces no diff.
+- [x] Implemented (93e44ef): access/prepare branch on `namespace` None via private `discovery_for` (object_view pattern) -> `ClusterScopeProof::verify` -> cluster functions; pure Delete-only boundary checks before any lock/network; execute unchanged (shared ticket store). Slice tests 15/15 + CS-12 `--test mutation` 27/27 green (file unmodified), `just check` EXIT 0 (1041/1041), `just gen-types` zero bindings diff (command `///` docs kept verbatim — tauri-specta embeds them), `BASE_REF=3654d02 just guard` OK — see evidence/EVD-cs-28-cluster-scoped-delete-3.txt. `just it` deferred to the e2e slice per dispatch.
 
 ## 28-3 — Zone C, ~60 min x2 (UI)
 Allowed: `ui/src/lib/mutation/mutation.ts`, `ui/src/components/mutation/ResourceActions.tsx`, `ui/src/components/mutation/MutationDialog.tsx`, the ObjectInspector / ResourceTable wiring files named in the approved `ui-ux.md`, new `*.test.tsx` by the implementer. Dialog tests are added by the planner after Q2 and the ui-ux gate.

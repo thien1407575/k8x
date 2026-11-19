@@ -1,0 +1,132 @@
+# EVD-cs-28-cluster-scoped-delete-3 — slice 28-2 (Zone B, app glue): gates green
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-28-cluster-scoped-delete
+# Base: 3654d02 (planner red tests + stubs) · HEAD: 93e44ef (slice 28-2 [green])
+# Env: CARGO_BUILD_JOBS=2. No cluster needed (fake API server; e2e SKIP-passes
+# without K8X_E2E=1).
+# Scope: ONLY `crates/k8x-app/src/mutation.rs` (tasks.md 28-2 "Allowed files"):
+# `resource_mutation_access` / `resource_mutation_prepare` branch on
+# `namespace` None -> private `discovery_for` (object_view pattern: cache get,
+# one fresh run on miss, insert on success only, no lock across the network)
+# -> `ClusterScopeProof::verify` -> `mutation_access_cluster_scoped` /
+# `prepare_cluster_scoped`. Pure cluster-path boundary checks (clusterId,
+# target.validate(), Delete-only) run before any lock/network; any failure is
+# a static IpcError with zero mutation requests (fail closed). `execute`
+# unchanged (shared ticket store, D2). Namespaced path byte-identical to
+# CS-12 (same validation, same call order). No new IPC commands, no wire
+# change, no new dependencies, no Zone A, no acceptance-test edit.
+# Design §7 EVD-cs-28-1/2/3 (dialog screenshots + e2e) are UI/e2e-slice
+# evidence, deferred until first demo (DECISIONS #32) — not this slice.
+#
+# ================================ SUMMARY ================================
+# Slice 28-2 DONE and green:
+#   - mutation_cluster_scoped: 15/15 PASS (unchanged from 28-1b; the glue
+#     wires the app commands to the already-tested k8x-kube cluster path).
+#   - CS-12 --test mutation: 27/27 PASS, file byte-identical to base.
+#   - just check: EXIT 0 (gen-types bindings.ts zero content diff; fmt clean;
+#     clippy -D warnings clean; nextest 1041/1041 passed (1 leaky =
+#     pre-existing marker); cargo-deny ok).
+#   - BASE_REF=3654d02 just guard: EXIT 0, zoneA=0, test-integrity OK
+#     (no findings; no manifest-dependency change — design.md lists NONE).
+# just it NOT run in this slice per dispatch (e2e Kiri runs in the separate
+# e2e slice / merge train). Integration debt unchanged:
+# e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole (calls k8x-kube
+# directly; unblocked since 28-1b).
+# =========================================================================
+
+---------------------------------------------------------------------------
+1) TDD note — red phase is the planner's commit 3654d02 (READ-ONLY tests)
+---------------------------------------------------------------------------
+# Same precedent as slices 28-1a/28-1b (EVD-1 §1, EVD-2 §1): the red
+# acceptance tests + stubs were committed by the planner at 3654d02; no
+# separate [red] commit is created by the implementer. Slice 28-2 adds no
+# new acceptance tests by design: k8x-app has NO test targets (autotests =
+# false, tauri#14580) and tasks.md pins "Testable logic goes in k8x-kube" —
+# all testable logic (proof, protected list, SSAR, prepare/execute) landed
+# and turned green in 28-1a/28-1b. The 28-2 check is `just check` +
+# `just gen-types` no diff (tasks.md). Before this slice the app commands
+# still refused `namespace: None` ("cluster-scoped objects are not
+# supported"); the k8x-kube cluster path existed but was unreachable from
+# the IPC surface. Baseline measured LIVE before the glue edit (HEAD e28cc2f):
+$ cargo nextest run -p k8x-kube --locked --test mutation_cluster_scoped --test mutation
+     Summary [   0.856s] 42 tests run: 42 passed, 0 skipped
+# (15 slice tests + 27 CS-12 tests; e2e SKIP-passes without K8X_E2E=1.)
+
+---------------------------------------------------------------------------
+2) [green] commit 93e44ef — slice tests 15/15 + CS-12 27/27 PASS
+---------------------------------------------------------------------------
+$ cargo nextest run -p k8x-kube --locked --test mutation_cluster_scoped
+     Summary [   0.504s] 15 tests run: 15 passed, 0 skipped
+$ cargo nextest run -p k8x-kube --locked --test mutation        # CS-12 regression
+     Summary [   0.537s] 27 tests run: 27 passed, 0 skipped
+$ git diff 3654d02 -- crates/k8x-kube/tests/mutation.rs Cargo.lock | wc -l
+0        # CS-12 acceptance tests unmodified; no dependency/lockfile change
+
+---------------------------------------------------------------------------
+3) just check — EXIT 0 (full workspace, all steps green)
+---------------------------------------------------------------------------
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-28\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check                       # clean
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.15s
+cargo nextest run --workspace --locked
+    Starting 1041 tests across 90 binaries
+     Summary [  19.813s] 1041 tests run: 1041 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+JUST_CHECK_EXIT=0
+# "(1 leaky)" is the pre-existing nextest leaky marker (same as EVD-1/2),
+# not a failure. All 15 mutation_cluster_scoped + 27 mutation tests PASS in
+# the workspace run (nextest run ID dc5f3534-eb94-4aa9-986c-e429abbe2577).
+#
+# bindings drift after gen-types:
+$ git diff ui/src/lib/bindings.ts | wc -l
+0        # zero content diff; the `M` flag in git status is the known
+         # LF/CRLF working-copy artifact (same quirk as EVD-1/2), restored
+         # with `git checkout -- ui/src/lib/bindings.ts`. Wire unchanged.
+# NOTE (frozen-docs compliance): tauri-specta embeds command `///` doc
+# comments into bindings.ts. An intermediate revision updated those docs
+# and produced a 24-line comment-only bindings diff — reverted: the three
+# commands' `///` docs are byte-identical to base, and the CS-28 contract is
+# documented in the module `//!` header + inline comments (neither
+# propagates to bindings). `just gen-types` now produces no diff, as
+# tasks.md 28-2 requires.
+
+---------------------------------------------------------------------------
+4) BASE_REF=3654d02 just guard — EXIT 0 (measured on committed HEAD 93e44ef)
+---------------------------------------------------------------------------
+$ BASE_REF=3654d02 just guard
+bash scripts/ci/zone-guard.sh 3654d02
+zone-guard: branch=ai/cc/cs-28-cluster-scoped-delete base=3654d02 changed=11 zoneA=0 zoneB=3
+  [B] crates/k8x-app/src/mutation.rs
+  [B] crates/k8x-kube/src/mutation.rs
+  [B] crates/k8x-kube/tests/mutation_cluster_scoped.rs
+bash scripts/ci/test-integrity.sh 3654d02
+test-integrity: OK
+GUARD_EXIT=0
+# zone-guard lists tests/mutation_cluster_scoped.rs as Zone B because of the
+# planner's format-only commit ca2c727 (EVD-1 B1 fix); test-integrity: OK —
+# no findings, no manifest-dependency change (design.md: new deps NONE).
+
+---------------------------------------------------------------------------
+5) Diff audit vs base (self-check)
+---------------------------------------------------------------------------
+$ git diff 3654d02...HEAD --name-only
+crates/k8x-app/src/mutation.rs                        <- this slice (Allowed)
+crates/k8x-kube/src/mutation.rs                       <- slices 28-1a/1b (Allowed)
+crates/k8x-kube/tests/mutation_cluster_scoped.rs      <- planner fmt-only ca2c727
+openspec/changes/cs-28-cluster-scoped-delete/...      <- planner/reviewer docs + tasks/evidence
+# No Zone A path touched; no acceptance-test edit by the implementer; no
+# bindings.ts / Cargo.lock / ui/ change; no new unsafe/unwrap/expect/panic
+# in production code (the only unwrap_or is the pre-existing Option default
+# in the access tracing line); frozen k8x-kube signatures unchanged; CS-12
+# namespaced call order byte-identical. New private helpers in k8x-app:
+# validate_cluster_scoped_request (pure boundary checks, Delete-only before
+# any lock/network) and discovery_for (cached discovery, object_view
+# pattern, fail closed).
+#
+# just it: NOT run (dispatch rule 5 — e2e Kiri in the separate e2e slice /
+# merge train). Manual UI verification of the wired commands is deferred to
+# slice 28-3 (UI) + the first demo (DECISIONS #32); no manual check was
+# needed for this slice's gates (all automated, all green).
