@@ -65,13 +65,12 @@ exit=1
 # Red baseline was 22 failed / 1793 passed → 20 fixed, 0 regressions (1793+20=1813).
 # The only 2 failures are the blocked assertions of §5.
 
-$ BASE_REF=42b2f0e just guard
+$ BASE_REF=42b2f0e just guard        # re-run AFTER the implementation commit aae96ab
 bash scripts/ci/zone-guard.sh 42b2f0e
-zone-guard: branch=ai/cc/cs-27-ns-sticky-breadcrumb base=42b2f0e changed=0 zoneA=0 zoneB=0
+zone-guard: branch=ai/cc/cs-27-ns-sticky-breadcrumb base=42b2f0e changed=7 zoneA=0 zoneB=0
 bash scripts/ci/test-integrity.sh 42b2f0e
 test-integrity: OK
 exit=0
-# (Run before the implementation commit; re-run after commit in the commit log.)
 # Rust lane not run (ui lane rule): no cargo / just check / gen-types / just it.
 
 ## 5. BLOCKED — 2 acceptance assertions conflict with the frozen design / Allowed files
