@@ -1,0 +1,156 @@
+# EVD-cs-28-cluster-scoped-delete-4 — slice 28-3 (Zone C, UI components): gates green
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-28-cluster-scoped-delete
+# Base: 3654d02 (planner red tests + stubs) · HEAD: e1c2d6b (slice 28-3 [green])
+# Lane: UI — verifier is `just ui-check` + `BASE_REF=3654d02 just guard`
+# (dispatch rule 5: NO cargo / just check / just gen-types / just it in this
+# lane; the change is still covered by just check in the merge train + CI).
+# Scope: ONLY the three components named in the dispatch + one new test file
+# (tasks.md 28-3 "Allowed files"):
+#   ui/src/lib/mutation/mutation.ts                 (helpers, design §4)
+#   ui/src/components/mutation/ResourceActions.tsx  (scope="cluster", §4.2)
+#   ui/src/components/mutation/MutationDialog.tsx   (variants A/B/C + Q3, §4.3)
+#   ui/src/components/mutation/MutationDialog.clusterScoped.test.tsx (NEW,
+#     implementer-written per tasks.md "new *.test.tsx by the implementer";
+#     design-review.md conditions: dialog tests added before 28-3 runs,
+#     test-only commits do not invalidate the G1 approval)
+# No bindings.ts / package.json / pnpm-lock.yaml change; no Rust change; no
+# new dependencies; no Zone A; no acceptance-test edit (CS-12 + planner red
+# tests byte-identical to base, verified below).
+# Design §7 EVD-cs-28-1/2 (dialog screenshots on the Kiri fixture) and
+# EVD-cs-28-3 (e2e output) are deferred until first demo (DECISIONS #32) —
+# they need the App wiring pass + a running window; not this slice.
+#
+# ================================ SUMMARY ================================
+# Slice 28-3 (component pass) DONE and green:
+#   - TDD: [red] d2b9585 (12 new dialog tests fail: 12 failed | 4 passed)
+#     -> [green] e1c2d6b (all 28 cluster-scoped UI tests pass).
+#   - Planner red tests at base (mutation.clusterScoped.test.ts +
+#     ResourceActions.clusterScoped.test.tsx): 8 failed | 4 passed before,
+#     12/12 pass after.
+#   - just ui-check: EXIT 0 (tsc --noEmit clean; eslint clean; vitest
+#     212 files / 1905 tests passed — includes all CS-12 mutation tests).
+#   - BASE_REF=3654d02 just guard: EXIT 0, zoneA=0, test-integrity OK.
+# Remaining in 28-3 (wiring pass, NOT in this dispatch): App.tsx must pass
+# scope="cluster" + open the dialog for cluster-scoped targets (inspector
+# header / table toolbar) and reset the pinned namespace on onDone (Q3).
+# App.tsx is a hot file (01-workflow §Slices) and is not named in this
+# dispatch ("28-3 mutation.ts/ResourceActions/MutationDialog cluster-scoped");
+# the dialog already exposes everything the wiring needs (cluster copy is
+# derived from target.namespace; optional pinnedNamespace prop; onDone).
+# =========================================================================
+
+---------------------------------------------------------------------------
+1) TDD — red baseline measured LIVE before implementing
+---------------------------------------------------------------------------
+# Planner red tests at HEAD cd68959 (stubs still in place):
+$ pnpm -C ui exec vitest run src/lib/mutation/mutation.clusterScoped.test.ts \
+    src/components/mutation/ResourceActions.clusterScoped.test.tsx
+ Test Files  2 failed (2)
+      Tests  8 failed | 4 passed (12)
+# New implementer dialog tests, committed as [red] d2b9585 BEFORE any
+# implementation edit (run at that commit, stubs still in place):
+$ pnpm -C ui exec vitest run src/components/mutation/MutationDialog.clusterScoped.test.tsx
+ Test Files  1 failed (1)
+      Tests  12 failed | 4 passed (16)
+# The 4 passes are regression guards that CS-12 behaviour already satisfies
+# (exact-word delete flow, generic error frame, no-notice cases); the 12
+# failures pin the NEW cluster behaviour (rows/copy, impact warnings,
+# Delete <Kind> labels, always-typed phrase, variant C, Terminating, Q3).
+
+---------------------------------------------------------------------------
+2) [green] commit e1c2d6b — 28/28 cluster-scoped UI tests PASS
+---------------------------------------------------------------------------
+$ pnpm -C ui exec vitest run src/lib/mutation/mutation.clusterScoped.test.ts \
+    src/components/mutation/ResourceActions.clusterScoped.test.tsx \
+    src/components/mutation/MutationDialog.clusterScoped.test.tsx
+ ✓ src/lib/mutation/mutation.clusterScoped.test.ts (12 tests)
+ ✓ src/components/mutation/ResourceActions.clusterScoped.test.tsx (4 tests)
+ ✓ src/components/mutation/MutationDialog.clusterScoped.test.tsx (16 tests)
+ Test Files  3 passed (3)
+      Tests  28 passed (28)
+
+---------------------------------------------------------------------------
+3) just ui-check — EXIT 0 (tsc + eslint + vitest, full UI suite)
+---------------------------------------------------------------------------
+$ just ui-check
+pnpm -C ui exec tsc --noEmit                  # clean, no output
+pnpm -C ui lint
+$ eslint .                                    # clean, no output
+pnpm -C ui test --run
+$ vitest --run
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-28/ui
+ Test Files  212 passed (212)
+      Tests  1905 passed (1905)
+   Duration  123.63s
+UI_CHECK_EXIT=0
+# All CS-12 mutation acceptance tests (mutation.test.ts,
+# MutationDialog.test.tsx, ResourceActions.test.tsx, AppWiring.test.tsx)
+# pass UNMODIFIED in this run — namespaced behaviour is byte-identical.
+
+---------------------------------------------------------------------------
+4) BASE_REF=3654d02 just guard — EXIT 0 (measured on committed HEAD e1c2d6b)
+---------------------------------------------------------------------------
+$ BASE_REF=3654d02 just guard
+bash scripts/ci/zone-guard.sh 3654d02
+zone-guard: branch=ai/cc/cs-28-cluster-scoped-delete base=3654d02 changed=16 zoneA=0 zoneB=3
+  [B] crates/k8x-app/src/mutation.rs
+  [B] crates/k8x-kube/src/mutation.rs
+  [B] crates/k8x-kube/tests/mutation_cluster_scoped.rs
+bash scripts/ci/test-integrity.sh 3654d02
+test-integrity: OK
+GUARD_EXIT=0
+# zoneB=3 are the previous slices' files (28-1a/1b/2); this slice adds only
+# ui/ paths (Zone C). No findings to fix.
+
+---------------------------------------------------------------------------
+5) Diff audit vs base (self-check, UI-lane rules)
+---------------------------------------------------------------------------
+$ git diff cd68959..HEAD --name-only          # this slice only
+ui/src/components/mutation/MutationDialog.clusterScoped.test.tsx   <- NEW test (Allowed)
+ui/src/components/mutation/MutationDialog.tsx                      <- Allowed
+ui/src/components/mutation/ResourceActions.tsx                     <- Allowed
+ui/src/lib/mutation/mutation.ts                                    <- Allowed
+$ git diff 3654d02 -- ui/src/lib/mutation/mutation.test.ts \
+    ui/src/components/mutation/MutationDialog.test.tsx \
+    ui/src/components/mutation/ResourceActions.test.tsx \
+    ui/src/components/mutation/AppWiring.test.tsx \
+    ui/src/lib/mutation/mutation.clusterScoped.test.ts \
+    ui/src/components/mutation/ResourceActions.clusterScoped.test.tsx | wc -l
+0        # CS-12 + planner acceptance tests byte-identical to base
+$ git diff 3654d02 -- ui/src/lib/bindings.ts ui/package.json ui/pnpm-lock.yaml | wc -l
+0        # no wire / dependency change (design.md: wire NONE, deps NONE)
+# No path outside ui/ + openspec/changes/cs-28-cluster-scoped-delete/ in this
+# slice; no unwrap/expect/panic-style production shortcuts (TS: no non-null
+# assertions on untrusted data; errors matched on the static backend token
+# "protected system object" only — never on cluster-provided text); no
+# dangerouslySetInnerHTML; all cluster strings render as text nodes.
+
+---------------------------------------------------------------------------
+6) Implementation notes (contract decisions inside the frozen spec)
+---------------------------------------------------------------------------
+# - cluster scope in the dialog is derived from target.namespace null/"" —
+#   no new prop needed for scope (design §4 gives ResourceActions the scope
+#   prop; the dialog adapts copy). The backend still PROVES scope from
+#   discovery before any dry-run (28-1b/28-2); the UI claim alone never
+#   reaches the wire as anything but the same ResourceRef.
+# - Cluster delete ALWAYS requires typing `delete`, even with
+#   typedDeleteConfirm=false: DECISIONS #40's skip option is scoped to
+#   namespaced delete ("mọi resource có namespace"); ui-ux §2–3 state the
+#   phrase unconditionally (Q2 ruling). Fail-safe direction only.
+# - Variant C triggers on the backend's STATIC protected refusal
+#   (IpcError::Invalid, message token "protected system object" from
+#   ClusterScopeProof::verify, D4). Other errors keep the CS-12 error frame
+#   with Review again (pinned by a regression test in the new file).
+# - Q3 notice: optional pinnedNamespace prop (default null). When the
+#   deleted Namespace equals the pin (not ""/"*"), the done state shows
+#   `Namespace <name> was deleted. Showing all namespaces.` with a Dismiss
+#   button; onDone still fires so the App wiring pass can reset the pin to
+#   All namespaces. The breadcrumb-bar placement in mockup.html belongs to
+#   that App pass (App.tsx is a hot file, outside this dispatch).
+# - Impact copy is ui-ux.md §3 verbatim (the mockup's "volume claims" vs
+#   ui-ux "volumes claims": ui-ux.md is the frozen copy source, design §4.3
+#   points at it).
+# - just it: NOT run (UI lane, dispatch rule 5; e2e Kiri is slice 28-4).
+#   Manual UI verification (screenshots EVD-cs-28-1/2) deferred to the
+#   wiring pass + first demo per design §7 / DECISIONS #32 — no manual
+#   check was needed for this slice's gates (all automated, all green).
