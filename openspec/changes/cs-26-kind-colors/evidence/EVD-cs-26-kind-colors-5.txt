@@ -78,3 +78,11 @@ bash scripts/ci/test-integrity.sh 1781a24
 test-integrity: OK
 exit=0 — no findings. zones.toml untouched; no acceptance test modified; no new
 dependency, no unsafe / eslint-disable / .skip / unwrap / expect / panic added.
+
+# Addendum (post-commit, same pattern as EVD-4 / commit 98a8bd3):
+$ BASE_REF=1781a24 just guard   (after commits d75d5d6 [green] + c6ef99b [docs])
+bash scripts/ci/zone-guard.sh 1781a24
+zone-guard: branch=ai/cc/cs-26-kind-colors base=1781a24 changed=12 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1781a24
+test-integrity: OK
+exit=0 — changed=12 includes the 26-4 commits after base 1781a24; zoneA=0, no findings.
