@@ -34,7 +34,7 @@
  * focuses the last chip (Q23); Esc on a chip returns focus to the terminal.
  * Neither chips nor links ever write to the PTY.
  */
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Terminal, type IDecoration, type ILink, type IMarker, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -227,6 +227,18 @@ export function TerminalView({
   /** Chip button nodes by chip id — `focusChipToken` focuses the last one. */
   const chipButtonsRef = useRef(new Map<number, HTMLButtonElement>());
   const lastFocusTokenRef = useRef<number | undefined>(focusChipToken);
+  // CS-30: stable chip callbacks — ChipDecoration is memoized, so fresh
+  // closures per render would re-render every chip portal on each `detect`.
+  const handleChipNavigate = useCallback((target: ChipTarget) => {
+    chipPropsRef.current.onNavigate?.(target);
+  }, []);
+  const handleChipEscape = useCallback(() => {
+    termRef.current?.focus();
+  }, []);
+  const registerChipButton = useCallback((id: number, el: HTMLButtonElement | null) => {
+    if (el === null) chipButtonsRef.current.delete(id);
+    else chipButtonsRef.current.set(id, el);
+  }, []);
   /** Reopen bumps this token: cleanup closes the old shell, a new one opens. */
   const [reopenToken, setReopenToken] = useState(0);
   // CS-10b: an exec target in `activity.target` ⇒ a pod shell, not a local
@@ -686,12 +698,9 @@ export function TerminalView({
             chip={entry.chip}
             intentLabel={entry.intentLabel}
             container={entry.element}
-            onNavigate={(target) => chipPropsRef.current.onNavigate?.(target)}
-            onEscape={() => termRef.current?.focus()}
-            registerButton={(id, el) => {
-              if (el === null) chipButtonsRef.current.delete(id);
-              else chipButtonsRef.current.set(id, el);
-            }}
+            onNavigate={handleChipNavigate}
+            onEscape={handleChipEscape}
+            registerButton={registerChipButton}
           />
         ),
       )}
