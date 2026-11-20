@@ -301,9 +301,17 @@ impl WindowManager {
     /// [`WindowError::UnknownWindow`], [`WindowError::NotBound`] (nothing
     /// allocated), [`WindowError::TooManyWindows`] at the cap.
     pub fn plan_popout(&mut self, source: &str) -> Result<String, WindowError> {
-        // STUB (red) - CS-31 31-2: the implementer replaces this body.
-        let _ = source;
-        Err(WindowError::NotBound)
+        // Fail before allocating: an unknown or unbound source changes nothing.
+        let idx = self.index_of(source).ok_or(WindowError::UnknownWindow)?;
+        let cluster = self.windows[idx].cluster.clone().ok_or(WindowError::NotBound)?;
+        let label = self.allocate()?;
+        // `allocate` just pushed the new entry: it is the last one. The intent
+        // is one-shot; the new webview reads it via `take_intent` and then runs
+        // the normal `cluster_connect` flow (no direct bind here).
+        if let Some(entry) = self.windows.last_mut() {
+            entry.intent = Some(cluster);
+        }
+        Ok(label)
     }
 
     /// Take (and clear) the one-shot intent of `window`. `None` for an
@@ -580,9 +588,20 @@ pub fn window_title(context: &str) -> String {
 /// → the plain app name.
 #[must_use]
 pub fn popout_title(activity: &str, cluster: &str) -> String {
-    // STUB (red) - CS-31 31-2: the implementer replaces this body.
-    let _ = (activity, cluster);
-    TITLE_APP.to_owned()
+    let activity: String = activity.chars().filter(|c| !is_unsafe_title_char(*c)).collect();
+    let cluster: String = cluster.chars().filter(|c| !is_unsafe_title_char(*c)).collect();
+    let title = match (activity.is_empty(), cluster.is_empty()) {
+        (true, true) => return TITLE_APP.to_owned(),
+        (true, false) => cluster,
+        (false, true) => activity,
+        (false, false) => format!("{activity}{TITLE_SEPARATOR}{cluster}"),
+    };
+    if title.chars().count() <= MAX_WINDOW_TITLE_CHARS {
+        return title;
+    }
+    let mut cut: String = title.chars().take(MAX_WINDOW_TITLE_CHARS - 1).collect();
+    cut.push(TITLE_ELLIPSIS);
+    cut
 }
 
 /// Control chars, bidi marks/embeddings/overrides/isolates, line and

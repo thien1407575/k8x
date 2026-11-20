@@ -117,7 +117,14 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             settings::config_set,
             settings::config_reset,
             window::window_open,
-            window::window_take_intent
+            window::window_take_intent,
+            layout::layout_get,
+            layout::layout_save,
+            layout::layout_reload,
+            layout::layout_reset,
+            layout::layout_pop_out,
+            layout::layout_redock,
+            layout::layout_take_seed
         ])
         .events(collect_events![
             AppReady,
