@@ -46,6 +46,11 @@
  * Namespace reports `Terminating`; deleting the window's pinned namespace
  * (`pinnedNamespace`, CS-27/Q3) shows the dismissible one-line notice —
  * `onDone` still fires so App can reset the pin to All namespaces.
+ *
+ * CS-22-4 additive: the `ops` prop reuses this shell for Confirm-only
+ * undo/cordon/uncordon (cs-22-workload-ops ui-ux §3/§4) — frozen heading /
+ * summary / blast / done texts, prepare once on mount, Cancel disabled while
+ * executing. Absent ⇒ the CS-12 contract below is unchanged.
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type {
@@ -72,12 +77,32 @@ import { ALL_NAMESPACES } from "../../lib/shell/activity";
 import { errorText } from "../inspector/InspectorView";
 import Icon from "../icons/Icon";
 
+/**
+ * CS-22-4 additive shell reuse (cs-22-workload-ops ui-ux §3/§4, tasks 22-4
+ * allowlist): a Confirm-only undo / cordon / uncordon flow. When set, `kind`
+ * is not needed and every kind-derived text/action is replaced by these
+ * values; the phase machine, testids, dry-run line, focus and error handling
+ * are the CS-12 ones. Absent ⇒ the CS-12 behaviour is unchanged.
+ */
+export type MutationDialogOps = {
+  /** `undo { revision }` | `cordon` | `uncordon` — prepared once on mount. */
+  action: MutationAction;
+  heading: string;
+  /** Replaces `planSummary(plan, contextName)` (frozen ui-ux sentence). */
+  summary: string;
+  /** Replaces `blastRadius(plan)` (frozen ui-ux lines). */
+  blast: string[];
+  /** Replaces `doneText(done)` (frozen ui-ux sentence). */
+  done: string;
+};
+
 export type MutationDialogProps = {
   clusterId: string;
   /** Kube context name of the window (shown as text). */
   contextName: string;
   target: ResourceRef;
-  kind: MutationKind;
+  /** Required unless `ops` is set (CS-22 flows carry their own action). */
+  kind?: MutationKind;
   /** Delete needs the typed word `delete` (default true). Never affects force
    * delete. CS-28: cluster-scoped delete ALWAYS needs the phrase — this
    * namespaced-only skip option never unlocks it (DECISIONS #40, Q2). */
@@ -87,6 +112,8 @@ export type MutationDialogProps = {
    * "Showing all namespaces" notice; App resets the pin via `onDone`.
    * `null`/absent or `ALL_NAMESPACES` ⇒ no notice. Default null. */
   pinnedNamespace?: string | null;
+  /** CS-22 additive: Confirm-only undo/cordon/uncordon shell (see type). */
+  ops?: MutationDialogOps;
   prepare?: typeof prepareMutation;
   execute?: typeof executeMutation;
   onClose: () => void;
@@ -122,6 +149,12 @@ function confirmLabel(action: MutationAction): string {
       return action.replicas === 0 ? "Scale to 0" : "Scale";
     case "restart":
       return "Restart";
+    case "undo":
+      return "Undo";
+    case "cordon":
+      return "Cordon";
+    case "uncordon":
+      return "Uncordon";
   }
 }
 
@@ -135,6 +168,12 @@ function executingLabel(action: MutationAction): string {
       return "Scaling…";
     case "restart":
       return "Restarting…";
+    case "undo":
+      return "Undoing…";
+    case "cordon":
+      return "Cordoning…";
+    case "uncordon":
+      return "Uncordoning…";
   }
 }
 
@@ -176,12 +215,13 @@ export default function MutationDialog({
   kind,
   typedDeleteConfirm = true,
   pinnedNamespace = null,
+  ops,
   prepare = prepareMutation,
   execute = executeMutation,
   onClose,
   onDone,
 }: MutationDialogProps): ReactElement {
-  const [phase, setPhase] = useState<Phase>(kind === "scale" ? "input" : "preparing");
+  const [phase, setPhase] = useState<Phase>(ops === undefined && kind === "scale" ? "input" : "preparing");
   const [plan, setPlan] = useState<MutationPlan | null>(null);
   const [done, setDone] = useState<MutationDone | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -202,7 +242,8 @@ export default function MutationDialog({
   const startedRef = useRef(false);
   const executingRef = useRef(false);
   const lastActionRef = useRef<MutationAction>(
-    kind === "scale" ? { type: "scale", replicas: 0 } : kind === "restart" ? { type: "restart" } : { type: "delete" },
+    ops?.action ??
+      (kind === "scale" ? { type: "scale", replicas: 0 } : kind === "restart" ? { type: "restart" } : { type: "delete" }),
   );
 
   const offerForce = kind === "delete" && supportsForceDelete(target);
@@ -210,7 +251,9 @@ export default function MutationDialog({
 
   // CS-28: cluster scope = the target carries no namespace (the backend
   // PROVES it from discovery before any dry-run; the dialog adapts copy).
-  const clusterScope = target.namespace === null || target.namespace === "";
+  // CS-28 cluster-scope copy applies to the CS-12 delete flow only; the
+  // CS-22 `ops` shell (cordon/uncordon on a node) keeps its frozen texts.
+  const clusterScope = ops === undefined && (target.namespace === null || target.namespace === "");
   const impact = clusterScope ? clusterImpact(target) : null;
   const protectedRefusal = phase === "error" && isProtectedRefusal(error);
 
@@ -218,13 +261,15 @@ export default function MutationDialog({
   // action being (re-)prepared — so the phrase field keeps the right label
   // while a force toggle re-prepares (ui-ux §2.5b).
   const pendingAction: MutationAction =
-    kind === "delete"
-      ? force
-        ? { type: "forceDelete" }
-        : { type: "delete" }
-      : kind === "restart"
-        ? { type: "restart" }
-        : { type: "scale", replicas: replicasValue ?? 0 };
+    ops !== undefined
+      ? ops.action
+      : kind === "delete"
+        ? force
+          ? { type: "forceDelete" }
+          : { type: "delete" }
+        : kind === "restart"
+          ? { type: "restart" }
+          : { type: "scale", replicas: replicasValue ?? 0 };
   const showPlan = plan !== null && phase !== "input" && phase !== "error";
   const action: MutationAction = showPlan && plan !== null ? plan.action : pendingAction;
   // CS-28: cluster delete ALWAYS needs the typed word `delete` — the
@@ -264,7 +309,14 @@ export default function MutationDialog({
   useEffect(() => {
     mountedRef.current = true;
     returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (kind === "scale") {
+    if (ops !== undefined) {
+      // CS-22 Confirm-only flow: prepare the frozen ops action ONCE.
+      containerRef.current?.focus();
+      if (!startedRef.current) {
+        startedRef.current = true;
+        runPrepare(ops.action);
+      }
+    } else if (kind === "scale") {
       replicasRef.current?.focus();
     } else {
       containerRef.current?.focus();
@@ -367,25 +419,28 @@ export default function MutationDialog({
 
   // CS-28 ui-ux §2/§4: cluster title names kind + name once the plan is
   // ready; variant C (backend protected refusal) says "Cannot delete".
-  const heading = clusterScope
-    ? protectedRefusal
-      ? `Cannot delete ${target.name}`
-      : showPlan && plan !== null
-        ? `Delete ${plan.kind} ${plan.name}?`
-        : "Delete Resource"
-    : kind === "scale"
-      ? "Scale Workload"
-      : kind === "restart"
-        ? "Restart Workload"
-        : offerForce
-          ? "Delete Pod"
-          : "Delete Resource";
+  const heading =
+    ops !== undefined
+      ? ops.heading
+      : clusterScope
+        ? protectedRefusal
+          ? `Cannot delete ${target.name}`
+          : showPlan && plan !== null
+            ? `Delete ${plan.kind} ${plan.name}?`
+            : "Delete Resource"
+        : kind === "scale"
+          ? "Scale Workload"
+          : kind === "restart"
+            ? "Restart Workload"
+            : offerForce
+              ? "Delete Pod"
+              : "Delete Resource";
   const showPhraseField = phrase !== null && (phase === "preparing" || phase === "ready" || phase === "executing");
   const showConfirm = phase === "preparing" || phase === "ready" || phase === "executing";
   const showForce = offerForce && (phase === "preparing" || phase === "ready" || phase === "executing");
   const mismatch = phase === "ready" && phrase !== null && typed !== "" && typed !== phrase;
   const replicasInvalid = replicasText !== "" && replicasValue === null;
-  const blast = showPlan && plan !== null ? blastRadius(plan) : [];
+  const blast = showPlan && plan !== null ? (ops !== undefined ? ops.blast : blastRadius(plan)) : [];
   // CS-28 ui-ux §3: high-impact kinds label the button `Delete <Kind>`
   // (`Delete CRD` for CustomResourceDefinition); ordinary kinds keep `Delete`.
   const clusterConfirmLabel =
@@ -490,7 +545,7 @@ export default function MutationDialog({
                 data-testid="mutation-summary"
                 className="break-words font-medium text-fg [overflow-wrap:anywhere]"
               >
-                {planSummary(plan, contextName)}
+                {ops !== undefined ? ops.summary : planSummary(plan, contextName)}
               </p>
             )}
             {clusterScope && impact !== null && (
@@ -593,7 +648,7 @@ export default function MutationDialog({
         {phase === "done" && done !== null && (
           <>
             <p data-testid="mutation-status" role="status" className="font-medium text-ok">
-              {statusText}
+              {ops !== undefined ? ops.done : statusText}
             </p>
             {q3Notice && (
               <div
@@ -617,7 +672,14 @@ export default function MutationDialog({
 
         <div className="flex items-center justify-end gap-2">
           {(phase === "input" || phase === "preparing" || phase === "ready" || phase === "executing") && (
-            <button ref={cancelRef} type="button" data-testid="mutation-cancel" onClick={onClose} className={NEUTRAL_BUTTON}>
+            <button
+              ref={cancelRef}
+              type="button"
+              data-testid="mutation-cancel"
+              onClick={onClose}
+              disabled={ops !== undefined && phase === "executing"}
+              className={NEUTRAL_BUTTON}
+            >
               Cancel
             </button>
           )}

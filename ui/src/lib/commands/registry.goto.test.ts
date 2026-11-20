@@ -45,6 +45,10 @@ describe("catalog after CS-16b", () => {
       "resource.restart", // evolved by cs-12 (planner edit): resource.restart
       "workbench.openSettings", // evolved by cs-07 (planner edit): workbench.openSettings
       "workbench.newWindow", // evolved by cs-23 (23-4f): workbench.newWindow
+      "resource.rolloutUndo", // evolved by cs-22 (planner edit, IA-22-4-f): workload ops are never agent-reachable (D12)
+      "resource.cordon",
+      "resource.uncordon",
+      "resource.drain",
     ]);
     for (const c of COMMANDS) {
       for (const k of ["clusterId", "cluster", "context", "kubeconfig"]) {

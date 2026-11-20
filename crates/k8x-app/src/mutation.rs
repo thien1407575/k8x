@@ -113,7 +113,13 @@ pub async fn resource_mutation_prepare(
     // CS-28 D2/D8: the CS-12 `request.validate()` (namespace required) owns
     // the namespaced path only; the cluster path gets the same pure checks
     // minus the namespace requirement, Delete-only, before any lock/network.
-    if request.target.namespace.is_none() {
+    // Merge CS-22 x CS-28 (G2 M1): only a namespace-less DELETE takes the
+    // cluster path; CS-22 cordon/uncordon (namespace-less by design, D2) and
+    // every other action stay on `request.validate()`, which fails closed on
+    // a missing namespace for anything but the cordon family on v1/nodes.
+    let cluster_delete =
+        request.target.namespace.is_none() && matches!(request.action, MutationAction::Delete);
+    if cluster_delete {
         validate_cluster_scoped_request(&request)?;
     } else {
         request.validate().map_err(IpcError::from)?;
@@ -128,7 +134,7 @@ pub async fn resource_mutation_prepare(
         window_label: window_label.clone(),
         cluster_id: cluster_id.clone(),
     };
-    let plan = if request.target.namespace.is_none() {
+    let plan = if cluster_delete {
         // CS-28 D1/D2: discovery → scope proof → cluster-scoped prepare.
         // Any failure is a static error with zero mutation requests; the
         // proof is the only way in (protected objects refused, D4).
@@ -345,5 +351,8 @@ fn action_label(action: MutationAction) -> &'static str {
         MutationAction::ForceDelete => "forceDelete",
         MutationAction::Scale { .. } => "scale",
         MutationAction::Restart => "restart",
+        MutationAction::Undo { .. } => "undo",
+        MutationAction::Cordon => "cordon",
+        MutationAction::Uncordon => "uncordon",
     }
 }

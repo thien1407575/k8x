@@ -91,6 +91,11 @@ pub struct AppState {
     /// held across an await). Window reload/destroy ⇒ `close_window`;
     /// disconnect / reconnect-replace ⇒ `close_cluster`.
     pub mutations: Arc<k8x_kube::mutation::MutationSession>,
+    /// Node drain tickets + running drains (CS-22-3). Eager and cheap: the
+    /// session owns caps, TTL and window/cluster ownership internally (std
+    /// lock, never held across an await). Window reload/destroy ⇒
+    /// `close_window`; disconnect / reconnect-replace ⇒ `close_cluster`.
+    pub drains: Arc<k8x_kube::drain::DrainSession>,
     /// Settings store (CS-07-1). `Default` does no I/O: the per-user
     /// directory is resolved lazily inside the first settings command's
     /// blocking task (security review N2 — `settings_dir()` canonicalizes
@@ -121,6 +126,7 @@ impl Default for AppState {
             port_forwards: Arc::new(k8x_kube::port_forward_session::PortForwardManager::new()),
             manifests: Arc::new(k8x_kube::manifest::ManifestSession::new()),
             mutations: Arc::new(k8x_kube::mutation::MutationSession::new()),
+            drains: Arc::new(k8x_kube::drain::DrainSession::new()),
             settings: crate::settings::SettingsState::default(),
             windows: std::sync::Mutex::new(k8x_core::window::WindowManager::new(
                 k8x_core::window::MAX_WINDOWS,
