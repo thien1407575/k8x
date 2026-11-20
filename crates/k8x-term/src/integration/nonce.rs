@@ -1,10 +1,10 @@
-//! Session nonce generation (CS-30 30-2a, G1 M3).
+//! Session nonce generation (CS-30 30-2a/30-2b, G1 M3).
 //!
 //! At least 128 bits from an injectable [`RandomSource`], unbiased encoding
 //! (hex or base32: power-of-two alphabets, no modulo bias), fresh per session.
 //! Any source failure fails closed: no nonce, so no integration and no chips.
-//! No external RNG crate here (Q2 is maintainer-pending): [`OsRandom`] keeps
-//! failing closed until 30-2b wires the approved OS source.
+//! [`OsRandom`] draws from the OS CSPRNG via `getrandom` (Q2 approved by the
+//! maintainer 2026-11-20, tasks.md); the dependency adds no new lockfile crate.
 
 use std::fmt;
 
@@ -32,14 +32,18 @@ pub trait RandomSource {
     fn fill(&mut self, buf: &mut [u8]) -> Result<(), RandomError>;
 }
 
-/// The OS CSPRNG (placeholder: always fails closed until Q2 is ruled).
+/// The OS CSPRNG (`getrandom`, Q2 approved 2026-11-20). Any failure fails
+/// closed: no nonce, so no integration and no chips.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OsRandom;
 
 impl RandomSource for OsRandom {
     fn fill(&mut self, buf: &mut [u8]) -> Result<(), RandomError> {
-        let _ = buf;
-        Err(RandomError) // placeholder
+        // All-or-nothing OS draw (BCryptGenRandom on Windows, getrandom(2)/
+        // arc4random on Unix). On error the buffer contents are unspecified
+        // and never used; the static RandomError carries no OS error content
+        // (D3/M3: no nonce, path or system detail in errors).
+        getrandom::fill(buf).map_err(|_| RandomError)
     }
 }
 
