@@ -26,8 +26,10 @@ use k8x_kube::kubeconfig::overlay::{
 pub use kube::config::{Kubeconfig, KubeconfigError};
 use portable_pty::{Child, ChildKiller, MasterPty, PtySize as RawPtySize, native_pty_system};
 
-use crate::integration::dir::ScriptStore;
+use crate::integration::dir::{ScriptDir, ScriptStore};
 use crate::integration::nonce::{OsRandom, RandomError, RandomSource, generate_nonce};
+use crate::integration::pump::{DetectionPump, PumpItem};
+use crate::integration::{Injection, ShellKind, build_injection, shell_kind};
 use crate::osc::NonceError;
 use crate::pin::{NotAppliedReason, PinMonitor, PinStatus};
 use crate::shell::{PtySize, ShellCommand, base_command, build_command, is_wsl_program};
@@ -128,10 +130,14 @@ impl DetectOptions {
     /// Accept a caller-supplied nonce (`[A-Za-z0-9]{16,64}`).
     ///
     /// # Errors
-    /// [`NonceError`] when it is not valid. FROZEN STUB: always rejects.
+    /// [`NonceError`] when it is not valid.
     pub fn from_validated(nonce: &str) -> Result<Self, NonceError> {
-        let _ = nonce;
-        Err(NonceError) // placeholder
+        if !crate::osc::valid_nonce(nonce) {
+            return Err(NonceError);
+        }
+        Ok(Self {
+            nonce: nonce.to_owned(),
+        })
     }
 
     /// The nonce, crate-private (G1 M2: never public, never serialized).
@@ -222,6 +228,9 @@ struct Session {
     stopped: AtomicBool,
     pin: Mutex<PinStatus>,
     overlay: Mutex<Option<OverlayFile>>,
+    /// CS-30: the session's private script dir; removed on exit (after the
+    /// overlay, before `Exit`) and on an aborted open.
+    script_dir: Mutex<Option<ScriptDir>>,
     exit_done: Mutex<bool>,
     exit_cv: Condvar,
     stop_mutex: Mutex<()>,
@@ -264,8 +273,10 @@ impl SessionManager {
     }
 
     /// CS-30 `open` + integration for local shells + detector on the reader
-    /// thread + output split at `C` (design §3.3, D7, D8, D10). FROZEN STUB:
-    /// placeholder delegates to [`SessionManager::open`] (no detection).
+    /// thread + output split at `C` (design §3.3, D7, D8, D10). The nonce is
+    /// re-validated here (G1 M2, defence in depth); integration itself is
+    /// best-effort and fail-closed (unsupported shell / WSL / conflicting user
+    /// args / store failure ⇒ plain session, no chips).
     ///
     /// # Errors
     /// As [`SessionManager::open`]; a nonce that fails re-validation is
@@ -277,13 +288,16 @@ impl SessionManager {
         detect: DetectOptions,
         sink: EventSink,
     ) -> Result<OpenedSession, K8xError> {
-        let _ = (detect.nonce(), &self.scripts);
-        self.open(kc, spec, sink)
+        if !crate::osc::valid_nonce(detect.nonce()) {
+            return Err(K8xError::config("<terminal>", "invalid detection nonce"));
+        }
+        let (opened, _state) = self.open_inner(kc, spec, Some(&detect), sink)?;
+        Ok(opened)
     }
 
     /// CS-30 fail-closed entry (G1 M3): draw a nonce from `rng`; on RNG failure
     /// open a PLAIN session (no integration, no detector) and report
-    /// [`DetectionState::Unavailable`]. FROZEN STUB (placeholder: plain open).
+    /// [`DetectionState::Unavailable`].
     ///
     /// # Errors
     /// As [`SessionManager::open`].
@@ -294,8 +308,8 @@ impl SessionManager {
         rng: &mut dyn RandomSource,
         sink: EventSink,
     ) -> Result<(OpenedSession, DetectionState), K8xError> {
-        let _ = rng;
-        Ok((self.open(kc, spec, sink)?, DetectionState::Unavailable))
+        let detect = DetectOptions::from_source(rng).ok();
+        self.open_inner(kc, spec, detect.as_ref(), sink)
     }
 
     /// Open one session (design.md §3.2 steps 1–5).
@@ -303,6 +317,19 @@ impl SessionManager {
     /// # Errors
     /// Validation / overlay / spawn errors; never contain overlay content.
     pub fn open(&self, kc: &Kubeconfig, spec: OpenSpec, sink: EventSink) -> Result<OpenedSession, K8xError> {
+        let (opened, _state) = self.open_inner(kc, spec, None, sink)?;
+        Ok(opened)
+    }
+
+    /// Shared open path: `detect = Some` tries shell integration + the
+    /// detection pump (fail closed to a plain session on any refusal).
+    fn open_inner(
+        &self,
+        kc: &Kubeconfig,
+        spec: OpenSpec,
+        detect: Option<&DetectOptions>,
+        sink: EventSink,
+    ) -> Result<(OpenedSession, DetectionState), K8xError> {
         // Step 2: validate + build the overlay struct (no spawn on failure).
         let overlay = build_overlay(kc, &spec.context, spec.namespace.as_deref())?;
         let wsl = is_wsl_program(&spec.shell.program);
@@ -347,17 +374,40 @@ impl SessionManager {
             (Some(file), Some(env))
         };
 
-        // Step 4: spawn the pty (clean up the overlay on failure).
-        let (child, master, reader, writer) =
-            match spawn_pty(&spec.shell, spec.size, kubeconfig_env.as_deref()) {
-                Ok(parts) => parts,
-                Err(err) => {
-                    if let Some(file) = overlay_file {
-                        let _ = file.remove();
-                    }
-                    return Err(err);
+        // CS-30 (D8): try shell integration AFTER the overlay exists and
+        // BEFORE the spawn. Any refusal is silent: plain session, no chips.
+        let integration = match detect {
+            Some(detect) => self.try_integration(&spec, &session_id, detect.nonce()),
+            None => None,
+        };
+        let detection = if integration.is_some() {
+            DetectionState::Active
+        } else {
+            DetectionState::Unavailable
+        };
+
+        // Step 4: spawn the pty (clean up the overlay + script dir on failure).
+        let (child, master, reader, writer) = match spawn_pty(
+            &spec.shell,
+            spec.size,
+            kubeconfig_env.as_deref(),
+            integration.as_ref().map(|(_, inj, _)| inj),
+        ) {
+            Ok(parts) => parts,
+            Err(err) => {
+                if let Some(file) = overlay_file {
+                    let _ = file.remove();
                 }
-            };
+                if let Some((dir, _, _)) = integration {
+                    let _ = dir.remove();
+                }
+                return Err(err);
+            }
+        };
+        let (script_dir, pump) = match integration {
+            Some((dir, _inj, pump)) => (Some(dir), Some(pump)),
+            None => (None, None),
+        };
 
         let initial_pin = if wsl {
             PinStatus::NotApplied {
@@ -382,6 +432,7 @@ impl SessionManager {
             stopped: AtomicBool::new(false),
             pin: Mutex::new(initial_pin.clone()),
             overlay: Mutex::new(overlay_file),
+            script_dir: Mutex::new(script_dir),
             exit_done: Mutex::new(false),
             exit_cv: Condvar::new(),
             stop_mutex: Mutex::new(()),
@@ -408,7 +459,7 @@ impl SessionManager {
             let session = Arc::clone(&session);
             let sink = Arc::clone(&sink);
             std::thread::Builder::new().spawn(move || {
-                reader_loop(reader, &session, &sink);
+                reader_loop(reader, &session, &sink, pump);
                 let _ = done_tx.send(());
             })
         };
@@ -447,10 +498,51 @@ impl SessionManager {
             return Err(abort(self));
         }
 
-        Ok(OpenedSession {
-            session_id,
-            pin: initial_pin,
-        })
+        Ok((
+            OpenedSession {
+                session_id,
+                pin: initial_pin,
+            },
+            detection,
+        ))
+    }
+
+    /// CS-30 (D8): build the integration for one session, or `None` (silent,
+    /// fail closed): no script store, WSL launcher, unsupported shell,
+    /// conflicting user args, or any write/validation failure. On failure the
+    /// partially created session dir is removed again.
+    fn try_integration(
+        &self,
+        spec: &OpenSpec,
+        session_id: &str,
+        nonce: &str,
+    ) -> Option<(ScriptDir, Injection, DetectionPump)> {
+        let scripts = self.scripts.as_ref()?;
+        if is_wsl_program(&spec.shell.program) {
+            return None;
+        }
+        let kind = shell_kind(&spec.shell.program)?;
+        let dir = scripts.create_dir(session_id).ok()?;
+        let user_zdotdir = if kind == ShellKind::Zsh {
+            std::env::var_os("ZDOTDIR")
+        } else {
+            None
+        };
+        let injection = match build_injection(kind, &spec.shell.args, user_zdotdir.as_deref(), &dir, nonce) {
+            Ok(injection) => injection,
+            Err(_) => {
+                let _ = dir.remove();
+                return None;
+            }
+        };
+        let pump = match DetectionPump::new(nonce) {
+            Ok(pump) => pump,
+            Err(_) => {
+                let _ = dir.remove();
+                return None;
+            }
+        };
+        Some((dir, injection, pump))
     }
 
     /// Undo a spawned-but-not-started session: stop the threads, kill + reap
@@ -472,6 +564,9 @@ impl SessionManager {
         *lock(&session.master) = None;
         if let Some(file) = lock(&session.overlay).take() {
             let _ = file.remove();
+        }
+        if let Some(dir) = lock(&session.script_dir).take() {
+            let _ = dir.remove();
         }
         lock(&self.shared.state).sessions.remove(session_id);
     }
@@ -656,16 +751,50 @@ type PtyParts = (
 );
 
 /// Spawn the shell in a pty. `kubeconfig_env = None` (WSL) leaves `KUBECONFIG`
-/// unchanged; otherwise it is set on the builder only (MUST 6).
+/// unchanged; otherwise it is set on the builder only (MUST 6). With an
+/// [`Injection`], its args REPLACE the user args (they already contain them,
+/// unchanged and first) and its env entries are set on the builder only —
+/// never `KUBECONFIG` (CS-30 D8). On Windows, a quoted `cmd.exe /C` command
+/// line is re-tokenized first ([`windows_cmd_argv`]).
 fn spawn_pty(
     shell: &ShellCommand,
     size: PtySize,
     kubeconfig_env: Option<&std::ffi::OsStr>,
+    injection: Option<&Injection>,
 ) -> Result<PtyParts, K8xError> {
-    let builder = match kubeconfig_env {
+    let integrated;
+    let shell = match injection {
+        Some(injection) => {
+            integrated = ShellCommand {
+                program: shell.program.clone(),
+                args: injection.args.clone(),
+                cwd: shell.cwd.clone(),
+            };
+            &integrated
+        }
+        None => shell,
+    };
+    let cmd_compat;
+    let shell = match if cfg!(windows) {
+        windows_cmd_argv(shell)
+    } else {
+        None
+    } {
+        Some(fixed) => {
+            cmd_compat = fixed;
+            &cmd_compat
+        }
+        None => shell,
+    };
+    let mut builder = match kubeconfig_env {
         Some(env) => build_command(shell, env),
         None => base_command(shell),
     };
+    if let Some(injection) = injection {
+        for (key, value) in &injection.env {
+            builder.env(key, value);
+        }
+    }
     let system = native_pty_system();
     let pair = system
         .openpty(raw_size(size))
@@ -687,6 +816,86 @@ fn spawn_pty(
     // Release the slave's reference so dropping the master later closes the pty.
     drop(pair.slave);
     Ok((child, pair.master, reader, writer))
+}
+
+/// cmd.exe argv compatibility (Windows only). portable-pty quotes every argv
+/// entry that contains spaces or quotes with MSVCRT rules (`\"` for an inner
+/// quote); cmd.exe does not understand `\"`, so `cmd /C type "a b"` arrives as
+/// `type \"a b\"` and fails. When the command tail after `/C`/`/K` contains
+/// double quotes, split it quote-aware into tokens and emit each token as its
+/// OWN argv entry: portable-pty then adds only clean OUTER quotes to tokens
+/// with spaces (no inner quotes left to escape) and passes quote-free tokens
+/// through verbatim. A quoted token without spaces keeps its literal meaning
+/// by cmd-escaping (`^`) the metacharacters its quotes used to protect. A tail
+/// without quotes — or non-UTF-8 args — is left exactly as it is.
+fn windows_cmd_argv(shell: &ShellCommand) -> Option<ShellCommand> {
+    let name = shell.program.file_name()?.to_str()?;
+    if !name.eq_ignore_ascii_case("cmd.exe") {
+        return None;
+    }
+    let switch = shell.args.iter().position(|a| {
+        a.to_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case("/c") || s.eq_ignore_ascii_case("/k"))
+    })?;
+    let tail: Vec<&str> = shell.args[switch + 1..]
+        .iter()
+        .map(|a| a.to_str())
+        .collect::<Option<Vec<_>>>()?;
+    let joined = tail.join(" ");
+    if !joined.contains('"') {
+        return None;
+    }
+    // Quote-aware split; the quotes themselves are dropped (cmd would drop
+    // them too) and each token remembers whether it was quoted.
+    let mut tokens: Vec<(String, bool)> = Vec::new();
+    let mut cur = String::new();
+    let mut was_quoted = false;
+    let mut in_quotes = false;
+    for c in joined.chars() {
+        match c {
+            '"' => {
+                in_quotes = !in_quotes;
+                was_quoted = true;
+            }
+            ' ' | '\t' if !in_quotes => {
+                if !cur.is_empty() || was_quoted {
+                    tokens.push((std::mem::take(&mut cur), was_quoted));
+                    was_quoted = false;
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() || was_quoted {
+        tokens.push((cur, was_quoted));
+    }
+    let mut args = shell.args[..=switch].to_vec();
+    for (text, quoted) in tokens {
+        let fixed = if text.contains([' ', '\t']) {
+            // Whitespace: one argv entry; portable-pty's outer quotes are
+            // clean (the token itself no longer holds any quote).
+            text
+        } else if quoted && text.contains(['&', '|', '<', '>', '^', '(', ')']) {
+            // The quotes protected these metacharacters; keep them literal
+            // with cmd's own escape character.
+            let mut esc = String::with_capacity(text.len());
+            for c in text.chars() {
+                if matches!(c, '&' | '|' | '<' | '>' | '^' | '(' | ')') {
+                    esc.push('^');
+                }
+                esc.push(c);
+            }
+            esc
+        } else {
+            text
+        };
+        args.push(OsString::from(fixed));
+    }
+    Some(ShellCommand {
+        program: shell.program.clone(),
+        args,
+        cwd: shell.cwd.clone(),
+    })
 }
 
 /// ConPTY (created with `INHERIT_CURSOR`) emits a cursor-position query
@@ -713,8 +922,16 @@ fn answer_conpty_queries<'a>(session: &Session, chunk: &'a [u8]) -> std::borrow:
 }
 
 /// Credit-gated output pump. Blocks while the credit window is spent; resumes
-/// on `ack`. Stops on EOF (child exit) or the session stop signal.
-fn reader_loop(mut reader: Box<dyn Read + Send>, session: &Session, sink: &Arc<Mutex<EventSink>>) {
+/// on `ack`. Stops on EOF (child exit) or the session stop signal. With a
+/// [`DetectionPump`] (CS-30 D7/D10), the chunk is split at trusted `C` marks:
+/// `Output` items keep the bytes byte-identical, `Detected` / `CommandFinished`
+/// are emitted in order between them.
+fn reader_loop(
+    mut reader: Box<dyn Read + Send>,
+    session: &Session,
+    sink: &Arc<Mutex<EventSink>>,
+    mut pump: Option<DetectionPump>,
+) {
     let mut carry = Utf8Carry::new();
     let mut buf = vec![0u8; TERMINAL_READ_CHUNK];
     loop {
@@ -734,11 +951,35 @@ fn reader_loop(mut reader: Box<dyn Read + Send>, session: &Session, sink: &Arc<M
             Ok(0) => break,
             Ok(n) => {
                 let chunk = answer_conpty_queries(session, &buf[..n]);
-                let text = carry.push(&chunk);
-                if !text.is_empty() {
-                    let bytes = u64::try_from(text.len()).unwrap_or(u64::MAX);
-                    lock(&session.credit).record_sent(bytes);
-                    emit(session, sink, SessionEvent::Output(text));
+                match pump.as_mut() {
+                    Some(pump) => {
+                        for item in pump.feed(&chunk) {
+                            match item {
+                                PumpItem::Output(bytes) => {
+                                    let text = carry.push(&bytes);
+                                    if !text.is_empty() {
+                                        let bytes = u64::try_from(text.len()).unwrap_or(u64::MAX);
+                                        lock(&session.credit).record_sent(bytes);
+                                        emit(session, sink, SessionEvent::Output(text));
+                                    }
+                                }
+                                PumpItem::Detected { id, intent } => {
+                                    emit(session, sink, SessionEvent::Detected { id, intent });
+                                }
+                                PumpItem::Finished { id, exit_code } => {
+                                    emit(session, sink, SessionEvent::CommandFinished { id, exit_code });
+                                }
+                            }
+                        }
+                    }
+                    None => {
+                        let text = carry.push(&chunk);
+                        if !text.is_empty() {
+                            let bytes = u64::try_from(text.len()).unwrap_or(u64::MAX);
+                            lock(&session.credit).record_sent(bytes);
+                            emit(session, sink, SessionEvent::Output(text));
+                        }
+                    }
                 }
             }
             Err(_) => break,
@@ -832,6 +1073,11 @@ fn waiter_loop(
     }
     if let Some(file) = lock(&session.overlay).take() {
         let _ = file.remove();
+    }
+    // CS-30 (M5): the private script dir goes away after the overlay and
+    // BEFORE `Exit`, so the nonce file never outlives the session.
+    if let Some(dir) = lock(&session.script_dir).take() {
+        let _ = dir.remove();
     }
     {
         let mut sink = lock(sink);

@@ -1,9 +1,10 @@
-//! Session nonce generation (CS-30 30-2, G1 M3). FROZEN STUBS.
+//! Session nonce generation (CS-30 30-2a, G1 M3).
 //!
 //! At least 128 bits from an injectable [`RandomSource`], unbiased encoding
 //! (hex or base32: power-of-two alphabets, no modulo bias), fresh per session.
 //! Any source failure fails closed: no nonce, so no integration and no chips.
-//! No external RNG crate here (Q2 is maintainer-pending).
+//! No external RNG crate here (Q2 is maintainer-pending): [`OsRandom`] keeps
+//! failing closed until 30-2b wires the approved OS source.
 
 use std::fmt;
 
@@ -44,9 +45,23 @@ impl RandomSource for OsRandom {
 
 /// One fresh nonce: `[A-Za-z0-9]`, valid for `osc::valid_nonce`, >= 128 bits.
 ///
+/// Encoding: lowercase hex — a power-of-two alphabet (16), so every nibble of
+/// every source byte maps to exactly one symbol with no modulo bias (G1 M3).
+/// 16 source bytes → 32 chars; every byte matters, and the result is a pure
+/// function of the drawn bytes (fresh per draw from a live source).
+///
 /// # Errors
 /// [`RandomError`] when `source` fails (fail closed).
 pub fn generate_nonce(source: &mut dyn RandomSource) -> Result<String, RandomError> {
-    let _ = source;
-    Err(RandomError) // placeholder
+    let mut bytes = [0u8; NONCE_RANDOM_BYTES_MIN];
+    source.fill(&mut bytes)?;
+    let mut nonce = String::with_capacity(NONCE_RANDOM_BYTES_MIN * 2);
+    for byte in bytes {
+        for nibble in [byte >> 4, byte & 0x0f] {
+            // Radix 16 over 0..=15 always yields a digit; the fallback keeps
+            // the path total without `unwrap` (production gate).
+            nonce.push(char::from_digit(u32::from(nibble), 16).unwrap_or('0'));
+        }
+    }
+    Ok(nonce)
 }
