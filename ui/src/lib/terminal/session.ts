@@ -61,5 +61,11 @@ export function reduceTerminalEvent(
     case "exit":
       // Pending `unacked` is never acked — the session is gone.
       return { state: { ...base, phase: "exited", exitCode: e.code }, ack: 0, write: "" };
+    case "detected":
+    case "commandFinished":
+      // CS-30: observation events only — phase, pin, exit code and credit are
+      // unchanged; nothing is written to xterm (the bytes already arrived as
+      // `output`). Chip state lives in the decoration layer (30-3).
+      return { state: base, ack: 0, write: "" };
   }
 }
