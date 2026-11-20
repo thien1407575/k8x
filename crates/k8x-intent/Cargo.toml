@@ -1,0 +1,11 @@
+[package]
+name = "k8x-intent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# CS-30 (ADR-009): command-line -> navigation intent. std only — NO external
+# dependencies (openspec/changes/cs-30-terminal-ui/design.md §3.1).
+[dependencies]

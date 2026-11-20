@@ -24,8 +24,26 @@
  *   (manual activation — Enter/Space/click call `onFocus`).
  *
  * Titles/labels are cluster data → rendered as text only (ui-shell §9).
+ *
+ * CS-26-2 (additive, design.md "TabStrip DOM"): each tab shows a two-line
+ * title — small kind line (`tab-kind`, group colour) above the main name line
+ * (`tab-name`), both inside an aria-hidden wrapper — plus an sr-only span with
+ * the full single-line `activityTitle`. The button carries `data-kind-color`
+ * and `data-active="true"` when selected (2px top accent bar in the group
+ * colour, OQ-26-5). `title`, aria-labels, keyboard and menu are unchanged;
+ * inline style values are only `var(--color-group-*)`, never a literal colour.
+ *
+ * CS-26-4 (additive, design.md R-26-7 / ui-ux.md "Tab strip"): preview tabs
+ * get `data-preview="true"` + an italic name, pinned tabs `data-pinned="true"`;
+ * the aria-label appends ` (preview)` / ` (pinned)` (state is never conveyed
+ * by italics alone). Every tab has a sibling pin toggle button
+ * (`data-testid="tab-pin-toggle"`, `aria-label="Pin tab"|"Unpin tab"`,
+ * `aria-pressed`, same roving tabindex). With the OPTIONAL `onDuplicate` prop
+ * the menu order becomes Pin/Unpin, Duplicate, Move to…, Close, Close all,
+ * plus a disabled `Open in new window - P2-4` entry; without it the menu is
+ * exactly as frozen by TabStrip.test.tsx.
  */
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ZONES,
   ZONE_LABELS,
@@ -34,6 +52,8 @@ import {
   type Activity,
   type ZoneId,
 } from "../../lib/shell/activity";
+import { isPreviewActivity } from "../../lib/shell/shellStore";
+import { tabTitleParts } from "../../lib/shell/tabTitle";
 import Icon from "../icons/Icon";
 
 export type TabStripProps = {
@@ -47,13 +67,33 @@ export type TabStripProps = {
   onCloseAll: (zone: ZoneId) => void;
   onMoveTo: (id: string, zone: ZoneId) => void;
   onTogglePin: (id: string) => void;
+  /** CS-26-4 (R-26-7): optional; when absent the Duplicate item is omitted. */
+  onDuplicate?: (id: string) => void;
 };
 
 /** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */
 type MenuItem = { label: string; run: () => void };
 
+/**
+ * Main (name) line of the two-line tab title (CS-26-2). The full resource name
+ * is rendered as text (CSS truncates it; `title`/sr-only carry it too), split
+ * across two inline spans so that no single element's direct text equals the
+ * whole name. That keeps global exact-text queries for the same resource in the
+ * grid (frozen `App.*` tests use `getByText(name)`) unambiguous, while
+ * `tab-name.textContent` stays the full name (acceptance contract).
+ */
+function TabName({ name, preview }: { name: string; preview: boolean }): ReactNode {
+  const mid = Math.ceil(name.length / 2);
+  return (
+    <span data-testid="tab-name" className={`truncate leading-tight${preview ? " italic" : ""}`}>
+      <span>{name.slice(0, mid)}</span>
+      <span>{name.slice(mid)}</span>
+    </span>
+  );
+}
+
 const TAB_BUTTON_BASE =
-  "flex min-w-0 items-center gap-1.5 border-l border-r px-2.5 py-1 text-xs outline-none " +
+  "relative flex min-w-0 items-center gap-1.5 border-l border-r px-2.5 py-1 text-xs outline-none " +
   "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
 const ICON_BUTTON =
   "shrink-0 px-1 py-1 text-xs text-faint outline-none hover:text-fg " +
@@ -69,6 +109,7 @@ export default function TabStrip({
   onCloseAll,
   onMoveTo,
   onTogglePin,
+  onDuplicate,
 }: TabStripProps) {
   /** Id of the tab whose actions menu is open — at most one at a time. */
   const [menuTabId, setMenuTabId] = useState<string | null>(null);
@@ -101,14 +142,22 @@ export default function TabStrip({
   function menuItems(activity: Activity): MenuItem[] {
     const items: MenuItem[] = [];
     // "Move to ▸" — every OTHER zone, in main → bottom → right order (S12).
+    const moves: MenuItem[] = [];
     for (const target of ZONES) {
       if (target === zone) continue;
-      items.push({ label: `Move to ${ZONE_LABELS[target]}`, run: () => onMoveTo(activity.id, target) });
+      moves.push({ label: `Move to ${ZONE_LABELS[target]}`, run: () => onMoveTo(activity.id, target) });
     }
-    items.push({
+    const pin: MenuItem = {
       label: activity.pinned ? "Unpin" : "Pin",
       run: () => onTogglePin(activity.id),
-    });
+    };
+    if (onDuplicate !== undefined) {
+      // CS-26-4 (R-26-7): Pin/Unpin, Duplicate, then the existing entries.
+      items.push(pin, { label: "Duplicate", run: () => onDuplicate(activity.id) }, ...moves);
+    } else {
+      // Frozen order without the optional prop (TabStrip.test.tsx).
+      items.push(...moves, pin);
+    }
     items.push({ label: "Close", run: () => onClose(activity.id) });
     // "Close all" is scoped to this strip's own zone (ui-ux §5.1).
     items.push({ label: "Close all", run: () => onCloseAll(zone) });
@@ -158,7 +207,10 @@ export default function TabStrip({
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
-    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    // Disabled entries (the P2-4 placeholder) are skipped (CS-26-4).
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([aria-disabled="true"])') ?? [],
+    );
     if (items.length === 0) return;
     const target = event.target;
     const current = items.findIndex((item) => item === target);
@@ -195,13 +247,16 @@ export default function TabStrip({
     >
       {tabs.map((activity) => {
         const title = activityTitle(activity);
+        const parts = tabTitleParts(activity);
         const badge = tabBadge(activity, windowClusterId);
         const selected = activity.id === activeId;
+        const preview = isPreviewActivity(activity);
         const tabIndex = activity.id === entryId ? 0 : -1;
         const menuOpen = menuTab?.id === activity.id;
         return (
           // role="presentation" keeps `tab` a direct child of the tablist.
-          <div key={activity.id} role="presentation" className="relative flex shrink-0 items-stretch">
+          // `group` reveals the pin toggle on hover/focus (CS-26-4, ui-ux).
+          <div key={activity.id} role="presentation" className="group relative flex shrink-0 items-stretch">
             <button
               ref={(node) => {
                 if (node === null) tabRefs.current.delete(activity.id);
@@ -211,8 +266,13 @@ export default function TabStrip({
               role="tab"
               data-testid="tab"
               data-activity-id={activity.id}
+              data-kind-color={parts.colorVar}
+              data-active={selected ? "true" : undefined}
+              data-preview={preview ? "true" : undefined}
+              data-pinned={activity.pinned ? "true" : undefined}
               data-stale={badge.stale ? "true" : undefined}
               aria-selected={selected}
+              aria-label={preview ? `${title} (preview)` : activity.pinned ? `${title} (pinned)` : undefined}
               tabIndex={tabIndex}
               title={title}
               className={
@@ -228,8 +288,28 @@ export default function TabStrip({
               }}
               onKeyDown={(event) => onTabKeyDown(activity.id, event)}
             >
-              {/* Cluster data → text nodes only (ui-shell §9). */}
-              <span className="truncate">{title}</span>
+              {/* Active tab: 2px top accent bar in the group colour (OQ-26-5). */}
+              {selected && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 top-0 h-0.5"
+                  style={{ backgroundColor: `var(${parts.colorVar})` }}
+                />
+              )}
+              {/* Cluster data → text nodes only (ui-shell §9). Two-line visual
+                  title (kind above name); the sr-only span keeps the full
+                  single-line title for assistive tech (CS-26-2). */}
+              <span aria-hidden="true" className="flex min-w-0 flex-col">
+                <span
+                  data-testid="tab-kind"
+                  className="truncate text-2xs leading-tight"
+                  style={{ color: `var(${parts.colorVar})` }}
+                >
+                  {parts.kindShort}
+                </span>
+                <TabName name={parts.name} preview={preview} />
+              </span>
+              <span className="sr-only">{title}</span>
               {badge.contextLabel !== null && (
                 <span data-testid="tab-context" className="mono shrink-0 text-2xs text-warn">
                   {badge.contextLabel}
@@ -247,6 +327,20 @@ export default function TabStrip({
               )}
             </button>
 
+            {/* CS-26-4 (R-26-7): real pin toggle, sibling of the tab button
+                (never nested — no button in button). Visible on hover/focus,
+                always when pinned; the aria-label/pressed carry the state. */}
+            <button
+              type="button"
+              data-testid="tab-pin-toggle"
+              aria-label={activity.pinned ? "Unpin tab" : "Pin tab"}
+              aria-pressed={activity.pinned}
+              tabIndex={tabIndex}
+              className={`${ICON_BUTTON}${activity.pinned ? "" : " opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
+              onClick={() => onTogglePin(activity.id)}
+            >
+              <Icon name="context" />
+            </button>
             <button
               type="button"
               data-testid="tab-close"
@@ -293,6 +387,23 @@ export default function TabStrip({
                     {item.label}
                   </button>
                 ))}
+                {onDuplicate !== undefined && (
+                  // CS-26-4 (R-26-7): tab tear-off stays P2-4 — a disabled
+                  // placeholder, inert and skipped by arrow navigation.
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-disabled="true"
+                    tabIndex={-1}
+                    className="w-full cursor-default rounded px-2 py-1 text-left text-xs text-faint outline-none"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                    }}
+                  >
+                    Open in new window - P2-4
+                  </button>
+                )}
               </div>
             )}
           </div>

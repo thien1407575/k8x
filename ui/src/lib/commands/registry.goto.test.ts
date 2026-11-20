@@ -25,6 +25,7 @@ describe("catalog after CS-16b", () => {
     // evolved by cs-07 (planner edit): workbench.openSettings (27th id, agent-forbidden)
     // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id, agent-ALLOWED like toggleAuxBar, so the agent-forbidden list below is unchanged)
     // evolved by cs-25-2 (planner edit, OQ-25-6): resource.portForwardService (agent-forbidden); the total-count pin became an invariant.
+    // evolved by cs-26 (IA-26-5-c): workbench.newTerminal (agent-forbidden); merge cs-26 (IA-26-merge-b) keeps the HEAD invariant.
     expect(new Set(COMMAND_IDS).size).toBe(COMMAND_IDS.length);
     expect(COMMANDS.length).toBe(COMMAND_IDS.length);
     expect(COMMAND_IDS).toContain("resource.shell");
@@ -43,8 +44,15 @@ describe("catalog after CS-16b", () => {
       "resource.delete", // evolved by cs-12 (planner edit): resource.delete
       "resource.scale", // evolved by cs-12 (planner edit): resource.scale
       "resource.restart", // evolved by cs-12 (planner edit): resource.restart
+      "workbench.openCliBar", // evolved by cs-30 (30-3, IA-30-3-a insert-only ack): CLI bar is user-only
+      "terminal.focusLastChip", // evolved by cs-30 (30-3, IA-30-3-a insert-only ack): chip focus is user-only
       "workbench.openSettings", // evolved by cs-07 (planner edit): workbench.openSettings
       "workbench.newWindow", // evolved by cs-23 (23-4f): workbench.newWindow
+      "resource.rolloutUndo", // evolved by cs-22 (planner edit, IA-22-4-f): workload ops are never agent-reachable (D12)
+      "resource.cordon",
+      "resource.uncordon",
+      "resource.drain",
+      "workbench.newTerminal", // evolved by cs-26 (IA-26-5-c): spawns a local shell, never agent-reachable
     ]);
     for (const c of COMMANDS) {
       for (const k of ["clusterId", "cluster", "context", "kubeconfig"]) {

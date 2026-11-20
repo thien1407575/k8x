@@ -194,6 +194,13 @@ export type ResourceTableProps = {
    */
   rowActions?: (row: TableRow) => ReactNode;
   /**
+   * CS-22-4 (cs-22-workload-ops ui-ux §1/Q2): additive docked panel rendered
+   * to the RIGHT of the table region (the rollout panel, 430 px wide), inside
+   * the ResourceTable area — NOT the app right zone (22-6 moves it into the
+   * Inspector after CS-21). Absent ⇒ the render is unchanged.
+   */
+  sidePanel?: ReactNode;
+  /**
    * CS-21-2a (openspec/changes/cs-21-nav-inspector/design.md §21-2a): row
    * action handler. When given: `Enter` calls `("inspect", row)`, `y`
    * `("yaml", row)`, `d` `("describe", row)` for the selected row, and a plain
@@ -251,6 +258,7 @@ export default function ResourceTable({
   now = Date.now,
   select = null,
   rowActions,
+  sidePanel,
   onRowAction,
   onSelectionChange,
   extraColumns,
@@ -788,7 +796,7 @@ export default function ResourceTable({
     body = null; // unreachable: phase "ready" always carries a table
   }
 
-  return (
+  const view = (
     <div
       data-testid="resource-view"
       className="resource-view flex min-h-0 flex-1 flex-col gap-2 p-3"
@@ -930,6 +938,16 @@ export default function ResourceTable({
           {hint}
         </div>
       )}
+    </div>
+  );
+
+  // CS-22-4: absent sidePanel ⇒ the exact previous render (no wrapper).
+  if (sidePanel === undefined) return view;
+  return (
+    <div className="flex min-h-0 flex-1 items-stretch">
+      <div className="flex min-w-0 flex-1 flex-col">{view}</div>
+      {/* 26.875rem = 430px (ui-ux §1); rem per convention C1. */}
+      <div className="w-[26.875rem] shrink-0">{sidePanel}</div>
     </div>
   );
 }

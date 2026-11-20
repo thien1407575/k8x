@@ -1,0 +1,265 @@
+# EVD-cs-22-workload-ops-4 — slice 22-4 (Zone C UI: rollout panel, undo dialog, cordon/uncordon): TDD red→green + gates
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-22-workload-ops
+# Base: 5c8c2ac (22-3 accepted; IA-22-3-a resolved B6+B1''+D-22-3-a: workspace nextest 1076/1076, drain 18/18)
+# HEAD at gate time: 3916910 (slice commits b2ca267 [red] + 3916910 [green])
+# Guard BASE_REF: 73f3075 (dispatch) · slice-only integrity/zone base: 5c8c2ac
+# Lane: UI (dispatch) — gates are `just ui-check` + `BASE_REF=73f3075 just guard` ONLY. No cargo / `just check` /
+#      `just gen-types` / `just it` this slice. Edits confined to ui/ + openspec/changes/cs-22-workload-ops/.
+# Scope: tasks.md 22-4 "Allowed files" — 9 files changed, ALL in the allowlist. registry.ts + App.tsx NOT
+#      touched (blocked, B7 below); ui/src/lib/bindings.ts NOT touched; acceptance tests READ-ONLY, untouched.
+# GUI screenshots/video deferred until first demo (DECISIONS #32). The design-review web demo (fixture mode)
+#      is pending App wiring (B7) — it cannot be built before the registry/App step.
+#
+# ============================ SUMMARY / BLOCKER ============================
+# Slice 22-4 in-allowlist implementation: COMPLETE.
+#   - workload.ts adapter (design §4.1, except executeDrain = 22-5): acceptance 10/10 GREEN
+#     (red baseline: 10/10 fail, B5 resolved).
+#   - RolloutPanel (+RolloutButton), UndoDialog, NodeActions (+CordonDialog): implementer tests 25/25 GREEN
+#     (red baseline: 24 fail / 1 green-by-design). Exact ui-ux.md copy, testids, polling/pause, seq guards,
+#     RBAC-aware gating, mock-mode behaviour all pinned by the tests.
+#   - MutationDialog.tsx: ADDITIVE `ops` prop (MutationDialogOps) reusing the CS-12 shell for Confirm-only
+#     undo/cordon/uncordon; `kind` made optional (required unless ops set). Absent ⇒ CS-12 unchanged.
+#   - ResourceTable.tsx: ADDITIVE `sidePanel` prop (430 px docked right region, ui-ux §1/Q2).
+#     Absent ⇒ the exact previous render (no wrapper).
+# `just ui-check` EXIT=0: tsc 0 errors, eslint clean, vitest 213 files / 1912 tests ALL PASS — including every
+# merged CS-12 suite (MutationDialog 11, AppWiring 5, App.mutation 2, App.mutation.guard 2, ResourceActions 4,
+# mutation.test 9), every registry suite (registry.test 30, sidebar 5, newWindow 7, goto 4, …) and
+# ResourceTable 26+7+7+1. B5 (22-3's by-design red) is now resolved.
+# `BASE_REF=73f3075 just guard` EXIT=1 — ONLY pre-existing B3 (CS-25 #[allow(dead_code)] in
+# tests/service_port_forward.rs, merged 99d7dbd, acked IA-22-2-a). zoneA=6 hits all pre-date this slice.
+# Slice-only guard vs 5c8c2ac: changed=9 zoneA=0 zoneB=0; test-integrity OK (zero findings).
+#
+#   B7 (NEW — planner-owned gate-opening commit missing): design §4.2 assigns the planner a separate
+#      `test(cs-22): evolve registry [red]` commit WHEN THE DESIGN GATE OPENS, evolving the merged registry
+#      tests before the implementer appends the 4 D12 commands. That commit was never made (tasks.md line 18
+#      checkbox still unchecked; no such commit in git log). The merged READ-ONLY tests pin the EXACT mutating
+#      set (7 ids), the EXACT agent-forbidden set (11 ids), and three LAST-position pins (openSettings
+#      length-3, toggleSideBar length-2, newWindow length-1). Appending `resource.rolloutUndo/cordon/uncordon/
+#      drain` without evolving those pins reddens 5 merged assertions; evolving them is planner-owned
+#      (design §4.2 + 00-rules "don't modify acceptance tests to pass"). `CommandId = (typeof COMMAND_IDS)[number]`
+#      also blocks App.tsx handlers for the new ids until the append. NO in-allowlist workaround exists.
+#      ⇒ registry.ts append + App.tsx handlers/modal wiring BLOCKED. Full diagnosis + exact pins in §7.
+# Following 22-1/22-2/22-3 precedent: complete in-allowlist work committed [green], blocker recorded honestly,
+# READ-ONLY merged tests untouched, report BLOCKED. DoD checkboxes left unticked until B7 resolved; the
+# gate-opening checkbox (tasks.md line 18) stays unchecked (planner-owned).
+# ===========================================================================
+
+---------------------------------------------------------------------------
+1) TDD [red] — verified LIVE before implementation
+---------------------------------------------------------------------------
+$ pnpm -C ui exec vitest run src/lib/workload            # at base 5c8c2ac (planner stubs), 22:35:24
+ Test Files  1 failed (1)
+      Tests  10 failed (10)
+EXIT=1
+# 10/10 acceptance fail = planner's Red status (tasks.md: workload.test.ts 10, all fail; B5 in EVD-3).
+
+$ pnpm -C ui exec vitest run src/components/workload     # at red commit b2ca267 (component stubs), 22:41:06
+ Test Files  3 failed (3)
+      Tests  24 failed | 1 passed (25)
+EXIT=1
+# 24 red / 1 green-by-design: NodeActions "a target with no ops renders nothing and never checks access"
+# passes trivially on the empty-render stub. Stub signatures are final (props/load-injection seams), bodies
+# empty. workload.test.ts 10 red unchanged at this point. tsc + eslint clean on the red commit.
+# [red] commit b2ca267 precedes [green] 3916910 (UI-lane TDD requirement; unlike the 22-1/22-2 backend
+# precedent where the planner's red commit already existed, the component tests are implementer-written
+# per the 22-4 allowlist "implementer tests *.test.tsx (names per approved ui-ux.md)").
+
+---------------------------------------------------------------------------
+2) [green] commit 3916910 — slice suites 35/35
+---------------------------------------------------------------------------
+$ pnpm -C ui exec vitest run src/lib/workload src/components/workload
+ RUN  v3.2.7 C:/Users/tutat/workspace/k8x-wt/cs-22/ui
+ ✓ src/lib/workload/workload.test.ts (10 tests) 44ms
+ ✓ src/components/workload/UndoDialog.test.tsx (4 tests) 156ms
+ ✓ src/components/workload/NodeActions.test.tsx (9 tests) 220ms
+ ✓ src/components/workload/RolloutPanel.test.tsx (12 tests) 496ms
+ Test Files  4 passed (4)
+      Tests  35 passed (35)
+   Start at  22:51:55
+   Duration  3.36s
+EXIT=0
+# workload.test.ts (READ-ONLY acceptance, 10): opsAccess/rolloutStatus/rolloutHistory/prepareDrain/cancelDrain
+#   arg shapes, typed IpcError rethrow verbatim, mock-mode allowed/notApplicable per opsActionsFor +
+#   WORKLOAD_NEEDS_DESKTOP rejects with no IPC, opsActionsFor/undoTarget/nodeTarget/drainSummaryText helpers.
+# RolloutPanel.test.tsx (12): badge states, 2 s poll + document.hidden pause, failed poll keeps last badge +
+#   "(update failed, retrying)", history newest-first ≤50 + truncated note + empty line, reloadToken refetch,
+#   paused note + disabled Undo to, undo gating (pending/paused/denied disabled, unknown fail-open),
+#   Esc/X close, mock-mode disabled button + no IPC, stale-result seq/key guards.
+# UndoDialog.test.tsx (4) + NodeActions.test.tsx (9): Confirm-only shell (no typed phrase — maintainer ruling
+#   2026-11-16), frozen heading/summary/blast/done copy, prepare once on mount, Cancel disabled while
+#   executing, RBAC denied ⇒ disabled + static reason, unknown ⇒ enabled + unverified note, one access check
+#   per target field values, mock mode, CordonDialog reuse of mutation-* testids.
+
+---------------------------------------------------------------------------
+3) just ui-check — tsc + eslint + vitest ALL GREEN; EXIT=0
+---------------------------------------------------------------------------
+$ just ui-check
+pnpm -C ui exec tsc --noEmit        # clean, 0 errors
+pnpm -C ui lint                     # eslint clean
+pnpm -C ui test --run
+ Test Files  213 passed (213)
+      Tests  1912 passed (1912)
+   Start at  22:52:34
+   Duration  74.92s
+EXIT=0
+# Merged suites untouched-green (excerpt): MutationDialog.test.tsx 11, mutation/AppWiring.test.tsx 5,
+# App.mutation.test.tsx 2, App.mutation.guard.test.tsx 2, ResourceActions.test.tsx 4, mutation.test.ts 9,
+# registry.test.ts 30, registry.sidebar.test.ts 5, newWindow.test.ts 7, registry.goto.test.ts 4,
+# palette.test.ts 24, cheatsheet.test.ts 6, keybindings.test.ts 20, ResourceTable.test.tsx 26,
+# ResourceTable.select.test.tsx 7, ResourceTable.rowaction.test.tsx 7, ResourceTable.numeric.test.tsx 1.
+# (The jsdom "HTMLCanvasElement.getContext not implemented" stderr in App.yaml.test.tsx is pre-existing
+# xterm/jsdom noise, not a failure.) Compared with EVD-3's 1877/1887: +25 new implementer tests, +10 B5
+# stubs now green ⇒ 1912/1912.
+
+---------------------------------------------------------------------------
+4) BASE_REF=73f3075 just guard — zone-guard OK; test-integrity 1 PRE-EXISTING finding (B3)
+---------------------------------------------------------------------------
+$ BASE_REF=73f3075 just guard
+bash scripts/ci/zone-guard.sh 73f3075
+zone-guard: branch=ai/cc/cs-22-workload-ops base=73f3075 changed=239 zoneA=6 zoneB=43
+  [A] crates/k8x-app/capabilities/default.json
+  [A] crates/k8x-config/src/settings.rs
+  [A] crates/k8x-config/tests/settings.rs
+  [A] crates/k8x-core/tests/packaging.rs
+  [A] docs/agent/01-workflow.md
+  [A] docs/agent/03-security.md
+  [B] … 43 files, all from earlier slices/merged history; this slice adds ZERO Zone B files …
+bash scripts/ci/test-integrity.sh 73f3075
+test-integrity: 1 finding(s):
+  - crates/k8x-kube/tests/service_port_forward.rs: thêm #[allow(...)] -> #[allow(dead_code)] // shared fake API server; this suite uses a subset of its helpers
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
+error: recipe `guard` failed on line 35 with exit code 1
+EXIT=1
+# zone-guard itself exits 0; the 6 Zone A hits pre-date this slice (same as EVD-2/EVD-3: p1-integration
+# merge 99d7dbd + 22-0 docs). The single test-integrity finding is CS-25 24955c1 (merged 99d7dbd, acked in
+# IA-22-2-a) — B3, not 22-4's to fix. This slice contributes no new findings.
+
+---------------------------------------------------------------------------
+5) Slice-only guard (5c8c2ac → 3916910) — zoneA=0 zoneB=0, integrity OK
+---------------------------------------------------------------------------
+$ bash scripts/ci/zone-guard.sh 5c8c2ac
+zone-guard: branch=ai/cc/cs-22-workload-ops base=5c8c2ac changed=9 zoneA=0 zoneB=0
+EXIT=0
+$ bash scripts/ci/test-integrity.sh 5c8c2ac
+test-integrity: OK
+EXIT=0
+# 9 changed files, all Zone C ui/ files in the 22-4 allowlist (§6). No test deleted/edited (the 3 new
+# *.test.tsx are implementer tests ADDED by the allowlist; the READ-ONLY acceptance workload.test.ts and
+# all merged suites are byte-identical), no #[ignore]/#[allow]/unsafe, no new dependency, no manifest change.
+
+---------------------------------------------------------------------------
+6) Slice scope — 9 files, ALL in the 22-4 allowlist
+---------------------------------------------------------------------------
+$ git diff --stat 5c8c2ac..HEAD
+ ui/src/components/ResourceTable.tsx              |  20 +-
+ ui/src/components/mutation/MutationDialog.tsx    |  86 +++++-
+ ui/src/components/workload/NodeActions.test.tsx  | 249 +++++++++++++++
+ ui/src/components/workload/NodeActions.tsx       | 196 ++++++++++++
+ ui/src/components/workload/RolloutPanel.test.tsx | 222 ++++++++++++++
+ ui/src/components/workload/RolloutPanel.tsx      | 367 +++++++++++++++++++++++
+ ui/src/components/workload/UndoDialog.test.tsx   | 152 ++++++++++
+ ui/src/components/workload/UndoDialog.tsx        |  68 +++++
+ ui/src/lib/workload/workload.ts                  | 202 +++++++++----
+ 9 files changed, 1491 insertions(+), 71 deletions(-)
+# workload.ts: stub → design §4.1 adapter (opsAccess/rolloutStatus/rolloutHistory/prepareDrain/cancelDrain +
+#   opsActionsFor/undoTarget/nodeTarget/drainSummaryText/opsAccessReason helpers). executeDrain NOT added
+#   (22-5). Wire types still hand-written (22-5 swaps them for the generated bindings types).
+# RolloutPanel.tsx: docked panel + RolloutButton (exported for the App toolbar step). READ surface: opens
+#   even when undo denied; only Undo-to buttons gate on opsAccess.undo. Poll 2000 ms default, pauses on
+#   document.hidden; seq/key guards drop stale results; reloadToken bump refetches history; paused note,
+#   "(update failed, retrying)", "Showing the newest 50 revisions.", "No revisions found." — exact ui-ux copy.
+# UndoDialog.tsx / NodeActions.tsx (+CordonDialog exported): Confirm-only flows on the MutationDialog shell;
+#   frozen done sentences ("Rollout of {name} to revision {n} started.", "Node {name} is cordoned.",
+#   "Node {name} is schedulable again."); NodeActions renders one button per opsActionsFor (Cordon/Uncordon,
+#   Drain last), denied ⇒ disabled + static reason, unknown ⇒ enabled + unverified note, mock ⇒ disabled +
+#   WORKLOAD_NEEDS_DESKTOP, no IPC. Click only calls onAction(kind) — nothing mutates in the component.
+# MutationDialog.tsx: ADDITIVE ops prop (MutationDialogOps {action, heading, summary, blast, done}); kind
+#   optional (required unless ops set); ops ⇒ prepare once on mount, Cancel disabled while executing,
+#   kind-derived texts replaced by the frozen ops values. Phase machine/testids/dry-run line/focus/error
+#   handling are the CS-12 ones. Absent ⇒ CS-12 behaviour byte-for-byte the same (11+5+2+2+4+9 green, §3).
+# ResourceTable.tsx: ADDITIVE sidePanel?: ReactNode. Absent ⇒ exact previous render (no wrapper). Present ⇒
+#   table region + w-[26.875rem] (430 px, ui-ux §1/Q2; rem per convention C1) docked right, inside the
+#   ResourceTable area — NOT the app right zone (22-6 moves it into the Inspector after CS-21).
+# NOT touched: registry.ts, App.tsx (B7, §7); bindings.ts (never hand-edited); workload.test.ts (READ-ONLY).
+
+---------------------------------------------------------------------------
+7) B7 — full diagnosis (NEW blocker; planner gate-opening commit missing)
+---------------------------------------------------------------------------
+# DESIGN AUTHORITY (design.md §4.2, lines 287–292, verbatim):
+#   "`resource.rolloutUndo`, `resource.cordon`, `resource.uncordon`, `resource.drain` appended LAST to
+#    `COMMAND_IDS` (26 → 30), `mutating: true`, `agentAllowed: false`, no keybinding (D12). This evolves
+#    three merged tests (`registry.test.ts` ×2, `registry.goto.test.ts` ×1: counts 26→30, mutating set,
+#    agent-forbidden 8→12); the planner performs that edit in a separate `test(cs-22): evolve registry [red]`
+#    commit **when the design gate opens** (not in this change's first red commit, to keep merged suites
+#    green until then)."
+# tasks.md line 18: "- [ ] At the gate opening the planner commits `test(cs-22): evolve registry [red]`
+#    (design §4.2) and the component / App-wiring acceptance tests …" — STILL UNCHECKED. No such commit
+#    exists in git log (base 5c8c2ac and earlier). The design gate itself IS open (design-review.md
+#    VERDICT: APPROVED, Reviewed-Commit 58752f2), so the evolve commit is due and missing.
+#
+# CURRENT MERGED STATE (the design's 26→30 / 8→12 counts are stale — cs-21-1/cs-23-4/cs-25-2 evolved the
+# registry after the design was written): COMMAND_IDS has 29 ids; mutating set = 7; agent-forbidden = 11.
+# Appending the 4 D12 commands LAST without evolving the merged tests reddens these READ-ONLY pins:
+#   1. ui/src/lib/commands/registry.test.ts:45–53 — EXACT mutating list:
+#        [resource.shell, resource.portForward, resource.portForwardService, resource.editYaml,
+#         resource.delete, resource.scale, resource.restart]                      (7 → would become 11)
+#   2. ui/src/lib/commands/registry.test.ts:188–200 — EXACT agent-forbidden list:
+#        [workbench.switchContext, workbench.toggleTerminal, resource.shell, resource.portForward,
+#         resource.portForwardService, resource.editYaml, resource.delete, resource.scale,
+#         resource.restart, workbench.openSettings, workbench.newWindow]          (11 → would become 15)
+#   3. ui/src/lib/commands/registry.test.ts:208 — COMMAND_IDS[COMMAND_IDS.length - 3] === "workbench.openSettings"
+#   4. ui/src/lib/commands/registry.sidebar.test.ts:19 — COMMAND_IDS[COMMAND_IDS.length - 2] === "workbench.toggleSideBar"  (CS-21-1)
+#   5. ui/src/lib/commands/newWindow.test.ts:32–33 — COMMAND_IDS[COMMAND_IDS.length - 1] === "workbench.newWindow"
+#        and COMMANDS[COMMANDS.length - 1].id === same                            (CS-23-4)
+# registry.goto.test.ts now holds only RELATIVE invariants (Set size === length, COMMANDS.length ===
+# COMMAND_IDS.length, toContain checks) — cs-25-2 dropped its total-count pin; it stays green on append.
+# So the actual evolve surface is 5 pins across 3 files (design §4.2's "registry.test.ts ×2 +
+# registry.goto.test.ts ×1" predates the cs-21/cs-23 position pins).
+#
+# WHY THE IMPLEMENTER CANNOT PROCEED:
+#   - registry.ts IS in the 22-4 allowlist, but the append is only legal AFTER the planner's evolve [red]
+#     commit: doing it now turns 5 merged READ-ONLY assertions red, and `just ui-check` (the lane gate)
+#     would fail. Evolving merged tests to make an append pass is exactly what 00-rules forbids
+#     ("Don't modify acceptance tests to pass") and what design §4.2 explicitly assigns to the planner.
+#   - App.tsx handlers are typed by CommandId = (typeof COMMAND_IDS)[number] (registry.ts). Until the ids
+#     exist in COMMAND_IDS, no handler/modal wiring for them compiles. The two steps are inseparable and
+#     both sit behind the missing evolve commit.
+#   - No in-allowlist workaround: the pins are exact-list/exact-position assertions on the merged catalog;
+#     any append changes them. (Precedent: 22-1/22-2/22-3 stopped at READ-ONLY guard tests and escalated.)
+#
+# REMAINING 22-4 WORK (after the planner commits `test(cs-22): evolve registry [red]`):
+#   a) registry.ts: append resource.rolloutUndo, resource.cordon, resource.uncordon, resource.drain LAST
+#      (D12: mutating:true, agentAllowed:false, no keybinding, Resource/target args per D12 descriptors).
+#      Expected post-append state: 33 ids; mutating 11; agent-forbidden 15; openSettings at length-7,
+#      toggleSideBar at length-6, newWindow at length-5 — the evolve commit must update all 5 pins above.
+#   b) App.tsx: handlers + modal wiring only — RolloutButton in the workload toolbar, RolloutPanel via the
+#      new ResourceTable sidePanel slot, UndoDialog/CordonDialog via MutationDialog ops, NodeActions in the
+#      node rowActions slot, reloadToken bump after a successful undo, cluster-switch dialog teardown
+#      (CS-12 pattern). No keyboard path opens any dialog (merged guard unchanged).
+#   c) design-review.md web demo (fixture mode) before merge — needs (b).
+#   d) DoD tick + gate-opening checkbox (planner).
+
+---------------------------------------------------------------------------
+8) Notes / observations for planner / reviewer
+---------------------------------------------------------------------------
+# - B7 resolution = planner commits the evolve-registry [red] commit (5 pins, §7) + the App-wiring acceptance
+#   tests named in tasks.md line 18 (RolloutPanel/NodeActions/DrainDialog/App.workload.test.tsx — note the
+#   implementer already added behaviour tests for the first three per the allowlist; the planner's versions
+#   are the acceptance authority). Then the implementer finishes registry.ts + App.tsx (allowlisted) and the
+#   web demo. If the planner prefers different position pins (e.g. re-specify openSettings/sidebar/newWindow
+#   positions), that is a design §4.2 evolution — planner-owned.
+# - 22-5 (next slice): executeDrain(args, onEvent) with the Channel + replace workload.ts hand-written wire
+#   types by the generated bindings types (bindings already carry the workload DTOs from 22-1..22-3);
+#   DrainDialog + drain wiring. 22-6 waits for CS-21 merge.
+# - design-review.md: VERDICT: APPROVED + Reviewed-Commit 58752f2 present; still NO `Security-Design-Review:`
+#   line — reviewer matter, flagged (carried from EVD-1/EVD-2/EVD-3), not implementer's to add.
+# - No new dependencies, no unsafe, no unwrap/expect/panic! in production UI paths; tsc + eslint -D-level
+#   clean; slice-only test-integrity OK. Cluster strings render as text nodes only (no dangerouslySetInnerHTML).
+#   Mock mode (isMockMode()): every entry point disabled + WORKLOAD_NEEDS_DESKTOP, zero IPC (tested).
+# - GUI evidence deferred (DECISIONS #32); web demo pending B7. `just it` / cargo NOT run this slice (UI lane).
+# - DoD left unticked until B7 resolved (registry + App wiring + web demo). B3 is pre-existing/acked and
+#   outside 22-4 authority.
+# - Commits (Conventional Commits, trailer AI-Assisted: opencode/qwen4-max-preview):
+#     b2ca267 test(ui): cs-22-4 implementer tests for RolloutPanel/UndoDialog/NodeActions + stubs [red]
+#     3916910 feat(ui): cs-22-4 workload adapter + rollout panel + undo/cordon dialogs [green]
+#     (this evidence + tasks note committed next as docs(cs-22))

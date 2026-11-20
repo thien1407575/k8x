@@ -1,0 +1,391 @@
+<title>k8x Kind Colours</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: intro + live shell mock (sidebar | tab strip + body) + variant switches + palette table + open questions.
+   Tokens mirror ui/src/index.css (light first, dark below). Group colours are --g-* tokens (7, one per sidebar group), tuned per theme; Settings mock overrides them inline on :root. */
+:root{
+  --bg:#ffffff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;
+  --fg:#1f2328;--muted:#4f5862;--faint:#5a636d;--accent:#0a58c2;--prod:#b3261e;--on-accent:#ffffff;
+  --g-cluster:#4a5866;--g-workloads:#1c5fd1;--g-config:#b04a00;--g-network:#1a7a3a;--g-storage:#7a5230;--g-access:#8a3fb0;--g-custom:#00796b;--k-term:#5a636d;
+  --font-ui:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--font-mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  --text-2xs:10.3px;--text-xs:11.6px;--text-sm:13px;--text-base:14.6px;--text-lg:16.5px;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;
+  --fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--prod:#ff6b6b;--on-accent:#0d1015;
+  --g-cluster:#9aa7b6;--g-workloads:#5c9dff;--g-config:#ff9b4a;--g-network:#4cc76e;--g-storage:#c89a6e;--g-access:#cc8cf0;--g-custom:#4dd0b4;--k-term:#8b93a3;
+  color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;
+  --fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--prod:#ff6b6b;--on-accent:#0d1015;
+  --g-cluster:#9aa7b6;--g-workloads:#5c9dff;--g-config:#ff9b4a;--g-network:#4cc76e;--g-storage:#c89a6e;--g-access:#cc8cf0;--g-custom:#4dd0b4;--k-term:#8b93a3;
+  color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-ui);font-size:var(--text-sm);line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:24px 48px}
+.wrap{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+h1{font-size:22px;font-weight:600;margin:0;text-wrap:balance}
+h2{font-size:var(--text-lg);font-weight:600;margin:0 0 8px;text-wrap:balance}
+p{margin:0;max-width:68ch;color:var(--muted)}
+.eyebrow{font-size:var(--text-2xs);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:600}
+.controls{display:flex;flex-wrap:wrap;gap:16px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--border2);border-radius:6px;overflow:hidden}
+.seg button{font:inherit;font-size:var(--text-xs);background:var(--bg2);color:var(--muted);border:0;border-right:1px solid var(--border);padding:5px 10px;cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent)}
+.seg button:focus-visible,.tab:focus-visible,.nav-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.ctl-label{font-size:var(--text-xs);color:var(--faint);margin-right:6px}
+
+.shell{border:1px solid var(--border2);border-radius:8px;overflow:hidden;display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr);min-height:440px;background:var(--bg)}
+.titlebar{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--border);font-size:var(--text-xs);color:var(--muted)}
+.ctx{font-family:var(--font-mono);color:var(--fg)}
+.side{background:var(--bg2);border-right:1px solid var(--border);padding:0 0 6px;overflow:auto;width:200px;flex:none}
+.dock{position:relative;display:flex;min-height:0;min-width:0}
+.dock-bottom{flex-direction:column;flex:none}
+.rail{display:none;width:36px;flex:none;flex-direction:column;align-items:center;gap:4px;padding:6px 0;background:var(--bg2);border-right:1px solid var(--border)}
+.dock-right .rail{border-right:0;border-left:1px solid var(--border)}
+.dock-bottom .rail{width:auto;height:26px;flex-direction:row;padding:0 6px;border-right:0;border-top:1px solid var(--border)}
+.rail button{min-width:26px;height:26px;border:0;border-radius:5px;background:none;color:var(--muted);cursor:pointer;display:grid;place-items:center;font:inherit;font-size:var(--text-xs)}
+.dock-bottom .rail button{height:22px;padding:0 8px}
+.dock-right .rail button.lbl{writing-mode:vertical-rl;height:auto;padding:8px 0}
+.rail button:hover{background:var(--panel)}
+.rail .gdot{width:9px;height:9px;border-radius:50%;background:var(--kc)}
+.rail button:focus-visible,.phead button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.phead{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:2px;padding:5px 6px 5px 12px;background:var(--bg2);border-bottom:1px solid var(--border);font-size:var(--text-2xs);text-transform:uppercase;letter-spacing:.07em;color:var(--faint);font-weight:600}
+.phead span{margin-right:auto}
+.phead button{width:24px;height:22px;border:0;border-radius:4px;background:none;color:var(--muted);cursor:pointer;display:grid;place-items:center;font:inherit}
+.phead button:hover{background:var(--panel)}
+.phead button[aria-pressed="true"]{color:var(--accent);background:var(--panel2)}
+.rpanel{width:220px;flex:none;background:var(--bg2);border-left:1px solid var(--border);overflow:auto}
+.bpanel{height:130px;background:var(--bg2);border-top:1px solid var(--border);overflow:auto}
+.pbody{padding:8px 12px;font-size:var(--text-xs);color:var(--muted)}
+.pbody .term{font-family:var(--mono,ui-monospace,monospace);color:var(--fg)}
+.dock[data-mode="hidden"] .panel{display:none}
+.dock[data-mode="hidden"] .rail,.dock[data-mode="auto"] .rail{display:flex}
+.dock[data-mode="auto"] .panel{position:absolute;z-index:5;box-shadow:0 0 18px rgb(0 0 0 / .22);opacity:0;visibility:hidden;transition:opacity .12s,transform .12s,visibility .12s}
+.dock-left[data-mode="auto"] .panel{left:36px;top:0;bottom:0;transform:translateX(-8px)}
+.dock-right[data-mode="auto"] .panel{right:36px;top:0;bottom:0;transform:translateX(8px)}
+.dock-bottom[data-mode="auto"] .panel{left:0;right:0;bottom:26px;transform:translateY(8px)}
+.dock[data-mode="auto"] .panel.peek{transform:none;opacity:1;visibility:visible}
+@media (prefers-reduced-motion:reduce){.dock[data-mode="auto"] .panel{transition:none}}
+.sbstate{font-size:var(--text-xs);color:var(--muted);margin-top:8px}
+.grp{font-size:var(--text-2xs);text-transform:uppercase;letter-spacing:.07em;color:var(--faint);padding:8px 12px 3px;font-weight:600}
+.nav-item{display:flex;align-items:center;gap:8px;padding:3px 12px 3px 14px;color:var(--fg);cursor:pointer;position:relative;font-size:var(--text-sm);border:0;background:none;width:100%;text-align:left;font-family:inherit}
+.nav-item:hover{background:var(--panel)}
+.nav-item.sel{background:var(--panel2)}
+.nav-item .count{margin-left:auto;font-size:var(--text-2xs);color:var(--faint);font-variant-numeric:tabular-nums}
+.sw-dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--kc)}
+.sw-abbr{font-family:var(--font-mono);font-size:var(--text-2xs);font-weight:500;color:var(--kc);width:38px;flex:none}
+.side[data-v="bar"] .nav-item::before{content:"";position:absolute;left:0;top:3px;bottom:3px;width:3px;border-radius:0 2px 2px 0;background:var(--kc)}
+.side[data-v="bar"] .nav-item:not(.sel)::before{opacity:.55}
+.side .sw-dot,.side .sw-abbr{display:none}
+.side[data-v="dot"] .sw-dot{display:block}
+.side[data-v="abbr"] .sw-abbr{display:block}
+
+.main{display:flex;flex-direction:column;min-width:0}
+.strip{display:flex;background:var(--bg2);border-bottom:1px solid var(--border);overflow-x:auto;scrollbar-width:thin}
+.tab{flex:none;display:flex;align-items:center;gap:6px;max-width:200px;min-width:0;border:0;border-right:1px solid var(--border);background:transparent;color:var(--muted);padding:4px 8px 4px 10px;cursor:pointer;font-family:inherit;position:relative;text-align:left}
+.tab[aria-selected="true"]{background:var(--bg);color:var(--fg)}
+.tab .t{display:flex;flex-direction:column;min-width:0;line-height:1.2}
+.tab .kind{font-family:var(--font-mono);font-size:var(--text-2xs);font-weight:500;color:var(--kc);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tab .name{font-size:var(--text-xs);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tab[aria-selected="true"] .name{font-weight:500}
+.tab .x{flex:none;width:16px;height:16px;display:grid;place-items:center;border-radius:3px;color:var(--faint);font-size:12px}
+.tab .x:hover{background:var(--panel2)}
+.tab .mark{font-size:var(--text-2xs);color:var(--faint);font-family:var(--font-mono)}
+.tab .ctxlbl{font-family:var(--font-mono);font-size:var(--text-2xs);color:var(--prod);border:1px solid currentColor;border-radius:3px;padding:0 3px}
+.strip[data-v="a"] .tab[aria-selected="true"]::after{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:var(--kc)}
+.strip[data-v="b"] .tab .kind{background:color-mix(in srgb,var(--kc) 16%,transparent);border-radius:3px;padding:0 4px;align-self:flex-start;max-width:100%}
+.strip[data-v="b"] .tab[aria-selected="true"]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--kc)}
+.strip[data-v="c"] .tab{padding-left:12px}
+.strip[data-v="c"] .tab::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--kc);opacity:.45}
+.strip[data-v="c"] .tab[aria-selected="true"]::before{opacity:1}
+
+.crumb{display:flex;gap:6px;align-items:center;padding:6px 12px;font-size:var(--text-xs);color:var(--muted);border-bottom:1px solid var(--border);background:var(--bg);flex-wrap:wrap}
+.crumb .kc{color:var(--kc);font-family:var(--font-mono)}
+.body{padding:14px 16px;display:flex;flex-direction:column;gap:10px;flex:1;background:var(--bg)}
+.ph{height:10px;border-radius:3px;background:var(--panel2)}
+.note{font-size:var(--text-xs);color:var(--faint)}
+
+.tblwrap{overflow-x:auto;border:1px solid var(--border);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:var(--text-xs);min-width:640px}
+th,td{padding:6px 10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:middle}
+th{background:var(--bg2);color:var(--faint);font-weight:600;font-size:var(--text-2xs);text-transform:uppercase;letter-spacing:.06em}
+tr:last-child td{border-bottom:0}
+code{font-family:var(--font-mono)}
+.chip{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono)}
+.chip i{width:10px;height:10px;border-radius:2px;background:var(--kc);display:inline-block}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
+.card{border:1px solid var(--border);border-radius:8px;padding:14px 16px;background:var(--bg2);display:flex;flex-direction:column;gap:8px;min-width:0}
+.card h3{margin:0;font-size:var(--text-sm);font-weight:600}
+.card ul{margin:0;padding-left:18px;color:var(--muted);display:flex;flex-direction:column;gap:4px}
+.rec{font-size:var(--text-2xs);font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:.06em}
+.tbtn{font:inherit;font-size:var(--text-xs);border:1px solid var(--border2);background:var(--bg2);color:var(--fg);border-radius:5px;padding:2px 8px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.tbtn:hover{background:var(--panel2)}
+.tbtn:focus-visible,.cmenu button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.tbtn.ctxbtn{font-family:var(--font-mono);border-color:transparent;background:none}
+.tbtn.ctxbtn:hover{border-color:var(--border2)}
+kbd{font-family:var(--font-mono);font-size:var(--text-2xs);color:var(--faint);border:1px solid var(--border);border-radius:3px;padding:0 3px;background:var(--bg)}
+.tab .pn{flex:none;font-size:11px;opacity:0;cursor:pointer;border-radius:3px;padding:0 1px}
+.tab:hover .pn,.tab.pinned .pn{opacity:1}
+.tab:not(.pinned) .pn{filter:grayscale(1)}
+.tab.preview .name{font-style:italic}
+.istrip{display:flex;gap:2px;border-bottom:1px solid var(--border);padding:2px 4px 0;overflow-x:auto}
+.itab{font:inherit;font-size:var(--text-xs);display:flex;align-items:center;gap:4px;background:none;border:1px solid transparent;border-bottom:0;border-radius:4px 4px 0 0;color:var(--muted);padding:3px 6px;cursor:pointer;white-space:nowrap;max-width:150px}
+.itab .nm{overflow:hidden;text-overflow:ellipsis}
+.itab.preview .nm{font-style:italic}
+.itab[aria-selected=true]{background:var(--bg);border-color:var(--border);color:var(--fg)}
+.itab .ip{opacity:.35}.itab.pinned .ip{opacity:1}
+.itab:focus-visible,.row:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.row{display:flex;gap:12px;width:100%;font:inherit;font-size:var(--text-xs);text-align:left;background:none;border:0;border-bottom:1px solid var(--border);color:var(--fg);padding:5px 6px;cursor:pointer}
+.row:hover{background:var(--panel)}.row.sel{background:var(--panel);box-shadow:inset 2px 0 0 var(--accent)}
+.row .st{color:var(--muted);margin-left:auto}
+.cmenu{position:fixed;z-index:30;background:var(--bg);border:1px solid var(--border2);border-radius:6px;box-shadow:0 6px 24px rgb(0 0 0 / .22);padding:4px;display:none;flex-direction:column;min-width:210px}
+.cmenu.open{display:flex}
+.cmenu button{font:inherit;font-size:var(--text-xs);text-align:left;background:none;border:0;color:var(--fg);padding:5px 8px;border-radius:4px;cursor:pointer;display:flex;justify-content:space-between;gap:12px}
+.cmenu button:hover{background:var(--panel)}
+.cmenu button[disabled]{color:var(--faint);cursor:default}
+.cmenu hr{border:0;border-top:1px solid var(--border);margin:4px 0}
+.new{font-size:var(--text-2xs);font-weight:600;color:var(--on-accent);background:var(--accent);border-radius:3px;padding:0 4px;margin-left:6px;vertical-align:1px}
+@media (max-width:640px){.side{width:150px}.tbtn kbd{display:none}}
+</style>
+
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:6px">
+    <span class="eyebrow">CS-26 · design gate · mockup v6 (2026-11-19: + nút Terminal, pin tab / nhiều tab cho 1 resource, tên cluster chỉ hiện 1 lần)</span>
+    <h1>Màu theo loại resource + tiêu đề tab 2 dòng</h1>
+    <p>Mỗi kind có một màu riêng. Màu đó xuất hiện ở menu Resources, ở nhãn kind trên tab và ở breadcrumb. Tiêu đề tab tách thành 2 dòng: dòng nhỏ phía trên là kind viết tắt (short name của kubectl), dòng chính là tên resource. Bấm các nút để so sánh biến thể; bấm tab để thấy menu và breadcrumb đổi theo.</p>
+  </header>
+
+  <div class="controls" role="group" aria-label="Mockup options">
+    <div><span class="ctl-label">Menu</span><span class="seg" id="segSide">
+      <button type="button" data-v="bar" aria-pressed="false">S1 vạch trái</button>
+      <button type="button" data-v="dot" aria-pressed="true">S2 chấm màu</button>
+      <button type="button" data-v="abbr" aria-pressed="false">S3 viết tắt</button></span></div>
+    <div><span class="ctl-label">Tab</span><span class="seg" id="segTab">
+      <button type="button" data-v="a" aria-pressed="true">A nhãn + vạch trên</button>
+      <button type="button" data-v="b" aria-pressed="false">B chip nền</button>
+      <button type="button" data-v="c" aria-pressed="false">C sọc trái</button></span></div>
+    <div><span class="ctl-label">Giao diện</span><span class="seg" id="segTheme">
+      <button type="button" data-v="" aria-pressed="true">Hệ thống</button>
+      <button type="button" data-v="light" aria-pressed="false">Sáng</button>
+      <button type="button" data-v="dark" aria-pressed="false">Tối</button></span></div>
+  </div>
+
+  <section class="shell" id="shell" aria-label="k8x window mock">
+    <div class="titlebar"><span>k8x</span><button type="button" class="tbtn ctxbtn" aria-label="Change cluster: kiri-k3s" title="Đổi cluster">kiri-k3s ▾</button><span style="margin-left:auto">namespace: <span class="ctx">shop</span></span><button type="button" class="tbtn" id="btnTerm" title="Mở terminal mới trong panel dưới">⌨ Terminal <kbd>Ctrl+`</kbd></button></div>
+    <div class="dock dock-left" id="dk-left" data-mode="docked"><div class="rail" aria-label="Resources rail"></div><nav class="side panel" id="side" data-v="dot" aria-label="Resources"></nav></div>
+    <div class="main" style="position:relative">
+      <div class="strip" id="strip" data-v="a" role="tablist" aria-label="Open tabs"></div>
+      <div class="crumb" id="crumb"></div>
+      <div class="body">
+        <div id="rows" role="list" aria-label="Pods (mock)"></div>
+        <p class="note" id="bodyNote"></p>
+      </div>
+      <div class="dock dock-bottom" id="dk-bottom" data-mode="docked"><div class="panel bpanel" aria-label="Panel"><div class="phead"><span>Terminal · Logs</span></div><div class="pbody"><div class="term" id="termBody"></div></div></div><div class="rail" aria-label="Panel rail"></div></div>
+    </div>
+    <div class="dock dock-right" id="dk-right" data-mode="docked"><div class="panel rpanel" aria-label="Inspector"><div class="phead"><span>Inspector</span></div><div class="istrip" id="istrip" role="tablist" aria-label="Inspector tabs"></div><div class="pbody" id="ibody"></div></div><div class="rail" aria-label="Inspector rail"></div></div>
+  </section>
+  <div class="cmenu" id="cmenu" role="menu" aria-label="Tab actions"></div>
+  <p class="sbstate" id="sbstate" aria-live="polite"></p>
+
+  <section>
+    <h2>Mới ở v6–v7: Terminal, pin tab, nhiều tab cho 1 resource, Inspector chỉ giữ tab đã pin</h2>
+    <div class="cols">
+      <div class="card"><span class="rec">Đề xuất</span><h3>Nút Terminal <span class="new">mới</span></h3>
+        <ul><li>Nút <b>⌨ Terminal</b> ở góc phải titlebar, phím <b>Ctrl+`</b> (macOS ⌘+`). Bấm thử ở mock trên.</li><li>Mỗi lần bấm mở một phiên terminal <b>mới</b> trong panel dưới; panel đang ẩn hoặc tự ẩn thì hiện ra.</li><li>Shell vào pod vẫn là phím <code>s</code> trên bảng Pods và nút Shell trong Inspector.</li><li>Chưa kết nối cluster thì nút bị khoá (như lệnh <code>workbench.toggleTerminal</code> hiện tại). Agent không được bấm.</li></ul></div>
+      <div class="card"><span class="rec">Đề xuất</span><h3>Tab xem trước và tab đã pin <span class="new">mới</span></h3>
+        <ul><li>Tab chưa pin là <b>tab xem trước</b> (tên in nghiêng): bấm mục khác ở menu Resources thì tab này đổi nội dung, không mở thêm tab.</li><li><b>📌 Pin</b> một tab thì nó được giữ lại: lần mở tiếp theo ra tab mới bên cạnh. Mở lại đúng resource đó vẫn ra tab mới, nên xem được cùng lúc 2 tab Pods hoặc 2 tab cùng một pod.</li><li>Tab đã pin không bị đóng tự động khi quá 20 tab và được giữ khi mở lại app (cờ pinned hiện có).</li><li>Mở thẳng tab mới: <b>Ctrl+click</b> hoặc chuột giữa trên menu, hoặc <b>Duplicate</b> trong menu chuột phải của tab.</li></ul></div>
+      <div class="card"><span class="rec">Đề xuất</span><h3>Inspector chỉ giữ tab đã pin <span class="new">mới v7</span></h3>
+        <ul><li>Bấm một dòng trong bảng (thử ở mock: các pod) thì Inspector mở object đó ở <b>tab xem trước</b> (tên in nghiêng).</li><li>Bấm dòng khác: tab xem trước <b>đổi sang object mới</b>, không mở thêm tab. Inspector không còn dồn hàng chục tab.</li><li><b>📌 Pin</b> tab Inspector thì nó được giữ lại; object kế tiếp mở ở một tab xem trước mới bên cạnh. Mở lại object đã có tab thì chỉ chuyển sang tab đó.</li><li>Phím <code>d</code> / Enter trên bảng và lệnh "Open inspector" dùng cùng quy tắc. Tối đa 1 tab xem trước trong Inspector.</li><li>Đóng tab ×, chuột phải (Pin, Đóng) giống tab chính. Trạng thái pin không lưu qua lần mở app (như tab chính).</li></ul></div>
+      <div class="card"><span class="rec">Đã quyết</span><h3>Kéo tab ra thành cửa sổ</h3>
+        <ul><li>Giữ ở <b>P2-4</b> (maintainer 2026-11-19), không làm trong CS-26.</li><li>Menu chuột phải của tab chừa sẵn mục "Mở trong cửa sổ mới · P2-4" ở trạng thái khoá để thấy chỗ đặt.</li><li>Lý do kỹ thuật: kéo thả HTML5 không đi được giữa 2 cửa sổ OS, nên P2-4 làm bằng lệnh trước, kéo thả native sau.</li></ul></div>
+      <div class="card"><span class="rec">Sửa lỗi CS-27</span><h3>Tên cluster chỉ hiện 1 lần</h3>
+        <ul><li>Breadcrumb bỏ mục cluster, bắt đầu từ namespace.</li><li>Tên cluster trên titlebar thành nút <b>kiri-k3s ▾</b> để đổi cluster.</li><li>Đổi resource ở menu thì namespace đang chọn được giữ nguyên, không về default.</li></ul></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Cả 3 panel: pin, tự ẩn, thu gọn (từ v4, chưa duyệt)</h2>
+    <div class="cols">
+      <div class="card"><span class="rec">Đề xuất</span><h3>Cùng 2 nút trên đầu mọi panel</h3>
+        <ul><li>Áp cho cả 3 panel: <b>Resources</b> (trái, Ctrl+B), <b>Terminal/Logs</b> (dưới, Ctrl+J), <b>Inspector</b> (phải, Ctrl+Shift+Y).</li><li><b>📌 Pin</b>: bật thì panel nằm cố định, chiếm chỗ như hiện tại. Tắt thì panel <b>tự ẩn</b>.</li><li><b>« ▾ » Ẩn</b>: thu panel về một rail mỏng ở mép (vẫn pin). Bấm nút mở trên rail hoặc phím tắt để mở lại.</li><li>Mỗi panel nhớ riêng trạng thái pin: <code>workbench.sideBar.pinned</code>, <code>workbench.panel.pinned</code>, <code>workbench.auxBar.pinned</code>; mọi cửa sổ dùng chung.</li></ul></div>
+      <div class="card"><span class="rec">Tự ẩn</span><h3>Khi bỏ pin</h3>
+        <ul><li>Mép panel chỉ còn rail: trái là 7 chấm màu nhóm; dưới là nhãn tab (Terminal, Logs); phải là nhãn dọc "Inspector".</li><li>Rê chuột vào rail ~150 ms: panel trượt ra <b>đè lên</b> nội dung, không đẩy bảng.</li><li>Chuột rời ~400 ms, Esc, bấm ra ngoài, hoặc chọn một mục: panel tự ẩn.</li><li><b>Không tự ẩn khi focus đang ở trong panel</b> (ví dụ đang gõ terminal); chỉ ẩn khi Esc, bấm ra ngoài hoặc phím tắt.</li><li>Ẩn panel không bao giờ dừng shell hay stream logs (giữ quy tắc keep-mounted).</li></ul></div>
+      <div class="card"><span class="rec">Câu hỏi</span><h3>Mặc định khi cài mới</h3>
+        <ul><li>Đề xuất: cả 3 mặc định <b>pin</b> (giữ bố cục hiện tại); bấm 📌 một lần là chuyển panel đó sang tự ẩn và được nhớ.</li><li>Panel dưới/phải không có tab nào thì không hiện cả rail (như hiện tại).</li></ul></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Settings › Tab colors (mock, đổi thử được)</h2>
+    <p style="margin-bottom:12px">7 màu cho 7 nhóm của menu resource. Đổi màu ở đây thì sidebar và tab phía trên đổi ngay. Màu mặc định khác nhau giữa theme sáng và tối; màu người dùng chọn áp cho cả hai theme. Nút ↺ trả về mặc định.</p>
+    <div class="tblwrap"><table>
+      <thead><tr><th>Nhóm</th><th>Gồm</th><th>Màu</th><th></th></tr></thead>
+      <tbody id="ptable"></tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Ý tưởng và câu hỏi mở</h2>
+    <div class="cols">
+      <div class="card"><span class="rec">Đề xuất</span><h3>Menu: S2 chấm màu 6px</h3>
+        <ul><li>Chấm tròn 6px trước tên mục; chữ giữ màu cũ, mục đang chọn giữ viền accent như hiện tại.</li><li>Không đụng viền trái đang dùng cho trạng thái chọn (S1 sẽ đè lên nó).</li><li>Không thêm chữ, không đổi độ rộng menu.</li></ul></div>
+      <div class="card"><span class="rec">Đề xuất</span><h3>Tab: A nhãn màu + vạch trên khi active</h3>
+        <ul><li>Màu theo nhóm của menu (Pod, Deployment cùng xanh Workloads); nhãn chữ vẫn là kind.</li><li>Dòng trên: short name kubectl (<code>pod</code>, <code>deploy</code>, <code>svc</code>, <code>cm</code>, <code>sec</code>…), mono 10.3px, có màu.</li><li>Dòng dưới: tên resource 11.6px, cắt bằng … khi dài; tooltip hiện đầy đủ.</li><li>Tab active có vạch 2px màu kind ở mép trên. Tab cao thêm khoảng 6px.</li></ul></div>
+      <div class="card"><span class="rec">Quy tắc</span><h3>CRD và tab không phải resource</h3>
+        <ul><li>Mọi CRD (và Definitions) dùng màu nhóm Custom resources; nhãn là tên số nhiều cắt 7 ký tự + … (<code>certifi…</code>).</li><li>Tab công cụ (terminal, settings, overview…) xám trung tính, không thuộc 7 màu, không chỉnh được.</li><li>Tab logs: màu Workloads, nhãn <code>logs</code>, dòng chính là tên pod.</li></ul></div>
+      <div class="card"><span class="rec">Settings</span><h3>Lưu và áp màu</h3>
+        <ul><li>Setting mới <code>workbench.groupColors</code>, chỉ nhận 7 id nhóm và giá trị <code>#rrggbb</code>; sai thì từ chối.</li><li>Đổi màu ở một cửa sổ thì mọi cửa sổ cập nhật (qua sự kiện config-changed sẵn có).</li><li>Chế độ read-only của Settings thì ô màu bị khoá như các dòng khác.</li></ul></div>
+    </div>
+    <p style="margin-top:12px" class="note">Màu không bao giờ là tín hiệu duy nhất: luôn có nhãn chữ đi kèm, nên người mù màu vẫn đọc được. DOM contract của TabStrip (role="tab", data-testid, nút Close/Tab actions) giữ nguyên; aria-label của tab thành "&lt;Kind&gt; &lt;name&gt;".</p>
+  </section>
+</div>
+
+<script>
+const GROUPS=[["cluster","Cluster","Nodes, Namespaces, Events"],["workloads","Workloads","Pods, Deployments, StatefulSets, DaemonSets, Jobs…"],["config","Config","ConfigMaps, Secrets, HPA…"],["network","Network","Services, Ingresses, Endpoints…"],["storage","Storage","PVCs, PVs, StorageClasses"],["access","Access Control","ServiceAccounts, Roles, Bindings"],["custom","Custom resources","Definitions + mọi CRD"]];
+const GN=Object.fromEntries(GROUPS.map(g=>[g[0],g[1]]));
+const KINDS=[
+ {k:"node",kind:"Node",abbr:"no",g:"cluster",n:1},
+ {k:"ns",kind:"Namespace",abbr:"ns",g:"cluster",n:5},
+ {k:"pod",kind:"Pod",abbr:"pod",g:"workloads",n:14},
+ {k:"deploy",kind:"Deployment",abbr:"deploy",g:"workloads",n:6},
+ {k:"sts",kind:"StatefulSet",abbr:"sts",g:"workloads",n:2},
+ {k:"job",kind:"Job",abbr:"job",g:"workloads",n:4},
+ {k:"cm",kind:"ConfigMap",abbr:"cm",g:"config",n:9},
+ {k:"secret",kind:"Secret",abbr:"sec",g:"config",n:5},
+ {k:"svc",kind:"Service",abbr:"svc",g:"network",n:7},
+ {k:"ing",kind:"Ingress",abbr:"ing",g:"network",n:2},
+ {k:"pvc",kind:"PersistentVolumeClaim",abbr:"pvc",g:"storage",n:3},
+ {k:"sa",kind:"ServiceAccount",abbr:"sa",g:"access",n:4},
+ {k:"crd1",kind:"Certificate",abbr:"cert",g:"custom",n:2},
+];
+const byK=Object.fromEntries(KINDS.map(x=>[x.k,x]));
+const cv=k=>k==="term"?"var(--k-term)":`var(--g-${byK[k].g})`;
+let TABS=[
+ {k:"pod",name:"Pods · shop",pin:true},
+ {k:"pod",name:"checkout-7f9c6d8b5-x2lqp",pin:true},
+ {k:"deploy",name:"Deployments · shop"},
+ {k:"svc",name:"checkout-api",pin:true},
+ {k:"secret",name:"payment-gateway-credentials",pin:true},
+ {k:"crd1",kindLabel:"certifi…",kindFull:"Certificate (cert-manager.io)",name:"shop-tls",pin:true},
+ {k:"pod",name:"checkout-7f9c6d8b5-x2lqp",kindLabel:"logs",kindFull:"Pod logs",pin:true},
+];
+let active=2;
+const TERMS=["sh · worker-0"];
+const side=document.getElementById("side"),strip=document.getElementById("strip"),crumb=document.getElementById("crumb");
+function plural(x){return x.kind==="PersistentVolumeClaim"?"PVCs":x.kind==="Ingress"?"Ingresses":x.kind==="Certificate"?"Certificates (cert-manager.io)":x.kind+"s";}
+const DOCKS={
+ left:{name:"Resources",key:"Ctrl+B",hide:"«",show:"»",pinned:true,hidden:false},
+ bottom:{name:"Terminal · Logs",key:"Ctrl+J",hide:"▾",show:"▴",pinned:true,hidden:false},
+ right:{name:"Inspector",key:"Ctrl+Shift+Y",hide:"»",show:"«",pinned:true,hidden:false}};
+for(const id in DOCKS){const d=DOCKS[id];d.el=document.getElementById("dk-"+id);d.panel=d.el.querySelector(".panel");d.rail=d.el.querySelector(".rail");d.pt=0;d.ht=0;}
+const dmode=d=>d.pinned?(d.hidden?"hidden":"docked"):"auto";
+function headBtns(id){const d=DOCKS[id];return `<button type="button" data-act="pin" data-dock="${id}" aria-pressed="${d.pinned}" title="${d.pinned?"Bỏ pin (tự ẩn)":"Pin"}" aria-label="${d.pinned?"Unpin":"Pin"} ${d.name}">📌</button><button type="button" data-act="hide" data-dock="${id}" title="Ẩn (${d.key})" aria-label="Hide ${d.name}">${d.hide}</button>`;}
+function renderRail(id){const d=DOCKS[id];const open=d.pinned?`<button type="button" data-act="show" title="Hiện ${d.name} (${d.key})" aria-label="Show ${d.name}">${d.show}</button>`:"";
+  if(id==="left")d.rail.innerHTML=open+GROUPS.map(g=>`<button type="button" data-grp="${g[0]}" title="${g[1]}" aria-label="${g[1]}" style="--kc:var(--g-${g[0]})"><span class="gdot"></span></button>`).join("");
+  else if(id==="bottom")d.rail.innerHTML=open+TERMS.map(t=>`<button type="button" class="lbl">Terminal · ${t}</button>`).join("")+`<button type="button" class="lbl">Logs · checkout</button>`;
+  else d.rail.innerHTML=open+`<button type="button" class="lbl">Inspector</button>`;}
+function applyDock(id){const d=DOCKS[id];d.el.dataset.mode=dmode(d);if(d.pinned)d.panel.classList.remove("peek");
+  if(id==="left")renderSide();else{const nm=id==="bottom"?`Terminal (${TERMS.length}) · Logs`:d.name;d.panel.querySelector(".phead").innerHTML=`<span>${nm}</span>`+headBtns(id);renderRail(id);
+  if(id==="bottom")document.getElementById("termBody").innerHTML=`[${TERMS.length}] ${TERMS[TERMS.length-1]}<br>/app$ _`;}
+  document.getElementById("sbstate").textContent="Trạng thái: "+Object.entries(DOCKS).map(([k,x])=>`${x.name} = ${({docked:"pin",hidden:"thu gọn",auto:"tự ẩn"})[dmode(x)]}`).join(" · ")+". Thử bấm 📌 hoặc nút ẩn trên đầu từng panel; khi tự ẩn, rê chuột vào rail ở mép.";}
+function peek(id,on){const d=DOCKS[id];clearTimeout(d.pt);clearTimeout(d.ht);if(dmode(d)!=="auto")return;d.panel.classList.toggle("peek",on);}
+function setHidden(id,h){DOCKS[id].hidden=h;applyDock(id);}
+for(const id in DOCKS){const d=DOCKS[id];
+  d.rail.addEventListener("mouseenter",()=>{if(dmode(d)!=="auto")return;clearTimeout(d.ht);d.pt=setTimeout(()=>peek(id,true),150);});
+  d.rail.addEventListener("mouseleave",()=>clearTimeout(d.pt));
+  d.el.addEventListener("mouseleave",()=>{if(dmode(d)!=="auto")return;clearTimeout(d.pt);
+    d.ht=setTimeout(()=>{if(!d.panel.contains(document.activeElement))peek(id,false);},400);});
+  d.panel.addEventListener("mouseenter",()=>clearTimeout(d.ht));
+  d.rail.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;
+    if(b.dataset.act==="show"||dmode(d)==="hidden"){setHidden(id,false);return;}
+    peek(id,true);if(b.dataset.grp){const h=side.querySelector(`[data-g="${b.dataset.grp}"]`);if(h)side.scrollTop=h.offsetTop-30;}});
+  d.el.addEventListener("click",e=>{const b=e.target.closest(".phead button");if(!b)return;
+    if(b.dataset.act==="pin"){d.pinned=!d.pinned;d.hidden=false;applyDock(id);if(!d.pinned)peek(id,true);return;}
+    if(b.dataset.act==="hide"){if(d.pinned)setHidden(id,true);else peek(id,false);}});}
+function openKind(k,forceNew){const x=byK[k],t={k,name:plural(x)+(x.g==="cluster"?"":" · shop")};
+  const same=TABS.findIndex(o=>!o.kindLabel&&o.k===k&&o.name===t.name);
+  if(!forceNew&&same>=0&&!TABS[same].pin){active=same;}
+  else{const pv=TABS.findIndex(o=>!o.pin);
+    if(!forceNew&&pv>=0){TABS[pv]=t;active=pv;}else{TABS.splice(active+1,0,t);active=active+1;}}
+  renderTabs();}
+side.addEventListener("click",e=>{const b=e.target.closest(".nav-item");if(!b)return;openKind(b.dataset.k,e.ctrlKey||e.metaKey);if(!DOCKS.left.pinned)peek("left",false);});
+side.addEventListener("auxclick",e=>{const b=e.target.closest(".nav-item");if(b&&e.button===1){e.preventDefault();openKind(b.dataset.k,true);}});
+const PODS=[["checkout-7f9c6d8b5-x2lqp","Running","worker-0",2],["checkout-7f9c6d8b5-9kz2m","Running","worker-1",2],["cart-5d8f7b6c4-tq7wn","Running","worker-0",1],["payments-6c9d8f5b7-h4jxr","CrashLoopBackOff","worker-2",1]];
+let ITABS=[{i:0,pin:false}],iact=0;
+function inspect(pi){const ex=ITABS.findIndex(t=>t.i===pi);
+  if(ex>=0){iact=ex;}else{const pv=ITABS.findIndex(t=>!t.pin);if(pv>=0){ITABS[pv]={i:pi,pin:false};iact=pv;}else{ITABS.push({i:pi,pin:false});iact=ITABS.length-1;}}
+  renderInsp();}
+function renderInsp(){const is=document.getElementById("istrip"),ib=document.getElementById("ibody");
+  is.innerHTML=ITABS.map((t,j)=>{const p=PODS[t.i];return `<button type="button" role="tab" class="itab ${t.pin?"pinned":"preview"}" aria-selected="${j===iact}" data-j="${j}" title="${t.pin?"Tab đã pin":"Tab xem trước: bấm dòng khác sẽ thay nội dung"}" aria-label="Pod ${p[0]}${t.pin?" (pinned)":" (preview)"}"><span class="nm">${p[0]}</span><span class="ip" data-a="pin" title="${t.pin?"Bỏ pin":"Pin (giữ lại tab này)"}">📌</span><span data-a="close" title="Đóng">×</span></button>`;}).join("");
+  const cur=ITABS[iact];ib.innerHTML=cur?(()=>{const p=PODS[cur.i];return `Pod ${p[0]}<br>Status: ${p[1]}<br>Node: ${p[2]}<br>Containers: ${p[3]}<br><span style="color:var(--muted)">${cur.pin?"📌 Đã pin: giữ lại khi mở object khác.":"Xem trước: bấm dòng khác sẽ thay tab này."}</span>`;})():"<span style=\"color:var(--muted)\">Chưa chọn object.</span>";
+  document.getElementById("rows").innerHTML=PODS.map((p,k)=>`<button type="button" role="listitem" class="row${cur&&cur.i===k?" sel":""}" data-p="${k}"><span>${p[0]}</span><span class="st">${p[1]} · ${p[2]}</span></button>`).join("");}
+document.getElementById("rows").addEventListener("click",e=>{const r=e.target.closest(".row");if(r)inspect(+r.dataset.p);});
+document.getElementById("istrip").addEventListener("click",e=>{const b=e.target.closest(".itab");if(!b)return;const j=+b.dataset.j,a=e.target.dataset.a;
+  if(a==="pin")ITABS[j].pin=!ITABS[j].pin;else if(a==="close"){ITABS.splice(j,1);iact=Math.min(iact>j?iact-1:iact,ITABS.length-1);}else iact=j;renderInsp();});
+function newTerminal(){TERMS.push(`sh · local ${TERMS.length+1}`);const d=DOCKS.bottom;if(d.pinned)d.hidden=false;applyDock("bottom");if(!d.pinned)peek("bottom",true);}
+document.getElementById("btnTerm").addEventListener("click",newTerminal);
+function toggleDock(id){const d=DOCKS[id];if(d.pinned){setHidden(id,!d.hidden);return;}
+  const on=!d.panel.classList.contains("peek");peek(id,on);if(on){const f=d.panel.querySelector(".nav-item,button");if(f)f.focus();}}
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"){for(const id in DOCKS)if(DOCKS[id].panel.classList.contains("peek"))peek(id,false);return;}
+  if(!(e.ctrlKey||e.metaKey))return;const k=e.key.toLowerCase();
+  if(e.key==="`"){e.preventDefault();newTerminal();return;}
+  const id=k==="b"&&!e.shiftKey?"left":k==="j"&&!e.shiftKey?"bottom":k==="y"&&e.shiftKey?"right":null;
+  if(id){e.preventDefault();toggleDock(id);}});
+document.addEventListener("pointerdown",e=>{for(const id in DOCKS){const d=DOCKS[id];if(dmode(d)==="auto"&&!d.el.contains(e.target))peek(id,false);}});
+function applySb(){for(const id in DOCKS)applyDock(id);}
+function renderSide(){
+  let html=`<div class="phead"><span>Resources</span>${headBtns("left")}</div>`,g="";const ak=TABS[active].k;
+  renderRail("left");
+  KINDS.forEach(x=>{ if(x.g!==g){g=x.g;html+=`<div class="grp" data-g="${g}">${GN[g]}</div>`;}
+    html+=`<button type="button" data-k="${x.k}" title="Bấm: mở ở tab xem trước · Ctrl+click: tab mới" class="nav-item${ak===x.k?" sel":""}" style="--kc:${cv(x.k)}"><span class="sw-dot"></span><span class="sw-abbr">${x.abbr}</span><span>${plural(x)}</span><span class="count">${x.n}</span></button>`;});
+  side.innerHTML=html;
+}
+function meta(t){const kd=byK[t.k];return{label:t.kindLabel||kd.abbr,full:t.kindFull||kd.kind};}
+function renderTabs(){
+  strip.innerHTML=TABS.map((t,i)=>{const m=meta(t);
+    const cls="tab"+(t.pin?" pinned":" preview");
+    return `<button type="button" role="tab" class="${cls}" aria-selected="${i===active}" tabindex="${i===active?0:-1}" data-i="${i}" style="--kc:${cv(t.k)}" title="${m.full}: ${t.name}" aria-label="${m.full} ${t.name}">
+      <span class="t"><span class="kind">${m.label}</span><span class="name">${t.name}</span></span>
+      ${t.ctx?`<span class="ctxlbl">${t.ctx}</span>`:""}<span class="pn" aria-hidden="true" title="${t.pin?"Bỏ pin":"Pin tab (giữ lại, lần mở sau ra tab mới)"}">📌</span>
+      <span class="x" aria-hidden="true">×</span></button>`;}).join("");
+  const t=TABS[active],m=meta(t);
+  crumb.style.setProperty("--kc",cv(t.k));
+  crumb.innerHTML=`<span>shop</span><span>/</span><span class="kc">${m.full}</span><span>/</span><span style="color:var(--fg)">${t.name}</span>`;
+  document.getElementById("bodyNote").textContent=`Nội dung tab "${t.name}" (mock).`;
+  renderSide();
+}
+function focusActive(){const el=strip.querySelector(`[data-i="${active}"]`);if(el)el.focus();}
+function tabAct(i,act){const t=TABS[i];
+  if(act==="pin")t.pin=!t.pin;
+  else if(act==="dup"){TABS.splice(i+1,0,{...t,pin:true});t.pin=true;active=i+1;}
+  else if(act==="close"&&TABS.length>1){TABS.splice(i,1);if(active>=TABS.length)active=TABS.length-1;else if(active>i)active--;}
+  renderTabs();focusActive();}
+strip.addEventListener("click",e=>{const b=e.target.closest(".tab");if(!b)return;const i=+b.dataset.i;
+  if(e.target.closest(".pn")){tabAct(i,"pin");return;}if(e.target.closest(".x")){tabAct(i,"close");return;}
+  active=i;renderTabs();focusActive();});
+const cm=document.getElementById("cmenu");
+function openMenu(i,x,y){const t=TABS[i];
+  cm.innerHTML=`<button type="button" role="menuitem" data-a="pin">${t.pin?"Bỏ pin":"📌 Pin tab"}</button><button type="button" role="menuitem" data-a="dup">⧉ Duplicate (mở thêm tab)</button><button type="button" role="menuitem" data-a="close">Đóng <kbd>Ctrl+W</kbd></button><hr><button type="button" role="menuitem" disabled>Mở trong cửa sổ mới · P2-4</button>`;
+  cm.dataset.i=i;cm.style.left=Math.min(x,innerWidth-230)+"px";cm.style.top=y+"px";cm.classList.add("open");cm.querySelector("button").focus();}
+strip.addEventListener("contextmenu",e=>{const b=e.target.closest(".tab");if(!b)return;e.preventDefault();openMenu(+b.dataset.i,e.clientX,e.clientY);});
+cm.addEventListener("click",e=>{const b=e.target.closest("button[data-a]");if(!b)return;cm.classList.remove("open");tabAct(+cm.dataset.i,b.dataset.a);});
+document.addEventListener("pointerdown",e=>{if(!cm.contains(e.target))cm.classList.remove("open");});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")cm.classList.remove("open");});
+strip.addEventListener("keydown",e=>{if((e.key==="F10"&&e.shiftKey)||e.key==="ContextMenu"){const b=e.target.closest(".tab");if(b){e.preventDefault();const r=b.getBoundingClientRect();openMenu(+b.dataset.i,r.left,r.bottom);}return;}
+  if(e.key!=="ArrowRight"&&e.key!=="ArrowLeft")return;e.preventDefault();active=(active+(e.key==="ArrowRight"?1:-1)+TABS.length)%TABS.length;renderTabs();strip.querySelector(`[data-i="${active}"]`).focus();});
+function seg(id,fn){const s=document.getElementById(id);s.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;s.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x===b)));fn(b.dataset.v);});}
+seg("segSide",v=>side.dataset.v=v);
+seg("segTab",v=>strip.dataset.v=v);
+seg("segTheme",v=>{if(v)R.setAttribute("data-theme",v);else R.removeAttribute("data-theme");renderSettings();});
+const ptable=document.getElementById("ptable"),R=document.documentElement;
+function curHex(id){return getComputedStyle(R).getPropertyValue(`--g-${id}`).trim();}
+function renderSettings(){ptable.innerHTML=GROUPS.map(([id,name,inc])=>`<tr style="--kc:var(--g-${id})"><td><span class="chip"><i></i>${name}</span></td><td>${inc}</td><td><input type="color" data-g="${id}" value="${curHex(id)}" aria-label="Màu nhóm ${name}"> <code>${R.style.getPropertyValue(`--g-${id}`)?"tuỳ chỉnh":"mặc định"}</code></td><td><button type="button" class="rst" data-g="${id}" aria-label="Đặt lại màu ${name}">↺</button></td></tr>`).join("");}
+ptable.addEventListener("input",e=>{const i=e.target.closest("input[data-g]");if(!i||!/^#[0-9a-f]{6}$/i.test(i.value))return;R.style.setProperty(`--g-${i.dataset.g}`,i.value);i.nextElementSibling.textContent="tuỳ chỉnh";});
+ptable.addEventListener("click",e=>{const b=e.target.closest(".rst");if(!b)return;R.style.removeProperty(`--g-${b.dataset.g}`);renderSettings();});
+renderTabs();renderSettings();applySb();
+renderInsp();
+</script>

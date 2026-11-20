@@ -28,13 +28,16 @@ export type LayoutTab = {
 export type LayoutSnapshot = {
   version: typeof LAYOUT_VERSION;
   zones: Record<ZoneId, { visible: boolean }>;
-  /** Pinned tabs only, zone order main → bottom → right, then tab order. */
+  /** Pinned tabs only, zone order main → bottom, then tab order.
+   *  CS-26-4 (R-26-6): right-zone (Inspector) tabs are NEVER persisted. */
   pinned: LayoutTab[];
 };
 
 export function snapshotLayout(state: ShellState): LayoutSnapshot {
   const pinned: LayoutTab[] = [];
   for (const zone of ZONES) {
+    // CS-26-4 (R-26-6): Inspector pins are session-only — no right entries.
+    if (zone === "right") continue;
     for (const activity of tabsOf(state, zone)) {
       // Only pinned tabs survive a restart (ui-shell §3 "Pin (D8)"); ids and
       // live session ids are runtime-only and never persisted.
@@ -106,6 +109,9 @@ export function restoreLayout(raw: unknown): ShellState {
     const kind = entry.kind;
     const zone = entry.zone;
     if (!isActivityKind(kind) || !isZoneId(zone)) continue;
+    // CS-26-4 (R-26-6): right entries of an older file are dropped without
+    // consuming an id — the Inspector starts empty after a restart.
+    if (zone === "right") continue;
     const clusterId = readName(entry.clusterId);
     const namespace = readName(entry.namespace);
     const target = readTarget(entry.target);

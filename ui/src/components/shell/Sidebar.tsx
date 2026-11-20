@@ -17,18 +17,41 @@
  *   default = first row), the rest -1. Keys via `navKey`. Click on an item:
  *   `onOpen(item)`; click on a group: toggles it (`onState`).
  * - icons are SVG (`Icon`), aria-hidden (DECISIONS #36).
+ *
+ * CS-26-2 (additive, design.md "Sidebar DOM"): every item row carries
+ * `data-kind-color="<colorVar>"` and a decorative 6px dot
+ * (`data-testid="nav-kind-dot"`, aria-hidden) painted from the group colour
+ * token before the label (R-26-1/R-26-2). Inline style values are only
+ * `var(--color-group-*)`, never a literal colour.
+ *
+ * CS-26-4 (additive, design.md R-26-7 / ui-ux.md "Sidebar"): click / Enter =
+ * preview open (`onOpen(item)`); Ctrl/Cmd+click and middle-click (auxclick,
+ * button 1) = `onOpen(item, { newTab: true })`. The item tooltip keeps the
+ * label and mentions the new-tab gesture.
+ *
+ * CS-26-6 (additive, header slot only): optional `headerActions` ReactNode
+ * rendered in the expanded header row next to `nav-toggle` (App passes the
+ * left `DockHeader`). No change to the 26-2 DOM contracts; absent prop =
+ * exactly the previous header.
  */
 import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { NavGroup, NavItem } from "../../lib/nav/tree";
 import { flattenNav, navKey, setCollapsed, toggleGroup, type NavRow, type NavState } from "../../lib/nav/navState";
+import { kindMetaOfGvr } from "../../lib/nav/kindMeta";
 import Icon from "../icons/Icon";
+
+/** The gvr of the pods view (`pods` target), as used by `tabTitle.ts`. */
+const PODS_GVR = "v1/pods";
 
 export type SidebarProps = {
   tree: readonly NavGroup[];
   state: NavState;
   activeId: string | null;
   onState: (next: NavState) => void;
-  onOpen: (item: NavItem) => void;
+  /** CS-26-4 (R-26-7): `opts.newTab` on Ctrl/Cmd+click and middle-click. */
+  onOpen: (item: NavItem, opts?: { newTab?: boolean }) => void;
+  /** CS-26-6: panel-header controls (the left DockHeader); header slot only. */
+  headerActions?: ReactNode;
 };
 
 /** Find an item by id anywhere in the tree (items live in groups). */
@@ -42,7 +65,7 @@ function itemOf(tree: readonly NavGroup[], id: string): NavItem | null {
   return null;
 }
 
-export default function Sidebar({ tree, state, activeId, onState, onOpen }: SidebarProps) {
+export default function Sidebar({ tree, state, activeId, onState, onOpen, headerActions }: SidebarProps) {
   const rows = flattenNav(tree, state);
   /** Roving focus: the focused visible row, else the first row. */
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -83,12 +106,28 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen }: Side
 
   const onItemClick = (e: MouseEvent<HTMLLIElement>, item: NavItem): void => {
     e.stopPropagation();
+    // Middle-click is handled by onAuxClick (some browsers also fire click
+    // for button 1 — never open twice).
+    if (e.button === 1) return;
     setFocusId(item.id);
-    onOpen(item);
+    // CS-26-4 (R-26-7): Ctrl/Cmd+click always opens a NEW tab.
+    if (e.ctrlKey || e.metaKey) onOpen(item, { newTab: true });
+    else onOpen(item);
+  };
+
+  /** CS-26-4 (R-26-7): middle-click opens a new tab, exactly once. */
+  const onItemAuxClick = (e: MouseEvent<HTMLLIElement>, item: NavItem): void => {
+    if (e.button !== 1) return;
+    e.stopPropagation();
+    setFocusId(item.id);
+    onOpen(item, { newTab: true });
   };
 
   const renderItem = (item: NavItem, row: NavRow): ReactNode => {
     const active = item.id === activeId;
+    // CS-26-2: colour = the sidebar group of the kind (one lookup, R-26-1).
+    const gvr = item.target.type === "pods" ? PODS_GVR : item.target.gvr;
+    const colorVar = kindMetaOfGvr(gvr).colorVar;
     return (
       <li
         key={item.id}
@@ -97,11 +136,13 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen }: Side
         aria-level={row.depth + 1}
         aria-current={active ? "page" : undefined}
         data-testid={`nav-item-${item.id}`}
+        data-kind-color={colorVar}
         tabIndex={tabbableId === item.id ? 0 : -1}
-        title={item.label}
+        title={`${item.label} — click opens a preview; Ctrl/Cmd+click or middle-click opens a new tab`}
         onClick={(e) => onItemClick(e, item)}
+        onAuxClick={(e) => onItemAuxClick(e, item)}
         onKeyDown={(e) => onRowKeyDown(e, row)}
-        className={`flex h-6.5 cursor-pointer items-center rounded pr-1.5 text-sm outline-none ${
+        className={`flex h-6.5 cursor-pointer items-center gap-1.5 rounded pr-1.5 text-sm outline-none ${
           row.depth > 1 ? "pl-8" : "pl-5"
         } ${
           active
@@ -109,6 +150,13 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen }: Side
             : "border-l-2 border-transparent text-muted hover:bg-panel hover:text-fg"
         }`}
       >
+        {/* Decorative group-colour dot; the label text carries the meaning. */}
+        <span
+          data-testid="nav-kind-dot"
+          aria-hidden="true"
+          className="size-1.5 shrink-0 rounded-full"
+          style={{ backgroundColor: `var(${colorVar})` }}
+        />
         <span className="truncate">{item.label}</span>
       </li>
     );
@@ -189,7 +237,10 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen }: Side
     >
       <div className="flex items-center justify-between py-1.5 pl-3 pr-1.5">
         <span className="text-2xs uppercase tracking-wider text-faint">Resources</span>
-        {toggleButton(false)}
+        <div className="flex items-center">
+          {headerActions}
+          {toggleButton(false)}
+        </div>
       </div>
       <ul role="tree" aria-label="Resource types" className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {tree.map((group) => {

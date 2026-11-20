@@ -1,0 +1,151 @@
+# EVD-cs-22-workload-ops-7 — FIX ROUND 1 (verifier VERDICT=FAIL 2026-11-20T01:44): DrainDialog focus-assert race
+# Captured: 2026-11-20 · Windows 11 · branch ai/cc/cs-22-workload-ops
+# Pre-fix HEAD: 994cdb3 (22-5 docs, EVD-6). Fix commit: 2c72615 "fix(ui): cs-22-5 DrainDialog focus
+#      asserts await the [phase] passive effect" (1 file, +6/−3).
+# Lane: UI (dispatch) — gates are `just ui-check` + `BASE_REF=… just guard` ONLY. No cargo /
+#      `just check` / `just gen-types` / `just it`. Edits confined to ui/ + this change's openspec dir.
+#      ui/src/lib/bindings.ts NOT touched. No new dependency, no Zone A/B file touched.
+#
+# ============================ FINDINGS ============================
+# [MAJOR-1] DrainDialog.test.tsx:466 — sync `expect(document.activeElement).toBe(alert)` right after
+#      `waitFor(node)` races the passive useEffect([phase]) focus (DrainDialog.tsx:242-245).
+#      Verifier: full-suite ui-check FAILED 1/2 runs at HEAD 994cdb3 (1940/1941, exit 1); EVD-6's
+#      single-run 1941/1941 overclaimed stability. → FIXED (section 1-3 below).
+# [MAJOR-2] BASE_REF=73f3075 just guard EXIT=1, finding `#[allow(dead_code)]` in
+#      crates/k8x-kube/tests/service_port_forward.rs. → NOT fixable by CS-22 (section 5): the finding
+#      itself attributes it to CS-25 (24955c1, merge 99d7dbd), acked B3/IA-22-2-a, outside the CS-22
+#      allowlist; the prescribed fix is planner/human (integrity-ack label at PR review or a new guard
+#      base), explicitly "không giao implementer CS-22". Re-verified below: still the ONLY finding.
+# ==================================================================
+
+---------------------------------------------------------------------------
+1) MAJOR-1 fix — commit 2c72615 (implementer-owned test, 22-5 allowlist "+ test")
+---------------------------------------------------------------------------
+# Root cause: the error/summary node is committed to the DOM first; React runs the passive
+# useEffect([phase]) that calls errorRef/summaryRef.focus() AFTER the commit. A sync activeElement
+# assert placed right after the node appears (waitFor(node) / act flush) can run before that effect
+# under full-suite load. Fix: await waitFor(() => expect(document.activeElement).toBe(node)) — the
+# assertion is UNCHANGED (exact equality; waitFor still fails on timeout if focus never lands), only
+# async-tolerant. NOT a planner acceptance test; no behaviour weakened; no skip/allow/disable added.
+# Three sites share the SAME passive-effect race; all three wrapped (finding names L466; L386/L367
+# are the identical pattern against the same effect — left sync they would be the next flake):
+$ git show 2c72615 -- ui/src/components/workload/DrainDialog.test.tsx   (summarized diff, +6/−3)
+  L367 (cancelled summary):  - expect(document.activeElement).toBe(sentence);
+                             + // Focus is set by the [phase] passive effect — waitFor avoids racing it under load.
+                             + await waitFor(() => expect(document.activeElement).toBe(sentence));
+  L386 (Q7 execute reject):  - expect(document.activeElement).toBe(alert);
+                             + // Focus is set by the [phase] passive effect — waitFor avoids racing it under load.
+                             + await waitFor(() => expect(document.activeElement).toBe(alert));
+  L466 (prepare failure):    - expect(document.activeElement).toBe(alert);
+                             + // Focus is set by the [phase] passive effect — waitFor avoids racing it under load.
+                             + await waitFor(() => expect(document.activeElement).toBe(alert));
+# Untouched (deterministic, no passive-effect race): L150 mount Cancel focus (render flushes effects
+# synchronously), L252/256 focus-stays-on-checkbox (sync fireEvent), L503 focus return on unmount
+# (sync cleanup), L516/518 Tab trap (sync keyDown handler). DrainDialog.tsx itself NOT changed.
+
+---------------------------------------------------------------------------
+2) Targeted suite after the fix — 19/19
+---------------------------------------------------------------------------
+$ pnpm -C ui exec vitest run src/components/workload/DrainDialog.test.tsx
+ ✓ src/components/workload/DrainDialog.test.tsx (19 tests) 674ms
+ Test Files  1 passed (1)
+      Tests  19 passed (19)
+   Start at  01:47:24
+   Duration  3.25s
+EXIT=0
+
+---------------------------------------------------------------------------
+3) just ui-check — TWO consecutive full-suite runs, BOTH EXIT=0 (stability re-verified)
+---------------------------------------------------------------------------
+$ just ui-check        # run 1 (with fix 2c72615 in the working tree)
+pnpm -C ui exec tsc --noEmit        # clean, 0 errors
+pnpm -C ui lint                     # eslint clean
+pnpm -C ui test --run
+ ✓ src/components/workload/DrainDialog.test.tsx (19 tests) 1135ms
+ Test Files  216 passed (216)
+      Tests  1941 passed (1941)
+   Start at  01:47:56
+   Duration  78.07s
+EXIT=0
+
+$ just ui-check        # run 2 (same tree, immediately after run 1)
+pnpm -C ui exec tsc --noEmit        # clean, 0 errors
+pnpm -C ui lint                     # eslint clean
+pnpm -C ui test --run
+ ✓ src/components/workload/DrainDialog.test.tsx (19 tests) 1124ms
+ Test Files  216 passed (216)
+      Tests  1941 passed (1941)
+   Start at  01:49:37
+   Duration  77.99s
+EXIT=0
+# 2/2 green full runs (the verifier's protocol was 2 runs, 1 red at pre-fix HEAD). EVD-6's claim is
+# superseded: stability is now demonstrated by two consecutive 1941/1941 runs WITH the fix, not one.
+# Merged/acceptance suites untouched-green in both runs (workload.test.ts 10, registry.workload 5,
+# App.workload 5, 22-4 components 25, CS-12 mutation suites, registry pins).
+
+---------------------------------------------------------------------------
+4) just guard — dispatch base 73f3075 (B3 only) + fix-only base 994cdb3 (clean)
+---------------------------------------------------------------------------
+$ BASE_REF=73f3075 just guard        # at fix commit 2c72615
+bash scripts/ci/zone-guard.sh 73f3075
+zone-guard: branch=ai/cc/cs-22-workload-ops base=73f3075 changed=246 zoneA=6 zoneB=43
+bash scripts/ci/test-integrity.sh 73f3075
+test-integrity: 1 finding(s):
+  - crates/k8x-kube/tests/service_port_forward.rs: thêm #[allow(...)] -> #[allow(dead_code)] // shared fake API server; this suite uses a subset of its helpers
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
+error: recipe `guard` failed on line 35 with exit code 1
+EXIT=1
+# The ONLY finding is MAJOR-2 = pre-existing B3 (CS-25). changed=246 / zoneA=6 / zoneB=43 are ALL the
+# merged slices between 73f3075 and HEAD (CS-25, CS-22 backend 22-1..22-3, CS-23, …), reported
+# informationally by zone-guard — none is touched by this fix round (see section 6). Same as EVD-1..6.
+
+$ BASE_REF=994cdb3 just guard        # fix-only vs pre-fix HEAD
+bash scripts/ci/zone-guard.sh 994cdb3
+zone-guard: branch=ai/cc/cs-22-workload-ops base=994cdb3 changed=1 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 994cdb3
+test-integrity: OK
+EXIT=0
+# changed=1 = exactly ui/src/components/workload/DrainDialog.test.tsx (in the 22-5 allowlist).
+# zoneA=0 zoneB=0; no #[allow]/#[ignore]/unsafe/skip/eslint-disable/manifest change added.
+
+---------------------------------------------------------------------------
+5) MAJOR-2 attribution — CS-25, outside CS-22 allowlist, planner/human action (NOT fixed here)
+---------------------------------------------------------------------------
+$ git log --oneline -1 24955c1
+24955c1 test(cs-25): allow dead_code on shared support module in service suite
+$ git log --oneline -1 99d7dbd
+99d7dbd merge: p1-integration into cs-22 before 22-0 (DECISIONS #42-#49)
+$ git log --oneline 73f3075..HEAD -- crates/k8x-kube/tests/service_port_forward.rs
+24955c1 test(cs-25): allow dead_code on shared support module in service suite
+d2309e2 test(cs-25): 25-1 service port-forward resolution [red]
+# Every commit touching the flagged file in the guard range is CS-25's, merged via 99d7dbd BEFORE
+# CS-22 slice work began. No CS-22 commit touches it. The finding is acked B3 / IA-22-2-a
+# (tasks.md 22-2 status + Integrity acks). Per 00-rules.md, removing/acking an #[allow] in another
+# change's test requires the integrity-ack label + human approval — and the verifier's own finding
+# prescribes: "planner/human gắn label integrity-ack cho attribute CS-25 khi review PR (hoặc chốt
+# guard base mới), không giao implementer CS-22". Editing that file would violate the CS-22 allowlist
+# and "KHÔNG sửa test của change khác". NOT a CS-22 defect; carried unchanged, re-verified above.
+
+---------------------------------------------------------------------------
+6) Fix-round scope — commit 2c72615 only
+---------------------------------------------------------------------------
+$ git diff --stat 994cdb3..2c72615
+ ui/src/components/workload/DrainDialog.test.tsx | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+# No production code change (DrainDialog.tsx behaviour unchanged — the focus effect is correct; only
+# the test's sync assert raced it). bindings.ts / package.json / pnpm-lock.yaml untouched. No new
+# dependency. Planner acceptance tests untouched. + this EVD-7 + tasks.md note (docs commit).
+
+---------------------------------------------------------------------------
+7) Notes for planner / reviewer
+---------------------------------------------------------------------------
+# - MAJOR-1: FIXED and stability re-verified (2/2 full ui-check runs green). MAJOR-2: cannot be fixed
+#   inside CS-22 (section 5) — needs the planner/human integrity-ack label at PR review or a ratified
+#   new guard base; until then BASE_REF=73f3075 just guard stays EXIT=1 with exactly that one finding.
+# - `just check` (cargo) NOT run — UI lane per dispatch (DoD line 1 stays unticked for that reason,
+#   unchanged from EVD-6). `just it` not run per dispatch (R5 kind probe still required before G2/merge,
+#   carried from 22-3).
+# - design-review.md / web demo: unchanged reviewer steps (EVD-6 §7). GUI evidence deferred (#32).
+# - Commits (Conventional Commits, trailer AI-Assisted: opencode/qwen4-max-preview):
+#     2c72615 fix(ui): cs-22-5 DrainDialog focus asserts await the [phase] passive effect
+#     + docs(cs-22) commit: this evidence + tasks fix-round note

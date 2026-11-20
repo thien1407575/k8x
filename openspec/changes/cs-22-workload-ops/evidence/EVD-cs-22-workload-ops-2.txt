@@ -1,0 +1,333 @@
+# EVD-cs-22-workload-ops-2 — slice 22-2 (Zone B + 1 Zone C file: undo, cordon/uncordon, ops_access): TDD red→green + gates
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-22-workload-ops
+# Base: 53f54b1 (22-1 evidence + tasks tick + IA-22-1-a F1 classification; planner red commits already in history)
+# HEAD at gate time: 7651ec9 (slice commits d555a73 [k8x-kube] + 8439f5a [k8x-app + bindings] + 7651ec9 [ui mutation.ts])
+# Guard BASE_REF: 73f3075 (dispatch) · slice-only integrity/zone base: 53f54b1
+# Env: shared CARGO_TARGET_DIR (C:/Users/tutat/workspace/k8x-wt/.cargo-target) across ~13 worktrees;
+#      "Blocking waiting for file lock" waits observed; waited, not cancelled. See B0 (resolved) below.
+# Scope: tasks.md 22-2 "Allowed files" ONLY — 6 files, 0 Zone A (see §8). No deviation needed this slice.
+# GUI screenshots/video deferred until first demo (DECISIONS #32). `just it` NOT run this slice per dispatch
+# (the 2 workload_ops e2e tests print SKIP and pass without K8X_E2E=1; kind e2e smoke belongs to review).
+#
+# ============================ SUMMARY / BLOCKER ============================
+# Slice 22-2 itself: DONE and green — workload_ops 18/18 PASS (red baseline: 15 acceptance
+# tests not green), CS-12 mutation 27/27 untouched-green, 22-1 rollout 14/14 still green
+# (59/59 combined), mutation.test.ts 9/9 untouched-green, fmt/clippy/cargo-deny/gen-types
+# clean, bindings +27/−0 with no CR-only noise, slice-only zone-guard zoneA=0 + test-integrity OK.
+# Whole k8x-kube crate: 650 run, 634 pass, 16 fail — ALL 16 are the 22-3 drain stubs (by design).
+# Whole workspace: 1076 run, 1059 pass, 17 fail — EXACTLY B1' (1) + B2 (16), nothing else.
+# `just check` / `just guard` / `just ui-check` as wholes are NOT green at this slice for reasons
+# outside 22-2 scope/authority:
+#   B0 (environment, RESOLVED this session): a stale shared-target-dir artifact made
+#      `cargo nextest -E binary(workload_ops)` fail to COMPILE with E0432 "unresolved import
+#      k8x_kube::rollout" at tests/rollout.rs despite `pub mod rollout;` in lib.rs (0-byte rmeta
+#      mid-write from a concurrent worktree build). Fixed by touching lib.rs/rollout.rs/mutation.rs
+#      mtime + rebuild (no code change); red baseline then verified LIVE. Not a code defect.
+#   B1' (needs planner/Claude action): CS-23 READ-ONLY source-lint guard
+#      crates/k8x-core/tests/window_f1_guard.rs :: f1_command_inventory_is_exact fails:
+#      workload_ops_access must be classified in its RESOLVED const. The file is "Planner-owned:
+#      READ-ONLY for the implementer" and is another change's acceptance test — 22-2 may not edit
+#      it. Precedent: IA-22-1-a / commit 53f54b1 (Opus classified workload_rollout_status/history,
+#      count 24→26) and 326acf6 (CS-25). All OTHER F1 rules PASS with the new command (it takes
+#      window: tauri::WebviewWindow and calls resolve_cluster before connected, so the stricter
+#      RESOLVED rules F1(a) apply). Same will recur for 22-3 (node_drain_prepare/execute/cancel).
+#   B2 (by design, stacked slices): 22-3 drain (16) acceptance stubs still red — full-workspace
+#      nextest fails on exactly those 16 + B1', nothing else.
+#   B3 (guard, pre-existing): BASE_REF=73f3075 just guard exits 1 solely on the CS-25
+#      #[allow(dead_code)] finding in crates/k8x-kube/tests/service_port_forward.rs
+#      (commit 24955c1, maintainer-approved, merged via 99d7dbd before this slice).
+#      Not introduced by 22-2 and not in its allowlist; slice-only integrity vs 53f54b1 = OK.
+#   B4 (needs planner ruling — ALLOWLIST GAP): just ui-check (tsc) exits 2 on 2 TS2366 in
+#      ui/src/components/mutation/MutationDialog.tsx (confirmLabel line 85, executingLabel line 99).
+#      These are exhaustive switches over MutationAction broken by the SAME 3 new variants, but
+#      MutationDialog.tsx is NOT in the 22-2 allowlist (tasks.md 22-2 lists ONLY
+#      ui/src/lib/mutation/mutation.ts; MutationDialog.tsx appears only under 22-4 "only if reusing
+#      its shell requires an additive prop"). Left UNTOUCHED. NOTE: EVD-1 §6 incorrectly claims
+#      tasks.md 22-2 owns "mutation.ts + MutationDialog.tsx" — the actual 22-2 allowlist does NOT
+#      include MutationDialog.tsx. Planner must either extend the 22-2 allowlist or defer these 2
+#      errors to 22-4. The 3 mutation.ts TS2366 (22-2's actual scope) ARE fixed this slice.
+#   B5 (by design, stacked slices): 22-4 ui/src/lib/workload/workload.test.ts (10) acceptance stubs
+#      still red — full vitest fails on exactly those 10 (workload.ts is a 22-4 stub); eslint clean,
+#      mutation.test.ts 9/9 green, 1877/1887 UI tests pass.
+# Following cs-28 / 22-1 precedent: green slice committed, blockers recorded honestly, READ-ONLY
+# tests untouched, report BLOCKED. DoD checkboxes left unticked until B1'/B4 resolved.
+# ===========================================================================
+
+---------------------------------------------------------------------------
+1) TDD [red] — verified LIVE before implementation (stubs at base 53f54b1)
+---------------------------------------------------------------------------
+$ cargo nextest run -p k8x-kube --locked --no-fail-fast -E "binary(workload_ops)"
+     Summary [   0.375s] 18 tests run: 3 passed, 15 failed, 0 skipped
+        FAIL [   0.071s] ( 2/18) k8x-kube::workload_ops ops_access_deployment_reviews_patch_only
+        FAIL [   0.153s] ( 4/18) k8x-kube::workload_ops cordon_reads_the_node_then_dry_runs_and_executes_the_same_patch
+        FAIL [   0.193s] ( 5/18) k8x-kube::workload_ops ops_access_node_reviews_patch_list_and_eviction
+        FAIL [   0.235s] ( 6/18) k8x-kube::workload_ops uncordon_patches_unschedulable_false_and_cordoned_nodes_are_idempotent
+        FAIL [   0.268s] ( 7/18) k8x-kube::workload_ops undo_and_cordon_tickets_reuse_the_cs12_binding
+        FAIL [   0.276s] ( 8/18) k8x-kube::workload_ops ops_access_failures_are_unknown_and_validation_sends_nothing
+        FAIL [   0.280s] ( 9/18) k8x-kube::workload_ops supports_matrix_for_undo_and_cordon
+        FAIL [   0.308s] (11/18) k8x-kube::workload_ops cordon_errors_are_static_and_issue_no_ticket
+        FAIL [   0.315s] (12/18) k8x-kube::workload_ops prepare_validation_refuses_before_any_request
+        FAIL [   0.268s] (13/18) k8x-kube::workload_ops undo_deployment_replaces_the_template_with_a_uid_guarded_json_patch
+        FAIL [   0.265s] (14/18) k8x-kube::workload_ops undo_list_is_bounded
+        FAIL [   0.238s] (15/18) k8x-kube::workload_ops undo_refuses_a_paused_deployment_after_the_get
+        FAIL [   0.202s] (16/18) k8x-kube::workload_ops undo_refuses_unknown_foreign_and_current_revisions_without_a_dry_run
+        FAIL [   0.171s] (17/18) k8x-kube::workload_ops undo_rejects_controller_revision_data_outside_spec_template
+        FAIL [   0.139s] (18/18) k8x-kube::workload_ops undo_statefulset_uses_only_spec_template_of_the_controller_revision
+EXIT=100
+# 15 acceptance tests not green = planner's count (tasks.md "Red status": workload_ops 15).
+# Stub behaviour: supports(Undo|Cordon) => false, validate refuses Undo/Cordon via the generic
+# "action not supported" / namespace_required paths, mutation_body + ops_access =>
+# IpcValidation("not implemented (cs-22 stub)"). The 3 green-by-design: frozen_wire_shapes
+# (frozen surface pin) + e2e_kind_workload_cordon_uncordon_round_trip + e2e_kind_workload_undo_deployment
+# (both SKIP path, no K8X_E2E). Red acceptance tests + stubs are planner-owned; no separate [red]
+# commit was created by the implementer (22-1 precedent).
+# B0 note: the FIRST attempt to run this failed to COMPILE (E0432 unresolved import k8x_kube::rollout)
+# from a stale shared-target-dir rmeta; touch + rebuild fixed it, then the above ran live.
+
+---------------------------------------------------------------------------
+2) [green] commits d555a73 + 8439f5a + 7651ec9 — slice 18/18, CS-12 27/27, rollout 14/14
+---------------------------------------------------------------------------
+$ cargo nextest run -p k8x-kube --locked --no-fail-fast -E "binary(workload_ops) | binary(mutation) | binary(rollout)"
+     Summary [   0.760s] 59 tests run: 59 passed, 0 skipped
+EXIT=0
+# workload_ops 18/18 (incl. the 2 e2e via SKIP path):
+        PASS [   0.075s] (39/59) k8x-kube::workload_ops e2e_kind_workload_cordon_uncordon_round_trip
+        PASS [   0.081s] (40/59) k8x-kube::workload_ops cordon_reads_the_node_then_dry_runs_and_executes_the_same_patch
+        PASS [   0.155s] (43/59) k8x-kube::workload_ops e2e_kind_workload_undo_deployment
+        PASS [   0.159s] (44/59) k8x-kube::workload_ops frozen_wire_shapes
+        PASS [   0.163s] (45/59) k8x-kube::workload_ops ops_access_deployment_reviews_patch_only
+        PASS [   0.164s] (46/59) k8x-kube::workload_ops ops_access_failures_are_unknown_and_validation_sends_nothing
+        PASS [   0.170s] (47/59) k8x-kube::workload_ops ops_access_node_reviews_patch_list_and_eviction
+        PASS [   0.175s] (48/59) k8x-kube::workload_ops prepare_validation_refuses_before_any_request
+        PASS [   0.156s] (49/59) k8x-kube::workload_ops supports_matrix_for_undo_and_cordon
+        PASS [   0.179s] (50/59) k8x-kube::workload_ops uncordon_patches_unschedulable_false_and_cordoned_nodes_are_idempotent
+        PASS [   0.118s] (51/59) k8x-kube::workload_ops undo_deployment_replaces_the_template_with_a_uid_guarded_json_patch
+        PASS [   0.189s] (52/59) k8x-kube::workload_ops undo_and_cordon_tickets_reuse_the_cs12_binding
+        PASS [   0.112s] (53/59) k8x-kube::workload_ops undo_refuses_a_paused_deployment_after_the_get
+        PASS [   0.123s] (54/59) k8x-kube::workload_ops undo_refuses_unknown_foreign_and_current_revisions_without_a_dry_run
+        PASS [   0.104s] (55/59) k8x-kube::workload_ops undo_statefulset_uses_only_spec_template_of_the_controller_revision
+        PASS [   0.118s] (56/59) k8x-kube::workload_ops undo_rejects_controller_revision_data_outside_spec_template
+        PASS [   0.181s] (57/59) k8x-kube::workload_ops undo_list_is_bounded
+        PASS [   0.413s] (59/59) k8x-kube::workload_ops cordon_errors_are_static_and_issue_no_ticket
+# CS-12 mutation 27/27 untouched-green; 22-1 rollout 14/14 still green (same 59-test run).
+
+$ cargo nextest run -p k8x-kube --locked --no-fail-fast      # whole crate, no regressions
+     Summary [   8.731s] 650 tests run: 634 passed (1 leaky), 16 failed, 0 skipped
+# All 16 failures are k8x-kube::drain (22-3 stubs, B2). ZERO non-drain failures — every other
+# k8x-kube suite (CS-12 mutation, CS-22 rollout/workload_ops, discovery, manifest, object_view,
+# port_forward, service_port_forward, …) is green.
+
+$ cd ui && pnpm exec vitest run src/lib/mutation
+ ✓ src/lib/mutation/mutation.test.ts (9 tests) 33ms
+ Test Files  1 passed (1)
+      Tests  9 passed (9)
+EXIT=0
+# mutation.test.ts untouched-green (no behaviour change for delete/scale/restart/forceDelete).
+
+---------------------------------------------------------------------------
+3) just check — fmt/clippy/gen-types clean; fails at nextest on B1'; EXIT=100
+---------------------------------------------------------------------------
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-22\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check            # clean, no output
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking k8x-kube v0.1.0 (…)
+    Checking k8x-app v0.1.0 (…)
+    Checking k8x-term v0.1.0 (…)
+    Checking k8x-core v0.1.0 (…)
+    Checking k8x-cli v0.1.0 (…)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 53.27s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9m 31s
+        FAIL [   0.243s] ( 206/1076) k8x-core::window_f1_guard f1_command_inventory_is_exact
+    thread 'f1_command_inventory_is_exact' (48740) panicked at crates\k8x-core\tests\window_f1_guard.rs:225:5:
+    assertion `left == right` failed: a #[tauri::command] was added/removed/renamed: classify it in RESOLVED / OWNER_ONLY (window_f1_guard.rs)
+      left: [… 50 names …, "window_open", "window_take_intent", "workload_ops_access", "workload_rollout_history", "workload_rollout_status"]
+     right: [… 50 names …, "window_open", "window_take_intent", "workload_rollout_history", "workload_rollout_status"]
+    # left − right = exactly "workload_ops_access" (the 1 new 22-2 command). All other F1 rules PASS:
+        PASS [   0.262s] ( 209/1076) k8x-core::window_f1_guard f1_owner_only_commands_carry_no_cluster_selector
+        PASS [   0.325s] ( 211/1076) k8x-core::window_f1_guard f1_cluster_connect_binds_in_commit_section_and_respects_shared_clusters
+        PASS [   0.078s] ( 212/1076) k8x-core::window_f1_guard f1_resolve_cluster_is_the_single_resolve_site
+  Cancelling due to test failure: 11 tests still running
+     Summary [  11.357s] 217/1076 tests run: 216 passed, 1 failed, 0 skipped
+        FAIL [   0.243s] ( 206/1076) k8x-core::window_f1_guard f1_command_inventory_is_exact
+warning: 859/1076 tests were not run due to test failure
+error: test run failed
+error: recipe `check` failed on line 19 with exit code 100
+EXIT=100
+# cargo-deny (last step of `just check`) was not reached; run separately in §5.
+# Fix for B1' = ONE line in RESOLVED (window_f1_guard.rs) by planner/Claude, exactly as
+# 53f54b1 (IA-22-1-a) did for workload_rollout_status/history. NOT done by this implementer.
+
+---------------------------------------------------------------------------
+4) Full workspace nextest (--no-fail-fast) — failures are EXACTLY B1' + B2
+---------------------------------------------------------------------------
+$ cargo nextest run --workspace --locked --no-fail-fast
+     Summary [  27.039s] 1076 tests run: 1059 passed (1 leaky), 17 failed, 0 skipped
+        FAIL [   0.243s] ( 209/1076) k8x-core::window_f1_guard f1_command_inventory_is_exact      # B1' (1)
+        FAIL [   0.152s] (…/1076) k8x-kube::drain prepare_errors_are_static_and_issue_no_ticket
+        FAIL [   0.150s] (…/1076) k8x-kube::drain prepare_lists_the_nodes_pods_and_sends_only_dry_runs
+        FAIL [   0.148s] (…/1076) k8x-kube::drain prepare_validation_refuses_before_any_request
+        FAIL [   0.165s] (…/1076) k8x-kube::drain prepare_refuses_too_many_pods_and_bounds_the_list
+        FAIL [   0.148s] (…/1076) k8x-kube::drain tickets_are_bound_single_use_expiring_and_capped
+        FAIL [   …] k8x-kube::drain a_failing_cordon_aborts_before_any_eviction
+        FAIL [   …] k8x-kube::drain a_pdb_429_is_retried_with_backoff_until_it_succeeds
+        FAIL [   …] k8x-kube::drain a_pdb_that_never_allows_blocks_the_pod_and_times_out_without_uncordoning
+        FAIL [   …] k8x-kube::drain blockers_prevent_the_ticket_until_the_matching_option_is_chosen
+        FAIL [   …] k8x-kube::drain cancel_stops_further_evictions_and_leaves_the_node_cordoned
+        FAIL [   …] k8x-kube::drain classify_pod_priority_table
+        FAIL [   …] k8x-kube::drain closing_the_window_cancels_a_running_drain
+        FAIL [   …] k8x-kube::drain conflict_gone_failure_and_forbidden_are_reported_per_pod
+        FAIL [   …] k8x-kube::drain execute_cordons_then_evicts_only_the_reviewed_pods
+        FAIL [   …] k8x-kube::drain only_one_drain_per_node_runs_at_a_time
+        FAIL [   …] k8x-kube::drain pdb_preview_reflects_a_429_dry_run_but_does_not_block_the_ticket   # B2 drain (16)
+# 17 = 1 (B1') + 16 (22-3 drain stubs). Everything else green: all 18 workload_ops, 27 CS-12
+# mutation, 14 rollout, all CS-23/CS-25 suites, k8x-core window guards (except B1'), k8x-cli/config.
+# (Compared with EVD-1's 32 failures: the 15 workload_ops stubs are now green this slice.)
+
+---------------------------------------------------------------------------
+5) cargo deny check (run separately; not reached inside `just check`)
+---------------------------------------------------------------------------
+$ cargo deny check
+(… pre-existing duplicate-version warnings for windows-targets/winnow/winreg families …)
+advisories ok, bans ok, licenses ok, sources ok
+EXIT=0
+
+---------------------------------------------------------------------------
+6) just ui-check — EXIT=2; the 2 remaining TS2366 are MutationDialog.tsx (B4, OUT of allowlist)
+---------------------------------------------------------------------------
+$ just ui-check
+pnpm -C ui exec tsc --noEmit
+src/components/mutation/MutationDialog.tsx(85,48): error TS2366: Function lacks ending return statement and return type does not include 'undefined'.
+src/components/mutation/MutationDialog.tsx(99,50): error TS2366: Function lacks ending return statement and return type does not include 'undefined'.
+error: recipe `ui-check` failed on line 28 with exit code 2
+EXIT=2
+# The 3 mutation.ts TS2366 (requiredPhrase 111, planSummary 131, doneText 191) that EVD-1 recorded
+# ARE fixed this slice (commit 7651ec9) — tsc no longer reports any mutation.ts error. The 2 that
+# remain are confirmLabel/executingLabel in MutationDialog.tsx, which is NOT in the 22-2 allowlist
+# (see B4). tsc stops the recipe before lint/test; those were run separately below.
+
+$ cd ui && pnpm lint                      # eslint whole ui
+$ eslint .
+EXIT=0                                    # clean (incl. mutation.ts)
+
+$ cd ui && pnpm test --run                # vitest whole ui
+ Test Files  1 failed | 209 passed (210)
+      Tests  10 failed | 1877 passed (1887)
+EXIT=1
+# The 10 failures are ALL src/lib/workload/workload.test.ts (22-4 stub, B5 by design — workload.ts
+# not implemented until 22-4). mutation.test.ts 9/9 green; every other UI suite green.
+
+---------------------------------------------------------------------------
+7) BASE_REF=73f3075 just guard — zone-guard OK; test-integrity 1 PRE-EXISTING finding (B3)
+---------------------------------------------------------------------------
+$ BASE_REF=73f3075 just guard
+bash scripts/ci/zone-guard.sh 73f3075
+zone-guard: branch=ai/cc/cs-22-workload-ops base=73f3075 changed=226 zoneA=6 zoneB=40
+  [A] crates/k8x-app/capabilities/default.json
+  [A] crates/k8x-config/src/settings.rs
+  [A] crates/k8x-config/tests/settings.rs
+  [A] crates/k8x-core/tests/packaging.rs
+  [A] docs/agent/01-workflow.md
+  [A] docs/agent/03-security.md
+  [B] … 40 files incl. crates/k8x-app/src/workload.rs, crates/k8x-kube/src/{mutation,rollout}.rs …
+bash scripts/ci/test-integrity.sh 73f3075
+test-integrity: 1 finding(s):
+  - crates/k8x-kube/tests/service_port_forward.rs: thêm #[allow(...)] -> #[allow(dead_code)] // shared fake API server; this suite uses a subset of its helpers
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
+error: recipe `guard` failed on line 35 with exit code 1
+EXIT=1
+# zone-guard note: all 6 Zone A hits come from the MERGED history 73f3075..53f54b1 (p1-integration
+# merge 99d7dbd + 22-0 docs) — the slice commits d555a73/8439f5a/7651ec9 touch ZERO Zone A paths
+# (see §8). zone-guard itself exits 0. test-integrity finding provenance: CS-25 commit 24955c1
+# (maintainer-approved, merged via 99d7dbd), exists at BASE_REF before this slice; not 22-2's to fix/ack.
+
+$ bash scripts/ci/zone-guard.sh 53f54b1      # slice-only diff (pre-slice HEAD → 7651ec9)
+zone-guard: branch=ai/cc/cs-22-workload-ops base=53f54b1 changed=6 zoneA=0 zoneB=4
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/workload.rs
+  [B] crates/k8x-kube/src/mutation.rs
+  [B] crates/k8x-kube/src/rollout.rs
+EXIT=0
+$ bash scripts/ci/test-integrity.sh 53f54b1
+test-integrity: OK
+EXIT=0
+# 22-2 adds ZERO integrity findings: no test deleted/edited, no #[ignore]/#[allow]/unsafe added,
+# no unwrap/expect/panic! in production paths, no manifest/dependency change. 6 changed files =
+# 4 Zone B + 2 Zone C (bindings.ts, mutation.ts), all in the 22-2 allowlist.
+
+---------------------------------------------------------------------------
+8) Slice scope — 6 files, all in the 22-2 allowlist, 0 Zone A, no deviation
+---------------------------------------------------------------------------
+$ git diff --stat 53f54b1..HEAD
+ crates/k8x-app/src/lib.rs       |   1 +
+ crates/k8x-app/src/workload.rs  |  52 ++++-
+ crates/k8x-kube/src/mutation.rs | 455 +++++++++++++++++++++++++++++++++++++---
+ crates/k8x-kube/src/rollout.rs  | 141 +++++++------
+ ui/src/lib/bindings.ts          |  27 +++
+ ui/src/lib/mutation/mutation.ts |  23 +-
+ 6 files changed, 600 insertions(+), 99 deletions(-)
+# lib.rs: 1 command registration (workload::workload_ops_access) ONLY.
+# workload.rs: + workload_ops_access command (validate → resolve_cluster → connected →
+#   mutation::ops_access, ACCESS_TIMEOUT; NO namespace-required check — a node target legitimately
+#   has no namespace) + module doc update. Glue only; domain logic in k8x_kube::mutation.
+# mutation.rs: supports/validate Undo+Cordon arms, ops_access (+ access_of/drain_access/node_attrs),
+#   prepare Undo routing + paused-refusal extension, undo_reviewed (+ controller_revision_template/
+#   strip_template/has_dollar_key/current_template + 4 static revision refusals), WireKind
+#   PatchJson/PatchNode, mutation_body cordon/uncordon arms, send_mutation json-patch content-type
+#   override, ssar_allowed refactored onto shared ssar_review, MAX_UNDO_TEMPLATE_BYTES const.
+#   Existing CS-12 signatures/constants/behaviours unchanged (mutation 27/27 green).
+# rollout.rs: ONLY pub(crate) sharing for the history LIST — rollout_kind → pub(crate); extracted
+#   history_list_path + fetch_history_list (capped LIST limit 500 ≤8 MiB + decode, NO internal
+#   timeout); wire list structs/fields → pub(crate). rollout_history refactored to call them inside
+#   its existing single outer timeout (behaviour identical; rollout 14/14 green).
+# bindings.ts: `just gen-types` output only; +27/−0 (git diff --numstat: 27 0), identical with
+#   --ignore-cr-at-eol — no CR-only noise. Adds workloadOpsAccess command + OpsAccess type. The 3
+#   MutationAction variants were ALREADY present at base (no drift left).
+# mutation.ts: ONLY the 3 exhaustive switches the new variants broke (requiredPhrase/planSummary/
+#   doneText). blastRadius is an if-chain (not exhaustive) — unchanged. No behaviour change for
+#   existing actions (mutation.test.ts 9/9 green).
+# NO deviation this slice (unlike 22-1's specta attribute): gen-types succeeded at base.
+
+---------------------------------------------------------------------------
+9) Notes / observations for planner / reviewer
+---------------------------------------------------------------------------
+# - B1' resolution = planner/Claude adds "workload_ops_access" to RESOLVED in window_f1_guard.rs
+#   (precedent IA-22-1-a / 53f54b1, count 26→27). The command takes window: tauri::WebviewWindow
+#   and calls resolve_cluster before connected, so the stricter RESOLVED rules F1(a) apply (same
+#   as workload_rollout_status/history). 22-3 will need the same for node_drain_prepare/execute/cancel.
+# - B4 ALLOWLIST GAP (planner ruling needed): MutationDialog.tsx confirmLabel/executingLabel have
+#   the same TS2366 as mutation.ts but are NOT in the 22-2 allowlist. EVD-1 §6 wrongly states 22-2
+#   owns "mutation.ts + MutationDialog.tsx"; the actual tasks.md 22-2 allowlist lists ONLY
+#   ui/src/lib/mutation/mutation.ts (MutationDialog.tsx appears only under 22-4). Either extend the
+#   22-2 allowlist (2 trivial switch arms: Undo/Cordon/Uncordon labels) or defer to 22-4. Left
+#   UNTOUCHED by this implementer. Until then `just ui-check` (tsc) cannot be green.
+# - Implementation per frozen design §3.2/§3.3, D1–D4: rides the CS-12 confirm-ticket path unchanged
+#   (same caps 4/window 16/process, TTL 120 s, window+cluster+connection Weak/ptr_eq+epochs binding,
+#   single-use, execute replays stored bytes byte-for-byte). Undo = uid-guarded JSON-patch
+#   replace /spec/template (test op binds uid; recreated same-name workload fails test ⇒ 409/422
+#   static handlers); owner-uid-filtered revision lookup; Deployment strips pod-template-hash, CR
+#   strips top-level $patch; data must be exactly {spec:{template}}; recursive $-key refusal;
+#   256 KiB serialized cap; equal-to-current after same strip ⇒ refused; all refusals static
+#   IpcValidation naming `revision`, no dry-run. Cordon/uncordon = merge-patch spec.unschedulable
+#   with GET uid (idempotent). ops_access: rollout ⇒ patch SSAR; node ⇒ patch nodes + list pods +
+#   create pods/eviction (drain = AND), fail-open Unknown, whole check timeout-bounded. Static/token
+#   errors only; no cluster text echoed (MARKER tests green); ids/GVR/counts-only tracing.
+# - Patch::Json unusable (kube-core 5.0.0 gates it behind the optional json-patch feature, takes
+#   json_patch::Patch): undo PATCH built via Request::patch with a dummy Patch::Merge then
+#   content-type overridden to application/json-patch+json (discovery.rs:1641 headers_mut pattern).
+#   Verified from docs.rs kube-core 5.0.0 request.rs source (rust-docs MCP unavailable: needs
+#   nightly-2025-06-23). No new dependency.
+# - design-review.md: VERDICT: APPROVED + Reviewed-Commit present, but NO `Security-Design-Review:`
+#   line — reviewer matter, flagged (carried from EVD-1), not implementer's to add.
+# - No new dependencies, no unsafe, no unwrap/expect/panic! in production paths (clippy -D warnings
+#   clean; slice-only test-integrity OK). No Cargo.toml/Cargo.lock change.
+# - `just it` NOT run this slice per dispatch; GUI evidence deferred (DECISIONS #32).
+# - DoD left unticked until B1' (F1 classification) + B4 (allowlist ruling) resolved; B2/B3/B5 are
+#   by-design / pre-existing and outside 22-2 authority.
+# - Commits (Conventional Commits, trailer AI-Assisted: opencode/qwen4-max-preview):
+#     d555a73 feat(k8x-kube): rollout undo + node cordon/uncordon + ops_access (cs-22 slice 22-2) [green]
+#     8439f5a feat(k8x-app): workload_ops_access IPC + bindings regen (cs-22 slice 22-2) [green]
+#     7651ec9 feat(ui): complete mutation.ts exhaustive switches for undo/cordon/uncordon (cs-22 slice 22-2) [green]
+#     (this evidence + tasks tick committed next as docs(cs-22))

@@ -58,6 +58,10 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   // CS-21-1 (ruling A): Ctrl+B is readline backward-char / tmux prefix inside
   // a terminal ⇒ locked out while terminalFocus (same pattern as mod+p).
   { key: "mod+b", command: "workbench.toggleSideBar", when: "!terminalFocus", handledBy: "global" },
+  // CS-26-5 (OQ-26-14): Ctrl/Cmd+` opens a NEW terminal. The key's when-clause
+  // mirrors the command's `clusterConnected` so the chord stays unhandled
+  // (no preventDefault) before a cluster is connected.
+  { key: "mod+`", command: "workbench.newTerminal", when: "clusterConnected", handledBy: "global" },
   { key: "/", command: "table.filter", when: "tableFocus", handledBy: "view" },
   { key: "escape", command: "table.filter.clear", when: "tableFocus", handledBy: "view" },
   { key: "r", command: "workbench.refresh", when: "tableFocus", handledBy: "view" },
@@ -67,6 +71,17 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { key: "s", command: "resource.shell", when: "tableFocus", handledBy: "view" },
   { key: "shift+f", command: "resource.portForward", when: "tableFocus", handledBy: "view" },
   { key: "y", command: "resource.editYaml", when: "tableFocus", handledBy: "view" },
+  // CS-30 30-3 (ui-ux §5): `:` opens the CLI bar outside typing surfaces;
+  // inside a terminal `:` goes to the shell (ui-shell passthrough rule).
+  {
+    key: ":",
+    command: "workbench.openCliBar",
+    when: "!inputFocus && !terminalFocus && !editorFocus",
+    handledBy: "global",
+  },
+  // CS-30 30-3 (Q18): mod+shift+h focuses the last chip while a terminal has
+  // focus (mod+shift+o stays switchNamespace outside the terminal).
+  { key: "mod+shift+h", command: "terminal.focusLastChip", when: "terminalFocus", handledBy: "global" },
 ];
 
 /** Keyboard event fields the resolver reads (DOM `KeyboardEvent` fits). */

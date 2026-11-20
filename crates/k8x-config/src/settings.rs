@@ -7,7 +7,9 @@
 //!   VS Code-style root keys (`"workbench.theme": "auto"`) plus
 //!   `"settingsVersion": 1`. Nested objects are unknown keys.
 //! - Only the closed [`SettingKey`] set is ever written; values are typed
-//!   enums/bools — a caller cannot name an arbitrary key or path.
+//!   enums/bools plus one closed object (`workbench.groupColors`: the 7
+//!   sidebar group ids -> strict `#rrggbb`, CS-26) — a caller cannot name an
+//!   arbitrary key or path.
 //! - [`SettingsStore::load`] never fails, never writes and never panics:
 //!   unknown keys → warning, invalid values → default + warning, corrupt /
 //!   oversized / untrusted file → defaults + warning.
@@ -86,6 +88,107 @@ pub enum ClusterSwitchPolicy {
     KeepTabs,
 }
 
+/// A validated `#rrggbb` colour (CS-26 R-26-3). Wire/file form: a string
+/// matching `^#[0-9a-fA-F]{6}$`, always written lowercase. Copy-able so
+/// [`Settings`] stays `Copy`; the private bytes can only be built by
+/// [`HexColor::parse`], so an invalid colour is unrepresentable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(try_from = "String", into = "String")]
+#[specta(type = String)]
+pub struct HexColor([u8; 3]);
+
+/// A string that is not `#rrggbb`. Carries no value (never echoed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidHexColor;
+
+impl std::fmt::Display for InvalidHexColor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("colour must be #rrggbb (6 hex digits)")
+    }
+}
+
+impl std::error::Error for InvalidHexColor {}
+
+impl HexColor {
+    /// Strict `^#[0-9a-fA-F]{6}$` (no whitespace, no 3-digit form, no
+    /// alpha, no names). Anything else: `None`.
+    ///
+    #[must_use]
+    pub fn parse(text: &str) -> Option<HexColor> {
+        let &[b'#', r1, r2, g1, g2, b1, b2] = text.as_bytes() else {
+            return None;
+        };
+        Some(HexColor([byte(r1, r2)?, byte(g1, g2)?, byte(b1, b2)?]))
+    }
+
+    /// Lowercase `#rrggbb`.
+    #[must_use]
+    pub fn to_hex(self) -> String {
+        let [r, g, b] = self.0;
+        format!("#{r:02x}{g:02x}{b:02x}")
+    }
+}
+
+/// One ASCII hex digit (`0-9a-fA-F`) -> its value; anything else `None`.
+/// (Not `u8::from_str_radix`: that accepts a leading `+`.)
+fn nibble(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Two hex digits (high, low) -> one byte.
+fn byte(hi: u8, lo: u8) -> Option<u8> {
+    Some((nibble(hi)? << 4) | nibble(lo)?)
+}
+
+impl TryFrom<String> for HexColor {
+    type Error = InvalidHexColor;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        HexColor::parse(&value).ok_or(InvalidHexColor)
+    }
+}
+
+impl From<HexColor> for String {
+    fn from(value: HexColor) -> Self {
+        value.to_hex()
+    }
+}
+
+/// `workbench.groupColors` — per-sidebar-group tab colour overrides
+/// (CS-26 R-26-1/R-26-3). Keys = the 7 group ids of `ui/src/lib/nav/tree.ts`
+/// (same order); an absent key = the theme default. One override applies to
+/// both themes. Unknown keys are rejected (`deny_unknown_fields`); `None`
+/// fields are omitted on the wire and in the file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupColors {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub cluster: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub workloads: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub config: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub network: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub storage: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub access: Option<HexColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub custom: Option<HexColor>,
+}
+
 /// The closed set of L1 setting keys (file key = serde name).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
 pub enum SettingKey {
@@ -97,15 +200,27 @@ pub enum SettingKey {
     ConfirmTypedDelete,
     #[serde(rename = "window.onClusterSwitch")]
     WindowOnClusterSwitch,
+    #[serde(rename = "workbench.groupColors")]
+    WorkbenchGroupColors,
+    #[serde(rename = "workbench.sideBar.pinned")]
+    WorkbenchSideBarPinned,
+    #[serde(rename = "workbench.panel.pinned")]
+    WorkbenchPanelPinned,
+    #[serde(rename = "workbench.auxBar.pinned")]
+    WorkbenchAuxBarPinned,
 }
 
 impl SettingKey {
     /// Canonical order (UI order, `modified` order, reset-all order).
-    pub const ALL: [SettingKey; 4] = [
+    pub const ALL: [SettingKey; 8] = [
         SettingKey::WorkbenchTheme,
         SettingKey::TableDensity,
         SettingKey::ConfirmTypedDelete,
         SettingKey::WindowOnClusterSwitch,
+        SettingKey::WorkbenchGroupColors,
+        SettingKey::WorkbenchSideBarPinned,
+        SettingKey::WorkbenchPanelPinned,
+        SettingKey::WorkbenchAuxBarPinned,
     ];
 
     /// File key (`"workbench.theme"`, ...).
@@ -116,6 +231,10 @@ impl SettingKey {
             SettingKey::TableDensity => "table.density",
             SettingKey::ConfirmTypedDelete => "confirm.typedDelete",
             SettingKey::WindowOnClusterSwitch => "window.onClusterSwitch",
+            SettingKey::WorkbenchGroupColors => "workbench.groupColors",
+            SettingKey::WorkbenchSideBarPinned => "workbench.sideBar.pinned",
+            SettingKey::WorkbenchPanelPinned => "workbench.panel.pinned",
+            SettingKey::WorkbenchAuxBarPinned => "workbench.auxBar.pinned",
         }
     }
 
@@ -137,6 +256,14 @@ pub struct Settings {
     pub confirm_typed_delete: bool,
     /// CS-23: cluster switch in a bound window (default: new window).
     pub window_on_cluster_switch: ClusterSwitchPolicy,
+    /// CS-26: tab colour overrides per sidebar group (default: none).
+    pub workbench_group_colors: GroupColors,
+    /// CS-26 R-26-9: primary side bar pinned (default: true).
+    pub workbench_side_bar_pinned: bool,
+    /// CS-26 R-26-9: bottom panel pinned (default: true).
+    pub workbench_panel_pinned: bool,
+    /// CS-26 R-26-9: secondary side bar pinned (default: true).
+    pub workbench_aux_bar_pinned: bool,
 }
 
 impl Default for Settings {
@@ -146,13 +273,22 @@ impl Default for Settings {
             table_density: Density::Compact,
             confirm_typed_delete: true,
             window_on_cluster_switch: ClusterSwitchPolicy::NewWindow,
+            workbench_group_colors: GroupColors::default(),
+            workbench_side_bar_pinned: true,
+            workbench_panel_pinned: true,
+            workbench_aux_bar_pinned: true,
         }
     }
 }
 
 /// A partial update. Unknown fields are rejected at deserialization, so an
 /// IPC caller can only address the closed key set.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+// `Deserialize` is implemented by hand (via `SettingsPatchWire`) only to
+// accept the patch and `workbenchGroupColors` as JSON objects exclusively and
+// the pins as JSON booleans exclusively, with static errors; the wire shape
+// and the `serde` attributes below (which drive the specta bindings) are
+// unchanged. Plain comments here: doc comments are exported to bindings.ts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettingsPatch {
     #[serde(default)]
@@ -163,6 +299,104 @@ pub struct SettingsPatch {
     pub confirm_typed_delete: Option<bool>,
     #[serde(default)]
     pub window_on_cluster_switch: Option<ClusterSwitchPolicy>,
+    /// CS-26: replaces the WHOLE `workbench.groupColors` object.
+    // Only a JSON object is accepted (see `patch_group_colors`).
+    #[serde(default)]
+    pub workbench_group_colors: Option<GroupColors>,
+    /// CS-26 R-26-9: `workbench.sideBar.pinned`.
+    // Only a JSON boolean is accepted (see `patch_pin`).
+    #[serde(default)]
+    pub workbench_side_bar_pinned: Option<bool>,
+    /// CS-26 R-26-9: `workbench.panel.pinned`.
+    #[serde(default)]
+    pub workbench_panel_pinned: Option<bool>,
+    /// CS-26 R-26-9: `workbench.auxBar.pinned`.
+    #[serde(default)]
+    pub workbench_aux_bar_pinned: Option<bool>,
+}
+
+/// Deserialization twin of [`SettingsPatch`] (same names, same rules) with
+/// the object-only check on `workbench_group_colors` and the boolean-only
+/// check on the pins. Kept separate because specta refuses
+/// `deserialize_with` on a type it exports.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SettingsPatchWire {
+    #[serde(default)]
+    workbench_theme: Option<ThemePreference>,
+    #[serde(default)]
+    table_density: Option<Density>,
+    #[serde(default)]
+    confirm_typed_delete: Option<bool>,
+    #[serde(default)]
+    window_on_cluster_switch: Option<ClusterSwitchPolicy>,
+    #[serde(default, deserialize_with = "patch_group_colors")]
+    workbench_group_colors: Option<GroupColors>,
+    #[serde(default, deserialize_with = "patch_pin")]
+    workbench_side_bar_pinned: Option<bool>,
+    #[serde(default, deserialize_with = "patch_pin")]
+    workbench_panel_pinned: Option<bool>,
+    #[serde(default, deserialize_with = "patch_pin")]
+    workbench_aux_bar_pinned: Option<bool>,
+}
+
+impl<'de> Deserialize<'de> for SettingsPatch {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error as _;
+        // Object form only: the derived struct deserializer would also map a
+        // JSON array onto the fields positionally (CS-26-0 Fable Low-2).
+        let Value::Object(map) = Value::deserialize(deserializer)? else {
+            return Err(D::Error::custom("settings patch must be a JSON object"));
+        };
+        let w: SettingsPatchWire = serde_json::from_value(Value::Object(map)).map_err(D::Error::custom)?;
+        Ok(SettingsPatch {
+            workbench_theme: w.workbench_theme,
+            table_density: w.table_density,
+            confirm_typed_delete: w.confirm_typed_delete,
+            window_on_cluster_switch: w.window_on_cluster_switch,
+            workbench_group_colors: w.workbench_group_colors,
+            workbench_side_bar_pinned: w.workbench_side_bar_pinned,
+            workbench_panel_pinned: w.workbench_panel_pinned,
+            workbench_aux_bar_pinned: w.workbench_aux_bar_pinned,
+        })
+    }
+}
+
+/// A pin field of [`SettingsPatch`]: `null`/absent = untouched, a JSON
+/// boolean = the new value, anything else (`"true"`, `0`, `[true]`, ...) is
+/// rejected with static text that never echoes the value.
+fn patch_pin<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error as _;
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(b)),
+        Some(_) => Err(D::Error::custom("pinned settings must be true or false")),
+    }
+}
+
+/// `SettingsPatch::workbench_group_colors`: `null`/absent = untouched, a JSON
+/// object = the new value, anything else is rejected. The derived
+/// `GroupColors` deserializer would also take the sequence form
+/// (`["#000000"]` -> `cluster`), so the shape is checked first. Errors are
+/// static text and never echo the rejected value.
+fn patch_group_colors<'de, D>(deserializer: D) -> Result<Option<GroupColors>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error as _;
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(v @ Value::Object(_)) => serde_json::from_value(v).map(Some).map_err(|_| {
+            D::Error::custom("workbenchGroupColors: keys must be sidebar group ids, values #rrggbb")
+        }),
+        Some(_) => Err(D::Error::custom("workbenchGroupColors must be an object")),
+    }
 }
 
 impl SettingsPatch {
@@ -176,6 +410,10 @@ impl SettingsPatch {
                 SettingKey::TableDensity => self.table_density.is_some(),
                 SettingKey::ConfirmTypedDelete => self.confirm_typed_delete.is_some(),
                 SettingKey::WindowOnClusterSwitch => self.window_on_cluster_switch.is_some(),
+                SettingKey::WorkbenchGroupColors => self.workbench_group_colors.is_some(),
+                SettingKey::WorkbenchSideBarPinned => self.workbench_side_bar_pinned.is_some(),
+                SettingKey::WorkbenchPanelPinned => self.workbench_panel_pinned.is_some(),
+                SettingKey::WorkbenchAuxBarPinned => self.workbench_aux_bar_pinned.is_some(),
             })
             .collect()
     }
@@ -201,6 +439,18 @@ impl SettingsPatch {
         if let Some(v) = self.window_on_cluster_switch {
             out.push((SettingKey::WindowOnClusterSwitch, enc(serde_json::to_value(v))?));
         }
+        if let Some(v) = self.workbench_group_colors {
+            out.push((SettingKey::WorkbenchGroupColors, enc(serde_json::to_value(v))?));
+        }
+        for (key, pin) in [
+            (SettingKey::WorkbenchSideBarPinned, self.workbench_side_bar_pinned),
+            (SettingKey::WorkbenchPanelPinned, self.workbench_panel_pinned),
+            (SettingKey::WorkbenchAuxBarPinned, self.workbench_aux_bar_pinned),
+        ] {
+            if let Some(b) = pin {
+                out.push((key, Value::Bool(b)));
+            }
+        }
         Ok(out)
     }
 
@@ -215,6 +465,18 @@ impl SettingsPatch {
             && self
                 .window_on_cluster_switch
                 .is_none_or(|v| snap.values.window_on_cluster_switch == v)
+            && self
+                .workbench_group_colors
+                .is_none_or(|v| snap.values.workbench_group_colors == v)
+            && self
+                .workbench_side_bar_pinned
+                .is_none_or(|v| snap.values.workbench_side_bar_pinned == v)
+            && self
+                .workbench_panel_pinned
+                .is_none_or(|v| snap.values.workbench_panel_pinned == v)
+            && self
+                .workbench_aux_bar_pinned
+                .is_none_or(|v| snap.values.workbench_aux_bar_pinned == v)
             && self.keys().iter().all(|k| snap.modified.contains(k))
     }
 }
@@ -320,12 +582,16 @@ fn parse_inner(text: &str) -> Parsed {
     // A known key named twice would be merged last-wins by serde while the
     // splice edits the first entry: treat the whole file as corrupt (defaults,
     // typed delete ON; the next write backs it up and starts fresh).
-    let known: [&str; 5] = [
+    let known: [&str; 9] = [
         SETTINGS_VERSION_KEY,
         SettingKey::WorkbenchTheme.as_str(),
         SettingKey::TableDensity.as_str(),
         SettingKey::ConfirmTypedDelete.as_str(),
         SettingKey::WindowOnClusterSwitch.as_str(),
+        SettingKey::WorkbenchGroupColors.as_str(),
+        SettingKey::WorkbenchSideBarPinned.as_str(),
+        SettingKey::WorkbenchPanelPinned.as_str(),
+        SettingKey::WorkbenchAuxBarPinned.as_str(),
     ];
     if has_duplicate_root_name(text, &known) {
         return corrupt_parsed();
@@ -365,6 +631,25 @@ fn parse_inner(text: &str) -> Parsed {
             SettingKey::WindowOnClusterSwitch => serde_json::from_value(v.clone())
                 .map(|p| values.window_on_cluster_switch = p)
                 .is_ok(),
+            // Only a JSON object (serde would also take the sequence form);
+            // any bad entry rejects the WHOLE key (default `{}` + warning).
+            SettingKey::WorkbenchGroupColors => {
+                v.is_object()
+                    && serde_json::from_value(v.clone())
+                        .map(|g| values.workbench_group_colors = g)
+                        .is_ok()
+            }
+            // Strict JSON booleans only (`"true"`, 0/1 and null are invalid).
+            SettingKey::WorkbenchSideBarPinned => v
+                .as_bool()
+                .map(|b| values.workbench_side_bar_pinned = b)
+                .is_some(),
+            SettingKey::WorkbenchPanelPinned => {
+                v.as_bool().map(|b| values.workbench_panel_pinned = b).is_some()
+            }
+            SettingKey::WorkbenchAuxBarPinned => {
+                v.as_bool().map(|b| values.workbench_aux_bar_pinned = b).is_some()
+            }
         };
         if ok {
             modified.push(key);
@@ -870,6 +1155,12 @@ fn states_preserved(before: &SettingsSnapshot, after: &SettingsSnapshot, keys: &
             SettingKey::TableDensity => format!("{:?}", s.values.table_density),
             SettingKey::ConfirmTypedDelete => format!("{:?}", s.values.confirm_typed_delete),
             SettingKey::WindowOnClusterSwitch => format!("{:?}", s.values.window_on_cluster_switch),
+            SettingKey::WorkbenchGroupColors => format!("{:?}", s.values.workbench_group_colors),
+            SettingKey::WorkbenchSideBarPinned => {
+                format!("{:?}", s.values.workbench_side_bar_pinned)
+            }
+            SettingKey::WorkbenchPanelPinned => format!("{:?}", s.values.workbench_panel_pinned),
+            SettingKey::WorkbenchAuxBarPinned => format!("{:?}", s.values.workbench_aux_bar_pinned),
         };
         (effective, s.modified.contains(&k))
     };

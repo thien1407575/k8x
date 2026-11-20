@@ -162,11 +162,15 @@ describe("App — sticky namespace across resource types (CS-27, BUG-1)", () => 
     await waitFor(() => expect(last().args.namespace).toBe("kube-system"));
     nav("v1/nodes", "cluster");
     await waitFor(() => expect(selectedTitle()).toContain("Resources · v1/nodes"));
+    // IA-26-merge-a: CS-26-4 sidebar clicks open in the preview tab and may REPLACE an unpinned deployments tab
+    // on the way (R-26-5 rule 3), so the baseline is re-read right before returning.
+    const deploymentTabsBeforeReturn = deploymentTabs();
     nav("apps/v1/deployments");
     await waitFor(() => expect(selectedTitle()).toContain("Resources · apps/v1/deployments"));
     await waitFor(() => expect(nsCrumb()).toBe("kube-system"));
     expect(kindCrumb()).toBe("deployments");
-    expect(deploymentTabs()).toBe(deploymentTabsBefore);
+    expect(deploymentTabs()).toBe(deploymentTabsBeforeReturn);
+    expect(deploymentTabs()).toBeLessThanOrEqual(deploymentTabsBefore);
   });
 
   it("all namespaces is preserved too", async () => {
