@@ -281,3 +281,27 @@ fn redock_targets_the_owner_and_clears_the_slot() {
     assert!(body.contains("\"k8x://layout.seed\""), "event name");
     assert!(!body.contains(".emit("), "never broadcast");
 }
+
+// ---- CS-31 31-2 IA-31-2-a security review fix (LOW-2) -------------------------------
+// Planner-owned: READ-ONLY for the implementer.
+
+/// LOW-2: the re-dock event goes to the owner (never back to the caller)
+/// with an empty `()` payload: the seed travels through the one-shot slot.
+#[test]
+fn redock_event_targets_the_owner_with_an_empty_payload() {
+    let body = fn_text(&app_layout(), "layout_redock");
+    let flat: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(
+        flat.contains("\"k8x://layout.seed\",()"),
+        "layout_redock emits `\"k8x://layout.seed\", ()` (empty payload)"
+    );
+    let at = flat
+        .find("emit_to(")
+        .expect("layout_redock: `emit_to(` not found");
+    let args = &flat[at + "emit_to(".len()..];
+    let first = &args[..args.find(',').unwrap_or(args.len())];
+    assert!(
+        !first.contains("window.label()"),
+        "layout_redock: emit_to target `{first}` must be the owner, not the calling window"
+    );
+}

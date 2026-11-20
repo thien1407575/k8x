@@ -455,3 +455,42 @@ fn plan_popout_window_is_a_sync_helper_owning_the_lock() {
     assert!(!f.contains("async fn") && !f.contains(".await"));
     assert!(!f.contains(".unwrap(") && !f.contains(".expect("));
 }
+
+// ---- CS-31 31-2 IA-31-2-a security review fixes (LOW-3, NIT-4) --------------------
+// Planner-owned: READ-ONLY for the implementer.
+
+/// LOW-3: the layout state is staged for the validated label before the
+/// webview exists. NIT-4: the builder fn never logs or Debug-formats.
+#[test]
+fn build_popout_window_stages_after_validation_and_never_logs() {
+    let w = app_file("window.rs");
+    let body = fn_text(&w, "build_popout_window");
+    let valid = idx(&body, "is_valid_window_label(", "build_popout_window");
+    let stage = idx(&body, "stage(", "build_popout_window");
+    let build = idx(&body, "WebviewWindowBuilder::new(", "build_popout_window");
+    assert!(
+        valid < stage && stage < build,
+        "is_valid_window_label -> stage(label) -> builder"
+    );
+    for banned in [
+        "tracing::",
+        "log::",
+        "{:?}",
+        "{:#?}",
+        ":?}",
+        ":#?}",
+        "info!(",
+        "warn!(",
+        "error!(",
+        "debug!(",
+        "trace!(",
+        "println!(",
+        "eprintln!(",
+        "dbg!(",
+    ] {
+        assert!(
+            !body.contains(banned),
+            "build_popout_window: `{banned}` could leak a cluster name"
+        );
+    }
+}
