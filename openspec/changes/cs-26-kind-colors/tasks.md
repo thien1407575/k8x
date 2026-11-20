@@ -187,3 +187,9 @@ replace the count assertion with:
 `expect(deploymentTabs()).toBe(deploymentTabsBeforeReturn);` +
 `expect(deploymentTabs()).toBeLessThanOrEqual(deploymentTabsBefore);`. Sticky-namespace assertions unchanged.
 If the new equality fails after the merge, do NOT weaken further — escalate (return path not deduping).
+
+## IA-26-merge-b — registry position pins (merge into p1-integration, 8e38e23)
+`workbench.newTerminal` (CS-26-5) is appended after the CS-22 workload ops, so every position-pinned registry test
+shifts by one (newWindow.test.ts, registry.goto/sidebar/top/workload/newTerminal/test.ts); each edit carries
+"evolved by merge cs-26 (IA-26-merge-b)". No assertion weakened; agent-forbidden lists gained `workbench.newTerminal`.
+Ratified by maintainer 2026-11-20 ("approve 1").
