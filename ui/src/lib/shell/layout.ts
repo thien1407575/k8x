@@ -209,6 +209,25 @@ function readSplit(value: unknown): MainSplit {
   return { orientation, ratio };
 }
 
+/**
+ * CS-31 G2 fix round (MED-1, DECISIONS #46): applying a `LayoutView` replaces
+ * ONLY the persisted projection — every current activity that
+ * `snapshotContextLayout` would not persist (unpinned, right-zone, another
+ * cluster) is kept verbatim (same id, `sessionId`, route, columns), appended
+ * AFTER the restored tabs of its zone. The active tab is kept when it
+ * survives; history/recency of kept tabs keep their relative order. Restored
+ * tabs get fresh ids past `current.nextId` (ids are never reused). The split
+ * and bottom/right visibility come from the restored layout; without a split,
+ * kept main tabs normalise to group 0. Pure: neither input is mutated.
+ *
+ * Red stub (fix round): the pre-fix whole-shell replace — returns `restored`.
+ */
+export function mergeRestoredLayout(current: ShellState, restored: ShellState, clusterId: string): ShellState {
+  void current;
+  void clusterId;
+  return restored;
+}
+
 // --- untrusted-input guards (never throw, never spread the input) -----------
 
 function isRecord(value: unknown): value is Record<string, unknown> {
