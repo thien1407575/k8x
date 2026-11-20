@@ -2,6 +2,8 @@
 
 VERDICT: APPROVED
 Reviewed-Commit: c2c8476
+Re-bound 2026-11-20 (Opus): design.md §4.1 app-glue interfaces from integrity-ack IA-31-2-a (security-reviewer Fable APPROVE-WITH-NITS, MED-1/LOW-1..3/NIT-1/NIT-4/NIT-5 fixed in 3dd31ec/8f279cb). No scope or UX change.
+Reviewed-Commit: 8f279cb
 Security-Design-Review: APPROVED (security-reviewer, Sonnet; APPROVE-WITH-CONDITIONS on c2c8476, conditions encoded as red pass 2 in 6167124)
 
 Reviewed: `proposal.md`, `design.md` (frozen interfaces §2–§5, threat model), `feature.md`, `specs/`, `tasks.md` OQ-1..19, `security-design-review.md`, red tests 55de4bb / 60482b8 / 6167124.
