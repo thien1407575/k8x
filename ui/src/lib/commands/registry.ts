@@ -79,6 +79,8 @@ export const COMMAND_IDS = [
   "resource.delete",
   "resource.scale",
   "resource.restart",
+  "workbench.openCliBar",
+  "terminal.focusLastChip",
   "workbench.openSettings",
   "workbench.toggleSideBar",
   "workbench.newWindow",
@@ -87,7 +89,7 @@ export const COMMAND_IDS = [
 export type CommandId = (typeof COMMAND_IDS)[number];
 
 /** `domain.verb` camelCase (ui-shell §6.1); domains allowed in P1. */
-export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
+export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table|terminal)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
 
 export const COMMAND_SOURCES = ["keyboard", "palette", "menu", "agent"] as const;
 /**
@@ -573,6 +575,31 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     mutating: true,
     agentAllowed: false,
     args: TARGET_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-30 30-3 (ui-ux §3–§6): the one-line CLI bar — a second surface of
+    // the palette's `:` grammar. User-only (agentAllowed false): it is a
+    // typing surface, not an app-control tool. No fixed args.
+    id: "workbench.openCliBar",
+    title: "Open CLI Bar",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-30 30-3 (Q6/Q18/Q23): focus the last chip of the active terminal.
+    // User-only keyboard access to the chip layer; never agent-reachable.
+    id: "terminal.focusLastChip",
+    title: "Focus Last Terminal Chip",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
     cliEquivalent: null,
   },
   {

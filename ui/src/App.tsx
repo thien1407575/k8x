@@ -74,6 +74,7 @@ import Sidebar from "./components/shell/Sidebar";
 import TabStrip from "./components/shell/TabStrip";
 import PodExecPicker, { type PodExecChoice } from "./components/terminal/PodExecPicker";
 import TerminalView from "./components/terminal/TerminalView";
+import CliBar from "./components/shell/CliBar";
 import { ManifestEditor } from "./components/yaml/ManifestEditor";
 import { createSchemaCache } from "./lib/schema/schemaCache";
 import {
@@ -127,7 +128,7 @@ import {
   togglePinned,
   type RecentState,
 } from "./lib/commands/recent";
-import type { PaletteRequest, PaletteScope } from "./lib/commands/palette";
+import { POD_ALIASES, type PaletteRequest, type PaletteScope } from "./lib/commands/palette";
 import { DNS1123_SUBDOMAIN_PATTERN, validateArgs, type ArgsSchema, type CommandArgs } from "./lib/commands/schema";
 import {
   DEFAULT_KEYBINDINGS,
@@ -145,7 +146,8 @@ import {
   type CommandSource,
 } from "./lib/commands/registry";
 import type { WhenContext } from "./lib/commands/when";
-import { buildKindIndex, parseGvrKey, type KindIndex } from "./lib/discovery/kinds";
+import { buildKindIndex, parseGvrKey, resolveResource, type KindIndex } from "./lib/discovery/kinds";
+import type { ChipTarget } from "./lib/terminal/detect";
 import { resourceTargetOf } from "./lib/discovery/view";
 import { activeNavId, buildNavTree, navRequest, type NavItem } from "./lib/nav/tree";
 import { initialNavState, revealItem, setCollapsed, type NavState } from "./lib/nav/navState";
@@ -347,6 +349,7 @@ type OverlayState =
   | { kind: "palette"; text: string; focus: FocusFacts; scope: PaletteScope | null; seq: number }
   | { kind: "cheatsheet"; ctx: WhenContext }
   | { kind: "settings" }
+  | { kind: "clibar" }
   | null;
 
 /** The pod coordinates a resource command needs (validated args or a row). */
@@ -857,6 +860,9 @@ export default function App() {
    *  time — the listener is registered once and never goes stale). */
   const overlayRef = useRef<OverlayState>(null);
   overlayRef.current = overlay;
+  /** CS-30 Q23: `terminal.focusLastChip` bumps the token for one terminal
+   *  activity; the view focuses its last chip on change (no-op when none). */
+  const [chipFocus, setChipFocus] = useState<{ id: string; token: number } | null>(null);
   const shellRef = useRef(shell);
   shellRef.current = shell;
   /**
@@ -1188,6 +1194,17 @@ export default function App() {
   /** Latest live rows for the palette's pods cache (read at call time). */
   const liveRef = useRef<LiveState>(liveView);
   liveRef.current = liveView;
+  /**
+   * CS-30 D6: the live-cache gate for terminal name links — `ns/name` of
+   * every committed pod in the rendered watch view. Only the pods watch
+   * cache is lifted here; resource-table caches are not (a link to a
+   * non-pod kind simply stays inert until its cache is lifted too).
+   */
+  const terminalKnownNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const entry of rowsOf(liveView)) names.add(`${entry.row.namespace}/${entry.row.name}`);
+    return names;
+  }, [liveView]);
 
   /**
    * CS-16b (design §App wiring 6): ONE object list for the palette. Pods
@@ -1638,6 +1655,100 @@ export default function App() {
       setOverlay({ kind: "palette", text, focus, scope, seq: overlaySeq.current });
     },
     [rememberFocusOwner],
+  );
+
+  /**
+   * CS-30 30-3: resolve a chip/link resource token (verbatim from the
+   * detected intent) to a gvr key. Pod aliases need no discovery; every
+   * other token goes through the sidebar's kind index. `null` = unresolved.
+   */
+  const resolveChipGvr = useCallback(
+    (token: string): string | null => {
+      if (POD_ALIASES.includes(token)) return "v1/pods";
+      if (navKindIndex === null) return null;
+      return resolveResource(navKindIndex, token)[0]?.key ?? null;
+    },
+    [navKindIndex],
+  );
+
+  /** CS-30: chip click / Enter / Space — navigate, never a PTY write (D4). */
+  const onTerminalNavigate = useCallback(
+    (target: ChipTarget) => {
+      const ctx = whenContextOf(document.activeElement);
+      if (target.kind === "logs") {
+        if (target.name !== null && target.namespace !== null) {
+          registry.dispatch(
+            { id: "resource.logs", args: { namespace: target.namespace, name: target.name }, source: "menu" },
+            ctx,
+          );
+        } else {
+          // Selector logs (or no namespace): open the pods list to pick one.
+          const namespace = target.namespace === null ? ALL_NAMESPACES : target.namespace;
+          registry.dispatch({ id: "view.showWorkloads", args: { namespace }, source: "menu" }, ctx);
+        }
+        return;
+      }
+      const gvr = resolveChipGvr(target.resource);
+      if (gvr === null) {
+        // Unresolved kind: hand the token to the palette's `:` mode.
+        openPalette(`:${target.resource}`, focusFacts(document.activeElement));
+        return;
+      }
+      if (target.kind === "object") {
+        const namespaced = navKindIndex?.byKey.get(gvr)?.info.namespaced ?? true;
+        if (!namespaced) {
+          registry.dispatch(
+            { id: "resource.openInspector", args: { gvr, name: target.name }, source: "menu" },
+            ctx,
+          );
+        } else if (target.namespace === null) {
+          registry.dispatch(
+            { id: "view.showResource", args: { gvr, namespace: ALL_NAMESPACES, select: target.name }, source: "menu" },
+            ctx,
+          );
+        } else {
+          registry.dispatch(
+            { id: "resource.openInspector", args: { gvr, namespace: target.namespace, name: target.name }, source: "menu" },
+            ctx,
+          );
+        }
+        return;
+      }
+      const namespace = target.namespace === null ? ALL_NAMESPACES : target.namespace;
+      if (gvr === "v1/pods") {
+        registry.dispatch({ id: "view.showWorkloads", args: { namespace }, source: "menu" }, ctx);
+      } else {
+        registry.dispatch({ id: "view.showResource", args: { gvr, namespace }, source: "menu" }, ctx);
+      }
+    },
+    [registry, whenContextOf, resolveChipGvr, openPalette, navKindIndex],
+  );
+
+  /** CS-30: Ctrl/Cmd+click on a linked name → the object's Inspector (D6). */
+  const onTerminalOpenObject = useCallback(
+    (ref: { resource: string; namespace: string | null; name: string }) => {
+      const ctx = whenContextOf(document.activeElement);
+      const gvr = resolveChipGvr(ref.resource);
+      if (gvr === null) {
+        openPalette(`:${ref.resource}`, focusFacts(document.activeElement));
+        return;
+      }
+      const namespaced = navKindIndex?.byKey.get(gvr)?.info.namespaced ?? true;
+      if (!namespaced) {
+        registry.dispatch({ id: "resource.openInspector", args: { gvr, name: ref.name }, source: "menu" }, ctx);
+      } else if (ref.namespace === null) {
+        registry.dispatch(
+          { id: "view.showResource", args: { gvr, namespace: ALL_NAMESPACES, select: ref.name }, source: "menu" },
+          ctx,
+        );
+      } else {
+        registry.dispatch(
+          { id: "resource.openInspector", args: { gvr, namespace: ref.namespace, name: ref.name }, source: "menu" },
+          ctx,
+        );
+      }
+    },
+    [registry, whenContextOf, resolveChipGvr, openPalette, navKindIndex],
   );
 
   /** CS-16b: Ctrl/Cmd+Enter in the palette — pin/unpin the active request
@@ -3024,6 +3135,27 @@ export default function App() {
       openSettings();
       return { ok: true };
     },
+    // CS-30 30-3 (ui-ux §3–§6): the one-line CLI bar. User-only
+    // (agentAllowed:false). The bar captures/restores focus itself (Q24),
+    // so this does NOT rememberFocusOwner / closeOverlay.
+    "workbench.openCliBar": () => {
+      setOverlay({ kind: "clibar" });
+      return { ok: true };
+    },
+    // CS-30 30-3 (Q6/Q18/Q23): focus the last chip of the active terminal.
+    // Bumps the view's focusChipToken; a no-op when that terminal has none.
+    "terminal.focusLastChip": () => {
+      const shellNow = shellRef.current;
+      const bottomTerminals = tabsOf(shellNow, "bottom").filter((t) => t.kind === "terminal");
+      if (bottomTerminals.length === 0) {
+        return { ok: false, code: "unavailable", message: "no terminal open" };
+      }
+      const active = activeOf(shellNow, "bottom");
+      const target =
+        active !== null && active.kind === "terminal" ? active : bottomTerminals[0];
+      setChipFocus((prev) => ({ id: target.id, token: (prev?.token ?? 0) + 1 }));
+      return { ok: true };
+    },
     "workbench.navigateBack": () => {
       dispatchShell({ type: "navigateBack" });
       return { ok: true };
@@ -4209,7 +4341,16 @@ export default function App() {
           const isActive = shown && active?.id === t.id;
           return (
             <div key={t.id} hidden={!isActive} className="flex min-h-0 flex-1 flex-col">
-              <TerminalView activity={t} visible={isActive} onSession={onTerminalSession} />
+              <TerminalView
+                activity={t}
+                visible={isActive}
+                onSession={onTerminalSession}
+                onNavigate={onTerminalNavigate}
+                onOpenObject={onTerminalOpenObject}
+                knownNames={terminalKnownNames}
+                pinnedNamespace={currentNamespace === "" ? null : currentNamespace}
+                focusChipToken={chipFocus?.id === t.id ? chipFocus.token : undefined}
+              />
             </div>
           );
         })}
@@ -4740,6 +4881,25 @@ export default function App() {
           onReset={onSettingsReset}
           onClose={closeOverlay}
           error={settingsError}
+        />
+      )}
+      {/* CS-30 30-3 (ui-ux §3–§6): the CLI bar — a second surface of the
+          palette's `:` grammar, docked above the statusbar. It captures and
+          restores focus itself (Q24), so onClose only clears the overlay.
+          Kind discovery reuses the sidebar's index (no new IPC). */}
+      {overlay?.kind === "clibar" && (
+        <CliBar
+          kinds={navKindIndex !== null ? { state: "ok", index: navKindIndex } : { state: "loading" }}
+          isEnabled={(id) =>
+            registry.isEnabled(id, { ...whenContextOf(document.activeElement), paletteOpen: false })
+          }
+          dispatch={(request) => {
+            registry.dispatch(
+              { id: request.id, args: request.args, source: "palette" },
+              whenContextOf(document.activeElement),
+            );
+          }}
+          onClose={() => setOverlay(null)}
         />
       )}
 

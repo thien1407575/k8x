@@ -8,6 +8,7 @@
  * Click/Enter/Space navigate (`onNavigate`); Esc returns focus to the
  * terminal (Q23). Nothing here ever writes to the PTY or to xterm.
  */
+import { memo } from "react";
 import { createPortal } from "react-dom";
 import type { ChipTarget, TerminalChip } from "../../lib/terminal/detect";
 
@@ -36,7 +37,12 @@ function stripControlChars(text: string): string {
   return out;
 }
 
-export function ChipDecoration({
+/**
+ * Memoized: TerminalView re-renders on every terminal `detect` event, but a
+ * chip's props (chip, intentLabel, container) are stable refs — without memo
+ * every chip portal would re-render on each keystroke (O(n²) for many chips).
+ */
+export const ChipDecoration = memo(function ChipDecoration({
   chip,
   intentLabel,
   container,
@@ -64,6 +70,6 @@ export function ChipDecoration({
     </button>,
     container,
   );
-}
+});
 
 export default ChipDecoration;
