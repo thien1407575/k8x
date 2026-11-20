@@ -90,3 +90,10 @@ Each with a recommended answer; Opus rules at G1.
 - **Q15:** accepted (`exitCode` per-field rename; adapter normalizes missing to `null`).
 - **Q16:** accepted as pinned; emit each mark literally (no printf helper).
 - **Q17:** accepted. (a) checked by `security-reviewer` at the blocking 30-2 review; (c) nonce alphabet = hex or base32 only.
+
+## 30-2b — Opus manual verification (2026-11-20)
+Pipeline rc=5 was a queue-row defect only (base `-`, verifier "NO-COMMITS"), not a code failure. Opus verified
+49c0901..8ab59a7 by hand: diff = getrandom 0.4.3 direct dep (no new lockfile crate) + `OsRandom::fill` ->
+`getrandom::fill(buf).map_err(|_| RandomError)` (fail-closed, static error). `cargo fmt --check`, clippy -D warnings,
+nextest k8x-term 126/126, cargo-deny ok. test-integrity findings = the two Cargo.toml manifests = Q2 maintainer
+approval (integrity-ack). PASS.
