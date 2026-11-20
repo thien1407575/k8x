@@ -1,15 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: Layout persistence keyed by cluster context
-The system SHALL persist the workbench layout to a per-user `layout.json` keyed by cluster context (`layouts["<context>"]`), never by window id. It SHALL store only zone visibility, the main-area split, and pinned tabs as `kind`, `namespace`, `target`, `zone` and `group`. It SHALL NOT store routes, filters, selections, session identifiers, activity identifiers or any data read from a cluster. Pinned tabs of kind `inspector` SHALL NOT be stored; other pinned main-area tabs SHALL be restored when a window binds to the same context.
+The system SHALL persist the workbench layout to a per-user `layout.json` keyed by cluster context (`layouts["<context>"]`), never by window id. It SHALL store only zone visibility, the main-area split, and pinned tabs as `kind`, `namespace`, `target`, `zone` and `group`. It SHALL NOT store routes, filters, selections, session identifiers, activity identifiers or any data read from a cluster. Pinned tabs of the right zone (the Inspector zone) SHALL NOT be stored; other pinned tabs SHALL be restored when a window binds to the same context. Missing or invalid zone visibility in the file SHALL mean visible.
 
 #### Scenario: Pinned tab survives a restart
 - **WHEN** the user pins a Pods tab in a window bound to `prod-eu`, quits and starts k8x again
 - **THEN** the window bound to `prod-eu` shows that tab in the same zone
 
-#### Scenario: Inspector pin is not stored
-- **WHEN** the user pins an Inspector tab and restarts
-- **THEN** the Inspector tab is not restored
+#### Scenario: Right-zone (Inspector) pin is not stored
+- **WHEN** the user pins a tab in the right sidebar and restarts
+- **THEN** that tab is not restored
 
 ### Requirement: layout.json is untrusted input
 The system SHALL treat `layout.json` as untrusted on every load: it SHALL refuse files above the size cap before parsing, SHALL drop entries with unknown kinds, zones or orientations or with over-long names, SHALL cap the number of layouts and tabs per zone, and SHALL fall back to the default layout (keeping the last good layout when one exists) when the file is not valid or has the wrong shape. A file written by a newer schema version SHALL be treated as read-only and never overwritten. Errors SHALL be static text that does not echo file content.
@@ -52,8 +52,8 @@ The system SHALL let the main area hold two tab groups separated by one divider 
 - **THEN** the main area shows two groups side by side and the next opened tab can be moved to the second group
 
 ### Requirement: Layout commands are user-only
-The layout commands (`workbench.popOutTab`, `workbench.redockTab`, `workbench.splitMain`, `workbench.unsplitMain`, `workbench.reloadLayout`, `workbench.resetLayout`) SHALL be registered with stable IDs, SHALL be refused for the agent source with `agentForbidden`, and SHALL have no `k8x://` deep link.
+The layout commands (`workbench.popOut`, `workbench.redock`, `workbench.splitRight`, `workbench.splitDown`, `workbench.unsplit`, `workbench.reloadLayout`, `workbench.resetLayout`) SHALL be registered with stable IDs, SHALL be refused for the agent source with `agentForbidden`, and SHALL have no `k8x://` deep link.
 
 #### Scenario: Agent tries to pop out a tab
-- **WHEN** an agent source invokes `workbench.popOutTab`
+- **WHEN** an agent source invokes `workbench.popOut`
 - **THEN** the result is `agentForbidden` before the arguments are read
