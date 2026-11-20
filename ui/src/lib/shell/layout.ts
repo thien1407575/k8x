@@ -8,9 +8,20 @@
  * bounds every string and count, and falls back to the initial state.
  * Frozen contract: openspec/changes/cs-18a-shell-foundation/design.md.
  */
-import type { WireLayout } from "../bindings";
+import type { WireLayout, WireTab } from "../bindings";
 import { ACTIVITY_KINDS, ZONES, type Activity, type ActivityKind, type ZoneId } from "./activity";
-import { MAX_TABS_PER_ZONE, initialShellState, tabsOf, type ShellState } from "./shellStore";
+import {
+  MAX_TABS_PER_ZONE,
+  SPLIT_RATIO_DEFAULT,
+  SPLIT_RATIO_MAX,
+  SPLIT_RATIO_MIN,
+  initialShellState,
+  isValidLayoutNamespace,
+  isValidLayoutTarget,
+  tabsOf,
+  type MainSplit,
+  type ShellState,
+} from "./shellStore";
 
 export const LAYOUT_VERSION = 1;
 /** Max chars of a restored `clusterId` / `namespace` (DNS-1123 ceiling). */
@@ -69,23 +80,133 @@ export function snapshotLayout(state: ShellState): LayoutSnapshot {
 export const LAYOUT_SAVE_DEBOUNCE_MS = 500;
 
 /**
- * CS-31 stub: persisted projection of one window (`pinned && zone !== "right"
- * && clusterId === windowClusterId`). The implementer replaces the body.
+ * CS-31 (design §2.2/§5, OQ-9/OQ-20): persisted projection of one window —
+ * `pinned && zone !== "right" && clusterId === windowClusterId`, main before
+ * bottom in tab order. Entries carry exactly kind/namespace/target/zone/group
+ * (no id, cluster, session or route — those are runtime-only). `group` is only
+ * meaningful for `main` while split; everywhere else it is 0. Deterministic:
+ * equal shells project deep-equal layouts (the save debounce relies on it).
  */
 export function snapshotContextLayout(state: ShellState, windowClusterId: string): WireLayout {
-  void state;
-  void windowClusterId;
-  return { bottomVisible: true, rightVisible: true, split: null, tabs: [] };
+  const tabs: WireTab[] = [];
+  for (const zone of ZONES) {
+    // OQ-9: right-zone (Inspector) pins are session-only — never persisted.
+    if (zone === "right") continue;
+    for (const activity of tabsOf(state, zone)) {
+      if (!activity.pinned || activity.clusterId !== windowClusterId) continue;
+      const group = zone === "main" && state.split !== null ? (activity.group ?? 0) : 0;
+      tabs.push({
+        kind: activity.kind,
+        namespace: activity.namespace,
+        target: activity.target,
+        zone,
+        group,
+      });
+    }
+  }
+  return {
+    bottomVisible: state.zones.bottom.visible,
+    rightVisible: state.zones.right.visible,
+    split: state.split === null ? null : { orientation: state.split.orientation, ratio: state.split.ratio },
+    tabs,
+  };
 }
 
 /**
- * CS-31 stub: untrusted `WireLayout` -> shell state. `windowClusterId` is an
- * additive 2nd parameter (tasks.md OQ-20): restored tabs carry no cluster.
+ * CS-31 (design §5, OQ-20): untrusted `WireLayout` -> shell state. Restored
+ * tabs carry the window's cluster (`windowClusterId`), are pinned and inert
+ * (`sessionId: null`, even for session kinds — T5), and get fresh ids. Never
+ * throws and never spreads the input: every field is copied one by one and
+ * validated (MED-1 grammar, per-zone cap). An empty cluster restores nothing.
  */
 export function restoreContextLayout(raw: unknown, windowClusterId: string): ShellState {
-  void raw;
-  void windowClusterId;
-  return initialShellState();
+  const initial = initialShellState();
+  if (typeof windowClusterId !== "string" || windowClusterId === "") return initial;
+  // The whole body is guarded: a hostile getter anywhere in `raw` must yield
+  // the empty shell, never an exception (T1).
+  try {
+    if (!isRecord(raw)) return initial;
+    const entries = raw.tabs;
+    if (!Array.isArray(entries)) return initial;
+
+    const split = readSplit(raw.split);
+    const bottomVisible = typeof raw.bottomVisible === "boolean" ? raw.bottomVisible : true;
+    const rightVisible = typeof raw.rightVisible === "boolean" ? raw.rightVisible : true;
+
+    const activities: Record<string, Activity> = {};
+    const tabs: Record<ZoneId, string[]> = { main: [], bottom: [], right: [] };
+    const recency: string[] = [];
+    let nextId = initial.nextId;
+
+    for (const entry of entries) {
+      if (!isRecord(entry)) continue;
+      const kind = entry.kind;
+      const zone = entry.zone;
+      if (!isActivityKind(kind) || !isZoneId(zone)) continue;
+      // OQ-9: right-zone entries are never restored (Inspector starts empty).
+      if (zone === "right") continue;
+      const namespace = entry.namespace;
+      const target = entry.target;
+      if (typeof namespace !== "string" || !isValidLayoutNamespace(namespace)) continue;
+      if (typeof target !== "string" || !isValidLayoutTarget(target)) continue;
+      // Per-zone overflow is dropped without consuming an id.
+      if (tabs[zone].length >= MAX_TABS_PER_ZONE) continue;
+
+      const id = `a-${nextId}`;
+      nextId += 1;
+      const activity: Activity = {
+        id,
+        kind,
+        clusterId: windowClusterId,
+        namespace,
+        target,
+        zone,
+        pinned: true,
+        sessionId: null,
+      };
+      // `group` is honoured only for `main` while split and only the value 1
+      // (mirrors core: >= 2 or non-main / unsplit normalises to 0).
+      if (zone === "main" && split !== null && entry.group === 1) activity.group = 1;
+      activities[id] = activity;
+      tabs[zone].push(id);
+      recency.push(id);
+    }
+
+    return {
+      activities,
+      zones: {
+        // `main` is always visible (ui-shell §2.2).
+        main: { tabs: tabs.main, active: tabs.main[0] ?? null, visible: true },
+        bottom: { tabs: tabs.bottom, active: tabs.bottom[0] ?? null, visible: bottomVisible },
+        right: { tabs: tabs.right, active: tabs.right[0] ?? null, visible: rightVisible },
+      },
+      focusedZone: "main",
+      history: [],
+      historyIndex: -1,
+      recency,
+      nextId,
+      split,
+    };
+  } catch {
+    return initial;
+  }
+}
+
+/**
+ * Parse the optional split (mirrors core `parse_split`): a non-object or an
+ * unknown orientation drops the split (tabs are kept); the ratio is clamped to
+ * the divider bounds, defaulting to 50/50 when missing / not a finite number.
+ */
+function readSplit(value: unknown): MainSplit {
+  if (!isRecord(value)) return null;
+  const orientation = value.orientation;
+  if (orientation !== "horizontal" && orientation !== "vertical") return null;
+  const ratioRaw = value.ratio;
+  const ratio =
+    typeof ratioRaw === "number" && Number.isFinite(ratioRaw) && ratioRaw >= 0
+      ? Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, Math.round(ratioRaw)))
+      : SPLIT_RATIO_DEFAULT;
+  return { orientation, ratio };
 }
 
 // --- untrusted-input guards (never throw, never spread the input) -----------
@@ -166,5 +287,6 @@ export function restoreLayout(raw: unknown): ShellState {
     historyIndex: -1,
     recency,
     nextId,
+    split: null,
   };
 }
