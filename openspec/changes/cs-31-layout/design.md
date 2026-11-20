@@ -1,0 +1,137 @@
+# CS-31 — Design (frozen interfaces)
+
+Zone: **B** overall (+ one **A** sub-change, + **C** UI). Implementer: cheap model for 31-1/31-2/31-3; **Opus writes `cs-31a-layout-store` (Zone A)**. Grounding: ADR-010, `docs/vi/design/windowing-panels.md` §2–§5, DECISIONS #34 #43 #46 #48, 02-conventions "Windows/activities", the committed stub `crates/k8x-core/src/layout.rs` and its tests (`layout_contract.rs`, `layout_seeds.rs`).
+
+## 1. Model
+
+```
+layout.json  ──(bytes)──►  k8x-config store (Zone A, I/O only, no schema)
+                               │
+                  k8x-core::layout  (pure: parse / sanitize / serialize / seeds)
+                               │
+              k8x-app  AppState.layout  (LayoutState + ActivitySeeds)  ◄── IPC ──►  WebView(s)
+```
+
+- **Key = cluster context** (`ClusterId` string of the window's *binding*), or the reserved `fleet`. A window with no binding has no key: default layout, **never persisted**. The key is resolved by Rust from the window label (`WindowManager::cluster_of`); the webview never names it (same rule as DECISIONS #34 / CS-23 review F1).
+- **Single writer per key.** Only the **owner** window of a context may save: the lowest-labelled non-pop-out window bound to it (`main` < `cw-1` < `cw-2`…). A save from any other window (a second window on the same cluster, or a pop-out) is accepted as a no-op (`saved:false, reason:"notOwner"`). This is what stops a one-tab pop-out from overwriting the primary layout.
+- **What is stored (whitelist):** `bottomVisible`, `rightVisible`, `split{orientation,ratio}`, and per tab `kind, namespace, target, zone, group`. **Not stored:** cluster id of a tab (it is the key), route/filter/columns, selection, session id, activity id, scroll, anything read from a cluster. Tabs whose pinned cluster differs from the window's bound cluster (`keepTabs` stale tabs, DECISIONS #43) are **not saved**.
+- **Persist rule:** `persistable(kind, pinned)` = pinned **and** kind ≠ `inspector` (DECISIONS #48). Session kinds (`logs`, `terminal`) are accepted in the file (the existing CS-18a restore treats them as inert, non-live tabs) but can never be popped out.
+- **Split:** `main` holds ≤ 2 groups. `TabLayout.group ∈ {0,1}`, only meaningful in `main` while `split` is set; otherwise normalised to 0. Ratio is permille `200..=800`.
+- **Pop-outs are not persisted** (v1). A pop-out is a normal `cw-<n>` window bound to the same cluster, flagged as pop-out in `LayoutState` (so it is never an owner and renders compact chrome).
+
+## 2. `k8x-core::layout` (slice 31-1, Zone B — stub committed)
+
+The committed `crates/k8x-core/src/layout.rs` **is** the frozen signature set (constants, `Kind`, `Zone`, `TabLayout`, `SplitLayout`, `ContextLayout`, `LayoutDoc`, `LoadStatus`/`LoadFailure`, `LayoutLoad`, `LayoutError`, `is_valid_layout_key`, `persistable`, `parse_layout_file`, `sanitize_layout`, `update_layout`, `serialize_layout_file`, `ActivitySeed`, `ActivitySeeds`). No new dependency: `serde_json` + `thiserror` are already in `k8x-core`; **no specta/serde derives on these types** — wire types live in `k8x-app` (§4).
+
+### 2.1 Wire format of the file (v1)
+```json
+{ "version": 1,
+  "layouts": {
+    "prod-eu": { "bottomVisible": true, "rightVisible": false,
+                 "split": { "orientation": "horizontal", "ratio": 500 },
+                 "tabs": [ { "kind": "workloads", "namespace": "*", "target": "v1/pods", "zone": "main", "group": 0 } ] } } }
+```
+Unknown extra fields are ignored on load and **dropped** on the next save. `serialize_layout_file` emits keys in a deterministic order (BTreeMap) and never more than `MAX_LAYOUT_FILE_BYTES`.
+
+### 2.2 `parse_layout_file` (untrusted input) — behaviour contract
+1. `bytes.len() > MAX_LAYOUT_FILE_BYTES` → `Defaulted(TooLarge)` **before** parsing.
+2. Not UTF-8/JSON (incl. nesting that would overflow the stack) → `Defaulted(NotJson)`; parsing MUST be depth-safe (reject, never recurse unbounded, never panic).
+3. Top level not an object, `layouts` missing/not an object, `version` missing/not an integer → `Defaulted(BadShape)`.
+4. `version > LAYOUT_VERSION` → `NewerVersion`, default doc; the caller marks the file **read-only** and never writes it.
+5. Otherwise `Ok`: per **layout key** — invalid key (`is_valid_layout_key`) or beyond `MAX_LAYOUT_KEYS` → dropped (+1 each); per **tab** — not an object, unknown `kind`/`zone`, `kind == inspector`, empty or over-long `namespace` (> `MAX_LAYOUT_NAME_CHARS`) / `target` (> `MAX_LAYOUT_TARGET_CHARS`), or zone already at `MAX_TABS_PER_ZONE` → dropped (+1 each); unknown split orientation → split dropped (layout kept, not counted); ratio clamped; `group` normalised (0 outside `main` or without split, ≥ 2 → 0).
+6. `dropped_entries` counts dropped tabs and keys. Never an error, never a panic, never echoes content.
+
+### 2.3 Save path
+`sanitize_layout` re-applies the same tab rules to what the UI sends (defence in depth: the UI is not trusted either). `update_layout` = key check → `TooManyKeys` if a **new** key would exceed the cap (existing keys always updatable) → replace the entry with the sanitized layout. `serialize_layout_file` → `TooLarge` over the byte cap.
+
+### 2.4 Seeds (pop-out / re-dock hand-over)
+`ActivitySeed{kind,namespace,target}` carries **no cluster id and no window label**. `validated()` rejects session kinds (`NotMovable`), empty or over-long strings. `ActivitySeeds` is a bounded (`MAX_PENDING_SEEDS`) map `window label → seed`: `put` replaces, `take` is one-shot and window-scoped, `remove_window` is called on window destroy. Labels are Rust-allocated (CS-23), seeds never contain one.
+
+## 3. Zone A sub-change `cs-31a-layout-store` (Opus writes; listed here, **not** edited by this planner)
+Crate `k8x-config` (Zone A), byte-oriented, no schema knowledge (the schema lives in core):
+```rust
+pub const LAYOUT_FILE_NAME: &str = "layout.json";
+/// None when the file does not exist. Enforces MAX_LAYOUT_FILE_BYTES + 1 via metadata AND a bounded read.
+pub fn read_layout_bytes(dir: &Path) -> Result<Option<Vec<u8>>, ConfigError>;
+/// Atomic (temp file in `dir` + rename), refuses bytes > MAX_LAYOUT_FILE_BYTES, same untrusted-dir / symlink checks as the settings store.
+pub fn write_layout_bytes(dir: &Path, bytes: &[u8]) -> Result<(), ConfigError>;
+```
+Directory = existing `settings_dir(&SettingsDirEnv)`; the file lives beside `settings.json`. Fail closed on a symlinked/UNC/untrusted dir exactly as settings does. No secrets in errors (no path echo beyond the static settings messages).
+
+## 4. IPC (slice 31-2, `crates/k8x-app/src`, Zone B) — frozen
+All commands take the calling `tauri::WebviewWindow` (label = identity); none takes a cluster, key or label argument. Wire types derive `serde::Serialize/Deserialize` + `specta::Type` in `k8x-app` and are exported by `just gen-types` (`bindings.ts` regenerated by the implementer — the planner never edits it). They mirror core types with camelCase and string enums.
+
+```rust
+pub struct WireTab { kind: String, namespace: String, target: String, zone: String, group: u8 }
+pub struct WireSplit { orientation: String, ratio: u16 }
+pub struct WireLayout { bottom_visible: bool, right_visible: bool, split: Option<WireSplit>, tabs: Vec<WireTab> }
+pub struct WireSeed { kind: String, namespace: String, target: String }
+
+pub enum LayoutRole { Primary, Popout }
+pub enum LayoutStatus { Ok, Defaulted, ReadOnly }          // ReadOnly = newer version: file never written
+pub struct LayoutView { role: LayoutRole, status: LayoutStatus, layout: Option<WireLayout>, dropped: u32, generation: u64 }
+pub struct SaveOutcome { saved: bool, reason: Option<String> }   // reason: "notOwner" | "readOnly" | "unbound"
+
+#[tauri::command] async fn layout_get(window) -> Result<LayoutView, IpcError>;          // key from binding; unbound ⇒ layout None
+#[tauri::command] async fn layout_save(window, layout: WireLayout) -> Result<SaveOutcome, IpcError>;
+#[tauri::command] async fn layout_reload(window) -> Result<LayoutView, IpcError>;        // re-read file; Defaulted ⇒ keep last good
+#[tauri::command] async fn layout_reset(window) -> Result<LayoutView, IpcError>;         // owner only: remove this key's entry
+#[tauri::command] async fn layout_pop_out(window, seed: WireSeed) -> Result<(), IpcError>;
+#[tauri::command] async fn layout_redock(window, seed: WireSeed) -> Result<(), IpcError>;
+#[tauri::command] async fn layout_take_seed(window) -> Result<Option<WireSeed>, IpcError>; // one-shot
+```
+Behaviour (each guarded by tests written by the planner after G1, see tasks 31-2):
+- **`layout_get`**: first call loads the file once (`read_layout_bytes` → `parse_layout_file`) into `LayoutState{doc, writable, generation}`; later calls serve memory. `status` mirrors the load; `ReadOnly` sets `writable=false` for the process.
+- **`layout_save`**: resolve key → owner check → `sanitize_layout`+`update_layout` → `serialize_layout_file` → `write_layout_bytes`, all under the one `layout` mutex (single writer; write failure keeps memory = last good and returns a static `IpcError`). `generation += 1` only on a successful write. UI debounce is 500 ms (ADR-010); Rust does not add its own timer.
+- **`layout_reload`**: on `Defaulted(_)` the in-memory doc is **kept** and the status is returned (the UI shows the error); on `Ok` the doc is replaced and `generation` bumped. A `NewerVersion` file flips `writable=false`.
+- **`layout_pop_out`**: window must be bound (else static `IpcError`) and not itself a pop-out; `ActivitySeed::validated`; then **a new window label is allocated and bound to the same cluster** (`WindowManager::allocate` + `bind`, NOT `plan_open`, which would focus the existing window), the label is flagged pop-out, the seed is `put` under it, and the window is created following the `window_open` pattern (async command, no webview call under the lock; failure → `abort_window_open`-style cleanup incl. `remove_window`). The command returns nothing: **no label ever reaches the webview** (CS-23 invariant 1). Window cap `MAX_WINDOWS` applies; over cap → static error.
+- **`layout_redock`**: caller must be a pop-out; target = the owner window of the same cluster (`WindowManager` lookup, excluding the caller); none → static error and the pop-out stays. Seed validated and `put` for the target; Rust `emit_to(target, "k8x://layout.seed", ())` (empty payload; webviews only listen — capability unchanged); then the pop-out window is closed.
+- **`layout_take_seed`**: one-shot `ActivitySeeds::take(label)`.
+- Window destroy hook (existing CS-23 path) additionally calls `ActivitySeeds::remove_window` and clears the pop-out flag.
+- Agent/MCP: none of these is reachable from MCP/ACP; the UI commands are `agentAllowed:false` (§5).
+
+## 5. UI (slice 31-3, Zone C) — frozen TypeScript surface
+```ts
+// ui/src/lib/layout/layoutIpc.ts — the ONLY module that calls layout_* commands (fixture mode: no IPC, layoutGet → {role:"primary",status:"ok",layout:null,...})
+export async function layoutGet(): Promise<LayoutView>; layoutSave(l: WireLayout); layoutReload(); layoutReset();
+export async function layoutPopOut(seed: WireSeed): Promise<void>; layoutRedock(seed: WireSeed): Promise<void>; layoutTakeSeed(): Promise<WireSeed | null>;
+
+// ui/src/lib/shell/layout.ts — ADDITIVE (existing exports and tests untouched)
+export function snapshotContextLayout(state: ShellState, windowClusterId: string): WireLayout; // pinned && kind!=="inspector" && clusterId===windowClusterId
+export function restoreContextLayout(raw: unknown): ShellState;                                  // untrusted, never throws, same caps as core
+export const LAYOUT_SAVE_DEBOUNCE_MS = 500;
+
+// ui/src/lib/shell/shellStore.ts — ADDITIVE
+type MainSplit = { orientation: "horizontal" | "vertical"; ratio: number /* 200..800 */ } | null;
+ShellState.split: MainSplit;  Activity.group?: 0 | 1;   // meaningful in main only
+ShellAction += { type: "splitMain"; orientation } | { type: "unsplitMain" } | { type: "setSplitRatio"; ratio }
+             | { type: "moveToGroup"; id: string; group: 0 | 1 } | { type: "removeForPopOut"; id: string } | { type: "adoptSeed"; seed: WireSeed };
+```
+- `unsplitMain` merges group 1 tabs after group 0 (order kept); per-zone cap `MAX_TABS_PER_ZONE` (20) counts both groups; `splitMain` on an empty secondary group is allowed (empty group shows the empty text).
+- **Commands (C2, stable IDs, all `agentAllowed:false`):** `workbench.popOutTab`, `workbench.redockTab`, `workbench.splitMain` (arg `orientation`), `workbench.unsplitMain`, `workbench.reloadLayout`, `workbench.resetLayout`. CLI grammar `:popout`, `:redock`, `:split right|down`, `:unsplit`, `:layout reload|reset`. **No deep link** (state-changing UI actions are never externally triggerable — windowing-panels §6). Default keybindings and menus: ui-ux §5.
+- Pop-out window role comes from `layoutGet().role`; `Popout` renders compact chrome (banner + one strip, no sidebar/activity bar — windowing-panels §10.4), disables save, offers Re-dock.
+- Save wiring: any change to the persisted projection schedules `layoutSave` after `LAYOUT_SAVE_DEBOUNCE_MS`; identical projections (deep-equal) do not save; unmount/`beforeunload` flushes once. A `saved:false` outcome is silent.
+
+## 6. Threat model (Zone B; reviewed by security-reviewer at G1 and G2)
+
+| # | Threat | Mitigation | Test |
+|---|---|---|---|
+| T1 | Hand-edited / corrupted / hostile `layout.json` crashes or hangs the app | byte cap before parse; depth-safe parse; per-entry drop; whole-file fallback to default; never `unwrap`/panic | `layout_contract` oversize / garbage / deeply_nested |
+| T2 | Unknown ids (kinds, zones, orientation) reach the reducer/renderer | closed enums in core **and** TS; unknown ⇒ dropped, counted | `unknown_kind_zone_…`, `unknown_split_orientation_…` |
+| T3 | Memory/DoS via huge layouts (many keys, tabs, long strings) | `MAX_LAYOUT_KEYS`, `MAX_TABS_PER_ZONE`, name/target caps, file cap on read **and** write | `layout_key_cap_…`, `per_zone_tab_cap_…`, `serialize_refuses_…` |
+| T4 | Secrets / cluster data persisted | field whitelist (`serialize` test), no route/filter/selection/session id; only data from the user's own tabs' coordinates (kind/ns/target) | `serialized_file_holds_only_whitelisted_fields` |
+| T5 | Layout file spawns work at start (shell, log stream) | `layout.json` only restores **inert** tabs; sessions never auto-start from the file (CS-18a restore semantics unchanged); inspector never persisted | CS-18a tests unchanged + UI 31-3 test |
+| T6 | Window/pop-out used to reach another cluster or bypass banner/policy | seed has no cluster/label; destination cluster = source window's **binding** (Rust); pop-out is a normal bound `cw-n` window with the same banner; same capability pattern, no new permission | 31-2 `pop_out_binds_same_cluster`, label never returned |
+| T7 | Pop-out/seed spam (window flood) | `MAX_WINDOWS` cap, `MAX_PENDING_SEEDS`, one-shot take, destroy-hook cleanup | `layout_seeds`, 31-2 tests |
+| T8 | One window clobbers another's layout (key collision) | owner-only save; pop-outs and unbound windows never write | 31-2 `non_owner_save_is_noop` |
+| T9 | Overwriting a newer-version file (downgrade data loss) | `NewerVersion` ⇒ read-only for the process | `newer_version_is_default_and_flagged_read_only`, 31-2 `read_only_never_writes` |
+| T10 | Path traversal / symlink / untrusted dir on write | Zone A store: `settings_dir` rules, symlink/UNC refusal, atomic temp+rename; core never sees a path | `cs-31a` tests (Opus) |
+| T11 | Info leak through errors | static messages; no key, path or file content echoed | `errors_are_static_…` |
+| T12 | Agent changes the workbench | all layout commands `agentAllowed:false`; no MCP tool | 31-3 registry tests |
+| T13 | External deep link rearranges/pops windows | no deep link for these commands | 31-3 test (no `k8x://` mapping) |
+| T14 | Write-failure corrupts last good file | atomic write; failure keeps memory doc, returns static error | cs-31a test |
+
+Any need for a new Tauri capability, window label prefix, or permission discovered during build = **stop and escalate: Zone A change** (Opus + Fable).
+
+## 7. Evidence plan
+Automated: `just check`, `just ui-check`, `just guard` logs per slice. GUI evidence EVD-cs-31-N deferred until the first demo (DECISIONS #32): (1) split main H/V, (2) pop-out of a YAML tab (compact window with banner), (3) re-dock, (4) restart restores pinned main tab + split, inspector pin gone, (5) corrupt file → toast + defaults, (6) light + dark.
