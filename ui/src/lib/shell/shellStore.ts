@@ -49,7 +49,15 @@ export type ShellState = {
   recency: readonly string[];
   /** Next numeric id (`a-<n>`); ids are never reused. */
   nextId: number;
+  /**
+   * CS-31 (31-3 stub, design §5): main-area split. ABSENT/`null` = no split.
+   * The implementer makes this a required field initialised to `null`.
+   */
+  split?: MainSplit;
 };
+
+/** CS-31 (design §5): exactly two groups, one divider, no nesting. `ratio` is permille 200..800. */
+export type MainSplit = { orientation: "horizontal" | "vertical"; ratio: number } | null;
 
 export type OpenRequest = {
   kind: ActivityKind;
@@ -152,7 +160,18 @@ export type ShellAction =
    * after the source, pin both, focus the copy. No-op for session kinds /
    * `closeRequiresConfirm` tabs / unknown ids / a zone full of pinned tabs.
    */
-  | { type: "duplicate"; id: string };
+  | { type: "duplicate"; id: string }
+  /**
+   * CS-31 (31-3 stub; semantics pinned by shellStore.split.test.ts, tasks.md
+   * OQ-20..OQ-24). `adoptSeed` carries the window's `clusterId` because a seed
+   * deliberately holds none (T6).
+   */
+  | { type: "splitMain"; orientation: "horizontal" | "vertical" }
+  | { type: "unsplitMain" }
+  | { type: "setSplitRatio"; ratio: number }
+  | { type: "moveToGroup"; id: string; group: 0 | 1 }
+  | { type: "removeForPopOut"; id: string }
+  | { type: "adoptSeed"; seed: { kind: string; namespace: string; target: string }; clusterId: string };
 
 export function initialShellState(): ShellState {
   return {
@@ -624,7 +643,37 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return setColumns(state, action.id, action.columns);
     case "duplicate":
       return duplicateTab(state, action.id);
+    // CS-31 31-3 red stub: the new actions are inert until the slice lands.
+    case "splitMain":
+    case "unsplitMain":
+    case "setSplitRatio":
+    case "moveToGroup":
+    case "removeForPopOut":
+    case "adoptSeed":
+      return state;
   }
+}
+
+/**
+ * CS-31 (31-3 stub, pinned by shellStore.split.test.ts, OQ-23): tabs of one
+ * `main` group in tab order. Without a split group 0 is every main tab and
+ * group 1 is empty. A tab without `group` counts as group 0.
+ */
+export function tabsOfGroup(state: ShellState, group: 0 | 1): Activity[] {
+  void state;
+  void group;
+  return [];
+}
+
+/**
+ * CS-31 (31-3 stub, OQ-23): the tab shown by a group — the main zone's active
+ * tab when it lives in that group, else the group's tab latest in `recency`,
+ * `null` when the group is empty.
+ */
+export function activeOfGroup(state: ShellState, group: 0 | 1): Activity | null {
+  void state;
+  void group;
+  return null;
 }
 
 /**

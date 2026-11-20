@@ -126,7 +126,8 @@ describe("TabStrip - pin toggle button", () => {
 });
 
 describe("TabStrip - context menu with onDuplicate", () => {
-  it("lists Pin, Duplicate, Move to..., Close, Close all, then the disabled P2-4 entry", () => {
+  // evolved by cs-31 (planner edit, IA-31-3-a): the disabled "Open in new window - P2-4" placeholder became the "Pop out" item.
+  it("lists Pin, Duplicate, Move to..., Close, Close all, then the disabled Pop out entry", () => {
     setup({ onDuplicate: vi.fn() });
     openMenu("Pods · default");
     expect(menuLabels()).toEqual([
@@ -136,7 +137,7 @@ describe("TabStrip - context menu with onDuplicate", () => {
       "Move to Right sidebar",
       "Close",
       "Close all",
-      "Open in new window - P2-4",
+      "Pop out",
     ]);
   });
 
@@ -155,10 +156,10 @@ describe("TabStrip - context menu with onDuplicate", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("the P2-4 item is aria-disabled and does nothing", () => {
+  it("the Pop out item is aria-disabled and does nothing without onPopOut", () => {
     const p = setup({ onDuplicate: vi.fn() });
     openMenu("Pods · default");
-    const item = screen.getByRole("menuitem", { name: "Open in new window - P2-4" });
+    const item = screen.getByRole("menuitem", { name: "Pop out" });
     expect(item.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(item);
     for (const fn of [p.onFocus, p.onClose, p.onCloseAll, p.onMoveTo, p.onTogglePin, p.onDuplicate]) {

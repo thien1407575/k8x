@@ -32,9 +32,10 @@ describe("workbench.newWindow registry entry (CS-23-4)", () => {
   it("is the 6th-from-last id (4 CS-22 commands + workbench.newTerminal follow), in COMMANDS and COMMAND_IDS", () => {
     // evolved by cs-25-2 (planner edit, OQ-25-6): pure total-count pin replaced by an invariant.
     expect(COMMANDS.length).toBe(COMMAND_IDS.length);
-    expect<string>(COMMAND_IDS[COMMAND_IDS.length - 6]).toBe(ID);
-    expect<string>(COMMANDS[COMMANDS.length - 6].id).toBe(ID);
-    expect<string[]>(COMMAND_IDS.slice(-5)).toEqual([
+    // evolved by cs-31 (planner edit, IA-31-3-b): the 7 CS-31 layout ids are appended last - positions shift by 7.
+    expect<string>(COMMAND_IDS[COMMAND_IDS.length - 13]).toBe(ID);
+    expect<string>(COMMANDS[COMMANDS.length - 13].id).toBe(ID);
+    expect<string[]>(COMMAND_IDS.slice(-12, -7)).toEqual([
       "resource.rolloutUndo",
       "resource.cordon",
       "resource.uncordon",
