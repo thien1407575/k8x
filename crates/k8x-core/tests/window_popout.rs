@@ -278,7 +278,7 @@ fn redock_targets_the_owner_and_clears_the_slot() {
         .or_else(|| body.find(".destroy()"))
         .expect("layout_redock closes the pop-out");
     assert!(put < emit && emit < close, "put -> emit_to -> close");
-    assert!(body.contains("\"k8x://layout.seed\""), "event name");
+    assert!(body.contains("\"k8x://layout-seed\""), "event name");
     assert!(!body.contains(".emit("), "never broadcast");
 }
 
@@ -292,8 +292,8 @@ fn redock_event_targets_the_owner_with_an_empty_payload() {
     let body = fn_text(&app_layout(), "layout_redock");
     let flat: String = body.chars().filter(|c| !c.is_whitespace()).collect();
     assert!(
-        flat.contains("\"k8x://layout.seed\",()"),
-        "layout_redock emits `\"k8x://layout.seed\", ()` (empty payload)"
+        flat.contains("\"k8x://layout-seed\",()"),
+        "layout_redock emits `\"k8x://layout-seed\", ()` (empty payload)"
     );
     let at = flat
         .find("emit_to(")
