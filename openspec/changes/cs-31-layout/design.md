@@ -12,7 +12,7 @@ layout.json  ──(bytes)──►  k8x-config store (Zone A, I/O only, no sche
               k8x-app  AppState.layout  (LayoutState + ActivitySeeds)  ◄── IPC ──►  WebView(s)
 ```
 
-- **Key = cluster context** (`ClusterId` string of the window's *binding*), or the reserved `fleet`. A window with no binding has no key: default layout, **never persisted**. The key is resolved by Rust from the window label (`WindowManager::cluster_of`); the webview never names it (same rule as DECISIONS #34 / CS-23 review F1).
+- **Key = cluster context** (`ClusterId` string of the window's *binding*), or the reserved `fleet`. A window with no binding has no key: default layout, **never persisted**. The key is resolved by Rust from the window label through the single sync helper `window.rs::layout_binding(state, label)` (IA-31-2-a, see §4.1 — the only `cluster_of(` call site in `k8x-app`; lock order layout mutex → windows lock); the webview never names it (same rule as DECISIONS #34 / CS-23 review F1).
 - **Single writer per key.** Only the **owner** window of a context may save: the lowest-labelled non-pop-out window bound to it (`main` < `cw-1` < `cw-2`…). A save from any other window (a second window on the same cluster, or a pop-out) is accepted as a no-op (`saved:false, reason:"notOwner"`). This is what stops a one-tab pop-out from overwriting the primary layout.
 - **What is stored (whitelist):** `bottomVisible`, `rightVisible`, `split{orientation,ratio}`, and per tab `kind, namespace, target, zone, group`. **Not stored:** cluster id of a tab (it is the key), route/filter/columns, selection, session id, activity id, scroll, anything read from a cluster. Tabs whose pinned cluster differs from the window's bound cluster (`keepTabs` stale tabs, DECISIONS #43) are **not saved**.
 - **Persist rule:** `persistable(zone, pinned)` = pinned **and** zone ≠ `right`. "Inspector pins are not persisted" (DECISIONS #48) is the **right zone** rule of CS-26 R-26-6 (`snapshotLayout` writes no `zone:"right"` entries, `restoreLayout` drops them); main-zone pins persist (`ui-shell` §3 D8). The rule is by zone, not by kind. Session kinds (`logs`, `terminal`) are accepted in the file (the existing CS-18a restore treats them as inert, non-live tabs) but can never be popped out. `rightVisible` (zone visibility) is still stored.
@@ -98,6 +98,44 @@ Behaviour (each guarded by tests written by the planner after G1, see tasks 31-2
 - **`layout_take_seed`**: one-shot `ActivitySeeds::take(label)`.
 - Window destroy hook (existing CS-23 path) additionally calls `ActivitySeeds::remove_window` and `LayoutState::clear_window`.
 - Agent/MCP: none of these is reachable from MCP/ACP; the UI commands are `agentAllowed:false` (§5).
+
+### 4.1 App glue interfaces (IA-31-2-a, Opus ruling 2026-11-20) — frozen
+
+Fixed by the planner pass that resolved the 31-2 escalation (`evidence/EVD-cs-31-layout-2.txt` BLOCKER-1/2, TENSION-3, GAP-4). Pinned by `window_f1_guard.rs`, `window_open_guard.rs`, `window_popout.rs`, `layout_wire.rs`.
+
+```rust
+// crates/k8x-core/src/window.rs (additive)
+impl WindowManager { pub fn plan_popout(&mut self, source: &str) -> Result<String, WindowError>; }
+pub fn popout_title(activity: &str, cluster: &str) -> String;   // "<activity> — <cluster>", window_title filtering + 80-char cap; one part empty → the other alone; both → "k8x"
+
+// crates/k8x-app/src/window.rs (sync helpers; the ONLY places that lock `windows`)
+pub(crate) fn layout_binding(state: &AppState, label: &str) -> Result<Option<String>, IpcError>; // the ONE cluster_of( site in k8x-app
+pub(crate) fn plan_popout_window(state: &AppState, source_label: &str) -> Result<String, IpcError>;
+pub(crate) fn build_popout_window(
+    app: &tauri::AppHandle, state: &AppState, source_label: &str, activity: &str, cluster: &str,
+    stage: impl FnOnce(&str) -> Result<(), IpcError>,
+) -> Result<(), IpcError>;                                       // 2nd and last WebviewWindowBuilder::new( site
+const POPOUT_MIN_SIZE: (f64, f64) = (640.0, 400.0);
+pub(crate) fn bound_labels(state: &AppState, cluster: &str) -> Result<Vec<String>, IpcError>;
+//   windows_bound_to(cluster) for layout_save / layout_redock owner selection: lock with
+//   map_err, never cluster_of(, never .resolve*(. NOT covered by the IA-31-2-a ruling
+//   (planner addition, pending Opus ack); no other new window.rs helper is allowed.
+
+// crates/k8x-app/src/layout.rs: wire types of §4 (no Debug) + conversion helpers
+pub fn wire_from_layout(layout: &ContextLayout) -> WireLayout;
+pub fn layout_from_wire(layout: WireLayout) -> (ContextLayout, usize);   // unknown kind/zone tab or orientation dropped, then sanitize_layout; usize = dropped tabs
+pub fn wire_from_seed(seed: &ActivitySeed) -> WireSeed;
+pub fn seed_from_wire(seed: WireSeed) -> Result<ActivitySeed, LayoutError>; // unknown kind → NotMovable; then ActivitySeed::validated
+pub fn layout_status(status: LoadStatus) -> LayoutStatus;                // Defaulted(_) → Defaulted, NewerVersion → ReadOnly
+pub fn save_refusal(decision: SaveDecision) -> Option<SaveOutcome>;      // Allowed → None; else saved:false + "unbound"/"readOnly"/"notOwner"
+```
+
+- **Layout commands are OWNER_ONLY** in the F1 inventory: no claim, no `resolve_cluster`. They act on the calling window and read its binding only via `layout_binding(&state, window.label())`; command bodies never touch `.windows` / `windows.lock(`. `cluster_of(` stays banned everywhere else in `k8x-app`; `.resolve(` / `.resolve_owned(` stay only in `resolve_cluster`. No renamed `cluster_of` wrapper, no `visible_clusters` workaround.
+- **Lock order:** `AppState.layout` (std mutex, never held across `.await`) → `windows` lock (taken inside the window.rs helper). Never the reverse: `window.rs` never takes the layout mutex.
+- **Pop-out flow:** `layout_pop_out` (async) → `layout_binding` (unbound ⇒ static error) → `is_popout(caller)` refused → `seed_from_wire` → `build_popout_window(app, state, caller, activity, cluster, stage)`: `plan_popout_window` → `is_valid_window_label` → `stage(label)` (closure from layout.rs: `mark_popout` + `ActivitySeeds::put` under the layout lock, BEFORE the webview exists, so the booting webview always finds its role and seed) → builder (fixed `index.html` URL, `.title(popout_title(..))`, `.min_inner_size(POPOUT_MIN_SIZE.0, POPOUT_MIN_SIZE.1)`) → on build failure `abort_window_open`; the caller then runs `clear_window` + `ActivitySeeds::remove_window`. Returns `()`.
+- **Directory (LOW-2 pin):** the `dir` passed to `read_layout_bytes` / `write_layout_bytes` comes only from `settings_dir(&SettingsDirEnv::from_process())`; these two calls appear only in `layout.rs`. File I/O runs synchronously under the layout mutex (single writer).
+- **Known LOW (accepted v1):** stale-write race: a window rebound to another cluster while its 500 ms UI debounce is pending can save the old arrangement under the new key (the key is read at save time from the binding). Bounded to the user's own windows; the next save corrects it.
+- **Known cosmetic LOW (accepted v1):** the pop-out title's cluster comes from the earlier `layout_binding` read; a concurrent rebind of the source can make the title name the previous cluster. The one-shot intent set by `plan_popout` (same lock as the source binding) is authoritative for the binding.
 
 ## 5. UI (slice 31-3, Zone C) — frozen TypeScript surface
 ```ts
