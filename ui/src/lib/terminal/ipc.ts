@@ -85,14 +85,29 @@ export async function openTerminal(
 
   channel.onmessage = (message: TerminalEvent_Deserialize): void => {
     if (closed) return;
-    // Normalize the wire type (`exit.code` / `switched.namespace` optional)
-    // to the consumer contract.
+    // Normalize the wire type (`exit.code` / `switched.namespace` / the
+    // optional `detected` intent fields / `commandFinished.exitCode`) to the
+    // consumer contract.
     const event: TerminalEvent =
       message.type === "exit"
         ? { type: "exit", seq: message.seq, code: message.code ?? null }
         : message.type === "pin"
           ? { type: "pin", seq: message.seq, status: normalizePin(message.status) }
-          : message;
+          : message.type === "detected"
+            ? {
+                type: "detected",
+                seq: message.seq,
+                id: message.id,
+                intent: {
+                  ...message.intent,
+                  name: message.intent.name ?? null,
+                  selector: message.intent.selector ?? null,
+                  container: message.intent.container ?? null,
+                },
+              }
+            : message.type === "commandFinished"
+              ? { type: "commandFinished", seq: message.seq, id: message.id, exitCode: message.exitCode ?? null }
+              : message;
     onEvent(event);
   };
 
