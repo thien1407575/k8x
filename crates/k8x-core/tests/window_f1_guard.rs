@@ -597,3 +597,153 @@ fn f1_layout_commands_read_the_binding_only_through_layout_binding() {
         "layout.rs reads window bindings through window.rs::layout_binding("
     );
 }
+
+// ---- CS-31 31-2 IA-31-2-a security review fixes (MED-1, LOW-1, NIT-4) ----------
+// Planner-owned: READ-ONLY for the implementer.
+
+/// Debug / logging forms banned in the window.rs binding helpers (NIT-4).
+const NO_LOG_IN_BINDING_HELPERS: &[&str] = &[
+    "tracing::",
+    "log::",
+    "{:?}",
+    "{:#?}",
+    ":?}",
+    ":#?}",
+    "info!(",
+    "warn!(",
+    "error!(",
+    "debug!(",
+    "trace!(",
+    "println!(",
+    "eprintln!(",
+    "dbg!(",
+];
+
+/// `code` with every whitespace character removed.
+fn no_ws(code: &str) -> String {
+    code.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Header of an item normalised to single spaces, rustfmt line-wrapping
+/// (`( `, ` )`, trailing `,` before `)`) undone.
+fn normalised_header(header: &str) -> String {
+    header
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace("( ", "(")
+        .replace(" )", ")")
+        .replace(",)", ")")
+        .trim()
+        .to_owned()
+}
+
+/// Item text from `needle` to the first closing `}` line.
+fn item_from(code: &str, needle: &str) -> Option<String> {
+    let start = code.find(needle)?;
+    let end = code[start..].find("\n}\n").map_or(code.len(), |i| start + i + 2);
+    Some(code[start..end].to_owned())
+}
+
+/// MED-1: the binding helpers are called only from layout.rs, with the
+/// calling window's own label, and `bound_labels` is a lock-owning sync
+/// helper keyed on the cluster that never resolves or reads a binding.
+#[test]
+fn f1_layout_binding_and_bound_labels_call_sites_are_pinned() {
+    let layout_rs = file_code("layout.rs");
+    let calls = layout_rs.matches("layout_binding(").count();
+    assert!(calls >= 1, "layout.rs calls layout_binding(");
+    assert_eq!(
+        no_ws(&layout_rs)
+            .matches("layout_binding(&state,window.label())")
+            .count(),
+        calls,
+        "every layout_binding( call is exactly `layout_binding(&state, window.label())`"
+    );
+
+    for (file, code) in sources() {
+        if file != "layout.rs" && file != "window.rs" {
+            for name in ["layout_binding(", "bound_labels("] {
+                assert!(
+                    !code.contains(name),
+                    "{file}: `{name}` only in layout.rs / window.rs"
+                );
+            }
+        }
+    }
+
+    let window_rs = file_code("window.rs");
+    for (name, def) in [
+        ("layout_binding(", "pub(crate) fn layout_binding("),
+        ("bound_labels(", "pub(crate) fn bound_labels("),
+    ] {
+        assert_eq!(
+            window_rs.matches(name).count(),
+            1,
+            "window.rs: `{name}` appears once, at its definition"
+        );
+        assert!(window_rs.contains(def), "window.rs defines `{def}`");
+    }
+
+    let item = item_from(&window_rs, "pub(crate) fn bound_labels(")
+        .expect("window.rs must define `pub(crate) fn bound_labels(` (CS-31 31-2)");
+    let header_end = item.find('{').unwrap_or(item.len());
+    let header = &item[..header_end];
+    let body = &item[header_end..];
+    assert!(
+        header.contains("cluster: &str") && header.contains("Result<Vec<String>, IpcError>"),
+        "bound_labels(state, cluster: &str) -> Result<Vec<String>, IpcError>: {header}"
+    );
+    assert!(!header.contains("async"), "bound_labels is sync: {header}");
+    for needed in ["windows_bound_to(", "windows.lock(", "map_err("] {
+        assert!(body.contains(needed), "bound_labels must contain `{needed}`");
+    }
+    for banned in [".resolve", "cluster_of(", ".await", ".unwrap(", ".expect("] {
+        assert!(!body.contains(banned), "bound_labels must not contain `{banned}`");
+    }
+
+    let all = commands();
+    for name in ["layout_save", "layout_redock"] {
+        let c = command(&all, name);
+        let binding = c
+            .body
+            .find("layout_binding(")
+            .unwrap_or_else(|| panic!("{name}: `layout_binding(` not found"));
+        let bound = c
+            .body
+            .find("bound_labels(")
+            .unwrap_or_else(|| panic!("{name}: `bound_labels(` not found"));
+        assert!(
+            binding < bound,
+            "{name}: layout_binding( (own binding) before bound_labels( (owner selection)"
+        );
+    }
+}
+
+/// LOW-1 + NIT-4: the exact `layout_binding` header, and a body that only
+/// reads the binding (no bind / intent / plan / owner listing, no logging).
+#[test]
+fn f1_layout_binding_header_is_exact_and_body_only_reads() {
+    let window_rs = file_code("window.rs");
+    let item = layout_binding_item(&window_rs)
+        .expect("window.rs must define `pub(crate) fn layout_binding(` (CS-31 31-2)");
+    let header_end = item.find('{').unwrap_or(item.len());
+    assert_eq!(
+        normalised_header(&item[..header_end]),
+        "pub(crate) fn layout_binding(state: &AppState, label: &str) -> Result<Option<String>, IpcError>",
+        "layout_binding header is frozen (design.md §4.1)"
+    );
+    let body = &item[header_end..];
+    for banned in [".bind(", "take_intent(", "plan_", "windows_bound_to("] {
+        assert!(
+            !body.contains(banned),
+            "layout_binding only reads the binding: `{banned}`"
+        );
+    }
+    for banned in NO_LOG_IN_BINDING_HELPERS {
+        assert!(
+            !body.contains(banned),
+            "layout_binding: `{banned}` could leak a cluster name"
+        );
+    }
+}

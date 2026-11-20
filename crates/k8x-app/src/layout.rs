@@ -72,7 +72,7 @@ pub struct LayoutView {
     pub status: LayoutStatus,
     pub layout: Option<WireLayout>,
     pub dropped: u32,
-    pub generation: u64,
+    pub generation: u32,
 }
 
 /// Answer of `layout_save`; `reason` is `"notOwner"` / `"readOnly"` / `"unbound"`.
