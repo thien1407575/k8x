@@ -14,7 +14,8 @@
 //!   lock or `.await`.
 
 use k8x_core::window::{
-    BindOutcome, CloseKind, OpenPlan, Released, WindowError, is_valid_window_label, window_title,
+    BindOutcome, CloseKind, OpenPlan, Released, WindowError, is_valid_window_label, popout_title,
+    window_title,
 };
 use serde::Serialize;
 use tauri::WebviewWindow;
@@ -123,6 +124,14 @@ pub fn register_main(state: &AppState) -> Result<(), IpcError> {
 /// registry lock yields `Released::default()` — the lifecycle hook must run
 /// every step, and an unavailable registry never licenses a teardown.
 pub fn release_window(state: &AppState, window_label: &str, kind: CloseKind) -> Released {
+    // CS-31 31-2 destroy-hook cleanup: a destroyed window loses its pop-out
+    // flag and its pending seed slot. The layout mutex is taken inside the
+    // layout.rs helper and dropped before the windows lock below (lock order
+    // layout -> windows; this file never locks the layout mutex itself).
+    // Reload keeps both: the window stays registered and remains a pop-out.
+    if matches!(kind, CloseKind::Destroyed) {
+        crate::layout::forget_window(state, window_label);
+    }
     let locked = state.windows.lock().map_err(|_| LOCK_POISONED);
     let Ok(mut windows) = locked else {
         return Released::default();
@@ -191,6 +200,8 @@ const WINDOW_LIMIT: &str = "Window limit reached (16). Close a window to open an
 /// Initial size of a Rust-created window (same as `main` in tauri.conf.json).
 const WINDOW_SIZE: (f64, f64) = (1280.0, 800.0);
 const WINDOW_MIN_SIZE: (f64, f64) = (1100.0, 700.0);
+/// Pop-out min inner size (CS-31 31-2, design.md §4 / OQ-13: 640x400).
+const POPOUT_MIN_SIZE: (f64, f64) = (640.0, 400.0);
 
 /// `window_open` result (CS-23-3). Deliberately carries NO label: labels are
 /// Rust-internal and never handed to a webview (review-23-0 req 2).
@@ -305,6 +316,91 @@ pub fn abort_window_open(state: &AppState, window_label: &str) {
     if let Ok(mut windows) = locked {
         windows.abort_open(window_label);
     }
+}
+
+// ---- CS-31 31-2 (IA-31-2-a, design.md §4.1): layout sync helpers ----------------
+// The ONLY places that lock `windows` for the layout flow. Lock order:
+// callers hold the layout mutex first (or not at all); this file never takes
+// the layout mutex. Every helper is sync; a poisoned lock maps to a static
+// error; no helper logs or echoes a cluster id / window label.
+
+/// The cluster binding of `label`, or `None` when the window is unknown or
+/// unbound (CS-31 31-2). The ONE exempt binding-read site in k8x-app: layout
+/// commands act on the calling window only — no claim, no resolve. Read-only:
+/// never binds, takes intents, plans or lists owners.
+///
+/// # Errors
+/// [`IpcError::Invalid`] with a static message when the lock is poisoned.
+pub(crate) fn layout_binding(state: &AppState, label: &str) -> Result<Option<String>, IpcError> {
+    let windows = state.windows.lock().map_err(|_| invalid(LOCK_POISONED))?;
+    Ok(windows.cluster_of(label).map(str::to_owned))
+}
+
+/// Labels of every window bound to `cluster` (registration order) — the
+/// owner-selection input for `layout_save` / `layout_redock`. Never resolves
+/// a claim and never reads a single window's binding.
+///
+/// # Errors
+/// [`IpcError::Invalid`] with a static message when the lock is poisoned.
+pub(crate) fn bound_labels(state: &AppState, cluster: &str) -> Result<Vec<String>, IpcError> {
+    let windows = state.windows.lock().map_err(|_| invalid(LOCK_POISONED))?;
+    Ok(windows.windows_bound_to(cluster))
+}
+
+/// Pop-out plan under ONE `windows` lock (CS-31 31-2): the source must be
+/// bound; allocates a fresh Rust label with the source's cluster as one-shot
+/// intent. Never focuses an existing window.
+///
+/// # Errors
+/// [`IpcError::Invalid`] — static Q1 copy at the cap, otherwise static.
+pub(crate) fn plan_popout_window(state: &AppState, source_label: &str) -> Result<String, IpcError> {
+    let mut windows = state.windows.lock().map_err(|_| invalid(LOCK_POISONED))?;
+    windows.plan_popout(source_label).map_err(|err| match err {
+        WindowError::TooManyWindows => invalid(WINDOW_LIMIT),
+        other => window_error(other),
+    })
+}
+
+/// Build the pop-out window (CS-31 31-2, second and last builder site).
+/// Sync, called from the async `layout_pop_out` command: plan -> validate the
+/// Rust-allocated label -> `stage(label)` (the caller marks the pop-out and
+/// stores the seed under the layout lock BEFORE the webview exists) -> build
+/// with the fixed `index.html` URL, filtered title and pop-out min size. A
+/// failed stage or build frees the cap slot via `abort_window_open`; the
+/// caller then rolls the staged layout state back. Returns nothing: the label
+/// never reaches a webview (CS-23 invariant 1).
+///
+/// # Errors
+/// [`IpcError::Invalid`] with a static message (plan refusal, invalid label,
+/// stage refusal, build failure).
+pub(crate) fn build_popout_window(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    source_label: &str,
+    activity: &str,
+    cluster: &str,
+    stage: impl FnOnce(&str) -> Result<(), IpcError>,
+) -> Result<(), IpcError> {
+    let label = plan_popout_window(state, source_label)?;
+    if !is_valid_window_label(&label) {
+        abort_window_open(state, &label);
+        return Err(invalid("window label is not valid"));
+    }
+    if let Err(err) = stage(&label) {
+        abort_window_open(state, &label);
+        return Err(err);
+    }
+    let built = tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App("index.html".into()))
+        .title(popout_title(activity, cluster))
+        .min_inner_size(POPOUT_MIN_SIZE.0, POPOUT_MIN_SIZE.1)
+        .resizable(true)
+        .visible(true)
+        .build();
+    if built.is_err() {
+        abort_window_open(state, &label);
+        return Err(invalid("the window could not be created"));
+    }
+    Ok(())
 }
 
 fn focus_failed() -> IpcError {
