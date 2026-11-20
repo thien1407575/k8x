@@ -175,3 +175,15 @@ All new tests compile; `tsc`/`eslint` clean on them; clippy clean on `k8x-config
 - 26-4 IA-26-4-b (fix round 1, 2026-11-20, maintainer-approved via fix-round dispatch): `App.preview.test.tsx` (new CS-26 acceptance file, planner-owned) gains a `fireEvent.click(screen.getByTestId("nav-group-network"))` expand click before each of the 3 `nav-item-v1/services` clicks (l.110/132/157). NO assertion changed, NO implementation touched; fixes a planner defect (querying a collapsed group's item), same pattern as frozen `App.nav.test.tsx`. See escalation-26-4-b.md (RESOLVED). App.preview 8/8, full suite 2023/2023.
 - 26-5: `registry.test.ts` / `registry.goto.test.ts` / `registry.sidebar.test.ts` / `newWindow.test.ts` / `keybindings.test.ts` command-count or id-list pins gain `workbench.newTerminal` (corrected: `registry.terminal.test.ts` and `cheatsheet.test.ts` needed no edit).
 - Order for the planner pass: only after Opus G1 answers OQ-26-14..19.
+
+## IA-26-merge-a — App.stickyns.test.tsx:169 (merge into p1-integration)
+
+RULING (Fable 5.2 security-reviewer, delegated by maintainer 2026-11-20): option (b) — the bare
+`toBeLessThanOrEqual` swap is NOT approved. Edit test 2 of `ui/src/App.stickyns.test.tsx` during the merge:
+insert `const deploymentTabsBeforeReturn = deploymentTabs();` (with comment "IA-26-merge-a: CS-26-4 sidebar
+clicks open in the preview tab and may REPLACE an unpinned deployments tab on the way (R-26-5 rule 3), so the
+baseline is re-read right before returning.") immediately before the final `nav("apps/v1/deployments")`, and
+replace the count assertion with:
+`expect(deploymentTabs()).toBe(deploymentTabsBeforeReturn);` +
+`expect(deploymentTabs()).toBeLessThanOrEqual(deploymentTabsBefore);`. Sticky-namespace assertions unchanged.
+If the new equality fails after the merge, do NOT weaken further — escalate (return path not deduping).
