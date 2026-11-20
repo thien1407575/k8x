@@ -279,10 +279,10 @@ describe("restoreContextLayout (untrusted file content)", () => {
         },
       },
     ];
-    for (const raw of hostile) {
+    for (const [i, raw] of hostile.entries()) {
       const s = restoreContextLayout(raw, CLUSTER);
-      expect(Object.keys(s.activities), String(raw)).toEqual([]);
-      expect(s.zones.main.tabs, String(raw)).toEqual([]);
+      expect(Object.keys(s.activities), `hostile[${i}]`).toEqual([]);
+      expect(s.zones.main.tabs, `hostile[${i}]`).toEqual([]);
     }
   });
 
