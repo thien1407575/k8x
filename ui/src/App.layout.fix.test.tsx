@@ -196,8 +196,8 @@ describe("MED-1: reload keeps the non-persisted activities", () => {
     await waitFor(() => expect(fake.reloads).toBe(1));
     await tabNamed(new RegExp(`^${SEED_TITLE} \\(pinned\\)$`));
 
-    // Kept: the unpinned Pods + resources tabs and the live terminal tab.
-    expect(screen.getByRole("tab", { name: /Pods/ })).toBeTruthy();
+    // Kept: the unpinned resources tab (the sidebar open replaced the Pods
+    // preview tab — CS-26 semantics) and the live terminal tab.
     const deployments = screen.getByRole("tab", { name: /Resources · apps\/v1\/deployments/ });
     expect(deployments.getAttribute("data-pinned")).toBeNull();
     expect(within(zone("bottom")).getAllByRole("tab")).toHaveLength(1);

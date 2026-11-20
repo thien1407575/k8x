@@ -21,6 +21,7 @@ import {
   tabsOf,
   type MainSplit,
   type ShellState,
+  type ZoneState,
 } from "./shellStore";
 
 export const LAYOUT_VERSION = 1;
@@ -219,13 +220,71 @@ function readSplit(value: unknown): MainSplit {
  * tabs get fresh ids past `current.nextId` (ids are never reused). The split
  * and bottom/right visibility come from the restored layout; without a split,
  * kept main tabs normalise to group 0. Pure: neither input is mutated.
- *
- * Red stub (fix round): the pre-fix whole-shell replace — returns `restored`.
  */
 export function mergeRestoredLayout(current: ShellState, restored: ShellState, clusterId: string): ShellState {
-  void current;
-  void clusterId;
-  return restored;
+  // Exactly the snapshotContextLayout whitelist — those tabs are REPLACED.
+  const isPersisted = (activity: Activity): boolean =>
+    activity.pinned && activity.zone !== "right" && activity.clusterId === clusterId;
+
+  // Restored tabs get fresh ids past current.nextId: kept tabs keep their ids
+  // (so history/recency/active references stay valid) and nothing collides.
+  const idMap = new Map<string, string>();
+  const activities: Record<string, Activity> = {};
+  let nextId = current.nextId;
+  for (const [oldId, activity] of Object.entries(restored.activities)) {
+    const id = `a-${nextId}`;
+    nextId += 1;
+    idMap.set(oldId, id);
+    activities[id] = { ...activity, id };
+  }
+  const remap = (id: string): string => idMap.get(id) ?? id;
+
+  // Keep every current activity outside the persisted projection, verbatim.
+  const kept = new Set<string>();
+  for (const [id, activity] of Object.entries(current.activities)) {
+    if (isPersisted(activity)) continue;
+    kept.add(id);
+    if (restored.split === null && activity.zone === "main" && activity.group === 1) {
+      // Invariant: a group-1 tab only exists while split (shellStore).
+      const normalised = { ...activity };
+      delete normalised.group;
+      activities[id] = normalised;
+    } else {
+      activities[id] = activity;
+    }
+  }
+
+  const zones = {} as Record<ZoneId, ZoneState>;
+  for (const zone of ZONES) {
+    const tabs = [...restored.zones[zone].tabs.map(remap), ...current.zones[zone].tabs.filter((id) => kept.has(id))];
+    const currentActive = current.zones[zone].active;
+    const restoredActive = restored.zones[zone].active;
+    const active =
+      currentActive !== null && kept.has(currentActive)
+        ? currentActive // the active tab survives → keep it
+        : restoredActive !== null
+          ? remap(restoredActive)
+          : (tabs[0] ?? null);
+    zones[zone] = { tabs, active, visible: zone === "main" ? true : restored.zones[zone].visible };
+  }
+
+  // History/recency of kept tabs keep their relative order; replaced ids are
+  // dropped. The history position maps to the last kept entry at/before it
+  // (-1 when none — the same shape an emptied history already uses).
+  const history = current.history.filter((id) => kept.has(id));
+  const keptBefore = current.history.slice(0, current.historyIndex + 1).filter((id) => kept.has(id)).length;
+  const recency = [...restored.recency.map(remap), ...current.recency.filter((id) => kept.has(id))];
+
+  return {
+    activities,
+    zones,
+    focusedZone: current.focusedZone,
+    history,
+    historyIndex: keptBefore - 1,
+    recency,
+    nextId,
+    split: restored.split,
+  };
 }
 
 // --- untrusted-input guards (never throw, never spread the input) -----------

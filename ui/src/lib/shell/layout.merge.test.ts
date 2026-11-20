@@ -171,7 +171,9 @@ describe("mergeRestoredLayout (G2 fix round, MED-1)", () => {
   });
 
   it("takes split + bottom/right visibility from the restored layout; kept groups normalise when unsplit", () => {
-    let { state, ids } = currentShell();
+    const current = currentShell();
+    let state = current.state;
+    const ids = current.ids;
     state = shellReducer(state, { type: "splitMain", orientation: "horizontal" });
     state = shellReducer(state, { type: "moveToGroup", id: ids.unpinned, group: 1 });
 
