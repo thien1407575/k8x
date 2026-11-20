@@ -77,8 +77,8 @@
 |---|---|---|
 | P2-1 | Workload actions: rollout status/undo, cordon/drain, scale/restart còn thiếu | **CS-22** (`cs-22-workload-ops`; spec lập song song khi CS-21 đang code) |
 | P2-2 | Metrics: top node/pod, Prometheus history, throttling | chưa tạo |
-| P2-3 | Terminal ⇄ UI (ADR-009): OSC 133, detector, chip Open in UI, linkify, CLI bar `:`, alias k9s | chưa tạo |
-| P2-4 | Layout (ADR-010): pop-out/re-dock, split main, `layout.json` hai chiều | chưa tạo |
+| P2-3 | Terminal ⇄ UI (ADR-009): OSC 133, detector, chip Open in UI, linkify, CLI bar `:`, alias k9s | **CS-30** (`cs-30-terminal-ui`) — ✅ merged vào p1-integration 2026-11-20 (G2 APPROVE-WITH-NITS) |
+| P2-4 | Layout (ADR-010): pop-out/re-dock, split main, `layout.json` hai chiều | **CS-31** (`cs-31-layout`; Zone A `cs-31a` store) — ✅ merged vào p1-integration 2026-11-21 (G2 APPROVE-WITH-NITS sau 1 vòng fix, `g2-review.md`) |
 | P2-5 | Helm + topology + multi-doc YAML | chưa tạo |
 
 Cuối P2 hoặc P3: snippets, socket points, `mcp.json` per-cluster. **CS-14b** (release: ký, updater, SBOM) chạy song song. **CS-19/CS-20** (MCP) tiếp tục hoãn đến sau P2-2 rồi xem lại.
