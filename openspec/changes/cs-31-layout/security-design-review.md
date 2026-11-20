@@ -23,7 +23,7 @@ tauri.conf.json / capabilities / label-scheme change. No BLOCKER / HIGH.
 - LOW-2 multi-process last-writer-wins: ACCEPTED for v1 (atomic rename, no file lock); document in design §3.
 - LOW-3 "never log layout content": add a DoD check + guard test that `k8x-app/src/layout.rs` has no
   tracing/println/Debug output of LayoutDoc / WireLayout.
-- LOW-4 seed timing: UI calls `layout_take_seed` once on mount AND on `k8x://layout.seed`; pin in 31-3 wiring test.
+- LOW-4 seed timing: UI calls `layout_take_seed` once on mount AND on `k8x://layout-seed`; pin in 31-3 wiring test.
 - NIT-1 cs-31a (Zone A, k8x-config) is a separate branch/merge; zone-guard will flag it otherwise.
 - NIT-2 `layout_pop_out` / `layout_redock` return `()` — no label reaches the webview (pop_out_response_carries_no_label).
 
