@@ -16,6 +16,7 @@ pub mod connect;
 pub mod discovery;
 pub mod inspect;
 pub mod ipc_error;
+pub mod layout;
 pub mod lifecycle;
 pub mod logs;
 pub mod manifest;

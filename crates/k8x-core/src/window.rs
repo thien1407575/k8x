@@ -289,6 +289,23 @@ impl WindowManager {
         Ok(OpenPlan::Create(label))
     }
 
+    /// Pop-out decision in ONE call under the caller's lock (CS-31 31-2,
+    /// design.md §4): `source` must be registered AND bound; allocate the
+    /// next `cw-<n>` label and store the source's cluster on it as the
+    /// one-shot intent (read once via [`take_intent`](Self::take_intent),
+    /// then the normal `cluster_connect` flow binds it). Unlike
+    /// [`plan_open`](Self::plan_open) it never focuses an existing window:
+    /// every call creates a new one. The new window is NOT bound here.
+    ///
+    /// # Errors
+    /// [`WindowError::UnknownWindow`], [`WindowError::NotBound`] (nothing
+    /// allocated), [`WindowError::TooManyWindows`] at the cap.
+    pub fn plan_popout(&mut self, source: &str) -> Result<String, WindowError> {
+        // STUB (red) - CS-31 31-2: the implementer replaces this body.
+        let _ = source;
+        Err(WindowError::NotBound)
+    }
+
     /// Take (and clear) the one-shot intent of `window`. `None` for an
     /// unknown window, `main`, an empty window, or any later call.
     pub fn take_intent(&mut self, window: &str) -> Option<String> {
@@ -552,6 +569,20 @@ pub fn window_title(context: &str) -> String {
     let mut cut: String = title.chars().take(MAX_WINDOW_TITLE_CHARS - 1).collect();
     cut.push(TITLE_ELLIPSIS);
     cut
+}
+
+/// Title of a pop-out window (CS-31 31-2, design.md §4):
+/// `<activity> — <cluster>`, with the SAME filtering and
+/// [`MAX_WINDOW_TITLE_CHARS`] cap (ellipsis on truncation) as
+/// [`window_title`] — spoofing title chars are dropped from BOTH parts so
+/// neither a tab target nor a context name can spoof the title. One part
+/// empty after filtering → the other part alone (no separator); both empty
+/// → the plain app name.
+#[must_use]
+pub fn popout_title(activity: &str, cluster: &str) -> String {
+    // STUB (red) - CS-31 31-2: the implementer replaces this body.
+    let _ = (activity, cluster);
+    TITLE_APP.to_owned()
 }
 
 /// Control chars, bidi marks/embeddings/overrides/isolates, line and

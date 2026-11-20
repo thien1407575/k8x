@@ -229,11 +229,20 @@ fn window_sync_helpers_own_the_lock() {
 fn window_and_webview_builders_live_only_in_window_rs() {
     for (file, code) in app_sources() {
         if file == "window.rs" {
+            // CS-31 31-2 (IA-31-2-a, Opus ruling 2026-11-20): exactly two
+            // builder sites - window_open and build_popout_window.
             assert_eq!(
                 code.matches("WebviewWindowBuilder::new(").count(),
-                1,
-                "one builder site"
+                2,
+                "two builder sites: window_open + build_popout_window"
             );
+            for name in ["window_open", "build_popout_window"] {
+                assert_eq!(
+                    fn_text(&code, name).matches("WebviewWindowBuilder::new(").count(),
+                    1,
+                    "one builder inside window.rs::{name}"
+                );
+            }
             continue;
         }
         for banned in [
@@ -364,4 +373,85 @@ fn window_and_webview_defaults_grant_no_window_control() {
             }
         }
     }
+}
+
+// ---- CS-31 31-2 (IA-31-2-a, Opus ruling 2026-11-20): pop-out builder -----------------
+// Mirrors window_open_plans_then_validates_the_label_before_building for the
+// second (and last) builder site. Planner-owned: READ-ONLY for the implementer.
+
+#[test]
+fn build_popout_window_plans_then_validates_the_label_before_building() {
+    let w = app_file("window.rs");
+    let sig = sig_of(&w, "build_popout_window");
+    assert!(
+        !sig.contains("async"),
+        "build_popout_window is sync (called from the async layout_pop_out)"
+    );
+    assert!(
+        sig.trim_end().ends_with("-> Result<(), IpcError>"),
+        "build_popout_window returns Result<(), IpcError> - no label leaves Rust: {sig}"
+    );
+    let body = fn_text(&w, "build_popout_window");
+    let plan = idx(&body, "plan_popout_window(", "build_popout_window");
+    let valid = idx(&body, "is_valid_window_label(", "build_popout_window");
+    let build = idx(&body, "WebviewWindowBuilder::new(", "build_popout_window");
+    assert!(
+        plan < valid && valid < build,
+        "plan -> is_valid_window_label -> builder"
+    );
+    assert!(
+        body.contains("WebviewUrl::App(\"index.html\".into())"),
+        "URL is fixed to index.html (no query/hash with the cluster)"
+    );
+    for banned in [
+        "External",
+        "CustomProtocol",
+        "format!(",
+        "on_navigation",
+        "#",
+        "?cluster",
+    ] {
+        assert!(
+            !body.contains(banned),
+            "build_popout_window: `{banned}` not allowed"
+        );
+    }
+    assert!(
+        body.contains(".title(popout_title("),
+        "title from k8x_core::window::popout_title()"
+    );
+    assert!(
+        body.contains(".min_inner_size(POPOUT_MIN_SIZE.0, POPOUT_MIN_SIZE.1)"),
+        "pop-out min size from POPOUT_MIN_SIZE"
+    );
+    assert!(
+        w.contains("const POPOUT_MIN_SIZE: (f64, f64) = (640.0, 400.0);"),
+        "POPOUT_MIN_SIZE = (640.0, 400.0) (design.md §4)"
+    );
+    assert!(
+        body.contains("abort_window_open("),
+        "a failed build frees the slot"
+    );
+    assert!(
+        !body.contains("windows.lock("),
+        "builder fn never locks `windows`"
+    );
+    assert!(!body.contains(".await"), "builder fn is sync");
+    assert!(!body.contains(".unwrap(") && !body.contains(".expect("));
+}
+
+#[test]
+fn plan_popout_window_is_a_sync_helper_owning_the_lock() {
+    let w = app_file("window.rs");
+    let sig = sig_of(&w, "plan_popout_window");
+    assert!(
+        sig.contains("source_label: &str") && sig.contains("Result<String, IpcError>"),
+        "plan_popout_window(state, source_label: &str) -> Result<String, IpcError>: {sig}"
+    );
+    let f = fn_text(&w, "plan_popout_window");
+    assert!(f.contains(".plan_popout("), "uses WindowManager::plan_popout");
+    assert!(f.contains("windows.lock("), "owns the windows lock");
+    assert!(f.contains("map_err("), "poisoned lock -> static error");
+    assert!(!f.contains("async fn") && !f.contains(".await"));
+    assert!(!f.contains(".unwrap(") && !f.contains(".expect("));
 }
