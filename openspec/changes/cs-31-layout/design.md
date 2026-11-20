@@ -78,7 +78,7 @@ pub struct WireSeed { kind: String, namespace: String, target: String }
 
 pub enum LayoutRole { Primary, Popout }
 pub enum LayoutStatus { Ok, Defaulted, ReadOnly }          // ReadOnly = newer version: file never written
-pub struct LayoutView { role: LayoutRole, status: LayoutStatus, layout: Option<WireLayout>, dropped: u32, generation: u64 }
+pub struct LayoutView { role: LayoutRole, status: LayoutStatus, layout: Option<WireLayout>, dropped: u32, generation: u32 }   // u32: specta forbids BigInt (u64) in TS (verified with gen-types, IA-31-2-a NIT-5); wire value = `LayoutState::generation() as u32` (wrapping; the UI compares it only for equality)
 pub struct SaveOutcome { saved: bool, reason: Option<String> }   // reason: "notOwner" | "readOnly" | "unbound"
 
 #[tauri::command] async fn layout_get(window) -> Result<LayoutView, IpcError>;          // key from binding; unbound ⇒ layout None
@@ -118,8 +118,8 @@ pub(crate) fn build_popout_window(
 const POPOUT_MIN_SIZE: (f64, f64) = (640.0, 400.0);
 pub(crate) fn bound_labels(state: &AppState, cluster: &str) -> Result<Vec<String>, IpcError>;
 //   windows_bound_to(cluster) for layout_save / layout_redock owner selection: lock with
-//   map_err, never cluster_of(, never .resolve*(. NOT covered by the IA-31-2-a ruling
-//   (planner addition, pending Opus ack); no other new window.rs helper is allowed.
+//   map_err, never cluster_of(, never .resolve*(. Opus-acked (IA-31-2-a, 2026-11-20);
+//   no other new window.rs helper is allowed.
 
 // crates/k8x-app/src/layout.rs: wire types of §4 (no Debug) + conversion helpers
 pub fn wire_from_layout(layout: &ContextLayout) -> WireLayout;
@@ -131,6 +131,7 @@ pub fn save_refusal(decision: SaveDecision) -> Option<SaveOutcome>;      // Allo
 ```
 
 - **Layout commands are OWNER_ONLY** in the F1 inventory: no claim, no `resolve_cluster`. They act on the calling window and read its binding only via `layout_binding(&state, window.label())`; command bodies never touch `.windows` / `windows.lock(`. `cluster_of(` stays banned everywhere else in `k8x-app`; `.resolve(` / `.resolve_owned(` stay only in `resolve_cluster`. No renamed `cluster_of` wrapper, no `visible_clusters` workaround.
+- **Call-site pins (security review MED-1 / LOW-1..3 / NIT-4):** every `layout_binding(` call is exactly `layout_binding(&state, window.label())` and lives in `layout.rs`; `layout_binding(` / `bound_labels(` appear nowhere else in `k8x-app` except their single definition in `window.rs`; `layout_save` / `layout_redock` read their own binding before `bound_labels(`; the `layout_binding` header is exactly the one above and its body never binds, takes intents, plans or lists owners; `layout_redock` emits `"k8x://layout.seed", ()` to the owner (never `window.label()`); `build_popout_window` calls `stage(` after `is_valid_window_label(` and before the builder; neither helper logs or Debug-formats.
 - **Lock order:** `AppState.layout` (std mutex, never held across `.await`) → `windows` lock (taken inside the window.rs helper). Never the reverse: `window.rs` never takes the layout mutex.
 - **Pop-out flow:** `layout_pop_out` (async) → `layout_binding` (unbound ⇒ static error) → `is_popout(caller)` refused → `seed_from_wire` → `build_popout_window(app, state, caller, activity, cluster, stage)`: `plan_popout_window` → `is_valid_window_label` → `stage(label)` (closure from layout.rs: `mark_popout` + `ActivitySeeds::put` under the layout lock, BEFORE the webview exists, so the booting webview always finds its role and seed) → builder (fixed `index.html` URL, `.title(popout_title(..))`, `.min_inner_size(POPOUT_MIN_SIZE.0, POPOUT_MIN_SIZE.1)`) → on build failure `abort_window_open`; the caller then runs `clear_window` + `ActivitySeeds::remove_window`. Returns `()`.
 - **Directory (LOW-2 pin):** the `dir` passed to `read_layout_bytes` / `write_layout_bytes` comes only from `settings_dir(&SettingsDirEnv::from_process())`; these two calls appear only in `layout.rs`. File I/O runs synchronously under the layout mutex (single writer).
