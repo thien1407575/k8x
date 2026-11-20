@@ -71,11 +71,12 @@ Security-design conditions (31-3):
 - [x] G2-31-3 fix round (one round, #46): MED-1 merge-only restore (`mergeRestoredLayout` in layout.ts keeps every non-persisted activity — unpinned/right-zone/other-cluster/live sessions with sessionId — appended after restored tabs, active tab kept, history/recency preserved), MED-2 reloadLayout/confirmReset clear the pending debounced save BEFORE the IPC call, LOW-5 `workbench.popOut` no-op in a pop-out. App.tsx + layout.ts only; 14 NEW tests (layout.merge.test.ts, App.layout.fix.test.tsx), no existing test edited. (red 8e57e17, green e6975f9; `just ui-check` 2572/2572 (270 files); `BASE_REF=279eede just guard` PASS zoneA=0 test-integrity OK — see evidence/EVD-cs-31-layout-7.txt)
 
 ## Definition of Done
-- [ ] cs-31a G2 approved (Fable); 31-1/31-2/31-3 green: `just check`, `just ui-check`, `just guard`
-- [ ] `security-reviewer` approve on the whole-change diff (Zone B) incl. conformance to this design
-- [ ] No capability / `tauri.conf.json` / window-label change; no new deps/unsafe; `bindings.ts` diff limited to layout types. G2 re-verifies with `git diff origin/main --stat` that none of `crates/k8x-app/capabilities/**`, `crates/k8x-app/tauri.conf.json`, `crates/k8x-app/Cargo.toml`, `zones.toml` appears, and that pop-outs use `cw-<n>` labels (any such change = stop and escalate, Zone A)
-- [ ] No logging of layout content (LOW-3): `layout_guard::k8x_app_layout_rs_never_logs_…` and `k8x_core_layout_rs_is_pure_…` green; reviewer greps `layout.rs` (core + app) for `tracing`/`{:?}`/`Debug` output of `LayoutDoc` / `WireLayout`
-- [ ] Red pass 2 files green and unmodified: `layout_charset.rs`, `layout_readonly.rs`, `layout_ownership.rs`, `layout_guard.rs` (integrity check via `just guard`)
+- [x] cs-31a G2 approved (Fable); 31-1/31-2/31-3 green: `just check`, `just ui-check`, `just guard`
+- [x] `security-reviewer` approve on the whole-change diff (Zone B) incl. conformance to this design
+- [x] No capability / `tauri.conf.json` / window-label change; no new deps/unsafe; `bindings.ts` diff limited to layout types. G2 re-verifies with `git diff origin/main --stat` that none of `crates/k8x-app/capabilities/**`, `crates/k8x-app/tauri.conf.json`, `crates/k8x-app/Cargo.toml`, `zones.toml` appears, and that pop-outs use `cw-<n>` labels (any such change = stop and escalate, Zone A)
+- [x] No logging of layout content (LOW-3): `layout_guard::k8x_app_layout_rs_never_logs_…` and `k8x_core_layout_rs_is_pure_…` green; reviewer greps `layout.rs` (core + app) for `tracing`/`{:?}`/`Debug` output of `LayoutDoc` / `WireLayout`
+- [x] Red pass 2 files green and unmodified: `layout_charset.rs`, `layout_readonly.rs`, `layout_ownership.rs`, `layout_guard.rs` (integrity check via `just guard`)
+- [x] G2-31-3 + whole-change merge gate: see g2-review.md (2026-11-21, APPROVE-WITH-NITS after one fix round; LOW-3/4 + NITs -> CS-H2).
 - [ ] Known limitation recorded in the PR: multi-process last-writer-wins (LOW-2)
 - [ ] PR from template with AI disclosure; evidence per design §7 (GUI EVD deferred, DECISIONS #32)
 
