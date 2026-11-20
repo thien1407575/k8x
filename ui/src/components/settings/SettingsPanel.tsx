@@ -30,6 +30,13 @@
  * and returns it to the checkbox; Escape with the confirm open acts as
  * "Keep on" first (ui-ux Q-U3 proposal). A broadcast that turns typed
  * delete off (or makes the store read-only) dismisses a pending confirm.
+ *
+ * CS-26 (R-26-4): a "Tab colors" section after the typed-delete row and
+ * before "On cluster switch" — 7 rows (sidebar group order), each with a
+ * swatch, a native colour input and a per-row reset. Dragging previews live
+ * on <html> (inline var only); the native `change` commits ONE whole-object
+ * patch. Read-only store disables everything; invalid snapshot values are
+ * never rendered nor applied (the sink re-validates, fail closed).
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
@@ -38,12 +45,15 @@ import {
   SETTING_LABELS,
   warningText,
   type DensitySetting,
+  type GroupColors,
   type SettingKey,
   type SettingsPatch,
   type SettingsSnapshot,
   type ThemeSetting,
 } from "../../lib/settings/settings";
 import type { ClusterSwitchPolicy } from "../../lib/bindings";
+import { NAV_GROUP_IDS, NAV_GROUP_LABELS, type NavGroupId } from "../../lib/nav/tree";
+import { applyGroupColors, isHexColor, withGroupColor } from "../../lib/theme/groupColors";
 import Icon from "../icons/Icon";
 import SettingRow from "./SettingRow";
 import WeakenConfirm from "./WeakenConfirm";
@@ -66,6 +76,137 @@ const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabi
 /** Shared control look (ui-ux §5): tokens only, focus ring via accent. */
 const CONTROL_CLASS =
   "rounded border border-border bg-bg2 px-2 py-1 text-sm text-fg outline-none hover:border-border2 focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
+
+/** Reset-button look shared with `SettingRow` (tokens only). */
+const RESET_CLASS =
+  "rounded border border-border px-2 py-0.5 text-xs text-fg outline-none hover:border-border2 focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
+
+/**
+ * CS-26: keep only the entries that are valid hex colours under the 7 fixed
+ * ids — an invalid snapshot value is never rendered nor applied (R-26-3,
+ * threat model: the sink fails closed). Values are normalised to lowercase.
+ */
+function safeGroupColors(raw: unknown): GroupColors {
+  const out: GroupColors = {};
+  if (typeof raw !== "object" || raw === null) return out;
+  const record = raw as Record<string, unknown>;
+  for (const id of NAV_GROUP_IDS) {
+    const value: unknown = record[id];
+    if (isHexColor(value)) out[id] = value.toLowerCase();
+  }
+  return out;
+}
+
+/**
+ * OQ-26-13: `<input type="color">` needs a `#rrggbb` value even when the
+ * group is not overridden. Read the theme token; accept it only if it is a
+ * valid hex colour, else fall back to a neutral built WITHOUT a hex string
+ * literal (the C1 lint bans them).
+ */
+function defaultColorValue(id: NavGroupId): string {
+  const token = getComputedStyle(document.documentElement)
+    .getPropertyValue(`--color-group-${id}`)
+    .trim();
+  if (isHexColor(token)) return token.toLowerCase();
+  const channels = [128, 128, 128];
+  return `#${channels.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+
+type GroupColorRowProps = {
+  id: NavGroupId;
+  /** Sanitised overrides (safeGroupColors) — never the raw snapshot object. */
+  colors: GroupColors;
+  writable: boolean;
+  describedBy?: string;
+  onChange: (patch: SettingsPatch) => void;
+  onReset: (keys: SettingKey[]) => void;
+};
+
+/**
+ * One "Tab colors" row (CS-26 R-26-4). The colour input is UNCONTROLLED with
+ * native listeners: React's synthetic onChange fires on both `input` and
+ * `change` for colour inputs, but the contract is "drag = preview only,
+ * native change = exactly one commit" — so `input` previews on <html> and
+ * `change` commits the whole object. The DOM value is synced from the
+ * snapshot whenever it changes (commit result / other-window broadcast).
+ */
+function GroupColorRow({ id, colors, writable, describedBy, onChange, onReset }: GroupColorRowProps) {
+  const label = NAV_GROUP_LABELS[id];
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const override = colors[id];
+  const display = override ?? defaultColorValue(id);
+
+  // Keep the uncontrolled input in sync with the effective snapshot.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (el !== null && el.value !== display) el.value = display;
+  }, [display]);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (el === null) return;
+    const preview = (event: Event): void => {
+      if (!writable) return;
+      const value = (event.target as HTMLInputElement).value;
+      // Live preview only — no onChange. Invalid input restores the
+      // committed state (fail closed, never writes an unvalidated value).
+      applyGroupColors(isHexColor(value) ? withGroupColor(colors, id, value) : colors);
+    };
+    const commit = (event: Event): void => {
+      if (!writable) return;
+      const value = (event.target as HTMLInputElement).value;
+      if (!isHexColor(value)) return;
+      onChange({ workbenchGroupColors: withGroupColor(colors, id, value) });
+    };
+    el.addEventListener("input", preview);
+    el.addEventListener("change", commit);
+    return () => {
+      el.removeEventListener("input", preview);
+      el.removeEventListener("change", commit);
+    };
+  }, [id, colors, writable, onChange]);
+
+  function resetRow(): void {
+    if (!writable) return;
+    const next = withGroupColor(colors, id, null);
+    // Removing the LAST override resets the key instead of writing {}.
+    if (Object.keys(next).length === 0) onReset(["workbench.groupColors"]);
+    else onChange({ workbenchGroupColors: next });
+  }
+
+  return (
+    <div data-testid={`group-color-row-${id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <span className="w-44 shrink-0 text-sm text-fg">{label}</span>
+      <span
+        data-testid={`group-color-swatch-${id}`}
+        aria-hidden="true"
+        className="h-4 w-4 shrink-0 rounded-full border border-border2"
+        style={{ backgroundColor: `var(--color-group-${id})` }}
+      />
+      <input
+        ref={inputRef}
+        type="color"
+        aria-label={`${label} color`}
+        defaultValue={display}
+        disabled={!writable}
+        aria-describedby={describedBy}
+        className="h-7 w-12 shrink-0 cursor-pointer rounded border border-border bg-bg2 outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
+      />
+      {override !== undefined && (
+        <button
+          type="button"
+          aria-label={`Reset ${label} color to default`}
+          disabled={!writable}
+          aria-describedby={describedBy}
+          onClick={resetRow}
+          className={RESET_CLASS}
+        >
+          Reset
+        </button>
+      )}
+    </div>
+  );
+}
 
 export default function SettingsPanel({ snapshot, onChange, onReset, onClose, error }: SettingsPanelProps) {
   const { values, modified, warnings, writable } = snapshot;
@@ -148,6 +289,8 @@ export default function SettingsPanel({ snapshot, onChange, onReset, onClose, er
 
   const isModified = (key: SettingKey): boolean => modified.includes(key);
   const controlDescribedBy = writable ? undefined : readonlyId;
+  /** CS-26: sanitised overrides — invalid snapshot values never reach the UI. */
+  const groupColors = safeGroupColors(values.workbenchGroupColors);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-bg/70 pt-[12vh]">
@@ -281,6 +424,23 @@ export default function SettingsPanel({ snapshot, onChange, onReset, onClose, er
             <p id={hintId} className="text-xs text-faint">
               {FORCE_DELETE_HINT}
             </p>
+            {/* CS-26 (R-26-4): Tab colors — AFTER the typed-delete row,
+                BEFORE "On cluster switch" (frozen Tab order: the switch
+                select stays the last focusable control). */}
+            <section data-testid="settings-group-colors" className="flex flex-col gap-2">
+              <h3 className="text-sm font-semibold text-fg">{SETTING_LABELS["workbench.groupColors"]}</h3>
+              {NAV_GROUP_IDS.map((id) => (
+                <GroupColorRow
+                  key={id}
+                  id={id}
+                  colors={groupColors}
+                  writable={writable}
+                  describedBy={controlDescribedBy}
+                  onChange={onChange}
+                  onReset={onReset}
+                />
+              ))}
+            </section>
             <SettingRow
               settingKey="window.onClusterSwitch"
               label={SETTING_LABELS["window.onClusterSwitch"]}

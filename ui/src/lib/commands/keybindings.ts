@@ -58,6 +58,10 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   // CS-21-1 (ruling A): Ctrl+B is readline backward-char / tmux prefix inside
   // a terminal ⇒ locked out while terminalFocus (same pattern as mod+p).
   { key: "mod+b", command: "workbench.toggleSideBar", when: "!terminalFocus", handledBy: "global" },
+  // CS-26-5 (OQ-26-14): Ctrl/Cmd+` opens a NEW terminal. The key's when-clause
+  // mirrors the command's `clusterConnected` so the chord stays unhandled
+  // (no preventDefault) before a cluster is connected.
+  { key: "mod+`", command: "workbench.newTerminal", when: "clusterConnected", handledBy: "global" },
   { key: "/", command: "table.filter", when: "tableFocus", handledBy: "view" },
   { key: "escape", command: "table.filter.clear", when: "tableFocus", handledBy: "view" },
   { key: "r", command: "workbench.refresh", when: "tableFocus", handledBy: "view" },

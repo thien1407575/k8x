@@ -15,10 +15,11 @@ const asId = (id: string) => id as CommandId;
 const CONNECTED = { clusterConnected: true };
 
 describe("CS-22 workload command entries (D12)", () => {
-  it("the 4 ids are the LAST 4 of COMMAND_IDS, in this order, each exactly once, and COMMANDS mirrors them", () => {
-    expect<string[]>(COMMAND_IDS.slice(-4)).toEqual([...IDS]);
+  // evolved by merge cs-26 (IA-26-merge-b): workbench.newTerminal (CS-26-5) is appended after this block.
+  it("the 4 ids directly precede workbench.newTerminal (the last id), in this order, each exactly once, and COMMANDS mirrors them", () => {
+    expect<string[]>(COMMAND_IDS.slice(-5, -1)).toEqual([...IDS]);
     for (const id of IDS) expect(COMMAND_IDS.filter((i) => (i as string) === id), id).toHaveLength(1);
-    expect(COMMANDS.slice(-4).map((c) => c.id as string)).toEqual([...IDS]);
+    expect(COMMANDS.slice(-5, -1).map((c) => c.id as string)).toEqual([...IDS]);
   });
 
   it("every entry: Resource, clusterConnected, mutating, agent-forbidden, no CLI equivalent, no keybinding", () => {

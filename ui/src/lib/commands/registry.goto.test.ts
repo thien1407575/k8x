@@ -25,6 +25,7 @@ describe("catalog after CS-16b", () => {
     // evolved by cs-07 (planner edit): workbench.openSettings (27th id, agent-forbidden)
     // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id, agent-ALLOWED like toggleAuxBar, so the agent-forbidden list below is unchanged)
     // evolved by cs-25-2 (planner edit, OQ-25-6): resource.portForwardService (agent-forbidden); the total-count pin became an invariant.
+    // evolved by cs-26 (IA-26-5-c): workbench.newTerminal (agent-forbidden); merge cs-26 (IA-26-merge-b) keeps the HEAD invariant.
     expect(new Set(COMMAND_IDS).size).toBe(COMMAND_IDS.length);
     expect(COMMANDS.length).toBe(COMMAND_IDS.length);
     expect(COMMAND_IDS).toContain("resource.shell");
@@ -49,6 +50,7 @@ describe("catalog after CS-16b", () => {
       "resource.cordon",
       "resource.uncordon",
       "resource.drain",
+      "workbench.newTerminal", // evolved by cs-26 (IA-26-5-c): spawns a local shell, never agent-reachable
     ]);
     for (const c of COMMANDS) {
       for (const k of ["clusterId", "cluster", "context", "kubeconfig"]) {

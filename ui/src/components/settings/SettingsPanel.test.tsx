@@ -8,6 +8,8 @@ import SettingsPanel, { FORCE_DELETE_HINT, SETTINGS_READONLY_TEXT } from "./Sett
 import { DEFAULT_SETTINGS, defaultSnapshot, type SettingsSnapshot } from "../../lib/settings/settings";
 
 const TYPED = 'Require typing "delete" to confirm deletes';
+// CS-26-0b integrity-ack: the wire shape gains 3 booleans (spread so this file type-checks before and after `just gen-types`).
+const PIN_DEFAULTS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true };
 
 function setup(snapshot: SettingsSnapshot = defaultSnapshot(), error: string | null = null) {
   const onChange = vi.fn();
@@ -21,7 +23,7 @@ describe("SettingsPanel", () => {
   it("is a labelled modal dialog showing the current values", () => {
     const { panel } = setup({
       ...defaultSnapshot(),
-      values: { workbenchTheme: "k8x-light", tableDensity: "comfortable", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow" },
+      values: { workbenchTheme: "k8x-light", tableDensity: "comfortable", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, ...PIN_DEFAULTS },
     });
     expect(panel.getAttribute("role")).toBe("dialog");
     expect(panel.getAttribute("aria-modal")).toBe("true");

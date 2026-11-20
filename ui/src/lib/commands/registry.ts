@@ -24,7 +24,8 @@
  *     `resource.rolloutUndo` / `resource.cordon` / `resource.uncordon` /
  *     `resource.drain` — CS-22,
  *     `workbench.openSettings` — CS-07,
- *     `view.topNodes` / `view.topPods` — CS-29a) are
+ *     `view.topNodes` / `view.topPods` — CS-29a,
+ *     `workbench.newTerminal` — CS-26-5) are
  *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
  *     approval (CS-10b `resource.shell`, CS-11 `resource.portForward`,
@@ -90,6 +91,8 @@ export const COMMAND_IDS = [
   "resource.cordon",
   "resource.uncordon",
   "resource.drain",
+  // CS-26-5 (R-26-8): user-only local terminal, appended after CS-22.
+  "workbench.newTerminal",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -130,7 +133,9 @@ export type CommandDescriptor = {
    * `resource.rolloutUndo` / `resource.cordon` / `resource.uncordon` /
    * `resource.drain` (workload ops are never agent-reachable — D12). CS-29a adds
    * `view.topNodes` / `view.topPods` (design Q5: user-only until CS-20
-   * app-control un-holds).
+   * app-control un-holds). CS-26-5 adds
+   * `workbench.newTerminal` (a local shell is never agent-reachable —
+   * R-26-8, DECISIONS #34/#35).
    */
   agentAllowed: boolean;
   args: ArgsSchema;
@@ -692,6 +697,22 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     mutating: true,
     agentAllowed: false,
     args: NODE_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-26-5 (R-26-8, OQ-26-14): open a NEW bottom-panel terminal on the
+    // window's pinned context (same request shape as the first shell of
+    // workbench.toggleTerminal — DECISIONS #35). User-only: it spawns a
+    // local process with the user's credentials, so never agent-reachable
+    // (DECISIONS #34/#35). No args — no context/cluster/kubeconfig/program.
+    // Appended LAST (after the CS-22 workload ops).
+    id: "workbench.newTerminal",
+    title: "New Terminal",
+    category: "Workbench",
+    when: "clusterConnected",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
     cliEquivalent: null,
   },
 ];

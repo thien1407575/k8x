@@ -208,6 +208,7 @@ describe("catalog (frozen shape)", () => {
       "resource.cordon",
       "resource.uncordon",
       "resource.drain",
+      "workbench.newTerminal", // evolved by cs-26 (IA-26-5-a): spawns a local shell, never agent-reachable (DECISIONS #34/#35)
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });
@@ -217,7 +218,8 @@ describe("catalog (frozen shape)", () => {
   it("workbench.openSettings: Workbench, no args, not mutating, agent-forbidden, Ctrl+, (CS-07)", () => {
     // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id) is now appended last; openSettings is the 27th (second to last).
     // evolved by cs-22 (planner edit, IA-22-4-c): the 4 workload commands (D12) are appended after newWindow — openSettings is now 7th from last.
-    expect(COMMAND_IDS[COMMAND_IDS.length - 7]).toBe("workbench.openSettings");
+    // evolved by merge cs-26 (IA-26-merge-b): workbench.newTerminal (CS-26-5) appended last — openSettings is now 8th from last.
+    expect(COMMAND_IDS[COMMAND_IDS.length - 8]).toBe("workbench.openSettings");
     const d = COMMANDS.find((c) => c.id === ("workbench.openSettings" as string as CommandId));
     expect(d).toEqual({
       id: "workbench.openSettings",
