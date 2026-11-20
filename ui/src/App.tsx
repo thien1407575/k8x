@@ -74,6 +74,10 @@ import Sidebar from "./components/shell/Sidebar";
 import TabStrip from "./components/shell/TabStrip";
 import PodExecPicker, { type PodExecChoice } from "./components/terminal/PodExecPicker";
 import TerminalView from "./components/terminal/TerminalView";
+import NodeActions, { CordonDialog } from "./components/workload/NodeActions";
+import RolloutPanel, { RolloutButton } from "./components/workload/RolloutPanel";
+import UndoDialog from "./components/workload/UndoDialog";
+import DrainDialog from "./components/workload/DrainDialog";
 import { ManifestEditor } from "./components/yaml/ManifestEditor";
 import { createSchemaCache } from "./lib/schema/schemaCache";
 import {
@@ -180,6 +184,7 @@ import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { podManifestRef, viewManifest } from "./lib/manifest/manifest";
 import { actionsFor, clusterActionsFor, clusterImpact, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
+import { opsActionsFor, rolloutSupported, type RolloutRevision } from "./lib/workload/workload";
 import {
   defaultSnapshot,
   getSettings,
@@ -416,6 +421,60 @@ type MutationFlow = {
    * namespaces in `onDone`. `""` / `"*"` ⇒ no notice, no reset.
    */
   pinnedNamespace: string;
+};
+
+/**
+ * CS-22-4 (cs-22-workload-ops design §4.2 / ui-ux §1–§4, Q2): the open
+ * rollout panel flow. The panel docks to the RIGHT of the main-zone tab
+ * that was active when the command ran (`anchorId`), bound to the window's
+ * connected cluster — from a resources table that is the table itself
+ * (ui-ux §1); it hides while another tab is focused and returns with the
+ * anchor tab. A READ surface — nothing is prepared until an "Undo to"
+ * button is used.
+ */
+type RolloutFlow = {
+  clusterId: string;
+  contextName: string;
+  target: ResourceRef;
+  /** The main-zone tab the panel docks beside. */
+  anchorId: string;
+  /** Display kind for the undo summary (discovery kind, static fallback). */
+  kindLabel: string;
+};
+
+/**
+ * CS-22-4/5: the open Confirm-only ops dialog (undo / cordon / uncordon) on
+ * the CS-12 MutationDialog shell (`ops` prop), or the node DrainDialog
+ * (22-5). ONE dialog at the app root; the dry-run + Confirm gate the write
+ * (maintainer ruling 2026-11-16: no typed phrase).
+ */
+type OpsFlow =
+  | {
+      kind: "undo";
+      clusterId: string;
+      contextName: string;
+      target: ResourceRef;
+      kindLabel: string;
+      /** The history row the user chose (never the current one). */
+      revision: RolloutRevision;
+    }
+  | { kind: "cordon" | "uncordon"; clusterId: string; contextName: string; node: string }
+  | {
+      kind: "drain";
+      clusterId: string;
+      contextName: string;
+      node: string;
+      /** Cluster display name / server host the window knows (ui-ux Q13);
+       *  null ⇒ the DrainDialog context block drops the Cluster row. */
+      clusterName: string | null;
+    };
+
+/** Display kinds of the frozen `ROLLOUT_KINDS` (fallback when discovery has
+ * not loaded yet — the undo summary must never depend on request timing). */
+const ROLLOUT_KIND_LABELS: Record<string, string> = {
+  deployments: "Deployment",
+  statefulsets: "StatefulSet",
+  daemonsets: "DaemonSet",
 };
 
 /**
@@ -963,6 +1022,12 @@ export default function App() {
   const pfFlowSeq = useRef(0);
   /** CS-12-2: the open mutation confirm flow (null = none). One dialog. */
   const [mutationFlow, setMutationFlow] = useState<MutationFlow | null>(null);
+  /** CS-22-4: the open rollout panel flow (null = none), docked in its tab. */
+  const [rolloutFlow, setRolloutFlow] = useState<RolloutFlow | null>(null);
+  /** CS-22-4: bumps after a successful undo so the panel reloads history. */
+  const [rolloutReload, setRolloutReload] = useState(0);
+  /** CS-22-4: the open Confirm-only ops dialog (null = none). One dialog. */
+  const [opsFlow, setOpsFlow] = useState<OpsFlow | null>(null);
   /** CS-11-2: live forwards of this window (badge count = length, B37/B39). */
   const [forwardInfos, setForwardInfos] = useState<PortForwardInfo[]>([]);
   /** Handles of started forwards — stop() and the ended hook need them. */
@@ -2373,6 +2438,18 @@ export default function App() {
     }
   }, [pinned, mutationFlow]);
 
+  // CS-22-4: same cluster pin for the rollout panel and the ops dialogs — a
+  // disconnect / context switch closes them (a panel polling cluster A and
+  // a ticket prepared for A must never stay open while the window shows B).
+  useEffect(() => {
+    if (rolloutFlow !== null && pinned?.id !== rolloutFlow.clusterId) {
+      setRolloutFlow(null);
+    }
+    if (opsFlow !== null && pinned?.id !== opsFlow.clusterId) {
+      setOpsFlow(null);
+    }
+  }, [pinned, rolloutFlow, opsFlow]);
+
   // A disconnect / context switch invalidates an open picker (its cluster pin).
   useEffect(() => {
     if (shellFlow !== null && (pinned === null || pinned.id !== shellFlow.clusterId)) {
@@ -2951,6 +3028,34 @@ export default function App() {
     return { ok: true };
   };
 
+  // ---- CS-22-4/5 workload ops handlers (design §4.2, D12; ui-ux §1–§5) ------
+  // Cordon / uncordon open the ONE Confirm-only node dialog; drain opens the
+  // DrainDialog — both for the window's cluster. Same refusals as openMutation:
+  // `unavailable` with no cluster or a stale focused tab; the node name is
+  // schema-validated (OBJECT_NAME_PATTERN) before this runs. Nothing mutates
+  // here — the dialog's dry-run + Confirm gate the write, and the commands are
+  // never agent-reachable.
+  const openNodeOps = (kind: "cordon" | "uncordon" | "drain", args: CommandArgs): CommandOutcome => {
+    const cluster = pinnedRef.current;
+    if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+    const focused = focusedActivity(shellRef.current);
+    if (focused !== null && focused.clusterId !== cluster.id) {
+      return { ok: false, code: "unavailable", message: "the focused tab belongs to another cluster" };
+    }
+    const node = typeof args.name === "string" ? args.name : "";
+    if (node === "") return { ok: false, code: "failed", message: "invalid resource target" };
+    if (kind === "drain") {
+      // ui-ux Q13: the cluster display name / server host the window already
+      // knows from the context list (no new IPC); absent ⇒ drop the Cluster row.
+      const entry = (contexts ?? []).find((c) => c.name === cluster.contextName);
+      const clusterName = entry?.cluster ?? entry?.server ?? null;
+      setOpsFlow({ kind, clusterId: cluster.id, contextName: cluster.contextName, node, clusterName });
+    } else {
+      setOpsFlow({ kind, clusterId: cluster.id, contextName: cluster.contextName, node });
+    }
+    return { ok: true };
+  };
+
   // ---- CS-16a command handlers (design §App wiring 2) -----------------------
   // Re-set EVERY render so closures never go stale. Handlers return outcomes,
   // never throw; no command takes a `clusterId` — they act on the window's
@@ -3332,6 +3437,48 @@ export default function App() {
     "resource.delete": (args) => openMutation("delete", args),
     "resource.scale": (args) => openMutation("scale", args),
     "resource.restart": (args) => openMutation("restart", args),
+    // CS-22-4 (design D12/§4.2, ui-ux Q1/Q2): opens the rollout panel for the
+    // target on the WINDOW's cluster — a read surface; nothing is prepared
+    // until an "Undo to" button is used. The panel docks beside the main-zone
+    // tab active at dispatch (from a resources table: right of that table,
+    // ui-ux §1); it never opens or retargets a tab itself. Refusals:
+    // `unavailable` with no cluster, a stale focused tab or no main tab to
+    // dock beside; `failed` for an unsupported target. Never agent-reachable
+    // (the registry refuses `agent` before this runs).
+    "resource.rolloutUndo": (args) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const focused = focusedActivity(shellRef.current);
+      if (focused !== null && focused.clusterId !== cluster.id) {
+        return { ok: false, code: "unavailable", message: "the focused tab belongs to another cluster" };
+      }
+      const gvr = typeof args.gvr === "string" ? args.gvr : "";
+      const namespace = typeof args.namespace === "string" ? args.namespace : "";
+      const name = typeof args.name === "string" ? args.name : "";
+      const target = targetFromGvr(gvr, namespace, name);
+      if (target === null) return { ok: false, code: "failed", message: "invalid resource target" };
+      if (!rolloutSupported(target)) {
+        return { ok: false, code: "failed", message: "action not supported for this resource" };
+      }
+      const anchor = activeOf(shellRef.current, "main");
+      if (anchor === null || anchor.clusterId !== cluster.id) {
+        return { ok: false, code: "unavailable", message: "no open tab to dock the rollout panel beside" };
+      }
+      setRolloutFlow({
+        clusterId: cluster.id,
+        contextName: cluster.contextName,
+        target,
+        anchorId: anchor.id,
+        kindLabel:
+          navKindIndex?.byKey.get(gvr)?.info.kind ?? ROLLOUT_KIND_LABELS[target.resource] ?? target.resource,
+      });
+      return { ok: true };
+    },
+    // CS-22-4 (design D12): Confirm-only cordon / uncordon dialogs.
+    "resource.cordon": (args) => openNodeOps("cordon", args),
+    "resource.uncordon": (args) => openNodeOps("uncordon", args),
+    // CS-22-5 (design D12): the node DrainDialog (options + preview + progress).
+    "resource.drain": (args) => openNodeOps("drain", args),
   });
 
   // ---- derived render state -------------------------------------------------
@@ -3937,27 +4084,71 @@ export default function App() {
         pinned !== null && resTarget !== null
           ? (row: TableRow): ReactNode => {
               const ns = row.namespace;
+              const ref = targetFromGvr(resTarget.gvrKey, ns ?? "", row.name);
+              if (ref === null) return null;
+              // CS-22-4/5 (ui-ux §1): Rollout… for rollout kinds; Cordon… /
+              // Uncordon… / Drain… for the selected node — through the
+              // registry (source "menu"), like the CS-12 buttons. The table
+              // has no `unschedulable` column ⇒ unknown ⇒ both toggles
+              // (`opsActionsFor`); drain dispatches resource.drain, which
+              // opens the DrainDialog (22-5).
+              const workload = rolloutSupported(ref) ? (
+                <RolloutButton
+                  onClick={() =>
+                    registry.dispatch(
+                      {
+                        id: "resource.rolloutUndo",
+                        args: { gvr: resTarget.gvrKey, namespace: ns ?? "", name: row.name },
+                        source: "menu",
+                      },
+                      whenContextOf(document.activeElement),
+                    )
+                  }
+                />
+              ) : opsActionsFor(ref).length > 0 ? (
+                <NodeActions
+                  clusterId={pinned.id}
+                  target={ref}
+                  unschedulable={null}
+                  onAction={(kind) =>
+                    registry.dispatch(
+                      { id: `resource.${kind}`, args: { name: row.name }, source: "menu" },
+                      whenContextOf(document.activeElement),
+                    )
+                  }
+                />
+              ) : null;
+              // Cluster-scoped rows (nodes): no CS-12 namespaced actions (D3);
+              // CS-28 (28-3w, ui-ux §1): Delete… ONLY via scope="cluster" —
+              // the backend proves the scope. Render whichever exist.
               if (ns === null || ns === "") {
-                const ref = targetFromGvr(resTarget.gvrKey, "", row.name);
-                if (ref === null || clusterActionsFor(ref).length === 0) return null;
+                const clusterRef = { ...ref, namespace: null };
+                const clusterDelete =
+                  clusterActionsFor(clusterRef).length === 0 ? null : (
+                    <ResourceActions
+                      clusterId={pinned.id}
+                      target={clusterRef}
+                      scope="cluster"
+                      onAction={(kind) => {
+                        // CS-28: same resource.delete handler as the registry
+                        // path (openMutation) — the frozen TARGET_ARGS keeps
+                        // `namespace` required, so the cluster surface calls
+                        // the handler directly (Q4: command path stays closed).
+                        openMutation(kind, { gvr: resTarget.gvrKey, name: row.name });
+                      }}
+                    />
+                  );
+                if (clusterDelete === null) return workload;
+                if (workload === null) return clusterDelete;
                 return (
-                  <ResourceActions
-                    clusterId={pinned.id}
-                    target={{ ...ref, namespace: null }}
-                    scope="cluster"
-                    onAction={(kind) => {
-                      // CS-28: same resource.delete handler as the registry
-                      // path (openMutation) — the frozen TARGET_ARGS keeps
-                      // `namespace` required, so the cluster surface calls
-                      // the handler directly (Q4: command path stays closed).
-                      openMutation(kind, { gvr: resTarget.gvrKey, name: row.name });
-                    }}
-                  />
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    {clusterDelete}
+                    {workload}
+                  </span>
                 );
               }
-              const ref = targetFromGvr(resTarget.gvrKey, ns, row.name);
-              if (ref === null || actionsFor(ref).length === 0) return null;
-              return (
+              if (actionsFor(ref).length === 0) return workload;
+              const cs12 = (
                 <ResourceActions
                   clusterId={pinned.id}
                   target={ref}
@@ -3973,8 +4164,17 @@ export default function App() {
                   }}
                 />
               );
+              return workload === null ? (
+                cs12
+              ) : (
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  {cs12}
+                  {workload}
+                </span>
+              );
             }
           : undefined;
+
       // CS-21-2a (design §21-2a "Wiring"): row actions go THROUGH the registry
       // (source "menu", R2) — generic kinds carry `gvr`; the pods defensive
       // branch keeps the pod-only commands (absent gvr ⇒ v1/pods). The R4
@@ -4098,7 +4298,47 @@ export default function App() {
     }
     if (connecting !== null) return <TableSkeleton />;
     const active = activeOf(shell, "main");
-    if (active !== null) return renderTabBody(active);
+    if (active !== null) {
+      const body = renderTabBody(active);
+      // CS-22-4 (ui-ux §1/Q2): the rollout panel docks to the RIGHT of the
+      // anchor tab's body (430 px, inside the main zone — NOT the app right
+      // zone; 22-6 moves it into the Inspector). Render-time cluster guard as
+      // CS-12 C2: a disconnect / context switch removes it in the SAME
+      // committed render (the close effect clears the flow). While another
+      // tab is focused the panel hides and returns with the anchor tab.
+      if (
+        rolloutFlow !== null &&
+        pinned?.id === rolloutFlow.clusterId &&
+        active.id === rolloutFlow.anchorId &&
+        active.clusterId === rolloutFlow.clusterId
+      ) {
+        return (
+          <div className="flex min-h-0 flex-1 items-stretch">
+            <div className="flex min-w-0 flex-1 flex-col">{body}</div>
+            {/* 26.875rem = 430px (ui-ux §1); rem per convention C1. */}
+            <div className="w-[26.875rem] shrink-0">
+              <RolloutPanel
+                clusterId={rolloutFlow.clusterId}
+                target={rolloutFlow.target}
+                reloadToken={rolloutReload}
+                onClose={() => setRolloutFlow(null)}
+                onUndo={(revision) =>
+                  setOpsFlow({
+                    kind: "undo",
+                    clusterId: rolloutFlow.clusterId,
+                    contextName: rolloutFlow.contextName,
+                    target: rolloutFlow.target,
+                    kindLabel: rolloutFlow.kindLabel,
+                    revision,
+                  })
+                }
+              />
+            </div>
+          </div>
+        );
+      }
+      return body;
+    }
     if (pinned !== null) {
       return (
         <div
@@ -4886,6 +5126,53 @@ export default function App() {
             }
           }}
         />
+      )}
+      {/* CS-22-4/5 (design §4.2 / ui-ux §3–§5): the ONE ops dialog — undo /
+          cordon / uncordon on the CS-12 shell, or the node DrainDialog (22-5)
+          — same render-time cluster guard as the mutation dialog (a disconnect
+          / context switch removes it in the SAME committed render; the close
+          effect clears the flow). `key` remounts per flow. A successful undo
+          bumps the panel's reloadToken so the history refreshes (ui-ux §2).
+          Drain's Uncordon… swaps to the uncordon flow for the same node (Q11). */}
+      {opsFlow !== null && pinned?.id === opsFlow.clusterId && (
+        opsFlow.kind === "undo" ? (
+          <UndoDialog
+            key={`undo:${opsFlow.clusterId}:${opsFlow.target.namespace ?? ""}:${opsFlow.target.name}:${opsFlow.revision.revision}`}
+            clusterId={opsFlow.clusterId}
+            contextName={opsFlow.contextName}
+            target={opsFlow.target}
+            kindLabel={opsFlow.kindLabel}
+            revision={opsFlow.revision}
+            onClose={() => setOpsFlow(null)}
+            onDone={() => setRolloutReload((n) => n + 1)}
+          />
+        ) : opsFlow.kind === "drain" ? (
+          <DrainDialog
+            key={`drain:${opsFlow.clusterId}:${opsFlow.node}`}
+            clusterId={opsFlow.clusterId}
+            contextName={opsFlow.contextName}
+            node={opsFlow.node}
+            clusterName={opsFlow.clusterName}
+            onClose={() => setOpsFlow(null)}
+            onUncordon={() =>
+              setOpsFlow({
+                kind: "uncordon",
+                clusterId: opsFlow.clusterId,
+                contextName: opsFlow.contextName,
+                node: opsFlow.node,
+              })
+            }
+          />
+        ) : (
+          <CordonDialog
+            key={`${opsFlow.kind}:${opsFlow.clusterId}:${opsFlow.node}`}
+            clusterId={opsFlow.clusterId}
+            contextName={opsFlow.contextName}
+            node={opsFlow.node}
+            kind={opsFlow.kind}
+            onClose={() => setOpsFlow(null)}
+          />
+        )
       )}
     </div>
   );

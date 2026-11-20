@@ -402,6 +402,73 @@ export const commands = {
 	 */
 	resourceMutationExecute: (request: MutationExecuteRequest) => typedError<MutationDone, IpcError>(__TAURI_INVOKE("resource_mutation_execute", { request })),
 	/**
+	 *  Rollout status of one Deployment / StatefulSet / DaemonSet (ONE capped GET).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, unsupported kind, cluster-scoped target),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (RBAC
+	 *  `get`, not found, too large, timeout).
+	 */
+	workloadRolloutStatus: (clusterId: string, target: ResourceRef_Deserialize) => typedError<RolloutStatus, IpcError>(__TAURI_INVOKE("workload_rollout_status", { clusterId, target })),
+	/**
+	 *  Rollout history of one workload (ONE capped GET + ONE capped LIST of owned
+	 *  ReplicaSets / ControllerRevisions; newest 50 revisions).
+	 * 
+	 *  # Errors
+	 *  As [`workload_rollout_status`] (RBAC verbs `get` + `list`).
+	 */
+	workloadRolloutHistory: (clusterId: string, target: ResourceRef_Deserialize) => typedError<RolloutHistory_Serialize, IpcError>(__TAURI_INVOKE("workload_rollout_history", { clusterId, target })),
+	/**
+	 *  RBAC access matrix of the workload / node operations (CS-22 slice 22-2,
+	 *  design §3.3): `undo` (rollout kinds), `cordon` / `drain` (cluster-scoped
+	 *  `v1/nodes`). Display-only SSAR preflight — fail-open `Unknown`, never an
+	 *  error on review failure; the API server still enforces RBAC at execute.
+	 *  Unlike the rollout reads, a node target legitimately has NO namespace, so
+	 *  there is no namespace-required check here (the domain `ops_access` decides
+	 *  applicability).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (invalid target), [`IpcError::NotFound`] (cluster not
+	 *  connected). Review failures are reported as `Access::Unknown`, not errors.
+	 */
+	workloadOpsAccess: (clusterId: string, target: ResourceRef_Deserialize) => typedError<OpsAccess, IpcError>(__TAURI_INVOKE("workload_ops_access", { clusterId, target })),
+	/**
+	 *  Drain preview of one node (CS-22 slice 22-3, design §3.4): ONE capped node
+	 *  GET + ONE capped pod LIST + dry-run cordon + one dry-run eviction per
+	 *  evictable pod; issues a single-use drain ticket only when no pod is
+	 *  blocked. The node is NOT cordoned by the preview.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, too many pods, connection changed),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (RBAC,
+	 *  not found, too large, timeout).
+	 */
+	nodeDrainPrepare: (request: DrainPrepareRequest_Deserialize) => typedError<DrainPlan_Serialize, IpcError>(__TAURI_INVOKE("node_drain_prepare", { request })),
+	/**
+	 *  Execute exactly what a drain ticket holds (consumes the ticket): cordon
+	 *  the node, then evict the frozen pod set in listing order. Progress is
+	 *  pushed on `on_event` (one Channel per execute, CS-15 pattern); the final
+	 *  [`DrainSummary`] is also returned. No detached task (design §3.5): the
+	 *  command future awaits the whole run; a `Channel::send` failure (window
+	 *  gone) sets the cancel flag. The node stays cordoned whatever happens.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an unknown / expired / foreign drain id or a
+	 *  drain of this node already running; [`IpcError::NotFound`] (cluster not
+	 *  connected). Request failures are reported in the summary, not as errors.
+	 */
+	nodeDrainExecute: (request: DrainExecuteRequest, onEvent: Channel<DrainEvent>) => typedError<DrainSummary, IpcError>(__TAURI_INVOKE("node_drain_execute", { request, onEvent })),
+	/**
+	 *  Ask a running drain of THIS window to stop (no further evictions; the
+	 *  node stays cordoned). Window-scoped by design (D13): no cluster selector —
+	 *  the session only matches drains registered under this window's label.
+	 *  Returns whether a running drain was found and signalled.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] when `drainId` is blank or too long.
+	 */
+	nodeDrainCancel: (drainId: string) => typedError<boolean, IpcError>(__TAURI_INVOKE("node_drain_cancel", { drainId })),
+	/**
 	 *  Effective settings (defaults merged with the user's `settings.json`).
 	 * 
 	 *  # Errors
@@ -823,6 +890,119 @@ export type ContextInfo_Serialize = {
 
 /**  `table.density` — row height of the resource tables. */
 export type Density = "compact" | "comfortable";
+
+/**  Progress pushed to the UI Channel. Wire: internally tagged `kind`. */
+export type DrainEvent = { kind: "started"; total: number } | { kind: "cordoned" } | { kind: "podRetrying"; namespace: string; name: string; attempt: number } | { kind: "podDone"; result: PodResult } | { kind: "finished"; summary: DrainSummary };
+
+export type DrainExecuteRequest = {
+	clusterId: string,
+	drainId: string,
+};
+
+/**
+ *  Explicit risk options; both default `false`. `ignoreDaemonSets` is not an
+ *  option: DaemonSet pods are always skipped.
+ */
+export type DrainOptions = DrainOptions_Serialize | DrainOptions_Deserialize;
+
+/**
+ *  Explicit risk options; both default `false`. `ignoreDaemonSets` is not an
+ *  option: DaemonSet pods are always skipped.
+ */
+export type DrainOptions_Deserialize = {
+	/**  Allow evicting pods with `emptyDir` volumes (their data is lost). */
+	deleteEmptydirData?: boolean,
+	/**  Allow evicting pods without a controller (never recreated). */
+	force?: boolean,
+	/**
+	 *  Overall execute budget; `None` means [`DRAIN_DEFAULT_TIMEOUT_SECS`];
+	 *  `1..=`[`DRAIN_MAX_TIMEOUT_SECS`].
+	 */
+	timeoutSecs?: number | null,
+};
+
+/**
+ *  Explicit risk options; both default `false`. `ignoreDaemonSets` is not an
+ *  option: DaemonSet pods are always skipped.
+ */
+export type DrainOptions_Serialize = {
+	/**  Allow evicting pods with `emptyDir` volumes (their data is lost). */
+	deleteEmptydirData: boolean,
+	/**  Allow evicting pods without a controller (never recreated). */
+	force: boolean,
+	/**
+	 *  Overall execute budget; `None` means [`DRAIN_DEFAULT_TIMEOUT_SECS`];
+	 *  `1..=`[`DRAIN_MAX_TIMEOUT_SECS`].
+	 */
+	timeoutSecs: number | null,
+};
+
+export type DrainPlan = DrainPlan_Serialize | DrainPlan_Deserialize;
+
+export type DrainPlan_Deserialize = {
+	/**  `Some` only when no pod is blocked (a drain with blockers has no ticket). */
+	drainId?: string | null,
+	node: string,
+	alreadyCordoned: boolean,
+	/**  Listing order (the order `execute` evicts in). */
+	pods: DrainPodPlan[],
+	evictCount: number,
+	skipCount: number,
+	blockedCount: number,
+	options: DrainOptions_Deserialize,
+	expiresInSecs: number,
+};
+
+export type DrainPlan_Serialize = {
+	/**  `Some` only when no pod is blocked (a drain with blockers has no ticket). */
+	drainId: string | null,
+	node: string,
+	alreadyCordoned: boolean,
+	/**  Listing order (the order `execute` evicts in). */
+	pods: DrainPodPlan[],
+	evictCount: number,
+	skipCount: number,
+	blockedCount: number,
+	options: DrainOptions_Serialize,
+	expiresInSecs: number,
+};
+
+export type DrainPodPlan = {
+	namespace: string,
+	name: string,
+	disposition: PodDisposition,
+	pdb: PdbPreview,
+};
+
+export type DrainPrepareRequest = DrainPrepareRequest_Serialize | DrainPrepareRequest_Deserialize;
+
+export type DrainPrepareRequest_Deserialize = {
+	clusterId: string,
+	/**  Node name (validated like an object name). */
+	node: string,
+	options?: DrainOptions_Deserialize,
+};
+
+export type DrainPrepareRequest_Serialize = {
+	clusterId: string,
+	/**  Node name (validated like an object name). */
+	node: string,
+	options: DrainOptions_Serialize,
+};
+
+export type DrainState = 
+/**  Every planned pod is `Evicted` or `Gone`. */
+"completed" | 
+/**  Some pod `Changed` / `Blocked` / `Failed`, run finished normally. */
+"incomplete" | "cancelled" | "timedOut" | 
+/**  Cordon failed or an eviction answered 403 — nothing more is sent. */
+"aborted";
+
+export type DrainSummary = {
+	state: DrainState,
+	cordoned: boolean,
+	results: PodResult[],
+};
 
 /**  Result of `resource_manifest_dry_run`. */
 export type DryRunOutcome = DryRunOutcome_Serialize | DryRunOutcome_Deserialize;
@@ -1276,7 +1456,22 @@ export type MutationAction = { type: "delete" } |
  *  Delete with `gracePeriodSeconds: 0`; pods only
  *  ([`supports_force_delete`]); still dry-run first and uid-preconditioned.
  */
-{ type: "forceDelete" } | { type: "scale"; replicas: number } | { type: "restart" };
+{ type: "forceDelete" } | { type: "scale"; replicas: number } | { type: "restart" } | 
+/**
+ *  CS-22: roll a Deployment / StatefulSet / DaemonSet back to a recorded
+ *  revision (`revision >= 1`). JSON-patch `replace /spec/template`.
+ */
+{ type: "undo"; 
+/**
+ *  CS-05: specta forbids BigInt-family types (u64); the override only
+ *  changes the TS type to `number` — the JSON wire value is unchanged
+ *  (`{"type":"undo","revision":N}`). Rust logic keeps `u64`.
+ */
+revision: number } | 
+/**  CS-22: `spec.unschedulable = true` on a `v1` node (cluster-scoped). */
+{ type: "cordon" } | 
+/**  CS-22: `spec.unschedulable = false` on a `v1` node. */
+{ type: "uncordon" };
 
 /**  Result of a successful `execute`. */
 export type MutationDone = {
@@ -1425,6 +1620,19 @@ export type ObjectView = {
 	truncated: boolean,
 };
 
+/**
+ *  CS-22: access matrix of the workload / node operations (separate from
+ *  [`MutationAccess`], which is frozen by CS-12).
+ */
+export type OpsAccess = {
+	/**  `patch <resource>` (deploy / sts / ds) — rollout undo. */
+	undo: Access,
+	/**  `patch nodes` — cordon / uncordon. */
+	cordon: Access,
+	/**  `patch nodes` + `list pods` + `create pods/eviction` — drain. */
+	drain: Access,
+};
+
 /**  Controlling owner reference (`controller: true`). */
 export type OwnerInfo = {
 	kind: string,
@@ -1439,6 +1647,13 @@ export type OwnerSummary = {
 	kind: string,
 	name: string,
 };
+
+/**  Result of the per-pod server dry-run of the eviction (PDB preview). */
+export type PdbPreview = "allowed" | 
+/**  Dry-run eviction answered 429 (a PodDisruptionBudget blocks it now). */
+"blocked" | "unknown" | 
+/**  Not evictable (skipped / blocked) — no dry-run sent. */
+"notChecked";
 
 /**  Whole percentages (may exceed 100). `None` = not computable. */
 export type Percentages = Percentages_Serialize | Percentages_Deserialize;
@@ -1622,6 +1837,8 @@ export type PodDescribe_Serialize = {
 	truncated: boolean,
 };
 
+export type PodDisposition = "evict" | "skipDaemonSet" | "skipMirror" | "skipTerminating" | "blockedUnmanaged" | "blockedEmptyDir";
+
 /**  One event on the session Channel. */
 export type PodExecEvent = PodExecEvent_Serialize | PodExecEvent_Deserialize;
 
@@ -1672,6 +1889,27 @@ export type PodLabels = {
 	items: KeyValue[],
 	/**  At least one label was dropped by the count or byte cap. */
 	truncated: boolean,
+};
+
+export type PodOutcome = 
+/**  Eviction accepted (201). */
+"evicted" | 
+/**  404: already gone (counts as success). */
+"gone" | 
+/**  409: the pod is no longer the reviewed one (uid precondition) — skipped. */
+"changed" | 
+/**  429 until the deadline: a PodDisruptionBudget kept blocking it. */
+"blocked" | 
+/**  Any other error (static token). */
+"failed" | 
+/**  The drain stopped before this pod. */
+"notAttempted";
+
+export type PodResult = {
+	namespace: string,
+	name: string,
+	outcome: PodOutcome,
+	attempts: number,
 };
 
 /**  kubectl-style pod table row (safe presentation DTO). */
@@ -2161,6 +2399,85 @@ export type ResourceTablePage_Serialize = {
 	remainingItemCount: number | null,
 	truncatedRows: boolean,
 	truncatedColumns: boolean,
+};
+
+export type RolloutHistory = RolloutHistory_Serialize | RolloutHistory_Deserialize;
+
+export type RolloutHistory_Deserialize = {
+	/**  Newest first, at most [`MAX_HISTORY_REVISIONS`]. */
+	revisions: RolloutRevision_Deserialize[],
+	/**  More revisions exist than were returned (cap or LIST `continue`). */
+	truncated: boolean,
+};
+
+export type RolloutHistory_Serialize = {
+	/**  Newest first, at most [`MAX_HISTORY_REVISIONS`]. */
+	revisions: RolloutRevision_Serialize[],
+	/**  More revisions exist than were returned (cap or LIST `continue`). */
+	truncated: boolean,
+};
+
+export type RolloutPhase = "complete" | "inProgress" | 
+/**  Deployment `ProgressDeadlineExceeded`. */
+"stalled" | "paused" | 
+/**  `OnDelete` update strategy: nothing to track. */
+"notTracked";
+
+export type RolloutRevision = RolloutRevision_Serialize | RolloutRevision_Deserialize;
+
+export type RolloutRevision_Deserialize = {
+	/**
+	 *  CS-05: specta forbids BigInt-family types (u64); the override only
+	 *  changes the TS type to `number` — the JSON value is the full integer
+	 *  (revisions are far below 2^53). Rust logic keeps `u64`.
+	 */
+	revision: number,
+	/**  RFC 3339 `creationTimestamp` of the ReplicaSet / ControllerRevision. */
+	created?: string | null,
+	/**
+	 *  Container images of the revision's pod template (at most
+	 *  [`MAX_REVISION_IMAGES`], each sanitized to [`MAX_IMAGE_CHARS`] chars).
+	 */
+	images: string[],
+	/**  `kubernetes.io/change-cause`, sanitized to [`MAX_CHANGE_CAUSE_CHARS`] chars. */
+	changeCause?: string | null,
+	current: boolean,
+};
+
+export type RolloutRevision_Serialize = {
+	/**
+	 *  CS-05: specta forbids BigInt-family types (u64); the override only
+	 *  changes the TS type to `number` — the JSON value is the full integer
+	 *  (revisions are far below 2^53). Rust logic keeps `u64`.
+	 */
+	revision: number,
+	/**  RFC 3339 `creationTimestamp` of the ReplicaSet / ControllerRevision. */
+	created: string | null,
+	/**
+	 *  Container images of the revision's pod template (at most
+	 *  [`MAX_REVISION_IMAGES`], each sanitized to [`MAX_IMAGE_CHARS`] chars).
+	 */
+	images: string[],
+	/**  `kubernetes.io/change-cause`, sanitized to [`MAX_CHANGE_CAUSE_CHARS`] chars. */
+	changeCause: string | null,
+	current: boolean,
+};
+
+export type RolloutStatus = {
+	phase: RolloutPhase,
+	/**  Static template + numbers only (never cluster text). */
+	message: string,
+	/**
+	 *  CS-05: specta forbids BigInt-family types (i64); the override keeps the
+	 *  JSON wire value identical while making `just gen-types` succeed.
+	 */
+	generation: number,
+	/**  Same CS-05 override as [`Self::generation`]. */
+	observedGeneration: number,
+	desired: number,
+	updated: number,
+	ready: number,
+	available: number,
 };
 
 /**  Why no schema is available (static tokens, never server text). */

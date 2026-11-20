@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>k8x CS-22 mockup</title>
+<style>
+/* Tokens copied from ui/src/index.css (@theme = dark, k8x-light overrides). Fake data only. */
+:root {
+  color-scheme: light;
+  --bg:#ffffff; --bg2:#f6f8fa; --panel:#f0f3f6; --panel2:#e8ecf0; --border:#d0d7de; --border2:#afb8c1;
+  --fg:#1f2328; --muted:#4f5862; --faint:#5a636d; --accent:#0a58c2; --ok:#17702f; --warn:#7d5200;
+  --err:#b4232b; --info:#0a5bb8; --prod:#b3261e; --ai:#7136d6;
+  --text-2xs:.6425rem; --text-xs:.7225rem; --text-sm:.8125rem; --text-base:.9141rem; --text-lg:1.0283rem;
+  --r-sm:4px; --r-md:6px;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg:#0d1015; --bg2:#12161d; --panel:#161b23; --panel2:#1b212b; --border:#252c38; --border2:#2e3644;
+    --fg:#d9dee7; --muted:#8b93a3; --faint:#808898; --accent:#4c8dff; --ok:#3fb950; --warn:#d29922;
+    --err:#f85149; --info:#58a6ff; --prod:#ff6b6b; --ai:#bc8cff;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg:#0d1015; --bg2:#12161d; --panel:#161b23; --panel2:#1b212b; --border:#252c38; --border2:#2e3644;
+  --fg:#d9dee7; --muted:#8b93a3; --faint:#808898; --accent:#4c8dff; --ok:#3fb950; --warn:#d29922;
+  --err:#f85149; --info:#58a6ff; --prod:#ff6b6b; --ai:#bc8cff;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:var(--text-sm)/1.45 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+button:disabled{cursor:not-allowed;opacity:.5}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mono,code{font-family:var(--mono)}
+svg.i{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.app{display:grid;grid-template-rows:40px 1fr 24px;height:100vh}
+.titlebar{display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.logo{font-weight:700}
+.crumb{color:var(--muted);white-space:nowrap}.crumb b{color:var(--fg)}
+.tb-right{margin-left:auto;display:flex;gap:8px;align-items:center}
+.picker{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;border:1px solid var(--border2);border-radius:var(--r-md);background:var(--panel)}
+.picker .lbl{color:var(--faint);font-size:var(--text-2xs);text-transform:uppercase;letter-spacing:.06em}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+.body{display:grid;grid-template-columns:180px minmax(0,1fr) auto;min-height:0}
+.side{background:var(--bg2);border-right:1px solid var(--border);padding:8px 0}
+.side h2{margin:0;padding:4px 12px;font-size:var(--text-2xs);text-transform:uppercase;letter-spacing:.08em;color:var(--faint)}
+.side button{display:block;width:100%;text-align:left;padding:5px 12px 5px 20px;color:var(--muted)}
+.side button:hover{background:var(--panel)}
+.side button[aria-current="page"]{background:var(--panel2);color:var(--fg);box-shadow:inset 2px 0 var(--accent)}
+.main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.lh{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.lh h1{font-size:var(--text-lg);margin:0}.lh .count{color:var(--faint);font-size:var(--text-xs)}
+.actions{display:flex;gap:6px;align-items:center;margin-left:auto;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border:1px solid var(--border2);border-radius:var(--r-md);background:var(--panel)}
+.btn:hover:not(:disabled){background:var(--panel2)}
+.btn.accent{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.accent:hover:not(:disabled){filter:brightness(1.1)}
+.btn.sm{height:22px;padding:0 8px;font-size:var(--text-xs)}
+.reason{color:var(--faint);font-size:var(--text-xs)}
+.tablewrap{flex:1;overflow:auto;min-height:0}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;background:var(--bg2);text-align:left;font-weight:600;color:var(--muted);height:26px;padding:0 10px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{height:28px;padding:0 10px;border-bottom:1px solid var(--border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel)}
+tbody tr[aria-selected="true"]{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+tbody tr:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.st-ok{color:var(--ok)}.st-warn{color:var(--warn)}.st-err{color:var(--err)}.st-faint{color:var(--faint)}.muted{color:var(--muted)}.faint{color:var(--faint)}
+.skel{height:10px;border-radius:3px;background:linear-gradient(90deg,var(--panel),var(--panel2),var(--panel));background-size:200% 100%;animation:sh 1.4s linear infinite;margin:10px 0}
+@keyframes sh{to{background-position:-200% 0}}
+@media (prefers-reduced-motion: reduce){.skel{animation:none}}
+.panel{width:430px;border-left:1px solid var(--border);background:var(--bg);display:flex;flex-direction:column;min-height:0}
+.panel[hidden]{display:none}
+.ph{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--border);background:var(--bg2)}
+.ph .kind{color:var(--faint);font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.06em}
+.ph .nm{font-family:var(--mono);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph .x{margin-left:auto}
+.pbody{overflow:auto;flex:1;padding:8px 12px 16px}
+.sec h3{margin:12px 0 4px;font-size:var(--text-xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;border-bottom:1px solid var(--border);padding-bottom:3px}
+.badge{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:10px;border:1px solid currentColor;font-size:var(--text-xs)}
+.badge.ok{color:var(--ok)}.badge.progress{color:var(--info)}.badge.warn{color:var(--warn)}.badge.muted{color:var(--muted)}
+.hist td{white-space:normal;overflow-wrap:anywhere;vertical-align:top;height:auto;padding:6px;max-width:none}
+.hist th{padding:0 6px}
+.cur{color:var(--ok);font-size:var(--text-xs)}
+.overlay{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px}
+.overlay[hidden]{display:none}
+.backdrop{position:absolute;inset:0;background:color-mix(in srgb,var(--bg) 70%,transparent)}
+.dlg{position:relative;z-index:1;display:flex;flex-direction:column;gap:10px;max-height:88vh;overflow-y:auto;width:32rem;max-width:100%;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--panel);padding:16px;font-size:var(--text-xs);box-shadow:0 8px 28px rgba(0,0,0,.35);outline:none}
+.dlg.wide{width:40rem}
+.dlg h2{margin:0;font-size:var(--text-sm)}
+.dlg p{margin:0}
+.sum{font-weight:600;color:var(--fg);overflow-wrap:anywhere}
+.dlg ul{margin:0;padding-left:20px;color:var(--muted)}
+.foot{display:flex;justify-content:flex-end;gap:8px;align-items:center}
+.alert{border:1px solid color-mix(in srgb,var(--err) 40%,transparent);background:color-mix(in srgb,var(--err) 10%,transparent);border-radius:var(--r-sm);padding:8px;color:var(--err);font-weight:600;outline:none}
+.note{border:1px solid var(--border2);background:var(--bg2);border-radius:var(--r-sm);padding:8px;color:var(--muted)}
+.note.warn{border-color:color-mix(in srgb,var(--warn) 50%,transparent);color:var(--warn)}
+.ok-t{color:var(--ok)}
+fieldset{border:1px solid var(--border);border-radius:var(--r-sm);margin:0;padding:8px 10px;display:flex;flex-direction:column;gap:8px}
+legend{color:var(--faint);text-transform:uppercase;letter-spacing:.06em;font-size:var(--text-2xs);padding:0 4px}
+.opt{display:grid;grid-template-columns:18px 1fr;gap:2px 6px}
+.opt .why{grid-column:2;color:var(--muted)}
+.opt label{color:var(--fg);font-weight:600}
+input[type=number]{height:24px;width:90px;border:1px solid var(--border2);background:var(--bg);border-radius:var(--r-sm);padding:0 6px;margin-left:6px}
+.group{border:1px solid var(--border);border-radius:var(--r-sm);background:var(--bg2)}
+.group h4{margin:0;padding:4px 8px;font-size:var(--text-2xs);text-transform:uppercase;letter-spacing:.06em;color:var(--faint);border-bottom:1px solid var(--border)}
+.group.blocked h4{color:var(--err)}.group.evict h4{color:var(--accent)}
+.group ul{list-style:none;padding:0}
+.group li{padding:4px 8px;border-bottom:1px solid var(--border);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;overflow-wrap:anywhere;color:var(--fg)}
+.group li:last-child{border-bottom:0}
+.group li .sub{grid-column:1/-1;color:var(--muted)}
+.pdbline{color:var(--warn)!important}
+.pdbsum{color:var(--muted)}
+.ctx{display:grid;grid-template-columns:70px 1fr;gap:2px 8px;margin:0}
+.ctx dt{color:var(--faint)}.ctx dd{margin:0;font-family:var(--mono);color:var(--fg)}
+.pstat{white-space:normal;text-align:right}
+.statusbar{display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--bg2);border-top:1px solid var(--border);color:var(--faint);font-size:var(--text-xs)}
+.demo{position:fixed;right:10px;bottom:30px;z-index:60;background:var(--panel);border:1px solid var(--border2);border-radius:var(--r-md);padding:8px;display:flex;flex-direction:column;gap:6px;font-size:var(--text-xs);max-width:260px}
+.demo label{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.demo select{height:24px;background:var(--bg);border:1px solid var(--border2);border-radius:var(--r-sm)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M3 3l10 10M13 3L3 13"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2l6.5 11.5h-13z"/><path d="M8 6.5v3M8 11.5v.01"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 16 16"><path d="M3 7h7a3 3 0 010 6H6"/><path d="M6 4L3 7l3 3"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5 3v10M11 3v10"/></symbol>
+  <symbol id="i-drain" viewBox="0 0 16 16"><path d="M2 3h12l-4 5v5l-4-2V8z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M3 13l1.4-1.4M11.6 4.4L13 3"/></symbol>
+</svg>
+
+<div class="app">
+  <header class="titlebar">
+    <span class="logo">k8x</span>
+    <span class="crumb"><b>staging-eu</b> &gt; <span id="crumb-ns">shop</span> &gt; <span id="crumb-kind">Deployments</span></span>
+    <div class="tb-right">
+      <span class="picker"><span class="lbl">Context</span> <span class="mono">staging-eu</span></span>
+      <span class="picker"><span class="lbl">Namespace</span> <span id="ns-pick">shop</span></span>
+      <span class="faint">v1.33.2</span><span class="dot" role="img" aria-label="connected"></span>
+    </div>
+  </header>
+  <div class="body">
+    <nav class="side" aria-label="Resources">
+      <h2>Cluster</h2>
+      <button id="nav-nodes" type="button">Nodes</button>
+      <h2>Workloads</h2>
+      <button id="nav-deploy" type="button" aria-current="page">Deployments</button>
+    </nav>
+    <main class="main">
+      <div class="lh">
+        <h1 id="title">Deployments</h1><span class="count" id="count"></span>
+        <div class="actions" id="toolbar" role="toolbar" aria-label="Actions for the selected object"></div>
+      </div>
+      <div class="tablewrap" id="tablewrap"></div>
+    </main>
+    <aside class="panel" id="panel" hidden aria-label="Rollout"></aside>
+  </div>
+  <footer class="statusbar"><span>staging-eu connected</span><span>k8x mock data - CS-22 mockup</span></footer>
+</div>
+
+<div class="overlay" id="overlay" hidden>
+  <div class="backdrop" aria-hidden="true"></div>
+  <div class="dlg" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-title" tabindex="-1"></div>
+</div>
+<div class="sr" id="live" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<div class="demo" aria-label="Mockup controls">
+  <strong>Mockup controls</strong>
+  <label>Scenario
+    <select id="scenario">
+      <option value="normal">Normal</option>
+      <option value="loading">Loading (skeletons)</option>
+      <option value="denied">RBAC denied</option>
+      <option value="dryfail">Dry-run fails at review</option>
+      <option value="expired">Ticket expires before Confirm</option>
+      <option value="timeout">Drain: PDB never relents (timeout)</option>
+      <option value="forbidden">Drain: 403 on an eviction (aborted)</option>
+    </select>
+  </label>
+  <button class="btn sm" id="theme" type="button"><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg> Theme</button>
+  <span class="faint">Fake data. No requests are made. Try Nodes, then node-a, Drain.</span>
+</div>
+
+<script>
+"use strict";
+const CTX = "staging-eu";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const icon = (n) => '<svg class="i" aria-hidden="true"><use href="#i-' + n + '"/></svg>';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const scenario = () => $("scenario").value;
+const say = (t) => { $("live").textContent = ""; setTimeout(() => { $("live").textContent = t; }, 30); };
+
+/* ---------- fake data ---------- */
+const IMG = "registry.example.com/shop/";
+const deployments = [
+  { name: "shop-api", ns: "shop", ready: "3/3", up: 3, age: "21d", paused: false, rolling: null,
+    hist: [
+      { rev: 4, created: "2026-11-16 09:12", images: [IMG + "api:1.8.2"], cause: "bump api to 1.8.2", current: true },
+      { rev: 3, created: "2026-11-12 14:03", images: [IMG + "api:1.8.1"], cause: "", current: false },
+      { rev: 2, created: "2026-11-02 08:47", images: [IMG + "api:1.8.0", "registry.example.com/mesh/envoy:1.31"], cause: "enable mesh sidecar", current: false },
+      { rev: 1, created: "2026-10-26 10:20", images: [IMG + "api:1.7.9"], cause: "", current: false } ] },
+  { name: "shop-web", ns: "shop", ready: "2/2", up: 2, age: "21d", paused: false, rolling: null,
+    hist: [ { rev: 2, created: "2026-11-10 11:00", images: [IMG + "web:2.4.0"], cause: "", current: true },
+            { rev: 1, created: "2026-10-26 10:20", images: [IMG + "web:2.3.9"], cause: "", current: false } ] },
+  { name: "ledger", ns: "shop", ready: "1/1", up: 1, age: "40d", paused: true, rolling: null,
+    hist: [ { rev: 2, created: "2026-11-01 09:00", images: [IMG + "ledger:0.9.1"], cause: "", current: true },
+            { rev: 1, created: "2026-10-05 09:00", images: [IMG + "ledger:0.9.0"], cause: "", current: false } ] }
+];
+const nodes = [
+  { name: "node-a.example.com", cordoned: false, roles: "worker", ver: "v1.33.2", ip: "10.0.1.11", age: "88d" },
+  { name: "node-b.example.com", cordoned: true, roles: "worker", ver: "v1.33.2", ip: "10.0.1.12", age: "88d" },
+  { name: "node-c.example.com", cordoned: false, roles: "worker", ver: "v1.33.2", ip: "10.0.1.13", age: "41d" }
+];
+const state = { view: "deploy", sel: { deploy: "shop-api", nodes: "node-a.example.com" }, panelFor: null, poll: null, opener: null };
+
+/* ---------- copy helpers (mirror design.md 4.1) ---------- */
+function rolloutBadge(s) {
+  switch (s.phase) {
+    case "complete": return { tone: "ok", label: "Rolled out" };
+    case "inProgress": return { tone: "progress", label: "Rolling out: " + s.message };
+    case "stalled": return { tone: "warn", label: "Stalled: " + s.message };
+    case "paused": return { tone: "warn", label: "Paused" };
+    default: return { tone: "muted", label: "Not tracked (OnDelete)" };
+  }
+}
+function accessReason(k) {
+  return "Not allowed: RBAC denies " + (k === "undo" ? "patch deployments in namespace shop" : k === "drain" ? "patch nodes, list pods, create pods/eviction" : "patch nodes");
+}
+function drainPodLine(p) {
+  switch (p.disp) {
+    case "evict": return p.ns + "/" + p.name + " — will be evicted" + (p.pdb === "blocked" ? " (a PodDisruptionBudget blocks it right now; k8x retries)" : "");
+    case "skipDaemonSet": return "skipped (DaemonSet pod)";
+    case "skipMirror": return "skipped (static pod)";
+    case "skipTerminating": return "skipped (already terminating)";
+    case "blockedUnmanaged": return "blocked (not managed by a controller; needs Force)";
+    default: return "blocked (uses emptyDir; needs Delete emptyDir data)";
+  }
+}
+function drainSummaryText(s) {
+  const ev = s.results.filter((r) => r.outcome === "evicted" || r.outcome === "gone").length;
+  const rest = s.results.length - ev;
+  if (s.state === "completed") return "Drain complete: " + ev + " pod(s) evicted. Node stays cordoned.";
+  if (s.state === "aborted" && !s.cordoned) return "Drain aborted: the node could not be cordoned. Nothing was evicted.";
+  const w = { incomplete: "incomplete", cancelled: "cancelled", timedOut: "timed out", aborted: "aborted" }[s.state];
+  return "Drain " + w + ": " + ev + " evicted, " + rest + " not evicted. Node stays cordoned.";
+}
+
+/* ---------- main views ---------- */
+function setView(v) {
+  closePanel();
+  state.view = v;
+  if (v === "deploy") { $("nav-deploy").setAttribute("aria-current", "page"); $("nav-nodes").removeAttribute("aria-current"); }
+  else { $("nav-nodes").setAttribute("aria-current", "page"); $("nav-deploy").removeAttribute("aria-current"); }
+  $("title").textContent = v === "deploy" ? "Deployments" : "Nodes";
+  $("crumb-kind").textContent = $("title").textContent;
+  $("crumb-ns").textContent = v === "deploy" ? "shop" : "(cluster)";
+  $("ns-pick").textContent = v === "deploy" ? "shop" : "n/a";
+  render();
+}
+function render() {
+  const wrap = $("tablewrap");
+  if (scenario() === "loading") {
+    wrap.innerHTML = '<div style="padding:12px" aria-busy="true"><div class="skel"></div><div class="skel" style="width:70%"></div><div class="skel" style="width:85%"></div></div>';
+    $("toolbar").innerHTML = ""; $("count").textContent = ""; return;
+  }
+  if (state.view === "deploy") {
+    $("count").textContent = deployments.length + " items";
+    wrap.innerHTML = '<table aria-label="Deployments"><thead><tr><th>Name</th><th>Namespace</th><th>Ready</th><th>Up-to-date</th><th>Age</th></tr></thead><tbody>' +
+      deployments.map((d) => '<tr tabindex="0" data-name="' + esc(d.name) + '" aria-selected="' + (state.sel.deploy === d.name) + '"><td class="mono">' + esc(d.name) + "</td><td>" + esc(d.ns) + "</td><td>" + d.ready + "</td><td>" + d.up + "</td><td>" + d.age + "</td></tr>").join("") + "</tbody></table>";
+  } else {
+    $("count").textContent = nodes.length + " items";
+    wrap.innerHTML = '<table aria-label="Nodes"><thead><tr><th>Name</th><th>Status</th><th>Roles</th><th>Version</th><th>Internal IP</th><th>Age</th></tr></thead><tbody>' +
+      nodes.map((n) => '<tr tabindex="0" data-name="' + esc(n.name) + '" aria-selected="' + (state.sel.nodes === n.name) + '"><td class="mono">' + esc(n.name) + '</td><td class="' + (n.cordoned ? "st-warn" : "st-ok") + '">' + (n.cordoned ? "Ready,SchedulingDisabled" : "Ready") + "</td><td>" + n.roles + "</td><td>" + n.ver + '</td><td class="mono">' + n.ip + "</td><td>" + n.age + "</td></tr>").join("") + "</tbody></table>";
+  }
+  renderToolbar();
+}
+function tbtn(id, label, ic, denied, kind) {
+  const inner = (ic ? icon(ic) : "") + label;
+  if (denied) return '<span class="reason" id="r-' + id + '">' + esc(accessReason(kind)) + '</span><button class="btn" id="' + id + '" type="button" disabled aria-describedby="r-' + id + '">' + inner + "</button>";
+  return '<button class="btn" id="' + id + '" type="button">' + inner + "</button>";
+}
+function renderToolbar() {
+  const tb = $("toolbar"); const denied = scenario() === "denied";
+  if (state.view === "deploy") {
+    // The rollout panel is a read: it opens even when undo is denied (the Undo-to buttons carry the reason).
+    tb.innerHTML = '<button class="btn" id="b-rollout" type="button">' + icon("undo") + "Rollout…</button>";
+  } else {
+    const n = nodes.find((x) => x.name === state.sel.nodes);
+    tb.innerHTML = (n.cordoned ? tbtn("b-uncordon", "Uncordon…", "", denied, "cordon") : tbtn("b-cordon", "Cordon…", "pause", denied, "cordon")) + tbtn("b-drain", "Drain…", "drain", denied, "drain");
+  }
+}
+
+/* ---------- rollout panel ---------- */
+const selDeploy = () => deployments.find((d) => d.name === state.sel.deploy);
+function statusFor(d) {
+  if (d.paused) return { phase: "paused", message: "Deployment is paused" };
+  if (d.rolling) return { phase: "inProgress", message: d.rolling };
+  return { phase: "complete", message: "successfully rolled out" };
+}
+function openPanel() {
+  state.panelFor = selDeploy().name;
+  $("panel").hidden = false; renderPanel(true);
+  clearInterval(state.poll); state.poll = setInterval(() => renderPanel(false), 1000);
+  $("p-close").focus();
+}
+function closePanel() { clearInterval(state.poll); state.panelFor = null; $("panel").hidden = true; }
+function renderPanel(first) {
+  const d = selDeploy(); if (!d || state.panelFor === null) return;
+  state.panelFor = d.name;
+  const p = $("panel"); const keep = document.activeElement && document.activeElement.id;
+  const sc = scenario(); const denied = sc === "denied";
+  const b = rolloutBadge(statusFor(d));
+  let hist;
+  if (sc === "loading") {
+    hist = '<div aria-busy="true"><div class="skel"></div><div class="skel" style="width:80%"></div><div class="skel" style="width:90%"></div></div>';
+  } else {
+    hist = '<table class="hist" aria-label="Revision history"><thead><tr><th>Rev</th><th>Created</th><th>Images</th><th>Change cause</th><th><span class="sr">Action</span></th></tr></thead><tbody>' +
+      d.hist.map((r) => {
+        let act;
+        if (r.current) act = '<span class="cur">Current</span>';
+        else if (d.paused) act = '<button class="btn sm" disabled aria-label="Undo to revision ' + r.rev + ' (Deployment is paused)">Undo to</button>';
+        else if (denied) act = '<button class="btn sm" disabled aria-label="Undo to revision ' + r.rev + '" aria-describedby="p-denied">Undo to</button>';
+        else act = '<button class="btn sm" data-undo="' + r.rev + '" aria-label="Undo to revision ' + r.rev + '">Undo to</button>';
+        return '<tr><td class="mono">#' + r.rev + "</td><td>" + esc(r.created) + '</td><td class="mono">' + r.images.map(esc).join("<br>") + "</td><td>" + (r.cause ? esc(r.cause) : '<span class="faint">—</span>') + "</td><td>" + act + "</td></tr>";
+      }).join("") + "</tbody></table>";
+  }
+  p.innerHTML = '<div class="ph"><span class="kind">Rollout</span><span class="nm">' + esc(d.name) + '</span><button class="btn sm x" id="p-close" type="button" aria-label="Close rollout panel">' + icon("x") + "</button></div>" +
+    '<div class="pbody"><div class="sec"><h3>Status</h3><p><span class="badge ' + b.tone + '" id="p-badge">' + esc(b.label) + "</span></p>" +
+    (d.paused ? '<p class="note warn" style="margin-top:8px">Deployment is paused. Resume it outside k8x before undoing (pause and resume are not part of k8x yet).</p>' : "") +
+    '</div><div class="sec"><h3>History</h3>' +
+    (denied ? '<p class="reason" id="p-denied" style="margin-bottom:6px">' + esc(accessReason("undo")) + "</p>" : "") + hist +
+    '<p class="faint" style="margin-top:6px">Newest first, up to 50 revisions. Updates every 2 s while this panel is open.</p></div></div>';
+  $("p-close").onclick = () => { closePanel(); const t = $("b-rollout"); if (t) t.focus(); };
+  if (keep && $(keep) && !first) $(keep).focus();
+}
+
+/* ---------- dialog shell ---------- */
+const dlg = () => $("dlg");
+const drain = { active: false, gen: 0, phase: "preparing", opts: { timeout: 300, force: false, empty: false }, plan: null, run: null, cancel: false, summary: null, error: "" };
+function openDlg(html, wide) {
+  state.opener = document.activeElement;
+  dlg().className = "dlg" + (wide ? " wide" : "");
+  dlg().innerHTML = html; $("overlay").hidden = false;
+}
+function closeDlg() {
+  $("overlay").hidden = true; dlg().innerHTML = ""; drain.active = false; drain.gen++;
+  dlg().removeAttribute("aria-busy"); dlg().removeAttribute("aria-describedby");
+  const o = state.opener; if (o && document.contains(o) && !o.disabled) o.focus();
+  else { const t = document.querySelector("#toolbar button:not(:disabled)"); if (t) t.focus(); }
+}
+document.addEventListener("keydown", (e) => {
+  if ($("overlay").hidden) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (drain.active && drain.phase === "executing") {
+      say("A drain is running. Use Cancel drain to stop it.");
+      if (drain.run) drain.run.hint = true; const h = $("dr-hint"); if (h) h.hidden = false; return;
+    }
+    closeDlg(); return;
+  }
+  if (e.key === "Tab") {
+    const f = [...dlg().querySelectorAll("button:not(:disabled), input:not(:disabled)")]; if (!f.length) { e.preventDefault(); dlg().focus(); return; }
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === dlg())) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+});
+
+/* ---------- confirm dialogs: undo / cordon / uncordon (Confirm only, after dry-run) ---------- */
+function failView(cfg, text) {
+  dlg().removeAttribute("aria-busy");
+  dlg().innerHTML = '<h2 id="dlg-title">' + esc(cfg.heading) + '</h2><div class="alert" role="alert" tabindex="-1" id="c-err">' + icon("warn") + " " + esc(text) + '</div>' +
+    '<div class="foot"><button class="btn" id="c-close" type="button">Close</button><button class="btn accent" id="c-retry" type="button">Review again</button></div>';
+  $("c-err").focus(); $("c-close").onclick = closeDlg;
+  $("c-retry").onclick = () => { $("scenario").value = "normal"; confirmDialog(cfg, true); };
+}
+async function confirmDialog(cfg, reuse) {
+  const html = '<h2 id="dlg-title">' + esc(cfg.heading) + '</h2><div class="skel" aria-hidden="true"></div><div class="skel" style="width:60%" aria-hidden="true"></div>' +
+    '<div class="foot"><button class="btn" id="c-cancel" type="button">Cancel</button><button class="btn accent" disabled type="button">Preparing…</button></div>';
+  if (reuse) { dlg().innerHTML = html; } else openDlg(html);
+  dlg().setAttribute("aria-busy", "true"); $("c-cancel").focus(); $("c-cancel").onclick = closeDlg;
+  await sleep(600);
+  if ($("overlay").hidden) return;
+  if (scenario() === "dryfail") return failView(cfg, "The cluster rejected this change in a dry-run. Nothing was changed.");
+  dlg().removeAttribute("aria-busy"); dlg().setAttribute("aria-describedby", "c-sum");
+  dlg().innerHTML = '<h2 id="dlg-title">' + esc(cfg.heading) + '</h2><p class="sum" id="c-sum">' + esc(cfg.summary) + "</p><ul>" +
+    cfg.blast.map((l) => "<li>" + esc(l) + "</li>").join("") + '</ul><p class="muted">Checked with a server dry-run. Review expires 120 s after preparing.</p>' +
+    '<div class="foot"><button class="btn" id="c-cancel" type="button">Cancel</button><button class="btn accent" id="c-ok" type="button">' + esc(cfg.confirm) + "</button></div>";
+  $("c-cancel").focus(); $("c-cancel").onclick = closeDlg;
+  $("c-ok").onclick = async () => {
+    $("c-ok").disabled = true; $("c-ok").textContent = cfg.busy; $("c-cancel").disabled = true; dlg().setAttribute("aria-busy", "true");
+    await sleep(700);
+    if (scenario() === "expired") return failView(cfg, "This review expired or is no longer valid. Review it again to confirm.");
+    cfg.apply();
+    dlg().removeAttribute("aria-busy");
+    dlg().innerHTML = '<h2 id="dlg-title">' + esc(cfg.heading) + '</h2><p class="sum ok-t" role="status" id="c-done" tabindex="-1">' + esc(cfg.done) + '</p><div class="foot"><button class="btn accent" id="c-close" type="button">Close</button></div>';
+    $("c-close").focus(); $("c-close").onclick = closeDlg; say(cfg.done);
+  };
+}
+function undoDialog(rev) {
+  const d = selDeploy(); const r = d.hist.find((x) => x.rev === rev);
+  confirmDialog({
+    heading: "Undo Rollout",
+    summary: "Undo Deployment " + d.name + " in namespace " + d.ns + " on context " + CTX + " to revision " + rev + " (" + r.images.join(", ") + ")",
+    blast: ["The pod template is replaced with the one from revision " + rev + "; a new rollout starts and pods are replaced one by one",
+            "Replica count and other settings are not changed",
+            "An autoscaler or GitOps tool may change it back"],
+    confirm: "Undo", busy: "Undoing…", done: "Rollout of " + d.name + " to revision " + rev + " started.",
+    apply: () => {
+      d.hist = d.hist.filter((x) => x.rev !== rev).map((x) => Object.assign({}, x, { current: false }));
+      d.hist.unshift(Object.assign({}, r, { rev: 5, created: "2026-11-16 10:41", current: true }));
+      d.rolling = "1 of 3 replicas updated";
+      setTimeout(() => { d.rolling = "2 old replicas pending termination"; }, 2500);
+      setTimeout(() => { d.rolling = null; }, 5000);
+    }
+  });
+}
+function cordonDialog(kind) {
+  const n = nodes.find((x) => x.name === state.sel.nodes); const cord = kind === "cordon";
+  confirmDialog({
+    heading: cord ? "Cordon Node" : "Uncordon Node",
+    summary: (cord ? "Cordon" : "Uncordon") + " node " + n.name + " on context " + CTX,
+    blast: cord ? ["New pods will not be scheduled on this node", "Pods already running on it are not affected"] : ["The node accepts new pods again"],
+    confirm: cord ? "Cordon" : "Uncordon", busy: cord ? "Cordoning…" : "Uncordoning…",
+    done: cord ? "Node " + n.name + " is cordoned." : "Node " + n.name + " is schedulable again.",
+    apply: () => { n.cordoned = cord; render(); }
+  });
+}
+
+/* ---------- drain dialog ---------- */
+function buildPods(o) {
+  const t = scenario();
+  const pdb1 = t === "denied" ? "allowed" : "blocked";
+  const base = [
+    { ns: "shop", name: "shop-api-7d9c4-x1", disp: "evict", pdb: pdb1 },
+    { ns: "shop", name: "shop-web-5f6b8-k2", disp: "evict", pdb: "allowed" },
+    { ns: "batch", name: "report-cache-0", raw: "emptyDir" },
+    { ns: "tools", name: "debug-shell", raw: "unmanaged" },
+    { ns: "kube-system", name: "kube-proxy-q8z2d", disp: "skipDaemonSet", pdb: "notChecked" },
+    { ns: "kube-system", name: "etcd-node-a", disp: "skipMirror", pdb: "notChecked" },
+    { ns: "shop", name: "shop-old-9c8d7-zz", disp: "skipTerminating", pdb: "notChecked" }
+  ];
+  return base.map((p) => {
+    if (p.raw === "emptyDir") return Object.assign({}, p, { disp: o.empty ? "evict" : "blockedEmptyDir", pdb: o.empty ? "allowed" : "notChecked" });
+    if (p.raw === "unmanaged") return Object.assign({}, p, { disp: o.force ? "evict" : "blockedUnmanaged", pdb: o.force ? "allowed" : "notChecked" });
+    return p;
+  });
+}
+async function drainPrepare() {
+  drain.phase = "preparing"; drain.plan = null; drainRender();
+  const mine = ++drain.gen; await sleep(700);
+  if (mine !== drain.gen || !drain.active) return;
+  const pods = buildPods(drain.opts); const n = nodes.find((x) => x.name === state.sel.nodes);
+  const cnt = (f) => pods.filter(f).length;
+  drain.plan = { pods: pods, node: n.name, already: n.cordoned, evict: cnt((p) => p.disp === "evict"), skip: cnt((p) => p.disp.indexOf("skip") === 0), blocked: cnt((p) => p.disp.indexOf("blocked") === 0), options: Object.assign({}, drain.opts) };
+  drain.phase = drain.plan.blocked ? "blocked" : "ready";
+  drainRender();
+  say(drain.plan.blocked ? "Preview ready. " + drain.plan.blocked + " pods are blocked; enable the matching option." : "Preview ready. " + drain.plan.evict + " pods will be evicted. Confirm is available.");
+}
+function openDrain() {
+  drain.active = true; drain.gen = 0; drain.opts = { timeout: 300, force: false, empty: false }; drain.cancel = false; drain.run = null;
+  openDlg('<h2 id="dlg-title">Drain Node</h2><div id="dr-body"></div>', true);
+  drainPrepare();
+}
+function optionsHtml() {
+  return '<fieldset><legend>Options (all off by default)</legend>' +
+    '<div><label for="o-timeout" style="font-weight:600;color:var(--fg)">Time budget (seconds, 1–1800)</label><input id="o-timeout" type="number" min="1" max="1800" value="' + drain.opts.timeout + '">' +
+    '<div class="muted">Stops retrying and ends the drain after this long. The node stays cordoned.</div></div>' +
+    '<div class="opt"><input type="checkbox" id="o-force"' + (drain.opts.force ? " checked" : "") + '><label for="o-force">Force</label><span class="why">Also evicts pods that no controller manages. They are deleted and will not be recreated.</span></div>' +
+    '<div class="opt"><input type="checkbox" id="o-empty"' + (drain.opts.empty ? " checked" : "") + '><label for="o-empty">Delete emptyDir data</label><span class="why">Also evicts pods that use emptyDir volumes. Data in those volumes is lost.</span></div></fieldset>';
+}
+function groupsHtml(plan) {
+  const ev = plan.pods.filter((p) => p.disp === "evict"), sk = plan.pods.filter((p) => p.disp.indexOf("skip") === 0), bl = plan.pods.filter((p) => p.disp.indexOf("blocked") === 0);
+  const li = (p) => '<li><span class="mono">' + esc(p.ns) + "/" + esc(p.name) + "</span><span>" + (p.disp === "evict" ? "evict" : p.disp.indexOf("skip") === 0 ? "skip" : "blocked") + '</span><span class="sub ' + (p.pdb === "blocked" ? "pdbline" : "") + '">' + esc(drainPodLine(p).replace(p.ns + "/" + p.name + " — ", "")) + "</span></li>";
+  const g = (cls, title, arr) => arr.length ? '<div class="group ' + cls + '"><h4>' + title + " (" + arr.length + ")</h4><ul>" + arr.map(li).join("") + "</ul></div>" : "";
+  const pdbN = ev.filter((p) => p.pdb === "blocked").length;
+  return g("blocked", "Blocked", bl) + g("evict", "Will be evicted", ev) + g("skip", "Skipped", sk) +
+    '<p class="pdbsum">PodDisruptionBudgets: ' + (pdbN ? pdbN + " of " + ev.length + " pods are blocked by a budget right now; k8x retries with backoff until the time budget ends." : "no budget blocks an eviction right now.") + "</p>";
+}
+const ctxHtml = (plan) => '<dl class="ctx"><dt>Context</dt><dd>' + CTX + "</dd><dt>Cluster</dt><dd>staging-eu.example.com</dd><dt>Node</dt><dd>" + esc(plan.node) + "</dd></dl>";
+function drainRender() {
+  const body = $("dr-body"); if (!body) return;
+  const p = drain.phase, plan = drain.plan;
+  const keep = document.activeElement && document.activeElement.id;
+  let h = "";
+  if (p === "preparing") {
+    h = '<p class="sum">Drain node ' + esc(state.sel.nodes) + " on context " + CTX + "</p>" + optionsHtml() +
+      '<div aria-hidden="true"><div class="skel"></div><div class="skel" style="width:75%"></div><div class="skel" style="width:60%"></div></div>' +
+      '<div class="foot"><button class="btn" id="dr-cancel" type="button">Cancel</button><button class="btn accent" disabled type="button">Preparing…</button></div>';
+  } else if (p === "ready" || p === "blocked") {
+    const hints = plan.pods.filter((x) => x.disp.indexOf("blocked") === 0).map((x) => x.disp === "blockedUnmanaged"
+      ? x.ns + "/" + x.name + ' is not managed by a controller — enable "Force" to evict it (it will not be recreated)'
+      : x.ns + "/" + x.name + ' uses emptyDir — enable "Delete emptyDir data" to evict it (its data is lost)');
+    h = ctxHtml(plan) +
+      '<p class="sum" id="dr-sum">Drain node ' + esc(plan.node) + " on context " + CTX + ": " + plan.evict + " to evict, " + plan.skip + " skipped, " + plan.blocked + " blocked</p>" +
+      (plan.already ? '<p class="note">This node is already cordoned.</p>' : '<p class="note">The node will be cordoned first. It stays cordoned after the drain, whatever the outcome.</p>') +
+      optionsHtml() +
+      (p === "blocked" ? '<div class="alert" role="alert">' + icon("warn") + " " + plan.blocked + " pod(s) block this drain. Drain is unavailable until they are unblocked.</div><ul>" + hints.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>" : "") +
+      groupsHtml(plan) +
+      '<p class="muted">Checked with a server dry-run. Review expires 300 s after preparing. The pod list is fixed at review time; pods that arrive later are not touched.</p>' +
+      '<div class="foot"><button class="btn" id="dr-cancel" type="button">Cancel</button><button class="btn accent" id="dr-ok" type="button"' + (p === "blocked" ? ' disabled aria-describedby="dr-sum"' : "") + ">Drain</button></div>";
+  } else if (p === "executing") {
+    const r = drain.run;
+    const ev = plan.pods.filter((x) => x.disp === "evict"), sk = plan.pods.filter((x) => x.disp.indexOf("skip") === 0);
+    const row = (x) => { const s = r.state[x.ns + "/" + x.name] || { t: "Pending", c: "faint" }; return '<li><span class="mono">' + esc(x.ns) + "/" + esc(x.name) + '</span><span class="pstat st-' + s.c + '">' + esc(s.t) + "</span></li>"; };
+    h = ctxHtml(plan) +
+      '<p class="sum">' + (r.cancelling ? "Cancelling… the current request finishes, then the drain stops." : r.cordoned ? "Draining node " + esc(plan.node) + ": " + r.done + " of " + ev.length + " pods done" : "Cordoning node " + esc(plan.node) + "…") + "</p>" +
+      '<p class="muted" id="dr-clock">Time budget ' + plan.options.timeout + " s · elapsed " + r.elapsed + " s</p>" +
+      '<div class="group evict"><h4>Evictions (' + ev.length + ")</h4><ul>" + ev.map(row).join("") + "</ul></div>" +
+      (sk.length ? '<div class="group"><h4>Skipped (' + sk.length + ")</h4><ul>" + sk.map((x) => '<li><span class="mono">' + esc(x.ns) + "/" + esc(x.name) + '</span><span class="faint">skipped</span></li>').join("") + "</ul></div>" : "") +
+      '<p class="note" id="dr-hint"' + (r.hint ? "" : " hidden") + ">A drain is running. Use Cancel drain to stop it; Esc does not close this window.</p>" +
+      '<div class="foot"><button class="btn" id="dr-stop" type="button"' + (r.cancelling ? " disabled" : "") + ">" + (r.cancelling ? "Cancelling…" : "Cancel drain") + '</button><button class="btn accent" disabled type="button">Draining…</button></div>';
+  } else if (p === "done") {
+    const s = drain.summary;
+    const lbl = { evicted: ["Evicted", "ok"], gone: ["Already gone", "ok"], changed: ["Skipped: pod was replaced", "warn"], blocked: ["Blocked by a PodDisruptionBudget", "err"], failed: ["Failed", "err"], notAttempted: ["Not attempted", "faint"] };
+    h = ctxHtml(plan) +
+      '<p class="sum ' + (s.state === "completed" ? "ok-t" : "") + '" id="dr-final" tabindex="-1" role="status">' + esc(drainSummaryText(s)) + "</p>" +
+      (s.state === "aborted" && s.cordoned ? '<p class="note warn">The cluster refused an eviction (permission), so nothing more was sent.</p>' : "") +
+      (s.state === "timedOut" ? '<p class="note warn">The time budget ended while a PodDisruptionBudget was still blocking. Pods not evicted keep running on the node.</p>' : "") +
+      (s.state === "cancelled" ? '<p class="note warn">You cancelled. No further pods were evicted. The node is still cordoned; uncordon it if you do not plan to continue.</p>' : "") +
+      '<div class="group"><h4>Results (' + s.results.length + ")</h4><ul>" + s.results.map((x) => { const l = lbl[x.outcome]; return '<li><span class="mono">' + esc(x.ns) + "/" + esc(x.name) + '</span><span class="pstat st-' + l[1] + '">' + l[0] + (x.attempts > 1 ? " · " + x.attempts + " attempts" : "") + "</span></li>"; }).join("") + "</ul></div>" +
+      '<div class="foot">' + (s.state === "completed" ? "" : '<button class="btn" id="dr-again" type="button">Review again</button>') + '<button class="btn" id="dr-uncordon" type="button">Uncordon…</button><button class="btn accent" id="dr-close" type="button">Close</button></div>';
+  } else if (p === "error") {
+    h = '<div class="alert" role="alert" tabindex="-1" id="dr-err">' + icon("warn") + " " + esc(drain.error) + '</div><div class="foot"><button class="btn" id="dr-close" type="button">Close</button><button class="btn accent" id="dr-again" type="button">Review again</button></div>';
+  }
+  body.innerHTML = h;
+  const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+  on("dr-cancel", closeDlg); on("dr-close", closeDlg); on("dr-again", () => { $("scenario").value = scenario() === "expired" ? "normal" : scenario(); drainPrepare(); });
+  on("dr-ok", runDrain);
+  on("dr-stop", () => { drain.run.cancelling = true; drain.cancel = true; say("Cancelling the drain."); drainRender(); });
+  on("dr-uncordon", () => { closeDlg(); cordonDialog("uncordon"); });
+  const chg = (id, fn) => { const e = $(id); if (e) e.onchange = fn; };
+  chg("o-force", (e) => { drain.opts.force = e.target.checked; drainPrepare(); });
+  chg("o-empty", (e) => { drain.opts.empty = e.target.checked; drainPrepare(); });
+  chg("o-timeout", (e) => { drain.opts.timeout = Math.max(1, Math.min(1800, parseInt(e.target.value, 10) || 300)); drainPrepare(); });
+  if (p === "preparing") dlg().setAttribute("aria-busy", "true"); else dlg().removeAttribute("aria-busy");
+  const k = keep && $(keep);
+  if (k && !k.disabled) k.focus();
+  else if (p === "ready" || p === "blocked") { const c = $("dr-cancel"); if (c) c.focus(); }
+  else if (p === "executing") { const s = $("dr-stop"); if (s && !s.disabled) s.focus(); else dlg().focus(); }
+  else if (p === "done") $("dr-final").focus();
+  else if (p === "error") $("dr-err").focus();
+}
+async function runDrain() {
+  if (scenario() === "expired") { drain.phase = "error"; drain.error = "This review expired or is no longer valid. Review it again to confirm."; drainRender(); return; }
+  const plan = drain.plan, n = nodes.find((x) => x.name === plan.node);
+  drain.phase = "executing"; drain.cancel = false;
+  const r = drain.run = { state: {}, cordoned: false, done: 0, elapsed: 0, cancelling: false, hint: false };
+  const results = []; const key = (p) => p.ns + "/" + p.name;
+  drainRender(); say("Drain started. Cordoning the node.");
+  const clock = setInterval(() => { if (drain.phase !== "executing") return clearInterval(clock); r.elapsed++; const c = $("dr-clock"); if (c) c.textContent = "Time budget " + plan.options.timeout + " s · elapsed " + r.elapsed + " s"; }, 1000);
+  const ev = plan.pods.filter((x) => x.disp === "evict");
+  const finish = (st, cordoned) => {
+    clearInterval(clock);
+    ev.forEach((x) => { if (!results.find((q) => q.ns === x.ns && q.name === x.name)) results.push({ ns: x.ns, name: x.name, outcome: "notAttempted", attempts: 0 }); });
+    if (cordoned) { n.cordoned = true; render(); }
+    drain.summary = { state: st, cordoned: cordoned, results: results }; drain.phase = "done"; drainRender();
+    say(drainSummaryText(drain.summary));
+  };
+  await sleep(700);
+  if (!drain.active) return clearInterval(clock);
+  if (drain.cancel) return finish("cancelled", false);
+  r.cordoned = true; n.cordoned = true; render(); drainRender(); say("Node cordoned.");
+  for (const pod of ev) {
+    if (!drain.active) return clearInterval(clock);
+    if (drain.cancel) return finish("cancelled", true);
+    r.state[key(pod)] = { t: "Evicting…", c: "faint" }; drainRender();
+    await sleep(700);
+    if (scenario() === "forbidden" && pod.name === "shop-web-5f6b8-k2") {
+      results.push({ ns: pod.ns, name: pod.name, outcome: "failed", attempts: 1 }); return finish("aborted", true);
+    }
+    if (pod.pdb === "blocked") {
+      let attempt = 1; const wait = [1, 2, 4, 8, 16, 16]; const limit = scenario() === "timeout" ? 5 : 3;
+      for (;;) {
+        r.state[key(pod)] = { t: "Blocked by a PodDisruptionBudget — retry " + attempt + "", c: "warn" };
+        drainRender(); say("Pod " + pod.name + " is blocked by a PodDisruptionBudget. Retry " + attempt + ".");
+        for (let t = 0; t < 12 && !drain.cancel; t++) await sleep(100);
+        if (!drain.active) return clearInterval(clock);
+        if (drain.cancel) { results.push({ ns: pod.ns, name: pod.name, outcome: "blocked", attempts: attempt }); return finish("cancelled", true); }
+        if (attempt >= limit) break;
+        attempt++;
+      }
+      if (scenario() === "timeout") { results.push({ ns: pod.ns, name: pod.name, outcome: "blocked", attempts: attempt }); return finish("timedOut", true); }
+      results.push({ ns: pod.ns, name: pod.name, outcome: "evicted", attempts: attempt });
+      r.state[key(pod)] = { t: "Evicted", c: "ok" }; r.done++; drainRender(); say("Evicted " + pod.name + "."); continue;
+    }
+    results.push({ ns: pod.ns, name: pod.name, outcome: "evicted", attempts: 1 });
+    r.state[key(pod)] = { t: "Evicted", c: "ok" }; r.done++; drainRender(); say("Evicted " + pod.name + ".");
+  }
+  finish("completed", true);
+}
+
+/* ---------- wiring ---------- */
+$("nav-deploy").onclick = () => setView("deploy");
+$("nav-nodes").onclick = () => setView("nodes");
+function selectRow(tr) {
+  state.sel[state.view] = tr.dataset.name; render();
+  if (state.view === "deploy" && state.panelFor !== null) renderPanel(true);
+  const t = document.querySelector('tr[aria-selected="true"]'); if (t) t.focus();
+}
+$("tablewrap").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-name]"); if (tr) selectRow(tr); });
+$("tablewrap").addEventListener("keydown", (e) => {
+  const tr = e.target.closest("tr[data-name]"); if (!tr) return;
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectRow(tr); }
+  if (e.key === "ArrowDown" && tr.nextElementSibling) { e.preventDefault(); tr.nextElementSibling.focus(); }
+  if (e.key === "ArrowUp" && tr.previousElementSibling) { e.preventDefault(); tr.previousElementSibling.focus(); }
+});
+$("toolbar").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b || b.disabled) return;
+  if (b.id === "b-rollout") openPanel();
+  if (b.id === "b-cordon") cordonDialog("cordon");
+  if (b.id === "b-uncordon") cordonDialog("uncordon");
+  if (b.id === "b-drain") openDrain();
+});
+$("panel").addEventListener("click", (e) => { const b = e.target.closest("[data-undo]"); if (b) undoDialog(Number(b.dataset.undo)); });
+$("scenario").onchange = () => { render(); if (state.panelFor !== null) renderPanel(true); };
+$("theme").onclick = () => { const r = document.documentElement; const dark = r.dataset.theme ? r.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; r.dataset.theme = dark ? "light" : "dark"; };
+setView("deploy");
+</script>
+</body>
+</html>

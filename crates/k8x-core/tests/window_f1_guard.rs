@@ -23,7 +23,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Cluster-scoped commands: MUST contain `resolve_cluster(` (25 names).
+/// Cluster-scoped commands: MUST contain `resolve_cluster(` (31 names).
 const RESOLVED: &[&str] = &[
     "resource_list_pods",
     "resource_watch_pods",
@@ -53,6 +53,14 @@ const RESOLVED: &[&str] = &[
     "resource_node_usage_list",
     // CS-13 13-3 (IA-13-3-a): schema fetch, cluster-scoped.
     "resource_schema",
+    // CS-22 22-1 (IA-22-1-a): rollout read commands, cluster-scoped.
+    "workload_rollout_status",
+    "workload_rollout_history",
+    // CS-22 22-2 (IA-22-2-a): ops access probe, cluster-scoped.
+    "workload_ops_access",
+    // CS-22 22-3 (IA-22-3-a): node drain prepare/execute, cluster-scoped.
+    "node_drain_prepare",
+    "node_drain_execute",
 ];
 
 /// Commands that act by session/ticket/subscription id (owner-checked in the
@@ -79,6 +87,8 @@ const OWNER_ONLY: &[&str] = &[
     "config_get",
     "config_set",
     "config_reset",
+    // CS-22 22-3 (IA-22-3-a): cancel by drain id, owner-checked by window label.
+    "node_drain_cancel",
 ];
 
 const SPECIAL: &[&str] = &["cluster_connect", "cluster_disconnect"];
