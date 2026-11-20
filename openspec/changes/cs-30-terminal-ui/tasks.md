@@ -72,7 +72,7 @@ No `unwrap`/`expect`/`panic!`/panicking indexing in production paths (release is
 
 ## Definition of Done
 - [ ] All acceptance tests green (30-1 now; 30-2/30-3 after their red passes); `just check`, `just ui-check`, `just guard` green
-- [ ] `security-reviewer` APPROVE on the design (G1), on the 30-2 diff (blocking) and on the whole-change G2
+- [x] `security-reviewer` APPROVE on the design (G1), on the 30-2 diff (blocking) and on the whole-change G2 (APPROVE-WITH-NITS 2026-11-20, g2-review.md)
 - [ ] Spike result recorded; no new external deps/unsafe; `bindings.ts` diff = the two variants only
 - [ ] PR from template with AI disclosure; evidence per design §7 (deferred until the first demo, DECISIONS #32)
 

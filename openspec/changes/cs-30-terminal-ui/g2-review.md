@@ -31,3 +31,29 @@ L1/L2/L3 met. No spoofing path: marks without the exact 128-bit nonce are droppe
 Windows ConPTY mark pass-through behaviour (Q5 probe evidence only); cfg(unix) e2e tests run in ci.yml only.
 
 Gate: g2-cs30-2a DONE -> 30-2b unblocked on the G2 side (still waits maint cs30-q2).
+
+---
+
+# CS-30 whole-change G2 review (30-2b + 30-3, Zone B + C)
+
+- Date: 2026-11-20
+- Diff: `94c7d55..1485a33` (33 commits, 62 files); focus on what is new since 30-2a.
+- Reviewer: security-reviewer subagent (Sonnet), read-only; Opus gate decision.
+
+## Verdict: APPROVE-WITH-NITS
+
+0 BLOCKER / 0 HIGH / 0 MED. No Zone A file touched. `BASE_REF=94c7d55 just guard`: zone-guard lists only [B] files;
+test-integrity = 3 dependency-manifest findings (root/k8x-term/k8x-intent Cargo.toml) for the maintainer-approved
+Q2 `getrandom` dep. **Integrity-ack: granted by Opus** (Q2 approved 2026-11-20; Cargo.lock adds only one dependency
+edge to the existing getrandom 0.4.3, no new crate/version).
+
+Checked: OsRandom fails closed (static error, plain session); chips/links never auto-execute (click / Ctrl+click,
+`registry.dispatch` only, no PTY write); no innerHTML / window.open / URL sinks; D9 holds (no terminal data in logs
+or IPC beyond design); CLI bar reuses palette items, own-key alias lookup, in-memory history; both new commands
+`agentAllowed:false`; IA-30-3-a insert-only (tightens agent-forbidden lists); no unwrap/expect/panic/unsafe in prod.
+
+## Findings -> CS-H2 (non-blocking)
+
+9. LOW `ui/src/lib/terminal/linkify.ts:97-105` + `App.tsx:1203`: known-name gate uses the pod cache for any
+   `get <kind>` -> gate linkify on `intent.resource` = pods until other caches exist.
+10. NIT `TerminalView.tsx:~395`: `linkIntent` not cleared when later non-`get` output scrolls in (stale link UX, S5 accepted).
