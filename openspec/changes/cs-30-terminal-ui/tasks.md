@@ -4,7 +4,7 @@
 
 ## Before any code
 - [ ] G1: Opus answers Q1–Q10, edits docs in one commit; `security-reviewer` reviews the **design** (Zone B); then `design-review.md` (Opus only).
-- [ ] Maintainer approves `mockup.html` / `ui-ux.md` (batched design gate). 30-3 tests are written by the planner after that gate (as in CS-28). 30-1 has red tests now and may start right after G1.
+- [x] Maintainer approves `mockup.html` / `ui-ux.md` (batched design gate). APPROVED by maintainer 2026-11-20 ("ok duyệt mockup"). 30-3 tests are written by the planner after that gate (as in CS-28). 30-1 has red tests now and may start right after G1.
 
 ## 30-1 — Zone B, lane **rust**, ~90 min (pure core: parser + OSC scanner + detector)
 Allowed:
