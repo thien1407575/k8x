@@ -42,10 +42,27 @@ UI: `ui/src/lib/terminal/ipc.detected.test.ts` — 7 tests, **expected red 3** (
 
 ## 30-3 — Zone C, lane **ui**, ~3 passes (spike → chip + linkify → CLI bar + aliases)
 Allowed: `ui/src/lib/terminal/detect.ts`, `ui/src/lib/terminal/linkify.ts`, `ui/src/lib/commands/aliases.ts` (new), `ui/src/components/terminal/ChipDecoration.tsx` (new), `ui/src/components/terminal/TerminalView.tsx`, `ui/src/components/shell/CliBar.tsx` (new), `ui/src/App.tsx` (wiring only), the command-registry file(s) named in the approved `ui-ux.md` (`workbench.openCliBar`, `terminal.focusLastChip`, both `agentAllowed:false`), the palette `:`-resolution call site only if Q7 = yes, new `*.test.ts(x)` by the implementer, `openspec/changes/cs-30-terminal-ui/evidence/*`. Not allowed: `bindings.ts`, `package.json`, `pnpm-lock.yaml` (such a change belongs to the rust lane).
-Tests: written by the planner after the ui-ux gate: `detect.test.ts`, `linkify.test.ts`, `aliases.test.ts`, `CliBar.test.tsx`, `TerminalView.chip.test.tsx` (see `ui-ux.md` §8).
+Command-registry files named (the approved `ui-ux.md` names none): `ui/src/lib/commands/registry.ts` (ids, descriptors, `COMMAND_ID_PATTERN`, `CommandCategory` if needed) and `ui/src/lib/commands/keybindings.ts` (the two bindings). New ids go **before** `workbench.toggleSideBar` (existing tests pin `newWindow` last and `toggleSideBar` second-to-last — do not edit them).
+Tests (READ-ONLY, written by the planner, commit `test(cs-30): 30-3 red acceptance tests [red]`): `ui/src/lib/terminal/detect.test.ts`, `ui/src/lib/terminal/linkify.test.ts`, `ui/src/lib/commands/aliases.test.ts`, `ui/src/lib/commands/registry.cliBar.test.ts` (extra: the two commands + bindings, Q6/Q18/Q19), `ui/src/components/shell/CliBar.test.tsx`, `ui/src/components/terminal/TerminalView.chip.test.tsx` (see `ui-ux.md` §8).
+Frozen stubs committed with the tests (bodies are placeholders — replace them): `detect.ts` (`chipFor` has a 4th `id` parameter, Q20), `linkify.ts`, `aliases.ts` (`K9S_ALIASES = {}`), `CliBar.tsx` (`CliBarProps`, `CLI_HISTORY_MAX`, `resetCliHistory`), and four **type-only** optional props on `TerminalViewProps` (`onNavigate`, `onOpenObject`, `knownNames`, `pinnedNamespace`). `ChipDecoration.tsx` has no stub (no test imports it).
+Implementer constraints that the tests rely on:
+- The existing `TerminalView.test.tsx` fake xterm has **no** `buffer`, `registerMarker`, `registerDecoration` or `registerLinkProvider`. Feature-detect them, or register lazily on the first `detected` event, so the existing tests stay green and untouched.
+- Chips are found by role `button` + name `Open in …: <intent.label>`; the visible text is `chip.label`. Do not render `intent.label` as HTML; strip control characters.
+- `registerMarker(-1)` is required (both the decoration path and a spike-fallback overlay need it); `registerDecoration` / `anchor` / `onRender` are NOT pinned (design §8 fallback).
+- New test ids introduced by the tests: `clibar-hint` (the `aria-live="polite"` hint element). `CliBar` has `role="dialog"` named `Command bar` and an input labelled `Command`.
+Red status (30-3), run in the planner pass (`pnpm -C ui exec vitest run`, tsc and eslint green): **80 tests, 71 red, 9 pass on the stubs; whole suite 2145 = 2065 existing (all pass) + 80 new, failures = exactly the 71.**
+| File | tests | red | pass on the stubs (regression pins — keep them) |
+|---|---|---|---|
+| `detect.test.ts` | 15 | 15 | — |
+| `linkify.test.ts` | 12 | 12 | — |
+| `aliases.test.ts` | 8 | 5 | table keys/values lowercase, reserved heads not shadowed, idempotent (vacuous on the empty table; they bind once it is filled) |
+| `registry.cliBar.test.ts` | 12 | 10 | `Shift+;` → `:` chord; "`focusLastChip` does not take an owned chord" (vacuous until the binding exists; still guards `mod+shift+o`) |
+| `CliBar.test.tsx` | 18 | 18 | — |
+| `TerminalView.chip.test.tsx` | 15 | 11 | no chip for `notApplied`; output bytes unchanged around `Detected`; no links without a cache; no links for Secrets |
+NOT covered by tests (deliberately, record in the PR): how `terminal.focusLastChip` reaches the view and Esc-returns-focus (Q23); `App.tsx` wiring of `:` / `onNavigate` / `onOpenObject` / `knownNames`; palette `:` alias parity (Q7, Q25); WebView2 decoration behaviour (spike S1–S4, Pass 1).
 Pass 1 = decoration spike (design §8 S1–S5; result in `evidence/spike-decorations.md`; FAIL → stop, report which criterion; the fallback needs the maintainer). Pass 2 = chip + linkify. Pass 3 = CLI bar + aliases.
 Check: `just ui-check` · `just guard`. Hot files (`App.tsx`, command registry): do not run in parallel with other changes touching them.
-- [ ] Not started (waits for 30-2 for the wire types and for the ui-ux gate).
+- [ ] Red tests + frozen stubs committed (this pass; 71 red). Implement until green: Pass 1 spike → Pass 2 chip + linkify → Pass 3 CLI bar + aliases.
 
 ## Optional follow-up (NOT part of CS-30, Zone A — Opus writes, Fable reviews)
 - `cs-30-za-settings`: `terminal.shellIntegration: auto|off`, `terminal.detect.clis`, `terminal.linkify` in the `k8x-config` schema (Zone A) + the read in `k8x-term`. CS-30 hard-codes the #17 defaults until then.
@@ -90,6 +107,16 @@ Each with a recommended answer; Opus rules at G1.
 - **Q15:** accepted (`exitCode` per-field rename; adapter normalizes missing to `null`).
 - **Q16:** accepted as pinned; emit each mark literally (no printf helper).
 - **Q17:** accepted. (a) checked by `security-reviewer` at the blocking 30-2 review; (c) nonce alphabet = hex or base32 only.
+
+### 30-3 red pass — contradictions and gaps found by the planner (Opus rules; `design.md` / `ui-ux.md` untouched)
+- **Q18 — Q6's recommended chord is taken.** `Ctrl+Shift+O` is `workbench.switchNamespace` (`keybindings.ts`, `when: !terminalFocus`), and the existing `registry.terminal.test.ts` pins it as `null` while a terminal has focus; `keybindings.test.ts` also forbids two global bindings with one chord. So `terminal.focusLastChip` cannot use it. Recommend `mod+shift+h` (`when: "terminalFocus"`, no `alt`; free in the table; no GTK/IBus clash, unlike `Ctrl+Shift+U`). Tests pin constraints only (`mod+shift+<letter>`, not `o`, unique, resolves only under `terminalFocus`), so any free letter passes. `ui-ux.md` §5 and `ui-shell.md` §6 need the chord updated (Opus, docs).
+- **Q19 — id domain, ordering, category.** `COMMAND_ID_PATTERN` allows only `workbench|view|resource|table`; `terminal.focusLastChip` needs `terminal` added (the existing `registry.test.ts` only asserts every id matches, so widening is safe). `CommandCategory` has no `Terminal`; either reuse `Workbench` (recommended; no category pin in the tests) or add one. New ids must precede `workbench.toggleSideBar` (existing ordering tests).
+- **Q20 — `chipFor` has no event id.** Design §4 `chipFor(intent, pin, pinnedNamespace)` returns `TerminalChip { id }` but receives no id. The stub and tests use a 4th parameter `id: number` (additive). `design.md` §4 needs the doc sync.
+- **Q21 — unspecified namespace without a pin.** `get pods` with no `-n`, no `-A`, and `pinnedNamespace === null` (the terminal was opened on the context's own namespace): the right target is unknown to the UI. Tests pin only "does not throw, still a list chip". Recommend `"default"` (kubectl's own fallback) over `null`, because `null` means all namespaces and would show other namespaces; Opus rules, tests unchanged either way. For linkify the same case yields no links (no key can be built) — also unpinned.
+- **Q22 — chip wording for non-pod lists.** `ui-ux.md` §4 lists only `Workloads | Inspector | Logs`. Tests pin `Open in Workloads` for a `pods` list, `Open in Inspector` for objects/exec, `Open in Logs`, and only `/^Open in \S/` for other kinds (nodes, deployments, …). Opus ratifies the copy (suggest `Open in Resources` for non-pod lists).
+- **Q23 — how `terminal.focusLastChip` reaches the view.** `TerminalView` has no handle the App can call. Not frozen in a READ-ONLY test; the implementer proposes (suggest an additive `focusChipToken?: number` prop, bumped by the command handler; Esc on the focused chip calls `term.focus()`) and Opus approves before coding. Add a test then.
+- **Q24 — CliBar props and history placement.** Frozen in the stub: `CliBarProps = { kinds: KindsState; isEnabled; dispatch(PaletteRequest); onClose }` (same `KindsState`/`PaletteRequest` as the palette; the caller dispatches with source `palette`; no `registry` import in the bar). History is **module-level** (survives re-opens; `CLI_HISTORY_MAX = 20`; `resetCliHistory()` clears it; only successfully dispatched entries are recalled). Focus is captured at mount and restored on unmount if the node is still in the document. Args shapes come from `paletteItems` (parity test), so a drift in the palette breaks the bar's test on purpose (C8).
+- **Q25 — palette `:` alias parity (Q7).** Q7 is still a recommendation, so no `palette.alias.test.ts` was written (existing palette tests stay untouched). If Q7 = yes, the implementer wires `expandAlias` at the `:` call site and the planner adds the parity test.
 
 ## 30-2b — Opus manual verification (2026-11-20)
 Pipeline rc=5 was a queue-row defect only (base `-`, verifier "NO-COMMITS"), not a code failure. Opus verified
