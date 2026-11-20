@@ -12,6 +12,7 @@
 //! `debug`. Window reload/destroy ⇒ `stop_window_terminals`.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use k8x_core::K8xError;
@@ -19,6 +20,8 @@ use k8x_kube::kubeconfig::overlay::{
     OverlayDirEnv, OverlayStore, default_kubeconfig_path, secure_overlay_base, sweep_dead_instances,
     validate_overlay_context_name, validate_overlay_namespace,
 };
+use k8x_term::integration::dir::{ScriptStore, sweep_dead_script_instances};
+use k8x_term::integration::nonce::OsRandom;
 use k8x_term::session::{
     EventSink, Kubeconfig, OpenSpec, SessionEvent, SessionManager, TERMINAL_MAX_WRITE_BYTES,
     TERMINAL_SESSIONS_PER_WINDOW_CAP,
@@ -127,17 +130,23 @@ pub async fn terminal_open(
     };
 
     // Blocking work off the async runtime: read the user's merged kubeconfig,
-    // then spawn the shell (design §3.3). Errors never carry file content.
+    // then spawn the shell (design §3.3). CS-30: the fail-closed detection
+    // entry draws a nonce from the OS source; on RNG failure (or any other
+    // integration refusal) the session opens plain — no chips, no error.
+    // Errors never carry file content.
     let manager = Arc::clone(&runtime.manager);
     let opened = tauri::async_runtime::spawn_blocking(move || -> Result<_, IpcError> {
         let kc = read_user_kubeconfig()?;
-        manager.open(&kc, spec, sink).map_err(IpcError::from)
+        manager
+            .open_with_detection(&kc, spec, &mut OsRandom, sink)
+            .map_err(IpcError::from)
     })
     .await;
     let opened = match opened {
         Ok(result) => result?,
         Err(_) => return Err(task_failed()),
     };
+    let (opened, detection) = opened;
     let session_id = opened.session_id.clone();
 
     // Record ownership; re-check the cap (two opens may have raced). Insert
@@ -179,6 +188,7 @@ pub async fn terminal_open(
         session_id = %session_id,
         window = %window_label,
         live = runtime.manager.len(),
+        detection = ?detection,
         "terminal session opened"
     );
     if let Some(path) = runtime.manager.overlay_path(&session_id) {
@@ -390,10 +400,33 @@ fn init_runtime() -> Result<TerminalRuntime, IpcError> {
     );
     let store = OverlayStore::open(&base).map_err(IpcError::from)?;
     tracing::debug!(path = %store.instance_dir().display(), "terminal overlay store opened");
+    // CS-30 (Q14): the private script store is best-effort — any failure here
+    // degrades to plain terminals (no integration, no chips), never an error.
+    let manager = match init_script_store(&base) {
+        Some(scripts) => SessionManager::with_scripts(store, scripts),
+        None => SessionManager::new(store),
+    };
     Ok(TerminalRuntime {
-        manager: Arc::new(SessionManager::new(store)),
+        manager: Arc::new(manager),
         sessions: Mutex::new(HashMap::new()),
     })
+}
+
+/// Sweep dead script instances once, then open this process's script store
+/// under the verified overlay base (`<base>/scripts`). `None` on any failure
+/// (fail closed: terminals still open, without shell integration). Paths only
+/// at `debug`; never the nonce, never script content.
+fn init_script_store(base: &Path) -> Option<ScriptStore> {
+    let base = base.join("scripts");
+    let report = sweep_dead_script_instances(&base).ok()?;
+    tracing::debug!(
+        removed_dirs = report.removed_dirs,
+        skipped_live = report.skipped_live,
+        "terminal script sweep"
+    );
+    let store = ScriptStore::open(&base).ok()?;
+    tracing::debug!(path = %store.instance_dir().display(), "terminal script store opened");
+    Some(store)
 }
 
 /// Read the user's merged kubeconfig (`KUBECONFIG` or the default location,
