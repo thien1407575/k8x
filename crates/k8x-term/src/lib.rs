@@ -10,7 +10,10 @@
 //! Security: terminal output and overlay content are never logged; the
 //! webview never chooses the program, argv, env, cluster or kubeconfig path.
 
+pub mod detector;
+pub mod integration;
 pub mod kubeconfig_load;
+pub mod osc;
 pub mod pin;
 pub mod pod_exec;
 pub mod session;

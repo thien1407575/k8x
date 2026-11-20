@@ -18,7 +18,8 @@ use tauri::Manager as _;
 use crate::state::AppState;
 
 /// Stop every session owned by `window_label` across ALL registries (watch,
-/// log, terminal, pod exec, port forward, manifest ticket, mutation confirm).
+/// log, terminal, pod exec, port forward, manifest ticket, mutation confirm,
+/// drain).
 /// NOT pending connects: a rebind must not cancel the window's in-flight
 /// connect (only close/reload does, via `stop_window_connects_locked` first).
 /// Idempotent; safe for an unknown label.
@@ -35,6 +36,9 @@ pub async fn stop_window_sessions(app: &tauri::AppHandle, label: &str) {
     crate::port_forward::stop_window_port_forwards(app, label).await;
     crate::manifest::stop_window_manifest_tickets(app, label).await;
     crate::mutation::stop_window_mutation_confirms(app, label).await;
+    // CS-22-3 (D-22-3-a): the CS-12 hook site moved here in CS-23-2b; the
+    // guard pins lib.rs to delegate, so the drain hook lives next to it.
+    crate::workload::stop_window_drains(app, label).await;
 }
 
 /// Stop every session of `cluster` (all windows) — the single cluster
@@ -50,6 +54,7 @@ pub async fn stop_cluster_sessions(state: &AppState, cluster: &str) {
     crate::port_forward::stop_cluster_port_forwards(state, cluster).await;
     crate::manifest::stop_cluster_manifest_tickets(state, cluster).await;
     crate::mutation::stop_cluster_mutation_confirms(state, cluster).await;
+    crate::workload::stop_cluster_drains(state, cluster).await;
 }
 
 /// Remove the connection and stop the cluster's sessions. Runs under the

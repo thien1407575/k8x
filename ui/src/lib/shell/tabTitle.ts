@@ -1,0 +1,78 @@
+/**
+ * CS-26 two-line tab title model (openspec/changes/cs-26-kind-colors/design.md
+ * section "Frozen interfaces", R-26-1/R-26-2). Pure: no React, no IPC. Frozen by
+ * `tabTitle.test.ts`. `activityTitle` (the single-line title used for `title`
+ * and aria-labels) is NOT changed.
+ *
+ * Small line = kind short name (R-26-2); main line = object name / namespace /
+ * pod name for logs / tool label (OQ-26-4); colour = the sidebar group of the
+ * kind, neutral for tool tabs (R-26-1).
+ */
+import { ALL_NAMESPACES, type Activity } from "./activity";
+import { kindMetaOfGvr, toolKindMeta } from "../nav/kindMeta";
+
+export type TabTitleParts = {
+  /** Small upper line: short kind (`deploy`, `svc`, `logs`, `term`, `app`). */
+  kindShort: string;
+  /** Main line: the resource name, or namespace for list tabs; full text, CSS truncates. */
+  name: string;
+  /** CSS custom property of the group colour (`--color-group-<id>`, or
+   *  `--color-group-neutral` for tool tabs). A logs tab of a pod uses the
+   *  `workloads` group colour (R-26-1). */
+  colorVar: string;
+};
+
+/** The gvr of the pods view (`workloads` kind, `pod/<name>` inspector/logs targets). */
+const PODS_GVR = "v1/pods";
+const POD_PREFIX = "pod/";
+const OBJ_PREFIX = "obj/";
+
+function namespaceName(namespace: string): string {
+  return namespace === ALL_NAMESPACES ? "all namespaces" : namespace;
+}
+
+export function tabTitleParts(activity: Activity): TabTitleParts {
+  switch (activity.kind) {
+    case "workloads": {
+      const meta = kindMetaOfGvr(PODS_GVR);
+      return { kindShort: meta.short, name: namespaceName(activity.namespace), colorVar: meta.colorVar };
+    }
+    case "resources": {
+      const meta = kindMetaOfGvr(activity.target);
+      // Unparseable target -> neutral meta with an empty short; stay readable.
+      const kindShort = meta.short === "" ? "app" : meta.short;
+      return { kindShort, name: namespaceName(activity.namespace), colorVar: meta.colorVar };
+    }
+    case "inspector": {
+      if (activity.target.startsWith(POD_PREFIX)) {
+        const meta = kindMetaOfGvr(PODS_GVR);
+        return { kindShort: meta.short, name: activity.target.slice(POD_PREFIX.length), colorVar: meta.colorVar };
+      }
+      if (activity.target.startsWith(OBJ_PREFIX)) {
+        // `obj/<gvr>@<name>` — object names may contain `:` but never `@`.
+        const at = activity.target.indexOf("@");
+        if (at > OBJ_PREFIX.length) {
+          const meta = kindMetaOfGvr(activity.target.slice(OBJ_PREFIX.length, at));
+          const kindShort = meta.short === "" ? "app" : meta.short;
+          return { kindShort, name: activity.target.slice(at + 1), colorVar: meta.colorVar };
+        }
+      }
+      const meta = toolKindMeta(activity.kind);
+      return { kindShort: meta.short, name: activity.target === "" ? meta.label : activity.target, colorVar: meta.colorVar };
+    }
+    case "logs": {
+      if (activity.target.startsWith(POD_PREFIX)) {
+        // A logs tab of a pod carries the workloads group colour (R-26-1).
+        const meta = kindMetaOfGvr(PODS_GVR);
+        return { kindShort: "logs", name: activity.target.slice(POD_PREFIX.length), colorVar: meta.colorVar };
+      }
+      const meta = toolKindMeta(activity.kind);
+      return { kindShort: meta.short, name: activity.target === "" ? meta.label : activity.target, colorVar: meta.colorVar };
+    }
+    default: {
+      // Tool tabs: `term` for terminal, `app` for the rest; neutral colour.
+      const meta = toolKindMeta(activity.kind);
+      return { kindShort: meta.short, name: activity.target === "" ? meta.label : activity.target, colorVar: meta.colorVar };
+    }
+  }
+}

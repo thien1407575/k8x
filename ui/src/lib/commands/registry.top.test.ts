@@ -8,8 +8,8 @@
  * (design-review Q5).
  *
  * Placement: both ids go right AFTER `view.showResource`, so the existing tail
- * pins stay valid (`workbench.openSettings` third-from-last,
- * `workbench.toggleSideBar` second-to-last, `workbench.newWindow` last).
+ * pins stay valid (`workbench.openSettings`, `workbench.toggleSideBar`,
+ * `workbench.newWindow` — the 3 ids immediately before the 4 CS-22 workload ids; IA-22-merge-a).
  * NOTE (tasks.md, IA-29-b): two pre-existing tests pin the exact ordered list
  * of `agentAllowed: false` commands and must be extended by these two ids —
  * `registry.test.ts` ("only switchContext and toggleTerminal…") and
@@ -32,7 +32,11 @@ describe("view.topNodes / view.topPods (CS-29a)", () => {
     const at = ids.indexOf("view.showResource");
     expect(ids[at + 1]).toBe("view.topNodes");
     expect(ids[at + 2]).toBe("view.topPods");
-    expect(ids.slice(-3)).toEqual(["workbench.openSettings", "workbench.toggleSideBar", "workbench.newWindow"]);
+    // evolved by merge cs-22 (IA-22-merge-a): the 4 CS-22 workload ids (design D12) are appended after the
+    // workbench trio, so the trio is pinned immediately before that block (was the last 3 ids). The CS-22 block
+    // itself is pinned as the last 4 by registry.workload.test.ts / newWindow.test.ts.
+    // evolved by merge cs-26 (IA-26-merge-b): workbench.newTerminal (CS-26-5) is appended after the CS-22 block.
+    expect(ids.slice(-8, -5)).toEqual(["workbench.openSettings", "workbench.toggleSideBar", "workbench.newWindow"]);
     expect(COMMANDS.map((c) => c.id as string)).toEqual([...ids]);
   });
 

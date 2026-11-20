@@ -50,6 +50,11 @@ describe("catalog (frozen shape)", () => {
       "resource.delete",
       "resource.scale",
       "resource.restart",
+      // evolved by cs-22 (planner edit, IA-22-4-a): rollout undo / cordon / uncordon / drain mutate the cluster
+      "resource.rolloutUndo",
+      "resource.cordon",
+      "resource.uncordon",
+      "resource.drain",
     ]);
   });
 
@@ -197,8 +202,15 @@ describe("catalog (frozen shape)", () => {
       "resource.delete", // evolved by cs-12 (planner edit): mutations are never agent-reachable
       "resource.scale",
       "resource.restart",
+      "workbench.openCliBar", // evolved by cs-30 (30-3, IA-30-3-a insert-only ack): CLI bar is user-only
+      "terminal.focusLastChip", // evolved by cs-30 (30-3, IA-30-3-a insert-only ack): chip focus is user-only
       "workbench.openSettings", // evolved by cs-07 (planner edit, design D9): settings stay user-only
       "workbench.newWindow", // evolved by cs-23 (23-4f): opening windows is user-only (DECISIONS #34)
+      "resource.rolloutUndo", // evolved by cs-22 (planner edit, IA-22-4-b): workload ops are never agent-reachable (D12)
+      "resource.cordon",
+      "resource.uncordon",
+      "resource.drain",
+      "workbench.newTerminal", // evolved by cs-26 (IA-26-5-a): spawns a local shell, never agent-reachable (DECISIONS #34/#35)
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });
@@ -207,7 +219,9 @@ describe("catalog (frozen shape)", () => {
   // Ctrl+, (ui-shell §6.3 `settings.open`); not mutating; agent-forbidden; appended last.
   it("workbench.openSettings: Workbench, no args, not mutating, agent-forbidden, Ctrl+, (CS-07)", () => {
     // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id) is now appended last; openSettings is the 27th (second to last).
-    expect(COMMAND_IDS[COMMAND_IDS.length - 3]).toBe("workbench.openSettings");
+    // evolved by cs-22 (planner edit, IA-22-4-c): the 4 workload commands (D12) are appended after newWindow — openSettings is now 7th from last.
+    // evolved by merge cs-26 (IA-26-merge-b): workbench.newTerminal (CS-26-5) appended last — openSettings is now 8th from last.
+    expect(COMMAND_IDS[COMMAND_IDS.length - 8]).toBe("workbench.openSettings");
     const d = COMMANDS.find((c) => c.id === ("workbench.openSettings" as string as CommandId));
     expect(d).toEqual({
       id: "workbench.openSettings",

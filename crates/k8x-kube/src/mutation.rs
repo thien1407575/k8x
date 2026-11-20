@@ -90,6 +90,8 @@ pub const MAX_MUTATION_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SSAR_RESPONSE_BYTES: usize = 64 * 1024;
 /// Highest replica count accepted by `scale` (fat-finger guard — design Q4).
 pub const MAX_SCALE_REPLICAS: u32 = 1000;
+/// CS-22 D3 / T5: serialized cap on one undo revision's pod template.
+pub const MAX_UNDO_TEMPLATE_BYTES: usize = 256 * 1024;
 /// `fieldManager` of every k8x PATCH (same as CS-09).
 pub const FIELD_MANAGER: &str = "k8x";
 /// Pod-template annotation written by rollout restart (kubectl-compatible).
@@ -138,6 +140,19 @@ pub enum MutationAction {
         replicas: u32,
     },
     Restart,
+    /// CS-22: roll a Deployment / StatefulSet / DaemonSet back to a recorded
+    /// revision (`revision >= 1`). JSON-patch `replace /spec/template`.
+    Undo {
+        /// CS-05: specta forbids BigInt-family types (u64); the override only
+        /// changes the TS type to `number` — the JSON wire value is unchanged
+        /// (`{"type":"undo","revision":N}`). Rust logic keeps `u64`.
+        #[specta(type = u32)]
+        revision: u64,
+    },
+    /// CS-22: `spec.unschedulable = true` on a `v1` node (cluster-scoped).
+    Cordon,
+    /// CS-22: `spec.unschedulable = false` on a `v1` node.
+    Uncordon,
 }
 
 /// Action without parameters (access matrix, `supports`).
@@ -147,6 +162,10 @@ pub enum MutationKind {
     Delete,
     Scale,
     Restart,
+    /// CS-22 (`Undo`).
+    Undo,
+    /// CS-22 (`Cordon` and `Uncordon`).
+    Cordon,
 }
 
 impl MutationAction {
@@ -156,6 +175,8 @@ impl MutationAction {
             MutationAction::Delete | MutationAction::ForceDelete => MutationKind::Delete,
             MutationAction::Scale { .. } => MutationKind::Scale,
             MutationAction::Restart => MutationKind::Restart,
+            MutationAction::Undo { .. } => MutationKind::Undo,
+            MutationAction::Cordon | MutationAction::Uncordon => MutationKind::Cordon,
         }
     }
 }
@@ -195,12 +216,14 @@ pub struct MutationPrepareRequest {
 
 impl MutationPrepareRequest {
     /// `clusterId` non-blank ≤ [`MAX_CLUSTER_ID_CHARS`] chars → `target.validate()`
-    /// → `target.namespace` is `Some` (cluster-scoped objects are refused for
-    /// every action) → `supports(target, action.kind())` → scale `replicas`
-    /// ≤ [`MAX_SCALE_REPLICAS`]; `ForceDelete` additionally requires
-    /// [`supports_force_delete`] (else `IpcValidation` naming `action`).
+    /// → namespace rule: cordon / uncordon (CS-22) on a `v1/nodes` target must
+    /// have NO namespace (error names `namespace`); every other action requires
+    /// `target.namespace` to be `Some` (cluster-scoped objects are refused) →
+    /// `supports(target, action.kind())` → scale `replicas` ≤ [`MAX_SCALE_REPLICAS`]
+    /// → undo `revision >= 1` (CS-22, names `revision`). `ForceDelete` additionally
+    /// requires [`supports_force_delete`] (else `IpcValidation` naming `action`).
     /// `IpcValidation` naming the field
-    /// (`clusterId` | target field | `namespace` | `action` | `replicas`).
+    /// (`clusterId` | target field | `namespace` | `action` | `replicas` | `revision`).
     ///
     /// # Errors
     /// [`K8xError::IpcValidation`] on the first invalid field.
@@ -216,7 +239,18 @@ impl MutationPrepareRequest {
             )));
         }
         self.target.validate()?;
-        if self.target.namespace.is_none() {
+        let cordon_family = matches!(self.action, MutationAction::Cordon | MutationAction::Uncordon);
+        if cordon_family {
+            // D2: nodes are cluster-scoped; a cordon target must not carry a
+            // namespace. Only a node-shaped GVR reaches this refusal — any other
+            // resource falls through to the `supports` check (names `action`).
+            if self.target.namespace.is_some() && is_node_gvr(&self.target) {
+                return Err(K8xError::IpcValidation(
+                    "`namespace` must be absent for cordon/uncordon — nodes are cluster-scoped (v1/nodes)"
+                        .to_owned(),
+                ));
+            }
+        } else if self.target.namespace.is_none() {
             return Err(namespace_required());
         }
         if !supports(&self.target, self.action.kind()) {
@@ -238,6 +272,13 @@ impl MutationPrepareRequest {
             return Err(K8xError::IpcValidation(format!(
                 "`replicas` is too large (max {MAX_SCALE_REPLICAS}) — pick a smaller replica count"
             )));
+        }
+        if let MutationAction::Undo { revision } = self.action
+            && revision == 0
+        {
+            return Err(K8xError::IpcValidation(
+                "`revision` must be at least 1 — pick a revision from the rollout history".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -311,9 +352,15 @@ impl Default for MutationLimits {
 
 /// Is `kind` offered for `target`? Delete: any namespaced target. Scale:
 /// [`SCALABLE`] and namespaced. Restart: [`RESTARTABLE`] and namespaced.
-/// Cluster-scoped targets (`namespace: None`) support nothing.
+/// Undo (CS-22): namespaced and listed in [`crate::rollout::ROLLOUT_KINDS`].
+/// Cordon (CS-22, covers `Uncordon`): exactly core `v1/nodes` with no
+/// namespace — the ONLY cluster-scoped relaxation (design D2). Every other
+/// cluster-scoped target (`namespace: None`) supports nothing.
 #[must_use]
 pub fn supports(target: &ResourceRef, kind: MutationKind) -> bool {
+    if matches!(kind, MutationKind::Cordon) {
+        return is_node(target);
+    }
     if target.namespace.is_none() {
         return false;
     }
@@ -325,7 +372,22 @@ pub fn supports(target: &ResourceRef, kind: MutationKind) -> bool {
         MutationKind::Delete => true,
         MutationKind::Scale => listed(&SCALABLE),
         MutationKind::Restart => listed(&RESTARTABLE),
+        MutationKind::Undo => listed(&crate::rollout::ROLLOUT_KINDS),
+        MutationKind::Cordon => false,
     }
+}
+
+/// Is `target` exactly core `v1/nodes` (group/version/resource only, namespace
+/// not considered)? Used by `validate` to name `namespace` when a cordon target
+/// wrongly carries one.
+fn is_node_gvr(target: &ResourceRef) -> bool {
+    target.group.is_empty() && target.version == "v1" && target.resource == "nodes"
+}
+
+/// Is `target` the cluster-scoped core `v1/nodes` (no namespace)? The only
+/// cluster-scoped target CS-22 relaxes, and only for cordon / uncordon (D2).
+fn is_node(target: &ResourceRef) -> bool {
+    target.namespace.is_none() && is_node_gvr(target)
 }
 
 /// Is force delete (`gracePeriodSeconds: 0`) offered for `target`? Only
@@ -537,6 +599,139 @@ pub async fn mutation_access(
         }))
 }
 
+/// CS-22: access matrix of the workload / node operations (separate from
+/// [`MutationAccess`], which is frozen by CS-12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OpsAccess {
+    /// `patch <resource>` (deploy / sts / ds) — rollout undo.
+    pub undo: Access,
+    /// `patch nodes` — cordon / uncordon.
+    pub cordon: Access,
+    /// `patch nodes` + `list pods` + `create pods/eviction` — drain.
+    pub drain: Access,
+}
+
+/// CS-22 access matrix of the workload / node operations (design §3.3),
+/// separate from [`MutationAccess`] (frozen by CS-12). Rollout target ⇒ `undo`
+/// = SSAR `patch <resource>` (group/namespace/name exact), cordon/drain
+/// `NotApplicable`. Node (`v1/nodes`, no namespace) ⇒ `cordon` = SSAR
+/// `patch nodes` (name exact); `drain` = AND of `patch nodes`, `list pods` and
+/// `create pods/eviction` (all-namespaces: no namespace/group attribute) — any
+/// `Denied` ⇒ `Denied`, all `Allowed` ⇒ `Allowed`, else `Unknown`. Anything
+/// else ⇒ all `NotApplicable`, zero requests. Same rules as CS-12 D2: capped
+/// 64 KiB reads, fail-open `Unknown`, the WHOLE check bounded by `timeout`.
+///
+/// # Errors
+/// Only [`K8xError::IpcValidation`] (invalid target) — zero requests. Review
+/// failures are [`Access::Unknown`], never an `Err`.
+pub async fn ops_access(
+    conn: &ClusterConnection,
+    target: &ResourceRef,
+    timeout: Duration,
+) -> Result<OpsAccess, K8xError> {
+    // Pure validation first: zero requests on any failure.
+    target.validate()?;
+    let node = is_node(target);
+    let undo_applicable = supports(target, MutationKind::Undo);
+    if !node && !undo_applicable {
+        return Ok(OpsAccess {
+            undo: Access::NotApplicable,
+            cordon: Access::NotApplicable,
+            drain: Access::NotApplicable,
+        });
+    }
+    let run = async {
+        if undo_applicable {
+            let undo = access_of(ssar_allowed(conn.client(), target, "patch", None).await);
+            return OpsAccess {
+                undo,
+                cordon: Access::NotApplicable,
+                drain: Access::NotApplicable,
+            };
+        }
+        // Node: the `patch nodes` review is shared by cordon and drain (3 SSARs
+        // total). `list pods` / `create pods/eviction` are all-namespaces: no
+        // namespace, group or name attribute.
+        let patch_nodes = ssar_review(
+            conn.client(),
+            node_attrs("patch", "nodes", None, Some(&target.name)),
+        )
+        .await;
+        let list_pods = ssar_review(conn.client(), node_attrs("list", "pods", None, None)).await;
+        let evict = ssar_review(
+            conn.client(),
+            node_attrs("create", "pods", Some("eviction"), None),
+        )
+        .await;
+        OpsAccess {
+            undo: Access::NotApplicable,
+            cordon: access_of(patch_nodes),
+            drain: drain_access([patch_nodes, list_pods, evict]),
+        }
+    };
+    // The WHOLE check is bounded by `timeout`; on timeout every applicable
+    // review is Unknown (fail-open for display — D2).
+    Ok(tokio::time::timeout(timeout, run).await.unwrap_or(OpsAccess {
+        undo: if undo_applicable {
+            Access::Unknown
+        } else {
+            Access::NotApplicable
+        },
+        cordon: if node {
+            Access::Unknown
+        } else {
+            Access::NotApplicable
+        },
+        drain: if node {
+            Access::Unknown
+        } else {
+            Access::NotApplicable
+        },
+    }))
+}
+
+/// Map one SSAR outcome to an [`Access`] (fail-open `Unknown`).
+fn access_of(review: Option<bool>) -> Access {
+    match review {
+        Some(true) => Access::Allowed,
+        Some(false) => Access::Denied,
+        None => Access::Unknown,
+    }
+}
+
+/// AND of the three drain reviews: any `Denied` ⇒ `Denied`, all `Allowed` ⇒
+/// `Allowed`, else `Unknown` (design §3.3).
+fn drain_access(reviews: [Option<bool>; 3]) -> Access {
+    if reviews.contains(&Some(false)) {
+        Access::Denied
+    } else if reviews.iter().all(|r| *r == Some(true)) {
+        Access::Allowed
+    } else {
+        Access::Unknown
+    }
+}
+
+/// `resourceAttributes` of a cluster-scoped node review: no namespace / group
+/// (core); `name` only when the review is object-specific (`patch nodes`).
+fn node_attrs(
+    verb: &str,
+    resource: &str,
+    subresource: Option<&str>,
+    name: Option<&str>,
+) -> serde_json::Map<String, Value> {
+    let mut attrs = serde_json::Map::new();
+    attrs.insert("verb".to_owned(), json!(verb));
+    attrs.insert("resource".to_owned(), json!(resource));
+    if let Some(sub) = subresource {
+        attrs.insert("subresource".to_owned(), json!(sub));
+    }
+    if let Some(name) = name {
+        attrs.insert("name".to_owned(), json!(name));
+    }
+    attrs
+}
+
 /// Single-use confirm tickets (one per successful `prepare`). Over a cap the
 /// OLDEST ticket of the same window (then process-wide) is evicted. Bodies
 /// are stored as the exact compact JSON bytes of the reviewed request.
@@ -607,6 +802,7 @@ impl MutationSession {
         let epochs = self.epochs(&owner);
 
         // ONE capped GET of the object (its own timeout budget), narrow decode.
+        // The raw bytes are kept for undo's current-template comparison (D3).
         let get = async {
             let bytes = fetch_capped(
                 conn.client(),
@@ -617,25 +813,41 @@ impl MutationSession {
             )
             .await
             .map_err(|e| get_fetch_error(e, target))?;
-            narrow_decode(&bytes)
+            let obj = narrow_decode(&bytes)?;
+            Ok((bytes, obj))
         };
-        let obj = tokio::time::timeout(timeout, get)
+        let (get_bytes, obj) = tokio::time::timeout(timeout, get)
             .await
             .map_err(|_| request_timeout())??;
 
         // A paused Deployment is refused after the GET, before any dry-run
-        // (kubectl refuses too — design D5).
-        if matches!(request.action, MutationAction::Restart) && obj.paused {
+        // (kubectl refuses too — design D5; undo as restart, CS-22 D3).
+        if matches!(
+            request.action,
+            MutationAction::Restart | MutationAction::Undo { .. }
+        ) && obj.paused
+        {
             return Err(K8xError::IpcValidation(
                 "the workload is paused — resume it (`kubectl rollout resume`) before a restart".to_owned(),
             ));
         }
 
-        // The exact request body, built once. The restart timestamp is taken
-        // here (once) and stored in the ticket, so execute replays it
-        // byte-for-byte (D5).
-        let stamp = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
-        let reviewed = mutation_body(request.action, &obj, &stamp)?;
+        // The exact request body, built once. Undo resolves its revision from
+        // the owned history LIST (its own timeout budget, D3); the restart
+        // timestamp is taken here (once) and stored in the ticket, so execute
+        // replays it byte-for-byte (D5).
+        let reviewed = match request.action {
+            MutationAction::Undo { revision } => {
+                let run = undo_reviewed(conn.client(), target, &get_bytes, &obj.uid, revision);
+                tokio::time::timeout(timeout, run)
+                    .await
+                    .map_err(|_| request_timeout())??
+            }
+            action => {
+                let stamp = Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+                mutation_body(action, &obj, &stamp)?
+            }
+        };
         let verb = action_verb(request.action);
 
         // ONE server-side dry-run of the exact request (its own timeout budget).
@@ -996,14 +1208,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Which wire request a ticket holds (method + path shape + content type).
+/// `pub(crate)` since CS-22-3: `drain.rs` sends through the same capped sender.
 #[derive(Clone, Copy)]
-enum WireKind {
+pub(crate) enum WireKind {
     /// `DELETE <collection>/<name>`, `application/json`, DeleteOptions body.
     Delete,
     /// `PATCH <collection>/<name>/scale`, `application/merge-patch+json`.
     PatchScale,
     /// `PATCH <collection>/<name>`, `application/strategic-merge-patch+json`.
     PatchRestart,
+    /// CS-22 undo: `PATCH <collection>/<name>`, `application/json-patch+json`
+    /// (uid-guarded `replace /spec/template`).
+    PatchJson,
+    /// CS-22 cordon/uncordon: `PATCH /api/v1/nodes/<name>`,
+    /// `application/merge-patch+json` (`spec.unschedulable`).
+    PatchNode,
+    /// CS-22-3 drain: `POST <collection>/<name>/eviction`, `application/json`
+    /// (`policy/v1` Eviction body built by `drain.rs`; dry-run adds
+    /// `dryRun=All` to the query via `PostParams` — the body carries
+    /// `deleteOptions.dryRun` already).
+    Eviction,
 }
 
 /// The exact reviewed real (non-dry-run) request: wire shape + body bytes.
@@ -1018,7 +1242,7 @@ struct ReviewedRequest {
 fn action_verb(action: MutationAction) -> &'static str {
     match action.kind() {
         MutationKind::Delete => "delete",
-        MutationKind::Scale | MutationKind::Restart => "patch",
+        MutationKind::Scale | MutationKind::Restart | MutationKind::Undo | MutationKind::Cordon => "patch",
     }
 }
 
@@ -1077,20 +1301,224 @@ fn mutation_body(
                 body: bytes,
             })
         }
+        MutationAction::Cordon | MutationAction::Uncordon => {
+            let bytes = serde_json::to_vec(&json!({
+                "metadata": { "uid": obj.uid },
+                "spec": { "unschedulable": matches!(action, MutationAction::Cordon) }
+            }))
+            .map_err(|_| invalid_response())?;
+            Ok(ReviewedRequest {
+                wire: WireKind::PatchNode,
+                body: bytes,
+            })
+        }
+        // Undo is built by `undo_reviewed` (it needs the owned history LIST);
+        // `prepare` never routes it here. Defensive static refusal only.
+        MutationAction::Undo { .. } => Err(K8xError::IpcValidation(
+            "undo is prepared through the rollout history path — review again".to_owned(),
+        )),
     }
 }
 
+/// CS-22 D3: resolve `revision` from the workload's owned history LIST, strip
+/// controller-managed fields, refuse poisoned / oversized / current templates,
+/// and build the uid-guarded JSON-patch `replace /spec/template` body. No
+/// dry-run here (`prepare` does it). Every refusal is a static `IpcValidation`
+/// naming `revision` — nothing sent, nothing echoed.
+async fn undo_reviewed(
+    client: &kube::Client,
+    target: &ResourceRef,
+    get_bytes: &[u8],
+    uid: &str,
+    revision: u64,
+) -> Result<ReviewedRequest, K8xError> {
+    // `validate` already proved the target is a rollout kind; unreachable for a
+    // validated request, but never unwrap.
+    let Some(kind) = crate::rollout::rollout_kind(target) else {
+        return Err(K8xError::IpcValidation(
+            "this action is not supported for the target resource — undo needs apps/v1 \
+             deployments/statefulsets/daemonsets"
+                .to_owned(),
+        ));
+    };
+    let list = crate::rollout::fetch_history_list(client, target, kind).await?;
+
+    // Find the revision owned by THIS workload (ownerReferences uid, never just
+    // the selector — D3 / T5).
+    let mut template: Option<Value> = None;
+    for item in &list.items {
+        if !item.metadata.owner_references.iter().any(|o| o.uid == uid) {
+            continue;
+        }
+        let rev = match kind {
+            crate::rollout::RolloutKind::Deployment => item
+                .metadata
+                .annotations
+                .deployment_revision
+                .as_deref()
+                .and_then(|s| s.parse::<u64>().ok()),
+            crate::rollout::RolloutKind::StatefulSet | crate::rollout::RolloutKind::DaemonSet => {
+                item.revision
+            }
+        };
+        if rev != Some(revision) {
+            continue;
+        }
+        template = match kind {
+            crate::rollout::RolloutKind::Deployment => {
+                item.spec.get("template").filter(|t| t.is_object()).cloned()
+            }
+            crate::rollout::RolloutKind::StatefulSet | crate::rollout::RolloutKind::DaemonSet => {
+                controller_revision_template(item.data.as_ref())
+            }
+        };
+        break;
+    }
+    let Some(mut tpl) = template else {
+        return Err(revision_not_found());
+    };
+
+    // Strip controller-managed fields (D3), then refuse any remaining `$`
+    // directive anywhere (T5) and an over-cap template (T5).
+    strip_template(&mut tpl, kind);
+    if has_dollar_key(&tpl) {
+        return Err(revision_directive());
+    }
+    let tpl_bytes = serde_json::to_vec(&tpl).map_err(|_| invalid_response())?;
+    if tpl_bytes.len() > MAX_UNDO_TEMPLATE_BYTES {
+        return Err(revision_too_large());
+    }
+    // Equal to the current template after the same strip ⇒ nothing to roll back
+    // (D3 "skipped rollback"), no dry-run.
+    if let Some(mut current) = current_template(get_bytes) {
+        strip_template(&mut current, kind);
+        if current == tpl {
+            return Err(revision_is_current());
+        }
+    }
+
+    let body = serde_json::to_vec(&json!([
+        { "op": "test", "path": "/metadata/uid", "value": uid },
+        { "op": "replace", "path": "/spec/template", "value": tpl }
+    ]))
+    .map_err(|_| invalid_response())?;
+    Ok(ReviewedRequest {
+        wire: WireKind::PatchJson,
+        body,
+    })
+}
+
+/// Extract a ControllerRevision's pod template: `data` must be an object whose
+/// ONLY key is `spec`, whose ONLY key is `template` (an object). Anything else
+/// ⇒ `None` (refused — design D3 / T5, never echoed).
+fn controller_revision_template(data: Option<&Value>) -> Option<Value> {
+    let data = data?.as_object()?;
+    if data.len() != 1 {
+        return None;
+    }
+    let spec = data.get("spec")?.as_object()?;
+    if spec.len() != 1 {
+        return None;
+    }
+    let template = spec.get("template")?;
+    if !template.is_object() {
+        return None;
+    }
+    Some(template.clone())
+}
+
+/// Strip controller-managed fields from a revision template (D3): Deployment ⇒
+/// remove `metadata.labels["pod-template-hash"]`; StatefulSet / DaemonSet ⇒
+/// remove the top-level `$patch` directive.
+fn strip_template(tpl: &mut Value, kind: crate::rollout::RolloutKind) {
+    match kind {
+        crate::rollout::RolloutKind::Deployment => {
+            if let Some(labels) = tpl
+                .get_mut("metadata")
+                .and_then(|m| m.get_mut("labels"))
+                .and_then(|l| l.as_object_mut())
+            {
+                labels.remove("pod-template-hash");
+            }
+        }
+        crate::rollout::RolloutKind::StatefulSet | crate::rollout::RolloutKind::DaemonSet => {
+            if let Some(obj) = tpl.as_object_mut() {
+                obj.remove("$patch");
+            }
+        }
+    }
+}
+
+/// Does any key anywhere in the value start with `$`? Strategic-merge
+/// directives other than the stripped top-level `$patch` are refused (T5).
+/// Recursion depth is bounded by serde_json's parse limit.
+fn has_dollar_key(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.iter().any(|(k, v)| k.starts_with('$') || has_dollar_key(v)),
+        Value::Array(items) => items.iter().any(has_dollar_key),
+        _ => false,
+    }
+}
+
+/// Narrow decode of the prepare GET's current `spec.template` (only that field
+/// is read; everything else drained). Input of the equal-to-current refusal.
+fn current_template(get_bytes: &[u8]) -> Option<Value> {
+    #[derive(Deserialize)]
+    struct WireCurrent {
+        #[serde(default)]
+        spec: Option<WireCurrentSpec>,
+    }
+    #[derive(Deserialize)]
+    struct WireCurrentSpec {
+        #[serde(default)]
+        template: Option<Value>,
+    }
+    serde_json::from_slice::<WireCurrent>(get_bytes)
+        .ok()?
+        .spec?
+        .template
+}
+
+fn revision_not_found() -> K8xError {
+    K8xError::IpcValidation(
+        "`revision` was not found in the workload's owned rollout history — pick a revision from the history"
+            .to_owned(),
+    )
+}
+
+fn revision_directive() -> K8xError {
+    K8xError::IpcValidation(
+        "`revision` template contains unsupported `$` directives — only a plain pod template is accepted"
+            .to_owned(),
+    )
+}
+
+fn revision_too_large() -> K8xError {
+    K8xError::IpcValidation(format!(
+        "`revision` template is too large (max {} KiB) — pick a smaller revision",
+        MAX_UNDO_TEMPLATE_BYTES / 1024
+    ))
+}
+
+fn revision_is_current() -> K8xError {
+    K8xError::IpcValidation(
+        "`revision` already equals the current template — nothing to roll back".to_owned(),
+    )
+}
+
 /// One capped mutation response (frame loop identical to `discovery::fetch_capped`).
-struct MutationReply {
-    http: u16,
-    is_error: bool,
-    body: Vec<u8>,
+/// `pub(crate)` since CS-22-3: `drain.rs` interprets replies with its own
+/// static outcome map (the drain status map differs from `interpret_mutation`).
+pub(crate) struct MutationReply {
+    pub(crate) http: u16,
+    pub(crate) is_error: bool,
+    pub(crate) body: Vec<u8>,
     /// The body exceeded its cap (2xx: 4 MiB, 4xx/5xx: 64 KiB). Over-cap
     /// error bodies contribute nothing.
-    over: bool,
+    pub(crate) over: bool,
     /// The body read failed mid-stream (reported as an unreadable response,
     /// never as "too large").
-    failed: bool,
+    pub(crate) failed: bool,
 }
 
 /// Build and send ONE mutation request (dry-run or real) through
@@ -1100,8 +1528,11 @@ struct MutationReply {
 /// `Client::request`. `body` is the exact real request body; on a delete
 /// dry-run `dryRun: ["All"]` is added to the body (kube-core puts
 /// `DeleteParams` in the body, the query stays empty); on a PATCH dry-run
-/// `dryRun=All` is added to the query and the body is unchanged.
-async fn send_mutation(
+/// `dryRun=All` is added to the query and the body is unchanged. On an
+/// Eviction (CS-22-3) the dry-run flag goes into the query via `PostParams`
+/// and the caller's body already carries `deleteOptions.dryRun`.
+/// `pub(crate)` since CS-22-3: `drain.rs` sends through this same capped path.
+pub(crate) async fn send_mutation(
     client: &kube::Client,
     target: &ResourceRef,
     wire: WireKind,
@@ -1121,17 +1552,18 @@ async fn send_mutation(
         WireKind::Delete => kube::core::Request::new(target.collection_path())
             .delete(&target.name, &DeleteParams::default())
             .map_err(build_err)?,
-        WireKind::PatchScale | WireKind::PatchRestart => {
+        WireKind::PatchScale | WireKind::PatchRestart | WireKind::PatchJson | WireKind::PatchNode => {
             let mut params = PatchParams::apply(FIELD_MANAGER);
             if dry_run {
                 params = params.dry_run();
             }
             // The dummy payload is replaced by the exact stored bytes below;
-            // the variant only selects the content type.
-            let patch = if matches!(wire, WireKind::PatchScale) {
-                Patch::Merge(&Value::Null)
-            } else {
+            // the variant only selects the content type (PatchJson overrides it
+            // to `application/json-patch+json` after the request is built).
+            let patch = if matches!(wire, WireKind::PatchRestart) {
                 Patch::Strategic(&Value::Null)
+            } else {
+                Patch::Merge(&Value::Null)
             };
             if matches!(wire, WireKind::PatchScale) {
                 kube::core::Request::new(target.collection_path())
@@ -1143,7 +1575,31 @@ async fn send_mutation(
                     .map_err(build_err)?
             }
         }
+        // CS-22-3: POST eviction. No fieldManager — the frozen dry-run wire
+        // query is exactly `dryRun=All` (tests/drain.rs). The dummy body is
+        // replaced by the exact Eviction JSON below.
+        WireKind::Eviction => {
+            let params = PostParams {
+                dry_run,
+                field_manager: None,
+            };
+            kube::core::Request::new(target.collection_path())
+                .create_subresource("eviction", &target.name, &params, Vec::new())
+                .map_err(build_err)?
+        }
     };
+    // kube-core 5.0.0 gates `Patch::Json` behind the optional `json-patch`
+    // feature (not enabled), so undo builds a merge request with a dummy
+    // payload and overrides the content type here; the stored bytes are the
+    // body (same pattern as `discovery::fetch_capped`'s accept override).
+    if matches!(wire, WireKind::PatchJson) {
+        request.headers_mut().insert(
+            "content-type",
+            "application/json-patch+json"
+                .parse()
+                .map_err(|_| invalid_response())?,
+        );
+    }
     // The exact reviewed bytes (delete dry-run: + dryRun flag in the body).
     let bytes = if dry_run && matches!(wire, WireKind::Delete) {
         let mut value: Value = serde_json::from_slice(body).map_err(|_| invalid_response())?;
@@ -1319,6 +1775,14 @@ async fn ssar_allowed(
         attrs.insert("subresource".to_owned(), json!(sub));
     }
     attrs.insert("name".to_owned(), json!(target.name));
+    ssar_review(client, attrs).await
+}
+
+/// POST one SelfSubjectAccessReview with the given `resourceAttributes` and
+/// read `status.allowed` through a capped body read. `None` = the review could
+/// not be evaluated (any failure) ⇒ the caller fails open. Shared by
+/// [`ssar_allowed`] (namespaced, CS-12) and [`ops_access`] (node, CS-22).
+async fn ssar_review(client: &kube::Client, attrs: serde_json::Map<String, Value>) -> Option<bool> {
     let body = json!({
         "apiVersion": "authorization.k8s.io/v1",
         "kind": "SelfSubjectAccessReview",

@@ -31,6 +31,7 @@ pub mod state;
 pub mod terminal;
 pub mod watch;
 pub mod window;
+pub mod workload;
 
 use serde::Serialize;
 use specta::Type;
@@ -113,6 +114,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             mutation::resource_mutation_access,
             mutation::resource_mutation_prepare,
             mutation::resource_mutation_execute,
+            workload::workload_rollout_status,
+            workload::workload_rollout_history,
+            workload::workload_ops_access,
+            workload::node_drain_prepare,
+            workload::node_drain_execute,
+            workload::node_drain_cancel,
             settings::config_get,
             settings::config_set,
             settings::config_reset,

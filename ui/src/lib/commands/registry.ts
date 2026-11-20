@@ -21,8 +21,11 @@
  *     `resource.portForward` — CS-11, `resource.portForwardService` — CS-25,
  *     `resource.editYaml` — CS-09,
  *     `resource.delete` / `resource.scale` / `resource.restart` — CS-12,
+ *     `resource.rolloutUndo` / `resource.cordon` / `resource.uncordon` /
+ *     `resource.drain` — CS-22,
  *     `workbench.openSettings` — CS-07,
- *     `view.topNodes` / `view.topPods` — CS-29a) are
+ *     `view.topNodes` / `view.topPods` — CS-29a,
+ *     `workbench.newTerminal` — CS-26-5) are
  *     refused for `agent` with `agentForbidden`;
  *   - `mutating` commands are refused for `agent` until CS-20 ships UI
  *     approval (CS-10b `resource.shell`, CS-11 `resource.portForward`,
@@ -79,15 +82,25 @@ export const COMMAND_IDS = [
   "resource.delete",
   "resource.scale",
   "resource.restart",
+  "workbench.openCliBar",
+  "terminal.focusLastChip",
   "workbench.openSettings",
   "workbench.toggleSideBar",
   "workbench.newWindow",
+  // CS-22 (design D12/§4.2): workload operations appended LAST — rollout
+  // undo, node cordon / uncordon / drain. Mutating, agent-forbidden, no key.
+  "resource.rolloutUndo",
+  "resource.cordon",
+  "resource.uncordon",
+  "resource.drain",
+  // CS-26-5 (R-26-8): user-only local terminal, appended after CS-22.
+  "workbench.newTerminal",
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
 
 /** `domain.verb` camelCase (ui-shell §6.1); domains allowed in P1. */
-export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
+export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table|terminal)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
 
 export const COMMAND_SOURCES = ["keyboard", "palette", "menu", "agent"] as const;
 /**
@@ -118,9 +131,13 @@ export type CommandDescriptor = {
    * CS-12 adds `resource.delete` / `resource.scale` / `resource.restart`
    * (cluster mutations are never agent-reachable). CS-07 adds
    * `workbench.openSettings` (settings stay user-only — design D9,
-   * DECISIONS #38; no registry command writes settings). CS-29a adds
+   * DECISIONS #38; no registry command writes settings). CS-22 adds
+   * `resource.rolloutUndo` / `resource.cordon` / `resource.uncordon` /
+   * `resource.drain` (workload ops are never agent-reachable — D12). CS-29a adds
    * `view.topNodes` / `view.topPods` (design Q5: user-only until CS-20
-   * app-control un-holds).
+   * app-control un-holds). CS-26-5 adds
+   * `workbench.newTerminal` (a local shell is never agent-reachable —
+   * R-26-8, DECISIONS #34/#35).
    */
   agentAllowed: boolean;
   args: ArgsSchema;
@@ -180,6 +197,21 @@ const TARGET_ARGS: ArgsSchema = {
     name: { type: "string", minLength: 1, maxLength: 253, pattern: OBJECT_NAME_PATTERN },
   },
   required: ["gvr", "namespace", "name"],
+  additionalProperties: false,
+};
+
+/**
+ * CS-22 (design D12): one cluster-scoped node — `{name}` only, closed
+ * (`OBJECT_NAME_PATTERN`, same object-name rules as CS-12 `TARGET_ARGS`).
+ * No namespace (nodes are cluster-scoped), no `clusterId`/context — the
+ * handler acts on the window's connected cluster.
+ */
+const NODE_ARGS: ArgsSchema = {
+  type: "object",
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: 253, pattern: OBJECT_NAME_PATTERN },
+  },
+  required: ["name"],
   additionalProperties: false,
 };
 
@@ -576,6 +608,31 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     cliEquivalent: null,
   },
   {
+    // CS-30 30-3 (ui-ux §3–§6): the one-line CLI bar — a second surface of
+    // the palette's `:` grammar. User-only (agentAllowed false): it is a
+    // typing surface, not an app-control tool. No fixed args.
+    id: "workbench.openCliBar",
+    title: "Open CLI Bar",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-30 30-3 (Q6/Q18/Q23): focus the last chip of the active terminal.
+    // User-only keyboard access to the chip layer; never agent-reachable.
+    id: "terminal.focusLastChip",
+    title: "Focus Last Terminal Chip",
+    category: "Workbench",
+    when: "",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
     // CS-07 (design D9/§4.4): the Settings overlay — opens with Ctrl/Cmd+,
     // (ui-shell §6.3 `settings.open`) or the palette, works disconnected.
     // Not mutating, but never agent-reachable: settings stay user-only
@@ -612,6 +669,74 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     title: "New window",
     category: "Workbench",
     when: "",
+    mutating: false,
+    agentAllowed: false,
+    args: EMPTY_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-22 (design D12/§4.2, ui-ux Q1): opens the rollout panel for the
+    // target workload — the revision is chosen from a history row, never
+    // from args. Mutating (the panel's Undo-to writes), never agent-reachable
+    // (DECISIONS #33/#34/#38), no direct key, no CLI form. Appended LAST.
+    id: "resource.rolloutUndo",
+    title: "Undo Rollout…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: TARGET_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-22 (design D12/§4.2): cordon a node (spec.unschedulable=true) —
+    // Confirm-only after the dry-run (maintainer ruling 2026-11-16).
+    // Mutating, never agent-reachable, no key, no CLI form. Appended LAST.
+    id: "resource.cordon",
+    title: "Cordon Node…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: NODE_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-22 (design D12/§4.2): uncordon a node (spec.unschedulable=false) —
+    // same Confirm-only flow as cordon. Appended LAST.
+    id: "resource.uncordon",
+    title: "Uncordon Node…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: NODE_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-22 (design D12/§4.2): drain a node (cordon + evict, its own session).
+    // The DrainDialog is slice 22-5; until then the App registers no handler
+    // and dispatch answers `unavailable` (OQ-22-4-a). Appended LAST.
+    id: "resource.drain",
+    title: "Drain Node…",
+    category: "Resource",
+    when: "clusterConnected",
+    mutating: true,
+    agentAllowed: false,
+    args: NODE_ARGS,
+    cliEquivalent: null,
+  },
+  {
+    // CS-26-5 (R-26-8, OQ-26-14): open a NEW bottom-panel terminal on the
+    // window's pinned context (same request shape as the first shell of
+    // workbench.toggleTerminal — DECISIONS #35). User-only: it spawns a
+    // local process with the user's credentials, so never agent-reachable
+    // (DECISIONS #34/#35). No args — no context/cluster/kubeconfig/program.
+    // Appended LAST (after the CS-22 workload ops).
+    id: "workbench.newTerminal",
+    title: "New Terminal",
+    category: "Workbench",
+    when: "clusterConnected",
     mutating: false,
     agentAllowed: false,
     args: EMPTY_ARGS,
