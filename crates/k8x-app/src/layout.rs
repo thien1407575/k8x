@@ -254,12 +254,7 @@ pub async fn layout_get(window: tauri::WebviewWindow) -> Result<LayoutView, IpcE
     let state = window.state::<AppState>();
     let binding = crate::window::layout_binding(&state, window.label())?;
     let mut guard = lock_layout(&state)?;
-    if !guard.loaded {
-        let load = load_from_disk()?;
-        guard.dropped = load.dropped_entries as u32;
-        guard.status = guard.state.apply_load(load);
-        guard.loaded = true;
-    }
+    ensure_loaded(&mut guard)?;
     Ok(layout_view(&guard, window.label(), binding.as_deref()))
 }
 
@@ -275,6 +270,11 @@ pub async fn layout_get(window: tauri::WebviewWindow) -> Result<LayoutView, IpcE
 #[specta::specta]
 pub async fn layout_save(window: tauri::WebviewWindow, layout: WireLayout) -> Result<SaveOutcome, IpcError> {
     let state = window.state::<AppState>();
+    // G2 LOW-2: the binding is read under the layout lock (no rebind TOCTOU);
+    // G2 MED-1: the file is loaded before any save decision, so an early save
+    // can never replace layout.json from an empty in-memory doc.
+    let mut guard = lock_layout(&state)?;
+    ensure_loaded(&mut guard)?;
     let binding = crate::window::layout_binding(&state, window.label())?;
     let Some(key) = binding else {
         return Ok(SaveOutcome {
@@ -282,7 +282,6 @@ pub async fn layout_save(window: tauri::WebviewWindow, layout: WireLayout) -> Re
             reason: Some("unbound".to_owned()),
         });
     };
-    let mut guard = lock_layout(&state)?;
     let bound = crate::window::bound_labels(&state, &key)?;
     if let Some(outcome) = save_refusal(guard.state.save_decision(window.label(), &bound)) {
         return Ok(outcome);
@@ -328,11 +327,13 @@ pub async fn layout_reload(window: tauri::WebviewWindow) -> Result<LayoutView, I
 #[specta::specta]
 pub async fn layout_reset(window: tauri::WebviewWindow) -> Result<LayoutView, IpcError> {
     let state = window.state::<AppState>();
+    // G2 LOW-2 + MED-1: binding under the layout lock; load before the decision.
+    let mut guard = lock_layout(&state)?;
+    ensure_loaded(&mut guard)?;
     let binding = crate::window::layout_binding(&state, window.label())?;
     let Some(key) = binding else {
         return Err(invalid("this window is not connected to a cluster"));
     };
-    let mut guard = lock_layout(&state)?;
     let bound = crate::window::bound_labels(&state, &key)?;
     if save_refusal(guard.state.save_decision(window.label(), &bound)).is_some() {
         return Ok(layout_view(&guard, window.label(), Some(&key)));
@@ -403,12 +404,13 @@ pub async fn layout_pop_out(window: tauri::WebviewWindow, seed: WireSeed) -> Res
 pub async fn layout_redock(window: tauri::WebviewWindow, seed: WireSeed) -> Result<(), IpcError> {
     let state = window.state::<AppState>();
     let app = window.app_handle().clone();
+    // G2 LOW-2: the binding is read under the layout lock (no rebind TOCTOU).
+    let mut guard = lock_layout(&state)?;
     let binding = crate::window::layout_binding(&state, window.label())?;
     let Some(cluster) = binding else {
         return Err(invalid("this window is not connected to a cluster"));
     };
     let seed = seed_from_wire(seed).map_err(layout_error)?;
-    let mut guard = lock_layout(&state)?;
     if !guard.state.is_popout(window.label()) {
         return Err(invalid("only a pop-out window can re-dock its tab"));
     }
@@ -428,8 +430,14 @@ pub async fn layout_redock(window: tauri::WebviewWindow, seed: WireSeed) -> Resu
     let owner = owner.to_owned();
     guard.seeds.put(&owner, seed).map_err(layout_error)?;
     drop(guard);
-    app.emit_to(&owner, "k8x://layout-seed", ())
-        .map_err(|_| invalid("the re-dock notification could not be delivered"))?;
+    if app.emit_to(&owner, "k8x://layout-seed", ()).is_err() {
+        // NIT-1: delivery failed, the owner will never take this seed — free
+        // the slot we just put so no stale hand-over survives the error.
+        if let Ok(mut guard) = state.layout.lock() {
+            guard.seeds.remove_window(&owner);
+        }
+        return Err(invalid("the re-dock notification could not be delivered"));
+    }
     window
         .close()
         .map_err(|_| invalid("the pop-out window could not be closed"))?;
@@ -469,6 +477,22 @@ fn lock_layout(state: &AppState) -> Result<std::sync::MutexGuard<'_, LayoutStore
         .layout
         .lock()
         .map_err(|_| invalid("the layout state is unavailable — restart k8x"))
+}
+
+/// Load-once (G2 MED-1): read + parse the file into the store the first time
+/// any command needs it, then serve memory. Called under the layout lock by
+/// `layout_get`, `layout_save` and `layout_reset` BEFORE any save decision, so
+/// an early save/reset can never replace layout.json from an empty in-memory
+/// doc (which would skip the newer-version read-only flag and the
+/// corrupt-file block). `layout_reload` deliberately re-reads unconditionally.
+fn ensure_loaded(store: &mut LayoutStore) -> Result<(), IpcError> {
+    if !store.loaded {
+        let load = load_from_disk()?;
+        store.dropped = load.dropped_entries as u32;
+        store.status = store.state.apply_load(load);
+        store.loaded = true;
+    }
+    Ok(())
 }
 
 /// Read + parse the file once. The directory comes ONLY from `settings_dir`
