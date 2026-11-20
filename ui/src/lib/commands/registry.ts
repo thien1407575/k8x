@@ -51,6 +51,7 @@ import {
   type JsonValue,
 } from "./schema";
 import { whenMatches, type WhenContext } from "./when";
+import { LAYOUT_COMMAND_IDS, LAYOUT_COMMANDS } from "./layout";
 
 export const COMMAND_IDS = [
   "workbench.showPalette",
@@ -95,6 +96,8 @@ export const COMMAND_IDS = [
   "resource.drain",
   // CS-26-5 (R-26-8): user-only local terminal, appended after CS-22.
   "workbench.newTerminal",
+  // CS-31 (design §5, OQ-24): the seven layout commands appended LAST.
+  ...LAYOUT_COMMAND_IDS,
 ] as const;
 
 export type CommandId = (typeof COMMAND_IDS)[number];
@@ -742,6 +745,8 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     args: EMPTY_ARGS,
     cliEquivalent: null,
   },
+  // CS-31 (design §5, OQ-24): the seven layout descriptors, appended LAST.
+  ...LAYOUT_COMMANDS,
 ];
 
 /** What a handler reports back (synchronous, JSON-serializable). */
