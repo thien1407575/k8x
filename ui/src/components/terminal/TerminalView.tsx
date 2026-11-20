@@ -61,12 +61,21 @@ import {
   PIN_USER_FILE_COMMANDS,
   pinBanner,
 } from "../../lib/terminal/pin";
+import type { ChipTarget } from "../../lib/terminal/detect";
 import Icon from "../icons/Icon";
 
 export type TerminalViewProps = {
   activity: Activity;
   visible: boolean;
   onSession: (activityId: string, sessionId: string | null) => void;
+  /** CS-30 (type only until 30-3 pass 2): chip click / Enter / Space — navigation, never a PTY write. */
+  onNavigate?: (target: ChipTarget) => void;
+  /** CS-30 (type only): Ctrl/Cmd+click on a linked name → Inspector. `resource` is the intent token, verbatim. */
+  onOpenObject?: (ref: { resource: string; namespace: string | null; name: string }) => void;
+  /** CS-30 (type only): live-cache names as `ns/name`; absent ⇒ no links (D6). */
+  knownNames?: ReadonlySet<string>;
+  /** CS-30 (type only): the window's namespace for an unspecified `-n` (see tasks.md Q21). */
+  pinnedNamespace?: string | null;
 };
 
 /** Read one `--color-*` token; `undefined` when unset (jsdom / early load). */
