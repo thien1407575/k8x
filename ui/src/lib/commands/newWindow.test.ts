@@ -26,18 +26,20 @@ const BASE = {
 };
 
 describe("workbench.newWindow registry entry (CS-23-4)", () => {
-  // evolved by cs-22 (planner edit, IA-22-4-e): the 4 workload commands (D12) are appended after newWindow, so it is
-  // now the 5th-from-last id (was LAST); the COMMANDS/COMMAND_IDS parallel-order invariant is unchanged.
-  it("is the 5th-from-last id (4 CS-22 commands follow), in COMMANDS and COMMAND_IDS", () => {
+  // evolved by cs-22 (planner edit, IA-22-4-e): the 4 workload commands (D12) are appended after newWindow;
+  // evolved by merge cs-26 (IA-26-merge-b): workbench.newTerminal (CS-26-5) is appended after them, so newWindow
+  // is now the 6th-from-last id; the COMMANDS/COMMAND_IDS parallel-order invariant is unchanged.
+  it("is the 6th-from-last id (4 CS-22 commands + workbench.newTerminal follow), in COMMANDS and COMMAND_IDS", () => {
     // evolved by cs-25-2 (planner edit, OQ-25-6): pure total-count pin replaced by an invariant.
     expect(COMMANDS.length).toBe(COMMAND_IDS.length);
-    expect<string>(COMMAND_IDS[COMMAND_IDS.length - 5]).toBe(ID);
-    expect<string>(COMMANDS[COMMANDS.length - 5].id).toBe(ID);
-    expect<string[]>(COMMAND_IDS.slice(-4)).toEqual([
+    expect<string>(COMMAND_IDS[COMMAND_IDS.length - 6]).toBe(ID);
+    expect<string>(COMMANDS[COMMANDS.length - 6].id).toBe(ID);
+    expect<string[]>(COMMAND_IDS.slice(-5)).toEqual([
       "resource.rolloutUndo",
       "resource.cordon",
       "resource.uncordon",
       "resource.drain",
+      "workbench.newTerminal",
     ]);
   });
 

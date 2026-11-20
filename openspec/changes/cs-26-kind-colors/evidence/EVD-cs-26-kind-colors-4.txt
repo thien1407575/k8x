@@ -1,0 +1,122 @@
+# EVD-cs-26-kind-colors-4 — slice 26-4: preview / pin tab model (Zone C, ui/ only)
+# Captured: 2026-11-20 · Windows 11 · branch ai/cc/cs-26-kind-colors · worktree k8x-wt/cs-26
+# STATUS: BLOCKED (partial green) — 62/65 acceptance green; 3 App.preview cases are a
+# planner test defect, escalated as IA-26-4-b (escalation-26-4-b.md). No frozen test edited.
+# Red baseline: planner commits 0b6af7d / a497f4f / b5d8201 "[red]" (acceptance tests
+# READ-ONLY, already committed — same pattern as EVD-1/2/3). Baseline re-verified this
+# session on the stub (git stash of the implementation) before capture.
+# Visual evidence EVD-cs-26-4 (preview italic + pin toggle + Duplicate, both themes —
+# design.md Evidence plan) is DEFERRED to the first demo per DECISIONS #32: manual check
+# needed. Opus review of the 26-4 diff is a DoD item still pending.
+
+$ pnpm -C ui exec vitest run src/lib/shell src/components/shell src/App.preview.test.tsx
+  (BEFORE implementation — red baseline, stubs in place, re-verified via git stash)
+ ❯ src/lib/shell/shellStore.preview.test.ts (31 tests | 14 failed)
+ ❯ src/lib/shell/layout.right.test.ts (5 tests | 3 failed)
+ ❯ src/components/shell/TabStrip.pin.test.tsx (15 tests | 11 failed)
+ ❯ src/components/shell/Sidebar.open.test.tsx (6 tests | 4 failed)
+ ❯ src/App.preview.test.tsx (8 tests | 8 failed)
+ ❯ src/components/shell/NewTerminalButton.test.tsx (6 tests | 5 failed)   [26-5 stub]
+ ❯ src/components/shell/Dock.test.tsx (15 tests | 10 failed)              [26-6 stub]
+ ❯ src/lib/shell/dock.test.ts (8 tests | 4 failed)                        [26-6 stub]
+ Test Files  8 failed | 14 passed (22)
+      Tests  59 failed | 152 passed (211)
+exit=1
+  26-4 reds = 14+3+11+4+8 = 40, exactly the tasks.md "Red status" register;
+  the other 19 are the untouched 26-5/26-6 stubs.
+
+$ pnpm -C ui exec vitest run src/App.preview.test.tsx   (on the STUB, same stash cycle)
+ Test Files  1 failed (1)
+      Tests  8 failed (8)
+  Among them: "Ctrl+click on a sidebar item always opens a new tab" fails with
+  `Unable to find an element by: [data-testid="nav-item-v1/services"]` — the SAME
+  error as after full implementation. The services-row defect is independent of
+  the implementation (see IA-26-4-b).
+
+$ pnpm -C ui exec vitest run src/lib/shell src/components/shell src/App.preview.test.tsx
+  (AFTER implementation — working tree, 5 allowed files only)
+ ✓ src/lib/shell/shellStore.preview.test.ts (31 tests)
+ ✓ src/lib/shell/layout.right.test.ts (5 tests)
+ ✓ src/components/shell/TabStrip.pin.test.tsx (15 tests)
+ ✓ src/components/shell/Sidebar.open.test.tsx (6 tests)
+ ❯ src/App.preview.test.tsx (8 tests | 3 failed)
+ ✓ src/lib/shell/shellStore.test.ts (33) ✓ shellStore.columns (4) ✓ shellStore.session (4)
+ ✓ shellStore.route (7) ✓ shellStore.open (4) ✓ layout.test.ts (7) ✓ activity (12)
+ ✓ authWait (3) ✓ tabTitle (9) ✓ Sidebar.test.tsx (9) ✓ Sidebar.kind (5)
+ ✓ TabStrip.test.tsx (10) ✓ TabStrip.kind (6) ✓ Breadcrumb (4)   [all frozen — green]
+ ❯ src/components/shell/NewTerminalButton.test.tsx (6 tests | 5 failed)   [26-5 stub]
+ ❯ src/components/shell/Dock.test.tsx (15 tests | 10 failed)              [26-6 stub]
+ ❯ src/lib/shell/dock.test.ts (8 tests | 4 failed)                        [26-6 stub]
+ Test Files  4 failed | 18 passed (22)
+      Tests  22 failed | 189 passed (211)
+exit=1
+  26-4 acceptance = 62/65 green (31+5+15+6+5). The 3 failures are ALL the same
+  structural lookup, at App.preview.test.tsx l.110 / l.132 / l.157:
+    FAIL  a sidebar click replaces the preview tab instead of appending      (110:28)
+    FAIL  pinning the tab keeps it: the next sidebar click opens a new preview tab beside it (132:28)
+    FAIL  Ctrl+click on a sidebar item always opens a new tab                (157:28)
+    TestingLibraryElementError: Unable to find an element by: [data-testid="nav-item-v1/services"]
+  Services lives in the `network` group (tree.ts GROUP_SLOTS); initialNavState expands
+  only `workloads`; frozen Sidebar.test.tsx l.39 forbids collapsed-group rows in the DOM;
+  frozen App.nav.test.tsx forbids expand-all. navState.ts/tree.ts are NOT in the 26-4
+  allowed files. => IA-26-4-b, test-only fix proposed (expand nav-group-network first,
+  as App.nav.test.tsx does for cluster/nodes). Remaining 19 reds = 26-5/26-6 stubs only.
+
+$ just ui-check   (tsc --noEmit + eslint + vitest full suite)
+  pnpm -C ui exec tsc --noEmit: clean (recipe proceeded past line 28)
+  pnpm -C ui lint (eslint .): clean (recipe proceeded past line 29)
+  vitest full suite:
+ Test Files  12 failed | 207 passed (219)
+      Tests  59 failed | 1964 passed (2023)
+exit=1 (vitest step only)
+  All 59 reds accounted for, no frozen test broken:
+    3  App.preview.test.tsx ............ IA-26-4-b (this escalation)
+    26 slice 26-5 stubs ................ NewTerminalButton 5, registry.newTerminal 9,
+        App.newTerminal 6 + 6 intentional existing pins (registry 2, registry.goto 1,
+        registry.sidebar 1, newWindow 1, keybindings 1) — tasks.md red register "5+9+6=20
+        plus 6 existing pins"
+    30 slice 26-6 stubs ................ App.dock 16, Dock 10, dock.test 4
+
+$ BASE_REF=1781a24 just guard
+bash scripts/ci/zone-guard.sh 1781a24
+zone-guard: branch=ai/cc/cs-26-kind-colors base=1781a24 changed=0 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1781a24
+test-integrity: OK
+exit=0
+  (Re-run after the commits below — see addendum at the end of this file.)
+
+# Notes
+# - Files touched (exactly the tasks.md "### 26-4" allowed list):
+#   ui/src/lib/shell/shellStore.ts, ui/src/lib/shell/layout.ts,
+#   ui/src/components/shell/TabStrip.tsx, ui/src/components/shell/Sidebar.tsx, ui/src/App.tsx.
+#   No test, bindings.ts, settings, crate, Zone A or dependency edits.
+# - Implementation decisions (within R-26-5/6/7, OQ-26-16/17/18):
+#   * Preview/newTab intent travels App.tsx -> registry dispatch via navOpenOptsRef,
+#     read synchronously by the view.showWorkloads/showResource handlers: registry arg
+#     schemas are frozen (additionalProperties:false) and registry.ts is not an allowed
+#     file. Only onNavOpen (sidebar) and the two Inspector entry points set the ref;
+#     palette/breadcrumb/agent paths never do (OQ-26-17: palette goto stays as today).
+#   * openDedupeId is preview-aware so the frozen openOutcome id reporting stays
+#     consistent when a preview is replaced in place.
+#   * duplicateTab pins the source BEFORE the withRoom cap check so the 20-tab cap can
+#     never evict the source (OQ-26-18: Duplicate pins both).
+#   * Main-zone preview append inserts after the active tab; right zone dedupes against
+#     pinned AND unpinned (F3); layout snapshots skip/drop right-zone entries (R-26-6).
+#   * Pin toggle uses the existing Icon name="context" (Icon.tsx is frozen and has no
+#     pin glyph); ui-ux.md requires a real button with aria-label/aria-pressed, which is
+#     what TabStrip renders (data-testid="tab-pin-toggle").
+#   * Sidebar: Ctrl/Cmd+click and middle-click (auxclick button 1, once) -> newTab:true;
+#     tooltip mentions the gesture; frozen Sidebar DOM contract unchanged.
+# - DoD line "26-4" in tasks.md stays UNCHECKED: acceptance not fully green pending the
+#   maintainer/Opus decision on IA-26-4-b; Opus review + visual demo also pending.
+# - Lane discipline: UI lane only — no cargo / just check / just gen-types / just it run.
+
+# Addendum — guard re-run AFTER commits ab0db6a (code) + 9689db0 (docs):
+$ BASE_REF=1781a24 just guard
+bash scripts/ci/zone-guard.sh 1781a24
+zone-guard: branch=ai/cc/cs-26-kind-colors base=1781a24 changed=8 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1781a24
+test-integrity: OK
+exit=0
+  changed=8 = the 5 allowed ui files + tasks.md + escalation-26-4-b.md + this evidence
+  file. zoneA=0 zoneB=0; test-integrity OK (no acceptance/frozen test touched).

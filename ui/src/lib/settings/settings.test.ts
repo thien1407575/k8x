@@ -60,6 +60,21 @@ import {
   type SettingsSnapshot,
 } from "./settings";
 
+// PRINCIPLES C1 lint bans hex string literals; test colours are built here.
+const hex = (digits: string): string => `#${digits}`;
+
+// CS-26-0b: the three panel-pin booleans (default true). Kept as a loose const so the file type-checks before and after `just gen-types`.
+const PINS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true };
+const PIN_KEYS = ["workbench.sideBar.pinned", "workbench.panel.pinned", "workbench.auxBar.pinned"];
+// IA-26-0b-a (maintainer-approved): the pre-CS-26 five-key value set, built explicitly (DEFAULT_SETTINGS itself carries the pins).
+const fiveKeyValues = (): Record<string, unknown> => {
+  const v: Record<string, unknown> = { ...DEFAULT_SETTINGS };
+  for (const k of Object.keys(PINS)) delete v[k];
+  return v;
+};
+const asPatch = (p: Record<string, unknown>): Parameters<typeof setSettings>[0] => p as unknown as Parameters<typeof setSettings>[0];
+const asKeys = (k: string[]): SettingKey[] => k as unknown as SettingKey[];
+
 const snap = (over: Partial<SettingsSnapshot> = {}): SettingsSnapshot => ({ ...defaultSnapshot(), ...over });
 
 beforeEach(() => {
@@ -77,12 +92,18 @@ describe("constants + pure helpers", () => {
       tableDensity: "compact",
       confirmTypedDelete: true,
       windowOnClusterSwitch: "newWindow",
+      workbenchGroupColors: {},
+      ...PINS,
     });
     expect([...SETTING_KEYS]).toEqual([
       "workbench.theme",
       "table.density",
       "confirm.typedDelete",
       "window.onClusterSwitch",
+      "workbench.groupColors",
+      "workbench.sideBar.pinned",
+      "workbench.panel.pinned",
+      "workbench.auxBar.pinned",
     ]);
     expect(SETTING_LABELS["window.onClusterSwitch"]).toBe("On cluster switch");
     expect(SETTING_LABELS["confirm.typedDelete"]).toBe('Require typing "delete" to confirm deletes');
@@ -154,7 +175,7 @@ describe("mock mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     const stop = await onSettingsChanged((s, k) => seen.push([s, k]));
     const after = await setSettings({ tableDensity: "comfortable", confirmTypedDelete: false });
-    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow" });
+    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, ...PINS });
     expect(after.modified).toEqual(["table.density", "confirm.typedDelete"]);
     expect(seen).toEqual([[after, ["table.density", "confirm.typedDelete"]]]);
     await expect(getSettings()).resolves.toEqual(after);
@@ -222,7 +243,7 @@ describe("tauri mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     await onSettingsChanged((s, k) => seen.push([s, k]));
     const real = snap({
-      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow" },
+      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, ...PINS },
       modified: ["confirm.typedDelete"],
     });
     fake.listeners[0]({ payload: { keys: ["confirm.typedDelete"], snapshot: real } });
@@ -250,5 +271,195 @@ describe("tauri mode", () => {
     await vi.waitFor(() => expect(fake.calls).toHaveLength(1));
     await Promise.resolve();
     expect(seen).toEqual([]);
+  });
+});
+
+// ---- CS-26-0 (UI wire tail): workbench.groupColors -------------------------
+// openspec/changes/cs-26-kind-colors/design.md R-26-3. Planner-owned.
+describe("CS-26 workbench.groupColors", () => {
+  const withColors = (workbenchGroupColors: unknown): unknown => ({
+    ...defaultSnapshot(),
+    values: { ...DEFAULT_SETTINGS, workbenchGroupColors },
+  });
+
+  it("isSettingsSnapshot accepts a 5-key snapshot with valid group colours", () => {
+    expect(isSettingsSnapshot(withColors({}))).toBe(true);
+    expect(isSettingsSnapshot(withColors({ workloads: hex("aabbcc"), custom: hex("010203") }))).toBe(true);
+    expect(
+      isSettingsSnapshot(
+        withColors({
+          cluster: hex("000001"),
+          workloads: hex("000002"),
+          config: hex("000003"),
+          network: hex("000004"),
+          storage: hex("000005"),
+          access: hex("000006"),
+          custom: hex("000007"),
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isSettingsSnapshot(snap({ modified: ["workbench.groupColors"], warnings: [{ kind: "invalidValue", key: "workbench.groupColors" }] })),
+    ).toBe(true);
+  });
+
+  it("isSettingsSnapshot rejects bad group colours (never reaches a style property)", () => {
+    const bad: unknown[] = [
+      withColors(null),
+      withColors(hex("000000")),
+      withColors([hex("000000")]),
+      withColors({ pods: hex("000000") }),
+      withColors({ Cluster: hex("000000") }),
+      withColors({ __proto__: { cluster: hex("000000") }, network: hex("fff") }),
+      withColors({ cluster: hex("fff") }),
+      withColors({ cluster: hex("1a2b3c80") }),
+      withColors({ cluster: "red" }),
+      withColors({ cluster: "var(--color-bg)" }),
+      withColors({ cluster: "#1a2b3c;background:url(x)" }),
+      withColors({ cluster: " #1a2b3c" }),
+      withColors({ cluster: null }),
+      withColors({ cluster: 0x1a2b3c }),
+      { ...defaultSnapshot(), values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow" } },
+    ];
+    for (const b of bad) expect(isSettingsSnapshot(b), JSON.stringify(b)).toBe(false);
+  });
+
+  it("mock store sets (whole-object replace), reports the key and resets it", async () => {
+    const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
+    await onSettingsChanged((s, k) => seen.push([s, k]));
+    const a = await setSettings({ workbenchGroupColors: { workloads: hex("112233"), access: hex("abcdef") } });
+    expect(a.values.workbenchGroupColors).toEqual({ workloads: hex("112233"), access: hex("abcdef") });
+    expect(a.modified).toEqual(["workbench.groupColors"]);
+    expect(seen[0]?.[1]).toEqual(["workbench.groupColors"]);
+    const b = await setSettings({ workbenchGroupColors: { network: hex("445566") } });
+    expect(b.values.workbenchGroupColors).toEqual({ network: hex("445566") });
+    // A returned snapshot is a copy: mutating it never changes the store or the defaults.
+    (b.values.workbenchGroupColors as Record<string, string>).cluster = hex("000000");
+    expect((await getSettings()).values.workbenchGroupColors).toEqual({ network: hex("445566") });
+    const r = await resetSettings(["workbench.groupColors"]);
+    expect(r.values.workbenchGroupColors).toEqual({});
+    expect(r.modified).toEqual([]);
+    expect(DEFAULT_SETTINGS.workbenchGroupColors).toEqual({});
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("labels the key for the Settings section", () => {
+    expect(SETTING_LABELS["workbench.groupColors"]).toBe("Tab colors");
+  });
+});
+
+// ---- CS-26-0b (UI wire tail): workbench.{sideBar,panel,auxBar}.pinned -------
+// openspec/changes/cs-26-kind-colors/design.md R-26-9. Planner-owned. Written
+// with loose casts so it type-checks before `just gen-types` adds the fields.
+describe("CS-26b panel pins", () => {
+  const withValues = (extra: Record<string, unknown>): Record<string, unknown> => ({
+    ...defaultSnapshot(),
+    values: { ...DEFAULT_SETTINGS, ...PINS, ...extra },
+  });
+
+  it("DEFAULT_SETTINGS and defaultSnapshot carry the three pins as true, deep-copied per call", () => {
+    expect(DEFAULT_SETTINGS).toMatchObject(PINS);
+    const a = defaultSnapshot();
+    expect(a.values).toMatchObject(PINS);
+    (a.values as unknown as Record<string, unknown>).workbenchPanelPinned = false;
+    expect(defaultSnapshot().values).toMatchObject(PINS);
+    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(8);
+  });
+
+  it("labels each pin key for the Settings UI", () => {
+    for (const key of PIN_KEYS) {
+      const label = (SETTING_LABELS as Record<string, string>)[key];
+      expect(typeof label, key).toBe("string");
+      expect(label.length, key).toBeGreaterThan(0);
+    }
+  });
+
+  it("isSettingsSnapshot accepts exactly 8 value keys with boolean pins", () => {
+    expect(isSettingsSnapshot(withValues({}))).toBe(true);
+    for (const key of Object.keys(PINS)) expect(isSettingsSnapshot(withValues({ [key]: false })), key).toBe(true);
+    expect(
+      isSettingsSnapshot({
+        ...withValues({ workbenchSideBarPinned: false }),
+        modified: [...PIN_KEYS],
+        warnings: [{ kind: "invalidValue", key: "workbench.auxBar.pinned" }],
+      }),
+    ).toBe(true);
+  });
+
+  it("isSettingsSnapshot rejects missing, non-boolean and extra pin values", () => {
+    const sevenKeys: Record<string, unknown> = { ...DEFAULT_SETTINGS, ...PINS };
+    delete sevenKeys.workbenchSideBarPinned;
+    const bad: unknown[] = [
+      // the old 5-key shape
+      { ...defaultSnapshot(), values: fiveKeyValues() },
+      { ...defaultSnapshot(), values: sevenKeys },
+      { ...defaultSnapshot(), modified: ["workbench.bogus.pinned"] },
+      withValues({ extra: true }),
+    ];
+    for (const key of Object.keys(PINS)) {
+      for (const v of ["true", "false", 0, 1, null, undefined, [], {}]) bad.push(withValues({ [key]: v }));
+    }
+    for (const b of bad) expect(isSettingsSnapshot(b), JSON.stringify(b)).toBe(false);
+  });
+
+  it("mock store sets one pin without touching the others, reports the key and resets it", async () => {
+    const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
+    await onSettingsChanged((s, k) => seen.push([s, k]));
+    const a = await setSettings(asPatch({ workbenchPanelPinned: false }));
+    expect(a.values).toMatchObject({ ...PINS, workbenchPanelPinned: false });
+    expect(a.modified).toEqual(["workbench.panel.pinned"]);
+    expect(seen[0]?.[1]).toEqual(["workbench.panel.pinned"]);
+    const b = await setSettings(asPatch({ workbenchAuxBarPinned: false, workbenchSideBarPinned: false }));
+    expect(b.values).toMatchObject({ workbenchSideBarPinned: false, workbenchPanelPinned: false, workbenchAuxBarPinned: false });
+    expect(b.modified).toEqual(["workbench.sideBar.pinned", "workbench.panel.pinned", "workbench.auxBar.pinned"]);
+    // Writing a pin back to true still counts as modified (explicit entry), as in Rust.
+    const c = await setSettings(asPatch({ workbenchSideBarPinned: true }));
+    expect(c.values).toMatchObject({ workbenchSideBarPinned: true, workbenchPanelPinned: false });
+    const r = await resetSettings(asKeys(["workbench.panel.pinned"]));
+    expect(r.values).toMatchObject({ workbenchPanelPinned: true, workbenchAuxBarPinned: false });
+    expect(r.modified).not.toContain("workbench.panel.pinned");
+    const all = await resetSettings([]);
+    expect(all.values).toMatchObject(PINS);
+    expect(all.modified).toEqual([]);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("mock store rejects non-boolean pin patches", async () => {
+    for (const v of ["false", 0, null, []]) {
+      await expect(setSettings(asPatch({ workbenchPanelPinned: v })), String(v)).rejects.toBeDefined();
+    }
+    await expect(getSettings().then((s) => s.values)).resolves.toMatchObject(PINS);
+  });
+
+  describe("tauri mode", () => {
+    beforeEach(() => {
+      (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    });
+    afterEach(() => {
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    });
+
+    it("forwards an 8-key config-changed broadcast and refetches on the stale 5-key shape", async () => {
+      const fresh = withValues({ workbenchAuxBarPinned: false }) as SettingsSnapshot;
+      fake.reply = { status: "ok", data: fresh };
+      const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
+      await onSettingsChanged((s, k) => seen.push([s, k]));
+      const eight = { ...fresh, modified: ["workbench.auxBar.pinned"] };
+      fake.listeners[0]({ payload: { keys: ["workbench.auxBar.pinned"], snapshot: eight } });
+      expect(seen).toEqual([[eight, ["workbench.auxBar.pinned"]]]);
+      expect(fake.calls).toEqual([]);
+      // A stale/forged 5-key snapshot is rejected and replaced by a fetch.
+      fake.listeners[0]({ payload: { keys: ["workbench.panel.pinned"], snapshot: { ...defaultSnapshot(), values: fiveKeyValues() } } });
+      await vi.waitFor(() => expect(fake.calls).toEqual([{ cmd: "get", args: [] }]));
+      await vi.waitFor(() => expect(seen).toHaveLength(2));
+    });
+
+    it("a pin key in a broadcast is accepted, an unknown pin-like key is dropped", async () => {
+      const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
+      await onSettingsChanged((s, k) => seen.push([s, k]));
+      const good = withValues({}) as SettingsSnapshot;
+      fake.listeners[0]({ payload: { keys: ["workbench.sideBar.pinned", "workbench.sidebar.pinned"], snapshot: good } });
+      expect(seen).toEqual([[good, ["workbench.sideBar.pinned"]]]);
+    });
   });
 });

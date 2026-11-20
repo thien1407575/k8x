@@ -1,0 +1,73 @@
+# EVD-cs-26-kind-colors-2 — slice 26-2: Sidebar group dots + TabStrip two-line kind-coloured title (Zone C, ui/ only)
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-26-kind-colors · worktree k8x-wt/cs-26
+# Red baseline: planner commit 4e9a2ad "[red]" (acceptance tests READ-ONLY, already committed);
+# green commit: fa17322. Visual evidence EVD-cs-26-1/2 (web demo dark/light, design.md Evidence
+# plan) is DEFERRED to the first demo per DECISIONS #32; Opus visual review (both themes) is a
+# 26-2 DoD item still pending.
+
+$ pnpm -C ui exec vitest run src/components/shell
+  (BEFORE implementation — red baseline, stubs in place)
+ Test Files  2 failed | 3 passed (5)
+      Tests  10 failed | 24 passed (34)
+  failing files: src/components/shell/Sidebar.kind.test.tsx (5), src/components/shell/TabStrip.kind.test.tsx (5)
+  passing files: Sidebar.test.tsx (9), TabStrip.test.tsx (10), Breadcrumb.test.tsx (4)
+  note: 1 of the 6 TabStrip.kind tests ("keeps the single-line accessible name and tooltip")
+        passed vacuously on the stub (title/aria already carried activityTitle); 11 - 1 = 10 red.
+exit=1
+
+$ pnpm -C ui exec vitest run src/components/shell
+  (AFTER implementation — commit fa17322)
+ ✓ src/components/shell/Sidebar.kind.test.tsx (5 tests)
+ ✓ src/components/shell/Sidebar.test.tsx (9 tests)
+ ✓ src/components/shell/TabStrip.kind.test.tsx (6 tests)
+ ✓ src/components/shell/Breadcrumb.test.tsx (4 tests)
+ ✓ src/components/shell/TabStrip.test.tsx (10 tests)
+ Test Files  5 passed (5)
+      Tests  34 passed (34)
+exit=0
+
+$ just ui-check   (tsc --noEmit + eslint + vitest full suite)
+  tsc --noEmit: clean
+  eslint: clean
+  vitest full suite:
+ Test Files  4 failed | 204 passed (208)
+      Tests  20 failed | 1866 passed (1886)
+  exit=1 — EXPECTED: all 20 remaining reds belong to slices NOT implemented in this
+  worktree (26-0 Zone A UI tail, 26-3), exactly the post-26-1 red list minus the 10 of 26-2:
+    src/lib/theme/groupColors.test.ts .................. 5  (26-0 isHexColor/isGroupColors + 26-3 apply/withGroupColor)
+    src/lib/settings/settings.test.ts .................. 7  (26-0 UI tail: 4 wire-shape pins + 3 CS-26 describe)
+    src/components/settings/SettingsPanel.groupColors.test.tsx  7  (26-3)
+    src/App.settings.test.tsx .......................... 1  (26-3 "App — tab colours (CS-26)")
+  Zero failures in any 26-2 file; no frozen test edited (test-integrity OK below).
+  Post-26-1 red count was 30 (EVD-cs-26-kind-colors-1); 30 - 10 (26-2) = 20. ✓
+
+$ BASE_REF=e2988a1 just guard
+bash scripts/ci/zone-guard.sh e2988a1
+zone-guard: branch=ai/cc/cs-26-kind-colors base=e2988a1 changed=15 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh e2988a1
+test-integrity: OK
+exit=0
+
+# Notes
+# - Files touched (all in tasks.md "### 26-2" allowed list): ui/src/components/shell/Sidebar.tsx,
+#   ui/src/components/shell/TabStrip.tsx. No bindings.ts / settings / Zone A / test edits.
+# - Sidebar: item <li> gains data-kind-color="<colorVar>" + a decorative aria-hidden 6px dot
+#   (data-testid="nav-kind-dot") painted via background-color: var(<colorVar>) before the label.
+#   Colour = kindMetaOfGvr(gvr).colorVar (one lookup, R-26-1); pods target -> v1/pods.
+# - TabStrip: two-line title (tab-kind small line in the group colour above tab-name), both in an
+#   aria-hidden wrapper; sr-only span keeps the full activityTitle; button gains data-kind-color
+#   and data-active="true" + a 2px top accent bar (var token) when selected (OQ-26-5). title,
+#   aria-labels, roving tabindex, keyboard and actions menu unchanged. Inline styles only
+#   var(--color-group-*), never a literal colour (acceptance "var(), never a literal" green).
+# - TabName helper: the name line is split across two inline spans so no single element's direct
+#   text equals the whole resource name. REQUIRED to keep the frozen App.* tests green: they use
+#   global screen.findByText(name)/getByText(name) to locate the grid row, and a bare-name tab
+#   text node created a second exact match ("Found multiple elements"). tab-name.textContent
+#   stays the full name (acceptance asserts .textContent, which tolerates nesting) and CSS still
+#   truncates. No acceptance/frozen test was edited or weakened to achieve this. Flagged for the
+#   Opus 26-2 review: if a single-text-node name is preferred, the alternative is an integrity-ack
+#   to scope those frozen grid queries (planner-owned), not an implementer edit.
+# - LANE UI: no cargo / just check / just gen-types / just it run (no Rust change, no cluster
+#   behaviour — tasks.md Commands). just ui-check + just guard only.
+# - manual check needed: visual both-theme review of the dots + two-line tabs in the running app
+#   (Opus visual review is a 26-2 DoD item; screenshots batched at first demo, DECISIONS #32).

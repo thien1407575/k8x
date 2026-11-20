@@ -78,9 +78,12 @@ const subs = () => fake.subs as Sub[];
 const lastSub = () => subs()[subs().length - 1];
 const POD = MOCK_PODS[1];
 
+// CS-26-0b integrity-ack: the wire shape gains 3 booleans (spread so this file type-checks before and after `just gen-types`).
+const PIN_DEFAULTS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true };
+
 function snapshot(values: Partial<SettingsSnapshot["values"]> = {}): SettingsSnapshot {
   return {
-    values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow", ...values },
+    values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: true, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, ...PIN_DEFAULTS, ...values },
     modified: [],
     warnings: [],
     writable: true,

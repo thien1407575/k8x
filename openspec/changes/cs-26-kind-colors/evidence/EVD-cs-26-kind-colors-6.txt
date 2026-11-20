@@ -1,0 +1,91 @@
+# EVD-cs-26-kind-colors-6 — slice 26-6: panel pin / auto-hide UI (Zone C, ui/ only)
+# Captured: 2026-11-20 · Windows 11 · branch ai/cc/cs-26-kind-colors · worktree k8x-wt/cs-26
+# STATUS: GREEN — slice acceptance 101/101 (30 new acceptance flipped red->green + 71 frozen).
+# No frozen test edited (test-integrity OK). Implementation commit 0e9bab3.
+# Red baseline: planner commit 6f89215 "[red]" (acceptance tests READ-ONLY, already
+# committed — same pattern as EVD-1/2/3/4/5). Baseline re-run this session BEFORE implementing.
+# LANE UI: no cargo / just check / just gen-types / just it run (no Rust/DTO change;
+# tasks.md Commands 26-6: vitest slice + just ui-check + just guard, no just it).
+# Visual evidence EVD-cs-26-6 (pin/auto-hide overlay, rails, both themes — design.md
+# Evidence plan) is DEFERRED to the first demo per DECISIONS #32: manual check needed.
+# Opus review of the 26-6 diff is a DoD item still pending.
+
+$ pnpm -C ui exec vitest run src/lib/shell/dock.test.ts src/components/shell src/App.dock.test.tsx
+  (BEFORE implementation — red baseline on the planner stubs, this session)
+ ❯ src/lib/shell/dock.test.ts        (8 tests | 4 failed)
+ ❯ src/components/shell/Dock.test.tsx (15 tests | 10 failed)
+ ❯ src/App.dock.test.tsx             (17 tests | 16 failed)
+ ✓ NewTerminalButton (6) ✓ Sidebar.open (6) ✓ Sidebar.kind (5) ✓ Sidebar (9)
+ ✓ TabStrip.kind (6) ✓ TabStrip (10) ✓ TabStrip.pin (15) ✓ Breadcrumb (4)
+ Test Files  3 failed | 8 passed (11)
+      Tests  30 failed | 71 passed (101)
+exit=1
+  30 reds = exactly the tasks.md "Red status (26-6)" register: App.dock 16, Dock 10,
+  dock.test 4. The other 71 (frozen shell/sidebar/tabstrip/breadcrumb + the trivial
+  stub-green cases) already passed.
+
+$ pnpm -C ui exec vitest run src/lib/shell/dock.test.ts src/components/shell src/App.dock.test.tsx
+  (AFTER implementation — commit 0e9bab3, 6 allowed files only:
+   ui/src/lib/shell/dock.ts, ui/src/components/shell/DockHeader.tsx,
+   ui/src/components/shell/DockRail.tsx, ui/src/components/shell/Sidebar.tsx (header
+   slot only), ui/src/index.css (additive), ui/src/App.tsx)
+ ✓ src/lib/shell/dock.test.ts                 (8 tests)
+ ✓ src/components/shell/Dock.test.tsx         (15 tests)
+ ✓ src/App.dock.test.tsx                      (17 tests)
+ ✓ src/components/shell/Sidebar.test.tsx      (9 tests)   [frozen]
+ ✓ src/components/shell/Sidebar.kind.test.tsx (5 tests)   [frozen]
+ ✓ src/components/shell/Sidebar.open.test.tsx (6 tests)   [frozen]
+ ✓ src/components/shell/TabStrip.test.tsx     (10 tests)  [frozen]
+ ✓ src/components/shell/TabStrip.pin.test.tsx (15 tests)  [frozen]
+ ✓ src/components/shell/TabStrip.kind.test.tsx (6 tests)  [frozen]
+ ✓ src/components/shell/Breadcrumb.test.tsx   (4 tests)   [frozen]
+ ✓ src/components/shell/NewTerminalButton.test.tsx (6 tests) [frozen]
+ Test Files  11 passed (11)
+      Tests  101 passed (101)
+exit=0
+  Contracts honoured: panel names left "Resources", bottom "Terminal · Logs", right
+  "Inspector"; test ids dock-<id> (data-mode / data-peek), dock-header/pin/hide-<id>,
+  dock-rail-<id> (role=group, aria-label "<name> rail"), dock-show-<id> (hidden mode
+  only); DockHeader {dock,label,pinned,onTogglePin,onHide} exactly two buttons, icons
+  SVG aria-hidden; DockRail {dock,label,mode,items,onShow,onItem,onHover} null when
+  docked or empty; timers live in App (hover peek 150 ms, leave hide 400 ms, re-enter
+  cancels); never hides while focus is inside; Esc on a panel control closes + focuses
+  the rail, Esc inside xterm passes through; click outside / choosing an item closes;
+  each pin toggle sends ONE camelCase key (workbenchSideBarPinned / workbenchPanelPinned
+  / workbenchAuxBarPinned); config-changed broadcasts flip the mode with zero writes;
+  Hide is session-only; keep-mounted rule preserved (shells/log streams stay mounted
+  and alive while a panel is collapsed); index.css .dock-overlay transform + transition
+  100 ms (<=120 ms), tokens only, no !important, off under prefers-reduced-motion.
+
+$ just ui-check   (tsc + eslint + vitest full suite)
+pnpm -C ui exec tsc --noEmit      -> clean (no output, exit 0)
+pnpm -C ui lint (eslint .)        -> clean (no output, exit 0)
+pnpm -C ui test --run (vitest)
+ Test Files  1 failed | 218 passed (219)
+      Tests  3 failed | 2020 passed (2023)
+exit=1 (recipe ui-check failed on line 30 — EXPECTED: reds of ANOTHER slice only)
+  All 3 reds are the CS-26-4 blocked cases (IA-26-4-b), src/App.preview.test.tsx:
+    "a sidebar click replaces the preview tab instead of appending",
+    "pinning the tab keeps it: the next sidebar click opens a new preview tab beside it",
+    "Ctrl+click on a sidebar item always opens a new tab"
+    — planner test defect escalated in escalation-26-4-b.md, awaiting decision.
+  Zero reds attributable to 26-6: the slice's 30 reds all flipped red->green. The
+  remaining 3 are exactly the IA-26-4-b blocked cases carried from EVD-4/EVD-5 (the
+  30 CS-26-6 stub reds listed in EVD-5 are now gone).
+
+$ BASE_REF=1781a24 just guard   (after the [green] commit 0e9bab3)
+bash scripts/ci/zone-guard.sh 1781a24
+zone-guard: branch=ai/cc/cs-26-kind-colors base=1781a24 changed=16 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1781a24
+test-integrity: OK
+exit=0 — no findings. zones.toml untouched; no acceptance test modified; no new
+dependency, no unsafe / eslint-disable / .skip / unwrap / expect / panic added.
+changed=16 = the 26-4/26-5 commits after base 1781a24 plus the 6 files of 26-6.
+
+# Addendum (post-commit, same pattern as EVD-4/EVD-5 / commits 98a8bd3, cf63b0d):
+$ BASE_REF=1781a24 just guard   (after commits 0e9bab3 [green] + babf8ee [docs])
+bash scripts/ci/zone-guard.sh 1781a24
+zone-guard: branch=ai/cc/cs-26-kind-colors base=1781a24 changed=17 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 1781a24
+test-integrity: OK
+exit=0 — changed=17 adds the EVD-6 evidence file; zoneA=0, no findings.

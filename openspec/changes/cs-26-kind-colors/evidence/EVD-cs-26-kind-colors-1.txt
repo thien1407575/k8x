@@ -1,0 +1,62 @@
+# EVD-cs-26-kind-colors-1 — slice 26-1: group colour tokens + navGroupOf/kindMeta/tabTitle (Zone C, ui/ only)
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-26-kind-colors · worktree k8x-wt/cs-26
+# Red baseline: planner commit 4e9a2ad "[red]"; green commit: 70ffe76.
+# Visual evidence EVD-cs-26-1/2 (web demo dark/light, design.md Evidence plan) is DEFERRED
+# to the first demo per DECISIONS #32 — the dot/tab DOM it shows lands with slice 26-2.
+
+$ pnpm -C ui exec vitest run src/lib/nav src/lib/shell/tabTitle.test.ts src/kindColors.css.test.ts src/index.css.test.ts
+  (BEFORE implementation — red baseline, stubs in place)
+ Test Files  3 failed | 3 passed (6)
+      Tests  56 failed | 49 passed (105)
+  failing files: src/lib/nav/kindMeta.test.ts, src/lib/shell/tabTitle.test.ts, src/kindColors.css.test.ts
+  passing files: src/lib/nav/tree.test.ts, src/lib/nav/navState.test.ts, src/index.css.test.ts
+exit=1
+
+$ pnpm -C ui exec vitest run src/lib/nav src/lib/shell/tabTitle.test.ts src/kindColors.css.test.ts src/index.css.test.ts
+  (AFTER implementation — commit 70ffe76)
+ ✓ src/lib/shell/tabTitle.test.ts (9 tests)
+ ✓ src/kindColors.css.test.ts (9 tests)
+ ✓ src/lib/nav/navState.test.ts (9 tests)
+ ✓ src/lib/nav/kindMeta.test.ts (44 tests)
+ ✓ src/index.css.test.ts (22 tests)
+ ✓ src/lib/nav/tree.test.ts (12 tests)   <- buildNavTree output unchanged
+ Test Files  6 passed (6)
+      Tests  105 passed (105)
+exit=0
+
+$ just ui-check   (tsc --noEmit + eslint + vitest full suite)
+  tsc --noEmit: clean
+  eslint: clean
+  vitest full suite:
+ Test Files  6 failed | 202 passed (208)
+      Tests  30 failed | 1856 passed (1886)
+  exit=1 — EXPECTED: all 30 remaining reds belong to slices NOT implemented in this
+  worktree (26-0 Zone A UI tail, 26-2, 26-3), exactly the kickoff red list minus 26-1:
+    src/lib/theme/groupColors.test.ts .................. 5  (26-0 isHexColor/isGroupColors + 26-3 apply/withGroupColor)
+    src/lib/settings/settings.test.ts .................. 7  (26-0 UI tail: 4 wire-shape pins + 3 CS-26 describe)
+    src/components/settings/SettingsPanel.groupColors.test.tsx  7  (26-3)
+    src/App.settings.test.tsx .......................... 1  (26-3 "App — tab colours (CS-26)")
+    src/components/shell/Sidebar.kind.test.tsx ......... 5  (26-2)
+    src/components/shell/TabStrip.kind.test.tsx ........ 5  (26-2)
+  Zero failures in any 26-1 file; no frozen test edited (test-integrity OK below).
+  Kickoff red count was 86 (tasks.md "Red status at kickoff"); 86 - 56 (26-1) = 30. ✓
+
+$ BASE_REF=e2988a1 just guard
+bash scripts/ci/zone-guard.sh e2988a1
+zone-guard: branch=ai/cc/cs-26-kind-colors base=e2988a1 changed=12 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh e2988a1
+test-integrity: OK
+exit=0
+
+# Notes
+# - Palette = approved mockup v7 values; one AA fix: light custom #00796b (4.48:1 on
+#   panel2) -> #007568 (4.72:1). All 8 tokens pairwise distinct, >= 4.5:1 on
+#   bg/bg2/panel/panel2 in both themes (pinned by kindColors.css.test.ts, green).
+# - No --color-kind-* token exists (grep + kindColors.css.test.ts pin).
+# - Files touched (all in tasks.md "### 26-1" allowed list): ui/src/index.css,
+#   ui/src/lib/nav/tree.ts (navGroupOf body only), ui/src/lib/nav/kindMeta.ts,
+#   ui/src/lib/shell/tabTitle.ts. No bindings.ts / settings / Zone A / test edits.
+# - LANE UI: no cargo / just check / just gen-types / just it run (no Rust change,
+#   no cluster behaviour — tasks.md Commands).
+# - manual check needed: visual both-theme review of the tokens in the running app
+#   (Opus visual review is a 26-2 DoD item; screenshots batched at first demo).
