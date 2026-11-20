@@ -293,6 +293,7 @@ import {
 } from "./lib/shell/shellStore";
 import {
   LAYOUT_SAVE_DEBOUNCE_MS,
+  mergeRestoredLayout,
   restoreContextLayout,
   snapshotContextLayout,
 } from "./lib/shell/layout";
@@ -2507,16 +2508,26 @@ export default function App() {
   const seedTakenRef = useRef(false);
 
   /** Apply a layout view (load / reload / reset): role, restore (primary +
-   *  bound only), baseline, toast. The restore installs a whole validated
-   *  shell; `dispatchShell` advances `shellRef` synchronously, so the baseline
-   *  is the projection AFTER the restore — the load itself never saves. */
+   *  bound only), baseline, toast. G2 fix round (MED-1, #46): the restore
+   *  replaces ONLY the persisted projection — `mergeRestoredLayout` keeps
+   *  every non-persisted activity (unpinned, right zone, other cluster, live
+   *  sessions) appended after the restored tabs. MED-2: any pending debounced
+   *  save is dropped here too, so an edit made while the IPC was in flight
+   *  can never overwrite the applied view. `dispatchShell` advances `shellRef`
+   *  synchronously, so the baseline is the projection AFTER the merge — the
+   *  load itself never saves. */
   const applyLayoutView = useCallback(
     (view: LayoutView, clusterId: string | null): void => {
+      if (layoutTimerRef.current !== null) {
+        clearTimeout(layoutTimerRef.current);
+        layoutTimerRef.current = null;
+      }
+      layoutPendingWireRef.current = null;
       setLayoutRole(view.role);
       if (clusterId !== null && view.role === "primary" && view.layout != null) {
         dispatchShell({
           type: "restoreContextLayout",
-          state: restoreContextLayout(view.layout, clusterId),
+          state: mergeRestoredLayout(shellRef.current, restoreContextLayout(view.layout, clusterId), clusterId),
         });
       }
       layoutBaselineRef.current =
@@ -2731,9 +2742,16 @@ export default function App() {
   );
 
   /** workbench.reloadLayout / the defaulted toast's Reload: re-read the file
-   *  and apply what it returns (a defaulted result shows the toast). */
+   *  and apply what it returns (a defaulted result shows the toast).
+   *  G2 fix round (MED-2, #46): the pending debounced save is cancelled
+   *  BEFORE the IPC call — it must never overwrite the reload. */
   const reloadLayout = useCallback(async (): Promise<void> => {
     const clusterId = pinnedRef.current?.id ?? null;
+    if (layoutTimerRef.current !== null) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = null;
+    }
+    layoutPendingWireRef.current = null;
     try {
       const view = await layoutReload();
       applyLayoutView(view, clusterId);
@@ -2742,10 +2760,17 @@ export default function App() {
     }
   }, [applyLayoutView]);
 
-  /** The reset dialog's confirm: layoutReset removes this cluster's entry. */
+  /** The reset dialog's confirm: layoutReset removes this cluster's entry.
+   *  G2 fix round (MED-2, #46): the pending debounced save is cancelled
+   *  BEFORE the IPC call — it must never recreate the reset entry. */
   const confirmReset = useCallback((): void => {
     setResetConfirmOpen(false);
     const clusterId = pinnedRef.current?.id ?? null;
+    if (layoutTimerRef.current !== null) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = null;
+    }
+    layoutPendingWireRef.current = null;
     void layoutReset()
       .then((view) => applyLayoutView(view, clusterId))
       .catch(() => {
@@ -4041,6 +4066,10 @@ export default function App() {
     // CS-31 (design §5): the seven layout commands — user-only, no args, no
     // default keybinding. popOut/redock act on the ACTIVE main tab.
     "workbench.popOut": () => {
+      // G2 fix round (LOW-5, #46): a pop-out window never pops out again.
+      if (layoutRole === "popout") {
+        return { ok: false, code: "unavailable", message: "already a pop-out window" };
+      }
       const active = activeOf(shellRef.current, "main");
       if (active === null) return { ok: false, code: "unavailable", message: "no active tab" };
       popOutTab(active.id);
