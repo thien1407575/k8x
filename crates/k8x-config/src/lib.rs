@@ -7,6 +7,8 @@
 //! - **preserve comments** when writing values back from the Settings UI
 //!   (P0 spike — DECISIONS/ARCHITECTURE §11).
 //!
+//! - CS-31a: the `layout.json` byte store ([`layout_store`] — no schema, no key
+//!   parameter; bounded reads, atomic capped owner-only writes).
 //! - CS-07: the typed L1 settings store ([`settings`] — `settings.json`,
 //!   closed flat key set, atomic owner-only writes, tolerant load).
 //!
@@ -19,6 +21,7 @@
 pub mod error;
 pub mod jsonc;
 pub mod layered;
+pub mod layout_store;
 pub mod settings;
 
 pub use error::ConfigError;
