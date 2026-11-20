@@ -2,20 +2,21 @@
 //! tauri/tokio/IO so it is unit-testable here (k8x-app has no test targets —
 //! tauri#14580).
 //!
-//! FROZEN STUB (planner, `[red]`): signatures and constants below are the
-//! contract of `openspec/changes/cs-31-layout/design.md` §2. Bodies are safe
-//! but deliberately WRONG so `tests/layout_contract.rs` and
-//! `tests/layout_seeds.rs` fail on assertions. The implementer replaces the
-//! bodies only; it MUST NOT change a signature, constant or public field.
+//! The signatures, constants and public fields below are the frozen contract of
+//! `openspec/changes/cs-31-layout/design.md` §2. Only bodies (plus private
+//! helpers / private fields) are implemented here.
 //!
 //! Contract summary:
 //! - `layout.json` content is UNTRUSTED input on load: byte-capped, parsed
-//!   defensively, entries with unknown kind/zone or over-long strings are
-//!   dropped one by one, anything structurally wrong falls back to the default
-//!   document (never an error, never a panic);
+//!   defensively (depth-safe), entries with unknown kind/zone, a hostile
+//!   charset or over-long strings are dropped one by one, anything structurally
+//!   wrong falls back to the default document (never an error, never a panic);
 //! - only the whitelisted fields of [`TabLayout`]/[`ContextLayout`] are ever
 //!   persisted — no route, filter, selection, session id, object data;
-//! - errors are static (never echo a key, name or file content).
+//! - errors are static (never echo a key, name or file content);
+//! - a corrupt file is never silently replaced: after a `Defaulted` load the
+//!   store blocks saves until an explicit, committed reset (LOW-1); a
+//!   newer-version file is read-only for the process.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,21 +61,45 @@ pub enum Kind {
 impl Kind {
     /// Wire name (`"workloads"`, …) — identical to the TS `ActivityKind` string.
     pub fn as_str(self) -> &'static str {
-        // STUB — wrong on purpose.
-        ""
+        match self {
+            Kind::Overview => "overview",
+            Kind::Workloads => "workloads",
+            Kind::Resources => "resources",
+            Kind::Inspector => "inspector",
+            Kind::Yaml => "yaml",
+            Kind::Diff => "diff",
+            Kind::Logs => "logs",
+            Kind::Terminal => "terminal",
+            Kind::Sessions => "sessions",
+            Kind::Settings => "settings",
+            Kind::Topology => "topology",
+            Kind::Ai => "ai",
+        }
     }
 
     /// Parse a wire name; `None` for anything outside the closed set.
-    pub fn parse(_name: &str) -> Option<Kind> {
-        // STUB — wrong on purpose.
-        None
+    pub fn parse(name: &str) -> Option<Kind> {
+        match name {
+            "overview" => Some(Kind::Overview),
+            "workloads" => Some(Kind::Workloads),
+            "resources" => Some(Kind::Resources),
+            "inspector" => Some(Kind::Inspector),
+            "yaml" => Some(Kind::Yaml),
+            "diff" => Some(Kind::Diff),
+            "logs" => Some(Kind::Logs),
+            "terminal" => Some(Kind::Terminal),
+            "sessions" => Some(Kind::Sessions),
+            "settings" => Some(Kind::Settings),
+            "topology" => Some(Kind::Topology),
+            "ai" => Some(Kind::Ai),
+            _ => None,
+        }
     }
 
     /// Live-session kinds (`logs`, `terminal`): never movable between windows
     /// while sessions are window-scoped (02-conventions interim rule).
     pub fn is_session(self) -> bool {
-        // STUB — wrong on purpose.
-        false
+        matches!(self, Kind::Logs | Kind::Terminal)
     }
 }
 
@@ -89,14 +114,21 @@ pub enum Zone {
 impl Zone {
     /// Wire name (`"main"`, `"bottom"`, `"right"`).
     pub fn as_str(self) -> &'static str {
-        // STUB — wrong on purpose.
-        ""
+        match self {
+            Zone::Main => "main",
+            Zone::Bottom => "bottom",
+            Zone::Right => "right",
+        }
     }
 
     /// Parse a wire name; `None` for anything else.
-    pub fn parse(_name: &str) -> Option<Zone> {
-        // STUB — wrong on purpose.
-        None
+    pub fn parse(name: &str) -> Option<Zone> {
+        match name {
+            "main" => Some(Zone::Main),
+            "bottom" => Some(Zone::Bottom),
+            "right" => Some(Zone::Right),
+            _ => None,
+        }
     }
 }
 
@@ -216,34 +248,70 @@ pub enum LayoutError {
     NotMovable,
 }
 
+/// Bidi / format characters rejected everywhere in untrusted layout strings
+/// (MED-1 / MED-2): U+202A–202E, U+2066–2069, U+200E/F, U+2028/2029, U+FEFF.
+fn is_bidi_or_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{FEFF}'
+    )
+}
+
 /// `true` for a legal `layouts` key: non-empty, `<= MAX_LAYOUT_NAME_CHARS`
-/// chars, no control characters, no leading/trailing whitespace.
-pub fn is_valid_layout_key(_key: &str) -> bool {
-    // STUB — wrong on purpose.
-    false
+/// **bytes**, no control characters, no bidi/format characters, and nothing
+/// `trim()` would strip at either end (MED-2). `/`, `:`, dots and non-ASCII
+/// letters stay valid (EKS ARNs, GKE names). The key is only a JSON map key —
+/// nothing here builds a path from it.
+pub fn is_valid_layout_key(key: &str) -> bool {
+    if key.is_empty() || key.len() > MAX_LAYOUT_NAME_CHARS {
+        return false;
+    }
+    if key.trim() != key {
+        return false;
+    }
+    !key.chars().any(|c| c.is_control() || is_bidi_or_format(c))
 }
 
 /// Which tabs are written to disk: only pinned tabs, and never a tab of the
 /// `right` zone (the Inspector zone) even when pinned — "Inspector pins are
 /// not persisted" (DECISIONS #48, CS-26 R-26-6). Main-zone pins persist.
 /// The same rule drops `right`-zone entries found in a file at load.
-pub fn persistable(_zone: Zone, _pinned: bool) -> bool {
-    // STUB — wrong on purpose.
-    false
+pub fn persistable(zone: Zone, pinned: bool) -> bool {
+    pinned && zone != Zone::Right
 }
 
 /// Ordering key of a window label: `main` = 0, canonical `cw-<n>` = `n`
-/// (numeric, so `cw-10` sorts after `cw-2`), anything else `None`.
-pub fn window_order(_label: &str) -> Option<u64> {
-    // STUB — wrong on purpose.
-    None
+/// (numeric, so `cw-10` sorts after `cw-2`), anything else `None`. Canonical
+/// `cw-<n>` has no leading zero and `n >= 1`.
+pub fn window_order(label: &str) -> Option<u64> {
+    if label == "main" {
+        return Some(0);
+    }
+    let digits = label.strip_prefix("cw-")?;
+    if digits.is_empty() || digits.starts_with('0') {
+        return None;
+    }
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
 }
 
 /// The owner among the windows bound to one cluster: the lowest
 /// [`window_order`] that is not a pop-out. Labels with no order are ignored.
-pub fn owner_window<'a>(_bound: &'a [String], _popouts: &BTreeSet<String>) -> Option<&'a str> {
-    // STUB — wrong on purpose.
-    None
+pub fn owner_window<'a>(bound: &'a [String], popouts: &BTreeSet<String>) -> Option<&'a str> {
+    bound
+        .iter()
+        .filter(|label| !popouts.contains(*label))
+        .filter_map(|label| window_order(label).map(|order| (order, label.as_str())))
+        .min_by_key(|(order, _)| *order)
+        .map(|(_, label)| label)
 }
 
 /// Whether a window may write its cluster's layout.
@@ -265,6 +333,8 @@ pub enum SaveDecision {
 pub struct PreparedSave {
     pub bytes: Vec<u8>,
     doc: LayoutDoc,
+    /// `true` for a reset: only a committed reset lifts the corrupt-file block.
+    reset: bool,
 }
 
 /// In-memory layout state of the app (the bookkeeping `k8x-app` keeps behind
@@ -276,6 +346,10 @@ pub struct LayoutState {
     writable: bool,
     generation: u64,
     popouts: BTreeSet<String>,
+    /// LOW-1 corrupt-file block: set by a `Defaulted` load, lifted only by a
+    /// committed reset or a later `Ok` load. Distinct from `writable` (which
+    /// tracks the newer-version flag) so `writable()` keeps its frozen meaning.
+    blocked: bool,
 }
 
 impl LayoutState {
@@ -286,19 +360,18 @@ impl LayoutState {
             writable: true,
             generation: 0,
             popouts: BTreeSet::new(),
+            blocked: false,
         }
     }
 
     /// `false` after a [`LoadStatus::NewerVersion`] load, until a later `Ok` load.
     pub fn writable(&self) -> bool {
-        // STUB — wrong on purpose.
-        !self.writable
+        self.writable
     }
 
     /// Bumped by [`LayoutState::finish_save`] and by an `Ok` load.
     pub fn generation(&self) -> u64 {
-        // STUB — wrong on purpose.
-        self.generation.wrapping_add(7)
+        self.generation
     }
 
     /// The last good document.
@@ -307,9 +380,8 @@ impl LayoutState {
     }
 
     /// The layout stored for `key`, if any.
-    pub fn layout_for(&self, _key: &str) -> Option<&ContextLayout> {
-        // STUB — wrong on purpose.
-        None
+    pub fn layout_for(&self, key: &str) -> Option<&ContextLayout> {
+        self.doc.layouts.get(key)
     }
 
     /// Fold in a load: `Ok` replaces the doc, sets writable and bumps the
@@ -317,53 +389,97 @@ impl LayoutState {
     /// changes nothing else; `NewerVersion` keeps the doc and clears
     /// `writable`. Returns the load's status.
     pub fn apply_load(&mut self, load: LayoutLoad) -> LoadStatus {
-        // STUB — wrong on purpose.
-        let _ = &load.doc;
+        match load.status {
+            LoadStatus::Ok => {
+                self.doc = load.doc;
+                self.writable = true;
+                // OQ-18: a valid on-disk file lifts the corrupt-file block.
+                self.blocked = false;
+                self.generation = self.generation.wrapping_add(1);
+            }
+            LoadStatus::Defaulted(_) => {
+                // Keep the last good doc + generation; block saves (LOW-1).
+                self.blocked = true;
+            }
+            LoadStatus::NewerVersion => {
+                // Keep the doc; read-only for the process. A reset cannot lift
+                // this (only a later `Ok` load can).
+                self.writable = false;
+            }
+        }
         load.status
     }
 
     /// Flag `window` as a pop-out (never an owner, never saves).
-    pub fn mark_popout(&mut self, _window: &str) {
-        // STUB — wrong on purpose.
-        let _ = &mut self.popouts;
+    pub fn mark_popout(&mut self, window: &str) {
+        self.popouts.insert(window.to_owned());
     }
 
     /// Forget `window` (called when it is destroyed). Idempotent.
-    pub fn clear_window(&mut self, _window: &str) {}
+    pub fn clear_window(&mut self, window: &str) {
+        self.popouts.remove(window);
+    }
 
     /// Whether `window` is flagged as a pop-out.
     pub fn is_popout(&self, window: &str) -> bool {
-        // STUB — wrong on purpose.
-        !self.popouts.contains(window)
+        self.popouts.contains(window)
     }
 
     /// Decide whether `window` may save. `bound` = labels of every window
     /// bound to the window's cluster (the window itself included when it is
     /// bound). Order of checks: `Unbound` (window not in `bound`), `ReadOnly`,
     /// `NotOwner`, else `Allowed`.
-    pub fn save_decision(&self, _window: &str, _bound: &[String]) -> SaveDecision {
-        // STUB — wrong on purpose.
-        SaveDecision::Unbound
+    pub fn save_decision(&self, window: &str, bound: &[String]) -> SaveDecision {
+        if !bound.iter().any(|label| label == window) {
+            return SaveDecision::Unbound;
+        }
+        if !self.writable || self.blocked {
+            return SaveDecision::ReadOnly;
+        }
+        match owner_window(bound, &self.popouts) {
+            Some(owner) if owner == window => SaveDecision::Allowed,
+            _ => SaveDecision::NotOwner,
+        }
     }
 
     /// Compute the save of `layout` under `key` without touching the state:
     /// sanitize + [`update_layout`] on a copy, then [`serialize_layout_file`].
-    pub fn prepare_save(&self, _key: &str, _layout: ContextLayout) -> Result<PreparedSave, LayoutError> {
-        // STUB — wrong on purpose.
-        Err(LayoutError::InvalidKey)
+    pub fn prepare_save(&self, key: &str, layout: ContextLayout) -> Result<PreparedSave, LayoutError> {
+        let mut doc = self.doc.clone();
+        update_layout(&mut doc, key, layout)?;
+        let bytes = serialize_layout_file(&doc)?;
+        Ok(PreparedSave {
+            bytes,
+            doc,
+            reset: false,
+        })
     }
 
     /// Like [`LayoutState::prepare_save`] but removes `key`'s entry.
-    pub fn prepare_reset(&self, _key: &str) -> Result<PreparedSave, LayoutError> {
-        // STUB — wrong on purpose.
-        Err(LayoutError::InvalidKey)
+    pub fn prepare_reset(&self, key: &str) -> Result<PreparedSave, LayoutError> {
+        if !is_valid_layout_key(key) {
+            return Err(LayoutError::InvalidKey);
+        }
+        let mut doc = self.doc.clone();
+        doc.layouts.remove(key);
+        let bytes = serialize_layout_file(&doc)?;
+        Ok(PreparedSave {
+            bytes,
+            doc,
+            reset: true,
+        })
     }
 
     /// Install a prepared save (call only after the file write succeeded):
     /// replaces the doc and bumps the generation by exactly one.
     pub fn finish_save(&mut self, prepared: PreparedSave) {
-        // STUB — wrong on purpose.
-        let _ = &prepared.doc;
+        self.doc = prepared.doc;
+        self.generation = self.generation.wrapping_add(1);
+        if prepared.reset {
+            // Only a committed reset lifts the corrupt-file block (LOW-1). It
+            // never restores `writable` (a newer-version file stays read-only).
+            self.blocked = false;
+        }
     }
 }
 
@@ -373,13 +489,225 @@ impl Default for LayoutState {
     }
 }
 
-/// Validate untrusted file bytes. Total function: never panics, never errors.
-pub fn parse_layout_file(_bytes: &[u8]) -> LayoutLoad {
-    // STUB — wrong on purpose.
+/// A default-document load result for the given failure class.
+fn defaulted(failure: LoadFailure) -> LayoutLoad {
     LayoutLoad {
         doc: LayoutDoc::default(),
-        status: LoadStatus::Ok,
+        status: LoadStatus::Defaulted(failure),
         dropped_entries: 0,
+    }
+}
+
+/// MED-1 namespace grammar: `"*"` or a lowercase DNS-1123 *charset* string
+/// (`[a-z0-9-]`, alphanumeric at both ends), `<= MAX_LAYOUT_NAME_CHARS` chars
+/// (OQ-17: charset + the existing 253 cap, not a 63-char label cap). The
+/// ASCII whitelist inherently excludes whitespace, control and bidi/format
+/// characters. Hand-written char loop — no regex.
+fn valid_namespace(ns: &str) -> bool {
+    if ns == "*" {
+        return true;
+    }
+    let len = ns.chars().count();
+    if len == 0 || len > MAX_LAYOUT_NAME_CHARS {
+        return false;
+    }
+    if !ns.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-')) {
+        return false;
+    }
+    let alphanumeric = |c: char| matches!(c, 'a'..='z' | '0'..='9');
+    match (ns.chars().next(), ns.chars().last()) {
+        (Some(first), Some(last)) => alphanumeric(first) && alphanumeric(last),
+        _ => false,
+    }
+}
+
+/// MED-1 target grammar: `/`-separated segments of `[A-Za-z0-9._:-]`, no
+/// segment empty or equal to `.` / `..`, `<= MAX_LAYOUT_TARGET_CHARS` chars.
+/// The ASCII whitelist inherently excludes whitespace, control, bidi/format
+/// characters and never allows `?` or `#`. Hand-written char loop — no regex.
+fn valid_target(target: &str) -> bool {
+    let len = target.chars().count();
+    if len == 0 || len > MAX_LAYOUT_TARGET_CHARS {
+        return false;
+    }
+    if !target
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-' | '/'))
+    {
+        return false;
+    }
+    for segment in target.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return false;
+        }
+    }
+    true
+}
+
+/// Apply the shared tab rules to a candidate list: drop non-persistable
+/// (`right`-zone) tabs, tabs with an invalid namespace/target charset, and
+/// per-zone overflow; normalise `group` to `0` outside `main` / without a split
+/// and clamp `>= 2` to `0`. Returns the kept tabs and the number dropped. Used
+/// identically by the file loader and the UI save path (MED-1).
+fn retain_tabs(tabs: Vec<TabLayout>, has_split: bool) -> (Vec<TabLayout>, usize) {
+    let mut kept: Vec<TabLayout> = Vec::new();
+    let mut dropped = 0usize;
+    let mut main_n = 0usize;
+    let mut bottom_n = 0usize;
+    for mut tab in tabs {
+        if !persistable(tab.zone, true) {
+            dropped += 1;
+            continue;
+        }
+        if !valid_namespace(&tab.namespace) || !valid_target(&tab.target) {
+            dropped += 1;
+            continue;
+        }
+        let full = match tab.zone {
+            Zone::Main => main_n >= MAX_TABS_PER_ZONE,
+            Zone::Bottom => bottom_n >= MAX_TABS_PER_ZONE,
+            Zone::Right => true,
+        };
+        if full {
+            dropped += 1;
+            continue;
+        }
+        if tab.zone != Zone::Main || !has_split {
+            tab.group = 0;
+        }
+        if tab.group >= 2 {
+            tab.group = 0;
+        }
+        match tab.zone {
+            Zone::Main => main_n += 1,
+            Zone::Bottom => bottom_n += 1,
+            Zone::Right => {}
+        }
+        kept.push(tab);
+    }
+    (kept, dropped)
+}
+
+/// Extract a tab's raw fields from untrusted JSON. `None` when the value is not
+/// an object or a required field is missing / has an unknown kind or zone; the
+/// charset / persistability / cap rules are applied later by [`retain_tabs`].
+fn parse_tab_raw(value: &serde_json::Value) -> Option<TabLayout> {
+    let obj = value.as_object()?;
+    let kind = obj.get("kind").and_then(|v| v.as_str()).and_then(Kind::parse)?;
+    let zone = obj.get("zone").and_then(|v| v.as_str()).and_then(Zone::parse)?;
+    let namespace = obj.get("namespace").and_then(|v| v.as_str())?.to_owned();
+    let target = obj.get("target").and_then(|v| v.as_str())?.to_owned();
+    let group = obj.get("group").and_then(|v| v.as_u64()).unwrap_or(0);
+    let group = if group >= 2 { 0 } else { group as u8 };
+    Some(TabLayout {
+        kind,
+        namespace,
+        target,
+        zone,
+        group,
+    })
+}
+
+/// Parse the optional `split`. An unknown orientation (or a non-object split)
+/// drops the split but keeps the layout, and is NOT counted as a dropped entry.
+/// The ratio is clamped to the divider bounds.
+fn parse_split(value: Option<&serde_json::Value>) -> Option<SplitLayout> {
+    let obj = value?.as_object()?;
+    let orientation = match obj.get("orientation").and_then(|v| v.as_str())? {
+        "horizontal" => Orientation::Horizontal,
+        "vertical" => Orientation::Vertical,
+        _ => return None,
+    };
+    let ratio = obj.get("ratio").and_then(|v| v.as_u64()).unwrap_or(500);
+    let ratio = ratio.clamp(u64::from(SPLIT_RATIO_MIN), u64::from(SPLIT_RATIO_MAX)) as u16;
+    Some(SplitLayout { orientation, ratio })
+}
+
+/// Parse one context layout object, counting dropped tabs. Missing / invalid
+/// visibility defaults to `true`, missing / non-array `tabs` to empty (neither
+/// counted), matching the TS `readVisible` fallback.
+fn parse_context(obj: &serde_json::Map<String, serde_json::Value>) -> (ContextLayout, usize) {
+    let bottom_visible = obj.get("bottomVisible").and_then(|v| v.as_bool()).unwrap_or(true);
+    let right_visible = obj.get("rightVisible").and_then(|v| v.as_bool()).unwrap_or(true);
+    let split = parse_split(obj.get("split"));
+    let has_split = split.is_some();
+    let mut dropped = 0usize;
+    let mut candidates: Vec<TabLayout> = Vec::new();
+    if let Some(tabs) = obj.get("tabs").and_then(|v| v.as_array()) {
+        for value in tabs {
+            match parse_tab_raw(value) {
+                Some(tab) => candidates.push(tab),
+                None => dropped += 1,
+            }
+        }
+    }
+    let (tabs, more) = retain_tabs(candidates, has_split);
+    dropped += more;
+    (
+        ContextLayout {
+            bottom_visible,
+            right_visible,
+            split,
+            tabs,
+        },
+        dropped,
+    )
+}
+
+/// Validate untrusted file bytes. Total function: never panics, never errors.
+/// Depth-safe: `serde_json`'s default recursion limit (128) rejects over-deep
+/// nesting before it can overflow the stack; the parsed [`serde_json::Value`]
+/// is then walked by hand so one bad tab never fails the whole file.
+pub fn parse_layout_file(bytes: &[u8]) -> LayoutLoad {
+    if bytes.len() > MAX_LAYOUT_FILE_BYTES {
+        return defaulted(LoadFailure::TooLarge);
+    }
+    let value: serde_json::Value = match serde_json::from_slice(bytes) {
+        Ok(value) => value,
+        Err(_) => return defaulted(LoadFailure::NotJson),
+    };
+    let Some(top) = value.as_object() else {
+        return defaulted(LoadFailure::BadShape);
+    };
+    let Some(layouts) = top.get("layouts").and_then(|v| v.as_object()) else {
+        return defaulted(LoadFailure::BadShape);
+    };
+    let Some(version) = top.get("version").and_then(|v| v.as_u64()) else {
+        return defaulted(LoadFailure::BadShape);
+    };
+    if version > u64::from(LAYOUT_VERSION) {
+        return LayoutLoad {
+            doc: LayoutDoc::default(),
+            status: LoadStatus::NewerVersion,
+            dropped_entries: 0,
+        };
+    }
+    let mut doc = LayoutDoc {
+        version: LAYOUT_VERSION,
+        layouts: BTreeMap::new(),
+    };
+    let mut dropped = 0usize;
+    for (key, value) in layouts {
+        if !is_valid_layout_key(key) {
+            dropped += 1;
+            continue;
+        }
+        if doc.layouts.len() >= MAX_LAYOUT_KEYS {
+            dropped += 1;
+            continue;
+        }
+        let Some(obj) = value.as_object() else {
+            dropped += 1;
+            continue;
+        };
+        let (layout, tab_drops) = parse_context(obj);
+        dropped += tab_drops;
+        doc.layouts.insert(key.clone(), layout);
+    }
+    LayoutLoad {
+        doc,
+        status: LoadStatus::Ok,
+        dropped_entries: dropped,
     }
 }
 
@@ -388,20 +716,97 @@ pub fn parse_layout_file(_bytes: &[u8]) -> LayoutLoad {
 /// forces `group = 0` outside `main` / without a split. Returns the cleaned
 /// layout and the number of dropped tabs.
 pub fn sanitize_layout(layout: ContextLayout) -> (ContextLayout, usize) {
-    // STUB — wrong on purpose.
-    (ContextLayout::default(), layout.tabs.len())
+    let has_split = layout.split.is_some();
+    let split = layout.split.map(|s| SplitLayout {
+        orientation: s.orientation,
+        ratio: s.ratio.clamp(SPLIT_RATIO_MIN, SPLIT_RATIO_MAX),
+    });
+    let (tabs, dropped) = retain_tabs(layout.tabs, has_split);
+    (
+        ContextLayout {
+            bottom_visible: layout.bottom_visible,
+            right_visible: layout.right_visible,
+            split,
+            tabs,
+        },
+        dropped,
+    )
 }
 
 /// Replace the entry of `key` in `doc` with the sanitized `layout`.
-pub fn update_layout(_doc: &mut LayoutDoc, _key: &str, _layout: ContextLayout) -> Result<(), LayoutError> {
-    // STUB — wrong on purpose.
-    Err(LayoutError::InvalidKey)
+pub fn update_layout(doc: &mut LayoutDoc, key: &str, layout: ContextLayout) -> Result<(), LayoutError> {
+    if !is_valid_layout_key(key) {
+        return Err(LayoutError::InvalidKey);
+    }
+    let is_new = !doc.layouts.contains_key(key);
+    if is_new && doc.layouts.len() >= MAX_LAYOUT_KEYS {
+        return Err(LayoutError::TooManyKeys);
+    }
+    let (clean, _dropped) = sanitize_layout(layout);
+    doc.layouts.insert(key.to_owned(), clean);
+    Ok(())
 }
 
-/// Serialize `doc` (whitelisted fields only, deterministic key order).
-pub fn serialize_layout_file(_doc: &LayoutDoc) -> Result<Vec<u8>, LayoutError> {
-    // STUB — wrong on purpose.
-    Ok(Vec::new())
+/// Serialize `doc` (whitelisted fields only, deterministic key order). The
+/// output never exceeds [`MAX_LAYOUT_FILE_BYTES`].
+pub fn serialize_layout_file(doc: &LayoutDoc) -> Result<Vec<u8>, LayoutError> {
+    let mut layouts = serde_json::Map::new();
+    for (key, ctx) in &doc.layouts {
+        let mut entry = serde_json::Map::new();
+        entry.insert(
+            "bottomVisible".to_owned(),
+            serde_json::Value::Bool(ctx.bottom_visible),
+        );
+        entry.insert(
+            "rightVisible".to_owned(),
+            serde_json::Value::Bool(ctx.right_visible),
+        );
+        if let Some(split) = &ctx.split {
+            let mut s = serde_json::Map::new();
+            let orientation = match split.orientation {
+                Orientation::Horizontal => "horizontal",
+                Orientation::Vertical => "vertical",
+            };
+            s.insert(
+                "orientation".to_owned(),
+                serde_json::Value::String(orientation.to_owned()),
+            );
+            s.insert("ratio".to_owned(), serde_json::Value::Number(split.ratio.into()));
+            entry.insert("split".to_owned(), serde_json::Value::Object(s));
+        }
+        let mut tabs = Vec::new();
+        for tab in &ctx.tabs {
+            let mut t = serde_json::Map::new();
+            t.insert(
+                "kind".to_owned(),
+                serde_json::Value::String(tab.kind.as_str().to_owned()),
+            );
+            t.insert(
+                "namespace".to_owned(),
+                serde_json::Value::String(tab.namespace.clone()),
+            );
+            t.insert("target".to_owned(), serde_json::Value::String(tab.target.clone()));
+            t.insert(
+                "zone".to_owned(),
+                serde_json::Value::String(tab.zone.as_str().to_owned()),
+            );
+            t.insert("group".to_owned(), serde_json::Value::Number(tab.group.into()));
+            tabs.push(serde_json::Value::Object(t));
+        }
+        entry.insert("tabs".to_owned(), serde_json::Value::Array(tabs));
+        layouts.insert(key.clone(), serde_json::Value::Object(entry));
+    }
+    let mut top = serde_json::Map::new();
+    top.insert(
+        "version".to_owned(),
+        serde_json::Value::Number(doc.version.into()),
+    );
+    top.insert("layouts".to_owned(), serde_json::Value::Object(layouts));
+    let bytes = serde_json::to_vec(&serde_json::Value::Object(top)).map_err(|_| LayoutError::TooLarge)?;
+    if bytes.len() > MAX_LAYOUT_FILE_BYTES {
+        return Err(LayoutError::TooLarge);
+    }
+    Ok(bytes)
 }
 
 /// Descriptor of the single activity that moves between windows (pop-out /
@@ -416,10 +821,16 @@ pub struct ActivitySeed {
 
 impl ActivitySeed {
     /// Validate a seed coming from the webview: closed kind, bounded strings,
-    /// and not a live-session kind ([`Kind::is_session`]).
-    pub fn validated(_seed: ActivitySeed) -> Result<ActivitySeed, LayoutError> {
-        // STUB — wrong on purpose.
-        Err(LayoutError::NotMovable)
+    /// and not a live-session kind ([`Kind::is_session`]). Uses the same
+    /// namespace/target grammar as the file loader and the save path (MED-1).
+    pub fn validated(seed: ActivitySeed) -> Result<ActivitySeed, LayoutError> {
+        if seed.kind.is_session() {
+            return Err(LayoutError::NotMovable);
+        }
+        if !valid_namespace(&seed.namespace) || !valid_target(&seed.target) {
+            return Err(LayoutError::NotMovable);
+        }
+        Ok(seed)
     }
 }
 
@@ -436,19 +847,23 @@ impl ActivitySeeds {
     }
 
     /// Store `seed` for `window` (replaces a previous slot of the same window).
-    pub fn put(&mut self, _window: &str, _seed: ActivitySeed) -> Result<(), LayoutError> {
-        // STUB — wrong on purpose.
-        Err(LayoutError::TooManySeeds)
+    pub fn put(&mut self, window: &str, seed: ActivitySeed) -> Result<(), LayoutError> {
+        if !self.slots.contains_key(window) && self.slots.len() >= MAX_PENDING_SEEDS {
+            return Err(LayoutError::TooManySeeds);
+        }
+        self.slots.insert(window.to_owned(), seed);
+        Ok(())
     }
 
     /// Take (and clear) the slot of `window`.
-    pub fn take(&mut self, _window: &str) -> Option<ActivitySeed> {
-        // STUB — wrong on purpose.
-        None
+    pub fn take(&mut self, window: &str) -> Option<ActivitySeed> {
+        self.slots.remove(window)
     }
 
     /// Drop the slot of a closed window.
-    pub fn remove_window(&mut self, _window: &str) {}
+    pub fn remove_window(&mut self, window: &str) {
+        self.slots.remove(window);
+    }
 
     /// Number of pending slots.
     pub fn len(&self) -> usize {
