@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CS-32 History — mockup (illustrative, not the shipped UI)</title>
+<style>
+  :root { --bg:#14161a; --bg2:#1c1f25; --fg:#e6e8eb; --muted:#9aa1ab; --faint:#6f7782; --border:#2e333b; --accent:#4c8dff; --err:#ff7a7a; --ok:#5fd08a; --warn:#e6b450; }
+  body.light { --bg:#fafafa; --bg2:#ffffff; --fg:#1a1d21; --muted:#4f5662; --faint:#6a717c; --border:#cfd4db; --accent:#1f5fd6; --err:#b3261e; --ok:#1b7a43; --warn:#8a5a00; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:13px system-ui, sans-serif; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; color:var(--muted); }
+  button, select, input { font:inherit; color:var(--fg); background:var(--bg2); border:1px solid var(--border); border-radius:4px; padding:2px 8px; cursor:pointer; }
+  input { cursor:text; min-width:240px; }
+  button:hover { background:var(--border); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  button[aria-checked=true], button[aria-selected=true] { border-color:var(--accent); color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); margin:20px 0 6px; }
+  .card { border:1px solid var(--border); background:var(--bg2); max-width:760px; padding:8px 12px; }
+  .row { display:flex; gap:8px; align-items:center; padding:3px 0; flex-wrap:wrap; }
+  .k { width:70px; color:var(--muted); }
+  .mono, code { font-family: ui-monospace, Consolas, monospace; }
+  code { background:var(--bg); border:1px solid var(--border); padding:1px 4px; border-radius:3px; }
+  .src { color:var(--muted); margin:6px 0; }
+  .state { padding:10px 0; }
+  .state .title { color:var(--warn); font-weight:600; }
+  .state .hint { color:var(--muted); margin-top:2px; }
+  svg { width:100%; height:150px; background:var(--bg); border:1px solid var(--border); }
+  svg .grid { stroke:var(--border); stroke-width:1; }
+  svg .s1 { fill:none; stroke:var(--accent); stroke-width:1.6; }
+  svg .s2 { fill:none; stroke:var(--ok); stroke-width:1.6; stroke-dasharray:5 3; }
+  svg text { fill:var(--faint); font-size:10px; }
+  .legend { display:flex; gap:14px; color:var(--muted); margin-top:4px; }
+  .sw { display:inline-block; width:18px; border-top:2px solid var(--accent); vertical-align:middle; margin-right:4px; }
+  .sw.b { border-top:2px dashed var(--ok); }
+  .na { color:var(--faint); }
+  .note { color:var(--muted); margin-top:12px; max-width:760px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <span>Scenario:</span>
+  <select id="scn" aria-label="Scenario">
+    <option value="chart">Chart (CPU, 1 h)</option>
+    <option value="throttle">Throttling (one container has no CPU limit)</option>
+    <option value="notarget">No Prometheus selected</option>
+    <option value="forbidden">Forbidden (services/proxy)</option>
+    <option value="nodata">No data for this pod</option>
+  </select>
+  <button id="theme" type="button">Toggle light/dark</button>
+</div>
+
+<h2>Inspector · Usage (CS-17, unchanged) <small>· metrics-server</small></h2>
+<div class="card">
+  <div class="row"><span class="k">CPU</span><span class="mono">app 250m · sidecar 12m</span><span class="na">· metrics-server · 30s window · 12s ago</span></div>
+  <div class="row"><span class="k">Memory</span><span class="mono">app 312 MiB · sidecar 24 MiB</span><span class="na">· working set · metrics-server</span></div>
+</div>
+
+<h2>Inspector · History <small>· built in this change</small></h2>
+<section class="card" aria-labelledby="h-title">
+  <div class="row"><strong id="h-title">History</strong><span style="flex:1"></span><button type="button" title="Refreshes at most every 15 s" aria-label="Refresh">⟳</button></div>
+
+  <div id="target" class="row"><span class="k">Source</span><span class="mono">prometheus · monitoring/prometheus-operated:9090</span><button type="button">Change</button></div>
+  <div id="controls">
+    <div class="row" role="radiogroup" aria-label="Window"><span class="k">Window</span>
+      <button type="button" role="radio" aria-checked="false">15m</button>
+      <button type="button" role="radio" aria-checked="true">1h</button>
+      <button type="button" role="radio" aria-checked="false">6h</button>
+      <button type="button" role="radio" aria-checked="false">24h</button>
+    </div>
+    <div class="row" role="tablist" aria-label="Metric"><span class="k">Metric</span>
+      <button id="t-cpu" type="button" role="tab" aria-selected="true">CPU</button>
+      <button id="t-mem" type="button" role="tab" aria-selected="false">Memory (working set)</button>
+      <button id="t-thr" type="button" role="tab" aria-selected="false">CPU throttling</button>
+    </div>
+  </div>
+
+  <div id="picker" class="state hidden">
+    <div>No Prometheus selected.</div>
+    <div class="row"><button type="button">Find Prometheus</button><span class="na">or</span><input aria-label="Target" placeholder="namespace/service:port"><button type="button">Use</button></div>
+    <div class="hint na">Reached through the cluster's API server (service proxy) — needs RBAC <code>get</code> on <code>services/proxy</code>.</div>
+  </div>
+
+  <div id="chart">
+    <svg role="img" aria-label="CPU usage of web-0, 1 hour, 2 containers" viewBox="0 0 700 150" preserveAspectRatio="none">
+      <title>CPU usage of web-0 — app and sidecar, last 1 hour</title>
+      <line class="grid" x1="0" y1="37" x2="700" y2="37"/><line class="grid" x1="0" y1="75" x2="700" y2="75"/><line class="grid" x1="0" y1="112" x2="700" y2="112"/>
+      <polyline class="s1" points="0,100 60,96 120,70 180,64 240,80 300,52 330,48 345,60"/>
+      <polyline class="s1" points="400,58 460,40 520,44 580,70 640,66 700,60"/>
+      <polyline class="s2" points="0,138 120,136 240,134 360,138 480,132 600,136 700,134"/>
+      <text x="4" y="12">500m</text><text x="4" y="148">0</text><text x="590" y="146">now</text><text x="300" y="146">−30m</text>
+    </svg>
+    <div class="legend"><span><span class="sw"></span>app</span><span><span class="sw b"></span>sidecar</span><span class="na">gap = no sample (not drawn as 0)</span></div>
+    <div id="caption" class="src">prometheus · rate[5m] · 1 h · step 15 s · latest app 250m · sidecar 12m</div>
+    <div class="row"><button type="button">Copy PromQL</button><span class="na">▸ show query</span></div>
+    <div class="mono na" style="font-size:11px">sum by (container) (rate(container_cpu_usage_seconds_total{namespace="shop",pod="web-0",container!="",container!="POD"}[5m]))</div>
+  </div>
+
+  <div id="throttle" class="hidden">
+    <div class="row"><span class="mono">app</span><span>throttled 12 %</span><span class="na">· prometheus · rate[5m]</span></div>
+    <div class="row"><span class="mono">sidecar</span><span class="na">no CPU limit — n/a</span></div>
+    <div class="note">Throttling is a Prometheus signal; it is shown next to — never merged with — the metrics-server CPU figure above.</div>
+  </div>
+
+  <div id="err" class="state hidden" role="status">
+    <div class="title" id="err-title"></div>
+    <div class="hint" id="err-hint"></div>
+    <div class="row"><button type="button">Retry</button><button type="button">Change target</button></div>
+  </div>
+</section>
+
+<p class="note">Mockup only: the real section renders hand-drawn SVG from the typed <code>PromHistory</code> payload (no chart dependency), tokens only, light + dark. Every number is labelled with its source; missing data is <code>—</code> + reason + fix, never <code>0</code>. Container names are revalidated in Rust and rendered as text.</p>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const show = (id, on) => $(id).classList.toggle('hidden', !on);
+  function apply(v) {
+    const ok = v === 'chart', thr = v === 'throttle';
+    const err = v === 'forbidden' || v === 'nodata', none = v === 'notarget';
+    show('picker', none); show('target', !none); show('controls', !none);
+    show('chart', ok); show('throttle', thr); show('err', err);
+    $('t-cpu').setAttribute('aria-selected', String(!thr)); $('t-thr').setAttribute('aria-selected', String(thr));
+    if (v === 'forbidden') { $('err-title').textContent = '— Forbidden'; $('err-hint').textContent = 'Your user cannot proxy to this Service — needs get on services/proxy in monitoring (kubectl auth can-i get services/proxy -n monitoring).'; }
+    if (v === 'nodata') { $('err-title').textContent = '— No data for this pod in the window'; $('err-hint').textContent = 'The pod may be too new, not scraped, or cAdvisor metrics are not collected.'; }
+  }
+  $('scn').addEventListener('change', (e) => apply(e.target.value));
+  $('theme').addEventListener('click', () => document.body.classList.toggle('light'));
+  apply('chart');
+</script>
+</body>
+</html>
