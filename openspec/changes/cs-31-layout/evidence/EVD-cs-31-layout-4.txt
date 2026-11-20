@@ -1,0 +1,132 @@
+# EVD-cs-31-layout-4 — slice 31-2 PASS (IPC + window flow, thin glue over the Zone A store)
+
+Change: openspec/changes/cs-31-layout/  ·  Slice: 31-2  ·  Branch: ai/cc/cs-31-layout
+Base (BASE_REF): a1669fc  ·  Implementer: opencode/qwen4-max-preview
+Green commit: c96334c  feat(k8x-app): cs-31 31-2 layout IPC commands + pop-out window flow [green]
+Status: PASS — all 27 slice-owned reds green; the only 2 remaining reds are the
+ones tasks.md 31-2 explicitly allows ("Allowed reds after 31-2", owned by 31-3,
+they read ui/src/lib/commands/layout.ts which 31-3 creates).
+
+NOTE: this slice is interface-defining -> BLOCKING G2 security review after
+this PASS. G2 must also pin cs-31a G2 LOW-2: the layout dir comes only from
+settings_dir(), never from IPC — pinned green by
+layout_wire::layout_dir_comes_only_from_settings_dir (see §2).
+
+## 0) Continuation of a stopped run (dispatch rule 10)
+The worktree carried an uncommitted, complete-looking 31-2 implementation from
+a previous stopped run (git status: 6 modified files, all in the 31-2 Allowed
+list). It was re-read line by line against design.md §4/§4.1 and the five
+READ-ONLY test files, kept (nothing deleted/redone), verified by the runs
+below, and committed. The earlier BLOCKER-5 (EVD-3, illegal redock event name
+"k8x://layout.seed") was already resolved by the planner: a1669fc renamed the
+event to "k8x://layout-seed" and bd9fcfe re-bound G1 to it.
+
+TDD red step: the acceptance tests were committed RED by the planner (red
+pass 2 + IA-31-2-a, latest a1669fc "[integrity-ack]"); EVD-3 §1 recorded the
+red baseline (54 tests: 25 passed, 29 failed). No new red commit was needed;
+c96334c is the [green] step. No acceptance test was modified by the
+implementer (test-integrity: OK, §4).
+
+## 1) Slice acceptance tests (cargo nextest run -p k8x-core --locked --no-fail-fast
+    --test layout_wire --test window_popout --test layout_guard
+    --test window_f1_guard --test window_open_guard)
+Summary [0.818s] 54 tests run: 52 passed, 2 failed, 0 skipped
+  FAIL k8x-core::layout_guard layout_commands_are_not_externally_triggerable_no_deep_link
+  FAIL k8x-core::layout_guard the_seven_ui_commands_are_agent_allowed_false_and_not_mutating
+Both failures = the 2 allowed 31-3 reds (panic: ui/src/lib/commands/layout.ts
+must exist — file is created by 31-3). All 27 slice-owned reds from EVD-3 §1
+are now PASS, including:
+  layout_wire: wire_types_round_trip_core_types, pop_out_response_carries_no_label,
+    untrusted_wire_layouts_are_filtered_and_counted,
+    load_status_and_save_refusals_map_to_the_frozen_wire_values,
+    layout_dir_comes_only_from_settings_dir (cs-31a G2 LOW-2 pin)
+  window_popout: all 7 (plan_popout bound-source/intent/cap, popout_title,
+    session-kind + pop-out refusals, redock owner/slot, redock event empty payload)
+  window_f1_guard: all 6 new pins (inventory, OWNER_ONLY, single cluster_of(
+    site, exact layout_binding header/body, call-site pins, binding-only reads)
+  window_open_guard: all 4 new pins (2 builder sites, sync plan helper,
+    plan->validate->stage->build, no logging)
+  layout_guard: all 5 slice-owned (registration, command shape, payloads,
+    no path from key, no logging/Debug)
+
+## 2) just check (gen-types + fmt + clippy + nextest + cargo-deny)
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked   # bindings written
+cargo fmt --all --check                               # clean
+cargo clippy --workspace --all-targets --locked -- -D warnings        # clean
+cargo clippy --workspace --lib --bins --locked -- -D clippy::unwrap_used -D clippy::expect_used  # clean
+cargo nextest run --workspace --locked                # exit 100, fail-fast on the 2 allowed reds:
+  Summary [12.946s] 232/1251 tests run: 230 passed, 2 failed, 0 skipped
+  FAIL k8x-core::layout_guard the_seven_ui_commands_are_agent_allowed_false_and_not_mutating
+  FAIL k8x-core::layout_guard layout_commands_are_not_externally_triggerable_no_deep_link
+  warning: 1019/1251 tests were not run due to test failure
+The recipe stops at nextest (the 2 allowed reds), so the remaining steps were
+run separately to complete the gate:
+$ cargo nextest run --workspace --locked --no-fail-fast
+  Summary [43.346s] 1251 tests run: 1249 passed (1 leaky), 2 failed, 0 skipped
+  FAIL k8x-core::layout_guard layout_commands_are_not_externally_triggerable_no_deep_link
+  FAIL k8x-core::layout_guard the_seven_ui_commands_are_agent_allowed_false_and_not_mutating
+  (every other test in the workspace green, incl. all 31-1 layout tests,
+   CS-23 window tests, cs-31a store tests)
+$ cargo deny check
+  advisories ok, bans ok, licenses ok, sources ok
+bindings diff check: git diff a1669fc..HEAD -- ui/src/lib/bindings.ts =
+  1 file changed, 154 insertions(+) — only the 7 layout commands + the new
+  layout wire types (LayoutRole/LayoutStatus/LayoutView/SaveOutcome/Wire*),
+  no existing binding touched.
+
+## 3) just ui-check (bindings.ts is in ui/, Rust lane owns it)
+$ just ui-check
+pnpm -C ui exec tsc --noEmit   # clean
+pnpm -C ui lint                # clean
+pnpm -C ui test --run
+  Test Files  228 passed (228)
+       Tests  2058 passed (2058)
+  Duration  112.50s
+
+## 4) BASE_REF=a1669fc just guard
+$ BASE_REF=a1669fc just guard
+bash scripts/ci/zone-guard.sh a1669fc
+zone-guard: branch=ai/cc/cs-31-layout base=a1669fc changed=7 zoneA=0 zoneB=5
+  [B] crates/k8x-app/src/layout.rs
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/state.rs
+  [B] crates/k8x-app/src/window.rs
+  [B] crates/k8x-core/src/window.rs
+bash scripts/ci/test-integrity.sh a1669fc
+test-integrity: OK
+EXIT=0 — no findings (no dependency added, so no "manifest dependency"
+finding either; no test modified, no Zone A, no capability/config change).
+
+## 5) just it — NOT run in this slice (dispatch rule 5: e2e Kiri runs in the
+separate e2e slice / merge train when no lane is building).
+
+## 6) Security-design conditions carried by this slice (all pinned green)
+- 7a: seven async specta commands, window-only identity, no cluster/key/label
+  argument; pop_out/redock return Result<(), IpcError> (no label to webview).
+- 7c/7d: no MCP/ACP/CLI reference, no deep link (layout_guard green; the 2
+  UI-side reds belong to 31-3).
+- LOW-3: no logging/Debug in k8x-app/src/layout.rs (guard green); wire types
+  derive no Debug.
+- Key never a path: only read_layout_bytes(dir)/write_layout_bytes(dir, ..)
+  touch disk; dir only from settings_dir(&SettingsDirEnv::from_process())
+  (cs-31a G2 LOW-2, layout_wire pin green).
+- LOW-1 wiring: ReadOnly save_decision -> SaveOutcome{saved:false,
+  reason:"readOnly"}, file untouched; layout_reset the only way out (core).
+- Lock order layout mutex -> windows lock; window.rs never locks layout;
+  no lock across .await; stage(label) before the webview exists; failed
+  build -> abort_window_open + clear_window + remove_window.
+- LOW-2 (multi-process last-writer-wins) documented in the layout.rs module
+  comment and the green commit message; no code (accepted v1).
+- No capability / tauri.conf.json / Cargo.toml / zones.toml change; pop-outs
+  reuse cw-<n> (layout_guard::pop_outs_reuse_the_cw_label_scheme green).
+
+## 7) GUI evidence
+Deferred per design.md §7 / DECISIONS #32 (EVD-cs-31-N at first demo: split,
+pop-out, re-dock, restart restore, corrupt-file toast, light+dark). 31-2 is
+IPC/window glue; the UI wiring lands in 31-3.
+
+## 8) Next gate
+BLOCKING G2 security review (security-reviewer) on the 31-2 diff
+(a1669fc..c96334c), incl. re-verifying cs-31a G2 LOW-2 (settings_dir-only)
+and that no capability/window-label/permission file appears in the diff.
