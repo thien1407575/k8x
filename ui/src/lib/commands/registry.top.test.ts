@@ -36,7 +36,8 @@ describe("view.topNodes / view.topPods (CS-29a)", () => {
     // workbench trio, so the trio is pinned immediately before that block (was the last 3 ids). The CS-22 block
     // itself is pinned as the last 4 by registry.workload.test.ts / newWindow.test.ts.
     // evolved by merge cs-26 (IA-26-merge-b): workbench.newTerminal (CS-26-5) is appended after the CS-22 block.
-    expect(ids.slice(-8, -5)).toEqual(["workbench.openSettings", "workbench.toggleSideBar", "workbench.newWindow"]);
+    // evolved by cs-31 (planner edit, IA-31-3-b): the 7 CS-31 layout ids are appended last - slice(-8,-5) became slice(-15,-12).
+    expect(ids.slice(-15, -12)).toEqual(["workbench.openSettings", "workbench.toggleSideBar", "workbench.newWindow"]);
     expect(COMMANDS.map((c) => c.id as string)).toEqual([...ids]);
   });
 

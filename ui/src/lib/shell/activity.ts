@@ -96,6 +96,11 @@ export type Activity = {
    * action. Not persisted here (CS-07).
    */
   columns?: PodColumnState;
+  /**
+   * CS-31 (31-3 stub, design §5): split group of a `main` tab, 0 or 1; ABSENT
+   * (= 0) when the main area is not split or the tab is not in `main`.
+   */
+  group?: 0 | 1;
 };
 
 /** Per-tab decoration relative to the window's current cluster (UXR-1). */

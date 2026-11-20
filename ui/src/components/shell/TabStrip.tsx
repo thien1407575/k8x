@@ -69,6 +69,20 @@ export type TabStripProps = {
   onTogglePin: (id: string) => void;
   /** CS-26-4 (R-26-7): optional; when absent the Duplicate item is omitted. */
   onDuplicate?: (id: string) => void;
+  /**
+   * CS-31 (31-3 stub; pinned by TabStrip.layout.test.tsx, tasks.md OQ-22):
+   * all optional — an item appears only when its handler is passed. `Pop out`
+   * also appears (disabled) with `onDuplicate` alone, replacing the CS-26 P2-4
+   * placeholder.
+   */
+  onPopOut?: (id: string) => void;
+  onSplit?: (id: string, orientation: "horizontal" | "vertical") => void;
+  /** Shown only together with `splitActive`. */
+  onMoveToGroup?: (id: string) => void;
+  /** The main area is split (enables "Move to other group"). */
+  splitActive?: boolean;
+  /** Pop-out window: shows "Re-dock". */
+  onRedock?: (id: string) => void;
 };
 
 /** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */

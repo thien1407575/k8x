@@ -53,6 +53,14 @@ describe("catalog after CS-16b", () => {
       "resource.uncordon",
       "resource.drain",
       "workbench.newTerminal", // evolved by cs-26 (IA-26-5-c): spawns a local shell, never agent-reachable
+      // evolved by cs-31 (planner edit, IA-31-3-b): the 7 layout commands are user-only, appended last (design §5, T12)
+      "workbench.popOut",
+      "workbench.redock",
+      "workbench.splitRight",
+      "workbench.splitDown",
+      "workbench.unsplit",
+      "workbench.reloadLayout",
+      "workbench.resetLayout",
     ]);
     for (const c of COMMANDS) {
       for (const k of ["clusterId", "cluster", "context", "kubeconfig"]) {

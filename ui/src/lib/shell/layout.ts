@@ -8,6 +8,7 @@
  * bounds every string and count, and falls back to the initial state.
  * Frozen contract: openspec/changes/cs-18a-shell-foundation/design.md.
  */
+import type { WireLayout } from "../bindings";
 import { ACTIVITY_KINDS, ZONES, type Activity, type ActivityKind, type ZoneId } from "./activity";
 import { MAX_TABS_PER_ZONE, initialShellState, tabsOf, type ShellState } from "./shellStore";
 
@@ -60,6 +61,31 @@ export function snapshotLayout(state: ShellState): LayoutSnapshot {
     },
     pinned,
   };
+}
+
+// --- CS-31 (31-3 red stubs; behaviour pinned by layout.context.test.ts) ------
+
+/** UI debounce of `layoutSave` (ADR-010; design §5). */
+export const LAYOUT_SAVE_DEBOUNCE_MS = 500;
+
+/**
+ * CS-31 stub: persisted projection of one window (`pinned && zone !== "right"
+ * && clusterId === windowClusterId`). The implementer replaces the body.
+ */
+export function snapshotContextLayout(state: ShellState, windowClusterId: string): WireLayout {
+  void state;
+  void windowClusterId;
+  return { bottomVisible: true, rightVisible: true, split: null, tabs: [] };
+}
+
+/**
+ * CS-31 stub: untrusted `WireLayout` -> shell state. `windowClusterId` is an
+ * additive 2nd parameter (tasks.md OQ-20): restored tabs carry no cluster.
+ */
+export function restoreContextLayout(raw: unknown, windowClusterId: string): ShellState {
+  void raw;
+  void windowClusterId;
+  return initialShellState();
 }
 
 // --- untrusted-input guards (never throw, never spread the input) -----------
