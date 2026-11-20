@@ -519,6 +519,77 @@ export const commands = {
 	 *  registry).
 	 */
 	windowTakeIntent: () => typedError<string | null, IpcError>(__TAURI_INVOKE("window_take_intent")),
+	/**
+	 *  Load (once) and report this window's layout. The key is the window's
+	 *  binding, resolved by Rust; an unbound window gets `layout: None` and is
+	 *  never persisted. A pop-out reports `role: Popout` from its staged flag
+	 *  even before its connect finished.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (poisoned lock, store failure).
+	 */
+	layoutGet: () => typedError<LayoutView_Serialize, IpcError>(__TAURI_INVOKE("layout_get")),
+	/**
+	 *  Save this window's arrangement under its binding's key — owner only.
+	 *  Anything but `Allowed` is a silent no-op outcome; the file is touched
+	 *  only after `prepare_save`, and the in-memory doc advances only after the
+	 *  write succeeded (`finish_save`). All under the one layout mutex.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (poisoned lock, invalid
+	 *  layout, store failure). A refusal is NOT an error: it is `saved: false`.
+	 */
+	layoutSave: (layout: WireLayout_Deserialize) => typedError<SaveOutcome_Serialize, IpcError>(__TAURI_INVOKE("layout_save", { layout })),
+	/**
+	 *  Re-read the file. `Defaulted` keeps the last good doc (the UI shows the
+	 *  status); `Ok` replaces it and bumps the generation; `NewerVersion` flips
+	 *  the process read-only.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (poisoned lock, store failure).
+	 */
+	layoutReload: () => typedError<LayoutView_Serialize, IpcError>(__TAURI_INVOKE("layout_reload")),
+	/**
+	 *  Remove only this window key's entry (owner only). The sole way out of the
+	 *  corrupt-file block; a newer-version file stays read-only. A refusal leaves
+	 *  the file untouched and reports the current view.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (unbound window, poisoned
+	 *  lock, store failure).
+	 */
+	layoutReset: () => typedError<LayoutView_Serialize, IpcError>(__TAURI_INVOKE("layout_reset")),
+	/**
+	 *  Move one data tab into a new compact window of the SAME cluster. The
+	 *  caller must be bound and not itself a pop-out; live-session kinds are
+	 *  refused by the core seed rule. The new label is Rust-allocated, staged
+	 *  (pop-out flag + seed) before the webview exists, and never returned: the
+	 *  new window boots through the existing intent + connect path.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (unbound / pop-out caller,
+	 *  immovable seed, window cap, build failure).
+	 */
+	layoutPopOut: (seed: WireSeed) => typedError<null, IpcError>(__TAURI_INVOKE("layout_pop_out", { seed })),
+	/**
+	 *  Move one data tab back from this pop-out into the owner window of the
+	 *  same cluster. The seed is stored for the owner, the owner is notified
+	 *  with an empty event (the payload travels through the one-shot slot), then
+	 *  this pop-out is closed (the destroy hook frees its flag and slot).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (unbound / non-pop-out caller,
+	 *  immovable seed, no owner, delivery or close failure).
+	 */
+	layoutRedock: (seed: WireSeed) => typedError<null, IpcError>(__TAURI_INVOKE("layout_redock", { seed })),
+	/**
+	 *  One-shot: take this window's pending seed (pop-out / re-dock hand-over),
+	 *  if any. A second call returns `None`.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message when the lock is poisoned.
+	 */
+	layoutTakeSeed: () => typedError<WireSeed | null, IpcError>(__TAURI_INVOKE("layout_take_seed")),
 };
 
 /** Events */
@@ -1370,6 +1441,33 @@ export type KubeEvent_Serialize = {
 	ageSecs: number | null,
 	/**  Seconds since `first_seen` at fetch time. */
 	firstAgeSecs: number | null,
+};
+
+/**  Role of the calling window for its context. */
+export type LayoutRole = "primary" | "popout";
+
+/**  Load status; `ReadOnly` = newer file version, never written. */
+export type LayoutStatus = "ok" | "defaulted" | "readOnly";
+
+/**  Answer of `layout_get` / `layout_reload` / `layout_reset`. */
+export type LayoutView = LayoutView_Serialize | LayoutView_Deserialize;
+
+/**  Answer of `layout_get` / `layout_reload` / `layout_reset`. */
+export type LayoutView_Deserialize = {
+	role: LayoutRole,
+	status: LayoutStatus,
+	layout?: WireLayout_Deserialize | null,
+	dropped: number,
+	generation: number,
+};
+
+/**  Answer of `layout_get` / `layout_reload` / `layout_reset`. */
+export type LayoutView_Serialize = {
+	role: LayoutRole,
+	status: LayoutStatus,
+	layout: WireLayout_Serialize | null,
+	dropped: number,
+	generation: number,
 };
 
 /**  Why a session ended normally. */
@@ -2594,6 +2692,21 @@ export type RolloutStatus = {
 	available: number,
 };
 
+/**  Answer of `layout_save`; `reason` is `"notOwner"` / `"readOnly"` / `"unbound"`. */
+export type SaveOutcome = SaveOutcome_Serialize | SaveOutcome_Deserialize;
+
+/**  Answer of `layout_save`; `reason` is `"notOwner"` / `"readOnly"` / `"unbound"`. */
+export type SaveOutcome_Deserialize = {
+	saved: boolean,
+	reason?: string | null,
+};
+
+/**  Answer of `layout_save`; `reason` is `"notOwner"` / `"readOnly"` / `"unbound"`. */
+export type SaveOutcome_Serialize = {
+	saved: boolean,
+	reason: string | null,
+};
+
 /**  Why no schema is available (static tokens, never server text). */
 export type SchemaReason = 
 /**  Server has no OpenAPI v3 (pre-1.24) or the group-version is absent. */
@@ -3153,6 +3266,47 @@ export type WatchStatus =
  */
 export type WindowOpened = {
 	focusedExisting: boolean,
+};
+
+/**  One context layout on the wire (mirrors `ContextLayout`). */
+export type WireLayout = WireLayout_Serialize | WireLayout_Deserialize;
+
+/**  One context layout on the wire (mirrors `ContextLayout`). */
+export type WireLayout_Deserialize = {
+	bottomVisible: boolean,
+	rightVisible: boolean,
+	split?: WireSplit | null,
+	tabs: WireTab[],
+};
+
+/**  One context layout on the wire (mirrors `ContextLayout`). */
+export type WireLayout_Serialize = {
+	bottomVisible: boolean,
+	rightVisible: boolean,
+	split: WireSplit | null,
+	tabs: WireTab[],
+};
+
+/**  The single activity moved by pop-out / re-dock (mirrors `ActivitySeed`). */
+export type WireSeed = {
+	kind: string,
+	namespace: string,
+	target: string,
+};
+
+/**  Main-area split on the wire: `orientation` is `"horizontal"` / `"vertical"`. */
+export type WireSplit = {
+	orientation: string,
+	ratio: number,
+};
+
+/**  One tab on the wire (mirrors `k8x_core::layout::TabLayout`). */
+export type WireTab = {
+	kind: string,
+	namespace: string,
+	target: string,
+	zone: string,
+	group: number,
 };
 
 /* Tauri Specta runtime */

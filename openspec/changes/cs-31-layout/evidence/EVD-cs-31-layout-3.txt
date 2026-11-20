@@ -1,0 +1,163 @@
+# EVD-cs-31-layout-3 — slice 31-2 BLOCKED before implementation (spec vs pinned dependency)
+
+Change: openspec/changes/cs-31-layout/  ·  Slice: 31-2  ·  Branch: ai/cc/cs-31-layout
+Base (BASE_REF): f349a50  ·  Implementer: opencode/qwen4-max-preview
+Status: STOPPED per dispatch rule 7 ("spec mâu thuẫn → DỪNG, không lách") and
+01-workflow.md ("A doc that contradicts committed acceptance tests or frozen
+interfaces is a blocking spec issue (replan the change) — never approved, never
+'fixed' by the implementer"). NO implementation code was written or committed;
+the 31-2 checkbox in tasks.md stays unticked. No test was modified, no Zone A
+touched, no dependency added, no capability/config change.
+
+BLOCKER-5 (new; EVD-2's BLOCKER-1/2, TENSION-3, GAP-4 were resolved by IA-31-2-a):
+the FROZEN redock event name "k8x://layout.seed" is ILLEGAL in the pinned
+tauri 2.12.5 — every emit returns Err(IllegalEventName) and no webview can
+listen. The READ-ONLY tests pin exactly that literal, so no compliant
+implementation exists (details §3).
+
+## 1) Red baseline at HEAD f349a50 (fresh run, clean tree) — RED as expected
+Command: cargo nextest run -p k8x-core --locked --no-fail-fast --test layout_wire \
+         --test window_popout --test layout_guard --test window_f1_guard --test window_open_guard
+Result:  Summary 54 tests run: 25 passed, 29 failed, 0 skipped
+The 29 failures (all against the committed stubs, i.e. genuine red):
+  layout_guard (7): all_seven_commands_are_registered,
+    every_layout_command_is_an_async_specta_command_taking_the_calling_window,
+    pop_out_and_redock_return_nothing, only_the_documented_payload_arguments_exist,
+    the_layout_key_is_never_used_to_build_a_path_in_the_app_glue,
+    the_seven_ui_commands_are_agent_allowed_false_and_not_mutating (*),
+    layout_commands_are_not_externally_triggerable_no_deep_link (*)
+  layout_wire (5): wire_types_round_trip_core_types, pop_out_response_carries_no_label,
+    untrusted_wire_layouts_are_filtered_and_counted,
+    load_status_and_save_refusals_map_to_the_frozen_wire_values,
+    layout_dir_comes_only_from_settings_dir
+  window_f1_guard (6): f1_command_inventory_is_exact,
+    f1_owner_only_commands_carry_no_cluster_selector,
+    f1_layout_binding_is_the_single_cluster_of_site,
+    f1_layout_binding_header_is_exact_and_body_only_reads,
+    f1_layout_binding_and_bound_labels_call_sites_are_pinned,
+    f1_layout_commands_read_the_binding_only_through_layout_binding
+  window_open_guard (4): window_and_webview_builders_live_only_in_window_rs,
+    plan_popout_window_is_a_sync_helper_owning_the_lock,
+    build_popout_window_plans_then_validates_the_label_before_building,
+    build_popout_window_stages_after_validation_and_never_logs
+  window_popout (7): plan_popout_requires_a_bound_source_and_never_focuses,
+    plan_popout_sets_the_source_cluster_as_the_one_shot_intent,
+    plan_popout_respects_the_window_cap, popout_title_is_activity_then_cluster_filtered_and_capped,
+    pop_out_refused_for_session_kinds_and_for_popouts,
+    redock_targets_the_owner_and_clears_the_slot,
+    redock_event_targets_the_owner_with_an_empty_payload
+(*) = the 2 allowed reds owned by 31-3 (tasks.md 31-2 "Allowed reds"; they read
+ui/src/lib/commands/layout.ts). The other 27 are 31-2's job. All of them are
+implementable as designed EXCEPT the redock event-name pins, which contradict
+the pinned tauri version (§3). Implementation was stopped before any code was
+written rather than shipping a runtime-broken redock under a [green] commit.
+
+## 2) G1 re-verified intact before starting
+design-review.md VERDICT APPROVED, Reviewed-Commit 8f279cb = last commit touching
+design.md; HEAD f349a50 only re-bound design-review.md to IA-31-2-a. Start
+condition for 31-2 holds; the blocker below is a spec/dependency contradiction,
+not a gate failure.
+
+## 3) BLOCKER-5 — "k8x://layout.seed" is rejected by tauri 2.12.5 event validation
+Pinned dependency: Cargo.lock:4173-4174 → tauri 2.12.5 (registry source verified
+line-by-line at ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tauri-2.12.5/).
+
+What the frozen spec + READ-ONLY tests require:
+- design.md:97 (§4, FROZEN): layout_redock does
+  `emit_to(target, "k8x://layout.seed", ())` (empty payload).
+- design.md:134 (§4.1 call-site pins): `layout_redock` emits
+  `"k8x://layout.seed", ()` to the owner (never `window.label()`).
+- crates/k8x-core/tests/window_popout.rs:281 (READ-ONLY, planner-owned):
+  `assert!(body.contains("\"k8x://layout.seed\""), "event name")`.
+- window_popout.rs:293-297 (redock_event_targets_the_owner_with_an_empty_payload,
+  IA-31-2-a LOW-2 pin): whitespace-stripped body must contain
+  `"k8x://layout.seed",()` — i.e. the literal must be the emit_to event argument.
+- Downstream pins of the same name: tasks.md:61 (31-3 LOW-4 wiring test) and
+  security-design-review.md:26 (LOW-4).
+
+What tauri 2.12.5 actually does (all public emit/listen paths validate):
+- src/event/event_name.rs:8-12 `is_event_name_valid`: a name is valid iff EVERY
+  char is alphanumeric or one of `-` `/` `:` `_`. `.` is NOT in the set.
+- event_name.rs:20-24 `EventName::new`: invalid → Err(Error::IllegalEventName).
+  "k8x://layout.seed" contains `.` → always Err.
+- src/lib.rs:1009-1017 `Emitter::emit_to`: FIRST statement is
+  `let event = EventName::new(event)?;` → the pinned emit ALWAYS fails before
+  reaching the runtime. Same for `emit` (lib.rs:975), `emit_str` (:982),
+  `emit_str_to` (:1024). `manager()` is pub(crate) — no public bypass.
+- src/webview/webview_window.rs:2836: `impl<R: Runtime> Emitter<R> for
+  WebviewWindow<R> {}` — empty impl, uses the validating default method; there
+  is no inherent `emit_to` on WebviewWindow or Window.
+- src/error.rs:170-171: IllegalEventName message = "only alphanumeric, '-',
+  '/', ':', '_' permitted for event names: {0:?}".
+- The UI direction is dead too: src/event/plugin.rs:15-21 the `listen` IPC
+  command takes `event: EventName`, whose Deserialize (event_name.rs:62-66)
+  rejects `.` with "Event name must include only alphanumeric characters, `-`,
+  `/`, `:` and `_`." — a webview cannot even register the listener the design
+  assumes. Rust-side `listen_any` (lib.rs:938-944) unwraps EventName::new and
+  its doc (lib.rs:949-950) states it panics on any other character.
+
+Consequence: any `layout_redock` that satisfies the READ-ONLY pins compiles and
+passes the source-lint tests, but at runtime EVERY redock call returns
+Err(IllegalEventName) → IpcError, and no webview can listen for the seed event.
+Conversely, any runtime-working name violates the frozen design and the
+READ-ONLY pins. Satisfying the text pins with dead code while emitting a
+different name would deceive the acceptance tests = "lách", forbidden.
+This is exactly the 01-workflow.md blocking-spec-issue class: replan, never
+implementer-"fixed".
+
+Empirical probe (attempted, ≤2 tries then stopped per dispatch):
+- Scratch crate OUTSIDE the repo: C:\Users\tutat\AppData\Local\Temp\opencode\
+  evtprobe-cs31 (tauri =2.12.5, features=["test"]; mock_app() + emit_to with the
+  pinned name and two legal alternatives). No repo file touched; git status clean.
+- `cargo run --offline` compiled OK against the cached registry, but the exe
+  crashed: exit 0xc0000139 STATUS_ENTRYPOINT_NOT_FOUND — the known Windows
+  tauri-linked-exe crash class documented in AGENTS.md:32 (tauri#14580, the
+  reason k8x-app has no test targets). 2 run attempts, then stopped.
+  → manual check needed for a runtime reproduction on this machine; the
+  source chain above is deductive and version-exact, so the blocker stands
+  without the probe.
+- MCP rust-docs cross-check unavailable (requires nightly-2025-06-23, not
+  installed; toolchain NOT installed — out of scope). API verified directly
+  against the pinned registry source instead of guessed.
+
+## 4) Why the implementer cannot fix this
+- design.md §2–§5 interfaces are FROZEN (tasks.md header) and design-gate-bound
+  (G1 Reviewed-Commit 8f279cb); editing it is a planner/Opus design delta.
+- window_popout.rs is planner-owned READ-ONLY (tasks.md 31-2 red-pass list);
+  editing acceptance tests to pass is forbidden (00-rules.md).
+- tasks.md / security-design-review.md are planner docs.
+- None of these files is in the 31-2 Allowed list. The contradiction is between
+  two planner-owned artifacts and a pinned dependency — only the planner/Opus
+  can reconcile it (EVD-2 → IA-31-2-a precedent).
+
+## 5) What unblocks 31-2 (planner/Opus actions, not implementer)
+1. Rename the event to a tauri-legal name. Minimal diff: "k8x://layout-seed"
+   (`.` → `-`); "k8x://layout/seed" is also legal (`/` is permitted). Both pass
+   is_event_name_valid; semantics (owner-targeted, empty () payload, one-shot
+   seed slot) are unchanged.
+2. Design delta in design.md:97 (§4) and :134 (§4.1) + re-bind the design review
+   per the gate rules; integrity-ack [red] planner edit of window_popout.rs:281
+   and :295-296 (IA-31-2-b pattern, rollback = git revert); sync tasks.md:61 and
+   security-design-review.md:26; the future 31-3 App.layout.test.tsx (LOW-4)
+   then encodes the new name.
+3. No capability change is needed: tauri event permissions are per-command
+   (core:event:default allows listen/emit), not per-event-name; the rename
+   touches no capability / tauri.conf.json / window-label (stays Zone B).
+4. Re-queue 31-2. Everything else in the slice is implementable as designed:
+   the full implementation plan (core plan_popout/popout_title bodies, the four
+   §4.1 sync helpers, LayoutStore in state.rs, the seven commands, destroy-hook
+   cleanup, lock order layout→windows, LOW-2 dir pin, OQ-18 Ok-load unblock)
+   was drafted and is unaffected by the rename; only the event literal changes.
+
+## 6) Notes for the next run
+- The 2 allowed 31-3 reds (§1 (*)) stay red until 31-3 regardless (same
+  slice-model situation EVD-1 §2 / EVD-2 §8 documented).
+- cs-31a G2 LOW-2 pin for 31-2 (dir only from settings_dir(), never IPC) is
+  implementable as designed once unblocked; nothing here changes it.
+- No `just it` run (forbidden this slice). No GUI evidence due (pure Rust
+  slice, DECISIONS #32 deferral). No code committed → no [red]/[green] commits
+  exist for 31-2; this file is the only artifact.
+- BASE_REF=f349a50 just guard with this evidence file as the only change → exit 0:
+    zone-guard: branch=ai/cc/cs-31-layout base=f349a50 changed=0 zoneA=0 zoneB=0
+    test-integrity: OK
+  (changed=0: the evidence file is untracked docs; no source/test/manifest change.)

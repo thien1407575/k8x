@@ -49,7 +49,15 @@ export type ShellState = {
   recency: readonly string[];
   /** Next numeric id (`a-<n>`); ids are never reused. */
   nextId: number;
+  /**
+   * CS-31 (design §5): main-area split. `null` = no split. Required field,
+   * initialised to `null` by `initialShellState`.
+   */
+  split: MainSplit;
 };
+
+/** CS-31 (design §5): exactly two groups, one divider, no nesting. `ratio` is permille 200..800. */
+export type MainSplit = { orientation: "horizontal" | "vertical"; ratio: number } | null;
 
 export type OpenRequest = {
   kind: ActivityKind;
@@ -152,7 +160,24 @@ export type ShellAction =
    * after the source, pin both, focus the copy. No-op for session kinds /
    * `closeRequiresConfirm` tabs / unknown ids / a zone full of pinned tabs.
    */
-  | { type: "duplicate"; id: string };
+  | { type: "duplicate"; id: string }
+  /**
+   * CS-31 (semantics pinned by shellStore.split.test.ts, tasks.md
+   * OQ-20..OQ-24). `adoptSeed` carries the window's `clusterId` because a seed
+   * deliberately holds none (T6).
+   */
+  | { type: "splitMain"; orientation: "horizontal" | "vertical" }
+  | { type: "unsplitMain" }
+  | { type: "setSplitRatio"; ratio: number }
+  | { type: "moveToGroup"; id: string; group: 0 | 1 }
+  | { type: "removeForPopOut"; id: string }
+  | { type: "adoptSeed"; seed: { kind: string; namespace: string; target: string }; clusterId: string }
+  /**
+   * CS-31 (31-3): install a whole shell state produced by
+   * `restoreContextLayout` (load / reload / reset). The state is already
+   * validated by the layout projection; the reducer installs it verbatim.
+   */
+  | { type: "restoreContextLayout"; state: ShellState };
 
 export function initialShellState(): ShellState {
   return {
@@ -167,7 +192,67 @@ export function initialShellState(): ShellState {
     historyIndex: -1,
     recency: [],
     nextId: 1,
+    split: null,
   };
+}
+
+// --- CS-31 split bounds + MED-1 grammar (shared with layout.ts) -------------
+
+/** Divider position bounds in permille (design §5; ui-ux §3). */
+export const SPLIT_RATIO_MIN = 200;
+export const SPLIT_RATIO_MAX = 800;
+/** Default split: 50/50. */
+export const SPLIT_RATIO_DEFAULT = 500;
+/** Max chars of a namespace (DNS-1123 ceiling, mirrors core MAX_LAYOUT_NAME_CHARS). */
+const LAYOUT_NAME_CAP = 253;
+/** Max chars of a target (mirrors core MAX_LAYOUT_TARGET_CHARS). */
+const LAYOUT_TARGET_CAP = 512;
+
+/**
+ * MED-1 namespace grammar (mirrors `k8x-core::layout::valid_namespace`):
+ * `"*"` or a lowercase DNS-1123 *charset* string (`[a-z0-9-]`, alphanumeric at
+ * both ends), `<= 253` chars. The ASCII whitelist inherently excludes
+ * whitespace, control and bidi/format characters. Hand-written char loop.
+ */
+export function isValidLayoutNamespace(ns: string): boolean {
+  if (ns === "*") return true;
+  if (ns.length === 0 || ns.length > LAYOUT_NAME_CAP) return false;
+  for (const c of ns) {
+    if (!((c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "-")) return false;
+  }
+  const alnum = (c: string): boolean => (c >= "a" && c <= "z") || (c >= "0" && c <= "9");
+  return alnum(ns[0]) && alnum(ns[ns.length - 1]);
+}
+
+/**
+ * MED-1 target grammar (mirrors `k8x-core::layout::valid_target`):
+ * `/`-separated segments of `[A-Za-z0-9._:-]`, no segment empty or equal to
+ * `.` / `..`, `<= 512` chars. The ASCII whitelist inherently excludes
+ * whitespace, control, bidi/format characters and never allows `?` or `#`.
+ */
+export function isValidLayoutTarget(target: string): boolean {
+  if (target.length === 0 || target.length > LAYOUT_TARGET_CAP) return false;
+  for (const c of target) {
+    const ok =
+      (c >= "a" && c <= "z") ||
+      (c >= "A" && c <= "Z") ||
+      (c >= "0" && c <= "9") ||
+      c === "." ||
+      c === "_" ||
+      c === ":" ||
+      c === "-" ||
+      c === "/";
+    if (!ok) return false;
+  }
+  for (const segment of target.split("/")) {
+    if (segment === "" || segment === "." || segment === "..") return false;
+  }
+  return true;
+}
+
+/** Clamp a permille ratio to 200..800 and round to an integer. */
+function clampRatio(ratio: number): number {
+  return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, Math.round(ratio)));
 }
 
 // ---------------------------------------------------------------------------
@@ -394,6 +479,24 @@ function openActivity(state: ShellState, action: Extract<ShellAction, { type: "o
   if (base === null) return state;
 
   const id = `a-${base.nextId}`;
+  // CS-31 (OQ-22): a NEW main tab joins the group of the active main tab
+  // (VS Code rule). Only while split and only in `main`; group 0 stays absent.
+  // Exception pinned by the cap test: when the per-zone cap forced an eviction,
+  // the new tab takes the EVICTED tab's group (LRU replacement) instead, so an
+  // eviction in group 0 never grows group 1.
+  let joinGroup1 = false;
+  if (zone === "main" && base.split !== null) {
+    const atCap = state.zones[zone].tabs.length >= MAX_TABS_PER_ZONE;
+    const victim = atCap ? evictableId(state, zone) : null;
+    let group: 0 | 1;
+    if (victim !== null) {
+      group = state.activities[victim]?.group ?? 0;
+    } else {
+      const activeMainId = base.zones.main.active;
+      group = activeMainId === null ? 0 : (base.activities[activeMainId]?.group ?? 0);
+    }
+    joinGroup1 = group === 1;
+  }
   const activity: Activity = {
     id,
     kind: request.kind,
@@ -403,6 +506,7 @@ function openActivity(state: ShellState, action: Extract<ShellAction, { type: "o
     zone,
     pinned: request.pinned ?? false,
     sessionId: request.sessionId ?? null,
+    ...(joinGroup1 ? { group: 1 as const } : {}),
   };
   // CS-26-4 (R-26-5 rule 3): a preview append in `main` lands right AFTER
   // the active tab; every other open appends at the zone end as today.
@@ -596,6 +700,100 @@ function setColumns(state: ShellState, id: string, columns: PodColumnState): She
   return { ...state, activities: { ...state.activities, [id]: { ...activity, columns: normalized } } };
 }
 
+// --- CS-31 split / group / pop-out / seed actions (shellStore.split.test.ts) -
+
+/** `splitMain`: same orientation = no-op; other re-orients keeping ratio+groups. */
+function splitMain(state: ShellState, orientation: "horizontal" | "vertical"): ShellState {
+  if (state.split !== null) {
+    if (state.split.orientation === orientation) return state;
+    return { ...state, split: { orientation, ratio: state.split.ratio } };
+  }
+  return { ...state, split: { orientation, ratio: SPLIT_RATIO_DEFAULT } };
+}
+
+/** `setSplitRatio`: round + clamp 200..800; no split / NaN / unchanged = same. */
+function setSplitRatio(state: ShellState, ratio: number): ShellState {
+  if (state.split === null || Number.isNaN(ratio)) return state;
+  const next = clampRatio(ratio);
+  if (next === state.split.ratio) return state;
+  return { ...state, split: { ...state.split, ratio: next } };
+}
+
+/** `moveToGroup`: append a main tab to the END of the target group and focus it. */
+function moveToGroup(state: ShellState, id: string, group: 0 | 1): ShellState {
+  if (state.split === null || (group !== 0 && group !== 1)) return state;
+  const activity = state.activities[id];
+  if (activity === undefined || activity.zone !== "main") return state;
+  if ((activity.group ?? 0) === group) return state;
+  const tabs = [...state.zones.main.tabs.filter((x) => x !== id), id];
+  const updated: Activity = { ...activity };
+  if (group === 0) delete updated.group;
+  else updated.group = 1;
+  return withFocus(
+    {
+      ...state,
+      activities: { ...state.activities, [id]: updated },
+      zones: { ...state.zones, main: { ...state.zones.main, tabs } },
+    },
+    id,
+  );
+}
+
+/** `unsplitMain`: merge group 1 after group 0, clear every group, keep active. */
+function unsplitMain(state: ShellState): ShellState {
+  if (state.split === null) return state;
+  const tabs = state.zones.main.tabs;
+  const groupOf = (id: string): 0 | 1 => state.activities[id]?.group ?? 0;
+  const merged = [...tabs.filter((id) => groupOf(id) === 0), ...tabs.filter((id) => groupOf(id) === 1)];
+  const activities: Record<string, Activity> = { ...state.activities };
+  for (const id of merged) {
+    const a = activities[id];
+    if (a !== undefined && a.group !== undefined) {
+      const cleared: Activity = { ...a };
+      delete cleared.group;
+      activities[id] = cleared;
+    }
+  }
+  return {
+    ...state,
+    split: null,
+    activities,
+    zones: { ...state.zones, main: { ...state.zones.main, tabs: merged } },
+  };
+}
+
+/** `removeForPopOut`: close a data tab without confirm; refuse session kinds. */
+function removeForPopOut(state: ShellState, id: string): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined) return state;
+  if (SESSION_KINDS.includes(activity.kind)) return state;
+  return removeActivity(state, id);
+}
+
+/**
+ * `adoptSeed`: open the seed like a normal unpinned `open` in `main` on the
+ * window's cluster (dedupe focuses). Untrusted seed — closed non-session kind,
+ * MED-1 namespace/target grammar; extra fields are ignored (never spread).
+ */
+function adoptSeed(
+  state: ShellState,
+  seed: { kind: string; namespace: string; target: string },
+  clusterId: string,
+): ShellState {
+  if (typeof clusterId !== "string" || clusterId === "") return state;
+  if (typeof seed !== "object" || seed === null || Array.isArray(seed)) return state;
+  const kind = (seed as { kind?: unknown }).kind;
+  const namespace = (seed as { namespace?: unknown }).namespace;
+  const target = (seed as { target?: unknown }).target;
+  if (!isActivityKind(kind) || SESSION_KINDS.includes(kind)) return state;
+  if (typeof namespace !== "string" || !isValidLayoutNamespace(namespace)) return state;
+  if (typeof target !== "string" || !isValidLayoutTarget(target)) return state;
+  return openActivity(state, {
+    type: "open",
+    request: { kind, clusterId, namespace, target, zone: "main", pinned: false, sessionId: null },
+  });
+}
+
 export function shellReducer(state: ShellState, action: ShellAction): ShellState {
   switch (action.type) {
     case "open":
@@ -624,7 +822,54 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return setColumns(state, action.id, action.columns);
     case "duplicate":
       return duplicateTab(state, action.id);
+    // CS-31 (31-3): split / group / pop-out / seed actions.
+    case "splitMain":
+      return splitMain(state, action.orientation);
+    case "unsplitMain":
+      return unsplitMain(state);
+    case "setSplitRatio":
+      return setSplitRatio(state, action.ratio);
+    case "moveToGroup":
+      return moveToGroup(state, action.id, action.group);
+    case "removeForPopOut":
+      return removeForPopOut(state, action.id);
+    case "adoptSeed":
+      return adoptSeed(state, action.seed, action.clusterId);
+    case "restoreContextLayout":
+      return action.state;
   }
+}
+
+/**
+ * CS-31 (pinned by shellStore.split.test.ts, OQ-23): tabs of one `main` group
+ * in tab order. Without a split group 0 is every main tab and group 1 is empty
+ * (the invariant: a `group: 1` tab only exists while split). A tab without
+ * `group` counts as group 0.
+ */
+export function tabsOfGroup(state: ShellState, group: 0 | 1): Activity[] {
+  const result: Activity[] = [];
+  for (const id of state.zones.main.tabs) {
+    const activity = state.activities[id];
+    if (activity !== undefined && (activity.group ?? 0) === group) result.push(activity);
+  }
+  return result;
+}
+
+/**
+ * CS-31 (OQ-23): the tab shown by a group — the main zone's active tab when it
+ * lives in that group, else the group's tab latest in `recency`, `null` when
+ * the group is empty. No new state is introduced.
+ */
+export function activeOfGroup(state: ShellState, group: 0 | 1): Activity | null {
+  const tabs = tabsOfGroup(state, group);
+  if (tabs.length === 0) return null;
+  const mainActive = state.zones.main.active;
+  if (mainActive !== null) {
+    const activity = state.activities[mainActive];
+    if (activity !== undefined && (activity.group ?? 0) === group) return activity;
+  }
+  const latest = latestByRecency(state.recency, tabs.map((t) => t.id));
+  return latest === null ? null : (state.activities[latest] ?? null);
 }
 
 /**

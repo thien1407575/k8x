@@ -11,7 +11,9 @@
 //!   resolves its cluster through `resolve_cluster(` BEFORE any connection /
 //!   session lookup;
 //! - `resolve_cluster` (in `crates/k8x-app/src/window.rs`) is the only caller
-//!   of `WindowManager::resolve*`; `cluster_of(` is banned in k8x-app;
+//!   of `WindowManager::resolve*`; `cluster_of(` is banned in k8x-app
+//!   except inside the single sync `window.rs::layout_binding` helper
+//!   (CS-31 IA-31-2-a, Opus ruling 2026-11-20);
 //! - the `windows` mutex is only locked inside sync fns of `window.rs`,
 //!   poison maps to a static error, never `unwrap`/`expect`, never `.await`
 //!   in a fn that locks it;
@@ -87,6 +89,17 @@ const OWNER_ONLY: &[&str] = &[
     "config_get",
     "config_set",
     "config_reset",
+    // CS-31 31-2 (IA-31-2-a, Opus ruling 2026-11-20): the 7 layout commands
+    // act on the CALLING window only. The window's binding is read through
+    // the single sync `layout_binding(state, label)` helper in window.rs
+    // (no claim, no resolve_cluster) - pinned by the tests at the bottom.
+    "layout_get",
+    "layout_save",
+    "layout_reload",
+    "layout_reset",
+    "layout_pop_out",
+    "layout_redock",
+    "layout_take_seed",
     // CS-22 22-3 (IA-22-3-a): cancel by drain id, owner-checked by window label.
     "node_drain_cancel",
 ];
@@ -218,6 +231,24 @@ fn fn_chunks(code: &str) -> Vec<(String, String)> {
     out
 }
 
+/// CS-31 IA-31-2-a: `code` without the `pub(crate) fn layout_binding(` item
+/// (header line up to the first closing `}` line); unchanged when absent.
+fn strip_layout_binding(code: &str) -> String {
+    let Some(start) = code.find("pub(crate) fn layout_binding(") else {
+        return code.to_owned();
+    };
+    let start = code[..start].rfind('\n').map_or(0, |i| i + 1);
+    let end = code[start..].find("\n}\n").map_or(code.len(), |i| start + i + 3);
+    format!("{}{}", &code[..start], &code[end..])
+}
+
+/// CS-31 IA-31-2-a: the `layout_binding` item text (header to closing `}`).
+fn layout_binding_item(code: &str) -> Option<String> {
+    let start = code.find("pub(crate) fn layout_binding(")?;
+    let end = code[start..].find("\n}\n").map_or(code.len(), |i| start + i + 2);
+    Some(code[start..end].to_owned())
+}
+
 // ---- inventory -------------------------------------------------------------
 
 #[test]
@@ -318,8 +349,15 @@ fn f1_resolve_cluster_is_the_single_resolve_site() {
                 );
             }
         }
+        // CS-31 IA-31-2-a: window.rs::layout_binding is the ONE exempt
+        // cluster_of( site (pinned by f1_layout_binding_is_the_single_cluster_of_site).
+        let checked = if file == "window.rs" {
+            strip_layout_binding(&code)
+        } else {
+            code.clone()
+        };
         assert!(
-            !code.contains("cluster_of("),
+            !checked.contains("cluster_of("),
             "{file}: cluster_of() is banned in k8x-app (no claimed fallback)"
         );
     }
@@ -477,5 +515,245 @@ fn f1_no_broadcast_emit_outside_settings() {
                 "{file}: broadcast `{banned}` carries cluster data: use emit_to(label) or a Channel"
             );
         }
+    }
+}
+
+// ---- CS-31 31-2 (IA-31-2-a, Opus ruling 2026-11-20): layout commands -----------
+
+/// The single exempt `cluster_of(` site: a SYNC helper keyed on the window
+/// label only (never a client claim), returning the binding or `None`.
+/// Lock order (design.md §4): layout mutex -> windows lock, never the
+/// reverse, so window.rs never touches the layout mutex.
+#[test]
+fn f1_layout_binding_is_the_single_cluster_of_site() {
+    let window_rs = file_code("window.rs");
+    let item = layout_binding_item(&window_rs)
+        .expect("window.rs must define `pub(crate) fn layout_binding(` (CS-31 31-2)");
+    let header_end = item.find('{').unwrap_or(item.len());
+    let header = &item[..header_end];
+    let body = &item[header_end..];
+    assert!(
+        header.contains("label: &str"),
+        "layout_binding keys on the window label: {header}"
+    );
+    assert!(
+        header.contains("Result<Option<String>, IpcError>"),
+        "layout_binding(state, label) -> Result<Option<String>, IpcError>: {header}"
+    );
+    for banned in ["claimed", "async", "WebviewWindow"] {
+        assert!(
+            !header.contains(banned),
+            "layout_binding header must not contain `{banned}`: {header}"
+        );
+    }
+    assert_eq!(
+        body.matches("cluster_of(").count(),
+        1,
+        "layout_binding makes exactly one cluster_of( call"
+    );
+    for needed in ["windows.lock(", "map_err(", "to_owned"] {
+        assert!(body.contains(needed), "layout_binding must contain `{needed}`");
+    }
+    for banned in [
+        ".await",
+        ".resolve(",
+        ".resolve_owned(",
+        "layout.lock(",
+        ".unwrap(",
+        ".expect(",
+        "into_inner",
+    ] {
+        assert!(
+            !body.contains(banned),
+            "layout_binding must not contain `{banned}`"
+        );
+    }
+    assert_eq!(
+        window_rs.matches("cluster_of(").count(),
+        1,
+        "window.rs: layout_binding is the only cluster_of( site"
+    );
+    assert!(
+        !window_rs.contains("layout.lock("),
+        "window.rs never takes the layout mutex (lock order: layout -> windows)"
+    );
+}
+
+/// Layout commands never resolve a cluster and never touch the window
+/// registry directly: the binding comes only from `layout_binding(`.
+#[test]
+fn f1_layout_commands_read_the_binding_only_through_layout_binding() {
+    let all = commands();
+    let mut seen = 0;
+    for name in OWNER_ONLY.iter().filter(|n| n.starts_with("layout_")) {
+        let c = command(&all, name);
+        seen += 1;
+        assert_eq!(c.file, "layout.rs", "{name} must live in k8x-app/src/layout.rs");
+        assert!(
+            c.sig.contains("tauri::WebviewWindow"),
+            "{name} acts on the calling window: take `window: tauri::WebviewWindow`"
+        );
+        for banned in ["resolve_cluster(", "cluster_of(", ".windows", "windows.lock("] {
+            assert!(
+                !c.body.contains(banned),
+                "{name}: `{banned}` - read the binding only via layout_binding("
+            );
+        }
+    }
+    assert_eq!(seen, 7, "the 7 layout commands are classified OWNER_ONLY");
+    let layout_rs = file_code("layout.rs");
+    assert!(
+        layout_rs.contains("layout_binding("),
+        "layout.rs reads window bindings through window.rs::layout_binding("
+    );
+}
+
+// ---- CS-31 31-2 IA-31-2-a security review fixes (MED-1, LOW-1, NIT-4) ----------
+// Planner-owned: READ-ONLY for the implementer.
+
+/// Debug / logging forms banned in the window.rs binding helpers (NIT-4).
+const NO_LOG_IN_BINDING_HELPERS: &[&str] = &[
+    "tracing::",
+    "log::",
+    "{:?}",
+    "{:#?}",
+    ":?}",
+    ":#?}",
+    "info!(",
+    "warn!(",
+    "error!(",
+    "debug!(",
+    "trace!(",
+    "println!(",
+    "eprintln!(",
+    "dbg!(",
+];
+
+/// `code` with every whitespace character removed.
+fn no_ws(code: &str) -> String {
+    code.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Header of an item normalised to single spaces, rustfmt line-wrapping
+/// (`( `, ` )`, trailing `,` before `)`) undone.
+fn normalised_header(header: &str) -> String {
+    header
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace("( ", "(")
+        .replace(" )", ")")
+        .replace(",)", ")")
+        .trim()
+        .to_owned()
+}
+
+/// Item text from `needle` to the first closing `}` line.
+fn item_from(code: &str, needle: &str) -> Option<String> {
+    let start = code.find(needle)?;
+    let end = code[start..].find("\n}\n").map_or(code.len(), |i| start + i + 2);
+    Some(code[start..end].to_owned())
+}
+
+/// MED-1: the binding helpers are called only from layout.rs, with the
+/// calling window's own label, and `bound_labels` is a lock-owning sync
+/// helper keyed on the cluster that never resolves or reads a binding.
+#[test]
+fn f1_layout_binding_and_bound_labels_call_sites_are_pinned() {
+    let layout_rs = file_code("layout.rs");
+    let calls = layout_rs.matches("layout_binding(").count();
+    assert!(calls >= 1, "layout.rs calls layout_binding(");
+    assert_eq!(
+        no_ws(&layout_rs)
+            .matches("layout_binding(&state,window.label())")
+            .count(),
+        calls,
+        "every layout_binding( call is exactly `layout_binding(&state, window.label())`"
+    );
+
+    for (file, code) in sources() {
+        if file != "layout.rs" && file != "window.rs" {
+            for name in ["layout_binding(", "bound_labels("] {
+                assert!(
+                    !code.contains(name),
+                    "{file}: `{name}` only in layout.rs / window.rs"
+                );
+            }
+        }
+    }
+
+    let window_rs = file_code("window.rs");
+    for (name, def) in [
+        ("layout_binding(", "pub(crate) fn layout_binding("),
+        ("bound_labels(", "pub(crate) fn bound_labels("),
+    ] {
+        assert_eq!(
+            window_rs.matches(name).count(),
+            1,
+            "window.rs: `{name}` appears once, at its definition"
+        );
+        assert!(window_rs.contains(def), "window.rs defines `{def}`");
+    }
+
+    let item = item_from(&window_rs, "pub(crate) fn bound_labels(")
+        .expect("window.rs must define `pub(crate) fn bound_labels(` (CS-31 31-2)");
+    let header_end = item.find('{').unwrap_or(item.len());
+    let header = &item[..header_end];
+    let body = &item[header_end..];
+    assert!(
+        header.contains("cluster: &str") && header.contains("Result<Vec<String>, IpcError>"),
+        "bound_labels(state, cluster: &str) -> Result<Vec<String>, IpcError>: {header}"
+    );
+    assert!(!header.contains("async"), "bound_labels is sync: {header}");
+    for needed in ["windows_bound_to(", "windows.lock(", "map_err("] {
+        assert!(body.contains(needed), "bound_labels must contain `{needed}`");
+    }
+    for banned in [".resolve", "cluster_of(", ".await", ".unwrap(", ".expect("] {
+        assert!(!body.contains(banned), "bound_labels must not contain `{banned}`");
+    }
+
+    let all = commands();
+    for name in ["layout_save", "layout_redock"] {
+        let c = command(&all, name);
+        let binding = c
+            .body
+            .find("layout_binding(")
+            .unwrap_or_else(|| panic!("{name}: `layout_binding(` not found"));
+        let bound = c
+            .body
+            .find("bound_labels(")
+            .unwrap_or_else(|| panic!("{name}: `bound_labels(` not found"));
+        assert!(
+            binding < bound,
+            "{name}: layout_binding( (own binding) before bound_labels( (owner selection)"
+        );
+    }
+}
+
+/// LOW-1 + NIT-4: the exact `layout_binding` header, and a body that only
+/// reads the binding (no bind / intent / plan / owner listing, no logging).
+#[test]
+fn f1_layout_binding_header_is_exact_and_body_only_reads() {
+    let window_rs = file_code("window.rs");
+    let item = layout_binding_item(&window_rs)
+        .expect("window.rs must define `pub(crate) fn layout_binding(` (CS-31 31-2)");
+    let header_end = item.find('{').unwrap_or(item.len());
+    assert_eq!(
+        normalised_header(&item[..header_end]),
+        "pub(crate) fn layout_binding(state: &AppState, label: &str) -> Result<Option<String>, IpcError>",
+        "layout_binding header is frozen (design.md §4.1)"
+    );
+    let body = &item[header_end..];
+    for banned in [".bind(", "take_intent(", "plan_", "windows_bound_to("] {
+        assert!(
+            !body.contains(banned),
+            "layout_binding only reads the binding: `{banned}`"
+        );
+    }
+    for banned in NO_LOG_IN_BINDING_HELPERS {
+        assert!(
+            !body.contains(banned),
+            "layout_binding: `{banned}` could leak a cluster name"
+        );
     }
 }

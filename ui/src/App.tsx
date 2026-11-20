@@ -52,6 +52,17 @@ import NewWindowButton from "./components/shell/NewWindowButton";
 import NewTerminalButton from "./components/shell/NewTerminalButton";
 import { decideClusterSwitch } from "./lib/window/clusterSwitch";
 import { openWindow, takeWindowIntent } from "./lib/window/windowIpc";
+import {
+  layoutGet,
+  layoutPopOut,
+  layoutRedock,
+  layoutReload,
+  layoutReset,
+  layoutSave,
+  layoutTakeSeed,
+  onLayoutSeed,
+} from "./lib/layout/layoutIpc";
+import type { LayoutRole, LayoutView, WireLayout, WireSeed } from "./lib/bindings";
 import FilterBar from "./components/FilterBar";
 import Icon, { type IconName } from "./components/icons/Icon";
 import InspectorView from "./components/inspector/InspectorView";
@@ -71,6 +82,7 @@ import PodsUsageTable from "./components/PodsUsageTable";
 import ResourceTable from "./components/ResourceTable";
 import SettingsPanel from "./components/settings/SettingsPanel";
 import Breadcrumb from "./components/shell/Breadcrumb";
+import MainSplit from "./components/shell/MainSplit";
 import Sidebar from "./components/shell/Sidebar";
 import TabStrip from "./components/shell/TabStrip";
 import DockHeader from "./components/shell/DockHeader";
@@ -269,14 +281,22 @@ import {
   MAX_ACTIVITY_ROUTE_LENGTH,
   PODS_TARGET,
   activeOf,
+  activeOfGroup,
   focusedActivity,
   initialShellState,
   liveWorkloadsId,
   openOutcome,
   shellReducer,
   tabsOf,
+  tabsOfGroup,
   type ShellAction,
 } from "./lib/shell/shellStore";
+import {
+  LAYOUT_SAVE_DEBOUNCE_MS,
+  mergeRestoredLayout,
+  restoreContextLayout,
+  snapshotContextLayout,
+} from "./lib/shell/layout";
 import { stickyNamespace } from "./lib/shell/stickyNamespace";
 import {
   DOCK_LEAVE_DELAY_MS,
@@ -671,6 +691,45 @@ function sanitizedHint(err: IpcError): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+/**
+ * CS-31 (OQ-25, feature §6): the layout toast. Static text only — the file's
+ * content, paths and ids are never echoed. `message` carries either a Rust
+ * static `IpcError{kind:"invalid"}` message (verbatim) or a UI static fallback.
+ */
+type LayoutToast =
+  | { kind: "defaulted" }
+  | { kind: "readOnly" }
+  | { kind: "dropped"; count: number }
+  | { kind: "saveFailed" }
+  | { kind: "message"; text: string };
+
+function layoutToastText(toast: LayoutToast): string {
+  switch (toast.kind) {
+    case "defaulted":
+      return "The layout file could not be read, so the default layout is shown. Fix or delete layout.json, then run Reload layout.";
+    case "readOnly":
+      return "layout.json was written by a newer version of k8x. The default layout is shown and your changes will not be saved.";
+    case "dropped":
+      return `${toast.count} layout entries were ignored because they were not valid.`;
+    case "saveFailed":
+      return "Could not save the layout. It will be tried again after your next change.";
+    case "message":
+      return toast.text;
+  }
+}
+
+/** Static fallbacks for pop-out / re-dock failures that are not `invalid` (never echo the cause). */
+const POP_OUT_FALLBACK = "Too many windows are open. Close one and try again.";
+const REDOCK_FALLBACK = "No window for this cluster is open to dock into. Open the cluster in a window first.";
+const POP_OUT_SESSION = "Live sessions cannot move between windows yet.";
+const POP_OUT_UNBOUND = "Connect to a cluster before popping out a tab.";
+const POP_OUT_PINNED = "Pinned tab popped out — it will not be restored after restart.";
+
+/** `IpcError{kind:"invalid"}` message verbatim; anything else → the static fallback. */
+function layoutErrorText(err: unknown, fallback: string): string {
+  return isRecord(err) && err.kind === "invalid" && typeof err.message === "string" ? err.message : fallback;
 }
 
 /**
@@ -2425,6 +2484,300 @@ export default function App() {
     );
   }, [selectContext]);
 
+  // ---- CS-31 (31-3): layout load / save / seeds (design §5, LOW-4) ---------
+  /** Window role from the layout load; `null` until the first view settles.
+   *  A pop-out renders compact chrome and never saves (the owner does). */
+  const [layoutRole, setLayoutRole] = useState<LayoutRole | null>(null);
+  /** The one layout toast (OQ-25); a newer event replaces it. */
+  const [layoutToast, setLayoutToast] = useState<LayoutToast | null>(null);
+  /** Reset-layout confirmation (OQ-16): initial focus on Cancel. */
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const resetCancelRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (resetConfirmOpen) resetCancelRef.current?.focus();
+  }, [resetConfirmOpen]);
+  /** Baseline of the persisted projection for the CURRENT binding (load ≠
+   *  change): `null` until the binding's load settles. Deep-equal via JSON. */
+  const layoutBaselineRef = useRef<{ cluster: string; json: string } | null>(null);
+  /** The pending debounced save: its timer + the projection to write. */
+  const layoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const layoutPendingWireRef = useRef<WireLayout | null>(null);
+  /** A taken seed waits here until the window binds (a pop-out takes its seed
+   *  on mount while still unbound — OQ-20); adopted exactly once. */
+  const pendingSeedRef = useRef<WireSeed | null>(null);
+  const seedTakenRef = useRef(false);
+
+  /** Apply a layout view (load / reload / reset): role, restore (primary +
+   *  bound only), baseline, toast. G2 fix round (MED-1, #46): the restore
+   *  replaces ONLY the persisted projection — `mergeRestoredLayout` keeps
+   *  every non-persisted activity (unpinned, right zone, other cluster, live
+   *  sessions) appended after the restored tabs. MED-2: any pending debounced
+   *  save is dropped here too, so an edit made while the IPC was in flight
+   *  can never overwrite the applied view. `dispatchShell` advances `shellRef`
+   *  synchronously, so the baseline is the projection AFTER the merge — the
+   *  load itself never saves. */
+  const applyLayoutView = useCallback(
+    (view: LayoutView, clusterId: string | null): void => {
+      if (layoutTimerRef.current !== null) {
+        clearTimeout(layoutTimerRef.current);
+        layoutTimerRef.current = null;
+      }
+      layoutPendingWireRef.current = null;
+      setLayoutRole(view.role);
+      if (clusterId !== null && view.role === "primary" && view.layout != null) {
+        dispatchShell({
+          type: "restoreContextLayout",
+          state: mergeRestoredLayout(shellRef.current, restoreContextLayout(view.layout, clusterId), clusterId),
+        });
+      }
+      layoutBaselineRef.current =
+        clusterId === null
+          ? null
+          : { cluster: clusterId, json: JSON.stringify(snapshotContextLayout(shellRef.current, clusterId)) };
+      if (view.status === "defaulted") setLayoutToast({ kind: "defaulted" });
+      else if (view.status === "readOnly") setLayoutToast({ kind: "readOnly" });
+      else if (view.dropped > 0) setLayoutToast({ kind: "dropped", count: view.dropped });
+      else setLayoutToast(null);
+    },
+    [dispatchShell],
+  );
+
+  /** Write the pending projection now (debounce fire / unmount / beforeunload).
+   *  Idempotent: nothing pending → no call. The UI stays authoritative — a
+   *  failure is a static toast, never a rollback (design §1). */
+  const flushLayoutSave = useCallback((): void => {
+    if (layoutTimerRef.current !== null) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = null;
+    }
+    const wire = layoutPendingWireRef.current;
+    layoutPendingWireRef.current = null;
+    if (wire === null) return;
+    const cluster = pinnedRef.current;
+    if (cluster === null) return;
+    layoutBaselineRef.current = { cluster: cluster.id, json: JSON.stringify(wire) };
+    // saved:false (notOwner / readOnly / unbound) is silent.
+    void layoutSave(wire).catch(() => {
+      setLayoutToast({ kind: "saveFailed" });
+    });
+  }, []);
+
+  // Load on bind (+ once on mount for the role, while still unbound). A rebind
+  // drops the previous binding's pending save and baseline; a late result of a
+  // superseded load never applies.
+  useEffect(() => {
+    let active = true;
+    if (layoutTimerRef.current !== null) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = null;
+      layoutPendingWireRef.current = null;
+    }
+    layoutBaselineRef.current = null;
+    const clusterId = windowClusterId;
+    layoutGet()
+      .then((view) => {
+        if (active) applyLayoutView(view, clusterId);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [windowClusterId, applyLayoutView]);
+
+  // Debounced save: any change of the persisted projection schedules ONE save
+  // after LAYOUT_SAVE_DEBOUNCE_MS; an identical projection (deep-equal to the
+  // baseline) cancels a pending one. Pop-outs and unbound windows never save.
+  useEffect(() => {
+    const baseline = layoutBaselineRef.current;
+    if (
+      windowClusterId === null ||
+      layoutRole !== "primary" ||
+      baseline === null ||
+      baseline.cluster !== windowClusterId
+    ) {
+      return;
+    }
+    const wire = snapshotContextLayout(shell, windowClusterId);
+    const json = JSON.stringify(wire);
+    if (json === baseline.json) {
+      if (layoutTimerRef.current !== null) {
+        clearTimeout(layoutTimerRef.current);
+        layoutTimerRef.current = null;
+        layoutPendingWireRef.current = null;
+      }
+      return;
+    }
+    layoutPendingWireRef.current = wire;
+    if (layoutTimerRef.current !== null) clearTimeout(layoutTimerRef.current);
+    layoutTimerRef.current = setTimeout(() => {
+      layoutTimerRef.current = null;
+      flushLayoutSave();
+    }, LAYOUT_SAVE_DEBOUNCE_MS);
+  }, [shell, windowClusterId, layoutRole, flushLayoutSave]);
+
+  // Unmount / beforeunload: flush a pending save exactly once.
+  useEffect(() => {
+    const flush = (): void => flushLayoutSave();
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("beforeunload", flush);
+      flushLayoutSave();
+    };
+  }, [flushLayoutSave]);
+
+  /** Adopt the held seed once the window is bound (the seed carries no
+   *  cluster — T6 — so the App passes the window's binding, OQ-20). */
+  const adoptPendingSeed = useCallback((): void => {
+    const seed = pendingSeedRef.current;
+    const cluster = pinnedRef.current;
+    if (seed === null || cluster === null) return;
+    pendingSeedRef.current = null;
+    dispatchShell({ type: "adoptSeed", seed, clusterId: cluster.id });
+  }, [dispatchShell]);
+
+  useEffect(() => {
+    if (windowClusterId !== null) adoptPendingSeed();
+  }, [windowClusterId, adoptPendingSeed]);
+
+  // LOW-4: take the seed ONCE on mount and again on EVERY seed event (empty
+  // payload — the handler forwards nothing). A null result is a no-op; the
+  // unlisten runs on unmount even if the listen promise settles late.
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    const take = (): void => {
+      layoutTakeSeed()
+        .then((seed) => {
+          // Not gated on `active`: under StrictMode the first mount's take
+          // must still land in the ref (the take itself is guarded once).
+          if (seed === null) return;
+          pendingSeedRef.current = seed;
+          adoptPendingSeed();
+        })
+        .catch(() => undefined);
+    };
+    if (!seedTakenRef.current) {
+      seedTakenRef.current = true;
+      take();
+    }
+    onLayoutSeed(() => {
+      if (active) take();
+    })
+      .then((stop) => {
+        if (active) unlisten = stop;
+        else stop();
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [adoptPendingSeed]);
+
+  /** Pop out a tab (B10, T6): the seed is ONLY kind/namespace/target; the tab
+   *  leaves this window AFTER Rust accepted (a refusal keeps it). A pinned
+   *  tab warns it will not be restored (OQ-4). */
+  const popOutTab = useCallback(
+    (id: string): void => {
+      const activity = shellRef.current.activities[id];
+      if (activity === undefined) return;
+      if (SESSION_KINDS.includes(activity.kind)) {
+        setLayoutToast({ kind: "message", text: POP_OUT_SESSION });
+        return;
+      }
+      if (pinnedRef.current === null) {
+        setLayoutToast({ kind: "message", text: POP_OUT_UNBOUND });
+        return;
+      }
+      const wasPinned = activity.pinned;
+      const seed: WireSeed = { kind: activity.kind, namespace: activity.namespace, target: activity.target };
+      void layoutPopOut(seed)
+        .then(() => {
+          dispatchShell({ type: "removeForPopOut", id });
+          if (wasPinned) setLayoutToast({ kind: "message", text: POP_OUT_PINNED });
+        })
+        .catch((err: unknown) => {
+          setLayoutToast({ kind: "message", text: layoutErrorText(err, POP_OUT_FALLBACK) });
+        });
+    },
+    [dispatchShell],
+  );
+
+  /** Re-dock a pop-out tab into the owner window; Rust closes this window on
+   *  success. Without an owner the tab stays and the static message shows. */
+  const redockTab = useCallback(
+    (id: string): void => {
+      const activity = shellRef.current.activities[id];
+      if (activity === undefined) return;
+      const seed: WireSeed = { kind: activity.kind, namespace: activity.namespace, target: activity.target };
+      void layoutRedock(seed)
+        .then(() => {
+          dispatchShell({ type: "removeForPopOut", id });
+        })
+        .catch((err: unknown) => {
+          setLayoutToast({ kind: "message", text: layoutErrorText(err, REDOCK_FALLBACK) });
+        });
+    },
+    [dispatchShell],
+  );
+
+  /** Tab menu Split right/down: split (or re-orient), then move the clicked
+   *  tab into group 2 and focus it (ui-ux §5). */
+  const onSplitTab = useCallback(
+    (id: string, orientation: "horizontal" | "vertical"): void => {
+      dispatchShell({ type: "splitMain", orientation });
+      dispatchShell({ type: "moveToGroup", id, group: 1 });
+    },
+    [dispatchShell],
+  );
+
+  /** Tab menu Move to other group (only while split): toggle the tab's group. */
+  const onMoveToGroupTab = useCallback(
+    (id: string): void => {
+      const activity = shellRef.current.activities[id];
+      if (activity === undefined) return;
+      dispatchShell({ type: "moveToGroup", id, group: (activity.group ?? 0) === 0 ? 1 : 0 });
+    },
+    [dispatchShell],
+  );
+
+  /** workbench.reloadLayout / the defaulted toast's Reload: re-read the file
+   *  and apply what it returns (a defaulted result shows the toast).
+   *  G2 fix round (MED-2, #46): the pending debounced save is cancelled
+   *  BEFORE the IPC call — it must never overwrite the reload. */
+  const reloadLayout = useCallback(async (): Promise<void> => {
+    const clusterId = pinnedRef.current?.id ?? null;
+    if (layoutTimerRef.current !== null) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = null;
+    }
+    layoutPendingWireRef.current = null;
+    try {
+      const view = await layoutReload();
+      applyLayoutView(view, clusterId);
+    } catch {
+      setLayoutToast({ kind: "defaulted" });
+    }
+  }, [applyLayoutView]);
+
+  /** The reset dialog's confirm: layoutReset removes this cluster's entry.
+   *  G2 fix round (MED-2, #46): the pending debounced save is cancelled
+   *  BEFORE the IPC call — it must never recreate the reset entry. */
+  const confirmReset = useCallback((): void => {
+    setResetConfirmOpen(false);
+    const clusterId = pinnedRef.current?.id ?? null;
+    if (layoutTimerRef.current !== null) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = null;
+    }
+    layoutPendingWireRef.current = null;
+    void layoutReset()
+      .then((view) => applyLayoutView(view, clusterId))
+      .catch(() => {
+        setLayoutToast({ kind: "message", text: "Could not reset the layout." });
+      });
+  }, [applyLayoutView]);
+
   /**
    * B80 — "Switch window to <ctx>": connect like the picker, then FOCUS the
    * stale tab (no new tab). Window state only — the kubeconfig and its
@@ -3710,6 +4063,44 @@ export default function App() {
       revealBottomDock();
       return { ok: true };
     },
+    // CS-31 (design §5): the seven layout commands — user-only, no args, no
+    // default keybinding. popOut/redock act on the ACTIVE main tab.
+    "workbench.popOut": () => {
+      // G2 fix round (LOW-5, #46): a pop-out window never pops out again.
+      if (layoutRole === "popout") {
+        return { ok: false, code: "unavailable", message: "already a pop-out window" };
+      }
+      const active = activeOf(shellRef.current, "main");
+      if (active === null) return { ok: false, code: "unavailable", message: "no active tab" };
+      popOutTab(active.id);
+      return { ok: true };
+    },
+    "workbench.redock": () => {
+      const active = activeOf(shellRef.current, "main");
+      if (active === null) return { ok: false, code: "unavailable", message: "no active tab" };
+      redockTab(active.id);
+      return { ok: true };
+    },
+    "workbench.splitRight": () => {
+      dispatchShell({ type: "splitMain", orientation: "horizontal" });
+      return { ok: true };
+    },
+    "workbench.splitDown": () => {
+      dispatchShell({ type: "splitMain", orientation: "vertical" });
+      return { ok: true };
+    },
+    "workbench.unsplit": () => {
+      dispatchShell({ type: "unsplitMain" });
+      return { ok: true };
+    },
+    "workbench.reloadLayout": () => {
+      void reloadLayout();
+      return { ok: true };
+    },
+    "workbench.resetLayout": () => {
+      setResetConfirmOpen(true);
+      return { ok: true };
+    },
     // CS-10a escape hatch out of xterm (mod+shift+m): focus the active
     // main-zone tab body (the pods view when it is live).
     "workbench.focusMain": () => {
@@ -4834,7 +5225,10 @@ export default function App() {
   };
 
   /** Main-zone body priority chain (design wiring 5, B94). */
-  const renderMainBody = (): ReactNode => {
+  /** The main body of ONE group's active tab (CS-31: the split renders two
+   *  groups; without a split group 0 is the whole main area). `null` = the
+   *  group holds no tab → the empty states below. */
+  const renderMainBody = (active: Activity | null): ReactNode => {
     if (mainError !== null) {
       return (
         <ErrorState
@@ -4845,7 +5239,6 @@ export default function App() {
       );
     }
     if (connecting !== null) return <TableSkeleton />;
-    const active = activeOf(shell, "main");
     if (active !== null) {
       const body = renderTabBody(active);
       // CS-22-4 (ui-ux §1/Q2): the rollout panel docks to the RIGHT of the
@@ -4945,12 +5338,88 @@ export default function App() {
     return byId;
   }, [shell.activities]);
 
+  /** CS-31: one main group — its own strip (layout menu items wired), its
+   *  keep-mounted terminals and its active tab's body. Without a split the
+   *  single group 0 keeps the exact pre-split tab/active derivation. */
+  const renderMainGroup = (group: 0 | 1): ReactNode => {
+    const groupTabs = shell.split === null ? tabsOf(shell, "main") : tabsOfGroup(shell, group);
+    const active = shell.split === null ? activeOf(shell, "main") : activeOfGroup(shell, group);
+    const terminals = groupTabs.filter((t) => t.kind === "terminal");
+    return (
+      <>
+        {groupTabs.length > 0 && (
+          <div className="flex items-stretch">
+            <div className="min-w-0 flex-1">
+              <TabStrip
+                zone="main"
+                tabs={groupTabs.map((t) => {
+                  const display = execDisplayTargets.get(t.id);
+                  return display === undefined ? t : { ...t, target: display };
+                })}
+                activeId={active?.id ?? null}
+                windowClusterId={windowClusterId}
+                onFocus={onTabFocus}
+                onClose={onTabClose}
+                onCloseAll={onCloseAll}
+                onMoveTo={onMoveTo}
+                onTogglePin={onTogglePin}
+                onDuplicate={onDuplicateTab}
+                onPopOut={layoutRole === "popout" ? undefined : popOutTab}
+                onSplit={onSplitTab}
+                onMoveToGroup={onMoveToGroupTab}
+                splitActive={shell.split !== null}
+                onRedock={layoutRole === "popout" ? redockTab : undefined}
+              />
+            </div>
+          </div>
+        )}
+        {terminals.map((t) => {
+          const isActive = active?.id === t.id;
+          return (
+            <div key={t.id} hidden={!isActive} className="flex min-h-0 flex-1 flex-col">
+              <TerminalView
+                activity={t}
+                visible={isActive}
+                onSession={onTerminalSession}
+                onNavigate={onTerminalNavigate}
+                onOpenObject={onTerminalOpenObject}
+                knownNames={terminalKnownNames}
+                pinnedNamespace={currentNamespace === "" ? null : currentNamespace}
+                focusChipToken={chipFocus?.id === t.id ? chipFocus.token : undefined}
+              />
+            </div>
+          );
+        })}
+        {renderMainBody(active)}
+      </>
+    );
+  };
+
   /** One zone: section + strip (only while it has tabs) + bodies (B93).
    *  CS-10a keep-mounted rule: EVERY terminal tab of the zone renders a
    *  TerminalView (inactive ones `visible=false` inside a `hidden` wrapper);
    *  only non-terminal bodies follow the active-tab-only rule. A zone holding
-   *  a terminal stays in the DOM with `hidden` when toggled off. */
+   *  a terminal stays in the DOM with `hidden` when toggled off.
+   *  CS-31: the main zone renders through MainSplit (one or two groups). */
   const renderZone = (zone: ZoneId, className: string): ReactNode => {
+    if (zone === "main") {
+      return (
+        <section
+          data-testid="zone-main"
+          aria-label={ZONE_LABELS.main}
+          className={className}
+          hidden={!shell.zones.main.visible}
+        >
+          <MainSplit
+            split={shell.split}
+            renderGroup={renderMainGroup}
+            secondaryEmpty={tabsOfGroup(shell, 1).length === 0}
+            onRatioChange={(ratio) => dispatchShell({ type: "setSplitRatio", ratio })}
+            onUnsplit={() => dispatchShell({ type: "unsplitMain" })}
+          />
+        </section>
+      );
+    }
     const zoneTabs = tabsOf(shell, zone);
     const active = activeOf(shell, zone);
     // CS-26-6: bottom/right are docks. docked -> today's zone.visible; hidden ->
@@ -5030,7 +5499,7 @@ export default function App() {
             </div>
           );
         })}
-        {zone === "main" ? renderMainBody() : active !== null ? renderTabBody(active) : null}
+        {active !== null ? renderTabBody(active) : null}
       </section>
     );
   };
@@ -5171,22 +5640,28 @@ export default function App() {
           {/* Rendered once the context list has settled (loaded, or failed):
               an options-less select during the first load is unusable and made
               "pick right after first paint" racy (CS-18b). */}
-          <NewWindowButton
-            onClick={() => void requestWindow(null)}
-            shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newWindow", IS_MAC)}
-          />
-          {/* CS-26-5 (R-26-8): right after the New window button; disabled
-              without a cluster. Dispatch source `menu` — a user surface. */}
-          <NewTerminalButton
-            onClick={() =>
-              registryRef.current?.dispatch(
-                { id: "workbench.newTerminal", args: {}, source: "menu" },
-                whenContextOf(document.activeElement),
-              )
-            }
-            disabled={pinned === null}
-            shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newTerminal", IS_MAC) ?? ""}
-          />
+          {/* CS-31: a pop-out window has compact chrome — no new-window /
+              new-terminal / namespace extras (windowing-panels §10.4). */}
+          {layoutRole !== "popout" && (
+            <>
+              <NewWindowButton
+                onClick={() => void requestWindow(null)}
+                shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newWindow", IS_MAC)}
+              />
+              {/* CS-26-5 (R-26-8): right after the New window button; disabled
+                  without a cluster. Dispatch source `menu` — a user surface. */}
+              <NewTerminalButton
+                onClick={() =>
+                  registryRef.current?.dispatch(
+                    { id: "workbench.newTerminal", args: {}, source: "menu" },
+                    whenContextOf(document.activeElement),
+                  )
+                }
+                disabled={pinned === null}
+                shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newTerminal", IS_MAC) ?? ""}
+              />
+            </>
+          )}
           {(contexts !== null || viewError?.surface === "contexts") && (
             <ContextPicker
               contexts={contexts ?? []}
@@ -5202,7 +5677,7 @@ export default function App() {
           {/* CS-06b-2c-2 (D-6): namespace multi-select — only while a cluster
               is connected, AFTER ContextPicker so the select stays the first
               focusable of this cell. Cache-only; never changes the context. */}
-          {pinned !== null && (contexts !== null || viewError?.surface === "contexts") && (
+          {pinned !== null && layoutRole !== "popout" && (contexts !== null || viewError?.surface === "contexts") && (
             <NamespacePicker
               available={nsAvailable}
               selected={nsSelected}
@@ -5217,7 +5692,7 @@ export default function App() {
         {/* CS-21-1 (design wiring 2): the resource sidebar replaces the P0
             scaffold placeholder and exists ONLY while a cluster is connected
             (ui-ux §1: DOM order = tab order, titlebar → sidebar → main). */}
-        {pinned !== null && (
+        {pinned !== null && layoutRole !== "popout" && (
           <div
             data-testid="dock-left"
             data-mode={leftMode}
@@ -5258,7 +5733,7 @@ export default function App() {
             resize = P2/CS-07). Hidden or empty side zones leave the DOM. */}
         <div className="relative flex min-w-0 flex-1 flex-col">
           {renderZone("main", "flex min-h-0 flex-1 flex-col")}
-          {bottomVisible && (
+          {bottomVisible && layoutRole !== "popout" && (
             <div
               data-testid="dock-bottom"
               data-mode={bottomMode}
@@ -5295,8 +5770,24 @@ export default function App() {
               </div>
             </div>
           )}
+          {/* CS-31 (B12): the pop-out's Re-dock bar — docks the active main
+              tab into the owner window (Rust closes this one on success). */}
+          {layoutRole === "popout" && (
+            <div className="flex shrink-0 items-center justify-end border-t border-border bg-panel px-3 py-1.5">
+              <button
+                type="button"
+                className="rounded border border-border bg-panel px-3 py-1 text-xs text-muted hover:text-fg"
+                onClick={() => {
+                  const active = activeOf(shellRef.current, "main");
+                  if (active !== null) redockTab(active.id);
+                }}
+              >
+                Re-dock
+              </button>
+            </div>
+          )}
         </div>
-        {rightVisible && (
+        {rightVisible && layoutRole !== "popout" && (
           <div
             data-testid="dock-right"
             data-mode={rightMode}
@@ -5445,7 +5936,9 @@ export default function App() {
       </div>
 
       {/* Statusbar (ui-ux §1.1): connection line · forwards badge (CS-11-2,
-          hidden at 0) · app version · mock chip. */}
+          hidden at 0) · app version · mock chip. CS-31: a pop-out has no
+          status extras (compact chrome, windowing-panels §10.4). */}
+      {layoutRole !== "popout" && (
       <footer
         ref={footerRef}
         className="col-start-1 col-end-4 row-start-3 row-end-4 flex items-center gap-3 border-t border-border bg-bg2 px-3 py-1 text-xs text-muted"
@@ -5507,6 +6000,76 @@ export default function App() {
           </>
         )}
       </footer>
+      )}
+
+      {/* CS-31 (OQ-25, feature §5/§6): the layout toast — static text,
+          non-modal; the defaulted toast carries Reload / Reset actions. */}
+      {layoutToast !== null && (
+        <div
+          data-testid="layout-toast"
+          role="status"
+          className="fixed bottom-10 right-4 z-40 flex max-w-md items-center gap-3 rounded border border-border bg-panel px-3 py-2 text-xs text-fg"
+        >
+          <span>{layoutToastText(layoutToast)}</span>
+          {layoutToast.kind === "defaulted" && (
+            <span className="flex shrink-0 gap-2">
+              <button
+                type="button"
+                className="rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg"
+                onClick={() => void reloadLayout()}
+              >
+                Reload layout
+              </button>
+              <button
+                type="button"
+                className="rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg"
+                onClick={() => setResetConfirmOpen(true)}
+              >
+                Reset layout
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* CS-31 (OQ-16): reset confirmation — deletes saved state, so a modal
+          with initial focus on Cancel (ui-ux §9 deviation, justified). */}
+      {resetConfirmOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Reset layout"
+          data-testid="reset-layout-dialog"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setResetConfirmOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+        >
+          <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
+            <p className="font-medium text-fg">Reset the saved layout for {pinned?.id ?? ""}?</p>
+            <p className="mt-1 text-muted">
+              This deletes the saved layout of this cluster. Your open tabs stay as they are.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                ref={resetCancelRef}
+                className="rounded border border-border bg-panel px-3 py-1 text-muted hover:text-fg"
+                onClick={() => setResetConfirmOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="rounded border border-border bg-panel px-3 py-1 text-err hover:text-fg"
+                onClick={confirmReset}
+              >
+                Reset layout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CS-15 (W5/W7 fallback): closing a LIVE session tab stops the stream
           only after an explicit confirm; Cancel/Escape keep it running.

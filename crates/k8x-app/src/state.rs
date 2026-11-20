@@ -42,6 +42,36 @@ pub struct LogEntry {
     pub stop: tokio::sync::oneshot::Sender<()>,
 }
 
+/// CS-31 31-2: the process-wide layout bookkeeping behind ONE std mutex
+/// (`AppState.layout`). `state` is the pure core state (last good doc,
+/// read-only flag, generation, pop-out labels); `seeds` are the one-shot
+/// pop-out / re-dock hand-over slots. `loaded` / `status` / `dropped` record
+/// the last file load so `layout_get` serves memory after the first call.
+/// Lock order: `layout` -> `windows` (design.md §4.1); never held across an
+/// await; file I/O runs synchronously under it (single writer).
+pub struct LayoutStore {
+    pub state: k8x_core::layout::LayoutState,
+    pub seeds: k8x_core::layout::ActivitySeeds,
+    /// The file has been read once (first `layout_get` / `layout_reload`).
+    pub loaded: bool,
+    /// Status of the last load (mirrored to the UI as `LayoutView.status`).
+    pub status: k8x_core::layout::LoadStatus,
+    /// Entries dropped by the last load.
+    pub dropped: u32,
+}
+
+impl Default for LayoutStore {
+    fn default() -> Self {
+        Self {
+            state: k8x_core::layout::LayoutState::new(),
+            seeds: k8x_core::layout::ActivitySeeds::new(),
+            loaded: false,
+            status: k8x_core::layout::LoadStatus::Ok,
+            dropped: 0,
+        }
+    }
+}
+
 pub struct AppState {
     /// Live cluster connections, keyed by cluster id (context name).
     /// `Arc` so commands clone a handle and release the lock before any
@@ -107,6 +137,10 @@ pub struct AppState {
     /// may hold `pending_connects`/`connections` around the helpers, but the
     /// guard drops before any session-registry lock.
     pub windows: std::sync::Mutex<k8x_core::window::WindowManager>,
+    /// Layout persistence + pop-out seeds (CS-31 31-2). std mutex, locked only
+    /// in `crate::layout` commands and the `crate::window` destroy-hook
+    /// cleanup; never across an await. Lock order: `layout` -> `windows`.
+    pub layout: std::sync::Mutex<LayoutStore>,
 }
 
 impl Default for AppState {
@@ -131,6 +165,7 @@ impl Default for AppState {
             windows: std::sync::Mutex::new(k8x_core::window::WindowManager::new(
                 k8x_core::window::MAX_WINDOWS,
             )),
+            layout: std::sync::Mutex::new(LayoutStore::default()),
         }
     }
 }

@@ -25,10 +25,11 @@ const BASE = {
 describe("workbench.newTerminal registry entry (CS-26-5)", () => {
   // evolved by merge cs-26 (IA-26-merge-b): the integration line already carries CS-22/25/29a ids, so the
   // total-count pin (30) became the COMMANDS/COMMAND_IDS parity invariant (as OQ-25-6); the LAST pin stays.
-  it("is the LAST id, in COMMANDS and COMMAND_IDS", () => {
+  // evolved by cs-31 (planner edit, IA-31-3-b): the 7 CS-31 layout commands are appended after it - position -1 became -8.
+  it("is the last id before the 7 CS-31 layout ids, in COMMANDS and COMMAND_IDS", () => {
     expect(COMMANDS.length).toBe(COMMAND_IDS.length);
-    expect<string>(COMMAND_IDS[COMMAND_IDS.length - 1]).toBe(ID);
-    expect<string>(COMMANDS[COMMANDS.length - 1].id).toBe(ID);
+    expect<string>(COMMAND_IDS[COMMAND_IDS.length - 8]).toBe(ID);
+    expect<string>(COMMANDS[COMMANDS.length - 8].id).toBe(ID);
   });
 
   it("descriptor is frozen: Workbench, connected only, not mutating, never for agents, no args, no CLI form", () => {

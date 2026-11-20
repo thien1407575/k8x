@@ -39,12 +39,19 @@
  * by italics alone). Every tab has a sibling pin toggle button
  * (`data-testid="tab-pin-toggle"`, `aria-label="Pin tab"|"Unpin tab"`,
  * `aria-pressed`, same roving tabindex). With the OPTIONAL `onDuplicate` prop
- * the menu order becomes Pin/Unpin, Duplicate, Move to…, Close, Close all,
- * plus a disabled `Open in new window - P2-4` entry; without it the menu is
- * exactly as frozen by TabStrip.test.tsx.
+ * the menu order becomes Pin/Unpin, Duplicate, Move to…, Close, Close all.
+ *
+ * CS-31 (additive, tasks.md OQ-22; TabStrip.layout.test.tsx): opt-in layout
+ * items follow the existing entries — `Pop out` (shown for `onPopOut` OR
+ * `onDuplicate`; disabled without `onPopOut`, for live sessions, or when
+ * unbound, with the static reason as `aria-describedby` text), `Split right`,
+ * `Split down`, `Move to other group` (only with `splitActive` +
+ * `onMoveToGroup`), `Re-dock` (only with `onRedock`). Without the props the
+ * menu is exactly as frozen by TabStrip.test.tsx.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
+  SESSION_KINDS,
   ZONES,
   ZONE_LABELS,
   activityTitle,
@@ -69,10 +76,30 @@ export type TabStripProps = {
   onTogglePin: (id: string) => void;
   /** CS-26-4 (R-26-7): optional; when absent the Duplicate item is omitted. */
   onDuplicate?: (id: string) => void;
+  /**
+   * CS-31 (pinned by TabStrip.layout.test.tsx, tasks.md OQ-22): all optional —
+   * an item appears only when its handler is passed. `Pop out` also appears
+   * (disabled) with `onDuplicate` alone, replacing the CS-26 P2-4 placeholder.
+   */
+  onPopOut?: (id: string) => void;
+  onSplit?: (id: string, orientation: "horizontal" | "vertical") => void;
+  /** Shown only together with `splitActive`. */
+  onMoveToGroup?: (id: string) => void;
+  /** The main area is split (enables "Move to other group"). */
+  splitActive?: boolean;
+  /** Pop-out window: shows "Re-dock". */
+  onRedock?: (id: string) => void;
 };
 
 /** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */
-type MenuItem = { label: string; run: () => void };
+type MenuItem = {
+  label: string;
+  run: () => void;
+  /** CS-31: disabled entries stay visible, inert, and skipped by arrow nav. */
+  disabled?: boolean;
+  /** Static reason shown as `aria-describedby` text (never part of the label). */
+  reason?: string;
+};
 
 /**
  * Main (name) line of the two-line tab title (CS-26-2). The full resource name
@@ -110,6 +137,11 @@ export default function TabStrip({
   onMoveTo,
   onTogglePin,
   onDuplicate,
+  onPopOut,
+  onSplit,
+  onMoveToGroup,
+  splitActive,
+  onRedock,
 }: TabStripProps) {
   /** Id of the tab whose actions menu is open — at most one at a time. */
   const [menuTabId, setMenuTabId] = useState<string | null>(null);
@@ -161,6 +193,35 @@ export default function TabStrip({
     items.push({ label: "Close", run: () => onClose(activity.id) });
     // "Close all" is scoped to this strip's own zone (ui-ux §5.1).
     items.push({ label: "Close all", run: () => onCloseAll(zone) });
+    return items;
+  }
+
+  /**
+   * CS-31 (OQ-22): opt-in layout items, appended after the existing entries.
+   * `Pop out` shows for `onPopOut` OR `onDuplicate`; it is disabled (with a
+   * static `aria-describedby` reason) for live sessions, for an unbound window,
+   * or when no `onPopOut` handler is wired. The reason is a sibling of the
+   * button, never part of its label.
+   */
+  function layoutItems(activity: Activity): MenuItem[] {
+    const items: MenuItem[] = [];
+    if (onPopOut !== undefined || onDuplicate !== undefined) {
+      let reason: string | undefined;
+      if (SESSION_KINDS.includes(activity.kind)) reason = "Live sessions cannot move between windows yet.";
+      else if (windowClusterId === null) reason = "Connect to a cluster before popping out a tab.";
+      const disabled = reason !== undefined || onPopOut === undefined;
+      items.push({ label: "Pop out", run: () => onPopOut?.(activity.id), disabled, reason });
+    }
+    if (onSplit !== undefined) {
+      items.push({ label: "Split right", run: () => onSplit(activity.id, "horizontal") });
+      items.push({ label: "Split down", run: () => onSplit(activity.id, "vertical") });
+    }
+    if (splitActive === true && onMoveToGroup !== undefined) {
+      items.push({ label: "Move to other group", run: () => onMoveToGroup(activity.id) });
+    }
+    if (onRedock !== undefined) {
+      items.push({ label: "Re-dock", run: () => onRedock(activity.id) });
+    }
     return items;
   }
 
@@ -387,23 +448,51 @@ export default function TabStrip({
                     {item.label}
                   </button>
                 ))}
-                {onDuplicate !== undefined && (
-                  // CS-26-4 (R-26-7): tab tear-off stays P2-4 — a disabled
-                  // placeholder, inert and skipped by arrow navigation.
-                  <button
-                    type="button"
-                    role="menuitem"
-                    aria-disabled="true"
-                    tabIndex={-1}
-                    className="w-full cursor-default rounded px-2 py-1 text-left text-xs text-faint outline-none"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                    }}
-                  >
-                    Open in new window - P2-4
-                  </button>
-                )}
+                {layoutItems(activity).map((item) => {
+                  if (item.disabled === true) {
+                    // Disabled entries stay visible and inert; the static reason
+                    // is a sibling referenced by aria-describedby (never part of
+                    // the label), and arrow navigation skips them (CS-31 OQ-22).
+                    const reasonId = item.reason === undefined ? undefined : `tab-popout-reason-${activity.id}`;
+                    return (
+                      <Fragment key={item.label}>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-disabled="true"
+                          aria-describedby={reasonId}
+                          tabIndex={-1}
+                          className="w-full cursor-default rounded px-2 py-1 text-left text-xs text-faint outline-none"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                          }}
+                        >
+                          {item.label}
+                        </button>
+                        {item.reason !== undefined && (
+                          <span id={reasonId} className="px-2 pb-1 text-2xs text-faint">
+                            {item.reason}
+                          </span>
+                        )}
+                      </Fragment>
+                    );
+                  }
+                  return (
+                    <button
+                      key={item.label}
+                      type="button"
+                      role="menuitem"
+                      className="w-full rounded px-2 py-1 text-left text-xs text-fg outline-none hover:bg-panel focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                      onClick={() => {
+                        item.run();
+                        setMenuTabId(null);
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
