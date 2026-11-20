@@ -1,0 +1,113 @@
+# EVD-cs-31-layout-5 — G2 31-2 fix round PASS (one round, DECISIONS #46; MED-1 + LOW-2 + NIT-1)
+
+Change: openspec/changes/cs-31-layout/  ·  Slice: 31-2-fix (G2 fix round)  ·  Branch: ai/cc/cs-31-layout
+Base (BASE_REF): 61e7310  ·  Implementer: opencode/qwen4-max-preview
+Green commit: bad669a  fix(k8x-app): cs-31 G2 31-2 fix round — load before save, binding under lock [green]
+Status: PASS — both Opus G2 pins green; the only 2 remaining reds are the ones
+tasks.md 31-2 explicitly allows ("Allowed reds after 31-2", owned by 31-3).
+Diff scope: crates/k8x-app/src/layout.rs ONLY (1 file, +35/-11). No test,
+dependency, capability, config, Zone A or ui/ change.
+
+## 0) TDD red step
+The acceptance pins were committed RED by Opus at 61e7310 "[integrity-ack]"
+(insert-only, existing tests unchanged) — the dispatch BASE_REF. No new red
+commit was needed (same pattern as EVD-4 §0); bad669a is the [green] step.
+Red baseline verified against the pre-fix tree:
+$ cargo nextest run -p k8x-core --locked --test layout_guard save_and_reset_load_the_file write_and_redock_paths
+  Summary [0.053s] 2 tests run: 0 passed, 2 failed, 12 skipped
+  FAIL layout_guard::write_and_redock_paths_read_the_binding_under_the_layout_lock
+    panicked at layout_guard.rs:412: layout_save: take lock_layout( before layout_binding( (G2 LOW-2)
+  FAIL layout_guard::save_and_reset_load_the_file_before_any_save_decision
+    panicked at layout_guard.rs:80: `fn ensure_loaded(` not found
+No acceptance test was modified by the implementer (test-integrity: OK, §4).
+
+## 1) The fix (crates/k8x-app/src/layout.rs only)
+- MED-1: the load-once block of layout_get extracted into private
+  `fn ensure_loaded(store: &mut LayoutStore) -> Result<(), IpcError>`
+  (load_from_disk -> dropped/status/apply_load -> `.loaded = true`).
+  layout_get, layout_save and layout_reset call it right after lock_layout
+  and before save_decision, so an early save/reset can never replace
+  layout.json from an empty in-memory doc (which would skip the
+  newer-version read-only flag and the corrupt-file block). layout_reload
+  unchanged (deliberate unconditional re-read). Note: ensure_loaded runs
+  before the unbound early-return in save/reset — load-once is
+  process-wide and an unbound window never writes (save_decision Unbound).
+- LOW-2: layout_save, layout_reset and layout_redock take lock_layout BEFORE
+  crate::window::layout_binding (binding read under the layout lock, no
+  rebind TOCTOU). Lock order stays layout mutex -> windows lock (taken
+  inside the sync window.rs helpers); window.rs never locks layout; no lock
+  held across .await. layout_get binding read unchanged (not pinned).
+- NIT-1: layout_redock — when emit_to(owner, "k8x://layout-seed", ()) fails,
+  the seed slot just put for the owner is removed (seeds.remove_window;
+  put replaces, so the slot holds this seed) before the static error is
+  returned; the pop-out stays open (close is not attempted).
+- All other code byte-identical; call forms unchanged
+  (layout_binding(&state, window.label()); own binding still before
+  bound_labels( in save/redock — f1 call-site pins stay green).
+
+## 2) Slice acceptance tests (cargo nextest run -p k8x-core --locked --no-fail-fast
+    --test layout_guard --test window_f1_guard --test window_open_guard
+    --test window_popout --test layout_wire)
+Summary [1.099s] 56 tests run: 54 passed, 2 failed, 0 skipped
+  FAIL k8x-core::layout_guard the_seven_ui_commands_are_agent_allowed_false_and_not_mutating
+  FAIL k8x-core::layout_guard layout_commands_are_not_externally_triggerable_no_deep_link
+Both failures = the 2 allowed 31-3 reds (panic: ui/src/lib/commands/layout.ts
+must exist — file is created by 31-3). The two new G2 pins, explicit run:
+$ cargo nextest run -p k8x-core --locked --test layout_guard save_and_reset_load_the_file write_and_redock_paths
+  PASS [0.028s] layout_guard save_and_reset_load_the_file_before_any_save_decision
+  PASS [0.039s] layout_guard write_and_redock_paths_read_the_binding_under_the_layout_lock
+  Summary [0.040s] 2 tests run: 2 passed, 12 skipped
+All previously green slice tests stay green (window_f1_guard call-site /
+header pins, window_open_guard, window_popout incl. redock event + slot,
+layout_wire incl. settings_dir-only, layout_guard shape/purity/no-Debug).
+
+## 3) just check (gen-types + fmt + clippy + nextest + cargo-deny)
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked   # bindings written; git status
+                                                      # clean afterwards: bindings.ts
+                                                      # byte-identical (no wire change)
+cargo fmt --all --check                               # clean (recipe reached nextest)
+cargo clippy --workspace --all-targets --locked -- -D warnings        # clean
+cargo clippy --workspace --lib --bins --locked -- -D clippy::unwrap_used -D clippy::expect_used  # clean
+cargo nextest run --workspace --locked                # exit 100, fail-fast on an allowed red:
+  Summary [9.150s] 224/1253 tests run: 223 passed, 1 failed, 0 skipped
+  FAIL k8x-core::layout_guard layout_commands_are_not_externally_triggerable_no_deep_link
+  warning: 1029/1253 tests were not run due to test failure
+The recipe stops at nextest (the allowed 31-3 reds), so the remaining steps
+were run separately to complete the gate (same as EVD-4 §2):
+$ cargo nextest run --workspace --locked --no-fail-fast
+  Summary [31.297s] 1253 tests run: 1251 passed (1 leaky), 2 failed, 0 skipped
+  FAIL k8x-core::layout_guard layout_commands_are_not_externally_triggerable_no_deep_link
+  FAIL k8x-core::layout_guard the_seven_ui_commands_are_agent_allowed_false_and_not_mutating
+  (every other test in the workspace green; total grew 1251 -> 1253 = the 2
+   new Opus pins, both green)
+$ cargo deny check
+  advisories ok, bans ok, licenses ok, sources ok
+
+## 4) BASE_REF=61e7310 just guard
+$ BASE_REF=61e7310 just guard
+bash scripts/ci/zone-guard.sh 61e7310
+zone-guard: branch=ai/cc/cs-31-layout base=61e7310 changed=1 zoneA=0 zoneB=1
+  [B] crates/k8x-app/src/layout.rs
+bash scripts/ci/test-integrity.sh 61e7310
+test-integrity: OK
+EXIT=0 — no findings (no dependency added, so no "manifest dependency"
+finding either; no test modified, no Zone A, no capability/config change).
+
+## 5) just ui-check — not needed: this fix round touches no ui/ file and
+bindings.ts is byte-identical (§3). just it — NOT run in this slice (dispatch
+rule 5: e2e Kiri runs in the separate e2e slice / merge train when no lane is
+building).
+
+## 6) Gates carried forward
+- The 2 allowed 31-3 reds stay red until 31-3 lands (tasks.md 31-2).
+- LOW-1 (pop-out flag survives rebind), NIT-2..4 -> CS-H2 (per Opus G2 note).
+- Known LOW accepted v1 unchanged: multi-process last-writer-wins; stale-write
+  race on rebind mid-debounce (module comment in layout.rs).
+
+## 7) GUI evidence
+Deferred per design.md §7 / DECISIONS #32 (EVD-cs-31-N at first demo).
+
+## 8) Next gate
+Re-review of the fix diff ONLY (61e7310..bad669a) by the G2 security-reviewer
+(one fix round, DECISIONS #46); then merge train.
