@@ -17,7 +17,7 @@
 //!   persisted — no route, filter, selection, session id, object data;
 //! - errors are static (never echo a key, name or file content).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Document schema version this build reads and writes.
 pub const LAYOUT_VERSION: u32 = 1;
@@ -130,13 +130,26 @@ pub struct SplitLayout {
     pub ratio: u16,
 }
 
-/// Layout of one cluster context (or of `fleet`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// Layout of one cluster context (or of `fleet`). The default shows every
+/// zone (like the TS `readVisible` fallback: a missing or invalid visibility
+/// is `true`), has no split and no tabs.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextLayout {
     pub bottom_visible: bool,
     pub right_visible: bool,
     pub split: Option<SplitLayout>,
     pub tabs: Vec<TabLayout>,
+}
+
+impl Default for ContextLayout {
+    fn default() -> Self {
+        Self {
+            bottom_visible: true,
+            right_visible: true,
+            split: None,
+            tabs: Vec::new(),
+        }
+    }
 }
 
 /// The whole `layout.json`, keyed by cluster context / `fleet` — never by window id.
@@ -210,11 +223,154 @@ pub fn is_valid_layout_key(_key: &str) -> bool {
     false
 }
 
-/// Which tabs are written to disk: only pinned tabs, and never an
-/// `inspector` tab even when pinned (DECISIONS #48).
-pub fn persistable(_kind: Kind, _pinned: bool) -> bool {
+/// Which tabs are written to disk: only pinned tabs, and never a tab of the
+/// `right` zone (the Inspector zone) even when pinned — "Inspector pins are
+/// not persisted" (DECISIONS #48, CS-26 R-26-6). Main-zone pins persist.
+/// The same rule drops `right`-zone entries found in a file at load.
+pub fn persistable(_zone: Zone, _pinned: bool) -> bool {
     // STUB — wrong on purpose.
     false
+}
+
+/// Ordering key of a window label: `main` = 0, canonical `cw-<n>` = `n`
+/// (numeric, so `cw-10` sorts after `cw-2`), anything else `None`.
+pub fn window_order(_label: &str) -> Option<u64> {
+    // STUB — wrong on purpose.
+    None
+}
+
+/// The owner among the windows bound to one cluster: the lowest
+/// [`window_order`] that is not a pop-out. Labels with no order are ignored.
+pub fn owner_window<'a>(_bound: &'a [String], _popouts: &BTreeSet<String>) -> Option<&'a str> {
+    // STUB — wrong on purpose.
+    None
+}
+
+/// Whether a window may write its cluster's layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveDecision {
+    /// Owner of a bound cluster and the file is writable.
+    Allowed,
+    /// Window is not in the bound set (no binding).
+    Unbound,
+    /// File is read-only (newer schema version).
+    ReadOnly,
+    /// Another window owns the key, or this window is a pop-out.
+    NotOwner,
+}
+
+/// A save computed but not yet committed: write `bytes`, and only after the
+/// write succeeded hand it to [`LayoutState::finish_save`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedSave {
+    pub bytes: Vec<u8>,
+    doc: LayoutDoc,
+}
+
+/// In-memory layout state of the app (the bookkeeping `k8x-app` keeps behind
+/// one mutex): the last good document, the read-only flag, a generation
+/// counter and the set of pop-out window labels. Pure — no IO.
+#[derive(Debug)]
+pub struct LayoutState {
+    doc: LayoutDoc,
+    writable: bool,
+    generation: u64,
+    popouts: BTreeSet<String>,
+}
+
+impl LayoutState {
+    /// Empty state: default doc, writable, generation 0, no pop-outs.
+    pub fn new() -> Self {
+        Self {
+            doc: LayoutDoc::default(),
+            writable: true,
+            generation: 0,
+            popouts: BTreeSet::new(),
+        }
+    }
+
+    /// `false` after a [`LoadStatus::NewerVersion`] load, until a later `Ok` load.
+    pub fn writable(&self) -> bool {
+        // STUB — wrong on purpose.
+        !self.writable
+    }
+
+    /// Bumped by [`LayoutState::finish_save`] and by an `Ok` load.
+    pub fn generation(&self) -> u64 {
+        // STUB — wrong on purpose.
+        self.generation.wrapping_add(7)
+    }
+
+    /// The last good document.
+    pub fn doc(&self) -> &LayoutDoc {
+        &self.doc
+    }
+
+    /// The layout stored for `key`, if any.
+    pub fn layout_for(&self, _key: &str) -> Option<&ContextLayout> {
+        // STUB — wrong on purpose.
+        None
+    }
+
+    /// Fold in a load: `Ok` replaces the doc, sets writable and bumps the
+    /// generation; `Defaulted(_)` keeps the current doc (last good) and
+    /// changes nothing else; `NewerVersion` keeps the doc and clears
+    /// `writable`. Returns the load's status.
+    pub fn apply_load(&mut self, load: LayoutLoad) -> LoadStatus {
+        // STUB — wrong on purpose.
+        let _ = &load.doc;
+        load.status
+    }
+
+    /// Flag `window` as a pop-out (never an owner, never saves).
+    pub fn mark_popout(&mut self, _window: &str) {
+        // STUB — wrong on purpose.
+        let _ = &mut self.popouts;
+    }
+
+    /// Forget `window` (called when it is destroyed). Idempotent.
+    pub fn clear_window(&mut self, _window: &str) {}
+
+    /// Whether `window` is flagged as a pop-out.
+    pub fn is_popout(&self, window: &str) -> bool {
+        // STUB — wrong on purpose.
+        !self.popouts.contains(window)
+    }
+
+    /// Decide whether `window` may save. `bound` = labels of every window
+    /// bound to the window's cluster (the window itself included when it is
+    /// bound). Order of checks: `Unbound` (window not in `bound`), `ReadOnly`,
+    /// `NotOwner`, else `Allowed`.
+    pub fn save_decision(&self, _window: &str, _bound: &[String]) -> SaveDecision {
+        // STUB — wrong on purpose.
+        SaveDecision::Unbound
+    }
+
+    /// Compute the save of `layout` under `key` without touching the state:
+    /// sanitize + [`update_layout`] on a copy, then [`serialize_layout_file`].
+    pub fn prepare_save(&self, _key: &str, _layout: ContextLayout) -> Result<PreparedSave, LayoutError> {
+        // STUB — wrong on purpose.
+        Err(LayoutError::InvalidKey)
+    }
+
+    /// Like [`LayoutState::prepare_save`] but removes `key`'s entry.
+    pub fn prepare_reset(&self, _key: &str) -> Result<PreparedSave, LayoutError> {
+        // STUB — wrong on purpose.
+        Err(LayoutError::InvalidKey)
+    }
+
+    /// Install a prepared save (call only after the file write succeeded):
+    /// replaces the doc and bumps the generation by exactly one.
+    pub fn finish_save(&mut self, prepared: PreparedSave) {
+        // STUB — wrong on purpose.
+        let _ = &prepared.doc;
+    }
+}
+
+impl Default for LayoutState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Validate untrusted file bytes. Total function: never panics, never errors.

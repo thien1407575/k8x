@@ -106,19 +106,38 @@ fn layout_keys_are_cluster_contexts_or_fleet_not_window_ids() {
 // ---- persistence rule (DECISIONS #48) -------------------------------------
 
 #[test]
-fn only_pinned_non_inspector_tabs_persist() {
-    assert!(persistable(Kind::Workloads, true));
-    assert!(persistable(Kind::Resources, true));
-    assert!(persistable(Kind::Yaml, true));
+fn only_pinned_tabs_outside_the_right_zone_persist() {
+    assert!(persistable(Zone::Main, true), "main pins persist (#48)");
+    assert!(persistable(Zone::Bottom, true));
+    assert!(!persistable(Zone::Main, false), "unpinned tabs never persist");
+    assert!(!persistable(Zone::Bottom, false));
     assert!(
-        !persistable(Kind::Workloads, false),
-        "unpinned tabs never persist"
+        !persistable(Zone::Right, true),
+        "Inspector (right-zone) pins are not saved (#48, CS-26 R-26-6)"
     );
-    assert!(
-        !persistable(Kind::Inspector, true),
-        "inspector pins are not saved (#48)"
-    );
-    assert!(!persistable(Kind::Inspector, false));
+    assert!(!persistable(Zone::Right, false));
+}
+
+#[test]
+fn missing_or_invalid_fields_default_like_the_ts_side() {
+    // Missing visibility / tabs => visible, no tabs, no split (TS `readVisible` = true).
+    let load = parse(r#"{"version":1,"layouts":{"ctx":{}}}"#);
+    let layout = &load.doc.layouts["ctx"];
+    assert!(layout.bottom_visible && layout.right_visible);
+    assert!(layout.split.is_none() && layout.tabs.is_empty());
+    assert_eq!(load.dropped_entries, 0);
+    // Non-boolean visibility => true; non-array tabs => empty, not counted.
+    let odd = parse(r#"{"version":1,"layouts":{"ctx":{"bottomVisible":"no","rightVisible":0,"tabs":{}}}}"#);
+    let layout = &odd.doc.layouts["ctx"];
+    assert!(layout.bottom_visible && layout.right_visible && layout.tabs.is_empty());
+    assert_eq!(odd.dropped_entries, 0);
+    // A layout value that is not an object drops the key and counts it.
+    let bad = parse(r#"{"version":1,"layouts":{"a":5,"b":[],"c":{"tabs":[]}}}"#);
+    assert_eq!(bad.doc.layouts.keys().collect::<Vec<_>>(), ["c"]);
+    assert_eq!(bad.dropped_entries, 2);
+    // The programmatic default agrees.
+    let d = ContextLayout::default();
+    assert!(d.bottom_visible && d.right_visible && d.split.is_none() && d.tabs.is_empty());
 }
 
 // ---- load: the good path ---------------------------------------------------
@@ -266,7 +285,7 @@ fn unknown_kind_zone_and_overlong_strings_are_dropped_one_by_one() {
 {{"kind":"yaml","namespace":"","target":"v1/pods","zone":"main","group":0}},
 {{"kind":7,"namespace":"*","target":"v1/pods","zone":"main","group":0}},
 "junk",
-{{"kind":"resources","namespace":"web","target":"v1/services","zone":"right","group":0}}]}}}}}}"#
+{{"kind":"resources","namespace":"web","target":"v1/services","zone":"bottom","group":0}}]}}}}}}"#
     );
     let load = parse(&json);
     assert_eq!(load.status, LoadStatus::Ok);
@@ -277,12 +296,17 @@ fn unknown_kind_zone_and_overlong_strings_are_dropped_one_by_one() {
 }
 
 #[test]
-fn inspector_tabs_in_a_hand_edited_file_are_dropped() {
+fn right_zone_tabs_in_a_hand_edited_file_are_dropped() {
     let json = r#"{"version":1,"layouts":{"ctx":{"tabs":[
-{"kind":"inspector","namespace":"web","target":"v1/pods/p","zone":"right","group":0}]}}}"#;
+{"kind":"inspector","namespace":"web","target":"v1/pods/p","zone":"right","group":0},
+{"kind":"yaml","namespace":"web","target":"v1/pods/q","zone":"right","group":0},
+{"kind":"inspector","namespace":"web","target":"v1/pods/r","zone":"main","group":0}]}}}"#;
     let load = parse(json);
-    assert!(load.doc.layouts["ctx"].tabs.is_empty());
-    assert_eq!(load.dropped_entries, 1);
+    let tabs = &load.doc.layouts["ctx"].tabs;
+    // Rule is zone-based (#48 / CS-26 R-26-6): both right-zone tabs go, whatever the kind.
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].zone, Zone::Main);
+    assert_eq!(load.dropped_entries, 2);
 }
 
 #[test]
