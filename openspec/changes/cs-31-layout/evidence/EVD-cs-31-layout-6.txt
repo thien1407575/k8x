@@ -1,0 +1,192 @@
+# EVD-cs-31-layout-6 — 31-3 component + wiring passes PASS (1 planner-test bug escalated, read-only)
+
+Change: openspec/changes/cs-31-layout/  ·  Slice: 31-3 (Zone C, lane ui)  ·  Branch: ai/cc/cs-31-layout
+Base (BASE_REF): 88e862f (planner red pass 3)  ·  Implementer: opencode/qwen4-max-preview
+Green commits:
+  73b8b66  feat(ui): cs-31-3 component pass — split reducer, snapshot/restore, MainSplit, tab layout items, 7 layout commands [green]
+  b2adb49  feat(ui): cs-31-3 wiring pass — layoutIpc boundary + App load/save/seeds/pop-out chrome [green]
+Status: PASS — every gate green except ONE acceptance test that is provably
+unpassable as written (planner-owned bug, §6; READ-ONLY, escalated, not edited).
+Diff scope: exactly the 8 files tasks.md 31-3 "Allowed" lists (git diff
+88e862f..HEAD --stat below). No acceptance test, dependency, capability,
+config, Zone A, bindings.ts, package.json or pnpm-lock.yaml change.
+
+## 0) TDD red step
+The acceptance tests were committed RED by the planner at 88e862f (red pass 3,
+design gate APPROVED 2026-11-20) — the dispatch BASE_REF. Verified at session
+start (component pass implemented, wiring still stubs):
+$ npx vitest run            # ui/, before the wiring pass
+  Test Files  3 failed | 265 passed (268)
+       Tests  40 failed | 2518 passed (2558)
+  FAIL src/App.layout.test.tsx        (34 — wiring stubs)
+  FAIL src/lib/layout/layoutIpc.test.ts (5 — bodies throw; 2 source-lint green)
+  FAIL src/lib/shell/layout.context.test.ts > never throws and yields an empty
+       shell for hostile input   (TypeError, §6 — NOT an implementation failure)
+No acceptance test was modified by the implementer (test-integrity: OK, §5).
+
+## 1) Component pass (73b8b66)
+- shellStore.ts: split reducer (splitMain/unsplitMain/setSplitRatio/moveToGroup/
+  removeForPopOut/adoptSeed/restoreContextLayout), tabsOfGroup/activeOfGroup,
+  SPLIT_RATIO_MIN/MAX/DEFAULT, isValidLayoutNamespace/Target (MED-1 grammar).
+  Cap eviction: a new main tab at the per-zone cap takes the EVICTED tab's
+  group (LRU replacement); otherwise it joins the active main tab's group.
+- layout.ts: snapshotContextLayout (whitelist kind/namespace/target/zone/group;
+  pinned && zone!=="right" && clusterId===windowClusterId; deterministic JSON),
+  restoreContextLayout(raw, windowClusterId) mirroring core parse_split
+  (hostile-safe, whole-body try/catch, fresh ids, pinned:true, sessionId:null,
+  dropped entries consume no id, session kinds inert), LAYOUT_SAVE_DEBOUNCE_MS=500.
+- MainSplit.tsx: two role="region" groups + role="separator" divider
+  (aria-orientation/valuemin/max/now percent, arrows ±5 %, Home/End 20/80 %,
+  wrong-axis arrows ignored without preventDefault), empty-group text + Unsplit.
+- TabStrip.tsx: layout menu items after the existing ones — Pop out (shown for
+  onPopOut OR onDuplicate; disabled reasons session → unbound → no-handler via
+  aria-describedby sibling span), Split right/down, Move to other group (only
+  while split), Re-dock (pop-out only). Frozen callers keep their menu.
+- commands/layout.ts: the 7 descriptors (workbench.popOut/redock/splitRight/
+  splitDown/unsplit/reloadLayout/resetLayout), agentAllowed:false, mutating:false,
+  EMPTY_ARGS, when "clusterConnected", cliEquivalent display strings, no
+  keybinding, no route/deep-link handling. registry.ts: LAYOUT_COMMAND_IDS /
+  LAYOUT_COMMANDS spread LAST (IA-31-3-b position pins go green).
+Slice test results (npx vitest run, ui/):
+  src/lib/shell/shellStore.split.test.ts   27/27
+  src/lib/shell/layout.context.test.ts     18/19  (the 1 red = §6 planner bug)
+  src/lib/shell/layout.test.ts              7/7   (existing, unmodified)
+  src/components/shell/MainSplit.test.tsx  12/12
+  src/components/shell/TabStrip.test.tsx   10/10  (existing, unmodified)
+  src/components/shell/TabStrip.pin.test.tsx 15/15 (IA-31-3-a, unmodified)
+  src/components/shell/TabStrip.layout.test.tsx 9/9
+  src/lib/commands/layout.test.ts           9/9
+  src/lib/commands/ (whole dir)           278/278 (25 files, incl. IA-31-3-b pins)
+
+## 2) Wiring pass (b2adb49)
+- layoutIpc.ts: the ONLY UI caller of the seven layout_* commands (source-lint
+  green). typedError unwrap, IpcError rethrown as-is; fixture mode (isMockMode,
+  checked at call time) answers like an unbound primary, no IPC/event bus;
+  layoutPopOut/layoutRedock send ONLY {kind,namespace,target} (T6);
+  onLayoutSeed listens once to the seed event (name appears exactly once in the
+  file), forwards NO payload, resolves the unlisten; never emits.
+- App.tsx (wiring only):
+  * load on bind (+ once on mount for the role while unbound); restore via the
+    restoreContextLayout action only when role=primary && bound && layout!=null;
+    baseline = projection AFTER restore (dispatchShell advances shellRef
+    synchronously) — the load itself never saves.
+  * debounced save: 500 ms, one timer, latest projection wins; deep-equal to
+    the baseline cancels a pending save; pop-outs/unbound/not-loaded never save;
+    unmount + beforeunload flush exactly once (idempotent); saved:false silent;
+    failure → static toast, UI never rolled back (design §1 authority).
+  * seed adoption (LOW-4): take once on mount (ref-guarded, StrictMode-safe —
+    the take result lands in the ref even if the first mount is cleaned up) and
+    on every event; null no-op; held until the window binds; adopted exactly
+    once via adoptSeed{seed,clusterId}; closed tabs never re-appear (one-shot);
+    unlisten on unmount even when the listen promise settles late.
+  * pop-out chrome (role from layoutGet): banner + one main strip + Re-dock bar;
+    no nav-sidebar/nav-rail/zone-bottom/zone-right, no footer, no new-window/
+    new-terminal/namespace extras; palette + keyboard unchanged; never saves.
+  * main zone renders through MainSplit: per-group TabStrip (layout props) +
+    keep-mounted terminals + the group's active body; without a split the exact
+    pre-split tabsOf/activeOf derivation is kept (existing App tests green).
+  * tab menu Pop out (seed only after Rust accepted; refusal keeps the tab;
+    invalid → verbatim static message, other failures → static fallback, never
+    the cause; pinned → OQ-4 warning), Split right/down (move+focus group 2),
+    Move to other group, Re-dock; 7 palette handlers; layout-toast
+    (data-testid="layout-toast", role="status", feature §6 exact texts) +
+    reset confirm dialog (role="dialog" aria-modal, "Reset the saved layout for
+    <context>?", initial focus Cancel, confirm "Reset layout").
+Slice test results:
+  src/App.layout.test.tsx       34/34  (real timers; load/toasts/debounce/flush/
+                                       seeds/pop-out/popout-chrome/palette)
+  src/lib/layout/layoutIpc.test.ts 7/7 (incl. both source-lint tests)
+
+## 3) just ui-check (tsc + eslint + vitest)
+$ just ui-check
+  tsc --noEmit: clean · eslint: clean
+  Test Files  1 failed | 267 passed (268)
+       Tests  1 failed | 2557 passed (2558)
+  FAIL src/lib/shell/layout.context.test.ts > restoreContextLayout (untrusted
+       file content) > never throws and yields an empty shell for hostile input
+  TypeError: Cannot convert object to primitive value
+    ❯ src/lib/shell/layout.context.test.ts:284:41
+      284| expect(Object.keys(s.activities), String(raw)).toEqual([]);
+         |                                       ^
+  (the ONLY red — the planner-test bug of §6; every other UI test green,
+  including all pre-existing App/shell/TabStrip/registry suites)
+
+## 4) just check (gen-types + fmt + clippy -D warnings + nextest + cargo-deny)
+$ just check                      # recipe completed, exit 0
+  gen-types: ui/src/lib/bindings.ts regenerated — NO diff (git status clean;
+             bindings stay owned by the Rust lane, 31-2 output unchanged)
+  fmt + clippy -D warnings: clean
+$ cargo nextest run --workspace
+  Summary [39.031s] 1424 tests run: 1424 passed (1 leaky), 0 skipped
+  — the whole workspace is green: the 2 layout_guard reds that 31-2 explicitly
+  allowed ("Allowed reds after 31-2", owned by 31-3) are now PASS:
+$ cargo nextest run -p k8x-core --test layout_guard
+  PASS layout_guard::the_seven_ui_commands_are_agent_allowed_false_and_not_mutating
+  PASS layout_guard::layout_commands_are_not_externally_triggerable_no_deep_link
+  Summary [0.172s] 14 tests run: 14 passed, 0 skipped
+  cargo-deny: advisories ok, bans ok, licenses ok, sources ok
+
+## 5) just guard
+$ BASE_REF=88e862f just guard
+  zone-guard: branch=ai/cc/cs-31-layout base=88e862f changed=8 zoneA=0 zoneB=0
+  test-integrity: OK
+$ git diff 88e862f..HEAD --stat
+  ui/src/App.tsx                        | 584 ++++++++++++++++++++++++++++++++--
+  ui/src/components/shell/MainSplit.tsx | 130 +++++++-
+  ui/src/components/shell/TabStrip.tsx  | 127 ++++++--
+  ui/src/lib/commands/layout.ts         |  85 ++++-
+  ui/src/lib/commands/registry.ts       |   5 +
+  ui/src/lib/layout/layoutIpc.ts        |  62 ++--
+  ui/src/lib/shell/layout.ts            | 146 ++++++++-
+  ui/src/lib/shell/shellStore.ts        | 234 ++++++++++++--
+  8 files changed, 1257 insertions(+), 116 deletions(-)
+$ just guard                      # vs origin/main (whole branch history)
+  zone-guard lists the earlier slices' Zone B files (CS-26/CS-30/CS-22
+  integration merge + 31-1/31-2/cs-31a); test-integrity: 8 findings — ALL
+  pre-date 88e862f (k8x-cli/tests/schema.rs, k8x-config/tests/layout_store.rs,
+  k8x-kube/tests/openapi_fetch.rs + service_port_forward.rs, 4 dependency
+  manifests). Verified zero overlap with the 31-3 diff:
+  $ git diff 88e862f..HEAD --name-only | grep -E "schema.rs|layout_store.rs|openapi_fetch|service_port_forward|Cargo.toml|package.json|pnpm-lock"
+    (no output, exit 1)
+  These are the earlier slices' reviewer integrity-ack items (same pattern as
+  EVD-4/EVD-5, which guarded against their own red bases). The slice guard
+  BASE_REF=88e862f is the authoritative one for 31-3: PASS.
+
+## 6) ESCALATION — planner-test bug (READ-ONLY, cannot be fixed by the implementer)
+Test: ui/src/lib/shell/layout.context.test.ts:258 "never throws and yields an
+empty shell for hostile input". The hostile list (line 275) includes
+`Object.create(null)`. Lines 284–285 pass `String(raw)` as the expect()
+MESSAGE argument; JS evaluates arguments eagerly, and String() on a
+null-prototype object throws before any assertion runs:
+$ node -e "try { String(Object.create(null)); console.log('no throw') } catch(e) { console.log(e.constructor.name + ': ' + e.message) }"
+  TypeError: Cannot convert object to primitive value
+The test can NEVER pass as written, for ANY implementation: the throw happens
+in the test's own message construction, not in restoreContextLayout.
+Implementation verified correct: the loop's first 15 hostile entries
+(undefined, null, 0, 1, "x", true, [], [[]], {}, {tabs:"x"}, {tabs:{length:3}},
+{tabs:[[],null,1,"x",{},...]}, {split:"x"}, {split:[]}, {bottomVisible:{}})
+all assert green; restoreContextLayout(Object.create(null), CLUSTER) itself
+returns the empty shell without throwing (the failure is at line 284's String
+call, after line 283's call succeeded). A throwaway diagnostic
+`expect([], String(Object.create(null))).toEqual([])` failed identically
+(proof the message eval is the cause); it was deleted, no test was edited.
+Suggested planner fix (integrity-ack, replace-only): compute the message
+safely, e.g. `const label = raw === Object.create(null) ? ...` — simplest:
+`String(typeof raw)` or a try/catch wrapper, or drop the message argument.
+Until then `just ui-check` stays 2557/2558 and the 31-3 DoD "green" cannot be
+fully met through no fault of the implementation.
+
+## 7) Scope + security conformance
+- Only the 8 Allowed files touched; activity.ts needed no change (the optional
+  group field was already committed by the planner stub). No acceptance test,
+  no bindings.ts/package.json/pnpm-lock.yaml, no Rust file, no Zone A, no new
+  dependency, no unsafe/unwrap/expect/panic in production paths.
+- layoutIpc.ts is the only layout_* caller (source-lint test green, incl. the
+  glob over all production modules); App.tsx contains no layout command name,
+  no layout_* string and no seed-event name; seeds carry kind/namespace/target
+  only; the webview only listens, never emits; no capability change.
+- Static toast texts only (feature §6); IpcError{kind:"invalid"} verbatim, any
+  other failure a static fallback — the cause (paths/OS text) is never echoed;
+  nothing from layout.json content is rendered or logged.
+- Deferred GUI evidence (DECISIONS #32, design §7): divider pointer drag,
+  focus-after-split/unsplit/pop-out, light/dark — covered by the first demo.
