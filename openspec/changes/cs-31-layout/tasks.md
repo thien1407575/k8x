@@ -15,7 +15,7 @@ Behaviour to pin: absent file → `None`; > cap → error before/while reading; 
 Security-design conditions (cs-31a):
 - **The layout key is never used as a filename or path.** `read_layout_bytes(dir)` / `write_layout_bytes(dir, bytes)` take no key and know no schema; the file name is the constant `LAYOUT_FILE_NAME` only; the key is a JSON map key inside the bytes and nothing in `k8x-config` derives a path, temp-file name or log field from it. Acceptance bullet: a `crates/k8x-config/tests/layout_store.rs` test that the public API has no `&str`/key parameter and that the temp file name is independent of the content (Opus writes it with the Zone A red tests). Core-side half is already pinned by `layout_guard::the_layout_key_is_never_used_to_build_a_path_in_the_app_glue` and `k8x_core_layout_rs_is_pure_…`.
 - **Separate branch/merge** (NIT-1): the Zone A files merge on their own change; zone-guard flags them otherwise.
-- [ ] Opus writes red tests + implementation; G2 = `security-reviewer` approve. **31-2 depends on this.**
+- [x] Opus writes red tests + implementation; G2 = `security-reviewer` approve. **31-2 depends on this.** (red f4b1d77, green 06f3e3b, Fable G2 APPROVE-WITH-NITS g2-cs31a-review.md, merged 2918503; LOW-2 -> 31-2 G2 must pin that `dir` comes only from `settings_dir()`)
 
 ## 31-1 — Zone B, lane **rust**, ~45 min (pure core; **red tests committed**)
 Allowed: `crates/k8x-core/src/layout.rs` (replace stub bodies; private helpers in the file only).
