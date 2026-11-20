@@ -16,3 +16,6 @@ Process: DECISIONS #46 G1; rulings provisional (maintainer batch), recorded in `
 - MED-1, MED-2, LOW-1..4, cond. 7b and NIT-1 from `security-design-review.md`, as carried per slice in `tasks.md`.
 - No capability / `tauri.conf.json` / window-label / `zones.toml` change, no new dependency, no `unsafe`, no `unwrap`/`expect`/`panic!` in production paths, never log layout content.
 - `parse_layout_file` walks `serde_json::Value` by hand, depth-safe; one bad tab never fails the file.
+
+## Design gate (maintainer)
+VERDICT-DESIGN: APPROVED by maintainer 2026-11-20 ("approve cs-31") on mockup.html + ui-ux.md. Unblocks 31-3 UI.
