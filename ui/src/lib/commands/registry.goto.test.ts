@@ -44,6 +44,8 @@ describe("catalog after CS-16b", () => {
       "resource.delete", // evolved by cs-12 (planner edit): resource.delete
       "resource.scale", // evolved by cs-12 (planner edit): resource.scale
       "resource.restart", // evolved by cs-12 (planner edit): resource.restart
+      "workbench.openCliBar", // evolved by cs-30 (30-3, IA-30-3-a insert-only ack): CLI bar is user-only
+      "terminal.focusLastChip", // evolved by cs-30 (30-3, IA-30-3-a insert-only ack): chip focus is user-only
       "workbench.openSettings", // evolved by cs-07 (planner edit): workbench.openSettings
       "workbench.newWindow", // evolved by cs-23 (23-4f): workbench.newWindow
       "resource.rolloutUndo", // evolved by cs-22 (planner edit, IA-22-4-f): workload ops are never agent-reachable (D12)

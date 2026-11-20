@@ -71,6 +71,17 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { key: "s", command: "resource.shell", when: "tableFocus", handledBy: "view" },
   { key: "shift+f", command: "resource.portForward", when: "tableFocus", handledBy: "view" },
   { key: "y", command: "resource.editYaml", when: "tableFocus", handledBy: "view" },
+  // CS-30 30-3 (ui-ux §5): `:` opens the CLI bar outside typing surfaces;
+  // inside a terminal `:` goes to the shell (ui-shell passthrough rule).
+  {
+    key: ":",
+    command: "workbench.openCliBar",
+    when: "!inputFocus && !terminalFocus && !editorFocus",
+    handledBy: "global",
+  },
+  // CS-30 30-3 (Q18): mod+shift+h focuses the last chip while a terminal has
+  // focus (mod+shift+o stays switchNamespace outside the terminal).
+  { key: "mod+shift+h", command: "terminal.focusLastChip", when: "terminalFocus", handledBy: "global" },
 ];
 
 /** Keyboard event fields the resolver reads (DOM `KeyboardEvent` fits). */

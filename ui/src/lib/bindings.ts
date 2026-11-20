@@ -908,6 +908,52 @@ export type ContextInfo_Serialize = {
 /**  `table.density` — row height of the resource tables. */
 export type Density = "compact" | "comfortable";
 
+/**
+ *  Intent fields + display label — NEVER the raw command line (D9). Every
+ *  string is charset-validated and bounded (G1 M7); `label` ≤ 128 chars.
+ */
+export type DetectedIntent = DetectedIntent_Serialize | DetectedIntent_Deserialize;
+
+/**
+ *  Intent fields + display label — NEVER the raw command line (D9). Every
+ *  string is charset-validated and bounded (G1 M7); `label` ≤ 128 chars.
+ */
+export type DetectedIntent_Deserialize = {
+	verb: DetectedVerb,
+	resource: string,
+	name?: string | null,
+	namespace: DetectedNs,
+	selector?: string | null,
+	container?: string | null,
+	follow: boolean,
+	watch: boolean,
+	touchesSecrets: boolean,
+	label: string,
+};
+
+/**
+ *  Intent fields + display label — NEVER the raw command line (D9). Every
+ *  string is charset-validated and bounded (G1 M7); `label` ≤ 128 chars.
+ */
+export type DetectedIntent_Serialize = {
+	verb: DetectedVerb,
+	resource: string,
+	name: string | null,
+	namespace: DetectedNs,
+	selector: string | null,
+	container: string | null,
+	follow: boolean,
+	watch: boolean,
+	touchesSecrets: boolean,
+	label: string,
+};
+
+/**  Detected namespace scope: `{kind:"unspecified"}` | `{kind:"named",name}` | `{kind:"all"}`. */
+export type DetectedNs = { kind: "unspecified" } | { kind: "named"; name: string } | { kind: "all" };
+
+/**  Detected verb (navigation verbs only). */
+export type DetectedVerb = "get" | "describe" | "logs" | "exec";
+
 /**  Progress pushed to the UI Channel. Wire: internally tagged `kind`. */
 export type DrainEvent = { kind: "started"; total: number } | { kind: "cordoned" } | { kind: "podRetrying"; namespace: string; name: string; attempt: number } | { kind: "podDone"; result: PodResult } | { kind: "finished"; summary: DrainSummary };
 
@@ -2805,12 +2851,20 @@ export type TerminalEvent = TerminalEvent_Serialize | TerminalEvent_Deserialize;
 /**  One event on the session Channel. `seq` starts at 1, +1 per event. */
 export type TerminalEvent_Deserialize = 
 /**  `bytes` = UTF-8 length of `data` (credit unit for `terminal_ack`). */
-{ type: "output"; seq: number; data: string; bytes: number } | { type: "pin"; seq: number; status: PinStatus_Deserialize } | { type: "exit"; seq: number; code?: number | null };
+{ type: "output"; seq: number; data: string; bytes: number } | { type: "pin"; seq: number; status: PinStatus_Deserialize } | { type: "exit"; seq: number; code?: number | null } | 
+/**  CS-30: a navigation command's output starts (trusted mark only). */
+{ type: "detected"; seq: number; id: number; intent: DetectedIntent_Deserialize } | 
+/**  CS-30: the detected command `id` finished. */
+{ type: "commandFinished"; seq: number; id: number; exitCode?: number | null };
 
 /**  One event on the session Channel. `seq` starts at 1, +1 per event. */
 export type TerminalEvent_Serialize = 
 /**  `bytes` = UTF-8 length of `data` (credit unit for `terminal_ack`). */
-{ type: "output"; seq: number; data: string; bytes: number } | { type: "pin"; seq: number; status: PinStatus_Serialize } | { type: "exit"; seq: number; code: number | null };
+{ type: "output"; seq: number; data: string; bytes: number } | { type: "pin"; seq: number; status: PinStatus_Serialize } | { type: "exit"; seq: number; code: number | null } | 
+/**  CS-30: a navigation command's output starts (trusted mark only). */
+{ type: "detected"; seq: number; id: number; intent: DetectedIntent_Serialize } | 
+/**  CS-30: the detected command `id` finished. */
+{ type: "commandFinished"; seq: number; id: number; exitCode: number | null };
 
 /**  Result of `terminal_open`. */
 export type TerminalHandle = TerminalHandle_Serialize | TerminalHandle_Deserialize;
