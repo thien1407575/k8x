@@ -197,6 +197,8 @@ describe("catalog (frozen shape)", () => {
       "resource.delete", // evolved by cs-12 (planner edit): mutations are never agent-reachable
       "resource.scale",
       "resource.restart",
+      "workbench.openCliBar", // evolved by cs-30 (30-3, IA-30-3-a insert-only ack): CLI bar is user-only
+      "terminal.focusLastChip", // evolved by cs-30 (30-3, IA-30-3-a insert-only ack): chip focus is user-only
       "workbench.openSettings", // evolved by cs-07 (planner edit, design D9): settings stay user-only
       "workbench.newWindow", // evolved by cs-23 (23-4f): opening windows is user-only (DECISIONS #34)
     ]);
