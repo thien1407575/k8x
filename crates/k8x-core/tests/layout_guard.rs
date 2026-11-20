@@ -369,3 +369,49 @@ fn pop_outs_reuse_the_cw_label_scheme_so_no_capability_change_is_needed() {
         "no new pop-out label prefix (Zone A capability change)"
     );
 }
+
+// ---- G2 31-2 MED-1 / LOW-2 (Opus pin, 2026-11-20) ---------------------------------------
+// RED until the 31-2 fix round: the write paths must load the file first so an
+// early save/reset can never replace layout.json from an empty in-memory doc
+// (newer-version read-only and the corrupt-file block would be skipped), and
+// the caller's binding is read under the layout lock (no rebind TOCTOU).
+
+fn before(code: &str, first: &str, second: &str) -> bool {
+    match (code.find(first), code.find(second)) {
+        (Some(a), Some(b)) => a < b,
+        _ => false,
+    }
+}
+
+#[test]
+fn save_and_reset_load_the_file_before_any_save_decision() {
+    let code = app_layout();
+    let ensure = fn_text(&code, "ensure_loaded");
+    assert!(
+        ensure.contains("load_from_disk(") && ensure.contains(".loaded = true"),
+        "ensure_loaded must hold the load-once block"
+    );
+    for name in ["layout_save", "layout_reset"] {
+        let body = fn_text(&code, name);
+        assert!(
+            before(&body, "ensure_loaded(", "save_decision("),
+            "{name}: ensure_loaded( must run before save_decision( (G2 MED-1)"
+        );
+    }
+    assert!(
+        fn_text(&code, "layout_get").contains("ensure_loaded("),
+        "layout_get keeps using the shared load-once helper"
+    );
+}
+
+#[test]
+fn write_and_redock_paths_read_the_binding_under_the_layout_lock() {
+    let code = app_layout();
+    for name in ["layout_save", "layout_reset", "layout_redock"] {
+        let body = fn_text(&code, name);
+        assert!(
+            before(&body, "lock_layout(", "layout_binding("),
+            "{name}: take lock_layout( before layout_binding( (G2 LOW-2)"
+        );
+    }
+}
