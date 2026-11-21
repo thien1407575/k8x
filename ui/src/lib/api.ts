@@ -857,6 +857,75 @@ export async function nodeUsageList(clusterId: string): Promise<NodeUsageList> {
 }
 
 // ---------------------------------------------------------------------------
+// CS-32 32-2 — Prometheus discovery + pod/workload history
+// (openspec/changes/cs-32-metrics/design.md §2). Request/response only; the
+// target is a session-only `namespace/service:port` string validated again in
+// Rust. A Prometheus/proxy failure is NOT an error: it arrives as
+// `state.state === "unavailable"` with a static hint.
+// ---------------------------------------------------------------------------
+
+import type {
+  HistoryRequest,
+  PromDiscovery as PromDiscovery_,
+  PromHistory_Serialize,
+} from "./bindings";
+
+export type PromDiscovery = PromDiscovery_;
+export type PromHistory = PromHistory_Serialize;
+export type { HistoryRequest };
+
+/** Mock-mode candidate (fake name; no network). */
+const MOCK_PROM_TARGET = { namespace: "monitoring", service: "prometheus-operated", port: "9090" } as const;
+/** Mock mode has no Prometheus: history is an honest "no data" state, never fake numbers. */
+const MOCK_PROM_NO_DATA_HINT =
+  "no series for these pods in the window — the pod may be too new, metrics not scraped, or cAdvisor not collected; retry later";
+
+/**
+ * Prometheus Services of the cluster (CS-32). Tauri:
+ * `commands.prometheusDiscover(clusterId)`; errors rethrown as the typed
+ * `IpcError`. Mock mode: one fixed candidate (`monitoring/prometheus-operated:9090`).
+ */
+export async function prometheusDiscover(clusterId: string): Promise<PromDiscovery> {
+  if (isMockMode()) {
+    return {
+      state: { state: "available" },
+      candidates: [{ target: { ...MOCK_PROM_TARGET } }],
+      truncated: false,
+    };
+  }
+  return unwrap(commands.prometheusDiscover(clusterId));
+}
+
+/**
+ * History of one pod or a workload's pods (CS-32, mirrors `podUsageList`).
+ * Tauri: `commands.resourcePodHistory({ clusterId, target, request })`; errors
+ * rethrown as the typed `IpcError`. `target` is `namespace/service:port`.
+ * Mock mode: `state: unavailable / noData` with the static hint and no series.
+ */
+export async function podHistory(
+  clusterId: string,
+  target: string,
+  request: HistoryRequest,
+): Promise<PromHistory> {
+  if (isMockMode()) {
+    return {
+      source: "prometheus",
+      state: { state: "unavailable", reason: "noData", hint: MOCK_PROM_NO_DATA_HINT },
+      metric: request.metric,
+      window: request.window,
+      start: 0,
+      end: 0,
+      stepSecs: 15,
+      rateWindow: request.metric === "memoryWorkingSet" ? null : "5m",
+      promql: "",
+      series: [],
+      truncated: false,
+    };
+  }
+  return unwrap(commands.resourcePodHistory({ clusterId, target, request }));
+}
+
+// ---------------------------------------------------------------------------
 // CS-13a-1 — discovery + generic table
 // (openspec/changes/cs-13a-discovery-generic-table/design.md §UI adapter).
 // Separate import block on purpose: keeps this append-only section free of
