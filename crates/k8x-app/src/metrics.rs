@@ -260,3 +260,34 @@ pub async fn resource_node_usage_list(
         .await
         .map_err(IpcError::from)
 }
+
+// ---------------------------------------------------------------------------
+// CS-32 32-2 - Prometheus history (design.md §2; tests
+// `crates/k8x-core/tests/wire_prometheus.rs` + `window_f1_guard.rs`).
+// ---------------------------------------------------------------------------
+
+/// Arguments of `resource_pod_history`.
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PodHistoryRequest {
+    pub cluster_id: String,
+    /// `namespace/service:port` (session-only in the UI; validated again here).
+    pub target: String,
+    pub request: k8x_kube::prometheus::HistoryRequest,
+}
+
+/// Pod names with duplicates removed, first occurrence kept (g2-review N2).
+#[must_use]
+pub fn dedupe_pods(pods: &[String]) -> Vec<String> {
+    // PLACEHOLDER (red)
+    pods.to_vec()
+}
+
+/// Boundary validation of `resource_pod_history` (pure).
+///
+/// # Errors
+/// [`IpcError::Invalid`] naming `clusterId`, `target`, `namespace`, `pods` or `pod`.
+pub fn validate_pod_history_request(_r: &PodHistoryRequest) -> Result<(), IpcError> {
+    // PLACEHOLDER (red)
+    Ok(())
+}
