@@ -38,6 +38,7 @@ describe("catalog after CS-16b", () => {
       "helm.release.rollback",
       "helm.release.uninstall",
       "topology.open", // evolved by cs-33 (33-3b, insert-only integrity-ack): read-only but user-only (design §Registry)
+      "yaml.applyDocuments", // evolved by cs-33 (33-3c, insert-only integrity-ack): mutating, user-only (design §Registry)
       "workbench.switchContext",
       "workbench.toggleTerminal",
       "view.topNodes", // evolved by cs-29 (29-5, IA-29-b insert-only ack): top views stay user-only until CS-20
