@@ -1,0 +1,97 @@
+# EVD-cs-h3-findings-1 — slice H3-1 verify logs (CS-H3, Zone B, k8x-term hardening)
+
+Change: openspec/changes/cs-h3-findings/  ·  Slice: H3-1 (+ OQ-1 comment, G1 conditions C1/C2/C3)
+Branch: ai/cc/cs-h3-findings  ·  Base (BASE_REF): 1130ea6
+Captured: 2026-11-21 · Windows 11 · toolchain 1.99.1 · CARGO_BUILD_JOBS=2 (shared target dir)
+Commits: f5c660c [red] (new G1 tests) · 007a434 style (format-only unblock, see §5) · ead040d [green]
+Planner reds: 86d27d1 (hardening_h3.rs, 7 tests, verified red by Opus in design-review.md).
+G1: design-review.md VERDICT: APPROVED, Reviewed-Commit a053d4a (binding valid; 0c510c2 touched
+only design-review.md). Security-Design-Review: APPROVED-WITH-CONDITIONS — C1/C2/C3 implemented
+and tested here; C4 belongs to Zone A slice H3-A (Opus).
+
+## 1) RED — acceptance tests before implementation (13 = 7 planner + 6 G1)
+Command: cargo nextest run -p k8x-term --test hardening_h3 --test hardening_h3_g1 --no-fail-fast
+Observed twice: (a) before implementing, at commit f5c660c; (b) re-observed after the green
+commit by restoring the pre-fix sources (`git checkout f5c660c -- crates/k8x-term/src`),
+then restoring HEAD. Both runs identical in outcome. exit=100
+Result:  Summary 13 tests run: 0 passed, 13 failed, 0 skipped
+  FAIL k8x-term::hardening_h3    fish_clustered_command_flags_disable_integration
+  FAIL k8x-term::hardening_h3    zsh_chains_the_users_zprofile_and_never_leaves_it_in_the_private_dir
+  FAIL k8x-term::hardening_h3    bash_and_zsh_delete_the_nonce_file_before_chaining_the_users_rc
+  FAIL k8x-term::hardening_h3    pwsh_pointer_doubles_every_unicode_single_quote
+  FAIL k8x-term::hardening_h3    bash_and_zsh_bare_operands_disable_integration
+  FAIL k8x-term::hardening_h3    nonce_compare_is_not_a_short_circuit_slice_eq_source_lint
+  FAIL k8x-term::hardening_h3    script_store_checks_the_owner_of_the_base_directory_source_lint
+  FAIL k8x-term::hardening_h3_g1 bash_rc_suppressing_flags_disable_integration
+  FAIL k8x-term::hardening_h3_g1 zsh_rc_suppressing_flags_disable_integration
+  FAIL k8x-term::hardening_h3_g1 nonce_is_only_compared_through_ct_eq_source_lint
+  FAIL k8x-term::hardening_h3_g1 ct_eq_is_a_length_checked_xor_fold_through_black_box_source_lint
+  FAIL k8x-term::hardening_h3_g1 script_store_owner_check_compares_uids_in_code_source_lint
+  FAIL k8x-term::hardening_h3_g1 zprofile_deletes_itself_before_chaining_the_users_zprofile
+Each failure is on the intended assertion (e.g. `zsh ["-f"] suppresses rc files: integration
+must be off`, `osc.rs must define the constant-time helper ct_eq`, `.zprofile must be written
+for zsh`), not on a compile or setup error.
+
+## 2) GREEN — k8x-term full suite after implementation (commit ead040d)
+Command: cargo nextest run -p k8x-term
+Result:  Summary [7.290s] 139 tests run: 139 passed, 0 skipped   (exit=0)
+Acceptance (13/13 green):
+  PASS k8x-term::hardening_h3    bash_and_zsh_bare_operands_disable_integration
+  PASS k8x-term::hardening_h3    bash_and_zsh_delete_the_nonce_file_before_chaining_the_users_rc
+  PASS k8x-term::hardening_h3    nonce_compare_is_not_a_short_circuit_slice_eq_source_lint
+  PASS k8x-term::hardening_h3    fish_clustered_command_flags_disable_integration
+  PASS k8x-term::hardening_h3    script_store_checks_the_owner_of_the_base_directory_source_lint
+  PASS k8x-term::hardening_h3    zsh_chains_the_users_zprofile_and_never_leaves_it_in_the_private_dir
+  PASS k8x-term::hardening_h3    pwsh_pointer_doubles_every_unicode_single_quote
+  PASS k8x-term::hardening_h3_g1 ct_eq_is_a_length_checked_xor_fold_through_black_box_source_lint
+  PASS k8x-term::hardening_h3_g1 bash_rc_suppressing_flags_disable_integration
+  PASS k8x-term::hardening_h3_g1 script_store_owner_check_compares_uids_in_code_source_lint
+  PASS k8x-term::hardening_h3_g1 nonce_is_only_compared_through_ct_eq_source_lint
+  PASS k8x-term::hardening_h3_g1 zprofile_deletes_itself_before_chaining_the_users_zprofile
+  PASS k8x-term::hardening_h3_g1 zsh_rc_suppressing_flags_disable_integration
+Must-stay-green suites all green in the same run: integration_scripts, integration_dir,
+osc_detector, hardening, detect_options, detect_pump, detect_session, pin, session,
+pod_exec, wire_detected, wire_terminal.
+
+## 3) just check (gen-types + fmt + clippy -D warnings + nextest workspace + cargo-deny)
+Command: just check
+Result: exit=0
+  cargo fmt --all --check                                    OK
+  cargo clippy --workspace --all-targets --locked -- -D warnings   Finished, no warnings
+  cargo clippy --workspace --lib --bins --locked -- -D clippy::unwrap_used -D clippy::expect_used   Finished
+  cargo nextest run --workspace --locked:
+      Summary [34.012s] 1437 tests run: 1437 passed (1 leaky), 0 skipped
+      (the 1 leaky = k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error —
+       pre-existing, PASSED, unrelated to this slice; nextest leak marker only)
+  cargo deny check: advisories ok, bans ok, licenses ok, sources ok
+  gen-types: ui/src/lib/bindings.ts regenerated byte-identical (git diff empty; no IPC change).
+
+## 4) just guard vs BASE_REF=1130ea6 (after all slice commits)
+Command: BASE_REF=1130ea6 just guard
+Result: exit=0
+  zone-guard: branch=ai/cc/cs-h3-findings base=1130ea6 changed=7 zoneA=0 zoneB=6
+    [B] crates/k8x-app/src/layout.rs            (OQ-1 module comment only)
+    [B] crates/k8x-term/src/integration/dir.rs
+    [B] crates/k8x-term/src/integration/mod.rs
+    [B] crates/k8x-term/src/osc.rs
+    [B] crates/k8x-term/tests/hardening_h3.rs   (format-only style commit 007a434, see §5)
+    [B] crates/k8x-term/tests/hardening_h3_g1.rs (new, G1 conditions)
+    (7th changed path = openspec/changes/cs-h3-findings/design-review.md, Zone C, commit 0c510c2)
+  test-integrity: OK
+No manifest dependency finding: no Cargo.toml / package.json touched (no new dependencies).
+
+## 5) Disclosures
+a) Style commit 007a434 (format-only): the planner's red commit 86d27d1 left hardening_h3.rs
+   not fmt-clean AND with one clippy::redundant_closure error, so `just check` could not pass
+   on this branch even before implementation. Normalized with rustfmt output + clippy's own
+   suggestion (|l| pred(l) -> pred). Verified no assertion/string/behaviour change (only
+   whitespace, rustfmt's closure block braces, and the redundant-closure removal). Same unblock
+   pattern as ca2c727 (cs-28) and 94c7d55 (cs-h2). Separate commit, revertible; test-integrity OK.
+b) H3-6 cfg(unix) body: the owner-uid comparison only compiles/runs on Unix. On this Windows
+   host it is pinned by the source lints (hardening_h3 + hardening_h3_g1); the behavioural path
+   (normal dir accepted) is exercised by integration_dir.rs on CI Linux per OQ-6 (accepted).
+   A foreign-owned 0700 base dir needs root — manual check needed on CI Linux / root fixture;
+   not observable in this lane (no attempt made to fabricate one).
+c) `just it` NOT run in this slice per dispatch (e2e Kiri runs in the dedicated e2e slice /
+   merge train when no lane is building).
+d) No GUI evidence required pre-demo (DECISIONS #32); this slice has no UI change.
