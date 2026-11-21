@@ -116,6 +116,23 @@ pub struct AppState {
     /// held across an await). Window reload/destroy ⇒ `close_window`;
     /// disconnect / reconnect-replace ⇒ `close_cluster`.
     pub manifests: Arc<k8x_kube::manifest::ManifestSession>,
+    /// Multi-document batch tickets (CS-33 33-2a): one single-use ticket per
+    /// batch dry-run, bound to window + cluster + connection identity. Eager
+    /// and cheap (std lock, never held across an await). Window reload/destroy
+    /// ⇒ `close_window`; disconnect / reconnect-replace ⇒ `close_cluster`.
+    pub multidocs: Arc<k8x_kube::multidoc::MultiDocSession>,
+    /// Helm rollback / uninstall tickets (CS-33 33-2b), bound to window +
+    /// cluster + connection identity. Std lock, never held across an await.
+    /// Window reload/destroy ⇒ `close_window`; disconnect ⇒ `close_cluster`.
+    pub helm: Arc<k8x_helm::HelmSession>,
+    /// App-wide helm process slots for mutations (≤ 2 total, ≤ 1 per window).
+    pub helm_slots: Arc<k8x_helm::HelmSlots>,
+    /// App-wide helm READ slots (≤ 4 total, ≤ 2 per window), separate from
+    /// `helm_slots` so a read never blocks an approved mutation (G2-33-2b MED-1).
+    pub helm_read_slots: Arc<k8x_helm::HelmReadSlots>,
+    /// In-flight helm reads and their cancel flags (set on window reload /
+    /// destroy and cluster teardown).
+    pub helm_reads: Arc<crate::helm::HelmReads>,
     /// Mutation confirm tickets (CS-12-1). Eager and cheap: the session owns
     /// caps, TTL and window/cluster ownership internally (std lock, never
     /// held across an await). Window reload/destroy ⇒ `close_window`;
@@ -159,6 +176,11 @@ impl Default for AppState {
             pod_execs: Arc::new(k8x_term::pod_exec::PodExecManager::new()),
             port_forwards: Arc::new(k8x_kube::port_forward_session::PortForwardManager::new()),
             manifests: Arc::new(k8x_kube::manifest::ManifestSession::new()),
+            multidocs: Arc::new(k8x_kube::multidoc::MultiDocSession::new()),
+            helm: Arc::new(k8x_helm::HelmSession::new()),
+            helm_slots: Arc::new(k8x_helm::HelmSlots::new()),
+            helm_read_slots: Arc::new(k8x_helm::HelmReadSlots::new()),
+            helm_reads: Arc::new(crate::helm::HelmReads::default()),
             mutations: Arc::new(k8x_kube::mutation::MutationSession::new()),
             drains: Arc::new(k8x_kube::drain::DrainSession::new()),
             settings: crate::settings::SettingsState::default(),

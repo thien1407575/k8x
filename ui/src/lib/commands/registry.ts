@@ -52,8 +52,18 @@ import {
 } from "./schema";
 import { whenMatches, type WhenContext } from "./when";
 import { LAYOUT_COMMAND_IDS, LAYOUT_COMMANDS } from "./layout";
+import { HELM_COMMAND_IDS, HELM_COMMANDS } from "./helm";
+import { TOPOLOGY_COMMAND_IDS, TOPOLOGY_COMMANDS } from "./topology";
+import { APPLY_DOCUMENTS_COMMAND_IDS, APPLY_DOCUMENTS_COMMANDS } from "./applyDocuments";
 
 export const COMMAND_IDS = [
+  // CS-33 (33-3a): the three Helm commands are PREPENDED (indices 0-2) because
+  // existing tests pin catalog positions from the END.
+  ...HELM_COMMAND_IDS,
+  // CS-33 (33-3b): `topology.open` follows at index 3.
+  ...TOPOLOGY_COMMAND_IDS,
+  // CS-33 (33-3c): `yaml.applyDocuments` follows at index 4.
+  ...APPLY_DOCUMENTS_COMMAND_IDS,
   "workbench.showPalette",
   "workbench.quickOpen",
   "workbench.switchContext",
@@ -103,7 +113,7 @@ export const COMMAND_IDS = [
 export type CommandId = (typeof COMMAND_IDS)[number];
 
 /** `domain.verb` camelCase (ui-shell §6.1); domains allowed in P1. */
-export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table|terminal)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
+export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table|terminal|helm|topology|yaml)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
 
 export const COMMAND_SOURCES = ["keyboard", "palette", "menu", "agent"] as const;
 /**
@@ -113,7 +123,7 @@ export const COMMAND_SOURCES = ["keyboard", "palette", "menu", "agent"] as const
  */
 export type CommandSource = (typeof COMMAND_SOURCES)[number];
 
-export type CommandCategory = "Workbench" | "View" | "Resource" | "Table";
+export type CommandCategory = "Workbench" | "View" | "Resource" | "Table" | "Helm" | "Topology" | "YAML";
 
 export type CommandDescriptor = {
   id: CommandId;
@@ -220,6 +230,12 @@ const NODE_ARGS: ArgsSchema = {
 
 /** The frozen P1 catalog — order = palette tie order. */
 export const COMMANDS: readonly CommandDescriptor[] = [
+  // CS-33 (33-3a): Helm descriptors PREPENDED (indices 0-2).
+  ...HELM_COMMANDS,
+  // CS-33 (33-3b): Topology descriptor at index 3.
+  ...TOPOLOGY_COMMANDS,
+  // CS-33 (33-3c): Apply-documents descriptor at index 4.
+  ...APPLY_DOCUMENTS_COMMANDS,
   {
     id: "workbench.showPalette",
     title: "Show Command Palette",

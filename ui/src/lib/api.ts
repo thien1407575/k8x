@@ -1387,3 +1387,222 @@ export async function resourceSchema(clusterId: string, gvr: SchemaGvr): Promise
   }
   return unwrap(commands.resourceSchema(clusterId, gvr.group, gvr.version, gvr.resource));
 }
+
+// ---------------------------------------------------------------------------
+// CS-33 33-2a — multi-document apply + topology (openspec/changes/
+// cs-33-helm-topology/design.md §3/§4). Thin wrappers over generated
+// `commands.*`; the cluster id is a claim, Rust resolves it from the window
+// binding. Mock mode never fabricates results: dry-run / apply report no
+// documents (and no confirm id), topology is the root alone.
+// ---------------------------------------------------------------------------
+
+import type {
+  BatchApply_Serialize,
+  BatchDryRun_Serialize,
+  MultiDocApplyRequest,
+  MultiDocDryRunRequest,
+  TopoKind,
+  TopologyResult,
+  TopologyRoot,
+} from "./bindings";
+
+export type BatchDryRun = BatchDryRun_Serialize;
+export type BatchApply = BatchApply_Serialize;
+export type { MultiDocApplyRequest, MultiDocDryRunRequest, TopoKind, TopologyResult, TopologyRoot };
+
+/** Layout column per kind (mirrors Rust `TopoKind::layer`; used by mock mode). */
+const MOCK_TOPO_LAYER: Record<TopoKind, number> = {
+  Ingress: 0,
+  Service: 1,
+  Deployment: 2,
+  StatefulSet: 2,
+  DaemonSet: 2,
+  CronJob: 2,
+  ReplicaSet: 3,
+  Job: 3,
+  Pod: 4,
+};
+
+/**
+ * Dry-run a multi-document YAML text (CS-33). Tauri:
+ * `commands.manifestDocsDryRun(request)`; errors rethrown as the typed
+ * `IpcError`. `confirmId` is set ONLY when every document is ready/deferred.
+ * Mock mode: no documents, no confirm id.
+ */
+export async function manifestDocsDryRun(request: MultiDocDryRunRequest): Promise<BatchDryRun> {
+  if (isMockMode()) {
+    return { documents: [], canApply: false, confirmId: null, force: request.force };
+  }
+  return unwrap(commands.manifestDocsDryRun(request));
+}
+
+/**
+ * Apply exactly what a batch confirm id holds, document by document
+ * (CS-33; consumes the ticket; no rollback). Tauri:
+ * `commands.manifestDocsApply(request)`. Mock mode: nothing applied.
+ */
+export async function manifestDocsApply(request: MultiDocApplyRequest): Promise<BatchApply> {
+  if (isMockMode()) {
+    return { documents: [], applied: 0, failed: 0 };
+  }
+  return unwrap(commands.manifestDocsApply(request));
+}
+
+/**
+ * Topology graph around `root` in one namespace (CS-33). Tauri:
+ * `commands.topologyGet(clusterId, namespace, root)` — positional args; the
+ * typed `IpcError` is rethrown as-is. Mock mode: the root alone, health
+ * `unknown`, nothing unavailable.
+ */
+export async function topologyGet(
+  clusterId: string,
+  namespace: string,
+  root: TopologyRoot,
+): Promise<TopologyResult> {
+  if (isMockMode()) {
+    const id = `${root.kind}/${root.name}`;
+    return {
+      topology: {
+        namespace,
+        root: id,
+        nodes: [{ id, kind: root.kind, name: root.name, layer: MOCK_TOPO_LAYER[root.kind], health: "unknown" }],
+        edges: [],
+        truncated: false,
+        omitted: 0,
+      },
+      unavailable: [],
+    };
+  }
+  return unwrap(commands.topologyGet(clusterId, namespace, root));
+}
+
+// ---------------------------------------------------------------------------
+// CS-33 33-2b — Helm releases (thin wrappers over the six `helm_*` commands;
+// design.md §1.4). Every read resolves to `{state:"available",…}` or
+// `{state:"unavailable",reason,hint}` — a helm failure is data; only boundary
+// validation / not-connected reject with the typed `IpcError`. Values are
+// ALWAYS masked (`detail: "structure"`) and arrive as COMPACT JSON text (the UI
+// pretty-prints). Reason `"busy"` = the helm read gate is full (≤ 4 app-wide,
+// ≤ 2 per window); retry later — never queued. Mock mode never fabricates releases
+// or tickets: reads are empty, prepare is unavailable, execute fails.
+// ---------------------------------------------------------------------------
+
+import type {
+  HelmExecuteResult,
+  HelmHistoryResult,
+  HelmManifestResult,
+  HelmMutationRequest_Deserialize,
+  HelmPrepareResult_Serialize,
+  HelmReleasesResult,
+  HelmUnavailableReason,
+  HelmValuesResult,
+  ReleaseRef,
+  ValuesDetail,
+} from "./bindings";
+
+export type HelmMutationRequest = HelmMutationRequest_Deserialize;
+export type HelmPrepareResult = HelmPrepareResult_Serialize;
+export type {
+  HelmExecuteResult,
+  HelmHistoryResult,
+  HelmManifestResult,
+  HelmReleasesResult,
+  HelmUnavailableReason,
+  HelmValuesResult,
+  ReleaseRef,
+  ValuesDetail,
+};
+
+/** Static hint used by the mock-mode helm adapters. */
+export const MOCK_HELM_HINT = "Helm is not available in fixture mode.";
+
+/**
+ * Helm releases of one namespace (`null` ⇒ all namespaces), every status.
+ * Tauri: `commands.helmReleasesList(clusterId, namespace)`. Mock: none.
+ */
+export async function helmReleasesList(
+  clusterId: string,
+  namespace: string | null,
+): Promise<HelmReleasesResult> {
+  if (isMockMode()) {
+    return { state: "available", releases: [] };
+  }
+  return unwrap(commands.helmReleasesList(clusterId, namespace));
+}
+
+/**
+ * Revision history of a release. Tauri:
+ * `commands.helmReleaseHistory(clusterId, release)`. Mock: no revisions.
+ */
+export async function helmReleaseHistory(
+  clusterId: string,
+  release: ReleaseRef,
+): Promise<HelmHistoryResult> {
+  if (isMockMode()) {
+    return { state: "available", revisions: [] };
+  }
+  return unwrap(commands.helmReleaseHistory(clusterId, release));
+}
+
+/**
+ * Masked values of a release (`revision: null` = latest; `all` = computed
+ * values). Tauri: `commands.helmReleaseValues(…)`. Mock: an empty document.
+ */
+export async function helmReleaseValues(
+  clusterId: string,
+  release: ReleaseRef,
+  revision: number | null,
+  all: boolean,
+  detail: ValuesDetail = "structure",
+): Promise<HelmValuesResult> {
+  if (isMockMode()) {
+    return { state: "available", detail, values: "{}" };
+  }
+  return unwrap(commands.helmReleaseValues(clusterId, release, revision, all, detail));
+}
+
+/**
+ * Masked manifest of a release (`revision: null` = latest). Tauri:
+ * `commands.helmReleaseManifest(…)`. Mock: no documents.
+ */
+export async function helmReleaseManifest(
+  clusterId: string,
+  release: ReleaseRef,
+  revision: number | null,
+): Promise<HelmManifestResult> {
+  if (isMockMode()) {
+    return { state: "available", manifest: { text: "", docs: 0, maskedDocs: 0, unparsedDocs: 0 } };
+  }
+  return unwrap(commands.helmReleaseManifest(clusterId, release, revision));
+}
+
+/**
+ * Plan a rollback / uninstall (issues one single-use confirm id). Tauri:
+ * `commands.helmMutationPrepare(clusterId, request)`. Mock: unavailable, no
+ * ticket.
+ */
+export async function helmMutationPrepare(
+  clusterId: string,
+  request: HelmMutationRequest,
+): Promise<HelmPrepareResult> {
+  if (isMockMode()) {
+    return { state: "unavailable", reason: "notInstalled", hint: MOCK_HELM_HINT };
+  }
+  return unwrap(commands.helmMutationPrepare(clusterId, request));
+}
+
+/**
+ * Run what a confirm id holds (consumes it; `typedName` = the exact release
+ * name for uninstall). Tauri: `commands.helmMutationExecute(…)`. Mock:
+ * failed, nothing runs.
+ */
+export async function helmMutationExecute(
+  clusterId: string,
+  confirmId: string,
+  typedName: string | null,
+): Promise<HelmExecuteResult> {
+  if (isMockMode()) {
+    return { state: "failed", reason: "notInstalled", hint: MOCK_HELM_HINT };
+  }
+  return unwrap(commands.helmMutationExecute(clusterId, confirmId, typedName));
+}
