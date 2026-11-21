@@ -50,6 +50,7 @@ Starts only after 32-2 is merged (bindings) and a planner follow-up has written 
 - `crates/k8x-kube/tests/prometheus.rs` — pure tests of slice 32-1.
 - `crates/k8x-kube/src/prometheus.rs` — frozen stub; signatures/types/constants are the contract.
 - Slice 32-2 / 32-3 tests are written by a planner follow-up at slice start (they need generated bindings).
+- Slice 32-3 (ui): `ui/src/lib/metrics/{history,promTarget,useHistory}.test.ts(x)`, `ui/src/components/metrics/HistoryChart.test.tsx`, `ui/src/components/inspector/{InspectorHistory,InspectorView.history}.test.tsx`; frozen stubs `history.ts`, `promTarget.ts`, `useHistory.ts`, `HistoryChart.tsx`, `InspectorHistory.tsx`; append-only `PROM_*` block in `ui/src/lib/metrics/fixtures.ts`.
 
 ## Red status — planner pass 2026-11-21
 
@@ -99,3 +100,25 @@ Q6 (no node history in cs-32), Q7 (own `HistorySource`), Q8 (IA-32-2-a committed
 Q9 (`http` only), Q10 (step clamp as pinned), Q11 (current pods only, labelled), Q12 (no readiness probe), Q13 (`f64`, non-finite = gap),
 Q14 (UI decides throttling applicability from the CS-17 CPU limit), Q15 (both trailers).
 Added constraint: 32-3 edits `InspectorView.tsx` only; it MUST NOT run in parallel with a slice that edits `ui/src/App.tsx` (CS-H3 H3-2).
+
+## Red status — 32-3 planner pass 2026-11-21
+
+`cd ui && npx tsc --noEmit` passes on the stubs; failures are behavioural (placeholder bodies), not import errors. Run `cd ui && npx vitest run <file>`:
+
+| File | red / total |
+|---|---|
+| `lib/metrics/history.test.ts` | 26 / 32 |
+| `lib/metrics/promTarget.test.ts` | 7 / 9 |
+| `lib/metrics/useHistory.test.tsx` | 14 / 16 |
+| `components/metrics/HistoryChart.test.tsx` | 12 / 15 |
+| `components/inspector/InspectorHistory.test.tsx` | 42 / 43 |
+| `components/inspector/InspectorView.history.test.tsx` | 7 / 7 |
+| **Total** | **108 / 122** (14 guards pass on the stub by design; must stay green) |
+
+Contract notes:
+- Chart: one `<polyline>` per contiguous run of non-null points, a `<circle>` for an isolated point, gaps (`v: null`) never drawn as 0; series keyed by index (N1: duplicate container names both render, no key warning); zero-point series renders an empty group (N3).
+- No polling anywhere. `useHistory` loads on scope change; manual refresh has a 15 s floor measured from request start, 1 s after an unavailable/rejected result; superseded and post-unmount results are dropped (epoch).
+- G2-32-2 LOW-1: discovery `forbidden` shows `DISCOVERY_FORBIDDEN_HINT` (list Services cluster-wide) and keeps manual entry; never the services/proxy hint. Server/IPC text never reaches the UI; hints render as text.
+- Target is session-only (module Map in `promTarget.ts`, per cluster, grammar identical to Rust `parse_target`); no Storage use.
+- Throttling needs a CPU limit: `InspectorView.tsx` must pass `containers` to `InspectorHistory` as non-init describe containers with `cpuLimitMillis(resources.limits)` and `reloadToken={loadTick}`, mounted right after `InspectorUsage`. `InspectorView.history.test.tsx` mocks `api.prometheusDiscover` / `api.podHistory` with a partial `vi.mock`.
+- Not pinned (worker/G2 judgement): workload (>32 pods) UI (InspectorView is pod-only; recommend deferring or an optional `pods` prop later), `<details>` default state, per-series dash pattern.
