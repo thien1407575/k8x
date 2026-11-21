@@ -37,8 +37,13 @@ Verify (worker): `CARGO_BUILD_JOBS=2 cargo nextest run -p k8x-term` all green; `
 Constraints: no `unwrap`/`expect`/`panic!`/`unsafe`/new dependency; no logging of the nonce; do not edit any test.
 
 ## Slice H3-2 — UI sweep (Zone C, ui lane, ~120 min) — findings H3-9..H3-15 (H3-8 is spec-only)
-**Not startable yet:** the red tests are written in planner pass 2 (OQ-7) in a worktree with `ui/node_modules`; this worktree has none, so UI reds
-could not be observed failing and were deliberately not committed unverified. Row condition `red` (#49) enforces it.
+**Red tests (planner pass 2, OQ-7; all READ-ONLY for the worker; 11 red tests, observed failing on assertions, not setup):**
+- `ui/src/lib/terminal/linkify.h3.test.ts` (H3-9): 2 red, 1 guard green (pod tokens still link)
+- `ui/src/lib/shell/layout.h3.test.ts` (H3-14): 2 red, 3 guards green (identity-field/live-session keep, purity)
+- `ui/src/components/terminal/TerminalView.h3.test.tsx` (H3-10): 2 red, 1 guard green (next linkable get re-enables links)
+- `ui/src/App.h3.test.tsx` (H3-11 x2, H3-12, H3-13, H3-15): 5 red
+Sanity: a throwaway App.tsx patch (reverted) turned the H3-11 tests green, so those reds are not setup artefacts.
+Note for H3-11: after a rejected save the new binding's own `layoutGet` may replace the toast, so the test only requires the `saveFailed` toast to appear.
 Allowed files:
 - `ui/src/App.tsx` (H3-11 flush in `connectAnd`, H3-12 `loadFailed` toast + `.catch`, H3-13 baseline restore on rejection, H3-15 NUL byte)
 - `ui/src/components/terminal/TerminalView.tsx` (H3-10)
