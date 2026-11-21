@@ -96,7 +96,8 @@ fn namespace_comes_third_is_named_and_echo_is_bounded_and_escaped() {
     )));
     assert!(m.contains("namespace"), "{m}");
     assert!(m.len() < 400, "echo must be bounded: {m}");
-    assert!(!m.contains("\"}"), "echo must be escaped: {m}");
+    // Escaped: the quote arrives as backslash + quote, never bare.
+    assert!(m.contains("\\\"}"), "echo must be escaped: {m}");
     for ns in ["", "*", "NS", "a/b", "-a", "a_b"] {
         let m = invalid_message(validate_pod_history_request(&request(
             "c",

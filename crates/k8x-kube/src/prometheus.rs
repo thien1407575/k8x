@@ -1201,23 +1201,184 @@ pub struct PromDiscovery {
 ///
 /// # Errors
 /// [`PromUnavailableReason::InvalidResponse`] for an undecodable document.
-pub fn parse_service_candidates(_body: &[u8]) -> Result<(Vec<PromCandidate>, bool), PromUnavailableReason> {
-    // PLACEHOLDER (red)
-    Err(PromUnavailableReason::InvalidResponse)
+pub fn parse_service_candidates(body: &[u8]) -> Result<(Vec<PromCandidate>, bool), PromUnavailableReason> {
+    // A struct also deserialises from a JSON array; insist on an object.
+    if body.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(PromUnavailableReason::InvalidResponse);
+    }
+    let list: WireServiceList =
+        k8s_openapi::serde_json::from_slice(body).map_err(|_| PromUnavailableReason::InvalidResponse)?;
+    let truncated = list
+        .metadata
+        .and_then(|m| m.continue_token)
+        .is_some_and(|t| !t.is_empty());
+    let candidates = list.items.into_iter().filter_map(candidate_from).collect();
+    Ok((candidates, truncated))
 }
 
-/// Discover Prometheus Services by label (≤ 3 GETs).
+/// Frame cap of one Service-list page.
+const MAX_DISCOVERY_BODY_BYTES: usize = 512 * 1024;
+/// `limit` of each selector GET.
+const DISCOVERY_PAGE_LIMIT: u32 = 50;
+/// Candidates returned at most (the rest sets `truncated`).
+const MAX_CANDIDATES: usize = 20;
+/// Ports read per Service.
+const MAX_PORTS_PER_SERVICE: usize = 8;
+/// Label selectors tried in order (design §2; one GET each).
+const DISCOVERY_SELECTORS: [&str; 3] = [
+    "app.kubernetes.io/name=prometheus",
+    "operated-prometheus=true",
+    "app=prometheus",
+];
+
+/// Narrow wire shape of a `ServiceList`; unknown keys are ignored.
+#[derive(Deserialize)]
+struct WireServiceList {
+    #[serde(default)]
+    metadata: Option<WireListMeta>,
+    #[serde(default)]
+    items: Vec<WireService>,
+}
+
+#[derive(Deserialize)]
+struct WireListMeta {
+    #[serde(default, rename = "continue")]
+    continue_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WireService {
+    #[serde(default)]
+    metadata: Option<WireServiceMeta>,
+    #[serde(default)]
+    spec: Option<WireServiceSpec>,
+}
+
+#[derive(Deserialize)]
+struct WireServiceMeta {
+    #[serde(default)]
+    namespace: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WireServiceSpec {
+    #[serde(default, rename = "type")]
+    service_type: Option<String>,
+    #[serde(default)]
+    ports: Option<Vec<WireServicePort>>,
+}
+
+#[derive(Deserialize)]
+struct WireServicePort {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    port: Option<i64>,
+}
+
+/// One validated candidate of a wire `Service`, or `None` (dropped).
+fn candidate_from(svc: WireService) -> Option<PromCandidate> {
+    let meta = svc.metadata?;
+    let (namespace, service) = (meta.namespace?, meta.name?);
+    let spec = svc.spec?;
+    // An ExternalName Service would make the API server proxy to an
+    // arbitrary host: never offered (a manual target is the user's call).
+    if spec.service_type.as_deref() == Some("ExternalName") {
+        return None;
+    }
+    let ports: Vec<(Option<String>, u16)> = spec
+        .ports
+        .unwrap_or_default()
+        .into_iter()
+        .take(MAX_PORTS_PER_SERVICE)
+        .filter_map(|p| {
+            let number = u16::try_from(p.port?).ok().filter(|n| *n >= 1)?;
+            Some((p.name, number))
+        })
+        .collect();
+    let preferred = ["web", "http-web", "http"]
+        .iter()
+        .find_map(|want| ports.iter().find(|(name, _)| name.as_deref() == Some(want)))
+        .or_else(|| ports.iter().find(|(_, n)| *n == 9090))
+        .or_else(|| ports.first())?;
+    let target = PromTarget {
+        namespace,
+        service,
+        port: preferred.1.to_string(),
+    };
+    // Revalidate through the one grammar: anything it rejects is dropped.
+    parse_target(&target.to_spec())
+        .ok()
+        .filter(|t| *t == target)
+        .map(|target| PromCandidate { target })
+}
+
+/// Discover Prometheus Services by label (≤ 3 GETs of `limit=50`, 512 KiB
+/// frame cap each, one `timeout` for all of them).
 ///
 /// # Errors
-/// Never for a server failure (that is `Ok(Unavailable)`).
+/// Never for a server failure: a failing Service list is
+/// `Ok(PromDiscovery { state: Unavailable { .. }, .. })`.
 pub async fn discover_prometheus(
-    _conn: &ClusterConnection,
-    _timeout: Duration,
+    conn: &ClusterConnection,
+    timeout: Duration,
 ) -> Result<PromDiscovery, K8xError> {
-    // PLACEHOLDER (red)
-    Ok(PromDiscovery {
-        state: PromDiscoveryState::Available,
-        candidates: Vec::new(),
-        truncated: false,
+    let work = async {
+        let mut candidates: Vec<PromCandidate> = Vec::new();
+        let mut truncated = false;
+        for selector in DISCOVERY_SELECTORS {
+            let path = format!(
+                "/api/v1/services?labelSelector={}&limit={DISCOVERY_PAGE_LIMIT}",
+                encode_query_component(selector)
+            );
+            let body = match fetch_capped(
+                conn.client(),
+                &path,
+                CappedGet::Plain,
+                None,
+                MAX_DISCOVERY_BODY_BYTES,
+            )
+            .await
+            {
+                Ok(body) => body,
+                Err(FetchError::Kube(e)) => return Err(classify_prom_error(&e)),
+                Err(FetchError::TooLarge) => return Err(PromUnavailableReason::TooLarge),
+                Err(FetchError::Read) => return Err(PromUnavailableReason::Error),
+            };
+            let (found, more) = parse_service_candidates(&body)?;
+            truncated |= more;
+            for candidate in found {
+                if candidates.contains(&candidate) {
+                    continue;
+                }
+                if candidates.len() >= MAX_CANDIDATES {
+                    truncated = true;
+                } else {
+                    candidates.push(candidate);
+                }
+            }
+        }
+        Ok((candidates, truncated))
+    };
+    let result = match tokio::time::timeout(timeout, work).await {
+        Ok(result) => result,
+        Err(_elapsed) => Err(PromUnavailableReason::Timeout),
+    };
+    Ok(match result {
+        Ok((candidates, truncated)) => PromDiscovery {
+            state: PromDiscoveryState::Available,
+            candidates,
+            truncated,
+        },
+        Err(reason) => PromDiscovery {
+            state: PromDiscoveryState::Unavailable {
+                reason,
+                hint: prom_hint(reason).to_owned(),
+            },
+            candidates: Vec::new(),
+            truncated: false,
+        },
     })
 }
