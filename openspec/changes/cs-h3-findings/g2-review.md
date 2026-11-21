@@ -13,3 +13,24 @@
   - NIT `.zprofile` is also written for non-login zsh (unread, no nonce) -> add a comment.
   - NIT the C2 lint keys on the word "nonce"; renamed comparisons would slip by (mitigated by the ct_eq-in-parse_payload lint).
   - NIT H3-6 (`cfg(unix)`) has only a source lint on Windows; CI Linux must be green before merge to p1-integration.
+
+## G2-H3-2 — APPROVE-WITH-NITS (2026-11-21)
+
+Reviewer: Sonnet react-reviewer (Zone C), diff `9640e58..63afa76`. No HIGH/MED findings.
+Production files: App.tsx, TerminalView.tsx, layout.ts, linkify.ts only (Allowed list). H3-9..H3-15 implemented
+per design, not by special-casing tests: H3-11 flush before rebind under the old binding (never rejects, seq
+token keeps supersede); H3-12 static `loadFailed` toast + null baseline until Reload; H3-13 baseline restored
+only if still the optimistic one; H3-14 pure twin drop (unpinned, session-less, same identity); H3-15 key is
+`"\0empty"` — Opus confirmed the old literal was the raw bytes NUL+`empty`, so the runtime value is identical;
+`grep -c -a -P "\x00" ui/src/App.tsx` = 0.
+
+Verification by Opus after 63afa76: tsc clean, eslint clean, vitest 274 files / 2588 tests pass,
+`BASE_REF=8b1f2d9 just guard` zone-guard OK (zoneA=0, zoneB=0), test-integrity OK.
+Integrity: 63afa76 (Opus) removed only the unused `fireEvent`/`screen` imports from READ-ONLY
+TerminalView.h3.test.tsx (worker BLOCKED on lint); no assertion changed.
+
+Nits (carried to H3-A sweep or later, non-blocking):
+- NIT-1: `layoutSave` throwing synchronously would reject `flushLayoutSave` and block `connectAnd`; wrap as
+  `Promise.resolve().then(() => layoutSave(wire))`.
+- NIT-2: comment the silent return when `connectAnd` is superseded during the flush await.
+- NIT-3: comment the intentional render-time `flushLayoutSaveRef.current = ...` latest-ref assignment.
