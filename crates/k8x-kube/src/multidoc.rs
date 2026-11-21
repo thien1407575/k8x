@@ -102,7 +102,48 @@ pub enum DocInvalidReason {
 /// 1 MiB (names `text`), more than [`MAX_DOCS`] non-empty documents (names
 /// `documents`), content after `---` on the separator line other than
 /// whitespace or a `#` comment.
-pub fn split_documents(_text: &str) -> Result<Vec<DocSlice>, K8xError> {
+pub fn split_documents(text: &str) -> Result<Vec<DocSlice>, K8xError> {
+    split_documents_with(text, &SplitLimits::EDITOR)
+}
+
+/// Caps of one split. [`SplitLimits::EDITOR`] is what the Apply-documents
+/// editor uses; [`SplitLimits::HELM`] is for `helm get manifest` output (a
+/// real chart renders more than 50 documents and more than 2 MiB; an
+/// over-1-MiB document is then caught per document by `parse_manifest_text`
+/// and shown as a placeholder instead of failing the whole split).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitLimits {
+    pub max_docs: usize,
+    pub max_text_bytes: usize,
+    pub max_doc_bytes: usize,
+}
+
+impl SplitLimits {
+    /// [`MAX_DOCS`], [`MAX_BATCH_TEXT_BYTES`], 1 MiB per document.
+    pub const EDITOR: Self = Self {
+        max_docs: MAX_DOCS,
+        max_text_bytes: MAX_BATCH_TEXT_BYTES,
+        max_doc_bytes: 1024 * 1024,
+    };
+    /// [`HELM_MAX_DOCS`], [`HELM_MAX_TEXT_BYTES`], per-document cap = whole cap.
+    pub const HELM: Self = Self {
+        max_docs: HELM_MAX_DOCS,
+        max_text_bytes: HELM_MAX_TEXT_BYTES,
+        max_doc_bytes: HELM_MAX_TEXT_BYTES,
+    };
+}
+
+/// Maximum non-empty documents in a rendered Helm manifest.
+pub const HELM_MAX_DOCS: usize = 500;
+/// Maximum bytes of a rendered Helm manifest (= the helm stdout cap, 8 MiB).
+pub const HELM_MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
+
+/// [`split_documents`] with explicit caps; same rules and errors (the three
+/// cap errors name `text` / `text` / `documents` and report the limit used).
+///
+/// # Errors
+/// As [`split_documents`], against `limits`.
+pub fn split_documents_with(_text: &str, _limits: &SplitLimits) -> Result<Vec<DocSlice>, K8xError> {
     // PLACEHOLDER (red)
     Ok(Vec::new())
 }
