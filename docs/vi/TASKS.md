@@ -76,7 +76,7 @@
 | Thứ tự | Phạm vi | Change |
 |---|---|---|
 | P2-1 | Workload actions: rollout status/undo, cordon/drain, scale/restart còn thiếu | **CS-22** (`cs-22-workload-ops`; spec lập song song khi CS-21 đang code) |
-| P2-2 | Metrics: top node/pod, Prometheus history, throttling | **CS-32** (`cs-32-metrics`) — 📋 đang lập spec (planner Sonnet, 2026-11-21) |
+| P2-2 | Metrics: top node/pod, Prometheus history, throttling | top node/pod ✅ CS-17 + CS-29a; Prometheus history + throttling = **CS-32** (`cs-32-metrics`) — 📋 G1 (spec xong, đang duyệt an ninh) |
 | P2-3 | Terminal ⇄ UI (ADR-009): OSC 133, detector, chip Open in UI, linkify, CLI bar `:`, alias k9s | **CS-30** (`cs-30-terminal-ui`) — ✅ merged vào p1-integration 2026-11-20 (G2 APPROVE-WITH-NITS) |
 | P2-4 | Layout (ADR-010): pop-out/re-dock, split main, `layout.json` hai chiều | **CS-31** (`cs-31-layout`; Zone A `cs-31a` store) — ✅ merged vào p1-integration 2026-11-21 (G2 APPROVE-WITH-NITS sau 1 vòng fix, `g2-review.md`) |
 | P2-5 | Helm + topology + multi-doc YAML | chưa tạo |
