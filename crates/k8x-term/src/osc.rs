@@ -243,11 +243,26 @@ fn rsplit_nonce(payload: &[u8]) -> Option<(&[u8], &[u8])> {
     None
 }
 
+/// Constant-time byte-slice equality (CS-H3 H3-1): length check, then an
+/// OR-fold of the XOR of every byte pair. The accumulator goes through
+/// `black_box` so the fold is not optimised into an early-exit compare.
+/// The length itself is not secret (the nonce shape is public).
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut acc = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        acc |= x ^ y;
+    }
+    std::hint::black_box(acc) == 0
+}
+
 /// `<ps>;<kind>[;<arg>];n=<nonce>` — trusted only with the exact session
 /// nonce; every other shape is dropped. Total: no input can panic.
 fn parse_payload(payload: &[u8], nonce: &str) -> Option<Mark> {
     let (front, candidate) = rsplit_nonce(payload)?;
-    if candidate != nonce.as_bytes() {
+    if !ct_eq(candidate, nonce.as_bytes()) {
         return None;
     }
     let mut fields = front.split(|&b| b == b';');
