@@ -1,4 +1,7 @@
 # CS-H3 G1 design review
+VERDICT: APPROVED
+Reviewed-Commit: a053d4a
+
 
 - Date: 2026-11-21; reviewed commit 289c9a2 (spec a053d4a, reds 86d27d1, G1 answers 289c9a2)
 - Red check (Opus): `cargo test -p k8x-term --test hardening_h3` = 0 passed / 7 failed
