@@ -156,7 +156,14 @@ async fn apply_fails_closed_when_a_namespaceless_body_became_namespaced() {
     // Dry-run while Widget is CLUSTER-scoped: no namespace is injected into the body.
     let dry = tokio::time::timeout(
         BOUND,
-        session.dry_run(&conn_for(fake.port), 1, &discovery(false), owner, &request, TIMEOUT),
+        session.dry_run(
+            &conn_for(fake.port),
+            1,
+            &discovery(false),
+            owner,
+            &request,
+            TIMEOUT,
+        ),
     )
     .await
     .expect("bounded")

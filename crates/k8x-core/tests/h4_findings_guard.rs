@@ -11,8 +11,9 @@
 //!   per-window epoch in `HelmSession`, snapshot before the reads, revoke on
 //!   mismatch.
 //! - H4-4 (G2-33-2b "execute consumes the ticket before ..."): everything that
-//!   can fail without touching the cluster (helm located and version-checked,
-//!   KUBECONFIG absolute) is checked BEFORE the ticket is consumed.
+//!   can fail without touching the cluster or spawning a process (cwd, helm
+//!   located, KUBECONFIG absolute) is checked BEFORE the ticket is consumed;
+//!   the `helm version` probe stays under the mutation slot.
 
 use std::fs;
 use std::path::Path;
@@ -39,11 +40,17 @@ fn body(src: &str, needle: &str) -> String {
         .find(needle)
         .unwrap_or_else(|| panic!("source must define `{needle}`"));
     let rest = &src[start + needle.len()..];
-    let end = ["\n    pub fn ", "\n    fn ", "\npub ", "\nfn ", "\n#[tauri::command]"]
-        .iter()
-        .filter_map(|m| rest.find(m))
-        .min()
-        .unwrap_or(rest.len());
+    let end = [
+        "\n    pub fn ",
+        "\n    fn ",
+        "\npub ",
+        "\nfn ",
+        "\n#[tauri::command]",
+    ]
+    .iter()
+    .filter_map(|m| rest.find(m))
+    .min()
+    .unwrap_or(rest.len());
     rest[..end].to_string()
 }
 
@@ -97,7 +104,7 @@ fn h4_4_helm_execute_preflights_before_it_consumes_the_ticket() {
     assert!(consume.is_some(), "helm_mutation_execute must call `.consume(`");
     assert!(
         preflight.is_some(),
-        "helm_mutation_execute must call `helm_preflight(` (locate + version-check helm, KUBECONFIG absolute)"
+        "helm_mutation_execute must call `helm_preflight(` (cwd, locate helm, KUBECONFIG absolute; it must not spawn)"
     );
     assert!(
         preflight < consume,
