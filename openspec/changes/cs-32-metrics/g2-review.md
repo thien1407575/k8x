@@ -31,3 +31,29 @@ no token or assertion changed. Precedents: ca2c727, 94c7d55, 007a434.
   (planner adds a red test for two series with the same container).
 - N2 (NIT -> 32-2): dedupe pod names in `validate_pod_history_request`.
 - N3 (NIT -> 32-3): a series with zero points must render without error (empty series tolerated).
+
+## G2-32-2 — APPROVE-WITH-NITS (security-reviewer, 2026-11-21)
+
+Reviewed-Commit: 38f09d0 (diff 3a6d86a..38f09d0: 12b3928 red, 9e1b04f green, 4b947de bindings + api.ts, 38f09d0 evidence).
+Pipeline ended rc=6 VERIFIER-ERROR (OpenCode quota; verifier has no fallback) after the Sonnet worker
+reported DONE; verification was re-run in-session by Opus (`just check`, `just ui-check`,
+`BASE_REF=3a6d86a just guard`, log `k8x-wt/logs/cs32-2-check.log`).
+
+No Critical/High/Medium. Checked OK: 512 KiB frame cap + typed narrow decode (no `Value` walk),
+exactly 3 fixed selector GETs `limit=50`, ≤ 8 ports/Service, ≤ 20 deduped candidates, ExternalName
+dropped, every candidate re-parsed through `parse_target`; all failures → `Unavailable{reason, static hint}`
+(HTTP code only, no server text, no logging); service-proxy only via `resolve_cluster` connection;
+PromQL templates unchanged, pods revalidated at IPC boundary and in `fetch_history`; both commands take
+the window and resolve first (F1 guard 13/13); no capability/permission/conf change, no new deps, no
+unwrap/expect/panic/unsafe; scope within the Allowed list; READ-ONLY tests untouched.
+
+Carry items: **C5 SATISFIED** (static `target` message; wire_prometheus.rs:68-86 marker test).
+**N2 SATISFIED** (`dedupe_pods` before the count cap; wire_prometheus.rs:150-157).
+
+### Findings carried
+- LOW-1 (-> 32-3 UI copy): discovery 401/403 on cluster-wide `GET /api/v1/services` maps to the
+  `services/proxy` hint; discovery needs `list services`. 32-3 shows a discovery-specific static hint
+  ("cannot list Services cluster-wide — enter `namespace/service:port` manually").
+- NIT-1 (-> 32-3, optional): mid-file `import type` in `ui/src/lib/api.ts` (~867); move to the top block.
+- NIT-2 (residual, accepted by design §2/§6): a manually typed target's Service type is not checked,
+  so an ExternalName target is not rejected on the history path; grammar cannot express host/scheme.
