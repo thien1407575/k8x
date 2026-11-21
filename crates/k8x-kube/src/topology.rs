@@ -63,6 +63,17 @@ impl TopoKind {
             Self::Pod => 4,
         }
     }
+
+    /// The Kubernetes `kind` string (= the serde wire name): `"Ingress"`,
+    /// `"Service"`, `"Deployment"`, `"StatefulSet"`, `"DaemonSet"`, `"CronJob"`,
+    /// `"ReplicaSet"`, `"Job"`, `"Pod"`. Node ids are `"<as_str()>/<name>"` —
+    /// built from this, NEVER from `{:?}` (G2-33-1 N2: a renamed Rust variant
+    /// must not silently change the wire id).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        // STUB (red) — 33-2a replaces this body and switches `Graph::id` to it.
+        ""
+    }
 }
 
 /// Edge meaning (wire: camelCase).
