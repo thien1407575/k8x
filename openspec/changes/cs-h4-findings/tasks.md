@@ -27,6 +27,8 @@ READ-ONLY tests (red until this slice lands, then must be green): `crates/k8x-ku
 READ-ONLY guards that must STAY green: `crates/k8x-kube/tests/prometheus_hint_pin.rs`, `multidoc.rs`, `multidoc_batch.rs`, `multidoc_net.rs`, `crates/k8x-helm/tests/*`,
 `crates/k8x-core/tests/{multidoc_lifecycle_guard,window_lifecycle_guard,window_f1_guard,window_start_recheck_guard}.rs`.
 Pass-2 planner tests for H4-5..H4-8 (OQ-7) are committed before those items are queued; until then the worker implements H4-1..H4-4, H4-9, H4-11 only.
+> **G1 (design-review.md, BINDING):** H4-11 above is VOID (residual R8, not implemented). Slice H4-1 runs after `plan-csh4-red2` and covers H4-1..H4-10.
+> Allowed files also include `crates/k8x-helm/src/env.rs` (G1-A1 `pin_default_kubeconfig`); pass-2 test files are READ-ONLY. H4-6 = new fn (G1-A3).
 
 Do:
 1. H4-1: in `MultiDocSession::apply`, `let default_ns = namespace.clone().unwrap_or_default();` (empty = invalid for a namespaced kind); comment why.
