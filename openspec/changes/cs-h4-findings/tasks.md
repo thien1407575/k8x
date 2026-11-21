@@ -82,3 +82,34 @@ Verify: `just ui-check` and `just guard`; `ui/node_modules` required.
 - [ ] Opus integrity-ack for the 5 pinned-test edits (OQ-5) committed before H4-13 is merged
 - [ ] G2 on the whole-change diff (Zone B: `security-reviewer`), at most one fix round; proposed residuals R6/R7/R8 (and any not fixed) listed in the first review prompt and the PR description, each **accepted by the maintainer** (not by the planner or Opus) before merge
 - [ ] PR from template with AI disclosure; no GUI evidence needed before the first demo (DECISIONS #32)
+
+## Red status - planner pass 2
+
+Written by `plan-csh4-red2` (Sonnet) against `design-review.md` G1-A1..A5. All files are NEW and READ-ONLY for the workers; no existing test, production file or doc was touched.
+`cargo test` was run with `--jobs 2` (CARGO_BUILD_JOBS=2). `ui/` tests could NOT be run headless: they are **unverified** until Opus runs `pnpm vitest run <file>` (G1 OQ-7).
+"compile-red" = fails only because the new API does not exist yet (`E0432 unresolved import`); rustc stops at that error wave, so the assertions behind it were checked by reading only
+(a scratch compile was not possible in the headless session) — the H4-1 worker sees them execute for the first time when the API lands; a type error in them is a planner bug to report, not to fix by editing.
+
+### Rust (slice H4-1; API shapes the worker must match)
+
+| File | Finding | Red result |
+|---|---|---|
+| `crates/k8x-core/tests/h4_pass2_guard.rs` (7 source lints, comments stripped) | H4-5 hint wired in `helm_preflight`; H4-6 `run_capped_mutation(` used for mutations, `run_capped(` kept for reads; H4-7 `creation_flags` behind `#[cfg(windows)]` per `Command::new`; H4-8 `helm_program` calls `cached_program(`; H4-10 (x3) every `scrub_env(` chunk in `k8x-app/src/helm.rs` is followed by `pin_default_kubeconfig(` and precedes `kubeconfig_is_absolute(`, uses `default_kubeconfig_path(`, helper lives in `k8x-helm/src/env.rs`, `scrub_env` stays pure | **verified red**: `cargo test -p k8x-core --test h4_pass2_guard` = 0 passed / 7 failed, each on its intended assertion (not a setup error) |
+| `crates/k8x-helm/tests/helm_env_h4.rs` (12 tests) | H4-10 / G1-A1 `pub fn pin_default_kubeconfig(env: &mut Vec<(OsString, OsString)>, default: Option<PathBuf>)` re-exported from `k8x_helm`: absent -> injected; empty (also several, mixed-case) -> injected, no empty entry left; present non-empty (any case) -> unchanged; one non-empty among empties -> unchanged; `None` -> unchanged; relative default -> unchanged; other entries and `HELM_NO_PLUGINS=1` survive; idempotent; injected value absolute; `scrub_env` alone adds no `KUBECONFIG` | **compile-red** (`cargo test -p k8x-helm --test helm_env_h4`) |
+| `crates/k8x-helm/tests/helm_runner_h4.rs` (8 tests) | H4-6 / G1-A3 `pub fn run_capped_mutation(program, args, env, limits, cancel) -> Result<RawOutput, HelmError>` re-exported from `k8x_helm`: exit 0 + abandoned reader -> `Ok{exit_ok:true, stdout:[], stderr_head:[]}`; exit 3 + abandoned reader -> `Ok{exit_ok:false}`; characterization that `run_capped` still returns `Err(Io)` there (reads unchanged); the mutation fn keeps data on a normal run and keeps `Timeout`, `Cancelled`, `TooLarge`, `Spawn`. The orphan is a grandchild of this test binary that holds the inherited pipes for 10 s (it exits by itself) | **compile-red** (unresolved `run_capped_mutation`) |
+| `crates/k8x-helm/tests/helm_program_h4.rs` (7 tests) | H4-5 `pub const HELM_KUBECONFIG_RELATIVE_HINT: &str = "KUBECONFIG must list absolute paths — fix the variable and retry"` (exact text pinned, differs from `hint(Failed)`); H4-8 `pub fn cached_program(cache: &mut Option<PathBuf>, is_file: impl Fn(&Path) -> bool) -> Option<PathBuf>`: empty cache -> `None` and `is_file` not called; hit + file present -> `Some`, cache kept; hit + file gone -> `None` AND cache dropped | **compile-red** (unresolved `HELM_KUBECONFIG_RELATIVE_HINT`, `cached_program`) |
+
+Confirmed on the three `k8x-helm` files: `cargo test -p k8x-helm --test helm_runner_h4 --test helm_program_h4` stops with `E0432` on exactly the missing exports named above (`helm_env_h4` was not reached in that run; same cause).
+H4-7 has no behavioural test (a console window cannot be observed headless); its guard is the source lint above. H4-6's wiring in `k8x-app` is the lint above; the process-level behaviour is `helm_runner_h4.rs`.
+Worker notes: add `pin_default_kubeconfig`, `run_capped_mutation`, `cached_program` and `HELM_KUBECONFIG_RELATIVE_HINT` to the `pub use` lines of `crates/k8x-helm/src/lib.rs` (already in the allowed list). Existing `helm_runner.rs`, `helm_env.rs` stay untouched and green.
+
+### UI (slice H4-2) — all **unverified** (not runnable headless); Opus runs them before H4-2 is queued
+
+| File | Finding | Expected result before the fix |
+|---|---|---|
+| `ui/src/lib/ipcErrorCopy.test.ts` (design section 3 table with G1-A2) | H4-13 `ipcErrorCopy(err, scope)`: k8s by `code` only (401/403, 404, 408/504, 429, >=500, else "Request failed."), NO hint appended, `kind` copy for invalid (per scope) / notFound / auth / cancelled, config + unknown shapes -> "Request failed." (helm: "Helm request failed."), never reads `.message`/`.path` (throwing Proxy + throwing `Error.message` getter), pure | red: the module `./ipcErrorCopy` does not exist (whole file fails to load) |
+| `ui/src/components/inspector/InspectorHistory.h4.test.tsx` | H4-14 | 5 source-lint tests (2 of them pass trivially-shaped checks on `copyQuery`'s presence) — the `useRef(true)`, unmount-clear and both callback-guard lints are red; 3 behavioural tests green today and must stay green. React 19 emits no unmount warning, so a runtime red is impossible |
+| `ui/src/components/metrics/HistoryChart.h4.test.tsx` | H4-15, H4-16 | H4-15: 3 red (10/9/12/30 series -> 8 in chart AND legend, order kept), 1 green sanity (0/1/3/8 series untouched); H4-16: 2 red (out-of-range `start`/`end` -> no "Invalid Date", >=3 "—" ticks), 1 green (normal range) |
+| `ui/src/lib/helm/useReleaseDetail.h4.test.tsx` | H4-18 | test-only, expected GREEN against the current hook (3 tests: revision change, release change, repeated key changes mid-flight never overlap reads, max in flight = 1, stale result dropped) |
+
+The 5 OQ-5 pinned tests (`useBatch`, `useTopology`, `ApplyDocuments` x2, `TopologyPanel`) are Opus's `[integrity-ack]` commit 39be7bd, not part of this pass.
