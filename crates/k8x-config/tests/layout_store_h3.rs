@@ -458,3 +458,99 @@ fn h3a_temp_name_shape_is_structural() {
         );
     }
 }
+
+// ---- H3-A Fable review (security-review-h3-a.md) LOW-1..3, NIT-2/3 -------------
+
+/// The body of the private sweep fn (up to the name predicate).
+fn sweep_body(code: &str) -> &str {
+    let start = code.find("fn sweep_stale_temps").expect("sweep fn present");
+    let end = code[start..]
+        .find("fn is_temp_name")
+        .map_or(code.len(), |i| start + i);
+    &code[start..end]
+}
+
+#[test]
+fn h3a_review_low1_sweep_inspects_a_bounded_number_of_entries() {
+    let t = TempDir::new("bound");
+    let d = t.create_store_dir();
+    for i in 0..300u64 {
+        write_aged(&d.join(temp_name(i, 7)), b"s", long_ago());
+    }
+    write_layout_bytes(&d, b"{}").expect("save");
+    let left = names_in(&d).into_iter().filter(|n| n != LAYOUT_FILE_NAME).count();
+    assert!(
+        (44..300).contains(&left),
+        "one save inspects at most 256 entries (left {left} of 300 stale temps)"
+    );
+    let code = code_of(&source());
+    assert!(
+        sweep_body(&code).contains(".take(MAX_SWEEP_ENTRIES)"),
+        "the sweep scan itself is bounded"
+    );
+}
+
+#[test]
+fn h3a_review_low2_sweep_never_follows_links() {
+    let code = code_of(&source());
+    let body = sweep_body(&code);
+    assert!(body.contains("symlink_metadata("), "lstat-style metadata");
+    assert!(
+        body.contains("trusted_file("),
+        "links / dirs / unsafe files skipped"
+    );
+    assert!(!body.contains("fs::metadata("), "never a following metadata call");
+}
+
+#[test]
+fn h3a_review_low3_stale_bound_is_about_an_hour() {
+    let t = TempDir::new("bound-age");
+    let d = t.create_store_dir();
+    let half_hour = temp_name(11, 12);
+    write_aged(
+        &d.join(&half_hour),
+        b"h",
+        SystemTime::now() - Duration::from_secs(30 * 60),
+    );
+    write_aged(
+        &d.join(temp_name(13, 14)),
+        b"o",
+        SystemTime::now() - Duration::from_secs(2 * 3600),
+    );
+    write_layout_bytes(&d, b"{}").expect("save");
+    let mut want = vec![LAYOUT_FILE_NAME.to_owned(), half_hour];
+    want.sort();
+    assert_eq!(names_in(&d), want, "30 min old survives, 2 h old is swept");
+}
+
+#[test]
+fn h3a_review_nit2_more_near_miss_names_survive() {
+    let t = TempDir::new("near2");
+    let d = t.create_store_dir();
+    let long_run = "9".repeat(41);
+    let names = vec![
+        format!("{LAYOUT_FILE_NAME}.tmp-\u{0661}\u{0662}-3"),
+        format!("{LAYOUT_FILE_NAME}.tmp-{long_run}-1"),
+        format!("{LAYOUT_FILE_NAME}.tmp-1-{long_run}"),
+        "LAYOUT.JSON.tmp-1-2".to_owned(),
+    ];
+    for n in &names {
+        write_aged(&d.join(n), b"n", long_ago());
+    }
+    write_layout_bytes(&d, b"{}").expect("save");
+    let got = names_in(&d);
+    for n in &names {
+        assert!(got.contains(n), "near-miss {n:?} must survive");
+    }
+}
+
+#[test]
+fn h3a_review_nit3_untrusted_layout_file_refuses_before_sweeping() {
+    let t = TempDir::new("order");
+    let d = t.create_store_dir();
+    fs::create_dir(d.join(LAYOUT_FILE_NAME)).expect("test-only: mkdir");
+    let stale = temp_name(21, 22);
+    write_aged(&d.join(&stale), b"s", long_ago());
+    write_layout_bytes(&d, b"{}").expect_err("a directory at layout.json is refused");
+    assert!(names_in(&d).contains(&stale), "a refused save never sweeps");
+}
