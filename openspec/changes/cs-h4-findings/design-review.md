@@ -1,7 +1,7 @@
 # cs-h4-findings — G1 design review
 
 VERDICT: APPROVED
-Reviewed-Commit: 9477a7e (last design-doc commit; Opus self-approval per DECISIONS #52, 2026-11-22)
+Reviewed-Commit: d72d5c3 (last design-doc commit = ui-ux.md, Opus-written, copy-only; design re-reviewed at 9477a7e; Opus self-approval per DECISIONS #52, 2026-11-22)
 Security-Design-Review: not required at G1 (no Zone A file; Zone B items get `security-reviewer` at G2 on the whole-change diff)
 
 Opus checked the finding register against the code on `ai/cc/cs-h4-findings` (spot checks: `multidoc.rs` default-ns fallback, `helm.rs` consume order,
