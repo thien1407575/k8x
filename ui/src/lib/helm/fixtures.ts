@@ -73,7 +73,7 @@ export const ALL_REASONS: readonly HelmUnavailableReason[] = [
 
 export const hintOf = (reason: HelmUnavailableReason) => `static hint for ${reason}`;
 
-export function unavailable<T extends { state: "unavailable" }>(reason: HelmUnavailableReason): T {
+export function unavailable<T extends { state: string }>(reason: HelmUnavailableReason): T {
   return { state: "unavailable", reason, hint: hintOf(reason) } as unknown as T;
 }
 
