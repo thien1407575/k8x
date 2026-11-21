@@ -517,10 +517,11 @@ async fn hostile_names_labels_and_unknown_keys_never_surface() {
     });
     let fake = fake_api(replace(healthy(), PODS, ok(vec![evil_pod, ctl_pod, good_pod])));
     let out = call(fake.port, NS, &root(), CALL_TIMEOUT).await.expect("ok");
-    let pods: Vec<String> = ids(&out)
-        .into_iter()
-        .filter(|i| i.starts_with("Pod/"))
-        .collect();
-    assert_eq!(pods, vec!["Pod/web-7d9-aaa".to_owned()], "invalid names are dropped");
+    let pods: Vec<String> = ids(&out).into_iter().filter(|i| i.starts_with("Pod/")).collect();
+    assert_eq!(
+        pods,
+        vec!["Pod/web-7d9-aaa".to_owned()],
+        "invalid names are dropped"
+    );
     assert_no_marker(&out);
 }
