@@ -68,7 +68,7 @@
 | a | Sidebar + inspector chung | **CS-21** (✅ merged) |
 | b | Monaco + YAML schema (09-3) | **CS-13** (chưa tạo spec) |
 | c | Delete cho resource cluster-scoped (follow-up Zone B của CS-21) | chưa tạo |
-| d | Hardening: clippy `unwrap_used`, `guard.yml` chạy từ base ref, CSP `base-uri`/`form-action`/`object-src` | **CS-H2** (`cs-h2-hardening`) — ✅ merged (`9376a23`, Fable APPROVE); phát hiện còn tồn của CS-30/CS-31 → **CS-H3** (`cs-h3-findings`, đang lập spec) |
+| d | Hardening: clippy `unwrap_used`, `guard.yml` chạy từ base ref, CSP `base-uri`/`form-action`/`object-src` | **CS-H2** (`cs-h2-hardening`) — ✅ merged (`9376a23`, Fable APPROVE); phát hiện còn tồn của CS-30/CS-31 → **CS-H3** (`cs-h3-findings`) — ✅ merged (`ac761c8`; H3-A Zone A Fable APPROVE-WITH-NITS) |
 | e | Maintainer push/PR `p1-integration` → `main` cho CI 3 OS + integrity-ack | không phải change — mở khoá M2 |
 
 **P2 theo thứ tự:**
