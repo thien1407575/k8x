@@ -61,6 +61,8 @@ import { statusTone, type StatusTone } from "../PodsTable";
 import Icon from "../icons/Icon";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
+import InspectorHistory from "./InspectorHistory";
+import { cpuLimitMillis } from "../../lib/metrics/history";
 import InspectorPodSpec, { type LoadPodSpec } from "./InspectorPodSpec";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
@@ -367,6 +369,17 @@ export default function InspectorView({
           namespace={namespace}
           pod={pod}
           loadUsage={loadUsage}
+          reloadToken={loadTick}
+        />
+
+        {/* History (CS-32) — Prometheus history + CPU throttling; no request until a target is chosen. */}
+        <InspectorHistory
+          clusterId={clusterId}
+          namespace={namespace}
+          pod={pod}
+          containers={data.containers
+            .filter((c) => c.kind !== "init")
+            .map((c) => ({ name: c.name, cpuLimitMillis: cpuLimitMillis(c.resources.limits) }))}
           reloadToken={loadTick}
         />
 

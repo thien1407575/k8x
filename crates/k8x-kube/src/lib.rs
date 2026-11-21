@@ -53,6 +53,7 @@ pub mod pod_spec;
 pub mod pod_table;
 pub mod port_forward;
 pub mod port_forward_session;
+pub mod prometheus;
 pub mod resources;
 pub mod rollout;
 pub mod sanitize;

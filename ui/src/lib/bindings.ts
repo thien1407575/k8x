@@ -172,6 +172,20 @@ export const commands = {
 	 */
 	resourceNodeUsageList: (clusterId: string) => typedError<NodeUsageList_Serialize, IpcError>(__TAURI_INVOKE("resource_node_usage_list", { clusterId })),
 	/**
+	 *  Discover Prometheus Services in the window's cluster (CS-32, read-only).
+	 * 
+	 *  A failing Service list is NOT an error: it arrives as
+	 *  `state.state === "unavailable"` with a static hint.
+	 */
+	prometheusDiscover: (clusterId: string) => typedError<PromDiscovery, IpcError>(__TAURI_INVOKE("prometheus_discover", { clusterId })),
+	/**
+	 *  Prometheus history / throttling of one pod or a workload's pods (CS-32).
+	 * 
+	 *  A Prometheus/proxy failure is NOT an error: it arrives as
+	 *  `state.state === "unavailable"`; only invalid arguments reject.
+	 */
+	resourcePodHistory: (request: PodHistoryRequest) => typedError<PromHistory_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_history", { request })),
+	/**
 	 *  Aggregated discovery of a connected cluster (cached per connection, TTL
 	 *  `k8x_kube::discovery::DISCOVERY_TTL`; `refresh` bypasses the cache).
 	 * 
@@ -1317,6 +1331,66 @@ export type GroupColors_Serialize = {
  */
 export type HexColor = string;
 
+/**  Which series to chart (UXR-30 #3/#4/#7). */
+export type HistoryMetric = "cpuUsage" | "memoryWorkingSet" | "cpuThrottling";
+
+/**  One chart point; `v: None` is a gap (never drawn as `0`). */
+export type HistoryPoint = HistoryPoint_Serialize | HistoryPoint_Deserialize;
+
+/**  One chart point; `v: None` is a gap (never drawn as `0`). */
+export type HistoryPoint_Deserialize = {
+	/**  Unix seconds. */
+	t: number | null,
+	v?: number | null,
+};
+
+/**  One chart point; `v: None` is a gap (never drawn as `0`). */
+export type HistoryPoint_Serialize = {
+	/**  Unix seconds. */
+	t: number | null,
+	v: number | null,
+};
+
+/**  One history query: what, which metric, which window. */
+export type HistoryRequest = {
+	selector: HistorySelector,
+	metric: HistoryMetric,
+	window: HistoryWindow,
+};
+
+/**
+ *  1..=[`MAX_WORKLOAD_PODS`] pod names of ONE namespace (a pod = one name, a
+ *  workload = its current pods).
+ */
+export type HistorySelector = {
+	namespace: string,
+	pods: string[],
+};
+
+/**  One container's series (`container` is a validated DNS-1123 label). */
+export type HistorySeries = HistorySeries_Serialize | HistorySeries_Deserialize;
+
+/**  One container's series (`container` is a validated DNS-1123 label). */
+export type HistorySeries_Deserialize = {
+	container: string,
+	points: HistoryPoint_Deserialize[],
+};
+
+/**  One container's series (`container` is a validated DNS-1123 label). */
+export type HistorySeries_Serialize = {
+	container: string,
+	points: HistoryPoint_Serialize[],
+};
+
+/**  Where history numbers come from (UXR-30 #1). */
+export type HistorySource = "prometheus";
+
+/**  `available` or `unavailable { reason, hint }`. */
+export type HistoryState = { state: "available" } | { state: "unavailable"; reason: PromUnavailableReason; hint: string };
+
+/**  Selectable history window (wire names `15m` / `1h` / `6h` / `24h`). */
+export type HistoryWindow = "15m" | "1h" | "6h" | "24h";
+
 /**  One 422 cause: field path + cause type token (never the message). */
 export type InvalidCause = InvalidCause_Serialize | InvalidCause_Deserialize;
 
@@ -2087,6 +2161,14 @@ export type PodExecOpenRequest = {
 	rows: number,
 };
 
+/**  Arguments of `resource_pod_history`. */
+export type PodHistoryRequest = {
+	clusterId: string,
+	/**  `namespace/service:port` (session-only in the UI; validated again here). */
+	target: string,
+	request: HistoryRequest,
+};
+
 /**  Row identity for deletes (wire, camelCase). */
 export type PodKey = {
 	uid: string,
@@ -2491,6 +2573,71 @@ export type ProjectedSourceInfo_Serialize =
 { type: "serviceAccountToken"; expirationSeconds: number | null } | { type: "secret"; name: string | null; optional: boolean } | { type: "configMap"; name: string | null; optional: boolean } | { type: "downwardApi" } | 
 /**  `clusterTrustBundle` / `podCertificate` (static name). */
 { type: "other"; kind: string } | { type: "unknown" };
+
+/**  A Service that may serve the Prometheus query API (the user picks one). */
+export type PromCandidate = {
+	target: PromTarget,
+};
+
+/**  Result of [`discover_prometheus`]. */
+export type PromDiscovery = {
+	state: PromDiscoveryState,
+	candidates: PromCandidate[],
+	truncated: boolean,
+};
+
+/**  `available` or `unavailable { reason, hint }` (static hint, never server text). */
+export type PromDiscoveryState = { state: "available" } | { state: "unavailable"; reason: PromUnavailableReason; hint: string };
+
+/**  Payload of `resource_pod_history` (slice 32-2). */
+export type PromHistory = PromHistory_Serialize | PromHistory_Deserialize;
+
+/**  Payload of `resource_pod_history` (slice 32-2). */
+export type PromHistory_Deserialize = {
+	source: HistorySource,
+	state: HistoryState,
+	metric: HistoryMetric,
+	window: HistoryWindow,
+	start: number | null,
+	end: number | null,
+	stepSecs: number,
+	/**  `Some("5m")` for rate-based metrics, `None` for `memoryWorkingSet`. */
+	rateWindow?: string | null,
+	/**  The query actually sent (copyable in the UI). */
+	promql: string,
+	/**  Empty unless `state == available`. */
+	series: HistorySeries_Deserialize[],
+	truncated: boolean,
+};
+
+/**  Payload of `resource_pod_history` (slice 32-2). */
+export type PromHistory_Serialize = {
+	source: HistorySource,
+	state: HistoryState,
+	metric: HistoryMetric,
+	window: HistoryWindow,
+	start: number | null,
+	end: number | null,
+	stepSecs: number,
+	/**  `Some("5m")` for rate-based metrics, `None` for `memoryWorkingSet`. */
+	rateWindow: string | null,
+	/**  The query actually sent (copyable in the UI). */
+	promql: string,
+	/**  Empty unless `state == available`. */
+	series: HistorySeries_Serialize[],
+	truncated: boolean,
+};
+
+/**  Validated service target; build it with [`parse_target`]. */
+export type PromTarget = {
+	namespace: string,
+	service: string,
+	/**  Decimal `1..=65535` or an IANA service name. */
+	port: string,
+};
+
+/**  Why history is not shown (static hints, never server text). */
+export type PromUnavailableReason = "forbidden" | "serviceNotFound" | "noEndpoints" | "queryRejected" | "noData" | "timeout" | "tooLarge" | "invalidResponse" | "error";
 
 /**  Pod QoS class. Wire: `"Guaranteed" | "Burstable" | "BestEffort"`. */
 export type QosClass = "Guaranteed" | "Burstable" | "BestEffort";

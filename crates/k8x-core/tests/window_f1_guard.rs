@@ -53,6 +53,8 @@ const RESOLVED: &[&str] = &[
     "terminal_open",
     // CS-29 29-2 (IA-29-2-a): node usage list, cluster-scoped.
     "resource_node_usage_list",
+    "prometheus_discover",
+    "resource_pod_history",
     // CS-13 13-3 (IA-13-3-a): schema fetch, cluster-scoped.
     "resource_schema",
     // CS-22 22-1 (IA-22-1-a): rollout read commands, cluster-scoped.
