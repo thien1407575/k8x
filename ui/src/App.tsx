@@ -84,6 +84,7 @@ import SettingsPanel from "./components/settings/SettingsPanel";
 import Breadcrumb from "./components/shell/Breadcrumb";
 import MainSplit from "./components/shell/MainSplit";
 import Sidebar from "./components/shell/Sidebar";
+import HelmPanel from "./components/helm/HelmPanel";
 import TabStrip from "./components/shell/TabStrip";
 import DockHeader from "./components/shell/DockHeader";
 import DockRail from "./components/shell/DockRail";
@@ -1160,6 +1161,8 @@ export default function App() {
   const [endedForwards, setEndedForwards] = useState<EndedForward[]>([]);
   /** The badge's forwards list panel (counters poll ≤ 1/s only while open). */
   const [forwardsOpen, setForwardsOpen] = useState(false);
+  /** CS-33 (33-3a): the Helm releases view covers the main zone while open. */
+  const [helmOpen, setHelmOpen] = useState(false);
   /** Statusbar anchor for the list; badge ref so Esc returns focus to it. */
   const footerRef = useRef<HTMLElement | null>(null);
   const badgeRef = useRef<HTMLButtonElement | null>(null);
@@ -4277,6 +4280,26 @@ export default function App() {
     // ALREADY-open tab also re-opens sorted (ResourceTable seeds its local
     // extra sort at mount only). Same open pre-check as view.showWorkloads
     // (D-S3): success ONLY when the tab really opened.
+    // CS-33 (33-3a): the three Helm commands (user-only, no args — the
+    // registry refuses agents and any argument first). Rollback / uninstall
+    // need a chosen release, so they open the Helm releases view where the
+    // release is picked and the confirm dialog (context, plan, typed name)
+    // runs; they never act on their own.
+    "helm.releases.open": (): CommandOutcome => {
+      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setHelmOpen(true);
+      return { ok: true };
+    },
+    "helm.release.rollback": (): CommandOutcome => {
+      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setHelmOpen(true);
+      return { ok: true };
+    },
+    "helm.release.uninstall": (): CommandOutcome => {
+      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setHelmOpen(true);
+      return { ok: true };
+    },
     "view.topNodes": (): CommandOutcome => {
       const cluster = pinnedRef.current;
       if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
@@ -4544,6 +4567,7 @@ export default function App() {
     // (BUG-1: switching resource kind must not fall back to the default).
     // CS-26-6: choosing an item in the peeked left overlay closes it (F4).
     if (dockModeOf("left") === "auto") closeDockPeek("left");
+    setHelmOpen(false);
     const namespace = currentNamespace === "" ? ALL_NAMESPACES : currentNamespace;
     navOpenOptsRef.current = { newTab: opts?.newTab === true };
     try {
@@ -5755,6 +5779,12 @@ export default function App() {
                 onState={setNavState}
                 onOpen={onNavOpen}
                 headerActions={leftHeaderActions}
+                helm={{
+                  active: helmOpen,
+                  onOpen: () => {
+                    registry.dispatch({ id: "helm.releases.open", args: {}, source: "menu" }, whenContextOf(document.activeElement));
+                  },
+                }}
               />
             </div>
           </div>
@@ -5764,7 +5794,30 @@ export default function App() {
             is a ≈40 % strip under main; right a ≈380 px column (fixed sizes,
             resize = P2/CS-07). Hidden or empty side zones leave the DOM. */}
         <div className="relative flex min-w-0 flex-1 flex-col">
-          {renderZone("main", "flex min-h-0 flex-1 flex-col")}
+          {/* CS-33: the Helm view covers main while open; the zone stays mounted
+              (hidden) so tab state survives. */}
+          <div className={helmOpen && pinned !== null ? "hidden" : "contents"}>
+            {renderZone("main", "flex min-h-0 flex-1 flex-col")}
+          </div>
+          {helmOpen && pinned !== null && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
+                <button
+                  type="button"
+                  data-testid="helm-back"
+                  onClick={() => setHelmOpen(false)}
+                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg"
+                >
+                  ← Back to tabs
+                </button>
+              </div>
+              <HelmPanel
+                clusterId={pinned.id}
+                context={pinned.contextName}
+                namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? null : currentNamespace}
+              />
+            </div>
+          )}
           {bottomVisible && layoutRole !== "popout" && (
             <div
               data-testid="dock-bottom"

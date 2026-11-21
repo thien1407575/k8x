@@ -52,7 +52,16 @@ export type SidebarProps = {
   onOpen: (item: NavItem, opts?: { newTab?: boolean }) => void;
   /** CS-26-6: panel-header controls (the left DockHeader); header slot only. */
   headerActions?: ReactNode;
+  /**
+   * CS-33 (33-3a): optional "Helm" entry rendered after the resource groups
+   * (expanded sidebar only). `buildNavTree` stays frozen; absent prop =
+   * exactly the previous DOM. Click / Enter call `helm.onOpen()`.
+   */
+  helm?: { active: boolean; onOpen: () => void };
 };
+
+/** Roving-focus id of the CS-33 Helm row (not part of the nav tree). */
+const HELM_ID = "nav-helm";
 
 /** Find an item by id anywhere in the tree (items live in groups). */
 function itemOf(tree: readonly NavGroup[], id: string): NavItem | null {
@@ -65,12 +74,18 @@ function itemOf(tree: readonly NavGroup[], id: string): NavItem | null {
   return null;
 }
 
-export default function Sidebar({ tree, state, activeId, onState, onOpen, headerActions }: SidebarProps) {
+export default function Sidebar({ tree, state, activeId, onState, onOpen, headerActions, helm }: SidebarProps) {
   const rows = flattenNav(tree, state);
   /** Roving focus: the focused visible row, else the first row. */
   const [focusId, setFocusId] = useState<string | null>(null);
   const rowEls = useRef(new Map<string, HTMLLIElement>());
-  const tabbableId = rows.some((r) => r.id === focusId) ? focusId : (rows[0]?.id ?? null);
+  const showHelm = helm !== undefined && !state.collapsed;
+  const tabbableId =
+    showHelm && focusId === HELM_ID
+      ? HELM_ID
+      : rows.some((r) => r.id === focusId)
+        ? focusId
+        : (rows[0]?.id ?? (showHelm ? HELM_ID : null));
 
   const register = (id: string) => (el: HTMLLIElement | null): void => {
     if (el === null) rowEls.current.delete(id);
@@ -83,6 +98,13 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
   };
 
   const onRowKeyDown = (e: KeyboardEvent<HTMLLIElement>, row: NavRow): void => {
+    // CS-33: ArrowDown on the last visible row moves on to the Helm entry.
+    if (showHelm && e.key === "ArrowDown" && rows[rows.length - 1]?.id === row.id) {
+      e.preventDefault();
+      e.stopPropagation();
+      focusRow(HELM_ID);
+      return;
+    }
     const result = navKey(rows, row.id, e.key);
     if (result === null) return;
     e.preventDefault();
@@ -247,6 +269,41 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
           const row = rows.find((r) => r.kind === "group" && r.id === group.id);
           return row === undefined ? null : renderGroup(group, row);
         })}
+        {helm !== undefined && (
+          <li
+            ref={register(HELM_ID)}
+            role="treeitem"
+            aria-level={1}
+            aria-current={helm.active ? "page" : undefined}
+            data-testid="nav-helm"
+            tabIndex={tabbableId === HELM_ID ? 0 : -1}
+            title="Helm releases"
+            onClick={(e) => {
+              e.stopPropagation();
+              setFocusId(HELM_ID);
+              helm.onOpen();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                helm.onOpen();
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                e.stopPropagation();
+                const last = rows[rows.length - 1];
+                if (last !== undefined) focusRow(last.id);
+              }
+            }}
+            className={`flex h-6.5 cursor-pointer items-center gap-1.5 rounded pl-1.5 pr-1.5 text-sm font-semibold outline-none ${
+              helm.active
+                ? "border-l-2 border-accent bg-panel2 text-fg"
+                : "border-l-2 border-transparent text-fg hover:bg-panel"
+            }`}
+          >
+            <span className="truncate">Helm</span>
+          </li>
+        )}
       </ul>
     </nav>
   );

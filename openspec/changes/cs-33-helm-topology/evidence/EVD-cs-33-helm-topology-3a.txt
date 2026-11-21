@@ -1,0 +1,21 @@
+EVD-cs-33-helm-topology-3a — slice 33-3a (Helm releases UI), implementer run 2026-11-21
+Manual GUI evidence (screenshots) deferred to the first demo (DECISIONS #32).
+
+1) vitest (pnpm -C ui exec vitest run, whole suite)
+   33-3a READ-ONLY files: ALL GREEN
+     lib/helm/{helm,mask}.test.ts, useReleases.test.tsx, useReleaseDetail.test.tsx
+     components/helm/{ReleasesTable,ValuesView,ManifestDocs,HistoryTable,RollbackDialog,ReleaseInspector,HelmPanel}.test.tsx
+     lib/commands/helm.test.ts, components/shell/Sidebar.helm.test.tsx
+   Remaining failures (NOT 33-3a):
+     - 33-3b READ-ONLY: InspectorView.topology.test.tsx (3), ObjectInspector.topology.test.tsx (3)
+       + load errors of the not-yet-implemented topology / 33-3c files (expected by the scoped DoD)
+     - 4 PRE-EXISTING catalog tests broken by the spec-mandated helm descriptors (agentAllowed:false,
+       rollback/uninstall mutating) that sit at COMMANDS[0..2]; they pin the exact list of
+       agent-forbidden / mutating commands and need a planner edit (OQ-25-6 precedent):
+       registry.goto.test.ts "adds no command and keeps switchContext the only agent-forbidden one",
+       registry.test.ts "the only mutating commands are ..." and "only switchContext and toggleTerminal are closed to agents",
+       registry (agent) "mutating commands are refused for the agent source".
+2) tsc --noEmit: errors ONLY in 33-3b / 33-3c READ-ONLY files (missing modules / props).
+3) eslint on all touched files: clean.
+4) BASE_REF=5509220 just guard: zone-guard changed=1 zoneA=0 zoneB=0 (pre-commit); test-integrity: OK.
+5) Not run (lane UI): cargo / just check / just gen-types / just it.

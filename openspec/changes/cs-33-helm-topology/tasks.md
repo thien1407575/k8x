@@ -79,8 +79,8 @@ Allowed files:
 - `ui/src/App.tsx` (mount `HelmPanel`, wire Sidebar `helm`, command handlers).
 - `ui/src/lib/mock-data.ts` (append-only `HELM_*` block).
 Tasks:
-- [ ] Implement until the 33-3a READ-ONLY tests are green; states per `ui-ux.md` section 4; detail reads are SERIALIZED (read cap 2 per window): history, then values, then manifest on demand; `unavailable{busy}` renders the busy state with Retry after `BUSY_RETRY_MS`=500 (NIT-9).
-- [ ] The UI pretty-prints values from compact JSON (NIT-7); keys and values are rendered as text only; no Redacted toggle (A2); rollback dialog shows the plan summary (A3); uninstall needs the exact typed release name (A8).
+- [x] Implement until the 33-3a READ-ONLY tests are green; states per `ui-ux.md` section 4; detail reads are SERIALIZED (read cap 2 per window): history, then values, then manifest on demand; `unavailable{busy}` renders the busy state with Retry after `BUSY_RETRY_MS`=500 (NIT-9).
+- [x] The UI pretty-prints values from compact JSON (NIT-7); keys and values are rendered as text only; no Redacted toggle (A2); rollback dialog shows the plan summary (A3); uninstall needs the exact typed release name (A8).
 - [x] (Opus, before 33-3a; NOT in the worker scope) NIT-7 doc: update the `HelmValuesResult` doc comment (compact JSON, at `crates/k8x-app/src/helm.rs:96`) in `crates/k8x-app/src/helm.rs` + `just gen-types` (the `bindings.ts` diff must be comment-only).
 
 #### 33-3b — Topology
