@@ -92,7 +92,7 @@ Allowed files:
 - `ui/src/App.tsx` (pass `topology` props, command handler).
 - `ui/src/lib/mock-data.ts` (append-only `TOPO_*` block).
 Tasks:
-- [ ] Implement until the 33-3b READ-ONLY tests are green; SVG only, `<title>`/aria-label per node, text only (no HTML injection), tokens only; zero API calls before the Topology tab is selected.
+- [x] Implement until the 33-3b READ-ONLY tests are green; SVG only, `<title>`/aria-label per node, text only (no HTML injection), tokens only; zero API calls before the Topology tab is selected.
 
 #### 33-3c — Apply documents
 Allowed files:
