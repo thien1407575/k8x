@@ -37,9 +37,9 @@ use k8s_openapi::jiff::Timestamp;
 use k8x_core::K8xError;
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::prometheus::{
-    HistoryMetric, HistoryRequest, HistorySelector, HistoryState, HistoryWindow, MAX_PROM_BODY_BYTES, PromHistory,
-    PromTarget, PromUnavailableReason, RangeParams, classify_prom_error, fetch_history, parse_query_range,
-    parse_target, prom_hint,
+    HistoryMetric, HistoryRequest, HistorySelector, HistoryState, HistoryWindow, MAX_PROM_BODY_BYTES,
+    PromHistory, PromTarget, PromUnavailableReason, RangeParams, classify_prom_error, fetch_history,
+    parse_query_range, parse_target, prom_hint,
 };
 use serde_json::{Value, json};
 
@@ -289,7 +289,10 @@ fn ipc_message(r: Result<PromHistory, K8xError>) -> String {
 
 #[tokio::test]
 async fn fetch_history_sends_exactly_one_get_to_the_fixed_query_range_path() {
-    let fake = fake_api(vec![(PROXY_PATH, json_reply("200 OK", &matrix_body(&happy_points())))]);
+    let fake = fake_api(vec![(
+        PROXY_PATH,
+        json_reply("200 OK", &matrix_body(&happy_points())),
+    )]);
     let h = call(fake.port, CALL_TIMEOUT).await.expect("ok");
     assert_eq!(h.state, HistoryState::Available);
     assert!(!h.truncated);
@@ -298,7 +301,11 @@ async fn fetch_history_sends_exactly_one_get_to_the_fixed_query_range_path() {
     let vals: Vec<Option<f64>> = h.series[0].points.iter().map(|p| p.v).collect();
     assert_eq!(vals, vec![Some(0.25), Some(0.5), Some(1.0)]);
     assert_eq!(h.rate_window.as_deref(), Some("5m"));
-    assert!(h.promql.contains("container_cpu_usage_seconds_total"), "{}", h.promql);
+    assert!(
+        h.promql.contains("container_cpu_usage_seconds_total"),
+        "{}",
+        h.promql
+    );
     assert!(h.promql.contains(r#"namespace="shop""#), "{}", h.promql);
     assert!(h.promql.contains(r#"pod="web-0""#), "{}", h.promql);
     // Range computed in Rust: 1 h window, 15 s step, end floored, never ahead.
@@ -327,7 +334,10 @@ async fn fetch_history_sends_exactly_one_get_to_the_fixed_query_range_path() {
     assert_eq!(params[1].1.parse::<i64>().expect("start"), h.start);
     assert_eq!(params[2].1.parse::<i64>().expect("end"), h.end);
     assert_eq!(params[3].1.parse::<u32>().expect("step"), h.step_secs);
-    assert!(!line.contains(MARKER), "no server text may shape the request: {line}");
+    assert!(
+        !line.contains(MARKER),
+        "no server text may shape the request: {line}"
+    );
 }
 
 #[tokio::test]
@@ -353,7 +363,11 @@ async fn fetch_history_http_errors_map_by_status_only() {
         ("404 Not Found", 404, PromUnavailableReason::ServiceNotFound),
         ("503 Service Unavailable", 503, PromUnavailableReason::NoEndpoints),
         ("400 Bad Request", 400, PromUnavailableReason::QueryRejected),
-        ("422 Unprocessable Entity", 422, PromUnavailableReason::QueryRejected),
+        (
+            "422 Unprocessable Entity",
+            422,
+            PromUnavailableReason::QueryRejected,
+        ),
         ("500 Internal Server Error", 500, PromUnavailableReason::Error),
     ] {
         let fake = fake_api(vec![(PROXY_PATH, json_reply(status, &hostile_status_body(code)))]);
@@ -371,7 +385,10 @@ async fn fetch_history_http_errors_map_by_status_only() {
 /// but must never reach any output — classification uses the raw status only.
 #[tokio::test]
 async fn hostile_4xx_status_fields_never_surface() {
-    let fake = fake_api(vec![(PROXY_PATH, json_reply("403 Forbidden", &hostile_status_body(403)))]);
+    let fake = fake_api(vec![(
+        PROXY_PATH,
+        json_reply("403 Forbidden", &hostile_status_body(403)),
+    )]);
     let h = call(fake.port, CALL_TIMEOUT).await.expect("ok");
     assert_eq!(unavailable_reason(&h), Some(PromUnavailableReason::Forbidden));
     assert_no_marker(&h);
@@ -430,7 +447,10 @@ async fn fetch_history_garbage_body_is_invalid_response() {
         },
     )]);
     let h = call(fake.port, CALL_TIMEOUT).await.expect("ok");
-    assert_eq!(unavailable_reason(&h), Some(PromUnavailableReason::InvalidResponse));
+    assert_eq!(
+        unavailable_reason(&h),
+        Some(PromUnavailableReason::InvalidResponse)
+    );
     assert_no_marker(&h);
 }
 
@@ -442,7 +462,10 @@ async fn fetch_history_prometheus_error_document_is_invalid_response() {
     });
     let fake = fake_api(vec![(PROXY_PATH, json_reply("200 OK", &body))]);
     let h = call(fake.port, CALL_TIMEOUT).await.expect("ok");
-    assert_eq!(unavailable_reason(&h), Some(PromUnavailableReason::InvalidResponse));
+    assert_eq!(
+        unavailable_reason(&h),
+        Some(PromUnavailableReason::InvalidResponse)
+    );
     assert_no_marker(&h);
 }
 
@@ -486,7 +509,10 @@ async fn invalid_selector_sends_zero_requests() {
         ),
     ];
     for (selector, field) in cases {
-        let fake = fake_api(vec![(PROXY_PATH, json_reply("200 OK", &matrix_body(&happy_points())))]);
+        let fake = fake_api(vec![(
+            PROXY_PATH,
+            json_reply("200 OK", &matrix_body(&happy_points())),
+        )]);
         let req = HistoryRequest {
             selector,
             ..request()
@@ -541,7 +567,10 @@ async fn hostile_target_fields_send_zero_requests() {
         },
     ];
     for t in hostile {
-        let fake = fake_api(vec![(PROXY_PATH, json_reply("200 OK", &matrix_body(&happy_points())))]);
+        let fake = fake_api(vec![(
+            PROXY_PATH,
+            json_reply("200 OK", &matrix_body(&happy_points())),
+        )]);
         let err = call_with(fake.port, &t, &request(), CALL_TIMEOUT)
             .await
             .expect_err("hostile target fields must be Err");
@@ -566,17 +595,22 @@ fn parse_query_range_drops_duplicate_and_out_of_order_timestamps() {
     let body = matrix_body(&[
         (json!(1000), "1"),
         (json!(1015), "2"),
-        (json!(1015), "3"),      // duplicate second
-        (json!(1005), "4"),      // out of order
+        (json!(1015), "3"), // duplicate second
+        (json!(1005), "4"), // out of order
         (json!(1030), "5"),
-        (json!(1015.5), "6"),    // floors onto the duplicate second
+        (json!(1015.5), "6"), // floors onto the duplicate second
         (json!(1045), "7"),
     ]);
     let d = parse_query_range(&body.to_string().into_bytes(), &range).expect("ok");
     let kept: Vec<(i64, Option<f64>)> = d.series[0].points.iter().map(|p| (p.t, p.v)).collect();
     assert_eq!(
         kept,
-        vec![(1000, Some(1.0)), (1015, Some(2.0)), (1030, Some(5.0)), (1045, Some(7.0))],
+        vec![
+            (1000, Some(1.0)),
+            (1015, Some(2.0)),
+            (1030, Some(5.0)),
+            (1045, Some(7.0))
+        ],
         "only strictly increasing timestamps survive, first value wins"
     );
 }
@@ -587,8 +621,8 @@ async fn fetch_history_drops_duplicate_and_out_of_order_points() {
     let points = vec![
         (json!(now - 60), "0.25"),
         (json!(now - 45), "0.5"),
-        (json!(now - 45), "9"),   // duplicate second
-        (json!(now - 50), "9"),   // out of order
+        (json!(now - 45), "9"), // duplicate second
+        (json!(now - 50), "9"), // out of order
         (json!(now - 30), "1"),
     ];
     let fake = fake_api(vec![(PROXY_PATH, json_reply("200 OK", &matrix_body(&points)))]);
@@ -597,7 +631,11 @@ async fn fetch_history_drops_duplicate_and_out_of_order_points() {
     let kept: Vec<(i64, Option<f64>)> = h.series[0].points.iter().map(|p| (p.t, p.v)).collect();
     assert_eq!(
         kept,
-        vec![(now - 60, Some(0.25)), (now - 45, Some(0.5)), (now - 30, Some(1.0))],
+        vec![
+            (now - 60, Some(0.25)),
+            (now - 45, Some(0.5)),
+            (now - 30, Some(1.0))
+        ],
         "duplicates / out-of-order points never reach the chart"
     );
     assert_no_marker(&h);
