@@ -90,3 +90,12 @@ Contract notes (what the tests pin; implement to these, do not read more into th
 - 32-2: `just gen-types` clean (`bindings.ts` only via the generator), IA-32-2-a inventory green, both commands start with `resolve_cluster(`; `git diff` touches nothing under `crates/k8x-app/capabilities`, `permissions`, `tauri.conf.json`.
 - 32-3: every state of `ui-ux.md` §4 has a test; light + dark; no `localStorage`/`sessionStorage` use for the target (pinned by a test).
 - Evidence plan EVD-cs-32-1..3 recorded (capture deferred to the first demo, DECISIONS #32).
+
+## G1 answers (Opus, 2026-11-21)
+
+All recommended answers accepted: Q1 (scope = history + throttling only; Opus updates TASKS.md P2-2), Q2 (hand-drawn SVG, no uPlot),
+Q3 (service proxy only, no user-typed URL), Q4 (session-only target; `cs-32a` persistence only on maintainer request), Q5 (`k8x-kube::prometheus`),
+Q6 (no node history in cs-32), Q7 (own `HistorySource`), Q8 (IA-32-2-a committed by Opus on this branch before 32-2 starts),
+Q9 (`http` only), Q10 (step clamp as pinned), Q11 (current pods only, labelled), Q12 (no readiness probe), Q13 (`f64`, non-finite = gap),
+Q14 (UI decides throttling applicability from the CS-17 CPU limit), Q15 (both trailers).
+Added constraint: 32-3 edits `InspectorView.tsx` only; it MUST NOT run in parallel with a slice that edits `ui/src/App.tsx` (CS-H3 H3-2).
