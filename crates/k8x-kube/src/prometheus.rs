@@ -1164,3 +1164,60 @@ pub async fn fetch_history(
     };
     Ok(history_from(req, promql, &range, decoded))
 }
+
+// ---------------------------------------------------------------------------
+// Slice 32-2 — discovery of Prometheus Services (design §2 "Slice 32-2 adds").
+// ---------------------------------------------------------------------------
+
+/// A Service that may serve the Prometheus query API (the user picks one).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PromCandidate {
+    pub target: PromTarget,
+}
+
+/// `available` or `unavailable { reason, hint }` (static hint, never server text).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum PromDiscoveryState {
+    Available,
+    #[serde(rename_all = "camelCase")]
+    Unavailable {
+        reason: PromUnavailableReason,
+        hint: String,
+    },
+}
+
+/// Result of [`discover_prometheus`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PromDiscovery {
+    pub state: PromDiscoveryState,
+    pub candidates: Vec<PromCandidate>,
+    pub truncated: bool,
+}
+
+/// Typed decode of one `Service` list page (pure).
+///
+/// # Errors
+/// [`PromUnavailableReason::InvalidResponse`] for an undecodable document.
+pub fn parse_service_candidates(_body: &[u8]) -> Result<(Vec<PromCandidate>, bool), PromUnavailableReason> {
+    // PLACEHOLDER (red)
+    Err(PromUnavailableReason::InvalidResponse)
+}
+
+/// Discover Prometheus Services by label (≤ 3 GETs).
+///
+/// # Errors
+/// Never for a server failure (that is `Ok(Unavailable)`).
+pub async fn discover_prometheus(
+    _conn: &ClusterConnection,
+    _timeout: Duration,
+) -> Result<PromDiscovery, K8xError> {
+    // PLACEHOLDER (red)
+    Ok(PromDiscovery {
+        state: PromDiscoveryState::Available,
+        candidates: Vec::new(),
+        truncated: false,
+    })
+}
