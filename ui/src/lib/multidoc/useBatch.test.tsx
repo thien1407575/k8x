@@ -83,7 +83,10 @@ describe("useBatch - dry-run", () => {
     const { result } = setup(api);
     act(() => result.current.dryRun());
     await waitFor(() => expect(result.current.state.phase).toBe("error"));
-    if (result.current.state.phase === "error") expect(result.current.state.message).toContain("text too large");
+    if (result.current.state.phase === "error") {
+      expect(result.current.state.message).toBe("Request failed.");
+      expect(result.current.state.message).not.toContain("text too large");
+    }
   });
 });
 

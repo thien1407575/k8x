@@ -111,7 +111,8 @@ describe("ApplyDocuments - dry-run states", () => {
     api.dryRun.mockRejectedValueOnce({ kind: "invalidArgument", message: "text too large" });
     mount(api);
     fireEvent.click(screen.getByTestId("apply-docs-dryrun"));
-    expect((await screen.findByTestId("apply-docs-error")).textContent).toContain("text too large");
+    expect((await screen.findByTestId("apply-docs-error")).textContent).toContain("Request failed.");
+    expect(screen.getByTestId("apply-docs-error").textContent).not.toContain("text too large");
     expect(applyBtn().disabled).toBe(true);
   });
 
@@ -156,7 +157,8 @@ describe("ApplyDocuments - apply", () => {
     fireEvent.click(screen.getByTestId("apply-docs-dryrun"));
     await screen.findByTestId("doc-list");
     fireEvent.click(applyBtn());
-    expect((await screen.findByTestId("apply-docs-error")).textContent).toContain("confirmation expired");
+    expect((await screen.findByTestId("apply-docs-error")).textContent).toContain("Request failed.");
+    expect(screen.getByTestId("apply-docs-error").textContent).not.toContain("confirmation expired");
     expect(applyBtn().disabled).toBe(true);
     fireEvent.click(applyBtn());
     expect(api.apply).toHaveBeenCalledTimes(1);
