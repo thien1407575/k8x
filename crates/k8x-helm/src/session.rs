@@ -12,7 +12,8 @@ use serde::Serialize;
 
 use crate::mask::{ImpactSummary, summarize_manifest};
 use crate::{
-    HelmOp, MAX_CONCURRENT, ReleaseRef, RevisionRow, TICKET_TTL, TICKETS_CAP, TICKETS_PER_WINDOW_CAP,
+    HelmOp, MAX_CONCURRENT, MAX_CONCURRENT_READS, MAX_READS_PER_WINDOW, ReleaseRef, RevisionRow, TICKET_TTL,
+    TICKETS_CAP, TICKETS_PER_WINDOW_CAP,
 };
 
 /// Prefix of every helm confirm id.
@@ -153,6 +154,70 @@ impl std::fmt::Debug for SlotGuard {
 }
 
 impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        self.slots.release(&self.window_label);
+    }
+}
+
+/// App-wide helm READ slots (G2-33-2b MED-1): ≤ [`crate::MAX_CONCURRENT_READS`]
+/// total, ≤ [`crate::MAX_READS_PER_WINDOW`] per window. Independent of
+/// [`HelmSlots`] (mutations): a read never takes or blocks a mutation slot.
+/// Full ⇒ `None` immediately (no queueing).
+#[derive(Debug, Default)]
+pub struct HelmReadSlots {
+    held: SlotTable,
+}
+
+impl HelmReadSlots {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Take a read slot for `window_label`; `None` when busy. The guard owns
+    /// the `Arc` (it moves into `spawn_blocking`) and frees the slot on drop
+    /// (success, error, timeout, cancel or panic unwind alike).
+    #[must_use]
+    pub fn try_acquire(self: &Arc<Self>, window_label: &str) -> Option<ReadSlotGuard> {
+        let mut held = lock(&self.held.0);
+        let mine = held.iter().filter(|w| *w == window_label).count();
+        if held.len() >= MAX_CONCURRENT_READS || mine >= MAX_READS_PER_WINDOW {
+            return None;
+        }
+        held.push(window_label.to_owned());
+        Some(ReadSlotGuard {
+            slots: Arc::clone(self),
+            window_label: window_label.to_owned(),
+        })
+    }
+
+    /// Read slots currently held (all windows).
+    #[must_use]
+    pub fn held(&self) -> usize {
+        lock(&self.held.0).len()
+    }
+
+    fn release(&self, window_label: &str) {
+        let mut held = lock(&self.held.0);
+        if let Some(pos) = held.iter().position(|w| w == window_label) {
+            held.remove(pos);
+        }
+    }
+}
+
+/// Frees its read slot on drop.
+pub struct ReadSlotGuard {
+    slots: Arc<HelmReadSlots>,
+    window_label: String,
+}
+
+impl std::fmt::Debug for ReadSlotGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadSlotGuard").finish_non_exhaustive()
+    }
+}
+
+impl Drop for ReadSlotGuard {
     fn drop(&mut self) {
         self.slots.release(&self.window_label);
     }

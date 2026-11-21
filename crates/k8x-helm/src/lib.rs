@@ -33,8 +33,8 @@ pub use mask::{
 };
 pub use runner::{HelmError, RawOutput, RunLimits, run_capped};
 pub use session::{
-    HelmAction, HelmCommand, HelmGateError, HelmLimits, HelmOwner, HelmPlan, HelmSession, HelmSlots,
-    SlotGuard,
+    HelmAction, HelmCommand, HelmGateError, HelmLimits, HelmOwner, HelmPlan, HelmReadSlots, HelmSession,
+    HelmSlots, ReadSlotGuard, SlotGuard,
 };
 
 /// Most bytes of helm stdout (over ⇒ kill + [`HelmError::TooLarge`]).
@@ -47,8 +47,13 @@ pub const MUTATE_TIMEOUT: Duration = Duration::from_secs(120);
 pub const MAX_RELEASES: usize = 500;
 /// `helm history --max`.
 pub const MAX_HISTORY: usize = 256;
-/// Helm processes app-wide (≤ 1 per window).
+/// Helm MUTATION processes app-wide (≤ 1 per window).
 pub const MAX_CONCURRENT: usize = 2;
+/// Helm READ processes app-wide (G2-33-2b MED-1; separate from the mutation
+/// slots so a read never blocks an approved mutation).
+pub const MAX_CONCURRENT_READS: usize = 4;
+/// Helm READ processes per window.
+pub const MAX_READS_PER_WINDOW: usize = 2;
 pub const TICKET_TTL: Duration = Duration::from_secs(120);
 pub const TICKETS_PER_WINDOW_CAP: usize = 4;
 pub const TICKETS_CAP: usize = 16;
