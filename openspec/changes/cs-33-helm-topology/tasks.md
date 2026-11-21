@@ -199,12 +199,15 @@ Planner notes for implementers (read before touching a failing test):
 - 33-1: `cargo test -p k8x-kube --test multidoc --test topology --test topology_net` green; guards still green; the net test proves bounded requests, namespaced paths, 403 → `unavailable`, marker absent from all output.
 - 33-2a: `cargo test -p k8x-kube --test multidoc_batch --test topology_perf` green and the three pre-existing suites (`multidoc` 33, `topology` 19, `topology_net` 14) still green; `multidoc_net` proves no confirm id without an all-Ready/Deferred batch; `topology_root_net` proves N1; `just gen-types` clean (`bindings.ts` only via the generator); IA-33-2-a (3 names) green; every new command starts with `resolve_cluster(`; `git diff` touches nothing under `crates/k8x-app/capabilities`, `permissions`, `tauri.conf.json`, `crates/k8x-app/Cargo.toml`, and nothing in `crates/k8x-helm`.
 - 33-2b: `cargo test -p k8x-helm` green (101 tests); `just gen-types` clean; IA-33-2-a (6 names) green; every new command starts with `resolve_cluster(`; `git diff` touches nothing under `crates/k8x-app/capabilities`, `permissions`, `tauri.conf.json` and nothing in `crates/k8x-app/Cargo.toml` except cs-33a's one line (merged separately); argv/env/runner tests prove no shell, closed template, scrubbed env, cap + timeout + kill, stderr never surfaced; masking tests prove no raw value and no Secret payload; no file name contains `redact` (A10).
-- 33-3a/b/c (each): its READ-ONLY tests green + the full existing suite still green; `just ui-check` + `just guard`; 33-3a additionally `just gen-types` clean with a comment-only `bindings.ts` diff; every state of `ui-ux.md` §4 has a test; light + dark; no Storage use; all commands `agentAllowed: false`; no new package.
+- 33-3a/b/c: all three red sets are committed together, so a lower sub-slice cannot reach a fully green `just ui-check`; scope the DoD by exact path:
+  - 33-3a: its own READ-ONLY files green; the only remaining vitest load failures, tsc errors and (none expected) eslint errors are in the 33-3b and 33-3c READ-ONLY files listed above; all pre-existing tests still green; `just gen-types` clean with a comment-only `bindings.ts` diff.
+  - 33-3b: 33-3a + 33-3b files green; remaining failures only in the 33-3c READ-ONLY files.
+  - 33-3c: the whole suite, `just ui-check` and `just guard` fully green.
+  - Every sub-slice: every state of `ui-ux.md` section 4 in its scope has a test; light + dark; no Storage use; all commands `agentAllowed: false`; no new package. The implementer must NOT add stub modules or edit READ-ONLY files to silence the other sub-slices' errors.
 - Evidence plan EVD-cs-33-* recorded (capture deferred to the first demo, DECISIONS #32).
 
 ## Planner notes
 
-- This pass wrote no UI code or UI tests, so nothing in this change is "not run" yet.
 
 ## Red status — planner pass (slice 33-3)
 
@@ -240,7 +243,7 @@ Run: `cd ui && npx vitest run` (interactive). Files that import a module that do
 | 33-3b | `components/inspector/ObjectInspector.topology.test.tsx` | 3 red / 4 |
 | 33-3b | `components/inspector/InspectorView.topology.test.tsx` | 3 red / 4 |
 
-Full run: 27 files fail (all the files above), 284 pass; 9 tests fail at runtime (the 3 + 3 + 3 above), 2730 pass. Every existing test still passes. `npx tsc --noEmit` reports 54 errors, ALL inside the new red test files (missing modules, missing optional props): expected until implemented, so `just ui-check` fails (expected) until the implementer lands the modules.
+Full run: 27 files fail (all the files above), 284 pass; 9 tests fail at runtime (the 3 + 3 + 3 above), 2730 pass (counts taken before the lint-only edit of `ObjectInspector.topology.test.tsx`, which does not change them). Every existing test still passes. `npx tsc --noEmit` reports 47 errors, ALL inside the new red test files (missing modules, or props/exports not added yet: TS2307/TS2305/TS2339/TS2322/...): expected until implemented, so `just ui-check` fails (expected) until 33-3c lands. `npx eslint` on the 27 test files + 3 `fixtures.ts`: 0 errors (checked after fixing unused vars); import-resolution lint errors, if the config has any, are expected only for not-yet-existing modules.
 
 ## Planner notes (slice 33-3)
 
