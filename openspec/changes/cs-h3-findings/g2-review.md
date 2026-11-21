@@ -34,3 +34,12 @@ Nits (carried to H3-A sweep or later, non-blocking):
   `Promise.resolve().then(() => layoutSave(wire))`.
 - NIT-2: comment the silent return when `connectAnd` is superseded during the flush await.
 - NIT-3: comment the intentional render-time `flushLayoutSaveRef.current = ...` latest-ref assignment.
+
+## G2-H3-A + whole-change merge gate — APPROVE (2026-11-21)
+- H3-A (Zone A): security-reviewer Fable 5.2 APPROVE-WITH-NITS on 0f11301 (`security-review-h3-a.md`); LOW-1..3 and
+  NIT-2/3 folded as test-only additions (43c1208, aca7f8b); no production change after review.
+- Whole change `efedf11..aca7f8b`: every slice has its own G2 (H3-1, H3-2, H3-A); `just check` GREEN at 0f11301
+  (1458/1458); k8x-config 111/111 after the test additions; `BASE_REF=efedf11 just guard` zone-guard OK (Zone A =
+  layout_store.rs + layout_store_h3.rs, Zone B = k8x-term integration + k8x-app layout), test-integrity: one finding
+  acked by Opus (standard `#![allow]` header of the new test file, see security-review-h3-a.md).
+- Carried (non-blocking, to a later UI touch of App.tsx): G2-H3-2 NIT-1..3; G2-H3-1 LOW-1/LOW-2 residuals.
