@@ -57,3 +57,24 @@ Carry items: **C5 SATISFIED** (static `target` message; wire_prometheus.rs:68-86
 - NIT-1 (-> 32-3, optional): mid-file `import type` in `ui/src/lib/api.ts` (~867); move to the top block.
 - NIT-2 (residual, accepted by design §2/§6): a manually typed target's Service type is not checked,
   so an ExternalName target is not rejected on the history path; grammar cannot express host/scheme.
+
+## G2-32-3 — APPROVE-WITH-NITS (security-reviewer Sonnet + Opus, 2026-11-21)
+
+Range dc18436..79948e2 (7f976d4 impl, 23e3f45 planner red-test fixes, 79948e2 evidence).
+Re-run in-session: `just ui-check` rc 0 (277 files), `BASE_REF=dc18436 just guard` OK (zoneA=0, zoneB=0, integrity OK).
+Carries: N1 SATISFIED (`key={i}` on series + legend, tested); N3 SATISFIED (empty series → empty `<g>`,
+finite scale); G2-32-2 LOW-1 SATISFIED (`DISCOVERY_FORBIDDEN_HINT`, manual entry stays visible).
+Checklist: no innerHTML/web storage; SVG via JSX attributes, finite numbers only; IPC/history errors collapse
+to static strings; target store session-only, grammar matches Rust `parse_target`; no polling, 15 s floor,
+epoch-guarded results, timers cleaned up; scope = 32-3 Allowed files + mock-data.ts (additive).
+Integrity-ack 23e3f45 CONFIRMED by Opus: rename `windowLabel`→`historyWindowLabel` (DECISIONS #34 guard),
+additive istio-proxy fixture, explicit timer flush keeps the same assertion, storage stubs assert a superset.
+
+Findings -> CS-H2 (non-blocking):
+- LOW-1: history banner renders `state.hint` from Rust; safe only while Rust hints stay static. Map reason→static
+  hint in the UI (or pin the Rust invariant with a test).
+- LOW-2: rapid window/metric toggles start overlapping requests (old result ignored, not cancelled); debounce chips.
+- NIT-1: `copyQuery` sets state after unmount; guard with a mounted ref.
+- NIT-2: UI does not cap series/points (Rust caps MAX_SERIES=8); optional `slice(0, 8)`.
+- NIT-3: `clock(t)` may print "Invalid Date" for out-of-range `t` (cosmetic).
+- Carried: G2-32-2 NIT-1 (`import type` mid-file in api.ts) still open.
