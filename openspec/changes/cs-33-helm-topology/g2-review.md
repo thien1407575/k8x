@@ -22,3 +22,13 @@ Findings (non-blocking, -> CS-H4 sweep; CS-H2 is already merged):
 - NIT-2 `manifest.rs` `get_fetch_error` made `pub(crate)` beyond the allowed extraction (behaviour unchanged; accepted).
 - NIT-3 EVD-cs-33-helm-topology-2a.txt note says stop_*_multidoc_tickets not wired; 68411d4 wired them (note stale).
 - NIT-4 `fail_reason` string matching; dry-run not cancelled on window close (bounded, revalidated); mid-file `import type` in api.ts.
+
+## G2-33-2b — APPROVE-WITH-NITS (security-reviewer on Fable 5.2, 2026-11-21)
+
+Round 1 (`ad3a092..1053ef7`): REQUEST-CHANGES — MED-1 reads never took a slot, so T4 (process cap) was not enforced.
+Fix round (`1053ef7..dddda74`: 46cbd13, e84846b, ce9dfb7, ab85cf9, dddda74; Opus): separate read gate 4 app-wide / 2 per window (immediate `unavailable{busy}`, RAII release, independent of mutation slots) + `window_is_bound` re-check after `helm_reads.begin`; LOW-1 compact masked values + `tooLarge` cap; LOW-2 non-absolute `KUBECONFIG` fails closed before spawn; NIT-3 non-size split errors ⇒ `invalidOutput`. Design §1.2/T4 + tasks.md amended.
+Round 2 verdict at dddda74: APPROVE-WITH-NITS. Gate covers every non-mutation spawn path (4 reads, 2 prepare reads, version probe); released on every exit path; no new leak surface. d2d296a (integrity-ack) does not weaken the assertion.
+Coordinator re-ran at dddda74: `just check` 1782/1782 (1 leaky, pre-existing k8x-kube auth_wait) rc=0; `BASE_REF=ad3a092 just guard` zoneA=0, test-integrity OK; `just ui-check` 284 files / 2725 tests rc=0.
+
+For 33-3 (UI): NIT-7 `HelmValuesResult` doc still says pretty-printed (now compact; fix Rust doc + regen); NIT-9 per-window read cap 2 — the release detail view must serialize helm reads per window or retry on `busy`, with a UI test for the busy state; NIT-5 render values keys as text only.
+-> CS-H4: LOW-3 Windows HOME vs USERPROFILE kubeconfig divergence (unverified, R1 class); LOW-4 ticket issued just after reload hook dropped tickets (per-window generation); NIT-1 runner Io after grace reports a finished mutation as Failed; NIT-2 helm path cached for process lifetime; NIT-4 no `CREATE_NO_WINDOW`; NIT-6 dead `!value.is_object()`; NIT-8 misleading hint for relative KUBECONFIG; NIT-10 teardown hook order (unbind before cancel); execute consumes the ticket before LOW-2 / helm-resolution failure (fail-closed UX).
