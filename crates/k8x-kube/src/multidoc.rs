@@ -20,11 +20,14 @@
 //! Slice 33-2 adds (implementer): the batch dry-run / apply session
 //! (`MultiDocSession`, one batch ticket) on top of these pure pieces.
 
+use std::collections::BTreeSet;
+
 use k8x_core::K8xError;
 use serde::Serialize;
 
 use crate::discovery::ClusterDiscovery;
-use crate::manifest::ResourceRef;
+use crate::manifest::{ResourceRef, parse_manifest_text};
+use crate::resources::validate_namespace;
 
 /// Maximum non-empty documents in one batch.
 pub const MAX_DOCS: usize = 50;
@@ -46,11 +49,11 @@ pub struct DocSlice {
 
 impl std::fmt::Debug for DocSlice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // PLACEHOLDER (red): must omit the text (print its byte length only).
+        // Never print the document text (it may hold secrets): length only.
         f.debug_struct("DocSlice")
             .field("index", &self.index)
             .field("start_line", &self.start_line)
-            .field("text", &self.text)
+            .field("text_bytes", &self.text.len())
             .finish()
     }
 }
@@ -143,9 +146,92 @@ pub const HELM_MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
 ///
 /// # Errors
 /// As [`split_documents`], against `limits`.
-pub fn split_documents_with(_text: &str, _limits: &SplitLimits) -> Result<Vec<DocSlice>, K8xError> {
-    // PLACEHOLDER (red)
-    Ok(Vec::new())
+pub fn split_documents_with(text: &str, limits: &SplitLimits) -> Result<Vec<DocSlice>, K8xError> {
+    // Whole-text cap FIRST: a huge input is never scanned.
+    if text.len() > limits.max_text_bytes {
+        return Err(K8xError::IpcValidation(format!(
+            "invalid `text`: larger than {} bytes",
+            limits.max_text_bytes
+        )));
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut docs: Vec<DocSlice> = Vec::new();
+    let mut cur = String::new();
+    let mut cur_start: u32 = 1;
+    let mut has_content = false;
+    // `str::lines` strips `\n` and `\r\n`, so slices carry `\n` only.
+    for (i, line) in text.lines().enumerate() {
+        let line_no = u32::try_from(i + 1).unwrap_or(u32::MAX);
+        if is_separator(line)? {
+            flush(&mut docs, &mut cur, cur_start, &mut has_content, limits)?;
+            cur_start = line_no.saturating_add(1);
+            continue;
+        }
+        if !has_content {
+            let t = line.trim();
+            has_content = !t.is_empty() && !t.starts_with('#');
+        }
+        cur.push_str(line);
+        cur.push('\n');
+    }
+    flush(&mut docs, &mut cur, cur_start, &mut has_content, limits)?;
+    Ok(docs)
+}
+
+/// Column-0 `---` / `...` marker; only whitespace or a `#` comment may follow.
+fn is_separator(line: &str) -> Result<bool, K8xError> {
+    let Some(rest) = line.strip_prefix("---").or_else(|| line.strip_prefix("...")) else {
+        return Ok(false);
+    };
+    if rest.is_empty() {
+        return Ok(true);
+    }
+    if !rest.starts_with([' ', '\t']) {
+        // `----`, `---x`: ordinary content.
+        return Ok(false);
+    }
+    let tail = rest.trim();
+    if tail.is_empty() || tail.starts_with('#') {
+        Ok(true)
+    } else {
+        // Never echo the line.
+        Err(K8xError::IpcValidation(
+            "invalid `text`: content after a document separator — put it on the next line".to_owned(),
+        ))
+    }
+}
+
+/// Close the current slice: empty / comment-only documents are skipped.
+fn flush(
+    docs: &mut Vec<DocSlice>,
+    cur: &mut String,
+    start_line: u32,
+    has_content: &mut bool,
+    limits: &SplitLimits,
+) -> Result<(), K8xError> {
+    let text = std::mem::take(cur);
+    let keep = std::mem::replace(has_content, false);
+    if !keep {
+        return Ok(());
+    }
+    if text.len() > limits.max_doc_bytes {
+        return Err(K8xError::IpcValidation(format!(
+            "invalid `text`: a document is larger than {} bytes",
+            limits.max_doc_bytes
+        )));
+    }
+    if docs.len() >= limits.max_docs {
+        return Err(K8xError::IpcValidation(format!(
+            "too many `documents`: at most {} per text",
+            limits.max_docs
+        )));
+    }
+    docs.push(DocSlice {
+        index: u32::try_from(docs.len() + 1).unwrap_or(u32::MAX),
+        start_line,
+        text,
+    });
+    Ok(())
 }
 
 /// Parse one slice with the frozen single-document parser and extract its
@@ -156,9 +242,67 @@ pub fn split_documents_with(_text: &str, _limits: &SplitLimits) -> Result<Vec<Do
 /// A [`DocInvalidReason`] token (precedence: `Parse`, then `Secret`, then
 /// `MissingApiVersion` / `MissingKind`, then name: `GenerateName` /
 /// `MissingName` / `InvalidName`, then `InvalidNamespace`).
-pub fn parse_document(_slice: &DocSlice) -> Result<(DocHeader, serde_json::Value), DocInvalidReason> {
-    // PLACEHOLDER (red)
-    Err(DocInvalidReason::Parse)
+pub fn parse_document(slice: &DocSlice) -> Result<(DocHeader, serde_json::Value), DocInvalidReason> {
+    let value = parse_manifest_text(&slice.text).map_err(|_| DocInvalidReason::Parse)?;
+    let text_of = |v: Option<&serde_json::Value>| v.and_then(serde_json::Value::as_str).map(str::to_owned);
+    let api_version = text_of(value.get("apiVersion")).filter(|s| !s.is_empty());
+    let kind = text_of(value.get("kind")).filter(|s| !s.is_empty());
+    if api_version.as_deref() == Some("v1") && kind.as_deref() == Some("Secret") {
+        return Err(DocInvalidReason::Secret);
+    }
+    let api_version = api_version.ok_or(DocInvalidReason::MissingApiVersion)?;
+    let kind = kind.ok_or(DocInvalidReason::MissingKind)?;
+    let meta = value.get("metadata").filter(|m| m.is_object());
+    let name = match meta.and_then(|m| m.get("name")).filter(|n| !n.is_null()) {
+        Some(serde_json::Value::String(s)) if !s.is_empty() => s.clone(),
+        Some(serde_json::Value::String(_)) => return Err(DocInvalidReason::MissingName),
+        Some(_) => return Err(DocInvalidReason::InvalidName),
+        None => {
+            let generated = meta
+                .and_then(|m| m.get("generateName"))
+                .is_some_and(|g| g.as_str().is_some_and(|s| !s.is_empty()));
+            return Err(if generated {
+                DocInvalidReason::GenerateName
+            } else {
+                DocInvalidReason::MissingName
+            });
+        }
+    };
+    if object_name_error(&name) {
+        return Err(DocInvalidReason::InvalidName);
+    }
+    let namespace = match meta.and_then(|m| m.get("namespace")).filter(|n| !n.is_null()) {
+        None => None,
+        Some(serde_json::Value::String(s)) if validate_namespace(s).is_ok() => Some(s.clone()),
+        Some(_) => return Err(DocInvalidReason::InvalidNamespace),
+    };
+    Ok((
+        DocHeader {
+            index: slice.index,
+            start_line: slice.start_line,
+            api_version,
+            kind,
+            name,
+            namespace,
+        },
+        value,
+    ))
+}
+
+/// `true` when `name` is not a valid object name (the `ResourceRef` rule).
+fn object_name_error(name: &str) -> bool {
+    probe_ref(None, name).validate().is_err()
+}
+
+/// A syntactically valid GVR around `name` (validation helper only).
+fn probe_ref(namespace: Option<&str>, name: &str) -> ResourceRef {
+    ResourceRef {
+        group: String::new(),
+        version: "v1".to_owned(),
+        resource: "probes".to_owned(),
+        namespace: namespace.map(str::to_owned),
+        name: name.to_owned(),
+    }
 }
 
 /// Map a header to the object it addresses. Pure, zero requests.
@@ -168,28 +312,86 @@ pub fn parse_document(_slice: &DocSlice) -> Result<(DocHeader, serde_json::Value
 /// `InvalidNamespace` (bad `default_namespace` for a namespaced kind),
 /// `Secret`, `InvalidName`.
 pub fn resolve_target(
-    _discovery: &ClusterDiscovery,
-    _header: &DocHeader,
-    _default_namespace: &str,
+    discovery: &ClusterDiscovery,
+    header: &DocHeader,
+    default_namespace: &str,
 ) -> Result<ResourceRef, DocInvalidReason> {
-    // PLACEHOLDER (red)
-    Err(DocInvalidReason::UnknownKind)
+    if header.api_version == "v1" && header.kind == "Secret" {
+        return Err(DocInvalidReason::Secret);
+    }
+    let (group, version) = match header.api_version.split('/').collect::<Vec<_>>().as_slice() {
+        [version] if !version.is_empty() => ("", *version),
+        [group, version] if !group.is_empty() && !version.is_empty() => (*group, *version),
+        _ => return Err(DocInvalidReason::UnknownKind),
+    };
+    let served = if group.is_empty() {
+        version.to_owned()
+    } else {
+        format!("{group}/{version}")
+    };
+    if discovery.stale_group_versions.contains(&served) {
+        return Err(DocInvalidReason::UnknownKind);
+    }
+    let info = discovery
+        .resources
+        .iter()
+        .find(|r| {
+            r.group == group && r.version == version && r.kind == header.kind && !r.resource.contains('/')
+        })
+        .ok_or(DocInvalidReason::UnknownKind)?;
+    let has = |verb: &str| info.verbs.iter().any(|v| v == verb);
+    if !(has("create") && has("patch")) {
+        return Err(DocInvalidReason::VerbNotAllowed);
+    }
+    let namespace = if info.namespaced {
+        let ns = header.namespace.as_deref().unwrap_or(default_namespace);
+        validate_namespace(ns).map_err(|_| DocInvalidReason::InvalidNamespace)?;
+        Some(ns.to_owned())
+    } else if header.namespace.is_some() {
+        return Err(DocInvalidReason::ClusterScopedHasNamespace);
+    } else {
+        None
+    };
+    let target = ResourceRef {
+        group: info.group.clone(),
+        version: info.version.clone(),
+        resource: info.resource.clone(),
+        namespace,
+        name: header.name.clone(),
+    };
+    target.validate().map_err(|_| DocInvalidReason::InvalidName)?;
+    Ok(target)
 }
 
 /// `true` when an EARLIER document (position < `position`) is the `v1` /
 /// `Namespace` the document at `position` lives in. Used to mark a dry-run
 /// that cannot succeed yet as deferred instead of invalid.
 #[must_use]
-pub fn namespace_created_earlier(_headers: &[DocHeader], _position: usize) -> bool {
-    // PLACEHOLDER (red)
-    false
+pub fn namespace_created_earlier(headers: &[DocHeader], position: usize) -> bool {
+    let Some(ns) = headers.get(position).and_then(|h| h.namespace.as_deref()) else {
+        return false;
+    };
+    headers[..position]
+        .iter()
+        .any(|h| h.api_version == "v1" && h.kind == "Namespace" && h.name == ns)
 }
 
 /// `index` values of every document whose identity (apiVersion, kind,
 /// namespace, name — case-sensitive; `None` namespace ≠ `Some`) repeats an
 /// earlier document. The first occurrence is never listed.
 #[must_use]
-pub fn duplicate_indices(_headers: &[DocHeader]) -> Vec<u32> {
-    // PLACEHOLDER (red)
-    Vec::new()
+pub fn duplicate_indices(headers: &[DocHeader]) -> Vec<u32> {
+    let mut seen: BTreeSet<(&str, &str, Option<&str>, &str)> = BTreeSet::new();
+    headers
+        .iter()
+        .filter(|h| {
+            !seen.insert((
+                h.api_version.as_str(),
+                h.kind.as_str(),
+                h.namespace.as_deref(),
+                h.name.as_str(),
+            ))
+        })
+        .map(|h| h.index)
+        .collect()
 }
