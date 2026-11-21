@@ -18,9 +18,12 @@
 //! `unavailable`, never an error of the whole call.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use k8x_core::K8xError;
 use serde::{Deserialize, Serialize};
+
+use crate::client::ClusterConnection;
 
 /// Hard cap on nodes in one graph (pods are dropped first).
 pub const MAX_TOPOLOGY_NODES: usize = 200;
@@ -169,6 +172,36 @@ pub struct Topology {
     pub truncated: bool,
     /// Number of dropped pods.
     pub omitted: u32,
+}
+
+/// Items requested per list (`limit=`); also the decode cap per kind.
+pub const MAX_TOPOLOGY_LIST_ITEMS: u32 = 500;
+/// Most bytes of one list response body (over ⇒ the kind is unavailable).
+pub const MAX_TOPOLOGY_LIST_BYTES: usize = 16 * 1024 * 1024;
+
+/// Result of [`topology_for`]: the graph plus the kinds that could not be listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TopologyResult {
+    pub topology: Topology,
+    /// Kinds whose list failed (403 / 404 / timeout / too large / incomplete
+    /// page); the graph was built from the rest. Sorted, no duplicates.
+    pub unavailable: Vec<TopoKind>,
+}
+
+/// Capped typed list GETs of one namespace → [`build_topology`].
+///
+/// # Errors
+/// `IpcValidation` for an invalid namespace or root (before any request); a
+/// `K8s` error when the root's own kind cannot be listed.
+pub async fn topology_for(
+    _conn: &ClusterConnection,
+    _namespace: &str,
+    _root: &TopologyRoot,
+    _timeout: Duration,
+) -> Result<TopologyResult, K8xError> {
+    // PLACEHOLDER (red)
+    Err(K8xError::IpcValidation("`root` not implemented".to_owned()))
 }
 
 /// Build the connected subgraph around `root` (rules: design.md §4).
