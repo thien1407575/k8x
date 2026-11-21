@@ -43,6 +43,9 @@ describe("catalog (frozen shape)", () => {
   // mutating, appended last.
   it("the only mutating commands are resource.shell, resource.portForward, resource.editYaml and the CS-12 mutations (CS-10b/CS-11/CS-09/CS-12 planner edits)", () => {
     expect(COMMANDS.filter((c) => c.mutating).map((c) => c.id)).toEqual([
+      // evolved by cs-33 (33-3a, insert-only integrity-ack): helm rollback / uninstall mutate the cluster (prepended)
+      "helm.release.rollback",
+      "helm.release.uninstall",
       "resource.shell",
       "resource.portForward",
       "resource.portForwardService", // evolved by cs-25-2 (planner edit, OQ-25-6): Service port-forward is mutating
@@ -191,6 +194,10 @@ describe("catalog (frozen shape)", () => {
 
   it("only switchContext and toggleTerminal are closed to agents (DECISIONS #34; CS-10a planner edit)", () => {
     expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual([
+      // evolved by cs-33 (33-3a, insert-only integrity-ack): helm commands are prepended at COMMANDS[0..2] and stay user-only (design §Registry)
+      "helm.releases.open",
+      "helm.release.rollback",
+      "helm.release.uninstall",
       "workbench.switchContext",
       "workbench.toggleTerminal",
       "view.topNodes", // evolved by cs-29 (29-5, IA-29-b insert-only ack): top views stay user-only until CS-20
@@ -402,7 +409,10 @@ describe("registry", () => {
   });
 
   it("mutating commands are refused for the agent source (approval comes with CS-20)", () => {
-    const mutating: CommandDescriptor = { ...COMMANDS[5], mutating: true };
+    // evolved by cs-33 (33-3a, integrity-ack): look up by id — prepended catalog entries shift indexes
+    const base = COMMANDS.find((c) => c.id === "workbench.navigateBack");
+    if (base === undefined) throw new Error("workbench.navigateBack");
+    const mutating: CommandDescriptor = { ...base, mutating: true };
     const reg = createCommandRegistry({ catalog: [mutating] });
     const handler = vi.fn(() => ({ ok: true as const }));
     reg.setHandlers({ [mutating.id]: handler });
