@@ -21,6 +21,7 @@
 //! (`MultiDocSession`, one batch ticket) on top of these pure pieces.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use k8x_core::K8xError;
 use serde::Serialize;
@@ -394,4 +395,167 @@ pub fn duplicate_indices(headers: &[DocHeader]) -> Vec<u32> {
         })
         .map(|h| h.index)
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Slice 33-2a: batch gate + batch tickets. **Frozen stubs (red)** — pure (no
+// request, no `ClusterConnection`): `MultiDocSession::dry_run` / `apply`
+// (implementer) call these; `tests/multidoc_batch.rs` pins them. Design §3 +
+// design-review A8.
+// ---------------------------------------------------------------------------
+
+/// Batch ticket lifetime (design §3).
+pub const BATCH_TICKET_TTL: Duration = Duration::from_secs(10 * 60);
+/// Batch tickets kept per window (oldest evicted, `MutationSession` policy).
+pub const BATCH_TICKETS_PER_WINDOW_CAP: usize = 2;
+/// Batch tickets kept process-wide (oldest evicted).
+pub const BATCH_TICKETS_CAP: usize = 8;
+/// Ticket ids are `b-<n>`, ≤ 64 chars.
+pub const BATCH_TICKET_ID_PREFIX: &str = "b-";
+/// Most retained bytes (serialized bodies) of one batch ticket.
+pub const MAX_BATCH_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+/// Per-document dry-run outcome (wire: camelCase, internally tagged `state`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum DocDryRun {
+    /// The server accepted the dry-run; `created` = the object does not exist yet.
+    Ready {
+        changed: bool,
+        created: bool,
+    },
+    Invalid {
+        reason: DocInvalidReason,
+    },
+    Conflict {
+        conflicts: u32,
+    },
+    Refused {
+        reason: DocInvalidReason,
+    },
+    /// The document's namespace is created by an earlier document of the same
+    /// text (`namespace_created_earlier`): a dry-run cannot see it yet.
+    Deferred,
+}
+
+/// design-review A8: Apply is possible only when the batch is non-empty and
+/// EVERY document is `Ready` or `Deferred` (no `Invalid` / `Conflict` /
+/// `Refused`).
+#[must_use]
+pub fn batch_gate(_outcomes: &[DocDryRun]) -> bool {
+    // STUB (red).
+    false
+}
+
+/// Ticket limits (`Default` = the constants).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BatchLimits {
+    pub ttl: Duration,
+    pub per_window: usize,
+    pub total: usize,
+}
+
+impl Default for BatchLimits {
+    fn default() -> Self {
+        Self {
+            ttl: BATCH_TICKET_TTL,
+            per_window: BATCH_TICKETS_PER_WINDOW_CAP,
+            total: BATCH_TICKETS_CAP,
+        }
+    }
+}
+
+/// What [`BatchTickets::take`] returns. Manual `Debug`: counts only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BatchTicket {
+    pub cluster_id: String,
+    pub force: bool,
+    /// The exact ordered SSA bodies that were dry-run.
+    pub bodies: Vec<serde_json::Value>,
+}
+
+impl std::fmt::Debug for BatchTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BatchTicket")
+            .field("cluster_id", &self.cluster_id)
+            .field("force", &self.force)
+            .field("documents", &self.bodies.len())
+            .finish()
+    }
+}
+
+/// Single-use batch tickets bound to window label, cluster id and an opaque
+/// connection identity (`conn_id`: the glue derives it from the
+/// `Arc<ClusterConnection>`; a reconnect changes it).
+#[derive(Debug, Default)]
+pub struct BatchTickets {}
+
+impl BatchTickets {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {}
+    }
+
+    #[must_use]
+    pub fn with_limits(_limits: BatchLimits) -> Self {
+        Self {}
+    }
+
+    /// Store a ticket and return its id (`b-<n>`).
+    ///
+    /// # Errors
+    /// `IpcValidation` when: `outcomes` is empty or fails [`batch_gate`];
+    /// `bodies.len() != outcomes.len()`; more than [`MAX_DOCS`] documents
+    /// (text names `documents`); serialized bodies over
+    /// [`MAX_BATCH_BODY_BYTES`] (text names `text`). Nothing is stored on error.
+    pub fn issue(
+        &self,
+        _window_label: &str,
+        _cluster_id: &str,
+        _conn_id: u64,
+        _bodies: Vec<serde_json::Value>,
+        _force: bool,
+        _outcomes: &[DocDryRun],
+    ) -> Result<String, K8xError> {
+        // STUB (red).
+        Err(K8xError::IpcValidation("batch ticket stub".to_owned()))
+    }
+
+    /// Consume the ticket (single use). A foreign window / cluster / connection
+    /// or an unknown / expired id is an error that does NOT consume it.
+    ///
+    /// # Errors
+    /// `IpcValidation` (static text, never echoes the id).
+    pub fn take(
+        &self,
+        _window_label: &str,
+        _cluster_id: &str,
+        _conn_id: u64,
+        _confirm_id: &str,
+    ) -> Result<BatchTicket, K8xError> {
+        // STUB (red).
+        Err(K8xError::IpcValidation("batch ticket stub".to_owned()))
+    }
+
+    /// Drop every ticket of a window; returns how many.
+    pub fn close_window(&self, _window_label: &str) -> usize {
+        // STUB (red).
+        0
+    }
+
+    /// Drop every ticket of a cluster; returns how many.
+    pub fn close_cluster(&self, _cluster_id: &str) -> usize {
+        // STUB (red).
+        0
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        0
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
