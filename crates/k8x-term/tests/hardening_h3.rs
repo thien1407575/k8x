@@ -101,7 +101,7 @@ fn text_of<'a>(f: &'a Fix, name: &str) -> &'a str {
 }
 
 fn line_index(text: &str, pred: impl Fn(&str) -> bool) -> Option<usize> {
-    text.lines().position(|l| pred(l))
+    text.lines().position(pred)
 }
 
 fn is_source_line(line: &str, needle: &str) -> bool {
@@ -128,8 +128,12 @@ fn nonce_compare_is_not_a_short_circuit_slice_eq_source_lint() {
 fn pwsh_pointer_doubles_every_unicode_single_quote() {
     // PowerShell treats U+2018..U+201B like `'` inside a single-quoted string.
     for c in ['\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'] {
-        let f = try_fix_in(ShellKind::PowerShell, &[], None, &format!("k8x{c}base"))
-            .unwrap_or_else(|e| panic!("U+{:04X}: injection must build (or fail closed), got {e:?}", c as u32));
+        let f = try_fix_in(ShellKind::PowerShell, &[], None, &format!("k8x{c}base")).unwrap_or_else(|e| {
+            panic!(
+                "U+{:04X}: injection must build (or fail closed), got {e:?}",
+                c as u32
+            )
+        });
         let pointer = lossy(f.inj.args.last().expect("pointer argument"));
         assert_eq!(
             pointer.matches(c).count(),
@@ -185,7 +189,10 @@ fn bash_and_zsh_delete_the_nonce_file_before_chaining_the_users_rc() {
         let nonce_at = line_index(t, |l| l.contains(NONCE)).expect("nonce line");
         let rm_at = line_index(t, |l| l.contains("rm -f")).expect("self-delete line");
         let chain_at = line_index(t, |l| is_source_line(l, chain_needle)).expect("user rc chain line");
-        assert!(nonce_at < rm_at, "{kind:?}: the nonce must be read before the file is deleted");
+        assert!(
+            nonce_at < rm_at,
+            "{kind:?}: the nonce must be read before the file is deleted"
+        );
         assert!(
             rm_at < chain_at,
             "{kind:?}: the file must delete itself before the user's rc runs (rm line {rm_at}, chain line {chain_at})"
@@ -217,14 +224,20 @@ fn zsh_chains_the_users_zprofile_and_never_leaves_it_in_the_private_dir() {
         line_index(zp, |l| is_source_line(l, ".zprofile")).is_some(),
         "our .zprofile must source the user's .zprofile"
     );
-    assert!(zp.contains("rm -f"), "our .zprofile must delete itself like the other files");
+    assert!(
+        zp.contains("rm -f"),
+        "our .zprofile must delete itself like the other files"
+    );
     assert!(!zp.contains(NONCE), "only .zshrc carries the nonce");
     assert!(
         !zp.contains("unset ZDOTDIR") && !zp.lines().any(|l| l.trim_start().starts_with("ZDOTDIR=")),
         ".zprofile must leave ZDOTDIR pointing at the private dir (.zshrc restores it)"
     );
     // The main script is still .zshrc (the only file referenced as the nonce carrier).
-    assert_eq!(f.inj.script_path.file_name().map(lossy).as_deref(), Some(".zshrc"));
+    assert_eq!(
+        f.inj.script_path.file_name().map(lossy).as_deref(),
+        Some(".zshrc")
+    );
 
     // A custom user ZDOTDIR is read through the same carrier variable.
     let f = try_fix(ShellKind::Zsh, &[], Some("/home/u/zdot")).expect("zsh");
