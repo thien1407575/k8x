@@ -84,8 +84,10 @@ pub fn parse_history(stdout: &[u8]) -> Result<Vec<RevisionRow>, HelmUnavailableR
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)] #[serde(rename_all = "camelCase")]
 pub enum ValuesDetail { Structure, Redacted }   // default Structure; never "raw"
 /// Structure: every string/number leaf -> "<masked>" (bool / null kept; keys + shape kept).
-/// Redacted: leaf masked when ANY key on its path is_sensitive_key (k8x_core::redact, read-only use) or the
-/// string is a URL with userinfo (`scheme://user[:pw]@`); everything else visible.
+/// Redacted: leaf masked when ANY key on its path is_sensitive_key (k8x_core::redact, read-only use), or the
+/// string is a URL with userinfo (`scheme://user[:pw]@`), or it is the `value` / `stringValue` of an object whose
+/// sibling `name` / `key` string is_sensitive_key (the `env: [{name: DB_PASSWORD, value: …}]` shape);
+/// everything else visible.
 pub fn mask_values(v: &serde_json::Value, detail: ValuesDetail) -> serde_json::Value;
 /// Split (k8x_kube::multidoc::split_documents) → per document `normalize_for_display` (Secrets masked) → rejoin with `---`.
 /// A document that fails to parse is REPLACED by a placeholder comment (fail closed — never shown raw).
@@ -120,15 +122,17 @@ Tickets (`HelmSession`, same shape as `MutationSession`): `prepare_rollback(owne
 | T8 | Untrusted helm JSON (hostile chart strings) | Typed serde decode, caps, `sanitize_capped`, rendered as text only |
 | T9 | Env-scrub breaks exec-plugin auth | Explicit allowlist incl. cloud families (R2); unit-tested both directions |
 
+Checked while writing: `Kubeconfig::read()` in `ClusterConnection::connect` resolves `KUBECONFIG` (merge list) else `~/.kube/config` — the same resolution helm does — and `cluster_id` is the kubeconfig context name, so passing `KUBECONFIG` through (not rebuilding it) keeps helm and the window on the same files; no source-lint guard in `crates/k8x-core/tests` bans `std::process` / `Command::new` in production crates (`k8x-kube::auth` already spawns exec plugins), so no extra integrity-ack is expected for the runner.
+
 Residuals R1–R4 are listed for the maintainer (Q6) and for the `security-reviewer`, who may still raise them.
 
 ## 2. Multi-document YAML and Helm manifest share one splitter
 
-`k8x_kube::multidoc::split_documents` (§3). `mask_manifest` (§1.3) and the editor batch both use it, so there is one definition of "a document".
+`k8x_kube::multidoc::split_documents_with` (§3). `mask_manifest` (§1.3) uses it with `SplitLimits::HELM` (500 documents, 8 MiB — a real chart renders more than the editor's 50 / 2 MiB; a document over 1 MiB fails `parse_manifest_text` and becomes a placeholder instead of failing the whole view), the editor batch uses `split_documents` (= `SplitLimits::EDITOR`), so there is one definition of "a document" and two explicit cap sets.
 
 ## 3. Multi-document YAML — frozen (committed) interfaces in `crates/k8x-kube/src/multidoc.rs`
 
-Contract pinned by `tests/multidoc.rs` (28 tests): `split_documents` (column-0 `---` / `...` only — YAML's `c-forbidden` rule makes a column-0 line split exact, an indented `---` stays content; `--- # comment` ok, content after `---` rejected; CRLF → LF, BOM stripped; empty/comment-only documents skipped but positions kept; caps `MAX_BATCH_TEXT_BYTES` 2 MiB checked **first**, 1 MiB per document, `MAX_DOCS` 50), `parse_document` (frozen single-document `parse_manifest_text` + header + Secret refusal), `resolve_target` (discovery: exact group/version/kind, stale group ⇒ unknown, needs `create` + `patch`, namespace default, cluster-scoped must not carry a namespace), `namespace_created_earlier`, `duplicate_indices`.
+Contract pinned by `tests/multidoc.rs` (33 tests): `SplitLimits { max_docs, max_text_bytes, max_doc_bytes }` with `EDITOR` / `HELM` constants and `split_documents_with(text, &limits)` (`split_documents(text)` = `EDITOR`); `split_documents` (column-0 `---` / `...` only — YAML's `c-forbidden` rule makes a column-0 line split exact, an indented `---` stays content; `--- # comment` ok, content after `---` rejected; CRLF → LF, BOM stripped; empty/comment-only documents skipped but positions kept; caps `MAX_BATCH_TEXT_BYTES` 2 MiB checked **first**, 1 MiB per document, `MAX_DOCS` 50), `parse_document` (frozen single-document `parse_manifest_text` + header + Secret refusal), `resolve_target` (discovery: exact group/version/kind, stale group ⇒ unknown, needs `create` + `patch`, namespace default, cluster-scoped must not carry a namespace), `namespace_created_earlier`, `duplicate_indices`.
 
 `parse_manifest_text` and everything in `manifest.rs` stay **frozen and untouched** except the one allowed refactor below.
 
@@ -150,7 +154,7 @@ Pinned by `tests/topology.rs` (19 tests). Graph rules:
 4. **Ingresses**: for a non-Ingress root, every Ingress whose backend names an included Service (`Routes` edge). For an Ingress root: the Ingress + each backend Service that exists + their pods + owner chains. Missing backend service ⇒ no node, no edge.
 5. **Layers** (`TopoKind::layer`): Ingress 0, Service 1, Deployment/StatefulSet/DaemonSet/CronJob 2, ReplicaSet/Job 3, Pod 4; every edge goes to a strictly higher layer.
 6. **Health**: pod `Running`+ready / `Succeeded` ⇒ Ok; `Running` not ready / `Pending` ⇒ Warn; `Failed` / `Unknown` / other ⇒ Bad; other nodes = worst of descendant pods in the graph, `Unknown` when none.
-7. **Caps**: ≤ `MAX_TOPOLOGY_NODES` (200) / `MAX_TOPOLOGY_EDGES` (600); pods are dropped first (stable order), `truncated`, `omitted` = exact dropped pod count; dangling edges removed. Deterministic output independent of input order.
+7. **Caps**: ≤ `MAX_TOPOLOGY_NODES` (200) / `MAX_TOPOLOGY_EDGES` (600); pods are dropped first (stable order), `truncated`, `omitted` = exact dropped pod count; dangling edges removed. If the graph is still over `MAX_TOPOLOGY_EDGES` after the node cap (many Services selecting the same pods), keep dropping pods in the same stable order until edges ≤ 600, so `omitted` always means "pods dropped". Deterministic output independent of input order.
 8. Output carries **no label/annotation values and no spec fields** — ids, kinds, names, layers, health only.
 
 **Slice 33-1 adds (implementer):** `topology_for(conn, namespace, root, timeout)` — typed, hand-written minimal decodes of capped list GETs (`fetch_capped`; `limit=500` per kind; one namespace; `apps/v1` deployments/statefulsets/daemonsets/replicasets, `batch/v1` jobs/cronjobs, core pods/services, `networking.k8s.io/v1` ingresses), strings via `sanitize_capped`, `IgnoredAny` for the rest (no `serde_json::Value`, #31); a kind that fails (403/404/timeout) goes to `unavailable: Vec<TopoKind>` and the graph is built from the rest. No watch, no polling; the UI refetches on demand.

@@ -17,7 +17,7 @@ From one window, on its pinned cluster, a user can see Helm releases (values, re
 - B2. Given `helm` is not installed / unsupported version / cluster unreachable / forbidden / storage not the Secret driver, then the view shows a static reason + fix (never helm's stderr). → test: 33-2 `classify_failure`/`hint`
 - B3. Release **Values** show structure with every string/number leaf `<masked>`; an opt-in "Redacted" mode additionally shows non-sensitive leaves with a warning; no raw mode exists. → test: 33-2 `mask_values`
 - B4. Release **Manifest** is shown as a document list; every Secret's `data`/`stringData` values are `<masked>`; an unparsable document is replaced by a placeholder (never raw). → test: 33-2 `mask_manifest`
-- B5. **History** lists revisions (revision, status, chart, app version, updated, description ≤ 256 chars).
+- B5. **History** lists revisions (revision, status, chart, app version, updated, description ≤ 256 chars). → test: 33-2 `parse_history`, 33-3 `HistoryTable`
 - B6. **Rollback** to revision N: prepare shows target revision (chart/status) + the pinned context; confirm executes once; the ticket is single-use (TTL 120 s). **Uninstall** additionally requires typing the release name. Both report only ok / a static reason. → test: 33-2 session tests
 - B7. Argv is a closed template with the pinned context; the webview cannot pick context, kubeconfig, flags or binary. → test: 33-2 `build_argv`, `window_f1_guard`
 
@@ -25,7 +25,7 @@ From one window, on its pinned cluster, a user can see Helm releases (values, re
 - B8. Given a root (kind + name) in a namespace, the graph shows owner chain, Services selecting its pods, Ingresses routing to those Services; nodes are coloured by health (colour + text, never colour alone). → test: `topology.rs` (17 red)
 - B9. Over 200 nodes: pods are dropped first and "N pods hidden" is shown. → test: `many_pods_are_capped_pods_first_and_flagged`
 - B10. A namespace is required; there is no cluster-wide graph. A kind the user may not list is shown as "not visible (permission)" while the rest renders. → test: `topology_net.rs` (33-1 implementer)
-- B11. Clicking a node opens that object's inspector in the same window.
+- B11. Clicking a node opens that object's inspector in the same window. → test: 33-3 `TopologyGraph` (click/Enter opens inspector of the same cluster)
 
 **Multi-document YAML**
 - B12. Pasted text with `---` separators is split by column-0 markers only; empty/comment-only documents are skipped; positions (line numbers) are shown per document. → test: `multidoc.rs` split tests

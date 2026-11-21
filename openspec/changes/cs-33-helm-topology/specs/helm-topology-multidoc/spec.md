@@ -18,7 +18,7 @@ k8x SHALL run `helm` only as a child process built from a fixed argv template (n
 - THEN every `HELM_*` variable and every `KUBE*` variable except `KUBECONFIG` is absent from the child environment
 
 ### Requirement: Release values and manifests never expose secrets
-The Helm values view SHALL mask every scalar leaf by default and offer only one weaker mode that still masks sensitive keys and credential-bearing URLs; no mode returns raw values. Every `kind: Secret` document in a release manifest SHALL have all `data` / `stringData` values masked exactly as the existing Secret view does. Values, manifests and helm output SHALL never be logged.
+The Helm values view SHALL mask every string and number leaf by default (booleans and null stay visible) and offer only one weaker mode that still masks sensitive keys, `name`/`key`+`value` pairs whose name is sensitive, and credential-bearing URLs; no mode returns raw values. Every `kind: Secret` document in a release manifest SHALL have all `data` / `stringData` values masked exactly as the existing Secret view does. Values, manifests and helm output SHALL never be logged.
 
 #### Scenario: default values view
 - WHEN release values are requested without a mode
