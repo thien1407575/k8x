@@ -703,6 +703,7 @@ type LayoutToast =
   | { kind: "readOnly" }
   | { kind: "dropped"; count: number }
   | { kind: "saveFailed" }
+  | { kind: "loadFailed" }
   | { kind: "message"; text: string };
 
 function layoutToastText(toast: LayoutToast): string {
@@ -715,6 +716,8 @@ function layoutToastText(toast: LayoutToast): string {
       return `${toast.count} layout entries were ignored because they were not valid.`;
     case "saveFailed":
       return "Could not save the layout. It will be tried again after your next change.";
+    case "loadFailed":
+      return "The saved layout could not be loaded. Changes to the layout will not be saved until you run Reload layout.";
     case "message":
       return toast.text;
   }
@@ -2325,6 +2328,10 @@ export default function App() {
     }
   }, []);
 
+  /** CS-H3 H3-11: set once `flushLayoutSave` exists (declared further down);
+   *  returns the settlement of a pending layout save, or null when none. */
+  const flushLayoutSaveRef = useRef<(() => Promise<void> | null) | null>(null);
+
   const connectAnd = useCallback(
     async (name: string, afterConnect: (cluster: ClusterDto) => void) => {
       // A different context was still connecting: stop waiting for it first
@@ -2332,6 +2339,14 @@ export default function App() {
       const previous = connectingRef.current;
       if (previous !== null && previous !== name) void cancelConnect(previous);
       const token = ++seq.current;
+      // CS-H3 H3-11: write the pending layout save under the OLD binding BEFORE
+      // the rebind starts (layout_save reads the binding at save time). It never
+      // rejects (failure => saveFailed toast) so the connect is never blocked.
+      const settling = flushLayoutSaveRef.current?.() ?? null;
+      if (settling !== null) {
+        await settling;
+        if (token !== seq.current) return;
+      }
       clearGraceTimer();
       setAuthWait(null);
       setSelected(name);
@@ -2427,7 +2442,7 @@ export default function App() {
 
   /** `openWindow(target)`; `null` = an empty window. Never throws. */
   const requestWindow = useCallback(async (target: string | null) => {
-    const key = target === null ? " empty" : target;
+    const key = target === null ? "\0empty" : target;
     if (pendingOpens.current.has(key)) return;
     pendingOpens.current.add(key);
     setWindowError(null);
@@ -2545,22 +2560,33 @@ export default function App() {
   /** Write the pending projection now (debounce fire / unmount / beforeunload).
    *  Idempotent: nothing pending → no call. The UI stays authoritative — a
    *  failure is a static toast, never a rollback (design §1). */
-  const flushLayoutSave = useCallback((): void => {
+  const flushLayoutSave = useCallback((): Promise<void> => {
     if (layoutTimerRef.current !== null) {
       clearTimeout(layoutTimerRef.current);
       layoutTimerRef.current = null;
     }
     const wire = layoutPendingWireRef.current;
     layoutPendingWireRef.current = null;
-    if (wire === null) return;
+    if (wire === null) return Promise.resolve();
     const cluster = pinnedRef.current;
-    if (cluster === null) return;
-    layoutBaselineRef.current = { cluster: cluster.id, json: JSON.stringify(wire) };
-    // saved:false (notOwner / readOnly / unbound) is silent.
-    void layoutSave(wire).catch(() => {
-      setLayoutToast({ kind: "saveFailed" });
-    });
+    if (cluster === null) return Promise.resolve();
+    // CS-H3 H3-13: remember the previous baseline; a rejected save restores it
+    // (unless a newer baseline was set meanwhile) so the next change retries.
+    const previous = layoutBaselineRef.current;
+    const optimistic = { cluster: cluster.id, json: JSON.stringify(wire) };
+    layoutBaselineRef.current = optimistic;
+    // saved:false (notOwner / readOnly / unbound) is silent. Never rejects:
+    // callers (CS-H3 H3-11 rebind) may await the settlement.
+    return layoutSave(wire).then(
+      () => undefined,
+      () => {
+        if (layoutBaselineRef.current === optimistic) layoutBaselineRef.current = previous;
+        setLayoutToast({ kind: "saveFailed" });
+      },
+    );
   }, []);
+  flushLayoutSaveRef.current = (): Promise<void> | null =>
+    layoutPendingWireRef.current !== null && pinnedRef.current !== null ? flushLayoutSave() : null;
 
   // Load on bind (+ once on mount for the role, while still unbound). A rebind
   // drops the previous binding's pending save and baseline; a late result of a
@@ -2578,7 +2604,11 @@ export default function App() {
       .then((view) => {
         if (active) applyLayoutView(view, clusterId);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        // CS-H3 H3-12: static toast, no cause; the baseline stays null so this
+        // window never saves until Reload layout succeeds.
+        if (active) setLayoutToast({ kind: "loadFailed" });
+      });
     return () => {
       active = false;
     };
@@ -2611,17 +2641,19 @@ export default function App() {
     if (layoutTimerRef.current !== null) clearTimeout(layoutTimerRef.current);
     layoutTimerRef.current = setTimeout(() => {
       layoutTimerRef.current = null;
-      flushLayoutSave();
+      void flushLayoutSave();
     }, LAYOUT_SAVE_DEBOUNCE_MS);
   }, [shell, windowClusterId, layoutRole, flushLayoutSave]);
 
   // Unmount / beforeunload: flush a pending save exactly once.
   useEffect(() => {
-    const flush = (): void => flushLayoutSave();
+    const flush = (): void => {
+      void flushLayoutSave();
+    };
     window.addEventListener("beforeunload", flush);
     return () => {
       window.removeEventListener("beforeunload", flush);
-      flushLayoutSave();
+      void flushLayoutSave();
     };
   }, [flushLayoutSave]);
 
@@ -6011,6 +6043,17 @@ export default function App() {
           className="fixed bottom-10 right-4 z-40 flex max-w-md items-center gap-3 rounded border border-border bg-panel px-3 py-2 text-xs text-fg"
         >
           <span>{layoutToastText(layoutToast)}</span>
+          {layoutToast.kind === "loadFailed" && (
+            <span className="flex shrink-0 gap-2">
+              <button
+                type="button"
+                className="rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg"
+                onClick={() => void reloadLayout()}
+              >
+                Reload layout
+              </button>
+            </span>
+          )}
           {layoutToast.kind === "defaulted" && (
             <span className="flex shrink-0 gap-2">
               <button

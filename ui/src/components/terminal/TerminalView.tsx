@@ -427,6 +427,7 @@ export function TerminalView({
         sendAck(r.ack);
       }
       if (e.type === "detected") {
+        linkIntent = null; // CS-H3 H3-10: a new command invalidates the old links
         // CS-30 D10: Output(prefix) → Detected → Output(rest). Anchor the
         // chip in the prefix write's callback so the marker lands on the
         // command row; register now when no write is pending.
@@ -444,6 +445,8 @@ export function TerminalView({
         const intent = detectedIntents.get(e.id);
         if (intent !== undefined && intent.verb === "get" && !intent.touchesSecrets) {
           linkIntent = intent; // output complete — names may be linked (D6)
+        } else {
+          linkIntent = null; // CS-H3 H3-10: not a linkable get
         }
       }
       if (r.state.phase === "exited") onSessionRef.current(activity.id, null);
