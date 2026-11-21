@@ -33,6 +33,10 @@ describe("catalog after CS-16b", () => {
     expect(COMMAND_IDS).toContain("resource.portForwardService");
     expect(COMMAND_IDS).toContain("resource.editYaml");
     expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual([
+      // evolved by cs-33 (33-3a, insert-only integrity-ack): helm commands are prepended at COMMANDS[0..2] and stay user-only (design §Registry)
+      "helm.releases.open",
+      "helm.release.rollback",
+      "helm.release.uninstall",
       "workbench.switchContext",
       "workbench.toggleTerminal",
       "view.topNodes", // evolved by cs-29 (29-5, IA-29-b insert-only ack): top views stay user-only until CS-20
