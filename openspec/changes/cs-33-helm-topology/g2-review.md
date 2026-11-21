@@ -32,3 +32,16 @@ Coordinator re-ran at dddda74: `just check` 1782/1782 (1 leaky, pre-existing k8x
 
 For 33-3 (UI): NIT-7 `HelmValuesResult` doc still says pretty-printed (now compact; fix Rust doc + regen); NIT-9 per-window read cap 2 — the release detail view must serialize helm reads per window or retry on `busy`, with a UI test for the busy state; NIT-5 render values keys as text only.
 -> CS-H4: LOW-3 Windows HOME vs USERPROFILE kubeconfig divergence (unverified, R1 class); LOW-4 ticket issued just after reload hook dropped tickets (per-window generation); NIT-1 runner Io after grace reports a finished mutation as Failed; NIT-2 helm path cached for process lifetime; NIT-4 no `CREATE_NO_WINDOW`; NIT-6 dead `!value.is_object()`; NIT-8 misleading hint for relative KUBECONFIG; NIT-10 teardown hook order (unbind before cancel); execute consumes the ticket before LOW-2 / helm-resolution failure (fail-closed UX).
+
+## G2-33-3 (33-3a/b/c, f9c5fc1..6059da2) — APPROVE-WITH-NITS, one fix round (security-reviewer on Sonnet, Zone C, 2026-11-21)
+
+Coordinator re-run at 6059da2: `just ui-check` rc=0 (3026 tests), `BASE_REF=5509220 just guard` zoneA=0 zoneB=0, test-integrity OK.
+
+Integrity acks: 15c99ac (Opus headless tick) valid. 8828d93 (33-3b) and 2e881c2 (33-3c) were committed by the Sonnet worker, which is against the Opus-only ack rule; Opus reviewed both: insert-only (ids added to the agent-forbidden / mutating pins, nothing weakened) — RATIFIED. Worker briefs must keep saying: a needed pin update = BLOCKED, never self-ack.
+
+Fix round (ui row 33-3-fix, one round per #46):
+- MED-1 `useBatch.ts` / `ApplyDocuments.tsx` / `App.tsx`: edits or Back during `applying` drop the apply result (cluster mutated, UI says "dry-run again"). Fix: textarea readOnly while dry-running/applying; `setText` ignores edits while applying; Back disabled while applying. Test.
+- LOW-2 `App.tsx`: key `ApplyDocuments` (and the Helm/Topology panels) by `pinned.id` too, so a context switch drops the old dry-run/ticket. Test where feasible.
+- LOW-3 `useTopology.ts:41`, `useBatch.ts:40`, helm hooks + `RollbackDialog.tsx`: never pass `e.message` through; map by kind/reason to static copy. Test.
+- NIT-4 `HelmPanel.tsx`: key `ReleaseInspector` by namespace/name only (not @revision) so "Rollback submitted." stays. Test.
+- NIT-5 (review): optional test that a key change during an in-flight read does not start a concurrent read.
