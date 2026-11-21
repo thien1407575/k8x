@@ -23,7 +23,7 @@ import {
   seriesPath,
   sourceLabel,
   throttleApplicable,
-  windowLabel,
+  historyWindowLabel,
   type ChartBox,
 } from "./history";
 import type { PromUnavailableReason } from "../bindings";
@@ -41,8 +41,8 @@ describe("constants and labels", () => {
     expect(HISTORY_METRICS).toEqual(["cpuUsage", "memoryWorkingSet", "cpuThrottling"]);
   });
 
-  it("windowLabel / metricLabel", () => {
-    expect(HISTORY_WINDOWS.map(windowLabel)).toEqual(["15 min", "1 h", "6 h", "24 h"]);
+  it("historyWindowLabel / metricLabel", () => {
+    expect(HISTORY_WINDOWS.map(historyWindowLabel)).toEqual(["15 min", "1 h", "6 h", "24 h"]);
     expect(HISTORY_METRICS.map(metricLabel)).toEqual(["CPU", "Memory", "Throttling"]);
   });
 });

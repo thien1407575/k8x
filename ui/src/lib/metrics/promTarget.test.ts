@@ -122,19 +122,36 @@ describe("target store", () => {
   });
 
   it("never touches web storage, never persists across module instances", async () => {
-    const getItem = vi.spyOn(Storage.prototype, "getItem");
-    const setItem = vi.spyOn(Storage.prototype, "setItem");
-    const removeItem = vi.spyOn(Storage.prototype, "removeItem");
-    setTarget("c1", "monitoring/prom:9090");
-    getTarget("c1");
-    clearTarget("c1");
-    setTarget("c1", "monitoring/prom:9090");
-    parseTargetInput("monitoring/prom:9090");
-    expect(getItem).not.toHaveBeenCalled();
-    expect(setItem).not.toHaveBeenCalled();
-    expect(removeItem).not.toHaveBeenCalled();
-    expect(window.localStorage.length).toBe(0);
-    expect(window.sessionStorage.length).toBe(0);
+    // Runner-independent: replace both web storages with spy-only stubs (the
+    // runner's own jsdom/node storage is never consulted) and assert no use.
+    const makeStorage = () => ({
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(),
+      removeItem: vi.fn(),
+      clear: vi.fn(),
+      key: vi.fn(() => null),
+      length: 0,
+    });
+    const local = makeStorage();
+    const session = makeStorage();
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal("sessionStorage", session);
+    try {
+      setTarget("c1", "monitoring/prom:9090");
+      getTarget("c1");
+      clearTarget("c1");
+      setTarget("c1", "monitoring/prom:9090");
+      parseTargetInput("monitoring/prom:9090");
+      for (const s of [local, session]) {
+        expect(s.getItem).not.toHaveBeenCalled();
+        expect(s.setItem).not.toHaveBeenCalled();
+        expect(s.removeItem).not.toHaveBeenCalled();
+        expect(s.clear).not.toHaveBeenCalled();
+        expect(s.key).not.toHaveBeenCalled();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
 
     vi.resetModules();
     const fresh = await import("./promTarget");

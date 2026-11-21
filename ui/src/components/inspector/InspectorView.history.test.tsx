@@ -147,7 +147,11 @@ describe("InspectorView history — Refresh", () => {
       await vi.advanceTimersByTimeAsync(16_100);
     });
     const refresh = screen.getByTestId("inspector-refresh") as HTMLButtonElement;
-    await waitFor(() => expect(refresh.disabled).toBe(false));
+    // RTL `waitFor` does not drive vitest fake timers (it hangs); flush explicitly instead.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(refresh.disabled).toBe(false);
     fireEvent.click(refresh);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
