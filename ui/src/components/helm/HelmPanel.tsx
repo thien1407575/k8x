@@ -62,7 +62,7 @@ export default function HelmPanel({
         {current !== null && (
           <div className="flex w-120 min-w-0 shrink-0 border-l border-border">
             <ReleaseInspector
-              key={`${current.namespace}/${current.name}@${current.revision}`}
+              key={`${current.namespace}/${current.name}`}
               clusterId={clusterId}
               release={current}
               api={api}
