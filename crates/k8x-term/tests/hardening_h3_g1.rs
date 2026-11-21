@@ -94,7 +94,7 @@ fn text_of<'a>(f: &'a Fix, name: &str) -> &'a str {
 }
 
 fn line_index(text: &str, pred: impl Fn(&str) -> bool) -> Option<usize> {
-    text.lines().position(|l| pred(l))
+    text.lines().position(pred)
 }
 
 fn is_source_line(line: &str, needle: &str) -> bool {
@@ -119,7 +119,13 @@ fn bash_rc_suppressing_flags_disable_integration() {
 #[test]
 fn zsh_rc_suppressing_flags_disable_integration() {
     // `-f` alone, `--no-rcs`, bare `-`, and `-f` inside a single-dash cluster.
-    for args in [&["-f"][..], &["--no-rcs"][..], &["-"][..], &["-if"][..], &["-fi"][..]] {
+    for args in [
+        &["-f"][..],
+        &["--no-rcs"][..],
+        &["-"][..],
+        &["-if"][..],
+        &["-fi"][..],
+    ] {
         match try_fix(ShellKind::Zsh, args, None) {
             Err(e) => assert_eq!(e, IntegrationError::UserArgsConflict, "zsh {args:?}"),
             Ok(_) => panic!("zsh {args:?} suppresses rc files: integration must be off"),
@@ -196,7 +202,10 @@ fn nonce_is_only_compared_through_ct_eq_source_lint() {
 #[test]
 fn ct_eq_is_a_length_checked_xor_fold_through_black_box_source_lint() {
     let osc = include_str!("../src/osc.rs");
-    assert!(osc.contains("fn ct_eq("), "osc.rs must define the constant-time helper ct_eq");
+    assert!(
+        osc.contains("fn ct_eq("),
+        "osc.rs must define the constant-time helper ct_eq"
+    );
     let body = fn_body(osc, "ct_eq");
     assert!(
         body.contains(".len()"),
@@ -241,7 +250,10 @@ fn zprofile_deletes_itself_before_chaining_the_users_zprofile() {
         f.texts.iter().map(|(n, _)| n).collect::<Vec<_>>()
     );
     // The main script is still .zshrc (the only nonce carrier).
-    assert_eq!(f.inj.script_path.file_name().map(lossy).as_deref(), Some(".zshrc"));
+    assert_eq!(
+        f.inj.script_path.file_name().map(lossy).as_deref(),
+        Some(".zshrc")
+    );
     let zp = text_of(&f, ".zprofile");
     let rm_at = line_index(zp, |l| l.contains("rm -f")).expect("self-delete line");
     let chain_at = line_index(zp, |l| is_source_line(l, ".zprofile")).expect("user .zprofile chain line");

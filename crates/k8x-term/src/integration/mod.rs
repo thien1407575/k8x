@@ -8,7 +8,14 @@
 //! Every mark is emitted literally (Q16: greppable, auditable — no generic
 //! printf helper), every mark ends with `;n=<nonce>`, the exit status is
 //! captured before any mark, the user's prompt/rc files are chained, and every
-//! script file deletes itself after sourcing (M5).
+//! script file deletes itself (M5): bash/zsh delete the nonce file right after
+//! the nonce assignment, BEFORE the user's rc runs (CS-H3 H3-5); the other
+//! files delete themselves after sourcing.
+//!
+//! zsh login shells also read our `.zprofile` (CS-H3 H3-7), which chains the
+//! user's `.zprofile`. Caveat (G1 C3): a user `.zprofile` that sets ZDOTDIR
+//! turns integration off for that session — zsh then reads the user's
+//! `.zshrc`, not ours; this fails safe (plain terminal, no marks).
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -132,7 +139,7 @@ pub fn build_injection(
                 .map_err(|_| IntegrationError::Io)?;
             // M5 wins over D8 (Q12): argv carries a short pointer that
             // dot-sources the private file — never the script, never the nonce.
-            let quoted = path.to_string_lossy().replace('\'', "''");
+            let quoted = pwsh_single_quote(&path.to_string_lossy());
             let pointer = format!(". '{quoted}'");
             if pointer.len() >= 1024 {
                 return Err(IntegrationError::Io);
@@ -158,6 +165,11 @@ pub fn build_injection(
             let env_path = dir
                 .write_file(".zshenv", ZSHENV_SCRIPT)
                 .map_err(|_| IntegrationError::Io)?;
+            // Login shells read `.zprofile` before `.zshrc` (CS-H3 H3-7);
+            // non-login shells never read it. No nonce in this file.
+            let profile_path = dir
+                .write_file(".zprofile", ZPROFILE_SCRIPT)
+                .map_err(|_| IntegrationError::Io)?;
             let rc_text = ZSHRC_SCRIPT.replace(NONCE_PLACEHOLDER, nonce);
             let rc_path = dir
                 .write_file(".zshrc", &rc_text)
@@ -166,7 +178,7 @@ pub fn build_injection(
             if let Some(zdot) = user_zdotdir {
                 env.push((OsString::from("K8X_ZSH_USER_ZDOTDIR"), zdot.to_os_string()));
             }
-            (vec![env_path, rc_path.clone()], rc_path)
+            (vec![env_path, profile_path, rc_path.clone()], rc_path)
         }
     };
     Ok(Injection {
@@ -202,10 +214,18 @@ fn single_dash_cluster(arg: &str) -> Option<&str> {
 }
 
 /// bash: `-c` (command mode), `-l`/`--login` (login reads other files),
-/// `--rcfile`/`--init-file` (ours would be overridden), `--` (script mode).
+/// `--rcfile`/`--init-file` (ours would be overridden), `--norc`/`--posix`
+/// (rc suppressed, G1 C1), bare `-` (stdin), `--` (script mode), and any arg
+/// not starting with `-`/`+` (a script operand runs non-interactively —
+/// fail closed, CS-H3 H3-4 / OQ-5).
 fn bash_conflict(arg: &str) -> bool {
-    if matches!(arg, "--" | "--login" | "--rcfile" | "--init-file")
-        || arg.starts_with("--rcfile=")
+    if !arg.starts_with('-') && !arg.starts_with('+') {
+        return true;
+    }
+    if matches!(
+        arg,
+        "-" | "--" | "--login" | "--rcfile" | "--init-file" | "--norc" | "--posix"
+    ) || arg.starts_with("--rcfile=")
         || arg.starts_with("--init-file=")
     {
         return true;
@@ -230,17 +250,41 @@ fn pwsh_conflict(arg: &str) -> bool {
 }
 
 /// fish: `-c`/`--command` (command mode) and `-C`/`--init-command` (ours
-/// would be overridden).
+/// would be overridden), also inside a single-dash cluster (`-ic`, `-fc`)
+/// (CS-H3 H3-3).
 fn fish_conflict(arg: &str) -> bool {
     if arg.starts_with("--command") || arg.starts_with("--init-command") {
         return true;
     }
-    single_dash_cluster(arg).is_some_and(|chars| chars.starts_with('c') || chars.starts_with('C'))
+    single_dash_cluster(arg).is_some_and(|chars| chars.contains('c') || chars.contains('C'))
 }
 
-/// zsh: `-c` (command mode) — `.zshrc` is never read there.
+/// zsh: `-c` (command mode) — `.zshrc` is never read there; `-f`/`--no-rcs`
+/// (rc suppressed, also inside a single-dash cluster, G1 C1), bare `-`
+/// (stdin), and any arg not starting with `-`/`+` (a script operand —
+/// fail closed, CS-H3 H3-4 / OQ-5).
 fn zsh_conflict(arg: &str) -> bool {
-    single_dash_cluster(arg).is_some_and(|chars| chars.contains('c'))
+    if !arg.starts_with('-') && !arg.starts_with('+') {
+        return true;
+    }
+    if matches!(arg, "-" | "--no-rcs" | "--norcs") {
+        return true;
+    }
+    single_dash_cluster(arg).is_some_and(|chars| chars.contains('c') || chars.contains('f'))
+}
+
+/// Escape a path for PowerShell single quotes. PowerShell treats U+2018,
+/// U+2019, U+201A and U+201B like `'` inside a single-quoted string, so each
+/// of the five quote characters is doubled (CS-H3 H3-2).
+fn pwsh_single_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        out.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Escape a path for fish single quotes. Inside `'…'` fish only recognises
@@ -275,6 +319,9 @@ fn fish_single_quote(s: &str) -> String {
 const BASH_SCRIPT: &str = r##"# k8x shell integration (session-private, self-deleting). The nonce
 # travels only in this file — never in argv or the environment.
 __k8x_nonce='__K8X_NONCE__'
+# The nonce is in a shell variable now: delete the file BEFORE the user's rc
+# runs (CS-H3 H3-5) — user code must never be able to read it.
+rm -f -- "${BASH_SOURCE[0]}"
 # --rcfile replaces ~/.bashrc: chain the user's file first.
 if [ -f "$HOME/.bashrc" ]; then
   . "$HOME/.bashrc"
@@ -310,7 +357,6 @@ __k8x_saved_prompt=${PROMPT_COMMAND:-}
 PROMPT_COMMAND='__k8x_prompt'
 PS1="$PS1"'\[\e]133;B;n='"$__k8x_nonce"'\a\]'
 trap '__k8x_preexec' DEBUG
-rm -f -- "${BASH_SOURCE[0]}"
 "##;
 
 /// PowerShell: dot-sourced via `-NoExit -Command ". '<file>'"` (Q12 pointer).
@@ -429,6 +475,9 @@ rm -f -- "${(%):-%x}"
 
 /// zsh `.zshrc`: restore ZDOTDIR, chain the user's `.zshrc`, install hooks.
 const ZSHRC_SCRIPT: &str = r##"__k8x_nonce='__K8X_NONCE__'
+# The nonce is in a shell variable now: delete the file BEFORE the user's rc
+# runs (CS-H3 H3-5) — user code must never be able to read it.
+rm -f -- "${(%):-%x}"
 # Restore the user's ZDOTDIR before any user code runs.
 if [ "${+K8X_ZSH_USER_ZDOTDIR}" = "1" ]; then
   ZDOTDIR=$K8X_ZSH_USER_ZDOTDIR
@@ -467,5 +516,27 @@ __k8x_precmd() {
 preexec_functions=(__k8x_preexec $preexec_functions)
 precmd_functions=(__k8x_precmd $precmd_functions)
 PS1="%{$(printf '\e]133;B;n=%s\a' "$__k8x_nonce")%}$PS1"
+"##;
+
+/// zsh `.zprofile` (login shells only, CS-H3 H3-7): chain the user's
+/// `.zprofile` through the same carrier test as `.zshenv`, and delete
+/// ourselves BEFORE the chain (G1 C3). ZDOTDIR keeps pointing at the private
+/// dir — our `.zshrc` restores it later; never touched here. Carries no
+/// nonce. Caveat: a user `.zprofile` that sets ZDOTDIR turns integration off
+/// for that session (zsh reads the user's `.zshrc`, not ours) — fails safe.
+const ZPROFILE_SCRIPT: &str = r##"# k8x shell integration (session-private, self-deleting).
+# Delete ourselves BEFORE chaining the user's .zprofile (G1 C3): user code
+# must never see our private dir. ZDOTDIR keeps pointing at the private dir
+# so zsh reads our .zshrc next (restoration happens there).
 rm -f -- "${(%):-%x}"
+# Chain the user's .zprofile (login shells only).
+if [ "${+K8X_ZSH_USER_ZDOTDIR}" = "1" ]; then
+  __k8x_user_zdotdir=$K8X_ZSH_USER_ZDOTDIR
+else
+  __k8x_user_zdotdir=$HOME
+fi
+if [ -f "$__k8x_user_zdotdir/.zprofile" ]; then
+  . "$__k8x_user_zdotdir/.zprofile"
+fi
+unset __k8x_user_zdotdir
 "##;
