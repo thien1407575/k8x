@@ -45,7 +45,7 @@
 | CS-za-guard-2 | Guard vòng 2: đọc raw git output, symlink/gitlink Zone A, fail closed, test-integrity bỏ color config | A | CS-za-guard | ✅ `cs-za-guard-2/` | ✅ **Merged** vào `ai/cc/p1-integration` (`e46bd98`; Fable APPROVE) |
 | CS-P1-hardening | Sweep follow-up P1: patch scale/restart bind uid, YAML integer overflow, settings pin, filter message, MutationDialog theo pinned cluster | B+C | CS-12, CS-09b | ✅ `cs-p1-hardening/` | ✅ **Merged** vào `ai/cc/p1-integration` (`5f71a87`; hp-b Zone B + hp-c Zone C APPROVE, EVD-3 all gates green) |
 | CS-21 | **Sidebar + inspector chung** (nav-inspector): sidebar điều hướng, inspector generic, demo fixtures | C (+B follow-up) | CS-13a, CS-16 | 📋 `cs-21-nav-inspector/` (design APPROVED `843a8fa`, test đỏ `b4e7e2e`) trên branch `ai/cc/cs-21-nav-inspector` — **chưa merge vào p1-integration** | ✅ **Merged** vào `ai/cc/p1-integration` (slices 21-0..21-2d; 21-2b security APPROVE; maintainer duyệt demo sau — không chặn) |
-| CS-22 | **P2-1 workload ops** (rollout status/undo, cordon/drain, scale/restart còn thiếu) | B+C | CS-21 | ⏳ spec đang lập song song với CS-21 (branch `ai/cc/cs-22-workload-ops`; change `cs-22-workload-ops`) | ⏳ DECISIONS #42 |
+| CS-22 | **P2-1 workload ops** (rollout status/undo, cordon/drain, scale/restart còn thiếu) | B+C | CS-21 | ✅ merged `0b68887` (2026-11-20) | ⏳ DECISIONS #42 |
 | CS-23 | **Window per cluster** (W4 kéo lên từ P3 — DECISIONS #43): nút **New window** (`workbench.newWindow`, `mod+shift+n`), setting `window.onClusterSwitch` = `newWindow` (mặc định) \| `keepTabs`; Zone A: sơ đồ label `main`/`cw-<n>` + capability theo label, `window_open` async; `WindowManager` route event theo `windowId` + cluster binding; banner/accent mỗi cửa sổ | A+B+C | CS-21 | ✅ Merged 51cc49a (23-0..23-4) | Còn: demo CS-23 UI + integrity-ack 23-4f; LOW title → CS-H2 |
 | CS-25 | **Port-forward từ Service** (DECISIONS #45 đề xuất): click port / nút "Port-forward" trong inspector Service; backend resolve Service→pod Ready (25-1 Zone B), UI popover + hàng forward đang chạy (25-2 Zone C), e2e Kiri (25-3) | B+C | CS-11, CS-21 | ✅ Merged e2ccf3a (25-0..25-3) | #45 ratified 2026-11-19 |
 | CS-27 | **Namespace dính theo tab + cluster chỉ hiện một lần** (maintainer 2026-11-18/19): tab mới kế thừa namespace của tab danh sách gần nhất cùng cluster; titlebar bỏ crumb cluster, banner cluster thành nút đổi context (Zone C, UI) | ✅ Merged 7d5ac92 (27-1; G2 APPROVE 5c9da90; IA-27-a, IA-27-1-a/b Opus self-ack) | mockup v7 maintainer duyệt 2026-11-19 |
@@ -75,11 +75,11 @@
 
 | Thứ tự | Phạm vi | Change |
 |---|---|---|
-| P2-1 | Workload actions: rollout status/undo, cordon/drain, scale/restart còn thiếu | **CS-22** (`cs-22-workload-ops`; spec lập song song khi CS-21 đang code) |
+| P2-1 | Workload actions: rollout status/undo, cordon/drain, scale/restart còn thiếu | **CS-22** (`cs-22-workload-ops`) — ✅ merged vào p1-integration 2026-11-20 (`0b68887`) |
 | P2-2 | Metrics: top node/pod, Prometheus history, throttling | top node/pod ✅ CS-17 + CS-29a; Prometheus history + throttling = **CS-32** (`cs-32-metrics`) — ✅ merged (`eae5164`; G2 toàn change APPROVE-WITH-NITS; LOW/NIT → CS-H4) |
 | P2-3 | Terminal ⇄ UI (ADR-009): OSC 133, detector, chip Open in UI, linkify, CLI bar `:`, alias k9s | **CS-30** (`cs-30-terminal-ui`) — ✅ merged vào p1-integration 2026-11-20 (G2 APPROVE-WITH-NITS) |
 | P2-4 | Layout (ADR-010): pop-out/re-dock, split main, `layout.json` hai chiều | **CS-31** (`cs-31-layout`; Zone A `cs-31a` store) — ✅ merged vào p1-integration 2026-11-21 (G2 APPROVE-WITH-NITS sau 1 vòng fix, `g2-review.md`) |
-| P2-5 | Helm + topology + multi-doc YAML | CS-33 (`cs-33-helm-topology`; Zone A `cs-33a`) — G1 |
+| P2-5 | Helm + topology + multi-doc YAML | **CS-33** (`cs-33-helm-topology`; Zone A `cs-33a`) — ✅ merged vào p1-integration 2026-11-21 (`1ef03a0`; G2 APPROVE-WITH-NITS, 1 vòng fix; LOW/NIT → CS-H4) |
 
 Cuối P2 hoặc P3: snippets, socket points, `mcp.json` per-cluster. **CS-14b** (release: ký, updater, SBOM) chạy song song. **CS-19/CS-20** (MCP) tiếp tục hoãn đến sau P2-2 rồi xem lại.
 
