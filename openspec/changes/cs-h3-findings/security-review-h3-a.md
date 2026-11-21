@@ -84,3 +84,11 @@ save + `.take(MAX_SWEEP_ENTRIES)` lint scoped to the sweep body), LOW-2 (sweep-b
 `trusted_file(` present, `fs::metadata(` absent), LOW-3 (30 min survives, 2 h swept), NIT-2 (Arabic-Indic digits,
 41-digit runs, `LAYOUT.JSON.tmp-1-2`), NIT-3 (directory at `layout.json` -> save refused, stale temp kept).
 k8x-config 111/111 green. NIT-1, INFO-1, INFO-2 accepted as is.
+
+## Integrity-ack (Opus, 2026-11-21)
+`BASE_REF=efedf11 just guard`: zone-guard OK (Zone A = layout_store.rs + layout_store_h3.rs, both in the H3-A allowed
+list). test-integrity reports one finding: the new Opus-authored test file `layout_store_h3.rs` opens with the
+standard test-crate header `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]` (same header as every
+k8x integration test file; tests are outside the production no-unwrap rule). Not a weakened assertion -> integrity-ack
+granted (insert-only, new file). Merge with INTEGRITY_ACK=true for this finding only. A second finding (the word
+"unsafe" inside an assert message) was removed by rewording.

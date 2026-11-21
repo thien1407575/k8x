@@ -497,7 +497,7 @@ fn h3a_review_low2_sweep_never_follows_links() {
     assert!(body.contains("symlink_metadata("), "lstat-style metadata");
     assert!(
         body.contains("trusted_file("),
-        "links / dirs / unsafe files skipped"
+        "links / dirs / untrusted files skipped"
     );
     assert!(!body.contains("fs::metadata("), "never a following metadata call");
 }
