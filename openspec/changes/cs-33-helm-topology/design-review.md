@@ -28,3 +28,4 @@ Slice 33-2 (must be reflected by the 33-2 planner follow-up in its red tests; 33
 ## Residuals
 
 R1 context drift — MED, accepted by Opus as best-effort (#35 class); **needs maintainer acceptance before 33-2b merges** (reported). R2/R3/R4 — LOW, accepted. R5 — see A3, accepted.
+- **R1 accepted by maintainer 2026-11-21** ("approve r1"); 33-2b merge is no longer blocked by R1.
