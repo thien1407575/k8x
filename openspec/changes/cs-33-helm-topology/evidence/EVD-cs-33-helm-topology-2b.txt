@@ -28,4 +28,17 @@ Notes for G2:
 - An execute ticket is consumed before helm is located; if helm then cannot be located the result is
   Failed{notInstalled} and the user must review again.
 - A read that starts after the window-close hook ran is not cancelled (bounded by the 20 s read timeout).
+G2-33-2b fix round (Opus, 2026-11-21; commits 46cbd13, e84846b, ce9dfb7):
+- MED-1: separate read gate k8x_helm::HelmReadSlots (MAX_CONCURRENT_READS 4 app-wide, MAX_READS_PER_WINDOW 2),
+  acquired in read_op before spawn, RAII release; full => Unavailable{busy} (new reason HelmUnavailableReason::Busy,
+  wire "busy"); mutation HelmSlots unchanged (2/1). Hardening: window_is_bound re-checked after helm_reads.begin
+  (unbound => Unavailable{cancelled}, nothing spawned).
+- LOW-1: masked values serialized COMPACT; over MAX_OUTPUT_BYTES => Unavailable{tooLarge}.
+- LOW-2: any non-empty, non-absolute KUBECONFIG entry in the scrubbed child env => Unavailable{failed}, no spawn.
+- NIT-3: mask_manifest split error => tooLarge only over the byte / document cap, otherwise invalidOutput.
+- Tests: crates/k8x-helm/tests/helm_read_slots.rs 8 passed (k8x-helm now 109); wire_helm 22 passed (+6).
+just check: nextest 1782 tests run: 1782 passed (1 leaky: same pre-existing k8x-kube::auth_wait test), 0 skipped;
+  advisories ok, bans ok, licenses ok, sources ok. check rc=0
+BASE_REF=ad3a092 just guard: zone-guard changed=20 zoneA=0 zoneB=14; test-integrity OK. guard rc=0
+just ui-check: Test Files 284 passed (284); Tests 2725 passed (2725). ui rc=0
 Manual GUI evidence deferred to first demo (DECISIONS #32).
