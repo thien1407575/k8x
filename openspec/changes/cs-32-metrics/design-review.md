@@ -1,4 +1,7 @@
 # CS-32 G1 design review
+VERDICT: APPROVED
+Reviewed-Commit: a7efc36
+
 
 - Date: 2026-11-21; reviewed commit f3f2e6e (spec a7efc36, reds fa84a0e, G1 answers d56c54c, IA-32-2-a f3f2e6e)
 - Red check (Opus): `cargo test -p k8x-kube --test prometheus` = 3 passed / 34 failed (the 3 are guards by design)
