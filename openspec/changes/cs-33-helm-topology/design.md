@@ -72,7 +72,10 @@ pub fn run_capped(program: &Path, args: &[OsString], env: &[(OsString, OsString)
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, specta::Type)] #[serde(rename_all = "camelCase")]
 pub enum HelmUnavailableReason { NotInstalled, UnsupportedVersion, ClusterUnreachable, Forbidden,
-                                 ReleaseNotFound, Timeout, TooLarge, InvalidOutput, Cancelled, Failed }
+                                 ReleaseNotFound, Timeout, TooLarge, InvalidOutput, Cancelled, Failed,
+                                 Busy }  // Busy: amendment G2-33-2b MED-1 (read gate full)
+// Amendment G2-33-2b MED-1 (Opus 2026-11-21): also exported — HelmReadSlots / ReadSlotGuard
+// (session.rs), MAX_CONCURRENT_READS = 4, MAX_READS_PER_WINDOW = 2 (lib.rs).
 pub fn classify_failure(exit_ok: bool, stderr: &[u8]) -> HelmUnavailableReason;  // substring probes only
 pub fn hint(reason: HelmUnavailableReason) -> &'static str;                       // static, actionable
 
