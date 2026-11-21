@@ -89,6 +89,8 @@ Verify: `cargo nextest run -p k8x-config` (cfg(unix) tests on CI Linux); `just c
 - [x] `cargo nextest run -p k8x-term --test hardening_h3` all green (7 tests); the rest of k8x-term still green
       (slice H3-1 done: + `hardening_h3_g1` 6 G1-condition tests green, 139/139 k8x-term; see evidence/EVD-cs-h3-findings-1.txt)
 - [ ] UI tests from pass 2 green; `grep -c -a -P '\x00' ui/src/App.tsx` = 0
+      (slice H3-2 code done in bf44141: all 11 reds green, NUL = 0, guard OK; NOT ticked because `just ui-check` fails at tsc on 2 unused
+      imports (`fireEvent`, `screen`) in the READ-ONLY `TerminalView.h3.test.tsx:9` — planner fix needed; see evidence/EVD-cs-h3-findings-2.txt)
 - [ ] H3-A: `security-review-h3-a.md` APPROVE (Fable), `cargo nextest run -p k8x-config` green
 - [ ] `just check` and `just guard` green; G2 on the whole-change diff (Zone B + A: `security-reviewer`), at most one fix round
 - [ ] Residual LOW-2 (multi-process last-writer-wins) stated in the PR description
