@@ -116,6 +116,11 @@ pub struct AppState {
     /// held across an await). Window reload/destroy ⇒ `close_window`;
     /// disconnect / reconnect-replace ⇒ `close_cluster`.
     pub manifests: Arc<k8x_kube::manifest::ManifestSession>,
+    /// Multi-document batch tickets (CS-33 33-2a): one single-use ticket per
+    /// batch dry-run, bound to window + cluster + connection identity. Eager
+    /// and cheap (std lock, never held across an await). Window reload/destroy
+    /// ⇒ `close_window`; disconnect / reconnect-replace ⇒ `close_cluster`.
+    pub multidocs: Arc<k8x_kube::multidoc::MultiDocSession>,
     /// Mutation confirm tickets (CS-12-1). Eager and cheap: the session owns
     /// caps, TTL and window/cluster ownership internally (std lock, never
     /// held across an await). Window reload/destroy ⇒ `close_window`;
@@ -159,6 +164,7 @@ impl Default for AppState {
             pod_execs: Arc::new(k8x_term::pod_exec::PodExecManager::new()),
             port_forwards: Arc::new(k8x_kube::port_forward_session::PortForwardManager::new()),
             manifests: Arc::new(k8x_kube::manifest::ManifestSession::new()),
+            multidocs: Arc::new(k8x_kube::multidoc::MultiDocSession::new()),
             mutations: Arc::new(k8x_kube::mutation::MutationSession::new()),
             drains: Arc::new(k8x_kube::drain::DrainSession::new()),
             settings: crate::settings::SettingsState::default(),

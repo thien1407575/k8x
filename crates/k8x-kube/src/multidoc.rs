@@ -819,10 +819,16 @@ pub enum DocFailReason {
 #[serde(rename_all = "camelCase", tag = "state")]
 pub enum DocApplyOutcome {
     Applied,
-    Conflict { conflicts: u32 },
+    Conflict {
+        conflicts: u32,
+    },
     /// The server rejected the document (HTTP 422).
-    Invalid { reason: DocInvalidReason },
-    Failed { reason: DocFailReason },
+    Invalid {
+        reason: DocInvalidReason,
+    },
+    Failed {
+        reason: DocFailReason,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -1031,7 +1037,8 @@ impl MultiDocSession {
         let (mut applied, mut failed) = (0u32, 0u32);
         for (n, body) in ticket.bodies.iter().enumerate() {
             let index = u32::try_from(n + 1).unwrap_or(u32::MAX);
-            let text_of = |v: Option<&serde_json::Value>| v.and_then(serde_json::Value::as_str).map(str::to_owned);
+            let text_of =
+                |v: Option<&serde_json::Value>| v.and_then(serde_json::Value::as_str).map(str::to_owned);
             let meta = body.get("metadata");
             let api_version = text_of(body.get("apiVersion")).unwrap_or_default();
             let kind = text_of(body.get("kind")).unwrap_or_default();

@@ -1387,3 +1387,91 @@ export async function resourceSchema(clusterId: string, gvr: SchemaGvr): Promise
   }
   return unwrap(commands.resourceSchema(clusterId, gvr.group, gvr.version, gvr.resource));
 }
+
+// ---------------------------------------------------------------------------
+// CS-33 33-2a — multi-document apply + topology (openspec/changes/
+// cs-33-helm-topology/design.md §3/§4). Thin wrappers over generated
+// `commands.*`; the cluster id is a claim, Rust resolves it from the window
+// binding. Mock mode never fabricates results: dry-run / apply report no
+// documents (and no confirm id), topology is the root alone.
+// ---------------------------------------------------------------------------
+
+import type {
+  BatchApply_Serialize,
+  BatchDryRun_Serialize,
+  MultiDocApplyRequest,
+  MultiDocDryRunRequest,
+  TopoKind,
+  TopologyResult,
+  TopologyRoot,
+} from "./bindings";
+
+export type BatchDryRun = BatchDryRun_Serialize;
+export type BatchApply = BatchApply_Serialize;
+export type { MultiDocApplyRequest, MultiDocDryRunRequest, TopoKind, TopologyResult, TopologyRoot };
+
+/** Layout column per kind (mirrors Rust `TopoKind::layer`; used by mock mode). */
+const MOCK_TOPO_LAYER: Record<TopoKind, number> = {
+  Ingress: 0,
+  Service: 1,
+  Deployment: 2,
+  StatefulSet: 2,
+  DaemonSet: 2,
+  CronJob: 2,
+  ReplicaSet: 3,
+  Job: 3,
+  Pod: 4,
+};
+
+/**
+ * Dry-run a multi-document YAML text (CS-33). Tauri:
+ * `commands.manifestDocsDryRun(request)`; errors rethrown as the typed
+ * `IpcError`. `confirmId` is set ONLY when every document is ready/deferred.
+ * Mock mode: no documents, no confirm id.
+ */
+export async function manifestDocsDryRun(request: MultiDocDryRunRequest): Promise<BatchDryRun> {
+  if (isMockMode()) {
+    return { documents: [], canApply: false, confirmId: null, force: request.force };
+  }
+  return unwrap(commands.manifestDocsDryRun(request));
+}
+
+/**
+ * Apply exactly what a batch confirm id holds, document by document
+ * (CS-33; consumes the ticket; no rollback). Tauri:
+ * `commands.manifestDocsApply(request)`. Mock mode: nothing applied.
+ */
+export async function manifestDocsApply(request: MultiDocApplyRequest): Promise<BatchApply> {
+  if (isMockMode()) {
+    return { documents: [], applied: 0, failed: 0 };
+  }
+  return unwrap(commands.manifestDocsApply(request));
+}
+
+/**
+ * Topology graph around `root` in one namespace (CS-33). Tauri:
+ * `commands.topologyGet(clusterId, namespace, root)` — positional args; the
+ * typed `IpcError` is rethrown as-is. Mock mode: the root alone, health
+ * `unknown`, nothing unavailable.
+ */
+export async function topologyGet(
+  clusterId: string,
+  namespace: string,
+  root: TopologyRoot,
+): Promise<TopologyResult> {
+  if (isMockMode()) {
+    const id = `${root.kind}/${root.name}`;
+    return {
+      topology: {
+        namespace,
+        root: id,
+        nodes: [{ id, kind: root.kind, name: root.name, layer: MOCK_TOPO_LAYER[root.kind], health: "unknown" }],
+        edges: [],
+        truncated: false,
+        omitted: 0,
+      },
+      unavailable: [],
+    };
+  }
+  return unwrap(commands.topologyGet(clusterId, namespace, root));
+}

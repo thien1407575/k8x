@@ -21,6 +21,7 @@ pub mod lifecycle;
 pub mod logs;
 pub mod manifest;
 pub mod metrics;
+pub mod multidoc;
 pub mod mutation;
 pub mod object_view;
 pub mod pod_exec;
@@ -29,6 +30,7 @@ pub mod schema;
 pub mod settings;
 pub mod state;
 pub mod terminal;
+pub mod topology;
 pub mod watch;
 pub mod window;
 pub mod workload;
@@ -133,7 +135,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             layout::layout_reset,
             layout::layout_pop_out,
             layout::layout_redock,
-            layout::layout_take_seed
+            layout::layout_take_seed,
+            multidoc::manifest_docs_dry_run,
+            multidoc::manifest_docs_apply,
+            topology::topology_get
         ])
         .events(collect_events![
             AppReady,
