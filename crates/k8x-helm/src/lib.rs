@@ -1,8 +1,7 @@
 //! `k8x-helm` — Helm operations (PLAN §5, P2; CS-33 slice 33-2b, Zone B).
 //!
-//! **Frozen stubs (red)** — types, constants and signatures are the contract
-//! pinned by `crates/k8x-helm/tests/*.rs`; implementers replace every
-//! `// STUB (red)` body, nothing else. Design:
+//! Types, constants and signatures are the contract pinned by
+//! `crates/k8x-helm/tests/*.rs` (frozen). Design:
 //! `openspec/changes/cs-33-helm-topology/design.md` §1 (+ the frozen argv table
 //! §1.3a) and `design-review.md` A1–A10 (binding).
 //!
@@ -72,8 +71,7 @@ impl ReleaseRef {
     /// `IpcValidation` whose text contains `namespace` / `release` and NEVER
     /// the offending value (not even an escaped preview).
     pub fn validate(&self) -> Result<(), K8xError> {
-        // STUB (red): accepts everything.
-        Ok(())
+        argv::validate_release(self)
     }
 }
 

@@ -1,17 +1,26 @@
 //! Single-use mutation tickets + the concurrency slots (design §1.3,
-//! design-review A3, A4, A8). **Frozen stub (red).** PURE: no process, no
-//! `ClusterConnection` — the IPC glue fetches history / manifest through
-//! `run_capped`, hands them in, and runs the returned [`HelmCommand`] itself.
+//! design-review A3, A4, A8). PURE: no process, no `ClusterConnection` — the
+//! IPC glue fetches history / manifest through `run_capped`, hands them in,
+//! and runs the returned [`HelmCommand`] itself.
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use k8x_core::K8xError;
 use k8x_core::risk::Risk;
 use serde::Serialize;
 
-use crate::mask::ImpactSummary;
-use crate::{HelmOp, ReleaseRef, RevisionRow, TICKET_TTL, TICKETS_CAP, TICKETS_PER_WINDOW_CAP};
+use crate::mask::{ImpactSummary, summarize_manifest};
+use crate::{
+    HelmOp, MAX_CONCURRENT, ReleaseRef, RevisionRow, TICKET_TTL, TICKETS_CAP, TICKETS_PER_WINDOW_CAP,
+};
+
+/// Prefix of every helm confirm id.
+const TICKET_ID_PREFIX: &str = "h-";
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Who asks: the window and the cluster id `resolve_cluster` pinned.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,49 +93,120 @@ pub enum HelmGateError {
     TypedName,
 }
 
+/// Window labels currently holding a slot. Manual `Debug`: count only.
+#[derive(Default)]
+struct SlotTable(Mutex<Vec<String>>);
+
+impl std::fmt::Debug for SlotTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SlotTable")
+            .field("held", &lock(&self.0).len())
+            .finish()
+    }
+}
+
 /// App-wide helm slots: ≤ [`crate::MAX_CONCURRENT`] total, ≤ 1 per window.
 #[derive(Debug, Default)]
-pub struct HelmSlots {}
+pub struct HelmSlots {
+    held: SlotTable,
+}
 
 impl HelmSlots {
     #[must_use]
     pub fn new() -> Self {
-        Self {}
+        Self::default()
     }
 
     /// Take a slot for `window_label`; `None` when busy. The guard owns the
     /// `Arc` (it moves into `spawn_blocking`) and frees the slot on drop.
     #[must_use]
-    pub fn try_acquire(self: &Arc<Self>, _window_label: &str) -> Option<SlotGuard> {
-        // STUB (red).
-        None
+    pub fn try_acquire(self: &Arc<Self>, window_label: &str) -> Option<SlotGuard> {
+        let mut held = lock(&self.held.0);
+        if held.len() >= MAX_CONCURRENT || held.iter().any(|w| w == window_label) {
+            return None;
+        }
+        held.push(window_label.to_owned());
+        Some(SlotGuard {
+            slots: Arc::clone(self),
+            window_label: window_label.to_owned(),
+        })
+    }
+
+    fn release(&self, window_label: &str) {
+        let mut held = lock(&self.held.0);
+        if let Some(pos) = held.iter().position(|w| w == window_label) {
+            held.remove(pos);
+        }
     }
 }
 
 /// Frees its slot on drop.
-#[derive(Debug)]
-pub struct SlotGuard {}
+pub struct SlotGuard {
+    slots: Arc<HelmSlots>,
+    window_label: String,
+}
+
+impl std::fmt::Debug for SlotGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SlotGuard").finish_non_exhaustive()
+    }
+}
 
 impl Drop for SlotGuard {
     fn drop(&mut self) {
-        // STUB (red): the implementer releases the slot here.
+        self.slots.release(&self.window_label);
+    }
+}
+
+/// One stored ticket.
+struct Ticket {
+    id: String,
+    window_label: String,
+    cluster_id: String,
+    conn_id: u64,
+    command: HelmCommand,
+    created: Instant,
+}
+
+#[derive(Default)]
+struct Store {
+    tickets: Vec<Ticket>,
+    next_id: u64,
+}
+
+/// The ticket store behind a mutex. Manual `Debug`: counts only (release
+/// names never print).
+#[derive(Default)]
+struct Tickets(Mutex<Store>);
+
+impl std::fmt::Debug for Tickets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tickets")
+            .field("len", &lock(&self.0).tickets.len())
+            .finish()
     }
 }
 
 /// Ticket store. Evicts the window's oldest over the per-window cap and the
 /// process-wide oldest over the total cap (same policy as `MutationSession`).
 #[derive(Debug, Default)]
-pub struct HelmSession {}
+pub struct HelmSession {
+    limits: HelmLimits,
+    tickets: Tickets,
+}
 
 impl HelmSession {
     #[must_use]
     pub fn new() -> Self {
-        Self {}
+        Self::default()
     }
 
     #[must_use]
-    pub fn with_limits(_limits: HelmLimits) -> Self {
-        Self {}
+    pub fn with_limits(limits: HelmLimits) -> Self {
+        Self {
+            limits,
+            tickets: Tickets::default(),
+        }
     }
 
     /// Plan a rollback to `revision`. `history` = rows the glue got from
@@ -138,15 +218,39 @@ impl HelmSession {
     /// naming `release` / `namespace` for an invalid [`ReleaseRef`].
     pub fn prepare_rollback(
         &self,
-        _owner: &HelmOwner,
-        _conn_id: u64,
-        _release: &ReleaseRef,
-        _revision: u32,
-        _history: &[RevisionRow],
-        _manifest_text: &str,
+        owner: &HelmOwner,
+        conn_id: u64,
+        release: &ReleaseRef,
+        revision: u32,
+        history: &[RevisionRow],
+        manifest_text: &str,
     ) -> Result<HelmPlan, K8xError> {
-        // STUB (red).
-        Err(K8xError::IpcValidation("helm session stub".to_owned()))
+        release.validate()?;
+        let Some(target) = history.iter().find(|r| r.revision == revision && revision != 0) else {
+            return Err(K8xError::IpcValidation(
+                "invalid revision: not in the release history".to_owned(),
+            ));
+        };
+        let command = HelmCommand {
+            op: HelmOp::Rollback {
+                release: release.clone(),
+                revision,
+            },
+            context: owner.cluster_id.clone(),
+        };
+        let confirm_id = self.issue(owner, conn_id, command);
+        Ok(HelmPlan {
+            confirm_id,
+            action: HelmAction::Rollback,
+            release: release.clone(),
+            context: owner.cluster_id.clone(),
+            risk: Risk::Destructive,
+            to_revision: Some(revision),
+            to_chart: Some(target.chart.clone()),
+            to_status: Some(target.status.clone()),
+            typed_name_required: false,
+            summary: summarize_manifest(manifest_text, &release.namespace),
+        })
     }
 
     /// Plan an uninstall; `manifest_text` = the CURRENT manifest.
@@ -155,13 +259,67 @@ impl HelmSession {
     /// `IpcValidation` for an invalid [`ReleaseRef`].
     pub fn prepare_uninstall(
         &self,
-        _owner: &HelmOwner,
-        _conn_id: u64,
-        _release: &ReleaseRef,
-        _manifest_text: &str,
+        owner: &HelmOwner,
+        conn_id: u64,
+        release: &ReleaseRef,
+        manifest_text: &str,
     ) -> Result<HelmPlan, K8xError> {
-        // STUB (red).
-        Err(K8xError::IpcValidation("helm session stub".to_owned()))
+        release.validate()?;
+        let command = HelmCommand {
+            op: HelmOp::Uninstall(release.clone()),
+            context: owner.cluster_id.clone(),
+        };
+        let confirm_id = self.issue(owner, conn_id, command);
+        Ok(HelmPlan {
+            confirm_id,
+            action: HelmAction::Uninstall,
+            release: release.clone(),
+            context: owner.cluster_id.clone(),
+            risk: Risk::Destructive,
+            to_revision: None,
+            to_chart: None,
+            to_status: None,
+            typed_name_required: true,
+            summary: summarize_manifest(manifest_text, &release.namespace),
+        })
+    }
+
+    /// Store a ticket (evicting per the caps) and return its id.
+    fn issue(&self, owner: &HelmOwner, conn_id: u64, command: HelmCommand) -> String {
+        let mut store = lock(&self.tickets.0);
+        let ttl = self.limits.ttl;
+        store.tickets.retain(|t| t.created.elapsed() < ttl);
+        store.next_id = store.next_id.saturating_add(1);
+        let id = format!("{TICKET_ID_PREFIX}{}", store.next_id);
+        store.tickets.push(Ticket {
+            id: id.clone(),
+            window_label: owner.window_label.clone(),
+            cluster_id: owner.cluster_id.clone(),
+            conn_id,
+            command,
+            created: Instant::now(),
+        });
+        // Insertion order == age order: the first match is the oldest.
+        while store
+            .tickets
+            .iter()
+            .filter(|t| t.window_label == owner.window_label)
+            .count()
+            > self.limits.per_window
+        {
+            let Some(pos) = store
+                .tickets
+                .iter()
+                .position(|t| t.window_label == owner.window_label)
+            else {
+                break;
+            };
+            store.tickets.remove(pos);
+        }
+        while store.tickets.len() > self.limits.total {
+            store.tickets.remove(0);
+        }
+        id
     }
 
     /// Order: (1) acquire a slot — busy ⇒ `Busy`, ticket untouched; (2) find
@@ -174,31 +332,68 @@ impl HelmSession {
     /// [`HelmGateError`].
     pub fn consume(
         &self,
-        _owner: &HelmOwner,
-        _conn_id: u64,
-        _confirm_id: &str,
-        _typed_name: Option<&str>,
-        _slots: &Arc<HelmSlots>,
+        owner: &HelmOwner,
+        conn_id: u64,
+        confirm_id: &str,
+        typed_name: Option<&str>,
+        slots: &Arc<HelmSlots>,
     ) -> Result<(HelmCommand, SlotGuard), HelmGateError> {
-        // STUB (red).
-        Err(HelmGateError::UnknownTicket)
+        // (1) The slot first: a busy slot never touches the ticket (A4).
+        let guard = slots
+            .try_acquire(&owner.window_label)
+            .ok_or(HelmGateError::Busy)?;
+        let mut store = lock(&self.tickets.0);
+        // (2) Find + bind.
+        let Some(pos) = store.tickets.iter().position(|t| t.id == confirm_id) else {
+            return Err(HelmGateError::UnknownTicket);
+        };
+        let expired = store
+            .tickets
+            .get(pos)
+            .is_none_or(|t| t.created.elapsed() >= self.limits.ttl);
+        if expired {
+            store.tickets.remove(pos);
+            return Err(HelmGateError::UnknownTicket);
+        }
+        let Some(ticket) = store.tickets.get(pos) else {
+            return Err(HelmGateError::UnknownTicket);
+        };
+        if ticket.window_label != owner.window_label
+            || ticket.cluster_id != owner.cluster_id
+            || ticket.conn_id != conn_id
+        {
+            return Err(HelmGateError::UnknownTicket);
+        }
+        // (3) Uninstall: the exact release name (A8).
+        if let HelmOp::Uninstall(release) = &ticket.command.op
+            && typed_name != Some(release.name.as_str())
+        {
+            return Err(HelmGateError::TypedName);
+        }
+        // (4) Single use.
+        let ticket = store.tickets.remove(pos);
+        Ok((ticket.command, guard))
     }
 
     /// Drop every ticket of a window; returns how many.
-    pub fn close_window(&self, _window_label: &str) -> usize {
-        // STUB (red).
-        0
+    pub fn close_window(&self, window_label: &str) -> usize {
+        let mut store = lock(&self.tickets.0);
+        let before = store.tickets.len();
+        store.tickets.retain(|t| t.window_label != window_label);
+        before - store.tickets.len()
     }
 
     /// Drop every ticket of a cluster; returns how many.
-    pub fn close_cluster(&self, _cluster_id: &str) -> usize {
-        // STUB (red).
-        0
+    pub fn close_cluster(&self, cluster_id: &str) -> usize {
+        let mut store = lock(&self.tickets.0);
+        let before = store.tickets.len();
+        store.tickets.retain(|t| t.cluster_id != cluster_id);
+        before - store.tickets.len()
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        0
+        lock(&self.tickets.0).tickets.len()
     }
 
     #[must_use]
