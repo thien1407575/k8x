@@ -2,7 +2,7 @@
 
 Branch `ai/cc/cs-33-helm-topology` (from `p1-integration`, includes CS-30/31/32). Never push. No new dependencies, no `unsafe`, no `unwrap`/`expect`/`panic!` in production paths, static errors only, never log text/bodies/values/argv. Escalate after 2 CI failures. Any Tauri capability / permission / `tauri.conf.json` / `k8x-config` / `k8x-app/Cargo.toml` need → **stop, Zone A** (see cs-33a below).
 
-Acceptance tests are READ-ONLY for implementers. `design.md` §3/§4 interfaces and the committed stubs `crates/k8x-kube/src/{multidoc,topology}.rs` (signatures / types / constants) are FROZEN (bodies only). `manifest.rs` is frozen except the single zero-behaviour-change extraction allowed in slice 33-2.
+Acceptance tests are READ-ONLY for implementers. `design.md` §3/§4 interfaces and the committed stubs `crates/k8x-kube/src/{multidoc,topology}.rs` (signatures / types / constants) are FROZEN (bodies only). `manifest.rs` is frozen except the single zero-behaviour-change extraction allowed in slice 33-2a.
 
 ## Gates
 
@@ -15,10 +15,11 @@ Acceptance tests are READ-ONLY for implementers. `design.md` §3/§4 interfaces 
 | Slice | Scope | Zone | Lane | Model | Depends on |
 |---|---|---|---|---|---|
 | 33-1 | `k8x-kube::multidoc` (pure) + `k8x-kube::topology` (pure + `topology_for` fetch) bodies | B | rust | Sonnet | G1 |
-| 33-2 | `k8x-helm` crate (argv, env, runner, decode, masking, tickets) + `MultiDocSession` batch dry-run/apply + `k8x-app` commands (helm, multidoc, topology) + registration + `gen-types` + `api.ts` | B | rust | Sonnet (Opus if the planner follow-up splits Helm out) | 33-1 (blocking: defines splitter/types 33-2 uses; Zone B ⇒ security-reviewer in that review); **cs-33a G2** for the Helm commands |
-| 33-3 | UI: Helm releases + Topology SVG + Apply-documents editor | C | ui | Sonnet | 33-2 (`bindings.ts` regenerated) |
+| 33-2a | `MultiDocSession` batch dry-run/apply (batch gate + tickets) + topology fixes (G2-33-1 F1 perf, F2 doc, N1 root error, N2 `as_str`) + `k8x-app` commands `manifest_docs_dry_run` / `manifest_docs_apply` / `topology_get` + registration + `gen-types` + `api.ts` | B | rust | Sonnet | 33-1 (done, G2 APPROVE-WITH-NITS); **no cs-33a** |
+| 33-2b | `k8x-helm` (argv, env, runner, decode, masking, tickets, slots) + `k8x-app` Helm commands (6) + registration + `gen-types` + `api.ts` | B | rust | **Opus** (process spawn + env scrub + secret masking; the planner split it out, as the original row required) | **33-2a merged** (both touch `k8x-app/src/{lib,state}.rs`, `bindings.ts`, `api.ts` — never parallel) **and Zone A change cs-33a merged into this branch** (APPROVED; Opus merges it before 33-2b starts) |
+| 33-3 | UI: Helm releases + Topology SVG + Apply-documents editor | C | ui | Sonnet | 33-2a + 33-2b (`bindings.ts` regenerated) |
 
-33-2 is the largest slice. A planner follow-up at slice start MAY split it into **33-2a** (multidoc session + topology IPC — needs no cs-33a) and **33-2b** (Helm — needs cs-33a); 33-3 MAY split into 33-3a releases / 33-3b topology / 33-3c apply-documents (three independent components, but all mount from `ui/src/App.tsx` / the command registry ⇒ they must NOT run in parallel with each other or with another change touching those hot files).
+33-2 was split by the 2026-11-21 planner follow-up into 33-2a and 33-2b (see the table); 33-3 MAY split into 33-3a releases / 33-3b topology / 33-3c apply-documents (three independent components, but all mount from `ui/src/App.tsx` / the command registry ⇒ they must NOT run in parallel with each other or with another change touching those hot files).
 
 ## cs-33a — Zone A change (separate, small; Opus writes, `security-reviewer` on Fable 5.2 approves, G2 before any dependent slice)
 
@@ -34,13 +35,30 @@ Acceptance tests are READ-ONLY for implementers. `design.md` §3/§4 interfaces 
 - `openspec/changes/cs-33-helm-topology/tasks.md` (tick boxes only), `openspec/changes/cs-33-helm-topology/evidence/` (NEW, EVD notes).
 - NOT in this slice: any `k8x-app` / `k8x-helm` file, `lib.rs` (modules already declared), `bindings.ts`.
 
-### Slice 33-2 — Zone B, rust lane (Sonnet, ~120 min; may split, see above)
-- `crates/k8x-helm/src/{lib,argv,env,runner,decode,mask,session}.rs` (NEW modules; `lib.rs` re-exports) + `crates/k8x-helm/Cargo.toml` (path dep `k8x-kube`; workspace deps `serde`, `serde_json`, `thiserror`, `specta` — already locked, no new crate; dev-dependency `k8s-openapi` with `features = ["v1_36"]`, as `k8x-kube` does, so a standalone `cargo test -p k8x-helm` links — the version feature is deliberately off in libs) + `Cargo.lock` (the `k8x-helm` dependency lines only) + `crates/k8x-helm/tests/*.rs` (planner follow-up writes the red core tests at slice start; implementer adds `helm_runner.rs`: re-invoke the test binary as the fake `helm` via an env-var-gated test fn — flood stdout > cap, hang > timeout, big stderr, exit codes — no `#[ignore]`).
-- `crates/k8x-kube/src/multidoc.rs` — add `MultiDocSession` + batch types (design §3); `crates/k8x-kube/src/manifest.rs` — ONLY a `pub(crate)` extraction of the SSA request + conflict/invalid mapping, zero behaviour change (`tests/manifest*.rs` untouched and green); `crates/k8x-kube/tests/multidoc_net.rs` (NEW, implementer-written: dry-run all / apply per document, partial failure, Secret refused, deferred namespace, ticket single-use, caps, no marker in output).
-- `crates/k8x-app/src/{helm,multidoc,topology}.rs` (NEW glue: validate → `resolve_cluster(` FIRST → clone `Arc<ClusterConnection>`, release lock → delegate → `IpcError::from`; window reload/destroy and cluster disconnect revoke tickets and cancel helm) + `crates/k8x-app/src/{lib,state}.rs` (register commands, hold sessions).
-- `crates/k8x-core/tests/wire_helm.rs`, `wire_multidoc.rs`, `wire_topology.rs` (NEW, implementer-written: boundary validation + DTO shapes, mirrors `wire_prometheus.rs`).
-- `ui/src/lib/bindings.ts` (generated by `just gen-types` only), `ui/src/lib/api.ts`, `ui/src/lib/api.helm.test.ts`, `api.topology.test.ts`, `api.multidoc.test.ts` (NEW: thin wrappers).
-- Integrity ack **IA-33-2-a** (Opus, committed ahead of 33-2, Q8): `crates/k8x-core/tests/window_f1_guard.rs` lists every new cluster-scoped command in `RESOLVED`. The implementer does not edit this file.
+### Slice 33-2a — Zone B, rust lane (Sonnet, ~100 min; NO cs-33a needed)
+Start: the red commits of the 2026-11-21 planner pass (`test(k8x-kube): [red] batch gate/tickets, F1 perf, N2 …`). Goal: turn `tests/multidoc_batch.rs` + `tests/topology_perf.rs` green without touching any pre-existing test.
+- `crates/k8x-kube/src/multidoc.rs` — replace the `// STUB (red)` bodies of `batch_gate` and `BatchTickets` (private fields only; every public signature / constant / type is **FROZEN**), and ADD `MultiDocSession` (+ its result wire types) per design §3: `dry_run` withholds the confirm id when `batch_gate` is false, `apply` takes the batch ticket with `BatchTickets::take`, continues past failures, reports per document. Session/result types are implementer-designed (no pinned test); the pure pieces they call are pinned.
+- `crates/k8x-kube/src/manifest.rs` — ONLY a `pub(crate)` extraction of the SSA request + conflict/invalid mapping, zero behaviour change (`tests/manifest*.rs` untouched and green).
+- `crates/k8x-kube/src/topology.rs` — bodies only, no public type change: `TopoKind::as_str` (N2) and `Graph::id` built from it; `build_topology` health pass + cap loop O(N+E) (F1; design §4 rule 10); `topology_for` keeps the failure class per kind so a 403 on the root's kind → `K8s { Forbidden }` and any other root-kind failure → `K8s { Unknown, "root kind unavailable" }` (N1; rule 11); the synchronous build runs off the async worker (`spawn_blocking`, in `topology_for` or the glue). F2 needs no code (rule 9 documents the behaviour; the perf test asserts it).
+- `crates/k8x-kube/tests/multidoc_net.rs` (NEW, implementer-written, fake API server in the style of `topology_net.rs`: dry-run all / apply per document, partial failure, Secret refused, deferred namespace, **no confirm id unless every document is Ready/Deferred (A8)**, ticket single-use, caps, no marker in output) and `crates/k8x-kube/tests/topology_root_net.rs` (NEW, implementer-written: root kind 403 → `Forbidden`, other failure → `Unknown`; non-root 403 → still `unavailable`).
+- `crates/k8x-app/src/{multidoc,topology}.rs` (NEW glue: validate → `resolve_cluster(` FIRST → clone `Arc<ClusterConnection>`, release lock → delegate → `IpcError::from`; window reload/destroy and cluster disconnect call `BatchTickets::close_window` / `close_cluster`) + `crates/k8x-app/src/{lib,state}.rs` (register ONLY `manifest_docs_dry_run`, `manifest_docs_apply`, `topology_get`; hold the `BatchTickets`).
+- `crates/k8x-core/tests/wire_multidoc.rs`, `wire_topology.rs` (NEW, implementer-written: boundary validation + DTO shapes, mirrors `wire_prometheus.rs`).
+- `ui/src/lib/bindings.ts` (generated by `just gen-types` only), `ui/src/lib/api.ts`, `ui/src/lib/api.multidoc.test.ts`, `ui/src/lib/api.topology.test.ts` (NEW: thin wrappers).
+- Integrity ack **IA-33-2-a** (below). NOT in this slice: any `crates/k8x-helm/**` file, `crates/k8x-app/Cargo.toml`, `crates/k8x-core/tests/window_f1_guard.rs`.
+
+### Slice 33-2b — Zone B, rust lane (**Opus**, ~150 min; starts only after 33-2a is merged AND cs-33a is merged into this branch)
+Start: the red commit `test(k8x-helm): [red] argv/env/runner/decode/mask/session …`. Goal: replace every `// STUB (red)` body so `cargo test -p k8x-helm` is green; signatures, types, constants and `lib.rs` re-exports are **FROZEN** (design §1.3 / §1.3a / §1.3b).
+- `crates/k8x-helm/src/{lib,argv,env,runner,decode,mask,session}.rs` — bodies only (private fields / helpers may be added; `HelmSession`, `HelmSlots`, `SlotGuard` private state is theirs). `crates/k8x-helm/Cargo.toml` and the `k8x-helm` lines of `Cargo.lock` are **already final** (planner pass: path dep `k8x-kube`, workspace `serde`, `serde_json`, `thiserror`, `specta` — all in `[workspace.dependencies]` and already locked, no new crate; dev-dep `k8s-openapi` `v1_36`) — no further manifest edit.
+- `crates/k8x-app/src/helm.rs` (NEW glue: validate → `resolve_cluster(` FIRST → clone `Arc<ClusterConnection>`, release lock → `locate_helm` + `scrub_env` + `build_argv` + `run_capped` via `spawn_blocking` → decode / mask → `IpcError::from`; reads poll the window's cancel flag, **mutations do not (A4)**; window destroy / cluster disconnect call `HelmSession::close_window` / `close_cluster`; every read returns `{state:"available",…} | {state:"unavailable",reason,hint}`) + `crates/k8x-app/src/{lib,state}.rs` (register ONLY the six `helm_*` commands, hold `HelmSession` + `Arc<HelmSlots>`, derive `conn_id`). `HelmPlan` has no `specta::Type` (`Risk`): add a wire DTO.
+- `crates/k8x-core/tests/wire_helm.rs` (NEW, implementer-written: boundary validation + DTO shapes).
+- `ui/src/lib/bindings.ts` (generated only), `ui/src/lib/api.ts`, `ui/src/lib/api.helm.test.ts` (NEW: thin wrappers).
+- NOT in this slice: any `crates/k8x-kube/**` file (33-2a owns them), `crates/k8x-app/Cargo.toml` (cs-33a), `window_f1_guard.rs`, `helm_*.rs` tests.
+
+### Integrity ack IA-33-2-a (Opus; the implementer never edits `crates/k8x-core/tests/window_f1_guard.rs`)
+Every new cluster-scoped `#[tauri::command]` (all take `window: tauri::WebviewWindow`, call `resolve_cluster(` first) must be listed in `RESOLVED`. The guard compares the found set with the expected set **both ways**, so a name added before its command exists is as red as a command added before its name: Opus adds each batch **in the integration step of its own sub-slice** (same merge as the commands; IA-32-2-a precedent) — the implementer runs `just check` minus that guard until then and says so.
+- **33-2a (3):** `manifest_docs_dry_run`, `manifest_docs_apply`, `topology_get`.
+- **33-2b (6):** `helm_releases_list`, `helm_release_history`, `helm_release_values`, `helm_release_manifest`, `helm_mutation_prepare`, `helm_mutation_execute`.
+(No existing command in `crates/k8x-app/src` uses any of these names — checked 2026-11-21.)
 
 ### Slice 33-3 — Zone C, ui lane (Sonnet, ~150 min; may split)
 Starts only after 33-2 is merged (bindings) and a planner follow-up has written its red tests at slice start.
@@ -54,8 +72,10 @@ Starts only after 33-2 is merged (bindings) and a planner follow-up has written 
 ## READ-ONLY (committed red, do not edit to pass)
 
 - `crates/k8x-kube/tests/multidoc.rs`, `crates/k8x-kube/tests/topology.rs` — pure tests of slice 33-1.
-- `crates/k8x-kube/src/multidoc.rs`, `crates/k8x-kube/src/topology.rs` — frozen stubs; signatures/types/constants are the contract.
-- Slice 33-2 / 33-3 tests are written by a planner follow-up at slice start (33-3 needs the generated bindings; 33-2's red core tests need the `k8x-helm` module skeleton).
+- `crates/k8x-kube/src/multidoc.rs`, `crates/k8x-kube/src/topology.rs` — frozen stubs; signatures/types/constants are the contract. **FROZEN additions of the 33-2 planner pass** (bodies only): `multidoc::{BATCH_TICKET_TTL, BATCH_TICKETS_PER_WINDOW_CAP, BATCH_TICKETS_CAP, BATCH_TICKET_ID_PREFIX, MAX_BATCH_BODY_BYTES, DocDryRun, batch_gate, BatchLimits, BatchTicket, BatchTickets::{new, with_limits, issue, take, close_window, close_cluster, len, is_empty}}` and `topology::TopoKind::as_str`.
+- 33-2a: `crates/k8x-kube/tests/multidoc_batch.rs` (18), `crates/k8x-kube/tests/topology_perf.rs` (4).
+- 33-2b: `crates/k8x-helm/tests/{helm_argv,helm_env,helm_runner,helm_decode,helm_mask,helm_session}.rs` (21 + 9 + 13 + 11 + 28 + 19 = 101 test fns, one of which — `fake_helm_child` in `helm_runner.rs` — is the fake-`helm` entry point, a no-op unless `K8X_FAKE_HELM_MODE` is set) and ALL of `crates/k8x-helm/src/*.rs` signatures: **FROZEN** = every `pub` item, constant, enum variant, struct field, derive and `lib.rs` re-export (design §1.3 / §1.3a / §1.3b); bodies only. `crates/k8x-helm/Cargo.toml` + the `k8x-helm` `Cargo.lock` lines are final.
+- Slice 33-3 tests are written by a planner follow-up at slice start (33-3 needs the generated bindings).
 
 ## Red status — planner pass 2026-11-21 (slice 33-1)
 
@@ -76,6 +96,36 @@ Contract notes (what the tests pin; implement to these, do not read more into th
 - **Batch helpers**: `namespace_created_earlier` counts only an EARLIER `v1`/`Namespace` of that exact name (out-of-range position ⇒ false, no panic); `duplicate_indices` lists repeats only (first occurrence never), case-sensitive, `None` ns ≠ `Some`.
 - **Topology**: see design §4 rules 1–8; tests assert invariants (unique ids, endpoints exist, edges go to a higher layer, `id == "<Kind>/<name>"`, layer == `kind.layer()`) plus the named scenarios; cap test: 302 pods → exactly `MAX_TOPOLOGY_NODES` nodes, non-pod nodes survive, `kept + omitted == 302`; order-independence; wire shape camelCase with Kubernetes kind strings; `TopologyRoot` rejects unknown fields and kinds (`Node`).
 - **Not pinned**: error message wording beyond naming `root` / `text` / `documents`; node/edge ordering other than determinism; `Debug` text of non-text types.
+
+## Red status — 33-2 planner pass
+
+2026-11-21, Windows host (cfg(unix) branches compile-checked by construction only; `helm_env` = 9 tests here, 8 on Unix). Commits: `test(k8x-helm): [red] …`, `test(k8x-kube): [red] …`, `docs(cs-33): freeze helm argv table …`. Runs: `cargo test -p k8x-helm --no-fail-fast`, `cargo test -p k8x-kube --test multidoc_batch --test topology_perf --no-fail-fast`. `cargo test -p k8x-kube -p k8x-helm --no-run` compiles; `cargo clippy -p k8x-helm -p k8x-kube --all-targets --locked -- -D warnings` clean; `cargo fmt` clean; the pre-existing suites still pass (`multidoc` 33, `topology` 19, `topology_net` 14); `Cargo.lock` gained only the `k8x-helm` dependency lines (no new `[[package]]`).
+
+| File | red / total | guards that pass on the stub by design (must stay green once implemented) |
+|---|---|---|
+| **33-2a** `k8x-kube/tests/multidoc_batch.rs` | 11 / 18 | `an_empty_batch_gets_no_ticket`, `bodies_and_outcomes_must_match_one_to_one`, `gate_refuses_an_empty_batch`, `gate_refuses_when_any_document_is_not_ready_or_deferred`, `no_ticket_unless_every_document_is_ready_or_deferred` (the stub refuses everything), `constants_and_defaults_are_the_documented_values`, `doc_dry_run_wire_shape_is_internally_tagged_camel_case` |
+| 33-2a `k8x-kube/tests/topology_perf.rs` | 3 / 4 | `a_realistic_busy_namespace_is_instant` |
+| **33-2a total** | **14 / 22** | 8 guards |
+| **33-2b** `k8x-helm/tests/helm_argv.rs` | 18 / 21 | `locate_helm_relative_only_path_finds_nothing_even_if_everything_exists`, `parse_version_rejects_everything_else`, `release_ref_wire_shape_rejects_unknown_fields` |
+| 33-2b `helm_decode.rs` | 9 / 11 | `classify_failure_never_looks_past_the_drain_cap_and_handles_binary`, `reason_wire_tokens_are_camel_case_strings` |
+| 33-2b `helm_env.rs` | 6 / 9 | `allowlisted_variables_pass_through_unchanged`, `kubeconfig_passes_through_so_helm_reads_the_same_files_as_the_window`, `scrub_is_idempotent` (the stub is the identity function) |
+| 33-2b `helm_mask.rs` | 21 / 28 | `debug_of_masked_manifest_prints_counts_only`, `empty_and_comment_only_manifests_have_no_documents`, `nested_items_keys_of_ordinary_objects_are_not_replaced`, `placeholder_and_mask_constants_are_pinned`, `summary_carries_no_names_or_values`, `summary_of_an_empty_manifest_is_the_default`, `values_detail_has_exactly_one_variant_structure` |
+| 33-2b `helm_runner.rs` | 10 / 13 | `a_missing_program_is_a_spawn_error_not_a_panic`, `debug_of_raw_output_never_prints_bytes`; `fake_helm_child` is the fake-`helm` entry point (a no-op test), not a contract test |
+| 33-2b `helm_session.rs` | 18 / 19 | `default_limits_are_the_documented_constants` |
+| **33-2b total** | **82 / 101** | 19 passing (18 guards + the fake-child entry) |
+| **Whole pass** | **96 / 123** | |
+
+Why they fail (intended reasons): the 33-2b stubs return `Ok(vec![])` / `None` / `Err(Spawn)` / pass-through / `Err(IpcValidation("stub"))` / `UnknownTicket`; the 33-2a stubs refuse every batch and `as_str` returns `""`; `ReleaseRef::validate` accepts everything.
+
+F1 timing (the only non-binary result): `build_topology` on 500 Services × 500 Pods (one Deployment → ReplicaSet → 500 Pods, every Service selecting all of them ⇒ ~250 000 `Selects` edges) takes **13.9 s** on the dev profile with the shipped O(N·E) code (`topology_perf`, 2-job build, otherwise idle box); the output-contract asserts of that test PASS on the shipped code, only the budget assert fails. Budget **4 s**: an O(N+E) build is a few hundred thousand BTree operations plus ~3 label-match passes over 250 000 (service, pod) pairs — estimated well under 1.5 s at opt-level 0 — so 4 s leaves ≥ 2.5× headroom for a slow CI box and still sits at 0.29× the measured quadratic cost. (Release builds are irrelevant: `just check` runs dev.) If a linear implementation still exceeds 4 s on CI, escalate to the planner to re-measure rather than raising the bound.
+
+Planner notes for implementers (read before touching a failing test):
+- **`KUBECONFIG`**: the brief for this pass said "KUBE*/KUBECONFIG overrides removed"; design §1.2 / §1.7 / T2 say `KUBECONFIG` must PASS (helm must read the same files as the window). The tests follow the design: `KUBECONFIG` passes, every other `KUBE*` and every `HELM_*` is dropped. Opus: confirm at 33-2b start.
+- **Namespace errors never echo**: `k8x_kube::resources::validate_namespace` echoes a 64-char escaped preview; `helm_argv` forbids even that (design §1.3a) — `k8x-helm` needs its own static-text check.
+- **Rollback typed name**: the Rust gate pins the exact typed name for UNINSTALL (A8). Rollback is `Risk::Destructive` (A8) so the UI shows the same typed-name friction; the tests pass a typed name for rollback too, so also requiring it in Rust is allowed.
+- **Runner tests** use this test binary as the fake `helm` (`--exact fake_helm_child --nocapture`, `K8X_FAKE_HELM_MODE`); libtest prints its own banner on the child's stdout, hence caps/markers, never exact output. They were verified to compile and to fail against the stub, **not** against a reference runner; if one contradicts libtest behaviour, escalate as a planner bug — do not edit the test.
+- **`window_f1_guard.rs` is bidirectional** (found == expected): see IA-33-2-a above.
+- `HelmPlan` is serde-only (no `specta::Type`, `Risk` has none): wire DTO needed for bindings; `HelmPlan.risk` serializes as `"destructive"`.
 
 ## Open questions (planner) — each with a recommended answer
 
@@ -108,7 +158,8 @@ Contract notes (what the tests pin; implement to these, do not read more into th
 
 - Slice tests green; `just check` (Rust slices) / `just ui-check` + `just guard` (UI slice); `just guard` vs `origin/main` (test-integrity) PASS; diff contains only the slice's Allowed files.
 - 33-1: `cargo test -p k8x-kube --test multidoc --test topology --test topology_net` green; guards still green; the net test proves bounded requests, namespaced paths, 403 → `unavailable`, marker absent from all output.
-- 33-2: `just gen-types` clean (`bindings.ts` only via the generator); IA-33-2-a inventory green; every new command starts with `resolve_cluster(`; `git diff` touches nothing under `crates/k8x-app/capabilities`, `permissions`, `tauri.conf.json` and nothing in `crates/k8x-app/Cargo.toml` except cs-33a's one line (merged separately); argv/env/runner tests prove no shell, closed template, scrubbed env, cap + timeout + kill, stderr never surfaced; masking tests prove no raw value and no Secret payload.
+- 33-2a: `cargo test -p k8x-kube --test multidoc_batch --test topology_perf` green and the three pre-existing suites (`multidoc` 33, `topology` 19, `topology_net` 14) still green; `multidoc_net` proves no confirm id without an all-Ready/Deferred batch; `topology_root_net` proves N1; `just gen-types` clean (`bindings.ts` only via the generator); IA-33-2-a (3 names) green; every new command starts with `resolve_cluster(`; `git diff` touches nothing under `crates/k8x-app/capabilities`, `permissions`, `tauri.conf.json`, `crates/k8x-app/Cargo.toml`, and nothing in `crates/k8x-helm`.
+- 33-2b: `cargo test -p k8x-helm` green (101 tests); `just gen-types` clean; IA-33-2-a (6 names) green; every new command starts with `resolve_cluster(`; `git diff` touches nothing under `crates/k8x-app/capabilities`, `permissions`, `tauri.conf.json` and nothing in `crates/k8x-app/Cargo.toml` except cs-33a's one line (merged separately); argv/env/runner tests prove no shell, closed template, scrubbed env, cap + timeout + kill, stderr never surfaced; masking tests prove no raw value and no Secret payload; no file name contains `redact` (A10).
 - 33-3: every state of `ui-ux.md` §4 has a test; light + dark; no Storage use; all commands `agentAllowed: false`; no new package.
 - Evidence plan EVD-cs-33-* recorded (capture deferred to the first demo, DECISIONS #32).
 
