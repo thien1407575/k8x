@@ -7,8 +7,9 @@
 use k8x_kube::discovery::{ApiResourceInfo, ClusterDiscovery};
 use k8x_kube::manifest::{MAX_MANIFEST_TEXT_BYTES, parse_manifest_text};
 use k8x_kube::multidoc::{
-    DocHeader, DocInvalidReason, DocSlice, MAX_BATCH_TEXT_BYTES, MAX_DOCS, duplicate_indices,
-    namespace_created_earlier, parse_document, resolve_target, split_documents,
+    DocHeader, DocInvalidReason, DocSlice, HELM_MAX_DOCS, HELM_MAX_TEXT_BYTES, MAX_BATCH_TEXT_BYTES,
+    MAX_DOCS, SplitLimits, duplicate_indices, namespace_created_earlier, parse_document, resolve_target,
+    split_documents, split_documents_with,
 };
 
 const MARKER: &str = "DOC-TEXT-MARKER-CS33";
@@ -461,4 +462,73 @@ fn duplicate_indices_lists_repeats_not_first_occurrences() {
     assert_eq!(duplicate_indices(&hs), vec![2, 5]);
     assert!(duplicate_indices(&hs[..1]).is_empty());
     assert!(duplicate_indices(&[]).is_empty());
+}
+
+// ------------------------------------------------- helm-sized limits
+
+#[test]
+fn split_limits_constants_are_the_documented_values() {
+    assert_eq!(SplitLimits::EDITOR.max_docs, MAX_DOCS);
+    assert_eq!(SplitLimits::EDITOR.max_text_bytes, MAX_BATCH_TEXT_BYTES);
+    assert_eq!(SplitLimits::EDITOR.max_doc_bytes, MAX_MANIFEST_TEXT_BYTES);
+    assert_eq!(SplitLimits::HELM.max_docs, HELM_MAX_DOCS);
+    assert_eq!(SplitLimits::HELM.max_text_bytes, HELM_MAX_TEXT_BYTES);
+    assert_eq!(HELM_MAX_DOCS, 500);
+    assert_eq!(HELM_MAX_TEXT_BYTES, 8 * 1024 * 1024);
+}
+
+#[test]
+fn helm_limits_accept_a_chart_sized_manifest_the_editor_limits_reject() {
+    let many = (0..=MAX_DOCS)
+        .map(|i| format!("---\nk: v{i}\n"))
+        .collect::<String>();
+    assert!(
+        split_documents(&many).is_err(),
+        "51 documents exceed the editor cap"
+    );
+    let s = split_documents_with(&many, &SplitLimits::HELM).expect("helm-sized limits");
+    assert_eq!(s.len(), MAX_DOCS + 1);
+    assert_eq!(
+        s.iter().map(|d| d.index).collect::<Vec<_>>(),
+        (1..=51).collect::<Vec<u32>>()
+    );
+}
+
+#[test]
+fn helm_limits_do_not_fail_the_whole_split_for_one_large_document() {
+    // 1.5 MB document: over the editor per-document cap, fine for helm limits
+    // (parse_manifest_text then rejects that ONE document later).
+    let big = format!("a: 1\n---\nk: {}\n", "x".repeat(1_500_000));
+    assert!(split_documents(&big).is_err());
+    let s = split_documents_with(&big, &SplitLimits::HELM).expect("split ok");
+    assert_eq!(s.len(), 2);
+    assert!(s[1].text.len() > 1_000_000);
+}
+
+#[test]
+fn helm_limits_still_cap_the_whole_text_and_the_document_count() {
+    let huge = "a".repeat(HELM_MAX_TEXT_BYTES + 1);
+    assert!(err_text(split_documents_with(&huge, &SplitLimits::HELM)).contains("text"));
+    let many = (0..=HELM_MAX_DOCS)
+        .map(|i| format!("---\nk: v{i}\n"))
+        .collect::<String>();
+    assert!(err_text(split_documents_with(&many, &SplitLimits::HELM)).contains("documents"));
+    let at_cap = (0..HELM_MAX_DOCS)
+        .map(|i| format!("---\nk: v{i}\n"))
+        .collect::<String>();
+    assert_eq!(
+        split_documents_with(&at_cap, &SplitLimits::HELM)
+            .expect("ok")
+            .len(),
+        HELM_MAX_DOCS
+    );
+}
+
+#[test]
+fn split_documents_equals_split_documents_with_editor_limits() {
+    let text = format!("{}---\n{}", cm("a"), cm("b"));
+    assert_eq!(
+        split_documents(&text).expect("ok"),
+        split_documents_with(&text, &SplitLimits::EDITOR).expect("ok")
+    );
 }
