@@ -121,6 +121,15 @@ pub struct AppState {
     /// and cheap (std lock, never held across an await). Window reload/destroy
     /// ⇒ `close_window`; disconnect / reconnect-replace ⇒ `close_cluster`.
     pub multidocs: Arc<k8x_kube::multidoc::MultiDocSession>,
+    /// Helm rollback / uninstall tickets (CS-33 33-2b), bound to window +
+    /// cluster + connection identity. Std lock, never held across an await.
+    /// Window reload/destroy ⇒ `close_window`; disconnect ⇒ `close_cluster`.
+    pub helm: Arc<k8x_helm::HelmSession>,
+    /// App-wide helm process slots for mutations (≤ 2 total, ≤ 1 per window).
+    pub helm_slots: Arc<k8x_helm::HelmSlots>,
+    /// In-flight helm reads and their cancel flags (set on window reload /
+    /// destroy and cluster teardown).
+    pub helm_reads: Arc<crate::helm::HelmReads>,
     /// Mutation confirm tickets (CS-12-1). Eager and cheap: the session owns
     /// caps, TTL and window/cluster ownership internally (std lock, never
     /// held across an await). Window reload/destroy ⇒ `close_window`;
@@ -165,6 +174,9 @@ impl Default for AppState {
             port_forwards: Arc::new(k8x_kube::port_forward_session::PortForwardManager::new()),
             manifests: Arc::new(k8x_kube::manifest::ManifestSession::new()),
             multidocs: Arc::new(k8x_kube::multidoc::MultiDocSession::new()),
+            helm: Arc::new(k8x_helm::HelmSession::new()),
+            helm_slots: Arc::new(k8x_helm::HelmSlots::new()),
+            helm_reads: Arc::new(crate::helm::HelmReads::default()),
             mutations: Arc::new(k8x_kube::mutation::MutationSession::new()),
             drains: Arc::new(k8x_kube::drain::DrainSession::new()),
             settings: crate::settings::SettingsState::default(),
