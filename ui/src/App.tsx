@@ -85,6 +85,9 @@ import Breadcrumb from "./components/shell/Breadcrumb";
 import MainSplit from "./components/shell/MainSplit";
 import Sidebar from "./components/shell/Sidebar";
 import HelmPanel from "./components/helm/HelmPanel";
+import TopologyPanel from "./components/topology/TopologyPanel";
+import { topoKindOfGvr } from "./lib/topology/layout";
+import type { TopoKind, TopoNode } from "./lib/bindings";
 import TabStrip from "./components/shell/TabStrip";
 import DockHeader from "./components/shell/DockHeader";
 import DockRail from "./components/shell/DockRail";
@@ -1163,6 +1166,8 @@ export default function App() {
   const [forwardsOpen, setForwardsOpen] = useState(false);
   /** CS-33 (33-3a): the Helm releases view covers the main zone while open. */
   const [helmOpen, setHelmOpen] = useState(false);
+  /** CS-33 (33-3b): the standalone Topology view (palette `topology.open`) covers main while open. */
+  const [topologyOpen, setTopologyOpen] = useState(false);
   /** Statusbar anchor for the list; badge ref so Esc returns focus to it. */
   const footerRef = useRef<HTMLElement | null>(null);
   const badgeRef = useRef<HTMLButtonElement | null>(null);
@@ -3722,6 +3727,28 @@ export default function App() {
     [registry],
   );
 
+  /** CS-33 (33-3b): opening a topology node shows that object's table row in
+   *  this window (same cluster, through `view.showResource`); the standalone
+   *  Topology view closes so the table is visible. */
+  const openTopologyNode = useCallback(
+    (namespace: string, node: TopoNode) => {
+      const gvrOfKind: Record<TopoKind, string> = {
+        Pod: "v1/pods",
+        Service: "v1/services",
+        Deployment: "apps/v1/deployments",
+        StatefulSet: "apps/v1/statefulsets",
+        DaemonSet: "apps/v1/daemonsets",
+        ReplicaSet: "apps/v1/replicasets",
+        Job: "batch/v1/jobs",
+        CronJob: "batch/v1/cronjobs",
+        Ingress: "networking.k8s.io/v1/ingresses",
+      };
+      setTopologyOpen(false);
+      showOwnerResource({ gvr: gvrOfKind[node.kind], namespace, select: node.name });
+    },
+    [showOwnerResource],
+  );
+
   /** CS-08a row actions (UXR-5) — CS-16a: dispatched through the registry
    *  with source `menu` (same handlers as the view keys; behavior unchanged).
    *  CS-10b-2 adds `shell`, CS-11-2 adds `portForward`, CS-09-2 adds `yaml`
@@ -4287,17 +4314,28 @@ export default function App() {
     // runs; they never act on their own.
     "helm.releases.open": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setTopologyOpen(false);
       setHelmOpen(true);
       return { ok: true };
     },
     "helm.release.rollback": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setTopologyOpen(false);
       setHelmOpen(true);
       return { ok: true };
     },
     "helm.release.uninstall": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setTopologyOpen(false);
       setHelmOpen(true);
+      return { ok: true };
+    },
+    // CS-33 (33-3b): `topology.open` (user-only, no args) opens the standalone
+    // Topology view of the window's own cluster; the root is typed in the panel.
+    "topology.open": (): CommandOutcome => {
+      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setHelmOpen(false);
+      setTopologyOpen(true);
       return { ok: true };
     },
     "view.topNodes": (): CommandOutcome => {
@@ -4568,6 +4606,7 @@ export default function App() {
     // CS-26-6: choosing an item in the peeked left overlay closes it (F4).
     if (dockModeOf("left") === "auto") closeDockPeek("left");
     setHelmOpen(false);
+    setTopologyOpen(false);
     const namespace = currentNamespace === "" ? ALL_NAMESPACES : currentNamespace;
     navOpenOptsRef.current = { newTab: opts?.newTab === true };
     try {
@@ -5007,6 +5046,16 @@ export default function App() {
             onShowResource={showOwnerResource}
             serviceForward={serviceForwardController}
             actions={objActions}
+            topology={
+              pinned !== null && !objClusterScope && objNs !== null && topoKindOfGvr(gvr) !== null
+                ? {
+                    root: { kind: topoKindOfGvr(gvr) as TopoKind, name: objName },
+                    namespace: objNs,
+                    context: pinned.contextName,
+                    onOpenNode: (node) => openTopologyNode(objNs, node),
+                  }
+                : undefined
+            }
             onClose={() => onTabClose(activity.id)}
           />
         );
@@ -5055,6 +5104,15 @@ export default function App() {
           focusToken={focusToken}
           onShell={onShell}
           actions={inspectorActions}
+          topology={
+            pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+              ? {
+                  namespace: activity.namespace,
+                  context: pinned.contextName,
+                  onOpenNode: (node) => openTopologyNode(activity.namespace, node),
+                }
+              : undefined
+          }
         />
       );
     }
@@ -5796,9 +5854,36 @@ export default function App() {
         <div className="relative flex min-w-0 flex-1 flex-col">
           {/* CS-33: the Helm view covers main while open; the zone stays mounted
               (hidden) so tab state survives. */}
-          <div className={helmOpen && pinned !== null ? "hidden" : "contents"}>
+          <div className={(helmOpen || topologyOpen) && pinned !== null ? "hidden" : "contents"}>
             {renderZone("main", "flex min-h-0 flex-1 flex-col")}
           </div>
+          {topologyOpen && !helmOpen && pinned !== null && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
+                <button
+                  type="button"
+                  data-testid="topology-back"
+                  onClick={() => setTopologyOpen(false)}
+                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg"
+                >
+                  ← Back to tabs
+                </button>
+              </div>
+              {/* Namespace = the picker's value; "all namespaces" falls back to
+                  "default" (the topology is always one namespace, design §4). */}
+              <TopologyPanel
+                clusterId={pinned.id}
+                context={pinned.contextName}
+                namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? "default" : currentNamespace}
+                onOpenNode={(node) =>
+                  openTopologyNode(
+                    currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? "default" : currentNamespace,
+                    node,
+                  )
+                }
+              />
+            </div>
+          )}
           {helmOpen && pinned !== null && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
