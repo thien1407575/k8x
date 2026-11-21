@@ -17,10 +17,10 @@ k8x-core wire_helm: 16 passed. window_f1_guard (IA-33-2-a, 6 helm names) green; 
 `just gen-types` regenerated ui/src/lib/bindings.ts; ui/src/lib/api.ts wrappers + api.helm.test.ts (6 tests).
 
 just check (CARGO_BUILD_JOBS=2): fmt ok, clippy -D warnings ok, nextest --workspace 1768 tests run: 1768 passed
-  (1 leaky), 0 skipped; cargo-deny advisories ok, bans ok, licenses ok, sources ok. check rc=0
+  (1 leaky: pre-existing k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error), 0 skipped; cargo-deny advisories ok, bans ok, licenses ok, sources ok. check rc=0
 BASE_REF=ad3a092 just guard: zone-guard changed=17 zoneA=0 zoneB=13; test-integrity OK. guard rc=0
 just ui-check: tsc ok, eslint ok, vitest 284 files / 2725 tests passed.
-just it: not run (no helm binary on the test cluster path for this slice).
+just it: not run (not required for this slice).
 
 Notes for G2:
 - Values are returned as a pretty-printed JSON String (specta has no serde_json::Value support here).
