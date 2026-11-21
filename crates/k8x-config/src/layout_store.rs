@@ -17,11 +17,16 @@
 //!   the same directory, fsync, and rename it over `layout.json`. An existing
 //!   corrupt or oversized `layout.json` is replaceable (the `layout_reset`
 //!   path, review LOW-1);
+//! - each save first removes, best effort, stale (>= 1 h old) temp files a
+//!   killed save left behind: only exact `layout.json.tmp-<digits>-<digits>`
+//!   names that are trusted regular files, bounded per save, never following
+//!   links (H3-17);
 //! - errors carry static messages only — never the directory path or content.
 //!
 //! The file-system helpers below mirror the private ones in `settings.rs`
 //! (CS-07, frozen) on purpose: that module is not edited by this change.
 
+use std::ffi::OsStr;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, Prefix};
@@ -42,6 +47,12 @@ const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 /// Directory names the store must never live in (same list as settings).
 const CREDENTIAL_DIRS: [&str; 4] = [".kube", ".ssh", ".aws", ".gnupg"];
+/// Separator between `LAYOUT_FILE_NAME` and `<pid>-<nanos>` in a temp name.
+const TEMP_INFIX: &str = ".tmp-";
+/// A temp file at least this old is a leftover of a killed save (H3-17).
+const STALE_TEMP_SECS: u64 = 3600;
+/// Directory entries inspected per save by the stale-temp sweep (H3-17).
+const MAX_SWEEP_ENTRIES: usize = 256;
 
 /// Read `<dir>/layout.json`.
 ///
@@ -127,6 +138,7 @@ pub fn write_layout_bytes(dir: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err(untrusted()),
     }
+    sweep_stale_temps(dir);
     let tmp_name = format!("{LAYOUT_FILE_NAME}.tmp-{}-{}", std::process::id(), nanos());
     let tmp = dir.join(&tmp_name);
     let result = (|| {
@@ -148,6 +160,61 @@ pub fn write_layout_bytes(dir: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
         }
     }
     Ok(())
+}
+
+/// H3-17: best-effort removal of temp files left by a save that was killed
+/// between create and rename. Called only from the write path, after the
+/// directory trust check. Removes an entry only when its name is exactly
+/// `layout.json.tmp-<digits>-<digits>`, it is a trusted regular file (never a
+/// link / junction / directory; checked with `symlink_metadata`, so nothing is
+/// followed), and its mtime is at least [`STALE_TEMP_SECS`] in the past (a
+/// future or unreadable mtime keeps it). `remove_file` on a name never touches
+/// a link target. Bounded by [`MAX_SWEEP_ENTRIES`]; every error is ignored.
+fn sweep_stale_temps(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.take(MAX_SWEEP_ENTRIES) {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        if !is_temp_name(&entry.file_name()) {
+            continue;
+        }
+        let p = entry.path();
+        let Ok(md) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if !trusted_file(&md) {
+            continue;
+        }
+        let stale = md
+            .modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age.as_secs() >= STALE_TEMP_SECS);
+        if stale {
+            let _ = fs::remove_file(&p);
+        }
+    }
+}
+
+/// Exactly `LAYOUT_FILE_NAME` + `.tmp-` + digits + `-` + digits (the shape of
+/// the temp name built in `write_layout_bytes`).
+fn is_temp_name(name: &OsStr) -> bool {
+    let Some(rest) = name
+        .to_str()
+        .and_then(|n| n.strip_prefix(LAYOUT_FILE_NAME))
+        .and_then(|n| n.strip_prefix(TEMP_INFIX))
+    else {
+        return false;
+    };
+    let Some((pid, stamp)) = rest.split_once('-') else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_digit());
+    digits(pid) && digits(stamp)
 }
 
 fn untrusted() -> ConfigError {

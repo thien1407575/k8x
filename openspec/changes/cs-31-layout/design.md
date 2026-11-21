@@ -60,7 +60,7 @@ Unknown extra fields are ignored on load and **dropped** on the next save. `seri
 Crate `k8x-config` (Zone A), byte-oriented, no schema knowledge (the schema lives in core):
 ```rust
 pub const LAYOUT_FILE_NAME: &str = "layout.json";
-/// None when the file does not exist. Enforces MAX_LAYOUT_FILE_BYTES + 1 via metadata AND a bounded read.
+/// None when the file does not exist. Enforces MAX_LAYOUT_FILE_BYTES + 1 via a bounded read only (no metadata size check).
 pub fn read_layout_bytes(dir: &Path) -> Result<Option<Vec<u8>>, ConfigError>;
 /// Atomic (temp file in `dir` + rename), refuses bytes > MAX_LAYOUT_FILE_BYTES, same untrusted-dir / symlink checks as the settings store.
 pub fn write_layout_bytes(dir: &Path, bytes: &[u8]) -> Result<(), ConfigError>;
