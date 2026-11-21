@@ -2141,7 +2141,13 @@ dependencies = [
 name = "k8x-helm"
 version = "0.1.0"
 dependencies = [
+ "k8s-openapi",
  "k8x-core",
+ "k8x-kube",
+ "serde",
+ "serde_json",
+ "specta",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
