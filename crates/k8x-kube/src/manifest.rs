@@ -1071,7 +1071,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Result of a capped PATCH: the decoded object, or the static 409/422 shapes.
-enum Patched {
+pub(crate) enum Patched {
     Object(Value),
     Conflict(Vec<FieldConflict>),
     Invalid(Vec<InvalidCause>),
@@ -1217,6 +1217,19 @@ struct WireCause {
     field: String,
 }
 
+/// ONE capped SSA PATCH + classification, shared with the multi-document
+/// batch (CS-33 33-2a; extraction only, no behaviour change).
+pub(crate) async fn ssa_patch(
+    client: &kube::Client,
+    target: &ResourceRef,
+    body: &Value,
+    dry_run: bool,
+    force: bool,
+) -> Result<Patched, K8xError> {
+    let reply = patch_capped(client, target, body, dry_run, force).await?;
+    interpret_patch(reply, target)
+}
+
 /// Classify a capped PATCH reply (static outputs only — D9/D10/T6):
 /// 2xx ⇒ decoded object; 409 with `FieldManagerConflict` causes ⇒ conflicts;
 /// 422 ⇒ invalid causes; anything else ⇒ `map_kube_error` with a rebuilt
@@ -1331,7 +1344,7 @@ fn extract_invalid_causes(wire: &WireStatus) -> Vec<InvalidCause> {
 }
 
 /// Map a [`fetch_capped`] failure of the live/view GET (static reasons only).
-fn get_fetch_error(err: FetchError, target: &ResourceRef) -> K8xError {
+pub(crate) fn get_fetch_error(err: FetchError, target: &ResourceRef) -> K8xError {
     match err {
         FetchError::Kube(e) => map_kube_error(&e, "get", &target.resource, target.namespace.as_deref()),
         FetchError::TooLarge => response_too_large("object", MAX_MANIFEST_RESPONSE_BYTES),

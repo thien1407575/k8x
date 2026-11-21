@@ -65,6 +65,19 @@ const RESOLVED: &[&str] = &[
     // CS-22 22-3 (IA-22-3-a): node drain prepare/execute, cluster-scoped.
     "node_drain_prepare",
     "node_drain_execute",
+    // CS-33 33-2a (IA-33-2-a, Opus 2026-11-21): multi-document batch + topology,
+    // cluster-scoped; each command calls resolve_cluster( first.
+    "manifest_docs_dry_run",
+    "manifest_docs_apply",
+    "topology_get",
+    // CS-33 33-2b (IA-33-2-a, Opus 2026-11-21): helm reads + mutations,
+    // cluster-scoped; each command calls resolve_cluster( first.
+    "helm_releases_list",
+    "helm_release_history",
+    "helm_release_values",
+    "helm_release_manifest",
+    "helm_mutation_prepare",
+    "helm_mutation_execute",
 ];
 
 /// Commands that act by session/ticket/subscription id (owner-checked in the

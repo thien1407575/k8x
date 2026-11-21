@@ -1,0 +1,25 @@
+EVD-cs-33-helm-topology-3b — slice 33-3b (Topology SVG UI), implementer run 2026-11-21
+Manual GUI evidence (screenshots) deferred to the first demo (DECISIONS #32).
+
+1) vitest (pnpm -C ui test --run, whole suite): Tests 2970 passed (2970); Test Files 305 passed, 6 failed.
+   33-3a + 33-3b READ-ONLY files: ALL GREEN
+     lib/topology/{layout.test.ts (22), useTopology.test.tsx (8)}
+     components/topology/{TopologyGraph (14), TopologyLegend (3), TopologyPanel (11)}.test.tsx
+     lib/commands/topology.test.ts
+     components/inspector/{ObjectInspector,InspectorView}.topology.test.tsx
+   Remaining failures (ONLY 33-3c READ-ONLY files, load errors "Cannot find module"):
+     components/yaml/{ApplyDocuments,DocumentList,DocumentResult}.test.tsx,
+     lib/commands/applyDocuments.test.ts, lib/multidoc/{docs.test.ts,useBatch.test.tsx}
+   Pre-existing suites green, including the two agent-forbidden catalog pins after the
+   insert-only [integrity-ack] commit (registry.test.ts, registry.goto.test.ts: "topology.open"
+   right after "helm.release.uninstall"; precedent 15c99ac / OQ-25-6).
+2) tsc --noEmit: errors ONLY the 6 missing 33-3c modules above.
+3) eslint (pnpm -C ui lint): clean.
+4) BASE_REF=5509220 just guard: zone-guard zoneA=0 zoneB=0; test-integrity: OK.
+5) Zero API calls before the Topology tab is selected: ObjectInspector mounts TopologyPanel lazily
+   (first select), InspectorView on first click — pinned by the *.topology.test.tsx files.
+6) Notes: standalone `topology.open` view uses the namespace picker value; "all namespaces" falls back
+   to "default" (TopologyPanel has no namespace field; the graph is always one namespace).
+   Opening a node routes through `view.showResource` (table row of that object, same cluster).
+   TopologyPanel uses flushSync for the 200 ms spinner so it paints on the timer tick (test-pinned).
+7) Not run (lane UI): cargo / just check / just gen-types / just it.

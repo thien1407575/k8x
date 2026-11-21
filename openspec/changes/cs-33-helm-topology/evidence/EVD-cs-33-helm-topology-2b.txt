@@ -1,0 +1,44 @@
+EVD-cs-33-helm-topology-2b — slice 33-2b (k8x-helm + k8x-app helm commands + bindings + api.ts), 2026-11-21
+
+cargo test -p k8x-helm: 101 passed, 0 failed
+  helm_argv 21, helm_env 9, helm_runner 13 (incl. fake_helm_child entry), helm_decode 11, helm_mask 28, helm_session 19.
+  A1 mask fail-closed (List/items), A2 ValuesDetail::Structure only, A3 static plan summary, A4 mutate timeout
+  MUTATE_TIMEOUT-15s + busy slot rejects before ticket consumed, A5 scrub_env (HELM_NO_PLUGINS=1, absolute PATH only,
+  KUBECONFIG pass-through), A6 exact argv table, A7 concurrent drain / stderr first 64 KiB, A8 uninstall typed name exact,
+  rollback Destructive.
+
+k8x-app: crates/k8x-app/src/helm.rs (NEW) — helm_releases_list, helm_release_history, helm_release_values,
+  helm_release_manifest, helm_mutation_prepare, helm_mutation_execute (window + validate + resolve_cluster( first,
+  Arc clone, lock released, spawn_blocking). Reads poll a per-window/per-cluster cancel flag (HelmReads); mutations
+  do not (A4). Registered in lib.rs; AppState.helm / helm_slots / helm_reads. lifecycle.rs hooks
+  stop_window_helm_tickets / stop_cluster_helm_tickets (escalation amendment in tasks.md).
+k8x-core wire_helm: 16 passed. window_f1_guard (IA-33-2-a, 6 helm names) green; window_lifecycle_guard and
+  multidoc_lifecycle_guard green.
+`just gen-types` regenerated ui/src/lib/bindings.ts; ui/src/lib/api.ts wrappers + api.helm.test.ts (6 tests).
+
+just check (CARGO_BUILD_JOBS=2): fmt ok, clippy -D warnings ok, nextest --workspace 1768 tests run: 1768 passed
+  (1 leaky: pre-existing k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error), 0 skipped; cargo-deny advisories ok, bans ok, licenses ok, sources ok. check rc=0
+BASE_REF=ad3a092 just guard: zone-guard changed=17 zoneA=0 zoneB=13; test-integrity OK. guard rc=0
+just ui-check: tsc ok, eslint ok, vitest 284 files / 2725 tests passed.
+just it: not run (not required for this slice).
+
+Notes for G2:
+- Values are returned as a pretty-printed JSON String (specta has no serde_json::Value support here).
+- A mask_manifest error is reported as Unavailable{tooLarge}.
+- An execute ticket is consumed before helm is located; if helm then cannot be located the result is
+  Failed{notInstalled} and the user must review again.
+- A read that starts after the window-close hook ran is not cancelled (bounded by the 20 s read timeout).
+G2-33-2b fix round (Opus, 2026-11-21; commits 46cbd13, e84846b, ce9dfb7):
+- MED-1: separate read gate k8x_helm::HelmReadSlots (MAX_CONCURRENT_READS 4 app-wide, MAX_READS_PER_WINDOW 2),
+  acquired in read_op before spawn, RAII release; full => Unavailable{busy} (new reason HelmUnavailableReason::Busy,
+  wire "busy"); mutation HelmSlots unchanged (2/1). Hardening: window_is_bound re-checked after helm_reads.begin
+  (unbound => Unavailable{cancelled}, nothing spawned).
+- LOW-1: masked values serialized COMPACT; over MAX_OUTPUT_BYTES => Unavailable{tooLarge}.
+- LOW-2: any non-empty, non-absolute KUBECONFIG entry in the scrubbed child env => Unavailable{failed}, no spawn.
+- NIT-3: mask_manifest split error => tooLarge only over the byte / document cap, otherwise invalidOutput.
+- Tests: crates/k8x-helm/tests/helm_read_slots.rs 8 passed (k8x-helm now 109); wire_helm 22 passed (+6).
+just check: nextest 1782 tests run: 1782 passed (1 leaky: same pre-existing k8x-kube::auth_wait test), 0 skipped;
+  advisories ok, bans ok, licenses ok, sources ok. check rc=0
+BASE_REF=ad3a092 just guard: zone-guard changed=20 zoneA=0 zoneB=14; test-integrity OK. guard rc=0
+just ui-check: Test Files 284 passed (284); Tests 2725 passed (2725). ui rc=0
+Manual GUI evidence deferred to first demo (DECISIONS #32).
