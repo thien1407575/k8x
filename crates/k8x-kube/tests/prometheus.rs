@@ -13,14 +13,20 @@ use k8s_openapi::jiff::Timestamp;
 use k8x_core::K8xError;
 use k8x_kube::prometheus::{
     DecodedRange, HistoryMetric, HistoryPoint, HistoryRequest, HistorySelector, HistorySeries, HistorySource,
-    HistoryState, HistoryWindow, MAX_POINTS_PER_SERIES, MAX_SERIES, MAX_WORKLOAD_PODS, MIN_STEP_SECS, PromHistory,
-    PromTarget, PromUnavailableReason, RangeParams, build_promql, classify_prom_error, encode_query_component,
-    history_from, parse_query_range, parse_target, prom_hint, query_range_path, range_for,
+    HistoryState, HistoryWindow, MAX_POINTS_PER_SERIES, MAX_SERIES, MAX_WORKLOAD_PODS, MIN_STEP_SECS,
+    PromHistory, PromTarget, PromUnavailableReason, RangeParams, build_promql, classify_prom_error,
+    encode_query_component, history_from, parse_query_range, parse_target, prom_hint, query_range_path,
+    range_for,
 };
 use serde_json::{Value, json};
 
 const MARKER: &str = "EVIL-MARKER-CS32";
-const ALL_WINDOWS: [HistoryWindow; 4] = [HistoryWindow::M15, HistoryWindow::H1, HistoryWindow::H6, HistoryWindow::H24];
+const ALL_WINDOWS: [HistoryWindow; 4] = [
+    HistoryWindow::M15,
+    HistoryWindow::H1,
+    HistoryWindow::H6,
+    HistoryWindow::H24,
+];
 const ALL_REASONS: [PromUnavailableReason; 9] = [
     PromUnavailableReason::Forbidden,
     PromUnavailableReason::ServiceNotFound,
@@ -151,7 +157,10 @@ fn proxy_base_path_has_the_fixed_shape() {
         "/api/v1/namespaces/monitoring/services/prometheus-operated:9090/proxy"
     );
     let named = parse_target("obs/prom:web").expect("ok");
-    assert_eq!(named.proxy_base_path(), "/api/v1/namespaces/obs/services/prom:web/proxy");
+    assert_eq!(
+        named.proxy_base_path(),
+        "/api/v1/namespaces/obs/services/prom:web/proxy"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -169,17 +178,28 @@ fn window_secs_and_wire_names() {
     for (w, secs, name) in expected {
         assert_eq!(w.secs(), secs);
         assert_eq!(serde_json::to_value(w).expect("json"), json!(name));
-        assert_eq!(serde_json::from_value::<HistoryWindow>(json!(name)).expect("de"), w);
+        assert_eq!(
+            serde_json::from_value::<HistoryWindow>(json!(name)).expect("de"),
+            w
+        );
     }
     assert!(serde_json::from_value::<HistoryWindow>(json!("7d")).is_err());
 }
 
 #[test]
 fn range_for_respects_the_point_cap_for_every_window() {
-    for now in ["2026-11-21T10:00:00Z", "2026-11-21T10:00:07.9Z", "2026-02-28T23:59:59Z"] {
+    for now in [
+        "2026-11-21T10:00:00Z",
+        "2026-11-21T10:00:07.9Z",
+        "2026-02-28T23:59:59Z",
+    ] {
         for w in ALL_WINDOWS {
             let r = range_for(w, ts(now));
-            assert!(r.step_secs >= MIN_STEP_SECS, "{w:?}: step {} below floor", r.step_secs);
+            assert!(
+                r.step_secs >= MIN_STEP_SECS,
+                "{w:?}: step {} below floor",
+                r.step_secs
+            );
             assert_eq!(r.end_secs - r.start_secs, i64::from(w.secs()), "{w:?}: span");
             let points = (r.end_secs - r.start_secs) / i64::from(r.step_secs) + 1;
             assert!(
@@ -202,7 +222,11 @@ fn range_for_keeps_the_15s_step_up_to_one_hour() {
 #[test]
 fn range_for_floors_end_to_the_step_and_never_looks_ahead() {
     for w in ALL_WINDOWS {
-        for now in ["2026-11-21T10:00:00Z", "2026-11-21T10:00:14Z", "2026-11-21T10:00:59.999Z"] {
+        for now in [
+            "2026-11-21T10:00:00Z",
+            "2026-11-21T10:00:14Z",
+            "2026-11-21T10:00:59.999Z",
+        ] {
             let t = ts(now);
             let r = range_for(w, t);
             assert!(r.end_secs <= t.as_second(), "{w:?}: end in the future");
@@ -210,7 +234,11 @@ fn range_for_floors_end_to_the_step_and_never_looks_ahead() {
                 t.as_second() - r.end_secs < i64::from(r.step_secs),
                 "{w:?}: end not floored tightly"
             );
-            assert_eq!(r.end_secs % i64::from(r.step_secs), 0, "{w:?}: end not on a step boundary");
+            assert_eq!(
+                r.end_secs % i64::from(r.step_secs),
+                0,
+                "{w:?}: end not on a step boundary"
+            );
             assert!(r.start_secs < r.end_secs);
         }
     }
@@ -246,7 +274,8 @@ fn encode_query_component_passes_unreserved_and_escapes_every_other_byte() {
     let all: String = (0u8..=127).map(char::from).collect();
     let out = encode_query_component(&all);
     assert!(
-        out.chars().all(|c| c.is_ascii_alphanumeric() || "-_.~%".contains(c)),
+        out.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.~%".contains(c)),
         "output may only contain unreserved characters and %XX: {out}"
     );
 }
@@ -298,7 +327,8 @@ fn query_range_path_has_exactly_four_encoded_params_after_the_fixed_endpoint() {
     assert_eq!(params[2].1, "1763550000");
     assert_eq!(params[3].1, "15");
     assert!(
-        rest.chars().all(|c| c.is_ascii_alphanumeric() || "-_.~%=&".contains(c)),
+        rest.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.~%=&".contains(c)),
         "query string must be fully encoded: {rest}"
     );
 }
@@ -306,13 +336,23 @@ fn query_range_path_has_exactly_four_encoded_params_after_the_fixed_endpoint() {
 #[test]
 fn query_range_path_cannot_leave_the_query_range_endpoint() {
     // Even a hostile PromQL string cannot add parameters, path segments or a fragment.
-    for promql in ["x&step=1", "x#frag", "x/../admin/tsdb", "x?y=z", "../../-/quit", "x\r\nHost: evil"] {
+    for promql in [
+        "x&step=1",
+        "x#frag",
+        "x/../admin/tsdb",
+        "x?y=z",
+        "../../-/quit",
+        "x\r\nHost: evil",
+    ] {
         let path = query_range_path(&target(), promql, &some_range());
         let (before_query, query) = path.split_once('?').expect("has a query");
         assert!(before_query.ends_with("/proxy/api/v1/query_range"), "{path}");
         assert!(!before_query.contains("admin"), "{path}");
         assert_eq!(query.matches('&').count(), 3, "exactly 4 params: {path}");
-        assert!(!query.contains('#') && !query.contains('?') && !query.contains(' '), "{path}");
+        assert!(
+            !query.contains('#') && !query.contains('?') && !query.contains(' '),
+            "{path}"
+        );
     }
 }
 
@@ -367,7 +407,10 @@ fn promql_memory_is_working_set_not_a_rate() {
         !q.contains("container_memory_rss") && !q.contains("container_memory_cache"),
         "{q}"
     );
-    assert!(q.contains(r#"container!="POD""#) && q.contains(r#"container!="""#), "{q}");
+    assert!(
+        q.contains(r#"container!="POD""#) && q.contains(r#"container!="""#),
+        "{q}"
+    );
     assert!(balanced(&q), "{q}");
 }
 
@@ -524,7 +567,10 @@ fn parse_range_happy_path() {
     let r = some_range();
     let body = matrix(&[
         (json!({ "container": "app" }), pts(&r, &["0.25", "0.5", "1"])),
-        (json!({ "container": "sidecar" }), pts(&r, &["0.01", "0.02", "0.03"])),
+        (
+            json!({ "container": "sidecar" }),
+            pts(&r, &["0.01", "0.02", "0.03"]),
+        ),
     ]);
     let d = parse_query_range(&body, &r).expect("ok");
     assert!(!d.truncated);
@@ -622,7 +668,9 @@ fn parse_range_caps_points_and_flags_truncated() {
     assert!(d.truncated, "elements beyond the cap must flag truncated");
 
     // Exactly at the cap is NOT truncated.
-    let exact: Vec<(Value, Value)> = (0..MAX_POINTS_PER_SERIES).map(|i| (json!(i), json!("1"))).collect();
+    let exact: Vec<(Value, Value)> = (0..MAX_POINTS_PER_SERIES)
+        .map(|i| (json!(i), json!("1")))
+        .collect();
     let d = parse_query_range(&matrix(&[(json!({ "container": "app" }), exact)]), &r).expect("ok");
     assert!(!d.truncated);
 }
@@ -690,7 +738,10 @@ fn parse_range_rejects_non_success_and_non_matrix_documents() {
         b"{\"status\":\"success\",\"data\":{\"resultType\":\"matrix\",\"result\":[{",
     ];
     for g in garbage {
-        assert_eq!(parse_query_range(g, &r), Err(PromUnavailableReason::InvalidResponse));
+        assert_eq!(
+            parse_query_range(g, &r),
+            Err(PromUnavailableReason::InvalidResponse)
+        );
     }
 }
 
@@ -720,7 +771,10 @@ fn parse_range_never_surfaces_server_text() {
     .expect("json");
     let d = parse_query_range(&body, &r).expect("ok");
     let dump = format!("{d:?}");
-    assert!(!dump.contains(MARKER), "no server label or text may be retained: {dump}");
+    assert!(
+        !dump.contains(MARKER),
+        "no server label or text may be retained: {dump}"
+    );
     assert_eq!(d.series.len(), 1);
 }
 
@@ -728,7 +782,8 @@ fn parse_range_never_surfaces_server_text() {
 fn parse_range_survives_hostile_nesting_without_panicking() {
     let r = some_range();
     let deep = format!("{}{}", "[".repeat(5000), "]".repeat(5000));
-    let body = format!(r#"{{"status":"success","warnings":{deep},"data":{{"resultType":"matrix","result":[]}}}}"#);
+    let body =
+        format!(r#"{{"status":"success","warnings":{deep},"data":{{"resultType":"matrix","result":[]}}}}"#);
     // Either outcome is acceptable; a panic or stack overflow is not.
     match parse_query_range(body.as_bytes(), &r) {
         Ok(_) | Err(PromUnavailableReason::InvalidResponse) => {}
@@ -818,7 +873,10 @@ fn history_from_available_carries_the_query_range_and_rate_window() {
     );
     assert_eq!(h.source, HistorySource::Prometheus);
     assert_eq!(h.state, HistoryState::Available);
-    assert_eq!((h.start, h.end, h.step_secs), (r.start_secs, r.end_secs, r.step_secs));
+    assert_eq!(
+        (h.start, h.end, h.step_secs),
+        (r.start_secs, r.end_secs, r.step_secs)
+    );
     assert_eq!(h.promql, "q");
     assert_eq!(h.rate_window.as_deref(), Some("5m"));
     assert_eq!(h.series.len(), 1);
