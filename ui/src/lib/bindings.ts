@@ -604,6 +604,35 @@ export const commands = {
 	 *  [`IpcError::Invalid`] with a static message when the lock is poisoned.
 	 */
 	layoutTakeSeed: () => typedError<WireSeed | null, IpcError>(__TAURI_INVOKE("layout_take_seed")),
+	/**
+	 *  Dry-run a multi-document YAML text against the window's cluster; issues ONE
+	 *  single-use batch confirm id, and only when every document is ready/deferred.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (timeout, response too large, …).
+	 */
+	manifestDocsDryRun: (request: MultiDocDryRunRequest) => typedError<BatchDryRun_Serialize, IpcError>(__TAURI_INVOKE("manifest_docs_dry_run", { request })),
+	/**
+	 *  Apply exactly what a batch ticket holds, document by document, continuing
+	 *  past failures (consumes the ticket; no rollback, no cross-document
+	 *  transaction).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an unknown / expired / foreign ticket; otherwise
+	 *  as [`manifest_docs_dry_run`].
+	 */
+	manifestDocsApply: (request: MultiDocApplyRequest) => typedError<BatchApply_Serialize, IpcError>(__TAURI_INVOKE("manifest_docs_apply", { request })),
+	/**
+	 *  The connected subgraph around `root` in one namespace of the window's
+	 *  cluster; kinds the user may not list go to `unavailable`.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, unknown root), [`IpcError::NotFound`]
+	 *  (cluster not connected), [`IpcError::K8s`] (the root's own kind cannot be
+	 *  listed: `Forbidden` for RBAC, otherwise `root kind unavailable`).
+	 */
+	topologyGet: (clusterId: string, namespace: string, root: TopologyRoot) => typedError<TopologyResult, IpcError>(__TAURI_INVOKE("topology_get", { clusterId, namespace, root })),
 };
 
 /** Events */
@@ -686,6 +715,57 @@ export type ApplyOutcome_Serialize =
 { type: "applied"; text: string; format: ManifestFormat } | 
 /**  409 field-manager conflicts (the object changed after the dry-run). */
 { type: "conflict"; conflicts: FieldConflict_Serialize[] } | { type: "invalid"; causes: InvalidCause_Serialize[] };
+
+/**
+ *  Result of `manifest_docs_apply` (the ticket is consumed in every case).
+ *  No rollback and no cross-document transaction.
+ */
+export type BatchApply = BatchApply_Serialize | BatchApply_Deserialize;
+
+/**
+ *  Result of `manifest_docs_apply` (the ticket is consumed in every case).
+ *  No rollback and no cross-document transaction.
+ */
+export type BatchApply_Deserialize = {
+	documents: DocApplyItem_Deserialize[],
+	applied: number,
+	failed: number,
+};
+
+/**
+ *  Result of `manifest_docs_apply` (the ticket is consumed in every case).
+ *  No rollback and no cross-document transaction.
+ */
+export type BatchApply_Serialize = {
+	documents: DocApplyItem_Serialize[],
+	applied: number,
+	failed: number,
+};
+
+/**  Result of `manifest_docs_dry_run`. */
+export type BatchDryRun = BatchDryRun_Serialize | BatchDryRun_Deserialize;
+
+/**  Result of `manifest_docs_dry_run`. */
+export type BatchDryRun_Deserialize = {
+	documents: DocDryRunItem_Deserialize[],
+	/**  [`batch_gate`] of the outcomes. */
+	canApply: boolean,
+	/**  Present ONLY when `can_apply` (A8): the single-use batch ticket id. */
+	confirmId?: string | null,
+	/**  Echo of the request flag (the ticket applies with the same flag). */
+	force: boolean,
+};
+
+/**  Result of `manifest_docs_dry_run`. */
+export type BatchDryRun_Serialize = {
+	documents: DocDryRunItem_Serialize[],
+	/**  [`batch_gate`] of the outcomes. */
+	canApply: boolean,
+	/**  Present ONLY when `can_apply` (A8): the single-use batch ticket id. */
+	confirmId: string | null,
+	/**  Echo of the request flag (the ticket applies with the same flag). */
+	force: boolean,
+};
 
 /**  Progress of one `cluster_connect` attempt (small/sparse event). */
 export type ClusterConnectProgress = ClusterConnectProgress_Serialize | ClusterConnectProgress_Deserialize;
@@ -1038,6 +1118,92 @@ export type DetectedNs = { kind: "unspecified" } | { kind: "named"; name: string
 
 /**  Detected verb (navigation verbs only). */
 export type DetectedVerb = "get" | "describe" | "logs" | "exec";
+
+export type DocApplyItem = DocApplyItem_Serialize | DocApplyItem_Deserialize;
+
+export type DocApplyItem_Deserialize = {
+	index: number,
+	kind?: string | null,
+	name?: string | null,
+	namespace?: string | null,
+	outcome: DocApplyOutcome,
+};
+
+export type DocApplyItem_Serialize = {
+	index: number,
+	kind: string | null,
+	name: string | null,
+	namespace: string | null,
+	outcome: DocApplyOutcome,
+};
+
+/**  Per-document apply outcome (wire: camelCase, internally tagged `state`). */
+export type DocApplyOutcome = { state: "applied" } | { state: "conflict"; conflicts: number } | 
+/**  The server rejected the document (HTTP 422). */
+{ state: "invalid"; reason: DocInvalidReason } | { state: "failed"; reason: DocFailReason };
+
+/**  Per-document dry-run outcome (wire: camelCase, internally tagged `state`). */
+export type DocDryRun = 
+/**  The server accepted the dry-run; `created` = the object does not exist yet. */
+{ state: "ready"; changed: boolean; created: boolean } | { state: "invalid"; reason: DocInvalidReason } | { state: "conflict"; conflicts: number } | { state: "refused"; reason: DocInvalidReason } | 
+/**
+ *  The document's namespace is created by an earlier document of the same
+ *  text (`namespace_created_earlier`): a dry-run cannot see it yet.
+ */
+{ state: "deferred" };
+
+/**  One document of a batch dry-run. */
+export type DocDryRunItem = DocDryRunItem_Serialize | DocDryRunItem_Deserialize;
+
+/**  One document of a batch dry-run. */
+export type DocDryRunItem_Deserialize = {
+	index: number,
+	startLine: number,
+	/**  `None` when the document could not be parsed that far. */
+	kind?: string | null,
+	name?: string | null,
+	namespace?: string | null,
+	outcome: DocDryRun,
+};
+
+/**  One document of a batch dry-run. */
+export type DocDryRunItem_Serialize = {
+	index: number,
+	startLine: number,
+	/**  `None` when the document could not be parsed that far. */
+	kind: string | null,
+	name: string | null,
+	namespace: string | null,
+	outcome: DocDryRun,
+};
+
+/**  Why one document failed to apply (static tokens, never server text). */
+export type DocFailReason = 
+/**  The kind is no longer resolvable from discovery. */
+"unresolved" | "forbidden" | "notFound" | "timeout" | "tooLarge" | "server" | "unknown";
+
+/**
+ *  Why one document cannot be dry-run / applied. Static tokens (wire:
+ *  camelCase strings); never carries document text or parser output.
+ */
+export type DocInvalidReason = 
+/**
+ *  `parse_manifest_text` rejected the slice (syntax, not a mapping,
+ *  anchors, merge keys, tags, duplicate keys, budget, …).
+ */
+"parse" | "missingApiVersion" | "missingKind" | "missingName" | 
+/**  `metadata.generateName` without `metadata.name` (SSA needs a name). */
+"generateName" | "invalidName" | "invalidNamespace" | 
+/**  `v1` / `Secret` — view-only, refused. */
+"secret" | 
+/**  Kind not served by discovery (or served only by a stale group). */
+"unknownKind" | 
+/**  Cluster-scoped kind with `metadata.namespace` set. */
+"clusterScopedHasNamespace" | 
+/**  Discovery offers no `create` + `patch` for the kind. */
+"verbNotAllowed" | 
+/**  Same (apiVersion, kind, namespace, name) as an earlier document. */
+"duplicate";
 
 /**  Progress pushed to the UI Channel. Wire: internally tagged `kind`. */
 export type DrainEvent = { kind: "started"; total: number } | { kind: "cordoned" } | { kind: "podRetrying"; namespace: string; name: string; attempt: number } | { kind: "podDone"; result: PodResult } | { kind: "finished"; summary: DrainSummary };
@@ -1724,6 +1890,23 @@ export type MetricsSample_Serialize = { state: "available";
 timestamp: string; windowSecs: number | null; 
 /**  `now − timestamp` at fetch time (≥ 0). */
 ageSecs: number } | { state: "unavailable"; reason: UnavailableReason; hint: string };
+
+/**  Argument of `manifest_docs_apply`. Untrusted. */
+export type MultiDocApplyRequest = {
+	clusterId: string,
+	confirmId: string,
+};
+
+/**  Argument of `manifest_docs_dry_run`. Untrusted. */
+export type MultiDocDryRunRequest = {
+	clusterId: string,
+	/**  Multi-document YAML, ≤ [`MAX_BATCH_TEXT_BYTES`]. */
+	text: string,
+	/**  Namespace for namespaced documents without `metadata.namespace`. */
+	defaultNamespace: string,
+	/**  `true` only after the user confirmed overriding field owners. */
+	force: boolean,
+};
 
 /**  Result of `resource_mutation_access`. */
 export type MutationAccess = {
@@ -3191,6 +3374,66 @@ export type TolerationInfo_Serialize = {
 	value: string | null,
 	effect: string | null,
 	tolerationSeconds: number | null,
+};
+
+export type TopoEdge = {
+	/**  Node ids. */
+	from: string,
+	to: string,
+	kind: TopoEdgeKind,
+};
+
+/**  Edge meaning (wire: camelCase). */
+export type TopoEdgeKind = 
+/**  Ingress → Service (backend reference). */
+"routes" | 
+/**  Service → Pod (label selector). */
+"selects" | 
+/**  Owner → owned (ownerReferences by uid). */
+"owns";
+
+/**  Worst-of health (wire: camelCase). `Unknown` = no pod to judge from. */
+export type TopoHealth = "ok" | "warn" | "bad" | "unknown";
+
+/**  Kinds that can appear in the graph (wire: the Kubernetes `kind` string). */
+export type TopoKind = "Ingress" | "Service" | "Deployment" | "StatefulSet" | "DaemonSet" | "CronJob" | "ReplicaSet" | "Job" | "Pod";
+
+export type TopoNode = {
+	/**  `"<Kind>/<name>"`, unique in the graph. */
+	id: string,
+	kind: TopoKind,
+	name: string,
+	/**  `kind.layer()`. */
+	layer: number,
+	health: TopoHealth,
+};
+
+export type Topology = {
+	namespace: string,
+	/**  Node id of the root. */
+	root: string,
+	nodes: TopoNode[],
+	edges: TopoEdge[],
+	/**  Pods were dropped to respect [`MAX_TOPOLOGY_NODES`]. */
+	truncated: boolean,
+	/**  Number of dropped pods. */
+	omitted: number,
+};
+
+/**  Result of [`topology_for`]: the graph plus the kinds that could not be listed. */
+export type TopologyResult = {
+	topology: Topology,
+	/**
+	 *  Kinds whose list failed (403 / 404 / timeout / too large / incomplete
+	 *  page); the graph was built from the rest. Sorted, no duplicates.
+	 */
+	unavailable: TopoKind[],
+};
+
+/**  Root of the graph. Untrusted (IPC). */
+export type TopologyRoot = {
+	kind: TopoKind,
+	name: string,
 };
 
 /**  Why usage is not shown (D7: rendered as `—` + reason + fix). */

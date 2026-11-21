@@ -44,7 +44,13 @@ struct Route {
     body: String,
 }
 
-fn route(method: &'static str, path: &'static str, dry: Option<bool>, status: &'static str, body: Value) -> Route {
+fn route(
+    method: &'static str,
+    path: &'static str,
+    dry: Option<bool>,
+    status: &'static str,
+    body: Value,
+) -> Route {
     Route {
         method,
         path,
@@ -295,7 +301,11 @@ async fn dry_run_all_ready_issues_one_confirm_id_and_sends_dry_run_patches() {
         }
     );
     assert_eq!(out.documents[0].name.as_deref(), Some("a"));
-    assert_eq!(session.tickets().len(), 1, "ONE batch ticket, not one per document");
+    assert_eq!(
+        session.tickets().len(),
+        1,
+        "ONE batch ticket, not one per document"
+    );
     let log = requests_of(&fake);
     assert_eq!(log.len(), 4, "one GET + one dry-run PATCH per document: {log:?}");
     assert!(
@@ -312,9 +322,14 @@ async fn an_unchanged_document_is_ready_but_not_changed() {
         route("GET", CM_A, None, "200 OK", object("a", "shop", "same")),
         route("PATCH", CM_A, None, "200 OK", object("a", "shop", "same")),
     ]);
-    let out = dry(&MultiDocSession::new(), fake.port, &cm_doc("a", None, "same"), false)
-        .await
-        .expect("dry-run");
+    let out = dry(
+        &MultiDocSession::new(),
+        fake.port,
+        &cm_doc("a", None, "same"),
+        false,
+    )
+    .await
+    .expect("dry-run");
     assert_eq!(
         out.documents[0].outcome,
         DocDryRun::Ready {
@@ -334,7 +349,11 @@ async fn apply_consumes_the_ticket_and_applies_each_document_in_order() {
     let id = out.confirm_id.expect("confirm id");
     let done = apply(&session, fake.port, &id).await.expect("apply");
     assert_eq!((done.applied, done.failed), (2, 0));
-    assert!(done.documents.iter().all(|d| d.outcome == DocApplyOutcome::Applied));
+    assert!(
+        done.documents
+            .iter()
+            .all(|d| d.outcome == DocApplyOutcome::Applied)
+    );
     assert!(session.tickets().is_empty(), "the ticket is consumed");
     let real: Vec<String> = requests_of(&fake)
         .into_iter()
@@ -475,7 +494,10 @@ async fn a_namespace_created_earlier_defers_the_document_without_a_request() {
         DocDryRun::Ready { created: true, .. }
     ));
     assert_eq!(out.documents[1].outcome, DocDryRun::Deferred);
-    assert!(out.can_apply && out.confirm_id.is_some(), "Ready + Deferred may apply");
+    assert!(
+        out.can_apply && out.confirm_id.is_some(),
+        "Ready + Deferred may apply"
+    );
     assert!(
         !requests_of(&fake).iter().any(|r| r.contains("/configmaps/t")),
         "the deferred document sends no request: {:?}",
@@ -486,9 +508,14 @@ async fn a_namespace_created_earlier_defers_the_document_without_a_request() {
 #[tokio::test]
 async fn a_forbidden_document_is_invalid_not_a_whole_call_failure() {
     let fake = fake_api(vec![route("GET", CM_A, None, "403 Forbidden", status_body(403))]);
-    let out = dry(&MultiDocSession::new(), fake.port, &cm_doc("a", None, "new"), false)
-        .await
-        .expect("dry-run");
+    let out = dry(
+        &MultiDocSession::new(),
+        fake.port,
+        &cm_doc("a", None, "new"),
+        false,
+    )
+    .await
+    .expect("dry-run");
     assert_eq!(
         out.documents[0].outcome,
         DocDryRun::Invalid {
@@ -505,7 +532,9 @@ async fn caps_and_empty_text_are_validation_errors_with_zero_requests() {
     let many: String = (0..=MAX_DOCS)
         .map(|i| format!("---\n{}", cm_doc(&format!("c{i}"), None, "v")))
         .collect();
-    let e = dry(&session, fake.port, &many, false).await.expect_err("too many");
+    let e = dry(&session, fake.port, &many, false)
+        .await
+        .expect_err("too many");
     assert!(
         matches!(&e, K8xError::IpcValidation(m) if m.contains("documents")),
         "{e:?}"

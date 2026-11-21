@@ -35,7 +35,9 @@ fn healthy_body(path: &str) -> Value {
     let items = if path.ends_with("/deployments") {
         vec![json!({ "metadata": { "name": "web", "uid": "d-web" } })]
     } else if path.ends_with("/services") {
-        vec![json!({ "metadata": { "name": "web-svc", "uid": "s" }, "spec": { "selector": { "app": "web" } } })]
+        vec![
+            json!({ "metadata": { "name": "web-svc", "uid": "s" }, "spec": { "selector": { "app": "web" } } }),
+        ]
     } else {
         vec![]
     };
@@ -121,7 +123,10 @@ async fn root_kind_403_is_forbidden_with_a_static_message() {
         K8xError::K8s { code, .. } => assert_eq!(*code, K8sErrorCode::Forbidden),
         other => panic!("expected K8s Forbidden, got {other:?}"),
     }
-    assert!(!format!("{err:?}").contains(MARKER), "server text must never surface");
+    assert!(
+        !format!("{err:?}").contains(MARKER),
+        "server text must never surface"
+    );
 }
 
 #[tokio::test]

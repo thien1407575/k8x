@@ -1,0 +1,31 @@
+EVD-cs-33-helm-topology-2a — slice 33-2a (batch multidoc + topology fixes + k8x-app commands), 2026-11-21
+
+cargo test -p k8x-kube --test multidoc_batch --test topology_perf --test multidoc --test topology --test topology_net --test manifest --test multidoc_net --test topology_root_net
+  multidoc_batch:    18 passed (batch gate A8, tickets: single use, binding, caps 2/8, TTL, no body in Debug)
+  topology_perf:      4 passed (F1: 500 svc x 500 pods within 4 s dev budget, caps, omitted == 500; N2 as_str / ids)
+  multidoc:          33 passed   topology: 19 passed   topology_net: 14 passed   manifest: 33 passed (unchanged)
+  multidoc_net:      12 passed (loopback fake API: dry-run all, apply per document in order, partial failure
+                     continues, conflict/invalid/Secret/duplicate withhold confirm id (A8), deferred namespace sends no
+                     request, 403 -> Invalid{verbNotAllowed}, caps, foreign connection does not burn ticket, no marker)
+  topology_root_net:  3 passed (N1: root kind 403 -> Forbidden; other root failure -> Unknown "root kind unavailable";
+                     non-root 403 -> unavailable, graph built)
+
+k8x-app: commands manifest_docs_dry_run, manifest_docs_apply, topology_get (window + resolve_cluster( first),
+  registered in lib.rs, AppState.multidocs. `just gen-types` regenerated ui/src/lib/bindings.ts.
+k8x-core wire tests (wire_multidoc, wire_topology) and UI adapter tests (api.multidoc, api.topology) pass.
+
+just check: fmt ok, clippy -D warnings ok (all targets), clippy unwrap/expect gate ok, cargo-deny ok.
+  nextest --workspace: fails ONLY on k8x-helm helm_argv (slice 33-2b red stubs, out of scope: 8 failed there).
+  nextest --workspace --exclude k8x-helm: 1649 passed, 0 failed (includes window_f1_guard for the 3 new commands -
+  IA-33-2-a already committed).
+just ui-check: tsc ok, eslint ok on touched files, vitest 283 files passed. (the recipe's `pnpm install` step stops with
+  ERR_PNPM_IGNORED_BUILDS esbuild - environment, not code.)
+BASE_REF=461b0f7 just guard: zone-guard zoneA=0; test-integrity OK.
+just it: not run (per instructions).
+
+Notes / gaps for the integration step (Opus):
+- `lifecycle.rs` is not in this slice's file list, so `stop_window_multidoc_tickets` / `stop_cluster_multidoc_tickets`
+  (crates/k8x-app/src/multidoc.rs) are defined but NOT yet called from lifecycle::on_window_closed / cluster teardown.
+  Tickets are still bound to window + cluster + connection identity and expire in 10 min.
+- Server-side 422 on a document maps to Invalid{reason: parse} (the frozen DocInvalidReason has no dedicated variant).
+Manual GUI evidence deferred to first demo (DECISIONS #32).
