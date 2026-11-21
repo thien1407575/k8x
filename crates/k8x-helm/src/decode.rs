@@ -24,6 +24,8 @@ pub enum HelmUnavailableReason {
     InvalidOutput,
     Cancelled,
     Failed,
+    /// Every helm read slot (app-wide or this window's) is taken; retry.
+    Busy,
 }
 
 /// Fixed lowercase substring probes over the stderr head: `unauthorized` /
@@ -80,6 +82,9 @@ pub fn hint(reason: HelmUnavailableReason) -> &'static str {
         HelmUnavailableReason::Cancelled => "The Helm request was cancelled.",
         HelmUnavailableReason::Failed => {
             "Helm reported an error; run the same helm command in a terminal for details."
+        }
+        HelmUnavailableReason::Busy => {
+            "Other Helm requests are still running; wait for them to finish and retry."
         }
     }
 }
