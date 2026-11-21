@@ -333,7 +333,10 @@ fn child_runs_in_the_given_directory() {
     };
     let out = run("print_cwd", &lim, &AtomicBool::new(false)).expect("run");
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let line = text.lines().find_map(|l| l.strip_prefix("CWD:")).unwrap_or("");
+    let line = text
+        .lines()
+        .find_map(|l| l.split_once("CWD:").map(|(_, rest)| rest))
+        .unwrap_or("");
     let got = std::fs::canonicalize(line).unwrap_or_default();
     let want = std::fs::canonicalize(&dir).expect("canonicalize");
     let _ = std::fs::remove_dir(&dir);
