@@ -28,6 +28,13 @@
 //! another cluster while its 500 ms UI debounce is pending can save the old
 //! arrangement under the new key (the key is read at save time); the next
 //! save corrects it.
+//!
+//! Known limitation (CS-H3 H3-16 / OQ-1, documented — deliberately not fixed):
+//! a pop-out window keeps its pop-out flag when it is rebound to another
+//! cluster; `clear_window` runs only on close. The flag is safe: a flagged
+//! window never saves and never owns a layout, so the rebound pop-out cannot
+//! write the new cluster's arrangement. Revisit only if pop-outs become
+//! rebindable in the UI (no switcher path for a pop-out exists today).
 
 use std::collections::BTreeSet;
 

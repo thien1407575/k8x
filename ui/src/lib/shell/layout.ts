@@ -240,9 +240,15 @@ export function mergeRestoredLayout(current: ShellState, restored: ShellState, c
   const remap = (id: string): string => idMap.get(id) ?? id;
 
   // Keep every current activity outside the persisted projection, verbatim.
+  // CS-H3 H3-14: an unpinned, session-less twin of a restored tab is dropped —
+  // the restored pinned tab wins (no duplicate next to it).
+  const identity = (a: Activity): string =>
+    JSON.stringify([a.zone, a.kind, a.clusterId, a.namespace, a.target]);
+  const restoredIdentities = new Set(Object.values(restored.activities).map(identity));
   const kept = new Set<string>();
   for (const [id, activity] of Object.entries(current.activities)) {
     if (isPersisted(activity)) continue;
+    if (!activity.pinned && activity.sessionId === null && restoredIdentities.has(identity(activity))) continue;
     kept.add(id);
     if (restored.split === null && activity.zone === "main" && activity.group === 1) {
       // Invariant: a group-1 tab only exists while split (shellStore).

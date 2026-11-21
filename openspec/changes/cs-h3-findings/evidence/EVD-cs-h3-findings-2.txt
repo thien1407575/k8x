@@ -1,0 +1,29 @@
+# EVD-cs-h3-findings-2 — slice H3-2 verify logs (CS-H3, Zone C, UI sweep H3-9..H3-15)
+
+Change: openspec/changes/cs-h3-findings/  ·  Slice: H3-2  ·  Branch: ai/cc/cs-h3-findings
+Base (BASE_REF): 8b1f2d9  ·  Captured: 2026-11-21 · Windows 11 · UI lane (no cargo)
+Commits: 2c0d57b [red] (planner pass-2 UI tests) · bf44141 [green] (this slice)
+
+## 1) RED — planner pass 2 (11 red tests, observed failing on assertions; see tasks.md)
+
+## 2) GREEN — files changed (4): App.tsx, TerminalView.tsx, linkify.ts, layout.ts
+- H3-9  linkify.ts: findLinks returns [] unless resource is po/pod/pods (case-insensitive)
+- H3-10 TerminalView.tsx: linkIntent = null on `detected` and on a non-linkable commandFinished
+- H3-11 App.tsx: connectAnd awaits the pending layout save (via flushLayoutSaveRef) before the rebind
+- H3-12 App.tsx: layoutGet().catch -> `loadFailed` toast (+ single "Reload layout" button)
+- H3-13 App.tsx: flushLayoutSave restores the previous baseline on rejection (if still its own)
+- H3-14 layout.ts: mergeRestoredLayout drops unpinned, session-less twins of restored tabs
+- H3-15 App.tsx: raw 0x00 -> "\0empty" (byte-level rebuild: head + echo + tail)
+  `grep -c -a -P "\x00" ui/src/App.tsx` -> 0 ; `git diff` for that line: 1 line changed
+
+## 3) Verify
+- vitest run (all): 273/274 files passed, 2587/2588 tests; the 1 failure was
+  RolloutPanel.test.tsx (waitFor timeout under full-suite load, unrelated); re-run alone: 12/12 passed.
+  All H3-2 reds (linkify.h3, layout.h3, TerminalView.h3, App.h3) green.
+- eslint: only 2 errors, both in the READ-ONLY red test TerminalView.h3.test.tsx:9
+  (unused imports `fireEvent`, `screen`).
+- `just ui-check` = FAIL at tsc for the SAME reason (TS6133 on those two imports in
+  TerminalView.h3.test.tsx). Not fixable by this slice: the file is READ-ONLY. Planner must
+  remove the two unused imports — then ui-check is expected green.
+- BASE_REF=8b1f2d9 just guard: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK.
+- manual check needed: none (no GUI evidence before first demo, DECISIONS #32; toast screenshot at demo).

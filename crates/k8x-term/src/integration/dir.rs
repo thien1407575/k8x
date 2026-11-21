@@ -162,15 +162,18 @@ impl ScriptStore {
             }
             Err(_) => return Err(err("cannot inspect the script base directory")),
         }
+        // Keep the base dir's metadata: the owner check after instance
+        // creation reuses this same `md` (CS-H3 H3-6).
         #[cfg(unix)]
-        {
+        let md = {
             use std::os::unix::fs::PermissionsExt;
             let md =
                 fs::symlink_metadata(base).map_err(|_| err("cannot inspect the script base directory"))?;
             if md.permissions().mode() & 0o077 != 0 {
                 return Err(err("script base directory is accessible to other users"));
             }
-        }
+            md
+        };
 
         // `scr-<pid>-<nanos>`; retry on the (rare) same-pid same-nanos collision.
         let pid = std::process::id();
@@ -190,6 +193,25 @@ impl ScriptStore {
         let Some(instance_dir) = created else {
             return Err(err("cannot create the script instance directory"));
         };
+
+        // CS-H3 H3-6: the instance dir must have the same owner as the base
+        // dir — a foreign-owned base is refused even at 0700 (defence in
+        // depth; reuses the mode check's `md`, no second stat of the base).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let inst_md = match fs::symlink_metadata(&instance_dir) {
+                Ok(m) => m,
+                Err(_) => {
+                    let _ = fs::remove_dir(&instance_dir);
+                    return Err(err("cannot inspect the script instance directory"));
+                }
+            };
+            if md.uid() != inst_md.uid() {
+                let _ = fs::remove_dir(&instance_dir);
+                return Err(err("script base directory is owned by another user"));
+            }
+        }
 
         // Create + hold the liveness lock. The sweep skips young instances, so
         // the create→lock window is never swept on any OS.
