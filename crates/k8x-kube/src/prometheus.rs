@@ -17,16 +17,26 @@
 //!   read (and revalidated), non-finite values become gaps (never `0`), error
 //!   text is never read, hints are static.
 //!
-//! STUB (red): every body below is `// PLACEHOLDER (red)`; signatures, types
-//! and constants are final. The implementer replaces the bodies only.
+//! Implemented in CS-32 slice 32-1 (bodies only; signatures, types and
+//! constants are the frozen contract of design.md §2). No `tracing` on this
+//! path: no URL, PromQL, namespace/pod name, body or value is ever logged.
 
 use std::time::Duration;
 
 use k8s_openapi::jiff::Timestamp;
 use k8x_core::K8xError;
+use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 use crate::client::ClusterConnection;
+use crate::discovery::{CappedGet, FetchError, fetch_capped, is_dns1035_label};
+use crate::logs::{is_dns1123_label, is_dns1123_subdomain};
+
+/// Static validation message of [`parse_target`] (names the field, never
+/// echoes the input).
+const TARGET_MSG: &str = "target: expected \"namespace/service:port\" — DNS-1123 namespace, \
+                          DNS-1035 service name, port 1-65535 (canonical decimal, no leading \
+                          zero) or an IANA service name";
 
 /// 2xx frame cap of a `query_range` response (error bodies keep the 64 KiB cap).
 pub const MAX_PROM_BODY_BYTES: usize = 2 * 1024 * 1024;
@@ -59,24 +69,68 @@ pub struct PromTarget {
 ///
 /// # Errors
 /// `K8xError::IpcValidation` naming `target` — static text, never echoing the input.
-pub fn parse_target(_spec: &str) -> Result<PromTarget, K8xError> {
-    // PLACEHOLDER (red)
-    Err(K8xError::IpcValidation("PLACEHOLDER (red)".to_owned()))
+pub fn parse_target(spec: &str) -> Result<PromTarget, K8xError> {
+    let Some((ns, rest)) = spec.split_once('/') else {
+        return Err(K8xError::IpcValidation(TARGET_MSG.to_owned()));
+    };
+    let Some((svc, port)) = rest.split_once(':') else {
+        return Err(K8xError::IpcValidation(TARGET_MSG.to_owned()));
+    };
+    if !is_dns1123_label(ns) || !is_dns1035_label(svc) || !is_valid_port(port) {
+        return Err(K8xError::IpcValidation(TARGET_MSG.to_owned()));
+    }
+    Ok(PromTarget {
+        namespace: ns.to_owned(),
+        service: svc.to_owned(),
+        port: port.to_owned(),
+    })
+}
+
+/// Port grammar (design §1): canonical decimal `1..=65535` (no leading zero —
+/// design-review C6) or an IANA service name.
+fn is_valid_port(port: &str) -> bool {
+    let b = port.as_bytes();
+    if b.is_empty() {
+        return false;
+    }
+    if b.iter().all(u8::is_ascii_digit) {
+        // Canonical form only: `09090` is rejected, not silently normalised.
+        if b.len() > 1 && b[0] == b'0' {
+            return false;
+        }
+        return port.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n));
+    }
+    is_iana_port_name(port)
+}
+
+/// IANA service name: ≤15 chars of `[a-z0-9-]`, at least one letter, no
+/// leading/trailing/double `-`.
+fn is_iana_port_name(s: &str) -> bool {
+    let b = s.as_bytes();
+    !b.is_empty()
+        && b.len() <= 15
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+        && b.iter().any(u8::is_ascii_lowercase)
+        && b[0] != b'-'
+        && b[b.len() - 1] != b'-'
+        && !s.contains("--")
 }
 
 impl PromTarget {
     /// Inverse of [`parse_target`]: `namespace/service:port`.
     #[must_use]
     pub fn to_spec(&self) -> String {
-        // PLACEHOLDER (red)
-        String::new()
+        format!("{}/{}:{}", self.namespace, self.service, self.port)
     }
 
     /// `/api/v1/namespaces/{ns}/services/{svc}:{port}/proxy`.
     #[must_use]
     pub fn proxy_base_path(&self) -> String {
-        // PLACEHOLDER (red)
-        String::new()
+        format!(
+            "/api/v1/namespaces/{}/services/{}:{}/proxy",
+            self.namespace, self.service, self.port
+        )
     }
 }
 
@@ -97,8 +151,12 @@ impl HistoryWindow {
     /// 900 / 3600 / 21600 / 86400.
     #[must_use]
     pub fn secs(self) -> u32 {
-        // PLACEHOLDER (red)
-        0
+        match self {
+            HistoryWindow::M15 => 900,
+            HistoryWindow::H1 => 3600,
+            HistoryWindow::H6 => 21_600,
+            HistoryWindow::H24 => 86_400,
+        }
     }
 }
 
@@ -133,9 +191,59 @@ pub struct HistoryRequest {
 ///
 /// # Errors
 /// `K8xError::IpcValidation` naming `namespace` / `pods` / `pod`.
-pub fn build_promql(_selector: &HistorySelector, _metric: HistoryMetric) -> Result<String, K8xError> {
-    // PLACEHOLDER (red)
-    Ok(String::new())
+pub fn build_promql(selector: &HistorySelector, metric: HistoryMetric) -> Result<String, K8xError> {
+    // Values are interpolated only after validation (design §3): the DNS
+    // charset contains no quote/backslash/brace/pipe/newline, so a validated
+    // value can never close the string/selector or start a comment.
+    if !is_dns1123_label(&selector.namespace) {
+        return Err(K8xError::IpcValidation(
+            "namespace: must be a DNS-1123 label — lowercase letters/digits or '-', \
+             alphanumeric ends, max 63 chars"
+                .to_owned(),
+        ));
+    }
+    if selector.pods.is_empty() || selector.pods.len() > MAX_WORKLOAD_PODS {
+        return Err(K8xError::IpcValidation(format!(
+            "pods: select 1 to {MAX_WORKLOAD_PODS} pods of one namespace"
+        )));
+    }
+    for pod in &selector.pods {
+        if !is_dns1123_subdomain(pod) {
+            return Err(K8xError::IpcValidation(
+                "pod: must be a DNS-1123 subdomain — dot-separated labels of lowercase \
+                 letters/digits or '-', alphanumeric ends, max 253 chars"
+                    .to_owned(),
+            ));
+        }
+    }
+    let pod_matcher = match selector.pods.as_slice() {
+        // Exact `=` for a single pod — no regex at all.
+        [pod] => format!("pod=\"{pod}\""),
+        pods => {
+            // Anchored alternation of the validated names; every `.` is a
+            // regex metacharacter and is escaped as `\\.` (the PromQL-string
+            // escape of `\.`). Prometheus anchors regexes fully: no ^/$/.*.
+            let alternation: Vec<String> = pods.iter().map(|p| p.replace('.', "\\\\.")).collect();
+            format!("pod=~\"{}\"", alternation.join("|"))
+        }
+    };
+    // UXR-30 #3: exclude pod-level cgroup series (`container=""`) and pause.
+    let sel = format!(
+        "namespace=\"{}\",{pod_matcher},container!=\"\",container!=\"POD\"",
+        selector.namespace
+    );
+    Ok(match metric {
+        HistoryMetric::CpuUsage => {
+            format!("sum by (container) (rate(container_cpu_usage_seconds_total{{{sel}}}[{RATE_WINDOW}]))")
+        }
+        HistoryMetric::MemoryWorkingSet => {
+            format!("sum by (container) (container_memory_working_set_bytes{{{sel}}})")
+        }
+        HistoryMetric::CpuThrottling => format!(
+            "sum by (container) (rate(container_cpu_cfs_throttled_periods_total{{{sel}}}[{RATE_WINDOW}])) \
+             / sum by (container) (rate(container_cpu_cfs_periods_total{{{sel}}}[{RATE_WINDOW}]))"
+        ),
+    })
 }
 
 /// `start`/`end`/`step` of one request (integer seconds).
@@ -149,28 +257,50 @@ pub struct RangeParams {
 /// `end` = `now` floored to a multiple of the step (never in the future),
 /// `start = end - window`, `step = max(MIN_STEP_SECS, ceil(window / TARGET_POINTS))`.
 #[must_use]
-pub fn range_for(_window: HistoryWindow, _now: Timestamp) -> RangeParams {
-    // PLACEHOLDER (red)
+pub fn range_for(window: HistoryWindow, now: Timestamp) -> RangeParams {
+    // step = max(MIN_STEP_SECS, ceil(window / TARGET_POINTS)) keeps the point
+    // count under MAX_POINTS_PER_SERIES (24 h at 15 s would be 5761 points).
+    let step_secs = MIN_STEP_SECS.max(window.secs().div_ceil(TARGET_POINTS));
+    let now_secs = now.as_second();
+    // Floor to a step boundary, never into the future (rem_euclid keeps the
+    // floor tight even for a hypothetical pre-epoch timestamp).
+    let end_secs = now_secs - now_secs.rem_euclid(i64::from(step_secs));
     RangeParams {
-        start_secs: 0,
-        end_secs: 0,
-        step_secs: 0,
+        start_secs: end_secs - i64::from(window.secs()),
+        end_secs,
+        step_secs,
     }
 }
 
 /// RFC 3986 percent-encoding: bytes in `A-Za-z0-9-_.~` pass, every other byte → `%XX` (uppercase).
 #[must_use]
-pub fn encode_query_component(_s: &str) -> String {
-    // PLACEHOLDER (red)
-    String::new()
+pub fn encode_query_component(s: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(s.len());
+    for &byte in s.as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+    }
+    out
 }
 
 /// `<proxy base>/api/v1/query_range?query=<enc>&start=<s>&end=<e>&step=<n>` —
 /// exactly these four parameters, in this order. The only path k8x requests.
 #[must_use]
-pub fn query_range_path(_target: &PromTarget, _promql: &str, _range: &RangeParams) -> String {
-    // PLACEHOLDER (red)
-    String::new()
+pub fn query_range_path(target: &PromTarget, promql: &str, range: &RangeParams) -> String {
+    format!(
+        "{}/api/v1/query_range?query={}&start={}&end={}&step={}",
+        target.proxy_base_path(),
+        encode_query_component(promql),
+        range.start_secs,
+        range.end_secs,
+        range.step_secs
+    )
 }
 
 /// One chart point; `v: None` is a gap (never drawn as `0`).
@@ -216,23 +346,694 @@ pub enum PromUnavailableReason {
 /// # Errors
 /// [`PromUnavailableReason::InvalidResponse`] for an undecodable / non-success /
 /// non-matrix document.
-pub fn parse_query_range(_body: &[u8], _range: &RangeParams) -> Result<DecodedRange, PromUnavailableReason> {
-    // PLACEHOLDER (red)
-    Err(PromUnavailableReason::InvalidResponse)
+pub fn parse_query_range(body: &[u8], range: &RangeParams) -> Result<DecodedRange, PromUnavailableReason> {
+    // Hand-written visitors (design §4): only `status`, `data.resultType`,
+    // `data.result[].metric.container` and `values` are read; everything else
+    // (`error`, `errorType`, `warnings`, `infos`, every other label/key) is
+    // drained with `IgnoredAny` and never retained. serde_json's recursion
+    // limit bounds hostile nesting under drained keys (error, never panic).
+    let mut de = k8s_openapi::serde_json::Deserializer::from_slice(body);
+    let decoded = RangeDocSeed { range }
+        .deserialize(&mut de)
+        .map_err(|_| PromUnavailableReason::InvalidResponse)?;
+    // Trailing bytes after the document are a decode failure too.
+    de.end().map_err(|_| PromUnavailableReason::InvalidResponse)?;
+    Ok(decoded)
+}
+
+/// Seed carrying the requested window into the point decoder.
+struct RangeDocSeed<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> DeserializeSeed<'de> for RangeDocSeed<'_> {
+    type Value = DecodedRange;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_map(RangeDocVisitor { range: self.range })
+    }
+}
+
+struct RangeDocVisitor<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> Visitor<'de> for RangeDocVisitor<'_> {
+    type Value = DecodedRange;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a Prometheus query_range success document")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut success = false;
+        let mut data: Option<DecodedRange> = None;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "status" => success = map.next_value::<String>()? == "success",
+                "data" => data = Some(map.next_value_seed(RangeDataSeed { range: self.range })?),
+                // `error`, `errorType`, `warnings`, `infos`, anything else:
+                // drained, never read (static errors only).
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        match data {
+            Some(decoded) if success => Ok(decoded),
+            _ => Err(de::Error::custom("not a Prometheus success matrix document")),
+        }
+    }
+}
+
+struct RangeDataSeed<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> DeserializeSeed<'de> for RangeDataSeed<'_> {
+    type Value = DecodedRange;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_map(RangeDataVisitor { range: self.range })
+    }
+}
+
+struct RangeDataVisitor<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> Visitor<'de> for RangeDataVisitor<'_> {
+    type Value = DecodedRange;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a Prometheus matrix data object")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut matrix = false;
+        let mut result: Option<(Vec<HistorySeries>, bool)> = None;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "resultType" => matrix = map.next_value::<String>()? == "matrix",
+                "result" => result = Some(map.next_value_seed(RangeResultSeed { range: self.range })?),
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        match result {
+            Some((series, truncated)) if matrix => Ok(DecodedRange { series, truncated }),
+            _ => Err(de::Error::custom("not a Prometheus matrix result")),
+        }
+    }
+}
+
+/// `result[]`: at most [`MAX_SERIES`] kept; elements beyond the cap are
+/// drained with `IgnoredAny` and flag `truncated`. A series without a valid
+/// DNS-1123 `container` label is dropped (never reaches the UI).
+struct RangeResultSeed<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> DeserializeSeed<'de> for RangeResultSeed<'_> {
+    type Value = (Vec<HistorySeries>, bool);
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(RangeResultVisitor { range: self.range })
+    }
+}
+
+struct RangeResultVisitor<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> Visitor<'de> for RangeResultVisitor<'_> {
+    type Value = (Vec<HistorySeries>, bool);
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an array of at most {MAX_SERIES} matrix series")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut series: Vec<HistorySeries> = Vec::new();
+        let mut truncated = false;
+        loop {
+            if series.len() >= MAX_SERIES {
+                // Truncated only when an element actually exists beyond the
+                // cap (exactly MAX_SERIES kept is a full, untruncated result).
+                if seq.next_element::<IgnoredAny>()?.is_some() {
+                    truncated = true;
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                }
+                break;
+            }
+            match seq.next_element_seed(RangeSeriesSeed { range: self.range })? {
+                Some(Some((s, points_truncated))) => {
+                    truncated |= points_truncated;
+                    series.push(s);
+                }
+                Some(None) => {} // invalid container label: series dropped
+                None => break,
+            }
+        }
+        Ok((series, truncated))
+    }
+}
+
+/// One series: only `metric.container` and `values` are read; every other
+/// `metric` key (`pod`, `instance`, …) and series key is drained.
+struct RangeSeriesSeed<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> DeserializeSeed<'de> for RangeSeriesSeed<'_> {
+    type Value = Option<(HistorySeries, bool)>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_map(RangeSeriesVisitor { range: self.range })
+    }
+}
+
+struct RangeSeriesVisitor<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> Visitor<'de> for RangeSeriesVisitor<'_> {
+    type Value = Option<(HistorySeries, bool)>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a matrix series object")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut container: Option<String> = None;
+        let mut points: Option<(Vec<HistoryPoint>, bool)> = None;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "metric" => container = map.next_value_seed(MetricSeed)?,
+                "values" => points = Some(map.next_value_seed(RangePointsSeed { range: self.range })?),
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        // The container label is revalidated before it can reach the UI; a
+        // missing/mistyped/invalid label drops the whole series.
+        let Some(container) = container.filter(|c| is_dns1123_label(c)) else {
+            return Ok(None);
+        };
+        let (points, truncated) = points.unwrap_or_default();
+        Ok(Some((HistorySeries { container, points }, truncated)))
+    }
+}
+
+/// The `metric` label object: only its `container` key is read (any JSON
+/// type — a string is kept for validation, anything else drains to `None`);
+/// every other label (`pod`, `instance`, …) is drained, never retained. A
+/// non-object `metric` drains to `None` (the series is dropped).
+struct MetricSeed;
+
+impl<'de> DeserializeSeed<'de> for MetricSeed {
+    type Value = Option<String>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(MetricVisitor)
+    }
+}
+
+struct MetricVisitor;
+
+impl<'de> Visitor<'de> for MetricVisitor {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a series metric label object")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut container: Option<String> = None;
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "container" {
+                container = map.next_value_seed(ContainerSeed)?;
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(container)
+    }
+
+    fn visit_str<E>(self, _v: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_i64<E>(self, _v: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_u64<E>(self, _v: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_f64<E>(self, _v: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_bool<E>(self, _v: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+}
+
+/// The `container` label value of any JSON type: a string is kept for
+/// validation, anything else (number, bool, null, array, object) drains to
+/// `None`.
+struct ContainerSeed;
+
+impl<'de> DeserializeSeed<'de> for ContainerSeed {
+    type Value = Option<String>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(ContainerVisitor)
+    }
+}
+
+struct ContainerVisitor;
+
+impl<'de> Visitor<'de> for ContainerVisitor {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a container label string")
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+        Ok(Some(v.to_owned()))
+    }
+
+    fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+        Ok(Some(v))
+    }
+
+    fn visit_i64<E>(self, _v: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_u64<E>(self, _v: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_f64<E>(self, _v: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_bool<E>(self, _v: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+}
+
+/// `values[]`: at most [`MAX_POINTS_PER_SERIES`] kept (rest drained,
+/// `truncated`); kept points are strictly increasing in time (design-review
+/// C3: duplicates and out-of-order points are dropped).
+struct RangePointsSeed<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> DeserializeSeed<'de> for RangePointsSeed<'_> {
+    type Value = (Vec<HistoryPoint>, bool);
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(RangePointsVisitor { range: self.range })
+    }
+}
+
+struct RangePointsVisitor<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> Visitor<'de> for RangePointsVisitor<'_> {
+    type Value = (Vec<HistoryPoint>, bool);
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "an array of at most {MAX_POINTS_PER_SERIES} sample points")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let mut points: Vec<HistoryPoint> = Vec::new();
+        let mut truncated = false;
+        let mut last_kept: Option<i64> = None;
+        loop {
+            if points.len() >= MAX_POINTS_PER_SERIES {
+                if seq.next_element::<IgnoredAny>()?.is_some() {
+                    truncated = true;
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                }
+                break;
+            }
+            match seq.next_element_seed(RangePointSeed { range: self.range })? {
+                Some(Some(point)) => {
+                    // C3: keep only strictly increasing timestamps; a
+                    // duplicate or out-of-order point is dropped.
+                    if last_kept.is_none_or(|t| point.t > t) {
+                        last_kept = Some(point.t);
+                        points.push(point);
+                    }
+                }
+                Some(None) => {} // bad/out-of-window timestamp: point dropped
+                None => break,
+            }
+        }
+        Ok((points, truncated))
+    }
+}
+
+/// One wire point `[<number ts>, "<string value>"]`. A non-finite or
+/// out-of-window timestamp drops the point; a non-string / non-finite /
+/// unparseable value keeps the slot as a gap (`v: None`, never `0`).
+struct RangePointSeed<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> DeserializeSeed<'de> for RangePointSeed<'_> {
+    type Value = Option<HistoryPoint>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_seq(RangePointVisitor { range: self.range })
+    }
+}
+
+struct RangePointVisitor<'a> {
+    range: &'a RangeParams,
+}
+
+impl<'de> Visitor<'de> for RangePointVisitor<'_> {
+    type Value = Option<HistoryPoint>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a [timestamp, value] sample pair")
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let Some(ts) = seq.next_element_seed(PointTimestampSeed)? else {
+            return Ok(None);
+        };
+        let Some(value) = seq.next_element_seed(PointValueSeed)? else {
+            return Ok(None);
+        };
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        let Some(t) = floored_timestamp_in_window(ts, self.range) else {
+            return Ok(None);
+        };
+        Ok(Some(HistoryPoint { t, v: value }))
+    }
+}
+
+/// The timestamp element: any JSON number; anything else drains to `None`.
+struct PointTimestampSeed;
+
+impl<'de> DeserializeSeed<'de> for PointTimestampSeed {
+    type Value = Option<f64>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(PointTimestampVisitor)
+    }
+}
+
+struct PointTimestampVisitor;
+
+impl<'de> Visitor<'de> for PointTimestampVisitor {
+    type Value = Option<f64>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a numeric unix timestamp")
+    }
+
+    fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+        Ok(Some(v as f64))
+    }
+
+    fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+        Ok(Some(v as f64))
+    }
+
+    fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E> {
+        Ok(Some(v))
+    }
+
+    fn visit_str<E>(self, _v: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_bool<E>(self, _v: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+}
+
+/// The value element: a decimal string parsed with a checked `f64::from_str`;
+/// `NaN`/`±Inf`/unparseable/non-string → `None` (a gap, never `0`).
+struct PointValueSeed;
+
+impl<'de> DeserializeSeed<'de> for PointValueSeed {
+    type Value = Option<f64>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(PointValueVisitor)
+    }
+}
+
+struct PointValueVisitor;
+
+impl<'de> Visitor<'de> for PointValueVisitor {
+    type Value = Option<f64>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a decimal sample value string")
+    }
+
+    fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+        Ok(v.parse::<f64>().ok().filter(|v| v.is_finite()))
+    }
+
+    fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+        Ok(v.parse::<f64>().ok().filter(|v| v.is_finite()))
+    }
+
+    fn visit_i64<E>(self, _v: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_u64<E>(self, _v: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_f64<E>(self, _v: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_bool<E>(self, _v: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(None)
+    }
+}
+
+/// Floor a wire timestamp to whole seconds and clamp it to the requested
+/// window: non-finite or outside `[start, end]` → `None` (a hostile server
+/// cannot draw outside the window). The integer re-check guards against f64
+/// rounding at extreme bounds; the cast itself is saturating, never a panic.
+fn floored_timestamp_in_window(ts: Option<f64>, range: &RangeParams) -> Option<i64> {
+    let ts = ts?;
+    if !ts.is_finite() {
+        return None;
+    }
+    let floored = ts.floor();
+    if floored < range.start_secs as f64 || floored > range.end_secs as f64 {
+        return None;
+    }
+    let t = floored as i64;
+    if t < range.start_secs || t > range.end_secs {
+        return None;
+    }
+    Some(t)
 }
 
 /// Raw HTTP status → reason (design §5).
 #[must_use]
-pub fn classify_prom_error(_err: &kube::Error) -> PromUnavailableReason {
-    // PLACEHOLDER (red)
-    PromUnavailableReason::Error
+pub fn classify_prom_error(err: &kube::Error) -> PromUnavailableReason {
+    // Raw HTTP status ONLY (design §5, design-review C2): never the server
+    // `reason`/`message`/`details`, never `map_kube_error`.
+    match err {
+        kube::Error::Api(status) => match status.code {
+            401 | 403 => PromUnavailableReason::Forbidden,
+            404 => PromUnavailableReason::ServiceNotFound,
+            503 => PromUnavailableReason::NoEndpoints,
+            400 | 422 => PromUnavailableReason::QueryRejected,
+            _ => PromUnavailableReason::Error,
+        },
+        _ => PromUnavailableReason::Error,
+    }
 }
 
 /// Static, actionable hint for a reason (never server text).
 #[must_use]
-pub fn prom_hint(_reason: PromUnavailableReason) -> &'static str {
-    // PLACEHOLDER (red)
-    ""
+pub fn prom_hint(reason: PromUnavailableReason) -> &'static str {
+    match reason {
+        PromUnavailableReason::Forbidden => {
+            "access denied — your user needs RBAC `get` on `services/proxy` in the target \
+             namespace (`kubectl auth can-i get services/proxy -n <ns>`); credentials may also \
+             have expired — reconnect to the cluster and retry"
+        }
+        PromUnavailableReason::ServiceNotFound => {
+            "the Service or port does not exist — re-run discovery or fix the \
+             namespace/service:port target"
+        }
+        PromUnavailableReason::NoEndpoints => {
+            "the Service has no ready endpoints — check that the Prometheus pod is running \
+             and ready"
+        }
+        PromUnavailableReason::QueryRejected => {
+            "Prometheus rejected the query — the templates are fixed, so this is a \
+             k8x/Prometheus version issue; check the Prometheus version"
+        }
+        PromUnavailableReason::NoData => {
+            "no series for these pods in the window — the pod may be too new, metrics not \
+             scraped, or cAdvisor not collected; retry later"
+        }
+        PromUnavailableReason::Timeout => {
+            "no response in time — check the cluster connection and the Prometheus pod, \
+             then retry"
+        }
+        PromUnavailableReason::TooLarge => {
+            "the response exceeded the size cap — narrow the window or the pod set and retry"
+        }
+        PromUnavailableReason::InvalidResponse => {
+            "the endpoint is not a Prometheus query API — check the port (it must serve \
+             /api/v1/query_range)"
+        }
+        PromUnavailableReason::Error => {
+            "the request failed (transport or server error) — check the cluster connection \
+             and retry"
+        }
+    }
 }
 
 /// Where history numbers come from (UXR-30 #1).
@@ -283,24 +1084,46 @@ pub fn history_from(
     req: &HistoryRequest,
     promql: String,
     range: &RangeParams,
-    _decoded: Result<DecodedRange, PromUnavailableReason>,
+    decoded: Result<DecodedRange, PromUnavailableReason>,
 ) -> PromHistory {
-    // PLACEHOLDER (red)
+    let rate_window = match req.metric {
+        HistoryMetric::CpuUsage | HistoryMetric::CpuThrottling => Some(RATE_WINDOW.to_owned()),
+        HistoryMetric::MemoryWorkingSet => None,
+    };
+    // Nothing to draw (no series, or every point a gap) is `NoData` — never
+    // an "available" chart of zeros; an error is `Unavailable` with the
+    // static hint and no series.
+    let (state, series, truncated) = match decoded {
+        Ok(d) if d.series.iter().any(|s| s.points.iter().any(|p| p.v.is_some())) => {
+            (HistoryState::Available, d.series, d.truncated)
+        }
+        Ok(_) => (
+            unavailable_state(PromUnavailableReason::NoData),
+            Vec::new(),
+            false,
+        ),
+        Err(reason) => (unavailable_state(reason), Vec::new(), false),
+    };
     PromHistory {
         source: HistorySource::Prometheus,
-        state: HistoryState::Unavailable {
-            reason: PromUnavailableReason::Error,
-            hint: String::new(),
-        },
+        state,
         metric: req.metric,
         window: req.window,
         start: range.start_secs,
         end: range.end_secs,
         step_secs: range.step_secs,
-        rate_window: None,
+        rate_window,
         promql,
-        series: Vec::new(),
-        truncated: false,
+        series,
+        truncated,
+    }
+}
+
+/// An unavailable state with its static hint (never server text).
+fn unavailable_state(reason: PromUnavailableReason) -> HistoryState {
+    HistoryState::Unavailable {
+        reason,
+        hint: prom_hint(reason).to_owned(),
     }
 }
 
@@ -310,11 +1133,34 @@ pub fn history_from(
 /// # Errors
 /// Only invalid arguments → `K8xError::IpcValidation` (0 requests sent).
 pub async fn fetch_history(
-    _conn: &ClusterConnection,
-    _target: &PromTarget,
-    _req: &HistoryRequest,
-    _timeout: Duration,
+    conn: &ClusterConnection,
+    target: &PromTarget,
+    req: &HistoryRequest,
+    timeout: Duration,
 ) -> Result<PromHistory, K8xError> {
-    // PLACEHOLDER (red)
-    Err(K8xError::IpcValidation("PLACEHOLDER (red)".to_owned()))
+    // C1: re-validate the target STRUCT at every call, before any path is
+    // built — hostile fields (`/`, `..`, extra `:`, leading-zero port) are
+    // `Err(IpcValidation)` with 0 requests sent.
+    if parse_target(&target.to_spec())? != *target {
+        return Err(K8xError::IpcValidation(TARGET_MSG.to_owned()));
+    }
+    // Re-validates namespace/pods (0 requests on invalid input).
+    let promql = build_promql(&req.selector, req.metric)?;
+    let range = range_for(req.window, Timestamp::now());
+    let path = query_range_path(target, &promql, &range);
+    // One capped GET (send + body read bounded by `timeout`); a Prometheus
+    // or proxy failure is never an `Err` — it is `state: unavailable`.
+    let work = async {
+        match fetch_capped(conn.client(), &path, CappedGet::Plain, None, MAX_PROM_BODY_BYTES).await {
+            Ok(body) => parse_query_range(&body, &range),
+            Err(FetchError::Kube(e)) => Err(classify_prom_error(&e)),
+            Err(FetchError::TooLarge) => Err(PromUnavailableReason::TooLarge),
+            Err(FetchError::Read) => Err(PromUnavailableReason::Error),
+        }
+    };
+    let decoded = match tokio::time::timeout(timeout, work).await {
+        Ok(result) => result,
+        Err(_elapsed) => Err(PromUnavailableReason::Timeout),
+    };
+    Ok(history_from(req, promql, &range, decoded))
 }
