@@ -54,6 +54,9 @@ export const findLinks: (
   pinnedNamespace: string | null,
 ) => LinkRange[] = (rows, intent, known, pinnedNamespace) => {
   if (intent.verb !== "get" || intent.touchesSecrets) return [];
+  // CS-H3 H3-9: only pod tokens — the live cache linkified here is pods only.
+  const resource = intent.resource.toLowerCase();
+  if (resource !== "po" && resource !== "pod" && resource !== "pods") return [];
   const limit = Math.min(rows.length, LINKIFY_MAX_ROWS);
 
   // Header = the first row with a cell exactly "NAME". A "NAMESPACE" cell
