@@ -87,3 +87,15 @@ Verify: `cargo nextest run -p k8x-config` (cfg(unix) tests on CI Linux); `just c
 - [ ] `just check` and `just guard` green; G2 on the whole-change diff (Zone B + A: `security-reviewer`), at most one fix round
 - [ ] Residual LOW-2 (multi-process last-writer-wins) stated in the PR description
 - [ ] PR from template with AI disclosure; evidence per `04-evidence.md` (no GUI evidence needed before the first demo, DECISIONS #32; toast screenshot at demo)
+
+## G1 answers (Opus, 2026-11-21)
+
+- OQ-1: document, do not fix (H3-3 shrinks to the `layout.rs` module comment, folded into H3-1).
+- OQ-2: drop (no change to the frozen `error.rs`).
+- OQ-3: no evidence that L4/N1-N3 were checked individually -> G2 of H3-2 asks the reviewer to verify all three on the `TerminalView.tsx` diff;
+  a real gap found there is fixed in the H3-2 fix round if trivial, else a new finding.
+- OQ-4: the source texts are not recoverable; dropped (the G2-31-2 fix round closed that review).
+- OQ-5: accept fail closed for `bash -o vi` / `zsh -o ...` (consistent with `pwsh_conflict`).
+- OQ-6: accept the source lint.
+- OQ-7: accept; planner pass 2 writes the H3-2 UI reds in a worktree with `ui/node_modules` before H3-2 is queued.
+- Order: H3-1 (rust) may run now in parallel with CS-32 32-1; H3-2 (edits `App.tsx`) never in parallel with CS-32 32-3; H3-A is Opus-only.
