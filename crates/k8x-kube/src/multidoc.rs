@@ -21,14 +21,20 @@
 //! (`MultiDocSession`, one batch ticket) on top of these pure pieces.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
-use k8x_core::K8xError;
-use serde::Serialize;
+use k8x_core::{K8sErrorCode, K8xError};
+use serde::{Deserialize, Serialize};
 
-use crate::discovery::ClusterDiscovery;
-use crate::manifest::{ResourceRef, parse_manifest_text};
+use crate::client::ClusterConnection;
+use crate::discovery::{CappedGet, ClusterDiscovery, fetch_capped, request_timeout};
+use crate::manifest::{
+    MAX_CLUSTER_ID_CHARS, MAX_MANIFEST_RESPONSE_BYTES, MAX_OBJECT_NAME_LEN, ManifestOwner, Patched,
+    ResourceRef, get_fetch_error, normalize_for_display, parse_manifest_text, prepare_apply_body, ssa_patch,
+};
 use crate::resources::validate_namespace;
+use crate::sanitize::sanitize_capped;
 
 /// Maximum non-empty documents in one batch.
 pub const MAX_DOCS: usize = 50;
@@ -442,9 +448,11 @@ pub enum DocDryRun {
 /// EVERY document is `Ready` or `Deferred` (no `Invalid` / `Conflict` /
 /// `Refused`).
 #[must_use]
-pub fn batch_gate(_outcomes: &[DocDryRun]) -> bool {
-    // STUB (red).
-    false
+pub fn batch_gate(outcomes: &[DocDryRun]) -> bool {
+    !outcomes.is_empty()
+        && outcomes
+            .iter()
+            .all(|o| matches!(o, DocDryRun::Ready { .. } | DocDryRun::Deferred))
 }
 
 /// Ticket limits (`Default` = the constants).
@@ -484,21 +492,69 @@ impl std::fmt::Debug for BatchTicket {
     }
 }
 
+/// One stored batch ticket. `bodies` are document content: never printed.
+struct StoredBatch {
+    id: String,
+    window_label: String,
+    cluster_id: String,
+    conn_id: u64,
+    bodies: Vec<serde_json::Value>,
+    force: bool,
+    created: Instant,
+}
+
+#[derive(Default)]
+struct BatchStore {
+    next_id: u64,
+    /// Insertion order (oldest first) — eviction scans from the front.
+    tickets: Vec<StoredBatch>,
+}
+
 /// Single-use batch tickets bound to window label, cluster id and an opaque
 /// connection identity (`conn_id`: the glue derives it from the
 /// `Arc<ClusterConnection>`; a reconnect changes it).
-#[derive(Debug, Default)]
-pub struct BatchTickets {}
+pub struct BatchTickets {
+    limits: BatchLimits,
+    store: Mutex<BatchStore>,
+}
+
+impl std::fmt::Debug for BatchTickets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Manual on purpose: ticket bodies are document content.
+        f.debug_struct("BatchTickets")
+            .field("limits", &self.limits)
+            .field("tickets", &self.len())
+            .finish()
+    }
+}
+
+impl Default for BatchTickets {
+    fn default() -> Self {
+        Self::with_limits(BatchLimits::default())
+    }
+}
+
+/// Recover a guard even if a previous holder panicked (no `unwrap`).
+fn lock_store<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn unknown_batch_ticket() -> K8xError {
+    K8xError::IpcValidation("unknown or expired batch ticket — run the dry-run again".to_owned())
+}
 
 impl BatchTickets {
     #[must_use]
     pub fn new() -> Self {
-        Self {}
+        Self::default()
     }
 
     #[must_use]
-    pub fn with_limits(_limits: BatchLimits) -> Self {
-        Self {}
+    pub fn with_limits(limits: BatchLimits) -> Self {
+        Self {
+            limits,
+            store: Mutex::new(BatchStore::default()),
+        }
     }
 
     /// Store a ticket and return its id (`b-<n>`).
@@ -510,15 +566,69 @@ impl BatchTickets {
     /// [`MAX_BATCH_BODY_BYTES`] (text names `text`). Nothing is stored on error.
     pub fn issue(
         &self,
-        _window_label: &str,
-        _cluster_id: &str,
-        _conn_id: u64,
-        _bodies: Vec<serde_json::Value>,
-        _force: bool,
-        _outcomes: &[DocDryRun],
+        window_label: &str,
+        cluster_id: &str,
+        conn_id: u64,
+        bodies: Vec<serde_json::Value>,
+        force: bool,
+        outcomes: &[DocDryRun],
     ) -> Result<String, K8xError> {
-        // STUB (red).
-        Err(K8xError::IpcValidation("batch ticket stub".to_owned()))
+        if bodies.len() != outcomes.len() {
+            return Err(K8xError::IpcValidation(
+                "invalid `documents`: bodies and outcomes differ in number".to_owned(),
+            ));
+        }
+        if bodies.len() > MAX_DOCS {
+            return Err(K8xError::IpcValidation(format!(
+                "too many `documents`: at most {MAX_DOCS} per batch"
+            )));
+        }
+        if !batch_gate(outcomes) {
+            return Err(K8xError::IpcValidation(
+                "this batch cannot be applied — every document must be ready or deferred".to_owned(),
+            ));
+        }
+        let mut bytes: usize = 0;
+        for body in &bodies {
+            let len = serde_json::to_vec(body).map(|v| v.len()).unwrap_or(usize::MAX);
+            bytes = bytes.saturating_add(len);
+        }
+        if bytes > MAX_BATCH_BODY_BYTES {
+            return Err(K8xError::IpcValidation(format!(
+                "invalid `text`: the batch is larger than {MAX_BATCH_BODY_BYTES} bytes"
+            )));
+        }
+        let mut store = lock_store(&self.store);
+        let ttl = self.limits.ttl;
+        store.tickets.retain(|t| t.created.elapsed() < ttl);
+        store.next_id = store.next_id.saturating_add(1);
+        let id = format!("{BATCH_TICKET_ID_PREFIX}{}", store.next_id);
+        store.tickets.push(StoredBatch {
+            id: id.clone(),
+            window_label: window_label.to_owned(),
+            cluster_id: cluster_id.to_owned(),
+            conn_id,
+            bodies,
+            force,
+            created: Instant::now(),
+        });
+        // Insertion order == age order: the first match is the oldest.
+        while store
+            .tickets
+            .iter()
+            .filter(|t| t.window_label == window_label)
+            .count()
+            > self.limits.per_window
+        {
+            let Some(pos) = store.tickets.iter().position(|t| t.window_label == window_label) else {
+                break;
+            };
+            store.tickets.remove(pos);
+        }
+        while store.tickets.len() > self.limits.total {
+            store.tickets.remove(0);
+        }
+        Ok(id)
     }
 
     /// Consume the ticket (single use). A foreign window / cluster / connection
@@ -528,34 +638,554 @@ impl BatchTickets {
     /// `IpcValidation` (static text, never echoes the id).
     pub fn take(
         &self,
-        _window_label: &str,
-        _cluster_id: &str,
-        _conn_id: u64,
-        _confirm_id: &str,
+        window_label: &str,
+        cluster_id: &str,
+        conn_id: u64,
+        confirm_id: &str,
     ) -> Result<BatchTicket, K8xError> {
-        // STUB (red).
-        Err(K8xError::IpcValidation("batch ticket stub".to_owned()))
+        let mut store = lock_store(&self.store);
+        let Some(pos) = store.tickets.iter().position(|t| t.id == confirm_id) else {
+            return Err(unknown_batch_ticket());
+        };
+        if store.tickets[pos].created.elapsed() >= self.limits.ttl {
+            store.tickets.remove(pos);
+            return Err(unknown_batch_ticket());
+        }
+        let t = &store.tickets[pos];
+        if t.window_label != window_label || t.cluster_id != cluster_id || t.conn_id != conn_id {
+            return Err(unknown_batch_ticket());
+        }
+        let t = store.tickets.remove(pos);
+        Ok(BatchTicket {
+            cluster_id: t.cluster_id,
+            force: t.force,
+            bodies: t.bodies,
+        })
     }
 
     /// Drop every ticket of a window; returns how many.
-    pub fn close_window(&self, _window_label: &str) -> usize {
-        // STUB (red).
-        0
+    pub fn close_window(&self, window_label: &str) -> usize {
+        let mut store = lock_store(&self.store);
+        let before = store.tickets.len();
+        store.tickets.retain(|t| t.window_label != window_label);
+        before - store.tickets.len()
     }
 
     /// Drop every ticket of a cluster; returns how many.
-    pub fn close_cluster(&self, _cluster_id: &str) -> usize {
-        // STUB (red).
-        0
+    pub fn close_cluster(&self, cluster_id: &str) -> usize {
+        let mut store = lock_store(&self.store);
+        let before = store.tickets.len();
+        store.tickets.retain(|t| t.cluster_id != cluster_id);
+        before - store.tickets.len()
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        0
+        lock_store(&self.store).tickets.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MultiDocSession: batch dry-run / apply (design §3). The document text is
+// never logged or echoed; server messages are never returned (CS-09 rules).
+// ---------------------------------------------------------------------------
+
+/// Argument of `manifest_docs_dry_run`. Untrusted.
+#[derive(Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MultiDocDryRunRequest {
+    pub cluster_id: String,
+    /// Multi-document YAML, ≤ [`MAX_BATCH_TEXT_BYTES`].
+    pub text: String,
+    /// Namespace for namespaced documents without `metadata.namespace`.
+    pub default_namespace: String,
+    /// `true` only after the user confirmed overriding field owners.
+    pub force: bool,
+}
+
+impl std::fmt::Debug for MultiDocDryRunRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MultiDocDryRunRequest")
+            .field("cluster_id", &self.cluster_id)
+            .field("text_bytes", &self.text.len())
+            .field("default_namespace", &self.default_namespace)
+            .field("force", &self.force)
+            .finish()
+    }
+}
+
+/// Argument of `manifest_docs_apply`. Untrusted.
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MultiDocApplyRequest {
+    pub cluster_id: String,
+    pub confirm_id: String,
+}
+
+fn check_cluster_id(cluster_id: &str) -> Result<(), K8xError> {
+    if cluster_id.trim().is_empty() {
+        return Err(K8xError::IpcValidation(
+            "`clusterId` must not be empty — connect a cluster and retry".to_owned(),
+        ));
+    }
+    if cluster_id.chars().count() > MAX_CLUSTER_ID_CHARS {
+        return Err(K8xError::IpcValidation(format!(
+            "`clusterId` is too long (max {MAX_CLUSTER_ID_CHARS} chars) — use a valid context name"
+        )));
+    }
+    Ok(())
+}
+
+impl MultiDocDryRunRequest {
+    /// `clusterId`, then `text` size (names `text`), then `defaultNamespace`.
+    ///
+    /// # Errors
+    /// [`K8xError::IpcValidation`] naming the first invalid field.
+    pub fn validate(&self) -> Result<(), K8xError> {
+        check_cluster_id(&self.cluster_id)?;
+        if self.text.len() > MAX_BATCH_TEXT_BYTES {
+            return Err(K8xError::IpcValidation(format!(
+                "invalid `text`: larger than {MAX_BATCH_TEXT_BYTES} bytes"
+            )));
+        }
+        validate_namespace(&self.default_namespace)?;
+        Ok(())
+    }
+}
+
+impl MultiDocApplyRequest {
+    /// `clusterId`, then `confirmId` non-blank ≤ 64 chars.
+    ///
+    /// # Errors
+    /// [`K8xError::IpcValidation`] naming the first invalid field.
+    pub fn validate(&self) -> Result<(), K8xError> {
+        check_cluster_id(&self.cluster_id)?;
+        if self.confirm_id.trim().is_empty() || self.confirm_id.chars().count() > 64 {
+            return Err(K8xError::IpcValidation(
+                "invalid `confirmId`: run a dry-run first and use its confirm id".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// One document of a batch dry-run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DocDryRunItem {
+    pub index: u32,
+    pub start_line: u32,
+    /// `None` when the document could not be parsed that far.
+    pub kind: Option<String>,
+    pub name: Option<String>,
+    pub namespace: Option<String>,
+    pub outcome: DocDryRun,
+}
+
+/// Result of `manifest_docs_dry_run`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchDryRun {
+    pub documents: Vec<DocDryRunItem>,
+    /// [`batch_gate`] of the outcomes.
+    pub can_apply: bool,
+    /// Present ONLY when `can_apply` (A8): the single-use batch ticket id.
+    pub confirm_id: Option<String>,
+    /// Echo of the request flag (the ticket applies with the same flag).
+    pub force: bool,
+}
+
+/// Why one document failed to apply (static tokens, never server text).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DocFailReason {
+    /// The kind is no longer resolvable from discovery.
+    Unresolved,
+    Forbidden,
+    NotFound,
+    Timeout,
+    TooLarge,
+    Server,
+    Unknown,
+}
+
+/// Per-document apply outcome (wire: camelCase, internally tagged `state`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum DocApplyOutcome {
+    Applied,
+    Conflict { conflicts: u32 },
+    /// The server rejected the document (HTTP 422).
+    Invalid { reason: DocInvalidReason },
+    Failed { reason: DocFailReason },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DocApplyItem {
+    pub index: u32,
+    pub kind: Option<String>,
+    pub name: Option<String>,
+    pub namespace: Option<String>,
+    pub outcome: DocApplyOutcome,
+}
+
+/// Result of `manifest_docs_apply` (the ticket is consumed in every case).
+/// No rollback and no cross-document transaction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchApply {
+    pub documents: Vec<DocApplyItem>,
+    pub applied: u32,
+    pub failed: u32,
+}
+
+fn clean(s: &str) -> String {
+    sanitize_capped(s, MAX_OBJECT_NAME_LEN)
+}
+
+fn fail_reason(err: &K8xError) -> DocFailReason {
+    match err {
+        K8xError::K8s { code, reason, .. } => match (code, reason.as_str()) {
+            (_, "timeout") => DocFailReason::Timeout,
+            (_, "response too large") => DocFailReason::TooLarge,
+            (K8sErrorCode::Forbidden | K8sErrorCode::Unauthorized, _) => DocFailReason::Forbidden,
+            (K8sErrorCode::NotFound, _) => DocFailReason::NotFound,
+            (K8sErrorCode::ServerError | K8sErrorCode::TooManyRequests, _) => DocFailReason::Server,
+            _ => DocFailReason::Unknown,
+        },
+        _ => DocFailReason::Unknown,
+    }
+}
+
+/// Batch dry-run / apply over `---`-separated documents. Owns the batch
+/// tickets; holds no connection (the caller passes `&ClusterConnection`).
+#[derive(Debug, Default)]
+pub struct MultiDocSession {
+    tickets: BatchTickets,
+}
+
+/// A document that passed the pure phase: target + SSA body.
+struct Prepared {
+    target: ResourceRef,
+    body: serde_json::Value,
+}
+
+impl MultiDocSession {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn with_tickets(tickets: BatchTickets) -> Self {
+        Self { tickets }
+    }
+
+    /// The ticket store.
+    #[must_use]
+    pub fn tickets(&self) -> &BatchTickets {
+        &self.tickets
+    }
+
+    /// Split → parse → duplicates → resolve → prepare (pure, zero requests),
+    /// then per document in order a capped live GET (404 ⇒ create) and ONE
+    /// dry-run PATCH. The confirm id is issued ONLY when [`batch_gate`] holds.
+    /// A 403 on a document is `Invalid { verbNotAllowed }`; any other
+    /// request failure fails the whole call (nothing is issued).
+    ///
+    /// # Errors
+    /// `IpcValidation` (owner / text / namespace, no documents); mapped API
+    /// errors (`timeout`, `response too large`, …).
+    pub async fn dry_run(
+        &self,
+        conn: &ClusterConnection,
+        conn_id: u64,
+        discovery: &ClusterDiscovery,
+        owner: ManifestOwner,
+        request: &MultiDocDryRunRequest,
+        timeout: Duration,
+    ) -> Result<BatchDryRun, K8xError> {
+        request.validate()?;
+        if owner.cluster_id != request.cluster_id {
+            return Err(K8xError::IpcValidation(
+                "`clusterId` does not match this window's cluster — reopen the editor and retry".to_owned(),
+            ));
+        }
+        let slices = split_documents(&request.text)?;
+        if slices.is_empty() {
+            return Err(K8xError::IpcValidation(
+                "invalid `text`: no documents — add at least one YAML document".to_owned(),
+            ));
+        }
+        // Pure phase: parse every slice, then duplicates over the parsed ones.
+        let parsed: Vec<Result<(DocHeader, serde_json::Value), DocInvalidReason>> =
+            slices.iter().map(parse_document).collect();
+        let headers: Vec<DocHeader> = parsed
+            .iter()
+            .filter_map(|p| p.as_ref().ok().map(|(h, _)| h.clone()))
+            .collect();
+        let dup: BTreeSet<u32> = duplicate_indices(&headers).into_iter().collect();
+        let mut items: Vec<DocDryRunItem> = Vec::with_capacity(slices.len());
+        let mut prepared: Vec<Option<Prepared>> = Vec::with_capacity(slices.len());
+        let mut header_pos = 0usize;
+        for (slice, entry) in slices.iter().zip(parsed) {
+            let mut item = DocDryRunItem {
+                index: slice.index,
+                start_line: slice.start_line,
+                kind: None,
+                name: None,
+                namespace: None,
+                outcome: DocDryRun::Deferred,
+            };
+            let (header, doc) = match entry {
+                Ok(ok) => ok,
+                Err(reason) => {
+                    item.outcome = refusal(reason);
+                    items.push(item);
+                    prepared.push(None);
+                    continue;
+                }
+            };
+            let pos = header_pos;
+            header_pos += 1;
+            item.kind = Some(clean(&header.kind));
+            item.name = Some(clean(&header.name));
+            item.namespace = header.namespace.as_deref().map(clean);
+            let ready = if dup.contains(&header.index) {
+                Err(DocInvalidReason::Duplicate)
+            } else {
+                resolve_target(discovery, &header, &request.default_namespace).and_then(|target| {
+                    prepare_apply_body(&target, doc)
+                        .map(|body| Prepared { target, body })
+                        .map_err(|_| DocInvalidReason::Parse)
+                })
+            };
+            match ready {
+                Err(reason) => {
+                    item.outcome = refusal(reason);
+                    items.push(item);
+                    prepared.push(None);
+                }
+                Ok(prep) => {
+                    // A dry-run cannot see a namespace an earlier document creates.
+                    item.outcome = if namespace_created_earlier(&headers, pos) {
+                        DocDryRun::Deferred
+                    } else {
+                        dry_run_one(conn, &prep, request.force, timeout).await?
+                    };
+                    items.push(item);
+                    prepared.push(Some(prep));
+                }
+            }
+        }
+        let outcomes: Vec<DocDryRun> = items.iter().map(|i| i.outcome.clone()).collect();
+        let can_apply = batch_gate(&outcomes);
+        let confirm_id = if can_apply {
+            let bodies: Vec<serde_json::Value> = prepared.into_iter().flatten().map(|p| p.body).collect();
+            Some(self.tickets.issue(
+                &owner.window_label,
+                &owner.cluster_id,
+                conn_id,
+                bodies,
+                request.force,
+                &outcomes,
+            )?)
+        } else {
+            None
+        };
+        Ok(BatchDryRun {
+            documents: items,
+            can_apply,
+            confirm_id,
+            force: request.force,
+        })
+    }
+
+    /// Consume the batch ticket and apply its bodies in order, continuing past
+    /// failures. Targets are re-resolved from `discovery` (a kind that is no
+    /// longer served is `Failed { unresolved }`).
+    ///
+    /// # Errors
+    /// `IpcValidation` for an unknown / expired / foreign ticket (zero
+    /// requests; a foreign attempt keeps the ticket).
+    pub async fn apply(
+        &self,
+        conn: &ClusterConnection,
+        conn_id: u64,
+        discovery: &ClusterDiscovery,
+        window_label: &str,
+        request: &MultiDocApplyRequest,
+        timeout: Duration,
+    ) -> Result<BatchApply, K8xError> {
+        request.validate()?;
+        let ticket = self
+            .tickets
+            .take(window_label, &request.cluster_id, conn_id, &request.confirm_id)?;
+        let mut documents: Vec<DocApplyItem> = Vec::with_capacity(ticket.bodies.len());
+        let (mut applied, mut failed) = (0u32, 0u32);
+        for (n, body) in ticket.bodies.iter().enumerate() {
+            let index = u32::try_from(n + 1).unwrap_or(u32::MAX);
+            let text_of = |v: Option<&serde_json::Value>| v.and_then(serde_json::Value::as_str).map(str::to_owned);
+            let meta = body.get("metadata");
+            let api_version = text_of(body.get("apiVersion")).unwrap_or_default();
+            let kind = text_of(body.get("kind")).unwrap_or_default();
+            let name = text_of(meta.and_then(|m| m.get("name"))).unwrap_or_default();
+            let namespace = text_of(meta.and_then(|m| m.get("namespace")));
+            let mut item = DocApplyItem {
+                index,
+                kind: Some(clean(&kind)),
+                name: Some(clean(&name)),
+                namespace: namespace.as_deref().map(clean),
+                outcome: DocApplyOutcome::Failed {
+                    reason: DocFailReason::Unresolved,
+                },
+            };
+            let default_ns = namespace.clone().unwrap_or_else(|| "default".to_owned());
+            let header = DocHeader {
+                index,
+                start_line: 0,
+                api_version,
+                kind,
+                name,
+                namespace,
+            };
+            if let Ok(target) = resolve_target(discovery, &header, &default_ns) {
+                item.outcome = apply_one(conn, &target, body, ticket.force, timeout).await;
+            }
+            if matches!(item.outcome, DocApplyOutcome::Applied) {
+                applied = applied.saturating_add(1);
+            } else {
+                failed = failed.saturating_add(1);
+            }
+            documents.push(item);
+        }
+        Ok(BatchApply {
+            documents,
+            applied,
+            failed,
+        })
+    }
+
+    /// Drop every batch ticket of a window (reload / destroy).
+    pub fn close_window(&self, window_label: &str) -> usize {
+        self.tickets.close_window(window_label)
+    }
+
+    /// Drop every batch ticket of a cluster (disconnect / replace).
+    pub fn close_cluster(&self, cluster_id: &str) -> usize {
+        self.tickets.close_cluster(cluster_id)
+    }
+}
+
+/// A pure refusal: `Secret` is `Refused`, everything else `Invalid`.
+fn refusal(reason: DocInvalidReason) -> DocDryRun {
+    if reason == DocInvalidReason::Secret {
+        DocDryRun::Refused { reason }
+    } else {
+        DocDryRun::Invalid { reason }
+    }
+}
+
+fn not_allowed() -> DocDryRun {
+    DocDryRun::Invalid {
+        reason: DocInvalidReason::VerbNotAllowed,
+    }
+}
+
+/// One live GET (404 ⇒ create) + ONE dry-run PATCH.
+async fn dry_run_one(
+    conn: &ClusterConnection,
+    prep: &Prepared,
+    force: bool,
+    timeout: Duration,
+) -> Result<DocDryRun, K8xError> {
+    let target = &prep.target;
+    let path = target.collection_path();
+    let get = fetch_capped(
+        conn.client(),
+        &path,
+        CappedGet::Get(&target.name),
+        None,
+        MAX_MANIFEST_RESPONSE_BYTES,
+    );
+    let fetched = tokio::time::timeout(timeout, get)
+        .await
+        .map_err(|_| request_timeout())?;
+    let mut live: Option<serde_json::Value> = match fetched {
+        Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|_| K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "invalid response".to_owned(),
+            hint: "the API server returned an unreadable response — retry".to_owned(),
+        })?),
+        Err(e) => {
+            let e = get_fetch_error(e, target);
+            match fail_reason(&e) {
+                DocFailReason::NotFound => None,
+                DocFailReason::Forbidden => return Ok(not_allowed()),
+                _ => return Err(e),
+            }
+        }
+    };
+    let created = live.is_none();
+    let patch = ssa_patch(conn.client(), target, &prep.body, true, force);
+    let patched = match tokio::time::timeout(timeout, patch)
+        .await
+        .map_err(|_| request_timeout())?
+    {
+        Ok(p) => p,
+        Err(e) if fail_reason(&e) == DocFailReason::Forbidden => return Ok(not_allowed()),
+        Err(e) => return Err(e),
+    };
+    Ok(match patched {
+        Patched::Object(mut result) => {
+            let changed = match live.as_mut() {
+                Some(live) => {
+                    // Both diff sides go through the SAME normalization (D4).
+                    normalize_for_display(target, live);
+                    normalize_for_display(target, &mut result);
+                    *live != result
+                }
+                None => true,
+            };
+            DocDryRun::Ready { changed, created }
+        }
+        Patched::Conflict(conflicts) => DocDryRun::Conflict {
+            conflicts: u32::try_from(conflicts.len()).unwrap_or(u32::MAX),
+        },
+        Patched::Invalid(_) => DocDryRun::Invalid {
+            reason: DocInvalidReason::Parse,
+        },
+    })
+}
+
+/// ONE real SSA PATCH of a stored body.
+async fn apply_one(
+    conn: &ClusterConnection,
+    target: &ResourceRef,
+    body: &serde_json::Value,
+    force: bool,
+    timeout: Duration,
+) -> DocApplyOutcome {
+    let run = ssa_patch(conn.client(), target, body, false, force);
+    match tokio::time::timeout(timeout, run).await {
+        Err(_) => DocApplyOutcome::Failed {
+            reason: DocFailReason::Timeout,
+        },
+        Ok(Err(e)) => DocApplyOutcome::Failed {
+            reason: fail_reason(&e),
+        },
+        Ok(Ok(Patched::Object(_))) => DocApplyOutcome::Applied,
+        Ok(Ok(Patched::Conflict(conflicts))) => DocApplyOutcome::Conflict {
+            conflicts: u32::try_from(conflicts.len()).unwrap_or(u32::MAX),
+        },
+        Ok(Ok(Patched::Invalid(_))) => DocApplyOutcome::Invalid {
+            reason: DocInvalidReason::Parse,
+        },
     }
 }

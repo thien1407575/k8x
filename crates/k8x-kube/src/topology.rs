@@ -26,7 +26,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::client::ClusterConnection;
-use crate::discovery::{CappedGet, fetch_capped};
+use crate::discovery::{CappedGet, FetchError, fetch_capped};
 use crate::logs::is_dns1123_subdomain;
 use crate::resources::validate_namespace;
 use crate::sanitize::sanitize_capped;
@@ -71,8 +71,17 @@ impl TopoKind {
     /// must not silently change the wire id).
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        // STUB (red) — 33-2a replaces this body and switches `Graph::id` to it.
-        ""
+        match self {
+            Self::Ingress => "Ingress",
+            Self::Service => "Service",
+            Self::Deployment => "Deployment",
+            Self::StatefulSet => "StatefulSet",
+            Self::DaemonSet => "DaemonSet",
+            Self::CronJob => "CronJob",
+            Self::ReplicaSet => "ReplicaSet",
+            Self::Job => "Job",
+            Self::Pod => "Pod",
+        }
     }
 }
 
@@ -249,6 +258,14 @@ pub async fn topology_for(
         ..TopologyInput::default()
     };
     let mut unavailable: Vec<TopoKind> = Vec::new();
+    // N1: the failure class of the ROOT's own kind decides the error.
+    let mut root_fail: Option<ListFail> = None;
+    let mut note = |kind: TopoKind, fail: ListFail| {
+        unavailable.push(kind);
+        if kind == root.kind {
+            root_fail = Some(fail);
+        }
+    };
     for (kind, items) in [
         (TopoKind::Deployment, deployments),
         (TopoKind::StatefulSet, statefulsets),
@@ -258,43 +275,61 @@ pub async fn topology_for(
         (TopoKind::CronJob, cronjobs),
     ] {
         match items {
-            Some(items) => input.workloads.extend(
+            Ok(items) => input.workloads.extend(
                 items
                     .into_iter()
                     .filter_map(|o| o.into_meta())
                     .map(|meta| TopoWorkload { kind, meta }),
             ),
-            None => unavailable.push(kind),
+            Err(fail) => note(kind, fail),
         }
     }
     match pods {
-        Some(items) => input.pods.extend(items.into_iter().filter_map(RawPod::into_pod)),
-        None => unavailable.push(TopoKind::Pod),
+        Ok(items) => input.pods.extend(items.into_iter().filter_map(RawPod::into_pod)),
+        Err(fail) => note(TopoKind::Pod, fail),
     }
     match services {
-        Some(items) => input
+        Ok(items) => input
             .services
             .extend(items.into_iter().filter_map(RawService::into_service)),
-        None => unavailable.push(TopoKind::Service),
+        Err(fail) => note(TopoKind::Service, fail),
     }
     match ingresses {
-        Some(items) => input
+        Ok(items) => input
             .ingresses
             .extend(items.into_iter().filter_map(RawIngress::into_ingress)),
-        None => unavailable.push(TopoKind::Ingress),
+        Err(fail) => note(TopoKind::Ingress, fail),
     }
     unavailable.sort();
     unavailable.dedup();
-    if unavailable.contains(&root.kind) {
+    match root_fail {
         // An empty graph would read as "the root does not exist".
-        return Err(K8xError::K8s {
-            code: K8sErrorCode::Unknown,
-            reason: "root kind unavailable".to_owned(),
-            hint: "the root's kind could not be listed — check RBAC (`list` on it) and cluster health, then retry"
-                .to_owned(),
-        });
+        Some(ListFail::Forbidden) => {
+            return Err(K8xError::K8s {
+                code: K8sErrorCode::Forbidden,
+                reason: "root kind forbidden".to_owned(),
+                hint: "you may not list the root's kind in this namespace — ask for `list` on it (RBAC), then retry"
+                    .to_owned(),
+            });
+        }
+        Some(ListFail::Other) => {
+            return Err(K8xError::K8s {
+                code: K8sErrorCode::Unknown,
+                reason: "root kind unavailable".to_owned(),
+                hint: "the root's kind could not be listed — check cluster health, then retry".to_owned(),
+            });
+        }
+        None => {}
     }
-    let topology = build_topology(&input, root)?;
+    // F1: the build is CPU-bound (up to ~250 000 edges) — off the async worker.
+    let root_owned = root.clone();
+    let topology = tokio::task::spawn_blocking(move || build_topology(&input, &root_owned))
+        .await
+        .map_err(|_| K8xError::K8s {
+            code: K8sErrorCode::Unknown,
+            reason: "topology build failed".to_owned(),
+            hint: "retry; if it persists, restart the app".to_owned(),
+        })??;
     Ok(TopologyResult {
         topology,
         unavailable,
@@ -309,16 +344,23 @@ fn root_error() -> K8xError {
 // Capped typed list decode (no serde_json::Value; unknown keys are drained)
 // ---------------------------------------------------------------------------
 
-/// One capped list GET → items; `None` = this kind is unavailable (any
+/// Why one kind could not be listed (N1): only a 403 is told apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListFail {
+    Forbidden,
+    Other,
+}
+
+/// One capped list GET → items; `Err` = this kind is unavailable (any
 /// request / status / size / decode failure, timeout, an incomplete page —
 /// non-empty `metadata.continue` — or more items than requested). Bodies and
-/// errors are never kept, logged or returned.
+/// errors are never kept, logged or returned; only the failure CLASS is.
 async fn list_items<T: DeserializeOwned>(
     conn: &ClusterConnection,
     path: String,
     lp: &ListParams,
     timeout: Duration,
-) -> Option<Vec<T>> {
+) -> Result<Vec<T>, ListFail> {
     let work = async {
         let body = fetch_capped(
             conn.client(),
@@ -328,19 +370,28 @@ async fn list_items<T: DeserializeOwned>(
             MAX_TOPOLOGY_LIST_BYTES,
         )
         .await
-        .ok()?;
-        let list: RawList<T> = serde_json::from_slice(&body).ok()?;
+        .map_err(|e| match e {
+            FetchError::Kube(kube::Error::Api(status)) if status.code == 403 => ListFail::Forbidden,
+            _ => ListFail::Other,
+        })?;
+        let list: RawList<T> = serde_json::from_slice(&body).map_err(|_| ListFail::Other)?;
         if list
             .metadata
             .and_then(|m| m.next)
             .is_some_and(|token| !token.is_empty())
         {
-            return None;
+            return Err(ListFail::Other);
         }
         let items = list.items.unwrap_or_default();
-        (items.len() <= MAX_TOPOLOGY_LIST_ITEMS as usize).then_some(items)
+        if items.len() <= MAX_TOPOLOGY_LIST_ITEMS as usize {
+            Ok(items)
+        } else {
+            Err(ListFail::Other)
+        }
     };
-    tokio::time::timeout(timeout, work).await.ok().flatten()
+    tokio::time::timeout(timeout, work)
+        .await
+        .unwrap_or(Err(ListFail::Other))
 }
 
 const MAX_NAME_CHARS: usize = 253;
@@ -650,21 +701,28 @@ pub fn build_topology(input: &TopologyInput, root: &TopologyRoot) -> Result<Topo
     // 3. Health: pods judge themselves, everything else is the worst of its
     //    children (computed over the full connected graph, before any cap, so
     //    a dropped failing pod still colours its parents).
+    //    F1 (O(N+E)): the edge set is walked ONCE into a flat list plus
+    //    children / incident-edge adjacency; nothing below rescans `edges`.
+    let edge_list: Vec<(usize, usize, TopoEdgeKind)> = edges.iter().copied().collect();
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); g.objs.len()];
+    let mut incident: Vec<Vec<usize>> = vec![Vec::new(); g.objs.len()];
+    for (n, &(from, to, _)) in edge_list.iter().enumerate() {
+        children[from].push(to);
+        incident[from].push(n);
+        incident[to].push(n);
+    }
     let mut order: Vec<usize> = set.iter().copied().collect();
     order.sort_by_key(|&i| std::cmp::Reverse(g.objs[i].kind.layer()));
     let mut health: BTreeMap<usize, TopoHealth> = BTreeMap::new();
     for &i in &order {
         let h = match g.objs[i].pod {
             Some(p) => pod_health(p),
-            None => {
-                let worst = edges
-                    .iter()
-                    .filter(|e| e.0 == i)
-                    .filter_map(|e| health.get(&e.1))
-                    .copied()
-                    .max_by_key(|h| health_rank(*h));
-                worst.unwrap_or(TopoHealth::Unknown)
-            }
+            None => children[i]
+                .iter()
+                .filter_map(|c| health.get(c))
+                .copied()
+                .max_by_key(|h| health_rank(*h))
+                .unwrap_or(TopoHealth::Unknown),
         };
         health.insert(i, h);
     }
@@ -689,7 +747,11 @@ pub fn build_topology(input: &TopologyInput, root: &TopologyRoot) -> Result<Topo
     });
     let mut omitted: u32 = 0;
     let mut truncated = false;
-    while alive.len() > MAX_TOPOLOGY_NODES || edges.len() > MAX_TOPOLOGY_EDGES {
+    // F1: victims are removed one by one (same order as before) but each edge
+    // dies at most once through the incident lists — no per-victim `retain`.
+    let mut edge_alive = vec![true; edge_list.len()];
+    let mut edge_count = edge_list.len();
+    while alive.len() > MAX_TOPOLOGY_NODES || edge_count > MAX_TOPOLOGY_EDGES {
         let victim = if let Some(p) = pod_pool.pop() {
             omitted = omitted.saturating_add(1);
             p
@@ -700,8 +762,18 @@ pub fn build_topology(input: &TopologyInput, root: &TopologyRoot) -> Result<Topo
         };
         truncated = true;
         alive.remove(&victim);
-        edges.retain(|e| e.0 != victim && e.1 != victim);
+        for &n in &incident[victim] {
+            if edge_alive[n] {
+                edge_alive[n] = false;
+                edge_count -= 1;
+            }
+        }
     }
+    let edges: Vec<(usize, usize, TopoEdgeKind)> = edge_list
+        .iter()
+        .zip(&edge_alive)
+        .filter_map(|(e, &keep)| keep.then_some(*e))
+        .collect();
 
     // 5. Deterministic output.
     let mut nodes: Vec<TopoNode> = alive
@@ -845,7 +917,7 @@ impl<'a> Graph<'a> {
     }
 
     fn id(&self, i: usize) -> String {
-        format!("{:?}/{}", self.objs[i].kind, self.objs[i].meta.name)
+        format!("{}/{}", self.objs[i].kind.as_str(), self.objs[i].meta.name)
     }
 
     fn of_kind(&self, kind: TopoKind) -> impl Iterator<Item = usize> + '_ {
