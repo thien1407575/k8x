@@ -45,3 +45,8 @@ Fix round (ui row 33-3-fix, one round per #46):
 - LOW-3 `useTopology.ts:41`, `useBatch.ts:40`, helm hooks + `RollbackDialog.tsx`: never pass `e.message` through; map by kind/reason to static copy. Test.
 - NIT-4 `HelmPanel.tsx`: key `ReleaseInspector` by namespace/name only (not @revision) so "Rollback submitted." stays. Test.
 - NIT-5 (review): optional test that a key change during an in-flight read does not start a concurrent read.
+
+### G2-33-3 fix round result (Opus, 2026-11-21)
+
+- 0d5a924 (Sonnet worker): MED-1, LOW-2, NIT-4 fixed, each with a new `*.g2fix.test.tsx`. Opus verified: `just ui-check` rc=0 (313 files / 3031 tests), `BASE_REF=d725b7d just guard` OK (zoneA=0, zoneB=0, test-integrity OK).
+- LOW-3 (no `e.message` in UI) NOT done: worker stopped BLOCKED because 5 existing READ-ONLY tests pin the current message text (`useBatch.test:86`, `ApplyDocuments.test:114,159`, `TopologyPanel.test:58`, `useTopology.test:61`). Ruling: LOW-3 -> CS-H4 (needs an insert-only/acked test update plus kind/reason -> static copy map across helm, topology and multidoc hooks). Fix round closed; G2-33-3 stays APPROVE-WITH-NITS.
