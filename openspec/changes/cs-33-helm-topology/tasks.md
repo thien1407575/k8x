@@ -95,6 +95,15 @@ Contract notes (what the tests pin; implement to these, do not read more into th
 13. **Q13 — Commit trailer.** 00-rules requires `AI-Assisted: <tool>/<model>`; every planner commit here carries both it and `Co-Authored-By` (cs-32 Q15).
 14. **Q14 — `docs/vi/TASKS.md` P2-5 row.** **Recommend:** Opus updates it to "CS-33 (`cs-33-helm-topology`; Zone A `cs-33a`)" — planners must not edit TASKS.md.
 
+### G1 answers (Opus, 2026-11-21)
+
+- Q1 spawn `helm`: **accepted** (no gzip dependency). Q2 `k8x-helm` crate + Zone A **cs-33a**: **accepted**; fallback `k8x-kube::helm` stays valid if cs-33a slips.
+- Q3 layered SVG, no React Flow: **accepted**; no package change in cs-33. A React Flow request is its own change with maintainer approval of the manifest.
+- Q4 values: **accepted** `Structure` default + opt-in `Redacted` with the warning, never raw, session-only — unless the `security-reviewer` rates `Redacted` MED+; then ship `Structure` only.
+- Q5 no `helm.path` setting: accepted. Q7 Service→Pod by selector: accepted. Q8 IA-33-2-a by Opus ahead of 33-2, no `helm` feature flag: accepted. Q9 paste/typing only: accepted. Q10/Q11/Q12 as recommended: accepted. Q13 both trailers: yes. Q15 CRD+CR limitation with UI hint: accepted.
+- Q6 residuals R1–R4: Opus accepts them for the spec (best-effort pin, same class as #35); they gate only the Helm half (33-2b), not 33-1 / 33-2a. Listed in the maintainer report as accepted residuals; a maintainer objection moves Helm mutations behind a follow-up, reads unaffected.
+- Q14: Opus updated the `docs/vi/TASKS.md` P2-5 row (5007d02).
+
 ## Definition of Done (per slice)
 
 - Slice tests green; `just check` (Rust slices) / `just ui-check` + `just guard` (UI slice); `just guard` vs `origin/main` (test-integrity) PASS; diff contains only the slice's Allowed files.
