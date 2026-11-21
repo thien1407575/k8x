@@ -2,7 +2,7 @@
 
 
 VERDICT: APPROVED
-Reviewed-Commit: 5509220 (re-bound by Opus 2026-11-21: design.md changes since aee318b are only the G2-33-2b MED-1 read-cap amendment ce9dfb7 and the frozen-surface record dddda74, both reviewed by security-reviewer on Fable 5.2 in G2-33-2b; plus the 33-3 split G1 answers in tasks.md; previous: aee318b, 33-2 planner pass: argv table §1.3a, frozen additions §1.3b/§3, topology rules 9–12 — reviewed by Opus 2026-11-21, consistent with A1–A10 and G2-33-1; previous: 7eb1668)
+Reviewed-Commit: dddda74 (last design-doc commit; re-bound by Opus 2026-11-21: design.md changes since aee318b are only the G2-33-2b MED-1 read-cap amendment ce9dfb7 and the frozen-surface record dddda74, both reviewed by security-reviewer on Fable 5.2 in G2-33-2b; plus the 33-3 split G1 answers in tasks.md; previous: aee318b, 33-2 planner pass: argv table §1.3a, frozen additions §1.3b/§3, topology rules 9–12 — reviewed by Opus 2026-11-21, consistent with A1–A10 and G2-33-1; previous: 7eb1668)
 Security-Design-Review: APPROVED (security-reviewer agent, at c504222; verdict APPROVED-WITH-CONDITIONS — conditions below are binding amendments to design.md)
 
 Reviewer verified: only Zone A edit is cs-33a's one line in `crates/k8x-app/Cargo.toml`; custom commands are not ACL-gated (no `permissions/`, bare `tauri_build::build()`); topology wire types carry no label/spec values; Secrets refused in multidoc; context from `resolve_cluster`; env scrub closes `HELM_KUBE*`/`HELM_DRIVER`/`KUBE*` overrides.
