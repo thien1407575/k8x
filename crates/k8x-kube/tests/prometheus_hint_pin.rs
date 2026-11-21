@@ -37,9 +37,7 @@ fn every_prometheus_hint_value_comes_from_the_static_table() {
 
 #[test]
 fn prom_hint_returns_only_static_string_literals() {
-    let start = SRC
-        .find("pub fn prom_hint(")
-        .expect("prom_hint must exist");
+    let start = SRC.find("pub fn prom_hint(").expect("prom_hint must exist");
     let rest = &SRC[start..];
     let end = rest.find("\n}\n").unwrap_or(rest.len());
     let body = &rest[..end];
