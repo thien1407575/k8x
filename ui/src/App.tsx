@@ -86,6 +86,7 @@ import MainSplit from "./components/shell/MainSplit";
 import Sidebar from "./components/shell/Sidebar";
 import HelmPanel from "./components/helm/HelmPanel";
 import TopologyPanel from "./components/topology/TopologyPanel";
+import ApplyDocuments from "./components/yaml/ApplyDocuments";
 import { topoKindOfGvr } from "./lib/topology/layout";
 import type { TopoKind, TopoNode } from "./lib/bindings";
 import TabStrip from "./components/shell/TabStrip";
@@ -1168,6 +1169,14 @@ export default function App() {
   const [helmOpen, setHelmOpen] = useState(false);
   /** CS-33 (33-3b): the standalone Topology view (palette `topology.open`) covers main while open. */
   const [topologyOpen, setTopologyOpen] = useState(false);
+  /** CS-33 (33-3c): the Apply-documents view (palette `yaml.applyDocuments`, or
+   *  Helm manifest "Open in editor") covers main while open. `seq` remounts it
+   *  so a fresh `initialText` is taken. */
+  const [applyDocs, setApplyDocs] = useState<{ open: boolean; text: string | undefined; seq: number }>({
+    open: false,
+    text: undefined,
+    seq: 0,
+  });
   /** Statusbar anchor for the list; badge ref so Esc returns focus to it. */
   const footerRef = useRef<HTMLElement | null>(null);
   const badgeRef = useRef<HTMLButtonElement | null>(null);
@@ -4315,19 +4324,32 @@ export default function App() {
     "helm.releases.open": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
       setTopologyOpen(false);
+      setApplyDocs((a) => ({ ...a, open: false }));
       setHelmOpen(true);
       return { ok: true };
     },
     "helm.release.rollback": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
       setTopologyOpen(false);
+      setApplyDocs((a) => ({ ...a, open: false }));
       setHelmOpen(true);
       return { ok: true };
     },
     "helm.release.uninstall": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
       setTopologyOpen(false);
+      setApplyDocs((a) => ({ ...a, open: false }));
       setHelmOpen(true);
+      return { ok: true };
+    },
+    // CS-33 (33-3c): `yaml.applyDocuments` (user-only, no args — no text or
+    // cluster can be passed) opens an EMPTY editor of the window's own cluster;
+    // applying still needs the dry-run ticket.
+    "yaml.applyDocuments": (): CommandOutcome => {
+      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setHelmOpen(false);
+      setTopologyOpen(false);
+      setApplyDocs((a) => ({ open: true, text: undefined, seq: a.seq + 1 }));
       return { ok: true };
     },
     // CS-33 (33-3b): `topology.open` (user-only, no args) opens the standalone
@@ -4335,6 +4357,7 @@ export default function App() {
     "topology.open": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
       setHelmOpen(false);
+      setApplyDocs((a) => ({ ...a, open: false }));
       setTopologyOpen(true);
       return { ok: true };
     },
@@ -4607,6 +4630,7 @@ export default function App() {
     if (dockModeOf("left") === "auto") closeDockPeek("left");
     setHelmOpen(false);
     setTopologyOpen(false);
+    setApplyDocs((a) => ({ ...a, open: false }));
     const namespace = currentNamespace === "" ? ALL_NAMESPACES : currentNamespace;
     navOpenOptsRef.current = { newTab: opts?.newTab === true };
     try {
@@ -5854,9 +5878,32 @@ export default function App() {
         <div className="relative flex min-w-0 flex-1 flex-col">
           {/* CS-33: the Helm view covers main while open; the zone stays mounted
               (hidden) so tab state survives. */}
-          <div className={(helmOpen || topologyOpen) && pinned !== null ? "hidden" : "contents"}>
+          <div className={(helmOpen || topologyOpen || applyDocs.open) && pinned !== null ? "hidden" : "contents"}>
             {renderZone("main", "flex min-h-0 flex-1 flex-col")}
           </div>
+          {applyDocs.open && !helmOpen && !topologyOpen && pinned !== null && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
+                <button
+                  type="button"
+                  data-testid="apply-docs-back"
+                  onClick={() => setApplyDocs((a) => ({ ...a, open: false }))}
+                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg"
+                >
+                  ← Back to tabs
+                </button>
+              </div>
+              {/* Default namespace = the picker's value; "all namespaces" falls
+                  back to "default" (a namespaced document needs one). */}
+              <ApplyDocuments
+                key={applyDocs.seq}
+                clusterId={pinned.id}
+                context={pinned.contextName}
+                namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? "default" : currentNamespace}
+                initialText={applyDocs.text}
+              />
+            </div>
+          )}
           {topologyOpen && !helmOpen && pinned !== null && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
@@ -5900,6 +5947,10 @@ export default function App() {
                 clusterId={pinned.id}
                 context={pinned.contextName}
                 namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? null : currentNamespace}
+                onOpenInEditor={(text) => {
+                  setHelmOpen(false);
+                  setApplyDocs((a) => ({ open: true, text, seq: a.seq + 1 }));
+                }}
               />
             </div>
           )}

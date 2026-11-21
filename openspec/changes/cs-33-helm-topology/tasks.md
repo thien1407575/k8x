@@ -102,7 +102,7 @@ Allowed files:
 - `ui/src/App.tsx` (mount, command handler, wire `ManifestDocs.onOpenInEditor` to `ApplyDocuments.initialText`).
 - `ui/src/lib/mock-data.ts` (append-only `MDOC_*` block).
 Tasks:
-- [ ] Implement until the 33-3c READ-ONLY tests are green; v1 editor is a plain `<textarea data-testid="apply-docs-text">` (not Monaco); the apply gate is non-empty AND every doc Ready or Deferred (A8); the ticket is single-use (consumed even on a rejected apply); partial failure shows "No rollback: applied documents stay applied.".
+- [x] Implement until the 33-3c READ-ONLY tests are green; v1 editor is a plain `<textarea data-testid="apply-docs-text">` (not Monaco); the apply gate is non-empty AND every doc Ready or Deferred (A8); the ticket is single-use (consumed even on a rejected apply); partial failure shows "No rollback: applied documents stay applied.".
 
 ## READ-ONLY (committed red, do not edit to pass)
 
