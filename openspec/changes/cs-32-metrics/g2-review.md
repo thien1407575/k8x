@@ -78,3 +78,13 @@ Findings -> CS-H2 (non-blocking):
 - NIT-2: UI does not cap series/points (Rust caps MAX_SERIES=8); optional `slice(0, 8)`.
 - NIT-3: `clock(t)` may print "Invalid Date" for out-of-range `t` (cosmetic).
 - Carried: G2-32-2 NIT-1 (`import type` mid-file in api.ts) still open.
+
+## Whole-change G2 (merge gate) — APPROVE-WITH-NITS (security-reviewer Sonnet + Opus, 2026-11-21)
+
+Range 324727b..9e8e61b (38 files). Cross-slice contract (Rust commands ↔ generated bindings.ts ↔ api.ts ↔ UI:
+reason enum 9 variants, window/metric wire names, caps 8/1500/32) consistent; both commands resolve the cluster
+from the window binding (DECISIONS #34) and are not exposed to agents; Prometheus only via API-server service
+proxy, fixed PromQL templates on validated labels, capped typed decode, static hints only; no new dependencies.
+Merged tree (eae5164): `just check` 1531/1531, `just ui-check` 281 files green.
+New: NIT-3 G1/G2 boxes ticked here; NIT-4 duplicate namespace/pod validation (defence in depth, no action).
+Open LOW/NIT findings of 32-1..32-3 -> next findings sweep (CS-H4); none HIGH/MED.
