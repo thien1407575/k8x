@@ -2,7 +2,7 @@
 
 
 VERDICT: APPROVED
-Reviewed-Commit: 7eb1668 (design.md amendment pointer; review content at c504222 + amendments A1–A10 below)
+Reviewed-Commit: aee318b (33-2 planner pass: argv table §1.3a, frozen additions §1.3b/§3, topology rules 9–12 — reviewed by Opus 2026-11-21, consistent with A1–A10 and G2-33-1; previous: 7eb1668)
 Security-Design-Review: APPROVED (security-reviewer agent, at c504222; verdict APPROVED-WITH-CONDITIONS — conditions below are binding amendments to design.md)
 
 Reviewer verified: only Zone A edit is cs-33a's one line in `crates/k8x-app/Cargo.toml`; custom commands are not ACL-gated (no `permissions/`, bare `tauri_build::build()`); topology wire types carry no label/spec values; Secrets refused in multidoc; context from `resolve_cluster`; env scrub closes `HELM_KUBE*`/`HELM_DRIVER`/`KUBE*` overrides.
