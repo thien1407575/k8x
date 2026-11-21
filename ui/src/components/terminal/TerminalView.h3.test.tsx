@@ -6,7 +6,7 @@
  * TerminalView.chip.test.tsx. Planner-owned — READ-ONLY for implementers.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import type { Activity } from "../../lib/shell/activity";
 import type { DetectedIntent_Serialize as DetectedIntent } from "../../lib/bindings";
 import type { OpenTerminalArgs, TerminalEvent, TerminalPin } from "../../lib/terminal/ipc";
