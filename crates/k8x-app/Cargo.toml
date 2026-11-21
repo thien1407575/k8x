@@ -35,6 +35,8 @@ k8x-config = { path = "../k8x-config" }
 k8x-kube = { path = "../k8x-kube" }
 # CS-10a terminal sessions (pty + overlay pin).
 k8x-term = { path = "../k8x-term" }
+# CS-33 Helm releases (cs-33a, Zone A): spawn-based helm runner crate.
+k8x-helm = { path = "../k8x-helm" }
 tauri = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
