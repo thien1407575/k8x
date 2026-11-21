@@ -70,6 +70,14 @@ const RESOLVED: &[&str] = &[
     "manifest_docs_dry_run",
     "manifest_docs_apply",
     "topology_get",
+    // CS-33 33-2b (IA-33-2-a, Opus 2026-11-21): helm reads + mutations,
+    // cluster-scoped; each command calls resolve_cluster( first.
+    "helm_releases_list",
+    "helm_release_history",
+    "helm_release_values",
+    "helm_release_manifest",
+    "helm_mutation_prepare",
+    "helm_mutation_execute",
 ];
 
 /// Commands that act by session/ticket/subscription id (owner-checked in the
