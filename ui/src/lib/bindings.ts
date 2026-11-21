@@ -633,6 +633,55 @@ export const commands = {
 	 *  listed: `Forbidden` for RBAC, otherwise `root kind unavailable`).
 	 */
 	topologyGet: (clusterId: string, namespace: string, root: TopologyRoot) => typedError<TopologyResult, IpcError>(__TAURI_INVOKE("topology_get", { clusterId, namespace, root })),
+	/**
+	 *  Releases in one namespace (`None` ⇒ all namespaces), every status.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected). A helm failure is `Ok(Unavailable)`.
+	 */
+	helmReleasesList: (clusterId: string, namespace: string | null) => typedError<HelmReleasesResult, IpcError>(__TAURI_INVOKE("helm_releases_list", { clusterId, namespace })),
+	/**
+	 *  Revision history of one release (≤ 256 rows).
+	 * 
+	 *  # Errors
+	 *  As [`helm_releases_list`].
+	 */
+	helmReleaseHistory: (clusterId: string, release: ReleaseRef) => typedError<HelmHistoryResult, IpcError>(__TAURI_INVOKE("helm_release_history", { clusterId, release })),
+	/**
+	 *  Values of a release, ALWAYS masked ([`ValuesDetail::Structure`] — there
+	 *  is no raw mode). `all` = computed values (`--all`).
+	 * 
+	 *  # Errors
+	 *  As [`helm_releases_list`].
+	 */
+	helmReleaseValues: (clusterId: string, release: ReleaseRef, revision: number | null, all: boolean, detail: ValuesDetail) => typedError<HelmValuesResult, IpcError>(__TAURI_INVOKE("helm_release_values", { clusterId, release, revision, all, detail })),
+	/**
+	 *  Rendered manifest of a release, masked (Secrets masked; `List`s and
+	 *  unparsable documents replaced by a placeholder — fail closed).
+	 * 
+	 *  # Errors
+	 *  As [`helm_releases_list`].
+	 */
+	helmReleaseManifest: (clusterId: string, release: ReleaseRef, revision: number | null) => typedError<HelmManifestResult, IpcError>(__TAURI_INVOKE("helm_release_manifest", { clusterId, release, revision })),
+	/**
+	 *  Plan a rollback / uninstall: reads history + the relevant manifest, then
+	 *  issues ONE single-use ticket bound to {window, cluster, connection}.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, revision not in the history, the
+	 *  connection changed meanwhile), [`IpcError::NotFound`] (not connected).
+	 */
+	helmMutationPrepare: (clusterId: string, request: HelmMutationRequest_Deserialize) => typedError<HelmPrepareResult_Serialize, IpcError>(__TAURI_INVOKE("helm_mutation_prepare", { clusterId, request })),
+	/**
+	 *  Run exactly what a helm ticket holds (consumes it). Busy slots reject
+	 *  BEFORE the ticket is touched. The run is never cancelled (A4).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, unknown / expired / foreign ticket,
+	 *  typed name mismatch), [`IpcError::NotFound`] (not connected).
+	 */
+	helmMutationExecute: (clusterId: string, confirmId: string, typedName: string | null) => typedError<HelmExecuteResult, IpcError>(__TAURI_INVOKE("helm_mutation_execute", { clusterId, confirmId, typedName })),
 };
 
 /** Events */
@@ -1489,6 +1538,108 @@ export type GroupColors_Serialize = {
 	custom?: HexColor,
 };
 
+export type HelmAction = "rollback" | "uninstall";
+
+/**
+ *  `helm_mutation_execute` result. `Busy`: every helm slot is taken — the
+ *  ticket was NOT consumed, retry later.
+ */
+export type HelmExecuteResult = { state: "succeeded" } | { state: "failed"; reason: HelmUnavailableReason; hint: string } | { state: "busy"; hint: string };
+
+/**  `helm_release_history` result. */
+export type HelmHistoryResult = { state: "available"; revisions: RevisionRow[] } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**
+ *  `helm_release_manifest` result (masked: Secrets, Lists and unparsable
+ *  documents never cross the boundary as source text).
+ */
+export type HelmManifestResult = { state: "available"; manifest: MaskedManifest } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**  Which mutation to prepare (webview input). */
+export type HelmMutationAction = "rollback" | "uninstall";
+
+/**  `helm_mutation_prepare` request. Untrusted (IPC). */
+export type HelmMutationRequest = HelmMutationRequest_Serialize | HelmMutationRequest_Deserialize;
+
+/**  `helm_mutation_prepare` request. Untrusted (IPC). */
+export type HelmMutationRequest_Deserialize = {
+	action: HelmMutationAction,
+	release: ReleaseRef,
+	/**  Rollback: the target revision (required, ≥ 1). Uninstall: must be absent. */
+	revision?: number | null,
+};
+
+/**  `helm_mutation_prepare` request. Untrusted (IPC). */
+export type HelmMutationRequest_Serialize = {
+	action: HelmMutationAction,
+	release: ReleaseRef,
+	/**  Rollback: the target revision (required, ≥ 1). Uninstall: must be absent. */
+	revision: number | null,
+};
+
+/**  Wire DTO of [`HelmPlan`] (what the confirm dialog shows). */
+export type HelmPlanView = HelmPlanView_Serialize | HelmPlanView_Deserialize;
+
+/**  Wire DTO of [`HelmPlan`] (what the confirm dialog shows). */
+export type HelmPlanView_Deserialize = {
+	confirmId: string,
+	action: HelmAction,
+	release: ReleaseRef,
+	/**  The window's pinned kube context (shown in every dialog). */
+	context: string,
+	risk: HelmRisk,
+	toRevision?: number | null,
+	/**  From helm history: hostile text, sanitized upstream, render as text. */
+	toChart?: string | null,
+	toStatus?: string | null,
+	typedNameRequired: boolean,
+	summary: ImpactSummary,
+};
+
+/**  Wire DTO of [`HelmPlan`] (what the confirm dialog shows). */
+export type HelmPlanView_Serialize = {
+	confirmId: string,
+	action: HelmAction,
+	release: ReleaseRef,
+	/**  The window's pinned kube context (shown in every dialog). */
+	context: string,
+	risk: HelmRisk,
+	toRevision: number | null,
+	/**  From helm history: hostile text, sanitized upstream, render as text. */
+	toChart: string | null,
+	toStatus: string | null,
+	typedNameRequired: boolean,
+	summary: ImpactSummary,
+};
+
+/**  `helm_mutation_prepare` result. */
+export type HelmPrepareResult = HelmPrepareResult_Serialize | HelmPrepareResult_Deserialize;
+
+/**  `helm_mutation_prepare` result. */
+export type HelmPrepareResult_Deserialize = { state: "ready"; plan: HelmPlanView_Deserialize } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**  `helm_mutation_prepare` result. */
+export type HelmPrepareResult_Serialize = { state: "ready"; plan: HelmPlanView_Serialize } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**  `helm_releases_list` result. */
+export type HelmReleasesResult = { state: "available"; releases: ReleaseSummary[] } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**
+ *  Risk of a helm mutation as shown to the user (mirror of
+ *  `k8x_core::risk::Risk`, which has no `specta::Type`).
+ */
+export type HelmRisk = "read-only" | "mutating" | "destructive";
+
+/**  Why a Helm read is unavailable (wire: camelCase). A helm failure is data. */
+export type HelmUnavailableReason = "notInstalled" | "unsupportedVersion" | "clusterUnreachable" | "forbidden" | "releaseNotFound" | "timeout" | "tooLarge" | "invalidOutput" | "cancelled" | "failed";
+
+/**
+ *  `helm_release_values` result. `values` is pretty-printed JSON of the
+ *  MASKED document ([`ValuesDetail::Structure`]: every string / number leaf
+ *  is `<masked>`; keys and shape stay).
+ */
+export type HelmValuesResult = { state: "available"; detail: ValuesDetail; values: string } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
 /**
  *  A validated `#rrggbb` colour (CS-26 R-26-3). Wire/file form: a string
  *  matching `^#[0-9a-fA-F]{6}$`, always written lowercase. Copy-able so
@@ -1556,6 +1707,37 @@ export type HistoryState = { state: "available" } | { state: "unavailable"; reas
 
 /**  Selectable history window (wire names `15m` / `1h` / `6h` / `24h`). */
 export type HistoryWindow = "15m" | "1h" | "6h" | "24h";
+
+/**
+ *  Static facts about what a release changes (design-review A3) — shown in
+ *  the rollback / uninstall dialog. Counts only, no names or values.
+ */
+export type ImpactSummary = {
+	/**  Inspected documents. */
+	total: number,
+	/**  `(kind, count)` sorted by kind. */
+	byKind: ([string, number])[],
+	/**
+	 *  Namespaced documents whose `metadata.namespace` is set and differs
+	 *  from the release namespace (no namespace ⇒ release namespace).
+	 */
+	outsideNamespace: number,
+	/**
+	 *  Documents of a cluster-scoped kind (static list: `Namespace`,
+	 *  `ClusterRole`, `ClusterRoleBinding`, `CustomResourceDefinition`,
+	 *  `PersistentVolume`, `StorageClass`, `IngressClass`, `PriorityClass`,
+	 *  `MutatingWebhookConfiguration`, `ValidatingWebhookConfiguration`,
+	 *  `APIService`, `CSIDriver`, `RuntimeClass`).
+	 */
+	clusterScoped: number,
+	/**  Any `Role` / `RoleBinding` / `ClusterRole` / `ClusterRoleBinding`. */
+	rbac: boolean,
+	/**
+	 *  Documents hidden by the placeholder (a `List` holding a
+	 *  `ClusterRoleBinding` shows up HERE, never as `rbac == false` alone).
+	 */
+	uninspected: number,
+};
 
 /**  One 422 cause: field path + cause type token (never the message). */
 export type InvalidCause = InvalidCause_Serialize | InvalidCause_Deserialize;
@@ -1869,6 +2051,22 @@ export type ManifestView = {
 	/**  Sanitized `kind` / `apiVersion` of the object (≤ 253 chars). */
 	kind: string,
 	apiVersion: string,
+};
+
+/**  A manifest after masking. Manual `Debug`: counts only. */
+export type MaskedManifest = {
+	/**
+	 *  Documents joined with `---\n`; EVERY document re-serialized from its
+	 *  normalized value (comments / source text never survive) or replaced by
+	 *  [`UNPARSED_PLACEHOLDER`].
+	 */
+	text: string,
+	/**  Non-empty documents seen. */
+	docs: number,
+	/**  Documents that were Secrets (payload masked). */
+	maskedDocs: number,
+	/**  Documents replaced by the placeholder. */
+	unparsedDocs: number,
 };
 
 /**  List-level state. */
@@ -2825,6 +3023,26 @@ export type PromUnavailableReason = "forbidden" | "serviceNotFound" | "noEndpoin
 /**  Pod QoS class. Wire: `"Guaranteed" | "Burstable" | "BestEffort"`. */
 export type QosClass = "Guaranteed" | "Burstable" | "BestEffort";
 
+/**  A release in a namespace. Untrusted (IPC). */
+export type ReleaseRef = {
+	namespace: string,
+	name: string,
+};
+
+/**
+ *  `helm list --output=json` row (wire: camelCase). Every string sanitized
+ *  (`k8x_kube::sanitize::sanitize_capped`; ≤ 253 chars, `chart` / `status` …).
+ */
+export type ReleaseSummary = {
+	name: string,
+	namespace: string,
+	revision: number,
+	status: string,
+	chart: string,
+	appVersion: string,
+	updated: string,
+};
+
 /**
  *  CPU in millicores + memory (working set) in bytes. `None` = unknown /
  *  unset — the UI shows `—` (or "no request"/"no limit"), never `0`.
@@ -2941,6 +3159,16 @@ export type ResourceTablePage_Serialize = {
 	remainingItemCount: number | null,
 	truncatedRows: boolean,
 	truncatedColumns: boolean,
+};
+
+/**  `helm history --output=json` row (wire: camelCase); `description` ≤ 256. */
+export type RevisionRow = {
+	revision: number,
+	status: string,
+	chart: string,
+	appVersion: string,
+	updated: string,
+	description: string,
 };
 
 export type RolloutHistory = RolloutHistory_Serialize | RolloutHistory_Deserialize;
@@ -3480,6 +3708,17 @@ export type UsageFigures_Serialize = {
 
 /**  Where usage numbers come from (UXR-30 #1: every number has a source). */
 export type UsageSource = "metricsServer";
+
+/**
+ *  How `helm get values` output is shown. A single variant on purpose
+ *  (design-review A2): there is no `Redacted` / raw mode.
+ */
+export type ValuesDetail = 
+/**
+ *  Every string / number leaf becomes [`VALUE_MASK`]; bool and null stay;
+ *  keys and shape stay.
+ */
+"structure";
 
 /**  One pod volume. */
 export type VolumeInfo = VolumeInfo_Serialize | VolumeInfo_Deserialize;

@@ -1475,3 +1475,132 @@ export async function topologyGet(
   }
   return unwrap(commands.topologyGet(clusterId, namespace, root));
 }
+
+// ---------------------------------------------------------------------------
+// CS-33 33-2b — Helm releases (thin wrappers over the six `helm_*` commands;
+// design.md §1.4). Every read resolves to `{state:"available",…}` or
+// `{state:"unavailable",reason,hint}` — a helm failure is data; only boundary
+// validation / not-connected reject with the typed `IpcError`. Values are
+// ALWAYS masked (`detail: "structure"`). Mock mode never fabricates releases
+// or tickets: reads are empty, prepare is unavailable, execute fails.
+// ---------------------------------------------------------------------------
+
+import type {
+  HelmExecuteResult,
+  HelmHistoryResult,
+  HelmManifestResult,
+  HelmMutationRequest_Deserialize,
+  HelmPrepareResult_Serialize,
+  HelmReleasesResult,
+  HelmUnavailableReason,
+  HelmValuesResult,
+  ReleaseRef,
+  ValuesDetail,
+} from "./bindings";
+
+export type HelmMutationRequest = HelmMutationRequest_Deserialize;
+export type HelmPrepareResult = HelmPrepareResult_Serialize;
+export type {
+  HelmExecuteResult,
+  HelmHistoryResult,
+  HelmManifestResult,
+  HelmReleasesResult,
+  HelmUnavailableReason,
+  HelmValuesResult,
+  ReleaseRef,
+  ValuesDetail,
+};
+
+/** Static hint used by the mock-mode helm adapters. */
+export const MOCK_HELM_HINT = "Helm is not available in fixture mode.";
+
+/**
+ * Helm releases of one namespace (`null` ⇒ all namespaces), every status.
+ * Tauri: `commands.helmReleasesList(clusterId, namespace)`. Mock: none.
+ */
+export async function helmReleasesList(
+  clusterId: string,
+  namespace: string | null,
+): Promise<HelmReleasesResult> {
+  if (isMockMode()) {
+    return { state: "available", releases: [] };
+  }
+  return unwrap(commands.helmReleasesList(clusterId, namespace));
+}
+
+/**
+ * Revision history of a release. Tauri:
+ * `commands.helmReleaseHistory(clusterId, release)`. Mock: no revisions.
+ */
+export async function helmReleaseHistory(
+  clusterId: string,
+  release: ReleaseRef,
+): Promise<HelmHistoryResult> {
+  if (isMockMode()) {
+    return { state: "available", revisions: [] };
+  }
+  return unwrap(commands.helmReleaseHistory(clusterId, release));
+}
+
+/**
+ * Masked values of a release (`revision: null` = latest; `all` = computed
+ * values). Tauri: `commands.helmReleaseValues(…)`. Mock: an empty document.
+ */
+export async function helmReleaseValues(
+  clusterId: string,
+  release: ReleaseRef,
+  revision: number | null,
+  all: boolean,
+  detail: ValuesDetail = "structure",
+): Promise<HelmValuesResult> {
+  if (isMockMode()) {
+    return { state: "available", detail, values: "{}" };
+  }
+  return unwrap(commands.helmReleaseValues(clusterId, release, revision, all, detail));
+}
+
+/**
+ * Masked manifest of a release (`revision: null` = latest). Tauri:
+ * `commands.helmReleaseManifest(…)`. Mock: no documents.
+ */
+export async function helmReleaseManifest(
+  clusterId: string,
+  release: ReleaseRef,
+  revision: number | null,
+): Promise<HelmManifestResult> {
+  if (isMockMode()) {
+    return { state: "available", manifest: { text: "", docs: 0, maskedDocs: 0, unparsedDocs: 0 } };
+  }
+  return unwrap(commands.helmReleaseManifest(clusterId, release, revision));
+}
+
+/**
+ * Plan a rollback / uninstall (issues one single-use confirm id). Tauri:
+ * `commands.helmMutationPrepare(clusterId, request)`. Mock: unavailable, no
+ * ticket.
+ */
+export async function helmMutationPrepare(
+  clusterId: string,
+  request: HelmMutationRequest,
+): Promise<HelmPrepareResult> {
+  if (isMockMode()) {
+    return { state: "unavailable", reason: "notInstalled", hint: MOCK_HELM_HINT };
+  }
+  return unwrap(commands.helmMutationPrepare(clusterId, request));
+}
+
+/**
+ * Run what a confirm id holds (consumes it; `typedName` = the exact release
+ * name for uninstall). Tauri: `commands.helmMutationExecute(…)`. Mock:
+ * failed, nothing runs.
+ */
+export async function helmMutationExecute(
+  clusterId: string,
+  confirmId: string,
+  typedName: string | null,
+): Promise<HelmExecuteResult> {
+  if (isMockMode()) {
+    return { state: "failed", reason: "notInstalled", hint: MOCK_HELM_HINT };
+  }
+  return unwrap(commands.helmMutationExecute(clusterId, confirmId, typedName));
+}
