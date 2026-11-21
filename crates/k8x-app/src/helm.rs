@@ -93,7 +93,7 @@ pub enum HelmHistoryResult {
     },
 }
 
-/// `helm_release_values` result. `values` is pretty-printed JSON of the
+/// `helm_release_values` result. `values` is COMPACT JSON (the UI pretty-prints) of the
 /// MASKED document ([`ValuesDetail::Structure`]: every string / number leaf
 /// is `<masked>`; keys and shape stay).
 #[derive(Clone, PartialEq, Eq, Serialize, specta::Type)]

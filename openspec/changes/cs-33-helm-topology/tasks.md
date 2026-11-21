@@ -17,7 +17,7 @@ Acceptance tests are READ-ONLY for implementers. `design.md` §3/§4 interfaces 
 | 33-1 | `k8x-kube::multidoc` (pure) + `k8x-kube::topology` (pure + `topology_for` fetch) bodies | B | rust | Sonnet | G1 |
 | 33-2a | `MultiDocSession` batch dry-run/apply (batch gate + tickets) + topology fixes (G2-33-1 F1 perf, F2 doc, N1 root error, N2 `as_str`) + `k8x-app` commands `manifest_docs_dry_run` / `manifest_docs_apply` / `topology_get` + registration + `gen-types` + `api.ts` | B | rust | Sonnet | 33-1 (done, G2 APPROVE-WITH-NITS); **no cs-33a** |
 | 33-2b | `k8x-helm` (argv, env, runner, decode, masking, tickets, slots) + `k8x-app` Helm commands (6) + registration + `gen-types` + `api.ts` | B | rust | **Opus** (process spawn + env scrub + secret masking; the planner split it out, as the original row required) | **33-2a merged** (both touch `k8x-app/src/{lib,state}.rs`, `bindings.ts`, `api.ts` — never parallel) **and Zone A change cs-33a merged into this branch** (APPROVED; Opus merges it before 33-2b starts) |
-| 33-3a | UI: Helm releases (list, detail tabs, rollback/uninstall dialog, Sidebar entry, `helm.*` commands) + NIT-7 doc comment | C | ui | Sonnet | 33-2a + 33-2b (`bindings.ts` regenerated) |
+| 33-3a | UI: Helm releases (list, detail tabs, rollback/uninstall dialog, Sidebar entry, `helm.*` commands) | C | ui | Sonnet | 33-2a + 33-2b (`bindings.ts` regenerated) |
 | 33-3b | UI: Topology SVG (layout, hook, panel, Inspector tabs, `topology.open`) | C | ui | Sonnet | 33-3a merged (hot files: registry, `App.tsx`) |
 | 33-3c | UI: Apply-documents editor (`lib/multidoc`, `components/yaml`, `yaml.applyDocuments`) | C | ui | Sonnet | 33-3b merged (hot files: registry, `App.tsx`) |
 
@@ -68,7 +68,7 @@ Every new cluster-scoped `#[tauri::command]` (all take `window: tauri::WebviewWi
 (No existing command in `crates/k8x-app/src` uses any of these names — checked 2026-11-21.)
 
 ### Slice 33-3 — Zone C, ui lane (Sonnet; split into 33-3a / 33-3b / 33-3c, SEQUENTIAL in that order)
-Starts only after 33-2 is merged (bindings). Red tests were written by the slice-33-3 planner pass (all three sub-slices, committed `[red]`). Shared rules: no `ui/package.json`, `ui/pnpm-lock.yaml`; `bindings.ts` is never hand-edited (only 33-3a, via `just gen-types`, see below); every new command `agentAllowed: false`; no Storage; no `dangerouslySetInnerHTML`/`innerHTML`; no hex/rgb literals (tokens only); `mock-data.ts` is append-only. Registry: new ids are PREPENDED (existing tests pin positions from the END): 33-3a indices 0-2 (`helm.releases.open`, `helm.release.rollback`, `helm.release.uninstall`), 33-3b index 3 (`topology.open`), 33-3c index 4 (`yaml.applyDocuments`). `COMMAND_ID_PATTERN` (registry.ts) must gain `helm|topology|yaml` and `CommandCategory` must gain `"Helm" | "Topology" | "YAML"` (33-3a: pattern + "Helm"; 33-3b: "Topology"; 33-3c: "YAML").
+Starts only after 33-2 is merged (bindings). Red tests were written by the slice-33-3 planner pass (all three sub-slices, committed `[red]`). Shared rules: no `ui/package.json`, `ui/pnpm-lock.yaml`; no Rust file and no `bindings.ts` change in any 33-3 sub-slice (NIT-7 was done by Opus before 33-3a); every new command `agentAllowed: false`; no Storage; no `dangerouslySetInnerHTML`/`innerHTML`; no hex/rgb literals (tokens only); `mock-data.ts` is append-only. Registry: new ids are PREPENDED (existing tests pin positions from the END): 33-3a indices 0-2 (`helm.releases.open`, `helm.release.rollback`, `helm.release.uninstall`), 33-3b index 3 (`topology.open`), 33-3c index 4 (`yaml.applyDocuments`). `COMMAND_ID_PATTERN` (registry.ts) must gain `helm|topology|yaml` and `CommandCategory` must gain `"Helm" | "Topology" | "YAML"` (33-3a: pattern + "Helm"; 33-3b: "Topology"; 33-3c: "YAML").
 
 #### 33-3a — Helm releases
 Allowed files:
@@ -78,11 +78,10 @@ Allowed files:
 - `ui/src/components/shell/Sidebar.tsx` (optional `helm?: {active; onOpen}` prop, `data-testid="nav-helm"`; `buildNavTree` stays frozen).
 - `ui/src/App.tsx` (mount `HelmPanel`, wire Sidebar `helm`, command handlers).
 - `ui/src/lib/mock-data.ts` (append-only `HELM_*` block).
-- `crates/k8x-app/src/helm.rs` and `ui/src/lib/bindings.ts` (G2-33-2b NIT-7, doc-only).
 Tasks:
 - [ ] Implement until the 33-3a READ-ONLY tests are green; states per `ui-ux.md` section 4; detail reads are SERIALIZED (read cap 2 per window): history, then values, then manifest on demand; `unavailable{busy}` renders the busy state with Retry after `BUSY_RETRY_MS`=500 (NIT-9).
 - [ ] The UI pretty-prints values from compact JSON (NIT-7); keys and values are rendered as text only; no Redacted toggle (A2); rollback dialog shows the plan summary (A3); uninstall needs the exact typed release name (A8).
-- [ ] NIT-7 doc: update the `HelmValuesResult` doc comment (compact JSON, at `crates/k8x-app/src/helm.rs:96`) in `crates/k8x-app/src/helm.rs` + `just gen-types` (the `bindings.ts` diff must be comment-only).
+- [x] (Opus, before 33-3a; NOT in the worker scope) NIT-7 doc: update the `HelmValuesResult` doc comment (compact JSON, at `crates/k8x-app/src/helm.rs:96`) in `crates/k8x-app/src/helm.rs` + `just gen-types` (the `bindings.ts` diff must be comment-only).
 
 #### 33-3b — Topology
 Allowed files:
@@ -200,7 +199,7 @@ Planner notes for implementers (read before touching a failing test):
 - 33-2a: `cargo test -p k8x-kube --test multidoc_batch --test topology_perf` green and the three pre-existing suites (`multidoc` 33, `topology` 19, `topology_net` 14) still green; `multidoc_net` proves no confirm id without an all-Ready/Deferred batch; `topology_root_net` proves N1; `just gen-types` clean (`bindings.ts` only via the generator); IA-33-2-a (3 names) green; every new command starts with `resolve_cluster(`; `git diff` touches nothing under `crates/k8x-app/capabilities`, `permissions`, `tauri.conf.json`, `crates/k8x-app/Cargo.toml`, and nothing in `crates/k8x-helm`.
 - 33-2b: `cargo test -p k8x-helm` green (101 tests); `just gen-types` clean; IA-33-2-a (6 names) green; every new command starts with `resolve_cluster(`; `git diff` touches nothing under `crates/k8x-app/capabilities`, `permissions`, `tauri.conf.json` and nothing in `crates/k8x-app/Cargo.toml` except cs-33a's one line (merged separately); argv/env/runner tests prove no shell, closed template, scrubbed env, cap + timeout + kill, stderr never surfaced; masking tests prove no raw value and no Secret payload; no file name contains `redact` (A10).
 - 33-3a/b/c: all three red sets are committed together, so a lower sub-slice cannot reach a fully green `just ui-check`; scope the DoD by exact path:
-  - 33-3a: its own READ-ONLY files green; the only remaining vitest load failures, tsc errors and (none expected) eslint errors are in the 33-3b and 33-3c READ-ONLY files listed above; all pre-existing tests still green; `just gen-types` clean with a comment-only `bindings.ts` diff.
+  - 33-3a: its own READ-ONLY files green; the only remaining vitest load failures, tsc errors and (none expected) eslint errors are in the 33-3b and 33-3c READ-ONLY files listed above; all pre-existing tests still green.
   - 33-3b: 33-3a + 33-3b files green; remaining failures only in the 33-3c READ-ONLY files.
   - 33-3c: the whole suite, `just ui-check` and `just guard` fully green.
   - Every sub-slice: every state of `ui-ux.md` section 4 in its scope has a test; light + dark; no Storage use; all commands `agentAllowed: false`; no new package. The implementer must NOT add stub modules or edit READ-ONLY files to silence the other sub-slices' errors.
@@ -250,3 +249,10 @@ Full run: 27 files fail (all the files above), 284 pass; 9 tests fail at runtime
 - Registry: new ids are PREPENDED (3a: 0-2, 3b: 3, 3c: 4) because existing tests pin positions from the END; `COMMAND_ID_PATTERN` and `CommandCategory` must be extended by the sub-slices (see Allowed files).
 - The 33-3c editor is pinned as a plain `<textarea>`; a Monaco wrapper may come later but must keep the test-id contract.
 - `App.tsx` wiring (Helm panel mount, `onOpenInEditor` -> `initialText`) has no unit test; it is covered by the command tests and the DoD `just ui-check`.
+
+### G1 answers — slice 33-3 split (Opus, 2026-11-21, self-approved per DECISIONS #52)
+- Split 33-3a -> 33-3b -> 33-3c and the red table: APPROVED (diff 2e45b2a..b11c054 is test files + types-only fixtures + tasks.md only).
+- No stubs: accepted; the per-path DoD above covers the red tsc/vitest of later sub-slices.
+- NIT-7: done by Opus (comment-only `helm.rs` + `just gen-types`, comment-only `bindings.ts` diff); 33-3a touches no Rust and no `bindings.ts`.
+- 33-3c editor: plain `<textarea>` in v1; Monaco later only if the test-id contract stays.
+- `App.tsx` wiring (Helm panel mount, `onOpenInEditor` -> `initialText`): no unit test; checked by hand in the first-demo evidence pass (DECISIONS #32).
