@@ -46,7 +46,7 @@ const WINDOW_LABELS: Record<HistoryWindow, string> = { "15m": "15 min", "1h": "1
 const METRIC_LABELS: Record<HistoryMetric, string> = { cpuUsage: "CPU", memoryWorkingSet: "Memory", cpuThrottling: "Throttling" };
 
 /** `15m` -> `15 min`, `1h` -> `1 h`, `6h` -> `6 h`, `24h` -> `24 h`. */
-export function windowLabel(w: HistoryWindow): string {
+export function historyWindowLabel(w: HistoryWindow): string {
   return WINDOW_LABELS[w] ?? String(w);
 }
 
@@ -219,7 +219,7 @@ export function discoveryBanner(state: PromDiscoveryState): HistoryBanner | null
 /** `prometheus · rate[5m] · 1 h · step 15 s`; memory: `prometheus · working set · 1 h · step 15 s`. */
 export function sourceLabel(h: Pick<PromHistory, "metric" | "window" | "stepSecs" | "rateWindow">): string {
   const what = h.rateWindow !== null && h.rateWindow !== undefined ? `rate[${h.rateWindow}]` : "working set";
-  return `prometheus · ${what} · ${windowLabel(h.window)} · step ${h.stepSecs} s`;
+  return `prometheus · ${what} · ${historyWindowLabel(h.window)} · step ${h.stepSecs} s`;
 }
 
 /** Throttling only applies to a container with a positive finite CPU limit (millicores). */
