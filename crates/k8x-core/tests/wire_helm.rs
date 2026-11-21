@@ -8,8 +8,8 @@ use k8x_app_lib::helm::{
     HELM_BUSY_HINT, HelmAction, HelmExecuteResult, HelmHistoryResult, HelmManifestResult, HelmMutationAction,
     HelmMutationRequest, HelmPlanView, HelmPrepareResult, HelmReleasesResult, HelmRisk,
     HelmUnavailableReason, HelmValuesResult, ImpactSummary, MaskedManifest, ReleaseRef, ReleaseSummary,
-    ValuesDetail, validate_cluster_id, validate_execute_args, validate_list_args, validate_prepare_args,
-    validate_release_args,
+    ValuesDetail, kubeconfig_is_absolute, masked_manifest, masked_values, validate_cluster_id,
+    validate_execute_args, validate_list_args, validate_prepare_args, validate_release_args,
 };
 use k8x_app_lib::ipc_error::IpcError;
 use serde_json::json;
@@ -314,4 +314,121 @@ fn execute_results_shape() {
     })
     .unwrap();
     assert_eq!(v, json!({"state": "failed", "reason": "timeout", "hint": "h"}));
+}
+
+// --- G2-33-2b fix round (LOW-1, LOW-2, NIT-3, MED-1 wire token) -------------
+
+fn values_reason(r: &HelmValuesResult) -> Option<HelmUnavailableReason> {
+    match r {
+        HelmValuesResult::Available { .. } => None,
+        HelmValuesResult::Unavailable { reason, .. } => Some(*reason),
+    }
+}
+
+fn manifest_reason(r: &HelmManifestResult) -> Option<HelmUnavailableReason> {
+    match r {
+        HelmManifestResult::Available { .. } => None,
+        HelmManifestResult::Unavailable { reason, .. } => Some(*reason),
+    }
+}
+
+#[test]
+fn masked_values_are_compact_and_masked() {
+    let out = masked_values(
+        br#"{"image":{"tag":"v1","pullSecret":"hunter2"},"replicas":3,"on":true}"#,
+        ValuesDetail::Structure,
+    );
+    let HelmValuesResult::Available { values, detail } = out else {
+        panic!("expected available");
+    };
+    assert_eq!(detail, ValuesDetail::Structure);
+    assert!(!values.contains('\n'), "compact JSON (the UI pretty-prints)");
+    assert!(!values.contains("hunter2") && !values.contains("v1"));
+    let v: serde_json::Value = serde_json::from_str(&values).expect("valid JSON");
+    assert_eq!(v["on"], json!(true));
+}
+
+#[test]
+fn masked_values_that_grow_past_the_output_cap_are_too_large() {
+    // `1,` (2 bytes) masks to `"<masked>",` (11 bytes): ~1.6 MiB in, > 8 MiB out.
+    let n = 800_000;
+    let mut input = String::with_capacity(n * 2 + 2);
+    input.push('[');
+    for i in 0..n {
+        if i > 0 {
+            input.push(',');
+        }
+        input.push('1');
+    }
+    input.push(']');
+    let out = masked_values(input.as_bytes(), ValuesDetail::Structure);
+    assert_eq!(values_reason(&out), Some(HelmUnavailableReason::TooLarge));
+}
+
+#[test]
+fn masked_values_reject_non_json() {
+    let out = masked_values(b"not json", ValuesDetail::Structure);
+    assert_eq!(values_reason(&out), Some(HelmUnavailableReason::InvalidOutput));
+}
+
+#[test]
+fn manifest_split_failures_are_invalid_output_unless_over_a_cap() {
+    let bad = b"apiVersion: v1\nkind: ConfigMap\n--- trailing\nkind: Secret\n";
+    assert_eq!(
+        manifest_reason(&masked_manifest(bad)),
+        Some(HelmUnavailableReason::InvalidOutput),
+        "content after a separator is not a size problem"
+    );
+    let many: String = (0..600)
+        .map(|i| format!("kind: ConfigMap\nmetadata:\n  name: c{i}\n---\n"))
+        .collect();
+    assert_eq!(
+        manifest_reason(&masked_manifest(many.as_bytes())),
+        Some(HelmUnavailableReason::TooLarge),
+        "over the document cap"
+    );
+    assert_eq!(manifest_reason(&masked_manifest(b"kind: ConfigMap\n")), None);
+}
+
+#[test]
+fn kubeconfig_must_be_absolute_in_the_child_env() {
+    use std::ffi::OsString;
+    fn env(v: &str) -> Vec<(OsString, OsString)> {
+        vec![
+            (OsString::from("PATH"), OsString::from("")),
+            (OsString::from("KUBECONFIG"), OsString::from(v)),
+        ]
+    }
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let abs = if cfg!(windows) {
+        r"C:\k\config"
+    } else {
+        "/k/config"
+    };
+    let abs2 = if cfg!(windows) { r"D:\other" } else { "/other" };
+    assert!(kubeconfig_is_absolute(&[]), "absent KUBECONFIG is fine");
+    assert!(kubeconfig_is_absolute(&env("")), "empty value is fine");
+    assert!(kubeconfig_is_absolute(&env(abs)));
+    assert!(kubeconfig_is_absolute(&env(&format!("{abs}{sep}{abs2}"))));
+    assert!(
+        kubeconfig_is_absolute(&env(&format!("{abs}{sep}{sep}{abs2}"))),
+        "empty entries skipped"
+    );
+    assert!(!kubeconfig_is_absolute(&env("config")), "relative is refused");
+    assert!(
+        !kubeconfig_is_absolute(&env(&format!("{abs}{sep}./rel"))),
+        "any relative entry refuses"
+    );
+    assert!(
+        !kubeconfig_is_absolute(&[(OsString::from("kubeconfig"), OsString::from("rel"))]),
+        "key match is case-insensitive"
+    );
+}
+
+#[test]
+fn busy_reason_wire_token() {
+    assert_eq!(
+        serde_json::to_value(HelmUnavailableReason::Busy).expect("ser"),
+        json!("busy")
+    );
 }

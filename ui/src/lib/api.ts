@@ -1481,7 +1481,9 @@ export async function topologyGet(
 // design.md §1.4). Every read resolves to `{state:"available",…}` or
 // `{state:"unavailable",reason,hint}` — a helm failure is data; only boundary
 // validation / not-connected reject with the typed `IpcError`. Values are
-// ALWAYS masked (`detail: "structure"`). Mock mode never fabricates releases
+// ALWAYS masked (`detail: "structure"`) and arrive as COMPACT JSON text (the UI
+// pretty-prints). Reason `"busy"` = the helm read gate is full (≤ 4 app-wide,
+// ≤ 2 per window); retry later — never queued. Mock mode never fabricates releases
 // or tickets: reads are empty, prepare is unavailable, execute fails.
 // ---------------------------------------------------------------------------
 

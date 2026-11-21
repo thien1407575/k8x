@@ -10,6 +10,11 @@
 //! - clone the `Arc<ClusterConnection>`, release the lock before any await;
 //! - helm runs through `spawn_blocking` (`run_capped`: no shell, scrubbed
 //!   env, absolute program path, empty per-user cwd, caps, timeouts);
+//! - reads take a READ slot (`AppState::helm_read_slots`, ≤ 4 app-wide,
+//!   ≤ 2 per window; full ⇒ `Unavailable{busy}` at once, no queueing) that is
+//!   independent of the mutation slots (G2-33-2b MED-1);
+//! - every `KUBECONFIG` entry handed to helm must be absolute (fail closed:
+//!   helm runs in its own cwd, a relative entry would resolve there);
 //! - reads poll a per-flight cancel flag that window reload/destroy and
 //!   cluster teardown set; mutations are NEVER cancelled (design-review A4):
 //!   the slot guard is held until helm exits and a late result is discarded;
@@ -803,10 +808,20 @@ async fn read_op(
 ) -> Result<Result<Vec<u8>, HelmUnavailableReason>, IpcError> {
     let args = build_argv(op, cluster_id).map_err(IpcError::from)?;
     let cwd = helm_cwd(window);
+    // Read gate BEFORE anything spawns; full ⇒ busy now (no queueing).
+    let Some(slot) = state.helm_read_slots.try_acquire(window.label()) else {
+        return Ok(Err(HelmUnavailableReason::Busy));
+    };
     let flight = state.helm_reads.begin(window.label(), cluster_id);
+    // The window may have been closed / rebound after `resolve_cluster(`
+    // (its teardown hook would then have missed this flight): never spawn.
+    if !crate::window::window_is_bound(state, window.label(), cluster_id) {
+        return Ok(Err(HelmUnavailableReason::Cancelled));
+    }
     let joined = tauri::async_runtime::spawn_blocking(move || {
         let result = run_helm(&args, cwd, RunLimits::read, &flight.cancel);
         drop(flight);
+        drop(slot);
         result
     })
     .await;
@@ -871,6 +886,9 @@ fn run_helm(
     let cwd = cwd.ok_or(HelmUnavailableReason::Failed)?;
     std::fs::create_dir_all(&cwd).map_err(|_| HelmUnavailableReason::Failed)?;
     let env = scrub_env(std::env::vars_os());
+    if !kubeconfig_is_absolute(&env) {
+        return Err(HelmUnavailableReason::Failed);
+    }
     let program = helm_program(&env, &cwd, cancel)?;
     let raw = run_capped(&program, args, &env, &limits(cwd), cancel).map_err(map_run_error)?;
     if raw.exit_ok {
@@ -880,23 +898,64 @@ fn run_helm(
     }
 }
 
-fn masked_values(stdout: &[u8], detail: ValuesDetail) -> HelmValuesResult {
+/// `true` when every non-empty `KUBECONFIG` entry in the (scrubbed) child env
+/// is an absolute path, or `KUBECONFIG` is absent. A relative entry would be
+/// resolved by helm against its private cwd, not the window's files — the
+/// caller refuses to spawn (G2-33-2b LOW-2, fail closed).
+#[must_use]
+pub fn kubeconfig_is_absolute(env: &[(OsString, OsString)]) -> bool {
+    env.iter()
+        .filter(|(key, _)| key.to_str().is_some_and(|k| k.eq_ignore_ascii_case("KUBECONFIG")))
+        .all(|(_, value)| {
+            std::env::split_paths(value)
+                .filter(|entry| !entry.as_os_str().is_empty())
+                .all(|entry| entry.is_absolute())
+        })
+}
+
+/// Decode + mask `helm get values -o json`. The masked values travel as
+/// COMPACT JSON (the UI pretty-prints) and are refused as `tooLarge` when
+/// over [`k8x_helm::MAX_OUTPUT_BYTES`] (masking can grow the text;
+/// G2-33-2b LOW-1).
+#[must_use]
+pub fn masked_values(stdout: &[u8], detail: ValuesDetail) -> HelmValuesResult {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(stdout) else {
         return HelmValuesResult::unavailable(HelmUnavailableReason::InvalidOutput);
     };
-    match serde_json::to_string_pretty(&mask_values(&value, detail)) {
+    match serde_json::to_string(&mask_values(&value, detail)) {
+        Ok(values) if values.len() > k8x_helm::MAX_OUTPUT_BYTES => {
+            HelmValuesResult::unavailable(HelmUnavailableReason::TooLarge)
+        }
         Ok(values) => HelmValuesResult::Available { detail, values },
         Err(_) => HelmValuesResult::unavailable(HelmUnavailableReason::InvalidOutput),
     }
 }
 
-fn masked_manifest(stdout: &[u8]) -> HelmManifestResult {
+/// Mask `helm get manifest`. A split failure is `tooLarge` only when the text
+/// is over the byte cap or has at least the document cap of separators;
+/// any other split failure (e.g. content after a separator) is
+/// `invalidOutput` (G2-33-2b NIT-3).
+#[must_use]
+pub fn masked_manifest(stdout: &[u8]) -> HelmManifestResult {
     let Ok(text) = std::str::from_utf8(stdout) else {
         return HelmManifestResult::unavailable(HelmUnavailableReason::InvalidOutput);
     };
     match mask_manifest(text) {
         Ok(manifest) => HelmManifestResult::Available { manifest },
-        Err(_) => HelmManifestResult::unavailable(HelmUnavailableReason::TooLarge),
+        Err(_) => HelmManifestResult::unavailable(manifest_split_reason(text)),
+    }
+}
+
+fn manifest_split_reason(text: &str) -> HelmUnavailableReason {
+    use k8x_kube::multidoc::{HELM_MAX_DOCS, HELM_MAX_TEXT_BYTES};
+    let separators = text
+        .lines()
+        .filter(|line| line.starts_with("---") || line.starts_with("..."))
+        .count();
+    if text.len() > HELM_MAX_TEXT_BYTES || separators >= HELM_MAX_DOCS {
+        HelmUnavailableReason::TooLarge
+    } else {
+        HelmUnavailableReason::InvalidOutput
     }
 }
 

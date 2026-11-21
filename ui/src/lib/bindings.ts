@@ -1631,7 +1631,9 @@ export type HelmReleasesResult = { state: "available"; releases: ReleaseSummary[
 export type HelmRisk = "read-only" | "mutating" | "destructive";
 
 /**  Why a Helm read is unavailable (wire: camelCase). A helm failure is data. */
-export type HelmUnavailableReason = "notInstalled" | "unsupportedVersion" | "clusterUnreachable" | "forbidden" | "releaseNotFound" | "timeout" | "tooLarge" | "invalidOutput" | "cancelled" | "failed";
+export type HelmUnavailableReason = "notInstalled" | "unsupportedVersion" | "clusterUnreachable" | "forbidden" | "releaseNotFound" | "timeout" | "tooLarge" | "invalidOutput" | "cancelled" | "failed" | 
+/**  Every helm read slot (app-wide or this window's) is taken; retry. */
+"busy";
 
 /**
  *  `helm_release_values` result. `values` is pretty-printed JSON of the
