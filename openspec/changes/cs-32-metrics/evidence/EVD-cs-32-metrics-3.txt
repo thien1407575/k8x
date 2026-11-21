@@ -1,0 +1,24 @@
+EVD-cs-32-metrics-3 — slice 32-3 (ui lane) implementation run, 2026-11-21
+Manual GUI capture (chart light/dark, throttling no-limit row, unavailable states): deferred to the first demo (DECISIONS #32).
+
+`just ui-check` (tsc + eslint + vitest): tsc OK, eslint OK, vitest 2692 passed / 6 failed (277 files, 3 failing files).
+Every 32-3 test passes EXCEPT the following, each a defect outside the allowed/editable files:
+
+1. InspectorView.history.test.tsx "throttling: ... no-limit row" and "init containers are not offered as no-limit rows"
+   (2 tests) look for `history-throttle-nolimit-istio-proxy`, but MOCK_POD_DESCRIBE["checkout-api-7d9f8b6c4-x2k9p"]
+   (ui/src/lib/mock-data.ts, not an allowed file) has only `api` (main) and `migrate` (init); `istio-proxy` exists
+   only in MOCK_POD_CONTAINERS. With "containers from the describe snapshot" no `istio-proxy` row can exist.
+   Fix needs: add a limit-less `istio-proxy` main container to that describe fixture (planner/Opus), or change the test.
+2. InspectorView.history.test.tsx "Inspector Refresh button reloads history once the 15 s floor has passed":
+   `await waitFor(...)` under `vi.useFakeTimers()` hangs (RTL's asyncWrapper awaits a faked setTimeout(0) because
+   RTL only detects jest fake timers) -> 5 s timeout. Same behaviour (token refresh after the floor) passes in
+   InspectorHistory.test.tsx and useHistory.test.tsx. Fix: use `await act(...)` instead of waitFor in that test.
+3. promTarget.test.ts "never touches web storage ...": `window.localStorage.length` is undefined in this runner
+   (Node prints "localStorage is not available because --localstorage-file was not provided"; Node's global shadows
+   jsdom's Storage). The implementation never touches web storage; the other 8 promTarget tests pass.
+4. clusterSwitch.test.ts (other change's guard) "the UI never reads or sends a window label" bans the identifier
+   `windowLabel` in any non-bindings source file, but history.test.ts (READ-ONLY) requires `export function windowLabel`
+   from history.ts (the frozen stub already contained it). InspectorHistory.tsx avoids the identifier; history.ts cannot.
+   Fix needs: rename in test + stub (e.g. `windowText`), or relax the guard (owner of clusterSwitch.test.ts).
+
+`BASE_REF=dc18436 just guard`: zone-guard OK, test-integrity OK.
