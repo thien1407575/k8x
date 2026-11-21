@@ -36,6 +36,7 @@ pub async fn stop_window_sessions(app: &tauri::AppHandle, label: &str) {
     crate::port_forward::stop_window_port_forwards(app, label).await;
     crate::manifest::stop_window_manifest_tickets(app, label).await;
     crate::multidoc::stop_window_multidoc_tickets(app, label).await;
+    crate::helm::stop_window_helm_tickets(app, label).await;
     crate::mutation::stop_window_mutation_confirms(app, label).await;
     // CS-22-3 (D-22-3-a): the CS-12 hook site moved here in CS-23-2b; the
     // guard pins lib.rs to delegate, so the drain hook lives next to it.
@@ -55,6 +56,7 @@ pub async fn stop_cluster_sessions(state: &AppState, cluster: &str) {
     crate::port_forward::stop_cluster_port_forwards(state, cluster).await;
     crate::manifest::stop_cluster_manifest_tickets(state, cluster).await;
     crate::multidoc::stop_cluster_multidoc_tickets(state, cluster).await;
+    crate::helm::stop_cluster_helm_tickets(state, cluster).await;
     crate::mutation::stop_cluster_mutation_confirms(state, cluster).await;
     crate::workload::stop_cluster_drains(state, cluster).await;
 }

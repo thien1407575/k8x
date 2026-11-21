@@ -54,6 +54,7 @@ Start: the red commit `test(k8x-helm): [red] argv/env/runner/decode/mask/session
 - `crates/k8x-core/tests/wire_helm.rs` (NEW, implementer-written: boundary validation + DTO shapes).
 - `ui/src/lib/bindings.ts` (generated only), `ui/src/lib/api.ts`, `ui/src/lib/api.helm.test.ts` (NEW: thin wrappers).
 - NOT in this slice: any `crates/k8x-kube/**` file (33-2a owns them), `crates/k8x-app/Cargo.toml` (cs-33a), `window_f1_guard.rs`, `helm_*.rs` tests.
+- **Escalation amendment (Opus, 33-2b):** `crates/k8x-app/src/lifecycle.rs` (two hook lines: `helm::stop_window_helm_tickets` in `stop_window_sessions`, `helm::stop_cluster_helm_tickets` in `stop_cluster_sessions` — drop helm tickets and set the cancel flags of in-flight reads; same pattern as the 33-2a multidoc amendment).
 
 ### Integrity ack IA-33-2-a (Opus; the implementer never edits `crates/k8x-core/tests/window_f1_guard.rs`)
 Every new cluster-scoped `#[tauri::command]` (all take `window: tauri::WebviewWindow`, call `resolve_cluster(` first) must be listed in `RESOLVED`. The guard compares the found set with the expected set **both ways**, so a name added before its command exists is as red as a command added before its name: Opus adds each batch **in the integration step of its own sub-slice** (same merge as the commands; IA-32-2-a precedent) — the implementer runs `just check` minus that guard until then and says so.

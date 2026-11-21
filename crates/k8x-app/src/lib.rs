@@ -14,6 +14,7 @@
 pub mod commands;
 pub mod connect;
 pub mod discovery;
+pub mod helm;
 pub mod inspect;
 pub mod ipc_error;
 pub mod layout;
@@ -138,7 +139,13 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             layout::layout_take_seed,
             multidoc::manifest_docs_dry_run,
             multidoc::manifest_docs_apply,
-            topology::topology_get
+            topology::topology_get,
+            helm::helm_releases_list,
+            helm::helm_release_history,
+            helm::helm_release_values,
+            helm::helm_release_manifest,
+            helm::helm_mutation_prepare,
+            helm::helm_mutation_execute
         ])
         .events(collect_events![
             AppReady,
