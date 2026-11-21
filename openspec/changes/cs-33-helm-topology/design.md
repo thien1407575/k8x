@@ -2,6 +2,8 @@
 
 Zone B (Rust: `k8x-kube`, `k8x-helm`, `k8x-app` src — all Zone B in `zones.toml`) + Zone C (UI). **No Zone A path is touched by cs-33.** The one Zone A need — wiring `k8x-helm` into the app — is the separate change **cs-33a** (§1.6, `tasks.md`).
 
+> **G1 amendments:** `design-review.md` A1–A10 are binding and override this file where they conflict (notably: `ValuesDetail` = `Structure` only; Helm `List` docs fail closed; mutations not cancelled on window close).
+
 Slice 33-1 (pure `multidoc` + `topology`) is committed as frozen stubs + red tests: `crates/k8x-kube/src/{multidoc,topology}.rs`, `crates/k8x-kube/tests/{multidoc,topology}.rs`. Slices 33-2 / 33-3 are specified here; their red tests are written by a planner follow-up at slice start (they need generated bindings), as CS-29 / CS-32 did.
 
 ## 1. Helm — how, and why not the release Secrets

@@ -6,8 +6,8 @@ Acceptance tests are READ-ONLY for implementers. `design.md` §3/§4 interfaces 
 
 ## Gates
 
-- [ ] G1: Opus answers "Open questions (planner)" + edits docs in ONE commit; `security-reviewer` reviews `design.md` §1 (Helm threat model) + frozen interfaces at that commit; Opus writes `design-review.md` in the next commit (Zone B ⇒ line `Security-Design-Review: APPROVED (<model>)`). Opus self-approves `ui-ux.md` + `mockup.html` (DECISIONS #52).
-- [ ] G1 is the start condition for 33-1 / 33-2 / 33-3.
+- [x] G1: Opus answers "Open questions (planner)" + edits docs in ONE commit; `security-reviewer` reviews `design.md` §1 (Helm threat model) + frozen interfaces at that commit; Opus writes `design-review.md` in the next commit (Zone B ⇒ line `Security-Design-Review: APPROVED (<model>)`). Opus self-approves `ui-ux.md` + `mockup.html` (DECISIONS #52).
+- [x] G1 is the start condition for 33-1 / 33-2 / 33-3.
 - [ ] G2: one review of the whole-change diff (`security-reviewer` + conformance to the approved design); at most one fix round; MED/LOW → CS-H2.
 
 ## Slices
