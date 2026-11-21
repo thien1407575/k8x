@@ -127,6 +127,9 @@ pub struct AppState {
     pub helm: Arc<k8x_helm::HelmSession>,
     /// App-wide helm process slots for mutations (≤ 2 total, ≤ 1 per window).
     pub helm_slots: Arc<k8x_helm::HelmSlots>,
+    /// App-wide helm READ slots (≤ 4 total, ≤ 2 per window), separate from
+    /// `helm_slots` so a read never blocks an approved mutation (G2-33-2b MED-1).
+    pub helm_read_slots: Arc<k8x_helm::HelmReadSlots>,
     /// In-flight helm reads and their cancel flags (set on window reload /
     /// destroy and cluster teardown).
     pub helm_reads: Arc<crate::helm::HelmReads>,
@@ -176,6 +179,7 @@ impl Default for AppState {
             multidocs: Arc::new(k8x_kube::multidoc::MultiDocSession::new()),
             helm: Arc::new(k8x_helm::HelmSession::new()),
             helm_slots: Arc::new(k8x_helm::HelmSlots::new()),
+            helm_read_slots: Arc::new(k8x_helm::HelmReadSlots::new()),
             helm_reads: Arc::new(crate::helm::HelmReads::default()),
             mutations: Arc::new(k8x_kube::mutation::MutationSession::new()),
             drains: Arc::new(k8x_kube::drain::DrainSession::new()),
