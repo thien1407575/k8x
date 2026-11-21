@@ -64,7 +64,7 @@ const byMetric: LoadHistory = async (_c, _t, r) =>
 function setup(over: Partial<InspectorHistoryProps> & { history?: LoadHistory; discover?: LoadDiscover } = {}) {
   const loadHistory = vi.fn<LoadHistory>(over.history ?? byMetric);
   const loadDiscover = vi.fn<LoadDiscover>(over.discover ?? (async () => structuredClone(PROM_DISCOVERY_ONE)));
-  const copy = vi.fn(async (_t: string) => {});
+  const copy = vi.fn<(t: string) => Promise<void>>(async () => {});
   const props: InspectorHistoryProps = {
     clusterId: CLUSTER,
     namespace: "checkout",
