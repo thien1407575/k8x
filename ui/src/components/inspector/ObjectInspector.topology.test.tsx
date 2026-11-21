@@ -14,7 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import ObjectInspector from "./ObjectInspector";
 import type { Activity } from "../../lib/shell/activity";
-import type { ObjectView, ResourceEvents_Serialize, ResourceRef } from "../../lib/bindings";
+import type { ObjectView, ResourceEvents_Serialize } from "../../lib/bindings";
 import { RESULT_FULL } from "../../lib/topology/fixtures";
 
 const activity: Activity = {
@@ -43,8 +43,8 @@ function mount(withTopology: boolean) {
     <ObjectInspector
       activity={activity}
       loadManifest={vi.fn()}
-      loadObject={vi.fn(async (_c: string, _t: ResourceRef) => objectView)}
-      loadEvents={vi.fn(async (_c: string, _t: ResourceRef) => noEvents)}
+      loadObject={vi.fn(async () => objectView)}
+      loadEvents={vi.fn(async () => noEvents)}
       onClose={vi.fn()}
       topology={withTopology ? { root: { kind: "Deployment", name: "web" }, namespace: "checkout", context: "prod-eu", api, onOpenNode } : undefined}
     />,
