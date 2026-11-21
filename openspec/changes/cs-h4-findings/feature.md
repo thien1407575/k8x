@@ -8,9 +8,9 @@ A hardening sweep; no new screen, flow or control (so no `ui-ux.md` / mockup). T
   never text sent back by the cluster or the host process. Existing Retry / Back behaviour is unchanged. Exact table: `design.md` section 3.
 - **Multi-document apply after a CRD changed scope:** a document that can no longer be resolved is listed as failed ("unresolved") instead of being applied into the `default` namespace.
 - **Helm mutation (Rollback / Uninstall):**
-  - if helm is missing / unsupported or `KUBECONFIG` has a relative path, the dialog reports the failure and **the confirmation stays valid** (no need to re-open the dialog);
-    a relative `KUBECONFIG` now says what to fix;
-  - a window reloaded while a plan was being prepared never ends up with a usable confirmation ("window reloaded — review again");
+  - if helm cannot be found or `KUBECONFIG` has a relative path, the dialog reports the failure (a relative `KUBECONFIG` now says what to fix) and the confirmation is **not burned**,
+    so a later attempt is not refused as an expired ticket. The dialog has no retry button in this change: the visible gain is the accurate failure and the preserved ticket, not a new control;
+  - a window reloaded while a plan was being prepared never ends up with a usable confirmation; the user sees "The Helm request was rejected — review the change again.";
   - a finished mutation is reported as succeeded even if helm left a pipe open; on Windows no console window flashes.
 - **Metrics history (inspector):** "Copied" never appears after the panel closed; at most 8 series are drawn; an invalid time label shows `—`.
 

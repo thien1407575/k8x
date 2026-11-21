@@ -12,14 +12,13 @@
 - `crates/k8x-core/tests/h4_findings_guard.rs` (new, **4 red, verified**: 0 passed / 4 failed, each on the intended assertion, not a compile or setup error)
 - `crates/k8x-kube/tests/prometheus_hint_pin.rs` (new, **2 green guards**, H4-12)
 
-## Slice H4-1 — helm / multidoc glue hardening (Zone B, rust lane, ~120 min) — findings H4-1..H4-9, H4-11
+## Slice H4-1 — helm / multidoc glue hardening (Zone B, rust lane, ~120 min) — findings H4-1..H4-9 (H4-10 waits for OQ-1; H4-11 dropped to residual R8)
 Allowed files:
-- `crates/k8x-kube/src/multidoc.rs` (H4-1 fallback `""`, H4-11 shared reason consts)
-- the `crates/k8x-kube/src/` file that produces the `"timeout"` / `"response too large"` reasons, **only** to reference the new consts (H4-11; the worker names it in the PR, grep `"response too large"`)
-- `crates/k8x-app/src/multidoc.rs` (H4-2)
+- `crates/k8x-kube/src/multidoc.rs` (H4-1 fallback `""` only)
+- `crates/k8x-app/src/multidoc.rs` (H4-2; the lint expects the literal form `cluster_id: cluster_id.clone(),` inside the struct literal, which is the intended shape)
 - `crates/k8x-app/src/helm.rs` (H4-3 snapshot/compare/revoke, H4-4 `helm_preflight`, H4-5 hint, H4-8 cache re-check)
 - `crates/k8x-helm/src/session.rs` (H4-3 `epoch`, `revoke`, `close_window` bump)
-- `crates/k8x-helm/src/runner.rs` (H4-6, H4-7)
+- `crates/k8x-helm/src/runner.rs` (H4-6 mutation-only opt-in path, H4-7)
 - `crates/k8x-helm/src/lib.rs` (re-export of the new hint const / `cached_program` helper only)
 - `crates/k8x-helm/src/mask.rs` (H4-9 comment only)
 - NEW test file the worker may add (never edit an existing test): `crates/k8x-helm/tests/helm_epoch.rs` (behavioural `epoch`/`revoke`: bump on `close_window`, per-window, revoke removes only the owned ticket, unknown id = `false`)
@@ -32,14 +31,15 @@ Pass-2 planner tests for H4-5..H4-8 (OQ-7) are committed before those items are 
 Do:
 1. H4-1: in `MultiDocSession::apply`, `let default_ns = namespace.clone().unwrap_or_default();` (empty = invalid for a namespaced kind); comment why.
 2. H4-2: after `resolve_cluster`, build `MultiDocApplyRequest { cluster_id: cluster_id.clone(), confirm_id: request.confirm_id }` and pass `&that` to `state.multidocs.apply`.
-3. H4-3: `HelmSession` gets a `Mutex<BTreeMap<String, u64>>` epoch map (same lock discipline as the tickets; no `unwrap`), `epoch(label)` (0 if unseen), `close_window` increments the label's entry,
+3. H4-3: `HelmSession` keeps the per-window epoch map INSIDE the existing ticket store (same lock, no second mutex; no `unwrap`), `epoch(label)` (0 if unseen), `close_window` increments the label's entry and retains in the SAME critical section,
    `revoke(owner, conn_id, id)` removes the ticket only when window, cluster and connection match. `helm_mutation_prepare`: `let epoch0 = state.helm.epoch(&window_label);` BEFORE the first `read_op`;
    after `prepare_*` succeeds, `if state.helm.epoch(&window_label) != epoch0 { state.helm.revoke(&owner, id, &plan.confirm_id); return Err(invalid("window reloaded — review again")); }`.
-4. H4-4: add `fn helm_preflight(window, ...) -> Result<(), (HelmUnavailableReason, String)>` run in `spawn_blocking` BEFORE `consume`; refactor `run_helm` to share cwd/env/KUBECONFIG/`helm_program`
-   with it. A preflight failure returns `HelmExecuteResult::Failed { reason, hint }` and leaves the ticket.
+4. H4-4: add `fn helm_preflight(window, ...) -> Result<(), (HelmUnavailableReason, String)>` BEFORE `consume`. It MUST NOT spawn any process (no `helm version` probe: that stays in
+   `run_helm` after `consume`, under the mutation slot — T4); it does cwd create, `scrub_env`, `kubeconfig_is_absolute`, `locate_helm`/`is_file` only. Refactor `run_helm` to share those pieces.
+   A preflight failure returns `HelmExecuteResult::Failed { reason, hint }` and leaves the ticket.
 5. H4-5 (after its pass-2 test): the relative-`KUBECONFIG` failure carries the static hint (design H4-5), no new reason.
-6. H4-9: one comment line at `mask.rs:136`. H4-11: two `pub(crate) const` used by producer and `fail_reason`.
-7. H4-6/H4-7/H4-8 after their pass-2 tests (OQ-7).
+6. H4-9: one comment line at `mask.rs:136`.
+7. H4-6 (mutation-only opt-in; reads unchanged), H4-7, H4-8 after their pass-2 tests (OQ-7). H4-10 only after Opus answers OQ-1.
 
 Verify (worker): `cargo nextest run -p k8x-core -p k8x-kube -p k8x-helm --jobs 2` green; `just check`; `just guard`. `k8x-app` has no test targets: compile with `cargo check -p k8x-app`.
 Constraints: no `unwrap`/`expect`/`panic!`/`unsafe`/new dependency; no logging of ticket ids, hints from the cluster or any child output; do not edit any test; do not touch `bindings.ts`
@@ -78,5 +78,5 @@ Verify: `just ui-check` and `just guard`; `ui/node_modules` required.
 - [ ] `cargo nextest run -p k8x-helm` green incl. the worker's `helm_epoch.rs`; `just check` and `just guard` green
 - [ ] UI reds of pass 2 green; no error-text read (`.message`) remains in `ui/src/lib/{topology,multidoc,helm}/use*.ts` and `RollbackDialog.tsx`; `just ui-check` green
 - [ ] Opus integrity-ack for the 5 pinned-test edits (OQ-5) committed before H4-13 is merged
-- [ ] G2 on the whole-change diff (Zone B: `security-reviewer`), at most one fix round; residuals R6 and R7 stated in the PR description
+- [ ] G2 on the whole-change diff (Zone B: `security-reviewer`), at most one fix round; proposed residuals R6/R7/R8 (and any not fixed) listed in the first review prompt and the PR description, each **accepted by the maintainer** (not by the planner or Opus) before merge
 - [ ] PR from template with AI disclosure; no GUI evidence needed before the first demo (DECISIONS #32)

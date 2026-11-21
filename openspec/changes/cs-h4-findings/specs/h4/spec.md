@@ -14,10 +14,10 @@ Only behaviour that changes. Ids refer to `design.md` section 1.
 - **R-H4-3 (H4-3)** A helm mutation ticket is never left usable in a window whose tickets were dropped (reload) while the plan was being prepared:
   the prepare command compares a per-window epoch taken before its first helm read and, on a change, revokes the new ticket and answers `invalid` ("window reloaded — review again").
 - **R-H4-4 (H4-4, H4-5)** A helm mutation execute checks everything that can fail without touching the cluster (cwd, helm located and version-checked, `KUBECONFIG` entries absolute)
-  **before** the single-use ticket is consumed; such a failure returns `failed{reason, hint}` and the ticket stays valid until its TTL. A relative `KUBECONFIG` yields a static hint
-  that names the fix, on the existing `failed` reason (no new wire value).
-- **R-H4-5 (H4-6)** When helm exits 0 but a pipe reader had to be abandoned after the grace period, a mutation is reported `succeeded` (reads fail closed in the decoder).
-  A non-zero exit is never hidden.
+  **before** the single-use ticket is consumed, without spawning any process (the first-use `helm version` probe still runs after `consume`, under the mutation slot); such a failure
+  returns `failed{reason, hint}` and the ticket stays valid until its TTL. A relative `KUBECONFIG` yields a static hint that names the fix, on the existing `failed` reason (no new wire value).
+- **R-H4-5 (H4-6)** When a MUTATION's helm exits 0 but a pipe reader had to be abandoned after the grace period, it is reported `succeeded`. Reads still fail on an abandoned reader
+  (an empty stdout must never feed the rollback/uninstall risk summary). A non-zero exit is never hidden.
 - **R-H4-6 (H4-7, H4-8)** On Windows the helm child is started without a console window. A cached helm path is re-validated (`is_file`) on each use and re-located / re-version-checked if it vanished.
 
 ### UI error surfaces (CS-32 / CS-33)
