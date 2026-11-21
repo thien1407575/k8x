@@ -5,7 +5,7 @@
  * The cluster is the window's own (DECISIONS #34); no Storage use; every
  * document field is rendered as text.
  */
-import type { ReactElement } from "react";
+import { useEffect, useRef, type ReactElement } from "react";
 import { applyLabel, gateReason } from "../../lib/multidoc/docs";
 import { defaultBatchApi, useBatch, type BatchApi } from "../../lib/multidoc/useBatch";
 import DocumentList from "./DocumentList";
@@ -19,6 +19,8 @@ export interface ApplyDocumentsProps {
   initialText?: string;
   api?: BatchApi;
   onClose?: () => void;
+  /** True while an apply is in flight (the host disables its Back button). */
+  onApplyingChange?: (applying: boolean) => void;
 }
 
 const BTN = "rounded border border-border px-2 py-0.5 text-fg hover:text-accent disabled:opacity-50";
@@ -30,6 +32,7 @@ export default function ApplyDocuments({
   initialText,
   api = defaultBatchApi,
   onClose,
+  onApplyingChange,
 }: ApplyDocumentsProps): ReactElement {
   const { text, setText, state, dryRun, apply, canApply } = useBatch({
     clusterId,
@@ -37,6 +40,13 @@ export default function ApplyDocuments({
     initialText,
     api,
   });
+  const applying = state.phase === "applying";
+  const onApplyingRef = useRef(onApplyingChange);
+  onApplyingRef.current = onApplyingChange;
+  useEffect(() => {
+    onApplyingRef.current?.(applying);
+    return () => onApplyingRef.current?.(false);
+  }, [applying]);
   const blank = text.trim() === "";
   const busy = state.phase === "dryRunning" || state.phase === "applying";
   const dry = state.phase === "ready" ? state.dry : null;
@@ -67,6 +77,7 @@ export default function ApplyDocuments({
             data-testid="apply-docs-text"
             aria-label="YAML documents"
             value={text}
+            readOnly={busy}
             spellCheck={false}
             autoComplete="off"
             onChange={(e) => setText(e.target.value)}

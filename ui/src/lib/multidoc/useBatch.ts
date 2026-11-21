@@ -74,6 +74,8 @@ export function useBatch(opts: UseBatchOptions): {
 
   const setText = useCallback(
     (t: string) => {
+      // G2-33-3 MED-1: an edit while applying would drop the apply result.
+      if (stateRef.current.phase === "applying") return;
       textRef.current = t;
       setTextState(t);
       gen.current += 1;

@@ -1172,6 +1172,7 @@ export default function App() {
   /** CS-33 (33-3c): the Apply-documents view (palette `yaml.applyDocuments`, or
    *  Helm manifest "Open in editor") covers main while open. `seq` remounts it
    *  so a fresh `initialText` is taken. */
+  const [applyBusy, setApplyBusy] = useState(false);
   const [applyDocs, setApplyDocs] = useState<{ open: boolean; text: string | undefined; seq: number }>({
     open: false,
     text: undefined,
@@ -5887,8 +5888,9 @@ export default function App() {
                 <button
                   type="button"
                   data-testid="apply-docs-back"
+                  disabled={applyBusy}
                   onClick={() => setApplyDocs((a) => ({ ...a, open: false }))}
-                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg"
+                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg disabled:opacity-50"
                 >
                   ← Back to tabs
                 </button>
@@ -5896,7 +5898,8 @@ export default function App() {
               {/* Default namespace = the picker's value; "all namespaces" falls
                   back to "default" (a namespaced document needs one). */}
               <ApplyDocuments
-                key={applyDocs.seq}
+                key={`${pinned.id}:${applyDocs.seq}`}
+                onApplyingChange={setApplyBusy}
                 clusterId={pinned.id}
                 context={pinned.contextName}
                 namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? "default" : currentNamespace}
@@ -5919,6 +5922,7 @@ export default function App() {
               {/* Namespace = the picker's value; "all namespaces" falls back to
                   "default" (the topology is always one namespace, design §4). */}
               <TopologyPanel
+                key={pinned.id}
                 clusterId={pinned.id}
                 context={pinned.contextName}
                 namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? "default" : currentNamespace}
@@ -5944,6 +5948,7 @@ export default function App() {
                 </button>
               </div>
               <HelmPanel
+                key={pinned.id}
                 clusterId={pinned.id}
                 context={pinned.contextName}
                 namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? null : currentNamespace}
