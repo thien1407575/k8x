@@ -1,5 +1,8 @@
 # cs-33-helm-topology — G1 design review
 
+
+VERDICT: APPROVED
+Reviewed-Commit: 7eb1668 (design.md amendment pointer; review content at c504222 + amendments A1–A10 below)
 Security-Design-Review: APPROVED (security-reviewer agent, at c504222; verdict APPROVED-WITH-CONDITIONS — conditions below are binding amendments to design.md)
 
 Reviewer verified: only Zone A edit is cs-33a's one line in `crates/k8x-app/Cargo.toml`; custom commands are not ACL-gated (no `permissions/`, bare `tauri_build::build()`); topology wire types carry no label/spec values; Secrets refused in multidoc; context from `resolve_cluster`; env scrub closes `HELM_KUBE*`/`HELM_DRIVER`/`KUBE*` overrides.
