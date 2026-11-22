@@ -48,7 +48,10 @@ fn the_relative_kubeconfig_hint_says_what_to_fix_unlike_the_generic_failed_hint(
 fn the_relative_kubeconfig_hint_is_short_single_line_and_has_no_placeholder() {
     assert!(HELM_KUBECONFIG_RELATIVE_HINT.len() <= 200);
     assert!(!HELM_KUBECONFIG_RELATIVE_HINT.contains('\n'));
-    assert!(!HELM_KUBECONFIG_RELATIVE_HINT.contains('{'), "static: nothing is interpolated");
+    assert!(
+        !HELM_KUBECONFIG_RELATIVE_HINT.contains('{'),
+        "static: nothing is interpolated"
+    );
 }
 
 // ---- H4-8 ---------------------------------------------------------------------
@@ -77,7 +80,11 @@ fn a_hit_whose_file_still_exists_is_returned_and_kept() {
     });
     assert_eq!(got, Some(want.clone()));
     assert_eq!(cache, Some(want.clone()), "a valid entry stays cached");
-    assert_eq!(*seen.borrow(), vec![want], "the cached path itself is what gets re-checked, once");
+    assert_eq!(
+        *seen.borrow(),
+        vec![want],
+        "the cached path itself is what gets re-checked, once"
+    );
 }
 
 #[test]
@@ -86,7 +93,10 @@ fn a_hit_whose_file_vanished_is_a_miss_and_drops_the_cache_entry() {
     let mut cache = Some(gone);
     let got = cached_program(&mut cache, |_: &Path| false);
     assert_eq!(got, None, "a removed or replaced binary must not be returned");
-    assert_eq!(cache, None, "the stale entry must be dropped so the caller re-locates + re-checks the version");
+    assert_eq!(
+        cache, None,
+        "the stale entry must be dropped so the caller re-locates + re-checks the version"
+    );
 }
 
 #[test]
