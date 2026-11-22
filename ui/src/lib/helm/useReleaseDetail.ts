@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { HelmUnavailableReason, ReleaseRef } from "../api";
 import type { MaskedManifest, RevisionRow } from "../bindings";
+import { ipcErrorCopy } from "../ipcErrorCopy";
 import { defaultHelmApi, type HelmApi } from "./helm";
 
 export type DetailTab = "values" | "manifest" | "history";
@@ -114,7 +115,7 @@ export function useReleaseDetail({ clusterId, release, revision, tab, api = defa
           finish({ state: "unavailable", reason: out.reason, hint: out.hint });
         },
         (err: unknown) => {
-          finish({ state: "error", message: err instanceof Error ? err.message : "Helm request failed" });
+          finish({ state: "error", message: ipcErrorCopy(err, "helm") });
         },
       );
     };

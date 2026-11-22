@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { manifestDocsApply, manifestDocsDryRun } from "../api";
 import type { BatchApply, BatchDryRun, MultiDocApplyRequest, MultiDocDryRunRequest } from "../bindings";
+import { ipcErrorCopy } from "../ipcErrorCopy";
 
 export interface BatchApi {
   dryRun(req: MultiDocDryRunRequest): Promise<BatchDryRun>;
@@ -36,11 +37,7 @@ export interface UseBatchOptions {
 }
 
 function errorText(err: unknown): string {
-  if (typeof err === "object" && err !== null) {
-    const m = (err as { message?: unknown }).message;
-    if (typeof m === "string" && m !== "") return m;
-  }
-  return "Request failed";
+  return ipcErrorCopy(err, "batch");
 }
 
 export function useBatch(opts: UseBatchOptions): {

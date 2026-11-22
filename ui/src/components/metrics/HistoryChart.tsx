@@ -58,11 +58,17 @@ function seriesDash(i: number): string | undefined {
   return SERIES_DASHES[i % SERIES_DASHES.length];
 }
 
+/** At most this many series are drawn (palette size); the rest are dropped. */
+const MAX_SERIES = 8;
+
 function clock(t: number): string {
-  return new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const d = new Date(t * 1000);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export default function HistoryChart({ series, start, end, metric, label, width = 640, height = 180 }: HistoryChartProps) {
+export default function HistoryChart({ series: allSeries, start, end, metric, label, width = 640, height = 180 }: HistoryChartProps) {
+  const series = allSeries.slice(0, MAX_SERIES);
   const box: ChartBox = { width, height, padLeft: 56, padRight: 12, padTop: 8, padBottom: 22 };
   const scale = chartScale(series, { start, end }, box, metric);
   const plotRight = width - box.padRight;
