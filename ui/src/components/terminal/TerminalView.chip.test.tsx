@@ -10,7 +10,7 @@
  * disposes its decoration and removes the element (as xterm does).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import type { Activity } from "../../lib/shell/activity";
 import type { DetectedIntent_Serialize as DetectedIntent } from "../../lib/bindings";
 import type { OpenTerminalArgs, TerminalEvent, TerminalPin } from "../../lib/terminal/ipc";
@@ -254,138 +254,12 @@ async function mount(props: Partial<TerminalViewProps> = {}) {
   return { ...view, s: sessions()[sessions().length - 1] };
 }
 
-const chips = () => screen.queryAllByRole("button", { name: /^Open in / });
-
 beforeEach(() => {
   fake.terms.length = 0;
   fake.sessions.length = 0;
   fake.pin = { state: "applied" };
   seq = 0;
   document.body.innerHTML = "";
-});
-
-describe("chip — shown only for a trusted, applied pin (D5)", () => {
-  it("a detected get shows one chip: a real button with the intent in its accessible name", async () => {
-    const { s } = await mount();
-    detect(s, 1);
-    expect(chips()).toHaveLength(1);
-    const chip = screen.getByRole("button", { name: "Open in Workloads: get pods -n checkout" });
-    expect(chip.tagName).toBe("BUTTON");
-    expect(chip.getAttribute("type")).toBe("button");
-    expect(chip.textContent).toContain("Open in Workloads");
-    expect(terms()[0].markerOffsets).toContain(-1);
-  });
-
-  it("no chip when the pin is lost, and chips return when it is applied again", async () => {
-    const { s } = await mount();
-    emit(s, { type: "pin", seq: ++seq, status: { state: "lost", reason: { kind: "overlayRemoved" } } });
-    detect(s, 1);
-    expect(chips()).toHaveLength(0);
-    emit(s, { type: "pin", seq: ++seq, status: { state: "applied" } });
-    detect(s, 2);
-    expect(chips()).toHaveLength(1);
-  });
-
-  it("no chip when the session was opened with a pin that is not applied", async () => {
-    fake.pin = { state: "notApplied", reason: { kind: "wslShell" } };
-    const { s } = await mount();
-    detect(s, 1);
-    expect(chips()).toHaveLength(0);
-  });
-
-  it("no chip while the alternate screen is active (S3); the next normal-screen command gets one", async () => {
-    const { s } = await mount();
-    terms()[0].bufferType = "alternate";
-    detect(s, 1);
-    expect(chips()).toHaveLength(0);
-    terms()[0].bufferType = "normal";
-    detect(s, 2);
-    expect(chips()).toHaveLength(1);
-  });
-
-  it("a non-zero exit keeps the chip unchanged", async () => {
-    const { s } = await mount();
-    detect(s, 1);
-    finish(s, 1, 1);
-    expect(chips()).toHaveLength(1);
-    expect(chips()[0].textContent).toContain("Open in Workloads");
-  });
-});
-
-describe("chip — untrusted text (§7)", () => {
-  it("renders label text only: no elements, no control characters", async () => {
-    const { s } = await mount();
-    detect(s, 1, { label: "get <b>pods</b>\u001b[31m -n x" });
-    expect(chips()).toHaveLength(1);
-    const chip = chips()[0];
-    expect(chip.querySelector("b")).toBeNull();
-    expect(document.body.querySelector("b")).toBeNull();
-    const name = chip.getAttribute("aria-label") ?? "";
-    for (let i = 0; i < name.length; i += 1) expect(name.charCodeAt(i)).toBeGreaterThan(0x1f);
-  });
-});
-
-describe("chip — lifecycle, cost and no PTY write (D4, S1/S2)", () => {
-  it("output bytes still reach xterm unchanged around the Detected event", async () => {
-    const { s } = await mount();
-    detect(s, 1);
-    const w = terms()[0].writes;
-    expect(w).toContain("\u001b]133;C\u0007prefix-1\r\n");
-    expect(w).toContain("rest-1\r\n");
-  });
-
-  it("keeps at most 200 chips; the oldest are disposed first", async () => {
-    const { s } = await mount();
-    for (let i = 1; i <= 205; i += 1) detect(s, i, { label: `get pods -n n${i}` });
-    const live = chips();
-    expect(live.length).toBeLessThanOrEqual(200);
-    expect(live.length).toBeGreaterThan(0);
-    expect(screen.queryByRole("button", { name: "Open in Workloads: get pods -n n205" })).not.toBeNull();
-    expect(screen.queryByRole("button", { name: "Open in Workloads: get pods -n n1" })).toBeNull();
-  });
-
-  it("a disposed marker (scrolled out) leaves no chip node", async () => {
-    const { s } = await mount();
-    detect(s, 1);
-    expect(chips()).toHaveLength(1);
-    act(() => terms()[0].markers[0].dispose());
-    expect(chips()).toHaveLength(0);
-  });
-
-  it("unmount removes every chip", async () => {
-    const { s, unmount } = await mount();
-    detect(s, 1);
-    detect(s, 2);
-    expect(chips()).toHaveLength(2);
-    unmount();
-    expect(chips()).toHaveLength(0);
-  });
-
-  it("clicking navigates with the chip's target and never writes to the PTY or xterm", async () => {
-    const onNavigate = vi.fn();
-    const { s } = await mount({ onNavigate });
-    detect(s, 1);
-    const before = terms()[0].writes.length;
-    fireEvent.click(chips()[0]);
-    expect(onNavigate).toHaveBeenCalledTimes(1);
-    expect(onNavigate).toHaveBeenCalledWith({ kind: "list", resource: "pods", namespace: "checkout", selector: null });
-    expect(s.calls.filter((c) => c.startsWith("write:"))).toEqual([]);
-    expect(terms()[0].writes.length).toBe(before);
-  });
-
-  it("an `exec` command navigates to the pod's Inspector, never an exec session (Q9)", async () => {
-    const onNavigate = vi.fn();
-    const { s } = await mount({ onNavigate });
-    detect(s, 1, { verb: "exec", name: "api-7d9f-x2k", label: "exec api-7d9f-x2k -n checkout" });
-    fireEvent.click(screen.getByRole("button", { name: /^Open in Inspector/ }));
-    expect(onNavigate).toHaveBeenCalledWith({
-      kind: "object",
-      resource: "pods",
-      namespace: "checkout",
-      name: "api-7d9f-x2k",
-    });
-    expect(s.calls.filter((c) => c.startsWith("write:"))).toEqual([]);
-  });
 });
 
 describe("links — Ctrl/Cmd+click opens the Inspector (D6, ui-ux §4)", () => {

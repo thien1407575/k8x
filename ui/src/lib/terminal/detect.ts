@@ -81,3 +81,43 @@ export const chipFor: (
     target: { kind: "list", resource, namespace, selector: intent.selector },
   };
 };
+
+/** Strip C0 (0–31), DEL (127) and C1 (128–159) control characters. */
+export function stripControlChars(text: string): string {
+  let out = "";
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code <= 31) continue;
+    if (code >= 127 && code <= 159) continue;
+    out += ch;
+  }
+  return out;
+}
+
+const TOOLTIP_MAX = 200;
+
+/**
+ * CS-H8 D3: hover text for a command link — what the command shows plus where a
+ * click goes. Pure; every untrusted field has control characters stripped and the
+ * whole text is capped, so it is safe to render as React text.
+ */
+export function commandTooltip(chip: TerminalChip): string {
+  const t = chip.target;
+  const s = stripControlChars;
+  const nsPart =
+    t.namespace === null ? " across all namespaces" : ` in namespace ${s(t.namespace)}`;
+  let what: string;
+  if (t.kind === "list") {
+    const sel = t.selector !== null && t.selector !== "" ? ` matching ${s(t.selector)}` : "";
+    what = `List ${s(t.resource)}${sel}${nsPart}`;
+  } else if (t.kind === "object") {
+    what = `Inspect ${s(t.resource)}/${s(t.name)}${nsPart}`;
+  } else {
+    const subject =
+      t.name !== null ? s(t.name) : `${s(t.resource)} matching ${s(t.selector ?? "")}`;
+    const container = t.container !== null ? ` (container ${s(t.container)})` : "";
+    what = `Logs of ${subject}${container}${nsPart}`;
+  }
+  const text = `${what} — click to ${s(chip.label).replace(/^Open/, "open")}`;
+  return text.length > TOOLTIP_MAX ? `${text.slice(0, TOOLTIP_MAX - 1)}…` : text;
+}
