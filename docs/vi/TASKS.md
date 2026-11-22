@@ -77,7 +77,7 @@
 |---|---|---|
 | P2-1 | Workload actions: rollout status/undo, cordon/drain, scale/restart còn thiếu | **CS-22** (`cs-22-workload-ops`) — ✅ merged vào p1-integration 2026-11-20 (`0b68887`) |
 | P2-2 | Metrics: top node/pod, Prometheus history, throttling | top node/pod ✅ CS-17 + CS-29a; Prometheus history + throttling = **CS-32** (`cs-32-metrics`) — ✅ merged (`eae5164`; G2 toàn change APPROVE-WITH-NITS; LOW/NIT → CS-H4) |
-| P2-3 | Terminal ⇄ UI (ADR-009): OSC 133, detector, chip Open in UI, linkify, CLI bar `:`, alias k9s | **CS-30** (`cs-30-terminal-ui`) — ✅ merged vào p1-integration 2026-11-20 (G2 APPROVE-WITH-NITS) |
+| P2-3 | Terminal ⇄ UI (ADR-009): OSC 133, detector, chip Open in UI, linkify, CLI bar `:`, alias k9s | **CS-30** (`cs-30-terminal-ui`) — ✅ merged vào p1-integration 2026-11-20 (G2 APPROVE-WITH-NITS); hotfix PowerShell history replay làm treo terminal → **CS-H6** (`cs-h6-pwsh-history-flood`) — ✅ merged 2026-11-22 `bbba46c` (G2 APPROVE-WITH-NITS) |
 | P2-4 | Layout (ADR-010): pop-out/re-dock, split main, `layout.json` hai chiều | **CS-31** (`cs-31-layout`; Zone A `cs-31a` store) — ✅ merged vào p1-integration 2026-11-21 (G2 APPROVE-WITH-NITS sau 1 vòng fix, `g2-review.md`) |
 | P2-5 | Helm + topology + multi-doc YAML | **CS-33** (`cs-33-helm-topology`; Zone A `cs-33a`) — ✅ merged vào p1-integration 2026-11-21 (`1ef03a0`; G2 APPROVE-WITH-NITS, 1 vòng fix; LOW/NIT → **CS-H4** `cs-h4-findings` — ✅ merged 2026-11-22 `a7e3773`, G2 APPROVE-WITH-NITS `e1e9aca`; LOW/NIT → **CS-H5** `cs-h5-findings` — ✅ merged 2026-11-22 `13ad48f`, G2 APPROVE `bb49a4c`) |
 
