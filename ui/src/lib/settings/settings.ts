@@ -27,6 +27,7 @@ import { commands, events } from "../bindings";
 import { NAV_GROUP_IDS } from "../nav/tree";
 import { isGroupColors, isHexColor } from "../theme/groupColors";
 import type {
+  WindowsShell,
   ClusterSwitchPolicy,
   ConfigChanged,
   Density,
@@ -62,7 +63,17 @@ export const SETTING_KEYS: readonly SettingKey[] = [
   "workbench.sideBar.pinned",
   "workbench.panel.pinned",
   "workbench.auxBar.pinned",
+  "terminal.windowsShell",
 ];
+
+/** Allowed `terminalWindowsShell` values (CS-H10); the Record forces exhaustiveness vs bindings. */
+const WINDOWS_SHELL_SET: Readonly<Record<WindowsShell, true>> = { powershell: true, cmd: true, gitBash: true };
+export const WINDOWS_SHELL_VALUES = Object.keys(WINDOWS_SHELL_SET) as readonly WindowsShell[];
+export const WINDOWS_SHELL_LABELS: Readonly<Record<WindowsShell, string>> = {
+  powershell: "PowerShell",
+  cmd: "Command Prompt (cmd)",
+  gitBash: "Git Bash",
+};
 
 /** Allowed `windowOnClusterSwitch` values; the Record forces exhaustiveness vs bindings. */
 const CLUSTER_SWITCH_SET: Readonly<Record<ClusterSwitchPolicy, true>> = { newWindow: true, keepTabs: true };
@@ -83,6 +94,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   workbenchSideBarPinned: true,
   workbenchPanelPinned: true,
   workbenchAuxBarPinned: true,
+  terminalWindowsShell: "powershell",
 };
 
 /** Row labels (also the controls' accessible names). */
@@ -95,6 +107,7 @@ export const SETTING_LABELS: Readonly<Record<SettingKey, string>> = {
   "workbench.sideBar.pinned": "Pin primary side bar",
   "workbench.panel.pinned": "Pin panel",
   "workbench.auxBar.pinned": "Pin secondary side bar",
+  "terminal.windowsShell": "Terminal shell",
 };
 
 export const SETTINGS_EMPTY_PATCH = "settings patch is empty — set at least one key";
@@ -138,8 +151,11 @@ export function isSettingsSnapshot(value: unknown): value is SettingsSnapshot {
   const values = s.values;
   if (typeof values !== "object" || values === null) return false;
   const v = values as Record<string, unknown>;
-  // Closed value set — exactly the eight known keys, typed (design D2).
-  if (Object.keys(v).length !== 8) return false;
+  // Closed value set — exactly the nine known keys, typed (design D2; CS-H10).
+  if (Object.keys(v).length !== 9) return false;
+  if (typeof v.terminalWindowsShell !== "string" || !(WINDOWS_SHELL_VALUES as readonly string[]).includes(v.terminalWindowsShell)) {
+    return false;
+  }
   if (v.workbenchTheme !== "auto" && v.workbenchTheme !== "k8x-dark" && v.workbenchTheme !== "k8x-light") return false;
   if (v.tableDensity !== "compact" && v.tableDensity !== "comfortable") return false;
   if (typeof v.confirmTypedDelete !== "boolean") return false;
@@ -199,6 +215,7 @@ function patchKeys(patch: SettingsPatch): SettingKey[] {
   if (patch.workbenchSideBarPinned != null) keys.push("workbench.sideBar.pinned");
   if (patch.workbenchPanelPinned != null) keys.push("workbench.panel.pinned");
   if (patch.workbenchAuxBarPinned != null) keys.push("workbench.auxBar.pinned");
+  if (patch.terminalWindowsShell != null) keys.push("terminal.windowsShell");
   return keys;
 }
 
@@ -271,6 +288,7 @@ export async function setSettings(patch: SettingsPatch): Promise<SettingsSnapsho
     if (patch.confirmTypedDelete != null) mockSnapshot.values.confirmTypedDelete = patch.confirmTypedDelete;
     if (patch.windowOnClusterSwitch != null) mockSnapshot.values.windowOnClusterSwitch = patch.windowOnClusterSwitch;
     if (groupColors !== null) mockSnapshot.values.workbenchGroupColors = groupColors;
+    if (patch.terminalWindowsShell != null) mockSnapshot.values.terminalWindowsShell = patch.terminalWindowsShell;
     for (const f of PIN_FIELDS) {
       const pin = patch[f];
       if (pin != null) mockSnapshot.values[f] = pin;
@@ -301,6 +319,7 @@ export async function resetSettings(keys: readonly SettingKey[]): Promise<Settin
       if (key === "workbench.sideBar.pinned") mockSnapshot.values.workbenchSideBarPinned = true;
       if (key === "workbench.panel.pinned") mockSnapshot.values.workbenchPanelPinned = true;
       if (key === "workbench.auxBar.pinned") mockSnapshot.values.workbenchAuxBarPinned = true;
+      if (key === "terminal.windowsShell") mockSnapshot.values.terminalWindowsShell = DEFAULT_SETTINGS.terminalWindowsShell;
     }
     mockSnapshot.modified = SETTING_KEYS.filter((k) => mockModified.has(k));
     notifyMock(normalized);

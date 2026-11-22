@@ -43,6 +43,8 @@ import {
   CLUSTER_SWITCH_LABELS,
   CLUSTER_SWITCH_VALUES,
   SETTING_LABELS,
+  WINDOWS_SHELL_LABELS,
+  WINDOWS_SHELL_VALUES,
   warningText,
   type DensitySetting,
   type GroupColors,
@@ -51,7 +53,7 @@ import {
   type SettingsSnapshot,
   type ThemeSetting,
 } from "../../lib/settings/settings";
-import type { ClusterSwitchPolicy } from "../../lib/bindings";
+import type { ClusterSwitchPolicy, WindowsShell } from "../../lib/bindings";
 import { NAV_GROUP_IDS, NAV_GROUP_LABELS, type NavGroupId } from "../../lib/nav/tree";
 import { applyGroupColors, isHexColor, withGroupColor } from "../../lib/theme/groupColors";
 import Icon from "../icons/Icon";
@@ -68,7 +70,12 @@ export type SettingsPanelProps = {
   onClose: () => void;
   /** Last failed write (IpcError message) as plain text; `null`/absent = none. */
   error?: string | null;
+  /** CS-H10: show the "Terminal shell" row (Windows only; default hidden). */
+  showWindowsShell?: boolean;
 };
+
+/** CS-H10 D4: static hint under the Terminal shell select. */
+export const WINDOWS_SHELL_HINT = "Applies to new terminals. cmd has no command links.";
 
 /** Focusable elements inside the dialog (the Tab trap cycles these). */
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
@@ -208,7 +215,14 @@ function GroupColorRow({ id, colors, writable, describedBy, onChange, onReset }:
   );
 }
 
-export default function SettingsPanel({ snapshot, onChange, onReset, onClose, error }: SettingsPanelProps) {
+export default function SettingsPanel({
+  snapshot,
+  onChange,
+  onReset,
+  onClose,
+  error,
+  showWindowsShell = false,
+}: SettingsPanelProps) {
   const { values, modified, warnings, writable } = snapshot;
   /** The ONLY local state (ui-ux §3): a typed-delete-OFF confirm is pending. */
   const [weakenPending, setWeakenPending] = useState(false);
@@ -220,6 +234,8 @@ export default function SettingsPanel({ snapshot, onChange, onReset, onClose, er
   const densityId = useId();
   const typedId = useId();
   const clusterSwitchId = useId();
+  const windowsShellId = useId();
+  const windowsShellHintId = useId();
   const hintId = useId();
   const readonlyId = useId();
 
@@ -441,6 +457,40 @@ export default function SettingsPanel({ snapshot, onChange, onReset, onClose, er
                 />
               ))}
             </section>
+            {/* CS-H10 D4: Windows-only shell choice, BEFORE "On cluster
+                switch" (the switch select stays the last focusable control). */}
+            {showWindowsShell && (
+              <SettingRow
+                settingKey="terminal.windowsShell"
+                label={SETTING_LABELS["terminal.windowsShell"]}
+                controlId={windowsShellId}
+                modified={isModified("terminal.windowsShell")}
+                disabled={!writable}
+                describedBy={controlDescribedBy}
+                onReset={() => onReset(["terminal.windowsShell"])}
+                control={
+                  <select
+                    id={windowsShellId}
+                    value={values.terminalWindowsShell}
+                    disabled={!writable}
+                    aria-describedby={controlDescribedBy ? `${windowsShellHintId} ${controlDescribedBy}` : windowsShellHintId}
+                    onChange={(event) => onChange({ terminalWindowsShell: event.target.value as WindowsShell })}
+                    className={CONTROL_CLASS}
+                  >
+                    {WINDOWS_SHELL_VALUES.map((value) => (
+                      <option key={value} value={value}>
+                        {WINDOWS_SHELL_LABELS[value]}
+                      </option>
+                    ))}
+                  </select>
+                }
+                extra={
+                  <p id={windowsShellHintId} className="text-xs text-faint">
+                    {WINDOWS_SHELL_HINT}
+                  </p>
+                }
+              />
+            )}
             <SettingRow
               settingKey="window.onClusterSwitch"
               label={SETTING_LABELS["window.onClusterSwitch"]}
