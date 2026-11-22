@@ -7,7 +7,7 @@
 //!   VS Code-style root keys (`"workbench.theme": "auto"`) plus
 //!   `"settingsVersion": 1`. Nested objects are unknown keys.
 //! - Only the closed [`SettingKey`] set is ever written; values are typed
-//!   enums/bools plus one closed object (`workbench.groupColors`: the 7
+//!   enums/bools (incl. `terminal.windowsShell`, CS-H10) plus one closed object (`workbench.groupColors`: the 7
 //!   sidebar group ids -> strict `#rrggbb`, CS-26) — a caller cannot name an
 //!   arbitrary key or path.
 //! - [`SettingsStore::load`] never fails, never writes and never panics:
@@ -86,6 +86,20 @@ pub enum ClusterSwitchPolicy {
     NewWindow,
     /// Rebind this window; tabs of the old cluster stay, marked stale.
     KeepTabs,
+}
+
+/// `terminal.windowsShell` — the shell a new integrated terminal starts on
+/// Windows (CS-H10). Ignored on other platforms. The program path is always
+/// resolved in Rust (k8x-term), never taken from IPC or the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowsShell {
+    /// Windows PowerShell (default).
+    Powershell,
+    /// `cmd.exe` (no shell integration).
+    Cmd,
+    /// Git for Windows `bash.exe`.
+    GitBash,
 }
 
 /// A validated `#rrggbb` colour (CS-26 R-26-3). Wire/file form: a string
@@ -208,11 +222,13 @@ pub enum SettingKey {
     WorkbenchPanelPinned,
     #[serde(rename = "workbench.auxBar.pinned")]
     WorkbenchAuxBarPinned,
+    #[serde(rename = "terminal.windowsShell")]
+    TerminalWindowsShell,
 }
 
 impl SettingKey {
     /// Canonical order (UI order, `modified` order, reset-all order).
-    pub const ALL: [SettingKey; 8] = [
+    pub const ALL: [SettingKey; 9] = [
         SettingKey::WorkbenchTheme,
         SettingKey::TableDensity,
         SettingKey::ConfirmTypedDelete,
@@ -221,6 +237,7 @@ impl SettingKey {
         SettingKey::WorkbenchSideBarPinned,
         SettingKey::WorkbenchPanelPinned,
         SettingKey::WorkbenchAuxBarPinned,
+        SettingKey::TerminalWindowsShell,
     ];
 
     /// File key (`"workbench.theme"`, ...).
@@ -235,6 +252,7 @@ impl SettingKey {
             SettingKey::WorkbenchSideBarPinned => "workbench.sideBar.pinned",
             SettingKey::WorkbenchPanelPinned => "workbench.panel.pinned",
             SettingKey::WorkbenchAuxBarPinned => "workbench.auxBar.pinned",
+            SettingKey::TerminalWindowsShell => "terminal.windowsShell",
         }
     }
 
@@ -264,6 +282,8 @@ pub struct Settings {
     pub workbench_panel_pinned: bool,
     /// CS-26 R-26-9: secondary side bar pinned (default: true).
     pub workbench_aux_bar_pinned: bool,
+    /// CS-H10: Windows terminal shell (default: PowerShell).
+    pub terminal_windows_shell: WindowsShell,
 }
 
 impl Default for Settings {
@@ -277,6 +297,7 @@ impl Default for Settings {
             workbench_side_bar_pinned: true,
             workbench_panel_pinned: true,
             workbench_aux_bar_pinned: true,
+            terminal_windows_shell: WindowsShell::Powershell,
         }
     }
 }
@@ -313,6 +334,9 @@ pub struct SettingsPatch {
     /// CS-26 R-26-9: `workbench.auxBar.pinned`.
     #[serde(default)]
     pub workbench_aux_bar_pinned: Option<bool>,
+    /// CS-H10: `terminal.windowsShell`.
+    #[serde(default)]
+    pub terminal_windows_shell: Option<WindowsShell>,
 }
 
 /// Deserialization twin of [`SettingsPatch`] (same names, same rules) with
@@ -338,6 +362,8 @@ struct SettingsPatchWire {
     workbench_panel_pinned: Option<bool>,
     #[serde(default, deserialize_with = "patch_pin")]
     workbench_aux_bar_pinned: Option<bool>,
+    #[serde(default)]
+    terminal_windows_shell: Option<WindowsShell>,
 }
 
 impl<'de> Deserialize<'de> for SettingsPatch {
@@ -361,6 +387,7 @@ impl<'de> Deserialize<'de> for SettingsPatch {
             workbench_side_bar_pinned: w.workbench_side_bar_pinned,
             workbench_panel_pinned: w.workbench_panel_pinned,
             workbench_aux_bar_pinned: w.workbench_aux_bar_pinned,
+            terminal_windows_shell: w.terminal_windows_shell,
         })
     }
 }
@@ -414,6 +441,7 @@ impl SettingsPatch {
                 SettingKey::WorkbenchSideBarPinned => self.workbench_side_bar_pinned.is_some(),
                 SettingKey::WorkbenchPanelPinned => self.workbench_panel_pinned.is_some(),
                 SettingKey::WorkbenchAuxBarPinned => self.workbench_aux_bar_pinned.is_some(),
+                SettingKey::TerminalWindowsShell => self.terminal_windows_shell.is_some(),
             })
             .collect()
     }
@@ -451,6 +479,9 @@ impl SettingsPatch {
                 out.push((key, Value::Bool(b)));
             }
         }
+        if let Some(v) = self.terminal_windows_shell {
+            out.push((SettingKey::TerminalWindowsShell, enc(serde_json::to_value(v))?));
+        }
         Ok(out)
     }
 
@@ -477,6 +508,9 @@ impl SettingsPatch {
             && self
                 .workbench_aux_bar_pinned
                 .is_none_or(|v| snap.values.workbench_aux_bar_pinned == v)
+            && self
+                .terminal_windows_shell
+                .is_none_or(|v| snap.values.terminal_windows_shell == v)
             && self.keys().iter().all(|k| snap.modified.contains(k))
     }
 }
@@ -582,7 +616,7 @@ fn parse_inner(text: &str) -> Parsed {
     // A known key named twice would be merged last-wins by serde while the
     // splice edits the first entry: treat the whole file as corrupt (defaults,
     // typed delete ON; the next write backs it up and starts fresh).
-    let known: [&str; 9] = [
+    let known: [&str; 10] = [
         SETTINGS_VERSION_KEY,
         SettingKey::WorkbenchTheme.as_str(),
         SettingKey::TableDensity.as_str(),
@@ -592,6 +626,7 @@ fn parse_inner(text: &str) -> Parsed {
         SettingKey::WorkbenchSideBarPinned.as_str(),
         SettingKey::WorkbenchPanelPinned.as_str(),
         SettingKey::WorkbenchAuxBarPinned.as_str(),
+        SettingKey::TerminalWindowsShell.as_str(),
     ];
     if has_duplicate_root_name(text, &known) {
         return corrupt_parsed();
@@ -650,6 +685,9 @@ fn parse_inner(text: &str) -> Parsed {
             SettingKey::WorkbenchAuxBarPinned => {
                 v.as_bool().map(|b| values.workbench_aux_bar_pinned = b).is_some()
             }
+            SettingKey::TerminalWindowsShell => serde_json::from_value(v.clone())
+                .map(|w| values.terminal_windows_shell = w)
+                .is_ok(),
         };
         if ok {
             modified.push(key);
@@ -1161,6 +1199,7 @@ fn states_preserved(before: &SettingsSnapshot, after: &SettingsSnapshot, keys: &
             }
             SettingKey::WorkbenchPanelPinned => format!("{:?}", s.values.workbench_panel_pinned),
             SettingKey::WorkbenchAuxBarPinned => format!("{:?}", s.values.workbench_aux_bar_pinned),
+            SettingKey::TerminalWindowsShell => format!("{:?}", s.values.terminal_windows_shell),
         };
         (effective, s.modified.contains(&k))
     };

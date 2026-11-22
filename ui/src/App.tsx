@@ -567,6 +567,9 @@ function effectiveTypedDelete(snapshot: SettingsSnapshot): boolean {
 /** macOS platform test — same probe the former B97 listener used. */
 const IS_MAC =
   /Mac|iPhone|iPad|iPod/.test(navigator.platform) || /Mac OS X/.test(navigator.userAgent);
+/** CS-H10: the Terminal shell setting row is shown on Windows only (the
+ *  Rust side ignores the setting elsewhere — display hint, not a gate). */
+const IS_WINDOWS = /Win/.test(navigator.platform);
 
 type ViewError = { surface: Surface; err: unknown; contextName?: string };
 
@@ -6514,6 +6517,7 @@ export default function App() {
           onReset={onSettingsReset}
           onClose={closeOverlay}
           error={settingsError}
+          showWindowsShell={IS_WINDOWS}
         />
       )}
       {/* CS-30 30-3 (ui-ux §3–§6): the CLI bar — a second surface of the

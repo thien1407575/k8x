@@ -3302,7 +3302,7 @@ export type ServicePortForwardRequest = {
 };
 
 /**  The closed set of L1 setting keys (file key = serde name). */
-export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors" | "workbench.sideBar.pinned" | "workbench.panel.pinned" | "workbench.auxBar.pinned";
+export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors" | "workbench.sideBar.pinned" | "workbench.panel.pinned" | "workbench.auxBar.pinned" | "terminal.windowsShell";
 
 /**  Effective L1 settings (defaults merged with the user file). */
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -3330,6 +3330,8 @@ export type SettingsPatch_Deserialize = {
 	workbenchPanelPinned?: boolean | null,
 	/**  CS-26 R-26-9: `workbench.auxBar.pinned`. */
 	workbenchAuxBarPinned?: boolean | null,
+	/**  CS-H10: `terminal.windowsShell`. */
+	terminalWindowsShell?: WindowsShell | null,
 };
 
 /**
@@ -3349,6 +3351,8 @@ export type SettingsPatch_Serialize = {
 	workbenchPanelPinned: boolean | null,
 	/**  CS-26 R-26-9: `workbench.auxBar.pinned`. */
 	workbenchAuxBarPinned: boolean | null,
+	/**  CS-H10: `terminal.windowsShell`. */
+	terminalWindowsShell: WindowsShell | null,
 };
 
 /**  What the UI shows: effective values + which keys come from the file. */
@@ -3417,6 +3421,8 @@ export type Settings_Deserialize = {
 	workbenchPanelPinned: boolean,
 	/**  CS-26 R-26-9: secondary side bar pinned (default: true). */
 	workbenchAuxBarPinned: boolean,
+	/**  CS-H10: Windows terminal shell (default: PowerShell). */
+	terminalWindowsShell: WindowsShell,
 };
 
 /**  Effective L1 settings (defaults merged with the user file). */
@@ -3438,6 +3444,8 @@ export type Settings_Serialize = {
 	workbenchPanelPinned: boolean,
 	/**  CS-26 R-26-9: secondary side bar pinned (default: true). */
 	workbenchAuxBarPinned: boolean,
+	/**  CS-H10: Windows terminal shell (default: PowerShell). */
+	terminalWindowsShell: WindowsShell,
 };
 
 /**  One server-side printer column (wire, camelCase). */
@@ -3898,6 +3906,19 @@ export type WatchStatus =
 export type WindowOpened = {
 	focusedExisting: boolean,
 };
+
+/**
+ *  `terminal.windowsShell` — the shell a new integrated terminal starts on
+ *  Windows (CS-H10). Ignored on other platforms. The program path is always
+ *  resolved in Rust (k8x-term), never taken from IPC or the file.
+ */
+export type WindowsShell = 
+/**  Windows PowerShell (default). */
+"powershell" | 
+/**  `cmd.exe` (no shell integration). */
+"cmd" | 
+/**  Git for Windows `bash.exe`. */
+"gitBash";
 
 /**  One context layout on the wire (mirrors `ContextLayout`). */
 export type WireLayout = WireLayout_Serialize | WireLayout_Deserialize;
