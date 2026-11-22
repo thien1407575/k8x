@@ -262,6 +262,9 @@ export function TerminalView({
       theme: themeFromTokens(),
       // OSC 8 hyperlinks from untrusted output are never opened in 10a.
       linkHandler: { activate: () => undefined },
+      // CS-H7: `registerDecoration` (chips) is a proposed API in xterm 6 and
+      // throws without this. It only unlocks APIs for our own code.
+      allowProposedApi: true,
       ...monoFont(host),
     });
     const fit = new FitAddon();
@@ -400,6 +403,15 @@ export function TerminalView({
       else pendingAckRef.current += bytes;
     };
 
+    /** A chip/link hook must never break output or credit (CS-H7). */
+    const runHook = (hook: () => void): void => {
+      try {
+        hook();
+      } catch {
+        // chip not shown — the terminal keeps working
+      }
+    };
+
     const handleEvent = (e: TerminalEvent): void => {
       if (disposed) return;
       const r = reduceTerminalEvent(stateRef.current, e);
@@ -415,9 +427,15 @@ export function TerminalView({
         latestWriteHooks = hooks;
         try {
           term.write(r.write, () => {
-            if (latestWriteHooks === hooks) latestWriteHooks = null;
-            for (const hook of hooks) hook();
-            if (ack > 0) sendAck(ack);
+            // CS-H7: this runs inside xterm's write loop, which stops for good
+            // if a callback throws (every later write stays queued). Hooks
+            // are best-effort; the ack is always returned.
+            try {
+              if (latestWriteHooks === hooks) latestWriteHooks = null;
+              for (const hook of hooks) runHook(hook);
+            } finally {
+              if (ack > 0) sendAck(ack);
+            }
           });
         } catch {
           // write discarded — the credit is not returned
@@ -440,7 +458,7 @@ export function TerminalView({
           registerChip(e.id, e.intent);
         };
         if (latestWriteHooks !== null) latestWriteHooks.push(hook);
-        else hook();
+        else runHook(hook);
       } else if (e.type === "commandFinished") {
         const intent = detectedIntents.get(e.id);
         if (intent !== undefined && intent.verb === "get" && !intent.touchesSecrets) {
