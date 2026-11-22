@@ -6,7 +6,7 @@
 //! never written (no `std::env::set_var` — MUST 6).
 
 use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use k8x_core::K8xError;
 
@@ -80,6 +80,151 @@ pub fn default_shell() -> Result<ShellCommand, K8xError> {
             cwd,
         })
     }
+}
+
+/// Windows shell choice (CS-H10). The app maps the `terminal.windowsShell`
+/// setting onto this; k8x-term does not depend on k8x-config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsShellKind {
+    /// Windows PowerShell — same command as [`default_shell`] on Windows.
+    PowerShell,
+    /// `<SystemRoot>\System32\cmd.exe`, no args (no shell integration).
+    Cmd,
+    /// Git for Windows `bash.exe -i` from a fixed install location.
+    GitBash,
+}
+
+/// The environment variables [`windows_shell`] reads, injected so the
+/// resolver is pure and testable. Only ever READ from the process env.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WindowsShellEnv {
+    pub system_root: Option<OsString>,
+    pub program_files: Option<OsString>,
+    pub program_files_x86: Option<OsString>,
+    pub local_app_data: Option<OsString>,
+}
+
+impl WindowsShellEnv {
+    /// Snapshot of the process env (read-only, MUST 6).
+    #[must_use]
+    pub fn from_process() -> Self {
+        Self {
+            system_root: std::env::var_os("SystemRoot"),
+            program_files: std::env::var_os("ProgramFiles"),
+            program_files_x86: std::env::var_os("ProgramFiles(x86)"),
+            local_app_data: std::env::var_os("LOCALAPPDATA"),
+        }
+    }
+}
+
+/// Static error when no Git Bash is found (no path: it may hold the user name).
+const GIT_BASH_MISSING: &str =
+    "cannot locate Git Bash - install Git for Windows or pick another shell in Settings";
+
+/// Resolve the Windows shell for `kind` (CS-H10 design D2). Pure: `env`,
+/// `cwd` and the file probe `exists` are injected.
+///
+/// - PowerShell: identical to [`default_shell`]'s Windows command.
+/// - cmd: `<SystemRoot>\System32\cmd.exe`, no args.
+/// - Git Bash: the first existing `bash.exe` of `<ProgramFiles>\Git\bin`,
+///   `<ProgramFiles(x86)>\Git\bin`, `<LOCALAPPDATA>\Programs\Git\bin`, with
+///   `-i`. Each root must be an absolute LOCAL-drive path without `..`
+///   (checked before `exists` — never UNC or device paths). Never a PATH
+///   lookup, never a bare program name.
+///
+/// # Errors
+/// Missing/unusable `SystemRoot` (PowerShell, cmd) or no Git Bash candidate.
+/// Messages are static and never contain a path.
+pub fn windows_shell(
+    kind: WindowsShellKind,
+    env: &WindowsShellEnv,
+    cwd: Option<PathBuf>,
+    exists: impl Fn(&Path) -> bool,
+) -> Result<ShellCommand, K8xError> {
+    match kind {
+        WindowsShellKind::PowerShell => Ok(ShellCommand {
+            program: windows_powershell_path(env.system_root.as_deref())?,
+            args: vec![OsString::from("-NoLogo")],
+            cwd,
+        }),
+        WindowsShellKind::Cmd => Ok(ShellCommand {
+            program: windows_cmd_path(env.system_root.as_deref())?,
+            args: Vec::new(),
+            cwd,
+        }),
+        WindowsShellKind::GitBash => {
+            let program = git_bash_candidates(env)
+                .into_iter()
+                .find(|p| exists(p))
+                .ok_or_else(|| K8xError::config("<terminal>", GIT_BASH_MISSING))?;
+            Ok(ShellCommand {
+                program,
+                args: vec![OsString::from("-i")],
+                cwd,
+            })
+        }
+    }
+}
+
+/// [`windows_shell`] with the process env, cwd = home and a real file probe.
+///
+/// # Errors
+/// As [`windows_shell`].
+pub fn windows_shell_from_process(kind: WindowsShellKind) -> Result<ShellCommand, K8xError> {
+    windows_shell(
+        kind,
+        &WindowsShellEnv::from_process(),
+        std::env::home_dir(),
+        Path::is_file,
+    )
+}
+
+/// `<root>\System32\cmd.exe`; same fail-closed root rule as
+/// [`windows_powershell_path`].
+fn windows_cmd_path(system_root: Option<&OsStr>) -> Result<PathBuf, K8xError> {
+    let root = system_root
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .ok_or_else(|| K8xError::config("<terminal>", "cannot locate cmd.exe (SystemRoot is not set)"))?;
+    Ok(root.join("System32").join("cmd.exe"))
+}
+
+/// Git Bash candidates in priority order; roots failing [`local_drive_root`]
+/// are skipped.
+fn git_bash_candidates(env: &WindowsShellEnv) -> Vec<PathBuf> {
+    const GIT_BIN: [&str; 3] = ["Git", "bin", "bash.exe"];
+    const USER_GIT_BIN: [&str; 4] = ["Programs", "Git", "bin", "bash.exe"];
+    [
+        (env.program_files.as_deref(), &GIT_BIN[..]),
+        (env.program_files_x86.as_deref(), &GIT_BIN[..]),
+        (env.local_app_data.as_deref(), &USER_GIT_BIN[..]),
+    ]
+    .into_iter()
+    .filter_map(|(root, tail)| {
+        let root = local_drive_root(root?)?;
+        Some(tail.iter().fold(root, |p, part| p.join(part)))
+    })
+    .collect()
+}
+
+/// `root` when it is `X:\...` or `\\?\X:\...` (local drive, rooted) with no
+/// `..` component; anything else (relative, UNC, device, empty) → `None`.
+fn local_drive_root(root: &OsStr) -> Option<PathBuf> {
+    let path = PathBuf::from(root);
+    let mut components = path.components();
+    match components.next() {
+        Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) => {}
+        _ => return None,
+    }
+    if components.next() != Some(Component::RootDir) {
+        return None;
+    }
+    if components.any(|c| matches!(c, Component::ParentDir)) {
+        return None;
+    }
+    Some(path)
 }
 
 /// True for WSL launchers (pin cannot apply — design.md §3.2).
