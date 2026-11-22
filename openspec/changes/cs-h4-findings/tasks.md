@@ -78,7 +78,7 @@ Verify: `just ui-check` and `just guard`; `ui/node_modules` required.
 ## Definition of Done
 - [ ] `cargo test -p k8x-kube --test multidoc_h4` and `cargo test -p k8x-core --test h4_findings_guard` all green (5 tests); `prometheus_hint_pin` still green (2)
 - [ ] `cargo nextest run -p k8x-helm` green incl. the worker's `helm_epoch.rs`; `just check` and `just guard` green
-- [ ] UI reds of pass 2 green; no error-text read (`.message`) remains in `ui/src/lib/{topology,multidoc,helm}/use*.ts` and `RollbackDialog.tsx`; `just ui-check` green
+- [x] UI reds of pass 2 green; no error-text read (`.message`) remains in `ui/src/lib/{topology,multidoc,helm}/use*.ts` and `RollbackDialog.tsx`; `just ui-check` green
 - [ ] Opus integrity-ack for the 5 pinned-test edits (OQ-5) committed before H4-13 is merged
 - [ ] G2 on the whole-change diff (Zone B: `security-reviewer`), at most one fix round; proposed residuals R6/R7/R8 (and any not fixed) listed in the first review prompt and the PR description, each **accepted by the maintainer** (not by the planner or Opus) before merge
 - [ ] PR from template with AI disclosure; no GUI evidence needed before the first demo (DECISIONS #32)
