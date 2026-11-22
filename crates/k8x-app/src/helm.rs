@@ -881,8 +881,9 @@ fn helm_program(
     cancel: &AtomicBool,
 ) -> Result<PathBuf, HelmUnavailableReason> {
     static PROGRAM: Mutex<Option<PathBuf>> = Mutex::new(None);
-    // A cache hit is re-checked (H4-8): a removed or replaced binary drops the
-    // entry and is re-located and re-version-checked below.
+    // A cache hit is re-checked (H4-8): a removed binary (no longer a file)
+    // drops the entry and is re-located and re-version-checked below. In-place
+    // replacement is not detected (local-only threat, accepted).
     if let Some(found) = cached_program(&mut lock(&PROGRAM), std::path::Path::is_file) {
         return Ok(found);
     }
@@ -948,6 +949,8 @@ fn run_helm(
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, HelmUnavailableReason> {
     let (cwd, env) = child_env(cwd)?;
+    // Backstop for `helm_preflight`, which runs the same check before
+    // `consume`; the env may change between the two calls.
     if !kubeconfig_is_absolute(&env) {
         return Err(HelmUnavailableReason::Failed);
     }
@@ -966,18 +969,31 @@ fn run_helm(
 }
 
 /// `true` when every non-empty `KUBECONFIG` entry in the (scrubbed) child env
-/// is an absolute path, or `KUBECONFIG` is absent. A relative entry would be
-/// resolved by helm against its private cwd, not the window's files — the
-/// caller refuses to spawn (G2-33-2b LOW-2, fail closed).
+/// is an absolute path, or `KUBECONFIG` is absent or empty. A relative entry
+/// would be resolved by helm against its private cwd, not the window's files —
+/// the caller refuses to spawn (G2-33-2b LOW-2, fail closed). A non-empty
+/// value with no non-empty path (separators only) is refused too (CS-H5 H5-2):
+/// helm would fall back to its own default; the caller pins first.
 #[must_use]
 pub fn kubeconfig_is_absolute(env: &[(OsString, OsString)]) -> bool {
     env.iter()
         .filter(|(key, _)| key.to_str().is_some_and(|k| k.eq_ignore_ascii_case("KUBECONFIG")))
         .all(|(_, value)| {
-            std::env::split_paths(value)
-                .filter(|entry| !entry.as_os_str().is_empty())
-                .all(|entry| entry.is_absolute())
+            let mut paths = std::env::split_paths(value).filter(|entry| !entry.as_os_str().is_empty());
+            match paths.next() {
+                None => value.is_empty(),
+                Some(first) => first.is_absolute() && paths.all(|entry| entry.is_absolute()),
+            }
         })
+}
+
+/// Free the helm epoch entry of a destroyed window (CS-H5 H5-1). Called only
+/// from `window::release_window`'s `Destroyed` branch.
+pub fn forget_window_helm(state: &AppState, window_label: &str) {
+    let dropped = state.helm.forget_window(window_label);
+    if dropped > 0 {
+        tracing::debug!(tickets = dropped, "dropped destroyed window helm tickets");
+    }
 }
 
 /// Decode + mask `helm get values -o json`. The masked values travel as

@@ -240,6 +240,10 @@ struct Store {
     /// Per-window epoch (CS-H4 H4-3), bumped by `close_window` in the SAME
     /// critical section that drops the window's tickets. Absent = 0.
     epochs: std::collections::HashMap<String, u64>,
+    /// Epoch read for a window with no entry (CS-H5 H5-1). Raised past every
+    /// removed entry by `forget_window`, so an epoch read before a window was
+    /// forgotten never equals one read after it.
+    floor: u64,
 }
 
 /// The ticket store behind a mutex. Manual `Debug`: counts only (release
@@ -446,7 +450,8 @@ impl HelmSession {
     /// Drop every ticket of a window; returns how many.
     pub fn close_window(&self, window_label: &str) -> usize {
         let mut store = lock(&self.tickets.0);
-        let epoch = store.epochs.entry(window_label.to_owned()).or_insert(0);
+        let floor = store.floor;
+        let epoch = store.epochs.entry(window_label.to_owned()).or_insert(floor);
         *epoch = epoch.saturating_add(1);
         let before = store.tickets.len();
         store.tickets.retain(|t| t.window_label != window_label);
@@ -458,11 +463,30 @@ impl HelmSession {
     /// change means the window was closed or reloaded in between.
     #[must_use]
     pub fn epoch(&self, window_label: &str) -> u64 {
-        lock(&self.tickets.0)
-            .epochs
-            .get(window_label)
-            .copied()
-            .unwrap_or(0)
+        let store = lock(&self.tickets.0);
+        store.epochs.get(window_label).copied().unwrap_or(store.floor)
+    }
+
+    /// The window is DESTROYED (its label is never reused). Drops its tickets
+    /// (returns how many) and frees its epoch entry so `Store.epochs` stays
+    /// bounded. The store-wide floor is raised past the removed value in the
+    /// same critical section, so a snapshot taken earlier never equals a later
+    /// read (a prepare in flight still sees a change and revokes).
+    pub fn forget_window(&self, window_label: &str) -> usize {
+        let mut store = lock(&self.tickets.0);
+        let before = store.tickets.len();
+        store.tickets.retain(|t| t.window_label != window_label);
+        let dropped = before - store.tickets.len();
+        let read = store.epochs.remove(window_label).unwrap_or(store.floor);
+        store.floor = store.floor.max(read).saturating_add(1);
+        dropped
+    }
+
+    /// Number of windows holding a stored epoch entry (`close_window` adds,
+    /// `forget_window` removes). Bounded-growth observable.
+    #[must_use]
+    pub fn tracked_windows(&self) -> usize {
+        lock(&self.tickets.0).epochs.len()
     }
 
     /// Remove ticket `confirm_id` only when its window, cluster and connection
