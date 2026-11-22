@@ -640,10 +640,10 @@ export const COMMANDS: readonly CommandDescriptor[] = [
     cliEquivalent: null,
   },
   {
-    // CS-30 30-3 (Q6/Q18/Q23): focus the last chip of the active terminal.
-    // User-only keyboard access to the chip layer; never agent-reachable.
+    // CS-30 30-3, CS-H8 D4: open the newest terminal command link in the UI.
+    // User-only keyboard access to the command links; never agent-reachable.
     id: "terminal.focusLastChip",
-    title: "Focus Last Terminal Chip",
+    title: "Open Last Terminal Command in UI",
     category: "Workbench",
     when: "",
     mutating: false,
