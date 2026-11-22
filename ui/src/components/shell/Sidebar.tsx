@@ -58,6 +58,11 @@ export type SidebarProps = {
    * exactly the previous DOM. Click / Enter call `helm.onOpen()`.
    */
   helm?: { active: boolean; onOpen: () => void };
+  /**
+   * CS-H9 (D2): width in px of the EXPANDED sidebar (inline style; the
+   * collapsed rail ignores it). Absent prop = exactly the previous DOM.
+   */
+  width?: number;
 };
 
 /** Roving-focus id of the CS-33 Helm row (not part of the nav tree). */
@@ -74,7 +79,7 @@ function itemOf(tree: readonly NavGroup[], id: string): NavItem | null {
   return null;
 }
 
-export default function Sidebar({ tree, state, activeId, onState, onOpen, headerActions, helm }: SidebarProps) {
+export default function Sidebar({ tree, state, activeId, onState, onOpen, headerActions, helm, width }: SidebarProps) {
   const rows = flattenNav(tree, state);
   /** Roving focus: the focused visible row, else the first row. */
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -256,6 +261,7 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
       aria-label="Resources"
       data-testid="nav-sidebar"
       className="flex w-58 shrink-0 flex-col border-r border-border bg-bg2"
+      style={width === undefined ? undefined : { width: `${width}px` }}
     >
       <div className="flex items-center justify-between py-1.5 pl-3 pr-1.5">
         <span className="text-2xs uppercase tracking-wider text-faint">Resources</span>
