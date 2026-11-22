@@ -185,8 +185,10 @@ pub fn run_capped_mutation(
 
 /// Validate a cached helm path (CS-H4 H4-8). Empty cache ⇒ `None`, `is_file`
 /// not called. A hit whose file is still there is returned and kept; a hit
-/// whose file is gone is DROPPED and `None` returned, so the caller re-locates
-/// and re-checks the version. The caller holds the lock around `cache`.
+/// whose file is gone (removed, no longer a file) is DROPPED and `None`
+/// returned, so the caller re-locates and re-checks the version. A binary
+/// replaced in place at the same path is NOT detected (local-only threat, same
+/// class as PATH poisoning). The caller holds the lock around `cache`.
 pub fn cached_program(cache: &mut Option<PathBuf>, is_file: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let path = cache.as_ref()?;
     if is_file(path) {
