@@ -15,7 +15,7 @@
  * the rest queued, as xterm's `_innerWrite` does.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import type { Activity } from "../../lib/shell/activity";
 import type { DetectedIntent_Serialize as DetectedIntent } from "../../lib/bindings";
 import type { OpenTerminalArgs, TerminalEvent, TerminalPin } from "../../lib/terminal/ipc";
@@ -215,7 +215,6 @@ async function mount() {
   return sessions()[sessions().length - 1];
 }
 const acks = (s: FakeSession) => s.calls.filter((c) => c.startsWith("ack:"));
-const chips = () => screen.queryAllByRole("button", { name: /^Open in / });
 
 beforeEach(() => {
   fake.terms.length = 0;
@@ -229,19 +228,8 @@ describe("CS-H7 — chips use xterm's proposed decoration API", () => {
   it("the terminal is built with allowProposedApi so registerDecoration works", async () => {
     await mount();
     expect(terms()[0].options.allowProposedApi).toBe(true);
-  });
-
-  it("a detected kubectl command shows its chip and its output keeps flowing", async () => {
-    const s = await mount();
-    output(s, "\u001b]133;C\u0007prefix\r\n", T + 11);
-    emit(s, { type: "detected", seq: ++seq, id: 1, intent: intent() });
-    output(s, "NAME READY\r\n", T + 12);
-    act(() => terms()[0].flush());
-    expect(chips()).toHaveLength(1);
-    expect(terms()[0].queued()).toBe(0);
-    expect(acks(s)).toEqual([`ack:${T + 11}`, `ack:${T + 12}`]);
-  });
 });
+  });
 
 describe("CS-H7 — a failing chip hook never stalls the terminal", () => {
   it("a throwing decoration inside the write callback does not abort the write queue or drop the ack", async () => {

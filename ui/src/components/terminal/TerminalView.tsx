@@ -27,15 +27,15 @@
  * Banner/copy is rendered as React text only — never HTML; terminal output
  * goes only through xterm. Theme from CSS tokens (both themes); no WebGL.
  *
- * CS-30 30-3 (Zone C): detected navigation commands get a chip (a button
- * portaled into an xterm decoration on the command row; pin-gated, capped at
- * 200, never on the alternate screen) and finished `get` output gets
- * cache-gated name links (Ctrl/Cmd+click → Inspector). `focusChipToken`
- * focuses the last chip (Q23); Esc on a chip returns focus to the terminal.
- * Neither chips nor links ever write to the PTY.
+ * CS-H8 (Zone C, replaces the CS-30 chip): the typed text of a detected
+ * navigation command is a link (pin-gated, capped at 200, never on the
+ * alternate screen). Click → `onNavigate`; hover → a text-only explanation.
+ * Finished `get` output gets cache-gated name links (Ctrl/Cmd+click →
+ * Inspector). `focusChipToken` opens the newest command link's target.
+ * Links never write to the PTY.
  */
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { Terminal, type IDecoration, type ILink, type IMarker, type ITheme } from "@xterm/xterm";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { Terminal, type ILink, type IMarker, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { ALL_NAMESPACES, type Activity } from "../../lib/shell/activity";
@@ -68,16 +68,21 @@ import {
   PIN_USER_FILE_COMMANDS,
   pinBanner,
 } from "../../lib/terminal/pin";
-import { chipFor, type ChipTarget, type TerminalChip } from "../../lib/terminal/detect";
+import {
+  chipFor,
+  commandTooltip,
+  stripControlChars,
+  type ChipTarget,
+  type TerminalChip,
+} from "../../lib/terminal/detect";
 import { findLinks, LINKIFY_MAX_ROWS } from "../../lib/terminal/linkify";
-import { ChipDecoration } from "./ChipDecoration";
 import Icon from "../icons/Icon";
 
 export type TerminalViewProps = {
   activity: Activity;
   visible: boolean;
   onSession: (activityId: string, sessionId: string | null) => void;
-  /** CS-30: chip click / Enter / Space — navigation, never a PTY write. */
+  /** CS-H8: command-link click — navigation, never a PTY write. */
   onNavigate?: (target: ChipTarget) => void;
   /** CS-30: Ctrl/Cmd+click on a linked name → Inspector. `resource` is the intent token, verbatim. */
   onOpenObject?: (ref: { resource: string; namespace: string | null; name: string }) => void;
@@ -85,24 +90,21 @@ export type TerminalViewProps = {
   knownNames?: ReadonlySet<string>;
   /** CS-30: the window's namespace for an unspecified `-n` (see tasks.md Q21). */
   pinnedNamespace?: string | null;
-  /** CS-30 Q23: bump to focus the last chip (no-op when there is none). */
+  /** CS-H8 D4: bump to open the newest command link's target (no-op when there is none). */
   focusChipToken?: number;
 };
 
-/** CS-30: at most this many live chips per terminal (design §8 S2). */
+/** CS-30: at most this many live command links per terminal (design §8 S2). */
 const CHIP_MAX = 200;
 
-/** A chip as rendered: the pure chip + its untrusted label + xterm's element. */
-type RenderChip = { chip: TerminalChip; intentLabel: string; element: HTMLElement | null };
+/** CS-H8 D1: a command span longer than this many rows gets no link. */
+const CMD_MAX_ROWS = 8;
 
-/** A live chip inside the session effect (marker + decoration ownership). */
-type LiveChip = {
-  chip: TerminalChip;
-  intentLabel: string;
-  marker: IMarker;
-  decoration: IDecoration | null;
-  element: HTMLElement | null;
-};
+/** A live command link: from the prompt end (OSC 133;B) to the command's last row. */
+type LiveLink = { chip: TerminalChip; start: IMarker; startX: number; end: IMarker };
+
+/** The hover explanation, at the pointer (viewport coordinates). */
+type CommandTip = { text: string; x: number; y: number };
 
 /** Read one `--color-*` token; `undefined` when unset (jsdom / early load). */
 function tokenValue(styles: CSSStyleDeclaration, name: string): string | undefined {
@@ -221,24 +223,11 @@ export function TerminalView({
   const chipPropsRef = useRef({ onNavigate, onOpenObject, knownNames, pinnedNamespace });
   chipPropsRef.current = { onNavigate, onOpenObject, knownNames, pinnedNamespace };
   const [state, setState] = useState<TerminalState>(INITIAL_TERMINAL_STATE);
-  /** CS-30: chips to render (portals into xterm decoration elements). */
-  const [renderChips, setRenderChips] = useState<RenderChip[]>([]);
-  const renderChipsRef = useRef<RenderChip[]>([]);
-  /** Chip button nodes by chip id — `focusChipToken` focuses the last one. */
-  const chipButtonsRef = useRef(new Map<number, HTMLButtonElement>());
+  /** CS-H8 D2: the hover explanation of a command link (`null` = hidden). */
+  const [tip, setTip] = useState<CommandTip | null>(null);
+  /** CS-H8 D4: live command links of the current session (newest last). */
+  const liveLinksRef = useRef<LiveLink[]>([]);
   const lastFocusTokenRef = useRef<number | undefined>(focusChipToken);
-  // CS-30: stable chip callbacks — ChipDecoration is memoized, so fresh
-  // closures per render would re-render every chip portal on each `detect`.
-  const handleChipNavigate = useCallback((target: ChipTarget) => {
-    chipPropsRef.current.onNavigate?.(target);
-  }, []);
-  const handleChipEscape = useCallback(() => {
-    termRef.current?.focus();
-  }, []);
-  const registerChipButton = useCallback((id: number, el: HTMLButtonElement | null) => {
-    if (el === null) chipButtonsRef.current.delete(id);
-    else chipButtonsRef.current.set(id, el);
-  }, []);
   /** Reopen bumps this token: cleanup closes the old shell, a new one opens. */
   const [reopenToken, setReopenToken] = useState(0);
   // CS-10b: an exec target in `activity.target` ⇒ a pod shell, not a local
@@ -262,8 +251,8 @@ export function TerminalView({
       theme: themeFromTokens(),
       // OSC 8 hyperlinks from untrusted output are never opened in 10a.
       linkHandler: { activate: () => undefined },
-      // CS-H7: `registerDecoration` (chips) is a proposed API in xterm 6 and
-      // throws without this. It only unlocks APIs for our own code.
+      // CS-H7: proposed APIs (e.g. `registerDecoration`) throw without this.
+      // CS-H8 uses no proposed API; kept (harmless) for the CS-H7 guard.
       allowProposedApi: true,
       ...monoFont(host),
     });
@@ -283,85 +272,120 @@ export function TerminalView({
     setState(INITIAL_TERMINAL_STATE);
     setExecExit(null);
     pendingAckRef.current = 0;
-    renderChipsRef.current = [];
-    setRenderChips([]);
+    setTip(null);
 
-    // CS-30 chip/link layer (design D4/D5/D6, §8 S1–S3). Feature-detect the
-    // xterm APIs so hosts without them (older fakes/tests) keep working.
-    const chipCapable =
-      typeof term.registerMarker === "function" &&
-      typeof term.registerDecoration === "function" &&
-      "buffer" in term;
+    // CS-H8 command links + CS-30 name links (design D1/D2, §8 S1–S3).
+    // Feature-detect the xterm APIs so hosts without them keep working.
+    const markerCapable = typeof term.registerMarker === "function" && "buffer" in term;
     const linkCapable = typeof term.registerLinkProvider === "function" && "buffer" in term;
-    const liveChips: LiveChip[] = [];
+    const liveLinks: LiveLink[] = [];
+    liveLinksRef.current = liveLinks;
     /** Detected intents by event id (for CommandFinished); bounded. */
     const detectedIntents = new Map<number, DetectedIntent>();
     /** The latest finished `get` whose output may be linkified (D6). */
     let linkIntent: DetectedIntent | null = null;
     /** Hooks for the most recent queued write (marker lands on its row). */
     let latestWriteHooks: Array<() => void> | null = null;
+    /** D1: where the last prompt ended (OSC 133;B) — the next command's start. */
+    let pendingB: { marker: IMarker; x: number } | null = null;
 
-    const syncChips = (): void => {
-      const next = liveChips.map((entry) => ({
-        chip: entry.chip,
-        intentLabel: entry.intentLabel,
-        element: entry.element,
-      }));
-      renderChipsRef.current = next;
-      setRenderChips(next);
+    // D1: record the prompt end. Never consumes the sequence (returns false).
+    // A forged B only moves where a link starts — links still need a
+    // backend-verified `detected` event (cosmetic only).
+    const oscHandle =
+      markerCapable && typeof term.parser?.registerOscHandler === "function"
+        ? term.parser.registerOscHandler(133, (data) => {
+            try {
+              if (!disposed && data.startsWith("B")) {
+                pendingB?.marker.dispose();
+                pendingB = { marker: term.registerMarker(0), x: term.buffer.active.cursorX };
+              }
+            } catch {
+              pendingB = null; // no anchor — the next command gets no link
+            }
+            return false;
+          })
+        : null;
+
+    const removeLink = (entry: LiveLink): void => {
+      const i = liveLinks.indexOf(entry);
+      if (i < 0) return;
+      liveLinks.splice(i, 1);
+      entry.start.dispose();
+      entry.end.dispose();
     };
 
-    const removeChip = (entry: LiveChip): void => {
-      const i = liveChips.indexOf(entry);
-      if (i >= 0) liveChips.splice(i, 1);
-      entry.decoration?.dispose();
-      syncChips();
-    };
-
-    /** Register a chip for a detected command — on the command's own row. */
-    const registerChip = (id: number, intent: DetectedIntent): void => {
-      if (disposed || !chipCapable) return;
+    /** Register a command link for a detected command (fail closed, D1). */
+    const registerCommandLink = (id: number, intent: DetectedIntent): void => {
+      if (disposed || !markerCapable) return;
       const chip = chipFor(intent, stateRef.current.pin, chipPropsRef.current.pinnedNamespace ?? null, id);
       if (chip === null) return; // pin not applied (D5)
       if (term.buffer.active.type !== "normal") return; // S3: never in vim/k9s/less
-      const marker = term.registerMarker(-1);
-      if (marker.line < 0) return; // above the buffer top — nothing to anchor
-      const entry: LiveChip = { chip, intentLabel: intent.label, marker, decoration: null, element: null };
-      liveChips.push(entry);
-      marker.onDispose(() => {
-        removeChip(entry);
-      });
-      if (liveChips.length > CHIP_MAX) {
-        // Oldest first (S2): disposing its marker removes chip + decoration.
-        liveChips[0].marker.dispose();
-      }
-      const decoration = term.registerDecoration({
-        marker,
-        anchor: "right",
-        width: chip.label.length + 2,
-        height: 1,
-      });
-      if (decoration === undefined) return;
-      entry.decoration = decoration;
-      decoration.onRender((el) => {
-        entry.element = el;
-        syncChips();
-      });
-      decoration.onDispose(() => {
-        entry.element = null;
-        syncChips();
-      });
-    };
-
-    // Links (D6): whole-buffer scan of the last LINKIFY_MAX_ROWS rows, gated
-    // by the live cache; dropped on resize/reflow (S5, accepted).
-    const provideLinks = (y: number, callback: (links: ILink[] | undefined) => void): void => {
-      const intent = linkIntent;
-      const known = chipPropsRef.current.knownNames;
-      if (intent === null || known === undefined || term.buffer.active.type !== "normal") {
-        callback(undefined);
+      const b = pendingB;
+      pendingB = null; // one prompt end, one command
+      if (b === null) return;
+      if (b.marker.isDisposed) return;
+      const end = term.registerMarker(-1);
+      const startRow = b.marker.line;
+      if (end.line < 0 || startRow < 0 || startRow > end.line || end.line - startRow >= CMD_MAX_ROWS) {
+        b.marker.dispose();
+        end.dispose();
         return;
       }
+      const entry: LiveLink = { chip, start: b.marker, startX: b.x, end };
+      liveLinks.push(entry);
+      b.marker.onDispose(() => {
+        removeLink(entry);
+      });
+      end.onDispose(() => {
+        removeLink(entry);
+      });
+      if (liveLinks.length > CHIP_MAX) removeLink(liveLinks[0]); // oldest first (S2)
+    };
+
+    /** D2: command links touching row `y` (1-based). */
+    const commandLinksAt = (y: number): ILink[] => {
+      const out: ILink[] = [];
+      const buffer = term.buffer.active;
+      for (const entry of liveLinks) {
+        const startRow = entry.start.line;
+        const endRow = entry.end.line;
+        if (startRow < 0 || endRow < startRow || y - 1 < startRow || y - 1 > endRow) continue;
+        const endX = buffer.getLine(endRow)?.translateToString(true).length ?? 0;
+        if (endX === 0 || (startRow === endRow && endX <= entry.startX)) continue; // empty span
+        const { chip } = entry;
+        out.push({
+          range: { start: { x: entry.startX + 1, y: startRow + 1 }, end: { x: endX, y: endRow + 1 } },
+          text: stripControlChars(chip.label),
+          decorations: { pointerCursor: true, underline: true },
+          activate: () => {
+            try {
+              setTip(null);
+              chipPropsRef.current.onNavigate?.(chip.target);
+            } catch {
+              // navigation failed — never break xterm's event loop
+            }
+          },
+          hover: (event) => {
+            try {
+              setTip({ text: commandTooltip(chip), x: event.clientX, y: event.clientY });
+            } catch {
+              setTip(null);
+            }
+          },
+          leave: () => {
+            setTip(null);
+          },
+        });
+      }
+      return out;
+    };
+
+    /** D6: cache-gated name links in finished `get` output (Ctrl/Cmd+click). */
+    const nameLinksAt = (y: number): ILink[] => {
+      const intent = linkIntent;
+      const known = chipPropsRef.current.knownNames;
+      if (intent === null || known === undefined) return [];
       const buffer = term.buffer.active;
       const start = Math.max(0, buffer.length - LINKIFY_MAX_ROWS);
       const rows: string[] = [];
@@ -383,12 +407,26 @@ export function TerminalView({
           },
         });
       }
+      return links;
+    };
+
+    // Links (D2/D6): name links dropped on resize/reflow (S5, accepted);
+    // command links follow their markers.
+    const provideLinks = (y: number, callback: (links: ILink[] | undefined) => void): void => {
+      let links: ILink[] = [];
+      try {
+        if (term.buffer.active.type === "normal") links = [...nameLinksAt(y), ...commandLinksAt(y)];
+      } catch {
+        links = []; // never throw into xterm
+      }
       callback(links.length > 0 ? links : undefined);
     };
     const linkProviderHandle = linkCapable ? term.registerLinkProvider({ provideLinks }) : null;
     const resizeHandler = term.onResize(() => {
       linkIntent = null; // reflow invalidates the scanned ranges (S5)
+      setTip(null);
     });
+    const scrollHandler = typeof term.onScroll === "function" ? term.onScroll(() => setTip(null)) : null;
 
     // Keystrokes → shell (write failures are dropped — the session may be gone).
     const dataHandler = term.onData((data) => {
@@ -455,7 +493,7 @@ export function TerminalView({
           if (oldest !== undefined) detectedIntents.delete(oldest);
         }
         const hook = () => {
-          registerChip(e.id, e.intent);
+          registerCommandLink(e.id, e.intent);
         };
         if (latestWriteHooks !== null) latestWriteHooks.push(hook);
         else runHook(hook);
@@ -532,9 +570,13 @@ export function TerminalView({
       dataHandler.dispose();
       resizeHandler.dispose();
       linkProviderHandle?.dispose();
-      // CS-30: disposing each marker removes its decoration + chip node.
-      for (const entry of [...liveChips]) entry.marker.dispose();
-      liveChips.length = 0;
+      scrollHandler?.dispose();
+      oscHandle?.dispose();
+      for (const entry of [...liveLinks]) removeLink(entry);
+      pendingB?.marker.dispose();
+      pendingB = null;
+      if (liveLinksRef.current === liveLinks) liveLinksRef.current = [];
+      setTip(null);
       const session = sessionRef.current;
       sessionRef.current = null;
       if (session !== null) void session.close().catch(() => undefined);
@@ -544,15 +586,15 @@ export function TerminalView({
     };
   }, [activity.id, activity.clusterId, activity.namespace, activity.target, reopenToken, execShell]);
 
-  // CS-30 Q23: a `focusChipToken` bump focuses the LAST chip (no-op when
-  // none). Esc on the chip itself returns focus to the terminal.
+  // CS-H8 D4: a `focusChipToken` bump opens the NEWEST command link's target
+  // (no-op when there is none). Navigation only — never a PTY write.
   useEffect(() => {
     if (focusChipToken === undefined || focusChipToken === lastFocusTokenRef.current) return;
     lastFocusTokenRef.current = focusChipToken;
-    const chips = renderChipsRef.current;
-    const last = chips[chips.length - 1];
+    const links = liveLinksRef.current;
+    const last = links[links.length - 1];
     if (last === undefined) return;
-    chipButtonsRef.current.get(last.chip.id)?.focus();
+    chipPropsRef.current.onNavigate?.(last.chip.target);
   }, [focusChipToken]);
 
   // Showing the terminal again ⇒ refit + resize (never close/dispose).
@@ -712,18 +754,15 @@ export function TerminalView({
         </details>
       )}
       <div ref={hostRef} data-testid="terminal-host" className="terminal-host" />
-      {renderChips.map((entry) =>
-        entry.element === null ? null : (
-          <ChipDecoration
-            key={entry.chip.id}
-            chip={entry.chip}
-            intentLabel={entry.intentLabel}
-            container={entry.element}
-            onNavigate={handleChipNavigate}
-            onEscape={handleChipEscape}
-            registerButton={registerChipButton}
-          />
-        ),
+      {tip !== null && (
+        <div
+          role="tooltip"
+          data-testid="terminal-command-tip"
+          className="pointer-events-none fixed z-50 max-w-md rounded border border-border bg-panel px-2 py-1 text-xs text-fg shadow"
+          style={{ left: tip.x + 12, top: tip.y + 16 }}
+        >
+          {tip.text}
+        </div>
       )}
     </section>
   );
