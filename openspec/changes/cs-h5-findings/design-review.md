@@ -1,7 +1,7 @@
 # cs-h5-findings — G1 design review
 
 VERDICT: APPROVED
-Reviewed-Commit: 4b25d57 (planner spec 1be63ad + reds e205249/4b25d57; Opus self-approval per DECISIONS #52, 2026-11-22, headless ops tick)
+Reviewed-Commit: 26eea77 (feature.md Opus-written; planner spec 1be63ad + reds e205249/4b25d57; Opus self-approval per DECISIONS #52, 2026-11-22, headless ops tick)
 Security-Design-Review: not required at G1 (no Zone A file; all touched files are Zone B and get `security-reviewer` at G2 on the whole-change diff)
 
 Opus spot-checked the anchors on `ai/cc/cs-h5-findings`: `window.rs:132` (`release_window` Destroyed branch next to `layout::forget_window`),
