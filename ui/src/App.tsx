@@ -50,6 +50,8 @@ import ContextPicker from "./components/ContextPicker";
 import ClusterBanner from "./components/shell/ClusterBanner";
 import NewWindowButton from "./components/shell/NewWindowButton";
 import NewTerminalButton from "./components/shell/NewTerminalButton";
+import SettingsButton from "./components/shell/SettingsButton";
+import SidebarResizer, { SIDEBAR_WIDTH_DEFAULT } from "./components/shell/SidebarResizer";
 import { decideClusterSwitch } from "./lib/window/clusterSwitch";
 import { openWindow, takeWindowIntent } from "./lib/window/windowIpc";
 import {
@@ -1111,6 +1113,8 @@ export default function App() {
   /** CS-21-1 (design wiring 1): sidebar state — in-session only (Q-persist;
    *  persistence across runs = CS-07, Zone A). */
   const [navState, setNavState] = useState<NavState>(initialNavState);
+  // CS-H9 (D4): expanded sidebar width, in-session only (like `collapsed`).
+  const [sidebarWidth, setSidebarWidth] = useState<number>(SIDEBAR_WIDTH_DEFAULT);
   /** CS-21-1: kind index of the window's cluster (sidebar tree source). */
   const [navKindIndex, setNavKindIndex] = useState<KindIndex | null>(null);
 
@@ -5799,6 +5803,16 @@ export default function App() {
                 disabled={pinned === null}
                 shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newTerminal", IS_MAC) ?? ""}
               />
+              {/* CS-H9 (D1): visible entry to Settings; source `menu` (#38). */}
+              <SettingsButton
+                onClick={() =>
+                  registryRef.current?.dispatch(
+                    { id: "workbench.openSettings", args: {}, source: "menu" },
+                    whenContextOf(document.activeElement),
+                  )
+                }
+                shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.openSettings", IS_MAC) ?? ""}
+              />
             </>
           )}
           {(contexts !== null || viewError?.surface === "contexts") && (
@@ -5868,7 +5882,10 @@ export default function App() {
                     registry.dispatch({ id: "helm.releases.open", args: {}, source: "menu" }, whenContextOf(document.activeElement));
                   },
                 }}
+                width={sidebarWidth}
               />
+              {/* CS-H9 (D4): resize edge of the expanded sidebar only. */}
+              {!leftSidebarState.collapsed && <SidebarResizer width={sidebarWidth} onWidthChange={setSidebarWidth} />}
             </div>
           </div>
         )}
