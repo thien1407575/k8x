@@ -133,6 +133,7 @@ fn classify(text: &str) -> Doc {
     let Ok(mut value) = parse_manifest_text(text) else {
         return Doc::Hidden;
     };
+    // `!is_object()` is dead today (`parse_manifest_text` rejects a non-mapping); kept as defence in depth.
     if !value.is_object() || is_list_like(&value) {
         return Doc::Hidden;
     }

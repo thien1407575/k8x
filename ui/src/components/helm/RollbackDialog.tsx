@@ -15,6 +15,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { HelmExecuteResult, HelmPrepareResult, ReleaseRef } from "../../lib/api";
 import { defaultHelmApi, reasonTitle, type HelmApi } from "../../lib/helm/helm";
+import { ipcErrorCopy } from "../../lib/ipcErrorCopy";
 import { UnavailableBox } from "./ReleasesTable";
 
 export type RollbackDialogProps = {
@@ -88,7 +89,7 @@ export default function RollbackDialog({
           },
           (err: unknown) => {
             if (mountedRef.current) {
-              setPrepared({ state: "error", message: err instanceof Error ? err.message : "Helm request failed" });
+              setPrepared({ state: "error", message: ipcErrorCopy(err, "helm") });
             }
           },
         );
@@ -131,7 +132,7 @@ export default function RollbackDialog({
         else if (res.state === "busy") finish({ state: "busy", text: res.hint });
         else finish({ state: "failed", text: `${reasonTitle(res.reason)} — ${res.hint}` });
       },
-      (err: unknown) => finish({ state: "error", text: err instanceof Error ? err.message : "Helm request failed" }),
+      (err: unknown) => finish({ state: "error", text: ipcErrorCopy(err, "helm") }),
     );
   };
 

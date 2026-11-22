@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { topologyGet, type TopoKind, type TopologyResult, type TopologyRoot } from "../api";
 import type { Topology } from "../bindings";
+import { ipcErrorCopy } from "../ipcErrorCopy";
 
 export type TopologyState =
   | { state: "loading" }
@@ -29,18 +30,9 @@ export interface UseTopologyOptions {
   api?: TopologyApi;
 }
 
-/** `k8s` errors -> `reason - hint` (static tokens); everything else -> `message`; else a static text. */
+/** Static copy only (H4-13): never echoes server or error text. */
 export function topologyErrorText(err: unknown): string {
-  if (typeof err === "object" && err !== null) {
-    const e = err as { kind?: unknown; reason?: unknown; hint?: unknown; message?: unknown };
-    if (e.kind === "k8s") {
-      const reason = typeof e.reason === "string" ? e.reason : "Error";
-      const hint = typeof e.hint === "string" ? e.hint : "";
-      return hint === "" ? reason : `${reason} — ${hint}`;
-    }
-    if (typeof e.message === "string" && e.message !== "") return e.message;
-  }
-  return "Topology request failed";
+  return ipcErrorCopy(err, "topology");
 }
 
 export function useTopology({ clusterId, namespace, root, api = defaultTopologyApi }: UseTopologyOptions): {
