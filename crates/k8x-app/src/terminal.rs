@@ -4,7 +4,9 @@
 //! design.md §3.3 — wire shapes pinned by `crates/k8x-term/tests/wire_terminal.rs`.
 //!
 //! Rules (implementer): the request carries `contextName` + `namespace` +
-//! size ONLY; the program is `k8x_term::shell::default_shell()`; the user's
+//! size ONLY; the program is chosen in Rust (`terminal_shell`: the Windows
+//! shell setting via `windows_shell_from_process`, else `default_shell()`
+//! — CS-H10); the user's
 //! kubeconfig is read in Rust (`Kubeconfig::read()` in `spawn_blocking`);
 //! `KUBECONFIG` is read with `std::env::var_os` only (never `set_var`);
 //! sessions are bound to `window.label()` (other window ⇒ `notFound`);
@@ -15,6 +17,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use k8x_config::settings::WindowsShell;
 use k8x_core::K8xError;
 use k8x_kube::kubeconfig::overlay::{
     OverlayDirEnv, OverlayStore, default_kubeconfig_path, secure_overlay_base, sweep_dead_instances,
@@ -26,7 +29,7 @@ use k8x_term::session::{
     EventSink, Kubeconfig, OpenSpec, SessionEvent, SessionManager, TERMINAL_MAX_WRITE_BYTES,
     TERMINAL_SESSIONS_PER_WINDOW_CAP,
 };
-use k8x_term::shell::{PtySize, default_shell};
+use k8x_term::shell::{PtySize, ShellCommand, WindowsShellKind, default_shell, windows_shell_from_process};
 use k8x_term::wire::{TerminalEvent, TerminalHandle, TerminalOpenRequest, to_wire};
 use tauri::Manager as _;
 
@@ -49,6 +52,21 @@ struct SessionOwner {
 pub struct TerminalRuntime {
     manager: Arc<SessionManager>,
     sessions: Mutex<HashMap<String, SessionOwner>>,
+}
+
+/// The shell for a new terminal, chosen in Rust only (MUST 2): on Windows
+/// the `terminal.windowsShell` setting (CS-H10 D3), elsewhere
+/// [`default_shell`]. Resolution errors are static (no paths).
+async fn terminal_shell(state: &AppState) -> Result<ShellCommand, IpcError> {
+    if !cfg!(windows) {
+        return default_shell().map_err(IpcError::from);
+    }
+    let kind = match crate::settings::windows_shell_setting(&state.settings).await {
+        WindowsShell::Powershell => WindowsShellKind::PowerShell,
+        WindowsShell::Cmd => WindowsShellKind::Cmd,
+        WindowsShell::GitBash => WindowsShellKind::GitBash,
+    };
+    windows_shell_from_process(kind).map_err(IpcError::from)
 }
 
 /// Open a local shell pinned to `request.contextName` (+ namespace).
@@ -89,7 +107,7 @@ pub async fn terminal_open(
         context,
         namespace: request.namespace.clone(),
         size,
-        shell: default_shell().map_err(IpcError::from)?,
+        shell: terminal_shell(&state).await?,
         user_kubeconfig: std::env::var_os("KUBECONFIG"),
         default_kubeconfig: default_kubeconfig_path(),
     };

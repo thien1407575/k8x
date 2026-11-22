@@ -85,7 +85,8 @@ fn names_in(dir: &Path) -> Vec<String> {
     v
 }
 
-/// Wire form of a patch that sets every key (8 after CS-26-0b).
+/// Wire form of a patch that sets every key (9 after CS-H10; superseded from
+/// 8 — openspec/changes/cs-h10-windows-shell/tasks.md "Superseded").
 fn all_some_patch_wire() -> Value {
     json!({
         "workbenchTheme": "auto",
@@ -95,7 +96,8 @@ fn all_some_patch_wire() -> Value {
         "workbenchGroupColors": { "network": "#00ff00" },
         "workbenchSideBarPinned": false,
         "workbenchPanelPinned": false,
-        "workbenchAuxBarPinned": false
+        "workbenchAuxBarPinned": false,
+        "terminalWindowsShell": "gitBash"
     })
 }
 
@@ -164,7 +166,8 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
                 "workbenchGroupColors": {},
                 "workbenchSideBarPinned": true,
                 "workbenchPanelPinned": true,
-                "workbenchAuxBarPinned": true
+                "workbenchAuxBarPinned": true,
+                "terminalWindowsShell": "powershell"
             },
             "modified": ["confirm.typedDelete"],
             "warnings": [
@@ -185,7 +188,8 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
             "workbench.groupColors",
             "workbench.sideBar.pinned",
             "workbench.panel.pinned",
-            "workbench.auxBar.pinned"
+            "workbench.auxBar.pinned",
+            "terminal.windowsShell"
         ]
     );
     assert_eq!(SettingKey::parse("table.density"), Some(SettingKey::TableDensity));
@@ -380,7 +384,7 @@ fn unknown_and_nested_keys_are_ignored_with_a_warning() {
 #[test]
 fn invalid_values_fall_back_to_defaults_with_a_warning() {
     let snap = parse_settings(
-        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7, "workbench.sideBar.pinned": "yes", "workbench.panel.pinned": 1, "workbench.auxBar.pinned": "false" }"#,
+        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7, "workbench.sideBar.pinned": "yes", "workbench.panel.pinned": 1, "workbench.auxBar.pinned": "false", "terminal.windowsShell": "zsh" }"#,
     );
     assert_eq!(
         snap.values,
@@ -1565,10 +1569,12 @@ const PIN_FIELDS: [(&str, &str); 3] = [
     ("workbenchAuxBarPinned", "workbench.auxBar.pinned"),
 ];
 
-/// Exact camelCase key set of `SettingsPatch` / `Settings` after 26-0b.
-const PATCH_WIRE_KEYS: [&str; 8] = [
+/// Exact camelCase key set of `SettingsPatch` / `Settings` (CS-H10 adds
+/// `terminalWindowsShell`; superseded from 8 keys).
+const PATCH_WIRE_KEYS: [&str; 9] = [
     "confirmTypedDelete",
     "tableDensity",
+    "terminalWindowsShell",
     "windowOnClusterSwitch",
     "workbenchAuxBarPinned",
     "workbenchGroupColors",
@@ -1590,8 +1596,14 @@ fn sorted_keys(v: &Value) -> Vec<String> {
 
 #[test]
 fn cs26b_key_set_grows_to_eight_with_pins_defaulting_true() {
-    assert_eq!(SettingKey::ALL.len(), 8);
-    let tail: Vec<&str> = SettingKey::ALL.iter().skip(5).map(|k| k.as_str()).collect();
+    // Superseded by CS-H10 (9 keys; the pins stay at positions 5..8).
+    assert_eq!(SettingKey::ALL.len(), 9);
+    let tail: Vec<&str> = SettingKey::ALL
+        .iter()
+        .skip(5)
+        .take(3)
+        .map(|k| k.as_str())
+        .collect();
     assert_eq!(
         tail,
         [
@@ -1880,4 +1892,67 @@ fn cs26b_settings_and_patch_stay_copy_and_specta() {
     assert_specta::<SettingsPatch>();
     assert_specta::<SettingsSnapshot>();
     assert_specta::<SettingKey>();
+}
+
+// ---------------------------------------------------------------- CS-H10
+// openspec/changes/cs-h10-windows-shell (Zone A): `terminal.windowsShell`,
+// a closed enum `powershell | cmd | gitBash`, default `powershell`.
+
+#[test]
+fn csh10_windows_shell_key_is_last_and_defaults_to_powershell() {
+    let last = SettingKey::ALL.last().map(|k| k.as_str());
+    assert_eq!(last, Some("terminal.windowsShell"));
+    let parsed = SettingKey::parse("terminal.windowsShell").expect("key parses");
+    assert_eq!(parsed.as_str(), "terminal.windowsShell");
+    let wire = serde_json::to_value(Settings::default()).expect("test-only");
+    assert_eq!(wire["terminalWindowsShell"], json!("powershell"));
+}
+
+#[test]
+fn csh10_patch_accepts_the_three_shells_and_rejects_anything_else() {
+    for v in ["powershell", "cmd", "gitBash"] {
+        let p: SettingsPatch = serde_json::from_value(json!({ "terminalWindowsShell": v }))
+            .unwrap_or_else(|e| panic!("{v}: {e}"));
+        let keys: Vec<&str> = p.keys().iter().map(|k| k.as_str()).collect();
+        assert_eq!(keys, ["terminal.windowsShell"], "{v}");
+        assert_eq!(
+            serde_json::to_value(p).expect("test-only")["terminalWindowsShell"],
+            json!(v)
+        );
+    }
+    for bad in [
+        json!("bash"),
+        json!("PowerShell"),
+        json!("git-bash"),
+        json!("wsl"),
+        json!("C:/Windows/System32/cmd.exe"),
+        json!(""),
+        json!(1),
+        json!(true),
+        json!(["cmd"]),
+        json!({ "program": "cmd" }),
+    ] {
+        let patch = json!({ "terminalWindowsShell": bad });
+        assert!(
+            serde_json::from_value::<SettingsPatch>(patch.clone()).is_err(),
+            "{patch}"
+        );
+    }
+}
+
+#[test]
+fn csh10_file_value_round_trips_and_an_unknown_value_falls_back_with_a_warning() {
+    let s = parse_settings(r#"{ "terminal.windowsShell": "cmd" }"#);
+    let wire = serde_json::to_value(s.values).expect("test-only");
+    assert_eq!(wire["terminalWindowsShell"], json!("cmd"));
+    assert!(s.modified.iter().any(|k| k.as_str() == "terminal.windowsShell"));
+
+    let bad = parse_settings(r#"{ "terminal.windowsShell": "C:/evil/sh.exe" }"#);
+    let wire = serde_json::to_value(bad.values).expect("test-only");
+    assert_eq!(
+        wire["terminalWindowsShell"],
+        json!("powershell"),
+        "fail closed to default"
+    );
+    assert!(!bad.warnings.is_empty(), "invalid value is reported");
 }

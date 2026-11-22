@@ -9,7 +9,7 @@ import { DEFAULT_SETTINGS, defaultSnapshot, type SettingsSnapshot } from "../../
 
 const TYPED = 'Require typing "delete" to confirm deletes';
 // CS-26-0b integrity-ack: the wire shape gains 3 booleans (spread so this file type-checks before and after `just gen-types`).
-const PIN_DEFAULTS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true };
+const PIN_DEFAULTS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true, terminalWindowsShell: "powershell" as const };
 
 function setup(snapshot: SettingsSnapshot = defaultSnapshot(), error: string | null = null) {
   const onChange = vi.fn();
