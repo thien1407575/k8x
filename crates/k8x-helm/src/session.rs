@@ -465,6 +465,25 @@ impl HelmSession {
             .unwrap_or(0)
     }
 
+    /// FROZEN STUB (CS-H5 H5-1, planner): the implementer replaces the body;
+    /// the signature is pinned by `tests/helm_epoch_prune.rs`.
+    ///
+    /// Contract: the window is DESTROYED (its label is never reused). Drops its
+    /// tickets (returns how many), and frees its epoch entry so `Store.epochs`
+    /// stays bounded, WITHOUT letting a snapshot taken earlier alias the
+    /// window's later epoch (a prepare in flight must still see a change).
+    pub fn forget_window(&self, window_label: &str) -> usize {
+        let _ = window_label;
+        0
+    }
+
+    /// Number of windows holding a stored epoch entry (`close_window` adds,
+    /// `forget_window` removes). Bounded-growth observable.
+    #[must_use]
+    pub fn tracked_windows(&self) -> usize {
+        lock(&self.tickets.0).epochs.len()
+    }
+
     /// Remove ticket `confirm_id` only when its window, cluster and connection
     /// match `owner` / `conn_id`; `true` when one was removed. Never issues.
     pub fn revoke(&self, owner: &HelmOwner, conn_id: u64, confirm_id: &str) -> bool {
