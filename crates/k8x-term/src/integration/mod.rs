@@ -393,14 +393,27 @@ function __k8x_escape {
   }
   return $__k8x_sb.ToString()
 }
-# PSReadLine history handler = the preexec hook (E + C before the command).
-# Without PSReadLine the prompt marks still flow; detection degrades silently.
+# Preexec hook (E + C before the command): wrap PSConsoleHostReadLine, which
+# returns once per ACCEPTED line. Never hook history insertion: PSReadLine
+# replays the whole history file through its history handler when it loads,
+# which would emit one mark pair per old entry (CS-H6). Without PSReadLine
+# the prompt marks still flow; detection degrades silently.
+# try/catch: a throwing statement (e.g. $ErrorActionPreference='Stop' in the
+# user profile) must never skip the self-delete below.
 try {
-  Set-PSReadLineOption -AddToHistoryHandler {
-    param($__k8x_line)
-    [Console]::Write([char]27 + ']633;E;' + (__k8x_escape $__k8x_line) + ';n=' + $__k8x_nonce + [char]7)
-    [Console]::Write([char]27 + ']133;C;n=' + $__k8x_nonce + [char]7)
-    return $true
+  if (-not (Test-Path -LiteralPath 'Function:\PSConsoleHostReadLine')) {
+    Import-Module PSReadLine -ErrorAction SilentlyContinue
+  }
+  if (Test-Path -LiteralPath 'Function:\PSConsoleHostReadLine') {
+    $__k8x_orig_readline = $function:PSConsoleHostReadLine
+    function global:PSConsoleHostReadLine {
+      $__k8x_line = & $__k8x_orig_readline
+      if ($null -ne $__k8x_line -and ([string]$__k8x_line).Trim().Length -gt 0) {
+        [Console]::Write([char]27 + ']633;E;' + (__k8x_escape $__k8x_line) + ';n=' + $__k8x_nonce + [char]7)
+        [Console]::Write([char]27 + ']133;C;n=' + $__k8x_nonce + [char]7)
+      }
+      return $__k8x_line
+    }
   }
 } catch { }
 Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
