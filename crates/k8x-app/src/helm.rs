@@ -36,10 +36,13 @@ use k8x_core::K8xError;
 use k8x_core::echo::not_connected_message;
 use k8x_core::risk::Risk;
 use k8x_helm::{
-    HelmError, HelmGateError, HelmOp, HelmOwner, HelmPlan, RunLimits, build_argv, classify_failure, hint,
-    locate_helm, mask_manifest, mask_values, parse_history, parse_list, parse_version, run_capped, scrub_env,
+    HELM_KUBECONFIG_RELATIVE_HINT, HelmError, HelmGateError, HelmOp, HelmOwner, HelmPlan, RunLimits,
+    build_argv, cached_program, classify_failure, hint, locate_helm, mask_manifest, mask_values,
+    parse_history, parse_list, parse_version, pin_default_kubeconfig, run_capped, run_capped_mutation,
+    scrub_env,
 };
 use k8x_kube::client::ClusterConnection;
+use k8x_kube::kubeconfig::overlay::default_kubeconfig_path;
 use serde::{Deserialize, Serialize};
 use tauri::Manager as _;
 
@@ -530,6 +533,9 @@ pub async fn helm_mutation_prepare(
     let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     let window_label = window.label().to_owned();
+    // Snapshot BEFORE the first helm read: a reload (`close_window`) while the
+    // reads run bumps it, and the ticket issued below is then revoked (H4-3).
+    let epoch0 = state.helm.epoch(&window_label);
 
     let history_op = HelmOp::History(request.release.clone());
     let history = match read_op(&window, &state, &cluster_id, &history_op).await? {
@@ -592,6 +598,10 @@ pub async fn helm_mutation_prepare(
         }
     }
     .map_err(IpcError::from)?;
+    if state.helm.epoch(&window_label) != epoch0 {
+        state.helm.revoke(&owner, id, &plan.confirm_id);
+        return Err(invalid("window reloaded — review again"));
+    }
     tracing::debug!(
         cluster = %cluster_id,
         window = %window_label,
@@ -628,6 +638,22 @@ pub async fn helm_mutation_execute(
         cluster_id: cluster_id.clone(),
     };
     let id = conn_id(&conn);
+    // Everything that can fail without touching the cluster or spawning a
+    // process is checked BEFORE the ticket is consumed (H4-4); the failure
+    // leaves the ticket in place. The `helm version` probe stays in `run_helm`
+    // under the mutation slot.
+    let preflight_cwd = helm_cwd(&window);
+    let preflight = tauri::async_runtime::spawn_blocking(move || helm_preflight(preflight_cwd))
+        .await
+        .unwrap_or_else(|_| {
+            Err((
+                HelmUnavailableReason::Failed,
+                hint(HelmUnavailableReason::Failed).to_owned(),
+            ))
+        });
+    if let Err((reason, hint)) = preflight {
+        return Ok(HelmExecuteResult::Failed { reason, hint });
+    }
     let (command, slot) =
         match state
             .helm
@@ -653,7 +679,7 @@ pub async fn helm_mutation_execute(
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         // Never set: a mutation is not cancelled on window close (A4).
         let never = AtomicBool::new(false);
-        let result = run_helm(&args, cwd, RunLimits::mutate, &never);
+        let result = run_helm(&args, cwd, true, &never);
         // The slot is held until helm has exited.
         drop(slot);
         result
@@ -819,7 +845,7 @@ async fn read_op(
         return Ok(Err(HelmUnavailableReason::Cancelled));
     }
     let joined = tauri::async_runtime::spawn_blocking(move || {
-        let result = run_helm(&args, cwd, RunLimits::read, &flight.cancel);
+        let result = run_helm(&args, cwd, false, &flight.cancel);
         drop(flight);
         drop(slot);
         result
@@ -855,12 +881,12 @@ fn helm_program(
     cancel: &AtomicBool,
 ) -> Result<PathBuf, HelmUnavailableReason> {
     static PROGRAM: Mutex<Option<PathBuf>> = Mutex::new(None);
-    if let Some(found) = lock(&PROGRAM).as_ref() {
-        return Ok(found.clone());
+    // A cache hit is re-checked (H4-8): a removed or replaced binary drops the
+    // entry and is re-located and re-version-checked below.
+    if let Some(found) = cached_program(&mut lock(&PROGRAM), std::path::Path::is_file) {
+        return Ok(found);
     }
-    let path_var = std::env::var_os("PATH").unwrap_or_default();
-    let program =
-        locate_helm(&path_var, std::path::Path::is_file).ok_or(HelmUnavailableReason::NotInstalled)?;
+    let program = locate_program().ok_or(HelmUnavailableReason::NotInstalled)?;
     let args = build_argv(&HelmOp::Version, VALIDATION_CONTEXT).map_err(|_| HelmUnavailableReason::Failed)?;
     let raw = run_capped(&program, &args, env, &RunLimits::read(cwd.to_path_buf()), cancel)
         .map_err(map_run_error)?;
@@ -875,22 +901,63 @@ fn helm_program(
     Ok(program)
 }
 
+/// The helm binary on `PATH` (no process is spawned).
+fn locate_program() -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    locate_helm(&path_var, std::path::Path::is_file)
+}
+
+/// The helm child's cwd (created) and scrubbed env, with the default
+/// kubeconfig pinned (H4-10): helm (client-go) may resolve the home dir
+/// differently from k8x, so when no `KUBECONFIG` is set it gets the file k8x
+/// itself resolves. Spawns nothing.
+fn child_env(cwd: Option<PathBuf>) -> Result<(PathBuf, Vec<(OsString, OsString)>), HelmUnavailableReason> {
+    let cwd = cwd.ok_or(HelmUnavailableReason::Failed)?;
+    std::fs::create_dir_all(&cwd).map_err(|_| HelmUnavailableReason::Failed)?;
+    let mut env = scrub_env(std::env::vars_os());
+    pin_default_kubeconfig(&mut env, default_kubeconfig_path());
+    Ok((cwd, env))
+}
+
+/// BLOCKING, spawns nothing (H4-4): everything `run_helm` needs that can fail
+/// without touching the cluster — cwd, env, absolute `KUBECONFIG`, helm
+/// located. Run BEFORE a mutation ticket is consumed, so such a failure does
+/// not burn it. The `helm version` probe is NOT here (it stays under the slot).
+fn helm_preflight(cwd: Option<PathBuf>) -> Result<(), (HelmUnavailableReason, String)> {
+    let generic = |reason: HelmUnavailableReason| (reason, hint(reason).to_owned());
+    let (_cwd, env) = child_env(cwd).map_err(generic)?;
+    if !kubeconfig_is_absolute(&env) {
+        return Err((
+            HelmUnavailableReason::Failed,
+            HELM_KUBECONFIG_RELATIVE_HINT.to_owned(),
+        ));
+    }
+    if locate_program().is_none() {
+        return Err(generic(HelmUnavailableReason::NotInstalled));
+    }
+    Ok(())
+}
+
 /// BLOCKING: one helm run (cwd, program lookup, scrubbed env, caps).
-/// `Ok(stdout)` only on exit 0; otherwise a reason token.
+/// `Ok(stdout)` only on exit 0; otherwise a reason token. `mutation` selects
+/// the mutation limits and `run_capped_mutation` (H4-6); reads keep `run_capped`.
 fn run_helm(
     args: &[OsString],
     cwd: Option<PathBuf>,
-    limits: fn(PathBuf) -> RunLimits,
+    mutation: bool,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, HelmUnavailableReason> {
-    let cwd = cwd.ok_or(HelmUnavailableReason::Failed)?;
-    std::fs::create_dir_all(&cwd).map_err(|_| HelmUnavailableReason::Failed)?;
-    let env = scrub_env(std::env::vars_os());
+    let (cwd, env) = child_env(cwd)?;
     if !kubeconfig_is_absolute(&env) {
         return Err(HelmUnavailableReason::Failed);
     }
     let program = helm_program(&env, &cwd, cancel)?;
-    let raw = run_capped(&program, args, &env, &limits(cwd), cancel).map_err(map_run_error)?;
+    let raw = if mutation {
+        run_capped_mutation(&program, args, &env, &RunLimits::mutate(cwd), cancel)
+    } else {
+        run_capped(&program, args, &env, &RunLimits::read(cwd), cancel)
+    }
+    .map_err(map_run_error)?;
     if raw.exit_ok {
         Ok(raw.stdout)
     } else {

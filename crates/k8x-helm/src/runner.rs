@@ -3,6 +3,8 @@
 
 use std::ffi::OsString;
 use std::io::Read;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -133,11 +135,6 @@ fn kill_and_reap(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Wait (bounded) for a reader's result.
-fn collect<T>(rx: &Receiver<Result<T, HelmError>>) -> Result<T, HelmError> {
-    rx.recv_timeout(READER_GRACE).unwrap_or(Err(HelmError::Io))
-}
-
 /// Run `program args…` with EXACTLY `env` (the child environment is cleared
 /// first, then `env` is set — scrubbing is the caller's job via
 /// `scrub_env`), stdin null, `limits.cwd` as cwd, no shell.
@@ -162,6 +159,62 @@ pub fn run_capped(
     limits: &RunLimits,
     cancel: &AtomicBool,
 ) -> Result<RawOutput, HelmError> {
+    run_inner(program, args, env, limits, cancel, false)
+}
+
+/// [`run_capped`] for MUTATIONS only (CS-H4 H4-6, G1-A3): identical, except
+/// that when the child has exited and a reader was abandoned after the grace
+/// period (a grandchild still holds the pipe) the result is `Ok` with EMPTY
+/// `stdout` / `stderr_head` and `exit_ok` = the child's own status, instead of
+/// [`HelmError::Io`]. A mutation's output is never used, so a FINISHED mutation
+/// is not reported as failed; a non-zero exit stays a failure. Reads must keep
+/// [`run_capped`]: an abandoned (empty) stdout would under-report the risk
+/// summary built from `get manifest`.
+///
+/// # Errors
+/// As [`run_capped`], minus the abandoned-reader `Io`.
+pub fn run_capped_mutation(
+    program: &Path,
+    args: &[OsString],
+    env: &[(OsString, OsString)],
+    limits: &RunLimits,
+    cancel: &AtomicBool,
+) -> Result<RawOutput, HelmError> {
+    run_inner(program, args, env, limits, cancel, true)
+}
+
+/// Validate a cached helm path (CS-H4 H4-8). Empty cache ⇒ `None`, `is_file`
+/// not called. A hit whose file is still there is returned and kept; a hit
+/// whose file is gone is DROPPED and `None` returned, so the caller re-locates
+/// and re-checks the version. The caller holds the lock around `cache`.
+pub fn cached_program(cache: &mut Option<PathBuf>, is_file: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let path = cache.as_ref()?;
+    if is_file(path) {
+        return Some(path.clone());
+    }
+    *cache = None;
+    None
+}
+
+/// Wait for a reader; with `tolerate` a reader that missed the grace period
+/// yields `Ok(None)` (abandoned) instead of `Io`. A reader's own error still
+/// propagates.
+fn collect_opt<T>(rx: &Receiver<Result<T, HelmError>>, tolerate: bool) -> Result<Option<T>, HelmError> {
+    match rx.recv_timeout(READER_GRACE) {
+        Ok(result) => result.map(Some),
+        Err(_) if tolerate => Ok(None),
+        Err(_) => Err(HelmError::Io),
+    }
+}
+
+fn run_inner(
+    program: &Path,
+    args: &[OsString],
+    env: &[(OsString, OsString)],
+    limits: &RunLimits,
+    cancel: &AtomicBool,
+    tolerate_abandoned: bool,
+) -> Result<RawOutput, HelmError> {
     if cancel.load(Ordering::SeqCst) {
         return Err(HelmError::Cancelled);
     }
@@ -174,6 +227,9 @@ pub fn run_capped(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // CREATE_NO_WINDOW: no console window flashes (CS-H4 H4-7).
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
     let mut child = command.spawn().map_err(|_| HelmError::Spawn)?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         kill_and_reap(&mut child);
@@ -224,8 +280,14 @@ pub fn run_capped(
         }
     };
 
-    let stdout = collect(&out_rx)?;
-    let stderr_head = collect(&err_rx)?;
+    let stdout = collect_opt(&out_rx, tolerate_abandoned)?;
+    let stderr_head = collect_opt(&err_rx, tolerate_abandoned)?;
+    // Both readers finished ⇒ data; any abandoned one ⇒ (mutation only) no data,
+    // never a partial half.
+    let (stdout, stderr_head) = match (stdout, stderr_head) {
+        (Some(out), Some(err)) => (out, err),
+        _ => (Vec::new(), Vec::new()),
+    };
     Ok(RawOutput {
         stdout,
         stderr_head,
