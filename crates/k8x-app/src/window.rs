@@ -131,6 +131,7 @@ pub fn release_window(state: &AppState, window_label: &str, kind: CloseKind) -> 
     // Reload keeps both: the window stays registered and remains a pop-out.
     if matches!(kind, CloseKind::Destroyed) {
         crate::layout::forget_window(state, window_label);
+        crate::helm::forget_window_helm(state, window_label);
     }
     let locked = state.windows.lock().map_err(|_| LOCK_POISONED);
     let Ok(mut windows) = locked else {

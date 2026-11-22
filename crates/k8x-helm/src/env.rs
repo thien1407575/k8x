@@ -66,13 +66,17 @@ fn is_kubeconfig_name(name: &OsString) -> bool {
 ///
 /// Injects `KUBECONFIG=<default>` only when `default` is `Some` and absolute
 /// AND the env has no `KUBECONFIG` entry (name matched ASCII
-/// case-insensitively) or every such entry is empty; the empty entries are
-/// then removed. In every other case the env is left unchanged.
+/// case-insensitively) or every such entry is unset: empty, or only
+/// separators (CS-H5 H5-2: `split_paths` yields no non-empty path); those
+/// entries are then removed. In every other case the env is left unchanged.
 pub fn pin_default_kubeconfig(env: &mut Vec<(OsString, OsString)>, default: Option<PathBuf>) {
     let Some(default) = default.filter(|p| p.is_absolute()) else {
         return;
     };
-    if env.iter().any(|(k, v)| is_kubeconfig_name(k) && !v.is_empty()) {
+    if env
+        .iter()
+        .any(|(k, v)| is_kubeconfig_name(k) && std::env::split_paths(v).any(|p| !p.as_os_str().is_empty()))
+    {
         return;
     }
     env.retain(|(k, _)| !is_kubeconfig_name(k));
