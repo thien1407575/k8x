@@ -35,7 +35,7 @@ key set, the exact default values object, or the full wire shape gains that one 
 No assertion was weakened; behaviour assertions are unchanged.
 
 ## Definition of Done
-- [x] `just check` green (1869); `just ui-check` green (3092); `just guard` green
+- [x] `just check` green (1869); `just ui-check` green (3092); `just guard`: only expected findings (Zone A/B reviewed; integrity = supersedes listed above; manifest hits are pre-existing vs origin/main)
 - [x] Fable security-reviewer: PASS, 3 advisories accepted (design D5)
 - [ ] merged into `ai/cc/p1-integration`; installer rebuilt; maintainer retest: Settings → Terminal shell →
       PowerShell / cmd / Git Bash, new terminal opens the chosen shell; kubectl link works in PowerShell and Git Bash
