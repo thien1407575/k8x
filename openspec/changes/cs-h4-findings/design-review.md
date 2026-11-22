@@ -45,3 +45,4 @@ The amendments below are BINDING and override `design.md` / `tasks.md` where the
 
 R7 (chip overlap, OQ-6) and R8 (H4-11 string-coupled reasons) are PROPOSED; the cs-h4 merge is blocked until the maintainer accepts or rejects each.
 R6 withdrawn (fixed by G1-A1). Earlier R1-R5 unchanged.
+- **R7 and R8 accepted by the maintainer 2026-11-22** ("approve r7 và r8"); no residual blocks the cs-h4 merge.
