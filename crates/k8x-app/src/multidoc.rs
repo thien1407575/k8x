@@ -112,12 +112,18 @@ pub async fn manifest_docs_apply(
     request.validate().map_err(IpcError::from)?;
 
     let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    // The session keys the ticket take on the RESOLVED cluster id, not the raw
+    // one from the webview (H4-2).
+    let resolved = MultiDocApplyRequest {
+        cluster_id: cluster_id.clone(),
+        confirm_id: request.confirm_id,
+    };
     let conn = connected(&state, &cluster_id).await?;
     let discovery = discovery_for(&state, &cluster_id, &conn).await?;
     let id = conn_id(&conn);
     let outcome = state
         .multidocs
-        .apply(&conn, id, &discovery, window.label(), &request, MANIFEST_TIMEOUT)
+        .apply(&conn, id, &discovery, window.label(), &resolved, MANIFEST_TIMEOUT)
         .await
         .map_err(IpcError::from)?;
     tracing::debug!(

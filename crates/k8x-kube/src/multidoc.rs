@@ -1053,7 +1053,11 @@ impl MultiDocSession {
                     reason: DocFailReason::Unresolved,
                 },
             };
-            let default_ns = namespace.clone().unwrap_or_else(|| "default".to_owned());
+            // Empty, NOT "default": the dry-run injected the resolved namespace
+            // into every namespaced body, so a body without one is cluster-scoped.
+            // If its kind turned namespaced since, "" fails namespace validation
+            // (`Failed{unresolved}`, no request) instead of landing in `default`.
+            let default_ns = namespace.clone().unwrap_or_default();
             let header = DocHeader {
                 index,
                 start_line: 0,

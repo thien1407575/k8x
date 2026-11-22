@@ -26,12 +26,12 @@ pub use argv::{build_argv, locate_helm, parse_version};
 pub use decode::{
     HelmUnavailableReason, ReleaseSummary, RevisionRow, classify_failure, hint, parse_history, parse_list,
 };
-pub use env::scrub_env;
+pub use env::{HELM_KUBECONFIG_RELATIVE_HINT, pin_default_kubeconfig, scrub_env};
 pub use mask::{
     ImpactSummary, MaskedManifest, UNPARSED_PLACEHOLDER, VALUE_MASK, ValuesDetail, mask_manifest,
     mask_values, summarize_manifest,
 };
-pub use runner::{HelmError, RawOutput, RunLimits, run_capped};
+pub use runner::{HelmError, RawOutput, RunLimits, cached_program, run_capped, run_capped_mutation};
 pub use session::{
     HelmAction, HelmCommand, HelmGateError, HelmLimits, HelmOwner, HelmPlan, HelmReadSlots, HelmSession,
     HelmSlots, ReadSlotGuard, SlotGuard,

@@ -49,6 +49,36 @@ fn absolute_path(value: &OsString) -> Option<OsString> {
     std::env::join_paths(kept).ok()
 }
 
+/// Static hint for a relative `KUBECONFIG` entry (CS-H4 H4-5): the generic
+/// `Failed` hint does not say what to fix. Nothing is interpolated.
+pub const HELM_KUBECONFIG_RELATIVE_HINT: &str =
+    "KUBECONFIG must list absolute paths — fix the variable and retry";
+
+fn is_kubeconfig_name(name: &OsString) -> bool {
+    name.to_str()
+        .is_some_and(|n| n.eq_ignore_ascii_case("KUBECONFIG"))
+}
+
+/// Pin the default kubeconfig (CS-H4 H4-10, G1-A1). Applied AFTER
+/// [`scrub_env`]: helm (client-go) and k8x may resolve the home directory
+/// differently (`HOME` vs `USERPROFILE` on Windows), so when the env names no
+/// kubeconfig at all, give helm the file k8x itself resolved.
+///
+/// Injects `KUBECONFIG=<default>` only when `default` is `Some` and absolute
+/// AND the env has no `KUBECONFIG` entry (name matched ASCII
+/// case-insensitively) or every such entry is empty; the empty entries are
+/// then removed. In every other case the env is left unchanged.
+pub fn pin_default_kubeconfig(env: &mut Vec<(OsString, OsString)>, default: Option<PathBuf>) {
+    let Some(default) = default.filter(|p| p.is_absolute()) else {
+        return;
+    };
+    if env.iter().any(|(k, v)| is_kubeconfig_name(k) && !v.is_empty()) {
+        return;
+    }
+    env.retain(|(k, _)| !is_kubeconfig_name(k));
+    env.push((OsString::from("KUBECONFIG"), default.into_os_string()));
+}
+
 /// Start from nothing; copy ONLY the allowlist from `inherited`; then pin
 /// `HELM_NO_PLUGINS=1`.
 ///

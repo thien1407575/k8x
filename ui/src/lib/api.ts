@@ -78,6 +78,70 @@ import {
 // CS-08b-1 (separate statements on purpose: keeps the CS-17 import hunk apart).
 import type { KubeEventType, KubeEvent_Serialize, ResourceEvents_Serialize } from "./bindings";
 import { MOCK_POD_EVENTS } from "./inspect/events.fixtures";
+import type { NodeUsageList_Serialize, NodeUsageSummary_Serialize } from "./bindings";
+import type {
+  HistoryRequest,
+  PromDiscovery as PromDiscovery_,
+  PromHistory_Serialize,
+} from "./bindings";
+import type {
+  ApiResourceInfo,
+  ClusterDiscovery,
+  ResourceTablePage_Serialize,
+  TableColumn,
+  TableRow_Serialize,
+} from "./bindings";
+import {
+  MOCK_DEFAULT_COLUMNS,
+  MOCK_DISCOVERY,
+  MOCK_DISCOVERY_CLUSTERS,
+  MOCK_EXPIRED_HINT,
+  MOCK_RESOURCE_NOT_FOUND_HINT,
+} from "./discovery/fixtures";
+import { gvrKey } from "./discovery/kinds";
+// CS-21-0: demo fixtures are a SUPERSET of the CS-13a fixtures (same rows,
+// order and columns for the pinned kinds; extra kinds/rows/namespaces added).
+import { demoDiscovery, demoTable } from "./mock/demo";
+import type {
+  AffinitySummary,
+  ContainerSpecInfo_Serialize,
+  PodSpecDescribe_Serialize,
+  ProbeHandler_Serialize,
+  ProbeInfo_Serialize,
+  ProjectedSourceInfo_Serialize,
+  TolerationInfo_Serialize,
+  VolumeInfo_Serialize,
+  VolumeMountInfo_Serialize,
+  VolumeSourceInfo_Serialize,
+} from "./bindings";
+import { EMPTY_POD_SPEC, MOCK_POD_SPEC } from "./inspect/podSpec.fixtures";
+import type { ObjectView, ResourceRef as ObjectRefArg } from "./bindings";
+// `demoDiscovery`/`gvrKey` are already imported by the CS-13a block above.
+import { demoEvents } from "./mock/demo";
+import { demoObjectView } from "./mock/demoObject";
+import type { SchemaGvr } from "./schema/schemaCache";
+import type { KindSchemaWire } from "./schema/schemaEntry";
+import type {
+  BatchApply_Serialize,
+  BatchDryRun_Serialize,
+  MultiDocApplyRequest,
+  MultiDocDryRunRequest,
+  TopoKind,
+  TopologyResult,
+  TopologyRoot,
+} from "./bindings";
+import type {
+  HelmExecuteResult,
+  HelmHistoryResult,
+  HelmManifestResult,
+  HelmMutationRequest_Deserialize,
+  HelmPrepareResult_Serialize,
+  HelmReleasesResult,
+  HelmUnavailableReason,
+  HelmValuesResult,
+  ReleaseRef,
+  ValuesDetail,
+} from "./bindings";
 
 export type {
   AppInfo,
@@ -793,8 +857,6 @@ export async function podUsageList(args: PodUsageListArgs): Promise<PodUsageList
 // merge conflicts with parallel changes editing the header imports.
 // ---------------------------------------------------------------------------
 
-import type { NodeUsageList_Serialize, NodeUsageSummary_Serialize } from "./bindings";
-
 /** Table usage payload (CS-29a; Rust serializes it). */
 export type NodeUsageList = NodeUsageList_Serialize;
 export type NodeUsageSummary = NodeUsageSummary_Serialize;
@@ -864,12 +926,6 @@ export async function nodeUsageList(clusterId: string): Promise<NodeUsageList> {
 // `state.state === "unavailable"` with a static hint.
 // ---------------------------------------------------------------------------
 
-import type {
-  HistoryRequest,
-  PromDiscovery as PromDiscovery_,
-  PromHistory_Serialize,
-} from "./bindings";
-
 export type PromDiscovery = PromDiscovery_;
 export type PromHistory = PromHistory_Serialize;
 export type { HistoryRequest };
@@ -931,25 +987,6 @@ export async function podHistory(
 // Separate import block on purpose: keeps this append-only section free of
 // merge conflicts with parallel changes editing the header imports.
 // ---------------------------------------------------------------------------
-
-import type {
-  ApiResourceInfo,
-  ClusterDiscovery,
-  ResourceTablePage_Serialize,
-  TableColumn,
-  TableRow_Serialize,
-} from "./bindings";
-import {
-  MOCK_DEFAULT_COLUMNS,
-  MOCK_DISCOVERY,
-  MOCK_DISCOVERY_CLUSTERS,
-  MOCK_EXPIRED_HINT,
-  MOCK_RESOURCE_NOT_FOUND_HINT,
-} from "./discovery/fixtures";
-import { gvrKey } from "./discovery/kinds";
-// CS-21-0: demo fixtures are a SUPERSET of the CS-13a fixtures (same rows,
-// order and columns for the pinned kinds; extra kinds/rows/namespaces added).
-import { demoDiscovery, demoTable } from "./mock/demo";
 
 export type { ApiResourceInfo, ClusterDiscovery, TableColumn };
 /** One page of a server-side table as received by the UI (Rust serializes it). */
@@ -1138,20 +1175,6 @@ export async function podEvents(clusterId: string, namespace: string, pod: strin
 // CS-08b-2 — pod spec details (openspec/changes/cs-08b-2-pod-spec/design.md §UI adapter)
 // ---------------------------------------------------------------------------
 
-import type {
-  AffinitySummary,
-  ContainerSpecInfo_Serialize,
-  PodSpecDescribe_Serialize,
-  ProbeHandler_Serialize,
-  ProbeInfo_Serialize,
-  ProjectedSourceInfo_Serialize,
-  TolerationInfo_Serialize,
-  VolumeInfo_Serialize,
-  VolumeMountInfo_Serialize,
-  VolumeSourceInfo_Serialize,
-} from "./bindings";
-import { EMPTY_POD_SPEC, MOCK_POD_SPEC } from "./inspect/podSpec.fixtures";
-
 /** Pod-spec payload (CS-08b-2; Rust serializes it). Names/types only — never secret data. */
 export type PodSpecDescribe = PodSpecDescribe_Serialize;
 export type VolumeInfo = VolumeInfo_Serialize;
@@ -1202,11 +1225,6 @@ export async function describePodSpec(clusterId: string, namespace: string, pod:
 // CS-21-2c — generic object view + events (openspec/changes/cs-21-nav-inspector,
 // tasks.md "21-2c kickoff"). Frozen by `api.objectView.test.ts`.
 // ---------------------------------------------------------------------------
-
-import type { ObjectView, ResourceRef as ObjectRefArg } from "./bindings";
-// `demoDiscovery`/`gvrKey` are already imported by the CS-13a block above.
-import { demoEvents } from "./mock/demo";
-import { demoObjectView } from "./mock/demoObject";
 
 export type { ObjectView };
 
@@ -1362,9 +1380,6 @@ export async function startServicePortForward(
 // by `just gen-types`; the Rust boundary decision is `openapi::schema_gate`.
 // ---------------------------------------------------------------------------
 
-import type { SchemaGvr } from "./schema/schemaCache";
-import type { KindSchemaWire } from "./schema/schemaEntry";
-
 /**
  * Self-contained schema of the kind behind `gvr` on `clusterId` (CS-13-3).
  * Tauri: `commands.resourceSchema(clusterId, group, version, resource)` —
@@ -1395,16 +1410,6 @@ export async function resourceSchema(clusterId: string, gvr: SchemaGvr): Promise
 // binding. Mock mode never fabricates results: dry-run / apply report no
 // documents (and no confirm id), topology is the root alone.
 // ---------------------------------------------------------------------------
-
-import type {
-  BatchApply_Serialize,
-  BatchDryRun_Serialize,
-  MultiDocApplyRequest,
-  MultiDocDryRunRequest,
-  TopoKind,
-  TopologyResult,
-  TopologyRoot,
-} from "./bindings";
 
 export type BatchDryRun = BatchDryRun_Serialize;
 export type BatchApply = BatchApply_Serialize;
@@ -1486,19 +1491,6 @@ export async function topologyGet(
 // ≤ 2 per window); retry later — never queued. Mock mode never fabricates releases
 // or tickets: reads are empty, prepare is unavailable, execute fails.
 // ---------------------------------------------------------------------------
-
-import type {
-  HelmExecuteResult,
-  HelmHistoryResult,
-  HelmManifestResult,
-  HelmMutationRequest_Deserialize,
-  HelmPrepareResult_Serialize,
-  HelmReleasesResult,
-  HelmUnavailableReason,
-  HelmValuesResult,
-  ReleaseRef,
-  ValuesDetail,
-} from "./bindings";
 
 export type HelmMutationRequest = HelmMutationRequest_Deserialize;
 export type HelmPrepareResult = HelmPrepareResult_Serialize;

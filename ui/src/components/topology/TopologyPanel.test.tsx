@@ -55,7 +55,8 @@ describe("TopologyPanel - with a root", () => {
   it("error: message plus Retry that refetches", async () => {
     const api = apiOf(async () => Promise.reject({ kind: "forbidden", message: "no access to pods" }));
     render(<TopologyPanel clusterId="c1" context="x" namespace="shop" root={ROOT} api={api} onOpenNode={vi.fn()} />);
-    expect((await screen.findByTestId("topo-error")).textContent).toContain("no access to pods");
+    expect((await screen.findByTestId("topo-error")).textContent).toContain("Request failed.");
+    expect(screen.getByTestId("topo-error").textContent).not.toContain("no access to pods");
     api.get.mockImplementationOnce(async () => RESULT_FULL);
     fireEvent.click(screen.getByTestId("topo-retry"));
     await screen.findByTestId("topology-graph");

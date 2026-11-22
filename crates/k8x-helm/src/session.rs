@@ -237,6 +237,9 @@ struct Ticket {
 struct Store {
     tickets: Vec<Ticket>,
     next_id: u64,
+    /// Per-window epoch (CS-H4 H4-3), bumped by `close_window` in the SAME
+    /// critical section that drops the window's tickets. Absent = 0.
+    epochs: std::collections::HashMap<String, u64>,
 }
 
 /// The ticket store behind a mutex. Manual `Debug`: counts only (release
@@ -443,9 +446,39 @@ impl HelmSession {
     /// Drop every ticket of a window; returns how many.
     pub fn close_window(&self, window_label: &str) -> usize {
         let mut store = lock(&self.tickets.0);
+        let epoch = store.epochs.entry(window_label.to_owned()).or_insert(0);
+        *epoch = epoch.saturating_add(1);
         let before = store.tickets.len();
         store.tickets.retain(|t| t.window_label != window_label);
         before - store.tickets.len()
+    }
+
+    /// The window's epoch: 0 until its first `close_window`, then +1 per close.
+    /// A caller snapshots it before reading and compares after preparing: a
+    /// change means the window was closed or reloaded in between.
+    #[must_use]
+    pub fn epoch(&self, window_label: &str) -> u64 {
+        lock(&self.tickets.0)
+            .epochs
+            .get(window_label)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Remove ticket `confirm_id` only when its window, cluster and connection
+    /// match `owner` / `conn_id`; `true` when one was removed. Never issues.
+    pub fn revoke(&self, owner: &HelmOwner, conn_id: u64, confirm_id: &str) -> bool {
+        let mut store = lock(&self.tickets.0);
+        let Some(pos) = store.tickets.iter().position(|t| {
+            t.id == confirm_id
+                && t.window_label == owner.window_label
+                && t.cluster_id == owner.cluster_id
+                && t.conn_id == conn_id
+        }) else {
+            return false;
+        };
+        store.tickets.remove(pos);
+        true
     }
 
     /// Drop every ticket of a cluster; returns how many.

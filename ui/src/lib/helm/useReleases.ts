@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HelmUnavailableReason } from "../api";
 import type { ReleaseSummary } from "../bindings";
+import { ipcErrorCopy } from "../ipcErrorCopy";
 import { defaultHelmApi, type HelmApi } from "./helm";
 
 export type ReleasesState =
@@ -45,7 +46,7 @@ export function useReleases({ clusterId, namespace, api = defaultHelmApi }: UseR
       },
       (err: unknown) => {
         if (!alive) return;
-        setResult({ state: "error", message: err instanceof Error ? err.message : "Helm request failed" });
+        setResult({ state: "error", message: ipcErrorCopy(err, "helm") });
       },
     );
     return () => {

@@ -58,7 +58,10 @@ describe("useTopology", () => {
     const api = apiOf(async () => Promise.reject({ kind: "forbidden", message: "no access" }));
     const { result } = renderHook(() => useTopology({ clusterId: "c1", namespace: "shop", root: ROOT, api }));
     await waitFor(() => expect(result.current.result?.state).toBe("error"));
-    if (result.current.result?.state === "error") expect(result.current.result.message).toContain("no access");
+    if (result.current.result?.state === "error") {
+      expect(result.current.result.message).toBe("Request failed.");
+      expect(result.current.result.message).not.toContain("no access");
+    }
   });
 
   it("refresh refetches and shows loading again", async () => {
