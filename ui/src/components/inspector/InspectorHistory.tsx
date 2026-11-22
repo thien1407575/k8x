@@ -137,8 +137,11 @@ function InspectorHistoryInner({
   const windowRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const metricRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
+  const mountedRef = useRef(true);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       discEpoch.current++;
     };
   }, []);
@@ -218,8 +221,12 @@ function InspectorHistoryInner({
       pending = Promise.reject(new Error("copy failed"));
     }
     pending.then(
-      () => setCopyStatus("Copied"),
-      () => setCopyStatus("Copy failed"),
+      () => {
+        if (mountedRef.current) setCopyStatus("Copied");
+      },
+      () => {
+        if (mountedRef.current) setCopyStatus("Copy failed");
+      },
     );
   };
 
