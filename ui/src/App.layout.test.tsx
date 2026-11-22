@@ -190,7 +190,7 @@ describe("load on bind (B1, B14)", () => {
     const second = await screen.findByRole("region", { name: "Main group 2" });
     expect(within(second).getByRole("tab", { name: /apps\/v1\/daemonsets/ })).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Main group 1" })).getByRole("tab", { name: /apps\/v1\/statefulsets/ })).toBeTruthy();
-    expect(screen.getByRole("separator").getAttribute("aria-valuenow")).toBe("40");
+    expect(screen.getByRole("separator", { name: "Resize main groups" }).getAttribute("aria-valuenow")).toBe("40");
   });
 });
 
@@ -550,11 +550,11 @@ describe("palette commands", () => {
     await bind();
     runCommand("split right");
     await screen.findByRole("region", { name: "Main group 2" });
-    expect(screen.getByRole("separator").getAttribute("aria-orientation")).toBe("vertical");
+    expect(screen.getByRole("separator", { name: "Resize main groups" }).getAttribute("aria-orientation")).toBe("vertical");
     runCommand("split down");
-    await waitFor(() => expect(screen.getByRole("separator").getAttribute("aria-orientation")).toBe("horizontal"));
+    await waitFor(() => expect(screen.getByRole("separator", { name: "Resize main groups" }).getAttribute("aria-orientation")).toBe("horizontal"));
     runCommand("unsplit");
-    await waitFor(() => expect(screen.queryByRole("separator")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("separator", { name: "Resize main groups" })).toBeNull());
     expect(screen.queryByRole("region", { name: "Main group 2" })).toBeNull();
   });
 
