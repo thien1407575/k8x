@@ -119,9 +119,15 @@ fn limits(timeout: Duration, max_output_bytes: usize) -> RunLimits {
     }
 }
 
-type Runner = fn(&Path, &[OsString], &[(OsString, OsString)], &RunLimits, &AtomicBool) -> Result<RawOutput, HelmError>;
+type Runner =
+    fn(&Path, &[OsString], &[(OsString, OsString)], &RunLimits, &AtomicBool) -> Result<RawOutput, HelmError>;
 
-fn run_with(runner: Runner, mode: &str, lim: &RunLimits, cancel: &AtomicBool) -> Result<RawOutput, HelmError> {
+fn run_with(
+    runner: Runner,
+    mode: &str,
+    lim: &RunLimits,
+    cancel: &AtomicBool,
+) -> Result<RawOutput, HelmError> {
     runner(&exe(), &child_args(), &child_env(mode), lim, cancel)
 }
 
@@ -147,8 +153,14 @@ fn a_mutation_whose_child_exited_zero_is_succeeded_even_if_a_grandchild_holds_th
     .expect("a finished mutation must not be reported as an i/o failure");
     assert!(started.elapsed() < ORPHAN_BUDGET, "took {:?}", started.elapsed());
     assert!(out.exit_ok, "the child exited 0");
-    assert!(out.stdout.is_empty(), "an abandoned reader yields EMPTY stdout, never partial text");
-    assert!(out.stderr_head.is_empty(), "an abandoned reader yields EMPTY stderr");
+    assert!(
+        out.stdout.is_empty(),
+        "an abandoned reader yields EMPTY stdout, never partial text"
+    );
+    assert!(
+        out.stderr_head.is_empty(),
+        "an abandoned reader yields EMPTY stderr"
+    );
 }
 
 #[test]

@@ -28,11 +28,15 @@ fn os(s: &str) -> OsString {
 }
 
 fn is_kubeconfig(name: &OsString) -> bool {
-    name.to_str().is_some_and(|n| n.eq_ignore_ascii_case("KUBECONFIG"))
+    name.to_str()
+        .is_some_and(|n| n.eq_ignore_ascii_case("KUBECONFIG"))
 }
 
 fn kubeconfig_values(env: &Env) -> Vec<OsString> {
-    env.iter().filter(|(k, _)| is_kubeconfig(k)).map(|(_, v)| v.clone()).collect()
+    env.iter()
+        .filter(|(k, _)| is_kubeconfig(k))
+        .map(|(_, v)| v.clone())
+        .collect()
 }
 
 /// A realistic scrubbed env: what `scrub_env` yields for a typical parent.
@@ -63,7 +67,11 @@ fn an_absent_kubeconfig_is_injected_with_the_absolute_default() {
 #[test]
 fn an_empty_kubeconfig_value_is_replaced_by_the_default() {
     let mut env = scrubbed(&[("KUBECONFIG", "")]);
-    assert_eq!(kubeconfig_values(&env), vec![os("")], "precondition: scrub_env keeps the empty entry");
+    assert_eq!(
+        kubeconfig_values(&env),
+        vec![os("")],
+        "precondition: scrub_env keeps the empty entry"
+    );
     pin_default_kubeconfig(&mut env, Some(abs_default()));
     let values = kubeconfig_values(&env);
     assert!(!values.is_empty(), "KUBECONFIG must be present");
@@ -81,7 +89,10 @@ fn several_empty_kubeconfig_entries_count_as_empty() {
     pin_default_kubeconfig(&mut env, Some(abs_default()));
     let values = kubeconfig_values(&env);
     assert!(!values.is_empty());
-    assert!(values.iter().all(|v| *v == abs_default().into_os_string()), "{values:?}");
+    assert!(
+        values.iter().all(|v| *v == abs_default().into_os_string()),
+        "{values:?}"
+    );
 }
 
 #[test]
@@ -97,7 +108,10 @@ fn a_present_non_empty_kubeconfig_is_left_unchanged() {
 #[test]
 fn the_name_is_matched_case_insensitively() {
     let mut env = scrubbed(&[]);
-    env.push((os("kubeconfig"), std::env::temp_dir().join("lower.yaml").into_os_string()));
+    env.push((
+        os("kubeconfig"),
+        std::env::temp_dir().join("lower.yaml").into_os_string(),
+    ));
     let before = env.clone();
     pin_default_kubeconfig(&mut env, Some(abs_default()));
     assert_eq!(env, before, "a non-empty `kubeconfig` entry counts as present");
@@ -107,10 +121,16 @@ fn the_name_is_matched_case_insensitively() {
 fn one_non_empty_entry_among_empty_ones_keeps_the_env_unchanged() {
     let mut env = scrubbed(&[]);
     env.push((os("KUBECONFIG"), os("")));
-    env.push((os("Kubeconfig"), std::env::temp_dir().join("x.yaml").into_os_string()));
+    env.push((
+        os("Kubeconfig"),
+        std::env::temp_dir().join("x.yaml").into_os_string(),
+    ));
     let before = env.clone();
     pin_default_kubeconfig(&mut env, Some(abs_default()));
-    assert_eq!(env, before, "only when EVERY entry is empty is the default injected");
+    assert_eq!(
+        env, before,
+        "only when EVERY entry is empty is the default injected"
+    );
 }
 
 #[test]
@@ -150,7 +170,11 @@ fn every_other_entry_survives_an_injection() {
     for entry in &before {
         assert!(env.contains(entry), "{entry:?} was lost");
     }
-    assert_eq!(env.len(), before.len() + 1, "exactly one entry is added for an absent KUBECONFIG");
+    assert_eq!(
+        env.len(),
+        before.len() + 1,
+        "exactly one entry is added for an absent KUBECONFIG"
+    );
     assert!(
         env.iter().any(|(k, v)| *k == "HELM_NO_PLUGINS" && *v == "1"),
         "the scrub pin must survive"

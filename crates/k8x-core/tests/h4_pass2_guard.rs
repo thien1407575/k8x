@@ -32,7 +32,14 @@ fn source(krate: &str, file: &str) -> String {
 /// Top-level items (column-0 `fn` / `pub fn` / `async fn` / attribute starts a
 /// new chunk). Methods inside an `impl` stay in the preceding chunk.
 fn chunks(src: &str) -> Vec<String> {
-    const STARTS: [&str; 6] = ["fn ", "pub fn ", "async fn ", "pub async fn ", "pub(crate) fn ", "#["];
+    const STARTS: [&str; 6] = [
+        "fn ",
+        "pub fn ",
+        "async fn ",
+        "pub async fn ",
+        "pub(crate) fn ",
+        "#[",
+    ];
     let mut out: Vec<String> = Vec::new();
     for line in src.lines() {
         if STARTS.iter().any(|s| line.starts_with(s)) || out.is_empty() {
@@ -62,12 +69,18 @@ fn h4_5_the_preflight_refuses_a_relative_kubeconfig_with_the_static_hint() {
         .expect("H4-4 must add `fn helm_preflight(` (the H4-5 hint is returned from it)");
     let check = pre.find("kubeconfig_is_absolute(");
     let hint = pre.find("HELM_KUBECONFIG_RELATIVE_HINT");
-    assert!(check.is_some(), "helm_preflight must check `kubeconfig_is_absolute(`");
+    assert!(
+        check.is_some(),
+        "helm_preflight must check `kubeconfig_is_absolute(`"
+    );
     assert!(
         hint.is_some(),
         "helm_preflight must return `HELM_KUBECONFIG_RELATIVE_HINT` for a relative KUBECONFIG (static hint, no new reason)"
     );
-    assert!(check < hint, "the hint belongs to the failure branch AFTER the check");
+    assert!(
+        check < hint,
+        "the hint belongs to the failure branch AFTER the check"
+    );
 }
 
 // ---- H4-6 ---------------------------------------------------------------------
@@ -136,8 +149,14 @@ fn h4_8_helm_program_rechecks_the_cached_path() {
 #[test]
 fn h4_10_every_helm_child_env_pins_the_default_kubeconfig_after_scrubbing() {
     let src = source("k8x-app", "helm.rs");
-    let scrubbing: Vec<String> = chunks(&src).into_iter().filter(|c| c.contains("scrub_env(")).collect();
-    assert!(!scrubbing.is_empty(), "helm.rs must still build the child env with `scrub_env(`");
+    let scrubbing: Vec<String> = chunks(&src)
+        .into_iter()
+        .filter(|c| c.contains("scrub_env("))
+        .collect();
+    assert!(
+        !scrubbing.is_empty(),
+        "helm.rs must still build the child env with `scrub_env(`"
+    );
     for c in &scrubbing {
         let first = c.lines().next().unwrap_or_default();
         let scrub = c.find("scrub_env(");
@@ -146,7 +165,10 @@ fn h4_10_every_helm_child_env_pins_the_default_kubeconfig_after_scrubbing() {
             pin.is_some(),
             "`{first}` builds a helm env with scrub_env but never calls `pin_default_kubeconfig(` (G1-A1: reads AND mutations)"
         );
-        assert!(scrub < pin, "`{first}`: the pin goes AFTER `scrub_env(` (it is not part of it)");
+        assert!(
+            scrub < pin,
+            "`{first}`: the pin goes AFTER `scrub_env(` (it is not part of it)"
+        );
         if let Some(check) = c.find("kubeconfig_is_absolute(") {
             assert!(
                 pin < Some(check),
