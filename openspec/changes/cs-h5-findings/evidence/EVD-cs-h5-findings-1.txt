@@ -1,0 +1,15 @@
+EVD-cs-h5-findings-1 — slice H5-1 (epoch prune, separator-only KUBECONFIG, comments)
+
+cargo nextest run -p k8x-core -p k8x-helm --jobs 2
+  Summary: 636 tests run: 636 passed (3 leaky), 0 skipped
+  (includes helm_epoch_prune, helm_env_h5, h5_kubeconfig_vacuous: all green)
+
+just check (gen-types + fmt + clippy -D warnings + nextest --workspace + cargo-deny)
+  exit 0; cargo-deny: advisories ok, bans ok, licenses ok, sources ok
+  gen-types: `git diff ui/src/lib/bindings.ts` is empty (only a CRLF working-copy warning); no specta change.
+
+BASE_REF=6b4d827 just guard
+  zone-guard: changed=0 zoneA=0 zoneB=0
+  test-integrity: OK
+
+just it: not run in this slice (per instructions).

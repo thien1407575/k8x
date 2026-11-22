@@ -39,8 +39,8 @@ Constraints: no `unwrap`/`expect`/`panic!`/`unsafe`/new dependency; no logging o
 - Only the files listed; `zones.toml`, `docs/vi/*`, `docs/agent/*`, `.github/*`, `ui/src/lib/bindings.ts` untouched.
 
 ## Definition of Done
-- [ ] the three red test files green (see table); the listed guards still green
-- [ ] `just check` green + `cargo check -p k8x-app` + `just guard` OK
+- [x] the three red test files green (see table); the listed guards still green
+- [x] `just check` green + `cargo check -p k8x-app` + `just guard` OK
 - [ ] G2 (Zone B: `security-reviewer`), at most one fix round
 - [ ] PR from template with AI disclosure; no GUI evidence needed before the first demo (DECISIONS #32)
 
