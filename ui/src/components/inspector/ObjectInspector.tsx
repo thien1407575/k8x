@@ -90,6 +90,14 @@ export type ObjectInspectorProps = {
     onOpenNode: (node: TopoNode) => void;
   };
   onClose: () => void;
+  /** CS-34-3 type-only stubs (no behaviour yet): `inspector.rememberCollapsed`; default true. */
+  rememberSections?: boolean;
+  /** CS-34-3: `inspector.sectionShortcuts`; default false. */
+  sectionShortcuts?: boolean;
+  /** CS-34-3: `inspector.keepDeletedSnapshot`; default true (never applies to Secrets). */
+  keepDeletedSnapshot?: boolean;
+  /** CS-34-3 / 34-5b: `inspector.serviceEndpoints`; default true. */
+  serviceEndpoints?: boolean;
 };
 
 type Rec = Record<string, unknown>;
