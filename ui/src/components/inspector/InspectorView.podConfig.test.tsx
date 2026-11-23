@@ -44,11 +44,13 @@ function setup() {
 }
 
 describe("InspectorView - pod Config & env", () => {
-  it("toggle appears after the describe loads, after the Pod spec section; collapsed and lazy", async () => {
+  it("toggle appears after the describe loads, after the Events section; collapsed and lazy", async () => {
     const { loadPodConfigRefs } = setup();
     const toggle = await screen.findByTestId("pod-config-toggle");
-    const spec = await screen.findByTestId("inspector-podspec");
-    expect(spec.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // CS-34 (ui-ux §2/§3.1): Environment/Config sits third, right after Events; Pod spec is a
+    // closed diagnostic section whose body is not rendered, so Events is the stable anchor.
+    const events = await screen.findByTestId("section-events");
+    expect(events.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(loadPodConfigRefs).not.toHaveBeenCalled();
   });

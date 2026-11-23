@@ -42,7 +42,15 @@ Tasks:
 
 Allowed files: `ui/src/components/inspector/InspectorView.tsx`, `ui/src/components/inspector/InspectorEvents.tsx`, `InspectorHistory.tsx`, `InspectorUsage.tsx`, `InspectorPodSpec.tsx`, `InspectorPodConfig.tsx` (heading → `InspectorSection`, additive `embedded`/`refreshToken`), `ui/src/App.tsx` (InspectorView branch: `onClose`, width state + `InspectorResizeHandle` replacing `w-95`), new test files written at kickoff.
 
-Must stay green unchanged: every existing `InspectorView*.test.tsx`, `InspectorPodConfig.test.tsx`, `InspectorEvents.*`, `InspectorHistory*`, `InspectorPodSpec.loading.test.tsx`, `App*.test.tsx`.
+Must stay green: every existing `InspectorView*.test.tsx`, `InspectorPodConfig.test.tsx`, `InspectorEvents.*`, `InspectorHistory*`, `InspectorPodSpec.loading.test.tsx`, `App*.test.tsx` — adapted to the CS-34 design in commit `test(cs-34): adapt superseded inspector tests to CS-34 design [red]` (files: `InspectorView.test.tsx`, `InspectorView.topology.test.tsx`, `InspectorView.usage.test.tsx`, `InspectorView.podSpec.test.tsx`, `InspectorView.podConfig.test.tsx`, `App.usage.test.tsx`); otherwise unchanged.
+
+Superseded assertions (approved design wins; Opus ruling):
+- `InspectorView.test.tsx`: "Refresh reloads while keeping the previous snapshot visible…" (`disabled` while loading) -> the frame header Refresh is disabled only in the deleted state (design.md §34-1a `InspectorFrame`); it keeps one stable "Refresh" name, no mid-refresh disable.
+- `InspectorView.topology.test.tsx`: "present: button after load…", "click loads the pod as root once…", "opening a node forwards it" (header button with `aria-pressed`) -> Topology is a menu item in the overflow menu with the same test id (design.md §34-1b, ui-ux §2); the menu is opened first, `aria-pressed` is replaced by panel presence.
+- `InspectorView.usage.test.tsx`: every test that reads Usage content or its loading/error state, and "sits right after the summary and before the first container card" -> Usage is closed by default and a closed section renders no body (spec "Default open sections"), so each test opens `section-usage` first; order is summary strip, Containers, then Usage (ui-ux §2 section order rule).
+- `InspectorView.podSpec.test.tsx`: every test that reads Pod spec content or its loading/error state -> Pod spec is closed by default (spec "Default open sections"); each test opens `section-spec` first.
+- `InspectorView.podConfig.test.tsx`: "toggle appears … after the Pod spec section" -> Config/Environment sits right after Events and Pod spec is a closed section (ui-ux §3.1); the anchor is `section-events`.
+- `App.usage.test.tsx`: "Enter opens the inspector, whose Usage section loads podUsage…" -> opens the closed Usage section before asserting.
 
 Tasks:
 - [ ] 1. Header rows, summary strip, jump bar, overflow menu (Topology, Delete keep their test ids), Close + Esc.

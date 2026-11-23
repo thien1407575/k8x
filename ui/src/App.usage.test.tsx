@@ -214,6 +214,9 @@ describe("App — inspector usage (CS-17 Step B)", () => {
     await connectTo("prod-eu-west");
     fireEvent.click(within(zone("main")).getByText(POD.name));
     fireEvent.keyDown(grid(), { key: "Enter" });
+    // CS-34 (design.md "Default open sections"): Usage is closed by default; open it first.
+    const toggle = await within(zone("right")).findByTestId("section-usage-toggle");
+    if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
     const usage = await within(zone("right")).findByTestId("inspector-usage");
     await waitFor(() => expect(fake.usages).toEqual([`prod-eu-west:${POD.namespace}:${POD.name}`]));
     expect(await within(usage).findByTestId("inspector-usage-cpu-total")).toBeTruthy();
