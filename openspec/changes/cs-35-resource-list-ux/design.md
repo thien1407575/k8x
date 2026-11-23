@@ -68,3 +68,12 @@ Bulk (C): no new authority; blast radius = N single deletes each server-checked;
 - #34: lists use the window context only; no context picker.
 - Superseded tests: see `tasks.md` "Superseded".
 - vitest could not be run in the planner worktree (no `ui/node_modules`); red state of the UI tests is by construction (stubs throw). Implementers run `just ui-check`.
+
+## Spec-owner rulings (Opus, 2026-11-23, planner questions 1-5)
+
+1. Cordon/Uncordon already exist as mutation actions (`ui/src/lib/mutation/mutation.ts`, CS-22, Confirm-only). 35-8 reuses them per node; no new IPC.
+2. Typed confirmation: single-object delete keeps DECISIONS #40 unchanged (fixed word `delete`, controlled by `confirm.typedDelete`). Bulk delete above `table.confirmTypeThreshold` (default 10, can be off) types the item count; `confirm.typedDelete=false` does not lower the bulk count gate. The "cluster tagged prod" trigger CONFLICTS with #40(1) ("no special handling for prod-like contexts") and is ON HOLD until the maintainer rules; implement threshold only.
+3. Ship 35-5a (poll + stale) first; 35-5b generic watch is deferred until the poll is measured as too slow.
+4. 35-7a may regenerate `ui/src/lib/bindings.ts` with `just gen-types` (generated file) inside the Zone A slice.
+5. The implementer lists every superseded Pods/ResourceTable test by name in the PR; removing a test still needs a spec-owner ruling commit.
+6. Vitest red status was not observed (no `ui/node_modules` in the worktree); the first implementer run must show each new test failing for the stated reason before writing code.
