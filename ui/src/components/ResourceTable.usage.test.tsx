@@ -187,8 +187,9 @@ describe("ResourceTable extra columns — header sort", () => {
     expect(th("MEM (metrics-server)").getAttribute("aria-sort")).toBe("none");
     expect(th("Note").querySelector("button")).toBeNull();
     expect(th("Note").hasAttribute("aria-sort")).toBe(false);
-    // server columns get no usage sort wiring
-    expect(th("Name").querySelector("button")).toBeNull();
+    // Superseded by CS-35 (35-2): server columns now carry the shared 3-state header sort.
+    expect(th("Name").querySelector("button")).not.toBeNull();
+    expect(th("Name").getAttribute("aria-sort")).toBe("none");
     expect(order()).toEqual(SERVER_ORDER);
   });
 

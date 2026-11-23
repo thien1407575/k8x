@@ -26,6 +26,7 @@ Rules: only touch files listed for your slice; do not edit acceptance tests (red
 ## Superseded (implementer updates, comment "Superseded by CS-35")
 
 - Tests asserting `formatAge` output or `resource-row-<i>` ids in `PodsTable*.test.tsx` and `ResourceTable*.test.tsx` (35-1, 35-2).
+- `ResourceTable.usage.test.tsx` (CS-29) assertion that server-column headers have no sort button (35-2; ruled 2026-11-23 headless tick, provisional).
 - Count assertions on settings keys elsewhere if gen-types changes them (35-7a).
 
 ## Definition of Done
