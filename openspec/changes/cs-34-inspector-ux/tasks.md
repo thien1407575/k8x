@@ -86,6 +86,25 @@ Tasks:
 - [ ] 2. Service Ports as columns (name | port/proto | target | action), CS-25 forward behaviour and test ids unchanged.
 - [ ] 3. Deleted state; Secret rows removed and re-masked; collapsing Secret Data re-masks.
 
+## Red status - 34-1c
+
+Red acceptance tests (frozen; written at kickoff, run by Opus; all render `ObjectInspector` with `loadObject` + `loadEvents` and mock `lib/api` config loaders):
+- `ui/src/components/inspector/ObjectInspector.frame.test.tsx` (header, chips, summary, jump bar, single Refresh, Copy name, error state; frame ids prefix `object-inspector-`)
+- `ui/src/components/inspector/ObjectInspector.sections.test.tsx` (pinned section ids: Service `ports`, ConfigMap/Secret `data`, all kinds `events`/`metadata`/`json`)
+- `ui/src/components/inspector/ObjectInspector.servicePorts.test.tsx` (Ports columns via `role=columnheader` / `role=cell`; CS-25 wiring through the frame)
+- `ui/src/components/inspector/ObjectInspector.deleted.test.tsx` (deleted banner, inert snapshot, Secret rows dropped and re-masked)
+- `ui/src/components/inspector/ObjectInspector.secretMask.test.tsx` (collapse and header Refresh re-mask)
+
+No type stubs were added. Already green today by design (regression guards): "invalid target" in `.frame`, "non-404 after a successful load is not deleted" in `.deleted`.
+
+Needs Opus ruling (conflicts between ui-ux and the frozen tests; superseded-assertion style as in 34-1b; the reds do NOT pin these):
+- Raw JSON default: ui-ux §2/§5 says collapsed, but `ObjectInspector.body.test.tsx`, `ObjectInspector.topology.test.tsx` and `object/ObjectBody*.test.tsx` expect `object-body-json` right after load. The reds only require a `json` section that toggles; its default is open to Opus (either keep open, or adapt those frozen tests).
+- Section order: ui-ux puts Data/Ports, Events, Metadata, Raw JSON; frozen `ObjectBody.sections.test.tsx` / `ObjectBody.configData.test.tsx` pin Overview -> kind section -> JSON. The reds pin no order.
+- Delete stays in the visible "Object actions" toolbar (`ObjectInspector.test.tsx`, `App.clusterDelete.test.tsx`); moving it into the overflow menu is not pinned and `App.tsx` is not in this slice's file list.
+- Frame Close has `aria-label="Close"`; ObjectInspector's frozen label is "Close inspector": the reds use test ids only.
+- `object-inspector-name` has no frame equivalent (frame heading has no test id); the frozen test still expects it, the reds assert the frame `h2` text.
+- "Actions disabled when deleted" is only pinned for Refresh (the `actions` slot is caller-owned).
+
 ## 34-2 Inspector settings keys (Zone A — Claude Opus writes; security-reviewer on Fable 5.2)
 
 Allowed files (H10 pattern, commit 6752521):
