@@ -62,6 +62,7 @@ import {
 import { isPreviewActivity } from "../../lib/shell/shellStore";
 import { tabTitleParts } from "../../lib/shell/tabTitle";
 import Icon from "../icons/Icon";
+import { LockIcon } from "../statusbar/SafeClusterItem";
 
 export type TabStripProps = {
   zone: ZoneId;
@@ -89,6 +90,10 @@ export type TabStripProps = {
   splitActive?: boolean;
   /** Pop-out window: shows "Re-dock". */
   onRedock?: (id: string) => void;
+  /** CS-37: this window's cluster is safe ⇒ lock mark on every tab. */
+  safeCluster?: boolean;
+  /** CS-37: tab menu "Mark as safe" / "Remove safe flag"; absent ⇒ no item. */
+  onToggleSafe?: () => void;
 };
 
 /** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */
@@ -142,6 +147,8 @@ export default function TabStrip({
   onMoveToGroup,
   splitActive,
   onRedock,
+  safeCluster = false,
+  onToggleSafe,
 }: TabStripProps) {
   /** Id of the tab whose actions menu is open — at most one at a time. */
   const [menuTabId, setMenuTabId] = useState<string | null>(null);
@@ -221,6 +228,9 @@ export default function TabStrip({
     }
     if (onRedock !== undefined) {
       items.push({ label: "Re-dock", run: () => onRedock(activity.id) });
+    }
+    if (onToggleSafe !== undefined) {
+      items.push({ label: safeCluster ? "Remove safe flag" : "Mark as safe", run: onToggleSafe });
     }
     return items;
   }
@@ -371,6 +381,14 @@ export default function TabStrip({
                 <TabName name={parts.name} preview={preview} />
               </span>
               <span className="sr-only">{title}</span>
+              {safeCluster && (
+                <>
+                  <span data-testid="tab-safe-lock" className="shrink-0 text-info">
+                    <LockIcon />
+                  </span>
+                  <span className="sr-only">, safe cluster</span>
+                </>
+              )}
               {badge.contextLabel !== null && (
                 <span data-testid="tab-context" className="mono shrink-0 text-2xs text-warn">
                   {badge.contextLabel}

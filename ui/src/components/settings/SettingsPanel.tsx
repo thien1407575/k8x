@@ -57,6 +57,7 @@ import type { ClusterSwitchPolicy, WindowsShell } from "../../lib/bindings";
 import { NAV_GROUP_IDS, NAV_GROUP_LABELS, type NavGroupId } from "../../lib/nav/tree";
 import { applyGroupColors, isHexColor, withGroupColor } from "../../lib/theme/groupColors";
 import Icon from "../icons/Icon";
+import ClustersSection, { type ClustersSectionProps } from "./ClustersSection";
 import SettingRow from "./SettingRow";
 import WeakenConfirm from "./WeakenConfirm";
 
@@ -72,6 +73,8 @@ export type SettingsPanelProps = {
   error?: string | null;
   /** CS-H10: show the "Terminal shell" row (Windows only; default hidden). */
   showWindowsShell?: boolean;
+  /** CS-37 (37-3a): Settings › Clusters wiring; absent ⇒ the section is not rendered. */
+  safeClusters?: ClustersSectionProps;
 };
 
 /** CS-H10 D4: static hint under the Terminal shell select. */
@@ -222,6 +225,7 @@ export default function SettingsPanel({
   onClose,
   error,
   showWindowsShell = false,
+  safeClusters,
 }: SettingsPanelProps) {
   const { values, modified, warnings, writable } = snapshot;
   /** The ONLY local state (ui-ux §3): a typed-delete-OFF confirm is pending. */
@@ -240,10 +244,13 @@ export default function SettingsPanel({
   const readonlyId = useId();
 
   // Initial focus: first enabled control; read-only ⇒ the Close button.
+  // CS-37: opened for one cluster ⇒ ClustersSection focuses that row's switch.
+  const focusClusterRow = safeClusters?.focusContext != null;
   useEffect(() => {
+    if (focusClusterRow) return;
     if (writable) themeRef.current?.focus();
     else closeRef.current?.focus();
-  }, [writable]);
+  }, [writable, focusClusterRow]);
 
   // A broadcast that already turned typed delete off (or locked the store)
   // makes a pending confirm moot — dismiss it (ui-ux Q-U3 proposal).
@@ -518,6 +525,9 @@ export default function SettingsPanel({
                 </select>
               }
             />
+            {/* CS-37 (37-3a): Settings › Clusters, last section; only when the
+                App passes the safe cluster wiring (pure view otherwise). */}
+            {safeClusters !== undefined && <ClustersSection {...safeClusters} />}
           </div>
         </div>
       </div>

@@ -14,9 +14,11 @@ type ContextPickerProps = {
   /** Connected/selected context name, or `""` for the placeholder. */
   value: string;
   onChange: (contextName: string) => void;
+  /** CS-37: safe contexts get a " (safe)" text suffix (native options hold no icon). */
+  safeContexts?: ReadonlySet<string>;
 };
 
-export default function ContextPicker({ contexts, value, onChange }: ContextPickerProps) {
+export default function ContextPicker({ contexts, value, onChange, safeContexts }: ContextPickerProps) {
   return (
     <select
       data-testid="context-picker"
@@ -35,6 +37,7 @@ export default function ContextPicker({ contexts, value, onChange }: ContextPick
         <option key={ctx.name} value={ctx.name}>
           {ctx.name}
           {ctx.current ? " (current)" : ""}
+          {safeContexts?.has(ctx.name) === true ? " (safe)" : ""}
         </option>
       ))}
     </select>
