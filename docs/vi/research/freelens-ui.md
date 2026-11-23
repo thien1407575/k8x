@@ -263,8 +263,112 @@ Chê / cần tránh (số issue thuộc `freelensapp/freelens`):
   - **CR**: dùng printer columns làm phần "Summary", **thêm** section Spec/Status dạng cây JSON/YAML thu gọn được (FreeLens không có), Conditions chung.
 - **Avoid**: lặp thông tin giữa panel và extension (#2916), env không cập nhật theo watch (#1546).
 
+## 9. Cập nhật CS-35 — Resource list (panel chính): bố cục, hiển thị & tương tác (Sonnet researcher, 2026-11-23)
+
+Phạm vi: chỉ pattern, không dùng code/asset/brand. Đường dẫn tính từ `packages/core/src/renderer/components/` (viết tắt `C/`). **[SRC]** = đã đọc source `main` phiên này; **[MEM]** = từ kiến thức Lens/FreeLens, chưa xác nhận. Bổ sung cho §2, không lặp lại.
+
+### 9.1 Khung list (frame)
+
+| Vùng | Hành vi FreeLens | Nguồn |
+|---|---|---|
+| Cấu trúc | `ItemListLayout` = Header, Filters, Content (table), Footer tùy chọn. `showHeader` mặc định true | [SRC `C/item-object-list/list-layout.tsx`] |
+| Title | `<h5 class="title">` kiểu "Pods", bên trái header | [SRC `header.tsx`, `workloads-pods/pods.tsx`] |
+| Đếm | Không lọc: "1 item" / "N items". Có lọc: link "Filtered" + `itemsCount / allItemsCount`. Bấm link = bật/tắt panel filter (không có nút riêng) | [SRC `header.tsx`] |
+| Search | `SearchInputUrl`, placeholder theo kind. Khớp bằng `createSearchMatcher` trên `searchFilters` của từng kind. Issue #2975 "Move search fields to top left" (open) cho thấy vị trí hiện tại bị chê | [SRC `search-matcher.ts`, issues] |
+| Namespace | Dropdown multi-select, menu không đóng khi chọn (`closeMenuOnSelect=false`), mục đã chọn vẫn hiện trong list, **không chip**, **không nút clear**. Placeholder tóm tắt: "All namespaces" / "Namespace: x" / "Namespaces: a, b" | [SRC `C/namespaces/namespace-select-filter.tsx`] |
+| Chip filter | `PageFiltersList` (chip) hiện dưới header khi có filter và `showFilters` bật; lưu qua `itemListLayoutStorage` | [SRC `list-layout.tsx`] |
+| Toolbar | Không có thanh công cụ riêng. Nút xóa-nhiều chỉ xuất hiện khi có hàng được chọn (tooltip "Remove selected items (N)"). Menu ẩn/hiện cột (`ItemListLayoutVisibilityMenu`) ở header bảng | [SRC `content.tsx`] |
+| Loading | Spinner giữa vùng, không có chữ | [SRC `content.tsx`] |
+| Error | "Failed to load items" (mặc định, `failedToLoadMessage`) | [SRC `content.tsx`, `list-layout.tsx`] |
+| Empty | Có filter mà 0 kết quả: **"No items found."** + link **"Reset filters?"**. Không filter: `<NoItems />` (không chữ cụ thể đọc được) | [SRC `content.tsx`] |
+| Forbidden (403) | Không có trạng thái riêng, gộp vào "Failed to load items" (issue #2677: user thiếu quyền list CRD thì sidebar CR trống) | [SRC] suy ra |
+
+Nhận xét: copy empty/lỗi nghèo (không phân biệt "chưa có resource", "bị cấm", "mất kết nối"); đây là chỗ k8x nên làm tốt hơn.
+
+### 9.2 Cột theo kind
+
+Mọi list `isConfigurable` + `tableId` (vd `workloads_pods`): user ẩn/hiện cột qua menu, lưu `userPreferencesState.hiddenTableColumns` theo `tableId` [SRC `list-layout.tsx`]. Sort bắt buộc có `tableId`, trạng thái sort lưu theo `tableId` và đồng bộ URL (`sortBy`, `orderBy`) [SRC `C/table/table.tsx`]. Click header: lần đầu tăng dần, bấm lại cột đang sort thì đảo chiều (không có trạng thái "bỏ sort"). Hàng 33px (line 17 + padding 8x2). Age sort bằng `-creationTimestamp` (mới nhất trước khi tăng dần).
+
+| Kind | Cột (thứ tự) | Ẩn mặc định | Ghi chú sort/hiển thị |
+|---|---|---|---|
+| Pods | Name, Warning(icon), Namespace, Containers, Ports, CPU, Memory, Restarts, Controlled By, IP, Node, QoS, Age, Status, Logs(icon); thứ tự theo `COLUMN_PRIORITY` (Name 120 ... Status 5, Logs 0) | IP, Node, QoS | Containers = dãy brick/container (init + ephemeral), tooltip tên/state/reason/exit code; sort theo số container (kém hữu ích). CPU `toFixed(3)`, "N/A" khi thiếu metrics (sort coi như 0). Restarts = số thuần. Status = text `getStatusMessage()` + class kebab-case (màu qua CSS). Logs = icon, mở container mặc định (annotation `default-container`), multi-container chọn ở context menu |
+| Deployments | Name, Namespace, Replicas, Ready, Desired, Updated, Available, Age, Conditions | Replicas | Replicas = "avail/total" (vd 2/3); Conditions = badge list cuộn ngang, search được theo text |
+| StatefulSets/DaemonSets/ReplicaSets | [MEM] tương tự Deployments (Ready dạng x/y) | — | Chưa đọc source |
+| Jobs | Name, Namespace, Resumed, Status, Succeeded, Completions, Parallelism, Duration, Age | — | Status badge: Complete=success, Failed/FailureTarget=error, Running=info, Suspended=warning; Duration tooltip start/completion |
+| CronJobs | Name, Namespace, Schedule, Timezone, Resumed, Active, Last schedule, Age | — | Schedule "never" nếu chưa chạy, tooltip = mô tả lịch dễ đọc; Schedule/Timezone **không sort được**; Resumed = BadgeBoolean (đảo của `suspend`) |
+| Nodes | Name, CPU, Memory, Disk, Pods, Instance Type, Node Group, Capacity, Roles, Taints, Version, Kernel, Internal IP, Age, Schedulable, Conditions | Pods, Instance Type, Node Group, Capacity, Kernel | CPU/Memory/Disk = progress bar usage/capacity + vạch requests, text "usage / requests", tooltip %, "N/A" khi không có metrics. Taints = số lượng, tooltip liệt kê từng taint. Roles từ label |
+| Events | Type, Message, Namespace, Involved Object, Source, Count, Age, Last Seen | — | **Default sort Age** (mới nhất trước). Message của Warning có class `warning`. Involved Object = link "Kind: name" (`stopPropagation`). Message/Source không sort. Header có icon trợ giúp về giới hạn số event của store. Mode compact: 10 event + "(X of Y)" |
+| Secrets | Name, Namespace, Keys, Type, Age | — | Keys = tên key nối bằng ", " trong tooltip; **không có giá trị** trong list |
+| ConfigMaps/Services/Ingresses/PVC/PV/Namespaces | [MEM] Name, Namespace, (Keys / Type, ClusterIP, Ports, External IP / Hosts, Class / Status, Capacity, Storage class), Age | — | Chưa đọc source (Ingress thiếu IngressClass bị báo ở #2936) |
+| CR | Name, [Namespace], printer columns của CRD, Age | — | Xem §2 |
+
+Chung: hầu hết kind không đặt default sort tường minh (thứ tự store, thường theo tên); text bị cắt dùng `WithTooltip`; độ rộng cột kéo được qua `column-resize-storage` [SRC thư mục `C/item-object-list/column-resize-storage`]. Pods có cột **Warning**: icon `warning_amber` chỉ khi `pod.hasIssues()` và có event Warning, tooltip = message event Warning mới nhất, cần `eventStore` [SRC `pods-warning-column.injectable.tsx`]. Last Seen là duration sống (tự cập nhật) với ngày đầy đủ trong tooltip [SRC `events.tsx`].
+
+### 9.3 Tương tác
+
+| Hành vi | FreeLens | Nguồn |
+|---|---|---|
+| Click hàng | Mở drawer chi tiết (`onDetails`), hàng đang mở đánh dấu `selected`; click lần nữa toggle đóng. Không có double-click đặc biệt | [SRC `content.tsx`] |
+| Checkbox | Cột checkbox đầu (header = chọn tất cả hàng không `disabled`). Bulk action thực tế **chỉ Delete** | [SRC `content.tsx`] |
+| Xác nhận xóa nhiều | "Remove" + số lượng + tối đa 5 tên + ", and N more" + "?" | [SRC `content.tsx`] |
+| Menu hàng | Cột cuối `renderItemMenu(item, store)` (⋮), `stopPropagation`. Nội dung: Edit (khi editable), Delete / **Force Delete** / **Force Finalize** (Pod: tùy phase, grace period, deletionTimestamp, finalizers), cộng item do extension thêm. Confirm: "{Title} {Kind} {ns/name} from {cluster}?" | [SRC `C/kube-object-menu/kube-object-menu.tsx`] |
+| Action theo kind (Logs, Shell, Attach, Scale, Restart, Trigger, Cordon, Drain) | Do injectable đăng ký riêng từng kind, chưa đọc. Pods: Logs/Shell/Attach/Evict; Deployment: Scale/Restart; CronJob: Trigger; Node: Cordon/Drain/Shell | [MEM] |
+| Phân quyền | **Không kiểm RBAC** trước khi hiện Edit/Delete (chỉ theo `editable`/`removable`); lỗi hiện sau khi API từ chối | [SRC `kube-object-menu.tsx`] |
+| Phím | Không có điều hướng mũi tên/Enter/Space trong `table.tsx`, `list-layout.tsx`, `content.tsx` | [SRC] |
+| Search | Chuỗi tự do khớp `getSearchFields()` của kind: Pods = search fields + status + podIP + node + tên/port container; Deployments = + conditions; Events = message + source + tên involved object; Nodes = role, version, IP, instance type; Secrets = + tên key. Không có cú pháp `label:`/`ns:` (labels có trong search fields) | [SRC từng kind], labels [MEM] |
+| Namespace | Multi-select trong dropdown, summary bằng text; logic Ctrl/Shift nằm ở model (chưa đọc) | [SRC] |
+
+### 9.4 Live update, virtualization, stale
+
+- Cập nhật bằng watch của store: `subscribeStores` mặc định true; hàng tự thêm/xóa/đổi (`observer`); ô Warning của Pod chỉ re-render theo event store [SRC `list-layout.tsx`, `pods-warning-column`].
+- Metrics Pods là **polling riêng**: `podStore.loadKubeMetrics()` + `setTimeout(kubeMetricsRefreshSeconds*1000)`, dọn timer khi unmount [SRC `pods.tsx`].
+- Virtualization: `Table` có `VirtualList` (mặc định `virtual=false` ở Table, `true` ở `ItemListLayout`), hàng cao cố định 33px, cuộn tới `selectedItemId`; mode compact (Events trong drawer) tắt [SRC `table.tsx`, `list-layout.tsx`].
+- Chỉ báo stale/mất kết nối: **không có** trong list; chỉ spinner lần đầu và "Failed to load items" [SRC].
+- Perf được sửa dần: #3071 "Speed up the CronJobs list and namespace filtering on large clusters", #3066 "Index pods by owner, node and namespace in PodStore", #3068 (PVC -> Pods qua index) [SRC issues].
+
+### 9.5 Pain points (bổ sung cho §6)
+
+| Vấn đề | Gốc | Bài học |
+|---|---|---|
+| List chậm trên cluster lớn (CronJobs, Helm releases, namespace filter) | #3071, #2972, #2990 | Index theo owner/node/ns phía store; chỉ watch metadata khi đủ |
+| Vị trí ô search | #2975 | Đặt search cố định, nhất quán, cạnh title |
+| Cột tùy biến kiểu k9s | #2244 (open, từ §2) | Cho preset cột, lưu theo kind |
+| Menu ⋮ chỉ có Edit/Delete generic, action quan trọng nằm rải rác | #2956 (xin Delete nâng cao), [MEM] | Đưa action chính ra hàng khi hover + palette |
+| Sort Containers vô nghĩa, Schedule/Timezone không sort được | [SRC] | Chỉ bật sort cột có ý nghĩa; Status sort theo severity |
+| Không phân biệt lỗi 403 / mất kết nối / rỗng | [SRC] | Ba trạng thái riêng, copy rõ |
+
+### 9.6 Khuyến nghị cho k8x (Adopt / Adapt / Avoid)
+
+| Quyết định | Pattern | Lý do |
+|---|---|---|
+| **Adopt** | Header: title + "N items" + "Filtered x / y" có link reset | Rẻ, rõ, thấy ngay phạm vi lọc |
+| **Adopt** | Empty có filter: "No items found" + "Reset filters" | Đường thoát duy nhất khi lọc quá tay |
+| **Adopt** | Ẩn/hiện cột lưu theo kind, cột phụ ẩn mặc định (IP/Node/QoS cho Pod, Replicas, Kernel) | Bảng gọn mặc định, vẫn đủ khi cần |
+| **Adopt** | Sort 2 trạng thái lưu theo kind; Age mới nhất trước | Quen thuộc, ít bất ngờ |
+| **Adopt** | Cột Warning (icon + tooltip event Warning mới nhất) trên Pod | Thấy lỗi mà không mở từng pod |
+| **Adopt** | Search nhiều trường theo kind (status, node, IP, key name) | Khớp nhanh, không cần cú pháp |
+| **Adopt** | Events: link Involved Object, Last Seen sống + tooltip ngày đầy đủ | Nhảy nhanh từ sự cố sang resource |
+| **Adopt** | Secret list chỉ tên key + type, không giá trị | Khớp rule không lộ secret |
+| **Adapt** | Namespace multi-select: thêm chip, nút clear, đếm đã chọn | FreeLens không chip/clear nên khó biết đang lọc gì |
+| **Adapt** | Status Pod: màu + chữ + icon, sort theo severity | A11y, nhóm lỗi lên đầu |
+| **Adapt** | Containers dạng brick + tooltip, thêm đếm ready x/y và sort theo ready | Sort theo số container vô dụng |
+| **Adapt** | Node CPU/Mem bar usage + requests, "N/A" kèm lý do (thiếu metrics-server) | Hữu ích nhưng phải nói vì sao thiếu |
+| **Adapt** | Menu ⋮ tối thiểu Edit/Delete/Logs/Shell, lọc theo RBAC (SelfSubjectAccessReview), disable kèm lý do | FreeLens không kiểm quyền, bấm rồi mới lỗi |
+| **Adapt** | Bulk bar (Delete, sau này Restart/Scale), confirm liệt kê <=5 tên + "and N more", đi qua policy/approval | Bulk chỉ Delete là thiếu; mọi thao tác ghi qua policy k8x |
+| **Adapt** | Ba trạng thái: rỗng thật / 403 / mất kết nối (dữ liệu stale mờ + "last updated") | FreeLens gộp thành "Failed to load items" |
+| **Adapt** | Phím: mũi tên chọn hàng, Enter mở panel, Space tick, `/` focus search | FreeLens không có; IDE cần bàn phím |
+| **Adapt** | Virtualization hàng cao cố định + index store theo owner/node/ns | Tránh lặp lỗi perf #3066/#3071 |
+| **Avoid** | Force Finalize/Force Delete nằm cùng cấp Delete thường | Thao tác nguy hiểm cần xác nhận mạnh hơn |
+| **Avoid** | Gộp mọi lỗi thành "Failed to load items" | Không đủ thông tin để hành động |
+| **Avoid** | Cột sort vô nghĩa (Containers) / cột không sort (Schedule) | Gây nhầm |
+| **Avoid** | Search lệch vị trí giữa màn hình (#2975) | Phá trí nhớ cơ bắp |
+| **Avoid** | Logs/Shell ngầm vào "container mặc định" không báo | Multi-container phải cho chọn rõ |
+
+Giới hạn: chưa đọc `table-row`, `filters.tsx`, list ConfigMaps/Services/Ingresses/PVC/PV/Namespaces, các injectable menu Scale/Restart/Trigger/Cordon/Drain, logic Ctrl/Shift của namespace model; các mục đó gắn [MEM].
+
 ## Nguồn chính
 - https://github.com/freelensapp/freelens (README, `packages/core/src/renderer/components/...` như đã ghi từng mục)
 - https://freelensapp.github.io/docs/extensions/main/kube-object-detail-items
 - https://docs.k8slens.dev/ (thứ tự nhóm sidebar, mức MEM)
 - https://github.com/freelensapp/freelens/issues (số issue đã nêu, lấy qua GitHub search API)
+- (CS-35, §9) `C/item-object-list/{list-layout,content,header,search-matcher}.tsx`, `C/table/table.tsx`, `C/namespaces/namespace-select-filter.tsx`, `C/kube-object-menu/kube-object-menu.tsx`, `C/workloads-pods/{pods.tsx,columns/*}`, `C/workloads-deployments/deployments.tsx`, `C/workloads-jobs/jobs.tsx`, `C/workloads-cronjobs/cronjobs.tsx`, `C/nodes/route.tsx`, `C/events/events.tsx`, `C/config-secrets/secrets.tsx` (raw.githubusercontent.com); issues #2975, #3071, #3066, #3068, #2972, #2956, #2936 (GitHub issue search)
