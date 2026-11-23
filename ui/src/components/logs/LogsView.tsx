@@ -97,6 +97,7 @@ export default function LogsView({
   sessions,
   loadContainers = podContainers,
   viewportHeight = LOGS_VIEWPORT_HEIGHT,
+  containerRequest,
 }: LogsViewProps) {
   const pod = podOfTarget(activity.target) ?? "";
   const target = useMemo<LogTarget>(
@@ -130,6 +131,10 @@ export default function LogsView({
   /** Boot runs once per instance (StrictMode-safe); remounts skip it. */
   const bootRef = useRef(false);
   const prevTotalRef = useRef(0);
+  /** Latest `containerRequest` (read by boot) and the last `seq` acted on. */
+  const requestRef = useRef(containerRequest);
+  requestRef.current = containerRequest;
+  const handledSeqRef = useRef<number | null>(null);
 
   /** Load the picker data, then start the session (store-owned, survives unmount). */
   const boot = useCallback(() => {
@@ -139,8 +144,11 @@ export default function LogsView({
         setContainers(pc);
         setContainerError(null);
         setLoadingContainers(false);
+        const req = requestRef.current;
+        const listed = req !== undefined && pc.containers.some((c) => c.name === req.name);
+        if (req !== undefined) handledSeqRef.current = req.seq;
         return sessions.start(activity.id, target, {
-          container: pc.defaultContainer ?? pc.containers[0]?.name ?? "",
+          container: listed && req !== undefined ? req.name : (pc.defaultContainer ?? pc.containers[0]?.name ?? ""),
           previous: false,
           tailLines: DEFAULT_TAIL_LINES,
           sinceSeconds: null,
@@ -174,6 +182,18 @@ export default function LogsView({
     },
     [snap, containers, sessions, activity.id, target],
   );
+
+  // A new request `seq` after boot restarts the session on that container
+  // (same as picking it). While boot is in flight it consumes the request.
+  const hasSession = snap !== undefined;
+  const reqName = containerRequest?.name;
+  const reqSeq = containerRequest?.seq;
+  useEffect(() => {
+    if (reqName === undefined || reqSeq === undefined || !hasSession) return;
+    if (handledSeqRef.current === reqSeq) return;
+    handledSeqRef.current = reqSeq;
+    if (snap?.options.container !== reqName) restart({ container: reqName });
+  }, [reqName, reqSeq, hasSession]);
 
   // ---- search (compiled once per query; matched on the sanitized text) -----
   const queryResult = useMemo(
