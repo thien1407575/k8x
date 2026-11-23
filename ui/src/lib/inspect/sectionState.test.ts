@@ -61,8 +61,10 @@ describe("useSectionState", () => {
   it("remember=false uses defaults only and never writes the memory", () => {
     const memory = createSectionMemory();
     memory.set("pod", "events", true);
+    expect(memory.get("pod", "events")).toBe(true);
     const { result } = renderHook(() => useSectionState("pod", SECTIONS, { remember: false, memory }));
     expect(result.current.isOpen("events")).toBe(false);
+    expect(result.current.isOpen("containers")).toBe(true);
     act(() => result.current.setOpen("containers", false));
     expect(result.current.isOpen("containers")).toBe(false);
     expect(memory.get("pod", "containers")).toBeUndefined();

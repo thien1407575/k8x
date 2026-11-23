@@ -17,6 +17,7 @@
 - OQ-34-I1 `rememberCollapsed` storage: **in-memory for the app session** (`sectionMemory`); persisting across restarts goes through the layout store in a later change, not localStorage.
 - OQ-34-I2 Logs for a second container of a pod with an open logs tab: **focus that tab and switch container** (tabs stay per pod).
 - OQ-34-I3 Endpoints order: **by address ascending, plain string order** (e.g. 10.0.0.10 < 10.0.0.2; stable across refreshes; pinned by `tests/service_endpoints.rs`); not-ready rows are not moved to the top.
+- Timeouts (34-4a, 34-5a): the red tests require the shared `request_timeout()` error (`K8xError::K8s { reason: "timeout", .. }`).
 - OQ-34-I4 `resourceFieldRef` env: **always Unresolved** with the source line; no divisor math.
 - OQ-34-I5 Zone A placement: **34-2 stays in this change with its own G2** (no separate change), because only 34-3 depends on it.
 

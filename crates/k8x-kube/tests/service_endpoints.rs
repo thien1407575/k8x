@@ -133,7 +133,12 @@ async fn other_api_errors_are_err_without_server_text() {
 #[tokio::test]
 async fn invalid_names_make_no_request() {
     let fake = fake_api(vec![(LIST_PATH, json_reply("200 OK", &list(vec![])))]);
-    for (ns, svc) in [("Bad_NS", "web"), ("shop", "a/b"), ("shop", "web,x"), ("shop", "")] {
+    for (ns, svc) in [
+        ("Bad_NS", "web"),
+        ("shop", "a/b"),
+        ("shop", "web,x"),
+        ("shop", ""),
+    ] {
         let err = get_service_endpoints(&conn_for(fake.port), ns, svc, T)
             .await
             .expect_err("invalid");
@@ -164,14 +169,9 @@ async fn rows_are_capped_at_256() {
 #[tokio::test]
 async fn hanging_server_times_out_with_the_shared_timeout_error() {
     let fake = fake_api(vec![(LIST_PATH, Reply::Hang)]);
-    let err = get_service_endpoints(
-        &conn_for(fake.port),
-        "shop",
-        "web",
-        Duration::from_millis(300),
-    )
-    .await
-    .expect_err("timeout");
+    let err = get_service_endpoints(&conn_for(fake.port), "shop", "web", Duration::from_millis(300))
+        .await
+        .expect_err("timeout");
     assert!(
         matches!(&err, K8xError::K8s { reason, .. } if reason == "timeout"),
         "{err:?}"
