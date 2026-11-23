@@ -34,6 +34,7 @@
 
 pub mod auth;
 pub mod client;
+pub mod config_data;
 pub mod describe;
 pub mod discovery;
 pub mod drain;
@@ -58,6 +59,7 @@ pub mod prometheus;
 pub mod resources;
 pub mod rollout;
 pub mod sanitize;
+pub mod secret_reveal;
 pub mod table;
 pub mod topology;
 pub mod version;

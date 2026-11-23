@@ -1288,6 +1288,82 @@ export async function resourceObjectEvents(clusterId: string, ref: ObjectRefArg)
   return unwrap(commands.resourceObjectEvents(clusterId, ref));
 }
 
+// ---------------------------------------------------------------------------
+// CS-24 24-2 — config/secret data wrappers (OQ-24-24). Frozen by
+// `api.configData.test.ts`. Tauri: `commands.*` (IpcError rejected as-is);
+// mock mode: only `VITE_K8X_DEMO` exactly "1"/"true" serves demo fixtures —
+// Secret VALUES exist only via `secretReveal` (fake `K8X-FAKE-MARKER-*`),
+// the key list never carries values. Without the flag: `{ kind: "invalid" }`.
+// ---------------------------------------------------------------------------
+
+import type { ConfigMapData, PodConfigRefs, SecretKeys, SecretReveal } from "./bindings";
+import { demoConfigMapData, demoPodConfigRefs, demoSecretKeys, demoSecretReveal } from "./mock/demoConfigData";
+
+export type { ConfigMapData, PodConfigRefs, SecretKeys, SecretReveal };
+
+/** OQ-d ruling (21-2c precedent): no fixtures outside the web demo. */
+const CONFIG_DATA_NEEDS_DESKTOP = "Config data needs the k8x desktop app.";
+
+function requireDemoFlag(): void {
+  const demoFlag = import.meta.env.VITE_K8X_DEMO;
+  if (demoFlag !== "1" && demoFlag !== "true") {
+    throw { kind: "invalid", message: CONFIG_DATA_NEEDS_DESKTOP } satisfies IpcError;
+  }
+}
+
+/** `commands.resourceConfigmapData`; mock serves demo row data (no bytes). */
+export async function resourceConfigmapData(clusterId: string, namespace: string, name: string): Promise<ConfigMapData> {
+  if (isMockMode()) {
+    requireDemoFlag();
+    return demoConfigMapData(namespace, name);
+  }
+  return unwrap(commands.resourceConfigmapData(clusterId, namespace, name));
+}
+
+/** `commands.resourceSecretKeys`; mock key list has names + fake sizes only. */
+export async function resourceSecretKeys(clusterId: string, namespace: string, name: string): Promise<SecretKeys> {
+  if (isMockMode()) {
+    requireDemoFlag();
+    return demoSecretKeys(namespace, name);
+  }
+  return unwrap(commands.resourceSecretKeys(clusterId, namespace, name));
+}
+
+/** `commands.resourcePodConfigRefs`; mock Secret env values stay masked. */
+export async function resourcePodConfigRefs(clusterId: string, namespace: string, pod: string): Promise<PodConfigRefs> {
+  if (isMockMode()) {
+    requireDemoFlag();
+    return demoPodConfigRefs(namespace);
+  }
+  return unwrap(commands.resourcePodConfigRefs(clusterId, namespace, pod));
+}
+
+/**
+ * `commands.secretReveal`; mock mirrors the real command's target validation
+ * (design.md: group "", v1 `secrets`, namespaced — anything else `invalid`,
+ * zero fixture lookups) and turns a missing key of a known demo Secret into
+ * the same static-hint 404 as `key_not_found()` in `secret_reveal.rs`.
+ */
+export async function secretReveal(clusterId: string, target: ObjectRefArg, key: string): Promise<SecretReveal> {
+  if (isMockMode()) {
+    requireDemoFlag();
+    if (target.group !== "" || target.version !== "v1" || target.resource !== "secrets" || !target.namespace) {
+      throw { kind: "invalid", message: "secretReveal needs a namespaced v1 Secret ref." } satisfies IpcError;
+    }
+    const rv = demoSecretReveal(target, key);
+    if (rv === null) {
+      throw {
+        kind: "k8s",
+        code: 404,
+        reason: "NotFound",
+        hint: "the Secret has no such key — refresh the panel and retry",
+      } satisfies IpcError;
+    }
+    return rv;
+  }
+  return unwrap(commands.secretReveal(clusterId, target, key));
+}
+
 /**
  * CS-25-2 (contract pinned by `api.servicePortForward.test.ts`): start a
  * Service port-forward through `commands.servicePortForwardStart`. Same

@@ -69,6 +69,9 @@ import {
   type ServiceForwardController,
 } from "../../../lib/portForward/service";
 import Icon from "../../icons/Icon";
+import type { ConfigDataLoaders } from "../../../lib/configData/types";
+import ConfigMapSection from "./ConfigMapSection";
+import SecretSection from "./SecretSection";
 import ServicePortPopover, { servicePortDescription, type ServicePortChoice } from "../../portForward/ServicePortPopover";
 import ObjectEvents, { type LoadObjectEvents } from "./ObjectEvents";
 
@@ -83,6 +86,12 @@ export type ObjectBodyProps = {
   resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
   /** CS-21-2d: Controlled By click => registry `view.showResource {gvr, namespace, select}`. */
   onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
+  /** CS-24 24-2: loaders for the ConfigMap/Secret data sections; absent => none rendered. */
+  configData?: ConfigDataLoaders;
+  /** CS-24 24-2: true = stale/disconnected (re-mask at once). */
+  stale?: boolean;
+  /** CS-24 24-2: change = reload data + re-mask. */
+  refreshToken?: number;
   /** CS-25-2: Service port-forward wiring (App-owned); absent ⇒ the Service
    *  section stays read-only exactly as in 21-2d. See `lib/portForward/service.ts`. */
   serviceForward?: ServiceForwardController;
@@ -508,7 +517,7 @@ function ServiceForwardSection({
   );
 }
 
-export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource, serviceForward }: ObjectBodyProps) {
+export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource, serviceForward, configData, stale, refreshToken }: ObjectBodyProps) {
   const { group, version, resource, namespace, name } = target;
   // Value identity: a new object with the same fields is the SAME target.
   const key = JSON.stringify([clusterId, group, version, resource, namespace, name]);
@@ -737,6 +746,31 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
           <p data-testid="object-body-masked" className="border-b border-border px-3 py-2 text-xs text-muted">
             Secret values are hidden
           </p>
+        )}
+        {/* CS-24 24-2 (OQ-24-22): ConfigMap/Secret data sections — additive,
+            gated by the optional `configData` bundle, ONLY for these two
+            kinds, before the raw JSON block. The CS-21 chip sections above
+            are unchanged. Absent bundle ⇒ nothing renders, no extra calls. */}
+        {configData !== undefined && resource === "configmaps" && (
+          <ConfigMapSection
+            clusterId={clusterId}
+            target={target}
+            loadData={configData.loadConfigMapData}
+            copy={configData.copy}
+            refreshToken={refreshToken}
+            stale={stale}
+          />
+        )}
+        {configData !== undefined && resource === "secrets" && (
+          <SecretSection
+            clusterId={clusterId}
+            target={target}
+            loadKeys={configData.loadSecretKeys}
+            revealSecret={configData.revealSecret}
+            copy={configData.copy}
+            refreshToken={refreshToken}
+            stale={stale}
+          />
         )}
         <div className="px-3 py-2">
           <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">JSON</h3>

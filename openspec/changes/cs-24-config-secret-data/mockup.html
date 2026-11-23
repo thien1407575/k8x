@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cs-24 mockup — ConfigMap / Secret data (fake data only)</title>
+<style>
+  :root { color-scheme: dark; --bg:#14171c; --panel:#1b2027; --fg:#e6e9ee; --muted:#9aa4b2; --faint:#7b8696; --border:#2c343f; --accent:#4c9aff; --ok:#3fb27f; --warn:#e0a73b; --err:#ef6b6b; --chip:#242b34; --focus:#7db4ff; }
+  [data-theme="light"] { color-scheme: light; --bg:#f6f7f9; --panel:#ffffff; --fg:#1b2027; --muted:#505a68; --faint:#657080; --border:#d3d9e0; --accent:#0b5fd1; --ok:#17734f; --warn:#8a5a00; --err:#b3261e; --chip:#e8ecf1; --focus:#0b5fd1; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:13px/1.45 system-ui, sans-serif; }
+  .mono { font-family: ui-monospace, Consolas, monospace; }
+  header.bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:8px 12px; border-bottom:1px solid var(--border); background:var(--panel); }
+  header.bar h1 { font-size:13px; margin:0 12px 0 0; }
+  button, select { font:inherit; color:var(--fg); background:var(--chip); border:1px solid var(--border); border-radius:4px; padding:2px 8px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--muted); }
+  button:focus-visible, summary:focus-visible, select:focus-visible { outline:2px solid var(--focus); outline-offset:1px; }
+  button:disabled, button[aria-disabled="true"] { opacity:.55; cursor:not-allowed; }
+  button.tab[aria-selected="true"], button[aria-pressed="true"] { border-color:var(--accent); }
+  .wrap { max-width:760px; margin:12px auto; padding:0 12px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:6px; }
+  .panel > .head { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 10px; border-bottom:1px solid var(--border); }
+  h3 { margin:0; padding:4px 0; font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--faint); }
+  section { padding:8px 10px; border-bottom:1px solid var(--border); }
+  section:last-child { border-bottom:0; }
+  .row { display:grid; grid-template-columns:minmax(0,170px) minmax(0,1fr) auto; gap:8px; align-items:start; padding:4px 0; }
+  .row + .row { border-top:1px solid var(--border); }
+  .key { word-break:break-all; min-width:0; }
+  .val { min-width:0; overflow-wrap:anywhere; }
+  pre { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-family:ui-monospace, Consolas, monospace; }
+  .mask { letter-spacing:.1em; color:var(--muted); }
+  .size { font-variant-numeric:tabular-nums; color:var(--muted); }
+  .chip { display:inline-flex; gap:4px; align-items:center; padding:0 6px; border-radius:10px; background:var(--chip); border:1px solid var(--border); font-size:11px; color:var(--muted); }
+  .chip.warn { color:var(--warn); }
+  .actions { display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end; }
+  .note { color:var(--muted); padding-top:4px; }
+  .err-text { color:var(--err); }
+  svg { width:12px; height:12px; flex:none; }
+  .skel { height:10px; border-radius:3px; background:var(--chip); margin:6px 0; }
+  .dim { opacity:.6; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+  summary { cursor:pointer; padding:6px 10px; font-weight:600; }
+  .hint { color:var(--faint); font-size:11px; }
+</style>
+</head>
+<body>
+<header class="bar" role="toolbar" aria-label="Mockup controls">
+  <h1>cs-24 mockup (fake data)</h1>
+  <button class="tab" id="t-cm" aria-selected="true">ConfigMap</button>
+  <button class="tab" id="t-sec" aria-selected="false">Secret</button>
+  <button class="tab" id="t-pod" aria-selected="false">Pod detail</button>
+  <label class="hint" for="state">State</label>
+  <select id="state"></select>
+  <button id="theme" aria-pressed="false">Light theme</button>
+  <label class="hint"><input type="checkbox" id="fast"> demo timer 5 s (real: 30 s)</label>
+</header>
+<div class="wrap"><div class="panel" id="root"></div></div>
+<div class="sr" role="status" aria-live="polite" id="live"></div>
+
+<script>
+"use strict";
+// Fake data only. Everything is rendered with textContent / createElement: no innerHTML.
+const FAKE = {
+  cm: { entries: [
+    { key:"LOG_LEVEL", value:"info", truncated:false },
+    { key:"app.properties", value:"server.port=8080\nserver.name=demo\n" + "# padding line to exceed the 2 KiB fold\n".repeat(60), truncated:true }
+  ], binary:[{ key:"logo.png", byteLen:12288 }] },
+  sec: { type:"Opaque", keys:[
+    { key:"api-token", byteLen:20, value:"K8X-FAKE-MARKER-0001", kind:"text" },
+    { key:"tls.crt", byteLen:1204, value:"K8X-FAKE-MARKER-0002", kind:"text" },
+    { key:"blob.bin", byteLen:512, kind:"binary" },
+    { key:"big.txt", byteLen:70000, kind:"tooLarge" },
+    { key:"locked", byteLen:8, kind:"forbidden" },
+    { key:"gone", byteLen:8, kind:"notFound" }
+  ] }
+};
+const STATES = {
+  cm: ["populated","loading","empty","section error","forbidden","not found","stale"],
+  sec: ["populated","loading","empty","section error","forbidden","not found","reveal throttled","reveal failed","stale"],
+  pod: ["collapsed","loading","populated","empty","section error","truncated refs"]
+};
+const $ = (id) => document.getElementById(id);
+const live = (t) => { const r = $("live"); r.textContent = ""; setTimeout(() => { r.textContent = t; }, 30); };
+const ROW_ERR = { forbidden: "No permission to read Secret", notFound: "Not found", throttled: "Too many reveals — wait a minute and try again", failed: "Could not reveal this key." };
+const gen = new Map(); let epoch = 0; // per-key generation + global epoch: drop stale reveal responses
+let tab = "cm";
+const timers = new Map();   // id -> {timeout, interval}
+const revealed = new Map(); // id -> {kind, value?, left?}
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+function icon(kind) {
+  const ns = "http://www.w3.org/2000/svg"; const s = document.createElementNS(ns, "svg");
+  s.setAttribute("viewBox","0 0 12 12"); s.setAttribute("aria-hidden","true");
+  const p = document.createElementNS(ns, "path"); p.setAttribute("fill","currentColor");
+  p.setAttribute("d", kind==="err" ? "M6 1 11 11H1z" : "M6 1a5 5 0 100 10A5 5 0 006 1z"); s.appendChild(p); return s;
+}
+function chip(text, cls) { const c = el("span", "chip" + (cls ? " " + cls : "")); c.appendChild(icon("i")); c.appendChild(document.createTextNode(text)); return c; }
+function errLine(text) { const d = el("div","err-text"); d.appendChild(icon("err")); d.appendChild(document.createTextNode(" " + text)); return d; }
+function fmt(n) { return n.toLocaleString("en-US") + " bytes"; }
+function skeleton(n) { const w = el("div"); w.setAttribute("aria-busy","true"); for (let i=0;i<n;i++){ const r = el("div","skel"); r.style.width = (40 + (i*17)%50) + "%"; w.appendChild(r);} return w; }
+function maskAll() { epoch++; for (const id of Array.from(revealed.keys())) mask(id, false, true); }
+function mask(id, announce, skipRender) {
+  const t = timers.get(id); if (t) { clearTimeout(t.timeout); clearInterval(t.interval); timers.delete(id); }
+  gen.set(id, (gen.get(id) || 0) + 1);
+  revealed.delete(id); if (announce) live(id.split("/").pop() + " hidden."); if (!skipRender) render();
+}
+function startTimer(id) {
+  const total = $("fast").checked ? 5 : 30; let left = total;
+  revealed.get(id).left = left;
+  const interval = setInterval(() => { left--; const e = revealed.get(id); if (e) e.left = left; const h = document.querySelector('[data-hint="'+id+'"]'); if (h) h.textContent = "masks again in " + left + " s"; }, 1000);
+  const timeout = setTimeout(() => mask(id, true), total * 1000);
+  timers.set(id, { timeout, interval });
+}
+function doReveal(id, info) {
+  if (ROW_ERR[info.kind]) { revealed.set(id, { kind: info.kind }); render(); live(info.key + ": " + ROW_ERR[info.kind]); return; }
+  const g = gen.get(id) || 0, ep = epoch;
+  revealed.set(id, { kind: "revealing" }); render();
+  setTimeout(() => {
+    if (g !== (gen.get(id) || 0) || ep !== epoch) return; // stale response (masked / switched meanwhile): dropped
+    if (info.kind === "text") { revealed.set(id, { kind:"text", value: info.value }); startTimer(id); live(info.key + " revealed. It will be hidden in " + ($("fast").checked?5:30) + " seconds."); }
+    else { revealed.set(id, { kind: info.kind }); live(info.key + (info.kind==="binary" ? ": binary, " : ": too large, ") + fmt(info.byteLen)); }
+    render();
+  }, 400);
+}
+function copyRevealed(id, statusEl) {
+  const e = revealed.get(id); if (!e || e.kind !== "text") return;
+  const done = (ok) => { statusEl.textContent = ok ? "Copied" : "Copy failed"; live(statusEl.textContent); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(e.value).then(() => done(true), () => done(false)); else done(false);
+}
+function secretRow(scope, info) {
+  const id = scope + "/" + info.key; const st = revealed.get(id);
+  const row = el("div","row"); row.appendChild(el("div","key mono", info.key));
+  const val = el("div","val"); const act = el("div","actions");
+  const status = el("span","hint");
+  const isText = st && st.kind === "text";
+  const busy = st && st.kind === "revealing";
+  const reveal = el("button", "", isText ? "Hide" : "Reveal");
+  reveal.setAttribute("aria-label", (isText ? "Hide " : "Reveal ") + info.key);
+  reveal.setAttribute("data-fk", id + ":reveal");
+  const cp = el("button","","Copy"); cp.setAttribute("aria-label","Copy " + info.key); cp.setAttribute("data-fk", id + ":copy");
+  const cpReason = isText ? "" : (st && (st.kind==="binary"||st.kind==="tooLarge") ? "No text value to copy" : "Reveal the value first to copy it");
+  cp.setAttribute("aria-disabled", String(!isText));
+  const cph = el("span","sr", cpReason); cph.id = "cph-" + id; cp.setAttribute("aria-describedby", cph.id);
+  if (!isText) cp.title = cpReason;
+  if (!st || ROW_ERR[st.kind]) {
+    const m = el("span","mask","••••••••"); m.setAttribute("aria-hidden","true");
+    val.appendChild(m); val.appendChild(el("span","sr","hidden, " + info.byteLen + " bytes"));
+    val.appendChild(document.createTextNode("  ")); val.appendChild(el("span","size",fmt(info.byteLen)));
+    if (st) val.appendChild(errLine(ROW_ERR[st.kind]));
+    reveal.onclick = () => doReveal(id, info);
+  } else if (busy) { val.appendChild(el("span","hint","Revealing…")); reveal.setAttribute("aria-disabled","true"); reveal.onclick = (e) => e.preventDefault(); }
+  else if (isText) {
+    val.appendChild(el("pre","", st.value)); val.appendChild(el("span","size",fmt(info.byteLen) + "  "));
+    const h = el("span","hint","masks again in " + (st.left||30) + " s"); h.setAttribute("data-hint", id); val.appendChild(h);
+    reveal.onclick = () => mask(id, true);
+  } else { val.appendChild(chip(st.kind==="binary" ? "binary, " + fmt(info.byteLen) : "too large, " + fmt(info.byteLen), "warn")); reveal.onclick = () => doReveal(id, info); }
+  cp.onclick = () => { if (cp.getAttribute("aria-disabled") === "true") return; copyRevealed(id, status); };
+  act.append(reveal, cp, cph, status); row.append(val, act); return row;
+}
+function frame(titleText, bodyNodes, stale) {
+  const root = $("root"); root.replaceChildren();
+  const head = el("div","head"); head.appendChild(el("strong","", titleText));
+  const hc = el("div","actions"); const rf = el("button","","Refresh"); rf.onclick = () => { maskAll(); render(); };
+  hc.append(rf, el("button","","Copy name")); head.appendChild(hc); root.appendChild(head);
+  if (stale) { const s = el("section"); s.appendChild(chip("stale — updated 2m ago")); s.appendChild(el("div","note","Revealed values are masked immediately.")); root.appendChild(s); }
+  bodyNodes.forEach(n => root.appendChild(n));
+}
+function dataSection(label, children, dim) {
+  const s = el("section", dim ? "dim" : ""); s.setAttribute("aria-label", label);
+  s.appendChild(el("h3","", "Data")); children.forEach(c => s.appendChild(c)); return s;
+}
+function errBlock(text, retry) { const d = el("div"); d.appendChild(errLine(text)); if (retry) { const b = el("button","","Retry"); b.onclick = () => { $("state").value = "populated"; render(); }; d.appendChild(b); } return d; }
+
+function renderCm(state) {
+  const sec = (kids) => dataSection("ConfigMap data", kids, state === "stale");
+  let body;
+  if (state === "loading") body = sec([skeleton(4)]);
+  else if (state === "empty") body = sec([el("div","note","No data keys in this ConfigMap.")]);
+  else if (state === "section error") body = sec([errBlock("Could not load data. Check the connection and retry.", true)]);
+  else if (state === "forbidden") body = sec([errLine("No permission to read ConfigMap")]);
+  else if (state === "not found") body = sec([errLine("ConfigMap not found")]);
+  else {
+    const kids = [];
+    FAKE.cm.entries.forEach(e => {
+      const r = el("div","row"); const v = el("div","val");
+      const long = e.value.length > 2048; const pre = el("pre","", long ? e.value.slice(0,2048) : e.value); v.appendChild(pre);
+      if (e.truncated) v.appendChild(chip("truncated", "warn"));
+      if (long) { const x = el("button","","Expand value"); x.setAttribute("aria-expanded","false"); x.onclick = () => { const open = x.getAttribute("aria-expanded")==="false"; pre.textContent = open ? e.value : e.value.slice(0,2048); x.setAttribute("aria-expanded", String(open)); x.textContent = open ? "Collapse value" : "Expand value"; }; v.appendChild(x); }
+      const a = el("div","actions"); const c = el("button","","Copy"); c.setAttribute("aria-label","Copy " + e.key); const cs = el("span","hint");
+      c.onclick = () => { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(e.value).then(() => { cs.textContent = "Copied"; live("Copied"); }, () => { cs.textContent = "Copy failed"; live("Copy failed"); }); else { cs.textContent = "Copy failed"; live("Copy failed"); } };
+      a.append(c, cs); r.append(el("div","key mono", e.key), v, a); kids.push(r);
+    });
+    kids.push(el("h3","", "Binary data"));
+    FAKE.cm.binary.forEach(b => { const r = el("div","row"); const v = el("div","val"); v.appendChild(el("span","size",fmt(b.byteLen))); v.appendChild(document.createTextNode("  ")); v.appendChild(chip("binary — not shown")); r.append(el("div","key mono", b.key), v, el("div")); kids.push(r); });
+    body = sec(kids);
+  }
+  frame("ConfigMap  app-config  · ns demo", [body], state === "stale");
+}
+function renderSec(state) {
+  const sec = (kids) => dataSection("Secret data", kids, state === "stale");
+  let body;
+  if (state === "loading") body = sec([skeleton(4)]);
+  else if (state === "empty") body = sec([el("div","note","No data keys in this Secret.")]);
+  else if (state === "section error") body = sec([errBlock("Could not load data. Check the connection and retry.", true)]);
+  else if (state === "forbidden") body = sec([errLine("No permission to read Secret")]);
+  else if (state === "not found") body = sec([errLine("Secret not found")]);
+  else {
+    if (state === "stale") maskAll();
+    if (state === "reveal throttled") revealed.set("sec/api-token", { kind: "throttled" });
+    if (state === "reveal failed") revealed.set("sec/api-token", { kind: "failed" });
+    const kids = [chip("Type: " + FAKE.sec.type)];
+    FAKE.sec.keys.forEach(k => kids.push(secretRow("sec", k)));
+    kids.push(el("div","note","Values are hidden. Reveal one key at a time; every reveal is recorded."));
+    body = sec(kids);
+  }
+  frame("Secret  app-secrets  · ns demo", [body], state === "stale");
+}
+function podRow(label, from, valueNode) {
+  const r = el("div","row"); r.appendChild(el("div","key mono", label)); const v = el("div","val"); v.appendChild(el("div","hint", from)); if (valueNode) v.appendChild(valueNode); r.append(v, el("div")); return r;
+}
+function podSecret(name, from, info) { const w = el("div"); w.appendChild(el("div","hint", name + " <- " + from)); w.appendChild(secretRow("pod", info)); return w; }
+function refRow(title, keys, optional) {
+  const r = el("div","row"); const k = el("div","key", title); if (optional) { k.appendChild(document.createTextNode(" ")); k.appendChild(chip("optional")); }
+  const a = el("div","actions"); const b = el("button","","Open in inspector"); b.onclick = () => { maskAll(); live("Opening object in inspector (mock)"); render(); }; a.appendChild(b);
+  r.append(k, el("div","val mono", "keys: " + keys.join(", ")), a); return r;
+}
+function renderPod(state) {
+  const root = $("root"); root.replaceChildren();
+  const head = el("div","head"); head.appendChild(el("strong","","Pod  web-7d9c  · ns demo")); root.appendChild(head);
+  const spec = el("section"); spec.appendChild(el("h3","","Pod spec")); spec.appendChild(el("div","note","(unchanged CS-08b-2 section)")); root.appendChild(spec);
+  const open = state !== "collapsed";
+  const hdr = el("button","", (open ? "\u25be " : "\u25b8 ") + "Config & env");
+  hdr.setAttribute("aria-expanded", String(open)); hdr.setAttribute("aria-controls", "pod-config-body"); hdr.setAttribute("data-fk", "podhdr");
+  hdr.onclick = () => { if (open) maskAll(); $("state").value = open ? "collapsed" : "populated"; render(); };
+  const det = el("section"); det.setAttribute("aria-label", "Config & env"); det.appendChild(hdr);
+  const body = el("div"); body.id = "pod-config-body"; body.style.padding = "0 10px 8px"; if (open) det.appendChild(body);
+  if (state === "collapsed") { det.appendChild(el("div","note","Collapsed: nothing is fetched until expanded; collapsing re-masks every value.")); }
+  else {
+    const refresh = el("button","","Refresh"); refresh.onclick = () => { maskAll(); render(); }; body.appendChild(refresh);
+    if (state === "loading") body.appendChild(skeleton(5));
+    else if (state === "empty") body.appendChild(el("div","note","This pod references no ConfigMaps or Secrets."));
+    else if (state === "section error") body.appendChild(errBlock("Could not load config references.", true));
+    else {
+      body.appendChild(el("h3","","Environment · container web"));
+      body.appendChild(podRow("LOG_LEVEL","ConfigMap app-config / LOG_LEVEL", el("pre","","info")));
+      const tv = el("div"); tv.appendChild(el("pre","","server.port=8080\nserver.name=demo\u2026")); tv.appendChild(chip("truncated","warn"));
+      body.appendChild(podRow("APP_CONFIG","ConfigMap app-config / app.properties", tv));
+      body.appendChild(podSecret("DB_PASSWORD","Secret db-creds / password", { key:"DB_PASSWORD", byteLen:20, value:"K8X-FAKE-MARKER-0003", kind:"text" }));
+      body.appendChild(podSecret("BIN_KEY","Secret db-creds / bin", { key:"BIN_KEY", byteLen:64, kind:"binary" }));
+      body.appendChild(podRow("API_URL","ConfigMap missing-cm / url", errLine("Not found")));
+      body.appendChild(podRow("TOKEN","Secret locked / token", errLine("No permission to read Secret")));
+      body.appendChild(el("h3","","envFrom"));
+      body.appendChild(refRow("web · ConfigMap app-config · prefix \"APP_\"", ["LOG_LEVEL","app.properties"], true));
+      body.appendChild(refRow("web · Secret db-creds · prefix \"—\"", ["password","username"], false));
+      body.appendChild(el("h3","","Volumes"));
+      body.appendChild(refRow("cfg · ConfigMap app-config", ["LOG_LEVEL","app.properties"], false));
+      const miss = el("div","row"); miss.appendChild(el("div","key mono","certs · Secret tls-cert")); const mv = el("div","val"); mv.appendChild(chip("optional")); mv.appendChild(errLine("Not found")); miss.append(mv, el("div")); body.appendChild(miss);
+      if (state === "truncated refs") { const t = el("div","note"); t.appendChild(chip("truncated","warn")); t.appendChild(document.createTextNode(" Some references were not resolved — limits reached.")); body.appendChild(t); }
+    }
+  }
+  root.appendChild(det);
+}
+function render() {
+  const a = document.activeElement; const fk = a && a.getAttribute ? a.getAttribute("data-fk") : null;
+  const s = $("state").value || STATES[tab][0]; if (tab === "cm") renderCm(s); else if (tab === "sec") renderSec(s); else renderPod(s);
+  if (fk) { const n = document.querySelector('[data-fk="' + fk + '"]'); if (n) n.focus(); }
+}
+function select(t) {
+  maskAll(); tab = t; ["cm","sec","pod"].forEach(x => $("t-" + x).setAttribute("aria-selected", String(x === t)));
+  const sel = $("state"); sel.replaceChildren(); STATES[t].forEach(s => { const o = document.createElement("option"); o.value = s; o.textContent = s; sel.appendChild(o); }); render();
+}
+$("t-cm").onclick = () => select("cm"); $("t-sec").onclick = () => select("sec"); $("t-pod").onclick = () => select("pod");
+$("state").onchange = () => { maskAll(); render(); };
+$("theme").onclick = (e) => { const light = document.documentElement.getAttribute("data-theme") !== "light"; document.documentElement.setAttribute("data-theme", light ? "light" : "dark"); e.target.setAttribute("aria-pressed", String(light)); e.target.textContent = light ? "Dark theme" : "Light theme"; };
+select("cm");
+</script>
+</body>
+</html>
