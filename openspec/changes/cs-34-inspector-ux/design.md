@@ -182,7 +182,8 @@ pub struct ContainerEnv {
     pub kind: EnvContainerKind,
     /// Effective variables, kubelet precedence: envFrom sources in order (keys sorted per
     /// source), then `env` in spec order; a later definition of the same name REPLACES the
-    /// earlier row (one row per name).
+    /// earlier row (one row per name); the surviving row sits at the position of its LAST
+    /// definition. envFrom keys that are not valid env names are skipped (as kubelet does).
     pub vars: Vec<EnvVarRow>,
     /// envFrom sources whose object could not be read (one row each, no keys).
     pub env_from_issues: Vec<EnvFromIssue>,
@@ -199,6 +200,7 @@ pub enum EnvVarSource {
     ConfigMapKey { object: String, key: String, optional: bool },
     SecretKey { object: String, key: String, optional: bool },
     Field { path: String },
+    /// `container` = `containerName`, or the row's own container when absent.
     ResourceField { resource: String, container: String },
     EnvFrom { kind: ConfigKind, object: String, key: String, prefix: String, optional: bool },
 }
