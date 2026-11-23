@@ -1,0 +1,24 @@
+EVD-cs-35-resource-list-ux-1: slice 35-1 (2026-11-23)
+
+$ pnpm -C ui exec vitest run rowId listState ListFrame ResourceTable
+ Test Files  8 passed (8)
+      Tests  74 passed (74)
+
+$ pnpm -C ui exec vitest run   (full)
+ 91 failures, all in other slices' red files: bulk.test.ts, age.test.ts,
+ multiSelect.test.ts, sortCycle.test.ts, statusTone.test.ts (throwing stubs).
+ No other failures (checked by filtering FAIL lines).
+
+$ pnpm -C ui exec tsc --noEmit   -> clean
+$ eslint on slice files           -> clean
+
+$ just ui-check
+ stops at eslint: 32 no-unused-vars errors, only in other slices' throwing stubs
+ (bulk.ts, age.ts, multiSelect.ts, sortCycle.ts, statusTone.ts). None in slice 35-1 files.
+
+$ BASE_REF=ceb4553 just guard
+ zone-guard: changed=9 zoneA=0 zoneB=0
+ test-integrity: OK
+
+Not done: ListFrame is not yet wired into App/ResourceTable (ResourceTable keeps its own
+header/states; wiring would risk ~50 existing tests). App.tsx unchanged.
