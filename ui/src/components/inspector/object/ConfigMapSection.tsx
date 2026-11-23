@@ -35,6 +35,9 @@ export type ConfigMapSectionProps = {
   refreshToken?: number;
   /** true = connection stale/disconnected: data dimmed. */
   stale?: boolean;
+  /** CS-34-1c (additive): inside an `InspectorSection` — no inner heading and
+   *  no Refresh (the frame header Refresh is the only one; it bumps `refreshToken`). */
+  embedded?: boolean;
 };
 
 /** Load state tagged with the target key (ObjectBody pattern). */
@@ -78,6 +81,7 @@ export default function ConfigMapSection({
   copy = copyText,
   refreshToken,
   stale,
+  embedded,
 }: ConfigMapSectionProps) {
   const { namespace, name } = target;
   const key = JSON.stringify([clusterId, target.group, target.version, target.resource, namespace ?? null, name]);
@@ -210,22 +214,24 @@ export default function ConfigMapSection({
     <section
       data-testid="configmap-section"
       aria-label="ConfigMap data"
-      className={`border-b border-border px-3 py-2 text-xs ${stale === true ? "opacity-60" : ""}`}
+      className={`text-xs ${embedded === true ? "" : "border-b border-border px-3 py-2"} ${stale === true ? "opacity-60" : ""}`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">Data</h3>
-        <button
-          type="button"
-          data-testid="configmap-refresh"
-          aria-disabled={loading ? true : undefined}
-          onClick={() => {
-            if (!loading) setTick((t) => t + 1);
-          }}
-          className={BTN_CLASS}
-        >
-          Refresh
-        </button>
-      </div>
+      {embedded !== true && (
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">Data</h3>
+          <button
+            type="button"
+            data-testid="configmap-refresh"
+            aria-disabled={loading ? true : undefined}
+            onClick={() => {
+              if (!loading) setTick((t) => t + 1);
+            }}
+            className={BTN_CLASS}
+          >
+            Refresh
+          </button>
+        </div>
+      )}
       {stale === true && <p className="pb-1 text-muted">stale — data may be out of date.</p>}
       {body}
     </section>
