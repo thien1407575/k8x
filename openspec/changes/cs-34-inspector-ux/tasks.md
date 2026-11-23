@@ -200,11 +200,11 @@ Tasks:
 
 ## 34-5b Endpoints section (Zone C — cheap model, Sonnet fallback; after 34-5a)
 
-Allowed files: `ui/src/components/inspector/object/ObjectBody.tsx` (or new `ui/src/components/inspector/object/ServiceEndpointsSection.tsx`), `ui/src/lib/api.ts` (wrapper), `ui/src/lib/mock/demoNetwork.ts` (demo payload), `ui/src/App.tsx` (prop wiring only), new test files written at kickoff.
+Allowed files: `ui/src/components/inspector/object/ObjectBody.tsx` (or new `ui/src/components/inspector/object/ServiceEndpointsSection.tsx`), `ui/src/lib/api.ts` (wrapper), `ui/src/lib/mock/demoNetwork.ts` (demo payload), `ui/src/App.tsx` (prop wiring only), `ui/src/components/inspector/ObjectInspector.tsx` (endpoints section def + jump chip + `serviceEndpoints` prop pass-through only; Opus ruling R-5b-1, 2026-11-24), new test files written at kickoff.
 
 Tasks:
-- [ ] 1. Rows: IP, Ready/Not ready, pod link (opens the Pod inspector), node; empty and forbidden copies (spec).
-- [ ] 2. Fetch only when open and the setting is on (default on until 34-3 wires it).
+- [x] 1. Rows: IP, Ready/Not ready, pod link (opens the Pod inspector), node; empty and forbidden copies (spec).
+- [x] 2. Fetch only when open and the setting is on (default on until 34-3 wires it).
 
 ## Red status - 34-5b
 

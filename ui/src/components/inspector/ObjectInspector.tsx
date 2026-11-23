@@ -174,6 +174,7 @@ export default function ObjectInspector({
   resolveOwner,
   onShowResource,
   serviceForward,
+  serviceEndpoints = true,
   topology,
   onClose,
   rememberSections = true,
@@ -233,6 +234,7 @@ export default function ObjectInspector({
   const refresh = useCallback(() => setRefreshTick((t) => t + 1), []);
   const defs: readonly SectionDef[] = [
     ...(resource === "services" ? [{ id: "ports", title: "Ports", defaultOpen: true }] : []),
+    ...(resource === "services" && serviceEndpoints ? [{ id: "endpoints", title: "Endpoints", defaultOpen: true }] : []),
     ...(resource === "configmaps" || resource === "secrets" ? [{ id: "data", title: "Data", defaultOpen: true }] : []),
     { id: "metadata", title: "Metadata", defaultOpen: true },
     { id: "events", title: "Events", defaultOpen: true },
@@ -313,6 +315,7 @@ export default function ObjectInspector({
         configData={CONFIG_DATA_LOADERS}
         serviceForward={serviceForward}
         refreshToken={refreshTick}
+        serviceEndpoints={serviceEndpoints}
         frame={{ sections: sectionState, onStatus: setBodyStatus, keepSnapshot }}
       />
     );
@@ -456,6 +459,7 @@ export default function ObjectInspector({
           ? [{ id: "events", title: "Events" }]
           : [
               ...(resource === "services" ? [{ id: "ports", title: "Ports" }] : []),
+              ...(resource === "services" && serviceEndpoints && bodyStatus.phase === "ok" ? [{ id: "endpoints", title: "Endpoints" }] : []),
               ...(resource === "configmaps" || resource === "secrets" ? [{ id: "data", title: "Data" }] : []),
               { id: "events", title: "Events" },
               { id: "metadata", title: "Metadata" },

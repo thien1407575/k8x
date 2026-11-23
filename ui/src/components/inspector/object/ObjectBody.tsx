@@ -76,6 +76,7 @@ import ConfigMapSection from "./ConfigMapSection";
 import SecretSection from "./SecretSection";
 import ServicePortPopover, { servicePortDescription, type ServicePortChoice } from "../../portForward/ServicePortPopover";
 import ObjectEvents, { type LoadObjectEvents } from "./ObjectEvents";
+import ServiceEndpointsSection from "./ServiceEndpointsSection";
 
 export type LoadObjectView = (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
 
@@ -120,6 +121,8 @@ export type ObjectBodyProps = {
   serviceForward?: ServiceForwardController;
   /** CS-34-1c: frame mode (see `ObjectBodyFrame`). */
   frame?: ObjectBodyFrame;
+  /** CS-34-5b: `inspector.serviceEndpoints` — frame mode, Services only; default true. */
+  serviceEndpoints?: boolean;
 };
 
 /** View state tagged with the target key it belongs to (see ObjectEvents). */
@@ -650,7 +653,7 @@ function ServiceForwardSection({
   );
 }
 
-export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource, serviceForward, configData, stale, refreshToken, frame }: ObjectBodyProps) {
+export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource, serviceForward, configData, stale, refreshToken, frame, serviceEndpoints = true }: ObjectBodyProps) {
   const { group, version, resource, namespace, name } = target;
   // Value identity: a new object with the same fields is the SAME target.
   const key = JSON.stringify([clusterId, group, version, resource, namespace, name]);
@@ -1003,11 +1006,25 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
         </InspectorSection>
       );
       const portsSlot = resource === "services" && serviceSection !== undefined;
+      // Live data: not shown for a deleted snapshot.
+      const endpointsSlot = resource === "services" && serviceEndpoints && !deletedNow;
       const dataSlot =
         configData !== undefined && (resource === "configmaps" || (resource === "secrets" && !deletedNow));
       body = (
         <>
           {portsSlot && section("ports", "Ports", kindEl)}
+          {endpointsSlot &&
+            section(
+              "endpoints",
+              "Endpoints",
+              <ServiceEndpointsSection
+                clusterId={clusterId}
+                namespace={namespace ?? meta.namespace ?? ""}
+                service={meta.name}
+                reloadToken={refreshToken}
+                onShowResource={onShowResource}
+              />,
+            )}
           {dataSlot && section("data", "Data", configEl)}
         </>
       );
