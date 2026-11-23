@@ -146,8 +146,8 @@ Allowed files:
 Red acceptance tests (frozen): `crates/k8x-kube/tests/service_endpoints.rs`; `crates/k8x-core/tests/window_f1_guard.rs` (`resource_service_endpoints`).
 
 Tasks:
-- [ ] 1. One capped LIST via `fetch_capped` (not `list_capped`); 401/403 → `Forbidden`; merge/dedupe/sort/cap 256.
-- [ ] 2. Command `resource_service_endpoints`.
+- [x] 1. One capped LIST via `fetch_capped` (not `list_capped`); 401/403 → `Forbidden`; merge/dedupe/sort/cap 256.
+- [x] 2. Command `resource_service_endpoints`.
 
 ## 34-5b Endpoints section (Zone C — cheap model, Sonnet fallback; after 34-5a)
 
