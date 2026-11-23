@@ -1825,6 +1825,13 @@ export type ImpactSummary = {
 	uninspected: number,
 };
 
+/**  `inspector.podLayout` — Pod inspector body layout (CS-34). */
+export type InspectorPodLayout = 
+/**  Collapsible sections (default). */
+"sections" | 
+/**  One tab per section. */
+"tabs";
+
 /**  One 422 cause: field path + cause type token (never the message). */
 export type InvalidCause = InvalidCause_Serialize | InvalidCause_Deserialize;
 
@@ -3447,7 +3454,7 @@ export type ServicePortForwardRequest = {
 };
 
 /**  The closed set of L1 setting keys (file key = serde name). */
-export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors" | "workbench.sideBar.pinned" | "workbench.panel.pinned" | "workbench.auxBar.pinned" | "terminal.windowsShell";
+export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors" | "workbench.sideBar.pinned" | "workbench.panel.pinned" | "workbench.auxBar.pinned" | "terminal.windowsShell" | "inspector.podLayout" | "inspector.rememberCollapsed" | "inspector.width" | "inspector.serviceEndpoints" | "inspector.sectionShortcuts" | "inspector.podRawJson" | "inspector.keepDeletedSnapshot";
 
 /**  Effective L1 settings (defaults merged with the user file). */
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -3477,6 +3484,20 @@ export type SettingsPatch_Deserialize = {
 	workbenchAuxBarPinned?: boolean | null,
 	/**  CS-H10: `terminal.windowsShell`. */
 	terminalWindowsShell?: WindowsShell | null,
+	/**  CS-34: `inspector.podLayout`. */
+	inspectorPodLayout?: InspectorPodLayout | null,
+	/**  CS-34: `inspector.rememberCollapsed`. */
+	inspectorRememberCollapsed?: boolean | null,
+	/**  CS-34: `inspector.width`, integer 320..=640. */
+	inspectorWidth?: number | null,
+	/**  CS-34: `inspector.serviceEndpoints`. */
+	inspectorServiceEndpoints?: boolean | null,
+	/**  CS-34: `inspector.sectionShortcuts`. */
+	inspectorSectionShortcuts?: boolean | null,
+	/**  CS-34: `inspector.podRawJson`. */
+	inspectorPodRawJson?: boolean | null,
+	/**  CS-34: `inspector.keepDeletedSnapshot`. */
+	inspectorKeepDeletedSnapshot?: boolean | null,
 };
 
 /**
@@ -3498,6 +3519,20 @@ export type SettingsPatch_Serialize = {
 	workbenchAuxBarPinned: boolean | null,
 	/**  CS-H10: `terminal.windowsShell`. */
 	terminalWindowsShell: WindowsShell | null,
+	/**  CS-34: `inspector.podLayout`. */
+	inspectorPodLayout: InspectorPodLayout | null,
+	/**  CS-34: `inspector.rememberCollapsed`. */
+	inspectorRememberCollapsed: boolean | null,
+	/**  CS-34: `inspector.width`, integer 320..=640. */
+	inspectorWidth: number | null,
+	/**  CS-34: `inspector.serviceEndpoints`. */
+	inspectorServiceEndpoints: boolean | null,
+	/**  CS-34: `inspector.sectionShortcuts`. */
+	inspectorSectionShortcuts: boolean | null,
+	/**  CS-34: `inspector.podRawJson`. */
+	inspectorPodRawJson: boolean | null,
+	/**  CS-34: `inspector.keepDeletedSnapshot`. */
+	inspectorKeepDeletedSnapshot: boolean | null,
 };
 
 /**  What the UI shows: effective values + which keys come from the file. */
@@ -3568,6 +3603,20 @@ export type Settings_Deserialize = {
 	workbenchAuxBarPinned: boolean,
 	/**  CS-H10: Windows terminal shell (default: PowerShell). */
 	terminalWindowsShell: WindowsShell,
+	/**  CS-34: Pod inspector layout (default: sections). */
+	inspectorPodLayout: InspectorPodLayout,
+	/**  CS-34: remember collapsed inspector sections (default: true). */
+	inspectorRememberCollapsed: boolean,
+	/**  CS-34: inspector width in px, 320..=640 (default: 400). */
+	inspectorWidth: number,
+	/**  CS-34: Service inspector shows Endpoints (default: true). */
+	inspectorServiceEndpoints: boolean,
+	/**  CS-34: Alt+1..9 jumps to inspector sections (default: false). */
+	inspectorSectionShortcuts: boolean,
+	/**  CS-34: Pod inspector Raw JSON section (default: false). */
+	inspectorPodRawJson: boolean,
+	/**  CS-34: keep the last snapshot of a deleted object (default: true). */
+	inspectorKeepDeletedSnapshot: boolean,
 };
 
 /**  Effective L1 settings (defaults merged with the user file). */
@@ -3591,6 +3640,20 @@ export type Settings_Serialize = {
 	workbenchAuxBarPinned: boolean,
 	/**  CS-H10: Windows terminal shell (default: PowerShell). */
 	terminalWindowsShell: WindowsShell,
+	/**  CS-34: Pod inspector layout (default: sections). */
+	inspectorPodLayout: InspectorPodLayout,
+	/**  CS-34: remember collapsed inspector sections (default: true). */
+	inspectorRememberCollapsed: boolean,
+	/**  CS-34: inspector width in px, 320..=640 (default: 400). */
+	inspectorWidth: number,
+	/**  CS-34: Service inspector shows Endpoints (default: true). */
+	inspectorServiceEndpoints: boolean,
+	/**  CS-34: Alt+1..9 jumps to inspector sections (default: false). */
+	inspectorSectionShortcuts: boolean,
+	/**  CS-34: Pod inspector Raw JSON section (default: false). */
+	inspectorPodRawJson: boolean,
+	/**  CS-34: keep the last snapshot of a deleted object (default: true). */
+	inspectorKeepDeletedSnapshot: boolean,
 };
 
 /**  One server-side printer column (wire, camelCase). */
