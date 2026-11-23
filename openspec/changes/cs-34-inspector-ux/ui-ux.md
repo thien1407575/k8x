@@ -106,21 +106,58 @@ Legend: `[Btn]`, `(chip)`, `[v]` open, `[>]` collapsed, `▓` skeleton. Frame he
 │  └──────────────────────────────────────────────────────────┘│
 │ [v] Events 3 · 2 warnings                                     │
 │  (! Warning) BackOff  Back-off restarting failed container 2m │
-│ [>] Usage    [>] Config & env 3    [>] Pod spec               │
+│ [v] Environment 13 · 4 secret   (see 3.1a)                    │
+│ [>] Usage    [>] Pod spec                                     │
 │ [>] Conditions 3/4 true                                       │
 │ [v] Metadata                                                  │
 │  Owner  ReplicaSet web-7d9f ->   Labels (app=web)(tier=fe)    │
 └───────────────────────────────────────────────────────────────┘
 ```
+### 3.1a Pod — Environment section (maintainer request 2026-11-23)
+Replaces the earlier "Config & env" refs list. Position: third (after Events), **open by default**. Goal: read every variable of every container in place, without opening YAML or the referenced ConfigMap/Secret.
+```
+│ [v] Environment 13 · 4 secret                                 │
+│  Values come from the pod spec, ConfigMaps and the downward   │
+│  API. Secret values are hidden: reveal one at a time (30 s,   │
+│  audit log); Copy works after Reveal.                         │
+│  migrate (init)                              2 variables      │
+│  DB_HOST       postgres.demo.svc                      [Copy]  │
+│                Value in pod spec                              │
+│  DB_PASSWORD   ••••••••                     [Reveal] [Copy]x  │
+│                Secret db-creds -> · key password              │
+│  web                                         9 variables      │
+│  LOG_LEVEL     info                                   [Copy]  │
+│                ConfigMap app-config -> · key LOG_LEVEL        │
+│  POD_IP        10.0.2.14                              [Copy]  │
+│                fieldRef status.podIP                          │
+│  FEATURE_X     Not set  (! Key missing) ConfigMap             │
+│                feature-flags has no key FEATURE_X (optional)  │
+│  envFrom ConfigMap feature-flags -> prefix FLAG_              │
+│  FLAG_NEW_UI   on                                     [Copy]  │
+│  envFrom Secret registry-auth ->                              │
+│                (! No permission) names and values unknown     │
+│  Mounted as files                                             │
+│  /etc/tls      Secret web-tls -> · container web · read-only  │
+└───────────────────────────────────────────────────────────────┘
+```
+Rules:
+- Grouped per container in spec order (init, main, sidecar); each group shows its variable count. Row = name (mono), value, source line (kind + link to the object + key, or `fieldRef`/`resourceFieldRef` path, or "Value in pod spec").
+- Values resolved for display: literal, ConfigMap key, downward API (fieldRef / resourceFieldRef, resolved from the Pod object). `envFrom` is expanded into one row per key with the prefix applied, under an `envFrom <Kind> <name>` line.
+- **Secret-sourced values** (`secretKeyRef` and keys from `envFrom secretRef`) are masked and follow the CS-24 rules exactly: Reveal one value at a time across the whole inspector, auto-hide after 30 s, each reveal audit-logged, Copy disabled until revealed, re-mask on Refresh, collapse, kind/object switch, close and deletion. The value is fetched only on Reveal (never prefetched, never cached in UI state after hide).
+- Missing key: `Not set` + warn chip "Key missing"; if not optional, the chip text is "Key missing — container cannot start" (matches CreateContainerConfigError). RBAC denies `get` on the referenced ConfigMap/Secret: row shows "No permission" chip; for `envFrom` the names are unknown, so a single explanatory row is shown.
+- ConfigMap/Secret volume mounts listed under "Mounted as files" (mount path, source link, container, read-only); file contents are not shown here (open the object).
+- Layout B: the "Config" tab becomes "Env".
+- Data needs (for task-planner): ConfigMap values via the existing generic get (CS-24); Secret value per key via the existing CS-24 reveal command (Zone A path, audited), extended to accept a reference from a Pod; no new dependency.
+
 ### 3.2 Pod — Layout B: tabs (OQ-34-1 alternative)
 ```
 │ (header, strip as in A)                                       │
-│ [Overview] [Containers 2] [Config] [Events 3!]   <- tablist   │
+│ [Overview] [Containers 2] [Env]    [Events 3!]   <- tablist   │
 │ ─────────────────────────────────────────────────────────────│
 │ Overview: Conditions, Metadata (labels, annotations, owner),  │
 │           Usage                                               │
 │ Containers: cards as in A, then Pod spec (volumes, probes)    │
-│ Config: Config & env refs                                     │
+│ Env: Environment section (3.1a)                               │
 │ Events: list (tab label shows warning count with "!")         │
 ```
 Trade-offs: B shows about 5 blocks at once with no long scroll and a stable position for Events, but hides content (Ctrl+F, "where is X"), needs a tabpanel per kind (the other three kinds have 4-6 sections and would use one tab or inconsistent chrome), and the Secret reveal rule "re-mask on tab change" (CS-24) then fires on every tab switch. A keeps one scroll, one frame for all four kinds.
@@ -266,6 +303,8 @@ From prior approved designs:
 
 New patterns introduced (item 3): sticky jump bar, summary strip, collapsible heading button. All use existing tokens.
 
+- **Pod Environment (3.1a)**: replaces the collapsed "Config & env" refs list with resolved values per container, open by default (maintainer request 2026-11-23). Secret values reuse the CS-24 reveal rules unchanged.
+
 ## 8. Open questions
 
 - **OQ-34-1** Pod layout: A = single scroll with sticky section jump bar; B = tabs (Overview / Containers / Config / Events). **Recommendation: A**: one frame for all four kinds, no hidden content, no re-mask on tab change; revisit B only if Pod grows past about 10 sections.
@@ -278,3 +317,4 @@ New patterns introduced (item 3): sticky jump bar, summary strip, collapsible he
 - **OQ-34-8** Back/forward after following related links? **Recommendation: defer** to a navigation change; the preview-tab model stays.
 - **OQ-34-9** Drop Raw JSON from Pod and keep it collapsed for the other three? **Recommendation: yes**, Open YAML is the raw view.
 - **OQ-34-10** Deleted-while-watching keeps the last snapshot dimmed (not Secret). **Recommendation: yes** for Pod/Service/ConfigMap so the user can read what vanished.
+- **OQ-34-11** Pod Environment Secret values: masked + Reveal per value (CS-24 rules) or shown unmasked? **Recommendation: masked + Reveal** (consistent with CS-24 and the "Secrets never displayed by default" rule; one click per value).

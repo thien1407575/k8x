@@ -152,6 +152,16 @@ ul.evl{list-style:none;margin:0;padding:0}
 @container (max-width:359px){.kv{grid-template-columns:1fr;gap:0}.kv dt{min-height:16px;margin-top:4px}.pr{grid-template-columns:minmax(0,1fr) auto}.pr .t,.pr.h .t{display:none}.pa{grid-column:1/-1;justify-content:flex-start}}
 @container (min-width:520px){.cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}.cards .card{margin:0}.strip{gap:2px 20px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.envc{display:flex;align-items:center;gap:6px;font:600 11px var(--mono);color:var(--muted);margin:10px 0 2px}
+.envc:first-of-type{margin-top:2px}
+.er{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 6px;padding:5px 0;border-bottom:1px solid var(--border)}
+.er .n{font:600 11.6px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.er .v{grid-column:1;font:11px/1.45 var(--mono);color:var(--fg);overflow-wrap:anywhere;min-width:0}
+.er .v.m{color:var(--muted);letter-spacing:1px}
+.er .s{grid-column:1/-1;font:10.3px var(--sans);color:var(--faint);display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.er .a{grid-row:1/span 2;grid-column:2;display:flex;gap:4px;align-items:flex-start}
+.er .rv{grid-column:1/-1}
+.er.miss .v{color:var(--warn)}
 </style>
 </head>
 <body>
@@ -218,11 +228,18 @@ const AGE={pod:"3d",svc:"12d",cm:"5d",sec:"5d",tls:"5d"};
 const ROWS={pod:["web-7d9f-abcde","web-7d9f-fghij","worker-5c8b-xk2lm","cache-0"],svc:["web","api","cache","kubernetes"],cm:["app-config","feature-flags","nginx-conf","kube-root-ca.crt"],sec:["db-creds","registry-auth","api-keys"],tls:["web-tls","api-tls"]};
 const SECK={sec:[["username","10 B"],["password","17 B"],["api-token","14 B"]],tls:[["tls.crt","1.2 KiB"],["tls.key","1.7 KiB"]]};
 const SECV={sec:{username:"admin-demo",password:"fake-password-123","api-token":"fake-token-9x1"},tls:{"tls.crt":"-----BEGIN CERTIFICATE-----\nMIIFAKE-DEMO-ONLY-NOT-A-CERT\n-----END CERTIFICATE-----","tls.key":"-----BEGIN PRIVATE KEY-----\nFAKE-DEMO-ONLY-NOT-A-KEY\n-----END PRIVATE KEY-----"}};
+const PENV=[
+ {c:"migrate",role:"init",env:[["DB_HOST","lit","postgres.demo.svc"],["DB_PASSWORD","sec",null,["db-creds","password"]]],from:[]},
+ {c:"web",role:"",env:[["APP_ENV","lit","production"],["LOG_LEVEL","cm","info",["app-config","LOG_LEVEL"]],["POD_IP","field","10.0.2.14","fieldRef status.podIP"],["MEM_LIMIT","field","268435456","resourceFieldRef limits.memory"],["DB_USER","sec",null,["db-creds","username"]],["DB_PASSWORD","sec",null,["db-creds","password"]],["FEATURE_X","miss",null,["feature-flags","FEATURE_X"]]],
+  from:[["cm","feature-flags","FLAG_",[["FLAG_NEW_UI","on"],["FLAG_BETA","off"]]],["sec","api-keys","",[["API_TOKEN"]]],["deny","registry-auth","",[]]]},
+ {c:"proxy",role:"sidecar",env:[["ADMIN_PORT","lit","15000"]],from:[]}];
+const PSV={"migrate/DB_PASSWORD":"fake-password-123","web/DB_USER":"admin-demo","web/DB_PASSWORD":"fake-password-123","web/API_TOKEN":"fake-token-9x1"};
+const PMNT=[["Secret","web-tls","/etc/tls","web","read-only"],["ConfigMap","app-config","/etc/app","web",""]];
 const BIG=Array.from({length:130},(_,i)=>"app.feature.flag"+String(i).padStart(3,"0")+"=enabled-"+i).join("\n");
 const CMK=[["LOG_LEVEL","info"],["app.properties",BIG],["nginx.conf","worker_processes 1;\nevents { worker_connections 256; }\nhttp {\n  server { listen 8080; server_name app.example.com; }\n}"]];
 const fmt=b=>b<1024?b+" B":(b/1024).toFixed(1)+" KiB";
 const PORTS=[{n:"http",p:80,pr:"TCP",t:"8080"},{n:"metrics",p:9100,pr:"TCP",t:"metrics"},{n:"dns",p:53,pr:"UDP",t:"53"}];
-const NOTES={1:["Shared header","S2","P2 P3 P5 P10","Kind icon, name, one Refresh, overflow, Close; primary actions below."],2:["Summary strip","S2","P4 P5","3-5 facts, no caption repeating a chip."],3:["Section jump bar or tabs","S2 / S3.1-3.2","P4","Sticky. Click expands the section and moves focus to its heading."],4:["Section heading","S2","P1 P9","One style for every section."],5:["Events position","S2 / S7","P4","Second on Pod (CS-08b had it last)."],6:["Container card","S4","P4 P9","State, restarts, last termination, per-container Logs and Shell."],7:["Port rows","S4","P8","Explicit Port-forward button per row; CS-25 rules."],8:["Secret keys","S4","CS-24","Mask, one Reveal at a time, 30 s re-mask, Copy after Reveal."],9:["ConfigMap values","S3.4","P3 P5","2 KiB expand, per-value Copy, binary key by name."],10:["Certificate (proposal)","S3.6","OQ-34-4","Dashed = not derivable today, not in the current build."],11:["State frame","S2 states","P6","One state set: error, forbidden, deleted."],12:["Endpoints (proposal)","S3.3","OQ-34-3","Needs EndpointSlice data."],13:["Related link","S4","none","Retargets the inspector; names shown as plain text."],14:["Resize handle","S2 / S8","P7 OQ-34-5","320-640 px, default 400, arrows resize, double-click resets."]};
+const NOTES={15:["Environment","S3.1a","maintainer 2026-11-23","Every variable per container with its resolved value and source. ConfigMap and downward-API values shown; Secret values masked with the CS-24 reveal rules."],1:["Shared header","S2","P2 P3 P5 P10","Kind icon, name, one Refresh, overflow, Close; primary actions below."],2:["Summary strip","S2","P4 P5","3-5 facts, no caption repeating a chip."],3:["Section jump bar or tabs","S2 / S3.1-3.2","P4","Sticky. Click expands the section and moves focus to its heading."],4:["Section heading","S2","P1 P9","One style for every section."],5:["Events position","S2 / S7","P4","Second on Pod (CS-08b had it last)."],6:["Container card","S4","P4 P9","State, restarts, last termination, per-container Logs and Shell."],7:["Port rows","S4","P8","Explicit Port-forward button per row; CS-25 rules."],8:["Secret keys","S4","CS-24","Mask, one Reveal at a time, 30 s re-mask, Copy after Reveal."],9:["ConfigMap values","S3.4","P3 P5","2 KiB expand, per-value Copy, binary key by name."],10:["Certificate (proposal)","S3.6","OQ-34-4","Dashed = not derivable today, not in the current build."],11:["State frame","S2 states","P6","One state set: error, forbidden, deleted."],12:["Endpoints (proposal)","S3.3","OQ-34-3","Needs EndpointSlice data."],13:["Related link","S4","none","Retargets the inspector; names shown as plain text."],14:["Resize handle","S2 / S8","P7 OQ-34-5","320-640 px, default 400, arrows resize, double-click resets."]};
 const em=()=>S.state==="empty";
 const chip=(t,i,x)=>`<span class="chip ${t}">${i?ic(i):""}${E(x)}</span>`;
 const cpy=(what,val)=>`<button type="button" class="ib sm" data-copy="${E(val)}" data-what="${E(what)}" aria-label="Copy ${E(what)}">${ic("copy")}</button>`;
@@ -245,11 +262,27 @@ function events(l){if(!l.length)return `<p class="prose">No events found - Kuber
 const evCnt=l=>{const w=l.filter(e=>e[0]==="Warning").length;return l.length?`(${l.length} · ${w} warning${w===1?"":"s"})`:"(0)"};
 function meta(owner){const e=em();return kv([["Created","2026-11-20 08:14 UTC"],["UID",`<span class="trunc mono" title="7f3c2a10-5b9e-4d1c-8a27-0c1e9d4b6a55">7f3c2a10-5b9e-4d1c-8a27-0c1e9d4b6a55</span>${cpy("UID","7f3c2a10-5b9e-4d1c-8a27-0c1e9d4b6a55")}`],["Owner",owner?lnk(owner[0],owner[1]):"None","",owner?'data-note="13"':""],["Labels",e?"None":`<span class="chips"><span class="chip">app=web</span><span class="chip">tier=frontend</span></span>`],["Annotations",e?"None":`<span class="chips"><span class="chip">example.com/team=platform</span></span>`]])}
 function raw(secret){const o=secret?`{ "kind": "Secret", "type": "${S.kind==="tls"?"kubernetes.io/tls":"Opaque"}",\n  "data": { ${SECK[S.kind].map(k=>`"${k[0]}": "<masked>"`).join(", ")} } }`:`{ "kind": "${KN[S.kind]}", "metadata": { "name": "${NAME[S.kind]}", "namespace": "demo" } }`;return `${secret?`<p class="hint">Values stay masked here; Open YAML is the raw view.</p>`:""}<pre class="val">${E(o)}</pre>`}
+function envVal(id,name,v){return `<span class="v">${E(v)}</span><span class="a">${cpy("value of "+name,v)}</span>`}
+function envSec(id,name){const r=S.reveal&&S.reveal.key===id;return `<span class="v ${r?"":"m"}">${r?chip("info","eye","Revealed"):'<span aria-hidden="true">••••••••</span><span class="sr">hidden value</span>'}</span><span class="a">${btn(r?"Hide":"Reveal",r?"eyeoff":"eye",`data-reveal="${id}" data-f="rv-${id}" aria-label="${r?"Hide":"Reveal"} ${name}"`)}<button type="button" class="ib sm" data-copysecret="${id}" aria-disabled="${!r}" ${r?"":'aria-describedby="env-hint"'} aria-label="Copy ${name}">${ic("copy")}</button></span>${r?`<div class="rv"><code>${E(PSV[id])}</code><span class="cd">Hides in <b id="cd">${S.reveal.left}</b> s</span></div>`:""}`}
+function envRow(c,[n,t,v,src],note){const id=c+"/"+n;let body,s;
+ if(t==="lit"){body=envVal(id,n,v);s="Value in pod spec"}
+ else if(t==="cm"){body=envVal(id,n,v);s="ConfigMap "+lnk("ConfigMap",src[0])+" · key <code>"+E(src[1])+"</code>"}
+ else if(t==="field"){body=envVal(id,n,v);s=E(src)}
+ else if(t==="sec"){body=envSec(id,n);s="Secret "+lnk("Secret",src[0])+" · key <code>"+E(src[1])+"</code>"}
+ else {body=`<span class="v">Not set</span><span class="a"></span>`;s=chip("warn","warn","Key missing")+" ConfigMap "+lnk("ConfigMap",src[0])+" has no key <code>"+E(src[1])+"</code> (optional, so the container still starts)"}
+ return `<div class="er ${t==="miss"?"miss":""}" ${note?'data-note="15"':""}><span class="n" title="${n}">${n}</span>${body}<span class="s">${s}</span></div>`}
+function envFrom(c,[t,name,pre,keys]){const kind=t==="cm"?"ConfigMap":"Secret";
+ const head=`<div class="er"><span class="n" style="font-weight:500;color:var(--muted)">envFrom ${kind} ${lnk(kind,name)}${pre?` prefix <code>${pre}</code>`:""}</span><span class="a"></span>`;
+ if(t==="deny")return head+`<span class="s">${chip("warn","warn","No permission")} You cannot get secrets in namespace demo, so these variable names and values are unknown.</span></div>`;
+ return head+`<span class="s">All ${keys.length} keys become variables.</span></div>`+keys.map(k=>envRow(c,t==="cm"?[k[0],"cm",k[1],[name,k[0].slice(pre.length)]]:[k[0],"sec",null,[name,k[0]]])).join("")}
+function envBody(){if(em())return `<p class="prose">No environment variables and no ConfigMap or Secret mounts.</p>`;
+ let first=true;return `<p class="hint" id="env-hint">Values come from the pod spec, ConfigMaps and the downward API. Secret values are hidden: reveal one at a time (30 s, recorded in the audit log); Copy works after Reveal.</p>`+PENV.map(g=>`<div class="envc">${g.c}${g.role?chip("","",g.role):""}<span class="faint" style="font-weight:400">${g.env.length+g.from.reduce((a,f)=>a+f[3].length,0)} variables</span></div>`+g.env.map(r=>{const x=envRow(g.c,r,first);first=false;return x}).join("")+g.from.map(f=>envFrom(g.c,f)).join("")).join("")
+ +`<div class="envc">Mounted as files</div>`+PMNT.map(m=>`<div class="er"><span class="n">${m[2]}</span><span class="a"></span><span class="s">${m[0]} ${lnk(m[0],m[1])} · container ${m[3]}${m[4]?" · "+m[4]:""}</span></div>`).join("")}
 function podSecs(){const e=em();return [
  {id:"containers",title:"Containers",cnt:3,body:containers(),def:1},
  {id:"events",title:"Events",cnt:evCnt(e?[]:PODEV),warn:!e,body:events(e?[]:PODEV),def:1,note:5},
  {id:"usage",title:"Usage",body:kv([["CPU","12m of 500m limit"],["Memory","96 MiB of 256 MiB limit"],["Last 15 min","cpu 8m-14m · mem 90-98 MiB"]])+`<p class="hint">From metrics-server; history is not stored.</p>`,def:0},
- {id:"config",title:"Config & env",short:"Config",cnt:e?0:3,body:e?`<p class="prose">No ConfigMap or Secret references.</p>`:kv([["ConfigMap",lnk("ConfigMap","app-config")+' <span class="faint">env LOG_LEVEL</span>'],["Secret",lnk("Secret","db-creds")+' <span class="faint">env DB_PASSWORD</span>'],["Secret",lnk("Secret","web-tls")+' <span class="faint">volume /etc/tls</span>']]),def:0},
+ {id:"env",title:"Environment",short:"Env",cnt:e?0:"13 · 4 secret",body:envBody(),def:1,note:15},
  {id:"spec",title:"Pod spec",short:"Spec",body:kv([["Service account","default"],["Restart policy","Always"],["DNS policy","ClusterFirst"],["Tolerations","2"],["Volumes","tls, tmp, kube-api-access"]]),def:0},
  {id:"conditions",title:"Conditions",cnt:"3/4 true",body:kv([["Initialized",chip("ok","ok","True")],["PodScheduled",chip("ok","ok","True")],["ContainersReady",chip("warn","warn","False")],["Ready",chip("warn","warn","False")]]),def:1},
  {id:"metadata",title:"Metadata",body:meta(["ReplicaSet","web-7d9f"]),def:1}]}
@@ -289,7 +322,7 @@ function frameBody(){const st=S.state,k=S.kind;
  if(st==="error")return `<div class="scroll" id="scroll"><div class="errf" role="alert" data-note="11"><h3>${ic("err")}Could not load ${KN[k]} ${NAME[k]}.</h3><p>The API server did not answer within 10 s (timeout).</p><p>Check the cluster connection, then retry.</p>${btn("Retry","refresh",'data-act="retry"')}</div></div>`;
  if(st==="forbidden")return `<div class="scroll" id="scroll"><div class="errf" role="alert" data-note="11"><h3>${ic("err")}You do not have permission to view this ${KN[k]}.</h3><p>RBAC denies get ${KN[k].toLowerCase()}s in namespace demo for your user. Ask a cluster admin to grant access.</p>${btn("Retry","refresh",'data-act="retry"')}</div></div>`;
  const L=secs();let inner;
- if(k==="pod"&&S.layout==="B"){const T=[["overview","Overview",["conditions","metadata","usage"]],["containers","Containers 3",["containers","spec"]],["config","Config",["config"]],["events","Events",["events"]]],cur=T.find(t=>t[0]===S.tab)||T[0];
+ if(k==="pod"&&S.layout==="B"){const T=[["overview","Overview",["conditions","metadata","usage"]],["containers","Containers 3",["containers","spec"]],["env","Env",["env"]],["events","Events",["events"]]],cur=T.find(t=>t[0]===S.tab)||T[0];
   inner=strip()+`<div class="tabs" role="tablist" aria-label="Pod sections" data-note="3">${T.map(t=>`<button type="button" role="tab" id="tab-${t[0]}" data-tab="${t[0]}" data-f="tab-${t[0]}" aria-selected="${t===cur}" aria-controls="tp" tabindex="${t===cur?0:-1}">${t[1]}${t[0]==="events"&&!em()?`${ic("warn")}3<span class="sr"> (2 warnings)</span>`:t[0]==="events"?" 0":""}</button>`).join("")}</div><div class="body" id="tp" role="tabpanel" aria-labelledby="tab-${cur[0]}">${cur[2].map((id,i)=>secHtml(L.find(s=>s.id===id),i===0)).join("")}</div>`}
  else inner=strip()+`<nav class="jump" aria-label="Sections" data-note="3">${L.map(s=>`<button type="button" data-jump="${s.id}">${s.short||s.title}${s.id==="events"&&s.warn?`${ic("warn")}3<span class="sr"> (2 warnings)</span>`:""}</button>`).join("")}</nav><div class="body">${L.map((s,i)=>secHtml(s,i===0)).join("")}</div>`;
  if(st==="deleted")return `<div class="scroll" id="scroll"><div class="banner" role="status" data-note="11">${ic("warn")}<span><b>${NAME[k]}</b> was deleted. Last seen 12:04:07. Actions are disabled because the object no longer exists.</span><span class="sp"></span>${btn("Close","x",'data-act="close"')}</div><div class="dim" inert>${inner}</div></div>`;
@@ -316,11 +349,11 @@ document.addEventListener("click",e=>{const T=e.target;
  const nm=T.closest("[data-nm]");if(nm){S.hl=nm.dataset.nm;marks();const l=$("#nt-"+S.hl);if(l)l.scrollIntoView({block:"nearest"});return}
  const rw=T.closest("[data-row]");if(rw){const was=S.closed;S.closed=false;render();toast(rw.dataset.row==="0"?"Opened "+NAME[S.kind]:"Mockup shows one object per kind");return}
  if(S.pop&&!T.closest(".pop,.menu,[data-pf],[data-pfh],[data-menu]")){S.pop=null;render()}
- const tg=T.closest("[data-toggle]");if(tg){const s=secs().find(x=>x.id===tg.dataset.toggle),o=isOpen(s);S.open[okey(s.id)]=!o;if(o&&s.id==="data"&&(S.kind==="sec"||S.kind==="tls"))clearReveal();render();return}
+ const tg=T.closest("[data-toggle]");if(tg){const s=secs().find(x=>x.id===tg.dataset.toggle),o=isOpen(s);S.open[okey(s.id)]=!o;if(o&&(s.id==="data"||s.id==="env"))clearReveal();render();return}
  const j=T.closest("[data-jump]");if(j){const id=j.dataset.jump,s=secs().find(x=>x.id===id);if(!isOpen(s)){S.open[okey(id)]=true;render()}const sc=$("#scroll"),h=$("#sec-"+id),bar=$(".jump");if(sc&&h){const rm=matchMedia("(prefers-reduced-motion:reduce)").matches;sc.scrollTo({top:sc.scrollTop+h.getBoundingClientRect().top-sc.getBoundingClientRect().top-bar.offsetHeight,behavior:rm?"auto":"smooth"});const b=$(`[data-f="t-${id}"]`);if(b)b.focus({preventScroll:true})}return}
  const tb=T.closest("[data-tab]");if(tb){S.tab=tb.dataset.tab;S.focus=`[data-f="tab-${S.tab}"]`;render();return}
  const cp=T.closest("[data-copy]");if(cp){copy(cp.dataset.what,cp.dataset.copy);return}
- const cs=T.closest("[data-copysecret]");if(cs){const k=cs.dataset.copysecret;if(S.reveal&&S.reveal.key===k)copy(k,SECV[S.kind][k]);else say("Reveal the value first to copy it");return}
+ const cs=T.closest("[data-copysecret]");if(cs){const k=cs.dataset.copysecret;if(S.reveal&&S.reveal.key===k)copy(k,S.kind==="pod"?PSV[k]:SECV[S.kind][k]);else say("Reveal the value first to copy it");return}
  const rv=T.closest("[data-reveal]");if(rv){doReveal(rv.dataset.reveal);return}
  const cx=T.closest("[data-cmexp]");if(cx){S.cmx[cx.dataset.cmexp]=!S.cmx[cx.dataset.cmexp];render();return}
  const pf=T.closest("[data-pf]");if(pf){S.pop={t:"row",p:pf.dataset.pf};S.focus="#lp";render();return}
