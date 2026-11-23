@@ -142,6 +142,26 @@ Tasks:
 - [ ] 1. Inspector group (7 rows, §8 order) + "Reset remembered sections".
 - [ ] 2. Layout B (tabs), remember, width persisted via `onCommit` only, endpoints flag, Alt+1..9, Pod Raw JSON (existing manifest loader), keep deleted snapshot (never for Secrets).
 
+## Red status - 34-3
+
+Red acceptance tests (frozen; written at kickoff, run by Opus — not run headless by the planner):
+- `ui/src/components/settings/SettingsPanel.inspector.test.tsx` (group `settings-group-inspector`, 7 rows in §8 order, width input clamps and writes on Enter/blur only, "Reset remembered sections" → `sectionMemory.clear()`)
+- `ui/src/components/inspector/InspectorView.settings.test.tsx` (Pod: tabs, remember, Alt+1..9, Raw JSON, keep deleted snapshot)
+- `ui/src/components/inspector/ObjectInspector.settings.test.tsx` (ui-ux section order from R-1c-2, remember, Alt+1..9, keep deleted snapshot, Secret never kept)
+- `ui/src/components/inspector/ObjectInspector.rawJsonDefault.test.tsx` (R-1c-1: Raw JSON collapsed by default — ISOLATED, see below)
+- `ui/src/App.inspectorSettings.test.tsx` (saved width = initial width, `onCommit` writes exactly `{ inspectorWidth }` once per gesture, layout/shortcuts/raw JSON reach the Pod inspector)
+
+Type-only stubs (no behaviour; already in the tree): `InspectorViewProps` gains `layout?: "sections" | "tabs"`, `rememberSections?`, `sectionShortcuts?`, `keepDeletedSnapshot?`, `rawJson?`, `loadManifest?`; `ObjectInspectorProps` gains `rememberSections?`, `sectionShortcuts?`, `keepDeletedSnapshot?`, `serviceEndpoints?`. Defaults: remember true, shortcuts false, keep true, rawJson false, layout "sections", endpoints true. App maps the snapshot values onto these props.
+
+Planner-pinned DOM (design.md leaves it open): see the header comment of each file. Notable: tabs = `role=tablist` "Sections" (no `nav`), one `role=tab` per jump section, one `role=tabpanel` with only the selected section's body (other bodies unmounted, so a Secret reveal is re-masked by a tab change); chips get `aria-keyshortcuts="Alt+n"` when shortcuts are on (`InspectorFrame`/`SectionJumpBar` additive); Pod Raw JSON = section `json`, closed, lazy, `inspector-raw-json`, loader called with `podManifestRef`; "Last snapshot not kept" text when no snapshot is shown. ObjectInspector order: Service ports, events, metadata, json; ConfigMap/Secret data, events, metadata, json; others events, metadata, json.
+
+Already green today by design (regression guards): default layout has no tablist, remembered collapse is applied by default, `keepDeletedSnapshot` default keeps the Service snapshot, shortcuts off do nothing.
+
+Needs Opus (frozen-test conflicts; the reds do not resolve them):
+- `ObjectInspector.rawJsonDefault.test.tsx` can only pass after the frozen `ObjectInspector.body.test.tsx` and `ObjectInspector.topology.test.tsx` (they read `object-body-json` right after load) are adapted to open `section-json` first (superseded-assertion commit, as in 34-1b). Until then it is the one expected-red file; Opus may instead drop the file and keep Raw JSON open (R-1c-1 reversed).
+- Frozen `SettingsPanel.focus.test.tsx` constrains the group: it must sit before "On cluster switch", after the typed-delete row, and every control incl. "Reset remembered sections" must be `disabled` when read-only (the reds pin both).
+- The `endpoints` flag (`serviceEndpoints`) is pinned in the 34-5b file (`ObjectInspector.endpoints.test.tsx`), not here; every Service in the 34-3 files passes `serviceEndpoints={false}`.
+
 ## 34-4a Pod environment backend (Zone B — Sonnet; security-reviewer)
 
 Allowed files:

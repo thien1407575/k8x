@@ -81,7 +81,7 @@ import InspectorEnvironment, { type LoadPodEnvironment } from "./InspectorEnviro
 import type { LoadPodConfigRefs, RevealSecret, ShowResource } from "../../lib/configData/types";
 import TopologyPanel from "../topology/TopologyPanel";
 import type { TopologyApi } from "../../lib/topology/useTopology";
-import type { TopoNode } from "../../lib/bindings";
+import type { ManifestView, ResourceRef, TopoNode } from "../../lib/bindings";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
 
@@ -171,6 +171,18 @@ type InspectorViewProps = {
   };
   /** CS-34-1b (additive): Close X + Esc (Esc closes an open menu first). */
   onClose?: () => void;
+  /** CS-34-3 type-only stubs (no behaviour yet): `inspector.podLayout`; default "sections". */
+  layout?: "sections" | "tabs";
+  /** CS-34-3: `inspector.rememberCollapsed`; default true. */
+  rememberSections?: boolean;
+  /** CS-34-3: `inspector.sectionShortcuts`; default false. */
+  sectionShortcuts?: boolean;
+  /** CS-34-3: `inspector.keepDeletedSnapshot`; default true. */
+  keepDeletedSnapshot?: boolean;
+  /** CS-34-3: `inspector.podRawJson`; default false. */
+  rawJson?: boolean;
+  /** CS-34-3: Raw JSON loader (same as the YAML tab's); absent => `viewManifest`. */
+  loadManifest?: (clusterId: string, target: ResourceRef) => Promise<ManifestView>;
 };
 
 /** CS-08b-2: clipboard writer (resolves when written, rejects on failure). */
