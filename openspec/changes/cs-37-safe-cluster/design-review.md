@@ -26,5 +26,10 @@ Rulings for planning:
 - Guard wiring into every write IPC command, the typed IpcError, set/clear commands and `just gen-types` → Zone B. Guard runs before any lock or network call, fail closed.
 - UI surfaces → Zone C. No new dependencies.
 
+Rebind (Opus, 2026-11-23): 6d96d53 adds design.md, tasks.md and the spec delta only; feature.md, ui-ux.md and mockup.html are unchanged since bd5a484. Planner questions A1-A10 accepted as recommended:
+- A1 separate root key `safeCluster.*` (not `SettingKey`); A2 unreadable/corrupt safe-cluster config fails closed (all writes refused); A3 residual risk accepted and documented: `config_set` backup-and-rewrite of a corrupt file drops `safeCluster.*`, auto-detect re-flags prod-named clusters; A4 asymmetric audit (clear: audit first, abort on audit failure; set: apply, audit best-effort); A5 autoDetect toggle writes one audit line with `context: null`; A6 kubeconfig cluster name captured at connect, guard does no I/O; A7 `context` added to `terminal::SessionOwner`; A8 dry-run is guarded too; A9 bulk bar wired by whichever of 35-8 / 37-3b merges later; A10 agent exposure carried forward (CS-19/20 on hold).
+- Ruling: 01afed9 (planner, pre-implementation) loosens the `IpcError::SafeCluster` pin to substring checks because the variant field needs `#[serde(rename = "contextName")]`. Ratified; implementers must not loosen further.
+- 37-1 must replace `#[derive(Default)]` on `SafeClusterConfig` with a manual impl where `auto_detect` is `true`.
+
 VERDICT: APPROVED
-Reviewed-Commit: bd5a484ad054e9ebff46ac0165e3a894f9e30661
+Reviewed-Commit: 6d96d53f0f7b489e6a1f4a3f39bdb258c21ee4c7
