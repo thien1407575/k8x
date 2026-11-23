@@ -39,3 +39,11 @@ Today k8x reads contexts only from `KUBECONFIG` (merged) or the default path (`c
 | 36-4 | Paste import (only if Q1 = a or b) | A |
 
 No new dependencies (file watch: check whether `notify` is already in `Cargo.lock`; if not, re-read on focus instead).
+
+## Decided (2026-11-24, maintainer: "làm theo đề xuất")
+
+- **Q1 = (a):** v1 imports by file/folder reference only; paste opens a Save dialog where the user picks the new file
+  (create-only, never overwrite, 0600/owner ACL), then it is added as a source. DECISIONS #29 unchanged.
+- **Q2 = (a):** kubectl semantics (first source wins) + a warning that lists shadowed contexts.
+- **Q3 = (a):** folder sync is non-recursive, files only, cap 100 files and 1 MiB per file.
+- **Q4 = (a):** on add: parse + list contexts, no network; optional per-context "Test connection" button.
