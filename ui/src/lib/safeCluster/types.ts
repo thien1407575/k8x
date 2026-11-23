@@ -1,15 +1,20 @@
 /**
- * CS-37 (37-3a): local mirror of the Rust wire types in
- * `crates/k8x-config/src/safe_cluster.rs` (design.md section 2). Slice 37-2
- * regenerates `bindings.ts`; 37-3a re-points these aliases to the generated
- * types without changing their shape.
+ * CS-37 (37-3a): safe cluster wire types, re-pointed to the generated
+ * `bindings.ts` (slice 37-2). The `_Serialize` variants are the shapes the
+ * backend sends (every field present).
  */
-export type NameSource = "context" | "cluster";
-export type NameMatch = { source: NameSource; token: string };
-export type SafeSource =
-  | { kind: "auto"; matched: NameMatch }
-  | { kind: "manualOn" }
-  | { kind: "manualOff"; wouldMatch: NameMatch | null }
-  | { kind: "notFlagged" }
-  | { kind: "configInvalid" };
-export type SafeState = { safe: boolean; source: SafeSource };
+import type {
+  NameMatch as BindingsNameMatch,
+  NameSource as BindingsNameSource,
+  SafeClusterEntry_Serialize,
+  SafeClusterList_Serialize,
+  SafeSource_Serialize,
+  SafeState_Serialize,
+} from "../bindings";
+
+export type NameSource = BindingsNameSource;
+export type NameMatch = BindingsNameMatch;
+export type SafeSource = SafeSource_Serialize;
+export type SafeState = SafeState_Serialize;
+export type SafeClusterEntry = SafeClusterEntry_Serialize;
+export type SafeClusterList = SafeClusterList_Serialize;

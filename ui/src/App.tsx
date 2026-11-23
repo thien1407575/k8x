@@ -137,6 +137,10 @@ import {
   type WatchPodsArgs,
   type WatchSubscription,
 } from "./lib/api";
+import { safeClusterSet, safeClusterSetAutoDetect } from "./lib/api";
+import { isContextSafe, safeClusterStore, safeStateFor, useSafeClusterList } from "./lib/safeCluster/state";
+import { refusalText } from "./lib/safeCluster/refusalCopy";
+import SafeClusterItem from "./components/statusbar/SafeClusterItem";
 import { cheatSheet } from "./lib/commands/cheatsheet";
 import { breadcrumbOf } from "./lib/commands/breadcrumb";
 import {
@@ -696,6 +700,7 @@ async function unwatchAll(subs: readonly WatchSubscription[]): Promise<void> {
 function sanitizedHint(err: IpcError): string {
   if (err.kind === "k8s") return err.hint;
   if (err.kind === "config") return `${err.path}: ${err.message}`;
+  if (err.kind === "safeCluster") return refusalText(err.contextName, err.reason);
   return err.message;
 }
 
@@ -1188,6 +1193,11 @@ export default function App() {
   /** Statusbar anchor for the list; badge ref so Esc returns focus to it. */
   const footerRef = useRef<HTMLElement | null>(null);
   const badgeRef = useRef<HTMLButtonElement | null>(null);
+  /** CS-37 (37-3a): safe cluster list (per window), the context whose row
+   *  Settings › Clusters focuses on open, and the bottom item (focus return). */
+  const safeList = useSafeClusterList();
+  const [settingsFocusCluster, setSettingsFocusCluster] = useState<string | null>(null);
+  useEffect(() => safeClusterStore.start(), []);
   /** CS-08a: the inspector tab `d` last targeted (its dedupe key) + a focus
    *  token. Only that tab's InspectorView takes DOM focus — `Enter` opens
    *  the same tab without touching focus (design.md §"App wiring" 2). */
@@ -1640,6 +1650,24 @@ export default function App() {
 
   // ---- shell-derived state (B99: one source for badges AND liveness) -------
   const windowClusterId = pinned?.id ?? null;
+  /** CS-37 (37-3a): effective safe state of THIS window's cluster. */
+  const safeContext = pinned?.contextName ?? null;
+  const safeState = safeStateFor(safeList, safeContext);
+  const windowSafe = isContextSafe(safeList, safeContext);
+  /** Write through the adapter, then re-read (the change event also fires). */
+  const setSafeFlag = async (contextName: string, safe: boolean | null): Promise<void> => {
+    await safeClusterSet(contextName, safe);
+    await safeClusterStore.refresh();
+  };
+  const setSafeAutoDetect = async (enabled: boolean): Promise<void> => {
+    await safeClusterSetAutoDetect(enabled);
+    await safeClusterStore.refresh();
+  };
+  /** Titlebar toggle / tab menu: plain toggle, records manual on / manual off. */
+  const toggleWindowSafe = (): void => {
+    if (safeContext === null) return;
+    void setSafeFlag(safeContext, !windowSafe).catch(() => undefined);
+  };
   const liveId = liveWorkloadsId(shell, windowClusterId);
   const liveActivity = liveId === null ? null : (shell.activities[liveId] ?? null);
   /** CS-06b-2b (D5): the live tab's stored route ("" when it has none). */
@@ -4014,7 +4042,20 @@ export default function App() {
     // CS-07 (design §4.4): Ctrl/Cmd+, / palette — never agent-reachable
     // (the registry refuses `agent` before this runs; agentAllowed:false).
     "workbench.openSettings": () => {
+      setSettingsFocusCluster(null);
       openSettings();
+      return { ok: true };
+    },
+    // CS-37 (37-3a): bottom item / reason links open Settings › Clusters with
+    // this window's cluster row focused. User-only (agentAllowed:false).
+    "settings.openClusters": () => {
+      setSettingsFocusCluster(safeContext);
+      openSettings();
+      return { ok: true };
+    },
+    // CS-37 (37-3a): plain toggle of this window's cluster; user-only.
+    "cluster.toggleSafe": () => {
+      toggleWindowSafe();
       return { ok: true };
     },
     // CS-30 30-3 (ui-ux §3–§6): the one-line CLI bar. User-only
@@ -5515,6 +5556,8 @@ export default function App() {
                 onMoveToGroup={onMoveToGroupTab}
                 splitActive={shell.split !== null}
                 onRedock={layoutRole === "popout" ? redockTab : undefined}
+                safeCluster={windowSafe}
+                onToggleSafe={safeState !== null ? toggleWindowSafe : undefined}
               />
             </div>
           </div>
@@ -5602,6 +5645,8 @@ export default function App() {
                 onMoveTo={onMoveTo}
                 onTogglePin={onTogglePin}
                 onDuplicate={onDuplicateTab}
+                safeCluster={windowSafe}
+                onToggleSafe={safeState !== null ? toggleWindowSafe : undefined}
               />
             </div>
             {zone === "bottom" && (
@@ -5823,7 +5868,24 @@ export default function App() {
               contexts={contexts ?? []}
               value={selected}
               onChange={chooseContext}
+              safeContexts={
+                new Set(
+                  (safeList?.entries ?? []).filter((entry) => entry.state.safe).map((entry) => entry.contextName),
+                )
+              }
             />
+          )}
+          {/* CS-37 (ui-ux §2(e)): one-click manual mark next to the picker. */}
+          {pinned !== null && safeState !== null && (
+            <button
+              type="button"
+              data-testid="safe-cluster-toggle"
+              aria-pressed={windowSafe}
+              onClick={toggleWindowSafe}
+              className="rounded border border-border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-border2 focus-visible:ring-1 focus-visible:ring-accent"
+            >
+              {windowSafe ? "Remove safe flag" : "Mark as safe"}
+            </button>
           )}
           {windowError !== null && (
             <span data-testid="window-error" role="alert" className="text-xs text-err">
@@ -6216,6 +6278,22 @@ export default function App() {
           </span>
         )}
         <span className="text-border2">|</span>
+        {/* CS-37 (ui-ux §2(a)): after the connection text, before the
+            forwards badge; hidden unless this window's cluster is safe. */}
+        {safeState?.safe === true && (
+          <>
+            <SafeClusterItem
+              state={safeState}
+              onClick={() =>
+                registryRef.current?.dispatch(
+                  { id: "settings.openClusters", args: {}, source: "menu" },
+                  whenContextOf(document.activeElement),
+                )
+              }
+            />
+            <span className="text-border2">|</span>
+          </>
+        )}
         <PortForwardBadge
           count={forwardInfos.length}
           expanded={forwardsOpen}
@@ -6518,6 +6596,12 @@ export default function App() {
           onClose={closeOverlay}
           error={settingsError}
           showWindowsShell={IS_WINDOWS}
+          safeClusters={{
+            list: safeList,
+            focusContext: settingsFocusCluster,
+            onSet: setSafeFlag,
+            onSetAutoDetect: setSafeAutoDetect,
+          }}
         />
       )}
       {/* CS-30 30-3 (ui-ux §3–§6): the CLI bar — a second surface of the
