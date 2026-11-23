@@ -116,6 +116,17 @@ type InspectorViewProps = {
    */
   onShell?: () => void;
   /**
+   * CS-34-6 (cs-34-inspector-ux design.md §34-6, additive): Logs button on
+   * every container card (`inspector-container-logs-<name>`). Absent => none.
+   */
+  onContainerLogs?: (container: string) => void;
+  /**
+   * CS-34-6 (additive): Shell button per container card
+   * (`inspector-container-shell-<name>`); `aria-disabled` + "Container is not
+   * running" for init or non-running containers; none for ephemeral.
+   */
+  onContainerShell?: (container: string) => void;
+  /**
    * CS-12-2 (cs-12-mutations design §4.5 / ui-ux §2.1): an additive actions
    * slot rendered in the header area once the describe snapshot is shown
    * (App passes `ResourceActions` for the pod while a cluster is connected).

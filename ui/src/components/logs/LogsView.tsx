@@ -79,6 +79,12 @@ export type LogsViewProps = {
   loadContainers?: (clusterId: string, namespace: string, pod: string) => Promise<PodContainers>;
   /** Scroll viewport height (px) — also the virtualizer `initialRect`. */
   viewportHeight?: number;
+  /**
+   * CS-34-6 (cs-34-inspector-ux design.md §34-6, additive): requested
+   * container; `seq` changes on each request. Boot uses it when listed (else
+   * the default); a new `seq` after boot restarts on that container.
+   */
+  containerRequest?: { name: string; seq: number };
 };
 
 /** Container option label: `name` / `name (init)` / `name (ephemeral)`. */
