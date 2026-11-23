@@ -1554,6 +1554,9 @@ pub(crate) enum CappedGet<'a> {
     List(&'a ListParams),
     /// `GET <path>/<name>` (default [`GetParams`])
     Get(&'a str),
+    /// `GET <path>` byte-exact: the path already carries the full validated
+    /// query (CS-13 G2 M1: `/openapi/v3/<gv>?hash=...`); nothing is appended.
+    Plain,
 }
 
 /// Narrow wire shape of an error `Status` body (≤ [`MAX_ERROR_BODY_BYTES`]).
@@ -1635,6 +1638,19 @@ pub(crate) async fn fetch_capped(
     let mut req = match op {
         CappedGet::List(lp) => request.list(lp),
         CappedGet::Get(name) => request.get(name, &GetParams::default()),
+        CappedGet::Plain => request.list(&ListParams::default()).and_then(|mut req| {
+            // kube-core 5.0.0 `Request::list` formats `"{path}?"`
+            // unconditionally, which corrupts a query already present in
+            // `path` (`?hash=X` -> `?hash=X?`, CS-13 G2 M1). Restore the
+            // exact validated target (same `uri_mut` pattern as CS-09/CS-12;
+            // the `http` crate is not a direct dependency, so the request is
+            // built through kube and only its URI is replaced).
+            match path.parse() {
+                Ok(uri) => *req.uri_mut() = uri,
+                Err(e) => return Err(kube::core::request::Error::BuildRequest(e.into())),
+            }
+            Ok(req)
+        }),
     }
     .map_err(|e| FetchError::Kube(kube::Error::BuildRequest(e)))?;
     if let Some(accept) = accept {

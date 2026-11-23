@@ -37,7 +37,7 @@ use std::sync::{Arc, OnceLock};
 use k8x_config::ConfigError;
 use k8x_config::settings::{
     SettingKey, SettingsDirEnv, SettingsPatch, SettingsSnapshot, SettingsStore, SettingsWarning,
-    normalize_reset_keys, settings_dir,
+    WindowsShell, normalize_reset_keys, settings_dir,
 };
 use k8x_core::K8xError;
 use serde::Serialize;
@@ -119,6 +119,20 @@ impl SettingsHandle {
             })
             .as_ref()
     }
+}
+
+/// CS-H10 D3: the saved `terminal.windowsShell` for a new terminal. The file
+/// is read in `spawn_blocking`; a missing directory, an invalid value (the
+/// loader already falls back) or a failed task yields the default
+/// (PowerShell) — never an error, so a terminal always opens.
+pub(crate) async fn windows_shell_setting(state: &SettingsState) -> WindowsShell {
+    let handle = state.handle();
+    tauri::async_runtime::spawn_blocking(move || match handle.store() {
+        Some(store) => store.load().values.terminal_windows_shell,
+        None => WindowsShell::Powershell,
+    })
+    .await
+    .unwrap_or(WindowsShell::Powershell)
 }
 
 /// Broadcast after every successful `config_set` / `config_reset` — other

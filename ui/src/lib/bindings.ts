@@ -164,6 +164,28 @@ export const commands = {
 	/**  Usage totals for the pods table (metrics-server only). */
 	resourcePodUsageList: (request: PodUsageListRequest_Deserialize) => typedError<PodUsageList_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_usage_list", { request })),
 	/**
+	 *  Node usage totals for the Nodes table (CS-29a, metrics-server only).
+	 * 
+	 *  A metrics failure is NOT an error: it arrives as
+	 *  `state.state === "unavailable"` with the node rows still listed; only a
+	 *  failing Node list rejects (see `k8x_kube::node_metrics::node_usage_list`).
+	 */
+	resourceNodeUsageList: (clusterId: string) => typedError<NodeUsageList_Serialize, IpcError>(__TAURI_INVOKE("resource_node_usage_list", { clusterId })),
+	/**
+	 *  Discover Prometheus Services in the window's cluster (CS-32, read-only).
+	 * 
+	 *  A failing Service list is NOT an error: it arrives as
+	 *  `state.state === "unavailable"` with a static hint.
+	 */
+	prometheusDiscover: (clusterId: string) => typedError<PromDiscovery, IpcError>(__TAURI_INVOKE("prometheus_discover", { clusterId })),
+	/**
+	 *  Prometheus history / throttling of one pod or a workload's pods (CS-32).
+	 * 
+	 *  A Prometheus/proxy failure is NOT an error: it arrives as
+	 *  `state.state === "unavailable"`; only invalid arguments reject.
+	 */
+	resourcePodHistory: (request: PodHistoryRequest) => typedError<PromHistory_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_history", { request })),
+	/**
 	 *  Aggregated discovery of a connected cluster (cached per connection, TTL
 	 *  `k8x_kube::discovery::DISCOVERY_TTL`; `refresh` bypasses the cache).
 	 * 
@@ -291,7 +313,7 @@ export const commands = {
 	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (pod not
 	 *  found / not running, RBAC `pods/portforward`, timeout — sanitized).
 	 */
-	portForwardStart: (request: PortForwardStartRequest, onEvent: Channel<PortForwardEvent>) => typedError<PortForwardInfo, IpcError>(__TAURI_INVOKE("port_forward_start", { request, onEvent })),
+	portForwardStart: (request: PortForwardStartRequest, onEvent: Channel<PortForwardEvent>) => typedError<PortForwardInfo_Serialize, IpcError>(__TAURI_INVOKE("port_forward_start", { request, onEvent })),
 	/**
 	 *  Stop one forward of this window. Idempotent for an ended forward.
 	 * 
@@ -305,7 +327,18 @@ export const commands = {
 	 *  # Errors
 	 *  Never in practice (kept fallible for the IPC convention).
 	 */
-	portForwardList: () => typedError<PortForwardInfo[], IpcError>(__TAURI_INVOKE("port_forward_list")),
+	portForwardList: () => typedError<PortForwardInfo_Serialize[], IpcError>(__TAURI_INVOKE("port_forward_list")),
+	/**
+	 *  CS-25: start forwarding `127.0.0.1:<localPort>` (0 = any free port) to a
+	 *  ready pod behind a Service port. The pod is resolved once at start (no
+	 *  re-pick). Same ownership, caps, events and re-check as [`port_forward_start`].
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, "No ready endpoints", non-TCP / undeclared
+	 *  port, ExternalName / no selector, cap, local port unavailable),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (sanitized).
+	 */
+	servicePortForwardStart: (request: ServicePortForwardRequest, onEvent: Channel<PortForwardEvent>) => typedError<PortForwardInfo_Serialize, IpcError>(__TAURI_INVOKE("service_port_forward_start", { request, onEvent })),
 	/**
 	 *  View one object (normalized; Secrets masked and read-only).
 	 * 
@@ -383,6 +416,16 @@ export const commands = {
 	 */
 	secretReveal: (clusterId: string, target: ResourceRef_Deserialize, key: string) => typedError<SecretReveal, IpcError>(__TAURI_INVOKE("secret_reveal", { clusterId, target, key })),
 	/**
+	 *  Self-contained, bounded JSON Schema of the kind behind one GVR, for the
+	 *  manifest editor's validation/completion (advisory only — the server
+	 *  dry-run stays authoritative).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (transport/parse failures of the fetch).
+	 */
+	resourceSchema: (clusterId: string, group: string, version: string, resource: string) => typedError<KindSchema_Serialize, IpcError>(__TAURI_INVOKE("resource_schema", { clusterId, group, version, resource })),
+	/**
 	 *  RBAC preflight (SelfSubjectAccessReview per applicable action).
 	 * 
 	 *  # Errors
@@ -409,12 +452,79 @@ export const commands = {
 	 */
 	resourceMutationExecute: (request: MutationExecuteRequest) => typedError<MutationDone, IpcError>(__TAURI_INVOKE("resource_mutation_execute", { request })),
 	/**
+	 *  Rollout status of one Deployment / StatefulSet / DaemonSet (ONE capped GET).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, unsupported kind, cluster-scoped target),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (RBAC
+	 *  `get`, not found, too large, timeout).
+	 */
+	workloadRolloutStatus: (clusterId: string, target: ResourceRef_Deserialize) => typedError<RolloutStatus, IpcError>(__TAURI_INVOKE("workload_rollout_status", { clusterId, target })),
+	/**
+	 *  Rollout history of one workload (ONE capped GET + ONE capped LIST of owned
+	 *  ReplicaSets / ControllerRevisions; newest 50 revisions).
+	 * 
+	 *  # Errors
+	 *  As [`workload_rollout_status`] (RBAC verbs `get` + `list`).
+	 */
+	workloadRolloutHistory: (clusterId: string, target: ResourceRef_Deserialize) => typedError<RolloutHistory_Serialize, IpcError>(__TAURI_INVOKE("workload_rollout_history", { clusterId, target })),
+	/**
+	 *  RBAC access matrix of the workload / node operations (CS-22 slice 22-2,
+	 *  design §3.3): `undo` (rollout kinds), `cordon` / `drain` (cluster-scoped
+	 *  `v1/nodes`). Display-only SSAR preflight — fail-open `Unknown`, never an
+	 *  error on review failure; the API server still enforces RBAC at execute.
+	 *  Unlike the rollout reads, a node target legitimately has NO namespace, so
+	 *  there is no namespace-required check here (the domain `ops_access` decides
+	 *  applicability).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (invalid target), [`IpcError::NotFound`] (cluster not
+	 *  connected). Review failures are reported as `Access::Unknown`, not errors.
+	 */
+	workloadOpsAccess: (clusterId: string, target: ResourceRef_Deserialize) => typedError<OpsAccess, IpcError>(__TAURI_INVOKE("workload_ops_access", { clusterId, target })),
+	/**
+	 *  Drain preview of one node (CS-22 slice 22-3, design §3.4): ONE capped node
+	 *  GET + ONE capped pod LIST + dry-run cordon + one dry-run eviction per
+	 *  evictable pod; issues a single-use drain ticket only when no pod is
+	 *  blocked. The node is NOT cordoned by the preview.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, too many pods, connection changed),
+	 *  [`IpcError::NotFound`] (cluster not connected), [`IpcError::K8s`] (RBAC,
+	 *  not found, too large, timeout).
+	 */
+	nodeDrainPrepare: (request: DrainPrepareRequest_Deserialize) => typedError<DrainPlan_Serialize, IpcError>(__TAURI_INVOKE("node_drain_prepare", { request })),
+	/**
+	 *  Execute exactly what a drain ticket holds (consumes the ticket): cordon
+	 *  the node, then evict the frozen pod set in listing order. Progress is
+	 *  pushed on `on_event` (one Channel per execute, CS-15 pattern); the final
+	 *  [`DrainSummary`] is also returned. No detached task (design §3.5): the
+	 *  command future awaits the whole run; a `Channel::send` failure (window
+	 *  gone) sets the cancel flag. The node stays cordoned whatever happens.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an unknown / expired / foreign drain id or a
+	 *  drain of this node already running; [`IpcError::NotFound`] (cluster not
+	 *  connected). Request failures are reported in the summary, not as errors.
+	 */
+	nodeDrainExecute: (request: DrainExecuteRequest, onEvent: Channel<DrainEvent>) => typedError<DrainSummary, IpcError>(__TAURI_INVOKE("node_drain_execute", { request, onEvent })),
+	/**
+	 *  Ask a running drain of THIS window to stop (no further evictions; the
+	 *  node stays cordoned). Window-scoped by design (D13): no cluster selector —
+	 *  the session only matches drains registered under this window's label.
+	 *  Returns whether a running drain was found and signalled.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] when `drainId` is blank or too long.
+	 */
+	nodeDrainCancel: (drainId: string) => typedError<boolean, IpcError>(__TAURI_INVOKE("node_drain_cancel", { drainId })),
+	/**
 	 *  Effective settings (defaults merged with the user's `settings.json`).
 	 * 
 	 *  # Errors
 	 *  Never in L1 (load is total); kept `Result` for the IPC error contract.
 	 */
-	configGet: () => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_get")),
+	configGet: () => typedError<SettingsSnapshot_Serialize, IpcError>(__TAURI_INVOKE("config_get")),
 	/**
 	 *  Write the `Some` fields of `patch`; returns the new effective settings and
 	 *  broadcasts [`ConfigChanged`].
@@ -423,7 +533,7 @@ export const commands = {
 	 *  [`IpcError::Invalid`] (empty patch), [`IpcError::Config`] (read-only
 	 *  store, newer file version, I/O — path + operation only).
 	 */
-	configSet: (patch: SettingsPatch_Deserialize) => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_set", { patch })),
+	configSet: (patch: SettingsPatch_Deserialize) => typedError<SettingsSnapshot_Serialize, IpcError>(__TAURI_INVOKE("config_set", { patch })),
 	/**
 	 *  Remove `keys` from the user file (empty = all) so they fall back to the
 	 *  defaults; returns the new effective settings and broadcasts
@@ -432,7 +542,7 @@ export const commands = {
 	 *  # Errors
 	 *  As [`config_set`] (no empty error: `[]` = all).
 	 */
-	configReset: (keys: SettingKey[]) => typedError<SettingsSnapshot, IpcError>(__TAURI_INVOKE("config_reset", { keys })),
+	configReset: (keys: SettingKey[]) => typedError<SettingsSnapshot_Serialize, IpcError>(__TAURI_INVOKE("config_reset", { keys })),
 	/**
 	 *  Open a window for `cluster` or focus the one that already has it
 	 *  (CS-23-3, OQ-8). `None` opens an empty window.
@@ -459,13 +569,162 @@ export const commands = {
 	 *  registry).
 	 */
 	windowTakeIntent: () => typedError<string | null, IpcError>(__TAURI_INVOKE("window_take_intent")),
+	/**
+	 *  Load (once) and report this window's layout. The key is the window's
+	 *  binding, resolved by Rust; an unbound window gets `layout: None` and is
+	 *  never persisted. A pop-out reports `role: Popout` from its staged flag
+	 *  even before its connect finished.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (poisoned lock, store failure).
+	 */
+	layoutGet: () => typedError<LayoutView_Serialize, IpcError>(__TAURI_INVOKE("layout_get")),
+	/**
+	 *  Save this window's arrangement under its binding's key — owner only.
+	 *  Anything but `Allowed` is a silent no-op outcome; the file is touched
+	 *  only after `prepare_save`, and the in-memory doc advances only after the
+	 *  write succeeded (`finish_save`). All under the one layout mutex.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (poisoned lock, invalid
+	 *  layout, store failure). A refusal is NOT an error: it is `saved: false`.
+	 */
+	layoutSave: (layout: WireLayout_Deserialize) => typedError<SaveOutcome_Serialize, IpcError>(__TAURI_INVOKE("layout_save", { layout })),
+	/**
+	 *  Re-read the file. `Defaulted` keeps the last good doc (the UI shows the
+	 *  status); `Ok` replaces it and bumps the generation; `NewerVersion` flips
+	 *  the process read-only.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (poisoned lock, store failure).
+	 */
+	layoutReload: () => typedError<LayoutView_Serialize, IpcError>(__TAURI_INVOKE("layout_reload")),
+	/**
+	 *  Remove only this window key's entry (owner only). The sole way out of the
+	 *  corrupt-file block; a newer-version file stays read-only. A refusal leaves
+	 *  the file untouched and reports the current view.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (unbound window, poisoned
+	 *  lock, store failure).
+	 */
+	layoutReset: () => typedError<LayoutView_Serialize, IpcError>(__TAURI_INVOKE("layout_reset")),
+	/**
+	 *  Move one data tab into a new compact window of the SAME cluster. The
+	 *  caller must be bound and not itself a pop-out; live-session kinds are
+	 *  refused by the core seed rule. The new label is Rust-allocated, staged
+	 *  (pop-out flag + seed) before the webview exists, and never returned: the
+	 *  new window boots through the existing intent + connect path.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (unbound / pop-out caller,
+	 *  immovable seed, window cap, build failure).
+	 */
+	layoutPopOut: (seed: WireSeed) => typedError<null, IpcError>(__TAURI_INVOKE("layout_pop_out", { seed })),
+	/**
+	 *  Move one data tab back from this pop-out into the owner window of the
+	 *  same cluster. The seed is stored for the owner, the owner is notified
+	 *  with an empty event (the payload travels through the one-shot slot), then
+	 *  this pop-out is closed (the destroy hook frees its flag and slot).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message (unbound / non-pop-out caller,
+	 *  immovable seed, no owner, delivery or close failure).
+	 */
+	layoutRedock: (seed: WireSeed) => typedError<null, IpcError>(__TAURI_INVOKE("layout_redock", { seed })),
+	/**
+	 *  One-shot: take this window's pending seed (pop-out / re-dock hand-over),
+	 *  if any. A second call returns `None`.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with a static message when the lock is poisoned.
+	 */
+	layoutTakeSeed: () => typedError<WireSeed | null, IpcError>(__TAURI_INVOKE("layout_take_seed")),
+	/**
+	 *  Dry-run a multi-document YAML text against the window's cluster; issues ONE
+	 *  single-use batch confirm id, and only when every document is ready/deferred.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (timeout, response too large, …).
+	 */
+	manifestDocsDryRun: (request: MultiDocDryRunRequest) => typedError<BatchDryRun_Serialize, IpcError>(__TAURI_INVOKE("manifest_docs_dry_run", { request })),
+	/**
+	 *  Apply exactly what a batch ticket holds, document by document, continuing
+	 *  past failures (consumes the ticket; no rollback, no cross-document
+	 *  transaction).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] on an unknown / expired / foreign ticket; otherwise
+	 *  as [`manifest_docs_dry_run`].
+	 */
+	manifestDocsApply: (request: MultiDocApplyRequest) => typedError<BatchApply_Serialize, IpcError>(__TAURI_INVOKE("manifest_docs_apply", { request })),
+	/**
+	 *  The connected subgraph around `root` in one namespace of the window's
+	 *  cluster; kinds the user may not list go to `unavailable`.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, unknown root), [`IpcError::NotFound`]
+	 *  (cluster not connected), [`IpcError::K8s`] (the root's own kind cannot be
+	 *  listed: `Forbidden` for RBAC, otherwise `root kind unavailable`).
+	 */
+	topologyGet: (clusterId: string, namespace: string, root: TopologyRoot) => typedError<TopologyResult, IpcError>(__TAURI_INVOKE("topology_get", { clusterId, namespace, root })),
+	/**
+	 *  Releases in one namespace (`None` ⇒ all namespaces), every status.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected). A helm failure is `Ok(Unavailable)`.
+	 */
+	helmReleasesList: (clusterId: string, namespace: string | null) => typedError<HelmReleasesResult, IpcError>(__TAURI_INVOKE("helm_releases_list", { clusterId, namespace })),
+	/**
+	 *  Revision history of one release (≤ 256 rows).
+	 * 
+	 *  # Errors
+	 *  As [`helm_releases_list`].
+	 */
+	helmReleaseHistory: (clusterId: string, release: ReleaseRef) => typedError<HelmHistoryResult, IpcError>(__TAURI_INVOKE("helm_release_history", { clusterId, release })),
+	/**
+	 *  Values of a release, ALWAYS masked ([`ValuesDetail::Structure`] — there
+	 *  is no raw mode). `all` = computed values (`--all`).
+	 * 
+	 *  # Errors
+	 *  As [`helm_releases_list`].
+	 */
+	helmReleaseValues: (clusterId: string, release: ReleaseRef, revision: number | null, all: boolean, detail: ValuesDetail) => typedError<HelmValuesResult, IpcError>(__TAURI_INVOKE("helm_release_values", { clusterId, release, revision, all, detail })),
+	/**
+	 *  Rendered manifest of a release, masked (Secrets masked; `List`s and
+	 *  unparsable documents replaced by a placeholder — fail closed).
+	 * 
+	 *  # Errors
+	 *  As [`helm_releases_list`].
+	 */
+	helmReleaseManifest: (clusterId: string, release: ReleaseRef, revision: number | null) => typedError<HelmManifestResult, IpcError>(__TAURI_INVOKE("helm_release_manifest", { clusterId, release, revision })),
+	/**
+	 *  Plan a rollback / uninstall: reads history + the relevant manifest, then
+	 *  issues ONE single-use ticket bound to {window, cluster, connection}.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, revision not in the history, the
+	 *  connection changed meanwhile), [`IpcError::NotFound`] (not connected).
+	 */
+	helmMutationPrepare: (clusterId: string, request: HelmMutationRequest_Deserialize) => typedError<HelmPrepareResult_Serialize, IpcError>(__TAURI_INVOKE("helm_mutation_prepare", { clusterId, request })),
+	/**
+	 *  Run exactly what a helm ticket holds (consumes it). Busy slots reject
+	 *  BEFORE the ticket is touched. The run is never cancelled (A4).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation, unknown / expired / foreign ticket,
+	 *  typed name mismatch), [`IpcError::NotFound`] (not connected).
+	 */
+	helmMutationExecute: (clusterId: string, confirmId: string, typedName: string | null) => typedError<HelmExecuteResult, IpcError>(__TAURI_INVOKE("helm_mutation_execute", { clusterId, confirmId, typedName })),
 };
 
 /** Events */
 export const events = {
 	appReady: makeEvent<AppReady, AppReady>("app-ready"),
 	clusterConnectProgress: makeEvent<ClusterConnectProgress_Serialize, ClusterConnectProgress_Deserialize>("cluster-connect-progress"),
-	configChanged: makeEvent<ConfigChanged, ConfigChanged>("config-changed"),
+	configChanged: makeEvent<ConfigChanged_Serialize, ConfigChanged_Deserialize>("config-changed"),
 	watchBatch: makeEvent<WatchBatch_Serialize, WatchBatch_Deserialize>("watch-batch"),
 };
 
@@ -541,6 +800,57 @@ export type ApplyOutcome_Serialize =
 { type: "applied"; text: string; format: ManifestFormat } | 
 /**  409 field-manager conflicts (the object changed after the dry-run). */
 { type: "conflict"; conflicts: FieldConflict_Serialize[] } | { type: "invalid"; causes: InvalidCause_Serialize[] };
+
+/**
+ *  Result of `manifest_docs_apply` (the ticket is consumed in every case).
+ *  No rollback and no cross-document transaction.
+ */
+export type BatchApply = BatchApply_Serialize | BatchApply_Deserialize;
+
+/**
+ *  Result of `manifest_docs_apply` (the ticket is consumed in every case).
+ *  No rollback and no cross-document transaction.
+ */
+export type BatchApply_Deserialize = {
+	documents: DocApplyItem_Deserialize[],
+	applied: number,
+	failed: number,
+};
+
+/**
+ *  Result of `manifest_docs_apply` (the ticket is consumed in every case).
+ *  No rollback and no cross-document transaction.
+ */
+export type BatchApply_Serialize = {
+	documents: DocApplyItem_Serialize[],
+	applied: number,
+	failed: number,
+};
+
+/**  Result of `manifest_docs_dry_run`. */
+export type BatchDryRun = BatchDryRun_Serialize | BatchDryRun_Deserialize;
+
+/**  Result of `manifest_docs_dry_run`. */
+export type BatchDryRun_Deserialize = {
+	documents: DocDryRunItem_Deserialize[],
+	/**  [`batch_gate`] of the outcomes. */
+	canApply: boolean,
+	/**  Present ONLY when `can_apply` (A8): the single-use batch ticket id. */
+	confirmId?: string | null,
+	/**  Echo of the request flag (the ticket applies with the same flag). */
+	force: boolean,
+};
+
+/**  Result of `manifest_docs_dry_run`. */
+export type BatchDryRun_Serialize = {
+	documents: DocDryRunItem_Serialize[],
+	/**  [`batch_gate`] of the outcomes. */
+	canApply: boolean,
+	/**  Present ONLY when `can_apply` (A8): the single-use batch ticket id. */
+	confirmId: string | null,
+	/**  Echo of the request flag (the ticket applies with the same flag). */
+	force: boolean,
+};
 
 /**  One ConfigMap `binaryData` key: decoded size only, never bytes. */
 export type BinaryEntry = {
@@ -630,11 +940,28 @@ export type ConditionInfo_Serialize = {
  *  Broadcast after every successful `config_set` / `config_reset` — other
  *  windows apply `snapshot` live (two-way settings, ADR-008 L1).
  */
-export type ConfigChanged = {
+export type ConfigChanged = ConfigChanged_Serialize | ConfigChanged_Deserialize;
+
+/**
+ *  Broadcast after every successful `config_set` / `config_reset` — other
+ *  windows apply `snapshot` live (two-way settings, ADR-008 L1).
+ */
+export type ConfigChanged_Deserialize = {
 	/**  Keys the write touched, [`SettingKey::ALL`] order. */
 	keys: SettingKey[],
 	/**  Effective settings after the write. */
-	snapshot: SettingsSnapshot,
+	snapshot: SettingsSnapshot_Deserialize,
+};
+
+/**
+ *  Broadcast after every successful `config_set` / `config_reset` — other
+ *  windows apply `snapshot` live (two-way settings, ADR-008 L1).
+ */
+export type ConfigChanged_Serialize = {
+	/**  Keys the write touched, [`SettingKey::ALL`] order. */
+	keys: SettingKey[],
+	/**  Effective settings after the write. */
+	snapshot: SettingsSnapshot_Serialize,
 };
 
 /**  One sanitized ConfigMap `data` value. */
@@ -859,6 +1186,251 @@ export type ContextInfo_Serialize = {
 /**  `table.density` — row height of the resource tables. */
 export type Density = "compact" | "comfortable";
 
+/**
+ *  Intent fields + display label — NEVER the raw command line (D9). Every
+ *  string is charset-validated and bounded (G1 M7); `label` ≤ 128 chars.
+ */
+export type DetectedIntent = DetectedIntent_Serialize | DetectedIntent_Deserialize;
+
+/**
+ *  Intent fields + display label — NEVER the raw command line (D9). Every
+ *  string is charset-validated and bounded (G1 M7); `label` ≤ 128 chars.
+ */
+export type DetectedIntent_Deserialize = {
+	verb: DetectedVerb,
+	resource: string,
+	name?: string | null,
+	namespace: DetectedNs,
+	selector?: string | null,
+	container?: string | null,
+	follow: boolean,
+	watch: boolean,
+	touchesSecrets: boolean,
+	label: string,
+};
+
+/**
+ *  Intent fields + display label — NEVER the raw command line (D9). Every
+ *  string is charset-validated and bounded (G1 M7); `label` ≤ 128 chars.
+ */
+export type DetectedIntent_Serialize = {
+	verb: DetectedVerb,
+	resource: string,
+	name: string | null,
+	namespace: DetectedNs,
+	selector: string | null,
+	container: string | null,
+	follow: boolean,
+	watch: boolean,
+	touchesSecrets: boolean,
+	label: string,
+};
+
+/**  Detected namespace scope: `{kind:"unspecified"}` | `{kind:"named",name}` | `{kind:"all"}`. */
+export type DetectedNs = { kind: "unspecified" } | { kind: "named"; name: string } | { kind: "all" };
+
+/**  Detected verb (navigation verbs only). */
+export type DetectedVerb = "get" | "describe" | "logs" | "exec";
+
+export type DocApplyItem = DocApplyItem_Serialize | DocApplyItem_Deserialize;
+
+export type DocApplyItem_Deserialize = {
+	index: number,
+	kind?: string | null,
+	name?: string | null,
+	namespace?: string | null,
+	outcome: DocApplyOutcome,
+};
+
+export type DocApplyItem_Serialize = {
+	index: number,
+	kind: string | null,
+	name: string | null,
+	namespace: string | null,
+	outcome: DocApplyOutcome,
+};
+
+/**  Per-document apply outcome (wire: camelCase, internally tagged `state`). */
+export type DocApplyOutcome = { state: "applied" } | { state: "conflict"; conflicts: number } | 
+/**  The server rejected the document (HTTP 422). */
+{ state: "invalid"; reason: DocInvalidReason } | { state: "failed"; reason: DocFailReason };
+
+/**  Per-document dry-run outcome (wire: camelCase, internally tagged `state`). */
+export type DocDryRun = 
+/**  The server accepted the dry-run; `created` = the object does not exist yet. */
+{ state: "ready"; changed: boolean; created: boolean } | { state: "invalid"; reason: DocInvalidReason } | { state: "conflict"; conflicts: number } | { state: "refused"; reason: DocInvalidReason } | 
+/**
+ *  The document's namespace is created by an earlier document of the same
+ *  text (`namespace_created_earlier`): a dry-run cannot see it yet.
+ */
+{ state: "deferred" };
+
+/**  One document of a batch dry-run. */
+export type DocDryRunItem = DocDryRunItem_Serialize | DocDryRunItem_Deserialize;
+
+/**  One document of a batch dry-run. */
+export type DocDryRunItem_Deserialize = {
+	index: number,
+	startLine: number,
+	/**  `None` when the document could not be parsed that far. */
+	kind?: string | null,
+	name?: string | null,
+	namespace?: string | null,
+	outcome: DocDryRun,
+};
+
+/**  One document of a batch dry-run. */
+export type DocDryRunItem_Serialize = {
+	index: number,
+	startLine: number,
+	/**  `None` when the document could not be parsed that far. */
+	kind: string | null,
+	name: string | null,
+	namespace: string | null,
+	outcome: DocDryRun,
+};
+
+/**  Why one document failed to apply (static tokens, never server text). */
+export type DocFailReason = 
+/**  The kind is no longer resolvable from discovery. */
+"unresolved" | "forbidden" | "notFound" | "timeout" | "tooLarge" | "server" | "unknown";
+
+/**
+ *  Why one document cannot be dry-run / applied. Static tokens (wire:
+ *  camelCase strings); never carries document text or parser output.
+ */
+export type DocInvalidReason = 
+/**
+ *  `parse_manifest_text` rejected the slice (syntax, not a mapping,
+ *  anchors, merge keys, tags, duplicate keys, budget, …).
+ */
+"parse" | "missingApiVersion" | "missingKind" | "missingName" | 
+/**  `metadata.generateName` without `metadata.name` (SSA needs a name). */
+"generateName" | "invalidName" | "invalidNamespace" | 
+/**  `v1` / `Secret` — view-only, refused. */
+"secret" | 
+/**  Kind not served by discovery (or served only by a stale group). */
+"unknownKind" | 
+/**  Cluster-scoped kind with `metadata.namespace` set. */
+"clusterScopedHasNamespace" | 
+/**  Discovery offers no `create` + `patch` for the kind. */
+"verbNotAllowed" | 
+/**  Same (apiVersion, kind, namespace, name) as an earlier document. */
+"duplicate";
+
+/**  Progress pushed to the UI Channel. Wire: internally tagged `kind`. */
+export type DrainEvent = { kind: "started"; total: number } | { kind: "cordoned" } | { kind: "podRetrying"; namespace: string; name: string; attempt: number } | { kind: "podDone"; result: PodResult } | { kind: "finished"; summary: DrainSummary };
+
+export type DrainExecuteRequest = {
+	clusterId: string,
+	drainId: string,
+};
+
+/**
+ *  Explicit risk options; both default `false`. `ignoreDaemonSets` is not an
+ *  option: DaemonSet pods are always skipped.
+ */
+export type DrainOptions = DrainOptions_Serialize | DrainOptions_Deserialize;
+
+/**
+ *  Explicit risk options; both default `false`. `ignoreDaemonSets` is not an
+ *  option: DaemonSet pods are always skipped.
+ */
+export type DrainOptions_Deserialize = {
+	/**  Allow evicting pods with `emptyDir` volumes (their data is lost). */
+	deleteEmptydirData?: boolean,
+	/**  Allow evicting pods without a controller (never recreated). */
+	force?: boolean,
+	/**
+	 *  Overall execute budget; `None` means [`DRAIN_DEFAULT_TIMEOUT_SECS`];
+	 *  `1..=`[`DRAIN_MAX_TIMEOUT_SECS`].
+	 */
+	timeoutSecs?: number | null,
+};
+
+/**
+ *  Explicit risk options; both default `false`. `ignoreDaemonSets` is not an
+ *  option: DaemonSet pods are always skipped.
+ */
+export type DrainOptions_Serialize = {
+	/**  Allow evicting pods with `emptyDir` volumes (their data is lost). */
+	deleteEmptydirData: boolean,
+	/**  Allow evicting pods without a controller (never recreated). */
+	force: boolean,
+	/**
+	 *  Overall execute budget; `None` means [`DRAIN_DEFAULT_TIMEOUT_SECS`];
+	 *  `1..=`[`DRAIN_MAX_TIMEOUT_SECS`].
+	 */
+	timeoutSecs: number | null,
+};
+
+export type DrainPlan = DrainPlan_Serialize | DrainPlan_Deserialize;
+
+export type DrainPlan_Deserialize = {
+	/**  `Some` only when no pod is blocked (a drain with blockers has no ticket). */
+	drainId?: string | null,
+	node: string,
+	alreadyCordoned: boolean,
+	/**  Listing order (the order `execute` evicts in). */
+	pods: DrainPodPlan[],
+	evictCount: number,
+	skipCount: number,
+	blockedCount: number,
+	options: DrainOptions_Deserialize,
+	expiresInSecs: number,
+};
+
+export type DrainPlan_Serialize = {
+	/**  `Some` only when no pod is blocked (a drain with blockers has no ticket). */
+	drainId: string | null,
+	node: string,
+	alreadyCordoned: boolean,
+	/**  Listing order (the order `execute` evicts in). */
+	pods: DrainPodPlan[],
+	evictCount: number,
+	skipCount: number,
+	blockedCount: number,
+	options: DrainOptions_Serialize,
+	expiresInSecs: number,
+};
+
+export type DrainPodPlan = {
+	namespace: string,
+	name: string,
+	disposition: PodDisposition,
+	pdb: PdbPreview,
+};
+
+export type DrainPrepareRequest = DrainPrepareRequest_Serialize | DrainPrepareRequest_Deserialize;
+
+export type DrainPrepareRequest_Deserialize = {
+	clusterId: string,
+	/**  Node name (validated like an object name). */
+	node: string,
+	options?: DrainOptions_Deserialize,
+};
+
+export type DrainPrepareRequest_Serialize = {
+	clusterId: string,
+	/**  Node name (validated like an object name). */
+	node: string,
+	options: DrainOptions_Serialize,
+};
+
+export type DrainState = 
+/**  Every planned pod is `Evicted` or `Gone`. */
+"completed" | 
+/**  Some pod `Changed` / `Blocked` / `Failed`, run finished normally. */
+"incomplete" | "cancelled" | "timedOut" | 
+/**  Cordon failed or an eviction answered 403 — nothing more is sent. */
+"aborted";
+
+export type DrainSummary = {
+	state: DrainState,
+	cordoned: boolean,
+	results: PodResult[],
+};
+
 /**  Result of `resource_manifest_dry_run`. */
 export type DryRunOutcome = DryRunOutcome_Serialize | DryRunOutcome_Deserialize;
 
@@ -1007,6 +1579,252 @@ export type FieldConflict_Serialize = {
 	field: string,
 };
 
+/**
+ *  `workbench.groupColors` — per-sidebar-group tab colour overrides
+ *  (CS-26 R-26-1/R-26-3). Keys = the 7 group ids of `ui/src/lib/nav/tree.ts`
+ *  (same order); an absent key = the theme default. One override applies to
+ *  both themes. Unknown keys are rejected (`deny_unknown_fields`); `None`
+ *  fields are omitted on the wire and in the file.
+ */
+export type GroupColors = GroupColors_Serialize | GroupColors_Deserialize;
+
+/**
+ *  `workbench.groupColors` — per-sidebar-group tab colour overrides
+ *  (CS-26 R-26-1/R-26-3). Keys = the 7 group ids of `ui/src/lib/nav/tree.ts`
+ *  (same order); an absent key = the theme default. One override applies to
+ *  both themes. Unknown keys are rejected (`deny_unknown_fields`); `None`
+ *  fields are omitted on the wire and in the file.
+ */
+export type GroupColors_Deserialize = {
+	cluster?: HexColor | null,
+	workloads?: HexColor | null,
+	config?: HexColor | null,
+	network?: HexColor | null,
+	storage?: HexColor | null,
+	access?: HexColor | null,
+	custom?: HexColor | null,
+};
+
+/**
+ *  `workbench.groupColors` — per-sidebar-group tab colour overrides
+ *  (CS-26 R-26-1/R-26-3). Keys = the 7 group ids of `ui/src/lib/nav/tree.ts`
+ *  (same order); an absent key = the theme default. One override applies to
+ *  both themes. Unknown keys are rejected (`deny_unknown_fields`); `None`
+ *  fields are omitted on the wire and in the file.
+ */
+export type GroupColors_Serialize = {
+	cluster?: HexColor,
+	workloads?: HexColor,
+	config?: HexColor,
+	network?: HexColor,
+	storage?: HexColor,
+	access?: HexColor,
+	custom?: HexColor,
+};
+
+export type HelmAction = "rollback" | "uninstall";
+
+/**
+ *  `helm_mutation_execute` result. `Busy`: every helm slot is taken — the
+ *  ticket was NOT consumed, retry later.
+ */
+export type HelmExecuteResult = { state: "succeeded" } | { state: "failed"; reason: HelmUnavailableReason; hint: string } | { state: "busy"; hint: string };
+
+/**  `helm_release_history` result. */
+export type HelmHistoryResult = { state: "available"; revisions: RevisionRow[] } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**
+ *  `helm_release_manifest` result (masked: Secrets, Lists and unparsable
+ *  documents never cross the boundary as source text).
+ */
+export type HelmManifestResult = { state: "available"; manifest: MaskedManifest } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**  Which mutation to prepare (webview input). */
+export type HelmMutationAction = "rollback" | "uninstall";
+
+/**  `helm_mutation_prepare` request. Untrusted (IPC). */
+export type HelmMutationRequest = HelmMutationRequest_Serialize | HelmMutationRequest_Deserialize;
+
+/**  `helm_mutation_prepare` request. Untrusted (IPC). */
+export type HelmMutationRequest_Deserialize = {
+	action: HelmMutationAction,
+	release: ReleaseRef,
+	/**  Rollback: the target revision (required, ≥ 1). Uninstall: must be absent. */
+	revision?: number | null,
+};
+
+/**  `helm_mutation_prepare` request. Untrusted (IPC). */
+export type HelmMutationRequest_Serialize = {
+	action: HelmMutationAction,
+	release: ReleaseRef,
+	/**  Rollback: the target revision (required, ≥ 1). Uninstall: must be absent. */
+	revision: number | null,
+};
+
+/**  Wire DTO of [`HelmPlan`] (what the confirm dialog shows). */
+export type HelmPlanView = HelmPlanView_Serialize | HelmPlanView_Deserialize;
+
+/**  Wire DTO of [`HelmPlan`] (what the confirm dialog shows). */
+export type HelmPlanView_Deserialize = {
+	confirmId: string,
+	action: HelmAction,
+	release: ReleaseRef,
+	/**  The window's pinned kube context (shown in every dialog). */
+	context: string,
+	risk: HelmRisk,
+	toRevision?: number | null,
+	/**  From helm history: hostile text, sanitized upstream, render as text. */
+	toChart?: string | null,
+	toStatus?: string | null,
+	typedNameRequired: boolean,
+	summary: ImpactSummary,
+};
+
+/**  Wire DTO of [`HelmPlan`] (what the confirm dialog shows). */
+export type HelmPlanView_Serialize = {
+	confirmId: string,
+	action: HelmAction,
+	release: ReleaseRef,
+	/**  The window's pinned kube context (shown in every dialog). */
+	context: string,
+	risk: HelmRisk,
+	toRevision: number | null,
+	/**  From helm history: hostile text, sanitized upstream, render as text. */
+	toChart: string | null,
+	toStatus: string | null,
+	typedNameRequired: boolean,
+	summary: ImpactSummary,
+};
+
+/**  `helm_mutation_prepare` result. */
+export type HelmPrepareResult = HelmPrepareResult_Serialize | HelmPrepareResult_Deserialize;
+
+/**  `helm_mutation_prepare` result. */
+export type HelmPrepareResult_Deserialize = { state: "ready"; plan: HelmPlanView_Deserialize } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**  `helm_mutation_prepare` result. */
+export type HelmPrepareResult_Serialize = { state: "ready"; plan: HelmPlanView_Serialize } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**  `helm_releases_list` result. */
+export type HelmReleasesResult = { state: "available"; releases: ReleaseSummary[] } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**
+ *  Risk of a helm mutation as shown to the user (mirror of
+ *  `k8x_core::risk::Risk`, which has no `specta::Type`).
+ */
+export type HelmRisk = "read-only" | "mutating" | "destructive";
+
+/**  Why a Helm read is unavailable (wire: camelCase). A helm failure is data. */
+export type HelmUnavailableReason = "notInstalled" | "unsupportedVersion" | "clusterUnreachable" | "forbidden" | "releaseNotFound" | "timeout" | "tooLarge" | "invalidOutput" | "cancelled" | "failed" | 
+/**  Every helm read slot (app-wide or this window's) is taken; retry. */
+"busy";
+
+/**
+ *  `helm_release_values` result. `values` is COMPACT JSON (the UI pretty-prints) of the
+ *  MASKED document ([`ValuesDetail::Structure`]: every string / number leaf
+ *  is `<masked>`; keys and shape stay).
+ */
+export type HelmValuesResult = { state: "available"; detail: ValuesDetail; values: string } | { state: "unavailable"; reason: HelmUnavailableReason; hint: string };
+
+/**
+ *  A validated `#rrggbb` colour (CS-26 R-26-3). Wire/file form: a string
+ *  matching `^#[0-9a-fA-F]{6}$`, always written lowercase. Copy-able so
+ *  [`Settings`] stays `Copy`; the private bytes can only be built by
+ *  [`HexColor::parse`], so an invalid colour is unrepresentable.
+ */
+export type HexColor = string;
+
+/**  Which series to chart (UXR-30 #3/#4/#7). */
+export type HistoryMetric = "cpuUsage" | "memoryWorkingSet" | "cpuThrottling";
+
+/**  One chart point; `v: None` is a gap (never drawn as `0`). */
+export type HistoryPoint = HistoryPoint_Serialize | HistoryPoint_Deserialize;
+
+/**  One chart point; `v: None` is a gap (never drawn as `0`). */
+export type HistoryPoint_Deserialize = {
+	/**  Unix seconds. */
+	t: number | null,
+	v?: number | null,
+};
+
+/**  One chart point; `v: None` is a gap (never drawn as `0`). */
+export type HistoryPoint_Serialize = {
+	/**  Unix seconds. */
+	t: number | null,
+	v: number | null,
+};
+
+/**  One history query: what, which metric, which window. */
+export type HistoryRequest = {
+	selector: HistorySelector,
+	metric: HistoryMetric,
+	window: HistoryWindow,
+};
+
+/**
+ *  1..=[`MAX_WORKLOAD_PODS`] pod names of ONE namespace (a pod = one name, a
+ *  workload = its current pods).
+ */
+export type HistorySelector = {
+	namespace: string,
+	pods: string[],
+};
+
+/**  One container's series (`container` is a validated DNS-1123 label). */
+export type HistorySeries = HistorySeries_Serialize | HistorySeries_Deserialize;
+
+/**  One container's series (`container` is a validated DNS-1123 label). */
+export type HistorySeries_Deserialize = {
+	container: string,
+	points: HistoryPoint_Deserialize[],
+};
+
+/**  One container's series (`container` is a validated DNS-1123 label). */
+export type HistorySeries_Serialize = {
+	container: string,
+	points: HistoryPoint_Serialize[],
+};
+
+/**  Where history numbers come from (UXR-30 #1). */
+export type HistorySource = "prometheus";
+
+/**  `available` or `unavailable { reason, hint }`. */
+export type HistoryState = { state: "available" } | { state: "unavailable"; reason: PromUnavailableReason; hint: string };
+
+/**  Selectable history window (wire names `15m` / `1h` / `6h` / `24h`). */
+export type HistoryWindow = "15m" | "1h" | "6h" | "24h";
+
+/**
+ *  Static facts about what a release changes (design-review A3) — shown in
+ *  the rollback / uninstall dialog. Counts only, no names or values.
+ */
+export type ImpactSummary = {
+	/**  Inspected documents. */
+	total: number,
+	/**  `(kind, count)` sorted by kind. */
+	byKind: ([string, number])[],
+	/**
+	 *  Namespaced documents whose `metadata.namespace` is set and differs
+	 *  from the release namespace (no namespace ⇒ release namespace).
+	 */
+	outsideNamespace: number,
+	/**
+	 *  Documents of a cluster-scoped kind (static list: `Namespace`,
+	 *  `ClusterRole`, `ClusterRoleBinding`, `CustomResourceDefinition`,
+	 *  `PersistentVolume`, `StorageClass`, `IngressClass`, `PriorityClass`,
+	 *  `MutatingWebhookConfiguration`, `ValidatingWebhookConfiguration`,
+	 *  `APIService`, `CSIDriver`, `RuntimeClass`).
+	 */
+	clusterScoped: number,
+	/**  Any `Role` / `RoleBinding` / `ClusterRole` / `ClusterRoleBinding`. */
+	rbac: boolean,
+	/**
+	 *  Documents hidden by the placeholder (a `List` holding a
+	 *  `ClusterRoleBinding` shows up HERE, never as `rbac == false` alone).
+	 */
+	uninspected: number,
+};
+
 /**  One 422 cause: field path + cause type token (never the message). */
 export type InvalidCause = InvalidCause_Serialize | InvalidCause_Deserialize;
 
@@ -1051,6 +1869,41 @@ export type KeyList =
 export type KeyValue = {
 	key: string,
 	value: string,
+};
+
+/**  Self-contained schema of one kind (wire, camelCase). */
+export type KindSchema = KindSchema_Serialize | KindSchema_Deserialize;
+
+/**  Self-contained schema of one kind (wire, camelCase). */
+export type KindSchema_Deserialize = {
+	status: SchemaStatus,
+	reason?: SchemaReason | null,
+	/**  Draft-07 JSON text; `Some` only when `status == Available`. */
+	schemaJson?: string | null,
+	/**
+	 *  `true` when the schema name does not start with `io.k8s.` (a CRD or
+	 *  aggregated API).
+	 */
+	crd: boolean,
+	group: string,
+	version: string,
+	kind: string,
+};
+
+/**  Self-contained schema of one kind (wire, camelCase). */
+export type KindSchema_Serialize = {
+	status: SchemaStatus,
+	reason: SchemaReason | null,
+	/**  Draft-07 JSON text; `Some` only when `status == Available`. */
+	schemaJson: string | null,
+	/**
+	 *  `true` when the schema name does not start with `io.k8s.` (a CRD or
+	 *  aggregated API).
+	 */
+	crd: boolean,
+	group: string,
+	version: string,
+	kind: string,
 };
 
 /**  One event of the involved object (sanitized, bounded). */
@@ -1101,6 +1954,33 @@ export type KubeEvent_Serialize = {
 	ageSecs: number | null,
 	/**  Seconds since `first_seen` at fetch time. */
 	firstAgeSecs: number | null,
+};
+
+/**  Role of the calling window for its context. */
+export type LayoutRole = "primary" | "popout";
+
+/**  Load status; `ReadOnly` = newer file version, never written. */
+export type LayoutStatus = "ok" | "defaulted" | "readOnly";
+
+/**  Answer of `layout_get` / `layout_reload` / `layout_reset`. */
+export type LayoutView = LayoutView_Serialize | LayoutView_Deserialize;
+
+/**  Answer of `layout_get` / `layout_reload` / `layout_reset`. */
+export type LayoutView_Deserialize = {
+	role: LayoutRole,
+	status: LayoutStatus,
+	layout?: WireLayout_Deserialize | null,
+	dropped: number,
+	generation: number,
+};
+
+/**  Answer of `layout_get` / `layout_reload` / `layout_reset`. */
+export type LayoutView_Serialize = {
+	role: LayoutRole,
+	status: LayoutStatus,
+	layout: WireLayout_Serialize | null,
+	dropped: number,
+	generation: number,
 };
 
 /**  Why a session ended normally. */
@@ -1264,6 +2144,22 @@ export type ManifestView = {
 	apiVersion: string,
 };
 
+/**  A manifest after masking. Manual `Debug`: counts only. */
+export type MaskedManifest = {
+	/**
+	 *  Documents joined with `---\n`; EVERY document re-serialized from its
+	 *  normalized value (comments / source text never survive) or replaced by
+	 *  [`UNPARSED_PLACEHOLDER`].
+	 */
+	text: string,
+	/**  Non-empty documents seen. */
+	docs: number,
+	/**  Documents that were Secrets (payload masked). */
+	maskedDocs: number,
+	/**  Documents replaced by the placeholder. */
+	unparsedDocs: number,
+};
+
 /**  List-level state. */
 export type MetricsListState = { state: "available" } | { state: "unavailable"; reason: UnavailableReason; hint: string };
 
@@ -1284,6 +2180,23 @@ timestamp: string; windowSecs: number | null;
 /**  `now − timestamp` at fetch time (≥ 0). */
 ageSecs: number } | { state: "unavailable"; reason: UnavailableReason; hint: string };
 
+/**  Argument of `manifest_docs_apply`. Untrusted. */
+export type MultiDocApplyRequest = {
+	clusterId: string,
+	confirmId: string,
+};
+
+/**  Argument of `manifest_docs_dry_run`. Untrusted. */
+export type MultiDocDryRunRequest = {
+	clusterId: string,
+	/**  Multi-document YAML, ≤ [`MAX_BATCH_TEXT_BYTES`]. */
+	text: string,
+	/**  Namespace for namespaced documents without `metadata.namespace`. */
+	defaultNamespace: string,
+	/**  `true` only after the user confirmed overriding field owners. */
+	force: boolean,
+};
+
 /**  Result of `resource_mutation_access`. */
 export type MutationAccess = {
 	delete: Access,
@@ -1301,7 +2214,22 @@ export type MutationAction = { type: "delete" } |
  *  Delete with `gracePeriodSeconds: 0`; pods only
  *  ([`supports_force_delete`]); still dry-run first and uid-preconditioned.
  */
-{ type: "forceDelete" } | { type: "scale"; replicas: number } | { type: "restart" };
+{ type: "forceDelete" } | { type: "scale"; replicas: number } | { type: "restart" } | 
+/**
+ *  CS-22: roll a Deployment / StatefulSet / DaemonSet back to a recorded
+ *  revision (`revision >= 1`). JSON-patch `replace /spec/template`.
+ */
+{ type: "undo"; 
+/**
+ *  CS-05: specta forbids BigInt-family types (u64); the override only
+ *  changes the TS type to `number` — the JSON wire value is unchanged
+ *  (`{"type":"undo","revision":N}`). Rust logic keeps `u64`.
+ */
+revision: number } | 
+/**  CS-22: `spec.unschedulable = true` on a `v1` node (cluster-scoped). */
+{ type: "cordon" } | 
+/**  CS-22: `spec.unschedulable = false` on a `v1` node. */
+{ type: "uncordon" };
 
 /**  Result of a successful `execute`. */
 export type MutationDone = {
@@ -1384,6 +2312,54 @@ export type MutationPrepareRequest_Serialize = {
 	action: MutationAction,
 };
 
+/**  Table payload of `resource_node_usage_list`. */
+export type NodeUsageList = NodeUsageList_Serialize | NodeUsageList_Deserialize;
+
+/**  Table payload of `resource_node_usage_list`. */
+export type NodeUsageList_Deserialize = {
+	source: UsageSource,
+	state: MetricsListState,
+	/**  Sorted by node name; one row per listed node. */
+	items: NodeUsageSummary_Deserialize[],
+	truncated: boolean,
+};
+
+/**  Table payload of `resource_node_usage_list`. */
+export type NodeUsageList_Serialize = {
+	source: UsageSource,
+	state: MetricsListState,
+	/**  Sorted by node name; one row per listed node. */
+	items: NodeUsageSummary_Serialize[],
+	truncated: boolean,
+};
+
+/**  One row of `resource_node_usage_list`. */
+export type NodeUsageSummary = NodeUsageSummary_Serialize | NodeUsageSummary_Deserialize;
+
+/**  One row of `resource_node_usage_list`. */
+export type NodeUsageSummary_Deserialize = {
+	name: string,
+	/**  Current usage (metrics-server); CPU millicores, memory working set. */
+	usage: ResourceAmounts_Deserialize,
+	/**  `status.allocatable` of the node (kube API). */
+	allocatable: ResourceAmounts_Deserialize,
+	/**  `usage / allocatable`, whole percent (may exceed 100). */
+	pctOfAllocatable: Percentages_Deserialize,
+	sample: MetricsSample_Deserialize,
+};
+
+/**  One row of `resource_node_usage_list`. */
+export type NodeUsageSummary_Serialize = {
+	name: string,
+	/**  Current usage (metrics-server); CPU millicores, memory working set. */
+	usage: ResourceAmounts_Serialize,
+	/**  `status.allocatable` of the node (kube API). */
+	allocatable: ResourceAmounts_Serialize,
+	/**  `usage / allocatable`, whole percent (may exceed 100). */
+	pctOfAllocatable: Percentages_Serialize,
+	sample: MetricsSample_Serialize,
+};
+
 /**  Why the pin was never applied. Wire tag `kind`. */
 export type NotAppliedReason = { kind: "wslShell" };
 
@@ -1402,6 +2378,19 @@ export type ObjectView = {
 	truncated: boolean,
 };
 
+/**
+ *  CS-22: access matrix of the workload / node operations (separate from
+ *  [`MutationAccess`], which is frozen by CS-12).
+ */
+export type OpsAccess = {
+	/**  `patch <resource>` (deploy / sts / ds) — rollout undo. */
+	undo: Access,
+	/**  `patch nodes` — cordon / uncordon. */
+	cordon: Access,
+	/**  `patch nodes` + `list pods` + `create pods/eviction` — drain. */
+	drain: Access,
+};
+
 /**  Controlling owner reference (`controller: true`). */
 export type OwnerInfo = {
 	kind: string,
@@ -1416,6 +2405,13 @@ export type OwnerSummary = {
 	kind: string,
 	name: string,
 };
+
+/**  Result of the per-pod server dry-run of the eviction (PDB preview). */
+export type PdbPreview = "allowed" | 
+/**  Dry-run eviction answered 429 (a PodDisruptionBudget blocks it now). */
+"blocked" | "unknown" | 
+/**  Not evictable (skipped / blocked) — no dry-run sent. */
+"notChecked";
 
 /**  Whole percentages (may exceed 100). `None` = not computable. */
 export type Percentages = Percentages_Serialize | Percentages_Deserialize;
@@ -1611,6 +2607,8 @@ export type PodDescribe_Serialize = {
 	truncated: boolean,
 };
 
+export type PodDisposition = "evict" | "skipDaemonSet" | "skipMirror" | "skipTerminating" | "blockedUnmanaged" | "blockedEmptyDir";
+
 /**  One event on the session Channel. */
 export type PodExecEvent = PodExecEvent_Serialize | PodExecEvent_Deserialize;
 
@@ -1647,6 +2645,14 @@ export type PodExecOpenRequest = {
 	rows: number,
 };
 
+/**  Arguments of `resource_pod_history`. */
+export type PodHistoryRequest = {
+	clusterId: string,
+	/**  `namespace/service:port` (session-only in the UI; validated again here). */
+	target: string,
+	request: HistoryRequest,
+};
+
 /**  Row identity for deletes (wire, camelCase). */
 export type PodKey = {
 	uid: string,
@@ -1661,6 +2667,27 @@ export type PodLabels = {
 	items: KeyValue[],
 	/**  At least one label was dropped by the count or byte cap. */
 	truncated: boolean,
+};
+
+export type PodOutcome = 
+/**  Eviction accepted (201). */
+"evicted" | 
+/**  404: already gone (counts as success). */
+"gone" | 
+/**  409: the pod is no longer the reviewed one (uid precondition) — skipped. */
+"changed" | 
+/**  429 until the deadline: a PodDisruptionBudget kept blocking it. */
+"blocked" | 
+/**  Any other error (static token). */
+"failed" | 
+/**  The drain stopped before this pod. */
+"notAttempted";
+
+export type PodResult = {
+	namespace: string,
+	name: string,
+	outcome: PodOutcome,
+	attempts: number,
 };
 
 /**  kubectl-style pod table row (safe presentation DTO). */
@@ -1883,7 +2910,10 @@ export type PortForwardEvent =
 { type: "ended"; reason: PortForwardEndReason };
 
 /**  Snapshot of one live forward (returned by `start` and `list`). */
-export type PortForwardInfo = {
+export type PortForwardInfo = PortForwardInfo_Serialize | PortForwardInfo_Deserialize;
+
+/**  Snapshot of one live forward (returned by `start` and `list`). */
+export type PortForwardInfo_Deserialize = {
 	forwardId: string,
 	clusterId: string,
 	namespace: string,
@@ -1905,6 +2935,39 @@ export type PortForwardInfo = {
 	bytesToPod: number,
 	/**  Bytes read from the pod (all connections, live). Same override. */
 	bytesFromPod: number,
+	/**  CS-25: Service name when started from a Service port; omitted for pod forwards. */
+	service?: string | null,
+	/**  CS-25: the Service port; omitted for pod forwards. */
+	servicePort?: number | null,
+};
+
+/**  Snapshot of one live forward (returned by `start` and `list`). */
+export type PortForwardInfo_Serialize = {
+	forwardId: string,
+	clusterId: string,
+	namespace: string,
+	pod: string,
+	remotePort: number,
+	/**  The bound local port (never `0`). */
+	localPort: number,
+	/**  `listener.local_addr()` — always `127.0.0.1:<localPort>`. */
+	localAddress: string,
+	activeConnections: number,
+	totalConnections: number,
+	rejectedConnections: number,
+	connectionErrors: number,
+	/**
+	 *  Bytes written to the pod (all connections, live). specta forbids
+	 *  BigInt-family types (CS-05 rule); the override only changes the TS type
+	 *  to `number` — the JSON value is the full u64 integer (exact ≤ 2^53).
+	 */
+	bytesToPod: number,
+	/**  Bytes read from the pod (all connections, live). Same override. */
+	bytesFromPod: number,
+	/**  CS-25: Service name when started from a Service port; omitted for pod forwards. */
+	service?: string,
+	/**  CS-25: the Service port; omitted for pod forwards. */
+	servicePort?: number,
 };
 
 /**
@@ -1995,6 +3058,71 @@ export type ProjectedSourceInfo_Serialize =
 /**  `clusterTrustBundle` / `podCertificate` (static name). */
 { type: "other"; kind: string } | { type: "unknown" };
 
+/**  A Service that may serve the Prometheus query API (the user picks one). */
+export type PromCandidate = {
+	target: PromTarget,
+};
+
+/**  Result of [`discover_prometheus`]. */
+export type PromDiscovery = {
+	state: PromDiscoveryState,
+	candidates: PromCandidate[],
+	truncated: boolean,
+};
+
+/**  `available` or `unavailable { reason, hint }` (static hint, never server text). */
+export type PromDiscoveryState = { state: "available" } | { state: "unavailable"; reason: PromUnavailableReason; hint: string };
+
+/**  Payload of `resource_pod_history` (slice 32-2). */
+export type PromHistory = PromHistory_Serialize | PromHistory_Deserialize;
+
+/**  Payload of `resource_pod_history` (slice 32-2). */
+export type PromHistory_Deserialize = {
+	source: HistorySource,
+	state: HistoryState,
+	metric: HistoryMetric,
+	window: HistoryWindow,
+	start: number | null,
+	end: number | null,
+	stepSecs: number,
+	/**  `Some("5m")` for rate-based metrics, `None` for `memoryWorkingSet`. */
+	rateWindow?: string | null,
+	/**  The query actually sent (copyable in the UI). */
+	promql: string,
+	/**  Empty unless `state == available`. */
+	series: HistorySeries_Deserialize[],
+	truncated: boolean,
+};
+
+/**  Payload of `resource_pod_history` (slice 32-2). */
+export type PromHistory_Serialize = {
+	source: HistorySource,
+	state: HistoryState,
+	metric: HistoryMetric,
+	window: HistoryWindow,
+	start: number | null,
+	end: number | null,
+	stepSecs: number,
+	/**  `Some("5m")` for rate-based metrics, `None` for `memoryWorkingSet`. */
+	rateWindow: string | null,
+	/**  The query actually sent (copyable in the UI). */
+	promql: string,
+	/**  Empty unless `state == available`. */
+	series: HistorySeries_Serialize[],
+	truncated: boolean,
+};
+
+/**  Validated service target; build it with [`parse_target`]. */
+export type PromTarget = {
+	namespace: string,
+	service: string,
+	/**  Decimal `1..=65535` or an IANA service name. */
+	port: string,
+};
+
+/**  Why history is not shown (static hints, never server text). */
+export type PromUnavailableReason = "forbidden" | "serviceNotFound" | "noEndpoints" | "queryRejected" | "noData" | "timeout" | "tooLarge" | "invalidResponse" | "error";
+
 /**  Pod QoS class. Wire: `"Guaranteed" | "Burstable" | "BestEffort"`. */
 export type QosClass = "Guaranteed" | "Burstable" | "BestEffort";
 
@@ -2008,6 +3136,26 @@ export type RefValue =
 { type: "notFound" } | 
 /**  The object GET was refused (403/401). */
 { type: "forbidden" };
+
+/**  A release in a namespace. Untrusted (IPC). */
+export type ReleaseRef = {
+	namespace: string,
+	name: string,
+};
+
+/**
+ *  `helm list --output=json` row (wire: camelCase). Every string sanitized
+ *  (`k8x_kube::sanitize::sanitize_capped`; ≤ 253 chars, `chart` / `status` …).
+ */
+export type ReleaseSummary = {
+	name: string,
+	namespace: string,
+	revision: number,
+	status: string,
+	chart: string,
+	appVersion: string,
+	updated: string,
+};
 
 /**
  *  CPU in millicores + memory (working set) in bytes. `None` = unknown /
@@ -2127,6 +3275,122 @@ export type ResourceTablePage_Serialize = {
 	truncatedColumns: boolean,
 };
 
+/**  `helm history --output=json` row (wire: camelCase); `description` ≤ 256. */
+export type RevisionRow = {
+	revision: number,
+	status: string,
+	chart: string,
+	appVersion: string,
+	updated: string,
+	description: string,
+};
+
+export type RolloutHistory = RolloutHistory_Serialize | RolloutHistory_Deserialize;
+
+export type RolloutHistory_Deserialize = {
+	/**  Newest first, at most [`MAX_HISTORY_REVISIONS`]. */
+	revisions: RolloutRevision_Deserialize[],
+	/**  More revisions exist than were returned (cap or LIST `continue`). */
+	truncated: boolean,
+};
+
+export type RolloutHistory_Serialize = {
+	/**  Newest first, at most [`MAX_HISTORY_REVISIONS`]. */
+	revisions: RolloutRevision_Serialize[],
+	/**  More revisions exist than were returned (cap or LIST `continue`). */
+	truncated: boolean,
+};
+
+export type RolloutPhase = "complete" | "inProgress" | 
+/**  Deployment `ProgressDeadlineExceeded`. */
+"stalled" | "paused" | 
+/**  `OnDelete` update strategy: nothing to track. */
+"notTracked";
+
+export type RolloutRevision = RolloutRevision_Serialize | RolloutRevision_Deserialize;
+
+export type RolloutRevision_Deserialize = {
+	/**
+	 *  CS-05: specta forbids BigInt-family types (u64); the override only
+	 *  changes the TS type to `number` — the JSON value is the full integer
+	 *  (revisions are far below 2^53). Rust logic keeps `u64`.
+	 */
+	revision: number,
+	/**  RFC 3339 `creationTimestamp` of the ReplicaSet / ControllerRevision. */
+	created?: string | null,
+	/**
+	 *  Container images of the revision's pod template (at most
+	 *  [`MAX_REVISION_IMAGES`], each sanitized to [`MAX_IMAGE_CHARS`] chars).
+	 */
+	images: string[],
+	/**  `kubernetes.io/change-cause`, sanitized to [`MAX_CHANGE_CAUSE_CHARS`] chars. */
+	changeCause?: string | null,
+	current: boolean,
+};
+
+export type RolloutRevision_Serialize = {
+	/**
+	 *  CS-05: specta forbids BigInt-family types (u64); the override only
+	 *  changes the TS type to `number` — the JSON value is the full integer
+	 *  (revisions are far below 2^53). Rust logic keeps `u64`.
+	 */
+	revision: number,
+	/**  RFC 3339 `creationTimestamp` of the ReplicaSet / ControllerRevision. */
+	created: string | null,
+	/**
+	 *  Container images of the revision's pod template (at most
+	 *  [`MAX_REVISION_IMAGES`], each sanitized to [`MAX_IMAGE_CHARS`] chars).
+	 */
+	images: string[],
+	/**  `kubernetes.io/change-cause`, sanitized to [`MAX_CHANGE_CAUSE_CHARS`] chars. */
+	changeCause: string | null,
+	current: boolean,
+};
+
+export type RolloutStatus = {
+	phase: RolloutPhase,
+	/**  Static template + numbers only (never cluster text). */
+	message: string,
+	/**
+	 *  CS-05: specta forbids BigInt-family types (i64); the override keeps the
+	 *  JSON wire value identical while making `just gen-types` succeed.
+	 */
+	generation: number,
+	/**  Same CS-05 override as [`Self::generation`]. */
+	observedGeneration: number,
+	desired: number,
+	updated: number,
+	ready: number,
+	available: number,
+};
+
+/**  Answer of `layout_save`; `reason` is `"notOwner"` / `"readOnly"` / `"unbound"`. */
+export type SaveOutcome = SaveOutcome_Serialize | SaveOutcome_Deserialize;
+
+/**  Answer of `layout_save`; `reason` is `"notOwner"` / `"readOnly"` / `"unbound"`. */
+export type SaveOutcome_Deserialize = {
+	saved: boolean,
+	reason?: string | null,
+};
+
+/**  Answer of `layout_save`; `reason` is `"notOwner"` / `"readOnly"` / `"unbound"`. */
+export type SaveOutcome_Serialize = {
+	saved: boolean,
+	reason: string | null,
+};
+
+/**  Why no schema is available (static tokens, never server text). */
+export type SchemaReason = 
+/**  Server has no OpenAPI v3 (pre-1.24) or the group-version is absent. */
+"noOpenapi" | 
+/**  The kind has no schema in the group-version document. */
+"kindNotFound" | "forbidden" | "timeout" | 
+/**  Unparseable document. */
+"invalid";
+
+/**  Outcome class of one schema request (wire, camelCase). */
+export type SchemaStatus = "available" | "unavailable" | "tooLarge";
+
 /**  One Secret data key: decoded length + UTF-8 validity. NO value field. */
 export type SecretKeyInfo = {
 	key: string,
@@ -2166,21 +3430,27 @@ export type ServerVersion = {
 	gitVersion: string,
 };
 
+/**
+ *  Argument of `service_port_forward_start` (CS-25). Untrusted: names + two
+ *  ports ONLY — never a bind address/host, context, kubeconfig or pod.
+ */
+export type ServicePortForwardRequest = {
+	clusterId: string,
+	/**  RFC 1123 label. */
+	namespace: string,
+	/**  RFC 1123 subdomain, <= 253. */
+	service: string,
+	/**  Must be declared in `Service.spec.ports`, 1..=65535. */
+	servicePort: number,
+	/**  `0` = any free port; otherwise `MIN_LOCAL_PORT..=65535`. */
+	localPort: number,
+};
+
 /**  The closed set of L1 setting keys (file key = serde name). */
-export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch";
+export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors" | "workbench.sideBar.pinned" | "workbench.panel.pinned" | "workbench.auxBar.pinned" | "terminal.windowsShell";
 
 /**  Effective L1 settings (defaults merged with the user file). */
-export type Settings = {
-	workbenchTheme: ThemePreference,
-	tableDensity: Density,
-	/**
-	 *  DECISIONS #40 (2): delete needs the typed word `delete` when true.
-	 *  Force delete is always typed, whatever this says.
-	 */
-	confirmTypedDelete: boolean,
-	/**  CS-23: cluster switch in a bound window (default: new window). */
-	windowOnClusterSwitch: ClusterSwitchPolicy,
-};
+export type Settings = Settings_Serialize | Settings_Deserialize;
 
 /**
  *  A partial update. Unknown fields are rejected at deserialization, so an
@@ -2197,6 +3467,16 @@ export type SettingsPatch_Deserialize = {
 	tableDensity?: Density | null,
 	confirmTypedDelete?: boolean | null,
 	windowOnClusterSwitch?: ClusterSwitchPolicy | null,
+	/**  CS-26: replaces the WHOLE `workbench.groupColors` object. */
+	workbenchGroupColors?: GroupColors_Deserialize | null,
+	/**  CS-26 R-26-9: `workbench.sideBar.pinned`. */
+	workbenchSideBarPinned?: boolean | null,
+	/**  CS-26 R-26-9: `workbench.panel.pinned`. */
+	workbenchPanelPinned?: boolean | null,
+	/**  CS-26 R-26-9: `workbench.auxBar.pinned`. */
+	workbenchAuxBarPinned?: boolean | null,
+	/**  CS-H10: `terminal.windowsShell`. */
+	terminalWindowsShell?: WindowsShell | null,
 };
 
 /**
@@ -2208,11 +3488,35 @@ export type SettingsPatch_Serialize = {
 	tableDensity: Density | null,
 	confirmTypedDelete: boolean | null,
 	windowOnClusterSwitch: ClusterSwitchPolicy | null,
+	/**  CS-26: replaces the WHOLE `workbench.groupColors` object. */
+	workbenchGroupColors: GroupColors_Serialize | null,
+	/**  CS-26 R-26-9: `workbench.sideBar.pinned`. */
+	workbenchSideBarPinned: boolean | null,
+	/**  CS-26 R-26-9: `workbench.panel.pinned`. */
+	workbenchPanelPinned: boolean | null,
+	/**  CS-26 R-26-9: `workbench.auxBar.pinned`. */
+	workbenchAuxBarPinned: boolean | null,
+	/**  CS-H10: `terminal.windowsShell`. */
+	terminalWindowsShell: WindowsShell | null,
 };
 
 /**  What the UI shows: effective values + which keys come from the file. */
-export type SettingsSnapshot = {
-	values: Settings,
+export type SettingsSnapshot = SettingsSnapshot_Serialize | SettingsSnapshot_Deserialize;
+
+/**  What the UI shows: effective values + which keys come from the file. */
+export type SettingsSnapshot_Deserialize = {
+	values: Settings_Deserialize,
+	/**  Keys with a valid value in the user file, [`SettingKey::ALL`] order. */
+	modified: SettingKey[],
+	/**  ≤ [`MAX_SETTINGS_WARNINGS`]. */
+	warnings: SettingsWarning[],
+	/**  `false` ⇒ `apply`/`reset` refuse (newer version, untrusted, no dir). */
+	writable: boolean,
+};
+
+/**  What the UI shows: effective values + which keys come from the file. */
+export type SettingsSnapshot_Serialize = {
+	values: Settings_Serialize,
 	/**  Keys with a valid value in the user file, [`SettingKey::ALL`] order. */
 	modified: SettingKey[],
 	/**  ≤ [`MAX_SETTINGS_WARNINGS`]. */
@@ -2242,6 +3546,52 @@ export type SettingsWarning =
 { kind: "untrusted" } | 
 /**  No per-user settings directory — defaults, store is read-only. */
 { kind: "noDirectory" };
+
+/**  Effective L1 settings (defaults merged with the user file). */
+export type Settings_Deserialize = {
+	workbenchTheme: ThemePreference,
+	tableDensity: Density,
+	/**
+	 *  DECISIONS #40 (2): delete needs the typed word `delete` when true.
+	 *  Force delete is always typed, whatever this says.
+	 */
+	confirmTypedDelete: boolean,
+	/**  CS-23: cluster switch in a bound window (default: new window). */
+	windowOnClusterSwitch: ClusterSwitchPolicy,
+	/**  CS-26: tab colour overrides per sidebar group (default: none). */
+	workbenchGroupColors: GroupColors_Deserialize,
+	/**  CS-26 R-26-9: primary side bar pinned (default: true). */
+	workbenchSideBarPinned: boolean,
+	/**  CS-26 R-26-9: bottom panel pinned (default: true). */
+	workbenchPanelPinned: boolean,
+	/**  CS-26 R-26-9: secondary side bar pinned (default: true). */
+	workbenchAuxBarPinned: boolean,
+	/**  CS-H10: Windows terminal shell (default: PowerShell). */
+	terminalWindowsShell: WindowsShell,
+};
+
+/**  Effective L1 settings (defaults merged with the user file). */
+export type Settings_Serialize = {
+	workbenchTheme: ThemePreference,
+	tableDensity: Density,
+	/**
+	 *  DECISIONS #40 (2): delete needs the typed word `delete` when true.
+	 *  Force delete is always typed, whatever this says.
+	 */
+	confirmTypedDelete: boolean,
+	/**  CS-23: cluster switch in a bound window (default: new window). */
+	windowOnClusterSwitch: ClusterSwitchPolicy,
+	/**  CS-26: tab colour overrides per sidebar group (default: none). */
+	workbenchGroupColors: GroupColors_Serialize,
+	/**  CS-26 R-26-9: primary side bar pinned (default: true). */
+	workbenchSideBarPinned: boolean,
+	/**  CS-26 R-26-9: bottom panel pinned (default: true). */
+	workbenchPanelPinned: boolean,
+	/**  CS-26 R-26-9: secondary side bar pinned (default: true). */
+	workbenchAuxBarPinned: boolean,
+	/**  CS-H10: Windows terminal shell (default: PowerShell). */
+	terminalWindowsShell: WindowsShell,
+};
 
 /**  One server-side printer column (wire, camelCase). */
 export type TableColumn = {
@@ -2327,12 +3677,20 @@ export type TerminalEvent = TerminalEvent_Serialize | TerminalEvent_Deserialize;
 /**  One event on the session Channel. `seq` starts at 1, +1 per event. */
 export type TerminalEvent_Deserialize = 
 /**  `bytes` = UTF-8 length of `data` (credit unit for `terminal_ack`). */
-{ type: "output"; seq: number; data: string; bytes: number } | { type: "pin"; seq: number; status: PinStatus_Deserialize } | { type: "exit"; seq: number; code?: number | null };
+{ type: "output"; seq: number; data: string; bytes: number } | { type: "pin"; seq: number; status: PinStatus_Deserialize } | { type: "exit"; seq: number; code?: number | null } | 
+/**  CS-30: a navigation command's output starts (trusted mark only). */
+{ type: "detected"; seq: number; id: number; intent: DetectedIntent_Deserialize } | 
+/**  CS-30: the detected command `id` finished. */
+{ type: "commandFinished"; seq: number; id: number; exitCode?: number | null };
 
 /**  One event on the session Channel. `seq` starts at 1, +1 per event. */
 export type TerminalEvent_Serialize = 
 /**  `bytes` = UTF-8 length of `data` (credit unit for `terminal_ack`). */
-{ type: "output"; seq: number; data: string; bytes: number } | { type: "pin"; seq: number; status: PinStatus_Serialize } | { type: "exit"; seq: number; code: number | null };
+{ type: "output"; seq: number; data: string; bytes: number } | { type: "pin"; seq: number; status: PinStatus_Serialize } | { type: "exit"; seq: number; code: number | null } | 
+/**  CS-30: a navigation command's output starts (trusted mark only). */
+{ type: "detected"; seq: number; id: number; intent: DetectedIntent_Serialize } | 
+/**  CS-30: the detected command `id` finished. */
+{ type: "commandFinished"; seq: number; id: number; exitCode: number | null };
 
 /**  Result of `terminal_open`. */
 export type TerminalHandle = TerminalHandle_Serialize | TerminalHandle_Deserialize;
@@ -2401,6 +3759,66 @@ export type TolerationInfo_Serialize = {
 	tolerationSeconds: number | null,
 };
 
+export type TopoEdge = {
+	/**  Node ids. */
+	from: string,
+	to: string,
+	kind: TopoEdgeKind,
+};
+
+/**  Edge meaning (wire: camelCase). */
+export type TopoEdgeKind = 
+/**  Ingress → Service (backend reference). */
+"routes" | 
+/**  Service → Pod (label selector). */
+"selects" | 
+/**  Owner → owned (ownerReferences by uid). */
+"owns";
+
+/**  Worst-of health (wire: camelCase). `Unknown` = no pod to judge from. */
+export type TopoHealth = "ok" | "warn" | "bad" | "unknown";
+
+/**  Kinds that can appear in the graph (wire: the Kubernetes `kind` string). */
+export type TopoKind = "Ingress" | "Service" | "Deployment" | "StatefulSet" | "DaemonSet" | "CronJob" | "ReplicaSet" | "Job" | "Pod";
+
+export type TopoNode = {
+	/**  `"<Kind>/<name>"`, unique in the graph. */
+	id: string,
+	kind: TopoKind,
+	name: string,
+	/**  `kind.layer()`. */
+	layer: number,
+	health: TopoHealth,
+};
+
+export type Topology = {
+	namespace: string,
+	/**  Node id of the root. */
+	root: string,
+	nodes: TopoNode[],
+	edges: TopoEdge[],
+	/**  Pods were dropped to respect [`MAX_TOPOLOGY_NODES`]. */
+	truncated: boolean,
+	/**  Number of dropped pods. */
+	omitted: number,
+};
+
+/**  Result of [`topology_for`]: the graph plus the kinds that could not be listed. */
+export type TopologyResult = {
+	topology: Topology,
+	/**
+	 *  Kinds whose list failed (403 / 404 / timeout / too large / incomplete
+	 *  page); the graph was built from the rest. Sorted, no duplicates.
+	 */
+	unavailable: TopoKind[],
+};
+
+/**  Root of the graph. Untrusted (IPC). */
+export type TopologyRoot = {
+	kind: TopoKind,
+	name: string,
+};
+
 /**  Why usage is not shown (D7: rendered as `—` + reason + fix). */
 export type UnavailableReason = 
 /**  `metrics.k8s.io` not served (metrics-server missing or not ready). */
@@ -2445,6 +3863,17 @@ export type UsageFigures_Serialize = {
 
 /**  Where usage numbers come from (UXR-30 #1: every number has a source). */
 export type UsageSource = "metricsServer";
+
+/**
+ *  How `helm get values` output is shown. A single variant on purpose
+ *  (design-review A2): there is no `Redacted` / raw mode.
+ */
+export type ValuesDetail = 
+/**
+ *  Every string / number leaf becomes [`VALUE_MASK`]; bool and null stay;
+ *  keys and shape stay.
+ */
+"structure";
 
 /**  One pod volume. */
 export type VolumeInfo = VolumeInfo_Serialize | VolumeInfo_Deserialize;
@@ -2630,6 +4059,60 @@ export type WatchStatus =
  */
 export type WindowOpened = {
 	focusedExisting: boolean,
+};
+
+/**
+ *  `terminal.windowsShell` — the shell a new integrated terminal starts on
+ *  Windows (CS-H10). Ignored on other platforms. The program path is always
+ *  resolved in Rust (k8x-term), never taken from IPC or the file.
+ */
+export type WindowsShell = 
+/**  Windows PowerShell (default). */
+"powershell" | 
+/**  `cmd.exe` (no shell integration). */
+"cmd" | 
+/**  Git for Windows `bash.exe`. */
+"gitBash";
+
+/**  One context layout on the wire (mirrors `ContextLayout`). */
+export type WireLayout = WireLayout_Serialize | WireLayout_Deserialize;
+
+/**  One context layout on the wire (mirrors `ContextLayout`). */
+export type WireLayout_Deserialize = {
+	bottomVisible: boolean,
+	rightVisible: boolean,
+	split?: WireSplit | null,
+	tabs: WireTab[],
+};
+
+/**  One context layout on the wire (mirrors `ContextLayout`). */
+export type WireLayout_Serialize = {
+	bottomVisible: boolean,
+	rightVisible: boolean,
+	split: WireSplit | null,
+	tabs: WireTab[],
+};
+
+/**  The single activity moved by pop-out / re-dock (mirrors `ActivitySeed`). */
+export type WireSeed = {
+	kind: string,
+	namespace: string,
+	target: string,
+};
+
+/**  Main-area split on the wire: `orientation` is `"horizontal"` / `"vertical"`. */
+export type WireSplit = {
+	orientation: string,
+	ratio: number,
+};
+
+/**  One tab on the wire (mirrors `k8x_core::layout::TabLayout`). */
+export type WireTab = {
+	kind: string,
+	namespace: string,
+	target: string,
+	zone: string,
+	group: number,
 };
 
 /* Tauri Specta runtime */

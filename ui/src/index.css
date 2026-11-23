@@ -25,6 +25,20 @@
   --color-prod: #ff6b6b;
   --color-ai: #bc8cff;
 
+  /* CS-26 R-26-1: one colour per sidebar group (7) + neutral for tool tabs.
+     Palette from the approved mockup v7; light `custom` darkened one step
+     (#00796b -> #007568) for >= 4.5:1 on panel2. All 8 pairwise distinct and
+     AA text contrast on bg/bg2/panel/panel2 in both themes
+     (kindColors.css.test.ts). User overrides: workbench.groupColors (26-3). */
+  --color-group-cluster: #9aa7b6;
+  --color-group-workloads: #5c9dff;
+  --color-group-config: #ff9b4a;
+  --color-group-network: #4cc76e;
+  --color-group-storage: #c89a6e;
+  --color-group-access: #cc8cf0;
+  --color-group-custom: #4dd0b4;
+  --color-group-neutral: #8b93a3;
+
   /* Type scale (cs-ui-q2 folded into CS-06b-2c-2, design.md D-4). Tailwind v4:
      the `--text-*` namespace IS the font-size scale, so redefining `--text-xs`
      / `--text-sm` resizes every existing `text-xs` / `text-sm` utility. Compact
@@ -96,6 +110,58 @@ tr.err > td {
   height: 100%;
 }
 
+/* CS-26-6 (feature.md F4, ui-ux.md "Panels"): the auto-hide overlay. The
+   panel stays MOUNTED while collapsed (keep-mounted rule) and slides OVER
+   the content when peeked. Slide <= 120 ms, tokens only (C1), no !important:
+   the global reduced-motion block below stops the keyframe slide and strips
+   transform/opacity transitions, so the overlay appears instantly there. */
+.dock-overlay {
+  transform: translateX(0);
+  transition: transform 100ms ease-out, opacity 100ms ease-out;
+  animation: dock-slide-left 100ms ease-out;
+}
+
+.dock-overlay-bottom {
+  animation-name: dock-slide-bottom;
+}
+
+.dock-overlay-right {
+  animation-name: dock-slide-right;
+}
+
+@keyframes dock-slide-left {
+  from {
+    transform: translateX(-8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes dock-slide-bottom {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes dock-slide-right {
+  from {
+    transform: translateX(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
 /* cs-ui-q1: base layer so Tailwind utilities (select-text/select-none,
    outline-none + focus-visible:ring-*) still win over these defaults. */
 @layer base {
@@ -126,6 +192,15 @@ tr.err > td {
     --color-info: #0a5bb8;
     --color-prod: #b3261e;
     --color-ai: #7136d6;
+    /* CS-26 R-26-1: light overrides of the group tokens (see @theme). */
+    --color-group-cluster: #4a5866;
+    --color-group-workloads: #1c5fd1;
+    --color-group-config: #b04a00;
+    --color-group-network: #1a7a3a;
+    --color-group-storage: #7a5230;
+    --color-group-access: #8a3fb0;
+    --color-group-custom: #007568;
+    --color-group-neutral: #5a636d;
   }
 
   /* R1: chrome only — never content elements (td/tr/table/p/pre/code/li/

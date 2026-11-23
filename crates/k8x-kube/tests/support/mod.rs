@@ -11,6 +11,7 @@
 //! content_type }` so tests can assert GET-only, the query string and the
 //! content negotiation.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -104,17 +105,24 @@ pub fn fake_api(routes: Vec<(&'static str, Reply)>) -> Fake {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&seen);
     let routes = Arc::new(routes);
+    let hits = Arc::new(Mutex::new(HashMap::new()));
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let log = Arc::clone(&log);
             let routes = Arc::clone(&routes);
-            std::thread::spawn(move || serve(stream, &log, &routes));
+            let hits = Arc::clone(&hits);
+            std::thread::spawn(move || serve(stream, &log, &routes, &hits));
         }
     });
     Fake { port, seen }
 }
 
-fn serve(mut stream: std::net::TcpStream, log: &Mutex<Vec<Seen>>, routes: &[(&'static str, Reply)]) {
+fn serve(
+    mut stream: std::net::TcpStream,
+    log: &Mutex<Vec<Seen>>,
+    routes: &[(&'static str, Reply)],
+    hits: &Mutex<HashMap<&'static str, usize>>,
+) {
     let mut head = Vec::new();
     let mut buf = [0u8; 1024];
     while !head.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -156,12 +164,28 @@ fn serve(mut stream: std::net::TcpStream, log: &Mutex<Vec<Seen>>, routes: &[(&'s
         body,
         content_type,
     });
-    let reply = routes
+    // CS-22: several routes with the SAME key answer successive requests in
+    // order (the last one repeats) — 429-then-201 flows. Unique keys behave as before.
+    let found = routes
         .iter()
-        .find(|(p, _)| p.contains('?') && *p == exact)
-        .or_else(|| routes.iter().find(|(p, _)| *p == keyed))
-        .or_else(|| routes.iter().find(|(p, _)| *p == path))
-        .map(|(_, r)| r.clone())
+        .position(|(p, _)| p.contains('?') && *p == exact)
+        .or_else(|| routes.iter().position(|(p, _)| *p == keyed))
+        .or_else(|| routes.iter().position(|(p, _)| *p == path));
+    let reply = found
+        .map(|i| {
+            let key = routes[i].0;
+            let same: Vec<usize> = routes
+                .iter()
+                .enumerate()
+                .filter(|(_, (k, _))| *k == key)
+                .map(|(j, _)| j)
+                .collect();
+            let mut hits = hits.lock().expect("lock");
+            let n = hits.entry(key).or_insert(0usize);
+            let pick = same[(*n).min(same.len() - 1)];
+            *n += 1;
+            routes[pick].1.clone()
+        })
         .unwrap_or(Reply::Respond {
             status: "404 Not Found",
             content_type: "text/plain",
@@ -189,6 +213,9 @@ pub fn conn_for(port: u16) -> ClusterConnection {
     let uri = format!("http://127.0.0.1:{port}").parse().expect("valid uri");
     let mut config = kube::Config::new(uri);
     config.default_namespace = "team-a".to_owned();
+    // Match production (auth/mod.rs): no hidden client retry, so fake-server
+    // seq routes and always-429 routes are seen exactly once (IA-22-3-a).
+    config.default_retry = false;
     let client = kube::Client::try_from(config).expect("client");
     ClusterConnection::from_client(client, "table-test")
 }

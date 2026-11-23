@@ -8,3 +8,15 @@ publish = false
 
 [dependencies]
 k8x-core = { path = "../k8x-core" }
+# CS-33 33-2b (design §1.6): path dep on a sibling workspace crate — no new crate.
+k8x-kube = { path = "../k8x-kube" }
+# Workspace deps already locked and used by sibling crates — no new crate.
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+specta = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+# Standalone `cargo test -p k8x-helm` must link `k8x-kube` (its k8s-openapi
+# version feature is deliberately off in libs) — same as `k8x-kube`'s dev-deps.
+k8s-openapi = { workspace = true, features = ["v1_36"] }

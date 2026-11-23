@@ -1,4 +1,5 @@
-//! Pod resource usage commands (CS-17, Zone B) — request/response only.
+//! Pod (CS-17) and node (CS-29a) resource usage commands (Zone B) —
+//! request/response only.
 //!
 //! Contract (openspec/changes/cs-17-pod-metrics/design.md — frozen; tests
 //! `crates/k8x-core/tests/wire_metrics.rs`):
@@ -18,6 +19,8 @@ use std::sync::Arc;
 use k8x_core::echo::{escaped_preview, not_connected_message};
 use k8x_kube::client::ClusterConnection;
 use k8x_kube::metrics::{PodUsage, PodUsageList, USAGE_TIMEOUT};
+use k8x_kube::node_metrics::NodeUsageList;
+use k8x_kube::prometheus::{HISTORY_TIMEOUT, MAX_WORKLOAD_PODS, PromDiscovery, PromHistory};
 use serde::Deserialize;
 
 use crate::ipc_error::IpcError;
@@ -220,4 +223,147 @@ fn is_dns1123_label(s: &str) -> bool {
 /// DNS-1123 subdomain: ≤253 bytes, dot-separated DNS-1123 labels.
 fn is_dns1123_subdomain(s: &str) -> bool {
     !s.is_empty() && s.len() <= 253 && s.split('.').all(is_dns1123_label)
+}
+
+// ---------------------------------------------------------------------------
+// CS-29a - node usage (design.md 29a; tests
+// `crates/k8x-core/tests/wire_node_metrics.rs` + `window_f1_guard.rs`).
+// Same shape as the pod commands above: validate -> resolve_cluster (CS-23
+// F1) -> connected() (never auto-connect) -> k8x_kube::node_metrics.
+// ---------------------------------------------------------------------------
+
+/// Boundary validation of `resource_node_usage_list` (pure): `clusterId`
+/// blank or > [`MAX_CLUSTER_ID_LEN`] chars -> `Invalid` containing `clusterId`.
+///
+/// # Errors
+/// [`IpcError::Invalid`] as above.
+pub fn validate_node_usage_args(cluster_id: &str) -> Result<(), IpcError> {
+    validate_cluster_id(cluster_id)
+}
+
+/// Node usage totals for the Nodes table (CS-29a, metrics-server only).
+///
+/// A metrics failure is NOT an error: it arrives as
+/// `state.state === "unavailable"` with the node rows still listed; only a
+/// failing Node list rejects (see `k8x_kube::node_metrics::node_usage_list`).
+#[tauri::command]
+#[specta::specta]
+pub async fn resource_node_usage_list(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    cluster_id: String,
+) -> Result<NodeUsageList, IpcError> {
+    validate_node_usage_args(&cluster_id)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
+    k8x_kube::node_metrics::node_usage_list(&conn, USAGE_TIMEOUT)
+        .await
+        .map_err(IpcError::from)
+}
+
+// ---------------------------------------------------------------------------
+// CS-32 32-2 - Prometheus history (design.md §2; tests
+// `crates/k8x-core/tests/wire_prometheus.rs` + `window_f1_guard.rs`).
+// ---------------------------------------------------------------------------
+
+/// Arguments of `resource_pod_history`.
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PodHistoryRequest {
+    pub cluster_id: String,
+    /// `namespace/service:port` (session-only in the UI; validated again here).
+    pub target: String,
+    pub request: k8x_kube::prometheus::HistoryRequest,
+}
+
+/// Pod names with duplicates removed, first occurrence kept (g2-review N2).
+#[must_use]
+pub fn dedupe_pods(pods: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    pods.iter().filter(|p| seen.insert(p.as_str())).cloned().collect()
+}
+
+/// Boundary validation of `resource_pod_history` (pure).
+///
+/// # Errors
+/// [`IpcError::Invalid`] naming `clusterId`, `target`, `namespace`, `pods` or `pod`.
+pub fn validate_pod_history_request(r: &PodHistoryRequest) -> Result<(), IpcError> {
+    validate_cluster_id(&r.cluster_id)?;
+    // design-review C5: the target is named but never echoed.
+    if k8x_kube::prometheus::parse_target(&r.target).is_err() {
+        return Err(IpcError::Invalid {
+            message: "`target` must be `namespace/service:port` — DNS-1123 namespace, DNS-1035 \
+                      service name, port 1-65535 or an IANA service name; fix the value and retry"
+                .to_owned(),
+        });
+    }
+    let selector = &r.request.selector;
+    if !is_dns1123_label(&selector.namespace) {
+        return Err(invalid(
+            "namespace",
+            "must be a DNS-1123 label: lowercase letters/digits or '-', first/last char alphanumeric, max 63 chars",
+            &selector.namespace,
+        ));
+    }
+    // Duplicates collapse first (g2-review N2): 33 copies of one pod are one pod.
+    let pods = dedupe_pods(&selector.pods);
+    if pods.is_empty() || pods.len() > MAX_WORKLOAD_PODS {
+        return Err(IpcError::Invalid {
+            message: format!("`pods` must list 1 to {MAX_WORKLOAD_PODS} distinct pods of one namespace"),
+        });
+    }
+    for pod in &pods {
+        if !is_dns1123_subdomain(pod) {
+            return Err(invalid(
+                "pod",
+                "must be a DNS-1123 subdomain: lowercase letters/digits, '-' or '.', first/last char alphanumeric, max 253 chars",
+                pod,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Discover Prometheus Services in the window's cluster (CS-32, read-only).
+///
+/// A failing Service list is NOT an error: it arrives as
+/// `state.state === "unavailable"` with a static hint.
+#[tauri::command]
+#[specta::specta]
+pub async fn prometheus_discover(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    cluster_id: String,
+) -> Result<PromDiscovery, IpcError> {
+    validate_cluster_id(&cluster_id)?;
+    // CS-23 F1: binding is the authority; the client id is only a claim.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
+    k8x_kube::prometheus::discover_prometheus(&conn, HISTORY_TIMEOUT)
+        .await
+        .map_err(IpcError::from)
+}
+
+/// Prometheus history / throttling of one pod or a workload's pods (CS-32).
+///
+/// A Prometheus/proxy failure is NOT an error: it arrives as
+/// `state.state === "unavailable"`; only invalid arguments reject.
+#[tauri::command]
+#[specta::specta]
+pub async fn resource_pod_history(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    request: PodHistoryRequest,
+) -> Result<PromHistory, IpcError> {
+    validate_pod_history_request(&request)?;
+    // CS-23 F1: resolve the claim against this window's binding first.
+    let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    let conn = connected(&state, &cluster_id).await?;
+    let target = k8x_kube::prometheus::parse_target(&request.target).map_err(IpcError::from)?;
+    let mut history = request.request;
+    history.selector.pods = dedupe_pods(&history.selector.pods);
+    k8x_kube::prometheus::fetch_history(&conn, &target, &history, HISTORY_TIMEOUT)
+        .await
+        .map_err(IpcError::from)
 }

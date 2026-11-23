@@ -16,22 +16,28 @@ pub mod commands;
 pub mod config_data;
 pub mod connect;
 pub mod discovery;
+pub mod helm;
 pub mod inspect;
 pub mod ipc_error;
+pub mod layout;
 pub mod lifecycle;
 pub mod logs;
 pub mod manifest;
 pub mod metrics;
+pub mod multidoc;
 pub mod mutation;
 pub mod object_view;
 pub mod pod_exec;
 pub mod port_forward;
+pub mod schema;
 pub mod secret_reveal;
 pub mod settings;
 pub mod state;
 pub mod terminal;
+pub mod topology;
 pub mod watch;
 pub mod window;
+pub mod workload;
 
 use serde::Serialize;
 use specta::Type;
@@ -86,6 +92,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             inspect::resource_describe_pod,
             metrics::resource_pod_usage,
             metrics::resource_pod_usage_list,
+            metrics::resource_node_usage_list,
+            metrics::prometheus_discover,
+            metrics::resource_pod_history,
             discovery::resource_discover,
             discovery::resource_list_table,
             inspect::resource_events,
@@ -103,6 +112,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             port_forward::port_forward_start,
             port_forward::port_forward_stop,
             port_forward::port_forward_list,
+            port_forward::service_port_forward_start,
             manifest::resource_manifest_view,
             manifest::resource_manifest_dry_run,
             manifest::resource_manifest_apply,
@@ -112,14 +122,37 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             config_data::resource_secret_keys,
             config_data::resource_pod_config_refs,
             secret_reveal::secret_reveal,
+            schema::resource_schema,
             mutation::resource_mutation_access,
             mutation::resource_mutation_prepare,
             mutation::resource_mutation_execute,
+            workload::workload_rollout_status,
+            workload::workload_rollout_history,
+            workload::workload_ops_access,
+            workload::node_drain_prepare,
+            workload::node_drain_execute,
+            workload::node_drain_cancel,
             settings::config_get,
             settings::config_set,
             settings::config_reset,
             window::window_open,
-            window::window_take_intent
+            window::window_take_intent,
+            layout::layout_get,
+            layout::layout_save,
+            layout::layout_reload,
+            layout::layout_reset,
+            layout::layout_pop_out,
+            layout::layout_redock,
+            layout::layout_take_seed,
+            multidoc::manifest_docs_dry_run,
+            multidoc::manifest_docs_apply,
+            topology::topology_get,
+            helm::helm_releases_list,
+            helm::helm_release_history,
+            helm::helm_release_values,
+            helm::helm_release_manifest,
+            helm::helm_mutation_prepare,
+            helm::helm_mutation_execute
         ])
         .events(collect_events![
             AppReady,

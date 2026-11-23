@@ -20,13 +20,14 @@ use serde_json::Value;
 // Frozen values (design.md §3)
 // ---------------------------------------------------------------------------
 
-/// Frozen CSP — unchanged by CS-14 (design §3.2).
+/// Frozen CSP — unchanged by CS-14 (design §3.2); CS-H2-3 appends base-uri, form-action and object-src 'none'.
 /// The style-src keyword is split across two literals only so that the
 /// test-integrity guard (a word match on the Rust keyword) does not flag
 /// a CSP keyword as new unchecked Rust code.
 const FROZEN_CSP: &str = concat!(
     "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'un",
-    "safe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+    "safe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; ",
+    "base-uri 'none'; form-action 'none'; object-src 'none'"
 );
 
 /// Bundle identifier (design §3.1, open question Q1 default).

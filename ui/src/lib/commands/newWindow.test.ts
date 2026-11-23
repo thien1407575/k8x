@@ -26,11 +26,22 @@ const BASE = {
 };
 
 describe("workbench.newWindow registry entry (CS-23-4)", () => {
-  it("is the 29th and LAST id, in COMMANDS and COMMAND_IDS", () => {
-    expect(COMMAND_IDS).toHaveLength(29);
-    expect<string>(COMMAND_IDS[COMMAND_IDS.length - 1]).toBe(ID);
-    expect(COMMANDS).toHaveLength(29);
-    expect<string>(COMMANDS[COMMANDS.length - 1].id).toBe(ID);
+  // evolved by cs-22 (planner edit, IA-22-4-e): the 4 workload commands (D12) are appended after newWindow;
+  // evolved by merge cs-26 (IA-26-merge-b): workbench.newTerminal (CS-26-5) is appended after them, so newWindow
+  // is now the 6th-from-last id; the COMMANDS/COMMAND_IDS parallel-order invariant is unchanged.
+  it("is the 6th-from-last id (4 CS-22 commands + workbench.newTerminal follow), in COMMANDS and COMMAND_IDS", () => {
+    // evolved by cs-25-2 (planner edit, OQ-25-6): pure total-count pin replaced by an invariant.
+    expect(COMMANDS.length).toBe(COMMAND_IDS.length);
+    // evolved by cs-31 (planner edit, IA-31-3-b): the 7 CS-31 layout ids are appended last - positions shift by 7.
+    expect<string>(COMMAND_IDS[COMMAND_IDS.length - 13]).toBe(ID);
+    expect<string>(COMMANDS[COMMANDS.length - 13].id).toBe(ID);
+    expect<string[]>(COMMAND_IDS.slice(-12, -7)).toEqual([
+      "resource.rolloutUndo",
+      "resource.cordon",
+      "resource.uncordon",
+      "resource.drain",
+      "workbench.newTerminal",
+    ]);
   });
 
   it("is a user-only, non-mutating, argument-less Workbench command available with no cluster", () => {

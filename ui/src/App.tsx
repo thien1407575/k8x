@@ -41,6 +41,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -48,8 +49,22 @@ import { createPortal } from "react-dom";
 import ContextPicker from "./components/ContextPicker";
 import ClusterBanner from "./components/shell/ClusterBanner";
 import NewWindowButton from "./components/shell/NewWindowButton";
+import NewTerminalButton from "./components/shell/NewTerminalButton";
+import SettingsButton from "./components/shell/SettingsButton";
+import SidebarResizer, { SIDEBAR_WIDTH_DEFAULT } from "./components/shell/SidebarResizer";
 import { decideClusterSwitch } from "./lib/window/clusterSwitch";
 import { openWindow, takeWindowIntent } from "./lib/window/windowIpc";
+import {
+  layoutGet,
+  layoutPopOut,
+  layoutRedock,
+  layoutReload,
+  layoutReset,
+  layoutSave,
+  layoutTakeSeed,
+  onLayoutSeed,
+} from "./lib/layout/layoutIpc";
+import type { LayoutRole, LayoutView, WireLayout, WireSeed } from "./lib/bindings";
 import FilterBar from "./components/FilterBar";
 import Icon, { type IconName } from "./components/icons/Icon";
 import InspectorView from "./components/inspector/InspectorView";
@@ -69,11 +84,25 @@ import PodsUsageTable from "./components/PodsUsageTable";
 import ResourceTable from "./components/ResourceTable";
 import SettingsPanel from "./components/settings/SettingsPanel";
 import Breadcrumb from "./components/shell/Breadcrumb";
+import MainSplit from "./components/shell/MainSplit";
 import Sidebar from "./components/shell/Sidebar";
+import HelmPanel from "./components/helm/HelmPanel";
+import TopologyPanel from "./components/topology/TopologyPanel";
+import ApplyDocuments from "./components/yaml/ApplyDocuments";
+import { topoKindOfGvr } from "./lib/topology/layout";
+import type { TopoKind, TopoNode } from "./lib/bindings";
 import TabStrip from "./components/shell/TabStrip";
+import DockHeader from "./components/shell/DockHeader";
+import DockRail from "./components/shell/DockRail";
 import PodExecPicker, { type PodExecChoice } from "./components/terminal/PodExecPicker";
 import TerminalView from "./components/terminal/TerminalView";
+import NodeActions, { CordonDialog } from "./components/workload/NodeActions";
+import RolloutPanel, { RolloutButton } from "./components/workload/RolloutPanel";
+import UndoDialog from "./components/workload/UndoDialog";
+import DrainDialog from "./components/workload/DrainDialog";
+import CliBar from "./components/shell/CliBar";
 import { ManifestEditor } from "./components/yaml/ManifestEditor";
+import { createSchemaCache } from "./lib/schema/schemaCache";
 import {
   appInfo,
   cancelConnect,
@@ -84,10 +113,13 @@ import {
   listContexts,
   listResourceTable,
   podContainers,
+  podUsageList,
   resourceObjectEvents,
   resourceObjectView,
+  resourceSchema,
   serverVersion,
   startLogs,
+  startServicePortForward,
   watchPods,
   type AppInfo,
   type ClusterDto,
@@ -96,6 +128,9 @@ import {
   type IpcError,
   type PodContainers,
   type PodRow,
+  type PodUsageList,
+  type PodUsageListArgs,
+  type PodUsageSummary,
   type TableColumn,
   type TableRow,
   type WatchBatch,
@@ -119,7 +154,7 @@ import {
   togglePinned,
   type RecentState,
 } from "./lib/commands/recent";
-import type { PaletteRequest, PaletteScope } from "./lib/commands/palette";
+import { POD_ALIASES, type PaletteRequest, type PaletteScope } from "./lib/commands/palette";
 import { DNS1123_SUBDOMAIN_PATTERN, validateArgs, type ArgsSchema, type CommandArgs } from "./lib/commands/schema";
 import {
   DEFAULT_KEYBINDINGS,
@@ -137,9 +172,18 @@ import {
   type CommandSource,
 } from "./lib/commands/registry";
 import type { WhenContext } from "./lib/commands/when";
-import { buildKindIndex, parseGvrKey, type KindIndex } from "./lib/discovery/kinds";
+import { buildKindIndex, parseGvrKey, resolveResource, type KindIndex } from "./lib/discovery/kinds";
+import type { ChipTarget } from "./lib/terminal/detect";
 import { resourceTargetOf } from "./lib/discovery/view";
-import { activeNavId, buildNavTree, navRequest, type NavItem } from "./lib/nav/tree";
+import {
+  NAV_GROUP_IDS,
+  NAV_GROUP_LABELS,
+  activeNavId,
+  buildNavTree,
+  navRequest,
+  type NavGroupId,
+  type NavItem,
+} from "./lib/nav/tree";
 import { initialNavState, revealItem, setCollapsed, type NavState } from "./lib/nav/navState";
 import { MAX_LABEL_SCAN_ROWS, collectLabelSuggestions } from "./lib/filter/autocomplete";
 import { EMPTY_FILTER, hasServerPart, isValidNamespace, needsLabels, type FilterAst } from "./lib/filter/parse";
@@ -154,11 +198,25 @@ import { awaitPendingCloses } from "./lib/closeWait";
 import { copyText } from "./lib/clipboard";
 import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
 import { objectInspectorTarget, objectRefOf, parseObjectTarget } from "./lib/inspect/object";
-import { usageListArgsOf } from "./lib/metrics/listScope";
+import { usageListArgsOf, usageScopeKey } from "./lib/metrics/listScope";
+import {
+  compareUsage,
+  nextUsageSort,
+  nodeUsageBanner,
+  nodeUsageCell,
+  nodeUsageKey,
+  TOP_BY_CPU,
+  usageSortValue,
+  type ResourceExtraColumns,
+  type UsageSort,
+} from "./lib/metrics/nodeUsage";
+import { indexUsage, type UsageKind } from "./lib/metrics/usage";
+import { useNodeUsageList } from "./lib/metrics/useNodeUsageList";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { podManifestRef, viewManifest } from "./lib/manifest/manifest";
-import { actionsFor, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
+import { actionsFor, clusterActionsFor, clusterImpact, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
+import { opsActionsFor, rolloutSupported, type RolloutRevision } from "./lib/workload/workload";
 import {
   defaultSnapshot,
   getSettings,
@@ -178,12 +236,18 @@ import {
   type PortForwardHandle,
   type PortForwardInfo,
 } from "./lib/portForward/portForward";
+import {
+  type EndedServiceForward,
+  type ServiceForwardController,
+  type StartServiceForwardArgs,
+} from "./lib/portForward/service";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
 import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort";
 import { labelIndex } from "./lib/table/labels";
 import { HIDEABLE_POD_COLUMNS, type PodColumnState } from "./lib/table/podColumns";
 import type { RowAction } from "./lib/table/rowKeys";
+import { rowKey } from "./lib/table/selection";
 import {
   applyBatch,
   initialLiveState,
@@ -224,14 +288,31 @@ import {
   MAX_ACTIVITY_ROUTE_LENGTH,
   PODS_TARGET,
   activeOf,
+  activeOfGroup,
   focusedActivity,
   initialShellState,
   liveWorkloadsId,
   openOutcome,
   shellReducer,
   tabsOf,
+  tabsOfGroup,
   type ShellAction,
 } from "./lib/shell/shellStore";
+import {
+  LAYOUT_SAVE_DEBOUNCE_MS,
+  mergeRestoredLayout,
+  restoreContextLayout,
+  snapshotContextLayout,
+} from "./lib/shell/layout";
+import { stickyNamespace } from "./lib/shell/stickyNamespace";
+import {
+  DOCK_LEAVE_DELAY_MS,
+  DOCK_PEEK_DELAY_MS,
+  dockMode,
+  shouldAutoHide,
+  type DockId,
+  type DockMode,
+} from "./lib/shell/dock";
 import { terminalFocusOf } from "./lib/terminal/focus";
 import {
   DEFAULT_EXEC_SHELL,
@@ -242,6 +323,48 @@ import {
   type PodExecTarget,
 } from "./lib/terminal/podExec";
 import { applyTheme } from "./lib/theme/theme";
+import { applyGroupColors } from "./lib/theme/groupColors";
+
+/**
+ * CS-29a (slice 29-4) — the generic resource table plus the metrics-server
+ * CPU/MEM columns, mounted by App ONLY for the `v1/nodes` resources tab
+ * (same pattern as PodsUsageTable: the poller runs only while the table is
+ * rendered and stops on unmount). Cells / raw sort values / banner come
+ * from the pure helpers of `lib/metrics/nodeUsage` (29-3); the extra-column
+ * rendering and the LOCAL header sort live in ResourceTable (test
+ * `ResourceTable.usage.test.tsx`). App re-renders each second (freshness
+ * tick), so `elapsedMs` stays current between the 15 s usage polls.
+ */
+function NodesUsageTable({
+  clusterId,
+  initialSort,
+  ...tableProps
+}: Omit<ComponentProps<typeof ResourceTable>, "extraColumns"> & {
+  clusterId: string | null;
+  /** CS-29a (29-5): `view.topNodes` opens the tab pre-sorted (CPU desc).
+   *  ResourceTable seeds its local extra sort at MOUNT — the App rides a
+   *  token on the remount key so re-running the command re-sorts an
+   *  already-open tab too. Absent ⇒ the 29-4 behaviour (server order). */
+  initialSort?: ResourceExtraColumns["initialSort"];
+}) {
+  const view = useNodeUsageList(clusterId, clusterId !== null);
+  const elapsedMs = view.receivedAt === null ? 0 : Math.max(0, Date.now() - view.receivedAt);
+  const extraColumns: ResourceExtraColumns = {
+    headers: [
+      { id: "cpu", label: "CPU (metrics-server)", title: "Current CPU usage · source: metrics-server", sortable: true },
+      { id: "mem", label: "MEM (metrics-server)", title: "Current memory working set · source: metrics-server", sortable: true },
+    ],
+    cell: (row, id) =>
+      nodeUsageCell(view.index.get(nodeUsageKey(row.name)), id === "cpu" ? "cpu" : "memory", view.state, elapsedMs),
+    sortValue: (row, id) => usageSortValue(view.index.get(nodeUsageKey(row.name)), id === "cpu" ? "cpu" : "memory"),
+    banner: nodeUsageBanner(view.state),
+    initialSort,
+  };
+  return <ResourceTable {...tableProps} extraColumns={extraColumns} />;
+}
+
+/** CS-29a (29-5): stable empty usage index (no capture / other scope). */
+const EMPTY_USAGE_INDEX: ReadonlyMap<string, PodUsageSummary> = new Map();
 
 /**
  * CS-06b-2c-1 (D-S3, security review L4): `view.showWorkloads` text when the
@@ -249,6 +372,33 @@ import { applyTheme } from "./lib/theme/theme";
  * the handler no longer claims success for a tab that never opened.
  */
 const TAB_NOT_OPENED_MESSAGE = "cannot open another tab — close or unpin one";
+
+/**
+ * CS-26-6 (R-26-9): the three dockable panels. left = Resources sidebar,
+ * bottom = Terminal · Logs panel, right = Inspector aux bar. `pinned` comes
+ * from the settings snapshot; "hidden" (collapsed to a rail) is session state.
+ */
+const DOCK_IDS: readonly DockId[] = ["left", "bottom", "right"];
+const DOCK_LABELS: Readonly<Record<DockId, string>> = {
+  left: "Resources",
+  bottom: "Terminal · Logs",
+  right: "Inspector",
+};
+/** One camelCase wire key per pin toggle (26-0b); ONE key per `config_set`. */
+const DOCK_PIN_FIELD: Readonly<
+  Record<DockId, "workbenchSideBarPinned" | "workbenchPanelPinned" | "workbenchAuxBarPinned">
+> = {
+  left: "workbenchSideBarPinned",
+  bottom: "workbenchPanelPinned",
+  right: "workbenchAuxBarPinned",
+};
+/** Left rail: one group-colour dot per nav group, in sidebar order (R-26-1). */
+const LEFT_RAIL_ITEMS: readonly { id: NavGroupId; label: string }[] = NAV_GROUP_IDS.map((id) => ({
+  id,
+  label: NAV_GROUP_LABELS[id],
+}));
+/** Right rail reads vertically as a single "Inspector" button (feature F4). */
+const RIGHT_RAIL_ITEMS: readonly { id: string; label: string }[] = [{ id: "inspector", label: "Inspector" }];
 
 /**
  * CS-07 (design §4.3): the text of a failed settings write — the typed
@@ -278,6 +428,7 @@ type OverlayState =
   | { kind: "palette"; text: string; focus: FocusFacts; scope: PaletteScope | null; seq: number }
   | { kind: "cheatsheet"; ctx: WhenContext }
   | { kind: "settings" }
+  | { kind: "clibar" }
   | null;
 
 /** The pod coordinates a resource command needs (validated args or a row). */
@@ -340,6 +491,67 @@ type MutationFlow = {
    * applies to the NEXT flow.
    */
   typedDeleteConfirm: boolean;
+  /**
+   * CS-28 Q3 (CS-27): the window's sticky namespace captured ONCE when the
+   * flow opens. The dialog shows the "Showing all namespaces" notice when
+   * the deleted Namespace is exactly this pin; App resets the pin to All
+   * namespaces in `onDone`. `""` / `"*"` ⇒ no notice, no reset.
+   */
+  pinnedNamespace: string;
+};
+
+/**
+ * CS-22-4 (cs-22-workload-ops design §4.2 / ui-ux §1–§4, Q2): the open
+ * rollout panel flow. The panel docks to the RIGHT of the main-zone tab
+ * that was active when the command ran (`anchorId`), bound to the window's
+ * connected cluster — from a resources table that is the table itself
+ * (ui-ux §1); it hides while another tab is focused and returns with the
+ * anchor tab. A READ surface — nothing is prepared until an "Undo to"
+ * button is used.
+ */
+type RolloutFlow = {
+  clusterId: string;
+  contextName: string;
+  target: ResourceRef;
+  /** The main-zone tab the panel docks beside. */
+  anchorId: string;
+  /** Display kind for the undo summary (discovery kind, static fallback). */
+  kindLabel: string;
+};
+
+/**
+ * CS-22-4/5: the open Confirm-only ops dialog (undo / cordon / uncordon) on
+ * the CS-12 MutationDialog shell (`ops` prop), or the node DrainDialog
+ * (22-5). ONE dialog at the app root; the dry-run + Confirm gate the write
+ * (maintainer ruling 2026-11-16: no typed phrase).
+ */
+type OpsFlow =
+  | {
+      kind: "undo";
+      clusterId: string;
+      contextName: string;
+      target: ResourceRef;
+      kindLabel: string;
+      /** The history row the user chose (never the current one). */
+      revision: RolloutRevision;
+    }
+  | { kind: "cordon" | "uncordon"; clusterId: string; contextName: string; node: string }
+  | {
+      kind: "drain";
+      clusterId: string;
+      contextName: string;
+      node: string;
+      /** Cluster display name / server host the window knows (ui-ux Q13);
+       *  null ⇒ the DrainDialog context block drops the Cluster row. */
+      clusterName: string | null;
+    };
+
+/** Display kinds of the frozen `ROLLOUT_KINDS` (fallback when discovery has
+ * not loaded yet — the undo summary must never depend on request timing). */
+const ROLLOUT_KIND_LABELS: Record<string, string> = {
+  deployments: "Deployment",
+  statefulsets: "StatefulSet",
+  daemonsets: "DaemonSet",
 };
 
 /**
@@ -355,6 +567,9 @@ function effectiveTypedDelete(snapshot: SettingsSnapshot): boolean {
 /** macOS platform test — same probe the former B97 listener used. */
 const IS_MAC =
   /Mac|iPhone|iPad|iPod/.test(navigator.platform) || /Mac OS X/.test(navigator.userAgent);
+/** CS-H10: the Terminal shell setting row is shown on Windows only (the
+ *  Rust side ignores the setting elsewhere — display hint, not a gate). */
+const IS_WINDOWS = /Win/.test(navigator.platform);
 
 type ViewError = { surface: Surface; err: unknown; contextName?: string };
 
@@ -486,6 +701,48 @@ function sanitizedHint(err: IpcError): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+/**
+ * CS-31 (OQ-25, feature §6): the layout toast. Static text only — the file's
+ * content, paths and ids are never echoed. `message` carries either a Rust
+ * static `IpcError{kind:"invalid"}` message (verbatim) or a UI static fallback.
+ */
+type LayoutToast =
+  | { kind: "defaulted" }
+  | { kind: "readOnly" }
+  | { kind: "dropped"; count: number }
+  | { kind: "saveFailed" }
+  | { kind: "loadFailed" }
+  | { kind: "message"; text: string };
+
+function layoutToastText(toast: LayoutToast): string {
+  switch (toast.kind) {
+    case "defaulted":
+      return "The layout file could not be read, so the default layout is shown. Fix or delete layout.json, then run Reload layout.";
+    case "readOnly":
+      return "layout.json was written by a newer version of k8x. The default layout is shown and your changes will not be saved.";
+    case "dropped":
+      return `${toast.count} layout entries were ignored because they were not valid.`;
+    case "saveFailed":
+      return "Could not save the layout. It will be tried again after your next change.";
+    case "loadFailed":
+      return "The saved layout could not be loaded. Changes to the layout will not be saved until you run Reload layout.";
+    case "message":
+      return toast.text;
+  }
+}
+
+/** Static fallbacks for pop-out / re-dock failures that are not `invalid` (never echo the cause). */
+const POP_OUT_FALLBACK = "Too many windows are open. Close one and try again.";
+const REDOCK_FALLBACK = "No window for this cluster is open to dock into. Open the cluster in a window first.";
+const POP_OUT_SESSION = "Live sessions cannot move between windows yet.";
+const POP_OUT_UNBOUND = "Connect to a cluster before popping out a tab.";
+const POP_OUT_PINNED = "Pinned tab popped out — it will not be restored after restart.";
+
+/** `IpcError{kind:"invalid"}` message verbatim; anything else → the static fallback. */
+function layoutErrorText(err: unknown, fallback: string): string {
+  return isRecord(err) && err.kind === "invalid" && typeof err.message === "string" ? err.message : fallback;
 }
 
 /**
@@ -781,6 +1038,9 @@ export default function App() {
    *  time — the listener is registered once and never goes stale). */
   const overlayRef = useRef<OverlayState>(null);
   overlayRef.current = overlay;
+  /** CS-30 Q23: `terminal.focusLastChip` bumps the token for one terminal
+   *  activity; the view focuses its last chip on change (no-op when none). */
+  const [chipFocus, setChipFocus] = useState<{ id: string; token: number } | null>(null);
   const shellRef = useRef(shell);
   shellRef.current = shell;
   /**
@@ -793,6 +1053,15 @@ export default function App() {
     shellRef.current = shellReducer(shellRef.current, action);
     dispatchShellState(action);
   }, []);
+  /**
+   * CS-26-4 (R-26-5, OQ-26-17): open context of a SIDEBAR click, read by the
+   * `view.showWorkloads` / `view.showResource` handlers while the synchronous
+   * `registry.dispatch` runs. The command arg schemas are frozen
+   * (`additionalProperties: false`), so the preview/newTab intent travels
+   * here — palette goto, breadcrumb and agent dispatches never set it and
+   * keep today's dedupe+append behaviour.
+   */
+  const navOpenOptsRef = useRef<{ newTab: boolean } | null>(null);
   /** When-context of the last keyboard dispatch — the cheat-sheet shows it. */
   const lastCtxRef = useRef<WhenContext>({});
   /** Element to refocus when the overlay closes (Esc / backdrop / run). */
@@ -810,10 +1079,45 @@ export default function App() {
     name: string;
     token: number;
   } | null>(null);
+  /** CS-29a (29-5): the pending `view.topNodes` request (`key` = the tab's
+   *  dedupeKey; `token` increases so re-running the command remounts the
+   *  Nodes table pre-sorted even when the tab is already open). A plain
+   *  `view.showResource` open of `v1/nodes` clears it (server order). */
+  const [nodesTopRequest, setNodesTopRequest] = useState<{ key: string; token: number } | null>(null);
+  /** CS-29a (29-5): the ONE usage sort of the live pods view (App state,
+   *  not a `--sort-by` filter — the caller sorts the rows). Keyed by the
+   *  tab's dedupeKey so a sort requested for one pods tab never applies to
+   *  another; `view.topPods` seeds it with TOP_BY_CPU (CPU desc). */
+  const [podsUsageSort, setPodsUsageSort] = useState<{ key: string; sort: UsageSort } | null>(null);
+  /** CS-29a (29-5): the latest pod usage index, captured through the
+   *  `loadUsageList` seam of PodsUsageTable (the poller stays the SINGLE
+   *  usePodUsageList instance — no second subscription). Tagged with its
+   *  scope key: a capture of another scope is never used for sorting. */
+  const [podUsageCapture, setPodUsageCapture] = useState<{
+    scope: string;
+    index: ReadonlyMap<string, PodUsageSummary>;
+  } | null>(null);
+  /** Stable loader wrapper: observes every settled usage list (success OR
+   *  rejection) for the row sort, then behaves exactly like `podUsageList`
+   *  (the hook owns the gate / epoch / state). Never logs anything. */
+  const loadPodUsageList = useCallback(async (args: PodUsageListArgs): Promise<PodUsageList> => {
+    const scope = usageScopeKey(args);
+    try {
+      const list = await podUsageList(args);
+      setPodUsageCapture({ scope, index: indexUsage(list) });
+      return list;
+    } catch (err) {
+      // Unavailable ⇒ no numbers to sort on (rows fall back to null-last).
+      setPodUsageCapture({ scope, index: EMPTY_USAGE_INDEX });
+      throw err;
+    }
+  }, []);
 
   /** CS-21-1 (design wiring 1): sidebar state — in-session only (Q-persist;
    *  persistence across runs = CS-07, Zone A). */
   const [navState, setNavState] = useState<NavState>(initialNavState);
+  // CS-H9 (D4): expanded sidebar width, in-session only (like `collapsed`).
+  const [sidebarWidth, setSidebarWidth] = useState<number>(SIDEBAR_WIDTH_DEFAULT);
   /** CS-21-1: kind index of the window's cluster (sidebar tree source). */
   const [navKindIndex, setNavKindIndex] = useState<KindIndex | null>(null);
 
@@ -854,6 +1158,12 @@ export default function App() {
   const pfFlowSeq = useRef(0);
   /** CS-12-2: the open mutation confirm flow (null = none). One dialog. */
   const [mutationFlow, setMutationFlow] = useState<MutationFlow | null>(null);
+  /** CS-22-4: the open rollout panel flow (null = none), docked in its tab. */
+  const [rolloutFlow, setRolloutFlow] = useState<RolloutFlow | null>(null);
+  /** CS-22-4: bumps after a successful undo so the panel reloads history. */
+  const [rolloutReload, setRolloutReload] = useState(0);
+  /** CS-22-4: the open Confirm-only ops dialog (null = none). One dialog. */
+  const [opsFlow, setOpsFlow] = useState<OpsFlow | null>(null);
   /** CS-11-2: live forwards of this window (badge count = length, B37/B39). */
   const [forwardInfos, setForwardInfos] = useState<PortForwardInfo[]>([]);
   /** Handles of started forwards — stop() and the ended hook need them. */
@@ -862,6 +1172,19 @@ export default function App() {
   const [endedForwards, setEndedForwards] = useState<EndedForward[]>([]);
   /** The badge's forwards list panel (counters poll ≤ 1/s only while open). */
   const [forwardsOpen, setForwardsOpen] = useState(false);
+  /** CS-33 (33-3a): the Helm releases view covers the main zone while open. */
+  const [helmOpen, setHelmOpen] = useState(false);
+  /** CS-33 (33-3b): the standalone Topology view (palette `topology.open`) covers main while open. */
+  const [topologyOpen, setTopologyOpen] = useState(false);
+  /** CS-33 (33-3c): the Apply-documents view (palette `yaml.applyDocuments`, or
+   *  Helm manifest "Open in editor") covers main while open. `seq` remounts it
+   *  so a fresh `initialText` is taken. */
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [applyDocs, setApplyDocs] = useState<{ open: boolean; text: string | undefined; seq: number }>({
+    open: false,
+    text: undefined,
+    seq: 0,
+  });
   /** Statusbar anchor for the list; badge ref so Esc returns focus to it. */
   const footerRef = useRef<HTMLElement | null>(null);
   const badgeRef = useRef<HTMLButtonElement | null>(null);
@@ -978,6 +1301,285 @@ export default function App() {
     setDensity(settings.values.tableDensity);
   }, [settings]);
 
+  // CS-26 (R-26-3): user group colours follow every snapshot replacement —
+  // mount load, successful write and each accepted `config-changed`
+  // broadcast. applyGroupColors re-validates and fails closed to the theme.
+  useEffect(() => {
+    applyGroupColors(settings.values.workbenchGroupColors);
+  }, [settings]);
+
+  // CS-26-6 (R-26-9): dock session state. `dockHidden` = a pinned panel
+  // collapsed to its rail via Hide (never persisted); `dockPeek` = the
+  // auto-hide overlay is open. `pinned` lives in the settings snapshot; the
+  // effective mode is dockMode(pinned, hidden). The 150/400 ms timers and the
+  // native hover listeners live here (the pure model stays timer/DOM-free).
+  const [dockHidden, setDockHidden] = useState<Record<DockId, boolean>>({
+    left: false,
+    bottom: false,
+    right: false,
+  });
+  const [dockPeek, setDockPeek] = useState<Record<DockId, boolean>>({
+    left: false,
+    bottom: false,
+    right: false,
+  });
+  const dockHiddenRef = useRef(dockHidden);
+  dockHiddenRef.current = dockHidden;
+  const dockPeekRef = useRef(dockPeek);
+  dockPeekRef.current = dockPeek;
+  /** Live wrapper elements: native hover listeners, focus guard, click-outside. */
+  const dockEls = useRef<Record<DockId, HTMLElement | null>>({ left: null, bottom: null, right: null });
+  /** One pending peek/hide timer per dock (they can never both be pending). */
+  const dockTimers = useRef<Record<DockId, number | null>>({ left: null, bottom: null, right: null });
+  const dockEnterFn = useRef<Record<DockId, (() => void) | null>>({ left: null, bottom: null, right: null });
+  const dockLeaveFn = useRef<Record<DockId, (() => void) | null>>({ left: null, bottom: null, right: null });
+
+  /** Effective mode from the LIVE snapshot + session state (never stale). */
+  const dockModeOf = useCallback((id: DockId): DockMode => {
+    const values = settingsRef.current.values;
+    const pinned =
+      id === "left"
+        ? values.workbenchSideBarPinned
+        : id === "bottom"
+          ? values.workbenchPanelPinned
+          : values.workbenchAuxBarPinned;
+    return dockMode(pinned, dockHiddenRef.current[id]);
+  }, []);
+
+  const clearDockTimer = useCallback((id: DockId): void => {
+    const timer = dockTimers.current[id];
+    if (timer !== null) {
+      clearTimeout(timer);
+      dockTimers.current[id] = null;
+    }
+  }, []);
+
+  /** Open the overlay now (cancels any pending peek/hide). */
+  const peekDock = useCallback(
+    (id: DockId): void => {
+      clearDockTimer(id);
+      setDockPeek((p) => (p[id] ? p : { ...p, [id]: true }));
+    },
+    [clearDockTimer],
+  );
+
+  /** Close the overlay now (Esc, click outside, choosing an item, the chord). */
+  const closeDockPeek = useCallback(
+    (id: DockId): void => {
+      clearDockTimer(id);
+      setDockPeek((p) => (p[id] ? { ...p, [id]: false } : p));
+    },
+    [clearDockTimer],
+  );
+
+  /** Chord in auto mode: toggle the overlay. */
+  const toggleDockPeek = useCallback(
+    (id: DockId): void => {
+      clearDockTimer(id);
+      setDockPeek((p) => ({ ...p, [id]: !p[id] }));
+    },
+    [clearDockTimer],
+  );
+
+  /** Mouse-leave: hide after 400 ms unless focus is inside at fire time. */
+  const scheduleDockHide = useCallback(
+    (id: DockId): void => {
+      clearDockTimer(id);
+      dockTimers.current[id] = window.setTimeout(() => {
+        dockTimers.current[id] = null;
+        const el = dockEls.current[id];
+        const focusInside = el !== null && el.contains(document.activeElement);
+        if (shouldAutoHide(focusInside)) {
+          setDockPeek((p) => (p[id] ? { ...p, [id]: false } : p));
+        }
+      }, DOCK_LEAVE_DELAY_MS);
+    },
+    [clearDockTimer],
+  );
+
+  /** Rail hover: peek after 150 ms; leaving before it fires cancels it. */
+  const onDockRailHover = useCallback(
+    (id: DockId, entered: boolean): void => {
+      if (dockModeOf(id) !== "auto") return;
+      if (entered) {
+        clearDockTimer(id);
+        dockTimers.current[id] = window.setTimeout(() => {
+          dockTimers.current[id] = null;
+          peekDock(id);
+        }, DOCK_PEEK_DELAY_MS);
+      } else if (!dockPeekRef.current[id]) {
+        clearDockTimer(id);
+      }
+    },
+    [dockModeOf, clearDockTimer, peekDock],
+  );
+
+  /** Re-entering the panel cancels a pending hide. */
+  const onDockEnter = useCallback(
+    (id: DockId): void => {
+      if (dockModeOf(id) !== "auto") return;
+      clearDockTimer(id);
+    },
+    [dockModeOf, clearDockTimer],
+  );
+
+  /** Leaving the panel schedules the 400 ms hide (only while peeked). */
+  const onDockLeave = useCallback(
+    (id: DockId): void => {
+      if (dockModeOf(id) !== "auto") return;
+      if (dockPeekRef.current[id]) scheduleDockHide(id);
+    },
+    [dockModeOf, scheduleDockHide],
+  );
+
+  /** Callback ref: native mouseenter/mouseleave follow the element (React's
+   *  synthetic onMouseEnter/Leave are derived from mouseover/mouseout, so a
+   *  plain `mouseenter` must still reach us). Handlers read state via refs. */
+  const attachDock = useCallback(
+    (id: DockId, el: HTMLElement | null): void => {
+      const prev = dockEls.current[id];
+      if (prev === el) return;
+      if (prev !== null) {
+        const enter = dockEnterFn.current[id];
+        const leave = dockLeaveFn.current[id];
+        if (enter !== null) prev.removeEventListener("mouseenter", enter);
+        if (leave !== null) prev.removeEventListener("mouseleave", leave);
+      }
+      dockEls.current[id] = el;
+      if (el !== null) {
+        let enter = dockEnterFn.current[id];
+        let leave = dockLeaveFn.current[id];
+        if (enter === null) {
+          enter = () => onDockEnter(id);
+          dockEnterFn.current[id] = enter;
+        }
+        if (leave === null) {
+          leave = () => onDockLeave(id);
+          dockLeaveFn.current[id] = leave;
+        }
+        el.addEventListener("mouseenter", enter);
+        el.addEventListener("mouseleave", leave);
+      }
+    },
+    [onDockEnter, onDockLeave],
+  );
+  const leftDockRef = useCallback((el: HTMLElement | null) => attachDock("left", el), [attachDock]);
+  const bottomDockRef = useCallback((el: HTMLElement | null) => attachDock("bottom", el), [attachDock]);
+  const rightDockRef = useCallback((el: HTMLElement | null) => attachDock("right", el), [attachDock]);
+
+  /** Esc on a panel control closes the overlay and returns focus to the rail;
+   *  Esc inside xterm passes through (the shell owns it). */
+  const onDockKeyDown = useCallback(
+    (id: DockId, e: KeyboardEvent<HTMLElement>): void => {
+      if (e.key !== "Escape") return;
+      if (terminalFocusOf(e.target)) return;
+      if (dockModeOf(id) !== "auto" || !dockPeekRef.current[id]) return;
+      e.preventDefault();
+      closeDockPeek(id);
+      const railButton = dockEls.current[id]?.querySelector<HTMLElement>(
+        `[data-testid="dock-rail-${id}"] button`,
+      );
+      railButton?.focus();
+    },
+    [dockModeOf, closeDockPeek],
+  );
+
+  /** Pin toggle: ONE camelCase key per config_set (A4); same write/error path
+   *  as the settings panel. A rejected write keeps the current snapshot. */
+  const onDockTogglePin = useCallback(
+    (id: DockId): void => {
+      const next = !settingsRef.current.values[DOCK_PIN_FIELD[id]];
+      const patch: SettingsPatch =
+        id === "left"
+          ? { workbenchSideBarPinned: next }
+          : id === "bottom"
+            ? { workbenchPanelPinned: next }
+            : { workbenchAuxBarPinned: next };
+      setSettings(patch)
+        .then((snapshot) => {
+          applySettings(snapshot);
+          setSettingsError(null);
+        })
+        .catch((err: unknown) => setSettingsError(settingsErrorMessage(err)));
+    },
+    [applySettings],
+  );
+
+  /** Hide: session-only collapse to the rail (never persisted). */
+  const onDockHide = useCallback(
+    (id: DockId): void => {
+      closeDockPeek(id);
+      setDockHidden((h) => (h[id] ? h : { ...h, [id]: true }));
+    },
+    [closeDockPeek],
+  );
+
+  /** Show: restore a hidden panel (rail button / chord). */
+  const onDockShow = useCallback((id: DockId): void => {
+    setDockHidden((h) => (h[id] ? { ...h, [id]: false } : h));
+  }, []);
+
+  /** Rail item click peeks at once (no 150 ms wait). Left expands the group;
+   *  bottom/right focus the tab then peek. */
+  const onDockRailItem = useCallback(
+    (id: DockId, itemId: string): void => {
+      if (id === "left") {
+        setNavState((s) => ({
+          ...s,
+          collapsed: false,
+          expanded: s.expanded.includes(itemId) ? s.expanded : [...s.expanded, itemId],
+        }));
+        peekDock("left");
+        return;
+      }
+      const zone: ZoneId = id === "bottom" ? "bottom" : "right";
+      const target =
+        id === "bottom" ? (shellRef.current.activities[itemId] ?? null) : activeOf(shellRef.current, zone);
+      if (target !== null) dispatchShell({ type: "focus", id: target.id });
+      peekDock(id);
+    },
+    [peekDock, dispatchShell],
+  );
+
+  /** Opening/showing a terminal reveals the bottom dock (clears Hide; peeks
+   *  when unpinned) so a new shell is never hidden behind a rail. */
+  const revealBottomDock = useCallback((): void => {
+    setDockHidden((h) => (h.bottom ? { ...h, bottom: false } : h));
+    if (dockModeOf("bottom") === "auto") {
+      setDockPeek((p) => (p.bottom ? p : { ...p, bottom: true }));
+    }
+  }, [dockModeOf]);
+
+  // Click outside a peeked overlay closes it (a click inside a dock keeps that
+  // dock's peek). Registered once; reads the live elements/peek via refs.
+  useEffect(() => {
+    const onDown = (e: globalThis.MouseEvent): void => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      for (const id of DOCK_IDS) {
+        const el = dockEls.current[id];
+        const inside = el !== null && el.contains(target);
+        if (!inside && dockPeekRef.current[id]) {
+          clearDockTimer(id);
+          setDockPeek((p) => (p[id] ? { ...p, [id]: false } : p));
+        }
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [clearDockTimer]);
+
+  // Cancel any pending peek/hide timers on unmount.
+  useEffect(
+    () => () => {
+      for (const id of DOCK_IDS) {
+        const timer = dockTimers.current[id];
+        if (timer !== null) clearTimeout(timer);
+      }
+    },
+    [],
+  );
+
   // R6: the statusbar notice is transient (auto-clears; no toast system).
   useEffect(() => {
     if (!settingsNotice) return;
@@ -1048,6 +1650,25 @@ export default function App() {
   const pinnedRef = useRef<ClusterDto | null>(null);
   pinnedRef.current = pinned;
   /**
+   * CS-27 (R-27-a): the window's sticky "current namespace" — the namespace
+   * of the most recently active NAMESPACED list tab of the bound cluster
+   * (all zones; `"*"` kept), else the context default. Only the namespace of
+   * NEW tabs reads it (`onNavOpen`, `view.showWorkloads`/`view.showResource`
+   * without an explicit namespace, terminals, palette hint); the live Pods
+   * tab keeps its own pin for scope label/columns/statusline/subscription.
+   * `isNamespaced` comes from the sidebar's discovery index (no new IPC);
+   * an unknown gvr answers `false` and never becomes sticky.
+   */
+  const isNamespaced = useCallback(
+    (gvr: string): boolean => navKindIndex?.byKey.get(gvr)?.info.namespaced ?? false,
+    [navKindIndex],
+  );
+  const currentNamespace =
+    stickyNamespace(shell, windowClusterId, isNamespaced) ?? pinned?.defaultNamespace ?? "";
+  /** Latest value for command handlers / async callbacks (like liveActivityRef). */
+  const currentNamespaceRef = useRef(currentNamespace);
+  currentNamespaceRef.current = currentNamespace;
+  /**
    * CS-06b-2a (design wiring 4/9): a subset `-n a,b,c` renders the MERGED
    * view of its per-namespace watches; every other scope renders the single
    * CS-06 store. Same derived-render code for both (status line, skeleton,
@@ -1060,6 +1681,17 @@ export default function App() {
   /** Latest live rows for the palette's pods cache (read at call time). */
   const liveRef = useRef<LiveState>(liveView);
   liveRef.current = liveView;
+  /**
+   * CS-30 D6: the live-cache gate for terminal name links — `ns/name` of
+   * every committed pod in the rendered watch view. Only the pods watch
+   * cache is lifted here; resource-table caches are not (a link to a
+   * non-pod kind simply stays inert until its cache is lifted too).
+   */
+  const terminalKnownNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const entry of rowsOf(liveView)) names.add(`${entry.row.namespace}/${entry.row.name}`);
+    return names;
+  }, [liveView]);
 
   /**
    * CS-16b (design §App wiring 6): ONE object list for the palette. Pods
@@ -1512,6 +2144,100 @@ export default function App() {
     [rememberFocusOwner],
   );
 
+  /**
+   * CS-30 30-3: resolve a chip/link resource token (verbatim from the
+   * detected intent) to a gvr key. Pod aliases need no discovery; every
+   * other token goes through the sidebar's kind index. `null` = unresolved.
+   */
+  const resolveChipGvr = useCallback(
+    (token: string): string | null => {
+      if (POD_ALIASES.includes(token)) return "v1/pods";
+      if (navKindIndex === null) return null;
+      return resolveResource(navKindIndex, token)[0]?.key ?? null;
+    },
+    [navKindIndex],
+  );
+
+  /** CS-30: chip click / Enter / Space — navigate, never a PTY write (D4). */
+  const onTerminalNavigate = useCallback(
+    (target: ChipTarget) => {
+      const ctx = whenContextOf(document.activeElement);
+      if (target.kind === "logs") {
+        if (target.name !== null && target.namespace !== null) {
+          registry.dispatch(
+            { id: "resource.logs", args: { namespace: target.namespace, name: target.name }, source: "menu" },
+            ctx,
+          );
+        } else {
+          // Selector logs (or no namespace): open the pods list to pick one.
+          const namespace = target.namespace === null ? ALL_NAMESPACES : target.namespace;
+          registry.dispatch({ id: "view.showWorkloads", args: { namespace }, source: "menu" }, ctx);
+        }
+        return;
+      }
+      const gvr = resolveChipGvr(target.resource);
+      if (gvr === null) {
+        // Unresolved kind: hand the token to the palette's `:` mode.
+        openPalette(`:${target.resource}`, focusFacts(document.activeElement));
+        return;
+      }
+      if (target.kind === "object") {
+        const namespaced = navKindIndex?.byKey.get(gvr)?.info.namespaced ?? true;
+        if (!namespaced) {
+          registry.dispatch(
+            { id: "resource.openInspector", args: { gvr, name: target.name }, source: "menu" },
+            ctx,
+          );
+        } else if (target.namespace === null) {
+          registry.dispatch(
+            { id: "view.showResource", args: { gvr, namespace: ALL_NAMESPACES, select: target.name }, source: "menu" },
+            ctx,
+          );
+        } else {
+          registry.dispatch(
+            { id: "resource.openInspector", args: { gvr, namespace: target.namespace, name: target.name }, source: "menu" },
+            ctx,
+          );
+        }
+        return;
+      }
+      const namespace = target.namespace === null ? ALL_NAMESPACES : target.namespace;
+      if (gvr === "v1/pods") {
+        registry.dispatch({ id: "view.showWorkloads", args: { namespace }, source: "menu" }, ctx);
+      } else {
+        registry.dispatch({ id: "view.showResource", args: { gvr, namespace }, source: "menu" }, ctx);
+      }
+    },
+    [registry, whenContextOf, resolveChipGvr, openPalette, navKindIndex],
+  );
+
+  /** CS-30: Ctrl/Cmd+click on a linked name → the object's Inspector (D6). */
+  const onTerminalOpenObject = useCallback(
+    (ref: { resource: string; namespace: string | null; name: string }) => {
+      const ctx = whenContextOf(document.activeElement);
+      const gvr = resolveChipGvr(ref.resource);
+      if (gvr === null) {
+        openPalette(`:${ref.resource}`, focusFacts(document.activeElement));
+        return;
+      }
+      const namespaced = navKindIndex?.byKey.get(gvr)?.info.namespaced ?? true;
+      if (!namespaced) {
+        registry.dispatch({ id: "resource.openInspector", args: { gvr, name: ref.name }, source: "menu" }, ctx);
+      } else if (ref.namespace === null) {
+        registry.dispatch(
+          { id: "view.showResource", args: { gvr, namespace: ALL_NAMESPACES, select: ref.name }, source: "menu" },
+          ctx,
+        );
+      } else {
+        registry.dispatch(
+          { id: "resource.openInspector", args: { gvr, namespace: ref.namespace, name: ref.name }, source: "menu" },
+          ctx,
+        );
+      }
+    },
+    [registry, whenContextOf, resolveChipGvr, openPalette, navKindIndex],
+  );
+
   /** CS-16b: Ctrl/Cmd+Enter in the palette — pin/unpin the active request
    *  for the window's cluster (in-session only). */
   const onPaletteTogglePin = useCallback((request: PaletteRequest) => {
@@ -1627,6 +2353,10 @@ export default function App() {
     }
   }, []);
 
+  /** CS-H3 H3-11: set once `flushLayoutSave` exists (declared further down);
+   *  returns the settlement of a pending layout save, or null when none. */
+  const flushLayoutSaveRef = useRef<(() => Promise<void> | null) | null>(null);
+
   const connectAnd = useCallback(
     async (name: string, afterConnect: (cluster: ClusterDto) => void) => {
       // A different context was still connecting: stop waiting for it first
@@ -1634,6 +2364,14 @@ export default function App() {
       const previous = connectingRef.current;
       if (previous !== null && previous !== name) void cancelConnect(previous);
       const token = ++seq.current;
+      // CS-H3 H3-11: write the pending layout save under the OLD binding BEFORE
+      // the rebind starts (layout_save reads the binding at save time). It never
+      // rejects (failure => saveFailed toast) so the connect is never blocked.
+      const settling = flushLayoutSaveRef.current?.() ?? null;
+      if (settling !== null) {
+        await settling;
+        if (token !== seq.current) return;
+      }
       clearGraceTimer();
       setAuthWait(null);
       setSelected(name);
@@ -1729,7 +2467,7 @@ export default function App() {
 
   /** `openWindow(target)`; `null` = an empty window. Never throws. */
   const requestWindow = useCallback(async (target: string | null) => {
-    const key = target === null ? " empty" : target;
+    const key = target === null ? "\0empty" : target;
     if (pendingOpens.current.has(key)) return;
     pendingOpens.current.add(key);
     setWindowError(null);
@@ -1785,6 +2523,317 @@ export default function App() {
       () => undefined,
     );
   }, [selectContext]);
+
+  // ---- CS-31 (31-3): layout load / save / seeds (design §5, LOW-4) ---------
+  /** Window role from the layout load; `null` until the first view settles.
+   *  A pop-out renders compact chrome and never saves (the owner does). */
+  const [layoutRole, setLayoutRole] = useState<LayoutRole | null>(null);
+  /** The one layout toast (OQ-25); a newer event replaces it. */
+  const [layoutToast, setLayoutToast] = useState<LayoutToast | null>(null);
+  /** Reset-layout confirmation (OQ-16): initial focus on Cancel. */
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const resetCancelRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (resetConfirmOpen) resetCancelRef.current?.focus();
+  }, [resetConfirmOpen]);
+  /** Baseline of the persisted projection for the CURRENT binding (load ≠
+   *  change): `null` until the binding's load settles. Deep-equal via JSON. */
+  const layoutBaselineRef = useRef<{ cluster: string; json: string } | null>(null);
+  /** The pending debounced save: its timer + the projection to write. */
+  const layoutTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const layoutPendingWireRef = useRef<WireLayout | null>(null);
+  /** A taken seed waits here until the window binds (a pop-out takes its seed
+   *  on mount while still unbound — OQ-20); adopted exactly once. */
+  const pendingSeedRef = useRef<WireSeed | null>(null);
+  const seedTakenRef = useRef(false);
+
+  /** Apply a layout view (load / reload / reset): role, restore (primary +
+   *  bound only), baseline, toast. G2 fix round (MED-1, #46): the restore
+   *  replaces ONLY the persisted projection — `mergeRestoredLayout` keeps
+   *  every non-persisted activity (unpinned, right zone, other cluster, live
+   *  sessions) appended after the restored tabs. MED-2: any pending debounced
+   *  save is dropped here too, so an edit made while the IPC was in flight
+   *  can never overwrite the applied view. `dispatchShell` advances `shellRef`
+   *  synchronously, so the baseline is the projection AFTER the merge — the
+   *  load itself never saves. */
+  const applyLayoutView = useCallback(
+    (view: LayoutView, clusterId: string | null): void => {
+      if (layoutTimerRef.current !== null) {
+        clearTimeout(layoutTimerRef.current);
+        layoutTimerRef.current = null;
+      }
+      layoutPendingWireRef.current = null;
+      setLayoutRole(view.role);
+      if (clusterId !== null && view.role === "primary" && view.layout != null) {
+        dispatchShell({
+          type: "restoreContextLayout",
+          state: mergeRestoredLayout(shellRef.current, restoreContextLayout(view.layout, clusterId), clusterId),
+        });
+      }
+      layoutBaselineRef.current =
+        clusterId === null
+          ? null
+          : { cluster: clusterId, json: JSON.stringify(snapshotContextLayout(shellRef.current, clusterId)) };
+      if (view.status === "defaulted") setLayoutToast({ kind: "defaulted" });
+      else if (view.status === "readOnly") setLayoutToast({ kind: "readOnly" });
+      else if (view.dropped > 0) setLayoutToast({ kind: "dropped", count: view.dropped });
+      else setLayoutToast(null);
+    },
+    [dispatchShell],
+  );
+
+  /** Write the pending projection now (debounce fire / unmount / beforeunload).
+   *  Idempotent: nothing pending → no call. The UI stays authoritative — a
+   *  failure is a static toast, never a rollback (design §1). */
+  const flushLayoutSave = useCallback((): Promise<void> => {
+    if (layoutTimerRef.current !== null) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = null;
+    }
+    const wire = layoutPendingWireRef.current;
+    layoutPendingWireRef.current = null;
+    if (wire === null) return Promise.resolve();
+    const cluster = pinnedRef.current;
+    if (cluster === null) return Promise.resolve();
+    // CS-H3 H3-13: remember the previous baseline; a rejected save restores it
+    // (unless a newer baseline was set meanwhile) so the next change retries.
+    const previous = layoutBaselineRef.current;
+    const optimistic = { cluster: cluster.id, json: JSON.stringify(wire) };
+    layoutBaselineRef.current = optimistic;
+    // saved:false (notOwner / readOnly / unbound) is silent. Never rejects:
+    // callers (CS-H3 H3-11 rebind) may await the settlement.
+    return layoutSave(wire).then(
+      () => undefined,
+      () => {
+        if (layoutBaselineRef.current === optimistic) layoutBaselineRef.current = previous;
+        setLayoutToast({ kind: "saveFailed" });
+      },
+    );
+  }, []);
+  flushLayoutSaveRef.current = (): Promise<void> | null =>
+    layoutPendingWireRef.current !== null && pinnedRef.current !== null ? flushLayoutSave() : null;
+
+  // Load on bind (+ once on mount for the role, while still unbound). A rebind
+  // drops the previous binding's pending save and baseline; a late result of a
+  // superseded load never applies.
+  useEffect(() => {
+    let active = true;
+    if (layoutTimerRef.current !== null) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = null;
+      layoutPendingWireRef.current = null;
+    }
+    layoutBaselineRef.current = null;
+    const clusterId = windowClusterId;
+    layoutGet()
+      .then((view) => {
+        if (active) applyLayoutView(view, clusterId);
+      })
+      .catch(() => {
+        // CS-H3 H3-12: static toast, no cause; the baseline stays null so this
+        // window never saves until Reload layout succeeds.
+        if (active) setLayoutToast({ kind: "loadFailed" });
+      });
+    return () => {
+      active = false;
+    };
+  }, [windowClusterId, applyLayoutView]);
+
+  // Debounced save: any change of the persisted projection schedules ONE save
+  // after LAYOUT_SAVE_DEBOUNCE_MS; an identical projection (deep-equal to the
+  // baseline) cancels a pending one. Pop-outs and unbound windows never save.
+  useEffect(() => {
+    const baseline = layoutBaselineRef.current;
+    if (
+      windowClusterId === null ||
+      layoutRole !== "primary" ||
+      baseline === null ||
+      baseline.cluster !== windowClusterId
+    ) {
+      return;
+    }
+    const wire = snapshotContextLayout(shell, windowClusterId);
+    const json = JSON.stringify(wire);
+    if (json === baseline.json) {
+      if (layoutTimerRef.current !== null) {
+        clearTimeout(layoutTimerRef.current);
+        layoutTimerRef.current = null;
+        layoutPendingWireRef.current = null;
+      }
+      return;
+    }
+    layoutPendingWireRef.current = wire;
+    if (layoutTimerRef.current !== null) clearTimeout(layoutTimerRef.current);
+    layoutTimerRef.current = setTimeout(() => {
+      layoutTimerRef.current = null;
+      void flushLayoutSave();
+    }, LAYOUT_SAVE_DEBOUNCE_MS);
+  }, [shell, windowClusterId, layoutRole, flushLayoutSave]);
+
+  // Unmount / beforeunload: flush a pending save exactly once.
+  useEffect(() => {
+    const flush = (): void => {
+      void flushLayoutSave();
+    };
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("beforeunload", flush);
+      void flushLayoutSave();
+    };
+  }, [flushLayoutSave]);
+
+  /** Adopt the held seed once the window is bound (the seed carries no
+   *  cluster — T6 — so the App passes the window's binding, OQ-20). */
+  const adoptPendingSeed = useCallback((): void => {
+    const seed = pendingSeedRef.current;
+    const cluster = pinnedRef.current;
+    if (seed === null || cluster === null) return;
+    pendingSeedRef.current = null;
+    dispatchShell({ type: "adoptSeed", seed, clusterId: cluster.id });
+  }, [dispatchShell]);
+
+  useEffect(() => {
+    if (windowClusterId !== null) adoptPendingSeed();
+  }, [windowClusterId, adoptPendingSeed]);
+
+  // LOW-4: take the seed ONCE on mount and again on EVERY seed event (empty
+  // payload — the handler forwards nothing). A null result is a no-op; the
+  // unlisten runs on unmount even if the listen promise settles late.
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    const take = (): void => {
+      layoutTakeSeed()
+        .then((seed) => {
+          // Not gated on `active`: under StrictMode the first mount's take
+          // must still land in the ref (the take itself is guarded once).
+          if (seed === null) return;
+          pendingSeedRef.current = seed;
+          adoptPendingSeed();
+        })
+        .catch(() => undefined);
+    };
+    if (!seedTakenRef.current) {
+      seedTakenRef.current = true;
+      take();
+    }
+    onLayoutSeed(() => {
+      if (active) take();
+    })
+      .then((stop) => {
+        if (active) unlisten = stop;
+        else stop();
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [adoptPendingSeed]);
+
+  /** Pop out a tab (B10, T6): the seed is ONLY kind/namespace/target; the tab
+   *  leaves this window AFTER Rust accepted (a refusal keeps it). A pinned
+   *  tab warns it will not be restored (OQ-4). */
+  const popOutTab = useCallback(
+    (id: string): void => {
+      const activity = shellRef.current.activities[id];
+      if (activity === undefined) return;
+      if (SESSION_KINDS.includes(activity.kind)) {
+        setLayoutToast({ kind: "message", text: POP_OUT_SESSION });
+        return;
+      }
+      if (pinnedRef.current === null) {
+        setLayoutToast({ kind: "message", text: POP_OUT_UNBOUND });
+        return;
+      }
+      const wasPinned = activity.pinned;
+      const seed: WireSeed = { kind: activity.kind, namespace: activity.namespace, target: activity.target };
+      void layoutPopOut(seed)
+        .then(() => {
+          dispatchShell({ type: "removeForPopOut", id });
+          if (wasPinned) setLayoutToast({ kind: "message", text: POP_OUT_PINNED });
+        })
+        .catch((err: unknown) => {
+          setLayoutToast({ kind: "message", text: layoutErrorText(err, POP_OUT_FALLBACK) });
+        });
+    },
+    [dispatchShell],
+  );
+
+  /** Re-dock a pop-out tab into the owner window; Rust closes this window on
+   *  success. Without an owner the tab stays and the static message shows. */
+  const redockTab = useCallback(
+    (id: string): void => {
+      const activity = shellRef.current.activities[id];
+      if (activity === undefined) return;
+      const seed: WireSeed = { kind: activity.kind, namespace: activity.namespace, target: activity.target };
+      void layoutRedock(seed)
+        .then(() => {
+          dispatchShell({ type: "removeForPopOut", id });
+        })
+        .catch((err: unknown) => {
+          setLayoutToast({ kind: "message", text: layoutErrorText(err, REDOCK_FALLBACK) });
+        });
+    },
+    [dispatchShell],
+  );
+
+  /** Tab menu Split right/down: split (or re-orient), then move the clicked
+   *  tab into group 2 and focus it (ui-ux §5). */
+  const onSplitTab = useCallback(
+    (id: string, orientation: "horizontal" | "vertical"): void => {
+      dispatchShell({ type: "splitMain", orientation });
+      dispatchShell({ type: "moveToGroup", id, group: 1 });
+    },
+    [dispatchShell],
+  );
+
+  /** Tab menu Move to other group (only while split): toggle the tab's group. */
+  const onMoveToGroupTab = useCallback(
+    (id: string): void => {
+      const activity = shellRef.current.activities[id];
+      if (activity === undefined) return;
+      dispatchShell({ type: "moveToGroup", id, group: (activity.group ?? 0) === 0 ? 1 : 0 });
+    },
+    [dispatchShell],
+  );
+
+  /** workbench.reloadLayout / the defaulted toast's Reload: re-read the file
+   *  and apply what it returns (a defaulted result shows the toast).
+   *  G2 fix round (MED-2, #46): the pending debounced save is cancelled
+   *  BEFORE the IPC call — it must never overwrite the reload. */
+  const reloadLayout = useCallback(async (): Promise<void> => {
+    const clusterId = pinnedRef.current?.id ?? null;
+    if (layoutTimerRef.current !== null) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = null;
+    }
+    layoutPendingWireRef.current = null;
+    try {
+      const view = await layoutReload();
+      applyLayoutView(view, clusterId);
+    } catch {
+      setLayoutToast({ kind: "defaulted" });
+    }
+  }, [applyLayoutView]);
+
+  /** The reset dialog's confirm: layoutReset removes this cluster's entry.
+   *  G2 fix round (MED-2, #46): the pending debounced save is cancelled
+   *  BEFORE the IPC call — it must never recreate the reset entry. */
+  const confirmReset = useCallback((): void => {
+    setResetConfirmOpen(false);
+    const clusterId = pinnedRef.current?.id ?? null;
+    if (layoutTimerRef.current !== null) {
+      clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = null;
+    }
+    layoutPendingWireRef.current = null;
+    void layoutReset()
+      .then((view) => applyLayoutView(view, clusterId))
+      .catch(() => {
+        setLayoutToast({ kind: "message", text: "Could not reset the layout." });
+      });
+  }, [applyLayoutView]);
 
   /**
    * B80 — "Switch window to <ctx>": connect like the picker, then FOCUS the
@@ -1870,9 +2919,40 @@ export default function App() {
    */
   const handleHeaderSort = useCallback(
     (column: SortableColumn) => {
+      // CS-29a (29-5): a column sort takes over from any usage sort — one
+      // row order, and the usage headers go back to `aria-sort="none"`.
+      setPodsUsageSort(null);
       const sort = nextHeaderSort(appliedAstRef.current.sort, column);
       const canonical = canonicalFilter({ ...appliedAstRef.current, sort });
       if (canonical.ok) handleApply(canonical.ast, canonical.text);
+    },
+    [handleApply],
+  );
+
+  /**
+   * CS-29a (29-5): a usage header click (CPU / MEM) cycles the App-owned
+   * usage sort none → asc → desc → none on the same kind; the other kind
+   * starts ascending (`nextUsageSort`, CS-06b-2b behaviour). Rows are
+   * sorted HERE (the caller), numerically on the raw captured values —
+   * never through the `--sort-by` filter. While a usage sort is active it
+   * supersedes the kubectl column sort: the AST sort is cleared
+   * canonically (local only — the server key is unchanged, so this never
+   * resubscribes), exactly like a column header click.
+   */
+  const handleUsageSort = useCallback(
+    (kind: UsageKind) => {
+      const activity = liveActivityRef.current;
+      if (activity === null) return;
+      const key = dedupeKey(activity);
+      setPodsUsageSort((cur) => {
+        const current = cur !== null && cur.key === key ? cur.sort : null;
+        const next = nextUsageSort(current, kind);
+        return next === null ? null : { key, sort: next };
+      });
+      if (appliedAstRef.current.sort !== undefined) {
+        const canonical = canonicalFilter({ ...appliedAstRef.current, sort: undefined });
+        if (canonical.ok) handleApply(canonical.ast, canonical.text);
+      }
     },
     [handleApply],
   );
@@ -2049,7 +3129,8 @@ export default function App() {
     const cluster = pinnedRef.current;
     if (cluster === null) return;
     const shellNow = shellRef.current;
-    const namespace = liveActivityRef.current?.namespace ?? cluster.defaultNamespace;
+    // CS-27 (R-27-a): the window's sticky namespace, not the live Pods pin.
+    const namespace = currentNamespaceRef.current;
     const samePin = Object.values(shellNow.activities).filter(
       (a) =>
         a.kind === "terminal" &&
@@ -2190,6 +3271,19 @@ export default function App() {
     startShellFlow(flow.pod, flow.trigger, flow.focusBack);
   }, [startShellFlow]);
 
+  // CS-13-6: one shared kind-schema cache per window (design §4/T7). A
+  // disconnect / context switch drops the previous cluster's entries so a
+  // schema can never leak across clusters; the epoch bump also discards
+  // in-flight fetches of the old cluster.
+  const schemaCache = useMemo(() => createSchemaCache({ fetch: resourceSchema }), []);
+  const prevSchemaClusterRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = prevSchemaClusterRef.current;
+    const cur = pinned?.id ?? null;
+    if (prev !== null && prev !== cur) schemaCache.invalidateCluster(prev);
+    prevSchemaClusterRef.current = cur;
+  }, [pinned?.id, schemaCache]);
+
   // CS-12-2: a disconnect / context switch closes the mutation dialog — a
   // ticket prepared for cluster A must never be executable while the window
   // shows B. Unmounting drops the dialog's pending execute result; nothing
@@ -2199,6 +3293,18 @@ export default function App() {
       setMutationFlow(null);
     }
   }, [pinned, mutationFlow]);
+
+  // CS-22-4: same cluster pin for the rollout panel and the ops dialogs — a
+  // disconnect / context switch closes them (a panel polling cluster A and
+  // a ticket prepared for A must never stay open while the window shows B).
+  useEffect(() => {
+    if (rolloutFlow !== null && pinned?.id !== rolloutFlow.clusterId) {
+      setRolloutFlow(null);
+    }
+    if (opsFlow !== null && pinned?.id !== opsFlow.clusterId) {
+      setOpsFlow(null);
+    }
+  }, [pinned, rolloutFlow, opsFlow]);
 
   // A disconnect / context switch invalidates an open picker (its cluster pin).
   useEffect(() => {
@@ -2256,6 +3362,42 @@ export default function App() {
           pod: flow.pod.name,
           remotePort,
           localPort,
+        },
+        (reason) => {
+          if (forwardId === null) pending.push(reason);
+          else endForward(forwardId, reason);
+        },
+      );
+      forwardId = handle.info.forwardId;
+      forwardHandlesRef.current.set(forwardId, handle);
+      setForwardInfos((infos) => [...infos.filter((i) => i.forwardId !== forwardId), handle.info]);
+      for (const reason of pending) endForward(forwardId, reason);
+      void refreshForwards();
+    },
+    [endForward, refreshForwards],
+  );
+
+  /** CS-25-2: start one SERVICE forward — the backend resolves the Service
+   *  port to a Ready backing pod, then forwards pod-direct with the SAME
+   *  handle/ended machinery as CS-11 (caps/ownership included). A typed
+   *  rejection propagates back to the popover's error frame. */
+  const startServiceForward = useCallback(
+    async (args: StartServiceForwardArgs): Promise<void> => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) {
+        throw { kind: "notFound", message: "Cluster is not connected" } satisfies IpcError;
+      }
+      // An `ended` can arrive before the start resolves — buffer the reason
+      // until the forwardId is known, then replay it (as startForward).
+      const pending: PortForwardEndReason[] = [];
+      let forwardId: string | null = null;
+      const handle = await startServicePortForward(
+        {
+          clusterId: cluster.id,
+          namespace: args.namespace,
+          service: args.service,
+          servicePort: args.servicePort,
+          localPort: args.localPort,
         },
         (reason) => {
           if (forwardId === null) pending.push(reason);
@@ -2350,6 +3492,34 @@ export default function App() {
     setEndedForwards((ended) => ended.filter((e) => e.info.forwardId !== forwardId));
   }, []);
 
+  /** CS-25-2: the Service-section controller — built from the EXISTING
+   *  forwards state (the 8-cap counts all kinds), ended Service forwards
+   *  derived from the shared ended list (kept until Restart/Dismiss),
+   *  stop/dismiss reuse the CS-11 handlers. IPC stays in startServiceForward. */
+  const serviceForwardController = useMemo<ServiceForwardController>(() => {
+    const serviceEnded: EndedServiceForward[] = [];
+    for (const { info, reason } of endedForwards) {
+      if (typeof info.service === "string" && typeof info.servicePort === "number") {
+        serviceEnded.push({
+          forwardId: info.forwardId,
+          namespace: info.namespace,
+          service: info.service,
+          servicePort: info.servicePort,
+          localPort: info.localPort,
+          reason,
+        });
+      }
+    }
+    return {
+      forwards: forwardInfos,
+      ended: serviceEnded,
+      connected: pinned !== null,
+      start: startServiceForward,
+      stop: stopForward,
+      dismiss: dismissEnded,
+    };
+  }, [forwardInfos, endedForwards, pinned, startServiceForward, stopForward, dismissEnded]);
+
   // A disconnect / context switch invalidates an open dialog (its cluster pin).
   useEffect(() => {
     if (pfFlow !== null && (pinned === null || pinned.id !== pfFlow.clusterId)) {
@@ -2408,6 +3578,9 @@ export default function App() {
         namespace: pod.namespace,
         target: inspectorTarget(pod.name),
         zone: "right" as const,
+        // CS-26-4 (R-26-5/F3): the Inspector keeps ONE preview tab; a pinned
+        // tab of the same object still dedupes (right-zone rule 1).
+        preview: true,
       };
       dispatchShell({ type: "open", request });
       if (focus) {
@@ -2475,7 +3648,8 @@ export default function App() {
     (gvr: string, namespace: string | null, name: string) => {
       const request = objectInspectorRequest(gvr, namespace, name);
       if (request === null) return;
-      dispatchShell({ type: "open", request });
+      // CS-26-4 (R-26-5/F3): same preview rule as the pod Inspector.
+      dispatchShell({ type: "open", request: { ...request, preview: true } });
     },
     [objectInspectorRequest, dispatchShell],
   );
@@ -2570,6 +3744,28 @@ export default function App() {
     [registry],
   );
 
+  /** CS-33 (33-3b): opening a topology node shows that object's table row in
+   *  this window (same cluster, through `view.showResource`); the standalone
+   *  Topology view closes so the table is visible. */
+  const openTopologyNode = useCallback(
+    (namespace: string, node: TopoNode) => {
+      const gvrOfKind: Record<TopoKind, string> = {
+        Pod: "v1/pods",
+        Service: "v1/services",
+        Deployment: "apps/v1/deployments",
+        StatefulSet: "apps/v1/statefulsets",
+        DaemonSet: "apps/v1/daemonsets",
+        ReplicaSet: "apps/v1/replicasets",
+        Job: "batch/v1/jobs",
+        CronJob: "batch/v1/cronjobs",
+        Ingress: "networking.k8s.io/v1/ingresses",
+      };
+      setTopologyOpen(false);
+      showOwnerResource({ gvr: gvrOfKind[node.kind], namespace, select: node.name });
+    },
+    [showOwnerResource],
+  );
+
   /** CS-08a row actions (UXR-5) — CS-16a: dispatched through the registry
    *  with source `menu` (same handlers as the view keys; behavior unchanged).
    *  CS-10b-2 adds `shell`, CS-11-2 adds `portForward`, CS-09-2 adds `yaml`
@@ -2628,6 +3824,12 @@ export default function App() {
     dispatchShell({ type: "togglePin", id });
   }, []);
 
+  /** CS-26-4 (R-26-5, OQ-26-18): Duplicate — copy the tab, pin both, focus
+   *  the copy (the reducer no-ops for sessions / a full zone). */
+  const onDuplicateTab = useCallback((id: string) => {
+    dispatchShell({ type: "duplicate", id });
+  }, []);
+
   /** empty-main "Open Pods" (B87/B94d): the window's cluster + default ns. */
   const openPods = useCallback(() => {
     if (pinned === null) return;
@@ -2671,6 +3873,11 @@ export default function App() {
   // mutates here — the dialog's dry-run + typed confirm gate the write, and
   // the commands are never agent-reachable (the registry refuses `agent`
   // before this runs).
+  // CS-28 (28-3w): this SAME handler serves cluster-scoped Delete (no
+  // namespace ⇒ Delete only, scope proven by the backend). The registry
+  // `resource.delete` schema keeps `namespace` REQUIRED (frozen TARGET_ARGS,
+  // Q4: the command/palette path stays closed for cluster-scoped objects),
+  // so the cluster UI surfaces call this handler directly.
   const openMutation = (kind: MutationKind, args: CommandArgs): CommandOutcome => {
     const cluster = pinnedRef.current;
     if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
@@ -2683,19 +3890,57 @@ export default function App() {
     const name = typeof args.name === "string" ? args.name : "";
     const target = targetFromGvr(gvr, namespace, name);
     if (target === null) return { ok: false, code: "failed", message: "invalid resource target" };
-    if (!actionsFor(target).includes(kind)) {
+    // CS-28 (design D1/D8): no namespace = a cluster-scoped CLAIM — Delete
+    // only; the backend PROVES the scope from discovery before any dry-run
+    // and refuses a namespaced kind without a namespace. Canonicalize the
+    // claim to `null` (the wire's cluster-scope value, G2 L2).
+    const clusterScope = target.namespace === "";
+    const flowTarget = clusterScope ? { ...target, namespace: null } : target;
+    const supported = clusterScope ? clusterActionsFor(flowTarget) : actionsFor(flowTarget);
+    if (!supported.includes(kind)) {
       return { ok: false, code: "failed", message: "action not supported for this resource" };
     }
     setMutationFlow({
       kind,
-      target,
+      target: flowTarget,
       clusterId: cluster.id,
       contextName: cluster.contextName,
       // Security review 07-2 (M1/M2): freeze the effective gate at flow
       // open — read-only always requires typing; a later broadcast only
       // affects the NEXT dialog, never this one.
       typedDeleteConfirm: effectiveTypedDelete(settingsRef.current),
+      // CS-28 Q3: freeze the window's pin at flow open (same pattern) — the
+      // notice/reset compare against the pin the user started the flow with.
+      pinnedNamespace: currentNamespaceRef.current,
     });
+    return { ok: true };
+  };
+
+  // ---- CS-22-4/5 workload ops handlers (design §4.2, D12; ui-ux §1–§5) ------
+  // Cordon / uncordon open the ONE Confirm-only node dialog; drain opens the
+  // DrainDialog — both for the window's cluster. Same refusals as openMutation:
+  // `unavailable` with no cluster or a stale focused tab; the node name is
+  // schema-validated (OBJECT_NAME_PATTERN) before this runs. Nothing mutates
+  // here — the dialog's dry-run + Confirm gate the write, and the commands are
+  // never agent-reachable.
+  const openNodeOps = (kind: "cordon" | "uncordon" | "drain", args: CommandArgs): CommandOutcome => {
+    const cluster = pinnedRef.current;
+    if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+    const focused = focusedActivity(shellRef.current);
+    if (focused !== null && focused.clusterId !== cluster.id) {
+      return { ok: false, code: "unavailable", message: "the focused tab belongs to another cluster" };
+    }
+    const node = typeof args.name === "string" ? args.name : "";
+    if (node === "") return { ok: false, code: "failed", message: "invalid resource target" };
+    if (kind === "drain") {
+      // ui-ux Q13: the cluster display name / server host the window already
+      // knows from the context list (no new IPC); absent ⇒ drop the Cluster row.
+      const entry = (contexts ?? []).find((c) => c.name === cluster.contextName);
+      const clusterName = entry?.cluster ?? entry?.server ?? null;
+      setOpsFlow({ kind, clusterId: cluster.id, contextName: cluster.contextName, node, clusterName });
+    } else {
+      setOpsFlow({ kind, clusterId: cluster.id, contextName: cluster.contextName, node });
+    }
     return { ok: true };
   };
 
@@ -2772,6 +4017,27 @@ export default function App() {
       openSettings();
       return { ok: true };
     },
+    // CS-30 30-3 (ui-ux §3–§6): the one-line CLI bar. User-only
+    // (agentAllowed:false). The bar captures/restores focus itself (Q24),
+    // so this does NOT rememberFocusOwner / closeOverlay.
+    "workbench.openCliBar": () => {
+      setOverlay({ kind: "clibar" });
+      return { ok: true };
+    },
+    // CS-30 30-3 (Q6/Q18/Q23): focus the last chip of the active terminal.
+    // Bumps the view's focusChipToken; a no-op when that terminal has none.
+    "terminal.focusLastChip": () => {
+      const shellNow = shellRef.current;
+      const bottomTerminals = tabsOf(shellNow, "bottom").filter((t) => t.kind === "terminal");
+      if (bottomTerminals.length === 0) {
+        return { ok: false, code: "unavailable", message: "no terminal open" };
+      }
+      const active = activeOf(shellNow, "bottom");
+      const target =
+        active !== null && active.kind === "terminal" ? active : bottomTerminals[0];
+      setChipFocus((prev) => ({ id: target.id, token: (prev?.token ?? 0) + 1 }));
+      return { ok: true };
+    },
     "workbench.navigateBack": () => {
       dispatchShell({ type: "navigateBack" });
       return { ok: true };
@@ -2780,17 +4046,46 @@ export default function App() {
       dispatchShell({ type: "navigateForward" });
       return { ok: true };
     },
+    // CS-26-6: the panel chords keep their meaning per mode (ui-ux "Panels"):
+    // docked -> today's zone toggle; hidden -> Show; auto -> toggle the peek.
     "workbench.togglePanel": () => {
+      const mode = dockModeOf("bottom");
+      if (mode === "hidden") {
+        onDockShow("bottom");
+        return { ok: true };
+      }
+      if (mode === "auto") {
+        toggleDockPeek("bottom");
+        return { ok: true };
+      }
       dispatchShell({ type: "toggleZone", zone: "bottom" });
       return { ok: true };
     },
     "workbench.toggleAuxBar": () => {
+      const mode = dockModeOf("right");
+      if (mode === "hidden") {
+        onDockShow("right");
+        return { ok: true };
+      }
+      if (mode === "auto") {
+        toggleDockPeek("right");
+        return { ok: true };
+      }
       dispatchShell({ type: "toggleZone", zone: "right" });
       return { ok: true };
     },
     // CS-21-1 (ruling A): Ctrl/Cmd+B — same navState as the rail `nav-toggle`
     // button; in-session only (persist = CS-07), never steals focus.
     "workbench.toggleSideBar": () => {
+      const mode = dockModeOf("left");
+      if (mode === "hidden") {
+        onDockShow("left");
+        return { ok: true };
+      }
+      if (mode === "auto") {
+        toggleDockPeek("left");
+        return { ok: true };
+      }
       setNavState((s) => setCollapsed(s, !s.collapsed));
       return { ok: true };
     },
@@ -2803,11 +4098,13 @@ export default function App() {
       const shellNow = shellRef.current;
       const bottomTerminals = tabsOf(shellNow, "bottom").filter((t) => t.kind === "terminal");
       if (bottomTerminals.length === 0) {
-        const namespace = liveActivityRef.current?.namespace ?? cluster.defaultNamespace;
+        // CS-27 (R-27-a): the window's sticky namespace, not the live Pods pin.
+        const namespace = currentNamespaceRef.current;
         dispatchShell({
           type: "open",
           request: { kind: "terminal", clusterId: cluster.id, namespace, target: "", zone: "bottom" },
         });
+        revealBottomDock();
         return { ok: true };
       }
       if (shellNow.zones.bottom.visible && terminalFocusOf(document.activeElement)) {
@@ -2825,6 +4122,62 @@ export default function App() {
         }
       }
       dispatchShell({ type: "focus", id: target });
+      revealBottomDock();
+      return { ok: true };
+    },
+    // CS-26-5 (R-26-8): ALWAYS opens a NEW bottom terminal on the window's
+    // pinned context — the same request shape as toggleTerminal's first
+    // shell plus `newTab: true` (DECISIONS #35). `open` focuses the new tab,
+    // which also makes a hidden bottom zone visible; shells keep running.
+    // Never agent-reachable (the registry refuses `agent` before this runs).
+    "workbench.newTerminal": () => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const namespace = liveActivityRef.current?.namespace ?? cluster.defaultNamespace;
+      dispatchShell({
+        type: "open",
+        request: { kind: "terminal", clusterId: cluster.id, namespace, target: "", zone: "bottom" },
+        newTab: true,
+      });
+      revealBottomDock();
+      return { ok: true };
+    },
+    // CS-31 (design §5): the seven layout commands — user-only, no args, no
+    // default keybinding. popOut/redock act on the ACTIVE main tab.
+    "workbench.popOut": () => {
+      // G2 fix round (LOW-5, #46): a pop-out window never pops out again.
+      if (layoutRole === "popout") {
+        return { ok: false, code: "unavailable", message: "already a pop-out window" };
+      }
+      const active = activeOf(shellRef.current, "main");
+      if (active === null) return { ok: false, code: "unavailable", message: "no active tab" };
+      popOutTab(active.id);
+      return { ok: true };
+    },
+    "workbench.redock": () => {
+      const active = activeOf(shellRef.current, "main");
+      if (active === null) return { ok: false, code: "unavailable", message: "no active tab" };
+      redockTab(active.id);
+      return { ok: true };
+    },
+    "workbench.splitRight": () => {
+      dispatchShell({ type: "splitMain", orientation: "horizontal" });
+      return { ok: true };
+    },
+    "workbench.splitDown": () => {
+      dispatchShell({ type: "splitMain", orientation: "vertical" });
+      return { ok: true };
+    },
+    "workbench.unsplit": () => {
+      dispatchShell({ type: "unsplitMain" });
+      return { ok: true };
+    },
+    "workbench.reloadLayout": () => {
+      void reloadLayout();
+      return { ok: true };
+    },
+    "workbench.resetLayout": () => {
+      setResetConfirmOpen(true);
       return { ok: true };
     },
     // CS-10a escape hatch out of xterm (mod+shift+m): focus the active
@@ -2860,10 +4213,9 @@ export default function App() {
     "view.showWorkloads": (args) => {
       const cluster = pinnedRef.current;
       if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      // CS-27 (R-27-a): no explicit namespace ⇒ the window's sticky one.
       const namespace =
-        typeof args.namespace === "string"
-          ? args.namespace
-          : (liveActivityRef.current?.namespace ?? cluster.defaultNamespace);
+        typeof args.namespace === "string" ? args.namespace : currentNamespaceRef.current;
       // CS-06b-2b (D6): the route is UNTRUSTED (palette today, agent CS-20) —
       // decode it through routeToFilter (all filter caps) BEFORE opening
       // anything. CS-06b-2c-1 (D-S2, L3): EVERY decode failure reports ONE
@@ -2876,25 +4228,31 @@ export default function App() {
         if (!decoded.ok) return { ok: false, code: "failed", message: INVALID_ROUTE_MESSAGE };
         route = toRouteQuery(decoded.ast);
       }
+      // CS-26-4 (R-26-5, OQ-26-17): a sidebar click opens in preview
+      // (Ctrl/Cmd/middle-click = newTab); palette/agent dispatches carry no
+      // nav context and keep today's dedupe+append behaviour.
+      const navOpts = navOpenOptsRef.current;
+      const newTab = navOpts?.newTab === true ? true : undefined;
       const request = {
         kind: "workloads" as const,
         clusterId: cluster.id,
         namespace,
         target: PODS_TARGET,
         route,
+        ...(navOpts !== null ? { preview: true } : {}),
       };
       // CS-06b-2c-1 (D-S3, L4): success ONLY when the tab really opened and
       // the canonical route is on it. Pre-check against the CURRENT shell ref
       // (R6: the dispatch wrapper keeps it synchronous) BEFORE dispatching —
       // a rejected open or an unstorable route dispatches NOTHING.
-      const outcome = openOutcome(shellRef.current, request);
+      const outcome = openOutcome(shellRef.current, request, newTab);
       if (outcome.id === null) {
         return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
       }
       if (route !== undefined && route !== "" && outcome.state.activities[outcome.id]?.route !== route) {
         return { ok: false, code: "failed", message: ROUTE_NOT_STORED_MESSAGE };
       }
-      dispatchShell({ type: "open", request });
+      dispatchShell({ type: "open", request, newTab });
       return { ok: true, value: { namespace } };
     },
     "view.showResource": (args): CommandOutcome => {
@@ -2904,11 +4262,15 @@ export default function App() {
       if (parseGvrKey(key) === null) {
         return { ok: false, code: "failed", message: "invalid resource type" };
       }
+      // CS-27 (R-27-a): no explicit namespace ⇒ the window's sticky one.
       const namespace =
-        typeof args.namespace === "string"
-          ? args.namespace
-          : (liveActivityRef.current?.namespace ?? cluster.defaultNamespace);
+        typeof args.namespace === "string" ? args.namespace : currentNamespaceRef.current;
       const select = typeof args.select === "string" ? args.select : null;
+      // CS-26-4 (R-26-5, OQ-26-17): sidebar-click context only (see
+      // navOpenOptsRef) — palette goto keeps today's behaviour.
+      const navOpts = navOpenOptsRef.current;
+      const newTab = navOpts?.newTab === true ? true : undefined;
+      const preview = navOpts !== null ? { preview: true } : {};
       if (key === PODS_TARGET) {
         // CS-16b go-to: a pod `select` opens that pod's inspector — it needs
         // a real namespace and a valid pod name (never sent to Rust).
@@ -2922,16 +4284,21 @@ export default function App() {
         }
         dispatchShell({
           type: "open",
-          request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET },
+          request: { kind: "workloads", clusterId: cluster.id, namespace, target: PODS_TARGET, ...preview },
+          newTab,
         });
         if (select !== null) openInspector({ namespace, name: select }, false);
         return { ok: true, value: select === null ? { namespace } : { namespace, select } };
       }
+      // CS-29a (29-5): a PLAIN open of the Nodes tab drops any pending
+      // `view.topNodes` request — the tab (re)opens in server order.
+      if (key === "v1/nodes") setNodesTopRequest(null);
       // `resources` activity with target = gvrKey; a `select` becomes the
       // tab's go-to row once the table lists it (CS-16b design wiring 3).
       dispatchShell({
         type: "open",
-        request: { kind: "resources", clusterId: cluster.id, namespace, target: key },
+        request: { kind: "resources", clusterId: cluster.id, namespace, target: key, ...preview },
+        newTab,
       });
       if (select !== null) {
         const tab = {
@@ -2949,6 +4316,87 @@ export default function App() {
         }));
       }
       return { ok: true, value: select === null ? { gvr: key, namespace } : { gvr: key, namespace, select } };
+    },
+    // CS-29a (29-5, design Q5): "Top: nodes by CPU" — opens/focuses the
+    // Nodes resources tab pre-sorted by CPU descending (TOP_BY_CPU). No
+    // args, never agent-reachable (the registry refuses `agent` first).
+    // The request token rides the NodesUsageTable remount key, so an
+    // ALREADY-open tab also re-opens sorted (ResourceTable seeds its local
+    // extra sort at mount only). Same open pre-check as view.showWorkloads
+    // (D-S3): success ONLY when the tab really opened.
+    // CS-33 (33-3a): the three Helm commands (user-only, no args — the
+    // registry refuses agents and any argument first). Rollback / uninstall
+    // need a chosen release, so they open the Helm releases view where the
+    // release is picked and the confirm dialog (context, plan, typed name)
+    // runs; they never act on their own.
+    "helm.releases.open": (): CommandOutcome => {
+      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setTopologyOpen(false);
+      setApplyDocs((a) => ({ ...a, open: false }));
+      setHelmOpen(true);
+      return { ok: true };
+    },
+    "helm.release.rollback": (): CommandOutcome => {
+      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setTopologyOpen(false);
+      setApplyDocs((a) => ({ ...a, open: false }));
+      setHelmOpen(true);
+      return { ok: true };
+    },
+    "helm.release.uninstall": (): CommandOutcome => {
+      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setTopologyOpen(false);
+      setApplyDocs((a) => ({ ...a, open: false }));
+      setHelmOpen(true);
+      return { ok: true };
+    },
+    // CS-33 (33-3c): `yaml.applyDocuments` (user-only, no args — no text or
+    // cluster can be passed) opens an EMPTY editor of the window's own cluster;
+    // applying still needs the dry-run ticket.
+    "yaml.applyDocuments": (): CommandOutcome => {
+      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setHelmOpen(false);
+      setTopologyOpen(false);
+      setApplyDocs((a) => ({ open: true, text: undefined, seq: a.seq + 1 }));
+      return { ok: true };
+    },
+    // CS-33 (33-3b): `topology.open` (user-only, no args) opens the standalone
+    // Topology view of the window's own cluster; the root is typed in the panel.
+    "topology.open": (): CommandOutcome => {
+      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      setHelmOpen(false);
+      setApplyDocs((a) => ({ ...a, open: false }));
+      setTopologyOpen(true);
+      return { ok: true };
+    },
+    "view.topNodes": (): CommandOutcome => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      // Nodes are cluster-scoped; the sticky namespace rides along like
+      // view.showResource (the table plan ignores it for cluster kinds).
+      const namespace = currentNamespaceRef.current;
+      const request = { kind: "resources" as const, clusterId: cluster.id, namespace, target: "v1/nodes" };
+      const outcome = openOutcome(shellRef.current, request);
+      if (outcome.id === null) return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
+      dispatchShell({ type: "open", request });
+      const key = dedupeKey({ ...request, zone: "main" as const });
+      setNodesTopRequest((prev) => ({ key, token: (prev?.token ?? 0) + 1 }));
+      return { ok: true, value: { gvr: "v1/nodes", namespace } };
+    },
+    // CS-29a (29-5, design Q5): "Top: pods by CPU" — opens/focuses the
+    // live pods view with the App-owned usage sort = CPU descending
+    // (TOP_BY_CPU). Rows are sorted by the App on the captured usage
+    // index, NOT through a --sort-by filter. User-only until CS-20.
+    "view.topPods": (): CommandOutcome => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const namespace = currentNamespaceRef.current;
+      const request = { kind: "workloads" as const, clusterId: cluster.id, namespace, target: PODS_TARGET };
+      const outcome = openOutcome(shellRef.current, request);
+      if (outcome.id === null) return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
+      dispatchShell({ type: "open", request });
+      setPodsUsageSort({ key: dedupeKey({ ...request, zone: "main" as const }), sort: TOP_BY_CPU });
+      return { ok: true, value: { namespace } };
     },
     "resource.openInspector": (args) => {
       const namespace = typeof args.namespace === "string" ? args.namespace : "";
@@ -3006,6 +4454,19 @@ export default function App() {
       startPfFlow({ namespace, name }, row ?? active, row !== null ? active : null);
       return { ok: true };
     },
+    // CS-25-2 (design §3/§4): port-forward from a Service — opens the
+    // Service's object inspector, whose port rows / header button open the
+    // forward popover. Mutating and never agent-reachable (the registry
+    // refuses `agent` before this handler runs). NOTHING is forwarded before
+    // the user presses Start in the popover.
+    "resource.portForwardService": (args) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const namespace = typeof args.namespace === "string" ? args.namespace : "";
+      const name = typeof args.name === "string" ? args.name : "";
+      openObjectInspector("v1/services", namespace, name);
+      return { ok: true };
+    },
     // CS-09-2 (design §4.2/§4.3, D13): opens (or focuses) the pod's YAML
     // editor tab. Mutating (the editor can apply) and never agent-reachable
     // (the registry refuses `agent` before this handler runs). Opening alone
@@ -3029,6 +4490,48 @@ export default function App() {
     "resource.delete": (args) => openMutation("delete", args),
     "resource.scale": (args) => openMutation("scale", args),
     "resource.restart": (args) => openMutation("restart", args),
+    // CS-22-4 (design D12/§4.2, ui-ux Q1/Q2): opens the rollout panel for the
+    // target on the WINDOW's cluster — a read surface; nothing is prepared
+    // until an "Undo to" button is used. The panel docks beside the main-zone
+    // tab active at dispatch (from a resources table: right of that table,
+    // ui-ux §1); it never opens or retargets a tab itself. Refusals:
+    // `unavailable` with no cluster, a stale focused tab or no main tab to
+    // dock beside; `failed` for an unsupported target. Never agent-reachable
+    // (the registry refuses `agent` before this runs).
+    "resource.rolloutUndo": (args) => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+      const focused = focusedActivity(shellRef.current);
+      if (focused !== null && focused.clusterId !== cluster.id) {
+        return { ok: false, code: "unavailable", message: "the focused tab belongs to another cluster" };
+      }
+      const gvr = typeof args.gvr === "string" ? args.gvr : "";
+      const namespace = typeof args.namespace === "string" ? args.namespace : "";
+      const name = typeof args.name === "string" ? args.name : "";
+      const target = targetFromGvr(gvr, namespace, name);
+      if (target === null) return { ok: false, code: "failed", message: "invalid resource target" };
+      if (!rolloutSupported(target)) {
+        return { ok: false, code: "failed", message: "action not supported for this resource" };
+      }
+      const anchor = activeOf(shellRef.current, "main");
+      if (anchor === null || anchor.clusterId !== cluster.id) {
+        return { ok: false, code: "unavailable", message: "no open tab to dock the rollout panel beside" };
+      }
+      setRolloutFlow({
+        clusterId: cluster.id,
+        contextName: cluster.contextName,
+        target,
+        anchorId: anchor.id,
+        kindLabel:
+          navKindIndex?.byKey.get(gvr)?.info.kind ?? ROLLOUT_KIND_LABELS[target.resource] ?? target.resource,
+      });
+      return { ok: true };
+    },
+    // CS-22-4 (design D12): Confirm-only cordon / uncordon dialogs.
+    "resource.cordon": (args) => openNodeOps("cordon", args),
+    "resource.uncordon": (args) => openNodeOps("uncordon", args),
+    // CS-22-5 (design D12): the node DrainDialog (options + preview + progress).
+    "resource.drain": (args) => openNodeOps("drain", args),
   });
 
   // ---- derived render state -------------------------------------------------
@@ -3041,7 +4544,37 @@ export default function App() {
     ...e.row,
     ageSecs: liveAgeSecs(e, now),
   }));
-  const visibleRows = sortRows(applyLocalFilter(rowsWithLiveAge, appliedAst.terms), appliedAst.sort);
+  // CS-29a (29-5): the live pods view's usage scope — the SAME expression
+  // the table's poller gets (hoisted so the row sort and the poller can
+  // never drift apart). Subset views have no metrics list (CS-06b-2a).
+  const podsUsageArgs = subsetMode
+    ? null
+    : liveActivity
+      ? usageListArgsOf(buildArgs(liveActivity, appliedAst, false))
+      : null;
+  // The usage sort applies only to the tab it was requested for (a header
+  // click or view.topPods); another live tab keeps the kubectl sort.
+  const activeUsageSort =
+    podsUsageSort !== null && liveActivity !== null && podsUsageSort.key === dedupeKey(liveActivity)
+      ? podsUsageSort.sort
+      : null;
+  // Only a capture of the CURRENT scope may sort rows (a stale scope's
+  // numbers never leak into a new one — same identity the poller uses).
+  const usageIndex =
+    podUsageCapture !== null && podsUsageArgs !== null && podUsageCapture.scope === usageScopeKey(podsUsageArgs)
+      ? podUsageCapture.index
+      : EMPTY_USAGE_INDEX;
+  const filteredRows = applyLocalFilter(rowsWithLiveAge, appliedAst.terms);
+  // CS-29a (29-5): with a usage sort the CALLER sorts the rows numerically
+  // on the raw millicores / bytes (never the cell text); `null` last in
+  // BOTH directions; Array#sort is stable ⇒ ties keep the filtered order.
+  const visibleRows =
+    activeUsageSort === null
+      ? sortRows(filteredRows, appliedAst.sort)
+      : filteredRows
+          .map((pod) => ({ pod, value: usageSortValue(usageIndex.get(rowKey(pod)), activeUsageSort.kind) }))
+          .sort((a, b) => compareUsage(a.value, b.value, activeUsageSort.dir))
+          .map((d) => d.pod);
 
   // CS-06b-2c-2 (D-6): titlebar namespace picker — CACHE-ONLY sources: the
   // rows already in the live/merged view + every activity pin of this cluster
@@ -3094,10 +4627,25 @@ export default function App() {
    *  registry commands (`view.showWorkloads` / `view.showResource`) with
    *  source `menu` — dedupe/focus is CS-18a's `open`. Namespace = the
    *  window's current scope, `"*"` kept (Q-ns); cluster-scoped kinds carry
-   *  no namespace key and NO command ever carries a cluster (DECISIONS #34). */
-  const onNavOpen = (item: NavItem): void => {
-    const namespace = liveNamespace === "" ? ALL_NAMESPACES : liveNamespace;
-    registry.dispatch({ ...navRequest(item, namespace), source: "menu" }, whenContextOf(document.activeElement));
+   *  no namespace key and NO command ever carries a cluster (DECISIONS #34).
+   *  CS-26-4 (R-26-5/R-26-7): the click opens in PREVIEW; Ctrl/Cmd+click and
+   *  middle-click (`opts.newTab`) always append a new tab. The intent rides
+   *  `navOpenOptsRef` for the synchronous dispatch (arg schemas are frozen). */
+  const onNavOpen = (item: NavItem, opts?: { newTab?: boolean }): void => {
+    // CS-27 (R-27-a): a new tab inherits the window's sticky namespace
+    // (BUG-1: switching resource kind must not fall back to the default).
+    // CS-26-6: choosing an item in the peeked left overlay closes it (F4).
+    if (dockModeOf("left") === "auto") closeDockPeek("left");
+    setHelmOpen(false);
+    setTopologyOpen(false);
+    setApplyDocs((a) => ({ ...a, open: false }));
+    const namespace = currentNamespace === "" ? ALL_NAMESPACES : currentNamespace;
+    navOpenOptsRef.current = { newTab: opts?.newTab === true };
+    try {
+      registry.dispatch({ ...navRequest(item, namespace), source: "menu" }, whenContextOf(document.activeElement));
+    } finally {
+      navOpenOptsRef.current = null;
+    }
   };
   const scopeLabel =
     appliedAst.scope?.kind === "all"
@@ -3318,8 +4866,13 @@ export default function App() {
             <div className={`flex min-h-0 flex-1 flex-col ${stale ? "opacity-60" : ""}`}>
               <PodsUsageTable
                 pods={visibleRows}
-                sort={appliedAst.sort ?? null}
+                // CS-29a (29-5): while a usage sort is active the rows are
+                // usage-sorted — no column header may claim the order
+                // (aria-sort "none"); the kubectl sort resumes when it ends.
+                sort={activeUsageSort !== null ? null : (appliedAst.sort ?? null)}
                 onSort={handleHeaderSort}
+                usageSortable={{ sort: activeUsageSort, onSort: handleUsageSort }}
+                loadUsageList={loadPodUsageList}
                 columns={liveActivity?.columns ?? {}}
                 onColumnsChange={handleColumnsChange}
                 namespace={
@@ -3346,15 +4899,11 @@ export default function App() {
                       }
                     : undefined
                 }
-                usageArgs={
-                  // CS-06b-2a (design wiring 8): no metrics list for a subset
-                  // (one per namespace is a follow-up; never an `-A` call).
-                  subsetMode
-                    ? null
-                    : liveActivity
-                      ? usageListArgsOf(buildArgs(liveActivity, appliedAst, false))
-                      : null
-                }
+                // CS-06b-2a (design wiring 8): no metrics list for a subset
+                // (one per namespace is a follow-up; never an `-A` call).
+                // CS-29a (29-5): hoisted to `podsUsageArgs` (derived render
+                // state) so the row sort reads the SAME scope identity.
+                usageArgs={podsUsageArgs}
                 usageRefreshToken={usageRefreshToken}
               />
             </div>
@@ -3403,6 +4952,7 @@ export default function App() {
           locked={locked}
           onDirtyChange={(dirty) => handleYamlDirty(activity.id, dirty)}
           onClose={() => onTabClose(activity.id)}
+          schemaCache={schemaCache}
         />
       );
     }
@@ -3454,10 +5004,12 @@ export default function App() {
         const snapshot = objectSnapshotRef.current.get(dedupeKey(activity)) ?? null;
         const gvr = parseObjectTarget(activity.target)?.gvr ?? "";
         const { namespace: objNs, name: objName } = objRef;
-        // Toolbar (ui-ux §5.1): Open YAML · Copy name · Delete… — the mutation
-        // buttons only for a connected cluster + namespaced kind (cluster-
-        // scoped has no Delete, Q-delete-cs); ResourceActions renders nothing
-        // when the kind has no actions. YAML goes THROUGH the registry (R2).
+        // Toolbar (ui-ux §5.1): Open YAML · Copy name · Delete… — mutation
+        // buttons for a connected cluster. CS-28 (28-3w, ui-ux §1): a
+        // cluster-scoped object (no namespace) gets ResourceActions
+        // scope="cluster" (Delete… only, protected/RBAC-aware); namespaced
+        // objects keep the CS-12 behaviour. YAML goes THROUGH the registry (R2).
+        const objClusterScope = objNs === null || objNs === "";
         const objActions = (
           <>
             <button
@@ -3489,11 +5041,22 @@ export default function App() {
             >
               Copy
             </button>
-            {pinned !== null && objNs !== null ? (
+            {pinned !== null ? (
               <ResourceActions
                 clusterId={pinned.id}
                 target={objRef}
+                scope={objClusterScope ? "cluster" : "namespaced"}
                 onAction={(kind) => {
+                  if (objClusterScope) {
+                    // CS-28: the cluster surface uses the SAME resource.delete
+                    // handler (openMutation). The registry schema keeps
+                    // `namespace` required (frozen TARGET_ARGS; Q4: the
+                    // command path stays closed for cluster-scoped objects),
+                    // so the button calls the handler directly — same guards,
+                    // same ONE dialog; the backend proves the scope.
+                    openMutation(kind, { gvr, name: objName });
+                    return;
+                  }
                   registry.dispatch(
                     { id: `resource.${kind}`, args: { gvr, namespace: objNs, name: objName }, source: "menu" },
                     whenContextOf(document.activeElement),
@@ -3513,7 +5076,18 @@ export default function App() {
             loadEvents={resourceObjectEvents}
             resolveOwner={resolveOwner}
             onShowResource={showOwnerResource}
+            serviceForward={serviceForwardController}
             actions={objActions}
+            topology={
+              pinned !== null && !objClusterScope && objNs !== null && topoKindOfGvr(gvr) !== null
+                ? {
+                    root: { kind: topoKindOfGvr(gvr) as TopoKind, name: objName },
+                    namespace: objNs,
+                    context: pinned.contextName,
+                    onOpenNode: (node) => openTopologyNode(objNs, node),
+                  }
+                : undefined
+            }
             onClose={() => onTabClose(activity.id)}
           />
         );
@@ -3562,6 +5136,15 @@ export default function App() {
           focusToken={focusToken}
           onShell={onShell}
           actions={inspectorActions}
+          topology={
+            pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+              ? {
+                  namespace: activity.namespace,
+                  context: pinned.contextName,
+                  onOpenNode: (node) => openTopologyNode(activity.namespace, node),
+                }
+              : undefined
+          }
         />
       );
     }
@@ -3576,17 +5159,81 @@ export default function App() {
           ? { namespace: tableSelect.namespace, name: tableSelect.name, token: tableSelect.token }
           : null;
       // CS-12-2 (design §4.5 / ui-ux §2.2): RBAC-aware Delete… / Scale… /
-      // Restart… for the SELECTED row of the window's cluster. A cluster-
-      // scoped row (namespace null) or a kind with no actions renders nothing.
+      // Restart… for the SELECTED row of the window's cluster.
+      // CS-28 (28-3w, ui-ux §1): a row without a namespace is a cluster-
+      // scoped claim (the server-side table only returns such rows for
+      // cluster-scoped kinds) — Delete… ONLY via scope="cluster"; the
+      // backend proves the scope. A kind with no actions renders nothing.
       const resTarget = resourceTargetOf(activity);
       const rowActions =
         pinned !== null && resTarget !== null
           ? (row: TableRow): ReactNode => {
               const ns = row.namespace;
-              if (ns === null || ns === "") return null;
-              const ref = targetFromGvr(resTarget.gvrKey, ns, row.name);
-              if (ref === null || actionsFor(ref).length === 0) return null;
-              return (
+              const ref = targetFromGvr(resTarget.gvrKey, ns ?? "", row.name);
+              if (ref === null) return null;
+              // CS-22-4/5 (ui-ux §1): Rollout… for rollout kinds; Cordon… /
+              // Uncordon… / Drain… for the selected node — through the
+              // registry (source "menu"), like the CS-12 buttons. The table
+              // has no `unschedulable` column ⇒ unknown ⇒ both toggles
+              // (`opsActionsFor`); drain dispatches resource.drain, which
+              // opens the DrainDialog (22-5).
+              const workload = rolloutSupported(ref) ? (
+                <RolloutButton
+                  onClick={() =>
+                    registry.dispatch(
+                      {
+                        id: "resource.rolloutUndo",
+                        args: { gvr: resTarget.gvrKey, namespace: ns ?? "", name: row.name },
+                        source: "menu",
+                      },
+                      whenContextOf(document.activeElement),
+                    )
+                  }
+                />
+              ) : opsActionsFor(ref).length > 0 ? (
+                <NodeActions
+                  clusterId={pinned.id}
+                  target={ref}
+                  unschedulable={null}
+                  onAction={(kind) =>
+                    registry.dispatch(
+                      { id: `resource.${kind}`, args: { name: row.name }, source: "menu" },
+                      whenContextOf(document.activeElement),
+                    )
+                  }
+                />
+              ) : null;
+              // Cluster-scoped rows (nodes): no CS-12 namespaced actions (D3);
+              // CS-28 (28-3w, ui-ux §1): Delete… ONLY via scope="cluster" —
+              // the backend proves the scope. Render whichever exist.
+              if (ns === null || ns === "") {
+                const clusterRef = { ...ref, namespace: null };
+                const clusterDelete =
+                  clusterActionsFor(clusterRef).length === 0 ? null : (
+                    <ResourceActions
+                      clusterId={pinned.id}
+                      target={clusterRef}
+                      scope="cluster"
+                      onAction={(kind) => {
+                        // CS-28: same resource.delete handler as the registry
+                        // path (openMutation) — the frozen TARGET_ARGS keeps
+                        // `namespace` required, so the cluster surface calls
+                        // the handler directly (Q4: command path stays closed).
+                        openMutation(kind, { gvr: resTarget.gvrKey, name: row.name });
+                      }}
+                    />
+                  );
+                if (clusterDelete === null) return workload;
+                if (workload === null) return clusterDelete;
+                return (
+                  <span className="inline-flex flex-wrap items-center gap-2">
+                    {clusterDelete}
+                    {workload}
+                  </span>
+                );
+              }
+              if (actionsFor(ref).length === 0) return workload;
+              const cs12 = (
                 <ResourceActions
                   clusterId={pinned.id}
                   target={ref}
@@ -3602,8 +5249,17 @@ export default function App() {
                   }}
                 />
               );
+              return workload === null ? (
+                cs12
+              ) : (
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  {cs12}
+                  {workload}
+                </span>
+              );
             }
           : undefined;
+
       // CS-21-2a (design §21-2a "Wiring"): row actions go THROUGH the registry
       // (source "menu", R2) — generic kinds carry `gvr`; the pods defensive
       // branch keeps the pod-only commands (absent gvr ⇒ v1/pods). The R4
@@ -3646,6 +5302,31 @@ export default function App() {
           retargetInspector(resTarget.gvrKey, row.namespace === "" ? null : row.namespace, row.name);
         }
       };
+      // CS-29a (29-4): CPU/MEM usage columns for gvr `v1/nodes` ONLY. The
+      // wrapper mounts `useNodeUsageList` only while THIS tab is rendered
+      // (the stale check above already froze other-cluster tabs); every
+      // other kind keeps the plain CS-13a-2 table.
+      if (resTarget !== null && resTarget.gvrKey === "v1/nodes") {
+        // CS-29a (29-5): a matching `view.topNodes` request opens the tab
+        // pre-sorted by CPU descending (TOP_BY_CPU). The token rides the
+        // remount key so re-running the command on an ALREADY-open tab
+        // re-sorts it too (ResourceTable seeds its local sort at mount);
+        // a plain open clears the request (view.showResource) ⇒ server order.
+        const top =
+          nodesTopRequest !== null && nodesTopRequest.key === dedupeKey(activity) ? nodesTopRequest : null;
+        return (
+          <NodesUsageTable
+            key={top !== null ? `${activity.id}:top:${top.token}` : activity.id}
+            initialSort={top !== null ? { id: TOP_BY_CPU.kind === "cpu" ? "cpu" : "mem", dir: TOP_BY_CPU.dir } : undefined}
+            activity={activity}
+            clusterId={pinned !== null ? pinned.id : null}
+            select={select}
+            rowActions={rowActions}
+            onRowAction={onRowAction}
+            onSelectionChange={onSelectionChange}
+          />
+        );
+      }
       return (
         <ResourceTable
           key={activity.id}
@@ -3690,7 +5371,10 @@ export default function App() {
   };
 
   /** Main-zone body priority chain (design wiring 5, B94). */
-  const renderMainBody = (): ReactNode => {
+  /** The main body of ONE group's active tab (CS-31: the split renders two
+   *  groups; without a split group 0 is the whole main area). `null` = the
+   *  group holds no tab → the empty states below. */
+  const renderMainBody = (active: Activity | null): ReactNode => {
     if (mainError !== null) {
       return (
         <ErrorState
@@ -3701,8 +5385,47 @@ export default function App() {
       );
     }
     if (connecting !== null) return <TableSkeleton />;
-    const active = activeOf(shell, "main");
-    if (active !== null) return renderTabBody(active);
+    if (active !== null) {
+      const body = renderTabBody(active);
+      // CS-22-4 (ui-ux §1/Q2): the rollout panel docks to the RIGHT of the
+      // anchor tab's body (430 px, inside the main zone — NOT the app right
+      // zone; 22-6 moves it into the Inspector). Render-time cluster guard as
+      // CS-12 C2: a disconnect / context switch removes it in the SAME
+      // committed render (the close effect clears the flow). While another
+      // tab is focused the panel hides and returns with the anchor tab.
+      if (
+        rolloutFlow !== null &&
+        pinned?.id === rolloutFlow.clusterId &&
+        active.id === rolloutFlow.anchorId &&
+        active.clusterId === rolloutFlow.clusterId
+      ) {
+        return (
+          <div className="flex min-h-0 flex-1 items-stretch">
+            <div className="flex min-w-0 flex-1 flex-col">{body}</div>
+            {/* 26.875rem = 430px (ui-ux §1); rem per convention C1. */}
+            <div className="w-[26.875rem] shrink-0">
+              <RolloutPanel
+                clusterId={rolloutFlow.clusterId}
+                target={rolloutFlow.target}
+                reloadToken={rolloutReload}
+                onClose={() => setRolloutFlow(null)}
+                onUndo={(revision) =>
+                  setOpsFlow({
+                    kind: "undo",
+                    clusterId: rolloutFlow.clusterId,
+                    contextName: rolloutFlow.contextName,
+                    target: rolloutFlow.target,
+                    kindLabel: rolloutFlow.kindLabel,
+                    revision,
+                  })
+                }
+              />
+            </div>
+          </div>
+        );
+      }
+      return body;
+    }
     if (pinned !== null) {
       return (
         <div
@@ -3761,15 +5484,99 @@ export default function App() {
     return byId;
   }, [shell.activities]);
 
+  /** CS-31: one main group — its own strip (layout menu items wired), its
+   *  keep-mounted terminals and its active tab's body. Without a split the
+   *  single group 0 keeps the exact pre-split tab/active derivation. */
+  const renderMainGroup = (group: 0 | 1): ReactNode => {
+    const groupTabs = shell.split === null ? tabsOf(shell, "main") : tabsOfGroup(shell, group);
+    const active = shell.split === null ? activeOf(shell, "main") : activeOfGroup(shell, group);
+    const terminals = groupTabs.filter((t) => t.kind === "terminal");
+    return (
+      <>
+        {groupTabs.length > 0 && (
+          <div className="flex items-stretch">
+            <div className="min-w-0 flex-1">
+              <TabStrip
+                zone="main"
+                tabs={groupTabs.map((t) => {
+                  const display = execDisplayTargets.get(t.id);
+                  return display === undefined ? t : { ...t, target: display };
+                })}
+                activeId={active?.id ?? null}
+                windowClusterId={windowClusterId}
+                onFocus={onTabFocus}
+                onClose={onTabClose}
+                onCloseAll={onCloseAll}
+                onMoveTo={onMoveTo}
+                onTogglePin={onTogglePin}
+                onDuplicate={onDuplicateTab}
+                onPopOut={layoutRole === "popout" ? undefined : popOutTab}
+                onSplit={onSplitTab}
+                onMoveToGroup={onMoveToGroupTab}
+                splitActive={shell.split !== null}
+                onRedock={layoutRole === "popout" ? redockTab : undefined}
+              />
+            </div>
+          </div>
+        )}
+        {terminals.map((t) => {
+          const isActive = active?.id === t.id;
+          return (
+            <div key={t.id} hidden={!isActive} className="flex min-h-0 flex-1 flex-col">
+              <TerminalView
+                activity={t}
+                visible={isActive}
+                onSession={onTerminalSession}
+                onNavigate={onTerminalNavigate}
+                onOpenObject={onTerminalOpenObject}
+                knownNames={terminalKnownNames}
+                pinnedNamespace={currentNamespace === "" ? null : currentNamespace}
+                focusChipToken={chipFocus?.id === t.id ? chipFocus.token : undefined}
+              />
+            </div>
+          );
+        })}
+        {renderMainBody(active)}
+      </>
+    );
+  };
+
   /** One zone: section + strip (only while it has tabs) + bodies (B93).
    *  CS-10a keep-mounted rule: EVERY terminal tab of the zone renders a
    *  TerminalView (inactive ones `visible=false` inside a `hidden` wrapper);
    *  only non-terminal bodies follow the active-tab-only rule. A zone holding
-   *  a terminal stays in the DOM with `hidden` when toggled off. */
+   *  a terminal stays in the DOM with `hidden` when toggled off.
+   *  CS-31: the main zone renders through MainSplit (one or two groups). */
   const renderZone = (zone: ZoneId, className: string): ReactNode => {
+    if (zone === "main") {
+      return (
+        <section
+          data-testid="zone-main"
+          aria-label={ZONE_LABELS.main}
+          className={className}
+          hidden={!shell.zones.main.visible}
+        >
+          <MainSplit
+            split={shell.split}
+            renderGroup={renderMainGroup}
+            secondaryEmpty={tabsOfGroup(shell, 1).length === 0}
+            onRatioChange={(ratio) => dispatchShell({ type: "setSplitRatio", ratio })}
+            onUnsplit={() => dispatchShell({ type: "unsplitMain" })}
+          />
+        </section>
+      );
+    }
     const zoneTabs = tabsOf(shell, zone);
     const active = activeOf(shell, zone);
-    const shown = shell.zones[zone].visible;
+    // CS-26-6: bottom/right are docks. docked -> today's zone.visible; hidden ->
+    // always collapsed; auto -> shown only while peeked. The section stays
+    // MOUNTED either way (keep-mounted rule); `hidden` does the collapsing.
+    const dockId: DockId | null = zone === "bottom" ? "bottom" : zone === "right" ? "right" : null;
+    const mode: DockMode = dockId === null ? "docked" : dockModeOf(dockId);
+    const shown =
+      mode === "docked"
+        ? shell.zones[zone].visible
+        : mode === "auto" && dockId !== null && dockPeek[dockId];
     const terminals = zoneTabs.filter((t) => t.kind === "terminal");
     return (
       <section
@@ -3794,6 +5601,7 @@ export default function App() {
                 onCloseAll={onCloseAll}
                 onMoveTo={onMoveTo}
                 onTogglePin={onTogglePin}
+                onDuplicate={onDuplicateTab}
               />
             </div>
             {zone === "bottom" && (
@@ -3807,17 +5615,37 @@ export default function App() {
                 + Terminal
               </button>
             )}
+            {dockId !== null && (
+              <div className="flex shrink-0 items-center border-b border-border bg-panel px-1">
+                <DockHeader
+                  dock={dockId}
+                  label={DOCK_LABELS[dockId]}
+                  pinned={mode !== "auto"}
+                  onTogglePin={() => onDockTogglePin(dockId)}
+                  onHide={() => onDockHide(dockId)}
+                />
+              </div>
+            )}
           </div>
         )}
         {terminals.map((t) => {
           const isActive = shown && active?.id === t.id;
           return (
             <div key={t.id} hidden={!isActive} className="flex min-h-0 flex-1 flex-col">
-              <TerminalView activity={t} visible={isActive} onSession={onTerminalSession} />
+              <TerminalView
+                activity={t}
+                visible={isActive}
+                onSession={onTerminalSession}
+                onNavigate={onTerminalNavigate}
+                onOpenObject={onTerminalOpenObject}
+                knownNames={terminalKnownNames}
+                pinnedNamespace={currentNamespace === "" ? null : currentNamespace}
+                focusChipToken={chipFocus?.id === t.id ? chipFocus.token : undefined}
+              />
             </div>
           );
         })}
-        {zone === "main" ? renderMainBody() : active !== null ? renderTabBody(active) : null}
+        {active !== null ? renderTabBody(active) : null}
       </section>
     );
   };
@@ -3827,7 +5655,11 @@ export default function App() {
   const zoneRendered = (zone: ZoneId): boolean => {
     const z = shell.zones[zone];
     if (zone === "main") return true;
-    return z.tabs.length > 0 && (z.visible || tabsOf(shell, zone).some((t) => t.kind === "terminal"));
+    if (z.tabs.length === 0) return false;
+    // CS-26-6: a hidden/auto dock keeps its panel mounted (rail + overlay).
+    const dockId: DockId = zone === "bottom" ? "bottom" : "right";
+    if (dockModeOf(dockId) !== "docked") return true;
+    return z.visible || tabsOf(shell, zone).some((t) => t.kind === "terminal");
   };
   const bottomVisible = zoneRendered("bottom");
   const rightVisible = zoneRendered("right");
@@ -3893,6 +5725,28 @@ export default function App() {
     };
   };
 
+  // CS-26-6: per-dock render state. `peek` only means anything in auto mode;
+  // masking it here keeps data-peek and the overlay correct across mode flips.
+  const leftMode = dockModeOf("left");
+  const bottomMode = dockModeOf("bottom");
+  const rightMode = dockModeOf("right");
+  const leftPeek = leftMode === "auto" && dockPeek.left;
+  const bottomPeek = bottomMode === "auto" && dockPeek.bottom;
+  const rightPeek = rightMode === "auto" && dockPeek.right;
+  const bottomRailItems = tabsOf(shell, "bottom").map((t) => ({ id: t.id, label: activityTitle(t) }));
+  // In hidden/auto the left overlay always shows the EXPANDED sidebar (the
+  // DockRail replaces the sidebar's own collapsed rail).
+  const leftSidebarState = leftMode === "docked" ? navState : { ...navState, collapsed: false };
+  const leftHeaderActions = (
+    <DockHeader
+      dock="left"
+      label={DOCK_LABELS.left}
+      pinned={leftMode !== "auto"}
+      onTogglePin={() => onDockTogglePin("left")}
+      onHide={() => onDockHide("left")}
+    />
+  );
+
   return (
     <div className="grid h-full grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto] bg-bg text-fg">
       {/* Titlebar row — `contents` promotes the cells to page-grid items so
@@ -3905,7 +5759,19 @@ export default function App() {
           </span>
           {/* CS-16b: the MAIN zone's active tab, editable at every level.
               Dispatch source `menu` — a user surface, never an agent one. */}
-          <ClusterBanner cluster={pinned?.id ?? null} accentClass={chip?.label === "PROD" ? "text-prod" : undefined} />
+          {/* CS-27 (R-27-b): the cluster appears ONCE in the titlebar — this
+              button opens the context picker (source `menu`, DECISIONS #34);
+              the breadcrumb starts at the namespace. */}
+          <ClusterBanner
+            cluster={pinned?.id ?? null}
+            accentClass={chip?.label === "PROD" ? "text-prod" : undefined}
+            onChange={() =>
+              registry.dispatch(
+                { id: "workbench.switchContext", args: {}, source: "menu" },
+                whenContextOf(document.activeElement),
+              )
+            }
+          />
           <Breadcrumb
             crumbs={breadcrumbOf(activeOf(shell, "main"), pinned?.id ?? null)}
             onRun={(request) => {
@@ -3920,10 +5786,38 @@ export default function App() {
           {/* Rendered once the context list has settled (loaded, or failed):
               an options-less select during the first load is unusable and made
               "pick right after first paint" racy (CS-18b). */}
-          <NewWindowButton
-            onClick={() => void requestWindow(null)}
-            shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newWindow", IS_MAC)}
-          />
+          {/* CS-31: a pop-out window has compact chrome — no new-window /
+              new-terminal / namespace extras (windowing-panels §10.4). */}
+          {layoutRole !== "popout" && (
+            <>
+              <NewWindowButton
+                onClick={() => void requestWindow(null)}
+                shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newWindow", IS_MAC)}
+              />
+              {/* CS-26-5 (R-26-8): right after the New window button; disabled
+                  without a cluster. Dispatch source `menu` — a user surface. */}
+              <NewTerminalButton
+                onClick={() =>
+                  registryRef.current?.dispatch(
+                    { id: "workbench.newTerminal", args: {}, source: "menu" },
+                    whenContextOf(document.activeElement),
+                  )
+                }
+                disabled={pinned === null}
+                shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.newTerminal", IS_MAC) ?? ""}
+              />
+              {/* CS-H9 (D1): visible entry to Settings; source `menu` (#38). */}
+              <SettingsButton
+                onClick={() =>
+                  registryRef.current?.dispatch(
+                    { id: "workbench.openSettings", args: {}, source: "menu" },
+                    whenContextOf(document.activeElement),
+                  )
+                }
+                shortcut={keybindingLabel(DEFAULT_KEYBINDINGS, "workbench.openSettings", IS_MAC) ?? ""}
+              />
+            </>
+          )}
           {(contexts !== null || viewError?.surface === "contexts") && (
             <ContextPicker
               contexts={contexts ?? []}
@@ -3939,7 +5833,7 @@ export default function App() {
           {/* CS-06b-2c-2 (D-6): namespace multi-select — only while a cluster
               is connected, AFTER ContextPicker so the select stays the first
               focusable of this cell. Cache-only; never changes the context. */}
-          {pinned !== null && (contexts !== null || viewError?.surface === "contexts") && (
+          {pinned !== null && layoutRole !== "popout" && (contexts !== null || viewError?.surface === "contexts") && (
             <NamespacePicker
               available={nsAvailable}
               selected={nsSelected}
@@ -3954,20 +5848,228 @@ export default function App() {
         {/* CS-21-1 (design wiring 2): the resource sidebar replaces the P0
             scaffold placeholder and exists ONLY while a cluster is connected
             (ui-ux §1: DOM order = tab order, titlebar → sidebar → main). */}
-        {pinned !== null && (
-          <Sidebar tree={navTree} state={navState} activeId={activeNav} onState={setNavState} onOpen={onNavOpen} />
+        {pinned !== null && layoutRole !== "popout" && (
+          <div
+            data-testid="dock-left"
+            data-mode={leftMode}
+            data-peek={leftPeek ? "true" : "false"}
+            ref={leftDockRef}
+            onKeyDown={(e) => onDockKeyDown("left", e)}
+            className={leftMode === "docked" ? "contents" : "relative flex shrink-0"}
+          >
+            {leftMode !== "docked" && (
+              <DockRail
+                dock="left"
+                label={DOCK_LABELS.left}
+                mode={leftMode}
+                items={LEFT_RAIL_ITEMS}
+                onShow={() => onDockShow("left")}
+                onItem={(id) => onDockRailItem("left", id)}
+                onHover={(entered) => onDockRailHover("left", entered)}
+              />
+            )}
+            <div
+              className={leftMode === "docked" ? "contents" : "dock-overlay absolute inset-y-0 left-0 z-30 flex"}
+              hidden={leftMode !== "docked" && !leftPeek}
+            >
+              <Sidebar
+                tree={navTree}
+                state={leftSidebarState}
+                activeId={activeNav}
+                onState={setNavState}
+                onOpen={onNavOpen}
+                headerActions={leftHeaderActions}
+                helm={{
+                  active: helmOpen,
+                  onOpen: () => {
+                    registry.dispatch({ id: "helm.releases.open", args: {}, source: "menu" }, whenContextOf(document.activeElement));
+                  },
+                }}
+                width={sidebarWidth}
+              />
+              {/* CS-H9 (D4): resize edge of the expanded sidebar only. */}
+              {!leftSidebarState.collapsed && <SidebarResizer width={sidebarWidth} onWidthChange={setSidebarWidth} />}
+            </div>
+          </div>
         )}
 
         {/* Zones — DOM order main → bottom → right = tab order (B93). Bottom
             is a ≈40 % strip under main; right a ≈380 px column (fixed sizes,
             resize = P2/CS-07). Hidden or empty side zones leave the DOM. */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          {renderZone("main", "flex min-h-0 flex-1 flex-col")}
-          {bottomVisible &&
-            renderZone("bottom", "flex h-2/5 min-h-0 shrink-0 flex-col border-t border-border")}
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          {/* CS-33: the Helm view covers main while open; the zone stays mounted
+              (hidden) so tab state survives. */}
+          <div className={(helmOpen || topologyOpen || applyDocs.open) && pinned !== null ? "hidden" : "contents"}>
+            {renderZone("main", "flex min-h-0 flex-1 flex-col")}
+          </div>
+          {applyDocs.open && !helmOpen && !topologyOpen && pinned !== null && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
+                <button
+                  type="button"
+                  data-testid="apply-docs-back"
+                  disabled={applyBusy}
+                  onClick={() => setApplyDocs((a) => ({ ...a, open: false }))}
+                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg disabled:opacity-50"
+                >
+                  ← Back to tabs
+                </button>
+              </div>
+              {/* Default namespace = the picker's value; "all namespaces" falls
+                  back to "default" (a namespaced document needs one). */}
+              <ApplyDocuments
+                key={`${pinned.id}:${applyDocs.seq}`}
+                onApplyingChange={setApplyBusy}
+                clusterId={pinned.id}
+                context={pinned.contextName}
+                namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? "default" : currentNamespace}
+                initialText={applyDocs.text}
+              />
+            </div>
+          )}
+          {topologyOpen && !helmOpen && pinned !== null && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
+                <button
+                  type="button"
+                  data-testid="topology-back"
+                  onClick={() => setTopologyOpen(false)}
+                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg"
+                >
+                  ← Back to tabs
+                </button>
+              </div>
+              {/* Namespace = the picker's value; "all namespaces" falls back to
+                  "default" (the topology is always one namespace, design §4). */}
+              <TopologyPanel
+                key={pinned.id}
+                clusterId={pinned.id}
+                context={pinned.contextName}
+                namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? "default" : currentNamespace}
+                onOpenNode={(node) =>
+                  openTopologyNode(
+                    currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? "default" : currentNamespace,
+                    node,
+                  )
+                }
+              />
+            </div>
+          )}
+          {helmOpen && pinned !== null && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
+                <button
+                  type="button"
+                  data-testid="helm-back"
+                  onClick={() => setHelmOpen(false)}
+                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg"
+                >
+                  ← Back to tabs
+                </button>
+              </div>
+              <HelmPanel
+                key={pinned.id}
+                clusterId={pinned.id}
+                context={pinned.contextName}
+                namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? null : currentNamespace}
+                onOpenInEditor={(text) => {
+                  setHelmOpen(false);
+                  setApplyDocs((a) => ({ open: true, text, seq: a.seq + 1 }));
+                }}
+              />
+            </div>
+          )}
+          {bottomVisible && layoutRole !== "popout" && (
+            <div
+              data-testid="dock-bottom"
+              data-mode={bottomMode}
+              data-peek={bottomPeek ? "true" : "false"}
+              ref={bottomDockRef}
+              onKeyDown={(e) => onDockKeyDown("bottom", e)}
+              className={bottomMode === "docked" ? "contents" : "flex shrink-0 flex-col"}
+            >
+              {bottomMode !== "docked" && (
+                <DockRail
+                  dock="bottom"
+                  label={DOCK_LABELS.bottom}
+                  mode={bottomMode}
+                  items={bottomRailItems}
+                  onShow={() => onDockShow("bottom")}
+                  onItem={(id) => onDockRailItem("bottom", id)}
+                  onHover={(entered) => onDockRailHover("bottom", entered)}
+                />
+              )}
+              <div
+                className={
+                  bottomMode === "docked"
+                    ? "contents"
+                    : "dock-overlay dock-overlay-bottom absolute inset-x-0 bottom-0 z-30 flex h-2/5 min-h-0 flex-col"
+                }
+                hidden={bottomMode !== "docked" && !bottomPeek}
+              >
+                {renderZone(
+                  "bottom",
+                  bottomMode === "docked"
+                    ? "flex h-2/5 min-h-0 shrink-0 flex-col border-t border-border"
+                    : "flex min-h-0 flex-1 flex-col border-t border-border",
+                )}
+              </div>
+            </div>
+          )}
+          {/* CS-31 (B12): the pop-out's Re-dock bar — docks the active main
+              tab into the owner window (Rust closes this one on success). */}
+          {layoutRole === "popout" && (
+            <div className="flex shrink-0 items-center justify-end border-t border-border bg-panel px-3 py-1.5">
+              <button
+                type="button"
+                className="rounded border border-border bg-panel px-3 py-1 text-xs text-muted hover:text-fg"
+                onClick={() => {
+                  const active = activeOf(shellRef.current, "main");
+                  if (active !== null) redockTab(active.id);
+                }}
+              >
+                Re-dock
+              </button>
+            </div>
+          )}
         </div>
-        {rightVisible &&
-          renderZone("right", "flex w-95 min-h-0 shrink-0 flex-col border-l border-border")}
+        {rightVisible && layoutRole !== "popout" && (
+          <div
+            data-testid="dock-right"
+            data-mode={rightMode}
+            data-peek={rightPeek ? "true" : "false"}
+            ref={rightDockRef}
+            onKeyDown={(e) => onDockKeyDown("right", e)}
+            className={rightMode === "docked" ? "contents" : "relative flex shrink-0"}
+          >
+            {rightMode !== "docked" && (
+              <DockRail
+                dock="right"
+                label={DOCK_LABELS.right}
+                mode={rightMode}
+                items={RIGHT_RAIL_ITEMS}
+                onShow={() => onDockShow("right")}
+                onItem={(id) => onDockRailItem("right", id)}
+                onHover={(entered) => onDockRailHover("right", entered)}
+              />
+            )}
+            <div
+              className={
+                rightMode === "docked"
+                  ? "contents"
+                  : "dock-overlay dock-overlay-right absolute inset-y-0 right-0 z-30 flex w-95 min-h-0 flex-col"
+              }
+              hidden={rightMode !== "docked" && !rightPeek}
+            >
+              {renderZone(
+                "right",
+                rightMode === "docked"
+                  ? "flex w-95 min-h-0 shrink-0 flex-col border-l border-border"
+                  : "flex min-h-0 flex-1 flex-col border-l border-border",
+              )}
+            </div>
+          </div>
+        )}
       </main>
 
       {/* BannerPill (B16, D4 — always visible; ui-shell §4.2 state machine).
@@ -4080,7 +6182,9 @@ export default function App() {
       </div>
 
       {/* Statusbar (ui-ux §1.1): connection line · forwards badge (CS-11-2,
-          hidden at 0) · app version · mock chip. */}
+          hidden at 0) · app version · mock chip. CS-31: a pop-out has no
+          status extras (compact chrome, windowing-panels §10.4). */}
+      {layoutRole !== "popout" && (
       <footer
         ref={footerRef}
         className="col-start-1 col-end-4 row-start-3 row-end-4 flex items-center gap-3 border-t border-border bg-bg2 px-3 py-1 text-xs text-muted"
@@ -4142,6 +6246,87 @@ export default function App() {
           </>
         )}
       </footer>
+      )}
+
+      {/* CS-31 (OQ-25, feature §5/§6): the layout toast — static text,
+          non-modal; the defaulted toast carries Reload / Reset actions. */}
+      {layoutToast !== null && (
+        <div
+          data-testid="layout-toast"
+          role="status"
+          className="fixed bottom-10 right-4 z-40 flex max-w-md items-center gap-3 rounded border border-border bg-panel px-3 py-2 text-xs text-fg"
+        >
+          <span>{layoutToastText(layoutToast)}</span>
+          {layoutToast.kind === "loadFailed" && (
+            <span className="flex shrink-0 gap-2">
+              <button
+                type="button"
+                className="rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg"
+                onClick={() => void reloadLayout()}
+              >
+                Reload layout
+              </button>
+            </span>
+          )}
+          {layoutToast.kind === "defaulted" && (
+            <span className="flex shrink-0 gap-2">
+              <button
+                type="button"
+                className="rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg"
+                onClick={() => void reloadLayout()}
+              >
+                Reload layout
+              </button>
+              <button
+                type="button"
+                className="rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg"
+                onClick={() => setResetConfirmOpen(true)}
+              >
+                Reset layout
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* CS-31 (OQ-16): reset confirmation — deletes saved state, so a modal
+          with initial focus on Cancel (ui-ux §9 deviation, justified). */}
+      {resetConfirmOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Reset layout"
+          data-testid="reset-layout-dialog"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setResetConfirmOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+        >
+          <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
+            <p className="font-medium text-fg">Reset the saved layout for {pinned?.id ?? ""}?</p>
+            <p className="mt-1 text-muted">
+              This deletes the saved layout of this cluster. Your open tabs stay as they are.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                ref={resetCancelRef}
+                className="rounded border border-border bg-panel px-3 py-1 text-muted hover:text-fg"
+                onClick={() => setResetConfirmOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="rounded border border-border bg-panel px-3 py-1 text-err hover:text-fg"
+                onClick={confirmReset}
+              >
+                Reset layout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CS-15 (W5/W7 fallback): closing a LIVE session tab stops the stream
           only after an explicit confirm; Cancel/Escape keep it running.
@@ -4267,7 +6452,7 @@ export default function App() {
           isMac={IS_MAC}
           contexts={contexts?.map((c) => c.name) ?? []}
           currentContext={pinned?.id ?? null}
-          currentNamespace={liveActivity?.namespace ?? pinned?.defaultNamespace ?? null}
+          currentNamespace={currentNamespace === "" ? null : currentNamespace}
           loadNamespaces={() => {
             const cluster = pinnedRef.current;
             if (cluster === null) return Promise.reject(new Error("no cluster connected"));
@@ -4332,6 +6517,26 @@ export default function App() {
           onReset={onSettingsReset}
           onClose={closeOverlay}
           error={settingsError}
+          showWindowsShell={IS_WINDOWS}
+        />
+      )}
+      {/* CS-30 30-3 (ui-ux §3–§6): the CLI bar — a second surface of the
+          palette's `:` grammar, docked above the statusbar. It captures and
+          restores focus itself (Q24), so onClose only clears the overlay.
+          Kind discovery reuses the sidebar's index (no new IPC). */}
+      {overlay?.kind === "clibar" && (
+        <CliBar
+          kinds={navKindIndex !== null ? { state: "ok", index: navKindIndex } : { state: "loading" }}
+          isEnabled={(id) =>
+            registry.isEnabled(id, { ...whenContextOf(document.activeElement), paletteOpen: false })
+          }
+          dispatch={(request) => {
+            registry.dispatch(
+              { id: request.id, args: request.args, source: "palette" },
+              whenContextOf(document.activeElement),
+            );
+          }}
+          onClose={() => setOverlay(null)}
         />
       )}
 
@@ -4435,11 +6640,16 @@ export default function App() {
           inline, modal (aria-modal + dim backdrop), above the port-forward
           layer. Nothing mutates before the dry-run + typed confirm; the
           window's cluster/context are shown as text. `key` remounts per flow.
-          No onDone: the Inspector keeps showing the (terminating) pod.
           cs-p1-hardening C2 (design D-C2): render-time cluster guard — the
           dialog is mounted ONLY while the window still shows the flow's
           cluster, so a disconnect / context switch removes it in the SAME
-          committed render (the close effect below still clears the flow). */}
+          committed render (the close effect below still clears the flow).
+          CS-28 (28-3w, ui-ux §6 / Q3): `pinnedNamespace` (frozen at flow
+          open) drives the "Showing all namespaces" notice; `onDone` resets
+          the window's pin to All namespaces when the deleted Namespace WAS
+          the pin. Namespaced flows keep the CS-12 behaviour (the Inspector
+          keeps showing the terminating pod; the reset condition never
+          matches a namespaced target). */}
       {mutationFlow !== null && pinned?.id === mutationFlow.clusterId && (
         <MutationDialog
           key={`${mutationFlow.clusterId}:${mutationFlow.kind}:${mutationFlow.target.namespace ?? ""}:${mutationFlow.target.name}`}
@@ -4450,10 +6660,76 @@ export default function App() {
           // CS-07 (DECISIONS #40 (2)): the gate FROZEN at flow open
           // (security review 07-2 M1/M2 — effectiveTypedDelete); force
           // delete is always typed, whatever this says (MutationDialog,
-          // CS-12).
+          // CS-12). Cluster delete is ALWAYS typed (Q2, MutationDialog).
           typedDeleteConfirm={mutationFlow.typedDeleteConfirm}
+          pinnedNamespace={mutationFlow.pinnedNamespace}
           onClose={() => setMutationFlow(null)}
+          onDone={(done) => {
+            // CS-28 Q3: deleting the window's pinned Namespace resets the
+            // pin to All namespaces through the SAME command the namespace
+            // picker uses (opens/focuses the `*` Pods tab ⇒ the sticky pin
+            // becomes `*`). The dialog shows the one-line notice itself.
+            if (
+              done.action.type === "delete" &&
+              clusterImpact(mutationFlow.target) === "namespace" &&
+              mutationFlow.pinnedNamespace !== "" &&
+              mutationFlow.pinnedNamespace !== ALL_NAMESPACES &&
+              done.name === mutationFlow.pinnedNamespace
+            ) {
+              registry.dispatch(
+                { id: "workbench.switchNamespace", args: { namespace: ALL_NAMESPACES }, source: "menu" },
+                whenContextOf(document.activeElement),
+              );
+            }
+          }}
         />
+      )}
+      {/* CS-22-4/5 (design §4.2 / ui-ux §3–§5): the ONE ops dialog — undo /
+          cordon / uncordon on the CS-12 shell, or the node DrainDialog (22-5)
+          — same render-time cluster guard as the mutation dialog (a disconnect
+          / context switch removes it in the SAME committed render; the close
+          effect clears the flow). `key` remounts per flow. A successful undo
+          bumps the panel's reloadToken so the history refreshes (ui-ux §2).
+          Drain's Uncordon… swaps to the uncordon flow for the same node (Q11). */}
+      {opsFlow !== null && pinned?.id === opsFlow.clusterId && (
+        opsFlow.kind === "undo" ? (
+          <UndoDialog
+            key={`undo:${opsFlow.clusterId}:${opsFlow.target.namespace ?? ""}:${opsFlow.target.name}:${opsFlow.revision.revision}`}
+            clusterId={opsFlow.clusterId}
+            contextName={opsFlow.contextName}
+            target={opsFlow.target}
+            kindLabel={opsFlow.kindLabel}
+            revision={opsFlow.revision}
+            onClose={() => setOpsFlow(null)}
+            onDone={() => setRolloutReload((n) => n + 1)}
+          />
+        ) : opsFlow.kind === "drain" ? (
+          <DrainDialog
+            key={`drain:${opsFlow.clusterId}:${opsFlow.node}`}
+            clusterId={opsFlow.clusterId}
+            contextName={opsFlow.contextName}
+            node={opsFlow.node}
+            clusterName={opsFlow.clusterName}
+            onClose={() => setOpsFlow(null)}
+            onUncordon={() =>
+              setOpsFlow({
+                kind: "uncordon",
+                clusterId: opsFlow.clusterId,
+                contextName: opsFlow.contextName,
+                node: opsFlow.node,
+              })
+            }
+          />
+        ) : (
+          <CordonDialog
+            key={`${opsFlow.kind}:${opsFlow.clusterId}:${opsFlow.node}`}
+            clusterId={opsFlow.clusterId}
+            contextName={opsFlow.contextName}
+            node={opsFlow.node}
+            kind={opsFlow.kind}
+            onClose={() => setOpsFlow(null)}
+          />
+        )
       )}
     </div>
   );

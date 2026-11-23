@@ -85,6 +85,23 @@
  * Every cluster string (column names/descriptions, cells, names,
  * namespaces, error text) renders as TEXT only — never as HTML.
  *
+ * ## Extra usage columns (CS-29a slice 29-4 —
+ * openspec/changes/cs-29-metrics; test `ResourceTable.usage.test.tsx`)
+ * Optional prop `extraColumns?: ResourceExtraColumns` (type in
+ * `lib/metrics/nodeUsage.ts`; absent ⇒ the CS-13a-2 table is unchanged).
+ * One `<th scope="col" title>` per header, appended AFTER the server
+ * columns; `sortable` headers wrap their label in a `<button type="button"
+ * data-testid="resource-sort-<id>">` and the `<th>` carries `aria-sort`
+ * (`none` | `ascending` | `descending`); non-sortable headers have neither.
+ * Each row gets one `<td data-testid="resource-extra-<id>" title>` per
+ * header — text only, never HTML. A header click cycles asc → desc → off
+ * on that column (another column starts ascending on it); the sort is
+ * LOCAL (no new request), numeric on `sortValue` (never the cell text),
+ * `null` last in BOTH directions, ties keep server order. `initialSort`
+ * opens the table pre-sorted (view.topNodes: CPU desc). `banner` (string)
+ * renders ONE `resource-extra-banner` (role="status") before the grid;
+ * null/absent ⇒ nothing.
+ *
  * ## Keys (view-local — ui-shell §6.3 `handledBy: "view"`)
  * On the root, ignored when the target is an `<input>`/`<textarea>`/
  * `<select>`, and when Ctrl/Meta/Alt is held:
@@ -144,6 +161,7 @@ import {
   type ResourceLoad,
 } from "../lib/discovery/view";
 import { isNumericColumnType } from "../lib/table/numeric";
+import { compareUsage, type ResourceExtraColumns, type UsageSortDir } from "../lib/metrics/nodeUsage";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection } from "../lib/table/selection";
 import FilterBar from "./FilterBar";
@@ -152,6 +170,9 @@ import { ROW_HINT_MS } from "./PodsTable";
 
 export type ListTableFn = (args: ListTableArgs) => Promise<ResourceTablePage>;
 export type DiscoverFn = (clusterId: string, refresh: boolean) => Promise<ClusterDiscovery>;
+
+/** CS-29a (29-4): the extra-columns contract lives in `lib/metrics/nodeUsage`. */
+export type { ResourceExtraColumns } from "../lib/metrics/nodeUsage";
 
 export type ResourceTableProps = {
   activity: Activity;
@@ -173,6 +194,13 @@ export type ResourceTableProps = {
    */
   rowActions?: (row: TableRow) => ReactNode;
   /**
+   * CS-22-4 (cs-22-workload-ops ui-ux §1/Q2): additive docked panel rendered
+   * to the RIGHT of the table region (the rollout panel, 430 px wide), inside
+   * the ResourceTable area — NOT the app right zone (22-6 moves it into the
+   * Inspector after CS-21). Absent ⇒ the render is unchanged.
+   */
+  sidePanel?: ReactNode;
+  /**
    * CS-21-2a (openspec/changes/cs-21-nav-inspector/design.md §21-2a): row
    * action handler. When given: `Enter` calls `("inspect", row)`, `y`
    * `("yaml", row)`, `d` `("describe", row)` for the selected row, and a plain
@@ -191,6 +219,13 @@ export type ResourceTableProps = {
    * App uses it to retarget an open inspector after a 150 ms debounce.
    */
   onSelectionChange?: (row: TableRow) => void;
+  /**
+   * CS-29a (29-4): optional extra (usage) columns appended after the server
+   * columns, with LOCAL header sort (asc → desc → off), an optional
+   * `initialSort` (opens pre-sorted) and a `banner` line before the grid.
+   * Absent ⇒ the CS-13a-2 contract is unchanged (see the doc section above).
+   */
+  extraColumns?: ResourceExtraColumns;
 };
 
 /**
@@ -223,8 +258,10 @@ export default function ResourceTable({
   now = Date.now,
   select = null,
   rowActions,
+  sidePanel,
   onRowAction,
   onSelectionChange,
+  extraColumns,
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -360,7 +397,7 @@ export default function ResourceTable({
     () => (table === null ? [] : visibleColumns(table.columns, effectiveWide)),
     [table, effectiveWide],
   );
-  const displayed = useMemo(() => {
+  const serverRows = useMemo(() => {
     if (table === null) return [];
     return sortResourceRows(
       filterResourceRows(table.rows, table.columns, visible, appliedPlan.terms, now()),
@@ -368,6 +405,29 @@ export default function ResourceTable({
     );
     // `tick` re-evaluates age filters / freshness every second.
   }, [table, visible, appliedPlan, tick]);
+
+  // ---- extra-column local sort (CS-29a 29-4) ---------------------------------
+  // One active extra sort; `initialSort` opens the table pre-sorted
+  // (view.topNodes: CPU desc). LOCAL only — a header click never requests.
+  const [extraSort, setExtraSort] = useState<{ id: string; dir: UsageSortDir } | null>(
+    () => extraColumns?.initialSort ?? null,
+  );
+  const onExtraSortClick = (id: string): void => {
+    setExtraSort((cur) => {
+      if (cur === null || cur.id !== id) return { id, dir: "asc" };
+      return cur.dir === "asc" ? { id, dir: "desc" } : null;
+    });
+  };
+  const displayed = useMemo(() => {
+    if (extraColumns === undefined || extraSort === null) return serverRows;
+    const header = extraColumns.headers.find((h) => h.id === extraSort.id && h.sortable);
+    if (header === undefined) return serverRows;
+    // Numeric on the RAW sortValue (never the cell text); `null` last in both
+    // directions; Array#sort is stable ⇒ ties keep the server order.
+    const decorated = serverRows.map((row) => ({ row, value: extraColumns.sortValue(row, header.id) }));
+    decorated.sort((a, b) => compareUsage(a.value, b.value, extraSort.dir));
+    return decorated.map((d) => d.row);
+  }, [serverRows, extraColumns, extraSort]);
 
   // CS-21-2a (R4): the columns actually rendered right now — `visible` indices
   // resolved against the table, in header order, WITHOUT the optional
@@ -648,6 +708,38 @@ export default function ResourceTable({
                   {table.columns[i].name}
                 </th>
               ))}
+              {/* CS-29a (29-4): extra headers stay LAST, after the server
+                  columns (also when the Wide toggle changes them). */}
+              {extraColumns?.headers.map((h) => (
+                <th
+                  key={`extra-${h.id}`}
+                  scope="col"
+                  className="px-2 py-1.5 font-medium"
+                  title={h.title}
+                  aria-sort={
+                    h.sortable
+                      ? extraSort?.id === h.id
+                        ? extraSort.dir === "asc"
+                          ? "ascending"
+                          : "descending"
+                        : "none"
+                      : undefined
+                  }
+                >
+                  {h.sortable ? (
+                    <button
+                      type="button"
+                      data-testid={`resource-sort-${h.id}`}
+                      onClick={() => onExtraSortClick(h.id)}
+                      className="hover:text-accent"
+                    >
+                      {h.label}
+                    </button>
+                  ) : (
+                    h.label
+                  )}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -677,6 +769,20 @@ export default function ResourceTable({
                       {cellText(row.cells[i] ?? null)}
                     </td>
                   ))}
+                  {/* CS-29a (29-4): one extra cell per header — text only. */}
+                  {extraColumns?.headers.map((h) => {
+                    const cell = extraColumns.cell(row, h.id);
+                    return (
+                      <td
+                        key={`extra-${h.id}`}
+                        data-testid={`resource-extra-${h.id}`}
+                        title={cell.title}
+                        className="mono px-2 py-1"
+                      >
+                        {cell.text}
+                      </td>
+                    );
+                  })}
                 </tr>
               );
             })}
@@ -690,7 +796,7 @@ export default function ResourceTable({
     body = null; // unreachable: phase "ready" always carries a table
   }
 
-  return (
+  const view = (
     <div
       data-testid="resource-view"
       className="resource-view flex min-h-0 flex-1 flex-col gap-2 p-3"
@@ -765,6 +871,14 @@ export default function ResourceTable({
         </div>
       )}
 
+      {/* CS-29a (29-4): list-level metrics-unavailable banner — ONE status
+          line before the grid; rows stay listed. Text only, never HTML. */}
+      {typeof extraColumns?.banner === "string" && (
+        <div data-testid="resource-extra-banner" role="status" className="text-xs text-warn">
+          {extraColumns.banner}
+        </div>
+      )}
+
       {body}
 
       {load.phase === "ready" && errorView !== null && (
@@ -824,6 +938,16 @@ export default function ResourceTable({
           {hint}
         </div>
       )}
+    </div>
+  );
+
+  // CS-22-4: absent sidePanel ⇒ the exact previous render (no wrapper).
+  if (sidePanel === undefined) return view;
+  return (
+    <div className="flex min-h-0 flex-1 items-stretch">
+      <div className="flex min-w-0 flex-1 flex-col">{view}</div>
+      {/* 26.875rem = 430px (ui-ux §1); rem per convention C1. */}
+      <div className="w-[26.875rem] shrink-0">{sidePanel}</div>
     </div>
   );
 }

@@ -42,6 +42,36 @@ pub struct LogEntry {
     pub stop: tokio::sync::oneshot::Sender<()>,
 }
 
+/// CS-31 31-2: the process-wide layout bookkeeping behind ONE std mutex
+/// (`AppState.layout`). `state` is the pure core state (last good doc,
+/// read-only flag, generation, pop-out labels); `seeds` are the one-shot
+/// pop-out / re-dock hand-over slots. `loaded` / `status` / `dropped` record
+/// the last file load so `layout_get` serves memory after the first call.
+/// Lock order: `layout` -> `windows` (design.md §4.1); never held across an
+/// await; file I/O runs synchronously under it (single writer).
+pub struct LayoutStore {
+    pub state: k8x_core::layout::LayoutState,
+    pub seeds: k8x_core::layout::ActivitySeeds,
+    /// The file has been read once (first `layout_get` / `layout_reload`).
+    pub loaded: bool,
+    /// Status of the last load (mirrored to the UI as `LayoutView.status`).
+    pub status: k8x_core::layout::LoadStatus,
+    /// Entries dropped by the last load.
+    pub dropped: u32,
+}
+
+impl Default for LayoutStore {
+    fn default() -> Self {
+        Self {
+            state: k8x_core::layout::LayoutState::new(),
+            seeds: k8x_core::layout::ActivitySeeds::new(),
+            loaded: false,
+            status: k8x_core::layout::LoadStatus::Ok,
+            dropped: 0,
+        }
+    }
+}
+
 pub struct AppState {
     /// Live cluster connections, keyed by cluster id (context name).
     /// `Arc` so commands clone a handle and release the lock before any
@@ -86,11 +116,33 @@ pub struct AppState {
     /// held across an await). Window reload/destroy ⇒ `close_window`;
     /// disconnect / reconnect-replace ⇒ `close_cluster`.
     pub manifests: Arc<k8x_kube::manifest::ManifestSession>,
+    /// Multi-document batch tickets (CS-33 33-2a): one single-use ticket per
+    /// batch dry-run, bound to window + cluster + connection identity. Eager
+    /// and cheap (std lock, never held across an await). Window reload/destroy
+    /// ⇒ `close_window`; disconnect / reconnect-replace ⇒ `close_cluster`.
+    pub multidocs: Arc<k8x_kube::multidoc::MultiDocSession>,
+    /// Helm rollback / uninstall tickets (CS-33 33-2b), bound to window +
+    /// cluster + connection identity. Std lock, never held across an await.
+    /// Window reload/destroy ⇒ `close_window`; disconnect ⇒ `close_cluster`.
+    pub helm: Arc<k8x_helm::HelmSession>,
+    /// App-wide helm process slots for mutations (≤ 2 total, ≤ 1 per window).
+    pub helm_slots: Arc<k8x_helm::HelmSlots>,
+    /// App-wide helm READ slots (≤ 4 total, ≤ 2 per window), separate from
+    /// `helm_slots` so a read never blocks an approved mutation (G2-33-2b MED-1).
+    pub helm_read_slots: Arc<k8x_helm::HelmReadSlots>,
+    /// In-flight helm reads and their cancel flags (set on window reload /
+    /// destroy and cluster teardown).
+    pub helm_reads: Arc<crate::helm::HelmReads>,
     /// Mutation confirm tickets (CS-12-1). Eager and cheap: the session owns
     /// caps, TTL and window/cluster ownership internally (std lock, never
     /// held across an await). Window reload/destroy ⇒ `close_window`;
     /// disconnect / reconnect-replace ⇒ `close_cluster`.
     pub mutations: Arc<k8x_kube::mutation::MutationSession>,
+    /// Node drain tickets + running drains (CS-22-3). Eager and cheap: the
+    /// session owns caps, TTL and window/cluster ownership internally (std
+    /// lock, never held across an await). Window reload/destroy ⇒
+    /// `close_window`; disconnect / reconnect-replace ⇒ `close_cluster`.
+    pub drains: Arc<k8x_kube::drain::DrainSession>,
     /// Settings store (CS-07-1). `Default` does no I/O: the per-user
     /// directory is resolved lazily inside the first settings command's
     /// blocking task (security review N2 — `settings_dir()` canonicalizes
@@ -102,6 +154,10 @@ pub struct AppState {
     /// may hold `pending_connects`/`connections` around the helpers, but the
     /// guard drops before any session-registry lock.
     pub windows: std::sync::Mutex<k8x_core::window::WindowManager>,
+    /// Layout persistence + pop-out seeds (CS-31 31-2). std mutex, locked only
+    /// in `crate::layout` commands and the `crate::window` destroy-hook
+    /// cleanup; never across an await. Lock order: `layout` -> `windows`.
+    pub layout: std::sync::Mutex<LayoutStore>,
 }
 
 impl Default for AppState {
@@ -120,11 +176,18 @@ impl Default for AppState {
             pod_execs: Arc::new(k8x_term::pod_exec::PodExecManager::new()),
             port_forwards: Arc::new(k8x_kube::port_forward_session::PortForwardManager::new()),
             manifests: Arc::new(k8x_kube::manifest::ManifestSession::new()),
+            multidocs: Arc::new(k8x_kube::multidoc::MultiDocSession::new()),
+            helm: Arc::new(k8x_helm::HelmSession::new()),
+            helm_slots: Arc::new(k8x_helm::HelmSlots::new()),
+            helm_read_slots: Arc::new(k8x_helm::HelmReadSlots::new()),
+            helm_reads: Arc::new(crate::helm::HelmReads::default()),
             mutations: Arc::new(k8x_kube::mutation::MutationSession::new()),
+            drains: Arc::new(k8x_kube::drain::DrainSession::new()),
             settings: crate::settings::SettingsState::default(),
             windows: std::sync::Mutex::new(k8x_core::window::WindowManager::new(
                 k8x_core::window::MAX_WINDOWS,
             )),
+            layout: std::sync::Mutex::new(LayoutStore::default()),
         }
     }
 }

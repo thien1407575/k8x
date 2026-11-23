@@ -16,6 +16,7 @@ default:
 check: gen-types
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo clippy --workspace --lib --bins --locked -- -D clippy::unwrap_used -D clippy::expect_used
     cargo nextest run --workspace --locked
     cargo deny check
 

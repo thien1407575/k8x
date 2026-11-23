@@ -26,9 +26,16 @@
  *     text; mock mode shows `TERMINAL_NEEDS_DESKTOP` / `POD_EXEC_NEEDS_DESKTOP`.
  * Banner/copy is rendered as React text only — never HTML; terminal output
  * goes only through xterm. Theme from CSS tokens (both themes); no WebGL.
+ *
+ * CS-H8 (Zone C, replaces the CS-30 chip): the typed text of a detected
+ * navigation command is a link (pin-gated, capped at 200, never on the
+ * alternate screen). Click → `onNavigate`; hover → a text-only explanation.
+ * Finished `get` output gets cache-gated name links (Ctrl/Cmd+click →
+ * Inspector). `focusChipToken` opens the newest command link's target.
+ * Links never write to the PTY.
  */
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import { Terminal, type ILink, type IMarker, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { ALL_NAMESPACES, type Activity } from "../../lib/shell/activity";
@@ -49,7 +56,7 @@ import {
   type PodExecExit,
   type PodExecSession,
 } from "../../lib/terminal/podExec";
-import type { ExecShell } from "../../lib/bindings";
+import type { DetectedIntent_Serialize as DetectedIntent, ExecShell } from "../../lib/bindings";
 import {
   INITIAL_TERMINAL_STATE,
   reduceTerminalEvent,
@@ -61,13 +68,43 @@ import {
   PIN_USER_FILE_COMMANDS,
   pinBanner,
 } from "../../lib/terminal/pin";
+import {
+  chipFor,
+  commandTooltip,
+  stripControlChars,
+  type ChipTarget,
+  type TerminalChip,
+} from "../../lib/terminal/detect";
+import { findLinks, LINKIFY_MAX_ROWS } from "../../lib/terminal/linkify";
 import Icon from "../icons/Icon";
 
 export type TerminalViewProps = {
   activity: Activity;
   visible: boolean;
   onSession: (activityId: string, sessionId: string | null) => void;
+  /** CS-H8: command-link click — navigation, never a PTY write. */
+  onNavigate?: (target: ChipTarget) => void;
+  /** CS-30: Ctrl/Cmd+click on a linked name → Inspector. `resource` is the intent token, verbatim. */
+  onOpenObject?: (ref: { resource: string; namespace: string | null; name: string }) => void;
+  /** CS-30: live-cache names as `ns/name`; absent ⇒ no links (D6). */
+  knownNames?: ReadonlySet<string>;
+  /** CS-30: the window's namespace for an unspecified `-n` (see tasks.md Q21). */
+  pinnedNamespace?: string | null;
+  /** CS-H8 D4: bump to open the newest command link's target (no-op when there is none). */
+  focusChipToken?: number;
 };
+
+/** CS-30: at most this many live command links per terminal (design §8 S2). */
+const CHIP_MAX = 200;
+
+/** CS-H8 D1: a command span longer than this many rows gets no link. */
+const CMD_MAX_ROWS = 8;
+
+/** A live command link: from the prompt end (OSC 133;B) to the command's last row. */
+type LiveLink = { chip: TerminalChip; start: IMarker; startX: number; end: IMarker };
+
+/** The hover explanation, at the pointer (viewport coordinates). */
+type CommandTip = { text: string; x: number; y: number };
 
 /** Read one `--color-*` token; `undefined` when unset (jsdom / early load). */
 function tokenValue(styles: CSSStyleDeclaration, name: string): string | undefined {
@@ -160,7 +197,16 @@ function openErrorMessage(err: unknown): string {
   return "The terminal could not be opened.";
 }
 
-export function TerminalView({ activity, visible, onSession }: TerminalViewProps): ReactElement {
+export function TerminalView({
+  activity,
+  visible,
+  onSession,
+  onNavigate,
+  onOpenObject,
+  knownNames,
+  pinnedNamespace,
+  focusChipToken,
+}: TerminalViewProps): ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -172,7 +218,16 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
   onSessionRef.current = onSession;
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
+  // CS-30: latest chip/link props for the session-effect closures (no re-open
+  // when only the cache or the handlers change).
+  const chipPropsRef = useRef({ onNavigate, onOpenObject, knownNames, pinnedNamespace });
+  chipPropsRef.current = { onNavigate, onOpenObject, knownNames, pinnedNamespace };
   const [state, setState] = useState<TerminalState>(INITIAL_TERMINAL_STATE);
+  /** CS-H8 D2: the hover explanation of a command link (`null` = hidden). */
+  const [tip, setTip] = useState<CommandTip | null>(null);
+  /** CS-H8 D4: live command links of the current session (newest last). */
+  const liveLinksRef = useRef<LiveLink[]>([]);
+  const lastFocusTokenRef = useRef<number | undefined>(focusChipToken);
   /** Reopen bumps this token: cleanup closes the old shell, a new one opens. */
   const [reopenToken, setReopenToken] = useState(0);
   // CS-10b: an exec target in `activity.target` ⇒ a pod shell, not a local
@@ -196,6 +251,9 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
       theme: themeFromTokens(),
       // OSC 8 hyperlinks from untrusted output are never opened in 10a.
       linkHandler: { activate: () => undefined },
+      // CS-H7: proposed APIs (e.g. `registerDecoration`) throw without this.
+      // CS-H8 uses no proposed API; kept (harmless) for the CS-H7 guard.
+      allowProposedApi: true,
       ...monoFont(host),
     });
     const fit = new FitAddon();
@@ -214,6 +272,161 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
     setState(INITIAL_TERMINAL_STATE);
     setExecExit(null);
     pendingAckRef.current = 0;
+    setTip(null);
+
+    // CS-H8 command links + CS-30 name links (design D1/D2, §8 S1–S3).
+    // Feature-detect the xterm APIs so hosts without them keep working.
+    const markerCapable = typeof term.registerMarker === "function" && "buffer" in term;
+    const linkCapable = typeof term.registerLinkProvider === "function" && "buffer" in term;
+    const liveLinks: LiveLink[] = [];
+    liveLinksRef.current = liveLinks;
+    /** Detected intents by event id (for CommandFinished); bounded. */
+    const detectedIntents = new Map<number, DetectedIntent>();
+    /** The latest finished `get` whose output may be linkified (D6). */
+    let linkIntent: DetectedIntent | null = null;
+    /** Hooks for the most recent queued write (marker lands on its row). */
+    let latestWriteHooks: Array<() => void> | null = null;
+    /** D1: where the last prompt ended (OSC 133;B) — the next command's start. */
+    let pendingB: { marker: IMarker; x: number } | null = null;
+
+    // D1: record the prompt end. Never consumes the sequence (returns false).
+    // A forged B only moves where a link starts — links still need a
+    // backend-verified `detected` event (cosmetic only).
+    const oscHandle =
+      markerCapable && typeof term.parser?.registerOscHandler === "function"
+        ? term.parser.registerOscHandler(133, (data) => {
+            try {
+              if (!disposed && data.startsWith("B")) {
+                pendingB?.marker.dispose();
+                pendingB = { marker: term.registerMarker(0), x: term.buffer.active.cursorX };
+              }
+            } catch {
+              pendingB = null; // no anchor — the next command gets no link
+            }
+            return false;
+          })
+        : null;
+
+    const removeLink = (entry: LiveLink): void => {
+      const i = liveLinks.indexOf(entry);
+      if (i < 0) return;
+      liveLinks.splice(i, 1);
+      entry.start.dispose();
+      entry.end.dispose();
+    };
+
+    /** Register a command link for a detected command (fail closed, D1). */
+    const registerCommandLink = (id: number, intent: DetectedIntent): void => {
+      if (disposed || !markerCapable) return;
+      const chip = chipFor(intent, stateRef.current.pin, chipPropsRef.current.pinnedNamespace ?? null, id);
+      if (chip === null) return; // pin not applied (D5)
+      if (term.buffer.active.type !== "normal") return; // S3: never in vim/k9s/less
+      const b = pendingB;
+      pendingB = null; // one prompt end, one command
+      if (b === null) return;
+      if (b.marker.isDisposed) return;
+      const end = term.registerMarker(-1);
+      const startRow = b.marker.line;
+      if (end.line < 0 || startRow < 0 || startRow > end.line || end.line - startRow >= CMD_MAX_ROWS) {
+        b.marker.dispose();
+        end.dispose();
+        return;
+      }
+      const entry: LiveLink = { chip, start: b.marker, startX: b.x, end };
+      liveLinks.push(entry);
+      b.marker.onDispose(() => {
+        removeLink(entry);
+      });
+      end.onDispose(() => {
+        removeLink(entry);
+      });
+      if (liveLinks.length > CHIP_MAX) removeLink(liveLinks[0]); // oldest first (S2)
+    };
+
+    /** D2: command links touching row `y` (1-based). */
+    const commandLinksAt = (y: number): ILink[] => {
+      const out: ILink[] = [];
+      const buffer = term.buffer.active;
+      for (const entry of liveLinks) {
+        const startRow = entry.start.line;
+        const endRow = entry.end.line;
+        if (startRow < 0 || endRow < startRow || y - 1 < startRow || y - 1 > endRow) continue;
+        const endX = buffer.getLine(endRow)?.translateToString(true).length ?? 0;
+        if (endX === 0 || (startRow === endRow && endX <= entry.startX)) continue; // empty span
+        const { chip } = entry;
+        out.push({
+          range: { start: { x: entry.startX + 1, y: startRow + 1 }, end: { x: endX, y: endRow + 1 } },
+          text: stripControlChars(chip.label),
+          decorations: { pointerCursor: true, underline: true },
+          activate: () => {
+            try {
+              setTip(null);
+              chipPropsRef.current.onNavigate?.(chip.target);
+            } catch {
+              // navigation failed — never break xterm's event loop
+            }
+          },
+          hover: (event) => {
+            try {
+              setTip({ text: commandTooltip(chip), x: event.clientX, y: event.clientY });
+            } catch {
+              setTip(null);
+            }
+          },
+          leave: () => {
+            setTip(null);
+          },
+        });
+      }
+      return out;
+    };
+
+    /** D6: cache-gated name links in finished `get` output (Ctrl/Cmd+click). */
+    const nameLinksAt = (y: number): ILink[] => {
+      const intent = linkIntent;
+      const known = chipPropsRef.current.knownNames;
+      if (intent === null || known === undefined) return [];
+      const buffer = term.buffer.active;
+      const start = Math.max(0, buffer.length - LINKIFY_MAX_ROWS);
+      const rows: string[] = [];
+      for (let i = start; i < buffer.length; i += 1) {
+        rows.push(buffer.getLine(i)?.translateToString(true) ?? "");
+      }
+      const ranges = findLinks(rows, intent, known, chipPropsRef.current.pinnedNamespace ?? null);
+      const links: ILink[] = [];
+      for (const range of ranges) {
+        if (start + range.row !== y - 1) continue; // xterm lines are 1-based
+        const { name, namespace, startCol, endCol } = range;
+        links.push({
+          range: { start: { x: startCol + 1, y }, end: { x: endCol, y } },
+          text: name,
+          activate: (event) => {
+            // Plain click keeps normal text selection; only Ctrl/Cmd opens.
+            if (!event.ctrlKey && !event.metaKey) return;
+            chipPropsRef.current.onOpenObject?.({ resource: intent.resource, namespace, name });
+          },
+        });
+      }
+      return links;
+    };
+
+    // Links (D2/D6): name links dropped on resize/reflow (S5, accepted);
+    // command links follow their markers.
+    const provideLinks = (y: number, callback: (links: ILink[] | undefined) => void): void => {
+      let links: ILink[] = [];
+      try {
+        if (term.buffer.active.type === "normal") links = [...nameLinksAt(y), ...commandLinksAt(y)];
+      } catch {
+        links = []; // never throw into xterm
+      }
+      callback(links.length > 0 ? links : undefined);
+    };
+    const linkProviderHandle = linkCapable ? term.registerLinkProvider({ provideLinks }) : null;
+    const resizeHandler = term.onResize(() => {
+      linkIntent = null; // reflow invalidates the scanned ranges (S5)
+      setTip(null);
+    });
+    const scrollHandler = typeof term.onScroll === "function" ? term.onScroll(() => setTip(null)) : null;
 
     // Keystrokes → shell (write failures are dropped — the session may be gone).
     const dataHandler = term.onData((data) => {
@@ -228,6 +441,15 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
       else pendingAckRef.current += bytes;
     };
 
+    /** A chip/link hook must never break output or credit (CS-H7). */
+    const runHook = (hook: () => void): void => {
+      try {
+        hook();
+      } catch {
+        // chip not shown — the terminal keeps working
+      }
+    };
+
     const handleEvent = (e: TerminalEvent): void => {
       if (disposed) return;
       const r = reduceTerminalEvent(stateRef.current, e);
@@ -239,15 +461,49 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
         // the bytes (writes are processed in order), so the backend window
         // bounds webview memory. A throwing write drops that ack.
         const ack = r.ack;
+        const hooks: Array<() => void> = [];
+        latestWriteHooks = hooks;
         try {
           term.write(r.write, () => {
-            if (ack > 0) sendAck(ack);
+            // CS-H7: this runs inside xterm's write loop, which stops for good
+            // if a callback throws (every later write stays queued). Hooks
+            // are best-effort; the ack is always returned.
+            try {
+              if (latestWriteHooks === hooks) latestWriteHooks = null;
+              for (const hook of hooks) runHook(hook);
+            } finally {
+              if (ack > 0) sendAck(ack);
+            }
           });
         } catch {
           // write discarded — the credit is not returned
+          if (latestWriteHooks === hooks) latestWriteHooks = null;
         }
       } else if (r.ack > 0) {
         sendAck(r.ack);
+      }
+      if (e.type === "detected") {
+        linkIntent = null; // CS-H3 H3-10: a new command invalidates the old links
+        // CS-30 D10: Output(prefix) → Detected → Output(rest). Anchor the
+        // chip in the prefix write's callback so the marker lands on the
+        // command row; register now when no write is pending.
+        detectedIntents.set(e.id, e.intent);
+        if (detectedIntents.size > CHIP_MAX) {
+          const oldest = detectedIntents.keys().next().value;
+          if (oldest !== undefined) detectedIntents.delete(oldest);
+        }
+        const hook = () => {
+          registerCommandLink(e.id, e.intent);
+        };
+        if (latestWriteHooks !== null) latestWriteHooks.push(hook);
+        else runHook(hook);
+      } else if (e.type === "commandFinished") {
+        const intent = detectedIntents.get(e.id);
+        if (intent !== undefined && intent.verb === "get" && !intent.touchesSecrets) {
+          linkIntent = intent; // output complete — names may be linked (D6)
+        } else {
+          linkIntent = null; // CS-H3 H3-10: not a linkable get
+        }
       }
       if (r.state.phase === "exited") onSessionRef.current(activity.id, null);
     };
@@ -312,6 +568,15 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
     return () => {
       disposed = true;
       dataHandler.dispose();
+      resizeHandler.dispose();
+      linkProviderHandle?.dispose();
+      scrollHandler?.dispose();
+      oscHandle?.dispose();
+      for (const entry of [...liveLinks]) removeLink(entry);
+      pendingB?.marker.dispose();
+      pendingB = null;
+      if (liveLinksRef.current === liveLinks) liveLinksRef.current = [];
+      setTip(null);
       const session = sessionRef.current;
       sessionRef.current = null;
       if (session !== null) void session.close().catch(() => undefined);
@@ -320,6 +585,17 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
       fitRef.current = null;
     };
   }, [activity.id, activity.clusterId, activity.namespace, activity.target, reopenToken, execShell]);
+
+  // CS-H8 D4: a `focusChipToken` bump opens the NEWEST command link's target
+  // (no-op when there is none). Navigation only — never a PTY write.
+  useEffect(() => {
+    if (focusChipToken === undefined || focusChipToken === lastFocusTokenRef.current) return;
+    lastFocusTokenRef.current = focusChipToken;
+    const links = liveLinksRef.current;
+    const last = links[links.length - 1];
+    if (last === undefined) return;
+    chipPropsRef.current.onNavigate?.(last.chip.target);
+  }, [focusChipToken]);
 
   // Showing the terminal again ⇒ refit + resize (never close/dispose).
   useEffect(() => {
@@ -478,6 +754,16 @@ export function TerminalView({ activity, visible, onSession }: TerminalViewProps
         </details>
       )}
       <div ref={hostRef} data-testid="terminal-host" className="terminal-host" />
+      {tip !== null && (
+        <div
+          role="tooltip"
+          data-testid="terminal-command-tip"
+          className="pointer-events-none fixed z-50 max-w-md rounded border border-border bg-panel px-2 py-1 text-xs text-fg shadow"
+          style={{ left: tip.x + 12, top: tip.y + 16 }}
+        >
+          {tip.text}
+        </div>
+      )}
     </section>
   );
 }
