@@ -1,6 +1,6 @@
 # cs-34-inspector-ux — UI/UX
 
-Sources: `proposal.md`, `current-state.md` (P1..P11), `feature.md`, `docs/vi/research/freelens-ui.md` §3/§4/§7/§8, `docs/vi/design/ui-quality.md` §2.9 + §7, `docs/agent/ui-quality-checklist.md`, `ui-shell.md` §7/§9/§10, approved designs CS-21, CS-24, CS-25, CS-08b, tokens in `ui/src/index.css`. Order follows ui-quality §2.9: token plan (§1), shared frame (§2), wireframes (§3), interactions (§4), consistency review (§5), self-critique (§6), deviations (§7), open questions (§8); the mockup (`mockup.html`) is built after all of this and only illustrates it. Notes layer in the mockup uses markers `S<n>` = section of this file, `P<n>` = current-state problem. Fake data only.
+Sources: `proposal.md`, `current-state.md` (P1..P11), `feature.md`, `docs/vi/research/freelens-ui.md` §3/§4/§7/§8, `docs/vi/design/ui-quality.md` §2.9 + §7, `docs/agent/ui-quality-checklist.md`, `ui-shell.md` §7/§9/§10, approved designs CS-21, CS-24, CS-25, CS-08b, tokens in `ui/src/index.css`. Order follows ui-quality §2.9: token plan (§1), shared frame (§2), wireframes (§3), interactions (§4), consistency review (§5), self-critique (§6), deviations (§7), Inspector settings (§8), resolved questions (§9); the mockup (`mockup.html`) is built after all of this and only illustrates it. Notes layer in the mockup uses markers `S<n>` = section of this file, `P<n>` = current-state problem. Fake data only.
 
 Placement is unchanged: Activity `inspector` in the RIGHT dock zone (CS-21), opened by row click / `Enter` / `d`; no new activity, route, command or keybinding. Default width 400 px (CS-21 value; shipped drift of about 380 px is a fix, P7), min 320 px.
 
@@ -66,7 +66,7 @@ New tokens: none. The mockup defines two local aliases (`--radius`, `--mono`) th
 
 **Key/value grid.** `grid-template-columns: 7rem minmax(0,1fr)`, label faint, value fg, `min-width:0`, values wrap with `overflow-wrap:anywhere`; long single values (image digest, UID) truncate with full value in `title` and a Copy button. When the panel is narrower than 360 px the grid stacks (label above value) via a container query. At 520 px and wider the summary strip and container cards use two columns.
 
-**Collapse behaviour (decision).** Each section collapses via its heading. State is per `kind + section id`, shared across objects of the kind, persisted as UI preference (OQ-34-2; the mockup keeps it for the page session). Defaults: open = primary content, Events, Metadata; collapsed = Usage, Config & env, Pod spec, Conditions (auto-open when any condition is False), Connection, Raw JSON. Reason: Freelens only remembers a toggler for two blocks; users who always hide Spec should not re-collapse on every Pod. Exceptions: a section never collapses state that matters for safety: collapsing Secret Data re-masks every key (CS-24), and a hidden section keeps nothing sensitive in the DOM. Lazy sections fetch on first expand (CS-24 B14 rule kept).
+**Collapse behaviour (decision).** Each section collapses via its heading. State is per `kind + section id`, shared across objects of the kind, persisted as UI preference when `inspector.rememberCollapsed` is on (default; section 8). Defaults: open = primary content, Events, Metadata; open = Environment (Pod); collapsed = Usage, Pod spec, Conditions (auto-open when any condition is False), Connection, Raw JSON. Reason: Freelens only remembers a toggler for two blocks; users who always hide Spec should not re-collapse on every Pod. Exceptions: a section never collapses state that matters for safety: collapsing Secret Data re-masks every key (CS-24), and a hidden section keeps nothing sensitive in the DOM. Lazy sections fetch on first expand (CS-24 B14 rule kept).
 
 **Section jump bar (decision: Pod layout A).** A sticky bar (`nav aria-label="Sections"`) of buttons, one per present section, horizontally scrollable at narrow widths, directly under the summary strip and sticky to the top of the scroll area (the header stays fixed above the scroll area; the strip scrolls away, the bar stays in reach). Click = expand if collapsed, scroll to the heading, move focus to the heading button. Scroll-spy marks the current chip with `aria-current="location"`, underline and weight (not colour alone). Warning count on the Events chip as `!` plus the number, text readable by AT. Kinds with up to 4 sections show the bar too, for one frame (consistency); it costs one 28 px row.
 
@@ -84,7 +84,7 @@ Error copy is what broke + why + next step mapped to `IpcError.kind` (item 10). 
 
 Legend: `[Btn]`, `(chip)`, `[v]` open, `[>]` collapsed, `▓` skeleton. Frame header/strip/jump bar are as in §2 and abbreviated after the first wireframe.
 
-### 3.1 Pod — Layout A: single scroll + sticky jump bar (recommended, OQ-34-1)
+### 3.1 Pod — Layout A: single scroll + sticky jump bar (default; setting `inspector.podLayout`)
 ```
 ┌ InspectorFrame ─ Pod ─────────────────────────────────────────┐
 │ [P] web-7d9f-abcde [cp]                    [refresh][⋮][x]    │ header row 1
@@ -149,7 +149,7 @@ Rules:
 - Layout B: the "Config" tab becomes "Env".
 - Data needs (for task-planner): ConfigMap values via the existing generic get (CS-24); Secret value per key via the existing CS-24 reveal command (Zone A path, audited), extended to accept a reference from a Pod; no new dependency.
 
-### 3.2 Pod — Layout B: tabs (OQ-34-1 alternative)
+### 3.2 Pod — Layout B: tabs (user option in Settings › Inspector)
 ```
 │ (header, strip as in A)                                       │
 │ [Overview] [Containers 2] [Env]    [Events 3!]   <- tablist   │
@@ -226,7 +226,7 @@ Derivability: today the panel only receives key names and `byteLen`; values come
 
 ## 4. Interactions
 
-**Keyboard and focus order.** DOM order = tab order: header (Copy name, Refresh, primary actions, overflow, Close) -> jump bar (one tab stop, arrow keys move between chips; `Home`/`End`) -> sections in order (heading button, then controls in the body). Focus ring `ring-1 ring-accent` from tokens, visible on every control. `Enter`/`Space` toggles a heading. `Esc`: closes an open menu or popover first (focus back to its trigger), else closes the panel. Opening from a row never steals focus (CS-21); `d` focuses `inspector-view`. No new global keybinding (section collapse and jump are mouse/Tab/arrow only; OQ-34-6 asks about shortcuts).
+**Keyboard and focus order.** DOM order = tab order: header (Copy name, Refresh, primary actions, overflow, Close) -> jump bar (one tab stop, arrow keys move between chips; `Home`/`End`) -> sections in order (heading button, then controls in the body). Focus ring `ring-1 ring-accent` from tokens, visible on every control. `Enter`/`Space` toggles a heading. `Esc`: closes an open menu or popover first (focus back to its trigger), else closes the panel. Opening from a row never steals focus (CS-21); `d` focuses `inspector-view`. No new global keybinding. Optional `Alt+1..9` section jump inside the panel when `inspector.sectionShortcuts` is on (default off; section 8).
 
 **Copy.** Copy name (header), image, Service port, ConfigMap value, Secret revealed value (only after reveal). Feedback: button label stays, a polite live region announces "Copied <what>", and a short toast "Copied" appears at the panel bottom for 1.5 s (text, not colour). Masked values never reach the clipboard.
 
@@ -238,7 +238,7 @@ Derivability: today the panel only receives key names and `byteLen`; values come
 
 **Related-object links.** Rendered as underlined text with a small arrow icon, a real `<button>` (or link role) with `aria-label="Open <kind> <name>"`: owner (Pod -> ReplicaSet), node (Pod -> Node), ConfigMap/Secret refs in Config & env (Pod -> ConfigMap/Secret), endpoint pod and node (Service -> Pod/Node). Click retargets the inspector (same tab, CS-21 retarget rules); no back/forward in this change (OQ-34-8). Names are cluster text, shown as plain text.
 
-**Resize.** A 4 px drag handle on the panel's left edge, `role=separator aria-orientation=vertical`, arrow keys +-16 px, double-click resets to 400 (OQ-34-5). Layout is container-based and holds 320-640 px.
+**Resize.** A 4 px drag handle on the panel's left edge, `role=separator aria-orientation=vertical`, arrow keys +-16 px, double-click resets to 400; the value is the `inspector.width` setting (section 8). Layout is container-based and holds 320-640 px.
 
 ## 5. Consistency review (element x kind)
 
@@ -305,7 +305,31 @@ New patterns introduced (item 3): sticky jump bar, summary strip, collapsible he
 
 - **Pod Environment (3.1a)**: replaces the collapsed "Config & env" refs list with resolved values per container, open by default (maintainer request 2026-11-23). Secret values reuse the CS-24 reveal rules unchanged.
 
-## 8. Open questions
+## 8. Inspector settings (maintainer 2026-11-23)
+
+The maintainer asked that the layout choice and the other open preferences become user options in **Settings › Inspector**, with defaults = the recommendations below. The mockup shows a preview of that Settings group (left pane) and an overflow-menu entry "Inspector settings...". The former page-level layout and width controls of the mockup are removed.
+
+| Key (`k8x-config` `SettingKey`) | Type | Default | Effect | Was |
+|---|---|---|---|---|
+| `inspector.podLayout` | enum `sections` \| `tabs` | `sections` (Layout A) | Pod uses 3.1 (single scroll + jump bar) or 3.2 (tabs). Switching re-masks any revealed value. | OQ-34-1 |
+| `inspector.rememberCollapsed` | bool | `true` | Collapse state per kind + section is kept across objects and restarts (UI-state storage). Off: every object opens with the section defaults. A Reset button restores defaults. Secret Data / Environment still re-mask on collapse. | OQ-34-2 |
+| `inspector.width` | int 320-640 | `400` | Panel width; dragging the edge writes it, double-click resets to 400. | OQ-34-5 |
+| `inspector.serviceEndpoints` | bool | `true` | Service shows the read-only Endpoints section (EndpointSlices by label `kubernetes.io/service-name`). Off: Selector chips only, no extra fetch. If the generic read command cannot list EndpointSlices, the section ships later and the setting is hidden until then. | OQ-34-3 |
+| `inspector.sectionShortcuts` | bool | `false` | `Alt+1..9` jumps to the nth section chip (Layout A) or tab (Layout B), only while focus is inside the inspector; the chips then carry `aria-keyshortcuts`. Off: Tab/arrows only. No global keybinding either way. | OQ-34-6 |
+| `inspector.podRawJson` | bool | `false` | Pod gets a collapsed Raw JSON section like the other kinds. Off: Open YAML is the raw view. | OQ-34-9 |
+| `inspector.keepDeletedSnapshot` | bool | `true` | Deleted-while-watching keeps the last Pod/Service/ConfigMap snapshot dimmed and inert. Off: the deleted banner plus "Last snapshot not kept". Secret values are never kept, whatever the value. | OQ-34-10 |
+
+Implementation note: the keys extend the closed `SettingKey` enum in `crates/k8x-config/src/settings.rs` (Zone A schema change, Fable security review, same pattern as CS-H10 `terminal.windowsShell`), plus an "Inspector" group in the SettingsPanel (Zone C). Planned as its own slice after the frame slice.
+
+**Not settings (decided 2026-11-23 per recommendation):**
+- **OQ-34-11** Secret values in Pod Environment and Secret Data are always masked + Reveal per value (30 s, audited). This is a CS-24 security rule ("no global mask-off"), so it cannot be a user option.
+- **OQ-34-4** TLS certificate summary: not in this change; a separate Zone A change (cert parse) later.
+- **OQ-34-7** Logs/Shell per container: yes (reuse commands with a container argument). Pod container-port forward: deferred.
+- **OQ-34-8** Back/forward between linked objects: deferred to a navigation change.
+
+## 9. Resolved questions (history)
+
+All OQ-34-n were answered on 2026-11-23: 1, 2, 3, 5, 6, 9 and 10 became the settings above (default = recommendation); 4, 7, 8 and 11 were decided per recommendation. Original recommendations:
 
 - **OQ-34-1** Pod layout: A = single scroll with sticky section jump bar; B = tabs (Overview / Containers / Config / Events). **Recommendation: A**: one frame for all four kinds, no hidden content, no re-mask on tab change; revisit B only if Pod grows past about 10 sections.
 - **OQ-34-2** Persist section collapse state per kind+section as a UI preference? **Recommendation: yes**, stored in existing UI-state storage, reset action in settings later; Secret Data still re-masks on collapse.

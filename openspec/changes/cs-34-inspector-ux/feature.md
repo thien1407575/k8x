@@ -1,6 +1,6 @@
 # CS-34 — Feature: Inspector UX redesign (Pod, Service, ConfigMap, Secret)
 
-Status: DESIGN. Companion files: `ui-ux.md` (design, wireframes, open questions), `mockup.html` (clickable), `current-state.md` (audit; P1..P11 are its problem numbers), `proposal.md`. Design only: no code, no IPC change unless an open question (OQ-34-n) is answered "yes". The maintainer approves the mockup personally.
+Status: DESIGN. Companion files: `ui-ux.md` (design, wireframes, open questions), `mockup.html` (clickable), `current-state.md` (audit; P1..P11 are its problem numbers), `proposal.md`. Design only: no code. All open questions were answered on 2026-11-23 (maintainer): user preferences became Settings › Inspector options with the recommended defaults (`ui-ux.md` §8); the rest were decided per recommendation. The maintainer approves the mockup personally.
 
 ## 1. Goal
 
@@ -25,22 +25,22 @@ Shared: copy the name, refresh, open YAML, follow a link (owner, node, reference
 | Two header patterns; Pod has no Close or Open YAML; generic has kind label above name | One header: kind icon + name + copy, namespace + kind-specific chip, primary actions, one Refresh, overflow menu, Close; Esc works everywhere | P2, P3, P5, P10 |
 | Two section-heading styles (muted `h3` vs uppercase faint) | One heading: collapsible button, sentence case, `muted`, 600 weight, count chip | P1, P9 |
 | No summary; facts scattered across Metadata, Overview, Pod grid | Summary strip under the header: 3-5 facts, no caption repeating a chip | P4, P5 |
-| No sticky navigation; 13 sections at about 380 px | Sticky section jump bar (Pod layout A) or tabs (Pod layout B, OQ-34-1) | P4 |
+| No sticky navigation; 13 sections at about 380 px | Sticky section jump bar (Pod Layout A, default) or tabs (Layout B); user setting `inspector.podLayout` | P4 |
 | Three error frames; no deleted state; forbidden is generic | One state set: loading skeleton, error, forbidden, deleted while watching, empty | P6 |
-| About 380 px, no resize | 400 px default, min 320, resize handle and persisted width (OQ-34-5); layout holds 320-640 | P7 |
+| About 380 px, no resize | 400 px default, min 320, resize handle; width is the `inspector.width` setting; layout holds 320-640 | P7 |
 | Prose without `ch` cap | Prose capped at 80ch | P11 |
 
 ### 3.2 Pod
 Summary strip (Ready, Restarts, Node, Pod IP, QoS, Age) replaces the Status/Phase grid (P5). Container cards show state chip (icon + text), restart count, last termination (reason, exit code), image with copy, ports, resources, probes, and per-container Logs and Shell buttons; init containers hidden when none (P4). Events moves up, directly after Containers, because it is the most actionable block on a failing Pod (P4). Usage/History merge into one "Usage" section; New open-by-default Environment section shows every variable per container with its resolved value and source (literal, ConfigMap key, downward API, envFrom expanded); Secret-sourced values masked with CS-24 Reveal rules; ConfigMap/Secret mounts listed (maintainer request 2026-11-23). Pod spec and Conditions collapse by default; Labels, Annotations and Owner merge into Metadata. Environment sources link to the ConfigMap/Secret inspector.
 
 ### 3.3 Service
-Port rows become a column-aligned list: name, port/protocol, target, one explicit Port-forward button per row (P8), active state "Forwarding -> localhost:N" with Copy and Stop. Header keeps the CS-25 Port-forward entry. Selector shown as chips next to Endpoints. New Endpoints section (ready/not-ready, node, pod link) needs data, OQ-34-3. Rare fields (IP families, external IPs, affinity) move to Connection, below the fold.
+Port rows become a column-aligned list: name, port/protocol, target, one explicit Port-forward button per row (P8), active state "Forwarding -> localhost:N" with Copy and Stop. Header keeps the CS-25 Port-forward entry. Selector shown as chips next to Endpoints. New Endpoints section (ready/not-ready, node, pod link), on by default, setting `inspector.serviceEndpoints`; needs a read-only EndpointSlice list. Rare fields (IP families, external IPs, affinity) move to Connection, below the fold.
 
 ### 3.4 ConfigMap
 Data section keeps CS-24 behaviour (2 KiB expand, per-value Copy, binary keys by name and size). One Refresh in the header instead of a section Refresh (P3); the redundant "Data" label inside a region of the same name goes (P5). Summary strip: key count, total size, age.
 
 ### 3.5 Secret
-Same Data section as CS-24 (masked, per-key Reveal, 30 s auto-hide, Copy disabled until reveal, no Reveal all). Type chip in the header. Redundant per-section Refresh removed; the header Refresh re-masks every key (CS-24 rule). The `kubernetes.io/tls` variant shows `tls.crt` / `tls.key` as normal masked keys. A certificate summary (subject, validity, SANs) is NOT derivable from metadata today; it appears only as a clearly marked proposal (OQ-34-4).
+Same Data section as CS-24 (masked, per-key Reveal, 30 s auto-hide, Copy disabled until reveal, no Reveal all). Type chip in the header. Redundant per-section Refresh removed; the header Refresh re-masks every key (CS-24 rule). The `kubernetes.io/tls` variant shows `tls.crt` / `tls.key` as normal masked keys. A certificate summary (subject, validity, SANs) is NOT derivable from metadata today; it appears only as a clearly marked proposal; decided 2026-11-23: a separate Zone A change, not this one (OQ-34-4).
 
 ## 4. Unchanged (binding decisions, see `current-state.md` section 3)
 
@@ -59,11 +59,13 @@ Same Data section as CS-24 (masked, per-key Reveal, 30 s auto-hide, Copy disable
 - Back/forward navigation between linked objects (OQ-34-8).
 - Pod container-port forwarding in the inspector (existing CS-11 dialog stays; OQ-34-7).
 - Metrics, topology, log or shell viewer redesign; sidebar or list changes.
-- New IPC or backend work: only if OQ-34-3 (endpoints) or OQ-34-4 (certificate parse) is answered "yes", then as a separate planned slice.
+- Certificate parse for TLS Secrets (OQ-34-4): separate Zone A change.
+- Global unmasking of Secret values (OQ-34-11): never a setting; CS-24 rule.
 - Copying Freelens branding or code; only patterns from research section 8.
 
 ## 6. Acceptance for the design phase
 
 - `ui-ux.md` follows ui-quality section 2.9 order; checklist items 1-21 each have a verdict.
-- `mockup.html` runs offline, shows the 5 kind variants, Pod layouts A/B, both themes, 6 states, widths 320-640 px.
-- Maintainer approves the mockup and answers the open questions; then `design-review.md` and implementation slices (Zone C) are planned.
+- `mockup.html` runs offline, shows the 5 kind variants, both themes, 6 states, and a Settings › Inspector preview that switches Pod layout A/B, width 320-640 px and every option.
+- Open questions answered 2026-11-23 (settings + decisions, `ui-ux.md` §8/§9).
+- Maintainer approves the mockup personally; then `design-review.md` and implementation slices are planned: frame + kinds (Zone C), Pod Environment data (Zone B; Secret values only through the Zone A per-key reveal path), Inspector settings keys in `k8x-config` (Zone A, Fable review) + SettingsPanel group (Zone C), Service EndpointSlice read (Zone B).
