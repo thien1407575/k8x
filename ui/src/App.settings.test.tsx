@@ -109,6 +109,12 @@ const lastSub = () => subs()[subs().length - 1];
 const POD = MOCK_PODS[1];
 const zone = (z: "main" | "bottom" | "right") => screen.getByTestId(`zone-${z}`);
 const grid = () => within(zone("main")).getByTestId("pods-scroll");
+/** CS-34-1b (IA-34-1b-b): Delete lives in the inspector overflow menu; open it first. */
+async function openInspectorMenu() {
+  if (within(zone("right")).queryByRole("menu") === null) {
+    fireEvent.click(await within(zone("right")).findByTestId("inspector-menu"));
+  }
+}
 const html = () => document.documentElement;
 
 // CS-26-0b integrity-ack: the wire shape gains 3 booleans (spread so this file type-checks before and after `just gen-types`).
@@ -216,6 +222,7 @@ describe("App — settings (CS-07)", () => {
     broadcast(snapshot({ confirmTypedDelete: false }), ["confirm.typedDelete"]);
     fireEvent.click(within(zone("main")).getByText(POD.name));
     fireEvent.keyDown(grid(), { key: "Enter" });
+    await openInspectorMenu();
     const del = (await within(zone("right")).findByTestId("resource-action-delete")) as HTMLButtonElement;
     await waitFor(() => expect(del.disabled).toBe(false));
     fireEvent.click(del);
