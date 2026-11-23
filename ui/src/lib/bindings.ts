@@ -415,6 +415,15 @@ export const commands = {
 	 */
 	resourcePodEnvironment: (clusterId: string, namespace: string, pod: string) => typedError<PodEnvironment_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_environment", { clusterId, namespace, pod })),
 	/**
+	 *  Endpoints of one Service (EndpointSlices, capped).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (non-401/403 API error, too large, timeout).
+	 *  A refused LIST (401/403) is the `forbidden` variant, not an error.
+	 */
+	resourceServiceEndpoints: (clusterId: string, namespace: string, service: string) => typedError<ServiceEndpoints_Serialize, IpcError>(__TAURI_INVOKE("resource_service_endpoints", { clusterId, namespace, service })),
+	/**
 	 *  Reveal one key of one Secret of this window's cluster.
 	 * 
 	 *  # Errors
@@ -1501,6 +1510,29 @@ force: boolean } |
 { type: "conflict"; conflicts: FieldConflict_Serialize[] } | 
 /**  422: the edited document is invalid. No ticket. */
 { type: "invalid"; causes: InvalidCause_Serialize[] };
+
+/**  One endpoint address. */
+export type EndpointRow = EndpointRow_Serialize | EndpointRow_Deserialize;
+
+/**  One endpoint address. */
+export type EndpointRow_Deserialize = {
+	address: string,
+	/**  `conditions.ready`; absent counts as ready. */
+	ready: boolean,
+	/**  `targetRef.name` when `targetRef.kind == "Pod"`. */
+	pod?: string | null,
+	node?: string | null,
+};
+
+/**  One endpoint address. */
+export type EndpointRow_Serialize = {
+	address: string,
+	/**  `conditions.ready`; absent counts as ready. */
+	ready: boolean,
+	/**  `targetRef.name` when `targetRef.kind == "Pod"`. */
+	pod: string | null,
+	node: string | null,
+};
 
 /**
  *  `init` (initContainers without restartPolicy Always), `sidecar`
@@ -3526,6 +3558,19 @@ export type ServerVersion = {
 	/**  e.g. `v1.33.2` or `v1.30.4-eks-a737599` (ASCII graphic, ≤ 64 chars). */
 	gitVersion: string,
 };
+
+/**  Endpoints of one Service. */
+export type ServiceEndpoints = ServiceEndpoints_Serialize | ServiceEndpoints_Deserialize;
+
+/**  Endpoints of one Service. */
+export type ServiceEndpoints_Deserialize = { type: "listed"; endpoints: EndpointRow_Deserialize[]; truncated: boolean } | 
+/**  The EndpointSlice LIST was refused (401/403). */
+{ type: "forbidden" };
+
+/**  Endpoints of one Service. */
+export type ServiceEndpoints_Serialize = { type: "listed"; endpoints: EndpointRow_Serialize[]; truncated: boolean } | 
+/**  The EndpointSlice LIST was refused (401/403). */
+{ type: "forbidden" };
 
 /**
  *  Argument of `service_port_forward_start` (CS-25). Untrusted: names + two
