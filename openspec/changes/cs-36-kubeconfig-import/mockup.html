@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en" data-theme="k8x-dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS-36 mockup — Kubeconfig sources (fake data)</title>
+<style>
+/* Tokens copied from ui/src/index.css (@theme dark, :root[data-theme="k8x-light"]). */
+:root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;--text-xs:.7225rem;--text-sm:.8125rem;--text-base:.9141rem;color-scheme:dark}
+:root[data-theme="k8x-light"]{--bg:#fff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;--fg:#1f2328;--muted:#4f5862;--faint:#5a636d;--accent:#0a58c2;--ok:#17702f;--warn:#7d5200;--err:#b4232b;--info:#0a5bb8;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:var(--text-sm)/1.45 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.mono,code{font-family:"Cascadia Code","JetBrains Mono",Consolas,"SF Mono",Menlo,monospace}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.bar .sp{flex:1}
+.tab{background:none;border:1px solid var(--border);border-radius:4px;padding:3px 10px;cursor:pointer;color:var(--muted)}
+.tab:hover{color:var(--fg)}.tab[aria-pressed=true]{border-color:var(--accent);color:var(--fg)}
+.note{color:var(--faint);font-size:var(--text-xs)}
+.app{display:flex;flex-direction:column;min-height:calc(100vh - 44px)}
+.titlebar{display:flex;align-items:center;gap:10px;padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--border)}
+.titlebar select{background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:3px 8px;font-size:var(--text-xs);max-width:20rem}
+.content{flex:1;display:grid;place-items:start center;padding:12vh 12px 24px}
+.dlg{width:100%;max-width:36rem;max-height:70vh;overflow:auto;background:var(--panel);border:1px solid var(--border2);border-radius:4px;box-shadow:0 10px 30px #0006}
+.dlg>header{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border)}
+.dlg h2{margin:0;font-size:var(--text-sm)}
+.dlg section{padding:12px 16px}
+h3{margin:0 0 4px;font-size:var(--text-sm)}
+p.help{margin:0 0 10px;color:var(--muted);font-size:var(--text-xs);max-width:80ch}
+.form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.form input[type=text]{flex:1 1 14rem;min-width:0;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:5px 8px}
+.form input[type=text]:hover{border-color:var(--border2)}
+.form label{display:inline-flex;gap:4px;align-items:center;color:var(--muted);cursor:pointer}
+.btn{background:none;border:1px solid var(--border2);border-radius:4px;padding:4px 10px;cursor:pointer}
+.btn:hover{color:var(--fg);background:var(--panel2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.rm:hover{color:var(--err)}
+.err{display:flex;gap:6px;color:var(--err);font-size:var(--text-xs);margin:6px 0 0;min-height:1.2em}
+ul.src{list-style:none;margin:8px 0 0;padding:0;border:1px solid var(--border);border-radius:4px}
+ul.src>li{padding:8px 10px;background:var(--bg2);border-top:1px solid var(--border)}
+ul.src>li:first-child{border-top:0}
+.row{display:flex;gap:8px;align-items:baseline;min-width:0}
+.row .name{font-weight:600}
+.row .kind{color:var(--faint);font-size:var(--text-xs)}
+.row .st{flex:1;min-width:0;display:flex;gap:5px;align-items:center;font-size:var(--text-xs)}
+.path{display:block;margin-top:2px;color:var(--faint);font-size:var(--text-xs);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--err)}
+.sub{margin:4px 0 0 18px;font-size:var(--text-xs);color:var(--warn)}
+svg{width:12px;height:12px;flex:none}
+.banner{display:flex;gap:6px;margin-top:10px;font-size:var(--text-xs);color:var(--warn)}
+.chip{margin-left:8px;border:1px solid var(--warn);color:var(--warn);border-radius:10px;padding:0 7px;font-size:var(--text-xs)}
+.empty{max-width:34rem;text-align:left}
+.empty h2{font-size:var(--text-base);margin:0 0 6px}
+.empty p{max-width:80ch;color:var(--muted);margin:0 0 12px}
+.sr{position:absolute;left:-9999px}
+@media (prefers-reduced-motion:no-preference){ul.src>li{animation:in .15s ease-out}@keyframes in{from{opacity:0}to{opacity:1}}}
+</style>
+</head>
+<body>
+<div class="bar" role="toolbar" aria-label="Mockup controls (not part of the app)">
+  <strong>CS-36 mockup</strong>
+  <span class="note">fake data only — example.com, 10.0.x.x, /home/you</span>
+  <span class="sp"></span>
+  <button class="tab" data-view="settings" aria-pressed="true">Settings</button>
+  <button class="tab" data-view="picker" aria-pressed="false">Picker</button>
+  <button class="tab" data-view="first" aria-pressed="false">First run</button>
+  <button class="tab" id="theme" aria-pressed="false">Light theme</button>
+  <button class="tab" id="gone" aria-pressed="false">Simulate deleted file</button>
+</div>
+<div class="app">
+  <div class="titlebar"><span class="mono">k8x</span>
+    <select id="picker" aria-label="Kubernetes context"></select>
+    <span class="note" id="pickernote" hidden>Some contexts are unavailable. Open Settings &gt; Kubeconfig sources.</span>
+  </div>
+  <div class="content">
+    <div id="v-settings" class="dlg" role="dialog" aria-modal="true" aria-label="Settings">
+      <header><h2>Settings</h2><button class="btn" aria-label="Close settings">Close</button></header>
+      <section aria-labelledby="ksh">
+        <h3 id="ksh">Kubeconfig sources <span class="chip" id="attn" hidden>1 needs attention</span></h3>
+        <p class="help">Contexts from KUBECONFIG and ~/.kube/config are always listed. Add more files or folders; k8x only reads them and never changes them.</p>
+        <form class="form" id="add" autocomplete="off">
+          <input type="text" id="path" aria-label="Path of a kubeconfig file or folder" placeholder="/home/you/kube/prod.yaml" aria-describedby="perr">
+          <label><input type="radio" name="kind" value="file" checked> File</label>
+          <label><input type="radio" name="kind" value="folder"> Folder</label>
+          <button class="btn primary" id="addbtn" disabled>Add</button>
+        </form>
+        <div class="err" id="perr" role="alert"></div>
+        <p class="note"><button class="btn" id="pastebtn" disabled title="Paste import arrives in the next update">Paste a kubeconfig instead</button> Paste import arrives in the next update.</p>
+        <ul class="src" id="list" aria-label="Sources"></ul>
+        <div class="banner" id="shadow" role="status"></div>
+        <p class="note" style="margin-top:10px"><button class="btn" id="reload">Reload</button> Reads the files again. Also happens when this window regains focus.</p>
+        <div class="sr" id="live" role="status" aria-live="polite"></div>
+      </section>
+    </div>
+    <div id="v-first" class="empty" hidden>
+      <h2>No clusters yet</h2>
+      <p>Add a kubeconfig file or folder. k8x reads it and never changes it.</p>
+      <button class="btn primary" id="firstadd">Add kubeconfig</button>
+      <p class="note" style="margin-top:10px">Or set KUBECONFIG and restart k8x.</p>
+    </div>
+    <div id="v-picker" hidden class="empty">
+      <h2>Context picker</h2>
+      <p>Open the titlebar list above. Contexts of an added file show its name; unavailable ones are disabled.</p>
+    </div>
+  </div>
+</div>
+<script>
+const I={ok:'<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5l3 3 5-6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+warn:'<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l5.5 10h-11z M6 5v3 M6 9.4v.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
+bad:'<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7 M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.6"/></svg>'};
+const COPY={missing:"Not found. Restore it or remove this source.",invalid:"Not a valid kubeconfig. Fix the YAML, then reload."};
+let deleted=false;
+const sources=[
+ {kind:"file",path:"/home/you/kube/prod.yaml",ctx:["prod","prod-eu"]},
+ {kind:"folder",path:"/home/you/kube/clusters",ctx:["dev-a","dev-b","dev-c","dev-d","dev-e"],skipped:["old.yaml"]},
+ {kind:"file",path:"/home/you/Downloads/teammate.yaml",ctx:["team-sandbox"]}];
+const base=["config","staging"];
+const base_name=p=>p.split(/[\\/]/).filter(Boolean).pop();
+function missing(s){return s.path.endsWith("teammate.yaml")&&deleted}
+function render(){
+ const ul=document.getElementById("list");ul.innerHTML="";let attn=0;
+ sources.forEach((s,i)=>{const li=document.createElement("li");const n=base_name(s.path);
+  let st;
+  if(missing(s)){st=`<span class="st bad">${I.bad}<span>${COPY.missing}</span></span>`;attn++}
+  else if(s.skipped){st=`<span class="st warn">${I.warn}<span>${s.ctx.length} contexts · ${s.skipped.length} file skipped</span></span>`;attn++}
+  else st=`<span class="st ok">${I.ok}<span>${s.ctx.length} contexts</span></span>`;
+  li.innerHTML=`<div class="row"><span class="name mono">${n}</span><span class="kind">${s.kind==="file"?"File":"Folder"}</span>${st}<button class="btn rm" aria-label="Remove ${n}">Remove</button></div><span class="path mono" title="${s.path}">${s.path}${s.kind==="folder"?"  ·  first 100 files read":""}</span>${s.skipped&&!missing(s)?`<div class="sub">${I.warn} <span class="mono">${s.skipped[0]}</span> — ${COPY.invalid}</div>`:""}`;
+  li.querySelector(".rm").onclick=()=>{sources.splice(i,1);live(`Removed ${n}. The file was not changed.`);render()};
+  ul.appendChild(li)});
+ document.getElementById("attn").hidden=attn===0;document.getElementById("attn").textContent=`${attn} needs attention`;
+ document.getElementById("shadow").innerHTML=`${I.warn}<span>1 context is hidden because an earlier source defines the same name.<br><span class="mono">prod</span> in <span class="mono">prod.yaml</span> is hidden by <span class="mono">config</span></span>`;
+ const sel=document.getElementById("picker");sel.innerHTML="";
+ base.forEach((c,i)=>sel.add(new Option(c+(i===0?" (current)":""),c)));
+ sources.forEach(s=>s.ctx.forEach(c=>{const o=new Option(`${c} — ${base_name(s.path)}${missing(s)?" (unavailable)":""}`,c);o.disabled=missing(s);o.title=o.text;sel.add(o)}));
+ document.getElementById("pickernote").hidden=!sources.some(missing);
+}
+function live(t){document.getElementById("live").textContent=t}
+function check(t){t=t.trim().replace(/^"(.*)"$/,"$1");
+ if(!t)return["","Enter the full path of a kubeconfig file or folder."];
+ if(/^(\\\\|\/\/)/.test(t))return[t,"Network paths (\\\\server\\share) are not supported. Copy the file to a local folder first."];
+ if(!/^([a-zA-Z]:[\\/]|\/)/.test(t))return[t,"Use a full path that starts at the drive or root, for example C:\\Users\\you\\kube or /home/you/kube."];
+ if(/(^|[\\/])\.\.([\\/]|$)/.test(t))return[t,"A path cannot contain .. segments."];
+ return[t,null]}
+const path=document.getElementById("path"),addbtn=document.getElementById("addbtn"),perr=document.getElementById("perr");
+path.oninput=()=>{const[,r]=check(path.value);perr.innerHTML=path.value&&r?`${I.bad}<span>${r}</span>`:"";addbtn.disabled=!!r;addbtn.title=r||""};
+document.getElementById("add").onsubmit=e=>{e.preventDefault();const[p,r]=check(path.value);if(r)return;
+ if(sources.some(s=>s.path===p)){perr.innerHTML=`${I.bad}<span>Already added.</span>`;return}
+ const kind=document.querySelector("input[name=kind]:checked").value;
+ sources.push({kind,path:p,ctx:["added-"+(sources.length+1)]});path.value="";addbtn.disabled=true;perr.textContent="";
+ live(`Added ${base_name(p)}. 1 context.`);render();path.focus()};
+document.getElementById("reload").onclick=()=>{live(`Reloaded. ${sources.length} sources.`);render()};
+document.getElementById("gone").onclick=e=>{deleted=!deleted;e.target.setAttribute("aria-pressed",deleted);render()};
+document.getElementById("theme").onclick=e=>{const l=document.documentElement.dataset.theme==="k8x-dark";document.documentElement.dataset.theme=l?"k8x-light":"k8x-dark";e.target.setAttribute("aria-pressed",l);e.target.textContent=l?"Dark theme":"Light theme"};
+function view(v){["settings","first","picker"].forEach(x=>document.getElementById("v-"+x).hidden=x!==v);
+ document.querySelectorAll("[data-view]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view===v))}
+document.querySelectorAll("[data-view]").forEach(b=>b.onclick=()=>view(b.dataset.view));
+document.getElementById("firstadd").onclick=()=>{view("settings");path.focus()};
+render();
+</script>
+</body>
+</html>
