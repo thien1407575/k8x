@@ -345,8 +345,14 @@ fn app_guard_is_sync_and_typed() {
     }
 
     let ipc = no_ws(&read_code(&app_src().join("ipc_error.rs")));
-    assert!(
-        ipc.contains("SafeCluster{context_name:String,reason:SafeClusterReason"),
-        "ipc_error.rs: `IpcError::SafeCluster {{ context_name: String, reason: SafeClusterReason }}` variant"
-    );
+    // Loose substring checks: the variant may carry serde attributes on its
+    // fields (e.g. `#[serde(rename = "contextName")]`, since the enum only has
+    // `rename_all = "camelCase"`, which renames variants, not fields) and the
+    // reason type may be path-qualified.
+    for needle in ["SafeCluster{", "context_name:String", "SafeClusterReason"] {
+        assert!(
+            ipc.contains(needle),
+            "ipc_error.rs: `IpcError::SafeCluster {{ context_name: String, reason: SafeClusterReason }}` variant (missing `{needle}`)"
+        );
+    }
 }
