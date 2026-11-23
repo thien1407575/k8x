@@ -77,6 +77,7 @@ import InspectorHistory from "./InspectorHistory";
 import { cpuLimitMillis } from "../../lib/metrics/history";
 import InspectorPodSpec, { type LoadPodSpec } from "./InspectorPodSpec";
 import InspectorPodConfig from "./InspectorPodConfig";
+import InspectorEnvironment, { type LoadPodEnvironment } from "./InspectorEnvironment";
 import type { LoadPodConfigRefs, RevealSecret, ShowResource } from "../../lib/configData/types";
 import TopologyPanel from "../topology/TopologyPanel";
 import type { TopologyApi } from "../../lib/topology/useTopology";
@@ -150,6 +151,8 @@ type InspectorViewProps = {
   actions?: ReactNode;
   /** CS-24 24-2: "Config & env" loader; absent => `resourcePodConfigRefs` from `lib/api`. */
   loadPodConfigRefs?: LoadPodConfigRefs;
+  /** CS-34-4b: resolved Environment loader (`resourcePodEnvironment`); absent => the CS-24 "Config & env" body. */
+  loadPodEnvironment?: LoadPodEnvironment;
   /** CS-24 24-2: reveal fn; absent => `secretReveal` from `lib/api`. */
   revealSecret?: RevealSecret;
   /** CS-24 24-2: "Open in inspector" => registry `view.showResource`. */
@@ -265,6 +268,7 @@ export default function InspectorView({
   onShell,
   actions,
   loadPodConfigRefs = resourcePodConfigRefs,
+  loadPodEnvironment,
   revealSecret = secretReveal,
   onShowResource,
   topology,
@@ -635,6 +639,16 @@ export default function InspectorView({
         >
           {deleted ? (
             <p className="text-muted">Not available — the pod was deleted.</p>
+          ) : loadPodEnvironment !== undefined ? (
+            <InspectorEnvironment
+              clusterId={clusterId}
+              namespace={namespace}
+              pod={pod}
+              loadEnvironment={loadPodEnvironment}
+              revealSecret={revealSecret}
+              onShowResource={onShowResource}
+              refreshToken={loadTick}
+            />
           ) : (
             <InspectorPodConfig
               clusterId={clusterId}

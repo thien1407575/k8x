@@ -138,6 +138,7 @@ import {
   type WatchBatch,
   type WatchPodsArgs,
   type WatchSubscription,
+  resourcePodEnvironment,
 } from "./lib/api";
 import { cheatSheet } from "./lib/commands/cheatsheet";
 import { breadcrumbOf } from "./lib/commands/breadcrumb";
@@ -5138,6 +5139,7 @@ export default function App() {
           key={activity.id}
           activity={activity}
           loadDescribe={describePod}
+          loadPodEnvironment={resourcePodEnvironment}
           focusToken={focusToken}
           onShell={onShell}
           actions={inspectorActions}
