@@ -32,7 +32,11 @@ fn config_changed_carries_touched_keys_and_the_full_snapshot() {
                     "workbenchSideBarPinned": true,
                     "workbenchPanelPinned": true,
                     "workbenchAuxBarPinned": true,
-                    "terminalWindowsShell": "powershell"
+                    "terminalWindowsShell": "powershell",
+                    "tableSortCycle": "threeState",
+                    "tableConfirmTypeThreshold": 10,
+                    "tableHiddenRowsOnFilter": "unselect",
+                    "tableRowMenuHover": "hover"
                 },
                 "modified": [],
                 "warnings": [],
