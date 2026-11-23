@@ -11,7 +11,9 @@
 //! - no domain logic here — delegate to domain crates;
 //! - no secret ever crosses IPC unredacted.
 
+pub mod audit_sink;
 pub mod commands;
+pub mod config_data;
 pub mod connect;
 pub mod discovery;
 pub mod helm;
@@ -28,6 +30,7 @@ pub mod object_view;
 pub mod pod_exec;
 pub mod port_forward;
 pub mod schema;
+pub mod secret_reveal;
 pub mod settings;
 pub mod state;
 pub mod terminal;
@@ -115,6 +118,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             manifest::resource_manifest_apply,
             object_view::resource_object_view,
             object_view::resource_object_events,
+            config_data::resource_configmap_data,
+            config_data::resource_secret_keys,
+            config_data::resource_pod_config_refs,
+            secret_reveal::secret_reveal,
             schema::resource_schema,
             mutation::resource_mutation_access,
             mutation::resource_mutation_prepare,

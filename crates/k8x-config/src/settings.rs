@@ -1281,3 +1281,166 @@ fn open_new(path: &Path) -> std::io::Result<File> {
     }
     o.open(path)
 }
+
+// ---------------------------------------------------------------------------
+// CS-24 R-24-0-i: owner-only append-only files (durable audit sink). Additive
+// only — reuses the private trust helpers above; nothing above changes.
+// ---------------------------------------------------------------------------
+
+/// Name of the per-user audit directory.
+pub const AUDIT_DIR_NAME: &str = "audit";
+
+/// Per-user audit directory: Windows `%LOCALAPPDATA%\k8x\audit` (sibling of
+/// the `config` directory); elsewhere `<settings_dir>/audit` (the settings
+/// directory already is the `k8x` directory there). Inherits every check of
+/// [`settings_dir`] (local drive only on Windows, no credential directory).
+///
+/// # Errors
+/// [`ConfigError::NotWritable`] when no suitable directory exists.
+pub fn audit_dir(env: &SettingsDirEnv) -> Result<PathBuf, ConfigError> {
+    let settings = settings_dir(env)?;
+    let base = if cfg!(windows) {
+        settings
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| ConfigError::NotWritable {
+                message: "no per-user audit directory available".to_owned(),
+            })?
+    } else {
+        settings
+    };
+    Ok(base.join(AUDIT_DIR_NAME))
+}
+
+/// Create `path` (recursively; 0700 on Unix for every directory created) and
+/// require the result to be a real directory: not a symlink / reparse point
+/// and (Unix) not writable by others.
+///
+/// # Errors
+/// [`ConfigError::Io`] when it cannot be created or inspected;
+/// [`ConfigError::NotWritable`] when it is untrusted.
+pub fn ensure_owner_only_dir(path: &Path) -> Result<(), ConfigError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            make_dir(path).map_err(|_| io_err(path, "create directory"))?;
+        }
+        Err(_) => return Err(io_err(path, "inspect directory")),
+    }
+    match fs::symlink_metadata(path) {
+        Ok(md) if md.is_dir() && !is_link_like(&md) && !other_writable(&md) => Ok(()),
+        Ok(_) => Err(untrusted_append_target()),
+        Err(_) => Err(io_err(path, "inspect directory")),
+    }
+}
+
+/// Append handle on `path` (created 0600 on Unix; Windows: inherited ACL and
+/// a final reparse point is opened, not followed). An existing path must be
+/// a regular file that is not link-like and (Unix) not writable by others;
+/// the opened handle is re-checked the same way and must still be the file
+/// at `path` (Unix: same device + inode). Residual (as for the settings
+/// file): on Unix a link planted between the check and the open is only
+/// detected after the open (no `O_NOFOLLOW` without libc constants); the
+/// directory is owner-only, so only the user can plant one.
+///
+/// # Errors
+/// [`ConfigError::Io`] when it cannot be opened or inspected;
+/// [`ConfigError::NotWritable`] when it is untrusted.
+pub fn open_owner_only_append(path: &Path) -> Result<File, ConfigError> {
+    match fs::symlink_metadata(path) {
+        Ok(md) if md.is_file() && !is_link_like(&md) && !other_writable(&md) => {}
+        Ok(_) => return Err(untrusted_append_target()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(io_err(path, "inspect file")),
+    }
+    let file = open_append(path).map_err(|_| io_err(path, "open for append"))?;
+    let handle_md = file.metadata().map_err(|_| io_err(path, "inspect file"))?;
+    let path_md = fs::symlink_metadata(path).map_err(|_| io_err(path, "inspect file"))?;
+    let trusted = |md: &Metadata| md.is_file() && !is_link_like(md) && !other_writable(md);
+    if trusted(&handle_md) && trusted(&path_md) && same_file(&path_md, &handle_md) {
+        Ok(file)
+    } else {
+        Err(untrusted_append_target())
+    }
+}
+
+/// Append `line` + `\n` to `<dir>/<file_name>` in one write, then sync.
+/// `dir` is made owner-only ([`ensure_owner_only_dir`]); the file is opened
+/// with [`open_owner_only_append`]. When a non-empty file would grow past
+/// `max_bytes`, it is first renamed to `<file_name>.1` (replacing an older
+/// `.1`) and a fresh file is started. `line` must not contain a line break.
+/// `file_name` must be one plain path component (no separator, `.`, `..`,
+/// root or prefix) so the file and its `.1` stay inside `dir` (L-8).
+///
+/// # Errors
+/// [`ConfigError::Unsupported`] for a `file_name` that is not one plain
+/// component or a line containing `\n`/`\r` (both checked before any file
+/// system access); the errors of the two helpers; [`ConfigError::Io`] for
+/// rotate / write / sync.
+pub fn append_line_rotating(
+    dir: &Path,
+    file_name: &str,
+    line: &str,
+    max_bytes: u64,
+) -> Result<(), ConfigError> {
+    if !is_single_file_name(file_name) {
+        return Err(ConfigError::Unsupported {
+            message: "an append-only file name must be a single plain path component".to_owned(),
+        });
+    }
+    if line.contains(['\n', '\r']) {
+        return Err(ConfigError::Unsupported {
+            message: "an append-only record must be a single line".to_owned(),
+        });
+    }
+    ensure_owner_only_dir(dir)?;
+    let path = dir.join(file_name);
+    let mut file = open_owner_only_append(&path)?;
+    let current = file.metadata().map_err(|_| io_err(&path, "inspect file"))?.len();
+    let mut buf = Vec::with_capacity(line.len() + 1);
+    buf.extend_from_slice(line.as_bytes());
+    buf.push(b'\n');
+    let incoming = u64::try_from(buf.len()).unwrap_or(u64::MAX);
+    if current > 0 && current.saturating_add(incoming) > max_bytes {
+        drop(file);
+        let rotated = dir.join(format!("{file_name}.1"));
+        fs::rename(&path, &rotated).map_err(|_| io_err(&path, "rotate"))?;
+        file = open_owner_only_append(&path)?;
+    }
+    file.write_all(&buf).map_err(|_| io_err(&path, "append"))?;
+    file.sync_data().map_err(|_| io_err(&path, "sync"))
+}
+
+/// Exactly one `Component::Normal` equal to the whole input (so a trailing
+/// separator, `a/b`, `..`, `.`, a root or a drive prefix are all refused).
+fn is_single_file_name(file_name: &str) -> bool {
+    let mut parts = Path::new(file_name).components();
+    matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(n)), None) if n == std::ffi::OsStr::new(file_name)
+    )
+}
+
+fn untrusted_append_target() -> ConfigError {
+    ConfigError::NotWritable {
+        message: "append target is a link, not a regular file/directory, or writable by others".to_owned(),
+    }
+}
+
+/// Append (create if missing) handle, 0600 at creation on Unix; on Windows a
+/// final reparse point is opened rather than followed.
+fn open_append(path: &Path) -> std::io::Result<File> {
+    let mut o = OpenOptions::new();
+    o.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        o.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    o.open(path)
+}

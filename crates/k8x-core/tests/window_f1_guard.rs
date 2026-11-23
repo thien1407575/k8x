@@ -25,7 +25,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Cluster-scoped commands: MUST contain `resolve_cluster(` (31 names).
+/// Cluster-scoped commands: MUST contain `resolve_cluster(` (46 names).
 const RESOLVED: &[&str] = &[
     "resource_list_pods",
     "resource_watch_pods",
@@ -46,6 +46,10 @@ const RESOLVED: &[&str] = &[
     "resource_mutation_execute",
     "resource_object_view",
     "resource_object_events",
+    "secret_reveal",
+    "resource_configmap_data",
+    "resource_secret_keys",
+    "resource_pod_config_refs",
     "logs_start",
     "pod_exec_open",
     "port_forward_start",

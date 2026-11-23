@@ -37,6 +37,8 @@ pub fn json_reply(status: &'static str, body: &Value) -> Reply {
     }
 }
 
+// Shared helper: not every test binary that includes `mod support;` uses it.
+#[allow(dead_code)]
 pub fn raw_reply(status: &'static str, body: Vec<u8>) -> Reply {
     Reply::Respond {
         status,
@@ -218,6 +220,8 @@ pub fn conn_for(port: u16) -> ClusterConnection {
     ClusterConnection::from_client(client, "table-test")
 }
 
+// Shared helper: not every test binary that includes `mod support;` uses it.
+#[allow(dead_code)]
 pub fn e2e() -> bool {
     std::env::var("K8X_E2E").is_ok()
 }
