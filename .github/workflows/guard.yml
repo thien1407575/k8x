@@ -1,6 +1,8 @@
 # Guard: zone-guard + test-integrity (DEV-WORKFLOW §2, §6.3).
 # Tách riêng để chạy lại khi gắn/bỏ label "integrity-ack" mà không chạy lại build Rust/UI.
 # Dữ liệu PR chỉ đi qua env: (chống script injection).
+# CS-H2-2: the script code and zones.toml come from the BASE commit (base-ref/), never the PR head;
+# cwd stays the PR tree, which the scripts diff against origin/<base_ref>.
 name: guard
 
 on:
@@ -18,17 +20,25 @@ jobs:
   guard:
     runs-on: ubuntu-latest
     steps:
+      # PR merge commit: the code under review (data for the scripts, never executed).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      # Trusted: the immutable base commit; only its scripts and zones.toml are used.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base-ref
           persist-credentials: false
       - name: zone-guard
         env:
           BASE_REF: origin/${{ github.base_ref }}
           HEAD_BRANCH: ${{ github.head_ref }}
-        run: bash scripts/ci/zone-guard.sh "$BASE_REF" "$HEAD_BRANCH"
+          ZONES_FILE: base-ref/zones.toml
+        run: bash base-ref/scripts/ci/zone-guard.sh "$BASE_REF" "$HEAD_BRANCH"
       - name: test-integrity
         env:
           BASE_REF: origin/${{ github.base_ref }}
           INTEGRITY_ACK: ${{ contains(github.event.pull_request.labels.*.name, 'integrity-ack') }}
-        run: bash scripts/ci/test-integrity.sh "$BASE_REF"
+        run: bash base-ref/scripts/ci/test-integrity.sh "$BASE_REF"

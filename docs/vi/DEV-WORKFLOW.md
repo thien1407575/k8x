@@ -17,6 +17,7 @@
 5. **Một nguồn chỉ dẫn chung:** `AGENTS.md` (OpenCode đọc) — `CLAUDE.md` import lại `AGENTS.md` để hai tool không lệch nhau.
 6. **Evidence-first:** mọi PR feature/design phải kèm **ảnh hoặc video** theo policy trong [`PRINCIPLES.md`](./PRINCIPLES.md) §C; job `evidence-check` (⏳ dự kiến P0 tuần 2, chưa có) sẽ chặn merge nếu thiếu — trước đó reviewer kiểm tay; Storybook/Playwright tự động chụp ảnh component bị sửa (§6.2).
 7. **Stack & cấu hình đã có trong repo:** OpenSpec → OpenCode (OpenRouter) → CI guard (`scripts/ci/`) → PR-Agent + Claude review. Xem §1.4 và bản đồ file §5.1.
+8. **Hai gate mỗi CS, nhiều lane song song (DECISIONS #46, §3.4):** G1 duyệt spec + thiết kế một lần, G2 review code một lần trên cả CS; review không chặn slice kế; tối đa một vòng sửa; nhiều CS chạy song song theo lane Rust/UI rồi vào merge train.
 
 ---
 
@@ -87,28 +88,27 @@ Skill cộng đồng cho Tauri/Rust (vd `dchuk/claude-code-tauri-skills`) **chư
 
 ```mermaid
 flowchart LR
-  A[Claude Opus<br/>viết spec + test fail<br/>OpenSpec change<br/>openspec/changes/id] --> DG[OpenCode designer<br/>feature.md + ui-ux.md]
-  DG --> DR{Claude review<br/>design-review.md}
-  DR -- CHANGES REQUIRED --> DG
-  DR -- APPROVED --> B{Zone?}
-  B -- A --> C[Claude Opus / người<br/>implement]
-  B -- B/C --> D[OpenCode + model rẻ<br/>worktree ai/oc/NNN]
-  D --> E[Local gate<br/>just check]
+  A[Planner Sonnet<br/>spec + feature.md + ui-ux.md<br/>+ test fail + câu hỏi mở] --> G1{G1 gate spec<br/>Opus duyệt 1 commit<br/>+ security review thiết kế<br/>nếu Zone A/B}
+  G1 -- sửa --> A
+  G1 -- APPROVED --> B{Zone?}
+  B -- A: change riêng, làm trước --> C[Claude Opus viết<br/>Fable duyệt]
+  B -- B/C --> D[OpenCode + model rẻ<br/>lane Rust hoặc lane UI<br/>2–3 slice / CS]
+  D --> E[Verifier từng slice<br/>just check hoặc just ui-check<br/>+ just guard]
   E -- fail x2 --> F[Escalate: Claude Sonnet]
-  E -- pass --> G[PR + AI disclosure]
-  C --> G
-  F --> G
-  G --> H[CI gates §6]
-  H -- fail --> D
-  H -- pass --> I[Claude review<br/>+ security-reviewer nếu A/B]
-  I --> J[Người duyệt<br/>CODEOWNERS]
-  J --> K[Squash merge]
+  E -- pass, làm tiếp slice sau --> D
+  E -- hết slice --> G2{G2 review cả CS<br/>+ security-reviewer nếu A/B<br/>tối đa 1 vòng sửa}
+  C --> G2
+  F --> G2
+  G2 -- BLOCKER/HIGH --> D
+  G2 -- pass --> T[Merge train<br/>2–3 CS → integration<br/>just check + e2e Kiri]
+  T --> H[PR + CI gates §6<br/>+ PR-Agent / Claude review]
+  H --> K[Maintainer merge]
 ```
 
 ### 3.0 Gate thiết kế — chưa duyệt design thì không code (DECISIONS #28)
 
 - **Mọi change còn phải code** (CS-04 vòng sửa, CS-05 trở đi) phải có `feature.md` — hành vi đánh số B1..Bn map tới test, luồng, trạng thái, lỗi, out of scope — và `ui-ux.md` nếu chạm `ui/` — vị trí trong shell, mockup ASCII, component, đủ trạng thái loading/empty/error/disconnected, bàn phím/a11y. Template: `docs/agent/templates/feature.md`, `docs/agent/templates/ui-ux.md`.
-- **Người viết:** OpenCode (model rẻ) ở chế độ designer — chỉ sửa doc, không chạy cargo. **Người duyệt:** Claude, ghi `design-review.md` với `VERDICT: APPROVED | CHANGES REQUIRED` + `Reviewed-Commit: <sha>` (SHA commit cuối chạm feature.md/ui-ux.md; sửa doc sau đó → duyệt lại).
+- **Người viết (từ DECISIONS #46):** planner (Sonnet) viết `feature.md`/`ui-ux.md` **cùng lượt** với proposal/design/tasks và test đỏ — không còn stage designer riêng. **Người duyệt:** Claude Opus ở gate G1 (§3.4), ghi `design-review.md` với `VERDICT: APPROVED | CHANGES REQUIRED` + `Reviewed-Commit: <sha>` (SHA commit cuối chạm `feature.md`/`ui-ux.md`/`design.md`/`specs/`; `tasks.md` không tính vì được tick trong lúc build, test chấp nhận đã có test-integrity bảo vệ). Chỉ Claude Opus ghi `design-review.md` — planner, implementer và mọi agent `ai/oc/*` không được tạo/sửa. Sửa doc sau G1 → approval mất hiệu lực cho tới khi Opus duyệt phần diff và cập nhật `Reviewed-Commit` (Zone A/B: gồm cả `security-reviewer`); không review lại từ đầu.
 - Doc mâu thuẫn acceptance test / interface đã frozen → **lỗi spec, chặn** (lập lại change); không duyệt, không để implementer tự "sửa".
 - Script worker từ chối chạy khi chưa có `APPROVED` khớp SHA — hiện là script cục bộ ngoài repo của maintainer. ⏳ Cưỡng chế trong repo: đưa `openspec/changes/*/design-review.md` vào Zone A (`zones.toml`) + check SHA trong `scripts/ci` — change Zone A riêng (follow-up security review 2026-11-12). Tới lúc đó agent `ai/oc/*` KHÔNG được tạo/sửa `design-review.md`.
 - Doc nền cho mọi change UI: `docs/vi/design/ui-shell.md`, `docs/vi/design/ipc-contract.md` (viết + duyệt trước CS-05).
@@ -175,6 +175,33 @@ pub async fn stream_logs(client: &Client, req: LogRequest) -> Result<LogStream, 
 - Model rẻ fail CI **2 lần** cho cùng task → chuyển Claude Sonnet; fail tiếp → Claude Opus xem lại spec (thường spec sai/thiếu).
 - Mỗi phiên agent có giới hạn: thời gian (ví dụ 30 phút), số lần chạy test, chi phí (theo dõi ở §8).
 - Agent **không** được: sửa test chấp nhận để cho pass, thêm `#[ignore]`, hạ lint (`#[allow(...)]`) mà không giải thích trong PR — CI job `test-integrity` (§6.3) phát hiện.
+
+### 3.4 Hai gate mỗi CS + lane song song (DECISIONS #46)
+
+Mục tiêu: bỏ các vòng review chặn lặp lại theo từng slice và cho nhiều CS chạy cùng lúc.
+
+**Hai gate mỗi CS**
+
+| Gate | Ai | Nội dung | Chặn? |
+|---|---|---|---|
+| **G1 — spec** | Planner (Sonnet) viết; Opus duyệt | Một lượt: proposal, design (interface frozen), tasks, spec delta, `feature.md`, `ui-ux.md`, test đỏ, câu hỏi mở kèm đáp án đề xuất. Opus trả lời câu hỏi + sửa doc trong **một commit**; Zone A/B: `security-reviewer` duyệt **thiết kế** (threat model + interface) tại commit đó; sau đó Opus mới ghi `design-review.md` ở commit kế (`Reviewed-Commit` = SHA commit sửa; Zone A/B thêm dòng `Security-Design-Review: APPROVED`). Zone A/B chưa có security duyệt thiết kế thì không được ghi `APPROVED` | Có — chưa APPROVED thì không code |
+| **Build** | Worker (OpenCode) + verifier | Chạy hết các slice B/C; verifier từng slice; Claude chỉ vào khi escalate | Không — slice sau không chờ review slice trước |
+| **G2 — review** | Opus (Zone A/B thêm `security-reviewer`; Zone C: Sonnet) | Một lần trên diff của cả CS; với Zone A/B `security-reviewer` review code **đầy đủ theo checklist §4.2–4.3 và** kiểm khớp thiết kế đã duyệt ở G1 (G1 giảm việc làm lại, không thay cho review code) | Có — trước khi vào merge train |
+
+- **Review không chặn:** slice xong và verifier PASS thì worker làm tiếp slice kế; review (nếu chạy sớm) chạy song song, finding thành task sửa xếp vào hàng đợi. **Ngoại lệ chặn:** slice định nghĩa interface mà slice sau phụ thuộc (Zone B: review chặn gồm cả `security-reviewer`), và mọi thứ Zone A.
+- **Tối đa một vòng sửa:** BLOCKER/HIGH → sửa → chỉ review lại **diff sửa**. MED/LOW/NIT và residual đã chấp nhận ghi vào CS-H2 (kèm change id + `file:line`), không mở vòng mới. Danh sách residual đã chấp nhận phải nằm trong prompt của lần review đầu, mỗi mục ghi nguồn (dòng DECISIONS hoặc id review trước). **Giới hạn này chặn số vòng review, không chặn mức độ:** CS còn BLOCKER/HIGH mở (kể cả do diff sửa sinh ra hoặc để sót) thì **không vào merge train** — dừng, báo maintainer (lập lại kế hoạch hoặc tách). Chỉ maintainer được chấp nhận residual; `security-reviewer` vẫn được nêu lại residual nếu change làm đổi mức phơi nhiễm; tác giả và code reviewer không được hạ mức finding của `security-reviewer`.
+- **Pin hợp đồng, không pin cấu trúc:** test chấp nhận không pin số đếm hay danh sách đầy đủ (số lệnh trong registry, bảng keybinding). Dùng bất biến: id không trùng, đúng prefix, mục X **có**/**không có**. **Ngoại lệ:** khi chính danh sách đầy đủ là hợp đồng bảo mật (allow-list capability/permission Tauri, CSP, allow-list lệnh IPC, tập lệnh agent được phép/bị cấm, danh sách key redaction, mọi test thuộc Zone A — không chắc thì coi là hợp đồng bảo mật) thì vẫn pin chính xác; implementer không được tự sửa test đã đóng băng — đổi pin vẫn là việc của planner/Claude theo test-integrity. Nhờ vậy hai CS cùng thêm lệnh không phải re-pin. Test mới viết theo bất biến thì không phát sinh `integrity-ack`; **sửa/nới một pin đã có vẫn cần `integrity-ack`**, và nếu là hợp đồng bảo mật thì cần Opus + `security-reviewer` duyệt, không phải planner tự quyết.
+- **Zone A tách change riêng:** phần Zone A của một tính năng là change nhỏ riêng, làm trước (Opus viết, Fable duyệt — DECISIONS #41); các slice B/C phụ thuộc chỉ bắt đầu sau khi change Zone A đã được Fable duyệt.
+- **Slice:** khoảng 2–3 slice mỗi CS; slice là commit checkpoint để verifier chạy, không phải đơn vị review.
+
+**Lane song song**
+
+- Mỗi worker một worktree (một writer mỗi worktree). Các worktree **dùng chung một cargo target dir**; chỉ lệnh cargo xếp hàng qua lock của cargo, phần đọc/viết code chạy song song. `CARGO_BUILD_JOBS=2` giữ nguyên.
+- **Lane Rust:** tối đa 2 worker. **Lane UI:** 1 worker, verifier chạy `just ui-check` **và `just guard`** (không cargo), và đánh rớt slice nếu diff có đường dẫn ngoài `ui/` và thư mục `openspec/changes/<id>/` của change, hoặc chạm `ui/src/lib/bindings.ts`, `ui/package.json`, `ui/pnpm-lock.yaml` — slice đó thuộc lane Rust (cũng như slice đổi DTO Rust hoặc cần `just gen-types`). Change ở lane UI vẫn được `just check` ở merge train và CI trước khi merge phủ.
+- **Chỉ ghép CS không chạm cùng file nóng:** `ui/src/App.tsx`, command registry, `ui/src/lib/bindings.ts`, `docs/vi/TASKS.md`. Trùng thì chạy nối tiếp.
+- **Merge train:** gom 2–3 nhánh CS đã qua G2 vào nhánh integration, chạy **một lần** `just check` + e2e Kiri; đỏ thì bisect theo nhánh. Không chạy e2e khi một pipeline đang build.
+- **Đo:** mỗi pipeline ghi thời gian từng stage (worker, verifier, chờ Claude), thời gian chờ lock cargo và RAM trống. Pilot: CS-22 (Rust) ∥ 25-2 (UI), rồi thêm 24-1. Chờ lock nhỏ → mặc định; lớn → quay về 1 worker Rust. ⚠️ Chưa kiểm chứng: hai worktree chung target dir có làm cargo rebuild chéo nhau hay không.
+- Script vận hành (worker/verifier/pipeline/queue) là script cục bộ ngoài repo của maintainer; quy tắc trong repo là `docs/agent/01-workflow.md`.
 
 ---
 
@@ -458,6 +485,7 @@ Xem trực tiếp `.github/workflows/ci.yml`, `security.yml`, `ai-review.yml` (�
 - **Devcontainer** (`.devcontainer/`): hiện có Rust (toolchain theo `rust-toolchain.toml`), Node 22 + pnpm (corepack), Docker-in-Docker, `just`, `cargo-nextest`, `cargo-deny`, thư viện WebKitGTK. **⏳ chưa có:** `kind`, `gitleaks` (cài tay hoặc thêm vào devcontainer). Không mount thư mục credential của host.
 - **Cluster test:** `just kind-up` tạo cluster kind **trống**; kubeconfig tạm ở `./.tmp/kubeconfig` (gitignore). **⏳ P1:** fixture (namespace, Deployment, CRD mẫu, Secret giả có marker, user RBAC giới hạn) + test `secret-leak`.
 - **Worktree mỗi task** (`git worktree add ../k8x-NNN ai/oc/NNN-slug`) để nhiều agent chạy song song không đụng nhau.
+- **Lane song song (DECISIONS #46, §3.4):** các worktree dùng chung một cargo target dir (`CARGO_TARGET_DIR`), tối đa 2 worker Rust + 1 worker UI; `CARGO_BUILD_JOBS=2`.
 - **Log phiên agent:** tóm tắt phiên (tool, model, lệnh đã chạy, kết quả test) trong PR description — không chứa secret — để audit được.
 
 ---

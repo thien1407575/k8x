@@ -1,0 +1,319 @@
+EVD-cs-30-terminal-ui-4 — CS-30 slice 30-3 (lane ui): BLOCKED at Pass 3 (spec contradiction)
+Date: 2026-11-20 · Worktree: k8x-wt/cs-30 · Branch: ai/cc/cs-30-terminal-ui · Base/HEAD: 0ae3c6e
+Implementer: opencode/qwen4-max-preview
+
+STATUS: BLOCKED — no implementation committed. Pass 3 (CLI bar commands + bindings)
+cannot be implemented without editing frozen acceptance tests of OTHER changes,
+which is forbidden (docs/agent/00-rules.md Scope; 01-workflow.md G1 rule 3:
+"A doc that contradicts committed acceptance tests ... is a blocking spec issue
+(replan the change) — never approved, never 'fixed' by the implementer").
+Passes 1–2 (spike, chip + linkify) are NOT blocked by this finding; they were not
+started because the slice gate (`just ui-check`) cannot go green while the
+contradiction stands, and user instruction 7 says STOP on a spec contradiction.
+
+THE CONTRADICTION
+-----------------
+The 30-3 red tests (READ-ONLY, commit 0ae3c6e) REQUIRE:
+  - ui/src/lib/commands/registry.cliBar.test.ts:23-31 — two descriptors
+    `workbench.openCliBar` and `terminal.focusLastChip` in COMMANDS with
+    `agentAllowed: false`, `mutating: false`, empty closed args;
+  - registry.cliBar.test.ts:62-64 — one GLOBAL `:` binding for openCliBar in
+    DEFAULT_KEYBINDINGS;
+  - registry.cliBar.test.ts:85-90 — one GLOBAL `mod+shift+<letter>` (not `o`)
+    binding for focusLastChip in DEFAULT_KEYBINDINGS.
+
+But these frozen tests of other changes pin EXHAUSTIVE lists that exclude them
+(the 30-3 red pass did not evolve these pins — commit 0ae3c6e touches only 12
+files, none of them these tests):
+  1. ui/src/lib/commands/registry.test.ts:187-204 — "only switchContext and
+     toggleTerminal are closed to agents": exact 13-id list of every
+     `agentAllowed:false` command. SECURITY CONTRACT (01-workflow.md
+     "Acceptance-test pins": agent-allowed/forbidden command sets stay pinned
+     exactly; changing them needs Claude Opus + security-reviewer +
+     integrity-ack, never the planner alone, never the implementer).
+  2. ui/src/lib/commands/registry.goto.test.ts:34-49 — the same exact
+     agent-forbidden list (second copy).
+  3. ui/src/lib/commands/keybindings.test.ts:71-96 — "binds exactly the frozen
+     chords": exact 22-row table of DEFAULT_KEYBINDINGS.
+  4. ui/src/lib/commands/keybindings.test.ts:170-173 — "unbound chords resolve
+     to null": `resolveKeybinding(DEFAULT_KEYBINDINGS, ":", BASE)` MUST be null,
+     i.e. `:` must stay UNBOUND — directly contradicts requirement (2) above.
+
+Adding the commands/bindings ⇒ tests 1–4 fail. Not adding them ⇒ 10 of the 12
+registry.cliBar tests stay red. No implementer-legal path exists.
+
+EMPIRICAL PROOF (experiment, fully reverted afterwards)
+-------------------------------------------------------
+Baseline (stubs, before experiment): registry.test.ts + registry.goto.test.ts +
+keybindings.test.ts all GREEN; registry.cliBar.test.ts 10 red / 2 pass — matches
+the planner's red table in tasks.md.
+
+Experiment: added exactly what registry.cliBar.test.ts requires — the two
+descriptors (agentAllowed:false, EMPTY_ARGS, category Workbench, when ""),
+COMMAND_ID_PATTERN widened with `terminal` (Q19), and the two global bindings
+(`:` when "!inputFocus && !terminalFocus && !editorFocus"; `mod+shift+h` when
+"terminalFocus", Q18). Ids inserted BEFORE `workbench.openSettings` — the
+best-case placement that satisfies every ordering pin (registry.top.test.ts
+tail-3, registry.sidebar.test.ts second-to-last, registry.test.ts:210
+openSettings third-from-last). NOTE for the planner: tasks.md line 45 says
+"before workbench.toggleSideBar", but registry.test.ts:210 pins openSettings at
+COMMAND_IDS[length-3], so the insertion point must be before openSettings
+(inserting between openSettings and toggleSideBar fails that pin — observed in
+a first experiment run: 5 failures instead of 4).
+
+Result with the experiment applied (9 test files, 116 tests):
+  - registry.cliBar.test.ts: 12/12 GREEN (the new contract is satisfiable).
+  - cheatsheet / palette / registry.top / registry.sidebar / registry.terminal:
+    all GREEN (no other collateral).
+  - EXACTLY 4 frozen tests FAIL (verbatim vitest output below): the two
+    agent-forbidden exhaustive lists, the exhaustive chord table, and the
+    "`:` is unbound" pin.
+
+The experiment was then reverted with `git checkout -- registry.ts
+keybindings.ts`; working tree returned to base 0ae3c6e (guard: changed=0).
+
+WHAT THE PLANNER / OPUS MUST DO (implementer must not)
+------------------------------------------------------
+Replan the 30-3 red pass (as cs-23/cs-29 did with "evolved by ..." planner
+edits), in one commit:
+  a. Evolve the two agent-forbidden exhaustive lists (registry.test.ts:188,
+     registry.goto.test.ts:34) to include the two new ids — SECURITY CONTRACT:
+     Claude Opus + security-reviewer approval + integrity-ack label per
+     01-workflow.md; the new tests already pin agentAllowed:false, so the
+     security posture is unchanged (two MORE agent-forbidden commands).
+  b. Evolve the frozen chord table (keybindings.test.ts:72) with the two new
+     rows, and the "unbound chords" pin (keybindings.test.ts:172) — `:` becomes
+     bound; pick another still-unbound chord for that negative pin (e.g. mod+k
+     already covers it) or drop the `:` assertion.
+  c. Fix tasks.md line 45 insertion guidance: new ids go BEFORE
+     `workbench.openSettings` (not merely before toggleSideBar).
+  d. Q23 (focusLastChip → view wiring) still needs an Opus ruling before coding.
+After that, Passes 1–3 can be implemented without touching any frozen test.
+
+GATE OUTPUTS (real, this session, at base 0ae3c6e after revert)
+---------------------------------------------------------------
+$ just ui-check
+pnpm -C ui exec tsc --noEmit        → green
+pnpm -C ui lint ($ eslint .)        → green
+pnpm -C ui test --run ($ vitest --run)
+  Test Files  6 failed | 229 passed (235)
+       Tests  71 failed | 2074 passed (2145)
+  = exactly the planner's red baseline (2065 existing + 9 stub passes green;
+  the 71 red are the 30-3 acceptance tests). rc=1 (expected for a red slice).
+
+$ BASE_REF=0ae3c6e just guard
+bash scripts/ci/zone-guard.sh 0ae3c6e
+zone-guard: branch=ai/cc/cs-30-terminal-ui base=0ae3c6e changed=0 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 0ae3c6e
+test-integrity: OK
+rc=0
+
+EXPERIMENT DIFF (reverted; shown for the reviewer)
+--------------------------------------------------
+diff --git a/ui/src/lib/commands/keybindings.ts b/ui/src/lib/commands/keybindings.ts
+index 2ade01e..296167e 100644
+--- a/ui/src/lib/commands/keybindings.ts
++++ b/ui/src/lib/commands/keybindings.ts
+@@ -67,6 +67,13 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
+   { key: "s", command: "resource.shell", when: "tableFocus", handledBy: "view" },
+   { key: "shift+f", command: "resource.portForward", when: "tableFocus", handledBy: "view" },
+   { key: "y", command: "resource.editYaml", when: "tableFocus", handledBy: "view" },
++  {
++    key: ":",
++    command: "workbench.openCliBar",
++    when: "!inputFocus && !terminalFocus && !editorFocus",
++    handledBy: "global",
++  },
++  { key: "mod+shift+h", command: "terminal.focusLastChip", when: "terminalFocus", handledBy: "global" },
+ ];
+ 
+ /** Keyboard event fields the resolver reads (DOM `KeyboardEvent` fits). */
+diff --git a/ui/src/lib/commands/registry.ts b/ui/src/lib/commands/registry.ts
+index 297dd5f..42717e6 100644
+--- a/ui/src/lib/commands/registry.ts
++++ b/ui/src/lib/commands/registry.ts
+@@ -79,6 +79,8 @@ export const COMMAND_IDS = [
+   "resource.delete",
+   "resource.scale",
+   "resource.restart",
++  "workbench.openCliBar",
++  "terminal.focusLastChip",
+   "workbench.openSettings",
+   "workbench.toggleSideBar",
+   "workbench.newWindow",
+@@ -87,7 +89,7 @@ export const COMMAND_IDS = [
+ export type CommandId = (typeof COMMAND_IDS)[number];
+ 
+ /** `domain.verb` camelCase (ui-shell §6.1); domains allowed in P1. */
+-export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
++export const COMMAND_ID_PATTERN = /^(workbench|view|resource|table|terminal)\.[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)?$/;
+ 
+ export const COMMAND_SOURCES = ["keyboard", "palette", "menu", "agent"] as const;
+ /**
+@@ -575,6 +577,26 @@ export const COMMANDS: readonly CommandDescriptor[] = [
+     args: TARGET_ARGS,
+     cliEquivalent: null,
+   },
++  {
++    id: "workbench.openCliBar",
++    title: "Open CLI Bar",
++    category: "Workbench",
++    when: "",
++    mutating: false,
++    agentAllowed: false,
++    args: EMPTY_ARGS,
++    cliEquivalent: null,
++  },
++  {
++    id: "terminal.focusLastChip",
++    title: "Focus Last Terminal Chip",
++    category: "Workbench",
++    when: "",
++    mutating: false,
++    agentAllowed: false,
++    args: EMPTY_ARGS,
++    cliEquivalent: null,
++  },
+   {
+     // CS-07 (design D9/§4.4): the Settings overlay — opens with Ctrl/Cmd+,
+     // (ui-shell §6.3 `settings.open`) or the palette, works disconnected.
+
+EXPERIMENT RUN — VERBATIM VITEST OUTPUT (failures + summary)
+------------------------------------------------------------
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/lib/commands/keybindings.test.ts > DEFAULT_KEYBINDINGS (frozen P1 table) > binds exactly the frozen chords
+AssertionError: expected [ [ 'mod+shift+p', …(2) ], …(23) ] to deeply equal [ [ 'mod+shift+p', …(2) ], …(21) ]
+
+- Expected
++ Received
+
+@@ -107,6 +107,16 @@
+    [
+      "y",
+      "resource.editYaml",
+      "view",
+    ],
++   [
++     ":",
++     "workbench.openCliBar",
++     "global",
++   ],
++   [
++     "mod+shift+h",
++     "terminal.focusLastChip",
++     "global",
++   ],
+  ]
+
+ ❯ src/lib/commands/keybindings.test.ts:72:19
+     70| 
+     71|   it("binds exactly the frozen chords", () => {
+     72|     expect(table).toEqual([
+       |                   ^
+     73|       ["mod+shift+p", "workbench.showPalette", "global"],
+     74|       ["mod+p", "workbench.quickOpen", "global"],
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  src/lib/commands/keybindings.test.ts > resolveKeybinding > unbound chords resolve to null
+AssertionError: expected { key: ':', …(3) } to be null
+
+- Expected: 
+null
+
++ Received: 
+{
+  "command": "workbench.openCliBar",
+  "handledBy": "global",
+  "key": ":",
+  "when": "!inputFocus && !terminalFocus && !editorFocus",
+}
+
+ ❯ src/lib/commands/keybindings.test.ts:172:63
+    170|   it("unbound chords resolve to null", () => {
+    171|     expect(resolveKeybinding(DEFAULT_KEYBINDINGS, "mod+k", BASE)).toBe…
+    172|     expect(resolveKeybinding(DEFAULT_KEYBINDINGS, ":", BASE)).toBeNull…
+       |                                                               ^
+    173|   });
+    174| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  src/lib/commands/registry.goto.test.ts > catalog after CS-16b > adds no command and keeps switchContext the only agent-forbidden one
+AssertionError: expected [ 'workbench.switchContext', …(14) ] to deeply equal [ 'workbench.switchContext', …(12) ]
+
+- Expected
++ Received
+
+@@ -8,8 +8,10 @@
+    "resource.portForwardService",
+    "resource.editYaml",
+    "resource.delete",
+    "resource.scale",
+    "resource.restart",
++   "workbench.openCliBar",
++   "terminal.focusLastChip",
+    "workbench.openSettings",
+    "workbench.newWindow",
+  ]
+
+ ❯ src/lib/commands/registry.goto.test.ts:34:70
+     32|     expect(COMMAND_IDS).toContain("resource.portForwardService");
+     33|     expect(COMMAND_IDS).toContain("resource.editYaml");
+     34|     expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).t…
+       |                                                                      ^
+     35|       "workbench.switchContext",
+     36|       "workbench.toggleTerminal",
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  src/lib/commands/registry.test.ts > catalog (frozen shape) > only switchContext and toggleTerminal are closed to agents (DECISIONS #34; CS-10a planner edit)
+AssertionError: expected [ 'workbench.switchContext', …(14) ] to deeply equal [ 'workbench.switchContext', …(12) ]
+
+- Expected
++ Received
+
+@@ -8,8 +8,10 @@
+    "resource.portForwardService",
+    "resource.editYaml",
+    "resource.delete",
+    "resource.scale",
+    "resource.restart",
++   "workbench.openCliBar",
++   "terminal.focusLastChip",
+    "workbench.openSettings",
+    "workbench.newWindow",
+  ]
+
+ ❯ src/lib/commands/registry.test.ts:188:70
+    186| 
+    187|   it("only switchContext and toggleTerminal are closed to agents (DECI…
+    188|     expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).t…
+       |                                                                      ^
+    189|       "workbench.switchContext",
+    190|       "workbench.toggleTerminal",
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+
+ Test Files  3 failed | 6 passed (9)
+      Tests  4 failed | 112 passed (116)
+   Start at  10:01:15
+   Duration  6.88s (transform 1.09s, setup 12.08s, collect 1.78s, tests 3.55s, environment 30.70s, prepare 5.57s)
+
+
+File-level summary of the same run:
+ ❯ src/lib/commands/registry.goto.test.ts (4 tests | 1 failed) 402ms
+ ✓ src/lib/commands/cheatsheet.test.ts (6 tests) 400ms
+ ✓ src/lib/commands/registry.sidebar.test.ts (5 tests) 401ms
+ ✓ src/lib/commands/registry.terminal.test.ts (8 tests) 395ms
+ ✓ src/lib/commands/registry.top.test.ts (7 tests) 405ms
+ ✓ src/lib/commands/registry.cliBar.test.ts (12 tests) 402ms
+ ✓ src/lib/commands/palette.test.ts (24 tests) 246ms
+ ❯ src/lib/commands/keybindings.test.ts (20 tests | 2 failed) 446ms
+ ❯ src/lib/commands/registry.test.ts (30 tests | 1 failed) 451ms
+ ❯ src/lib/commands/keybindings.test.ts:72:19
+ ❯ src/lib/commands/keybindings.test.ts:172:63
+ ❯ src/lib/commands/registry.goto.test.ts:34:70
+ ❯ src/lib/commands/registry.test.ts:188:70

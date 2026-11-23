@@ -1,0 +1,64 @@
+# EVD-cs-29-metrics-4 — CS-29a slice 29-4: ResourceTable extraColumns + App nodes wiring
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-29-metrics · worktree k8x-wt/cs-29
+# Commits: adaaf95 test(ui) [red] (planner-written acceptance tests, read-only for
+# the implementer — already committed, no new [red] commit needed) · 709933c
+# feat(ui) [green] (ResourceTable extraColumns/initialSort/banner + App wiring).
+# Evidence plan (design.md): EVD-cs-29-1..3 (UI screenshots on Kiri) deferred until
+# first demo per DECISIONS #32 — this file records the slice-29-4 test/gate output
+# (same pattern as EVD-cs-29-metrics-1/2/3).
+# UI lane (dispatch rule 5): only `just ui-check` + `just guard` run. NO cargo /
+# `just check` / `just gen-types` / `just it` in this slice; bindings.ts untouched.
+# Changed files (exact allowed list of 29-4): ui/src/components/ResourceTable.tsx,
+# ui/src/App.tsx. ResourceTable.usage.test.tsx NOT edited (read-only).
+
+$ pnpm -C ui exec vitest run src/components/ResourceTable.usage.test.tsx   # RED (HEAD 1e62618, before implementation)
+ Test Files  1 failed (1)
+      Tests  13 failed | 2 passed (15)   # the 2 guards pass by design (prop absent = unchanged table, no banner)
+exit=1
+
+$ pnpm -C ui exec vitest run src/components/ResourceTable.usage.test.tsx   # GREEN (commit 709933c)
+ ✓ src/components/ResourceTable.usage.test.tsx (15 tests) 937ms
+ Test Files  1 passed (1)
+      Tests  15 passed (15)
+exit=0
+# Implementation notes: extraColumns prop absent ⇒ CS-13a-2 unchanged (same
+# `serverRows` memo identity). Local sort = decorated stable Array#sort on the
+# RAW sortValue via compareUsage (null last both dirs, ties keep server order);
+# header click cycles asc → desc → off, another column starts asc; initialSort
+# seeds the state at mount; banner = ONE role="status" line before the grid.
+# No edit to the read-only test was needed (first implementation pass green).
+
+$ just ui-check   # tsc + eslint + vitest (full suite)
+# pnpm -C ui exec tsc --noEmit: OK
+# pnpm -C ui lint (eslint .): OK
+# pnpm -C ui test --run:
+ Test Files  2 failed | 211 passed (213)
+      Tests  9 failed | 1943 passed (1952)
+exit=1
+# The 9 failures are EXACTLY the planner-pre-committed READ-ONLY red tests of the
+# LATER slice 29-5 (tasks.md "Red status (UI)", commit 5f88195) — verified by
+# running just those two files:
+$ pnpm -C ui exec vitest run src/components/PodsTable.sort.test.tsx src/lib/commands/registry.top.test.ts
+ Test Files  2 failed (2)
+      Tests  9 failed | 8 passed (17)   # 4 red PodsTable usage-sort + 5 red registry.top; the 8 guards pass
+exit=1
+# No regression: 29-3 evidence passers 1930 + the 13 newly-green 29-4 tests =
+# 1943. Full `just ui-check` green is expected when 29-5 lands (DoD line 1).
+
+$ BASE_REF=59b3b9b just guard
+bash scripts/ci/zone-guard.sh 59b3b9b
+zone-guard: branch=ai/cc/cs-29-metrics base=59b3b9b changed=6 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 59b3b9b
+test-integrity: OK
+exit=0
+
+# App wiring (no App-level test — planner OQ3, Opus ruling: checked by ui-check
+# + G2 review, logged as a G2 checklist item): NodesUsageTable (module-level in
+# App.tsx) mounts useNodeUsageList ONLY when the rendered resources tab has gvr
+# v1/nodes (after the stale check); clusterId = pinned.id (null ⇒ hook idle);
+# extraColumns built from nodeUsageCell / usageSortValue / nodeUsageBanner with
+# the ui-ux headers "CPU (metrics-server)" / "MEM (metrics-server)" and CS-17
+# header titles. elapsedMs recomputed each render (App 1 s freshness tick).
+# view.topNodes initialSort wiring belongs to slice 29-5 (not in this slice).
+# Screenshot evidence on the fixture cluster: deferred until first demo
+# (DECISIONS #32) — manual check needed at demo time (EVD-cs-29-1..3 plan).

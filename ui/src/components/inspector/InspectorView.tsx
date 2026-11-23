@@ -61,9 +61,14 @@ import { statusTone, type StatusTone } from "../PodsTable";
 import Icon from "../icons/Icon";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
+import InspectorHistory from "./InspectorHistory";
+import { cpuLimitMillis } from "../../lib/metrics/history";
 import InspectorPodSpec, { type LoadPodSpec } from "./InspectorPodSpec";
 import InspectorPodConfig from "./InspectorPodConfig";
 import type { LoadPodConfigRefs, RevealSecret, ShowResource } from "../../lib/configData/types";
+import TopologyPanel from "../topology/TopologyPanel";
+import type { TopologyApi } from "../../lib/topology/useTopology";
+import type { TopoNode } from "../../lib/bindings";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
 
@@ -123,6 +128,17 @@ type InspectorViewProps = {
   revealSecret?: RevealSecret;
   /** CS-24 24-2: "Open in inspector" => registry `view.showResource`. */
   onShowResource?: ShowResource;
+  /**
+   * CS-33 (33-3b, additive): present => a Topology toggle (the pod is the
+   * root) once the describe snapshot is shown. The panel mounts lazily on the
+   * first click (zero calls before). Absent => the DOM is unchanged.
+   */
+  topology?: {
+    namespace: string;
+    context: string;
+    api?: TopologyApi;
+    onOpenNode: (node: TopoNode) => void;
+  };
 };
 
 /** CS-08b-2: clipboard writer (resolves when written, rejects on failure). */
@@ -215,8 +231,11 @@ export default function InspectorView({
   loadPodConfigRefs = resourcePodConfigRefs,
   revealSecret = secretReveal,
   onShowResource,
+  topology,
 }: InspectorViewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  // CS-33: Topology panel toggle; the panel mounts only after the first open.
+  const [topologyOpen, setTopologyOpen] = useState(false);
   const [data, setData] = useState<PodDescribe | null>(null);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -302,6 +321,17 @@ export default function InspectorView({
                 Shell
               </button>
             )}
+            {topology !== undefined && (
+              <button
+                type="button"
+                data-testid="inspector-topology-tab"
+                aria-pressed={topologyOpen}
+                onClick={() => setTopologyOpen((o) => !o)}
+                className="rounded border border-border px-2 py-0.5 text-muted hover:text-accent aria-pressed:text-accent"
+              >
+                Topology
+              </button>
+            )}
             <button
               type="button"
               data-testid="inspector-copy-name"
@@ -378,6 +408,17 @@ export default function InspectorView({
           namespace={namespace}
           pod={pod}
           loadUsage={loadUsage}
+          reloadToken={loadTick}
+        />
+
+        {/* History (CS-32) — Prometheus history + CPU throttling; no request until a target is chosen. */}
+        <InspectorHistory
+          clusterId={clusterId}
+          namespace={namespace}
+          pod={pod}
+          containers={data.containers
+            .filter((c) => c.kind !== "init")
+            .map((c) => ({ name: c.name, cpuLimitMillis: cpuLimitMillis(c.resources.limits) }))}
           reloadToken={loadTick}
         />
 
@@ -549,6 +590,19 @@ export default function InspectorView({
           loadEvents={loadEvents}
           reloadToken={loadTick}
         />
+
+        {topology !== undefined && topologyOpen && pod !== null && (
+          <section data-testid="inspector-topology" className="-mx-3 flex min-h-64 flex-col border-y border-border">
+            <TopologyPanel
+              clusterId={clusterId}
+              context={topology.context}
+              namespace={topology.namespace}
+              root={{ kind: "Pod", name: pod }}
+              api={topology.api}
+              onOpenNode={topology.onOpenNode}
+            />
+          </section>
+        )}
 
         {data.lastAppliedBytes !== null && (
           <p data-testid="inspector-last-applied" className="text-muted">

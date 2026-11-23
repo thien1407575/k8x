@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CS-30 mockup — Terminal ⇄ UI (chip, links, CLI bar)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#fff; --fg:#1b1f24; --muted:#59636e; --term:#0e1116; --termfg:#d7dde5; --chip:#e8f0fe; --chipfg:#0b3d91; --line:#d0d7de; --accent:#0b57d0; }
+  body.dark { --bg:#12161c; --fg:#e6eaf0; --muted:#9aa5b1; --term:#0a0d12; --termfg:#d7dde5; --chip:#1d2b46; --chipfg:#a9c7ff; --line:#2b333d; --accent:#8ab4f8; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:12px 20px; border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; }
+  header h1 { font-size:16px; margin:0; }
+  button.toggle { border:1px solid var(--line); background:transparent; color:var(--fg); padding:4px 10px; border-radius:6px; cursor:pointer; }
+  main { padding:20px; display:grid; gap:28px; max-width:980px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 8px; }
+  .term { background:var(--term); color:var(--termfg); font:13px/1.55 ui-monospace, Consolas, monospace; border-radius:8px; padding:10px 0; border:1px solid var(--line); }
+  .row { padding:0 14px; display:flex; justify-content:space-between; align-items:center; white-space:pre; }
+  .row.out { justify-content:flex-start; }
+  .chip { font:12px system-ui, sans-serif; background:var(--chip); color:var(--chipfg); border:1px solid transparent; border-radius:11px; padding:1px 10px; cursor:pointer; }
+  .chip:hover, .chip:focus-visible { outline:2px solid var(--accent); }
+  .link { text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+  .tip { display:inline-block; font:12px system-ui, sans-serif; background:#222a35; color:#fff; padding:3px 8px; border-radius:4px; margin-left:12px; }
+  .bar { border:1px solid var(--line); border-radius:8px; padding:8px 12px; display:flex; justify-content:space-between; align-items:center; background:var(--bg); }
+  .bar input { flex:1; border:0; background:transparent; color:var(--fg); font:14px ui-monospace, Consolas, monospace; outline:none; }
+  .hint { color:var(--muted); font-size:12px; }
+  .err { color:#b3261e; } body.dark .err { color:#f2b8b5; }
+  .states { display:grid; gap:10px; }
+  .note { color:var(--muted); font-size:12px; margin-top:6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CS-30 — Terminal ⇄ UI (mockup, static)</h1>
+  <button class="toggle" onclick="document.body.classList.toggle('dark')">Toggle light / dark</button>
+  <span class="hint">Chips navigate only — nothing is typed or run.</span>
+</header>
+<main>
+  <section>
+    <h2>1 · Chip at the end of a detected command (pin applied)</h2>
+    <div class="term" role="img" aria-label="Terminal with an Open in Workloads chip">
+      <div class="row"><span>❯ kubectl get pods -n checkout</span><button class="chip" aria-label="Open in Workloads: get pods -n checkout">↗ Open in Workloads</button></div>
+      <div class="row out">NAME            READY  STATUS   RESTARTS  AGE</div>
+      <div class="row out"><span class="link">api-7d9f-x2k</span>    1/1    Running  0         3d <span class="tip">Open pods/api-7d9f-x2k in Inspector (Ctrl+click)</span></div>
+      <div class="row out"><span class="link">web-5c4b-q8m</span>    1/1    Running  2         3d</div>
+      <div class="row out">❯ _</div>
+    </div>
+    <div class="note">Right-anchored decoration; label from validated intent fields, never the raw command line. Names are links only when k8x already has them in a live cache.</div>
+  </section>
+
+  <section>
+    <h2>2 · Other chip variants and no-chip cases</h2>
+    <div class="term states">
+      <div class="row"><span>❯ kubectl describe deploy/api</span><button class="chip">↗ Open in Inspector</button></div>
+      <div class="row"><span>❯ kubectl logs -f web-5c4b-q8m -c app</span><button class="chip">↗ Open in Logs</button></div>
+      <div class="row"><span>❯ kubectl delete pod web-5c4b-q8m</span><span class="hint">(no chip — mutating verb)</span></div>
+      <div class="row"><span>❯ kubectl --context prod get pods</span><span class="hint">(no chip — selects another cluster)</span></div>
+      <div class="row"><span>❯ kubectl get pods   [pin lost]</span><span class="hint">(no chip — pin notice shown by the terminal)</span></div>
+      <div class="row"><span>❯ kubectl get secret db -o yaml</span><button class="chip">↗ Open in Secrets</button></div>
+    </div>
+    <div class="note">Secrets: names-only navigation chip; the output is never linked or scanned.</div>
+  </section>
+
+  <section>
+    <h2>3 · CLI bar <code>:</code> — states</h2>
+    <div class="states">
+      <div class="bar"><input value=":" aria-label="Command" readonly><span class="hint">kind · ns · ctx — e.g. :dp, :po -n kube-system</span></div>
+      <div class="bar"><input value=":dp" aria-label="Command" readonly><span class="hint">Deployments · deploy · dp</span></div>
+      <div class="bar"><input value=":deploy -n checkout api" aria-label="Command" readonly><span class="hint">Open deployments/api in checkout</span></div>
+      <div class="bar"><input value=":zzz" aria-label="Command" readonly><span class="hint err">⚠ No such resource type</span></div>
+      <div class="bar"><input value=":po -n Bad_NS" aria-label="Command" readonly><span class="hint err">⚠ not a valid namespace name</span></div>
+      <div class="bar"><input value=":dp" aria-label="Command" readonly><span class="hint">Resource types are still loading…</span></div>
+    </div>
+    <div class="note">Opens with <b>:</b> outside inputs, the terminal and editors. Enter navigates, Esc closes, ↑/↓ recall (not persisted). Same grammar and messages as the palette's <b>:</b> mode.</div>
+  </section>
+</main>
+</body>
+</html>

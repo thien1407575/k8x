@@ -48,6 +48,9 @@ import {
   type PodUsageList_Serialize,
   type PodUsageSummary_Serialize,
   type PodUsage_Serialize,
+  type PortForwardEndReason,
+  type PortForwardEvent,
+  type PortForwardInfo,
   type ServerVersion,
   type PodDelta_Serialize,
   type UnavailableReason,
@@ -75,6 +78,70 @@ import {
 // CS-08b-1 (separate statements on purpose: keeps the CS-17 import hunk apart).
 import type { KubeEventType, KubeEvent_Serialize, ResourceEvents_Serialize } from "./bindings";
 import { MOCK_POD_EVENTS } from "./inspect/events.fixtures";
+import type { NodeUsageList_Serialize, NodeUsageSummary_Serialize } from "./bindings";
+import type {
+  HistoryRequest,
+  PromDiscovery as PromDiscovery_,
+  PromHistory_Serialize,
+} from "./bindings";
+import type {
+  ApiResourceInfo,
+  ClusterDiscovery,
+  ResourceTablePage_Serialize,
+  TableColumn,
+  TableRow_Serialize,
+} from "./bindings";
+import {
+  MOCK_DEFAULT_COLUMNS,
+  MOCK_DISCOVERY,
+  MOCK_DISCOVERY_CLUSTERS,
+  MOCK_EXPIRED_HINT,
+  MOCK_RESOURCE_NOT_FOUND_HINT,
+} from "./discovery/fixtures";
+import { gvrKey } from "./discovery/kinds";
+// CS-21-0: demo fixtures are a SUPERSET of the CS-13a fixtures (same rows,
+// order and columns for the pinned kinds; extra kinds/rows/namespaces added).
+import { demoDiscovery, demoTable } from "./mock/demo";
+import type {
+  AffinitySummary,
+  ContainerSpecInfo_Serialize,
+  PodSpecDescribe_Serialize,
+  ProbeHandler_Serialize,
+  ProbeInfo_Serialize,
+  ProjectedSourceInfo_Serialize,
+  TolerationInfo_Serialize,
+  VolumeInfo_Serialize,
+  VolumeMountInfo_Serialize,
+  VolumeSourceInfo_Serialize,
+} from "./bindings";
+import { EMPTY_POD_SPEC, MOCK_POD_SPEC } from "./inspect/podSpec.fixtures";
+import type { ObjectView, ResourceRef as ObjectRefArg } from "./bindings";
+// `demoDiscovery`/`gvrKey` are already imported by the CS-13a block above.
+import { demoEvents } from "./mock/demo";
+import { demoObjectView } from "./mock/demoObject";
+import type { SchemaGvr } from "./schema/schemaCache";
+import type { KindSchemaWire } from "./schema/schemaEntry";
+import type {
+  BatchApply_Serialize,
+  BatchDryRun_Serialize,
+  MultiDocApplyRequest,
+  MultiDocDryRunRequest,
+  TopoKind,
+  TopologyResult,
+  TopologyRoot,
+} from "./bindings";
+import type {
+  HelmExecuteResult,
+  HelmHistoryResult,
+  HelmManifestResult,
+  HelmMutationRequest_Deserialize,
+  HelmPrepareResult_Serialize,
+  HelmReleasesResult,
+  HelmUnavailableReason,
+  HelmValuesResult,
+  ReleaseRef,
+  ValuesDetail,
+} from "./bindings";
 
 export type {
   AppInfo,
@@ -785,30 +852,141 @@ export async function podUsageList(args: PodUsageListArgs): Promise<PodUsageList
 }
 
 // ---------------------------------------------------------------------------
+// CS-29a — node resource usage (openspec/changes/cs-29-metrics/design.md).
+// Separate import block on purpose: keeps this append-only section free of
+// merge conflicts with parallel changes editing the header imports.
+// ---------------------------------------------------------------------------
+
+/** Table usage payload (CS-29a; Rust serializes it). */
+export type NodeUsageList = NodeUsageList_Serialize;
+export type NodeUsageSummary = NodeUsageSummary_Serialize;
+
+/**
+ * Mock-mode node usage fixtures (CS-29-2): the two pinned `v1/nodes` rows of
+ * `discovery/fixtures.ts` (`node-eu-1a-1`, `node-eu-1a-2`). Fake numbers only,
+ * no real cluster data. Kept here because `metrics/fixtures.ts` belongs to
+ * slice 29-3; `node-eu-1a-2` has no memory sample on purpose — missing is
+ * `null`, never `0` (UXR-30 #6).
+ */
+const MOCK_NODE_USAGE: Record<string, NodeUsageSummary> = {
+  "node-eu-1a-1": {
+    name: "node-eu-1a-1",
+    usage: { cpuMillis: 1500, memoryBytes: 2147483648 },
+    allocatable: { cpuMillis: 2000, memoryBytes: 8589934592 },
+    pctOfAllocatable: { cpu: 75, memory: 25 },
+    sample: { state: "available", timestamp: "2026-11-12T09:59:48Z", windowSecs: 20, ageSecs: 10 },
+  },
+  "node-eu-1a-2": {
+    name: "node-eu-1a-2",
+    usage: { cpuMillis: 300, memoryBytes: null },
+    allocatable: { cpuMillis: 2000, memoryBytes: 8589934592 },
+    pctOfAllocatable: { cpu: 15, memory: null },
+    sample: { state: "available", timestamp: "2026-11-12T09:59:46Z", windowSecs: 20, ageSecs: 12 },
+  },
+};
+
+/**
+ * Node usage totals for the Nodes table (CS-29a, mirrors `podUsageList`).
+ * Tauri: `commands.resourceNodeUsageList(clusterId)`; errors rethrown as the
+ * typed `IpcError` (metrics-server problems are NOT errors — they arrive as
+ * `state.state === "unavailable"` with the node rows still listed).
+ *
+ * Mock mode (no network): `clusterId` in `MOCK_METRICS_UNAVAILABLE_CLUSTERS`
+ * → `{ source: "metricsServer", state: { state: "unavailable", reason:
+ * "metricsApiUnavailable", hint: MOCK_METRICS_HINT }, items: [], truncated:
+ * false }`; else `state: available` and one item per `MOCK_NODE_USAGE` entry
+ * (fixture order), deep-copied so callers cannot touch the fixture.
+ */
+export async function nodeUsageList(clusterId: string): Promise<NodeUsageList> {
+  if (isMockMode()) {
+    // A cluster without metrics-server is an unavailable STATE, not an error.
+    if (MOCK_METRICS_UNAVAILABLE_CLUSTERS.includes(clusterId)) {
+      return {
+        source: "metricsServer",
+        state: { state: "unavailable", reason: "metricsApiUnavailable", hint: MOCK_METRICS_HINT },
+        items: [],
+        truncated: false,
+      };
+    }
+    return {
+      source: "metricsServer",
+      state: { state: "available" },
+      items: Object.values(MOCK_NODE_USAGE).map((u) => structuredClone(u)),
+      truncated: false,
+    };
+  }
+  return unwrap(commands.resourceNodeUsageList(clusterId));
+}
+
+// ---------------------------------------------------------------------------
+// CS-32 32-2 — Prometheus discovery + pod/workload history
+// (openspec/changes/cs-32-metrics/design.md §2). Request/response only; the
+// target is a session-only `namespace/service:port` string validated again in
+// Rust. A Prometheus/proxy failure is NOT an error: it arrives as
+// `state.state === "unavailable"` with a static hint.
+// ---------------------------------------------------------------------------
+
+export type PromDiscovery = PromDiscovery_;
+export type PromHistory = PromHistory_Serialize;
+export type { HistoryRequest };
+
+/** Mock-mode candidate (fake name; no network). */
+const MOCK_PROM_TARGET = { namespace: "monitoring", service: "prometheus-operated", port: "9090" } as const;
+/** Mock mode has no Prometheus: history is an honest "no data" state, never fake numbers. */
+const MOCK_PROM_NO_DATA_HINT =
+  "no series for these pods in the window — the pod may be too new, metrics not scraped, or cAdvisor not collected; retry later";
+
+/**
+ * Prometheus Services of the cluster (CS-32). Tauri:
+ * `commands.prometheusDiscover(clusterId)`; errors rethrown as the typed
+ * `IpcError`. Mock mode: one fixed candidate (`monitoring/prometheus-operated:9090`).
+ */
+export async function prometheusDiscover(clusterId: string): Promise<PromDiscovery> {
+  if (isMockMode()) {
+    return {
+      state: { state: "available" },
+      candidates: [{ target: { ...MOCK_PROM_TARGET } }],
+      truncated: false,
+    };
+  }
+  return unwrap(commands.prometheusDiscover(clusterId));
+}
+
+/**
+ * History of one pod or a workload's pods (CS-32, mirrors `podUsageList`).
+ * Tauri: `commands.resourcePodHistory({ clusterId, target, request })`; errors
+ * rethrown as the typed `IpcError`. `target` is `namespace/service:port`.
+ * Mock mode: `state: unavailable / noData` with the static hint and no series.
+ */
+export async function podHistory(
+  clusterId: string,
+  target: string,
+  request: HistoryRequest,
+): Promise<PromHistory> {
+  if (isMockMode()) {
+    return {
+      source: "prometheus",
+      state: { state: "unavailable", reason: "noData", hint: MOCK_PROM_NO_DATA_HINT },
+      metric: request.metric,
+      window: request.window,
+      start: 0,
+      end: 0,
+      stepSecs: 15,
+      rateWindow: request.metric === "memoryWorkingSet" ? null : "5m",
+      promql: "",
+      series: [],
+      truncated: false,
+    };
+  }
+  return unwrap(commands.resourcePodHistory({ clusterId, target, request }));
+}
+
+// ---------------------------------------------------------------------------
 // CS-13a-1 — discovery + generic table
 // (openspec/changes/cs-13a-discovery-generic-table/design.md §UI adapter).
 // Separate import block on purpose: keeps this append-only section free of
 // merge conflicts with parallel changes editing the header imports.
 // ---------------------------------------------------------------------------
-
-import type {
-  ApiResourceInfo,
-  ClusterDiscovery,
-  ResourceTablePage_Serialize,
-  TableColumn,
-  TableRow_Serialize,
-} from "./bindings";
-import {
-  MOCK_DEFAULT_COLUMNS,
-  MOCK_DISCOVERY,
-  MOCK_DISCOVERY_CLUSTERS,
-  MOCK_EXPIRED_HINT,
-  MOCK_RESOURCE_NOT_FOUND_HINT,
-} from "./discovery/fixtures";
-import { gvrKey } from "./discovery/kinds";
-// CS-21-0: demo fixtures are a SUPERSET of the CS-13a fixtures (same rows,
-// order and columns for the pinned kinds; extra kinds/rows/namespaces added).
-import { demoDiscovery, demoTable } from "./mock/demo";
 
 export type { ApiResourceInfo, ClusterDiscovery, TableColumn };
 /** One page of a server-side table as received by the UI (Rust serializes it). */
@@ -997,20 +1175,6 @@ export async function podEvents(clusterId: string, namespace: string, pod: strin
 // CS-08b-2 — pod spec details (openspec/changes/cs-08b-2-pod-spec/design.md §UI adapter)
 // ---------------------------------------------------------------------------
 
-import type {
-  AffinitySummary,
-  ContainerSpecInfo_Serialize,
-  PodSpecDescribe_Serialize,
-  ProbeHandler_Serialize,
-  ProbeInfo_Serialize,
-  ProjectedSourceInfo_Serialize,
-  TolerationInfo_Serialize,
-  VolumeInfo_Serialize,
-  VolumeMountInfo_Serialize,
-  VolumeSourceInfo_Serialize,
-} from "./bindings";
-import { EMPTY_POD_SPEC, MOCK_POD_SPEC } from "./inspect/podSpec.fixtures";
-
 /** Pod-spec payload (CS-08b-2; Rust serializes it). Names/types only — never secret data. */
 export type PodSpecDescribe = PodSpecDescribe_Serialize;
 export type VolumeInfo = VolumeInfo_Serialize;
@@ -1061,11 +1225,6 @@ export async function describePodSpec(clusterId: string, namespace: string, pod:
 // CS-21-2c — generic object view + events (openspec/changes/cs-21-nav-inspector,
 // tasks.md "21-2c kickoff"). Frozen by `api.objectView.test.ts`.
 // ---------------------------------------------------------------------------
-
-import type { ObjectView, ResourceRef as ObjectRefArg } from "./bindings";
-// `demoDiscovery`/`gvrKey` are already imported by the CS-13a block above.
-import { demoEvents } from "./mock/demo";
-import { demoObjectView } from "./mock/demoObject";
 
 export type { ObjectView };
 
@@ -1203,4 +1362,315 @@ export async function secretReveal(clusterId: string, target: ObjectRefArg, key:
     return rv;
   }
   return unwrap(commands.secretReveal(clusterId, target, key));
+}
+
+/**
+ * CS-25-2 (contract pinned by `api.servicePortForward.test.ts`): start a
+ * Service port-forward through `commands.servicePortForwardStart`. Same
+ * handle shape/rules as `startPortForward` (one Channel, `onmessage` before
+ * the invoke, idempotent `stop`, typed `IpcError` rethrown verbatim); the
+ * request carries exactly `clusterId, namespace, service, servicePort,
+ * localPort` — never a host/bind address, pod, context or kubeconfig.
+ * Mock mode (OQ-25-17): no IPC — a synthetic handle for the web demo
+ * (`localPort` = requested when >= 1024, else an auto port).
+ */
+export async function startServicePortForward(
+  args: {
+    clusterId: string;
+    namespace: string;
+    service: string;
+    servicePort: number;
+    localPort: number;
+  },
+  onEnded: (reason: PortForwardEndReason) => void,
+): Promise<{ info: PortForwardInfo; stop(): Promise<void> }> {
+  if (isMockMode()) {
+    const localPort = args.localPort >= 1024 ? args.localPort : 49152;
+    const info: PortForwardInfo = {
+      forwardId: `mock-svc-${args.namespace}-${args.service}-${args.servicePort}`,
+      clusterId: args.clusterId,
+      namespace: args.namespace,
+      pod: `${args.service}-mock`,
+      remotePort: args.servicePort,
+      localPort,
+      localAddress: `127.0.0.1:${localPort}`,
+      activeConnections: 0,
+      totalConnections: 0,
+      rejectedConnections: 0,
+      connectionErrors: 0,
+      bytesToPod: 0,
+      bytesFromPod: 0,
+      service: args.service,
+      servicePort: args.servicePort,
+    };
+    return { info, stop: async (): Promise<void> => undefined };
+  }
+
+  // ONE Channel per forward; the handler is set BEFORE the invoke so an
+  // early `ended` is delivered too. The only event is `ended`.
+  const channel = new Channel<PortForwardEvent>();
+  let stopped = false;
+
+  channel.onmessage = (message: PortForwardEvent): void => {
+    if (stopped) return;
+    if (message.type === "ended") onEnded(message.reason);
+  };
+
+  // ONLY these five keys cross the boundary (design §1 — never a host/bind
+  // address, pod, context or kubeconfig, whatever the caller passed).
+  const request = {
+    clusterId: args.clusterId,
+    namespace: args.namespace,
+    service: args.service,
+    servicePort: args.servicePort,
+    localPort: args.localPort,
+  };
+
+  let info: PortForwardInfo;
+  try {
+    info = await unwrap(commands.servicePortForwardStart(request, channel));
+  } catch (err) {
+    stopped = true; // nothing is delivered after a failed start
+    throw err; // the typed IpcError, verbatim
+  }
+  const id = info.forwardId;
+
+  return {
+    info,
+    stop: async (): Promise<void> => {
+      if (stopped) return; // idempotent — no second IPC
+      stopped = true; // cuts delivery at once, even before Rust confirms
+      try {
+        await unwrap(commands.portForwardStop(id));
+      } catch {
+        // Already gone (ended removes the forward) or window closing —
+        // stop must never reject during teardown.
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// CS-13-3 — kind schema for the manifest editor (openspec/changes/
+// cs-13-monaco-schema/design.md §4). `commands.resourceSchema` is generated
+// by `just gen-types`; the Rust boundary decision is `openapi::schema_gate`.
+// ---------------------------------------------------------------------------
+
+/**
+ * Self-contained schema of the kind behind `gvr` on `clusterId` (CS-13-3).
+ * Tauri: `commands.resourceSchema(clusterId, group, version, resource)` —
+ * positional args, core group as `""` (never null); the typed `IpcError` is
+ * rethrown as-is. Mock mode: no IPC, resolves
+ * `{ status: "unavailable", reason: "noOpenapi", schemaJson: null, ... }`.
+ * Same shape as `FetchKindSchema`, so it plugs into `createSchemaCache`.
+ */
+export async function resourceSchema(clusterId: string, gvr: SchemaGvr): Promise<KindSchemaWire> {
+  if (isMockMode()) {
+    return {
+      status: "unavailable",
+      reason: "noOpenapi",
+      schemaJson: null,
+      crd: false,
+      group: gvr.group,
+      version: gvr.version,
+      kind: "",
+    };
+  }
+  return unwrap(commands.resourceSchema(clusterId, gvr.group, gvr.version, gvr.resource));
+}
+
+// ---------------------------------------------------------------------------
+// CS-33 33-2a — multi-document apply + topology (openspec/changes/
+// cs-33-helm-topology/design.md §3/§4). Thin wrappers over generated
+// `commands.*`; the cluster id is a claim, Rust resolves it from the window
+// binding. Mock mode never fabricates results: dry-run / apply report no
+// documents (and no confirm id), topology is the root alone.
+// ---------------------------------------------------------------------------
+
+export type BatchDryRun = BatchDryRun_Serialize;
+export type BatchApply = BatchApply_Serialize;
+export type { MultiDocApplyRequest, MultiDocDryRunRequest, TopoKind, TopologyResult, TopologyRoot };
+
+/** Layout column per kind (mirrors Rust `TopoKind::layer`; used by mock mode). */
+const MOCK_TOPO_LAYER: Record<TopoKind, number> = {
+  Ingress: 0,
+  Service: 1,
+  Deployment: 2,
+  StatefulSet: 2,
+  DaemonSet: 2,
+  CronJob: 2,
+  ReplicaSet: 3,
+  Job: 3,
+  Pod: 4,
+};
+
+/**
+ * Dry-run a multi-document YAML text (CS-33). Tauri:
+ * `commands.manifestDocsDryRun(request)`; errors rethrown as the typed
+ * `IpcError`. `confirmId` is set ONLY when every document is ready/deferred.
+ * Mock mode: no documents, no confirm id.
+ */
+export async function manifestDocsDryRun(request: MultiDocDryRunRequest): Promise<BatchDryRun> {
+  if (isMockMode()) {
+    return { documents: [], canApply: false, confirmId: null, force: request.force };
+  }
+  return unwrap(commands.manifestDocsDryRun(request));
+}
+
+/**
+ * Apply exactly what a batch confirm id holds, document by document
+ * (CS-33; consumes the ticket; no rollback). Tauri:
+ * `commands.manifestDocsApply(request)`. Mock mode: nothing applied.
+ */
+export async function manifestDocsApply(request: MultiDocApplyRequest): Promise<BatchApply> {
+  if (isMockMode()) {
+    return { documents: [], applied: 0, failed: 0 };
+  }
+  return unwrap(commands.manifestDocsApply(request));
+}
+
+/**
+ * Topology graph around `root` in one namespace (CS-33). Tauri:
+ * `commands.topologyGet(clusterId, namespace, root)` — positional args; the
+ * typed `IpcError` is rethrown as-is. Mock mode: the root alone, health
+ * `unknown`, nothing unavailable.
+ */
+export async function topologyGet(
+  clusterId: string,
+  namespace: string,
+  root: TopologyRoot,
+): Promise<TopologyResult> {
+  if (isMockMode()) {
+    const id = `${root.kind}/${root.name}`;
+    return {
+      topology: {
+        namespace,
+        root: id,
+        nodes: [{ id, kind: root.kind, name: root.name, layer: MOCK_TOPO_LAYER[root.kind], health: "unknown" }],
+        edges: [],
+        truncated: false,
+        omitted: 0,
+      },
+      unavailable: [],
+    };
+  }
+  return unwrap(commands.topologyGet(clusterId, namespace, root));
+}
+
+// ---------------------------------------------------------------------------
+// CS-33 33-2b — Helm releases (thin wrappers over the six `helm_*` commands;
+// design.md §1.4). Every read resolves to `{state:"available",…}` or
+// `{state:"unavailable",reason,hint}` — a helm failure is data; only boundary
+// validation / not-connected reject with the typed `IpcError`. Values are
+// ALWAYS masked (`detail: "structure"`) and arrive as COMPACT JSON text (the UI
+// pretty-prints). Reason `"busy"` = the helm read gate is full (≤ 4 app-wide,
+// ≤ 2 per window); retry later — never queued. Mock mode never fabricates releases
+// or tickets: reads are empty, prepare is unavailable, execute fails.
+// ---------------------------------------------------------------------------
+
+export type HelmMutationRequest = HelmMutationRequest_Deserialize;
+export type HelmPrepareResult = HelmPrepareResult_Serialize;
+export type {
+  HelmExecuteResult,
+  HelmHistoryResult,
+  HelmManifestResult,
+  HelmReleasesResult,
+  HelmUnavailableReason,
+  HelmValuesResult,
+  ReleaseRef,
+  ValuesDetail,
+};
+
+/** Static hint used by the mock-mode helm adapters. */
+export const MOCK_HELM_HINT = "Helm is not available in fixture mode.";
+
+/**
+ * Helm releases of one namespace (`null` ⇒ all namespaces), every status.
+ * Tauri: `commands.helmReleasesList(clusterId, namespace)`. Mock: none.
+ */
+export async function helmReleasesList(
+  clusterId: string,
+  namespace: string | null,
+): Promise<HelmReleasesResult> {
+  if (isMockMode()) {
+    return { state: "available", releases: [] };
+  }
+  return unwrap(commands.helmReleasesList(clusterId, namespace));
+}
+
+/**
+ * Revision history of a release. Tauri:
+ * `commands.helmReleaseHistory(clusterId, release)`. Mock: no revisions.
+ */
+export async function helmReleaseHistory(
+  clusterId: string,
+  release: ReleaseRef,
+): Promise<HelmHistoryResult> {
+  if (isMockMode()) {
+    return { state: "available", revisions: [] };
+  }
+  return unwrap(commands.helmReleaseHistory(clusterId, release));
+}
+
+/**
+ * Masked values of a release (`revision: null` = latest; `all` = computed
+ * values). Tauri: `commands.helmReleaseValues(…)`. Mock: an empty document.
+ */
+export async function helmReleaseValues(
+  clusterId: string,
+  release: ReleaseRef,
+  revision: number | null,
+  all: boolean,
+  detail: ValuesDetail = "structure",
+): Promise<HelmValuesResult> {
+  if (isMockMode()) {
+    return { state: "available", detail, values: "{}" };
+  }
+  return unwrap(commands.helmReleaseValues(clusterId, release, revision, all, detail));
+}
+
+/**
+ * Masked manifest of a release (`revision: null` = latest). Tauri:
+ * `commands.helmReleaseManifest(…)`. Mock: no documents.
+ */
+export async function helmReleaseManifest(
+  clusterId: string,
+  release: ReleaseRef,
+  revision: number | null,
+): Promise<HelmManifestResult> {
+  if (isMockMode()) {
+    return { state: "available", manifest: { text: "", docs: 0, maskedDocs: 0, unparsedDocs: 0 } };
+  }
+  return unwrap(commands.helmReleaseManifest(clusterId, release, revision));
+}
+
+/**
+ * Plan a rollback / uninstall (issues one single-use confirm id). Tauri:
+ * `commands.helmMutationPrepare(clusterId, request)`. Mock: unavailable, no
+ * ticket.
+ */
+export async function helmMutationPrepare(
+  clusterId: string,
+  request: HelmMutationRequest,
+): Promise<HelmPrepareResult> {
+  if (isMockMode()) {
+    return { state: "unavailable", reason: "notInstalled", hint: MOCK_HELM_HINT };
+  }
+  return unwrap(commands.helmMutationPrepare(clusterId, request));
+}
+
+/**
+ * Run what a confirm id holds (consumes it; `typedName` = the exact release
+ * name for uninstall). Tauri: `commands.helmMutationExecute(…)`. Mock:
+ * failed, nothing runs.
+ */
+export async function helmMutationExecute(
+  clusterId: string,
+  confirmId: string,
+  typedName: string | null,
+): Promise<HelmExecuteResult> {
+  if (isMockMode()) {
+    return { state: "failed", reason: "notInstalled", hint: MOCK_HELM_HINT };
+  }
+  return unwrap(commands.helmMutationExecute(clusterId, confirmId, typedName));
 }

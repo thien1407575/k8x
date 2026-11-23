@@ -1,0 +1,6 @@
+EVD cs-32-metrics slice 32-1 (k8x-kube::prometheus bodies + prometheus_net.rs)
+Screenshot EVD-cs-32-1..3 capture is deferred to the first demo (DECISIONS #32); this note records slice 32-1 gate output only.
+Commits: abb4730 [red], 5ab0f6c [green]
+BASE_REF=2a30bd1 just guard -> zone-guard: zoneA=0 zoneB=2; test-integrity: OK
+cargo test -p k8x-kube --test prometheus --test prometheus_net -> 37/37 + 13/13 ok
+just check -> FAILS at fmt only: crates/k8x-kube/tests/prometheus.rs (READ-ONLY planner file) is not rustfmt-clean (18 hunks); all implementer files are clean. Needs Opus/planner to run rustfmt on that file; clippy/nextest/deny not reached.

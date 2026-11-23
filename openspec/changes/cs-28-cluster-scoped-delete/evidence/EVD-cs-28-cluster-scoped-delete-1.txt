@@ -1,0 +1,161 @@
+# EVD-cs-28-cluster-scoped-delete-1 — slice 28-1a (Zone B, pure functions): TDD red→green + gates
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-28-cluster-scoped-delete
+# Base: 3654d02 (planner red tests + stubs) · HEAD: ada8b3dad1aee33eff0592418d99a497bf85d7e9
+# Env: CARGO_BUILD_JOBS=2, worktree-local target dir. No cluster needed (pure functions).
+# Scope: ONLY `protected_cluster_object` + `ClusterScopeProof::verify` in
+# crates/k8x-kube/src/mutation.rs (tasks.md 28-1a "Allowed files"). 28-1b stubs untouched.
+# Design §7 EVD-cs-28-1/2/3 (dialog screenshots + e2e) are UI/e2e-slice evidence,
+# deferred until first demo (DECISIONS #32) — not this slice.
+#
+# ============================ SUMMARY / BLOCKER ============================
+# Slice 28-1a itself: DONE and green (3/3 slice tests, CS-12 27/27, clippy,
+# cargo-deny, guard, bindings no-drift). `just check` as a whole is NOT green
+# at this slice for TWO reasons outside 28-1a scope/authority:
+#   B1 (needs planner/Claude action): the READ-ONLY acceptance test file
+#      crates/k8x-kube/tests/mutation_cluster_scoped.rs, committed at base
+#      3654d02, is NOT rustfmt-clean (19 hunks over max_width=110).
+#      `cargo fmt --all --check` therefore fails AT BASE, before any
+#      implementation. Implementers must not edit acceptance tests
+#      (tasks.md header; 00-rules; Allowed files), so this cannot be fixed
+#      inside slice 28-1a. Fix = format-only commit by planner/Claude
+#      (test-integrity does not flag format-only test changes; design-review
+#      condition: commits that only add/change tests do not void G1 approval).
+#   B2 (by design, next slice): the 9 acceptance tests of slice 28-1b
+#      (mutation_access_cluster_scoped / prepare_cluster_scoped) are still
+#      red stubs — jobs.tsv queues 28-1b after 28-1a on the same base.
+#      Full-workspace nextest fails on exactly those 9 tests, nothing else.
+# `just it` NOT run in this slice per dispatch (e2e Kiri runs in the separate
+# e2e slice / merge train). The e2e test prints SKIP and passes without K8X_E2E=1.
+# ===========================================================================
+
+---------------------------------------------------------------------------
+1) TDD [red] — verified LIVE before implementation (stubs at base 3654d02)
+---------------------------------------------------------------------------
+$ cargo nextest run -p k8x-kube --locked --test mutation_cluster_scoped protected_list proof_
+        FAIL [   0.057s] (3/3) k8x-kube::mutation_cluster_scoped proof_accepts_verified_cluster_scoped_targets
+    thread 'proof_accepts_verified_cluster_scoped_targets' (51524) panicked at crates\k8x-kube\tests\mutation_cluster_scoped.rs:280:60:
+    cluster-scoped target verifies: IpcValidation("cs-28 stub: not implemented")
+     Summary [   0.058s] 3 tests run: 0 passed, 3 failed, 12 skipped
+        FAIL [   0.033s] (1/3) k8x-kube::mutation_cluster_scoped proof_refusals_name_the_field
+        FAIL [   0.046s] (2/3) k8x-kube::mutation_cluster_scoped protected_list_is_pinned
+        FAIL [   0.057s] (3/3) k8x-kube::mutation_cluster_scoped proof_accepts_verified_cluster_scoped_targets
+error: test run failed
+# (Red acceptance tests + stubs were committed by the planner at 3654d02;
+#  no separate [red] commit was created by the implementer — tests are
+#  planner-owned / READ-ONLY.)
+
+---------------------------------------------------------------------------
+2) [green] commit ada8b3d — slice tests 3/3 PASS
+---------------------------------------------------------------------------
+$ cargo nextest run -p k8x-kube --locked --test mutation_cluster_scoped protected_list proof_
+ Nextest run ID 76a7563f-da51-4e47-9f42-13d585978002 with nextest profile: default
+    Starting 3 tests across 1 binary (12 tests skipped)
+        PASS [   0.023s] (1/3) k8x-kube::mutation_cluster_scoped proof_refusals_name_the_field
+        PASS [   0.032s] (2/3) k8x-kube::mutation_cluster_scoped protected_list_is_pinned
+        PASS [   0.041s] (3/3) k8x-kube::mutation_cluster_scoped proof_accepts_verified_cluster_scoped_targets
+     Summary [   0.041s] 3 tests run: 3 passed, 12 skipped
+
+$ cargo nextest run -p k8x-kube --locked --test mutation        # CS-12 regression
+     Summary [   0.596s] 27 tests run: 27 passed, 0 skipped
+
+---------------------------------------------------------------------------
+3) just check — EXIT 1 (fails at fmt step; cause = B1 above, pre-existing at base)
+---------------------------------------------------------------------------
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-28\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check
+Diff in \\?\C:\Users\tutat\workspace\k8x-wt\cs-28\crates\k8x-kube\tests\mutation_cluster_scoped.rs:52:
+-fn info(group: &str, version: &str, resource: &str, kind: &str, namespaced: bool, verbs: &[&str]) -> ApiResourceInfo {
++fn info(
++    group: &str,
+...
+JUST_CHECK_EXIT=1
+# 19 "Diff in" hunks, ALL in crates/k8x-kube/tests/mutation_cluster_scoped.rs
+# (lines 52, 83, 90, 93, 191, 216, 236, 275, 311, 326, 410, 458, 504, 552,
+#  635, 754, 788, 795, 817). No other file in the workspace has a fmt diff.
+# Proof the defect pre-exists at base (file untouched by this slice):
+$ git diff 3654d02...HEAD -- crates/k8x-kube/tests/mutation_cluster_scoped.rs | wc -l
+0
+# The implementer's own file IS fmt-clean (cargo fmt applied to it; the
+# accidental fmt of the test file was reverted with git checkout immediately).
+
+---------------------------------------------------------------------------
+4) Remaining just check steps run individually (all green)
+---------------------------------------------------------------------------
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 15s
+CLIPPY_EXIT=0
+
+$ cargo nextest run --workspace --locked --no-fail-fast
+    Starting 1041 tests across 90 binaries
+     Summary [  22.574s] 1041 tests run: 1032 passed (1 leaky), 9 failed, 0 skipped
+NEXTEST_EXIT=100
+# The 9 failures are EXACTLY the slice 28-1b red stubs (B2), all in
+# k8x-kube::mutation_cluster_scoped:
+        FAIL an_object_that_comes_back_with_a_namespace_is_refused_before_the_dry_run
+        FAIL a_cluster_scoped_ticket_is_bound_to_its_window
+        FAIL cluster_access_failures_are_unknown_never_errors
+        FAIL cluster_access_sends_one_exact_ssar_without_namespace
+        FAIL cluster_scoped_errors_are_static_and_issue_no_ticket
+        FAIL crd_and_clusterrole_use_the_group_collection_path_without_namespace_segment
+        FAIL namespace_delete_reads_then_dry_runs_then_executes_the_same_request
+        FAIL prepare_marks_a_terminating_cluster_scoped_object
+        FAIL other_actions_and_mismatched_targets_are_refused_before_any_request
+# Everything else passes, incl. the 3 slice-28-1a tests, both D2 regression
+# guards (namespaced_access_still_refuses_cluster_targets,
+# namespaced_prepare_still_refuses_cluster_targets), all 27 CS-12 mutation
+# tests, and the e2e test (SKIP without K8X_E2E=1). "(1 leaky)" is the
+# pre-existing nextest leaky marker (same as CS-13a evidence), not a failure.
+
+$ cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+DENY_EXIT=0
+
+$ just gen-types (ran inside just check) + bindings drift check
+$ git diff ui/src/lib/bindings.ts | wc -l
+0        # line-ending-only working-copy artifact (LF/CRLF), zero content diff;
+         # restored with `git checkout -- ui/src/lib/bindings.ts` (same quirk
+         # documented in EVD-cs-13a-2-generic-table-1). Wire unchanged.
+
+---------------------------------------------------------------------------
+5) BASE_REF=3654d02 just guard — EXIT 0
+---------------------------------------------------------------------------
+$ BASE_REF=3654d02 just guard
+bash scripts/ci/zone-guard.sh 3654d02
+zone-guard: branch=ai/cc/cs-28-cluster-scoped-delete base=3654d02 changed=7 zoneA=0 zoneB=1
+  [B] crates/k8x-kube/src/mutation.rs
+bash scripts/ci/test-integrity.sh 3654d02
+test-integrity: OK
+GUARD_EXIT=0
+
+---------------------------------------------------------------------------
+6) Diff audit vs base (self-check, mirrors verifier step 4)
+---------------------------------------------------------------------------
+$ git diff 3654d02...HEAD --name-only
+crates/k8x-kube/src/mutation.rs                       <- only code file (Allowed)
+openspec/changes/cs-28-cluster-scoped-delete/...      <- planner/reviewer docs + tasks.md progress
+$ git diff 3654d02...HEAD -- Cargo.lock | grep '^-' | grep -v '^---' | wc -l
+0        # no dependency change, no lockfile churn
+# No Zone A path, no acceptance-test edit, no new unsafe/unwrap/expect/panic
+# in production code; frozen signatures unchanged; CS-12 helpers reused, not
+# refactored; new private helper `scope_resource_unknown` lives in mutation.rs.
+
+---------------------------------------------------------------------------
+7) What the architect/planner needs to decide (worker stops here, no bypass)
+---------------------------------------------------------------------------
+# B1: format-only commit on tests/mutation_cluster_scoped.rs by planner/Claude
+#     (implementer is READ-ONLY on it). Without it, `just check` fails at fmt
+#     on EVERY cs-28 slice, including after 28-1b/28-2.
+# B2: at slice 28-1a the 9 nextest failures are the designed red of 28-1b
+#     (jobs.tsv: rust|28-1b|...|28-1a dependency). Either the 28-1a verifier
+#     accepts exactly those 9 expected-red tests, or 28-1a+28-1b are verified
+#     together after 28-1b lands. The worker did NOT implement 28-1b (out of
+#     the assigned slice) and did NOT touch the stubs or the tests.
+# Per dispatch rule 7 and 00-rules ("STOP and say so — never break silently"),
+# this is reported as BLOCKED on the whole-check gate, with slice 28-1a itself
+# complete and green.
+#
+# just it: NOT run (dispatch rule 5 — e2e Kiri in the separate e2e slice /
+# merge train). Integration debt: e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole
+# (needs 28-1b + 28-2 first; currently SKIP-passes without K8X_E2E=1).

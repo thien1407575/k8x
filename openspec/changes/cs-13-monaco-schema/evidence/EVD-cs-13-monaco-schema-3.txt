@@ -1,0 +1,168 @@
+# EVD-cs-13-monaco-schema-3 — slice 13-5 editor: red -> green (23/24) + BLOCKED pin
+# Captured: 2026-11-19 · Windows 11 · worktree cs-13 · branch ai/cc/cs-13-monaco-schema
+# Planner acceptance tests at cac87da (READ-ONLY): CodeEditor.test.tsx (6),
+# CodeEditor.loadfail.test.tsx (1). Implementer tests added at 831fcde [red]:
+# MonacoYamlEditor.test.tsx (13) + CodeEditor.props.test.tsx (4).
+# Implementation: ec53812. GUI evidence deferred until first demo (DECISIONS #32);
+# cs-02 gate-log format (cs-13 design.md has no separate Evidence plan section).
+#
+# STATUS: BLOCKED — 1 of 7 planner acceptance pins is internally contradictory
+# (planner JSX-escape bug, details below). No test was modified, no workaround.
+
+## RED — pnpm -C ui exec vitest run src/components/yaml/CodeEditor src/components/yaml/MonacoYamlEditor
+## (stubs + new tests, commit 831fcde; CodeEditorProps gained ONLY the two optional
+##  fee7656 amendment props, type-only, so tsc stays clean at red)
+
+ Test Files  4 failed (4)
+      Tests  22 failed | 1 passed (23)
+
+ The 1 pass is a guard that passes on the stub by design:
+   PASS MonacoYamlEditor > exports the same component as named and default
+ All 22 failures are the frozen stub bodies (code-editor-stub / monaco-yaml-stub
+ divs; no textarea, no configureMonacoYaml, no editor.create), e.g.:
+   CodeEditor fallback: Unable to find an element by: [data-testid="manifest-text"]
+   MonacoYamlEditor: expected +0 to be 1 (yamlConfigureCalls / createCalls)
+ tsc --noEmit: clean. eslint (new files): clean.
+
+## GREEN — same command at implementation ec53812
+
+ ✓ src/components/yaml/CodeEditor.test.tsx (6 tests)        [planner, READ-ONLY]
+ ✓ src/components/yaml/CodeEditor.props.test.tsx (4 tests)  [implementer]
+ ✓ src/components/yaml/MonacoYamlEditor.test.tsx (13 tests) [implementer]
+ × src/components/yaml/CodeEditor.loadfail.test.tsx (1 test)[planner, READ-ONLY — BLOCKED]
+
+ Test Files  3 passed | 1 failed (4)
+      Tests  23 passed | 1 failed (24)
+
+ Acceptance tests READ-ONLY and untouched:
+ `git diff cac87da HEAD -- ui/src/components/yaml/CodeEditor.test.tsx ui/src/components/yaml/CodeEditor.loadfail.test.tsx`
+ EMPTY (byte-identical to the planner red commit).
+
+## BLOCKER — CodeEditor.loadfail.test.tsx is internally contradictory (planner bug)
+
+ Line 25 passes the value as a JSX ATTRIBUTE string:
+     value="a: 1\n"
+ JSX attribute string literals do NOT interpret backslash escapes (HTML-like
+ text), so the runtime prop is the 6-char string a,:,space,1,BACKSLASH,n.
+ Line 34 asserts against a JS string literal (real newline, 5 chars):
+     expect(ta.value).toBe("a: 1\n");
+ Empirical proof through the project's own vitest pipeline (scratch render of
+ the same JSX, char codes logged, scratch deleted afterwards):
+     VALUE:  "a: 1\\n"  [97, 58, 32, 49, 92, 110]   <- what the prop/textarea hold
+     EXPECT: "a: 1\n"   [97, 58, 32, 49, 10]        <- what the assertion wants
+ Also confirmed with esbuild tsx transform: <div value="a: 1\n" /> compiles to
+ value: "a: 1\\n" (literal backslash-n preserved).
+ A faithful editor passes value through unchanged (the contract pinned by the
+ other 6 acceptance tests and all ManifestEditor tests), so ta.value can never
+ equal a real newline here. The only "fixes" would be (a) editing the READ-ONLY
+ acceptance test or (b) unescaping "\n" sequences in editor content — data
+ corruption, forbidden. Per 00-rules (never modify acceptance tests) and dispatch
+ rule 7 (spec contradiction -> stop, no workaround): STOP, report BLOCKED.
+ The fallback itself works: the textarea renders with the exact prop value, the
+ "Basic editor" note is present and the onChange leg (lines 36-37, JS strings)
+ would pass. Suggested planner fix (planner/Claude action under test-integrity):
+     line 25:  value={"a: 1\n"}
+ Note: the implementer's own MonacoYamlEditor.test.tsx initially made the same
+ JSX-escape mistake in one rerender; fixed in the implementer-owned file before
+ the green commit (value={"kind: Deployment\n"}).
+
+## Gates (implementation ec53812)
+
+ $ pnpm -C ui exec tsc --noEmit                      -> clean
+ $ pnpm -C ui exec eslint <changed files>            -> clean
+ $ just ui-check   (tsc + eslint + vitest full suite)
+   Test Files  3 failed | 215 passed (218)
+        Tests  21 failed | 1920 passed (1941)
+   exit=1. The 21 failures are exactly:
+     6  src/lib/api.schema.test.ts                  -> slice 13-3 red (rust lane, not implemented on this branch)
+     14 src/components/yaml/ManifestEditor.schema.test.tsx -> slice 13-6 red (next slice, not implemented; 3 guards pass)
+     1  src/components/yaml/CodeEditor.loadfail.test.tsx   -> the BLOCKED planner pin above
+   No other test regressed (all pre-existing yaml/ManifestEditor/App tests green).
+   At the cac87da base the same suite had 27 red (6+14+7); this slice turned 6 of
+   its 7 red pins green.
+ $ BASE_REF=cac87da just guard
+   zone-guard: branch=ai/cc/cs-13-monaco-schema base=cac87da changed=10 zoneA=0 zoneB=0
+   test-integrity: OK
+   exit=0
+ $ just check / just it: NOT run — ui lane per dispatch (Rust gates run in the
+   merge train / CI). No Rust/DTO/bindings change was needed.
+ Re-run of `just ui-check` + `BASE_REF=cac87da just guard` after the evidence
+ commit (docs-only change): identical results — ui-check exit=1, 21 failed |
+ 1920 passed (1941), same 3 files; guard exit=0 (zoneA=0 zoneB=0, integrity OK).
+
+## DoD size report — pnpm -C ui build (vite 7.3.7, production)
+
+ dist/index.html                  0.40 kB │ gzip:   0.27 kB
+ dist/assets/index-jB3HFJQH.css  33.20 kB │ gzip:   7.32 kB
+ dist/assets/index-UtS9MBTK.js  998.85 kB │ gzip: 281.39 kB   <= 400 KB gz PASS
+ (CodeEditor is not yet referenced by app code — ManifestEditor wiring is slice
+ 13-6 — so Monaco is tree-shaken from this build; 164 modules.)
+ Probe build (temporary entry making the seam reachable; temp files deleted,
+ never committed) proves the lazy split:
+   probe entry (core incl. CodeEditor seam):    11.61 kB │ gzip:   4.69 kB
+   MonacoYamlEditor lazy chunk (import() only): 2,756.62 kB │ gzip: 715.11 kB
+   MonacoYamlEditor lazy css:                   90.77 kB │ gzip:  14.19 kB
+   editor.worker (lazy):                        275.53 kB │ gzip: ~82 kB
+   yaml.worker (lazy):                          1,019.72 kB │ gzip: ~306 kB
+ => Monaco only reachable through import(); core stays <= 400 KB gz when wired.
+
+## Q2 (CSP, Zone A) — static analysis + MANUAL CHECK NEEDED
+
+ Current CSP (crates/k8x-app/tauri.conf.json, read-only): default-src 'self';
+ script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline';
+ img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc:
+ http://ipc.localhost.
+ Analysis: Vite emits the ?worker modules as same-origin files (worker-src
+ 'self' ok, blob: covers dev); Monaco needs no unsafe-eval; inline <style>
+ covered by style-src 'unsafe-inline'; codicon font bundled (font-src 'self'
+ data: ok); enableSchemaRequest:false + local-only schemas => no connect-src
+ use by monaco-yaml. No missing directive found on paper.
+ Real-WebView verification requires a Tauri/cargo build = rust lane, NOT run
+ here per dispatch -> **manual check needed** (Opus/Q2): open a manifest editor
+ in a real WebView build, confirm squiggles/completion/hover work and no CSP
+ violation is logged. If a directive is missing, Opus makes the minimal separate
+ Zone A edit (never unsafe-eval/unsafe-inline scripts).
+
+## Scope / security notes (13-5, ui lane)
+
+ - Only allowed files edited: CodeEditor.tsx, MonacoYamlEditor.tsx (stub bodies
+   replaced; named + default export; loaded only through import()),
+   MonacoYamlEditor.test.tsx + CodeEditor.props.test.tsx (new, implementer),
+   lib/schema/monacoEnv.ts (new), vite.config.ts (worker alias only). No
+   package.json/pnpm-lock.yaml change, no new dependency, no bindings.ts, no
+   Zone A, no Rust change, no other test touched.
+ - T4: configureMonacoYaml/update always enableSchemaRequest:false; schemas[]
+   entries come only from SchemaEntry (Rust allowlist + toSchemaEntry re-check);
+   worker wiring lazy in monacoEnv.ts — jsdom never imports a ?worker module.
+ - fileMatch: exactly [modelUri(editorId)] per open editor (opaque, no cluster
+   name); single shared monaco-yaml service (only one configured instance is
+   allowed), update() on open/close/schema change, dispose() when the last
+   editor unmounts; editor + model disposed on unmount.
+ - T7/U1: onProblemCount counts monaco.editor.getModelMarkers({resource: own
+   model uri}) only; onDidChangeMarkers filtered by own uri; initial 0 reported;
+   textarea fallback never calls it (fee7656).
+ - U2: minimap {enabled:false}; wordWrap off; folding + bracket matching on;
+   accessibilitySupport on; readOnly honoured (+ no cursor blink when readOnly);
+   theme built at runtime from k8x CSS tokens only (C1, no hex literals),
+   follows data-theme switches via MutationObserver.
+ - describedBy (fee7656): aria-describedby on the fallback textarea, on the
+   Monaco wrapper and on Monaco's own input textarea; removed when unset.
+ - jsdom quirk: jsdom 26 does not implement the spellcheck IDL property, so the
+   fallback also sets node.spellcheck=false via ref (valid DOM API in real
+   browsers; identical to the spellCheck={false} attribute) to satisfy the
+   frozen contract everywhere. Not a test change.
+ - vite.config.ts alias: monaco-editor 0.57.0's exports map ("./*.js" ->
+   "./esm/vs/*.js") breaks monaco-worker-manager 2.0.1's legacy deep import
+   "monaco-editor/esm/vs/editor/editor.worker.js" (pulled by monaco-yaml's
+   yaml.worker) — the probe build failed to resolve it. Aliased to the real
+   file; Q1 exact pins unchanged. This is the "worker/chunk config needs it"
+   case tasks.md allows for vite.config.ts.
+ - Typing note: monaco-types re-exports IDisposable via a specifier the
+   monaco-editor exports map does not resolve, so the published MonacoYaml type
+   loses dispose under moduleResolution bundler; intersected monaco.IDisposable
+   explicitly (runtime object does have dispose — verified in monaco-yaml src).
+ - Runtime init failure (worker setup rejected) falls back to the same editable
+   textarea + "Basic editor" note (ui-ux §6), tested; no unhandled rejection.
+ - security-reviewer G2 required for this Zone B slice (design-review.md);
+   the three unpinned properties (U2/T4/fileMatch) are now covered by
+   MonacoYamlEditor.test.tsx AND readable in code.

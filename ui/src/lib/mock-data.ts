@@ -14,6 +14,8 @@ import type {
   PodContainers_Serialize as PodContainersFixture,
   PodDescribe_Serialize as PodDescribeFixture,
   PodRow_Serialize as PodRowFixture,
+  ReleaseSummary as HelmReleaseFixture,
+  RevisionRow as HelmRevisionFixture,
 } from "./bindings";
 
 /** Static app metadata for fixture mode (statusbar version — ui-ux §1.1). */
@@ -258,6 +260,20 @@ export const MOCK_POD_DESCRIBE: Readonly<Record<string, PodDescribeFixture>> = {
         envFrom: [{ kind: "secret", name: "api-secrets", prefix: null }],
       },
       {
+        name: "istio-proxy",
+        kind: "main",
+        image: "docker.io/istio/proxyv2:1.22.0",
+        ready: true,
+        restartCount: 0,
+        state: { state: "running", reason: null, message: null, exitCode: null, startedAt: "2026-11-12T08:00:10Z", finishedAt: null },
+        lastState: null,
+        oomKilled: false,
+        resources: { requests: [{ resource: "cpu", value: "10m" }], limits: [] },
+        ports: [],
+        env: [],
+        envFrom: [],
+      },
+      {
         name: "migrate",
         kind: "init",
         image: "ghcr.io/example/migrate:1.2",
@@ -275,3 +291,20 @@ export const MOCK_POD_DESCRIBE: Readonly<Record<string, PodDescribeFixture>> = {
     truncated: false,
   },
 };
+
+// ---------------------------------------------------------------------------
+// CS-33 (33-3a) — Helm fixtures (append-only). Fixture mode never fabricates a
+// release (api.ts returns none); these rows are for component tests / demos.
+// Values are the COMPACT masked json Rust ships; the UI pretty-prints it.
+// ---------------------------------------------------------------------------
+export const HELM_RELEASES: readonly HelmReleaseFixture[] = [
+  { name: "web", namespace: "checkout", revision: 7, status: "deployed", chart: "web-1.4.2", appVersion: "2.3.1", updated: "2026-11-20 10:12:03 +0000 UTC" },
+  { name: "redis", namespace: "checkout", revision: 3, status: "failed", chart: "redis-19.1.0", appVersion: "7.2.4", updated: "2026-11-19 08:00:00 +0000 UTC" },
+];
+
+export const HELM_VALUES_COMPACT = '{"replicaCount":"<masked>","image":{"repository":"<masked>","tag":"<masked>"},"debug":false}';
+
+export const HELM_HISTORY: readonly HelmRevisionFixture[] = [
+  { revision: 7, status: "deployed", chart: "web-1.4.2", appVersion: "2.3.1", updated: "2026-11-20 10:12:03 +0000 UTC", description: "Upgrade complete" },
+  { revision: 6, status: "superseded", chart: "web-1.4.1", appVersion: "2.3.0", updated: "2026-11-12 09:00:00 +0000 UTC", description: "Upgrade complete" },
+];

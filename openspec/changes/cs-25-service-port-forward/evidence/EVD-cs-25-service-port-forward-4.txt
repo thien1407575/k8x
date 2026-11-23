@@ -1,0 +1,57 @@
+# EVD-cs-25-service-port-forward-4 — CS-25-3 gates: just check + BASE_REF=e1c8e31 just guard
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-25-service-port-forward
+# HEAD at gate time: 22e11d5 (test commit; base e1c8e31 = 25-2 evidence commit).
+# Lane: Rust only (25-3 touches no ui/ source; just ui-check not required).
+# ui/src/lib/bindings.ts: `just check` ran gen-types as usual; the pre-existing
+# worktree drift stays UNSTAGED (25-2 kickoff ruling) — not part of any commit.
+
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-25\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check            # clean, no output
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking k8x-kube v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-25\crates\k8x-kube)
+   Compiling k8x-app v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-25\crates\k8x-app)
+    Checking k8x-term v0.1.0 (…)
+    Checking k8x-core v0.1.0 (…)
+    Checking k8x-cli v0.1.0 (…)
+    Checking k8x-helm v0.1.0 (…)
+    Checking k8x-mcp v0.1.0 (…)
+    Checking k8x-registry v0.1.0 (…)
+    Checking k8x-metrics v0.1.0 (…)
+    Checking k8x-agent v0.1.0 (…)
+    Checking k8x-acp v0.1.0 (…)
+    Checking k8x-store v0.1.0 (…)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 47.11s
+cargo nextest run --workspace --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.27s
+────────────
+ Nextest run ID 137d5b1e-d975-420c-9c5c-4ec00013c04f with nextest profile: default
+    Starting 1026 tests across 89 binaries
+        PASS [   0.066s] ( 968/1026) k8x-kube::service_port_forward_e2e e2e_kiri_service_port_forward_no_ready_endpoints
+        PASS [   0.076s] ( 969/1026) k8x-kube::service_port_forward_e2e e2e_kiri_service_port_forward_named_target_port_http_200
+        PASS [   0.054s] ( 970/1026) k8x-kube::service_port_forward_e2e e2e_kiri_service_port_forward_pod_deleted_ends_forward
+(… 1026 PASS lines total; the 3 new e2e tests take the SKIP path without K8X_E2E=1 …)
+────────────
+     Summary [  19.937s] 1026 tests run: 1026 passed (1 leaky), 0 skipped
+cargo deny check
+(… pre-existing duplicate-version warnings for windows-targets/winnow/winreg families …)
+advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+$ BASE_REF=e1c8e31 just guard   # after the test commit 22e11d5
+bash scripts/ci/zone-guard.sh e1c8e31
+zone-guard: branch=ai/cc/cs-25-service-port-forward base=e1c8e31 changed=1 zoneA=0 zoneB=1
+  [B] crates/k8x-kube/tests/service_port_forward_e2e.rs
+bash scripts/ci/test-integrity.sh e1c8e31
+test-integrity: OK
+exit=0
+
+# Notes:
+# - zone-guard classifies the new test path as Zone B by zones.toml pattern; the
+#   file is explicitly in the 25-3 allowlist (tasks.md "Allowed files / 25-3").
+#   zoneA=0; no Zone A path touched.
+# - test-integrity: zero findings (no test deleted/edited, no #[ignore]/#[allow]/
+#   unsafe added, no unwrap/expect in production paths, no manifest change —
+#   hence no "manifest dependency" finding either; design.md lists NO new deps).
+# - Kiri e2e acceptance run: see EVD-cs-25-service-port-forward-3.txt (3/3 PASS).

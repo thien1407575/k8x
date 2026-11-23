@@ -1,0 +1,9 @@
+EVD-cs-32-metrics-3 — slice 32-3 (ui lane) implementation run, 2026-11-21 (retry after red-test fixes 23e3f45)
+Manual GUI capture (chart light/dark, throttling no-limit row, unavailable states): deferred to the first demo (DECISIONS #32).
+
+`just ui-check` (tsc + eslint + vitest): tsc OK, eslint OK, vitest 2698 passed / 0 failed (277 files, 277 passed).
+The six earlier failures (istio-proxy fixture, fake-timer waitFor, storage spy, windowLabel rename) were
+planner-owned test/fixture defects fixed in 23e3f45; no assertion weakened.
+
+`BASE_REF=dc18436 just guard`: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK.
+Optional G2-32-2 NIT-1 (api.ts mid-file imports): not done — api.ts has many mid-file import blocks, out of 32-3 scope.

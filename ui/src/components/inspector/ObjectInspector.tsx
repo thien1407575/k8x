@@ -37,9 +37,13 @@ import type { ObjectView, ResourceEvents, TableColumn, TableRow } from "../../li
 import { resourceConfigmapData, resourceSecretKeys, secretReveal } from "../../lib/api";
 import type { ConfigDataLoaders } from "../../lib/configData/types";
 import { objectRefOf, overviewRows } from "../../lib/inspect/object";
+import type { ServiceForwardController } from "../../lib/portForward/service";
 import Icon from "../icons/Icon";
 import ObjectBody from "./object/ObjectBody";
 import { errorText } from "./InspectorView";
+import TopologyPanel from "../topology/TopologyPanel";
+import type { TopologyApi } from "../../lib/topology/useTopology";
+import type { TopoNode, TopologyRoot } from "../../lib/bindings";
 
 export type ObjectSnapshot = { kindLabel: string; columns: readonly TableColumn[]; row: TableRow };
 
@@ -67,6 +71,19 @@ export type ObjectInspectorProps = {
   /** CS-21-2d pass-through to ObjectBody (see its props). */
   resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
   onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
+  /** CS-25-2 pass-through to ObjectBody (OQ-25-16): Service port-forward
+   *  wiring; absent ⇒ the Service section stays read-only. */
+  serviceForward?: ServiceForwardController;
+  /** CS-33 (33-3b, additive): present => an Overview / Topology tablist. The
+   *  Topology panel mounts lazily on first select (zero calls before) and
+   *  stays mounted afterwards; absent => the DOM is unchanged. */
+  topology?: {
+    root: TopologyRoot;
+    namespace: string;
+    context: string;
+    api?: TopologyApi;
+    onOpenNode: (node: TopoNode) => void;
+  };
   onClose: () => void;
 };
 
@@ -79,8 +96,13 @@ export default function ObjectInspector({
   actions,
   resolveOwner,
   onShowResource,
+  serviceForward,
+  topology,
   onClose,
 }: ObjectInspectorProps) {
+  const [tab, setTab] = useState<"overview" | "topology">("overview");
+  // Lazy: the panel (and its single fetch) exists only once the tab was selected.
+  const [topologySeen, setTopologySeen] = useState(false);
   const [view, setView] = useState<ManifestView | null>(null);
   const [error, setError] = useState<unknown>(null);
   // Bumped by Retry to re-run the load effect (same activity args).
@@ -156,6 +178,7 @@ export default function ObjectInspector({
         resolveOwner={resolveOwner}
         onShowResource={onShowResource}
         configData={CONFIG_DATA_LOADERS}
+        serviceForward={serviceForward}
       />
     );
   } else if (error !== null) {
@@ -208,6 +231,23 @@ export default function ObjectInspector({
     );
   }
 
+  const overviewAndBody = (
+    <>
+      {/* Overview from the table-row snapshot (absent on a reloaded tab). */}
+      {overview !== null && (
+        <div data-testid="object-inspector-overview" className="border-b border-border px-3 py-2 text-xs">
+          {overview.map((r) => (
+            <div key={r.label} className="flex gap-2 py-0.5">
+              <span className="w-28 shrink-0 text-muted">{r.label}</span>
+              <span className="mono min-w-0 break-all text-fg">{r.value}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {body}
+    </>
+  );
+
   return (
     <section
       data-testid="object-inspector"
@@ -239,18 +279,58 @@ export default function ObjectInspector({
           </button>
         </div>
       </div>
-      {/* Overview from the table-row snapshot (absent on a reloaded tab). */}
-      {overview !== null && (
-        <div data-testid="object-inspector-overview" className="border-b border-border px-3 py-2 text-xs">
-          {overview.map((r) => (
-            <div key={r.label} className="flex gap-2 py-0.5">
-              <span className="w-28 shrink-0 text-muted">{r.label}</span>
-              <span className="mono min-w-0 break-all text-fg">{r.value}</span>
-            </div>
+      {topology !== undefined && (
+        <div role="tablist" aria-label="Inspector views" data-testid="object-inspector-tabs" className="flex gap-1 border-b border-border px-3 pt-1">
+          {(["overview", "topology"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              id={`object-inspector-tab-${t}-btn`}
+              data-testid={`object-inspector-tab-${t}`}
+              aria-selected={tab === t}
+              aria-controls={`object-inspector-panel-${t}`}
+              tabIndex={tab === t ? 0 : -1}
+              onClick={() => {
+                setTab(t);
+                if (t === "topology") setTopologySeen(true);
+              }}
+              className={`rounded-t px-3 py-1 text-xs ${tab === t ? "border-b-2 border-accent text-fg" : "text-muted hover:text-fg"}`}
+            >
+              {t === "overview" ? "Overview" : "Topology"}
+            </button>
           ))}
         </div>
       )}
-      {body}
+      {topology === undefined ? (
+        overviewAndBody
+      ) : (
+        <div
+          id="object-inspector-panel-overview"
+          role="tabpanel"
+          aria-labelledby="object-inspector-tab-overview-btn"
+          className={tab === "overview" ? "flex flex-col" : "hidden"}
+        >
+          {overviewAndBody}
+        </div>
+      )}
+      {topology !== undefined && topologySeen && (
+        <div
+          id="object-inspector-panel-topology"
+          role="tabpanel"
+          aria-labelledby="object-inspector-tab-topology-btn"
+          className={tab === "topology" ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+        >
+          <TopologyPanel
+            clusterId={clusterId}
+            context={topology.context}
+            namespace={topology.namespace}
+            root={topology.root}
+            api={topology.api}
+            onOpenNode={topology.onOpenNode}
+          />
+        </div>
+      )}
     </section>
   );
 }

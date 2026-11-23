@@ -1,0 +1,215 @@
+# EVD-cs-30-terminal-ui-2 — CS-30 slice 30-2a (shell integration + detector wiring + wire) verification log
+# Captured: 2026-11-20 · Windows 11 · worktree k8x-wt/cs-30 · branch ai/cc/cs-30-terminal-ui
+# Base: ddecef9 (G1 APPROVED, Reviewed-Commit 597dcbd; provisional rulings Q11-Q17 govern)
+# Red commits: c088879 (stubs), 90fbf72 (Rust tests), eb568a6 (UI test), 755e179 (Active-state test)
+# Green commits: faa2a80 feat(k8x-term) [green] · 4af42db feat(k8x-app) · 323f9c4 feat(ui) [green]
+# Implementer: opencode/qwen4-max-preview · Tests READ-ONLY, untouched.
+# Scope = 30-2a per Q11: everything EXCEPT the OsRandom body (keeps failing closed until
+# the Q2 getrandom ruling; 30-2b). The ONLY allowed red test is
+# detect_options.rs::os_random_yields_valid_distinct_nonces.
+# Evidence plan design §7 (spike/demo) deferred to first demo per DECISIONS #32 — this file
+# is the slice verification log (cs-02 / EVD-1 style). `just it` NOT run in this slice.
+
+== 1. Q5 probe — ConPTY passes OSC 133/633 through (PASS, attempt 3) ==
+
+Throwaway probe in gitignored .tmp/cs30-probe/ (probe.rs, never committed): spawns Windows
+PowerShell in a real ConPTY via portable-pty 0.9.0, writes synthetic 133;A / 633;E / 133;C /
+plain OUTPUT-OK / 133;D;0 marks with a fake probe nonce, checks the master-side byte stream.
+
+Attempt history (attempts 1-2 were PROBE HARNESS bugs, not ConPTY behavior):
+  1. FAIL — probe used blocking child.wait() while the reader thread needed the master
+     dropped to see EOF; deadlock. Fixed: poll try_wait + deadline + kill fallback
+     (mirrors session.rs waiter_loop).
+  2. FAIL — ConPTY (INHERIT_CURSOR) emits ESC[6n and blocks the shell until the terminal
+     answers; the probe never answered. Fixed: reply ESC[1;1R and strip the query
+     (production answer_conpty_queries already does exactly this).
+  3. PASS — all five marks + plain text byte-identical in the master stream.
+
+$ .tmp/cs30-probe/probe.exe   (output verbatim, .tmp/cs30-probe/probe-output.txt, 276 bytes read)
+probe: ConPTY OSC 133/633 passthrough (CS-30 Q5)
+powershell: C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe
+spawned, polling exit
+child exit: Some(0)
+bytes read from pty master: 276
+  [PASS] OSC 133;A (prompt start)
+  [PASS] OSC 633;E (command line)
+  [PASS] OSC 133;C (output start)
+  [PASS] plain text OUTPUT-OK
+  [PASS] OSC 133;D;0 (finished)
+  [PASS] ESC byte present anywhere
+verbatim excerpt (lossy, first 600 chars):
+"\u{1b}[6n\u{1b}[?9001h\u{1b}[?1004h\u{1b}[m\u{1b}]0;C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\u{7}\u{1b}[?25h\u{1b}]133;A;n=probeNonce1234567890ab\u{7}\u{1b}]633;E;kubectl get pods -n probe;n=probeNonce1234567890ab\u{7}\u{1b}]133;C;n=probeNonce1234567890ab\u{7}OUTPUT-OK\u{1b}]133;D;0;n=probeNonce1234567890ab\u{7}\u{1b}[?9001l\u{1b}[?1004l"
+RESULT: PASS - ConPTY passes OSC 133/633 through unchanged
+
+== 2. Red baselines (stubs at base ddecef9, before implementation) ==
+
+$ cargo nextest run -p k8x-term -p k8x-intent --no-fail-fast
+    Summary: 148 tests run: 102 passed, 46 failed
+    (matches planner tasks.md "57 tests, 46 red, 11 pass on the stubs":
+     148 = 91 pre-existing + 57 new; 102 = 91 + 11 regression pins)
+
+$ pnpm -C ui exec vitest run src/lib/terminal/ipc.detected.test.ts
+    Test Files  1 failed (1)
+         Tests  3 failed | 4 passed (7)
+    (exactly the planner prediction: missing exitCode null-normalization x1,
+     detected-field normalization x1, reducer undefined for new events x1)
+
+== 3. Green — Rust acceptance + existing tests ==
+
+$ cargo nextest run -p k8x-term -p k8x-intent -E 'not test(os_random_yields_valid_distinct_nonces)' --no-fail-fast
+     Summary [   6.642s] 147 tests run: 147 passed, 1 skipped
+exit=0   (1 skipped = the Q11-excluded os_random test; all 57 new acceptance tests green,
+          incl. detect_session real-pty pins on Windows: unsupported_shell_runs_plain_and_keeps_the_pin_kubeconfig,
+          rng_failure_opens_a_plain_session_with_no_integration, forged_marks_in_real_pty_output_are_ignored,
+          integrable_shell_with_a_good_rng_reports_active_and_cleans_its_dir (pwsh, Counting RNG => Active,
+          dir cleaned before Exit), pod_exec_has_no_shell_integration)
+
+Two Windows-specific defects found while going green (fixed in allowed files, probes in .tmp/):
+
+(a) cmd.exe /C quoting — forged_marks_in_real_pty_output_are_ignored failed with
+    "The filename, directory name, or volume label syntax is incorrect." Root cause:
+    portable-pty 0.9.0 quotes every argv entry containing spaces/quotes with MSVCRT rules
+    (inner quote -> \"), which cmd.exe does not understand; `type "<path>"` arrived as
+    `type \"<path>\"`. Verified with a 4-variant ConPTY probe (.tmp/cs30-probe/cmdquote.rs):
+        1 quoted (test shape): exit=Some(1) marker=false   <- MSVCRT \" breaks cmd
+        2 unquoted:            exit=Some(0) marker=true
+        3 split args:          exit=Some(0) marker=true
+        4 /S quoted:           exit=Some(1) marker=false
+    Fix: session.rs windows_cmd_argv — quote-aware re-tokenization of the /C or /K tail into
+    separate argv entries (clean outer quotes only; quoted no-space tokens keep literal
+    meaning via cmd ^-escaping of metacharacters). Tails without quotes are untouched, so
+    all pre-existing cmd tests keep their exact behavior. Test intent preserved: the forged
+    OSC bytes now actually flow through the pty and are ignored by the detector.
+
+(b) fish argv — argv_and_env_shape_per_shell failed on the raw-path substring pin:
+    escaping EVERY backslash doubled Windows path separators. fish manual ("Quotes"):
+    inside single quotes only \' and \\ are meaningful; a lone backslash before any other
+    character is literal. Fix: integration/mod.rs fish_single_quote doubles a backslash
+    only when it precedes \ or ' — Windows paths keep their raw form, Unix semantics exact.
+
+Also fixed en route: dir.rs RESERVED device-name array size 22 -> 24 (CON, PRN, AUX, NUL,
+CLOCK$, COM1-9, LPT1-9, CONIN$; compile error on first build).
+
+$ cargo nextest run --workspace --locked --no-fail-fast -E 'not test(os_random_yields_valid_distinct_nonces)'
+     Summary [  68.291s] 1240 tests run: 1240 passed (1 leaky), 1 skipped
+exit=0   ("1 leaky" = k8x-kube::auth_wait hanging_plugin_times_out_with_actionable_auth_error,
+          pre-existing nextest leaky annotation, outside cs-30 scope; 1 skipped = Q11 exclusion)
+
+== 4. just check — fails ONLY on the Q11-allowed os_random test ==
+
+$ just check
+    (gen-types OK; cargo fmt --all --check OK; both clippy gates OK)
+    cargo nextest run --workspace --locked:
+        FAIL [0.088s] k8x-term::detect_options os_random_yields_valid_distinct_nonces
+        thread '...' panicked at crates\k8x-term\tests\detect_options.rs:170:43:
+        OS random available: RandomError
+     Summary [  21.104s] 1133/1241 tests run: 1132 passed (1 leaky), 1 failed, 0 skipped
+    warning: 108/1241 tests were not run due to test failure
+error: recipe `check` failed on line 20 with exit code 100
+
+Per Q11 this is the ONE allowed red: OsRandom keeps returning RandomError (fail closed)
+until the maintainer rules Q2 (getrandom). NO RandomState fallback (M3). The remaining
+108 tests were run via the --no-fail-fast exclusion in §3: 1240/1240 green.
+Remaining just check step run individually:
+
+$ cargo deny check
+    advisories ok, bans ok, licenses ok, sources ok
+exit=0
+
+fmt note: EVD-1's PRE-EXISTING hardening_h2.rs fmt defect (base 7ce7903) does NOT exist at
+this base: `git show ddecef9:crates/k8x-core/tests/hardening_h2.rs | rustfmt --edition 2024 --check`
+is clean, and `cargo fmt --all --check` passes for the whole workspace after formatting the
+three new cs-30 files (dir.rs, session.rs, wire.rs) with rustfmt --edition 2024.
+
+== 5. Clippy gates / gen-types / UI ==
+
+$ cargo clippy --workspace --all-targets -- -D warnings
+exit=0
+$ cargo clippy --workspace --lib --bins -- -D clippy::unwrap_used -D clippy::expect_used
+exit=0
+
+$ just gen-types
+    bindings written to ui/src/lib/bindings.ts
+$ git diff ui/src/lib/bindings.ts   (before the ui commit)
+    1 file changed, 56 insertions(+), 2 deletions(-)
+    diff = TerminalEvent::{detected, commandFinished} in BOTH Serialize/Deserialize unions
+    + DetectedIntent/DetectedIntent_Serialize/DetectedIntent_Deserialize + DetectedNs +
+    DetectedVerb DTOs.
+    NOTHING else (verified line-by-line; exitCode optional on Deserialize, null on Serialize).
+
+$ pnpm -C ui exec vitest run src/lib/terminal/ipc.detected.test.ts
+    Test Files  1 passed (1)
+         Tests  7 passed (7)
+exit=0   (was 3 failed | 4 passed at red baseline)
+
+$ just ui-check
+    pnpm -C ui exec tsc --noEmit   OK
+    pnpm -C ui lint (eslint .)     OK
+    pnpm -C ui test --run:
+    Test Files  229 passed (229)
+         Tests  2065 passed (2065)
+exit=0
+
+== 6. just guard (BASE_REF=ddecef9, after the green commits) ==
+
+$ BASE_REF=ddecef9 just guard
+bash scripts/ci/zone-guard.sh ddecef9
+zone-guard: branch=ai/cc/cs-30-terminal-ui base=ddecef9 changed=10 zoneA=0 zoneB=7
+  [B] crates/k8x-app/src/terminal.rs
+  [B] crates/k8x-term/src/integration/dir.rs
+  [B] crates/k8x-term/src/integration/mod.rs
+  [B] crates/k8x-term/src/integration/nonce.rs
+  [B] crates/k8x-term/src/integration/pump.rs
+  [B] crates/k8x-term/src/session.rs
+  [B] crates/k8x-term/src/wire.rs
+bash scripts/ci/test-integrity.sh ddecef9
+test-integrity: OK
+exit=0   (0 Zone A files; the 3 non-[B] changed files are ui/src/lib/bindings.ts +
+          ui/src/lib/terminal/{ipc,session}.ts; no manifest/Cargo.lock change — Q2 not
+          approved yet, no getrandom dependency added)
+
+== 7. Scope / constraints conformance ==
+
+- Files changed: exactly the tasks.md 30-2 Allowed set (7 Rust source files + bindings.ts
+  via just gen-types + ipc.ts/session.ts additive cases). Acceptance tests READ-ONLY,
+  untouched (test-integrity OK). No Zone A file. No new dependency. No new Tauri command.
+- Frozen interfaces kept: open_detected stays, DetectOptions nonce crate-private (M2);
+  additive surface per Q14 (with_scripts, open_with_detection, DetectionState,
+  integration::{ShellKind, Injection, IntegrationError, shell_kind, build_injection},
+  dir::{ScriptStore, ScriptDir, sweep_dead_script_instances},
+  nonce::{RandomSource, generate_nonce, OsRandom}, pump::{DetectionPump, PumpItem}).
+- M5/Q12: nonce only in the private script file for EVERY shell (pwsh argv = -NoExit
+  -Command ". '<file>'" pointer < 1 KiB, no nonce/133;/633;/n= in argv). Q16: every mark
+  emitted literally (133;A/B/C/D + 633;E, >= 5 ";n=" per script), no printf helper.
+- Q13: zsh via ZDOTDIR + K8X_ZSH_USER_ZDOTDIR carrier; .zshenv never restores ZDOTDIR,
+  .zshrc restores + chains user files + installs hooks. Conflicting user args =>
+  UserArgsConflict => silent plain session (bash -l/-c/--rcfile/--init-file, pwsh
+  -Command/-File/-EncodedCommand prefixes + bare args, fish -c/-C/--command/--init-command,
+  zsh -c).
+- Fail-closed everywhere: RNG failure / unsupported shell / WSL / store failure / write
+  failure => plain session, DetectionState::Unavailable, no chips, no error. Script dir
+  removed after the overlay and BEFORE Exit (and on aborted open / spawn failure).
+- Sweep: <= 60 s youth guard on ALL platforms (closes create->lock race), lock held via
+  read+write open + try_lock, remove_dir_all (never follows symlinks), link-like instance
+  => remove the link only; unix base mode & 0o077 == 0 checked.
+- No unsafe; no unwrap/expect/panic! in production paths (clippy gate clean; the single
+  char::from_digit(...).unwrap_or('0') is a total fallback, not unwrap()). No logging of
+  nonce / command text / terminal output (debug logs: counts, paths, DetectionState only).
+  No PTY write from detection. Bytes to the UI unchanged (pump byte-identity pinned).
+- OsRandom body UNCHANGED (fail-closed error) per Q11; never RandomState.
+- No git push, no git config change. Conventional Commits + AI-Assisted trailer on all
+  three green commits.
+
+== 8. Outstanding (not blockers of the slice code) ==
+
+- os_random_yields_valid_distinct_nonces stays RED until Q2 (getrandom) is ruled by the
+  maintainer; then 30-2b adds the direct dep + OsRandom body. `just check` is red on that
+  one test only until then (Q11 explicitly allows this).
+- cfg(unix) acceptance (valid-mark e2e, integrated bash, symlink/mode dir tests) does not
+  build on this Windows host; it runs in ci.yml (ubuntu-22.04). Windows coverage =
+  the pwsh Active-state real-pty test + detect_pump.rs + the Q5 probe above.
+- security-reviewer APPROVE on the 30-2 diff is still required (blocking G2), incl. Q17(a)
+  (open_detected nonce re-validation is defence-in-depth; no public path builds an invalid
+  DetectOptions).
+- design.md D8/§3.3 doc sync (Q12/Q14) is Opus's at G2, not the implementer's.
+- EVD-cs-30-1..4 spike/demo evidence deferred to first demo per DECISIONS #32.

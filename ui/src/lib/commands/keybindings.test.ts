@@ -83,6 +83,7 @@ describe("DEFAULT_KEYBINDINGS (frozen P1 table)", () => {
       ["mod+shift+m", "workbench.focusMain", "global"], // CS-10a planner edit (design §4.1)
       ["mod+,", "workbench.openSettings", "global"], // evolved by cs-07 (planner edit, design §4.4)
       ["mod+b", "workbench.toggleSideBar", "global"], // evolved by cs-21 (planner edit, design §21-1 Ctrl+B)
+      ["mod+`", "workbench.newTerminal", "global"], // evolved by cs-26 (IA-26-5-e, OQ-26-14; fallback mod+shift+` if the backtick clashes)
       ["/", "table.filter", "view"],
       ["escape", "table.filter.clear", "view"],
       ["r", "workbench.refresh", "view"],
@@ -92,6 +93,8 @@ describe("DEFAULT_KEYBINDINGS (frozen P1 table)", () => {
       ["s", "resource.shell", "view"], // CS-10b planner edit (design §4.2)
       ["shift+f", "resource.portForward", "view"], // CS-11 planner edit (design §4.2)
       ["y", "resource.editYaml", "view"], // evolved by cs-09 (planner edit, design §4.2)
+      [":", "workbench.openCliBar", "global"], // evolved by cs-30 (30-3, IA-30-3-a: Q6 `:` opens the CLI bar)
+      ["mod+shift+h", "terminal.focusLastChip", "global"], // evolved by cs-30 (30-3, IA-30-3-a: Q18)
     ]);
   });
 
@@ -169,7 +172,8 @@ describe("resolveKeybinding", () => {
 
   it("unbound chords resolve to null", () => {
     expect(resolveKeybinding(DEFAULT_KEYBINDINGS, "mod+k", BASE)).toBeNull();
-    expect(resolveKeybinding(DEFAULT_KEYBINDINGS, ":", BASE)).toBeNull();
+    // evolved by cs-30 (30-3, IA-30-3-a): `:` is now bound to the CLI bar (Q6); `;` stays unbound
+    expect(resolveKeybinding(DEFAULT_KEYBINDINGS, ";", BASE)).toBeNull();
   });
 
   it("later bindings override earlier ones (user bindings are appended)", () => {

@@ -1,0 +1,127 @@
+# EVD-cs-31-layout-2 — slice 31-2 BLOCKED before implementation (spec conflict)
+
+Change: openspec/changes/cs-31-layout/  ·  Slice: 31-2  ·  Branch: ai/cc/cs-31-layout
+Base (BASE_REF): f783fc5  ·  Implementer: opencode/qwen4-max-preview
+Status: STOPPED per dispatch rule 7 ("spec mâu thuẫn → DỪNG, không lách") and
+01-workflow.md ("A doc that contradicts committed acceptance tests or frozen
+interfaces is a blocking spec issue (replan the change) — never approved, never
+'fixed' by the implementer"). NO implementation code was committed; the 31-2
+checkbox in tasks.md stays unticked. No test was modified, no Zone A touched,
+no dependency added.
+
+## 1) Baseline at HEAD f783fc5 (before any change) — GREEN
+Command: cargo nextest run -p k8x-core --locked --test window_f1_guard --test window_open_guard
+Result:  Summary 22 tests run: 22 passed, 0 skipped
+  (all frozen CS-23 guards green today, incl. f1_command_inventory_is_exact,
+   f1_resolve_cluster_is_the_single_resolve_site,
+   window_and_webview_builders_live_only_in_window_rs,
+   window_open_plans_then_validates_the_label_before_building)
+
+Command: BASE_REF=f783fc5 just guard
+Result:  zone-guard: branch=ai/cc/cs-31-layout base=f783fc5 changed=0 zoneA=0 zoneB=0
+         test-integrity: OK   (exit 0)
+
+## 2) Empirical probe of BLOCKER-1 (reverted, never committed)
+Probe: created crates/k8x-app/src/layout.rs (Allowed file) with ONE minimal
+command `layout_get` in the exact shape layout_guard.rs requires
+(#[tauri::command] + #[specta::specta] + pub async fn + window: tauri::WebviewWindow),
+declared `pub mod layout;` in lib.rs (Allowed file). Did NOT register it yet —
+the F1 inventory scans every #[tauri::command] in k8x-app/src regardless.
+
+Command: cargo nextest run -p k8x-core --locked --test window_f1_guard f1_command_inventory_is_exact
+Result:  FAILED — assertion `left == right` failed:
+  "a #[tauri::command] was added/removed/renamed: classify it in RESOLVED /
+   OWNER_ONLY (window_f1_guard.rs)"
+  left has the extra entry "layout_get"; right is the frozen 51-command list.
+Probe then reverted (rm layout.rs + git checkout lib.rs); git status clean;
+baseline guard re-run PASS (see §1).
+
+## 3) BLOCKER-1 — F1 command inventory vs the seven frozen layout commands
+- crates/k8x-core/tests/window_f1_guard.rs:213-230 `f1_command_inventory_is_exact`
+  pins the EXACT inventory of every #[tauri::command] in k8x-app/src
+  (RESOLVED/OWNER_ONLY/SPECIAL/WINDOW_CONTROL, lines 27-87). It is a frozen
+  CS-23 acceptance test, READ-ONLY for implementers (tasks.md header; dispatch
+  rule 2 "KHÔNG sửa test của change khác"; 00-rules.md; 01-workflow.md
+  "Acceptance-test pins" — the IPC command allow-list is a security contract).
+- cs-31 design.md §4 (FROZEN) + layout_guard.rs:14-22,116-174,206-215 REQUIRE
+  seven new commands layout_get/save/reload/reset/pop_out/redock/take_seed as
+  #[tauri::command] #[specta::specta] pub async fn in crates/k8x-app/src/layout.rs,
+  registered as layout::<name> in lib.rs.
+- §2 proves any one of them turns the frozen inventory red. The only fix is a
+  planner/Opus integrity-ack edit pre-classifying the seven commands (they are
+  window-identity commands with no cluster selector → OWNER_ONLY class).
+  Precedents: 49767bf "test(cs-29): pre-classify resource_node_usage_list in
+  F1 inventory (IA-29-2-a) [red]" and cff2cb9 (CS-13, IA-13-3-a). The cs-31
+  planner red passes (55de4bb/60482b8/6167124) contain NO such pre-classification.
+
+## 4) BLOCKER-2 — one-builder-site pin vs the pop-out window build helper
+- crates/k8x-core/tests/window_open_guard.rs:229-248
+  `window_and_webview_builders_live_only_in_window_rs`: window.rs must contain
+  EXACTLY ONE `WebviewWindowBuilder::new(` (assert_eq count 1), every other
+  k8x-app file zero (also bans WindowBuilder/WebviewBuilder/add_child outside).
+- window_open_guard.rs:155-186 `window_open_plans_then_validates_the_label_before_building`
+  additionally pins that the builder call sits INSIDE `window_open`'s fn body
+  (plan_window_open < is_valid_window_label < WebviewWindowBuilder::new, fixed
+  URL index.html, .title(window_title(...)), abort_window_open on failure).
+- tasks.md 31-2 Allowed explicitly plans a "pop-out window build helper" in
+  window.rs; design.md §4 requires a DIFFERENT build: title `<activity> — <cluster>`
+  (not window_title's `k8x — <context>`) and min inner size 640×400 (not 1100×700),
+  label from the NEW core method plan_popout. That needs a second builder site
+  → count 2 → frozen guard red.
+- Routing the pop-out through the existing `window_open` body is impossible:
+  window_open's plan step is plan_open, which returns FocusExisting for any
+  cluster that already has a bound window (k8x-core/src/window.rs:273-290) —
+  the pop-out source is bound by definition, and design §4 says plan_popout
+  "never returns FocusExisting". window_open(None) would allocate a SECOND
+  label without the pop-out intent (leaks the plan_popout label, boots unbound).
+  window_open's signature/behaviour are frozen ("byte-identical", tasks.md 31-2).
+- No compliant implementation exists without a planner integrity-ack edit of
+  window_open_guard.rs (e.g. allow a second, reviewed pop-out builder site in
+  window.rs) or an Opus design revision. Hiding a second builder behind an
+  alias/alternate API would violate the guard's intent = "lách", forbidden.
+
+## 5) TENSION-3 — design §1 names cluster_of, the F1 guard bans it in k8x-app
+- design.md:15: "The key is resolved by Rust from the window label
+  (WindowManager::cluster_of)".
+- window_f1_guard.rs:302-316 `f1_resolve_cluster_is_the_single_resolve_site`
+  bans the literal `cluster_of(` in EVERY k8x-app source (window.rs included),
+  and `.resolve(`/`.resolve_owned(` outside window.rs::resolve_cluster.
+- WindowManager has no other label→binding accessor (resolve* needs a client
+  claim, which layout commands must not take; windows_bound_to/window_for_cluster
+  need the cluster first). k8x-core/src/window.rs is additive-only for
+  plan_popout (tasks.md 31-2), so a new accessor is out of scope too.
+- Needs an Opus ruling: either authorize a new core accessor + window.rs sync
+  helper (design delta), or rule that a visible_clusters(label, connected-ids)
+  based helper is the compliant equivalent (bound windows always hold a live
+  connection outside teardown; semantics differ in transient states).
+
+## 6) GAP-4 — the planned 31-2 red tests were never written
+tasks.md 31-2 lists planned tests (plan_popout_requires_a_bound_source_and_never_focuses,
+plan_popout_sets_the_source_cluster_as_the_one_shot_intent, plan_popout_respects_the_window_cap,
+pop_out_refused_for_session_kinds_and_for_popouts, redock_targets_the_owner_and_clears_the_slot,
+wire_types_round_trip_core_types, pop_out_response_carries_no_label) in NEW files
+crates/k8x-core/tests/layout_wire.rs + window_popout.rs, "written by the planner
+after G1, then slice is queued". Neither file exists at f783fc5 (only
+layout_guard.rs was committed in red pass 2). The slice was queued without its
+planned red tests; their content depends on the BLOCKER-2/TENSION-3 rulings.
+
+## 7) What unblocks 31-2 (planner/Opus actions, not implementer)
+1. Pre-classify the seven layout_* commands in window_f1_guard.rs inventory
+   (OWNER_ONLY class), integrity-ack, as a [red] planner commit (CS-29 pattern).
+2. Reconcile window_open_guard.rs's one-builder-site pin with the pop-out build
+   helper (integrity-ack guard edit or design revision), keeping the pop-out
+   build reviewed and inside window.rs.
+3. Rule TENSION-3 (binding accessor) and write the planned layout_wire.rs /
+   window_popout.rs red tests encoding those rulings.
+Then 31-2 can be re-queued; the implementer will do TDD [red]→[green] per dispatch.
+
+## 8) Notes for the next run
+- layout_guard.rs tests `the_seven_ui_commands_are_agent_allowed_false_and_not_mutating`
+  and `layout_commands_are_not_externally_triggerable_no_deep_link` read
+  ui/src/lib/commands/layout.ts (a 31-3 file): they stay red until 31-3 even
+  after a correct 31-2 (same slice-model situation EVD-1 §2 documented).
+- cs-31a G2 LOW-2 pin for 31-2 (dir only from settings_dir(), never IPC) is
+  implementable as designed once unblocked; nothing in this escalation changes it.
+- No `just it` run (forbidden this slice). No GUI evidence due (pure Rust slice,
+  DECISIONS #32 deferral). No code committed → no [red]/[green] commits exist
+  for 31-2; this file is the only artifact.

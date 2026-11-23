@@ -1,0 +1,112 @@
+# EVD-cs-31-layout-7 — G2-31-3 fix round PASS (MED-1, MED-2, LOW-5; one round, #46)
+
+Change: openspec/changes/cs-31-layout/  ·  Slice: 31-3 G2 fix round (Zone C, lane ui)  ·  Branch: ai/cc/cs-31-layout
+Base (BASE_REF): 279eede (IA-31-3-c)  ·  Implementer: opencode/qwen4-max-preview
+Commits:
+  8e57e17  test(ui): cs-31 G2 fix round red — mergeRestoredLayout, reload/reset debounce cancel, popout no-op [red]
+  e6975f9  fix(ui): cs-31 G2 fix round — merge-only layout restore, reload/reset cancel pending save, popOut no-op [green]
+Status: PASS — just ui-check 2572/2572 (270 files), BASE_REF=279eede just guard PASS (zoneA=0, test-integrity OK).
+Diff scope: exactly the fix-round allowed files (git diff 279eede..HEAD --stat below):
+ui/src/App.tsx, ui/src/lib/shell/layout.ts + the TWO NEW implementer test files
+(ui/src/lib/shell/layout.merge.test.ts, ui/src/App.layout.fix.test.tsx).
+No existing test edited, no dependency/capability/config/Zone A/bindings.ts/
+package.json/pnpm-lock.yaml change. shellStore.ts not needed (merge is pure in
+layout.ts; the reducer's restoreContextLayout installs the merged state verbatim).
+
+## 0) Fixes implemented (G2 findings, DECISIONS #46)
+- MED-2: reloadLayout and confirmReset clear layoutTimerRef (clearTimeout + null)
+  and null layoutPendingWireRef BEFORE calling layoutReload/layoutReset, so a
+  pending debounced save can never overwrite a reload or recreate a reset entry.
+  applyLayoutView also drops any pending save at apply time (covers an edit made
+  while the IPC was in flight). The load-on-bind effect already did this.
+- MED-1 (Opus decision): applyLayoutView now installs
+  mergeRestoredLayout(shellRef.current, restoreContextLayout(view.layout, clusterId), clusterId)
+  — a NEW pure helper in layout.ts. Only the persisted projection
+  (pinned && zone !== "right" && clusterId === windowClusterId) is replaced;
+  every other current activity is kept VERBATIM (same id, sessionId, route,
+  columns — incl. live terminal/logs session tabs), appended AFTER the restored
+  tabs of its zone. Active tab kept when it survives (else restored active, else
+  first tab). History/recency of kept tabs keep their relative order (replaced
+  ids dropped; history position maps to the last kept entry at/before it).
+  Restored tabs get fresh ids past current.nextId (no collision, ids never
+  reused). Split + bottom/right visibility come from the restored layout; kept
+  main group-1 tabs normalise to group 0 when the restored layout is unsplit.
+  Invariant pinned by test: snapshotContextLayout(merged) === snapshotContextLayout(restored)
+  — a reload/reset itself never schedules a save.
+- LOW-5: the workbench.popOut handler returns { ok:false, code:"unavailable" }
+  (static message, no side effect) when layoutRole === "popout". The handler map
+  is re-set every render (registry.setHandlers), so the closure is never stale.
+
+## 1) TDD red step (8e57e17)
+Inert stub mergeRestoredLayout (returns `restored` = pre-fix whole-shell replace)
++ 14 new tests. Run BEFORE the implementation (ui/, real timers):
+$ npx vitest run src/lib/shell/layout.merge.test.ts src/App.layout.fix.test.tsx
+  Test Files  2 failed (2)
+       Tests  11 failed | 3 passed (14)
+  FAIL src/lib/shell/layout.merge.test.ts (8 of 10 — stub drops kept tabs)
+  FAIL src/App.layout.fix.test.tsx > reset within 500 ms … (pending save fires:
+       reset keeps role/shell unchanged → no re-render → debounce not cancelled)
+  FAIL src/App.layout.fix.test.tsx > MED-1 reload keeps unpinned + terminal
+  FAIL src/App.layout.fix.test.tsx > LOW-5 popOut no-op in a pop-out
+Vacuous passes against the stub/current code (by design, they guard the real
+implementation): merge "projection equals restored" + "does not mutate inputs";
+App "reload within 500 ms" (the pre-fix whole-shell replace happened to make the
+projection equal the baseline, which cancels the pending timer in the save
+effect — the reset case and the in-flight-edit case are the real MED-2 holes,
+both closed by clearing BEFORE the IPC call).
+No existing/acceptance test was modified (test-integrity: OK, §4).
+
+## 2) Green step (e6975f9)
+$ npx vitest run src/lib/shell/layout.merge.test.ts src/App.layout.fix.test.tsx   # ui/
+  Test Files  2 passed (2)
+       Tests  14 passed (14)
+New tests cover: kept activities verbatim incl. sessionId t-1/l-1; persisted tab
+replaced (pinned, inert, fresh id); restored-first tab order per zone; active tab
+kept / fallback; history+recency of kept tabs (order, no dangling ids, position);
+id uniqueness + nextId monotonic; merged projection === restored projection;
+split/visibility from restored + group normalisation; empty restored drops only
+persisted tabs; input purity. App: reload within 500 ms of a pin edit → 0 saves
+after 700 ms; reset likewise (entry not recreated); reload keeps the unpinned
+resources tab + the live terminal tab (fake TerminalView session never
+unmounted/remounted), restored tab first, active tab aria-selected kept, 0 saves;
+palette Pop Out in a pop-out → 0 layoutPopOut calls, tab stays.
+Note (own NEW test, adjusted before green, not a frozen test): the first draft
+also expected the fixture Pods tab to survive the reload; the sidebar open had
+already REPLACED it as the CS-26 preview tab before the reload, so the assertion
+was wrong — removed. The kept unpinned tab asserted is the resources tab.
+
+## 3) just ui-check (whole UI, committed tree)
+$ just ui-check
+pnpm -C ui exec tsc --noEmit            # clean
+pnpm -C ui lint  ($ eslint .)           # clean (1 prefer-const in the new test fixed before green)
+pnpm -C ui test  ($ vitest run)
+  Test Files  270 passed (270)
+       Tests  2572 passed (2572)
+  Duration  111.40s
+All existing acceptance tests stay green unmodified (App.layout 34/34,
+layout.context 19/19 incl. IA-31-3-c, shellStore.split, MainSplit,
+TabStrip.layout, commands/layout, layoutIpc, registry pins IA-31-3-b).
+
+## 4) just guard (BASE_REF=279eede, final committed diff)
+$ BASE_REF=279eede just guard
+bash scripts/ci/zone-guard.sh 279eede
+zone-guard: branch=ai/cc/cs-31-layout base=279eede changed=4 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 279eede
+test-integrity: OK
+
+## 5) Diff scope
+$ git diff 279eede..HEAD --stat
+ ui/src/App.layout.fix.test.tsx        | 231 ++++++++++++++++++++++++++++++++++
+ ui/src/App.tsx                        |  41 +++++-
+ ui/src/lib/shell/layout.merge.test.ts | 214 +++++++++++++++++++++++++++++++
+ ui/src/lib/shell/layout.ts            |  78 ++++++++++++
+ 4 files changed, 558 insertions(+), 6 deletions(-)
+
+## 6) Lane notes
+- UI lane: no cargo / just check / just gen-types / just it run (per dispatch);
+  Rust side untouched, bindings.ts untouched.
+- GUI evidence (divider drag, focus-after-restore, light/dark) stays deferred
+  per DECISIONS #32 / design §7, like EVD-6.
+- Known accepted residual (unchanged, from 31-2 IA): stale-write race when a
+  window is rebound mid-debounce — the rebind effect already drops the pending
+  save; this round closes the reload/reset variant of the same class.

@@ -1,0 +1,93 @@
+# EVD-cs-26-kind-colors-3 — slice 26-3: Settings "Tab colors" + live apply (Zone C, ui/ only)
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-26-kind-colors · worktree k8x-wt/cs-26
+# Red baseline: planner commits 4e9a2ad "[red]" + e2988a1 (acceptance tests READ-ONLY, already
+# committed — no new red commit possible without editing frozen tests; same pattern as 26-1/26-2).
+# Green commit: fbb5889. Visual evidence EVD-cs-26-3 (Settings > Tab colors, one override applied
+# live, then reset — design.md Evidence plan) is DEFERRED to the first demo per DECISIONS #32;
+# Opus review of the 26-3 diff is a DoD item still pending.
+
+$ pnpm -C ui exec vitest run src/components/settings src/lib/theme src/App.settings.test.tsx
+  (BEFORE implementation — red baseline, stubs in place)
+ Test Files  3 failed | 6 passed (9)
+      Tests  11 failed | 57 passed (68)
+  failing (all 26-3 acceptance):
+    src/lib/theme/groupColors.test.ts .................. 3  (26-3 applyGroupColors x2 + withGroupColor x1;
+        the "fail closed" test passes vacuously on the stub, as noted in tasks.md "Red status at kickoff")
+    src/components/settings/SettingsPanel.groupColors.test.tsx  7  (whole describe)
+    src/App.settings.test.tsx .......................... 1  ("App — tab colours (CS-26)")
+exit=1
+
+$ pnpm -C ui exec vitest run src/components/settings src/lib/theme src/App.settings.test.tsx
+  (AFTER implementation — commit fbb5889)
+ ✓ src/lib/theme/groupColors.test.ts (7 tests)
+ ✓ src/lib/theme/contrast.test.ts (9 tests)
+ ✓ src/lib/theme/theme.test.ts (11 tests)
+ ✓ src/components/settings/SettingsPanel.groupColors.test.tsx (7 tests)
+ ✓ src/components/settings/SettingsPanel.test.tsx (7 tests)
+ ✓ src/components/settings/SettingsPanel.focus.test.tsx (11 tests)
+ ✓ src/components/settings/settingsApp.test.tsx (4 tests)
+ ✓ src/components/settings/settingsSafety.test.tsx (6 tests)
+ ✓ src/App.settings.test.tsx (6 tests)
+ Test Files  9 passed (9)
+      Tests  68 passed (68)
+exit=0
+  (jsdom "HTMLCanvasElement.getContext not implemented" notices are pre-existing terminal-view
+   noise, not failures.)
+
+$ just ui-check   (tsc --noEmit + eslint + vitest full suite)
+  pnpm -C ui exec tsc --noEmit: clean (exit=0)
+  pnpm -C ui lint (eslint .): clean (exit=0)
+  vitest full suite:
+ Test Files  208 passed (208)
+      Tests  1886 passed (1886)
+exit=0 — the 20 reds remaining after 26-2 (EVD-cs-26-kind-colors-2) are all gone:
+  11 were 26-3 (above); the other 9 were the 26-0 UI tail, already green since be59bc9.
+
+$ BASE_REF=e2988a1 just guard
+bash scripts/ci/zone-guard.sh e2988a1
+zone-guard: branch=ai/cc/cs-26-kind-colors base=e2988a1 changed=23 zoneA=2 zoneB=0
+  [A] crates/k8x-config/src/settings.rs
+  [A] crates/k8x-config/tests/settings.rs
+bash scripts/ci/test-integrity.sh e2988a1
+test-integrity: OK
+exit=0
+  Note: the 2 zone-A entries are slice 26-0 (commits be59bc9 + a9900aa, Zone A lane, Fable 5.2
+  APPROVE recorded in security-review-26-0.md / 57d307c) — NOT this slice. Slice 26-3 diff
+  (57d307c..fbb5889) touches exactly: ui/src/App.tsx, ui/src/components/settings/SettingsPanel.tsx,
+  ui/src/lib/theme/groupColors.ts. No test / bindings.ts / settings.ts / crate edits.
+
+# Notes
+# - Files touched (all in tasks.md "### 26-3" allowed list): SettingsPanel.tsx, groupColors.ts,
+#   App.tsx. SettingRow.tsx NOT needed (the colour row is a local GroupColorRow component —
+#   SettingRow's reset label/chip contract does not fit the per-override reset).
+# - groupColors.ts: applyGroupColors validates via isGroupColors, writes ONLY the 7 fixed
+#   --color-group-<id> properties (lowercased), removes absent ones; invalid input fails closed
+#   (clears all 7). withGroupColor copies, lowercases, null deletes, invalid hex returns the copy
+#   unchanged. isHexColor/isGroupColors (26-0) untouched.
+# - SettingsPanel: <section data-testid="settings-group-colors"> with h3 "Tab colors"
+#   (SETTING_LABELS), placed AFTER the typed-delete row/hint and BEFORE "On cluster switch" —
+#   frozen focus tests stay green (first 3 Tabs unchanged; cluster-switch select still the last
+#   focusable control; the 7 inputs + resets join the Tab trap automatically). Rows in
+#   NAV_GROUP_IDS order with NAV_GROUP_LABELS, aria-hidden swatch painted var(--color-group-<id>),
+#   native <input type="color" aria-label="<Label> color">, per-row reset only when overridden.
+# - Colour input is UNCONTROLLED with NATIVE listeners: React's synthetic onChange fires on both
+#   `input` and `change` for type=color (color is in React's supportedInputTypes) AND its value
+#   tracker suppresses the trailing `change` after the last `input` — so React handlers cannot
+#   express "drag = preview only, native change = exactly one commit". addEventListener("input")
+#   previews via applyGroupColors on <html> (no onChange); addEventListener("change") commits ONE
+#   onChange({workbenchGroupColors: whole object}). An effect syncs the DOM value when the
+#   snapshot changes (commit result / other-window broadcast). No eslint-disable, no React warning.
+# - Snapshot values are sanitised per entry (safeGroupColors: only the 7 ids with isHexColor
+#   values, lowercased) — an invalid override is never rendered nor applied. Non-overridden input
+#   value per OQ-26-13: getComputedStyle token read, accepted only if isHexColor, else a neutral
+#   fallback BUILT from channel numbers (C1 lint bans hex string literals; no eslint-disable).
+# - Reset: withGroupColor(colors, id, null); when that leaves {} -> onReset(["workbench.groupColors"])
+#   instead of writing {} (R-26-3). !writable disables every input/button in the section.
+# - App.tsx: one useEffect on the settings snapshot calls applyGroupColors(values.workbenchGroupColors)
+#   — covers mount load, successful write/reset and every ACCEPTED config-changed broadcast
+#   (onSettingsChanged already gates payloads through isSettingsSnapshot -> isGroupColors).
+# - LANE UI: no cargo / just check / just gen-types / just it run (no Rust change, no cluster
+#   behaviour — tasks.md Commands). just ui-check + BASE_REF=e2988a1 just guard only.
+# - manual check needed: visual check of Settings > Tab colors in the running web demo (one
+#   override applied live on tabs/sidebar, then reset) in both themes — Opus review is a 26-3 DoD
+#   item; screenshots batched at first demo per DECISIONS #32 (EVD-cs-26-3).

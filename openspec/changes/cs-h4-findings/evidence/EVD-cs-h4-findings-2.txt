@@ -1,0 +1,30 @@
+EVD-cs-h4-findings-2 — Slice H4-2 (UI sweep, H4-13..H4-18), lane UI
+Date: 2026-11-22   Branch: ai/cc/cs-h4-findings   Base: 003e28d
+
+Commands run and results (real output, tail):
+
+1) just ui-check   (tsc --noEmit + eslint + vitest), after H4-13..H4-16:
+   Test Files  317 passed (317)
+   Tests       3075 passed (3075)
+   includes: ipcErrorCopy.test.ts, InspectorHistory.h4, HistoryChart.h4,
+             useReleaseDetail.h4 (3 tests), and the 5 integrity-acked tests.
+
+2) just ui-check   (again) after H4-17 (api.ts imports moved to the top block):
+   Test Files  317 passed (317)
+   Tests       3075 passed (3075)
+
+3) BASE_REF=003e28d just guard
+   zone-guard: changed=17 zoneA=0 zoneB=9 (Zone B files come from the Rust slice H4-1, not this slice)
+   test-integrity: OK
+
+Changes in this slice:
+- NEW ui/src/lib/ipcErrorCopy.ts (pure; kind/code -> static copy; no hint appended for k8s, G1-A2)
+- useTopology.ts (topologyErrorText kept as exported wrapper), useBatch.ts, useReleases.ts,
+  useReleaseDetail.ts, RollbackDialog.tsx (both catch sites): no `.message` read remains
+- InspectorHistory.tsx: mountedRef guards both copyQuery callbacks (H4-14)
+- HistoryChart.tsx: series.slice(0, 8) for chart + legend (H4-15); clock() -> "—" for invalid date (H4-16)
+- api.ts: mid-file imports moved to the top import block, imports only (H4-17); last commit of the slice
+- H4-18: test-only (useReleaseDetail.h4.test.tsx, pass-2 planner), green
+
+Not run (lane UI): cargo, just check, just gen-types, just it.
+Manual GUI evidence: not required before the first demo (DECISIONS #32).

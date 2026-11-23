@@ -1,0 +1,126 @@
+# EVD-cs-22-workload-ops-8 — FIX ROUND 2 (verifier VERDICT=FAIL 2026-11-20T02:02): sole finding = pre-existing CS-25 B3
+# Captured: 2026-11-20 · Windows 11 · branch ai/cc/cs-22-workload-ops
+# Round-2 start HEAD: 4cd5684 (round-1 docs, EVD-7). Working tree was CLEAN (git status) — no
+#      half-finished work; round-1 fix 2c72615 already in HEAD. NO code change this round: the only
+#      finding is not fixable inside the CS-22 allowlist (section 3), so this round is verification +
+#      escalation evidence only (docs commit), not a fake `fix` commit.
+# Lane: UI (dispatch) — gates are `just ui-check` + `BASE_REF=73f3075 just guard` ONLY. No cargo /
+#      `just check` / `just gen-types` / `just it`. Edits confined to this change's openspec dir.
+#      ui/src/lib/bindings.ts NOT touched. No new dependency, no Zone A/B file touched.
+#
+# ============================ FINDING ============================
+# [MAJOR] crates/k8x-kube/tests/service_port_forward.rs:1 — `BASE_REF=73f3075 just guard` EXIT=1,
+#      finding `#[allow(dead_code)]`. This is IDENTICAL to round-1 MAJOR-2 (EVD-7 §5): pre-existing
+#      CS-25 code (24955c1 via merge 99d7dbd), acked IA-22-2-a, no CS-22 commit touches the file.
+#      The finding's own prescribed fix is planner/human-owned: attach the `integrity-ack` PR label
+#      at review, or ratify a new guard base — "không giao implementer CS-22 sửa file ngoài allowlist".
+#      → Re-verified LIVE below (sections 1-3); NOT fixable by CS-22; second consecutive round with
+#      the same out-of-scope finding ⇒ STOP + escalate per dispatch rule 7 (RESULT: BLOCKED).
+# ==================================================================
+
+---------------------------------------------------------------------------
+1) Gate re-run — BASE_REF=73f3075 just guard (EXIT=1, exactly ONE finding = B3)
+---------------------------------------------------------------------------
+$ BASE_REF=73f3075 just guard        # at HEAD 4cd5684, working tree clean
+bash scripts/ci/zone-guard.sh 73f3075
+zone-guard: branch=ai/cc/cs-22-workload-ops base=73f3075 changed=247 zoneA=6 zoneB=43
+  [A] crates/k8x-app/capabilities/default.json
+  [A] crates/k8x-config/src/settings.rs
+  [A] crates/k8x-config/tests/settings.rs
+  [A] crates/k8x-core/tests/packaging.rs
+  [A] docs/agent/01-workflow.md
+  [A] docs/agent/03-security.md
+  [B] (43 paths — CS-22 backend 22-1..22-3 + merged CS-23/25/27 slices; informational list,
+       zone-guard itself exits 0; none touched by CS-22 UI-lane commits — EVD-5/6/7 slice-only guards)
+bash scripts/ci/test-integrity.sh 73f3075
+test-integrity: 1 finding(s):
+  - crates/k8x-kube/tests/service_port_forward.rs: thêm #[allow(...)] -> #[allow(dead_code)] // shared fake API server; this suite uses a subset of its helpers
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
+error: recipe `guard` failed on line 35 with exit code 1
+GUARD_EXIT=1
+# Same single finding as EVD-1..7. changed=247 (was 246 at EVD-7; +1 = the EVD-7 evidence file).
+
+---------------------------------------------------------------------------
+2) Gate re-run — just ui-check (EXIT=0, 216 files / 1941/1941)
+---------------------------------------------------------------------------
+$ just ui-check
+pnpm -C ui exec tsc --noEmit        # clean, 0 errors
+pnpm -C ui lint                     # eslint clean
+pnpm -C ui test --run
+ ✓ src/lib/workload/workload.test.ts (10 tests) 22ms
+ ✓ src/lib/mutation/mutation.test.ts (9 tests) 19ms
+ Test Files  216 passed (216)
+      Tests  1941 passed (1941)
+   Start at  02:06:08
+   Duration  76.73s
+UI_CHECK_EXIT=0
+# Code identical to round-1 fix 2c72615 (EVD-7 demonstrated 2/2 consecutive green full runs at this
+# code state). All CS-22 acceptance + merged suites untouched-green in this run.
+
+---------------------------------------------------------------------------
+3) Finding attribution — re-verified LIVE this round (CS-25, pre-existing, outside allowlist)
+---------------------------------------------------------------------------
+$ git merge-base --is-ancestor 73f3075 HEAD && echo ok
+ok                                   # dispatch base is an ancestor of HEAD
+$ git merge-base --is-ancestor 24955c1 73f3075; echo $?
+1                                    # CS-25 attribute commit is NOT in the base ⇒ it shows in the diff
+$ git log --oneline -1 73f3075
+73f3075 docs(cs-22): design review APPROVED
+$ git diff 73f3075 HEAD --stat -- crates/k8x-kube/tests/service_port_forward.rs
+ crates/k8x-kube/tests/service_port_forward.rs | 833 ++++++++++++++++++++++++++
+ 1 file changed, 833 insertions(+)   # whole CS-25 test file entered via the integration merge
+$ git log --full-history --oneline 73f3075..HEAD -- crates/k8x-kube/tests/service_port_forward.rs
+99d7dbd merge: p1-integration into cs-22 before 22-0 (DECISIONS #42-#49)
+7d5ac92 merge: CS-27 sticky namespace + cluster-once titlebar into p1-integration
+e2ccf3a merge: CS-25 service port-forward into p1-integration
+24955c1 test(cs-25): allow dead_code on shared support module in service suite
+8aabc5e Merge branch 'ai/cc/p1-integration' into ai/cc/cs-25-service-port-forward
+d2309e2 test(cs-25): 25-1 service port-forward resolution [red]
+# Every commit touching the flagged file in the guard range is CS-25's (or an integration merge
+# carrying it), merged via 99d7dbd BEFORE CS-22 slice work began. NO CS-22 commit touches it.
+# The file header itself says: "CS-25-1 acceptance tests … Planner-owned — READ-ONLY for implementers."
+# The attribute is acked: IA-22-2-a (Opus ruling, tasks.md "Integrity acks": "B3 = pre-existing CS-25
+# guard finding (acked)").
+
+# Why NO implementer action can change this guard outcome (all three routes outside CS-22 authority):
+# (a) Edit/remove the attribute in service_port_forward.rs → outside every CS-22 slice allowlist;
+#     it is another change's READ-ONLY planner acceptance test; dispatch: "KHÔNG sửa test của change
+#     khác"; the finding itself: "không giao implementer CS-22 sửa file ngoài allowlist". FORBIDDEN.
+# (b) INTEGRITY_ACK=true → scripts/ci/test-integrity.sh line 6/10: the ONLY bypass, and it represents
+#     the PR label `integrity-ack` "do người gắn" (attached by a human). .github/workflows/guard.yml:33
+#     wires it from github.event.pull_request.labels. 00-rules.md: #[allow] needs "label integrity-ack
+#     + human approval". No PR exists yet (agents never push); an implementer setting the env var
+#     itself would be self-attaching the human-review label = lách. NOT DONE.
+# (c) New BASE_REF after the CS-25 merge → guard-base ratification is a planner/human decision;
+#     dispatch explicitly mandates BASE_REF=73f3075. NOT DONE unilaterally.
+# There is no in-repo ack-file mechanism: test-integrity.sh reads only BASE_REF + INTEGRITY_ACK.
+
+---------------------------------------------------------------------------
+4) Round-2 diff scope — docs only (this evidence + tasks.md note)
+---------------------------------------------------------------------------
+$ BASE_REF=4cd5684 just guard        # round-2-only, at the round-2 docs commit (this file + tasks note)
+bash scripts/ci/zone-guard.sh 4cd5684
+zone-guard: branch=ai/cc/cs-22-workload-ops base=4cd5684 changed=2 zoneA=0 zoneB=0
+bash scripts/ci/test-integrity.sh 4cd5684
+test-integrity: OK
+GUARD_EXIT=0
+# changed=2 = exactly this evidence file + tasks.md (both in the change's openspec dir).
+# zoneA=0 zoneB=0; no code/test/manifest change this round.
+
+---------------------------------------------------------------------------
+5) Conclusion / escalation
+---------------------------------------------------------------------------
+# - All CS-22 in-allowlist work remains COMPLETE and green: 22-4 + 22-5 acceptance + implementer
+#   tests, full ui-check 1941/1941 (this round), slice-only guards clean (EVD-5/6/7).
+# - The sole round-2 finding is byte-identical in cause to round-1 MAJOR-2: pre-existing CS-25 B3,
+#   acked IA-22-2-a, planner/human-owned fix. It is NOT a CS-22 defect and NOT misfixed here.
+# - Second consecutive verifier round FAILing on the same out-of-scope guard finding ⇒ dispatch
+#   rule 7 + implementer contract ("fail 2 lần liên tiếp → dừng và báo lại, không cố vượt"): STOP.
+# - Required planner/human action (either one): attach label `integrity-ack` to the CS-25 attribute
+#   at PR review (per test-integrity's own message), OR ratify a guard base that includes merge
+#   99d7dbd (e.g. the p1-integration tip the branch was cut from). Until then
+#   `BASE_REF=73f3075 just guard` stays EXIT=1 with exactly that one finding on ANY cs-22 HEAD.
+# - `just check` (cargo) NOT run — UI lane per dispatch. `just it` not run per dispatch (R5 kind
+#   probe still required before G2/merge, carried from 22-3). Web demo / design-review: reviewer step.
+# - RESULT: BLOCKED — sole MAJOR finding is pre-existing CS-25 code outside the CS-22 allowlist;
+#   fix belongs to planner/human (integrity-ack label or ratified guard base).

@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS-13 Editor Mockup</title>
+<style>
+  :root {
+    --bg:#fafafa; --bg2:#ffffff; --fg:#1a1d21; --muted:#4f5662; --faint:#6a717c; --border:#cfd4db;
+    --accent:#1f5fd6; --err:#b3261e; --ok:#1b7a43; --warn:#8a5a00;
+    --ed-bg:#ffffff; --gutter:#6a717c; --k:#0b5cad; --s:#1b7a43; --n:#9b3d00; --c:#6a717c; --sel:#dbe7ff;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:#14161a; --bg2:#1c1f25; --fg:#e6e8eb; --muted:#9aa1ab; --faint:#8a929d; --border:#2e333b;
+      --accent:#4c8dff; --err:#ff7a7a; --ok:#5fd08a; --warn:#e6b450;
+      --ed-bg:#16181d; --gutter:#7b838e; --k:#7cb7ff; --s:#8fd9a8; --n:#f0a56b; --c:#8a929d; --sel:#27406e;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg:#14161a; --bg2:#1c1f25; --fg:#e6e8eb; --muted:#9aa1ab; --faint:#8a929d; --border:#2e333b;
+    --accent:#4c8dff; --err:#ff7a7a; --ok:#5fd08a; --warn:#e6b450;
+    --ed-bg:#16181d; --gutter:#7b838e; --k:#7cb7ff; --s:#8fd9a8; --n:#f0a56b; --c:#8a929d; --sel:#27406e;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:13px/1.5 system-ui, sans-serif; overflow-x:hidden; }
+  .wrap { max-width:900px; margin:0 auto; }
+  .mono { font-family:var(--mono); }
+  header.top { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+  h1 { font-size:16px; margin:0; }
+  h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); margin:24px 0 6px; }
+  p.desc { color:var(--muted); margin:0 0 8px; }
+  button { font:inherit; color:var(--fg); background:var(--bg2); border:1px solid var(--border); border-radius:4px; padding:3px 10px; cursor:pointer; }
+  button:hover:not(:disabled) { background:var(--border); }
+  button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  button:disabled { color:var(--faint); cursor:not-allowed; }
+  button.primary { border-color:var(--accent); color:var(--accent); }
+  .card { border:1px solid var(--border); background:var(--bg2); }
+  .head { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; padding:6px 12px; border-bottom:1px solid var(--border); }
+  .head b { font-weight:600; }
+  .head span { color:var(--muted); }
+  .noteline { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; justify-content:space-between; padding:4px 12px; border-bottom:1px solid var(--border); color:var(--muted); }
+  .noteline .l { display:flex; flex-wrap:wrap; gap:4px 14px; }
+  .prob { display:inline-flex; gap:5px; align-items:center; }
+  .prob .e { color:var(--err); } .prob .w { color:var(--warn); }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; padding:8px 12px; border-top:1px solid var(--border); align-items:center; }
+  .actions .hint { color:var(--faint); margin-left:auto; }
+  /* chips */
+  .chip { display:inline-flex; align-items:center; gap:6px; padding:1px 8px; border:1px solid var(--border); border-radius:999px; background:var(--bg); color:var(--fg); white-space:nowrap; }
+  .chip svg { width:13px; height:13px; flex:none; }
+  .chip.muted { color:var(--muted); }
+  .chip.warn { color:var(--warn); border-color:var(--warn); }
+  .chip.ok svg { color:var(--ok); }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .spin { animation:spin 1s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .spin { animation:none; } .sk i { animation:none !important; } }
+  /* fake editor */
+  .editor { position:relative; background:var(--ed-bg); font:12.5px/1.6 var(--mono); overflow:auto; max-height:360px; padding:6px 0; }
+  .editor:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+  .ln { display:flex; min-width:max-content; position:relative; }
+  .ln > .no { width:42px; flex:none; text-align:right; padding-right:12px; color:var(--gutter); user-select:none; }
+  .ln > .tx { white-space:pre; color:var(--fg); padding-right:16px; }
+  .k { color:var(--k); } .s { color:var(--s); } .n { color:var(--n); } .c { color:var(--c); font-style:italic; }
+  .sq-e { text-decoration:underline wavy var(--err); text-underline-offset:3px; }
+  .sq-w { text-decoration:underline wavy var(--warn); text-underline-offset:3px; }
+  .cur { display:inline-block; width:1.5px; height:1.2em; background:var(--fg); vertical-align:text-bottom; }
+  .ro .cur { display:none; }
+  .ro { opacity:.92; }
+  /* hover & completion */
+  .tip, .cmp { position:absolute; background:var(--bg2); border:1px solid var(--border); box-shadow:0 4px 14px rgba(0,0,0,.25); z-index:2; font:12px/1.5 system-ui, sans-serif; }
+  .tip { left:56px; top:92px; width:min(420px, calc(100% - 64px)); padding:8px 10px; }
+  .tip .t { color:var(--muted); font-family:var(--mono); margin-bottom:4px; }
+  .tip .m { margin-top:6px; padding-top:6px; border-top:1px solid var(--border); display:flex; gap:6px; align-items:flex-start; color:var(--err); }
+  .tip .m svg { width:14px; height:14px; flex:none; margin-top:2px; }
+  .cmp { left:100px; top:70px; width:min(320px, calc(100% - 108px)); padding:2px 0; font-family:var(--mono); font-size:12px; }
+  .cmp .it { display:flex; justify-content:space-between; gap:12px; padding:1px 8px; }
+  .cmp .it span:last-child { color:var(--faint); }
+  .cmp .it.sel { background:var(--sel); }
+  .cmp .it.sel span:last-child { color:var(--fg); }
+  .cmp .sep { padding:2px 8px; color:var(--faint); font:11px system-ui, sans-serif; border-top:1px solid var(--border); margin-top:2px; }
+  .cmp .foot { padding:2px 8px; color:var(--faint); font:11px system-ui, sans-serif; border-top:1px solid var(--border); }
+  /* chip grid */
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:8px; }
+  .cell { border:1px solid var(--border); background:var(--bg2); padding:8px 10px; }
+  .cell .nm { color:var(--faint); font-size:11px; margin-bottom:4px; }
+  .cell .sub { color:var(--muted); font-size:12px; margin-top:6px; overflow-wrap:anywhere; }
+  .state-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:8px; }
+  .panel { border:1px solid var(--border); background:var(--bg2); min-width:0; }
+  .panel > h3 { font-size:12px; margin:0; padding:5px 10px; border-bottom:1px solid var(--border); color:var(--muted); font-weight:600; }
+  .panel .body { padding:8px 10px; }
+  .sk { display:flex; flex-direction:column; gap:6px; }
+  .sk i { display:block; height:10px; background:var(--border); border-radius:2px; animation:pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity:.45; } }
+  textarea { width:100%; min-height:110px; font:12.5px/1.5 var(--mono); color:var(--fg); background:var(--ed-bg); border:1px solid var(--border); padding:6px; resize:vertical; }
+  .note { color:var(--muted); font-size:12px; margin-top:4px; }
+  .info { display:flex; gap:6px; align-items:flex-start; color:var(--muted); }
+  .info svg { width:14px; height:14px; flex:none; margin-top:3px; }
+  .q { border:1px solid var(--border); background:var(--bg2); padding:10px 12px; margin-bottom:8px; }
+  .q h3 { margin:0 0 4px; font-size:13px; }
+  .q ul { margin:6px 0 0; padding:0; list-style:none; display:grid; gap:4px; }
+  .q li { display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; padding:4px 8px; border:1px solid var(--border); border-radius:4px; }
+  .q li.rec { border-color:var(--ok); }
+  .badge { font-size:11px; padding:0 6px; border:1px solid var(--ok); color:var(--ok); border-radius:3px; }
+  code { font-family:var(--mono); background:var(--bg); border:1px solid var(--border); padding:0 4px; border-radius:3px; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-check" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.8 8.3l2.2 2.2 4.2-4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-puzzle" viewBox="0 0 16 16"><path d="M6 2.5a1.5 1.5 0 013 0V4h3v3h-1.5a1.5 1.5 0 100 3H12v3H9v-1.5a1.5 1.5 0 10-3 0V13H3V10h1.5a1.5 1.5 0 100-3H3V4h3z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+    <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.2v4M8 4.6v.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 1.8l6.5 11.6h-13z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6.3v3.2M8 11.4v.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-err" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-spin" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".3"/><path d="M8 2a6 6 0 016 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+  </defs>
+</svg>
+
+<div class="wrap">
+<header class="top">
+  <h1>CS-13 — Monaco YAML editor với schema validation</h1>
+  <button id="theme" type="button" aria-pressed="false">Toggle light/dark</button>
+</header>
+<p class="desc">Mockup minh họa, không tải Monaco thật: trình soạn thảo được vẽ bằng HTML/CSS. Bố cục dùng lại tab YAML của CS-09 (header, note line, editor, thanh Review/Apply); chỉ vùng editor và chip schema là mới.</p>
+
+<h2>1. Tab editor, trạng thái loaded</h2>
+<p class="desc">Hai vấn đề schema: lỗi đỏ (sai kiểu <code>replicas</code>) và cảnh báo vàng (trường không biết <code>imagePullPolcy</code>). Review vẫn bật vì validation không chặn.</p>
+<div class="card">
+  <div class="head"><b>checkout</b><span>ns shop · cluster kiri · YAML</span></div>
+  <div class="noteline">
+    <div class="l">
+      <span class="prob" role="status" aria-live="polite">
+        <svg width="13" height="13" aria-hidden="true" class="e" style="color:var(--err)"><use href="#i-err"/></svg>
+        <span>2 schema problems</span>
+      </span>
+      <span>Esc, then Tab to leave the editor</span>
+    </div>
+    <span class="chip ok" role="status"><svg aria-hidden="true"><use href="#i-check"/></svg>Schema: Deployment (apps/v1)</span>
+  </div>
+  <div class="editor" tabindex="0" role="textbox" aria-multiline="true" aria-label="YAML of Deployment checkout">
+    <div class="ln"><span class="no">1</span><span class="tx"><span class="k">apiVersion</span>: <span class="s">apps/v1</span></span></div>
+    <div class="ln"><span class="no">2</span><span class="tx"><span class="k">kind</span>: <span class="s">Deployment</span></span></div>
+    <div class="ln"><span class="no">3</span><span class="tx"><span class="k">metadata</span>:</span></div>
+    <div class="ln"><span class="no">4</span><span class="tx">  <span class="k">name</span>: <span class="s">checkout</span></span></div>
+    <div class="ln"><span class="no">5</span><span class="tx">  <span class="k">namespace</span>: <span class="s">shop</span></span></div>
+    <div class="ln"><span class="no">6</span><span class="tx"><span class="k">spec</span>:</span></div>
+    <div class="ln"><span class="no">7</span><span class="tx">  <span class="k">replicas</span>: <span class="s sq-e">"three"</span></span></div>
+    <div class="ln"><span class="no">8</span><span class="tx">  <span class="k">selector</span>:</span></div>
+    <div class="ln"><span class="no">9</span><span class="tx">    <span class="k">matchLabels</span>:</span></div>
+    <div class="ln"><span class="no">10</span><span class="tx">      <span class="k">app</span>: <span class="s">checkout</span></span></div>
+    <div class="ln"><span class="no">11</span><span class="tx">  <span class="k">template</span>:</span></div>
+    <div class="ln"><span class="no">12</span><span class="tx">    <span class="k">metadata</span>:</span></div>
+    <div class="ln"><span class="no">13</span><span class="tx">      <span class="k">labels</span>:</span></div>
+    <div class="ln"><span class="no">14</span><span class="tx">        <span class="k">app</span>: <span class="s">checkout</span></span></div>
+    <div class="ln"><span class="no">15</span><span class="tx">    <span class="k">spec</span>:</span></div>
+    <div class="ln"><span class="no">16</span><span class="tx">      <span class="k">containers</span>:</span></div>
+    <div class="ln"><span class="no">17</span><span class="tx">        - <span class="k">name</span>: <span class="s">web</span></span></div>
+    <div class="ln"><span class="no">18</span><span class="tx">          <span class="k">image</span>: <span class="s">registry.example/checkout:1.8.2</span></span></div>
+    <div class="ln"><span class="no">19</span><span class="tx">          <span class="k sq-w">imagePullPolcy</span>: <span class="s">Always</span></span></div>
+    <div class="ln"><span class="no">20</span><span class="tx">          <span class="k">ports</span>:</span></div>
+    <div class="ln"><span class="no">21</span><span class="tx">            - <span class="k">containerPort</span>: <span class="n">8080</span></span></div>
+  </div>
+  <div class="actions">
+    <button type="button" class="primary">Review</button>
+    <button type="button" disabled>Apply</button>
+    <span class="hint">Apply bật sau khi Review (dry-run) thành công.</span>
+  </div>
+</div>
+<p class="note">Squiggle đỏ: dòng 7 <code>replicas: "three"</code> sai kiểu (cần integer). Squiggle vàng: dòng 19 <code>imagePullPolcy</code> là trường không có trong schema. Vấn đề vẫn có text trong note line và biểu tượng, không chỉ dựa vào màu.</p>
+
+<h2>2. Hover tooltip trên một trường</h2>
+<p class="desc">Chỉ văn bản thuần (tối đa 600 ký tự), có kiểu và thông báo marker. Không link, không markdown.</p>
+<div class="card">
+  <div class="editor" role="img" aria-label="Hover over replicas showing description, type and marker message" style="min-height:190px">
+    <div class="ln"><span class="no">5</span><span class="tx"><span class="k">  namespace</span>: <span class="s">shop</span></span></div>
+    <div class="ln"><span class="no">6</span><span class="tx"><span class="k">spec</span>:</span></div>
+    <div class="ln"><span class="no">7</span><span class="tx">  <span class="k">replicas</span>: <span class="s sq-e">"three"</span></span></div>
+    <div class="ln"><span class="no">8</span><span class="tx">  <span class="k">selector</span>:</span></div>
+    <div class="ln"><span class="no">9</span><span class="tx">    <span class="k">matchLabels</span>:</span></div>
+    <div class="ln"><span class="no">10</span><span class="tx">      <span class="k">app</span>: <span class="s">checkout</span></span></div>
+    <div class="tip" role="tooltip">
+      <div class="t">replicas · integer</div>
+      <div>Number of desired pods. This is a pointer to distinguish between explicit zero and not specified. Defaults to 1.</div>
+      <div class="m"><svg aria-hidden="true"><use href="#i-err"/></svg><span>Error: Incorrect type. Expected "integer".</span></div>
+    </div>
+  </div>
+</div>
+
+<h2>3. Completion list sau Ctrl+Space dưới <code>spec:</code></h2>
+<p class="desc">Tên trường kèm kiểu; giá trị enum cho <code>imagePullPolicy</code>. Tab/Enter chấp nhận, Esc đóng.</p>
+<div class="state-grid">
+  <div class="card">
+    <div class="editor" role="img" aria-label="Completion list under spec" style="min-height:230px">
+      <div class="ln"><span class="no">5</span><span class="tx"><span class="k">  namespace</span>: <span class="s">shop</span></span></div>
+      <div class="ln"><span class="no">6</span><span class="tx"><span class="k">spec</span>:</span></div>
+      <div class="ln"><span class="no">7</span><span class="tx">  <span class="cur"></span></span></div>
+      <div class="cmp" role="listbox" aria-label="Suggestions" style="left:60px;top:70px">
+        <div class="it sel" role="option" aria-selected="true"><span>replicas</span><span>integer</span></div>
+        <div class="it" role="option"><span>selector</span><span>object</span></div>
+        <div class="it" role="option"><span>strategy</span><span>object</span></div>
+        <div class="it" role="option"><span>template</span><span>object</span></div>
+        <div class="it" role="option"><span>minReadySeconds</span><span>integer</span></div>
+        <div class="it" role="option"><span>paused</span><span>boolean</span></div>
+        <div class="foot">Tab/Enter accept · Esc close</div>
+      </div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="editor" role="img" aria-label="Enum completion for imagePullPolicy" style="min-height:230px">
+      <div class="ln"><span class="no">17</span><span class="tx">        - <span class="k">name</span>: <span class="s">web</span></span></div>
+      <div class="ln"><span class="no">18</span><span class="tx">          <span class="k">image</span>: <span class="s">registry.example/checkout:1.8.2</span></span></div>
+      <div class="ln"><span class="no">19</span><span class="tx">          <span class="k">imagePullPolicy</span>: <span class="cur"></span></span></div>
+      <div class="cmp" role="listbox" aria-label="Enum values" style="left:60px;top:70px;width:min(260px, calc(100% - 68px))">
+        <div class="it sel" role="option" aria-selected="true"><span>Always</span><span>enum</span></div>
+        <div class="it" role="option"><span>IfNotPresent</span><span>enum</span></div>
+        <div class="it" role="option"><span>Never</span><span>enum</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>4. Năm trạng thái chip schema (§4)</h2>
+<p class="desc">Chữ + màu + biểu tượng; không bao giờ chỉ dùng màu. Mỗi chip là <code>role="status"</code>, title/aria-label giống nhãn.</p>
+<div class="grid">
+  <div class="cell"><div class="nm">loading · muted · spinner</div>
+    <span class="chip muted" role="status" title="Schema: loading" aria-label="Schema: loading"><svg class="spin" aria-hidden="true"><use href="#i-spin"/></svg>Schema: loading</span></div>
+  <div class="cell"><div class="nm">loaded · neutral · check</div>
+    <span class="chip ok" role="status" title="Schema: Deployment (apps/v1)" aria-label="Schema: Deployment (apps/v1)"><svg aria-hidden="true"><use href="#i-check"/></svg>Schema: Deployment (apps/v1)</span></div>
+  <div class="cell"><div class="nm">crd · neutral · puzzle</div>
+    <span class="chip" role="status" title="Schema: Widget (CRD example.io/v1)" aria-label="Schema: Widget (CRD example.io/v1)"><svg aria-hidden="true"><use href="#i-puzzle"/></svg>Schema: Widget (CRD example.io/v1)</span></div>
+  <div class="cell"><div class="nm">unavailable · muted · info</div>
+    <span class="chip muted" role="status" title="No schema for this kind on this cluster; validate with Review" aria-label="Schema unavailable"><svg aria-hidden="true"><use href="#i-info"/></svg>Schema unavailable</span>
+    <div class="sub">title: "No schema for this kind on this cluster; validate with Review"</div></div>
+  <div class="cell"><div class="nm">tooLarge · amber · warning</div>
+    <span class="chip warn" role="status" title="Schema too large - validation off" aria-label="Schema too large - validation off"><svg aria-hidden="true"><use href="#i-warn"/></svg>Schema too large - validation off</span></div>
+</div>
+
+<h2>5. Các trạng thái khác (§6)</h2>
+<div class="state-grid">
+  <div class="panel"><h3>loading — skeleton (CS-09 4.1)</h3><div class="body">
+    <div class="noteline" style="padding:0 0 6px;border:0"><span class="note">Chờ Monaco và manifest sẵn sàng; không flash textarea.</span>
+      <span class="chip muted" role="status"><svg class="spin" aria-hidden="true"><use href="#i-spin"/></svg>Schema: loading</span></div>
+    <div class="sk" aria-busy="true" aria-label="Loading editor"><i style="width:90%"></i><i style="width:60%"></i><i style="width:75%"></i><i style="width:40%"></i><i style="width:82%"></i></div>
+  </div></div>
+
+  <div class="panel"><h3>read-only / locked (Secret)</h3><div class="body">
+    <div class="info"><svg aria-hidden="true"><use href="#i-lock"/></svg><span>Secret values are masked and cannot be edited here. Monaco <code>readOnly</code>, không nhấp nháy con trỏ.</span></div>
+    <div class="editor ro" style="margin-top:6px;max-height:150px" role="textbox" aria-readonly="true" aria-label="YAML of Secret db-creds (read-only)">
+      <div class="ln"><span class="no">1</span><span class="tx"><span class="k">kind</span>: <span class="s">Secret</span></span></div>
+      <div class="ln"><span class="no">2</span><span class="tx"><span class="k">data</span>:</span></div>
+      <div class="ln"><span class="no">3</span><span class="tx">  <span class="k">password</span>: <span class="s">"********"</span></span></div>
+    </div>
+    <div class="actions" style="padding:6px 0 0;border:0"><button type="button" disabled>Review</button><button type="button" disabled>Apply</button></div>
+  </div></div>
+
+  <div class="panel"><h3>Monaco failed to load — fallback</h3><div class="body">
+    <div class="noteline" style="padding:0 0 6px;border:0"><span class="note" role="status">Basic editor</span>
+      <span class="chip muted" role="status"><svg aria-hidden="true"><use href="#i-info"/></svg>Schema unavailable</span></div>
+    <textarea aria-label="YAML of Deployment checkout (basic editor)" readonly>apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout
+spec:
+  replicas: 3</textarea>
+    <div class="actions" style="padding:6px 0 0;border:0"><button type="button" class="primary">Review</button><button type="button" disabled>Apply</button></div>
+  </div></div>
+
+  <div class="panel"><h3>unavailable / tooLarge trong ngữ cảnh</h3><div class="body">
+    <div class="noteline" style="padding:0 0 6px;border:0"><span class="note">Esc, then Tab to leave the editor</span>
+      <span class="chip muted" role="status" title="No schema for this kind on this cluster; validate with Review"><svg aria-hidden="true"><use href="#i-info"/></svg>Schema unavailable</span></div>
+    <div class="editor" style="max-height:80px" role="img" aria-label="Editor without markers">
+      <div class="ln"><span class="no">1</span><span class="tx"><span class="k">kind</span>: <span class="s">Gadget</span></span></div>
+      <div class="ln"><span class="no">2</span><span class="tx"><span class="k">spec</span>: {}</span></div>
+    </div>
+    <div class="noteline" style="padding:8px 0 6px;border:0"><span class="note">Không có squiggle; server vẫn xác nhận qua Review.</span>
+      <span class="chip warn" role="status"><svg aria-hidden="true"><use href="#i-warn"/></svg>Schema too large - validation off</span></div>
+    <div class="actions" style="padding:0;border:0"><button type="button" class="primary">Review</button></div>
+  </div></div>
+</div>
+
+<h2>7. Câu hỏi cần duyệt</h2>
+<div class="q">
+  <h3>U1 — Hiển thị số vấn đề trong note line?</h3>
+  <p class="desc" style="margin:0">Giúp người dùng không cần cuộn để biết có lỗi; là live region lịch sự.</p>
+  <ul>
+    <li class="rec"><span class="badge">Đề xuất</span><span>Hiển thị "2 schema problems" trong note line (chữ thuần, polite live region).</span></li>
+    <li><span>Chỉ squiggle, không có số đếm.</span></li>
+  </ul>
+</div>
+<div class="q">
+  <h3>U2 — Minimap?</h3>
+  <p class="desc" style="margin:0">Tab hẹp cỡ inspector, minimap chiếm chỗ.</p>
+  <ul>
+    <li class="rec"><span class="badge">Đề xuất</span><span>Tắt minimap.</span></li>
+    <li><span>Bật minimap.</span></li>
+  </ul>
+</div>
+<div class="q">
+  <h3>U3 — Lời nhắn của fallback "Basic editor"</h3>
+  <p class="desc" style="margin:0">Hiện dùng đúng chữ "Basic editor"; chưa chốt cách diễn đạt.</p>
+  <ul>
+    <li class="rec"><span class="badge">Đề xuất</span><span>Giữ ngắn gọn: "Basic editor".</span></li>
+    <li><span>Dài hơn, nêu lý do và cách thử lại (vd. "Basic editor — the code editor could not load").</span></li>
+  </ul>
+</div>
+</div>
+
+<script>
+  (function () {
+    var root = document.documentElement, btn = document.getElementById("theme");
+    var mq = window.matchMedia("(prefers-color-scheme: dark)");
+    function cur() { return root.getAttribute("data-theme") || (mq.matches ? "dark" : "light"); }
+    btn.addEventListener("click", function () {
+      var next = cur() === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      btn.setAttribute("aria-pressed", String(next === "dark"));
+    });
+    btn.setAttribute("aria-pressed", String(cur() === "dark"));
+  })();
+</script>
+</body>
+</html>

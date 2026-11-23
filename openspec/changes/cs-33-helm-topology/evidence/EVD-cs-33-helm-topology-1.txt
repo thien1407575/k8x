@@ -1,0 +1,18 @@
+EVD-cs-33-helm-topology-1 — slice 33-1 (multidoc + topology), 2026-11-21
+
+cargo test -p k8x-kube --test multidoc --test topology --test topology_net
+  multidoc:     33 passed, 0 failed
+  topology:     19 passed, 0 failed
+  topology_net: 14 passed, 0 failed (loopback fake API: one GET per kind with
+                limit=500, namespaced paths only, 403 / timeout / garbage /
+                over-cap (16 MiB) / continue-token -> `unavailable` with the
+                graph still built, failing root kind -> Err, invalid namespace
+                or root rejected before any request, marker absent from JSON
+                and Debug)
+
+just check: exit 0 (fmt, clippy -D warnings, nextest, cargo-deny ok).
+BASE_REF=7eb1668 just guard: zone-guard zoneA=0 zoneB=2; test-integrity OK.
+just it: not run (per instructions).
+Note: `just check` (gen-types) rewrote ui/src/lib/bindings.ts in the worktree;
+that change is NOT committed (not in this slice's allowed files).
+Manual GUI evidence deferred to first demo (DECISIONS #32).

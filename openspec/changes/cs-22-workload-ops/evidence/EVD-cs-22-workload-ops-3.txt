@@ -1,0 +1,341 @@
+# EVD-cs-22-workload-ops-3 — slice 22-3 (Zone B: node drain prepare/execute/cancel): TDD red→green + gates
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-22-workload-ops
+# Base: c9f2f28 (22-2 accepted; IA-22-2-a resolved B1'+B4: F1 inventory 27 commands, MutationDialog labels)
+# HEAD at gate time: aa89839 (slice commits f4f78c0 [k8x-kube] + aa89839 [k8x-app + lifecycle + bindings])
+# Guard BASE_REF: 73f3075 (dispatch) · slice-only integrity/zone base: c9f2f28
+# Env: shared CARGO_TARGET_DIR (C:/Users/tutat/workspace/k8x-wt/.cargo-target) across ~13 worktrees;
+#      CARGO_BUILD_JOBS=2; nextest 0.9.151; toolchain 1.99.1. No file-lock stalls this session.
+# Scope: tasks.md 22-3 "Allowed files" + ONE documented deviation (D-22-3-a, lifecycle.rs — see §8/§10).
+# GUI screenshots/video deferred until first demo (DECISIONS #32). `just it` NOT run this slice per dispatch
+# (R5 kind probe REQUIRED before G2/merge — the 2 e2e tests print SKIP and pass without K8X_E2E=1).
+#
+# ============================ SUMMARY / BLOCKER ============================
+# Slice 22-3 implementation: COMPLETE (drain.rs full contract + additive mutation.rs sender + app glue +
+# bindings). drain acceptance: 11/18 PASS (red baseline: 16 not green). CS-12 mutation 27/27,
+# 22-1 rollout 14/14, 22-2 workload_ops 18/18 all untouched-green (59/59 combined). fmt/clippy/cargo-deny/
+# gen-types clean; bindings +179/−0 no CR noise; slice-only zone-guard zoneA=0 + test-integrity OK.
+# Whole workspace: 1076 run, 1068 pass, 8 fail — EXACTLY B1'' (1) + B6 (7), nothing else.
+# `just check` / `just guard` as wholes are NOT green for reasons outside 22-3 scope/authority:
+#   B6 (NEW — needs planner one-line fix in READ-ONLY test support): kube-client 5.0.0
+#      `Config::default_retry = true` (default of EVERY constructor incl. `Config::new`) installs a
+#      tower RetryLayer that internally retries 429/503/504 up to 15× (backoff 5 ms → 1000 s).
+#      tests/support/mod.rs `conn_for` builds test clients with `Config::new` WITHOUT disabling it
+#      (production auth/mod.rs:229 sets `config.default_retry = false`). The internal retries consume
+#      the fake server's duplicate-key `seq` routes — whose convention is "FIRST entry answers prepare's
+#      dry-run, the rest answer execute" (tasks.md Red status) — so 7 drain tests can never pass:
+#      dry-runs eat entry 0, kube retries eat entries 1..n, execute sees the wrong reply; always-429
+#      routes hang in kube backoff until the outer 5 s test timeout. Full diagnosis + exact proposed fix
+#      in §9. NO in-allowlist workaround exists (kube Body::wrap_body is pub(crate); ClusterConnection
+#      exposes only client(); Client.inner private; no config/URL accessor). Production behaviour of this
+#      implementation is correct — production clients have retry disabled.
+#   B1'' (needs Opus classification, precedented): registering node_drain_prepare/execute/cancel turns
+#      READ-ONLY window_f1_guard.rs :: f1_command_inventory_is_exact red (27 → 30 commands). Recommend
+#      prepare/execute → RESOLVED (both take window + resolve_cluster before connected), cancel →
+#      OWNER_ONLY (no cluster selector). Precedents IA-22-1-a (53f54b1) / IA-22-2-a (c9f2f28).
+#   D-22-3-a (deviation, needs ratification): tasks.md names lib.rs/commands.rs as the lifecycle hook
+#      sites, but CS-23-2b moved the CS-12 stop calls into lifecycle.rs and window_lifecycle_guard.rs
+#      pins lib.rs to delegate (no `stop_window_` strings, exactly 2 `on_window_closed(`) and commands.rs
+#      to the single teardown path. The 2 drain hook lines therefore live in lifecycle.rs (NOT in the
+#      22-3 allowlist), calling helpers defined in the allowed workload.rs. commands.rs untouched. §8/§10.
+#   B3 (guard, pre-existing): BASE_REF=73f3075 just guard exits 1 solely on the CS-25 #[allow(dead_code)]
+#      finding in tests/service_port_forward.rs (24955c1, merged 99d7dbd, acked IA-22-2-a). Not 22-3's.
+#   B5 (by design, stacked slices): 22-4 workload.test.ts (10) red — vitest 1877/1887, tsc + eslint clean.
+#   R5 (dispatch override): kind probe `just it "-E 'test(e2e_kind_drain)'"` deferred — REQUIRED before
+#      G2/merge (tasks.md 22-3 Verification). Opus review + security-reviewer mandatory at G2 (dispatch).
+# Following 22-1/22-2 precedent: complete in-allowlist work committed [green], blockers recorded honestly,
+# READ-ONLY tests/support untouched, report BLOCKED. DoD checkboxes left unticked until B6 + B1'' resolved
+# (+ D-22-3-a ratified).
+# ===========================================================================
+
+---------------------------------------------------------------------------
+1) TDD [red] — verified LIVE before implementation (stubs at base c9f2f28)
+---------------------------------------------------------------------------
+$ cargo nextest run -p k8x-kube --locked --no-fail-fast -E "binary(drain)"
+     Summary [   0.189s] 18 tests run: 2 passed, 16 failed, 0 skipped
+        FAIL [   0.028s] ( 1/18) k8x-kube::drain blockers_prevent_the_ticket_until_the_matching_option_is_chosen
+        FAIL [   0.037s] ( 2/18) k8x-kube::drain a_pdb_429_is_retried_with_backoff_until_it_succeeds
+        FAIL [   0.046s] ( 3/18) k8x-kube::drain closing_the_window_cancels_a_running_drain
+        FAIL [   0.050s] ( 4/18) k8x-kube::drain classify_pod_priority_table
+        FAIL [   0.063s] ( 5/18) k8x-kube::drain execute_cordons_then_evicts_only_the_reviewed_pods
+        FAIL [   0.072s] ( 6/18) k8x-kube::drain a_pdb_that_never_allows_blocks_the_pod_and_times_out_without_uncordoning
+        FAIL [   0.082s] ( 7/18) k8x-kube::drain conflict_gone_failure_and_forbidden_are_reported_per_pod
+        FAIL [   0.091s] ( 8/18) k8x-kube::drain a_failing_cordon_aborts_before_any_eviction
+        FAIL [   0.110s] (10/18) k8x-kube::drain cancel_stops_further_evictions_and_leaves_the_node_cordoned
+        FAIL [   0.128s] (12/18) k8x-kube::drain only_one_drain_per_node_runs_at_a_time
+        FAIL [   0.107s] (13/18) k8x-kube::drain pdb_preview_reflects_a_429_dry_run_but_does_not_block_the_ticket
+        FAIL [   0.117s] (14/18) k8x-kube::drain prepare_errors_are_static_and_issue_no_ticket
+        FAIL [   0.117s] (15/18) k8x-kube::drain prepare_lists_the_nodes_pods_and_sends_only_dry_runs
+        FAIL [   0.117s] (16/18) k8x-kube::drain prepare_validation_refuses_before_any_request
+        FAIL [   0.136s] (17/18) k8x-kube::drain prepare_refuses_too_many_pods_and_bounds_the_list
+        FAIL [   0.116s] (18/18) k8x-kube::drain tickets_are_bound_single_use_expiring_and_capped
+EXIT=100
+# 16 acceptance tests not green = planner's count (tasks.md Red status: drain 16). Stub behaviour:
+# prepare/execute => IpcValidation("not implemented (cs-22 stub)"), classify_pod => always SkipMirror.
+# The 2 green-by-design: frozen_constants_and_wire_shapes (frozen surface pin) +
+# e2e_kind_drain_dry_run_eviction_leaves_the_pod_alone SKIP path (no K8X_E2E).
+# No separate [red] commit by the implementer (22-1/22-2 precedent); baseline captured live, then [green].
+
+---------------------------------------------------------------------------
+2) [green] commits f4f78c0 + aa89839 — drain 11/18; the 7 failures are ALL B6 (§9)
+---------------------------------------------------------------------------
+$ cargo nextest run -p k8x-kube --locked --no-fail-fast -E "binary(drain)"
+     Summary [   5.228s] 18 tests run: 11 passed, 7 failed, 0 skipped
+        PASS k8x-kube::drain frozen_constants_and_wire_shapes
+        PASS k8x-kube::drain classify_pod_priority_table
+        PASS k8x-kube::drain prepare_validation_refuses_before_any_request
+        PASS k8x-kube::drain prepare_lists_the_nodes_pods_and_sends_only_dry_runs
+        PASS k8x-kube::drain blockers_prevent_the_ticket_until_the_matching_option_is_chosen
+        PASS k8x-kube::drain prepare_refuses_too_many_pods_and_bounds_the_list
+        PASS k8x-kube::drain prepare_errors_are_static_and_issue_no_ticket
+        PASS k8x-kube::drain execute_cordons_then_evicts_only_the_reviewed_pods
+        PASS k8x-kube::drain a_failing_cordon_aborts_before_any_eviction
+        PASS k8x-kube::drain tickets_are_bound_single_use_expiring_and_capped
+        PASS k8x-kube::drain e2e_kind_drain_dry_run_eviction_leaves_the_pod_alone   # SKIP path, no K8X_E2E (R5 probe still required)
+        FAIL [   0.149s] ( 6/18) k8x-kube::drain a_pdb_that_never_allows_blocks_the_pod_and_times_out_without_uncordoning
+        FAIL [   0.166s] ( 7/18) k8x-kube::drain a_pdb_429_is_retried_with_backoff_until_it_succeeds
+        FAIL [   0.199s] ( 8/18) k8x-kube::drain conflict_gone_failure_and_forbidden_are_reported_per_pod
+        FAIL [   0.237s] (10/18) k8x-kube::drain cancel_stops_further_evictions_and_leaves_the_node_cordoned
+        FAIL [   0.285s] (12/18) k8x-kube::drain closing_the_window_cancels_a_running_drain
+        FAIL [   0.377s] (14/18) k8x-kube::drain only_one_drain_per_node_runs_at_a_time
+        FAIL [   5.180s] (18/18) k8x-kube::drain pdb_preview_reflects_a_429_dry_run_but_does_not_block_the_ticket
+EXIT=100
+# All wire pins verified GREEN in the passing tests: prepare dry-run eviction query EXACTLY dryRun=All +
+# body deleteOptions.dryRun:["All"]; real eviction query EMPTY, body exactly {"apiVersion":"policy/v1",
+# "kind":"Eviction","metadata":{name,namespace},"deleteOptions":{"preconditions":{"uid"}}}; real cordon
+# query EXACTLY fieldManager=k8x, merge-patch+json, body {"metadata":{"uid":NODE_UID},"spec":
+# {"unschedulable":true}}; ONE node GET + ONE pod LIST (fieldSelector=spec.nodeName%3Dn1, limit=201);
+# >200 pods ⇒ "too many" before any write; MARKER SECRET-BODY-MARKER-CS22 never in plan/summary/events/
+# Debug/errors; ticket binding/caps/TTL; frozen constants; classify priority table; static errors.
+
+$ cargo nextest run -p k8x-kube --locked --no-fail-fast -E "binary(mutation) | binary(rollout) | binary(workload_ops)"
+     Summary [   0.821s] 59 tests run: 59 passed, 0 skipped
+EXIT=0
+# CS-12 mutation 27/27 untouched-green (additive-only mutation.rs edits: WireKind::Eviction arm +
+# pub(crate) visibility on send_mutation/MutationReply/WireKind — no signature/behaviour change),
+# 22-1 rollout 14/14, 22-2 workload_ops 18/18 still green.
+
+---------------------------------------------------------------------------
+3) just check — gen-types/fmt/clippy clean; fails at nextest on B1'' (fail-fast); EXIT=100
+---------------------------------------------------------------------------
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked
+bindings written to C:\Users\tutat\workspace\k8x-wt\cs-22\crates\k8x-app\../../ui/src/lib/bindings.ts
+cargo fmt --all --check            # clean, no output
+cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking k8x-kube v0.1.0 (…)
+    Checking k8x-app v0.1.0 (…)
+    Checking k8x-term v0.1.0 (…)
+    Checking k8x-core v0.1.0 (…)
+    Checking k8x-cli v0.1.0 (…)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 34.31s
+cargo nextest run --workspace --locked
+        FAIL [   0.126s] ( 209/1076) k8x-core::window_f1_guard f1_command_inventory_is_exact
+     Summary [   6.334s] 220/1076 tests run: 219 passed, 1 failed, 0 skipped
+        FAIL [   0.126s] ( 209/1076) k8x-core::window_f1_guard f1_command_inventory_is_exact
+warning: 856/1076 tests were not run due to test failure (run with --no-fail-fast to run all tests, or run with --max-fail)
+error: test run failed
+error: recipe `check` failed on line 19 with exit code 100
+EXIT=100
+# left − right = exactly node_drain_cancel, node_drain_execute, node_drain_prepare (the 3 new commands).
+# All OTHER F1 rules PASS (prepare/execute take window: tauri::WebviewWindow and call resolve_cluster
+# before connected; cancel carries no cluster selector). cargo-deny (last step) not reached; run in §5.
+# Fix for B1'' = classify the 3 names in window_f1_guard.rs by planner/Opus (precedent IA-22-1-a/IA-22-2-a).
+
+---------------------------------------------------------------------------
+4) Full workspace nextest (--no-fail-fast) — failures are EXACTLY B1'' (1) + B6 (7)
+---------------------------------------------------------------------------
+$ cargo nextest run --workspace --locked --no-fail-fast
+     Summary [  25.262s] 1076 tests run: 1068 passed (1 leaky), 8 failed, 0 skipped
+        FAIL [   0.049s] ( 213/1076) k8x-core::window_f1_guard f1_command_inventory_is_exact      # B1'' (1)
+        FAIL [   0.162s] ( 488/1076) k8x-kube::drain a_pdb_that_never_allows_blocks_the_pod_and_times_out_without_uncordoning
+        FAIL [   0.190s] ( 490/1076) k8x-kube::drain a_pdb_429_is_retried_with_backoff_until_it_succeeds
+        FAIL [   0.058s] ( 491/1076) k8x-kube::drain conflict_gone_failure_and_forbidden_are_reported_per_pod
+        FAIL [   0.279s] ( 499/1076) k8x-kube::drain cancel_stops_further_evictions_and_leaves_the_node_cordoned
+        FAIL [   0.226s] ( 500/1076) k8x-kube::drain closing_the_window_cancels_a_running_drain
+        FAIL [   0.210s] ( 505/1076) k8x-kube::drain only_one_drain_per_node_runs_at_a_time
+        FAIL [   5.055s] ( 898/1076) k8x-kube::drain pdb_preview_reflects_a_429_dry_run_but_does_not_block_the_ticket   # B6 (7)
+# 8 = 1 (B1'') + 7 (B6). Everything else green: all CS-23 window guards except the inventory, all
+# CS-12/CS-22 suites, discovery/manifest/object_view/port_forward/service_port_forward, k8x-term,
+# k8x-cli/config. Compared with EVD-2's 17 failures: 9 drain stubs now green, B1' resolved at base.
+
+---------------------------------------------------------------------------
+5) cargo deny check (run separately; not reached inside `just check`)
+---------------------------------------------------------------------------
+$ cargo deny check
+(… pre-existing duplicate-version warnings for windows-targets/winnow/winreg families …)
+advisories ok, bans ok, licenses ok, sources ok
+EXIT=0
+
+---------------------------------------------------------------------------
+6) just ui-check — tsc + eslint clean; vitest fails on exactly the 10 B5 stubs; EXIT=1
+---------------------------------------------------------------------------
+$ just ui-check
+pnpm -C ui exec tsc --noEmit        # clean (B4 resolved at base c9f2f28 / IA-22-2-a)
+pnpm -C ui lint                     # eslint clean
+pnpm -C ui test --run
+ Test Files  1 failed | 209 passed (210)
+      Tests  10 failed | 1877 passed (1887)
+error: recipe `ui-check` failed on line 30 with exit code 1
+EXIT=1
+# The 10 failures are ALL src/lib/workload/workload.test.ts (22-4 stub, B5 by design — workload.ts not
+# implemented until 22-4). The new bindings compile clean against the whole UI (tsc 0 errors).
+
+---------------------------------------------------------------------------
+7) BASE_REF=73f3075 just guard — zone-guard OK; test-integrity 1 PRE-EXISTING finding (B3)
+---------------------------------------------------------------------------
+$ BASE_REF=73f3075 just guard
+bash scripts/ci/zone-guard.sh 73f3075
+zone-guard: branch=ai/cc/cs-22-workload-ops base=73f3075 changed=229 zoneA=6 zoneB=41
+  [A] … 6 files, all from MERGED history 73f3075..c9f2f28 (p1-integration merge 99d7dbd + 22-0 docs) …
+  [B] … 41 files incl. this slice's 6 Zone B files …
+bash scripts/ci/test-integrity.sh 73f3075
+test-integrity: 1 finding(s):
+  - crates/k8x-kube/tests/service_port_forward.rs: thêm #[allow(...)] -> #[allow(dead_code)] // shared fake API server; this suite uses a subset of its helpers
+::error::test-integrity có finding. Người review kiểm tra rồi gắn label 'integrity-ack' nếu hợp lệ.
+error: recipe `guard` failed on line 35 with exit code 1
+EXIT=1
+# zone-guard itself exits 0; the 6 Zone A hits pre-date this slice (same as EVD-2). The single
+# test-integrity finding is CS-25 24955c1 (merged 99d7dbd, acked in IA-22-2-a) — not 22-3's to fix.
+
+$ bash scripts/ci/zone-guard.sh c9f2f28      # slice-only diff (c9f2f28 → aa89839)
+zone-guard: branch=ai/cc/cs-22-workload-ops base=c9f2f28 changed=7 zoneA=0 zoneB=6
+  [B] crates/k8x-app/src/lib.rs
+  [B] crates/k8x-app/src/lifecycle.rs
+  [B] crates/k8x-app/src/state.rs
+  [B] crates/k8x-app/src/workload.rs
+  [B] crates/k8x-kube/src/drain.rs
+  [B] crates/k8x-kube/src/mutation.rs
+EXIT=0
+$ bash scripts/ci/test-integrity.sh c9f2f28
+test-integrity: OK
+EXIT=0
+# 22-3 adds ZERO integrity findings: no test deleted/edited, no #[ignore]/#[allow]/unsafe added, no
+# unwrap/expect/panic! in production paths, no manifest/dependency change. 7 changed files = 6 Zone B
+# + 1 Zone C (bindings.ts). 6 of 7 in the allowlist; lifecycle.rs = documented deviation D-22-3-a (§8).
+
+---------------------------------------------------------------------------
+8) Slice scope — 7 files; 6 in allowlist + lifecycle.rs deviation (D-22-3-a)
+---------------------------------------------------------------------------
+$ git diff --stat c9f2f28..HEAD
+ crates/k8x-app/src/lib.rs       |   3 +
+ crates/k8x-app/src/lifecycle.rs |   7 +-
+ crates/k8x-app/src/state.rs     |   6 +
+ crates/k8x-app/src/workload.rs  | 224 ++++++++-
+ crates/k8x-kube/src/drain.rs    | 975 ++++++++++++++++++++++++++++++++++++++--
+ crates/k8x-kube/src/mutation.rs |  41 +-
+ ui/src/lib/bindings.ts          | 179 ++++++++
+ 7 files changed, 1381 insertions(+), 54 deletions(-)
+# drain.rs: stub → full design §3.4 / D6–D10 implementation (prepare/execute/cancel/revoke/close_window/
+#   close_cluster/len; narrow decodes with IgnoredAny; static errors; Debug counts-only; MARKER-safe).
+# mutation.rs: ADDITIVE ONLY — WireKind::Eviction + its send arm (PostParams{dry_run, field_manager:None},
+#   Request::create_subresource("eviction", …), generic body overwrite), pub(crate) send_mutation/
+#   MutationReply(+fields)/WireKind. The 41 −-lines are visibility promotions + doc reword ONLY; no
+#   existing signature/behaviour change (mutation 27/27 + workload_ops 18/18 green, §2).
+# workload.rs: + node_drain_prepare/execute/cancel commands (validate first → resolve_cluster → connected;
+#   prepare post-check Arc::ptr_eq + window_is_bound ⇒ revoke + "cluster connection changed — review
+#   again"; execute awaits DrainSession::execute in the command future — NO detached task — forwarding to
+#   one Channel<DrainEvent>, send failure ⇒ drains.cancel; cancel window-scoped, no cluster arg, returns
+#   bool) + stop_window_drains/stop_cluster_drains helpers + validate_drain_id boundary helper + doc.
+# state.rs: + pub drains: Arc<DrainSession> (+ Default entry) ONLY.
+# lib.rs: + 3 command registrations after workload_ops_access ONLY (guard: no stop_window_ strings,
+#   exactly 2 on_window_closed( — both preserved).
+# lifecycle.rs (D-22-3-a DEVIATION — NOT in the 22-3 allowlist, needs ratification): + 2 hook lines
+#   (crate::workload::stop_window_drains in stop_window_sessions, stop_cluster_drains in
+#   stop_cluster_sessions) + doc-list/comment update. tasks.md says the hooks go in lib.rs/commands.rs
+#   "next to the CS-12 stop_*_mutation_confirms calls", but those calls moved to lifecycle.rs in CS-23-2b;
+#   window_lifecycle_guard.rs (READ-ONLY) forbids stop_window_* in lib.rs, pins exactly 2
+#   on_window_closed(, and pins commands.rs to the single teardown path lifecycle::stop_cluster_sessions.
+#   Putting the hooks anywhere in the allowlist would either break those guards or miss the
+#   disconnect/reconnect-replace/orphan paths. commands.rs therefore UNTOUCHED. The helpers themselves
+#   live in the allowed workload.rs; the deviation is 2 call lines + comments in one Zone B file.
+# bindings.ts: `just gen-types` output only; +179/−0, identical with --ignore-cr-at-eol (no CR noise).
+#   Adds nodeDrainPrepare/Execute/Cancel + Drain* DTOs (DrainEvent internally tagged `kind`).
+
+---------------------------------------------------------------------------
+9) B6 — full diagnosis (NEW blocker; planner one-line fix needed in READ-ONLY support)
+---------------------------------------------------------------------------
+# SYMPTOM (7 failing tests, actual assertions from the live run):
+#   a_pdb_429_is_retried_with_backoff_until_it_succeeds  drain.rs:851  left (Evicted, 1)  right (Evicted, 3)
+#   a_pdb_that_never_allows_blocks_the_pod_and_times_out_without_uncordoning  drain.rs:887  left Completed  right TimedOut
+#   conflict_gone_failure_and_forbidden_are_reported_per_pod  drain.rs:1019
+#       left [("web-0", Evicted), ("web-1", Evicted)]  right [("web-0", Changed), ("web-1", Gone)]
+#   cancel_stops_further_evictions_and_leaves_the_node_cordoned  drain.rs:939  assertion failed: session.cancel("w1", &id)
+#   closing_the_window_cancels_a_running_drain  drain.rs:991  left Completed  right Cancelled
+#   only_one_drain_per_node_runs_at_a_time  drain.rs:1261  expected `already running`, got Ok(Completed …)
+#   pdb_preview_reflects_a_429_dry_run_but_does_not_block_the_ticket  drain.rs:168  outer 5 s timeout (Hang)
+#
+# ROOT CAUSE (verified against cargo registry source, kube-client 5.0.0):
+#   - config/mod.rs: `Config::default_retry` defaults to TRUE in every constructor incl. `Config::new`.
+#   - client/builder.rs:357: `.option_layer(config.default_retry.then_some(RetryLayer::new(
+#     RetryPolicy::server_retry())))` — a tower retry layer on EVERY test client built by support::conn_for.
+#   - client/retry.rs: server_retry retries HTTP 429/503/504 up to 15 attempts, exponential backoff
+#     5 ms → 1000 s, whenever `clone_request` succeeds; client/body.rs: every PUBLIC Body constructor
+#     produces Kind::Once ⇒ Body::try_clone always succeeds ⇒ every request is retryable.
+#   - tests/support/mod.rs `conn_for` (~line 210) uses `Config::new` and never sets default_retry=false.
+#     Production DOES: crates/k8x-kube/src/auth/mod.rs:229 `config.default_retry = false;`
+#     (precedents that test clients must match production: tests/no_default_retry.rs, pod_metrics.rs:772).
+#
+# MECHANICS vs the seq convention (tasks.md Red status: "a seq(..) route's FIRST entry answers prepare's
+# dry-run of that pod/node, the rest answer execute" — assumes ONE HTTP request per logical send):
+#   - prepare's dry-run 429 ⇒ kube internally retries ⇒ consumes seq entries 1..n ⇒ execute's first real
+#     eviction receives a LATER entry (e.g. the 201 meant for attempt 3 ⇒ (Evicted, 1) instead of (Evicted, 3);
+#     the conflict test's 409/404 entries are eaten ⇒ execute falls through to the base created reply ⇒
+#     Evicted/Evicted instead of Changed/Gone; the never-allows test's dry-run gets a created entry ⇒
+#     Allowed, execute evicts immediately ⇒ Completed instead of TimedOut).
+#   - always-429 EXACT routes (pdb_preview) never advance ⇒ kube backs off internally up to 1000 s ⇒ the
+#     test's outer 5 s timeout fires (Hang-like symptom).
+#   - cancel/close_window/one-running tests: the 429 stretches that should keep a drain RUNNING are
+#     swallowed by kube's internal retries ⇒ the drain completes before cancel/close/rival-execute runs.
+#   409/404/403/500 are NOT kube-retryable (only 429/503/504), but their seq accounting is still corrupted
+#   by neighbouring 429 retries and by the dry-run consumption above.
+#
+# PROPOSED FIX (planner-owned; tests/support/mod.rs is READ-ONLY for this implementer):
+#   In `conn_for`, after building the Config, add ONE line:  `config.default_retry = false;`
+#   This aligns test clients with production (auth/mod.rs:229) and with the existing precedents
+#   (tests/no_default_retry.rs pins that production disables it; pod_metrics.rs:772 disables it for its
+#   own client). No acceptance-test assertion changes; the seq convention becomes true again.
+#
+# WHY NO IN-ALLOWLIST WORKAROUND EXISTS:
+#   kube Body::wrap_body (the only non-cloneable body path) is pub(crate) in kube-client;
+#   ClusterConnection exposes only client(); kube Client.inner is private; there is no config/URL
+#   accessor to rebuild a retry-free client from a conn. Any sender built via conn.client() inherits
+#   the retry layer. drain.rs cannot opt out per-request. The production path is already correct
+#   (auth builds clients with default_retry=false), so this is purely a test-support defect.
+#
+# LOGIC NOT YET VERIFIED GREEN (blocked by B6; implemented per D8/D9, awaits the support fix):
+#   429 retry loop (PodRetrying attempt = attempts-so-far, doubling backoff retry_initial 1 s …
+#   retry_max 16 s, cancel/deadline polls ≤ 50 ms); overall deadline ⇒ Blocked + remaining NotAttempted +
+#   TimedOut; cancel ⇒ Blocked (if attempts > 0) + Cancelled; close_window/close_cluster cancel flags;
+#   one-running-drain-per-(cluster,node) checked AFTER ticket consume ("already running", rival's
+#   single-use ticket still consumed). Everything else (wire shapes, classification, tickets, static
+#   errors, cordon abort, MARKER containment) IS verified green by the 11 passing tests.
+
+---------------------------------------------------------------------------
+10) Notes / observations for planner / reviewer
+---------------------------------------------------------------------------
+# - B6 resolution = planner adds `config.default_retry = false;` to support::conn_for (one line, §9),
+#   then re-runs `cargo nextest run -p k8x-kube -E "binary(drain)"` — expected 18/18. If any test still
+#   fails after that, it is a genuine drain.rs defect and comes back to the implementer.
+# - B1'' resolution = Opus classifies node_drain_prepare + node_drain_execute in RESOLVED and
+#   node_drain_cancel in OWNER_ONLY (window_f1_guard.rs; count 27 → 30; precedents IA-22-1-a /
+#   IA-22-2-a). prepare/execute take window: tauri::WebviewWindow and call resolve_cluster( before
+#   connected( (F1(a) satisfied); cancel has NO cluster selector (window-scoped by label, D13).
+# - D-22-3-a ratification = planner extends the 22-3 allowlist with crates/k8x-app/src/lifecycle.rs
+#   (2 hook lines + comments) or re-specifies the hook site; the CS-23 guards make the tasks.md wording
+#   (lib.rs/commands.rs) impossible to satisfy literally. commands.rs was left untouched.
+# - R5: `just it "-E 'test(e2e_kind_drain)'"` NOT run this slice per dispatch override — REQUIRED before
+#   G2/merge (tasks.md 22-3 Verification: run the kind probe BEFORE asking for review). The kind node is
+#   never drained by any test (e2e uses a dedicated node label / skip path).
+# - G2 mandatory reviews (dispatch): Opus review + security-reviewer on the diff. MARKER tests prove no
+#   server message/annotation leaks (green); tracing is ids/node/counts/outcome tokens only.
+# - design-review.md: VERDICT: APPROVED + Reviewed-Commit present, but NO `Security-Design-Review:` line
+#   — reviewer matter, flagged (carried from EVD-1/EVD-2), not implementer's to add.
+# - No new dependencies, no unsafe, no unwrap/expect/panic! in production paths (clippy -D warnings
+#   clean; slice-only test-integrity OK). No Cargo.toml/Cargo.lock change. rust-docs MCP unusable
+#   (needs uninstalled nightly); kube API facts verified against cargo registry source instead.
+# - DoD left unticked until B6 (support fix) + B1'' (F1 classification) resolved and D-22-3-a ratified;
+#   B3/B5 are pre-existing / by-design and outside 22-3 authority.
+# - Commits (Conventional Commits, trailer AI-Assisted: opencode/qwen4-max-preview):
+#     f4f78c0 feat(k8x-kube): node drain prepare/execute/cancel + eviction sender (cs-22 slice 22-3) [green]
+#     aa89839 feat(k8x-app): node drain IPC glue + lifecycle hooks + bindings (cs-22 slice 22-3) [green]
+#     (this evidence + tasks note committed next as docs(cs-22))

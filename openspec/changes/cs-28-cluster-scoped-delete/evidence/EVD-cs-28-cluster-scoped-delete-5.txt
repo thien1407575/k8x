@@ -1,0 +1,108 @@
+# EVD-cs-28-cluster-scoped-delete-5 — slice 28-4 (e2e on Kiri): green
+# Captured: 2026-11-19 · Windows 11 · branch ai/cc/cs-28-cluster-scoped-delete
+# Base: 3654d02 (planner red tests + stubs) · HEAD at run: c3e305f
+# Dispatch: "28-4 run e2e_kind_mutation_cluster_scoped on Kiri; no new files"
+# Scope: NO code change, NO new code/test files. The e2e acceptance test
+# (crates/k8x-kube/tests/mutation_cluster_scoped.rs, committed at base,
+# READ-ONLY) was run against the Kiri k3s fixture via `just it` with the
+# Kiri kubeconfig passed as a just variable. The kubeconfig file was never
+# read or printed — only `test -f` existence check; KUBECONFIG is set by the
+# `it` recipe itself. Only this evidence file + the tasks.md 28-4 checkbox
+# are added/edited (both inside openspec/changes/cs-28-cluster-scoped-delete/).
+# TDD note: no [red] commit in this slice — the acceptance test already
+# exists at base (SKIP-passes without K8X_E2E=1; the red→green transitions
+# for 28-1a/1b/2/3 are recorded in EVD-1..4). This slice is the deferred
+# `just it` run (design §7 EVD-cs-28-3 e2e output).
+#
+# ================================ SUMMARY ================================
+# Slice 28-4 DONE and green:
+#   - e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole: PASS on
+#     Kiri (1 test run: 1 passed, 1040 skipped; 3.156s). Covers: RBAC
+#     preflight Allowed; Namespace dry-run leaves deletionTimestamp empty;
+#     execute starts termination; ClusterRole uid-precondition Conflict
+#     after delete+recreate, recreated role survives; fixture cleanup.
+#   - just check: EXIT 0 (1041/1041 passed, 1 leaky; cargo-deny all ok).
+#   - BASE_REF=3654d02 just guard: EXIT 0, test-integrity OK.
+#   - bindings.ts: zero content diff (gen-types regeneration is byte-
+#     identical; only a working-copy CRLF normalization, reverted).
+# =========================================================================
+
+---------------------------------------------------------------------------
+1) e2e on Kiri — just kubeconfig=<Kiri> it e2e_kind_mutation_cluster_scoped
+---------------------------------------------------------------------------
+$ just kubeconfig=C:/Users/tutat/AppData/Local/Kiri/kubeconfig it e2e_kind_mutation_cluster_scoped
+KUBECONFIG="C:/Users/tutat/AppData/Local/Kiri/kubeconfig" K8X_E2E=1 cargo nextest run --workspace --locked --profile integration e2e_kind_mutation_cluster_scoped
+   Compiling k8x-kube v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-28\crates\k8x-kube)
+   Compiling k8x-app v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-28\crates\k8x-app)
+   Compiling k8x-term v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-28\crates\k8x-term)
+   Compiling k8x-core v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-28\crates\k8x-core)
+   Compiling k8x-cli v0.1.0 (C:\Users\tutat\workspace\k8x-wt\cs-28\crates\k8x-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11m 22s
+────────────
+ Nextest run ID 0ba990b8-4254-461e-aadf-a575b9f7a473 with nextest profile: integration
+    Starting 1 test across 90 binaries (1040 tests skipped)
+        PASS [   3.156s] (1/1) k8x-kube::mutation_cluster_scoped e2e_kind_mutation_cluster_scoped_namespace_and_clusterrole
+────────────
+     Summary [   3.159s] 1 test run: 1 passed, 1040 skipped
+IT_EXIT=0
+# Filter matched the TEST NAME (dispatch rule 9): 1 test run, not 0.
+# Throwaway fixtures only: namespace k8x-e2e-cs28-scratch + clusterrole
+# k8x-e2e-cs28-reader, created and cleaned up by the test itself.
+
+---------------------------------------------------------------------------
+2) just check — EXIT 0 (gen-types + fmt + clippy -D warnings + nextest + deny)
+---------------------------------------------------------------------------
+$ just check
+cargo run -q -p k8x-app --bin k8x-bindings --locked   # gen-types, clean
+cargo fmt --all --check                               # clean, no output
+cargo clippy --workspace --all-targets --locked -- -D warnings   # clean
+cargo nextest run --workspace --locked
+ Nextest run ID 517b4a67-d3a7-4196-9f99-dd5ed328f27d with nextest profile: default
+    Starting 1041 tests across 90 binaries
+     Summary [  28.546s] 1041 tests run: 1041 passed (1 leaky), 0 skipped
+cargo deny check
+advisories ok, bans ok, licenses ok, sources ok
+CHECK_EXIT=0
+# The e2e test SKIP-passes in the default profile (no K8X_E2E=1) — same as
+# at 28-1b; the real run is section 1 above. CS-12 --test mutation stays
+# green UNMODIFIED inside the 1041.
+
+---------------------------------------------------------------------------
+3) BASE_REF=3654d02 just guard — EXIT 0
+---------------------------------------------------------------------------
+$ BASE_REF=3654d02 just guard
+bash scripts/ci/zone-guard.sh 3654d02
+zone-guard: branch=ai/cc/cs-28-cluster-scoped-delete base=3654d02 changed=19 zoneA=1 zoneB=3
+  [A] docs/agent/03-security.md
+  [B] crates/k8x-app/src/mutation.rs
+  [B] crates/k8x-kube/src/mutation.rs
+  [B] crates/k8x-kube/tests/mutation_cluster_scoped.rs
+bash scripts/ci/test-integrity.sh 3654d02
+test-integrity: OK
+GUARD_EXIT=0
+# zoneA=1 is docs/agent/03-security.md from the ALREADY-COMMITTED 28-5
+# slice (f80a902 + 1359a21, Opus-authored, Fable-reviewed per c3e305f) —
+# NOT touched by this slice. zoneB=3 are slices 28-1/28-2 files, also
+# unmodified here. test-integrity reports no findings (no dependency
+# change at all — design.md: New dependencies NONE).
+
+---------------------------------------------------------------------------
+4) Wire / dependency audit (design: wire NONE, deps NONE)
+---------------------------------------------------------------------------
+$ git diff --numstat ui/src/lib/bindings.ts
+(empty)   # gen-types output byte-identical to committed bindings.ts; the
+          # `M` flag was working-copy CRLF normalization only (git warned
+          # "LF will be replaced by CRLF"); reverted with git checkout.
+$ git status --short
+(empty — clean before the evidence commit)
+# No Cargo.toml / pnpm-lock.yaml change in this slice (no code change).
+
+---------------------------------------------------------------------------
+5) Notes
+---------------------------------------------------------------------------
+# - No manual check needed: every gate in this dispatch is automated and
+#   ran green on the first attempt (no retries, no helper scripts).
+# - Remaining for the change (NOT this dispatch): 28-3 wiring pass
+#   (App.tsx hot file) and the DoD items that depend on it / on G2 review.
+# - Design §7 screenshots EVD-cs-28-1/2 stay deferred until first demo
+#   (DECISIONS #32); this file records the e2e output (EVD-cs-28-3 scope).

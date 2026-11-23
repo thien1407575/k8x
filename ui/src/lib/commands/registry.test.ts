@@ -43,12 +43,22 @@ describe("catalog (frozen shape)", () => {
   // mutating, appended last.
   it("the only mutating commands are resource.shell, resource.portForward, resource.editYaml and the CS-12 mutations (CS-10b/CS-11/CS-09/CS-12 planner edits)", () => {
     expect(COMMANDS.filter((c) => c.mutating).map((c) => c.id)).toEqual([
+      // evolved by cs-33 (33-3a, insert-only integrity-ack): helm rollback / uninstall mutate the cluster (prepended)
+      "helm.release.rollback",
+      "helm.release.uninstall",
+      "yaml.applyDocuments", // evolved by cs-33 (33-3c, insert-only integrity-ack): applies user-supplied documents (prepended)
       "resource.shell",
       "resource.portForward",
+      "resource.portForwardService", // evolved by cs-25-2 (planner edit, OQ-25-6): Service port-forward is mutating
       "resource.editYaml",
       "resource.delete",
       "resource.scale",
       "resource.restart",
+      // evolved by cs-22 (planner edit, IA-22-4-a): rollout undo / cordon / uncordon / drain mutate the cluster
+      "resource.rolloutUndo",
+      "resource.cordon",
+      "resource.uncordon",
+      "resource.drain",
     ]);
   });
 
@@ -185,16 +195,40 @@ describe("catalog (frozen shape)", () => {
 
   it("only switchContext and toggleTerminal are closed to agents (DECISIONS #34; CS-10a planner edit)", () => {
     expect(COMMANDS.filter((c) => !c.agentAllowed).map((c) => c.id)).toEqual([
+      // evolved by cs-33 (33-3a, insert-only integrity-ack): helm commands are prepended at COMMANDS[0..2] and stay user-only (design §Registry)
+      "helm.releases.open",
+      "helm.release.rollback",
+      "helm.release.uninstall",
+      "topology.open", // evolved by cs-33 (33-3b, insert-only integrity-ack): read-only but user-only (design §Registry)
+      "yaml.applyDocuments", // evolved by cs-33 (33-3c, insert-only integrity-ack): mutating, user-only (design §Registry)
       "workbench.switchContext",
       "workbench.toggleTerminal",
+      "view.topNodes", // evolved by cs-29 (29-5, IA-29-b insert-only ack): top views stay user-only until CS-20
+      "view.topPods", // evolved by cs-29 (29-5, IA-29-b insert-only ack): same rule for pods
       "resource.shell", // CS-10b planner edit (design §4.2): exec is never agent-reachable
       "resource.portForward", // evolved by cs-11 (planner edit): port-forward is never agent-reachable
+      "resource.portForwardService", // evolved by cs-25-2 (planner edit, OQ-25-6): Service port-forward is never agent-reachable
       "resource.editYaml", // evolved by cs-09 (planner edit): apply is never agent-reachable
       "resource.delete", // evolved by cs-12 (planner edit): mutations are never agent-reachable
       "resource.scale",
       "resource.restart",
+      "workbench.openCliBar", // evolved by cs-30 (30-3, IA-30-3-a insert-only ack): CLI bar is user-only
+      "terminal.focusLastChip", // evolved by cs-30 (30-3, IA-30-3-a insert-only ack): chip focus is user-only
       "workbench.openSettings", // evolved by cs-07 (planner edit, design D9): settings stay user-only
       "workbench.newWindow", // evolved by cs-23 (23-4f): opening windows is user-only (DECISIONS #34)
+      "resource.rolloutUndo", // evolved by cs-22 (planner edit, IA-22-4-b): workload ops are never agent-reachable (D12)
+      "resource.cordon",
+      "resource.uncordon",
+      "resource.drain",
+      "workbench.newTerminal", // evolved by cs-26 (IA-26-5-a): spawns a local shell, never agent-reachable (DECISIONS #34/#35)
+      // evolved by cs-31 (planner edit, IA-31-3-b): the 7 layout commands are user-only, appended last (design §5, T12)
+      "workbench.popOut",
+      "workbench.redock",
+      "workbench.splitRight",
+      "workbench.splitDown",
+      "workbench.unsplit",
+      "workbench.reloadLayout",
+      "workbench.resetLayout",
     ]);
     for (const c of COMMANDS) expect(typeof c.agentAllowed, c.id).toBe("boolean");
   });
@@ -203,7 +237,10 @@ describe("catalog (frozen shape)", () => {
   // Ctrl+, (ui-shell §6.3 `settings.open`); not mutating; agent-forbidden; appended last.
   it("workbench.openSettings: Workbench, no args, not mutating, agent-forbidden, Ctrl+, (CS-07)", () => {
     // evolved by cs-21 (planner edit): workbench.toggleSideBar (28th id) is now appended last; openSettings is the 27th (second to last).
-    expect(COMMAND_IDS[COMMAND_IDS.length - 3]).toBe("workbench.openSettings");
+    // evolved by cs-22 (planner edit, IA-22-4-c): the 4 workload commands (D12) are appended after newWindow — openSettings is now 7th from last.
+    // evolved by merge cs-26 (IA-26-merge-b): workbench.newTerminal (CS-26-5) appended last — openSettings is now 8th from last.
+    // evolved by cs-31 (planner edit, IA-31-3-b): the 7 CS-31 layout ids are appended last - openSettings is now 15th from last.
+    expect(COMMAND_IDS[COMMAND_IDS.length - 15]).toBe("workbench.openSettings");
     const d = COMMANDS.find((c) => c.id === ("workbench.openSettings" as string as CommandId));
     expect(d).toEqual({
       id: "workbench.openSettings",
@@ -375,7 +412,10 @@ describe("registry", () => {
   });
 
   it("mutating commands are refused for the agent source (approval comes with CS-20)", () => {
-    const mutating: CommandDescriptor = { ...COMMANDS[5], mutating: true };
+    // evolved by cs-33 (33-3a, integrity-ack): look up by id — prepended catalog entries shift indexes
+    const base = COMMANDS.find((c) => c.id === "workbench.navigateBack");
+    if (base === undefined) throw new Error("workbench.navigateBack");
+    const mutating: CommandDescriptor = { ...base, mutating: true };
     const reg = createCommandRegistry({ catalog: [mutating] });
     const handler = vi.fn(() => ({ ok: true as const }));
     reg.setHandlers({ [mutating.id]: handler });

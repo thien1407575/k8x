@@ -1,0 +1,27 @@
+EVD-cs-33-helm-topology-3c — slice 33-3c (Apply documents UI), implementer run 2026-11-21
+Manual GUI evidence (screenshots) deferred to the first demo (DECISIONS #32).
+
+1) `just ui-check` (tsc --noEmit + eslint + vitest, whole suite): exit 0.
+   vitest: Test Files 311 passed (311) — no failing file, no load error.
+   33-3c READ-ONLY files: ALL GREEN
+     lib/multidoc/{docs.test.ts, useBatch.test.tsx}
+     components/yaml/{DocumentList, DocumentResult, ApplyDocuments}.test.tsx
+     lib/commands/applyDocuments.test.ts
+   Pre-existing suites green, including the agent-forbidden pins (registry.test.ts,
+   registry.goto.test.ts) and the mutating pin (registry.test.ts) after the insert-only
+   [integrity-ack] commit 2e881c2 ("yaml.applyDocuments"; precedent 15c99ac / OQ-25-6).
+2) First vitest run failed ONLY src/noGlyphIcons.test.ts (unicode glyph chips in docs.ts);
+   fixed by making Chip.icon an IconName ("check" | "pending" | "error" | "warning") and
+   rendering <Icon/> in DocumentList / DocumentResult. Chips stay icon + text.
+3) Apply gate (A8): useBatch.canApply = phase ready && dry.canApply && confirmId present;
+   apply() sends exactly {clusterId, confirmId} once, the ticket is consumed even on a
+   rejected apply (error -> dry-run again); edit after a result -> stale, in-flight answer
+   dropped; answer after unmount dropped. Partial failure shows
+   "No rollback: applied documents stay applied." (applied > 0 and failed > 0).
+4) Hygiene: agentAllowed:false, no args, no keybinding, no deep link, no Storage, no
+   innerHTML, tokens only (text-ok/warn/err/muted), plain <textarea data-testid=apply-docs-text>.
+   App.tsx: palette `yaml.applyDocuments` opens an EMPTY editor; HelmPanel `onOpenInEditor`
+   opens it with initialText (remounted by a seq key); namespace = picker value, "all
+   namespaces" falls back to "default".
+5) BASE_REF=5509220 just guard: see final report (zone-guard + test-integrity).
+6) Not run (lane UI): cargo / just check / just gen-types / just it.
