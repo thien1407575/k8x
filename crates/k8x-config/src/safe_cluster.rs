@@ -5,17 +5,17 @@
 //! (pinned by `crates/k8x-config/tests/safe_cluster.rs`; the write-command
 //! inventory by `crates/k8x-config/tests/safe_cluster_guard.rs`).
 //!
-//! PLANNER STUB (red commit): compile-only signatures. Every function below
-//! returns a neutral value or an error; slice 37-1 (Opus) replaces the bodies.
 //! Do not change a signature without updating design.md §2.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use specta::Type;
 
 use crate::error::ConfigError;
-use crate::settings::SettingsStore;
+use crate::jsonc::has_duplicate_root_name;
+use crate::settings::{RawSettings, SettingsStore};
 
 /// Root key in `settings.json` (bool, default `true`). NOT a [`crate::settings::SettingKey`].
 pub const SAFE_CLUSTER_AUTO_DETECT_KEY: &str = "safeCluster.autoDetect";
@@ -49,24 +49,55 @@ pub struct NameMatch {
 /// Token rule (DECISIONS #54, feature.md §3) over ONE name: the first
 /// matching token, lower-cased; `None` when no token matches.
 #[must_use]
-pub fn detect_token(_name: &str) -> Option<String> {
-    None
+pub fn detect_token(name: &str) -> Option<String> {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .find(|t| is_prod_token(t))
+}
+
+/// `prod`, `prd`, `production`, or `prod`/`prd` followed by ASCII digits only.
+fn is_prod_token(token: &str) -> bool {
+    if token == "production" {
+        return true;
+    }
+    token
+        .strip_prefix("prod")
+        .or_else(|| token.strip_prefix("prd"))
+        .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Token rule over the context name first, then the kubeconfig cluster name.
 #[must_use]
-pub fn detect(_context_name: &str, _kube_cluster: Option<&str>) -> Option<NameMatch> {
-    None
+pub fn detect(context_name: &str, kube_cluster: Option<&str>) -> Option<NameMatch> {
+    if let Some(token) = detect_token(context_name) {
+        return Some(NameMatch {
+            source: NameSource::Context,
+            token,
+        });
+    }
+    kube_cluster.and_then(detect_token).map(|token| NameMatch {
+        source: NameSource::Cluster,
+        token,
+    })
 }
 
 /// Effective safe-cluster configuration read from `settings.json`.
 /// `Default` = auto-detect ON, no overrides (design.md §2.2).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SafeClusterConfig {
     pub auto_detect: bool,
     /// Context name -> manual override (`true` = manual on, `false` = manual off).
     pub overrides: BTreeMap<String, bool>,
+}
+
+impl Default for SafeClusterConfig {
+    fn default() -> Self {
+        Self {
+            auto_detect: true,
+            overrides: BTreeMap::new(),
+        }
+    }
 }
 
 /// Why a cluster is (not) safe. Shown verbatim by Settings › Clusters.
@@ -98,10 +129,28 @@ pub struct SafeState {
 
 /// Precedence: override > (autoDetect && name match) > not flagged.
 #[must_use]
-pub fn evaluate(_cfg: &SafeClusterConfig, _context_name: &str, _kube_cluster: Option<&str>) -> SafeState {
-    SafeState {
-        safe: false,
-        source: SafeSource::NotFlagged,
+pub fn evaluate(cfg: &SafeClusterConfig, context_name: &str, kube_cluster: Option<&str>) -> SafeState {
+    match cfg.overrides.get(context_name) {
+        Some(true) => SafeState {
+            safe: true,
+            source: SafeSource::ManualOn,
+        },
+        Some(false) => SafeState {
+            safe: false,
+            source: SafeSource::ManualOff {
+                would_match: detect(context_name, kube_cluster),
+            },
+        },
+        None => match detect(context_name, kube_cluster).filter(|_| cfg.auto_detect) {
+            Some(matched) => SafeState {
+                safe: true,
+                source: SafeSource::Auto { matched },
+            },
+            None => SafeState {
+                safe: false,
+                source: SafeSource::NotFlagged,
+            },
+        },
     }
 }
 
@@ -137,13 +186,23 @@ pub struct SafeClusterRefusal {
 /// [`SafeClusterRefusal`] when the context is safe, the config is invalid or
 /// the state is unavailable.
 pub fn require_writable(
-    _load: Option<&SafeClusterLoad>,
+    load: Option<&SafeClusterLoad>,
     context_name: &str,
-    _kube_cluster: Option<&str>,
+    kube_cluster: Option<&str>,
 ) -> Result<(), SafeClusterRefusal> {
+    let reason = match load {
+        None => SafeClusterReason::Unavailable,
+        Some(SafeClusterLoad::Invalid) => SafeClusterReason::ConfigInvalid,
+        Some(SafeClusterLoad::Loaded(cfg)) => {
+            if !evaluate(cfg, context_name, kube_cluster).safe {
+                return Ok(());
+            }
+            SafeClusterReason::Flagged
+        }
+    };
     Err(SafeClusterRefusal {
         context_name: context_name.to_owned(),
-        reason: SafeClusterReason::Unavailable,
+        reason,
     })
 }
 
@@ -152,15 +211,82 @@ pub fn require_writable(
 ///
 /// # Errors
 /// [`ConfigError::Unsupported`] with a static message.
-pub fn validate_context_name(_name: &str) -> Result<(), ConfigError> {
-    Err(stub_error())
+pub fn validate_context_name(name: &str) -> Result<(), ConfigError> {
+    if name.is_empty()
+        || name.chars().count() > SAFE_CLUSTER_MAX_NAME_LEN
+        || name.chars().any(char::is_control)
+    {
+        return Err(ConfigError::Unsupported {
+            message: "invalid context name (empty, too long or control characters)".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// `safeCluster.*` from one parsed root object; `None` = invalid.
+/// `text` is the file the root was parsed from (duplicate-name check).
+fn config_from_root(text: &str, root: &Map<String, Value>) -> Option<SafeClusterConfig> {
+    // serde_json keeps the last of two same-named keys while the splice edits
+    // the first one: a duplicated safe key is invalid (fail closed).
+    if has_duplicate_root_name(text, &[SAFE_CLUSTER_AUTO_DETECT_KEY, SAFE_CLUSTER_OVERRIDES_KEY]) {
+        return None;
+    }
+    let mut cfg = SafeClusterConfig::default();
+    if let Some(v) = root.get(SAFE_CLUSTER_AUTO_DETECT_KEY) {
+        cfg.auto_detect = v.as_bool()?;
+    }
+    if let Some(v) = root.get(SAFE_CLUSTER_OVERRIDES_KEY) {
+        let obj = v.as_object()?;
+        if obj.len() > SAFE_CLUSTER_MAX_OVERRIDES {
+            return None;
+        }
+        for (name, flag) in obj {
+            validate_context_name(name).ok()?;
+            cfg.overrides.insert(name.clone(), flag.as_bool()?);
+        }
+    }
+    Some(cfg)
+}
+
+/// Current raw file and its config (`None` = invalid, fails closed).
+fn read_current(store: &SettingsStore) -> (RawSettings, Option<SafeClusterConfig>) {
+    let raw = store.read_raw();
+    let cfg = match &raw {
+        RawSettings::Empty => Some(SafeClusterConfig::default()),
+        RawSettings::Object { text, root, .. } => config_from_root(text, root),
+        RawSettings::Unusable => None,
+    };
+    (raw, cfg)
+}
+
+fn invalid_config() -> ConfigError {
+    ConfigError::NotWritable {
+        message: "safeCluster settings are invalid; fix settings.json first".to_owned(),
+    }
+}
+
+/// Write one safe root key; the written file must read back as `expected`.
+fn write_config(
+    store: &SettingsStore,
+    raw: &RawSettings,
+    key: &str,
+    value: &Value,
+    expected: SafeClusterConfig,
+) -> Result<SafeClusterConfig, ConfigError> {
+    store.write_root_key(raw, key, value, |text, root| {
+        config_from_root(text, root).as_ref() == Some(&expected)
+    })?;
+    Ok(expected)
 }
 
 /// Read `safeCluster.*` (never writes). Missing file / keys = defaults;
 /// invalid value, corrupt, oversized or untrusted file = `Invalid`.
 #[must_use]
-pub fn load_safe_cluster(_store: &SettingsStore) -> SafeClusterLoad {
-    SafeClusterLoad::Invalid
+pub fn load_safe_cluster(store: &SettingsStore) -> SafeClusterLoad {
+    match read_current(store).1 {
+        Some(cfg) => SafeClusterLoad::Loaded(cfg),
+        None => SafeClusterLoad::Invalid,
+    }
 }
 
 /// Set (`Some`) or remove (`None` = reset to auto) one override; atomic,
@@ -169,11 +295,44 @@ pub fn load_safe_cluster(_store: &SettingsStore) -> SafeClusterLoad {
 /// # Errors
 /// Invalid name, too many overrides, invalid existing config, store errors.
 pub fn set_safe_cluster_override(
-    _store: &SettingsStore,
-    _context_name: &str,
-    _value: Option<bool>,
+    store: &SettingsStore,
+    context_name: &str,
+    value: Option<bool>,
 ) -> Result<SafeClusterConfig, ConfigError> {
-    Err(stub_error())
+    validate_context_name(context_name)?;
+    let (raw, cfg) = read_current(store);
+    let current = cfg.ok_or_else(invalid_config)?;
+    let mut next = current.clone();
+    match value {
+        Some(flag) => {
+            if !next.overrides.contains_key(context_name)
+                && next.overrides.len() >= SAFE_CLUSTER_MAX_OVERRIDES
+            {
+                return Err(ConfigError::Unsupported {
+                    message: format!("too many safe-cluster overrides (max {SAFE_CLUSTER_MAX_OVERRIDES})"),
+                });
+            }
+            next.overrides.insert(context_name.to_owned(), flag);
+        }
+        None => {
+            next.overrides.remove(context_name);
+        }
+    }
+    if next == current {
+        return Ok(current);
+    }
+    let overrides: Map<String, Value> = next
+        .overrides
+        .iter()
+        .map(|(k, v)| (k.clone(), Value::Bool(*v)))
+        .collect();
+    write_config(
+        store,
+        &raw,
+        SAFE_CLUSTER_OVERRIDES_KEY,
+        &Value::Object(overrides),
+        next,
+    )
 }
 
 /// Write `safeCluster.autoDetect`; overrides untouched. Returns the new config.
@@ -181,10 +340,22 @@ pub fn set_safe_cluster_override(
 /// # Errors
 /// Invalid existing config, store errors.
 pub fn set_safe_cluster_auto_detect(
-    _store: &SettingsStore,
-    _enabled: bool,
+    store: &SettingsStore,
+    enabled: bool,
 ) -> Result<SafeClusterConfig, ConfigError> {
-    Err(stub_error())
+    let (raw, cfg) = read_current(store);
+    let current = cfg.ok_or_else(invalid_config)?;
+    let next = SafeClusterConfig {
+        auto_detect: enabled,
+        ..current
+    };
+    write_config(
+        store,
+        &raw,
+        SAFE_CLUSTER_AUTO_DETECT_KEY,
+        &Value::Bool(enabled),
+        next,
+    )
 }
 
 /// Audit event name (cluster key only, value-free).
@@ -200,7 +371,10 @@ impl SafeAuditEvent {
     /// `"cluster.safe.set"` / `"cluster.safe.clear"`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
-        ""
+        match self {
+            SafeAuditEvent::Set => "cluster.safe.set",
+            SafeAuditEvent::Clear => "cluster.safe.clear",
+        }
     }
 }
 
@@ -215,6 +389,16 @@ pub enum SafeAuditVia {
     AutoDetect,
 }
 
+impl SafeAuditVia {
+    fn as_str(self) -> &'static str {
+        match self {
+            SafeAuditVia::Manual => "manual",
+            SafeAuditVia::Reset => "reset",
+            SafeAuditVia::AutoDetect => "autoDetect",
+        }
+    }
+}
+
 /// One audit line. `context = None` only for `via = AutoDetect`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SafeClusterAuditRecord<'a> {
@@ -226,8 +410,14 @@ pub struct SafeClusterAuditRecord<'a> {
 impl SafeClusterAuditRecord<'_> {
     /// One JSON object, no trailing newline (design.md §2.5).
     #[must_use]
-    pub fn json_line(&self, _unix_ms: u64) -> String {
-        String::new()
+    pub fn json_line(&self, unix_ms: u64) -> String {
+        serde_json::json!({
+            "ts": unix_ms,
+            "event": self.event.as_str(),
+            "context": self.context,
+            "via": self.via.as_str(),
+        })
+        .to_string()
     }
 }
 
@@ -252,11 +442,29 @@ pub struct SafeClusterList {
 /// Build the list for `(context name, kubeconfig cluster name)` pairs, in
 /// the given order. `Invalid` => `configInvalid`, every entry safe.
 #[must_use]
-pub fn build_list(_load: &SafeClusterLoad, _contexts: &[(String, Option<String>)]) -> SafeClusterList {
+pub fn build_list(load: &SafeClusterLoad, contexts: &[(String, Option<String>)]) -> SafeClusterList {
+    let cfg = match load {
+        SafeClusterLoad::Loaded(cfg) => Some(cfg),
+        SafeClusterLoad::Invalid => None,
+    };
+    let entries = contexts
+        .iter()
+        .map(|(context_name, kube_cluster)| SafeClusterEntry {
+            context_name: context_name.clone(),
+            kube_cluster: kube_cluster.clone(),
+            state: match cfg {
+                Some(cfg) => evaluate(cfg, context_name, kube_cluster.as_deref()),
+                None => SafeState {
+                    safe: true,
+                    source: SafeSource::ConfigInvalid,
+                },
+            },
+        })
+        .collect();
     SafeClusterList {
-        auto_detect: false,
-        config_invalid: false,
-        entries: Vec::new(),
+        auto_detect: cfg.is_none_or(|c| c.auto_detect),
+        config_invalid: cfg.is_none(),
+        entries,
     }
 }
 
@@ -266,10 +474,4 @@ pub fn build_list(_load: &SafeClusterLoad, _contexts: &[(String, Option<String>)
 pub struct SafeClusterSetRequest {
     pub context_name: String,
     pub safe: Option<bool>,
-}
-
-fn stub_error() -> ConfigError {
-    ConfigError::Unsupported {
-        message: "safe cluster: not implemented (CS-37 slice 37-1)".to_owned(),
-    }
 }

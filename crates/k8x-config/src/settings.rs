@@ -32,6 +32,7 @@ use crate::jsonc::{
     MAX_NESTING_DEPTH, has_duplicate_root_name, load_jsonc, nesting_exceeds, remove_key_preserve,
     set_path_preserve,
 };
+use crate::safe_cluster::{SAFE_CLUSTER_AUTO_DETECT_KEY, SAFE_CLUSTER_OVERRIDES_KEY};
 
 /// Windows `FILE_ATTRIBUTE_REPARSE_POINT`.
 #[cfg(windows)]
@@ -698,7 +699,12 @@ fn parse_inner(text: &str) -> Parsed {
 
     let mut unknown: Vec<&String> = root
         .keys()
-        .filter(|k| k.as_str() != SETTINGS_VERSION_KEY && SettingKey::parse(k).is_none())
+        .filter(|k| {
+            k.as_str() != SETTINGS_VERSION_KEY
+                && k.as_str() != SAFE_CLUSTER_AUTO_DETECT_KEY
+                && k.as_str() != SAFE_CLUSTER_OVERRIDES_KEY
+                && SettingKey::parse(k).is_none()
+        })
         .collect();
     unknown.sort();
 
@@ -1166,6 +1172,122 @@ impl SettingsStore {
             }
         }
         Ok(())
+    }
+}
+
+/// Raw view of `settings.json` for sibling modules that own root keys outside
+/// [`SettingKey`] (`safe_cluster`). Never carries a reason string or content
+/// beyond what the caller parses itself.
+pub(crate) enum RawSettings {
+    /// Missing file or whitespace only (defaults).
+    Empty,
+    /// A trusted, readable JSONC object.
+    Object {
+        text: String,
+        root: serde_json::Map<String, Value>,
+        /// `Some(found)` when `settingsVersion` is newer than supported.
+        newer: Option<u32>,
+    },
+    /// Untrusted, oversized, non-UTF-8 or corrupt (incl. duplicate known keys).
+    Unusable,
+}
+
+impl SettingsStore {
+    /// Read the file through the same trust / size / JSONC path as
+    /// [`SettingsStore::load`]. Never writes.
+    pub(crate) fn read_raw(&self) -> RawSettings {
+        match self.read_disk() {
+            Disk::Missing => RawSettings::Empty,
+            Disk::Text(t) if t.trim().is_empty() => RawSettings::Empty,
+            Disk::Text(t) => {
+                let parsed = parse_inner(&t);
+                if parsed.snapshot.warnings.contains(&SettingsWarning::Corrupt) {
+                    return RawSettings::Unusable;
+                }
+                let newer = parsed.snapshot.warnings.iter().find_map(|w| match w {
+                    SettingsWarning::NewerVersion { found } => Some(*found),
+                    _ => None,
+                });
+                match parsed.root {
+                    Some(root) => RawSettings::Object { text: t, root, newer },
+                    None => RawSettings::Unusable,
+                }
+            }
+            Disk::Untrusted | Disk::TooLarge | Disk::Invalid => RawSettings::Unusable,
+        }
+    }
+
+    /// Replace ONE root key (`key`, never a [`SettingKey`] or the version)
+    /// of the file read as `current` with `value` (comment-preserving
+    /// elsewhere, atomic, 0600, no backup). A missing/invalid version is
+    /// added. `verify` sees the new text and root and must return `true`,
+    /// else nothing is written. Every other root key must be unchanged.
+    /// Returns the new root.
+    ///
+    /// # Errors
+    /// [`ConfigError::NotWritable`] (untrusted / unusable file);
+    /// [`ConfigError::NewerVersion`]; [`ConfigError::Parse`] when the result
+    /// cannot be read back as asked; [`ConfigError::Io`].
+    pub(crate) fn write_root_key(
+        &self,
+        current: &RawSettings,
+        key: &str,
+        value: &Value,
+        verify: impl FnOnce(&str, &serde_json::Map<String, Value>) -> bool,
+    ) -> Result<serde_json::Map<String, Value>, ConfigError> {
+        if key == SETTINGS_VERSION_KEY || SettingKey::parse(key).is_some() {
+            return Err(ConfigError::Unsupported {
+                message: "not a sibling root key".to_owned(),
+            });
+        }
+        let (mut text, before) = match current {
+            RawSettings::Empty => (fresh_text()?, None),
+            RawSettings::Object {
+                newer: Some(found), ..
+            } => {
+                return Err(ConfigError::NewerVersion {
+                    found: u64::from(*found),
+                    supported: SETTINGS_VERSION,
+                });
+            }
+            RawSettings::Object {
+                text,
+                root,
+                newer: None,
+            } => (text.clone(), Some(root)),
+            RawSettings::Unusable => {
+                return Err(ConfigError::NotWritable {
+                    message: "settings file is unreadable, corrupt or untrusted - fix or remove it"
+                        .to_owned(),
+                });
+            }
+        };
+        let mut touched = vec![key];
+        if let Some(root) = before {
+            let version_ok = root
+                .get(SETTINGS_VERSION_KEY)
+                .and_then(Value::as_u64)
+                .is_some_and(|n| n > 0);
+            if !version_ok {
+                text = set_path_preserve(&text, &[SETTINGS_VERSION_KEY], &Value::from(SETTINGS_VERSION))?;
+                touched.push(SETTINGS_VERSION_KEY);
+            }
+        }
+        text = set_path_preserve(&text, &[key], value)?;
+        let after = parse_inner(&text);
+        let Some(after_root) = after.root else {
+            return Err(unsafe_layout());
+        };
+        let unchanged = before.is_none_or(|b| untouched_preserved(b, &after_root, &touched));
+        if after.snapshot.warnings.contains(&SettingsWarning::Corrupt)
+            || after_root.get(key) != Some(value)
+            || !unchanged
+            || !verify(&text, &after_root)
+        {
+            return Err(unsafe_layout());
+        }
+        self.write_atomic(&text, false)?;
+        Ok(after_root)
     }
 }
 
