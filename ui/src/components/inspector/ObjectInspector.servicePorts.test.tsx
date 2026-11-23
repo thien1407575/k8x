@@ -123,7 +123,7 @@ async function ready(sf: ServiceForwardController, doc: Record<string, unknown> 
 const rowOf = (ports: ReturnType<typeof within>, name: string): HTMLElement => {
   const row = ports
     .getAllByTestId("service-port-row")
-    .find((r) => within(r).getAllByRole("cell")[0]?.textContent?.trim() === name);
+    .find((r: HTMLElement) => within(r).getAllByRole("cell")[0]?.textContent?.trim() === name);
   if (!row) throw new Error(`no row for ${name}`);
   return row;
 };
