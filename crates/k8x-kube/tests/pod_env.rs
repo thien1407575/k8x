@@ -144,9 +144,17 @@ async fn containers_are_init_sidecar_then_main_without_ephemeral() {
     let cs = v["containers"].as_array().expect("containers");
     let names: Vec<(&str, &str)> = cs
         .iter()
-        .map(|c| (c["container"].as_str().expect("n"), c["kind"].as_str().expect("k")))
+        .map(|c| {
+            (
+                c["container"].as_str().expect("n"),
+                c["kind"].as_str().expect("k"),
+            )
+        })
         .collect();
-    assert_eq!(names, vec![("migrate", "init"), ("proxy", "sidecar"), ("app", "main")]);
+    assert_eq!(
+        names,
+        vec![("migrate", "init"), ("proxy", "sidecar"), ("app", "main")]
+    );
     assert_eq!(
         cs[0]["vars"],
         json!([{ "name": "MODE", "source": { "type": "literal" },
@@ -174,9 +182,23 @@ async fn effective_order_is_env_from_then_env_with_last_definition_winning() {
     assert_eq!(
         names,
         vec![
-            "CFG_k2", "blob", "password", // envFrom (keys sorted per source); CFG_k1 moved
-            "LOG_LEVEL", "DB_PASSWORD", "CFG_k1", "POD_NAME", "POD_IP", "APP", "OWNER", "LAST",
-            "TT", "WEIRD", "CPU", "A", "B", "GONE",
+            "CFG_k2",
+            "blob",
+            "password", // envFrom (keys sorted per source); CFG_k1 moved
+            "LOG_LEVEL",
+            "DB_PASSWORD",
+            "CFG_k1",
+            "POD_NAME",
+            "POD_IP",
+            "APP",
+            "OWNER",
+            "LAST",
+            "TT",
+            "WEIRD",
+            "CPU",
+            "A",
+            "B",
+            "GONE",
         ]
     );
     let vars = app["vars"].as_array().expect("vars");
@@ -203,7 +225,10 @@ async fn values_resolve_and_secrets_stay_masked() {
     assert_eq!(row(&vars, "LOG_LEVEL")["value"], val("debug"));
     assert_eq!(row(&vars, "DB_PASSWORD")["value"], json!({ "type": "redacted" }));
     assert_eq!(row(&vars, "POD_NAME")["value"], val("api-1"));
-    assert_eq!(row(&vars, "POD_NAME")["source"], json!({ "type": "field", "path": "metadata.name" }));
+    assert_eq!(
+        row(&vars, "POD_NAME")["source"],
+        json!({ "type": "field", "path": "metadata.name" })
+    );
     assert_eq!(row(&vars, "POD_IP")["value"], val("10.0.0.7"));
     assert_eq!(row(&vars, "APP")["value"], val("shop-api"));
     assert_eq!(row(&vars, "OWNER")["value"], val("team-a"));
@@ -238,7 +263,10 @@ async fn values_resolve_and_secrets_stay_masked() {
         json!({ "type": "masked", "byteLen": 2, "binary": true })
     );
     // ConfigMap values are sanitized (no raw control characters).
-    let k2 = row(&vars, "CFG_k2")["value"]["value"].as_str().expect("k2").to_owned();
+    let k2 = row(&vars, "CFG_k2")["value"]["value"]
+        .as_str()
+        .expect("k2")
+        .to_owned();
     assert!(!k2.contains('\u{1b}'), "{k2:?}");
 
     assert_no_leak(&v.to_string());
@@ -292,7 +320,10 @@ async fn forbidden_and_missing_objects_are_row_variants_and_env_from_issues() {
     let fake = fake_api(vec![
         (POD_PATH, json_reply("200 OK", &full_pod())),
         (CM_PATH, status_reply("403 Forbidden", 403, "Forbidden", MARKER)),
-        (SECRET_PATH, status_reply("404 Not Found", 404, "NotFound", MARKER)),
+        (
+            SECRET_PATH,
+            status_reply("404 Not Found", 404, "NotFound", MARKER),
+        ),
     ]);
     let got = get_pod_environment(&conn_for(fake.port), "shop", "api-1", T)
         .await
@@ -331,7 +362,13 @@ async fn pod_errors_are_err() {
         .await
         .expect_err("pod 404 is fatal");
     assert!(
-        matches!(err, K8xError::K8s { code: K8sErrorCode::NotFound, .. }),
+        matches!(
+            err,
+            K8xError::K8s {
+                code: K8sErrorCode::NotFound,
+                ..
+            }
+        ),
         "{err:?}"
     );
     assert!(!format!("{err:?}").contains(MARKER));
@@ -372,10 +409,7 @@ async fn invalid_ref_names_are_missing_and_never_requested() {
     let vars = v["containers"][0]["vars"].as_array().expect("vars");
     assert_eq!(row(vars, "S")["value"], json!({ "type": "missing" }));
     assert_eq!(row(vars, "C")["value"], json!({ "type": "missing" }));
-    assert_eq!(
-        v["containers"][0]["envFromIssues"][0]["reason"],
-        json!("missing")
-    );
+    assert_eq!(v["containers"][0]["envFromIssues"][0]["reason"], json!("missing"));
     let paths: Vec<String> = fake.seen().iter().map(|s| s.path().to_owned()).collect();
     assert_eq!(paths, vec![POD_PATH.to_owned()]);
 }
@@ -383,8 +417,10 @@ async fn invalid_ref_names_are_missing_and_never_requested() {
 #[tokio::test]
 async fn at_most_sixteen_objects_are_fetched() {
     let env: Vec<Value> = (0..17)
-        .map(|i| json!({ "name": format!("V{i}"),
-            "valueFrom": { "configMapKeyRef": { "name": format!("cm{i}"), "key": "k" } } }))
+        .map(|i| {
+            json!({ "name": format!("V{i}"),
+            "valueFrom": { "configMapKeyRef": { "name": format!("cm{i}"), "key": "k" } } })
+        })
         .collect();
     let pod = json!({
         "apiVersion": "v1", "kind": "Pod",
@@ -397,9 +433,12 @@ async fn at_most_sixteen_objects_are_fetched() {
             Box::leak(format!("/api/v1/namespaces/shop/configmaps/cm{i}").into_boxed_str());
         routes.push((
             path,
-            json_reply("200 OK", &json!({ "apiVersion": "v1", "kind": "ConfigMap",
+            json_reply(
+                "200 OK",
+                &json!({ "apiVersion": "v1", "kind": "ConfigMap",
                 "metadata": { "name": format!("cm{i}"), "namespace": "shop" },
-                "data": { "k": "v" } })),
+                "data": { "k": "v" } }),
+            ),
         ));
     }
     let fake = fake_api(routes);
@@ -419,14 +458,9 @@ async fn at_most_sixteen_objects_are_fetched() {
 #[tokio::test]
 async fn hanging_server_times_out_with_the_shared_timeout_error() {
     let fake = fake_api(vec![(POD_PATH, Reply::Hang)]);
-    let err = get_pod_environment(
-        &conn_for(fake.port),
-        "shop",
-        "api-1",
-        Duration::from_millis(300),
-    )
-    .await
-    .expect_err("timeout");
+    let err = get_pod_environment(&conn_for(fake.port), "shop", "api-1", Duration::from_millis(300))
+        .await
+        .expect_err("timeout");
     assert!(
         matches!(&err, K8xError::K8s { reason, .. } if reason == "timeout"),
         "{err:?}"
