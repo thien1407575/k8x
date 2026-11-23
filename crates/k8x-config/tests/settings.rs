@@ -97,7 +97,11 @@ fn all_some_patch_wire() -> Value {
         "workbenchSideBarPinned": false,
         "workbenchPanelPinned": false,
         "workbenchAuxBarPinned": false,
-        "terminalWindowsShell": "gitBash"
+        "terminalWindowsShell": "gitBash",
+        "tableSortCycle": "twoState",
+        "tableConfirmTypeThreshold": 20,
+        "tableHiddenRowsOnFilter": "keep",
+        "tableRowMenuHover": "always"
     })
 }
 
@@ -189,7 +193,12 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
             "workbench.sideBar.pinned",
             "workbench.panel.pinned",
             "workbench.auxBar.pinned",
-            "terminal.windowsShell"
+            "terminal.windowsShell",
+            // Superseded by CS-35 (13 keys; the 4 table.* keys are appended).
+            "table.sortCycle",
+            "table.confirmTypeThreshold",
+            "table.hiddenRowsOnFilter",
+            "table.rowMenuHover"
         ]
     );
     assert_eq!(SettingKey::parse("table.density"), Some(SettingKey::TableDensity));
@@ -1571,9 +1580,13 @@ const PIN_FIELDS: [(&str, &str); 3] = [
 
 /// Exact camelCase key set of `SettingsPatch` / `Settings` (CS-H10 adds
 /// `terminalWindowsShell`; superseded from 8 keys).
-const PATCH_WIRE_KEYS: [&str; 9] = [
+const PATCH_WIRE_KEYS: [&str; 13] = [
     "confirmTypedDelete",
+    "tableConfirmTypeThreshold",
     "tableDensity",
+    "tableHiddenRowsOnFilter",
+    "tableRowMenuHover",
+    "tableSortCycle",
     "terminalWindowsShell",
     "windowOnClusterSwitch",
     "workbenchAuxBarPinned",
@@ -1596,8 +1609,9 @@ fn sorted_keys(v: &Value) -> Vec<String> {
 
 #[test]
 fn cs26b_key_set_grows_to_eight_with_pins_defaulting_true() {
-    // Superseded by CS-H10 (9 keys; the pins stay at positions 5..8).
-    assert_eq!(SettingKey::ALL.len(), 9);
+    // Superseded by CS-H10 (9 keys) and CS-35 (13 keys); the pins stay at
+    // positions 5..8.
+    assert_eq!(SettingKey::ALL.len(), 13);
     let tail: Vec<&str> = SettingKey::ALL
         .iter()
         .skip(5)
@@ -1900,8 +1914,8 @@ fn cs26b_settings_and_patch_stay_copy_and_specta() {
 
 #[test]
 fn csh10_windows_shell_key_is_last_and_defaults_to_powershell() {
-    let last = SettingKey::ALL.last().map(|k| k.as_str());
-    assert_eq!(last, Some("terminal.windowsShell"));
+    // Superseded by CS-35: the 4 table.* keys are appended after it.
+    assert_eq!(SettingKey::ALL.get(8).map(|k| k.as_str()), Some("terminal.windowsShell"));
     let parsed = SettingKey::parse("terminal.windowsShell").expect("key parses");
     assert_eq!(parsed.as_str(), "terminal.windowsShell");
     let wire = serde_json::to_value(Settings::default()).expect("test-only");
