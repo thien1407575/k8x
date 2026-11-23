@@ -8,6 +8,14 @@ export type IpcErrorScope = "topology" | "batch" | "helm";
 const GENERIC = "Request failed.";
 const HELM_GENERIC = "Helm request failed.";
 
+/**
+ * CS-35 (35-1, ui-ux section 8): list-level 403 copy. Static; `what` is the kind label
+ * (never server text). A forbidden list has no Retry: retrying cannot grant access (P18).
+ */
+export function forbiddenListCopy(what: string): string {
+  return `You cannot list ${what}. Ask an admin for the list permission or choose other namespaces.`;
+}
+
 function fallback(scope: IpcErrorScope): string {
   return scope === "helm" ? HELM_GENERIC : GENERIC;
 }
