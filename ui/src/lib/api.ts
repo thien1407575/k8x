@@ -1296,8 +1296,8 @@ export async function resourceObjectEvents(clusterId: string, ref: ObjectRefArg)
 // the key list never carries values. Without the flag: `{ kind: "invalid" }`.
 // ---------------------------------------------------------------------------
 
-import type { ConfigMapData, PodConfigRefs, SecretKeys, SecretReveal } from "./bindings";
-import { demoConfigMapData, demoPodConfigRefs, demoSecretKeys, demoSecretReveal } from "./mock/demoConfigData";
+import type { ConfigMapData, PodConfigRefs, PodEnvironment, SecretKeys, SecretReveal } from "./bindings";
+import { demoConfigMapData, demoPodConfigRefs, demoPodEnvironment, demoSecretKeys, demoSecretReveal } from "./mock/demoConfigData";
 
 export type { ConfigMapData, PodConfigRefs, SecretKeys, SecretReveal };
 
@@ -1336,6 +1336,15 @@ export async function resourcePodConfigRefs(clusterId: string, namespace: string
     return demoPodConfigRefs(namespace);
   }
   return unwrap(commands.resourcePodConfigRefs(clusterId, namespace, pod));
+}
+
+/** `commands.resourcePodEnvironment` (CS-34-4b); mock Secret values stay masked. */
+export async function resourcePodEnvironment(clusterId: string, namespace: string, pod: string): Promise<PodEnvironment> {
+  if (isMockMode()) {
+    requireDemoFlag();
+    return demoPodEnvironment(namespace);
+  }
+  return unwrap(commands.resourcePodEnvironment(clusterId, namespace, pod));
 }
 
 /**
