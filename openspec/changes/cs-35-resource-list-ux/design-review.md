@@ -19,5 +19,7 @@ Rulings for planning:
 - Secret values never appear in any list, menu, dialog or copy action (CS-24).
 - No new dependencies; inline SVG icons (#36).
 
+Rebind (Opus, 2026-11-23): commits c871887 (design/tasks/spec) and ceb4553 (spec-owner rulings) add planning content only; feature.md, ui-ux.md and mockup.html are unchanged since fb864c8. The bulk "cluster tagged prod" trigger is ON HOLD pending a maintainer ruling (conflicts with DECISIONS #40(1)).
+
 VERDICT: APPROVED
-Reviewed-Commit: fb864c89ccb3620878770efa3a621194266e511c
+Reviewed-Commit: ceb4553afb84f59322156cc93f42fe0199ad8ac1
