@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>k8x Inspector Mockup</title>
+<style>
+:root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;--onaccent:#08101f;color-scheme:dark;
+--sans:-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:"Cascadia Code","JetBrains Mono",Consolas,"SF Mono",Menlo,monospace}
+:root[data-theme="k8x-light"]{--bg:#ffffff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;--fg:#1f2328;--muted:#4f5862;--faint:#5a636d;--accent:#0a58c2;--ok:#17702f;--warn:#7d5200;--err:#b4232b;--info:#0a5bb8;--onaccent:#ffffff;color-scheme:light}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 var(--sans);display:flex;flex-direction:column;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:1px solid var(--accent);outline-offset:1px;box-shadow:0 0 0 1px var(--accent)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ic{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mono,code,pre{font-family:var(--mono)}
+.faint{color:var(--faint)}
+.prose{max-width:80ch;color:var(--muted);font-size:11.6px;line-height:1.4;margin:0 0 6px}
+.hint{max-width:80ch;color:var(--faint);font-size:10.3px;margin:2px 0 6px}
+/* control bar (outside the app) */
+.bar{flex:none;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:6px 12px;background:var(--panel);border-bottom:1px solid var(--border2);font-size:11.6px}
+.bar b{font-weight:600;color:var(--muted);margin-right:4px}
+.grp{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
+.seg{height:24px;padding:0 8px;background:var(--bg);border:1px solid var(--border2);color:var(--muted)}
+.seg:first-of-type{border-radius:4px 0 0 4px}.seg:last-of-type{border-radius:0 4px 4px 0}
+.seg+.seg{margin-left:-1px}
+.seg[aria-pressed=true]{background:var(--panel2);color:var(--fg);font-weight:600;border-color:var(--accent);position:relative;z-index:1}
+.seg:disabled{opacity:.5;cursor:not-allowed}
+.bar input[type=range]{width:140px;accent-color:var(--accent)}
+.bar output{font-family:var(--mono);min-width:5ch;display:inline-block}
+.stage{flex:1;min-height:0;display:flex;overflow:auto}
+.left{flex:1;min-width:230px;display:flex;flex-direction:column;overflow:auto;border-right:1px solid var(--border)}
+.list h2,.notes h2{margin:0;padding:8px 12px;font:600 11.6px var(--sans);color:var(--muted);border-bottom:1px solid var(--border);background:var(--bg2)}
+.list ul{list-style:none;margin:0;padding:0}
+.rowb{display:flex;width:100%;justify-content:space-between;gap:8px;background:none;border:0;border-bottom:1px solid var(--border);padding:5px 12px;text-align:left;min-height:28px;font-size:11.6px}
+.rowb:hover{background:var(--panel2)}
+.rowb[aria-current=true]{background:var(--panel2);box-shadow:inset 2px 0 0 var(--accent)}
+.notes{display:none}
+.notes.on{display:block}
+.notes ol{list-style:none;margin:0;padding:0}
+.notes li{display:flex;gap:8px;padding:6px 12px;border-bottom:1px solid var(--border);font-size:11.6px}
+.notes li.hl{background:var(--panel2)}
+.notes .n{flex:none;width:18px;height:18px;border-radius:50%;background:var(--accent);color:var(--onaccent);font:700 10.3px var(--sans);display:grid;place-items:center}
+.notes .r{color:var(--faint);font-size:10.3px}
+.nm{position:absolute;top:2px;right:2px;z-index:7;width:18px;height:18px;padding:0;border-radius:50%;border:1px solid var(--bg);background:var(--accent);color:var(--onaccent);font:700 10.3px var(--sans);display:grid;place-items:center}
+.dock{flex:none;width:var(--w,400px);max-width:calc(100vw - 40px);position:relative;background:var(--bg);display:flex}
+#handle{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:8;background:transparent;border:0;padding:0}
+#handle:hover,#handle.drag{background:var(--accent);opacity:.5}
+#handle .nm{right:auto;left:10px;top:40%}
+#dock-inner{flex:1;min-width:0}
+.empty-dock{padding:16px;color:var(--muted)}
+/* inspector */
+.insp{display:flex;flex-direction:column;height:100%;container-type:inline-size;position:relative;background:var(--bg);overflow:hidden}
+.hd{flex:none;position:relative;background:var(--bg2);border-bottom:1px solid var(--border);padding:8px 12px}
+.hr1,.hr2{display:flex;align-items:center;gap:6px;min-width:0}
+.hr2{margin-top:6px;flex-wrap:wrap}
+.name{font:600 13px var(--mono);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp{flex:1}
+.kind{color:var(--muted)}
+.ib{width:24px;height:24px;display:inline-grid;place-items:center;background:none;border:1px solid transparent;border-radius:4px;color:var(--muted);padding:0;flex:none}
+.ib:hover{background:var(--panel2);color:var(--fg)}
+.ib.sm{width:22px;height:22px}
+.ib[aria-disabled=true],.ib:disabled{opacity:.45;cursor:not-allowed}
+.btn{height:24px;display:inline-flex;align-items:center;gap:4px;padding:0 8px;background:none;border:1px solid var(--border2);border-radius:4px;color:var(--muted);font-size:11.6px;white-space:nowrap}
+.btn:hover{background:var(--panel2);color:var(--fg)}
+.btn:disabled,.btn[aria-disabled=true]{opacity:.5;cursor:not-allowed;background:none;color:var(--muted)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--onaccent);font-weight:600}
+.btn.pri:hover{filter:brightness(1.1);background:var(--accent);color:var(--onaccent)}
+.btn.dng{color:var(--err)}
+.chip{display:inline-flex;align-items:center;gap:3px;height:18px;padding:0 6px;border-radius:4px;background:var(--panel);border:1px solid var(--border);font:500 10.3px/1 var(--sans);color:var(--muted);white-space:nowrap}
+.chip .ic{width:12px;height:12px}
+.chip.ok{color:var(--ok)}.chip.warn{color:var(--warn)}.chip.err{color:var(--err)}.chip.info{color:var(--info)}
+.scroll{flex:1;min-height:0;overflow:auto;position:relative}
+.strip{display:flex;flex-wrap:wrap;gap:2px 14px;padding:8px 12px;font-size:11.6px;color:var(--faint);position:relative}
+.strip b{font-weight:400;color:var(--fg)}
+.jump,.tabs{position:sticky;top:0;z-index:3;display:flex;gap:2px;overflow-x:auto;padding:0 8px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.jump button,.tabs button{height:28px;display:inline-flex;align-items:center;gap:3px;padding:0 8px;background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);font-size:11.6px;white-space:nowrap;flex:none}
+.jump button:hover,.tabs button:hover{background:var(--panel2);color:var(--fg)}
+.jump button[aria-current],.tabs button[aria-selected=true]{border-bottom-color:var(--accent);color:var(--fg);font-weight:600}
+.jump .ic,.tabs .ic{width:12px;height:12px;color:var(--warn)}
+.body{padding:12px}
+.sec{margin-bottom:12px}
+.shw{margin:0;font:inherit;position:relative}
+.sh{display:flex;width:100%;align-items:center;gap:6px;min-height:24px;padding:2px 0;background:none;border:0;border-bottom:1px solid var(--border);color:var(--muted);font:600 11.6px var(--sans);text-align:left}
+.sh:hover{color:var(--fg)}
+.sh .chev{transition:transform 150ms}
+.sh[aria-expanded=true] .chev{transform:rotate(90deg)}
+.cnt{font:500 10.3px var(--sans);color:var(--faint);font-variant-numeric:tabular-nums}
+.cnt .ic{color:var(--warn);width:12px;height:12px;vertical-align:-2px;margin-right:2px}
+.sb{padding-top:8px}
+.kv{display:grid;grid-template-columns:7rem minmax(0,1fr);gap:4px 8px;margin:0;font-size:11.6px}
+.kv dt{color:var(--faint);min-height:22px;display:flex;align-items:center}
+.kv dd{margin:0;min-width:0;overflow-wrap:anywhere;min-height:22px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;position:relative}
+.kv dd.mono{font-family:var(--mono)}
+.trunc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:8px;margin-bottom:8px;position:relative}
+.ch{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.cn{font:600 11.6px var(--mono)}
+.cards{display:block}
+.lnk{display:inline-flex;align-items:center;gap:2px;background:none;border:0;padding:0;color:var(--fg);text-decoration:underline;text-underline-offset:2px;font:inherit;text-align:left}
+.lnk:hover{color:var(--accent)}
+.lnk .ic{width:11px;height:11px}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+ul.evl{list-style:none;margin:0;padding:0}
+.ev{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:start;padding:5px 0;border-bottom:1px solid var(--border);font-size:11.6px}
+.ev .evm span{color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ev .evm b{font-weight:600}
+.pr{display:grid;grid-template-columns:minmax(0,1fr) 5rem 5rem auto;gap:4px 8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--border);position:relative;font-size:11.6px}
+.pr.h{font-size:10.3px;color:var(--faint);padding:0 0 2px}
+.pr .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.pa{display:flex;justify-content:flex-end;gap:4px;align-items:center}
+.pm{grid-column:1/-1;display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:var(--muted);font-size:11.6px}
+.ep{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:5px 0;border-bottom:1px solid var(--border);font-size:11.6px}
+.kr{display:flex;align-items:center;gap:6px;min-height:26px}
+.kr .k{font-size:11.6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kr .sz{color:var(--faint);font:500 10.3px var(--mono);font-variant-numeric:tabular-nums;margin-left:auto;white-space:nowrap}
+.kr .mask{font-family:var(--mono);color:var(--muted);letter-spacing:1px}
+.kgrp{border-bottom:1px solid var(--border);padding:4px 0}
+.val{margin:2px 0 4px;padding:6px 8px;background:var(--panel);border:1px solid var(--border);border-radius:4px;font:11px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:9.5rem;overflow:auto}
+.val.big{max-height:16rem}
+.rv{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;margin:2px 0 4px;padding:6px 8px;border:1px solid var(--border2);border-radius:4px;background:var(--panel);font:11px/1.45 var(--mono)}
+.rv code{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.rv .cd{font:10.3px var(--sans);color:var(--muted);white-space:nowrap}
+.prop{border:1px dashed var(--border2);border-radius:4px;padding:8px}
+.pop,.menu{position:absolute;z-index:6;background:var(--panel);border:1px solid var(--border2);border-radius:4px;box-shadow:0 6px 18px rgba(0,0,0,.35);padding:8px}
+.pop{width:min(230px,calc(100% - 24px));right:12px;top:100%}
+.pop label{display:block;font-size:10.3px;color:var(--faint);margin-bottom:2px}
+.pop input[type=text]{width:100%;height:24px;background:var(--bg);border:1px solid var(--border2);border-radius:4px;padding:0 6px;font-family:var(--mono)}
+.pop .row{display:flex;gap:6px;justify-content:flex-end;margin-top:8px}
+.pop .err{color:var(--err);font-size:10.3px;margin:4px 0 0}
+.pop fieldset{border:0;padding:0;margin:0 0 6px}.pop legend{font-size:10.3px;color:var(--faint);padding:0}
+.pop .rad{display:flex;gap:6px;align-items:center;min-height:22px;font-size:11.6px}
+.menu{right:44px;top:34px;padding:4px;min-width:160px}
+.menu button{display:flex;width:100%;gap:6px;align-items:center;height:26px;padding:0 8px;background:none;border:0;border-radius:4px;text-align:left;font-size:11.6px}
+.menu button:hover{background:var(--panel2)}
+.menu .d{color:var(--err)}
+.banner{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 12px 0;padding:8px;border:1px solid var(--border2);border-radius:4px;background:var(--panel);font-size:11.6px;position:relative}
+.errf{margin:12px;padding:10px;border:1px solid color-mix(in srgb,var(--err) 40%,transparent);background:color-mix(in srgb,var(--err) 10%,transparent);border-radius:4px;position:relative}
+.errf h3{margin:0 0 4px;font:600 12px var(--sans);display:flex;gap:6px;align-items:center;color:var(--err)}
+.errf p{max-width:80ch;margin:0 0 4px;font-size:11.6px}
+.errf .btn{margin-top:6px}
+.dim{opacity:.6}
+.sk{height:12px;border-radius:4px;background:var(--panel2);margin:7px 0;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.45}}
+.skc{height:64px;border-radius:4px;background:var(--panel);border:1px solid var(--border);margin-bottom:8px}
+.toast{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);max-width:calc(100% - 24px);padding:5px 10px;border-radius:4px;background:var(--panel2);border:1px solid var(--border2);font-size:11.6px;opacity:0;pointer-events:none;transition:opacity 150ms;z-index:9}
+.toast.show{opacity:1}
+[data-note]{position:relative}
+@container (max-width:359px){.kv{grid-template-columns:1fr;gap:0}.kv dt{min-height:16px;margin-top:4px}.pr{grid-template-columns:minmax(0,1fr) auto}.pr .t,.pr.h .t{display:none}.pa{grid-column:1/-1;justify-content:flex-start}}
+@container (min-width:520px){.cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}.cards .card{margin:0}.strip{gap:2px 20px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.5v3h-3"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+<symbol id="i-chev" viewBox="0 0 16 16"><path d="M6 3.5L10.5 8 6 12.5"/></symbol>
+<symbol id="i-pod" viewBox="0 0 16 16"><path d="M8 1.5l5.5 3v7L8 14.5l-5.5-3v-7z"/><path d="M2.5 4.5L8 7.5l5.5-3M8 7.5v7"/></symbol>
+<symbol id="i-svc" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><circle cx="3" cy="3.5" r="1.3"/><circle cx="13" cy="3.5" r="1.3"/><circle cx="8" cy="13.5" r="1.3"/><path d="M6.4 6.8L4 4.5M9.6 6.8L12 4.5M8 10v2.2"/></symbol>
+<symbol id="i-cm" viewBox="0 0 16 16"><path d="M4 1.5h5.5l3 3v10H4z"/><path d="M9.5 1.5v3h3M6 8h4.5M6 10.5h4.5"/></symbol>
+<symbol id="i-sec" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+<symbol id="i-logs" viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h7"/></symbol>
+<symbol id="i-shell" viewBox="0 0 16 16"><path d="M2.5 4l4 4-4 4M8 12.5h5.5"/></symbol>
+<symbol id="i-yaml" viewBox="0 0 16 16"><path d="M5.5 4L2 8l3.5 4M10.5 4L14 8l-3.5 4"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 16 16"><path d="M5 11l6-6M6 5h5v5"/></symbol>
+<symbol id="i-ok" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.3 8.2l1.8 1.8 3.6-3.8"/></symbol>
+<symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2l6.3 11H1.7z"/><path d="M8 6.5v3M8 11.3v.2"/></symbol>
+<symbol id="i-err" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4"/></symbol>
+<symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></symbol>
+<symbol id="i-eyeoff" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2 2l12 12"/></symbol>
+<symbol id="i-fwd" viewBox="0 0 16 16"><path d="M2 8h10M8.5 4.5L12 8l-3.5 3.5"/></symbol>
+<symbol id="i-stop" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1"/></symbol>
+<symbol id="i-trash" viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 9h5.8l.6-9"/></symbol>
+<symbol id="i-topo" viewBox="0 0 16 16"><circle cx="8" cy="3.5" r="1.5"/><circle cx="3.5" cy="12" r="1.5"/><circle cx="12.5" cy="12" r="1.5"/><path d="M7.2 5L4.3 10.7M8.8 5l2.9 5.7M5 12h6"/></symbol>
+</svg>
+
+<div class="bar" role="region" aria-label="Mockup controls (not part of the product)">
+  <span><b>CS-34 mockup</b><span class="faint">Fake data only</span></span>
+  <div class="grp" role="group" aria-label="Kind"><b>Kind</b>
+    <button class="seg" data-ctl="kind" data-v="pod" aria-pressed="true">Pod</button><button class="seg" data-ctl="kind" data-v="svc" aria-pressed="false">Service</button><button class="seg" data-ctl="kind" data-v="cm" aria-pressed="false">ConfigMap</button><button class="seg" data-ctl="kind" data-v="sec" aria-pressed="false">Secret (Opaque)</button><button class="seg" data-ctl="kind" data-v="tls" aria-pressed="false">Secret (TLS)</button></div>
+  <div class="grp" role="group" aria-label="Pod layout"><b>Pod layout</b>
+    <button class="seg" data-ctl="layout" data-v="A" aria-pressed="true">A: scroll + jump bar</button><button class="seg" data-ctl="layout" data-v="B" aria-pressed="false">B: tabs</button></div>
+  <div class="grp" role="group" aria-label="State"><b>State</b>
+    <button class="seg" data-ctl="state" data-v="normal" aria-pressed="true">Normal</button><button class="seg" data-ctl="state" data-v="loading" aria-pressed="false">Loading</button><button class="seg" data-ctl="state" data-v="error" aria-pressed="false">Error</button><button class="seg" data-ctl="state" data-v="forbidden" aria-pressed="false">Forbidden</button><button class="seg" data-ctl="state" data-v="deleted" aria-pressed="false">Deleted while watching</button><button class="seg" data-ctl="state" data-v="empty" aria-pressed="false">Empty</button></div>
+  <div class="grp"><b>Theme</b><button class="seg" id="theme" aria-pressed="false">Light</button></div>
+  <div class="grp"><b>Notes</b><button class="seg" id="notesbtn" aria-pressed="false">Show markers</button></div>
+  <div class="grp"><label for="wr"><b>Width</b></label><input id="wr" type="range" min="320" max="640" step="10" value="400"><output id="wo" for="wr">400 px</output></div>
+</div>
+
+<div class="stage">
+  <div class="left">
+    <div class="list"><h2 id="lh">Resource list (mockup)</h2><ul id="rows" aria-labelledby="lh"></ul></div>
+    <div class="notes" id="notes"><h2>Notes</h2><ol id="nl"></ol></div>
+  </div>
+  <div class="dock" id="dock">
+    <button id="handle" role="separator" aria-orientation="vertical" aria-label="Resize inspector" aria-valuemin="320" aria-valuemax="640" aria-valuenow="400" data-note="14"></button>
+    <div id="dock-inner"></div>
+  </div>
+</div>
+<div class="sr" id="live" aria-live="polite" role="status"></div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const E=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ic=(n,c="")=>`<svg class="ic ${c}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const S={kind:"pod",layout:"A",state:"normal",w:400,open:{},reveal:null,fwd:{},tab:"overview",cmx:{},notes:false,pop:null,closed:false,focus:null,hl:0,timer:null};
+const KN={pod:"Pod",svc:"Service",cm:"ConfigMap",sec:"Secret",tls:"Secret"};
+const KI={pod:"pod",svc:"svc",cm:"cm",sec:"sec",tls:"sec"};
+const NAME={pod:"web-7d9f-abcde",svc:"web",cm:"app-config",sec:"db-creds",tls:"web-tls"};
+const AGE={pod:"3d",svc:"12d",cm:"5d",sec:"5d",tls:"5d"};
+const ROWS={pod:["web-7d9f-abcde","web-7d9f-fghij","worker-5c8b-xk2lm","cache-0"],svc:["web","api","cache","kubernetes"],cm:["app-config","feature-flags","nginx-conf","kube-root-ca.crt"],sec:["db-creds","registry-auth","api-keys"],tls:["web-tls","api-tls"]};
+const SECK={sec:[["username","10 B"],["password","17 B"],["api-token","14 B"]],tls:[["tls.crt","1.2 KiB"],["tls.key","1.7 KiB"]]};
+const SECV={sec:{username:"admin-demo",password:"fake-password-123","api-token":"fake-token-9x1"},tls:{"tls.crt":"-----BEGIN CERTIFICATE-----\nMIIFAKE-DEMO-ONLY-NOT-A-CERT\n-----END CERTIFICATE-----","tls.key":"-----BEGIN PRIVATE KEY-----\nFAKE-DEMO-ONLY-NOT-A-KEY\n-----END PRIVATE KEY-----"}};
+const BIG=Array.from({length:130},(_,i)=>"app.feature.flag"+String(i).padStart(3,"0")+"=enabled-"+i).join("\n");
+const CMK=[["LOG_LEVEL","info"],["app.properties",BIG],["nginx.conf","worker_processes 1;\nevents { worker_connections 256; }\nhttp {\n  server { listen 8080; server_name app.example.com; }\n}"]];
+const fmt=b=>b<1024?b+" B":(b/1024).toFixed(1)+" KiB";
+const PORTS=[{n:"http",p:80,pr:"TCP",t:"8080"},{n:"metrics",p:9100,pr:"TCP",t:"metrics"},{n:"dns",p:53,pr:"UDP",t:"53"}];
+const NOTES={1:["Shared header","S2","P2 P3 P5 P10","Kind icon, name, one Refresh, overflow, Close; primary actions below."],2:["Summary strip","S2","P4 P5","3-5 facts, no caption repeating a chip."],3:["Section jump bar or tabs","S2 / S3.1-3.2","P4","Sticky. Click expands the section and moves focus to its heading."],4:["Section heading","S2","P1 P9","One style for every section."],5:["Events position","S2 / S7","P4","Second on Pod (CS-08b had it last)."],6:["Container card","S4","P4 P9","State, restarts, last termination, per-container Logs and Shell."],7:["Port rows","S4","P8","Explicit Port-forward button per row; CS-25 rules."],8:["Secret keys","S4","CS-24","Mask, one Reveal at a time, 30 s re-mask, Copy after Reveal."],9:["ConfigMap values","S3.4","P3 P5","2 KiB expand, per-value Copy, binary key by name."],10:["Certificate (proposal)","S3.6","OQ-34-4","Dashed = not derivable today, not in the current build."],11:["State frame","S2 states","P6","One state set: error, forbidden, deleted."],12:["Endpoints (proposal)","S3.3","OQ-34-3","Needs EndpointSlice data."],13:["Related link","S4","none","Retargets the inspector; names shown as plain text."],14:["Resize handle","S2 / S8","P7 OQ-34-5","320-640 px, default 400, arrows resize, double-click resets."]};
+const em=()=>S.state==="empty";
+const chip=(t,i,x)=>`<span class="chip ${t}">${i?ic(i):""}${E(x)}</span>`;
+const cpy=(what,val)=>`<button type="button" class="ib sm" data-copy="${E(val)}" data-what="${E(what)}" aria-label="Copy ${E(what)}">${ic("copy")}</button>`;
+const lnk=(k,n)=>`<button type="button" class="lnk" data-link="${E(k+" "+n)}" aria-label="Open ${E(k)} ${E(n)}">${E(n)}${ic("arrow")}</button>`;
+const btn=(l,i,a="",c="")=>`<button type="button" class="btn ${c}" ${a}>${i?ic(i):""}<span>${l}</span></button>`;
+const kv=r=>`<dl class="kv">${r.map(([k,v,c,a])=>`<dt>${k}</dt><dd class="${c||""}" ${a||""}>${v}</dd>`).join("")}</dl>`;
+
+function toast(m){const t=$("#toast");if(t){t.textContent=m;t.classList.add("show");clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove("show"),1500)}say(m)}
+function say(m){const l=$("#live");l.textContent="";setTimeout(()=>l.textContent=m,30)}
+function clearReveal(silent){if(S.timer){clearInterval(S.timer);S.timer=null}if(S.reveal){const k=S.reveal.key;S.reveal=null;if(!silent)say(k+" hidden.")}}
+
+/* ---------- sections ---------- */
+const PODC=[
+ {n:"migrate",role:"init",st:["ok","ok","Completed"],img:"registry.example.com/migrate:1.4.2",rs:"0 · exit 0",ports:"none",res:"cpu 50m / 100m · mem 64Mi / 128Mi",pb:"none",sh:"Init container has finished."},
+ {n:"web",role:"",st:["warn","warn","Waiting: CrashLoopBackOff"],img:"registry.example.com/web:1.4.2",rs:"14 · last: OOMKilled, exit 137, 2m ago",ports:"http 8080/TCP · metrics 9100/TCP",res:"cpu 100m / 500m · mem 128Mi / 256Mi",pb:"liveness · readiness",sh:"Container is not running."},
+ {n:"proxy",role:"sidecar",st:["ok","ok","Running"],img:"registry.example.com/proxy:2.0.1",rs:"0",ports:"admin 15000/TCP",res:"cpu 20m / 100m · mem 32Mi / 64Mi",pb:"readiness",sh:""}];
+function containers(){return `<div class="cards">${PODC.map((c,i)=>`<div class="card" ${i===1?'data-note="6"':""}><div class="ch"><span class="cn">${c.n}</span>${c.role?chip("","",c.role):""}${chip(...c.st)}<span class="sp"></span>${btn("Logs","logs",`data-act="logs" data-what="${c.n}" aria-label="Logs for ${c.n}"`)}${btn("Shell","shell",c.sh?`aria-disabled="true" aria-describedby="why-${c.n}" data-act="none" aria-label="Shell for ${c.n}"`:`data-act="shell" data-what="${c.n}" aria-label="Shell for ${c.n}"`)}</div>${c.sh?`<p class="hint" id="why-${c.n}">Shell unavailable: ${c.sh}</p>`:""}${kv([["Image",`<span class="trunc mono" title="${c.img}">${c.img}</span>${cpy("image",c.img)}`],["Restarts",E(c.rs)],["Ports",E(c.ports),"mono"],["Resources",E(c.res)],["Probes",E(c.pb)]])}</div>`).join("")}</div>`}
+const PODEV=[["Warning","BackOff","Back-off restarting failed container web in pod web-7d9f-abcde_demo","2m",48],["Warning","Unhealthy","Readiness probe failed: HTTP probe failed with statuscode: 503","3m",12],["Normal","Pulled","Container image registry.example.com/web:1.4.2 already present on machine","5m",1]];
+function events(l){if(!l.length)return `<p class="prose">No events found - Kubernetes keeps events for about 1 hour by default.</p>`;return `<ul class="evl">${l.map(e=>`<li class="ev">${e[0]==="Warning"?chip("warn","warn","Warning"):chip("","","Normal")}<div class="evm"><b>${e[1]}</b> <span title="${E(e[2])}">${E(e[2])}</span></div><span class="faint">${e[3]}${e[4]>1?" ×"+e[4]:""}</span></li>`).join("")}</ul>`}
+const evCnt=l=>{const w=l.filter(e=>e[0]==="Warning").length;return l.length?`(${l.length} · ${w} warning${w===1?"":"s"})`:"(0)"};
+function meta(owner){const e=em();return kv([["Created","2026-11-20 08:14 UTC"],["UID",`<span class="trunc mono" title="7f3c2a10-5b9e-4d1c-8a27-0c1e9d4b6a55">7f3c2a10-5b9e-4d1c-8a27-0c1e9d4b6a55</span>${cpy("UID","7f3c2a10-5b9e-4d1c-8a27-0c1e9d4b6a55")}`],["Owner",owner?lnk(owner[0],owner[1]):"None","",owner?'data-note="13"':""],["Labels",e?"None":`<span class="chips"><span class="chip">app=web</span><span class="chip">tier=frontend</span></span>`],["Annotations",e?"None":`<span class="chips"><span class="chip">example.com/team=platform</span></span>`]])}
+function raw(secret){const o=secret?`{ "kind": "Secret", "type": "${S.kind==="tls"?"kubernetes.io/tls":"Opaque"}",\n  "data": { ${SECK[S.kind].map(k=>`"${k[0]}": "<masked>"`).join(", ")} } }`:`{ "kind": "${KN[S.kind]}", "metadata": { "name": "${NAME[S.kind]}", "namespace": "demo" } }`;return `${secret?`<p class="hint">Values stay masked here; Open YAML is the raw view.</p>`:""}<pre class="val">${E(o)}</pre>`}
+function podSecs(){const e=em();return [
+ {id:"containers",title:"Containers",cnt:3,body:containers(),def:1},
+ {id:"events",title:"Events",cnt:evCnt(e?[]:PODEV),warn:!e,body:events(e?[]:PODEV),def:1,note:5},
+ {id:"usage",title:"Usage",body:kv([["CPU","12m of 500m limit"],["Memory","96 MiB of 256 MiB limit"],["Last 15 min","cpu 8m-14m · mem 90-98 MiB"]])+`<p class="hint">From metrics-server; history is not stored.</p>`,def:0},
+ {id:"config",title:"Config & env",short:"Config",cnt:e?0:3,body:e?`<p class="prose">No ConfigMap or Secret references.</p>`:kv([["ConfigMap",lnk("ConfigMap","app-config")+' <span class="faint">env LOG_LEVEL</span>'],["Secret",lnk("Secret","db-creds")+' <span class="faint">env DB_PASSWORD</span>'],["Secret",lnk("Secret","web-tls")+' <span class="faint">volume /etc/tls</span>']]),def:0},
+ {id:"spec",title:"Pod spec",short:"Spec",body:kv([["Service account","default"],["Restart policy","Always"],["DNS policy","ClusterFirst"],["Tolerations","2"],["Volumes","tls, tmp, kube-api-access"]]),def:0},
+ {id:"conditions",title:"Conditions",cnt:"3/4 true",body:kv([["Initialized",chip("ok","ok","True")],["PodScheduled",chip("ok","ok","True")],["ContainersReady",chip("warn","warn","False")],["Ready",chip("warn","warn","False")]]),def:1},
+ {id:"metadata",title:"Metadata",body:meta(["ReplicaSet","web-7d9f"]),def:1}]}
+function svcSecs(){const e=em(),P=e?[]:PORTS;return [
+ {id:"ports",title:"Ports",cnt:P.length,body:portsBody(P),def:1},
+ {id:"endpoints",title:"Endpoints",cnt:e?0:3,body:endpoints(),def:1,note:12},
+ {id:"connection",title:"Connection",body:kv([["Session affinity","None"],["IP families","IPv4"],["Traffic policy","Cluster"],["External IPs","None"]]),def:0},
+ {id:"events",title:"Events",cnt:"(0)",body:events([]),def:1},
+ {id:"metadata",title:"Metadata",body:meta(null),def:1},
+ {id:"raw",title:"Raw JSON",short:"Raw JSON",body:raw(false),def:0}]}
+function portsBody(P){if(!P.length)return `<p class="prose">No ports declared.</p>`;return `<div class="pr h" data-note="7"><span>Name</span><span>Port</span><span class="t">Target</span><span></span></div>`+P.map(p=>{const f=S.fwd[p.n],udp=p.pr!=="TCP";return `<div class="pr"><span class="mono">${p.n}</span><span class="num">${p.p}/${p.pr}</span><span class="num t">${p.t}</span><span class="pa">${f?chip("ok","ok","Forwarding"):udp?chip("","","Unavailable"):btn("Port-forward","fwd",`data-pf="${p.n}" data-f="pf-${p.n}" aria-label="Port-forward ${p.n} port ${p.p}"`)}</span>${f?`<span class="pm"><span class="mono">Forwarding → localhost:${f}</span>${cpy("address","localhost:"+f)}${btn("Stop","stop",`data-pfstop="${p.n}" data-f="stop-${p.n}" aria-label="Stop forwarding ${p.n}"`)}</span>`:udp?`<span class="pm">UDP is not supported. Only TCP ports can be forwarded.</span>`:""}${S.pop&&S.pop.t==="row"&&S.pop.p===p.n?popover(p.n):""}</div>`}).join("")}
+function endpoints(){const e=em();return `<p class="hint">Proposed: needs EndpointSlice data (OQ-34-3).</p><div class="chips" style="margin-bottom:6px"><span class="faint" style="font-size:11.6px">Selector</span><span class="chip">app=web</span></div>`+(e?`<p class="prose">No endpoints. Check that the selector matches running pods.</p>`:[["10.0.2.14",1,"web-7d9f-abcde","ip-10-0-1-5"],["10.0.2.15",1,"web-7d9f-fghij","ip-10-0-1-6"],["10.0.2.16",0,"web-7d9f-klmno","ip-10-0-1-5"]].map(r=>`<div class="ep"><code>${r[0]}</code>${r[1]?chip("ok","ok","Ready"):chip("warn","warn","Not ready")}${lnk("Pod",r[2])}${lnk("Node",r[3])}</div>`).join(""))}
+function cmBody(){if(em())return `<p class="prose">No data keys in this ConfigMap.</p>`;return CMK.map(([k,v],i)=>{const big=v.length>2048,x=S.cmx[k];return `<div class="kgrp" ${i===0?'data-note="9"':""}><div class="kr"><code class="k" title="${E(k)}">${E(k)}</code><span class="sz">${fmt(v.length)}</span>${cpy("value of "+k,v)}</div><pre class="val ${x?"big":""}">${E(big&&!x?v.slice(0,2048):v)}</pre>${big?`<p class="hint">${x?"Showing the full value.":"Showing the first 2 KiB of "+fmt(v.length)+"."}</p>${btn(x?"Collapse value":"Expand value","",`data-cmexp="${E(k)}" data-f="x-${E(k)}" aria-expanded="${!!x}" aria-label="${x?"Collapse":"Expand"} value of ${E(k)}"`)}`:""}</div>`}).join("")+`<div class="kgrp"><div class="kr"><code class="k">logo.png</code><span class="sz">12.0 KiB</span></div><p class="hint">Binary value, not shown.</p></div>`}
+function secBody(){const K=S.kind;if(em())return `<p class="prose">No data keys in this Secret.</p>`;if(S.state==="deleted")return `<p class="prose">Secret values are not kept after deletion.</p>`;
+ return `<p class="prose" id="hint-copy">Values are hidden. Reveal one key at a time; each reveal is recorded in the audit log. Copy works after Reveal.</p>`+SECK[K].map(([k,s],i)=>{const r=S.reveal&&S.reveal.key===k;return `<div class="kgrp" ${i===0?'data-note="8"':""}><div class="kr"><code class="k">${k}</code>${r?chip("info","eye","Revealed"):`<span class="mask" aria-hidden="true">••••••••</span><span class="sr">hidden value</span>`}<span class="sz">${s}</span>${btn(r?"Hide":"Reveal",r?"eyeoff":"eye",`data-reveal="${k}" data-f="rv-${k}" aria-label="${r?"Hide":"Reveal"} ${k}"`)}<button type="button" class="ib sm" data-copysecret="${k}" aria-disabled="${!r}" ${r?"":'aria-describedby="hint-copy"'} aria-label="Copy ${k}">${ic("copy")}</button></div>${r?`<div class="rv"><code>${E(SECV[K][k])}</code><span class="cd">Hides in <b id="cd">${S.reveal.left}</b> s</span></div>`:""}</div>`}).join("")}
+function cert(){return `<div class="prop"><p class="hint" style="margin-top:0">${chip("info","","Proposal")} Pending OQ-34-4. Certificate fields are not available without parsing the key value, so this section is not in the current build.</p>${kv([["Subject","CN=demo.example.com","mono"],["Issuer","CN=Demo CA","mono"],["Valid","2026-10-01 to 2026-12-30 (expires in 37 days)"],["SANs","demo.example.com, *.demo.example.com","mono"]])}</div>`}
+function secSecs(){const K=S.kind,n=em()?0:SECK[K].length;const a=[{id:"data",title:"Data",cnt:n,body:secBody(),def:1}];if(K==="tls")a.push({id:"cert",title:"Certificate",short:"Certificate",cnt:"proposed",body:cert(),def:1,note:10});a.push({id:"events",title:"Events",cnt:"(0)",body:events([]),def:1},{id:"metadata",title:"Metadata",body:meta(null),def:1},{id:"raw",title:"Raw JSON",body:raw(true),def:0});return a}
+function cmSecs(){return [{id:"data",title:"Data",cnt:em()?0:4,body:cmBody(),def:1},{id:"events",title:"Events",cnt:"(0)",body:events([]),def:1},{id:"metadata",title:"Metadata",body:meta(null),def:1},{id:"raw",title:"Raw JSON",body:raw(false),def:0}]}
+const secs=()=>({pod:podSecs,svc:svcSecs,cm:cmSecs,sec:secSecs,tls:secSecs})[S.kind]();
+const okey=id=>S.kind+(S.kind==="pod"?S.layout:"")+id;
+const isOpen=s=>{const v=S.open[okey(s.id)];return v===undefined?(S.kind==="pod"&&S.layout==="B"?true:!!s.def):v};
+function secHtml(s,first){const o=isOpen(s);return `<section class="sec" id="sec-${s.id}" data-sec="${s.id}"><h3 class="shw" ${first?'data-note="4"':s.note?`data-note="${s.note}"`:""}><button type="button" class="sh" data-toggle="${s.id}" data-f="t-${s.id}" aria-expanded="${o}" aria-controls="b-${s.id}">${ic("chev","chev")}<span>${s.title}</span>${s.cnt!==undefined?`<span class="cnt">${s.warn?ic("warn"):""}${s.cnt}</span>`:""}</button></h3><div class="sb" id="b-${s.id}" ${o?"":"hidden"}>${s.body}</div></section>`}
+
+/* ---------- frame ---------- */
+function popover(p){const hdr=!p;const ok=PORTS.filter(x=>x.pr==="TCP");return `<div class="pop" role="dialog" aria-label="Port-forward ${hdr?"":p}"><form data-pfform="${hdr?"":p}">${hdr?`<fieldset><legend>Port</legend>${ok.map((x,i)=>`<label class="rad"><input type="radio" name="pp" value="${x.n}" ${i===0?"checked":""}> ${x.n} ${x.p}/TCP</label>`).join("")}</fieldset>`:""}<label for="lp">Local port</label><input type="text" id="lp" inputmode="numeric" value="18080" autocomplete="off" aria-describedby="lph"><p class="hint" id="lph">Forwards localhost to demo/web. Up to 8 per window.</p><p class="err" id="lpe" role="alert"></p><div class="row"><button type="button" class="btn" data-pfcancel="1">Cancel</button><button type="submit" class="btn pri">Start</button></div></form></div>`}
+function header(){const k=S.kind,st=S.state,live=st==="normal"||st==="empty",dis=live?"":"disabled",del=st==="deleted";
+ const kc={pod:chip("err","err","CrashLoopBackOff"),svc:chip("","","ClusterIP"),cm:"",sec:chip("","","Opaque"),tls:chip("","","kubernetes.io/tls")}[k];
+ const ns=chip("","","demo"),chips=(live||del)?ns+kc+`<span class="faint" style="font-size:11.6px">${AGE[k]}</span>`:ns;
+ let act="";const off=live?"":"disabled";
+ if(k==="pod")act=btn("Logs","logs",`data-act="logs" data-what="default container" ${off}`)+btn("Shell","shell",`data-act="shell" data-what="default container" ${off}`);
+ if(k==="svc")act=(em()?btn("Port-forward","fwd",'aria-disabled="true" aria-describedby="pfwhy" data-act="none"'):btn("Port-forward","fwd",`data-pfh="1" data-f="hpf" aria-haspopup="dialog" aria-expanded="${!!(S.pop&&S.pop.t==="hdr")}" ${off}`));
+ act+=btn("Open YAML","yaml",`data-act="yaml" ${off}`);
+ return `<header class="hd" data-note="1"><div class="hr1">${ic(KI[k],"kind")}<span class="name" title="${NAME[k]}">${NAME[k]}</span>${cpy("name",NAME[k])}<span class="sp"></span><button type="button" class="ib" data-act="refresh" aria-label="Refresh" ${(live)?"":"disabled"}>${ic("refresh")}</button><button type="button" class="ib" data-menu="1" data-f="menu" aria-label="More actions" aria-haspopup="menu" aria-expanded="${!!(S.pop&&S.pop.t==="menu")}" ${dis}>${ic("more")}</button><button type="button" class="ib" data-act="close" aria-label="Close inspector">${ic("x")}</button></div><div class="hr2">${chips}<span class="sp"></span></div><div class="hr2" role="toolbar" aria-label="Object actions">${act}</div>${k==="svc"&&em()?`<p class="hint" id="pfwhy">Port-forward unavailable: no ports declared.</p>`:""}${S.pop&&S.pop.t==="menu"?`<div class="menu" role="menu" aria-label="More actions">${k==="pod"?`<button role="menuitem" data-act="topology">${ic("topo")}Show topology</button>`:""}<button role="menuitem" class="d" data-act="delete">${ic("trash")}Delete...</button></div>`:""}${S.pop&&S.pop.t==="hdr"?popover(null):""}</header>`}
+function strip(){const k=S.kind,e=em(),r={pod:[["Ready","1/2"],["Restarts","14"],["Node",lnk("Node","ip-10-0-1-5")],["Pod IP","10.0.2.14"],["QoS","Burstable"]],svc:[["Cluster IP","10.96.14.7"],["Ports",e?"0":"3"],["Endpoints",e?"0/0 ready":"2/3 ready"]],cm:[["Keys",e?"0":"4"],["Size",e?"0 B":fmt(CMK.reduce((a,x)=>a+x[1].length,0)+12288)],["Binary",e?"0":"1"]],sec:[["Keys",e?"0":"3"],["Size",e?"0 B":"41 B"]],tls:[["Keys","2"],["Size","2.9 KiB"]]}[k];return `<div class="strip" data-note="2">${r.map(([a,b])=>`<span>${a} <b>${b}</b></span>`).join("")}</div>`}
+function frameBody(){const st=S.state,k=S.kind;
+ if(st==="loading")return `<div class="scroll" id="scroll" aria-busy="true"><div class="body"><span class="sr">Loading ${KN[k]} ${NAME[k]}</span><div class="sk" style="width:80%"></div><div class="sk" style="width:60%"></div><div class="skc"></div><div class="skc"></div><div class="sk" style="width:40%"></div><div class="sk" style="width:90%"></div><div class="sk" style="width:70%"></div></div></div>`;
+ if(st==="error")return `<div class="scroll" id="scroll"><div class="errf" role="alert" data-note="11"><h3>${ic("err")}Could not load ${KN[k]} ${NAME[k]}.</h3><p>The API server did not answer within 10 s (timeout).</p><p>Check the cluster connection, then retry.</p>${btn("Retry","refresh",'data-act="retry"')}</div></div>`;
+ if(st==="forbidden")return `<div class="scroll" id="scroll"><div class="errf" role="alert" data-note="11"><h3>${ic("err")}You do not have permission to view this ${KN[k]}.</h3><p>RBAC denies get ${KN[k].toLowerCase()}s in namespace demo for your user. Ask a cluster admin to grant access.</p>${btn("Retry","refresh",'data-act="retry"')}</div></div>`;
+ const L=secs();let inner;
+ if(k==="pod"&&S.layout==="B"){const T=[["overview","Overview",["conditions","metadata","usage"]],["containers","Containers 3",["containers","spec"]],["config","Config",["config"]],["events","Events",["events"]]],cur=T.find(t=>t[0]===S.tab)||T[0];
+  inner=strip()+`<div class="tabs" role="tablist" aria-label="Pod sections" data-note="3">${T.map(t=>`<button type="button" role="tab" id="tab-${t[0]}" data-tab="${t[0]}" data-f="tab-${t[0]}" aria-selected="${t===cur}" aria-controls="tp" tabindex="${t===cur?0:-1}">${t[1]}${t[0]==="events"&&!em()?`${ic("warn")}3<span class="sr"> (2 warnings)</span>`:t[0]==="events"?" 0":""}</button>`).join("")}</div><div class="body" id="tp" role="tabpanel" aria-labelledby="tab-${cur[0]}">${cur[2].map((id,i)=>secHtml(L.find(s=>s.id===id),i===0)).join("")}</div>`}
+ else inner=strip()+`<nav class="jump" aria-label="Sections" data-note="3">${L.map(s=>`<button type="button" data-jump="${s.id}">${s.short||s.title}${s.id==="events"&&s.warn?`${ic("warn")}3<span class="sr"> (2 warnings)</span>`:""}</button>`).join("")}</nav><div class="body">${L.map((s,i)=>secHtml(s,i===0)).join("")}</div>`;
+ if(st==="deleted")return `<div class="scroll" id="scroll"><div class="banner" role="status" data-note="11">${ic("warn")}<span><b>${NAME[k]}</b> was deleted. Last seen 12:04:07. Actions are disabled because the object no longer exists.</span><span class="sp"></span>${btn("Close","x",'data-act="close"')}</div><div class="dim" inert>${inner}</div></div>`;
+ return `<div class="scroll" id="scroll">${inner}</div>`}
+function render(){const sc=$("#scroll"),top=sc?sc.scrollTop:0,f=document.activeElement&&document.activeElement.dataset?document.activeElement.dataset.f:null,fa=S.focus;S.focus=null;
+ $("#dock-inner").innerHTML=S.closed?`<div class="empty-dock"><p class="prose">Inspector closed. Select a row in the list to open it again.</p></div>`:`<div class="insp" role="region" aria-label="${KN[S.kind]} ${NAME[S.kind]}">${header()}${frameBody()}<div class="toast" id="toast" aria-hidden="true"></div></div>`;
+ const n=$("#scroll");if(n)n.scrollTop=top;
+ const tgt=fa||(f?`[data-f="${f}"]`:null);if(tgt){const el=$(tgt);if(el)el.focus({preventScroll:true})}
+ if(n){n.onscroll=spy;spy()}
+ rows();marks()}
+function spy(){const sc=$("#scroll"),j=$(".jump");if(!sc||!j)return;const lim=sc.getBoundingClientRect().top+j.offsetHeight+12;let cur=null;$$(".sec").forEach(s=>{if(s.getBoundingClientRect().top<=lim)cur=s.dataset.sec});if(!cur){const f=$(".sec");cur=f&&f.dataset.sec}$$(".jump button").forEach(b=>{if(b.dataset.jump===cur)b.setAttribute("aria-current","location");else b.removeAttribute("aria-current")})}
+function rows(){$("#rows").innerHTML=ROWS[S.kind].map((n,i)=>`<li><button type="button" class="rowb mono" data-row="${i}" ${i===0&&!S.closed?'aria-current="true"':""}><span>${n}</span><span class="faint">${i===0?AGE[S.kind]:["1d","9d","30d"][i-1]||"2d"}</span></button></li>`).join("")}
+function marks(){$$(".nm").forEach(n=>n.remove());const on=S.notes;$("#notes").classList.toggle("on",on);if(!on)return;const seen=new Set();$$("[data-note]").forEach(el=>{const n=el.dataset.note;seen.add(n);const b=document.createElement("button");b.type="button";b.className="nm";b.dataset.nm=n;b.textContent=n;b.setAttribute("aria-label","Note "+n+": "+NOTES[n][0]);el.appendChild(b)});$("#nl").innerHTML=[...seen].sort((a,b)=>a-b).map(n=>`<li id="nt-${n}" class="${S.hl==n?"hl":""}"><span class="n">${n}</span><span><b>${NOTES[n][0]}</b> <span class="r">${NOTES[n][1]} · ${NOTES[n][2]}</span><br>${NOTES[n][3]}</span></li>`).join("")}
+
+/* ---------- actions ---------- */
+function copy(what,val){try{navigator.clipboard&&navigator.clipboard.writeText(val).catch(()=>{})}catch(e){}toast("Copied "+what)}
+function startFwd(port,local){S.fwd[port]=local;S.pop=null;S.focus=`[data-f="stop-${port}"]`;render();toast("Forwarding "+port+" to localhost:"+local)}
+function doReveal(k){if(S.reveal&&S.reveal.key===k){clearReveal();render();return}clearReveal(true);S.reveal={key:k,left:30};S.timer=setInterval(()=>{if(!S.reveal)return;S.reveal.left--;if(S.reveal.left<=0){clearReveal();render();return}const c=$("#cd");if(c)c.textContent=S.reveal.left},1000);render();say(k+" revealed. It will be hidden in 30 s.")}
+function ctlSync(){$$("[data-ctl]").forEach(b=>b.setAttribute("aria-pressed",String(S[b.dataset.ctl]===b.dataset.v)));$$('[data-ctl="layout"]').forEach(b=>b.disabled=S.kind!=="pod")}
+document.addEventListener("click",e=>{const T=e.target;
+ const c=T.closest("[data-ctl]");if(c){const t=c.dataset.ctl,v=c.dataset.v;clearReveal(true);S.pop=null;S[t]=v;if(t==="kind"){S.tab="overview";S.closed=false}ctlSync();render();return}
+ if(T.closest("#theme")){const l=document.documentElement.dataset.theme!=="k8x-light";document.documentElement.dataset.theme=l?"k8x-light":"dark";$("#theme").textContent=l?"Dark":"Light";$("#theme").setAttribute("aria-pressed",String(l));return}
+ if(T.closest("#notesbtn")){S.notes=!S.notes;$("#notesbtn").setAttribute("aria-pressed",String(S.notes));marks();return}
+ const nm=T.closest("[data-nm]");if(nm){S.hl=nm.dataset.nm;marks();const l=$("#nt-"+S.hl);if(l)l.scrollIntoView({block:"nearest"});return}
+ const rw=T.closest("[data-row]");if(rw){const was=S.closed;S.closed=false;render();toast(rw.dataset.row==="0"?"Opened "+NAME[S.kind]:"Mockup shows one object per kind");return}
+ if(S.pop&&!T.closest(".pop,.menu,[data-pf],[data-pfh],[data-menu]")){S.pop=null;render()}
+ const tg=T.closest("[data-toggle]");if(tg){const s=secs().find(x=>x.id===tg.dataset.toggle),o=isOpen(s);S.open[okey(s.id)]=!o;if(o&&s.id==="data"&&(S.kind==="sec"||S.kind==="tls"))clearReveal();render();return}
+ const j=T.closest("[data-jump]");if(j){const id=j.dataset.jump,s=secs().find(x=>x.id===id);if(!isOpen(s)){S.open[okey(id)]=true;render()}const sc=$("#scroll"),h=$("#sec-"+id),bar=$(".jump");if(sc&&h){const rm=matchMedia("(prefers-reduced-motion:reduce)").matches;sc.scrollTo({top:sc.scrollTop+h.getBoundingClientRect().top-sc.getBoundingClientRect().top-bar.offsetHeight,behavior:rm?"auto":"smooth"});const b=$(`[data-f="t-${id}"]`);if(b)b.focus({preventScroll:true})}return}
+ const tb=T.closest("[data-tab]");if(tb){S.tab=tb.dataset.tab;S.focus=`[data-f="tab-${S.tab}"]`;render();return}
+ const cp=T.closest("[data-copy]");if(cp){copy(cp.dataset.what,cp.dataset.copy);return}
+ const cs=T.closest("[data-copysecret]");if(cs){const k=cs.dataset.copysecret;if(S.reveal&&S.reveal.key===k)copy(k,SECV[S.kind][k]);else say("Reveal the value first to copy it");return}
+ const rv=T.closest("[data-reveal]");if(rv){doReveal(rv.dataset.reveal);return}
+ const cx=T.closest("[data-cmexp]");if(cx){S.cmx[cx.dataset.cmexp]=!S.cmx[cx.dataset.cmexp];render();return}
+ const pf=T.closest("[data-pf]");if(pf){S.pop={t:"row",p:pf.dataset.pf};S.focus="#lp";render();return}
+ if(T.closest("[data-pfh]")){S.pop=S.pop&&S.pop.t==="hdr"?null:{t:"hdr"};S.focus=S.pop?"#lp":'[data-f="hpf"]';render();return}
+ if(T.closest("[data-pfcancel]")){const p=S.pop;S.pop=null;S.focus=p&&p.t==="row"?`[data-f="pf-${p.p}"]`:'[data-f="hpf"]';render();return}
+ const ps=T.closest("[data-pfstop]");if(ps){const p=ps.dataset.pfstop;delete S.fwd[p];S.focus=`[data-f="pf-${p}"]`;render();toast("Stopped forwarding "+p);return}
+ if(T.closest("[data-menu]")){S.pop=S.pop&&S.pop.t==="menu"?null:{t:"menu"};S.focus=S.pop?'.menu [role=menuitem]':'[data-f="menu"]';render();return}
+ const lk=T.closest("[data-link]");if(lk){toast("Mockup: would open "+lk.dataset.link+" in this inspector");return}
+ const a=T.closest("[data-act]");if(a){const x=a.dataset.act;if(x==="none")return;if(x==="close"){S.closed=true;clearReveal(true);S.pop=null;render();const r=$("[data-row]");if(r)r.focus();return}
+  if(x==="retry"){S.state="normal";ctlSync();render();toast("Retry: mockup returns to Normal");return}
+  if(x==="refresh"){const had=!!S.reveal;clearReveal(true);render();toast(had?"Refreshed. Revealed values are hidden again.":"Refreshed");return}
+  S.pop=null;render();const m={logs:"Open logs for "+(a.dataset.what||""),shell:"Open shell in "+(a.dataset.what||""),yaml:"Open YAML editor",delete:"Confirm delete dialog (existing flow)",topology:"Open topology"};toast("Mockup: "+(m[x]||x));}
+});
+document.addEventListener("submit",e=>{const f=e.target.closest("[data-pfform]");if(!f)return;e.preventDefault();const v=f.querySelector("#lp").value.trim(),n=+v,er=f.querySelector("#lpe");if(!/^\d+$/.test(v)||n<1||n>65535){er.textContent="Enter a port between 1 and 65535.";f.querySelector("#lp").focus();return}const r=f.querySelector("input[name=pp]:checked");startFwd(f.dataset.pfform||(r?r.value:"http"),n)});
+document.addEventListener("keydown",e=>{
+ if(e.key==="Escape"){if(S.pop){const p=S.pop;S.pop=null;S.focus=p.t==="menu"?'[data-f="menu"]':p.t==="row"?`[data-f="pf-${p.p}"]`:'[data-f="hpf"]';render();e.preventDefault();return}
+  if(!S.closed&&e.target.closest&&(e.target.closest(".dock")||e.target===document.body)&&!e.target.closest("#handle")){S.closed=true;clearReveal(true);render();const r=$("[data-row]");if(r)r.focus();e.preventDefault()}return}
+ const nav=e.target.closest&&e.target.closest(".jump,.tabs,[role=toolbar],.menu");if(nav){const it=$$.call?[...nav.querySelectorAll("button:not([disabled])")]:[],i=it.indexOf(e.target),v=nav.classList.contains("menu");let n=-1;if(e.key===(v?"ArrowDown":"ArrowRight"))n=(i+1)%it.length;else if(e.key===(v?"ArrowUp":"ArrowLeft"))n=(i-1+it.length)%it.length;else if(e.key==="Home")n=0;else if(e.key==="End")n=it.length-1;if(n>=0){it[n].focus();e.preventDefault()}}
+ if(e.target.id==="handle"){if(e.key==="ArrowLeft")setW(S.w+16);else if(e.key==="ArrowRight")setW(S.w-16);else return;e.preventDefault()}});
+/* resize */
+function setW(w){S.w=Math.max(320,Math.min(640,Math.round(w)));$("#dock").style.setProperty("--w",S.w+"px");$("#wr").value=S.w;$("#wo").textContent=S.w+" px";$("#handle").setAttribute("aria-valuenow",S.w)}
+$("#wr").addEventListener("input",e=>setW(+e.target.value));
+$("#handle").addEventListener("dblclick",()=>setW(400));
+$("#handle").addEventListener("pointerdown",e=>{const h=e.currentTarget,x0=e.clientX,w0=S.w;h.setPointerCapture(e.pointerId);h.classList.add("drag");const mv=ev=>setW(w0+(x0-ev.clientX)),up=()=>{h.classList.remove("drag");h.removeEventListener("pointermove",mv);h.removeEventListener("pointerup",up)};h.addEventListener("pointermove",mv);h.addEventListener("pointerup",up)});
+ctlSync();render();
+</script>
+</body>
+</html>
