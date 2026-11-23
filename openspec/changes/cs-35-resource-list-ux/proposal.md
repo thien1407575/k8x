@@ -41,3 +41,10 @@ In-app editing; Scale/Restart/Cordon/Drain redesign (only where they appear in m
 ## Open questions
 
 `ui-ux.md` §10, OQ-35-1..14, each with a recommendation. Answers are recorded here under "Decided (date)" when given.
+
+## Decided (2026-11-24, maintainer: "làm theo đề xuất")
+
+- **M1 (review-35-7a):** `table.confirmTypeThreshold = 0` means **off** — no typed-count confirmation for bulk delete
+  (the normal confirm dialog still applies). This matches the Rust doc, bindings and ui-ux.md; design.md section 3 and
+  `ui/src/lib/table/bulk.ts` must follow it in 35-7b. 35-8 adds a test that pins `0 => off`.
+- Fold review-35-7a L1-L3 (enum error text echoes serde, map form accepted, no UI guard tests) into 35-7b.
