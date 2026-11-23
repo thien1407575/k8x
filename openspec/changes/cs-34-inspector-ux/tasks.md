@@ -34,9 +34,9 @@ Allowed files:
 Red acceptance tests (frozen): `ui/src/components/inspector/frame/InspectorFrame.test.tsx`, `InspectorSection.test.tsx`, `SectionJumpBar.test.tsx`, `InspectorResizeHandle.test.tsx`; `ui/src/lib/inspect/panelWidth.test.ts`, `ui/src/lib/inspect/sectionState.test.ts`.
 
 Tasks:
-- [ ] 1. Implement the interfaces in design.md §34-1a exactly (names, props, test ids, aria).
-- [ ] 2. Tokens only (ui-quality v0.2), no new colours; Lucide icons already in the project; no new dependency.
-- [ ] 3. `just ui-check` green.
+- [x] 1. Implement the interfaces in design.md §34-1a exactly (names, props, test ids, aria).
+- [x] 2. Tokens only (ui-quality v0.2), no new colours; Lucide icons already in the project; no new dependency.
+- [x] 3. `just ui-check` green for 34-1a (remaining failures are only 34-6 red files; see evidence/EVD-cs-34-inspector-ux-1.txt).
 
 ## 34-1b Pod inspector on the frame (Zone C — Sonnet)
 

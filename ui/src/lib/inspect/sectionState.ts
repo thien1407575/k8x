@@ -1,10 +1,11 @@
 /**
  * CS-34-1a — open/closed state of inspector sections
  * (cs-34-inspector-ux design.md §34-1a; `inspector.rememberCollapsed`, ui-ux §8).
- * Memory is in-process only and keyed by kind + section id, never object names.
- *
- * STUB (planner, [red]): bodies are the implementer's.
+ * Memory is in-process only (no Storage) and keyed by kind + section id,
+ * never object names.
  */
+import { useCallback, useState } from "react";
+
 export type SectionDef = { id: string; title: string; defaultOpen: boolean };
 
 export type SectionMemory = {
@@ -14,10 +15,16 @@ export type SectionMemory = {
 };
 
 export function createSectionMemory(): SectionMemory {
+  const map = new Map<string, boolean>();
+  const key = (kind: string, id: string): string => `${kind}\u0000${id}`;
   return {
-    get: () => undefined,
-    set: () => undefined,
-    clear: () => undefined,
+    get: (kind, id) => map.get(key(kind, id)),
+    set: (kind, id, open) => {
+      map.set(key(kind, id), open);
+    },
+    clear: () => {
+      map.clear();
+    },
   };
 }
 
@@ -35,8 +42,28 @@ export function useSectionState(
   sections: readonly SectionDef[],
   opts: { remember: boolean; memory?: SectionMemory },
 ): SectionState {
-  void kind;
-  void sections;
-  void opts;
-  return { isOpen: () => false, setOpen: () => undefined };
+  const memory = opts.memory ?? sectionMemory;
+  const { remember } = opts;
+  const [local, setLocal] = useState<Readonly<Record<string, boolean>>>({});
+  const localKey = (id: string): string => `${kind}\u0000${id}`;
+
+  const isOpen = (id: string): boolean => {
+    const own = local[localKey(id)];
+    if (own !== undefined) return own;
+    if (remember) {
+      const remembered = memory.get(kind, id);
+      if (remembered !== undefined) return remembered;
+    }
+    return sections.find((s) => s.id === id)?.defaultOpen ?? false;
+  };
+
+  const setOpen = useCallback(
+    (id: string, open: boolean): void => {
+      setLocal((prev) => ({ ...prev, [`${kind}\u0000${id}`]: open }));
+      if (remember) memory.set(kind, id, open);
+    },
+    [kind, remember, memory],
+  );
+
+  return { isOpen, setOpen };
 }
