@@ -51,6 +51,12 @@ Superseded assertions (approved design wins; Opus ruling):
 - `InspectorView.podSpec.test.tsx`: every test that reads Pod spec content or its loading/error state -> Pod spec is closed by default (spec "Default open sections"); each test opens `section-spec` first.
 - `InspectorView.podConfig.test.tsx`: "toggle appears … after the Pod spec section" -> Config/Environment sits right after Events and Pod spec is a closed section (ui-ux §3.1); the anchor is `section-events`.
 - `App.usage.test.tsx`: "Enter opens the inspector, whose Usage section loads podUsage…" -> opens the closed Usage section before asserting.
+- IA-34-1b-b (Delete is an overflow-menu item, not a visible header button; design.md §34-1b, ui-ux §2; same `inspector-menu` test id as `InspectorView.frame.test.tsx`) — each test opens the menu before querying `resource-action-delete`; mutation/guard/settings assertions are unchanged:
+  - `App.mutation.test.tsx`: "inspector Delete… opens the confirm for the window's cluster; executes only after typing delete", "a denied delete is disabled with its reason; no keyboard path reaches a mutation".
+  - `App.mutation.guard.test.tsx`: shared `openMutationDialog()` helper (every test using it).
+  - `App.settings.test.tsx`: "delete confirm follows confirm.typedDelete live (DECISIONS #40)".
+  - `components/settings/settingsSafety.test.tsx`: shared `clickDelete()` helper (every test using it).
+  - Not changed: `App.clusterDelete.test.tsx` (namespace inspector is ObjectInspector, outside 34-1b) and `AppWiring.test.tsx` (toolbar surface).
 
 Tasks:
 - [ ] 1. Header rows, summary strip, jump bar, overflow menu (Topology, Delete keep their test ids), Close + Esc.
