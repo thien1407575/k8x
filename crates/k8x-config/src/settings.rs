@@ -102,6 +102,56 @@ pub enum WindowsShell {
     GitBash,
 }
 
+/// `table.confirmTypeThreshold` default (CS-35): bulk delete of more than
+/// this many objects needs the typed count.
+pub const TABLE_CONFIRM_TYPE_THRESHOLD_DEFAULT: u8 = 10;
+/// Smallest non-zero `table.confirmTypeThreshold` (CS-35).
+pub const TABLE_CONFIRM_TYPE_THRESHOLD_MIN: u8 = 5;
+/// Largest `table.confirmTypeThreshold` (CS-35).
+pub const TABLE_CONFIRM_TYPE_THRESHOLD_MAX: u8 = 50;
+
+/// `table.sortCycle` — what repeated clicks on a column header do (CS-35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TableSortCycle {
+    /// Ascending, descending, unsorted (default).
+    ThreeState,
+    /// Ascending, descending.
+    TwoState,
+}
+
+/// `table.hiddenRowsOnFilter` — selected rows hidden by a filter (CS-35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TableHiddenRows {
+    /// Hidden rows leave the selection (default).
+    Unselect,
+    /// Hidden rows stay selected.
+    Keep,
+}
+
+/// `table.rowMenuHover` — when the row action menu button shows (CS-35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TableRowMenu {
+    /// Only on row hover or focus (default).
+    Hover,
+    /// On every row.
+    Always,
+}
+
+/// True for a valid `table.confirmTypeThreshold`: `0` (off) or `5..=50`.
+fn is_confirm_threshold(n: u8) -> bool {
+    n == 0 || (TABLE_CONFIRM_TYPE_THRESHOLD_MIN..=TABLE_CONFIRM_TYPE_THRESHOLD_MAX).contains(&n)
+}
+
+/// A JSON integer that is a valid `table.confirmTypeThreshold`, else `None`
+/// (floats, strings, negatives and out-of-range numbers are invalid).
+fn confirm_threshold_of(v: &Value) -> Option<u8> {
+    let n = u8::try_from(v.as_u64()?).ok()?;
+    is_confirm_threshold(n).then_some(n)
+}
+
 /// A validated `#rrggbb` colour (CS-26 R-26-3). Wire/file form: a string
 /// matching `^#[0-9a-fA-F]{6}$`, always written lowercase. Copy-able so
 /// [`Settings`] stays `Copy`; the private bytes can only be built by
@@ -224,11 +274,19 @@ pub enum SettingKey {
     WorkbenchAuxBarPinned,
     #[serde(rename = "terminal.windowsShell")]
     TerminalWindowsShell,
+    #[serde(rename = "table.sortCycle")]
+    TableSortCycle,
+    #[serde(rename = "table.confirmTypeThreshold")]
+    TableConfirmTypeThreshold,
+    #[serde(rename = "table.hiddenRowsOnFilter")]
+    TableHiddenRowsOnFilter,
+    #[serde(rename = "table.rowMenuHover")]
+    TableRowMenuHover,
 }
 
 impl SettingKey {
     /// Canonical order (UI order, `modified` order, reset-all order).
-    pub const ALL: [SettingKey; 9] = [
+    pub const ALL: [SettingKey; 13] = [
         SettingKey::WorkbenchTheme,
         SettingKey::TableDensity,
         SettingKey::ConfirmTypedDelete,
@@ -238,6 +296,10 @@ impl SettingKey {
         SettingKey::WorkbenchPanelPinned,
         SettingKey::WorkbenchAuxBarPinned,
         SettingKey::TerminalWindowsShell,
+        SettingKey::TableSortCycle,
+        SettingKey::TableConfirmTypeThreshold,
+        SettingKey::TableHiddenRowsOnFilter,
+        SettingKey::TableRowMenuHover,
     ];
 
     /// File key (`"workbench.theme"`, ...).
@@ -253,6 +315,10 @@ impl SettingKey {
             SettingKey::WorkbenchPanelPinned => "workbench.panel.pinned",
             SettingKey::WorkbenchAuxBarPinned => "workbench.auxBar.pinned",
             SettingKey::TerminalWindowsShell => "terminal.windowsShell",
+            SettingKey::TableSortCycle => "table.sortCycle",
+            SettingKey::TableConfirmTypeThreshold => "table.confirmTypeThreshold",
+            SettingKey::TableHiddenRowsOnFilter => "table.hiddenRowsOnFilter",
+            SettingKey::TableRowMenuHover => "table.rowMenuHover",
         }
     }
 
@@ -284,6 +350,15 @@ pub struct Settings {
     pub workbench_aux_bar_pinned: bool,
     /// CS-H10: Windows terminal shell (default: PowerShell).
     pub terminal_windows_shell: WindowsShell,
+    /// CS-35: column sort cycle (default: three-state).
+    pub table_sort_cycle: TableSortCycle,
+    /// CS-35: bulk delete above this count needs the typed count; 0 = off,
+    /// else 5..=50 (default: 10).
+    pub table_confirm_type_threshold: u8,
+    /// CS-35: selected rows hidden by a filter (default: unselect).
+    pub table_hidden_rows_on_filter: TableHiddenRows,
+    /// CS-35: row action menu button visibility (default: hover).
+    pub table_row_menu_hover: TableRowMenu,
 }
 
 impl Default for Settings {
@@ -298,6 +373,10 @@ impl Default for Settings {
             workbench_panel_pinned: true,
             workbench_aux_bar_pinned: true,
             terminal_windows_shell: WindowsShell::Powershell,
+            table_sort_cycle: TableSortCycle::ThreeState,
+            table_confirm_type_threshold: TABLE_CONFIRM_TYPE_THRESHOLD_DEFAULT,
+            table_hidden_rows_on_filter: TableHiddenRows::Unselect,
+            table_row_menu_hover: TableRowMenu::Hover,
         }
     }
 }
@@ -337,6 +416,19 @@ pub struct SettingsPatch {
     /// CS-H10: `terminal.windowsShell`.
     #[serde(default)]
     pub terminal_windows_shell: Option<WindowsShell>,
+    /// CS-35: `table.sortCycle`.
+    #[serde(default)]
+    pub table_sort_cycle: Option<TableSortCycle>,
+    /// CS-35: `table.confirmTypeThreshold`, integer 0 or 5..=50.
+    // Only a JSON integer in range is accepted (see `patch_confirm_threshold`).
+    #[serde(default)]
+    pub table_confirm_type_threshold: Option<u8>,
+    /// CS-35: `table.hiddenRowsOnFilter`.
+    #[serde(default)]
+    pub table_hidden_rows_on_filter: Option<TableHiddenRows>,
+    /// CS-35: `table.rowMenuHover`.
+    #[serde(default)]
+    pub table_row_menu_hover: Option<TableRowMenu>,
 }
 
 /// Deserialization twin of [`SettingsPatch`] (same names, same rules) with
@@ -364,6 +456,14 @@ struct SettingsPatchWire {
     workbench_aux_bar_pinned: Option<bool>,
     #[serde(default)]
     terminal_windows_shell: Option<WindowsShell>,
+    #[serde(default)]
+    table_sort_cycle: Option<TableSortCycle>,
+    #[serde(default, deserialize_with = "patch_confirm_threshold")]
+    table_confirm_type_threshold: Option<u8>,
+    #[serde(default)]
+    table_hidden_rows_on_filter: Option<TableHiddenRows>,
+    #[serde(default)]
+    table_row_menu_hover: Option<TableRowMenu>,
 }
 
 impl<'de> Deserialize<'de> for SettingsPatch {
@@ -388,6 +488,10 @@ impl<'de> Deserialize<'de> for SettingsPatch {
             workbench_panel_pinned: w.workbench_panel_pinned,
             workbench_aux_bar_pinned: w.workbench_aux_bar_pinned,
             terminal_windows_shell: w.terminal_windows_shell,
+            table_sort_cycle: w.table_sort_cycle,
+            table_confirm_type_threshold: w.table_confirm_type_threshold,
+            table_hidden_rows_on_filter: w.table_hidden_rows_on_filter,
+            table_row_menu_hover: w.table_row_menu_hover,
         })
     }
 }
@@ -404,6 +508,22 @@ where
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(b)),
         Some(_) => Err(D::Error::custom("pinned settings must be true or false")),
+    }
+}
+
+/// `SettingsPatch::table_confirm_type_threshold`: `null`/absent = untouched,
+/// a JSON integer 0 or 5..=50 = the new value, anything else (float, string,
+/// out of range) is rejected with static text that never echoes the value.
+fn patch_confirm_threshold<'de, D>(deserializer: D) -> Result<Option<u8>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error as _;
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => confirm_threshold_of(&v).map(Some).ok_or_else(|| {
+            D::Error::custom("tableConfirmTypeThreshold must be 0 or an integer from 5 to 50")
+        }),
     }
 }
 
@@ -442,6 +562,10 @@ impl SettingsPatch {
                 SettingKey::WorkbenchPanelPinned => self.workbench_panel_pinned.is_some(),
                 SettingKey::WorkbenchAuxBarPinned => self.workbench_aux_bar_pinned.is_some(),
                 SettingKey::TerminalWindowsShell => self.terminal_windows_shell.is_some(),
+                SettingKey::TableSortCycle => self.table_sort_cycle.is_some(),
+                SettingKey::TableConfirmTypeThreshold => self.table_confirm_type_threshold.is_some(),
+                SettingKey::TableHiddenRowsOnFilter => self.table_hidden_rows_on_filter.is_some(),
+                SettingKey::TableRowMenuHover => self.table_row_menu_hover.is_some(),
             })
             .collect()
     }
@@ -482,6 +606,25 @@ impl SettingsPatch {
         if let Some(v) = self.terminal_windows_shell {
             out.push((SettingKey::TerminalWindowsShell, enc(serde_json::to_value(v))?));
         }
+        if let Some(v) = self.table_sort_cycle {
+            out.push((SettingKey::TableSortCycle, enc(serde_json::to_value(v))?));
+        }
+        if let Some(n) = self.table_confirm_type_threshold {
+            // Re-checked here: a `SettingsPatch` built in Rust skips the
+            // deserializer, and an out-of-range value must never be written.
+            if !is_confirm_threshold(n) {
+                return Err(ConfigError::Unsupported {
+                    message: "confirm type threshold out of range".to_owned(),
+                });
+            }
+            out.push((SettingKey::TableConfirmTypeThreshold, Value::from(n)));
+        }
+        if let Some(v) = self.table_hidden_rows_on_filter {
+            out.push((SettingKey::TableHiddenRowsOnFilter, enc(serde_json::to_value(v))?));
+        }
+        if let Some(v) = self.table_row_menu_hover {
+            out.push((SettingKey::TableRowMenuHover, enc(serde_json::to_value(v))?));
+        }
         Ok(out)
     }
 
@@ -511,6 +654,18 @@ impl SettingsPatch {
             && self
                 .terminal_windows_shell
                 .is_none_or(|v| snap.values.terminal_windows_shell == v)
+            && self
+                .table_sort_cycle
+                .is_none_or(|v| snap.values.table_sort_cycle == v)
+            && self
+                .table_confirm_type_threshold
+                .is_none_or(|v| snap.values.table_confirm_type_threshold == v)
+            && self
+                .table_hidden_rows_on_filter
+                .is_none_or(|v| snap.values.table_hidden_rows_on_filter == v)
+            && self
+                .table_row_menu_hover
+                .is_none_or(|v| snap.values.table_row_menu_hover == v)
             && self.keys().iter().all(|k| snap.modified.contains(k))
     }
 }
@@ -616,7 +771,7 @@ fn parse_inner(text: &str) -> Parsed {
     // A known key named twice would be merged last-wins by serde while the
     // splice edits the first entry: treat the whole file as corrupt (defaults,
     // typed delete ON; the next write backs it up and starts fresh).
-    let known: [&str; 10] = [
+    let known: [&str; 14] = [
         SETTINGS_VERSION_KEY,
         SettingKey::WorkbenchTheme.as_str(),
         SettingKey::TableDensity.as_str(),
@@ -627,6 +782,10 @@ fn parse_inner(text: &str) -> Parsed {
         SettingKey::WorkbenchPanelPinned.as_str(),
         SettingKey::WorkbenchAuxBarPinned.as_str(),
         SettingKey::TerminalWindowsShell.as_str(),
+        SettingKey::TableSortCycle.as_str(),
+        SettingKey::TableConfirmTypeThreshold.as_str(),
+        SettingKey::TableHiddenRowsOnFilter.as_str(),
+        SettingKey::TableRowMenuHover.as_str(),
     ];
     if has_duplicate_root_name(text, &known) {
         return corrupt_parsed();
@@ -687,6 +846,20 @@ fn parse_inner(text: &str) -> Parsed {
             }
             SettingKey::TerminalWindowsShell => serde_json::from_value(v.clone())
                 .map(|w| values.terminal_windows_shell = w)
+                .is_ok(),
+            SettingKey::TableSortCycle => serde_json::from_value(v.clone())
+                .map(|c| values.table_sort_cycle = c)
+                .is_ok(),
+            // Integer 0 or 5..=50 only; anything else -> default 10 + warning
+            // (bulk delete stays confirmed on any invalid value).
+            SettingKey::TableConfirmTypeThreshold => confirm_threshold_of(v)
+                .map(|n| values.table_confirm_type_threshold = n)
+                .is_some(),
+            SettingKey::TableHiddenRowsOnFilter => serde_json::from_value(v.clone())
+                .map(|h| values.table_hidden_rows_on_filter = h)
+                .is_ok(),
+            SettingKey::TableRowMenuHover => serde_json::from_value(v.clone())
+                .map(|m| values.table_row_menu_hover = m)
                 .is_ok(),
         };
         if ok {
@@ -1200,6 +1373,12 @@ fn states_preserved(before: &SettingsSnapshot, after: &SettingsSnapshot, keys: &
             SettingKey::WorkbenchPanelPinned => format!("{:?}", s.values.workbench_panel_pinned),
             SettingKey::WorkbenchAuxBarPinned => format!("{:?}", s.values.workbench_aux_bar_pinned),
             SettingKey::TerminalWindowsShell => format!("{:?}", s.values.terminal_windows_shell),
+            SettingKey::TableSortCycle => format!("{:?}", s.values.table_sort_cycle),
+            SettingKey::TableConfirmTypeThreshold => {
+                format!("{:?}", s.values.table_confirm_type_threshold)
+            }
+            SettingKey::TableHiddenRowsOnFilter => format!("{:?}", s.values.table_hidden_rows_on_filter),
+            SettingKey::TableRowMenuHover => format!("{:?}", s.values.table_row_menu_hover),
         };
         (effective, s.modified.contains(&k))
     };

@@ -171,7 +171,11 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
                 "workbenchSideBarPinned": true,
                 "workbenchPanelPinned": true,
                 "workbenchAuxBarPinned": true,
-                "terminalWindowsShell": "powershell"
+                "terminalWindowsShell": "powershell",
+                "tableSortCycle": "threeState",
+                "tableConfirmTypeThreshold": 10,
+                "tableHiddenRowsOnFilter": "unselect",
+                "tableRowMenuHover": "hover"
             },
             "modified": ["confirm.typedDelete"],
             "warnings": [
@@ -393,7 +397,7 @@ fn unknown_and_nested_keys_are_ignored_with_a_warning() {
 #[test]
 fn invalid_values_fall_back_to_defaults_with_a_warning() {
     let snap = parse_settings(
-        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7, "workbench.sideBar.pinned": "yes", "workbench.panel.pinned": 1, "workbench.auxBar.pinned": "false", "terminal.windowsShell": "zsh" }"#,
+        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7, "workbench.sideBar.pinned": "yes", "workbench.panel.pinned": 1, "workbench.auxBar.pinned": "false", "terminal.windowsShell": "zsh", "table.sortCycle": "oneState", "table.confirmTypeThreshold": 3, "table.hiddenRowsOnFilter": true, "table.rowMenuHover": "never" }"#,
     );
     assert_eq!(
         snap.values,
@@ -1915,7 +1919,10 @@ fn cs26b_settings_and_patch_stay_copy_and_specta() {
 #[test]
 fn csh10_windows_shell_key_is_last_and_defaults_to_powershell() {
     // Superseded by CS-35: the 4 table.* keys are appended after it.
-    assert_eq!(SettingKey::ALL.get(8).map(|k| k.as_str()), Some("terminal.windowsShell"));
+    assert_eq!(
+        SettingKey::ALL.get(8).map(|k| k.as_str()),
+        Some("terminal.windowsShell")
+    );
     let parsed = SettingKey::parse("terminal.windowsShell").expect("key parses");
     assert_eq!(parsed.as_str(), "terminal.windowsShell");
     let wire = serde_json::to_value(Settings::default()).expect("test-only");
