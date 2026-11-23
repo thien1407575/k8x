@@ -194,7 +194,8 @@ describe("ObjectInspector — section shortcuts (Alt+1..9)", () => {
 
   it("off by default: no aria-keyshortcuts and Alt+2 does nothing", async () => {
     sectionMemory.set("deployments", "metadata", false);
-    await ready("deployment");
+    setup("deployment");
+    await screen.findByTestId("section-metadata-toggle"); // overview lives inside collapsed Metadata (R-3-2)
     expect(chips().every((c) => !c.hasAttribute("aria-keyshortcuts"))).toBe(true);
     altDigit(2);
     expect(expanded("metadata")).toBe("false");
@@ -203,7 +204,8 @@ describe("ObjectInspector — section shortcuts (Alt+1..9)", () => {
 
   it("on: chips carry Alt+n and Alt+2 opens, scrolls to and focuses the 2nd section (Metadata)", async () => {
     sectionMemory.set("deployments", "metadata", false);
-    await ready("deployment", { sectionShortcuts: true });
+    setup("deployment", { sectionShortcuts: true });
+    await screen.findByTestId("section-metadata-toggle"); // overview lives inside collapsed Metadata (R-3-2)
     chips().forEach((c, i) => expect(c.getAttribute("aria-keyshortcuts")).toBe(`Alt+${i + 1}`));
     altDigit(2);
     expect(expanded("metadata")).toBe("true");

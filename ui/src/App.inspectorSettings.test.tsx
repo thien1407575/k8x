@@ -166,7 +166,7 @@ describe("App — Pod inspector options from settings (CS-34-3)", () => {
     await openInspector();
     const right = within(zone("right"));
     expect(right.getByRole("navigation", { name: "Sections" })).toBeTruthy();
-    expect(right.queryByRole("tablist")).toBeNull();
+    expect(right.queryByRole("tablist", { name: "Sections" })).toBeNull(); // right-sidebar TabStrip is also a tablist (R-3-2)
     expect(right.queryByTestId("section-json")).toBeNull();
     const first = within(right.getByRole("navigation", { name: "Sections" })).getAllByRole("button")[0];
     expect(first.hasAttribute("aria-keyshortcuts")).toBe(false);
