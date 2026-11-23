@@ -89,7 +89,10 @@ fn cs36cfg_key_name_is_pinned_and_is_not_a_generic_setting_key() {
         None,
         "not in the closed SettingKey set: Settings stays Copy, config_set/config_reset cannot name it"
     );
-    assert_eq!(SettingKey::ALL.len(), 9, "the generic key set is unchanged by CS-36");
+    assert!(
+        SettingKey::ALL.iter().all(|k| k.as_str() != KUBECONFIG_SOURCES_KEY),
+        "reset-all and `modified` never list it"
+    );
 }
 
 #[test]

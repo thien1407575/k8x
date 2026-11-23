@@ -538,3 +538,71 @@ fn cs36_readable_extra_files_are_the_ok_files_of_extra_sources_in_order() {
         "base files are not repeated (the terminal gets them from KUBECONFIG); invalid/missing are dropped"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Connect + terminal must see the same merged kubeconfig as the picker
+// (design §3.4): the merged `Kubeconfig` stays private to the module and is
+// reachable only through `MergedKubeconfig::kubeconfig()`.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cs36_overlay_for_an_extra_source_context_copies_cluster_and_user_from_that_file() {
+    use k8x_kube::kubeconfig::overlay::build_overlay;
+    let s = Scratch::new("overlay");
+    let a = s.write("a.yaml", &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None));
+    let b = s.write("b.yaml", &yaml("b-ctx", "cb", "https://b.example.com:6443", "ub", None));
+    let m = load_merged(&[a], &[file_src(&b)]);
+    let overlay = build_overlay(m.kubeconfig(), "b-ctx", None).expect("a picker context is pinnable");
+    assert_eq!(overlay.context().context.cluster, "cb");
+    assert_eq!(overlay.context().context.user.as_deref(), Some("ub"));
+    let text = String::from_utf8(overlay.to_json_bytes().expect("bytes")).expect("utf8");
+    assert!(
+        MARKERS.iter().all(|m| !text.contains(m)),
+        "the overlay stays credential-free for an extra-source context"
+    );
+}
+
+/// `Kubeconfig::read_from` resolves relative file references against the
+/// file's own directory; the capped reader of this module MUST keep doing so
+/// (design §3.3), or an imported file's CA / key / token-file silently breaks.
+#[test]
+fn cs36_relative_file_references_resolve_against_the_files_directory() {
+    let s = Scratch::new("relative");
+    let dir = s.path().join("kc");
+    fs::create_dir_all(&dir).expect("test-only: mkdir");
+    let text = "apiVersion: v1\nkind: Config\nclusters:\n  - name: cr\n    cluster:\n      server: https://r.example.com:6443\n      certificate-authority: ca.crt\ncontexts:\n  - name: rel\n    context: { cluster: cr, user: ur }\nusers:\n  - name: ur\n    user:\n      token-file: tok.txt\n";
+    let f = dir.join("rel.yaml");
+    fs::write(&f, text).expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    let kc = m.kubeconfig();
+    let ca = kc.clusters[0]
+        .cluster
+        .as_ref()
+        .and_then(|c| c.certificate_authority.clone())
+        .expect("certificate-authority kept");
+    assert!(Path::new(&ca).is_absolute() && Path::new(&ca).ends_with("ca.crt"), "{ca}");
+    let tok = kc.auth_infos[0]
+        .auth_info
+        .as_ref()
+        .and_then(|a| a.token_file.clone())
+        .expect("token-file kept");
+    assert!(Path::new(&tok).is_absolute() && Path::new(&tok).ends_with("tok.txt"), "{tok}");
+    assert!(!format!("{m:?}").contains("tok.txt"), "no file reference in Debug either");
+}
+
+/// `Kubeconfig::merge` errors on a `kind` / `apiVersion` mismatch; one such
+/// file must be reported `Invalid`, never fail the whole load.
+#[test]
+fn cs36_a_kind_mismatch_marks_only_that_file_invalid() {
+    let s = Scratch::new("kind-mismatch-file");
+    let a = s.write("a.yaml", &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None));
+    let odd = s.write(
+        "odd.yaml",
+        "apiVersion: v1\nkind: NotAConfig\ncontexts:\n  - name: odd-ctx\n    context: { cluster: x, user: y }\n",
+    );
+    let c = s.write("c.yaml", &yaml("c-ctx", "cc", "https://c.example.com:6443", "uc", None));
+    let m = load_merged(&[a], &[file_src(&odd), file_src(&c)]);
+    assert_eq!(names(&m), ["a-ctx", "c-ctx"]);
+    let rep = m.sources.iter().find(|r| r.path == shown(&odd)).expect("report");
+    assert_eq!(rep.status, SourceStatus::Invalid);
+}
