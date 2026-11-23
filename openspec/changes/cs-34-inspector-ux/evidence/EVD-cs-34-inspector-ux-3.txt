@@ -1,0 +1,24 @@
+EVD-cs-34-inspector-ux-3 — slice 34-4a (Pod environment backend)
+Date: 2026-11-24  Branch: ai/cc/cs-34-inspector-ux
+
+$ cargo nextest run -p k8x-kube --test pod_env
+     Summary [0.355s] 11 tests run: 11 passed, 0 skipped
+
+$ BASE_REF=389a7dd just guard
+zone-guard: changed=44 zoneA=2 zoneB=3 (k8x-app lib.rs + pod_env.rs, k8x-kube pod_env.rs)
+test-integrity: OK
+
+$ just check  (gen-types, fmt --check, clippy -D warnings, unwrap/expect clippy: all PASS)
+$ cargo nextest run --workspace --locked --no-fail-fast
+     Summary 1983 tests run: 1975 passed (4 leaky), 8 failed
+  FAIL k8x-core::window_f1_guard f1_command_inventory_is_exact
+  FAIL k8x-core::window_f1_guard f1_resolved_commands_take_window_and_resolve_before_any_lookup
+  FAIL k8x-kube::service_endpoints (6 tests)
+All 8 failures belong to slice 34-5a: the frozen window_f1_guard pins
+`resource_service_endpoints` (not implemented until 34-5a) and
+tests/service_endpoints.rs is the 34-5a red file. Both are frozen and outside
+34-4a's allowed files. `resource_pod_environment` is present in the inventory
+(left and right lists differ only by resource_service_endpoints).
+
+$ just it: not run (per instructions).
+Manual check needed: none. Security review (G2) pending: security-reviewer.

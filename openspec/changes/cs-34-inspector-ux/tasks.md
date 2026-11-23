@@ -124,9 +124,9 @@ Allowed files:
 Red acceptance tests (frozen): `crates/k8x-kube/tests/pod_env.rs`; `crates/k8x-core/tests/window_f1_guard.rs` (`resource_pod_environment` added to `RESOLVED`).
 
 Tasks:
-- [ ] 1. Implement `get_pod_environment` per design.md rules 1-7 (narrow wire decode, no typed Secret/ConfigMap, one fetch per object, cap 16).
-- [ ] 2. Command `resource_pod_environment` (validate → `resolve_cluster(` → `connected(` → kube fn → `IpcError::from`).
-- [ ] 3. No e2e in this slice (the red test file is frozen); if one is wanted, ask the planner.
+- [x] 1. Implement `get_pod_environment` per design.md rules 1-7 (narrow wire decode, no typed Secret/ConfigMap, one fetch per object, cap 16).
+- [x] 2. Command `resource_pod_environment` (validate → `resolve_cluster(` → `connected(` → kube fn → `IpcError::from`).
+- [x] 3. No e2e in this slice (the red test file is frozen); if one is wanted, ask the planner.
 
 ## 34-4b Environment section (Zone C — Sonnet; after 34-4a)
 
