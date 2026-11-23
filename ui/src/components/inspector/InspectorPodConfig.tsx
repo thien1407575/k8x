@@ -46,6 +46,8 @@ export type InspectorPodConfigProps = {
   refreshToken?: number;
   /** true = stale/disconnected: re-mask at once. */
   stale?: boolean;
+  /** CS-34-1b (additive): hides the inner Refresh. Declared for the red tests; implemented by 34-1b. */
+  embedded?: boolean;
 };
 
 const BTN_CLASS = "rounded border border-border bg-panel px-2 py-0.5 text-fg hover:text-accent aria-disabled:opacity-50";
