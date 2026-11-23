@@ -138,7 +138,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEve
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { discoverResources, listResourceTable } from "../lib/api";
 import type { ClusterDiscovery, ListTableArgs, ResourceTablePage, TableColumn, TableRow } from "../lib/api";
-import { EMPTY_FILTER, type FilterAst } from "../lib/filter/parse";
+import { EMPTY_FILTER, parseFilter, type FilterAst } from "../lib/filter/parse";
+import { startPoll, type PollStatus } from "../lib/live/poll";
 import type { Activity } from "../lib/shell/activity";
 import { cellText, rowKey, showNamespaceColumn, visibleColumns } from "../lib/discovery/table";
 import {
@@ -283,6 +284,30 @@ function sortTypeOf(name: string, type: string): SortType {
   return "text";
 }
 
+/** CS-35 (35-4): one page per namespace (requested order) -> one page, rows de-duplicated by uid. */
+function mergeNamespacePages(pages: readonly ResourceTablePage[]): ResourceTablePage {
+  const first = pages[0];
+  // De-dup by uid, the LAST occurrence wins (it keeps its later position).
+  const byKey = new Map<string, TableRow>();
+  for (const p of pages) {
+    for (const r of p.rows) {
+      const key = r.uid ?? `${r.namespace ?? ""}/${r.name}`;
+      byKey.delete(key);
+      byKey.set(key, r);
+    }
+  }
+  const rows = [...byKey.values()];
+  return {
+    ...first,
+    namespace: null,
+    rows,
+    continueToken: null,
+    remainingItemCount: null,
+    truncatedRows: pages.some((p) => p.truncatedRows),
+    truncatedColumns: pages.some((p) => p.truncatedColumns),
+  };
+}
+
 /** Placeholder plan for an invalid target (never requested). */
 const FALLBACK_PLAN: OkPlan = {
   ok: true,
@@ -354,11 +379,56 @@ export default function ResourceTable({
       },
     );
   };
+  // CS-35 (35-4): `-n a,b` fans out in the UI, one `listTable` per namespace (max
+  // MAX_NAMESPACE_SUBSET, enforced by the filter parser). Rows are merged in the requested
+  // namespace order and de-duplicated by uid; the merged page has no continue token.
+  const nsRef = useRef<string[] | null>(null);
+  const [nsList, setNsList] = useState<string[] | null>(null);
+  const fetchFirst = (plan: OkPlan): Promise<ResourceTablePage> => {
+    if (target === null) return Promise.reject(new Error("no target"));
+    const base = listArgsOf(target, plan, null);
+    const names = nsRef.current;
+    if (names === null) return listTable(base);
+    return Promise.all(names.map((ns) => listTable({ ...base, namespace: ns, allNamespaces: false }))).then(
+      (pages) => mergeNamespacePages(pages),
+    );
+  };
   const requestFirst = (plan: OkPlan, keep: boolean): void => {
     if (target === null) return;
     const started = dispatch({ type: "start", keep });
-    requestPage(listArgsOf(target, plan, null), started.gen);
+    const gen = started.gen;
+    void fetchFirst(plan).then(
+      (page) => {
+        dispatch({ type: "page", gen, page, atMs: now() });
+      },
+      (err: unknown) => {
+        dispatch({ type: "failed", gen, error: err });
+      },
+    );
   };
+
+  // CS-35 (35-5a): background refresh every POLL_INTERVAL_MS. Rows stay; a failed
+  // refresh never replaces them (no reducer `failed` event) and only raises the stale banner.
+  const [pollStatus, setPollStatus] = useState<PollStatus | null>(null);
+  const pollFetchRef = useRef<() => Promise<void>>(async () => {});
+  pollFetchRef.current = async () => {
+    const before = loadRef.current;
+    if (target === null || before.pending !== null || before.phase === "loading") return;
+    const page = await fetchFirst(planRef.current);
+    const cur = loadRef.current;
+    // A user-triggered request started meanwhile: its result wins.
+    if (!mountedRef.current || cur.gen !== before.gen || cur.pending !== null) return;
+    const started = dispatch({ type: "start", keep: true });
+    dispatch({ type: "page", gen: started.gen, page, atMs: now() });
+  };
+  useEffect(() => {
+    const handle = startPoll({
+      fetch: () => pollFetchRef.current(),
+      onStatus: (s) => setPollStatus(s),
+      now,
+    });
+    return () => handle.stop();
+  }, []);
   const refresh = (): void => requestFirst(planRef.current, true);
   const reload = (): void => requestFirst(planRef.current, false);
   // "Refresh resource list": discover ONCE, then a new first page — whatever
@@ -406,9 +476,14 @@ export default function ResourceTable({
   };
 
   // ---- filter application ---------------------------------------------------
-  const applyPlan = (plan: OkPlan, text: string): void => {
+  const applyPlan = (plan: OkPlan, text: string, namespaces: string[] | null = null): void => {
     const prev = planRef.current;
+    const nsChanged = (namespaces?.join(",") ?? null) !== (nsRef.current?.join(",") ?? null);
+    nsRef.current = namespaces;
+    setNsList(namespaces);
+    setPollStatus(null);
     const serverChanged =
+      nsChanged ||
       plan.namespace !== prev.namespace ||
       plan.allNamespaces !== prev.allNamespaces ||
       plan.labelSelector !== prev.labelSelector ||
@@ -427,7 +502,26 @@ export default function ResourceTable({
       setFilterError(plan.message);
       return;
     }
-    applyPlan(plan, text);
+    applyPlan(plan, text, ast.scope !== null && ast.scope.kind === "namespaces" ? ast.scope.namespaces : null);
+  };
+  // Chip removal / Clear: rewrite the `-n` token of the applied text, then re-apply it.
+  const onNamespaces = (next: readonly string[]): void => {
+    const tokens = appliedText.split(" ").filter((t) => t !== "");
+    const out: string[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const t = tokens[i];
+      const inline = t.startsWith("-n=") || t.startsWith("--namespace=");
+      if (t === "-n" || t === "--namespace") {
+        i += 1;
+      } else if (!inline) {
+        out.push(t);
+        continue;
+      }
+      if (next.length > 0) out.push(`-n ${next.join(",")}`);
+    }
+    const text = out.join(" ");
+    const parsed = parseFilter(text);
+    if (parsed.ok) onApplyFilter(parsed.ast, text);
   };
   const onClearFilter = (): void => {
     if (target === null) return;
@@ -714,15 +808,20 @@ export default function ResourceTable({
       </div>
     );
   } else if (table !== null && table.rows.length === 0) {
+    // CS-35 (35-4): the (empty) grid stays mounted so focus and the filter flow have a target.
     body = (
-      <div data-testid="resource-empty" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
-        {emptyText(target, table)}
+      <div data-testid="resource-scroll" tabIndex={0} role="grid" aria-label={target.resource} className="flex flex-1 flex-col outline-none">
+        <div data-testid="resource-empty" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
+          {emptyText(target, table)}
+        </div>
       </div>
     );
   } else if (table !== null && displayed.length === 0) {
     body = (
-      <div data-testid="resource-no-match" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
-        No rows match the filter
+      <div data-testid="resource-scroll" tabIndex={0} role="grid" aria-label={target.resource} className="flex flex-1 flex-col outline-none">
+        <div data-testid="resource-no-match" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
+          No rows match the filter
+        </div>
       </div>
     );
   } else if (table !== null) {
@@ -912,6 +1011,37 @@ export default function ResourceTable({
         {/* CS-12-2: the selected row's actions on their own line (ui-ux §2.2). */}
         {rowActionsNode ? <div className="w-full">{rowActionsNode}</div> : null}
       </div>
+
+      {nsList !== null && nsList.length > 0 && (
+        <div data-testid="list-namespaces" className="flex flex-wrap items-center gap-1 text-xs">
+          {nsList.map((ns) => (
+            <span key={ns} className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-fg">
+              {ns}
+              <button
+                type="button"
+                aria-label={`Remove namespace ${ns}`}
+                onClick={() => onNamespaces(nsList.filter((n) => n !== ns))}
+                className="text-muted hover:text-accent"
+              >
+                <Icon name="close" />
+              </button>
+            </span>
+          ))}
+          <button type="button" onClick={() => onNamespaces([])} className="text-muted hover:text-accent">
+            Clear
+          </button>
+        </div>
+      )}
+
+      {pollStatus !== null && pollStatus.kind === "stale" && (
+        <div data-testid="list-stale" role="status" className="flex items-center gap-1 text-xs text-warn">
+          <Icon name="warning" className="shrink-0" />
+          Stale — refresh failed. Last updated{" "}
+          {(pollStatus.lastOkMs ?? load.fetchedAtMs) === null
+            ? "never"
+            : new Date((pollStatus.lastOkMs ?? load.fetchedAtMs) as number).toLocaleTimeString()}
+        </div>
+      )}
 
       <FilterBar
         appliedText={appliedText}
