@@ -15,5 +15,7 @@ Rulings for planning:
 - Service Endpoints needs a read-only EndpointSlice list by `kubernetes.io/service-name` (Zone B); if the generic read path already covers it, the slice is Zone C only.
 - Frame and per-kind UI are Zone C slices; no new dependencies.
 
+Rebind (Opus, 2026-11-23): c7ce56c and 525c7e6 add design.md/tasks.md/spec delta only; feature.md, ui-ux.md and mockup.html are unchanged since d4708c2. Planner questions I1-I5 accepted as recommended (collapsed state in memory only; Logs focuses the existing tab and switches container; endpoints in plain string order; resourceFieldRef shown as Unresolved; 34-2 Zone A stays in this change with its own G2).
+
 VERDICT: APPROVED
-Reviewed-Commit: d4708c261e44ebd0109ffd3a451228325fcee6ce
+Reviewed-Commit: 525c7e6349077f23e27d65c748c5e81a0afed200
