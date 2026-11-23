@@ -1,6 +1,7 @@
 # UI quality — nguyên tắc chất lượng giao diện k8x
 
-Trạng thái: v0.1 (2026-11-13). Nguồn tham khảo: [pbakaus/impeccable](https://github.com/pbakaus/impeccable) (Apache-2.0), pin tại commit merge PR #1426 (skill/CLI 4.9.0, 2026-11-13). Đánh giá đầy đủ: [`../research/2026-11-13-impeccable.md`](../research/2026-11-13-impeccable.md) — chọn phương án (b): **diễn giải thành text của k8x, không dependency, không tooling**. Nội dung dưới đây là diễn giải theo ngữ cảnh k8x, không chép nguyên văn.
+Trạng thái: v0.2 (2026-11-23; v0.1 2026-11-13). Nguồn tham khảo: [pbakaus/impeccable](https://github.com/pbakaus/impeccable) (Apache-2.0), pin tại commit merge PR #1426 (skill/CLI 4.9.0, 2026-11-13). Đánh giá đầy đủ: [`../research/2026-11-13-impeccable.md`](../research/2026-11-13-impeccable.md) — chọn phương án (b): **diễn giải thành text của k8x, không dependency, không tooling**. Nội dung dưới đây là diễn giải theo ngữ cảnh k8x, không chép nguyên văn.
+v0.2 thêm §2.9 và một phần §2.7/§3 diễn giải từ skill `frontend-design` của Anthropic (Apache-2.0), và §7 cho rule học từ maintainer qua skill `/learn-taste` (`.claude/skills/learn-taste/`, chuyển thể từ emilkowalski/skills, MIT) — DECISIONS #53.
 Checklist cho agent: [`docs/agent/ui-quality-checklist.md`](../../agent/ui-quality-checklist.md). Nền: [`ui-shell.md`](ui-shell.md) (§7 states, §8 theme, §9 untrusted, §10 a11y).
 
 ## 1. Mục đích & phạm vi
@@ -45,13 +46,25 @@ k8x là IDE dày đặc, keyboard-first, dành cho người vận hành cluster 
 
 ### 2.7 Copy
 - Nút gọi tên hành động ("Delete pod", không "OK"). Lỗi theo mẫu **what broke + why + next step**, ánh xạ `IpcError.kind` (§7).
+- Một động từ cho một hành động trên toàn app ("Delete" ở mọi nơi, không lẫn Delete/Remove); câu chủ động; từ ngữ đơn giản, chỉ dùng thuật ngữ Kubernetes khi cần.
+- Không đặt nhãn lặp lại điều nội dung đã thể hiện (không "Name:" trên heading tên resource, không caption "Status" trên badge đã có chữ).
+- Đoạn văn xuôi (help text, empty state, thân dialog, chi tiết lỗi) giới hạn ~80 ký tự/dòng (`max-width` theo `ch`); ô bảng và log không áp dụng.
+- Đánh số (1., Bước 1) chỉ khi là chuỗi thao tác thật sự có thứ tự.
 
 ### 2.8 Khung audit
 5 chiều, mỗi chiều 0–4 (tổng /20): A11y, Performance, Theming, Responsive, Implementation integrity. Severity: **P0** chặn task · **P1** vi phạm WCAG AA/lỗi lớn · **P2** nhỏ · **P3** polish. Tách **deterministic finding** (lint, axe, test) khỏi **visual judgment**. Dùng cho `design-review.md` và review UI trước demo (DECISIONS #32).
 
+### 2.9 Quy trình thiết kế (từ `frontend-design`)
+1. **Token plan trước wireframe:** trong `ui-ux.md` nêu token có sẵn nào dùng cho vai trò nào (surface, text, accent, status, vai trò chữ). Token mới phải có lý do hoặc ghi vào open questions.
+2. **Wireframe ASCII** (đã bắt buộc trong template `ui-ux.md`).
+3. **Tự review bản nháp** đối chiếu `ui-shell.md` + component sẵn có: tìm chỗ lệch pattern, không tìm sự "khác biệt".
+4. **Sau khi build:** implementer so UI thật với wireframe + token plan, chụp cả hai theme (chỉ dữ liệu fixture, che theo `04-evidence.md`), ghi khác biệt vào PR. Chưa là điều kiện merge khi EVD còn hoãn (DECISIONS #32).
+
+Brief, `ui-shell.md` và DECISIONS luôn thắng gợi ý chung của skill.
+
 ## 3. Không áp dụng
 
-| Mục của impeccable | Lý do bỏ |
+| Mục (impeccable, trừ khi ghi nguồn khác) | Lý do bỏ |
 |---|---|
 | "Một authored motion moment", "commit to bold" | Dành cho trang Persuade/Experience; IDE cần kiềm chế |
 | Card radius 12–16px, chiến lược shadow, hero metric, eyebrow, numbered section | Khuyến khích whitespace lớn, không hợp density compact (DECISIONS #9) |
@@ -61,6 +74,9 @@ k8x là IDE dày đặc, keyboard-first, dành cho người vận hành cluster 
 | i18n Ả Rập/RTL | Ngoài phạm vi (k8x: EN + VI) |
 | Cấm monospace như "costume" | Mono hợp lệ cho tên resource/UID/YAML/log/số |
 | Tooling: `npx impeccable`, hooks, live mode, `generate`, catalog, PRODUCT.md/DESIGN.md | Vi phạm "no new dependency", có network/telemetry; `ui-shell.md` + DECISIONS là nguồn duy nhất |
+| `frontend-design`: "distinctive", tránh mặc định, aesthetic táo bạo | k8x ưu tiên nhất quán với design system có sẵn, không tìm sự khác biệt |
+| `frontend-design`: hero-first, layout bất đối xứng, motion dàn dựng khi load trang | Dành cho landing page; IDE dày đặc, motion chỉ báo state (§2.3) |
+| `frontend-design`: tuỳ chọn font/palette mới mỗi dự án | Token C1 + DECISIONS #9 đã cố định |
 
 (Rule "cấm emoji/unicode thay icon" của impeccable thì **áp dụng** — xem §4.)
 
@@ -94,3 +110,9 @@ Cũng thuộc `cs-ui-q1`: component SVG thay ✦/🔒 (§4) và type-scale token
 3. Pass keyboard-only, zoom 200%, Windows high contrast, axe.
 4. Báo cáo theo 5 chiều + P0–P3; tách deterministic vs visual.
 5. Không demo khi còn P0/P1.
+
+## 7. Rule học từ maintainer
+
+Rule rút ra từ các lần maintainer sửa/bác UI qua skill `/learn-taste`. Bản tiếng Anh (chuẩn cho agent): mục "Learned taste rules" trong [`docs/agent/ui-quality-checklist.md`](../../agent/ui-quality-checklist.md); cùng nhóm theo §2, cùng số `L<n>`. Chỉ ghi sau khi maintainer duyệt từng mục.
+
+_Chưa có rule._
