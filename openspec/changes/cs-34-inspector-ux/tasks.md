@@ -164,8 +164,8 @@ Allowed files: `ui/src/components/inspector/InspectorView.tsx`, `ui/src/componen
 Red acceptance tests (frozen): `ui/src/components/inspector/InspectorView.containerActions.test.tsx`, `ui/src/components/logs/LogsView.containerRequest.test.tsx`.
 
 Tasks:
-- [ ] 1. Card buttons per design.md §34-6; Shell disabled reason for init/not running.
-- [ ] 2. `containerRequest` on boot and on `seq` change; logs tab dedupe per pod unchanged.
+- [x] 1. Card buttons per design.md §34-6; Shell disabled reason for init/not running.
+- [x] 2. `containerRequest` on boot and on `seq` change; logs tab dedupe per pod unchanged.
 
 ## Verification (every slice)
 

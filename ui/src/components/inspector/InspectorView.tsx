@@ -266,6 +266,8 @@ export default function InspectorView({
   loadPodSpec = describePodSpec,
   copyName = copyText,
   onShell,
+  onContainerLogs,
+  onContainerShell,
   actions,
   loadPodConfigRefs = resourcePodConfigRefs,
   loadPodEnvironment,
@@ -552,6 +554,40 @@ export default function InspectorView({
                   <span>Restarts {c.restartCount}</span>
                 </div>
                 {c.lastState !== null && <div className="mt-1 text-muted">Last: {stateText(c.lastState)}</div>}
+
+                {(onContainerLogs !== undefined || (onContainerShell !== undefined && c.kind !== "ephemeral")) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {onContainerLogs !== undefined && (
+                      <button
+                        type="button"
+                        data-testid={`inspector-container-logs-${c.name}`}
+                        className="rounded border border-border px-2 py-0.5 hover:bg-panel"
+                        onClick={() => onContainerLogs(c.name)}
+                      >
+                        Logs
+                      </button>
+                    )}
+                    {onContainerShell !== undefined && c.kind !== "ephemeral" && (
+                      <>
+                        <button
+                          type="button"
+                          data-testid={`inspector-container-shell-${c.name}`}
+                          aria-disabled={c.kind === "init" || c.state.state !== "running" ? "true" : undefined}
+                          className="rounded border border-border px-2 py-0.5 hover:bg-panel aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                          onClick={() => {
+                            if (c.kind === "init" || c.state.state !== "running") return;
+                            onContainerShell(c.name);
+                          }}
+                        >
+                          Shell
+                        </button>
+                        {(c.kind === "init" || c.state.state !== "running") && (
+                          <span className="text-muted">Container is not running</span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
 
                 {/* Requests/limits — raw quantities, `—` when unset (never 0). */}
                 <div className="mt-2 grid grid-cols-[5.5rem_1fr_1fr] gap-x-3 gap-y-0.5">
