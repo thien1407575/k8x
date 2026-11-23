@@ -42,6 +42,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
   CLUSTER_SWITCH_LABELS,
   CLUSTER_SWITCH_VALUES,
+  INSPECTOR_WIDTH_MAX,
+  INSPECTOR_WIDTH_MIN,
   SETTING_LABELS,
   WINDOWS_SHELL_LABELS,
   WINDOWS_SHELL_VALUES,
@@ -53,7 +55,8 @@ import {
   type SettingsSnapshot,
   type ThemeSetting,
 } from "../../lib/settings/settings";
-import type { ClusterSwitchPolicy, WindowsShell } from "../../lib/bindings";
+import type { ClusterSwitchPolicy, InspectorPodLayout, WindowsShell } from "../../lib/bindings";
+import { sectionMemory } from "../../lib/inspect/sectionState";
 import { NAV_GROUP_IDS, NAV_GROUP_LABELS, type NavGroupId } from "../../lib/nav/tree";
 import { applyGroupColors, isHexColor, withGroupColor } from "../../lib/theme/groupColors";
 import Icon from "../icons/Icon";
@@ -79,6 +82,14 @@ export const WINDOWS_SHELL_HINT = "Applies to new terminals. cmd has no command 
 
 /** Focusable elements inside the dialog (the Tab trap cycles these). */
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
+/** CS-34-3: the four boolean Inspector rows after the width row (ui-ux §8 order). */
+const INSPECTOR_FLAG_ROWS = [
+  { key: "inspector.serviceEndpoints", field: "inspectorServiceEndpoints" },
+  { key: "inspector.sectionShortcuts", field: "inspectorSectionShortcuts" },
+  { key: "inspector.podRawJson", field: "inspectorPodRawJson" },
+  { key: "inspector.keepDeletedSnapshot", field: "inspectorKeepDeletedSnapshot" },
+] as const;
 
 /** Shared control look (ui-ux §5): tokens only, focus ring via accent. */
 const CONTROL_CLASS =
@@ -238,6 +249,22 @@ export default function SettingsPanel({
   const windowsShellHintId = useId();
   const hintId = useId();
   const readonlyId = useId();
+  const inspPodLayoutId = useId();
+  const inspRememberId = useId();
+  const inspWidthId = useId();
+  const inspFlagIdBase = useId();
+  /** CS-34-3: typed-but-uncommitted width text; `null` = show the saved value. */
+  const [widthDraft, setWidthDraft] = useState<string | null>(null);
+
+  /** Enter/blur: clamp to an integer in range and write ONE patch (never while typing). */
+  function commitWidth(): void {
+    if (widthDraft === null) return;
+    const parsed = Number(widthDraft);
+    setWidthDraft(null);
+    if (!writable || widthDraft.trim() === "" || !Number.isFinite(parsed)) return;
+    const next = Math.min(INSPECTOR_WIDTH_MAX, Math.max(INSPECTOR_WIDTH_MIN, Math.round(parsed)));
+    onChange({ inspectorWidth: next });
+  }
 
   // Initial focus: first enabled control; read-only ⇒ the Close button.
   useEffect(() => {
@@ -454,6 +481,117 @@ export default function SettingsPanel({
                   describedBy={controlDescribedBy}
                   onChange={onChange}
                   onReset={onReset}
+                />
+              ))}
+            </section>
+            {/* CS-34-3 (ui-ux §8): Inspector group — after Tab colors, BEFORE
+                "On cluster switch" (that select stays the last control). */}
+            <section data-testid="settings-group-inspector" className="flex flex-col gap-3">
+              <h3 className="text-sm font-semibold text-fg">Inspector</h3>
+              <SettingRow
+                settingKey="inspector.podLayout"
+                label={SETTING_LABELS["inspector.podLayout"]}
+                controlId={inspPodLayoutId}
+                modified={isModified("inspector.podLayout")}
+                disabled={!writable}
+                describedBy={controlDescribedBy}
+                onReset={() => onReset(["inspector.podLayout"])}
+                control={
+                  <select
+                    id={inspPodLayoutId}
+                    value={values.inspectorPodLayout}
+                    disabled={!writable}
+                    aria-describedby={controlDescribedBy}
+                    onChange={(event) => onChange({ inspectorPodLayout: event.target.value as InspectorPodLayout })}
+                    className={CONTROL_CLASS}
+                  >
+                    <option value="sections">Sections</option>
+                    <option value="tabs">Tabs</option>
+                  </select>
+                }
+              />
+              <SettingRow
+                settingKey="inspector.rememberCollapsed"
+                label={SETTING_LABELS["inspector.rememberCollapsed"]}
+                controlId={inspRememberId}
+                modified={isModified("inspector.rememberCollapsed")}
+                disabled={!writable}
+                describedBy={controlDescribedBy}
+                onReset={() => onReset(["inspector.rememberCollapsed"])}
+                control={
+                  <input
+                    id={inspRememberId}
+                    type="checkbox"
+                    checked={values.inspectorRememberCollapsed}
+                    disabled={!writable}
+                    aria-describedby={controlDescribedBy}
+                    onChange={(event) => onChange({ inspectorRememberCollapsed: event.target.checked })}
+                    className="h-4 w-4 shrink-0"
+                  />
+                }
+                extra={
+                  <button
+                    type="button"
+                    disabled={!writable}
+                    aria-describedby={controlDescribedBy}
+                    onClick={() => sectionMemory.clear()}
+                    className={RESET_CLASS}
+                  >
+                    Reset remembered sections
+                  </button>
+                }
+              />
+              <SettingRow
+                settingKey="inspector.width"
+                label={SETTING_LABELS["inspector.width"]}
+                controlId={inspWidthId}
+                modified={isModified("inspector.width")}
+                disabled={!writable}
+                describedBy={controlDescribedBy}
+                onReset={() => {
+                  setWidthDraft(null);
+                  onReset(["inspector.width"]);
+                }}
+                control={
+                  <input
+                    id={inspWidthId}
+                    type="number"
+                    min={INSPECTOR_WIDTH_MIN}
+                    max={INSPECTOR_WIDTH_MAX}
+                    step={16}
+                    value={widthDraft ?? String(values.inspectorWidth)}
+                    disabled={!writable}
+                    aria-describedby={controlDescribedBy}
+                    onChange={(event) => setWidthDraft(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") commitWidth();
+                    }}
+                    onBlur={commitWidth}
+                    className={`${CONTROL_CLASS} w-24`}
+                  />
+                }
+              />
+              {INSPECTOR_FLAG_ROWS.map(({ key, field }) => (
+                <SettingRow
+                  key={key}
+                  settingKey={key}
+                  label={SETTING_LABELS[key]}
+                  controlId={`${inspFlagIdBase}-${key}`}
+                  modified={isModified(key)}
+                  disabled={!writable}
+                  describedBy={controlDescribedBy}
+                  onReset={() => onReset([key])}
+                  control={
+                    <input
+                      id={`${inspFlagIdBase}-${key}`}
+                      type="checkbox"
+                      checked={values[field]}
+                      disabled={!writable}
+                      aria-describedby={controlDescribedBy}
+                      onChange={(event) => onChange({ [field]: event.target.checked })}
+                      className="h-4 w-4 shrink-0"
+                    />
+                  }
                 />
               ))}
             </section>

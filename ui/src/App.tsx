@@ -3043,8 +3043,21 @@ export default function App() {
     [dispatchShell],
   );
 
-  // CS-34-1b: right-zone panel width (in memory, not persisted until 34-3).
+  // CS-34-3: right-zone panel width. Live resizing stays in memory; the saved
+  // `inspector.width` is the initial value (and follows every snapshot change),
+  // and the handle's `onCommit` is the only writer (once per gesture).
+  const savedInspectorWidth = settings.values.inspectorWidth;
   const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_WIDTH_DEFAULT);
+  useEffect(() => {
+    setInspectorWidth(savedInspectorWidth);
+  }, [savedInspectorWidth]);
+  const commitInspectorWidth = useCallback(
+    (width: number) => {
+      setInspectorWidth(width);
+      onSettingsChange({ inspectorWidth: width });
+    },
+    [onSettingsChange],
+  );
 
   const onTabClose = useCallback(
     (id: string) => {
@@ -5100,6 +5113,10 @@ export default function App() {
             resolveOwner={resolveOwner}
             onShowResource={showOwnerResource}
             serviceForward={serviceForwardController}
+            rememberSections={settings.values.inspectorRememberCollapsed}
+            sectionShortcuts={settings.values.inspectorSectionShortcuts}
+            keepDeletedSnapshot={settings.values.inspectorKeepDeletedSnapshot}
+            serviceEndpoints={settings.values.inspectorServiceEndpoints}
             actions={objActions}
             topology={
               pinned !== null && !objClusterScope && objNs !== null && topoKindOfGvr(gvr) !== null
@@ -5177,6 +5194,12 @@ export default function App() {
           onContainerLogs={onContainerLogs}
           onContainerShell={onContainerShell}
           actions={inspectorActions}
+          layout={settings.values.inspectorPodLayout}
+          rememberSections={settings.values.inspectorRememberCollapsed}
+          sectionShortcuts={settings.values.inspectorSectionShortcuts}
+          keepDeletedSnapshot={settings.values.inspectorKeepDeletedSnapshot}
+          rawJson={settings.values.inspectorPodRawJson}
+          loadManifest={(cid, t) => viewManifest(cid, { ...t, namespace: t.namespace ?? null })}
           onClose={() => onTabClose(activity.id)}
           topology={
             pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
@@ -5629,7 +5652,7 @@ export default function App() {
         hidden={!shown}
       >
         {zone === "right" && active !== null && (
-          <InspectorResizeHandle width={inspectorWidth} onResize={setInspectorWidth} onCommit={setInspectorWidth} />
+          <InspectorResizeHandle width={inspectorWidth} onResize={setInspectorWidth} onCommit={commitInspectorWidth} />
         )}
         {zoneTabs.length > 0 && (
           <div className="flex items-stretch">
