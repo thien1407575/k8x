@@ -406,6 +406,15 @@ export const commands = {
 	 */
 	resourcePodConfigRefs: (clusterId: string, namespace: string, pod: string) => typedError<PodConfigRefs, IpcError>(__TAURI_INVOKE("resource_pod_config_refs", { clusterId, namespace, pod })),
 	/**
+	 *  Effective environment of one pod (values resolved, Secrets masked).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (RBAC `get` on the pod, not found, too large,
+	 *  timeout). A referenced object's 401/403/404 is a row variant, not an error.
+	 */
+	resourcePodEnvironment: (clusterId: string, namespace: string, pod: string) => typedError<PodEnvironment_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_environment", { clusterId, namespace, pod })),
+	/**
 	 *  Reveal one key of one Secret of this window's cluster.
 	 * 
 	 *  # Errors
@@ -986,6 +995,31 @@ export type ConfigMapData = {
 	truncated: boolean,
 };
 
+/**  A ConfigMap/Secret volume mounted into a container. */
+export type ConfigMount = ConfigMount_Serialize | ConfigMount_Deserialize;
+
+/**  A ConfigMap/Secret volume mounted into a container. */
+export type ConfigMount_Deserialize = {
+	container: string,
+	mountPath: string,
+	subPath?: string | null,
+	volume: string,
+	kind: ConfigKind,
+	object: string,
+	readOnly: boolean,
+};
+
+/**  A ConfigMap/Secret volume mounted into a container. */
+export type ConfigMount_Serialize = {
+	container: string,
+	mountPath: string,
+	subPath: string | null,
+	volume: string,
+	kind: ConfigKind,
+	object: string,
+	readOnly: boolean,
+};
+
 /**
  *  Connect progress reported to the caller (additive: new phases may be
  *  added later — consumers must ignore unknown values).
@@ -1036,6 +1070,14 @@ export type ContainerDescribe_Serialize = {
 	ports: PortInfo_Serialize[],
 	env: EnvVarInfo[],
 	envFrom: EnvFromInfo_Serialize[],
+};
+
+/**  One container's effective variables (kubelet precedence, one row per name). */
+export type ContainerEnv = {
+	container: string,
+	kind: EnvContainerKind,
+	vars: EnvVarRow[],
+	envFromIssues: EnvFromIssue[],
 };
 
 /**  One container of a pod (names only + restart count — no image, env, args). */
@@ -1460,6 +1502,12 @@ force: boolean } |
 /**  422: the edited document is invalid. No ticket. */
 { type: "invalid"; causes: InvalidCause_Serialize[] };
 
+/**
+ *  `init` (initContainers without restartPolicy Always), `sidecar`
+ *  (initContainers with restartPolicy Always), `main`.
+ */
+export type EnvContainerKind = "init" | "sidecar" | "main";
+
 /**  One `envFrom` entry — reference only. */
 export type EnvFromInfo = EnvFromInfo_Serialize | EnvFromInfo_Deserialize;
 
@@ -1476,6 +1524,18 @@ export type EnvFromInfo_Serialize = {
 	name: string,
 	prefix: string | null,
 };
+
+/**  An envFrom source whose object could not be read. */
+export type EnvFromIssue = {
+	kind: ConfigKind,
+	object: string,
+	prefix: string,
+	optional: boolean,
+	reason: EnvFromIssueReason,
+};
+
+/**  Why an envFrom source has no rows. */
+export type EnvFromIssueReason = "missing" | "forbidden";
 
 /**  `envFrom` source kind. Wire: `"secret" | "configMap"`. */
 export type EnvFromKind = "secret" | "configMap";
@@ -1513,11 +1573,24 @@ export type EnvSource =
 /**  `valueFrom` with no recognised source. */
 { source: "unknown" };
 
+/**  Resolved value. A Secret-backed row is ALWAYS `Masked`. */
+export type EnvValue = { type: "value"; value: string; truncated: boolean } | { type: "redacted" } | { type: "masked"; byteLen: number; binary: boolean } | { type: "missing" } | { type: "forbidden" } | { type: "unresolved" };
+
 /**  One env var of a container. */
 export type EnvVarInfo = {
 	name: string,
 	from: EnvSource,
 };
+
+/**  One effective variable. */
+export type EnvVarRow = {
+	name: string,
+	source: EnvVarSource,
+	value: EnvValue,
+};
+
+/**  Where a variable comes from. */
+export type EnvVarSource = { type: "literal" } | { type: "configMapKey"; object: string; key: string; optional: boolean } | { type: "secretKey"; object: string; key: string; optional: boolean } | { type: "field"; path: string } | { type: "resourceField"; resource: string; container: string } | { type: "envFrom"; kind: ConfigKind; object: string; key: string; prefix: string; optional: boolean };
 
 /**  How an exec ended (wire type — part of `PodExecEvent::Exit`). */
 export type ExecExit = ExecExit_Serialize | ExecExit_Deserialize;
@@ -2615,6 +2688,23 @@ export type PodDescribe_Serialize = {
 };
 
 export type PodDisposition = "evict" | "skipDaemonSet" | "skipMirror" | "skipTerminating" | "blockedUnmanaged" | "blockedEmptyDir";
+
+/**  Effective environment of one pod. */
+export type PodEnvironment = PodEnvironment_Serialize | PodEnvironment_Deserialize;
+
+/**  Effective environment of one pod. */
+export type PodEnvironment_Deserialize = {
+	containers: ContainerEnv[],
+	mounts: ConfigMount_Deserialize[],
+	truncated: boolean,
+};
+
+/**  Effective environment of one pod. */
+export type PodEnvironment_Serialize = {
+	containers: ContainerEnv[],
+	mounts: ConfigMount_Serialize[],
+	truncated: boolean,
+};
 
 /**  One event on the session Channel. */
 export type PodExecEvent = PodExecEvent_Serialize | PodExecEvent_Deserialize;

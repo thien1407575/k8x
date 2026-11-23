@@ -27,6 +27,7 @@ pub mod metrics;
 pub mod multidoc;
 pub mod mutation;
 pub mod object_view;
+pub mod pod_env;
 pub mod pod_exec;
 pub mod port_forward;
 pub mod schema;
@@ -121,6 +122,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             config_data::resource_configmap_data,
             config_data::resource_secret_keys,
             config_data::resource_pod_config_refs,
+            pod_env::resource_pod_environment,
             secret_reveal::secret_reveal,
             schema::resource_schema,
             mutation::resource_mutation_access,
