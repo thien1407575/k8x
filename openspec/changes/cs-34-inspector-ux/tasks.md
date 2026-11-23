@@ -50,6 +50,17 @@ Tasks:
 - [ ] 3. Deleted state (404 after a successful load), reveal hooks `maskAll()`.
 - [ ] 4. Panel width state (default 400, not persisted) + resize handle.
 
+## Red status - 34-1b
+
+Red acceptance tests (frozen; written at kickoff, run by Opus):
+- `ui/src/components/inspector/InspectorView.frame.test.tsx`
+- `ui/src/components/inspector/InspectorView.sections.test.tsx`
+- `ui/src/components/inspector/InspectorView.deleted.test.tsx`
+- `ui/src/components/inspector/InspectorPodConfig.embedded.test.tsx`
+- `ui/src/App.inspectorWidth.test.tsx`
+
+Type-only stubs (no behaviour): `onClose?` on `InspectorViewProps`, `embedded?` on `InspectorPodConfigProps`.
+
 ## 34-1c Object inspector on the frame (Zone C — Sonnet)
 
 Allowed files: `ui/src/components/inspector/ObjectInspector.tsx`, `ui/src/components/inspector/object/ObjectBody.tsx`, `ConfigMapSection.tsx`, `SecretSection.tsx`, `ObjectEvents.tsx`, `ui/src/lib/inspect/objectSections.ts`, new test files written at kickoff.

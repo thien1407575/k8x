@@ -150,6 +150,8 @@ type InspectorViewProps = {
     api?: TopologyApi;
     onOpenNode: (node: TopoNode) => void;
   };
+  /** CS-34-1b (additive): Close X + Esc. Declared for the red tests; wired by the 34-1b implementer. */
+  onClose?: () => void;
 };
 
 /** CS-08b-2: clipboard writer (resolves when written, rejects on failure). */
