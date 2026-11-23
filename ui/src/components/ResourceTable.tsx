@@ -71,11 +71,12 @@
  * ## Grid
  * `resource-scroll`: focusable (`tabIndex=0`), class `resource-grid`,
  * `role="grid"`, `aria-label="<resource>"`, `aria-activedescendant` = id of
- * the selected row (absent when none). `<table>`: header cells `<th>` = an
+ * the selected row (absent when none; CS-35: `rowDomId("resource-row",
+ * stableRowKey(row))`, never an index). `<table>`: header cells `<th>` = an
  * optional `Namespace` FIRST (`showNamespaceColumn(table)`), then
  * `visibleColumns(columns, wide)` names (each `title` = column
  * description). Rows (`data-testid="resource-row"`, `id` =
- * `resource-row-<index in displayed rows>`, `aria-selected` "true" only on
+ * `rowDomId("resource-row", stableRowKey(row))` (CS-35 35-1), `aria-selected` "true" only on
  * the selected row): namespace cell (when shown) then `cellText(cells[i])`
  * for each visible index. Displayed rows = `sortResourceRows(
  * filterResourceRows(table.rows, columns, visible, plan.terms, now()),
@@ -164,6 +165,7 @@ import { isNumericColumnType } from "../lib/table/numeric";
 import { compareUsage, type ResourceExtraColumns, type UsageSortDir } from "../lib/metrics/nodeUsage";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection } from "../lib/table/selection";
+import { rowDomId, stableRowKey } from "../lib/table/rowId";
 import FilterBar from "./FilterBar";
 import Icon from "./icons/Icon";
 import { ROW_HINT_MS } from "./PodsTable";
@@ -630,7 +632,8 @@ export default function ResourceTable({
       </div>
     );
   } else if (load.phase === "error" && errorView !== null) {
-    const action = errorView.action;
+    // CS-35 (35-1): a forbidden list has no Retry (P18) — retrying cannot grant access.
+    const action = errorView.kind === "forbidden" ? null : errorView.action;
     body = (
       <div data-testid="resource-error" role="alert" className="m-3 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs">
         <p className="flex items-center gap-1 font-medium text-err">
@@ -685,7 +688,7 @@ export default function ResourceTable({
         tabIndex={0}
         role="grid"
         aria-label={target.resource}
-        aria-activedescendant={selectedRow !== undefined ? `resource-row-${selectedIndex}` : undefined}
+        aria-activedescendant={selectedRow !== undefined ? rowDomId("resource-row", stableRowKey(selectedRow)) : undefined}
         onKeyDown={onGridKeyDown}
         className="resource-grid min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
         style={{ height: viewportHeight }}
@@ -752,7 +755,7 @@ export default function ResourceTable({
               return (
                 <tr
                   key={rowKey(row)}
-                  id={`resource-row-${v.index}`}
+                  id={rowDomId("resource-row", stableRowKey(row))}
                   data-testid="resource-row"
                   aria-rowindex={v.index + 2}
                   aria-selected={isSelected}
