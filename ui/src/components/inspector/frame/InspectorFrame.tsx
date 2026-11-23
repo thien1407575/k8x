@@ -36,6 +36,10 @@ export type InspectorFrameProps = {
   onClose?: () => void;
   /** Alt+1..9 (e.code Digit1..9) inside the panel; default false. */
   sectionShortcuts?: boolean;
+  /** CS-34-3: "tabs" = the jump bar is a tablist and the children are ONE tabpanel; default "sections". */
+  layout?: "sections" | "tabs";
+  /** CS-34-3: the selected tab (tabs layout); default = the first section. */
+  selectedId?: string | null;
   children: ReactNode;
 };
 
@@ -58,7 +62,9 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
   const [current, setCurrent] = useState<string | null>(null);
   const deleted = state.kind === "deleted";
   const showBody = state.kind === "ready" || deleted;
-  const currentId = current ?? sections[0]?.id ?? null;
+  const tabbed = props.layout === "tabs";
+  const currentId = (tabbed ? props.selectedId : undefined) ?? current ?? sections[0]?.id ?? null;
+  const tabs = tabbed ? { idPrefix: p, panelId: `${p}-tabpanel` } : undefined;
 
   const jump = (id: string) => {
     setCurrent(id);
@@ -161,7 +167,13 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
 
       {showBody && (
         <div data-testid={`${p}-jump`} className="sticky top-0 z-10">
-          <SectionJumpBar sections={sections} current={currentId} onJump={jump} />
+          <SectionJumpBar
+            sections={sections}
+            current={currentId}
+            onJump={jump}
+            shortcuts={props.sectionShortcuts === true}
+            tabs={tabs}
+          />
         </div>
       )}
 
@@ -193,7 +205,13 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
           inert={deleted ? true : undefined}
           className={`min-h-0 flex-1 overflow-y-auto${deleted ? " opacity-60" : ""}`}
         >
-          {props.children}
+          {tabs !== undefined && currentId !== null ? (
+            <div role="tabpanel" id={tabs.panelId} aria-labelledby={`${p}-tab-${currentId}`}>
+              {props.children}
+            </div>
+          ) : (
+            props.children
+          )}
         </div>
       )}
     </section>

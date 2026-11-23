@@ -82,6 +82,7 @@ import type { LoadPodConfigRefs, RevealSecret, ShowResource } from "../../lib/co
 import TopologyPanel from "../topology/TopologyPanel";
 import type { TopologyApi } from "../../lib/topology/useTopology";
 import type { ManifestView, ResourceRef, TopoNode } from "../../lib/bindings";
+import { podManifestRef, viewManifest } from "../../lib/manifest/manifest";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
 
@@ -185,6 +186,10 @@ type InspectorViewProps = {
   loadManifest?: (clusterId: string, target: ResourceRef) => Promise<ManifestView>;
 };
 
+/** CS-34-3: default Raw JSON loader (the YAML tab's `viewManifest`). */
+const defaultLoadManifest = (clusterId: string, target: ResourceRef): Promise<ManifestView> =>
+  viewManifest(clusterId, { ...target, namespace: target.namespace ?? null });
+
 /** CS-08b-2: clipboard writer (resolves when written, rejects on failure). */
 export type CopyName = (text: string) => Promise<void>;
 
@@ -259,6 +264,67 @@ function ErrorFrame({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
+/**
+ * CS-34-3: Pod Raw JSON body — loads the pod manifest (same loader as the YAML
+ * tab) when it mounts (= the section opens) and again on every Refresh
+ * (`reloadToken`); the previous text stays visible while reloading. A failure
+ * is an alert inside the section, never the pod error frame.
+ */
+function PodRawJson({
+  clusterId,
+  namespace,
+  pod,
+  loadManifest,
+  reloadToken,
+}: {
+  clusterId: string;
+  namespace: string;
+  pod: string | null;
+  loadManifest: (clusterId: string, target: ResourceRef) => Promise<ManifestView>;
+  reloadToken: number;
+}) {
+  const [state, setState] = useState<{ text: string } | { error: unknown } | null>(null);
+  const loadRef = useRef(loadManifest);
+  loadRef.current = loadManifest;
+
+  useEffect(() => {
+    if (pod === null) return;
+    let alive = true;
+    loadRef.current(clusterId, podManifestRef(namespace, pod)).then(
+      (v) => {
+        if (alive) setState({ text: v.text });
+      },
+      (err: unknown) => {
+        if (alive) setState({ error: err });
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [clusterId, namespace, pod, reloadToken]);
+
+  if (state === null) {
+    return (
+      <p role="status" className="text-muted">
+        Loading…
+      </p>
+    );
+  }
+  if ("error" in state) {
+    return (
+      <p role="alert" className="flex items-center gap-1 text-err">
+        <Icon name="warning" className="shrink-0" />
+        {displayText(errorText(state.error))}
+      </p>
+    );
+  }
+  return (
+    <pre data-testid="inspector-raw-json" className="mono whitespace-pre-wrap break-all text-xs text-fg">
+      {state.text}
+    </pre>
+  );
+}
+
 /** One `label value` pair of the summary strip. */
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -287,7 +353,14 @@ export default function InspectorView({
   onShowResource,
   topology,
   onClose,
+  layout = "sections",
+  rememberSections = true,
+  sectionShortcuts = false,
+  keepDeletedSnapshot = true,
+  rawJson = false,
+  loadManifest = defaultLoadManifest,
 }: InspectorViewProps) {
+  const tabbed = layout === "tabs";
   const rootRef = useRef<HTMLDivElement>(null);
   // CS-33: Topology panel toggle; the panel mounts only after the first open.
   const [topologyOpen, setTopologyOpen] = useState(false);
@@ -366,22 +439,35 @@ export default function InspectorView({
     { id: "spec", title: "Pod spec", defaultOpen: false },
     { id: "conditions", title: "Conditions", defaultOpen: conditionsOpen },
     { id: "metadata", title: "Metadata", defaultOpen: true },
+    ...(rawJson ? [{ id: "json", title: "Raw JSON", defaultOpen: false }] : []),
   ];
-  const sections = useSectionState("pod", defs, { remember: true });
+  const sections = useSectionState("pod", defs, { remember: rememberSections });
   const { setOpen } = sections;
+  // Tabs layout: the one rendered section is always shown; toggling is a no-op
+  // (nothing is written to the section memory either).
+  const isOpen = (id: string): boolean => tabbed || sections.isOpen(id);
+  const toggle = (id: string, open: boolean): void => {
+    if (!tabbed) setOpen(id, open);
+  };
   const control = (id: string): SectionControl => ({
-    open: sections.isOpen(id),
-    onToggle: (open) => setOpen(id, open),
+    open: isOpen(id),
+    onToggle: (open) => toggle(id, open),
   });
 
-  // Jump bar: open the section, then scroll to it and focus its heading.
+  // Jump bar: open the section, then scroll to it and focus its heading
+  // (tabs: select the tab instead).
   const [jump, setJump] = useState<{ id: string; n: number } | null>(null);
+  const [tab, setTab] = useState<string | null>(null);
   const onJump = useCallback(
     (id: string) => {
+      if (tabbed) {
+        setTab(id);
+        return;
+      }
       setOpen(id, true);
       setJump((j) => ({ id, n: (j?.n ?? 0) + 1 }));
     },
-    [setOpen],
+    [setOpen, tabbed],
   );
   useEffect(() => {
     if (jump === null) return;
@@ -410,7 +496,9 @@ export default function InspectorView({
         ? { kind: "deleted", lastSeen: new Date(fetchedAt ?? Date.now()) }
         : { kind: "ready" };
 
-  const jumpSections = showData
+  // keepDeletedSnapshot=false: a deleted pod shows no snapshot at all.
+  const dropSnapshot = deleted && !keepDeletedSnapshot;
+  const jumpSections = showData && !dropSnapshot
     ? [
         { id: "containers", title: "Containers" },
         { id: "events", title: "Events" },
@@ -420,8 +508,12 @@ export default function InspectorView({
         { id: "spec", title: "Pod spec" },
         ...(data.conditions.length > 0 ? [{ id: "conditions", title: "Conditions" }] : []),
         { id: "metadata", title: "Metadata" },
+        ...(rawJson ? [{ id: "json", title: "Raw JSON" }] : []),
       ]
     : [];
+  const selectedTab = jumpSections.some((s) => s.id === tab) ? tab : (jumpSections[0]?.id ?? null);
+  /** Tabs layout renders only the selected section (other bodies are unmounted). */
+  const show = (id: string): boolean => !tabbed || selectedTab === id;
 
   const chips = (
     <>
@@ -480,6 +572,12 @@ export default function InspectorView({
   let content: ReactNode;
   if (showError) {
     content = <ErrorFrame text={pod === null ? "Unsupported inspector target" : errorText(error)} onRetry={reload} />;
+  } else if (showData && dropSnapshot) {
+    content = (
+      <p data-testid="inspector-snapshot-dropped" className="px-3 py-3 text-muted">
+        Last snapshot not kept
+      </p>
+    );
   } else if (showData) {
     const mainContainers = data.containers.filter((c) => c.kind !== "init" && c.kind !== "ephemeral");
     const restarts = data.containers.reduce((n, c) => n + c.restartCount, 0);
@@ -527,12 +625,13 @@ export default function InspectorView({
             </span>
           </p>
         )}
+        {show("containers") && (
         <InspectorSection
           id="containers"
           title="Containers"
           count={data.containers.length}
-          open={sections.isOpen("containers")}
-          onToggle={(open) => setOpen("containers", open)}
+          open={isOpen("containers")}
+          onToggle={(open) => toggle("containers", open)}
         >
           {/* DTO order: main → init → ephemeral (B7). */}
           <div className="flex flex-col gap-2">
@@ -665,8 +764,10 @@ export default function InspectorView({
             ))}
           </div>
         </InspectorSection>
+        )}
 
         {/* Events (CS-08b-1) — mounts only once the describe snapshot is shown. */}
+        {show("events") && (
         <InspectorEvents
           clusterId={clusterId}
           namespace={namespace}
@@ -675,15 +776,17 @@ export default function InspectorView({
           reloadToken={loadTick}
           section={control("events")}
         />
+        )}
 
         {/* CS-24 24-2: "Config & env" (lazy: 0 calls before its own expand). The
             panel Refresh (loadTick) refetches and re-masks. Deleted: the body
             is dropped, which re-masks every revealed Secret value. */}
+        {show("environment") && (
         <InspectorSection
           id="environment"
           title="Environment"
-          open={sections.isOpen("environment")}
-          onToggle={(open) => setOpen("environment", open)}
+          open={isOpen("environment")}
+          onToggle={(open) => toggle("environment", open)}
         >
           {deleted ? (
             <p className="text-muted">Not available — the pod was deleted.</p>
@@ -710,8 +813,10 @@ export default function InspectorView({
             />
           )}
         </InspectorSection>
+        )}
 
         {/* Usage (CS-17 Step B) — closed by default; fetches on first open. */}
+        {show("usage") && (
         <InspectorUsage
           clusterId={clusterId}
           namespace={namespace}
@@ -720,13 +825,15 @@ export default function InspectorView({
           reloadToken={loadTick}
           section={control("usage")}
         />
+        )}
 
         {/* History (CS-32) — Prometheus history + CPU throttling; no request until a target is chosen. */}
+        {show("history") && (
         <InspectorSection
           id="history"
           title="History"
-          open={sections.isOpen("history")}
-          onToggle={(open) => setOpen("history", open)}
+          open={isOpen("history")}
+          onToggle={(open) => toggle("history", open)}
         >
           <InspectorHistory
             clusterId={clusterId}
@@ -739,8 +846,10 @@ export default function InspectorView({
             embedded
           />
         </InspectorSection>
+        )}
 
         {/* Pod spec (CS-08b-2) — closed by default; fetches on first open. */}
+        {show("spec") && (
         <InspectorPodSpec
           clusterId={clusterId}
           namespace={namespace}
@@ -749,14 +858,15 @@ export default function InspectorView({
           reloadToken={loadTick}
           section={control("spec")}
         />
+        )}
 
-        {data.conditions.length > 0 && (
+        {show("conditions") && data.conditions.length > 0 && (
           <InspectorSection
             id="conditions"
             title="Conditions"
             status={`${trueConditions}/${data.conditions.length} true`}
-            open={sections.isOpen("conditions")}
-            onToggle={(open) => setOpen("conditions", open)}
+            open={isOpen("conditions")}
+            onToggle={(open) => toggle("conditions", open)}
           >
             <div data-testid="inspector-conditions" className="flex flex-col gap-0.5">
               {data.conditions.map((cond, i) => (
@@ -769,11 +879,12 @@ export default function InspectorView({
           </InspectorSection>
         )}
 
+        {show("metadata") && (
         <InspectorSection
           id="metadata"
           title="Metadata"
-          open={sections.isOpen("metadata")}
-          onToggle={(open) => setOpen("metadata", open)}
+          open={isOpen("metadata")}
+          onToggle={(open) => toggle("metadata", open)}
         >
           <div className="flex flex-col gap-2">
             <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1">
@@ -828,6 +939,26 @@ export default function InspectorView({
             )}
           </div>
         </InspectorSection>
+        )}
+
+        {/* CS-34-3: Raw JSON (inspector.podRawJson) — closed, lazy; the manifest is
+            fetched only while the section is open. */}
+        {rawJson && show("json") && (
+          <InspectorSection
+            id="json"
+            title="Raw JSON"
+            open={isOpen("json")}
+            onToggle={(open) => toggle("json", open)}
+          >
+            <PodRawJson
+              clusterId={clusterId}
+              namespace={namespace}
+              pod={pod}
+              loadManifest={loadManifest}
+              reloadToken={loadTick}
+            />
+          </InspectorSection>
+        )}
 
         {topology !== undefined && topologyOpen && pod !== null && (
           <section data-testid="inspector-topology" className="flex min-h-64 flex-col border-b border-border">
@@ -877,6 +1008,9 @@ export default function InspectorView({
         onRefresh={reload}
         onCopyName={onCopyName}
         onClose={onClose}
+        sectionShortcuts={sectionShortcuts}
+        layout={layout}
+        selectedId={selectedTab}
       >
         {content}
       </InspectorFrame>

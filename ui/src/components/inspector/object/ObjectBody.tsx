@@ -95,6 +95,9 @@ export type ObjectBodyStatus = {
 export type ObjectBodyFrame = {
   sections: SectionState;
   onStatus: (s: ObjectBodyStatus) => void;
+  /** CS-34-3: false => a deleted object shows "Last snapshot not kept" instead of the
+   *  last snapshot (always false for Secrets). Default true. */
+  keepSnapshot?: boolean;
 };
 
 export type ObjectBodyProps = {
@@ -718,8 +721,9 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
   // Frame mode: Events live in their own collapsible section, rendered after
   // the body in every phase (closed = not mounted; reopening or the header
   // Refresh re-loads them).
+  const snapshotDropped = frame !== undefined && current.phase === "deleted" && frame.keepSnapshot === false;
   const eventsEl =
-    frame !== undefined ? (
+    frame !== undefined && !snapshotDropped ? (
       <InspectorSection
         id="events"
         title="Events"
@@ -730,8 +734,18 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
       </InspectorSection>
     ) : null;
 
+  // Frame mode (ui-ux §2 order): `body` (kind section / states) -> Events ->
+  // `bodyAfter` (Metadata, Raw JSON). Events keep ONE slot in every phase so a
+  // phase change never remounts (= reloads) them.
+  let bodyAfter: ReactNode = null;
   let body: ReactNode;
-  if (current.phase === "loading") {
+  if (snapshotDropped) {
+    body = (
+      <p data-testid="object-body-dropped" className="px-3 py-3 text-xs text-muted">
+        Last snapshot not kept
+      </p>
+    );
+  } else if (current.phase === "loading") {
     body = (
       <div data-testid="object-body-loading" aria-busy="true" className="flex flex-col gap-2 p-3">
         <span className="sr-only">Loading…</span>
@@ -980,9 +994,8 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
         </>
       );
     } else {
-      // Frame mode (R-1c-2): Metadata -> kind section (Ports / Data) -> Raw JSON,
-      // then Events (below, always mounted like the pre-frame body so the view
-      // and the events load together; the ui-ux order is deferred to 34-3).
+      // Frame mode (ui-ux §2 order): kind section (Ports / Data) -> Events ->
+      // Metadata -> Raw JSON.
       const { isOpen, setOpen } = frame.sections;
       const section = (id: string, title: string, children: ReactNode): ReactElement => (
         <InspectorSection id={id} title={title} open={isOpen(id)} onToggle={(o) => setOpen(id, o)}>
@@ -994,6 +1007,12 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
         configData !== undefined && (resource === "configmaps" || (resource === "secrets" && !deletedNow));
       body = (
         <>
+          {portsSlot && section("ports", "Ports", kindEl)}
+          {dataSlot && section("data", "Data", configEl)}
+        </>
+      );
+      bodyAfter = (
+        <>
           {section(
             "metadata",
             "Metadata",
@@ -1003,8 +1022,6 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
               {genericEl}
             </>,
           )}
-          {portsSlot && section("ports", "Ports", kindEl)}
-          {dataSlot && section("data", "Data", configEl)}
           {section(
             "json",
             "Raw JSON",
@@ -1021,7 +1038,12 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
     <div data-testid="object-body" className="flex flex-col">
       {body}
       {/* Events always load — a failing/too-large view never blocks them. */}
-      {frame === undefined ? <ObjectEvents clusterId={clusterId} target={target} loadEvents={loadEvents} /> : eventsEl}
+      {frame === undefined ? (
+        <ObjectEvents clusterId={clusterId} target={target} loadEvents={loadEvents} />
+      ) : (
+        eventsEl
+      )}
+      {bodyAfter}
     </div>
   );
 }

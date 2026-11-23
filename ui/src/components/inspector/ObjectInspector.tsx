@@ -176,6 +176,9 @@ export default function ObjectInspector({
   serviceForward,
   topology,
   onClose,
+  rememberSections = true,
+  sectionShortcuts = false,
+  keepDeletedSnapshot = true,
 }: ObjectInspectorProps) {
   const [tab, setTab] = useState<"overview" | "topology">("overview");
   // Lazy: the panel (and its single fetch) exists only once the tab was selected.
@@ -233,10 +236,10 @@ export default function ObjectInspector({
     ...(resource === "configmaps" || resource === "secrets" ? [{ id: "data", title: "Data", defaultOpen: true }] : []),
     { id: "metadata", title: "Metadata", defaultOpen: true },
     { id: "events", title: "Events", defaultOpen: true },
-    // R-1c-1: the frozen body tests expect the JSON right after load.
-    { id: "json", title: "Raw JSON", defaultOpen: true },
+    // R-1c-1 / R-3-1: Raw JSON is collapsed by default (ui-ux §2).
+    { id: "json", title: "Raw JSON", defaultOpen: false },
   ];
-  const sectionState = useSectionState(resource, defs, { remember: true });
+  const sectionState = useSectionState(resource, defs, { remember: rememberSections });
   const { setOpen } = sectionState;
   const [jumpReq, setJumpReq] = useState<{ id: string; n: number } | null>(null);
   const onJump = useCallback(
@@ -258,6 +261,9 @@ export default function ObjectInspector({
       ?.scrollIntoView?.({ block: "start", behavior: reduced ? "auto" : "smooth" });
     root.querySelector<HTMLElement>(`[data-testid="section-${jumpReq.id}-toggle"]`)?.focus();
   }, [jumpReq]);
+  // A deleted Secret is never kept (spec "Secret deleted while revealed"); other
+  // kinds follow `inspector.keepDeletedSnapshot`.
+  const keepSnapshot = keepDeletedSnapshot && resource !== "secrets";
   const doc = useMemo(() => docOf(bodyStatus.jsonText), [bodyStatus.jsonText]);
   // Copy name: always the route-validated name from the target, never cluster text.
   const [copyStatus, setCopyStatus] = useState<"Copied" | "Copy failed" | null>(null);
@@ -307,7 +313,7 @@ export default function ObjectInspector({
         configData={CONFIG_DATA_LOADERS}
         serviceForward={serviceForward}
         refreshToken={refreshTick}
-        frame={{ sections: sectionState, onStatus: setBodyStatus }}
+        frame={{ sections: sectionState, onStatus: setBodyStatus, keepSnapshot }}
       />
     );
   } else if (error !== null) {
@@ -440,19 +446,23 @@ export default function ObjectInspector({
     const loaded = bodyStatus.phase === "ok" || bodyStatus.phase === "deleted";
     const frameState: FrameState =
       deleted && bodyStatus.lastSeen !== null ? { kind: "deleted", lastSeen: bodyStatus.lastSeen } : { kind: "ready" };
-    const jumpSections: JumpSection[] = !loaded
-      ? []
-      : bodyStatus.jsonText === null
-        ? [{ id: "events", title: "Events" }]
-        : [
-            { id: "metadata", title: "Metadata" },
-            ...(resource === "services" ? [{ id: "ports", title: "Ports" }] : []),
-            ...((resource === "configmaps" || (resource === "secrets" && !deleted)) ? [{ id: "data", title: "Data" }] : []),
-            { id: "json", title: "Raw JSON" },
-            { id: "events", title: "Events" },
-          ];
+    // Not kept (setting off, or any Secret): no snapshot, so no section chips.
+    const dropped = deleted && !keepSnapshot;
+    // ui-ux §2 order: kind section (Ports / Data), Events, Metadata, Raw JSON.
+    const jumpSections: JumpSection[] =
+      !loaded || dropped
+        ? []
+        : bodyStatus.jsonText === null
+          ? [{ id: "events", title: "Events" }]
+          : [
+              ...(resource === "services" ? [{ id: "ports", title: "Ports" }] : []),
+              ...(resource === "configmaps" || resource === "secrets" ? [{ id: "data", title: "Data" }] : []),
+              { id: "events", title: "Events" },
+              { id: "metadata", title: "Metadata" },
+              { id: "json", title: "Raw JSON" },
+            ];
     const typeChip =
-      doc === null
+      doc === null || dropped
         ? null
         : resource === "services" && isRec(doc.spec) && typeof doc.spec.type === "string"
           ? doc.spec.type
@@ -500,13 +510,14 @@ export default function ObjectInspector({
           name={name}
           chips={chips}
           actions={toolbar}
-          summary={loaded && doc !== null ? summaryOf(resource, doc) : undefined}
+          summary={loaded && !dropped && doc !== null ? summaryOf(resource, doc) : undefined}
           sections={jumpSections}
           onJump={onJump}
           state={frameState}
           onRefresh={refresh}
           onCopyName={onCopyName}
           onClose={onClose}
+          sectionShortcuts={sectionShortcuts}
         >
           {tabsEl}
           {overviewPanelEl}
