@@ -7,7 +7,10 @@
 //!
 //! Do not change a signature without updating design.md §2.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use jsonc_parser::ast::Value as AstValue;
+use jsonc_parser::{CollectOptions, ParseOptions, parse_to_ast};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -207,14 +210,15 @@ pub fn require_writable(
 }
 
 /// Context name accepted as an override key: non-empty, at most
-/// [`SAFE_CLUSTER_MAX_NAME_LEN`] chars, no control characters.
+/// [`SAFE_CLUSTER_MAX_NAME_LEN`] chars, no control characters, no line
+/// separators and no bidi controls (they would spoof the name in the UI).
 ///
 /// # Errors
 /// [`ConfigError::Unsupported`] with a static message.
 pub fn validate_context_name(name: &str) -> Result<(), ConfigError> {
     if name.is_empty()
         || name.chars().count() > SAFE_CLUSTER_MAX_NAME_LEN
-        || name.chars().any(char::is_control)
+        || name.chars().any(|c| c.is_control() || is_spoofing_char(c))
     {
         return Err(ConfigError::Unsupported {
             message: "invalid context name (empty, too long or control characters)".to_owned(),
@@ -223,12 +227,50 @@ pub fn validate_context_name(name: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// Line/paragraph separators and bidi embedding, override and isolate marks.
+fn is_spoofing_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// True when a root `safeCluster.overrides` object in `text` names one
+/// context twice (decoded names, so an escaped name equals its plain form):
+/// serde keeps the last one, so the file is ambiguous. Unparsable text counts
+/// as a duplicate (fail closed). Runs only on text the settings loader
+/// already accepted (size and nesting checked first).
+fn overrides_have_duplicate(text: &str) -> bool {
+    let Ok(parsed) = parse_to_ast(text, &CollectOptions::default(), &ParseOptions::default()) else {
+        return true;
+    };
+    let Some(AstValue::Object(root)) = parsed.value else {
+        return false;
+    };
+    for prop in &root.properties {
+        if prop.name.as_str() != SAFE_CLUSTER_OVERRIDES_KEY {
+            continue;
+        }
+        if let AstValue::Object(obj) = &prop.value {
+            let mut seen = BTreeSet::new();
+            for entry in &obj.properties {
+                if !seen.insert(entry.name.as_str()) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// `safeCluster.*` from one parsed root object; `None` = invalid.
 /// `text` is the file the root was parsed from (duplicate-name check).
 fn config_from_root(text: &str, root: &Map<String, Value>) -> Option<SafeClusterConfig> {
     // serde_json keeps the last of two same-named keys while the splice edits
     // the first one: a duplicated safe key is invalid (fail closed).
-    if has_duplicate_root_name(text, &[SAFE_CLUSTER_AUTO_DETECT_KEY, SAFE_CLUSTER_OVERRIDES_KEY]) {
+    if has_duplicate_root_name(text, &[SAFE_CLUSTER_AUTO_DETECT_KEY, SAFE_CLUSTER_OVERRIDES_KEY])
+        || overrides_have_duplicate(text)
+    {
         return None;
     }
     let mut cfg = SafeClusterConfig::default();
@@ -291,6 +333,7 @@ pub fn load_safe_cluster(store: &SettingsStore) -> SafeClusterLoad {
 
 /// Set (`Some`) or remove (`None` = reset to auto) one override; atomic,
 /// comment-preserving; other keys untouched. Returns the new config.
+/// The caller must hold the app's settings write lock (read-modify-write).
 ///
 /// # Errors
 /// Invalid name, too many overrides, invalid existing config, store errors.
@@ -336,6 +379,7 @@ pub fn set_safe_cluster_override(
 }
 
 /// Write `safeCluster.autoDetect`; overrides untouched. Returns the new config.
+/// The caller must hold the app's settings write lock (read-modify-write).
 ///
 /// # Errors
 /// Invalid existing config, store errors.
@@ -474,4 +518,153 @@ pub fn build_list(load: &SafeClusterLoad, contexts: &[(String, Option<String>)])
 pub struct SafeClusterSetRequest {
     pub context_name: String,
     pub safe: Option<bool>,
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+    use crate::settings::{SETTINGS_FILE_NAME, SETTINGS_MAX_BYTES};
+
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        fn new() -> Self {
+            let n = NEXT.fetch_add(1, Ordering::SeqCst);
+            let p = std::env::temp_dir().join(format!("k8x-cs37u-{}-{n}", std::process::id()));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).expect("test-only: mkdir");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).expect("test-only: chmod");
+            }
+            Tmp(p)
+        }
+        fn store(&self, text: &str) -> SettingsStore {
+            fs::write(self.file(), text).expect("test-only: write");
+            SettingsStore::new(self.0.clone())
+        }
+        fn file(&self) -> PathBuf {
+            self.0.join(SETTINGS_FILE_NAME)
+        }
+        fn bytes(&self) -> Vec<u8> {
+            fs::read(self.file()).expect("test-only: read")
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn max() -> usize {
+        usize::try_from(SETTINGS_MAX_BYTES).expect("test-only: fits")
+    }
+
+    #[test]
+    fn setter_refuses_to_grow_file_past_the_size_limit() {
+        let t = Tmp::new();
+        let head = "{\n  \"settingsVersion\": 1,\n  // ";
+        let tail = "\n  \"safeCluster.autoDetect\": true\n}\n";
+        let pad = "x".repeat(max() - head.len() - tail.len() - 4);
+        let store = t.store(&format!("{head}{pad}{tail}"));
+        let before = t.bytes();
+        assert!(matches!(
+            load_safe_cluster(&store),
+            SafeClusterLoad::Loaded(ref c) if c.auto_detect
+        ));
+        let err = set_safe_cluster_override(&store, "prod-eu", Some(true));
+        assert!(matches!(err, Err(ConfigError::NotWritable { .. })), "{err:?}");
+        assert_eq!(t.bytes(), before, "file must be untouched");
+        assert!(matches!(load_safe_cluster(&store), SafeClusterLoad::Loaded(_)));
+    }
+
+    #[test]
+    fn duplicate_override_names_are_invalid() {
+        let t = Tmp::new();
+        for text in [
+            r#"{"settingsVersion":1,"safeCluster.overrides":{"a":true,"a":false}}"#,
+            // Escaped name: `a` decodes to `a`.
+            concat!(
+                r#"{"settingsVersion":1,"safeCluster.overrides":{"a":true,""#,
+                "\\",
+                r#"u0061":false}}"#
+            ),
+        ] {
+            let store = t.store(text);
+            assert_eq!(load_safe_cluster(&store), SafeClusterLoad::Invalid, "{text}");
+            assert!(set_safe_cluster_auto_detect(&store, false).is_err());
+        }
+    }
+
+    #[test]
+    fn duplicate_root_key_is_invalid() {
+        let t = Tmp::new();
+        let store =
+            t.store(r#"{"settingsVersion":1,"safeCluster.autoDetect":true,"safeCluster.autoDetect":false}"#);
+        assert_eq!(load_safe_cluster(&store), SafeClusterLoad::Invalid);
+    }
+
+    #[test]
+    fn newer_version_is_read_but_never_written() {
+        let t = Tmp::new();
+        let store = t.store(r#"{"settingsVersion":999,"safeCluster.autoDetect":false}"#);
+        let before = t.bytes();
+        assert!(matches!(
+            load_safe_cluster(&store),
+            SafeClusterLoad::Loaded(ref c) if !c.auto_detect
+        ));
+        let err = set_safe_cluster_override(&store, "prod-eu", Some(true));
+        assert!(matches!(err, Err(ConfigError::NewerVersion { .. })), "{err:?}");
+        assert_eq!(t.bytes(), before);
+    }
+
+    #[test]
+    fn bom_file_is_read_and_comments_survive_a_write() {
+        let t = Tmp::new();
+        let store = t.store("\u{FEFF}{\n  // keep me\n  \"settingsVersion\": 1 /* and me */\n}\n");
+        assert!(matches!(load_safe_cluster(&store), SafeClusterLoad::Loaded(_)));
+        set_safe_cluster_override(&store, "prod-eu", Some(true)).expect("write");
+        let text = String::from_utf8(t.bytes()).expect("utf8");
+        // The loader strips the BOM; every settings writer saves without it.
+        assert!(text.contains("// keep me") && text.contains("/* and me */"));
+        assert!(matches!(
+            load_safe_cluster(&store),
+            SafeClusterLoad::Loaded(ref c) if c.overrides.get("prod-eu") == Some(&true)
+        ));
+    }
+
+    #[test]
+    fn oversized_file_is_invalid() {
+        let t = Tmp::new();
+        let pad = " ".repeat(max());
+        let store = t.store(&format!("{{\"settingsVersion\":1{pad}}}"));
+        assert_eq!(load_safe_cluster(&store), SafeClusterLoad::Invalid);
+        assert!(set_safe_cluster_auto_detect(&store, false).is_err());
+    }
+
+    #[test]
+    fn spoofing_characters_are_rejected_in_names() {
+        for name in [
+            "a\u{2028}b",
+            "a\u{2029}b",
+            "\u{202E}dorp",
+            "x\u{2066}y\u{2069}",
+            "a\u{200F}",
+        ] {
+            assert!(validate_context_name(name).is_err(), "{name:?}");
+        }
+        assert!(validate_context_name("prod-eu.example.com").is_ok());
+        let t = Tmp::new();
+        let store = t.store(r#"{"settingsVersion":1,"safeCluster.overrides":{"a\u202Eb":true}}"#);
+        assert_eq!(load_safe_cluster(&store), SafeClusterLoad::Invalid);
+    }
 }
