@@ -105,6 +105,14 @@ Needs Opus ruling (conflicts between ui-ux and the frozen tests; superseded-asse
 - `object-inspector-name` has no frame equivalent (frame heading has no test id); the frozen test still expects it, the reds assert the frame `h2` text.
 - "Actions disabled when deleted" is only pinned for Refresh (the `actions` slot is caller-owned).
 
+Opus rulings 34-1c (provisional, headless 2026-11-24; same superseded-assertion rule as 34-1b: frozen tests win over ui-ux where they conflict, deviations are deferred, not dropped):
+- R-1c-1 Raw JSON: stays expanded after load (frozen `object-body-json` tests win). Collapsed-by-default moves to 34-3 (section memory).
+- R-1c-2 Section order: keep the frozen order Overview -> kind section (Ports/Data) -> JSON; place Events and Metadata where no frozen test breaks. The ui-ux order is deferred to 34-3.
+- R-1c-3 Delete stays in the visible "Object actions" toolbar. No overflow move in this slice (App.tsx is out of scope).
+- R-1c-4 Close: keep the frozen accessible name "Close inspector". Use an existing frame prop if there is one; do NOT edit `frame/*` (not in Allowed files). If both labels cannot pass without a frame edit -> stop BLOCKED.
+- R-1c-5 Keep an element with test id `object-inspector-name` (for example on the heading text) so the frozen test and the frame `h2` red both pass.
+- R-1c-6 Deleted state: Refresh MUST be disabled; disable caller-owned actions too when it needs no extra files.
+
 ## 34-2 Inspector settings keys (Zone A — Claude Opus writes; security-reviewer on Fable 5.2)
 
 Allowed files (H10 pattern, commit 6752521):
