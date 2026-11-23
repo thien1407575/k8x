@@ -133,8 +133,8 @@ Tasks:
 Allowed files: `ui/src/components/inspector/InspectorPodConfig.tsx` (or a new `ui/src/components/inspector/InspectorEnvironment.tsx`), `ui/src/components/inspector/InspectorView.tsx`, `ui/src/lib/api.ts` (`resourcePodEnvironment` wrapper), `ui/src/lib/mock/demoConfigData.ts` (demo payload, fake data), `ui/src/App.tsx` (prop wiring only), new test files written at kickoff.
 
 Tasks:
-- [ ] 1. Grouped per container (init/sidecar/main), source line per row, Missing/Forbidden/Unresolved chips, envFrom issue rows, "Mounted as files".
-- [ ] 2. Secret rows via `useSecretReveal` + `secretReveal` (target `secrets/<object>`, key = source key); re-mask rules unchanged.
+- [x] 1. Grouped per container (init/sidecar/main), source line per row, Missing/Forbidden/Unresolved chips, envFrom issue rows, "Mounted as files".
+- [x] 2. Secret rows via `useSecretReveal` + `secretReveal` (target `secrets/<object>`, key = source key); re-mask rules unchanged.
 
 ## 34-5a Service endpoints backend (Zone B — Sonnet; security-reviewer)
 
