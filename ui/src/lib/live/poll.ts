@@ -27,6 +27,40 @@ export type PollOptions = {
 
 export type PollHandle = { stop: () => void; refreshNow: () => void };
 
-export function startPoll(_o: PollOptions): PollHandle {
-  throw new Error("cs-35: not implemented");
+export function startPoll(o: PollOptions): PollHandle {
+  const intervalMs = o.intervalMs ?? POLL_INTERVAL_MS;
+  const now = o.now ?? Date.now;
+  let lastOkMs: number | null = o.startedOkMs ?? null;
+  let failures = 0;
+  let inFlight = false;
+  let stopped = false;
+
+  const run = () => {
+    if (stopped || inFlight) return;
+    inFlight = true;
+    o.fetch().then(
+      () => {
+        inFlight = false;
+        if (stopped) return;
+        lastOkMs = now();
+        failures = 0;
+        o.onStatus({ kind: "live", lastOkMs, failures });
+      },
+      () => {
+        inFlight = false;
+        if (stopped) return;
+        failures += 1;
+        o.onStatus({ kind: "stale", lastOkMs, failures });
+      },
+    );
+  };
+
+  const timer = setInterval(run, intervalMs);
+  return {
+    stop: () => {
+      stopped = true;
+      clearInterval(timer);
+    },
+    refreshNow: run,
+  };
 }
