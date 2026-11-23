@@ -34,7 +34,7 @@ DoD: `crates/k8x-config/tests/safe_cluster.rs` all green; existing `k8x-config` 
 
 Allowed files:
 - `crates/k8x-app/src/safe_cluster.rs` (new: index, `require_writable`, `record_connected`, 3 commands, teardown, audit sink call)
-- `crates/k8x-app/src/ipc_error.rs` (variant `SafeCluster { context_name: String, reason: SafeClusterReason }` + `From<SafeClusterRefusal>`)
+- `crates/k8x-app/src/ipc_error.rs` (variant `SafeCluster { context_name: String, reason: SafeClusterReason }` + `From<SafeClusterRefusal>`; the enum only has `rename_all = "camelCase"` (variants), so add `#[serde(rename = "contextName")]` on the field to get wire `contextName`)
 - `crates/k8x-app/src/state.rs` (`safe_cluster: std::sync::Mutex<SafeClusterIndex>`)
 - `crates/k8x-app/src/lib.rs` (module + command registration)
 - `crates/k8x-app/src/audit_sink.rs` (append `cluster-safe.jsonl`, same rotating sink)
