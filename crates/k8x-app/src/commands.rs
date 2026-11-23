@@ -216,6 +216,12 @@ pub async fn cluster_connect(
         crate::lifecycle::teardown_connection(&state, old).await;
     }
     drop(pending);
+    // CS-37 (D-4, OQ-A6): refresh the safe cluster index and remember the
+    // kubeconfig cluster name (read-only) so the sync guard never does I/O.
+    // Until this runs the guard refuses the context (`unavailable`).
+    let _ = crate::safe_cluster::refresh(&state).await;
+    let kube_cluster = crate::safe_cluster::kube_cluster_name(&result.id).await;
+    crate::safe_cluster::record_connected(&state, &result.id, kube_cluster);
     // CS-23-4e (OQ-9): the title is set from Rust only (the webview has no
     // window permission). `window_title` strips control/bidi/invisible chars
     // and caps the length. Best effort: a failure never fails the connect and
