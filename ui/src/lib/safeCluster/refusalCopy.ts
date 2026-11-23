@@ -8,12 +8,14 @@
 export type SafeRefusalReason = "flagged" | "configInvalid" | "unavailable";
 
 const MAX_NAME_CHARS = 120;
-// eslint-disable-next-line no-control-regex -- stripping control characters is the point.
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
+function isControl(ch: string): boolean {
+  const c = ch.codePointAt(0) ?? 0;
+  return c <= 0x1f || (c >= 0x7f && c <= 0x9f);
+}
 
 /** Cluster names are data: drop control characters and cap the length. */
 function cleanName(name: string): string {
-  const stripped = name.replace(CONTROL_CHARS, "");
+  const stripped = Array.from(name).filter((ch) => !isControl(ch)).join("");
   const chars = Array.from(stripped);
   return chars.length > MAX_NAME_CHARS ? `${chars.slice(0, MAX_NAME_CHARS).join("")}…` : stripped;
 }

@@ -63,8 +63,19 @@ Allowed files:
 - `ui/src/lib/api.ts` (adapter: `safeClusterList`, `safeClusterSet`, `safeClusterSetAutoDetect`)
 - `ui/src/components/statusbar/SafeClusterItem.tsx` (new), `ui/src/App.tsx` (render next to `PortForwardBadge`, open Settings › Clusters)
 - `ui/src/components/settings/ClustersSection.tsx` (new), `ui/src/components/settings/SettingsPanel.tsx`
-- `ui/src/components/shell/TabStrip.tsx`, `ui/src/components/shell/ContextPicker.tsx` (lock mark, tab menu "Mark as safe"/"Remove safe flag")
+- `ui/src/components/shell/TabStrip.tsx`, `ui/src/components/ContextPicker.tsx` (lock mark, tab menu "Mark as safe"/"Remove safe flag")
 - `ui/src/lib/commands/*` registration of `cluster.toggleSafe`, `settings.openClusters` (`agentAllowed: false`)
+- (Opus ruling 2026-11-24) `ui/src/components/logs/LogsView.tsx`, `ui/src/lib/discovery/view.ts` (type-narrowing only); `ui/src/lib/commands/registry.test.ts`, `registry.goto.test.ts` (pinned agent-forbidden literals only)
+
+Escalation ruling (Opus, 2026-11-24):
+- Allowed files extended with `ui/src/components/logs/LogsView.tsx` and `ui/src/lib/discovery/view.ts` (minimal type-narrowing for the new `IpcError` `safeCluster` variant, rendered via `refusalText`; no other behaviour change).
+- Registry pins: `cluster.toggleSafe` and `settings.openClusters` are `agentAllowed:false` (DECISIONS #34), so the pinned agent-forbidden lists in `registry.test.ts` / `registry.goto.test.ts` grow by exactly these two ids (nothing removed or loosened).
+- `cluster.toggleSafe` stays `mutating:false`: in the registry `mutating` means cluster writes (agent-refused, pinned set); the toggle only writes an app setting. Agent exclusion is already carried by `agentAllowed:false`.
+- Also: `writeGate.ts` unused-arg lint fixed with `void action`.
+
+Tasks:
+- [x] 3a.1 Pure modules, state store, api adapter, status bar item, ClustersSection, tab/ContextPicker marks, 2 commands.
+- [x] 3a.2 Escalation: IpcError narrowing + registry pins.
 
 Checks: `just ui-check` (vitest `src/lib/safeCluster`), `just guard`.
 

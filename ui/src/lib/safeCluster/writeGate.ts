@@ -27,6 +27,7 @@ export const SAFE_ANNOUNCE = "Safe cluster: read-only.";
 export type WriteGate = { disabled: false } | { disabled: true; reason: string };
 
 /** Gate for `action` on a cluster whose effective flag is `safe`. */
-export function writeGate(safe: boolean, _action: WriteAction): WriteGate {
+export function writeGate(safe: boolean, action: WriteAction): WriteGate {
+  void action; // every action is gated alike today; kept for per-action rules
   return safe ? { disabled: true, reason: SAFE_REASON } : { disabled: false };
 }
