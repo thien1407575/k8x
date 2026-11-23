@@ -102,6 +102,32 @@ pub enum WindowsShell {
     GitBash,
 }
 
+/// `inspector.width` lower bound (px, CS-34).
+pub const INSPECTOR_WIDTH_MIN: u16 = 320;
+/// `inspector.width` upper bound (px, CS-34).
+pub const INSPECTOR_WIDTH_MAX: u16 = 640;
+/// `inspector.width` default (px, CS-34).
+pub const INSPECTOR_WIDTH_DEFAULT: u16 = 400;
+
+/// `inspector.podLayout` — Pod inspector body layout (CS-34).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum InspectorPodLayout {
+    /// Collapsible sections (default).
+    Sections,
+    /// One tab per section.
+    Tabs,
+}
+
+/// A JSON integer in `INSPECTOR_WIDTH_MIN..=INSPECTOR_WIDTH_MAX`, else `None`
+/// (floats, strings, negatives and out-of-range numbers are invalid).
+fn inspector_width_of(v: &Value) -> Option<u16> {
+    let n = u16::try_from(v.as_u64()?).ok()?;
+    (INSPECTOR_WIDTH_MIN..=INSPECTOR_WIDTH_MAX)
+        .contains(&n)
+        .then_some(n)
+}
+
 /// A validated `#rrggbb` colour (CS-26 R-26-3). Wire/file form: a string
 /// matching `^#[0-9a-fA-F]{6}$`, always written lowercase. Copy-able so
 /// [`Settings`] stays `Copy`; the private bytes can only be built by
@@ -224,11 +250,25 @@ pub enum SettingKey {
     WorkbenchAuxBarPinned,
     #[serde(rename = "terminal.windowsShell")]
     TerminalWindowsShell,
+    #[serde(rename = "inspector.podLayout")]
+    InspectorPodLayout,
+    #[serde(rename = "inspector.rememberCollapsed")]
+    InspectorRememberCollapsed,
+    #[serde(rename = "inspector.width")]
+    InspectorWidth,
+    #[serde(rename = "inspector.serviceEndpoints")]
+    InspectorServiceEndpoints,
+    #[serde(rename = "inspector.sectionShortcuts")]
+    InspectorSectionShortcuts,
+    #[serde(rename = "inspector.podRawJson")]
+    InspectorPodRawJson,
+    #[serde(rename = "inspector.keepDeletedSnapshot")]
+    InspectorKeepDeletedSnapshot,
 }
 
 impl SettingKey {
     /// Canonical order (UI order, `modified` order, reset-all order).
-    pub const ALL: [SettingKey; 9] = [
+    pub const ALL: [SettingKey; 16] = [
         SettingKey::WorkbenchTheme,
         SettingKey::TableDensity,
         SettingKey::ConfirmTypedDelete,
@@ -238,6 +278,13 @@ impl SettingKey {
         SettingKey::WorkbenchPanelPinned,
         SettingKey::WorkbenchAuxBarPinned,
         SettingKey::TerminalWindowsShell,
+        SettingKey::InspectorPodLayout,
+        SettingKey::InspectorRememberCollapsed,
+        SettingKey::InspectorWidth,
+        SettingKey::InspectorServiceEndpoints,
+        SettingKey::InspectorSectionShortcuts,
+        SettingKey::InspectorPodRawJson,
+        SettingKey::InspectorKeepDeletedSnapshot,
     ];
 
     /// File key (`"workbench.theme"`, ...).
@@ -253,6 +300,13 @@ impl SettingKey {
             SettingKey::WorkbenchPanelPinned => "workbench.panel.pinned",
             SettingKey::WorkbenchAuxBarPinned => "workbench.auxBar.pinned",
             SettingKey::TerminalWindowsShell => "terminal.windowsShell",
+            SettingKey::InspectorPodLayout => "inspector.podLayout",
+            SettingKey::InspectorRememberCollapsed => "inspector.rememberCollapsed",
+            SettingKey::InspectorWidth => "inspector.width",
+            SettingKey::InspectorServiceEndpoints => "inspector.serviceEndpoints",
+            SettingKey::InspectorSectionShortcuts => "inspector.sectionShortcuts",
+            SettingKey::InspectorPodRawJson => "inspector.podRawJson",
+            SettingKey::InspectorKeepDeletedSnapshot => "inspector.keepDeletedSnapshot",
         }
     }
 
@@ -284,6 +338,20 @@ pub struct Settings {
     pub workbench_aux_bar_pinned: bool,
     /// CS-H10: Windows terminal shell (default: PowerShell).
     pub terminal_windows_shell: WindowsShell,
+    /// CS-34: Pod inspector layout (default: sections).
+    pub inspector_pod_layout: InspectorPodLayout,
+    /// CS-34: remember collapsed inspector sections (default: true).
+    pub inspector_remember_collapsed: bool,
+    /// CS-34: inspector width in px, 320..=640 (default: 400).
+    pub inspector_width: u16,
+    /// CS-34: Service inspector shows Endpoints (default: true).
+    pub inspector_service_endpoints: bool,
+    /// CS-34: Alt+1..9 jumps to inspector sections (default: false).
+    pub inspector_section_shortcuts: bool,
+    /// CS-34: Pod inspector Raw JSON section (default: false).
+    pub inspector_pod_raw_json: bool,
+    /// CS-34: keep the last snapshot of a deleted object (default: true).
+    pub inspector_keep_deleted_snapshot: bool,
 }
 
 impl Default for Settings {
@@ -298,6 +366,13 @@ impl Default for Settings {
             workbench_panel_pinned: true,
             workbench_aux_bar_pinned: true,
             terminal_windows_shell: WindowsShell::Powershell,
+            inspector_pod_layout: InspectorPodLayout::Sections,
+            inspector_remember_collapsed: true,
+            inspector_width: INSPECTOR_WIDTH_DEFAULT,
+            inspector_service_endpoints: true,
+            inspector_section_shortcuts: false,
+            inspector_pod_raw_json: false,
+            inspector_keep_deleted_snapshot: true,
         }
     }
 }
@@ -337,6 +412,29 @@ pub struct SettingsPatch {
     /// CS-H10: `terminal.windowsShell`.
     #[serde(default)]
     pub terminal_windows_shell: Option<WindowsShell>,
+    /// CS-34: `inspector.podLayout`.
+    #[serde(default)]
+    pub inspector_pod_layout: Option<InspectorPodLayout>,
+    /// CS-34: `inspector.rememberCollapsed`.
+    // Booleans below: JSON boolean only (see `patch_pin`).
+    #[serde(default)]
+    pub inspector_remember_collapsed: Option<bool>,
+    /// CS-34: `inspector.width`, integer 320..=640.
+    // Only a JSON integer in range is accepted (see `patch_width`).
+    #[serde(default)]
+    pub inspector_width: Option<u16>,
+    /// CS-34: `inspector.serviceEndpoints`.
+    #[serde(default)]
+    pub inspector_service_endpoints: Option<bool>,
+    /// CS-34: `inspector.sectionShortcuts`.
+    #[serde(default)]
+    pub inspector_section_shortcuts: Option<bool>,
+    /// CS-34: `inspector.podRawJson`.
+    #[serde(default)]
+    pub inspector_pod_raw_json: Option<bool>,
+    /// CS-34: `inspector.keepDeletedSnapshot`.
+    #[serde(default)]
+    pub inspector_keep_deleted_snapshot: Option<bool>,
 }
 
 /// Deserialization twin of [`SettingsPatch`] (same names, same rules) with
@@ -364,6 +462,20 @@ struct SettingsPatchWire {
     workbench_aux_bar_pinned: Option<bool>,
     #[serde(default)]
     terminal_windows_shell: Option<WindowsShell>,
+    #[serde(default)]
+    inspector_pod_layout: Option<InspectorPodLayout>,
+    #[serde(default, deserialize_with = "patch_pin")]
+    inspector_remember_collapsed: Option<bool>,
+    #[serde(default, deserialize_with = "patch_width")]
+    inspector_width: Option<u16>,
+    #[serde(default, deserialize_with = "patch_pin")]
+    inspector_service_endpoints: Option<bool>,
+    #[serde(default, deserialize_with = "patch_pin")]
+    inspector_section_shortcuts: Option<bool>,
+    #[serde(default, deserialize_with = "patch_pin")]
+    inspector_pod_raw_json: Option<bool>,
+    #[serde(default, deserialize_with = "patch_pin")]
+    inspector_keep_deleted_snapshot: Option<bool>,
 }
 
 impl<'de> Deserialize<'de> for SettingsPatch {
@@ -388,6 +500,13 @@ impl<'de> Deserialize<'de> for SettingsPatch {
             workbench_panel_pinned: w.workbench_panel_pinned,
             workbench_aux_bar_pinned: w.workbench_aux_bar_pinned,
             terminal_windows_shell: w.terminal_windows_shell,
+            inspector_pod_layout: w.inspector_pod_layout,
+            inspector_remember_collapsed: w.inspector_remember_collapsed,
+            inspector_width: w.inspector_width,
+            inspector_service_endpoints: w.inspector_service_endpoints,
+            inspector_section_shortcuts: w.inspector_section_shortcuts,
+            inspector_pod_raw_json: w.inspector_pod_raw_json,
+            inspector_keep_deleted_snapshot: w.inspector_keep_deleted_snapshot,
         })
     }
 }
@@ -404,6 +523,22 @@ where
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(b)) => Ok(Some(b)),
         Some(_) => Err(D::Error::custom("pinned settings must be true or false")),
+    }
+}
+
+/// `SettingsPatch::inspector_width`: `null`/absent = untouched, a JSON
+/// integer in 320..=640 = the new value, anything else (float, string,
+/// out of range) is rejected with static text that never echoes the value.
+fn patch_width<'de, D>(deserializer: D) -> Result<Option<u16>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error as _;
+    match Option::<Value>::deserialize(deserializer)? {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => inspector_width_of(&v)
+            .map(Some)
+            .ok_or_else(|| D::Error::custom("inspectorWidth must be an integer from 320 to 640")),
     }
 }
 
@@ -442,6 +577,13 @@ impl SettingsPatch {
                 SettingKey::WorkbenchPanelPinned => self.workbench_panel_pinned.is_some(),
                 SettingKey::WorkbenchAuxBarPinned => self.workbench_aux_bar_pinned.is_some(),
                 SettingKey::TerminalWindowsShell => self.terminal_windows_shell.is_some(),
+                SettingKey::InspectorPodLayout => self.inspector_pod_layout.is_some(),
+                SettingKey::InspectorRememberCollapsed => self.inspector_remember_collapsed.is_some(),
+                SettingKey::InspectorWidth => self.inspector_width.is_some(),
+                SettingKey::InspectorServiceEndpoints => self.inspector_service_endpoints.is_some(),
+                SettingKey::InspectorSectionShortcuts => self.inspector_section_shortcuts.is_some(),
+                SettingKey::InspectorPodRawJson => self.inspector_pod_raw_json.is_some(),
+                SettingKey::InspectorKeepDeletedSnapshot => self.inspector_keep_deleted_snapshot.is_some(),
             })
             .collect()
     }
@@ -482,6 +624,40 @@ impl SettingsPatch {
         if let Some(v) = self.terminal_windows_shell {
             out.push((SettingKey::TerminalWindowsShell, enc(serde_json::to_value(v))?));
         }
+        if let Some(v) = self.inspector_pod_layout {
+            out.push((SettingKey::InspectorPodLayout, enc(serde_json::to_value(v))?));
+        }
+        if let Some(b) = self.inspector_remember_collapsed {
+            out.push((SettingKey::InspectorRememberCollapsed, Value::Bool(b)));
+        }
+        if let Some(w) = self.inspector_width {
+            // Re-checked here: a `SettingsPatch` built in Rust skips `patch_width`.
+            if !(INSPECTOR_WIDTH_MIN..=INSPECTOR_WIDTH_MAX).contains(&w) {
+                return Err(ConfigError::Unsupported {
+                    message: "inspector width out of range".to_owned(),
+                });
+            }
+            out.push((SettingKey::InspectorWidth, Value::from(w)));
+        }
+        for (key, flag) in [
+            (
+                SettingKey::InspectorServiceEndpoints,
+                self.inspector_service_endpoints,
+            ),
+            (
+                SettingKey::InspectorSectionShortcuts,
+                self.inspector_section_shortcuts,
+            ),
+            (SettingKey::InspectorPodRawJson, self.inspector_pod_raw_json),
+            (
+                SettingKey::InspectorKeepDeletedSnapshot,
+                self.inspector_keep_deleted_snapshot,
+            ),
+        ] {
+            if let Some(b) = flag {
+                out.push((key, Value::Bool(b)));
+            }
+        }
         Ok(out)
     }
 
@@ -511,6 +687,27 @@ impl SettingsPatch {
             && self
                 .terminal_windows_shell
                 .is_none_or(|v| snap.values.terminal_windows_shell == v)
+            && self
+                .inspector_pod_layout
+                .is_none_or(|v| snap.values.inspector_pod_layout == v)
+            && self
+                .inspector_remember_collapsed
+                .is_none_or(|v| snap.values.inspector_remember_collapsed == v)
+            && self
+                .inspector_width
+                .is_none_or(|v| snap.values.inspector_width == v)
+            && self
+                .inspector_service_endpoints
+                .is_none_or(|v| snap.values.inspector_service_endpoints == v)
+            && self
+                .inspector_section_shortcuts
+                .is_none_or(|v| snap.values.inspector_section_shortcuts == v)
+            && self
+                .inspector_pod_raw_json
+                .is_none_or(|v| snap.values.inspector_pod_raw_json == v)
+            && self
+                .inspector_keep_deleted_snapshot
+                .is_none_or(|v| snap.values.inspector_keep_deleted_snapshot == v)
             && self.keys().iter().all(|k| snap.modified.contains(k))
     }
 }
@@ -616,7 +813,7 @@ fn parse_inner(text: &str) -> Parsed {
     // A known key named twice would be merged last-wins by serde while the
     // splice edits the first entry: treat the whole file as corrupt (defaults,
     // typed delete ON; the next write backs it up and starts fresh).
-    let known: [&str; 10] = [
+    let known: [&str; 17] = [
         SETTINGS_VERSION_KEY,
         SettingKey::WorkbenchTheme.as_str(),
         SettingKey::TableDensity.as_str(),
@@ -627,6 +824,13 @@ fn parse_inner(text: &str) -> Parsed {
         SettingKey::WorkbenchPanelPinned.as_str(),
         SettingKey::WorkbenchAuxBarPinned.as_str(),
         SettingKey::TerminalWindowsShell.as_str(),
+        SettingKey::InspectorPodLayout.as_str(),
+        SettingKey::InspectorRememberCollapsed.as_str(),
+        SettingKey::InspectorWidth.as_str(),
+        SettingKey::InspectorServiceEndpoints.as_str(),
+        SettingKey::InspectorSectionShortcuts.as_str(),
+        SettingKey::InspectorPodRawJson.as_str(),
+        SettingKey::InspectorKeepDeletedSnapshot.as_str(),
     ];
     if has_duplicate_root_name(text, &known) {
         return corrupt_parsed();
@@ -688,6 +892,32 @@ fn parse_inner(text: &str) -> Parsed {
             SettingKey::TerminalWindowsShell => serde_json::from_value(v.clone())
                 .map(|w| values.terminal_windows_shell = w)
                 .is_ok(),
+            SettingKey::InspectorPodLayout => serde_json::from_value(v.clone())
+                .map(|l| values.inspector_pod_layout = l)
+                .is_ok(),
+            SettingKey::InspectorRememberCollapsed => v
+                .as_bool()
+                .map(|b| values.inspector_remember_collapsed = b)
+                .is_some(),
+            // Integer in 320..=640 only; anything else -> default + warning.
+            SettingKey::InspectorWidth => inspector_width_of(v)
+                .map(|w| values.inspector_width = w)
+                .is_some(),
+            SettingKey::InspectorServiceEndpoints => v
+                .as_bool()
+                .map(|b| values.inspector_service_endpoints = b)
+                .is_some(),
+            SettingKey::InspectorSectionShortcuts => v
+                .as_bool()
+                .map(|b| values.inspector_section_shortcuts = b)
+                .is_some(),
+            SettingKey::InspectorPodRawJson => {
+                v.as_bool().map(|b| values.inspector_pod_raw_json = b).is_some()
+            }
+            SettingKey::InspectorKeepDeletedSnapshot => v
+                .as_bool()
+                .map(|b| values.inspector_keep_deleted_snapshot = b)
+                .is_some(),
         };
         if ok {
             modified.push(key);
@@ -1200,6 +1430,21 @@ fn states_preserved(before: &SettingsSnapshot, after: &SettingsSnapshot, keys: &
             SettingKey::WorkbenchPanelPinned => format!("{:?}", s.values.workbench_panel_pinned),
             SettingKey::WorkbenchAuxBarPinned => format!("{:?}", s.values.workbench_aux_bar_pinned),
             SettingKey::TerminalWindowsShell => format!("{:?}", s.values.terminal_windows_shell),
+            SettingKey::InspectorPodLayout => format!("{:?}", s.values.inspector_pod_layout),
+            SettingKey::InspectorRememberCollapsed => {
+                format!("{:?}", s.values.inspector_remember_collapsed)
+            }
+            SettingKey::InspectorWidth => format!("{:?}", s.values.inspector_width),
+            SettingKey::InspectorServiceEndpoints => {
+                format!("{:?}", s.values.inspector_service_endpoints)
+            }
+            SettingKey::InspectorSectionShortcuts => {
+                format!("{:?}", s.values.inspector_section_shortcuts)
+            }
+            SettingKey::InspectorPodRawJson => format!("{:?}", s.values.inspector_pod_raw_json),
+            SettingKey::InspectorKeepDeletedSnapshot => {
+                format!("{:?}", s.values.inspector_keep_deleted_snapshot)
+            }
         };
         (effective, s.modified.contains(&k))
     };
