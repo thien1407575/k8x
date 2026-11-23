@@ -206,6 +206,18 @@ Tasks:
 - [ ] 1. Rows: IP, Ready/Not ready, pod link (opens the Pod inspector), node; empty and forbidden copies (spec).
 - [ ] 2. Fetch only when open and the setting is on (default on until 34-3 wires it).
 
+## Red status - 34-5b
+
+Red acceptance test (frozen; written at kickoff, run by Opus — not run headless by the planner):
+- `ui/src/components/inspector/ObjectInspector.endpoints.test.tsx` — renders `ObjectInspector` (Service, plus ConfigMap/Secret/Deployment as negatives) with `loadObject` + `loadEvents` and mocks `lib/api` `resourceServiceEndpoints(clusterId, namespace, service)` like the 34-1c reds mock the config loaders (the wrapper is not imported by the test, so it fails on assertions, not on a missing export).
+
+Pinned (design.md leaves it open): section id `endpoints`, title "Endpoints", between Ports and Events (jump bar and DOM), default open, fetched only while open (first open, header Refresh while open); rows `service-endpoint-row` with `service-endpoint-status` ("Ready" | "Not ready"), address, node, pod as a button "Open Pod <name>" calling `onShowResource({ gvr: "v1/pods", namespace, select })` (plain text when the prop is absent), "—" for a null pod/node, rows kept in the order received; `service-endpoints-loading` / `-empty` (exact copy from the spec) / `-forbidden` ("No permission", never the empty copy) / error alert inside the section + `service-endpoints-retry`; cluster strings as text; `serviceEndpoints={false}` (stub from 34-3) removes the section and sends no request. No new type stub was needed.
+
+Notes for Opus:
+- The implementer adds the `resourceServiceEndpoints` wrapper in `ui/src/lib/api.ts` (mock mode: demo payload from `ui/src/lib/mock/demoNetwork.ts`). Frozen Service tests that render `ObjectInspector` without mocking this wrapper (default on) will reach it, so the mock-mode wrapper must resolve (or fail inside the Endpoints section only) without breaking them.
+- Placement assumes the 34-3 order (ports, endpoints, events, metadata, json); 34-5b lands after 34-3 in the UI lane, so the "sits between Ports and Events" test is red until then even if the section exists.
+- Not pinned: the summary-strip "Endpoints 2/3 ready" fact, the `truncated` note, node links.
+
 ## 34-6 Per-container Logs/Shell (Zone C — cheap model, Sonnet fallback)
 
 Allowed files: `ui/src/components/inspector/InspectorView.tsx`, `ui/src/components/logs/LogsView.tsx`, `ui/src/App.tsx` (`openLogs(pod, container?)`, container request state, `onContainerShell` → `openExecTab`).
