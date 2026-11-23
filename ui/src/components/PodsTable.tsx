@@ -25,6 +25,8 @@ import type { PodLabels } from "../lib/bindings";
 import type { SortableColumn, SortSpec } from "../lib/filter/sort";
 import type { UsageSortable } from "../lib/metrics/nodeUsage";
 import { usageCell, type UsageKind } from "../lib/metrics/usage";
+import { formatAgeShort } from "../lib/table/age";
+import { toneOfStatus } from "../lib/table/statusTone";
 import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
 import {
   COLUMN_WIDTH_STEP,
@@ -69,31 +71,13 @@ const TONE_CLASS: Record<StatusTone, string> = {
  * Completed, Unknown, unrecognised) → muted.
  */
 export function statusTone(status: string): StatusTone {
-  switch (status) {
-    case "Running":
-      return "ok";
-    case "Pending":
-      return "warn";
-    case "ContainerCreating":
-      return "info";
-    case "CrashLoopBackOff":
-    case "BackOff":
-    case "Evicted":
-    case "Failed":
-      return "err";
-    default:
-      return "muted";
-  }
+  // CS-35 (35-2): the shared mapping (lib/table/statusTone); neutral → muted here.
+  const tone = toneOfStatus(status);
+  return tone === "neutral" ? "muted" : tone;
 }
 
-/** kubectl-style age: 42s · 14m · 4h · 3d (`null` → "—", ui-ux §4 S6). */
-export function formatAge(ageSecs: number | null | undefined): string {
-  if (ageSecs == null) return "—";
-  if (ageSecs < 60) return `${ageSecs}s`;
-  if (ageSecs < 3_600) return `${Math.floor(ageSecs / 60)}m`;
-  if (ageSecs < 86_400) return `${Math.floor(ageSecs / 3_600)}h`;
-  return `${Math.floor(ageSecs / 86_400)}d`;
-}
+/** CS-35 (35-2): one age format for every list (lib/table/age); `null` → "—". */
+export const formatAge = formatAgeShort;
 
 /** Row height (px) per density (design.md §PodsTable: compact 30 / comfortable 38). */
 function rowHeight(density: "compact" | "comfortable"): number {

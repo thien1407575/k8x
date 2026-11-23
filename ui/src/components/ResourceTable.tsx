@@ -166,6 +166,8 @@ import { compareUsage, type ResourceExtraColumns, type UsageSortDir } from "../l
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection } from "../lib/table/selection";
 import { rowDomId, stableRowKey } from "../lib/table/rowId";
+import { ariaSortOf, nextSort, sortTableRows, type HeaderSort, type SortType } from "../lib/table/sortCycle";
+import { toneOfReady, toneOfStatus, type Tone } from "../lib/table/statusTone";
 import FilterBar from "./FilterBar";
 import Icon from "./icons/Icon";
 import { ROW_HINT_MS } from "./PodsTable";
@@ -239,6 +241,47 @@ export type TableSelect = { namespace: string | null; name: string; token: numbe
 
 /** Row height (px) — PodsTable's compact density. */
 const ROW_SIZE = 30;
+
+/** CS-35 (35-2): tone → text colour class + icon. Never colour alone (P1). */
+const TONE_VIEW: Record<Tone, { cls: string; icon: "check" | "warning" | "error" | "info" | "status-dot" }> = {
+  ok: { cls: "text-ok", icon: "check" },
+  warn: { cls: "text-warn", icon: "warning" },
+  err: { cls: "text-err", icon: "error" },
+  info: { cls: "text-info", icon: "info" },
+  neutral: { cls: "text-muted", icon: "status-dot" },
+};
+
+/** Column kinds that get the shared tone cell / age format / header sort type. */
+function columnKind(name: string): "status" | "ready" | "age" | "plain" {
+  const n = name.toLowerCase();
+  if (n === "status" || n === "phase") return "status";
+  if (n === "ready") return "ready";
+  if (n === "age") return "age";
+  return "plain";
+}
+
+/** Status / Ready cells: icon + raw text + colour. Other cells: plain text. */
+function renderCell(columnName: string, value: string | null): ReactNode {
+  const text = cellText(value);
+  const kind = columnKind(columnName);
+  if (kind !== "status" && kind !== "ready") return text;
+  const tone = kind === "status" ? toneOfStatus(value) : toneOfReady(value);
+  const view = TONE_VIEW[tone];
+  return (
+    <span data-tone={tone} className={`inline-flex items-center gap-1.5 ${view.cls}`}>
+      <Icon name={view.icon} className="shrink-0" />
+      <span>{text}</span>
+    </span>
+  );
+}
+
+function sortTypeOf(name: string, type: string): SortType {
+  const kind = columnKind(name);
+  if (kind === "status") return "status";
+  if (kind === "age") return "age";
+  if (kind === "ready" || isNumericColumnType(type)) return "number";
+  return "text";
+}
 
 /** Placeholder plan for an invalid target (never requested). */
 const FALLBACK_PLAN: OkPlan = {
@@ -414,22 +457,31 @@ export default function ResourceTable({
   const [extraSort, setExtraSort] = useState<{ id: string; dir: UsageSortDir } | null>(
     () => extraColumns?.initialSort ?? null,
   );
+  // CS-35 (35-2): header sort of the server columns (3 states, aria-sort). One
+  // active sort at a time: a click on either kind of header clears the other.
+  const [headerSort, setHeaderSort] = useState<HeaderSort | null>(null);
+  const onHeaderSortClick = (col: number, type: SortType): void => {
+    setExtraSort(null);
+    setHeaderSort((cur) => nextSort(cur, col, type, "threeState"));
+  };
   const onExtraSortClick = (id: string): void => {
+    setHeaderSort(null);
     setExtraSort((cur) => {
       if (cur === null || cur.id !== id) return { id, dir: "asc" };
       return cur.dir === "asc" ? { id, dir: "desc" } : null;
     });
   };
   const displayed = useMemo(() => {
-    if (extraColumns === undefined || extraSort === null) return serverRows;
+    const base = headerSort === null ? serverRows : sortTableRows(serverRows, headerSort);
+    if (extraColumns === undefined || extraSort === null) return base;
     const header = extraColumns.headers.find((h) => h.id === extraSort.id && h.sortable);
-    if (header === undefined) return serverRows;
+    if (header === undefined) return base;
     // Numeric on the RAW sortValue (never the cell text); `null` last in both
     // directions; Array#sort is stable ⇒ ties keep the server order.
-    const decorated = serverRows.map((row) => ({ row, value: extraColumns.sortValue(row, header.id) }));
+    const decorated = base.map((row) => ({ row, value: extraColumns.sortValue(row, header.id) }));
     decorated.sort((a, b) => compareUsage(a.value, b.value, extraSort.dir));
     return decorated.map((d) => d.row);
-  }, [serverRows, extraColumns, extraSort]);
+  }, [serverRows, extraColumns, extraSort, headerSort]);
 
   // CS-21-2a (R4): the columns actually rendered right now — `visible` indices
   // resolved against the table, in header order, WITHOUT the optional
@@ -697,8 +749,15 @@ export default function ResourceTable({
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
               {showNs && (
-                <th scope="col" className="px-2 py-1.5 font-medium">
-                  Namespace
+                <th scope="col" className="px-2 py-1.5 font-medium" aria-sort={ariaSortOf(headerSort, -1)}>
+                  <button
+                    type="button"
+                    data-testid="resource-colsort-namespace"
+                    onClick={() => onHeaderSortClick(-1, "text")}
+                    className="hover:text-accent"
+                  >
+                    Namespace
+                  </button>
                 </th>
               )}
               {visible.map((i) => (
@@ -707,8 +766,16 @@ export default function ResourceTable({
                   scope="col"
                   className={`px-2 py-1.5 font-medium${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
                   title={table.columns[i].description}
+                  aria-sort={ariaSortOf(headerSort, i)}
                 >
-                  {table.columns[i].name}
+                  <button
+                    type="button"
+                    data-testid={`resource-colsort-${i}`}
+                    onClick={() => onHeaderSortClick(i, sortTypeOf(table.columns[i].name, table.columns[i].type))}
+                    className="hover:text-accent"
+                  >
+                    {table.columns[i].name}
+                  </button>
                 </th>
               ))}
               {/* CS-29a (29-4): extra headers stay LAST, after the server
@@ -769,7 +836,7 @@ export default function ResourceTable({
                       key={i}
                       className={`mono px-2 py-1${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
                     >
-                      {cellText(row.cells[i] ?? null)}
+                      {renderCell(table.columns[i].name, row.cells[i] ?? null)}
                     </td>
                   ))}
                   {/* CS-29a (29-4): one extra cell per header — text only. */}
