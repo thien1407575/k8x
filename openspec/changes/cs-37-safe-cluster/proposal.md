@@ -1,7 +1,7 @@
 # CS-37 — Safe cluster flag (read-only guard per cluster)
 
 > Maintainer request (2026-11-23, verbatim): "thêm giúp tao 1 tính năng gắn cờ safe cluster, giúp user chặn các hành động ngoài read trên 1 cluster quan trọng"
-> Base: `ai/cc/p1-integration` (`6c35982`). Status: PROPOSAL, auto-detect decided 2026-11-23 (DECISIONS #54); waiting for answers to Q1-Q4. Then: research (Freelens/Lens/k9s read-only patterns), feature.md + ui-ux.md + mockup, maintainer approval, task-planner slices.
+> Base: `ai/cc/p1-integration` (`6c35982`). Status: PROPOSAL, auto-detect decided 2026-11-23 (DECISIONS #54); Q1-Q4 answered 2026-11-23. Next: feature.md + ui-ux.md + mockup, maintainer approval, task-planner slices. Then: research (Freelens/Lens/k9s read-only patterns), feature.md + ui-ux.md + mockup, maintainer approval, task-planner slices.
 
 ## Why
 
@@ -31,15 +31,15 @@ This is a guard against mistakes, not a security boundary: the user's RBAC crede
 
 1. **Mark / unmark** a cluster as safe from the context picker, the cluster tab menu and Settings › Clusters.
 2. **Visible state:** bottom-bar lock item (Decided 3) plus a lock on the cluster tab; write buttons stay visible but disabled with the reason "Safe cluster: read-only. Turn off in …" (discoverable, not hidden).
-3. **Backend guard:** every write command returns a typed `IpcError` (`safeCluster`) with zero requests sent; dry-run prepare is also refused (no ticket).
-4. **Read stays full:** list, watch, describe, logs, events, YAML view, metrics, Secret reveal (CS-24 rules, Q1).
+3. **Backend guard:** every write command (including pod exec/shell and terminal creation for that cluster) returns a typed `IpcError` (`safeCluster`) with zero requests sent; dry-run prepare is also refused (no ticket).
+4. **Read stays full:** list, watch, describe, logs, events, YAML view, metrics, port-forward, Secret reveal (CS-24 rules).
 
-## Open questions (one line each, recommendation first)
+## Answers (2026-11-23, maintainer: "chặn thêm 1.a không chặn 1.b, 2.b tắt terminal, 3.b chỉ click là được, 4.a")
 
-- **Q1 What else is blocked:** (a, recommended) block shell/exec (it can change state inside pods); allow port-forward and Secret reveal (read, already audited); (b) also block port-forward.
-- **Q2 In-app terminal (`kubectl` there is outside k8x's control):** (a, recommended) terminal still opens, with a persistent banner "kubectl here is NOT restricted by safe cluster"; (b) terminal disabled on safe clusters.
-- **Q3 Turning the flag off in Settings:** (a, recommended) type the cluster name to confirm, audited; (b) a plain toggle. Turning on is always one click.
-- **Q4 Name match:** (a, recommended) token match as in Decided 1; (b) plain substring (`prod`/`prd` anywhere, more false positives such as `product`).
+- **Q1:** shell/exec into pods IS blocked; port-forward and Secret reveal stay allowed.
+- **Q2:** the in-app terminal is disabled on safe clusters (no new terminal for that cluster; the entry shows the reason and a link to Settings › Clusters). Open question for design: an already-open terminal when the flag turns on is closed with a notice (recommended).
+- **Q3:** turning the flag off (and on) is a plain toggle in Settings, no typed confirmation; still audited.
+- **Q4:** token match as in Decided 1.
 
 ## Slices (draft, after answers)
 
@@ -47,6 +47,6 @@ This is a guard against mistakes, not a security boundary: the user's RBAC crede
 |---|---|---|
 | 37-1 | A (Opus, Fable review) | `k8x-config` key + guard function + audit events; inventory test that every write command calls the guard |
 | 37-2 | B | wire the guard into every write command listed above; typed `safeCluster` error; set/clear commands (`agentAllowed:false`); `just gen-types` |
-| 37-3 | C | badge/chip, disabled actions with reason, mark/unmark UI with typed-name off (Q3), terminal banner (Q2), Settings › Clusters |
+| 37-3 | C | badge/chip, disabled actions with reason, mark/unmark UI with plain toggle (Q3), terminal entry disabled with reason (Q2), Settings › Clusters |
 
 Depends on: CS-12, CS-22, CS-23 (F1 window binding), CS-28. Coordinate with CS-35 (bulk bar disabled on safe clusters) and CS-36 (imported clusters are auto-checked by name like any other).
