@@ -23,6 +23,20 @@ Rules: only touch files listed for your slice; do not edit acceptance tests (red
 - Zone A: `crates/k8x-config/tests/cs35_table_settings.rs` (new), `settings.rs` (extended), `crates/k8x-core/tests/wire_settings.rs` (+4 fields).
 - Zone C: `ui/src/lib/table/{statusTone,age,sortCycle,rowId,listState,multiSelect}.test.ts` and `ui/src/lib/mutation/bulk.test.ts`, each against a throwing stub next to it.
 
+## Red status - planner pass 2
+
+Vitest was NOT run by the planner; Opus must run each file and confirm it fails for the stated reason before implementation.
+
+| Slice | New test file | Stub (throws "cs-35: not implemented") | Fails on |
+|---|---|---|---|
+| 35-4 | `ui/src/components/ResourceTable.namespaces.test.tsx` | none (existing components) | `-n a,b` today issues ONE all-namespaces request; no per-namespace fan-out, no chips in ResourceTable |
+| 35-5a | `ui/src/lib/live/poll.test.ts` | `ui/src/lib/live/poll.ts` (`startPoll`) | stub throws |
+| 35-5a | `ui/src/components/ResourceTable.stale.test.tsx` | none | no 10 s poll, no `list-stale` banner (`role=status`, text "Stale" + "Last updated") |
+| 35-6 | `ui/src/lib/mutation/rowAccess.test.ts` | `ui/src/lib/mutation/rowAccess.ts` (`createRowAccess`) | stub throws |
+| 35-6 | `ui/src/components/list/RowMenu.test.tsx` | `ui/src/components/list/RowMenu.tsx` | stub throws |
+
+Interface choices frozen by these tests (implementers must not change them without a spec-owner ruling): `startPoll({fetch,onStatus,intervalMs?,now?,startedOkMs?})`; `createRowAccess(fetchers?)` returning `{get(clusterId,verb,target), clear()}` keyed by cluster, verb, GVR, namespace (not name); `RowMenu` props `{clusterId,target,access,onAction,onClose}` with testids `row-menu-<action>` / `row-menu-reason-<action>`; stale banner testid `list-stale`; namespaces list via filter scope `-n a,b` plus `list-namespaces` chips.
+
 ## Superseded (implementer updates, comment "Superseded by CS-35")
 
 - Tests asserting `formatAge` output or `resource-row-<i>` ids in `PodsTable*.test.tsx` and `ResourceTable*.test.tsx` (35-1, 35-2).
