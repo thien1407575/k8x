@@ -47,6 +47,7 @@ pub async fn pod_exec_open(
     // CS-23 F1: resolve the claim against this window's binding BEFORE any
     // connection/session lookup; the session owner records the resolved id.
     let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    crate::safe_cluster::require_writable(&state, &cluster_id)?;
 
     // Cluster must already be connected (never auto-connect, never
     // current-context). Clone the Arc and release the lock before any await.

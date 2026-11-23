@@ -42,6 +42,8 @@ use crate::state::AppState;
 /// `terminal_close` stays idempotent; they no longer count against the cap.
 struct SessionOwner {
     window_label: String,
+    /// Resolved cluster id the shell is pinned to (CS-37: close-by-context).
+    context: String,
     live: bool,
 }
 
@@ -94,6 +96,9 @@ pub async fn terminal_open(
     // this window's binding BEFORE anything reaches the kubeconfig overlay.
     // The resolved binding (never the raw claim) pins the shell's context.
     let context = crate::window::resolve_cluster(&state, &window, &request.context_name)?;
+    crate::safe_cluster::require_writable(&state, &context)?;
+    // CS-37: remembered so a later flag-on can close this shell by context.
+    let owner_context = context.clone();
 
     let runtime = get_or_init_runtime(&state).await?;
 
@@ -183,6 +188,7 @@ pub async fn terminal_open(
                 session_id.clone(),
                 SessionOwner {
                     window_label: window_label.clone(),
+                    context: owner_context,
                     live: true,
                 },
             );
@@ -354,6 +360,35 @@ pub async fn stop_window_terminals(app: &tauri::AppHandle, label: &str) {
     let manager = Arc::clone(&runtime.manager);
     // close waits for the shell to exit (≤ CLOSE_EXIT_TIMEOUT each) — keep it
     // off the async runtime; the overlays are removed only after exit (MUST 5).
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        for id in ids {
+            let _ = manager.close(&id);
+        }
+    })
+    .await;
+}
+
+/// CS-37 D-6: close every terminal pinned to `context` (any window) when the
+/// cluster becomes safe. Idempotent; never logs names above `debug`.
+pub async fn stop_cluster_terminals(state: &AppState, context: &str) {
+    let Some(runtime) = state.terminals.lock().await.clone() else {
+        return;
+    };
+    let ids: Vec<String> = {
+        let mut sessions = lock(&runtime.sessions);
+        let ids = sessions
+            .iter()
+            .filter(|(_, owner)| owner.context == context)
+            .map(|(id, _)| id.clone())
+            .collect();
+        sessions.retain(|_, owner| owner.context != context);
+        ids
+    };
+    if ids.is_empty() {
+        return;
+    }
+    tracing::debug!(sessions = ids.len(), "stopping safe-cluster terminals");
+    let manager = Arc::clone(&runtime.manager);
     let _ = tauri::async_runtime::spawn_blocking(move || {
         for id in ids {
             let _ = manager.close(&id);
