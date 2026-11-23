@@ -65,6 +65,13 @@ const hex = (digits: string): string => `#${digits}`;
 
 // CS-26-0b: the three panel-pin booleans (default true). Kept as a loose const so the file type-checks before and after `just gen-types`.
 const PINS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true };
+// CS-35-7a integrity-ack: the 4 table.* defaults (Superseded by CS-35: settings key count 9 -> 13).
+const TABLE = {
+  tableSortCycle: "threeState",
+  tableConfirmTypeThreshold: 10,
+  tableHiddenRowsOnFilter: "unselect",
+  tableRowMenuHover: "hover",
+} as const;
 const PIN_KEYS = ["workbench.sideBar.pinned", "workbench.panel.pinned", "workbench.auxBar.pinned"];
 // IA-26-0b-a (maintainer-approved): the pre-CS-26 five-key value set, built explicitly (DEFAULT_SETTINGS itself carries the pins).
 const fiveKeyValues = (): Record<string, unknown> => {
@@ -95,6 +102,7 @@ describe("constants + pure helpers", () => {
       workbenchGroupColors: {},
       ...PINS,
       terminalWindowsShell: "powershell",
+      ...TABLE,
     });
     expect([...SETTING_KEYS]).toEqual([
       "workbench.theme",
@@ -106,6 +114,10 @@ describe("constants + pure helpers", () => {
       "workbench.panel.pinned",
       "workbench.auxBar.pinned",
       "terminal.windowsShell",
+      "table.sortCycle",
+      "table.confirmTypeThreshold",
+      "table.hiddenRowsOnFilter",
+      "table.rowMenuHover",
     ]);
     expect(SETTING_LABELS["window.onClusterSwitch"]).toBe("On cluster switch");
     expect(SETTING_LABELS["confirm.typedDelete"]).toBe('Require typing "delete" to confirm deletes');
@@ -177,7 +189,7 @@ describe("mock mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     const stop = await onSettingsChanged((s, k) => seen.push([s, k]));
     const after = await setSettings({ tableDensity: "comfortable", confirmTypedDelete: false });
-    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS });
+    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS, ...TABLE });
     expect(after.modified).toEqual(["table.density", "confirm.typedDelete"]);
     expect(seen).toEqual([[after, ["table.density", "confirm.typedDelete"]]]);
     await expect(getSettings()).resolves.toEqual(after);
@@ -245,7 +257,7 @@ describe("tauri mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     await onSettingsChanged((s, k) => seen.push([s, k]));
     const real = snap({
-      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS },
+      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS, ...TABLE },
       modified: ["confirm.typedDelete"],
     });
     fake.listeners[0]({ payload: { keys: ["confirm.typedDelete"], snapshot: real } });
@@ -365,7 +377,7 @@ describe("CS-26b panel pins", () => {
     expect(a.values).toMatchObject(PINS);
     (a.values as unknown as Record<string, unknown>).workbenchPanelPinned = false;
     expect(defaultSnapshot().values).toMatchObject(PINS);
-    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(9);
+    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(13); // Superseded by CS-35 (9 -> 13)
   });
 
   it("labels each pin key for the Settings UI", () => {

@@ -3447,7 +3447,7 @@ export type ServicePortForwardRequest = {
 };
 
 /**  The closed set of L1 setting keys (file key = serde name). */
-export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors" | "workbench.sideBar.pinned" | "workbench.panel.pinned" | "workbench.auxBar.pinned" | "terminal.windowsShell";
+export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors" | "workbench.sideBar.pinned" | "workbench.panel.pinned" | "workbench.auxBar.pinned" | "terminal.windowsShell" | "table.sortCycle" | "table.confirmTypeThreshold" | "table.hiddenRowsOnFilter" | "table.rowMenuHover";
 
 /**  Effective L1 settings (defaults merged with the user file). */
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -3477,6 +3477,14 @@ export type SettingsPatch_Deserialize = {
 	workbenchAuxBarPinned?: boolean | null,
 	/**  CS-H10: `terminal.windowsShell`. */
 	terminalWindowsShell?: WindowsShell | null,
+	/**  CS-35: `table.sortCycle`. */
+	tableSortCycle?: TableSortCycle | null,
+	/**  CS-35: `table.confirmTypeThreshold`, integer 0 or 5..=50. */
+	tableConfirmTypeThreshold?: number | null,
+	/**  CS-35: `table.hiddenRowsOnFilter`. */
+	tableHiddenRowsOnFilter?: TableHiddenRows | null,
+	/**  CS-35: `table.rowMenuHover`. */
+	tableRowMenuHover?: TableRowMenu | null,
 };
 
 /**
@@ -3498,6 +3506,14 @@ export type SettingsPatch_Serialize = {
 	workbenchAuxBarPinned: boolean | null,
 	/**  CS-H10: `terminal.windowsShell`. */
 	terminalWindowsShell: WindowsShell | null,
+	/**  CS-35: `table.sortCycle`. */
+	tableSortCycle: TableSortCycle | null,
+	/**  CS-35: `table.confirmTypeThreshold`, integer 0 or 5..=50. */
+	tableConfirmTypeThreshold: number | null,
+	/**  CS-35: `table.hiddenRowsOnFilter`. */
+	tableHiddenRowsOnFilter: TableHiddenRows | null,
+	/**  CS-35: `table.rowMenuHover`. */
+	tableRowMenuHover: TableRowMenu | null,
 };
 
 /**  What the UI shows: effective values + which keys come from the file. */
@@ -3568,6 +3584,17 @@ export type Settings_Deserialize = {
 	workbenchAuxBarPinned: boolean,
 	/**  CS-H10: Windows terminal shell (default: PowerShell). */
 	terminalWindowsShell: WindowsShell,
+	/**  CS-35: column sort cycle (default: three-state). */
+	tableSortCycle: TableSortCycle,
+	/**
+	 *  CS-35: bulk delete above this count needs the typed count; 0 = off,
+	 *  else 5..=50 (default: 10).
+	 */
+	tableConfirmTypeThreshold: number,
+	/**  CS-35: selected rows hidden by a filter (default: unselect). */
+	tableHiddenRowsOnFilter: TableHiddenRows,
+	/**  CS-35: row action menu button visibility (default: hover). */
+	tableRowMenuHover: TableRowMenu,
 };
 
 /**  Effective L1 settings (defaults merged with the user file). */
@@ -3591,6 +3618,17 @@ export type Settings_Serialize = {
 	workbenchAuxBarPinned: boolean,
 	/**  CS-H10: Windows terminal shell (default: PowerShell). */
 	terminalWindowsShell: WindowsShell,
+	/**  CS-35: column sort cycle (default: three-state). */
+	tableSortCycle: TableSortCycle,
+	/**
+	 *  CS-35: bulk delete above this count needs the typed count; 0 = off,
+	 *  else 5..=50 (default: 10).
+	 */
+	tableConfirmTypeThreshold: number,
+	/**  CS-35: selected rows hidden by a filter (default: unselect). */
+	tableHiddenRowsOnFilter: TableHiddenRows,
+	/**  CS-35: row action menu button visibility (default: hover). */
+	tableRowMenuHover: TableRowMenu,
 };
 
 /**  One server-side printer column (wire, camelCase). */
@@ -3604,6 +3642,13 @@ export type TableColumn = {
 	priority: number,
 	description: string,
 };
+
+/**  `table.hiddenRowsOnFilter` — selected rows hidden by a filter (CS-35). */
+export type TableHiddenRows = 
+/**  Hidden rows leave the selection (default). */
+"unselect" | 
+/**  Hidden rows stay selected. */
+"keep";
 
 /**  `resource_list_table` argument (wire, camelCase; untrusted). */
 export type TableListRequest = TableListRequest_Serialize | TableListRequest_Deserialize;
@@ -3647,6 +3692,13 @@ export type TableListRequest_Serialize = {
 /**  One row (wire, camelCase). Identity + display cells only. */
 export type TableRow = TableRow_Serialize | TableRow_Deserialize;
 
+/**  `table.rowMenuHover` — when the row action menu button shows (CS-35). */
+export type TableRowMenu = 
+/**  Only on row hover or focus (default). */
+"hover" | 
+/**  On every row. */
+"always";
+
 /**  One row (wire, camelCase). Identity + display cells only. */
 export type TableRow_Deserialize = {
 	uid?: string | null,
@@ -3670,6 +3722,13 @@ export type TableRow_Serialize = {
 	/**  One display string per column (`null` = no value). */
 	cells: (string | null)[],
 };
+
+/**  `table.sortCycle` — what repeated clicks on a column header do (CS-35). */
+export type TableSortCycle = 
+/**  Ascending, descending, unsorted (default). */
+"threeState" | 
+/**  Ascending, descending. */
+"twoState";
 
 /**  One event on the session Channel. `seq` starts at 1, +1 per event. */
 export type TerminalEvent = TerminalEvent_Serialize | TerminalEvent_Deserialize;
