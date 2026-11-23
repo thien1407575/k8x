@@ -82,9 +82,11 @@ Allowed files: `ui/src/components/inspector/ObjectInspector.tsx`, `ui/src/compon
 Must stay green unchanged: every existing `ObjectInspector*.test.tsx`, `object/*.test.tsx`, `objectSections.test.ts`.
 
 Tasks:
-- [ ] 1. Frame header/summary/jump bar/sections for Service, ConfigMap, Secret and other kinds.
-- [ ] 2. Service Ports as columns (name | port/proto | target | action), CS-25 forward behaviour and test ids unchanged.
-- [ ] 3. Deleted state; Secret rows removed and re-masked; collapsing Secret Data re-masks.
+- [x] 1. Frame header/summary/jump bar/sections for Service, ConfigMap, Secret and other kinds.
+- [x] 2. Service Ports as columns (name | port/proto | target | action), CS-25 forward behaviour and test ids unchanged.
+- [x] 3. Deleted state; Secret rows removed and re-masked; collapsing Secret Data re-masks.
+
+Evidence: `evidence/EVD-cs-34-inspector-ux-7.txt`. Open: `just ui-check` tsc fails on ONE frozen red (`ObjectInspector.servicePorts.test.tsx:126`, TS7006 on `(r) =>`); eslint + all 3354 vitest tests pass. Needs Opus: add `(r: HTMLElement)` to that test.
 
 ## Red status - 34-1c
 
