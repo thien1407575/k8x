@@ -1286,6 +1286,13 @@ impl SettingsStore {
         {
             return Err(unsafe_layout());
         }
+        // Never write a file the loader would reject as oversized: that would
+        // turn every later load Invalid and a later `apply` would drop keys.
+        if u64::try_from(text.len()).unwrap_or(u64::MAX) > SETTINGS_MAX_BYTES {
+            return Err(ConfigError::NotWritable {
+                message: "settings file would exceed the size limit".to_owned(),
+            });
+        }
         self.write_atomic(&text, false)?;
         Ok(after_root)
     }
