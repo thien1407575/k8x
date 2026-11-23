@@ -1,0 +1,18 @@
+EVD-cs-34-inspector-ux-2 (slice 34-1b, Pod inspector on the frame) — test output only
+Screenshot deferred until the first demo (DECISIONS #32).
+
+Command: just ui-check   (date 2026-11-23, lane UI, no cargo; tsc + eslint passed before vitest)
+Result summary (real output):
+  Test Files  2 failed | 339 passed (341)
+  Tests       8 failed | 3276 passed (3284)
+
+All 8 failures are red tests of slice 34-6 (not this slice, frozen, untouched):
+  src/components/inspector/InspectorView.containerActions.test.tsx  (5 tests)
+  src/components/logs/LogsView.containerRequest.test.tsx            (3 tests)
+
+34-1b red files, none listed under FAIL, i.e. green:
+  InspectorView.frame / sections / deleted, InspectorPodConfig.embedded, App.inspectorWidth
+
+Command: BASE_REF=aad7cb9 just guard
+  zone-guard: changed=0 zoneA=0 zoneB=0
+  test-integrity: OK

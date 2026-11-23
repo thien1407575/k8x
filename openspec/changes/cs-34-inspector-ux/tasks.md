@@ -59,10 +59,10 @@ Superseded assertions (approved design wins; Opus ruling):
   - Not changed: `App.clusterDelete.test.tsx` (namespace inspector is ObjectInspector, outside 34-1b) and `AppWiring.test.tsx` (toolbar surface).
 
 Tasks:
-- [ ] 1. Header rows, summary strip, jump bar, overflow menu (Topology, Delete keep their test ids), Close + Esc.
-- [ ] 2. Section collapse defaults (design.md, spec "Default open sections"); Conditions auto-open when any False.
-- [ ] 3. Deleted state (404 after a successful load), reveal hooks `maskAll()`.
-- [ ] 4. Panel width state (default 400, not persisted) + resize handle.
+- [x] 1. Header rows, summary strip, jump bar, overflow menu (Topology, Delete keep their test ids), Close + Esc.
+- [x] 2. Section collapse defaults (design.md, spec "Default open sections"); Conditions auto-open when any False.
+- [x] 3. Deleted state (404 after a successful load), reveal hooks `maskAll()`.
+- [x] 4. Panel width state (default 400, not persisted) + resize handle.
 
 ## Red status - 34-1b
 

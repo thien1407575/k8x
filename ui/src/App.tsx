@@ -68,6 +68,8 @@ import type { LayoutRole, LayoutView, WireLayout, WireSeed } from "./lib/binding
 import FilterBar from "./components/FilterBar";
 import Icon, { type IconName } from "./components/icons/Icon";
 import InspectorView from "./components/inspector/InspectorView";
+import InspectorResizeHandle from "./components/inspector/frame/InspectorResizeHandle";
+import { INSPECTOR_WIDTH_DEFAULT } from "./lib/inspect/panelWidth";
 import ObjectInspector, { type ObjectSnapshot } from "./components/inspector/ObjectInspector";
 import LogsView from "./components/logs/LogsView";
 import MutationDialog from "./components/mutation/MutationDialog";
@@ -3038,6 +3040,9 @@ export default function App() {
     [dispatchShell],
   );
 
+  // CS-34-1b: right-zone panel width (in memory, not persisted until 34-3).
+  const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_WIDTH_DEFAULT);
+
   const onTabClose = useCallback(
     (id: string) => {
       const activity = shell.activities[id];
@@ -5136,6 +5141,7 @@ export default function App() {
           focusToken={focusToken}
           onShell={onShell}
           actions={inspectorActions}
+          onClose={() => onTabClose(activity.id)}
           topology={
             pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
               ? {
@@ -5583,8 +5589,12 @@ export default function App() {
         data-testid={`zone-${zone}`}
         aria-label={ZONE_LABELS[zone]}
         className={className}
+        style={zone === "right" && mode === "docked" ? { width: `${inspectorWidth}px` } : undefined}
         hidden={!shown}
       >
+        {zone === "right" && active !== null && (
+          <InspectorResizeHandle width={inspectorWidth} onResize={setInspectorWidth} onCommit={setInspectorWidth} />
+        )}
         {zoneTabs.length > 0 && (
           <div className="flex items-stretch">
             <div className="min-w-0 flex-1">
@@ -6057,14 +6067,15 @@ export default function App() {
               className={
                 rightMode === "docked"
                   ? "contents"
-                  : "dock-overlay dock-overlay-right absolute inset-y-0 right-0 z-30 flex w-95 min-h-0 flex-col"
+                  : "dock-overlay dock-overlay-right absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col"
               }
+              style={rightMode === "docked" ? undefined : { width: `${inspectorWidth}px` }}
               hidden={rightMode !== "docked" && !rightPeek}
             >
               {renderZone(
                 "right",
                 rightMode === "docked"
-                  ? "flex w-95 min-h-0 shrink-0 flex-col border-l border-border"
+                  ? "relative flex min-h-0 shrink-0 flex-col border-l border-border"
                   : "flex min-h-0 flex-1 flex-col border-l border-border",
               )}
             </div>
