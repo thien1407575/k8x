@@ -1,0 +1,21 @@
+EVD-cs-35-resource-list-ux-5: slice 35-3 (per-kind columns: show/hide/order, Columns menu, persistence), 2026-11-24
+
+Commits (base ec0e6ca):
+  test(ui): per-kind column persistence and prefs [red] (CS-35-3)
+    columnPrefs.test.ts (5 tests) + columns.test.ts (5 tests) against throwing stubs ("cs-35: not implemented").
+    Red verified by lint only (stub params unused -> eslint no-unused-vars); vitest was not run on the stubs.
+  feat(ui): per-kind column menu and persistence [green] (CS-35-3)
+
+Changes (all under ui/src/):
+  lib/layout/columnPrefs.ts (new): UI-state storage, localStorage key k8x.ui.columns.v1, JSON { <gvrKey>: { visible: string[]|null, order: string[] } },
+    cluster-agnostic, validated/bounded on read, never throws (denied/corrupt storage => defaults).
+  lib/table/columns.ts (new): applyColumnPrefs - empty prefs = defaults untouched; Name never hidden, always first.
+  components/list/ColumnsMenu.tsx (new): checkbox list (Name locked), Up/Down reorder buttons (Icon, no glyphs), "Reset columns", Escape closes.
+  components/ResourceTable.tsx: header + cells render shownCols; prefs reload when the kind changes; Columns button in the toolbar.
+Not done in this slice: header-edge resize (ui-ux section 5) and density/Wide persistence - outside the requested show/hide/order scope.
+
+Results:
+  just ui-check: tsc OK, eslint OK, vitest 347 files / 3385 tests passed.
+  BASE_REF=ec0e6ca just guard: zone-guard changed=21 zoneA=0 zoneB=0; test-integrity OK.
+  just check / just it: not run (UI lane).
+Manual check needed: Columns menu look/feel in the real app (no GUI evidence; deferred until demo, DECISIONS #32).

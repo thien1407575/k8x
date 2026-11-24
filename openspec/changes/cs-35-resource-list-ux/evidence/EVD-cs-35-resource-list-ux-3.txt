@@ -1,0 +1,21 @@
+EVD-cs-35-resource-list-ux-3: slice 35-7b (Settings UI Table group, typed accessors, M1 threshold 0 = off), 2026-11-24
+
+Commits (base ec0e6ca):
+  test(ui): table settings accessors and Settings Table group [red]
+  test(ui): bulk threshold 0 means off [integrity-ack]   (replaces test "threshold 0 means always"; ruling IA-35-7b-a; no other test edit)
+  feat(ui): Settings Table group, typed accessors, bulk threshold 0 = off [green]
+
+Changes: ui/src/lib/settings/tableSettings.ts (new typed accessors, strict threshold parse 0|5..50),
+  ui/src/components/settings/SettingsPanel.tsx (Table group: sort cycle, confirm threshold + "never ask" switch,
+  hidden rows on filter, row menu), ui/src/lib/mutation/bulk.ts (0 = off for count trigger; production flag rule unchanged),
+  design.md section 3 (text only). multiSelect.ts was already complete (fix round 1), multiSelect.test.ts green.
+  Guard tests (review-35-7a L3): invalid/out-of-range threshold input is never sent, shows inline error, value reverts.
+
+just ui-check (tsc --noEmit, eslint ., vitest --run), real output of the final run:
+  Test Files 343 passed (343); Tests 3357 passed (3357)
+
+BASE_REF=ec0e6ca just guard:
+  zone-guard: changed=7 zoneA=0 zoneB=0
+  test-integrity: OK
+
+Not run (UI lane): just check, just gen-types, just it. GUI evidence deferred to first demo (DECISIONS #32).

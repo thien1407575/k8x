@@ -40,7 +40,11 @@ fn config_changed_carries_touched_keys_and_the_full_snapshot() {
                     "inspectorServiceEndpoints": true,
                     "inspectorSectionShortcuts": false,
                     "inspectorPodRawJson": false,
-                    "inspectorKeepDeletedSnapshot": true
+                    "inspectorKeepDeletedSnapshot": true,
+                    "tableSortCycle": "threeState",
+                    "tableConfirmTypeThreshold": 10,
+                    "tableHiddenRowsOnFilter": "unselect",
+                    "tableRowMenuHover": "hover"
                 },
                 "modified": [],
                 "warnings": [],

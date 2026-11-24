@@ -71,11 +71,12 @@
  * ## Grid
  * `resource-scroll`: focusable (`tabIndex=0`), class `resource-grid`,
  * `role="grid"`, `aria-label="<resource>"`, `aria-activedescendant` = id of
- * the selected row (absent when none). `<table>`: header cells `<th>` = an
+ * the selected row (absent when none; CS-35: `rowDomId("resource-row",
+ * stableRowKey(row))`, never an index). `<table>`: header cells `<th>` = an
  * optional `Namespace` FIRST (`showNamespaceColumn(table)`), then
  * `visibleColumns(columns, wide)` names (each `title` = column
  * description). Rows (`data-testid="resource-row"`, `id` =
- * `resource-row-<index in displayed rows>`, `aria-selected` "true" only on
+ * `rowDomId("resource-row", stableRowKey(row))` (CS-35 35-1), `aria-selected` "true" only on
  * the selected row): namespace cell (when shown) then `cellText(cells[i])`
  * for each visible index. Displayed rows = `sortResourceRows(
  * filterResourceRows(table.rows, columns, visible, plan.terms, now()),
@@ -137,7 +138,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEve
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
 import { discoverResources, listResourceTable } from "../lib/api";
 import type { ClusterDiscovery, ListTableArgs, ResourceTablePage, TableColumn, TableRow } from "../lib/api";
-import { EMPTY_FILTER, type FilterAst } from "../lib/filter/parse";
+import { EMPTY_FILTER, parseFilter, type FilterAst } from "../lib/filter/parse";
+import { startPoll, type PollStatus } from "../lib/live/poll";
 import type { Activity } from "../lib/shell/activity";
 import { cellText, rowKey, showNamespaceColumn, visibleColumns } from "../lib/discovery/table";
 import {
@@ -164,8 +166,19 @@ import { isNumericColumnType } from "../lib/table/numeric";
 import { compareUsage, type ResourceExtraColumns, type UsageSortDir } from "../lib/metrics/nodeUsage";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection } from "../lib/table/selection";
+import { rowDomId, stableRowKey } from "../lib/table/rowId";
+import { applyColumnPrefs } from "../lib/table/columns";
+import { loadColumnPrefs, resetColumnPrefs, saveColumnPrefs, type ColumnPrefs } from "../lib/layout/columnPrefs";
+import { ariaSortOf, nextSort, sortTableRows, type HeaderSort, type SortCycleSetting, type SortType } from "../lib/table/sortCycle";
+import { toneOfReady, toneOfStatus, type Tone } from "../lib/table/statusTone";
+import { bulkKindsFor, type BulkItem } from "../lib/mutation/bulk";
+import type { ResourceRef } from "../lib/mutation/mutation";
 import FilterBar from "./FilterBar";
 import Icon from "./icons/Icon";
+import ColumnsMenu from "./list/ColumnsMenu";
+import { RowMenuButton, type RowMenuConfig } from "./list/RowMenu";
+import { defaultColumnIndices, eventsDefaultSort, type UsageBar } from "../lib/table/extras";
+import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
 import { ROW_HINT_MS } from "./PodsTable";
 
 export type ListTableFn = (args: ListTableArgs) => Promise<ResourceTablePage>;
@@ -173,6 +186,11 @@ export type DiscoverFn = (clusterId: string, refresh: boolean) => Promise<Cluste
 
 /** CS-29a (29-4): the extra-columns contract lives in `lib/metrics/nodeUsage`. */
 export type { ResourceExtraColumns } from "../lib/metrics/nodeUsage";
+
+/** CS-35 G2 H2 (35-9): Node CPU/Memory bar; extends the 29-4 extra-columns contract locally. */
+export type ExtraColumnsWithBars = ResourceExtraColumns & {
+  bar?: (row: { name: string; namespace: string | null }, columnId: string) => UsageBar | null;
+};
 
 export type ResourceTableProps = {
   activity: Activity;
@@ -225,7 +243,17 @@ export type ResourceTableProps = {
    * `initialSort` (opens pre-sorted) and a `banner` line before the grid.
    * Absent ⇒ the CS-13a-2 contract is unchanged (see the doc section above).
    */
-  extraColumns?: ResourceExtraColumns;
+  extraColumns?: ExtraColumnsWithBars;
+  /**
+   * CS-35 (35-8): opt-in bulk actions. Given AND the kind supports a bulk action
+   * (`bulkKindsFor`): a checkbox column (header = tri-state over the FILTERED rows) and a
+   * `BulkBar` while rows are checked. Absent ⇒ the table is unchanged (no extra column).
+   */
+  bulk?: BulkConfig;
+  /** CS-35 G2 H1: `table.sortCycle` from the settings snapshot; absent = threeState (asc, desc, off). */
+  sortCycle?: SortCycleSetting;
+  /** CS-35 G2 H2 (35-6): row action menu per row (RBAC from `access`); absent = no extra column. */
+  rowMenu?: RowMenuConfig;
 };
 
 /**
@@ -237,6 +265,80 @@ export type TableSelect = { namespace: string | null; name: string; token: numbe
 
 /** Row height (px) — PodsTable's compact density. */
 const ROW_SIZE = 30;
+
+/** CS-35 (35-2): tone → text colour class + icon. Never colour alone (P1). */
+const TONE_VIEW: Record<Tone, { cls: string; icon: "check" | "warning" | "error" | "info" | "status-dot" }> = {
+  ok: { cls: "text-ok", icon: "check" },
+  warn: { cls: "text-warn", icon: "warning" },
+  err: { cls: "text-err", icon: "error" },
+  info: { cls: "text-info", icon: "info" },
+  neutral: { cls: "text-muted", icon: "status-dot" },
+};
+
+/** Column kinds that get the shared tone cell / age format / header sort type. */
+function columnKind(name: string): "status" | "ready" | "age" | "plain" {
+  const n = name.toLowerCase();
+  if (n === "status" || n === "phase") return "status";
+  if (n === "ready") return "ready";
+  if (n === "age") return "age";
+  return "plain";
+}
+
+/** Status / Ready cells: icon + raw text + colour. Other cells: plain text. */
+function renderCell(columnName: string, value: string | null, kindKey = ""): ReactNode {
+  const text = cellText(value);
+  // CS-35 (35-9): an Event of type Warning reads as a warning (icon + text + colour).
+  if (kindKey === "v1/events" && columnName === "Type" && value === "Warning") {
+    return (
+      <span data-tone="warn" className={`inline-flex items-center gap-1.5 ${TONE_VIEW.warn.cls}`}>
+        <Icon name={TONE_VIEW.warn.icon} className="shrink-0" />
+        <span>{text}</span>
+      </span>
+    );
+  }
+  const kind = columnKind(columnName);
+  if (kind !== "status" && kind !== "ready") return text;
+  const tone = kind === "status" ? toneOfStatus(value) : toneOfReady(value);
+  const view = TONE_VIEW[tone];
+  return (
+    <span data-tone={tone} className={`inline-flex items-center gap-1.5 ${view.cls}`}>
+      <Icon name={view.icon} className="shrink-0" />
+      <span>{text}</span>
+    </span>
+  );
+}
+
+function sortTypeOf(name: string, type: string): SortType {
+  const kind = columnKind(name);
+  if (kind === "status") return "status";
+  if (kind === "age") return "age";
+  if (kind === "ready" || isNumericColumnType(type)) return "number";
+  return "text";
+}
+
+/** CS-35 (35-4): one page per namespace (requested order) -> one page, rows de-duplicated by uid. */
+function mergeNamespacePages(pages: readonly ResourceTablePage[]): ResourceTablePage {
+  const first = pages[0];
+  // De-dup by uid, the LAST occurrence wins (it keeps its later position).
+  const byKey = new Map<string, TableRow>();
+  for (const p of pages) {
+    for (const r of p.rows) {
+      const key = r.uid ?? `${r.namespace ?? ""}/${r.name}`;
+      byKey.delete(key);
+      byKey.set(key, r);
+    }
+  }
+  const rows = [...byKey.values()];
+  return {
+    ...first,
+    namespace: null,
+    rows,
+    continueToken: null,
+    remainingItemCount: null,
+    truncatedRows: pages.some((p) => p.truncatedRows),
+    truncatedColumns: pages.some((p) => p.truncatedColumns),
+  };
+}
 
 /** Placeholder plan for an invalid target (never requested). */
 const FALLBACK_PLAN: OkPlan = {
@@ -262,6 +364,9 @@ export default function ResourceTable({
   onRowAction,
   onSelectionChange,
   extraColumns,
+  bulk,
+  sortCycle = "threeState",
+  rowMenu,
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -291,6 +396,20 @@ export default function ResourceTable({
   const [filterError, setFilterError] = useState<string | null>(null);
   const [wideToggle, setWideToggle] = useState(false);
 
+  // ---- per-kind column prefs (CS-35 35-3), saved in UI state --------------------
+  const kindKey = target?.gvrKey ?? "";
+  const [prefsState, setPrefsState] = useState<{ kind: string; prefs: ColumnPrefs }>(() => ({
+    kind: kindKey,
+    prefs: loadColumnPrefs(kindKey),
+  }));
+  // A different kind in the same instance reloads ITS prefs (during render, like selection).
+  const colPrefs = prefsState.kind === kindKey ? prefsState.prefs : loadColumnPrefs(kindKey);
+  if (prefsState.kind !== kindKey) setPrefsState({ kind: kindKey, prefs: colPrefs });
+  const updateColPrefs = (next: ColumnPrefs): void => {
+    setPrefsState({ kind: kindKey, prefs: next });
+    saveColumnPrefs(kindKey, next);
+  };
+
   // ---- freshness tick (1 s) -----------------------------------------------
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -309,11 +428,56 @@ export default function ResourceTable({
       },
     );
   };
+  // CS-35 (35-4): `-n a,b` fans out in the UI, one `listTable` per namespace (max
+  // MAX_NAMESPACE_SUBSET, enforced by the filter parser). Rows are merged in the requested
+  // namespace order and de-duplicated by uid; the merged page has no continue token.
+  const nsRef = useRef<string[] | null>(null);
+  const [nsList, setNsList] = useState<string[] | null>(null);
+  const fetchFirst = (plan: OkPlan): Promise<ResourceTablePage> => {
+    if (target === null) return Promise.reject(new Error("no target"));
+    const base = listArgsOf(target, plan, null);
+    const names = nsRef.current;
+    if (names === null) return listTable(base);
+    return Promise.all(names.map((ns) => listTable({ ...base, namespace: ns, allNamespaces: false }))).then(
+      (pages) => mergeNamespacePages(pages),
+    );
+  };
   const requestFirst = (plan: OkPlan, keep: boolean): void => {
     if (target === null) return;
     const started = dispatch({ type: "start", keep });
-    requestPage(listArgsOf(target, plan, null), started.gen);
+    const gen = started.gen;
+    void fetchFirst(plan).then(
+      (page) => {
+        dispatch({ type: "page", gen, page, atMs: now() });
+      },
+      (err: unknown) => {
+        dispatch({ type: "failed", gen, error: err });
+      },
+    );
   };
+
+  // CS-35 (35-5a): background refresh every POLL_INTERVAL_MS. Rows stay; a failed
+  // refresh never replaces them (no reducer `failed` event) and only raises the stale banner.
+  const [pollStatus, setPollStatus] = useState<PollStatus | null>(null);
+  const pollFetchRef = useRef<() => Promise<void>>(async () => {});
+  pollFetchRef.current = async () => {
+    const before = loadRef.current;
+    if (target === null || before.pending !== null || before.phase === "loading") return;
+    const page = await fetchFirst(planRef.current);
+    const cur = loadRef.current;
+    // A user-triggered request started meanwhile: its result wins.
+    if (!mountedRef.current || cur.gen !== before.gen || cur.pending !== null) return;
+    const started = dispatch({ type: "start", keep: true });
+    dispatch({ type: "page", gen: started.gen, page, atMs: now() });
+  };
+  useEffect(() => {
+    const handle = startPoll({
+      fetch: () => pollFetchRef.current(),
+      onStatus: (s) => setPollStatus(s),
+      now,
+    });
+    return () => handle.stop();
+  }, []);
   const refresh = (): void => requestFirst(planRef.current, true);
   const reload = (): void => requestFirst(planRef.current, false);
   // "Refresh resource list": discover ONCE, then a new first page — whatever
@@ -361,9 +525,14 @@ export default function ResourceTable({
   };
 
   // ---- filter application ---------------------------------------------------
-  const applyPlan = (plan: OkPlan, text: string): void => {
+  const applyPlan = (plan: OkPlan, text: string, namespaces: string[] | null = null): void => {
     const prev = planRef.current;
+    const nsChanged = (namespaces?.join(",") ?? null) !== (nsRef.current?.join(",") ?? null);
+    nsRef.current = namespaces;
+    setNsList(namespaces);
+    setPollStatus(null);
     const serverChanged =
+      nsChanged ||
       plan.namespace !== prev.namespace ||
       plan.allNamespaces !== prev.allNamespaces ||
       plan.labelSelector !== prev.labelSelector ||
@@ -382,7 +551,26 @@ export default function ResourceTable({
       setFilterError(plan.message);
       return;
     }
-    applyPlan(plan, text);
+    applyPlan(plan, text, ast.scope !== null && ast.scope.kind === "namespaces" ? ast.scope.namespaces : null);
+  };
+  // Chip removal / Clear: rewrite the `-n` token of the applied text, then re-apply it.
+  const onNamespaces = (next: readonly string[]): void => {
+    const tokens = appliedText.split(" ").filter((t) => t !== "");
+    const out: string[] = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const t = tokens[i];
+      const inline = t.startsWith("-n=") || t.startsWith("--namespace=");
+      if (t === "-n" || t === "--namespace") {
+        i += 1;
+      } else if (!inline) {
+        out.push(t);
+        continue;
+      }
+      if (next.length > 0) out.push(`-n ${next.join(",")}`);
+    }
+    const text = out.join(" ");
+    const parsed = parseFilter(text);
+    if (parsed.ok) onApplyFilter(parsed.ast, text);
   };
   const onClearFilter = (): void => {
     if (target === null) return;
@@ -397,6 +585,33 @@ export default function ResourceTable({
     () => (table === null ? [] : visibleColumns(table.columns, effectiveWide)),
     [table, effectiveWide],
   );
+  // Columns actually rendered: `visible` (wide-aware defaults) shaped by the saved prefs.
+  const shownCols = useMemo(
+    () => {
+      if (table === null) return [];
+      // CS-35 (35-9): Job / CronJob open with their curated columns (Wide and saved prefs still win).
+      const extras = effectiveWide ? null : defaultColumnIndices(kindKey, table.columns);
+      return applyColumnPrefs(table.columns.map((c) => c.name), extras ?? visible, colPrefs);
+    },
+    [table, visible, colPrefs, effectiveWide, kindKey],
+  );
+  const shownNames = table === null ? [] : shownCols.map((i) => table.columns[i].name);
+  const onToggleColumn = (name: string): void => {
+    const next = shownNames.includes(name) ? shownNames.filter((n) => n !== name) : [...shownNames, name];
+    updateColPrefs({ visible: next, order: colPrefs.order });
+  };
+  const onMoveColumn = (name: string, dir: -1 | 1): void => {
+    const at = shownNames.indexOf(name);
+    const to = at + dir;
+    if (at < 0 || to < 1 || to >= shownNames.length) return; // Name (0) stays first
+    const order = [...shownNames];
+    [order[at], order[to]] = [order[to], order[at]];
+    updateColPrefs({ visible: colPrefs.visible, order });
+  };
+  const onResetColumns = (): void => {
+    resetColumnPrefs(kindKey);
+    setPrefsState({ kind: kindKey, prefs: loadColumnPrefs(kindKey) });
+  };
   const serverRows = useMemo(() => {
     if (table === null) return [];
     return sortResourceRows(
@@ -412,29 +627,44 @@ export default function ResourceTable({
   const [extraSort, setExtraSort] = useState<{ id: string; dir: UsageSortDir } | null>(
     () => extraColumns?.initialSort ?? null,
   );
+  // CS-35 (35-2): header sort of the server columns (3 states, aria-sort). One
+  // active sort at a time: a click on either kind of header clears the other.
+  const [headerSort, setHeaderSort] = useState<HeaderSort | null>(null);
+  const onHeaderSortClick = (col: number, type: SortType): void => {
+    setExtraSort(null);
+    setHeaderSort((cur) => nextSort(cur, col, type, sortCycle));
+  };
   const onExtraSortClick = (id: string): void => {
+    setHeaderSort(null);
     setExtraSort((cur) => {
       if (cur === null || cur.id !== id) return { id, dir: "asc" };
-      return cur.dir === "asc" ? { id, dir: "desc" } : null;
+      if (cur.dir === "asc") return { id, dir: "desc" };
+      return sortCycle === "twoState" ? { id, dir: "asc" } : null;
     });
   };
   const displayed = useMemo(() => {
-    if (extraColumns === undefined || extraSort === null) return serverRows;
+    // CS-35 (35-9): Events open newest first unless the user or the filter chose a sort.
+    const dflt =
+      kindKey === "v1/events" && headerSort === null && appliedPlan.sort === null && table !== null
+        ? eventsDefaultSort(table.columns, serverRows)
+        : serverRows;
+    const base = headerSort === null ? dflt : sortTableRows(serverRows, headerSort);
+    if (extraColumns === undefined || extraSort === null) return base;
     const header = extraColumns.headers.find((h) => h.id === extraSort.id && h.sortable);
-    if (header === undefined) return serverRows;
+    if (header === undefined) return base;
     // Numeric on the RAW sortValue (never the cell text); `null` last in both
     // directions; Array#sort is stable ⇒ ties keep the server order.
-    const decorated = serverRows.map((row) => ({ row, value: extraColumns.sortValue(row, header.id) }));
+    const decorated = base.map((row) => ({ row, value: extraColumns.sortValue(row, header.id) }));
     decorated.sort((a, b) => compareUsage(a.value, b.value, extraSort.dir));
     return decorated.map((d) => d.row);
-  }, [serverRows, extraColumns, extraSort]);
+  }, [serverRows, extraColumns, extraSort, headerSort, kindKey, appliedPlan.sort, table]);
 
   // CS-21-2a (R4): the columns actually rendered right now — `visible` indices
   // resolved against the table, in header order, WITHOUT the optional
   // Namespace column (it is not part of `visibleColumns`). Follows the wide
   // toggle (`effectiveWide`); rides the 3rd arg of `onRowAction` so the App
   // can snapshot the row's overview.
-  const renderedColumns: readonly TableColumn[] = table === null ? [] : visible.map((i) => table.columns[i]);
+  const renderedColumns: readonly TableColumn[] = table === null ? [] : shownCols.map((i) => table.columns[i]);
 
   // ---- selection (keyed by rowKey, reconciled during render) ----------------
   const keys = displayed.map(rowKey);
@@ -447,6 +677,25 @@ export default function ResourceTable({
   }
   const selectedIndex = selectedKey === null ? -1 : displayed.findIndex((r) => rowKey(r) === selectedKey);
   const selectedRow = selectedIndex >= 0 ? displayed[selectedIndex] : undefined;
+
+  // ---- bulk selection (CS-35 35-8) ---------------------------------------------
+  const bulkRefOf = (row: TableRow): ResourceRef | null =>
+    target === null
+      ? null
+      : { group: target.group, version: target.version, resource: target.resource, namespace: row.namespace ?? null, name: row.name };
+  const firstRef = table !== null && table.rows.length > 0 ? bulkRefOf(table.rows[0]) : null;
+  const bulkOn = bulk !== undefined && firstRef !== null && bulkKindsFor([firstRef]).length > 0;
+  const bulkAllKeys = useMemo(() => (table === null ? [] : table.rows.map(stableRowKey)), [table]);
+  const bulkVisibleKeys = useMemo(() => displayed.map(stableRowKey), [displayed]);
+  const multi = useBulkSelection(bulkVisibleKeys, bulkAllKeys, bulk?.hiddenRows ?? "unselect");
+  const bulkItems: BulkItem[] = [];
+  if (bulkOn && table !== null) {
+    for (const row of table.rows) {
+      const key = stableRowKey(row);
+      const ref = bulkRefOf(row);
+      if (multi.sel.has(key) && ref !== null) bulkItems.push({ key, target: ref });
+    }
+  }
 
   // ---- row-action hint (no generic row action exists yet — Q1) --------------
   const [hint, setHint] = useState<string | null>(null);
@@ -567,6 +816,11 @@ export default function ResourceTable({
       }
       return;
     }
+    if (e.key === "Escape" && bulkItems.length > 0) {
+      e.preventDefault();
+      multi.clear();
+      return;
+    }
     if (e.key === "Escape" && appliedText !== "") {
       e.preventDefault();
       clearHint();
@@ -630,7 +884,8 @@ export default function ResourceTable({
       </div>
     );
   } else if (load.phase === "error" && errorView !== null) {
-    const action = errorView.action;
+    // CS-35 (35-1): a forbidden list has no Retry (P18) — retrying cannot grant access.
+    const action = errorView.kind === "forbidden" ? null : errorView.action;
     body = (
       <div data-testid="resource-error" role="alert" className="m-3 rounded border border-err/40 bg-err/10 px-3 py-3 text-xs">
         <p className="flex items-center gap-1 font-medium text-err">
@@ -659,15 +914,20 @@ export default function ResourceTable({
       </div>
     );
   } else if (table !== null && table.rows.length === 0) {
+    // CS-35 (35-4): the (empty) grid stays mounted so focus and the filter flow have a target.
     body = (
-      <div data-testid="resource-empty" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
-        {emptyText(target, table)}
+      <div data-testid="resource-scroll" tabIndex={0} role="grid" aria-label={target.resource} className="flex flex-1 flex-col outline-none">
+        <div data-testid="resource-empty" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
+          {emptyText(target, table)}
+        </div>
       </div>
     );
   } else if (table !== null && displayed.length === 0) {
     body = (
-      <div data-testid="resource-no-match" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
-        No rows match the filter
+      <div data-testid="resource-scroll" tabIndex={0} role="grid" aria-label={target.resource} className="flex flex-1 flex-col outline-none">
+        <div data-testid="resource-no-match" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
+          No rows match the filter
+        </div>
       </div>
     );
   } else if (table !== null) {
@@ -685,7 +945,7 @@ export default function ResourceTable({
         tabIndex={0}
         role="grid"
         aria-label={target.resource}
-        aria-activedescendant={selectedRow !== undefined ? `resource-row-${selectedIndex}` : undefined}
+        aria-activedescendant={selectedRow !== undefined ? rowDomId("resource-row", stableRowKey(selectedRow)) : undefined}
         onKeyDown={onGridKeyDown}
         className="resource-grid min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
         style={{ height: viewportHeight }}
@@ -693,19 +953,39 @@ export default function ResourceTable({
         <table aria-rowcount={displayed.length + 1} className="w-full border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
-              {showNs && (
-                <th scope="col" className="px-2 py-1.5 font-medium">
-                  Namespace
+              {bulkOn && (
+                <th scope="col" className="w-8 px-2 py-1.5">
+                  <BulkHeaderCheckbox visibleKeys={bulkVisibleKeys} sel={multi.sel} onToggleAll={multi.toggleAll} />
                 </th>
               )}
-              {visible.map((i) => (
+              {showNs && (
+                <th scope="col" className="px-2 py-1.5 font-medium" aria-sort={ariaSortOf(headerSort, -1)}>
+                  <button
+                    type="button"
+                    data-testid="resource-colsort-namespace"
+                    onClick={() => onHeaderSortClick(-1, "text")}
+                    className="hover:text-accent"
+                  >
+                    Namespace
+                  </button>
+                </th>
+              )}
+              {shownCols.map((i) => (
                 <th
                   key={i}
                   scope="col"
                   className={`px-2 py-1.5 font-medium${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
                   title={table.columns[i].description}
+                  aria-sort={ariaSortOf(headerSort, i)}
                 >
-                  {table.columns[i].name}
+                  <button
+                    type="button"
+                    data-testid={`resource-colsort-${i}`}
+                    onClick={() => onHeaderSortClick(i, sortTypeOf(table.columns[i].name, table.columns[i].type))}
+                    className="hover:text-accent"
+                  >
+                    {table.columns[i].name}
+                  </button>
                 </th>
               ))}
               {/* CS-29a (29-4): extra headers stay LAST, after the server
@@ -740,6 +1020,11 @@ export default function ResourceTable({
                   )}
                 </th>
               ))}
+              {rowMenu !== undefined && (
+                <th scope="col" className="w-10 px-2 py-1.5">
+                  <span className="sr-only">Actions</span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -752,26 +1037,36 @@ export default function ResourceTable({
               return (
                 <tr
                   key={rowKey(row)}
-                  id={`resource-row-${v.index}`}
+                  id={rowDomId("resource-row", stableRowKey(row))}
                   data-testid="resource-row"
                   aria-rowindex={v.index + 2}
                   aria-selected={isSelected}
                   onClick={(e) => onRowClick(e, row)}
                   style={{ height: ROW_SIZE }}
-                  className={`cursor-pointer border-b border-border/40${isSelected ? " bg-accent/10" : ""}`}
+                  className={`group cursor-pointer border-b border-border/40${isSelected ? " bg-accent/10" : ""}`}
                 >
+                  {bulkOn && (
+                    <td className="w-8 px-2 py-1">
+                      <BulkRowCheckbox
+                        label={row.namespace ? `${row.namespace}/${row.name}` : row.name}
+                        checked={multi.sel.has(stableRowKey(row))}
+                        onToggle={(shift) => multi.toggle(stableRowKey(row), shift)}
+                      />
+                    </td>
+                  )}
                   {showNs && <td className="px-2 py-1 text-muted">{row.namespace ?? ""}</td>}
-                  {visible.map((i) => (
+                  {shownCols.map((i) => (
                     <td
                       key={i}
                       className={`mono px-2 py-1${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
                     >
-                      {cellText(row.cells[i] ?? null)}
+                      {renderCell(table.columns[i].name, row.cells[i] ?? null, kindKey)}
                     </td>
                   ))}
                   {/* CS-29a (29-4): one extra cell per header — text only. */}
                   {extraColumns?.headers.map((h) => {
                     const cell = extraColumns.cell(row, h.id);
+                    const bar = extraColumns.bar?.(row, h.id) ?? null;
                     return (
                       <td
                         key={`extra-${h.id}`}
@@ -779,10 +1074,37 @@ export default function ResourceTable({
                         title={cell.title}
                         className="mono px-2 py-1"
                       >
-                        {cell.text}
+                        {bar !== null && bar.kind === "bar" ? (
+                          <span className="inline-flex items-center gap-2">
+                            <span aria-hidden="true" className="inline-block h-1.5 w-16 rounded bg-panel2">
+                              <span className="block h-1.5 rounded bg-accent" style={{ width: `${bar.percent}%` }} />
+                            </span>
+                            <span>{bar.label}</span>
+                          </span>
+                        ) : bar !== null ? (
+                          <span title={bar.reason}>
+                            {bar.label} <span className="text-faint">({bar.reason})</span>
+                          </span>
+                        ) : (
+                          cell.text
+                        )}
                       </td>
                     );
                   })}
+                  {rowMenu !== undefined && (
+                    <td className="px-2 py-1">
+                      {(() => {
+                        const ref = bulkRefOf(row);
+                        return ref === null ? null : (
+                          <RowMenuButton
+                            config={rowMenu}
+                            target={ref}
+                            onOpen={() => onRowAction?.("inspect", row, renderedColumns)}
+                          />
+                        );
+                      })()}
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -831,6 +1153,15 @@ export default function ResourceTable({
         >
           Wide
         </button>
+        {table !== null && (
+          <ColumnsMenu
+            all={table.columns.map((c) => c.name)}
+            shown={shownNames}
+            onToggle={onToggleColumn}
+            onMove={onMoveColumn}
+            onReset={onResetColumns}
+          />
+        )}
         <button
           type="button"
           data-testid="resource-refresh"
@@ -842,6 +1173,58 @@ export default function ResourceTable({
         {/* CS-12-2: the selected row's actions on their own line (ui-ux §2.2). */}
         {rowActionsNode ? <div className="w-full">{rowActionsNode}</div> : null}
       </div>
+
+      {nsList !== null && nsList.length > 0 && (
+        <div data-testid="list-namespaces" className="flex flex-wrap items-center gap-1 text-xs">
+          {nsList.map((ns) => (
+            <span key={ns} className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-fg">
+              {ns}
+              <button
+                type="button"
+                aria-label={`Remove namespace ${ns}`}
+                onClick={() => onNamespaces(nsList.filter((n) => n !== ns))}
+                className="text-muted hover:text-accent"
+              >
+                <Icon name="close" />
+              </button>
+            </span>
+          ))}
+          <button type="button" onClick={() => onNamespaces([])} className="text-muted hover:text-accent">
+            Clear
+          </button>
+        </div>
+      )}
+
+      {pollStatus !== null && pollStatus.kind === "stale" && (
+        <div data-testid="list-stale" role="status" className="flex items-center gap-1 text-xs text-warn">
+          <Icon name="warning" className="shrink-0" />
+          Stale — refresh failed. Last updated{" "}
+          {(pollStatus.lastOkMs ?? load.fetchedAtMs) === null
+            ? "never"
+            : new Date((pollStatus.lastOkMs ?? load.fetchedAtMs) as number).toLocaleTimeString()}
+        </div>
+      )}
+
+      {bulk !== undefined && bulkItems.length > 0 && (
+        <BulkBar
+          clusterId={bulk.clusterId}
+          items={bulkItems}
+          access={bulk.access}
+          ops={bulk.ops}
+          threshold={bulk.threshold}
+          isProduction={bulk.isProduction}
+          onClear={multi.clear}
+          onDone={(results) => {
+            multi.remove(results.filter((r) => r.status === "done").map((r) => r.key));
+            refresh();
+          }}
+        />
+      )}
+      {multi.note !== null && (
+        <div data-testid="bulk-note" role="status" className="text-xs text-muted">
+          {multi.note}
+        </div>
+      )}
 
       <FilterBar
         appliedText={appliedText}

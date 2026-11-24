@@ -1,0 +1,35 @@
+EVD-cs-35-resource-list-ux-4: slice 35-8 (bulk Delete / Restart / Cordon, BulkBar, confirm dialog, checkbox column), 2026-11-24
+
+Commits (base ec0e6ca):
+  test(ui): BulkBar and bulk confirm dialog [red] (CS-35-8)      (BulkBar.test.tsx, 14 tests, failed: no ./BulkBar)
+  feat(ui): bulk bar, confirm dialog and checkbox column [green] (CS-35-8)
+
+Changes (all under ui/src/components/):
+  list/BulkBar.tsx (new): bar ("N selected", Delete / Restart / Cordon / Clear), per-item RBAC via injected RowAccess
+    ("Delete 2 of 3" + visible "N not allowed: ... (RBAC)"), sequential runBulk with Stop, text-only result summary,
+    plus useBulkSelection (multiSelect.ts helpers; hidden rows unselected + polite note), BulkHeaderCheckbox (tri-state, scope label),
+    BulkRowCheckbox (Shift+click range, never opens the row), BulkConfig prop type.
+  list/BulkConfirmDialog.tsx (new): modal, focus on Cancel, Esc cancels, 5 names then "and N more", typed phrase = count
+    via bulkPhrase (threshold 0 = off, M1; production flag), confirm disabled until it matches.
+  list/BulkTables.test.tsx (new): PodsTable column tests. ResourceTable.tsx, PodsTable.tsx: opt-in `bulk?: BulkConfig` prop,
+    checkbox column first, BulkBar above the grid, Esc clears the selection first (ResourceTable).
+  lib/mutation/bulk.ts and bulk.test.ts were already in place (35-7b); bulk.test.ts green. No Rust, bindings, package.json, lockfile.
+
+Fix found by test: Shift+click range used the anchor after it was overwritten (2 rows instead of 3); anchor captured first.
+
+just ui-check (tsc --noEmit, eslint ., vitest --run), real output of the final run:
+  Test Files 345 passed (345); Tests 3375 passed (3375)
+
+BASE_REF=ec0e6ca just guard:
+  zone-guard: changed=15 zoneA=0 zoneB=0
+  test-integrity: OK
+
+Not done / follow-ups (outside Allowed files or spec says later):
+  - App.tsx does not yet pass `bulk` (settings + access + ops): App is not in this slice's Allowed files, so the feature is
+    dormant until a wiring slice passes BulkConfig (clusterId, createRowAccess(), {prepareMutation, executeMutation},
+    tableSettingsOf(values).confirmTypeThreshold / hiddenRowsOnFilter).
+  - Not implemented: Ctrl/Cmd+click and Ctrl+A, Terminating rows excluded from Delete, "owned by a controller" warning,
+    "replaces the toolbar" placement (bar sits above the filter), cluster "prod" flag source (on hold, DECISIONS #40 conflict;
+    isProduction is a plain prop, default false). PodsTable cannot tell filtered from deleted rows (both unselected).
+  - ResourceTable has no dedicated bulk test yet (PodsTable has); same hook/components are shared.
+Not run (UI lane): just check, just gen-types, just it. GUI evidence deferred to first demo (DECISIONS #32).

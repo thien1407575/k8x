@@ -9,6 +9,7 @@ import ResourceTable, { type ListTableFn, type TableSelect } from "./ResourceTab
 import type { ListTableArgs, ResourceTablePage, TableRow } from "../lib/api";
 import { MOCK_TABLES } from "../lib/discovery/fixtures";
 import type { Activity } from "../lib/shell/activity";
+import { rowDomId } from "../lib/table/rowId";
 
 const EVIL = '<img src=x onerror="alert(1)">';
 const DEPLOY_FIXTURE = MOCK_TABLES["apps/v1/deployments"];
@@ -66,6 +67,8 @@ function mount(list: ListTableFn, select: TableSelect | null | undefined, over: 
   return { view, rerender };
 }
 
+// Superseded by CS-35 (35-1): row ids are stable (uid-based), no longer `resource-row-<index>`.
+const rid = (name: string, namespace: string) => rowDomId("resource-row", `uid-${namespace}-${name}`);
 const grid = () => screen.getByTestId("resource-scroll");
 const selectedId = () => grid().getAttribute("aria-activedescendant");
 const selectedName = () => {
@@ -76,7 +79,7 @@ const selectedName = () => {
 describe("ResourceTable — go-to select (CS-16b)", () => {
   it("selects the named row on the first page and focuses the grid", async () => {
     mount(server([row("checkout-api", "checkout"), row("payments", "checkout")]), { namespace: "checkout", name: "payments", token: 1 });
-    await waitFor(() => expect(selectedId()).toBe("resource-row-1"));
+    await waitFor(() => expect(selectedId()).toBe(rid("payments", "checkout")));
     expect(selectedName()).toContain("payments");
     expect(document.activeElement).toBe(grid());
     expect(screen.queryByTestId("resource-select-missing")).toBeNull();
@@ -84,7 +87,7 @@ describe("ResourceTable — go-to select (CS-16b)", () => {
 
   it("selects a row that arrives on a later auto-page", async () => {
     mount(server(manyRows(1200)), { namespace: "checkout", name: "r-1100", token: 1 });
-    await waitFor(() => expect(selectedId()).toBe("resource-row-1100"));
+    await waitFor(() => expect(selectedId()).toBe(rid("r-1100", "checkout")));
   });
 
   it("says so when the row is not loaded, and selects it once Load more brings it", async () => {
@@ -94,25 +97,25 @@ describe("ResourceTable — go-to select (CS-16b)", () => {
     expect(missing.textContent).toBe("r-2100 is not in the loaded rows");
     expect(selectedId()).toBeNull();
     fireEvent.click(screen.getByTestId("resource-load-more-button"));
-    await waitFor(() => expect(selectedId()).toBe("resource-row-2100"));
+    await waitFor(() => expect(selectedId()).toBe(rid("r-2100", "checkout")));
     expect(screen.queryByTestId("resource-select-missing")).toBeNull();
   });
 
   it("matches the namespace in an all-namespaces table; null namespace = first by name", async () => {
     const rows = [row("api", "checkout"), row("api", "web")];
     mount(server(rows), { namespace: "web", name: "api", token: 1 }, { namespace: "*" });
-    await waitFor(() => expect(selectedId()).toBe("resource-row-1"));
+    await waitFor(() => expect(selectedId()).toBe(rid("api", "web")));
   });
 
   it("a new token selects again after the user moved away", async () => {
     const { rerender } = mount(server([row("a", "checkout"), row("b", "checkout")]), { namespace: "checkout", name: "b", token: 1 });
-    await waitFor(() => expect(selectedId()).toBe("resource-row-1"));
+    await waitFor(() => expect(selectedId()).toBe(rid("b", "checkout")));
     fireEvent.keyDown(grid(), { key: "ArrowUp" });
-    expect(selectedId()).toBe("resource-row-0");
+    expect(selectedId()).toBe(rid("a", "checkout"));
     rerender({ namespace: "checkout", name: "b", token: 1 });
-    expect(selectedId()).toBe("resource-row-0");
+    expect(selectedId()).toBe(rid("a", "checkout"));
     await act(async () => rerender({ namespace: "checkout", name: "b", token: 2 }));
-    await waitFor(() => expect(selectedId()).toBe("resource-row-1"));
+    await waitFor(() => expect(selectedId()).toBe(rid("b", "checkout")));
   });
 
   it("without select nothing changes (no note, no focus steal)", async () => {

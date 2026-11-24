@@ -1,0 +1,24 @@
+EVD-cs-35-resource-list-ux-2: fix round 1 (2026-11-23), slices 35-4, 35-5a, 35-7b (multiSelect), 35-8 (bulk core)
+
+just ui-check (tsc --noEmit, eslint ., vitest --run), real output of the final run:
+  tsc: clean
+  eslint: clean (the 20 no-unused-vars errors came from throwing stubs; stubs are now implemented)
+  vitest: Test Files 341 passed (341); Tests 3344 passed (3344)
+
+Previously red, now green:
+  src/lib/live/poll.test.ts                         9 tests  (35-5a)
+  src/lib/table/multiSelect.test.ts                 6 tests  (35-7b)
+  src/lib/mutation/bulk.test.ts                    12 tests  (35-8 core)
+  src/components/ResourceTable.namespaces.test.tsx  6 tests  (35-4)
+  src/components/ResourceTable.stale.test.tsx       5 tests  (35-5a)
+
+BASE_REF=ceb4553 just guard:
+  zone-guard: changed=26 zoneA=0 zoneB=0
+  test-integrity: OK
+
+Not done / deferred:
+  - GUI evidence deferred to the first demo (DECISIONS #32).
+  - ListFrame is not wired into App.tsx; namespace chips are rendered inline in ResourceTable
+    (same testids and labels as ListFrame).
+  - 35-3, 35-7b SettingsPanel, 35-8 BulkBar/dialog, 35-9 have no red tests yet and are not implemented.
+  - Merged namespace fan-out pages have no continue token (one page of RESOURCE_PAGE_LIMIT per namespace).
