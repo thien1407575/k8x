@@ -72,8 +72,11 @@ impl Drop for TempDir {
 
 #[test]
 fn cs35_keys_parse_and_are_appended_after_the_existing_nine() {
-    assert_eq!(SettingKey::ALL.len(), 13);
-    let tail: Vec<&str> = SettingKey::ALL.iter().skip(9).map(|k| k.as_str()).collect();
+    // Merge ruling R-M-35-1: CS-34-2 landed 7 inspector.* keys first, so the
+    // table.* keys are now appended after 16 keys (20 total). Intent unchanged:
+    // the four table.* keys are the tail, in this order.
+    assert_eq!(SettingKey::ALL.len(), 20);
+    let tail: Vec<&str> = SettingKey::ALL.iter().skip(16).map(|k| k.as_str()).collect();
     assert_eq!(
         tail,
         [

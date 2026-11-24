@@ -17,3 +17,18 @@ Fix round 1 (Sonnet, one round per DECISIONS #46): b8927d1, e44f4b1, e923069.
 - No existing test edited in the fix round. tsc + eslint clean (worker); full vitest re-run on the merged tree is the merge gate.
 
 Reviewed-Commit: e923069
+
+## Merge ruling R-M-35-1 (2026-11-24, Opus spec owner)
+
+`cs35_table_settings::cs35_keys_parse_and_are_appended_after_the_existing_nine`
+asserted 13 keys / tail at index 9, written before CS-34-2 added 7 `inspector.*`
+keys on the integration branch. After merge 737504f the set is 20 keys. The test is
+updated to 20 / tail at index 16 — same precedent as `settings.rs`
+`cs26b_key_set_grows_to_eight_with_pins_defaulting_true`. The intent (the four
+`table.*` keys are appended last, in order, exact-match parse) is not loosened.
+
+The same merge also broke two `settings.rs` tests:
+- `cs34_keys_are_appended_in_order_with_design_defaults`: the tail from index 9 now holds 7 `inspector.*` + 4 `table.*` keys; the test takes only the 7 CS-34 keys (R-M-35-1).
+- `invalid_values_fall_back_to_defaults_with_a_warning` (R-M-35-2): with 20 invalid keys the snapshot hits the frozen CS-07 cap `MAX_SETTINGS_WARNINGS = 16` (extras dropped, per cs-07 design.md). Production code and the cap are unchanged. The test now expects the first 16 warnings in canonical order. Per-key `table.*` invalid-value warnings stay pinned by `cs35_invalid_file_values_fall_back_to_the_default_with_a_warning_and_never_echo`.
+
+Note: the cap is now below the number of keys, so a file with every key invalid shows 16 warnings. A follow-up for CS-H2 asks the maintainer whether to raise the cap.
