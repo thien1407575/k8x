@@ -25,21 +25,14 @@ fn app_src() -> PathBuf {
 fn code(file: &str) -> String {
     let text = fs::read_to_string(app_src().join(file))
         .expect("read k8x-app source")
-        .replace(
-            "
-", "
-",
-        );
+        .replace("\r\n", "\n");
     text.lines()
         .map(|l| match l.find("//") {
             Some(i) if !l[..i].contains('"') => &l[..i],
             _ => l,
         })
         .collect::<Vec<_>>()
-        .join(
-            "
-",
-        )
+        .join("\n")
 }
 
 /// Whitespace-free body of top-level `fn <name>(` (up to its closing `}` at
@@ -49,13 +42,7 @@ fn fn_body(code: &str, name: &str) -> String {
         .find(&format!("fn {name}("))
         .unwrap_or_else(|| panic!("fn {name} not found"));
     let rest = &code[start..];
-    let end = rest
-        .find(
-            "
-}
-",
-        )
-        .unwrap_or(rest.len());
+    let end = rest.find("\n}\n").unwrap_or(rest.len());
     rest[..end].chars().filter(|c| !c.is_whitespace()).collect()
 }
 
