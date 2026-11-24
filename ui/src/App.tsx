@@ -81,7 +81,7 @@ import PortForwardList, { type EndedForward } from "./components/portForward/Por
 import { type PodRowActions } from "./components/PodsTable";
 import PodsColumnsMenu from "./components/PodsColumnsMenu";
 import PodsUsageTable from "./components/PodsUsageTable";
-import ResourceTable from "./components/ResourceTable";
+import ResourceTable, { type ExtraColumnsWithBars } from "./components/ResourceTable";
 import SettingsPanel from "./components/settings/SettingsPanel";
 import Breadcrumb from "./components/shell/Breadcrumb";
 import MainSplit from "./components/shell/MainSplit";
@@ -226,6 +226,8 @@ import {
 } from "./lib/mutation/mutation";
 import { createRowAccess } from "./lib/mutation/rowAccess";
 import type { BulkConfig } from "./components/list/BulkBar";
+import type { RowMenuConfig } from "./components/list/RowMenu";
+import { usageBar } from "./lib/table/extras";
 import { tableSettingsOf } from "./lib/settings/tableSettings";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
 import { opsActionsFor, rolloutSupported, type RolloutRevision } from "./lib/workload/workload";
@@ -361,7 +363,14 @@ function NodesUsageTable({
 }) {
   const view = useNodeUsageList(clusterId, clusterId !== null);
   const elapsedMs = view.receivedAt === null ? 0 : Math.max(0, Date.now() - view.receivedAt);
-  const extraColumns: ResourceExtraColumns = {
+  const extraColumns: ExtraColumnsWithBars = {
+    bar: (row, id) => {
+      const n = view.index.get(nodeUsageKey(row.name));
+      if (n === undefined) return null;
+      return id === "cpu"
+        ? usageBar(n.usage.cpuMillis, n.allocatable.cpuMillis)
+        : usageBar(n.usage.memoryBytes, n.allocatable.memoryBytes);
+    },
     headers: [
       { id: "cpu", label: "CPU (metrics-server)", title: "Current CPU usage · source: metrics-server", sortable: true },
       { id: "mem", label: "MEM (metrics-server)", title: "Current memory working set · source: metrics-server", sortable: true },
@@ -1261,6 +1270,35 @@ export default function App() {
             hiddenRows: tableSettings.hiddenRowsOnFilter,
           },
     [pinnedClusterId, rowAccess, tableSettings.confirmTypeThreshold, tableSettings.hiddenRowsOnFilter],
+  );
+  // CS-35 G2 H2 (35-6): the per-row action menu. Actions go through the same registered commands
+  // (and so the same prepare -> confirm -> execute dialog) as the palette / context menu.
+  const rowMenuConfig = useMemo<RowMenuConfig | undefined>(
+    () =>
+      pinnedClusterId === null
+        ? undefined
+        : {
+            clusterId: pinnedClusterId,
+            access: rowAccess,
+            hover: tableSettings.rowMenuHover,
+            onAction: (action, target) => {
+              const gvr = target.group === "" ? `${target.version}/${target.resource}` : `${target.group}/${target.version}/${target.resource}`;
+              const ctx = whenContextOf(document.activeElement);
+              if (action === "cordon" || action === "uncordon") {
+                registry.dispatch({ id: `resource.${action}`, args: { name: target.name }, source: "menu" }, ctx);
+                return;
+              }
+              if (action === "delete" && target.namespace === null) {
+                openMutation("delete", { gvr, name: target.name });
+                return;
+              }
+              registry.dispatch(
+                { id: `resource.${action}`, args: { gvr, namespace: target.namespace ?? "", name: target.name }, source: "menu" },
+                ctx,
+              );
+            },
+          },
+    [pinnedClusterId, rowAccess, tableSettings.rowMenuHover],
   );
   /**
    * CS-07 security review 07-2 (L1): monotonic settings generation. Bumped
@@ -4920,6 +4958,7 @@ export default function App() {
                 onOpenLogs={openLogs}
                 rowActions={rowActions}
                 bulk={bulkConfig}
+                rowMenu={rowMenuConfig}
                 openOnClick
                 onSelectionChange={(pod) => retargetInspector("v1/pods", pod.namespace, pod.name)}
                 labels={
@@ -5354,6 +5393,7 @@ export default function App() {
             clusterId={pinned !== null ? pinned.id : null}
             sortCycle={tableSettings.sortCycle}
             bulk={bulkConfig}
+            rowMenu={rowMenuConfig}
             select={select}
             rowActions={rowActions}
             onRowAction={onRowAction}
@@ -5367,6 +5407,7 @@ export default function App() {
           activity={activity}
           sortCycle={tableSettings.sortCycle}
           bulk={bulkConfig}
+          rowMenu={rowMenuConfig}
           select={select}
           rowActions={rowActions}
           onRowAction={onRowAction}

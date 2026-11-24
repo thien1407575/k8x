@@ -46,6 +46,7 @@ import {
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 import Icon from "./icons/Icon";
+import { RowMenuButton, type RowMenuConfig } from "./list/RowMenu";
 import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
 import type { BulkItem } from "../lib/mutation/bulk";
 
@@ -239,6 +240,8 @@ type PodsTableProps = {
    * `BulkBar` while rows are checked. Absent ⇒ the table is unchanged.
    */
   bulk?: BulkConfig;
+  /** CS-35 G2 H2 (35-6): per-row action menu (RBAC from `access`); absent = no extra column. */
+  rowMenu?: RowMenuConfig;
 };
 
 /**
@@ -426,6 +429,7 @@ export default function PodsTable({
   columns: columnState,
   onColumnsChange,
   bulk,
+  rowMenu,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -857,6 +861,11 @@ export default function PodsTable({
                   <span className="sr-only">Actions</span>
                 </th>
               )}
+              {rowMenu !== undefined && (
+                <th scope="col" className="w-10 px-2 py-1.5">
+                  <span className="sr-only">Actions</span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -876,7 +885,7 @@ export default function PodsTable({
                   aria-selected={interactive ? isSelected : undefined}
                   onClick={interactive ? (e) => onRowClick(e, pod) : undefined}
                   style={{ height: size }}
-                  className={`border-b border-border/40${tone === "err" ? " err" : ""}${interactive ? " cursor-pointer" : ""}${isSelected ? " bg-accent/10" : ""}`}
+                  className={`group border-b border-border/40${tone === "err" ? " err" : ""}${interactive ? " cursor-pointer" : ""}${isSelected ? " bg-accent/10" : ""}`}
                 >
                   {bulk !== undefined && (
                     <td className="w-8 px-2 py-1">
@@ -947,6 +956,15 @@ export default function PodsTable({
                       >
                         Logs
                       </button>
+                    </td>
+                  )}
+                  {rowMenu !== undefined && (
+                    <td className="px-2 py-1">
+                      <RowMenuButton
+                        config={rowMenu}
+                        target={{ group: "", version: "v1", resource: "pods", namespace: pod.namespace, name: pod.name }}
+                        onOpen={() => rowActions?.inspect?.(pod)}
+                      />
                     </td>
                   )}
                 </tr>

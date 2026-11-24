@@ -9,7 +9,10 @@
  * - focus moves to the first enabled item; Esc calls `onClose`; ArrowDown/ArrowUp move focus.
  * Text only. No IPC of its own: RBAC comes only from the injected `access`.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import Icon from "../icons/Icon";
+import { copyText } from "../../lib/clipboard";
+import type { TableRowMenuHover } from "../../lib/settings/tableSettings";
 import type { Access } from "../../lib/bindings";
 import type { AccessVerb, RowAccess } from "../../lib/mutation/rowAccess";
 import type { ResourceRef } from "../../lib/mutation/mutation";
@@ -116,5 +119,79 @@ export default function RowMenu({ clusterId, target, access, onAction, onClose }
         );
       })}
     </div>
+  );
+}
+
+/**
+ * CS-35 G2 H2: opt-in row menu wiring for a table (absent prop = no extra column). `hover` is the
+ * `table.rowMenuHover` setting; `onAction` receives the actions a table cannot do itself
+ * (restart, scale, cordon, uncordon, delete) with the row's resource ref.
+ */
+export type RowMenuConfig = {
+  clusterId: string;
+  access: RowAccess;
+  hover: TableRowMenuHover;
+  onAction: (action: Exclude<RowMenuAction, "open" | "copyName">, target: ResourceRef) => void;
+};
+
+/**
+ * The trigger cell of one row: a button that opens `RowMenu` in a small popover. "open" and
+ * "copyName" are handled here (`onOpen`, clipboard); the rest goes to `config.onAction`.
+ * The click never reaches the row (no accidental inspect).
+ */
+export function RowMenuButton({
+  config,
+  target,
+  onOpen,
+}: {
+  config: RowMenuConfig;
+  target: ResourceRef;
+  onOpen: () => void;
+}): ReactElement {
+  const [open, setOpen] = useState(false);
+  // A stable ref per row: RowMenu re-queries RBAC when `target` changes identity.
+  const stable = useMemo(
+    () => target,
+    [target.group, target.version, target.resource, target.namespace, target.name],
+  );
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  return (
+    <span className="relative inline-block" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <button
+        ref={trigger}
+        type="button"
+        data-testid="row-menu-trigger"
+        data-hover={config.hover}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Actions for ${target.name}`}
+        onClick={() => setOpen((o) => !o)}
+        className={`rounded border border-border px-1.5 py-0.5 text-muted hover:text-fg focus-visible:opacity-100${
+          config.hover === "hover" && !open ? " opacity-0 group-hover:opacity-100" : ""
+        }`}
+      >
+        <Icon name="more" />
+      </button>
+      {open && (
+        <div className="absolute right-0 z-20 mt-1 min-w-[10rem] rounded border border-border bg-panel p-1 text-xs shadow">
+          <RowMenu
+            clusterId={config.clusterId}
+            target={stable}
+            access={config.access}
+            onClose={close}
+            onAction={(action) => {
+              setOpen(false);
+              if (action === "open") onOpen();
+              else if (action === "copyName") void copyText(target.name).catch(() => undefined);
+              else config.onAction(action, target);
+            }}
+          />
+        </div>
+      )}
+    </span>
   );
 }
