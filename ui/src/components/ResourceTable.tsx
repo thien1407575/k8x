@@ -176,6 +176,8 @@ import type { ResourceRef } from "../lib/mutation/mutation";
 import FilterBar from "./FilterBar";
 import Icon from "./icons/Icon";
 import ColumnsMenu from "./list/ColumnsMenu";
+import { RowMenuButton, type RowMenuConfig } from "./list/RowMenu";
+import { defaultColumnIndices, eventsDefaultSort, type UsageBar } from "../lib/table/extras";
 import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
 import { ROW_HINT_MS } from "./PodsTable";
 
@@ -184,6 +186,11 @@ export type DiscoverFn = (clusterId: string, refresh: boolean) => Promise<Cluste
 
 /** CS-29a (29-4): the extra-columns contract lives in `lib/metrics/nodeUsage`. */
 export type { ResourceExtraColumns } from "../lib/metrics/nodeUsage";
+
+/** CS-35 G2 H2 (35-9): Node CPU/Memory bar; extends the 29-4 extra-columns contract locally. */
+export type ExtraColumnsWithBars = ResourceExtraColumns & {
+  bar?: (row: { name: string; namespace: string | null }, columnId: string) => UsageBar | null;
+};
 
 export type ResourceTableProps = {
   activity: Activity;
@@ -236,7 +243,7 @@ export type ResourceTableProps = {
    * `initialSort` (opens pre-sorted) and a `banner` line before the grid.
    * Absent ⇒ the CS-13a-2 contract is unchanged (see the doc section above).
    */
-  extraColumns?: ResourceExtraColumns;
+  extraColumns?: ExtraColumnsWithBars;
   /**
    * CS-35 (35-8): opt-in bulk actions. Given AND the kind supports a bulk action
    * (`bulkKindsFor`): a checkbox column (header = tri-state over the FILTERED rows) and a
@@ -245,6 +252,8 @@ export type ResourceTableProps = {
   bulk?: BulkConfig;
   /** CS-35 G2 H1: `table.sortCycle` from the settings snapshot; absent = threeState (asc, desc, off). */
   sortCycle?: SortCycleSetting;
+  /** CS-35 G2 H2 (35-6): row action menu per row (RBAC from `access`); absent = no extra column. */
+  rowMenu?: RowMenuConfig;
 };
 
 /**
@@ -276,8 +285,17 @@ function columnKind(name: string): "status" | "ready" | "age" | "plain" {
 }
 
 /** Status / Ready cells: icon + raw text + colour. Other cells: plain text. */
-function renderCell(columnName: string, value: string | null): ReactNode {
+function renderCell(columnName: string, value: string | null, kindKey = ""): ReactNode {
   const text = cellText(value);
+  // CS-35 (35-9): an Event of type Warning reads as a warning (icon + text + colour).
+  if (kindKey === "v1/events" && columnName === "Type" && value === "Warning") {
+    return (
+      <span data-tone="warn" className={`inline-flex items-center gap-1.5 ${TONE_VIEW.warn.cls}`}>
+        <Icon name={TONE_VIEW.warn.icon} className="shrink-0" />
+        <span>{text}</span>
+      </span>
+    );
+  }
   const kind = columnKind(columnName);
   if (kind !== "status" && kind !== "ready") return text;
   const tone = kind === "status" ? toneOfStatus(value) : toneOfReady(value);
@@ -348,6 +366,7 @@ export default function ResourceTable({
   extraColumns,
   bulk,
   sortCycle = "threeState",
+  rowMenu,
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -568,8 +587,13 @@ export default function ResourceTable({
   );
   // Columns actually rendered: `visible` (wide-aware defaults) shaped by the saved prefs.
   const shownCols = useMemo(
-    () => (table === null ? [] : applyColumnPrefs(table.columns.map((c) => c.name), visible, colPrefs)),
-    [table, visible, colPrefs],
+    () => {
+      if (table === null) return [];
+      // CS-35 (35-9): Job / CronJob open with their curated columns (Wide and saved prefs still win).
+      const extras = effectiveWide ? null : defaultColumnIndices(kindKey, table.columns);
+      return applyColumnPrefs(table.columns.map((c) => c.name), extras ?? visible, colPrefs);
+    },
+    [table, visible, colPrefs, effectiveWide, kindKey],
   );
   const shownNames = table === null ? [] : shownCols.map((i) => table.columns[i].name);
   const onToggleColumn = (name: string): void => {
@@ -619,7 +643,12 @@ export default function ResourceTable({
     });
   };
   const displayed = useMemo(() => {
-    const base = headerSort === null ? serverRows : sortTableRows(serverRows, headerSort);
+    // CS-35 (35-9): Events open newest first unless the user or the filter chose a sort.
+    const dflt =
+      kindKey === "v1/events" && headerSort === null && appliedPlan.sort === null && table !== null
+        ? eventsDefaultSort(table.columns, serverRows)
+        : serverRows;
+    const base = headerSort === null ? dflt : sortTableRows(serverRows, headerSort);
     if (extraColumns === undefined || extraSort === null) return base;
     const header = extraColumns.headers.find((h) => h.id === extraSort.id && h.sortable);
     if (header === undefined) return base;
@@ -628,7 +657,7 @@ export default function ResourceTable({
     const decorated = base.map((row) => ({ row, value: extraColumns.sortValue(row, header.id) }));
     decorated.sort((a, b) => compareUsage(a.value, b.value, extraSort.dir));
     return decorated.map((d) => d.row);
-  }, [serverRows, extraColumns, extraSort, headerSort]);
+  }, [serverRows, extraColumns, extraSort, headerSort, kindKey, appliedPlan.sort, table]);
 
   // CS-21-2a (R4): the columns actually rendered right now — `visible` indices
   // resolved against the table, in header order, WITHOUT the optional
@@ -991,6 +1020,11 @@ export default function ResourceTable({
                   )}
                 </th>
               ))}
+              {rowMenu !== undefined && (
+                <th scope="col" className="w-10 px-2 py-1.5">
+                  <span className="sr-only">Actions</span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -1009,7 +1043,7 @@ export default function ResourceTable({
                   aria-selected={isSelected}
                   onClick={(e) => onRowClick(e, row)}
                   style={{ height: ROW_SIZE }}
-                  className={`cursor-pointer border-b border-border/40${isSelected ? " bg-accent/10" : ""}`}
+                  className={`group cursor-pointer border-b border-border/40${isSelected ? " bg-accent/10" : ""}`}
                 >
                   {bulkOn && (
                     <td className="w-8 px-2 py-1">
@@ -1026,12 +1060,13 @@ export default function ResourceTable({
                       key={i}
                       className={`mono px-2 py-1${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
                     >
-                      {renderCell(table.columns[i].name, row.cells[i] ?? null)}
+                      {renderCell(table.columns[i].name, row.cells[i] ?? null, kindKey)}
                     </td>
                   ))}
                   {/* CS-29a (29-4): one extra cell per header — text only. */}
                   {extraColumns?.headers.map((h) => {
                     const cell = extraColumns.cell(row, h.id);
+                    const bar = extraColumns.bar?.(row, h.id) ?? null;
                     return (
                       <td
                         key={`extra-${h.id}`}
@@ -1039,10 +1074,37 @@ export default function ResourceTable({
                         title={cell.title}
                         className="mono px-2 py-1"
                       >
-                        {cell.text}
+                        {bar !== null && bar.kind === "bar" ? (
+                          <span className="inline-flex items-center gap-2">
+                            <span aria-hidden="true" className="inline-block h-1.5 w-16 rounded bg-panel2">
+                              <span className="block h-1.5 rounded bg-accent" style={{ width: `${bar.percent}%` }} />
+                            </span>
+                            <span>{bar.label}</span>
+                          </span>
+                        ) : bar !== null ? (
+                          <span title={bar.reason}>
+                            {bar.label} <span className="text-faint">({bar.reason})</span>
+                          </span>
+                        ) : (
+                          cell.text
+                        )}
                       </td>
                     );
                   })}
+                  {rowMenu !== undefined && (
+                    <td className="px-2 py-1">
+                      {(() => {
+                        const ref = bulkRefOf(row);
+                        return ref === null ? null : (
+                          <RowMenuButton
+                            config={rowMenu}
+                            target={ref}
+                            onOpen={() => onRowAction?.("inspect", row, renderedColumns)}
+                          />
+                        );
+                      })()}
+                    </td>
+                  )}
                 </tr>
               );
             })}
