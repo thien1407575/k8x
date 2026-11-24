@@ -97,7 +97,7 @@ Allowed files:
 
 Tasks:
 - [x] 3b.1 Safe gate on ResourceActions, inspector Shell, ManifestEditor, ApplyDocuments, helm Uninstall/Rollback, NewTerminalButton, PodExecPicker, TerminalView notice, ipcErrorCopy; App.tsx prop threading (EVD-3).
-- [ ] 3b.2 Follow-up (files outside Allowed list): `workload/RolloutPanel.tsx` RolloutButton, `workload/NodeActions.tsx` (cordon/drain), CS-35 bulk bar (OQ-A9).
+- [x] 3b.2 Safe gate on `workload/RolloutPanel.tsx` (RolloutButton + Undo to) and `workload/NodeActions.tsx` (cordon/uncordon/drain), App.tsx prop threading (R-37-3b-2). CS-35 bulk bar skipped (OQ-A9, follow-up after merge).
 
 Checks: `just ui-check`, `just guard`.
 

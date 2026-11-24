@@ -5234,6 +5234,8 @@ export default function App() {
               // opens the DrainDialog (22-5).
               const workload = rolloutSupported(ref) ? (
                 <RolloutButton
+                  safeCluster={windowSafe}
+                  onOpenClusters={openClusters}
                   onClick={() =>
                     registry.dispatch(
                       {
@@ -5250,6 +5252,8 @@ export default function App() {
                   clusterId={pinned.id}
                   target={ref}
                   unschedulable={null}
+                  safeCluster={windowSafe}
+                  onOpenClusters={openClusters}
                   onAction={(kind) =>
                     registry.dispatch(
                       { id: `resource.${kind}`, args: { name: row.name }, source: "menu" },
@@ -5467,6 +5471,8 @@ export default function App() {
                 clusterId={rolloutFlow.clusterId}
                 target={rolloutFlow.target}
                 reloadToken={rolloutReload}
+                safeCluster={windowSafe}
+                onOpenClusters={openClusters}
                 onClose={() => setRolloutFlow(null)}
                 onUndo={(revision) =>
                   setOpsFlow({
