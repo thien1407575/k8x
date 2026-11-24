@@ -85,6 +85,7 @@ A row of an extra source whose file contains a context that runs a program or se
 └
 ```
 
+- **Headline variants:** a file that only sets flags (no program) shows "This file turns off TLS checks or uses a proxy" instead of "…can run a program on your computer", with no "Runs a program" line; the confirmation then says "k8x will connect to the clusters of this file with those settings." (matches `trustConfirmCopy([])`).
 - **Trust this file…** opens an inline confirmation in the same block (no modal): "k8x will run `aws` with your user rights whenever a window connects to a context of this file. Only trust files you got from someone you trust. Trust ends if the file changes." Buttons **Trust file** (primary) and **Cancel**; focus moves to **Cancel** (the safe default); Escape cancels. **Trust file** sends the digest that was displayed; if the file changed meanwhile the inline error says "The file changed. Review it again." and the block refreshes.
 - Trusted: the block becomes an `ok` line "Trusted. Trust ends if the file changes." with **Revoke trust**; the live region announces "Trusted prod.yaml." / "Revoked trust for prod.yaml."
 - Read-only settings: both buttons are disabled with the existing read-only reason.
@@ -138,7 +139,8 @@ Shown in the content area when `isFirstRun` (no context, no extra source, no bas
 | invalid | Not a valid kubeconfig. Fix the YAML, then reload. |
 | notAllowed | This location is not allowed. Choose a file outside protected folders such as .ssh. |
 | overLimit | Skipped: too many files or too slow. Remove a source, then reload. |
-| needs trust (row) | This file can run a program on your computer. Trust it to enable its contexts. |
+| needs trust (row, program) | This file can run a program on your computer. Trust it to enable its contexts. |
+| needs trust (row, flags only) | This file turns off TLS checks or uses a proxy. Trust it to enable its contexts. |
 | program path refused | This file points to a program next to it, so k8x will not run it. |
 | file reference refused | This file points to a file outside its folder, so k8x will not read it. |
 | cross-file refused | This context uses a cluster or user from another file, so k8x will not connect it. |

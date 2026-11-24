@@ -59,7 +59,7 @@ For an extra source, `token-file`, `client-key`, `client-certificate` and `certi
 - **THEN** its context is unavailable and the file is not read
 
 ### Requirement: Folder sources
-A folder source SHALL be read non-recursively. It SHALL enumerate at most 10,000 directory entries, examine at most 100 entries in byte-wise file-name order, skip sub-directories and names that start with a dot, never follow a symbolic link or reparse point, never open a file with more than one hard link, and read at most 1 MiB per file. A file that cannot be used SHALL be shown with its path and a reason; it SHALL NOT stop the other files from loading.
+A folder source SHALL be read non-recursively. It SHALL enumerate at most 10,000 directory entries, examine at most 100 entries in byte-wise file-name order, skip sub-directories and names that start with a dot, never follow a symbolic link or reparse point, never open a file with more than one hard link (on Unix; Windows relies on the link and reparse-point checks), and read at most 1 MiB per file. A file that cannot be used SHALL be shown with its path and a reason; it SHALL NOT stop the other files from loading.
 
 #### Scenario: Mixed folder
 - **WHEN** a folder holds one valid file, one invalid file and one file larger than 1 MiB
@@ -102,7 +102,7 @@ Context lists, source reports, warnings, errors, logs and debug output SHALL con
 - **THEN** its report shows the path and the status `invalid`, and no part of its content appears in any output
 
 ### Requirement: Terminal sees the same contexts
-The terminal `KUBECONFIG` list SHALL contain the credential-free overlay first, then the base files, then the readable files of extra sources (folders expanded), without duplicates. A file that needs trust and is not trusted, a file with an unavailable context, and a file that defines a cluster or user name already defined or referenced in an earlier file SHALL NOT be listed. Unreadable files SHALL NOT be passed. The extra part of the value SHALL be capped at 16 KiB in total; files that do not fit SHALL be dropped whole.
+The terminal `KUBECONFIG` list SHALL contain the credential-free overlay first, then the base files, then the readable files of extra sources (folders expanded), without duplicates. A file that needs trust and is not trusted, a file with an unavailable context, and a file that defines a cluster or user name already defined or referenced in an earlier file SHALL NOT be listed. Unreadable files SHALL NOT be passed. The whole value SHALL be capped at 16 KiB: the base entries are never dropped, and extra files SHALL be added in order while they fit; the first that does not fit and every later one SHALL be dropped whole.
 
 #### Scenario: Terminal after adding a folder
 - **WHEN** a folder with two valid files and one invalid file is added and a terminal is opened

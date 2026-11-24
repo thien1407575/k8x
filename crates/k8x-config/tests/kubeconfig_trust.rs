@@ -84,6 +84,16 @@ fn cs36trust_file_name_and_cap_are_pinned() {
 #[test]
 fn cs36trust_validate_requires_an_absolute_path_and_a_lowercase_sha256() {
     assert!(validate_trust_entry(&entry("a.yaml", 'a')).is_ok());
+    // `fs::canonicalize` returns the verbatim drive form on Windows: it must round-trip
+    #[cfg(windows)]
+    assert!(
+        validate_trust_entry(&TrustedEntry {
+            path: r"\\?\C:\Users\u\kube\a.yaml".to_owned(),
+            sha256: hex('a'),
+        })
+        .is_ok(),
+        "the canonical verbatim drive form is accepted (design §2)"
+    );
     let mut bad = vec![
         TrustedEntry {
             path: "relative.yaml".to_owned(),
