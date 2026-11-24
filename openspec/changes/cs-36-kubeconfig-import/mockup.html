@@ -54,6 +54,12 @@ svg{width:12px;height:12px;flex:none}
 .empty{max-width:34rem;text-align:left}
 .empty h2{font-size:var(--text-base);margin:0 0 6px}
 .empty p{max-width:80ch;color:var(--muted);margin:0 0 12px}
+.trust{margin:6px 0 0 0;padding:6px 8px;border:1px solid var(--warn);border-radius:4px;font-size:var(--text-xs)}
+.trust.ok{border-color:var(--ok)}
+.trust .t{display:flex;gap:6px;align-items:center;color:var(--warn);font-weight:600}
+.trust.ok .t{color:var(--ok)}
+.trust p{margin:4px 0 0;color:var(--muted);max-width:80ch}
+.trust .acts{display:flex;gap:8px;margin-top:6px}
 .sr{position:absolute;left:-9999px}
 @media (prefers-reduced-motion:no-preference){ul.src>li{animation:in .15s ease-out}@keyframes in{from{opacity:0}to{opacity:1}}}
 </style>
@@ -87,7 +93,7 @@ svg{width:12px;height:12px;flex:none}
           <button class="btn primary" id="addbtn" disabled>Add</button>
         </form>
         <div class="err" id="perr" role="alert"></div>
-        <p class="note"><button class="btn" id="pastebtn" disabled title="Paste import arrives in the next update">Paste a kubeconfig instead</button> Paste import arrives in the next update.</p>
+        <p class="note"><button class="btn" id="pastebtn" disabled title="Paste import arrives in the next update">Paste a kubeconfig instead</button> Paste import arrives in the next update (it will save a new file in k8x's own folder; you choose only the file name).</p>
         <ul class="src" id="list" aria-label="Sources"></ul>
         <div class="banner" id="shadow" role="status"></div>
         <p class="note" style="margin-top:10px"><button class="btn" id="reload">Reload</button> Reads the files again. Also happens when this window regains focus.</p>
@@ -115,7 +121,8 @@ let deleted=false;
 const sources=[
  {kind:"file",path:"/home/you/kube/prod.yaml",ctx:["prod","prod-eu"]},
  {kind:"folder",path:"/home/you/kube/clusters",ctx:["dev-a","dev-b","dev-c","dev-d","dev-e"],skipped:["old.yaml"]},
- {kind:"file",path:"/home/you/Downloads/teammate.yaml",ctx:["team-sandbox"]}];
+ {kind:"file",path:"/home/you/Downloads/teammate.yaml",ctx:["team-sandbox"]},
+ {kind:"file",path:"/home/you/kube/eks-prod.yaml",ctx:["eks-prod"],prog:"aws",flags:["Skips TLS verification","Uses a proxy"],trusted:false,confirm:false}];
 const base=["config","staging"];
 const base_name=p=>p.split(/[\\/]/).filter(Boolean).pop();
 function missing(s){return s.path.endsWith("teammate.yaml")&&deleted}
@@ -124,17 +131,29 @@ function render(){
  sources.forEach((s,i)=>{const li=document.createElement("li");const n=base_name(s.path);
   let st;
   if(missing(s)){st=`<span class="st bad">${I.bad}<span>${COPY.missing}</span></span>`;attn++}
+  else if(s.prog&&!s.trusted){st=`<span class="st warn">${I.warn}<span>${s.ctx.length} context · needs trust</span></span>`;attn++}
   else if(s.skipped){st=`<span class="st warn">${I.warn}<span>${s.ctx.length} contexts · ${s.skipped.length} file skipped</span></span>`;attn++}
   else st=`<span class="st ok">${I.ok}<span>${s.ctx.length} contexts</span></span>`;
   li.innerHTML=`<div class="row"><span class="name mono">${n}</span><span class="kind">${s.kind==="file"?"File":"Folder"}</span>${st}<button class="btn rm" aria-label="Remove ${n}">Remove</button></div><span class="path mono" title="${s.path}">${s.path}${s.kind==="folder"?"  ·  first 100 files read":""}</span>${s.skipped&&!missing(s)?`<div class="sub">${I.warn} <span class="mono">${s.skipped[0]}</span> — ${COPY.invalid}</div>`:""}`;
+  if(s.prog){const t=document.createElement("div");t.className="trust"+(s.trusted?" ok":"");
+   const fl=s.flags.length?`<div>${s.flags.join(" · ")}</div>`:"";
+   if(s.trusted)t.innerHTML=`<div class="t">${I.ok}<span>Trusted. Trust ends if the file changes.</span></div><div class="acts"><button class="btn rv" aria-label="Revoke trust for ${n}">Revoke trust</button></div>`;
+   else if(s.confirm)t.innerHTML=`<div class="t">${I.warn}<span>This file can run a program on your computer</span></div><div>Runs a program: <span class="mono">${s.prog}</span></div>${fl}<p>k8x will run <span class="mono">${s.prog}</span> with your user rights whenever a window connects to a context of this file. Only trust files you got from someone you trust. Trust ends if the file changes.</p><div class="acts"><button class="btn primary ok2">Trust file</button><button class="btn cn">Cancel</button></div>`;
+   else t.innerHTML=`<div class="t">${I.warn}<span>This file can run a program on your computer</span></div><div>Runs a program: <span class="mono">${s.prog}</span></div>${fl}<p>Contexts stay disabled ("needs trust") until you trust this file.</p><div class="acts"><button class="btn tr" aria-label="Trust ${n}">Trust this file…</button></div>`;
+   li.appendChild(t);
+   const q=x=>t.querySelector(x);
+   if(q(".tr"))q(".tr").onclick=()=>{s.confirm=true;render();document.querySelector(".cn").focus()};
+   if(q(".cn"))q(".cn").onclick=()=>{s.confirm=false;render()};
+   if(q(".ok2"))q(".ok2").onclick=()=>{s.trusted=true;s.confirm=false;live(`Trusted ${n}.`);render()};
+   if(q(".rv"))q(".rv").onclick=()=>{s.trusted=false;live(`Revoked trust for ${n}.`);render()}}
   li.querySelector(".rm").onclick=()=>{sources.splice(i,1);live(`Removed ${n}. The file was not changed.`);render()};
   ul.appendChild(li)});
  document.getElementById("attn").hidden=attn===0;document.getElementById("attn").textContent=`${attn} needs attention`;
  document.getElementById("shadow").innerHTML=`${I.warn}<span>1 context is hidden because an earlier source defines the same name.<br><span class="mono">prod</span> in <span class="mono">prod.yaml</span> is hidden by <span class="mono">config</span></span>`;
  const sel=document.getElementById("picker");sel.innerHTML="";
  base.forEach((c,i)=>sel.add(new Option(c+(i===0?" (current)":""),c)));
- sources.forEach(s=>s.ctx.forEach(c=>{const o=new Option(`${c} — ${base_name(s.path)}${missing(s)?" (unavailable)":""}`,c);o.disabled=missing(s);o.title=o.text;sel.add(o)}));
- document.getElementById("pickernote").hidden=!sources.some(missing);
+ sources.forEach(s=>s.ctx.forEach(c=>{const nt=s.prog&&!s.trusted;const o=new Option(`${c} — ${base_name(s.path)}${missing(s)?" (unavailable)":nt?" (needs trust)":""}`,c);o.disabled=missing(s)||nt;o.title=o.text;sel.add(o)}));
+ document.getElementById("pickernote").hidden=!sources.some(s=>missing(s)||(s.prog&&!s.trusted));
 }
 function live(t){document.getElementById("live").textContent=t}
 function check(t){t=t.trim().replace(/^"(.*)"$/,"$1");

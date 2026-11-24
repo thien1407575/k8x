@@ -52,7 +52,8 @@ Sources                                                           3 of 64
 | File/Folder radios | neutral | `fg` | accent ring | selected: accent dot | read-only: disabled |
 | **Add** (primary) | accent fill | lighter | ring | pressed | disabled until the field passes `checkSourcePath`; the reason is shown as the check's reason string, or "Enter the full path…" when empty (D6) |
 | **Remove** | neutral text button | `err` text | ring | – | read-only: disabled with reason |
-| **Reload** | neutral | `fg` | ring | – | while loading: `aria-busy`, label stays |
+| **Trust this file…** / **Trust file** / **Revoke trust** (§2.4) | neutral text button; **Trust file** is the only accent button in the block | `fg` | ring | Cancel gets the initial focus in the confirmation | read-only: disabled with reason; shown only when the file is trustable |
+| **Reload** | neutral | `fg` | ring | – | while loading: `aria-busy`, label stays; a click while a load runs is ignored (coalesced) |
 | Disclosure "Paste a kubeconfig instead" | neutral | `fg` | ring | expanded | disabled before 36-4 with the reason "Paste import arrives in the next update" |
 
 - Row title = `sourceLabels` label; the full path sits below in `mono`, truncated with an ellipsis (`min-w-0`; `title` and a copy button give the full value; checklist 1). The kind (`File`/`Folder`) is text, not an icon only.
@@ -67,14 +68,35 @@ Sources                                                           3 of 64
 3. Rust refusals are shown in the same inline line (copy from the IPC error, mapped by `IpcError.kind`: `ipcValidation` → what broke + next step): not found → "Not found. Check the path, then try again."; not a valid kubeconfig → "Not a valid kubeconfig. Fix the YAML, then try again."; too large → "Larger than 1 MiB, so it is not read."; already added → "Already added."; limit → "At most 64 sources. Remove one first."
 4. Drag-and-drop of a file or folder onto the section fills the path field and the kind (only if the 36-3 spike confirms absolute paths without a plugin; otherwise omitted and no hint is shown).
 
-### 2.3 Paste (36-4)
+### 2.3 Paste (36-4, blocked on the #29 amendment)
 
-The disclosure opens a `textarea` (mono, 8 rows) and a second path field "Save as (new file)". **Create file** validates, creates the file and adds it. Hint (≤ 80ch): "k8x saves this text to a new file you choose. It never overwrites a file." Errors: "A file already exists there. Choose another name." / "Not a valid kubeconfig. Fix the YAML, then try again." The textarea is cleared after success and on close; its content is never kept in state longer than the dialog.
+The disclosure opens a `textarea` (mono, 8 rows, at most 1 MiB) and a **file name** field "Save as" (a name only, for example `prod.yaml`; no folder, k8x chooses it). **Create file** validates, creates the file in k8x's own folder and adds it. Hint (≤ 80ch): "k8x saves this text as a new file in its own folder. It never overwrites a file." After success the live region says where it was saved ("Saved prod.yaml in k8x's kubeconfigs folder. Delete it there if you no longer need it.") and the row shows the full path. Errors: "A file with this name already exists. Choose another name." / "Use a name like prod.yaml: letters, digits, - and _, ending in .yaml or .yml." / "Not a valid kubeconfig. Fix the YAML, then try again." / "Larger than 1 MiB, so it is not saved." The textarea is cleared after success and on close; its content is never kept in state longer than the dialog.
+
+### 2.4 Trust: programs and risky settings (H1, M1)
+
+A row of an extra source whose file contains a context that runs a program or sets a risky cluster flag shows an extra block below the path (never colour alone: warning icon + text):
+
+```
+┌ ⚠ This file can run a program on your computer
+│   Runs a program: aws                       (basename only; never arguments)
+│   Skips TLS verification · Uses a proxy      (only when the flags are set)
+│   Contexts stay disabled ("needs trust") until you trust this file.
+│   [ Trust this file… ]
+└
+```
+
+- **Trust this file…** opens an inline confirmation in the same block (no modal): "k8x will run `aws` with your user rights whenever a window connects to a context of this file. Only trust files you got from someone you trust. Trust ends if the file changes." Buttons **Trust file** (primary) and **Cancel**; focus moves to **Cancel** (the safe default); Escape cancels. **Trust file** sends the digest that was displayed; if the file changed meanwhile the inline error says "The file changed. Review it again." and the block refreshes.
+- Trusted: the block becomes an `ok` line "Trusted. Trust ends if the file changes." with **Revoke trust**; the live region announces "Trusted prod.yaml." / "Revoked trust for prod.yaml."
+- Read-only settings: both buttons are disabled with the existing read-only reason.
+- A program path that is relative or inside the file's folder is **not** trustable: the file's contexts show the error "This file points to a program next to it, so k8x will not run it." and no Trust button exists.
+- A reference outside the file's folder shows "This file points to a file outside its folder, so k8x will not read it." (no Trust button). A cross-file reference shows "This context uses a cluster or user from another file, so k8x will not connect it." (no Trust button).
+- Terminal: a file kept out of the terminal `KUBECONFIG` shows the chip "Not in terminal" with the hint "A terminal opens only trusted files without cross-file names." When files were dropped for the 16 KiB cap the section shows a `warn` line "N files are not in the terminal because the list is too long."
 
 ## 3. Context picker
 
 - Base contexts: today's text (`name`, `name (current)`). Contexts of an extra source: `name — prod.yaml` and `prod (current) — prod.yaml` (`contextOptionLabel`). Long labels are clipped by the native `<select>`; the full text is in `title`.
 - Unavailable contexts (source unreadable): listed after the live ones, `disabled`, text `name — prod.yaml (unavailable)`; the reason is reachable via `aria-describedby` on the select pointing at a visually hidden line "Some contexts are unavailable. Open Settings > Kubeconfig sources."
+- Contexts that need trust: listed with the live ones, `disabled`, text `name — prod.yaml (needs trust)`; contexts refused for a cross-file reference, a program path or a file reference: `disabled`, text `name — prod.yaml (unavailable)`. Neither can be selected; Settings explains why (§2.4).
 - Shadowed contexts never appear in the picker (first wins).
 
 ## 4. Shadowed warning and unavailable notice
@@ -114,10 +136,18 @@ Shown in the content area when `isFirstRun` (no context, no extra source, no bas
 | tooLarge | Larger than 1 MiB, so it is not read. Split or trim the file. |
 | unreadable | Cannot be read. Check permissions, then reload. |
 | invalid | Not a valid kubeconfig. Fix the YAML, then reload. |
+| notAllowed | This location is not allowed. Choose a file outside protected folders such as .ssh. |
+| overLimit | Skipped: too many files or too slow. Remove a source, then reload. |
+| needs trust (row) | This file can run a program on your computer. Trust it to enable its contexts. |
+| program path refused | This file points to a program next to it, so k8x will not run it. |
+| file reference refused | This file points to a file outside its folder, so k8x will not read it. |
+| cross-file refused | This context uses a cluster or user from another file, so k8x will not connect it. |
+| not in terminal | A terminal opens only trusted files without cross-file names. |
+| paste name | Use a name like prod.yaml: letters, digits, - and _, ending in .yaml or .yml. |
 | shadowed headline (1 / n) | 1 context is hidden because an earlier source defines the same name. / N contexts are hidden because earlier sources define the same name. |
 | shadowed line | `<name> in <label> is hidden by <label>` |
 | path check | `PATH_CHECK_REASONS` in `sources.ts` |
 
 ## 9. Out of scope / follow-ups
 
-Native open/save dialog (OQ-2), "Test connection" button (OQ-4), palette command (OQ-1), warning for cross-file cluster/user references (OQ-3), recursive folders, file watching.
+Native open/save dialog (OQ-2), "Test connection" button (OQ-4), palette command (OQ-1), recursive folders, file watching. (OQ-3 is decided: cross-file references are refused, §2.4, not warned about.)
