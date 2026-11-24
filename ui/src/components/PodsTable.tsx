@@ -46,6 +46,8 @@ import {
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 import Icon from "./icons/Icon";
+import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
+import type { BulkItem } from "../lib/mutation/bulk";
 
 /**
  * CS-08a: handlers per row action (UXR-5). An action WITHOUT a handler is
@@ -231,6 +233,12 @@ type PodsTableProps = {
    *   moves grid focus.
    */
   onColumnsChange?: (next: PodColumnState) => void;
+  /**
+   * CS-35 (35-8): opt-in bulk Delete. Given: a checkbox column FIRST (header = tri-state over
+   * the rows in `pods`, i.e. the filtered list; a row that leaves `pods` is unchecked) and a
+   * `BulkBar` while rows are checked. Absent ⇒ the table is unchanged.
+   */
+  bulk?: BulkConfig;
 };
 
 /**
@@ -417,6 +425,7 @@ export default function PodsTable({
   usageSortable,
   columns: columnState,
   onColumnsChange,
+  bulk,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -528,6 +537,20 @@ export default function PodsTable({
   // ---- CS-08a selection + keys (only while `rowActions` is given) ----------
   const interactive = rowActions !== undefined;
   const keys = pods.map(rowKey);
+  // CS-35 (35-8): `pods` is already the filtered list, so a row that leaves it is dropped.
+  const multi = useBulkSelection(keys, keys, bulk?.hiddenRows ?? "unselect", true);
+  const bulkItems: BulkItem[] = [];
+  if (bulk !== undefined) {
+    for (const p of pods) {
+      const key = rowKey(p);
+      if (multi.sel.has(key)) {
+        bulkItems.push({
+          key,
+          target: { group: "", version: "v1", resource: "pods", namespace: p.namespace, name: p.name },
+        });
+      }
+    }
+  }
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [prevPods, setPrevPods] = useState<PodRow[]>(pods);
   const [hint, setHint] = useState<string | null>(null);
@@ -656,6 +679,23 @@ export default function PodsTable({
 
   return (
     <>
+      {bulk !== undefined && bulkItems.length > 0 && (
+        <BulkBar
+          clusterId={bulk.clusterId}
+          items={bulkItems}
+          access={bulk.access}
+          ops={bulk.ops}
+          threshold={bulk.threshold}
+          isProduction={bulk.isProduction}
+          onClear={multi.clear}
+          onDone={(results) => multi.remove(results.filter((r) => r.status === "done").map((r) => r.key))}
+        />
+      )}
+      {multi.note !== null && (
+        <div data-testid="bulk-note" role="status" className="text-xs text-muted">
+          {multi.note}
+        </div>
+      )}
       <div
         data-testid="pods-scroll"
         ref={scrollRef}
@@ -679,6 +719,11 @@ export default function PodsTable({
         >
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
+              {bulk !== undefined && (
+                <th scope="col" className="w-8 px-2 py-1.5">
+                  <BulkHeaderCheckbox visibleKeys={keys} sel={multi.sel} onToggleAll={multi.toggleAll} />
+                </th>
+              )}
               {columns.map((col) => {
                 // CS-06b-2c-1: hidden base columns render no header at all
                 // (`name` is never hidden). Label/actions columns are unaffected.
@@ -833,6 +878,15 @@ export default function PodsTable({
                   style={{ height: size }}
                   className={`border-b border-border/40${tone === "err" ? " err" : ""}${interactive ? " cursor-pointer" : ""}${isSelected ? " bg-accent/10" : ""}`}
                 >
+                  {bulk !== undefined && (
+                    <td className="w-8 px-2 py-1">
+                      <BulkRowCheckbox
+                        label={`${pod.namespace}/${pod.name}`}
+                        checked={multi.sel.has(rowKey(pod))}
+                        onToggle={(shift) => multi.toggle(rowKey(pod), shift)}
+                      />
+                    </td>
+                  )}
                   {isVisible("status") && (
                     <td className="px-2 py-1">
                       <span className={`inline-flex items-center gap-1.5 ${TONE_CLASS[tone]}`}>

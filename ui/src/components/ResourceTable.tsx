@@ -169,8 +169,11 @@ import { moveSelection, reconcileSelection } from "../lib/table/selection";
 import { rowDomId, stableRowKey } from "../lib/table/rowId";
 import { ariaSortOf, nextSort, sortTableRows, type HeaderSort, type SortType } from "../lib/table/sortCycle";
 import { toneOfReady, toneOfStatus, type Tone } from "../lib/table/statusTone";
+import { bulkKindsFor, type BulkItem } from "../lib/mutation/bulk";
+import type { ResourceRef } from "../lib/mutation/mutation";
 import FilterBar from "./FilterBar";
 import Icon from "./icons/Icon";
+import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
 import { ROW_HINT_MS } from "./PodsTable";
 
 export type ListTableFn = (args: ListTableArgs) => Promise<ResourceTablePage>;
@@ -231,6 +234,12 @@ export type ResourceTableProps = {
    * Absent ⇒ the CS-13a-2 contract is unchanged (see the doc section above).
    */
   extraColumns?: ResourceExtraColumns;
+  /**
+   * CS-35 (35-8): opt-in bulk actions. Given AND the kind supports a bulk action
+   * (`bulkKindsFor`): a checkbox column (header = tri-state over the FILTERED rows) and a
+   * `BulkBar` while rows are checked. Absent ⇒ the table is unchanged (no extra column).
+   */
+  bulk?: BulkConfig;
 };
 
 /**
@@ -332,6 +341,7 @@ export default function ResourceTable({
   onRowAction,
   onSelectionChange,
   extraColumns,
+  bulk,
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -596,6 +606,25 @@ export default function ResourceTable({
   const selectedIndex = selectedKey === null ? -1 : displayed.findIndex((r) => rowKey(r) === selectedKey);
   const selectedRow = selectedIndex >= 0 ? displayed[selectedIndex] : undefined;
 
+  // ---- bulk selection (CS-35 35-8) ---------------------------------------------
+  const bulkRefOf = (row: TableRow): ResourceRef | null =>
+    target === null
+      ? null
+      : { group: target.group, version: target.version, resource: target.resource, namespace: row.namespace ?? null, name: row.name };
+  const firstRef = table !== null && table.rows.length > 0 ? bulkRefOf(table.rows[0]) : null;
+  const bulkOn = bulk !== undefined && firstRef !== null && bulkKindsFor([firstRef]).length > 0;
+  const bulkAllKeys = useMemo(() => (table === null ? [] : table.rows.map(stableRowKey)), [table]);
+  const bulkVisibleKeys = useMemo(() => displayed.map(stableRowKey), [displayed]);
+  const multi = useBulkSelection(bulkVisibleKeys, bulkAllKeys, bulk?.hiddenRows ?? "unselect");
+  const bulkItems: BulkItem[] = [];
+  if (bulkOn && table !== null) {
+    for (const row of table.rows) {
+      const key = stableRowKey(row);
+      const ref = bulkRefOf(row);
+      if (multi.sel.has(key) && ref !== null) bulkItems.push({ key, target: ref });
+    }
+  }
+
   // ---- row-action hint (no generic row action exists yet — Q1) --------------
   const [hint, setHint] = useState<string | null>(null);
   const hintTimer = useRef<number | null>(null);
@@ -713,6 +742,11 @@ export default function ResourceTable({
           if (row !== undefined) onSelectionChange?.(row);
         }
       }
+      return;
+    }
+    if (e.key === "Escape" && bulkItems.length > 0) {
+      e.preventDefault();
+      multi.clear();
       return;
     }
     if (e.key === "Escape" && appliedText !== "") {
@@ -847,6 +881,11 @@ export default function ResourceTable({
         <table aria-rowcount={displayed.length + 1} className="w-full border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
+              {bulkOn && (
+                <th scope="col" className="w-8 px-2 py-1.5">
+                  <BulkHeaderCheckbox visibleKeys={bulkVisibleKeys} sel={multi.sel} onToggleAll={multi.toggleAll} />
+                </th>
+              )}
               {showNs && (
                 <th scope="col" className="px-2 py-1.5 font-medium" aria-sort={ariaSortOf(headerSort, -1)}>
                   <button
@@ -929,6 +968,15 @@ export default function ResourceTable({
                   style={{ height: ROW_SIZE }}
                   className={`cursor-pointer border-b border-border/40${isSelected ? " bg-accent/10" : ""}`}
                 >
+                  {bulkOn && (
+                    <td className="w-8 px-2 py-1">
+                      <BulkRowCheckbox
+                        label={row.namespace ? `${row.namespace}/${row.name}` : row.name}
+                        checked={multi.sel.has(stableRowKey(row))}
+                        onToggle={(shift) => multi.toggle(stableRowKey(row), shift)}
+                      />
+                    </td>
+                  )}
                   {showNs && <td className="px-2 py-1 text-muted">{row.namespace ?? ""}</td>}
                   {visible.map((i) => (
                     <td
@@ -1040,6 +1088,27 @@ export default function ResourceTable({
           {(pollStatus.lastOkMs ?? load.fetchedAtMs) === null
             ? "never"
             : new Date((pollStatus.lastOkMs ?? load.fetchedAtMs) as number).toLocaleTimeString()}
+        </div>
+      )}
+
+      {bulk !== undefined && bulkItems.length > 0 && (
+        <BulkBar
+          clusterId={bulk.clusterId}
+          items={bulkItems}
+          access={bulk.access}
+          ops={bulk.ops}
+          threshold={bulk.threshold}
+          isProduction={bulk.isProduction}
+          onClear={multi.clear}
+          onDone={(results) => {
+            multi.remove(results.filter((r) => r.status === "done").map((r) => r.key));
+            refresh();
+          }}
+        />
+      )}
+      {multi.note !== null && (
+        <div data-testid="bulk-note" role="status" className="text-xs text-muted">
+          {multi.note}
         </div>
       )}
 
