@@ -91,6 +91,8 @@ Allowed files:
 - `ui/src/components/shell/NewTerminalButton.tsx`, `ui/src/components/terminal/PodExecPicker.tsx`, `ui/src/components/terminal/TerminalView.tsx` (notice)
 - `ui/src/lib/ipcErrorCopy.ts` (+ its test) — `safeCluster` -> `refusalText`, never `.message`
 - bulk bar component from CS-35 35-8 (only if merged first; OQ-A9)
+- `ui/src/App.tsx` — **prop threading only** (ruling R-37-3b-1, 2026-11-24): pass `safeCluster={windowSafe}` (+ `safeContext` / `onOpenClusters` for the Settings link) to the write components above, exactly like 37-3a does for `TabStrip`. No new state, no logic change in App.tsx; the window context stays the single source (no global/store lookup in components).
+- New test files for the new props are allowed; existing tests stay read-only.
 
 Checks: `just ui-check`, `just guard`.
 
