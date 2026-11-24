@@ -23,3 +23,8 @@ Rebind (Opus, 2026-11-23): commits c871887 (design/tasks/spec) and ceb4553 (spec
 
 VERDICT: APPROVED
 Reviewed-Commit: ceb4553afb84f59322156cc93f42fe0199ad8ac1
+
+Rebind (Opus headless tick, 2026-11-24): 0a59bb8 changes one line of design.md §3 — "Threshold 0 = always" becomes "Threshold 0 = off for the count trigger" (maintainer ruling M1; IA-35-7b-a). This matches ui-ux.md §8 (`table.confirmTypeThreshold`: "5..50 or off"); the prod trigger and the normal confirm dialog are unchanged. feature.md, ui-ux.md and specs/ unchanged.
+
+VERDICT: APPROVED
+Reviewed-Commit: 0a59bb836800f12e8d36d67ef35a8128d919301c
