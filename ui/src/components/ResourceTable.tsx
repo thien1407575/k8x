@@ -167,12 +167,15 @@ import { compareUsage, type ResourceExtraColumns, type UsageSortDir } from "../l
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection } from "../lib/table/selection";
 import { rowDomId, stableRowKey } from "../lib/table/rowId";
+import { applyColumnPrefs } from "../lib/table/columns";
+import { loadColumnPrefs, resetColumnPrefs, saveColumnPrefs, type ColumnPrefs } from "../lib/layout/columnPrefs";
 import { ariaSortOf, nextSort, sortTableRows, type HeaderSort, type SortType } from "../lib/table/sortCycle";
 import { toneOfReady, toneOfStatus, type Tone } from "../lib/table/statusTone";
 import { bulkKindsFor, type BulkItem } from "../lib/mutation/bulk";
 import type { ResourceRef } from "../lib/mutation/mutation";
 import FilterBar from "./FilterBar";
 import Icon from "./icons/Icon";
+import ColumnsMenu from "./list/ColumnsMenu";
 import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
 import { ROW_HINT_MS } from "./PodsTable";
 
@@ -371,6 +374,20 @@ export default function ResourceTable({
   const [filterError, setFilterError] = useState<string | null>(null);
   const [wideToggle, setWideToggle] = useState(false);
 
+  // ---- per-kind column prefs (CS-35 35-3), saved in UI state --------------------
+  const kindKey = target?.gvrKey ?? "";
+  const [prefsState, setPrefsState] = useState<{ kind: string; prefs: ColumnPrefs }>(() => ({
+    kind: kindKey,
+    prefs: loadColumnPrefs(kindKey),
+  }));
+  // A different kind in the same instance reloads ITS prefs (during render, like selection).
+  const colPrefs = prefsState.kind === kindKey ? prefsState.prefs : loadColumnPrefs(kindKey);
+  if (prefsState.kind !== kindKey) setPrefsState({ kind: kindKey, prefs: colPrefs });
+  const updateColPrefs = (next: ColumnPrefs): void => {
+    setPrefsState({ kind: kindKey, prefs: next });
+    saveColumnPrefs(kindKey, next);
+  };
+
   // ---- freshness tick (1 s) -----------------------------------------------
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -546,6 +563,28 @@ export default function ResourceTable({
     () => (table === null ? [] : visibleColumns(table.columns, effectiveWide)),
     [table, effectiveWide],
   );
+  // Columns actually rendered: `visible` (wide-aware defaults) shaped by the saved prefs.
+  const shownCols = useMemo(
+    () => (table === null ? [] : applyColumnPrefs(table.columns.map((c) => c.name), visible, colPrefs)),
+    [table, visible, colPrefs],
+  );
+  const shownNames = table === null ? [] : shownCols.map((i) => table.columns[i].name);
+  const onToggleColumn = (name: string): void => {
+    const next = shownNames.includes(name) ? shownNames.filter((n) => n !== name) : [...shownNames, name];
+    updateColPrefs({ visible: next, order: colPrefs.order });
+  };
+  const onMoveColumn = (name: string, dir: -1 | 1): void => {
+    const at = shownNames.indexOf(name);
+    const to = at + dir;
+    if (at < 0 || to < 1 || to >= shownNames.length) return; // Name (0) stays first
+    const order = [...shownNames];
+    [order[at], order[to]] = [order[to], order[at]];
+    updateColPrefs({ visible: colPrefs.visible, order });
+  };
+  const onResetColumns = (): void => {
+    resetColumnPrefs(kindKey);
+    setPrefsState({ kind: kindKey, prefs: loadColumnPrefs(kindKey) });
+  };
   const serverRows = useMemo(() => {
     if (table === null) return [];
     return sortResourceRows(
@@ -592,7 +631,7 @@ export default function ResourceTable({
   // Namespace column (it is not part of `visibleColumns`). Follows the wide
   // toggle (`effectiveWide`); rides the 3rd arg of `onRowAction` so the App
   // can snapshot the row's overview.
-  const renderedColumns: readonly TableColumn[] = table === null ? [] : visible.map((i) => table.columns[i]);
+  const renderedColumns: readonly TableColumn[] = table === null ? [] : shownCols.map((i) => table.columns[i]);
 
   // ---- selection (keyed by rowKey, reconciled during render) ----------------
   const keys = displayed.map(rowKey);
@@ -898,7 +937,7 @@ export default function ResourceTable({
                   </button>
                 </th>
               )}
-              {visible.map((i) => (
+              {shownCols.map((i) => (
                 <th
                   key={i}
                   scope="col"
@@ -978,7 +1017,7 @@ export default function ResourceTable({
                     </td>
                   )}
                   {showNs && <td className="px-2 py-1 text-muted">{row.namespace ?? ""}</td>}
-                  {visible.map((i) => (
+                  {shownCols.map((i) => (
                     <td
                       key={i}
                       className={`mono px-2 py-1${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
@@ -1048,6 +1087,15 @@ export default function ResourceTable({
         >
           Wide
         </button>
+        {table !== null && (
+          <ColumnsMenu
+            all={table.columns.map((c) => c.name)}
+            shown={shownNames}
+            onToggle={onToggleColumn}
+            onMove={onMoveColumn}
+            onReset={onResetColumns}
+          />
+        )}
         <button
           type="button"
           data-testid="resource-refresh"
