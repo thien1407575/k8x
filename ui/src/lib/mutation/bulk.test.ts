@@ -63,8 +63,9 @@ describe("bulkPhrase", () => {
   it("delete: required for production at any count", () => {
     expect(bulkPhrase("delete", 2, 10, true)).toBe("2");
   });
-  it("threshold 0 means always", () => {
-    expect(bulkPhrase("delete", 1, 0, false)).toBe("1");
+  it("threshold 0 means off", () => {
+    expect(bulkPhrase("delete", 50, 0, false)).toBeNull();
+    expect(bulkPhrase("delete", 1, 0, false)).toBeNull();
   });
   it("restart and cordon never need a phrase", () => {
     expect(bulkPhrase("restart", 50, 10, true)).toBeNull();
