@@ -68,6 +68,18 @@ fn unavailable(cluster_id: &str) -> IpcError {
     })
 }
 
+/// Post-registration re-check (review 37-2 M-2) for `terminal_open` /
+/// `pod_exec_open`: called AFTER the new session is registered. A flag-on
+/// publishes the new index BEFORE its teardown scans the session maps, so
+/// either the teardown sees the session or this re-check sees the flag. On
+/// `Err` the caller closes the session and returns this refusal.
+///
+/// # Errors
+/// As [`require_writable`].
+pub(crate) fn recheck_writable_after_register(state: &AppState, cluster_id: &str) -> Result<(), IpcError> {
+    require_writable(state, cluster_id)
+}
+
 /// Remember the kubeconfig cluster name of a freshly connected context
 /// (called from `cluster_connect`; a reconnect refreshes it).
 pub(crate) fn record_connected(state: &AppState, context_name: &str, kube_cluster: Option<String>) {
@@ -75,48 +87,77 @@ pub(crate) fn record_connected(state: &AppState, context_name: &str, kube_cluste
     index.clusters.insert(context_name.to_owned(), kube_cluster);
 }
 
-/// Re-read `safeCluster.*` into the index and return it. Takes the settings
-/// write lock so a concurrent set can never be overwritten by a stale read.
-/// No per-user directory ⇒ defaults (auto-detect on); a failed task ⇒
-/// `Invalid` (fail closed).
+/// Drop the recorded cluster name of a context whose kubeconfig could not be
+/// read at connect (review 37-2 L-2): the guard then refuses it
+/// (`unavailable`) instead of judging it by a stale or missing name.
+pub(crate) fn forget_connected(state: &AppState, context_name: &str) {
+    let mut index = state.safe_cluster.lock().unwrap_or_else(PoisonError::into_inner);
+    index.clusters.remove(context_name);
+}
+
+/// Re-read `safeCluster.*` into the index and return it. No per-user
+/// directory ⇒ defaults (auto-detect on); a failed task ⇒ `Invalid` (fail
+/// closed).
+///
+/// Invariant (review 37-2 M-1): `store_load` runs while the settings
+/// `write_lock` is STILL HELD — the guard is returned from the blocking task
+/// and dropped only after the store, so a concurrent set (which stores under
+/// the same lock) can never be overwritten by this read.
 pub(crate) async fn refresh(state: &AppState) -> SafeClusterLoad {
     let handle = state.settings.handle();
     let guard = Arc::clone(&state.settings.write_lock).lock_owned().await;
-    let load = tauri::async_runtime::spawn_blocking(move || {
-        let _held = guard;
-        match handle.store() {
+    let joined = tauri::async_runtime::spawn_blocking(move || {
+        let held = guard;
+        let load = match handle.store() {
             Some(store) => load_safe_cluster(store),
             None => SafeClusterLoad::Loaded(SafeClusterConfig::default()),
-        }
+        };
+        (held, load)
     })
-    .await
-    .unwrap_or(SafeClusterLoad::Invalid);
-    store_load(state, load.clone());
-    load
+    .await;
+    match joined {
+        Ok((held, load)) => {
+            store_load(state, load.clone());
+            drop(held);
+            load
+        }
+        Err(_) => {
+            // The guard died with the task; `Invalid` fails closed, so this
+            // store can never weaken a concurrent one.
+            store_load(state, SafeClusterLoad::Invalid);
+            SafeClusterLoad::Invalid
+        }
+    }
 }
 
+/// Must be called with the settings `write_lock` held (M-1).
 fn store_load(state: &AppState, load: SafeClusterLoad) {
     let mut index = state.safe_cluster.lock().unwrap_or_else(PoisonError::into_inner);
     index.load = Some(load);
 }
 
-/// Kubeconfig cluster name of `context_name` (best effort: `None` when the
-/// kubeconfig cannot be read or the context is missing).
-pub(crate) async fn kube_cluster_name(context_name: &str) -> Option<String> {
+/// Kubeconfig cluster name of `context_name`: `Ok(None)` when the context is
+/// missing or has no cluster name.
+///
+/// # Errors
+/// [`IpcError`] when the kubeconfig cannot be read or the task dies (review
+/// 37-2 L-2: the caller then skips `record_connected`; the guard fails closed).
+pub(crate) async fn kube_cluster_name(context_name: &str) -> Result<Option<String>, IpcError> {
     let name = context_name.to_owned();
     tauri::async_runtime::spawn_blocking(move || {
-        kubeconfig_pairs()
-            .into_iter()
-            .find(|(n, _)| *n == name)
-            .and_then(|(_, cluster)| cluster)
+        try_kubeconfig_pairs().map(|pairs| {
+            pairs
+                .into_iter()
+                .find(|(n, _)| *n == name)
+                .and_then(|(_, cluster)| cluster)
+        })
     })
     .await
-    .ok()
-    .flatten()
+    .map_err(|_| task_failed())?
 }
 
-/// Blocking: every kubeconfig context with its cluster name (empty on error).
-fn kubeconfig_pairs() -> ContextPairs {
+/// Blocking: every kubeconfig context with its cluster name.
+fn try_kubeconfig_pairs() -> Result<ContextPairs, IpcError> {
     k8x_kube::kubeconfig::list_contexts()
         .map(|contexts| {
             contexts
@@ -124,7 +165,12 @@ fn kubeconfig_pairs() -> ContextPairs {
                 .map(|c| (c.name, Some(c.cluster).filter(|s| !s.is_empty())))
                 .collect()
         })
-        .unwrap_or_default()
+        .map_err(IpcError::from)
+}
+
+/// Blocking: every kubeconfig context with its cluster name (empty on error).
+fn kubeconfig_pairs() -> ContextPairs {
+    try_kubeconfig_pairs().unwrap_or_default()
 }
 
 /// Connected contexts known to the index (covers contexts that are connected
@@ -138,7 +184,8 @@ fn connected_pairs(state: &AppState) -> ContextPairs {
         .collect()
 }
 
-/// Kubeconfig pairs first (kubeconfig order), then connected-only contexts.
+/// `pairs` first (their order and cluster names win), then the `extra`
+/// contexts not already present.
 fn merge_pairs(mut pairs: ContextPairs, extra: &[(String, Option<String>)]) -> ContextPairs {
     for (name, cluster) in extra {
         if !pairs.iter().any(|(n, _)| n == name) {
@@ -296,11 +343,19 @@ fn apply_change(
     let SafeClusterLoad::Loaded(old_cfg) = load_safe_cluster(store) else {
         return Err(config_invalid_error());
     };
-    let mut pairs = merge_pairs(kubeconfig_pairs(), known);
-    if let Change::Override { name, .. } = change
-        && !pairs.iter().any(|(n, _)| n == name)
-    {
-        pairs.push((name.clone(), None));
+    let kube = kubeconfig_pairs();
+    // Effective-change decisions (teardown, weakening, audit) use the cluster
+    // names the GUARD uses: connected contexts first (review 37-2 L-1).
+    let mut pairs = merge_pairs(known.to_vec(), &kube);
+    // The returned list keeps the `safe_cluster_list` order (kubeconfig first).
+    let mut list_pairs = merge_pairs(kube, known);
+    if let Change::Override { name, .. } = change {
+        if !pairs.iter().any(|(n, _)| n == name) {
+            pairs.push((name.clone(), None));
+        }
+        if !list_pairs.iter().any(|(n, _)| n == name) {
+            list_pairs.push((name.clone(), None));
+        }
     }
 
     // The config as it would be after the write, to compute effective changes.
@@ -373,7 +428,7 @@ fn apply_change(
     if !weakening && let Some(rec) = &record {
         let _ = crate::audit_sink::append_safe_cluster_audit(rec);
     }
-    let list = build_list(&SafeClusterLoad::Loaded(cfg.clone()), &pairs);
+    let list = build_list(&SafeClusterLoad::Loaded(cfg.clone()), &list_pairs);
     Ok(Applied {
         cfg,
         list,

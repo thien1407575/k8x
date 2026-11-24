@@ -220,8 +220,13 @@ pub async fn cluster_connect(
     // kubeconfig cluster name (read-only) so the sync guard never does I/O.
     // Until this runs the guard refuses the context (`unavailable`).
     let _ = crate::safe_cluster::refresh(&state).await;
-    let kube_cluster = crate::safe_cluster::kube_cluster_name(&result.id).await;
-    crate::safe_cluster::record_connected(&state, &result.id, kube_cluster);
+    // A kubeconfig read error must not record a name-less entry (that would
+    // silently disable cluster-name detection): forget the context instead,
+    // so the guard refuses it (`unavailable`) until a reconnect (37-2 L-2).
+    match crate::safe_cluster::kube_cluster_name(&result.id).await {
+        Ok(kube_cluster) => crate::safe_cluster::record_connected(&state, &result.id, kube_cluster),
+        Err(_) => crate::safe_cluster::forget_connected(&state, &result.id),
+    }
     // CS-23-4e (OQ-9): the title is set from Rust only (the webview has no
     // window permission). `window_title` strips control/bidi/invisible chars
     // and caps the length. Best effort: a failure never fails the connect and

@@ -188,7 +188,7 @@ pub async fn terminal_open(
                 session_id.clone(),
                 SessionOwner {
                     window_label: window_label.clone(),
-                    context: owner_context,
+                    context: owner_context.clone(),
                     live: true,
                 },
             );
@@ -200,6 +200,17 @@ pub async fn terminal_open(
         let id = session_id.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || manager.close(&id)).await;
         return Err(cap_error());
+    }
+    // CS-37 review 37-2 M-2: the cluster may have been flagged safe while the
+    // shell was spawning (the flag-on teardown could not see this session
+    // yet). Re-check AFTER registration: either the teardown saw the owner
+    // above, or this sees the new flag. On refusal close and return it.
+    if let Err(refusal) = crate::safe_cluster::recheck_writable_after_register(&state, &owner_context) {
+        lock(&runtime.sessions).remove(&session_id);
+        let manager = Arc::clone(&runtime.manager);
+        let id = session_id.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || manager.close(&id)).await;
+        return Err(refusal);
     }
     *lock(&id_slot) = Some(session_id.clone());
     if runtime.manager.pin_status(&session_id).is_none()

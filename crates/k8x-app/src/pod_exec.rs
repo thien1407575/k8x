@@ -115,6 +115,13 @@ pub async fn pod_exec_open(
                 .to_owned(),
         });
     }
+    // CS-37 review 37-2 M-2: the cluster may have been flagged safe during the
+    // handshake. The session is registered now, so either the flag-on
+    // teardown (`close_cluster`) saw it or this re-check sees the new flag.
+    if let Err(refusal) = crate::safe_cluster::recheck_writable_after_register(&state, &cluster_id) {
+        let _ = manager.close(&window_label, &session_id).await;
+        return Err(refusal);
+    }
     *lock(&id_slot) = Some(session_id.clone());
 
     tracing::debug!(
