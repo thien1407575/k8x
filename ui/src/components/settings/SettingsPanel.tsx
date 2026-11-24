@@ -40,6 +40,7 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import {
+  DEFAULT_SETTINGS,
   CLUSTER_SWITCH_LABELS,
   CLUSTER_SWITCH_VALUES,
   SETTING_LABELS,
@@ -54,6 +55,18 @@ import {
   type ThemeSetting,
 } from "../../lib/settings/settings";
 import type { ClusterSwitchPolicy, WindowsShell } from "../../lib/bindings";
+import {
+  CONFIRM_THRESHOLD_HINT,
+  TABLE_HIDDEN_ROWS_OPTIONS,
+  TABLE_ROW_MENU_OPTIONS,
+  TABLE_SORT_CYCLE_OPTIONS,
+  parseConfirmThreshold,
+  tableSettingsOf,
+  type TableHiddenRowsOnFilter,
+  type TableOption,
+  type TableRowMenuHover,
+  type TableSortCycle,
+} from "../../lib/settings/tableSettings";
 import { NAV_GROUP_IDS, NAV_GROUP_LABELS, type NavGroupId } from "../../lib/nav/tree";
 import { applyGroupColors, isHexColor, withGroupColor } from "../../lib/theme/groupColors";
 import Icon from "../icons/Icon";
@@ -215,6 +228,120 @@ function GroupColorRow({ id, colors, writable, describedBy, onChange, onReset }:
   );
 }
 
+type ThresholdControlProps = {
+  id: string;
+  offId: string;
+  errorId: string;
+  value: number;
+  writable: boolean;
+  describedBy?: string;
+  onCommit: (value: number) => void;
+};
+
+/**
+ * CS-35 35-7b: `table.confirmTypeThreshold` control. A number field (5..50,
+ * committed on blur/Enter only when valid; invalid input shows an inline error
+ * and reverts, never sent) plus an "off" checkbox (0 = no typed count).
+ */
+function ThresholdControl({ id, offId, errorId, value, writable, describedBy, onCommit }: ThresholdControlProps) {
+  const off = value === 0;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState(false);
+  const shown = draft ?? String(off ? DEFAULT_SETTINGS.tableConfirmTypeThreshold : value);
+
+  function commit(): void {
+    if (draft === null) return;
+    const parsed = parseConfirmThreshold(draft);
+    // 0 is only reachable through the off checkbox; typed 0 is rejected here.
+    if (parsed !== null && parsed !== 0) {
+      if (parsed !== value) onCommit(parsed);
+    }
+    setDraft(null);
+    setInvalid(false);
+  }
+
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        value={shown}
+        disabled={!writable || off}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? errorId : describedBy}
+        onChange={(event) => {
+          const next = event.target.value;
+          setDraft(next);
+          const parsed = parseConfirmThreshold(next);
+          setInvalid(parsed === null || parsed === 0);
+        }}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commit();
+          }
+        }}
+        className={`${CONTROL_CLASS} w-16`}
+      />
+      <label htmlFor={offId} className="inline-flex items-center gap-1.5 text-xs text-faint">
+        <input
+          id={offId}
+          type="checkbox"
+          checked={off}
+          disabled={!writable}
+          aria-describedby={describedBy}
+          onChange={(event) => {
+            setDraft(null);
+            setInvalid(false);
+            onCommit(event.target.checked ? 0 : DEFAULT_SETTINGS.tableConfirmTypeThreshold);
+          }}
+          className="h-4 w-4 shrink-0"
+        />
+        Never ask to type the count
+      </label>
+      {invalid && (
+        <span id={errorId} role="alert" data-testid="setting-error-table.confirmTypeThreshold" className="w-full text-xs text-err">
+          {CONFIRM_THRESHOLD_HINT}
+        </span>
+      )}
+    </span>
+  );
+}
+
+type TableSelectProps<T extends string> = {
+  id: string;
+  value: T;
+  options: readonly TableOption<T>[];
+  writable: boolean;
+  describedBy?: string;
+  onPick: (value: T) => void;
+};
+
+/** Enum `<select>` of the Table group; only listed values can be sent. */
+function TableSelect<T extends string>({ id, value, options, writable, describedBy, onPick }: TableSelectProps<T>) {
+  return (
+    <select
+      id={id}
+      value={value}
+      disabled={!writable}
+      aria-describedby={describedBy}
+      onChange={(event) => {
+        const hit = options.find((o) => o.value === event.target.value);
+        if (hit !== undefined) onPick(hit.value);
+      }}
+      className={CONTROL_CLASS}
+    >
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export default function SettingsPanel({
   snapshot,
   onChange,
@@ -238,6 +365,12 @@ export default function SettingsPanel({
   const windowsShellHintId = useId();
   const hintId = useId();
   const readonlyId = useId();
+  const sortCycleId = useId();
+  const thresholdId = useId();
+  const thresholdOffId = useId();
+  const thresholdErrorId = useId();
+  const hiddenRowsId = useId();
+  const rowMenuId = useId();
 
   // Initial focus: first enabled control; read-only ⇒ the Close button.
   useEffect(() => {
@@ -307,6 +440,8 @@ export default function SettingsPanel({
   const controlDescribedBy = writable ? undefined : readonlyId;
   /** CS-26: sanitised overrides — invalid snapshot values never reach the UI. */
   const groupColors = safeGroupColors(values.workbenchGroupColors);
+  /** CS-35: validated table.* values (invalid snapshot values fall back to defaults). */
+  const table = tableSettingsOf(values);
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-bg/70 pt-[12vh]">
@@ -456,6 +591,88 @@ export default function SettingsPanel({
                   onReset={onReset}
                 />
               ))}
+            </section>
+            {/* CS-35 35-7b: Table group, before "On cluster switch" (the
+                switch select stays the last focusable control). */}
+            <section data-testid="settings-group-table" className="flex flex-col gap-3">
+              <h3 className="text-sm font-semibold text-fg">Table</h3>
+              <SettingRow
+                settingKey="table.sortCycle"
+                label={SETTING_LABELS["table.sortCycle"]}
+                controlId={sortCycleId}
+                modified={isModified("table.sortCycle")}
+                disabled={!writable}
+                describedBy={controlDescribedBy}
+                onReset={() => onReset(["table.sortCycle"])}
+                control={
+                  <TableSelect<TableSortCycle>
+                    id={sortCycleId}
+                    value={table.sortCycle}
+                    options={TABLE_SORT_CYCLE_OPTIONS}
+                    writable={writable}
+                    describedBy={controlDescribedBy}
+                    onPick={(v) => onChange({ tableSortCycle: v })}
+                  />
+                }
+              />
+              <SettingRow
+                settingKey="table.confirmTypeThreshold"
+                label={SETTING_LABELS["table.confirmTypeThreshold"]}
+                controlId={thresholdId}
+                modified={isModified("table.confirmTypeThreshold")}
+                disabled={!writable}
+                describedBy={controlDescribedBy}
+                onReset={() => onReset(["table.confirmTypeThreshold"])}
+                control={
+                  <ThresholdControl
+                    id={thresholdId}
+                    offId={thresholdOffId}
+                    errorId={thresholdErrorId}
+                    value={table.confirmTypeThreshold}
+                    writable={writable}
+                    describedBy={controlDescribedBy}
+                    onCommit={(v) => onChange({ tableConfirmTypeThreshold: v })}
+                  />
+                }
+              />
+              <SettingRow
+                settingKey="table.hiddenRowsOnFilter"
+                label={SETTING_LABELS["table.hiddenRowsOnFilter"]}
+                controlId={hiddenRowsId}
+                modified={isModified("table.hiddenRowsOnFilter")}
+                disabled={!writable}
+                describedBy={controlDescribedBy}
+                onReset={() => onReset(["table.hiddenRowsOnFilter"])}
+                control={
+                  <TableSelect<TableHiddenRowsOnFilter>
+                    id={hiddenRowsId}
+                    value={table.hiddenRowsOnFilter}
+                    options={TABLE_HIDDEN_ROWS_OPTIONS}
+                    writable={writable}
+                    describedBy={controlDescribedBy}
+                    onPick={(v) => onChange({ tableHiddenRowsOnFilter: v })}
+                  />
+                }
+              />
+              <SettingRow
+                settingKey="table.rowMenuHover"
+                label={SETTING_LABELS["table.rowMenuHover"]}
+                controlId={rowMenuId}
+                modified={isModified("table.rowMenuHover")}
+                disabled={!writable}
+                describedBy={controlDescribedBy}
+                onReset={() => onReset(["table.rowMenuHover"])}
+                control={
+                  <TableSelect<TableRowMenuHover>
+                    id={rowMenuId}
+                    value={table.rowMenuHover}
+                    options={TABLE_ROW_MENU_OPTIONS}
+                    writable={writable}
+                    describedBy={controlDescribedBy}
+                    onPick={(v) => onChange({ tableRowMenuHover: v })}
+                  />
+                }
+              />
             </section>
             {/* CS-H10 D4: Windows-only shell choice, BEFORE "On cluster
                 switch" (the switch select stays the last focusable control). */}

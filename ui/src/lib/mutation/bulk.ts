@@ -45,7 +45,9 @@ export function bulkKindsFor(targets: readonly ResourceRef[]): BulkKind[] {
 /**
  * Typed-confirmation rule for a bulk run (ui-ux section 7, DECISIONS #40): delete only;
  * required when count > threshold OR the context is flagged production; the phrase is
- * the decimal count (e.g. "12"). `threshold` 0 = always. Restart/cordon: never.
+ * the decimal count (e.g. "12"). `threshold` 0 = OFF for the count trigger (maintainer
+ * ruling M1; the normal confirm dialog still applies); the production-flag trigger is
+ * independent of the threshold. Restart/cordon: never.
  */
 export function bulkPhrase(
   kind: BulkKind,
@@ -54,7 +56,8 @@ export function bulkPhrase(
   isProduction: boolean,
 ): string | null {
   if (kind !== "delete") return null;
-  return count > threshold || isProduction ? String(count) : null;
+  const overThreshold = threshold > 0 && count > threshold;
+  return overThreshold || isProduction ? String(count) : null;
 }
 
 export type RunBulkArgs = {
