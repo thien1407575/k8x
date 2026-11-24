@@ -20,10 +20,40 @@ export type SourceStatus =
   | "notADirectory"
   | "tooLarge"
   | "unreadable"
-  | "invalid";
+  | "invalid"
+  | "notAllowed"
+  | "overLimit";
 export type SourceHealth = "ok" | "partial" | "unavailable" | "empty";
+/** G1 M1: cluster flags that need trust (wire names, camelCase). */
+export type ContextFlag = "insecureSkipTlsVerify" | "proxyUrl";
+/** G1 H1/H2/M1: why a context can never be connected (trust does not change it). */
+export type UnavailableReason = "crossFileReference" | "fileReferenceNotAllowed" | "programPathNotAllowed";
 
-export type FileReport = { path: string; status: SourceStatus; contexts: number };
+export type FileReport = {
+  path: string;
+  status: SourceStatus;
+  contexts: number;
+  /** sha256 hex of the bytes read; the trust command must send it back (G1 H1). */
+  digest: string | null;
+  /** Program basenames only; never arguments, environment or full paths. */
+  runsPrograms: string[];
+  flags: ContextFlag[];
+  needsTrust: boolean;
+  trusted: boolean;
+  /** false = kept out of the terminal KUBECONFIG (design §3.5). */
+  inTerminal: boolean;
+};
+/** Structural subset of the per-context meta of `design.md` §3. */
+export type ContextMetaView = { name: string; needsTrust: boolean; unavailable: UnavailableReason | null };
+export type ContextAvailability = "available" | "needsTrust" | "unavailable";
+export type TrustBlock = {
+  state: "needsTrust" | "trusted";
+  programs: string[];
+  /** Human labels, stable order: TLS first, then proxy. */
+  flags: string[];
+  digest: string | null;
+};
+export type PasteNameCheck = { ok: true; name: string } | { ok: false; reason: string };
 export type SourceReport = {
   origin: SourceOrigin;
   kind: SourceKind;
@@ -48,6 +78,16 @@ export const PATH_CHECK_REASONS = {
   parent: "A path cannot contain .. segments.",
   control: "The path contains a character that is not allowed.",
   tooLong: "The path is too long (limit 1024 characters).",
+} as const;
+
+/** Paste file names: one component, <= 64 chars (design §5; Rust is authoritative). */
+export const PASTE_NAME_MAX_CHARS = 64;
+export const PASTE_NAME_REASON = "Use a name like prod.yaml: letters, digits, - and _, ending in .yaml or .yml.";
+/** Copy of the three refusals that no trust can lift (ui-ux.md §8; stable for tests). */
+export const UNAVAILABLE_COPY = {
+  crossFileReference: "This context uses a cluster or user from another file, so k8x will not connect it.",
+  fileReferenceNotAllowed: "This file points to a file outside its folder, so k8x will not read it.",
+  programPathNotAllowed: "This file points to a program next to it, so k8x will not run it.",
 } as const;
 
 const NOT_IMPLEMENTED = "CS-36 36-3: not implemented";
@@ -118,6 +158,48 @@ export function withUnavailable(
 
 /** Context count per source file path. */
 export function countContextsBySource(_contexts: readonly SourceContext[]): Map<string, number> {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** `needsTrust` wins over nothing; `unavailable` wins over `needsTrust` (a refused
+ * context can never be unlocked by trust). */
+export function contextAvailability(_meta: ContextMetaView): ContextAvailability {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** Picker option suffix: "" | " (needs trust)" | " (unavailable)". */
+export function contextOptionSuffix(_availability: ContextAvailability): string {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** One static sentence per refusal reason (`UNAVAILABLE_COPY`). */
+export function unavailableCopy(_reason: UnavailableReason): string {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** "Skips TLS verification" / "Uses a proxy". */
+export function flagLabel(_flag: ContextFlag): string {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** The trust block of a file row (ui-ux.md §2.4), or `null` when the file needs
+ * no decision (base files, plain files). `trusted` wins over `needsTrust`. */
+export function trustBlock(_file: FileReport): TrustBlock | null {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** Body of the inline "Trust this file…" confirmation; names every program. */
+export function trustConfirmCopy(_programs: readonly string[]): string {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** `null` when every file is in the terminal and nothing was dropped; else one line. */
+export function terminalNote(_files: readonly FileReport[], _dropped: number): string | null {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** File-name field of the paste form (mirrors the Rust name rule instantly). */
+export function pasteNameCheck(_text: string): PasteNameCheck {
   throw new Error(NOT_IMPLEMENTED);
 }
 
