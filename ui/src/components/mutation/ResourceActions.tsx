@@ -26,7 +26,8 @@
  * resource without a namespace (`accessReason`). Default `"namespaced"`
  * keeps the CS-12 behaviour byte-identical.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { SAFE_ANNOUNCE, SAFE_REASON } from "../../lib/safeCluster/writeGate";
 import type { MutationAccess, MutationKind, ResourceRef } from "../../lib/mutation/mutation";
 import {
   accessReason,
@@ -36,7 +37,78 @@ import {
   mutationAccess,
 } from "../../lib/mutation/mutation";
 
+const SAFE_LINK = "Settings › Clusters";
+
+/** Class added to a write control that is disabled by the safe cluster gate (dashed border, ui-ux §2(c)). */
+export const SAFE_DISABLED_CLASS = "cursor-not-allowed border-dashed opacity-60";
+
+/**
+ * CS-37 (37-3b): the ONE reason line next to a write control that a safe
+ * cluster disables (ui-ux §2(c)). `SAFE_REASON` verbatim; "Settings › Clusters"
+ * is a link-styled button that opens Settings › Clusters. Controls point at it
+ * with `aria-describedby={id}`.
+ */
+export function SafeReason({ id, onOpenClusters }: { id?: string; onOpenClusters?: () => void }): ReactElement {
+  const at = SAFE_REASON.indexOf(SAFE_LINK);
+  const head = at < 0 ? SAFE_REASON : SAFE_REASON.slice(0, at);
+  return (
+    <span id={id} data-testid="safe-reason" className="inline-flex flex-wrap items-center gap-1 text-xs text-muted">
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 16 16"
+        width="12"
+        height="12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="shrink-0 text-info"
+      >
+        <rect x="3" y="7" width="10" height="7" rx="1.5" />
+        <path d="M5.5 7V5a2.5 2.5 0 015 0v2" />
+      </svg>
+      <span>
+        {head}
+        {at >= 0 &&
+          (onOpenClusters !== undefined ? (
+            <button
+              type="button"
+              data-testid="safe-reason-link"
+              onClick={onOpenClusters}
+              className="text-accent underline hover:text-fg"
+            >
+              {SAFE_LINK}
+            </button>
+          ) : (
+            SAFE_LINK
+          ))}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Activating a safe-disabled control does nothing except announce
+ * "Safe cluster: read-only." in a polite live region (ui-ux §2(c), no toast).
+ * Render `live` once next to the controls; call `nudge()` from their onClick.
+ */
+export function useSafeNudge(): { nudge: () => void; live: ReactElement } {
+  const [n, setN] = useState(0);
+  const nudge = useCallback(() => setN((v) => v + 1), []);
+  const live = (
+    <span role="status" aria-live="polite" className="sr-only">
+      {n > 0 && <span key={n}>{SAFE_ANNOUNCE}</span>}
+    </span>
+  );
+  return { nudge, live };
+}
+
 export type ResourceActionsProps = {
+  /** CS-37: effective safe flag of this window's cluster (App's `windowSafe`). */
+  safeCluster?: boolean;
+  /** CS-37: opens Settings › Clusters (the reason line link). */
+  onOpenClusters?: () => void;
   clusterId: string;
   target: ResourceRef;
   checkAccess?: typeof mutationAccess;
@@ -65,7 +137,11 @@ export default function ResourceActions({
   checkAccess = mutationAccess,
   scope = "namespaced",
   onAction,
+  safeCluster = false,
+  onOpenClusters,
 }: ResourceActionsProps) {
+  const safeReasonId = `${useId()}-safe-reason`;
+  const { nudge, live } = useSafeNudge();
   const clusterScope = scope === "cluster";
   const actions = clusterScope ? clusterActionsFor(target) : actionsFor(target);
   // CS-28 D4: protected objects are refused statically — no access check.
@@ -115,9 +191,20 @@ export default function ResourceActions({
               type="button"
               data-testid={`resource-action-${kind}`}
               disabled={pending || denied || protectedObject}
-              aria-describedby={denied ? reasonId : protectedObject ? "resource-actions-protected" : undefined}
-              onClick={() => onAction(kind)}
-              className="rounded border border-border px-2 py-0.5 text-xs text-muted hover:text-accent disabled:opacity-50"
+              aria-disabled={safeCluster ? true : undefined}
+              aria-describedby={
+                safeCluster
+                  ? safeReasonId
+                  : denied
+                    ? reasonId
+                    : protectedObject
+                      ? "resource-actions-protected"
+                      : undefined
+              }
+              onClick={() => (safeCluster ? nudge() : onAction(kind))}
+              className={`rounded border border-border px-2 py-0.5 text-xs text-muted disabled:opacity-50 ${
+                safeCluster ? SAFE_DISABLED_CLASS : "hover:text-accent"
+              }`}
             >
               {BUTTON_LABEL[kind]}
             </button>
@@ -129,6 +216,8 @@ export default function ResourceActions({
           </span>
         );
       })}
+      {safeCluster && <SafeReason id={safeReasonId} onOpenClusters={onOpenClusters} />}
+      {safeCluster && live}
       {protectedObject && (
         <span data-testid="resource-actions-protected" id="resource-actions-protected" className="text-xs text-muted">
           Protected: k8x does not delete system namespaces or system RBAC objects.

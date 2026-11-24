@@ -94,6 +94,10 @@ Allowed files:
 - `ui/src/App.tsx` — **prop threading only** (ruling R-37-3b-1, 2026-11-24): pass `safeCluster={windowSafe}` (+ `safeContext` / `onOpenClusters` for the Settings link) to the write components above, exactly like 37-3a does for `TabStrip`. No new state, no logic change in App.tsx; the window context stays the single source (no global/store lookup in components).
 - New test files for the new props are allowed; existing tests stay read-only.
 
+Tasks:
+- [x] 3b.1 Safe gate on ResourceActions, inspector Shell, ManifestEditor, ApplyDocuments, helm Uninstall/Rollback, NewTerminalButton, PodExecPicker, TerminalView notice, ipcErrorCopy; App.tsx prop threading (EVD-3).
+- [ ] 3b.2 Follow-up (files outside Allowed list): `workload/RolloutPanel.tsx` RolloutButton, `workload/NodeActions.tsx` (cordon/drain), CS-35 bulk bar (OQ-A9).
+
 Checks: `just ui-check`, `just guard`.
 
 DoD: `refusalCopy.test.ts` green; every action in `WriteAction` disabled on a safe cluster with the one reason + Settings link; reads, logs, YAML view, port-forward, Secret reveal stay enabled.

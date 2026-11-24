@@ -76,6 +76,7 @@ import {
   type TerminalChip,
 } from "../../lib/terminal/detect";
 import { findLinks, LINKIFY_MAX_ROWS } from "../../lib/terminal/linkify";
+import { refusalText, terminalClosedNotice, type SafeRefusalReason } from "../../lib/safeCluster/refusalCopy";
 import Icon from "../icons/Icon";
 
 export type TerminalViewProps = {
@@ -92,6 +93,12 @@ export type TerminalViewProps = {
   pinnedNamespace?: string | null;
   /** CS-H8 D4: bump to open the newest command link's target (no-op when there is none). */
   focusChipToken?: number;
+  /** CS-37 (37-3b): this window's cluster is safe ⇒ a closed session shows the terminal-closed notice. */
+  safeCluster?: boolean;
+  /** CS-37: the window's context name, named in the notice. */
+  safeContext?: string | null;
+  /** CS-37: opens Settings › Clusters (notice link). */
+  onOpenClusters?: () => void;
 };
 
 /** CS-30: at most this many live command links per terminal (design §8 S2). */
@@ -187,6 +194,16 @@ function monoFont(host: HTMLElement): { fontFamily?: string; fontSize?: number }
   };
 }
 
+/** CS-37: a typed `safeCluster` refusal → static refusal copy (never `.message`); else null. */
+function safeRefusalMessage(err: unknown): string | null {
+  if (typeof err !== "object" || err === null || err instanceof Error) return null;
+  const e = err as { kind?: unknown; contextName?: unknown; reason?: unknown };
+  if (e.kind !== "safeCluster" || typeof e.contextName !== "string") return null;
+  const reason: SafeRefusalReason =
+    e.reason === "configInvalid" || e.reason === "unavailable" ? e.reason : "flagged";
+  return refusalText(e.contextName, reason);
+}
+
 /** Error text of a failed open: IpcError message / Error message, as text. */
 function openErrorMessage(err: unknown): string {
   if (err instanceof Error && err.message !== "") return err.message;
@@ -206,6 +223,9 @@ export function TerminalView({
   knownNames,
   pinnedNamespace,
   focusChipToken,
+  safeCluster = false,
+  safeContext = null,
+  onOpenClusters,
 }: TerminalViewProps): ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -560,7 +580,8 @@ export function TerminalView({
       })
       .catch((err: unknown) => {
         if (disposed) return;
-        const message = execTarget !== null ? execOpenErrorText(err) : openErrorMessage(err);
+        const message =
+          safeRefusalMessage(err) ?? (execTarget !== null ? execOpenErrorText(err) : openErrorMessage(err));
         stateRef.current = { ...stateRef.current, phase: "failed", error: message };
         setState(stateRef.current);
       });
@@ -691,7 +712,26 @@ export function TerminalView({
           </div>
         </div>
       )}
-      {state.phase === "exited" && (
+      {state.phase === "exited" && safeCluster && safeContext !== null && (
+        <div
+          data-testid="terminal-safe-notice"
+          role="status"
+          className="flex items-center justify-between gap-2 border-b border-info/40 bg-panel px-3 py-2 text-xs"
+        >
+          <p className="break-words text-fg">{terminalClosedNotice(safeContext)}</p>
+          {onOpenClusters !== undefined && (
+            <button
+              type="button"
+              data-testid="terminal-safe-notice-link"
+              onClick={onOpenClusters}
+              className="shrink-0 text-accent underline hover:text-fg"
+            >
+              Open settings
+            </button>
+          )}
+        </div>
+      )}
+      {state.phase === "exited" && !(safeCluster && safeContext !== null) && (
         <div
           data-testid="terminal-exit-banner"
           role={execExitText !== null ? "status" : undefined}

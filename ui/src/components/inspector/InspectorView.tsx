@@ -59,6 +59,8 @@ import {
 } from "../../lib/inspect/inspect";
 import { statusTone, type StatusTone } from "../PodsTable";
 import Icon from "../icons/Icon";
+import { SAFE_REASON } from "../../lib/safeCluster/writeGate";
+import { SAFE_DISABLED_CLASS, useSafeNudge } from "../mutation/ResourceActions";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
 import InspectorHistory from "./InspectorHistory";
@@ -115,6 +117,12 @@ type InspectorViewProps = {
    * cluster is connected).
    */
   onShell?: () => void;
+  /**
+   * CS-37 (37-3b): safe cluster ⇒ the Shell button stays visible but
+   * `aria-disabled` (a click only announces); the visible reason line comes
+   * with the `actions` slot (ResourceActions).
+   */
+  safeCluster?: boolean;
   /**
    * CS-12-2 (cs-12-mutations design §4.5 / ui-ux §2.1): an additive actions
    * slot rendered in the header area once the describe snapshot is shown
@@ -227,6 +235,7 @@ export default function InspectorView({
   loadPodSpec = describePodSpec,
   copyName = copyText,
   onShell,
+  safeCluster = false,
   actions,
   loadPodConfigRefs = resourcePodConfigRefs,
   revealSecret = secretReveal,
@@ -234,6 +243,7 @@ export default function InspectorView({
   topology,
 }: InspectorViewProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const { nudge: safeNudge, live: safeLive } = useSafeNudge();
   // CS-33: Topology panel toggle; the panel mounts only after the first open.
   const [topologyOpen, setTopologyOpen] = useState(false);
   const [data, setData] = useState<PodDescribe | null>(null);
@@ -315,11 +325,23 @@ export default function InspectorView({
                 type="button"
                 data-testid="inspector-shell"
                 aria-label={`Open shell in pod ${pod}`}
-                onClick={onShell}
-                className="rounded border border-border px-2 py-0.5 text-muted hover:text-accent"
+                aria-disabled={safeCluster ? true : undefined}
+                aria-describedby={safeCluster ? "inspector-shell-safe-reason" : undefined}
+                onClick={safeCluster ? safeNudge : onShell}
+                className={`rounded border border-border px-2 py-0.5 text-muted ${
+                  safeCluster ? SAFE_DISABLED_CLASS : "hover:text-accent"
+                }`}
               >
                 Shell
               </button>
+            )}
+            {onShell !== undefined && safeCluster && (
+              <>
+                <span id="inspector-shell-safe-reason" className="sr-only">
+                  {SAFE_REASON}
+                </span>
+                {safeLive}
+              </>
             )}
             {topology !== undefined && (
               <button

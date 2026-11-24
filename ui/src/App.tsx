@@ -1668,6 +1668,13 @@ export default function App() {
     if (safeContext === null) return;
     void setSafeFlag(safeContext, !windowSafe).catch(() => undefined);
   };
+  /** CS-37 (37-3b): the reason-line / notice link → Settings › Clusters (same command as the status item). */
+  const openClusters = (): void => {
+    registryRef.current?.dispatch(
+      { id: "settings.openClusters", args: {}, source: "menu" },
+      whenContextOf(document.activeElement),
+    );
+  };
   const liveId = liveWorkloadsId(shell, windowClusterId);
   const liveActivity = liveId === null ? null : (shell.activities[liveId] ?? null);
   /** CS-06b-2b (D5): the live tab's stored route ("" when it has none). */
@@ -4988,6 +4995,8 @@ export default function App() {
       return (
         <ManifestEditor
           key={activity.id}
+          safeCluster={windowSafe}
+          onOpenClusters={openClusters}
           clusterId={activity.clusterId}
           target={yamlTarget}
           locked={locked}
@@ -5084,6 +5093,8 @@ export default function App() {
             </button>
             {pinned !== null ? (
               <ResourceActions
+                safeCluster={windowSafe}
+                onOpenClusters={openClusters}
                 clusterId={pinned.id}
                 target={objRef}
                 scope={objClusterScope ? "cluster" : "namespaced"}
@@ -5155,6 +5166,8 @@ export default function App() {
       const inspectorActions =
         pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES ? (
           <ResourceActions
+            safeCluster={windowSafe}
+            onOpenClusters={openClusters}
             clusterId={pinned.id}
             target={{ group: "", version: "v1", resource: "pods", namespace: activity.namespace, name: shellPod }}
             onAction={(kind) => {
@@ -5176,6 +5189,7 @@ export default function App() {
           loadDescribe={describePod}
           focusToken={focusToken}
           onShell={onShell}
+          safeCluster={windowSafe}
           actions={inspectorActions}
           topology={
             pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
@@ -5252,6 +5266,8 @@ export default function App() {
                 const clusterDelete =
                   clusterActionsFor(clusterRef).length === 0 ? null : (
                     <ResourceActions
+                      safeCluster={windowSafe}
+                      onOpenClusters={openClusters}
                       clusterId={pinned.id}
                       target={clusterRef}
                       scope="cluster"
@@ -5276,6 +5292,8 @@ export default function App() {
               if (actionsFor(ref).length === 0) return workload;
               const cs12 = (
                 <ResourceActions
+                  safeCluster={windowSafe}
+                  onOpenClusters={openClusters}
                   clusterId={pinned.id}
                   target={ref}
                   onAction={(kind) => {
@@ -5569,6 +5587,9 @@ export default function App() {
               <TerminalView
                 activity={t}
                 visible={isActive}
+                safeCluster={windowSafe}
+                safeContext={safeContext}
+                onOpenClusters={openClusters}
                 onSession={onTerminalSession}
                 onNavigate={onTerminalNavigate}
                 onOpenObject={onTerminalOpenObject}
@@ -5680,6 +5701,9 @@ export default function App() {
               <TerminalView
                 activity={t}
                 visible={isActive}
+                safeCluster={windowSafe}
+                safeContext={safeContext}
+                onOpenClusters={openClusters}
                 onSession={onTerminalSession}
                 onNavigate={onTerminalNavigate}
                 onOpenObject={onTerminalOpenObject}
@@ -5842,6 +5866,7 @@ export default function App() {
               {/* CS-26-5 (R-26-8): right after the New window button; disabled
                   without a cluster. Dispatch source `menu` — a user surface. */}
               <NewTerminalButton
+                safeCluster={windowSafe}
                 onClick={() =>
                   registryRef.current?.dispatch(
                     { id: "workbench.newTerminal", args: {}, source: "menu" },
@@ -5982,6 +6007,8 @@ export default function App() {
               <ApplyDocuments
                 key={`${pinned.id}:${applyDocs.seq}`}
                 onApplyingChange={setApplyBusy}
+                safeCluster={windowSafe}
+                onOpenClusters={openClusters}
                 clusterId={pinned.id}
                 context={pinned.contextName}
                 namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? "default" : currentNamespace}
@@ -6031,6 +6058,8 @@ export default function App() {
               </div>
               <HelmPanel
                 key={pinned.id}
+                safeCluster={windowSafe}
+                onOpenClusters={openClusters}
                 clusterId={pinned.id}
                 context={pinned.contextName}
                 namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? null : currentNamespace}
@@ -6634,6 +6663,8 @@ export default function App() {
           <div className="fixed z-40" style={shellFlowAnchor()}>
             {shellFlow.status === "ready" && shellFlow.containers !== null ? (
               <PodExecPicker
+                safeCluster={windowSafe}
+                onOpenClusters={openClusters}
                 namespace={shellFlow.pod.namespace}
                 pod={shellFlow.pod.name}
                 containers={shellFlow.containers}
