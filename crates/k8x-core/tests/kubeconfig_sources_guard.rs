@@ -19,6 +19,13 @@ const FORBIDDEN_IN_AGENT_CRATES: &[&str] = &[
     "extra_sources",
     "create_pasted_kubeconfig",
     "sources::load_merged",
+    // G1 H1: trust decisions are user-only too
+    "kubeconfig_trust",
+    "trust_kubeconfig_file",
+    "untrust_kubeconfig_file",
+    "trust_candidate",
+    "TrustedFile",
+    "TrustedEntry",
 ];
 
 /// Crates an agent (MCP/ACP/policy) can reach: none may name the surface.
@@ -47,7 +54,9 @@ fn cs36_agent_crates_never_name_the_source_management_surface() {
         let mut files = Vec::new();
         rust_files(&crates_dir().join(name).join("src"), &mut files);
         for f in files {
-            let Ok(text) = fs::read_to_string(&f) else { continue };
+            let Ok(text) = fs::read_to_string(&f) else {
+                continue;
+            };
             for needle in FORBIDDEN_IN_AGENT_CRATES {
                 if text.contains(needle) {
                     hits.push(format!("{}: {needle}", f.display()));
@@ -79,7 +88,9 @@ fn cs36_only_the_config_crate_names_the_settings_key() {
         let mut files = Vec::new();
         rust_files(&krate.join("src"), &mut files);
         for f in files {
-            let Ok(text) = fs::read_to_string(&f) else { continue };
+            let Ok(text) = fs::read_to_string(&f) else {
+                continue;
+            };
             if text.contains("kubeconfig.extraSources") {
                 hits.push(f.display().to_string());
             }

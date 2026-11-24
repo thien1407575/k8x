@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use k8x_config::kubeconfig_sources::{
     ExtraSourceEntry, KUBECONFIG_SOURCES_KEY, MAX_EXTRA_SOURCES, MAX_SOURCE_PATH_CHARS, SourceKind,
-    validate_source_path,
+    plan_add_source, plan_remove_source, validate_source_path,
 };
 use k8x_config::settings::{
     SETTINGS_FILE_NAME, SettingKey, SettingsPatch, SettingsStore, SettingsWarning, parse_settings,
@@ -90,14 +90,20 @@ fn cs36cfg_key_name_is_pinned_and_is_not_a_generic_setting_key() {
         "not in the closed SettingKey set: Settings stays Copy, config_set/config_reset cannot name it"
     );
     assert!(
-        SettingKey::ALL.iter().all(|k| k.as_str() != KUBECONFIG_SOURCES_KEY),
+        SettingKey::ALL
+            .iter()
+            .all(|k| k.as_str() != KUBECONFIG_SOURCES_KEY),
         "reset-all and `modified` never list it"
     );
 }
 
 #[test]
 fn cs36cfg_generic_patch_cannot_carry_the_sources() {
-    for field in ["kubeconfigExtraSources", "kubeconfig.extraSources", "extraSources"] {
+    for field in [
+        "kubeconfigExtraSources",
+        "kubeconfig.extraSources",
+        "extraSources",
+    ] {
         let patch = serde_json::from_value::<SettingsPatch>(json!({ field: [] }));
         assert!(patch.is_err(), "config_set must reject {field:?} (unknown field)");
     }
@@ -112,7 +118,10 @@ fn cs36cfg_validate_accepts_absolute_paths() {
     assert!(validate_source_path(&abs("config")).is_ok());
     assert!(validate_source_path(&abs("my cluster (prod).yaml")).is_ok());
     #[cfg(unix)]
-    assert!(validate_source_path("/home/u/.kube/configs").is_ok(), ".kube is allowed");
+    assert!(
+        validate_source_path("/home/u/.kube/configs").is_ok(),
+        ".kube is allowed"
+    );
     #[cfg(windows)]
     {
         assert!(
@@ -143,12 +152,27 @@ fn cs36cfg_validate_rejects_unsafe_paths_without_echoing_them() {
         "/home/u/.ssh/config".to_owned(),
         "/home/u/.aws/credentials".to_owned(),
         "/home/u/.gnupg".to_owned(),
+        // G1 M2: case-insensitive on every platform (macOS volumes are), and the extended list
+        "/home/u/.SSH/config".to_owned(),
+        "/home/u/.Aws/credentials".to_owned(),
+        "/home/u/.azure/accessTokens.json".to_owned(),
+        "/home/u/.docker/config.json".to_owned(),
+        "/home/u/.password-store/x".to_owned(),
     ]);
     #[cfg(windows)]
     bad.extend([
         r"C:\Users\u\..\Administrator\x".to_owned(),
         r"C:\Users\u\.ssh\config".to_owned(),
         r"C:\Users\u\.aws\credentials".to_owned(),
+        // G1 M2: case, trailing dot/space, NTFS streams, verbatim prefix, extended list
+        r"C:\Users\u\.SSH\config".to_owned(),
+        r"C:\Users\u\.ssh.\config".to_owned(),
+        "C:\\Users\\u\\.ssh \\config".to_owned(),
+        r"C:\Users\u\kube\config:stream".to_owned(),
+        r"C:\Users\u\kube\config::$DATA".to_owned(),
+        r"\\?\C:\Users\u\.ssh\config".to_owned(),
+        r"C:\Users\u\.AZURE\x".to_owned(),
+        r"C:\Users\u\.docker\config.json".to_owned(),
         r"\\server\share\kubeconfig".to_owned(),
         r"\\?\UNC\server\share\kubeconfig".to_owned(),
         r"\\.\pipe\x".to_owned(),
@@ -161,7 +185,93 @@ fn cs36cfg_validate_rejects_unsafe_paths_without_echoing_them() {
     }
     let secret_path = abs("TOPSECRET-DIRNAME/..");
     let msg = format!("{:?}", validate_source_path(&secret_path));
-    assert!(!msg.contains("TOPSECRET-DIRNAME"), "error must not echo the value: {msg}");
+    assert!(
+        !msg.contains("TOPSECRET-DIRNAME"),
+        "error must not echo the value: {msg}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Pure planning functions (G1 M3): the validation ORDER lives in Zone A
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cs36cfg_plan_add_validates_path_then_duplicate_then_limit() {
+    let existing = vec![entry(SourceKind::File, "a.yaml")];
+
+    let ok = plan_add_source(&existing, &entry(SourceKind::Folder, "configs")).expect("planned");
+    assert_eq!(ok.len(), 2);
+    assert_eq!(ok[0], existing[0], "existing entries keep their order");
+    assert_eq!(
+        ok[1],
+        entry(SourceKind::Folder, "configs"),
+        "the new entry is appended"
+    );
+
+    let bad_path = ExtraSourceEntry {
+        kind: SourceKind::File,
+        path: "relative.yaml".to_owned(),
+    };
+    assert!(is_validation(&plan_add_source(&existing, &bad_path)));
+
+    let dup = plan_add_source(&existing, &entry(SourceKind::File, "a.yaml"));
+    assert!(is_validation(&dup), "same kind + path is a duplicate");
+    assert!(
+        format!("{dup:?}").contains("Already added."),
+        "static, actionable text the UI can show: {dup:?}"
+    );
+    assert!(
+        plan_add_source(&existing, &entry(SourceKind::Folder, "a.yaml")).is_ok(),
+        "same path, other kind is a different entry"
+    );
+
+    let full: Vec<ExtraSourceEntry> = (0..MAX_EXTRA_SOURCES)
+        .map(|i| entry(SourceKind::File, &format!("k{i}.yaml")))
+        .collect();
+    let over = plan_add_source(&full, &entry(SourceKind::File, "one-more.yaml"));
+    assert!(is_validation(&over));
+    assert!(format!("{over:?}").contains("At most 64 sources."), "{over:?}");
+
+    // invalid path wins over duplicate and over limit (order pinned)
+    let both = plan_add_source(&full, &bad_path);
+    assert!(
+        !format!("{both:?}").contains("At most 64"),
+        "the path check runs first: {both:?}"
+    );
+
+    let echoed = plan_add_source(
+        &existing,
+        &ExtraSourceEntry {
+            kind: SourceKind::File,
+            path: abs("TOPSECRET-DIRNAME/.."),
+        },
+    );
+    assert!(
+        !format!("{echoed:?}").contains("TOPSECRET-DIRNAME"),
+        "planning errors never echo the path"
+    );
+}
+
+#[test]
+fn cs36cfg_plan_remove_drops_exact_matches_only() {
+    let list = vec![
+        entry(SourceKind::File, "a.yaml"),
+        entry(SourceKind::Folder, "a.yaml"),
+        entry(SourceKind::File, "b.yaml"),
+    ];
+    let left = plan_remove_source(&list, SourceKind::File, &abs("a.yaml"));
+    assert_eq!(
+        left,
+        vec![
+            entry(SourceKind::Folder, "a.yaml"),
+            entry(SourceKind::File, "b.yaml")
+        ]
+    );
+    assert_eq!(
+        plan_remove_source(&list, SourceKind::File, &abs("missing.yaml")),
+        list,
+        "removing something that is not listed changes nothing"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -229,7 +339,10 @@ fn cs36cfg_set_rejects_invalid_duplicate_and_too_many_and_writes_nothing() {
     }];
     assert!(is_validation(&store.set_kubeconfig_sources(&relative)));
 
-    let dup = [entry(SourceKind::File, "a.yaml"), entry(SourceKind::File, "a.yaml")];
+    let dup = [
+        entry(SourceKind::File, "a.yaml"),
+        entry(SourceKind::File, "a.yaml"),
+    ];
     assert!(
         is_validation(&store.set_kubeconfig_sources(&dup)),
         "duplicate kind+path"
