@@ -56,6 +56,10 @@ function setup(over: Partial<Activity> = {}, onClose: () => void = () => {}) {
 describe("ObjectInspector with loadObject + loadEvents", () => {
   it("renders ObjectBody (overview + JSON + events) and never calls loadManifest", async () => {
     const { loadManifest, loadObject, loadEvents } = setup();
+    await screen.findByTestId("object-body-overview");
+    // CS-34 R-1c-1: Raw JSON is collapsed by default; open it before asserting the JSON body.
+    const jsonToggle = screen.getByTestId("section-json-toggle");
+    if (jsonToggle.getAttribute("aria-expanded") === "false") fireEvent.click(jsonToggle);
     expect(await screen.findByTestId("object-body-json")).toBeTruthy();
     await screen.findByTestId("object-events-empty");
     expect(screen.queryByTestId("object-inspector-manifest")).toBeNull();
@@ -69,7 +73,7 @@ describe("ObjectInspector with loadObject + loadEvents", () => {
   it("header and Esc/close still work", async () => {
     const onClose = vi.fn();
     setup({}, onClose);
-    await screen.findByTestId("object-body-json");
+    await screen.findByTestId("object-body-overview");
     expect(screen.getByTestId("object-inspector-name").textContent).toBe("web");
     fireEvent.click(screen.getByTestId("object-inspector-close"));
     expect(onClose).toHaveBeenCalledTimes(1);

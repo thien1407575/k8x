@@ -1,0 +1,20 @@
+EVD-cs-34-inspector-ux-1 (slice 34-1a, frame building blocks) — test output only
+Screenshot for EVD-cs-34-1 is deferred until the first demo (DECISIONS #32); the Pod inspector is not on the frame until 34-1b.
+
+Command: just ui-check   (date 2026-11-23, lane UI, no cargo)
+Result summary (real output):
+  Test Files  2 failed | 334 passed (336)
+  Tests       8 failed | 3241 passed (3249)
+
+All 8 failures are red tests of slice 34-6 (not this slice, frozen, untouched):
+  src/components/inspector/InspectorView.containerActions.test.tsx  (5 tests)
+  src/components/logs/LogsView.containerRequest.test.tsx            (3 tests)
+
+34-1a red files — none listed under FAIL, i.e. green:
+  src/components/inspector/frame/InspectorFrame.test.tsx
+  src/components/inspector/frame/InspectorSection.test.tsx
+  src/components/inspector/frame/SectionJumpBar.test.tsx
+  src/components/inspector/frame/InspectorResizeHandle.test.tsx
+  src/lib/inspect/panelWidth.test.ts
+  src/lib/inspect/sectionState.test.ts
+tsc + eslint stages of ui-check ran before vitest and passed (recipe reached the test step).

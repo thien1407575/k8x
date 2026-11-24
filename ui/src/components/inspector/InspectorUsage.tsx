@@ -56,7 +56,8 @@ import {
   sampleLabel,
   type UsageKind,
 } from "../../lib/metrics/usage";
-import { errorText } from "./InspectorView";
+import { errorText, type SectionControl } from "./InspectorView";
+import InspectorSection from "./frame/InspectorSection";
 import Icon from "../icons/Icon";
 
 export type LoadUsage = (clusterId: string, namespace: string, pod: string) => Promise<PodUsage>;
@@ -71,6 +72,8 @@ export type InspectorUsageProps = {
   loadUsage: LoadUsage;
   /** Bumped by InspectorView Refresh → reload (0 on mount). */
   reloadToken: number;
+  /** CS-34-1b (additive): render inside a collapsible `InspectorSection`. Absent = today's DOM. */
+  section?: SectionControl;
 };
 
 /** The five figure cells of one row (usage · request · limit · % req · % lim). */
@@ -130,7 +133,12 @@ function UsageTable({ kind, usage }: { kind: UsageKind; usage: PodUsage }) {
   );
 }
 
-export default function InspectorUsage({ clusterId, namespace, pod, loadUsage, reloadToken }: InspectorUsageProps) {
+/**
+ * The body (fetching + tables). With `section` it is the child of an
+ * `InspectorSection`, so it mounts — and fetches — only while the section is
+ * open (CS-34-1b: a closed section renders nothing).
+ */
+function UsageBody({ clusterId, namespace, pod, loadUsage, reloadToken }: InspectorUsageProps) {
   const [data, setData] = useState<PodUsage | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [receivedAt, setReceivedAt] = useState<number | null>(null);
@@ -274,10 +282,23 @@ export default function InspectorUsage({ clusterId, namespace, pod, loadUsage, r
     );
   }
 
+  return <>{body}</>;
+}
+
+export default function InspectorUsage({ section, ...props }: InspectorUsageProps) {
+  if (section === undefined) {
+    return (
+      <section data-testid="inspector-usage" aria-label="Usage">
+        <h3 className="font-medium text-muted">Usage</h3>
+        <UsageBody {...props} />
+      </section>
+    );
+  }
   return (
     <section data-testid="inspector-usage" aria-label="Usage">
-      <h3 className="font-medium text-muted">Usage</h3>
-      {body}
+      <InspectorSection id="usage" title="Usage" open={section.open} onToggle={section.onToggle}>
+        <UsageBody {...props} />
+      </InspectorSection>
     </section>
   );
 }

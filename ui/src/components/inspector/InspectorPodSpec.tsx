@@ -55,7 +55,8 @@ import {
   tolerationText,
   volumeSourceText,
 } from "../../lib/inspect/podSpec";
-import { errorText } from "./InspectorView";
+import { errorText, type SectionControl } from "./InspectorView";
+import InspectorSection from "./frame/InspectorSection";
 import Icon from "../icons/Icon";
 
 export type LoadPodSpec = (clusterId: string, namespace: string, pod: string) => Promise<PodSpecDescribe>;
@@ -67,9 +68,12 @@ export type InspectorPodSpecProps = {
   loadPodSpec: LoadPodSpec;
   /** Bumped by InspectorView Refresh → reload (0 on mount). */
   reloadToken: number;
+  /** CS-34-1b (additive): render inside a collapsible `InspectorSection`. Absent = today's DOM. */
+  section?: SectionControl;
 };
 
-export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpec, reloadToken }: InspectorPodSpecProps) {
+/** Body (fetching + content); under a `section` it mounts, and fetches, only while open. */
+function PodSpecBody({ clusterId, namespace, pod, loadPodSpec, reloadToken }: InspectorPodSpecProps) {
   const [data, setData] = useState<PodSpecDescribe | null>(null);
   const [error, setError] = useState<unknown>(null);
   // Per-run request id: a superseded load or an unmounted section drops its
@@ -290,10 +294,23 @@ export default function InspectorPodSpec({ clusterId, namespace, pod, loadPodSpe
     );
   }
 
+  return <>{body}</>;
+}
+
+export default function InspectorPodSpec({ section, ...props }: InspectorPodSpecProps) {
+  if (section === undefined) {
+    return (
+      <section data-testid="inspector-podspec" aria-label="Pod spec">
+        <h3 className="font-medium text-muted">Pod spec</h3>
+        <PodSpecBody {...props} />
+      </section>
+    );
+  }
   return (
     <section data-testid="inspector-podspec" aria-label="Pod spec">
-      <h3 className="font-medium text-muted">Pod spec</h3>
-      {body}
+      <InspectorSection id="spec" title="Pod spec" open={section.open} onToggle={section.onToggle}>
+        <PodSpecBody {...props} />
+      </InspectorSection>
     </section>
   );
 }

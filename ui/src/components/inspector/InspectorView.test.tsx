@@ -100,7 +100,9 @@ describe("InspectorView — loading & errors", () => {
     expect(screen.getByTestId("inspector-fetched").textContent).toMatch(/^Fetched \d{2}:\d{2}:\d{2} · source: kube API$/);
     fireEvent.click(screen.getByTestId("inspector-refresh"));
     expect(load).toHaveBeenCalledTimes(2);
-    expect((screen.getByTestId("inspector-refresh") as HTMLButtonElement).disabled).toBe(true);
+    // CS-34 (design.md §34-1a): the frame header Refresh is disabled only in the
+    // deleted state, never while a reload is pending; it keeps one stable "Refresh" name.
+    expect(screen.getByRole("button", { name: "Refresh" })).toBe(screen.getByTestId("inspector-refresh"));
     expect(screen.getByTestId("inspector-status")).toBeTruthy();
     await act(async () => second.resolve({ ...structuredClone(FIXTURE), status: "Running" }));
     await waitFor(() => expect(screen.getByTestId("inspector-status").textContent).toContain("Running"));

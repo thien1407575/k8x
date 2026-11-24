@@ -1,0 +1,22 @@
+EVD-cs-34-inspector-ux-6 — slice 34-6 (per-container Logs/Shell, UI)
+Date: 2026-11-24  Branch: ai/cc/cs-34-inspector-ux
+
+$ just ui-check   (tsc + eslint + vitest; UI lane — no cargo)
+ tsc: PASS   eslint: PASS
+ Test Files  342 passed (342)   Tests  3294 passed (3294)
+ Includes the frozen reds (now green, unmodified):
+   ui/src/components/inspector/InspectorView.containerActions.test.tsx
+   ui/src/components/logs/LogsView.containerRequest.test.tsx
+
+$ BASE_REF=959aa35 just guard
+ zone-guard: OK (no Zone A/B files)   test-integrity: OK
+
+Behaviour: Logs button on every container card (init/ephemeral too); Shell button on
+non-ephemeral cards, aria-disabled + "Container is not running" for init or non-running;
+LogsView containerRequest used on boot when listed (else default), new seq after boot
+restarts the session on that container, same seq = no restart. App: openLogs(pod,
+container?) keeps the logs tab deduped per pod (logsTarget unchanged); the request is
+kept in App state keyed by the logs tab's dedupe key (the activity id is not known at
+open time); Shell calls openExecTab directly with DEFAULT_EXEC_SHELL.
+
+Manual GUI screenshot: deferred until the first demo (DECISIONS #32).

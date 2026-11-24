@@ -3,9 +3,13 @@
  * (`target = "pod/<name>"`): a read-only describe snapshot (ui-shell §5.2
  * "Inspector", UXR-30 #6 / DECISIONS #30: requests/limits/QoS/OOMKilled from
  * the kube API, labelled with source + time). Events = CS-08b-1, usage =
- * CS-17, pod spec + copy name = CS-08b-2 (ui-ux §1: `InspectorPodSpec` after
- * Containers, before Conditions; header `inspector-copy-name` button copies
- * the route-validated pod name, `inspector-copy-status` after first click).
+ * CS-17, pod spec + copy name = CS-08b-2.
+ *
+ * CS-34-1b (cs-34-inspector-ux design.md §34-1b): the view is built on the
+ * shared `InspectorFrame` (header, summary strip, sticky jump bar, one
+ * collapsible `InspectorSection` style, one set of states incl. deleted).
+ * Section ids: `containers`, `events`, `environment`, `usage`, `history`,
+ * `spec`, `conditions`, `metadata`. A closed section renders no body.
  *
  * Contract (openspec/changes/cs-08a-row-keys-describe/design.md
  * §InspectorView — frozen testids/labels, test `InspectorView.test.tsx`):
@@ -19,13 +23,18 @@
  * - `inspector-skeleton` while the FIRST load is pending;
  * - error → `inspector-error` (k8s: `reason` + `hint`; other kinds:
  *   `message`) + `inspector-retry` ("Retry") → loads again;
- * - `inspector-refresh` button ("Refresh", disabled while loading) → loads
- *   again, previous data stays visible meanwhile;
+ * - `inspector-refresh` button ("Refresh") → loads again, previous data stays
+ *   visible meanwhile; disabled only in the deleted state;
+ * - deleted (CS-34): a reload answering 404 AFTER a successful load shows the
+ *   frame banner, keeps the snapshot dimmed + inert, disables Refresh and
+ *   Shell, drops the Environment section's body (every revealed Secret value
+ *   is re-masked by the unmount). A 404 on the first load is the error state;
  * - `inspector-fetched`: `Fetched <HH:MM:SS> · source: kube API`
  *   (local time of the last successful load — DECISIONS #30 labels);
- * - summary: `inspector-status`, `inspector-qos` (`qosText`),
- *   `inspector-node`, `inspector-pod-ip`, `inspector-controlled-by`
- *   (`<Kind>/<name>` or `—`), `inspector-service-account`;
+ * - header chip `inspector-status`; summary strip: `inspector-qos`
+ *   (`qosText`), `inspector-node`, `inspector-pod-ip`; Metadata:
+ *   `inspector-controlled-by` (`<Kind>/<name>` or `—`),
+ *   `inspector-service-account`;
  * - per container (`inspector-container-<name>`): header name + kind
  *   (`(init)`/`(ephemeral)` suffix), image, `stateText(state)`,
  *   `Restarts <n>`, last state when present (`Last: <stateText>`),
@@ -45,7 +54,7 @@
  *   (sanitized) and rendered as React text nodes — never raw HTML (ESLint-enforced);
  * - unmount while loading → no state update.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
 import { describePodSpec, podEvents, podUsage, resourcePodConfigRefs, secretReveal, type PodDescribe } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
@@ -57,20 +66,28 @@ import {
   qosText,
   stateText,
 } from "../../lib/inspect/inspect";
+import { useSectionState, type SectionDef } from "../../lib/inspect/sectionState";
 import { statusTone, type StatusTone } from "../PodsTable";
 import Icon from "../icons/Icon";
+import InspectorFrame, { type FrameState } from "./frame/InspectorFrame";
+import InspectorSection from "./frame/InspectorSection";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
 import InspectorHistory from "./InspectorHistory";
 import { cpuLimitMillis } from "../../lib/metrics/history";
 import InspectorPodSpec, { type LoadPodSpec } from "./InspectorPodSpec";
 import InspectorPodConfig from "./InspectorPodConfig";
+import InspectorEnvironment, { type LoadPodEnvironment } from "./InspectorEnvironment";
 import type { LoadPodConfigRefs, RevealSecret, ShowResource } from "../../lib/configData/types";
 import TopologyPanel from "../topology/TopologyPanel";
 import type { TopologyApi } from "../../lib/topology/useTopology";
-import type { TopoNode } from "../../lib/bindings";
+import type { ManifestView, ResourceRef, TopoNode } from "../../lib/bindings";
+import { podManifestRef, viewManifest } from "../../lib/manifest/manifest";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
+
+/** CS-34-1b: open/closed control a section component renders its `InspectorSection` with. */
+export type SectionControl = { open: boolean; onToggle: (open: boolean) => void };
 
 type InspectorViewProps = {
   activity: Activity;
@@ -89,9 +106,9 @@ type InspectorViewProps = {
   loadEvents?: LoadEvents;
   /**
    * CS-17 Step B (cs-17-pod-metrics design.md §"Bước B"): usage loader for
-   * the `InspectorUsage` section (right after the summary); absent →
-   * `podUsage` from `lib/api` (so `App.tsx` needs no change). Refresh
-   * reloads describe, events AND usage; no automatic usage refresh.
+   * the `InspectorUsage` section; absent → `podUsage` from `lib/api` (so
+   * `App.tsx` needs no change). Refresh reloads describe, events AND usage
+   * (while the section is open); no automatic usage refresh.
    */
   loadUsage?: LoadUsage;
   /**
@@ -116,22 +133,36 @@ type InspectorViewProps = {
    */
   onShell?: () => void;
   /**
+   * CS-34-6 (cs-34-inspector-ux design.md §34-6, additive): Logs button on
+   * every container card (`inspector-container-logs-<name>`). Absent => none.
+   */
+  onContainerLogs?: (container: string) => void;
+  /**
+   * CS-34-6 (additive): Shell button per container card
+   * (`inspector-container-shell-<name>`); `aria-disabled` + "Container is not
+   * running" for init or non-running containers; none for ephemeral.
+   */
+  onContainerShell?: (container: string) => void;
+  /**
    * CS-12-2 (cs-12-mutations design §4.5 / ui-ux §2.1): an additive actions
-   * slot rendered in the header area once the describe snapshot is shown
-   * (App passes `ResourceActions` for the pod while a cluster is connected).
-   * Absent ⇒ nothing extra is rendered (the CS-08a contract is unchanged).
+   * slot (App passes `ResourceActions` for the pod while a cluster is
+   * connected). CS-34-1b: rendered as items of the header overflow menu.
+   * Absent ⇒ nothing extra is rendered.
    */
   actions?: ReactNode;
   /** CS-24 24-2: "Config & env" loader; absent => `resourcePodConfigRefs` from `lib/api`. */
   loadPodConfigRefs?: LoadPodConfigRefs;
+  /** CS-34-4b: resolved Environment loader (`resourcePodEnvironment`); absent => the CS-24 "Config & env" body. */
+  loadPodEnvironment?: LoadPodEnvironment;
   /** CS-24 24-2: reveal fn; absent => `secretReveal` from `lib/api`. */
   revealSecret?: RevealSecret;
   /** CS-24 24-2: "Open in inspector" => registry `view.showResource`. */
   onShowResource?: ShowResource;
   /**
-   * CS-33 (33-3b, additive): present => a Topology toggle (the pod is the
-   * root) once the describe snapshot is shown. The panel mounts lazily on the
-   * first click (zero calls before). Absent => the DOM is unchanged.
+   * CS-33 (33-3b, additive): present => a Topology item in the overflow menu
+   * (the pod is the root) once the describe snapshot is shown. The panel
+   * mounts lazily on the first activation (zero calls before). Absent => the
+   * DOM is unchanged.
    */
   topology?: {
     namespace: string;
@@ -139,7 +170,25 @@ type InspectorViewProps = {
     api?: TopologyApi;
     onOpenNode: (node: TopoNode) => void;
   };
+  /** CS-34-1b (additive): Close X + Esc (Esc closes an open menu first). */
+  onClose?: () => void;
+  /** CS-34-3 type-only stubs (no behaviour yet): `inspector.podLayout`; default "sections". */
+  layout?: "sections" | "tabs";
+  /** CS-34-3: `inspector.rememberCollapsed`; default true. */
+  rememberSections?: boolean;
+  /** CS-34-3: `inspector.sectionShortcuts`; default false. */
+  sectionShortcuts?: boolean;
+  /** CS-34-3: `inspector.keepDeletedSnapshot`; default true. */
+  keepDeletedSnapshot?: boolean;
+  /** CS-34-3: `inspector.podRawJson`; default false. */
+  rawJson?: boolean;
+  /** CS-34-3: Raw JSON loader (same as the YAML tab's); absent => `viewManifest`. */
+  loadManifest?: (clusterId: string, target: ResourceRef) => Promise<ManifestView>;
 };
+
+/** CS-34-3: default Raw JSON loader (the YAML tab's `viewManifest`). */
+const defaultLoadManifest = (clusterId: string, target: ResourceRef): Promise<ManifestView> =>
+  viewManifest(clusterId, { ...target, namespace: target.namespace ?? null });
 
 /** CS-08b-2: clipboard writer (resolves when written, rejects on failure). */
 export type CopyName = (text: string) => Promise<void>;
@@ -169,6 +218,13 @@ export function errorText(err: unknown): string {
   return "Unexpected error";
 }
 
+/** CS-34-1b: NotFound = `IpcError` k8s with code 404 (design.md §34-1b). */
+function isNotFound(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as { kind?: unknown; code?: unknown };
+  return e.kind === "k8s" && e.code === 404;
+}
+
 /** Status value colour (D3: the text itself always carries the state). */
 const STATUS_CLASS: Record<StatusTone, string> = {
   ok: "text-ok",
@@ -178,19 +234,9 @@ const STATUS_CLASS: Record<StatusTone, string> = {
   muted: "text-muted",
 };
 
-/** S2 — content-shaped skeleton, static bars (reduced-motion safe). */
-function InspectorSkeleton() {
-  return (
-    <div data-testid="inspector-skeleton" aria-hidden="true" className="flex flex-col gap-2.5 p-3">
-      {Array.from({ length: 6 }, (_, row) => (
-        <div key={row} className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3">
-          <div className="h-4 rounded bg-panel2" />
-          <div className="h-4 rounded bg-panel2" />
-        </div>
-      ))}
-    </div>
-  );
-}
+const ACTION_BTN =
+  "inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-muted hover:text-accent disabled:opacity-50";
+const MENU_ITEM = "rounded px-2 py-1 text-left text-fg hover:bg-panel2";
 
 /** S5/S6/S7 — one error frame for every failure, with Retry. */
 function ErrorFrame({ text, onRetry }: { text: string; onRetry: () => void }) {
@@ -218,6 +264,77 @@ function ErrorFrame({ text, onRetry }: { text: string; onRetry: () => void }) {
   );
 }
 
+/**
+ * CS-34-3: Pod Raw JSON body — loads the pod manifest (same loader as the YAML
+ * tab) when it mounts (= the section opens) and again on every Refresh
+ * (`reloadToken`); the previous text stays visible while reloading. A failure
+ * is an alert inside the section, never the pod error frame.
+ */
+function PodRawJson({
+  clusterId,
+  namespace,
+  pod,
+  loadManifest,
+  reloadToken,
+}: {
+  clusterId: string;
+  namespace: string;
+  pod: string | null;
+  loadManifest: (clusterId: string, target: ResourceRef) => Promise<ManifestView>;
+  reloadToken: number;
+}) {
+  const [state, setState] = useState<{ text: string } | { error: unknown } | null>(null);
+  const loadRef = useRef(loadManifest);
+  loadRef.current = loadManifest;
+
+  useEffect(() => {
+    if (pod === null) return;
+    let alive = true;
+    loadRef.current(clusterId, podManifestRef(namespace, pod)).then(
+      (v) => {
+        if (alive) setState({ text: v.text });
+      },
+      (err: unknown) => {
+        if (alive) setState({ error: err });
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [clusterId, namespace, pod, reloadToken]);
+
+  if (state === null) {
+    return (
+      <p role="status" className="text-muted">
+        Loading…
+      </p>
+    );
+  }
+  if ("error" in state) {
+    return (
+      <p role="alert" className="flex items-center gap-1 text-err">
+        <Icon name="warning" className="shrink-0" />
+        {displayText(errorText(state.error))}
+      </p>
+    );
+  }
+  return (
+    <pre data-testid="inspector-raw-json" className="mono whitespace-pre-wrap break-all text-xs text-fg">
+      {state.text}
+    </pre>
+  );
+}
+
+/** One `label value` pair of the summary strip. */
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <span className="inline-flex gap-1">
+      <span className="text-muted">{label}</span>
+      {children}
+    </span>
+  );
+}
+
 export default function InspectorView({
   activity,
   loadDescribe,
@@ -227,12 +344,23 @@ export default function InspectorView({
   loadPodSpec = describePodSpec,
   copyName = copyText,
   onShell,
+  onContainerLogs,
+  onContainerShell,
   actions,
   loadPodConfigRefs = resourcePodConfigRefs,
+  loadPodEnvironment,
   revealSecret = secretReveal,
   onShowResource,
   topology,
+  onClose,
+  layout = "sections",
+  rememberSections = true,
+  sectionShortcuts = false,
+  keepDeletedSnapshot = true,
+  rawJson = false,
+  loadManifest = defaultLoadManifest,
 }: InspectorViewProps) {
+  const tabbed = layout === "tabs";
   const rootRef = useRef<HTMLDivElement>(null);
   // CS-33: Topology panel toggle; the panel mounts only after the first open.
   const [topologyOpen, setTopologyOpen] = useState(false);
@@ -240,9 +368,12 @@ export default function InspectorView({
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
+  // CS-34: a reload answered 404 after a successful load.
+  const [deleted, setDeleted] = useState(false);
   // Bumped by Retry/Refresh to re-run the load effect (same activity args).
   const [loadTick, setLoadTick] = useState(0);
   const reload = useCallback(() => setLoadTick((t) => t + 1), []);
+  const hasDataRef = useRef(false);
 
   const { clusterId, namespace, target } = activity;
   const pod = podOfInspectorTarget(target);
@@ -271,13 +402,20 @@ export default function InspectorView({
     loadDescribe(clusterId, namespace, pod).then(
       (d) => {
         if (!alive) return;
+        hasDataRef.current = true;
         setData(d);
         setFetchedAt(Date.now());
+        setDeleted(false);
         setLoading(false);
       },
       (err: unknown) => {
         if (!alive) return;
-        setError(err);
+        if (hasDataRef.current && isNotFound(err)) {
+          // Deleted while open: keep the last snapshot (frame dims + inerts it).
+          setDeleted(true);
+        } else {
+          setError(err);
+        }
         setLoading(false);
       },
     );
@@ -291,261 +429,446 @@ export default function InspectorView({
     if (focusToken !== undefined && focusToken > 0) rootRef.current?.focus();
   }, [focusToken]);
 
-  let body: ReactNode;
-  if (pod === null) {
-    body = <ErrorFrame text="Unsupported inspector target" onRetry={reload} />;
-  } else if (error !== null) {
-    body = <ErrorFrame text={errorText(error)} onRetry={reload} />;
-  } else if (data === null) {
-    body = <InspectorSkeleton />;
-  } else {
-    body = (
-      <div className="flex flex-col gap-3 p-3 text-xs">
-        {/* Header: pod identity + Refresh + source/time label (S3/S4). */}
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="mono truncate text-sm font-semibold" title={data.name}>
-              {displayText(data.name)}
-            </h2>
-            <p className="text-muted">{displayText(data.namespace)}</p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {onShell !== undefined && (
-              <button
-                type="button"
-                data-testid="inspector-shell"
-                aria-label={`Open shell in pod ${pod}`}
-                onClick={onShell}
-                className="rounded border border-border px-2 py-0.5 text-muted hover:text-accent"
-              >
-                Shell
-              </button>
-            )}
-            {topology !== undefined && (
-              <button
-                type="button"
-                data-testid="inspector-topology-tab"
-                aria-pressed={topologyOpen}
-                onClick={() => setTopologyOpen((o) => !o)}
-                className="rounded border border-border px-2 py-0.5 text-muted hover:text-accent aria-pressed:text-accent"
-              >
-                Topology
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="inspector-copy-name"
-              onClick={onCopyName}
-              className="rounded border border-border px-2 py-0.5 text-muted hover:text-accent"
-            >
-              Copy name
-            </button>
-            {copyStatus !== null && (
-              <span
-                data-testid="inspector-copy-status"
-                role="status"
-                className={copyStatus === "Copied" ? "text-ok" : "text-err"}
-              >
-                {copyStatus}
-              </span>
-            )}
-            <button
-              type="button"
-              data-testid="inspector-refresh"
-              disabled={loading}
-              onClick={reload}
-              className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-muted hover:text-accent disabled:opacity-50"
-            >
-              <Icon name="refresh" className="shrink-0" />
-              {loading ? "Refreshing…" : "Refresh"}
-            </button>
-          </div>
+  const conditionsOpen = data !== null && data.conditions.some((c) => c.status === "False");
+  const defs: readonly SectionDef[] = [
+    { id: "containers", title: "Containers", defaultOpen: true },
+    { id: "events", title: "Events", defaultOpen: true },
+    { id: "environment", title: "Environment", defaultOpen: true },
+    { id: "usage", title: "Usage", defaultOpen: false },
+    { id: "history", title: "History", defaultOpen: true },
+    { id: "spec", title: "Pod spec", defaultOpen: false },
+    { id: "conditions", title: "Conditions", defaultOpen: conditionsOpen },
+    { id: "metadata", title: "Metadata", defaultOpen: true },
+    ...(rawJson ? [{ id: "json", title: "Raw JSON", defaultOpen: false }] : []),
+  ];
+  const sections = useSectionState("pod", defs, { remember: rememberSections });
+  const { setOpen } = sections;
+  // Tabs layout: the one rendered section is always shown; toggling is a no-op
+  // (nothing is written to the section memory either).
+  const isOpen = (id: string): boolean => tabbed || sections.isOpen(id);
+  const toggle = (id: string, open: boolean): void => {
+    if (!tabbed) setOpen(id, open);
+  };
+  const control = (id: string): SectionControl => ({
+    open: isOpen(id),
+    onToggle: (open) => toggle(id, open),
+  });
+
+  // Jump bar: open the section, then scroll to it and focus its heading
+  // (tabs: select the tab instead).
+  const [jump, setJump] = useState<{ id: string; n: number } | null>(null);
+  const [tab, setTab] = useState<string | null>(null);
+  const onJump = useCallback(
+    (id: string) => {
+      if (tabbed) {
+        setTab(id);
+        return;
+      }
+      setOpen(id, true);
+      setJump((j) => ({ id, n: (j?.n ?? 0) + 1 }));
+    },
+    [setOpen, tabbed],
+  );
+  useEffect(() => {
+    if (jump === null) return;
+    const root = rootRef.current;
+    if (root === null) return;
+    const reduced =
+      typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    root
+      .querySelector<HTMLElement>(`#inspector-section-${jump.id}`)
+      ?.scrollIntoView?.({ block: "start", behavior: reduced ? "auto" : "smooth" });
+    root.querySelector<HTMLElement>(`[data-testid="section-${jump.id}-toggle"]`)?.focus();
+  }, [jump]);
+
+  // Esc while the root itself holds focus (the `d` target); Esc from inside
+  // the frame is handled (and stopped) by InspectorFrame.
+  const onRootKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape" && e.target === e.currentTarget) onClose?.();
+  };
+
+  const showError = pod === null || error !== null;
+  const showData = pod !== null && data !== null && error === null;
+  const frameState: FrameState =
+    !showError && data === null
+      ? { kind: "loading" }
+      : deleted && showData
+        ? { kind: "deleted", lastSeen: new Date(fetchedAt ?? Date.now()) }
+        : { kind: "ready" };
+
+  // keepDeletedSnapshot=false: a deleted pod shows no snapshot at all.
+  const dropSnapshot = deleted && !keepDeletedSnapshot;
+  const jumpSections = showData && !dropSnapshot
+    ? [
+        { id: "containers", title: "Containers" },
+        { id: "events", title: "Events" },
+        { id: "environment", title: "Environment" },
+        { id: "usage", title: "Usage" },
+        { id: "history", title: "History" },
+        { id: "spec", title: "Pod spec" },
+        ...(data.conditions.length > 0 ? [{ id: "conditions", title: "Conditions" }] : []),
+        { id: "metadata", title: "Metadata" },
+        ...(rawJson ? [{ id: "json", title: "Raw JSON" }] : []),
+      ]
+    : [];
+  const selectedTab = jumpSections.some((s) => s.id === tab) ? tab : (jumpSections[0]?.id ?? null);
+  /** Tabs layout renders only the selected section (other bodies are unmounted). */
+  const show = (id: string): boolean => !tabbed || selectedTab === id;
+
+  const chips = (
+    <>
+      <span className="rounded border border-border px-1.5 py-0.5">{displayText(namespace)}</span>
+      {showData && !deleted && (
+        <span
+          data-testid="inspector-status"
+          className={`rounded border border-border px-1.5 py-0.5 font-medium ${STATUS_CLASS[statusTone(data.status)]}`}
+        >
+          {displayText(data.status)}
+        </span>
+      )}
+      {copyStatus !== null && (
+        <span data-testid="inspector-copy-status" role="status" className={copyStatus === "Copied" ? "text-ok" : "text-err"}>
+          {copyStatus}
+        </span>
+      )}
+    </>
+  );
+
+  const primaryActions =
+    showData && onShell !== undefined ? (
+      <button
+        type="button"
+        data-testid="inspector-shell"
+        aria-label={`Open shell in pod ${pod}`}
+        disabled={deleted}
+        title={deleted ? "The pod was deleted" : undefined}
+        onClick={onShell}
+        className={ACTION_BTN}
+      >
+        Shell
+      </button>
+    ) : undefined;
+
+  const hasActions = actions !== undefined && actions !== null;
+  const menu =
+    showData && !deleted && (topology !== undefined || hasActions) ? (
+      <>
+        {topology !== undefined && (
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="inspector-topology-tab"
+            onClick={() => setTopologyOpen((o) => !o)}
+            className={MENU_ITEM}
+          >
+            {topologyOpen ? "Hide topology" : "Show topology"}
+          </button>
+        )}
+        {hasActions && actions}
+      </>
+    ) : undefined;
+
+  let summary: ReactNode;
+  let content: ReactNode;
+  if (showError) {
+    content = <ErrorFrame text={pod === null ? "Unsupported inspector target" : errorText(error)} onRetry={reload} />;
+  } else if (showData && dropSnapshot) {
+    content = (
+      <p data-testid="inspector-snapshot-dropped" className="px-3 py-3 text-muted">
+        Last snapshot not kept
+      </p>
+    );
+  } else if (showData) {
+    const mainContainers = data.containers.filter((c) => c.kind !== "init" && c.kind !== "ephemeral");
+    const restarts = data.containers.reduce((n, c) => n + c.restartCount, 0);
+    summary = (
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
+          <Fact label="Ready">
+            <span>
+              {mainContainers.filter((c) => c.ready).length}/{mainContainers.length}
+            </span>
+          </Fact>
+          <Fact label="Restarts">
+            <span>{restarts}</span>
+          </Fact>
+          <Fact label="Node">
+            <span data-testid="inspector-node">{displayText(data.node)}</span>
+          </Fact>
+          <Fact label="Pod IP">
+            <span data-testid="inspector-pod-ip" className="mono">
+              {displayText(data.podIp)}
+            </span>
+          </Fact>
+          <Fact label="QoS">
+            <span data-testid="inspector-qos">{qosText(data.qosClass)}</span>
+          </Fact>
         </div>
-        {/* CS-12-2: the actions slot (ResourceActions) sits on its own line
-            under the header buttons, right-aligned (ui-ux §2.1). */}
-        {actions !== undefined && actions !== null && <div className="-mt-1 flex justify-end">{actions}</div>}
         {fetchedAt !== null && (
           <p data-testid="inspector-fetched" className="text-muted">
             Fetched {clockTime(fetchedAt)} · source: kube API
           </p>
         )}
+      </div>
+    );
 
-        {/* Summary (S3 order; optional DTO fields below the frozen six). */}
-        <div className="grid grid-cols-[8rem_minmax(0,1fr)] gap-x-3 gap-y-1">
-          <span className="text-muted">Status</span>
-          <span data-testid="inspector-status" className={`font-medium ${STATUS_CLASS[statusTone(data.status)]}`}>
-            {displayText(data.status)}
-          </span>
-          <span className="text-muted">QoS</span>
-          <span data-testid="inspector-qos">{qosText(data.qosClass)}</span>
-          <span className="text-muted">Node</span>
-          <span data-testid="inspector-node">{displayText(data.node)}</span>
-          <span className="text-muted">Pod IP</span>
-          <span data-testid="inspector-pod-ip" className="mono">
-            {displayText(data.podIp)}
-          </span>
-          <span className="text-muted">Controlled by</span>
-          <span data-testid="inspector-controlled-by">
-            {data.controlledBy === null
-              ? "—"
-              : `${displayText(data.controlledBy.kind)}/${displayText(data.controlledBy.name)}`}
-          </span>
-          <span className="text-muted">Service account</span>
-          <span data-testid="inspector-service-account">{displayText(data.serviceAccount)}</span>
-          <span className="text-muted">Phase</span>
-          <span>{displayText(data.phase)}</span>
-          <span className="text-muted">Host IP</span>
-          <span className="mono">{displayText(data.hostIp)}</span>
-          <span className="text-muted">Priority</span>
-          <span>{displayText(data.priorityClass)}</span>
-          <span className="text-muted">Created</span>
-          <span className="mono">{displayText(data.createdAt)}</span>
-        </div>
+    const trueConditions = data.conditions.filter((c) => c.status === "True").length;
+    content = (
+      <div className="flex flex-col">
+        {/* Deleted: the header no longer claims a live state; the last known one
+            is part of the dimmed snapshot. */}
+        {deleted && (
+          <p className="border-b border-border px-3 py-2 text-muted">
+            Last known status{" "}
+            <span data-testid="inspector-status" className={STATUS_CLASS[statusTone(data.status)]}>
+              {displayText(data.status)}
+            </span>
+          </p>
+        )}
+        {show("containers") && (
+        <InspectorSection
+          id="containers"
+          title="Containers"
+          count={data.containers.length}
+          open={isOpen("containers")}
+          onToggle={(open) => toggle("containers", open)}
+        >
+          {/* DTO order: main → init → ephemeral (B7). */}
+          <div className="flex flex-col gap-2">
+            {data.containers.map((c) => (
+              <section
+                key={c.name}
+                data-testid={`inspector-container-${c.name}`}
+                className="rounded border border-border bg-panel/50 p-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="mono text-sm font-semibold">
+                    {displayText(c.name)}
+                    {c.kind === "init" ? " (init)" : c.kind === "ephemeral" ? " (ephemeral)" : ""}
+                  </h4>
+                  {c.oomKilled && (
+                    <span
+                      data-testid={`inspector-oom-${c.name}`}
+                      className="inline-flex shrink-0 items-center gap-1 rounded border border-err/40 bg-err/10 px-1.5 py-0.5 font-medium text-err"
+                    >
+                      <Icon name="warning" className="shrink-0" /> OOMKilled
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1.5">
+                  <span className="text-muted">Image </span>
+                  <span className="mono break-all">{displayText(c.image)}</span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span>{stateText(c.state)}</span>
+                  <span className="text-muted">Ready {c.ready ? "true" : "false"}</span>
+                  <span>Restarts {c.restartCount}</span>
+                </div>
+                {c.lastState !== null && <div className="mt-1 text-muted">Last: {stateText(c.lastState)}</div>}
 
-        {/* Usage (CS-17 Step B) — metrics-server figures; mounts only once the describe snapshot is shown. */}
+                {(onContainerLogs !== undefined || (onContainerShell !== undefined && c.kind !== "ephemeral")) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {onContainerLogs !== undefined && (
+                      <button
+                        type="button"
+                        data-testid={`inspector-container-logs-${c.name}`}
+                        className="rounded border border-border px-2 py-0.5 hover:bg-panel"
+                        onClick={() => onContainerLogs(c.name)}
+                      >
+                        Logs
+                      </button>
+                    )}
+                    {onContainerShell !== undefined && c.kind !== "ephemeral" && (
+                      <>
+                        <button
+                          type="button"
+                          data-testid={`inspector-container-shell-${c.name}`}
+                          aria-disabled={c.kind === "init" || c.state.state !== "running" ? "true" : undefined}
+                          className="rounded border border-border px-2 py-0.5 hover:bg-panel aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                          onClick={() => {
+                            if (c.kind === "init" || c.state.state !== "running") return;
+                            onContainerShell(c.name);
+                          }}
+                        >
+                          Shell
+                        </button>
+                        {(c.kind === "init" || c.state.state !== "running") && (
+                          <span className="text-muted">Container is not running</span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* Requests/limits — raw quantities, `—` when unset (never 0). */}
+                <div className="mt-2 grid grid-cols-[5.5rem_1fr_1fr] gap-x-3 gap-y-0.5">
+                  <span className="text-muted">Resources</span>
+                  <span className="text-muted">CPU</span>
+                  <span className="text-muted">Memory</span>
+                  <span className="text-muted">Requests</span>
+                  <span data-testid={`inspector-req-${c.name}-cpu`} className="mono">
+                    {quantityOf(c.resources.requests, "cpu")}
+                  </span>
+                  <span data-testid={`inspector-req-${c.name}-memory`} className="mono">
+                    {quantityOf(c.resources.requests, "memory")}
+                  </span>
+                  <span className="text-muted">Limits</span>
+                  <span data-testid={`inspector-lim-${c.name}-cpu`} className="mono">
+                    {quantityOf(c.resources.limits, "cpu")}
+                  </span>
+                  <span data-testid={`inspector-lim-${c.name}-memory`} className="mono">
+                    {quantityOf(c.resources.limits, "memory")}
+                  </span>
+                </div>
+
+                {c.ports.length > 0 && (
+                  <div className="mt-1.5">
+                    <span className="text-muted">Ports </span>
+                    {c.ports.map((p, i) => (
+                      <span key={`${p.containerPort}-${p.protocol ?? ""}-${p.name ?? ""}-${i}`} className="mono">
+                        {i > 0 ? ", " : ""}
+                        {p.name !== null ? `${displayText(p.name)} ` : ""}
+                        {p.containerPort}/{displayText(p.protocol ?? "TCP")}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {c.env.length > 0 && (
+                  <div className="mt-1.5">
+                    <span className="text-muted">Env</span>
+                    <ul data-testid={`inspector-env-${c.name}`} className="mt-0.5 flex flex-col gap-0.5">
+                      {c.env.map((v, i) => (
+                        <li key={`${v.name}-${i}`} className="mono break-all">
+                          {displayText(v.name)}: {envSourceText(v)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {c.envFrom.length > 0 && (
+                  <div className="mt-1.5">
+                    <span className="text-muted">Env from</span>
+                    <ul className="mt-0.5 flex flex-col gap-0.5">
+                      {c.envFrom.map((f, i) => (
+                        <li key={`${f.kind}-${f.name}-${i}`} className="mono break-all">
+                          all keys of {f.kind === "secret" ? "secret" : "configmap"} {displayText(f.name)}
+                          {f.prefix !== null && f.prefix !== "" ? ` (prefix ${displayText(f.prefix)})` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </section>
+            ))}
+          </div>
+        </InspectorSection>
+        )}
+
+        {/* Events (CS-08b-1) — mounts only once the describe snapshot is shown. */}
+        {show("events") && (
+        <InspectorEvents
+          clusterId={clusterId}
+          namespace={namespace}
+          pod={pod}
+          loadEvents={loadEvents}
+          reloadToken={loadTick}
+          section={control("events")}
+        />
+        )}
+
+        {/* CS-24 24-2: "Config & env" (lazy: 0 calls before its own expand). The
+            panel Refresh (loadTick) refetches and re-masks. Deleted: the body
+            is dropped, which re-masks every revealed Secret value. */}
+        {show("environment") && (
+        <InspectorSection
+          id="environment"
+          title="Environment"
+          open={isOpen("environment")}
+          onToggle={(open) => toggle("environment", open)}
+        >
+          {deleted ? (
+            <p className="text-muted">Not available — the pod was deleted.</p>
+          ) : loadPodEnvironment !== undefined ? (
+            <InspectorEnvironment
+              clusterId={clusterId}
+              namespace={namespace}
+              pod={pod}
+              loadEnvironment={loadPodEnvironment}
+              revealSecret={revealSecret}
+              onShowResource={onShowResource}
+              refreshToken={loadTick}
+            />
+          ) : (
+            <InspectorPodConfig
+              clusterId={clusterId}
+              namespace={namespace}
+              pod={pod}
+              loadRefs={loadPodConfigRefs}
+              revealSecret={revealSecret}
+              onShowResource={onShowResource}
+              refreshToken={loadTick}
+              embedded
+            />
+          )}
+        </InspectorSection>
+        )}
+
+        {/* Usage (CS-17 Step B) — closed by default; fetches on first open. */}
+        {show("usage") && (
         <InspectorUsage
           clusterId={clusterId}
           namespace={namespace}
           pod={pod}
           loadUsage={loadUsage}
           reloadToken={loadTick}
+          section={control("usage")}
         />
+        )}
 
         {/* History (CS-32) — Prometheus history + CPU throttling; no request until a target is chosen. */}
-        <InspectorHistory
-          clusterId={clusterId}
-          namespace={namespace}
-          pod={pod}
-          containers={data.containers
-            .filter((c) => c.kind !== "init")
-            .map((c) => ({ name: c.name, cpuLimitMillis: cpuLimitMillis(c.resources.limits) }))}
-          reloadToken={loadTick}
-        />
+        {show("history") && (
+        <InspectorSection
+          id="history"
+          title="History"
+          open={isOpen("history")}
+          onToggle={(open) => toggle("history", open)}
+        >
+          <InspectorHistory
+            clusterId={clusterId}
+            namespace={namespace}
+            pod={pod}
+            containers={data.containers
+              .filter((c) => c.kind !== "init")
+              .map((c) => ({ name: c.name, cpuLimitMillis: cpuLimitMillis(c.resources.limits) }))}
+            reloadToken={loadTick}
+            embedded
+          />
+        </InspectorSection>
+        )}
 
-        {/* Containers — DTO order: main → init → ephemeral (B7). */}
-        {data.containers.map((c) => (
-          <section
-            key={c.name}
-            data-testid={`inspector-container-${c.name}`}
-            className="rounded border border-border bg-panel/50 p-2.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="mono text-sm font-semibold">
-                {displayText(c.name)}
-                {c.kind === "init" ? " (init)" : c.kind === "ephemeral" ? " (ephemeral)" : ""}
-              </h3>
-              {c.oomKilled && (
-                <span
-                  data-testid={`inspector-oom-${c.name}`}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-err/40 bg-err/10 px-1.5 py-0.5 font-medium text-err"
-                >
-                  <Icon name="warning" className="shrink-0" /> OOMKilled
-                </span>
-              )}
-            </div>
-            <div className="mt-1.5">
-              <span className="text-muted">Image </span>
-              <span className="mono break-all">{displayText(c.image)}</span>
-            </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>{stateText(c.state)}</span>
-              <span className="text-muted">Ready {c.ready ? "true" : "false"}</span>
-              <span>Restarts {c.restartCount}</span>
-            </div>
-            {c.lastState !== null && (
-              <div className="mt-1 text-muted">Last: {stateText(c.lastState)}</div>
-            )}
-
-            {/* Requests/limits — raw quantities, `—` when unset (never 0). */}
-            <div className="mt-2 grid grid-cols-[5.5rem_1fr_1fr] gap-x-3 gap-y-0.5">
-              <span className="text-muted">Resources</span>
-              <span className="text-muted">CPU</span>
-              <span className="text-muted">Memory</span>
-              <span className="text-muted">Requests</span>
-              <span data-testid={`inspector-req-${c.name}-cpu`} className="mono">
-                {quantityOf(c.resources.requests, "cpu")}
-              </span>
-              <span data-testid={`inspector-req-${c.name}-memory`} className="mono">
-                {quantityOf(c.resources.requests, "memory")}
-              </span>
-              <span className="text-muted">Limits</span>
-              <span data-testid={`inspector-lim-${c.name}-cpu`} className="mono">
-                {quantityOf(c.resources.limits, "cpu")}
-              </span>
-              <span data-testid={`inspector-lim-${c.name}-memory`} className="mono">
-                {quantityOf(c.resources.limits, "memory")}
-              </span>
-            </div>
-
-            {c.ports.length > 0 && (
-              <div className="mt-1.5">
-                <span className="text-muted">Ports </span>
-                {c.ports.map((p, i) => (
-                  <span key={`${p.containerPort}-${p.protocol ?? ""}-${p.name ?? ""}-${i}`} className="mono">
-                    {i > 0 ? ", " : ""}
-                    {p.name !== null ? `${displayText(p.name)} ` : ""}
-                    {p.containerPort}/{displayText(p.protocol ?? "TCP")}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {c.env.length > 0 && (
-              <div className="mt-1.5">
-                <span className="text-muted">Env</span>
-                <ul data-testid={`inspector-env-${c.name}`} className="mt-0.5 flex flex-col gap-0.5">
-                  {c.env.map((v, i) => (
-                    <li key={`${v.name}-${i}`} className="mono break-all">
-                      {displayText(v.name)}: {envSourceText(v)}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {c.envFrom.length > 0 && (
-              <div className="mt-1.5">
-                <span className="text-muted">Env from</span>
-                <ul className="mt-0.5 flex flex-col gap-0.5">
-                  {c.envFrom.map((f, i) => (
-                    <li key={`${f.kind}-${f.name}-${i}`} className="mono break-all">
-                      all keys of {f.kind === "secret" ? "secret" : "configmap"} {displayText(f.name)}
-                      {f.prefix !== null && f.prefix !== "" ? ` (prefix ${displayText(f.prefix)})` : ""}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </section>
-        ))}
-
-        {/* Pod spec (CS-08b-2) — mounts only once the describe snapshot is shown;
-            position per ui-ux §1: after Containers, before Conditions. */}
+        {/* Pod spec (CS-08b-2) — closed by default; fetches on first open. */}
+        {show("spec") && (
         <InspectorPodSpec
           clusterId={clusterId}
           namespace={namespace}
           pod={pod}
           loadPodSpec={loadPodSpec}
           reloadToken={loadTick}
+          section={control("spec")}
         />
+        )}
 
-        {/* CS-24 24-2 (OQ-24-23): "Config & env" after the Pod spec section;
-            collapsed + lazy (0 calls before expand). `inspector-refresh`
-            bumps loadTick → the section re-masks every revealed value. */}
-        <InspectorPodConfig
-          clusterId={clusterId}
-          namespace={namespace}
-          pod={pod}
-          loadRefs={loadPodConfigRefs}
-          revealSecret={revealSecret}
-          onShowResource={onShowResource}
-          refreshToken={loadTick}
-        />
-
-        {data.conditions.length > 0 && (
-          <section>
-            <h3 className="font-medium text-muted">Conditions</h3>
-            <div data-testid="inspector-conditions" className="mt-0.5 flex flex-col gap-0.5">
+        {show("conditions") && data.conditions.length > 0 && (
+          <InspectorSection
+            id="conditions"
+            title="Conditions"
+            status={`${trueConditions}/${data.conditions.length} true`}
+            open={isOpen("conditions")}
+            onToggle={(open) => toggle("conditions", open)}
+          >
+            <div data-testid="inspector-conditions" className="flex flex-col gap-0.5">
               {data.conditions.map((cond, i) => (
                 <div key={`${cond.type}-${i}`}>
                   {displayText(cond.type)} · {displayText(cond.status)} ·{" "}
@@ -553,46 +876,92 @@ export default function InspectorView({
                 </div>
               ))}
             </div>
-          </section>
+          </InspectorSection>
         )}
 
-        {data.labels.length > 0 && (
-          <section>
-            <h3 className="font-medium text-muted">Labels</h3>
-            <div data-testid="inspector-labels" className="mono mt-0.5 flex flex-col gap-0.5 break-all">
-              {data.labels.map((kv, i) => (
-                <div key={`${kv.key}-${i}`}>
-                  {displayText(kv.key)}={displayText(kv.value)}
-                </div>
-              ))}
+        {show("metadata") && (
+        <InspectorSection
+          id="metadata"
+          title="Metadata"
+          open={isOpen("metadata")}
+          onToggle={(open) => toggle("metadata", open)}
+        >
+          <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1">
+              <span className="text-muted">Controlled by</span>
+              <span data-testid="inspector-controlled-by">
+                {data.controlledBy === null
+                  ? "—"
+                  : `${displayText(data.controlledBy.kind)}/${displayText(data.controlledBy.name)}`}
+              </span>
+              <span className="text-muted">Service account</span>
+              <span data-testid="inspector-service-account">{displayText(data.serviceAccount)}</span>
+              <span className="text-muted">Phase</span>
+              <span>{displayText(data.phase)}</span>
+              <span className="text-muted">Host IP</span>
+              <span className="mono">{displayText(data.hostIp)}</span>
+              <span className="text-muted">Priority</span>
+              <span>{displayText(data.priorityClass)}</span>
+              <span className="text-muted">Created</span>
+              <span className="mono">{displayText(data.createdAt)}</span>
             </div>
-          </section>
-        )}
 
-        {data.annotations.length > 0 && (
-          <section>
-            <h3 className="font-medium text-muted">Annotations</h3>
-            <div data-testid="inspector-annotations" className="mono mt-0.5 flex flex-col gap-0.5 break-all">
-              {data.annotations.map((kv, i) => (
-                <div key={`${kv.key}-${i}`}>
-                  {displayText(kv.key)}={displayText(kv.value)}
+            {data.labels.length > 0 && (
+              <div>
+                <h4 className="font-medium text-muted">Labels</h4>
+                <div data-testid="inspector-labels" className="mono mt-0.5 flex flex-col gap-0.5 break-all">
+                  {data.labels.map((kv, i) => (
+                    <div key={`${kv.key}-${i}`}>
+                      {displayText(kv.key)}={displayText(kv.value)}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </section>
+              </div>
+            )}
+
+            {data.annotations.length > 0 && (
+              <div>
+                <h4 className="font-medium text-muted">Annotations</h4>
+                <div data-testid="inspector-annotations" className="mono mt-0.5 flex flex-col gap-0.5 break-all">
+                  {data.annotations.map((kv, i) => (
+                    <div key={`${kv.key}-${i}`}>
+                      {displayText(kv.key)}={displayText(kv.value)}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {data.lastAppliedBytes !== null && (
+              <p data-testid="inspector-last-applied" className="text-muted">
+                last-applied-configuration omitted ({data.lastAppliedBytes} bytes)
+              </p>
+            )}
+          </div>
+        </InspectorSection>
         )}
 
-        {/* Events (CS-08b-1) — mounts only once the describe snapshot is shown. */}
-        <InspectorEvents
-          clusterId={clusterId}
-          namespace={namespace}
-          pod={pod}
-          loadEvents={loadEvents}
-          reloadToken={loadTick}
-        />
+        {/* CS-34-3: Raw JSON (inspector.podRawJson) — closed, lazy; the manifest is
+            fetched only while the section is open. */}
+        {rawJson && show("json") && (
+          <InspectorSection
+            id="json"
+            title="Raw JSON"
+            open={isOpen("json")}
+            onToggle={(open) => toggle("json", open)}
+          >
+            <PodRawJson
+              clusterId={clusterId}
+              namespace={namespace}
+              pod={pod}
+              loadManifest={loadManifest}
+              reloadToken={loadTick}
+            />
+          </InspectorSection>
+        )}
 
         {topology !== undefined && topologyOpen && pod !== null && (
-          <section data-testid="inspector-topology" className="-mx-3 flex min-h-64 flex-col border-y border-border">
+          <section data-testid="inspector-topology" className="flex min-h-64 flex-col border-b border-border">
             <TopologyPanel
               clusterId={clusterId}
               context={topology.context}
@@ -604,13 +973,8 @@ export default function InspectorView({
           </section>
         )}
 
-        {data.lastAppliedBytes !== null && (
-          <p data-testid="inspector-last-applied" className="text-muted">
-            last-applied-configuration omitted ({data.lastAppliedBytes} bytes)
-          </p>
-        )}
         {data.truncated && (
-          <p data-testid="inspector-truncated" role="status" className="text-warn">
+          <p data-testid="inspector-truncated" role="status" className="px-3 py-2 text-warn">
             Payload truncated — some entries were cut to fit the describe bounds.
           </p>
         )}
@@ -626,9 +990,30 @@ export default function InspectorView({
       aria-label={`Inspector · ${target}`}
       tabIndex={-1}
       aria-busy={loading}
-      className="flex min-h-0 flex-1 flex-col overflow-auto outline-none focus-visible:ring-1 focus-visible:ring-accent"
+      onKeyDown={onRootKeyDown}
+      className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-1 focus-visible:ring-accent"
     >
-      {body}
+      <InspectorFrame
+        idPrefix="inspector"
+        ariaLabel={`Pod ${pod ?? target}`}
+        kindLabel="Pod"
+        name={pod ?? target}
+        chips={chips}
+        actions={primaryActions}
+        menu={menu}
+        summary={summary}
+        sections={jumpSections}
+        onJump={onJump}
+        state={frameState}
+        onRefresh={reload}
+        onCopyName={onCopyName}
+        onClose={onClose}
+        sectionShortcuts={sectionShortcuts}
+        layout={layout}
+        selectedId={selectedTab}
+      >
+        {content}
+      </InspectorFrame>
     </div>
   );
 }

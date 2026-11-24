@@ -11,7 +11,7 @@
  * the web demo works for any object the table links to (documented mock
  * convenience — the real command 404s there).
  */
-import type { ConfigMapData, PodConfigRefs, ResourceRef, SecretKeys, SecretReveal, TableRow_Serialize } from "../bindings";
+import type { ConfigMapData, PodConfigRefs, PodEnvironment, ResourceRef, SecretKeys, SecretReveal, TableRow_Serialize } from "../bindings";
 import { demoTable } from "./demo";
 import { CORE_DOCS } from "./demoCore";
 
@@ -79,6 +79,53 @@ export function demoSecretReveal(target: ResourceRef, key: string): SecretReveal
   if (row !== undefined && !secretKeysOf(row).includes(key)) return null;
   const value = `K8X-FAKE-MARKER-${target.name}-${key}`;
   return { type: "text", value, byteLen: value.length };
+}
+
+/**
+ * CS-34-4b demo pod environment: fake rows only (the mock does not take the pod
+ * name). Secret rows are ALWAYS `masked`; values exist only via `demoSecretReveal`.
+ */
+export function demoPodEnvironment(namespace: string): PodEnvironment {
+  void namespace;
+  return {
+    containers: [
+      {
+        container: "migrate",
+        kind: "init",
+        vars: [
+          { name: "DB_HOST", source: { type: "literal" }, value: { type: "value", value: "postgres.demo.svc", truncated: false } },
+          {
+            name: "DB_PASSWORD",
+            source: { type: "secretKey", object: "db-creds", key: "password", optional: false },
+            value: { type: "masked", byteLen: 8, binary: false },
+          },
+        ],
+        envFromIssues: [],
+      },
+      {
+        container: "web",
+        kind: "main",
+        vars: [
+          {
+            name: "LOG_LEVEL",
+            source: { type: "configMapKey", object: "app-config", key: "LOG_LEVEL", optional: false },
+            value: { type: "value", value: "info", truncated: false },
+          },
+          { name: "POD_IP", source: { type: "field", path: "status.podIP" }, value: { type: "value", value: "10.0.2.14", truncated: false } },
+          {
+            name: "FEATURE_X",
+            source: { type: "configMapKey", object: "feature-flags", key: "FEATURE_X", optional: true },
+            value: { type: "missing" },
+          },
+        ],
+        envFromIssues: [{ kind: "secret", object: "registry-auth", prefix: "", optional: false, reason: "forbidden" }],
+      },
+    ],
+    mounts: [
+      { container: "web", mountPath: "/etc/tls", subPath: null, volume: "tls", kind: "secret", object: "web-tls", readOnly: true },
+    ],
+    truncated: false,
+  };
 }
 
 /**

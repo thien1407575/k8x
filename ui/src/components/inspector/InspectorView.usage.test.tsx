@@ -5,8 +5,9 @@
  * container + pod total, source + sample time, `—` + reason, never `0`).
  */
 import { StrictMode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { sectionMemory } from "../../lib/inspect/sectionState";
 import InspectorView, { type LoadDescribe } from "./InspectorView";
 import type { LoadEvents } from "./InspectorEvents";
 import type { LoadUsage } from "./InspectorUsage";
@@ -51,10 +52,20 @@ function deferred<T>() {
 const okDescribe = () => vi.fn<LoadDescribe>(async () => structuredClone(DESCRIBE));
 const okEvents = () => vi.fn<LoadEvents>(async () => ({ events: [], truncated: false }));
 
+// CS-34 (design.md "Default open sections"): Usage is closed by default and a closed
+// section renders no body, so every Usage assertion opens the section first.
+beforeEach(() => sectionMemory.clear());
+
+async function openUsage() {
+  const toggle = await screen.findByTestId("section-usage-toggle");
+  if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+}
+
 async function withUsage(usage: PodUsage = withSidecar()) {
   const loadDescribe = okDescribe();
   const loadUsage = vi.fn<LoadUsage>(async () => usage);
   render(<InspectorView activity={activity()} loadDescribe={loadDescribe} loadEvents={okEvents()} loadUsage={loadUsage} />);
+  await openUsage();
   await screen.findByTestId("inspector-usage-source");
   return { loadDescribe, loadUsage };
 }
@@ -79,6 +90,7 @@ describe("InspectorView usage — loading", () => {
     expect(loadUsage).not.toHaveBeenCalled();
     expect(screen.queryByTestId("inspector-usage")).toBeNull();
     await act(async () => d.resolve(structuredClone(DESCRIBE)));
+    await openUsage();
     await screen.findByTestId("inspector-usage-source");
     expect(loadUsage).toHaveBeenCalledTimes(1);
     expect(loadUsage).toHaveBeenCalledWith("prod-eu-west", "checkout", NAME);
@@ -101,6 +113,7 @@ describe("InspectorView usage — loading", () => {
   it("shows a loading line until the first usage load resolves", async () => {
     const u = deferred<PodUsage>();
     render(<InspectorView activity={activity()} loadDescribe={okDescribe()} loadEvents={okEvents()} loadUsage={() => u.promise} />);
+    await openUsage();
     const loading = await screen.findByTestId("inspector-usage-loading");
     expect(loading.textContent).toBe("Loading usage…");
     expect(loading.getAttribute("role")).toBe("status");
@@ -115,6 +128,7 @@ describe("InspectorView usage — loading", () => {
     const loadDescribe = okDescribe();
     const loadUsage = vi.fn<LoadUsage>().mockRejectedValueOnce(err).mockResolvedValueOnce(withSidecar());
     render(<InspectorView activity={activity()} loadDescribe={loadDescribe} loadEvents={okEvents()} loadUsage={loadUsage} />);
+    await openUsage();
     const box = await screen.findByTestId("inspector-usage-error");
     expect(box.getAttribute("role")).toBe("alert");
     expect(box.textContent).toContain("Forbidden");
@@ -133,6 +147,7 @@ describe("InspectorView usage — loading", () => {
     const loadDescribe = okDescribe();
     const loadUsage = vi.fn<LoadUsage>().mockResolvedValueOnce(withSidecar()).mockImplementationOnce(() => second.promise);
     render(<InspectorView activity={activity()} loadDescribe={loadDescribe} loadEvents={okEvents()} loadUsage={loadUsage} />);
+    await openUsage();
     await screen.findByTestId("inspector-usage-cpu-api");
     fireEvent.click(screen.getByTestId("inspector-refresh"));
     await waitFor(() => expect(loadUsage).toHaveBeenCalledTimes(2));
@@ -151,6 +166,7 @@ describe("InspectorView usage — loading", () => {
       .mockImplementationOnce(() => first.promise)
       .mockImplementation(async () => withSidecar());
     render(<InspectorView activity={activity()} loadDescribe={loadDescribe} loadEvents={okEvents()} loadUsage={loadUsage} />);
+    await openUsage();
     await screen.findByTestId("inspector-usage-loading");
     for (let i = 0; i < 5; i++) {
       await clickRefreshWhenEnabled();
@@ -170,6 +186,7 @@ describe("InspectorView usage — loading", () => {
         <InspectorView activity={activity()} loadDescribe={okDescribe()} loadEvents={okEvents()} loadUsage={loadUsage} />
       </StrictMode>,
     );
+    await openUsage();
     await screen.findByTestId("inspector-usage-source");
     expect(screen.queryByTestId("inspector-usage-loading")).toBeNull();
     expect(loadUsage.mock.calls.length).toBeLessThanOrEqual(2);
@@ -185,6 +202,12 @@ describe("InspectorView usage — loading", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
+    // CS-34: Usage is closed by default; open it (RTL waitFor hangs on fake timers, so flush explicitly).
+    const toggle = screen.getByTestId("section-usage-toggle");
+    if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(loadUsage).toHaveBeenCalledTimes(1);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(120_000);
@@ -194,21 +217,22 @@ describe("InspectorView usage — loading", () => {
 
   it("uses the fixture adapter when no loader is passed (App wiring unchanged)", async () => {
     render(<InspectorView activity={activity()} loadDescribe={okDescribe()} loadEvents={okEvents()} />);
+    await openUsage();
     const line = await screen.findByTestId("inspector-usage-unavailable");
     expect(line.textContent).toContain("no sample for this pod");
   });
 });
 
 describe("InspectorView usage — content", () => {
-  it("sits right after the summary and before the first container card", async () => {
+  it("sits after the summary strip and after the Containers section (design.md/ui-ux §2 section order)", async () => {
     await withUsage();
     const section = screen.getByTestId("inspector-usage");
     expect(section.getAttribute("aria-label")).toBe("Usage");
-    expect(within(section).getByRole("heading", { name: "Usage" })).toBeTruthy();
-    const summary = screen.getByTestId("inspector-service-account");
+    expect(within(section).getByRole("heading", { name: /^Usage/ })).toBeTruthy();
+    const summary = screen.getByTestId("inspector-summary");
     const firstContainer = screen.getByTestId("inspector-container-api");
     expect(summary.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(section.compareDocumentPosition(firstContainer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(firstContainer.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("labels the source, window and sample age", async () => {
@@ -299,6 +323,14 @@ describe("InspectorView usage — content", () => {
         loadUsage={async () => withSidecar()}
       />,
     );
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
+    // CS-34: Usage is closed by default; open it, then flush the load.
+    const toggle = screen.getByTestId("section-usage-toggle");
+    if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
     for (let i = 0; i < 3; i++) {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);

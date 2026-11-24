@@ -43,7 +43,7 @@
  * `objectSections` and rendered as a React text node (no raw HTML, no
  * auto-link, no untrusted text in attributes).
  */
-import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import type { ObjectView } from "../../../lib/api";
 import type { ResourceRef } from "../../../lib/bindings";
 import { copyText } from "../../../lib/clipboard";
@@ -70,12 +70,36 @@ import {
 } from "../../../lib/portForward/service";
 import Icon from "../../icons/Icon";
 import type { ConfigDataLoaders } from "../../../lib/configData/types";
+import type { SectionState } from "../../../lib/inspect/sectionState";
+import InspectorSection from "../frame/InspectorSection";
 import ConfigMapSection from "./ConfigMapSection";
 import SecretSection from "./SecretSection";
 import ServicePortPopover, { servicePortDescription, type ServicePortChoice } from "../../portForward/ServicePortPopover";
 import ObjectEvents, { type LoadObjectEvents } from "./ObjectEvents";
+import ServiceEndpointsSection from "./ServiceEndpointsSection";
 
 export type LoadObjectView = (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
+
+/** CS-34-1c: what the framed body tells the inspector about its view load. */
+export type ObjectBodyStatus = {
+  phase: "loading" | "error" | "ok" | "deleted";
+  /** Pretty JSON of the loaded object (`ok`/`deleted` with a readable document), else null. */
+  jsonText: string | null;
+  /** Time of the last successful load (`deleted` only). */
+  lastSeen: Date | null;
+};
+
+/** CS-34-1c (additive): render on the shared frame — sections (`metadata`, the
+ *  kind section `ports`/`data`, `events`, `json`) in `InspectorSection`s, the
+ *  header Refresh via `refreshToken`, and a 404 after a successful load =
+ *  deleted (last snapshot kept, Secret data dropped). Absent = today's body. */
+export type ObjectBodyFrame = {
+  sections: SectionState;
+  onStatus: (s: ObjectBodyStatus) => void;
+  /** CS-34-3: false => a deleted object shows "Last snapshot not kept" instead of the
+   *  last snapshot (always false for Secrets). Default true. */
+  keepSnapshot?: boolean;
+};
 
 export type ObjectBodyProps = {
   clusterId: string;
@@ -95,13 +119,25 @@ export type ObjectBodyProps = {
   /** CS-25-2: Service port-forward wiring (App-owned); absent ⇒ the Service
    *  section stays read-only exactly as in 21-2d. See `lib/portForward/service.ts`. */
   serviceForward?: ServiceForwardController;
+  /** CS-34-1c: frame mode (see `ObjectBodyFrame`). */
+  frame?: ObjectBodyFrame;
+  /** CS-34-5b: `inspector.serviceEndpoints` — frame mode, Services only; default true. */
+  serviceEndpoints?: boolean;
 };
 
 /** View state tagged with the target key it belongs to (see ObjectEvents). */
 type ViewState =
   | { key: string; phase: "loading" }
   | { key: string; phase: "error" }
-  | { key: string; phase: "ok"; parsed: ParsedObjectView };
+  | { key: string; phase: "ok"; parsed: ParsedObjectView }
+  | { key: string; phase: "deleted"; parsed: ParsedObjectView; at: number };
+
+/** NotFound = `IpcError` k8s with code 404 (design.md §34-1b). */
+function isNotFound(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const e = err as { kind?: unknown; code?: unknown };
+  return e.kind === "k8s" && e.code === 404;
+}
 
 /** "3d ago (2026-11-13T09:14:00Z)" — ui-ux §5.2 Created (age + timestamp). */
 function createdText(createdAt: string | null): string {
@@ -254,12 +290,16 @@ function ServiceForwardSection({
   serviceName,
   namespace,
   controller,
+  columns = false,
 }: {
   section: ObjectSection;
   jsonText: string;
   serviceName: string;
   namespace: string;
   controller: ServiceForwardController;
+  /** CS-34-1c: inside the frame's Ports section — name | port | target | action
+   *  columns instead of one description button per row. Behaviour unchanged. */
+  columns?: boolean;
 }): ReactElement {
   // The parsed document is re-read from the pretty JSON the body already
   // holds (parseObjectView keeps no raw doc); a parse failure falls back to
@@ -400,6 +440,159 @@ function ServiceForwardSection({
   const preRows = firstPort === -1 ? section.rows : section.rows.slice(0, firstPort);
   const postRows = lastPort === -1 ? [] : section.rows.slice(lastPort + 1);
 
+  /** Reason / Starting / active address + Copy + Stop / ended + Restart + Dismiss
+   *  — identical in both layouts (follows the row's forward button). */
+  const rowTail = (
+    p: (typeof model.ports)[number],
+    forward: ReturnType<typeof findServiceForward>,
+    ended: EndedServiceForward | undefined,
+    rowDisabled: boolean,
+    reason: string | null,
+    reasonId: string,
+  ): ReactElement => (
+    <>
+      {rowDisabled && reason !== null && (
+        <span id={reasonId} className="text-muted">
+          {reason}
+        </span>
+      )}
+      {startingPort === p.port && <span className="text-muted">Starting…</span>}
+      {forward !== undefined && (
+        <>
+          <span data-testid="service-port-address" className="mono rounded border border-border bg-panel px-1.5 py-0.5 text-fg">
+            {localhostAddress(forward.localPort)}
+          </span>
+          <button type="button" onClick={() => copyAddress(p.port, forward.localPort)} className={ROW_BUTTON}>
+            {copiedPort === p.port ? "Copied" : "Copy"}
+          </button>
+          <button type="button" onClick={() => controller.stop(forward.forwardId)} className={ROW_BUTTON}>
+            Stop
+          </button>
+        </>
+      )}
+      {ended !== undefined && (
+        <>
+          <span className="text-warn">{serviceEndedLabel(ended.reason)}</span>
+          <button
+            type="button"
+            disabled={ended.reason.kind === "clusterDisconnected" && !controller.connected}
+            onClick={() => restart(ended)}
+            className={ROW_BUTTON}
+          >
+            Restart
+          </button>
+          <button type="button" onClick={() => controller.dismiss(ended.forwardId)} className={ROW_BUTTON}>
+            Dismiss
+          </button>
+        </>
+      )}
+    </>
+  );
+
+  const rowErrorEl = rowError !== null && (
+    <div role="alert" className="rounded border border-err/40 bg-err/10 p-2">
+      <p className="break-words font-medium text-fg">{serviceErrorHeading(rowError.err, serviceName)}</p>
+      <p className="mt-1 break-words text-muted">{serviceErrorText(rowError.err)}</p>
+    </div>
+  );
+
+  const popoverEl = (
+    <>
+      {popover !== null && forwardable.length > 0 && (
+        <ServicePortPopover
+          key={popover.seq}
+          namespace={namespace}
+          service={serviceName}
+          ports={forwardable}
+          preselected={popover.preselected}
+          forwards={controller.forwards}
+          onStart={startFromPopover}
+          onCancel={closePopover}
+        />
+      )}
+      {/* Polite started/ended announcement (ui-ux §6 requirement 2). */}
+      <p role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
+    </>
+  );
+
+  if (columns) {
+    const grid = "grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1fr)_auto] items-center gap-x-2";
+    return (
+      <div data-testid="object-body-section-service" className="text-xs">
+        <div className="flex items-center justify-end gap-2 pb-1">
+          <button
+            type="button"
+            data-testid="service-forward-header"
+            aria-disabled={headerDisabled ? "true" : undefined}
+            aria-describedby={headerDisabled && notice !== null ? "service-forward-notice" : undefined}
+            onClick={headerDisabled ? undefined : (e) => openPopover(null, e.currentTarget)}
+            className={ROW_BUTTON}
+          >
+            Port-forward
+          </button>
+        </div>
+        <SectionRows rows={preRows} />
+        {model.ports.length === 0 ? (
+          notice !== "No ports declared" && <p className="py-0.5 text-fg">No ports declared</p>
+        ) : (
+          <div role="table" aria-label="Service ports" className="mt-1 flex flex-col">
+            <div role="row" className={`${grid} border-b border-border pb-1 text-muted`}>
+              {["Name", "Port", "Target", "Action"].map((h) => (
+                <span key={h} role="columnheader" className="text-left font-medium">
+                  {h}
+                </span>
+              ))}
+            </div>
+            {model.ports.map((p) => {
+              const forward = findServiceForward(controller.forwards, namespace, serviceName, p.port);
+              const ended = forward === undefined ? endedFor(p.port) : undefined;
+              const rowDisabled = p.reason !== null || cap || !controller.connected || startingPort === p.port;
+              const reason =
+                p.reason ?? (cap ? CAP_REACHED_REASON : !controller.connected ? "Cluster is not connected" : null);
+              const reasonId = `service-port-reason-${p.port}`;
+              return (
+                <div key={p.port} role="row" data-testid="service-port-row" className={`${grid} border-b border-border py-1 last:border-b-0`}>
+                  <span role="cell" className="mono min-w-0 truncate">
+                    {p.name !== null ? sanitizeStripped(p.name) : "—"}
+                  </span>
+                  <span role="cell" className="mono">
+                    {p.port}/{sanitizeStripped(p.protocol)}
+                  </span>
+                  <span role="cell" className="mono min-w-0 truncate">
+                    {p.targetPort !== null ? sanitizeStripped(String(p.targetPort)) : "—"}
+                  </span>
+                  <div role="cell" className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label={`Forward port ${p.port}/${attrText(p.protocol)} of Service ${attrText(serviceName)}`}
+                      aria-disabled={rowDisabled ? "true" : undefined}
+                      aria-describedby={rowDisabled && reason !== null ? reasonId : undefined}
+                      onClick={rowDisabled ? undefined : (e) => openPopover(p.port, e.currentTarget)}
+                      className={ROW_BUTTON}
+                    >
+                      Port-forward
+                    </button>
+                    {rowTail(p, forward, ended, rowDisabled, reason, reasonId)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {rowErrorEl}
+        <SectionRows rows={postRows} />
+        {notice !== null && (
+          <p id="service-forward-notice" data-testid="object-body-section-notice" className="pt-1 text-muted">
+            {notice}
+          </p>
+        )}
+        {popoverEl}
+      </div>
+    );
+  }
+
   return (
     <div data-testid="object-body-section-service" className="border-b border-border px-3 py-2 text-xs">
       <div className="flex items-center justify-between gap-2 pb-1">
@@ -442,53 +635,11 @@ function ServiceForwardSection({
                 >
                   {servicePortDescription(p)}
                 </button>
-                {rowDisabled && reason !== null && (
-                  <span id={reasonId} className="text-muted">
-                    {reason}
-                  </span>
-                )}
-                {startingPort === p.port && <span className="text-muted">Starting…</span>}
-                {forward !== undefined && (
-                  <>
-                    <span
-                      data-testid="service-port-address"
-                      className="mono rounded border border-border bg-panel px-1.5 py-0.5 text-fg"
-                    >
-                      {localhostAddress(forward.localPort)}
-                    </span>
-                    <button type="button" onClick={() => copyAddress(p.port, forward.localPort)} className={ROW_BUTTON}>
-                      {copiedPort === p.port ? "Copied" : "Copy"}
-                    </button>
-                    <button type="button" onClick={() => controller.stop(forward.forwardId)} className={ROW_BUTTON}>
-                      Stop
-                    </button>
-                  </>
-                )}
-                {ended !== undefined && (
-                  <>
-                    <span className="text-warn">{serviceEndedLabel(ended.reason)}</span>
-                    <button
-                      type="button"
-                      disabled={ended.reason.kind === "clusterDisconnected" && !controller.connected}
-                      onClick={() => restart(ended)}
-                      className={ROW_BUTTON}
-                    >
-                      Restart
-                    </button>
-                    <button type="button" onClick={() => controller.dismiss(ended.forwardId)} className={ROW_BUTTON}>
-                      Dismiss
-                    </button>
-                  </>
-                )}
+                {rowTail(p, forward, ended, rowDisabled, reason, reasonId)}
               </div>
             );
           })}
-          {rowError !== null && (
-            <div role="alert" className="rounded border border-err/40 bg-err/10 p-2">
-              <p className="break-words font-medium text-fg">{serviceErrorHeading(rowError.err, serviceName)}</p>
-              <p className="mt-1 break-words text-muted">{serviceErrorText(rowError.err)}</p>
-            </div>
-          )}
+          {rowErrorEl}
         </div>
       </div>
       <SectionRows rows={postRows} />
@@ -497,27 +648,12 @@ function ServiceForwardSection({
           {notice}
         </p>
       )}
-      {popover !== null && forwardable.length > 0 && (
-        <ServicePortPopover
-          key={popover.seq}
-          namespace={namespace}
-          service={serviceName}
-          ports={forwardable}
-          preselected={popover.preselected}
-          forwards={controller.forwards}
-          onStart={startFromPopover}
-          onCancel={closePopover}
-        />
-      )}
-      {/* Polite started/ended announcement (ui-ux §6 requirement 2). */}
-      <p role="status" aria-live="polite" className="sr-only">
-        {announcement}
-      </p>
+      {popoverEl}
     </div>
   );
 }
 
-export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource, serviceForward, configData, stale, refreshToken }: ObjectBodyProps) {
+export default function ObjectBody({ clusterId, target, loadView, loadEvents, resolveOwner, onShowResource, serviceForward, configData, stale, refreshToken, frame, serviceEndpoints = true }: ObjectBodyProps) {
   const { group, version, resource, namespace, name } = target;
   // Value identity: a new object with the same fields is the SAME target.
   const key = JSON.stringify([clusterId, group, version, resource, namespace, name]);
@@ -530,31 +666,89 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
   // Per-run request id: superseded loads (A→B→A) and unmount drop results;
   // the cleanup bump keeps React StrictMode's dev double-mount fresh.
   const runRef = useRef(0);
+  // CS-34-1c (frame mode only): the last successful load, the refresh token the
+  // previous run saw, and the status sink. A header Refresh reloads the view
+  // WITHOUT flashing the skeleton; a 404 after a success = deleted.
+  const framed = frame !== undefined;
+  const frameRefresh = framed ? (refreshToken ?? 0) : 0;
+  const lastOkRef = useRef<{ key: string; parsed: ParsedObjectView; at: number } | null>(null);
+  const lastTokenRef = useRef(frameRefresh);
+  const onStatusRef = useRef(frame?.onStatus);
+  onStatusRef.current = frame?.onStatus;
 
   useEffect(() => {
     const run = ++runRef.current;
     const ref: ResourceRef = { group, version, resource, namespace, name };
-    setState({ key, phase: "loading" });
+    const refreshed = lastTokenRef.current !== frameRefresh;
+    lastTokenRef.current = frameRefresh;
+    const keepShown = framed && refreshed && lastOkRef.current?.key === key;
+    if (!keepShown) setState({ key, phase: "loading" });
     loadRef.current(clusterId, ref).then(
       (v) => {
         if (runRef.current !== run) return;
-        setState({ key, phase: "ok", parsed: parseObjectView(v) });
+        const parsed = parseObjectView(v);
+        if (framed) lastOkRef.current = { key, parsed, at: Date.now() };
+        setState({ key, phase: "ok", parsed });
       },
-      () => {
+      (err: unknown) => {
         if (runRef.current !== run) return;
-        setState({ key, phase: "error" });
+        const last = lastOkRef.current;
+        if (framed && last !== null && last.key === key && isNotFound(err)) {
+          setState({ key, phase: "deleted", parsed: last.parsed, at: last.at });
+        } else {
+          setState({ key, phase: "error" });
+        }
       },
     );
     return () => {
       runRef.current += 1;
     };
-  }, [clusterId, group, version, resource, namespace, name, key, viewTick]);
+  }, [clusterId, group, version, resource, namespace, name, key, viewTick, framed, frameRefresh]);
 
   // Retarget renders loading IMMEDIATELY (before the effect runs).
   const current: ViewState = state.key === key ? state : { key, phase: "loading" };
 
+  const statusParsed = current.phase === "ok" || current.phase === "deleted" ? current.parsed : null;
+  const statusAt = current.phase === "deleted" ? current.at : 0;
+  const statusPhase = current.phase;
+  // Layout effect: the inspector header/summary/jump bar update in the same
+  // commit as the body, never a frame later.
+  useLayoutEffect(() => {
+    onStatusRef.current?.({
+      phase: statusPhase,
+      jsonText: statusParsed !== null && statusParsed.state === "ok" ? statusParsed.jsonText : null,
+      lastSeen: statusPhase === "deleted" ? new Date(statusAt) : null,
+    });
+  }, [statusPhase, statusParsed, statusAt]);
+
+  // Frame mode: Events live in their own collapsible section, rendered after
+  // the body in every phase (closed = not mounted; reopening or the header
+  // Refresh re-loads them).
+  const snapshotDropped = frame !== undefined && current.phase === "deleted" && frame.keepSnapshot === false;
+  const eventsEl =
+    frame !== undefined && !snapshotDropped ? (
+      <InspectorSection
+        id="events"
+        title="Events"
+        open={frame.sections.isOpen("events")}
+        onToggle={(o) => frame.sections.setOpen("events", o)}
+      >
+        <ObjectEvents clusterId={clusterId} target={target} loadEvents={loadEvents} embedded reloadToken={refreshToken} />
+      </InspectorSection>
+    ) : null;
+
+  // Frame mode (ui-ux §2 order): `body` (kind section / states) -> Events ->
+  // `bodyAfter` (Metadata, Raw JSON). Events keep ONE slot in every phase so a
+  // phase change never remounts (= reloads) them.
+  let bodyAfter: ReactNode = null;
   let body: ReactNode;
-  if (current.phase === "loading") {
+  if (snapshotDropped) {
+    body = (
+      <p data-testid="object-body-dropped" className="px-3 py-3 text-xs text-muted">
+        Last snapshot not kept
+      </p>
+    );
+  } else if (current.phase === "loading") {
     body = (
       <div data-testid="object-body-loading" aria-busy="true" className="flex flex-col gap-2 p-3">
         <span className="sr-only">Loading…</span>
@@ -617,10 +811,9 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
     const controller = meta.ownerReferences.find((o) => o.controller);
     const controllerGvr =
       controller !== undefined ? (resolveOwner?.(controller.apiVersion, controller.kind) ?? null) : null;
-    body = (
-      <>
-        <div data-testid="object-body-overview" className="border-b border-border px-3 py-2 text-xs">
-          <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">Metadata</h3>
+    const overviewEl = (
+        <div data-testid="object-body-overview" className={framed ? "text-xs" : "border-b border-border px-3 py-2 text-xs"}>
+          {!framed && <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">Metadata</h3>}
           <MetaRow label="Created" value={createdText(meta.createdAt)} />
           {meta.deletedAt !== null && <MetaRow label="Deleted" testId="object-body-deleted" value={meta.deletedAt} warn />}
           <MetaRow label="Name" testId="object-body-name" value={meta.name} />
@@ -711,22 +904,28 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
             </details>
           )}
         </div>
-        {/* CS-21-2d: kind sections between Overview and JSON. CS-25-2: the
-            Service section gains forward wiring when the controller is given. */}
-        {sections.map((s) =>
-          s.id === "service" && serviceForward !== undefined ? (
-            <ServiceForwardSection
-              key={s.id}
-              section={s}
-              jsonText={jsonText}
-              serviceName={meta.name}
-              namespace={namespace ?? meta.namespace ?? ""}
-              controller={serviceForward}
-            />
-          ) : (
-            <KindSection key={s.id} section={s} />
-          ),
-        )}
+    );
+    // CS-21-2d: kind sections between Overview and JSON. CS-25-2: the Service
+    // section gains forward wiring when the controller is given (CS-34-1c:
+    // as columns inside the frame's Ports section).
+    const kindEl = sections.map((s) =>
+      s.id === "service" && serviceForward !== undefined ? (
+        <ServiceForwardSection
+          key={s.id}
+          section={s}
+          jsonText={jsonText}
+          serviceName={meta.name}
+          namespace={namespace ?? meta.namespace ?? ""}
+          controller={serviceForward}
+          columns={framed}
+        />
+      ) : (
+        <KindSection key={s.id} section={s} />
+      ),
+    );
+    const serviceSection = sections.find((s) => s.id === "service");
+    const genericEl = (
+      <>
         {/* CS-21-2d: generic kinds — conditions chips + spec/status trees. */}
         {generic.conditions.length > 0 && (
           <div className="border-b border-border px-3 py-2 text-xs">
@@ -747,10 +946,16 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
             Secret values are hidden
           </p>
         )}
-        {/* CS-24 24-2 (OQ-24-22): ConfigMap/Secret data sections — additive,
-            gated by the optional `configData` bundle, ONLY for these two
-            kinds, before the raw JSON block. The CS-21 chip sections above
-            are unchanged. Absent bundle ⇒ nothing renders, no extra calls. */}
+      </>
+    );
+    // CS-24 24-2 (OQ-24-22): ConfigMap/Secret data sections — additive, gated
+    // by the optional `configData` bundle, ONLY for these two kinds, before the
+    // raw JSON block. The CS-21 chip sections are unchanged. Absent bundle ⇒
+    // nothing renders, no extra calls. CS-34-1c: `embedded` inside the frame; a
+    // deleted Secret drops its Data section (unmount = every value re-masked).
+    const deletedNow = current.phase === "deleted";
+    const configEl = (
+      <>
         {configData !== undefined && resource === "configmaps" && (
           <ConfigMapSection
             clusterId={clusterId}
@@ -759,9 +964,10 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
             copy={configData.copy}
             refreshToken={refreshToken}
             stale={stale}
+            embedded={framed}
           />
         )}
-        {configData !== undefined && resource === "secrets" && (
+        {configData !== undefined && resource === "secrets" && !(framed && deletedNow) && (
           <SecretSection
             clusterId={clusterId}
             target={target}
@@ -770,23 +976,91 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
             copy={configData.copy}
             refreshToken={refreshToken}
             stale={stale}
+            embedded={framed}
           />
         )}
-        <div className="px-3 py-2">
-          <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">JSON</h3>
-          <pre data-testid="object-body-json" className="mono whitespace-pre-wrap break-all text-xs text-fg">
-            {jsonText}
-          </pre>
-        </div>
       </>
     );
+    if (frame === undefined) {
+      body = (
+        <>
+          {overviewEl}
+          {kindEl}
+          {genericEl}
+          {configEl}
+          <div className="px-3 py-2">
+            <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">JSON</h3>
+            <pre data-testid="object-body-json" className="mono whitespace-pre-wrap break-all text-xs text-fg">
+              {jsonText}
+            </pre>
+          </div>
+        </>
+      );
+    } else {
+      // Frame mode (ui-ux §2 order): kind section (Ports / Data) -> Events ->
+      // Metadata -> Raw JSON.
+      const { isOpen, setOpen } = frame.sections;
+      const section = (id: string, title: string, children: ReactNode): ReactElement => (
+        <InspectorSection id={id} title={title} open={isOpen(id)} onToggle={(o) => setOpen(id, o)}>
+          {children}
+        </InspectorSection>
+      );
+      const portsSlot = resource === "services" && serviceSection !== undefined;
+      // Live data: not shown for a deleted snapshot.
+      const endpointsSlot = resource === "services" && serviceEndpoints && !deletedNow;
+      const dataSlot =
+        configData !== undefined && (resource === "configmaps" || (resource === "secrets" && !deletedNow));
+      body = (
+        <>
+          {portsSlot && section("ports", "Ports", kindEl)}
+          {endpointsSlot &&
+            section(
+              "endpoints",
+              "Endpoints",
+              <ServiceEndpointsSection
+                clusterId={clusterId}
+                namespace={namespace ?? meta.namespace ?? ""}
+                service={meta.name}
+                reloadToken={refreshToken}
+                onShowResource={onShowResource}
+              />,
+            )}
+          {dataSlot && section("data", "Data", configEl)}
+        </>
+      );
+      bodyAfter = (
+        <>
+          {section(
+            "metadata",
+            "Metadata",
+            <>
+              {overviewEl}
+              {!portsSlot && kindEl}
+              {genericEl}
+            </>,
+          )}
+          {section(
+            "json",
+            "Raw JSON",
+            <pre data-testid="object-body-json" className="mono whitespace-pre-wrap break-all text-xs text-fg">
+              {jsonText}
+            </pre>,
+          )}
+        </>
+      );
+    }
   }
 
   return (
     <div data-testid="object-body" className="flex flex-col">
       {body}
       {/* Events always load — a failing/too-large view never blocks them. */}
-      <ObjectEvents clusterId={clusterId} target={target} loadEvents={loadEvents} />
+      {frame === undefined ? (
+        <ObjectEvents clusterId={clusterId} target={target} loadEvents={loadEvents} />
+      ) : (
+        eventsEl
+      )}
+      {bodyAfter}
     </div>
   );
 }

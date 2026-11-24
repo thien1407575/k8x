@@ -1296,8 +1296,9 @@ export async function resourceObjectEvents(clusterId: string, ref: ObjectRefArg)
 // the key list never carries values. Without the flag: `{ kind: "invalid" }`.
 // ---------------------------------------------------------------------------
 
-import type { ConfigMapData, PodConfigRefs, SecretKeys, SecretReveal } from "./bindings";
-import { demoConfigMapData, demoPodConfigRefs, demoSecretKeys, demoSecretReveal } from "./mock/demoConfigData";
+import type { ConfigMapData, PodConfigRefs, PodEnvironment, SecretKeys, SecretReveal, ServiceEndpoints_Serialize } from "./bindings";
+import { demoServiceEndpoints } from "./mock/demoNetwork";
+import { demoConfigMapData, demoPodConfigRefs, demoPodEnvironment, demoSecretKeys, demoSecretReveal } from "./mock/demoConfigData";
 
 export type { ConfigMapData, PodConfigRefs, SecretKeys, SecretReveal };
 
@@ -1309,6 +1310,12 @@ function requireDemoFlag(): void {
   if (demoFlag !== "1" && demoFlag !== "true") {
     throw { kind: "invalid", message: CONFIG_DATA_NEEDS_DESKTOP } satisfies IpcError;
   }
+}
+
+/** `commands.resourceServiceEndpoints` (CS-34-5b); mock serves a demo payload (no demo flag needed). */
+export async function resourceServiceEndpoints(clusterId: string, namespace: string, service: string): Promise<ServiceEndpoints_Serialize> {
+  if (isMockMode()) return demoServiceEndpoints(namespace, service);
+  return unwrap(commands.resourceServiceEndpoints(clusterId, namespace, service));
 }
 
 /** `commands.resourceConfigmapData`; mock serves demo row data (no bytes). */
@@ -1336,6 +1343,15 @@ export async function resourcePodConfigRefs(clusterId: string, namespace: string
     return demoPodConfigRefs(namespace);
   }
   return unwrap(commands.resourcePodConfigRefs(clusterId, namespace, pod));
+}
+
+/** `commands.resourcePodEnvironment` (CS-34-4b); mock Secret values stay masked. */
+export async function resourcePodEnvironment(clusterId: string, namespace: string, pod: string): Promise<PodEnvironment> {
+  if (isMockMode()) {
+    requireDemoFlag();
+    return demoPodEnvironment(namespace);
+  }
+  return unwrap(commands.resourcePodEnvironment(clusterId, namespace, pod));
 }
 
 /**

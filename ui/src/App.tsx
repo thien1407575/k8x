@@ -68,6 +68,8 @@ import type { LayoutRole, LayoutView, WireLayout, WireSeed } from "./lib/binding
 import FilterBar from "./components/FilterBar";
 import Icon, { type IconName } from "./components/icons/Icon";
 import InspectorView from "./components/inspector/InspectorView";
+import InspectorResizeHandle from "./components/inspector/frame/InspectorResizeHandle";
+import { INSPECTOR_WIDTH_DEFAULT } from "./lib/inspect/panelWidth";
 import ObjectInspector, { type ObjectSnapshot } from "./components/inspector/ObjectInspector";
 import LogsView from "./components/logs/LogsView";
 import MutationDialog from "./components/mutation/MutationDialog";
@@ -136,6 +138,7 @@ import {
   type WatchBatch,
   type WatchPodsArgs,
   type WatchSubscription,
+  resourcePodEnvironment,
 } from "./lib/api";
 import { cheatSheet } from "./lib/commands/cheatsheet";
 import { breadcrumbOf } from "./lib/commands/breadcrumb";
@@ -1144,6 +1147,8 @@ export default function App() {
   const discardCancelRef = useRef<HTMLButtonElement | null>(null);
   /** CS-10b-2: the open pod-exec picker flow (null = none). */
   const [shellFlow, setShellFlow] = useState<ShellFlow | null>(null);
+  // CS-34-6: per-container Logs requests, keyed by the logs tab's dedupe key.
+  const [logsRequests, setLogsRequests] = useState<Record<string, { name: string; seq: number }>>({});
   const shellFlowRef = useRef<ShellFlow | null>(null);
   shellFlowRef.current = shellFlow;
   /** Bumps per flow start — a late container result of an old flow is dropped. */
@@ -3038,6 +3043,22 @@ export default function App() {
     [dispatchShell],
   );
 
+  // CS-34-3: right-zone panel width. Live resizing stays in memory; the saved
+  // `inspector.width` is the initial value (and follows every snapshot change),
+  // and the handle's `onCommit` is the only writer (once per gesture).
+  const savedInspectorWidth = settings.values.inspectorWidth;
+  const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_WIDTH_DEFAULT);
+  useEffect(() => {
+    setInspectorWidth(savedInspectorWidth);
+  }, [savedInspectorWidth]);
+  const commitInspectorWidth = useCallback(
+    (width: number) => {
+      setInspectorWidth(width);
+      onSettingsChange({ inspectorWidth: width });
+    },
+    [onSettingsChange],
+  );
+
   const onTabClose = useCallback(
     (id: string) => {
       const activity = shell.activities[id];
@@ -3546,19 +3567,27 @@ export default function App() {
    *  Dedupe (CS-18a) makes opening the same pod again focus the existing tab.
    *  CS-16a: takes the pod's coordinates (a row or validated command args). */
   const openLogs = useCallback(
-    (pod: PodRef) => {
+    (pod: PodRef, container?: string) => {
       const clusterId = liveActivity?.clusterId ?? pinned?.id;
       if (clusterId == null) return;
-      dispatchShell({
-        type: "open",
-        request: {
-          kind: "logs",
-          clusterId,
-          namespace: pod.namespace,
-          target: logsTarget(pod.name),
-          zone: "bottom",
-        },
-      });
+      const request = {
+        kind: "logs" as const,
+        clusterId,
+        namespace: pod.namespace,
+        target: logsTarget(pod.name),
+        zone: "bottom" as const,
+      };
+      // CS-34-6: per-container Logs. The tab stays deduped per pod; the
+      // requested container travels as `containerRequest` (new seq each time),
+      // keyed by the tab's dedupe key.
+      if (container !== undefined) {
+        const key = dedupeKey(request);
+        setLogsRequests((prev) => ({
+          ...prev,
+          [key]: { name: container, seq: (prev[key]?.seq ?? 0) + 1 },
+        }));
+      }
+      dispatchShell({ type: "open", request });
     },
     [liveActivity, pinned],
   );
@@ -4926,7 +4955,14 @@ export default function App() {
     // CS-15: session kinds render in ANY zone and are never stale — the
     // stream stays pinned to the cluster it was opened on (UXR-1/UXR-14).
     if (activity.kind === "logs") {
-      return <LogsView key={activity.id} activity={activity} sessions={sessions} />;
+      return (
+        <LogsView
+          key={activity.id}
+          activity={activity}
+          sessions={sessions}
+          containerRequest={logsRequests[dedupeKey(activity)]}
+        />
+      );
     }
     // CS-09-2: `yaml` is a DATA kind pinned at open time. The branch sits
     // BEFORE the generic stale panel: a stale/disconnected yaml tab keeps its
@@ -5077,6 +5113,10 @@ export default function App() {
             resolveOwner={resolveOwner}
             onShowResource={showOwnerResource}
             serviceForward={serviceForwardController}
+            rememberSections={settings.values.inspectorRememberCollapsed}
+            sectionShortcuts={settings.values.inspectorSectionShortcuts}
+            keepDeletedSnapshot={settings.values.inspectorKeepDeletedSnapshot}
+            serviceEndpoints={settings.values.inspectorServiceEndpoints}
             actions={objActions}
             topology={
               pinned !== null && !objClusterScope && objNs !== null && topoKindOfGvr(gvr) !== null
@@ -5107,6 +5147,21 @@ export default function App() {
               startShellFlow({ namespace: activity.namespace, name: shellPod }, trigger, trigger);
             }
           : undefined;
+      // CS-34-6: per-container Logs / Shell on the container cards. Shell
+      // opens a new exec tab directly (no picker) — InspectorView only enables
+      // it for a running main container.
+      const onContainerLogs =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? (container: string) => openLogs({ namespace: activity.namespace, name: shellPod }, container)
+          : undefined;
+      const onContainerShell =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? (container: string) =>
+              openExecTab(
+                { namespace: activity.namespace, pod: shellPod, container, shell: DEFAULT_EXEC_SHELL },
+                pinned.id,
+              )
+          : undefined;
       // CS-12-2 (design §4.5 / ui-ux §2.1): RBAC-aware Delete… for this pod of
       // the window's cluster. Same guard as Shell (connected + real pod +
       // namespaced); the button dispatches resource.delete (source "menu") —
@@ -5133,9 +5188,19 @@ export default function App() {
           key={activity.id}
           activity={activity}
           loadDescribe={describePod}
+          loadPodEnvironment={resourcePodEnvironment}
           focusToken={focusToken}
           onShell={onShell}
+          onContainerLogs={onContainerLogs}
+          onContainerShell={onContainerShell}
           actions={inspectorActions}
+          layout={settings.values.inspectorPodLayout}
+          rememberSections={settings.values.inspectorRememberCollapsed}
+          sectionShortcuts={settings.values.inspectorSectionShortcuts}
+          keepDeletedSnapshot={settings.values.inspectorKeepDeletedSnapshot}
+          rawJson={settings.values.inspectorPodRawJson}
+          loadManifest={(cid, t) => viewManifest(cid, { ...t, namespace: t.namespace ?? null })}
+          onClose={() => onTabClose(activity.id)}
           topology={
             pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
               ? {
@@ -5583,8 +5648,12 @@ export default function App() {
         data-testid={`zone-${zone}`}
         aria-label={ZONE_LABELS[zone]}
         className={className}
+        style={zone === "right" && mode === "docked" ? { width: `${inspectorWidth}px` } : undefined}
         hidden={!shown}
       >
+        {zone === "right" && active !== null && (
+          <InspectorResizeHandle width={inspectorWidth} onResize={setInspectorWidth} onCommit={commitInspectorWidth} />
+        )}
         {zoneTabs.length > 0 && (
           <div className="flex items-stretch">
             <div className="min-w-0 flex-1">
@@ -6057,14 +6126,15 @@ export default function App() {
               className={
                 rightMode === "docked"
                   ? "contents"
-                  : "dock-overlay dock-overlay-right absolute inset-y-0 right-0 z-30 flex w-95 min-h-0 flex-col"
+                  : "dock-overlay dock-overlay-right absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col"
               }
+              style={rightMode === "docked" ? undefined : { width: `${inspectorWidth}px` }}
               hidden={rightMode !== "docked" && !rightPeek}
             >
               {renderZone(
                 "right",
                 rightMode === "docked"
-                  ? "flex w-95 min-h-0 shrink-0 flex-col border-l border-border"
+                  ? "relative flex min-h-0 shrink-0 flex-col border-l border-border"
                   : "flex min-h-0 flex-1 flex-col border-l border-border",
               )}
             </div>

@@ -55,14 +55,14 @@ function mount(withTopology: boolean) {
 describe("ObjectInspector - Topology tab (CS-33)", () => {
   it("absent prop: no tablist, no topology tab", async () => {
     mount(false);
-    await screen.findByTestId("object-body-json");
+    await screen.findByTestId("object-body-overview");
     expect(screen.queryByTestId("object-inspector-tabs")).toBeNull();
     expect(screen.queryByTestId("object-inspector-tab-topology")).toBeNull();
   });
 
   it("present: Overview selected first and the panel is not mounted (lazy, zero calls)", async () => {
     const { api } = mount(true);
-    await screen.findByTestId("object-body-json");
+    await screen.findByTestId("object-body-overview");
     expect(screen.getByTestId("object-inspector-tab-overview").getAttribute("aria-selected")).toBe("true");
     expect(screen.getByTestId("object-inspector-tab-topology").getAttribute("aria-selected")).toBe("false");
     expect(screen.queryByTestId("topology-panel")).toBeNull();
@@ -77,7 +77,7 @@ describe("ObjectInspector - Topology tab (CS-33)", () => {
     expect(api.get).toHaveBeenCalledWith("prod-eu-west", "checkout", { kind: "Deployment", name: "web" });
     expect(screen.getByTestId("topology-banner").textContent).toContain("prod-eu");
     fireEvent.click(screen.getByTestId("object-inspector-tab-overview"));
-    expect(await screen.findByTestId("object-body-json")).toBeTruthy();
+    expect(await screen.findByTestId("object-body-overview")).toBeTruthy();
     fireEvent.click(screen.getByTestId("object-inspector-tab-topology"));
     await screen.findByTestId("topology-graph");
     expect(api.get).toHaveBeenCalledTimes(1);

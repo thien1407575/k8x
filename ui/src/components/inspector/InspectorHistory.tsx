@@ -48,6 +48,8 @@ export type InspectorHistoryProps = {
   loadHistory?: LoadHistory;
   /** Clipboard writer; default `copyText` of `lib/clipboard`. */
   copy?: (text: string) => Promise<void>;
+  /** CS-34-1b (additive): the heading is the surrounding `InspectorSection`'s, so the inner h3 is omitted. */
+  embedded?: boolean;
 };
 
 /** No spinner / skeleton flash for fast loads (ui-ux §4). */
@@ -121,6 +123,7 @@ function InspectorHistoryInner({
   loadDiscover = prometheusDiscover,
   loadHistory,
   copy = copyText,
+  embedded,
 }: InspectorHistoryProps) {
   const [, rerender] = useState(0);
   const target = getTarget(clusterId);
@@ -522,7 +525,7 @@ function InspectorHistoryInner({
   return (
     <section data-testid="inspector-history" aria-label="History">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-medium text-muted">History</h3>
+        {embedded === true ? <span /> : <h3 className="font-medium text-muted">History</h3>}
         {target !== null && !throttleNone && (
           <button
             type="button"

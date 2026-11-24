@@ -60,7 +60,7 @@ vi.mock("./lib/settings/settings", async (importOriginal) => {
       windowOnClusterSwitch: fake.policy as ClusterSwitchPolicy,
       workbenchGroupColors: {},
       // CS-26-0b integrity-ack: 3 new booleans (spread: type-checks before and after `just gen-types`).
-      ...{ workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true, terminalWindowsShell: "powershell" as const },
+      ...{ workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true, terminalWindowsShell: "powershell" as const, inspectorPodLayout: "sections" as const, inspectorRememberCollapsed: true, inspectorWidth: 400, inspectorServiceEndpoints: true, inspectorSectionShortcuts: false, inspectorPodRawJson: false, inspectorKeepDeletedSnapshot: true },
     },
     modified: [],
     warnings: [],

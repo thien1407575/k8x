@@ -28,7 +28,7 @@
  * docked in the right zone: it closes ONLY by Esc or the X button, never on an
  * outside click (maintainer ruling, design-review.md).
  */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
 import type { ManifestView, ResourceRef } from "../../lib/bindings";
 // CS-21-2c: use the api aliases (`ResourceEvents_Serialize`), NOT the bindings
@@ -39,7 +39,12 @@ import type { ConfigDataLoaders } from "../../lib/configData/types";
 import { objectRefOf, overviewRows } from "../../lib/inspect/object";
 import type { ServiceForwardController } from "../../lib/portForward/service";
 import Icon from "../icons/Icon";
-import ObjectBody from "./object/ObjectBody";
+import { copyText } from "../../lib/clipboard";
+import { displayText } from "../../lib/inspect/inspect";
+import { useSectionState, type SectionDef } from "../../lib/inspect/sectionState";
+import InspectorFrame, { type FrameState } from "./frame/InspectorFrame";
+import type { JumpSection } from "./frame/SectionJumpBar";
+import ObjectBody, { type ObjectBodyStatus } from "./object/ObjectBody";
 import { errorText } from "./InspectorView";
 import TopologyPanel from "../topology/TopologyPanel";
 import type { TopologyApi } from "../../lib/topology/useTopology";
@@ -85,7 +90,79 @@ export type ObjectInspectorProps = {
     onOpenNode: (node: TopoNode) => void;
   };
   onClose: () => void;
+  /** CS-34-3 type-only stubs (no behaviour yet): `inspector.rememberCollapsed`; default true. */
+  rememberSections?: boolean;
+  /** CS-34-3: `inspector.sectionShortcuts`; default false. */
+  sectionShortcuts?: boolean;
+  /** CS-34-3: `inspector.keepDeletedSnapshot`; default true (never applies to Secrets). */
+  keepDeletedSnapshot?: boolean;
+  /** CS-34-3 / 34-5b: `inspector.serviceEndpoints`; default true. */
+  serviceEndpoints?: boolean;
 };
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The loaded document (already parsed once by ObjectBody; re-read from its pretty JSON). */
+function docOf(jsonText: string | null): Rec | null {
+  if (jsonText === null) return null;
+  try {
+    const d: unknown = JSON.parse(jsonText);
+    return isRec(d) ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+const keyCount = (v: unknown): number => (isRec(v) ? Object.keys(v).length : 0);
+
+/** One `label value` pair of the summary strip (cluster text through `displayText`). */
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <span className="inline-flex gap-1">
+      <span className="text-muted">{label}</span>
+      <span className="mono">{children}</span>
+    </span>
+  );
+}
+
+const CHIP = "rounded border border-border px-1.5 py-0.5";
+
+/** Summary strip per kind (ui-ux §5): Service / ConfigMap / Secret; other kinds none.
+ *  A Secret shows the key COUNT only — never a key name or value. */
+function summaryOf(resource: string, doc: Rec): ReactNode {
+  if (resource === "services") {
+    const spec = isRec(doc.spec) ? doc.spec : {};
+    const ports = Array.isArray(spec.ports) ? spec.ports.filter(isRec) : [];
+    const portText = ports
+      .slice(0, 4)
+      .map((p) => `${typeof p.port === "number" ? p.port : "?"}/${typeof p.protocol === "string" ? displayText(p.protocol) : "TCP"}`)
+      .join(", ");
+    return (
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        <Fact label="Cluster IP">{typeof spec.clusterIP === "string" ? displayText(spec.clusterIP) : "—"}</Fact>
+        <Fact label="Ports">{portText === "" ? "—" : `${portText}${ports.length > 4 ? ` +${ports.length - 4}` : ""}`}</Fact>
+      </div>
+    );
+  }
+  if (resource === "configmaps") {
+    const binary = keyCount(doc.binaryData);
+    return (
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        <Fact label="Keys">{keyCount(doc.data) + binary}</Fact>
+        <Fact label="Binary">{binary}</Fact>
+      </div>
+    );
+  }
+  if (resource === "secrets") {
+    return (
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        <Fact label="Keys">{keyCount(doc.data)}</Fact>
+      </div>
+    );
+  }
+  return undefined;
+}
 
 export default function ObjectInspector({
   activity,
@@ -97,8 +174,12 @@ export default function ObjectInspector({
   resolveOwner,
   onShowResource,
   serviceForward,
+  serviceEndpoints = true,
   topology,
   onClose,
+  rememberSections = true,
+  sectionShortcuts = false,
+  keepDeletedSnapshot = true,
 }: ObjectInspectorProps) {
   const [tab, setTab] = useState<"overview" | "topology">("overview");
   // Lazy: the panel (and its single fetch) exists only once the tab was selected.
@@ -143,6 +224,60 @@ export default function ObjectInspector({
     };
   }, [clusterId, namespace, target, loadTick, useObjectBody]);
 
+  // CS-34-1c: frame state (used only on the ObjectBody path). Section ids:
+  // Service `ports`, ConfigMap/Secret `data`, every kind `metadata`/`events`/`json`.
+  const rootRef = useRef<HTMLElement>(null);
+  const resource = ref?.resource ?? "object";
+  const [bodyStatus, setBodyStatus] = useState<ObjectBodyStatus>({ phase: "loading", jsonText: null, lastSeen: null });
+  // Header Refresh: bumps the token ObjectBody / its sections / events react to.
+  const [refreshTick, setRefreshTick] = useState(0);
+  const refresh = useCallback(() => setRefreshTick((t) => t + 1), []);
+  const defs: readonly SectionDef[] = [
+    ...(resource === "services" ? [{ id: "ports", title: "Ports", defaultOpen: true }] : []),
+    ...(resource === "services" && serviceEndpoints ? [{ id: "endpoints", title: "Endpoints", defaultOpen: true }] : []),
+    ...(resource === "configmaps" || resource === "secrets" ? [{ id: "data", title: "Data", defaultOpen: true }] : []),
+    { id: "metadata", title: "Metadata", defaultOpen: true },
+    { id: "events", title: "Events", defaultOpen: true },
+    // R-1c-1 / R-3-1: Raw JSON is collapsed by default (ui-ux §2).
+    { id: "json", title: "Raw JSON", defaultOpen: false },
+  ];
+  const sectionState = useSectionState(resource, defs, { remember: rememberSections });
+  const { setOpen } = sectionState;
+  const [jumpReq, setJumpReq] = useState<{ id: string; n: number } | null>(null);
+  const onJump = useCallback(
+    (id: string) => {
+      setOpen(id, true);
+      setJumpReq((j) => ({ id, n: (j?.n ?? 0) + 1 }));
+    },
+    [setOpen],
+  );
+  // Jump: open the section, then scroll to it and focus its heading.
+  useEffect(() => {
+    if (jumpReq === null) return;
+    const root = rootRef.current;
+    if (root === null) return;
+    const reduced =
+      typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    root
+      .querySelector<HTMLElement>(`#inspector-section-${jumpReq.id}`)
+      ?.scrollIntoView?.({ block: "start", behavior: reduced ? "auto" : "smooth" });
+    root.querySelector<HTMLElement>(`[data-testid="section-${jumpReq.id}-toggle"]`)?.focus();
+  }, [jumpReq]);
+  // A deleted Secret is never kept (spec "Secret deleted while revealed"); other
+  // kinds follow `inspector.keepDeletedSnapshot`.
+  const keepSnapshot = keepDeletedSnapshot && resource !== "secrets";
+  const doc = useMemo(() => docOf(bodyStatus.jsonText), [bodyStatus.jsonText]);
+  // Copy name: always the route-validated name from the target, never cluster text.
+  const [copyStatus, setCopyStatus] = useState<"Copied" | "Copy failed" | null>(null);
+  const refName = ref?.name ?? null;
+  const onCopyName = useCallback(() => {
+    if (refName === null) return;
+    copyText(refName).then(
+      () => setCopyStatus("Copied"),
+      () => setCopyStatus("Copy failed"),
+    );
+  }, [refName]);
+
   /** Esc closes the panel (focus anywhere inside it); never bubbles to App. */
   const onKeyDown = (e: KeyboardEvent<HTMLElement>): void => {
     if (e.key !== "Escape") return;
@@ -179,6 +314,9 @@ export default function ObjectInspector({
         onShowResource={onShowResource}
         configData={CONFIG_DATA_LOADERS}
         serviceForward={serviceForward}
+        refreshToken={refreshTick}
+        serviceEndpoints={serviceEndpoints}
+        frame={{ sections: sectionState, onStatus: setBodyStatus, keepSnapshot }}
       />
     );
   } else if (error !== null) {
@@ -248,6 +386,151 @@ export default function ObjectInspector({
     </>
   );
 
+  const tabsEl =
+    topology !== undefined ? (
+      <div role="tablist" aria-label="Inspector views" data-testid="object-inspector-tabs" className="flex gap-1 border-b border-border px-3 pt-1">
+        {(["overview", "topology"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            id={`object-inspector-tab-${t}-btn`}
+            data-testid={`object-inspector-tab-${t}`}
+            aria-selected={tab === t}
+            aria-controls={`object-inspector-panel-${t}`}
+            tabIndex={tab === t ? 0 : -1}
+            onClick={() => {
+              setTab(t);
+              if (t === "topology") setTopologySeen(true);
+            }}
+            className={`rounded-t px-3 py-1 text-xs ${tab === t ? "border-b-2 border-accent text-fg" : "text-muted hover:text-fg"}`}
+          >
+            {t === "overview" ? "Overview" : "Topology"}
+          </button>
+        ))}
+      </div>
+    ) : null;
+  const overviewPanelEl =
+    topology === undefined ? (
+      overviewAndBody
+    ) : (
+      <div
+        id="object-inspector-panel-overview"
+        role="tabpanel"
+        aria-labelledby="object-inspector-tab-overview-btn"
+        className={tab === "overview" ? "flex flex-col" : "hidden"}
+      >
+        {overviewAndBody}
+      </div>
+    );
+  const topologyEl =
+    topology !== undefined && topologySeen ? (
+      <div
+        id="object-inspector-panel-topology"
+        role="tabpanel"
+        aria-labelledby="object-inspector-tab-topology-btn"
+        className={tab === "topology" ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+      >
+        <TopologyPanel
+          clusterId={clusterId}
+          context={topology.context}
+          namespace={topology.namespace}
+          root={topology.root}
+          api={topology.api}
+          onOpenNode={topology.onOpenNode}
+        />
+      </div>
+    ) : null;
+
+  // CS-34-1c: the ObjectBody path runs on the shared frame. The legacy YAML
+  // path and the invalid-target alert keep the original header below.
+  if (useObjectBody && ref !== null) {
+    const deleted = bodyStatus.phase === "deleted" && bodyStatus.lastSeen !== null;
+    const loaded = bodyStatus.phase === "ok" || bodyStatus.phase === "deleted";
+    const frameState: FrameState =
+      deleted && bodyStatus.lastSeen !== null ? { kind: "deleted", lastSeen: bodyStatus.lastSeen } : { kind: "ready" };
+    // Not kept (setting off, or any Secret): no snapshot, so no section chips.
+    const dropped = deleted && !keepSnapshot;
+    // ui-ux §2 order: kind section (Ports / Data), Events, Metadata, Raw JSON.
+    const jumpSections: JumpSection[] =
+      !loaded || dropped
+        ? []
+        : bodyStatus.jsonText === null
+          ? [{ id: "events", title: "Events" }]
+          : [
+              ...(resource === "services" ? [{ id: "ports", title: "Ports" }] : []),
+              ...(resource === "services" && serviceEndpoints && bodyStatus.phase === "ok" ? [{ id: "endpoints", title: "Endpoints" }] : []),
+              ...(resource === "configmaps" || resource === "secrets" ? [{ id: "data", title: "Data" }] : []),
+              { id: "events", title: "Events" },
+              { id: "metadata", title: "Metadata" },
+              { id: "json", title: "Raw JSON" },
+            ];
+    const typeChip =
+      doc === null || dropped
+        ? null
+        : resource === "services" && isRec(doc.spec) && typeof doc.spec.type === "string"
+          ? doc.spec.type
+          : resource === "secrets" && typeof doc.type === "string"
+            ? doc.type
+            : null;
+    const chips = (
+      <>
+        {/* Test hooks kept from the pre-frame header (R-1c-5); the visible name is the frame heading. */}
+        <span data-testid="object-inspector-name" aria-hidden="true" className="sr-only">
+          {name}
+        </span>
+        <span data-testid="object-inspector-kind" aria-hidden="true" className="sr-only">
+          {kindLabel}
+        </span>
+        {ref.namespace !== null && <span className={CHIP}>{displayText(ref.namespace)}</span>}
+        {typeChip !== null && <span className={CHIP}>{displayText(typeChip)}</span>}
+        {copyStatus !== null && (
+          <span role="status" className={copyStatus === "Copied" ? "text-ok" : "text-err"}>
+            {copyStatus}
+          </span>
+        )}
+      </>
+    );
+    // R-1c-3/-6: Delete stays in the visible toolbar; inert (= disabled) once deleted.
+    const toolbar =
+      actions !== undefined && actions !== null ? (
+        <div role="toolbar" aria-label="Object actions" inert={deleted ? true : undefined} className="flex items-center gap-1">
+          {actions}
+        </div>
+      ) : undefined;
+    return (
+      <section
+        ref={rootRef}
+        data-testid="object-inspector"
+        aria-label="Inspector"
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        className="flex min-h-0 flex-1 flex-col overflow-hidden outline-none focus-visible:ring-1 focus-visible:ring-accent"
+      >
+        <InspectorFrame
+          idPrefix="object-inspector"
+          ariaLabel={`${kindLabel} ${name}`}
+          kindLabel={kindLabel}
+          name={name}
+          chips={chips}
+          actions={toolbar}
+          summary={loaded && !dropped && doc !== null ? summaryOf(resource, doc) : undefined}
+          sections={jumpSections}
+          onJump={onJump}
+          state={frameState}
+          onRefresh={refresh}
+          onCopyName={onCopyName}
+          onClose={onClose}
+          sectionShortcuts={sectionShortcuts}
+        >
+          {tabsEl}
+          {overviewPanelEl}
+          {topologyEl}
+        </InspectorFrame>
+      </section>
+    );
+  }
+
   return (
     <section
       data-testid="object-inspector"
@@ -279,58 +562,9 @@ export default function ObjectInspector({
           </button>
         </div>
       </div>
-      {topology !== undefined && (
-        <div role="tablist" aria-label="Inspector views" data-testid="object-inspector-tabs" className="flex gap-1 border-b border-border px-3 pt-1">
-          {(["overview", "topology"] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="tab"
-              id={`object-inspector-tab-${t}-btn`}
-              data-testid={`object-inspector-tab-${t}`}
-              aria-selected={tab === t}
-              aria-controls={`object-inspector-panel-${t}`}
-              tabIndex={tab === t ? 0 : -1}
-              onClick={() => {
-                setTab(t);
-                if (t === "topology") setTopologySeen(true);
-              }}
-              className={`rounded-t px-3 py-1 text-xs ${tab === t ? "border-b-2 border-accent text-fg" : "text-muted hover:text-fg"}`}
-            >
-              {t === "overview" ? "Overview" : "Topology"}
-            </button>
-          ))}
-        </div>
-      )}
-      {topology === undefined ? (
-        overviewAndBody
-      ) : (
-        <div
-          id="object-inspector-panel-overview"
-          role="tabpanel"
-          aria-labelledby="object-inspector-tab-overview-btn"
-          className={tab === "overview" ? "flex flex-col" : "hidden"}
-        >
-          {overviewAndBody}
-        </div>
-      )}
-      {topology !== undefined && topologySeen && (
-        <div
-          id="object-inspector-panel-topology"
-          role="tabpanel"
-          aria-labelledby="object-inspector-tab-topology-btn"
-          className={tab === "topology" ? "flex min-h-0 flex-1 flex-col" : "hidden"}
-        >
-          <TopologyPanel
-            clusterId={clusterId}
-            context={topology.context}
-            namespace={topology.namespace}
-            root={topology.root}
-            api={topology.api}
-            onOpenNode={topology.onOpenNode}
-          />
-        </div>
-      )}
+      {tabsEl}
+      {overviewPanelEl}
+      {topologyEl}
     </section>
   );
 }
