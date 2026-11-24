@@ -46,3 +46,16 @@ Interface choices frozen by these tests (implementers must not change them witho
 ## Definition of Done
 
 Per slice: acceptance tests green; `just check` (Rust slices) or `just ui-check` (UI); `just guard`; allowed files only; evidence deferred until first demo (DECISIONS #32); Zone A/B: security-reviewer verdict recorded; PR description with AI disclosure. Slice is not done if a stub still throws.
+
+## G2 rulings (Opus, 2026-11-24)
+
+- R-G2-35-1: ListFrame wiring is deferred to follow-up **CS-35c** (`ListFrame` + `deriveListState` adoption in
+  ResourceTable/PodsTable). Reason: ListFrame's fixed testids/texts collide with pinned ResourceTable.test.tsx ids
+  (`resource-loading|empty|no-match|error|retry|title|count`); adopting it needs ListFrame and those tests changed together
+  under an integrity-ack. List states, 403-without-Retry and row ids already ship through ResourceTable (35-1 acceptance met
+  by behaviour, not by the ListFrame module). ListFrame stays as an unused module until CS-35c.
+- R-G2-35-2: 35-9 "Warning column via listTable on v1/events" on the Pods table is deferred to **CS-35c**
+  (needs an extra events list joined to pods, not wiring). Delivered in 35-9: Warning tone on the Events table, Events default
+  sort, Node CPU/MEM bars, Job/CronJob default columns.
+- G2 M1 (35-7a L1/L2 Zone A), M2 (App-level fan-out/poll smoke tests), M3 (bulk dialog focus trap), L1 (inert isProduction
+  trigger, ruling 2 ON HOLD), L3 (bulk result cap), N1 (clear typed phrase) -> CS-H2 follow-ups.
