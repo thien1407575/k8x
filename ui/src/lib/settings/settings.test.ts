@@ -67,6 +67,13 @@ const hex = (digits: string): string => `#${digits}`;
 const PINS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true };
 // CS-34-2 integrity-ack: the seven inspector.* defaults (wire shape grows from 9 to 16 keys).
 const INSPECTOR = { inspectorPodLayout: "sections" as const, inspectorRememberCollapsed: true, inspectorWidth: 400, inspectorServiceEndpoints: true, inspectorSectionShortcuts: false, inspectorPodRawJson: false, inspectorKeepDeletedSnapshot: true };
+// CS-35-7a integrity-ack: the 4 table.* defaults (Superseded by CS-35: settings key count 16 -> 20).
+const TABLE = {
+  tableSortCycle: "threeState",
+  tableConfirmTypeThreshold: 10,
+  tableHiddenRowsOnFilter: "unselect",
+  tableRowMenuHover: "hover",
+} as const;
 const PIN_KEYS = ["workbench.sideBar.pinned", "workbench.panel.pinned", "workbench.auxBar.pinned"];
 // IA-26-0b-a (maintainer-approved): the pre-CS-26 five-key value set, built explicitly (DEFAULT_SETTINGS itself carries the pins).
 const fiveKeyValues = (): Record<string, unknown> => {
@@ -99,6 +106,7 @@ describe("constants + pure helpers", () => {
       ...PINS,
       ...INSPECTOR,
       terminalWindowsShell: "powershell",
+      ...TABLE,
     });
     expect([...SETTING_KEYS]).toEqual([
       "workbench.theme",
@@ -118,6 +126,11 @@ describe("constants + pure helpers", () => {
       "inspector.sectionShortcuts",
       "inspector.podRawJson",
       "inspector.keepDeletedSnapshot",
+      // CS-35-7a integrity-ack: the 4 table.* keys are appended.
+      "table.sortCycle",
+      "table.confirmTypeThreshold",
+      "table.hiddenRowsOnFilter",
+      "table.rowMenuHover",
     ]);
     expect(SETTING_LABELS["window.onClusterSwitch"]).toBe("On cluster switch");
     expect(SETTING_LABELS["confirm.typedDelete"]).toBe('Require typing "delete" to confirm deletes');
@@ -189,7 +202,7 @@ describe("mock mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     const stop = await onSettingsChanged((s, k) => seen.push([s, k]));
     const after = await setSettings({ tableDensity: "comfortable", confirmTypedDelete: false });
-    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS, ...INSPECTOR });
+    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS, ...INSPECTOR, ...TABLE });
     expect(after.modified).toEqual(["table.density", "confirm.typedDelete"]);
     expect(seen).toEqual([[after, ["table.density", "confirm.typedDelete"]]]);
     await expect(getSettings()).resolves.toEqual(after);
@@ -257,7 +270,7 @@ describe("tauri mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     await onSettingsChanged((s, k) => seen.push([s, k]));
     const real = snap({
-      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS, ...INSPECTOR },
+      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS, ...INSPECTOR, ...TABLE },
       modified: ["confirm.typedDelete"],
     });
     fake.listeners[0]({ payload: { keys: ["confirm.typedDelete"], snapshot: real } });
@@ -377,7 +390,7 @@ describe("CS-26b panel pins", () => {
     expect(a.values).toMatchObject(PINS);
     (a.values as unknown as Record<string, unknown>).workbenchPanelPinned = false;
     expect(defaultSnapshot().values).toMatchObject(PINS);
-    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(16);
+    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(20); // Superseded by CS-34-2 (16) and CS-35 (20)
   });
 
   it("labels each pin key for the Settings UI", () => {

@@ -25,6 +25,8 @@ import type { PodLabels } from "../lib/bindings";
 import type { SortableColumn, SortSpec } from "../lib/filter/sort";
 import type { UsageSortable } from "../lib/metrics/nodeUsage";
 import { usageCell, type UsageKind } from "../lib/metrics/usage";
+import { formatAgeShort } from "../lib/table/age";
+import { toneOfStatus } from "../lib/table/statusTone";
 import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
 import {
   COLUMN_WIDTH_STEP,
@@ -44,6 +46,9 @@ import {
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 import Icon from "./icons/Icon";
+import { RowMenuButton, type RowMenuConfig } from "./list/RowMenu";
+import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
+import type { BulkItem } from "../lib/mutation/bulk";
 
 /**
  * CS-08a: handlers per row action (UXR-5). An action WITHOUT a handler is
@@ -69,31 +74,13 @@ const TONE_CLASS: Record<StatusTone, string> = {
  * Completed, Unknown, unrecognised) → muted.
  */
 export function statusTone(status: string): StatusTone {
-  switch (status) {
-    case "Running":
-      return "ok";
-    case "Pending":
-      return "warn";
-    case "ContainerCreating":
-      return "info";
-    case "CrashLoopBackOff":
-    case "BackOff":
-    case "Evicted":
-    case "Failed":
-      return "err";
-    default:
-      return "muted";
-  }
+  // CS-35 (35-2): the shared mapping (lib/table/statusTone); neutral → muted here.
+  const tone = toneOfStatus(status);
+  return tone === "neutral" ? "muted" : tone;
 }
 
-/** kubectl-style age: 42s · 14m · 4h · 3d (`null` → "—", ui-ux §4 S6). */
-export function formatAge(ageSecs: number | null | undefined): string {
-  if (ageSecs == null) return "—";
-  if (ageSecs < 60) return `${ageSecs}s`;
-  if (ageSecs < 3_600) return `${Math.floor(ageSecs / 60)}m`;
-  if (ageSecs < 86_400) return `${Math.floor(ageSecs / 3_600)}h`;
-  return `${Math.floor(ageSecs / 86_400)}d`;
-}
+/** CS-35 (35-2): one age format for every list (lib/table/age); `null` → "—". */
+export const formatAge = formatAgeShort;
 
 /** Row height (px) per density (design.md §PodsTable: compact 30 / comfortable 38). */
 function rowHeight(density: "compact" | "comfortable"): number {
@@ -247,6 +234,14 @@ type PodsTableProps = {
    *   moves grid focus.
    */
   onColumnsChange?: (next: PodColumnState) => void;
+  /**
+   * CS-35 (35-8): opt-in bulk Delete. Given: a checkbox column FIRST (header = tri-state over
+   * the rows in `pods`, i.e. the filtered list; a row that leaves `pods` is unchecked) and a
+   * `BulkBar` while rows are checked. Absent ⇒ the table is unchanged.
+   */
+  bulk?: BulkConfig;
+  /** CS-35 G2 H2 (35-6): per-row action menu (RBAC from `access`); absent = no extra column. */
+  rowMenu?: RowMenuConfig;
 };
 
 /**
@@ -433,6 +428,8 @@ export default function PodsTable({
   usageSortable,
   columns: columnState,
   onColumnsChange,
+  bulk,
+  rowMenu,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -544,6 +541,20 @@ export default function PodsTable({
   // ---- CS-08a selection + keys (only while `rowActions` is given) ----------
   const interactive = rowActions !== undefined;
   const keys = pods.map(rowKey);
+  // CS-35 (35-8): `pods` is already the filtered list, so a row that leaves it is dropped.
+  const multi = useBulkSelection(keys, keys, bulk?.hiddenRows ?? "unselect", true);
+  const bulkItems: BulkItem[] = [];
+  if (bulk !== undefined) {
+    for (const p of pods) {
+      const key = rowKey(p);
+      if (multi.sel.has(key)) {
+        bulkItems.push({
+          key,
+          target: { group: "", version: "v1", resource: "pods", namespace: p.namespace, name: p.name },
+        });
+      }
+    }
+  }
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [prevPods, setPrevPods] = useState<PodRow[]>(pods);
   const [hint, setHint] = useState<string | null>(null);
@@ -672,6 +683,23 @@ export default function PodsTable({
 
   return (
     <>
+      {bulk !== undefined && bulkItems.length > 0 && (
+        <BulkBar
+          clusterId={bulk.clusterId}
+          items={bulkItems}
+          access={bulk.access}
+          ops={bulk.ops}
+          threshold={bulk.threshold}
+          isProduction={bulk.isProduction}
+          onClear={multi.clear}
+          onDone={(results) => multi.remove(results.filter((r) => r.status === "done").map((r) => r.key))}
+        />
+      )}
+      {multi.note !== null && (
+        <div data-testid="bulk-note" role="status" className="text-xs text-muted">
+          {multi.note}
+        </div>
+      )}
       <div
         data-testid="pods-scroll"
         ref={scrollRef}
@@ -695,6 +723,11 @@ export default function PodsTable({
         >
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
+              {bulk !== undefined && (
+                <th scope="col" className="w-8 px-2 py-1.5">
+                  <BulkHeaderCheckbox visibleKeys={keys} sel={multi.sel} onToggleAll={multi.toggleAll} />
+                </th>
+              )}
               {columns.map((col) => {
                 // CS-06b-2c-1: hidden base columns render no header at all
                 // (`name` is never hidden). Label/actions columns are unaffected.
@@ -828,6 +861,11 @@ export default function PodsTable({
                   <span className="sr-only">Actions</span>
                 </th>
               )}
+              {rowMenu !== undefined && (
+                <th scope="col" className="w-10 px-2 py-1.5">
+                  <span className="sr-only">Actions</span>
+                </th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -847,8 +885,17 @@ export default function PodsTable({
                   aria-selected={interactive ? isSelected : undefined}
                   onClick={interactive ? (e) => onRowClick(e, pod) : undefined}
                   style={{ height: size }}
-                  className={`border-b border-border/40${tone === "err" ? " err" : ""}${interactive ? " cursor-pointer" : ""}${isSelected ? " bg-accent/10" : ""}`}
+                  className={`group border-b border-border/40${tone === "err" ? " err" : ""}${interactive ? " cursor-pointer" : ""}${isSelected ? " bg-accent/10" : ""}`}
                 >
+                  {bulk !== undefined && (
+                    <td className="w-8 px-2 py-1">
+                      <BulkRowCheckbox
+                        label={`${pod.namespace}/${pod.name}`}
+                        checked={multi.sel.has(rowKey(pod))}
+                        onToggle={(shift) => multi.toggle(rowKey(pod), shift)}
+                      />
+                    </td>
+                  )}
                   {isVisible("status") && (
                     <td className="px-2 py-1">
                       <span className={`inline-flex items-center gap-1.5 ${TONE_CLASS[tone]}`}>
@@ -909,6 +956,15 @@ export default function PodsTable({
                       >
                         Logs
                       </button>
+                    </td>
+                  )}
+                  {rowMenu !== undefined && (
+                    <td className="px-2 py-1">
+                      <RowMenuButton
+                        config={rowMenu}
+                        target={{ group: "", version: "v1", resource: "pods", namespace: pod.namespace, name: pod.name }}
+                        onOpen={() => rowActions?.inspect?.(pod)}
+                      />
                     </td>
                   )}
                 </tr>

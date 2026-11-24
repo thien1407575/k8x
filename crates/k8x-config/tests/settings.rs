@@ -104,7 +104,11 @@ fn all_some_patch_wire() -> Value {
         "inspectorServiceEndpoints": false,
         "inspectorSectionShortcuts": true,
         "inspectorPodRawJson": true,
-        "inspectorKeepDeletedSnapshot": false
+        "inspectorKeepDeletedSnapshot": false,
+        "tableSortCycle": "twoState",
+        "tableConfirmTypeThreshold": 20,
+        "tableHiddenRowsOnFilter": "keep",
+        "tableRowMenuHover": "always"
     })
 }
 
@@ -181,7 +185,11 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
                 "inspectorServiceEndpoints": true,
                 "inspectorSectionShortcuts": false,
                 "inspectorPodRawJson": false,
-                "inspectorKeepDeletedSnapshot": true
+                "inspectorKeepDeletedSnapshot": true,
+                "tableSortCycle": "threeState",
+                "tableConfirmTypeThreshold": 10,
+                "tableHiddenRowsOnFilter": "unselect",
+                "tableRowMenuHover": "hover"
             },
             "modified": ["confirm.typedDelete"],
             "warnings": [
@@ -210,7 +218,12 @@ fn wire_shapes_are_camel_case_with_dotted_keys() {
             "inspector.serviceEndpoints",
             "inspector.sectionShortcuts",
             "inspector.podRawJson",
-            "inspector.keepDeletedSnapshot"
+            "inspector.keepDeletedSnapshot",
+            // Superseded by CS-35 (the 4 table.* keys are appended after CS-34's inspector.* keys).
+            "table.sortCycle",
+            "table.confirmTypeThreshold",
+            "table.hiddenRowsOnFilter",
+            "table.rowMenuHover"
         ]
     );
     assert_eq!(SettingKey::parse("table.density"), Some(SettingKey::TableDensity));
@@ -405,7 +418,7 @@ fn unknown_and_nested_keys_are_ignored_with_a_warning() {
 #[test]
 fn invalid_values_fall_back_to_defaults_with_a_warning() {
     let snap = parse_settings(
-        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7, "workbench.sideBar.pinned": "yes", "workbench.panel.pinned": 1, "workbench.auxBar.pinned": "false", "terminal.windowsShell": "zsh", "inspector.podLayout": "grid", "inspector.rememberCollapsed": 1, "inspector.width": 900, "inspector.serviceEndpoints": "true", "inspector.sectionShortcuts": null, "inspector.podRawJson": [], "inspector.keepDeletedSnapshot": {} }"#,
+        r#"{ "workbench.theme": "solarized", "table.density": 3, "confirm.typedDelete": "no", "window.onClusterSwitch": "sideways", "workbench.groupColors": 7, "workbench.sideBar.pinned": "yes", "workbench.panel.pinned": 1, "workbench.auxBar.pinned": "false", "terminal.windowsShell": "zsh", "inspector.podLayout": "grid", "inspector.rememberCollapsed": 1, "inspector.width": 900, "inspector.serviceEndpoints": "true", "inspector.sectionShortcuts": null, "inspector.podRawJson": [], "inspector.keepDeletedSnapshot": {}, "table.sortCycle": "oneState", "table.confirmTypeThreshold": 3, "table.hiddenRowsOnFilter": true, "table.rowMenuHover": "never" }"#,
     );
     assert_eq!(
         snap.values,
@@ -1592,7 +1605,7 @@ const PIN_FIELDS: [(&str, &str); 3] = [
 
 /// Exact camelCase key set of `SettingsPatch` / `Settings` (CS-H10 adds
 /// `terminalWindowsShell`; superseded from 8 keys).
-const PATCH_WIRE_KEYS: [&str; 16] = [
+const PATCH_WIRE_KEYS: [&str; 20] = [
     "confirmTypedDelete",
     "inspectorKeepDeletedSnapshot",
     "inspectorPodLayout",
@@ -1601,7 +1614,11 @@ const PATCH_WIRE_KEYS: [&str; 16] = [
     "inspectorSectionShortcuts",
     "inspectorServiceEndpoints",
     "inspectorWidth",
+    "tableConfirmTypeThreshold",
     "tableDensity",
+    "tableHiddenRowsOnFilter",
+    "tableRowMenuHover",
+    "tableSortCycle",
     "terminalWindowsShell",
     "windowOnClusterSwitch",
     "workbenchAuxBarPinned",
@@ -1624,9 +1641,9 @@ fn sorted_keys(v: &Value) -> Vec<String> {
 
 #[test]
 fn cs26b_key_set_grows_to_eight_with_pins_defaulting_true() {
-    // Superseded by CS-H10 (9 keys) and CS-34-2 (16 keys); the pins stay at
-    // positions 5..8.
-    assert_eq!(SettingKey::ALL.len(), 16);
+    // Superseded by CS-H10 (9 keys), CS-34-2 (16 keys) and CS-35 (20 keys);
+    // the pins stay at positions 5..8.
+    assert_eq!(SettingKey::ALL.len(), 20);
     let tail: Vec<&str> = SettingKey::ALL
         .iter()
         .skip(5)
@@ -1929,10 +1946,12 @@ fn cs26b_settings_and_patch_stay_copy_and_specta() {
 
 #[test]
 fn csh10_windows_shell_key_is_last_and_defaults_to_powershell() {
-    // Superseded by CS-34-2: the `inspector.*` keys are appended after it,
-    // so it stays at index 8.
-    let ninth = SettingKey::ALL.get(8).map(|k| k.as_str());
-    assert_eq!(ninth, Some("terminal.windowsShell"));
+    // Superseded by CS-34-2 and CS-35: the `inspector.*` and `table.*` keys
+    // are appended after it, so it stays at index 8.
+    assert_eq!(
+        SettingKey::ALL.get(8).map(|k| k.as_str()),
+        Some("terminal.windowsShell")
+    );
     let parsed = SettingKey::parse("terminal.windowsShell").expect("key parses");
     assert_eq!(parsed.as_str(), "terminal.windowsShell");
     let wire = serde_json::to_value(Settings::default()).expect("test-only");
