@@ -169,7 +169,7 @@ import { moveSelection, reconcileSelection } from "../lib/table/selection";
 import { rowDomId, stableRowKey } from "../lib/table/rowId";
 import { applyColumnPrefs } from "../lib/table/columns";
 import { loadColumnPrefs, resetColumnPrefs, saveColumnPrefs, type ColumnPrefs } from "../lib/layout/columnPrefs";
-import { ariaSortOf, nextSort, sortTableRows, type HeaderSort, type SortType } from "../lib/table/sortCycle";
+import { ariaSortOf, nextSort, sortTableRows, type HeaderSort, type SortCycleSetting, type SortType } from "../lib/table/sortCycle";
 import { toneOfReady, toneOfStatus, type Tone } from "../lib/table/statusTone";
 import { bulkKindsFor, type BulkItem } from "../lib/mutation/bulk";
 import type { ResourceRef } from "../lib/mutation/mutation";
@@ -243,6 +243,8 @@ export type ResourceTableProps = {
    * `BulkBar` while rows are checked. Absent ⇒ the table is unchanged (no extra column).
    */
   bulk?: BulkConfig;
+  /** CS-35 G2 H1: `table.sortCycle` from the settings snapshot; absent = threeState (asc, desc, off). */
+  sortCycle?: SortCycleSetting;
 };
 
 /**
@@ -345,6 +347,7 @@ export default function ResourceTable({
   onSelectionChange,
   extraColumns,
   bulk,
+  sortCycle = "threeState",
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -605,13 +608,14 @@ export default function ResourceTable({
   const [headerSort, setHeaderSort] = useState<HeaderSort | null>(null);
   const onHeaderSortClick = (col: number, type: SortType): void => {
     setExtraSort(null);
-    setHeaderSort((cur) => nextSort(cur, col, type, "threeState"));
+    setHeaderSort((cur) => nextSort(cur, col, type, sortCycle));
   };
   const onExtraSortClick = (id: string): void => {
     setHeaderSort(null);
     setExtraSort((cur) => {
       if (cur === null || cur.id !== id) return { id, dir: "asc" };
-      return cur.dir === "asc" ? { id, dir: "desc" } : null;
+      if (cur.dir === "asc") return { id, dir: "desc" };
+      return sortCycle === "twoState" ? { id, dir: "asc" } : null;
     });
   };
   const displayed = useMemo(() => {

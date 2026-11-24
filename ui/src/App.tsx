@@ -214,7 +214,19 @@ import { indexUsage, type UsageKind } from "./lib/metrics/usage";
 import { useNodeUsageList } from "./lib/metrics/useNodeUsageList";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { podManifestRef, viewManifest } from "./lib/manifest/manifest";
-import { actionsFor, clusterActionsFor, clusterImpact, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
+import {
+  actionsFor,
+  clusterActionsFor,
+  clusterImpact,
+  executeMutation,
+  prepareMutation,
+  targetFromGvr,
+  type MutationKind,
+  type ResourceRef,
+} from "./lib/mutation/mutation";
+import { createRowAccess } from "./lib/mutation/rowAccess";
+import type { BulkConfig } from "./components/list/BulkBar";
+import { tableSettingsOf } from "./lib/settings/tableSettings";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
 import { opsActionsFor, rolloutSupported, type RolloutRevision } from "./lib/workload/workload";
 import {
@@ -1231,6 +1243,25 @@ export default function App() {
   /** Latest snapshot for handlers that must not go stale (mutation flow open). */
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  // CS-35 G2 H1: the `table.*` settings snapshot values + the bulk config shared by every
+  // production table. `rowAccess` is one cache per cluster (cleared on a cluster change);
+  // `bulkOps` reuses the single-object prepare -> execute path (no batch IPC).
+  const tableSettings = tableSettingsOf(settings.values);
+  const pinnedClusterId = pinned?.id ?? null;
+  const rowAccess = useMemo(() => createRowAccess(), [pinnedClusterId]);
+  const bulkConfig = useMemo<BulkConfig | undefined>(
+    () =>
+      pinnedClusterId === null
+        ? undefined
+        : {
+            clusterId: pinnedClusterId,
+            access: rowAccess,
+            ops: { prepare: prepareMutation, execute: executeMutation },
+            threshold: tableSettings.confirmTypeThreshold,
+            hiddenRows: tableSettings.hiddenRowsOnFilter,
+          },
+    [pinnedClusterId, rowAccess, tableSettings.confirmTypeThreshold, tableSettings.hiddenRowsOnFilter],
+  );
   /**
    * CS-07 security review 07-2 (L1): monotonic settings generation. Bumped
    * when a `getSettings` request STARTS and whenever a snapshot is APPLIED
@@ -4888,6 +4919,7 @@ export default function App() {
                 density={density}
                 onOpenLogs={openLogs}
                 rowActions={rowActions}
+                bulk={bulkConfig}
                 openOnClick
                 onSelectionChange={(pod) => retargetInspector("v1/pods", pod.namespace, pod.name)}
                 labels={
@@ -5320,6 +5352,8 @@ export default function App() {
             initialSort={top !== null ? { id: TOP_BY_CPU.kind === "cpu" ? "cpu" : "mem", dir: TOP_BY_CPU.dir } : undefined}
             activity={activity}
             clusterId={pinned !== null ? pinned.id : null}
+            sortCycle={tableSettings.sortCycle}
+            bulk={bulkConfig}
             select={select}
             rowActions={rowActions}
             onRowAction={onRowAction}
@@ -5331,6 +5365,8 @@ export default function App() {
         <ResourceTable
           key={activity.id}
           activity={activity}
+          sortCycle={tableSettings.sortCycle}
+          bulk={bulkConfig}
           select={select}
           rowActions={rowActions}
           onRowAction={onRowAction}
