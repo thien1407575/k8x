@@ -1,91 +1,120 @@
-# CS-36 — Tasks (G1 spec pass, planner draft)
+# CS-36 — Tasks (G1 fix round 1 applied, planner revision)
 
-Order: **36-1 → 36-2 → 36-3**, and **36-4 after 36-2** (36-3 may start against `sources.ts` stubs once 36-1's bindings exist). Acceptance tests are READ-ONLY for implementers; escalate after 2 CI failures. Contracts: `design.md` (section numbers are cited by the tests). UI: `ui-ux.md` + `mockup.html`.
+Order: **36-1 → 36-2 → 36-3**, and **36-4 after 36-2 and after the maintainer approves the #29 amendment** (36-3 may start against `sources.ts` stubs once 36-1's bindings exist). Acceptance tests are READ-ONLY for implementers; escalate after 2 CI failures. Contracts: `design.md` (section numbers are cited by the tests). UI: `ui-ux.md` + `mockup.html`. Findings: `security-design-review.md`; the finding → change mapping is the last section of `design.md`.
 
 Lanes (DECISIONS #46, `queue.sh`): 36-1 and 36-4 = Rust lane (Zone A: Opus writes, Fable reviews, #41); 36-2 = Rust lane (Zone B: Sonnet, Opus reviews); 36-3 = UI lane (Zone C: Sonnet, Sonnet review). Files are disjoint between lanes except `ui/src/lib/bindings.ts` (generated: regenerate only via `just gen-types`, rebase on conflict, never hand-edit).
 
 ## Gates
 
-- [ ] G1 spec gate (#46): Opus answers "Open questions (planner)" below and writes `design-review.md` (only Opus writes it). No implementation before that.
+- [x] G1 fix round 1 (#46, one fail-closed round): every High and Medium of `security-design-review.md` is resolved in the spec and pinned by a red test; every Low is folded in or deferred with a reason (design.md, last section).
+- [ ] G1 re-review (Fable) of this revision, then Opus writes `design-review.md` (only Opus writes it). No implementation before that.
 - [ ] G2 per #46 after the last slice.
 
-## 36-1 Settings key + merged loader + source per context (Zone A — Opus writes, Fable reviews)
+## Opus / maintainer items (not slice work)
+
+| # | Item | Who | Notes |
+|---|---|---|---|
+| I-1 | **DECISIONS #29 amendment** for the paste file (`proposal.md` "Open questions (maintainer)") | maintainer | blocks 36-4 only; recommendation: approve with the stated limits |
+| I-2 | **`sha2` as a direct dependency of `k8x-kube`** | Opus, maintainer ack | `sha2 0.10.9` is already in `Cargo.lock` (transitive via tauri-codegen/wry: `cargo tree -i sha2`); the change is one line in root `[workspace.dependencies]` + `crates/k8x-kube/Cargo.toml` and one edge in `Cargo.lock`, no new package. Allowed by the fix-round ruling; done in 36-1 by Opus, nobody else. |
+| I-3 | **Integrity-ack edit of `crates/k8x-core/tests/wire.rs:36`** | Opus (label `integrity-ack`) | add `source: None` to the one `ContextInfo` literal; nothing else |
+| I-4 | **Integrity-ack edit of `crates/k8x-core/tests/window_f1_guard.rs`** | Opus (label `integrity-ack`) | add the six command names to `OWNER_ONLY`: `kubeconfig_sources_get`, `kubeconfig_source_add`, `kubeconfig_source_remove`, `kubeconfig_source_trust`, `kubeconfig_source_untrust`, `kubeconfig_source_create_from_paste`. Pinned by the NEW `kubeconfig_sources_ipc_guard.rs` (the planner does not edit `window_f1_guard.rs`/`wire.rs`). |
+| I-5 | OQ-2 native dialog (`tauri-plugin-dialog`) | maintainer | unchanged; v1 = typed path field |
+
+## 36-1 Settings key + trust store + merged loader + connect gate (Zone A — Opus writes, Fable reviews)
 
 Allowed files (exact):
-- `crates/k8x-kube/src/kubeconfig/sources.rs` (new) — `design.md` §3 frozen names; capped reader re-applying the relative-path remap (§3.3); manual `Debug`; static error reasons only
-- `crates/k8x-kube/src/kubeconfig/mod.rs` — `pub mod sources;`, `ContextInfo.source: Option<String>` (serde default + skip-if-none + `#[specta(optional)]`), `context_infos` keeps `None`, module doc. Do NOT change existing function signatures (`list_contexts`, `list_contexts_from`, `context_infos`)
-- `crates/k8x-kube/src/client.rs` — add `ClusterConnection::connect_with_kubeconfig(kc, context, opts, on_phase)`; `connect`/`connect_with` unchanged
-- `crates/k8x-config/src/kubeconfig_sources.rs` (new), `crates/k8x-config/src/lib.rs` (`pub mod kubeconfig_sources;`), `crates/k8x-config/src/settings.rs` (the two `SettingsStore` methods, `known` list entry in the duplicate-key check and the unknown-key pass, module doc). Do NOT add a `SettingKey` variant, do NOT touch `Settings`/`SettingsPatch`
-- `crates/k8x-core/tests/wire.rs` — **Opus ruling only (OQ-8):** add `source: None` to the one `ContextInfo` literal (line 36); nothing else
-- `ui/src/lib/bindings.ts` — only via `just gen-types` (diff must be exactly the optional `source` on `ContextInfo`)
+- `crates/k8x-kube/src/kubeconfig/sources.rs` (new) — `design.md` §3 frozen names; capped reader with the tight YAML budget (§3.2) re-applying the relative-path remap for the four file references (§3.3); per-file resolution, `connectable`, trust/flags, containment, global caps/timeout, `ReloadGate`, `terminal_kubeconfig_value`, `trust_candidate`, `add_error_for`, `same_file_identity` (the paste functions are 36-4); manual `Debug`; static error reasons only; **no logging macro of any kind** (lint)
+- `crates/k8x-kube/src/kubeconfig/mod.rs` — `pub mod sources;`, `ContextInfo.source: Option<String>` (serde default + skip-if-none + `#[specta(optional)]`), `ContextInfo::for_agent`, `context_infos` keeps `None`, module doc, **static reasons for `map_error`** (L1). Do NOT change existing function signatures
+- `crates/k8x-kube/src/client.rs` — `ClusterConnection::connect_with_kubeconfig(kc, context, opts, on_phase)`; `connect`/`connect_with` unchanged; **static reasons for `map_read_error` and `map_config_error`** (L1)
+- `crates/k8x-kube/src/auth/mod.rs` — only the `other =>` error arm (static reason, L1)
+- unit tests next to the code for the three private mappers and the `auth` arm (no-echo; they cannot be integration tests because the functions are private)
+- `Cargo.toml` (root, one `[workspace.dependencies]` line), `crates/k8x-kube/Cargo.toml` (one line), `Cargo.lock` (edge only) — **I-2, Opus only**
+- `crates/k8x-config/src/kubeconfig_sources.rs` (new), `crates/k8x-config/src/kubeconfig_trust.rs` (new), `crates/k8x-config/src/lib.rs`, `crates/k8x-config/src/settings.rs` (the `SettingsStore` methods of §2/§2.1, `known` list entry, module doc). Do NOT add a `SettingKey` variant, do NOT touch `Settings`/`SettingsPatch`. **No logging macro in the two new files** (lint)
+- `crates/k8x-core/tests/wire.rs` — **I-3 only**
+- `ui/src/lib/bindings.ts` — only via `just gen-types`
 - `openspec/changes/cs-36-kubeconfig-import/**` (ticks, review notes)
-- READ-ONLY: `crates/k8x-kube/tests/sources_merge.rs`, `crates/k8x-config/tests/kubeconfig_sources.rs`, `crates/k8x-core/tests/kubeconfig_sources_guard.rs`, `crates/k8x-kube/tests/contexts.rs`, `overlay.rs`, `crates/k8x-config/tests/settings.rs`, every other test
+- READ-ONLY: every test file listed in "Red status" below, `crates/k8x-kube/tests/contexts.rs`, `overlay.rs`, `crates/k8x-config/tests/settings.rs`, every other test
 
-Done: all `cs36_*` and `cs36cfg_*` tests green on Linux/macOS/Windows CI (the unix-only ones on Linux CI); the `cs36_` guard still green; existing suites unchanged; `just check`; `cargo fmt` applied to the planner's Rust test files (formatting only — the planner could not run rustfmt); Fable `security-reviewer` verdict; the pre-existing `{err}` formatting in `mod.rs::map_error` and `client.rs::map_read_error` is either fixed (static reasons) or recorded as a follow-up by Fable (OQ-10).
+Done: all `cs36_*`, `cs36cfg_*`, `cs36trust_*` tests green on Linux/macOS/Windows CI (the unix-only ones on Linux CI); the `cs36_` guards green; existing suites unchanged; `just check`; Fable `security-reviewer` verdict.
 
 ## 36-2 IPC + app wiring (Zone B — Sonnet, Opus reviews; after 36-1)
 
 Allowed files (exact):
-- `crates/k8x-app/src/kubeconfig_sources.rs` (new) — the commands of `design.md` §7 (`kubeconfig_sources_get`, `kubeconfig_source_add`, `kubeconfig_source_remove`; `kubeconfig_source_create_from_paste` is added in 36-4), the entry↔`ExtraSource` conversion with the compile-time cap assert and wildcard-free enum `match` (§2), `spawn_blocking` for all file I/O, no logging of paths at `info` or above
-- `crates/k8x-app/src/lib.rs` (`mod` + `invoke_handler` registration) and `crates/k8x-app/src/commands.rs` (`cluster_list_contexts`, `cluster_connect`: read settings → `load_merged` → `connect_with_kubeconfig`; `resolve_cluster`/window-binding order untouched)
-- `crates/k8x-app/src/terminal.rs` and `crates/k8x-term/src/kubeconfig_load.rs` (merged variant of `load_user_kubeconfig`; `OpenSpec.user_kubeconfig` = `terminal_kubeconfig_list(...)`)
+- `crates/k8x-app/src/kubeconfig_sources.rs` (new) — a **thin wrapper** (design §7, M3): the five commands (`kubeconfig_sources_get`, `kubeconfig_source_add`, `kubeconfig_source_remove`, `kubeconfig_source_trust`, `kubeconfig_source_untrust`; the paste command is added in 36-4), reading settings and the trust store, calling the Zone A functions in the documented order, `spawn_blocking` for blocking calls, wildcard-free enum `match`, one shared `ReloadGate`. **No `std::fs`, no path analysis, no hashing, no logging macro** (lint tests `cs36_k8x_app_wrapper_is_thin_*`, `cs36_no_logging_*`). Add/refusal errors come from `add_error_for`/`plan_add_source` (static text; the old "names the path" wording is dropped)
+- `crates/k8x-app/src/lib.rs` (`mod` + `invoke_handler` registration) and `crates/k8x-app/src/commands.rs` (`cluster_list_contexts`, `cluster_connect`: read settings + trust → `load_merged_with` → list / `connectable(name)` → `connect_with_kubeconfig`; **`cluster_connect(None)` uses `connectable(None)`**; `resolve_cluster`/window-binding order untouched)
+- `crates/k8x-app/src/terminal.rs` and `crates/k8x-term/src/kubeconfig_load.rs` (merged variant of `load_user_kubeconfig`; overlay from `connectable(name)`; `OpenSpec.user_kubeconfig` = `terminal_kubeconfig_value(..).value`; the dropped count reaches the view)
 - `crates/k8x-term/tests/kubeconfig_merged.rs` (new, implementer-written; pure parts only — `k8x-app` has no test target)
-- `crates/k8x-core/tests/window_f1_guard.rs` — **Opus ruling only (OQ-8):** add the new command names to `OWNER_ONLY`
+- `crates/k8x-core/tests/window_f1_guard.rs` — **I-4 only**
 - `ui/src/lib/bindings.ts` — only via `just gen-types`
 - If `k8x-app/build.rs` / `permissions/*` / capabilities need an entry for the new commands: STOP and escalate to Opus (Zone A, DECISIONS #41)
-- READ-ONLY: every test listed under 36-1, `window_lifecycle_guard.rs`, `window_open_guard.rs`, `layout_guard.rs`
+- READ-ONLY: every test under 36-1, `kubeconfig_sources_ipc_guard.rs`, `window_lifecycle_guard.rs`, `window_open_guard.rs`, `layout_guard.rs`
 
-Done: `window_f1_guard` and `cs36_agent_crates_*` green; `kubeconfig_sources_get` re-reads files on every call (no cache); adding a source that is `Missing`/`Invalid` is rejected with an actionable `IpcValidation` that names the path, never content; a window that is already connected keeps its client when a source disappears; `just check`; Opus review.
+Done: `window_f1_guard`, `kubeconfig_sources_ipc_guard` and `cs36_agent_crates_*` green; `kubeconfig_sources_get` re-reads files on every call (no cache) through the reload gate; adding a source whose report is not `Ok` is rejected with the static `add_error_for` text; a window that is already connected keeps its client when a source disappears; `just check`; Opus review.
 
-## 36-3 UI: Settings > Kubeconfig sources, picker label, empty state (Zone C — Sonnet; after 36-2 bindings)
+## 36-3 UI: Settings > Kubeconfig sources, trust block, picker label, empty state (Zone C — Sonnet; after 36-2 bindings)
 
 Allowed files (exact):
-- `ui/src/lib/kubeconfig/sources.ts` — replace the stub bodies, keep exported names/signatures
-- `ui/src/lib/api.ts` — wrappers `getKubeconfigSources`, `addKubeconfigSource`, `removeKubeconfigSource` (+ the demo/mock backend branch used by the other wrappers)
+- `ui/src/lib/kubeconfig/sources.ts` — replace the stub bodies, keep exported names/signatures (the lint failure of the stubs, unused `_x` parameters, disappears with the bodies)
+- `ui/src/lib/api.ts` — wrappers `getKubeconfigSources`, `addKubeconfigSource`, `removeKubeconfigSource`, `trustKubeconfigSource`, `untrustKubeconfigSource` (+ the demo/mock backend branch used by the other wrappers)
 - `ui/src/components/settings/KubeconfigSources.tsx` (new) and `ui/src/components/settings/SettingsPanel.tsx` (mount the section; no other change to the panel)
-- `ui/src/components/ContextPicker.tsx` (option label via `contextOptionLabel`; the CS-05 text for base contexts is unchanged)
-- `ui/src/App.tsx` — load sources with the contexts, refresh on window `focus` and after each command, first-run empty state, shadowed/unavailable banners; keep every existing `data-testid`
-- `ui/src/components/settings/KubeconfigSources.test.tsx`, `ui/src/components/ContextPicker.sources.test.tsx` (new, implementer-written component tests from the `ui-ux.md` states; they may NOT edit the READ-ONLY files below)
+- `ui/src/components/ContextPicker.tsx` (option label via `contextOptionLabel` + `contextOptionSuffix`; disabled for `needsTrust`/`unavailable`; the CS-05 text for base contexts is unchanged)
+- `ui/src/App.tsx` — load sources with the contexts, refresh on window `focus` (never start a reload while one is pending) and after each command, first-run empty state, shadowed/unavailable banners; keep every existing `data-testid`
+- `ui/src/components/settings/KubeconfigSources.test.tsx`, `ui/src/components/ContextPicker.sources.test.tsx` (new, implementer-written component tests from the `ui-ux.md` states, including the trust block states of §2.4)
 - READ-ONLY: `ui/src/lib/kubeconfig/sources.test.ts`, `ContextPicker.test.tsx`, every `SettingsPanel.*.test.tsx`, `settingsApp.test.tsx`, `settingsSafety.test.tsx`, every `App.*.test.tsx`, `ui/src/lib/commands/registry.*` (no palette commands, OQ-1)
 
-Done: `sources.test.ts` green; every `ui-ux.md` state has a test (loading, first-run, ok, partial, unavailable, shadowed, add error, read-only settings); keyboard-only pass and live-region announcements per `ui-ux.md`; both themes; `just ui-check`; Sonnet review against `docs/agent/ui-quality-checklist.md`.
+Done: `sources.test.ts` green; every `ui-ux.md` state has a test (loading, first-run, ok, partial, unavailable, shadowed, add error, read-only settings, **needs trust, trust confirmation with Cancel focus, trusted/revoke, refused contexts without a Trust button, not-in-terminal chip, terminal drop note**); keyboard-only pass and live-region announcements per `ui-ux.md`; both themes; `just ui-check`; Sonnet review against `docs/agent/ui-quality-checklist.md`.
 
-## 36-4 Paste import (Zone A — Opus writes, Fable reviews; after 36-2)
+## 36-4 Paste import (Zone A — Opus writes, Fable reviews; after 36-2; **BLOCKED on I-1, the #29 amendment**)
 
 Allowed files (exact):
-- `crates/k8x-kube/src/kubeconfig/sources.rs` — add `create_pasted_kubeconfig` (design §5)
-- `crates/k8x-app/src/kubeconfig_sources.rs` — add `kubeconfig_source_create_from_paste` (profile-dir rule from OQ-5; the text is never logged)
+- `crates/k8x-kube/src/kubeconfig/sources.rs` — add `paste_dir`, `validate_paste_name`, `PastedKubeconfig`, `create_pasted_kubeconfig`, `PASTE_NAME_MAX_CHARS` (design §5)
+- `crates/k8x-app/src/kubeconfig_sources.rs` — add `kubeconfig_source_create_from_paste` (**takes `file_name` and `text`, no path**; thin wrapper over `create_pasted_kubeconfig` then `plan_add_source`; the text is never logged)
 - `ui/src/lib/bindings.ts` — only via `just gen-types`
-- `crates/k8x-core/tests/window_f1_guard.rs` — Opus ruling only: add the command name to `OWNER_ONLY`
+- `crates/k8x-core/tests/window_f1_guard.rs` — covered by I-4
 - The paste field UI belongs to 36-3: before 36-4 merges it shows a disabled button with the reason "Paste import arrives in the next update" (no hidden feature flag); 36-4 itself ships Rust only
 - READ-ONLY: `crates/k8x-kube/tests/sources_paste.rs`, `sources_merge.rs`
 
-Done: all `cs36p_*` green (unix-only ones on Linux CI); Fable verdict incl. the Windows ACL decision (OQ-5); `just check`.
+Done: all `cs36p_*` green (unix-only ones on Linux CI); Fable verdict incl. the Windows ACL decision (inherited per-user LocalAppData ACL, #35 model) and a code review of the half-written-file removal; `just check`.
 
-## Red status (nothing below was compiled or run by the planner)
+## Replaced and changed tests (all added by this change after 6c35982; nothing that existed at 6c35982 was edited)
 
-The planner session had no approval to run `cargo`, `rustfmt` or `vitest`. "Red" is therefore **by construction**; the implementer's first action is to run the suites and report any test that is red for the wrong reason.
-
-| Test file | Red because | Notes |
+| Test | Change | Finding |
 |---|---|---|
-| `crates/k8x-kube/tests/sources_merge.rs` (prefix `cs36_`) | does not compile: `k8x_kube::kubeconfig::sources` and `ContextInfo.source` are absent (Zone A: no stub possible) | unix-only: file symlink, folder symlink, FIFO (`mkfifo` missing → returns early) |
-| `crates/k8x-kube/tests/sources_paste.rs` (`cs36p_`) | does not compile: `create_pasted_kubeconfig` absent | unix-only: mode 0600, dangling symlink; the Windows ACL has no test (OQ-5) |
-| `crates/k8x-config/tests/kubeconfig_sources.rs` (`cs36cfg_`) | does not compile: `k8x_config::kubeconfig_sources` and the `SettingsStore` methods are absent | `cs36cfg_generic_patch_cannot_carry_the_sources` would pass alone (already rejected today): it is a guard |
-| `crates/k8x-core/tests/kubeconfig_sources_guard.rs` (`cs36_`) | **green today by design** (the names are absent) | must stay green through every slice; checked by hand with Grep over `k8x-{mcp,acp,agent}/src`: 0 hits |
-| `ui/src/lib/kubeconfig/sources.test.ts` | stubs throw `CS-36 36-3: not implemented` | `PATH_CHECK_REASONS` and the caps are real constants, so the caps test passes today |
+| `cs36_cluster_reference_resolves_over_the_merged_set_first_definition_wins` | **removed**, replaced by `cs36_cluster_reference_that_resolves_to_another_file_is_refused` (+ user clash, not-defined-in-file, extra-never-supplies-base) | H2 |
+| `cs36_current_context_is_the_first_non_empty_one` | **removed**, replaced by `cs36_current_context_comes_from_base_files_only` (+ base-names-extra-context) | M6 |
+| `cs36_relative_file_references_resolve_against_the_files_directory` | now creates the referenced files (containment canonicalizes) and reads through `connectable` | M1 |
+| `cs36_overlay_for_an_extra_source_context_*` | reads through `connectable` (the whole-merge `kubeconfig()` accessor was removed from the contract) | H2 |
+| `cs36_extra_source_count_is_capped`, `cs36_folder_*` | unique cluster/user names per file so they do not silently depend on H2 | H2 |
+| `cs36_folder_with_a_fifo_*` | now FAILS (assert) when `mkfifo` is missing instead of returning early | L5 |
+| `cs36p_*` | rewritten for the fixed app-owned folder + file name; `cs36p_target_must_be_absolute_and_its_folder_must_exist` and the arbitrary-target tests are gone | M4 |
+| `cs36cfg_validate_rejects_*` | extended (case-insensitive, `.azure`, `.docker`, `.password-store`; Windows trailing dot/space, streams, verbatim prefix) | M2 |
+| `sources.test.ts` | `FileReport` literals use a `file()` helper (new required fields); the two `sourceLabels` lookups are lazy so a stub throw is per-test red instead of a collection error; new status/trust/terminal/paste-name suites | H1, M5, L3 |
+| `kubeconfig_sources_guard.rs` | trust identifiers added to `FORBIDDEN_IN_AGENT_CRATES` | H1 |
 
-The compile-red files are separate test targets, so `cargo test -p k8x-kube --test contexts` still builds; a plain `cargo test -p k8x-kube` fails to build until 36-1 lands (expected). rustfmt was not run on the Rust test files: the implementer runs `cargo fmt` on them in 36-1 (formatting only, no semantic edits).
+## Red status (run by the planner on 2026-11-24, Windows, `cargo nextest run -j 2 -p <crate> --test <file>`; `-j 2` = `CARGO_BUILD_JOBS=2`)
 
-## Open questions (planner) — each with a recommended answer
+Counts are `#[test]` functions; `cfg`-gated tests only compile on their platform (11 in total: 7 in `sources_merge.rs`, 2 in `sources_paste.rs`, 2 in `kubeconfig_trust.rs`, all unix).
 
-- **OQ-1 (palette / registry).** (a, recommended) v1 has NO palette command: the entry points are Settings > Kubeconfig sources and the first-run empty state. (b) add `workbench.addKubeconfig` (`agentAllowed:false`, registered last) — shifts the frozen position pins and needs test updates; do it in a follow-up if wanted.
-- **OQ-2 (native dialog — MAINTAINER, new dependency).** `Cargo.lock` has no `tauri-plugin-dialog`/`rfd`, but Q1 = a says "Save dialog" and the proposal assumes an OS Open dialog. (a, recommended) v1 = typed/pasted path field (`checkSourcePath`) + drag-and-drop if Tauri 2 core gives absolute paths without a plugin (36-3 verifies); the paste target is a typed path. File a separate maintainer request for `tauri-plugin-dialog` (Zone A: `Cargo.toml`, capabilities, `deny.toml` check); no contract here changes when it lands. (b) block 36-2/36-3 on the dependency. (c) accept the plugin now (needs the maintainer).
-- **OQ-3 (cross-file name collisions, T8/R6).** (a, recommended) v1 = kubectl parity, silent, documented; only duplicate CONTEXT names are warned. (b) also warn when a context's `cluster`/`user` reference resolves into a different file (needs a per-reference source in `ContextInfo`; follow-up CS-36b).
-- **OQ-4 (Q4 "Test connection" button).** A window-less probe conflicts with the window-bound connection model (#34/#43). (a, recommended) v1 has no separate button: selecting the context in the picker is the test; add-time validation is parse + list only. (b) a probe command that builds a client, runs one `/version` call and drops it (new Zone B surface + network egress review).
-- **OQ-5 (Windows owner-only ACL for the pasted file, Fable).** (a, recommended) the paste target must be under the user's profile directory (inherited private ACL, same model as #35's `%LOCALAPPDATA%`); no `unsafe`, no `icacls`. (b) refuse paste on Windows in v1. (c) set an explicit DACL (needs `unsafe` or a new dependency — rejected by the rules).
-- **OQ-6 (`source` toward agents).** `ContextInfo` is not used by `k8x-mcp`/`k8x-acp`/`k8x-agent` today. (a, recommended) any future agent-facing context list must drop `source` (full local paths); CS-19/20 adds its own DTO. The guard pins the management surface only.
-- **OQ-7 (load cost bound).** (a, recommended) add a global cap of 100 files per load across all folders (worst case today 64 × 100 × 1 MiB). (b) keep the per-folder caps only. Needs a design.md edit and one more test if (a).
-- **OQ-8 (existing READ-ONLY tests that must change).** `crates/k8x-core/tests/wire.rs:36` (`ContextInfo` literal needs `source: None`) and `crates/k8x-core/tests/window_f1_guard.rs` (`OWNER_ONLY` needs the new commands). (a, recommended) Opus edits both inside 36-1/36-2 as listed. (b) avoid the ripple: keep `ContextInfo` unchanged and return `Vec<ContextSource { context_name, source }>` from the app (UI joins by name; names are unique after first-wins) — rejected here because it splits one fact into two wire types.
-- **OQ-9 (legacy `list_contexts()` and the CLI).** (a, recommended) unchanged: extra sources are a desktop-app feature; the CLI keeps `KUBECONFIG` semantics. (b) the CLI reads the same setting (then `k8x-cli` joins 36-2).
-- **OQ-10 (existing `{err}` leaks).** `kubeconfig/mod.rs::map_error` and `client.rs::map_read_error` format `KubeconfigError` (`Parse`'s `Display` can embed a snippet of the file). (a, recommended) fix both with static reasons in 36-1 (same zone, small diff) and add a no-echo test. (b) record it for a hardening change.
-- **OQ-11 (`current` flag when the base has none).** kubectl-exact: the first non-empty `current-context` across ALL files wins, so an extra file can supply the current context when the base has none. (a, recommended) accept; the UI shows "(current)" as today. (b) `current` only from base files.
+| Test file | Tests | Red because (verified) | Notes |
+|---|---|---|---|
+| `crates/k8x-kube/tests/sources_merge.rs` (`cs36_`) | 60 | does not compile: E0432 `k8x_kube::kubeconfig::sources` missing, E0609 `ContextInfo.source` missing. **Only missing-item errors are visible**: rustc stops before type-checking the bodies, so type errors in the test code itself surface when 36-1 lands and are then reported by the implementer (not editable by them: escalate) | unix-only: file symlink, folder symlink, symlink into denied dir, hard link, same-file identity, FIFO (now asserts), symlink out of the folder (7). Deferred: Windows junction/reparse tests, real handle-swap race, half-written-file |
+| `crates/k8x-kube/tests/sources_paste.rs` (`cs36p_`) | 10 | does not compile: E0432 (`paste_dir`, `validate_paste_name`, `create_pasted_kubeconfig`, `PASTE_NAME_MAX_CHARS`) | unix-only: 0700/0600 modes, symlink chain (2). Not tested: Windows ACL, half-written file removal (no fault-injection seam) |
+| `crates/k8x-config/tests/kubeconfig_sources.rs` (`cs36cfg_`) | 15 | does not compile: E0432 (`kubeconfig_sources` module), E0599 (`SettingsStore::{kubeconfig_sources, set_kubeconfig_sources}`) — 18 errors, all missing items | `cs36cfg_generic_patch_cannot_carry_the_sources` would pass alone (already rejected today): a guard |
+| `crates/k8x-config/tests/kubeconfig_trust.rs` (`cs36trust_`) | 9 | does not compile: E0432 (`kubeconfig_trust` module), E0599 (`SettingsStore::{kubeconfig_trust, trust_kubeconfig_file, untrust_kubeconfig_file}`) — 19 errors, all missing items | unix-only: mode 0600, untrusted directory (2) |
+| `crates/k8x-core/tests/kubeconfig_sources_ipc_guard.rs` (`cs36_`) | 7 | **compiles; 5 FAIL on assertions, 2 PASS**: FAIL `cs36_owner_only_lists_every_source_management_command` (the six names are absent from `OWNER_ONLY`, I-4), `cs36_wrapper_declares_the_commands_*`, `cs36_paste_command_exists_*`, `cs36_k8x_app_wrapper_is_thin_*` (`k8x-app/src/kubeconfig_sources.rs` missing), `cs36_no_logging_in_source_code_*` (the four source files missing). PASS (guards, must stay green): `cs36_agent_crates_use_for_agent_*`, `cs36_only_the_config_crate_names_the_trust_file` | |
+| `crates/k8x-core/tests/kubeconfig_sources_guard.rs` (`cs36_`) | 2 | **green today by design, verified** (2 passed) | must stay green through every slice |
+| `ui/src/lib/kubeconfig/sources.test.ts` | 34 | **runs; 32 FAIL "CS-36 36-3: not implemented", 2 PASS** (the real constants: `caps mirror the Rust contract`, `pasteNameCheck > caps and reason are pinned`) | `just ui-check`: `tsc` passes; `eslint` reports 27 `no-unused-vars` errors on the stub parameters (the committed stub already had this by construction; it disappears when 36-3 replaces the bodies; no `eslint-disable` was added) |
+
+Formatting: `cargo fmt -p k8x-kube -p k8x-config -p k8x-core` was run; only the planner's own test files changed. `mockup.html`'s script was reviewed by hand (the sandbox did not approve a `node` syntax check) — the 36-3 implementer opens it once in a browser.
+
+## Open questions
+
+Decided (spec owner, fix round 1):
+- **OQ-3** cross-file references: **refuse** (design §3.1 item 5). **OQ-5** paste target: **app-owned folder + file name** (design §5). **OQ-7** load cost: **superseded by M5** (256 files, 16 MiB, 10 000 entries, 5 s). **OQ-10** `{err}` leaks: **fixed in 36-1** with static reasons (L1). **OQ-11** `current`: **base files only** (M6). **OQ-6** `source` toward agents: `ContextInfo::for_agent` + lint (L2). **OQ-8** existing tests: Opus integrity-ack items I-3/I-4, not slice edits.
+
+Still open, each with a recommended answer:
+- **OQ-1 (palette / registry).** (a, recommended) v1 has NO palette command: the entry points are Settings > Kubeconfig sources and the first-run empty state. (b) add `workbench.addKubeconfig` (`agentAllowed:false`, registered last) — shifts the frozen position pins; do it in a follow-up if wanted.
+- **OQ-2 (native dialog — MAINTAINER, new dependency).** (a, recommended) v1 = typed/pasted path field + drag-and-drop if Tauri 2 core gives absolute paths without a plugin (36-3 verifies); paste needs no dialog any more. File a separate request for `tauri-plugin-dialog` (Zone A). (b) block 36-2/36-3 on it. (c) accept the plugin now.
+- **OQ-4 ("Test connection" button).** (a, recommended) none in v1: selecting the context is the test; add-time validation is parse + list only. (b) a probe command (new Zone B surface + network egress review).
+- **OQ-9 (legacy `list_contexts()` and the CLI).** (a, recommended) unchanged: extra sources are a desktop-app feature. (b) the CLI reads the same setting (then `k8x-cli` joins 36-2).
+- **OQ-12 (new, YAML budget numbers).** The proposed budget (design §3.2: 16 documents, 64 anchors, 64 aliases, 100 000 nodes, 400 000 events, depth 32) is the planner's proposal. (a, recommended) accept as the starting values; Fable may tighten. (b) set anchors/aliases to 0 like manifests (breaks the rare kubeconfig that uses YAML anchors).
