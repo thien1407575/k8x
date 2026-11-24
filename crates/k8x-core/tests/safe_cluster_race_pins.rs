@@ -130,3 +130,59 @@ fn pod_exec_open_rechecks_after_registration() {
         "pod_exec_open: on refusal close the session and return the refusal (M-2)"
     );
 }
+
+/// 37-2 re-review LOW-1: the post-register re-check is used only by the two
+/// session-opening commands (plus its definition). A new caller would need a
+/// review of its own refusal/teardown path.
+#[test]
+fn recheck_helper_has_exactly_two_callers() {
+    let mut callers = Vec::new();
+    for entry in fs::read_dir(app_src()).expect("read k8x-app/src") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let file = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("file name")
+            .to_string();
+        let src = code(&file);
+        let uses = src.matches("recheck_writable_after_register(").count();
+        let defs = src.matches("fn recheck_writable_after_register(").count();
+        for _ in 0..(uses - defs) {
+            callers.push(file.clone());
+        }
+    }
+    callers.sort();
+    assert_eq!(
+        callers,
+        vec!["pod_exec.rs".to_string(), "terminal.rs".to_string()],
+        "recheck_writable_after_register: only pod_exec_open and terminal_open may call it (LOW-1)"
+    );
+}
+
+/// 37-2 re-review LOW-2: a kubeconfig read error on connect forgets the
+/// context (the guard then refuses it) instead of recording a name-less entry.
+#[test]
+fn cluster_connect_forgets_the_context_on_kube_read_error() {
+    let src = code("commands.rs");
+    let body = fn_body(&src, "cluster_connect");
+    assert!(
+        body.contains("Err(_)=>crate::safe_cluster::forget_connected(&state,&result.id)"),
+        "cluster_connect: a kubeconfig read error must forget the context (L-2)"
+    );
+}
+
+/// 37-2 re-review LOW-2: `apply_change` decides teardown/weakening/audit with
+/// the cluster names the guard uses: connected contexts first, kubeconfig
+/// pairs only for contexts not connected (review 37-2 L-1).
+#[test]
+fn apply_change_merges_known_pairs_first() {
+    let src = code("safe_cluster.rs");
+    let body = fn_body(&src, "apply_change");
+    assert!(
+        body.contains("merge_pairs(known.to_vec(),&kube)"),
+        "apply_change: known pairs must be the base of the merge (L-2)"
+    );
+}
