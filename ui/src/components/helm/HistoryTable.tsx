@@ -7,6 +7,7 @@ import type { ReactElement } from "react";
 import type { RevisionRow } from "../../lib/bindings";
 import { HISTORY_CAP, statusTone } from "../../lib/helm/helm";
 import type { Slot } from "../../lib/helm/useReleaseDetail";
+import { SAFE_DISABLED_CLASS } from "../mutation/ResourceActions";
 import { ErrorBox, LoadingBlock, UnavailableBox } from "./ReleasesTable";
 
 export type HistoryTableProps = {
@@ -16,9 +17,15 @@ export type HistoryTableProps = {
   /** "Rollback to N…" opens the dialog. */
   onRollback: (revision: number) => void;
   onRetry: () => void;
+  /**
+   * CS-37 (37-3b): present ⇒ safe cluster: Rollback stays visible but
+   * `aria-disabled`, described by the inspector's reason line (`reasonId`);
+   * a click only calls `onBlocked` (live-region announce).
+   */
+  safe?: { reasonId: string; onBlocked: () => void };
 };
 
-export default function HistoryTable({ slot, current, onRollback, onRetry }: HistoryTableProps): ReactElement | null {
+export default function HistoryTable({ slot, current, onRollback, onRetry, safe }: HistoryTableProps): ReactElement | null {
   switch (slot.state) {
     case "idle":
       return null;
@@ -67,8 +74,12 @@ export default function HistoryTable({ slot, current, onRollback, onRetry }: His
                       <button
                         type="button"
                         data-testid={`helm-rollback-${r.revision}`}
-                        onClick={() => onRollback(r.revision)}
-                        className="rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg"
+                        aria-disabled={safe !== undefined ? true : undefined}
+                        aria-describedby={safe?.reasonId}
+                        onClick={() => (safe !== undefined ? safe.onBlocked() : onRollback(r.revision))}
+                        className={`rounded border border-border bg-panel px-2 py-0.5 text-muted ${
+                          safe !== undefined ? SAFE_DISABLED_CLASS : "hover:text-fg"
+                        }`}
                       >
                         {`Rollback to ${r.revision}…`}
                       </button>

@@ -18,8 +18,9 @@
  * never loads, keeps the text read-only and hides Review/Apply. Dirty
  * reporting (`onDirtyChange`) backs the App-level discard confirm (R4).
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Icon from "../icons/Icon";
+import { SAFE_DISABLED_CLASS, SafeReason, useSafeNudge } from "../mutation/ResourceActions";
 import { errorText } from "../inspector/InspectorView";
 import {
   applyManifest,
@@ -70,6 +71,10 @@ export type ManifestEditorProps = {
    * core `secrets` and never while `locked`.
    */
   schemaCache?: SchemaCache;
+  /** CS-37 (37-3b): this window's cluster is safe ⇒ read-only, Apply disabled. */
+  safeCluster?: boolean;
+  /** CS-37: opens Settings › Clusters (reason line link). */
+  onOpenClusters?: () => void;
 };
 
 /** The forced-apply warning — above the diff AND repeated in the Apply confirm (§4.10b). */
@@ -97,6 +102,8 @@ export function ManifestEditor({
   onDirtyChange,
   onClose,
   schemaCache,
+  safeCluster,
+  onOpenClusters,
 }: ManifestEditorProps) {
   const [view, setView] = useState<ManifestView | null>(null);
   const [text, setText] = useState("");
@@ -134,7 +141,11 @@ export function ManifestEditor({
   /** Scalar identity of `target` — App rebuilds the object every render. */
   const targetKey = `${target.group}|${target.version}|${target.resource}|${target.namespace ?? ""}|${target.name}`;
 
-  const editable = view !== null && view.editable && locked === null;
+  /** CS-37: safe cluster ⇒ the editor stays viewable but read-only, Review/Apply disabled (OQ-37-5). */
+  const safe = safeCluster === true;
+  const { nudge: safeNudge, live: safeLive } = useSafeNudge();
+  const safeReasonId = useId();
+  const editable = view !== null && view.editable && locked === null && !safe;
   const overCap = textBytes(text) > MAX_MANIFEST_TEXT_BYTES;
   /** Independent of `locked`: a stale tab with unsent edits still prompts on close (R4). */
   const dirty = view !== null && view.editable && text !== baseText;
@@ -353,9 +364,13 @@ export function ManifestEditor({
             <button
               type="button"
               data-testid="manifest-review"
-              disabled={!canReview}
-              onClick={() => runDryRun(false)}
-              className="rounded border border-accent/40 bg-accent/10 px-3 py-1 text-accent hover:text-fg disabled:opacity-50"
+              disabled={!canReview && !safe}
+              aria-disabled={safe ? true : undefined}
+              aria-describedby={safe ? safeReasonId : undefined}
+              onClick={() => (safe ? safeNudge() : runDryRun(false))}
+              className={`rounded border border-accent/40 bg-accent/10 px-3 py-1 text-accent hover:text-fg disabled:opacity-50 ${
+                safe ? SAFE_DISABLED_CLASS : ""
+              }`}
             >
               Review changes
             </button>
@@ -376,6 +391,23 @@ export function ManifestEditor({
           <p className="mt-1 text-muted">
             {loadError !== null ? "Close and reopen the tab to retry." : "Press Review changes to try again."}
           </p>
+        </div>
+      )}
+
+      {safe && locked === null && (
+        <div data-testid="manifest-safe" className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="manifest-apply"
+            aria-disabled="true"
+            aria-describedby={safeReasonId}
+            onClick={safeNudge}
+            className={`rounded border border-accent/40 bg-accent/10 px-3 py-1 text-xs text-accent ${SAFE_DISABLED_CLASS}`}
+          >
+            Apply
+          </button>
+          <SafeReason id={safeReasonId} onOpenClusters={onOpenClusters} />
+          {safeLive}
         </div>
       )}
 

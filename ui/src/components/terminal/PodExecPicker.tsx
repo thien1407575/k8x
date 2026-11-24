@@ -28,6 +28,7 @@ import {
 import type { PodContainers } from "../../lib/api";
 import type { ExecShell } from "../../lib/bindings";
 import { DEFAULT_EXEC_SHELL, execContainers } from "../../lib/terminal/podExec";
+import { SAFE_DISABLED_CLASS, SafeReason, useSafeNudge } from "../mutation/ResourceActions";
 
 export type PodExecChoice = { container: string; shell: ExecShell };
 
@@ -37,6 +38,10 @@ export type PodExecPickerProps = {
   containers: PodContainers;
   onConfirm: (choice: PodExecChoice) => void;
   onCancel: () => void;
+  /** CS-37 (37-3b): safe cluster ⇒ Open shell disabled with the reason; no shell can be opened. */
+  safeCluster?: boolean;
+  /** CS-37: opens Settings › Clusters (reason line link). */
+  onOpenClusters?: () => void;
 };
 
 /** R5 (design-review): the exact empty notice — names the next action. */
@@ -55,7 +60,10 @@ export default function PodExecPicker({
   containers,
   onConfirm,
   onCancel,
+  safeCluster = false,
+  onOpenClusters,
 }: PodExecPickerProps): ReactElement {
+  const { nudge, live } = useSafeNudge();
   const { names, defaultName } = useMemo(() => execContainers(containers), [containers]);
   const [container, setContainer] = useState<string | null>(defaultName);
   const [shell, setShell] = useState<ExecShell>(DEFAULT_EXEC_SHELL);
@@ -70,6 +78,10 @@ export default function PodExecPicker({
   }, []);
 
   const confirm = (): void => {
+    if (safeCluster) {
+      nudge();
+      return;
+    }
     if (container === null || !names.includes(container)) return;
     onConfirm({ container, shell });
   };
@@ -173,6 +185,12 @@ export default function PodExecPicker({
             {SHELL_HINT}
           </p>
         </div>
+        {safeCluster && (
+          <div>
+            <SafeReason id="pod-exec-safe-reason" onOpenClusters={onOpenClusters} />
+            {live}
+          </div>
+        )}
         <div className="flex justify-end gap-2">
           <button type="button" ref={cancelRef} onClick={onCancel} className={NEUTRAL_BUTTON}>
             Cancel
@@ -180,7 +198,11 @@ export default function PodExecPicker({
           <button
             type="submit"
             disabled={names.length === 0}
-            className="rounded border border-accent/40 bg-accent/10 px-3 py-1 text-accent hover:bg-accent/20 disabled:opacity-50"
+            aria-disabled={safeCluster ? true : undefined}
+            aria-describedby={safeCluster ? "pod-exec-safe-reason" : undefined}
+            className={`rounded border border-accent/40 bg-accent/10 px-3 py-1 text-accent hover:bg-accent/20 disabled:opacity-50 ${
+              safeCluster ? SAFE_DISABLED_CLASS : ""
+            }`}
           >
             Open shell
           </button>
