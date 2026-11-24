@@ -426,10 +426,14 @@ fn invalid_values_fall_back_to_defaults_with_a_warning() {
         "safe defaults — typed delete stays ON"
     );
     assert!(snap.modified.is_empty());
+    // Merge ruling R-M-35-2: 20 invalid keys exceed the frozen CS-07 cap
+    // (MAX_SETTINGS_WARNINGS = 16, extras dropped); per-key table.* warnings
+    // are pinned in cs35_table_settings.
     assert_eq!(
         snap.warnings,
         SettingKey::ALL
             .iter()
+            .take(MAX_SETTINGS_WARNINGS)
             .map(|&key| SettingsWarning::InvalidValue { key })
             .collect::<Vec<_>>()
     );
@@ -2028,7 +2032,13 @@ const CS34_KEYS: [(&str, &str); 7] = [
 
 #[test]
 fn cs34_keys_are_appended_in_order_with_design_defaults() {
-    let tail: Vec<&str> = SettingKey::ALL.iter().skip(9).map(|k| k.as_str()).collect();
+    // Merge ruling R-M-35-1: CS-35 appends 4 table.* keys after these 7.
+    let tail: Vec<&str> = SettingKey::ALL
+        .iter()
+        .skip(9)
+        .take(CS34_KEYS.len())
+        .map(|k| k.as_str())
+        .collect();
     let want: Vec<&str> = CS34_KEYS.iter().map(|(_, k)| *k).collect();
     assert_eq!(tail, want);
     for (_, key) in CS34_KEYS {
