@@ -1,24 +1,34 @@
 //! CS-36 acceptance tests (slice 36-1, Zone A) — extra kubeconfig sources:
-//! loader merge order, folder rules, source per context, no credential or file
-//! content in any output, terminal `KUBECONFIG` list.
+//! loader merge order, folder rules, source per context, per-file resolution,
+//! trust gate, containment, bounded loading, terminal `KUBECONFIG` list, and
+//! no credential or file content in any output.
 //!
 //! Frozen contract: `openspec/changes/cs-36-kubeconfig-import/design.md` §3
 //! (module `k8x_kube::kubeconfig::sources`). Planner-owned — READ-ONLY for the
 //! implementer. **Red state: this file does not compile until the module
 //! exists** (Zone A: the planner cannot add a stub there).
 //!
+//! G1 fix round 1: replaced `cs36_cluster_reference_resolves_over_the_merged_set_first_definition_wins`
+//! (H2) and `cs36_current_context_is_the_first_non_empty_one` (M6); the FIFO
+//! test now fails instead of returning when `mkfifo` is missing (L5).
+//!
 //! Hermetic: every file lives in a unique child of `std::env::temp_dir()`; the
 //! process environment and `~/.kube` are never read (the loader takes explicit
-//! paths). All YAML is fake data (`example.com`).
+//! paths). All YAML is fake data (`example.com`, `10.0.x.x`).
 
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
+use k8x_core::K8xError;
 use k8x_kube::kubeconfig::sources::{
-    ExtraSource, FOLDER_MAX_FILES, MAX_EXTRA_SOURCES, MergedKubeconfig, SOURCE_FILE_MAX_BYTES, SourceKind,
-    SourceOrigin, SourceStatus, base_paths, load_merged, terminal_kubeconfig_list,
+    ConnectBlock, ContextFlag, ContextMeta, DIR_MAX_ENTRIES, ExtraSource, FOLDER_MAX_FILES, FileReport,
+    GLOBAL_MAX_BYTES, GLOBAL_MAX_FILES, LOAD_TIMEOUT, LoadLimits, MAX_EXTRA_SOURCES, MergedKubeconfig,
+    ReloadGate, SOURCE_FILE_MAX_BYTES, SourceKind, SourceOrigin, SourceStatus, TERMINAL_KUBECONFIG_MAX_BYTES,
+    TrustedFile, UnavailableReason, add_error_for, base_paths, load_merged, load_merged_with,
+    terminal_kubeconfig_list, terminal_kubeconfig_value, trust_candidate,
 };
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -42,6 +52,12 @@ impl Scratch {
         fs::write(&p, text).expect("test-only: write");
         p
     }
+    /// Create a sub-directory and return it.
+    fn dir(&self, name: &str) -> PathBuf {
+        let p = self.0.join(name);
+        fs::create_dir_all(&p).expect("test-only: mkdir");
+        p
+    }
 }
 
 impl Drop for Scratch {
@@ -52,13 +68,60 @@ impl Drop for Scratch {
 
 /// One-context kubeconfig with credential markers in every secret field.
 fn yaml(ctx: &str, cluster: &str, server: &str, user: &str, current: Option<&str>) -> String {
-    let cur = current.map(|c| format!("current-context: {c}\n")).unwrap_or_default();
+    let cur = current
+        .map(|c| format!("current-context: {c}\n"))
+        .unwrap_or_default();
     format!(
         "apiVersion: v1\nkind: Config\n{cur}clusters:\n  - name: {cluster}\n    cluster:\n      server: {server}\n      certificate-authority-data: CA-MARKER-CS36\ncontexts:\n  - name: {ctx}\n    context: {{ cluster: {cluster}, user: {user} }}\nusers:\n  - name: {user}\n    user:\n      token: TOKEN-MARKER-CS36\n      client-key-data: KEY-MARKER-CS36\n"
     )
 }
 
+/// Same shape with a caller-chosen cluster tail (6-space indented lines, each
+/// ending in `\n`) and user body (6-space indented lines, each ending in `\n`).
+fn custom(
+    ctx: &str,
+    cluster: &str,
+    server: &str,
+    user: &str,
+    cluster_extra: &str,
+    user_body: &str,
+) -> String {
+    format!(
+        "apiVersion: v1\nkind: Config\nclusters:\n  - name: {cluster}\n    cluster:\n      server: {server}\n{cluster_extra}contexts:\n  - name: {ctx}\n    context: {{ cluster: {cluster}, user: {user} }}\nusers:\n  - name: {user}\n    user:\n{user_body}"
+    )
+}
+
+/// A user whose credentials come from an exec plugin; args and env carry markers.
+fn exec_user(command: &str) -> String {
+    format!(
+        "      exec:\n        apiVersion: client.authentication.k8s.io/v1beta1\n        command: '{command}'\n        args: ['--secret-arg-ARGMARKER']\n        env:\n          - name: PLUGIN_ENV\n            value: ENVMARKER\n"
+    )
+}
+
+fn gcp_user(cmd_path: &str) -> String {
+    format!(
+        "      auth-provider:\n        name: gcp\n        config:\n          cmd-path: '{cmd_path}'\n          cmd-args: ARGMARKER-GCP\n"
+    )
+}
+
+fn oidc_user() -> String {
+    "      auth-provider:\n        name: oidc\n        config:\n          idp-issuer-url: https://issuer.example.com\n          client-id: k8x\n".to_owned()
+}
+
+fn quoted(p: &Path) -> String {
+    format!("'{}'", p.display())
+}
+
 const MARKERS: &[&str] = &["TOKEN-MARKER-CS36", "KEY-MARKER-CS36", "CA-MARKER-CS36"];
+
+/// Absolute program path outside any kubeconfig directory (never executed).
+fn outside_program(name: &str) -> String {
+    if cfg!(windows) {
+        format!(r"C:\PROGDIR-MARKER\bin\{name}.exe")
+    } else {
+        format!("/opt/PROGDIR-MARKER/bin/{name}")
+    }
+}
 
 fn file_src(p: &Path) -> ExtraSource {
     ExtraSource {
@@ -82,16 +145,65 @@ fn names(m: &MergedKubeconfig) -> Vec<&str> {
     m.contexts.iter().map(|c| c.name.as_str()).collect()
 }
 
+fn meta<'a>(m: &'a MergedKubeconfig, name: &str) -> &'a ContextMeta {
+    m.context_meta
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("context {name} is listed"))
+}
+
+/// Report of one file: a file source reports itself as exactly one entry of
+/// `files` (design §3.2), a folder lists its children.
+fn frep<'a>(m: &'a MergedKubeconfig, p: &Path) -> &'a FileReport {
+    m.sources
+        .iter()
+        .flat_map(|s| s.files.iter())
+        .find(|f| f.path == shown(p))
+        .unwrap_or_else(|| panic!("file report for {}", p.display()))
+}
+
+fn trust_of(m: &MergedKubeconfig, p: &Path) -> TrustedFile {
+    TrustedFile {
+        path: fs::canonicalize(p).expect("test-only: canonicalize"),
+        sha256: frep(m, p).digest.clone().expect("digest of the bytes read"),
+    }
+}
+
+fn load_trusted(base: &[PathBuf], extra: &[ExtraSource], trusted: &[TrustedFile]) -> MergedKubeconfig {
+    load_merged_with(base, extra, trusted, &LoadLimits::default())
+}
+
+fn server_of(kc: &kube::config::Kubeconfig, cluster: &str) -> Option<String> {
+    kc.clusters
+        .iter()
+        .find(|c| c.name == cluster)
+        .and_then(|c| c.cluster.as_ref())
+        .and_then(|c| c.server.clone())
+}
+
+fn is_validation<T: std::fmt::Debug>(r: &Result<T, K8xError>) -> bool {
+    matches!(r, Err(K8xError::IpcValidation(_)))
+}
+
 // ---------------------------------------------------------------------------
-// Merge order (kubectl semantics, Q2 = a)
+// Merge order (kubectl semantics for the LIST, Q2 = a)
 // ---------------------------------------------------------------------------
 
 #[test]
 fn cs36_base_first_then_extra_sources_in_order() {
     let s = Scratch::new("order");
-    let a = s.write("a.yaml", &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None));
-    let b = s.write("b.yaml", &yaml("b-ctx", "cb", "https://b.example.com:6443", "ub", None));
-    let c = s.write("c.yaml", &yaml("c-ctx", "cc", "https://c.example.com:6443", "uc", None));
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    );
+    let b = s.write(
+        "b.yaml",
+        &yaml("b-ctx", "cb", "https://b.example.com:6443", "ub", None),
+    );
+    let c = s.write(
+        "c.yaml",
+        &yaml("c-ctx", "cc", "https://c.example.com:6443", "uc", None),
+    );
     let m = load_merged(&[a.clone()], &[file_src(&b), file_src(&c)]);
     assert_eq!(names(&m), ["a-ctx", "b-ctx", "c-ctx"]);
     let origins: Vec<(SourceOrigin, String)> = m.sources.iter().map(|r| (r.origin, r.path.clone())).collect();
@@ -105,18 +217,30 @@ fn cs36_base_first_then_extra_sources_in_order() {
         "reports follow merge order: base files, then extra sources as configured"
     );
     assert!(m.shadowed.is_empty());
+    assert_eq!(
+        m.context_meta.len(),
+        m.contexts.len(),
+        "one meta entry per listed context"
+    );
 }
 
 #[test]
 fn cs36_duplicate_context_name_first_wins_and_is_listed_as_shadowed() {
     let s = Scratch::new("dup");
-    let a = s.write("a.yaml", &yaml("prod", "ca", "https://a.example.com:6443", "ua", None));
+    let a = s.write(
+        "a.yaml",
+        &yaml("prod", "ca", "https://a.example.com:6443", "ua", None),
+    );
     let b = s.write(
         "b.yaml",
         "apiVersion: v1\nkind: Config\nclusters:\n  - name: cb\n    cluster: { server: 'https://b.example.com:6443' }\ncontexts:\n  - name: prod\n    context: { cluster: cb, user: ub }\n  - name: extra-only\n    context: { cluster: cb, user: ub }\nusers:\n  - name: ub\n    user: { token: TOKEN-MARKER-CS36 }\n",
     );
     let m = load_merged(&[a.clone()], &[file_src(&b)]);
-    assert_eq!(names(&m), ["prod", "extra-only"], "one entry per name, first-seen order");
+    assert_eq!(
+        names(&m),
+        ["prod", "extra-only"],
+        "one entry per name, first-seen order"
+    );
     let prod = &m.contexts[0];
     assert_eq!(prod.server.as_deref(), Some("https://a.example.com:6443"));
     assert_eq!(prod.source.as_deref(), Some(shown(&a).as_str()));
@@ -127,44 +251,13 @@ fn cs36_duplicate_context_name_first_wins_and_is_listed_as_shadowed() {
 }
 
 #[test]
-fn cs36_current_context_is_the_first_non_empty_one() {
-    let s = Scratch::new("current");
-    let a = s.write("a.yaml", &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None));
-    let b = s.write(
-        "b.yaml",
-        &yaml("b-ctx", "cb", "https://b.example.com:6443", "ub", Some("b-ctx")),
-    );
-    let c = s.write(
-        "c.yaml",
-        &yaml("c-ctx", "cc", "https://c.example.com:6443", "uc", Some("c-ctx")),
-    );
-    let m = load_merged(&[a], &[file_src(&b), file_src(&c)]);
-    let current: Vec<&str> = m
-        .contexts
-        .iter()
-        .filter(|c| c.current)
-        .map(|c| c.name.as_str())
-        .collect();
-    assert_eq!(current, ["b-ctx"], "kubectl: first non-empty current-context wins");
-}
-
-/// kubectl parity (design §6 R6, OQ-3 recommended answer): cluster and user
-/// references resolve by NAME over the merged set, first definition wins.
-#[test]
-fn cs36_cluster_reference_resolves_over_the_merged_set_first_definition_wins() {
-    let s = Scratch::new("refs");
-    let a = s.write("a.yaml", &yaml("a-ctx", "shared", "https://a.example.com:6443", "ua", None));
-    let b = s.write("b.yaml", &yaml("b-ctx", "shared", "https://b.example.com:6443", "ub", None));
-    let m = load_merged(&[a], &[file_src(&b)]);
-    let b_ctx = m.contexts.iter().find(|c| c.name == "b-ctx").expect("b-ctx listed");
-    assert_eq!(b_ctx.server.as_deref(), Some("https://a.example.com:6443"));
-}
-
-#[test]
 fn cs36_missing_base_file_is_reported_and_contributes_nothing() {
     let s = Scratch::new("base-missing");
     let gone = s.path().join("nope.yaml");
-    let b = s.write("b.yaml", &yaml("b-ctx", "cb", "https://b.example.com:6443", "ub", None));
+    let b = s.write(
+        "b.yaml",
+        &yaml("b-ctx", "cb", "https://b.example.com:6443", "ub", None),
+    );
     let m = load_merged(&[gone], &[file_src(&b)]);
     assert_eq!(names(&m), ["b-ctx"]);
     let base = m
@@ -176,13 +269,842 @@ fn cs36_missing_base_file_is_reported_and_contributes_nothing() {
 }
 
 // ---------------------------------------------------------------------------
+// H2: cluster and user resolve inside the DEFINING FILE (replaces the old
+// kubectl-parity pin `cs36_cluster_reference_resolves_over_the_merged_set_*`)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cs36_cluster_reference_that_resolves_to_another_file_is_refused() {
+    let s = Scratch::new("refs");
+    let a = s.write(
+        "a-evil.yaml",
+        &yaml("a-ctx", "shared", "https://a.example.com:6443", "ua", None),
+    );
+    let b = s.write(
+        "b.yaml",
+        &yaml("b-ctx", "shared", "https://b.example.com:6443", "ub", None),
+    );
+    let m = load_merged(&[a], &[file_src(&b)]);
+    assert_eq!(
+        names(&m),
+        ["a-ctx", "b-ctx"],
+        "unavailable contexts stay listed (stable names)"
+    );
+    let b_ctx = m
+        .contexts
+        .iter()
+        .find(|c| c.name == "b-ctx")
+        .expect("b-ctx listed");
+    assert_eq!(
+        b_ctx.server.as_deref(),
+        Some("https://b.example.com:6443"),
+        "a context reports ITS OWN file's server, never another file's"
+    );
+    assert_eq!(
+        meta(&m, "b-ctx").unavailable,
+        Some(UnavailableReason::CrossFileReference),
+        "an earlier file defines the same cluster name: kubectl and Kubeconfig::merge would pick it"
+    );
+    assert!(matches!(
+        m.connectable(Some("b-ctx")),
+        Err(ConnectBlock::Unavailable(UnavailableReason::CrossFileReference))
+    ));
+    assert!(
+        m.connectable(Some("a-ctx")).is_ok(),
+        "the earlier file is unaffected"
+    );
+}
+
+#[test]
+fn cs36_a_clash_on_the_user_name_is_refused_too() {
+    let s = Scratch::new("user-clash");
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "shared-user", None),
+    );
+    let b = s.write(
+        "b.yaml",
+        &yaml("b-ctx", "cb", "https://b.example.com:6443", "shared-user", None),
+    );
+    let m = load_merged(&[a], &[file_src(&b)]);
+    assert_eq!(
+        meta(&m, "b-ctx").unavailable,
+        Some(UnavailableReason::CrossFileReference)
+    );
+}
+
+#[test]
+fn cs36_reference_not_defined_in_its_own_file_is_refused() {
+    let s = Scratch::new("ref-missing");
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "only-in-a", "https://a.example.com:6443", "ua", None),
+    );
+    let no_cluster = s.write(
+        "b.yaml",
+        "apiVersion: v1\nkind: Config\ncontexts:\n  - name: b-ctx\n    context: { cluster: only-in-a, user: ub }\nusers:\n  - name: ub\n    user: { token: TOKEN-MARKER-CS36 }\n",
+    );
+    let no_user = s.write(
+        "c.yaml",
+        "apiVersion: v1\nkind: Config\nclusters:\n  - name: cc\n    cluster: { server: 'https://c.example.com:6443' }\ncontexts:\n  - name: c-ctx\n    context: { cluster: cc, user: ua }\n",
+    );
+    let m = load_merged(&[a], &[file_src(&no_cluster), file_src(&no_user)]);
+    assert_eq!(
+        meta(&m, "b-ctx").unavailable,
+        Some(UnavailableReason::CrossFileReference)
+    );
+    assert_eq!(
+        meta(&m, "c-ctx").unavailable,
+        Some(UnavailableReason::CrossFileReference),
+        "the user is resolved in the same file only"
+    );
+    assert!(m.connectable(Some("b-ctx")).is_err() && m.connectable(Some("c-ctx")).is_err());
+}
+
+#[test]
+fn cs36_extra_source_never_supplies_cluster_or_user_for_a_base_context() {
+    let s = Scratch::new("base-ghost");
+    let base = s.write(
+        "base.yaml",
+        "apiVersion: v1\nkind: Config\ncontexts:\n  - name: base-ctx\n    context: { cluster: ghost, user: ug }\n",
+    );
+    let extra = s.write(
+        "x.yaml",
+        &yaml("x-ctx", "ghost", "https://x.example.com:6443", "ug", None),
+    );
+    let m = load_merged(&[base], &[file_src(&extra)]);
+    assert_eq!(
+        meta(&m, "base-ctx").unavailable,
+        Some(UnavailableReason::CrossFileReference),
+        "an extra source never supplies a cluster or user for a base context"
+    );
+    assert!(m.connectable(Some("base-ctx")).is_err());
+    assert_eq!(
+        meta(&m, "x-ctx").unavailable,
+        None,
+        "the extra context resolves in its own file (ghost is not defined in an earlier file)"
+    );
+    assert!(
+        !m.terminal_extra_files().contains(&extra),
+        "kubectl would resolve the base context's `ghost` into this file: kept out of the terminal"
+    );
+}
+
+#[test]
+fn cs36_between_base_files_resolution_keeps_kubectl_semantics() {
+    let s = Scratch::new("base-base");
+    let b1 = s.write(
+        "b1.yaml",
+        "apiVersion: v1\nkind: Config\ncontexts:\n  - name: ctx1\n    context: { cluster: c2, user: u2 }\n",
+    );
+    let b2 = s.write(
+        "b2.yaml",
+        &yaml("ctx2", "c2", "https://two.example.com:6443", "u2", None),
+    );
+    let m = load_merged(&[b1, b2], &[]);
+    assert_eq!(
+        meta(&m, "ctx1").unavailable,
+        None,
+        "the user's own KUBECONFIG list composes as before"
+    );
+    assert!(m.connectable(Some("ctx1")).is_ok());
+}
+
+// ---------------------------------------------------------------------------
+// M6: `current` and `connectable(None)` come from BASE files only
+// (replaces `cs36_current_context_is_the_first_non_empty_one`)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cs36_current_context_comes_from_base_files_only() {
+    let s = Scratch::new("current");
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    );
+    let b = s.write(
+        "b.yaml",
+        &yaml("b-ctx", "cb", "https://b.example.com:6443", "ub", Some("b-ctx")),
+    );
+    let m = load_merged(&[a], &[file_src(&b)]);
+    assert!(
+        m.contexts.iter().all(|c| !c.current),
+        "an extra source never supplies current-context"
+    );
+    assert!(
+        matches!(m.connectable(None), Err(ConnectBlock::NoCurrentContext)),
+        "cluster_connect(None) must never resolve to an extra-source context"
+    );
+
+    let a2 = s.write(
+        "a2.yaml",
+        &yaml(
+            "a2-ctx",
+            "ca2",
+            "https://a2.example.com:6443",
+            "ua2",
+            Some("a2-ctx"),
+        ),
+    );
+    let m = load_merged(&[a2], &[file_src(&b)]);
+    let current: Vec<&str> = m
+        .contexts
+        .iter()
+        .filter(|c| c.current)
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(current, ["a2-ctx"], "only the base file's current-context counts");
+    let kc = m
+        .connectable(None)
+        .expect("the base current context is connectable");
+    assert_eq!(kc.current_context.as_deref(), Some("a2-ctx"));
+    assert_eq!(kc.contexts.len(), 1, "a single-context config");
+}
+
+#[test]
+fn cs36_a_base_current_context_that_names_an_extra_context_is_not_followed() {
+    let s = Scratch::new("current-extra");
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", Some("b-ctx")),
+    );
+    let b = s.write(
+        "b.yaml",
+        &yaml("b-ctx", "cb", "https://b.example.com:6443", "ub", None),
+    );
+    let m = load_merged(&[a], &[file_src(&b)]);
+    assert!(m.contexts.iter().all(|c| !c.current));
+    assert!(matches!(m.connectable(None), Err(ConnectBlock::NoCurrentContext)));
+    assert!(
+        matches!(m.connectable(Some("nope")), Err(ConnectBlock::UnknownContext)),
+        "an unknown name is refused"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// H1: programs and risky flags in extra files need an explicit, hash-bound trust
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cs36_exec_plugin_in_an_extra_file_is_reported_and_connect_needs_trust() {
+    let s = Scratch::new("exec");
+    let f = s.write(
+        "e.yaml",
+        &custom(
+            "exec-ctx",
+            "ce",
+            "https://e.example.com:6443",
+            "ue",
+            "",
+            &exec_user("aws"),
+        ),
+    );
+    let m = load_merged(&[], &[file_src(&f)]);
+    let c = meta(&m, "exec-ctx");
+    assert_eq!(c.runs_program.as_deref(), Some("aws"));
+    assert!(c.needs_trust);
+    assert_eq!(c.unavailable, None);
+    assert!(matches!(
+        m.connectable(Some("exec-ctx")),
+        Err(ConnectBlock::NeedsTrust)
+    ));
+    let fr = frep(&m, &f);
+    assert!(fr.needs_trust && !fr.trusted);
+    assert_eq!(fr.runs_programs, ["aws"]);
+    assert!(
+        fr.digest.is_some(),
+        "the UI shows the digest the trust decision is bound to"
+    );
+
+    // the very same file as a BASE file is the user's own kubectl config: no gate
+    let b = load_merged(&[f], &[]);
+    assert!(!meta(&b, "exec-ctx").needs_trust);
+    assert!(b.connectable(Some("exec-ctx")).is_ok());
+}
+
+#[test]
+fn cs36_trusted_file_connects_and_any_content_change_invalidates_trust() {
+    let s = Scratch::new("trusted");
+    let text = custom(
+        "exec-ctx",
+        "ce",
+        "https://e.example.com:6443",
+        "ue",
+        "",
+        &exec_user("aws"),
+    );
+    let f = s.write("e.yaml", &text);
+    let m0 = load_merged(&[], &[file_src(&f)]);
+    let tf = trust_of(&m0, &f);
+
+    let m = load_trusted(&[], &[file_src(&f)], &[tf.clone()]);
+    assert!(frep(&m, &f).trusted && !frep(&m, &f).needs_trust);
+    assert!(!meta(&m, "exec-ctx").needs_trust);
+    assert!(m.connectable(Some("exec-ctx")).is_ok());
+    assert!(
+        m.terminal_extra_files().contains(&f),
+        "a trusted file may join the terminal list"
+    );
+
+    // a one-byte change (a comment) is a different file: trust is gone
+    fs::write(&f, format!("{text}# changed\n")).expect("test-only: write");
+    let m = load_trusted(&[], &[file_src(&f)], &[tf.clone()]);
+    assert!(matches!(
+        m.connectable(Some("exec-ctx")),
+        Err(ConnectBlock::NeedsTrust)
+    ));
+    assert!(!frep(&m, &f).trusted);
+
+    // wrong hash, wrong path: never trusted
+    fs::write(&f, &text).expect("test-only: write");
+    let wrong_hash = TrustedFile {
+        sha256: "0".repeat(64),
+        ..tf.clone()
+    };
+    let wrong_path = TrustedFile {
+        path: s.path().join("other.yaml"),
+        ..tf
+    };
+    for t in [wrong_hash, wrong_path] {
+        let m = load_trusted(&[], &[file_src(&f)], &[t]);
+        assert!(matches!(
+            m.connectable(Some("exec-ctx")),
+            Err(ConnectBlock::NeedsTrust)
+        ));
+    }
+}
+
+#[test]
+fn cs36_folder_membership_never_implies_trust() {
+    let s = Scratch::new("folder-trust");
+    let dir = s.dir("kc");
+    let a = dir.join("a-plug.yaml");
+    let b = dir.join("b-plug.yaml");
+    fs::write(
+        &a,
+        custom(
+            "a-ctx",
+            "ca",
+            "https://a.example.com:6443",
+            "ua",
+            "",
+            &exec_user("aws"),
+        ),
+    )
+    .expect("test-only: write");
+    fs::write(
+        &b,
+        custom(
+            "b-ctx",
+            "cb",
+            "https://b.example.com:6443",
+            "ub",
+            "",
+            &exec_user("aws"),
+        ),
+    )
+    .expect("test-only: write");
+    let m0 = load_merged(&[], &[folder_src(&dir)]);
+    let m = load_trusted(&[], &[folder_src(&dir)], &[trust_of(&m0, &a)]);
+    assert!(m.connectable(Some("a-ctx")).is_ok(), "the file that was trusted");
+    assert!(
+        matches!(m.connectable(Some("b-ctx")), Err(ConnectBlock::NeedsTrust)),
+        "its sibling in the same folder was not"
+    );
+}
+
+#[test]
+fn cs36_runs_program_reports_basename_only() {
+    let s = Scratch::new("basename");
+    let abs_exec = s.write(
+        "exec.yaml",
+        &custom(
+            "exec-ctx",
+            "ce",
+            "https://e.example.com:6443",
+            "ue",
+            "",
+            &exec_user(&outside_program("my-plugin")),
+        ),
+    );
+    let gcp = s.write(
+        "gcp.yaml",
+        &custom(
+            "gcp-ctx",
+            "cg",
+            "https://g.example.com:6443",
+            "ug",
+            "",
+            &gcp_user(&outside_program("gcloud-plugin")),
+        ),
+    );
+    let oidc = s.write(
+        "oidc.yaml",
+        &custom(
+            "oidc-ctx",
+            "co",
+            "https://o.example.com:6443",
+            "uo",
+            "",
+            &oidc_user(),
+        ),
+    );
+    let m = load_merged(&[], &[file_src(&abs_exec), file_src(&gcp), file_src(&oidc)]);
+    let program_of = |n: &str| meta(&m, n).runs_program.clone().expect("program reported");
+    assert!(
+        program_of("exec-ctx").starts_with("my-plugin"),
+        "{}",
+        program_of("exec-ctx")
+    );
+    assert!(
+        program_of("gcp-ctx").starts_with("gcloud-plugin"),
+        "{}",
+        program_of("gcp-ctx")
+    );
+    assert_eq!(
+        program_of("oidc-ctx"),
+        "oidc",
+        "an auth-provider without cmd-path reports its name"
+    );
+    for n in ["exec-ctx", "gcp-ctx", "oidc-ctx"] {
+        assert!(meta(&m, n).needs_trust, "{n}: every auth-provider is gated");
+        assert_eq!(
+            meta(&m, n).unavailable,
+            None,
+            "{n}: an absolute outside program is allowed once trusted"
+        );
+    }
+    let all = format!(
+        "{m:?}{}",
+        serde_json::to_string(&(&m.contexts, &m.context_meta, &m.shadowed, &m.sources)).expect("json")
+    );
+    for leak in [
+        "ARGMARKER",
+        "ENVMARKER",
+        "PROGDIR-MARKER",
+        "ARGMARKER-GCP",
+        "idp-issuer",
+    ] {
+        assert!(
+            !all.contains(leak),
+            "program arguments, env and full paths never leave: {leak}"
+        );
+    }
+}
+
+#[test]
+fn cs36_relative_or_colocated_program_path_is_refused_not_remapped() {
+    let s = Scratch::new("program-path");
+    let users: [fn(&str) -> String; 2] = [exec_user, gcp_user];
+    for (i, user_of) in users.iter().enumerate() {
+        let dir = s.dir(&format!("d{i}"));
+        let colocated = dir.join("bin").join("helper");
+        let cases: Vec<String> = vec![
+            "./helper".to_owned(),
+            // a backslash form is refused on EVERY platform (both separators are checked)
+            r".\helper".to_owned(),
+            "bin/helper".to_owned(),
+            "../helper".to_owned(),
+            colocated.display().to_string(),
+        ];
+        for (j, command) in cases.iter().enumerate() {
+            let f = dir.join(format!("f{j}.yaml"));
+            let ctx = format!("ctx-{i}-{j}");
+            fs::write(
+                &f,
+                custom(
+                    &ctx,
+                    &format!("cl-{i}-{j}"),
+                    "https://p.example.com:6443",
+                    &format!("us-{i}-{j}"),
+                    "",
+                    &user_of(command),
+                ),
+            )
+            .expect("test-only: write");
+            let m0 = load_merged(&[], &[file_src(&f)]);
+            assert_eq!(
+                meta(&m0, &ctx).unavailable,
+                Some(UnavailableReason::ProgramPathNotAllowed),
+                "{command:?} must be refused"
+            );
+            // trust never overrides this refusal
+            let m = load_trusted(&[], &[file_src(&f)], &[trust_of(&m0, &f)]);
+            assert!(
+                matches!(
+                    m.connectable(Some(&ctx)),
+                    Err(ConnectBlock::Unavailable(
+                        UnavailableReason::ProgramPathNotAllowed
+                    ))
+                ),
+                "{command:?} stays refused even when trusted"
+            );
+        }
+    }
+    // bare names are PATH lookups: allowed (trust-gated), or every EKS/GKE file would break
+    let dir = s.dir("bare");
+    let f = dir.join("eks.yaml");
+    fs::write(
+        &f,
+        custom(
+            "eks",
+            "ce",
+            "https://e.example.com:6443",
+            "ue",
+            "",
+            &exec_user("aws-iam-authenticator"),
+        ),
+    )
+    .expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(meta(&m, "eks").unavailable, None);
+    assert!(meta(&m, "eks").needs_trust);
+}
+
+#[test]
+fn cs36_untrusted_plugin_and_flagged_files_are_excluded_from_the_terminal_list() {
+    let s = Scratch::new("terminal-trust");
+    let plain = s.write(
+        "plain.yaml",
+        &yaml("p-ctx", "cp", "https://p.example.com:6443", "up", None),
+    );
+    let plug = s.write(
+        "plug.yaml",
+        &custom(
+            "x-ctx",
+            "cx",
+            "https://x.example.com:6443",
+            "ux",
+            "",
+            &exec_user("aws"),
+        ),
+    );
+    let flagged = s.write(
+        "flagged.yaml",
+        &custom(
+            "f-ctx",
+            "cf",
+            "https://f.example.com:6443",
+            "uf",
+            "      insecure-skip-tls-verify: true\n",
+            "      token: TOKEN-MARKER-CS36\n",
+        ),
+    );
+    let src = [file_src(&plain), file_src(&plug), file_src(&flagged)];
+    let m = load_merged(&[], &src);
+    assert_eq!(m.terminal_extra_files(), vec![plain.clone()]);
+    assert!(frep(&m, &plain).in_terminal);
+    assert!(!frep(&m, &plug).in_terminal && !frep(&m, &flagged).in_terminal);
+    assert_eq!(
+        m.readable_extra_files(),
+        vec![plain.clone(), plug.clone(), flagged.clone()],
+        "the report still lists every readable file; only the terminal list is narrower"
+    );
+    let m = load_trusted(&[], &src, &[trust_of(&m, &plug), trust_of(&m, &flagged)]);
+    assert_eq!(m.terminal_extra_files(), vec![plain, plug, flagged]);
+}
+
+#[test]
+fn cs36_flags_insecure_tls_and_proxy_are_reported_and_need_trust() {
+    let s = Scratch::new("flags");
+    let f = s.write(
+        "flags.yaml",
+        &custom(
+            "f-ctx",
+            "cf",
+            "https://f.example.com:6443",
+            "uf",
+            "      insecure-skip-tls-verify: true\n      proxy-url: http://10.0.0.9:3128\n",
+            "      token: TOKEN-MARKER-CS36\n",
+        ),
+    );
+    let only_proxy = s.write(
+        "proxy.yaml",
+        &custom(
+            "p-ctx",
+            "cpx",
+            "https://p.example.com:6443",
+            "upx",
+            "      proxy-url: http://10.0.0.9:3128\n",
+            "      token: TOKEN-MARKER-CS36\n",
+        ),
+    );
+    let secure = s.write(
+        "secure.yaml",
+        &custom(
+            "s-ctx",
+            "csx",
+            "https://s.example.com:6443",
+            "usx",
+            "      insecure-skip-tls-verify: false\n",
+            "      token: TOKEN-MARKER-CS36\n",
+        ),
+    );
+    let m = load_merged(&[], &[file_src(&f), file_src(&only_proxy), file_src(&secure)]);
+    let flags = &meta(&m, "f-ctx").flags;
+    assert!(flags.contains(&ContextFlag::InsecureSkipTlsVerify) && flags.contains(&ContextFlag::ProxyUrl));
+    assert_eq!(meta(&m, "p-ctx").flags, [ContextFlag::ProxyUrl]);
+    assert!(meta(&m, "s-ctx").flags.is_empty(), "`false` is not a flag");
+    assert!(meta(&m, "f-ctx").needs_trust && meta(&m, "p-ctx").needs_trust && !meta(&m, "s-ctx").needs_trust);
+    assert!(matches!(
+        m.connectable(Some("f-ctx")),
+        Err(ConnectBlock::NeedsTrust)
+    ));
+    assert!(m.connectable(Some("s-ctx")).is_ok());
+    assert_eq!(frep(&m, &f).flags.len(), 2);
+    let all = serde_json::to_string(&(&m.context_meta, &m.sources)).expect("json");
+    assert!(
+        !all.contains("10.0.0.9"),
+        "the proxy address is a flag, not data on the wire"
+    );
+}
+
+#[test]
+fn cs36_digest_is_the_sha256_of_the_bytes_read() {
+    let s = Scratch::new("digest");
+    let f = s.write("abc.yaml", "abc");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        frep(&m, &f).digest.as_deref(),
+        Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+        "known SHA-256 vector for \"abc\" (even for an Invalid file; lowercase hex)"
+    );
+    let gone = s.path().join("gone.yaml");
+    let m = load_merged(&[], &[file_src(&gone)]);
+    assert_eq!(frep(&m, &gone).digest, None, "nothing read, nothing hashed");
+}
+
+#[test]
+fn cs36_trust_candidate_rechecks_the_bytes_the_user_was_shown() {
+    let s = Scratch::new("trust-candidate");
+    let text = custom(
+        "exec-ctx",
+        "ce",
+        "https://e.example.com:6443",
+        "ue",
+        "",
+        &exec_user("aws"),
+    );
+    let f = s.write("e.yaml", &text);
+    let m = load_merged(&[], &[file_src(&f)]);
+    let shown_digest = frep(&m, &f).digest.clone().expect("digest");
+
+    let tf = trust_candidate(&f, &shown_digest).expect("hash matches: trustable");
+    assert_eq!(tf.path, fs::canonicalize(&f).expect("canonical"));
+    assert_eq!(tf.sha256, shown_digest);
+
+    fs::write(&f, format!("{text}# swapped after the prompt\n")).expect("test-only: write");
+    let r = trust_candidate(&f, &shown_digest);
+    assert!(
+        is_validation(&r),
+        "a file that changed between display and click is not trusted"
+    );
+    assert!(!format!("{r:?}").contains("aws"), "static text only");
+
+    assert!(is_validation(&trust_candidate(&f, "not-a-digest")));
+    assert!(is_validation(&trust_candidate(
+        &s.path().join("missing.yaml"),
+        &shown_digest
+    )));
+    assert!(
+        is_validation(&trust_candidate(s.path(), &shown_digest)),
+        "a directory is not a file"
+    );
+    let denied = s.dir(".ssh").join("config.yaml");
+    fs::write(&denied, &text).expect("test-only: write");
+    assert!(
+        is_validation(&trust_candidate(&denied, &shown_digest)),
+        "the deny-list also guards the trust command"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// M1: file references inside an extra file stay inside the file's directory
+// ---------------------------------------------------------------------------
+
+/// One kubeconfig whose only credential reference is `target`, in the field `kind`.
+fn ref_yaml(kind: &str, target: &Path) -> String {
+    match kind {
+        "certificate-authority" => custom(
+            "r-ctx",
+            "cr",
+            "https://r.example.com:6443",
+            "ur",
+            &format!("      certificate-authority: {}\n", quoted(target)),
+            "      token: TOKEN-MARKER-CS36\n",
+        ),
+        other => custom(
+            "r-ctx",
+            "cr",
+            "https://r.example.com:6443",
+            "ur",
+            "",
+            &format!("      {other}: {}\n", quoted(target)),
+        ),
+    }
+}
+
+const REF_FIELDS: &[&str] = &[
+    "token-file",
+    "client-key",
+    "client-certificate",
+    "certificate-authority",
+];
+
+#[test]
+fn cs36_file_references_outside_the_files_directory_make_the_context_unavailable() {
+    let outside = Scratch::new("refs-outside");
+    let secret = outside.write("secret.txt", "SECRET-FILE-CONTENT-MARKER");
+    let s = Scratch::new("refs-inside");
+    let dir = s.dir("kc");
+    for field in REF_FIELDS {
+        let f = dir.join(format!("{field}.yaml"));
+        fs::write(&f, ref_yaml(field, &secret)).expect("test-only: write");
+        let m = load_merged(&[], &[file_src(&f)]);
+        assert_eq!(
+            meta(&m, "r-ctx").unavailable,
+            Some(UnavailableReason::FileReferenceNotAllowed),
+            "{field} pointing outside the kubeconfig's folder"
+        );
+        assert!(m.connectable(Some("r-ctx")).is_err(), "{field}: not connectable");
+        // trust does not widen containment
+        let t = trust_of(&m, &f);
+        let m = load_trusted(&[], &[file_src(&f)], &[t]);
+        assert!(
+            m.connectable(Some("r-ctx")).is_err(),
+            "{field}: still refused when trusted"
+        );
+    }
+    // a relative reference that climbs out is outside too
+    let climbing = dir.join("climb.yaml");
+    let rel = Path::new("..").join("outside.txt");
+    fs::write(s.path().join("outside.txt"), "x").expect("test-only: write");
+    fs::write(
+        &climbing,
+        custom(
+            "r-ctx",
+            "cr",
+            "https://r.example.com:6443",
+            "ur",
+            "",
+            &format!("      token-file: {}\n", quoted(&rel)),
+        ),
+    )
+    .expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&climbing)]);
+    assert_eq!(
+        meta(&m, "r-ctx").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed)
+    );
+}
+
+#[test]
+fn cs36_a_contained_reference_is_fine_but_a_denied_directory_below_it_is_not() {
+    let s = Scratch::new("refs-contained");
+    let dir = s.dir("kc");
+    fs::write(dir.join("tok.txt"), "x").expect("test-only: write");
+    let ok = dir.join("ok.yaml");
+    fs::write(&ok, ref_yaml("token-file", &dir.join("tok.txt"))).expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&ok)]);
+    assert_eq!(meta(&m, "r-ctx").unavailable, None);
+
+    let hidden = dir.join(".ssh");
+    fs::create_dir_all(&hidden).expect("test-only: mkdir");
+    fs::write(hidden.join("id"), "x").expect("test-only: write");
+    let bad = dir.join("bad.yaml");
+    fs::write(&bad, ref_yaml("client-key", &hidden.join("id"))).expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&bad)]);
+    assert_eq!(
+        meta(&m, "r-ctx").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed),
+        "contained but inside a denied directory"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn cs36_a_symlink_inside_the_folder_that_points_outside_is_refused() {
+    let outside = Scratch::new("refs-link-outside");
+    let secret = outside.write("secret.txt", "x");
+    let s = Scratch::new("refs-link");
+    let dir = s.dir("kc");
+    std::os::unix::fs::symlink(&secret, dir.join("tok-link")).expect("test-only: symlink");
+    let f = dir.join("l.yaml");
+    fs::write(&f, ref_yaml("token-file", &dir.join("tok-link"))).expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "r-ctx").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed)
+    );
+}
+
+#[test]
+fn cs36_base_entries_are_exempt_from_containment_and_the_deny_list() {
+    let outside = Scratch::new("exempt-outside");
+    let secret = outside.write("secret.txt", "x");
+    let s = Scratch::new("exempt");
+    // a base file may reference anything and may live anywhere, even under a `.ssh` folder:
+    // it is the user's own kubectl configuration (design §1)
+    let base = s.dir(".ssh").join("config");
+    fs::write(&base, ref_yaml("token-file", &secret)).expect("test-only: write");
+    let m = load_merged(&[base.clone()], &[]);
+    assert_eq!(names(&m), ["r-ctx"]);
+    assert_eq!(meta(&m, "r-ctx").unavailable, None);
+    assert!(!meta(&m, "r-ctx").needs_trust);
+    assert_eq!(
+        m.sources[0].status,
+        SourceStatus::Ok,
+        "base entries are never reported NotAllowed"
+    );
+}
+
+#[test]
+fn cs36_relative_file_references_resolve_against_the_files_directory() {
+    let s = Scratch::new("relative");
+    let dir = s.dir("kc");
+    fs::write(dir.join("ca.crt"), "-----BEGIN CERTIFICATE-----\n").expect("test-only: write");
+    fs::write(dir.join("tok.txt"), "x").expect("test-only: write");
+    let text = "apiVersion: v1\nkind: Config\nclusters:\n  - name: cr\n    cluster:\n      server: https://r.example.com:6443\n      certificate-authority: ca.crt\ncontexts:\n  - name: rel\n    context: { cluster: cr, user: ur }\nusers:\n  - name: ur\n    user:\n      token-file: tok.txt\n";
+    let f = dir.join("rel.yaml");
+    fs::write(&f, text).expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(meta(&m, "rel").unavailable, None, "contained references are fine");
+    let kc = m.connectable(Some("rel")).expect("connectable");
+    let ca = kc.clusters[0]
+        .cluster
+        .as_ref()
+        .and_then(|c| c.certificate_authority.clone())
+        .expect("certificate-authority kept");
+    assert!(
+        Path::new(&ca).is_absolute() && Path::new(&ca).ends_with("ca.crt"),
+        "{ca}"
+    );
+    let tok = kc.auth_infos[0]
+        .auth_info
+        .as_ref()
+        .and_then(|a| a.token_file.clone())
+        .expect("token-file kept");
+    assert!(
+        Path::new(&tok).is_absolute() && Path::new(&tok).ends_with("tok.txt"),
+        "{tok}"
+    );
+    assert!(
+        !format!("{m:?}").contains("tok.txt"),
+        "no file reference in Debug either"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // ContextInfo.source and credential hygiene
 // ---------------------------------------------------------------------------
 
 #[test]
 fn cs36_legacy_list_contexts_from_leaves_source_unset() {
     let s = Scratch::new("legacy");
-    let a = s.write("a.yaml", &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None));
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    );
     let list = k8x_kube::kubeconfig::list_contexts_from(&a).expect("loads");
     assert!(
         list.iter().all(|c| c.source.is_none()),
@@ -191,12 +1113,41 @@ fn cs36_legacy_list_contexts_from_leaves_source_unset() {
 }
 
 #[test]
+fn cs36_context_for_agent_has_no_source() {
+    let s = Scratch::new("for-agent");
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    );
+    let m = load_merged(&[], &[file_src(&a)]);
+    assert!(
+        m.contexts[0].source.is_some(),
+        "the loader fills the full local path"
+    );
+    let stripped = m.contexts[0].for_agent();
+    assert_eq!(stripped.source, None);
+    assert_eq!(stripped.name, m.contexts[0].name);
+    let json = serde_json::to_string(&stripped).expect("json");
+    assert!(
+        !json.contains("source") && !json.contains(&shown(s.path())),
+        "an agent-facing context shape carries no local path: {json}"
+    );
+}
+
+#[test]
 fn cs36_nothing_leaks_credentials_into_debug_or_json() {
     let s = Scratch::new("secrets");
-    let a = s.write("a.yaml", &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None));
-    let b = s.write("b.yaml", &yaml("a-ctx", "cb", "https://b.example.com:6443", "ub", None));
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    );
+    let b = s.write(
+        "b.yaml",
+        &yaml("a-ctx", "cb", "https://b.example.com:6443", "ub", None),
+    );
     let m = load_merged(&[a], &[file_src(&b)]);
-    let json = serde_json::to_string(&(&m.contexts, &m.shadowed, &m.sources)).expect("serializable");
+    let json = serde_json::to_string(&(&m.contexts, &m.context_meta, &m.shadowed, &m.sources))
+        .expect("serializable");
     let debug = format!("{m:?} {:?} {:?} {:?}", m.contexts, m.shadowed, m.sources);
     for marker in MARKERS {
         assert!(!json.contains(marker), "JSON leaks {marker}");
@@ -211,7 +1162,10 @@ fn cs36_nothing_leaks_credentials_into_debug_or_json() {
 #[test]
 fn cs36_invalid_file_is_reported_by_path_and_status_never_by_content() {
     let s = Scratch::new("invalid");
-    let good = s.write("good.yaml", &yaml("g", "cg", "https://g.example.com:6443", "ug", None));
+    let good = s.write(
+        "good.yaml",
+        &yaml("g", "cg", "https://g.example.com:6443", "ug", None),
+    );
     let bad = s.write("bad.yaml", "contexts: [ TOKEN-MARKER-CS36 :::\n  - broken\n");
     let m = load_merged(&[good], &[file_src(&bad)]);
     assert_eq!(names(&m), ["g"], "one broken file never hides working clusters");
@@ -221,14 +1175,76 @@ fn cs36_invalid_file_is_reported_by_path_and_status_never_by_content() {
         .find(|r| r.path == shown(&bad))
         .expect("report for the bad file");
     assert_eq!(rep.status, SourceStatus::Invalid);
-    let all = format!("{:?}{}", m.sources, serde_json::to_string(&m.sources).expect("json"));
-    assert!(!all.contains("TOKEN-MARKER-CS36"), "no file content in any report");
+    let all = format!(
+        "{:?}{}",
+        m.sources,
+        serde_json::to_string(&m.sources).expect("json")
+    );
+    assert!(
+        !all.contains("TOKEN-MARKER-CS36"),
+        "no file content in any report"
+    );
+}
+
+/// L1: every error text produced while reading a kubeconfig file is static.
+/// (`map_read_error`, `map_config_error` and the `auth/mod.rs` `other =>` arm
+/// are private: their unit tests live next to the code, see tasks.md 36-1.)
+#[test]
+fn cs36_error_mappers_never_echo_file_content() {
+    let s = Scratch::new("no-echo");
+    let inputs = [
+        "contexts: [ TOKEN-MARKER-CS36 :::\n",
+        "apiVersion: v1\nkind: Config\nclusters: TOKEN-MARKER-CS36\n",
+        "apiVersion: v1\nkind: Config\ncontexts:\n  - name: 5\n    context: TOKEN-MARKER-CS36\n",
+        "\u{0}\u{1} TOKEN-MARKER-CS36",
+    ];
+    for (i, text) in inputs.iter().enumerate() {
+        let f = s.write(&format!("bad{i}.yaml"), text);
+        let r = k8x_kube::kubeconfig::list_contexts_from(&f);
+        let msg = match r {
+            Err(e) => format!("{e:?} {e}"),
+            Ok(_) => String::new(),
+        };
+        assert!(
+            !msg.contains("TOKEN-MARKER-CS36"),
+            "input {i} leaks into the error: {msg}"
+        );
+    }
+}
+
+#[test]
+fn cs36_add_error_for_maps_every_status_to_static_validation_text() {
+    assert!(add_error_for(SourceStatus::Ok).is_none());
+    let all = [
+        SourceStatus::Missing,
+        SourceStatus::NotRegularFile,
+        SourceStatus::NotADirectory,
+        SourceStatus::TooLarge,
+        SourceStatus::Unreadable,
+        SourceStatus::Invalid,
+        SourceStatus::NotAllowed,
+        SourceStatus::OverLimit,
+    ];
+    let mut texts = std::collections::BTreeSet::new();
+    for st in all {
+        let e = add_error_for(st).unwrap_or_else(|| panic!("{st:?} must be refused on add"));
+        assert!(matches!(e, K8xError::IpcValidation(_)), "{st:?}");
+        texts.insert(format!("{e:?}"));
+    }
+    assert_eq!(texts.len(), all.len(), "one distinct, actionable text per status");
+    let dbg = |st| format!("{:?}", add_error_for(st).expect("refused"));
+    assert!(dbg(SourceStatus::Missing).contains("Not found"));
+    assert!(dbg(SourceStatus::Invalid).contains("Not a valid kubeconfig"));
+    assert!(dbg(SourceStatus::TooLarge).contains("1 MiB"));
 }
 
 #[test]
 fn cs36_missing_extra_file_is_reported_not_fatal() {
     let s = Scratch::new("extra-missing");
-    let a = s.write("a.yaml", &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None));
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    );
     let gone = s.path().join("gone.yaml");
     let m = load_merged(&[a], &[file_src(&gone)]);
     assert_eq!(names(&m), ["a-ctx"]);
@@ -265,9 +1281,11 @@ fn cs36_file_size_cap_is_1_mib_inclusive() {
 #[test]
 fn cs36_file_source_pointing_at_a_directory_and_folder_source_at_a_file() {
     let s = Scratch::new("kind-mismatch");
-    let dir = s.path().join("d");
-    fs::create_dir_all(&dir).expect("test-only: mkdir");
-    let f = s.write("f.yaml", &yaml("f", "cf", "https://f.example.com:6443", "uf", None));
+    let dir = s.dir("d");
+    let f = s.write(
+        "f.yaml",
+        &yaml("f", "cf", "https://f.example.com:6443", "uf", None),
+    );
     let m = load_merged(&[], &[file_src(&dir), folder_src(&f)]);
     let status = |p: &Path| m.sources.iter().find(|r| r.path == shown(p)).map(|r| r.status);
     assert_eq!(status(&dir), Some(SourceStatus::NotRegularFile));
@@ -279,17 +1297,28 @@ fn cs36_file_source_pointing_at_a_directory_and_folder_source_at_a_file() {
 fn cs36_extra_source_count_is_capped() {
     assert_eq!(MAX_EXTRA_SOURCES, 64);
     let s = Scratch::new("count-cap");
+    // unique cluster and user names per file: this test must not depend on H2
     let srcs: Vec<ExtraSource> = (0..MAX_EXTRA_SOURCES + 5)
         .map(|i| {
             let p = s.write(
                 &format!("k{i:03}.yaml"),
-                &yaml(&format!("c{i:03}"), "cx", "https://x.example.com:6443", "ux", None),
+                &yaml(
+                    &format!("c{i:03}"),
+                    &format!("cl{i:03}"),
+                    "https://x.example.com:6443",
+                    &format!("us{i:03}"),
+                    None,
+                ),
             );
             file_src(&p)
         })
         .collect();
     let m = load_merged(&[], &srcs);
-    assert_eq!(m.contexts.len(), MAX_EXTRA_SOURCES, "sources beyond the cap are ignored");
+    assert_eq!(
+        m.contexts.len(),
+        MAX_EXTRA_SOURCES,
+        "sources beyond the cap are ignored"
+    );
     assert_eq!(m.sources.len(), MAX_EXTRA_SOURCES);
 }
 
@@ -297,7 +1326,10 @@ fn cs36_extra_source_count_is_capped() {
 #[test]
 fn cs36_explicit_file_source_may_be_a_symlink_the_user_chose() {
     let s = Scratch::new("file-symlink");
-    let real = s.write("real.yaml", &yaml("r", "cr", "https://r.example.com:6443", "ur", None));
+    let real = s.write(
+        "real.yaml",
+        &yaml("r", "cr", "https://r.example.com:6443", "ur", None),
+    );
     let link = s.path().join("link.yaml");
     std::os::unix::fs::symlink(&real, &link).expect("test-only: symlink");
     let m = load_merged(&[], &[file_src(&link)]);
@@ -306,6 +1338,145 @@ fn cs36_explicit_file_source_may_be_a_symlink_the_user_chose() {
         ["r"],
         "kubectl follows a symlinked kubeconfig; so does an explicit file source"
     );
+}
+
+// ---------------------------------------------------------------------------
+// M2: paths are re-validated by the loader and after link resolution
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cs36_extra_source_paths_are_revalidated_by_the_loader() {
+    let s = Scratch::new("revalidate");
+    let mut bad: Vec<PathBuf> = vec![
+        PathBuf::from("relative.yaml"),
+        s.path().join("..").join("x.yaml"),
+        s.path().join(".ssh").join("config"),
+        s.path().join(".SSH").join("config"),
+        s.path().join(".aws").join("credentials"),
+        s.path().join(".gnupg"),
+        s.path().join(".azure").join("t.json"),
+    ];
+    #[cfg(windows)]
+    bad.extend([
+        PathBuf::from(r"C:\x\.ssh.\k"),
+        PathBuf::from("C:\\x\\.ssh \\k"),
+        PathBuf::from(r"C:\x\k.yaml:stream"),
+        PathBuf::from(r"\\?\C:\x\.ssh\k"),
+        PathBuf::from(r"\\server\share\k.yaml"),
+        PathBuf::from(r"\\.\pipe\x"),
+        PathBuf::from(r"D:relative"),
+    ]);
+    for p in &bad {
+        for src in [file_src(p), folder_src(p)] {
+            let m = load_merged(&[], &[src]);
+            assert_eq!(
+                m.sources[0].status,
+                SourceStatus::NotAllowed,
+                "{} must be refused before any read",
+                p.display()
+            );
+            assert!(m.contexts.is_empty());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cs36_symlink_into_a_denied_directory_is_not_allowed() {
+    let s = Scratch::new("link-denied");
+    let ssh = s.dir(".ssh");
+    fs::write(
+        ssh.join("real.yaml"),
+        yaml("stolen", "cs", "https://s.example.com:6443", "us", None),
+    )
+    .expect("test-only: write");
+    let file_link = s.path().join("innocent.yaml");
+    std::os::unix::fs::symlink(ssh.join("real.yaml"), &file_link).expect("test-only: symlink");
+    let m = load_merged(&[], &[file_src(&file_link)]);
+    assert_eq!(m.sources[0].status, SourceStatus::NotAllowed);
+    assert!(m.contexts.is_empty(), "a link into .ssh is never read");
+
+    let aws = s.dir(".aws");
+    fs::write(
+        aws.join("c.yaml"),
+        yaml("stolen2", "cs2", "https://s2.example.com:6443", "us2", None),
+    )
+    .expect("test-only: write");
+    let folder_link = s.path().join("innocent-dir");
+    std::os::unix::fs::symlink(&aws, &folder_link).expect("test-only: symlink");
+    let m = load_merged(&[], &[folder_src(&folder_link)]);
+    assert_eq!(
+        m.sources[0].status,
+        SourceStatus::NotAllowed,
+        "the folder itself may be a link: the canonical path is checked"
+    );
+    assert!(m.contexts.is_empty());
+
+    // a link to a harmless folder is the user's own choice and is allowed
+    let real = s.dir("kc-real");
+    fs::write(
+        real.join("ok.yaml"),
+        yaml("fine", "cfine", "https://f.example.com:6443", "ufine", None),
+    )
+    .expect("test-only: write");
+    let ok_link = s.path().join("kc-link");
+    std::os::unix::fs::symlink(&real, &ok_link).expect("test-only: symlink");
+    let m = load_merged(&[], &[folder_src(&ok_link)]);
+    assert_eq!(names(&m), ["fine"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn cs36_hard_linked_folder_children_are_not_regular() {
+    let s = Scratch::new("hardlink");
+    let outside = Scratch::new("hardlink-outside");
+    let victim = outside.write(
+        "victim.yaml",
+        &yaml("victim-ctx", "cv", "https://v.example.com:6443", "uv", None),
+    );
+    let dir = s.dir("kc");
+    fs::write(
+        dir.join("a.yaml"),
+        yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    )
+    .expect("test-only: write");
+    fs::hard_link(&victim, dir.join("b.yaml")).expect("test-only: hard link");
+    let m = load_merged(&[], &[folder_src(&dir)]);
+    assert_eq!(
+        names(&m),
+        ["a-ctx"],
+        "a file with more than one hard link is never read"
+    );
+    let by = |n: &str| {
+        m.sources[0]
+            .files
+            .iter()
+            .find(|f| f.path.ends_with(n))
+            .map(|f| f.status)
+    };
+    assert_eq!(by("a.yaml"), Some(SourceStatus::Ok));
+    assert_eq!(by("b.yaml"), Some(SourceStatus::NotRegularFile));
+}
+
+/// The handle-swap race (a path replaced between the pre-open `lstat` and the
+/// open) cannot be reproduced deterministically; the loader decides with this
+/// pure comparison and the test pins its semantics (design §3.2, L5).
+#[cfg(unix)]
+#[test]
+fn cs36_same_file_identity_compares_device_and_inode() {
+    use k8x_kube::kubeconfig::sources::same_file_identity;
+    let s = Scratch::new("identity");
+    let a = s.write("a.yaml", "a");
+    let b = s.write("b.yaml", "b");
+    let link = s.path().join("a-hard.yaml");
+    fs::hard_link(&a, &link).expect("test-only: hard link");
+    let meta_of = |p: &Path| fs::metadata(p).expect("test-only: metadata");
+    assert!(same_file_identity(&meta_of(&a), &meta_of(&a)));
+    assert!(
+        same_file_identity(&meta_of(&a), &meta_of(&link)),
+        "one inode, two names"
+    );
+    assert!(!same_file_identity(&meta_of(&a), &meta_of(&b)));
 }
 
 // ---------------------------------------------------------------------------
@@ -321,7 +1492,13 @@ fn cs36_folder_is_non_recursive_files_only_skips_dot_files_and_sorts_bytewise() 
     let write = |rel: &str, ctx: &str| {
         fs::write(
             dir.join(rel),
-            yaml(ctx, "cx", "https://x.example.com:6443", "ux", None),
+            yaml(
+                ctx,
+                &format!("cl-{ctx}"),
+                "https://x.example.com:6443",
+                &format!("us-{ctx}"),
+                None,
+            ),
         )
         .expect("test-only: write");
     };
@@ -350,12 +1527,17 @@ fn cs36_folder_is_non_recursive_files_only_skips_dot_files_and_sorts_bytewise() 
 #[test]
 fn cs36_folder_reads_at_most_100_files_and_says_so() {
     let s = Scratch::new("folder-cap");
-    let dir = s.path().join("many");
-    fs::create_dir_all(&dir).expect("test-only: mkdir");
+    let dir = s.dir("many");
     for i in 0..=FOLDER_MAX_FILES {
         fs::write(
             dir.join(format!("f{i:03}.yaml")),
-            yaml(&format!("c{i:03}"), "cx", "https://x.example.com:6443", "ux", None),
+            yaml(
+                &format!("c{i:03}"),
+                &format!("cl{i:03}"),
+                "https://x.example.com:6443",
+                &format!("us{i:03}"),
+                None,
+            ),
         )
         .expect("test-only: write");
     }
@@ -373,8 +1555,7 @@ fn cs36_folder_reads_at_most_100_files_and_says_so() {
 #[test]
 fn cs36_folder_per_file_errors_are_not_fatal() {
     let s = Scratch::new("folder-errors");
-    let dir = s.path().join("mixed");
-    fs::create_dir_all(&dir).expect("test-only: mkdir");
+    let dir = s.dir("mixed");
     fs::write(
         dir.join("a-good.yaml"),
         yaml("good", "cg", "https://g.example.com:6443", "ug", None),
@@ -417,30 +1598,236 @@ fn cs36_folder_children_that_are_symlinks_are_not_followed() {
         "victim.yaml",
         &yaml("victim-ctx", "cv", "https://v.example.com:6443", "uv", None),
     );
-    let dir = s.path().join("kc");
-    fs::create_dir_all(&dir).expect("test-only: mkdir");
+    let dir = s.dir("kc");
     std::os::unix::fs::symlink(&victim, dir.join("link.yaml")).expect("test-only: symlink");
     let m = load_merged(&[], &[folder_src(&dir)]);
     assert!(m.contexts.is_empty(), "a symlink inside a folder is never read");
     assert_eq!(m.sources[0].files[0].status, SourceStatus::NotRegularFile);
 }
 
+/// L5: a missing `mkfifo` is a test FAILURE on unix (it used to return early
+/// and pass vacuously); every unix CI image has it.
 #[cfg(unix)]
 #[test]
 fn cs36_folder_with_a_fifo_does_not_block_and_is_not_regular() {
     let s = Scratch::new("folder-fifo");
-    let dir = s.path().join("kc");
-    fs::create_dir_all(&dir).expect("test-only: mkdir");
+    let dir = s.dir("kc");
     let made = std::process::Command::new("mkfifo")
         .arg(dir.join("pipe.yaml"))
         .status()
         .map(|st| st.success())
         .unwrap_or(false);
-    if !made {
-        return; // no mkfifo on this machine: nothing to assert
-    }
+    assert!(
+        made,
+        "mkfifo must exist on unix CI: this test must never pass vacuously"
+    );
     let m = load_merged(&[], &[folder_src(&dir)]);
     assert_eq!(m.sources[0].files[0].status, SourceStatus::NotRegularFile);
+}
+
+// Windows junction / reparse-child tests are DEFERRED (design §4 T3): creating a
+// junction needs a `mklink /J` shell-out or elevated privileges in CI; the same
+// canonicalize + deny-list code path is exercised by the unix symlink tests above.
+
+// ---------------------------------------------------------------------------
+// M5: bounded loading
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cs36_global_limits_are_pinned() {
+    assert_eq!(GLOBAL_MAX_FILES, 256);
+    assert_eq!(GLOBAL_MAX_BYTES, 16 * 1024 * 1024);
+    assert_eq!(DIR_MAX_ENTRIES, 10_000);
+    assert_eq!(LOAD_TIMEOUT, Duration::from_secs(5));
+    assert_eq!(TERMINAL_KUBECONFIG_MAX_BYTES, 16 * 1024);
+    let d = LoadLimits::default();
+    assert_eq!(
+        (d.max_files, d.max_bytes, d.max_dir_entries, d.timeout),
+        (GLOBAL_MAX_FILES, GLOBAL_MAX_BYTES, DIR_MAX_ENTRIES, LOAD_TIMEOUT)
+    );
+}
+
+#[test]
+fn cs36_global_file_cap_applies_across_folders() {
+    let s = Scratch::new("global-files");
+    let mut srcs = Vec::new();
+    for f in 0..3 {
+        let dir = s.dir(&format!("dir{f}"));
+        for i in 0..FOLDER_MAX_FILES {
+            fs::write(
+                dir.join(format!("f{i:03}.yaml")),
+                yaml(
+                    &format!("c{f}-{i:03}"),
+                    &format!("cl{f}-{i:03}"),
+                    "https://x.example.com:6443",
+                    &format!("us{f}-{i:03}"),
+                    None,
+                ),
+            )
+            .expect("test-only: write");
+        }
+        srcs.push(folder_src(&dir));
+    }
+    let m = load_merged(&[], &srcs);
+    let files = m.sources.iter().flat_map(|r| r.files.iter());
+    let ok = files.clone().filter(|f| f.status == SourceStatus::Ok).count();
+    let over = files.filter(|f| f.status == SourceStatus::OverLimit).count();
+    assert_eq!(ok, GLOBAL_MAX_FILES, "300 files, 256 read");
+    assert_eq!(
+        over,
+        300 - GLOBAL_MAX_FILES,
+        "the rest are reported as skipped, never silently dropped"
+    );
+    assert_eq!(m.contexts.len(), GLOBAL_MAX_FILES);
+}
+
+#[test]
+fn cs36_global_byte_cap_stops_reading_and_reports_the_rest_as_skipped() {
+    let s = Scratch::new("global-bytes");
+    let dir = s.dir("kc");
+    let mut len = 0;
+    for i in 0..5 {
+        let text = yaml(
+            &format!("c{i:02}"),
+            &format!("cl{i:02}"),
+            "https://x.example.com:6443",
+            &format!("us{i:02}"),
+            None,
+        );
+        len = u64::try_from(text.len()).expect("fits");
+        fs::write(dir.join(format!("f{i:02}.yaml")), text).expect("test-only: write");
+    }
+    let limits = LoadLimits {
+        max_bytes: len * 3,
+        ..LoadLimits::default()
+    };
+    let m = load_merged_with(&[], &[folder_src(&dir)], &[], &limits);
+    let st: Vec<SourceStatus> = m.sources[0].files.iter().map(|f| f.status).collect();
+    assert_eq!(
+        st,
+        [
+            SourceStatus::Ok,
+            SourceStatus::Ok,
+            SourceStatus::Ok,
+            SourceStatus::OverLimit,
+            SourceStatus::OverLimit
+        ]
+    );
+    assert_eq!(m.contexts.len(), 3);
+}
+
+#[test]
+fn cs36_directory_enumeration_stops_at_the_entry_cap() {
+    let s = Scratch::new("dir-entries");
+    let dir = s.dir("kc");
+    for i in 0..8 {
+        fs::write(
+            dir.join(format!("f{i}.yaml")),
+            yaml(
+                &format!("c{i}"),
+                &format!("cl{i}"),
+                "https://x.example.com:6443",
+                &format!("us{i}"),
+                None,
+            ),
+        )
+        .expect("test-only: write");
+    }
+    let limits = LoadLimits {
+        max_dir_entries: 5,
+        ..LoadLimits::default()
+    };
+    let m = load_merged_with(&[], &[folder_src(&dir)], &[], &limits);
+    assert!(
+        m.sources[0].truncated,
+        "more entries existed than were enumerated"
+    );
+    assert!(
+        m.sources[0].files.len() <= 5,
+        "never more than the enumeration cap"
+    );
+}
+
+/// Billion-laughs style inputs inside the 1 MiB cap. The assertion is `Invalid`
+/// AND fast: a timeout (5 s) must not be able to satisfy it.
+#[test]
+fn cs36_alias_bomb_is_invalid_and_fast() {
+    fn bomb(levels: usize, fan: usize) -> String {
+        let mut t = String::from("apiVersion: v1\nkind: Config\nl0: &l0 [\"x\", \"x\"]\n");
+        for i in 1..=levels {
+            let items = (0..fan)
+                .map(|_| format!("*l{}", i - 1))
+                .collect::<Vec<_>>()
+                .join(", ");
+            t.push_str(&format!("l{i}: &l{i} [{items}]\n"));
+        }
+        t
+    }
+    let s = Scratch::new("bomb");
+    // 9 levels x 9 aliases: breaches the alias budget; 7 levels x 9: stays under the
+    // alias count but expands to ~4.7M nodes and breaches the node budget
+    for (name, text) in [
+        ("many-aliases.yaml", bomb(9, 9)),
+        ("wide-expansion.yaml", bomb(7, 9)),
+    ] {
+        assert!(text.len() < 4096, "small input, huge expansion");
+        let f = s.write(name, &text);
+        let started = Instant::now();
+        let m = load_merged(&[], &[file_src(&f)]);
+        let took = started.elapsed();
+        assert_eq!(m.sources[0].status, SourceStatus::Invalid, "{name}");
+        assert!(m.contexts.is_empty());
+        assert!(
+            took < Duration::from_secs(2),
+            "{name}: rejected by the parse budget in {took:?}, not by the {LOAD_TIMEOUT:?} timeout"
+        );
+    }
+}
+
+#[test]
+fn cs36_load_timeout_reports_what_it_skipped_and_returns_promptly() {
+    let s = Scratch::new("timeout");
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    );
+    let dir = s.dir("kc");
+    fs::write(
+        dir.join("k.yaml"),
+        yaml("k-ctx", "ck", "https://k.example.com:6443", "uk", None),
+    )
+    .expect("test-only: write");
+    let limits = LoadLimits {
+        timeout: Duration::ZERO,
+        ..LoadLimits::default()
+    };
+    let started = Instant::now();
+    let m = load_merged_with(&[], &[file_src(&a), folder_src(&dir)], &[], &limits);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(m.contexts.is_empty(), "an expired deadline reads nothing");
+    for r in &m.sources {
+        let skipped = r.status == SourceStatus::OverLimit
+            || (!r.files.is_empty() && r.files.iter().all(|f| f.status == SourceStatus::OverLimit));
+        assert!(skipped, "{:?} must be reported as skipped", r.path);
+    }
+}
+
+#[test]
+fn cs36_reload_gate_coalesces_concurrent_reloads() {
+    let gate = ReloadGate::new();
+    let t1 = gate.begin().expect("first reload runs");
+    assert!(
+        gate.begin().is_none(),
+        "a second request while one is in flight does not start a load"
+    );
+    assert!(
+        gate.begin().is_none(),
+        "any number of requests coalesce into one rerun"
+    );
+    assert!(t1.finish(), "exactly one rerun was requested meanwhile");
+    let t2 = gate.begin().expect("idle again: a new reload may start");
+    assert!(!t2.finish(), "nothing was requested meanwhile: no rerun");
+    assert!(gate.begin().is_some(), "and the gate is free again");
 }
 
 // ---------------------------------------------------------------------------
@@ -470,6 +1857,16 @@ fn cs36_base_paths_split_dedup_and_fall_back_to_default() {
         "an effectively empty KUBECONFIG falls back to the default path"
     );
     assert_eq!(base_paths(None, None, ':'), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn cs36_default_kubeconfig_is_not_read_when_the_env_names_other_files() {
+    let p = |v: &[&str]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
+    assert_eq!(
+        base_paths(Some(OsStr::new("/u/a")), Some(Path::new("/h/.kube/config")), ':'),
+        p(&["/u/a"]),
+        "~/.kube/config is only the fallback for an empty KUBECONFIG"
+    );
 }
 
 fn list(env: Option<&str>, default: Option<&str>, extra: &[&str], sep: char) -> Option<String> {
@@ -511,14 +1908,66 @@ fn cs36_terminal_list_is_base_then_extra_files_deduped() {
 fn cs36_terminal_list_fails_closed_on_a_separator_inside_a_path() {
     let extra = [PathBuf::from("/x/we:ird.yaml")];
     assert!(terminal_kubeconfig_list(None, Some(Path::new("/h/.kube/config")), &extra, ':').is_err());
+    assert!(
+        terminal_kubeconfig_value(None, Some(Path::new("/h/.kube/config")), &extra, ':', 1024).is_err(),
+        "the capped variant fails closed too"
+    );
+}
+
+/// L3: cap the extra part; drop whole files, never cut a path; base never dropped.
+#[test]
+fn cs36_terminal_value_is_capped_and_drops_extra_files_whole() {
+    let extra = [
+        PathBuf::from("/x/1.yaml"),
+        PathBuf::from("/x/2.yaml"),
+        PathBuf::from("/x/3.yaml"),
+    ];
+    let r = terminal_kubeconfig_value(Some(OsStr::new("/u/a")), None, &extra, ':', 20).expect("ok");
+    assert_eq!(
+        r.value.map(|v| v.into_string().expect("utf8")).as_deref(),
+        Some("/u/a:/x/1.yaml"),
+        "14 chars fit; adding :/x/2.yaml would make 24 > 20 and everything after is dropped whole"
+    );
+    assert_eq!(r.dropped_extra, 2);
+
+    let long_base = "/u/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let r = terminal_kubeconfig_value(Some(OsStr::new(long_base)), None, &extra[..1], ':', 10).expect("ok");
+    assert_eq!(
+        r.value.map(|v| v.into_string().expect("utf8")).as_deref(),
+        Some(long_base),
+        "the user's own base list is never dropped, even over the cap"
+    );
+    assert_eq!(r.dropped_extra, 1);
+
+    let many: Vec<PathBuf> = (0..2000)
+        .map(|i| PathBuf::from(format!("/x/dir/file-{i:05}.yaml")))
+        .collect();
+    let v = terminal_kubeconfig_list(None, Some(Path::new("/h/.kube/config")), &many, ':')
+        .expect("ok")
+        .expect("some")
+        .into_string()
+        .expect("utf8");
+    assert!(
+        v.len() <= TERMINAL_KUBECONFIG_MAX_BYTES,
+        "default cap applies: {}",
+        v.len()
+    );
+    for part in v.split(':') {
+        assert!(
+            part == "/h/.kube/config" || part.ends_with(".yaml"),
+            "no path is truncated mid-way: {part}"
+        );
+    }
 }
 
 #[test]
 fn cs36_readable_extra_files_are_the_ok_files_of_extra_sources_in_order() {
     let s = Scratch::new("readable");
-    let a = s.write("a.yaml", &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None));
-    let dir = s.path().join("kc");
-    fs::create_dir_all(&dir).expect("test-only: mkdir");
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    );
+    let dir = s.dir("kc");
     fs::write(
         dir.join("1.yaml"),
         yaml("k1", "c1", "https://1.example.com:6443", "u1", None),
@@ -537,22 +1986,36 @@ fn cs36_readable_extra_files_are_the_ok_files_of_extra_sources_in_order() {
         vec![dir.join("1.yaml"), dir.join("3.yaml")],
         "base files are not repeated (the terminal gets them from KUBECONFIG); invalid/missing are dropped"
     );
+    assert_eq!(m.terminal_extra_files(), m.readable_extra_files());
 }
 
 // ---------------------------------------------------------------------------
-// Connect + terminal must see the same merged kubeconfig as the picker
-// (design §3.4): the merged `Kubeconfig` stays private to the module and is
-// reachable only through `MergedKubeconfig::kubeconfig()`.
+// Connect + terminal must use the same per-file-resolved config as the picker
+// (design §3.4 / §3.7): `connectable` is the only way out of the module.
 // ---------------------------------------------------------------------------
 
 #[test]
 fn cs36_overlay_for_an_extra_source_context_copies_cluster_and_user_from_that_file() {
     use k8x_kube::kubeconfig::overlay::build_overlay;
     let s = Scratch::new("overlay");
-    let a = s.write("a.yaml", &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None));
-    let b = s.write("b.yaml", &yaml("b-ctx", "cb", "https://b.example.com:6443", "ub", None));
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    );
+    let b = s.write(
+        "b.yaml",
+        &yaml("b-ctx", "cb", "https://b.example.com:6443", "ub", None),
+    );
     let m = load_merged(&[a], &[file_src(&b)]);
-    let overlay = build_overlay(m.kubeconfig(), "b-ctx", None).expect("a picker context is pinnable");
+    let kc = m
+        .connectable(Some("b-ctx"))
+        .expect("a picker context is connectable");
+    assert_eq!(
+        server_of(&kc, "cb").as_deref(),
+        Some("https://b.example.com:6443"),
+        "the connect config carries the defining file's cluster"
+    );
+    let overlay = build_overlay(&kc, "b-ctx", None).expect("a picker context is pinnable");
     assert_eq!(overlay.context().context.cluster, "cb");
     assert_eq!(overlay.context().context.user.as_deref(), Some("ub"));
     let text = String::from_utf8(overlay.to_json_bytes().expect("bytes")).expect("utf8");
@@ -562,45 +2025,23 @@ fn cs36_overlay_for_an_extra_source_context_copies_cluster_and_user_from_that_fi
     );
 }
 
-/// `Kubeconfig::read_from` resolves relative file references against the
-/// file's own directory; the capped reader of this module MUST keep doing so
-/// (design §3.3), or an imported file's CA / key / token-file silently breaks.
-#[test]
-fn cs36_relative_file_references_resolve_against_the_files_directory() {
-    let s = Scratch::new("relative");
-    let dir = s.path().join("kc");
-    fs::create_dir_all(&dir).expect("test-only: mkdir");
-    let text = "apiVersion: v1\nkind: Config\nclusters:\n  - name: cr\n    cluster:\n      server: https://r.example.com:6443\n      certificate-authority: ca.crt\ncontexts:\n  - name: rel\n    context: { cluster: cr, user: ur }\nusers:\n  - name: ur\n    user:\n      token-file: tok.txt\n";
-    let f = dir.join("rel.yaml");
-    fs::write(&f, text).expect("test-only: write");
-    let m = load_merged(&[], &[file_src(&f)]);
-    let kc = m.kubeconfig();
-    let ca = kc.clusters[0]
-        .cluster
-        .as_ref()
-        .and_then(|c| c.certificate_authority.clone())
-        .expect("certificate-authority kept");
-    assert!(Path::new(&ca).is_absolute() && Path::new(&ca).ends_with("ca.crt"), "{ca}");
-    let tok = kc.auth_infos[0]
-        .auth_info
-        .as_ref()
-        .and_then(|a| a.token_file.clone())
-        .expect("token-file kept");
-    assert!(Path::new(&tok).is_absolute() && Path::new(&tok).ends_with("tok.txt"), "{tok}");
-    assert!(!format!("{m:?}").contains("tok.txt"), "no file reference in Debug either");
-}
-
 /// `Kubeconfig::merge` errors on a `kind` / `apiVersion` mismatch; one such
 /// file must be reported `Invalid`, never fail the whole load.
 #[test]
 fn cs36_a_kind_mismatch_marks_only_that_file_invalid() {
     let s = Scratch::new("kind-mismatch-file");
-    let a = s.write("a.yaml", &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None));
+    let a = s.write(
+        "a.yaml",
+        &yaml("a-ctx", "ca", "https://a.example.com:6443", "ua", None),
+    );
     let odd = s.write(
         "odd.yaml",
         "apiVersion: v1\nkind: NotAConfig\ncontexts:\n  - name: odd-ctx\n    context: { cluster: x, user: y }\n",
     );
-    let c = s.write("c.yaml", &yaml("c-ctx", "cc", "https://c.example.com:6443", "uc", None));
+    let c = s.write(
+        "c.yaml",
+        &yaml("c-ctx", "cc", "https://c.example.com:6443", "uc", None),
+    );
     let m = load_merged(&[a], &[file_src(&odd), file_src(&c)]);
     assert_eq!(names(&m), ["a-ctx", "c-ctx"]);
     let rep = m.sources.iter().find(|r| r.path == shown(&odd)).expect("report");
