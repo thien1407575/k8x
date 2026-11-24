@@ -93,6 +93,7 @@ Allowed files:
 - bulk bar component from CS-35 35-8 (only if merged first; OQ-A9)
 - `ui/src/App.tsx` — **prop threading only** (ruling R-37-3b-1, 2026-11-24): pass `safeCluster={windowSafe}` (+ `safeContext` / `onOpenClusters` for the Settings link) to the write components above, exactly like 37-3a does for `TabStrip`. No new state, no logic change in App.tsx; the window context stays the single source (no global/store lookup in components).
 - New test files for the new props are allowed; existing tests stay read-only.
+- `ui/src/components/workload/RolloutPanel.tsx` (RolloutButton / rollout undo) and `ui/src/components/workload/NodeActions.tsx` (cordon/uncordon/drain) — **ruling R-37-3b-2, 2026-11-24**: same safe gate (aria-disabled + one `SAFE_REASON` + Settings link, click only announces), plus App.tsx prop threading to them under R-37-3b-1 rules. CS-35 bulk bar stays out (OQ-A9, follow-up after merge).
 
 Tasks:
 - [x] 3b.1 Safe gate on ResourceActions, inspector Shell, ManifestEditor, ApplyDocuments, helm Uninstall/Rollback, NewTerminalButton, PodExecPicker, TerminalView notice, ipcErrorCopy; App.tsx prop threading (EVD-3).
