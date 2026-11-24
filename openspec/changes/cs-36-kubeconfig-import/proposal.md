@@ -40,6 +40,16 @@ Today k8x reads contexts only from `KUBECONFIG` (merged) or the default path (`c
 
 No new dependencies (file watch: check whether `notify` is already in `Cargo.lock`; if not, re-read on focus instead).
 
+## Security rulings after G1 (2026-11-24, spec owner = Opus; details in `design.md`)
+
+- Imported files are untrusted input: programs they run (exec / auth-provider) and risky cluster flags (`insecure-skip-tls-verify`, `proxy-url`) need an explicit per-file **Trust** (canonical path + content hash, invalidated by any change); folder membership never implies trust.
+- A context's cluster and user resolve inside its own file only; cross-file references are refused (OQ-3 = refuse). `current-context` comes from base files only.
+- Paste (Q1 = a) is refined (OQ-5): the file is created in an app-owned folder `<local app data>/k8x/kubeconfigs/` (not a user-typed path); the user chooses only a file name.
+
+## Open questions (maintainer)
+
+- **#29 amendment for the paste file (blocks slice 36-4).** DECISIONS #29 forbids a k8x-created file that holds credentials. Paste import creates exactly one such file per paste. **Recommendation: approve** an amendment limited to: user-initiated import only; one new file per paste in the app-owned folder `<local app data>/k8x/kubeconfigs/`; owner-only (0600 on unix, per-user LocalAppData ACL on Windows, same model as #35 overlays); created with `create_new`, never overwritten, never edited afterwards, never deleted by k8x (removing the source keeps the file); the text and the path are never logged; the UI states where the file is. Slices 36-1..36-3 do not depend on it; only 36-4 (Zone A) does. If the maintainer declines, paste is dropped from v1 (the disabled button stays) with no other change.
+
 ## Decided (2026-11-24, maintainer: "làm theo đề xuất")
 
 - **Q1 = (a):** v1 imports by file/folder reference only; paste opens a Save dialog where the user picks the new file
