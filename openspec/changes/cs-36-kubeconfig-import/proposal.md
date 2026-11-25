@@ -57,3 +57,8 @@ No new dependencies (file watch: check whether `notify` is already in `Cargo.loc
 - **Q2 = (a):** kubectl semantics (first source wins) + a warning that lists shadowed contexts.
 - **Q3 = (a):** folder sync is non-recursive, files only, cap 100 files and 1 MiB per file.
 - **Q4 = (a):** on add: parse + list contexts, no network; optional per-context "Test connection" button.
+
+## Decided (2026-11-25, maintainer)
+
+- **#29 amendment for the paste file: APPROVED** ("cho phép dán file credential") with the scope in "Open questions" above. Recorded as DECISIONS #56 on ai/cc/p1-integration (26feb69). Slice 36-4 is unblocked once G1 fix round 2 passes.
+- Action buttons follow DECISIONS #57 (icon-first, `aria-label` + tooltip); the Settings > Kubeconfig sources row actions (Trust, Revoke, Remove) use icon buttons, dialog buttons keep text.
