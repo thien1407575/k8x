@@ -27,6 +27,7 @@
  * keeps the CS-12 behaviour byte-identical.
  */
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { Icon } from "../icons/Icon";
 import { SAFE_ANNOUNCE, SAFE_REASON } from "../../lib/safeCluster/writeGate";
 import type { MutationAccess, MutationKind, ResourceRef } from "../../lib/mutation/mutation";
 import {
@@ -53,21 +54,7 @@ export function SafeReason({ id, onOpenClusters }: { id?: string; onOpenClusters
   const head = at < 0 ? SAFE_REASON : SAFE_REASON.slice(0, at);
   return (
     <span id={id} data-testid="safe-reason" className="inline-flex flex-wrap items-center gap-1 text-xs text-muted">
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 16 16"
-        width="12"
-        height="12"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="shrink-0 text-info"
-      >
-        <rect x="3" y="7" width="10" height="7" rx="1.5" />
-        <path d="M5.5 7V5a2.5 2.5 0 015 0v2" />
-      </svg>
+      <Icon name="lock" className="shrink-0 text-info" />
       <span>
         {head}
         {at >= 0 &&

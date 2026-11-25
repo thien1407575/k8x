@@ -30,9 +30,9 @@ Allowed files:
 - `ui/src/components/statusbar/SafeClusterItem.tsx` (only: ad-hoc lock svg -> `<Icon name="lock" />`)
 
 Tasks:
-- [ ] 1.1 Add the 25 drawings to `Icon.tsx`; `ICON_NAMES` = existing 13 + 25 in the order of design section 2; each drawing distinct and under the contract.
-- [ ] 1.2 Implement `IconButton` per design section 3 (class constants, `safe`, `text`, passthrough, `forwardRef`, spread-before-computed attributes). `ICON_BUTTON_SAFE` must equal `SAFE_DISABLED_CLASS` (value copied, no import cycle).
-- [ ] 1.3 Replace the two ad-hoc lock svgs by `<Icon name="lock" />`; keep sizes/classes (`className="shrink-0 text-info"`).
+- [x] 1.1 Add the 25 drawings to `Icon.tsx`; `ICON_NAMES` = existing 13 + 25 in the order of design section 2; each drawing distinct and under the contract.
+- [x] 1.2 Implement `IconButton` per design section 3 (class constants, `safe`, `text`, passthrough, `forwardRef`, spread-before-computed attributes). `ICON_BUTTON_SAFE` must equal `SAFE_DISABLED_CLASS` (value copied, no import cycle).
+- [x] 1.3 Replace the two ad-hoc lock svgs by `<Icon name="lock" />`; keep sizes/classes (`className="shrink-0 text-info"`).
 
 Checks: `just ui-check` (vitest `src/components/icons`), `just guard`.
 

@@ -1,11 +1,12 @@
 /**
- * cs-38 [red stub] — shared icon action button (DECISIONS #57; design.md
- * section 3 of openspec/changes/cs-38-icon-actions). The signature and the
- * class-token constants are frozen; the component body is the slice 38-1
- * implementer's job (it renders nothing here, so the acceptance tests fail).
+ * Shared icon action button (DECISIONS #57; design.md section 3 of
+ * openspec/changes/cs-38-icon-actions). Icon-only by default (accessible name
+ * = `label`), or icon + text for confirmation launchers. The `safe` prop keeps
+ * the safe-cluster gate byte for byte (#55): aria-disabled, focusable, click
+ * nudges. The signature and the class-token constants are frozen.
  */
 import { forwardRef, type ButtonHTMLAttributes, type ReactElement } from "react";
-import type { IconName } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 
 export interface IconButtonProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type" | "children" | "aria-label" | "className"> {
@@ -32,10 +33,32 @@ export const ICON_BUTTON_SAFE = "cursor-not-allowed border-dashed opacity-60";
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
   props,
   ref,
-): ReactElement | null {
-  void props;
-  void ref;
-  return null; // slice 38-1
+): ReactElement {
+  const { icon, label, shortcut, text, safe, className, title, onClick, ...rest } = props;
+  const classes = [
+    ICON_BUTTON_BASE,
+    text !== undefined ? ICON_BUTTON_WITH_TEXT : ICON_BUTTON_ICON_ONLY,
+    safe !== undefined ? ICON_BUTTON_SAFE : "",
+    className ?? "",
+  ]
+    .filter((c) => c !== "")
+    .join(" ");
+  const safeAttrs = safe === undefined ? {} : { "aria-disabled": true, "aria-describedby": safe.reasonId };
+  return (
+    <button
+      {...rest}
+      {...safeAttrs}
+      ref={ref}
+      type="button"
+      aria-label={label}
+      title={title ?? (shortcut !== undefined ? `${label} (${shortcut})` : label)}
+      className={classes}
+      onClick={safe !== undefined ? () => safe.nudge() : onClick}
+    >
+      <Icon name={icon} />
+      {text !== undefined ? <span>{text}</span> : null}
+    </button>
+  );
 });
 
 export default IconButton;

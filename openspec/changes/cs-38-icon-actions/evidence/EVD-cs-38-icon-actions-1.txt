@@ -1,0 +1,22 @@
+EVD-cs-38-icon-actions-1 — slice 38-1 (Icons + IconButton)
+Command: just ui-check   (lane UI; tsc + eslint + vitest)
+Date: 2026-11-25
+
+tsc --noEmit ........ OK (after Icon import used in ResourceActions.tsx / SafeClusterItem.tsx)
+eslint .............. OK
+vitest: Test Files 2 failed | 381 passed (383); Tests 10 failed | 3762 passed (3772)
+
+Green (slice 38-1 DoD):
+  src/components/icons/IconButton.test.tsx   all pass
+  src/components/icons/Icon.cs38.test.tsx    all pass (25 new icons: contract + distinct drawing + names)
+  src/components/icons/Icon.test.tsx         per-icon contract/own-drawing tests pass for all 38 names
+  SafeReason / SafeClusterItem / ResourceActions.safe tests pass (unmodified)
+
+Failing, all outside slice 38-1 scope (tests read-only, not edited):
+  Icon.test.tsx > Icon > has the frozen name set                      (Integrity-ack I-1, allowed)
+  iconActions.test.tsx  slice 38-2: NewTerminalButton, MainSplit Unsplit        (not yet converted)
+  iconActions.test.tsx  slice 38-3: FilterBar copy-kubectl, PodsTable Logs, ResourceActions
+                        Delete/Scale/Restart + safe launchers                   (not yet converted)
+  iconActions.test.tsx  slice 38-4: Inspector Copy name, PortForwardList (x2)   (not yet converted)
+
+Manual GUI screenshots (dark / k8x-light, 200% zoom): deferred until first demo (DECISIONS #32).
