@@ -69,6 +69,7 @@ import {
   type ServiceForwardController,
 } from "../../../lib/portForward/service";
 import Icon from "../../icons/Icon";
+import IconButton from "../../icons/IconButton";
 import type { ConfigDataLoaders } from "../../../lib/configData/types";
 import type { SectionState } from "../../../lib/inspect/sectionState";
 import InspectorSection from "../frame/InspectorSection";
@@ -271,7 +272,6 @@ function attrText(raw: string): string {
   return s.length > 128 ? s.slice(0, 128) : s;
 }
 
-const ROW_BUTTON = "rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg disabled:opacity-50";
 
 /**
  * CS-25-2 (Zone C) — the Service section WITH forward wiring (ui-ux.md of
@@ -462,28 +462,24 @@ function ServiceForwardSection({
           <span data-testid="service-port-address" className="mono rounded border border-border bg-panel px-1.5 py-0.5 text-fg">
             {localhostAddress(forward.localPort)}
           </span>
-          <button type="button" onClick={() => copyAddress(p.port, forward.localPort)} className={ROW_BUTTON}>
-            {copiedPort === p.port ? "Copied" : "Copy"}
-          </button>
-          <button type="button" onClick={() => controller.stop(forward.forwardId)} className={ROW_BUTTON}>
-            Stop
-          </button>
+          <IconButton
+            icon={copiedPort === p.port ? "check" : "copy"}
+            label={copiedPort === p.port ? "Copied" : "Copy"}
+            onClick={() => copyAddress(p.port, forward.localPort)}
+          />
+          <IconButton icon="stop" label="Stop" onClick={() => controller.stop(forward.forwardId)} />
         </>
       )}
       {ended !== undefined && (
         <>
           <span className="text-warn">{serviceEndedLabel(ended.reason)}</span>
-          <button
-            type="button"
+          <IconButton
+            icon="restart"
+            label="Restart"
             disabled={ended.reason.kind === "clusterDisconnected" && !controller.connected}
             onClick={() => restart(ended)}
-            className={ROW_BUTTON}
-          >
-            Restart
-          </button>
-          <button type="button" onClick={() => controller.dismiss(ended.forwardId)} className={ROW_BUTTON}>
-            Dismiss
-          </button>
+          />
+          <IconButton icon="close" label="Dismiss" onClick={() => controller.dismiss(ended.forwardId)} />
         </>
       )}
     </>
@@ -522,16 +518,15 @@ function ServiceForwardSection({
     return (
       <div data-testid="object-body-section-service" className="text-xs">
         <div className="flex items-center justify-end gap-2 pb-1">
-          <button
-            type="button"
+          <IconButton
+            icon="port-forward"
+            label="Port-forward"
+            text="Port-forward"
             data-testid="service-forward-header"
             aria-disabled={headerDisabled ? "true" : undefined}
             aria-describedby={headerDisabled && notice !== null ? "service-forward-notice" : undefined}
             onClick={headerDisabled ? undefined : (e) => openPopover(null, e.currentTarget)}
-            className={ROW_BUTTON}
-          >
-            Port-forward
-          </button>
+          />
         </div>
         <SectionRows rows={preRows} />
         {model.ports.length === 0 ? (
@@ -564,16 +559,14 @@ function ServiceForwardSection({
                     {p.targetPort !== null ? sanitizeStripped(String(p.targetPort)) : "—"}
                   </span>
                   <div role="cell" className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      aria-label={`Forward port ${p.port}/${attrText(p.protocol)} of Service ${attrText(serviceName)}`}
+                    <IconButton
+                      icon="port-forward"
+                      label={`Forward port ${p.port}/${attrText(p.protocol)} of Service ${attrText(serviceName)}`}
+                      text="Port-forward"
                       aria-disabled={rowDisabled ? "true" : undefined}
                       aria-describedby={rowDisabled && reason !== null ? reasonId : undefined}
                       onClick={rowDisabled ? undefined : (e) => openPopover(p.port, e.currentTarget)}
-                      className={ROW_BUTTON}
-                    >
-                      Port-forward
-                    </button>
+                    />
                     {rowTail(p, forward, ended, rowDisabled, reason, reasonId)}
                   </div>
                 </div>
@@ -597,16 +590,15 @@ function ServiceForwardSection({
     <div data-testid="object-body-section-service" className="border-b border-border px-3 py-2 text-xs">
       <div className="flex items-center justify-between gap-2 pb-1">
         <h3 className="text-xs font-medium uppercase tracking-wide text-faint">{section.title}</h3>
-        <button
-          type="button"
+        <IconButton
+          icon="port-forward"
+          label="Port-forward"
+          text="Port-forward"
           data-testid="service-forward-header"
           aria-disabled={headerDisabled ? "true" : undefined}
           aria-describedby={headerDisabled && notice !== null ? "service-forward-notice" : undefined}
           onClick={headerDisabled ? undefined : (e) => openPopover(null, e.currentTarget)}
-          className={ROW_BUTTON}
-        >
-          Port-forward
-        </button>
+        />
       </div>
       <SectionRows rows={preRows} />
       <div className="flex gap-2 py-0.5">

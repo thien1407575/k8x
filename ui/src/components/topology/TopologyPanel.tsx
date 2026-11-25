@@ -9,6 +9,7 @@ import { flushSync } from "react-dom";
 import type { TopologyRoot } from "../../lib/api";
 import type { TopoNode } from "../../lib/bindings";
 import { defaultTopologyApi, useTopology, type TopologyApi } from "../../lib/topology/useTopology";
+import IconButton from "../icons/IconButton";
 import TopologyGraph from "./TopologyGraph";
 import TopologyLegend from "./TopologyLegend";
 
@@ -76,14 +77,7 @@ export default function TopologyPanel({
       <div data-testid="topology-banner" className="flex items-center justify-between gap-2 border-b border-border bg-bg2 px-2 py-1 text-sm text-muted">
         <span className="min-w-0 truncate">{`Topology — ${context} · ${namespace}`}</span>
         {effective !== null && (
-          <button
-            type="button"
-            data-testid="topo-refresh"
-            onClick={refresh}
-            className="shrink-0 rounded border border-border px-2 py-0.5 text-xs text-muted hover:text-accent"
-          >
-            Refresh
-          </button>
+          <IconButton icon="refresh" label="Refresh" data-testid="topo-refresh" onClick={refresh} />
         )}
       </div>
       {root === undefined && (
