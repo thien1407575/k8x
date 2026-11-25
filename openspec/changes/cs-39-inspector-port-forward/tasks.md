@@ -38,10 +38,10 @@ Tasks:
 - [x] 2.1 (old contract, `fee38b5`) Per-port button/states in `InspectorView`.
 - [x] 2.2 (old contract, `fee38b5`) App wiring: trigger lookup by exact `data-testid` comparison; `onOpenPortForwards` → `setForwardsOpen(true)`.
 - [x] 2.3 (old contract, `fee38b5`) Implementer-owned App wiring test.
-- [ ] 2.4 Rework `InspectorView`: two controls per TCP main-container port — chip (`inspector-port-<c>-<p>-<proto>`, quick forward, `enabled|starting|active|disabled`, `aria-busy`, inline `inspector-port-error-…` alert via the dialog's `startErrorText`) and icon button (`inspector-port-dialog-<c>-<p>-<proto>`, `onPortForward`, enabled also when active). Render rule: neither `onPortForward` nor `onPortQuickForward` ⇒ Ports line byte-identical to today. Chip loses the in-chip icon.
-- [ ] 2.5 Rework App wiring: `onPortQuickForward` (pinned cluster, `startForward(flow, port, 0)`, no dialog); `onPortForward` trigger/`focusBack` = the icon button (exact `data-testid` equality, no selector interpolation).
-- [ ] 2.6 Export / move `startErrorText` (design §1.3 "Helper reuse") — single source.
-- [ ] 2.7 Update the implementer-owned App test (above).
+- [x] 2.4 Rework `InspectorView`: two controls per TCP main-container port — chip (`inspector-port-<c>-<p>-<proto>`, quick forward, `enabled|starting|active|disabled`, `aria-busy`, inline `inspector-port-error-…` alert via the dialog's `startErrorText`) and icon button (`inspector-port-dialog-<c>-<p>-<proto>`, `onPortForward`, enabled also when active). Render rule: neither `onPortForward` nor `onPortQuickForward` ⇒ Ports line byte-identical to today. Chip loses the in-chip icon.
+- [x] 2.5 Rework App wiring: `onPortQuickForward` (pinned cluster, `startForward(flow, port, 0)`, no dialog); `onPortForward` trigger/`focusBack` = the icon button (exact `data-testid` equality, no selector interpolation).
+- [x] 2.6 Export / move `startErrorText` (design §1.3 "Helper reuse") — single source.
+- [x] 2.7 Update the implementer-owned App test (above).
 
 Checks: `just ui-check`, `just guard`.
 

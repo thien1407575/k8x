@@ -69,7 +69,7 @@ const FIELD = "w-24 rounded border border-border bg-bg2 px-2 py-0.5 text-fg";
  * `Error` ⇒ its message; anything else ⇒ a static fallback. Rendered as a
  * React text node — never HTML, never rewritten.
  */
-function startErrorText(err: unknown): string {
+export function startErrorText(err: unknown): string {
   if (err instanceof Error && err.message !== "") return err.message;
   if (typeof err === "object" && err !== null) {
     const e = err as { kind?: unknown; message?: unknown; reason?: unknown; hint?: unknown };
