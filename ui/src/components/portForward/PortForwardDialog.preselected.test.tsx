@@ -53,7 +53,7 @@ describe("PortForwardDialog — preselected (CS-39)", () => {
   });
 
   it("Start sends the preselected remote port and localPort 0 (local-port default unchanged)", () => {
-    const onStart = vi.fn(async (_a: StartArgs) => undefined);
+    const onStart = vi.fn<(args: StartArgs) => Promise<void>>(async () => undefined);
     render(<PortForwardDialog {...propsOf({ preselected: { container: "app", port: 9090 }, onStart })} />);
     const local = screen.getByLabelText("Local port") as HTMLInputElement;
     expect(local.value).toBe("");
@@ -90,7 +90,7 @@ describe("PortForwardDialog — preselected (CS-39)", () => {
   });
 
   it("a port that is not declared selects `other` with the port prefilled", () => {
-    const onStart = vi.fn(async (_a: StartArgs) => undefined);
+    const onStart = vi.fn<(args: StartArgs) => Promise<void>>(async () => undefined);
     render(<PortForwardDialog {...propsOf({ preselected: { container: "app", port: 7000 }, onStart })} />);
     expect((screen.getByLabelText("Remote port") as HTMLInputElement).value).toBe("7000");
     expect(radio(8080).checked).toBe(false);
