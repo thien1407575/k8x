@@ -25,7 +25,7 @@ Allowed files:
 Tasks:
 - [ ] 1.1 Add `MAX_POD_PORTS`, `MAX_POD_CONTAINERS`, `PortProtocol`, `PodPortRow`, `PodContainerState`, `PodContainerRow` and the three `PodRow` fields; implement mapping rules 1-3.
 - [ ] 1.2 Optional-on-wire (design §2 "Wire"): empty vectors absent, TS fields optional. If `just gen-types` cannot emit them optional → stop, OQ-2.
-- [ ] 1.3 Update the two `PodRow` literals (I-6). Grep `PodRow {` across `crates/` to be sure there are no others.
+- [ ] 1.3 Update the two `PodRow` literals (I-6) — the ONE sanctioned edit of existing tests (add fields only, no assertion change); label the PR `integrity-ack`, expect `just guard` to flag it. Grep `PodRow {` across `crates/` to be sure there are no others.
 
 Checks: `cargo nextest run -p k8x-kube pod_row_ports` (red → green), `cargo nextest run -p k8x-kube -p k8x-core` (existing green), `just gen-types` then `git diff ui/src/lib/bindings.ts` shows only the new types, `just check`, `just guard`.
 
