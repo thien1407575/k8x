@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CS-38 icon-first actions mockup</title>
+<style>
+:root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;--onaccent:#08101f;--mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;--t2:10.3px;--tx:11.6px;--ts:13px}
+[data-theme="k8x-light"]{--bg:#fff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;--fg:#1f2328;--muted:#4f5862;--faint:#5a636d;--accent:#0a58c2;--ok:#17702f;--warn:#7d5200;--err:#b4232b;--info:#0a5bb8;--onaccent:#fff}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font:var(--ts)/1.4 system-ui,"Segoe UI",sans-serif;zoom:var(--zoom,1)}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent)}
+.bar{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:8px 14px;background:var(--bg2);border-bottom:1px solid var(--border);font-size:var(--tx);color:var(--muted)}
+.bar b{color:var(--fg)}
+.seg{display:inline-flex}
+.seg button{background:var(--panel);border:1px solid var(--border2);margin-left:-1px;padding:3px 10px;cursor:pointer;font-size:var(--tx)}
+.seg button:first-child{border-radius:5px 0 0 5px;margin-left:0}.seg button:last-child{border-radius:0 5px 5px 0}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+main{padding:14px;display:grid;gap:14px;max-width:980px}
+section.card{background:var(--panel);border:1px solid var(--border);border-radius:8px}
+section.card>h2{margin:0;padding:8px 12px;font-size:var(--ts);border-bottom:1px solid var(--border);display:flex;justify-content:space-between}
+section.card>h2 small{color:var(--muted);font-weight:400;font-size:var(--tx)}
+.body{padding:12px;display:grid;gap:10px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.muted{color:var(--muted)}.mono{font-family:var(--mono);font-size:var(--tx)}
+.tbtn{background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:var(--tx);color:var(--muted);cursor:pointer}
+.tbtn:hover{color:var(--accent)}
+.ib{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;height:24px;min-width:24px;border-radius:4px;border:1px solid var(--border);background:var(--panel);color:var(--muted);cursor:pointer;padding:0;font-size:14px}
+.ib.t{padding:0 8px;font-size:var(--tx)}
+.ib:hover{color:var(--fg);border-color:var(--border2)}
+.ib[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+.ib[aria-disabled=true]{border-style:dashed;opacity:.6;cursor:not-allowed}
+.ib svg{width:1em;height:1em;flex:none}
+.pill{background:var(--panel2);border:1px solid var(--border2);border-radius:999px;padding:1px 10px;font-size:var(--tx);color:var(--info);cursor:pointer}
+table{width:100%;border-collapse:collapse;font-size:var(--tx)}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--border)}
+th{color:var(--muted);font-weight:500}
+.hdr{display:flex;align-items:center;gap:8px;padding:6px 8px;background:var(--bg2);border:1px solid var(--border);border-radius:6px}
+.hdr .sp{flex:1}
+.logs{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px;font-family:var(--mono);font-size:var(--tx);color:var(--muted)}
+.note{font-size:var(--tx);color:var(--muted)}
+.tip{position:fixed;z-index:9;pointer-events:none;background:var(--panel2);color:var(--fg);border:1px solid var(--border2);border-radius:4px;padding:2px 7px;font-size:var(--tx);display:none}
+.tag{font-size:var(--t2);text-transform:uppercase;letter-spacing:.06em;color:var(--faint)}
+body[data-view=before] .after{display:none}
+body[data-view=after] .before{display:none}
+</style>
+</head>
+<body data-view="both" data-theme="k8x-dark">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<symbol id="copy" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></g></symbol>
+<symbol id="shell" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 7 8l-4 3.5"/><path d="M8.5 12h4.5"/></g></symbol>
+<symbol id="logs" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 3.5h11M2.5 6.5h8M2.5 9.5h11M2.5 12.5h6"/></g></symbol>
+<symbol id="refresh" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-2-4.24"/><path d="M11.5 .9l.2 3-3 .2"/></g></symbol>
+<symbol id="restart" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8a5.5 5.5 0 1 0 2-4.24"/><path d="M4.5.9l-.2 3 3 .2"/></g><circle cx="8" cy="8" r="1.25" fill="currentColor"/></symbol>
+<symbol id="scale" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></g></symbol>
+<symbol id="delete" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9h6.8L12 4M6.75 6.5v4M9.25 6.5v4"/></g></symbol>
+<symbol id="edit" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 3.5 12.5 5.5M2.5 13.5l.7-3L10.5 3.2 12.8 5.5 5.5 12.8z"/></g></symbol>
+<symbol id="follow" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7.5 8 11l3.5-3.5M3 13.5h10"/></g></symbol>
+<symbol id="wrap" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M2.5 8.5h8.5a2 2 0 0 1 0 4H8M9.5 10.5 7.5 12.5l2 2"/></g></symbol>
+<symbol id="clock" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></g></symbol>
+<symbol id="history" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.8h2.8M8 5v3l2 1.2"/></g></symbol>
+<symbol id="regex" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M10 3v6M7.4 4.5l5.2 3M12.6 4.5 7.4 7.5"/></g><circle cx="4" cy="12" r="1.25" fill="currentColor"/></symbol>
+<symbol id="arrow-up" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="arrow-down" viewBox="0 0 16 16"><path d="M8 3v10M3.5 8.5 8 13l4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="more" viewBox="0 0 16 16"><g fill="currentColor"><circle cx="3" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="13" cy="8" r="1.25"/></g></symbol>
+<symbol id="close" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+<symbol id="wide" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v10M5.5 5.5 3 8l2.5 2.5M10.5 5.5 13 8l-2.5 2.5"/></g></symbol>
+</defs>
+</svg>
+
+<div class="bar" role="toolbar" aria-label="Mockup controls">
+  <b>CS-38 icon-first actions</b>
+  <span>View
+    <span class="seg" id="view"><button type="button" aria-pressed="false" data-v="before">Before</button><button type="button" aria-pressed="true" data-v="both">Both</button><button type="button" aria-pressed="false" data-v="after">After</button></span></span>
+  <span>Theme
+    <span class="seg" id="theme"><button type="button" aria-pressed="true" data-t="k8x-dark">Dark</button><button type="button" aria-pressed="false" data-t="k8x-light">Light</button></span></span>
+  <span>Zoom
+    <span class="seg" id="zoom"><button type="button" aria-pressed="true" data-z="1">100%</button><button type="button" aria-pressed="false" data-z="2">200%</button></span></span>
+  <span class="note">Hover an icon for its tooltip. Last click: <b id="last">none</b></span>
+</div>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<main>
+<section class="card" aria-labelledby="h1">
+  <h2 id="h1">1. Inspector header <small>Pod web-0 · cluster example.com</small></h2>
+  <div class="body">
+    <div class="before">
+      <div class="tag">Before (text buttons)</div>
+      <div class="hdr"><b>Pod</b> <span class="mono">web-0</span><span class="sp"></span>
+        <button class="tbtn" data-act="Shell" type="button">Shell</button>
+        <button class="tbtn" data-act="Copy name" type="button">Copy name</button>
+        <button class="tbtn" data-act="Refresh" type="button">Refresh</button>
+        <button class="tbtn" data-act="More actions" type="button" aria-label="More actions">⋯</button>
+        <button class="tbtn" data-act="Close" type="button" aria-label="Close">×</button></div>
+    </div>
+    <div class="after">
+      <div class="tag">After (icon-only; accessible names unchanged)</div>
+      <div class="hdr"><b>Pod</b> <span class="mono">web-0</span><span class="sp"></span>
+        <button class="ib" data-act="Open shell in pod web-0" aria-label="Open shell in pod web-0" title="Open shell in pod web-0" type="button"><svg aria-hidden="true"><use href="#shell"/></svg></button>
+        <button class="ib" data-act="Copy name" aria-label="Copy name" title="Copy name" type="button"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+        <button class="ib" data-act="Refresh" aria-label="Refresh" title="Refresh" type="button"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+        <button class="ib" data-act="More actions" aria-label="More actions" title="More actions" type="button"><svg aria-hidden="true"><use href="#more"/></svg></button>
+        <button class="ib" data-act="Close" aria-label="Close" title="Close" type="button"><svg aria-hidden="true"><use href="#close"/></svg></button></div>
+    </div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="h2">
+  <h2 id="h2">2. Resource table row and toolbar <small>Deployments · namespace shop</small></h2>
+  <div class="body">
+    <div class="before">
+      <div class="tag">Before</div>
+      <div class="row"><button class="tbtn" data-act="Copy as kubectl" type="button">Copy as kubectl</button><button class="tbtn" data-act="Wide" type="button">Wide</button><button class="tbtn" data-act="Refresh" type="button">Refresh</button>
+        <span class="muted"> | selected: api </span>
+        <button class="tbtn" data-act="Delete…" type="button">Delete…</button><button class="tbtn" data-act="Scale…" type="button">Scale…</button><button class="tbtn" data-act="Restart…" type="button">Restart…</button></div>
+      <table><thead><tr><th>Name</th><th>Ready</th><th>IP</th><th>Actions</th></tr></thead><tbody>
+        <tr><td class="mono">web-0</td><td>1/1</td><td class="mono">10.0.1.14</td><td><button class="tbtn" data-act="Logs for web-0" aria-label="Logs for web-0" type="button">Logs</button></td></tr>
+        <tr><td class="mono">web-1</td><td>1/1</td><td class="mono">10.0.1.15</td><td><button class="tbtn" data-act="Logs for web-1" aria-label="Logs for web-1" type="button">Logs</button></td></tr></tbody></table>
+    </div>
+    <div class="after">
+      <div class="tag">After (Delete… / Scale… / Restart… keep text and gain an icon, OQ-1)</div>
+      <div class="row"><button class="ib" data-act="Copy as kubectl" aria-label="Copy as kubectl" title="Copy as kubectl" type="button"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+        <button class="ib" data-act="Wide" aria-label="Wide" title="Wide" aria-pressed="false" type="button"><svg aria-hidden="true"><use href="#wide"/></svg></button>
+        <button class="ib" data-act="Refresh" aria-label="Refresh" title="Refresh" type="button"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+        <span class="muted"> | selected: api </span>
+        <button class="ib t" data-act="Delete…" aria-label="Delete…" title="Delete…" type="button"><svg aria-hidden="true"><use href="#delete"/></svg><span>Delete…</span></button>
+        <button class="ib t" data-act="Scale…" aria-label="Scale…" title="Scale…" type="button"><svg aria-hidden="true"><use href="#scale"/></svg><span>Scale…</span></button>
+        <button class="ib t" data-act="Restart…" aria-label="Restart…" title="Restart…" type="button"><svg aria-hidden="true"><use href="#restart"/></svg><span>Restart…</span></button></div>
+      <table><thead><tr><th>Name</th><th>Ready</th><th>IP</th><th>Actions</th></tr></thead><tbody>
+        <tr><td class="mono">web-0</td><td>1/1</td><td class="mono">10.0.1.14</td><td><button class="ib" data-act="Logs for web-0" aria-label="Logs for web-0" title="Logs for web-0" type="button"><svg aria-hidden="true"><use href="#logs"/></svg></button></td></tr>
+        <tr><td class="mono">web-1</td><td>1/1</td><td class="mono">10.0.1.15</td><td><button class="ib" data-act="Logs for web-1" aria-label="Logs for web-1" title="Logs for web-1" type="button"><svg aria-hidden="true"><use href="#logs"/></svg></button></td></tr></tbody></table>
+      <div class="row"><span class="tag">Safe cluster gate</span>
+        <button class="ib t" aria-disabled="true" aria-describedby="why" aria-label="Scale…" title="Scale…" data-act="Scale… (blocked: safe cluster)" type="button"><svg aria-hidden="true"><use href="#scale"/></svg><span>Scale…</span></button>
+        <span id="why" class="note">Safe cluster: read-only. Turn off in Settings › Clusters</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="h3">
+  <h2 id="h3">3. Logs toolbar <small>pod web-0 · container app</small></h2>
+  <div class="body">
+    <div class="before">
+      <div class="tag">Before</div>
+      <div class="row"><button class="tbtn" data-act="Previous container" type="button">Previous</button><button class="tbtn" data-act="Load older" type="button">Load older</button>
+        <button class="tbtn" data-act="Follow" type="button" style="color:var(--accent)">Follow</button><button class="tbtn" data-act="Wrap lines" type="button">Wrap</button>
+        <button class="tbtn" data-act="Show timestamps" type="button">Timestamps</button><button class="tbtn" data-act="Regular expression" type="button">.*</button>
+        <button class="tbtn" data-act="Previous match" type="button" aria-label="Previous match">↑</button><button class="tbtn" data-act="Next match" type="button" aria-label="Next match">↓</button>
+        <button class="tbtn" data-act="Restart" type="button">Restart</button></div>
+    </div>
+    <div class="after">
+      <div class="tag">After (Load older and the new-lines pill keep text)</div>
+      <div class="row">
+        <button class="ib" aria-pressed="false" aria-label="Previous container" title="Previous container" data-act="Previous container" type="button"><svg aria-hidden="true"><use href="#history"/></svg></button>
+        <button class="ib t" data-act="Load older" type="button">Load older</button>
+        <button class="ib" aria-pressed="true" aria-label="Follow" title="Follow" data-act="Follow" type="button"><svg aria-hidden="true"><use href="#follow"/></svg></button>
+        <button class="ib" aria-pressed="false" aria-label="Wrap lines" title="Wrap lines" data-act="Wrap lines" type="button"><svg aria-hidden="true"><use href="#wrap"/></svg></button>
+        <button class="ib" aria-pressed="false" aria-label="Show timestamps" title="Show timestamps" data-act="Show timestamps" type="button"><svg aria-hidden="true"><use href="#clock"/></svg></button>
+        <button class="ib" aria-pressed="false" aria-label="Regular expression" title="Regular expression" data-act="Regular expression" type="button"><svg aria-hidden="true"><use href="#regex"/></svg></button>
+        <button class="ib" aria-label="Previous match" title="Previous match" data-act="Previous match" type="button"><svg aria-hidden="true"><use href="#arrow-up"/></svg></button>
+        <button class="ib" aria-label="Next match" title="Next match" data-act="Next match" type="button"><svg aria-hidden="true"><use href="#arrow-down"/></svg></button>
+        <button class="ib" aria-label="Restart" title="Restart" data-act="Restart" type="button"><svg aria-hidden="true"><use href="#restart"/></svg></button>
+        <button class="pill" data-act="3 new lines" type="button">3 new lines</button></div>
+    </div>
+    <div class="logs">2026-11-25T09:00:01Z GET /healthz 200 10.0.1.14<br>2026-11-25T09:00:02Z GET /api/items 200 10.0.1.20<br>2026-11-25T09:00:03Z upstream http://example.com/v1 ok</div>
+  </div>
+</section>
+
+<section class="card" aria-labelledby="h4">
+  <h2 id="h4">4. Helm panel <small>release web · chart example/web 1.4.2</small></h2>
+  <div class="body">
+    <div class="before">
+      <div class="tag">Before</div>
+      <div class="row"><button class="tbtn" data-act="Refresh" type="button">Refresh</button><button class="tbtn" data-act="Open in editor" type="button">Open in editor</button>
+        <button class="tbtn" data-act="Uninstall…" type="button" style="color:var(--err)">Uninstall…</button><button class="tbtn" data-act="Rollback to 6…" type="button">Rollback to 6…</button><button class="tbtn" data-act="Retry" type="button">Retry</button></div>
+    </div>
+    <div class="after">
+      <div class="tag">After (Uninstall…, Rollback to…, Retry keep text)</div>
+      <div class="row"><button class="ib" aria-label="Refresh" title="Refresh" data-act="Refresh" type="button"><svg aria-hidden="true"><use href="#refresh"/></svg></button>
+        <button class="ib" aria-label="Open in editor" title="Open in editor" data-act="Open in editor" type="button"><svg aria-hidden="true"><use href="#edit"/></svg></button>
+        <button class="ib t" data-act="Uninstall…" type="button" style="color:var(--err)">Uninstall…</button><button class="ib t" data-act="Rollback to 6…" type="button">Rollback to 6…</button><button class="ib t" data-act="Retry" type="button">Retry</button></div>
+    </div>
+  </div>
+</section>
+<p class="note">All data is fake (example.com, 10.0.x.x). Icons here are original shapes drawn for this mockup; the product versions follow the Icon contract in design.md section 2. The product uses the native title attribute for tooltips; the pill under the cursor here only imitates it.</p>
+</main>
+<script>
+(function(){
+  var last=document.getElementById('last'),tip=document.getElementById('tip'),body=document.body;
+  function pick(sel,btn,fn){[].forEach.call(document.querySelectorAll(sel),function(x){x.setAttribute('aria-pressed',String(x===btn));});fn();}
+  document.addEventListener('click',function(e){
+    var b=e.target.closest('button[data-act]');if(b){last.textContent=b.getAttribute('data-act');}
+    var v=e.target.closest('#view button');if(v){pick('#view button',v,function(){body.setAttribute('data-view',v.dataset.v);});}
+    var t=e.target.closest('#theme button');if(t){pick('#theme button',t,function(){body.setAttribute('data-theme',t.dataset.t);});}
+    var z=e.target.closest('#zoom button');if(z){pick('#zoom button',z,function(){body.style.setProperty('--zoom',z.dataset.z);});}
+    var p=e.target.closest('.ib[aria-pressed]');if(p){p.setAttribute('aria-pressed',String(p.getAttribute('aria-pressed')!=='true'));}
+  });
+  var timer;
+  document.addEventListener('mouseover',function(e){
+    var b=e.target.closest('.ib[title]');clearTimeout(timer);tip.style.display='none';
+    if(!b)return;
+    timer=setTimeout(function(){var r=b.getBoundingClientRect();tip.textContent=b.getAttribute('title');tip.style.left=r.left+'px';tip.style.top=(r.bottom+4)+'px';tip.style.display='block';},600);
+  });
+  document.addEventListener('mouseout',function(){clearTimeout(timer);tip.style.display='none';});
+})();
+</script>
+</body>
+</html>

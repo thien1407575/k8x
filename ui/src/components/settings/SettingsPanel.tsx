@@ -73,6 +73,7 @@ import {
 import { NAV_GROUP_IDS, NAV_GROUP_LABELS, type NavGroupId } from "../../lib/nav/tree";
 import { applyGroupColors, isHexColor, withGroupColor } from "../../lib/theme/groupColors";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 import ClustersSection, { type ClustersSectionProps } from "./ClustersSection";
 import SettingRow from "./SettingRow";
 import WeakenConfirm from "./WeakenConfirm";
@@ -227,16 +228,13 @@ function GroupColorRow({ id, colors, writable, describedBy, onChange, onReset }:
         className="h-7 w-12 shrink-0 cursor-pointer rounded border border-border bg-bg2 outline-none focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
       />
       {override !== undefined && (
-        <button
-          type="button"
-          aria-label={`Reset ${label} color to default`}
+        <IconButton
+          icon="undo"
+          label={`Reset ${label} color to default`}
           disabled={!writable}
           aria-describedby={describedBy}
           onClick={resetRow}
-          className={RESET_CLASS}
-        >
-          Reset
-        </button>
+        />
       )}
     </div>
   );

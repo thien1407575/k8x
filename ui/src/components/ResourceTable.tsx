@@ -175,6 +175,7 @@ import { bulkKindsFor, type BulkItem } from "../lib/mutation/bulk";
 import type { ResourceRef } from "../lib/mutation/mutation";
 import FilterBar from "./FilterBar";
 import Icon from "./icons/Icon";
+import IconButton from "./icons/IconButton";
 import ColumnsMenu from "./list/ColumnsMenu";
 import { RowMenuButton, type RowMenuConfig } from "./list/RowMenu";
 import { defaultColumnIndices, eventsDefaultSort, type UsageBar } from "../lib/table/extras";
@@ -1144,15 +1145,13 @@ export default function ResourceTable({
         <span data-testid="resource-freshness" className="text-xs text-faint">
           {freshnessText(load.fetchedAtMs, now())}
         </span>
-        <button
-          type="button"
+        <IconButton
+          icon="wide"
+          label="Wide"
           data-testid="resource-wide"
           aria-pressed={effectiveWide}
           onClick={() => setWideToggle((w) => !w)}
-          className={`rounded border border-border px-2 py-0.5 text-xs hover:text-accent ${effectiveWide ? "text-accent" : "text-muted"}`}
-        >
-          Wide
-        </button>
+        />
         {table !== null && (
           <ColumnsMenu
             all={table.columns.map((c) => c.name)}
@@ -1162,14 +1161,7 @@ export default function ResourceTable({
             onReset={onResetColumns}
           />
         )}
-        <button
-          type="button"
-          data-testid="resource-refresh"
-          onClick={refresh}
-          className="rounded border border-border px-2 py-0.5 text-xs text-muted hover:text-accent"
-        >
-          Refresh
-        </button>
+        <IconButton icon="refresh" label="Refresh" data-testid="resource-refresh" onClick={refresh} />
         {/* CS-12-2: the selected row's actions on their own line (ui-ux §2.2). */}
         {rowActionsNode ? <div className="w-full">{rowActionsNode}</div> : null}
       </div>

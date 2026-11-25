@@ -33,6 +33,7 @@ import { getTarget, parseTargetInput, setTarget } from "../../lib/metrics/promTa
 import { useHistory, type LoadHistory } from "../../lib/metrics/useHistory";
 import HistoryChart from "../metrics/HistoryChart";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 
 export type LoadDiscover = (clusterId: string) => Promise<PromDiscovery>;
 
@@ -419,14 +420,12 @@ function InspectorHistoryInner({
             {history.promql !== "" && (
               <div className="mt-1 flex flex-col gap-1">
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
+                  <IconButton
+                    icon="copy"
+                    label="Copy PromQL"
                     data-testid="history-copy-promql"
                     onClick={() => copyQuery(history.promql)}
-                    className={BTN}
-                  >
-                    Copy PromQL
-                  </button>
+                  />
                   <span data-testid="history-copy-status" role="status" className="text-muted">
                     {copyStatus}
                   </span>

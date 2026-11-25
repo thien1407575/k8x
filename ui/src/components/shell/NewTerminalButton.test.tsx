@@ -14,7 +14,9 @@ describe("NewTerminalButton (CS-26-5)", () => {
     const btn = screen.getByRole("button", { name: /terminal/i });
     expect(btn.tagName).toBe("BUTTON");
     expect(btn.getAttribute("type")).toBe("button");
-    expect(btn.textContent).toContain("Terminal");
+    expect(btn.getAttribute("aria-label")).toBe("New terminal");
+    expect(btn.textContent).toBe("");
+    expect(btn.querySelector('svg[data-icon="terminal"]')).not.toBeNull();
     expect(btn.getAttribute("data-testid")).toBe("new-terminal-button");
   });
 
@@ -55,6 +57,8 @@ describe("NewTerminalButton (CS-26-5)", () => {
     for (const svg of Array.from(btn.querySelectorAll("svg"))) {
       expect(svg.getAttribute("aria-hidden")).toBe("true");
     }
-    expect(btn.textContent?.trim()).toBe("Terminal");
+    expect(btn.getAttribute("aria-label")).toBe("New terminal");
+    expect(btn.textContent?.trim()).toBe("");
+    expect(btn.querySelector('svg[data-icon="terminal"]')).not.toBeNull();
   });
 });

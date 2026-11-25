@@ -46,6 +46,7 @@ import {
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 import Icon from "./icons/Icon";
+import IconButton from "./icons/IconButton";
 import { RowMenuButton, type RowMenuConfig } from "./list/RowMenu";
 import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
 import type { BulkItem } from "../lib/mutation/bulk";
@@ -948,14 +949,7 @@ export default function PodsTable({
                   {labelCols !== undefined && <LabelCells pod={pod} labels={labelCols} />}
                   {onOpenLogs && (
                     <td className="px-2 py-1">
-                      <button
-                        type="button"
-                        aria-label={`Logs for ${pod.name}`}
-                        onClick={() => onOpenLogs(pod)}
-                        className="rounded border border-border px-1.5 py-0.5 text-muted hover:border-border2 hover:text-fg"
-                      >
-                        Logs
-                      </button>
+                      <IconButton icon="logs" label={`Logs for ${pod.name}`} onClick={() => onOpenLogs(pod)} />
                     </td>
                   )}
                   {rowMenu !== undefined && (

@@ -1,0 +1,25 @@
+EVD-cs-38-icon-actions-4 — slice 38-4 (Inspector body, port-forward, topology)
+Branch ai/cc/cs-38-icon-actions (merged p1-integration d76cd46), base 1731c2a. Lane ui: only `just ui-check` + `BASE_REF=1731c2a just guard`.
+
+Converted to IconButton: InspectorFrame Copy name; InspectorView pod Shell (safe gate via `safe` prop,
+deleted title kept) and container Logs / Shell rows (names `Logs of container {name}`,
+`Shell in container {name}`; container Shell keeps its aria-disabled running/init logic);
+InspectorEnvironment env-copy; ConfigMap/Secret config-copy, secret-copy, refresh buttons;
+InspectorHistory Copy PromQL; InspectorPodConfig Refresh; TopologyPanel topo-refresh;
+ObjectBody forward row (Copy/Copied, Stop, Restart, Dismiss), both `Port-forward` headers
+(icon + text), per-port forward button; PortForwardList Copy address / Copied / Copy failed
+(copy / check / error icon, state names kept), Stop, Dismiss.
+
+Deviation (reported): the per-port forward button in ObjectBody keeps the visible text
+`Port-forward` (icon + text variant, aria-label unchanged) because the existing, un-acked
+test ObjectInspector.servicePorts.test.tsx:162 pins textContent "Port-forward".
+
+just ui-check: 5 failed | 3801 passed. Failing tests (none edited):
+- NewTerminalButton.test.tsx :17 and :58, App.newTerminal.test.tsx -> I-4a / I-4b (slice 38-2)
+- PodsTable.logs.test.tsx :27                                     -> I-2 (slice 38-3, planner ack)
+- InspectorView.podSpec.test.tsx Copy name (:285)                 -> I-3 (REPORT: textContent now "",
+  aria-label "Copy name"; needs the planner integrity-ack replacement)
+- iconActions.test.tsx "inspector rows / port-forward (38-4)": all green;
+  existing role+name tests (Copy address, /Copied/, /Copy failed/, Stop, Dismiss, Start, /^copy/i) green.
+BASE_REF=1731c2a just guard: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK.
+Manual GUI evidence deferred until first demo (DECISIONS #32).

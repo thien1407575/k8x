@@ -26,6 +26,7 @@ import {
   type PortForwardInfo,
 } from "../../lib/portForward/portForward";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 
 /** One forward that ended without a user stop — kept until Dismiss. */
 export type EndedForward = { info: PortForwardInfo; reason: PortForwardEndReason };
@@ -58,8 +59,6 @@ export function formatBytes(bytes: number): string {
 
 /** The `Copied` / `Copy failed` feedback stays visible ~1.5 s (ui-ux §2.5). */
 const COPY_FEEDBACK_MS = 1500;
-
-const NEUTRAL_BUTTON = "rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg disabled:opacity-50";
 
 export default function PortForwardList({
   forwards,
@@ -150,29 +149,17 @@ export default function PortForwardList({
                     {rowText(info)}
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
-                    <button type="button" onClick={() => copyAddress(info)} className={NEUTRAL_BUTTON}>
-                      {copied === "copied" ? (
-                        <span className="inline-flex items-center gap-1 text-ok">
-                          <Icon name="check" className="shrink-0" />
-                          Copied
-                        </span>
-                      ) : copied === "failed" ? (
-                        <span className="inline-flex items-center gap-1 text-err">
-                          <Icon name="error" className="shrink-0" />
-                          Copy failed
-                        </span>
-                      ) : (
-                        "Copy address"
-                      )}
-                    </button>
-                    <button
-                      type="button"
+                    <IconButton
+                      icon={copied === "copied" ? "check" : copied === "failed" ? "error" : "copy"}
+                      label={copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy address"}
+                      onClick={() => copyAddress(info)}
+                    />
+                    <IconButton
+                      icon="stop"
+                      label="Stop"
                       onClick={() => stop(info.forwardId)}
                       disabled={stopping.has(info.forwardId)}
-                      className={NEUTRAL_BUTTON}
-                    >
-                      Stop
-                    </button>
+                    />
                   </span>
                 </div>
                 <p className="tabular-nums text-muted">
@@ -190,13 +177,7 @@ export default function PortForwardList({
                 <span className="mono min-w-0 truncate text-muted" title={`ended ${rowText(info)}`}>
                   ended {rowText(info)}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onDismiss(info.forwardId)}
-                  className={`${NEUTRAL_BUTTON} shrink-0`}
-                >
-                  Dismiss
-                </button>
+                <IconButton icon="close" label="Dismiss" onClick={() => onDismiss(info.forwardId)} />
               </div>
               <p role="status" className="flex items-start gap-1 text-warn">
                 <Icon name="warning" className="mt-0.5 shrink-0" />
