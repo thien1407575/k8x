@@ -58,6 +58,7 @@ import {
 } from "../lib/filter/autocomplete";
 import { copyText } from "../lib/clipboard";
 import Icon from "./icons/Icon";
+import IconButton from "./icons/IconButton";
 
 /** Q2 approximation note (feature.md §6 — designer-defined copy, untested). */
 const RESTARTS_SORT_NOTE =
@@ -244,14 +245,12 @@ export default function FilterBar({
           onBlur={() => setSuggestions([])}
         />
         {kubectlTarget != null && (
-          <button
-            type="button"
+          <IconButton
+            icon="copy"
+            label="Copy as kubectl"
             data-testid="copy-kubectl"
-            className="shrink-0 rounded border border-border px-2 py-0.5 text-xs hover:text-accent"
             onClick={() => void onCopyKubectl()}
-          >
-            Copy as kubectl
-          </button>
+          />
         )}
         {/* CS-06b-2c-3: inline listbox under the input row (no portal, R4);
             options are untrusted cache strings → text nodes only, ids by
