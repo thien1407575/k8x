@@ -23,17 +23,25 @@ Checks: `just ui-check` (vitest `src/components/icons`, `src/components/portForw
 
 DoD: `Icon.portForward.test.tsx` and `PortForwardDialog.preselected.test.tsx` green; existing `PortForwardDialog.test.tsx`, `PortForwardList*.test.tsx`, `noGlyphIcons.test.ts` still green; `Icon.test.tsx` green after Opus's Integrity-ack edit.
 
-## 39-2 — Inspector port buttons + App wiring
+## 39-2 — Inspector port chip (quick forward) + forward icon button (popup) + App wiring
+
+**Rework (maintainer amendment 2026-11-25, Freelens-style).** `fee38b5` already implements the OLD contract (ONE button per port: click opens the dialog) — never verified. 39-2 is a **rework on top of `fee38b5`**, not a restart: keep what is still right (props `onPortForward`/`portForwards`/`onOpenPortForwards`, `PfFlow.preselected`, `startPfFlow` 4th arg, state machine for disabled/active, reason spans, same-DOM-node rule) and change to the NEW contract (design §1.3/§1.4, ui-ux §1–§5): port **text** chip = quick forward (`localPort 0`, no dialog, starting/aria-busy, inline `role="alert"` error); separate **forward icon button** = dialog preselected. `InspectorView.portForward.test.tsx` was rewritten and is red against `fee38b5` for the new behaviour.
 
 Allowed files:
-- `ui/src/components/inspector/InspectorView.tsx` (props `onPortForward`, `portForwards`, `onOpenPortForwards`; per-port control; design §1.3)
-- `ui/src/App.tsx` (**prop threading only**, design §1.4: `PfFlow.preselected`, `startPfFlow` 4th arg, `preselected` on `<PortForwardDialog>`, `onPortForward` / `portForwards` / `onOpenPortForwards` on the pod `<InspectorView>`; no other edit)
-- NEW implementer-owned test: `ui/src/App.inspectorPortForward.test.tsx` covering the wiring — clicking an Inspector port opens the dialog with that radio checked; Esc returns focus to the port button; Start success keeps the button and flips it to `active` (mock `startPortForward`; follow the `App.inspector.test.tsx` setup).
+- `ui/src/components/inspector/InspectorView.tsx` (props `onPortForward`, **new** `onPortQuickForward`, `portForwards`, `onOpenPortForwards`; chip + icon button per port, quick-forward lifecycle; design §1.3)
+- `ui/src/App.tsx` (**prop threading + one helper**, design §1.4: `PfFlow.preselected`, `startPfFlow` 4th arg, `preselected` on `<PortForwardDialog>`; on the pod `<InspectorView>`: `onPortForward` (trigger = the forward icon button), **`onPortQuickForward`** (pinned cluster, `null` ⇒ reject `{kind:"notFound"}`, calls the existing `startForward(flow, port, 0)`), `portForwards`, `onOpenPortForwards`; no other edit, no new IPC)
+- `ui/src/components/portForward/PortForwardDialog.tsx` — **one `export` keyword** on `startErrorText` only (design §1.3 "Helper reuse"); if lint objects, move that function verbatim to `ui/src/lib/portForward/portForward.ts` and import it in both. Nothing else in these files.
+- IMPLEMENTER-owned test: `ui/src/App.inspectorPortForward.test.tsx` — update it for the new contract: clicking an Inspector port **text** starts a forward with `localPort` 0 **without opening a dialog** (mock `startPortForward`; assert the request is exactly `clusterId/namespace/pod/remotePort/localPort: 0`, chip → `active` with the local address); clicking the **forward icon button** opens the dialog **preselected** (that radio checked); **Esc returns focus to the icon button**; Start success keeps the icon button and flips the chip to `active`; a rejected quick start shows the inline alert (follow the `App.inspector.test.tsx` setup).
+- PLANNER-owned, READ-ONLY: `ui/src/components/inspector/InspectorView.portForward.test.tsx` (do not edit to pass).
 
 Tasks:
-- [x] 2.1 Per-port button/states in `InspectorView` (enabled / active / UDP-SCTP / not running / deleted), main containers only; Ports line byte-identical when `onPortForward` is absent.
-- [x] 2.2 App wiring: trigger lookup by exact `data-testid` comparison (no selector interpolation); `onOpenPortForwards` → `setForwardsOpen(true)`.
-- [x] 2.3 Implementer-owned App wiring test (above).
+- [x] 2.1 (old contract, `fee38b5`) Per-port button/states in `InspectorView`.
+- [x] 2.2 (old contract, `fee38b5`) App wiring: trigger lookup by exact `data-testid` comparison; `onOpenPortForwards` → `setForwardsOpen(true)`.
+- [x] 2.3 (old contract, `fee38b5`) Implementer-owned App wiring test.
+- [ ] 2.4 Rework `InspectorView`: two controls per TCP main-container port — chip (`inspector-port-<c>-<p>-<proto>`, quick forward, `enabled|starting|active|disabled`, `aria-busy`, inline `inspector-port-error-…` alert via the dialog's `startErrorText`) and icon button (`inspector-port-dialog-<c>-<p>-<proto>`, `onPortForward`, enabled also when active). Render rule: neither `onPortForward` nor `onPortQuickForward` ⇒ Ports line byte-identical to today. Chip loses the in-chip icon.
+- [ ] 2.5 Rework App wiring: `onPortQuickForward` (pinned cluster, `startForward(flow, port, 0)`, no dialog); `onPortForward` trigger/`focusBack` = the icon button (exact `data-testid` equality, no selector interpolation).
+- [ ] 2.6 Export / move `startErrorText` (design §1.3 "Helper reuse") — single source.
+- [ ] 2.7 Update the implementer-owned App test (above).
 
 Checks: `just ui-check`, `just guard`.
 
@@ -57,4 +65,7 @@ Hot files: `App.tsx` and `InspectorView.tsx` — **do not run in parallel with C
 | OQ-39-5 | Preselect the local port too (service-style default = remote port when ≥ 1024 and free)? | No in this change: keep CS-11's empty = any free port. Revisit for both dialogs together if wanted. |
 | OQ-39-6 | #57 icon-only vs the chip text `8080/TCP`? | Keep the text: it carries the port number, so an icon alone would be ambiguous (#57 exception). |
 | OQ-39-7 | Label-in-name for the chip? | Visible text `8080/TCP` is contained in the accessible name `Port-forward 8080/TCP of container api`; port names stay outside the button. OK. |
+| OQ-39-9 | The dialog's `startErrorText` is module-private; the quick-forward alert must reuse it. | Add one `export` keyword (39-2 allowed-files); if `react-refresh/only-export-components` objects, move it verbatim to `lib/portForward/portForward.ts` and import from both. Never duplicate. |
+| OQ-39-10 | Quick forward starts a listener with no confirmation. | Accepted by the maintainer (Freelens parity); bind 127.0.0.1, cap 8, address shown immediately, stoppable from the forwards list. Revisit only if a safe-cluster nudge is wanted (CS-37 says not gated). |
+| OQ-39-11 | Icon-button name while the port is active (maintainer wrote `Port-forward … container <c>…`). | Keep exactly `Port-forward <port>/<PROTO> of container <c>` in all states; the active info lives on the chip. |
 | OQ-39-8 | The planner session could not run vitest (approval-gated) | Opus / `jobs.sh` confirms the red state on first run. Expected red: all of `Icon.portForward`, `InspectorView.portForward` except the "plain text when onPortForward absent" guard, and `PortForwardDialog.preselected` except the 2 guard tests (1024 validation, unchanged-without-prop). |

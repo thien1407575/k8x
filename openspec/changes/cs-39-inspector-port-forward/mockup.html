@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>CS-39 Inspector port-forward mockup</title>
+<title>CS-39 Inspector port-forward mockup (quick forward + popup)</title>
 <style>
 :root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--accent:#4c8dff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;--onaccent:#08101f;--mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;--tx:11.6px;--ts:13px}
 [data-theme="k8x-light"]{--bg:#fff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;--fg:#1f2328;--muted:#4f5862;--accent:#0a58c2;--ok:#17702f;--warn:#7d5200;--err:#b4232b;--info:#0a5bb8;--onaccent:#fff}
@@ -11,23 +11,27 @@
 body{margin:0;background:var(--bg);color:var(--fg);font:var(--ts)/1.4 system-ui,"Segoe UI",sans-serif}
 button,input{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.bar{display:flex;gap:12px;align-items:center;padding:6px 12px;background:var(--bg2);border-bottom:1px solid var(--border);font-size:var(--tx);color:var(--muted)}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:6px 12px;background:var(--bg2);border-bottom:1px solid var(--border);font-size:var(--tx);color:var(--muted)}
 .bar button{background:var(--panel);border:1px solid var(--border2);border-radius:5px;padding:2px 8px;cursor:pointer}
-.wrap{display:flex;justify-content:flex-end;min-height:calc(100vh - 36px)}
-.dock{width:420px;border-left:1px solid var(--border);background:var(--bg2);padding:12px;position:relative}
+.wrap{display:flex;justify-content:flex-end;min-height:calc(100vh - 60px)}
+.dock{width:440px;border-left:1px solid var(--border);background:var(--bg2);padding:12px;position:relative}
 h3{margin:0 0 2px;font:600 var(--ts) var(--mono);overflow-wrap:anywhere}
 .sub{color:var(--muted);font-size:var(--tx);margin-bottom:8px}
 .card{border:1px solid var(--border);border-radius:5px;background:color-mix(in srgb,var(--panel) 50%,transparent);padding:10px;margin-bottom:8px}
 .card h4{margin:0 0 6px;font:600 var(--ts) var(--mono)}
 .mono{font-family:var(--mono)}.muted{color:var(--muted)}
-.ports{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px}
-.chip{display:inline-flex;align-items:center;gap:4px;min-height:24px;min-width:24px;padding:2px 6px;border:1px solid var(--border2);border-radius:4px;background:var(--panel);font-family:var(--mono);font-size:var(--tx);cursor:pointer}
-.chip:hover:not([aria-disabled=true]){color:var(--accent);background:var(--panel2)}
-.chip[aria-disabled=true]{opacity:.5;cursor:not-allowed}
-.chip[data-state=active]{border-color:color-mix(in srgb,var(--ok) 45%,transparent);cursor:pointer}
+.ports{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:6px}
+.pair{display:inline-flex;align-items:center;gap:4px}
+.chip,.ib{display:inline-flex;align-items:center;gap:4px;min-height:24px;min-width:24px;padding:2px 6px;border:1px solid var(--border2);border-radius:4px;background:var(--panel);font-family:var(--mono);font-size:var(--tx);cursor:pointer}
+.ib{justify-content:center;padding:2px 4px}
+.chip:hover:not([aria-disabled=true]),.ib:hover:not([aria-disabled=true]){color:var(--accent);background:var(--panel2)}
+.chip[aria-disabled=true],.ib[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.chip[data-state=starting]{opacity:.7;cursor:progress}
+.chip[data-state=active]{border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
 .chip[data-state=active] .dot{color:var(--ok)}
 .ico{width:13px;height:13px;flex:none}
 .why{color:var(--muted);font-size:var(--tx)}
+.err{color:var(--err);font-size:var(--tx);flex-basis:100%}
 .dlg{position:absolute;left:12px;top:150px;width:320px;background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:12px;box-shadow:0 6px 20px rgba(0,0,0,.35);font-size:12px;z-index:5}
 .dlg[hidden]{display:none}
 .dlg h2{margin:0;font:600 var(--ts) var(--mono)}
@@ -37,9 +41,9 @@ h3{margin:0 0 2px;font:600 var(--ts) var(--mono);overflow-wrap:anywhere}
 .row .l{margin-right:auto;background:none;border:1px solid var(--border);border-radius:4px;padding:3px 10px;color:var(--muted)}
 .btn{border:1px solid var(--border);background:var(--panel);border-radius:4px;padding:3px 12px;color:var(--muted);cursor:pointer}
 .btn.pri{border-color:color-mix(in srgb,var(--accent) 40%,transparent);background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent)}
-.list{position:absolute;left:12px;bottom:12px;width:360px;background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:10px;font-size:12px}
+.list{position:absolute;left:12px;bottom:12px;width:380px;background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:10px;font-size:12px}
 .list[hidden]{display:none}
-.note{margin:12px;max-width:62ch;color:var(--muted);font-size:var(--tx)}
+.note{margin:12px;max-width:70ch;color:var(--muted);font-size:var(--tx)}
 </style>
 </head>
 <body>
@@ -52,9 +56,10 @@ h3{margin:0 0 2px;font:600 var(--ts) var(--mono);overflow-wrap:anywhere}
   <button id="theme" type="button">Toggle theme</button>
   <button id="notrun" type="button" aria-pressed="false">Pod not Running</button>
   <button id="safe" type="button" aria-pressed="false">Safe cluster (still enabled)</button>
+  <button id="fail" type="button" aria-pressed="false">Next quick forward fails</button>
   <button id="reset" type="button">Reset</button>
 </div>
-<p class="note">Click <b>8080/TCP</b> → dialog opens preselected (Esc cancels and returns focus; Start makes the chip active). Click an active chip → forwards list. <b>53/UDP</b> and <b>3868/SCTP</b> are aria-disabled with a reason. Init container ports stay plain text.</p>
+<p class="note">Click the port <b>text</b> (<b>8080/TCP</b>) → forwards at once on a random free local port (starting, then active with <span class="mono">127.0.0.1:5xxxx</span>), no dialog. Click the <b>forward icon</b> next to it → dialog opens preselected (Esc cancels and returns focus to the icon; Start makes the chip active). Click an active chip → forwards list. <b>53/UDP</b> and <b>3868/SCTP</b>: both controls aria-disabled with a reason. Init container ports stay plain text. "Next quick forward fails" shows the inline alert (cleared on retry).</p>
 <div class="wrap">
 <aside class="dock" aria-label="Inspector · pod/web-0">
   <h3>web-0</h3>
@@ -64,16 +69,17 @@ h3{margin:0 0 2px;font:600 var(--ts) var(--mono);overflow-wrap:anywhere}
     <div class="muted">Image <span class="mono" style="color:var(--fg)">registry.example.com/shop/api:2.4.1</span></div>
     <div class="ports" id="ports-api">
       <span class="muted">Ports</span>
-      <span class="muted">http</span>
-      <button type="button" class="chip" id="p8080" data-state="enabled" aria-label="Port-forward 8080/TCP of container api" title="Port-forward 8080/TCP of container api"><svg class="ico"><use href="#pf"/></svg>8080/TCP</button>
-      <span class="muted">metrics</span>
-      <button type="button" class="chip" id="p9090" data-state="enabled" aria-label="Port-forward 9090/TCP of container api" title="Port-forward 9090/TCP of container api"><svg class="ico"><use href="#pf"/></svg>9090/TCP</button>
-      <span class="muted">dns</span>
-      <button type="button" class="chip" aria-disabled="true" data-state="disabled" aria-describedby="r53" aria-label="Port-forward 53/UDP of container api" title="Port-forward 53/UDP of container api"><svg class="ico"><use href="#pf"/></svg>53/UDP</button>
-      <span class="why" id="r53">Only TCP ports can be forwarded</span>
-      <span class="muted">diameter</span>
-      <button type="button" class="chip" aria-disabled="true" data-state="disabled" aria-describedby="r3868" aria-label="Port-forward 3868/SCTP of container api" title="Port-forward 3868/SCTP of container api"><svg class="ico"><use href="#pf"/></svg>3868/SCTP</button>
-      <span class="why" id="r3868">Only TCP ports can be forwarded</span>
+      <span class="pair"><span class="muted">http</span>
+        <button type="button" class="chip" id="p8080" data-state="enabled" aria-label="Forward 8080/TCP of container api to a free local port" title="Forward 8080/TCP of container api to a free local port">8080/TCP</button><button type="button" class="ib" id="i8080" data-state="enabled" aria-label="Port-forward 8080/TCP of container api" title="Port-forward 8080/TCP of container api"><svg class="ico"><use href="#pf"/></svg></button></span>
+      <span class="pair"><span class="muted">metrics</span>
+        <button type="button" class="chip" id="p9090" data-state="enabled" aria-label="Forward 9090/TCP of container api to a free local port" title="Forward 9090/TCP of container api to a free local port">9090/TCP</button><button type="button" class="ib" id="i9090" data-state="enabled" aria-label="Port-forward 9090/TCP of container api" title="Port-forward 9090/TCP of container api"><svg class="ico"><use href="#pf"/></svg></button></span>
+      <span class="pair"><span class="muted">dns</span>
+        <button type="button" class="chip" aria-disabled="true" data-state="disabled" aria-describedby="r53" aria-label="Forward 53/UDP of container api to a free local port" title="Forward 53/UDP of container api to a free local port">53/UDP</button><button type="button" class="ib" aria-disabled="true" data-state="disabled" aria-describedby="r53" aria-label="Port-forward 53/UDP of container api" title="Port-forward 53/UDP of container api"><svg class="ico"><use href="#pf"/></svg></button>
+        <span class="why" id="r53">Only TCP ports can be forwarded</span></span>
+      <span class="pair"><span class="muted">diameter</span>
+        <button type="button" class="chip" aria-disabled="true" data-state="disabled" aria-describedby="r3868" aria-label="Forward 3868/SCTP of container api to a free local port" title="Forward 3868/SCTP of container api to a free local port">3868/SCTP</button><button type="button" class="ib" aria-disabled="true" data-state="disabled" aria-describedby="r3868" aria-label="Port-forward 3868/SCTP of container api" title="Port-forward 3868/SCTP of container api"><svg class="ico"><use href="#pf"/></svg></button>
+        <span class="why" id="r3868">Only TCP ports can be forwarded</span></span>
+      <span class="err" id="err" role="alert" hidden></span>
     </div>
     <div class="why" id="podreason" hidden>Pod is not running</div>
   </section>
@@ -107,10 +113,14 @@ h3{margin:0 0 2px;font:600 var(--ts) var(--mono);overflow-wrap:anywhere}
 <script>
 (function(){
   var $=function(id){return document.getElementById(id)};
-  var dlg=$("dlg"),trigger=null,active={};
-  function setActive(btn,remote,local){
+  var dlg=$("dlg"),trigger=null,active={},errEl=$("err");
+  function rnd(){return 50000+Math.floor(Math.random()*15000);}
+  function setActive(remote,local){
+    var btn=$("p"+remote);
     btn.setAttribute("data-state","active");
-    btn.setAttribute("aria-label","Port-forward "+remote+"/TCP of container api: active on 127.0.0.1:"+local+", open forwards");
+    btn.removeAttribute("aria-busy");
+    btn.setAttribute("aria-label","Forward "+remote+"/TCP of container api: active on 127.0.0.1:"+local+", open forwards");
+    btn.setAttribute("title",btn.getAttribute("aria-label"));
     btn.innerHTML='<svg class="ico dot"><use href="#dot"/></svg>'+remote+'/TCP <span id="act-'+remote+'">127.0.0.1:'+local+'</span>';
     active[remote]=local;
   }
@@ -123,20 +133,34 @@ h3{margin:0 0 2px;font:600 var(--ts) var(--mono);overflow-wrap:anywhere}
     r.focus();
   }
   function closeDlg(){dlg.hidden=true; if(trigger&&trigger.isConnected)trigger.focus();}
-  ["p8080","p9090"].forEach(function(id){
-    var b=$(id), port=id.slice(1);
-    b.addEventListener("click",function(){
-      if(b.getAttribute("aria-disabled")==="true")return;
-      if(b.getAttribute("data-state")==="active"){$("lrp").textContent=port;$("llp").textContent=active[port];$("list").hidden=false;return;}
-      openDlg(b,port);
+  ["8080","9090"].forEach(function(port){
+    var chip=$("p"+port), ib=$("i"+port);
+    chip.addEventListener("click",function(){
+      if(chip.getAttribute("aria-disabled")==="true")return;
+      var st=chip.getAttribute("data-state");
+      if(st==="starting")return;
+      if(st==="active"){$("lrp").textContent=port;$("llp").textContent=active[port];$("list").hidden=false;return;}
+      errEl.hidden=true; errEl.textContent="";
+      chip.setAttribute("data-state","starting"); chip.setAttribute("aria-busy","true");
+      setTimeout(function(){
+        if($("fail").getAttribute("aria-pressed")==="true"){
+          chip.setAttribute("data-state","enabled"); chip.removeAttribute("aria-busy");
+          errEl.textContent="AddrInUse - the forward limit (8) was reached"; errEl.hidden=false;
+          $("fail").setAttribute("aria-pressed","false");
+        } else { setActive(port,rnd()); }
+      },700);
+    });
+    ib.addEventListener("click",function(){
+      if(ib.getAttribute("aria-disabled")==="true")return;
+      openDlg(ib,port);
     });
   });
   $("cancel").onclick=closeDlg;
   dlg.addEventListener("keydown",function(e){if(e.key==="Escape"){e.preventDefault();closeDlg();}});
   $("start").onclick=function(){
     var sel=dlg.querySelector('input[name=rp]:checked').value; if(sel==="other")return;
-    var local=$("lp").value.trim()||String(50123+Object.keys(active).length);
-    setActive($("p"+sel),sel,local); closeDlg();
+    var local=$("lp").value.trim()||String(rnd());
+    setActive(sel,local); closeDlg();
   };
   $("seelist").onclick=function(){$("list").hidden=false;};
   $("closelist").onclick=function(){$("list").hidden=true;};
@@ -144,9 +168,10 @@ h3{margin:0 0 2px;font:600 var(--ts) var(--mono);overflow-wrap:anywhere}
   $("notrun").onclick=function(){
     var on=this.getAttribute("aria-pressed")!=="true"; this.setAttribute("aria-pressed",String(on));
     $("podreason").hidden=!on;
-    ["p8080","p9090"].forEach(function(id){var b=$(id); if(on)b.setAttribute("aria-disabled","true"); else b.removeAttribute("aria-disabled");});
+    ["p8080","p9090","i8080","i9090"].forEach(function(id){var b=$(id); if(on)b.setAttribute("aria-disabled","true"); else b.removeAttribute("aria-disabled");});
   };
   $("safe").onclick=function(){this.setAttribute("aria-pressed",String(this.getAttribute("aria-pressed")!=="true"));};
+  $("fail").onclick=function(){this.setAttribute("aria-pressed",String(this.getAttribute("aria-pressed")!=="true"));};
   $("reset").onclick=function(){location.reload();};
 })();
 </script>
