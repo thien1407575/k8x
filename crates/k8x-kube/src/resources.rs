@@ -54,6 +54,140 @@ pub struct PodRow {
     pub age_secs: Option<i64>,
     pub ip: Option<String>,
     pub node: Option<String>,
+    /// CS-40: declared container ports (main containers only, capped at
+    /// [`MAX_POD_PORTS`]). Absent on the wire when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(optional)]
+    pub ports: Vec<PodPortRow>,
+    /// CS-40: main containers with their state (capped at
+    /// [`MAX_POD_CONTAINERS`]). Absent on the wire when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(optional)]
+    pub containers: Vec<PodContainerRow>,
+    /// CS-40: container kubectl would pick by default (wire: `defaultContainer`).
+    pub default_container: Option<String>,
+}
+
+/// Cap on [`PodRow::ports`] (CS-40 design §2).
+pub const MAX_POD_PORTS: usize = 32;
+/// Cap on [`PodRow::containers`] (CS-40 design §2).
+pub const MAX_POD_CONTAINERS: usize = 16;
+
+/// Transport protocol of a declared container port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum PortProtocol {
+    Tcp,
+    Udp,
+    Sctp,
+}
+
+/// One declared container port (safe presentation DTO).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PodPortRow {
+    pub container: String,
+    pub name: Option<String>,
+    pub port: u16,
+    pub protocol: PortProtocol,
+}
+
+/// Coarse container state for the row menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum PodContainerState {
+    Running,
+    Waiting,
+    Terminated,
+    Unknown,
+}
+
+/// One main container with its state (safe presentation DTO).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PodContainerRow {
+    pub name: String,
+    pub state: PodContainerState,
+}
+
+/// Kubernetes accepts exactly these upper-case protocols; absent means TCP.
+fn port_protocol(raw: Option<&str>) -> Option<PortProtocol> {
+    match raw {
+        None | Some("TCP") => Some(PortProtocol::Tcp),
+        Some("UDP") => Some(PortProtocol::Udp),
+        Some("SCTP") => Some(PortProtocol::Sctp),
+        Some(_) => None,
+    }
+}
+
+fn pod_ports(spec: Option<&k8s_openapi::api::core::v1::PodSpec>) -> Vec<PodPortRow> {
+    let Some(spec) = spec else {
+        return Vec::new();
+    };
+    spec.containers
+        .iter()
+        .flat_map(|c| {
+            c.ports.iter().flatten().filter_map(move |p| {
+                let port = u16::try_from(p.container_port).ok().filter(|n| *n != 0)?;
+                let protocol = port_protocol(p.protocol.as_deref())?;
+                Some(PodPortRow {
+                    container: sanitize_capped(&c.name, MAX_POD_TEXT_CHARS),
+                    name: p.name.as_deref().map(|n| sanitize_capped(n, MAX_POD_TEXT_CHARS)),
+                    port,
+                    protocol,
+                })
+            })
+        })
+        .take(MAX_POD_PORTS)
+        .collect()
+}
+
+fn pod_containers(
+    spec: Option<&k8s_openapi::api::core::v1::PodSpec>,
+    cstatuses: &[k8s_openapi::api::core::v1::ContainerStatus],
+) -> Vec<PodContainerRow> {
+    let Some(spec) = spec else {
+        return Vec::new();
+    };
+    spec.containers
+        .iter()
+        .take(MAX_POD_CONTAINERS)
+        .map(|c| {
+            let state = cstatuses
+                .iter()
+                .find(|s| s.name == c.name)
+                .and_then(|s| s.state.as_ref())
+                .map_or(PodContainerState::Unknown, |st| {
+                    if st.running.is_some() {
+                        PodContainerState::Running
+                    } else if st.waiting.is_some() {
+                        PodContainerState::Waiting
+                    } else if st.terminated.is_some() {
+                        PodContainerState::Terminated
+                    } else {
+                        PodContainerState::Unknown
+                    }
+                });
+            PodContainerRow {
+                name: sanitize_capped(&c.name, MAX_POD_TEXT_CHARS),
+                state,
+            }
+        })
+        .collect()
+}
+
+/// Annotation naming the container kubectl uses by default.
+const DEFAULT_CONTAINER_ANNOTATION: &str = "kubectl.kubernetes.io/default-container";
+
+fn pod_default_container(pod: &Pod, containers: &[PodContainerRow]) -> Option<String> {
+    let annotated = pod
+        .metadata
+        .annotations
+        .as_ref()
+        .and_then(|a| a.get(DEFAULT_CONTAINER_ANNOTATION))
+        .map(|v| sanitize_capped(v, MAX_POD_TEXT_CHARS))
+        .filter(|v| containers.iter().any(|c| c.name == *v));
+    annotated.or_else(|| containers.first().map(|c| c.name.clone()))
 }
 
 /// Pure mapping Pod → row. `now` is injected so age is testable.
@@ -105,7 +239,13 @@ pub fn pod_row(pod: &Pod, now: Timestamp) -> PodRow {
         .as_ref()
         .map(|t| (now.as_second() - t.0.as_second()).max(0));
 
+    let containers = pod_containers(spec, cstatuses);
+    let default_container = pod_default_container(pod, &containers);
+
     PodRow {
+        ports: pod_ports(spec),
+        containers,
+        default_container,
         name: meta.name.as_deref().map_or_else(
             || "<unnamed>".to_owned(),
             |n| sanitize_capped(n, MAX_POD_TEXT_CHARS),

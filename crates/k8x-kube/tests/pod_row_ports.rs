@@ -54,7 +54,12 @@ fn ports_come_from_main_containers_in_spec_order_and_skip_init_containers() {
             ("app".to_owned(), Some("http".to_owned()), 8080, PortProtocol::Tcp),
             // protocol omitted => Kubernetes default TCP
             ("app".to_owned(), None, 9090, PortProtocol::Tcp),
-            ("dns".to_owned(), Some("dns-udp".to_owned()), 53, PortProtocol::Udp),
+            (
+                "dns".to_owned(),
+                Some("dns-udp".to_owned()),
+                53,
+                PortProtocol::Udp
+            ),
             ("mesh".to_owned(), None, 15020, PortProtocol::Sctp),
         ]
     );
@@ -108,8 +113,14 @@ fn port_and_container_text_is_sanitised_and_capped() {
     let port = &row.ports[0];
     let name = port.name.as_deref().expect("name kept (sanitised)");
     for text in [port.container.as_str(), name, row.containers[0].name.as_str()] {
-        assert!(!text.chars().any(char::is_control), "control chars neutralised: {text:?}");
-        assert!(text.chars().count() <= MAX_POD_TEXT_CHARS, "capped to MAX_POD_TEXT_CHARS");
+        assert!(
+            !text.chars().any(char::is_control),
+            "control chars neutralised: {text:?}"
+        );
+        assert!(
+            text.chars().count() <= MAX_POD_TEXT_CHARS,
+            "capped to MAX_POD_TEXT_CHARS"
+        );
     }
 }
 
@@ -137,8 +148,11 @@ fn containers_carry_state_and_the_default_container() {
         }
     }));
     let row = pod_row(&pod, now());
-    let got: Vec<(&str, PodContainerState)> =
-        row.containers.iter().map(|c| (c.name.as_str(), c.state)).collect();
+    let got: Vec<(&str, PodContainerState)> = row
+        .containers
+        .iter()
+        .map(|c| (c.name.as_str(), c.state))
+        .collect();
     assert_eq!(
         got,
         vec![
@@ -164,7 +178,10 @@ fn default_container_falls_back_to_the_first_main_container() {
             "annotations": { "kubectl.kubernetes.io/default-container": "ghost" } },
         "spec": { "containers": [{ "name": "app" }, { "name": "side" }] }
     }));
-    assert_eq!(pod_row(&annotated_unknown, now()).default_container.as_deref(), Some("app"));
+    assert_eq!(
+        pod_row(&annotated_unknown, now()).default_container.as_deref(),
+        Some("app")
+    );
 
     let plain = pod_from(json!({
         "metadata": { "name": "b", "namespace": "shop" },
@@ -209,8 +226,14 @@ fn wire_shape_is_camel_case_with_upper_case_protocols() {
         ] }
     }));
     let v = serde_json::to_value(pod_row(&pod, now())).expect("serialise PodRow");
-    assert_eq!(v["ports"][0], json!({ "container": "app", "name": "http", "port": 8080, "protocol": "TCP" }));
-    assert_eq!(v["ports"][1], json!({ "container": "app", "name": null, "port": 53, "protocol": "UDP" }));
+    assert_eq!(
+        v["ports"][0],
+        json!({ "container": "app", "name": "http", "port": 8080, "protocol": "TCP" })
+    );
+    assert_eq!(
+        v["ports"][1],
+        json!({ "container": "app", "name": null, "port": 53, "protocol": "UDP" })
+    );
     assert_eq!(v["containers"][0], json!({ "name": "app", "state": "running" }));
     assert_eq!(v["defaultContainer"], json!("app"));
 }

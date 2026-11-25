@@ -2634,6 +2634,15 @@ export type PodConfigRefs = {
 	truncated: boolean,
 };
 
+/**  One main container with its state (safe presentation DTO). */
+export type PodContainerRow = {
+	name: string,
+	state: PodContainerState,
+};
+
+/**  Coarse container state for the row menu. */
+export type PodContainerState = "running" | "waiting" | "terminated" | "unknown";
+
 /**  Picker data for one pod. */
 export type PodContainers = PodContainers_Serialize | PodContainers_Deserialize;
 
@@ -2851,6 +2860,25 @@ export type PodOutcome =
 /**  The drain stopped before this pod. */
 "notAttempted";
 
+/**  One declared container port (safe presentation DTO). */
+export type PodPortRow = PodPortRow_Serialize | PodPortRow_Deserialize;
+
+/**  One declared container port (safe presentation DTO). */
+export type PodPortRow_Deserialize = {
+	container: string,
+	name?: string | null,
+	port: number,
+	protocol: PortProtocol,
+};
+
+/**  One declared container port (safe presentation DTO). */
+export type PodPortRow_Serialize = {
+	container: string,
+	name: string | null,
+	port: number,
+	protocol: PortProtocol,
+};
+
 export type PodResult = {
 	namespace: string,
 	name: string,
@@ -2878,6 +2906,18 @@ export type PodRow_Deserialize = {
 	ageSecs?: number | null,
 	ip?: string | null,
 	node?: string | null,
+	/**
+	 *  CS-40: declared container ports (main containers only, capped at
+	 *  [`MAX_POD_PORTS`]). Absent on the wire when empty.
+	 */
+	ports?: PodPortRow_Deserialize[],
+	/**
+	 *  CS-40: main containers with their state (capped at
+	 *  [`MAX_POD_CONTAINERS`]). Absent on the wire when empty.
+	 */
+	containers?: PodContainerRow[],
+	/**  CS-40: container kubectl would pick by default (wire: `defaultContainer`). */
+	defaultContainer?: string | null,
 };
 
 /**  kubectl-style pod table row (safe presentation DTO). */
@@ -2897,6 +2937,18 @@ export type PodRow_Serialize = {
 	ageSecs: number | null,
 	ip: string | null,
 	node: string | null,
+	/**
+	 *  CS-40: declared container ports (main containers only, capped at
+	 *  [`MAX_POD_PORTS`]). Absent on the wire when empty.
+	 */
+	ports?: PodPortRow_Serialize[],
+	/**
+	 *  CS-40: main containers with their state (capped at
+	 *  [`MAX_POD_CONTAINERS`]). Absent on the wire when empty.
+	 */
+	containers?: PodContainerRow[],
+	/**  CS-40: container kubectl would pick by default (wire: `defaultContainer`). */
+	defaultContainer: string | null,
 };
 
 /**  Inspector pod-spec payload. Wire type (`resource_describe_pod_spec`). */
@@ -3168,6 +3220,9 @@ export type PortInfo_Serialize = {
 	containerPort: number,
 	protocol: string | null,
 };
+
+/**  Transport protocol of a declared container port. */
+export type PortProtocol = "TCP" | "UDP" | "SCTP";
 
 /**  Probe handler. Wire: tagged `type`. */
 export type ProbeHandler = ProbeHandler_Serialize | ProbeHandler_Deserialize;
