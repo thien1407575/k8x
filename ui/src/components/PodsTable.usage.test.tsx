@@ -63,8 +63,8 @@ describe("PodsTable usage columns — presence", () => {
       "IP",
       "Age",
     ]);
-    expect(USAGE_CPU_HEADER).toBe("CPU (metrics-server)");
-    expect(USAGE_MEM_HEADER).toBe("MEM (metrics-server)");
+    expect(USAGE_CPU_HEADER).toBe("CPU");
+    expect(USAGE_MEM_HEADER).toBe("MEM");
     const cpuHeader = screen.getByRole("columnheader", { name: USAGE_CPU_HEADER });
     const memHeader = screen.getByRole("columnheader", { name: USAGE_MEM_HEADER });
     expect(cpuHeader.getAttribute("title")).toBe(USAGE_CPU_HEADER_TITLE);
