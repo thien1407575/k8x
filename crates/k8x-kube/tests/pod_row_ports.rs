@@ -15,7 +15,9 @@ use k8x_kube::resources::{
 };
 
 fn now() -> Timestamp {
-    "2026-11-10T12:00:00Z".parse::<Timestamp>().expect("test-only fixed timestamp")
+    "2026-11-10T12:00:00Z"
+        .parse::<Timestamp>()
+        .expect("test-only fixed timestamp")
 }
 
 fn pod_from(v: Value) -> Pod {
@@ -135,7 +137,8 @@ fn containers_carry_state_and_the_default_container() {
         }
     }));
     let row = pod_row(&pod, now());
-    let got: Vec<(&str, PodContainerState)> = row.containers.iter().map(|c| (c.name.as_str(), c.state)).collect();
+    let got: Vec<(&str, PodContainerState)> =
+        row.containers.iter().map(|c| (c.name.as_str(), c.state)).collect();
     assert_eq!(
         got,
         vec![
@@ -147,7 +150,11 @@ fn containers_carry_state_and_the_default_container() {
         ],
         "main containers only, spec order"
     );
-    assert_eq!(row.default_container.as_deref(), Some("sidecar"), "annotation naming a listed main container");
+    assert_eq!(
+        row.default_container.as_deref(),
+        Some("sidecar"),
+        "annotation naming a listed main container"
+    );
 }
 
 #[test]
