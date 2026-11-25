@@ -62,6 +62,14 @@ body,
   height: 100%;
 }
 
+/* The app shell is a fixed-height desktop window: panes (Inspector, tables,
+   logs) own their scrolling. The document itself never scrolls, so a long
+   pane never adds a second, window-level vertical scrollbar. */
+html,
+body {
+  overflow: hidden;
+}
+
 body {
   margin: 0;
   background: var(--color-bg);
