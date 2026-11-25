@@ -32,6 +32,7 @@ import { panelErrorText, refStatusText } from "../../lib/configData/errors";
 import { useSecretReveal } from "../../lib/configData/useSecretReveal";
 import { displayText } from "../../lib/inspect/inspect";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 import { SecretValueRow } from "./object/SecretSection";
 
 export type InspectorPodConfigProps = {
@@ -425,17 +426,16 @@ export default function InspectorPodConfig({
           Config &amp; env
         </button>
         {expanded && embedded !== true && (
-          <button
-            type="button"
+          <IconButton
+            icon="refresh"
+            label="Refresh"
             data-testid="pod-config-refresh"
             aria-disabled={loading ? true : undefined}
             onClick={() => {
               if (!loading) setTick((t) => t + 1);
             }}
-            className={BTN_CLASS}
-          >
-            Refresh
-          </button>
+            className="aria-disabled:opacity-50"
+          />
         )}
       </div>
       {/* Collapse = unmount for reveal state (B29): the body (and every row

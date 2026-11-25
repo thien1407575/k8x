@@ -25,6 +25,7 @@ import type { CopyValue, LoadConfigMapData } from "../../../lib/configData/types
 import { panelErrorText } from "../../../lib/configData/errors";
 import { displayText } from "../../../lib/inspect/inspect";
 import Icon from "../../icons/Icon";
+import IconButton from "../../icons/IconButton";
 
 export type ConfigMapSectionProps = {
   clusterId: string;
@@ -174,15 +175,12 @@ export default function ConfigMapSection({
                   truncated
                 </span>
               )}
-              <button
-                type="button"
+              <IconButton
+                icon="copy"
+                label={`Copy ${e.key}`}
                 data-testid="config-copy"
-                aria-label={`Copy ${e.key}`}
                 onClick={() => onCopy(e.key, e.value)}
-                className={BTN_CLASS}
-              >
-                Copy
-              </button>
+              />
               {copyStatus[e.key] !== undefined && (
                 <span role="status" className={copyStatus[e.key] === "Copied" ? "text-ok" : "text-err"}>
                   {copyStatus[e.key]}
@@ -219,17 +217,16 @@ export default function ConfigMapSection({
       {embedded !== true && (
         <div className="flex items-center justify-between gap-2">
           <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">Data</h3>
-          <button
-            type="button"
+          <IconButton
+            icon="refresh"
+            label="Refresh"
             data-testid="configmap-refresh"
             aria-disabled={loading ? true : undefined}
             onClick={() => {
               if (!loading) setTick((t) => t + 1);
             }}
-            className={BTN_CLASS}
-          >
-            Refresh
-          </button>
+            className="aria-disabled:opacity-50"
+          />
         </div>
       )}
       {stale === true && <p className="pb-1 text-muted">stale — data may be out of date.</p>}

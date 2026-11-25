@@ -74,8 +74,8 @@ Allowed files:
 - `ui/src/components/portForward/PortForwardList.tsx`, `ui/src/components/topology/TopologyPanel.tsx`
 
 Tasks:
-- [ ] 4.1 Inspector header shell/copy-name, container Logs/Shell rows (new names `Logs of container {name}`, `Shell in container {name}`), env/config/secret Copy, PromQL copy, section Refresh buttons, topology Refresh.
-- [ ] 4.2 Port-forward: ObjectBody forward row (Copy/Copied, Stop, Restart, Dismiss), headers as icon + text (`Port-forward`), per-port button; PortForwardList Copy address (state names kept), Stop, Dismiss.
+- [x] 4.1 Inspector header shell/copy-name, container Logs/Shell rows (new names `Logs of container {name}`, `Shell in container {name}`), env/config/secret Copy, PromQL copy, section Refresh buttons, topology Refresh.
+- [x] 4.2 Port-forward: ObjectBody forward row (Copy/Copied, Stop, Restart, Dismiss), headers as icon + text (`Port-forward`), per-port button; PortForwardList Copy address (state names kept), Stop, Dismiss.
 
 Checks: `just ui-check`, `just guard`.
 DoD: area tests "inspector" green; existing role+name tests (`Copy address`, `/Copied/`, `/Copy failed/`, `Stop`, `Dismiss`, `Start`, `/^copy/i`) green unmodified; `InspectorView.podSpec.test.tsx` Copy name I-3 reported.

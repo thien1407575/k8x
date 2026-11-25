@@ -4,6 +4,7 @@
  */
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import Icon from "../../icons/Icon";
+import IconButton from "../../icons/IconButton";
 import SectionJumpBar, { type JumpSection } from "./SectionJumpBar";
 
 export type FrameState =
@@ -100,9 +101,7 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
           <h2 className="mono min-w-0 flex-1 truncate text-sm font-semibold" title={props.name}>
             {props.name}
           </h2>
-          <button type="button" data-testid={`${p}-copy-name`} onClick={props.onCopyName} className={BTN}>
-            Copy name
-          </button>
+          <IconButton icon="copy" label="Copy name" data-testid={`${p}-copy-name`} onClick={props.onCopyName} />
           <button
             type="button"
             data-testid={`${p}-refresh`}

@@ -19,6 +19,7 @@ import { panelErrorText } from "../../lib/configData/errors";
 import { useSecretReveal } from "../../lib/configData/useSecretReveal";
 import { displayText } from "../../lib/inspect/inspect";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 import { SecretValueRow } from "./object/SecretSection";
 
 export type LoadPodEnvironment = (clusterId: string, namespace: string, pod: string) => Promise<PodEnvironment>;
@@ -219,20 +220,17 @@ function VarRow({
             truncated
           </span>
         )}
-        <button
-          type="button"
+        <IconButton
+          icon="copy"
+          label={`Copy ${row.name}`}
           data-testid="env-copy"
-          aria-label={`Copy ${row.name}`}
           onClick={() =>
             copy(v.value).then(
               () => setCopied("Copied"),
               () => setCopied("Copy failed"),
             )
           }
-          className={BTN_CLASS}
-        >
-          Copy
-        </button>
+        />
         {copied !== null && (
           <span role="status" className="text-muted">
             {copied}
