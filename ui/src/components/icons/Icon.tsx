@@ -31,6 +31,7 @@ export const ICON_NAMES = [
   "more", // ⋯ overflow menu
   "arrow-up", // ↑ previous match
   "arrow-down", // ↓ next match
+  "port-forward", // arrow into a bracket — forward a port (CS-39)
 ] as const;
 
 export type IconName = (typeof ICON_NAMES)[number];
@@ -136,6 +137,16 @@ const DRAWINGS: Record<IconName, ReactElement> = {
   "arrow-down": (
     <path
       d="M8 3v10M3.5 8.5 8 13l4.5-4.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  ),
+  "port-forward": (
+    <path
+      d="M2 8h7M6 4.5 9.5 8 6 11.5M12.5 3v10"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.5"
