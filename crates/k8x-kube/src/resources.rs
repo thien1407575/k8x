@@ -65,6 +65,7 @@ pub struct PodRow {
     #[specta(optional)]
     pub containers: Vec<PodContainerRow>,
     /// CS-40: container kubectl would pick by default (wire: `defaultContainer`).
+    #[specta(optional)]
     pub default_container: Option<String>,
 }
 
@@ -87,6 +88,7 @@ pub enum PortProtocol {
 #[serde(rename_all = "camelCase")]
 pub struct PodPortRow {
     pub container: String,
+    #[specta(optional)]
     pub name: Option<String>,
     pub port: u16,
     pub protocol: PortProtocol,
