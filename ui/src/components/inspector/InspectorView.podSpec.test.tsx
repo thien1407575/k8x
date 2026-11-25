@@ -282,7 +282,8 @@ describe("InspectorView copy name (UXR-16)", () => {
     renderView({ loadDescribe: async () => snap, loadPodSpec: async () => structuredClone(SPEC), copyName });
     const button = await screen.findByTestId("inspector-copy-name");
     expect(button.tagName).toBe("BUTTON");
-    expect(button.textContent).toBe("Copy name");
+    expect(button.getAttribute("aria-label")).toBe("Copy name");
+    expect(button.textContent).toBe("");
     fireEvent.click(button);
     await waitFor(() => expect(copyName).toHaveBeenCalledTimes(1));
     expect(copyName).toHaveBeenCalledWith(NAME);

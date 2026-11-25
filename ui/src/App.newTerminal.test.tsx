@@ -112,7 +112,7 @@ describe("App - Terminal button (CS-26-5)", () => {
     await screen.findByTestId("context-picker");
     const win = screen.getByTestId("new-window-button");
     const term = button();
-    expect(term.textContent).toContain("Terminal");
+    expect(term.getAttribute("aria-label")).toBe("New terminal");
     expect(win.compareDocumentPosition(term) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(win.parentElement).toBe(term.parentElement);
     expect(term.previousElementSibling).toBe(win);
