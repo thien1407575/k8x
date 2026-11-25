@@ -28,6 +28,7 @@
  */
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { Icon } from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 import { SAFE_ANNOUNCE, SAFE_REASON } from "../../lib/safeCluster/writeGate";
 import type { MutationAccess, MutationKind, ResourceRef } from "../../lib/mutation/mutation";
 import {
@@ -174,27 +175,16 @@ export default function ResourceActions({
         const reasonId = `resource-action-${kind}-reason`;
         return (
           <span key={kind} className="inline-flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <IconButton
+              icon={kind}
+              label={BUTTON_LABEL[kind]}
+              text={BUTTON_LABEL[kind]}
               data-testid={`resource-action-${kind}`}
               disabled={pending || denied || protectedObject}
-              aria-disabled={safeCluster ? true : undefined}
-              aria-describedby={
-                safeCluster
-                  ? safeReasonId
-                  : denied
-                    ? reasonId
-                    : protectedObject
-                      ? "resource-actions-protected"
-                      : undefined
-              }
-              onClick={() => (safeCluster ? nudge() : onAction(kind))}
-              className={`rounded border border-border px-2 py-0.5 text-xs text-muted disabled:opacity-50 ${
-                safeCluster ? SAFE_DISABLED_CLASS : "hover:text-accent"
-              }`}
-            >
-              {BUTTON_LABEL[kind]}
-            </button>
+              aria-describedby={denied ? reasonId : protectedObject ? "resource-actions-protected" : undefined}
+              safe={safeCluster ? { reasonId: safeReasonId, nudge } : undefined}
+              onClick={() => onAction(kind)}
+            />
             {denied && (
               <span data-testid={reasonId} id={reasonId} className="text-xs text-err">
                 {accessReason(kind, target)}

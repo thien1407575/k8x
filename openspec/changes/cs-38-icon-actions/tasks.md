@@ -59,8 +59,8 @@ Allowed files:
 - `ui/src/components/mutation/ResourceActions.tsx` (Delete…/Scale…/Restart… -> `IconButton` with `text` + `safe`; `SafeReason`, `useSafeNudge`, denied/protected reasons untouched)
 
 Tasks:
-- [ ] 3.1 FilterBar `copy-kubectl`, PodsTable Logs row button, PodsUsageTable Dismiss, ResourceTable Wide and Refresh -> icon-only.
-- [ ] 3.2 ResourceActions three launchers -> icon + text (`text` equals the old label, so `textContent` stays `Delete…` / `Scale…` / `Restart…`); `safe` replaces the inline gate attributes; behaviour byte-identical.
+- [x] 3.1 FilterBar `copy-kubectl`, PodsTable Logs row button, PodsUsageTable Dismiss, ResourceTable Wide and Refresh -> icon-only.
+- [x] 3.2 ResourceActions three launchers -> icon + text (`text` equals the old label, so `textContent` stays `Delete…` / `Scale…` / `Restart…`); `safe` replaces the inline gate attributes; behaviour byte-identical.
 
 Checks: `just ui-check`, `just guard`.
 DoD: area tests "lists" green; `ResourceActions.test.tsx`, `ResourceActions.safe.test.tsx`, `ResourceActions.clusterScoped.test.tsx`, `AppWiring.test.tsx` green unmodified; PodsTable.logs I-2 reported.

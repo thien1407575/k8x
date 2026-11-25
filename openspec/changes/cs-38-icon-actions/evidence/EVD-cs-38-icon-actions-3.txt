@@ -1,0 +1,19 @@
+EVD-cs-38-icon-actions-3 — slice 38-3 (lists and resource rows)
+Branch ai/cc/cs-38-icon-actions, base 1731c2a. Lane ui: only `just ui-check` + `BASE_REF=1731c2a just guard`.
+
+Converted to IconButton: FilterBar copy-kubectl (copy), PodsTable Logs row button (logs),
+PodsUsageTable pods-usage-notice-dismiss (close), ResourceTable resource-wide (wide,
+aria-pressed kept, no colour class) and resource-refresh (refresh),
+ResourceActions Delete…/Scale…/Restart… (icon + text, `safe` prop replaces inline gate
+attributes; denied/protected aria-describedby and native disabled unchanged).
+
+just ui-check: 8 failed | 3764 passed (3772). Failing tests (none edited):
+- Icon.test.tsx "has the frozen name set"                    -> Integrity-ack I-1 (known, planner)
+- NewTerminalButton.test.tsx :17 and :58, App.newTerminal.test.tsx -> I-4a / I-4b (slice 38-2)
+- iconActions.test.tsx "inspector rows / port-forward (38-4)" x3 -> slice 38-4, not converted here
+- PodsTable.logs.test.tsx :27 expects textContent "Logs"      -> I-2 (REPORT: old text assertion
+  contradicts the icon-only Logs row button required by design 4.1; needs planner integrity-ack).
+- iconActions.test.tsx "lists (38-3)": all green; ResourceActions.test / .safe.test /
+  .clusterScoped.test and AppWiring.test green unmodified.
+BASE_REF=1731c2a just guard: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK.
+Manual GUI evidence deferred until first demo (DECISIONS #32).
