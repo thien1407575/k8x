@@ -7,11 +7,17 @@
  *   `allowed` and `unknown` -> enabled; `notApplicable` -> item omitted; a disabled item never
  *   calls `onAction`;
  * - focus moves to the first enabled item; Esc calls `onClose`; ArrowDown/ArrowUp move focus.
- * Text only. No IPC of its own: RBAC comes only from the injected `access`.
+ * No IPC of its own: RBAC comes only from the injected `access`.
+ *
+ * CS-40 (40-3): with the opt-in `pod` model the menu is the pod menu (Logs, Shell, Port forward,
+ * Open, Copy name, Delete) with per-container / per-port submenus (design §4). Without `pod` the
+ * menu is unchanged. Container and port names are cluster data: they are rendered as text and
+ * used in test ids only; they are never part of a selector.
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
-import Icon from "../icons/Icon";
+import Icon, { ICON_NAMES, type IconName } from "../icons/Icon";
 import { copyText } from "../../lib/clipboard";
+import { tcpPorts, type PodPort } from "../../lib/table/podPorts";
 import type { TableRowMenuHover } from "../../lib/settings/tableSettings";
 import type { Access } from "../../lib/bindings";
 import type { AccessVerb, RowAccess } from "../../lib/mutation/rowAccess";
@@ -19,12 +25,31 @@ import type { ResourceRef } from "../../lib/mutation/mutation";
 
 export type RowMenuAction = "open" | "copyName" | "restart" | "scale" | "cordon" | "uncordon" | "delete";
 
+export type PodMenuState = "running" | "waiting" | "terminated" | "unknown";
+export type PodMenuModel = {
+  /** Main containers, spec order (`PodRow.containers ?? []`). */
+  containers: readonly { name: string; state: PodMenuState }[];
+  /** `PodRow.defaultContainer ?? null`. */
+  defaultContainer: string | null;
+  /** `PodRow.ports ?? []`. */
+  ports: readonly PodPort[];
+  safeCluster: boolean;
+};
+export type PodMenuAction =
+  | { kind: "logs"; container?: string }
+  | { kind: "shell"; container: string }
+  | { kind: "portQuick"; container: string; port: number }
+  | { kind: "portDialog" };
+
 export type RowMenuProps = {
   clusterId: string;
   target: ResourceRef;
   access: RowAccess;
   onAction: (action: RowMenuAction) => void;
   onClose: () => void;
+  /** CS-40: opt-in pod menu model. */
+  pod?: PodMenuModel;
+  onPodAction?: (action: PodMenuAction) => void;
 };
 
 type Item = { action: RowMenuAction; label: string; verb?: AccessVerb };
@@ -53,10 +78,50 @@ function reasonFor(item: Item, target: ResourceRef): string {
   return `You cannot ${item.action} ${target.resource}${where} (RBAC)`;
 }
 
-export default function RowMenu({ clusterId, target, access, onAction, onClose }: RowMenuProps): ReactElement {
+type SubKey = "logs" | "shell" | "portforward";
+
+/** The own items of one menu level (never the items of a nested submenu). */
+function levelItems(menu: Element): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (const wrapper of Array.from(menu.children)) {
+    for (const el of Array.from(wrapper.children)) {
+      if (el.getAttribute("role") === "menuitem") out.push(el as HTMLElement);
+    }
+  }
+  return out;
+}
+
+/** Icons come from CS-38; a name that is not (yet) in the contract renders nothing. */
+function MenuIcon({ name }: { name: string }): ReactElement | null {
+  if (!(ICON_NAMES as readonly string[]).includes(name)) return null;
+  return <Icon name={name as IconName} className="mr-1.5 inline-block align-[-0.125em]" />;
+}
+
+const STATE_DOT: Record<PodMenuState, string> = {
+  running: "bg-ok",
+  waiting: "bg-warn",
+  terminated: "bg-muted",
+  unknown: "bg-muted",
+};
+
+/** Trailing "has a submenu" indicator: a CSS border triangle (no glyph, no text node). */
+function SubmenuTriangle(): ReactElement {
+  return (
+    <span
+      aria-hidden="true"
+      className="ml-2 inline-block h-0 w-0 border-y-4 border-l-4 border-y-transparent border-l-current align-middle"
+    />
+  );
+}
+
+const ITEM_CLASS = "flex w-full items-center rounded px-2 py-1 text-left hover:bg-bg2 focus-visible:bg-bg2";
+
+export default function RowMenu({ clusterId, target, access, onAction, onClose, pod, onPodAction }: RowMenuProps): ReactElement {
   const [answers, setAnswers] = useState<Partial<Record<AccessVerb, Access>>>({});
+  const [openSub, setOpenSub] = useState<SubKey | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const focused = useRef(false);
+  const focusSub = useRef(false);
 
   const items = itemsFor(target);
   const verbKey = [...new Set(items.flatMap((i) => (i.verb ? [i.verb] : [])))].join(",");
@@ -82,42 +147,296 @@ export default function RowMenu({ clusterId, target, access, onAction, onClose }
     menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')?.focus();
   }, []);
 
+  // Opening a submenu (click, Enter, Space, ArrowRight) moves focus to its first item.
+  useEffect(() => {
+    if (openSub === null || !focusSub.current) return;
+    focusSub.current = false;
+    const sub = menuRef.current?.querySelector("[data-submenu]");
+    if (sub) levelItems(sub)[0]?.focus();
+  }, [openSub]);
+
+  const toggleSub = (key: SubKey) => {
+    focusSub.current = openSub !== key;
+    setOpenSub((cur) => (cur === key ? null : key));
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
+    const from = e.target as HTMLElement;
+    const level = from.closest('[role="menu"]');
+    const inSub = level !== null && level !== menuRef.current;
+    if (e.key === "Escape" || (inSub && e.key === "ArrowLeft")) {
       e.preventDefault();
-      onClose();
+      if (inSub) {
+        e.stopPropagation();
+        const parent = level.previousElementSibling as HTMLElement | null;
+        focusSub.current = false;
+        setOpenSub(null);
+        parent?.focus();
+        return;
+      }
+      if (e.key === "Escape") onClose();
+      return;
+    }
+    if (e.key === "ArrowRight") {
+      if (!inSub && from.getAttribute("aria-haspopup") === "menu") {
+        e.preventDefault();
+        const key = from.getAttribute("data-submenu-key") as SubKey | null;
+        if (key !== null) {
+          if (openSub === key) {
+            const sub = from.parentElement?.querySelector("[data-submenu]");
+            if (sub) levelItems(sub)[0]?.focus();
+          } else {
+            focusSub.current = true;
+            setOpenSub(key);
+          }
+        }
+      }
       return;
     }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     e.preventDefault();
-    const els = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    if (level === null) return;
+    const els = levelItems(level);
     if (els.length === 0) return;
-    const at = els.indexOf(document.activeElement as HTMLElement);
+    // The event target is the focused item; a key dispatched on the menu element itself falls
+    // back to the active element (as before CS-40).
+    const at = els.indexOf(els.includes(from) ? from : (document.activeElement as HTMLElement));
     const step = e.key === "ArrowDown" ? 1 : -1;
     els[(at + step + els.length) % els.length]?.focus();
   };
 
-  return (
-    <div ref={menuRef} role="menu" aria-label={`Actions for ${target.name}`} onKeyDown={onKeyDown}>
-      {visible.map((item) => {
-        const denied = item.verb !== undefined && answers[item.verb] === "denied";
-        return (
-          <div key={item.action} role="none">
+  const act = (a: PodMenuAction) => onPodAction?.(a);
+
+  function podItems(model: PodMenuModel): ReactElement[] {
+    const out: ReactElement[] = [];
+    const multi = model.containers.length > 1;
+    const running = model.containers.filter((c) => c.state === "running");
+
+    // 1. Logs: always enabled.
+    out.push(
+      <div key="logs" role="none">
+        {multi ? (
+          <>
             <button
               type="button"
               role="menuitem"
-              data-testid={`row-menu-${item.action}`}
-              aria-disabled={denied ? "true" : "false"}
-              onClick={() => {
-                if (!denied) onAction(item.action);
-              }}
+              data-testid="row-menu-logs"
+              data-submenu-key="logs"
+              aria-haspopup="menu"
+              aria-expanded={openSub === "logs"}
+              aria-disabled="false"
+              className={ITEM_CLASS}
+              onClick={() => toggleSub("logs")}
             >
-              {item.label}
+              <MenuIcon name="logs" />
+              <span className="flex-1">Logs</span>
+              <SubmenuTriangle />
             </button>
-            {denied && <span data-testid={`row-menu-reason-${item.action}`}>{reasonFor(item, target)}</span>}
-          </div>
-        );
-      })}
+            {openSub === "logs" && (
+              <div role="menu" data-submenu="logs" aria-label="Logs container" className="pl-4">
+                {model.containers.map((c) => (
+                  <div key={c.name} role="none">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid={`row-menu-logs-${c.name}`}
+                      aria-disabled="false"
+                      className={ITEM_CLASS}
+                      onClick={() => act({ kind: "logs", container: c.name })}
+                    >
+                      <span
+                        aria-hidden="true"
+                        data-state={c.state}
+                        className={`mr-1.5 inline-block h-2 w-2 rounded-full ${STATE_DOT[c.state]}`}
+                      />
+                      <span>
+                        {c.name}
+                        {c.name === model.defaultContainer ? " (default)" : ""}
+                      </span>
+                      <span className="sr-only">{c.state}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="row-menu-logs"
+            aria-disabled="false"
+            className={ITEM_CLASS}
+            onClick={() => act({ kind: "logs" })}
+          >
+            <MenuIcon name="logs" />
+            Logs
+          </button>
+        )}
+      </div>,
+    );
+
+    // 2. Shell: safe cluster / no running container disable it; several running -> submenu.
+    const shellReason = model.safeCluster
+      ? "Safe cluster: shell is blocked (Settings › Clusters)"
+      : running.length === 0
+        ? "No running container"
+        : null;
+    const onlyRunning = running.length === 1 ? running[0] : undefined;
+    out.push(
+      <div key="shell" role="none">
+        {shellReason !== null ? (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="row-menu-shell"
+              aria-disabled="true"
+              className={`${ITEM_CLASS} opacity-60`}
+              onClick={() => undefined}
+            >
+              <MenuIcon name="shell" />
+              Shell
+            </button>
+            <span data-testid="row-menu-reason-shell" className="block px-2 pb-1 text-muted">
+              {shellReason}
+            </span>
+          </>
+        ) : onlyRunning !== undefined ? (
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="row-menu-shell"
+            aria-disabled="false"
+            className={ITEM_CLASS}
+            onClick={() => act({ kind: "shell", container: onlyRunning.name })}
+          >
+            <MenuIcon name="shell" />
+            Shell
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="row-menu-shell"
+              data-submenu-key="shell"
+              aria-haspopup="menu"
+              aria-expanded={openSub === "shell"}
+              aria-disabled="false"
+              className={ITEM_CLASS}
+              onClick={() => toggleSub("shell")}
+            >
+              <MenuIcon name="shell" />
+              <span className="flex-1">Shell</span>
+              <SubmenuTriangle />
+            </button>
+            {openSub === "shell" && (
+              <div role="menu" data-submenu="shell" aria-label="Shell container" className="pl-4">
+                {running.map((c) => (
+                  <div key={c.name} role="none">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid={`row-menu-shell-${c.name}`}
+                      aria-disabled="false"
+                      className={ITEM_CLASS}
+                      onClick={() => act({ kind: "shell", container: c.name })}
+                    >
+                      {c.name}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>,
+    );
+
+    // 3. Port forward: omitted without a declared TCP port; allowed on a safe cluster (#55).
+    const tcp = tcpPorts(model.ports);
+    if (tcp.length > 0) {
+      out.push(
+        <div key="portforward" role="none">
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="row-menu-portforward"
+            data-submenu-key="portforward"
+            aria-haspopup="menu"
+            aria-expanded={openSub === "portforward"}
+            aria-disabled="false"
+            className={ITEM_CLASS}
+            onClick={() => toggleSub("portforward")}
+          >
+            <MenuIcon name="port-forward" />
+            <span className="flex-1">Port forward</span>
+            <SubmenuTriangle />
+          </button>
+          {openSub === "portforward" && (
+            <div role="menu" data-submenu="portforward" aria-label="Port forward" className="pl-4">
+              {tcp.map((p) => (
+                <div key={`${p.port}-${p.protocol}`} role="none">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid={`row-menu-portforward-${p.port}-${p.protocol}`}
+                    aria-disabled="false"
+                    className={ITEM_CLASS}
+                    onClick={() => act({ kind: "portQuick", container: p.container, port: p.port })}
+                  >
+                    {`${p.port}/${p.protocol}${p.name ? ` ${p.name}` : ""}`}
+                  </button>
+                </div>
+              ))}
+              <div role="separator" className="my-1 border-t border-border" />
+              <div role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="row-menu-portforward-dialog"
+                  aria-disabled="false"
+                  className={ITEM_CLASS}
+                  onClick={() => act({ kind: "portDialog" })}
+                >
+                  Forward…
+                </button>
+              </div>
+            </div>
+          )}
+        </div>,
+      );
+    }
+    return out;
+  }
+
+  const renderItem = (item: Item): ReactElement => {
+    const denied = item.verb !== undefined && answers[item.verb] === "denied";
+    return (
+      <div key={item.action} role="none">
+        <button
+          type="button"
+          role="menuitem"
+          data-testid={`row-menu-${item.action}`}
+          aria-disabled={denied ? "true" : "false"}
+          className={pod !== undefined ? ITEM_CLASS : undefined}
+          onClick={() => {
+            if (!denied) onAction(item.action);
+          }}
+        >
+          {pod !== undefined && item.action === "copyName" && <MenuIcon name="copy" />}
+          {item.label}
+        </button>
+        {denied && <span data-testid={`row-menu-reason-${item.action}`}>{reasonFor(item, target)}</span>}
+      </div>
+    );
+  };
+
+  return (
+    <div ref={menuRef} role="menu" aria-label={`Actions for ${target.name}`} onKeyDown={onKeyDown}>
+      {pod !== undefined && podItems(pod)}
+      {visible.map(renderItem)}
     </div>
   );
 }
@@ -132,21 +451,31 @@ export type RowMenuConfig = {
   access: RowAccess;
   hover: TableRowMenuHover;
   onAction: (action: Exclude<RowMenuAction, "open" | "copyName">, target: ResourceRef) => void;
+  /** CS-40: pods table only. `safeCluster` gates Shell; `onAction` may return a promise (a rejection is shown as a hint). */
+  pod?: {
+    safeCluster: boolean;
+    onAction: (action: PodMenuAction, pod: { namespace: string; name: string }) => void | Promise<void>;
+  };
 };
 
 /**
  * The trigger cell of one row: a button that opens `RowMenu` in a small popover. "open" and
  * "copyName" are handled here (`onOpen`, clipboard); the rest goes to `config.onAction`.
- * The click never reaches the row (no accidental inspect).
+ * The click never reaches the row (no accidental inspect). CS-40: `pod` is the model built by
+ * `PodsTable` from the row; `onPodAction` receives the Logs / Shell / Port forward actions.
  */
 export function RowMenuButton({
   config,
   target,
   onOpen,
+  pod,
+  onPodAction,
 }: {
   config: RowMenuConfig;
   target: ResourceRef;
   onOpen: () => void;
+  pod?: PodMenuModel;
+  onPodAction?: (action: PodMenuAction) => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   // A stable ref per row: RowMenu re-queries RBAC when `target` changes identity.
@@ -183,6 +512,15 @@ export function RowMenuButton({
             target={stable}
             access={config.access}
             onClose={close}
+            pod={pod}
+            onPodAction={
+              onPodAction === undefined
+                ? undefined
+                : (action) => {
+                    setOpen(false);
+                    onPodAction(action);
+                  }
+            }
             onAction={(action) => {
               setOpen(false);
               if (action === "open") onOpen();
