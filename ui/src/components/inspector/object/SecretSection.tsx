@@ -26,6 +26,7 @@ import { panelErrorText } from "../../../lib/configData/errors";
 import { useSecretReveal, type RevealState } from "../../../lib/configData/useSecretReveal";
 import { displayText } from "../../../lib/inspect/inspect";
 import Icon from "../../icons/Icon";
+import IconButton from "../../icons/IconButton";
 
 export type SecretSectionProps = {
   clusterId: string;
@@ -103,17 +104,15 @@ export function SecretValueRow({
       >
         {revealed ? "Hide" : "Reveal"}
       </button>
-      <button
-        type="button"
+      <IconButton
+        icon="copy"
+        label={`Copy ${keyName}`}
         data-testid="secret-copy"
-        aria-label={`Copy ${keyName}`}
         aria-disabled={copyDisabled ? true : undefined}
         aria-describedby={copyDisabled ? hintId : undefined}
         onClick={onCopy}
-        className={BTN_CLASS}
-      >
-        Copy
-      </button>
+        className="aria-disabled:opacity-50"
+      />
       {copyDisabled && (
         <span id={hintId} className="sr-only">
           {st.outcome !== undefined ? "No text value to copy" : "Reveal the value first to copy it"}
@@ -358,15 +357,14 @@ export default function SecretSection({
                 {displayText(current.data.secretType)}
               </span>
             )}
-            <button
-              type="button"
+            <IconButton
+              icon="refresh"
+              label="Refresh"
               data-testid="secret-refresh"
               aria-disabled={loading ? true : undefined}
               onClick={onRefresh}
-              className={BTN_CLASS}
-            >
-              Refresh
-            </button>
+              className="aria-disabled:opacity-50"
+            />
           </div>
         </div>
       )}

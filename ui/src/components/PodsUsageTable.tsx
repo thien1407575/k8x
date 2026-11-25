@@ -29,6 +29,7 @@ import type { PodUsageListArgs } from "../lib/api";
 import { usageScopeKey } from "../lib/metrics/listScope";
 import { reasonLabel } from "../lib/metrics/usage";
 import { usePodUsageList, type LoadUsageList } from "../lib/metrics/usePodUsageList";
+import IconButton from "./icons/IconButton";
 import PodsTable, { type PodsUsageColumns } from "./PodsTable";
 
 export type PodsUsageTableProps = Omit<ComponentProps<typeof PodsTable>, "usage"> & {
@@ -79,14 +80,13 @@ export default function PodsUsageTable({
           <span>
             {reasonLabel(unavailable.reason)} — {unavailable.hint}
           </span>
-          <button
-            type="button"
+          <IconButton
+            icon="close"
+            label="Dismiss"
             data-testid="pods-usage-notice-dismiss"
             onClick={() => setDismissedScope(scopeKey)}
-            className="ml-auto shrink-0 rounded border border-border px-2 py-0.5 hover:text-accent"
-          >
-            Dismiss
-          </button>
+            className="ml-auto"
+          />
         </div>
       )}
       {usage !== undefined && view.truncated && (

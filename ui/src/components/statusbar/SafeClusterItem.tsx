@@ -6,28 +6,12 @@
  * lock mark and the Settings rows.
  */
 import type { ReactElement, Ref } from "react";
+import { Icon } from "../icons/Icon";
 import { safeStatusItem } from "../../lib/safeCluster/sourceText";
 import type { SafeState } from "../../lib/safeCluster/types";
 
 export function LockIcon({ className = "" }: { className?: string }): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      focusable="false"
-      viewBox="0 0 16 16"
-      width="12"
-      height="12"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={`shrink-0 ${className}`}
-    >
-      <rect x="3" y="7" width="10" height="7" rx="1.5" />
-      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
-    </svg>
-  );
+  return <Icon name="lock" className={`shrink-0 ${className}`} />;
 }
 
 export type SafeClusterItemProps = {

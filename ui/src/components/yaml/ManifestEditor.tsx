@@ -20,6 +20,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 import { SAFE_DISABLED_CLASS, SafeReason, useSafeNudge } from "../mutation/ResourceActions";
 import { errorText } from "../inspector/InspectorView";
 import {
@@ -417,14 +418,7 @@ export function ManifestEditor({
             {locked}
           </ManifestNote>
           {onClose !== undefined && (
-            <button
-              type="button"
-              data-testid="manifest-close-tab"
-              onClick={onClose}
-              className="rounded border border-border bg-panel px-3 py-1 text-xs text-muted hover:text-fg"
-            >
-              Close tab
-            </button>
+            <IconButton icon="close" label="Close tab" data-testid="manifest-close-tab" onClick={onClose} />
           )}
         </div>
       )}

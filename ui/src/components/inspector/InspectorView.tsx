@@ -69,11 +69,12 @@ import {
 import { useSectionState, type SectionDef } from "../../lib/inspect/sectionState";
 import { statusTone, type StatusTone } from "../PodsTable";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 import { startErrorText } from "../portForward/PortForwardDialog";
 import InspectorFrame,{ type FrameState } from "./frame/InspectorFrame";
 import InspectorSection from "./frame/InspectorSection";
 import { SAFE_REASON } from "../../lib/safeCluster/writeGate";
-import { SAFE_DISABLED_CLASS, useSafeNudge } from "../mutation/ResourceActions";
+import { useSafeNudge } from "../mutation/ResourceActions";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
 import InspectorHistory from "./InspectorHistory";
@@ -257,8 +258,6 @@ const STATUS_CLASS: Record<StatusTone, string> = {
   muted: "text-muted",
 };
 
-const ACTION_BTN =
-  "inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-muted hover:text-accent disabled:opacity-50";
 const MENU_ITEM = "rounded px-2 py-1 text-left text-fg hover:bg-panel2";
 
 /** S5/S6/S7 — one error frame for every failure, with Retry. */
@@ -616,19 +615,15 @@ export default function InspectorView({
   const primaryActions =
     showData && onShell !== undefined ? (
       <>
-        <button
-          type="button"
+        <IconButton
+          icon="shell"
+          label={`Open shell in pod ${pod}`}
           data-testid="inspector-shell"
-          aria-label={`Open shell in pod ${pod}`}
           disabled={deleted}
-          aria-disabled={safeCluster ? true : undefined}
-          aria-describedby={safeCluster ? "inspector-shell-safe-reason" : undefined}
           title={deleted ? "The pod was deleted" : undefined}
-          onClick={safeCluster ? safeNudge : onShell}
-          className={safeCluster ? `${ACTION_BTN} ${SAFE_DISABLED_CLASS}` : ACTION_BTN}
-        >
-          Shell
-        </button>
+          onClick={onShell}
+          safe={safeCluster ? { reasonId: "inspector-shell-safe-reason", nudge: safeNudge } : undefined}
+        />
         {safeCluster && (
           <>
             <span id="inspector-shell-safe-reason" className="sr-only">
@@ -760,24 +755,23 @@ export default function InspectorView({
                 {(onContainerLogs !== undefined || (onContainerShell !== undefined && c.kind !== "ephemeral")) && (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {onContainerLogs !== undefined && (
-                      <button
-                        type="button"
+                      <IconButton
+                        icon="logs"
+                        label={`Logs of container ${c.name}`}
                         data-testid={`inspector-container-logs-${c.name}`}
-                        className="rounded border border-border px-2 py-0.5 hover:bg-panel"
                         onClick={() => onContainerLogs(c.name)}
-                      >
-                        Logs
-                      </button>
+                      />
                     )}
                     {onContainerShell !== undefined && c.kind !== "ephemeral" && (
                       <>
-                        <button
-                          type="button"
+                        <IconButton
+                          icon="shell"
+                          label={`Shell in container ${c.name}`}
                           data-testid={`inspector-container-shell-${c.name}`}
                           aria-disabled={
                             safeCluster || c.kind === "init" || c.state.state !== "running" ? "true" : undefined
                           }
-                          className="rounded border border-border px-2 py-0.5 hover:bg-panel aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                           onClick={() => {
                             // CS-37: shell/exec is a write on a safe cluster (fail closed).
                             if (safeCluster) {
@@ -787,9 +781,7 @@ export default function InspectorView({
                             if (c.kind === "init" || c.state.state !== "running") return;
                             onContainerShell(c.name);
                           }}
-                        >
-                          Shell
-                        </button>
+                        />
                         {safeCluster ? (
                           <span className="text-muted">{SAFE_REASON}</span>
                         ) : (

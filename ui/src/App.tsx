@@ -67,6 +67,7 @@ import {
 import type { LayoutRole, LayoutView, WireLayout, WireSeed } from "./lib/bindings";
 import FilterBar from "./components/FilterBar";
 import Icon, { type IconName } from "./components/icons/Icon";
+import { IconButton } from "./components/icons/IconButton";
 import InspectorView from "./components/inspector/InspectorView";
 import InspectorResizeHandle from "./components/inspector/frame/InspectorResizeHandle";
 import { INSPECTOR_WIDTH_DEFAULT } from "./lib/inspect/panelWidth";
@@ -4894,25 +4895,21 @@ export default function App() {
               stale since {clockTime(staleTime)}
             </span>
           )}
-          <button
-            type="button"
+          <IconButton
+            icon="density"
+            label="Density"
             data-testid="density-toggle"
             aria-pressed={density === "comfortable"}
-            className="ml-auto rounded border border-border px-2 py-0.5 hover:text-accent"
+            className="ml-auto"
             onClick={toggleDensity}
-          >
-            Density
-          </button>
-          <button
-            type="button"
+          />
+          <IconButton
+            icon="refresh"
+            label={busy ? "Refresh (busy)" : "Refresh"}
             data-testid="refresh-pods"
             disabled={busy}
-            className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 hover:text-accent disabled:opacity-50"
             onClick={refresh}
-          >
-            <Icon name="refresh" className="shrink-0" />
-            {busy ? "Refresh (busy)" : "Refresh"}
-          </button>
+          />
         </div>
 
         {/* Filter row — CS-06b-2c-1: the Columns menu sits beside the bar
@@ -5179,11 +5176,11 @@ export default function App() {
         const objClusterScope = objNs === null || objNs === "";
         const objActions = (
           <>
-            <button
-              type="button"
-              data-testid="object-inspector-yaml"
-              aria-label="Open YAML"
+            <IconButton
+              icon="yaml"
+              label="Open YAML"
               title="Open YAML (y)"
+              data-testid="object-inspector-yaml"
               onClick={() =>
                 registry.dispatch(
                   {
@@ -5194,20 +5191,13 @@ export default function App() {
                   whenContextOf(document.activeElement),
                 )
               }
-              className="rounded border border-border px-1.5 py-0.5 text-xs text-muted hover:text-fg"
-            >
-              YAML
-            </button>
-            <button
-              type="button"
+            />
+            <IconButton
+              icon="copy"
+              label="Copy name"
               data-testid="object-inspector-copy"
-              aria-label="Copy name"
-              title="Copy name"
               onClick={() => void copyText(objName).catch(() => undefined)}
-              className="rounded border border-border px-1.5 py-0.5 text-xs text-muted hover:text-fg"
-            >
-              Copy
-            </button>
+            />
             {pinned !== null ? (
               <ResourceActions
                 safeCluster={windowSafe}
@@ -5874,15 +5864,12 @@ export default function App() {
               />
             </div>
             {zone === "bottom" && (
-              <button
-                type="button"
+              <IconButton
+                icon="terminal"
+                label="New terminal"
                 data-testid="terminal-new"
-                aria-label="New terminal"
-                className="shrink-0 border-b border-border bg-panel px-3 text-xs text-muted hover:text-fg"
                 onClick={openExtraTerminal}
-              >
-                + Terminal
-              </button>
+              />
             )}
             {dockId !== null && (
               <div className="flex shrink-0 items-center border-b border-border bg-panel px-1">
@@ -6195,15 +6182,13 @@ export default function App() {
           {applyDocs.open && !helmOpen && !topologyOpen && pinned !== null && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
-                <button
-                  type="button"
+                <IconButton
+                  icon="arrow-left"
+                  label="Back to tabs"
                   data-testid="apply-docs-back"
                   disabled={applyBusy}
                   onClick={() => setApplyDocs((a) => ({ ...a, open: false }))}
-                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg disabled:opacity-50"
-                >
-                  ← Back to tabs
-                </button>
+                />
               </div>
               {/* Default namespace = the picker's value; "all namespaces" falls
                   back to "default" (a namespaced document needs one). */}
@@ -6222,14 +6207,12 @@ export default function App() {
           {topologyOpen && !helmOpen && pinned !== null && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
-                <button
-                  type="button"
+                <IconButton
+                  icon="arrow-left"
+                  label="Back to tabs"
                   data-testid="topology-back"
                   onClick={() => setTopologyOpen(false)}
-                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg"
-                >
-                  ← Back to tabs
-                </button>
+                />
               </div>
               {/* Namespace = the picker's value; "all namespaces" falls back to
                   "default" (the topology is always one namespace, design §4). */}
@@ -6250,14 +6233,12 @@ export default function App() {
           {helmOpen && pinned !== null && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
-                <button
-                  type="button"
+                <IconButton
+                  icon="arrow-left"
+                  label="Back to tabs"
                   data-testid="helm-back"
                   onClick={() => setHelmOpen(false)}
-                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg"
-                >
-                  ← Back to tabs
-                </button>
+                />
               </div>
               <HelmPanel
                 key={pinned.id}
