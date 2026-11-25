@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CS-39 Inspector port-forward mockup</title>
+<style>
+:root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--accent:#4c8dff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;--onaccent:#08101f;--mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;--tx:11.6px;--ts:13px}
+[data-theme="k8x-light"]{--bg:#fff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;--fg:#1f2328;--muted:#4f5862;--accent:#0a58c2;--ok:#17702f;--warn:#7d5200;--err:#b4232b;--info:#0a5bb8;--onaccent:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:var(--ts)/1.4 system-ui,"Segoe UI",sans-serif}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bar{display:flex;gap:12px;align-items:center;padding:6px 12px;background:var(--bg2);border-bottom:1px solid var(--border);font-size:var(--tx);color:var(--muted)}
+.bar button{background:var(--panel);border:1px solid var(--border2);border-radius:5px;padding:2px 8px;cursor:pointer}
+.wrap{display:flex;justify-content:flex-end;min-height:calc(100vh - 36px)}
+.dock{width:420px;border-left:1px solid var(--border);background:var(--bg2);padding:12px;position:relative}
+h3{margin:0 0 2px;font:600 var(--ts) var(--mono);overflow-wrap:anywhere}
+.sub{color:var(--muted);font-size:var(--tx);margin-bottom:8px}
+.card{border:1px solid var(--border);border-radius:5px;background:color-mix(in srgb,var(--panel) 50%,transparent);padding:10px;margin-bottom:8px}
+.card h4{margin:0 0 6px;font:600 var(--ts) var(--mono)}
+.mono{font-family:var(--mono)}.muted{color:var(--muted)}
+.ports{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px}
+.chip{display:inline-flex;align-items:center;gap:4px;min-height:24px;min-width:24px;padding:2px 6px;border:1px solid var(--border2);border-radius:4px;background:var(--panel);font-family:var(--mono);font-size:var(--tx);cursor:pointer}
+.chip:hover:not([aria-disabled=true]){color:var(--accent);background:var(--panel2)}
+.chip[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+.chip[data-state=active]{border-color:color-mix(in srgb,var(--ok) 45%,transparent);cursor:pointer}
+.chip[data-state=active] .dot{color:var(--ok)}
+.ico{width:13px;height:13px;flex:none}
+.why{color:var(--muted);font-size:var(--tx)}
+.dlg{position:absolute;left:12px;top:150px;width:320px;background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:12px;box-shadow:0 6px 20px rgba(0,0,0,.35);font-size:12px;z-index:5}
+.dlg[hidden]{display:none}
+.dlg h2{margin:0;font:600 var(--ts) var(--mono)}
+.dlg label{display:flex;gap:8px;align-items:center;margin:3px 0}
+.dlg input[type=text]{width:96px;background:var(--bg2);border:1px solid var(--border);border-radius:4px;padding:2px 6px}
+.row{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:12px}
+.row .l{margin-right:auto;background:none;border:1px solid var(--border);border-radius:4px;padding:3px 10px;color:var(--muted)}
+.btn{border:1px solid var(--border);background:var(--panel);border-radius:4px;padding:3px 12px;color:var(--muted);cursor:pointer}
+.btn.pri{border-color:color-mix(in srgb,var(--accent) 40%,transparent);background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent)}
+.list{position:absolute;left:12px;bottom:12px;width:360px;background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:10px;font-size:12px}
+.list[hidden]{display:none}
+.note{margin:12px;max-width:62ch;color:var(--muted);font-size:var(--tx)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="pf" viewBox="0 0 16 16"><path d="M2 8h7M6 4.5 9.5 8 6 11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.5 3v10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="dot" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4" fill="currentColor"/></symbol>
+</svg>
+<div class="bar">
+  <b>CS-39 mockup</b><span>Pod Inspector · Containers · fake data</span>
+  <button id="theme" type="button">Toggle theme</button>
+  <button id="notrun" type="button" aria-pressed="false">Pod not Running</button>
+  <button id="safe" type="button" aria-pressed="false">Safe cluster (still enabled)</button>
+  <button id="reset" type="button">Reset</button>
+</div>
+<p class="note">Click <b>8080/TCP</b> → dialog opens preselected (Esc cancels and returns focus; Start makes the chip active). Click an active chip → forwards list. <b>53/UDP</b> and <b>3868/SCTP</b> are aria-disabled with a reason. Init container ports stay plain text.</p>
+<div class="wrap">
+<aside class="dock" aria-label="Inspector · pod/web-0">
+  <h3>web-0</h3>
+  <div class="sub mono">shop · 10.0.3.17 · Running</div>
+  <section class="card" aria-label="api">
+    <h4>api</h4>
+    <div class="muted">Image <span class="mono" style="color:var(--fg)">registry.example.com/shop/api:2.4.1</span></div>
+    <div class="ports" id="ports-api">
+      <span class="muted">Ports</span>
+      <span class="muted">http</span>
+      <button type="button" class="chip" id="p8080" data-state="enabled" aria-label="Port-forward 8080/TCP of container api" title="Port-forward 8080/TCP of container api"><svg class="ico"><use href="#pf"/></svg>8080/TCP</button>
+      <span class="muted">metrics</span>
+      <button type="button" class="chip" id="p9090" data-state="enabled" aria-label="Port-forward 9090/TCP of container api" title="Port-forward 9090/TCP of container api"><svg class="ico"><use href="#pf"/></svg>9090/TCP</button>
+      <span class="muted">dns</span>
+      <button type="button" class="chip" aria-disabled="true" data-state="disabled" aria-describedby="r53" aria-label="Port-forward 53/UDP of container api" title="Port-forward 53/UDP of container api"><svg class="ico"><use href="#pf"/></svg>53/UDP</button>
+      <span class="why" id="r53">Only TCP ports can be forwarded</span>
+      <span class="muted">diameter</span>
+      <button type="button" class="chip" aria-disabled="true" data-state="disabled" aria-describedby="r3868" aria-label="Port-forward 3868/SCTP of container api" title="Port-forward 3868/SCTP of container api"><svg class="ico"><use href="#pf"/></svg>3868/SCTP</button>
+      <span class="why" id="r3868">Only TCP ports can be forwarded</span>
+    </div>
+    <div class="why" id="podreason" hidden>Pod is not running</div>
+  </section>
+  <section class="card" aria-label="migrate">
+    <h4>migrate (init)</h4>
+    <div class="muted">Ports <span class="mono" style="color:var(--fg)">5432/TCP</span> <span class="why">(init container: not forwardable)</span></div>
+  </section>
+
+  <div class="dlg" id="dlg" role="dialog" aria-label="Port forward web-0" hidden>
+    <h2>Port forward web-0</h2>
+    <div class="mono muted">shop</div>
+    <p class="muted" style="margin:8px 0 2px;font-weight:600">Remote port (in the pod)</p>
+    <div role="radiogroup" aria-label="Remote port (in the pod)">
+      <label><input type="radio" name="rp" value="8080" checked><span class="mono">8080</span><span class="muted">api · http</span></label>
+      <label><input type="radio" name="rp" value="9090"><span class="mono">9090</span><span class="muted">api · metrics</span></label>
+      <label><input type="radio" name="rp" value="other"><span>other:</span><input type="text" aria-label="Remote port" placeholder="1–65535"></label>
+    </div>
+    <p class="muted" style="margin:10px 0 2px;font-weight:600">Local port</p>
+    <div><input type="text" id="lp" aria-label="Local port" placeholder="any free port"> <span class="muted">empty = any free port</span></div>
+    <p class="muted" style="margin:8px 0 0">Listens on 127.0.0.1 only (this computer).</p>
+    <div class="row"><button type="button" class="l" id="seelist" hidden>Active forwards (1)</button><button type="button" class="btn" id="cancel">Cancel</button><button type="button" class="btn pri" id="start">Start</button></div>
+  </div>
+
+  <div class="list" id="list" role="region" aria-label="Active port forwards" hidden>
+    <b>Active forwards</b>
+    <div class="mono" style="margin:6px 0">web-0:<span id="lrp">8080</span> -&gt; 127.0.0.1:<span id="llp">50123</span></div>
+    <button type="button" class="btn" id="closelist">Close</button>
+  </div>
+</aside>
+</div>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var dlg=$("dlg"),trigger=null,active={};
+  function setActive(btn,remote,local){
+    btn.setAttribute("data-state","active");
+    btn.setAttribute("aria-label","Port-forward "+remote+"/TCP of container api: active on 127.0.0.1:"+local+", open forwards");
+    btn.innerHTML='<svg class="ico dot"><use href="#dot"/></svg>'+remote+'/TCP <span id="act-'+remote+'">127.0.0.1:'+local+'</span>';
+    active[remote]=local;
+  }
+  function openDlg(btn,port){
+    trigger=btn; dlg.hidden=false;
+    var r=dlg.querySelector('input[value="'+port+'"]'); r.checked=true;
+    $("seelist").hidden=Object.keys(active).length===0;
+    var rect=btn.getBoundingClientRect(), host=dlg.parentElement.getBoundingClientRect();
+    dlg.style.top=(rect.bottom-host.top+4)+"px";
+    r.focus();
+  }
+  function closeDlg(){dlg.hidden=true; if(trigger&&trigger.isConnected)trigger.focus();}
+  ["p8080","p9090"].forEach(function(id){
+    var b=$(id), port=id.slice(1);
+    b.addEventListener("click",function(){
+      if(b.getAttribute("aria-disabled")==="true")return;
+      if(b.getAttribute("data-state")==="active"){$("lrp").textContent=port;$("llp").textContent=active[port];$("list").hidden=false;return;}
+      openDlg(b,port);
+    });
+  });
+  $("cancel").onclick=closeDlg;
+  dlg.addEventListener("keydown",function(e){if(e.key==="Escape"){e.preventDefault();closeDlg();}});
+  $("start").onclick=function(){
+    var sel=dlg.querySelector('input[name=rp]:checked').value; if(sel==="other")return;
+    var local=$("lp").value.trim()||String(50123+Object.keys(active).length);
+    setActive($("p"+sel),sel,local); closeDlg();
+  };
+  $("seelist").onclick=function(){$("list").hidden=false;};
+  $("closelist").onclick=function(){$("list").hidden=true;};
+  $("theme").onclick=function(){var d=document.documentElement;d.getAttribute("data-theme")==="k8x-light"?d.removeAttribute("data-theme"):d.setAttribute("data-theme","k8x-light");};
+  $("notrun").onclick=function(){
+    var on=this.getAttribute("aria-pressed")!=="true"; this.setAttribute("aria-pressed",String(on));
+    $("podreason").hidden=!on;
+    ["p8080","p9090"].forEach(function(id){var b=$(id); if(on)b.setAttribute("aria-disabled","true"); else b.removeAttribute("aria-disabled");});
+  };
+  $("safe").onclick=function(){this.setAttribute("aria-pressed",String(this.getAttribute("aria-pressed")!=="true"));};
+  $("reset").onclick=function(){location.reload();};
+})();
+</script>
+</body>
+</html>
