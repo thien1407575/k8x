@@ -6083,7 +6083,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="col-start-1 col-end-4 row-start-2 row-end-3 flex min-h-0">
+      <main className="col-start-1 col-end-4 row-start-2 row-end-3 flex min-h-0 overflow-hidden">
         {/* CS-21-1 (design wiring 2): the resource sidebar replaces the P0
             scaffold placeholder and exists ONLY while a cluster is connected
             (ui-ux §1: DOM order = tab order, titlebar → sidebar → main). */}
