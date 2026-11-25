@@ -1,0 +1,17 @@
+EVD-cs-38-icon-actions-2 — slice 38-2 (shell, App toolbar, Inspector header)
+Branch ai/cc/cs-38-icon-actions, base 1731c2a. Lane ui: only `just ui-check` + `BASE_REF=1731c2a just guard`.
+
+Converted to IconButton: App.tsx density-toggle, refresh-pods, object-inspector-yaml,
+object-inspector-copy, terminal-new, apply-docs-back, topology-back, helm-back;
+NewTerminalButton (safe prop, title=SAFE_REASON when gated), NewWindowButton,
+SettingsButton, MainSplit Unsplit.
+
+just ui-check: 11 failed | 3761 passed (3772). Failing tests (none edited):
+- Icon.test.tsx "has the frozen name set"                    -> Integrity-ack I-1 (known, planner)
+- NewTerminalButton.test.tsx :17 and :58 (textContent)       -> Integrity-ack I-4a
+- App.newTerminal.test.tsx :115 (textContent "Terminal")     -> Integrity-ack I-4b
+- iconActions.test.tsx "lists (38-3)" x4, "inspector rows / port-forward (38-4)" x3
+                                                             -> belong to slices 38-3/38-4, not converted here
+- iconActions.test.tsx area "shell": green.
+BASE_REF=1731c2a just guard: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK.
+Manual GUI evidence deferred until first demo (DECISIONS #32).

@@ -45,9 +45,9 @@ Allowed files:
 - `ui/src/components/shell/NewTerminalButton.tsx`, `ui/src/components/shell/MainSplit.tsx`, `ui/src/components/shell/NewWindowButton.tsx`, `ui/src/components/shell/SettingsButton.tsx`
 
 Tasks:
-- [ ] 2.1 App.tsx buttons -> `IconButton` (`refresh-pods` keeps the `Refresh` / `Refresh (busy)` name and `disabled` logic; `density-toggle` keeps `aria-pressed`; `object-inspector-yaml` keeps title `Open YAML (y)`).
-- [ ] 2.2 `NewTerminalButton` -> `IconButton icon="terminal" label="New terminal"`, `shortcut`, `aria-keyshortcuts`, safe title unchanged (`title={SAFE_REASON}` override when gated), `disabled` passthrough.
-- [ ] 2.3 `MainSplit` Unsplit -> icon-only `unsplit`; `NewWindowButton`/`SettingsButton` -> `IconButton` with `new-window` / `settings` (same test ids, names, titles).
+- [x] 2.1 App.tsx buttons -> `IconButton` (`refresh-pods` keeps the `Refresh` / `Refresh (busy)` name and `disabled` logic; `density-toggle` keeps `aria-pressed`; `object-inspector-yaml` keeps title `Open YAML (y)`).
+- [x] 2.2 `NewTerminalButton` -> `IconButton icon="terminal" label="New terminal"`, `shortcut`, `aria-keyshortcuts`, safe title unchanged (`title={SAFE_REASON}` override when gated), `disabled` passthrough.
+- [x] 2.3 `MainSplit` Unsplit -> icon-only `unsplit`; `NewWindowButton`/`SettingsButton` -> `IconButton` with `new-window` / `settings` (same test ids, names, titles).
 
 Checks: `just ui-check`, `just guard`.
 DoD: `iconActions.test.tsx` area "shell" green; existing tests green except the Integrity-ack rows I-4a/I-4b (NewTerminalButton, App.newTerminal), which are reported.

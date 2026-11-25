@@ -8,6 +8,7 @@
  * the deferred GUI evidence (DECISIONS #32), not here.
  */
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
+import { IconButton } from "../icons/IconButton";
 import { SPLIT_RATIO_MAX, SPLIT_RATIO_MIN, type MainSplit as MainSplitState } from "../../lib/shell/shellStore";
 
 export type MainSplitProps = {
@@ -125,9 +126,7 @@ export default function MainSplit({ split, renderGroup, secondaryEmpty, onRatioC
             }}
           >
             <p style={{ margin: 0 }}>{EMPTY_TEXT}</p>
-            <button type="button" onClick={onUnsplit}>
-              Unsplit
-            </button>
+            <IconButton icon="unsplit" label="Unsplit" onClick={onUnsplit} />
           </div>
         ) : (
           renderGroup(1)
