@@ -31,9 +31,9 @@ Allowed files:
 - NEW implementer-owned test: `ui/src/App.inspectorPortForward.test.tsx` covering the wiring — clicking an Inspector port opens the dialog with that radio checked; Esc returns focus to the port button; Start success keeps the button and flips it to `active` (mock `startPortForward`; follow the `App.inspector.test.tsx` setup).
 
 Tasks:
-- [ ] 2.1 Per-port button/states in `InspectorView` (enabled / active / UDP-SCTP / not running / deleted), main containers only; Ports line byte-identical when `onPortForward` is absent.
-- [ ] 2.2 App wiring: trigger lookup by exact `data-testid` comparison (no selector interpolation); `onOpenPortForwards` → `setForwardsOpen(true)`.
-- [ ] 2.3 Implementer-owned App wiring test (above).
+- [x] 2.1 Per-port button/states in `InspectorView` (enabled / active / UDP-SCTP / not running / deleted), main containers only; Ports line byte-identical when `onPortForward` is absent.
+- [x] 2.2 App wiring: trigger lookup by exact `data-testid` comparison (no selector interpolation); `onOpenPortForwards` → `setForwardsOpen(true)`.
+- [x] 2.3 Implementer-owned App wiring test (above).
 
 Checks: `just ui-check`, `just guard`.
 

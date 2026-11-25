@@ -1,0 +1,10 @@
+CS-39 slice 39-2 — Inspector port buttons + App wiring
+Screenshot/video evidence deferred until the first demo (DECISIONS #32); mockup.html is the visual reference.
+
+$ just ui-check
+  tsc --noEmit: clean; eslint: clean
+  vitest: Test Files 384 passed (384); Tests 3699 passed (3699)
+  includes: InspectorView.portForward.test.tsx (green), App.inspectorPortForward.test.tsx (2 new, green),
+            all InspectorView.*.test.tsx, App.inspector*.test.tsx, PortForward*.test.tsx
+
+Manual check needed: focus ring / hit-target visuals (>=24px) in a real WebView.
