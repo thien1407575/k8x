@@ -17,3 +17,7 @@ Mockup: `mockup.html` in this change (Artifact publish skipped headless; optiona
 - OQ-11: keep `row-action-hint` — CS-39 adds an Inspector inline alert, not a toast mechanism.
 - Integrity-acks: **I-6 sanctioned** for 40-1 (add fields to the two `PodRow` literals only, no assertion changes). **I-1, I-2, I-3 accepted**; sanctioned for the 40-2 implementer with exactly the scope of design §6 (I-1 drop the exact-list pin at podColumns.test.ts:23; I-2 the three literal header pairs -> short headers; I-3 the listed `hasUsageColumns() === false` / Q7 assertions), PR labelled `integrity-ack`. Nothing else in existing tests may change.
 - Ordering: 40-1 (rust lane) now. 40-2 after 40-1 + CS-38 38-3; 40-3 after 40-2 + CS-38 38-1 + CS-39 merge (rebase points design §1).
+
+## Re-review 2026-11-25 (design §2 "Wire (P8)" amended in c59180a)
+- Amendment is a factual correction from the 40-1 verifier: `default_container` and `PodPortRow.name` take `#[specta(optional)]` only (serde unchanged, JSON keeps `null`) because specta emits `Option` as required on the Serialize side. Confirmed by the Zone B slice review (review-40-1.md, APPROVED). No scope or security change.
+Reviewed-Commit: c59180af3c99197f1e96b1f2530a11ac42588824
