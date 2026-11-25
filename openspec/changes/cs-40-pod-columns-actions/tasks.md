@@ -108,7 +108,7 @@ I-1 `podColumns.test.ts:23` · I-2 literal long CPU/MEM header text (`PodsTable.
 - [ ] No new dependency, no new unsafe, no new IPC
 - [ ] PR from template: AI disclosure + Zone + checklist; evidence deferred (#32), `mockup.html` is the G1 design evidence
 - [ ] 40-1: `security-reviewer` run and addressed
-- [ ] Integrity-acks resolved by the planner (or accepted) before merge
+- [x] Integrity-acks resolved by the planner (or accepted) before merge (I-1, I-2, I-3 replaced; I-6 sanctioned in 40-1)
 
 ## Open questions (planner → maintainer/Opus; each with a recommendation)
 
