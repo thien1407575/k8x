@@ -44,7 +44,7 @@ export const ICON_NAMES = [
   "restart",
   "copy",
   "stop",
-  "port-forward",
+  "port-forward", // arrow into a bracket — forward a port (CS-39 drawing wins, R-38-G1-1)
   "undo",
   "wide",
   "density",
@@ -211,7 +211,16 @@ const DRAWINGS: Record<IconName, ReactElement> = {
     </>
   ),
   stop: <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" />,
-  "port-forward": <path d="M2 8h8M7 4.5 10.5 8 7 11.5M13.5 3.5v9" {...LINE} />,
+  "port-forward": (
+    <path
+      d="M2 8h7M6 4.5 9.5 8 6 11.5M12.5 3v10"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  ),
   undo: <path d="M5.5 3 2.5 6l3 3M2.5 6h6a4 4 0 0 1 0 8H6" {...LINE} />,
   wide: <path d="M8 2.5v11M5 5 2 8l3 3M11 5l3 3-3 3" {...LINE} />,
   density: <path d="M2.5 5h11M2.5 8h11M2.5 11h11" {...LINE} />,
