@@ -2874,7 +2874,7 @@ export type PodPortRow_Deserialize = {
 /**  One declared container port (safe presentation DTO). */
 export type PodPortRow_Serialize = {
 	container: string,
-	name: string | null,
+	name?: string | null,
 	port: number,
 	protocol: PortProtocol,
 };
@@ -2948,7 +2948,7 @@ export type PodRow_Serialize = {
 	 */
 	containers?: PodContainerRow[],
 	/**  CS-40: container kubectl would pick by default (wire: `defaultContainer`). */
-	defaultContainer: string | null,
+	defaultContainer?: string | null,
 };
 
 /**  Inspector pod-spec payload. Wire type (`resource_describe_pod_spec`). */
