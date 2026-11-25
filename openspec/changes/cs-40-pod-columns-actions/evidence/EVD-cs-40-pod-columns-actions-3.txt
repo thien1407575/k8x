@@ -1,0 +1,28 @@
+EVD cs-40 slice 40-3 (pod row menu + App wiring, UI lane) — real command output, 2026-11-25
+$ just ui-check
+  tsc --noEmit: PASS
+  eslint --max-warnings=0: PASS
+  vitest: Test Files 6 failed | 383 passed (389); Tests 10 failed (see classification)
+Slice 40-3 tests GREEN: RowMenu.pod.test.tsx (all but the icon test), PodsTable.cs40.test.tsx
+  "pod row menu wiring (40-3)" (3/3), RowMenu.test.tsx (untouched), implementer-owned
+  ui/src/App.podMenu.test.tsx (8 tests: (a) logs 1 + multi container, (b) shell + safe cluster,
+  (c) quick-forward localPort 0 + rejected -> "Port forward failed: ..." in row-action-hint,
+  (d) Forward... opens port-forward-dialog, (e) Delete -> typed-confirm dialog, (f) keyboard focus).
+Remaining failures (10), none edited:
+  Icon contract, needs CS-38 (not merged in this branch; ICON_NAMES has no logs/shell/port-forward/copy):
+    ui/src/components/list/RowMenu.pod.test.tsx:107 "icon-first" (data-icon="logs" ...).
+    RowMenu renders an icon only when its name is in ICON_NAMES, so the icons appear once CS-38
+    lands with those names (report if CS-38 names differ).
+  Integrity-acks from slice 40-2, unchanged, planner replaces at G1:
+    I-1 ui/src/lib/table/podColumns.test.ts:23
+    I-2 PodsTable.sort.test.tsx:121 ; PodsTable.usage.test.tsx:66 ; App.usage.test.tsx:141
+    I-3 PodsUsageTable.test.tsx:77, 138, 154, 185
+$ BASE_REF=32b8955 just guard: zone-guard 0 Zone A (4 Zone B files from slice 40-1); test-integrity OK.
+No new IPC: this slice changes nothing under crates/, ui/src/lib/api.ts or ui/src/lib/bindings.ts.
+Deviation: CS-39 (onPortQuickForward helper) is NOT in this branch. portQuick calls the existing
+  startForward({pod, clusterId, containers: null, trigger: null, focusBack: null}, port, 0) in
+  App.tsx (podRowMenuConfig, next to openLogs). Rebase onto CS-39: swap that call for its helper.
+App.tsx note: the pod config is built as podRowMenuConfig (= rowMenuConfig + pod) after openLogs,
+  because startForward/openExecTab/startPfFlow are declared after rowMenuConfig (TDZ in the deps array).
+Not run (UI lane): cargo / just check / gen-types / just it.
+Manual GUI evidence deferred until the first demo (DECISIONS #32).

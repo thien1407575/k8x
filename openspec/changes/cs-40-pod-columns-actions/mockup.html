@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS-40 mockup — pod columns and row menu (fake data)</title>
+<style>
+/* Tokens copied from ui/src/index.css (@theme + k8x-light). Fake data only: example.com, 10.0.x.x */
+:root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;
+--text-xs:11.6px;--text-sm:13px}
+:root[data-theme="light"]{--bg:#ffffff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;--fg:#1f2328;--muted:#4f5862;--faint:#5a636d;--accent:#0a58c2;--ok:#17702f;--warn:#7d5200;--err:#b4232b;--info:#0a5bb8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:var(--text-sm)/1.45 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+.mono{font-family:"Cascadia Code","JetBrains Mono",Consolas,monospace}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;user-select:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--bg2);font-size:var(--text-xs);color:var(--muted)}
+.bar label{display:inline-flex;gap:4px;align-items:center}
+.chip{border:1px solid var(--border);border-radius:4px;padding:2px 8px;color:var(--muted)}
+.chip:hover{border-color:var(--border2);color:var(--fg)}
+.safe-badge{margin-left:auto;color:var(--info);display:none}
+body.safe .safe-badge{display:inline}
+.filter{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border)}
+.filter input{flex:1;background:var(--bg2);border:1px solid var(--border);border-radius:4px;color:var(--fg);padding:4px 8px;font:inherit}
+.rel{position:relative}
+.menu{position:absolute;z-index:20;min-width:11rem;background:var(--panel2);border:1px solid var(--border2);border-radius:4px;padding:4px;font-size:var(--text-xs);box-shadow:0 4px 12px rgba(0,0,0,.35)}
+.menu.right{right:0;top:100%;margin-top:2px}
+.menu.sub{left:100%;top:-5px;margin-left:2px}
+.menu[hidden]{display:none}
+.item{display:flex;align-items:center;gap:6px;width:100%;text-align:left;padding:4px 8px;border-radius:3px;outline:0}
+.item:hover,.item:focus-visible{background:var(--panel)}
+.item[aria-disabled="true"]{color:var(--faint);cursor:not-allowed;border:1px dashed var(--border2)}
+.item.danger{color:var(--err)}
+.item .grow{flex:1}
+.tri{width:0;height:0;border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:5px solid currentColor}
+.reason{display:block;padding:0 8px 4px 28px;color:var(--faint);font-size:var(--text-xs)}
+.sep{height:1px;background:var(--border);margin:4px 0}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.dot[data-state="running"]{background:var(--ok)}.dot[data-state="waiting"]{background:var(--warn)}.dot[data-state="terminated"]{background:var(--muted)}.dot[data-state="unknown"]{background:var(--faint)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+svg.i{width:1em;height:1em;flex:none;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.wrap{overflow:auto}
+table{width:100%;border-collapse:collapse;font-size:var(--text-xs)}
+thead th{position:sticky;top:0;background:var(--bg2);text-align:left;color:var(--muted);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:4px 8px;border-bottom:1px solid color-mix(in srgb,var(--border) 40%,transparent);white-space:nowrap}
+tr:hover td{background:color-mix(in srgb,var(--panel) 60%,transparent)}
+.r{text-align:right}.muted{color:var(--muted)}.faint{color:var(--faint)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}.info{color:var(--info)}
+tr.errrow td{background:color-mix(in srgb,var(--err) 7%,transparent)}
+.trunc{max-width:12rem;overflow:hidden;text-overflow:ellipsis}
+.icon-btn{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border);border-radius:4px;color:var(--muted);font-size:14px}
+.icon-btn:hover{border-color:var(--border2);color:var(--fg)}
+.sortbtn{color:inherit}.sortbtn:hover{color:var(--accent)}
+.sortbtn[data-dir="asc"]::after,.sortbtn[data-dir="desc"]::after{content:"";display:inline-block;margin-left:4px;border-left:4px solid transparent;border-right:4px solid transparent}
+.sortbtn[data-dir="asc"]::after{border-bottom:4px solid currentColor}.sortbtn[data-dir="desc"]::after{border-top:4px solid currentColor}
+.notice{display:none;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--bg2) 50%,transparent);color:var(--muted);font-size:var(--text-xs)}
+.notice.on{display:flex}
+.hint{padding:4px 12px;border-top:1px solid var(--border);background:var(--bg2);color:var(--muted);font-size:var(--text-xs);min-height:26px}
+.legend{padding:8px 12px;color:var(--faint);font-size:var(--text-xs)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-logs" viewBox="0 0 16 16"><path d="M2 3.5h12M2 7h9M2 10.5h12M2 14h7"/></symbol>
+  <symbol id="i-shell" viewBox="0 0 16 16"><path d="M3 4l5 4-5 4M9 12.5h4"/></symbol>
+  <symbol id="i-pf" viewBox="0 0 16 16"><path d="M2 8h9M8 4.5L11.5 8 8 11.5M14 3v10"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1.5 1.5 0 0 0-1.5-1.5H4a1.5 1.5 0 0 0-1.5 1.5V9A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><circle cx="8" cy="3.5" r="1" fill="currentColor"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="8" cy="12.5" r="1" fill="currentColor"/></symbol>
+</svg>
+
+<div class="bar" role="toolbar" aria-label="Mockup controls">
+  <strong style="color:var(--fg)">CS-40 mockup</strong>
+  <label><input type="checkbox" id="t-metrics" checked> metrics-server available</label>
+  <label><input type="checkbox" id="t-safe"> safe cluster (#55)</label>
+  <label><input type="checkbox" id="t-light"> light theme</label>
+  <label><input type="checkbox" id="t-subset"> multi-namespace subset view</label>
+  <span class="safe-badge">Safe cluster · read-only</span>
+</div>
+
+<div class="bar" style="background:transparent">
+  <span id="scope">Pods · namespace: shop</span>
+  <span class="ok">● Live · updated 2s ago</span>
+</div>
+
+<div class="notice" id="notice" role="status">
+  <span>metrics-server not available — install it to see usage (kubectl apply -f https://example.com/metrics-server.yaml)</span>
+  <button class="chip" style="margin-left:auto" id="dismiss" aria-label="Dismiss">Dismiss</button>
+</div>
+
+<div class="filter">
+  <input id="q" placeholder="Filter pods — try 8080 or http" aria-label="Filter pods">
+  <div class="rel">
+    <button class="chip" id="colbtn" aria-haspopup="menu" aria-expanded="false">Columns</button>
+    <div class="menu right" id="colmenu" role="menu" aria-label="Pods columns" hidden></div>
+  </div>
+</div>
+
+<div class="wrap">
+<table id="tbl" aria-label="Pods"><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table>
+</div>
+<div class="hint" id="hint" role="status" aria-live="polite"></div>
+<div class="legend">Fake data (example.com, 10.0.x.x). Row menu: click the ⋮ button; ArrowRight / Enter opens a submenu, ArrowLeft / Esc closes it, Up/Down stay inside one level. Hover never opens a submenu. Click the Ports header to sort by first port.</div>
+
+<script>
+"use strict";
+// ---- fake data -------------------------------------------------------------
+const PODS = [
+  {name:"web-6b8d7f5c9-q8f2j", ns:"shop", ready:"2/2", status:"Running", restarts:0, cpu:"140m", mem:"176Mi", node:"node-a", ip:"10.0.3.18", age:"3d",
+   ports:[{c:"app",n:"http",p:8080,pr:"TCP"},{c:"app",n:null,p:9090,pr:"TCP"},{c:"dns",n:"dns-udp",p:53,pr:"UDP"}],
+   cs:[{n:"app",s:"running"},{n:"sidecar",s:"running"}], def:"app"},
+  {name:"worker-5f7c9d-ml3x8", ns:"shop", ready:"1/1", status:"Running", restarts:1, cpu:"12m", mem:"64Mi", node:"node-a", ip:"10.0.2.9", age:"3d",
+   ports:[], cs:[{n:"main",s:"running"}], def:"main"},
+  {name:"canary-88f9d-2p4k7", ns:"shop", ready:"0/1", status:"Pending", restarts:0, cpu:null, mem:null, node:null, ip:null, age:"6m",
+   ports:[{c:"app",n:"http",p:8080,pr:"TCP"}], cs:[{n:"app",s:"waiting"}], def:"app"},
+  {name:"batch-7c7d8f9b-xk2l4", ns:"shop", ready:"1/3", status:"CrashLoopBackOff", restarts:5, cpu:"3m", mem:"22Mi", node:"node-b", ip:"10.0.1.12", age:"41m", err:true,
+   ports:[{c:"api",n:"grpc",p:50051,pr:"TCP"}], cs:[{n:"api",s:"running"},{n:"job",s:"terminated"},{n:"stuck",s:"waiting"}], def:"api"},
+  {name:"dns-cache-0", ns:"shop", ready:"1/1", status:"Running", restarts:0, cpu:"1m", mem:"9Mi", node:"node-b", ip:"10.0.1.4", age:"9d",
+   ports:[{c:"dns",n:null,p:53,pr:"UDP"}], cs:[{n:"dns",s:"running"}], def:"dns"},
+];
+const COLS = [
+  ["status","Status"],["name","Name"],["ready","Ready"],["restarts","Restarts"],["cpu","CPU"],["mem","MEM"],
+  ["ports","Ports"],["node","Node"],["ip","IP"],["age","Age"],["logs","Logs"],
+];
+const state = {hidden:new Set(), sort:null, metrics:true, safe:false, subset:false, q:"", noticeDismissed:false};
+
+// ---- helpers (names are cluster data: text nodes only, exact-id lookups only) --
+const $ = (id) => document.getElementById(id);
+function el(tag, props, ...kids){
+  const e = document.createElement(tag);
+  for (const [k,v] of Object.entries(props||{})) {
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v; else e.setAttribute(k, String(v));
+  }
+  for (const kid of kids) e.append(kid);
+  return e;
+}
+function icon(name){ const s = document.createElementNS("http://www.w3.org/2000/svg","svg"); s.setAttribute("class","i"); s.setAttribute("aria-hidden","true");
+  const u = document.createElementNS("http://www.w3.org/2000/svg","use"); u.setAttribute("href","#i-"+name); s.append(u); return s; }
+const tcp = (p) => { const seen = new Set(); return p.ports.filter(x => x.pr==="TCP" && !seen.has(x.p) && seen.add(x.p)); };
+function cell(ports){
+  if (!ports.length) return "—";
+  const seen = new Set(), out = [];
+  for (const x of ports) { const t = x.pr==="TCP" ? String(x.p) : x.p+"/"+x.pr; if(!seen.has(t)){ seen.add(t); out.push(t);} }
+  return out.length>4 ? out.slice(0,4).join(", ")+" +"+(out.length-4) : out.join(", ");
+}
+const tip = (ports) => ports.length ? ports.map(x => (x.n? x.n+":":"")+x.p+"/"+x.pr).join("\n") : "No declared ports";
+const visibleCols = () => COLS.filter(([id]) => !state.hidden.has(id) && (state.subset ? id!=="cpu" && id!=="mem" : true));
+
+// ---- columns menu ----------------------------------------------------------
+function renderColMenu(){
+  const m = $("colmenu"); m.replaceChildren();
+  for (const [id,label] of COLS) {
+    if (state.subset && (id==="cpu"||id==="mem")) continue;   // subset views have no usage list
+    const b = el("button",{class:"item",role:"menuitemcheckbox","aria-checked":String(!state.hidden.has(id)),"data-testid":"pods-column-toggle-"+id});
+    b.append(el("span",{text:state.hidden.has(id)?"☐":"☑"}), el("span",{class:"grow",text:label}));
+    b.addEventListener("click",()=>{ state.hidden.has(id)?state.hidden.delete(id):state.hidden.add(id); renderColMenu(); render(); });
+    m.append(b);
+  }
+  m.append(el("div",{class:"sep"}));
+  const r = el("button",{class:"item",role:"menuitem",text:"Reset columns"});
+  r.addEventListener("click",()=>{ state.hidden.clear(); renderColMenu(); render(); closeColMenu(); });
+  m.append(r);
+}
+function closeColMenu(){ $("colmenu").hidden = true; $("colbtn").setAttribute("aria-expanded","false"); }
+$("colbtn").addEventListener("click",()=>{ const m=$("colmenu"); m.hidden=!m.hidden; $("colbtn").setAttribute("aria-expanded",String(!m.hidden)); if(!m.hidden){ renderColMenu(); m.querySelector("[role=menuitemcheckbox]")?.focus(); } });
+$("colmenu").addEventListener("keydown",(e)=>{ if(e.key==="Escape"){ closeColMenu(); $("colbtn").focus(); } });
+
+// ---- table -----------------------------------------------------------------
+function rows(){
+  let r = PODS.filter(p => {
+    if (!state.q) return true;
+    const hay = [p.status,p.name,p.ns,p.ready,String(p.restarts),p.age,p.node||"",p.ip||"",...p.ports.flatMap(x=>[String(x.p),x.p+"/"+x.pr,x.n||""])].join("\n").toLowerCase();
+    return hay.includes(state.q.toLowerCase());
+  });
+  if (state.sort) {
+    const f = (p) => p.ports.length ? p.ports[0].p : null;
+    const d = state.sort==="asc"?1:-1;
+    r = [...r].sort((a,b)=>{ const x=f(a), y=f(b); if(x===null&&y===null) return 0; if(x===null) return 1; if(y===null) return -1; return (x-y)*d; });
+  }
+  return r;
+}
+function render(){
+  const head = $("head"); head.replaceChildren();
+  const cols = visibleCols();
+  for (const [id,label] of cols) {
+    const th = el("th",{scope:"col"});
+    if (id==="logs") { th.append(el("span",{class:"sr",text:"Actions"})); }
+    else if (id==="ports") {
+      const b = el("button",{class:"sortbtn","data-testid":"pods-sort-ports","data-dir":state.sort||"",text:label});
+      b.addEventListener("click",()=>{ state.sort = state.sort===null?"asc":state.sort==="asc"?"desc":null; render(); });
+      th.append(b); th.setAttribute("aria-sort", state.sort==="asc"?"ascending":state.sort==="desc"?"descending":"none");
+    } else if (id==="cpu"||id==="mem") {
+      th.textContent = label; th.className="r";
+      th.title = state.metrics ? (id==="cpu"?"Current CPU usage · source: metrics-server":"Current memory working set · source: metrics-server") : "Requires metrics-server";
+    } else { th.textContent = label; if (id==="restarts"||id==="age") th.className="r"; }
+    head.append(th);
+  }
+  head.append(el("th",{scope:"col"}, el("span",{class:"sr",text:"Actions"})));
+  const body = $("body"); body.replaceChildren();
+  for (const p of rows()) {
+    const tr = el("tr",{class:p.err?"errrow":"","data-testid":"pod-row-"+p.name});
+    for (const [id] of cols) {
+      const td = el("td");
+      if (id==="status") { td.append(el("span",{class:p.status==="Running"?"ok":p.err?"err":"warn",text:"● "+p.status})); }
+      else if (id==="name") { td.className="mono"; td.textContent=p.name; td.title=p.name; }
+      else if (id==="ready") td.textContent=p.ready;
+      else if (id==="restarts") { td.className="r "+(p.restarts>0?"err":""); td.textContent=String(p.restarts); }
+      else if (id==="cpu"||id==="mem") { td.className="r mono muted"; const v=p[id]; td.textContent = state.metrics&&v?v:"—";
+        td.title = state.metrics ? (v?"":"no sample for this pod") : "metrics-server not available — install it to see usage"; td.dataset.testid="pod-"+id+"-"+p.name; }
+      else if (id==="ports") { const d = el("div",{class:"trunc",text:cell(p.ports)}); td.append(d); td.title=tip(p.ports); td.dataset.testid="pod-ports-"+p.name; }
+      else if (id==="node") { td.className="faint"; td.textContent=p.node||"—"; }
+      else if (id==="ip") { td.className="mono muted"; td.textContent=p.ip||"—"; }
+      else if (id==="age") { td.className="r faint"; td.textContent=p.age; }
+      else if (id==="logs") { const b=el("button",{class:"icon-btn","aria-label":"Logs for "+p.name,title:"Logs for "+p.name}); b.append(icon("logs"));
+        b.addEventListener("click",()=>say("Opened logs of "+(p.def||p.cs[0].n)+" in "+p.name)); td.append(b); }
+      tr.append(td);
+    }
+    const mtd = el("td"); mtd.append(rowMenu(p)); tr.append(mtd);
+    body.append(tr);
+  }
+  $("notice").className = "notice" + (!state.metrics && !state.subset && !state.noticeDismissed ? " on" : "");
+  $("scope").textContent = state.subset ? "Pods · namespaces: shop, billing (subset)" : "Pods · namespace: shop";
+}
+function say(t){ $("hint").textContent = t; clearTimeout(say.t); say.t = setTimeout(()=>{ $("hint").textContent=""; }, 4000); }
+
+// ---- row menu ---------------------------------------------------------------
+let openMenu = null;
+function closeRowMenu(focusTrigger){ if(openMenu){ const t=openMenu.trigger; openMenu.root.remove(); t.setAttribute("aria-expanded","false"); openMenu=null; if(focusTrigger) t.focus(); } }
+document.addEventListener("mousedown",(e)=>{ if(openMenu && !openMenu.wrap.contains(e.target)) closeRowMenu(false); });
+
+function rowMenu(p){
+  const wrap = el("span",{class:"rel"});
+  const trig = el("button",{class:"icon-btn","data-testid":"row-menu-trigger","aria-haspopup":"menu","aria-expanded":"false","aria-label":"Actions for "+p.name,title:"Actions for "+p.name});
+  trig.append(icon("more"));
+  trig.addEventListener("click",()=>{ if(openMenu && openMenu.trigger===trig){ closeRowMenu(true); return; } closeRowMenu(false); build(); });
+  wrap.append(trig);
+  function build(){
+    const root = el("div",{class:"menu right",role:"menu","aria-label":"Actions for "+p.name});
+    const items = [];  // top-level
+    const run = (t)=>{ closeRowMenu(true); say(t); };
+    function parent(testid, label, ic, subItems, disabledReason){
+      const holder = el("div",{role:"none",class:"rel"});
+      const b = el("button",{class:"item",role:"menuitem","data-testid":testid,"aria-disabled":disabledReason?"true":"false"});
+      if(ic) b.append(icon(ic)); else b.append(el("span",{style:"width:1em"}));
+      b.append(el("span",{class:"grow",text:label}));
+      if(subItems && !disabledReason){ b.setAttribute("aria-haspopup","menu"); b.setAttribute("aria-expanded","false"); b.append(el("span",{class:"tri"})); }
+      holder.append(b);
+      if(disabledReason){ holder.append(el("span",{class:"reason","data-testid":"row-menu-reason-"+testid.replace("row-menu-",""),text:disabledReason})); }
+      if(subItems && !disabledReason){
+        const sub = el("div",{class:"menu sub",role:"menu","aria-label":label+" submenu",hidden:""});
+        for(const s of subItems) sub.append(s);
+        holder.append(sub);
+        const toggle = (focusFirst)=>{ const open = sub.hidden; sub.hidden = !open; b.setAttribute("aria-expanded",String(open)); if(open&&focusFirst) sub.querySelector("[role=menuitem]")?.focus(); };
+        b.addEventListener("click",()=>toggle(true));
+        b.addEventListener("keydown",(e)=>{ if(e.key==="ArrowRight"){ e.preventDefault(); e.stopPropagation(); if(sub.hidden) toggle(true); else sub.querySelector("[role=menuitem]")?.focus(); } });
+        sub.addEventListener("keydown",(e)=>{ if(e.key==="ArrowLeft"||e.key==="Escape"){ e.preventDefault(); e.stopPropagation(); sub.hidden=true; b.setAttribute("aria-expanded","false"); b.focus(); } else navKey(e,sub); });
+      }
+      items.push(b); root.append(holder); return b;
+    }
+    const leaf = (testid,label,fn,ic,danger)=>{ const b=el("button",{class:"item"+(danger?" danger":""),role:"menuitem","data-testid":testid}); if(ic)b.append(icon(ic)); b.append(el("span",{class:"grow",text:label})); b.addEventListener("click",fn); return b; };
+    // Logs
+    const subLogs = p.cs.length>1 ? p.cs.map(c=>{ const b=leaf("row-menu-logs-"+c.n,"",()=>run("Opened logs of "+c.n+" in "+p.name)); b.querySelector(".grow").textContent=c.n+(c.n===p.def?" (default)":"");
+      b.prepend(el("span",{class:"dot","data-state":c.s,"aria-hidden":"true"})); b.append(el("span",{class:"faint",text:c.s})); return b; }) : null;
+    const logs = parent("row-menu-logs","Logs","logs",subLogs,null);
+    if(!subLogs) logs.addEventListener("click",()=>run("Opened logs of "+p.def+" in "+p.name));
+    // Shell
+    const running = p.cs.filter(c=>c.s==="running");
+    const shellReason = state.safe ? "Safe cluster: shell is blocked (Settings › Clusters)" : running.length===0 ? "No running container" : null;
+    const subShell = !shellReason && running.length>1 ? running.map(c=>{ const b=leaf("row-menu-shell-"+c.n,c.n,()=>run("Opened shell in "+c.n+" (/bin/sh)")); b.prepend(el("span",{class:"dot","data-state":c.s,"aria-hidden":"true"})); return b; }) : null;
+    const shell = parent("row-menu-shell","Shell","shell",subShell,shellReason);
+    if(!subShell && !shellReason) shell.addEventListener("click",()=>run("Opened shell in "+running[0].n+" (/bin/sh)"));
+    if(shellReason) shell.addEventListener("click",(e)=>{ e.preventDefault(); say(shellReason); });
+    // Port forward (hidden when no TCP port; allowed on a safe cluster)
+    const tp = tcp(p);
+    if(tp.length){
+      const sub = tp.map(x=>{ const b=leaf("row-menu-portforward-"+x.p+"-"+x.pr,"",()=>run("Forwarding 127.0.0.1:"+(50000+x.p%1000)+" → "+p.name+":"+x.p)); b.querySelector(".grow").textContent=x.p+"/"+x.pr+(x.n?"  "+x.n:""); return b; });
+      sub.push(el("div",{class:"sep",role:"separator"}));
+      sub.push(leaf("row-menu-portforward-dialog","Forward…",()=>run("Opened the port-forward dialog for "+p.name)));
+      parent("row-menu-portforward","Port forward","pf",sub,null);
+    }
+    // Open / Copy / Delete
+    const open = leaf("row-menu-open","Open",()=>run("Opened the Inspector for "+p.name)); items.push(open); root.append(el("div",{role:"none"},open));
+    const copy = leaf("row-menu-copyName","Copy name",()=>run("Copied "+p.name),"copy"); items.push(copy); root.append(el("div",{role:"none"},copy));
+    root.append(el("div",{class:"sep",role:"separator"}));
+    const del = leaf("row-menu-delete","Delete",()=>run("Delete → typed confirm: type “delete” (unchanged, #40)"),null,true); items.push(del); root.append(el("div",{role:"none"},del));
+    root.addEventListener("keydown",(e)=>{ if(e.key==="Escape"){ e.preventDefault(); closeRowMenu(true); } else navKey(e,root); });
+    wrap.append(root); trig.setAttribute("aria-expanded","true");
+    openMenu = {root, trigger:trig, wrap};
+    const first = items.find(b=>b.getAttribute("aria-disabled")!=="true"); if(first) first.focus();
+  }
+  return wrap;
+}
+// Up/Down navigate only the level of the event target (never a global query)
+function navKey(e, levelRoot){
+  if(e.key!=="ArrowDown" && e.key!=="ArrowUp") return;
+  const menu = e.target.closest("[role=menu]"); if(menu!==levelRoot) return;
+  const own = [...menu.children].flatMap(c => c.getAttribute("role")==="menuitem" ? [c] : c.getAttribute("role")==="none" ? [...c.children].filter(x=>x.getAttribute("role")==="menuitem") : []);
+  if(!own.length) return; e.preventDefault(); e.stopPropagation();
+  const at = own.indexOf(e.target.closest("[role=menuitem]")); const step = e.key==="ArrowDown"?1:-1;
+  own[(at+step+own.length)%own.length].focus();
+}
+
+// ---- toolbar ---------------------------------------------------------------
+$("t-metrics").addEventListener("change",(e)=>{ state.metrics=e.target.checked; state.noticeDismissed=false; render(); });
+$("t-safe").addEventListener("change",(e)=>{ state.safe=e.target.checked; document.body.classList.toggle("safe",state.safe); closeRowMenu(false); });
+$("t-light").addEventListener("change",(e)=>{ document.documentElement.dataset.theme = e.target.checked?"light":"dark"; });
+$("t-subset").addEventListener("change",(e)=>{ state.subset=e.target.checked; renderColMenu(); render(); });
+$("dismiss").addEventListener("click",()=>{ state.noticeDismissed=true; render(); });
+$("q").addEventListener("input",(e)=>{ state.q=e.target.value; render(); });
+render(); renderColMenu();
+</script>
+</body>
+</html>

@@ -70,11 +70,11 @@ afterEach(() => {
 });
 
 describe("PodsUsageTable — columns", () => {
-  it("no columns and no notice before the first result", () => {
+  it("columns (dashes) and no notice before the first result", () => {
     const load = vi.fn<LoadUsageList>(() => new Promise<PodUsageList>(() => undefined));
     view(load);
     expect(screen.getByTestId("pods-table")).toBeTruthy();
-    expect(hasUsageColumns()).toBe(false);
+    expect(hasUsageColumns()).toBe(true); // CS-40 I-3: D2 reverses Q7
     expect(screen.queryByTestId("pods-usage-notice")).toBeNull();
     expect(load).toHaveBeenCalledWith(ARGS);
   });
@@ -132,14 +132,16 @@ describe("PodsUsageTable — columns", () => {
 });
 
 describe("PodsUsageTable — no metrics-server (ruling Q7)", () => {
-  it("never available → columns hidden + one notice (reason — hint)", async () => {
+  it("never available → columns kept with dashes + one notice (reason — hint)", async () => {
     view(vi.fn<LoadUsageList>(async () => structuredClone(UNAVAILABLE)));
     await flush();
-    expect(hasUsageColumns()).toBe(false);
+    // CS-40 I-3: D2 reverses Q7 — columns render, cells are dashes, header says why.
+    expect(hasUsageColumns()).toBe(true);
+    expect(screen.getByRole("columnheader", { name: USAGE_CPU_HEADER }).getAttribute("title")).toBe("Requires metrics-server");
     const notice = screen.getByTestId("pods-usage-notice");
     expect(notice.getAttribute("role")).toBe("status");
     expect(notice.textContent).toContain(`metrics-server not available — ${MOCK_METRICS_HINT}`);
-    expect(screen.queryByTestId(`pod-cpu-${Q8F2J.name}`)).toBeNull();
+    expect(screen.getByTestId(`pod-cpu-${Q8F2J.name}`).textContent).toBe("—");
   });
 
   it("Dismiss hides the notice for this scope, also across later polls", async () => {
@@ -151,7 +153,7 @@ describe("PodsUsageTable — no metrics-server (ruling Q7)", () => {
     await flush(16_000);
     expect(load).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId("pods-usage-notice")).toBeNull();
-    expect(hasUsageColumns()).toBe(false);
+    expect(hasUsageColumns()).toBe(true); // CS-40 I-3
   });
 
   it("a new scope shows the notice again", async () => {
@@ -182,7 +184,7 @@ describe("PodsUsageTable — no metrics-server (ruling Q7)", () => {
     const notice = screen.getByTestId("pods-usage-notice");
     expect(notice.textContent).toContain(`metrics request failed — ${USAGE_LIST_ERROR_HINT}`);
     expect(document.body.textContent).not.toContain(marker);
-    expect(hasUsageColumns()).toBe(false);
+    expect(hasUsageColumns()).toBe(true); // CS-40 I-3
   });
 
   it("notice hint is inert text", async () => {
