@@ -63,9 +63,14 @@ function svgOf(name: string): SVGSVGElement {
 }
 
 describe("cs-38 icon names", () => {
-  it("keeps the original 13 names first and in order, then the 25 new names in the frozen order", () => {
+  // Integrity-ack I-2 (Opus G1, 2026-11-25): the tail is compared as a set, not in order.
+  // CS-39 (merged first) appends "port-forward" right after the original 13, so the
+  // relative order of the additions depends on merge order; only membership is a contract.
+  it("keeps the original 13 names first and in order, then exactly the 25 new names", () => {
     expect((ICON_NAMES as readonly string[]).slice(0, ORIGINAL.length)).toEqual([...ORIGINAL]);
-    expect((ICON_NAMES as readonly string[]).slice(ORIGINAL.length)).toEqual([...NEW_NAMES]);
+    expect([...(ICON_NAMES as readonly string[]).slice(ORIGINAL.length)].sort()).toEqual(
+      [...NEW_NAMES].sort(),
+    );
     expect(ICON_NAMES).toHaveLength(ORIGINAL.length + NEW_NAMES.length);
     expect(new Set(ICON_NAMES).size).toBe(ICON_NAMES.length);
   });
