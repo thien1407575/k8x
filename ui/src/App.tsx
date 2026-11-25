@@ -233,7 +233,7 @@ import {
 } from "./lib/mutation/mutation";
 import { createRowAccess } from "./lib/mutation/rowAccess";
 import type { BulkConfig } from "./components/list/BulkBar";
-import type { RowMenuConfig } from "./components/list/RowMenu";
+import type { PodMenuAction, RowMenuConfig } from "./components/list/RowMenu";
 import { usageBar } from "./lib/table/extras";
 import { tableSettingsOf } from "./lib/settings/tableSettings";
 import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
@@ -3722,6 +3722,44 @@ export default function App() {
     [liveActivity, pinned],
   );
 
+  /** CS-40 (40-3): the pods table's row menu = `rowMenuConfig` + the pod actions (design §4.4).
+   *  Every action reuses an existing entry point; no new IPC. Built here because the entry
+   *  points are declared after `rowMenuConfig`. */
+  const podRowMenuConfig = useMemo<RowMenuConfig | undefined>(() => {
+    if (rowMenuConfig === undefined) return undefined;
+    const onAction = async (action: PodMenuAction, pod: PodRef): Promise<void> => {
+      const clusterId = liveActivity?.clusterId ?? pinned?.id;
+      if (clusterId == null) return;
+      switch (action.kind) {
+        case "logs":
+          openLogs(pod, action.container);
+          return;
+        case "shell":
+          // Defence in depth: the menu already disables Shell on a safe cluster; the backend
+          // stays the authority (#55).
+          if (windowSafe) return;
+          openExecTab(
+            { namespace: pod.namespace, pod: pod.name, container: action.container, shell: DEFAULT_EXEC_SHELL },
+            clusterId,
+          );
+          return;
+        case "portQuick":
+          // Quick forward: the declared port, OS-chosen local port (0), bound 127.0.0.1. A typed
+          // rejection propagates to the table's row hint.
+          await startForward(
+            { pod, clusterId, containers: null, trigger: null, focusBack: null },
+            action.port,
+            0,
+          );
+          return;
+        case "portDialog":
+          startPfFlow(pod, null, null);
+          return;
+      }
+    };
+    return { ...rowMenuConfig, pod: { safeCluster: windowSafe, onAction } };
+  }, [rowMenuConfig, windowSafe, liveActivity, pinned, openLogs, openExecTab, startForward, startPfFlow]);
+
   /** CS-08a entry point: pods row → an `inspector` activity in the right
    *  zone (design.md §"App wiring" 2). Dedupe (CS-18a) makes opening the same
    *  pod again focus the existing tab; the pods tab stays live in main.
@@ -5072,7 +5110,7 @@ export default function App() {
                 onOpenLogs={openLogs}
                 rowActions={rowActions}
                 bulk={bulkConfig}
-                rowMenu={rowMenuConfig}
+                rowMenu={podRowMenuConfig}
                 openOnClick
                 onSelectionChange={(pod) => retargetInspector("v1/pods", pod.namespace, pod.name)}
                 labels={

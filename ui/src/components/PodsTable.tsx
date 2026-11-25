@@ -47,7 +47,7 @@ import {
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 import Icon from "./icons/Icon";
-import { RowMenuButton, type RowMenuConfig } from "./list/RowMenu";
+import { RowMenuButton, type PodMenuAction, type PodMenuModel, type RowMenuConfig } from "./list/RowMenu";
 import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
 import type { BulkItem } from "../lib/mutation/bulk";
 
@@ -321,6 +321,15 @@ export type PodsPortsColumn = {
 
 /** CS-08a: how long a "not available yet" hint stays visible. */
 export const ROW_HINT_MS = 4000;
+
+/** Plain-text message of a rejected pod-menu action (typed IPC error, Error or anything else). */
+function hintMessage(err: unknown): string {
+  const raw =
+    typeof err === "object" && err !== null && "message" in err && typeof err.message === "string"
+      ? err.message
+      : "unknown error";
+  return raw.slice(0, 200);
+}
 
 /** CS-06 virtualization default viewport (design.md §PodsTable). */
 export const DEFAULT_VIEWPORT_HEIGHT = 600;
@@ -612,6 +621,30 @@ export default function PodsTable({
       hintTimer.current = null;
       setHint(null);
     }, ROW_HINT_MS);
+  };
+
+  // CS-40 (40-3): pod menu model from the row, and the action hand-off. A returned promise that
+  // rejects (a quick-forward failure) is shown in the row hint; the menu is already closed.
+  const podMenuProps = (pod: PodRow): { pod?: PodMenuModel; onPodAction?: (a: PodMenuAction) => void } => {
+    const podCfg = rowMenu?.pod;
+    if (podCfg === undefined) return {};
+    return {
+      pod: {
+        containers: pod.containers ?? [],
+        defaultContainer: pod.defaultContainer ?? null,
+        ports: pod.ports ?? [],
+        safeCluster: podCfg.safeCluster,
+      },
+      onPodAction: (action) => {
+        const failed = (err: unknown) => showHint(`Port forward failed: ${hintMessage(err)}`);
+        try {
+          const result = podCfg.onAction(action, { namespace: pod.namespace, name: pod.name });
+          if (result !== undefined) void result.catch(failed);
+        } catch (err) {
+          failed(err);
+        }
+      },
+    };
   };
 
   const virtualizer = useVirtualizer({
@@ -1009,6 +1042,7 @@ export default function PodsTable({
                         config={rowMenu}
                         target={{ group: "", version: "v1", resource: "pods", namespace: pod.namespace, name: pod.name }}
                         onOpen={() => rowActions?.inspect?.(pod)}
+                        {...podMenuProps(pod)}
                       />
                     </td>
                   )}
