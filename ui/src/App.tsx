@@ -267,6 +267,7 @@ import { applyLocalFilter } from "./lib/filter/apply";
 import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort";
 import { labelIndex } from "./lib/table/labels";
 import { HIDEABLE_POD_COLUMNS, type PodColumnState } from "./lib/table/podColumns";
+import { comparePorts } from "./lib/table/podPorts";
 import type { RowAction } from "./lib/table/rowKeys";
 import { rowKey } from "./lib/table/selection";
 import {
@@ -1118,6 +1119,9 @@ export default function App() {
    *  tab's dedupeKey so a sort requested for one pods tab never applies to
    *  another; `view.topPods` seeds it with TOP_BY_CPU (CPU desc). */
   const [podsUsageSort, setPodsUsageSort] = useState<{ key: string; sort: UsageSort } | null>(null);
+  /** CS-40: the Ports header sort (App state; rows sorted by the caller like the usage sort). At most one of
+   *  {kubectl column sort, usage sort, ports sort} is active — starting one clears the other two. */
+  const [podsPortsSort, setPodsPortsSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
   /** CS-29a (29-5): the latest pod usage index, captured through the
    *  `loadUsageList` seam of PodsUsageTable (the poller stays the SINGLE
    *  usePodUsageList instance — no second subscription). Tagged with its
@@ -3031,6 +3035,7 @@ export default function App() {
       // CS-29a (29-5): a column sort takes over from any usage sort — one
       // row order, and the usage headers go back to `aria-sort="none"`.
       setPodsUsageSort(null);
+      setPodsPortsSort(null);
       const sort = nextHeaderSort(appliedAstRef.current.sort, column);
       const canonical = canonicalFilter({ ...appliedAstRef.current, sort });
       if (canonical.ok) handleApply(canonical.ast, canonical.text);
@@ -3053,6 +3058,7 @@ export default function App() {
       const activity = liveActivityRef.current;
       if (activity === null) return;
       const key = dedupeKey(activity);
+      setPodsPortsSort(null);
       setPodsUsageSort((cur) => {
         const current = cur !== null && cur.key === key ? cur.sort : null;
         const next = nextUsageSort(current, kind);
@@ -3065,6 +3071,26 @@ export default function App() {
     },
     [handleApply],
   );
+
+  /**
+   * CS-40: the Ports header click cycles none → asc → desc → none on the live
+   * tab. Exclusive with the usage sort and the kubectl `--sort-by` (both are
+   * cleared here, canonically and locally, like `handleUsageSort`).
+   */
+  const handlePortsSort = useCallback(() => {
+    const activity = liveActivityRef.current;
+    if (activity === null) return;
+    const key = dedupeKey(activity);
+    setPodsUsageSort(null);
+    setPodsPortsSort((cur) => {
+      const current = cur !== null && cur.key === key ? cur.dir : null;
+      return current === null ? { key, dir: "asc" } : current === "asc" ? { key, dir: "desc" } : null;
+    });
+    if (appliedAstRef.current.sort !== undefined) {
+      const canonical = canonicalFilter({ ...appliedAstRef.current, sort: undefined });
+      if (canonical.ok) handleApply(canonical.ast, canonical.text);
+    }
+  }, [handleApply]);
 
   /**
    * CS-06b-2c-2 (D-6): the titlebar namespace picker's Apply. Exactly 1 name
@@ -4541,6 +4567,7 @@ export default function App() {
       const outcome = openOutcome(shellRef.current, request);
       if (outcome.id === null) return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
       dispatchShell({ type: "open", request });
+      setPodsPortsSort(null);
       setPodsUsageSort({ key: dedupeKey({ ...request, zone: "main" as const }), sort: TOP_BY_CPU });
       return { ok: true, value: { namespace } };
     },
@@ -4714,13 +4741,21 @@ export default function App() {
   // CS-29a (29-5): with a usage sort the CALLER sorts the rows numerically
   // on the raw millicores / bytes (never the cell text); `null` last in
   // BOTH directions; Array#sort is stable ⇒ ties keep the filtered order.
+  // CS-40: the Ports sort (first declared port, `null` last in both directions)
+  // is exclusive with the usage sort and the kubectl sort, like the usage sort.
+  const activePortsSort =
+    podsPortsSort !== null && liveActivity !== null && podsPortsSort.key === dedupeKey(liveActivity)
+      ? podsPortsSort.dir
+      : null;
   const visibleRows =
-    activeUsageSort === null
-      ? sortRows(filteredRows, appliedAst.sort)
-      : filteredRows
-          .map((pod) => ({ pod, value: usageSortValue(usageIndex.get(rowKey(pod)), activeUsageSort.kind) }))
-          .sort((a, b) => compareUsage(a.value, b.value, activeUsageSort.dir))
-          .map((d) => d.pod);
+    activePortsSort !== null
+      ? [...filteredRows].sort((a, b) => comparePorts(a.ports, b.ports, activePortsSort))
+      : activeUsageSort === null
+        ? sortRows(filteredRows, appliedAst.sort)
+        : filteredRows
+            .map((pod) => ({ pod, value: usageSortValue(usageIndex.get(rowKey(pod)), activeUsageSort.kind) }))
+            .sort((a, b) => compareUsage(a.value, b.value, activeUsageSort.dir))
+            .map((d) => d.pod);
 
   // CS-06b-2c-2 (D-6): titlebar namespace picker — CACHE-ONLY sources: the
   // rows already in the live/merged view + every activity pin of this cluster
@@ -4812,10 +4847,11 @@ export default function App() {
   // CS-06b-2c-1 (design wiring 4): the Columns menu lists only the columns
   // this view can actually show — `namespace` only with the Namespace column,
   // `cpu`/`mem` only where usage columns can be shown (never for a subset).
-  const usagePossible = !subsetMode && liveActivity !== null;
+  // CS-40: the menu only mounts with a live tab, so no `liveActivity` check;
+  // `ports` / `logs` are always listed.
   const availableColumns = HIDEABLE_POD_COLUMNS.filter((id) => {
     if (id === "namespace") return showNamespace;
-    if (id === "cpu" || id === "mem") return usagePossible;
+    if (id === "cpu" || id === "mem") return !subsetMode;
     return true;
   });
 
@@ -5015,9 +5051,10 @@ export default function App() {
                 // CS-29a (29-5): while a usage sort is active the rows are
                 // usage-sorted — no column header may claim the order
                 // (aria-sort "none"); the kubectl sort resumes when it ends.
-                sort={activeUsageSort !== null ? null : (appliedAst.sort ?? null)}
+                sort={activeUsageSort !== null || activePortsSort !== null ? null : (appliedAst.sort ?? null)}
                 onSort={handleHeaderSort}
                 usageSortable={{ sort: activeUsageSort, onSort: handleUsageSort }}
+                portsColumn={{ sortable: { sort: activePortsSort, onSort: handlePortsSort } }}
                 loadUsageList={loadPodUsageList}
                 columns={liveActivity?.columns ?? {}}
                 onColumnsChange={handleColumnsChange}

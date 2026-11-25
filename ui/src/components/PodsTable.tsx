@@ -26,6 +26,7 @@ import type { SortableColumn, SortSpec } from "../lib/filter/sort";
 import type { UsageSortable } from "../lib/metrics/nodeUsage";
 import { usageCell, type UsageKind } from "../lib/metrics/usage";
 import { formatAgeShort } from "../lib/table/age";
+import { portsCellText, portsTooltip } from "../lib/table/podPorts";
 import { toneOfStatus } from "../lib/table/statusTone";
 import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
 import {
@@ -242,6 +243,8 @@ type PodsTableProps = {
   bulk?: BulkConfig;
   /** CS-35 G2 H2 (35-6): per-row action menu (RBAC from `access`); absent = no extra column. */
   rowMenu?: RowMenuConfig;
+  /** CS-40: opt-in Ports column (see {@link PodsPortsColumn}); absent = no Ports column. */
+  portsColumn?: PodsPortsColumn;
 };
 
 /**
@@ -298,10 +301,23 @@ export type PodsUsageColumns = {
   sortable?: UsageSortable;
 };
 
-export const USAGE_CPU_HEADER = "CPU (metrics-server)";
-export const USAGE_MEM_HEADER = "MEM (metrics-server)";
+/** CS-40 D2: short headers; the source moves to the header tooltip. */
+export const USAGE_CPU_HEADER = "CPU";
+export const USAGE_MEM_HEADER = "MEM";
 export const USAGE_CPU_HEADER_TITLE = "Current CPU usage · source: metrics-server";
 export const USAGE_MEM_HEADER_TITLE = "Current memory working set · source: metrics-server";
+/** CS-40: header tooltip of both usage columns while metrics-server is unavailable. */
+export const USAGE_UNAVAILABLE_HEADER_TITLE = "Requires metrics-server";
+
+/**
+ * CS-40 (design §3.3): opt-in Ports column. Absent → no Ports column. Given → a
+ * `Ports` header after `MEM` (after `Restarts` without usage columns), before
+ * `Node`. `sortable` makes the header a button; rows are sorted by the CALLER
+ * (App), like the CS-29a usage sort.
+ */
+export type PodsPortsColumn = {
+  sortable?: { sort: "asc" | "desc" | null; onSort: () => void };
+};
 
 /** CS-08a: how long a "not available yet" hint stays visible. */
 export const ROW_HINT_MS = 4000;
@@ -311,20 +327,25 @@ export const DEFAULT_VIEWPORT_HEIGHT = 600;
 
 /** Column headers, with `Namespace` inserted after `Name` when requested
  *  and the CS-17 usage columns after `Restarts` when `usage` is given. */
-function columnsFor(showNamespace: boolean, withUsage: boolean): string[] {
+function columnsFor(showNamespace: boolean, withUsage: boolean, withPorts: boolean): string[] {
   const columns = showNamespace
     ? ["Status", "Name", "Namespace", "Ready", "Restarts", "Node", "IP", "Age"]
     : [...BASE_COLUMNS];
   if (withUsage) {
     columns.splice(columns.indexOf("Restarts") + 1, 0, USAGE_CPU_HEADER, USAGE_MEM_HEADER);
   }
+  if (withPorts) columns.splice(columns.indexOf("Node"), 0, PORTS_HEADER);
   return columns;
 }
 
-/** `title` of a usage column header (source label); other headers: none. */
-function headerTitle(col: string): string | undefined {
-  if (col === USAGE_CPU_HEADER) return USAGE_CPU_HEADER_TITLE;
-  if (col === USAGE_MEM_HEADER) return USAGE_MEM_HEADER_TITLE;
+const PORTS_HEADER = POD_COLUMN_LABELS.ports;
+
+/** `title` of a usage column header (source label, or the CS-40 unavailable hint); other headers: none. */
+function headerTitle(col: string, usageUnavailable: boolean): string | undefined {
+  if (col === USAGE_CPU_HEADER || col === USAGE_MEM_HEADER) {
+    if (usageUnavailable) return USAGE_UNAVAILABLE_HEADER_TITLE;
+    return col === USAGE_CPU_HEADER ? USAGE_CPU_HEADER_TITLE : USAGE_MEM_HEADER_TITLE;
+  }
   return undefined;
 }
 
@@ -430,6 +451,7 @@ export default function PodsTable({
   onColumnsChange,
   bulk,
   rowMenu,
+  portsColumn,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -675,7 +697,8 @@ export default function PodsTable({
   const lastItem = items[items.length - 1];
   const padTop = first ? first.start : 0;
   const padBottom = lastItem ? Math.max(0, totalSize - lastItem.end) : 0;
-  const columns = columnsFor(showNamespace, effectiveUsage !== undefined);
+  const columns = columnsFor(showNamespace, effectiveUsage !== undefined, portsColumn !== undefined);
+  const usageUnavailable = effectiveUsage?.state?.state === "unavailable";
   // CS-06b-2a: label columns only when at least one is requested — absent or
   // empty `labels` keeps the frozen CS-05/06/08a/15/17 column set.
   const labelCols =
@@ -756,6 +779,8 @@ export default function PodsTable({
                 const usageActive =
                   usageSort !== undefined && usageSort.sort !== null && usageSort.sort.kind === usageKind;
                 const usageDescending = usageActive && usageSort?.sort?.dir === "desc";
+                // CS-40: the Ports header sorts via `portsColumn.sortable` (App-owned state).
+                const portsSort = col === PORTS_HEADER ? portsColumn?.sortable : undefined;
                 // CS-06b-2c-1: a stored width sizes the header (cells follow);
                 // a live drag previews on the header only.
                 const withHandle = onColumnsChange !== undefined;
@@ -766,9 +791,15 @@ export default function PodsTable({
                     key={col}
                     scope="col"
                     className={`px-2 py-1.5 font-medium${NUMERIC_POD_COLUMNS.includes(id) ? " text-right" : ""}${withHandle ? " relative" : ""}`}
-                    title={headerTitle(col)}
+                    title={headerTitle(col, usageUnavailable)}
                     aria-sort={
-                      usageKind !== undefined
+                      portsSort !== undefined
+                        ? portsSort.sort === null
+                          ? "none"
+                          : portsSort.sort === "desc"
+                            ? "descending"
+                            : "ascending"
+                        : usageKind !== undefined
                         ? usageActive
                           ? usageDescending
                             ? "descending"
@@ -791,7 +822,16 @@ export default function PodsTable({
                       else headerRefs.current.delete(id);
                     }}
                   >
-                    {usageKind !== undefined && usageSort !== undefined ? (
+                    {portsSort !== undefined ? (
+                      <button
+                        type="button"
+                        data-testid="pods-sort-ports"
+                        onClick={portsSort.onSort}
+                        className={sortButtonClass(portsSort.sort !== null, portsSort.sort === "desc")}
+                      >
+                        {col}
+                      </button>
+                    ) : usageKind !== undefined && usageSort !== undefined ? (
                       <button
                         type="button"
                         data-testid={`pods-sort-${usageKind === "cpu" ? "cpu" : "mem"}`}
@@ -856,7 +896,7 @@ export default function PodsTable({
                   {LABELS_HEADER}
                 </th>
               )}
-              {onOpenLogs && (
+              {onOpenLogs && isVisible("logs") && (
                 <th scope="col" className="px-2 py-1.5 font-medium">
                   <span className="sr-only">Actions</span>
                 </th>
@@ -930,6 +970,11 @@ export default function PodsTable({
                       showMem={isVisible("mem")}
                     />
                   )}
+                  {portsColumn !== undefined && isVisible("ports") && (
+                    <td className="px-2 py-1 text-muted" data-testid={`pod-ports-${pod.name}`} title={portsTooltip(pod.ports)}>
+                      <div className="max-w-[12rem] truncate">{portsCellText(pod.ports)}</div>
+                    </td>
+                  )}
                   {isVisible("node") && (
                     <td className="px-2 py-1 text-faint">
                       <div className="max-w-[12rem] truncate" title={pod.node ?? undefined}>
@@ -946,7 +991,7 @@ export default function PodsTable({
                   )}
                   {isVisible("age") && <td className="px-2 py-1 text-right text-faint">{formatAge(pod.ageSecs)}</td>}
                   {labelCols !== undefined && <LabelCells pod={pod} labels={labelCols} />}
-                  {onOpenLogs && (
+                  {onOpenLogs && isVisible("logs") && (
                     <td className="px-2 py-1">
                       <button
                         type="button"
