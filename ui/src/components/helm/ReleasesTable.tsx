@@ -14,6 +14,7 @@ import type { ReleaseSummary } from "../../lib/bindings";
 import { RELEASES_CAP, reasonTitle, sortReleases, statusTone, type SortKey, type StatusTone } from "../../lib/helm/helm";
 import type { ReleasesState } from "../../lib/helm/useReleases";
 import Icon, { type IconName } from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 
 const BUTTON = "rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg disabled:opacity-50";
 
@@ -242,9 +243,7 @@ export default function ReleasesTable({
           />
           All namespaces
         </label>
-        <button type="button" data-testid="helm-refresh" onClick={onRefresh} className={BUTTON}>
-          Refresh
-        </button>
+        <IconButton icon="refresh" label="Refresh" data-testid="helm-refresh" onClick={onRefresh} />
       </div>
       <div className="min-h-0 flex-1 overflow-auto">{body()}</div>
     </div>
