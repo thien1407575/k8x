@@ -8,17 +8,17 @@
  * frozen; test `PodsUsageTable.test.tsx`):
  * - every `PodsTable` prop is passed through unchanged;
  * - `view = usePodUsageList(usageArgs, usageRefreshToken, loadUsageList)`;
- * - columns (ruling Q7): `PodsTable.usage` is given ONLY when
- *   `view.everAvailable` → `{ state: view.state, index: view.index,
- *   elapsedMs: max(0, Date.now() - view.receivedAt) }`. Once shown they stay
- *   for this scope even if a later refresh is unavailable (cells then read
- *   `—` with the reason in the tooltip — no flicker);
+ * - columns (CS-40 D2, reverses ruling Q7): `PodsTable.usage` is given
+ *   whenever `usageArgs !== null` → `{ state: view.state, index: view.index,
+ *   elapsedMs: max(0, Date.now() - view.receivedAt) }` (state `null` until the
+ *   first result). Cells read `—` with the reason in the tooltip while metrics
+ *   are missing — no layout jump when they appear;
  * - notice: while `!view.everAvailable` and `view.state?.state ===
  *   "unavailable"` → `data-testid="pods-usage-notice"` (`role="status"`)
  *   with the text `<reasonLabel(reason)> — <hint>` (text only) and a button
  *   `pods-usage-notice-dismiss` ("Dismiss"); dismissing hides it for the
  *   current scope (`usageScopeKey`); a new scope shows it again when
- *   applicable. Hidden columns + one notice — never two columns of `—`;
+ *   applicable;
  * - truncated: when the columns are shown and `view.truncated` →
  *   `data-testid="pods-usage-truncated"` (`role="status"`):
  *   `Usage shown for <itemCount> pods only — the metrics list was truncated.`;
@@ -52,10 +52,11 @@ export default function PodsUsageTable({
   // (different key) shows it again when still applicable.
   const [dismissedScope, setDismissedScope] = useState<string | null>(null);
 
-  // Q7: the columns appear only once this scope was EVER available, then stay
-  // (a later unavailable refresh shows `—` + reason per cell — no flicker).
   // `elapsedMs` is recomputed every render (App re-renders each second).
-  const usage: PodsUsageColumns | undefined = view.everAvailable
+  // CS-40 D2 (reverses Q7): the columns are present whenever a usage scope
+  // exists (`usageArgs !== null`), with dash cells until metrics arrive.
+  const usage: PodsUsageColumns | undefined =
+    usageArgs !== null
     ? {
         state: view.state,
         index: view.index,

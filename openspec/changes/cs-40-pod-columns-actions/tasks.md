@@ -44,12 +44,12 @@ Allowed files:
 - Conditionally, only if a grep finds a hard-coded id list: `ui/src/lib/views.ts`, `ui/src/lib/columnPrefs.ts` (stop and report first)
 
 Tasks:
-- [ ] 2.1 `podColumns.ts` per design §3.1; `podPorts.ts` bodies.
-- [ ] 2.2 `PodsTable`: opt-in Ports column (header, `pod-ports-<name>` cell, tooltip, sort button, resize handle), `logs` visibility, short usage headers and the "Requires metrics-server" title.
-- [ ] 2.3 `PodsUsageTable`: columns whenever `usageArgs !== null`; notice untouched.
-- [ ] 2.4 `apply.ts` ports in `columnsOf`.
-- [ ] 2.5 App: `availableColumns` (`cpu`/`mem` → `!subsetMode`), ports sort (one state, exclusive with usage/kubectl sort), `portsColumn` prop.
-- [ ] 2.6 Write the implementer-owned App test below.
+- [x] 2.1 `podColumns.ts` per design §3.1; `podPorts.ts` bodies.
+- [x] 2.2 `PodsTable`: opt-in Ports column (header, `pod-ports-<name>` cell, tooltip, sort button, resize handle), `logs` visibility, short usage headers and the "Requires metrics-server" title.
+- [x] 2.3 `PodsUsageTable`: columns whenever `usageArgs !== null`; notice untouched.
+- [x] 2.4 `apply.ts` ports in `columnsOf`.
+- [x] 2.5 App: `availableColumns` (`cpu`/`mem` → `!subsetMode`), ports sort (one state, exclusive with usage/kubectl sort), `portsColumn` prop.
+- [x] 2.6 Write the implementer-owned App test below.
 
 Implementer-owned test (new file `ui/src/App.podColumns.test.tsx`, follows `App.columns.test.tsx` / `App.usage.test.tsx` setup): (a) the Columns menu of a live pods tab lists CPU, MEM, Ports, Logs, and toggling Ports/Logs hides/shows them; (b) with metrics-server unavailable the CPU/MEM headers and dash cells are present and the one notice shows; (c) a subset view (multi-namespace) lists no CPU/MEM; (d) header sort on Ports orders rows by first port (null last, both directions) and starting the usage sort clears it; (e) the text filter `8080` finds a pod by port.
 
