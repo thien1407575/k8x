@@ -69,7 +69,8 @@ import {
 import { useSectionState, type SectionDef } from "../../lib/inspect/sectionState";
 import { statusTone, type StatusTone } from "../PodsTable";
 import Icon from "../icons/Icon";
-import InspectorFrame, { type FrameState } from "./frame/InspectorFrame";
+import { startErrorText } from "../portForward/PortForwardDialog";
+import InspectorFrame,{ type FrameState } from "./frame/InspectorFrame";
 import InspectorSection from "./frame/InspectorSection";
 import { SAFE_REASON } from "../../lib/safeCluster/writeGate";
 import { SAFE_DISABLED_CLASS, useSafeNudge } from "../mutation/ResourceActions";
@@ -145,8 +146,14 @@ type InspectorViewProps = {
    * running" for init or non-running containers; none for ephemeral.
    */
   onContainerShell?: (container: string) => void;
-  /** CS-39: a TCP port button was clicked (main container, enabled state). Absent => plain-text ports. */
+  /** CS-39: the forward ICON button was clicked (main container, TCP, enabled) — opens the dialog preselected. */
   onPortForward?: (container: string, port: number) => void;
+  /**
+   * CS-39 (amendment): the port TEXT chip was clicked — forward to a free local
+   * port (localPort 0), no dialog. Resolves when registered; rejects with an
+   * IpcError (shown inline).
+   */
+  onPortQuickForward?: (container: string, port: number) => Promise<void>;
   /** CS-39: live forwards of this window (all kinds); used only for the active state. */
   portForwards?: ReadonlyArray<
     Pick<PortForwardInfo, "clusterId" | "namespace" | "pod" | "remotePort" | "localPort">
@@ -363,6 +370,7 @@ export default function InspectorView({
   onContainerLogs,
   onContainerShell,
   onPortForward,
+  onPortQuickForward,
   portForwards = [],
   onOpenPortForwards,
   safeCluster = false,
@@ -408,6 +416,44 @@ export default function InspectorView({
     portForwards.find(
       (f) => f.clusterId === clusterId && f.namespace === namespace && f.pod === pod && f.remotePort === remotePort,
     );
+
+  // CS-39 quick forward: per `<container>-<port>-<proto>` pending / error state.
+  // `pendingRef` guards a synchronous burst of clicks before React re-renders.
+  const [quick, setQuick] = useState<Record<string, { starting: boolean; error: string | null }>>({});
+  const pendingRef = useRef<Set<string>>(new Set());
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+  // The error and pending state belong to one pod: drop them when it changes.
+  useEffect(() => {
+    pendingRef.current = new Set();
+    setQuick({});
+  }, [clusterId, namespace, pod]);
+  const quickForward = (key: string, container: string, port: number) => {
+    if (onPortQuickForward === undefined || pendingRef.current.has(key)) return;
+    pendingRef.current.add(key);
+    setQuick((q) => ({ ...q, [key]: { starting: true, error: null } }));
+    const settle = (error: string | null) => {
+      pendingRef.current.delete(key);
+      if (!aliveRef.current) return;
+      setQuick((q) => ({ ...q, [key]: { starting: false, error } }));
+    };
+    let started: Promise<void>;
+    try {
+      started = onPortQuickForward(container, port);
+    } catch (e) {
+      settle(startErrorText(e));
+      return;
+    }
+    started.then(
+      () => settle(null),
+      (e: unknown) => settle(startErrorText(e)),
+    );
+  };
 
   // Copy name (CS-08b-2, UXR-16): status appears only after the first click
   // and is replaced on each click; a failed write never throws. The copied
@@ -778,7 +824,7 @@ export default function InspectorView({
                 </div>
 
                 {c.ports.length > 0 &&
-                  (onPortForward === undefined || c.kind !== "main" ? (
+                  ((onPortForward === undefined && onPortQuickForward === undefined) || c.kind !== "main" ? (
                     <div className="mt-1.5">
                       <span className="text-muted">Ports </span>
                       {c.ports.map((p, i) => (
@@ -798,17 +844,23 @@ export default function InspectorView({
                         const protoText = displayText(proto);
                         const protoKey = proto.toLowerCase();
                         const key = `${c.name}-${p.containerPort}-${protoKey}`;
-                        const label = `Port-forward ${p.containerPort}/${protoText} of container ${displayText(c.name)}`;
+                        const iconLabel = `Port-forward ${p.containerPort}/${protoText} of container ${displayText(c.name)}`;
+                        const chipLabel = `Forward ${p.containerPort}/${protoText} of container ${displayText(c.name)} to a free local port`;
                         const fwd = forwardOf(p.containerPort);
-                        const state: "enabled" | "active" | "disabled" = !isTcp
+                        const qs = quick[key];
+                        const state: "enabled" | "starting" | "active" | "disabled" = !isTcp
                           ? "disabled"
                           : fwd !== undefined
                             ? "active"
                             : podPortReason !== null
                               ? "disabled"
-                              : "enabled";
+                              : qs?.starting === true
+                                ? "starting"
+                                : "enabled";
+                        const iconDisabled = !isTcp || podPortReason !== null;
                         const portReasonId = `${uid}-port-reason-${key}`;
                         const podReasonId = `${uid}-ports-reason-${c.name}`;
+                        const describedBy = !iconDisabled ? undefined : !isTcp ? portReasonId : podReasonId;
                         return (
                           <span
                             key={`${p.containerPort}-${p.protocol ?? ""}-${p.name ?? ""}-${i}`}
@@ -819,21 +871,21 @@ export default function InspectorView({
                               type="button"
                               data-testid={`inspector-port-${key}`}
                               data-state={state}
-                              title={label}
+                              title={chipLabel}
                               aria-label={
                                 state === "active" && fwd !== undefined
-                                  ? `${label}: active on 127.0.0.1:${fwd.localPort}, open forwards`
-                                  : label
+                                  ? `Forward ${p.containerPort}/${protoText} of container ${displayText(c.name)}: active on 127.0.0.1:${fwd.localPort}, open forwards`
+                                  : chipLabel
                               }
+                              aria-busy={state === "starting" ? "true" : undefined}
                               aria-disabled={state === "disabled" ? "true" : undefined}
-                              aria-describedby={state !== "disabled" ? undefined : !isTcp ? portReasonId : podReasonId}
+                              aria-describedby={state === "disabled" ? describedBy : undefined}
                               className="mono inline-flex min-h-6 items-center gap-1 rounded border border-border px-1.5 py-0.5 hover:bg-panel focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                               onClick={() => {
                                 if (state === "active") onOpenPortForwards?.();
-                                else if (state === "enabled") onPortForward(c.name, p.containerPort);
+                                else if (state === "enabled") quickForward(key, c.name, p.containerPort);
                               }}
                             >
-                              <Icon name="port-forward" className="shrink-0" />
                               {p.containerPort}/{protoText}
                               {state === "active" && fwd !== undefined && (
                                 <span
@@ -845,6 +897,30 @@ export default function InspectorView({
                                 </span>
                               )}
                             </button>
+                            <button
+                              type="button"
+                              data-testid={`inspector-port-dialog-${key}`}
+                              data-state={iconDisabled ? "disabled" : "enabled"}
+                              title={iconLabel}
+                              aria-label={iconLabel}
+                              aria-disabled={iconDisabled ? "true" : undefined}
+                              aria-describedby={describedBy}
+                              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded border border-border p-0.5 hover:bg-panel focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                              onClick={() => {
+                                if (!iconDisabled) onPortForward?.(c.name, p.containerPort);
+                              }}
+                            >
+                              <Icon name="port-forward" className="shrink-0" />
+                            </button>
+                            {qs?.error != null && (
+                              <span
+                                role="alert"
+                                data-testid={`inspector-port-error-${key}`}
+                                className="break-words text-muted"
+                              >
+                                {qs.error}
+                              </span>
+                            )}
                             {!isTcp && (
                               <span
                                 id={portReasonId}

@@ -5302,12 +5302,34 @@ export default function App() {
       const onPortForward =
         pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
           ? (container: string, port: number) => {
-              const want = `inspector-port-${container}-${port}-tcp`;
+              const want = `inspector-port-dialog-${container}-${port}-tcp`;
               const trigger =
                 Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="inspector-port-"]')).find(
                   (el) => el.getAttribute("data-testid") === want,
                 ) ?? null;
               startPfFlow({ namespace: activity.namespace, name: shellPod }, trigger, trigger, { container, port });
+            }
+          : undefined;
+      // CS-39 (amendment): the port TEXT quick-forwards to a free local port
+      // (localPort 0), no dialog; a typed rejection propagates to the chip.
+      const onPortQuickForward =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? async (_container: string, port: number): Promise<void> => {
+              const cluster = pinnedRef.current;
+              if (cluster === null) {
+                throw { kind: "notFound", message: "Cluster is not connected" } satisfies IpcError;
+              }
+              await startForward(
+                {
+                  pod: { namespace: activity.namespace, name: shellPod },
+                  clusterId: cluster.id,
+                  containers: null,
+                  trigger: null,
+                  focusBack: null,
+                },
+                port,
+                0,
+              );
             }
           : undefined;
       // CS-12-2 (design §4.5 / ui-ux §2.1): RBAC-aware Delete… for this pod of
@@ -5344,6 +5366,7 @@ export default function App() {
           onContainerLogs={onContainerLogs}
           onContainerShell={onContainerShell}
           onPortForward={onPortForward}
+          onPortQuickForward={onPortQuickForward}
           portForwards={forwardInfos}
           onOpenPortForwards={() => setForwardsOpen(true)}
           safeCluster={windowSafe}

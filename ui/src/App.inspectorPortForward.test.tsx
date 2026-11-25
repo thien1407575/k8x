@@ -99,7 +99,10 @@ function sync(sub: Sub, rows: PodRow[]) {
 const POD = MOCK_PODS[1];
 const zone = (z: "main" | "bottom" | "right") => screen.getByTestId(`zone-${z}`);
 const grid = () => within(zone("main")).getByTestId("pods-scroll");
+/** The port TEXT chip (quick forward). */
 const portBtn = (port: number) => within(zone("right")).getByTestId(`inspector-port-api-${port}-tcp`);
+/** The forward ICON button (opens the dialog). */
+const iconBtn = (port: number) => within(zone("right")).getByTestId(`inspector-port-dialog-api-${port}-tcp`);
 
 async function openInspector() {
   render(<App />);
@@ -121,10 +124,29 @@ beforeEach(() => {
 });
 
 describe("App — Inspector port-forward wiring (CS-39)", () => {
-  it("a port click opens the dialog with that radio checked; Esc returns focus to the port button", async () => {
+  it("a port text click quick-forwards with localPort 0, no dialog, and the chip turns active", async () => {
+    const chip = await openInspector();
+    expect(chip.getAttribute("data-state")).toBe("enabled");
+    fireEvent.click(chip);
+    await waitFor(() => expect(fake.starts).toHaveLength(1));
+    expect(fake.starts[0]).toEqual({
+      clusterId: "prod-eu-west",
+      namespace: POD.namespace,
+      pod: POD.name,
+      remotePort: 8080,
+      localPort: 0,
+    });
+    expect(screen.queryByTestId("port-forward-dialog")).toBeNull();
+    await waitFor(() => expect(chip.getAttribute("data-state")).toBe("active"));
+    expect(portBtn(8080)).toBe(chip);
+    expect(chip.textContent).toContain("127.0.0.1:50123");
+    expect(screen.queryByTestId("port-forward-dialog")).toBeNull();
+  });
+
+  it("a forward icon click opens the dialog with that radio checked; Esc returns focus to the icon button", async () => {
     const btn = await openInspector();
     expect(btn.getAttribute("data-state")).toBe("enabled");
-    fireEvent.click(portBtn(9090));
+    fireEvent.click(iconBtn(9090));
     const dialog = await screen.findByTestId("port-forward-dialog");
     await waitFor(() =>
       expect((within(dialog).getByRole("radio", { name: /9090/ }) as HTMLInputElement).checked).toBe(true),
@@ -132,13 +154,14 @@ describe("App — Inspector port-forward wiring (CS-39)", () => {
     expect(fake.starts).toHaveLength(0);
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("port-forward-dialog")).toBeNull());
-    expect(document.activeElement).toBe(portBtn(9090));
+    expect(document.activeElement).toBe(iconBtn(9090));
     expect(fake.starts).toHaveLength(0);
   });
 
-  it("Start success keeps the same button and flips it to active", async () => {
-    const btn = await openInspector();
-    fireEvent.click(btn);
+  it("dialog Start success keeps the icon button and flips the chip to active", async () => {
+    const chip = await openInspector();
+    const icon = iconBtn(8080);
+    fireEvent.click(icon);
     const dialog = await screen.findByTestId("port-forward-dialog");
     await waitFor(() =>
       expect((within(dialog).getByRole("radio", { name: /8080/ }) as HTMLInputElement).checked).toBe(true),
@@ -152,10 +175,11 @@ describe("App — Inspector port-forward wiring (CS-39)", () => {
       remotePort: 8080,
       localPort: 0,
     });
-    await waitFor(() => expect(btn.getAttribute("data-state")).toBe("active"));
-    expect(portBtn(8080)).toBe(btn);
-    expect(btn.textContent).toContain("127.0.0.1:50123");
+    await waitFor(() => expect(chip.getAttribute("data-state")).toBe("active"));
+    expect(portBtn(8080)).toBe(chip);
+    expect(chip.textContent).toContain("127.0.0.1:50123");
     await waitFor(() => expect(screen.queryByTestId("port-forward-dialog")).toBeNull());
-    expect(btn.isConnected).toBe(true);
+    expect(icon.isConnected).toBe(true);
+    expect(iconBtn(8080)).toBe(icon);
   });
 });
