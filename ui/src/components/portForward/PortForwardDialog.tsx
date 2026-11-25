@@ -41,6 +41,8 @@ import Icon from "../icons/Icon";
 
 export type PortForwardStartChoice = { remotePort: number; localPort: number };
 
+export type PortForwardPreselected = { container: string; port: number };
+
 export type PortForwardDialogProps = {
   namespace: string;
   pod: string;
@@ -51,6 +53,8 @@ export type PortForwardDialogProps = {
   onStart: (choice: PortForwardStartChoice) => Promise<void>;
   onCancel: () => void;
   onOpenList: () => void;
+  /** CS-39: preselect a remote port (Inspector port click). Absent = CS-11 behaviour. */
+  preselected?: PortForwardPreselected;
 };
 
 const RADIO_LABEL = "flex min-w-0 items-center gap-2 text-fg";
@@ -95,12 +99,16 @@ export default function PortForwardDialog({
   onStart,
   onCancel,
   onOpenList,
+  preselected,
 }: PortForwardDialogProps): ReactElement {
   const ports = useMemo(() => (containers === null ? [] : declaredPorts(containers)), [containers]);
+  /** Index of the preselected port among the declared ones (-1 = none / not declared). */
+  const preselIndex = preselected === undefined ? -1 : ports.findIndex((p) => p.port === preselected.port);
   /** `null` = untouched ⇒ the default (first declared port, else "other"). */
   const [choice, setChoice] = useState<number | "other" | null>(null);
   const [remoteText, setRemoteText] = useState("");
   const [localText, setLocalText] = useState("");
+  const [remoteEdited, setRemoteEdited] = useState(false);
   const [remoteTouched, setRemoteTouched] = useState(false);
   const [localTouched, setLocalTouched] = useState(false);
   const [phase, setPhase] = useState<"form" | "starting" | "error">("form");
@@ -111,19 +119,33 @@ export default function PortForwardDialog({
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const errorRef = useRef<HTMLDivElement | null>(null);
 
+  // Untouched + preselected + resolved: the declared match, else `other`.
+  const preselApplies = choice === null && preselected !== undefined && containers !== null;
   const choiceIndex =
     typeof choice === "number" && choice < ports.length
       ? choice
-      : choice === null && ports.length > 0
-        ? 0
-        : null;
+      : preselApplies
+        ? preselIndex >= 0
+          ? preselIndex
+          : null
+        : choice === null && ports.length > 0
+          ? 0
+          : null;
   const isOther = choiceIndex === null;
+  // `other` prefilled with the preselected port until the user edits the field.
+  const effectiveRemoteText =
+    preselApplies && preselIndex < 0 && !remoteEdited && remoteText === "" ? String(preselected.port) : remoteText;
   const remoteParse =
-    choiceIndex !== null ? { ok: true as const, port: ports[choiceIndex].port } : parseRemotePort(remoteText);
+    choiceIndex !== null
+      ? { ok: true as const, port: ports[choiceIndex].port }
+      : parseRemotePort(effectiveRemoteText);
+  const focusIndex = preselIndex >= 0 ? preselIndex : 0;
   const localParse = parseLocalPort(localText);
 
   const remoteError =
-    isOther && !remoteParse.ok && (remoteText.trim() !== "" || remoteTouched) ? remoteParse.message : null;
+    isOther && !remoteParse.ok && (effectiveRemoteText.trim() !== "" || remoteTouched)
+      ? remoteParse.message
+      : null;
   const localError = !localParse.ok && (localText.trim() !== "" || localTouched) ? localParse.message : null;
 
   const busy = phase === "starting";
@@ -136,6 +158,16 @@ export default function PortForwardDialog({
     else if (otherInputRef.current !== null) otherInputRef.current.focus();
     else localInputRef.current?.focus();
   }, []);
+
+  // CS-39: with a preselection, focus moves once when `containers` resolves
+  // after a skeleton (the mount effect above already covered a resolved mount).
+  const preselFocused = useRef(false);
+  useEffect(() => {
+    if (preselected === undefined || containers === null || preselFocused.current) return;
+    preselFocused.current = true;
+    if (firstRadioRef.current !== null) firstRadioRef.current.focus();
+    else otherInputRef.current?.focus();
+  }, [preselected, containers]);
 
   // The error frame takes focus when it appears; a port problem (invalid)
   // sends focus to the local field so the user can edit it (ui-ux §2.4).
@@ -188,8 +220,11 @@ export default function PortForwardDialog({
       inputMode="numeric"
       aria-label="Remote port"
       aria-describedby={remoteError !== null ? "port-forward-remote-error" : undefined}
-      value={remoteText}
-      onChange={(e) => setRemoteText(e.target.value)}
+      value={effectiveRemoteText}
+      onChange={(e) => {
+        setRemoteEdited(true);
+        setRemoteText(e.target.value);
+      }}
       onBlur={() => setRemoteTouched(true)}
       placeholder="1–65535"
       className={FIELD}
@@ -241,7 +276,7 @@ export default function PortForwardDialog({
                     value={String(p.port)}
                     checked={choiceIndex === i}
                     onChange={() => setChoice(i)}
-                    ref={i === 0 ? firstRadioRef : undefined}
+                    ref={i === focusIndex ? firstRadioRef : undefined}
                   />
                   <span className="mono">{p.port}</span>
                   <span className="min-w-0 break-words text-muted">
