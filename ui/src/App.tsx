@@ -79,7 +79,10 @@ import NamespacePicker from "./components/NamespacePicker";
 import CheatSheet from "./components/palette/CheatSheet";
 import CommandPalette from "./components/palette/CommandPalette";
 import PortForwardBadge from "./components/portForward/PortForwardBadge";
-import PortForwardDialog, { type PortForwardStartChoice } from "./components/portForward/PortForwardDialog";
+import PortForwardDialog, {
+  type PortForwardPreselected,
+  type PortForwardStartChoice,
+} from "./components/portForward/PortForwardDialog";
 import PortForwardList, { type EndedForward } from "./components/portForward/PortForwardList";
 import { type PodRowActions } from "./components/PodsTable";
 import PodsColumnsMenu from "./components/PodsColumnsMenu";
@@ -499,6 +502,8 @@ type PfFlow = {
   trigger: HTMLElement | null;
   /** Focus returns here on Cancel/success (the grid); null = none. */
   focusBack: HTMLElement | null;
+  /** CS-39: remote port preselected by an Inspector port click. */
+  preselected?: PortForwardPreselected;
 };
 
 /**
@@ -3567,13 +3572,18 @@ export default function App() {
   /** `resource.portForward` / Shift+F: open the dialog immediately (skeleton),
    *  then fill the declared ports from describePod; failure ⇒ free entry. */
   const startPfFlow = useCallback(
-    (pod: PodRef, trigger: HTMLElement | null, focusBack: HTMLElement | null) => {
+    (
+      pod: PodRef,
+      trigger: HTMLElement | null,
+      focusBack: HTMLElement | null,
+      preselected?: PortForwardPreselected,
+    ) => {
       const cluster = pinnedRef.current;
       if (cluster === null) return;
       const clusterId = cluster.id;
       pfFlowSeq.current += 1;
       const seq = pfFlowSeq.current;
-      setPfFlow({ pod, clusterId, containers: null, trigger, focusBack });
+      setPfFlow({ pod, clusterId, containers: null, trigger, focusBack, preselected });
       void describePod(clusterId, pod.namespace, pod.name).then(
         (desc) => {
           // Stale: flow cancelled/replaced, or the window switched cluster.
@@ -3583,13 +3593,13 @@ export default function App() {
             kind: c.kind,
             ports: c.ports,
           }));
-          setPfFlow({ pod, clusterId, containers, trigger, focusBack });
+          setPfFlow({ pod, clusterId, containers, trigger, focusBack, preselected });
         },
         () => {
           if (seq !== pfFlowSeq.current || pinnedRef.current?.id !== clusterId) return;
           // ui-ux §4: a failed describe behaves as "no declared ports" — the
           // free-entry frame, no extra error.
-          setPfFlow({ pod, clusterId, containers: [], trigger, focusBack });
+          setPfFlow({ pod, clusterId, containers: [], trigger, focusBack, preselected });
         },
       );
     },
@@ -5275,6 +5285,43 @@ export default function App() {
                 pinned.id,
               )
           : undefined;
+      // CS-39: port buttons on the container cards run the same CS-11 dialog
+      // flow with the clicked port preselected. The trigger is found by exact
+      // data-testid comparison (never interpolated into a selector; WKWebView
+      // does not focus a clicked button, so activeElement is unreliable).
+      const onPortForward =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? (container: string, port: number) => {
+              const want = `inspector-port-dialog-${container}-${port}-tcp`;
+              const trigger =
+                Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="inspector-port-"]')).find(
+                  (el) => el.getAttribute("data-testid") === want,
+                ) ?? null;
+              startPfFlow({ namespace: activity.namespace, name: shellPod }, trigger, trigger, { container, port });
+            }
+          : undefined;
+      // CS-39 (amendment): the port TEXT quick-forwards to a free local port
+      // (localPort 0), no dialog; a typed rejection propagates to the chip.
+      const onPortQuickForward =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? async (_container: string, port: number): Promise<void> => {
+              const cluster = pinnedRef.current;
+              if (cluster === null) {
+                throw { kind: "notFound", message: "Cluster is not connected" } satisfies IpcError;
+              }
+              await startForward(
+                {
+                  pod: { namespace: activity.namespace, name: shellPod },
+                  clusterId: cluster.id,
+                  containers: null,
+                  trigger: null,
+                  focusBack: null,
+                },
+                port,
+                0,
+              );
+            }
+          : undefined;
       // CS-12-2 (design §4.5 / ui-ux §2.1): RBAC-aware Delete… for this pod of
       // the window's cluster. Same guard as Shell (connected + real pod +
       // namespaced); the button dispatches resource.delete (source "menu") —
@@ -5308,6 +5355,10 @@ export default function App() {
           onShell={onShell}
           onContainerLogs={onContainerLogs}
           onContainerShell={onContainerShell}
+          onPortForward={onPortForward}
+          onPortQuickForward={onPortQuickForward}
+          portForwards={forwardInfos}
+          onOpenPortForwards={() => setForwardsOpen(true)}
           safeCluster={windowSafe}
           actions={inspectorActions}
           layout={settings.values.inspectorPodLayout}
@@ -6070,7 +6121,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="col-start-1 col-end-4 row-start-2 row-end-3 flex min-h-0">
+      <main className="col-start-1 col-end-4 row-start-2 row-end-3 flex min-h-0 overflow-hidden">
         {/* CS-21-1 (design wiring 2): the resource sidebar replaces the P0
             scaffold placeholder and exists ONLY while a cluster is connected
             (ui-ux §1: DOM order = tab order, titlebar → sidebar → main). */}
@@ -6856,6 +6907,7 @@ export default function App() {
             namespace={pfFlow.pod.namespace}
             pod={pfFlow.pod.name}
             containers={pfFlow.containers}
+            preselected={pfFlow.preselected}
             activeCount={forwardInfos.length}
             onStart={confirmPfFlow}
             onCancel={cancelPfFlow}
