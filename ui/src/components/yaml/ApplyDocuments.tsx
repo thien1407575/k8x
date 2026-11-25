@@ -9,6 +9,7 @@ import { useEffect, useId, useRef, type ReactElement } from "react";
 import { SAFE_DISABLED_CLASS, SafeReason, useSafeNudge } from "../mutation/ResourceActions";
 import { applyLabel, gateReason } from "../../lib/multidoc/docs";
 import { defaultBatchApi, useBatch, type BatchApi } from "../../lib/multidoc/useBatch";
+import IconButton from "../icons/IconButton";
 import DocumentList from "./DocumentList";
 import DocumentResult from "./DocumentResult";
 
@@ -90,9 +91,7 @@ export default function ApplyDocuments({
             {dry !== null ? applyLabel(dry) : "Apply all"}
           </button>
           {onClose !== undefined && (
-            <button type="button" data-testid="apply-docs-close" onClick={onClose} className={BTN}>
-              Close
-            </button>
+            <IconButton icon="close" label="Close" data-testid="apply-docs-close" onClick={onClose} />
           )}
         </span>
       </div>

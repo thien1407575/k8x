@@ -7,6 +7,7 @@
  */
 import type { ReactNode } from "react";
 import type { SettingKey } from "../../lib/settings/settings";
+import IconButton from "../icons/IconButton";
 
 export type SettingRowProps = {
   settingKey: SettingKey;
@@ -51,16 +52,13 @@ export default function SettingRow({
           >
             Modified
           </span>
-          <button
-            type="button"
-            aria-label={`Reset ${label} to default`}
+          <IconButton
+            icon="undo"
+            label={`Reset ${label} to default`}
             disabled={disabled}
             aria-describedby={describedBy}
             onClick={onReset}
-            className="rounded border border-border px-2 py-0.5 text-xs text-fg outline-none hover:border-border2 focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Reset
-          </button>
+          />
         </span>
       )}
     </div>

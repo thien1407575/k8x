@@ -47,6 +47,7 @@ const NO_MATCHES: MatchSet = { lines: [], capped: false };
 const SEARCH_TOO_SLOW = "search stopped: this pattern is too slow on these lines — simplify it";
 import type { Activity } from "../../lib/shell/activity";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 
 /** Default `tailLines` of a new logs tab. */
 export const DEFAULT_TAIL_LINES = 500;
@@ -369,17 +370,14 @@ export default function LogsView({
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          aria-label="Previous container"
+        <IconButton
+          icon="history"
+          label="Previous container"
           aria-pressed={previous}
           disabled={previousDisabled}
           title={previousDisabled ? "Container has not restarted — no previous instance" : undefined}
-          className={`${buttonClass} disabled:opacity-50`}
           onClick={() => restart({ previous: !previous })}
-        >
-          Previous
-        </button>
+        />
         <select
           aria-label="Tail lines"
           className={selectClass}
@@ -428,33 +426,25 @@ export default function LogsView({
         <span className="mx-1 text-border2" aria-hidden="true">
           |
         </span>
-        <button
-          type="button"
+        <IconButton
+          icon="follow"
+          label="Follow"
           data-testid="logs-follow"
           aria-pressed={follow}
-          className={buttonClass}
           onClick={() => (follow ? setFollow(false) : resumeFollow())}
-        >
-          Follow
-        </button>
-        <button
-          type="button"
-          aria-label="Wrap lines"
+        />
+        <IconButton
+          icon="wrap"
+          label="Wrap lines"
           aria-pressed={wrap}
-          className={buttonClass}
           onClick={() => setWrap((w) => !w)}
-        >
-          Wrap
-        </button>
-        <button
-          type="button"
-          aria-label="Show timestamps"
+        />
+        <IconButton
+          icon="clock"
+          label="Show timestamps"
           aria-pressed={showTs}
-          className={buttonClass}
           onClick={() => setShowTs((t) => !t)}
-        >
-          Timestamps
-        </button>
+        />
       </div>
 
       {/* Search row — literal default, regex through the CS-06 ReDoS guard. */}
@@ -469,15 +459,12 @@ export default function LogsView({
           onChange={(e) => applySearch(e.target.value, regexMode)}
           onKeyDown={onSearchKeyDown}
         />
-        <button
-          type="button"
-          aria-label="Regular expression"
+        <IconButton
+          icon="regex"
+          label="Regular expression"
           aria-pressed={regexMode}
-          className={buttonClass}
           onClick={() => applySearch(search, !regexMode)}
-        >
-          .*
-        </button>
+        />
         <button
           type="button"
           aria-label="Previous match"
@@ -524,14 +511,12 @@ export default function LogsView({
             <p className="font-medium text-err">{error.message}</p>
           )}
           <div className="mt-2">
-            <button
-              type="button"
+            <IconButton
+              icon="restart"
+              label="Restart"
               data-testid="logs-restart"
-              className={buttonClass}
               onClick={() => (containerError !== null ? boot() : restart({}))}
-            >
-              Restart
-            </button>
+            />
           </div>
         </div>
       )}
@@ -545,14 +530,12 @@ export default function LogsView({
             {phase.reason === "eof" ? "Stream ended" : "Stream stopped"}
           </p>
           <div className="mt-2">
-            <button
-              type="button"
+            <IconButton
+              icon="restart"
+              label="Restart"
               data-testid="logs-restart"
-              className={buttonClass}
               onClick={() => restart({})}
-            >
-              Restart
-            </button>
+            />
           </div>
         </div>
       )}

@@ -9,6 +9,7 @@ import type { MaskedManifest } from "../../lib/bindings";
 import { splitManifestDocs } from "../../lib/helm/mask";
 import type { Slot } from "../../lib/helm/useReleaseDetail";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 import { ErrorBox, LoadingBlock, UnavailableBox } from "./ReleasesTable";
 
 /** Past this many documents only one body may be open. */
@@ -48,14 +49,12 @@ function Docs({ manifest, onOpenInEditor }: { manifest: MaskedManifest; onOpenIn
       <div className="flex items-center justify-between text-xs text-muted">
         <span data-testid="helm-manifest-summary">{`${docs.length} documents`}</span>
         {onOpenInEditor !== undefined && (
-          <button
-            type="button"
+          <IconButton
+            icon="edit"
+            label="Open in editor"
             data-testid="helm-manifest-open-editor"
             onClick={() => onOpenInEditor(manifest.text)}
-            className="rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg"
-          >
-            Open in editor
-          </button>
+          />
         )}
       </div>
       <ul className="space-y-1">

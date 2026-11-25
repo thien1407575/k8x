@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { sourceText } from "../../lib/safeCluster/sourceText";
 import type { SafeClusterEntry, SafeClusterList } from "../../lib/safeCluster/types";
 import { LockIcon } from "../statusbar/SafeClusterItem";
+import IconButton from "../icons/IconButton";
 
 export const CLUSTERS_INTRO =
   "Safe cluster blocks every action except read in k8x. It guards against mistakes and is not a security boundary: your credentials and kubectl outside k8x are unchanged.";
@@ -30,8 +31,6 @@ export type ClustersSectionProps = {
 
 const SWITCH_CLASS =
   "relative inline-flex h-5 w-[38px] shrink-0 items-center rounded-full border border-border2 outline-none transition-colors motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60";
-const LINK_CLASS =
-  "rounded text-xs text-accent underline outline-none hover:text-fg focus-visible:ring-1 focus-visible:ring-accent";
 
 function Switch({
   checked,
@@ -133,15 +132,12 @@ export default function ClustersSection({
         <span className="mono min-w-0 flex-1 text-sm text-fg [overflow-wrap:anywhere]">{contextName}</span>
         <span className="text-xs text-muted">{sourceText(state)}</span>
         {hasOverride && !listInvalid && (
-          <button
-            type="button"
-            aria-label={`Reset ${contextName} to auto`}
+          <IconButton
+            icon="undo"
+            label={`Reset ${contextName} to auto`}
             disabled={rowBusy}
-            className={LINK_CLASS}
             onClick={() => void run(contextName, () => onSet(contextName, null), `${contextName}: reset to auto`)}
-          >
-            Reset to auto
-          </button>
+          />
         )}
         <span className="inline-flex items-center gap-2">
           <span className="w-7 text-right text-xs text-muted">{state.safe ? "On" : "Off"}</span>

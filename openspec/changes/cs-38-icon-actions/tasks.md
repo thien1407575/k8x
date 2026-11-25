@@ -89,8 +89,8 @@ Allowed files:
 - `ui/src/components/settings/SettingsPanel.tsx`, `ui/src/components/settings/SettingRow.tsx`, `ui/src/components/settings/ClustersSection.tsx`
 
 Tasks:
-- [ ] 5.1 Logs toolbar: Previous container, Follow, Wrap lines, Show timestamps, Regular expression, Restart -> icon-only (`aria-pressed` kept, constant names). `Load older` and `N new lines` stay text.
-- [ ] 5.2 Helm Refresh, Open in editor; ApplyDocuments Close; ManifestEditor Close tab; Settings Reset buttons -> icon-only with their existing names.
+- [x] 5.1 Logs toolbar: Previous container, Follow, Wrap lines, Show timestamps, Regular expression, Restart -> icon-only (`aria-pressed` kept, constant names). `Load older` and `N new lines` stay text.
+- [x] 5.2 Helm Refresh, Open in editor; ApplyDocuments Close; ManifestEditor Close tab; Settings Reset buttons -> icon-only with their existing names.
 
 Checks: `just ui-check`, `just guard`.
 DoD: existing `LogsView.test.tsx`, helm, yaml and settings tests green unmodified; one planner-added render test per area exists (OQ-7) and is green.
