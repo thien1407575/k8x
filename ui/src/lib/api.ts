@@ -1380,6 +1380,82 @@ export async function secretReveal(clusterId: string, target: ObjectRefArg, key:
   return unwrap(commands.secretReveal(clusterId, target, key));
 }
 
+// ---------------------------------------------------------------------------
+// CS-37 37-3a — safe cluster adapters (design.md section 3.1). Tauri:
+// `commands.safeCluster*` (IpcError rejected as-is) + the payload-free
+// `safe-cluster-changed` event (windows re-read the list). Mock mode keeps a
+// tiny in-memory override map (manual flags only; no name detection).
+// ---------------------------------------------------------------------------
+
+import type { SafeClusterList_Serialize } from "./bindings";
+
+export type { SafeClusterList_Serialize };
+
+const mockSafe = { autoDetect: true, overrides: new Map<string, boolean>() };
+const mockSafeListeners = new Set<() => void>();
+
+function mockSafeList(): SafeClusterList_Serialize {
+  return {
+    autoDetect: mockSafe.autoDetect,
+    configInvalid: false,
+    entries: MOCK_CONTEXTS.map((ctx) => {
+      const override = mockSafe.overrides.get(ctx.name);
+      return {
+        contextName: ctx.name,
+        kubeCluster: ctx.cluster ?? null,
+        state:
+          override === true
+            ? { safe: true, source: { kind: "manualOn" } }
+            : override === false
+              ? { safe: false, source: { kind: "manualOff", wouldMatch: null } }
+              : { safe: false, source: { kind: "notFlagged" } },
+      };
+    }),
+  };
+}
+
+function notifyMockSafe(): void {
+  for (const listener of mockSafeListeners) listener();
+}
+
+/** `commands.safeClusterList`: one row per kubeconfig context. */
+export async function safeClusterList(): Promise<SafeClusterList_Serialize> {
+  if (isMockMode()) return mockSafeList();
+  return unwrap(commands.safeClusterList());
+}
+
+/** `commands.safeClusterSet`: `safe = null` resets the override to auto. */
+export async function safeClusterSet(contextName: string, safe: boolean | null): Promise<SafeClusterList_Serialize> {
+  if (isMockMode()) {
+    if (safe === null) mockSafe.overrides.delete(contextName);
+    else mockSafe.overrides.set(contextName, safe);
+    notifyMockSafe();
+    return mockSafeList();
+  }
+  return unwrap(commands.safeClusterSet({ contextName, safe }));
+}
+
+/** `commands.safeClusterSetAutoDetect`: the global name-detection switch. */
+export async function safeClusterSetAutoDetect(enabled: boolean): Promise<SafeClusterList_Serialize> {
+  if (isMockMode()) {
+    mockSafe.autoDetect = enabled;
+    notifyMockSafe();
+    return mockSafeList();
+  }
+  return unwrap(commands.safeClusterSetAutoDetect(enabled));
+}
+
+/** Subscribe to the payload-free change event; the listener re-reads the list. */
+export async function onSafeClusterChanged(listener: () => void): Promise<() => void> {
+  if (isMockMode()) {
+    mockSafeListeners.add(listener);
+    return () => {
+      mockSafeListeners.delete(listener);
+    };
+  }
+  return events.safeClusterChanged.listen(() => listener());
+}
+
 /**
  * CS-25-2 (contract pinned by `api.servicePortForward.test.ts`): start a
  * Service port-forward through `commands.servicePortForwardStart`. Same

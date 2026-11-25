@@ -201,6 +201,8 @@ describe("catalog (frozen shape)", () => {
       "helm.release.uninstall",
       "topology.open", // evolved by cs-33 (33-3b, insert-only integrity-ack): read-only but user-only (design §Registry)
       "yaml.applyDocuments", // evolved by cs-33 (33-3c, insert-only integrity-ack): mutating, user-only (design §Registry)
+      "cluster.toggleSafe", // evolved by cs-37 (37-3a, Opus ruling 2026-11-24): agents can never toggle safe-cluster (DECISIONS #34)
+      "settings.openClusters", // evolved by cs-37 (37-3a, Opus ruling 2026-11-24): user-only
       "workbench.switchContext",
       "workbench.toggleTerminal",
       "view.topNodes", // evolved by cs-29 (29-5, IA-29-b insert-only ack): top views stay user-only until CS-20

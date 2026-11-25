@@ -129,6 +129,15 @@ const SPECIAL: &[&str] = &["cluster_connect", "cluster_disconnect"];
 /// Window-control commands (CS-23-3): no cluster selector, Rust-allocated
 /// labels only; shape pinned by `window_open_guard.rs`.
 const WINDOW_CONTROL: &[&str] = &["window_open", "window_take_intent"];
+/// CS-37 37-2 (design.md §3.3): safe cluster settings commands. They act on
+/// the app-wide `settings.json` and take a kubeconfig context NAME (not a
+/// cluster selector of the calling window): no `resolve_cluster(`, no
+/// connection lookup, broadcast only through `settings.rs`.
+const SAFE_CLUSTER_SETTINGS: &[&str] = &[
+    "safe_cluster_list",
+    "safe_cluster_set",
+    "safe_cluster_set_auto_detect",
+];
 
 /// Markers of "the connection / session registry is being touched".
 const LOOKUP_MARKERS: &[&str] = &[
@@ -282,6 +291,7 @@ fn f1_command_inventory_is_exact() {
         .chain(OWNER_ONLY)
         .chain(SPECIAL)
         .chain(WINDOW_CONTROL)
+        .chain(SAFE_CLUSTER_SETTINGS)
         .copied()
         .collect();
     expected.sort_unstable();

@@ -89,7 +89,7 @@ impl SettingsState {
 
     /// Cheap owned handle for blocking command work (`tauri::State` borrows
     /// `AppState`, so the state itself cannot move into the task).
-    fn handle(&self) -> SettingsHandle {
+    pub(crate) fn handle(&self) -> SettingsHandle {
         SettingsHandle {
             eager: self.store.clone(),
             lazy: Arc::clone(&self.lazy_store),
@@ -99,7 +99,7 @@ impl SettingsState {
 
 /// Movable clone of [`SettingsState`]'s store access for `spawn_blocking`.
 #[derive(Debug, Clone)]
-struct SettingsHandle {
+pub(crate) struct SettingsHandle {
     eager: Option<SettingsStore>,
     lazy: Arc<OnceLock<Option<SettingsStore>>>,
 }
@@ -107,7 +107,7 @@ struct SettingsHandle {
 impl SettingsHandle {
     /// The store, resolving the per-user directory on first use. BLOCKING
     /// (N2) — call only from a blocking task. `None` = no directory.
-    fn store(&self) -> Option<&SettingsStore> {
+    pub(crate) fn store(&self) -> Option<&SettingsStore> {
         if let Some(store) = &self.eager {
             return Some(store);
         }
@@ -144,6 +144,22 @@ pub struct ConfigChanged {
     pub keys: Vec<SettingKey>,
     /// Effective settings after the write.
     pub snapshot: SettingsSnapshot,
+}
+
+/// CS-37: broadcast after every successful safe cluster change. Payload-free:
+/// windows re-read `safe_cluster_list` (no cluster data on the event bus).
+#[derive(Debug, Clone, Serialize, Type, Event)]
+#[serde(rename_all = "camelCase")]
+pub struct SafeClusterChanged {}
+
+/// CS-37: emit [`SafeClusterChanged`] to every window (the only emit site
+/// outside this file's other events is forbidden by `window_f1_guard.rs`).
+/// A failed emit is logged without names and never fails the command.
+pub(crate) fn emit_safe_cluster_changed(app: &tauri::AppHandle) {
+    let event = SafeClusterChanged {};
+    if event.emit(app).is_err() {
+        tracing::warn!(outcome = "emit-failed", "safe_cluster_changed");
+    }
 }
 
 /// Effective settings (defaults merged with the user's `settings.json`).
