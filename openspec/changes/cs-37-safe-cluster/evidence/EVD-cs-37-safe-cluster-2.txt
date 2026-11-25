@@ -1,0 +1,17 @@
+EVD-cs-37-safe-cluster-2 (slice 37-3a, lane UI) - STATUS: BLOCKED, work committed as WIP
+
+pnpm -C ui test --run (after the slice code, before the final copy fix):
+  Test Files 3 failed | 329 passed (332)
+  - src/lib/safeCluster/refusalCopy.test.ts  (my wording; fixed afterwards, not re-run in full)
+  - src/lib/commands/registry.test.ts        2 tests: pin the exact mutating set and the exact agent-forbidden set
+  - src/lib/commands/registry.goto.test.ts   1 test: "keeps switchContext the only agent-forbidden one"
+  The three registry pins fail because cluster.toggleSafe / settings.openClusters must be agentAllowed:false
+  (tasks.md 37-3a). Tests are read-only for this slice -> needs a planner/Opus edit of those pins.
+
+just ui-check -> tsc --noEmit fails BEFORE lint/vitest, with errors caused by IpcError gaining the
+  `safeCluster` variant (bindings.ts regenerated in 37-2, which has no `message`):
+  - src/App.tsx(702)                      fixed in this slice (allowed file)
+  - src/components/logs/LogsView.tsx(495) NOT an allowed file (error.message on every non-k8s kind)
+  - src/lib/discovery/view.ts(607)        NOT an allowed file (asIpcError switch lacks "safeCluster")
+
+BASE_REF=01afed9 just guard -> zone-guard lists earlier-slice Zone A/B files only; test-integrity: OK.

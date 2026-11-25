@@ -736,6 +736,29 @@ export const commands = {
 	 *  typed name mismatch), [`IpcError::NotFound`] (not connected).
 	 */
 	helmMutationExecute: (clusterId: string, confirmId: string, typedName: string | null) => typedError<HelmExecuteResult, IpcError>(__TAURI_INVOKE("helm_mutation_execute", { clusterId, confirmId, typedName })),
+	/**
+	 *  Every kubeconfig context with its safe state (settings-only; no
+	 *  `resolve_cluster`, no connection needed).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] when the blocking task dies.
+	 */
+	safeClusterList: () => typedError<SafeClusterList_Serialize, IpcError>(__TAURI_INVOKE("safe_cluster_list")),
+	/**
+	 *  Set (`safe = Some`) or reset to auto (`None`) the override of one context.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Config`] (invalid name, cap, invalid config, audit failure,
+	 *  I/O); [`IpcError::Invalid`] when the blocking task dies.
+	 */
+	safeClusterSet: (request: SafeClusterSetRequest_Deserialize) => typedError<SafeClusterList_Serialize, IpcError>(__TAURI_INVOKE("safe_cluster_set", { request })),
+	/**
+	 *  Switch the global `safeCluster.autoDetect`; overrides are never touched.
+	 * 
+	 *  # Errors
+	 *  As [`safe_cluster_set`] (no name validation).
+	 */
+	safeClusterSetAutoDetect: (enabled: boolean) => typedError<SafeClusterList_Serialize, IpcError>(__TAURI_INVOKE("safe_cluster_set_auto_detect", { enabled })),
 };
 
 /** Events */
@@ -743,6 +766,7 @@ export const events = {
 	appReady: makeEvent<AppReady, AppReady>("app-ready"),
 	clusterConnectProgress: makeEvent<ClusterConnectProgress_Serialize, ClusterConnectProgress_Deserialize>("cluster-connect-progress"),
 	configChanged: makeEvent<ConfigChanged_Serialize, ConfigChanged_Deserialize>("config-changed"),
+	safeClusterChanged: makeEvent<SafeClusterChanged, SafeClusterChanged>("safe-cluster-changed"),
 	watchBatch: makeEvent<WatchBatch_Serialize, WatchBatch_Deserialize>("watch-batch"),
 };
 
@@ -1970,7 +1994,13 @@ export type IpcError =
  *  cancelled by the user, superseded, or its window reloaded/closed).
  *  Additive — UI treats it as "back to No cluster", never an error frame.
  */
-{ kind: "cancelled"; message: string };
+{ kind: "cancelled"; message: string } | 
+/**
+ *  CS-37: a write was refused by the safe cluster guard (DECISIONS #55).
+ *  `context_name` is the kube context (cluster key, not a secret); the UI
+ *  builds the copy from `reason` and never shows a server message.
+ */
+{ kind: "safeCluster"; contextName: string; reason: SafeClusterReason };
 
 /**  Key list of one envFrom/volume ref. */
 export type KeyList = 
@@ -2423,6 +2453,15 @@ export type MutationPrepareRequest_Serialize = {
 	target: ResourceRef_Serialize,
 	action: MutationAction,
 };
+
+/**  A name token that makes a cluster prod-like (lower-case token as matched). */
+export type NameMatch = {
+	source: NameSource,
+	token: string,
+};
+
+/**  Which kubeconfig name carried the matching token. */
+export type NameSource = "context" | "cluster";
 
 /**  Table payload of `resource_node_usage_list`. */
 export type NodeUsageList = NodeUsageList_Serialize | NodeUsageList_Deserialize;
@@ -3491,6 +3530,114 @@ export type RolloutStatus = {
 	updated: number,
 	ready: number,
 	available: number,
+};
+
+/**
+ *  CS-37: broadcast after every successful safe cluster change. Payload-free:
+ *  windows re-read `safe_cluster_list` (no cluster data on the event bus).
+ */
+export type SafeClusterChanged = Record<string, never>;
+
+/**  One row of Settings › Clusters. */
+export type SafeClusterEntry = SafeClusterEntry_Serialize | SafeClusterEntry_Deserialize;
+
+/**  One row of Settings › Clusters. */
+export type SafeClusterEntry_Deserialize = {
+	contextName: string,
+	kubeCluster?: string | null,
+	state: SafeState_Deserialize,
+};
+
+/**  One row of Settings › Clusters. */
+export type SafeClusterEntry_Serialize = {
+	contextName: string,
+	kubeCluster: string | null,
+	state: SafeState_Serialize,
+};
+
+/**  `safe_cluster_list` result. */
+export type SafeClusterList = SafeClusterList_Serialize | SafeClusterList_Deserialize;
+
+/**  `safe_cluster_list` result. */
+export type SafeClusterList_Deserialize = {
+	autoDetect: boolean,
+	configInvalid: boolean,
+	entries: SafeClusterEntry_Deserialize[],
+};
+
+/**  `safe_cluster_list` result. */
+export type SafeClusterList_Serialize = {
+	autoDetect: boolean,
+	configInvalid: boolean,
+	entries: SafeClusterEntry_Serialize[],
+};
+
+/**  Typed refusal reason (mapped 1-1 to `IpcError::SafeCluster.reason`). */
+export type SafeClusterReason = 
+/**  The cluster is flagged safe. */
+"flagged" | 
+/**  `safeCluster.*` in `settings.json` is invalid / unreadable. */
+"configInvalid" | 
+/**  The guard has no state for this context (not loaded, poisoned lock). */
+"unavailable";
+
+/**  `safe_cluster_set` request: `safe = None` resets the override to auto. */
+export type SafeClusterSetRequest = SafeClusterSetRequest_Serialize | SafeClusterSetRequest_Deserialize;
+
+/**  `safe_cluster_set` request: `safe = None` resets the override to auto. */
+export type SafeClusterSetRequest_Deserialize = {
+	contextName: string,
+	safe?: boolean | null,
+};
+
+/**  `safe_cluster_set` request: `safe = None` resets the override to auto. */
+export type SafeClusterSetRequest_Serialize = {
+	contextName: string,
+	safe: boolean | null,
+};
+
+/**  Why a cluster is (not) safe. Shown verbatim by Settings › Clusters. */
+export type SafeSource = SafeSource_Serialize | SafeSource_Deserialize;
+
+/**  Why a cluster is (not) safe. Shown verbatim by Settings › Clusters. */
+export type SafeSource_Deserialize = 
+/**  Name-detected while `autoDetect` is on and no override exists. */
+{ kind: "auto"; matched: NameMatch } | 
+/**  Manual override on. */
+{ kind: "manualOn" } | 
+/**  Manual override off; `wouldMatch` = what auto-detect would have said. */
+{ kind: "manualOff"; wouldMatch?: NameMatch | null } | 
+/**  Neither an override nor an (enabled) name match. */
+{ kind: "notFlagged" } | 
+/**  `safeCluster.*` in `settings.json` is invalid: every cluster is safe. */
+{ kind: "configInvalid" };
+
+/**  Why a cluster is (not) safe. Shown verbatim by Settings › Clusters. */
+export type SafeSource_Serialize = 
+/**  Name-detected while `autoDetect` is on and no override exists. */
+{ kind: "auto"; matched: NameMatch } | 
+/**  Manual override on. */
+{ kind: "manualOn" } | 
+/**  Manual override off; `wouldMatch` = what auto-detect would have said. */
+{ kind: "manualOff"; wouldMatch: NameMatch | null } | 
+/**  Neither an override nor an (enabled) name match. */
+{ kind: "notFlagged" } | 
+/**  `safeCluster.*` in `settings.json` is invalid: every cluster is safe. */
+{ kind: "configInvalid" };
+
+/**  Effective state of one context. */
+export type SafeState = SafeState_Serialize | SafeState_Deserialize;
+
+/**  Effective state of one context. */
+export type SafeState_Deserialize = {
+	safe: boolean,
+	source: SafeSource_Deserialize,
+};
+
+/**  Effective state of one context. */
+export type SafeState_Serialize = {
+	safe: boolean,
+	source: SafeSource_Serialize,
 };
 
 /**  Answer of `layout_save`; `reason` is `"notOwner"` / `"readOnly"` / `"unbound"`. */

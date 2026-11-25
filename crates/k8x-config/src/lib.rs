@@ -9,6 +9,8 @@
 //!
 //! - CS-31a: the `layout.json` byte store ([`layout_store`] — no schema, no key
 //!   parameter; bounded reads, atomic capped owner-only writes).
+//! - CS-37: the safe cluster flag ([`safe_cluster`] — `safeCluster.*` keys,
+//!   token detector, pure write guard, audit record).
 //! - CS-07: the typed L1 settings store ([`settings`] — `settings.json`,
 //!   closed flat key set, atomic owner-only writes, tolerant load).
 //!
@@ -22,6 +24,7 @@ pub mod error;
 pub mod jsonc;
 pub mod layered;
 pub mod layout_store;
+pub mod safe_cluster;
 pub mod settings;
 
 pub use error::ConfigError;

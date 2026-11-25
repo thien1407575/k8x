@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CS-37 Safe cluster mockup</title>
+<style>
+:root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;--onaccent:#08101f;--mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;--t2:10.3px;--tx:11.6px;--ts:13px;--rh:30px}
+[data-theme="k8x-light"]{--bg:#fff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;--fg:#1f2328;--muted:#4f5862;--faint:#5a636d;--accent:#0a58c2;--ok:#17702f;--warn:#7d5200;--err:#b4232b;--info:#0a5bb8;--onaccent:#fff}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:var(--ts)/1.4 system-ui,"Segoe UI",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--border2);border-radius:5px;padding:3px 9px;cursor:pointer}
+button:hover:not([aria-disabled=true]){background:var(--panel2)}
+button[aria-disabled=true]{opacity:.6;cursor:not-allowed;border-style:dashed}
+button.pri{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+button.danger{background:transparent;color:var(--err);border-color:var(--err)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.ico{width:13px;height:13px;flex:none;vertical-align:-2px}
+*{scrollbar-color:var(--border2) var(--bg2);scrollbar-width:thin}
+.linkb{background:none;border:0;color:var(--accent);padding:0;text-decoration:underline}
+.linkb:hover{background:none!important}
+.cbar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:6px 12px;background:var(--bg2);border-bottom:1px solid var(--border);font-size:var(--tx);color:var(--muted)}
+.seg{display:inline-flex}.seg button{border-radius:0;margin-left:-1px;font-size:var(--tx);padding:2px 8px}
+.seg button:first-child{border-radius:5px 0 0 5px;margin-left:0}.seg button:last-child{border-radius:0 5px 5px 0}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+.title{display:flex;align-items:center;gap:10px;padding:5px 12px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.title b{font-size:var(--ts)}
+.title select{background:var(--panel);border:1px solid var(--border2);border-radius:5px;padding:2px 4px;min-width:200px}
+.tabs{display:flex;gap:2px;padding:4px 12px 0;background:var(--bg2);border-bottom:1px solid var(--border);overflow-x:auto}
+.tab{border-radius:5px 5px 0 0;border-bottom:0;display:inline-flex;gap:5px;align-items:center;font-family:var(--mono);font-size:var(--tx);white-space:nowrap;background:transparent;border-color:transparent}
+.tab[aria-selected=true]{background:var(--bg);border-color:var(--border2)}
+.lockic{color:var(--info)}
+.shell{flex:1;display:flex;min-height:0;position:relative}
+.side{width:140px;background:var(--bg2);border-right:1px solid var(--border);padding:8px;font-size:var(--tx);color:var(--muted);flex:none}
+.side .k{display:block;width:100%;text-align:left;border:0;background:none;padding:3px 6px;border-radius:4px;color:var(--muted)}
+.side .k[aria-pressed=true]{background:var(--panel2);color:var(--fg)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.dock{width:270px;border-left:1px solid var(--border);background:var(--bg2);padding:12px;flex:none;overflow:auto}
+.dock h3{margin:0 0 6px;font-size:var(--ts);font-family:var(--mono);overflow-wrap:anywhere}
+.dock .acts{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.hdr{display:flex;align-items:center;gap:10px;padding:8px 12px 4px}
+.hdr h1{font-size:15px;margin:0}.cnt{color:var(--muted);font-size:var(--tx)}
+.tbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:4px 12px 6px;border-bottom:1px solid var(--border);min-height:36px}
+.why{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:var(--tx);max-width:60ch}
+.why[hidden]{display:none}
+.why .ico{color:var(--info)}
+.bulk{background:var(--panel2);border-left:3px solid var(--accent);padding:4px 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.bulk[hidden]{display:none}
+.gwrap{flex:1;min-height:0;overflow:auto}
+table{border-collapse:collapse;width:100%}
+th{position:sticky;top:0;background:var(--bg2);text-align:left;font-weight:600;color:var(--muted);font-size:var(--tx);padding:0 8px;height:var(--rh);border-bottom:1px solid var(--border2)}
+td{height:var(--rh);padding:0 8px;border-bottom:1px solid var(--border);white-space:nowrap}
+td.mono{font-family:var(--mono)}
+tr:hover td{background:var(--panel)}
+.tone{display:inline-flex;align-items:center;gap:4px;border-radius:9px;padding:0 7px;font-size:var(--tx);background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}
+.tone.err{background:color-mix(in srgb,var(--err) 14%,transparent);color:var(--err)}
+.tone.warn{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
+.mbtn{padding:0 5px;border-color:transparent;background:none}
+.menu{position:fixed;z-index:30;background:var(--panel);border:1px solid var(--border2);border-radius:6px;padding:4px;min-width:230px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.menu[hidden]{display:none}
+.menu button{display:flex;width:100%;border:0;background:none;text-align:left;padding:4px 8px;border-radius:4px;gap:6px;align-items:center}
+.menu button[aria-disabled=true]{border:0}
+.menu hr{border:0;border-top:1px solid var(--border);margin:4px 0}
+.menu .why{padding:4px 8px;display:flex;align-items:flex-start}
+.banner{margin:6px 12px;padding:6px 10px;border-radius:5px;border:1px solid var(--border2);border-left:3px solid var(--err);background:var(--panel);display:flex;gap:8px;align-items:flex-start;max-width:90ch}
+.banner.note{border-left-color:var(--info)}
+.banner button.x{margin-left:auto;padding:0 4px}
+#termPanel{height:92px;background:var(--bg2);border-top:1px solid var(--border2);padding:6px 12px;font-family:var(--mono);font-size:var(--tx);overflow:auto}
+#termPanel[hidden]{display:none}
+.status{display:flex;align-items:center;gap:12px;padding:2px 12px;background:var(--bg2);border-top:1px solid var(--border);font-size:var(--tx);color:var(--muted);min-height:26px}
+.status .sp{flex:1}
+.sitem{display:inline-flex;align-items:center;gap:5px;border-color:color-mix(in srgb,var(--info) 55%,transparent);background:color-mix(in srgb,var(--info) 14%,transparent);color:var(--info);padding:0 8px;font-size:var(--tx)}
+.sitem[hidden]{display:none}
+.tag{font-size:var(--t2);border:1px solid currentColor;border-radius:8px;padding:0 5px;text-transform:uppercase;letter-spacing:.04em}
+.tag[hidden]{display:none}
+.sov{position:absolute;inset:0;background:var(--bg);z-index:20;overflow:auto;padding:12px 20px}
+.sov[hidden]{display:none}
+.sov h2{margin:0 0 4px;font-size:15px}
+.sov p{color:var(--muted);max-width:62ch;margin:4px 0 10px}
+.grow,.crow{display:flex;align-items:center;gap:12px;padding:7px 10px;border:1px solid var(--border);border-radius:6px;margin-bottom:6px;max-width:760px;background:var(--bg2)}
+.crow.focus{border-color:var(--accent);border-left:3px solid var(--accent)}
+.crow .nm{font-family:var(--mono);min-width:210px}
+.crow .src{color:var(--muted);font-size:var(--tx);flex:1}
+.sw{width:38px;height:20px;border-radius:10px;padding:0;position:relative;background:var(--panel2);flex:none}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--muted);transition:transform .15s}
+.sw[aria-checked=true]{background:var(--accent);border-color:var(--accent)}
+.sw[aria-checked=true]::after{transform:translateX(18px);background:var(--onaccent)}
+.swl{font-size:var(--tx);color:var(--fg);min-width:28px}
+@media (prefers-reduced-motion:reduce){.sw::after{transition:none}}
+@media (max-width:700px){.side,.dock{display:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><circle cx="8" cy="3" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="13" r="1.4" fill="currentColor"/></symbol>
+<symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" fill="none"/></symbol>
+<symbol id="i-ok" viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" stroke="currentColor" stroke-width="1.8" fill="none"/></symbol>
+<symbol id="i-err" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.5v4M8 10.5v1" stroke="currentColor" stroke-width="1.6"/></symbol>
+<symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2l6.5 11.5h-13z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 6.5v3M8 11v.8" stroke="currentColor" stroke-width="1.6"/></symbol>
+</svg>
+
+<div class="cbar">
+  <span>Mockup controls:</span>
+  <span class="seg" role="group" aria-label="Theme"><button id="thDark" aria-pressed="true">Dark</button><button id="thLight" aria-pressed="false">Light</button></span>
+  <button id="simRefuse">Simulate a write that slips through</button>
+  <span>Fake data only. Design annotation, not product UI.</span>
+</div>
+
+<div class="title">
+  <b>k8x</b>
+  <label class="sr" for="ctxSel">Context</label>
+  <select id="ctxSel"></select>
+  <button id="markBtn" aria-pressed="false"></button>
+</div>
+<div class="tabs" id="tabs" role="tablist" aria-label="Clusters"></div>
+
+<div class="shell">
+  <nav class="side" aria-label="Kinds">
+    <button class="k" data-kind="pods" aria-pressed="true">Pods</button>
+    <button class="k" data-kind="deploy" aria-pressed="false">Deployments</button>
+  </nav>
+  <main class="main">
+    <div id="notices"></div>
+    <div class="hdr"><h1 id="kindTitle">Pods</h1><span class="cnt" id="cnt"></span></div>
+    <div class="tbar" id="tbar">
+      <button data-write id="applyBtn" aria-describedby="toolWhy">Apply YAML...</button>
+      <button data-write id="helmBtn" aria-describedby="toolWhy">Helm install...</button>
+      <button data-write id="termBtn" aria-describedby="toolWhy">New terminal</button>
+      <span class="why" id="toolWhy" hidden><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg><span>Safe cluster: read-only. Turn off in <button class="linkb" data-open-settings>Settings &rsaquo; Clusters</button></span></span>
+    </div>
+    <div class="bulk" id="bulk" hidden>
+      <span id="bulkN" aria-live="polite"></span>
+      <button id="bulkClear">Clear</button>
+      <button class="danger" data-write id="bulkDel" aria-describedby="bulkWhy">Delete</button>
+      <span class="why" id="bulkWhy" hidden><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg><span>Safe cluster: read-only. <button class="linkb" data-open-settings>Settings &rsaquo; Clusters</button></span></span>
+    </div>
+    <div class="gwrap"><table id="grid"></table></div>
+    <div id="termPanel" hidden aria-label="Terminal"></div>
+  </main>
+  <aside class="dock" id="dock" aria-label="Inspector"><p style="color:var(--muted)">Select a row to open the inspector.</p></aside>
+
+  <section class="sov" id="settings" hidden aria-label="Settings Clusters">
+    <div style="display:flex;gap:10px;align-items:center"><h2>Settings &rsaquo; Clusters</h2><button id="setClose" style="margin-left:auto">Close</button></div>
+    <p>Safe cluster blocks every action except read in k8x. It guards against mistakes and is not a security boundary: your credentials and kubectl outside k8x are unchanged.</p>
+    <div class="grow">
+      <button class="sw" id="autoSw" role="switch" aria-checked="true" aria-labelledby="autoLbl"></button>
+      <span id="autoLbl">Auto-flag clusters named prod/prd</span>
+      <span class="swl" id="autoState">On</span>
+      <span style="color:var(--muted);font-size:var(--tx)">Applies to clusters you have not set by hand.</span>
+    </div>
+    <div id="crows" role="list"></div>
+  </section>
+</div>
+
+<div class="status">
+  <span id="conn">Connected</span>
+  <button class="sitem" id="safeItem" hidden><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg><span>Safe cluster &middot; read-only</span><span class="tag" id="autoTag" hidden>auto</span></button>
+  <span class="sp"></span>
+  <span id="ctxName" style="font-family:var(--mono)"></span>
+</div>
+<div class="sr" role="status" aria-live="polite" id="live"></div>
+<div class="menu" id="rowMenu" role="menu" hidden></div>
+
+<script>
+const CTX=[
+ {name:"dev-local",cluster:"dev-local",ov:null},
+ {name:"staging",cluster:"staging-eu",ov:null},
+ {name:"product-dev",cluster:"product-dev",ov:null},
+ {name:"gke_acme_asia_prod-1",cluster:"gke_acme_asia_prod-1",ov:null},
+ {name:"eks-PRD",cluster:"eks-PRD",ov:null},
+ {name:"team.production",cluster:"team.production",ov:null},
+ {name:"ops-main",cluster:"acme-prd-eu",ov:null}
+];
+const PODS=[["api-7d9f6c5b8-x2k4p","default","2/2","Running","0","3d4h","10.0.1.14"],["web-5c8b7d9f4-q9z7m","default","0/1","CrashLoopBackOff","14","42m","10.0.1.22"],["worker-6f5d8c7b9-m3n8k","payments","1/1","Running","1","9h","10.0.2.7"],["cache-0","payments","1/1","Running","0","12d","10.0.2.9"],["batch-job-28xk2","batch","0/1","Pending","0","3m","10.0.3.4"],["ingress-f7c9d6b5-t4v2r","edge","1/1","Running","0","6d","10.0.4.2"],["metrics-agent-zk8vq","kube-system","1/1","Running","2","21d","10.0.0.12"],["db-proxy-84b6c7d9-h6j5w","payments","1/1","Running","0","2d","10.0.2.31"]];
+const DEPS=[["api","default","3/3","3","3","3d4h"],["web","default","0/2","2","0","42m"],["worker","payments","2/2","2","2","9h"],["ingress","edge","1/1","1","1","6d"]];
+const S={active:0,autoDetect:true,kind:"pods",checked:new Set(),sel:null,term:false,opener:null,menuFor:null};
+const $=q=>document.querySelector(q),$$=q=>[...document.querySelectorAll(q)];
+function detect(c){
+  const test=n=>{for(const t of n.toLowerCase().split(/[^a-z0-9]+/)){if(t==="prod"||t==="prd"||t==="production"||/^(prod|prd)\d+$/.test(t))return t;}return null;};
+  let t=test(c.name);if(t)return{token:t,where:"context"};
+  t=test(c.cluster);if(t)return{token:t,where:"cluster"};return null;
+}
+function isSafe(c){if(c.ov!==null)return c.ov;return S.autoDetect&&!!detect(c);}
+function isAuto(c){return c.ov===null&&S.autoDetect&&!!detect(c);}
+function source(c){
+  const d=detect(c);
+  if(c.ov===true)return"manual on";
+  if(c.ov===false)return"manual off"+(d&&S.autoDetect?" (name has '"+d.token+"')":"");
+  if(S.autoDetect&&d)return"auto: "+d.where+" name token '"+d.token+"'";
+  return"not flagged";
+}
+const act=()=>CTX[S.active];
+const say=m=>{$("#live").textContent=m;};
+const ico=(id,cls)=>'<svg class="ico '+(cls||"")+'" aria-hidden="true"><use href="#'+id+'"/></svg>';
+const WHY='<span>Safe cluster: read-only. Turn off in <button class="linkb" data-open-settings>Settings &rsaquo; Clusters</button></span>';
+
+function buildRows(){
+  $("#crows").innerHTML=CTX.map((c,i)=>'<div class="crow" role="listitem" data-ctx="'+c.name+'"><span class="nm">'+ico("i-lock","lockic")+' '+c.name+'</span><span class="src" id="src'+i+'"></span><button class="linkb" data-reset="'+i+'" hidden>Reset to auto</button><span class="swl" id="sl'+i+'"></span><button class="sw" role="switch" id="sw'+i+'" data-sw="'+i+'" aria-label="Safe cluster for '+c.name+'"></button></div>').join("");
+}
+function syncRows(){
+  CTX.forEach((c,i)=>{
+    const s=isSafe(c);
+    $("#sw"+i).setAttribute("aria-checked",String(s));$("#sl"+i).textContent=s?"On":"Off";
+    $("#src"+i).textContent=source(c);
+    $('[data-reset="'+i+'"]').hidden=c.ov===null;
+    $('.crow[data-ctx="'+c.name+'"] .lockic').style.visibility=s?"visible":"hidden";
+  });
+  $("#autoSw").setAttribute("aria-checked",String(S.autoDetect));$("#autoState").textContent=S.autoDetect?"On":"Off";
+}
+function openSettings(name,opener){
+  S.opener=opener||document.activeElement;
+  $("#settings").hidden=false;syncRows();
+  $$(".crow").forEach(r=>r.classList.toggle("focus",r.dataset.ctx===name));
+  const i=CTX.findIndex(c=>c.name===name);
+  if(i>=0){const sw=$("#sw"+i);if(sw.scrollIntoView)sw.scrollIntoView({block:"nearest"});sw.focus();say("Settings, Clusters. "+name+", safe cluster "+(isSafe(CTX[i])?"on":"off")+".");}
+  else $("#autoSw").focus();
+}
+function closeSettings(){$("#settings").hidden=true;if(S.opener&&S.opener.focus&&document.contains(S.opener))S.opener.focus();}
+
+function render(){
+  const c=act(),safe=isSafe(c);
+  $("#ctxSel").innerHTML=CTX.map((x,i)=>'<option value="'+i+'"'+(i===S.active?" selected":"")+">"+x.name+(isSafe(x)?" (safe)":"")+"</option>").join("");
+  $("#tabs").innerHTML=CTX.map((x,i)=>'<button class="tab" role="tab" data-tab="'+i+'" aria-selected="'+(i===S.active)+'">'+(isSafe(x)?ico("i-lock","lockic"):"")+x.name+(isSafe(x)?'<span class="sr">, safe cluster</span>':"")+"</button>").join("");
+  const mb=$("#markBtn");mb.setAttribute("aria-pressed",String(safe));mb.innerHTML=ico("i-lock")+" "+(safe?"Remove safe flag":"Mark as safe");
+  const si=$("#safeItem");si.hidden=!safe;
+  si.setAttribute("aria-label","Safe cluster, read-only"+(isAuto(c)?", detected from the name":"")+". Open Settings, Clusters.");
+  $("#autoTag").hidden=!isAuto(c);
+  $("#ctxName").textContent=c.name;
+  $$("[data-write]").forEach(b=>{if(safe)b.setAttribute("aria-disabled","true");else b.removeAttribute("aria-disabled");});
+  $("#toolWhy").hidden=!safe;$("#bulkWhy").hidden=!safe;
+  if(safe&&S.term){S.term=false;notice("Terminal closed: "+c.name+" is now a safe cluster (read-only). Pod shells for this cluster were closed too.","note");}
+  renderTerm();renderGrid();renderDock();syncRows();
+}
+function renderTerm(){const p=$("#termPanel");p.hidden=!S.term;if(S.term)p.innerHTML="$ kubectl get pods -n default<br>api-7d9f6c5b8-x2k4p   2/2   Running<br>$ _";}
+function renderGrid(){
+  const pods=S.kind==="pods",rows=pods?PODS:DEPS;
+  $("#kindTitle").textContent=pods?"Pods":"Deployments";$("#cnt").textContent=rows.length+" items";
+  const head=pods?["Name","Namespace","Ready","Status","Restarts","Age","IP"]:["Name","Namespace","Ready","Up-to-date","Available","Age"];
+  const tone=s=>s==="Running"?'<span class="tone">'+ico("i-ok")+"Running</span>":s==="Pending"?'<span class="tone warn">'+ico("i-warn")+"Pending</span>":'<span class="tone err">'+ico("i-err")+s+"</span>";
+  $("#grid").innerHTML="<thead><tr><th style='width:30px'><span class='sr'>Select</span></th>"+head.map(h=>"<th>"+h+"</th>").join("")+"<th style='width:34px'><span class='sr'>Actions</span></th></tr></thead><tbody>"+rows.map(r=>{
+    const id=r[1]+"/"+r[0];
+    const cells=pods?[r[0],r[1],r[2],tone(r[3]),r[4],r[5],r[6]]:r;
+    return '<tr data-id="'+id+'"><td><input type="checkbox" class="cb" aria-label="Select '+r[0]+'" '+(S.checked.has(id)?"checked":"")+"></td>"+cells.map((x,i)=>'<td class="'+(i===0?"mono name":"")+'">'+(i===0?'<button class="linkb" data-open="'+id+'">'+x+"</button>":x)+"</td>").join("")+'<td><button class="mbtn" data-menu="'+id+'" aria-haspopup="menu" aria-label="Actions for '+r[0]+'">'+ico("i-more")+"</button></td></tr>";}).join("")+"</tbody>";
+  const n=S.checked.size;$("#bulk").hidden=n===0;$("#bulkN").textContent=n+" selected";
+}
+function actionsFor(kind){
+  const read=["Logs","Port-forward","View YAML"];
+  const wr=kind==="pods"?["Shell","Edit YAML","Delete"]:["Scale","Restart","Rollout undo","Edit YAML","Delete"];
+  return{read,wr};
+}
+function renderDock(){
+  const d=$("#dock");if(!S.sel){d.innerHTML='<p style="color:var(--muted)">Select a row to open the inspector.</p>';return;}
+  const safe=isSafe(act()),a=actionsFor(S.kind),name=S.sel.split("/")[1];
+  d.innerHTML="<h3>"+name+'</h3><div class="acts">'+a.read.map(x=>"<button data-act='"+x+"'>"+x+"</button>").join("")+a.wr.map(x=>"<button data-write data-act='"+x+"' aria-describedby='dockWhy'"+(safe?" aria-disabled='true'":"")+">"+x+"</button>").join("")+'</div><div class="why" id="dockWhy" '+(safe?"":"hidden")+">"+ico("i-lock")+WHY+"</div>";
+}
+function notice(msg,kind){
+  const n=document.createElement("div");n.className="banner"+(kind==="note"?" note":"");n.setAttribute("role",kind==="note"?"status":"alert");
+  n.innerHTML=ico(kind==="note"?"i-lock":"i-err",kind==="note"?"lockic":"")+"<span>"+msg+' <button class="linkb" data-open-settings>Open settings</button></span><button class="x" aria-label="Dismiss">'+ico("i-x")+"</button>";
+  $("#notices").appendChild(n);
+}
+function closeMenu(){$("#rowMenu").hidden=true;S.menuFor=null;}
+function openMenu(id,btn){
+  const safe=isSafe(act()),a=actionsFor(S.kind),m=$("#rowMenu");S.menuFor=id;
+  m.innerHTML=a.read.map(x=>'<button role="menuitem" data-act="'+x+'">'+x+"</button>").join("")+"<hr>"+a.wr.map(x=>'<button role="menuitem" data-write data-act="'+x+'"'+(safe?' aria-disabled="true" aria-describedby="menuWhy"':"")+">"+(safe?ico("i-lock"):"")+x+"</button>").join("")+(safe?'<hr><div class="why" id="menuWhy">'+ico("i-lock")+WHY+"</div>":"");
+  const r=btn.getBoundingClientRect();m.style.top=Math.min(r.bottom,innerHeight-260)+"px";m.style.left=Math.max(8,r.right-240)+"px";m.hidden=false;
+  m.querySelector("button").focus();
+}
+function setSafe(i,v){CTX[i].ov=v;render();say(CTX[i].name+": safe cluster "+(v?"on":"off"));}
+
+document.addEventListener("click",e=>{
+  const t=e.target.closest("button,input,select,a");if(!t){closeMenu();return;}
+  if(!t.closest("#rowMenu")&&!t.dataset.menu)closeMenu();
+  if(t.hasAttribute("data-open-settings")){closeMenu();openSettings(act().name,t);return;}
+  if(t.id==="safeItem"){openSettings(act().name,t);return;}
+  if(t.id==="thDark"||t.id==="thLight"){const l=t.id==="thLight";document.documentElement.setAttribute("data-theme",l?"k8x-light":"k8x-dark");$("#thDark").setAttribute("aria-pressed",String(!l));$("#thLight").setAttribute("aria-pressed",String(l));return;}
+  if(t.id==="markBtn"){setSafe(S.active,!isSafe(act()));return;}
+  if(t.dataset.tab!==undefined){S.active=+t.dataset.tab;S.term=false;S.checked.clear();S.sel=null;render();return;}
+  if(t.dataset.kind){S.kind=t.dataset.kind;S.checked.clear();S.sel=null;$$(".side .k").forEach(b=>b.setAttribute("aria-pressed",String(b===t)));render();return;}
+  if(t.dataset.sw!==undefined){const i=+t.dataset.sw;setSafe(i,!isSafe(CTX[i]));return;}
+  if(t.dataset.reset!==undefined){CTX[+t.dataset.reset].ov=null;render();say("Reset to auto.");return;}
+  if(t.id==="autoSw"){S.autoDetect=!S.autoDetect;render();say("Auto-flag clusters named prod or prd "+(S.autoDetect?"on":"off"));return;}
+  if(t.id==="setClose"){closeSettings();return;}
+  if(t.id==="simRefuse"){const c=act();if(isSafe(c))notice("Refused: "+c.name+" is a safe cluster (read-only). Nothing was sent to the cluster.");else notice("Not refused: "+c.name+" is not a safe cluster.","note");return;}
+  if(t.classList.contains("x")){t.closest(".banner").remove();return;}
+  if(t.id==="bulkClear"){S.checked.clear();renderGrid();return;}
+  if(t.classList.contains("cb")){const id=t.closest("tr").dataset.id;if(t.checked)S.checked.add(id);else S.checked.delete(id);renderGrid();return;}
+  if(t.dataset.menu){const id=t.dataset.menu;if(S.menuFor===id){closeMenu();return;}openMenu(id,t);return;}
+  if(t.dataset.open){S.sel=t.dataset.open;renderDock();return;}
+  if(t.hasAttribute("data-write")){
+    if(t.getAttribute("aria-disabled")==="true"){say("Safe cluster: read-only.");return;}
+    if(t.id==="termBtn"){S.term=true;renderTerm();return;}
+    closeMenu();say("Simulated: "+(t.dataset.act||t.textContent.trim()));return;
+  }
+  if(t.dataset.act){closeMenu();say("Simulated: "+t.dataset.act);return;}
+});
+document.addEventListener("change",e=>{if(e.target.id==="ctxSel"){S.active=+e.target.value;S.term=false;S.checked.clear();S.sel=null;render();}});
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"){if(!$("#rowMenu").hidden){const b=$$("[data-menu]").find(x=>x.dataset.menu===S.menuFor);closeMenu();if(b)b.focus();}else if(!$("#settings").hidden)closeSettings();}
+  const m=$("#rowMenu");
+  if(!m.hidden&&(e.key==="ArrowDown"||e.key==="ArrowUp")){const it=[...m.querySelectorAll("[role=menuitem]")],i=it.indexOf(document.activeElement);it[(i+(e.key==="ArrowDown"?1:-1)+it.length)%it.length].focus();e.preventDefault();}
+});
+buildRows();render();
+</script>
+</body>
+</html>

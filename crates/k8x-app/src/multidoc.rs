@@ -49,6 +49,7 @@ pub async fn manifest_docs_dry_run(
     request.validate().map_err(IpcError::from)?;
 
     let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    crate::safe_cluster::require_writable(&state, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     let discovery = discovery_for(&state, &cluster_id, &conn).await?;
     let window_label = window.label().to_owned();
@@ -112,6 +113,7 @@ pub async fn manifest_docs_apply(
     request.validate().map_err(IpcError::from)?;
 
     let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    crate::safe_cluster::require_writable(&state, &cluster_id)?;
     // The session keys the ticket take on the RESOLVED cluster id, not the raw
     // one from the webview (H4-2).
     let resolved = MultiDocApplyRequest {

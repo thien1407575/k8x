@@ -20,6 +20,10 @@ export type HelmPanelProps = {
   namespace: string | null;
   api?: HelmApi;
   onOpenInEditor?: (text: string) => void;
+  /** CS-37 (37-3b): safe cluster ⇒ mutation buttons disabled with the reason. */
+  safeCluster?: boolean;
+  /** CS-37: opens Settings › Clusters (reason line link). */
+  onOpenClusters?: () => void;
 };
 
 const same = (a: ReleaseRef, b: ReleaseRef): boolean => a.namespace === b.namespace && a.name === b.name;
@@ -30,6 +34,8 @@ export default function HelmPanel({
   namespace,
   api = defaultHelmApi,
   onOpenInEditor,
+  safeCluster,
+  onOpenClusters,
 }: HelmPanelProps): ReactElement {
   const [allNs, setAllNs] = useState(false);
   const [selected, setSelected] = useState<ReleaseSummary | null>(null);
@@ -69,6 +75,8 @@ export default function HelmPanel({
               onOpenInEditor={onOpenInEditor}
               onChanged={refresh}
               onClose={() => setSelected(null)}
+              safeCluster={safeCluster}
+              onOpenClusters={onOpenClusters}
             />
           </div>
         )}

@@ -24,6 +24,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { observeElementRect, useVirtualizer } from "@tanstack/react-virtual";
+import { refusalText } from "../../lib/safeCluster/refusalCopy";
 import { podContainers, type IpcError, type PodContainers } from "../../lib/api";
 import {
   LogSessions,
@@ -517,6 +518,8 @@ export default function LogsView({
               <p className="font-medium text-err">{error.reason}</p>
               <p className="mt-1 text-muted">{error.hint}</p>
             </>
+          ) : error.kind === "safeCluster" ? (
+            <p className="font-medium text-err">{refusalText(error.contextName, error.reason)}</p>
           ) : (
             <p className="font-medium text-err">{error.message}</p>
           )}

@@ -71,6 +71,8 @@ import { statusTone, type StatusTone } from "../PodsTable";
 import Icon from "../icons/Icon";
 import InspectorFrame, { type FrameState } from "./frame/InspectorFrame";
 import InspectorSection from "./frame/InspectorSection";
+import { SAFE_REASON } from "../../lib/safeCluster/writeGate";
+import { SAFE_DISABLED_CLASS, useSafeNudge } from "../mutation/ResourceActions";
 import InspectorEvents, { type LoadEvents } from "./InspectorEvents";
 import InspectorUsage, { type LoadUsage } from "./InspectorUsage";
 import InspectorHistory from "./InspectorHistory";
@@ -143,6 +145,12 @@ type InspectorViewProps = {
    * running" for init or non-running containers; none for ephemeral.
    */
   onContainerShell?: (container: string) => void;
+  /**
+   * CS-37 (37-3b): safe cluster ⇒ the Shell button stays visible but
+   * `aria-disabled` (a click only announces); the visible reason line comes
+   * with the `actions` slot (ResourceActions).
+   */
+  safeCluster?: boolean;
   /**
    * CS-12-2 (cs-12-mutations design §4.5 / ui-ux §2.1): an additive actions
    * slot (App passes `ResourceActions` for the pod while a cluster is
@@ -346,6 +354,7 @@ export default function InspectorView({
   onShell,
   onContainerLogs,
   onContainerShell,
+  safeCluster = false,
   actions,
   loadPodConfigRefs = resourcePodConfigRefs,
   loadPodEnvironment,
@@ -362,6 +371,7 @@ export default function InspectorView({
 }: InspectorViewProps) {
   const tabbed = layout === "tabs";
   const rootRef = useRef<HTMLDivElement>(null);
+  const { nudge: safeNudge, live: safeLive } = useSafeNudge();
   // CS-33: Topology panel toggle; the panel mounts only after the first open.
   const [topologyOpen, setTopologyOpen] = useState(false);
   const [data, setData] = useState<PodDescribe | null>(null);
@@ -534,19 +544,33 @@ export default function InspectorView({
     </>
   );
 
+  // CS-37 (merge with CS-34): safe cluster => Shell stays visible but
+  // `aria-disabled`; a click only announces the reason (useSafeNudge).
   const primaryActions =
     showData && onShell !== undefined ? (
-      <button
-        type="button"
-        data-testid="inspector-shell"
-        aria-label={`Open shell in pod ${pod}`}
-        disabled={deleted}
-        title={deleted ? "The pod was deleted" : undefined}
-        onClick={onShell}
-        className={ACTION_BTN}
-      >
-        Shell
-      </button>
+      <>
+        <button
+          type="button"
+          data-testid="inspector-shell"
+          aria-label={`Open shell in pod ${pod}`}
+          disabled={deleted}
+          aria-disabled={safeCluster ? true : undefined}
+          aria-describedby={safeCluster ? "inspector-shell-safe-reason" : undefined}
+          title={deleted ? "The pod was deleted" : undefined}
+          onClick={safeCluster ? safeNudge : onShell}
+          className={safeCluster ? `${ACTION_BTN} ${SAFE_DISABLED_CLASS}` : ACTION_BTN}
+        >
+          Shell
+        </button>
+        {safeCluster && (
+          <>
+            <span id="inspector-shell-safe-reason" className="sr-only">
+              {SAFE_REASON}
+            </span>
+            {safeLive}
+          </>
+        )}
+      </>
     ) : undefined;
 
   const hasActions = actions !== undefined && actions !== null;
@@ -683,17 +707,28 @@ export default function InspectorView({
                         <button
                           type="button"
                           data-testid={`inspector-container-shell-${c.name}`}
-                          aria-disabled={c.kind === "init" || c.state.state !== "running" ? "true" : undefined}
+                          aria-disabled={
+                            safeCluster || c.kind === "init" || c.state.state !== "running" ? "true" : undefined
+                          }
                           className="rounded border border-border px-2 py-0.5 hover:bg-panel aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                           onClick={() => {
+                            // CS-37: shell/exec is a write on a safe cluster (fail closed).
+                            if (safeCluster) {
+                              safeNudge();
+                              return;
+                            }
                             if (c.kind === "init" || c.state.state !== "running") return;
                             onContainerShell(c.name);
                           }}
                         >
                           Shell
                         </button>
-                        {(c.kind === "init" || c.state.state !== "running") && (
-                          <span className="text-muted">Container is not running</span>
+                        {safeCluster ? (
+                          <span className="text-muted">{SAFE_REASON}</span>
+                        ) : (
+                          (c.kind === "init" || c.state.state !== "running") && (
+                            <span className="text-muted">Container is not running</span>
+                          )
                         )}
                       </>
                     )}
