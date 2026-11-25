@@ -66,11 +66,11 @@ Allowed files:
 - `ui/src/App.podMenu.test.tsx` (NEW, implementer-owned, see below)
 
 Tasks:
-- [ ] 3.1 `RowMenu` pod mode: order, direct vs submenu rules, safe-cluster and no-running-container reasons, `portforward` omitted without TCP ports, exact-equality testids.
-- [ ] 3.2 Keyboard (design §4.3): per-level navigation by `event.target`, ArrowRight/ArrowLeft/Escape, focus return, `stopPropagation` on submenu Escape.
-- [ ] 3.3 `RowMenuButton` / `PodsTable`: model from the row (`containers ?? []`, `ports ?? []`, `defaultContainer ?? null`), `onAction(action, {namespace, name})`, hint on rejection.
-- [ ] 3.4 App: `logs` → `openLogs`, `shell` → safe re-check + `openExecTab` with `DEFAULT_EXEC_SHELL`, `portQuick` → CS-39 helper, `portDialog` → `startPfFlow`.
-- [ ] 3.5 Write the implementer-owned App test below.
+- [x] 3.1 `RowMenu` pod mode: order, direct vs submenu rules, safe-cluster and no-running-container reasons, `portforward` omitted without TCP ports, exact-equality testids.
+- [x] 3.2 Keyboard (design §4.3): per-level navigation by `event.target`, ArrowRight/ArrowLeft/Escape, focus return, `stopPropagation` on submenu Escape.
+- [x] 3.3 `RowMenuButton` / `PodsTable`: model from the row (`containers ?? []`, `ports ?? []`, `defaultContainer ?? null`), `onAction(action, {namespace, name})`, hint on rejection.
+- [x] 3.4 App: `logs` → `openLogs`, `shell` → safe re-check + `openExecTab` with `DEFAULT_EXEC_SHELL`, `portQuick` → CS-39 helper, `portDialog` → `startPfFlow`.
+- [x] 3.5 Write the implementer-owned App test below.
 
 Implementer-owned test (new file `ui/src/App.podMenu.test.tsx`): (a) Logs on a one-container pod opens a logs tab; on a multi-container pod the submenu item opens the logs tab with that container requested; (b) Shell opens an exec tab for the chosen running container with `/bin/sh`; on a safe-flagged cluster the Shell item is `aria-disabled` and no tab opens; (c) a quick-forward click calls the CS-39 start path once with `localPort 0`; a rejection shows `Port forward failed: …` in `row-action-hint`; (d) "Forward…" opens the existing PortForwardDialog; (e) Delete still opens the typed-confirm dialog (#40); (f) keyboard: ArrowRight/ArrowLeft/Escape leave focus on the trigger after the menu closes.
 
