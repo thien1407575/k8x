@@ -54,7 +54,7 @@
  *   (sanitized) and rendered as React text nodes — never raw HTML (ESLint-enforced);
  * - unmount while loading → no state update.
  */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
 import { describePodSpec, podEvents, podUsage, resourcePodConfigRefs, secretReveal, type PodDescribe } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
@@ -83,7 +83,7 @@ import InspectorEnvironment, { type LoadPodEnvironment } from "./InspectorEnviro
 import type { LoadPodConfigRefs, RevealSecret, ShowResource } from "../../lib/configData/types";
 import TopologyPanel from "../topology/TopologyPanel";
 import type { TopologyApi } from "../../lib/topology/useTopology";
-import type { ManifestView, ResourceRef, TopoNode } from "../../lib/bindings";
+import type { ManifestView, PortForwardInfo, ResourceRef, TopoNode } from "../../lib/bindings";
 import { podManifestRef, viewManifest } from "../../lib/manifest/manifest";
 
 export type LoadDescribe = (clusterId: string, namespace: string, pod: string) => Promise<PodDescribe>;
@@ -145,6 +145,14 @@ type InspectorViewProps = {
    * running" for init or non-running containers; none for ephemeral.
    */
   onContainerShell?: (container: string) => void;
+  /** CS-39: a TCP port button was clicked (main container, enabled state). Absent => plain-text ports. */
+  onPortForward?: (container: string, port: number) => void;
+  /** CS-39: live forwards of this window (all kinds); used only for the active state. */
+  portForwards?: ReadonlyArray<
+    Pick<PortForwardInfo, "clusterId" | "namespace" | "pod" | "remotePort" | "localPort">
+  >;
+  /** CS-39: open the forwards list (active-state click). */
+  onOpenPortForwards?: () => void;
   /**
    * CS-37 (37-3b): safe cluster ⇒ the Shell button stays visible but
    * `aria-disabled` (a click only announces); the visible reason line comes
@@ -354,6 +362,9 @@ export default function InspectorView({
   onShell,
   onContainerLogs,
   onContainerShell,
+  onPortForward,
+  portForwards = [],
+  onOpenPortForwards,
   safeCluster = false,
   actions,
   loadPodConfigRefs = resourcePodConfigRefs,
@@ -387,6 +398,16 @@ export default function InspectorView({
 
   const { clusterId, namespace, target } = activity;
   const pod = podOfInspectorTarget(target);
+
+  // CS-39: port-forward buttons (design §1.3). The first match of the
+  // precedence order decides the reason shown for every TCP port of a card.
+  const uid = useId();
+  const podPortReason: string | null =
+    data === null ? null : deleted ? "The pod was deleted" : data.phase !== "Running" ? "Pod is not running" : null;
+  const forwardOf = (remotePort: number) =>
+    portForwards.find(
+      (f) => f.clusterId === clusterId && f.namespace === namespace && f.pod === pod && f.remotePort === remotePort,
+    );
 
   // Copy name (CS-08b-2, UXR-16): status appears only after the first click
   // and is replaced on each click; a failed write never throws. The copied
@@ -756,18 +777,101 @@ export default function InspectorView({
                   </span>
                 </div>
 
-                {c.ports.length > 0 && (
-                  <div className="mt-1.5">
-                    <span className="text-muted">Ports </span>
-                    {c.ports.map((p, i) => (
-                      <span key={`${p.containerPort}-${p.protocol ?? ""}-${p.name ?? ""}-${i}`} className="mono">
-                        {i > 0 ? ", " : ""}
-                        {p.name !== null ? `${displayText(p.name)} ` : ""}
-                        {p.containerPort}/{displayText(p.protocol ?? "TCP")}
-                      </span>
-                    ))}
-                  </div>
-                )}
+                {c.ports.length > 0 &&
+                  (onPortForward === undefined || c.kind !== "main" ? (
+                    <div className="mt-1.5">
+                      <span className="text-muted">Ports </span>
+                      {c.ports.map((p, i) => (
+                        <span key={`${p.containerPort}-${p.protocol ?? ""}-${p.name ?? ""}-${i}`} className="mono">
+                          {i > 0 ? ", " : ""}
+                          {p.name !== null ? `${displayText(p.name)} ` : ""}
+                          {p.containerPort}/{displayText(p.protocol ?? "TCP")}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="text-muted">Ports</span>
+                      {c.ports.map((p, i) => {
+                        const proto = p.protocol ?? "TCP";
+                        const isTcp = p.protocol === null || p.protocol === "TCP";
+                        const protoText = displayText(proto);
+                        const protoKey = proto.toLowerCase();
+                        const key = `${c.name}-${p.containerPort}-${protoKey}`;
+                        const label = `Port-forward ${p.containerPort}/${protoText} of container ${displayText(c.name)}`;
+                        const fwd = forwardOf(p.containerPort);
+                        const state: "enabled" | "active" | "disabled" = !isTcp
+                          ? "disabled"
+                          : fwd !== undefined
+                            ? "active"
+                            : podPortReason !== null
+                              ? "disabled"
+                              : "enabled";
+                        const portReasonId = `${uid}-port-reason-${key}`;
+                        const podReasonId = `${uid}-ports-reason-${c.name}`;
+                        return (
+                          <span
+                            key={`${p.containerPort}-${p.protocol ?? ""}-${p.name ?? ""}-${i}`}
+                            className="inline-flex flex-wrap items-center gap-1"
+                          >
+                            {p.name !== null && <span className="mono text-muted">{displayText(p.name)}</span>}
+                            <button
+                              type="button"
+                              data-testid={`inspector-port-${key}`}
+                              data-state={state}
+                              title={label}
+                              aria-label={
+                                state === "active" && fwd !== undefined
+                                  ? `${label}: active on 127.0.0.1:${fwd.localPort}, open forwards`
+                                  : label
+                              }
+                              aria-disabled={state === "disabled" ? "true" : undefined}
+                              aria-describedby={state !== "disabled" ? undefined : !isTcp ? portReasonId : podReasonId}
+                              className="mono inline-flex min-h-6 items-center gap-1 rounded border border-border px-1.5 py-0.5 hover:bg-panel focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                              onClick={() => {
+                                if (state === "active") onOpenPortForwards?.();
+                                else if (state === "enabled") onPortForward(c.name, p.containerPort);
+                              }}
+                            >
+                              <Icon name="port-forward" className="shrink-0" />
+                              {p.containerPort}/{protoText}
+                              {state === "active" && fwd !== undefined && (
+                                <span
+                                  data-testid={`inspector-port-active-${key}`}
+                                  className="inline-flex items-center gap-1"
+                                >
+                                  <Icon name="status-dot" className="shrink-0 text-ok" />
+                                  127.0.0.1:{fwd.localPort}
+                                </span>
+                              )}
+                            </button>
+                            {!isTcp && (
+                              <span
+                                id={portReasonId}
+                                data-testid={`inspector-port-reason-${key}`}
+                                className="text-muted"
+                              >
+                                Only TCP ports can be forwarded
+                              </span>
+                            )}
+                          </span>
+                        );
+                      })}
+                      {podPortReason !== null &&
+                        c.ports.some(
+                          (p) =>
+                            (p.protocol === null || p.protocol === "TCP") && forwardOf(p.containerPort) === undefined,
+                        ) && (
+                          <span
+                            id={`${uid}-ports-reason-${c.name}`}
+                            data-testid={`inspector-ports-reason-${c.name}`}
+                            className="text-muted"
+                          >
+                            {podPortReason}
+                          </span>
+                        )}
+                    </div>
+                  ))}
 
                 {c.env.length > 0 && (
                   <div className="mt-1.5">
