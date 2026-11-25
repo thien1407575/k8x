@@ -19,8 +19,11 @@ function renderIcon(name: IconName, className?: string): SVGSVGElement {
 }
 
 describe("Icon", () => {
-  it("has the frozen name set", () => {
-    expect(ICON_NAMES).toEqual([
+  // Integrity-ack (CS-39 OQ-39-1, Opus 2026-11-25): the exact-list pin became
+  // invariants so CS-38/CS-39 can append icons. The original 13 names stay
+  // frozen (order and presence); additions are appended, unique, kebab-case.
+  it("keeps the original names first and only appends unique kebab-case names", () => {
+    const ORIGINAL = [
       "warning",
       "error",
       "close",
@@ -34,7 +37,12 @@ describe("Icon", () => {
       "more",
       "arrow-up",
       "arrow-down",
-    ]);
+    ];
+    expect(ICON_NAMES.slice(0, ORIGINAL.length)).toEqual(ORIGINAL);
+    expect(new Set(ICON_NAMES).size).toBe(ICON_NAMES.length);
+    for (const name of ICON_NAMES) {
+      expect(name, `${name}: kebab-case`).toMatch(/^[a-z]+(-[a-z]+)*$/);
+    }
   });
 
   it.each(ICON_NAMES.map((n) => [n]))("%s is a decorative, self-contained, token-coloured <svg>", (name) => {
