@@ -20,9 +20,9 @@ Allowed files:
 - `ui/src/components/icons/Icon.tsx` (add `load-older`; redraw `follow`; nothing else)
 
 Tasks:
-- [ ] 1.1 `detectLogLevel`, `LEVEL_TAG`, `LEVEL_CLASS` per design §2 (bounded to 256 chars, linear regexes).
-- [ ] 1.2 `formatLogTs` per design §3 (regex parse, truncate ms, offset → UTC, raw fallback).
-- [ ] 1.3 `load-older` icon + redrawn `follow` per design §5.
+- [x] 1.1 `detectLogLevel`, `LEVEL_TAG`, `LEVEL_CLASS` per design §2 (bounded to 256 chars, linear regexes).
+- [x] 1.2 `formatLogTs` per design §3 (regex parse, truncate ms, offset → UTC, raw fallback).
+- [x] 1.3 `load-older` icon + redrawn `follow` per design §5.
 
 Checks: `just ui-check` (`level.test.ts`, `timestamp.test.ts` green), `just guard`. Integrity-ack expected (exact): `components/icons/Icon.cs38.test.tsx` (pinned name set gains `load-older`).
 

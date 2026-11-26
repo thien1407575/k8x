@@ -60,6 +60,7 @@ export const ICON_NAMES = [
   "new-window",
   "pin", // push-pin: context pin chip (CS-51)
   "no-desktop", // monitor with slash: needs the desktop app (CS-51)
+  "load-older", // arrow up to a top bar: load earlier log lines (CS-50)
 ] as const;
 
 export type IconName = (typeof ICON_NAMES)[number];
@@ -234,7 +235,7 @@ const DRAWINGS: Record<IconName, ReactElement> = {
       <path d="M8.5 5.5V8l1.5 1M1.5 6.5l1.5 2 2-1.5" {...LINE} />
     </>
   ),
-  follow: <path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" {...LINE} />,
+  follow: <path d="M4.5 3.5v9l6.5-4.5z M13 3.5v9" {...LINE} />,
   wrap: <path d="M2.5 4h11M2.5 8h9a2 2 0 0 1 0 4H8M9.5 10 8 12l1.5 2M2.5 12H5" {...LINE} />,
   clock: (
     <>
@@ -286,6 +287,7 @@ const DRAWINGS: Record<IconName, ReactElement> = {
       <path d="M5.5 14h5M8 11v3M2 2l12 12" {...LINE} />
     </>
   ),
+  "load-older": <path d="M3 3h10M8 13V6M4.5 9 8 5.5 11.5 9" {...LINE} />,
 };
 
 /** Decorative inline SVG; the caller keeps the text label (or aria-label). */
