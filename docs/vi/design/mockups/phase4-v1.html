@@ -303,7 +303,7 @@ mark{background:color-mix(in srgb,var(--warn) 35%,transparent);color:inherit;bor
 <div class="app">
   <header class="titlebar">
     <span class="logo">k8x</span>
-    <span class="pill" title="Current cluster / context (shown once, here only)"><span class="env">PROD</span><span>kiri-prod</span></span>
+    <span class="pill" title="Current cluster / context (shown once, here only)"><span>kiri-dev</span></span>
     <button class="pill scope-btn" id="scope-btn" aria-haspopup="listbox" aria-expanded="false"></button>
     <div class="search" role="button" tabindex="0" aria-label="Search or run a command"><svg class="ico"><use href="#i-search"/></svg><span>Search resources or run a command</span><kbd>Ctrl K</kbd></div>
     <button class="ib tip-left" id="gear" aria-label="Settings" data-tip="Settings (Ctrl ,)"><svg class="ico"><use href="#i-gear"/></svg></button>
@@ -339,6 +339,7 @@ mark{background:color-mix(in srgb,var(--warn) 35%,transparent);color:inherit;bor
     <li><b>CS-50 logs</b>: level colours + level filter, Previous container toggle, Follow as play/pause (not a download icon), readable timestamps, "Load older" as a quiet row.</li>
     <li><b>CS-52 settings</b>: left nav + search with highlighted matches, real section headers, fixed control column, switches instead of bare checkboxes.</li>
     <li><b>Not in v1</b>: terminal panel (CS-51), Helm nav (CS-53), empty "no cluster" state (CS-52b), Ctrl+K palette. Planned for v2.</li>
+    <li><b>Rules kept unchanged</b>: delete confirms by typing <span class="mono">delete</span> (DECISIONS #40); protected namespaces (<span class="mono">default</span>, <span class="mono">kube-*</span>) show a disabled Delete with a reason (#51); Scale/Restart/Cordon/Drain are Confirm-only after dry-run (#40/#50); a prod/prd context is a read-only safe cluster with writes disabled (#55) — the demo context is therefore <span class="mono">kiri-dev</span>.</li>
   </ol>
 </aside>
 
@@ -698,7 +699,7 @@ function renderDialog() {
         <label class="field">Replicas <span class="muted">current: 3 desired · 1 ready</span>
           <span class="stepper"><button aria-label="Decrease" data-rep="-1">${ico("minus")}</button><input type="number" min="0" max="50" value="${S.replicas}" id="rep" aria-label="Replicas"><button aria-label="Increase" data-rep="1">${ico("plus")}</button></span></label>
         <div class="banner warn">${ico("warn")}<div>The rollout is currently stuck (ProgressDeadlineExceeded). Scaling up adds more pods of the failing revision.</div></div>`
-      : `<div>Server dry-run passed. This change will be applied to <b>kiri-prod</b> / payments:</div>
+      : `<div>Server dry-run passed. This change will be applied to <b>kiri-dev</b> / payments:</div>
         <div class="diff"><div>spec:</div><div class="m">-  replicas: 3</div><div class="p">+  replicas: ${S.replicas}</div></div>`}</div>
       <footer><button data-close>Cancel</button>${S.step === 1 ? `<button class="pri" data-next>Review</button>` : `<button data-back>Back</button><button class="pri" data-close>Apply</button>`}</footer>`;
   } else if (S.dialog === "restart") {
@@ -710,7 +711,7 @@ function renderDialog() {
   } else if (S.dialog === "delete") {
     h = `<header><h2>Delete namespace <span class="mono">payments</span></h2>${close}</header>
       <div class="db"><div class="banner err">${ico("err")}<div><b>This deletes every resource inside the namespace.</b>11 resources: 6 Pods, 2 Deployments, 2 Services, 1 Certificate. This cannot be undone.</div></div>
-        <label class="field">Type <b class="mono" style="color:var(--fg)">payments</b> to confirm<input id="del-q" autocomplete="off" spellcheck="false"></label></div>
+        <label class="field">Type <b class="mono" style="color:var(--fg)">delete</b> to confirm<input id="del-q" autocomplete="off" spellcheck="false"></label></div>
       <footer><button data-close>Cancel</button><button class="danger" id="del-go" disabled>Delete namespace</button></footer>`;
   } else if (S.dialog === "error") {
     h = `<header><h2>Restart Deployment <span class="mono">payments-gateway</span></h2>${close}</header>
@@ -720,7 +721,7 @@ function renderDialog() {
   }
   sc.innerHTML = `<div class="dlg" role="dialog" aria-modal="true">${h}</div>`;
   const q = $("#del-q");
-  if (q) q.addEventListener("input", () => { $("#del-go").disabled = q.value !== "payments"; });
+  if (q) q.addEventListener("input", () => { $("#del-go").disabled = q.value !== "delete"; });
 }
 
 /* ---------- settings (CS-52) ---------- */

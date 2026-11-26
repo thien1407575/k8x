@@ -207,3 +207,4 @@ Xem các dòng CS-42..CS-54 trong `docs/vi/TASKS.md`.
 - Phần UI là Zone C, qua design gate (#28).
 - CS-35c được gộp vào CS-44.
 - Mockup giao diện mới (HTML tĩnh, mở trực tiếp bằng trình duyệt): `docs/vi/design/mockups/phase4-v1.html`. Có panel "Notes" ánh xạ từng thay đổi sang CS-43..CS-52. Terminal (CS-51) và Helm (CS-53) để v2.
+- **Maintainer duyệt 2026-11-26** ("duyệt mockup bắt đầu phase 4 giúp tao"). `phase4-v1.html` là chuẩn hình ảnh cho G1 của CS-43..CS-50, CS-52 (Settings). Riêng CS-51, CS-53 và empty state CS-52 phải có mockup riêng ở G1. Mockup đã chỉnh cho khớp #40/#51/#50/#55 (gõ `delete`, context demo `kiri-dev`).
