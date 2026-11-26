@@ -1,6 +1,6 @@
 # cs-46-inspector-frame — G1 design review (Opus, 2026-11-26, headless ops tick)
 
-Reviewed: proposal.md, design.md (frozen §2 model, §3 frame props), tasks.md, ui-ux.md, feature.md, specs/inspector-frame/spec.md and the four [red] acceptance files (9a767be), against docs/vi/design/mockups/phase4-v1.html (approved ab9ef46) and the Phase 4 critique.
+Reviewed (docs @ ddf6c4a, reds @ 9a767be): proposal.md, design.md (frozen §2 model, §3 frame props), tasks.md, ui-ux.md, feature.md, specs/inspector-frame/spec.md and the four [red] acceptance files (9a767be), against docs/vi/design/mockups/phase4-v1.html (approved ab9ef46) and the Phase 4 critique.
 Reviewer: Claude Opus, self-approval per DECISIONS #52. Zone C only (no Zone A/B file in any slice).
 
 ## Red-test verification (executed at G1 — the planner could not run them)
@@ -36,4 +36,4 @@ No test is wrong; no planner amendment needed.
 - Use `just ui-check` / `just guard` and plain single git commands (no compound cd/&&).
 
 VERDICT: APPROVED
-Reviewed-Commit: 9a767be9891333b32bbe77167adee9a2b115d679
+Reviewed-Commit: ddf6c4a675edb85e2168d0be65bc3f6e62596e5d
