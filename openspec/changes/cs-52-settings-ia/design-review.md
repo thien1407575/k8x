@@ -32,5 +32,8 @@ OQ-1 scroll-spy, all sections mounted. OQ-2 nav buttons are Tab stops. OQ-3 fix 
 - I-1..I-5 each in their own `test(cs-52): integrity-ack replacements I-n [integrity-ack]` commit.
 - **CS-36 (G1 APPROVED, not merged) overlap** — CS-36 docs need an amendment before 36-3 is queued: (a) rebase onto CS-52; (b) mount KubeconfigSources as a prop-gated nav section (`kubeconfig`), like `safeClusters`, keeping "On cluster switch" last; (c) add `settingsIndex.ts` to its Allowed files with a planned ack on the settingsIndex.test sections list; (d) reuse `EmptyMain` for first run (keep "No Kubernetes contexts found" and add "Add kubeconfig" as a CTA, or ack App.emptyState.test.tsx); (e) use CS-52 nav scroll for "open Settings at section" and the CS-52 modal size, not `max-w-xl`.
 
+## Rebind 2026-11-27 (headless Opus tick, after 52-1 PASS)
+Docs changed after approval only in 167f400 (design.md Integrity-ack list): **I-1b** (focus-trap wrap: last nav button -> search box) and **I-1c** (wrap from "On cluster switch" -> search box). Both follow directly from D3 (header = title · search · Close) and OQ-2 (nav buttons are Tab stops); same file as I-1, test-only, no interface change. RATIFIED (provisional for the maintainer batch). tasks.md ticks and evidence are not design changes. Approval rebound to 167f400.
+
 VERDICT: APPROVED
-Reviewed-Commit: e4753d74d6698b17608b481131e45a5887a2a418
+Reviewed-Commit: 167f400926e853980fb22add90e74c546f89f97e
