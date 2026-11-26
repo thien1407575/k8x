@@ -297,7 +297,12 @@ describe("App — row keys + inspector (CS-08a)", () => {
     fireEvent.click(tab);
     expect(await within(zone("right")).findByTestId("stale-tab")).toBeTruthy();
     expect(within(zone("right")).queryByTestId("inspector-view")).toBeNull();
-    await settlePrefetch();
+    // flush pending work WITHOUT moving the baseline taken before the click
+    for (let i = 0; i < 5; i++) {
+      await act(async () => {
+        await new Promise((res) => setTimeout(res, 0));
+      });
+    }
     expect(calls()).toHaveLength(0);
   });
 });
