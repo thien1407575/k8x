@@ -101,7 +101,7 @@ describe("App — pods status chips (CS-55)", () => {
     expect(screen.getByTestId("pods-status-chip-count-pending").textContent).toBe("1");
     expect(screen.getByTestId("pods-status-chip-count-failing").textContent).toBe("1");
     expect(screen.getByTestId("pods-status-chip-count-completed").textContent).toBe("0");
-    expect(rowOrder()).toEqual([RUN_WORKER, PEND, CRASH, RUN_API].map(id));
+    expect(rowOrder()).toEqual([RUN_API, CRASH, PEND, RUN_WORKER].map(id));
 
     toggle("failing");
     await waitFor(() => expect(pressed("failing")).toBe("true"));
@@ -109,7 +109,7 @@ describe("App — pods status chips (CS-55)", () => {
 
     toggle("pending");
     await waitFor(() => expect(pressed("pending")).toBe("true"));
-    expect(rowOrder()).toEqual([PEND, CRASH].map(id)); // OR, arrival order
+    expect(rowOrder()).toEqual([CRASH, PEND].map(id)); // OR, store order (R-55-1-A)
 
     toggle("failing");
     await waitFor(() => expect(pressed("failing")).toBe("false"));
@@ -117,7 +117,7 @@ describe("App — pods status chips (CS-55)", () => {
 
     toggle("pending");
     await waitFor(() => expect(pressed("pending")).toBe("false"));
-    expect(rowOrder()).toEqual([RUN_WORKER, PEND, CRASH, RUN_API].map(id)); // none active = no filter
+    expect(rowOrder()).toEqual([RUN_API, CRASH, PEND, RUN_WORKER].map(id)); // none active = no filter
   });
 
   it("(b) chips AND with the typed filter and combine with the Status sort", async () => {
@@ -125,7 +125,7 @@ describe("App — pods status chips (CS-55)", () => {
     toggle("running");
     toggle("pending");
     await waitFor(() => expect(pressed("pending")).toBe("true"));
-    expect(rowOrder()).toEqual([RUN_WORKER, PEND, RUN_API].map(id));
+    expect(rowOrder()).toEqual([RUN_API, PEND, RUN_WORKER].map(id));
 
     apply("status:Pending"); // typed AND chips(running OR pending)
     await waitFor(() => expect(rowOrder()).toEqual([PEND].map(id)));
@@ -135,10 +135,10 @@ describe("App — pods status chips (CS-55)", () => {
     toggle("pending");
     toggle("failing"); // chips(running OR failing) AND status:Pending = nothing
     await waitFor(() => expect(pressed("failing")).toBe("true"));
-    expect(rowOrder()).toEqual([]);
+    expect(screen.queryAllByTestId(/^pod-row-/)).toEqual([]); // empty result renders pods-empty, not the table (R-55-1-A)
 
     apply(""); // drop the typed term; chips stay
-    await waitFor(() => expect(rowOrder()).toEqual([RUN_WORKER, CRASH, RUN_API].map(id)));
+    await waitFor(() => expect(rowOrder()).toEqual([RUN_API, CRASH, RUN_WORKER].map(id)));
 
     fireEvent.click(screen.getByTestId("pods-sort-status")); // asc: err first
     await waitFor(() => expect(rowOrder()).toEqual([CRASH, RUN_API, RUN_WORKER].map(id)));
@@ -159,7 +159,7 @@ describe("App — pods status chips (CS-55)", () => {
     await waitFor(() => expect(pressed("failing")).toBe("false"));
     await waitFor(() => expect(subs().length).toBe(3)); // bare resubscribe (existing B85 behaviour)
     sync(lastSub(), ROWS);
-    await waitFor(() => expect(rowOrder()).toEqual([RUN_WORKER, PEND, CRASH, RUN_API].map(id)));
+    await waitFor(() => expect(rowOrder()).toEqual([RUN_API, CRASH, PEND, RUN_WORKER].map(id)));
   });
 
   it("(d) client-side only: no resubscribe, and Copy as kubectl ignores the chips", async () => {

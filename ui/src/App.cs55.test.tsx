@@ -68,10 +68,10 @@ const CRASH: PodRow = { ...MOCK_PODS[0], ports: [{ container: "app", name: null,
 const RUN_API: PodRow = { ...MOCK_PODS[1], ports: [{ container: "app", name: null, port: 80, protocol: "TCP" }] };
 const RUN_WORKER: PodRow = { ...MOCK_PODS[2], ports: [] };
 const PEND: PodRow = { ...MOCK_PODS[3], ports: [{ container: "app", name: null, port: 8080, protocol: "TCP" }] };
-// Arrival order is deliberately NOT severity order.
+// Arrival order is deliberately NOT severity order; liveStore orders rows by namespace/name (R-55-1-A).
 const ROWS = [RUN_WORKER, PEND, CRASH, RUN_API];
 const id = (r: PodRow) => `pod-row-${r.name}`;
-const DEFAULT_ORDER = [RUN_WORKER, PEND, CRASH, RUN_API].map(id);
+const DEFAULT_ORDER = [RUN_API, CRASH, PEND, RUN_WORKER].map(id); // store order: namespace, name
 const ASC = [CRASH, PEND, RUN_API, RUN_WORKER].map(id); // err, warn, ok (name asc)
 const DESC = [RUN_API, RUN_WORKER, PEND, CRASH].map(id);
 
