@@ -1,0 +1,21 @@
+EVD-cs-52-settings-ia-2 — slice 52-2 (row grid, switches, swatch removal, CLUSTERS_EMPTY)
+Date: 2026-11-27   Lane: UI   Command: just ui-check (vitest full run)
+
+Acceptance (red -> green):
+  ui/src/components/settings/SettingsPanel.controls.test.tsx  5/5 PASS (was 5/5 failed before the change)
+
+Existing tests: only SettingsPanel.groupColors.test.tsx failed (swatch assertions) -> Integrity-ack I-3 applied
+as its own commit (replacement: queryByTestId("group-color-swatch-<id>") === null; label + colour-input assertions kept).
+Full run after I-3: Test Files 1 failed | 448 passed (449); Tests 5 failed | 4633 passed (4638).
+Remaining 5 = App.emptyState.test.tsx (slice 52-3, still red, expected).
+No other existing test needed an ack; tsc + eslint clean.
+
+Done: SettingRow grid (minmax(0,1fr) / 12.5rem / 5.5rem), setting-row-<key> test ids, hint <p> inside the row
+(typed-delete + Windows shell hints, same ids, aria-describedby unchanged), extra on a full-width second row,
+6 boolean rows as native checkboxes with data-switch="true" (no role), Tab colors swatch removed,
+CLUSTERS_EMPTY = "No clusters found. Add a kubeconfig file, then reload contexts."
+Modal size and nav width were already applied in 52-1 (h-[32.5rem] max-w-[47.5rem], nav w-[11.875rem]).
+Note: DOM order inside a row is now control -> chip/Reset -> extra (extra moved to the second grid row).
+
+BASE_REF=07503b7 just guard: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK.
+Manual check deferred (DECISIONS #32): visual alignment of the grid and switch look.

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CS-52 — empty state mockup (no cluster)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+/* tokens copied from ui/src/index.css (@theme, dark) */
+:root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--warn:#d29922;
+--tx:11.6px;--ts:13px;--tl:16.5px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:var(--ts)/1.45 system-ui,Segoe UI,sans-serif;display:flex;flex-direction:column;height:100vh}
+/* mockup chrome — NOT product */
+.ctl{display:flex;gap:8px;align-items:center;padding:6px 10px;background:#000;color:#9aa;font-size:12px}
+.ctl button{background:#222;color:#ddd;border:1px solid #444;border-radius:4px;padding:3px 8px;cursor:pointer}
+.ctl button[aria-pressed=true]{background:#335;border-color:var(--accent)}
+.ctl .tag{margin-left:auto}
+.before{display:none;margin:8px 12px;border:1px dashed var(--border2);border-radius:6px;padding:8px 12px;font-size:var(--tx);color:var(--faint)}
+.before b{color:var(--warn)}
+/* app frame */
+.app{flex:1;display:grid;grid-template-rows:34px 1fr 26px;min-height:0}
+.title{display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.title .brand{font-weight:600}
+.title select{height:24px;background:var(--bg);color:var(--fg);border:1px solid var(--border2);border-radius:4px;font-size:var(--tx);padding:0 6px}
+.title select:focus{outline:2px solid var(--accent)}
+.pill{margin:0 auto;border:1px solid var(--border2);background:var(--panel2);color:var(--muted);border-radius:999px;padding:2px 12px;font-size:var(--tx)}
+.main{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:32px;text-align:center}
+.main h1{margin:0;font-size:var(--tl);font-weight:600}
+.main p{margin:0;max-width:28rem;color:var(--muted)}
+.cta{margin-top:6px;min-height:28px;border:1px solid var(--border);background:var(--panel);color:var(--fg);border-radius:4px;padding:4px 12px;font-size:var(--ts);cursor:pointer}
+.cta:hover{color:var(--accent)}.cta:focus-visible{outline:2px solid var(--accent)}
+.foot{display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--bg2);border-top:1px solid var(--border);font-size:var(--tx);color:var(--muted)}
+.sep{color:var(--border2)}
+</style>
+</head>
+<body>
+<div class="ctl" role="group" aria-label="Mockup controls (not product)">
+  <span>State:</span>
+  <button data-s="ctx" aria-pressed="true">Contexts present</button>
+  <button data-s="none" aria-pressed="false">No contexts</button>
+  <button data-s="load" aria-pressed="false">Loading</button>
+  <button data-s="before" aria-pressed="false">Before (today)</button>
+  <span class="tag">CS-52 · empty state only · tokens from ui/src/index.css</span>
+</div>
+<div class="before" id="before"><b>Today:</b> "No cluster" appears in the banner, the pill, the statusbar and the heading "No cluster connected"; there is no button, and it also shows while contexts are still loading.</div>
+
+<div class="app">
+  <header class="title">
+    <span class="brand">k8x</span>
+    <!-- ClusterBanner slot is EMPTY when unbound (after) -->
+    <span id="banner" hidden>No cluster</span>
+    <select id="picker" aria-label="Kubeconfig context"><option value="">Select context…</option><option>kiri-dev</option><option>prod-eu-west</option></select>
+    <span class="pill" role="status" aria-live="polite">No cluster</span>
+  </header>
+  <main class="main" id="main"></main>
+  <footer class="foot">
+    <span id="foot-item" hidden>● no cluster</span>
+    <span class="sep" id="foot-sep" hidden>|</span>
+    <span>k8x 0.1.0</span>
+  </footer>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const states = {
+  ctx: `<h1>Connect to a cluster</h1><p>Pick a kubeconfig context to see its pods.</p><button class="cta" id="cta">Choose a context</button>`,
+  none: `<h1>No Kubernetes contexts found</h1><p>Add a kubeconfig file at the default location (~/.kube/config), then reload. To use KUBECONFIG instead, set it and restart k8x.</p><button class="cta" id="cta">Reload contexts</button>`,
+  load: `<p role="status" style="color:var(--muted)">Loading contexts…</p>`,
+  before: `<h1>No cluster connected</h1><p>Select a kubeconfig context in the title bar to see its pods.</p>`,
+};
+function show(s) {
+  document.querySelectorAll(".ctl button").forEach(b => b.setAttribute("aria-pressed", b.dataset.s === s));
+  $("#main").innerHTML = states[s];
+  const before = s === "before";
+  $("#banner").hidden = !before; $("#foot-item").hidden = !before; $("#foot-sep").hidden = !before;
+  $("#before").style.display = before ? "block" : "none";
+  const cta = $("#cta");
+  if (cta && s === "ctx") cta.addEventListener("click", () => $("#picker").focus());
+  if (cta && s === "none") cta.addEventListener("click", () => { cta.textContent = "Reloading…"; setTimeout(() => show("none"), 400); });
+}
+document.querySelectorAll(".ctl button").forEach(b => b.addEventListener("click", () => show(b.dataset.s)));
+show("ctx");
+</script>
+</body>
+</html>
