@@ -26,12 +26,12 @@ Red tests (planner-owned, read-only; new files):
 - `ui/src/App.cs55-chips.test.tsx`
 
 Tasks:
-- [ ] 1.1 Fill `comparePodStatus` per design §2.1 using `TONE_RANK` / `toneOfStatus` (import, never copy).
-- [ ] 1.2 `PodsTable`: `statusSort` prop, Status header button (`pods-sort-status`), `aria-sort`, wired into the existing branch chain next to ports/usage.
-- [ ] 1.3 `App`: state, handler (clone `handlePortsSort`), exclusivity in the four other handlers, sorted rows, `sort=` null while active, prop on `PodsUsageTable`.
-- [ ] 1.4 Fill `statusChipOf` / `applyStatusChips` / `countStatusChips` / `toggleStatusChip` per design §2.4 (use `toneOfStatus` for the failing group; no regex from cluster text; own-property/`switch` lookups only).
-- [ ] 1.5 Fill `PodsStatusChips` per design §2.5 (group, four buttons, `aria-pressed`, counts, 24px target, focus ring, non-colour pressed cue).
-- [ ] 1.6 `App` part B per design §2.6: App-owned keyed state, toggle handler, `handleClear` clears it, chip pipeline before the sorts, element under `FilterBar`. No `route.ts` / `FilterBar.tsx` / `statusTone.ts` edit.
+- [x] 1.1 Fill `comparePodStatus` per design §2.1 using `TONE_RANK` / `toneOfStatus` (import, never copy).
+- [x] 1.2 `PodsTable`: `statusSort` prop, Status header button (`pods-sort-status`), `aria-sort`, wired into the existing branch chain next to ports/usage.
+- [x] 1.3 `App`: state, handler (clone `handlePortsSort`), exclusivity in the four other handlers, sorted rows, `sort=` null while active, prop on `PodsUsageTable`.
+- [x] 1.4 Fill `statusChipOf` / `applyStatusChips` / `countStatusChips` / `toggleStatusChip` per design §2.4 (use `toneOfStatus` for the failing group; no regex from cluster text; own-property/`switch` lookups only).
+- [x] 1.5 Fill `PodsStatusChips` per design §2.5 (group, four buttons, `aria-pressed`, counts, 24px target, focus ring, non-colour pressed cue).
+- [x] 1.6 `App` part B per design §2.6: App-owned keyed state, toggle handler, `handleClear` clears it, chip pipeline before the sorts, element under `FilterBar`. No `route.ts` / `FilterBar.tsx` / `statusTone.ts` edit.
 
 Checks: `just ui-check` (the six red files green; every existing test green, including the `status:X` column-filter tests), `just guard`.
 
