@@ -23,9 +23,9 @@ Allowed files:
 - `ui/src/components/inspector/frame/InspectorFrame.tabs.test.tsx` (NEW, implementer-owned: keyboard, Alt+n selects tab n, deleted/loading states keep the tablist rules)
 
 Tasks:
-- [ ] 1.1 `inspectorModelOf` per design §2 (kind table from gvr; tabs; actions; menu; badge passthrough).
-- [ ] 1.2 `InspectorFrame` eyebrow + badge + single Close + `tabs` per design §3. Without `tabs` the DOM is byte-identical to today (existing frame tests stay green).
-- [ ] 1.3 `IconButton` use for every action (`aria-label` + tooltip, ≥ 24 px, focus ring; #57).
+- [x] 1.1 `inspectorModelOf` per design §2 (kind table from gvr; tabs; actions; menu; badge passthrough).
+- [x] 1.2 `InspectorFrame` eyebrow + badge + single Close + `tabs` per design §3. Without `tabs` the DOM is byte-identical to today (existing frame tests stay green).
+- [x] 1.3 `IconButton` use for every action (`aria-label` + tooltip, ≥ 24 px, focus ring; #57).
 
 Checks: `just ui-check`, `just guard`. DoD: both red files green; existing `InspectorFrame.test.tsx` unchanged and green.
 

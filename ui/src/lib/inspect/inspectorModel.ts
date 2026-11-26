@@ -1,7 +1,6 @@
 /**
  * CS-46 — per-kind Inspector model (FROZEN interface, openspec/changes/
- * cs-46-inspector-frame/design.md §2). STUB: slice 46-1 replaces the body and
- * keeps every exported name and signature.
+ * cs-46-inspector-frame/design.md §2). Exported names and signatures are frozen.
  *
  * Pure data, no callbacks, no React: the host binds `ModelAction.id` to its
  * handlers. Name and namespace come from the activity target, never from
@@ -60,6 +59,104 @@ export type InspectorModel = {
   tabs: readonly InspectorTabId[];
 };
 
+/** Resource segment -> singular display kind. Unknown resources fall back to `capitalise(segment)`. */
+const KIND_BY_RESOURCE: Readonly<Record<string, string>> = {
+  pods: "Pod",
+  events: "Event",
+  nodes: "Node",
+  namespaces: "Namespace",
+  services: "Service",
+  endpoints: "Endpoints",
+  endpointslices: "EndpointSlice",
+  configmaps: "ConfigMap",
+  secrets: "Secret",
+  persistentvolumes: "PersistentVolume",
+  persistentvolumeclaims: "PersistentVolumeClaim",
+  serviceaccounts: "ServiceAccount",
+  deployments: "Deployment",
+  statefulsets: "StatefulSet",
+  daemonsets: "DaemonSet",
+  replicasets: "ReplicaSet",
+  jobs: "Job",
+  cronjobs: "CronJob",
+  ingresses: "Ingress",
+  networkpolicies: "NetworkPolicy",
+  roles: "Role",
+  rolebindings: "RoleBinding",
+  clusterroles: "ClusterRole",
+  clusterrolebindings: "ClusterRoleBinding",
+  storageclasses: "StorageClass",
+  horizontalpodautoscalers: "HorizontalPodAutoscaler",
+  customresourcedefinitions: "CustomResourceDefinition",
+};
+
+const LOG_RESOURCES: ReadonlySet<string> = new Set([
+  "pods",
+  "deployments",
+  "statefulsets",
+  "daemonsets",
+  "replicasets",
+  "jobs",
+]);
+const SCALE_RESOURCES: ReadonlySet<string> = new Set(["deployments", "statefulsets", "replicasets"]);
+const RESTART_RESOURCES: ReadonlySet<string> = new Set(["deployments", "statefulsets", "daemonsets"]);
+const PORT_FORWARD_RESOURCES: ReadonlySet<string> = new Set(["pods", "services"]);
+/** Read-only kinds: no write action and no delete. */
+const READ_ONLY_RESOURCES: ReadonlySet<string> = new Set(["events"]);
+
+function resourceOf(gvr: string): string {
+  const parts = gvr.split("/");
+  return parts[parts.length - 1] ?? "";
+}
+
+function kindOf(resource: string): string {
+  const known = KIND_BY_RESOURCE[resource];
+  if (known !== undefined) return known;
+  return resource.length === 0 ? "Object" : resource.charAt(0).toUpperCase() + resource.slice(1);
+}
+
+function tabsOf(resource: string, caps: InspectorCaps): InspectorTabId[] {
+  if (READ_ONLY_RESOURCES.has(resource)) return ["overview", "yaml"];
+  const tabs: InspectorTabId[] = ["overview"];
+  if (caps.topology) tabs.push("topology");
+  tabs.push("yaml", "events", "related");
+  return tabs;
+}
+
+function actionsOf(resource: string, caps: InspectorCaps): ModelAction[] {
+  const readOnly = READ_ONLY_RESOURCES.has(resource);
+  const actions: ModelAction[] = [{ id: "refresh", icon: "refresh", label: "Refresh" }];
+  if (caps.logs && LOG_RESOURCES.has(resource)) actions.push({ id: "logs", icon: "logs", label: "Logs" });
+  if (caps.shell && resource === "pods") actions.push({ id: "shell", icon: "shell", label: "Shell" });
+  if (caps.portForward && PORT_FORWARD_RESOURCES.has(resource)) {
+    actions.push({ id: "port-forward", icon: "port-forward", label: "Port forward" });
+  }
+  if (caps.scale && SCALE_RESOURCES.has(resource)) actions.push({ id: "scale", icon: "scale", label: "Scale" });
+  if (caps.restart && RESTART_RESOURCES.has(resource)) {
+    actions.push({ id: "restart", icon: "restart", label: "Restart" });
+  }
+  if (!readOnly) actions.push({ id: "edit-yaml", icon: "edit", label: "Edit YAML" });
+  actions.push({ id: "copy-name", icon: "copy", label: "Copy name" });
+  return actions;
+}
+
+function menuOf(resource: string): ModelMenuItem[] {
+  const menu: ModelMenuItem[] = [{ id: "copy-kubectl", label: "Copy kubectl command" }];
+  if (!READ_ONLY_RESOURCES.has(resource)) menu.push({ id: "delete", label: "Delete", destructive: true });
+  return menu;
+}
+
 export function inspectorModelOf(input: InspectorModelInput): InspectorModel {
-  throw new Error(`not implemented: CS-46 slice 46-1 (${input.gvr})`);
+  const resource = resourceOf(input.gvr);
+  const kind = kindOf(resource);
+  const ns = input.namespace;
+  return {
+    kind,
+    eyebrow: ns === null || ns === "" ? kind : `${kind} · ${ns}`,
+    name: input.name,
+    badge: input.badge ?? null,
+    actions: actionsOf(resource, input.caps),
+    menu: menuOf(resource),
+    tabs: tabsOf(resource, input.caps),
+  };
 }
