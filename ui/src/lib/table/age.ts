@@ -3,7 +3,8 @@
  * Frozen interface: design.md section 2. Tests: age.test.ts.
  */
 
-const DASH = "—";
+import { EMPTY_GLYPH } from "./emptyGlyph";
+
 const MIN = 60;
 const HOUR = 3_600;
 const DAY = 86_400;
@@ -15,7 +16,7 @@ function pair(big: number, bigUnit: string, rest: number, restUnit: string): str
 
 /** Seconds to "42s", "14m", "4h12m", "3d4h", "2y40d" (365-day years). null/NaN = em dash; negative = "0s". */
 export function formatAgeShort(secs: number | null | undefined): string {
-  if (secs === null || secs === undefined || Number.isNaN(secs)) return DASH;
+  if (secs === null || secs === undefined || Number.isNaN(secs)) return EMPTY_GLYPH;
   const s = Math.floor(secs);
   if (s <= 0) return "0s";
   if (s < MIN) return `${s}s`;
@@ -27,8 +28,8 @@ export function formatAgeShort(secs: number | null | undefined): string {
 
 /** ISO timestamp to age at `nowMs`; null or unparsable = em dash; future = "0s". */
 export function formatAgeFromIso(iso: string | null | undefined, nowMs: number): string {
-  if (iso === null || iso === undefined) return DASH;
+  if (iso === null || iso === undefined) return EMPTY_GLYPH;
   const t = Date.parse(iso);
-  if (Number.isNaN(t)) return DASH;
+  if (Number.isNaN(t)) return EMPTY_GLYPH;
   return formatAgeShort((nowMs - t) / 1000);
 }

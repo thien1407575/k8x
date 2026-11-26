@@ -1,0 +1,35 @@
+EVD-cs-54-demo-fixtures-2 — slice 54-2 (write paths), lane UI
+
+Commands run in the worktree (branch ai/cc/cs-54-demo-fixtures):
+
+1. just ui-check
+   tsc --noEmit: clean (one TS2322 on demoWrites.ts cells type fixed: cells are (string | null)[]).
+   eslint: clean.
+   vitest: Test Files 426 passed (426); Tests 4454 passed (4454).
+   Includes demoFixtures.write.test.ts (all 11 green: 5 formerly red + 6 guards),
+   demoWrites.test.ts, workload.demo.test.ts (new, implementer-owned), and every
+   existing test untouched (mutation.test.ts, portForward.test.ts, ipc.test.ts,
+   podExec.test.ts, workload.test.ts, api.multidoc.test.ts).
+
+2. BASE_REF=021126e just guard
+   zone-guard: changed=15 zoneA=0 zoneB=0
+   test-integrity: OK
+
+Not run (lane UI): just check / gen-types / it. No Rust, no bindings, no dependency added.
+
+Manual browser check (VITE_K8X_DEMO=1, vite preview): manual check needed — not executed in this
+non-interactive session (evidence deferred, DECISIONS #32).
+
+Design notes for G2:
+- Demo branches sit BEFORE the mock branch in prepareMutation, executeMutation, manifestDocsDryRun,
+  manifestDocsApply, startPortForward, stopPortForwardById, listPortForwards, openTerminal,
+  openPodExec, rolloutStatus, rolloutHistory, prepareDrain, cancelDrain, executeDrain.
+  opsAccess already answers allowed/notApplicable in mock mode, so it needed no demo branch.
+- Tickets: one shared Map, single use, 300 s TTL on an injectable monotonic clock (performance.now,
+  never Date.now); a wrong-kind or expired attempt spends the ticket.
+- Drain: node-c is the clean variant (evict payments-gateway-7d9f6-h4m2c, skip the DaemonSet pod).
+  node-eu-1a-1 is the Blocked variant (payments-db-0 blockedEmptyDir => no ticket) until
+  "Delete emptyDir data" is on, then it is evicted behind a retrying PDB.
+- Terminal / pod exec: banner "[k8x demo] simulated terminal — nothing runs here", typed input is
+  echoed and answered with "demo: command not executed"; nothing is read or run.
+- Integrity-ack: no existing test failed, none edited.

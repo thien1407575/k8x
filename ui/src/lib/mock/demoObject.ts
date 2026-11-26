@@ -23,6 +23,7 @@ import { APPS_DOCS } from "./demoApps";
 import { BATCH_DOCS } from "./demoBatch";
 import { CERTMANAGER_DOCS } from "./demoCertManager";
 import { CORE_DOCS } from "./demoCore";
+import { demoServedDoc, demoServedTable } from "./demoMatrix";
 import { NETWORK_DOCS } from "./demoNetwork";
 import { RBAC_DOCS } from "./demoRbac";
 import type { DemoDoc } from "./demoShared";
@@ -98,6 +99,36 @@ export function demoObjectView(ref: ResourceRef): ObjectView | null {
     kind: info.kind,
     apiVersion,
     masked,
+    truncated: false,
+  };
+}
+
+/**
+ * CS-54 demo variant of {@link demoObjectView}: the document of the row the
+ * demo SERVES (`demoServedTable`: matrix rows, pod model, Age-corrected
+ * `createdAt`) built by `demoServedDoc` — so the pod's containers, IP and
+ * controller (`ownerReferences` → ReplicaSet) come from the pod model, not
+ * from the 21-2d Deployment shortcut above. Anchor-based: `api.ts` rebases
+ * the returned `json` ONCE (`demoClock`). `null` when the ref is not a served
+ * demo row. `demoObjectView` itself is unchanged (frozen by its tests).
+ */
+export function demoServedObjectView(ref: ResourceRef): ObjectView | null {
+  const key = gvrKey(ref);
+  const info = INFO_BY_KEY.get(key);
+  if (info === undefined || !Object.hasOwn(DOCS, key)) return null;
+  const table = demoServedTable(key);
+  if (table === null) return null;
+  const row = table.rows.find((r) => r.name === ref.name && (r.namespace === null || r.namespace === ref.namespace));
+  if (row === undefined) return null;
+  const body = demoServedDoc(key, row);
+  if (body === null) return null;
+  const apiVersion = info.group === "" ? info.version : `${info.group}/${info.version}`;
+  const doc: DemoDoc = { apiVersion, kind: info.kind, ...body };
+  return {
+    json: JSON.stringify(doc),
+    kind: info.kind,
+    apiVersion,
+    masked: info.kind === "Secret",
     truncated: false,
   };
 }

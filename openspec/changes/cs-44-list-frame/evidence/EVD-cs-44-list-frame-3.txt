@@ -1,0 +1,22 @@
+EVD-cs-44-list-frame-3 — slice 44-3 (tabKindLabel, full tab names) + fix round 1
+Worktree: cs-44, branch ai/cc/cs-44-list-frame
+
+just ui-check (after fix round 1)
+  Test Files  445 passed (445)
+  Tests       4598 passed (4598)
+  tabKindLabel.test.ts: 5/5 green; tabTitle*.test.ts (whole-object toEqual) unchanged and green.
+BASE_REF=ef9e767 just guard: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK.
+
+Fix round 1 (verifier VERDICT=FAIL), assertions edited per explicit instruction of the fix round
+(tasks.md says the reviewer edits them; the fix-round prompt delegated it):
+  ui/src/lib/table/podColumns.test.ts:23-36        POD_COLUMN_IDS gains "warning" after "restarts"
+  ui/src/lib/table/podColumns.cs40.test.ts:25-38   same
+  ui/src/components/ResourceTable.test.tsx:146     resource-title -> "Deployments"
+Integrity-ack 44-3 (pre-declared): TabStrip.kind.test.tsx:58,60,62,64,113
+  deploy/svc/logs/sec/cm -> Deployments/Services/Logs/Secrets/ConfigMaps
+Integrity-ack 44-3 (NEW, not pre-declared): TabStrip.terminal.cs51.test.tsx:59
+  `term` -> `Terminal` (design section 10: terminal -> toolKindMeta label). Reviewer please confirm.
+
+Task 2.0 (events column names on Kiri): MANUAL CHECK NEEDED — the UI lane may not run `just it`
+  or reach the Kiri cluster; still unverified. Risk: wrong column names/format => Warning cells
+  show the empty glyph silently. Reviewer / Rust lane: confirm on Kiri before merge.
