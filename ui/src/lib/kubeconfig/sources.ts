@@ -30,6 +30,8 @@ export type ContextFlag = "insecureSkipTlsVerify" | "proxyUrl";
 export type UnavailableReason =
   | "crossFileReference"
   | "fileReferenceNotAllowed"
+  /** Fable C1 re-check F4: one user has both `exec` and `auth-provider`. */
+  | "conflictingAuth"
   | "programPathNotAllowed"
   | "programEnvNotAllowed";
 /** G1 round 2 C2: non-secret indicators of one program of a file (design §3.7).
@@ -64,6 +66,26 @@ export type FileReport = {
   /** G1 round 2 C4: the exact key the trust store uses (canonical path); Revoke sends it. */
   trustKey: string | null;
 };
+/** OQ-13 (design §3.7, Opus G1 2026-11-26): owner-only program detail, loaded on
+ * demand for the digest the row displays. Paths and arguments are sanitized and
+ * capped by the backend and rendered as plain text; never environment values. */
+export type ProgramDetail = {
+  /** Basename, as in `ProgramInfo.name`. */
+  name: string;
+  /** Full path or PATH name as written in the file. */
+  path: string;
+  args: string[];
+  /** Something was cut or cleaned for display. */
+  truncated: boolean;
+};
+export type ProgramDetails = {
+  /** The digest the detail was taken from (equals the row's `FileReport.digest`). */
+  digest: string;
+  programs: ProgramDetail[];
+  /** More programs than the backend cap. */
+  truncated: boolean;
+};
+
 /** Structural subset of the per-context meta of `design.md` §3. */
 export type ContextMetaView = { name: string; needsTrust: boolean; unavailable: UnavailableReason | null };
 export type ContextAvailability = "available" | "needsTrust" | "unavailable";
@@ -108,9 +130,16 @@ export const PASTE_NAME_REASON = "Use a name like prod.yaml: letters, digits, - 
 export const UNAVAILABLE_COPY = {
   crossFileReference: "This context uses a cluster or user from another file, so k8x will not connect it.",
   fileReferenceNotAllowed: "This file points to a file outside its folder, so k8x will not read it.",
+  conflictingAuth: "This file gives one user two sign-in methods, so k8x will not use it.",
   programPathNotAllowed: "This file points to a program next to it, so k8x will not run it.",
   programEnvNotAllowed: "This file changes how its program starts, so k8x will not run it.",
 } as const;
+
+/** OQ-13 copy (ui-ux.md §2.4, §8; stable for tests). */
+export const PROGRAM_DETAILS_BUTTON = "Show program details";
+export const PROGRAM_DETAILS_TRUNCATED = "Some details were cut or cleaned for display.";
+export const PROGRAM_DETAILS_EMPTY = "No programs.";
+export const TRUST_NEEDS_DETAILS = "Show the program details first.";
 
 const NOT_IMPLEMENTED = "CS-36 36-3: not implemented";
 
@@ -207,6 +236,14 @@ export function flagLabel(_flag: ContextFlag): string {
 /** The trust block of a file row (ui-ux.md §2.4), or `null` when the file needs
  * no decision (base files, plain files). `trusted` wins over `needsTrust`. */
 export function trustBlock(_file: FileReport): TrustBlock | null {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** OQ-13 (ui-ux.md §2.4): "Trust this file…" is enabled only for a file that
+ * needs trust, is not trusted, has a digest, and whose program detail was loaded
+ * for exactly that digest (`detailDigest` = `ProgramDetails.digest` held by the
+ * row, `null` when not loaded). Also required for a flags-only file. */
+export function trustEnabled(_file: FileReport, _detailDigest: string | null): boolean {
   throw new Error(NOT_IMPLEMENTED);
 }
 
