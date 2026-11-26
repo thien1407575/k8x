@@ -62,7 +62,7 @@ function ConfigValue({ value }: { value: string }) {
     <>
       <pre
         data-testid="config-value"
-        className="mono min-w-0 whitespace-pre-wrap break-all rounded border border-border bg-panel px-2 py-1 text-xs text-fg"
+        className="mono min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] rounded border border-border bg-panel px-2 py-1 text-xs text-fg"
       >
         {shown}
       </pre>

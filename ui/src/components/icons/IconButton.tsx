@@ -25,8 +25,8 @@ export interface IconButtonProps
 
 export const ICON_BUTTON_BASE =
   "inline-flex shrink-0 items-center justify-center gap-1 rounded border border-border bg-panel text-muted outline-none hover:border-border2 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
-export const ICON_BUTTON_ICON_ONLY = "h-6 w-6 text-sm";
-export const ICON_BUTTON_WITH_TEXT = "h-6 px-2 text-xs";
+export const ICON_BUTTON_ICON_ONLY = "h-6 w-6 min-h-hit min-w-hit text-sm";
+export const ICON_BUTTON_WITH_TEXT = "h-6 min-h-hit px-2 text-xs";
 /** Must equal `SAFE_DISABLED_CLASS` (mutation/ResourceActions.tsx); a test pins the parity. */
 export const ICON_BUTTON_SAFE = "cursor-not-allowed border-dashed opacity-60";
 

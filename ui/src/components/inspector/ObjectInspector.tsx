@@ -41,9 +41,11 @@ import type { ServiceForwardController } from "../../lib/portForward/service";
 import Icon from "../icons/Icon";
 import { copyText } from "../../lib/clipboard";
 import { displayText } from "../../lib/inspect/inspect";
+import InspectorRelated, { type OwnerRefView } from "./InspectorRelated";
 import { useSectionState, type SectionDef } from "../../lib/inspect/sectionState";
 import InspectorFrame, { type FrameState } from "./frame/InspectorFrame";
-import type { JumpSection } from "./frame/SectionJumpBar";
+import IconButton from "../icons/IconButton";
+import { inspectorModelOf, type InspectorTabId } from "../../lib/inspect/inspectorModel";
 import ObjectBody, { type ObjectBodyStatus } from "./object/ObjectBody";
 import { errorText } from "./InspectorView";
 import TopologyPanel from "../topology/TopologyPanel";
@@ -72,7 +74,12 @@ export type ObjectInspectorProps = {
    *  the fallback stays; `ObjectInspector.test.tsx` is unchanged). */
   loadObject?: (clusterId: string, target: ResourceRef) => Promise<ObjectView>;
   loadEvents?: (clusterId: string, target: ResourceRef) => Promise<ResourceEvents>;
+  /** Header icon row extras (CS-46: ResourceActions `presentation="frame"` row part). */
   actions?: ReactNode;
+  /** CS-46: items appended to the ⋯ menu (ResourceActions frame menu part = the only Delete). */
+  menuActions?: ReactNode;
+  /** CS-46: bound Edit YAML action; absent => no Edit YAML button (no dead buttons). */
+  onEditYaml?: () => void;
   /** CS-21-2d pass-through to ObjectBody (see its props). */
   resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
   onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
@@ -112,6 +119,17 @@ function docOf(jsonText: string | null): Rec | null {
   } catch {
     return null;
   }
+}
+
+/** `metadata.ownerReferences` of the loaded document as owner views (CS-46 Related tab). */
+function ownersOf(doc: Rec | null): OwnerRefView[] {
+  const meta = doc !== null && isRec(doc.metadata) ? doc.metadata : null;
+  const refs = meta !== null && Array.isArray(meta.ownerReferences) ? meta.ownerReferences.filter(isRec) : [];
+  return refs.map((o) => ({
+    apiVersion: typeof o.apiVersion === "string" ? o.apiVersion : "",
+    kind: typeof o.kind === "string" ? o.kind : "?",
+    name: typeof o.name === "string" ? o.name : "?",
+  }));
 }
 
 const keyCount = (v: unknown): number => (isRec(v) ? Object.keys(v).length : 0);
@@ -164,13 +182,29 @@ function summaryOf(resource: string, doc: Rec): ReactNode {
   return undefined;
 }
 
-export default function ObjectInspector({
+/** CS-46 §5: identity of the shown object. State of one object never survives a change of it. */
+export default function ObjectInspector(props: ObjectInspectorProps) {
+  const a = props.activity;
+  return <ObjectInspectorInner key={`${a.clusterId}|${a.namespace}|${a.target}`} {...props} />;
+}
+
+const TAB_LABEL: Readonly<Record<InspectorTabId, string>> = {
+  overview: "Overview",
+  topology: "Topology",
+  yaml: "YAML",
+  events: "Events",
+  related: "Related",
+};
+
+function ObjectInspectorInner({
   activity,
   snapshot,
   loadManifest,
   loadObject,
   loadEvents,
   actions,
+  menuActions,
+  onEditYaml,
   resolveOwner,
   onShowResource,
   serviceForward,
@@ -184,6 +218,8 @@ export default function ObjectInspector({
   const [tab, setTab] = useState<"overview" | "topology">("overview");
   // Lazy: the panel (and its single fetch) exists only once the tab was selected.
   const [topologySeen, setTopologySeen] = useState(false);
+  // CS-46: the frame's selected tab (the legacy `tab` above serves the manifest path only).
+  const [frameTab, setFrameTab] = useState<InspectorTabId>("overview");
   const [view, setView] = useState<ManifestView | null>(null);
   const [error, setError] = useState<unknown>(null);
   // Bumped by Retry to re-run the load effect (same activity args).
@@ -242,27 +278,6 @@ export default function ObjectInspector({
     { id: "json", title: "Raw JSON", defaultOpen: false },
   ];
   const sectionState = useSectionState(resource, defs, { remember: rememberSections });
-  const { setOpen } = sectionState;
-  const [jumpReq, setJumpReq] = useState<{ id: string; n: number } | null>(null);
-  const onJump = useCallback(
-    (id: string) => {
-      setOpen(id, true);
-      setJumpReq((j) => ({ id, n: (j?.n ?? 0) + 1 }));
-    },
-    [setOpen],
-  );
-  // Jump: open the section, then scroll to it and focus its heading.
-  useEffect(() => {
-    if (jumpReq === null) return;
-    const root = rootRef.current;
-    if (root === null) return;
-    const reduced =
-      typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    root
-      .querySelector<HTMLElement>(`#inspector-section-${jumpReq.id}`)
-      ?.scrollIntoView?.({ block: "start", behavior: reduced ? "auto" : "smooth" });
-    root.querySelector<HTMLElement>(`[data-testid="section-${jumpReq.id}-toggle"]`)?.focus();
-  }, [jumpReq]);
   // A deleted Secret is never kept (spec "Secret deleted while revealed"); other
   // kinds follow `inspector.keepDeletedSnapshot`.
   const keepSnapshot = keepDeletedSnapshot && resource !== "secrets";
@@ -290,6 +305,20 @@ export default function ObjectInspector({
   const name = ref?.name ?? "";
   const overview = snapshot != null ? overviewRows(snapshot.columns, snapshot.row) : null;
 
+  // CS-46 §2: kind, tabs and actions come from the model (gvr, never the row snapshot).
+  const model =
+    ref === null
+      ? null
+      : inspectorModelOf({
+          gvr: ref.group === "" ? `${ref.version}/${ref.resource}` : `${ref.group}/${ref.version}/${ref.resource}`,
+          namespace: ref.namespace ?? null,
+          name: ref.name,
+          caps: { topology: topology !== undefined, logs: false, shell: false, portForward: false, scale: false, restart: false },
+        });
+  // A tab outside the model can never stay selected (§5).
+  const selected: InspectorTabId = model !== null && model.tabs.includes(frameTab) ? frameTab : "overview";
+  const bodyPart = selected === "events" || selected === "yaml" ? selected : "overview";
+
   let body: ReactNode;
   if (ref === null) {
     body = (
@@ -316,7 +345,7 @@ export default function ObjectInspector({
         serviceForward={serviceForward}
         refreshToken={refreshTick}
         serviceEndpoints={serviceEndpoints}
-        frame={{ sections: sectionState, onStatus: setBodyStatus, keepSnapshot }}
+        frame={{ sections: sectionState, onStatus: setBodyStatus, keepSnapshot, part: bodyPart }}
       />
     );
   } else if (error !== null) {
@@ -361,7 +390,7 @@ export default function ObjectInspector({
         )}
         <pre
           data-testid="object-inspector-manifest"
-          className="mono whitespace-pre-wrap break-all p-3 text-xs text-fg"
+          className="mono whitespace-pre-wrap [overflow-wrap:anywhere] p-3 text-xs text-fg"
         >
           {view.text}
         </pre>
@@ -377,7 +406,7 @@ export default function ObjectInspector({
           {overview.map((r) => (
             <div key={r.label} className="flex gap-2 py-0.5">
               <span className="w-28 shrink-0 text-muted">{r.label}</span>
-              <span className="mono min-w-0 break-all text-fg">{r.value}</span>
+              <span className="mono min-w-0 [overflow-wrap:anywhere] text-fg">{r.value}</span>
             </div>
           ))}
         </div>
@@ -451,20 +480,6 @@ export default function ObjectInspector({
       deleted && bodyStatus.lastSeen !== null ? { kind: "deleted", lastSeen: bodyStatus.lastSeen } : { kind: "ready" };
     // Not kept (setting off, or any Secret): no snapshot, so no section chips.
     const dropped = deleted && !keepSnapshot;
-    // ui-ux §2 order: kind section (Ports / Data), Events, Metadata, Raw JSON.
-    const jumpSections: JumpSection[] =
-      !loaded || dropped
-        ? []
-        : bodyStatus.jsonText === null
-          ? [{ id: "events", title: "Events" }]
-          : [
-              ...(resource === "services" ? [{ id: "ports", title: "Ports" }] : []),
-              ...(resource === "services" && serviceEndpoints && bodyStatus.phase === "ok" ? [{ id: "endpoints", title: "Endpoints" }] : []),
-              ...(resource === "configmaps" || resource === "secrets" ? [{ id: "data", title: "Data" }] : []),
-              { id: "events", title: "Events" },
-              { id: "metadata", title: "Metadata" },
-              { id: "json", title: "Raw JSON" },
-            ];
     const typeChip =
       doc === null || dropped
         ? null
@@ -491,13 +506,61 @@ export default function ObjectInspector({
         )}
       </>
     );
-    // R-1c-3/-6: Delete stays in the visible toolbar; inert (= disabled) once deleted.
-    const toolbar =
-      actions !== undefined && actions !== null ? (
-        <div role="toolbar" aria-label="Object actions" inert={deleted ? true : undefined} className="flex items-center gap-1">
-          {actions}
-        </div>
-      ) : undefined;
+    // CS-46 §4: the icon row is built from model.actions; the host binds ids to handlers.
+    // An action with no bound handler is not rendered (no dead buttons). Host extras
+    // (Scale/Restart) are inert once deleted; Delete lives only in the ⋯ menu.
+    const copyKubectl = (): void => {
+      const res = ref.group === "" ? ref.resource : `${ref.resource}.${ref.group}`;
+      const ns = ref.namespace === null ? "" : ` -n ${ref.namespace}`;
+      void copyText(`kubectl get ${res} ${ref.name}${ns}`).catch(() => undefined);
+    };
+    const rowActions = (
+      <>
+        {model !== null &&
+          model.actions.map((act) => {
+            if (act.id === "refresh") {
+              return (
+                <IconButton key={act.id} icon={act.icon} label={act.label} data-testid="object-inspector-refresh" disabled={deleted} onClick={refresh} />
+              );
+            }
+            if (act.id === "copy-name") {
+              return <IconButton key={act.id} icon={act.icon} label={act.label} data-testid="object-inspector-copy-name" onClick={onCopyName} />;
+            }
+            if (act.id === "edit-yaml" && onEditYaml !== undefined) {
+              return (
+                <IconButton key={act.id} icon={act.icon} label={act.label} data-testid="object-inspector-edit-yaml" disabled={deleted} onClick={onEditYaml} />
+              );
+            }
+            return null;
+          })}
+        {actions !== undefined && actions !== null && (
+          <span className="contents" inert={deleted ? true : undefined}>
+            {actions}
+          </span>
+        )}
+      </>
+    );
+    const menuEl = (
+      <>
+        {model?.menu.some((m) => m.id === "copy-kubectl") === true && (
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="object-inspector-copy-kubectl"
+            onClick={copyKubectl}
+            className="rounded px-2 py-1 text-left text-fg hover:bg-panel2"
+          >
+            Copy kubectl command
+          </button>
+        )}
+        {menuActions !== undefined && menuActions !== null && (
+          <span className="contents" inert={deleted ? true : undefined}>
+            {menuActions}
+          </span>
+        )}
+      </>
+    );
+    const tabItems = (model?.tabs ?? ["overview"]).map((id) => ({ id, label: TAB_LABEL[id] }));
     return (
       <section
         ref={rootRef}
@@ -509,23 +572,61 @@ export default function ObjectInspector({
       >
         <InspectorFrame
           idPrefix="object-inspector"
-          ariaLabel={`${kindLabel} ${name}`}
-          kindLabel={kindLabel}
+          ariaLabel={`${model?.kind ?? kindLabel} ${name}`}
+          kindLabel={model?.kind ?? kindLabel}
           name={name}
+          eyebrow={model?.eyebrow ?? kindLabel}
           chips={chips}
-          actions={toolbar}
+          actions={rowActions}
+          menu={menuEl}
           summary={loaded && !dropped && doc !== null ? summaryOf(resource, doc) : undefined}
-          sections={jumpSections}
-          onJump={onJump}
+          sections={[]}
           state={frameState}
-          onRefresh={refresh}
-          onCopyName={onCopyName}
           onClose={onClose}
           sectionShortcuts={sectionShortcuts}
+          tabs={{
+            items: tabItems,
+            selected,
+            onSelect: (id) => {
+              const next = id as InspectorTabId;
+              setFrameTab(next);
+              if (next === "topology") setTopologySeen(true);
+            },
+          }}
         >
-          {tabsEl}
-          {overviewPanelEl}
-          {topologyEl}
+          {/* Fixed tree positions: the ONE ObjectBody mount owns the load (one per target);
+              hidden attributes, never unmounting, switch tabs. */}
+          {overview !== null && (
+            <div hidden={selected !== "overview"} data-testid="object-inspector-overview" className="border-b border-border px-3 py-2 text-xs">
+              {overview.map((r) => (
+                <div key={r.label} className="flex gap-2 py-0.5">
+                  <span className="w-28 shrink-0 text-muted">{r.label}</span>
+                  <span className="mono min-w-0 [overflow-wrap:anywhere] text-fg">{r.value}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div hidden={selected === "topology" || selected === "related"}>{body}</div>
+          {topology !== undefined && topologySeen && (
+            <div hidden={selected !== "topology"} className="flex min-h-0 flex-1 flex-col">
+              <TopologyPanel
+                clusterId={clusterId}
+                context={topology.context}
+                namespace={topology.namespace}
+                root={topology.root}
+                api={topology.api}
+                onOpenNode={topology.onOpenNode}
+              />
+            </div>
+          )}
+          <div hidden={selected !== "related"} data-testid="object-inspector-related" className="px-3 py-2 text-xs">
+            <InspectorRelated
+              owners={ownersOf(doc)}
+              namespace={ref.namespace ?? null}
+              resolveOwner={resolveOwner}
+              onShowResource={onShowResource}
+            />
+          </div>
         </InspectorFrame>
       </section>
     );
