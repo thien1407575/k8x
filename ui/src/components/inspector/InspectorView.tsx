@@ -52,7 +52,9 @@
  *   `truncated`;
  * - every cluster string through `displayText`/`envSourceText`/`stateText`
  *   (sanitized) and rendered as React text nodes — never raw HTML (ESLint-enforced);
- * - unmount while loading → no state update.
+ * - unmount while loading → no state update;
+ * - CS-41: optional `peekDescribe` seeds the first render from the prefetch
+ *   cache (no skeleton); the mount load still runs as a revalidation.
  */
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
@@ -96,6 +98,15 @@ export type SectionControl = { open: boolean; onToggle: (open: boolean) => void 
 type InspectorViewProps = {
   activity: Activity;
   loadDescribe: LoadDescribe;
+  /**
+   * CS-41: synchronous prefetch-cache peek, read once at mount to seed
+   * `data`/`fetchedAt` (no skeleton). Omitted/null ⇒ unchanged behaviour.
+   */
+  peekDescribe?: (
+    clusterId: string,
+    namespace: string,
+    pod: string,
+  ) => { data: PodDescribe; fetchedAt: number } | null;
   /**
    * CS-08a `d` (design.md §InspectorView): App bumps this token for the tab
    * the key targeted; the region takes DOM focus when it changes (or on
@@ -360,6 +371,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 export default function InspectorView({
   activity,
   loadDescribe,
+  peekDescribe,
   focusToken,
   loadEvents = podEvents,
   loadUsage = podUsage,
@@ -392,16 +404,21 @@ export default function InspectorView({
   const { nudge: safeNudge, live: safeLive } = useSafeNudge();
   // CS-33: Topology panel toggle; the panel mounts only after the first open.
   const [topologyOpen, setTopologyOpen] = useState(false);
-  const [data, setData] = useState<PodDescribe | null>(null);
-  const [fetchedAt, setFetchedAt] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  // CS-41: optional synchronous seed from the prefetch cache, read ONCE at mount.
+  const [seed] = useState(() => {
+    const p = podOfInspectorTarget(activity.target);
+    return p === null || !peekDescribe ? null : peekDescribe(activity.clusterId, activity.namespace, p);
+  });
+  const [data, setData] = useState<PodDescribe | null>(seed ? seed.data : null);
+  const [fetchedAt, setFetchedAt] = useState<number | null>(seed ? seed.fetchedAt : null);
+  const [loading, setLoading] = useState(seed === null);
   const [error, setError] = useState<unknown>(null);
   // CS-34: a reload answered 404 after a successful load.
   const [deleted, setDeleted] = useState(false);
   // Bumped by Retry/Refresh to re-run the load effect (same activity args).
   const [loadTick, setLoadTick] = useState(0);
   const reload = useCallback(() => setLoadTick((t) => t + 1), []);
-  const hasDataRef = useRef(false);
+  const hasDataRef = useRef(seed !== null);
 
   const { clusterId, namespace, target } = activity;
   const pod = podOfInspectorTarget(target);

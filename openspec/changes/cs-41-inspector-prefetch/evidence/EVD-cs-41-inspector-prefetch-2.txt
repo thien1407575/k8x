@@ -1,0 +1,22 @@
+EVD-2 — slice 41-2 (tasks 2.1-2.4), fix round 2
+Done: 2.1 peekDescribe prop; 2.2 ui/src/lib/useInspectorPrefetch.ts; 2.3 App.tsx wiring
+(hook call after visibleRows + loadDescribe/peekDescribe at the InspectorView mount);
+2.4 ui/src/App.inspectorPrefetch.test.tsx (cases a-f).
+
+- pnpm -C ui exec tsc --noEmit: PASS.
+- pnpm -C ui exec vitest run src/App.inspectorPrefetch.test.tsx: 6/6 PASS.
+  Case (f) found a real bug in the first hook draft (after a namespace switch the old
+  namespace's rows were still displayed and got prefetched under the new scope: 24 calls
+  instead of 4). Fixed in the hook: rows are filtered to the scope namespace ("*" = all).
+- just ui-check: eslint FAIL (stops before vitest): 3x @typescript-eslint/no-unused-vars at
+  ui/src/components/inspector/InspectorView.prefetch.test.tsx:45 (_c,_n,_p). Planner-owned
+  READ-ONLY test already in base c2fd369 -> NOT edited. Integrity-ack needed (Opus):
+  drop the unused params, or ESLint override for ^_.
+- pnpm -C ui test --run (full suite, run directly): 398 files passed, 1 failed (399).
+  The only failing file is the EXISTING ui/src/App.inspector.test.tsx, 7 tests, all on
+  fake.describes call-count assertions (lines 235, 250, 277, 296, 309-314, 337-339, 357):
+  the prefetch now issues extra describePod calls for the listed pods. Expected by
+  design.md section 7 / tasks.md open question 6. NOT edited -> Integrity-ack needed (Opus):
+  loosen the counts (count only calls made after opening, or filter to the opened pod),
+  not disable prefetch.
+- Manual/GUI evidence: deferred (DECISIONS #32).

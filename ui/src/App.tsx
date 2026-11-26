@@ -145,6 +145,8 @@ import {
   resourcePodEnvironment,
 } from "./lib/api";
 import { safeClusterSet, safeClusterSetAutoDetect } from "./lib/api";
+import { PREFETCH_DEFAULT_COUNT } from "./lib/inspectorPrefetch";
+import { useInspectorPrefetch } from "./lib/useInspectorPrefetch";
 import { isContextSafe, safeClusterStore, safeStateFor, useSafeClusterList } from "./lib/safeCluster/state";
 import { refusalText } from "./lib/safeCluster/refusalCopy";
 import SafeClusterItem from "./components/statusbar/SafeClusterItem";
@@ -4806,6 +4808,15 @@ export default function App() {
             .sort((a, b) => compareUsage(a.value, b.value, activeUsageSort.dir))
             .map((d) => d.pod);
 
+  // CS-41: warm the pod Inspector describe cache for the first rows shown.
+  const inspectorPrefetch = useInspectorPrefetch({
+    enabled: !subsetMode && liveActivity !== null && windowClusterId !== null,
+    clusterId: liveActivity?.clusterId ?? null,
+    namespace: liveActivity?.namespace ?? null,
+    rows: visibleRows,
+    count: PREFETCH_DEFAULT_COUNT,
+  });
+
   // CS-06b-2c-2 (D-6): titlebar namespace picker — CACHE-ONLY sources: the
   // rows already in the live/merged view + every activity pin of this cluster
   // ("*" and invalid names are dropped by collectNamespaces). Opening the
@@ -5424,7 +5435,11 @@ export default function App() {
         <InspectorView
           key={activity.id}
           activity={activity}
-          loadDescribe={describePod}
+          loadDescribe={inspectorPrefetch.load}
+          peekDescribe={(c, n, p) => {
+            const hit = inspectorPrefetch.peek(c, n, p);
+            return hit?.kind === "fresh" ? { data: hit.data, fetchedAt: hit.fetchedAt } : null;
+          }}
           loadPodEnvironment={resourcePodEnvironment}
           focusToken={focusToken}
           onShell={onShell}
