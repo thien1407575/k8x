@@ -201,6 +201,12 @@ export type ExtraColumnsWithBars = ResourceExtraColumns & {
 
 export type ResourceTableProps = {
   activity: Activity;
+  /**
+   * CS-43 (G1 B-3): empty-list CTA. When given and the empty list is a
+   * namespaced kind pinned to one namespace, a `Show all namespaces` text
+   * button calls it. Absent ⇒ no button.
+   */
+  onShowAllNamespaces?: () => void;
   /** Default: `listResourceTable` from `lib/api`. */
   listTable?: ListTableFn;
   /** Default: `discoverResources` from `lib/api`. */
@@ -374,6 +380,7 @@ export default function ResourceTable({
   bulk,
   sortCycle = "threeState",
   rowMenu,
+  onShowAllNamespaces,
 }: ResourceTableProps) {
   const target = resourceTargetOf(activity);
 
@@ -925,7 +932,19 @@ export default function ResourceTable({
     body = (
       <div data-testid="resource-scroll" tabIndex={0} role="grid" aria-label={target.resource} className="flex flex-1 flex-col outline-none">
         <div data-testid="resource-empty" className="flex flex-1 items-center justify-center p-8 text-sm text-muted">
-          {emptyText(target, table)}
+          <div className="flex flex-col items-center gap-2">
+            <span>{emptyText(target, table)}</span>
+            {onShowAllNamespaces !== undefined && table.namespaced && table.namespace !== null && (
+              <button
+                type="button"
+                data-testid="resource-show-all-namespaces"
+                onClick={onShowAllNamespaces}
+                className="rounded px-2 py-1 text-xs text-accent outline-none hover:underline focus-visible:ring-1 focus-visible:ring-accent"
+              >
+                Show all namespaces
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );

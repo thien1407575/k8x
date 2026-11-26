@@ -101,6 +101,12 @@ export type TabStripProps = {
    * Default false = unchanged (bottom dock, main zone).
    */
   frameOwnsClose?: boolean;
+  /**
+   * CS-43 (design §3): whether a gvr is a namespaced kind. When supplied, a
+   * `resources` tab of a cluster-scoped kind is titled by its kind label.
+   * Absent → today's titles.
+   */
+  isNamespaced?: (gvr: string) => boolean;
 };
 
 /** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */
@@ -160,6 +166,7 @@ export default function TabStrip({
   safeCluster = false,
   onToggleSafe,
   frameOwnsClose = false,
+  isNamespaced,
 }: TabStripProps) {
   /** Id of the tab whose actions menu is open — at most one at a time. */
   const [menuTabId, setMenuTabId] = useState<string | null>(null);
@@ -329,7 +336,10 @@ export default function TabStrip({
     >
       {tabs.map((activity) => {
         const title = activityTitle(activity);
-        const parts = tabTitleParts(activity);
+        const parts =
+          activity.kind === "resources" && isNamespaced !== undefined
+            ? tabTitleParts(activity, { namespaced: isNamespaced(activity.target) })
+            : tabTitleParts(activity);
         const badge = tabBadge(activity, windowClusterId);
         const selected = activity.id === activeId;
         const preview = isPreviewActivity(activity);

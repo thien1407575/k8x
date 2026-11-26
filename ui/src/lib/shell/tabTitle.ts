@@ -32,7 +32,12 @@ function namespaceName(namespace: string): string {
   return namespace === ALL_NAMESPACES ? "all namespaces" : namespace;
 }
 
-export function tabTitleParts(activity: Activity): TabTitleParts {
+/**
+ * CS-43 (design §3): `opts.namespaced === false` marks a cluster-scoped list
+ * tab; its main line is the kind label, never a namespace. Omitted or `true`
+ * → unchanged.
+ */
+export function tabTitleParts(activity: Activity, opts?: { namespaced: boolean }): TabTitleParts {
   switch (activity.kind) {
     case "workloads": {
       const meta = kindMetaOfGvr(PODS_GVR);
@@ -42,7 +47,9 @@ export function tabTitleParts(activity: Activity): TabTitleParts {
       const meta = kindMetaOfGvr(activity.target);
       // Unparseable target -> neutral meta with an empty short; stay readable.
       const kindShort = meta.short === "" ? "app" : meta.short;
-      return { kindShort, name: namespaceName(activity.namespace), colorVar: meta.colorVar };
+      const name =
+        opts?.namespaced === false && meta.label !== "" ? meta.label : namespaceName(activity.namespace);
+      return { kindShort, name, colorVar: meta.colorVar };
     }
     case "inspector": {
       if (activity.target.startsWith(POD_PREFIX)) {
