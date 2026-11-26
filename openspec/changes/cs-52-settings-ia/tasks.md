@@ -61,9 +61,9 @@ Allowed files:
 - `ui/src/App.window.test.tsx` (ONLY the I-5 replacement, added at G1)
 
 Tasks:
-- [ ] 3.1 `EmptyMain` per D6 (loading / contexts / none), CTAs wired to `focusPicker` / `reloadContexts`.
-- [ ] 3.2 `ClusterBanner` renders `null` when unbound; bound button unchanged.
-- [ ] 3.3 Footer: no unbound text/dot; separator only with an item.
+- [x] 3.1 `EmptyMain` per D6 (loading / contexts / none), CTAs wired to `focusPicker` / `reloadContexts`.
+- [x] 3.2 `ClusterBanner` renders `null` when unbound; bound button unchanged.
+- [x] 3.3 Footer: no unbound text/dot; separator only with an item.
 - [ ] 3.4 I-2, I-4, I-5 as their own commit(s) (`[integrity-ack]`).
 
 Checks: `just ui-check` (`App.emptyState.test.tsx` red → green; every existing App/ClusterBanner test green except I-2, I-4, I-5), `just guard`.
