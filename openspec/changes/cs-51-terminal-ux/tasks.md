@@ -51,7 +51,7 @@ Allowed files:
 - `ui/src/components/shell/TabStrip.tsx` (the `tab-nodesk` span only)
 
 Tasks:
-- [ ] 3.1 Render `tab-nodesk` for a `terminal` tab while `isMockMode()`; nothing for other kinds or on the desktop app.
+- [x] 3.1 Render `tab-nodesk` for a `terminal` tab while `isMockMode()`; nothing for other kinds or on the desktop app.
 
 Checks: `just ui-check` (`TabStrip.terminal.cs51` red → green; all other `TabStrip*.test.tsx` green), `just guard`.
 
