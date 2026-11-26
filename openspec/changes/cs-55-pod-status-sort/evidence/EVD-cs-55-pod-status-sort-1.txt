@@ -1,0 +1,20 @@
+EVD-cs-55-pod-status-sort-1 — slice 55-1 (lane UI), branch ai/cc/cs-55-pod-status-sort
+Command: just ui-check   (tsc + eslint + vitest)
+
+Result (after the [green] commit):
+  Test Files  2 failed | 404 passed (406)
+  Failing: ui/src/App.cs55.test.tsx (a)   -> line 111
+           ui/src/App.cs55-chips.test.tsx (a) line 104, (b) line 128, (c)
+  Green: podStatusSort.test.ts, statusChips.test.ts, PodsStatusChips.test.tsx,
+         PodsTable.cs55.test.tsx, noGlyphIcons.test.ts, every existing test.
+
+Integrity-ack (planner tests NOT edited): the 4 failures share one cause. The tests assume
+the rows render in ARRIVAL order with no sort active (DEFAULT_ORDER = [RUN_WORKER, PEND, CRASH, RUN_API],
+App.cs55.test.tsx:74). The live store sorts rows by namespace then name before App sees them
+(ui/src/lib/liveStore.ts:86 compareRows, :189 selectRows), so the real default order is
+api-6b8d, api-7d9f, canary, worker. This is existing behaviour outside the Allowed files.
+The first assertion of each failing test (the "no sort" baseline) fails before any
+Status-sort / chip behaviour is exercised.
+
+just guard: BASE_REF=aa99061 -> zone-guard OK (0 zone A/B), test-integrity OK.
+Manual GUI evidence: deferred until first demo (DECISIONS #32).

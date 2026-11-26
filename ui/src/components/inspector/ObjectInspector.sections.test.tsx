@@ -93,7 +93,9 @@ const DOCS = {
 } as const;
 type Kind = keyof typeof DOCS;
 
-const PRIMARY: Record<Kind, string> = { service: "ports", configmap: "data", secret: "data", deployment: "events" };
+// CS-46 integrity-ack: Events and Raw JSON are whole tabs now (Events / YAML), not collapsible
+// sections. The kind section (Ports / Data) and Metadata stay collapsible sections of Overview.
+const PRIMARY: Record<Kind, string | null> = { service: "ports", configmap: "data", secret: "data", deployment: null };
 
 async function ready(kind: Kind) {
   const d = DOCS[kind];
@@ -131,44 +133,54 @@ const toggle = (id: string) => screen.getByTestId(`section-${id}-toggle`);
 const expanded = (id: string) => toggle(id).getAttribute("aria-expanded");
 const body = (id: string) => document.getElementById(`inspector-section-${id}-body`);
 
+const tab = (name: string) => screen.getByRole("tab", { name });
+const part = (p: "overview" | "events" | "yaml") => document.querySelector<HTMLElement>(`[data-part="${p}"]`);
+
 describe("ObjectInspector sections — defaults", () => {
   it.each(["service", "configmap", "secret", "deployment"] as const)(
-    "%s: the primary section, Events and Metadata are open",
+    "%s: the kind section (if any) and Metadata are open in Overview; Events is its own tab",
     async (kind) => {
       await ready(kind);
-      for (const id of [PRIMARY[kind], "events", "metadata"]) expect(expanded(id)).toBe("true");
+      const primary = PRIMARY[kind];
+      for (const id of primary === null ? ["metadata"] : [primary, "metadata"]) expect(expanded(id)).toBe("true");
       expect(body("metadata")).not.toBeNull();
       expect(within(screen.getByTestId("section-metadata")).getByTestId("object-body-overview")).toBeTruthy();
-      expect(within(screen.getByTestId("section-events")).getByTestId("object-events-empty")).toBeTruthy();
+      expect(screen.queryByTestId("section-events")).toBeNull();
+      fireEvent.click(tab("Events"));
+      expect(part("events")?.hidden).toBe(false);
+      expect(within(part("events")!).getByTestId("object-events-empty")).toBeTruthy();
     },
   );
 
-  it("each kind has a Raw JSON section whose heading owns the JSON body", async () => {
+  it("each kind has a YAML tab that owns the JSON body (no collapsible Raw JSON section)", async () => {
     await ready("service");
-    expect(screen.getByTestId("section-json")).toBeTruthy();
-    expect(toggle("json").getAttribute("aria-controls")).toBe("inspector-section-json-body");
-    expect(toggle("json").textContent).toMatch(/JSON/);
+    expect(screen.queryByTestId("section-json")).toBeNull();
+    fireEvent.click(tab("YAML"));
+    expect(part("yaml")?.hidden).toBe(false);
+    expect(within(part("yaml")!).getByTestId("object-body-json")).toBeTruthy();
   });
 });
 
 describe("ObjectInspector sections — headings", () => {
   it("each heading is one h3 whose button owns aria-expanded and aria-controls", async () => {
     await ready("configmap");
-    expect(toggle("events").closest("h3")).not.toBeNull();
-    expect(toggle("events").getAttribute("aria-controls")).toBe("inspector-section-events-body");
-    expect(toggle("events").textContent).toMatch(/^Events/);
+    expect(toggle("data").closest("h3")).not.toBeNull();
+    expect(toggle("data").getAttribute("aria-controls")).toBe("inspector-section-data-body");
+    expect(toggle("data").textContent).toMatch(/^Data/);
+    expect(toggle("metadata").closest("h3")).not.toBeNull();
+    expect(toggle("metadata").getAttribute("aria-controls")).toBe("inspector-section-metadata-body");
   });
 
-  it("activating the Events heading closes and reopens its body (closed = nothing rendered)", async () => {
+  it("activating the Ports heading closes and reopens its body (closed = nothing rendered)", async () => {
     await ready("service");
-    expect(screen.getByTestId("object-events-empty")).toBeTruthy();
-    fireEvent.click(toggle("events"));
-    expect(expanded("events")).toBe("false");
-    expect(body("events")).toBeNull();
-    expect(screen.queryByTestId("object-events-empty")).toBeNull();
-    fireEvent.click(toggle("events"));
-    expect(expanded("events")).toBe("true");
-    expect(await screen.findByTestId("object-events-empty")).toBeTruthy();
+    expect(screen.getByTestId("object-body-section-service")).toBeTruthy();
+    fireEvent.click(toggle("ports"));
+    expect(expanded("ports")).toBe("false");
+    expect(body("ports")).toBeNull();
+    expect(screen.queryByTestId("object-body-section-service")).toBeNull();
+    fireEvent.click(toggle("ports"));
+    expect(expanded("ports")).toBe("true");
+    expect(await screen.findByTestId("object-body-section-service")).toBeTruthy();
   });
 
   it("closing Metadata removes its rows from the DOM", async () => {
@@ -179,13 +191,16 @@ describe("ObjectInspector sections — headings", () => {
     expect(screen.queryByTestId("object-body-overview")).toBeNull();
   });
 
-  it("the JSON heading toggles the JSON body (default state not pinned)", async () => {
+  it("the YAML tab shows the JSON body and hides the Overview part; Overview returns", async () => {
     await ready("deployment");
-    const start = expanded("json") === "true";
-    expect(screen.queryByTestId("object-body-json") !== null).toBe(start);
-    fireEvent.click(toggle("json"));
-    expect(expanded("json")).toBe(start ? "false" : "true");
-    await waitFor(() => expect(screen.queryByTestId("object-body-json") !== null).toBe(!start));
+    expect(part("yaml")?.hidden).toBe(true);
+    fireEvent.click(tab("YAML"));
+    await waitFor(() => expect(part("yaml")?.hidden).toBe(false));
+    expect(part("overview")?.hidden).toBe(true);
+    expect(within(part("yaml")!).getByTestId("object-body-json")).toBeTruthy();
+    fireEvent.click(tab("Overview"));
+    expect(part("overview")?.hidden).toBe(false);
+    expect(part("yaml")?.hidden).toBe(true);
   });
 
   it("the Data heading owns the ConfigMap data section", async () => {
@@ -202,25 +217,25 @@ describe("ObjectInspector sections — headings", () => {
   });
 });
 
-describe("ObjectInspector sections — jump bar", () => {
-  const chip = (title: RegExp) =>
-    within(screen.getByRole("navigation", { name: "Sections" })).getByRole("button", { name: title });
-
-  it("a chip opens a closed section, scrolls to it, focuses its heading and marks the chip", async () => {
+describe("ObjectInspector sections — tab navigation (replaces the jump bar)", () => {
+  it("there is no Sections jump bar; the tablist selects one part at a time", async () => {
     await ready("service");
-    fireEvent.click(toggle("metadata"));
-    expect(expanded("metadata")).toBe("false");
-    fireEvent.click(chip(/^Metadata/));
-    expect(expanded("metadata")).toBe("true");
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    await waitFor(() => expect(document.activeElement).toBe(toggle("metadata")));
-    expect(chip(/^Metadata/).getAttribute("aria-current")).toBe("location");
+    expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
+    expect(tab("Overview").getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(tab("Events"));
+    expect(tab("Events").getAttribute("aria-selected")).toBe("true");
+    expect(part("events")?.hidden).toBe(false);
+    expect(part("overview")?.hidden).toBe(true);
   });
 
-  it("a chip never collapses an already open section", async () => {
+  it("a tab round trip never collapses or reopens a section", async () => {
     await ready("secret");
-    fireEvent.click(chip(/^Events/));
-    expect(expanded("events")).toBe("true");
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    fireEvent.click(toggle("metadata"));
+    expect(expanded("metadata")).toBe("false");
+    expect(expanded("data")).toBe("true");
+    fireEvent.click(tab("Events"));
+    fireEvent.click(tab("Overview"));
+    expect(expanded("metadata")).toBe("false");
+    expect(expanded("data")).toBe("true");
   });
 });
