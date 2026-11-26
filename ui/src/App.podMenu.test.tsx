@@ -228,36 +228,20 @@ describe("App — pod row menu (CS-40)", () => {
     expect(fake.views).toHaveLength(0);
   });
 
-  it("(c) a quick-forward click starts the forward once with localPort 0", async () => {
+  it("(c) CS-49: the row menu has no quick-forward submenu; Port-forward never starts a forward by itself", async () => {
     await connect();
     openMenu(ONE);
+    expect(item("row-menu-portforward").getAttribute("aria-haspopup")).toBeNull();
     fireEvent.click(item("row-menu-portforward"));
-    fireEvent.click(item("row-menu-portforward-8080-TCP"));
-    await waitFor(() => expect(fake.forwards).toHaveLength(1));
-    expect(fake.forwards[0]).toEqual({
-      clusterId: "prod-eu-west",
-      namespace: ONE.namespace,
-      pod: ONE.name,
-      remotePort: 8080,
-      localPort: 0,
-    });
+    expect(screen.queryByTestId("row-menu-portforward-8080-TCP")).toBeNull();
+    await screen.findByTestId("port-forward-dialog");
+    expect(fake.forwards).toHaveLength(0);
   });
 
-  it("(c) a rejected quick-forward shows `Port forward failed: …` in the row hint", async () => {
-    fake.forwardError = { kind: "invalid", message: "port 8080 is not reachable" };
+  it("(d) Port-forward opens the existing port-forward dialog (the dialog picks the port)", async () => {
     await connect();
     openMenu(ONE);
     fireEvent.click(item("row-menu-portforward"));
-    fireEvent.click(item("row-menu-portforward-8080-TCP"));
-    const hint = await screen.findByTestId("row-action-hint");
-    expect(hint.textContent).toBe("Port forward failed: port 8080 is not reachable");
-  });
-
-  it("(d) Forward… opens the existing port-forward dialog", async () => {
-    await connect();
-    openMenu(ONE);
-    fireEvent.click(item("row-menu-portforward"));
-    fireEvent.click(item("row-menu-portforward-dialog"));
     expect(await screen.findByTestId("port-forward-dialog")).toBeTruthy();
     expect(fake.forwards).toHaveLength(0);
   });
