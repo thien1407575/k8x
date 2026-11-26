@@ -9,6 +9,8 @@
   /* cs-45: minimum pointer target (min-h-hit / min-w-hit); a size, no theme override. */
   --spacing-hit: 24px;
   --color-bg: #0d1015;
+  /* cs-49: modal backdrop; alpha comes from the class modifier (bg-scrim/50). */
+  --color-scrim: #000000;
   --color-bg2: #12161d;
   --color-panel: #161b23;
   --color-panel2: #1b212b;
@@ -198,6 +200,7 @@ tr.err > td {
   :root[data-theme="k8x-light"] {
     color-scheme: light;
     --color-bg: #ffffff;
+    --color-scrim: #0f1720;
     --color-bg2: #f6f8fa;
     --color-panel: #f0f3f6;
     --color-panel2: #e8ecf0;

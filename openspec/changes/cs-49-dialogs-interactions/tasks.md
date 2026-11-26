@@ -25,10 +25,10 @@ Allowed files:
 - `ui/src/components/icons/Icon.tsx` (add `minus` only; `plus` exists)
 
 Tasks:
-- [ ] 1.1 `--color-scrim` hex token (dark `#000000` + light `#0f1720`) and `bg-scrim/50` on every backdrop; `data-testid="mutation-backdrop"`.
-- [ ] 1.2 `isRetryableError` per design §2.2; Retry gated; label `Retry`.
-- [ ] 1.3 Restart `input` phase + Review per §2.1; focus on Review; `delete`/`ops` unchanged.
-- [ ] 1.4 Number input + stepper + `kindLabel` subtitle per §2.3.
+- [x] 1.1 `--color-scrim` hex token (dark `#000000` + light `#0f1720`) and `bg-scrim/50` on every backdrop; `data-testid="mutation-backdrop"`.
+- [x] 1.2 `isRetryableError` per design §2.2; Retry gated; label `Retry`.
+- [x] 1.3 Restart `input` phase + Review per §2.1; focus on Review; `delete`/`ops` unchanged.
+- [x] 1.4 Number input + stepper + `kindLabel` subtitle per §2.3.
 
 Checks: `just ui-check` (red files green; every existing test green or Integrity-ack), `just guard`.
 Integrity-ack expected (exact list from G1; anything else failing is a real regression): `components/mutation/MutationDialog.test.tsx` (restart-on-mount, `Review again`, scale `type=text`, lowercase-plural subtitle); `components/mutation/MutationDialog.clusterScoped.test.tsx` (`Review again`); `AppWiring.test.tsx` (restart-on-mount); `components/workload/DrainDialog.test.tsx` (backdrop class only; DrainDialog's own `Review again` is out of scope and stays); `components/icons/Icon.cs38.test.tsx` (pinned `ICON_NAMES` set gains `minus`). Possible, only if they render MutationDialog's restart/label: `NodeActions.test.tsx`, `UndoDialog.test.tsx`.
