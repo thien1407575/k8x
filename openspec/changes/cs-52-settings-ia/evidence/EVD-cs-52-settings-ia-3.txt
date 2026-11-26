@@ -16,3 +16,7 @@ ClusterBanner returns null when unbound (bound button unchanged); footer: no unb
 Note: MainPlaceholder had no remaining callers (tsc TS6133 noUnused), so its definition was removed from App.tsx.
 
 Manual check deferred (DECISIONS #32): visual look of the empty state.
+
+--- Fix round 1 ---
+I-2/I-4/I-5 rewritten to the new behaviour (banner null when unbound; "No cluster" only in banner-pill).
+just ui-check: Test Files 455 passed, Tests 4687 passed, exit 0.

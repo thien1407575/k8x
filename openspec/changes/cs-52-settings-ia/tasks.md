@@ -64,7 +64,8 @@ Tasks:
 - [x] 3.1 `EmptyMain` per D6 (loading / contexts / none), CTAs wired to `focusPicker` / `reloadContexts`.
 - [x] 3.2 `ClusterBanner` renders `null` when unbound; bound button unchanged.
 - [x] 3.3 Footer: no unbound text/dot; separator only with an item.
-- [ ] 3.4 I-2, I-4, I-5 as their own commit(s) (`[integrity-ack]`).
+- [x] 3.4 I-2, I-4, I-5 as their own commit(s) (`[integrity-ack]`).
+  - Note: `MainPlaceholder` removed from `ui/src/App.tsx` (outside the listed scope but required — `noUnused` fails if kept; see EVD-3).
 
 Checks: `just ui-check` (`App.emptyState.test.tsx` red → green; every existing App/ClusterBanner test green except I-2, I-4, I-5), `just guard`.
 
