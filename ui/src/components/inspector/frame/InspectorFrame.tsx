@@ -5,6 +5,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import Icon from "../../icons/Icon";
 import IconButton from "../../icons/IconButton";
+import InspectorTabs from "./InspectorTabs";
 import SectionJumpBar, { type JumpSection } from "./SectionJumpBar";
 
 export type FrameState =
@@ -41,6 +42,16 @@ export type InspectorFrameProps = {
   layout?: "sections" | "tabs";
   /** CS-34-3: the selected tab (tabs layout); default = the first section. */
   selectedId?: string | null;
+  /** CS-46: small kind/namespace line above the name (replaces the sr-only kind span). */
+  eyebrow?: string;
+  /** CS-46: status badge beside the name. */
+  badge?: ReactNode;
+  /** CS-46: the ONE navigation level. Present ⇒ no jump bar and no built-in Copy name/Refresh. */
+  tabs?: {
+    items: readonly { id: string; label: string; count?: number }[];
+    selected: string;
+    onSelect: (id: string) => void;
+  };
   children: ReactNode;
 };
 
@@ -63,9 +74,13 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
   const [current, setCurrent] = useState<string | null>(null);
   const deleted = state.kind === "deleted";
   const showBody = state.kind === "ready" || deleted;
+  const unified = props.tabs;
   const tabbed = props.layout === "tabs";
-  const currentId = (tabbed ? props.selectedId : undefined) ?? current ?? sections[0]?.id ?? null;
-  const tabs = tabbed ? { idPrefix: p, panelId: `${p}-tabpanel` } : undefined;
+  const currentId =
+    unified !== undefined
+      ? unified.selected
+      : ((tabbed ? props.selectedId : undefined) ?? current ?? sections[0]?.id ?? null);
+  const tabs = unified !== undefined || tabbed ? { idPrefix: p, panelId: `${p}-tabpanel` } : undefined;
 
   const jump = (id: string) => {
     setCurrent(id);
@@ -80,10 +95,12 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
       return;
     }
     if (props.sectionShortcuts === true && e.altKey && /^Digit[1-9]$/.test(e.code)) {
-      const target = sections[Number(e.code.slice(5)) - 1];
+      const n = Number(e.code.slice(5)) - 1;
+      const target = unified !== undefined ? unified.items[n] : sections[n];
       if (target !== undefined) {
         e.preventDefault();
-        jump(target.id);
+        if (unified !== undefined) unified.onSelect(target.id);
+        else jump(target.id);
       }
     }
   };
@@ -97,21 +114,42 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
               {props.kindIcon}
             </span>
           )}
-          <span className="sr-only">{props.kindLabel}</span>
-          <h2 className="mono min-w-0 flex-1 truncate text-sm font-semibold" title={props.name}>
-            {props.name}
-          </h2>
-          <IconButton icon="copy" label="Copy name" data-testid={`${p}-copy-name`} onClick={props.onCopyName} />
-          <button
-            type="button"
-            data-testid={`${p}-refresh`}
-            aria-label="Refresh"
-            disabled={deleted}
-            onClick={props.onRefresh}
-            className={BTN}
-          >
-            <Icon name="refresh" className="shrink-0" />
-          </button>
+          {props.eyebrow === undefined && <span className="sr-only">{props.kindLabel}</span>}
+          {props.eyebrow === undefined && !present(props.badge) ? (
+            <h2 className="mono min-w-0 flex-1 truncate text-sm font-semibold" title={props.name}>
+              {props.name}
+            </h2>
+          ) : (
+            <div className="min-w-0 flex-1">
+              {props.eyebrow !== undefined && (
+                <p className="truncate text-2xs uppercase tracking-wide text-muted">{props.eyebrow}</p>
+              )}
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="mono min-w-0 truncate text-sm font-semibold" title={props.name}>
+                  {props.name}
+                </h2>
+                {present(props.badge) && <span className="shrink-0">{props.badge}</span>}
+              </div>
+            </div>
+          )}
+          {unified !== undefined && present(props.actions) && (
+            <div className="flex shrink-0 items-center gap-1">{props.actions}</div>
+          )}
+          {unified === undefined && (
+            <>
+              <IconButton icon="copy" label="Copy name" data-testid={`${p}-copy-name`} onClick={props.onCopyName} />
+              <button
+                type="button"
+                data-testid={`${p}-refresh`}
+                aria-label="Refresh"
+                disabled={deleted}
+                onClick={props.onRefresh}
+                className={BTN}
+              >
+                <Icon name="refresh" className="shrink-0" />
+              </button>
+            </>
+          )}
           {present(props.menu) && (
             <div className="relative">
               <button
@@ -140,10 +178,10 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
             <Icon name="close" className="shrink-0" />
           </button>
         </div>
-        {(present(props.chips) || present(props.actions)) && (
+        {(present(props.chips) || (unified === undefined && present(props.actions))) && (
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-1 text-muted">{props.chips}</div>
-            <div className="flex shrink-0 items-center gap-1">{props.actions}</div>
+            {unified === undefined && <div className="flex shrink-0 items-center gap-1">{props.actions}</div>}
           </div>
         )}
       </header>
@@ -164,7 +202,20 @@ export default function InspectorFrame(props: InspectorFrameProps): ReactNode {
         </div>
       )}
 
-      {showBody && (
+      {showBody && unified !== undefined && (
+        <div data-testid={`${p}-tabs`} className="sticky top-0 z-10">
+          <InspectorTabs
+            items={unified.items}
+            selected={unified.selected}
+            onSelect={unified.onSelect}
+            idPrefix={p}
+            panelId={`${p}-tabpanel`}
+            shortcuts={props.sectionShortcuts === true}
+          />
+        </div>
+      )}
+
+      {showBody && unified === undefined && (
         <div data-testid={`${p}-jump`} className="sticky top-0 z-10">
           <SectionJumpBar
             sections={sections}

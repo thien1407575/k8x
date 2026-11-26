@@ -100,6 +100,9 @@ export type ObjectBodyFrame = {
   /** CS-34-3: false => a deleted object shows "Last snapshot not kept" instead of the
    *  last snapshot (always false for Secrets). Default true. */
   keepSnapshot?: boolean;
+  /** CS-46: show ONE tab's part of the body. All parts stay mounted (the others are
+   *  `hidden`), so switching tabs never reloads (one load per target). Absent = today's layout. */
+  part?: "overview" | "events" | "yaml";
 };
 
 export type ObjectBodyProps = {
@@ -169,7 +172,7 @@ function MetaRow({
       <span className="w-28 shrink-0 text-muted">{label}</span>
       <span
         data-testid={testId}
-        className={`mono min-w-0 break-all ${warn ? "text-warn" : "text-fg"}`}
+        className={`mono min-w-0 [overflow-wrap:anywhere] ${warn ? "text-warn" : "text-fg"}`}
       >
         {value}
       </span>
@@ -193,7 +196,7 @@ function TreeNodes({ nodes, depth }: { nodes: readonly TreeNode[]; depth: number
         n.kind === "leaf" ? (
           <div key={`${n.key}-${i}`} data-testid="object-body-tree-node" className="flex gap-2">
             <span className="mono shrink-0 text-muted">{n.key}</span>
-            <span className="mono min-w-0 break-all text-fg">{n.value}</span>
+            <span className="mono min-w-0 [overflow-wrap:anywhere] text-fg">{n.value}</span>
           </div>
         ) : (
           <details key={`${n.key}-${i}`} data-testid="object-body-tree-node" open={depth === 0}>
@@ -733,6 +736,8 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
   // `bodyAfter` (Metadata, Raw JSON). Events keep ONE slot in every phase so a
   // phase change never remounts (= reloads) them.
   let bodyAfter: ReactNode = null;
+  let metadataEl: ReactNode = null;
+  let jsonEl: ReactNode = null;
   let body: ReactNode;
   if (snapshotDropped) {
     body = (
@@ -876,12 +881,12 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
                       select: controller.name,
                     })
                   }
-                  className="mono min-w-0 break-all text-left text-accent hover:underline"
+                  className="mono min-w-0 [overflow-wrap:anywhere] text-left text-accent hover:underline"
                 >
                   {controller.kind} {controller.name}
                 </button>
               ) : (
-                <span data-testid="object-body-controlledby-text" className="mono min-w-0 break-all text-fg">
+                <span data-testid="object-body-controlledby-text" className="mono min-w-0 [overflow-wrap:anywhere] text-fg">
                   {controller.kind} {controller.name}
                 </span>
               )}
@@ -982,7 +987,7 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
           {configEl}
           <div className="px-3 py-2">
             <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">JSON</h3>
-            <pre data-testid="object-body-json" className="mono whitespace-pre-wrap break-all text-xs text-fg">
+            <pre data-testid="object-body-json" className="mono whitespace-pre-wrap [overflow-wrap:anywhere] text-xs text-fg">
               {jsonText}
             </pre>
           </div>
@@ -1020,27 +1025,50 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
           {dataSlot && section("data", "Data", configEl)}
         </>
       );
+      metadataEl = section(
+        "metadata",
+        "Metadata",
+        <>
+          {overviewEl}
+          {!portsSlot && kindEl}
+          {genericEl}
+        </>,
+      );
+      const jsonPre = (
+        <pre data-testid="object-body-json" className="mono whitespace-pre-wrap [overflow-wrap:anywhere] text-xs text-fg">
+          {jsonText}
+        </pre>
+      );
+      // Tab mode: the YAML tab shows the JSON directly (no collapsible section).
+      jsonEl = frame.part !== undefined ? <div className="px-3 py-2">{jsonPre}</div> : section("json", "Raw JSON", jsonPre);
       bodyAfter = (
         <>
-          {section(
-            "metadata",
-            "Metadata",
-            <>
-              {overviewEl}
-              {!portsSlot && kindEl}
-              {genericEl}
-            </>,
-          )}
-          {section(
-            "json",
-            "Raw JSON",
-            <pre data-testid="object-body-json" className="mono whitespace-pre-wrap break-all text-xs text-fg">
-              {jsonText}
-            </pre>,
-          )}
+          {metadataEl}
+          {jsonEl}
         </>
       );
     }
+  }
+
+  // CS-46 tab parts: every part is always mounted; `hidden` (attribute) hides the others.
+  if (frame?.part !== undefined) {
+    const part = frame.part;
+    return (
+      <div data-testid="object-body" className="flex flex-col">
+        <div data-part="overview" hidden={part !== "overview"}>
+          {body}
+          {metadataEl}
+        </div>
+        <div data-part="events" hidden={part !== "events"} className="px-3 py-2">
+          {snapshotDropped ? null : (
+            <ObjectEvents clusterId={clusterId} target={target} loadEvents={loadEvents} embedded reloadToken={refreshToken} />
+          )}
+        </div>
+        <div data-part="yaml" hidden={part !== "yaml"}>
+          {jsonEl}
+        </div>
+      </div>
+    );
   }
 
   return (

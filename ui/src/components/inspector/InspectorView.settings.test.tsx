@@ -102,84 +102,77 @@ async function ready(over: Partial<Props> = {}, load?: LoadDescribe) {
 const toggle = (id: string) => screen.getByTestId(`section-${id}-toggle`);
 const expanded = (id: string) => toggle(id).getAttribute("aria-expanded");
 const body = (id: string) => document.getElementById(`inspector-section-${id}-body`);
-const chips = () => within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("button");
+// CS-46 integrity-ack: the frame is ONE tablist (Overview | YAML | Events | Related). The
+// `layout` and `rawJson` props are gone (layout setting = no-op; the manifest is the YAML tab),
+// chips are tabs, Alt+n selects tab n, Events / Raw JSON are whole tabs (no collapsible section).
+const tabs = () => within(screen.getByRole("tablist", { name: "Inspector views" })).getAllByRole("tab");
+const tab = (name: string) => screen.getByRole("tab", { name });
+const selectedTab = () => tabs().find((t) => t.getAttribute("aria-selected") === "true")?.textContent;
 
-describe("InspectorView — Layout B (tabs)", () => {
-  it("default layout keeps the jump bar and renders no tablist", async () => {
+describe("InspectorView — always tabbed (layout setting is a no-op)", () => {
+  it("renders the tablist and no Sections jump bar, first tab selected, one tabpanel", async () => {
     await ready();
-    expect(screen.getByRole("navigation", { name: "Sections" })).toBeTruthy();
-    expect(screen.queryByRole("tablist")).toBeNull();
-  });
-
-  it("layout=tabs: the jump bar becomes a tablist named Sections, first tab selected, one tabpanel", async () => {
-    await ready({ layout: "tabs" });
     expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
-    const list = screen.getByRole("tablist", { name: "Sections" });
-    const tabs = within(list).getAllByRole("tab");
-    expect(tabs[0].textContent).toMatch(/^Containers/);
-    expect(tabs[1].textContent).toMatch(/^Events/);
-    expect(tabs[2].textContent).toMatch(/^Environment/);
-    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
-    expect(tabs.slice(1).every((t) => t.getAttribute("aria-selected") === "false")).toBe(true);
+    expect(screen.queryByRole("tablist", { name: "Sections" })).toBeNull();
+    expect(tabs().map((t) => (t.textContent ?? "").trim())).toEqual(["Overview", "YAML", "Events", "Related"]);
+    expect(selectedTab()).toBe("Overview");
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
     expect(within(screen.getByRole("tabpanel")).getByTestId("inspector-container-api")).toBeTruthy();
   });
 
-  it("selecting a tab shows only that section's body", async () => {
-    await ready({ layout: "tabs" });
-    const list = () => within(screen.getByRole("tablist", { name: "Sections" }));
-    fireEvent.click(list().getByRole("tab", { name: /^Events/ }));
+  it("selecting a tab shows only that part's body", async () => {
+    await ready();
+    fireEvent.click(tab("Events"));
     expect(await within(screen.getByRole("tabpanel")).findByTestId("inspector-events")).toBeTruthy();
     expect(screen.queryByTestId("inspector-container-api")).toBeNull();
-    expect(list().getByRole("tab", { name: /^Events/ }).getAttribute("aria-selected")).toBe("true");
+    expect(tab("Events").getAttribute("aria-selected")).toBe("true");
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
   });
 
-  it("a section collapsed by default is shown when its tab is selected", async () => {
-    await ready({ layout: "tabs" });
-    expect(body("usage")).toBeNull();
-    fireEvent.click(within(screen.getByRole("tablist", { name: "Sections" })).getByRole("tab", { name: /^Usage/ }));
-    await waitFor(() => expect(body("usage")).not.toBeNull());
+  it("the YAML tab shows its body open even though nothing else is; Overview sections unmount", async () => {
+    await ready();
+    expect(body("json")).toBeNull();
+    fireEvent.click(tab("YAML"));
+    await waitFor(() => expect(body("json")).not.toBeNull());
     expect(body("containers")).toBeNull();
   });
 
-  it("switching tabs re-masks a revealed Secret value (the other section is unmounted)", async () => {
-    const { container } = await ready({ layout: "tabs" });
-    const tabs = () => within(screen.getByRole("tablist", { name: "Sections" }));
-    fireEvent.click(tabs().getByRole("tab", { name: /^Environment/ }));
+  it("switching tabs re-masks a revealed Secret value (the Overview sections are unmounted)", async () => {
+    const { container } = await ready();
+    if (expanded("environment") === "false") fireEvent.click(toggle("environment"));
     fireEvent.click(await screen.findByTestId("pod-config-toggle"));
     const row = await screen.findByTestId("pod-env-web-DB_PASSWORD");
     fireEvent.click(within(row).getByTestId("secret-reveal"));
     await within(row).findByTestId("secret-value");
     expect(container.innerHTML).toContain(MARKER);
-    fireEvent.click(tabs().getByRole("tab", { name: /^Events/ }));
+    fireEvent.click(tab("Events"));
     expect(container.innerHTML).not.toContain(MARKER);
-    fireEvent.click(tabs().getByRole("tab", { name: /^Environment/ }));
+    fireEvent.click(tab("Overview"));
     expect(container.innerHTML).not.toContain(MARKER);
   });
 });
 
 describe("InspectorView — remember collapsed sections", () => {
-  it("default: a remembered collapse (kind pod, id events) is applied", async () => {
-    sectionMemory.set("pod", "events", false);
+  it("default: a remembered collapse (kind pod, id metadata) is applied", async () => {
+    sectionMemory.set("pod", "metadata", false);
     await ready();
-    expect(expanded("events")).toBe("false");
+    expect(expanded("metadata")).toBe("false");
   });
 
   it("rememberSections=false: the memory is ignored and not written", async () => {
-    sectionMemory.set("pod", "events", false);
+    sectionMemory.set("pod", "metadata", false);
     await ready({ rememberSections: false });
-    expect(expanded("events")).toBe("true");
+    expect(expanded("metadata")).toBe("true");
     fireEvent.click(toggle("metadata"));
-    expect(expanded("metadata")).toBe("false");
-    expect(sectionMemory.get("pod", "metadata")).toBeUndefined();
-    expect(sectionMemory.get("pod", "events")).toBe(false);
+    fireEvent.click(toggle("metadata"));
+    expect(expanded("metadata")).toBe("true");
+    expect(sectionMemory.get("pod", "metadata")).toBe(false);
   });
 
   it("rememberSections=true: a toggle is written under kind pod + section id only", async () => {
     await ready({ rememberSections: true });
-    fireEvent.click(toggle("events"));
-    expect(sectionMemory.get("pod", "events")).toBe(false);
+    fireEvent.click(toggle("containers"));
+    expect(sectionMemory.get("pod", "containers")).toBe(false);
   });
 });
 
@@ -187,61 +180,58 @@ describe("InspectorView — section shortcuts (Alt+1..9)", () => {
   const altDigit = (n: number) =>
     fireEvent.keyDown(screen.getByTestId("inspector-header"), { altKey: true, code: `Digit${n}`, key: String(n) });
 
-  it("off by default: chips carry no aria-keyshortcuts and Alt+4 does nothing", async () => {
+  it("off by default: tabs carry no aria-keyshortcuts and Alt+3 does nothing", async () => {
     await ready();
-    expect(chips().every((c) => !c.hasAttribute("aria-keyshortcuts"))).toBe(true);
-    expect(expanded("usage")).toBe("false");
-    altDigit(4);
-    expect(expanded("usage")).toBe("false");
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(tabs().every((t) => !t.hasAttribute("aria-keyshortcuts"))).toBe(true);
+    altDigit(3);
+    expect(selectedTab()).toBe("Overview");
   });
 
-  it("on: chip n has aria-keyshortcuts Alt+n", async () => {
+  it("on: tab n has aria-keyshortcuts Alt+n", async () => {
     await ready({ sectionShortcuts: true });
-    chips()
+    tabs()
       .slice(0, 9)
-      .forEach((c, i) => expect(c.getAttribute("aria-keyshortcuts")).toBe(`Alt+${i + 1}`));
+      .forEach((t, i) => expect(t.getAttribute("aria-keyshortcuts")).toBe(`Alt+${i + 1}`));
   });
 
-  it("on: Alt+4 opens the 4th section (Usage), scrolls to it and focuses its heading", async () => {
+  it("on: Alt+3 selects the 3rd tab (Events)", async () => {
     await ready({ sectionShortcuts: true });
-    expect(expanded("usage")).toBe("false");
-    altDigit(4);
-    expect(expanded("usage")).toBe("true");
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    await waitFor(() => expect(document.activeElement).toBe(toggle("usage")));
+    expect(selectedTab()).toBe("Overview");
+    altDigit(3);
+    expect(selectedTab()).toBe("Events");
+    expect(await within(screen.getByRole("tabpanel")).findByTestId("inspector-events")).toBeTruthy();
   });
 
-  it("on: Alt+9 beyond the last section does nothing", async () => {
+  it("on: Alt+9 beyond the last tab does nothing", async () => {
     await ready({ sectionShortcuts: true });
-    const states = () => [...document.querySelectorAll("[aria-expanded]")].map((e) => e.getAttribute("aria-expanded"));
+    const states = () =>
+      [...document.querySelectorAll("[aria-expanded], [aria-selected]")].map(
+        (e) => `${e.getAttribute("aria-expanded")}|${e.getAttribute("aria-selected")}`,
+      );
     const before = states();
     altDigit(9);
     expect(states()).toEqual(before);
   });
 });
 
-describe("InspectorView — Pod Raw JSON (inspector.podRawJson)", () => {
-  it("off by default: no section, no chip, no load", async () => {
+describe("InspectorView — Pod manifest on the YAML tab (was inspector.podRawJson)", () => {
+  it("by default: no Raw JSON section and no load", async () => {
     const { loadManifest } = await ready();
     expect(screen.queryByTestId("section-json")).toBeNull();
-    expect(chips().some((c) => /Raw JSON/.test(c.textContent ?? ""))).toBe(false);
     expect(loadManifest).not.toHaveBeenCalled();
   });
 
-  it("on: a closed Raw JSON section and a chip; nothing is loaded until it opens", async () => {
-    const { loadManifest } = await ready({ rawJson: true });
-    expect(expanded("json")).toBe("false");
-    expect(toggle("json").textContent).toMatch(/^Raw JSON/);
-    expect(chips().some((c) => /^Raw JSON/.test(c.textContent ?? ""))).toBe(true);
+  it("the YAML tab exists; nothing is loaded until it is selected", async () => {
+    const { loadManifest } = await ready();
+    expect(tab("YAML").getAttribute("aria-selected")).toBe("false");
     expect(loadManifest).not.toHaveBeenCalled();
   });
 
-  it("opening loads the pod manifest once and renders it as text", async () => {
+  it("selecting YAML loads the pod manifest once and renders it as text", async () => {
     const text = '{"kind":"Pod","note":"<b>x</b>"}';
-    const { loadManifest } = await ready({ rawJson: true });
+    const { loadManifest } = await ready();
     loadManifest.mockResolvedValue(manifest(text));
-    fireEvent.click(toggle("json"));
+    fireEvent.click(tab("YAML"));
     const pre = await screen.findByTestId("inspector-raw-json");
     expect(pre.textContent).toBe(text);
     expect(pre.querySelector("b")).toBeNull();
@@ -255,22 +245,22 @@ describe("InspectorView — Pod Raw JSON (inspector.podRawJson)", () => {
     });
   });
 
-  it("header Refresh reloads it while open; collapsing removes the body", async () => {
-    const { loadManifest } = await ready({ rawJson: true });
-    fireEvent.click(toggle("json"));
+  it("header Refresh reloads it while the YAML tab is shown; leaving the tab removes the body", async () => {
+    const { loadManifest } = await ready();
+    fireEvent.click(tab("YAML"));
     await screen.findByTestId("inspector-raw-json");
     await waitFor(() => expect((screen.getByTestId("inspector-refresh") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("inspector-refresh"));
     await waitFor(() => expect(loadManifest).toHaveBeenCalledTimes(2));
-    fireEvent.click(toggle("json"));
+    fireEvent.click(tab("Overview"));
     expect(screen.queryByTestId("inspector-raw-json")).toBeNull();
   });
 
   it("a failed manifest load shows an alert inside the section, not the pod error frame", async () => {
-    const { loadManifest } = await ready({ rawJson: true });
+    const { loadManifest } = await ready();
     const err: IpcError = { kind: "k8s", code: 403, reason: "Forbidden", hint: "check RBAC: get pods" };
     loadManifest.mockRejectedValue(err);
-    fireEvent.click(toggle("json"));
+    fireEvent.click(tab("YAML"));
     expect(await within(screen.getByTestId("section-json")).findByRole("alert")).toBeTruthy();
     expect(screen.queryByTestId("inspector-error")).toBeNull();
     expect(screen.getByTestId("inspector-status")).toBeTruthy();
