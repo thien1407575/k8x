@@ -10,6 +10,7 @@
  */
 import { ALL_NAMESPACES, type Activity } from "./activity";
 import { kindMetaOfGvr, toolKindMeta } from "../nav/kindMeta";
+import { parseExecTarget } from "../terminal/podExec";
 
 export type TabTitleParts = {
   /** Small upper line: short kind (`deploy`, `svc`, `logs`, `term`, `app`). */
@@ -75,6 +76,25 @@ export function tabTitleParts(activity: Activity, opts?: { namespaced: boolean }
       }
       const meta = toolKindMeta(activity.kind);
       return { kindShort: meta.short, name: activity.target === "" ? meta.label : activity.target, colorVar: meta.colorVar };
+    }
+    case "terminal": {
+      const meta = toolKindMeta(activity.kind);
+      const ns = namespaceName(activity.namespace);
+      const t = activity.target;
+      const exec = parseExecTarget(t);
+      if (exec !== null) {
+        return { kindShort: "exec", name: `${exec.pod}/${exec.container}`, colorVar: meta.colorVar };
+      }
+      // Display copy `<pod> · <container>[ · k]` (App renames duplicates).
+      const parts = t.split(" · ");
+      if (parts.length === 2 || (parts.length === 3 && /^\d+$/.test(parts[2]))) {
+        const base = `${parts[0]}/${parts[1]}`;
+        const name = parts.length === 3 ? `${base} (${parts[2]})` : base;
+        return { kindShort: "exec", name, colorVar: meta.colorVar };
+      }
+      if (t === "") return { kindShort: meta.short, name: ns, colorVar: meta.colorVar };
+      if (/^\d+$/.test(t)) return { kindShort: meta.short, name: `${ns} (${t})`, colorVar: meta.colorVar };
+      return { kindShort: meta.short, name: t, colorVar: meta.colorVar };
     }
     default: {
       // Tool tabs: `term` for terminal, `app` for the rest; neutral colour.
