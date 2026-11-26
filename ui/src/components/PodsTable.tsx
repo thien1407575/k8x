@@ -247,6 +247,8 @@ type PodsTableProps = {
   rowMenu?: RowMenuConfig;
   /** CS-40: opt-in Ports column (see {@link PodsPortsColumn}); absent = no Ports column. */
   portsColumn?: PodsPortsColumn;
+  /** CS-55: opt-in Status header sort (see {@link PodsStatusSort}); absent = plain header. */
+  statusSort?: PodsStatusSort;
 };
 
 /**
@@ -320,6 +322,9 @@ export const USAGE_UNAVAILABLE_HEADER_TITLE = "Requires metrics-server";
 export type PodsPortsColumn = {
   sortable?: { sort: "asc" | "desc" | null; onSort: () => void };
 };
+
+/** CS-55: opt-in Status header sort; rows are sorted by the CALLER (App). */
+export type PodsStatusSort = { sort: "asc" | "desc" | null; onSort: () => void };
 
 /** CS-08a: how long a "not available yet" hint stays visible. */
 export const ROW_HINT_MS = 4000;
@@ -463,6 +468,7 @@ export default function PodsTable({
   bulk,
   rowMenu,
   portsColumn,
+  statusSort,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -816,6 +822,8 @@ export default function PodsTable({
                 const usageDescending = usageActive && usageSort?.sort?.dir === "desc";
                 // CS-40: the Ports header sorts via `portsColumn.sortable` (App-owned state).
                 const portsSort = col === PORTS_HEADER ? portsColumn?.sortable : undefined;
+                // CS-55: the Status header sorts via `statusSort` (App-owned state).
+                const statusHeaderSort = col === "Status" ? statusSort : undefined;
                 // CS-06b-2c-1: a stored width sizes the header (cells follow);
                 // a live drag previews on the header only.
                 const withHandle = onColumnsChange !== undefined;
@@ -828,7 +836,13 @@ export default function PodsTable({
                     className={`px-2 py-1.5 font-medium${NUMERIC_POD_COLUMNS.includes(id) ? " text-right" : ""}${withHandle ? " relative" : ""}`}
                     title={headerTitle(col, usageUnavailable)}
                     aria-sort={
-                      portsSort !== undefined
+                      statusHeaderSort !== undefined
+                        ? statusHeaderSort.sort === null
+                          ? "none"
+                          : statusHeaderSort.sort === "desc"
+                            ? "descending"
+                            : "ascending"
+                        : portsSort !== undefined
                         ? portsSort.sort === null
                           ? "none"
                           : portsSort.sort === "desc"
@@ -857,7 +871,16 @@ export default function PodsTable({
                       else headerRefs.current.delete(id);
                     }}
                   >
-                    {portsSort !== undefined ? (
+                    {statusHeaderSort !== undefined ? (
+                      <button
+                        type="button"
+                        data-testid="pods-sort-status"
+                        onClick={statusHeaderSort.onSort}
+                        className={sortButtonClass(statusHeaderSort.sort !== null, statusHeaderSort.sort === "desc")}
+                      >
+                        {col}
+                      </button>
+                    ) : portsSort !== undefined ? (
                       <button
                         type="button"
                         data-testid="pods-sort-ports"

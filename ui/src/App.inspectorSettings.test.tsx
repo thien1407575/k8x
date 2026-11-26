@@ -161,34 +161,38 @@ describe("App — inspector width from settings (CS-34-3)", () => {
 });
 
 describe("App — Pod inspector options from settings (CS-34-3)", () => {
-  it("defaults: jump bar, no shortcuts, no Raw JSON", async () => {
+  // CS-46 integrity-ack: the frame is always ONE tablist ("Inspector views"); the layout and
+  // Raw JSON settings are no-ops, the section shortcuts select tab n.
+  const frameTabs = () => within(within(zone("right")).getByRole("tablist", { name: "Inspector views" })).getAllByRole("tab");
+
+  it("defaults: one tablist, no Sections jump bar, no shortcuts, no Raw JSON section", async () => {
     await seed({});
     await openInspector();
     const right = within(zone("right"));
-    expect(right.getByRole("navigation", { name: "Sections" })).toBeTruthy();
+    expect(right.queryByRole("navigation", { name: "Sections" })).toBeNull();
     expect(right.queryByRole("tablist", { name: "Sections" })).toBeNull(); // right-sidebar TabStrip is also a tablist (R-3-2)
     expect(right.queryByTestId("section-json")).toBeNull();
-    const first = within(right.getByRole("navigation", { name: "Sections" })).getAllByRole("button")[0];
-    expect(first.hasAttribute("aria-keyshortcuts")).toBe(false);
+    expect(frameTabs()[0].hasAttribute("aria-keyshortcuts")).toBe(false);
   });
 
-  it("inspectorPodLayout=tabs renders the tablist", async () => {
+  it("inspectorPodLayout=tabs is a no-op: the same single tablist, no Sections tablist", async () => {
     await seed({ inspectorPodLayout: "tabs" });
     await openInspector();
-    expect(await within(zone("right")).findByRole("tablist", { name: "Sections" })).toBeTruthy();
+    expect(await within(zone("right")).findByRole("tablist", { name: "Inspector views" })).toBeTruthy();
+    expect(within(zone("right")).queryByRole("tablist", { name: "Sections" })).toBeNull();
     expect(within(zone("right")).queryByRole("navigation", { name: "Sections" })).toBeNull();
   });
 
-  it("inspectorSectionShortcuts=true puts aria-keyshortcuts on the chips", async () => {
+  it("inspectorSectionShortcuts=true puts aria-keyshortcuts on the tabs", async () => {
     await seed({ inspectorSectionShortcuts: true });
     await openInspector();
-    const nav = within(zone("right")).getByRole("navigation", { name: "Sections" });
-    await waitFor(() => expect(within(nav).getAllByRole("button")[0].getAttribute("aria-keyshortcuts")).toBe("Alt+1"));
+    await waitFor(() => expect(frameTabs()[0].getAttribute("aria-keyshortcuts")).toBe("Alt+1"));
   });
 
-  it("inspectorPodRawJson=true adds the Raw JSON section", async () => {
+  it("inspectorPodRawJson=true is a no-op: the manifest is the YAML tab, no Raw JSON section", async () => {
     await seed({ inspectorPodRawJson: true });
     await openInspector();
-    expect(await within(zone("right")).findByTestId("section-json")).toBeTruthy();
+    expect(await within(zone("right")).findByRole("tab", { name: "YAML" })).toBeTruthy();
+    expect(within(zone("right")).queryByTestId("section-json")).toBeNull();
   });
 });

@@ -44,42 +44,43 @@ async function mount(withTopology: boolean) {
   return { api, onOpenNode };
 }
 
-/** CS-34: the overflow menu closes on item activation, so reopen it for every use. */
-function openTopologyItem(): HTMLElement {
-  if (screen.queryByRole("menu") === null) fireEvent.click(screen.getByTestId("inspector-menu"));
-  return screen.getByTestId("inspector-topology-tab");
+/** CS-46 integrity-ack: Topology is a tab of the ONE frame tablist (no longer a ⋯ menu item). */
+function topologyTab(): HTMLElement {
+  return screen.getByRole("tab", { name: "Topology" });
 }
 
 describe("InspectorView - Topology tab (CS-33)", () => {
   it("absent prop: no topology control", async () => {
     await mount(false);
+    expect(screen.queryByRole("tab", { name: "Topology" })).toBeNull();
     expect(screen.queryByTestId("inspector-topology-tab")).toBeNull();
   });
 
-  it("present: menu item after load (not in the header), panel not mounted, zero calls", async () => {
+  it("present: tab after load (not in the menu), panel not mounted, zero calls", async () => {
     const { api } = await mount(true);
-    // CS-34 (design.md §34-1b): Topology lives in the overflow menu, same test id.
+    expect(topologyTab().getAttribute("aria-selected")).toBe("false");
     expect(screen.queryByTestId("inspector-topology-tab")).toBeNull();
-    openTopologyItem();
     expect(screen.queryByTestId("topology-panel")).toBeNull();
     expect(api.get).not.toHaveBeenCalled();
   });
 
-  it("menu item loads the pod as root once; second activation hides; sections stay", async () => {
+  it("tab loads the pod as root once; back to Overview hides it; sections stay", async () => {
     const { api } = await mount(true);
-    fireEvent.click(openTopologyItem());
+    fireEvent.click(topologyTab());
     await screen.findByTestId("topology-graph");
     expect(api.get).toHaveBeenCalledWith("prod-eu-west", "checkout", { kind: "Pod", name: NAME });
-    expect(screen.getByTestId("topology-panel")).toBeTruthy();
+    expect(screen.getByTestId("topology-panel").closest("[hidden]")).toBeNull();
     expect(screen.getByTestId("inspector-status")).toBeTruthy();
-    fireEvent.click(openTopologyItem());
-    expect(screen.queryByTestId("topology-panel")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    expect((screen.getByTestId("inspector-topology") as HTMLElement).hidden).toBe(true);
+    fireEvent.click(topologyTab());
+    expect((screen.getByTestId("inspector-topology") as HTMLElement).hidden).toBe(false);
     expect(api.get).toHaveBeenCalledTimes(1);
   });
 
   it("opening a node forwards it", async () => {
     const { onOpenNode } = await mount(true);
-    fireEvent.click(openTopologyItem());
+    fireEvent.click(topologyTab());
     fireEvent.doubleClick(await screen.findByTestId("topo-node-Deployment/web"));
     expect(onOpenNode).toHaveBeenCalledWith(expect.objectContaining({ id: "Deployment/web" }));
   });
