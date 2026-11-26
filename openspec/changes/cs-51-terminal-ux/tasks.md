@@ -24,7 +24,7 @@ Tasks:
 - [ ] 1.1 `tabTitleParts` terminal case per the table in design §2; `activityTitle` untouched.
 - [ ] 1.2 Add the two icons (names appended to `ICON_NAMES`, one JSX drawing each).
 
-Checks: `just ui-check` (`tabTitle.cs51`, `Icon.cs51` red → green; `tabTitle.test.ts`, `Icon.cs38.test.tsx`, `TabStrip.kind.test.tsx` stay green), `just guard`.
+Checks: `just ui-check` (`tabTitle.cs51`, `Icon.cs51` red → green; `Icon.cs38.test.tsx`, `TabStrip.kind.test.tsx` and the rest of `tabTitle.test.ts` stay green; `tabTitle.test.ts:77` is the reported ack I-3), `just guard`.
 
 ## 51-2 — TerminalView
 
@@ -68,7 +68,7 @@ Guards inside those files (pass today, must stay green): generic open failure st
 
 ## Integrity-ack (Opus decides at G1; implementers report, never edit)
 
-I-1 `TerminalView.test.tsx:293-298` (browser demo error banner) · I-2 `TerminalView.test.tsx:251-261` (About disclosure). Detail in design §8.
+I-1 `TerminalView.test.tsx:293-298` (browser demo error banner) · I-2 `TerminalView.test.tsx:251-261` (About disclosure) · I-3 `tabTitle.test.ts:74-83` (terminal name `Terminal`, slice 51-1). Detail in design §8.
 
 ## Verification (all slices)
 - `just ui-check` · `just guard` · `just check` before each PR.
@@ -78,7 +78,7 @@ I-1 `TerminalView.test.tsx:293-298` (browser demo error banner) · I-2 `Terminal
 - [ ] Acceptance tests green; `just ui-check` / `just guard` green except reported acks
 - [ ] No new dependency, no new IPC, no new unsafe
 - [ ] PR from template: AI disclosure + Zone C + checklist; evidence deferred, `mockup.html` is the G1 design evidence
-- [ ] Integrity-acks I-1, I-2 resolved by Opus in the 51-2 PR
+- [ ] Integrity-acks resolved by Opus: I-3 in the 51-1 PR, I-1 and I-2 in the 51-2 PR
 
 ## Open questions (each with a recommendation)
 
