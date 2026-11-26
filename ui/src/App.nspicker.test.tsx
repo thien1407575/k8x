@@ -98,13 +98,13 @@ function showWorkloads(namespace: string): DispatchResult {
   return result;
 }
 
-const trigger = () => within(screen.getByTestId("titlebar")).getByTestId("ns-picker-trigger") as HTMLButtonElement;
-const option = (ns: string) => screen.getByTestId(`ns-picker-option-${ns}`) as HTMLInputElement;
+// CS-43: the title-bar control is now `NamespaceScope` (`ns-scope-*`); the old picker is unmounted.
+const trigger = () => within(screen.getByTestId("titlebar")).getByTestId("ns-scope-trigger") as HTMLButtonElement;
 const filterText = () => (screen.getByTestId("filter-input") as HTMLInputElement).value;
-const optionNames = () => screen.getAllByTestId(/^ns-picker-option-/).map((el) => (el.getAttribute("data-testid") ?? "").replace("ns-picker-option-", ""));
-const addManual = (text: string) => {
-  fireEvent.change(screen.getByTestId("ns-picker-manual"), { target: { value: text } });
-  fireEvent.click(screen.getByTestId("ns-picker-add"));
+const optionNames = () => screen.getAllByTestId(/^ns-scope-option-/).map((el) => (el.getAttribute("data-testid") ?? "").replace("ns-scope-option-", ""));
+const useManual = (text: string) => {
+  fireEvent.change(screen.getByTestId("ns-scope-filter"), { target: { value: text } });
+  fireEvent.click(screen.getByTestId("ns-scope-use"));
 };
 
 beforeEach(() => {
@@ -116,15 +116,15 @@ describe("App — titlebar namespace picker (CS-06b-2c-2)", () => {
   it("appears in the titlebar only once a cluster is connected", async () => {
     render(<App />);
     await screen.findByTestId("context-picker");
-    expect(screen.queryByTestId("ns-picker-trigger")).toBeNull();
+    expect(screen.queryByTestId("ns-scope-trigger")).toBeNull();
     fireEvent.change(screen.getByTestId("context-picker"), { target: { value: "prod-eu-west" } });
     await waitFor(() => expect(subs().length).toBe(1));
     sync(last());
     await screen.findByTestId("pods-table");
-    expect(trigger().disabled).toBe(false);
+    expect(trigger().getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("lists cached namespaces only (rows + tab pins) and opening it sends no request", async () => {
+  it("lists `All namespaces` plus the cached namespaces (rows + tab pins) and opening it opens no watch", async () => {
     await connected();
     expect(showWorkloads("payments")).toMatchObject({ ok: true });
     await waitFor(() => expect(last().args.namespace).toBe("payments"));
@@ -132,8 +132,8 @@ describe("App — titlebar namespace picker (CS-06b-2c-2)", () => {
     await screen.findByTestId("pods-table");
     const before = subs().length;
     fireEvent.click(trigger());
-    expect(optionNames()).toEqual(["checkout", "payments"]);
-    fireEvent.keyDown(screen.getByTestId("ns-picker-panel"), { key: "Escape" });
+    expect(optionNames()).toEqual(expect.arrayContaining(["all", "checkout", "payments"]));
+    fireEvent.keyDown(screen.getByTestId("ns-scope-panel"), { key: "Escape" });
     expect(subs()).toHaveLength(before);
   });
 
@@ -146,10 +146,9 @@ describe("App — titlebar namespace picker (CS-06b-2c-2)", () => {
     sync(last());
     await screen.findByTestId("pods-table");
 
-    fireEvent.click(trigger());
-    expect(option("checkout").checked).toBe(true); // the current pin starts checked
-    addManual("payments");
-    fireEvent.click(screen.getByTestId("ns-picker-apply"));
+    // CS-43: subsets (2+ names) live in the filter bar only; the scope control is single-choice.
+    fireEvent.change(input, { target: { value: "-n checkout,payments -l app=web" } });
+    fireEvent.keyDown(input, { key: "Enter" });
 
     await waitFor(() => expect(filterText()).toBe("-n checkout,payments -l app=web"));
     await waitFor(() => expect(subs()).toHaveLength(4)); // one watch per namespace
@@ -158,19 +157,14 @@ describe("App — titlebar namespace picker (CS-06b-2c-2)", () => {
     expect((screen.getByTestId("context-picker") as HTMLSelectElement).value).toBe("prod-eu-west");
   });
 
-  it("exactly one name keeps today's pin behaviour: a Pods tab pinned there, dispatched as `workbench.switchNamespace` from the menu", async () => {
+  it("choosing one name retargets the Pods tab in place (CS-43): no filter text, breadcrumb follows", async () => {
     await connected();
     fireEvent.click(trigger());
-    fireEvent.click(option("checkout")); // uncheck the pin
-    addManual("payments");
-    fireEvent.click(screen.getByTestId("ns-picker-apply"));
+    useManual("payments");
 
     await waitFor(() => expect(last().args.namespace).toBe("payments"));
     expect(filterText()).toBe("");
     expect(within(screen.getByTestId("breadcrumb")).getByTestId("breadcrumb-namespace").textContent).toBe("payments");
-    const registry = fake.registry as CommandRegistry;
-    const entry = registry.audit().filter((e) => e.id === "workbench.switchNamespace").pop();
-    expect(entry).toMatchObject({ source: "menu", outcome: "ok", args: { namespace: "payments" } });
   });
 
   it("an agent still cannot reach the picker's effect on the filter: no command takes a namespace list", async () => {

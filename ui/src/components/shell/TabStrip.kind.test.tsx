@@ -55,13 +55,13 @@ describe("TabStrip - two-line kind-coloured title (CS-26)", () => {
     const tabs = mount(TABS, "a-2");
     const kind = (i: number) => within(tabs[i]).getByTestId("tab-kind");
     const name = (i: number) => within(tabs[i]).getByTestId("tab-name");
-    expect(kind(0).textContent).toBe("deploy");
+    expect(kind(0).textContent).toBe("Deployments");
     expect(name(0).textContent).toBe(LONG); // full text; truncation is CSS (title/aria carry it too)
-    expect(kind(1).textContent).toBe("svc");
+    expect(kind(1).textContent).toBe("Services");
     expect(name(1).textContent).toBe("checkout");
-    expect(kind(2).textContent).toBe("logs");
+    expect(kind(2).textContent).toBe("Logs");
     expect(name(2).textContent).toBe("api-1");
-    expect(kind(3).textContent).toBe("sec");
+    expect(kind(3).textContent).toBe("Secrets");
     expect(name(3).textContent).toBe("all namespaces");
     // DOM order: kind line first (above), name second.
     const order = Array.from(
@@ -110,6 +110,6 @@ describe("TabStrip - two-line kind-coloured title (CS-26)", () => {
     const evil = 'obj/v1/configmaps@<img src=x onerror="alert(1)">';
     const tabs = mount([act("x", { kind: "inspector", target: evil })], "x");
     expect(document.querySelector("img")).toBeNull();
-    expect(within(tabs[0]).getByTestId("tab-kind").textContent).toBe("cm");
+    expect(within(tabs[0]).getByTestId("tab-kind").textContent).toBe("ConfigMaps");
   });
 });

@@ -57,6 +57,8 @@ export const ICON_NAMES = [
   "lock",
   "settings",
   "new-window",
+  "pin", // push-pin: context pin chip (CS-51)
+  "no-desktop", // monitor with slash: needs the desktop app (CS-51)
 ] as const;
 
 export type IconName = (typeof ICON_NAMES)[number];
@@ -268,6 +270,18 @@ const DRAWINGS: Record<IconName, ReactElement> = {
     <>
       <rect x="1.5" y="2.5" width="13" height="11" rx="2" {...LINE} />
       <path d="M8 5.5v5M5.5 8h5" {...LINE} />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M10 2 14 6l-1.8.8-2.5 2.5.3 2.8-1 1-3-3L2.5 13.5" {...LINE} />
+      <path d="M5.2 5.4 6.4 4.2 11.8 9.6" {...LINE} />
+    </>
+  ),
+  "no-desktop": (
+    <>
+      <rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5" {...LINE} />
+      <path d="M5.5 14h5M8 11v3M2 2l12 12" {...LINE} />
     </>
   ),
 };

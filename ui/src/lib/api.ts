@@ -118,7 +118,28 @@ import { EMPTY_POD_SPEC, MOCK_POD_SPEC } from "./inspect/podSpec.fixtures";
 import type { ObjectView, ResourceRef as ObjectRefArg } from "./bindings";
 // `demoDiscovery`/`gvrKey` are already imported by the CS-13a block above.
 import { demoEvents } from "./mock/demo";
-import { demoObjectView } from "./mock/demoObject";
+import { demoObjectView, demoServedObjectView } from "./mock/demoObject";
+// CS-54: demo read path (one clock, one pod model, topology, matrix, helm).
+import { demoShiftMs, rebaseDeep, rebaseRow } from "./mock/demoClock";
+import { demoServedEvents, demoServedTable } from "./mock/demoMatrix";
+import {
+  demoPodContainers,
+  demoPodDescribe,
+  demoPodEvents,
+  demoPodListRows,
+  demoPodSpec,
+  demoPodUsage,
+} from "./mock/demoPods";
+import { demoTopologyFor } from "./mock/demoTopology";
+import { demoManifestApply, demoManifestDryRun } from "./mock/demoWrites";
+import {
+  demoHelmExecute,
+  demoHelmHistory,
+  demoHelmManifest,
+  demoHelmPrepare,
+  demoHelmReleases,
+  demoHelmValues,
+} from "./mock/demoHelm";
 import type { SchemaGvr } from "./schema/schemaCache";
 import type { KindSchemaWire } from "./schema/schemaEntry";
 import type {
@@ -187,6 +208,41 @@ export function isMockMode(): boolean {
   return !isTauri() || flag === "1" || flag === "true";
 }
 
+/**
+ * CS-54 D1: `isMockMode()` AND `VITE_K8X_DEMO` exactly `"1"`/`"true"`
+ * (case-sensitive, no trim). False in a Tauri build without `VITE_K8X_MOCK`,
+ * so a real build can never reach a demo branch. Every demo branch sits BEFORE
+ * the existing mock branch of its adapter.
+ */
+export function isDemoMode(): boolean {
+  const flag = import.meta.env.VITE_K8X_DEMO;
+  return isMockMode() && (flag === "1" || flag === "true");
+}
+
+/** CS-54 D8: demo contexts — non-prod `kiri-dev` (current) + `kind-k8x-test`; no `prod-eu-west`. */
+const DEMO_CONTEXTS: ContextInfo[] = [
+  {
+    name: "kiri-dev",
+    current: true,
+    cluster: "kiri-dev",
+    server: "https://api.kiri-dev.example.com",
+    namespace: null,
+    user: "kiri-dev-admin",
+  },
+  ...MOCK_CONTEXTS.filter((c) => c.name === "kind-k8x-test").map((c) => ({ ...c, current: false })),
+];
+
+/** API versions of the demo contexts (overlay: `MOCK_SERVER_VERSIONS` stays pinned). */
+const DEMO_SERVER_VERSIONS: Readonly<Record<string, string>> = {
+  "kiri-dev": "v1.33.12",
+  "kind-k8x-test": "v1.33.12",
+};
+
+/** Demo cluster ids resolve like `kind-k8x-test` does today (D8). */
+function isDemoCluster(clusterId: string): boolean {
+  return DEMO_CONTEXTS.some((c) => c.name === clusterId);
+}
+
 /** Unwrap the tauri-specta `typedError` result; rethrow `IpcError` as-is. */
 async function unwrap<T>(
   result: Promise<{ status: "ok"; data: T } | { status: "error"; error: IpcError }>,
@@ -209,6 +265,7 @@ export async function appInfo(): Promise<AppInfo> {
 
 /** List kubeconfig contexts (merged KUBECONFIG, kubectl parity — B7). */
 export async function listContexts(): Promise<ContextInfo[]> {
+  if (isDemoMode()) return DEMO_CONTEXTS.map((c) => ({ ...c }));
   if (isMockMode()) return MOCK_CONTEXTS.map((c) => ({ ...c }));
   return unwrap(commands.clusterListContexts());
 }
@@ -227,6 +284,16 @@ export async function connect(
   context?: string,
   onProgress?: (progress: ConnectProgress) => void,
 ): Promise<ClusterDto> {
+  if (isDemoMode()) {
+    const ctx = context ? DEMO_CONTEXTS.find((c) => c.name === context) : DEMO_CONTEXTS.find((c) => c.current);
+    if (!ctx) {
+      throw {
+        kind: "auth",
+        message: `context \`${context ?? ""}\` not found in kubeconfig`,
+      } satisfies IpcError;
+    }
+    return { id: ctx.name, contextName: ctx.name, defaultNamespace: ctx.namespace ?? "default" };
+  }
   if (isMockMode()) {
     const ctx = context
       ? MOCK_CONTEXTS.find((c) => c.name === context)
@@ -287,6 +354,8 @@ export async function listPods(
   namespace?: string,
   labelSelector?: string,
 ): Promise<PodRow[]> {
+  // CS-54 D3: rows (Ready, IP) derive from the demo pod model; args ignored like the mock.
+  if (isDemoMode()) return demoPodListRows();
   if (isMockMode()) {
     // Fixtures only: mock mode has no clusters to scope — ignore the args.
     void clusterId;
@@ -479,6 +548,9 @@ export async function watchPods(
  * rejects `{ kind: "notFound", message }`. No network in mock mode.
  */
 export async function serverVersion(clusterId: string): Promise<ServerVersion> {
+  if (isDemoMode() && Object.hasOwn(DEMO_SERVER_VERSIONS, clusterId)) {
+    return { gitVersion: DEMO_SERVER_VERSIONS[clusterId] };
+  }
   if (isMockMode()) {
     // Fixture mode: no network and no auto-connect — an unknown id is the same
     // `notFound` the real command returns for a disconnected cluster.
@@ -535,6 +607,10 @@ export async function podContainers(
   namespace: string,
   pod: string,
 ): Promise<PodContainers> {
+  if (isDemoMode()) {
+    const modeled = demoPodContainers(namespace, pod);
+    if (modeled !== null) return modeled;
+  }
   if (isMockMode()) {
     // `Object.hasOwn` so a prototype key ("constructor", …) never resolves.
     if (Object.hasOwn(MOCK_POD_CONTAINERS, pod)) {
@@ -577,6 +653,10 @@ export async function podContainers(
  * `{ kind: "k8s", code: 404, reason: "NotFound", hint }`.
  */
 export async function describePod(clusterId: string, namespace: string, pod: string): Promise<PodDescribe> {
+  if (isDemoMode()) {
+    const modeled = demoPodDescribe(namespace, pod);
+    if (modeled !== null) return rebaseDeep(modeled, demoShiftMs()) as PodDescribe;
+  }
   if (isMockMode()) {
     // `Object.hasOwn` so a prototype key ("constructor", "__proto__", …) never
     // resolves. Deep copy so a caller mutating the result cannot touch the
@@ -784,6 +864,10 @@ export type PodUsageListArgs = {
  * "NotFound", hint }`.
  */
 export async function podUsage(clusterId: string, namespace: string, pod: string): Promise<PodUsage> {
+  if (isDemoMode()) {
+    const modeled = demoPodUsage(namespace, pod);
+    if (modeled !== null) return rebaseDeep(modeled, demoShiftMs(), ["timestamp"]) as PodUsage;
+  }
   if (isMockMode()) {
     // `Object.hasOwn` so a prototype key ("constructor", …) never resolves.
     // Deep copy so a caller mutating the result cannot touch the shared fixture.
@@ -1025,13 +1109,14 @@ export type ListTableArgs = {
  * even with the flag set. Web demo: `VITE_K8X_DEMO=1 pnpm -C ui build`.
  */
 export async function discoverResources(clusterId: string, refresh = false): Promise<ClusterDiscovery> {
+  // CS-54 D1/D8: demo clusters (`kiri-dev` included) serve the demo superset.
+  if (isDemoMode() && isDemoCluster(clusterId)) return structuredClone(demoDiscovery());
   if (isMockMode()) {
     // Own keys only (array `.includes` — never prototype lookup); no auto-connect.
     if (!MOCK_DISCOVERY_CLUSTERS.includes(clusterId)) {
       throw { kind: "notFound", message: `cluster \`${clusterId}\` is not connected` } satisfies IpcError;
     }
-    const demoFlag = import.meta.env.VITE_K8X_DEMO;
-    if (demoFlag === "1" || demoFlag === "true") return structuredClone(demoDiscovery());
+    if (isDemoMode()) return structuredClone(demoDiscovery());
     return structuredClone(MOCK_DISCOVERY);
   }
   return unwrap(commands.resourceDiscover(clusterId, refresh));
@@ -1062,6 +1147,7 @@ export async function discoverResources(clusterId: string, refresh = false): Pro
  *    `truncatedColumns` false; deep copies (fixtures never mutated).
  */
 export async function listResourceTable(args: ListTableArgs): Promise<ResourceTablePage> {
+  if (isDemoMode() && isDemoCluster(args.clusterId)) return demoListTable(args);
   if (isMockMode()) {
     if (!MOCK_DISCOVERY_CLUSTERS.includes(args.clusterId)) {
       throw { kind: "notFound", message: `cluster \`${args.clusterId}\` is not connected` } satisfies IpcError;
@@ -1128,6 +1214,57 @@ export async function listResourceTable(args: ListTableArgs): Promise<ResourceTa
   );
 }
 
+/**
+ * CS-54 demo page of `listResourceTable`: same contract as the mock branch
+ * (discovery check, namespace filter, `mock-<offset>` paging) over the rows the
+ * demo SERVES (`demoServedTable`: matrix + pod model + Age-corrected), with
+ * every `createdAt` rebased once to the current clock (D2).
+ */
+function demoListTable(args: ListTableArgs): ResourceTablePage {
+  const info = demoDiscovery().resources.find(
+    (r) =>
+      r.group === args.group && r.version === args.version && r.resource === args.resource && r.verbs.includes("list"),
+  );
+  if (!info) {
+    throw {
+      kind: "k8s",
+      code: 404,
+      reason: "resource type not found",
+      hint: MOCK_RESOURCE_NOT_FOUND_HINT,
+    } satisfies IpcError;
+  }
+  const key = gvrKey({ group: args.group, version: args.version, resource: args.resource });
+  const fixture = demoServedTable(key);
+  const allRows = fixture ? fixture.rows : [];
+  const namespace = info.namespaced ? (args.allNamespaces ? null : (args.namespace ?? "default")) : null;
+  const rows = info.namespaced && !args.allNamespaces ? allRows.filter((r) => r.namespace === namespace) : allRows;
+  const limit = args.limit ?? 500;
+  let offset = 0;
+  if (args.continueToken !== null) {
+    const match = /^mock-(\d+)$/.exec(args.continueToken);
+    if (!match) {
+      throw { kind: "k8s", code: 410, reason: "Expired", hint: MOCK_EXPIRED_HINT } satisfies IpcError;
+    }
+    offset = Number(match[1]);
+  }
+  const pageRows = rows.slice(offset, offset + limit);
+  const remaining = rows.length - offset - pageRows.length;
+  const shift = demoShiftMs();
+  return structuredClone({
+    clusterId: args.clusterId,
+    gvr: key,
+    namespaced: info.namespaced,
+    namespace,
+    columns: fixture ? fixture.columns : MOCK_DEFAULT_COLUMNS,
+    rows: pageRows.map((r) => rebaseRow(r, shift)),
+    continueToken: remaining > 0 ? `mock-${offset + limit}` : null,
+    resourceVersion: "1",
+    remainingItemCount: remaining > 0 ? remaining : null,
+    truncatedRows: false,
+    truncatedColumns: false,
+  });
+}
+
 // ---------------------------------------------------------------------------
 // CS-08b-1 — pod Events (openspec/changes/cs-08b-inspector-events/design.md §UI adapter)
 // ---------------------------------------------------------------------------
@@ -1149,6 +1286,10 @@ export type { KubeEventType };
  * as `describePod`).
  */
 export async function podEvents(clusterId: string, namespace: string, pod: string): Promise<ResourceEvents> {
+  if (isDemoMode()) {
+    const modeled = demoPodEvents(namespace, pod);
+    if (modeled !== null) return rebaseDeep(modeled, demoShiftMs(), ["firstSeen", "lastSeen"]) as ResourceEvents;
+  }
   if (isMockMode()) {
     // `Object.hasOwn` so a prototype key ("constructor", "__proto__", …) never
     // resolves. Deep copy so a caller mutating the result cannot touch the
@@ -1199,6 +1340,10 @@ export type { AffinitySummary };
  * `describePod`).
  */
 export async function describePodSpec(clusterId: string, namespace: string, pod: string): Promise<PodSpecDescribe> {
+  if (isDemoMode()) {
+    const modeled = demoPodSpec(namespace, pod);
+    if (modeled !== null) return modeled;
+  }
   if (isMockMode()) {
     // `Object.hasOwn` so a prototype key ("constructor", "__proto__", …) never
     // resolves. Deep copy so a caller mutating the result cannot touch the
@@ -1241,6 +1386,20 @@ const OBJECT_VIEW_NEEDS_DESKTOP = "Object details need the k8x desktop app.";
  * `isMockMode()`: a real Tauri build stays on real IPC.
  */
 export async function resourceObjectView(clusterId: string, ref: ObjectRefArg): Promise<ObjectView> {
+  if (isDemoMode()) {
+    // CS-54: the served row's document (pod model, matrix patches), rebased once (D2).
+    const view = demoServedObjectView(ref);
+    if (view !== null) {
+      const doc: unknown = JSON.parse(view.json);
+      return { ...view, json: JSON.stringify(rebaseDeep(doc, demoShiftMs())) };
+    }
+    throw {
+      kind: "k8s",
+      code: 404,
+      reason: "NotFound",
+      hint: `${ref.resource} \`${ref.name}\` not found in namespace \`${ref.namespace ?? ""}\``,
+    } satisfies IpcError;
+  }
   if (isMockMode()) {
     const demoFlag = import.meta.env.VITE_K8X_DEMO;
     if (demoFlag !== "1" && demoFlag !== "true") {
@@ -1267,6 +1426,21 @@ export async function resourceObjectView(clusterId: string, ref: ObjectRefArg): 
  * (OQ-d). Cluster-scoped refs resolve (namespace "").
  */
 export async function resourceObjectEvents(clusterId: string, ref: ObjectRefArg): Promise<ResourceEvents> {
+  if (isDemoMode()) {
+    const key = gvrKey(ref);
+    const info = demoDiscovery().resources.find((r) => gvrKey(r) === key);
+    if (info === undefined) {
+      throw {
+        kind: "k8s",
+        code: 404,
+        reason: "NotFound",
+        hint: `${ref.resource} \`${ref.name}\` not found in namespace \`${ref.namespace ?? ""}\``,
+      } satisfies IpcError;
+    }
+    // Event times rebased once (D2); `kind` comes from discovery, never the caller.
+    const events = demoServedEvents(ref.namespace ?? "", info.kind, ref.name);
+    return rebaseDeep(events, demoShiftMs(), ["firstSeen", "lastSeen"]) as ResourceEvents;
+  }
   if (isMockMode()) {
     const demoFlag = import.meta.env.VITE_K8X_DEMO;
     if (demoFlag !== "1" && demoFlag !== "true") {
@@ -1347,6 +1521,8 @@ export async function resourcePodConfigRefs(clusterId: string, namespace: string
 
 /** `commands.resourcePodEnvironment` (CS-34-4b); mock Secret values stay masked. */
 export async function resourcePodEnvironment(clusterId: string, namespace: string, pod: string): Promise<PodEnvironment> {
+  // CS-54 D3: the pod argument is threaded to the model (it used to be dropped).
+  if (isDemoMode()) return demoPodEnvironment(namespace, pod);
   if (isMockMode()) {
     requireDemoFlag();
     return demoPodEnvironment(namespace);
@@ -1395,10 +1571,12 @@ const mockSafe = { autoDetect: true, overrides: new Map<string, boolean>() };
 const mockSafeListeners = new Set<() => void>();
 
 function mockSafeList(): SafeClusterList_Serialize {
+  // CS-54 D8: under the demo flag the entries are the demo contexts.
+  const contexts = isDemoMode() ? DEMO_CONTEXTS : MOCK_CONTEXTS;
   return {
     autoDetect: mockSafe.autoDetect,
     configInvalid: false,
-    entries: MOCK_CONTEXTS.map((ctx) => {
+    entries: contexts.map((ctx) => {
       const override = mockSafe.overrides.get(ctx.name);
       return {
         contextName: ctx.name,
@@ -1603,6 +1781,7 @@ const MOCK_TOPO_LAYER: Record<TopoKind, number> = {
  * Mock mode: no documents, no confirm id.
  */
 export async function manifestDocsDryRun(request: MultiDocDryRunRequest): Promise<BatchDryRun> {
+  if (isDemoMode()) return demoManifestDryRun(request);
   if (isMockMode()) {
     return { documents: [], canApply: false, confirmId: null, force: request.force };
   }
@@ -1615,6 +1794,7 @@ export async function manifestDocsDryRun(request: MultiDocDryRunRequest): Promis
  * `commands.manifestDocsApply(request)`. Mock mode: nothing applied.
  */
 export async function manifestDocsApply(request: MultiDocApplyRequest): Promise<BatchApply> {
+  if (isDemoMode()) return demoManifestApply(request);
   if (isMockMode()) {
     return { documents: [], applied: 0, failed: 0 };
   }
@@ -1632,6 +1812,11 @@ export async function topologyGet(
   namespace: string,
   root: TopologyRoot,
 ): Promise<TopologyResult> {
+  if (isDemoMode() && isDemoCluster(clusterId)) {
+    // CS-54 D4: owner chain + services + ingresses; a non-demo root keeps the single node below.
+    const demo = demoTopologyFor(namespace, root);
+    if (demo !== null) return demo;
+  }
   if (isMockMode()) {
     const id = `${root.kind}/${root.name}`;
     return {
@@ -1676,6 +1861,13 @@ export type {
 /** Static hint used by the mock-mode helm adapters. */
 export const MOCK_HELM_HINT = "Helm is not available in fixture mode.";
 
+/** CS-54 demo: the one `unavailable` answer for a release the demo does not know. */
+const DEMO_HELM_NOT_FOUND = {
+  state: "unavailable",
+  reason: "releaseNotFound",
+  hint: "no such release in the demo",
+} as const;
+
 /**
  * Helm releases of one namespace (`null` ⇒ all namespaces), every status.
  * Tauri: `commands.helmReleasesList(clusterId, namespace)`. Mock: none.
@@ -1684,6 +1876,9 @@ export async function helmReleasesList(
   clusterId: string,
   namespace: string | null,
 ): Promise<HelmReleasesResult> {
+  if (isDemoMode() && isDemoCluster(clusterId)) {
+    return { state: "available", releases: demoHelmReleases(namespace, demoShiftMs()) };
+  }
   if (isMockMode()) {
     return { state: "available", releases: [] };
   }
@@ -1698,6 +1893,10 @@ export async function helmReleaseHistory(
   clusterId: string,
   release: ReleaseRef,
 ): Promise<HelmHistoryResult> {
+  if (isDemoMode() && isDemoCluster(clusterId)) {
+    const revisions = demoHelmHistory(release, demoShiftMs());
+    return revisions === null ? DEMO_HELM_NOT_FOUND : { state: "available", revisions };
+  }
   if (isMockMode()) {
     return { state: "available", revisions: [] };
   }
@@ -1715,6 +1914,10 @@ export async function helmReleaseValues(
   all: boolean,
   detail: ValuesDetail = "structure",
 ): Promise<HelmValuesResult> {
+  if (isDemoMode() && isDemoCluster(clusterId)) {
+    const values = demoHelmValues(release);
+    return values === null ? DEMO_HELM_NOT_FOUND : { state: "available", detail, values };
+  }
   if (isMockMode()) {
     return { state: "available", detail, values: "{}" };
   }
@@ -1730,6 +1933,10 @@ export async function helmReleaseManifest(
   release: ReleaseRef,
   revision: number | null,
 ): Promise<HelmManifestResult> {
+  if (isDemoMode() && isDemoCluster(clusterId)) {
+    const manifest = demoHelmManifest(release);
+    return manifest === null ? DEMO_HELM_NOT_FOUND : { state: "available", manifest };
+  }
   if (isMockMode()) {
     return { state: "available", manifest: { text: "", docs: 0, maskedDocs: 0, unparsedDocs: 0 } };
   }
@@ -1745,6 +1952,7 @@ export async function helmMutationPrepare(
   clusterId: string,
   request: HelmMutationRequest,
 ): Promise<HelmPrepareResult> {
+  if (isDemoMode() && isDemoCluster(clusterId)) return demoHelmPrepare(clusterId, request, demoShiftMs());
   if (isMockMode()) {
     return { state: "unavailable", reason: "notInstalled", hint: MOCK_HELM_HINT };
   }
@@ -1761,6 +1969,7 @@ export async function helmMutationExecute(
   confirmId: string,
   typedName: string | null,
 ): Promise<HelmExecuteResult> {
+  if (isDemoMode() && isDemoCluster(clusterId)) return demoHelmExecute(confirmId, typedName);
   if (isMockMode()) {
     return { state: "failed", reason: "notInstalled", hint: MOCK_HELM_HINT };
   }
