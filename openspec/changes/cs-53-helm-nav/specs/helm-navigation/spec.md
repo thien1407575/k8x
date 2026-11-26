@@ -31,6 +31,10 @@ There SHALL be at most one Helm tab per cluster and namespace scope in `main` un
 ### Requirement: The tab owns the scope
 The Helm scope SHALL be the namespace of the tab (`*` = all namespaces). "Show all namespaces" and the all-namespaces checkbox SHALL re-scope the tab, so the tab title and the breadcrumb always match the list shown.
 
+#### Scenario: narrow drops a foreign release
+- **WHEN** the all-namespaces Helm tab shows release `other/api` and the user unchecks "All namespaces" with window namespace `shop`
+- **THEN** the tab namespace becomes `shop` and its target becomes the release list
+
 #### Scenario: widen the scope
 - **WHEN** the Helm tab for `shop` is widened with "Show all namespaces"
 - **THEN** the tab namespace becomes `*`, the list shows all namespaces, the title reads `all namespaces` and the breadcrumb starts with `all namespaces`
@@ -43,11 +47,11 @@ A pinned Helm tab SHALL NOT be written to the persisted layout (the layout kind 
 - **THEN** only the Resources tab is in the snapshot
 
 ### Requirement: Rollback and uninstall need a selected release
-The commands `helm.release.rollback` and `helm.release.uninstall` SHALL be disabled with the reason "Select a release first" unless the active tab is a Helm tab with a release selected. They SHALL NOT act on their own; the typed-`delete` confirm (#40) and the safe-cluster rule (#55) stay.
+The commands `helm.release.rollback` and `helm.release.uninstall` SHALL NOT act and SHALL report the reason "Select a release first" (result `unavailable`, the Helm list tab opened or activated) unless the active tab is a Helm tab with a release selected. They SHALL NOT act on their own; the typed-`delete` confirm (#40) and the safe-cluster rule (#55) stay.
 
 #### Scenario: no release selected
 - **WHEN** the active tab is Pods, or a Helm tab showing the list
-- **THEN** both commands are disabled with "Select a release first"
+- **THEN** both commands return `unavailable` with "Select a release first", nothing is rolled back or uninstalled, and the Helm list tab is active
 
 ### Requirement: Sidebar row parity
 The "Helm releases" sidebar row SHALL show a chevron affordance and the same new-tab gestures as other kinds (a plain click opens or activates the scope's Helm tab; it is not a preview tab).
