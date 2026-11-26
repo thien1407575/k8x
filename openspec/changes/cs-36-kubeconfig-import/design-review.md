@@ -1,10 +1,11 @@
 # CS-36 — G1 design review (Opus)
 
 VERDICT: APPROVED
-Reviewed-Commit: 4372cc5
+Reviewed-Commit: c7739c1
 Date: 2026-11-26
 Inputs: security-design-review.md (round 1), security-design-review-r2.md (Fable, round 2), Fable C1 re-check (APPROVED_WITH_CONDITIONS F1-F5), fix round 2 (bad82dc, 65d44d9, 33df9f2), fix round 2b (2ee7cfe, dd65398, 4372cc5)
 Previous verdict: CHANGES_REQUESTED at bfe2740 (2026-11-25, open HIGH N1)
+Delta after 4372cc5: c7739c1 adds feature.md only (summary of the approved design; no new behaviour, so no security re-review). design-gate.sh binds to the last commit touching feature/ui-ux/design/specs.
 
 ## Ruling
 
