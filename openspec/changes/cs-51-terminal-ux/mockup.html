@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>k8x CS-51 terminal UX mockup</title>
+<!--
+  CS-51 terminal panel UX mockup (design gate, DECISIONS #28).
+  Source: docs/vi/design/reviews/2026-11-26-phase4-visual-critique.md §3 "Terminal (mock)".
+  Self-contained: no CDN. Tokens + chrome copied from docs/vi/design/mockups/phase4-v1.html
+  (which mirrors ui/src/index.css, dark + k8x-light). Only the terminal-specific CSS is new,
+  and it uses the same tokens (no new colours).
+  The "Mockup controls" bar and the "Notes" drawer are mockup chrome, not product.
+  Fixture names are illustrative only.
+-->
+<style>
+:root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;--prod:#ff6b6b;--onaccent:#08101f;
+  --g-cluster:#9aa7b6;--g-workloads:#5c9dff;--g-config:#ff9b4a;--g-network:#4cc76e;--g-storage:#c89a6e;--g-access:#cc8cf0;--g-custom:#4dd0b4;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,"SF Mono",Menlo,monospace;--t2:10.3px;--tx:11.6px;--ts:13px;--tb:14.6px;--tl:16.5px;
+  --hit:24px;--rh:28px;--scrim:rgba(0,0,0,.55)}
+[data-theme="k8x-light"]{--bg:#fff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;--fg:#1f2328;--muted:#4f5862;--faint:#5a636d;--accent:#0a58c2;--ok:#17702f;--warn:#7d5200;--err:#b4232b;--info:#0a5bb8;--prod:#b3261e;--onaccent:#fff;
+  --g-cluster:#4a5866;--g-workloads:#1c5fd1;--g-config:#b04a00;--g-network:#1a7a3a;--g-storage:#7a5230;--g-access:#8a3fb0;--g-custom:#007568;--scrim:rgba(15,20,30,.35)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:var(--ts)/1.45 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--border2);border-radius:5px;padding:2px 10px;min-height:var(--hit);cursor:pointer}
+button:hover:not(:disabled){background:var(--panel2)}
+button:disabled,button[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+button.pri{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.mono{font-family:var(--mono)}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+*{scrollbar-color:var(--faint) transparent;scrollbar-width:thin}
+a,.link{color:var(--accent);text-decoration:none;cursor:pointer;background:none;border:0;padding:0;min-height:0;font:inherit}
+a:hover,.link:hover{text-decoration:underline}
+
+.ib{display:inline-grid;place-items:center;width:var(--hit);height:var(--hit);min-width:var(--hit);padding:0;background:transparent;border:1px solid transparent;border-radius:5px;color:var(--muted)}
+.ib:hover:not(:disabled){background:var(--panel2);color:var(--fg)}
+.ib[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--fg);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+[data-tip]{position:relative}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--fg);color:var(--bg);font-size:var(--tx);padding:2px 7px;border-radius:4px;z-index:60;pointer-events:none}
+.tip-left[data-tip]:hover::after{left:auto;right:0;transform:none}
+
+/* mockup control bar (not part of the product) */
+.cbar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:6px 12px;background:repeating-linear-gradient(135deg,var(--bg2),var(--bg2) 10px,var(--panel) 10px,var(--panel) 20px);border-bottom:1px dashed var(--border2);font-size:var(--tx);color:var(--muted)}
+.cbar b{color:var(--fg)}
+.seg{display:inline-flex}
+.seg button{border-radius:0;margin-left:-1px;font-size:var(--tx);padding:2px 9px}
+.seg button:first-child{border-radius:5px 0 0 5px;margin-left:0}.seg button:last-child{border-radius:0 5px 5px 0}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+
+/* app frame */
+.app{flex:1;min-height:0;display:grid;grid-template-rows:36px 1fr 24px}
+.titlebar{display:flex;align-items:center;gap:10px;padding:0 10px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.logo{font-weight:700;letter-spacing:.3px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:var(--hit);padding:0 10px;border-radius:999px;background:var(--panel);border:1px solid var(--border2);font-size:var(--tx)}
+.pill .env{background:var(--prod);color:#fff;font-weight:700;font-size:var(--t2);border-radius:3px;padding:0 4px}
+.search{flex:1;max-width:440px;margin:0 auto;display:flex;align-items:center;gap:8px;height:var(--hit);background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:0 10px;color:var(--faint);font-size:var(--tx)}
+kbd{margin-left:auto;font:var(--t2)/1.4 inherit;border:1px solid var(--border2);border-radius:3px;padding:0 4px;color:var(--muted);background:var(--panel2)}
+.body{display:grid;grid-template-columns:208px minmax(0,1fr);min-height:0}
+.side{background:var(--bg2);border-right:1px solid var(--border);overflow:auto;padding:6px 0;font-size:var(--tx)}
+.gh{padding:8px 12px 2px;color:var(--faint);font-size:var(--t2);text-transform:uppercase;letter-spacing:.6px;font-weight:600}
+.ki{display:flex;align-items:center;gap:8px;width:100%;height:var(--rh);padding:0 10px 0 12px;background:none;border:0;border-left:2px solid transparent;border-radius:0;color:var(--muted);text-align:left}
+.ki:hover{background:var(--panel)}
+.ki .sq{width:7px;height:7px;border-radius:2px;flex:none}
+.status{display:flex;align-items:center;gap:14px;padding:0 10px;background:var(--bg2);border-top:1px solid var(--border);font-size:var(--t2);color:var(--muted)}
+.status .ok{color:var(--ok)}
+
+/* tabs: kind short (small, faint) + main label */
+.mainc{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{display:flex;align-items:flex-end;gap:2px;height:32px;padding:0 6px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.tab{display:inline-flex;align-items:center;gap:6px;height:28px;max-width:240px;padding:0 4px 0 10px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;background:none;color:var(--muted);font-size:var(--tx)}
+.tab[aria-selected=true]{background:var(--bg);color:var(--fg);border-color:var(--border)}
+.tab .sq{width:7px;height:7px;border-radius:2px;flex:none}
+.tab .k{font-size:var(--t2);color:var(--faint);text-transform:uppercase;letter-spacing:.4px;flex:none}
+.tab .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tab .ico.st{width:12px;height:12px;color:var(--warn)}
+
+/* ===== CS-51 terminal panel ===== */
+.term{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
+.th{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px;background:var(--bg2);border-bottom:1px solid var(--border);font-size:var(--tx)}
+.th .sp{flex:1}
+.th .sep{width:1px;height:16px;background:var(--border2);margin:0 4px}
+.shellname{display:inline-flex;align-items:center;gap:6px;color:var(--muted)}
+.shellname b{color:var(--fg);font-weight:600}
+/* pin chip: icon + words, never a bare glyph */
+.pinchip{display:inline-flex;align-items:center;gap:6px;height:var(--hit);padding:0 8px 0 7px;border-radius:999px;border:1px solid var(--border2);background:var(--panel);font-size:var(--tx);color:var(--fg)}
+.pinchip:hover{background:var(--panel2)}
+.pinchip .ico{width:14px;height:14px;color:var(--muted)}
+.pinchip .lab{color:var(--muted)}
+.pinchip.lost{border-color:color-mix(in srgb,var(--warn) 55%,transparent);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.pinchip.lost .ico{color:var(--warn)}
+.pinchip.lost .lab{color:var(--warn);font-weight:600}
+
+.tbanner{display:flex;gap:10px;align-items:flex-start;padding:7px 12px;border-bottom:1px solid;font-size:var(--tx)}
+.tbanner.warn{border-color:color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 9%,transparent)}
+.tbanner .ico{margin-top:1px;color:var(--warn)}
+.tbanner b{color:var(--warn)}
+
+/* the xterm host fills the panel: bg = --bg, so no white area and no strip below it */
+.screen{flex:1;min-height:0;background:var(--bg);font:12.5px/1.5 var(--mono);padding:8px 12px;overflow:auto}
+.screen .p{color:var(--ok)}.screen .c{color:var(--info)}.screen .d{color:var(--faint)}
+.caret{display:inline-block;width:7px;height:14px;vertical-align:-2px;background:var(--fg);animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* unavailable state: replaces banner + host + about; fills the whole body */
+.unav{flex:1;min-height:0;display:grid;place-items:center;background:var(--bg);padding:24px}
+.unav .card{max-width:440px;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+.unav .badge-ico{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--panel);border:1px solid var(--border2);color:var(--muted)}
+.unav .badge-ico .ico{width:22px;height:22px}
+.unav.safe .badge-ico{color:var(--prod);border-color:color-mix(in srgb,var(--prod) 50%,transparent)}
+.unav h2{margin:4px 0 0;font-size:var(--tb);font-weight:600}
+.unav p{margin:0;color:var(--muted);font-size:var(--ts)}
+.unav .alt{font-size:var(--tx);color:var(--faint)}
+.unav .acts{display:flex;gap:8px;margin-top:6px}
+.unav .why{display:flex;align-items:center;gap:6px;font-size:var(--tx);color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:2px 10px;background:var(--panel)}
+.unav .why .env{background:var(--prod);color:#fff;font-weight:700;font-size:var(--t2);border-radius:3px;padding:0 4px}
+
+/* popover */
+.pop{position:absolute;z-index:50;width:380px;background:var(--panel);border:1px solid var(--border2);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:12px;font-size:var(--tx);display:flex;flex-direction:column;gap:8px}
+.pop[hidden]{display:none}
+.pop h3{margin:0;font-size:var(--ts);font-weight:600;display:flex;align-items:center;gap:6px}
+.pop h3 .x{margin-left:auto}
+.pop p{margin:0;color:var(--fg)}
+.pop .m{color:var(--muted)}
+.pop ul{margin:2px 0 0;padding-left:18px}
+.pop li{font-family:var(--mono);font-size:var(--t2);overflow-wrap:anywhere}
+.pop .kv{display:grid;grid-template-columns:78px 1fr;gap:3px 8px;margin:0}
+.pop .kv dt{color:var(--muted)}.pop .kv dd{margin:0;font-family:var(--mono)}
+.pop details summary{cursor:pointer;color:var(--muted)}
+
+/* notes drawer */
+.notes{position:fixed;right:12px;top:48px;bottom:36px;width:430px;z-index:65;background:var(--panel);border:1px solid var(--border2);border-radius:10px;box-shadow:0 20px 50px rgba(0,0,0,.4);display:flex;flex-direction:column}
+.notes[hidden]{display:none}
+.notes header{display:flex;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border)}
+.notes header h2{margin:0;font-size:var(--ts);flex:1}
+.notes ol{margin:0;padding:8px 14px 14px 30px;overflow:auto;font-size:var(--tx);display:flex;flex-direction:column;gap:6px}
+.notes code{font-family:var(--mono);font-size:var(--t2)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}.caret{animation:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-shell" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6.5 2 1.75-2 1.75M8.5 10.5h3"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.5 6A5.5 5.5 0 0 0 3 4.5M2.5 10A5.5 5.5 0 0 0 13 11.5"/><path d="M2.5 1.8v3h3M13.5 14.2v-3h-3"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 1.8 14.8 13.6H1.2z"/><path d="M8 6.2v3.6M8 11.6v.1"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M3.5 8h9M8 3.5v9"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v4H2.5V4h4"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></symbol>
+    <!-- NEW for CS-51: push-pin (context pin). Distinct from the tab "keep open" affordance. -->
+    <symbol id="i-pin" viewBox="0 0 16 16"><path d="M10 2 14 6l-1.8.8-2.5 2.5.3 2.8-1 1-3-3L2.5 13.5"/><path d="M5.2 5.4 6.4 4.2 11.8 9.6"/></symbol>
+    <!-- NEW for CS-51: padlock (blocked by safe cluster policy, #55) -->
+    <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/></symbol>
+    <!-- NEW for CS-51: monitor with slash (no native shell in the browser demo) -->
+    <symbol id="i-nodesk" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="8.5" rx="1.5"/><path d="M5.5 14h5M8 11v3M2 2l12 12"/></symbol>
+  </defs>
+</svg>
+
+<div class="cbar" role="toolbar" aria-label="Mockup controls">
+  <b>Mockup controls</b>
+  <span>Theme <span class="seg" id="c-theme"><button aria-pressed="true" data-v="dark">Dark</button><button aria-pressed="false" data-v="k8x-light">Light</button></span></span>
+  <span>State <span class="seg" id="c-state">
+    <button aria-pressed="true" data-v="avail">Available</button>
+    <button aria-pressed="false" data-v="lost">Available · pin lost</button>
+    <button aria-pressed="false" data-v="browser">Unavailable · browser demo</button>
+    <button aria-pressed="false" data-v="safe">Unavailable · safe cluster</button>
+  </span></span>
+  <span>Pin popover <span class="seg" id="c-pop"><button aria-pressed="false" data-v="1">Open</button></span></span>
+  <span>Tabs <span class="seg" id="c-tabs"><button aria-pressed="true" data-v="one">One terminal</button><button aria-pressed="false" data-v="many">Several</button></span></span>
+  <span class="seg"><button id="c-notes" aria-pressed="false">Notes</button></span>
+</div>
+
+<div class="app">
+  <header class="titlebar">
+    <span class="logo">k8x</span>
+    <span class="pill" id="ctx-pill"></span>
+    <div class="search"><svg class="ico"><use href="#i-search"/></svg><span>Search resources or run a command</span><kbd>Ctrl K</kbd></div>
+    <button class="ib tip-left" aria-label="Settings" data-tip="Settings (Ctrl ,)"><svg class="ico"><use href="#i-gear"/></svg></button>
+  </header>
+
+  <div class="body">
+    <nav class="side" aria-label="Resource kinds">
+      <div class="gh">Workloads</div>
+      <button class="ki"><span class="sq" style="background:var(--g-workloads)"></span>Pods</button>
+      <button class="ki"><span class="sq" style="background:var(--g-workloads)"></span>Deployments</button>
+      <div class="gh">Network</div>
+      <button class="ki"><span class="sq" style="background:var(--g-network)"></span>Services</button>
+      <div class="gh">Config</div>
+      <button class="ki"><span class="sq" style="background:var(--g-config)"></span>ConfigMaps</button>
+    </nav>
+    <div class="mainc">
+      <div class="tabs" role="tablist" id="tabs" aria-label="Open tabs"></div>
+      <section class="term" id="term" aria-label="Terminal"></section>
+    </div>
+  </div>
+
+  <footer class="status"><span class="ok">● Connected</span><span>API 42 ms</span><span style="margin-left:auto">k8x 0.4.0-dev</span></footer>
+</div>
+
+<aside class="notes" id="notes" hidden aria-label="Mockup notes">
+  <header><h2>Notes — CS-51 terminal UX</h2><button class="ib" id="notes-x" aria-label="Close notes"><svg class="ico"><use href="#i-x"/></svg></button></header>
+  <ol>
+    <li><b>Unavailable state.</b> One centered card replaces the error banner, the xterm host, the "About" disclosure and the exit bar. The panel body is always <code>--bg</code>: no white area, no black strip, no blue caret. Two causes, two copies: browser demo (<code>TERMINAL_NEEDS_DESKTOP</code>) and safe cluster (#55). Neither card has a retry (it cannot succeed). Safe: points to settings. Browser: says what still works.</li>
+    <li><b>Tab labels.</b> Small kind line + main label (CS-26 model). Local shell: <code>term</code> + <code>&lt;shell&gt; · &lt;namespace&gt;</code> (cluster is already in the title bar). Pod shell: <code>exec</code> + <code>&lt;pod&gt;/&lt;container&gt;</code>. Duplicates get <code>(2)</code>, <code>(3)</code>. Never the generic "Terminal" when a shell is open. An unavailable tab keeps <code>Terminal</code> (nothing was opened) with a lock (safe) or no-desktop (browser) icon and a tooltip with the reason.</li>
+    <li><b>Pin.</b> The ◆ glyph is gone. The pin is a chip with a push-pin icon and words: <code>Pinned: default</code>. Click opens a popover that replaces the "About terminal pinning" disclosure (content = existing PIN_* copy, unchanged). Lost pin: chip turns warning and reads <code>Pin lost</code> (colour + icon + text); the banner above the screen keeps the detail. Popover says the pin is best-effort.</li>
+    <li><b>Which pin?</b> Only the kubeconfig/context pin. Tab "keep open" pinning (<code>togglePinned</code>) is a different concept, out of scope, and must not reuse this icon.</li>
+    <li><b>Icons.</b> Three new internal icons (pin, lock, no-desktop) go into <code>&lt;Icon&gt;</code> (#36, #57). Header actions are icon-only with aria-label + tooltip, 24px hit target, focus ring. Text buttons only in the empty-state CTAs.</li>
+    <li><b>Tokens.</b> Only existing <code>@theme</code> tokens; type scale only.</li>
+  </ol>
+</aside>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const ico = (n, c = "") => `<svg class="ico ${c}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const S = { theme: "dark", state: "avail", pop: false, tabs: "one" };
+
+function seg(id, key) {
+  $(id).addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (key === "pop") S.pop = !S.pop; else S[key] = b.dataset.v;
+    if (key === "theme") document.documentElement.dataset.theme = S.theme;
+    render();
+  });
+}
+seg("#c-theme", "theme"); seg("#c-state", "state"); seg("#c-pop", "pop"); seg("#c-tabs", "tabs");
+$("#c-notes").onclick = () => { const n = $("#notes"); n.hidden = !n.hidden; $("#c-notes").setAttribute("aria-pressed", String(!n.hidden)); };
+$("#notes-x").onclick = () => { $("#notes").hidden = true; $("#c-notes").setAttribute("aria-pressed", "false"); };
+
+const safe = () => S.state === "safe";
+const unavailable = () => S.state === "browser" || S.state === "safe";
+
+function ctxPill() {
+  $("#ctx-pill").innerHTML = safe() ? `<span>prd-eu-1</span><span class="env">PRD</span><span class="muted">read-only</span>` : `<span>kiri-dev</span>`;
+}
+
+function tabs() {
+  const sq = (v) => `<span class="sq" style="background:var(${v})"></span>`;
+  const t = [];
+  t.push(`<button class="tab" role="tab" aria-selected="false">${sq("--g-workloads")}<span class="k">pod</span><span class="nm">default</span><span class="ib" style="visibility:hidden"></span></button>`);
+  const close = (n) => `<span class="ib" role="button" tabindex="0" aria-label="Close ${n}" data-tip="Close tab">${ico("x")}</span>`;
+  if (unavailable()) {
+    const reason = safe() ? "Blocked: prd-eu-1 is a safe cluster" : "Needs the k8x desktop app";
+    t.push(`<button class="tab" role="tab" aria-selected="true" title="${reason}" aria-label="Terminal — ${reason}"><span class="sq" style="background:var(--faint)"></span>${ico(safe() ? "lock" : "nodesk", "st")}<span class="nm">Terminal</span>${close("Terminal")}</button>`);
+  } else {
+    const label = (k, n, sel) => `<button class="tab" role="tab" aria-selected="${sel}" title="${k} ${n}"><span class="sq" style="background:var(--faint)"></span><span class="k">${k}</span><span class="nm">${n}</span>${close(n)}</button>`;
+    t.push(label("term", "pwsh · default", S.tabs === "one"));
+    if (S.tabs === "many") {
+      t.push(label("term", "pwsh · default (2)", false));
+      t.push(label("term", "bash · kube-system", false));
+      t.push(label("exec", "api-7d9f6c/app", true));
+    }
+  }
+  t.push(`<button class="ib" aria-label="New terminal" data-tip="New terminal" style="align-self:center">${ico("plus")}</button>`);
+  $("#tabs").innerHTML = t.join("");
+}
+
+function pinChip() {
+  if (S.state === "lost") return `<button class="pinchip lost" id="pinbtn" aria-haspopup="dialog" aria-expanded="${S.pop}" aria-label="Pin lost — details">${ico("pin")}<span class="lab">Pin lost</span></button>`;
+  return `<button class="pinchip" id="pinbtn" aria-haspopup="dialog" aria-expanded="${S.pop}" aria-label="Pinned to namespace default — details">${ico("pin")}<span class="lab">Pinned:</span><b class="mono" style="font-weight:600">default</b></button>`;
+}
+
+function popover() {
+  if (!S.pop || unavailable()) return "";
+  return `<div class="pop" role="dialog" aria-label="About the context pin" style="left:150px;top:38px">
+    <h3>${ico("pin")}About the context pin<button class="ib x" aria-label="Close" data-tip="Close">${ico("x")}</button></h3>
+    <dl class="kv"><dt>Context</dt><dd>kiri-dev</dd><dt>Namespace</dt><dd>default</dd><dt>Status</dt><dd>${S.state === "lost" ? "Lost" : "Applied"}</dd></dl>
+    <p>The context pin is best-effort: k8x points this shell's KUBECONFIG at a temporary overlay file so kubectl starts on the tab's pinned context and namespace. Commands you run in this terminal never change the window's context, and the pin can be lost — the banner above tells you when that happens.</p>
+    <details><summary>kubectl config commands that still edit your kubeconfig file</summary><ul>
+      <li>kubectl config set-context (on a context defined in your file)</li><li>kubectl config set-credentials (on a user defined in your file)</li><li>kubectl config rename-context</li><li>kubectl config unset current-context — drops the pin</li></ul></details>
+    <p class="m">kubectl is verified to follow the pin; helm and k9s are expected to work. Other clients are untested.</p>
+  </div>`;
+}
+
+function available() {
+  return `
+  <div class="th">
+    <span class="shellname">${ico("shell")}<b>pwsh</b><span>· namespace default</span></span>
+    ${pinChip()}
+    <span class="sp"></span>
+    <button class="ib" aria-label="Restart shell" data-tip="Restart shell">${ico("refresh")}</button>
+    <span class="sep"></span>
+    <button class="ib tip-left" aria-label="Close terminal" data-tip="Close terminal">${ico("x")}</button>
+  </div>
+  ${S.state === "lost" ? `<div class="tbanner warn" role="alert">${ico("warn")}<div><b>Pin lost.</b> The pinned kubeconfig overlay was removed — kubectl now uses your default context.</div></div>` : ""}
+  <div class="screen" aria-label="Terminal output"><span class="d">PowerShell 7.4 — k8x terminal</span><br>
+    <span class="p">PS</span> <span class="c">C:\\Users\\dev</span>&gt; kubectl get pods<br>
+    NAME&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;READY&nbsp;&nbsp;STATUS&nbsp;&nbsp;&nbsp;&nbsp;RESTARTS&nbsp;&nbsp;AGE<br>
+    api-7d9f6c-x2k4p&nbsp;&nbsp;1/1&nbsp;&nbsp;&nbsp;&nbsp;Running&nbsp;&nbsp;0&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;3h<br>
+    web-5c8b7d-q9m2z&nbsp;&nbsp;1/1&nbsp;&nbsp;&nbsp;&nbsp;Running&nbsp;&nbsp;1&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;3h<br>
+    <span class="p">PS</span> <span class="c">C:\\Users\\dev</span>&gt; <span class="caret"></span></div>`;
+}
+
+function unav() {
+  if (safe()) return `
+  <div class="unav safe" role="status">
+    <div class="card">
+      <div class="badge-ico">${ico("lock")}</div>
+      <h2>Terminal is blocked on this cluster</h2>
+      <span class="why"><b>prd-eu-1</b><span class="env">PRD</span>safe cluster · read-only</span>
+      <p>Shells and terminals can run any command, so k8x does not open them on a safe cluster. Nothing was started.</p>
+      <p class="alt">Browsing, logs and YAML view still work. To allow a terminal, remove this cluster from the safe list in settings.</p>
+      <div class="acts"><button class="pri">Open safe cluster settings</button></div>
+    </div>
+  </div>`;
+  return `
+  <div class="unav" role="status">
+    <div class="card">
+      <div class="badge-ico">${ico("nodesk")}</div>
+      <h2>Terminal needs the k8x desktop app</h2>
+      <p>This browser demo cannot start a shell on your machine. Nothing was started.</p>
+      <p class="alt">You can still browse resources, read logs and view YAML here.</p>
+      <div class="acts"><button>Get the desktop app ${ico("ext")}</button></div>
+    </div>
+  </div>`;
+}
+
+function render() {
+  for (const [id, key] of [["#c-theme", "theme"], ["#c-state", "state"], ["#c-tabs", "tabs"]])
+    document.querySelectorAll(id + " button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === S[key])));
+  $("#c-pop button").setAttribute("aria-pressed", String(S.pop));
+  $("#c-pop button").disabled = unavailable();
+  ctxPill(); tabs();
+  const term = $("#term");
+  term.style.position = "relative";
+  term.innerHTML = (unavailable() ? unav() : available()) + popover();
+  const pb = $("#pinbtn"); if (pb) pb.onclick = () => { S.pop = !S.pop; render(); };
+  const x = term.querySelector(".pop .x"); if (x) x.onclick = () => { S.pop = false; render(); };
+}
+render();
+</script>
+</body>
+</html>
