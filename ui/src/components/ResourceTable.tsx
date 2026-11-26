@@ -141,7 +141,7 @@ import type { ClusterDiscovery, ListTableArgs, ResourceTablePage, TableColumn, T
 import { EMPTY_FILTER, parseFilter, type FilterAst } from "../lib/filter/parse";
 import { startPoll, type PollStatus } from "../lib/live/poll";
 import type { Activity } from "../lib/shell/activity";
-import { cellText, rowKey, showNamespaceColumn, visibleColumns } from "../lib/discovery/table";
+import { rowKey, showNamespaceColumn, visibleColumns } from "../lib/discovery/table";
 import {
   describeResourceError,
   emptyText,
@@ -186,6 +186,9 @@ import ColumnsMenu from "./list/ColumnsMenu";
 import { RowMenuButton, type RowMenuConfig } from "./list/RowMenu";
 import { defaultColumnIndices, eventsDefaultSort, type UsageBar } from "../lib/table/extras";
 import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
+import ListFrame from "./list/ListFrame";
+import { displayCell } from "../lib/table/emptyGlyph";
+import { filterPlaceholder, kindTitle } from "../lib/nav/kindTitle";
 import { ROW_HINT_MS } from "./PodsTable";
 
 export type ListTableFn = (args: ListTableArgs) => Promise<ResourceTablePage>;
@@ -299,7 +302,7 @@ function columnKind(name: string): "status" | "ready" | "age" | "plain" {
 
 /** Status / Ready cells: icon + raw text + colour. Other cells: plain text. */
 function renderCell(columnName: string, value: string | null, kindKey = ""): ReactNode {
-  const text = cellText(value);
+  const text = displayCell(value);
   // CS-35 (35-9): an Event of type Warning reads as a warning (icon + text + colour).
   if (kindKey === "v1/events" && columnName === "Type" && value === "Warning") {
     return (
@@ -1144,6 +1147,9 @@ export default function ResourceTable({
     body = null; // unreachable: phase "ready" always carries a table
   }
 
+  // CS-44: friendly plural title (no discovery entry in scope here, so the kind is unknown).
+  const listTitle = kindTitle(null, target.resource);
+
   const view = (
     <div
       data-testid="resource-view"
@@ -1151,135 +1157,132 @@ export default function ResourceTable({
       data-activity={activity.id}
       onKeyDown={onViewKeyDown}
     >
-      {/* Header row (CS-21-1 layout, design wiring 6): kind title + count ·
-          scope · freshness · Wide · Refresh. Test ids/texts unchanged. */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span data-testid="resource-title" className="mono text-lg font-semibold text-fg">
-          {target.gvrKey}
-        </span>
-        {table !== null && (
-          <span data-testid="resource-count" className="text-xs text-faint">
-            {countText}
-          </span>
-        )}
-        {table !== null && (
-          <span data-testid="resource-scope" className="text-xs text-muted">
-            {scopeLabel(table)}
-          </span>
-        )}
-        <span data-testid="resource-freshness" className="text-xs text-faint">
-          {freshnessText(load.fetchedAtMs, now())}
-        </span>
-        <IconButton
-          icon="wide"
-          label="Wide"
-          data-testid="resource-wide"
-          aria-pressed={effectiveWide}
-          onClick={() => setWideToggle((w) => !w)}
-        />
-        {table !== null && (
-          <ColumnsMenu
-            all={table.columns.map((c) => c.name)}
-            shown={shownNames}
-            onToggle={onToggleColumn}
-            onMove={onMoveColumn}
-            onReset={onResetColumns}
-          />
-        )}
-        <IconButton icon="refresh" label="Refresh" data-testid="resource-refresh" onClick={refresh} />
-        {/* CS-12-2: the selected row's actions on their own line (ui-ux §2.2). */}
-        {rowActionsNode ? <div className="w-full">{rowActionsNode}</div> : null}
-      </div>
-
-      {nsList !== null && nsList.length > 0 && (
-        <div data-testid="list-namespaces" className="flex flex-wrap items-center gap-1 text-xs">
-          {nsList.map((ns) => (
-            <span key={ns} className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-fg">
-              {ns}
-              <button
-                type="button"
-                aria-label={`Remove namespace ${ns}`}
-                onClick={() => onNamespaces(nsList.filter((n) => n !== ns))}
-                className="text-muted hover:text-accent"
-              >
-                <Icon name="close" />
-              </button>
+      {/* CS-44 (44-1): the shared ListFrame header (title · count · scope · freshness ·
+          filter · Refresh, Columns, Wide). The body keeps its own loading / error /
+          empty / no-match markup (pinned ids, grid focus target), so the frame state is
+          always "ready" and only wraps it. Test ids/texts unchanged. */}
+      <ListFrame
+        bare
+        testIdPrefix="resource"
+        title={listTitle}
+        count={table !== null ? countText : ""}
+        namespaces={nsList}
+        onNamespaces={onNamespaces}
+        meta={
+          <>
+            {table !== null && (
+              <span data-testid="resource-scope" className="text-xs text-muted">
+                {scopeLabel(table)}
+              </span>
+            )}
+            <span data-testid="resource-freshness" className="text-xs text-faint">
+              {freshnessText(load.fetchedAtMs, now())}
             </span>
-          ))}
-          <button type="button" onClick={() => onNamespaces([])} className="text-muted hover:text-accent">
-            Clear
-          </button>
-        </div>
-      )}
+          </>
+        }
+        filter={
+          <FilterBar
+            appliedText={appliedText}
+            onApply={onApplyFilter}
+            onClear={onClearFilter}
+            serverError={serverError}
+            inputRef={filterInputRef}
+            ariaLabel={`Filter ${target.resource}`}
+            placeholder={filterPlaceholder(listTitle)}
+          />
+        }
+        controls={
+          <>
+            <IconButton icon="refresh" label="Refresh" data-testid="resource-refresh" onClick={refresh} />
+            {table !== null && (
+              <ColumnsMenu
+                all={table.columns.map((c) => c.name)}
+                shown={shownNames}
+                onToggle={onToggleColumn}
+                onMove={onMoveColumn}
+                onReset={onResetColumns}
+              />
+            )}
+            <IconButton
+              icon="wide"
+              label="Wide"
+              data-testid="resource-wide"
+              aria-pressed={effectiveWide}
+              onClick={() => setWideToggle((w) => !w)}
+            />
+          </>
+        }
+        selectable={bulkOn}
+        bulk={
+          bulk !== undefined && bulkItems.length > 0 ? (
+            <BulkBar
+              clusterId={bulk.clusterId}
+              items={bulkItems}
+              access={bulk.access}
+              ops={bulk.ops}
+              threshold={bulk.threshold}
+              isProduction={bulk.isProduction}
+              onClear={multi.clear}
+              onDone={(results) => {
+                multi.remove(results.filter((r) => r.status === "done").map((r) => r.key));
+                refresh();
+              }}
+            />
+          ) : undefined
+        }
+        notices={
+          <>
+            {/* CS-12-2: the selected row's actions, first notice line (ui-ux §2.2). */}
+            {rowActionsNode ? <div className="w-full">{rowActionsNode}</div> : null}
 
-      {pollStatus !== null && pollStatus.kind === "stale" && (
-        <div data-testid="list-stale" role="status" className="flex items-center gap-1 text-xs text-warn">
-          <Icon name="warning" className="shrink-0" />
-          Stale — refresh failed. Last updated{" "}
-          {(pollStatus.lastOkMs ?? load.fetchedAtMs) === null
-            ? "never"
-            : new Date((pollStatus.lastOkMs ?? load.fetchedAtMs) as number).toLocaleTimeString()}
-        </div>
-      )}
+            {pollStatus !== null && pollStatus.kind === "stale" && (
+              <div data-testid="list-stale" role="status" className="flex items-center gap-1 text-xs text-warn">
+                <Icon name="warning" className="shrink-0" />
+                Stale — refresh failed. Last updated{" "}
+                {(pollStatus.lastOkMs ?? load.fetchedAtMs) === null
+                  ? "never"
+                  : new Date((pollStatus.lastOkMs ?? load.fetchedAtMs) as number).toLocaleTimeString()}
+              </div>
+            )}
 
-      {bulk !== undefined && bulkItems.length > 0 && (
-        <BulkBar
-          clusterId={bulk.clusterId}
-          items={bulkItems}
-          access={bulk.access}
-          ops={bulk.ops}
-          threshold={bulk.threshold}
-          isProduction={bulk.isProduction}
-          onClear={multi.clear}
-          onDone={(results) => {
-            multi.remove(results.filter((r) => r.status === "done").map((r) => r.key));
-            refresh();
-          }}
-        />
-      )}
-      {multi.note !== null && (
-        <div data-testid="bulk-note" role="status" className="text-xs text-muted">
-          {multi.note}
-        </div>
-      )}
+            {multi.note !== null && (
+              <div data-testid="bulk-note" role="status" className="text-xs text-muted">
+                {multi.note}
+              </div>
+            )}
 
-      <FilterBar
-        appliedText={appliedText}
-        onApply={onApplyFilter}
-        onClear={onClearFilter}
-        serverError={serverError}
-        inputRef={filterInputRef}
-        ariaLabel={`Filter ${target.resource}`}
-      />
+            {filterError !== null && (
+              <div data-testid="resource-filter-error" role="alert" className="flex items-center gap-1 text-xs text-err">
+                <Icon name="warning" className="shrink-0" />
+                {filterError}
+              </div>
+            )}
 
-      {filterError !== null && (
-        <div data-testid="resource-filter-error" role="alert" className="flex items-center gap-1 text-xs text-err">
-          <Icon name="warning" className="shrink-0" />
-          {filterError}
-        </div>
-      )}
+            {missingColumns.length > 0 && (
+              <div data-testid="resource-filter-note" role="status" className="text-xs text-muted">
+                No column named {missingColumns.join(", ")} in this table — that condition matches nothing
+              </div>
+            )}
 
-      {missingColumns.length > 0 && (
-        <div data-testid="resource-filter-note" role="status" className="text-xs text-muted">
-          No column named {missingColumns.join(", ")} in this table — that condition matches nothing
-        </div>
-      )}
+            {pendingSelect !== null && selectSettled && selectMatchIndex < 0 && (
+              <div data-testid="resource-select-missing" role="status" className="text-xs text-muted">
+                {pendingSelect.name} is not in the loaded rows
+              </div>
+            )}
 
-      {pendingSelect !== null && selectSettled && selectMatchIndex < 0 && (
-        <div data-testid="resource-select-missing" role="status" className="text-xs text-muted">
-          {pendingSelect.name} is not in the loaded rows
-        </div>
-      )}
-
-      {/* CS-29a (29-4): list-level metrics-unavailable banner — ONE status
-          line before the grid; rows stay listed. Text only, never HTML. */}
-      {typeof extraColumns?.banner === "string" && (
-        <div data-testid="resource-extra-banner" role="status" className="text-xs text-warn">
-          {extraColumns.banner}
-        </div>
-      )}
-
-      {body}
+            {/* CS-29a (29-4): list-level metrics-unavailable banner — ONE status
+                line before the grid; rows stay listed. Text only, never HTML. */}
+            {typeof extraColumns?.banner === "string" && (
+              <div data-testid="resource-extra-banner" role="status" className="text-xs text-warn">
+                {extraColumns.banner}
+              </div>
+            )}
+          </>
+        }
+        state={{ kind: "ready" }}
+      >
+        {body}
+      </ListFrame>
 
       {load.phase === "ready" && errorView !== null && (
         <div data-testid="resource-page-error" role="alert" className="rounded border border-err/40 bg-err/10 px-3 py-2 text-xs">
