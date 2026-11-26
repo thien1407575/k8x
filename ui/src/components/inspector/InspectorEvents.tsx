@@ -222,7 +222,7 @@ export default function InspectorEvents({
                   <span className="text-muted">{eventAgeText(e)}</span>
                   <span className="text-muted">from {eventSourceText(e)}</span>
                 </div>
-                <div className="mt-0.5 break-all">{eventMessageText(e)}</div>
+                <div className="mt-0.5 min-w-0 break-words">{eventMessageText(e)}</div>
               </li>
             );
           })}

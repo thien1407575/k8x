@@ -144,78 +144,72 @@ const sectionIds = () =>
     .map((e) => e.getAttribute("data-testid") ?? "")
     .filter((t) => /^section-[a-z]+$/.test(t))
     .map((t) => t.slice("section-".length));
-const chipTitles = () =>
-  within(screen.getByRole("navigation", { name: "Sections" }))
-    .getAllByRole("button")
-    .map((b) => (b.textContent ?? "").replace(/\d+$/, "").trim());
+// CS-46 integrity-ack: the jump chips are the frame tabs now; Events / Raw JSON are tabs, not sections.
+const tabs = () => within(screen.getByRole("tablist", { name: "Inspector views" })).getAllByRole("tab");
+const tabTitles = () => tabs().map((t) => (t.textContent ?? "").trim());
 
 describe("ObjectInspector — ui-ux section order (deferred from 34-1c)", () => {
-  const ORDER: Record<Kind, { ids: string[]; chips: string[] }> = {
-    service: { ids: ["ports", "events", "metadata", "json"], chips: ["Ports", "Events", "Metadata", "Raw JSON"] },
-    configmap: { ids: ["data", "events", "metadata", "json"], chips: ["Data", "Events", "Metadata", "Raw JSON"] },
-    secret: { ids: ["data", "events", "metadata", "json"], chips: ["Data", "Events", "Metadata", "Raw JSON"] },
-    deployment: { ids: ["events", "metadata", "json"], chips: ["Events", "Metadata", "Raw JSON"] },
+  const ORDER: Record<Kind, string[]> = {
+    service: ["ports", "metadata"],
+    configmap: ["data", "metadata"],
+    secret: ["data", "metadata"],
+    deployment: ["metadata"],
   };
-  it.each(["service", "configmap", "secret", "deployment"] as const)("%s: sections and jump chips follow the order", async (kind) => {
+  it.each(["service", "configmap", "secret", "deployment"] as const)("%s: Overview sections and tabs follow the order", async (kind) => {
     await ready(kind);
-    await waitFor(() => expect(sectionIds()).toEqual(ORDER[kind].ids));
-    expect(chipTitles()).toEqual(ORDER[kind].chips);
+    await waitFor(() => expect(sectionIds()).toEqual(ORDER[kind]));
+    expect(tabTitles()).toEqual(["Overview", "YAML", "Events", "Related"]);
   });
 });
 
 describe("ObjectInspector — remember collapsed sections", () => {
   it("default: a remembered collapse is applied (kind = resource segment)", async () => {
-    sectionMemory.set("deployments", "events", false);
-    await ready("deployment");
-    expect(expanded("events")).toBe("false");
+    sectionMemory.set("deployments", "metadata", false);
+    setup("deployment");
+    await screen.findByTestId("section-metadata-toggle"); // overview lives inside collapsed Metadata
+    expect(expanded("metadata")).toBe("false");
   });
 
   it("rememberSections=false: the memory is ignored and not written", async () => {
-    sectionMemory.set("deployments", "events", false);
+    sectionMemory.set("deployments", "metadata", false);
     await ready("deployment", { rememberSections: false });
-    expect(expanded("events")).toBe("true");
+    expect(expanded("metadata")).toBe("true");
     fireEvent.click(toggle("metadata"));
-    expect(expanded("metadata")).toBe("false");
-    expect(sectionMemory.get("deployments", "metadata")).toBeUndefined();
-    expect(sectionMemory.get("deployments", "events")).toBe(false);
+    fireEvent.click(toggle("metadata"));
+    expect(expanded("metadata")).toBe("true");
+    expect(sectionMemory.get("deployments", "metadata")).toBe(false);
   });
 
   it("rememberSections=true: a toggle is written under kind + section id only", async () => {
     await ready("configmap", { rememberSections: true });
-    fireEvent.click(toggle("events"));
-    expect(sectionMemory.get("configmaps", "events")).toBe(false);
+    fireEvent.click(toggle("data"));
+    expect(sectionMemory.get("configmaps", "data")).toBe(false);
   });
 });
 
 describe("ObjectInspector — section shortcuts (Alt+1..9)", () => {
   const altDigit = (n: number) =>
     fireEvent.keyDown(screen.getByTestId("object-inspector-header"), { altKey: true, code: `Digit${n}`, key: String(n) });
-  const chips = () => within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("button");
+  const selected = () => tabs().find((t) => t.getAttribute("aria-selected") === "true")?.textContent;
 
   it("off by default: no aria-keyshortcuts and Alt+2 does nothing", async () => {
-    sectionMemory.set("deployments", "metadata", false);
-    setup("deployment");
-    await screen.findByTestId("section-metadata-toggle"); // overview lives inside collapsed Metadata (R-3-2)
-    expect(chips().every((c) => !c.hasAttribute("aria-keyshortcuts"))).toBe(true);
+    await ready("deployment");
+    expect(tabs().every((t) => !t.hasAttribute("aria-keyshortcuts"))).toBe(true);
     altDigit(2);
-    expect(expanded("metadata")).toBe("false");
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(selected()).toBe("Overview");
   });
 
-  it("on: chips carry Alt+n and Alt+2 opens, scrolls to and focuses the 2nd section (Metadata)", async () => {
-    sectionMemory.set("deployments", "metadata", false);
-    setup("deployment", { sectionShortcuts: true });
-    await screen.findByTestId("section-metadata-toggle"); // overview lives inside collapsed Metadata (R-3-2)
-    chips().forEach((c, i) => expect(c.getAttribute("aria-keyshortcuts")).toBe(`Alt+${i + 1}`));
-    altDigit(2);
-    expect(expanded("metadata")).toBe("true");
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    await waitFor(() => expect(document.activeElement).toBe(toggle("metadata")));
-  });
-
-  it("on: Alt+9 beyond the last section does nothing", async () => {
+  it("on: tabs carry Alt+n and Alt+2 selects the 2nd tab (YAML)", async () => {
     await ready("deployment", { sectionShortcuts: true });
-    const states = () => [...document.querySelectorAll("[aria-expanded]")].map((e) => e.getAttribute("aria-expanded"));
+    tabs().forEach((t, i) => expect(t.getAttribute("aria-keyshortcuts")).toBe(`Alt+${i + 1}`));
+    altDigit(2);
+    expect(selected()).toBe("YAML");
+    expect(document.querySelector<HTMLElement>('[data-part="yaml"]')?.hidden).toBe(false);
+  });
+
+  it("on: Alt+9 beyond the last tab does nothing", async () => {
+    await ready("deployment", { sectionShortcuts: true });
+    const states = () => [...document.querySelectorAll("[aria-expanded], [aria-selected]")].map((e) => `${e.getAttribute("aria-expanded")}|${e.getAttribute("aria-selected")}`);
     const before = states();
     altDigit(9);
     expect(states()).toEqual(before);
