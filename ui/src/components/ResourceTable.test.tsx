@@ -143,7 +143,7 @@ describe("ResourceTable — first page", () => {
     });
     expect(discover).not.toHaveBeenCalled();
     expect(headers()).toEqual(["Name", "Ready", "Up-to-date", "Available", "Age"]);
-    expect(screen.getByTestId("resource-title").textContent).toContain("apps/v1/deployments");
+    expect(screen.getByTestId("resource-title").textContent).toContain("Deployments");
     expect(screen.getByTestId("resource-scope").textContent).toBe("namespace: checkout");
     expect(screen.getByTestId("resource-count").textContent).toBe("2 rows");
     expect(screen.getByTestId("resource-freshness").textContent).toBe("updated 0s ago");

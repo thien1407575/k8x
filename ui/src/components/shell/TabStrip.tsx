@@ -60,7 +60,7 @@ import {
   type ZoneId,
 } from "../../lib/shell/activity";
 import { isPreviewActivity } from "../../lib/shell/shellStore";
-import { tabTitleParts } from "../../lib/shell/tabTitle";
+import { tabKindLabel, tabTitleParts } from "../../lib/shell/tabTitle";
 import { isMockMode } from "../../lib/api";
 import Icon from "../icons/Icon";
 import { LockIcon } from "../statusbar/SafeClusterItem";
@@ -397,7 +397,7 @@ export default function TabStrip({
                   className="truncate text-2xs leading-tight"
                   style={{ color: `var(${parts.colorVar})` }}
                 >
-                  {parts.kindShort}
+                  {tabKindLabel(activity)}
                 </span>
                 <TabName name={parts.name} preview={preview} />
               </span>
