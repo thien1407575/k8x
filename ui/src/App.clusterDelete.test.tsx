@@ -192,6 +192,11 @@ async function selectRow(view: HTMLElement, name: string) {
   await within(zone("right")).findByTestId("object-inspector");
 }
 
+/** CS-46 integrity-ack: the inspector's Delete… lives only in the frame's ⋯ menu; open it first. */
+async function openInspectorMenu() {
+  fireEvent.click(await within(zone("right")).findByTestId("object-inspector-menu"));
+}
+
 const NS_TARGET = { group: "", version: "v1", resource: "namespaces", namespace: null, name: "checkout" };
 
 /** Run the typed-delete confirm flow; returns after execute resolved. */
@@ -229,6 +234,7 @@ describe("App — cluster-scoped delete wiring (CS-28-3w implementer)", () => {
     expect(within(view).queryByTestId("resource-action-scale")).toBeNull();
     expect(within(view).queryByTestId("resource-action-restart")).toBeNull();
 
+    await openInspectorMenu();
     const inspectorDel = (await within(zone("right")).findByTestId("resource-action-delete")) as HTMLButtonElement;
     await waitFor(() => expect(inspectorDel.disabled).toBe(false));
     expect(within(zone("right")).queryByTestId("resource-action-scale")).toBeNull();
@@ -253,6 +259,7 @@ describe("App — cluster-scoped delete wiring (CS-28-3w implementer)", () => {
     await connectTo("prod-eu-west");
     const view = await openNamespacesTable();
     await selectRow(view, "checkout");
+    await openInspectorMenu();
     const del = (await within(zone("right")).findByTestId("resource-action-delete")) as HTMLButtonElement;
     await waitFor(() => expect(del.disabled).toBe(false));
     fireEvent.click(del);
@@ -336,6 +343,7 @@ describe("App — cluster-scoped delete wiring (CS-28-3w implementer)", () => {
     expect(within(view).getByTestId("resource-actions-protected").textContent).toBe(
       "Protected: k8x does not delete system namespaces or system RBAC objects.",
     );
+    await openInspectorMenu();
     expect(within(zone("right")).getByTestId("resource-actions-protected").textContent).toBe(
       "Protected: k8x does not delete system namespaces or system RBAC objects.",
     );

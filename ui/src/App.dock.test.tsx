@@ -235,12 +235,15 @@ describe("App - dock defaults and pin persistence (CS-26-6, A4)", () => {
     await waitFor(() => expect(modeOf("left")).toBe("auto"));
   });
 
-  it("right pin toggle writes ONLY workbenchAuxBarPinned", async () => {
+  // CS-46 integrity-ack (design §7, ops ruling): the right dock has no Pin (the inspector frame
+  // owns Close, the dock Pin duplicate is not rendered). No other control writes
+  // workbenchAuxBarPinned, so that write assertion is dropped for the right dock only.
+  it("the right dock has no Pin (design §7): nothing to toggle, nothing written", async () => {
     await withInspector();
-    expect(screen.getByTestId("dock-pin-right").getAttribute("aria-label")).toBe("Unpin Inspector");
-    fireEvent.click(screen.getByTestId("dock-pin-right"));
-    await waitFor(() => expect(fake.sets).toEqual([{ workbenchAuxBarPinned: false }]));
-    await waitFor(() => expect(modeOf("right")).toBe("auto"));
+    expect(screen.queryByTestId("dock-pin-right")).toBeNull();
+    expect(screen.getByTestId("dock-hide-right")).toBeTruthy();
+    expect(modeOf("right")).toBe("docked");
+    expect(fake.sets).toEqual([]);
   });
 
   it("another window's config-changed flips the mode without writing anything", async () => {

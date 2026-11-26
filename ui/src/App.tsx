@@ -87,6 +87,7 @@ import PortForwardList, { type EndedForward } from "./components/portForward/Por
 import { type PodRowActions } from "./components/PodsTable";
 import PodsColumnsMenu from "./components/PodsColumnsMenu";
 import PodsUsageTable from "./components/PodsUsageTable";
+import PodsStatusChips from "./components/PodsStatusChips";
 import ResourceTable, { type ExtraColumnsWithBars } from "./components/ResourceTable";
 import SettingsPanel from "./components/settings/SettingsPanel";
 import Breadcrumb from "./components/shell/Breadcrumb";
@@ -208,7 +209,6 @@ import {
   toRouteQuery,
 } from "./lib/filter/route";
 import { awaitPendingCloses } from "./lib/closeWait";
-import { copyText } from "./lib/clipboard";
 import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
 import { objectInspectorTarget, objectRefOf, parseObjectTarget } from "./lib/inspect/object";
 import { usageListArgsOf, usageScopeKey } from "./lib/metrics/listScope";
@@ -270,6 +270,8 @@ import {
 } from "./lib/portForward/service";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
+import { applyStatusChips, countStatusChips, toggleStatusChip, type StatusChip } from "./lib/filter/statusChips";
+import { comparePodStatus } from "./lib/table/podStatusSort";
 import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort";
 import { labelIndex } from "./lib/table/labels";
 import { HIDEABLE_POD_COLUMNS, type PodColumnState } from "./lib/table/podColumns";
@@ -1130,6 +1132,10 @@ export default function App() {
   /** CS-40: the Ports header sort (App state; rows sorted by the caller like the usage sort). At most one of
    *  {kubectl column sort, usage sort, ports sort} is active — starting one clears the other two. */
   const [podsPortsSort, setPodsPortsSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+  /** CS-55: the Status header sort (exclusive with the other three, like ports). */
+  const [podsStatusSort, setPodsStatusSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+  /** CS-55 (part B): active status chips, keyed by the tab's dedupeKey (App-owned, not in the AST/route). */
+  const [podsStatusChips, setPodsStatusChips] = useState<{ key: string; chips: StatusChip[] } | null>(null);
   /** CS-29a (29-5): the latest pod usage index, captured through the
    *  `loadUsageList` seam of PodsUsageTable (the poller stays the SINGLE
    *  usePodUsageList instance — no second subscription). Tagged with its
@@ -3011,6 +3017,7 @@ export default function App() {
     allowLargeRef.current = false;
     setAppliedAst(EMPTY_FILTER);
     setAppliedText("");
+    setPodsStatusChips(null);
     storeRoute(EMPTY_FILTER);
     if (liveActivity !== null && serverKey(prev) !== serverKey(EMPTY_FILTER)) {
       void startWatch(liveActivity, EMPTY_FILTER, false);
@@ -3044,6 +3051,7 @@ export default function App() {
       // row order, and the usage headers go back to `aria-sort="none"`.
       setPodsUsageSort(null);
       setPodsPortsSort(null);
+      setPodsStatusSort(null);
       const sort = nextHeaderSort(appliedAstRef.current.sort, column);
       const canonical = canonicalFilter({ ...appliedAstRef.current, sort });
       if (canonical.ok) handleApply(canonical.ast, canonical.text);
@@ -3067,6 +3075,7 @@ export default function App() {
       if (activity === null) return;
       const key = dedupeKey(activity);
       setPodsPortsSort(null);
+      setPodsStatusSort(null);
       setPodsUsageSort((cur) => {
         const current = cur !== null && cur.key === key ? cur.sort : null;
         const next = nextUsageSort(current, kind);
@@ -3090,6 +3099,7 @@ export default function App() {
     if (activity === null) return;
     const key = dedupeKey(activity);
     setPodsUsageSort(null);
+    setPodsStatusSort(null);
     setPodsPortsSort((cur) => {
       const current = cur !== null && cur.key === key ? cur.dir : null;
       return current === null ? { key, dir: "asc" } : current === "asc" ? { key, dir: "desc" } : null;
@@ -3099,6 +3109,38 @@ export default function App() {
       if (canonical.ok) handleApply(canonical.ast, canonical.text);
     }
   }, [handleApply]);
+
+  /**
+   * CS-55: the Status header click cycles none → asc → desc → none on the live
+   * tab. Exclusive with the usage sort, the ports sort and the kubectl `--sort-by`
+   * (all cleared here, canonically and locally, like `handlePortsSort`).
+   */
+  const handleStatusSort = useCallback(() => {
+    const activity = liveActivityRef.current;
+    if (activity === null) return;
+    const key = dedupeKey(activity);
+    setPodsUsageSort(null);
+    setPodsPortsSort(null);
+    setPodsStatusSort((cur) => {
+      const current = cur !== null && cur.key === key ? cur.dir : null;
+      return current === null ? { key, dir: "asc" } : current === "asc" ? { key, dir: "desc" } : null;
+    });
+    if (appliedAstRef.current.sort !== undefined) {
+      const canonical = canonicalFilter({ ...appliedAstRef.current, sort: undefined });
+      if (canonical.ok) handleApply(canonical.ast, canonical.text);
+    }
+  }, [handleApply]);
+
+  /** CS-55 (part B): toggle one status chip on the live tab (local only: no resubscribe, no route). */
+  const handleToggleStatusChip = useCallback((chip: StatusChip) => {
+    const activity = liveActivityRef.current;
+    if (activity === null) return;
+    const key = dedupeKey(activity);
+    setPodsStatusChips((cur) => ({
+      key,
+      chips: toggleStatusChip(cur !== null && cur.key === key ? cur.chips : [], chip),
+    }));
+  }, []);
 
   /**
    * CS-06b-2c-2 (D-6): the titlebar namespace picker's Apply. Exactly 1 name
@@ -4619,6 +4661,7 @@ export default function App() {
       if (outcome.id === null) return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
       dispatchShell({ type: "open", request });
       setPodsPortsSort(null);
+      setPodsStatusSort(null);
       setPodsUsageSort({ key: dedupeKey({ ...request, zone: "main" as const }), sort: TOP_BY_CPU });
       return { ok: true, value: { namespace } };
     },
@@ -4788,7 +4831,14 @@ export default function App() {
     podUsageCapture !== null && podsUsageArgs !== null && podUsageCapture.scope === usageScopeKey(podsUsageArgs)
       ? podUsageCapture.index
       : EMPTY_USAGE_INDEX;
-  const filteredRows = applyLocalFilter(rowsWithLiveAge, appliedAst.terms);
+  const activeStatusChips: readonly StatusChip[] =
+    podsStatusChips !== null && liveActivity !== null && podsStatusChips.key === dedupeKey(liveActivity)
+      ? podsStatusChips.chips
+      : [];
+  const typedRows = applyLocalFilter(rowsWithLiveAge, appliedAst.terms);
+  // CS-55 (part B): status chips AND with the typed filter; counts are over the typed rows.
+  const statusChipCounts = countStatusChips(typedRows);
+  const filteredRows = applyStatusChips(typedRows, activeStatusChips);
   // CS-29a (29-5): with a usage sort the CALLER sorts the rows numerically
   // on the raw millicores / bytes (never the cell text); `null` last in
   // BOTH directions; Array#sort is stable ⇒ ties keep the filtered order.
@@ -4798,8 +4848,15 @@ export default function App() {
     podsPortsSort !== null && liveActivity !== null && podsPortsSort.key === dedupeKey(liveActivity)
       ? podsPortsSort.dir
       : null;
+  // CS-55: the Status sort (tone rank, text, namespace, name) is exclusive with the other sorts.
+  const activeStatusSort =
+    podsStatusSort !== null && liveActivity !== null && podsStatusSort.key === dedupeKey(liveActivity)
+      ? podsStatusSort.dir
+      : null;
   const visibleRows =
-    activePortsSort !== null
+    activeStatusSort !== null
+      ? [...filteredRows].sort((a, b) => comparePodStatus(a, b, activeStatusSort))
+      : activePortsSort !== null
       ? [...filteredRows].sort((a, b) => comparePorts(a.ports, b.ports, activePortsSort))
       : activeUsageSort === null
         ? sortRows(filteredRows, appliedAst.sort)
@@ -5023,6 +5080,9 @@ export default function App() {
                   : null,
               })}
             />
+            {liveActivity !== null && (
+              <PodsStatusChips active={activeStatusChips} counts={statusChipCounts} onToggle={handleToggleStatusChip} />
+            )}
           </div>
           {liveActivity !== null && (
             <PodsColumnsMenu
@@ -5107,10 +5167,15 @@ export default function App() {
                 // CS-29a (29-5): while a usage sort is active the rows are
                 // usage-sorted — no column header may claim the order
                 // (aria-sort "none"); the kubectl sort resumes when it ends.
-                sort={activeUsageSort !== null || activePortsSort !== null ? null : (appliedAst.sort ?? null)}
+                sort={
+                  activeUsageSort !== null || activePortsSort !== null || activeStatusSort !== null
+                    ? null
+                    : (appliedAst.sort ?? null)
+                }
                 onSort={handleHeaderSort}
                 usageSortable={{ sort: activeUsageSort, onSort: handleUsageSort }}
                 portsColumn={{ sortable: { sort: activePortsSort, onSort: handlePortsSort } }}
+                statusSort={{ sort: activeStatusSort, onSort: handleStatusSort }}
                 loadUsageList={loadPodUsageList}
                 columns={liveActivity?.columns ?? {}}
                 onColumnsChange={handleColumnsChange}
@@ -5260,57 +5325,48 @@ export default function App() {
         // scope="cluster" (Delete… only, protected/RBAC-aware); namespaced
         // objects keep the CS-12 behaviour. YAML goes THROUGH the registry (R2).
         const objClusterScope = objNs === null || objNs === "";
-        const objActions = (
-          <>
-            <IconButton
-              icon="yaml"
-              label="Open YAML"
-              title="Open YAML (y)"
-              data-testid="object-inspector-yaml"
-              onClick={() =>
-                registry.dispatch(
-                  {
-                    id: "resource.editYaml",
-                    args: { gvr, name: objName, ...(objNs !== null ? { namespace: objNs } : {}) },
-                    source: "menu",
-                  },
-                  whenContextOf(document.activeElement),
-                )
-              }
+        // CS-46: Copy name / Edit YAML come from the inspector model (same registry
+        // command); Scale/Restart are icons in the row, Delete only in the ⋯ menu —
+        // both halves are the SAME ResourceActions gating and the SAME dispatch.
+        const onObjAction = (kind: MutationKind): void => {
+          if (objClusterScope) {
+            // CS-28: the cluster surface uses the SAME resource.delete
+            // handler (openMutation). The registry schema keeps
+            // `namespace` required (frozen TARGET_ARGS; Q4: the
+            // command path stays closed for cluster-scoped objects),
+            // so the button calls the handler directly — same guards,
+            // same ONE dialog; the backend proves the scope.
+            openMutation(kind, { gvr, name: objName });
+            return;
+          }
+          registry.dispatch(
+            { id: `resource.${kind}`, args: { gvr, namespace: objNs, name: objName }, source: "menu" },
+            whenContextOf(document.activeElement),
+          );
+        };
+        const objResourceActions = (part: "row" | "menu") =>
+          pinned !== null ? (
+            <ResourceActions
+              presentation="frame"
+              framePart={part}
+              safeCluster={windowSafe}
+              onOpenClusters={openClusters}
+              clusterId={pinned.id}
+              target={objRef}
+              scope={objClusterScope ? "cluster" : "namespaced"}
+              onAction={onObjAction}
             />
-            <IconButton
-              icon="copy"
-              label="Copy name"
-              data-testid="object-inspector-copy"
-              onClick={() => void copyText(objName).catch(() => undefined)}
-            />
-            {pinned !== null ? (
-              <ResourceActions
-                safeCluster={windowSafe}
-                onOpenClusters={openClusters}
-                clusterId={pinned.id}
-                target={objRef}
-                scope={objClusterScope ? "cluster" : "namespaced"}
-                onAction={(kind) => {
-                  if (objClusterScope) {
-                    // CS-28: the cluster surface uses the SAME resource.delete
-                    // handler (openMutation). The registry schema keeps
-                    // `namespace` required (frozen TARGET_ARGS; Q4: the
-                    // command path stays closed for cluster-scoped objects),
-                    // so the button calls the handler directly — same guards,
-                    // same ONE dialog; the backend proves the scope.
-                    openMutation(kind, { gvr, name: objName });
-                    return;
-                  }
-                  registry.dispatch(
-                    { id: `resource.${kind}`, args: { gvr, namespace: objNs, name: objName }, source: "menu" },
-                    whenContextOf(document.activeElement),
-                  );
-                }}
-              />
-            ) : null}
-          </>
-        );
+          ) : undefined;
+        const onObjEditYaml = (): void => {
+          registry.dispatch(
+            {
+              id: "resource.editYaml",
+              args: { gvr, name: objName, ...(objNs !== null ? { namespace: objNs } : {}) },
+              source: "menu",
+            },
+            whenContextOf(document.activeElement),
+          );
+        };
         return (
           <ObjectInspector
             key={activity.id}
@@ -5326,7 +5382,9 @@ export default function App() {
             sectionShortcuts={settings.values.inspectorSectionShortcuts}
             keepDeletedSnapshot={settings.values.inspectorKeepDeletedSnapshot}
             serviceEndpoints={settings.values.inspectorServiceEndpoints}
-            actions={objActions}
+            actions={objResourceActions("row")}
+            menuActions={objResourceActions("menu")}
+            onEditYaml={onObjEditYaml}
             topology={
               pinned !== null && !objClusterScope && objNs !== null && topoKindOfGvr(gvr) !== null
                 ? {
@@ -5388,33 +5446,39 @@ export default function App() {
           : undefined;
       // CS-39 (amendment): the port TEXT quick-forwards to a free local port
       // (localPort 0), no dialog; a typed rejection propagates to the chip.
+      // Named const (not an annotated async arrow inside `?:`): Babel (vite dev,
+      // plugin-react) rejects the latter ("Did not expect a type annotation").
+      const quickForwardPort = async (podName: string, port: number): Promise<void> => {
+        const cluster = pinnedRef.current;
+        if (cluster === null) {
+          throw { kind: "notFound", message: "Cluster is not connected" } satisfies IpcError;
+        }
+        await startForward(
+          {
+            pod: { namespace: activity.namespace, name: podName },
+            clusterId: cluster.id,
+            containers: null,
+            trigger: null,
+            focusBack: null,
+          },
+          port,
+          0,
+        );
+      };
       const onPortQuickForward =
         pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
-          ? async (_container: string, port: number): Promise<void> => {
-              const cluster = pinnedRef.current;
-              if (cluster === null) {
-                throw { kind: "notFound", message: "Cluster is not connected" } satisfies IpcError;
-              }
-              await startForward(
-                {
-                  pod: { namespace: activity.namespace, name: shellPod },
-                  clusterId: cluster.id,
-                  containers: null,
-                  trigger: null,
-                  focusBack: null,
-                },
-                port,
-                0,
-              );
-            }
+          ? (_container: string, port: number) => quickForwardPort(shellPod, port)
           : undefined;
       // CS-12-2 (design §4.5 / ui-ux §2.1): RBAC-aware Delete… for this pod of
       // the window's cluster. Same guard as Shell (connected + real pod +
       // namespaced); the button dispatches resource.delete (source "menu") —
       // the handler re-checks the cluster and opens the one confirm dialog.
-      const inspectorActions =
+      // CS-46: Pod Delete lives only in the ⋯ menu (frame presentation, menu part).
+      const inspectorMenuActions =
         pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES ? (
           <ResourceActions
+            presentation="frame"
+            framePart="menu"
             safeCluster={windowSafe}
             onOpenClusters={openClusters}
             clusterId={pinned.id}
@@ -5431,6 +5495,18 @@ export default function App() {
             }}
           />
         ) : undefined;
+      const onPodEditYaml =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? () =>
+              registry.dispatch(
+                {
+                  id: "resource.editYaml",
+                  args: { gvr: "v1/pods", name: shellPod, namespace: activity.namespace },
+                  source: "menu",
+                },
+                whenContextOf(document.activeElement),
+              )
+          : undefined;
       return (
         <InspectorView
           key={activity.id}
@@ -5450,8 +5526,8 @@ export default function App() {
           portForwards={forwardInfos}
           onOpenPortForwards={() => setForwardsOpen(true)}
           safeCluster={windowSafe}
-          actions={inspectorActions}
-          layout={settings.values.inspectorPodLayout}
+          menuActions={inspectorMenuActions}
+          onEditYaml={onPodEditYaml}
           rememberSections={settings.values.inspectorRememberCollapsed}
           sectionShortcuts={settings.values.inspectorSectionShortcuts}
           keepDeletedSnapshot={settings.values.inspectorKeepDeletedSnapshot}
@@ -5951,6 +6027,7 @@ export default function App() {
                 onDuplicate={onDuplicateTab}
                 safeCluster={windowSafe}
                 onToggleSafe={safeState !== null ? toggleWindowSafe : undefined}
+                frameOwnsClose={zone === "right"}
               />
             </div>
             {zone === "bottom" && (
@@ -5969,6 +6046,7 @@ export default function App() {
                   pinned={mode !== "auto"}
                   onTogglePin={() => onDockTogglePin(dockId)}
                   onHide={() => onDockHide(dockId)}
+                  hidePin={dockId === "right"}
                 />
               </div>
             )}
