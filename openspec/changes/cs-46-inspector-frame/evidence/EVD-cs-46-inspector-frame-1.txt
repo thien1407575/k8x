@@ -1,0 +1,21 @@
+EVD-cs-46-inspector-frame-1 — slice 46-1 (model + frame), 2026-11-26
+Command: just ui-check   (tsc + eslint + vitest; last run after the final edit)
+
+ Test Files  2 failed | 402 passed (404)
+      Tests  3 failed | 3960 passed (3963)
+
+Remaining failures (all belong to later slices, red by design):
+ FAIL src/components/inspector/inspector.noBreakAll.test.ts        (slice 46-3: break-all sweep)
+ FAIL src/components/inspector/ObjectInspector.retarget.test.tsx   (slice 46-2) x2:
+      "Deployment -> Deployment while Topology is selected: the new object opens on Overview"
+      "Deployment -> Event: only Overview + YAML remain, ..."
+
+Slice 46-1 DoD files, all green in that run:
+ - src/lib/inspect/inspectorModel.test.ts
+ - src/components/inspector/frame/InspectorFrame.unified.test.tsx
+ - src/components/inspector/frame/InspectorFrame.tabs.test.tsx (new, implementer-owned)
+ - src/components/inspector/frame/InspectorFrame.test.tsx (unchanged, green)
+ - src/index.typescale.test.ts (fixed: eyebrow uses text-2xs, not text-[10px])
+
+Guard: BASE_REF=a8c80c2 just guard -> zone-guard zoneA=0 zoneB=0, test-integrity OK (re-run after commit, see summary).
+Manual GUI check: deferred (DECISIONS #32).

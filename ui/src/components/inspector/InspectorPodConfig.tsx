@@ -158,7 +158,7 @@ function OpenButton({
 function KeyListText({ keys, kind, optional }: { keys: PodConfigRefs["envFrom"][number]["keys"]; kind: ConfigKind; optional: boolean }) {
   if (keys.type === "keys") {
     return (
-      <span className="mono min-w-0 break-all text-muted">
+      <span className="mono min-w-0 [overflow-wrap:anywhere] text-muted">
         keys: {keys.keys.join(", ")}
         {keys.truncated && (
           <span data-testid="pod-keys-truncated-badge" className="ml-1 text-warn">
@@ -312,12 +312,12 @@ export default function InspectorPodConfig({
                         className="flex flex-wrap items-center gap-2 py-1"
                       >
                         <span className="mono font-medium text-fg">{displayText(r.name)}</span>
-                        <span className="min-w-0 break-all text-muted">
+                        <span className="min-w-0 [overflow-wrap:anywhere] text-muted">
                           {kindLabel(r.kind)} {displayText(r.object)} / {displayText(r.key)}
                         </span>
                         {r.value.type === "value" && (
                           <>
-                            <span data-testid="pod-env-value" className="mono min-w-0 whitespace-pre-wrap break-all text-fg">
+                            <span data-testid="pod-env-value" className="mono min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-fg">
                               {r.value.value}
                             </span>
                             {r.value.truncated && (
