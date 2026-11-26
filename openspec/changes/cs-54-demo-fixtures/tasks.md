@@ -54,6 +54,7 @@ Checks: `just ui-check` (`demoFixtures.write.test.ts` red → green; all existin
 DoD: the guard tests stay green (no flag ⇒ needs-desktop; Tauri + flag ⇒ real IPC).
 
 ## 54-3 — "Demo data" strip (optional)
+- [x] 3.1 DemoStrip component + one render line in App.tsx + tests (EVD-cs-54-demo-fixtures-3).
 Allowed files: `ui/src/App.tsx` (one render line near the title bar), `ui/src/components/DemoStrip.tsx` (NEW), `ui/src/components/DemoStrip.test.tsx` (NEW). Renders only when `isDemoMode()`; text "Demo data — changes are simulated"; neutral chrome tokens, no new colour; `role="status"`.
 
 ## Acceptance tests (planner-owned, committed `[red]`, READ-ONLY)
