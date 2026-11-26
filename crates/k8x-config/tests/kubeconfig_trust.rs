@@ -8,6 +8,9 @@
 //! Planner-owned — READ-ONLY for the implementer. **Red state: does not
 //! compile until the module exists** (Zone A: no stub possible).
 //!
+//! G1 fix round 2 (C4): `untrust_kubeconfig_file` returns `Result<bool, _>`
+//! (whether an entry was removed); new test `cs36trust_untrust_*`.
+//!
 //! Hermetic: unique child of `std::env::temp_dir()`; the real per-user
 //! directory and `~/.kube` are never touched. Paths and hashes are fake.
 
@@ -304,4 +307,53 @@ fn cs36trust_an_untrusted_directory_means_nothing_is_trusted_and_nothing_is_writ
     assert!(store.trust_kubeconfig_file(entry("b.yaml", 'b')).is_err());
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).expect("test-only: chmod");
     assert_eq!(store.kubeconfig_trust().len(), 1, "nothing was written meanwhile");
+}
+
+// ---------------------------------------------------------------------------
+// G1 fix round 2, C4 (N4): untrust acts on the exact canonical key the trust
+// was stored under and says whether an entry was removed.
+// ---------------------------------------------------------------------------
+
+/// The key form `trust_candidate` produces: on Windows `fs::canonicalize`
+/// always returns the verbatim drive form `\?\C:\…`.
+fn canonical_key(name: &str) -> String {
+    if cfg!(windows) {
+        format!(r"\?\C:\Users\u\kube\{name}")
+    } else {
+        format!("/home/u/kube/{name}")
+    }
+}
+
+#[test]
+fn cs36trust_untrust_removes_the_exact_canonical_key_and_reports_it() {
+    let t = TempDir::new("untrust-key");
+    let store = SettingsStore::new(t.store_dir());
+    let key = canonical_key("prod.yaml");
+    store
+        .trust_kubeconfig_file(TrustedEntry {
+            path: key.clone(),
+            sha256: hex('a'),
+        })
+        .expect("the canonical (verbatim on Windows) form is a valid trust key");
+    store
+        .trust_kubeconfig_file(entry("other.yaml", 'b'))
+        .expect("trusted");
+
+    if cfg!(windows) {
+        // the display form the UI shows is NOT the key: nothing is removed, and the
+        // caller is told so instead of silently believing trust was revoked
+        let r = store.untrust_kubeconfig_file(&abs("prod.yaml"));
+        assert_eq!(r.ok(), Some(false), "a display path is not the stored key");
+        assert_eq!(store.kubeconfig_trust().len(), 2, "nothing was removed");
+    }
+
+    let removed: bool = store
+        .untrust_kubeconfig_file(&key)
+        .expect("untrust by the canonical key");
+    assert!(removed, "the entry stored under that exact key was removed");
+    assert_eq!(store.kubeconfig_trust(), vec![entry("other.yaml", 'b')]);
+
+    let again = store.untrust_kubeconfig_file(&key).expect("no-op");
+    assert!(!again, "a second revoke reports that nothing was removed");
+    assert_eq!(store.kubeconfig_trust().len(), 1);
 }

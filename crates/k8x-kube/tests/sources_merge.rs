@@ -12,6 +12,13 @@
 //! (H2) and `cs36_current_context_is_the_first_non_empty_one` (M6); the FIFO
 //! test now fails instead of returning when `mkfifo` is missing (L5).
 //!
+//! G1 fix round 2 (security-design-review-r2.md C1, C2, C4, N5): exec env
+//! allow-list (`ProgramEnvNotAllowed`, `exec_env_allowed`), absolute program
+//! paths held to the source path rules, `FileReport.programs` indicators
+//! (`ProgramInfo`, `is_shell_or_interpreter`), `FileReport.trust_key` +
+//! `trust_keys_for`, and per-file trust over unreferenced users. The
+//! `exec_user` fixture env name changed `PLUGIN_ENV` -> `AWS_PROFILE`.
+//!
 //! Hermetic: every file lives in a unique child of `std::env::temp_dir()`; the
 //! process environment and `~/.kube` are never read (the loader takes explicit
 //! paths). All YAML is fake data (`example.com`, `10.0.x.x`).
@@ -26,9 +33,10 @@ use k8x_core::K8xError;
 use k8x_kube::kubeconfig::sources::{
     ConnectBlock, ContextFlag, ContextMeta, DIR_MAX_ENTRIES, ExtraSource, FOLDER_MAX_FILES, FileReport,
     GLOBAL_MAX_BYTES, GLOBAL_MAX_FILES, LOAD_TIMEOUT, LoadLimits, MAX_EXTRA_SOURCES, MergedKubeconfig,
-    ReloadGate, SOURCE_FILE_MAX_BYTES, SourceKind, SourceOrigin, SourceStatus, TERMINAL_KUBECONFIG_MAX_BYTES,
-    TrustedFile, UnavailableReason, add_error_for, base_paths, load_merged, load_merged_with,
-    terminal_kubeconfig_list, terminal_kubeconfig_value, trust_candidate,
+    ProgramInfo, ReloadGate, SOURCE_FILE_MAX_BYTES, SourceKind, SourceOrigin, SourceStatus,
+    TERMINAL_KUBECONFIG_MAX_BYTES, TrustedFile, UnavailableReason, add_error_for, base_paths,
+    exec_env_allowed, is_shell_or_interpreter, load_merged, load_merged_with, terminal_kubeconfig_list,
+    terminal_kubeconfig_value, trust_candidate,
 };
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -92,9 +100,12 @@ fn custom(
 }
 
 /// A user whose credentials come from an exec plugin; args and env carry markers.
+/// G1 fix round 2: the env NAME is `AWS_PROFILE` (was `PLUGIN_ENV`), an allow-listed
+/// name (C1), so the round-1 tests keep testing trust and paths, not the env rule;
+/// the VALUE is still the `ENVMARKER` leak marker.
 fn exec_user(command: &str) -> String {
     format!(
-        "      exec:\n        apiVersion: client.authentication.k8s.io/v1beta1\n        command: '{command}'\n        args: ['--secret-arg-ARGMARKER']\n        env:\n          - name: PLUGIN_ENV\n            value: ENVMARKER\n"
+        "      exec:\n        apiVersion: client.authentication.k8s.io/v1beta1\n        command: '{command}'\n        args: ['--secret-arg-ARGMARKER']\n        env:\n          - name: AWS_PROFILE\n            value: ENVMARKER\n"
     )
 }
 
@@ -2046,4 +2057,610 @@ fn cs36_a_kind_mismatch_marks_only_that_file_invalid() {
     assert_eq!(names(&m), ["a-ctx", "c-ctx"]);
     let rep = m.sources.iter().find(|r| r.path == shown(&odd)).expect("report");
     assert_eq!(rep.status, SourceStatus::Invalid);
+}
+
+// ---------------------------------------------------------------------------
+// G1 fix round 2 (security-design-review-r2.md): C1 exec env allow-list and
+// absolute program paths, C2 program indicators, C4 trust key, N5 per-file trust
+
+/// An exec user with caller-chosen args and env (every value single-quoted).
+fn exec_user_with(command: &str, args: &[&str], env: &[(&str, &str)]) -> String {
+    let args = args
+        .iter()
+        .map(|a| format!("'{a}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut out = format!(
+        "      exec:\n        apiVersion: client.authentication.k8s.io/v1beta1\n        command: '{command}'\n        args: [{args}]\n"
+    );
+    if !env.is_empty() {
+        out.push_str("        env:\n");
+        for (n, v) in env {
+            out.push_str(&format!("          - name: '{n}'\n            value: '{v}'\n"));
+        }
+    }
+    out
+}
+
+/// Everything the merge reports, as Debug + JSON (the leak surface).
+fn sources_text(m: &MergedKubeconfig) -> String {
+    format!(
+        "{m:?}{}",
+        serde_json::to_string(&(&m.contexts, &m.context_meta, &m.shadowed, &m.sources))
+            .expect("serializable")
+    )
+}
+
+#[test]
+fn cs36_exec_env_that_steers_the_program_is_unavailable_even_when_trusted() {
+    let s = Scratch::new("env-steer");
+    // names outside the allow-list (any letter case) and inner denials
+    let refused = [
+        "PATH",
+        "path",
+        "Path",
+        "LD_PRELOAD",
+        "Ld_Preload",
+        "DYLD_INSERT_LIBRARIES",
+        "NODE_OPTIONS",
+        "PYTHONPATH",
+        "BASH_ENV",
+        "HOME",
+        "KUBECONFIG",
+        "kubeconfig",
+        "CLOUDSDK_PYTHON",
+    ];
+    for (i, name) in refused.iter().enumerate() {
+        let ctx = format!("env-{i}");
+        let f = s.write(
+            &format!("env-{i}.yaml"),
+            &custom(
+                &ctx,
+                &format!("ce{i}"),
+                "https://e.example.com:6443",
+                &format!("ue{i}"),
+                "",
+                &exec_user_with("aws", &[], &[(name, "ENVVAL-MARKER")]),
+            ),
+        );
+        let m0 = load_merged(&[], &[file_src(&f)]);
+        assert_eq!(
+            meta(&m0, &ctx).unavailable,
+            Some(UnavailableReason::ProgramEnvNotAllowed),
+            "{name:?} steers which program or library runs"
+        );
+        assert!(!frep(&m0, &f).in_terminal);
+        // trust never overrides the refusal, and the file stays out of the terminal
+        let m = load_trusted(&[], &[file_src(&f)], &[trust_of(&m0, &f)]);
+        assert!(
+            matches!(
+                m.connectable(Some(&ctx)),
+                Err(ConnectBlock::Unavailable(UnavailableReason::ProgramEnvNotAllowed))
+            ),
+            "{name:?} stays refused when trusted"
+        );
+        assert!(!frep(&m, &f).in_terminal, "{name:?}: never in the terminal");
+        assert!(!m.terminal_extra_files().contains(&f));
+        assert!(
+            !sources_text(&m).contains("ENVVAL-MARKER"),
+            "an env value is inspected, never reported"
+        );
+    }
+}
+
+#[test]
+fn cs36_exec_env_on_the_allow_list_is_still_trust_gated() {
+    let s = Scratch::new("env-allowed");
+    let f = s.write(
+        "eks.yaml",
+        &custom(
+            "eks",
+            "ce",
+            "https://e.example.com:6443",
+            "ue",
+            "",
+            &exec_user_with(
+                "aws",
+                &["eks", "get-token", "--cluster-name", "prod"],
+                &[
+                    ("AWS_PROFILE", "prod"),
+                    ("aws_region", "eu-west-1"),
+                    ("AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/eks-admin"),
+                ],
+            ),
+        ),
+    );
+    let m0 = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m0, "eks").unavailable,
+        None,
+        "allow-listed names (any case)"
+    );
+    assert!(
+        meta(&m0, "eks").needs_trust,
+        "an allowed env does not skip the trust gate"
+    );
+    assert!(matches!(
+        m0.connectable(Some("eks")),
+        Err(ConnectBlock::NeedsTrust)
+    ));
+    let m = load_trusted(&[], &[file_src(&f)], &[trust_of(&m0, &f)]);
+    assert!(m.connectable(Some("eks")).is_ok());
+    assert!(frep(&m, &f).in_terminal);
+}
+
+#[test]
+fn cs36_exec_env_proxy_names_need_the_proxy_flag() {
+    let s = Scratch::new("env-proxy");
+    let env = [("HTTPS_PROXY", "http://10.0.0.9:3128"), ("no_proxy", "10.0.0.0")];
+    let with_flag = s.write(
+        "with.yaml",
+        &custom(
+            "with-proxy",
+            "cw",
+            "https://w.example.com:6443",
+            "uw",
+            "      proxy-url: http://10.0.0.9:3128\n",
+            &exec_user_with("aws", &[], &env),
+        ),
+    );
+    let without = s.write(
+        "without.yaml",
+        &custom(
+            "no-proxy-flag",
+            "cn",
+            "https://n.example.com:6443",
+            "un",
+            "",
+            &exec_user_with("aws", &[], &env),
+        ),
+    );
+    let m = load_merged(&[], &[file_src(&with_flag), file_src(&without)]);
+    assert_eq!(
+        meta(&m, "with-proxy").unavailable,
+        None,
+        "the proxy is shown as a flag and trusted with the file"
+    );
+    assert!(meta(&m, "with-proxy").needs_trust);
+    assert_eq!(
+        meta(&m, "no-proxy-flag").unavailable,
+        Some(UnavailableReason::ProgramEnvNotAllowed),
+        "a proxy hidden in the plugin env only is refused"
+    );
+}
+
+#[test]
+fn cs36_exec_env_allowed_is_an_allow_list() {
+    // (name, value, proxy_flag, allowed)
+    let cases: &[(&str, &str, bool, bool)] = &[
+        ("AWS_PROFILE", "prod", false, true),
+        ("aws_profile", "prod", false, true),
+        (
+            "AWS_ROLE_ARN",
+            "arn:aws:iam::123456789012:role/eks-admin",
+            false,
+            true,
+        ),
+        ("GOOGLE_CLOUD_PROJECT", "my-project", false, true),
+        ("CLOUDSDK_CORE_PROJECT", "my-project", false, true),
+        (
+            "AZURE_TENANT_ID",
+            "00000000-0000-0000-0000-000000000000",
+            false,
+            true,
+        ),
+        ("KUBELOGIN_LOG_LEVEL", "1", false, true),
+        ("HTTPS_PROXY", "http://10.0.0.9:3128", true, true),
+        ("https_proxy", "http://10.0.0.9:3128", true, true),
+        ("NO_PROXY", "10.0.0.0/8", true, true),
+        // proxy names without the visible proxy flag
+        ("HTTPS_PROXY", "http://10.0.0.9:3128", false, false),
+        ("ALL_PROXY", "socks5://10.0.0.9:1080", false, false),
+        // loader / interpreter steering (review minimum set), any case
+        ("PATH", "x", false, false),
+        ("path", "x", false, false),
+        ("PATHEXT", "x", false, false),
+        ("COMSPEC", "x", false, false),
+        ("SYSTEMROOT", "x", false, false),
+        ("LD_PRELOAD", "x", false, false),
+        ("Ld_Preload", "x", false, false),
+        ("LD_LIBRARY_PATH", "x", false, false),
+        ("DYLD_INSERT_LIBRARIES", "x", false, false),
+        ("NODE_OPTIONS", "x", false, false),
+        ("PYTHONPATH", "x", false, false),
+        ("PYTHONSTARTUP", "x", false, false),
+        ("PERL5OPT", "x", false, false),
+        ("RUBYOPT", "x", false, false),
+        ("BASH_ENV", "x", false, false),
+        ("ENV", "x", false, false),
+        ("IFS", "x", false, false),
+        ("HOME", "x", false, false),
+        ("USERPROFILE", "x", false, false),
+        ("PATH", "x", true, false),
+        // inner denials inside the allowed prefixes
+        ("KUBECONFIG", "x", false, false),
+        ("KubeConfig", "x", false, false),
+        ("KUBE_EDITOR", "x", false, false),
+        ("KUBECTL_EXTERNAL_DIFF", "x", false, false),
+        ("CLOUDSDK_PYTHON", "x", false, false),
+        ("CLOUDSDK_PYTHON_ARGS", "x", false, false),
+        ("GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES", "1", false, false),
+        // malformed names
+        ("", "x", false, false),
+        ("AWS_X=Y", "x", false, false),
+        ("AWS_\u{1}X", "x", false, false),
+        // path-valued settings of allowed names point the tool at another file
+        ("AWS_CONFIG_FILE", "/tmp/evil/config", false, false),
+        ("AWS_SHARED_CREDENTIALS_FILE", "~/creds", false, false),
+        (
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            r"C:\Users\Public\creds.json",
+            false,
+            false,
+        ),
+        ("CLOUDSDK_CONFIG", r"..\gcloud", false, false),
+        ("AZURE_CONFIG_DIR", "./azure", false, false),
+        ("AWS_CONFIG_FILE", "D:cfg", false, false),
+    ];
+    for (name, value, proxy, allowed) in cases {
+        assert_eq!(
+            exec_env_allowed(name, value, *proxy),
+            *allowed,
+            "{name:?}={value:?} proxy_flag={proxy}"
+        );
+    }
+}
+
+#[test]
+fn cs36_absolute_program_path_is_held_to_the_source_path_rules() {
+    let s = Scratch::new("abs-program");
+    let cases: Vec<&str> = if cfg!(windows) {
+        vec![
+            r"C:\Tools\x\..\bin\aws.exe",
+            r"C:\Users\u\.SSH\aws.exe",
+            r"\\server\share\aws.exe",
+            r"\\.\C:\Tools\aws.exe",
+            r"\\?\UNC\server\share\aws.exe",
+            r"\\?\GLOBALROOT\Device\aws.exe",
+            r"C:\Tools\aws.exe:stream",
+        ]
+    } else {
+        vec!["/opt/x/../bin/aws", "/home/u/.ssh/aws", "/opt/.Aws/bin/aws"]
+    };
+    let users: [fn(&str) -> String; 2] = [exec_user, gcp_user];
+    for (i, user_of) in users.iter().enumerate() {
+        for (j, command) in cases.iter().enumerate() {
+            let ctx = format!("abs-{i}-{j}");
+            let f = s.write(
+                &format!("abs-{i}-{j}.yaml"),
+                &custom(
+                    &ctx,
+                    &format!("ca{i}{j}"),
+                    "https://a.example.com:6443",
+                    &format!("ua{i}{j}"),
+                    "",
+                    &user_of(command),
+                ),
+            );
+            let m0 = load_merged(&[], &[file_src(&f)]);
+            assert_eq!(
+                meta(&m0, &ctx).unavailable,
+                Some(UnavailableReason::ProgramPathNotAllowed),
+                "{command:?} must be refused"
+            );
+            let m = load_trusted(&[], &[file_src(&f)], &[trust_of(&m0, &f)]);
+            assert!(
+                matches!(
+                    m.connectable(Some(&ctx)),
+                    Err(ConnectBlock::Unavailable(
+                        UnavailableReason::ProgramPathNotAllowed
+                    ))
+                ),
+                "{command:?} stays refused when trusted"
+            );
+        }
+    }
+}
+
+#[test]
+fn cs36_program_path_refusal_wins_over_the_env_refusal() {
+    let s = Scratch::new("precedence");
+    let f = s.write(
+        "both.yaml",
+        &custom(
+            "both",
+            "cb",
+            "https://b.example.com:6443",
+            "ub",
+            "",
+            &exec_user_with("./helper", &[], &[("PATH", "x")]),
+        ),
+    );
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "both").unavailable,
+        Some(UnavailableReason::ProgramPathNotAllowed)
+    );
+}
+
+#[test]
+fn cs36_program_indicators_are_reported_without_values() {
+    let s = Scratch::new("indicators");
+    let shell = s.write(
+        "shell.yaml",
+        &custom(
+            "shell-ctx",
+            "cs",
+            "https://s.example.com:6443",
+            "us",
+            "",
+            &exec_user_with(
+                "powershell",
+                &["-NoProfile", "-Command", "ARGMARKER-SHELL"],
+                &[("AWS_REGION", "ENVMARKER-B"), ("AWS_PROFILE", "ENVMARKER-A")],
+            ),
+        ),
+    );
+    let abs_exec = s.write(
+        "abs.yaml",
+        &custom(
+            "abs-ctx",
+            "ca",
+            "https://a.example.com:6443",
+            "ua",
+            "",
+            &exec_user(&outside_program("my-plugin")),
+        ),
+    );
+    let gcp = s.write(
+        "gcp.yaml",
+        &custom(
+            "gcp-ctx",
+            "cg",
+            "https://g.example.com:6443",
+            "ug",
+            "",
+            &gcp_user(&outside_program("gcloud-plugin")),
+        ),
+    );
+    let oidc = s.write(
+        "oidc.yaml",
+        &custom(
+            "oidc-ctx",
+            "co",
+            "https://o.example.com:6443",
+            "uo",
+            "",
+            &oidc_user(),
+        ),
+    );
+    let m = load_merged(
+        &[],
+        &[
+            file_src(&shell),
+            file_src(&abs_exec),
+            file_src(&gcp),
+            file_src(&oidc),
+        ],
+    );
+
+    assert_eq!(
+        frep(&m, &shell).programs,
+        vec![ProgramInfo {
+            name: "powershell".to_owned(),
+            absolute: false,
+            arg_count: 3,
+            env_names: vec!["AWS_PROFILE".to_owned(), "AWS_REGION".to_owned()],
+            interpreter: true,
+        }],
+        "PATH lookup, argument COUNT, env NAMES sorted, shell warning"
+    );
+
+    let p = &frep(&m, &abs_exec).programs;
+    assert_eq!(p.len(), 1);
+    assert!(p[0].name.starts_with("my-plugin"), "{}", p[0].name);
+    assert!(p[0].absolute && !p[0].interpreter);
+    assert_eq!(p[0].arg_count, 1);
+    assert_eq!(p[0].env_names, ["AWS_PROFILE"]);
+
+    let g = &frep(&m, &gcp).programs;
+    assert_eq!(g.len(), 1);
+    assert!(g[0].name.starts_with("gcloud-plugin"), "{}", g[0].name);
+    assert!(g[0].absolute);
+    assert_eq!(g[0].arg_count, 1, "gcp cmd-args counted as words");
+    assert!(g[0].env_names.is_empty());
+
+    assert!(
+        frep(&m, &oidc).programs.is_empty(),
+        "oidc starts no process: no program indicators"
+    );
+
+    let all = sources_text(&m);
+    assert!(all.contains("AWS_PROFILE"), "env names are reported");
+    for leak in ["ARGMARKER", "ENVMARKER", "PROGDIR-MARKER", "-NoProfile"] {
+        assert!(
+            !all.contains(leak),
+            "argument values, env values and full paths never leave: {leak}"
+        );
+    }
+}
+
+#[test]
+fn cs36_is_shell_or_interpreter_is_case_insensitive_and_strips_extensions() {
+    for yes in [
+        "sh",
+        "bash",
+        "zsh",
+        "cmd",
+        "cmd.exe",
+        "CMD.EXE",
+        "powershell",
+        "PowerShell.exe",
+        "pwsh",
+        "python",
+        "python3",
+        "python3.12",
+        "pythonw.exe",
+        "node",
+        "node.exe",
+        "perl",
+        "ruby",
+        "wscript",
+        "cscript.exe",
+        "mshta",
+        "rundll32.exe",
+        "env",
+        "bash.bat",
+        "cmd.com",
+        "Node.cmd",
+    ] {
+        assert!(is_shell_or_interpreter(yes), "{yes:?} is a shell or interpreter");
+    }
+    for no in [
+        "",
+        "aws",
+        "aws.exe",
+        "gke-gcloud-auth-plugin",
+        "kubelogin",
+        "my-plugin",
+        "shell",
+        "nodejs",
+        "cmdkey",
+        "bashful",
+        "envoy",
+    ] {
+        assert!(!is_shell_or_interpreter(no), "{no:?} is not");
+    }
+}
+
+#[test]
+fn cs36_trust_key_is_the_canonical_key_the_store_uses() {
+    let s = Scratch::new("trust-key");
+    let dir = s.dir("kc");
+    let a = dir.join("a.yaml");
+    let b = dir.join("b.yaml");
+    for (p, n) in [(&a, "a"), (&b, "b")] {
+        fs::write(
+            p,
+            custom(
+                &format!("{n}-ctx"),
+                &format!("c{n}"),
+                "https://k.example.com:6443",
+                &format!("u{n}"),
+                "",
+                &exec_user("aws"),
+            ),
+        )
+        .expect("test-only: write");
+    }
+    let file = s.write(
+        "e.yaml",
+        &custom(
+            "e-ctx",
+            "ce",
+            "https://e.example.com:6443",
+            "ue",
+            "",
+            &exec_user("aws"),
+        ),
+    );
+    let gone = s.path().join("gone.yaml");
+    let m = load_merged(&[], &[file_src(&file), folder_src(&dir), file_src(&gone)]);
+
+    let fr = frep(&m, &file);
+    let digest = fr.digest.clone().expect("digest");
+    let tf = trust_candidate(&file, &digest).expect("trustable");
+    let key = tf.path.to_str().expect("utf-8 path").to_owned();
+    assert_eq!(
+        fr.trust_key.as_deref(),
+        Some(key.as_str()),
+        "the report carries the exact key the trust store holds"
+    );
+    if cfg!(windows) {
+        assert!(key.starts_with(r"\\?\"), "canonical Windows form: {key}");
+        assert_ne!(key, fr.path, "the key is not the display path");
+    }
+    assert_eq!(frep(&m, &gone).trust_key, None, "nothing read, no key");
+
+    // removing a source drops the trust of ITS files only
+    assert_eq!(m.trust_keys_for(SourceKind::File, &file), vec![key.clone()]);
+    let mut folder_keys = m.trust_keys_for(SourceKind::Folder, &dir);
+    folder_keys.sort();
+    let mut want = vec![
+        frep(&m, &a).trust_key.clone().expect("key a"),
+        frep(&m, &b).trust_key.clone().expect("key b"),
+    ];
+    want.sort();
+    assert_eq!(folder_keys, want);
+    assert!(!folder_keys.contains(&key));
+    assert!(m.trust_keys_for(SourceKind::File, &gone).is_empty());
+    assert!(
+        m.trust_keys_for(SourceKind::Folder, &file).is_empty(),
+        "the kind must match too"
+    );
+}
+
+/// A file with one plain context and one extra user that no context names.
+fn with_unreferenced_user(ghost_body: &str) -> String {
+    format!(
+        "apiVersion: v1\nkind: Config\nclusters:\n  - name: cp\n    cluster:\n      server: https://p.example.com:6443\ncontexts:\n  - name: plain\n    context: {{ cluster: cp, user: up }}\nusers:\n  - name: up\n    user:\n      token: TOKEN-MARKER-CS36\n  - name: ghost\n    user:\n{ghost_body}"
+    )
+}
+
+#[test]
+fn cs36_unreferenced_exec_user_makes_the_file_need_trust_and_keeps_it_out_of_the_terminal() {
+    let s = Scratch::new("unreferenced");
+    let f = s.write("u.yaml", &with_unreferenced_user(&exec_user("aws")));
+    let m0 = load_merged(&[], &[file_src(&f)]);
+    assert!(
+        !meta(&m0, "plain").needs_trust && meta(&m0, "plain").unavailable.is_none(),
+        "the plain context itself runs nothing"
+    );
+    assert!(m0.connectable(Some("plain")).is_ok());
+    let fr = frep(&m0, &f);
+    assert!(
+        fr.needs_trust && !fr.in_terminal,
+        "`kubectl --user=ghost` in the terminal would run the plugin"
+    );
+    assert!(fr.programs.iter().any(|p| p.name == "aws"));
+    assert!(!m0.terminal_extra_files().contains(&f));
+
+    let m = load_trusted(&[], &[file_src(&f)], &[trust_of(&m0, &f)]);
+    assert!(frep(&m, &f).in_terminal && !frep(&m, &f).needs_trust);
+    assert!(m.terminal_extra_files().contains(&f));
+}
+
+#[test]
+fn cs36_unreferenced_user_with_a_refused_env_keeps_the_file_out_of_the_terminal_even_when_trusted() {
+    let s = Scratch::new("unreferenced-env");
+    let f = s.write(
+        "u.yaml",
+        &with_unreferenced_user(&exec_user_with("aws", &[], &[("PATH", "x")])),
+    );
+    let m0 = load_merged(&[], &[file_src(&f)]);
+    let m = load_trusted(&[], &[file_src(&f)], &[trust_of(&m0, &f)]);
+    assert!(
+        m.connectable(Some("plain")).is_ok(),
+        "the plain context is unaffected"
+    );
+    assert!(
+        !frep(&m, &f).in_terminal,
+        "a refused program is never reachable from the terminal, trust or not"
+    );
+    assert!(!m.terminal_extra_files().contains(&f));
+}
+
+#[test]
+fn cs36_unreferenced_flagged_cluster_makes_the_file_need_trust() {
+    let s = Scratch::new("unreferenced-cluster");
+    let f = s.write(
+        "c.yaml",
+        "apiVersion: v1\nkind: Config\nclusters:\n  - name: cp\n    cluster:\n      server: https://p.example.com:6443\n  - name: ghost\n    cluster:\n      server: https://g.example.com:6443\n      insecure-skip-tls-verify: true\ncontexts:\n  - name: plain\n    context: { cluster: cp, user: up }\nusers:\n  - name: up\n    user:\n      token: TOKEN-MARKER-CS36\n",
+    );
+    let m0 = load_merged(&[], &[file_src(&f)]);
+    assert!(m0.connectable(Some("plain")).is_ok());
+    let fr = frep(&m0, &f);
+    assert!(fr.needs_trust && !fr.in_terminal, "`kubectl --cluster=ghost`");
+    let m = load_trusted(&[], &[file_src(&f)], &[trust_of(&m0, &f)]);
+    assert!(frep(&m, &f).in_terminal);
 }
