@@ -56,17 +56,17 @@ Allowed files:
 - `ui/src/components/inspector/object/NodePods.tsx` (NEW: lazy `listResourceTable` on pods with `fieldSelector=spec.nodeName=<node>`, limit 200)
 - `ui/src/components/inspector/object/NodePods.test.tsx` (NEW, implementer-owned)
 - `ui/src/components/inspector/object/KindBlocks.tsx`
-- `ui/src/components/inspector/ObjectInspector.tsx` (only: Node badge, action id → handler, `NodePods`)
-- `ui/src/App.tsx` (only: route `cordon`/`uncordon`/`drain` to `resource.cordon|uncordon|drain` and `use-namespace` to the CS-43 scope setter, in the existing inspector-action map)
+- `ui/src/components/inspector/ObjectInspector.tsx` (only: Node badge, optional `modelActions` prop rendered in `rowActions`, `NodePods`)
+- `ui/src/App.tsx` (only: route `cordon`/`uncordon`/`drain` to `resource.cordon|uncordon|drain` and `use-namespace` to `workbench.switchNamespace`, by building the new `modelActions` prop of `ObjectInspector` for the Node/Namespace mount; design §4)
 - `ui/src/components/inspector/ObjectInspector.cs48.test.tsx` (NEW, implementer-owned)
 
 Tasks:
 - [ ] 3.1 Model ids per `inspectorModel.cs48.test.ts`.
 - [ ] 3.2 Four icons, `currentColor`, same viewBox and stroke rules as the CS-38 set.
 - [ ] 3.3 Node: badge, banner "Scheduling disabled" when cordoned, icon actions through the existing dialogs (#50). Safe cluster and access denial disable them with the reason; Delete stays in ⋯ with #51.
-- [ ] 3.4 Namespace: `use-namespace` icon sets the scope and shows a "current scope" state; never calls a mutation (#55: allowed on safe clusters).
+- [ ] 3.4 Namespace: `use-namespace` icon dispatches `workbench.switchNamespace` (from a cluster-scoped inspector this opens the pinned Pods tab, design §5); no "current scope" indicator; never calls a mutation (#55: allowed on safe clusters).
 - [ ] 3.5 Event: `event-object` block with the Object link.
-- [ ] 3.6 Implementer-owned tests: (a) cordon icon dispatches `resource.cordon` and opens the existing dialog; (b) safe cluster disables cordon/drain with the reason; (c) `use-namespace` sets scope, no IPC mutation; (d) `NodePods` makes one `listResourceTable` call per identity, with forbidden and empty states.
+- [ ] 3.6 Implementer-owned tests: (a) cordon icon dispatches `resource.cordon` and opens the existing dialog; (b) safe cluster disables cordon/drain with the reason; (c) `use-namespace` dispatches `workbench.switchNamespace` with the name, no IPC mutation; (d) `NodePods` makes one `listResourceTable` call per identity, with forbidden and empty states.
 
 Checks: `just ui-check`, `just guard`. DoD: `inspectorModel.cs48.test.ts` and `kindBlocks.storage.test.ts` fully green; `git diff --stat` only Allowed files.
 

@@ -57,7 +57,7 @@ The Inspector of a Node SHALL show a health badge (Ready, Cordoned, NotReady) an
 - **THEN** the actions are Uncordon and Drain, and the badge reads "Cordoned"
 
 ### Requirement: Namespace scope action
-The Inspector of a Namespace SHALL offer an icon action that sets that namespace as the window namespace scope. It SHALL NOT call a mutation and SHALL be available on a safe cluster.
+The Inspector of a Namespace SHALL offer an icon action that applies that namespace through the existing namespace-switch command (from a cluster-scoped inspector this opens a Pods tab pinned to it). It SHALL NOT call a mutation and SHALL be available on a safe cluster.
 
 ### Requirement: Event object link
 The Overview of an Event SHALL show its involved object as a link when the kind resolves, plain text otherwise. An Event SHALL show Overview and YAML only and no Delete.

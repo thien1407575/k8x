@@ -81,16 +81,16 @@ Minimal, no existing test edit:
 | `lib/inspect/inspectorModel.ts` | optional input `unschedulable?: boolean \| null`; Node actions `cordon`/`uncordon` + `drain`; Namespace action `use-namespace`. No tab or id removed | yes (ids reserved in CS-46 §2) |
 | `components/icons/Icon.tsx` | `ICON_NAMES` += `cordon`, `uncordon`, `drain`, `switch` (4 drawings, `currentColor`) | yes |
 | `components/inspector/object/ObjectBody.tsx` | optional prop `kindBlocks?: readonly KindBlock[]`, rendered in the Overview part before Metadata | yes |
-| `components/inspector/ObjectInspector.tsx` | compute blocks from the loaded doc; pass `badge`, `unschedulable`; map the new action ids | yes |
+| `components/inspector/ObjectInspector.tsx` | compute blocks from the loaded doc; pass `badge`, `unschedulable`; new optional prop `modelActions?: Partial<Record<"cordon"\|"uncordon"\|"drain"\|"use-namespace", { onClick: () => void; disabledReason?: string }>>` (there is no inspector-action map today: `rowActions` renders only ids it has a handler for). An id with no entry renders nothing; `disabledReason` set => icon disabled, reason in tooltip + `aria-describedby`. `ResourceLink.namespace: null` maps to `""` for `onShowResource` (its `namespace` is `string`) | yes |
 | `components/ResourceTable.tsx` | 4th arg of `onRowAction` | yes |
-| `App.tsx` | snapshot capture (one line); route `cordon/uncordon/drain/use-namespace` to the existing registry commands (`resource.cordon`, `resource.uncordon`, `resource.drain`, CS-43 scope setter) | yes |
+| `App.tsx` | snapshot capture (one line); build `modelActions` for the Node/Namespace inspector mount: `resource.cordon\|uncordon\|drain` via `registry.dispatch` (as `openNodeOps`) with the `opsAccess`/`windowSafe` gate, and `use-namespace` via `workbench.switchNamespace` | yes |
 
 CS-47 owns the workload bodies and their health derivation and also touches `ObjectBody.tsx` / `ObjectInspector.tsx`. The hooks above are additive; the UI lane is serial, whoever merges second rebases.
 
 ## 5. Interactions and gating
 
 - **Node:** Cordon/Uncordon/Drain are icon actions routed to the existing Confirm-only flows after a dry-run (#50; drain lists evicted and blocked pods with PDB). Safe cluster (#55) and RBAC denial disable them with a reason (same `opsAccess` check as `NodeActions`). Delete stays in ⋯, disabled with a reason on protected cluster objects (#51).
-- **Namespace:** `use-namespace` sets the window namespace scope (CS-43). It is a UI preference, not a cluster write: allowed on a safe cluster. Delete (⋯) keeps typed `delete` (#40) and #51 for protected namespaces; the blast-radius banner is the dialog's job (CS-49); the count source is Q5.
+- **Namespace:** `use-namespace` dispatches the existing `workbench.switchNamespace` with the namespace name (CS-43). Real behaviour from a Namespace inspector: the focused tab is cluster-scoped, so `scopeControlState` is disabled and the command takes its documented fallback (opens/dedupes a Pods tab pinned to that namespace; it never retargets a background tab). That is accepted: the tooltip reads "Use as namespace scope" and the visible outcome is the pinned Pods tab. There is no "current scope" indicator (no source for it). It is a UI preference, not a cluster write: allowed on a safe cluster. Delete (⋯) keeps typed `delete` (#40) and #51 for protected namespaces; the blast-radius banner is the dialog's job (CS-49); the count source is Q5.
 - **Event:** no Events tab, no Delete (CS-46 model). 48-3 adds the `Object` row as a link (`involvedObject` → `onShowResource`).
 - #34: none of these actions carries a context or cluster argument.
 
