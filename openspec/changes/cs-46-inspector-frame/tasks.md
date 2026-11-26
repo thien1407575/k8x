@@ -41,11 +41,11 @@ Allowed files:
 - `ui/src/components/inspector/ObjectInspector.frameHost.test.tsx` (NEW, implementer-owned)
 
 Tasks:
-- [ ] 2.1 `ObjectInspector` and `InspectorView` build the model and map ids → handlers; Overview keeps today's sections; Events/YAML/Related/Topology tabs per design §4; inner tablist and Pod "Show topology" removed.
-- [ ] 2.2 Keyed child by identity (design §5); clamp the selected tab to the model's `tabs`.
-- [ ] 2.3 Remove `object-inspector-copy` / `object-inspector-yaml` extras from App; `edit-yaml` → same registry command; Delete only in ⋯ via `ResourceActions presentation="frame"`; #40/#50/#51/#55 behaviour unchanged.
-- [ ] 2.4 Right zone: one close (design §7).
-- [ ] 2.5 Implementer-owned tests: (a) a tab round trip calls `loadObject` exactly once; (b) Delete item opens the same typed-confirm dialog; (c) safe cluster disables Scale/Restart/Delete with the reason; (d) protected namespace disables Delete with the reason; (e) right zone shows one close, bottom dock still shows its own.
+- [x] 2.1 `ObjectInspector` and `InspectorView` build the model and map ids → handlers; Overview keeps today's sections; Events/YAML/Related/Topology tabs per design §4; inner tablist and Pod "Show topology" removed.
+- [x] 2.2 Keyed child by identity (design §5); clamp the selected tab to the model's `tabs`.
+- [x] 2.3 Remove `object-inspector-copy` / `object-inspector-yaml` extras from App; `edit-yaml` → same registry command; Delete only in ⋯ via `ResourceActions presentation="frame"`; #40/#50/#51/#55 behaviour unchanged.
+- [x] 2.4 Right zone: one close (design §7).
+- [x] 2.5 Implementer-owned tests: (a) a tab round trip calls `loadObject` exactly once; (b) Delete item opens the same typed-confirm dialog; (c) safe cluster disables Scale/Restart/Delete with the reason; (d) protected namespace disables Delete with the reason; (e) right zone shows one close, bottom dock still shows its own.
 
 Checks: `just ui-check`, `just guard`. DoD: `InspectorFrame.unified`, `ObjectInspector.retarget` green; every other test green or listed under Integrity-ack; `git diff --stat` only Allowed files.
 
