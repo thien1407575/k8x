@@ -38,3 +38,10 @@ Reviewer: Claude Opus, self-approval per DECISIONS #52. Zone C only (no Zone A/B
 
 VERDICT: APPROVED
 Reviewed-Commit: 58cd0f3c85585ab94c70fefced6d228f52ec2fa8
+
+## Addendum 2026-11-26 (Opus ops tick) — Integrity-ack I-4
+
+design.md §8 gained I-4 only (`Icon.cs38.test.tsx:69` exact 13+25 icon list relaxed to membership, landed in 03e7119 with I-3). No change to labels, states, layout or test ids; approval carries over.
+
+VERDICT: APPROVED
+Reviewed-Commit: 03e7119
