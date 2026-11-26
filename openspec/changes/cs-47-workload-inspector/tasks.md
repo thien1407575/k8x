@@ -23,11 +23,11 @@ Allowed files:
 - `ui/src/lib/inspect/workload/useWarningEvents.ts` + `useWarningEvents.test.tsx` (NEW, implementer-owned: one call per scope, in-flight de-dup, error → status `error` and no throw, refetch on tick, stale scope dropped)
 
 Tasks:
-- [ ] 1.1 `workloadHealthOf` / `workloadKindOf` per design §2.
-- [ ] 1.2 `conditionRowsOf` per §3. 1.3 `nextRunOf` per §4 (no dependency).
-- [ ] 1.4 `podSelectorOf`, `ownsChild`, `claimGroupsOf`, `warningsFor` per §5/§6 (names built from escaped strings, never `new RegExp` on raw input).
-- [ ] 1.5 `topoHealthOfTone`, `overlayHealth` per §6.
-- [ ] 1.6 `rowHealthOf`, `useWarningEvents` per §6/§7.
+- [x] 1.1 `workloadHealthOf` / `workloadKindOf` per design §2.
+- [x] 1.2 `conditionRowsOf` per §3. 1.3 `nextRunOf` per §4 (no dependency).
+- [x] 1.4 `podSelectorOf`, `ownsChild`, `claimGroupsOf`, `warningsFor` per §5/§6 (names built from escaped strings, never `new RegExp` on raw input).
+- [x] 1.5 `topoHealthOfTone`, `overlayHealth` per §6.
+- [x] 1.6 `rowHealthOf`, `useWarningEvents` per §6/§7. Evidence: `evidence/EVD-cs-47-workload-inspector-1.txt`.
 
 Checks: `just ui-check`. DoD: the five red files green; implementer tests green; `git diff --stat` only Allowed files.
 
