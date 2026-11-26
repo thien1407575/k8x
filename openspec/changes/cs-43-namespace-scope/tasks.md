@@ -56,13 +56,13 @@ Allowed files:
 - `ui/src/App.nsScope.test.tsx` (NEW, implementer-owned, see below)
 
 Tasks:
-- [ ] 3.1 Mount `NamespaceScope`; `names` = loader ∪ cache, requested on first open; reuse the palette's loader (one function).
-- [ ] 3.2 `onChoose` → `setNamespace` with `rescopedRoute`; `switchNamespace` handler branch; fixed error message unchanged.
-- [ ] 3.3 `view.showResource`: cluster-scoped kinds open with `*`.
-- [ ] 3.4 Palette `:ns` → `workbench.switchNamespace`.
-- [ ] 3.5 Headers + counts through `listHeader` (Pods and generic list); Pods subset label unchanged (`App.subset.test.tsx` stays green).
-- [ ] 3.6 Empty-state `No <kind> in <scope>` + `Show all namespaces` (design §5, G1 B-3).
-- [ ] 3.7 `switchNamespace` branches on `scopeControlState(...).enabled` (design §5, G1 B-1); implementer test adds: (i) palette `:ns` on a focused Nodes tab opens/focuses a Pods tab and leaves background tabs unchanged.
+- [x] 3.1 Mount `NamespaceScope`; `names` = loader ∪ cache, requested on first open; reuse the palette's loader (one function).
+- [x] 3.2 `onChoose` → `setNamespace` with `rescopedRoute`; `switchNamespace` handler branch; fixed error message unchanged.
+- [x] 3.3 `view.showResource`: cluster-scoped kinds open with `*`.
+- [x] 3.4 Palette `:ns` → `workbench.switchNamespace`.
+- [ ] 3.5 Headers + counts through `listHeader` (Pods and generic list); Pods subset label unchanged (`App.subset.test.tsx` stays green). OPEN: existing tests freeze the current header strings (`namespace: x`, `N rows`), so they were left as is — needs a decision (see EVD-3).
+- [x] 3.6 Empty-state `No <kind> in <scope>` + `Show all namespaces` (design §5, G1 B-3).
+- [x] 3.7 `switchNamespace` branches on `scopeControlState(...).enabled` (design §5, G1 B-1); implementer test adds: (i) palette `:ns` on a focused Nodes tab opens/focuses a Pods tab and leaves background tabs unchanged.
 
 Implementer-owned test (`App.nsScope.test.tsx`, follows `App.nspicker.test.tsx` setup): (a) on a Deployments tab the control is enabled; choosing `payments` keeps one tab and the list reloads for `payments`; (b) `All namespaces` shows the Namespace column; (c) on a Nodes tab the control is disabled with the reason and the tab label is `Nodes`; (d) opening Nodes from two different namespaces yields one tab; (e) a pod inspector keeps the control enabled and retargets the Pods list; (f) palette `:ns` → choosing a namespace opens no tab; (g) header count equals the displayed rows after a filter; (h) the stored layout holds the new pin (no new key).
 
