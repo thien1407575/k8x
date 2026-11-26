@@ -39,9 +39,9 @@ Allowed files:
 - `ui/src/components/NamespaceScope.test.tsx` (NEW, implementer-owned, see below)
 
 Tasks:
-- [ ] 2.1 Component per design §4 (trigger, listbox, filter, All namespaces, status rows, manual-name row, disabled state with visible reason).
-- [ ] 2.2 Keyboard: Arrow/Enter/Esc; focus to the filter on open; Esc returns focus to the trigger.
-- [ ] 2.3 Icon-only controls follow #57 (`<Icon>`, aria-label + tooltip, ≥ 24px, focus ring). The trigger is text by design (it is a value display, not an action icon).
+- [x] 2.1 Component per design §4 (trigger, listbox, filter, All namespaces, status rows, manual-name row, disabled state with visible reason).
+- [x] 2.2 Keyboard: Arrow/Enter/Esc; focus to the filter on open; Esc returns focus to the trigger.
+- [x] 2.3 Icon-only controls follow #57 (`<Icon>`, aria-label + tooltip, ≥ 24px, focus ring). The trigger is text by design (it is a value display, not an action icon).
 
 Implementer-owned test (`NamespaceScope.test.tsx`): (a) all names listed with an empty filter, `All namespaces` first; (b) typing filters, case-insensitive; (c) choosing calls `onChoose` once with the name / `*` and closes; (d) the current choice has `aria-selected`; (e) disabled state: `aria-disabled`, reason as text and `title`, panel never opens; (f) loading / error / truncated rows; (g) a typed valid unknown name offers `Use namespace <name>`, an invalid one offers nothing; (h) Esc closes and refocuses the trigger.
 
