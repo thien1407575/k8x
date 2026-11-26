@@ -54,7 +54,7 @@ export default function BulkConfirmDialog({ kind, items, phrase, onCancel, onCon
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50">
       <div
         role="dialog"
         aria-modal="true"
