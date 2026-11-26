@@ -163,6 +163,12 @@ import {
   type ResourceLoad,
 } from "../lib/discovery/view";
 import { isNumericColumnType } from "../lib/table/numeric";
+
+const MONO_COLUMN_RE = /^(uid|ip|cluster-ip|external-ip|image|pod ip|host ip)$/i;
+/** CS-45: mono only for the name column and id-like columns; everything else is sans. */
+export function isMonoColumn(name: string): boolean {
+  return name === "Name" || MONO_COLUMN_RE.test(name);
+}
 import { compareUsage, type ResourceExtraColumns, type UsageSortDir } from "../lib/metrics/nodeUsage";
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection } from "../lib/table/selection";
@@ -1059,7 +1065,7 @@ export default function ResourceTable({
                   {shownCols.map((i) => (
                     <td
                       key={i}
-                      className={`mono px-2 py-1${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
+                      className={`${isMonoColumn(table.columns[i].name) ? "mono " : ""}px-2 py-1${isNumericColumnType(table.columns[i].type) ? " text-right" : ""}`}
                     >
                       {renderCell(table.columns[i].name, row.cells[i] ?? null, kindKey)}
                     </td>
@@ -1073,7 +1079,7 @@ export default function ResourceTable({
                         key={`extra-${h.id}`}
                         data-testid={`resource-extra-${h.id}`}
                         title={cell.title}
-                        className="mono px-2 py-1"
+                        className="px-2 py-1"
                       >
                         {bar !== null && bar.kind === "bar" ? (
                           <span className="inline-flex items-center gap-2">

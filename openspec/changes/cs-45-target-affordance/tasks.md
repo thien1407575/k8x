@@ -35,8 +35,8 @@ Checks: `just ui-check` (`IconButton.hit`, `RowMenu.hit`, `Icon.cs45` red → gr
 Allowed files: `ui/src/components/ResourceTable.tsx` (cell class only + `isMonoColumn`), `ui/src/components/shell/Sidebar.tsx` (marker classes only).
 
 Tasks:
-- [ ] 2.1 `isMonoColumn` helper; `mono` only on name/id-like cells; extra columns sans.
-- [ ] 2.2 Sidebar active marker `border-fg`; kind marker `rounded-sm`.
+- [x] 2.1 `isMonoColumn` helper; `mono` only on name/id-like cells; extra columns sans.
+- [x] 2.2 Sidebar active marker `border-fg`; kind marker `rounded-sm`.
 
 Checks: `ResourceTable.font`, `Sidebar.neutral` red → green; `just ui-check`, `just guard`.
 
