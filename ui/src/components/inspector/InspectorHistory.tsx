@@ -432,7 +432,7 @@ function InspectorHistoryInner({
                 </div>
                 <details>
                   <summary className="cursor-pointer text-muted">show query</summary>
-                  <code data-testid="history-promql" className="mono mt-1 block break-all text-fg">
+                  <code data-testid="history-promql" className="mono mt-1 block [overflow-wrap:anywhere] text-fg">
                     {history.promql}
                   </code>
                 </details>

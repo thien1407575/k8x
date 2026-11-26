@@ -121,7 +121,7 @@ export default function TopologyPanel({
             data-testid="topo-load"
             disabled={trimmed === ""}
             onClick={load}
-            className="rounded border border-border px-2 py-0.5 text-fg hover:text-accent disabled:opacity-50"
+            className="min-h-hit rounded border border-border px-2 py-0.5 text-fg outline-none hover:text-accent focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
           >
             Load
           </button>
@@ -140,7 +140,7 @@ export default function TopologyPanel({
               type="button"
               data-testid="topo-retry"
               onClick={refresh}
-              className="rounded border border-border bg-panel px-3 py-1 text-fg hover:text-accent"
+              className="min-h-hit rounded border border-border bg-panel px-3 py-1 text-fg outline-none hover:text-accent focus-visible:ring-2 focus-visible:ring-accent"
             >
               Retry
             </button>

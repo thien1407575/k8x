@@ -97,25 +97,32 @@ async function ready(kind: Kind) {
   await screen.findByTestId("object-body-overview");
 }
 
+// CS-46 integrity-ack: Raw JSON is the YAML tab now (no collapsible section). The tab is not
+// selected by default, so its part is hidden; selecting it shows the JSON, Overview hides it again.
+const yamlPart = () => document.querySelector<HTMLElement>('[data-part="yaml"]');
+
 describe("ObjectInspector — Raw JSON default (R-1c-1)", () => {
-  it.each(["deployment", "secret"] as const)("%s: the Raw JSON section is collapsed and renders no body", async (kind) => {
+  it.each(["deployment", "secret"] as const)("%s: the YAML tab is not selected and its part is hidden", async (kind) => {
     await ready(kind);
-    expect(screen.getByTestId("section-json-toggle").getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByTestId("object-body-json")).toBeNull();
+    expect(screen.queryByTestId("section-json-toggle")).toBeNull();
+    expect(screen.getByRole("tab", { name: "YAML" }).getAttribute("aria-selected")).toBe("false");
+    expect(yamlPart()?.hidden).toBe(true);
   });
 
-  it("opening it shows the JSON; closing removes it again", async () => {
+  it("selecting YAML shows the JSON; going back to Overview hides it again", async () => {
     await ready("deployment");
-    fireEvent.click(screen.getByTestId("section-json-toggle"));
-    expect(screen.getByTestId("section-json-toggle").getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "YAML" }));
+    expect(screen.getByRole("tab", { name: "YAML" }).getAttribute("aria-selected")).toBe("true");
+    expect(yamlPart()?.hidden).toBe(false);
     expect(screen.getByTestId("object-body-json").textContent).toContain('"Deployment"');
-    fireEvent.click(screen.getByTestId("section-json-toggle"));
-    await waitFor(() => expect(screen.queryByTestId("object-body-json")).toBeNull());
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+    await waitFor(() => expect(yamlPart()?.hidden).toBe(true));
   });
 
-  it("Metadata and Events stay open by default", async () => {
+  it("Metadata is open by default; Events is its own tab", async () => {
     await ready("deployment");
     expect(screen.getByTestId("section-metadata-toggle").getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByTestId("section-events-toggle").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByTestId("section-events-toggle")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Events" })).toBeTruthy();
   });
 });

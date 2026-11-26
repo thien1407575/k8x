@@ -173,7 +173,7 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
           row.depth > 1 ? "pl-8" : "pl-5"
         } ${
           active
-            ? "border-l-2 border-accent bg-panel2 font-medium text-fg"
+            ? "border-l-2 border-fg bg-panel2 font-medium text-fg"
             : "border-l-2 border-transparent text-muted hover:bg-panel hover:text-fg"
         }`}
       >
@@ -181,7 +181,7 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
         <span
           data-testid="nav-kind-dot"
           aria-hidden="true"
-          className="size-1.5 shrink-0 rounded-full"
+          className="size-1.5 shrink-0 rounded-sm"
           style={{ backgroundColor: `var(${colorVar})` }}
         />
         <span className="truncate">{item.label}</span>
@@ -303,7 +303,7 @@ export default function Sidebar({ tree, state, activeId, onState, onOpen, header
             }}
             className={`flex h-6.5 cursor-pointer items-center gap-1.5 rounded pl-1.5 pr-1.5 text-sm font-semibold outline-none ${
               helm.active
-                ? "border-l-2 border-accent bg-panel2 text-fg"
+                ? "border-l-2 border-fg bg-panel2 text-fg"
                 : "border-l-2 border-transparent text-fg hover:bg-panel"
             }`}
           >

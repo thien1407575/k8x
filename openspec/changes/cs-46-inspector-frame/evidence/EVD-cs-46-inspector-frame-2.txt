@@ -1,0 +1,49 @@
+EVD-cs-46-inspector-frame-2 — slice 46-2 (hosts + App wiring + stale reset + right-zone close), 2026-11-26
+Commands: just ui-check (tsc + eslint clean; vitest below), BASE_REF=a8c80c2 just guard
+
+tsc --noEmit : clean
+eslint .     : clean
+vitest       : Tests 80 failed | 4204 passed (4284)   (baseline before this slice: 3 failed, see EVD-1)
+guard        : zone-guard zoneA=0 zoneB=0; test-integrity OK
+
+Slice 46-2 DoD, green:
+ - ObjectInspector.retarget.test.tsx (2/2)  — identity-keyed child + clamped tab
+ - ObjectInspector.frameHost.test.tsx (5/5, new, implementer-owned): (a) tab round trip -> loadObject x1,
+   (b) ⋯ Delete -> onAction("delete"), (c) safe cluster disables Scale/Restart/Delete with reason,
+   (d) protected namespace disables Delete with reason, (e) right zone one close / bottom dock keeps its own.
+ - InspectorFrame.unified / .tabs / inspectorModel (46-1) still green.
+Still red by design (slice 46-3): inspector.noBreakAll.test.ts.
+
+Design choices made (all inside Allowed files):
+ - ResourceActions: additive presentation="inline"|"frame" + framePart="row"|"menu" (row = icon Scale/Restart,
+   menu = Delete as role=menuitem). Gating unchanged. Two instances => access check runs once per instance.
+ - ObjectBody frame.part: overview/events/yaml groups always mounted, hidden via the `hidden` attribute (one load).
+ - InspectorView: Events kept mounted (hidden) to keep one events load per pod; Overview/YAML sections unmount per tab.
+ - TabStrip frameOwnsClose (right zone): hides tab x + Pin; DockHeader hidePin (right dock): hides Pin; Hide stays.
+ - Behaviour changes that follow from the design: layout setting / podRawJson are no-ops (tabs always, YAML tab).
+
+INTEGRITY-ACK (frozen tests that fail; NOT edited, per instruction). Decision belongs to Opus at G2.
+A. Pre-listed in tasks.md (shape matches):
+ - ObjectInspector.topology.test.tsx (4): object-inspector-tabs / -tab-* replaced by frame tablist.
+ - InspectorView.topology.test.tsx (3): menu item inspector-topology-tab removed -> Topology tab.
+ - InspectorView.frame.test.tsx (3), ObjectInspector.frame.test.tsx (4): Sections jump nav / menu-moves-actions.
+ - ObjectInspector.sections.test.tsx (~14), InspectorView.sections.test.tsx (~7): jump chips, collapsible Events/JSON.
+ - ObjectInspector.settings.test.tsx (5), InspectorView.settings.test.tsx (8+), App.inspectorSettings.test.tsx (4):
+   aria-keyshortcuts on chips, podLayout sections/tabs, podRawJson.
+ - ObjectInspector.endpoints.test.tsx (2): jump chip / placement of Endpoints.
+ - ObjectInspector.test.tsx (1): "renders ObjectBody (overview + JSON + events)" — Object actions toolbar / close.
+B. NOT pre-listed (need Opus ruling; each traced to a design-mandated removal or a selector that now matches more):
+ - App.inspector.test.tsx:264 and siblings (CS-08a x4), App.preview.test.tsx (F3 x3), arrow-retarget App test (x2):
+   helper tabsIn("right") counts EVERY role=tab in the right zone; the frame's 5 tabs (Overview/Events/YAML/Related/...)
+   now count too (expected 1, got 6). Suggested edit: scope the helper to tabstrip-right.
+ - App.dock.test.tsx:240 "right pin toggle writes ONLY workbenchAuxBarPinned": design §7 removes the right-dock Pin
+   (DockHeader hidePin). Needs a ruling: keep the dock Pin (spec says drop it) or move the toggle.
+ - App.clusterDelete.test.tsx (a)(b)(d): Delete is only in ⋯ now (testid resource-action-delete exists only while the
+   menu is open) — open the menu first.
+ - InspectorView.podConfig.test.tsx (1), InspectorEvents.inflight.test.tsx (2), InspectorView.events.test.tsx and
+   InspectorView.test.tsx subsets, ObjectInspector.secretMask.test.tsx / body.test.tsx (1 each): query Sections-era
+   structure (collapsible Events, section order). Not individually traced: a second pass is needed before G2.
+Not verified individually: file:line for every ack beyond the examples above (vitest output is truncated by the harness);
+the full failing-test list is in .tmp/after2.json (gitignored).
+
+Manual GUI check on Kiri: deferred with the evidence (DECISIONS #32).
