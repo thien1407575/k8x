@@ -275,11 +275,14 @@ describe("MutationDialog — scale and restart", () => {
     await waitFor(() => expect(f.execute).toHaveBeenCalledWith({ clusterId: "c1", confirmId: "c-7" }));
   });
 
-  it("restart: prepares on open, confirm without typed name, then Restart requested", async () => {
+  it("restart: Review step, then confirm without typed name, then Restart requested", async () => {
     const f = fakes(deployPlan({ type: "restart" }));
     render(
       <MutationDialog clusterId="c1" contextName="kind" target={DEPLOY} kind="restart" {...f} onClose={() => undefined} />,
     );
+    // CS-49: restart starts at a Review step; nothing is prepared on open.
+    expect(f.prepare).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("mutation-review"));
     expect((await screen.findByTestId("mutation-summary")).textContent).toBe(
       "Restart Deployment api in namespace shop on context kind",
     );

@@ -62,19 +62,21 @@ const disabled = (testId: string) => item(testId).getAttribute("aria-disabled") 
 const topLevelIds = () => screen.getAllByRole("menuitem").map((el) => el.getAttribute("data-testid"));
 
 describe("RowMenu — pod menu structure", () => {
-  it("guard: without `pod` the generic menu is unchanged (Open, Copy name, Delete)", () => {
+  it("guard: without `pod` the generic menu is unchanged (Open, Describe, Edit YAML, Port-forward, Copy name, Delete; CS-49)", () => {
     const access: RowAccess = { get: async () => "allowed", clear: vi.fn() };
     render(<RowMenu clusterId="c1" target={POD} access={access} onAction={vi.fn()} onClose={vi.fn()} />);
-    expect(topLevelIds()).toEqual(["row-menu-open", "row-menu-copyName", "row-menu-delete"]);
+    expect(topLevelIds()).toEqual(["row-menu-open","row-menu-describe","row-menu-editYaml","row-menu-portForward","row-menu-copyName","row-menu-delete"]);
   });
 
-  it("order: Logs, Shell, Port forward, Open, Copy name, Delete", () => {
+  it("order: Logs, Shell, Port forward, Open, Describe, Edit YAML, Copy name, Delete", () => {
     mount(ONE);
     expect(topLevelIds()).toEqual([
       "row-menu-logs",
       "row-menu-shell",
       "row-menu-portforward",
       "row-menu-open",
+      "row-menu-describe",
+      "row-menu-editYaml",
       "row-menu-copyName",
       "row-menu-delete",
     ]);
@@ -83,7 +85,7 @@ describe("RowMenu — pod menu structure", () => {
   it("no declared TCP port (none, or UDP only) → Port forward is omitted", () => {
     mount({ ...ONE, ports: [{ container: "app", port: 53, protocol: "UDP" }] });
     expect(maybe("row-menu-portforward")).toBeNull();
-    expect(topLevelIds()).toEqual(["row-menu-logs", "row-menu-shell", "row-menu-open", "row-menu-copyName", "row-menu-delete"]);
+    expect(topLevelIds()).toEqual(["row-menu-logs", "row-menu-shell", "row-menu-open", "row-menu-describe", "row-menu-editYaml", "row-menu-copyName", "row-menu-delete"]);
   });
 
   it("Delete is a text item and keeps the RBAC reason when denied", async () => {
@@ -203,22 +205,14 @@ describe("RowMenu — Shell", () => {
 });
 
 describe("RowMenu — Port forward", () => {
-  it("submenu = declared TCP ports (UDP excluded); a click quick-forwards that port", () => {
+  it("CS-49: one plain item, no submenu and no per-port quick items; a click opens the dialog", () => {
     const { onPodAction } = mount(TWO);
+    expect(item("row-menu-portforward").getAttribute("aria-haspopup")).toBeNull();
     fireEvent.click(item("row-menu-portforward"));
-    expect(item("row-menu-portforward-8080-TCP").textContent).toContain("8080");
-    expect(item("row-menu-portforward-8080-TCP").textContent).toContain("http");
-    expect(maybe("row-menu-portforward-9090-TCP")).not.toBeNull();
-    expect(maybe("row-menu-portforward-53-UDP")).toBeNull();
-    fireEvent.click(item("row-menu-portforward-9090-TCP"));
+    expect(maybe("row-menu-portforward-8080-TCP")).toBeNull();
+    expect(maybe("row-menu-portforward-9090-TCP")).toBeNull();
+    expect(maybe("row-menu-portforward-dialog")).toBeNull();
     expect(onPodAction).toHaveBeenCalledTimes(1);
-    expect(onPodAction).toHaveBeenCalledWith({ kind: "portQuick", container: "app", port: 9090 });
-  });
-
-  it("'Forward…' opens the dialog (no quick forward)", () => {
-    const { onPodAction } = mount(TWO);
-    fireEvent.click(item("row-menu-portforward"));
-    fireEvent.click(item("row-menu-portforward-dialog"));
     expect(onPodAction).toHaveBeenCalledWith({ kind: "portDialog" });
   });
 });

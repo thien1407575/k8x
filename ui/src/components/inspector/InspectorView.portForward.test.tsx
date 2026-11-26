@@ -30,7 +30,6 @@ const activity: Activity = {
 };
 
 const NOT_FOUND: IpcError = { kind: "k8s", code: 404, reason: "NotFound", hint: "the pod no longer exists" };
-const FORBIDDEN: IpcError = { kind: "k8s", code: 403, reason: "Forbidden", hint: "cannot create pods/portforward" };
 
 function describeWithPorts(over: (d: PodDescribe) => void = () => undefined): PodDescribe {
   const d = structuredClone(FIXTURE);
@@ -68,17 +67,6 @@ async function setup(props: PortProps, d: PodDescribe = describeWithPorts(), loa
   await screen.findByTestId("inspector-status");
 }
 
-/** A promise the test settles by hand (quick forward "pending"). */
-function deferred() {
-  let resolve!: () => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<void>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 const quickOk = () => vi.fn<(c: string, p: number) => Promise<void>>(async () => undefined);
 
 const card = (name: string) => screen.getByTestId(`inspector-container-${name}`);
@@ -88,21 +76,14 @@ const chip = (container: string, port: number, proto = "tcp") =>
 /** The forward ICON button (opens the dialog). */
 const iconBtn = (container: string, port: number, proto = "tcp") =>
   screen.getByTestId(`inspector-port-dialog-${container}-${port}-${proto}`);
-const errorOf = (container: string, port: number, proto = "tcp") =>
-  screen.queryByTestId(`inspector-port-error-${container}-${port}-${proto}`);
 
-describe("InspectorView — two controls per TCP port (CS-39 amendment)", () => {
-  it("renders the port text chip and the forward icon button side by side", async () => {
+describe("InspectorView — one start control per TCP port (CS-49 supersedes the CS-39 chip)", () => {
+  it("renders inert port text and a single forward icon button", async () => {
     await setup({ onPortForward: vi.fn(), onPortQuickForward: quickOk() });
-    const c = within(card("api")).getByRole("button", {
-      name: "Forward 8080/TCP of container api to a free local port",
-    });
-    expect(c).toBe(chip("api", 8080));
-    expect(c.getAttribute("title")).toBe("Forward 8080/TCP of container api to a free local port");
+    const c = chip("api", 8080);
+    expect(c.tagName).not.toBe("BUTTON");
     expect(c.getAttribute("data-state")).toBe("enabled");
-    expect(c.getAttribute("aria-disabled")).not.toBe("true");
     expect(c.textContent).toContain("8080/TCP");
-    // the icon lives on the icon button, not inside the chip.
     expect(c.querySelector('svg[data-icon="port-forward"]')).toBeNull();
 
     const i = within(card("api")).getByRole("button", { name: "Port-forward 8080/TCP of container api" });
@@ -114,10 +95,12 @@ describe("InspectorView — two controls per TCP port (CS-39 amendment)", () => 
     expect(i.querySelector('svg[data-icon="port-forward"]')).not.toBeNull();
     expect(i.textContent?.trim()).toBe(""); // icon-only (DECISIONS #57)
 
+    // exactly one button per declared port (4 ports on api), and each is the forward icon button.
+    const buttons = Array.from(card("api").querySelectorAll('button[data-testid^="inspector-port-"]'));
+    expect(buttons).toHaveLength(4);
+    for (const b of buttons) expect(b.getAttribute("data-testid")).toMatch(/^inspector-port-dialog-/);
+
     // protocol absent = TCP; other main container too.
-    expect(
-      within(card("api")).getByRole("button", { name: "Forward 9090/TCP of container api to a free local port" }),
-    ).toBeTruthy();
     expect(within(card("api")).getByRole("button", { name: "Port-forward 9090/TCP of container api" })).toBeTruthy();
     expect(
       within(card("istio-proxy")).getByRole("button", { name: "Port-forward 15090/TCP of container istio-proxy" }),
@@ -149,84 +132,21 @@ describe("InspectorView — two controls per TCP port (CS-39 amendment)", () => 
   });
 });
 
-describe("InspectorView — port text = quick forward (CS-39 amendment)", () => {
-  it("a click calls onPortQuickForward(container, port) once and NOT onPortForward", async () => {
+describe("InspectorView — port text is inert (CS-49)", () => {
+  it("a click on the inactive port text starts nothing (no quick forward)", async () => {
     const onPortQuickForward = quickOk();
     const onPortForward = vi.fn();
     await setup({ onPortForward, onPortQuickForward });
     fireEvent.click(chip("api", 9090));
-    expect(onPortQuickForward).toHaveBeenCalledTimes(1);
-    expect(onPortQuickForward).toHaveBeenCalledWith("api", 9090);
-    expect(onPortForward).not.toHaveBeenCalled();
-    await waitFor(() => expect(chip("api", 9090).getAttribute("data-state")).toBe("enabled"));
     fireEvent.click(chip("istio-proxy", 15090));
-    expect(onPortQuickForward).toHaveBeenLastCalledWith("istio-proxy", 15090);
+    expect(onPortQuickForward).not.toHaveBeenCalled();
     expect(onPortForward).not.toHaveBeenCalled();
   });
 
-  it("is `starting` + aria-busy while pending, ignores a second click, then returns to enabled", async () => {
-    const d = deferred();
-    const onPortQuickForward = vi.fn<(c: string, p: number) => Promise<void>>(() => d.promise);
-    await setup({ onPortForward: vi.fn(), onPortQuickForward });
-    const c = chip("api", 8080);
-    fireEvent.click(c);
-    expect(c.getAttribute("data-state")).toBe("starting");
-    expect(c.getAttribute("aria-busy")).toBe("true");
-    fireEvent.click(c);
-    fireEvent.click(c);
-    expect(onPortQuickForward).toHaveBeenCalledTimes(1);
-    // another port is independent.
-    expect(chip("api", 9090).getAttribute("data-state")).toBe("enabled");
-    d.resolve();
-    await waitFor(() => expect(c.getAttribute("data-state")).toBe("enabled"));
-    expect(c.getAttribute("aria-busy")).not.toBe("true");
-    expect(errorOf("api", 8080)).toBeNull();
-    // same DOM node throughout.
-    expect(chip("api", 8080)).toBe(c);
-  });
-
-  it("a rejection shows the dialog's error text as an alert, and the next attempt clears it", async () => {
-    const second = deferred();
-    const onPortQuickForward = vi
-      .fn<(c: string, p: number) => Promise<void>>()
-      .mockRejectedValueOnce(FORBIDDEN)
-      .mockImplementationOnce(() => second.promise);
-    await setup({ onPortForward: vi.fn(), onPortQuickForward });
-    fireEvent.click(chip("api", 8080));
-    const alert = await screen.findByTestId("inspector-port-error-api-8080-tcp");
-    expect(alert.getAttribute("role")).toBe("alert");
-    expect(alert.textContent).toBe("Forbidden — cannot create pods/portforward");
-    expect(screen.getByRole("alert")).toBe(alert);
-    expect(chip("api", 8080).getAttribute("data-state")).toBe("enabled");
-    expect(chip("api", 8080).getAttribute("aria-busy")).not.toBe("true");
-    // retry: alert disappears as soon as the attempt starts.
-    fireEvent.click(chip("api", 8080));
-    expect(onPortQuickForward).toHaveBeenCalledTimes(2);
-    expect(chip("api", 8080).getAttribute("data-state")).toBe("starting");
-    expect(errorOf("api", 8080)).toBeNull();
-    second.resolve();
-    await waitFor(() => expect(chip("api", 8080).getAttribute("data-state")).toBe("enabled"));
-    expect(errorOf("api", 8080)).toBeNull();
-  });
-
-  it("renders the rejection message as text, never HTML", async () => {
-    const evil: IpcError = { kind: "invalid", message: "<img src=x onerror=alert(1)>" };
-    const onPortQuickForward = vi.fn<(c: string, p: number) => Promise<void>>().mockRejectedValue(evil);
-    await setup({ onPortForward: vi.fn(), onPortQuickForward });
-    fireEvent.click(chip("api", 8080));
-    const alert = await screen.findByTestId("inspector-port-error-api-8080-tcp");
-    expect(alert.textContent).toBe("<img src=x onerror=alert(1)>");
-    expect(card("api").querySelector("img")).toBeNull();
-  });
-
-  it("is not gated by a safe cluster (no effect on either control)", async () => {
-    const onPortQuickForward = quickOk();
+  it("is not gated by a safe cluster (the icon button still opens the dialog)", async () => {
     const onPortForward = vi.fn();
-    await setup({ onPortForward, onPortQuickForward, safeCluster: true });
-    expect(chip("api", 8080).getAttribute("aria-disabled")).not.toBe("true");
+    await setup({ onPortForward, safeCluster: true });
     expect(iconBtn("api", 8080).getAttribute("aria-disabled")).not.toBe("true");
-    fireEvent.click(chip("api", 8080));
-    expect(onPortQuickForward).toHaveBeenCalledWith("api", 8080);
     fireEvent.click(iconBtn("api", 8080));
     expect(onPortForward).toHaveBeenCalledWith("api", 8080);
   });
@@ -251,7 +171,7 @@ describe("InspectorView — non-actionable ports (CS-39)", () => {
   it.each([
     ["dns", 53, "udp", "53/UDP"],
     ["diameter", 3868, "sctp", "3868/SCTP"],
-  ])("%s: %i/%s disables BOTH controls with the reason and starts nothing", async (_n, port, proto, text) => {
+  ])("%s: %i/%s disables the forward button with the reason and starts nothing", async (_n, port, proto, text) => {
     const onPortForward = vi.fn();
     const onPortQuickForward = quickOk();
     await setup({ onPortForward, onPortQuickForward });
@@ -259,18 +179,18 @@ describe("InspectorView — non-actionable ports (CS-39)", () => {
     const i = iconBtn("api", port, proto);
     const reason = screen.getByTestId(`inspector-port-reason-api-${port}-${proto}`);
     expect(reason.textContent).toBe("Only TCP ports can be forwarded");
-    for (const b of [c, i]) {
-      expect(b.getAttribute("aria-disabled")).toBe("true");
-      expect(b.getAttribute("data-state")).toBe("disabled");
-      expect(b.getAttribute("aria-describedby")).toBe(reason.id);
-      fireEvent.click(b);
-    }
+    expect(i.getAttribute("aria-disabled")).toBe("true");
+    expect(i.getAttribute("data-state")).toBe("disabled");
+    expect(i.getAttribute("aria-describedby")).toBe(reason.id);
+    expect(c.getAttribute("data-state")).toBe("disabled");
+    fireEvent.click(i);
+    fireEvent.click(c);
     expect(c.textContent).toContain(text);
     expect(onPortForward).not.toHaveBeenCalled();
     expect(onPortQuickForward).not.toHaveBeenCalled();
   });
 
-  it("a pod that is not Running disables both controls of every port with `Pod is not running`", async () => {
+  it("a pod that is not Running disables the forward button of every port with `Pod is not running`", async () => {
     const onPortForward = vi.fn();
     const onPortQuickForward = quickOk();
     await setup({ onPortForward, onPortQuickForward }, describeWithPorts((d) => void (d.phase = "Pending")));
@@ -279,10 +199,10 @@ describe("InspectorView — non-actionable ports (CS-39)", () => {
       ["api", 9090],
       ["istio-proxy", 15090],
     ] as const) {
-      for (const b of [chip(c, p), iconBtn(c, p)]) {
-        expect(b.getAttribute("aria-disabled")).toBe("true");
-        fireEvent.click(b);
-      }
+      expect(chip(c, p).getAttribute("data-state")).toBe("disabled");
+      expect(iconBtn(c, p).getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(chip(c, p));
+      fireEvent.click(iconBtn(c, p));
     }
     expect(onPortForward).not.toHaveBeenCalled();
     expect(onPortQuickForward).not.toHaveBeenCalled();
@@ -290,14 +210,14 @@ describe("InspectorView — non-actionable ports (CS-39)", () => {
     expect(screen.getByTestId("inspector-ports-reason-istio-proxy").textContent).toBe("Pod is not running");
   });
 
-  it("a deleted pod disables both controls with `The pod was deleted`", async () => {
+  it("a deleted pod disables the forward button with `The pod was deleted`", async () => {
     const onPortForward = vi.fn();
     const onPortQuickForward = quickOk();
     const load = vi.fn<LoadDescribe>().mockResolvedValueOnce(describeWithPorts()).mockRejectedValue(NOT_FOUND);
     await setup({ onPortForward, onPortQuickForward }, undefined, load);
     await waitFor(() => expect((screen.getByTestId("inspector-refresh") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("inspector-refresh"));
-    await waitFor(() => expect(chip("api", 8080).getAttribute("aria-disabled")).toBe("true"));
+    await waitFor(() => expect(chip("api", 8080).getAttribute("data-state")).toBe("disabled"));
     expect(iconBtn("api", 8080).getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByTestId("inspector-ports-reason-api").textContent).toBe("The pod was deleted");
     fireEvent.click(chip("api", 8080));
@@ -364,7 +284,7 @@ describe("InspectorView — active forward (CS-39)", () => {
     expect(screen.queryByTestId("inspector-port-active-api-8080-tcp")).toBeNull();
   });
 
-  it("keeps the same DOM nodes when the port flips to active (focus survives the dialog)", async () => {
+  it("keeps the icon button node when the port flips to active (focus survives the dialog)", async () => {
     const load = vi.fn<LoadDescribe>(async () => describeWithPorts());
     const base = {
       activity,
@@ -374,12 +294,13 @@ describe("InspectorView — active forward (CS-39)", () => {
     } as unknown as Props;
     const { rerender } = render(<InspectorView {...base} />);
     await screen.findByTestId("inspector-status");
-    const chipBefore = chip("api", 8080);
+    expect(chip("api", 8080).tagName).not.toBe("BUTTON");
     const iconBefore = iconBtn("api", 8080);
     iconBefore.focus();
     rerender(<InspectorView {...base} {...({ portForwards: [fwd()] } as unknown as Partial<Props>)} />);
-    expect(chip("api", 8080)).toBe(chipBefore);
-    expect(chipBefore.getAttribute("data-state")).toBe("active");
+    // CS-49: the inert text becomes the forwards-list button; the start icon node (and focus) survive.
+    expect(chip("api", 8080).tagName).toBe("BUTTON");
+    expect(chip("api", 8080).getAttribute("data-state")).toBe("active");
     expect(iconBtn("api", 8080)).toBe(iconBefore);
     expect(document.activeElement).toBe(iconBefore);
   });

@@ -353,8 +353,6 @@ function ServiceForwardSection({
 
   const cap = capReached(controller.forwards);
   const forwardable = model.ports.filter((p) => p.reason === null);
-  const headerDisabled =
-    model.blockedReason !== null || forwardable.length === 0 || cap || !controller.connected;
   const notice = cap
     ? CAP_REACHED_REASON
     : (model.blockedReason ??
@@ -507,6 +505,7 @@ function ServiceForwardSection({
           forwards={controller.forwards}
           onStart={startFromPopover}
           onCancel={closePopover}
+          anchor={focusBackRef.current}
         />
       )}
       {/* Polite started/ended announcement (ui-ux §6 requirement 2). */}
@@ -520,17 +519,6 @@ function ServiceForwardSection({
     const grid = "grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1fr)_auto] items-center gap-x-2";
     return (
       <div data-testid="object-body-section-service" className="text-xs">
-        <div className="flex items-center justify-end gap-2 pb-1">
-          <IconButton
-            icon="port-forward"
-            label="Port-forward"
-            text="Port-forward"
-            data-testid="service-forward-header"
-            aria-disabled={headerDisabled ? "true" : undefined}
-            aria-describedby={headerDisabled && notice !== null ? "service-forward-notice" : undefined}
-            onClick={headerDisabled ? undefined : (e) => openPopover(null, e.currentTarget)}
-          />
-        </div>
         <SectionRows rows={preRows} />
         {model.ports.length === 0 ? (
           notice !== "No ports declared" && <p className="py-0.5 text-fg">No ports declared</p>
@@ -593,15 +581,6 @@ function ServiceForwardSection({
     <div data-testid="object-body-section-service" className="border-b border-border px-3 py-2 text-xs">
       <div className="flex items-center justify-between gap-2 pb-1">
         <h3 className="text-xs font-medium uppercase tracking-wide text-faint">{section.title}</h3>
-        <IconButton
-          icon="port-forward"
-          label="Port-forward"
-          text="Port-forward"
-          data-testid="service-forward-header"
-          aria-disabled={headerDisabled ? "true" : undefined}
-          aria-describedby={headerDisabled && notice !== null ? "service-forward-notice" : undefined}
-          onClick={headerDisabled ? undefined : (e) => openPopover(null, e.currentTarget)}
-        />
       </div>
       <SectionRows rows={preRows} />
       <div className="flex gap-2 py-0.5">

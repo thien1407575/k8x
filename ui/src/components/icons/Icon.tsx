@@ -33,6 +33,7 @@ export const ICON_NAMES = [
   "arrow-down", // ↓ next match
   // cs-38 action icons (DECISIONS #57)
   "plus",
+  "minus",
   "arrow-left",
   "terminal",
   "shell",
@@ -181,6 +182,7 @@ const DRAWINGS: Record<IconName, ReactElement> = {
     />
   ),
   plus: <path d="M8 3v10M3 8h10" {...LINE} />,
+  minus: <path d="M3 8h10" {...LINE} />,
   "arrow-left": <path d="M13 8H3M7 3.5 2.5 8 7 12.5" {...LINE} />,
   terminal: (
     <>
