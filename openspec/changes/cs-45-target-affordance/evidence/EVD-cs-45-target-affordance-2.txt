@@ -1,0 +1,16 @@
+EVD-cs-45-target-affordance-2 — slice 45-2 (table font + neutral sidebar)
+Date: 2026-11-26. Command: just ui-check; BASE_REF=e874123 just guard
+
+ui-check: tsc + eslint + vitest green. 404 files passed, 3938 tests passed, 0 failed.
+  ResourceTable.font, Sidebar.neutral (45-2 acceptance): PASS (red -> green).
+  cs-38 guards (Sidebar.kind.test etc.): PASS.
+  Integrity-acks: none (no frozen test needed editing; no existing assertion pinned border-accent / rounded-full / mono cells).
+
+guard:
+  zone-guard: branch=ai/cc/cs-45-target-affordance base=e874123 changed=6 zoneA=0 zoneB=0
+  test-integrity: OK
+
+Changes: ResourceTable.tsx isMonoColumn() + cell class; extra columns sans.
+         Sidebar.tsx active marker border-fg (2 places); kind marker rounded-sm.
+
+Manual GUI check: deferred (DECISIONS #32).

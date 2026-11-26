@@ -21,6 +21,8 @@ export type DockHeaderProps = {
   pinned: boolean;
   onTogglePin: () => void;
   onHide: () => void;
+  /** CS-46 (design §7): right zone only — the Pin duplicate is not rendered. Default false. */
+  hidePin?: boolean;
 };
 
 /** Same icon-button shape as the TabStrip controls (tokens only, C1). */
@@ -35,20 +37,22 @@ const HIDE_CHEVRON_CLASS: Readonly<Record<DockId, string>> = {
   right: "",
 };
 
-export default function DockHeader({ dock, label, pinned, onTogglePin, onHide }: DockHeaderProps) {
+export default function DockHeader({ dock, label, pinned, onTogglePin, onHide, hidePin = false }: DockHeaderProps) {
   return (
     <div data-testid={`dock-header-${dock}`} className="flex shrink-0 items-center">
-      <button
-        type="button"
-        data-testid={`dock-pin-${dock}`}
-        aria-pressed={pinned}
-        aria-label={pinned ? `Unpin ${label}` : `Pin ${label}`}
-        title={pinned ? `Unpin ${label} (auto-hide)` : `Pin ${label}`}
-        className={HEADER_BUTTON}
-        onClick={onTogglePin}
-      >
-        <Icon name="context" />
-      </button>
+      {!hidePin && (
+        <button
+          type="button"
+          data-testid={`dock-pin-${dock}`}
+          aria-pressed={pinned}
+          aria-label={pinned ? `Unpin ${label}` : `Pin ${label}`}
+          title={pinned ? `Unpin ${label} (auto-hide)` : `Pin ${label}`}
+          className={HEADER_BUTTON}
+          onClick={onTogglePin}
+        >
+          <Icon name="context" />
+        </button>
+      )}
       <button
         type="button"
         data-testid={`dock-hide-${dock}`}
