@@ -73,6 +73,8 @@ Implementers report, never edit:
 
 - **I-3** (added at G1) `tabTitle.test.ts:74-83` pins `tabTitleParts(terminal, target "").name === "Terminal"` → now the namespace (`checkout`), per `tabTitle.cs51.test.ts`. The `kindShort`, colour and settings halves stay valid. Lands with 51-1.
 
+- **I-4** (added 2026-11-26, Opus ops ack after 51-1 BLOCKED) `Icon.cs38.test.tsx:69` pins exactly 13+25 icon names → 51-1 appends `pin`, `no-desktop` (27 after the 13). Resolution: Opus relaxes the tail check to "contains the 25 cs-38 names" (order of the 13 originals and uniqueness still pinned); `Icon.cs51.test.tsx` pins the new names. Lands with 51-1.
+
 Resolution (ratified at G1): Opus edits those `it` blocks in the PR that lands the slice (51-1: I-3 changes the expected name to the fixture namespace; 51-2: delete I-1's first half and I-2), since the new files re-pin the same behaviour. Implementers still never edit them.
 
 ## 9. Security / privacy
