@@ -51,6 +51,12 @@ import { errorText } from "./InspectorView";
 import TopologyPanel from "../topology/TopologyPanel";
 import type { TopologyApi } from "../../lib/topology/useTopology";
 import type { TopoNode, TopologyRoot } from "../../lib/bindings";
+import { workloadHealthOf, workloadKindOf } from "../../lib/inspect/workload/health";
+import { ownsChild, warningsFor } from "../../lib/inspect/workload/related";
+import { useWarningEvents } from "../../lib/inspect/workload/useWarningEvents";
+import HealthChip from "./workload/HealthChip";
+import WorkloadOverview from "./workload/WorkloadOverview";
+import { useWorkloadChildren } from "./workload/useWorkloadChildren";
 
 export type ObjectSnapshot = { kindLabel: string; columns: readonly TableColumn[]; row: TableRow };
 
@@ -83,6 +89,8 @@ export type ObjectInspectorProps = {
   /** CS-21-2d pass-through to ObjectBody (see its props). */
   resolveOwner?: (apiVersion: string, kind: string) => { gvr: string; namespaced: boolean } | null;
   onShowResource?: (args: { gvr: string; namespace: string; select: string }) => void;
+  /** CS-47: present => a Logs icon per pod row of a workload overview (host: the CS-15 `openLogs`). */
+  onOpenLogs?: (pod: { namespace: string; name: string }) => void;
   /** CS-25-2 pass-through to ObjectBody (OQ-25-16): Service port-forward
    *  wiring; absent ⇒ the Service section stays read-only. */
   serviceForward?: ServiceForwardController;
@@ -207,6 +215,7 @@ function ObjectInspectorInner({
   onEditYaml,
   resolveOwner,
   onShowResource,
+  onOpenLogs,
   serviceForward,
   serviceEndpoints = true,
   topology,
@@ -282,6 +291,27 @@ function ObjectInspectorInner({
   // kinds follow `inspector.keepDeletedSnapshot`.
   const keepSnapshot = keepDeletedSnapshot && resource !== "secrets";
   const doc = useMemo(() => docOf(bodyStatus.jsonText), [bodyStatus.jsonText]);
+  // CS-47: workload kinds only; every other kind makes no workload call (hooks stay `enabled: false`).
+  const gvrKey =
+    ref === null ? "" : ref.group === "" ? `${ref.version}/${ref.resource}` : `${ref.group}/${ref.version}/${ref.resource}`;
+  const wKind = workloadKindOf(gvrKey);
+  const wNs = ref?.namespace ?? null;
+  const wName = ref?.name ?? "";
+  const wEnabled = useObjectBody && wKind !== null && doc !== null && wNs !== null;
+  const wEvents = useWarningEvents({ clusterId, namespace: wNs, tick: refreshTick, enabled: wEnabled });
+  const wLists = useWorkloadChildren({ clusterId, namespace: wNs ?? "", kind: wKind, name: wName, doc, tick: refreshTick, enabled: wEnabled });
+  const wWarnings =
+    wKind !== null && wEvents.status === "ready" ? warningsFor(wEvents.columns, wEvents.rows, { kind: wKind, name: wName, namespace: wNs }) : null;
+  let lastJobFailed = false;
+  if (wKind === "CronJob" && wLists.jobs.status === "ready") {
+    const cols = wLists.jobs.columns.map((c) => c.toLowerCase());
+    const at = cols.indexOf("status");
+    const newest = wLists.jobs.rows
+      .filter((r) => ownsChild({ kind: "CronJob", name: wName }, "Job", r.name))
+      .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))[0];
+    lastJobFailed = newest !== undefined && at >= 0 && newest.cells[at] === "Failed";
+  }
+  const wHealth = wEnabled && wKind !== null && doc !== null ? workloadHealthOf(wKind, doc, { warnings: wWarnings, lastJobFailed }) : null;
   // Copy name: always the route-validated name from the target, never cluster text.
   const [copyStatus, setCopyStatus] = useState<"Copied" | "Copy failed" | null>(null);
   const refName = ref?.name ?? null;
@@ -310,9 +340,10 @@ function ObjectInspectorInner({
     ref === null
       ? null
       : inspectorModelOf({
-          gvr: ref.group === "" ? `${ref.version}/${ref.resource}` : `${ref.group}/${ref.version}/${ref.resource}`,
+          gvr: gvrKey,
           namespace: ref.namespace ?? null,
           name: ref.name,
+          badge: wHealth === null ? null : { tone: wHealth.tone, text: wHealth.label },
           caps: { topology: topology !== undefined, logs: false, shell: false, portForward: false, scale: false, restart: false },
         });
   // A tab outside the model can never stay selected (§5).
@@ -577,6 +608,16 @@ function ObjectInspectorInner({
           name={name}
           eyebrow={model?.eyebrow ?? kindLabel}
           chips={chips}
+          badge={
+            model?.badge != null && !deleted ? (
+              <HealthChip
+                data-testid="object-inspector-badge"
+                tone={model.badge.tone}
+                label={model.badge.text}
+                title={wWarnings !== null ? `${wWarnings.count} warning events in the last hour` : undefined}
+              />
+            ) : undefined
+          }
           actions={rowActions}
           menu={menuEl}
           summary={loaded && !dropped && doc !== null ? summaryOf(resource, doc) : undefined}
@@ -596,6 +637,23 @@ function ObjectInspectorInner({
         >
           {/* Fixed tree positions: the ONE ObjectBody mount owns the load (one per target);
               hidden attributes, never unmounting, switch tabs. */}
+          {wKind !== null && wHealth !== null && doc !== null && wNs !== null && !dropped && (
+            <div hidden={selected !== "overview"}>
+              <WorkloadOverview
+                kind={wKind}
+                name={wName}
+                namespace={wNs}
+                doc={doc}
+                health={wHealth}
+                warnings={wWarnings}
+                lists={wLists}
+                active={selected === "overview"}
+                onShowEvents={() => setFrameTab("events")}
+                onShowResource={onShowResource}
+                onOpenLogs={onOpenLogs}
+              />
+            </div>
+          )}
           {overview !== null && (
             <div hidden={selected !== "overview"} data-testid="object-inspector-overview" className="border-b border-border px-3 py-2 text-xs">
               {overview.map((r) => (

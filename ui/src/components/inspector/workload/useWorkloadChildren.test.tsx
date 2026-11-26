@@ -18,7 +18,9 @@ const page = (names: string[]) => ({
 
 const base = { clusterId: "c1", namespace: "shop", kind: "Deployment" as const, name: "web", doc: DOC as Record<string, unknown> | null, tick: 0, enabled: true };
 
-beforeEach(() => listResourceTable.mockReset());
+beforeEach(() => {
+  listResourceTable.mockReset();
+});
 
 describe("useWorkloadChildren", () => {
   it("makes no call while disabled", async () => {

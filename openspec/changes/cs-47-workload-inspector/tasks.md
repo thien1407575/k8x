@@ -40,12 +40,12 @@ Allowed files:
 - `ui/src/App.tsx` (only: pass `onOpenLogs={(pod) => openLogs(pod)}` to the ObjectInspector mount; `openLogs(pod: PodRef)` exists in App and is the CS-15 entry point, so the prop is wired, not omitted - G1 ruling on OQ6)
 
 Tasks:
-- [ ] 2.1 Header badge from `workloadHealthOf` (non-workload kinds: unchanged DOM, no new call).
-- [ ] 2.2 Banner for warn/err with reasons + "View N warning events" → Events tab.
-- [ ] 2.3 Summary facts, Pods / ReplicaSets / Jobs / Claims sections, section-local error state (design §5, §8).
-- [ ] 2.4 Rendered Conditions table (§3); CronJob schedule + next run + suspended/unsupported/invalid states (§4).
-- [ ] 2.5 Pod/RS/Job/PVC links via `onShowResource`; Logs icon per pod row when `onOpenLogs` given (#57).
-- [ ] 2.6 Implementer tests: (a) Deployment 1/3 + ProgressDeadlineExceeded → badge Degraded, banner, owned pods listed, sibling-prefix pod absent; (b) one Pods call per identity and refresh tick; a failing Pods call leaves Conditions rendered; (c) StatefulSet shows PVC names and statuses; (d) Job Failed condition → err chip, not `Failed=True`; (e) CronJob next run text, Suspended and unsupported-timezone states; (f) a Pod/Service inspector issues no workload call; (g) retarget between two workloads never shows the first one's pods.
+- [x] 2.1 Header badge from `workloadHealthOf` (non-workload kinds: unchanged DOM, no new call).
+- [x] 2.2 Banner for warn/err with reasons + "View N warning events" → Events tab.
+- [x] 2.3 Summary facts, Pods / ReplicaSets / Jobs / Claims sections, section-local error state (design §5, §8).
+- [x] 2.4 Rendered Conditions table (§3); CronJob schedule + next run + suspended/unsupported/invalid states (§4).
+- [x] 2.5 Pod/RS/Job/PVC links via `onShowResource`; Logs icon per pod row when `onOpenLogs` given (#57).
+- [x] 2.6 Implementer tests (evidence: `evidence/EVD-cs-47-workload-inspector-2.txt`): (a) Deployment 1/3 + ProgressDeadlineExceeded → badge Degraded, banner, owned pods listed, sibling-prefix pod absent; (b) one Pods call per identity and refresh tick; a failing Pods call leaves Conditions rendered; (c) StatefulSet shows PVC names and statuses; (d) Job Failed condition → err chip, not `Failed=True`; (e) CronJob next run text, Suspended and unsupported-timezone states; (f) a Pod/Service inspector issues no workload call; (g) retarget between two workloads never shows the first one's pods.
 
 Checks: `just ui-check`, `just guard`. DoD: implementer tests green; existing `ObjectInspector.*` tests green (or listed under Integrity-ack); `git diff --stat` only Allowed files.
 
