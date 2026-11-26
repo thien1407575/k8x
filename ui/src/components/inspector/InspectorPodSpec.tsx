@@ -204,11 +204,11 @@ function PodSpecBody({ clusterId, namespace, pod, loadPodSpec, reloadToken }: In
                   <li
                     key={`${v.name}-${i}`}
                     data-testid={`inspector-volume-${i}`}
-                    className={`mono flex items-start gap-1 break-all ${hostPath ? "text-warn" : ""}`}
+                    className={`mono flex items-start gap-1 [overflow-wrap:anywhere] ${hostPath ? "text-warn" : ""}`}
                   >
                     {/* hostPath = icon + text + warn tone, never colour alone (D3). */}
                     {hostPath && <Icon name="warning" className="mt-0.5 shrink-0" />}
-                    <span className="min-w-0 break-all">
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
                       {displayText(v.name)}: {volumeSourceText(v.source)}
                     </span>
                   </li>
@@ -229,24 +229,24 @@ function PodSpecBody({ clusterId, namespace, pod, loadPodSpec, reloadToken }: In
               {c.mounts.length > 0 && (
                 <ul data-testid={`inspector-mounts-${c.name}`} className="mt-0.5 flex flex-col gap-0.5">
                   {c.mounts.map((m, i) => (
-                    <li key={`${m.mountPath}-${i}`} className="mono break-all">
+                    <li key={`${m.mountPath}-${i}`} className="mono [overflow-wrap:anywhere]">
                       {mountText(m)}
                     </li>
                   ))}
                 </ul>
               )}
               {c.liveness !== null && (
-                <div data-testid={`inspector-probe-${c.name}-liveness`} className="mono mt-0.5 break-all">
+                <div data-testid={`inspector-probe-${c.name}-liveness`} className="mono mt-0.5 [overflow-wrap:anywhere]">
                   Liveness: {probeText(c.liveness)}
                 </div>
               )}
               {c.readiness !== null && (
-                <div data-testid={`inspector-probe-${c.name}-readiness`} className="mono mt-0.5 break-all">
+                <div data-testid={`inspector-probe-${c.name}-readiness`} className="mono mt-0.5 [overflow-wrap:anywhere]">
                   Readiness: {probeText(c.readiness)}
                 </div>
               )}
               {c.startup !== null && (
-                <div data-testid={`inspector-probe-${c.name}-startup`} className="mono mt-0.5 break-all">
+                <div data-testid={`inspector-probe-${c.name}-startup`} className="mono mt-0.5 [overflow-wrap:anywhere]">
                   Startup: {probeText(c.startup)}
                 </div>
               )}
@@ -258,7 +258,7 @@ function PodSpecBody({ clusterId, namespace, pod, loadPodSpec, reloadToken }: In
             <span className="text-muted">Tolerations</span>
             <ul data-testid="inspector-tolerations" className="mt-0.5 flex flex-col gap-0.5">
               {data.tolerations.map((t, i) => (
-                <li key={i} className="mono break-all">
+                <li key={i} className="mono [overflow-wrap:anywhere]">
                   {tolerationText(t)}
                 </li>
               ))}
@@ -271,7 +271,7 @@ function PodSpecBody({ clusterId, namespace, pod, loadPodSpec, reloadToken }: In
             <span className="text-muted">Node-Selectors</span>
             <ul data-testid="inspector-node-selector" className="mt-0.5 flex flex-col gap-0.5">
               {data.nodeSelector.map((kv, i) => (
-                <li key={`${kv.key}-${i}`} className="mono break-all">
+                <li key={`${kv.key}-${i}`} className="mono [overflow-wrap:anywhere]">
                   {nodeSelectorText(kv)}
                 </li>
               ))}
@@ -280,7 +280,7 @@ function PodSpecBody({ clusterId, namespace, pod, loadPodSpec, reloadToken }: In
         )}
 
         {data.affinity !== null && (
-          <p data-testid="inspector-affinity" className="mono mt-1.5 break-all">
+          <p data-testid="inspector-affinity" className="mono mt-1.5 [overflow-wrap:anywhere]">
             Affinity: {affinityText(data.affinity)}
           </p>
         )}

@@ -122,10 +122,13 @@ describe("Secret Data inside the frame", () => {
     expect(screen.queryByTestId("secret-value")).toBeNull();
   });
 
-  it("collapsing Events or Metadata does not re-mask or collapse Data", async () => {
+  // CS-46 integrity-ack: Events is a tab now. Visiting it (and back) or collapsing Metadata
+  // neither re-masks nor collapses Data.
+  it("visiting the Events tab or collapsing Metadata does not re-mask or collapse Data", async () => {
     const { row, container } = await ready();
     await reveal(row);
-    fireEvent.click(screen.getByTestId("section-events-toggle"));
+    fireEvent.click(screen.getByRole("tab", { name: "Events" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     fireEvent.click(screen.getByTestId("section-metadata-toggle"));
     expect(screen.getByTestId("section-data-toggle").getAttribute("aria-expanded")).toBe("true");
     expect(container.innerHTML).toContain(MARKER);
