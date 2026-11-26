@@ -246,25 +246,21 @@ describe("start failure copy (OQ-25-8/9/15)", () => {
   });
 });
 
-describe("header Port-forward button + picker", () => {
-  it("opens the popover with a radio per FORWARDABLE port; the choice decides servicePort", async () => {
+describe("row Forward buttons are the only start controls (CS-49 removed the header button)", () => {
+  it("there is no header Port-forward button", async () => {
+    const sec = await renderService(controller());
+    expect(within(sec).queryByTestId("service-forward-header")).toBeNull();
+  });
+
+  it("a row opens the popover preselected on its port; the row decides servicePort", async () => {
     const sf = controller();
     const sec = await renderService(sf);
-    fireEvent.click(within(sec).getByTestId("service-forward-header"));
+    fireEvent.click(within(rowOf(sec, 9100)).getByRole("button"));
     const dialog = await screen.findByRole("dialog", { name: "Port forward web" });
-    const group = within(dialog).getByRole("radiogroup");
-    const radios = within(group).getAllByRole("radio");
-    expect(radios).toHaveLength(2); // 80 and 9100; the UDP port is not offered
-    expect((radios[0] as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(radios[1]);
+    expect(within(dialog).getByText(/9100/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Start" }));
     await waitFor(() => expect(sf.start).toHaveBeenCalledTimes(1));
     expect(sf.start).toHaveBeenCalledWith({ namespace: "shop", service: "web", servicePort: 9100, localPort: 9100 });
-  });
-
-  it("its visible name is Port-forward", async () => {
-    const sec = await renderService(controller());
-    expect(within(sec).getByTestId("service-forward-header").textContent).toContain("Port-forward");
   });
 });
 
@@ -279,16 +275,16 @@ describe("non-forwardable Services and ports", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("ExternalName: every row and the header button are disabled with the reason", async () => {
+  it("ExternalName: every row button is disabled with the reason", async () => {
     const doc = {
       ...SERVICE,
       spec: { type: "ExternalName", externalName: "db.example.com", ports: [{ port: 5432 }] },
     };
     const sec = await renderService(controller(), doc);
     expect(rowOf(sec, 5432).textContent).toContain("ExternalName Services cannot be forwarded");
-    const header = within(sec).getByTestId("service-forward-header");
-    expect(header.getAttribute("aria-disabled") === "true" || (header as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(header);
+    const rowBtn = within(rowOf(sec, 5432)).getByRole("button");
+    expect(rowBtn.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(rowBtn);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -298,7 +294,7 @@ describe("non-forwardable Services and ports", () => {
     expect(rowOf(sec, 80).textContent).toContain("Service has no selector");
   });
 
-  it("cap reached (8 forwards): every row and the header are disabled with the cap reason", async () => {
+  it("cap reached (8 forwards): every row is disabled with the cap reason", async () => {
     const forwards = Array.from({ length: 8 }, (_, i) =>
       info({ forwardId: `f${i}`, service: undefined, servicePort: undefined, pod: `p${i}`, localPort: 30000 + i }),
     );
@@ -307,14 +303,13 @@ describe("non-forwardable Services and ports", () => {
     for (const row of within(sec).getAllByTestId("service-port-row")) {
       expect(within(row).getByRole("button").getAttribute("aria-disabled")).toBe("true");
     }
-    const header = within(sec).getByTestId("service-forward-header");
-    expect(header.getAttribute("aria-disabled") === "true" || (header as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("cluster not connected: forwarding is disabled", async () => {
     const sec = await renderService(controller({ connected: false }));
-    const header = within(sec).getByTestId("service-forward-header");
-    expect(header.getAttribute("aria-disabled") === "true" || (header as HTMLButtonElement).disabled).toBe(true);
+    for (const row of within(sec).getAllByTestId("service-port-row")) {
+      expect(within(row).getByRole("button").getAttribute("aria-disabled")).toBe("true");
+    }
   });
 });
 
