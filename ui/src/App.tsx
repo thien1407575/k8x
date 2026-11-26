@@ -75,6 +75,7 @@ import { IconButton } from "./components/icons/IconButton";
 import InspectorView from "./components/inspector/InspectorView";
 import InspectorResizeHandle from "./components/inspector/frame/InspectorResizeHandle";
 import { INSPECTOR_WIDTH_DEFAULT } from "./lib/inspect/panelWidth";
+import { placePopover } from "./lib/popoverPosition";
 import ObjectInspector, { type ObjectSnapshot } from "./components/inspector/ObjectInspector";
 import LogsView from "./components/logs/LogsView";
 import MutationDialog from "./components/mutation/MutationDialog";
@@ -5595,31 +5596,6 @@ export default function App() {
               startPfFlow({ namespace: activity.namespace, name: shellPod }, trigger, trigger, { container, port });
             }
           : undefined;
-      // CS-39 (amendment): the port TEXT quick-forwards to a free local port
-      // (localPort 0), no dialog; a typed rejection propagates to the chip.
-      // Named const (not an annotated async arrow inside `?:`): Babel (vite dev,
-      // plugin-react) rejects the latter ("Did not expect a type annotation").
-      const quickForwardPort = async (podName: string, port: number): Promise<void> => {
-        const cluster = pinnedRef.current;
-        if (cluster === null) {
-          throw { kind: "notFound", message: "Cluster is not connected" } satisfies IpcError;
-        }
-        await startForward(
-          {
-            pod: { namespace: activity.namespace, name: podName },
-            clusterId: cluster.id,
-            containers: null,
-            trigger: null,
-            focusBack: null,
-          },
-          port,
-          0,
-        );
-      };
-      const onPortQuickForward =
-        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
-          ? (_container: string, port: number) => quickForwardPort(shellPod, port)
-          : undefined;
       // CS-12-2 (design §4.5 / ui-ux §2.1): RBAC-aware Delete… for this pod of
       // the window's cluster. Same guard as Shell (connected + real pod +
       // namespaced); the button dispatches resource.delete (source "menu") —
@@ -5673,7 +5649,6 @@ export default function App() {
           onContainerLogs={onContainerLogs}
           onContainerShell={onContainerShell}
           onPortForward={onPortForward}
-          onPortQuickForward={onPortQuickForward}
           portForwards={forwardInfos}
           onOpenPortForwards={() => setForwardsOpen(true)}
           safeCluster={windowSafe}
@@ -6294,11 +6269,12 @@ export default function App() {
     if (el === null) {
       return { left: Math.max(8, Math.round(window.innerWidth / 2 - width / 2)), top: 96 };
     }
-    const rect = el.getBoundingClientRect();
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-    const below = rect.bottom + 4;
-    const top = below + 380 > window.innerHeight && rect.top > 384 ? rect.top - 384 : below;
-    return { left: Math.round(left), top: Math.round(Math.max(8, top)) };
+    const p = placePopover(
+      el.getBoundingClientRect(),
+      { width, height: 380 },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    return { left: Math.round(p.left), top: Math.round(p.top) };
   };
 
   /** CS-11-2: the forwards list sits above the statusbar's left side (ui-ux
@@ -7222,7 +7198,7 @@ export default function App() {
           immediately with a skeleton while describePod resolves. Nothing is
           forwarded before Start; names are cluster data → text only (§7). */}
       {pfFlow !== null && (
-        <div className="fixed z-40" style={pfFlowAnchor()}>
+        <div className="fixed z-50" style={pfFlowAnchor()}>
           <PortForwardDialog
             namespace={pfFlow.pod.namespace}
             pod={pfFlow.pod.name}
