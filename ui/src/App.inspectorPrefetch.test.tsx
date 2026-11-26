@@ -211,11 +211,9 @@ describe("App — Inspector prefetch (CS-41)", () => {
     await connectAndList(podsIn("checkout", 25));
     await waitFor(() => expect(calls().length).toBe(4));
     const titlebar = screen.getByTestId("titlebar");
-    fireEvent.click(within(titlebar).getByTestId("ns-picker-trigger"));
-    fireEvent.click(screen.getByTestId("ns-picker-option-checkout")); // uncheck the pin
-    fireEvent.change(screen.getByTestId("ns-picker-manual"), { target: { value: "payments" } });
-    fireEvent.click(screen.getByTestId("ns-picker-add"));
-    fireEvent.click(screen.getByTestId("ns-picker-apply"));
+    fireEvent.click(within(titlebar).getByTestId("ns-scope-trigger"));
+    fireEvent.change(screen.getByTestId("ns-scope-filter"), { target: { value: "payments" } });
+    fireEvent.click(screen.getByTestId("ns-scope-use"));
     await waitFor(() => expect(lastSub().args.namespace).toBe("payments"));
     sync(lastSub(), podsIn("payments", 25, "q"));
     await screen.findByText("q-00");

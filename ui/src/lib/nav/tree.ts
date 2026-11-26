@@ -273,3 +273,16 @@ export function navGroupOf(group: string, resource: string): NavGroupId | null {
   if (group.includes(".")) return "custom";
   return null;
 }
+
+/**
+ * CS-44: static sidebar label of a built-in resource (`deployments` -> `Deployments`), or
+ * `null` when no slot has that resource. Keyed by resource only (the sidebar has the same
+ * limit); reads the SAME `GROUP_SLOTS` table, never a second copy.
+ */
+export function staticKindLabel(resource: string): string | null {
+  for (const g of GROUP_SLOTS) {
+    const slot = g.slots.find((s) => s.resource === resource);
+    if (slot !== undefined) return slot.label;
+  }
+  return null;
+}

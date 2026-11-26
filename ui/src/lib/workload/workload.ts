@@ -20,7 +20,13 @@
  * so the exported aliases name exactly those — no field changes.
  */
 import { Channel } from "@tauri-apps/api/core";
-import { isMockMode } from "../api";
+import { isDemoMode, isMockMode } from "../api";
+import {
+  demoExecuteDrain,
+  demoPrepareDrain,
+  demoRolloutHistory,
+  demoRolloutStatus,
+} from "../mock/demoWrites";
 import {
   commands,
   type Access,
@@ -251,6 +257,7 @@ async function unwrap<T>(
 
 /** RBAC preflight (display-only, fail-open). Mock: allowed/notApplicable per `opsActionsFor`; no IPC. */
 export async function opsAccess(clusterId: string, target: ResourceRef): Promise<OpsAccess> {
+  // CS-54: the demo answers exactly like plain mock mode (allowed / notApplicable).
   if (isMockMode()) {
     const actions = opsActionsFor(target);
     return {
@@ -264,12 +271,14 @@ export async function opsAccess(clusterId: string, target: ResourceRef): Promise
 
 /** Live rollout status (the panel polls this every 2 s while open — design D5). */
 export async function rolloutStatus(clusterId: string, target: ResourceRef): Promise<RolloutStatus> {
+  if (isDemoMode()) return demoRolloutStatus(target);
   if (isMockMode()) throw NEEDS_DESKTOP;
   return unwrap(commands.workloadRolloutStatus(clusterId, target));
 }
 
 /** Revision history, newest first (≤ 50). */
 export async function rolloutHistory(clusterId: string, target: ResourceRef): Promise<RolloutHistory> {
+  if (isDemoMode()) return demoRolloutHistory(target);
   if (isMockMode()) throw NEEDS_DESKTOP;
   return unwrap(commands.workloadRolloutHistory(clusterId, target));
 }
@@ -280,12 +289,14 @@ export async function prepareDrain(args: {
   node: string;
   options: DrainOptions;
 }): Promise<DrainPlan> {
+  if (isDemoMode()) return demoPrepareDrain(args);
   if (isMockMode()) throw NEEDS_DESKTOP;
   return unwrap(commands.nodeDrainPrepare({ clusterId: args.clusterId, node: args.node, options: args.options }));
 }
 
 /** Cancel a running drain (the safe direction — no confirmation step). */
 export async function cancelDrain(drainId: string): Promise<boolean> {
+  if (isDemoMode()) return false; // the simulated drain finishes synchronously: nothing is running to cancel
   if (isMockMode()) throw NEEDS_DESKTOP;
   return unwrap(commands.nodeDrainCancel(drainId));
 }
@@ -302,6 +313,7 @@ export async function executeDrain(
   args: { clusterId: string; drainId: string },
   onEvent: (event: DrainEvent) => void,
 ): Promise<DrainSummary> {
+  if (isDemoMode()) return demoExecuteDrain(args, onEvent);
   if (isMockMode()) throw NEEDS_DESKTOP;
 
   // ONE Channel per execute (CS-15 pattern); the handler is set BEFORE the

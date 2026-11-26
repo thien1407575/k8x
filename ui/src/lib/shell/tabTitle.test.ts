@@ -74,7 +74,8 @@ describe("tabTitleParts", () => {
   it("terminal and settings tabs are neutral and always have a non-empty name", () => {
     const term = tabTitleParts(act({ kind: "terminal", zone: "bottom", target: "" }));
     expect(term.kindShort).toBe("term");
-    expect(term.name).toBe("Terminal");
+    // Integrity-ack I-3 (Opus G1, cs-51): a terminal with no target is named by its namespace.
+    expect(term.name).toBe("checkout");
     expect(term.colorVar).toBe(NEUTRAL_COLOR_VAR);
     const settings = tabTitleParts(act({ kind: "settings", target: "" }));
     expect(settings.kindShort).toBe("app");
