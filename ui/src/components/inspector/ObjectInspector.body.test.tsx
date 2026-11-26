@@ -57,10 +57,10 @@ describe("ObjectInspector with loadObject + loadEvents", () => {
   it("renders ObjectBody (overview + JSON + events) and never calls loadManifest", async () => {
     const { loadManifest, loadObject, loadEvents } = setup();
     await screen.findByTestId("object-body-overview");
-    // CS-34 R-1c-1: Raw JSON is collapsed by default; open it before asserting the JSON body.
-    const jsonToggle = screen.getByTestId("section-json-toggle");
-    if (jsonToggle.getAttribute("aria-expanded") === "false") fireEvent.click(jsonToggle);
+    // CS-46 integrity-ack: Raw JSON is the YAML tab and Events its own tab; select each, then assert.
+    fireEvent.click(screen.getByRole("tab", { name: "YAML" }));
     expect(await screen.findByTestId("object-body-json")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Events" }));
     await screen.findByTestId("object-events-empty");
     expect(screen.queryByTestId("object-inspector-manifest")).toBeNull();
     expect(loadManifest).not.toHaveBeenCalled();

@@ -94,6 +94,12 @@ export type TabStripProps = {
   safeCluster?: boolean;
   /** CS-37: tab menu "Mark as safe" / "Remove safe flag"; absent ⇒ no item. */
   onToggleSafe?: () => void;
+  /**
+   * CS-46 (design §7): the tab body's frame owns Close, so the per-tab × and Pin
+   * buttons are not rendered (Close/Pin stay in the tab's overflow menu).
+   * Default false = unchanged (bottom dock, main zone).
+   */
+  frameOwnsClose?: boolean;
 };
 
 /** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */
@@ -149,6 +155,7 @@ export default function TabStrip({
   onRedock,
   safeCluster = false,
   onToggleSafe,
+  frameOwnsClose = false,
 }: TabStripProps) {
   /** Id of the tab whose actions menu is open — at most one at a time. */
   const [menuTabId, setMenuTabId] = useState<string | null>(null);
@@ -409,27 +416,31 @@ export default function TabStrip({
             {/* CS-26-4 (R-26-7): real pin toggle, sibling of the tab button
                 (never nested — no button in button). Visible on hover/focus,
                 always when pinned; the aria-label/pressed carry the state. */}
-            <button
-              type="button"
-              data-testid="tab-pin-toggle"
-              aria-label={activity.pinned ? "Unpin tab" : "Pin tab"}
-              aria-pressed={activity.pinned}
-              tabIndex={tabIndex}
-              className={`${ICON_BUTTON}${activity.pinned ? "" : " opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
-              onClick={() => onTogglePin(activity.id)}
-            >
-              <Icon name="context" />
-            </button>
-            <button
-              type="button"
-              data-testid="tab-close"
-              aria-label={`Close ${title}`}
-              tabIndex={tabIndex}
-              className={ICON_BUTTON}
-              onClick={() => onClose(activity.id)}
-            >
-              <Icon name="close" />
-            </button>
+            {!frameOwnsClose && (
+              <button
+                type="button"
+                data-testid="tab-pin-toggle"
+                aria-label={activity.pinned ? "Unpin tab" : "Pin tab"}
+                aria-pressed={activity.pinned}
+                tabIndex={tabIndex}
+                className={`${ICON_BUTTON}${activity.pinned ? "" : " opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
+                onClick={() => onTogglePin(activity.id)}
+              >
+                <Icon name="context" />
+              </button>
+            )}
+            {!frameOwnsClose && (
+              <button
+                type="button"
+                data-testid="tab-close"
+                aria-label={`Close ${title}`}
+                tabIndex={tabIndex}
+                className={ICON_BUTTON}
+                onClick={() => onClose(activity.id)}
+              >
+                <Icon name="close" />
+              </button>
+            )}
             <button
               type="button"
               data-testid="tab-menu-button"
