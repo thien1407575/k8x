@@ -9,7 +9,7 @@ Requirements: R-53-1 tab kind, R-53-2 sidebar parity, R-53-3 breadcrumb, R-53-4 
 - Dedupe key: `(kind, clusterId, namespace)`; selecting a release changes the target of the same tab, it does not open a tab.
 - Not a session kind, no close confirm; becomes `stale` like data tabs when the window cluster differs (#34: the tab stays pinned to its cluster; the panel never switches context).
 - `App.tsx` (hot file): remove the `helmOpen` state and cover branch; `renderZone` renders `<HelmPanel>` for a `helm` activity; "Back to tabs" button deleted. Commands `helm.releases.open | helm.release.rollback | helm.release.uninstall` open/activate a helm tab (as `onNavOpen` does) instead of `setHelmOpen(true)`.
-- `HelmPanel`: selection is controlled by the tab target (`selected` + `onSelect(ref | null)` props); the internal selection `useState` goes. The banner line `Helm releases — <context>` is dropped (cluster is shown once, in the titlebar — CS-27).
+- `HelmPanel`: selection is controlled by the tab target (`selected` + `onSelect(ref | null)` props); the internal selection `useState` goes. The banner `helm-panel-banner` stays (G1: pinned by `HelmPanel.test.tsx`; removal is a follow-up).
 
 ## 2. Sidebar row (R-53-2)
 - `Sidebar.tsx`: label "Helm releases", trailing `<Icon name="chevron-right">` (aria-hidden). `helm.onOpen(opts?: { newTab?: boolean })`; Ctrl/Cmd+click and `auxclick` button 1 pass `{ newTab: true }`; click/Enter/Space unchanged (preview). Existing `Sidebar.helm.test.tsx` stays green (`nav-helm` id and `helm.onOpen` unchanged).

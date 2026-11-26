@@ -17,9 +17,10 @@ Never touch: Zone A (`zones.toml`), `docs/vi/TASKS.md`, `ui/src/lib/bindings.ts`
 ## 53-1 — Kind, breadcrumb, sidebar row
 Allowed files:
 - `ui/src/lib/shell/activity.ts`, `ui/src/lib/shell/tabTitle.ts`
+- `ui/src/lib/nav/kindMeta.ts` (only: `helm` entry in the exhaustive `TOOL_LABELS` record; G1)
 - `ui/src/lib/commands/breadcrumb.ts`
 - `ui/src/components/shell/Sidebar.tsx`
-- the ui-shell kind table in docs, only if one exists (grep `ACTIVITY_KINDS` in docs first)
+- `docs/vi/design/ui-shell.md` (only: add `helm` to the closed kind enum, §3 line "`kind` là **enum đóng**" and §13.1; G1)
 
 Tasks:
 - [ ] 1.1 Add `helm` kind, label, tab title parts (design §1).
@@ -39,7 +40,7 @@ Tasks:
 - [ ] 2.2 Commands `helm.releases.open|release.rollback|release.uninstall` open/activate the tab.
 - [ ] 2.3 Implementer test: opening Helm keeps the Pods tab; closing the Helm tab returns to Pods; the breadcrumb shows the release after selection.
 
-Existing `HelmPanel*.test.tsx` that assert the banner or internal selection go to Integrity-ack (report, do not edit).
+G1 ruling: KEEP the `helm-panel-banner` (`HelmPanel.test.tsx:43` pins it); banner removal is out of scope. Existing `HelmPanel*.test.tsx` that assert internal selection go to Integrity-ack (report, do not edit).
 
 ## 53-3 — Compact empty state
 Allowed files: `ui/src/components/helm/ReleasesTable.tsx`
