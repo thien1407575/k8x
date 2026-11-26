@@ -5817,7 +5817,7 @@ export default function App() {
       }
       return (
         <ResourceTable
-          key={activity.id}
+          key={`${activity.id}:${activity.namespace}`}
           activity={activity}
           onShowAllNamespaces={() =>
             dispatchShell({

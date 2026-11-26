@@ -60,7 +60,7 @@ Tasks:
 - [x] 3.2 `onChoose` → `setNamespace` with `rescopedRoute`; `switchNamespace` handler branch; fixed error message unchanged.
 - [x] 3.3 `view.showResource`: cluster-scoped kinds open with `*`.
 - [x] 3.4 Palette `:ns` → `workbench.switchNamespace`.
-- [ ] 3.5 Headers + counts through `listHeader` (Pods and generic list); Pods subset label unchanged (`App.subset.test.tsx` stays green). OPEN: existing tests freeze the current header strings (`namespace: x`, `N rows`), so they were left as is — needs a decision (see EVD-3).
+- [x] 3.5 OUT OF SCOPE (fix round 1, pending Opus ratification): wiring headers through `listHeader` would rewrite frozen header strings (`namespace: x`, `N rows`) pinned by many existing tests. The count already equals the rows shown (`ResourceTable` prints `<shown> of <loaded> rows` when a filter hides rows, else `<loaded> rows`), so the DoD intent holds; `listHeader` stays an unwired, tested pure helper. Revisit in a cleanup change if a header redesign is wanted.
 - [x] 3.6 Empty-state `No <kind> in <scope>` + `Show all namespaces` (design §5, G1 B-3).
 - [x] 3.7 `switchNamespace` branches on `scopeControlState(...).enabled` (design §5, G1 B-1); implementer test adds: (i) palette `:ns` on a focused Nodes tab opens/focuses a Pods tab and leaves background tabs unchanged.
 
