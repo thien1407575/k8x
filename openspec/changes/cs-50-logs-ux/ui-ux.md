@@ -14,7 +14,7 @@ One row above the toolbar: `pod/<name> · <namespace>`, mono `text-xs`, `text-mu
 ## 4. Toolbar — mockup: dock header buttons
 - Container select, Previous container (icon toggle), tail / since selects: unchanged.
 - **Load older**: icon button, glyph `load-older` (up-arrow onto a top bar), tooltip + aria-label "Load older lines", 24 px target, focus ring. **Deviation from the mockup**: the mockup shows a text link row at the top of the log region; #57 requires an icon, and a row inside the virtualized region would offset `scrollToIndex`, so it stays in the toolbar.
-- **Follow**: icon toggle, glyph "play + end bar", tooltip + aria-label "Follow", `aria-pressed`; pressed = accent tint. **Deviation**: the mockup shows `Following`/`Paused` text with pause/play; text is dropped (#57). `N new lines` (status row) still appears while paused.
+- **Follow**: icon toggle, glyph "play + end bar", tooltip + aria-label "Follow", `aria-pressed`; no pressed tint in this CS (shared IconButton has no pressed style, Q6). **Deviation**: the mockup shows `Following`/`Paused` text with pause/play; text is dropped (#57). `N new lines` (status row) still appears while paused.
 - Level filter chips from the mockup are **not built** (Q1).
 
 ## 5. Previous banner — mockup: Previous container = on

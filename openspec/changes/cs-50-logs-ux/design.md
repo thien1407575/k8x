@@ -53,7 +53,7 @@ Row: `[ts?] [level tag column] [message]`, `gap-2`, `text-xs` mono, `ROW_HEIGHT`
 
 ## 6. Toolbar (slice 50-3)
 
-- **Follow**: stays an `IconButton` named `Follow`, `aria-pressed`, testid `logs-follow`. A constant label + `aria-pressed` is kept (CS-15 tests rely on it); the pressed state is shown by a layout-token-only `className`/`aria-pressed:` variant (accent tint), per the `IconButton` contract. Mockup shows `Following/Paused` text: rejected for #57; the pressed tint + the new glyph carry the state, and the status row already shows `N new lines` while paused.
+- **Follow**: stays an `IconButton` named `Follow`, `aria-pressed`, testid `logs-follow` (constant label + `aria-pressed`; CS-15 tests rely on it). No pressed tint is added in this CS (G1 fix): `IconButton.className` is layout tokens only and the shared button has no `aria-pressed` style, so a tint needs a shared-chrome change outside the Allowed files (Q6). State stays exposed through `aria-pressed`, the new glyph, and the status row `N new lines` while paused. Mockup `Following/Paused` text rejected for #57.
 - **Load older**: `IconButton icon="load-older" label="Load older lines"`, testid `logs-load-older`, same behaviour (tail × 4, capped 50 000) and same visibility rule (hidden when tail is All). Stays in the toolbar (not a top row inside the virtualized region: a sticky row would shift every `scrollToIndex` offset). Mockup deviation noted in `ui-ux.md`.
 - **Previous container banner**: when `options.previous` is true, render a `role="status"` strip (`data-testid="logs-previous-banner"`) between the toolbar and the log region: `Previous instance of <container> · restarted <N>×`. `N` = `restartCount` of the selected container row (already loaded). Not rendered when `previous` is false. No exit code / time (Q2).
 
@@ -70,3 +70,4 @@ Expected existing-test impact (Integrity-ack, exact): `components/logs/LogsView.
 - **Q3 Tab label size** (`TabStrip.tsx:397`, `text-2xs`, shared chrome used by every kind). Recommend: raise in the tab-strip CS (critique §3 Chrome), not here; LogsView itself has no sub-body-size label after this CS.
 - **Q4 Timestamp zone/date**. UTC, time only. Recommend keep; a local-time / date-on-day-change option can ride on the Settings "Show timestamps" row later.
 - **Q5 Level detection always on?** Detection is heuristic. Recommend always on (the tag is text, harmless on a miss); revisit if users report false positives.
+- **Q6 Pressed-state style for icon toggles** (Follow, Wrap, Timestamps, Previous container). `IconButton` has no `aria-pressed` visual. Recommend: one shared-chrome follow-up (IconButton token variant + its pin tests), not CS-50.
