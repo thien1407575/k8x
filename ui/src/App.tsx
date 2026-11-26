@@ -208,7 +208,6 @@ import {
   toRouteQuery,
 } from "./lib/filter/route";
 import { awaitPendingCloses } from "./lib/closeWait";
-import { copyText } from "./lib/clipboard";
 import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
 import { objectInspectorTarget, objectRefOf, parseObjectTarget } from "./lib/inspect/object";
 import { usageListArgsOf, usageScopeKey } from "./lib/metrics/listScope";
@@ -5260,57 +5259,48 @@ export default function App() {
         // scope="cluster" (Delete… only, protected/RBAC-aware); namespaced
         // objects keep the CS-12 behaviour. YAML goes THROUGH the registry (R2).
         const objClusterScope = objNs === null || objNs === "";
-        const objActions = (
-          <>
-            <IconButton
-              icon="yaml"
-              label="Open YAML"
-              title="Open YAML (y)"
-              data-testid="object-inspector-yaml"
-              onClick={() =>
-                registry.dispatch(
-                  {
-                    id: "resource.editYaml",
-                    args: { gvr, name: objName, ...(objNs !== null ? { namespace: objNs } : {}) },
-                    source: "menu",
-                  },
-                  whenContextOf(document.activeElement),
-                )
-              }
+        // CS-46: Copy name / Edit YAML come from the inspector model (same registry
+        // command); Scale/Restart are icons in the row, Delete only in the ⋯ menu —
+        // both halves are the SAME ResourceActions gating and the SAME dispatch.
+        const onObjAction = (kind: MutationKind): void => {
+          if (objClusterScope) {
+            // CS-28: the cluster surface uses the SAME resource.delete
+            // handler (openMutation). The registry schema keeps
+            // `namespace` required (frozen TARGET_ARGS; Q4: the
+            // command path stays closed for cluster-scoped objects),
+            // so the button calls the handler directly — same guards,
+            // same ONE dialog; the backend proves the scope.
+            openMutation(kind, { gvr, name: objName });
+            return;
+          }
+          registry.dispatch(
+            { id: `resource.${kind}`, args: { gvr, namespace: objNs, name: objName }, source: "menu" },
+            whenContextOf(document.activeElement),
+          );
+        };
+        const objResourceActions = (part: "row" | "menu") =>
+          pinned !== null ? (
+            <ResourceActions
+              presentation="frame"
+              framePart={part}
+              safeCluster={windowSafe}
+              onOpenClusters={openClusters}
+              clusterId={pinned.id}
+              target={objRef}
+              scope={objClusterScope ? "cluster" : "namespaced"}
+              onAction={onObjAction}
             />
-            <IconButton
-              icon="copy"
-              label="Copy name"
-              data-testid="object-inspector-copy"
-              onClick={() => void copyText(objName).catch(() => undefined)}
-            />
-            {pinned !== null ? (
-              <ResourceActions
-                safeCluster={windowSafe}
-                onOpenClusters={openClusters}
-                clusterId={pinned.id}
-                target={objRef}
-                scope={objClusterScope ? "cluster" : "namespaced"}
-                onAction={(kind) => {
-                  if (objClusterScope) {
-                    // CS-28: the cluster surface uses the SAME resource.delete
-                    // handler (openMutation). The registry schema keeps
-                    // `namespace` required (frozen TARGET_ARGS; Q4: the
-                    // command path stays closed for cluster-scoped objects),
-                    // so the button calls the handler directly — same guards,
-                    // same ONE dialog; the backend proves the scope.
-                    openMutation(kind, { gvr, name: objName });
-                    return;
-                  }
-                  registry.dispatch(
-                    { id: `resource.${kind}`, args: { gvr, namespace: objNs, name: objName }, source: "menu" },
-                    whenContextOf(document.activeElement),
-                  );
-                }}
-              />
-            ) : null}
-          </>
-        );
+          ) : undefined;
+        const onObjEditYaml = (): void => {
+          registry.dispatch(
+            {
+              id: "resource.editYaml",
+              args: { gvr, name: objName, ...(objNs !== null ? { namespace: objNs } : {}) },
+              source: "menu",
+            },
+            whenContextOf(document.activeElement),
+          );
+        };
         return (
           <ObjectInspector
             key={activity.id}
@@ -5326,7 +5316,9 @@ export default function App() {
             sectionShortcuts={settings.values.inspectorSectionShortcuts}
             keepDeletedSnapshot={settings.values.inspectorKeepDeletedSnapshot}
             serviceEndpoints={settings.values.inspectorServiceEndpoints}
-            actions={objActions}
+            actions={objResourceActions("row")}
+            menuActions={objResourceActions("menu")}
+            onEditYaml={onObjEditYaml}
             topology={
               pinned !== null && !objClusterScope && objNs !== null && topoKindOfGvr(gvr) !== null
                 ? {
@@ -5415,9 +5407,12 @@ export default function App() {
       // the window's cluster. Same guard as Shell (connected + real pod +
       // namespaced); the button dispatches resource.delete (source "menu") —
       // the handler re-checks the cluster and opens the one confirm dialog.
-      const inspectorActions =
+      // CS-46: Pod Delete lives only in the ⋯ menu (frame presentation, menu part).
+      const inspectorMenuActions =
         pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES ? (
           <ResourceActions
+            presentation="frame"
+            framePart="menu"
             safeCluster={windowSafe}
             onOpenClusters={openClusters}
             clusterId={pinned.id}
@@ -5434,6 +5429,18 @@ export default function App() {
             }}
           />
         ) : undefined;
+      const onPodEditYaml =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? () =>
+              registry.dispatch(
+                {
+                  id: "resource.editYaml",
+                  args: { gvr: "v1/pods", name: shellPod, namespace: activity.namespace },
+                  source: "menu",
+                },
+                whenContextOf(document.activeElement),
+              )
+          : undefined;
       return (
         <InspectorView
           key={activity.id}
@@ -5453,8 +5460,8 @@ export default function App() {
           portForwards={forwardInfos}
           onOpenPortForwards={() => setForwardsOpen(true)}
           safeCluster={windowSafe}
-          actions={inspectorActions}
-          layout={settings.values.inspectorPodLayout}
+          menuActions={inspectorMenuActions}
+          onEditYaml={onPodEditYaml}
           rememberSections={settings.values.inspectorRememberCollapsed}
           sectionShortcuts={settings.values.inspectorSectionShortcuts}
           keepDeletedSnapshot={settings.values.inspectorKeepDeletedSnapshot}
@@ -5954,6 +5961,7 @@ export default function App() {
                 onDuplicate={onDuplicateTab}
                 safeCluster={windowSafe}
                 onToggleSafe={safeState !== null ? toggleWindowSafe : undefined}
+                frameOwnsClose={zone === "right"}
               />
             </div>
             {zone === "bottom" && (
@@ -5972,6 +5980,7 @@ export default function App() {
                   pinned={mode !== "auto"}
                   onTogglePin={() => onDockTogglePin(dockId)}
                   onHide={() => onDockHide(dockId)}
+                  hidePin={dockId === "right"}
                 />
               </div>
             )}

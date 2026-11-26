@@ -56,7 +56,7 @@
  * - CS-41: optional `peekDescribe` seeds the first render from the prefetch
  *   cache (no skeleton); the mount load still runs as a revalidation.
  */
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
 import { describePodSpec, podEvents, podUsage, resourcePodConfigRefs, secretReveal, type PodDescribe } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
@@ -73,7 +73,8 @@ import { statusTone, type StatusTone } from "../PodsTable";
 import Icon from "../icons/Icon";
 import IconButton from "../icons/IconButton";
 import { startErrorText } from "../portForward/PortForwardDialog";
-import InspectorFrame,{ type FrameState } from "./frame/InspectorFrame";
+import InspectorFrame, { type FrameState } from "./frame/InspectorFrame";
+import { inspectorModelOf, type InspectorTabId } from "../../lib/inspect/inspectorModel";
 import InspectorSection from "./frame/InspectorSection";
 import { SAFE_REASON } from "../../lib/safeCluster/writeGate";
 import { useSafeNudge } from "../mutation/ResourceActions";
@@ -185,6 +186,10 @@ type InspectorViewProps = {
    * Absent ⇒ nothing extra is rendered.
    */
   actions?: ReactNode;
+  /** CS-46: items appended to the ⋯ menu (ResourceActions frame menu part = the only Delete). */
+  menuActions?: ReactNode;
+  /** CS-46: bound Edit YAML action; absent => no Edit YAML button (no dead buttons). */
+  onEditYaml?: () => void;
   /** CS-24 24-2: "Config & env" loader; absent => `resourcePodConfigRefs` from `lib/api`. */
   loadPodConfigRefs?: LoadPodConfigRefs;
   /** CS-34-4b: resolved Environment loader (`resourcePodEnvironment`); absent => the CS-24 "Config & env" body. */
@@ -368,8 +373,38 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export default function InspectorView({
+/** CS-46 §5: identity of the shown pod. State of one object never survives a change of it
+ *  (the CS-41 `seed` is read at mount of the keyed child, so per identity). */
+export default function InspectorView(props: InspectorViewProps) {
+  const a = props.activity;
+  return <InspectorViewInner key={`${a.clusterId}|${a.namespace}|${a.target}`} {...props} />;
+}
+
+const TAB_LABEL: Readonly<Record<InspectorTabId, string>> = {
+  overview: "Overview",
+  topology: "Topology",
+  yaml: "YAML",
+  events: "Events",
+  related: "Related",
+};
+
+/** Which tab renders a section; the unified frame shows ONE tab at a time. */
+const SECTION_TAB: Readonly<Record<string, InspectorTabId>> = {
+  containers: "overview",
+  environment: "overview",
+  usage: "overview",
+  history: "overview",
+  spec: "overview",
+  conditions: "overview",
+  metadata: "overview",
+  events: "events",
+  json: "yaml",
+};
+
+function InspectorViewInner({
   activity,
+  menuActions,
+  onEditYaml,
   loadDescribe,
   peekDescribe,
   focusToken,
@@ -392,18 +427,17 @@ export default function InspectorView({
   onShowResource,
   topology,
   onClose,
-  layout = "sections",
   rememberSections = true,
   sectionShortcuts = false,
   keepDeletedSnapshot = true,
-  rawJson = false,
   loadManifest = defaultLoadManifest,
 }: InspectorViewProps) {
-  const tabbed = layout === "tabs";
   const rootRef = useRef<HTMLDivElement>(null);
   const { nudge: safeNudge, live: safeLive } = useSafeNudge();
   // CS-33: Topology panel toggle; the panel mounts only after the first open.
-  const [topologyOpen, setTopologyOpen] = useState(false);
+  const [topologySeen, setTopologySeen] = useState(false);
+  // CS-46: the frame's selected tab; a tab outside the model is clamped to Overview.
+  const [frameTab, setFrameTab] = useState<InspectorTabId>("overview");
   // CS-41: optional synchronous seed from the prefetch cache, read ONCE at mount.
   const [seed] = useState(() => {
     const p = podOfInspectorTarget(activity.target);
@@ -532,47 +566,20 @@ export default function InspectorView({
     { id: "spec", title: "Pod spec", defaultOpen: false },
     { id: "conditions", title: "Conditions", defaultOpen: conditionsOpen },
     { id: "metadata", title: "Metadata", defaultOpen: true },
-    ...(rawJson ? [{ id: "json", title: "Raw JSON", defaultOpen: false }] : []),
+    { id: "json", title: "Raw JSON", defaultOpen: true },
   ];
   const sections = useSectionState("pod", defs, { remember: rememberSections });
   const { setOpen } = sections;
-  // Tabs layout: the one rendered section is always shown; toggling is a no-op
-  // (nothing is written to the section memory either).
-  const isOpen = (id: string): boolean => tabbed || sections.isOpen(id);
+  // Events / YAML are whole tabs: their one section is always open (nothing is remembered).
+  const wholeTab = (id: string): boolean => id === "events" || id === "json";
+  const isOpen = (id: string): boolean => wholeTab(id) || sections.isOpen(id);
   const toggle = (id: string, open: boolean): void => {
-    if (!tabbed) setOpen(id, open);
+    if (!wholeTab(id)) setOpen(id, open);
   };
   const control = (id: string): SectionControl => ({
     open: isOpen(id),
     onToggle: (open) => toggle(id, open),
   });
-
-  // Jump bar: open the section, then scroll to it and focus its heading
-  // (tabs: select the tab instead).
-  const [jump, setJump] = useState<{ id: string; n: number } | null>(null);
-  const [tab, setTab] = useState<string | null>(null);
-  const onJump = useCallback(
-    (id: string) => {
-      if (tabbed) {
-        setTab(id);
-        return;
-      }
-      setOpen(id, true);
-      setJump((j) => ({ id, n: (j?.n ?? 0) + 1 }));
-    },
-    [setOpen, tabbed],
-  );
-  useEffect(() => {
-    if (jump === null) return;
-    const root = rootRef.current;
-    if (root === null) return;
-    const reduced =
-      typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    root
-      .querySelector<HTMLElement>(`#inspector-section-${jump.id}`)
-      ?.scrollIntoView?.({ block: "start", behavior: reduced ? "auto" : "smooth" });
-    root.querySelector<HTMLElement>(`[data-testid="section-${jump.id}-toggle"]`)?.focus();
-  }, [jump]);
 
   // Esc while the root itself holds focus (the `d` target); Esc from inside
   // the frame is handled (and stopped) by InspectorFrame.
@@ -591,34 +598,38 @@ export default function InspectorView({
 
   // keepDeletedSnapshot=false: a deleted pod shows no snapshot at all.
   const dropSnapshot = deleted && !keepDeletedSnapshot;
-  const jumpSections = showData && !dropSnapshot
-    ? [
-        { id: "containers", title: "Containers" },
-        { id: "events", title: "Events" },
-        { id: "environment", title: "Environment" },
-        { id: "usage", title: "Usage" },
-        { id: "history", title: "History" },
-        { id: "spec", title: "Pod spec" },
-        ...(data.conditions.length > 0 ? [{ id: "conditions", title: "Conditions" }] : []),
-        { id: "metadata", title: "Metadata" },
-        ...(rawJson ? [{ id: "json", title: "Raw JSON" }] : []),
-      ]
-    : [];
-  const selectedTab = jumpSections.some((s) => s.id === tab) ? tab : (jumpSections[0]?.id ?? null);
-  /** Tabs layout renders only the selected section (other bodies are unmounted). */
-  const show = (id: string): boolean => !tabbed || selectedTab === id;
+  // CS-46 §2/§4: kind, tabs and actions come from the model (kind Pod, from the gvr).
+  const model = inspectorModelOf({
+    gvr: "v1/pods",
+    namespace,
+    name: pod ?? target,
+    caps: {
+      topology: topology !== undefined,
+      logs: false,
+      shell: showData && onShell !== undefined,
+      portForward: false,
+      scale: false,
+      restart: false,
+    },
+  });
+  const selected: InspectorTabId = model.tabs.includes(frameTab) ? frameTab : "overview";
+  /** The frame shows ONE tab: only its sections are mounted (the pod describe lives above). */
+  const show = (id: string): boolean => SECTION_TAB[id] === selected;
+
+  // The status chip is the model badge (kept test id `inspector-status`).
+  const badge =
+    showData && !deleted ? (
+      <span
+        data-testid="inspector-status"
+        className={`rounded border border-border px-1.5 py-0.5 font-medium ${STATUS_CLASS[statusTone(data.status)]}`}
+      >
+        {displayText(data.status)}
+      </span>
+    ) : undefined;
 
   const chips = (
     <>
       <span className="rounded border border-border px-1.5 py-0.5">{displayText(namespace)}</span>
-      {showData && !deleted && (
-        <span
-          data-testid="inspector-status"
-          className={`rounded border border-border px-1.5 py-0.5 font-medium ${STATUS_CLASS[statusTone(data.status)]}`}
-        >
-          {displayText(data.status)}
-        </span>
-      )}
       {copyStatus !== null && (
         <span data-testid="inspector-copy-status" role="status" className={copyStatus === "Copied" ? "text-ok" : "text-err"}>
           {copyStatus}
@@ -629,7 +640,7 @@ export default function InspectorView({
 
   // CS-37 (merge with CS-34): safe cluster => Shell stays visible but
   // `aria-disabled`; a click only announces the reason (useSafeNudge).
-  const primaryActions =
+  const shellAction =
     showData && onShell !== undefined ? (
       <>
         <IconButton
@@ -652,22 +663,36 @@ export default function InspectorView({
       </>
     ) : undefined;
 
-  const hasActions = actions !== undefined && actions !== null;
+  // Icon row from model.actions (ids -> handlers); an unbound action is not rendered.
+  const rowActions = (
+    <>
+      {model.actions.map((act) => {
+        if (act.id === "refresh") {
+          return <IconButton key={act.id} icon={act.icon} label={act.label} data-testid="inspector-refresh" disabled={deleted} onClick={reload} />;
+        }
+        if (act.id === "shell") return <Fragment key={act.id}>{shellAction}</Fragment>;
+        if (act.id === "edit-yaml" && onEditYaml !== undefined) {
+          return <IconButton key={act.id} icon={act.icon} label={act.label} data-testid="inspector-edit-yaml" disabled={deleted} onClick={onEditYaml} />;
+        }
+        if (act.id === "copy-name") {
+          return <IconButton key={act.id} icon={act.icon} label={act.label} data-testid="inspector-copy-name" onClick={onCopyName} />;
+        }
+        return null;
+      })}
+      {showData && !deleted && actions !== undefined && actions !== null && actions}
+    </>
+  );
+  const copyKubectl = (): void => {
+    if (pod !== null) void copyText(`kubectl get pods ${pod} -n ${namespace}`).catch(() => undefined);
+  };
+  const hasMenuActions = menuActions !== undefined && menuActions !== null;
   const menu =
-    showData && !deleted && (topology !== undefined || hasActions) ? (
+    showData && !deleted ? (
       <>
-        {topology !== undefined && (
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="inspector-topology-tab"
-            onClick={() => setTopologyOpen((o) => !o)}
-            className={MENU_ITEM}
-          >
-            {topologyOpen ? "Hide topology" : "Show topology"}
-          </button>
-        )}
-        {hasActions && actions}
+        <button type="button" role="menuitem" data-testid="inspector-copy-kubectl" onClick={copyKubectl} className={MENU_ITEM}>
+          Copy kubectl command
+        </button>
+        {hasMenuActions && menuActions}
       </>
     ) : undefined;
 
@@ -991,16 +1016,17 @@ export default function InspectorView({
         )}
 
         {/* Events (CS-08b-1) — mounts only once the describe snapshot is shown. */}
-        {show("events") && (
-        <InspectorEvents
-          clusterId={clusterId}
-          namespace={namespace}
-          pod={pod}
-          loadEvents={loadEvents}
-          reloadToken={loadTick}
-          section={control("events")}
-        />
-        )}
+        {/* CS-46: always mounted (one events load per pod); the Events tab only unhides it. */}
+        <div hidden={!show("events")}>
+          <InspectorEvents
+            clusterId={clusterId}
+            namespace={namespace}
+            pod={pod}
+            loadEvents={loadEvents}
+            reloadToken={loadTick}
+            section={control("events")}
+          />
+        </div>
 
         {/* CS-24 24-2: "Config & env" (lazy: 0 calls before its own expand). The
             panel Refresh (loadTick) refetches and re-masks. Deleted: the body
@@ -1167,7 +1193,8 @@ export default function InspectorView({
 
         {/* CS-34-3: Raw JSON (inspector.podRawJson) — closed, lazy; the manifest is
             fetched only while the section is open. */}
-        {rawJson && show("json") && (
+        {/* YAML tab: the pod manifest, fetched only while the tab is shown. */}
+        {show("json") && (
           <InspectorSection
             id="json"
             title="Raw JSON"
@@ -1184,8 +1211,23 @@ export default function InspectorView({
           </InspectorSection>
         )}
 
-        {topology !== undefined && topologyOpen && pod !== null && (
-          <section data-testid="inspector-topology" className="flex min-h-64 flex-col border-b border-border">
+        {selected === "related" && (
+          <div data-testid="inspector-related" className="px-3 py-2">
+            <span className="text-muted">Controlled by </span>
+            <span className="mono">
+              {data.controlledBy === null
+                ? "—"
+                : `${displayText(data.controlledBy.kind)}/${displayText(data.controlledBy.name)}`}
+            </span>
+          </div>
+        )}
+
+        {topology !== undefined && topologySeen && pod !== null && (
+          <section
+            data-testid="inspector-topology"
+            hidden={selected !== "topology"}
+            className="flex min-h-64 flex-col border-b border-border"
+          >
             <TopologyPanel
               clusterId={clusterId}
               context={topology.context}
@@ -1219,22 +1261,28 @@ export default function InspectorView({
     >
       <InspectorFrame
         idPrefix="inspector"
-        ariaLabel={`Pod ${pod ?? target}`}
-        kindLabel="Pod"
+        ariaLabel={`${model.kind} ${pod ?? target}`}
+        kindLabel={model.kind}
         name={pod ?? target}
+        eyebrow={model.eyebrow}
+        badge={badge}
         chips={chips}
-        actions={primaryActions}
+        actions={rowActions}
         menu={menu}
         summary={summary}
-        sections={jumpSections}
-        onJump={onJump}
+        sections={[]}
         state={frameState}
-        onRefresh={reload}
-        onCopyName={onCopyName}
         onClose={onClose}
         sectionShortcuts={sectionShortcuts}
-        layout={layout}
-        selectedId={selectedTab}
+        tabs={{
+          items: model.tabs.map((id) => ({ id, label: TAB_LABEL[id] })),
+          selected,
+          onSelect: (id) => {
+            const next = id as InspectorTabId;
+            setFrameTab(next);
+            if (next === "topology") setTopologySeen(true);
+          },
+        }}
       >
         {content}
       </InspectorFrame>

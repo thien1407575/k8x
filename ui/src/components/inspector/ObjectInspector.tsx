@@ -315,7 +315,7 @@ function ObjectInspectorInner({
       ? null
       : inspectorModelOf({
           gvr: ref.group === "" ? `${ref.version}/${ref.resource}` : `${ref.group}/${ref.version}/${ref.resource}`,
-          namespace: ref.namespace,
+          namespace: ref.namespace ?? null,
           name: ref.name,
           caps: { topology: topology !== undefined, logs: false, shell: false, portForward: false, scale: false, restart: false },
         });
