@@ -8,6 +8,6 @@ Allowed files:
 - [x] 1. Restructure `onPortQuickForward` (named const, no behaviour change).
 - [x] 2. Grep `ui/src` for annotated async arrows inside `?:`; none other found.
 - [x] 3. Add Babel-parse guard test.
-- [ ] 4. Verify (needs `pnpm install --frozen-lockfile` in `ui/`):
+- [x] 4. Verify (needs `pnpm install --frozen-lockfile` in `ui/`):
   `pnpm vitest run src/devParse.guard.test.ts src/App.inspectorPortForward.test.tsx`,
   then `just ui-check`. If any other `.tsx` fails the guard, fix it the same way.
