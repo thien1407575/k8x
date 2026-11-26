@@ -42,11 +42,11 @@ Allowed files:
 - `ui/src/components/settings/SettingsPanel.groupColors.test.tsx` (ONLY the I-3 replacement)
 
 Tasks:
-- [ ] 2.1 `SettingRow` grid per D5: label + hint `<p>` · control column (12.5rem) · fixed chip/reset slot; `data-testid="setting-row-<key>"`; `extra` on a full-width second row.
-- [ ] 2.2 Typed-delete and Windows-shell hints move into their rows (same ids, `aria-describedby` intact).
-- [ ] 2.3 Switch styling for the 6 boolean rows (native checkbox, `data-switch="true"`, no `role="switch"`).
-- [ ] 2.4 Remove the Tab colors swatch; I-3 as its own commit.
-- [ ] 2.5 Modal size + nav width per D5. `CLUSTERS_EMPTY` → "No clusters found. Add a kubeconfig file, then reload contexts." (OQ-3; G1 copy fix: no "set KUBECONFIG, then reload", the env is read at launch).
+- [x] 2.1 `SettingRow` grid per D5: label + hint `<p>` · control column (12.5rem) · fixed chip/reset slot; `data-testid="setting-row-<key>"`; `extra` on a full-width second row.
+- [x] 2.2 Typed-delete and Windows-shell hints move into their rows (same ids, `aria-describedby` intact).
+- [x] 2.3 Switch styling for the 6 boolean rows (native checkbox, `data-switch="true"`, no `role="switch"`).
+- [x] 2.4 Remove the Tab colors swatch; I-3 as its own commit.
+- [x] 2.5 Modal size + nav width per D5. `CLUSTERS_EMPTY` → "No clusters found. Add a kubeconfig file, then reload contexts." (OQ-3; G1 copy fix: no "set KUBECONFIG, then reload", the env is read at launch).
 
 Checks: `just ui-check` (`SettingsPanel.controls.test.tsx` red → green, all existing settings tests green except I-3), `just guard`.
 
