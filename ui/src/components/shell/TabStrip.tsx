@@ -60,7 +60,8 @@ import {
   type ZoneId,
 } from "../../lib/shell/activity";
 import { isPreviewActivity } from "../../lib/shell/shellStore";
-import { tabTitleParts } from "../../lib/shell/tabTitle";
+import { tabKindLabel, tabTitleParts } from "../../lib/shell/tabTitle";
+import { isMockMode } from "../../lib/api";
 import Icon from "../icons/Icon";
 import { LockIcon } from "../statusbar/SafeClusterItem";
 
@@ -100,6 +101,12 @@ export type TabStripProps = {
    * Default false = unchanged (bottom dock, main zone).
    */
   frameOwnsClose?: boolean;
+  /**
+   * CS-43 (design §3): whether a gvr is a namespaced kind. When supplied, a
+   * `resources` tab of a cluster-scoped kind is titled by its kind label.
+   * Absent → today's titles.
+   */
+  isNamespaced?: (gvr: string) => boolean;
 };
 
 /** One entry of the hand-written actions menu (ui-ux §4 S12; Q7 — no dependency). */
@@ -130,6 +137,9 @@ function TabName({ name, preview }: { name: string; preview: boolean }): ReactNo
   );
 }
 
+/** CS-51 (51-3): shown on terminal tabs in the browser demo (design §5). */
+const NEEDS_DESKTOP_REASON = "Needs the k8x desktop app";
+
 const TAB_BUTTON_BASE =
   "relative flex min-w-0 items-center gap-1.5 border-l border-r px-2.5 py-1 text-xs outline-none " +
   "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent";
@@ -156,6 +166,7 @@ export default function TabStrip({
   safeCluster = false,
   onToggleSafe,
   frameOwnsClose = false,
+  isNamespaced,
 }: TabStripProps) {
   /** Id of the tab whose actions menu is open — at most one at a time. */
   const [menuTabId, setMenuTabId] = useState<string | null>(null);
@@ -325,7 +336,10 @@ export default function TabStrip({
     >
       {tabs.map((activity) => {
         const title = activityTitle(activity);
-        const parts = tabTitleParts(activity);
+        const parts =
+          activity.kind === "resources" && isNamespaced !== undefined
+            ? tabTitleParts(activity, { namespaced: isNamespaced(activity.target) })
+            : tabTitleParts(activity);
         const badge = tabBadge(activity, windowClusterId);
         const selected = activity.id === activeId;
         const preview = isPreviewActivity(activity);
@@ -383,11 +397,17 @@ export default function TabStrip({
                   className="truncate text-2xs leading-tight"
                   style={{ color: `var(${parts.colorVar})` }}
                 >
-                  {parts.kindShort}
+                  {tabKindLabel(activity)}
                 </span>
                 <TabName name={parts.name} preview={preview} />
               </span>
               <span className="sr-only">{title}</span>
+              {activity.kind === "terminal" && isMockMode() && (
+                <span data-testid="tab-nodesk" title={NEEDS_DESKTOP_REASON} className="shrink-0 text-faint">
+                  <Icon name="no-desktop" />
+                  <span className="sr-only">{NEEDS_DESKTOP_REASON}</span>
+                </span>
+              )}
               {safeCluster && (
                 <>
                   <span data-testid="tab-safe-lock" className="shrink-0 text-info">

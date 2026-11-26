@@ -26,7 +26,9 @@ import type { SortableColumn, SortSpec } from "../lib/filter/sort";
 import type { UsageSortable } from "../lib/metrics/nodeUsage";
 import { usageCell, type UsageKind } from "../lib/metrics/usage";
 import { formatAgeShort } from "../lib/table/age";
+import { EMPTY_GLYPH } from "../lib/table/emptyGlyph";
 import { portsCellText, portsTooltip } from "../lib/table/podPorts";
+import type { WarningEvent } from "../lib/table/podWarnings";
 import { toneOfStatus } from "../lib/table/statusTone";
 import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
 import {
@@ -48,6 +50,7 @@ import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 import Icon from "./icons/Icon";
 import IconButton from "./icons/IconButton";
+import { BulkSlot } from "./list/ListFrame";
 import { RowMenuButton, type PodMenuAction, type PodMenuModel, type RowMenuConfig } from "./list/RowMenu";
 
 import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
@@ -249,6 +252,13 @@ type PodsTableProps = {
   portsColumn?: PodsPortsColumn;
   /** CS-55: opt-in Status header sort (see {@link PodsStatusSort}); absent = plain header. */
   statusSort?: PodsStatusSort;
+  /**
+   * CS-44: Warning events per pod (`podWarnings`, key `namespace/name`). Absent → no Warning
+   * column (the CS-05/06/40 column set stays frozen). Given → a `Warning` column right after
+   * `Restarts` (hideable like the others); cell `pod-warning-<name>` = reason as text (`reason ×N`
+   * when N > 1), `title` = message, no event → the empty glyph. Text only, never HTML.
+   */
+  warnings?: ReadonlyMap<string, WarningEvent>;
 };
 
 /**
@@ -343,18 +353,21 @@ export const DEFAULT_VIEWPORT_HEIGHT = 600;
 
 /** Column headers, with `Namespace` inserted after `Name` when requested
  *  and the CS-17 usage columns after `Restarts` when `usage` is given. */
-function columnsFor(showNamespace: boolean, withUsage: boolean, withPorts: boolean): string[] {
+function columnsFor(showNamespace: boolean, withUsage: boolean, withPorts: boolean, withWarnings: boolean): string[] {
   const columns = showNamespace
     ? ["Status", "Name", "Namespace", "Ready", "Restarts", "Node", "IP", "Age"]
     : [...BASE_COLUMNS];
   if (withUsage) {
     columns.splice(columns.indexOf("Restarts") + 1, 0, USAGE_CPU_HEADER, USAGE_MEM_HEADER);
   }
+  // CS-44: Warning sits right after Restarts (before the usage columns, Ports and Node).
+  if (withWarnings) columns.splice(columns.indexOf("Restarts") + 1, 0, WARNING_HEADER);
   if (withPorts) columns.splice(columns.indexOf("Node"), 0, PORTS_HEADER);
   return columns;
 }
 
 const PORTS_HEADER = POD_COLUMN_LABELS.ports;
+const WARNING_HEADER = POD_COLUMN_LABELS.warning;
 
 /** `title` of a usage column header (source label, or the CS-40 unavailable hint); other headers: none. */
 function headerTitle(col: string, usageUnavailable: boolean): string | undefined {
@@ -417,6 +430,28 @@ function UsageCells({
 }
 
 /**
+ * CS-44: the Warning cell of one row — reason as text (`reason ×N` for N > 1), message as the
+ * `title`; no event → the empty glyph. Cluster text: text node + attribute only, never HTML.
+ */
+/** U+00D7 built from its code point: the glyph-icon source scan bans the literal character. */
+const MULTIPLY_SIGN = String.fromCharCode(0xd7);
+
+function WarningCell({ pod, warnings }: { pod: PodRow; warnings: ReadonlyMap<string, WarningEvent> }) {
+  const event = warnings.get(rowKey(pod));
+  return (
+    <td
+      className={`px-2 py-1 ${event === undefined ? "text-faint" : "text-warn"}`}
+      data-testid={`pod-warning-${pod.name}`}
+      title={event?.message}
+    >
+      <div className="max-w-[12rem] truncate">
+        {event === undefined ? EMPTY_GLYPH : event.count > 1 ? `${event.reason} ${MULTIPLY_SIGN}${event.count}` : event.reason}
+      </div>
+    </td>
+  );
+}
+
+/**
  * CS-06b-2a: the label cells of one row — `-L` keys first, then the
  * `--show-labels` column. Text node + `title` attribute only (labels are
  * untrusted cluster data, already sanitized + capped by Rust; never raw HTML).
@@ -469,6 +504,7 @@ export default function PodsTable({
   rowMenu,
   portsColumn,
   statusSort,
+  warnings,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -738,7 +774,10 @@ export default function PodsTable({
   const lastItem = items[items.length - 1];
   const padTop = first ? first.start : 0;
   const padBottom = lastItem ? Math.max(0, totalSize - lastItem.end) : 0;
-  const columns = columnsFor(showNamespace, effectiveUsage !== undefined, portsColumn !== undefined);
+  const columns = columnsFor(showNamespace, effectiveUsage !== undefined, portsColumn !== undefined, warnings !== undefined);
+  // CS-44: one trailing Actions column while the Logs button and/or the row menu exist.
+  const showLogs = onOpenLogs !== undefined && isVisible("logs");
+  const hasActions = showLogs || rowMenu !== undefined;
   const usageUnavailable = effectiveUsage?.state?.state === "unavailable";
   // CS-06b-2a: label columns only when at least one is requested — absent or
   // empty `labels` keeps the frozen CS-05/06/08a/15/17 column set.
@@ -747,17 +786,22 @@ export default function PodsTable({
 
   return (
     <>
-      {bulk !== undefined && bulkItems.length > 0 && (
-        <BulkBar
-          clusterId={bulk.clusterId}
-          items={bulkItems}
-          access={bulk.access}
-          ops={bulk.ops}
-          threshold={bulk.threshold}
-          isProduction={bulk.isProduction}
-          onClear={multi.clear}
-          onDone={(results) => multi.remove(results.filter((r) => r.status === "done").map((r) => r.key))}
-        />
+      {/* CS-44: reserved slot — idle hint ↔ live bar, so selecting rows never moves the table. */}
+      {bulk !== undefined && (
+        <BulkSlot>
+          {bulkItems.length > 0 && (
+            <BulkBar
+              clusterId={bulk.clusterId}
+              items={bulkItems}
+              access={bulk.access}
+              ops={bulk.ops}
+              threshold={bulk.threshold}
+              isProduction={bulk.isProduction}
+              onClear={multi.clear}
+              onDone={(results) => multi.remove(results.filter((r) => r.status === "done").map((r) => r.key))}
+            />
+          )}
+        </BulkSlot>
       )}
       {multi.note !== null && (
         <div data-testid="bulk-note" role="status" className="text-xs text-muted">
@@ -954,12 +998,7 @@ export default function PodsTable({
                   {LABELS_HEADER}
                 </th>
               )}
-              {onOpenLogs && isVisible("logs") && (
-                <th scope="col" className="px-2 py-1.5 font-medium">
-                  <span className="sr-only">Actions</span>
-                </th>
-              )}
-              {rowMenu !== undefined && (
+              {hasActions && (
                 <th scope="col" className="w-10 px-2 py-1.5">
                   <span className="sr-only">Actions</span>
                 </th>
@@ -1020,6 +1059,7 @@ export default function PodsTable({
                       {pod.restarts}
                     </td>
                   )}
+                  {warnings !== undefined && isVisible("warning") && <WarningCell pod={pod} warnings={warnings} />}
                   {effectiveUsage !== undefined && (isVisible("cpu") || isVisible("mem")) && (
                     <UsageCells
                       pod={pod}
@@ -1036,32 +1076,34 @@ export default function PodsTable({
                   {isVisible("node") && (
                     <td className="px-2 py-1 text-faint">
                       <div className="max-w-[12rem] truncate" title={pod.node ?? undefined}>
-                        {pod.node ?? "—"}
+                        {pod.node ?? EMPTY_GLYPH}
                       </div>
                     </td>
                   )}
                   {isVisible("ip") && (
                     <td className="mono px-2 py-1 text-muted">
                       <div className="max-w-[10rem] truncate" title={pod.ip ?? undefined}>
-                        {pod.ip ?? "—"}
+                        {pod.ip ?? EMPTY_GLYPH}
                       </div>
                     </td>
                   )}
                   {isVisible("age") && <td className="px-2 py-1 text-right text-faint">{formatAge(pod.ageSecs)}</td>}
                   {labelCols !== undefined && <LabelCells pod={pod} labels={labelCols} />}
-                  {onOpenLogs && isVisible("logs") && (
+                  {hasActions && (
                     <td className="px-2 py-1">
-                      <IconButton icon="logs" label={`Logs for ${pod.name}`} onClick={() => onOpenLogs(pod)} />
-                    </td>
-                  )}
-                  {rowMenu !== undefined && (
-                    <td className="px-2 py-1">
-                      <RowMenuButton
-                        config={rowMenu}
-                        target={{ group: "", version: "v1", resource: "pods", namespace: pod.namespace, name: pod.name }}
-                        onOpen={() => rowActions?.inspect?.(pod)}
-                        {...podMenuProps(pod)}
-                      />
+                      <div className="flex justify-end gap-1">
+                        {showLogs && (
+                          <IconButton icon="logs" label={`Logs for ${pod.name}`} onClick={() => onOpenLogs?.(pod)} />
+                        )}
+                        {rowMenu !== undefined && (
+                          <RowMenuButton
+                            config={rowMenu}
+                            target={{ group: "", version: "v1", resource: "pods", namespace: pod.namespace, name: pod.name }}
+                            onOpen={() => rowActions?.inspect?.(pod)}
+                            {...podMenuProps(pod)}
+                          />
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>

@@ -227,8 +227,8 @@ describe("CommandPalette — recent, pin key, scope (CS-16b)", () => {
     type(":ns kube");
     key("Enter");
     expect(props.onRun).toHaveBeenCalledWith({
-      id: "view.showResource",
-      args: { gvr: "apps/v1/deployments", namespace: "kube-system" },
+      id: "workbench.switchNamespace",
+      args: { namespace: "kube-system" },
     });
   });
 });

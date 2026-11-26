@@ -17,7 +17,8 @@
  *     `IpcError`s from start/list rethrown verbatim.
  */
 import { Channel } from "@tauri-apps/api/core";
-import { isMockMode } from "../api";
+import { isDemoMode, isMockMode } from "../api";
+import { demoListPortForwards, demoStartPortForward, demoStopPortForward } from "../mock/demoWrites";
 import {
   commands,
   type ContainerKind,
@@ -78,6 +79,7 @@ export async function startPortForward(
   args: StartPortForwardArgs,
   onEnded: (reason: PortForwardEndReason) => void,
 ): Promise<PortForwardHandle> {
+  if (isDemoMode()) return demoStartPortForward(args); // CS-54: simulated, `onEnded` never fires
   if (isMockMode()) throw new Error(PORT_FORWARD_NEEDS_DESKTOP);
 
   // ONE Channel per forward; the handler is set BEFORE the invoke so an
@@ -129,6 +131,7 @@ export async function startPortForward(
  * webview reload). Never rejects; mock mode is a no-op.
  */
 export async function stopPortForwardById(forwardId: string): Promise<void> {
+  if (isDemoMode()) return demoStopPortForward(forwardId);
   if (isMockMode()) return;
   try {
     await unwrap(commands.portForwardStop(forwardId));
@@ -139,6 +142,7 @@ export async function stopPortForwardById(forwardId: string): Promise<void> {
 
 /** Live forwards of this window (counters included). Mock mode ⇒ `[]`. */
 export async function listPortForwards(): Promise<PortForwardInfo[]> {
+  if (isDemoMode()) return demoListPortForwards();
   if (isMockMode()) return [];
   return unwrap(commands.portForwardList());
 }

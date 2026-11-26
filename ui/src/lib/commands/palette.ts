@@ -368,13 +368,13 @@ function namespaceItems(input: PaletteInput, query: string): PaletteItem[] {
   if (!input.isEnabled("workbench.switchNamespace")) {
     return [inert("connect", "Connect to a cluster first")];
   }
-  // CS-16b scope: a breadcrumb `:ns ` on a resources tab reopens THE SAME
-  // KIND in the chosen namespace (never the Pods tab — design deviation 6).
-  const scopeGvr = input.scope?.gvr ?? null;
-  const nsRequest = (namespace: string): PaletteRequest =>
-    scopeGvr !== null && scopeGvr !== "v1/pods"
-      ? { id: "view.showResource", args: { gvr: scopeGvr, namespace } }
-      : { id: "workbench.switchNamespace", args: { namespace } };
+  // CS-43: `:ns` always changes the namespace scope in place through
+  // `workbench.switchNamespace` (the handler retargets the focused list tab;
+  // the breadcrumb `scope.gvr` only identifies the focused tab).
+  const nsRequest = (namespace: string): PaletteRequest => ({
+    id: "workbench.switchNamespace",
+    args: { namespace },
+  });
   const items: PaletteItem[] = [];
   const list = input.namespaces;
   if (query === "" || query === "*") {
