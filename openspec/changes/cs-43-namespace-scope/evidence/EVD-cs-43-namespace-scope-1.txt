@@ -1,0 +1,10 @@
+EVD-cs-43-namespace-scope-1 — slice 43-1 (pure model)
+Command: just ui-check
+  tsc --noEmit: clean; eslint .: clean
+  vitest --run: Test Files 422 passed (422), 0 failed
+  Includes green: namespaceScope.test.ts, shellStore.setNamespace.test.ts,
+  tabTitle.cs43.test.ts, tabTitle.test.ts, every shellStore.*.test.ts.
+Command: BASE_REF=7750413 just guard (run before commit; tree diff then empty vs base)
+  zone-guard: zoneA=0 zoneB=0
+  test-integrity: OK
+Integrity-acks from 43-1: none (no existing test failed).

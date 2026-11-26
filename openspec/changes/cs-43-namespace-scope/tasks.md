@@ -25,9 +25,9 @@ Allowed files:
 - `ui/src/components/shell/TabStrip.tsx` (pass `namespaced` for `resources` tabs; add an optional `isNamespaced` prop only)
 
 Tasks:
-- [ ] 1.1 `setNamespace` per design §1 (validation, same-state rules, route replace, collision rules, no history entry).
-- [ ] 1.2 `scopeTabOf`, `scopeControlState`, `filterNamespaces`, `listHeader`, `rescopedRoute` per design §2.
-- [ ] 1.3 `tabTitleParts(activity, opts?)` per design §3; `TabStrip` passes the flag when its caller supplies `isNamespaced` (absent → today's behaviour).
+- [x] 1.1 `setNamespace` per design §1 (validation, same-state rules, route replace, collision rules, no history entry).
+- [x] 1.2 `scopeTabOf`, `scopeControlState`, `filterNamespaces`, `listHeader`, `rescopedRoute` per design §2.
+- [x] 1.3 `tabTitleParts(activity, opts?)` per design §3; `TabStrip` passes the flag when its caller supplies `isNamespaced` (absent → today's behaviour).
 
 Checks: `just ui-check` (the three red files green; `tabTitle.test.ts` and every `shellStore.*.test.ts` still green), `just guard`.
 DoD: acceptance green; no `any`; ESLint clean; `git diff --stat` only the allowed files.
