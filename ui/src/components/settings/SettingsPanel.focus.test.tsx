@@ -30,16 +30,20 @@ describe("SettingsPanel — focus + a11y (implementer)", () => {
     expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Close settings" }));
   });
 
-  it("Tab order follows DOM order: Close → Theme → Table density → typed delete", () => {
+  it("Tab order follows DOM order: Close → first nav button; Theme → Table density → first Tab colors input", () => {
     const { panel } = setup();
     const close = within(panel).getByRole("button", { name: "Close settings" });
     close.focus();
     fireEvent.keyDown(panel, { key: "Tab" });
-    expect(document.activeElement).toBe(within(panel).getByLabelText("Theme"));
+    const nav = within(panel).getByRole("navigation", { name: "Settings sections" });
+    expect(document.activeElement).toBe(within(nav).getAllByRole("button")[0]);
+    within(panel).getByLabelText("Theme").focus();
     fireEvent.keyDown(panel, { key: "Tab" });
     expect(document.activeElement).toBe(within(panel).getByLabelText("Table density"));
     fireEvent.keyDown(panel, { key: "Tab" });
-    expect(document.activeElement).toBe(within(panel).getByLabelText(TYPED));
+    const firstColor = panel.querySelector('[data-testid^="group-color-row-"] input[type="color"]');
+    expect(firstColor).not.toBeNull();
+    expect(document.activeElement).toBe(firstColor);
   });
 
   it("Tab wraps inside the dialog (focus trap, disabled controls skipped)", () => {
@@ -49,22 +53,25 @@ describe("SettingsPanel — focus + a11y (implementer)", () => {
       modified: ["table.density"],
       writable: false,
     });
-    // Read-only: the only focusable element is the Close button.
-    const close = within(panel).getByRole("button", { name: "Close settings" });
-    close.focus();
+    // Read-only: only the search box, Close and the section nav buttons are focusable.
+    const search = within(panel).getByRole("searchbox", { name: "Search settings" });
+    const nav = within(panel).getByRole("navigation", { name: "Settings sections" });
+    const navButtons = within(nav).getAllByRole("button");
+    const last = navButtons[navButtons.length - 1];
+    last.focus();
     fireEvent.keyDown(panel, { key: "Tab" });
-    expect(document.activeElement).toBe(close);
+    expect(document.activeElement).toBe(search);
     fireEvent.keyDown(panel, { key: "Tab", shiftKey: true });
-    expect(document.activeElement).toBe(close);
+    expect(document.activeElement).toBe(last);
   });
 
-  it("Tab wraps from the last control back to the Close button", () => {
+  it("Tab wraps from the last control back to the search box (header order: title · search · Close)", () => {
     const { panel } = setup();
-    // evolved by cs-23 (23-4f): the last control is now the cluster-switch select.
+    // evolved by cs-23 (23-4f): the last control is the cluster-switch select; cs-52: search is the first stop.
     const box = within(panel).getByLabelText("On cluster switch");
     box.focus();
     fireEvent.keyDown(panel, { key: "Tab" });
-    expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Close settings" }));
+    expect(document.activeElement).toBe(within(panel).getByRole("searchbox", { name: "Search settings" }));
     fireEvent.keyDown(panel, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(box);
   });
