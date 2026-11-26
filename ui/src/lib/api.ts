@@ -131,6 +131,7 @@ import {
   demoPodUsage,
 } from "./mock/demoPods";
 import { demoTopologyFor } from "./mock/demoTopology";
+import { demoManifestApply, demoManifestDryRun } from "./mock/demoWrites";
 import {
   demoHelmExecute,
   demoHelmHistory,
@@ -1780,6 +1781,7 @@ const MOCK_TOPO_LAYER: Record<TopoKind, number> = {
  * Mock mode: no documents, no confirm id.
  */
 export async function manifestDocsDryRun(request: MultiDocDryRunRequest): Promise<BatchDryRun> {
+  if (isDemoMode()) return demoManifestDryRun(request);
   if (isMockMode()) {
     return { documents: [], canApply: false, confirmId: null, force: request.force };
   }
@@ -1792,6 +1794,7 @@ export async function manifestDocsDryRun(request: MultiDocDryRunRequest): Promis
  * `commands.manifestDocsApply(request)`. Mock mode: nothing applied.
  */
 export async function manifestDocsApply(request: MultiDocApplyRequest): Promise<BatchApply> {
+  if (isDemoMode()) return demoManifestApply(request);
   if (isMockMode()) {
     return { documents: [], applied: 0, failed: 0 };
   }
