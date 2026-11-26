@@ -73,9 +73,11 @@ import {
   requiredPhrase,
   supportsForceDelete,
 } from "../../lib/mutation/mutation";
+import { isRetryableError } from "../../lib/mutation/retryable";
 import { ALL_NAMESPACES } from "../../lib/shell/activity";
 import { errorText } from "../inspector/InspectorView";
 import Icon from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 
 /**
  * CS-22-4 additive shell reuse (cs-22-workload-ops ui-ux §3/§4, tasks 22-4
@@ -136,6 +138,20 @@ function parseReplicas(text: string): number | null {
   const n = Number(text);
   if (!Number.isInteger(n) || n < 0 || n > MAX_SCALE_REPLICAS) return null;
   return n;
+}
+
+/** CS-49 §2.3: singular Title Case kind from the plural resource ("deployments" → "Deployment"). */
+function kindLabel(resource: string): string {
+  switch (resource) {
+    case "deployments":
+      return "Deployment";
+    case "statefulsets":
+      return "StatefulSet";
+    case "daemonsets":
+      return "DaemonSet";
+  }
+  const singular = resource.endsWith("s") ? resource.slice(0, -1) : resource;
+  return singular.charAt(0).toUpperCase() + singular.slice(1);
 }
 
 /** Confirm label per action (ui-ux §2.4): one label per action. */
@@ -221,7 +237,9 @@ export default function MutationDialog({
   onClose,
   onDone,
 }: MutationDialogProps): ReactElement {
-  const [phase, setPhase] = useState<Phase>(ops === undefined && kind === "scale" ? "input" : "preparing");
+  const [phase, setPhase] = useState<Phase>(
+    ops === undefined && (kind === "scale" || kind === "restart") ? "input" : "preparing",
+  );
   const [plan, setPlan] = useState<MutationPlan | null>(null);
   const [done, setDone] = useState<MutationDone | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -234,6 +252,7 @@ export default function MutationDialog({
   const replicasRef = useRef<HTMLInputElement | null>(null);
   const phraseRef = useRef<HTMLInputElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const reviewRef = useRef<HTMLButtonElement | null>(null);
   const errorRef = useRef<HTMLDivElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
   // A late prepare/execute result of a superseded run (or after unmount) is dropped.
@@ -318,11 +337,14 @@ export default function MutationDialog({
       }
     } else if (kind === "scale") {
       replicasRef.current?.focus();
+    } else if (kind === "restart") {
+      // CS-49 §2.1: Restart starts at the Review step; the dry-run runs on Review.
+      reviewRef.current?.focus();
     } else {
       containerRef.current?.focus();
       if (!startedRef.current) {
         startedRef.current = true;
-        runPrepare(kind === "delete" ? { type: "delete" } : { type: "restart" });
+        runPrepare({ type: "delete" });
       }
     }
     return () => {
@@ -373,8 +395,18 @@ export default function MutationDialog({
   };
 
   const onReview = (): void => {
+    if (kind === "restart") {
+      runPrepare({ type: "restart" });
+      return;
+    }
     if (replicasValue === null) return;
     runPrepare({ type: "scale", replicas: replicasValue });
+  };
+
+  // CS-49 §2.3: stepper clamps to [0, MAX]; an empty/invalid field steps from 0.
+  const step = (delta: number): void => {
+    const current = replicasValue ?? 0;
+    setReplicasText(String(Math.min(MAX_SCALE_REPLICAS, Math.max(0, current + delta))));
   };
 
   const onRetry = (): void => {
@@ -465,7 +497,7 @@ export default function MutationDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Dim backdrop — clicking it does NOT close (ui-ux §5). */}
-      <div className="absolute inset-0 bg-bg/70" aria-hidden="true" />
+      <div data-testid="mutation-backdrop" className="absolute inset-0 bg-scrim/50" aria-hidden="true" />
       <div
         ref={containerRef}
         data-testid="mutation-dialog"
@@ -487,31 +519,44 @@ export default function MutationDialog({
             {/* Step 1 (scale): identity as text — no plan/Kind yet, so this is
                 NOT `mutation-summary` (ui-ux §2.6). */}
             <p className="break-words text-muted [overflow-wrap:anywhere]">
-              {target.resource} <span className="mono">{target.name}</span> in namespace {target.namespace ?? ""} on
-              context {contextName}
+              {kindLabel(target.resource)} <span className="mono">{target.name}</span> in namespace{" "}
+              {target.namespace ?? ""} on context {contextName}
             </p>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="mutation-replicas-input" className="font-medium text-muted">
-                Replicas (0–{MAX_SCALE_REPLICAS})
-              </label>
-              <input
-                ref={replicasRef}
-                id="mutation-replicas-input"
-                data-testid="mutation-replicas"
-                type="text"
-                inputMode="numeric"
-                value={replicasText}
-                onChange={(e) => setReplicasText(e.target.value)}
-                aria-invalid={replicasInvalid}
-                aria-describedby={replicasInvalid ? "mutation-replicas-error" : undefined}
-                className={FIELD}
-              />
-              {replicasInvalid && (
-                <p id="mutation-replicas-error" role="status" className="text-warn">
-                  Enter a whole number from 0 to {MAX_SCALE_REPLICAS}.
-                </p>
-              )}
-            </div>
+            {kind === "restart" ? (
+              <p className="text-muted">
+                Pods are replaced one at a time following the rollout strategy. The pod template gets the{" "}
+                <span className="mono">kubectl.kubernetes.io/restartedAt</span> annotation.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="mutation-replicas-input" className="font-medium text-muted">
+                  Replicas (0–{MAX_SCALE_REPLICAS})
+                </label>
+                <div className="flex items-center gap-1">
+                  <input
+                    ref={replicasRef}
+                    id="mutation-replicas-input"
+                    data-testid="mutation-replicas"
+                    type="number"
+                    min={0}
+                    max={MAX_SCALE_REPLICAS}
+                    inputMode="numeric"
+                    value={replicasText}
+                    onChange={(e) => setReplicasText(e.target.value)}
+                    aria-invalid={replicasInvalid}
+                    aria-describedby={replicasInvalid ? "mutation-replicas-error" : undefined}
+                    className={FIELD}
+                  />
+                  <IconButton icon="minus" label="Decrease replicas" onClick={() => step(-1)} />
+                  <IconButton icon="plus" label="Increase replicas" onClick={() => step(1)} />
+                </div>
+                {replicasInvalid && (
+                  <p id="mutation-replicas-error" role="status" className="text-warn">
+                    Enter a whole number from 0 to {MAX_SCALE_REPLICAS}.
+                  </p>
+                )}
+              </div>
+            )}
           </>
         )}
 
@@ -688,16 +733,17 @@ export default function MutationDialog({
               Close
             </button>
           )}
-          {phase === "error" && !protectedRefusal && (
+          {phase === "error" && !protectedRefusal && isRetryableError(error) && (
             <button type="button" data-testid="mutation-retry" onClick={onRetry} className={ACCENT_BUTTON}>
-              Review again
+              Retry
             </button>
           )}
           {phase === "input" && (
             <button
+              ref={reviewRef}
               type="button"
               data-testid="mutation-review"
-              disabled={replicasValue === null}
+              disabled={kind !== "restart" && replicasValue === null}
               onClick={onReview}
               className={ACCENT_BUTTON}
             >

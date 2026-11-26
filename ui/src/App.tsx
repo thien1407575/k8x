@@ -75,6 +75,7 @@ import { IconButton } from "./components/icons/IconButton";
 import InspectorView from "./components/inspector/InspectorView";
 import InspectorResizeHandle from "./components/inspector/frame/InspectorResizeHandle";
 import { INSPECTOR_WIDTH_DEFAULT } from "./lib/inspect/panelWidth";
+import { placePopover } from "./lib/popoverPosition";
 import ObjectInspector, { type ObjectSnapshot } from "./components/inspector/ObjectInspector";
 import LogsView from "./components/logs/LogsView";
 import MutationDialog from "./components/mutation/MutationDialog";
@@ -1312,7 +1313,8 @@ export default function App() {
   );
   // CS-35 G2 H2 (35-6): the per-row action menu. Actions go through the same registered commands
   // (and so the same prepare -> confirm -> execute dialog) as the palette / context menu.
-  const rowMenuConfig = useMemo<RowMenuConfig | undefined>(
+  // CS-49: `safeCluster` is added by `rowMenuConfigFull` (windowSafe is declared further down).
+  const rowMenuConfig = useMemo<Omit<RowMenuConfig, "safeCluster"> | undefined>(
     () =>
       pinnedClusterId === null
         ? undefined
@@ -1323,6 +1325,39 @@ export default function App() {
             onAction: (action, target) => {
               const gvr = target.group === "" ? `${target.version}/${target.resource}` : `${target.group}/${target.version}/${target.resource}`;
               const ctx = whenContextOf(document.activeElement);
+              const ns = target.namespace ?? "";
+              if (action === "evict") return; // dormant until a backend command exists (CS-49 OQ1)
+              if (action === "editYaml") {
+                registry.dispatch({ id: "resource.editYaml", args: { gvr, namespace: ns, name: target.name }, source: "menu" }, ctx);
+                return;
+              }
+              if (action === "describe") {
+                if (gvr === "v1/pods") {
+                  registry.dispatch({ id: "resource.describe", args: { namespace: ns, name: target.name }, source: "menu" }, ctx);
+                  return;
+                }
+                // CS-46 has no Describe tab: Describe = open the object inspector + move focus into it.
+                registry.dispatch({ id: "resource.openInspector", args: { gvr, namespace: ns, name: target.name }, source: "menu" }, ctx);
+                let tries = 0;
+                const focusInspector = () => {
+                  const root = document.querySelector<HTMLElement>('[data-testid="object-inspector"]');
+                  if (root === null) {
+                    if (tries++ < 20) requestAnimationFrame(focusInspector);
+                    return;
+                  }
+                  const el = root.querySelector<HTMLElement>('[role="tab"][tabindex="0"]') ?? root;
+                  if (el === root && !root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
+                  el.focus();
+                };
+                requestAnimationFrame(focusInspector);
+                return;
+              }
+              if (action === "portForward") {
+                if (gvr === "v1/services") {
+                  registry.dispatch({ id: "resource.portForwardService", args: { namespace: ns, name: target.name }, source: "menu" }, ctx);
+                }
+                return;
+              }
               if (action === "cordon" || action === "uncordon") {
                 registry.dispatch({ id: `resource.${action}`, args: { name: target.name }, source: "menu" }, ctx);
                 return;
@@ -3825,8 +3860,12 @@ export default function App() {
   /** CS-40 (40-3): the pods table's row menu = `rowMenuConfig` + the pod actions (design §4.4).
    *  Every action reuses an existing entry point; no new IPC. Built here because the entry
    *  points are declared after `rowMenuConfig`. */
+  const rowMenuConfigFull = useMemo<RowMenuConfig | undefined>(
+    () => (rowMenuConfig === undefined ? undefined : { ...rowMenuConfig, safeCluster: windowSafe }),
+    [rowMenuConfig, windowSafe],
+  );
   const podRowMenuConfig = useMemo<RowMenuConfig | undefined>(() => {
-    if (rowMenuConfig === undefined) return undefined;
+    if (rowMenuConfigFull === undefined) return undefined;
     const onAction = async (action: PodMenuAction, pod: PodRef): Promise<void> => {
       const clusterId = liveActivity?.clusterId ?? pinned?.id;
       if (clusterId == null) return;
@@ -3843,22 +3882,13 @@ export default function App() {
             clusterId,
           );
           return;
-        case "portQuick":
-          // Quick forward: the declared port, OS-chosen local port (0), bound 127.0.0.1. A typed
-          // rejection propagates to the table's row hint.
-          await startForward(
-            { pod, clusterId, containers: null, trigger: null, focusBack: null },
-            action.port,
-            0,
-          );
-          return;
         case "portDialog":
           startPfFlow(pod, null, null);
           return;
       }
     };
-    return { ...rowMenuConfig, pod: { safeCluster: windowSafe, onAction } };
-  }, [rowMenuConfig, windowSafe, liveActivity, pinned, openLogs, openExecTab, startForward, startPfFlow]);
+    return { ...rowMenuConfigFull, pod: { safeCluster: windowSafe, onAction } };
+  }, [rowMenuConfigFull, windowSafe, liveActivity, pinned, openLogs, openExecTab, startPfFlow]);
 
   /** CS-08a entry point: pods row → an `inspector` activity in the right
    *  zone (design.md §"App wiring" 2). Dedupe (CS-18a) makes opening the same
@@ -5566,31 +5596,6 @@ export default function App() {
               startPfFlow({ namespace: activity.namespace, name: shellPod }, trigger, trigger, { container, port });
             }
           : undefined;
-      // CS-39 (amendment): the port TEXT quick-forwards to a free local port
-      // (localPort 0), no dialog; a typed rejection propagates to the chip.
-      // Named const (not an annotated async arrow inside `?:`): Babel (vite dev,
-      // plugin-react) rejects the latter ("Did not expect a type annotation").
-      const quickForwardPort = async (podName: string, port: number): Promise<void> => {
-        const cluster = pinnedRef.current;
-        if (cluster === null) {
-          throw { kind: "notFound", message: "Cluster is not connected" } satisfies IpcError;
-        }
-        await startForward(
-          {
-            pod: { namespace: activity.namespace, name: podName },
-            clusterId: cluster.id,
-            containers: null,
-            trigger: null,
-            focusBack: null,
-          },
-          port,
-          0,
-        );
-      };
-      const onPortQuickForward =
-        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
-          ? (_container: string, port: number) => quickForwardPort(shellPod, port)
-          : undefined;
       // CS-12-2 (design §4.5 / ui-ux §2.1): RBAC-aware Delete… for this pod of
       // the window's cluster. Same guard as Shell (connected + real pod +
       // namespaced); the button dispatches resource.delete (source "menu") —
@@ -5644,7 +5649,6 @@ export default function App() {
           onContainerLogs={onContainerLogs}
           onContainerShell={onContainerShell}
           onPortForward={onPortForward}
-          onPortQuickForward={onPortQuickForward}
           portForwards={forwardInfos}
           onOpenPortForwards={() => setForwardsOpen(true)}
           safeCluster={windowSafe}
@@ -5850,7 +5854,7 @@ export default function App() {
             clusterId={pinned !== null ? pinned.id : null}
             sortCycle={tableSettings.sortCycle}
             bulk={bulkConfig}
-            rowMenu={rowMenuConfig}
+            rowMenu={rowMenuConfigFull}
             select={select}
             rowActions={rowActions}
             onRowAction={onRowAction}
@@ -5872,7 +5876,7 @@ export default function App() {
           }
           sortCycle={tableSettings.sortCycle}
           bulk={bulkConfig}
-          rowMenu={rowMenuConfig}
+          rowMenu={rowMenuConfigFull}
           select={select}
           rowActions={rowActions}
           onRowAction={onRowAction}
@@ -6265,11 +6269,12 @@ export default function App() {
     if (el === null) {
       return { left: Math.max(8, Math.round(window.innerWidth / 2 - width / 2)), top: 96 };
     }
-    const rect = el.getBoundingClientRect();
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-    const below = rect.bottom + 4;
-    const top = below + 380 > window.innerHeight && rect.top > 384 ? rect.top - 384 : below;
-    return { left: Math.round(left), top: Math.round(Math.max(8, top)) };
+    const p = placePopover(
+      el.getBoundingClientRect(),
+      { width, height: 380 },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    return { left: Math.round(p.left), top: Math.round(p.top) };
   };
 
   /** CS-11-2: the forwards list sits above the statusbar's left side (ui-ux
@@ -6901,7 +6906,7 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === "Escape") setResetConfirmOpen(false);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50"
         >
           <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
             <p className="font-medium text-fg">Reset the saved layout for {pinned?.id ?? ""}?</p>
@@ -6942,7 +6947,7 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === "Escape") setConfirmClose(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50"
         >
           <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
             <p className="font-medium text-fg">
@@ -7008,7 +7013,7 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === "Escape") setDiscardConfirm(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50"
         >
           <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
             <p className="font-medium text-fg">Discard unsent changes?</p>
@@ -7193,7 +7198,7 @@ export default function App() {
           immediately with a skeleton while describePod resolves. Nothing is
           forwarded before Start; names are cluster data → text only (§7). */}
       {pfFlow !== null && (
-        <div className="fixed z-40" style={pfFlowAnchor()}>
+        <div className="fixed z-50" style={pfFlowAnchor()}>
           <PortForwardDialog
             namespace={pfFlow.pod.namespace}
             pod={pfFlow.pod.name}

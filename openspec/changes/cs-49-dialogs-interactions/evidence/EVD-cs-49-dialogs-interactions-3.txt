@@ -1,0 +1,21 @@
+EVD-cs-49-dialogs-interactions-3 — slice 49-3 (popover placement, one forward entry), lane UI
+Branch: ai/cc/cs-49-dialogs-interactions
+
+just ui-check:
+- tsc: clean (after typing ServicePortPopover `ports` as a Pick without `reason`, needed by the read-only red test).
+- eslint: clean.
+- vitest full run: 11 files failed / 440 passed; 33 tests failed / 4618 passed (all failures are declared Integrity-acks, none edited).
+
+Green (new): popoverPosition.test.ts (6), ServicePortPopover.cs49.test.tsx (2), InspectorView.cs49.portEntry.test.tsx (2), RowMenu.cs49.test.tsx (11).
+
+Integrity-ack, 49-3 (declared in tasks.md; NOT edited), failing because of the superseded behaviour:
+  - components/inspector/InspectorView.portForward.test.tsx (chip quick-forward: button chip, onPortQuickForward, starting/aria-busy, inline error, aria-disabled on the text chip, same DOM node on active)
+  - App.inspectorPortForward.test.tsx (2: quick-forward with localPort 0; chip turns active after dialog Start)
+  - components/inspector/object/ObjectBody.serviceForward.test.tsx (service-forward-header: picker, disabled reasons, cap, not connected)
+  - components/inspector/ObjectInspector.servicePorts.test.tsx (header Port-forward button inside ports section)
+Integrity-ack, 49-2 / 49-1 (earlier slices, unchanged by this slice): RowMenu.pod.test.tsx, PodsTable.cs40.test.tsx, App.podMenu.test.tsx, MutationDialog.test.tsx, MutationDialog.clusterScoped.test.tsx, workload/NodeActions.test.tsx, workload/UndoDialog.test.tsx.
+
+BASE_REF=88d8181 just guard: zone-guard OK (zoneA=0 zoneB=0); test-integrity OK.
+
+Manual check needed: visual flip/clamp of the popover and the row menu near viewport edges (jsdom has no layout; placePopover is covered by unit tests).
+Notes: the Service Inspector popover always opens with a preselected port (header entry removed); the picker branch of ServicePortPopover remains but has no caller. The row menu is now position:fixed (placePopover, right edge aligned to the trigger).

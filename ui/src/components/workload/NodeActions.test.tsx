@@ -224,7 +224,7 @@ describe("CordonDialog (MutationDialog shell, Confirm-only)", () => {
     ));
   });
 
-  it("prepare failure shows the static alert with Review again; nothing executes", async () => {
+  it("prepare failure shows the static alert without Retry (non-retryable); nothing executes", async () => {
     const prepare = vi.fn(async (): Promise<MutationPlan> => {
       throw { kind: "k8s", code: "forbidden", message: "forbidden", hint: "needs patch nodes" };
     });
@@ -242,7 +242,7 @@ describe("CordonDialog (MutationDialog shell, Confirm-only)", () => {
     );
     await waitFor(() => expect(screen.getByTestId("mutation-error")).toBeTruthy());
     expect(screen.getByTestId("mutation-error").getAttribute("role")).toBe("alert");
-    expect(screen.getByTestId("mutation-retry")).toBeTruthy();
+    expect(screen.queryByTestId("mutation-retry")).toBeNull();
     expect(screen.getByTestId("mutation-close")).toBeTruthy();
     expect(execute).not.toHaveBeenCalled();
   });
