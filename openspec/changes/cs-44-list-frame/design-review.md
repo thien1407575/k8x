@@ -44,3 +44,15 @@ OQ-6 Accept the events fetch cost. Skip it when the column is hidden.
 
 VERDICT: APPROVED
 Reviewed-Commit: 5ca9fa165aa18666530bc2b0b526fc1a9966c774
+
+## Integrity acks (G2)
+Reviewed by the G2 reviewer on 2026-11-27 (edits applied by the slice worker in 520d92c; each only changes the expectation the design dictates, no scenario weakened).
+
+| Id | File:line | Change | Result |
+|---|---|---|---|
+| A-1 | `ui/src/components/ResourceTable.test.tsx:146` | `apps/v1/deployments` -> `Deployments` (design §9, friendly title) | ACCEPT |
+| A-2 | `ui/src/lib/table/podColumns.test.ts` (+1 line) | `warning` after `restarts` in `POD_COLUMN_IDS` (design §8, OQ-4) | ACCEPT |
+| A-3 | `ui/src/lib/table/podColumns.cs40.test.ts` (+1 line) | same id list, same position | ACCEPT |
+| A-4 | `ui/src/components/shell/TabStrip.kind.test.tsx:58,60,62,64` | `deploy/svc/logs/sec` -> `Deployments/Services/Logs/Secrets` (design §10) | ACCEPT |
+| A-5 | `ui/src/components/shell/TabStrip.kind.test.tsx:113` | `cm` -> `ConfigMaps`; the XSS (no `<img>`) assertion on line 112 is untouched | ACCEPT |
+| A-6 | `ui/src/components/shell/TabStrip.terminal.cs51.test.tsx:59` | `term` -> `Terminal` (design §10, `toolKindMeta` label). UNDECLARED in tasks.md; accepted because design §10 mandates the full name and the name/duplicate assertions (`checkout`, `checkout (2)`) are unchanged. NIT: the `it(...)` title still says `term` -> CS-H2. | ACCEPT |
