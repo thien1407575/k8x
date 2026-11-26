@@ -132,6 +132,8 @@ describe("InspectorView events — loading", () => {
 describe("InspectorView events — content", () => {
   it("lists events newest first with type, reason, age (xN over), source and message", async () => {
     await withEvents();
+    // CS-46 integrity-ack: Events is its own tab; the part is hidden until it is selected.
+    fireEvent.click(screen.getByRole("tab", { name: "Events" }));
     const section = screen.getByTestId("inspector-events");
     expect(section.getAttribute("aria-label")).toBe("Events");
     expect(within(section).getByRole("heading").textContent).toBe("Events (4 · 2 warnings)");
@@ -167,6 +169,7 @@ describe("InspectorView events — content", () => {
     expect((await screen.findByTestId("inspector-events-empty")).textContent).toBe(
       "No events found — Kubernetes keeps events for about 1 hour by default.",
     );
+    fireEvent.click(screen.getByRole("tab", { name: "Events" }));
     expect(within(screen.getByTestId("inspector-events")).getByRole("heading").textContent).toBe("Events");
   });
 

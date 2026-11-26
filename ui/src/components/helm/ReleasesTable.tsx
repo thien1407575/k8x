@@ -16,7 +16,8 @@ import type { ReleasesState } from "../../lib/helm/useReleases";
 import Icon, { type IconName } from "../icons/Icon";
 import IconButton from "../icons/IconButton";
 
-const BUTTON = "rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg disabled:opacity-50";
+const BUTTON =
+  "min-h-hit rounded border border-border bg-panel px-2 py-0.5 text-muted outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50";
 
 export function LoadingBlock(): ReactElement {
   return (

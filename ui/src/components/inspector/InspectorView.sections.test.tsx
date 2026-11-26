@@ -8,7 +8,7 @@
  * -> `section-<id>` / `section-<id>-toggle`, body DOM id `inspector-section-<id>-body`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import InspectorView, { type LoadDescribe } from "./InspectorView";
 import type { LoadEvents } from "./InspectorEvents";
 import type { LoadUsage } from "./InspectorUsage";
@@ -93,8 +93,14 @@ describe("InspectorView sections — defaults", () => {
 describe("InspectorView sections — headings", () => {
   it("each heading is one h3 whose button owns aria-expanded and aria-controls", async () => {
     await ready();
-    const h3 = toggle("events").closest("h3");
+    const h3 = toggle("containers").closest("h3");
     expect(h3).not.toBeNull();
+    expect(toggle("containers").getAttribute("aria-controls")).toBe("inspector-section-containers-body");
+    expect(screen.getAllByRole("heading", { level: 3, name: /^Containers/ })).toHaveLength(1);
+    expect(toggle("containers").textContent).toMatch(/^Containers/);
+    // CS-46 integrity-ack: Events is its own tab; select it, then its heading is exposed.
+    fireEvent.click(screen.getByRole("tab", { name: "Events" }));
+    expect(toggle("events").closest("h3")).not.toBeNull();
     expect(toggle("events").getAttribute("aria-controls")).toBe("inspector-section-events-body");
     expect(screen.getAllByRole("heading", { level: 3, name: /^Events/ })).toHaveLength(1);
     expect(toggle("events").textContent).toMatch(/^Events/);
@@ -102,13 +108,13 @@ describe("InspectorView sections — headings", () => {
 
   it("activating a heading closes and reopens the body (closed = nothing rendered)", async () => {
     await ready();
-    expect(screen.getByTestId("inspector-events")).toBeTruthy();
-    fireEvent.click(toggle("events"));
-    expect(expanded("events")).toBe("false");
-    expect(screen.queryByTestId("inspector-events")).toBeNull();
-    fireEvent.click(toggle("events"));
-    expect(expanded("events")).toBe("true");
-    expect(await screen.findByTestId("inspector-events")).toBeTruthy();
+    expect(screen.getByTestId("inspector-container-api")).toBeTruthy();
+    fireEvent.click(toggle("containers"));
+    expect(expanded("containers")).toBe("false");
+    expect(screen.queryByTestId("inspector-container-api")).toBeNull();
+    fireEvent.click(toggle("containers"));
+    expect(expanded("containers")).toBe("true");
+    expect(await screen.findByTestId("inspector-container-api")).toBeTruthy();
   });
 
   it("opening Usage renders its section body", async () => {
@@ -119,24 +125,24 @@ describe("InspectorView sections — headings", () => {
   });
 });
 
-describe("InspectorView sections — jump bar", () => {
-  const chip = (title: RegExp) =>
-    within(screen.getByRole("navigation", { name: "Sections" })).getByRole("button", { name: title });
-
-  it("a chip opens a closed section, scrolls to it, focuses its heading and marks the chip", async () => {
+// CS-46 integrity-ack: the jump bar is replaced by the ONE frame tablist.
+describe("InspectorView sections — tab navigation (replaces the jump bar)", () => {
+  it("a tab selects one part, marks itself selected and leaves the sections' state alone", async () => {
     await ready();
+    expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "Events" }));
+    expect(screen.getByRole("tab", { name: "Events" }).getAttribute("aria-selected")).toBe("true");
+    expect((screen.getByTestId("inspector-events").parentElement as HTMLElement).hidden).toBe(false);
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     expect(expanded("usage")).toBe("false");
-    fireEvent.click(chip(/^Usage/));
-    expect(expanded("usage")).toBe("true");
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    await waitFor(() => expect(document.activeElement).toBe(toggle("usage")));
-    expect(chip(/^Usage/).getAttribute("aria-current")).toBe("location");
   });
 
-  it("a chip never collapses an already open section", async () => {
+  it("a tab round trip never collapses an already open section", async () => {
     await ready();
-    fireEvent.click(chip(/^Containers/));
+    fireEvent.click(screen.getByRole("tab", { name: "Events" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     expect(expanded("containers")).toBe("true");
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(expanded("metadata")).toBe("true");
   });
 });
