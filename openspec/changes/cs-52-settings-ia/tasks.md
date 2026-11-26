@@ -22,12 +22,12 @@ Allowed files:
 - `ui/src/components/settings/SettingsPanel.focus.test.tsx` (ONLY the I-1 replacement)
 
 Tasks:
-- [ ] 1.1 `settingsIndex.ts` per design D4 (`SETTINGS_SECTIONS`, `SETTINGS_INDEX` covering every shown key with `label === SETTING_LABELS[key]`, `matchRows`, `splitHighlight`; no regex from the query).
-- [ ] 1.2 Group the existing rows into `<section aria-labelledby data-section>` with `<h3>` per D2 (keep `settings-group-colors|inspector|table` test ids; add `settings-group-appearance|safety|window|terminal|clusters`). DOM order of controls per D2.
-- [ ] 1.3 Header: title · search (`type="search"`, name "Search settings") · Close. Nav `<nav aria-label="Settings sections">`, buttons named by section label, `aria-current="true"` on the active one.
-- [ ] 1.4 Nav click → `scrollIntoView` on that section + active; scroll handler updates active (offsetTop based).
-- [ ] 1.5 Search filters rows/sections via `hidden`; `<mark>` highlight in labels; "No settings match" status; Escape clears a non-empty query first.
-- [ ] 1.6 Tab trap skips elements inside `[hidden]`; initial focus unchanged (Theme / Close when read-only).
+- [x] 1.1 `settingsIndex.ts` per design D4 (`SETTINGS_SECTIONS`, `SETTINGS_INDEX` covering every shown key with `label === SETTING_LABELS[key]`, `matchRows`, `splitHighlight`; no regex from the query).
+- [x] 1.2 Group the existing rows into `<section aria-labelledby data-section>` with `<h3>` per D2 (keep `settings-group-colors|inspector|table` test ids; add `settings-group-appearance|safety|window|terminal|clusters`). DOM order of controls per D2.
+- [x] 1.3 Header: title · search (`type="search"`, name "Search settings") · Close. Nav `<nav aria-label="Settings sections">`, buttons named by section label, `aria-current="true"` on the active one.
+- [x] 1.4 Nav click → `scrollIntoView` on that section + active; scroll handler updates active (offsetTop based).
+- [x] 1.5 Search filters rows/sections via `hidden`; `<mark>` highlight in labels; "No settings match" status; Escape clears a non-empty query first.
+- [x] 1.6 Tab trap skips elements inside `[hidden]`; initial focus unchanged (Theme / Close when read-only).
 - [ ] 1.7 Integrity-ack I-1 as its own commit.
 
 Checks: `just ui-check` (`settingsIndex.test.ts`, `SettingsPanel.ia.test.tsx` red → green; every existing settings test green except I-1), `just guard`.
