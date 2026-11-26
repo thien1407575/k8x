@@ -49,6 +49,7 @@ import { createPortal } from "react-dom";
 import ContextPicker from "./components/ContextPicker";
 import DemoStrip from "./components/DemoStrip";
 import ClusterBanner from "./components/shell/ClusterBanner";
+import EmptyMain from "./components/shell/EmptyMain";
 import NewWindowButton from "./components/shell/NewWindowButton";
 import NewTerminalButton from "./components/shell/NewTerminalButton";
 import SettingsButton from "./components/shell/SettingsButton";
@@ -955,16 +956,6 @@ function TableSkeleton() {
           ))}
         </div>
       ))}
-    </div>
-  );
-}
-
-/** S1/S2 — centered first-run / no-context placeholders (exact §6 strings). */
-function MainPlaceholder({ heading, body }: { heading: string; body: string }) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-      <h1 className="text-lg font-semibold">{heading}</h1>
-      <p className="max-w-md text-sm text-muted">{body}</p>
     </div>
   );
 }
@@ -5995,18 +5986,11 @@ export default function App() {
         </div>
       );
     }
-    if (contexts !== null && contexts.length === 0) {
-      return (
-        <MainPlaceholder
-          heading="No Kubernetes contexts found"
-          body="Add a kubeconfig or set the KUBECONFIG environment variable, then restart k8x."
-        />
-      );
-    }
     return (
-      <MainPlaceholder
-        heading="No cluster connected"
-        body="Select a kubeconfig context in the title bar to see its pods."
+      <EmptyMain
+        contextCount={contexts === null ? null : contexts.length}
+        onChooseContext={focusPicker}
+        onReload={reloadContexts}
       />
     );
   };
@@ -6799,13 +6783,10 @@ export default function App() {
             <Icon name="status-dot" className="shrink-0" />
             <span>{pinned.contextName} connected</span>
           </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 text-faint">
-            <Icon name="status-dot" className="shrink-0" />
-            no cluster
-          </span>
+        ) : null}
+        {(connecting !== null || disconnected !== null || pinned !== null) && (
+          <span className="text-border2">|</span>
         )}
-        <span className="text-border2">|</span>
         {/* CS-37 (ui-ux §2(a)): after the connection text, before the
             forwards badge; hidden unless this window's cluster is safe. */}
         {safeState?.safe === true && (
