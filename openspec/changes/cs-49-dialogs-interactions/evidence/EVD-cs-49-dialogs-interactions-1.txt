@@ -1,0 +1,23 @@
+EVD-cs-49-dialogs-interactions-1 — slice 49-1 (scrim, Restart Review, stepper, retry rule)
+Lane: UI. Command: pnpm -C ui exec vitest run (focused) + full run.
+
+Focused run (red files of 49-1 + guards):
+ Test Files  13 passed (13)   Tests  206 passed (206)
+ - src/lib/mutation/retryable.test.ts (19)            PASS
+ - src/components/mutation/MutationDialog.cs49.test.tsx (8)  PASS
+ - src/index.css.test.ts (22)  PASS  (--color-scrim hex in @theme + light override)
+ - src/components/icons/Icon.cs38.test.tsx (51)  PASS (minus added)
+ - src/components/workload/DrainDialog.test.tsx (19)  PASS
+
+Full vitest: 8 files failed | 443 passed; 16 tests failed | 4629 passed.
+ Out of scope (49-2 / 49-3 red tests, planner-owned): RowMenu.cs49, ServicePortPopover.cs49,
+ InspectorView.cs49.portEntry, popoverPosition.test.ts.
+ `tsc --noEmit` therefore fails only on those 49-2/49-3 red files (RowMenu.cs49.test.tsx,
+ ServicePortPopover.cs49.test.tsx, popoverPosition.test.ts); eslint on touched dirs: clean.
+
+Integrity-ack (existing tests superseded by 49-1, NOT edited; G2 applies):
+ - ui/src/components/mutation/MutationDialog.test.tsx:278  restart prepares on open -> now Review step
+ - ui/src/components/mutation/MutationDialog.clusterScoped.test.tsx:264-276  non-k8s error expects mutation-retry (now only 409/429/5xx)
+ - ui/src/components/workload/NodeActions.test.tsx:227-245  prepare failure expects mutation-retry (non-retryable error shape)
+ - ui/src/components/workload/UndoDialog.test.tsx:104-127  execute failure expects mutation-retry / clicks it (non-retryable error shape)
+ Not failing (no ack needed): Icon.cs38, DrainDialog, AppWiring, MutationDialog.test scale cases.

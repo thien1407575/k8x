@@ -163,9 +163,9 @@ describe("Service Ports columns", () => {
     expect(btn.getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("the header Port-forward button stays inside the ports section", async () => {
+  it("CS-49: there is no header Port-forward button; the row buttons are the start controls", async () => {
     const ports = await ready(controller());
-    expect(ports.getByTestId("service-forward-header").textContent?.trim()).toBe("Port-forward");
+    expect(ports.queryByTestId("service-forward-header")).toBeNull();
   });
 
   it("a UDP row is aria-disabled with its reason visible in the action cell", async () => {
