@@ -10,12 +10,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { commands, type ObjectView, type ResourceRef } from "./bindings";
 import { resourceObjectEvents, resourceObjectView } from "./api";
-import { DEMO_GVRS, demoDiscovery, demoEvents, demoTable } from "./mock/demo";
+import { DEMO_GVRS, demoDiscovery, demoTable } from "./mock/demo";
+import { demoServedEvents } from "./mock/demoMatrix";
+import { DEMO_ANCHOR } from "./mock/demoShared";
 import { parseGvrKey } from "./discovery/kinds";
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
 });
 
@@ -96,7 +99,11 @@ describe("resourceObjectView - demo mode", () => {
 });
 
 describe("resourceObjectEvents - demo mode", () => {
-  it("equals demoEvents(ns, kind-from-discovery, name) for namespaced demo rows; some are non-empty", async () => {
+  it("equals demoServedEvents(ns, kind-from-discovery, name) at the demo anchor (zero rebase) for namespaced demo rows; some are non-empty", async () => {
+    // CS-54 I-5 (Opus ack): D2 rebases event times to now and failing pods source events from the pod model,
+    // so the reference is demoServedEvents with the clock pinned at DEMO_ANCHOR (shift 0).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(DEMO_ANCHOR));
     vi.stubEnv("VITE_K8X_DEMO", "1");
     const kinds = new Map(demoDiscovery().resources.map((r) => [`${r.group === "" ? "" : r.group + "/"}${r.version}/${r.resource}`, r.kind]));
     let nonEmpty = 0;
@@ -106,7 +113,7 @@ describe("resourceObjectEvents - demo mode", () => {
         const got = await resourceObjectEvents("kind-k8x-test", refOf(gvr, row.namespace, row.name));
         const kind = kinds.get(gvr);
         expect(kind, gvr).toBeDefined();
-        expect(got, `${gvr}/${row.name}`).toEqual(demoEvents(row.namespace ?? "", kind ?? "", row.name));
+        expect(got, `${gvr}/${row.name}`).toEqual(demoServedEvents(row.namespace ?? "", kind ?? "", row.name));
         if (got.events.length > 0) nonEmpty++;
       }
     }

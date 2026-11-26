@@ -1,0 +1,31 @@
+EVD-cs-43-namespace-scope-3 — slice 43-3 (App wiring, palette :ns, cluster-scoped pin, empty CTA)
+Command: just ui-check
+  tsc --noEmit: clean; eslint .: clean
+  vitest --run: Test Files 7 failed | 422 passed (429), Tests 11 failed | 4464 passed (4475)
+  Green: src/App.nsScope.test.tsx (5 tests: control mounts, typed choice retargets the
+  Pods tab in place with one tab + watch re-subscribed, All namespaces, handler
+  retargets without a second tab, no watch request until used);
+  src/App.subset.test.tsx (G1 B-2) stays green; NamespacePicker*.test.tsx green.
+Command: BASE_REF=7750413 just guard
+  zone-guard: zoneA=0 zoneB=0; test-integrity: OK
+Wiring notes:
+  - The Pods watch effect was keyed on liveId/epoch/route only, so an in-place pin
+    change did not resubscribe; the live tab's namespace is now part of that key
+    (design §5 assumed it already was).
+  - Names are requested on first use of the control (capture handler on the wrapper;
+    NamespaceScope has no onOpen prop), shared loader fetchNamespaceNames with the palette.
+  - Header texts (pods-scope, resource-scope, resource-count) NOT moved to listHeader:
+    existing tests freeze the current strings ("namespace: x", "N rows"); task 3.5 open.
+Failing EXISTING tests (read-only, reported):
+  Declared acks:
+    I-1 src/App.nspicker.test.tsx:116,127,140,~165 (4 tests: old ns-picker-* ids)
+    I-2 src/App.inspectorPrefetch.test.tsx:210 ((f) switching namespace; ns-picker-* ids)
+    I-3 src/lib/commands/palette.goto.test.ts:363-375 (:ns with scope.gvr -> showResource)
+  NOT declared (escalate to Opus):
+    src/App.goto.test.tsx:318 (breadcrumb :ns reopens the SAME kind; same family as I-3)
+    src/App.palette.test.tsx:165 (:ns opens a new Pods tab pinned to the choice; now in place)
+    src/components/palette/CommandPalette.goto.test.tsx:224 (scope :ns -> view.showResource; I-3 family)
+    src/App.stickyns.test.tsx:151,187 (Deployments tab is now a single in-place preview tab,
+      so opening Nodes replaces it (CS-26-4 R-26-5 rule 3) and the sticky namespace falls
+      back to the default; previously a second tab survived)
+Manual GUI check: deferred (DECISIONS #32).

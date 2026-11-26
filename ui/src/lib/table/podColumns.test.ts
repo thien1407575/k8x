@@ -26,6 +26,7 @@ describe("podColumns — constants", () => {
       "namespace",
       "ready",
       "restarts",
+      "warning",
       "cpu",
       "mem",
       "ports",

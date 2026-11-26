@@ -362,15 +362,15 @@ describe("recent + pinned (empty text)", () => {
 describe("breadcrumb scope", () => {
   it(":ns with scope.gvr reopens the same kind in the chosen namespace", () => {
     const items = paletteItems(input(":ns ", { scope: { namespace: null, gvr: "apps/v1/deployments" } }));
-    expect(items[0].request).toEqual({ id: "view.showResource", args: { gvr: "apps/v1/deployments", namespace: "*" } });
+    expect(items[0].request).toEqual({ id: "workbench.switchNamespace", args: { namespace: "*" } });
     expect(items.find((i) => i.label === "kube-system")?.request).toEqual({
-      id: "view.showResource",
-      args: { gvr: "apps/v1/deployments", namespace: "kube-system" },
+      id: "workbench.switchNamespace",
+      args: { namespace: "kube-system" },
     });
     const manual = paletteItems(input(":ns team-a", { scope: { namespace: null, gvr: "apps/v1/deployments" } }));
     expect(manual.find((i) => i.key === "ns:manual")?.request).toEqual({
-      id: "view.showResource",
-      args: { gvr: "apps/v1/deployments", namespace: "team-a" },
+      id: "workbench.switchNamespace",
+      args: { namespace: "team-a" },
     });
     const pods = paletteItems(input(":ns ", { scope: { namespace: null, gvr: "v1/pods" } }));
     expect(pods[0].request).toEqual({ id: "workbench.switchNamespace", args: { namespace: "*" } });

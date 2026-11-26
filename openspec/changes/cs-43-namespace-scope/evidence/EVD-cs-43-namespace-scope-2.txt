@@ -1,0 +1,12 @@
+EVD-cs-43-namespace-scope-2 — slice 43-2 (NamespaceScope component)
+Command: just ui-check
+  tsc --noEmit: clean; eslint .: clean
+  vitest --run: Test Files 423 passed (423), Tests 4425 passed (4425), 0 failed
+  Includes green: src/components/NamespaceScope.test.tsx (cases a-h: listbox + All
+  namespaces first, case-insensitive filter, onChoose once + close, aria-selected,
+  disabled reason as text + title + no panel, loading/error/truncated rows,
+  Use namespace <name> for valid unknown names only, Esc refocuses trigger).
+Chevron: Icon has no chevron-down and Icon.tsx is not an allowed file, so the
+  trigger uses chevron-right rotated 90deg (CSS rotate-90).
+Integrity-acks from 43-2: none (no existing test failed).
+Manual GUI check: deferred (DECISIONS #32).

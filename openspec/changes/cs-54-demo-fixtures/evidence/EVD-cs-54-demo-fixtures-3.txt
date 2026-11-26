@@ -1,0 +1,17 @@
+EVD-cs-54-demo-fixtures-3 — slice 54-3 ("Demo data" strip), lane UI
+
+1. just ui-check
+   tsc + eslint: clean.
+   vitest: Test Files 432 passed (432); Tests 4502 passed (4502).
+   New: src/components/DemoStrip.test.tsx (2 tests): renders nothing when demo flag is off;
+   under VITE_K8X_MOCK=1 + VITE_K8X_DEMO=1 renders role="status" with
+   "Demo data — changes are simulated" and contains no <button>.
+   No existing test failed; no Integrity-ack needed.
+
+2. BASE_REF=021126e just guard
+   zone-guard: changed=51 zoneA=0 zoneB=0
+   test-integrity: OK
+
+Manual: browser demo (vite preview, VITE_K8X_DEMO=1) strip visibility not viewed
+(evidence deferred, DECISIONS #32). Styling uses @theme tokens only
+(border-border2, bg-panel2, text-muted); contrast not measured manually.

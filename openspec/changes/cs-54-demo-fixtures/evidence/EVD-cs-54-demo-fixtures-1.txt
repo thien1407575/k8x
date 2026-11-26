@@ -1,0 +1,43 @@
+EVD-cs-54-demo-fixtures-1 — slice 54-1 (data + read paths), lane UI
+Branch ai/cc/cs-54-demo-fixtures, base 021126e. Zone C. No Rust, no dependency, no bindings change.
+
+1. just ui-check
+   - tsc --noEmit ........ OK (exit 0)
+   - eslint . ............ FAIL, 2 errors, BOTH in the planner-owned read-only acceptance file:
+       ui/src/lib/mock/demoFixtures.read.test.ts:54:104  no-explicit-any
+       ui/src/lib/mock/demoFixtures.read.test.ts:58:47   no-explicit-any
+     (`Promise<Record<string, any>>` in the helper `objectJson`). Not edited (READ-ONLY);
+     the planner must narrow the type. vitest is not reached by `just ui-check` because
+     lint runs first, so vitest was run directly (below). No lint error in any file this slice added/edited.
+
+2. pnpm -C ui exec vitest run --maxWorkers=2   (4440 tests)
+   passed 4434, failed 6:
+   - demoFixtures.write.test.ts: 5 failed = the 54-2 acceptance (G1 recorded exactly 5; untouched, slice 54-2).
+   - api.objectView.test.ts:109 "resourceObjectEvents - demo mode equals demoEvents(...)": 1 failed.
+     INTEGRITY-ACK NEEDED (existing test, not edited): it deep-equals `resourceObjectEvents` against the raw
+     `demoEvents()` with the REAL clock. D2 requires the adapter to rebase event times to "now", and the pod /
+     degraded-Deployment events now come from the pod model (D3/D5), so the result legitimately differs from
+     the anchor-based `demoEvents()` (and equals it only when the clock sits on the anchor). G2 applies the
+     declared ack (assert against `rebaseDeep(demoServedEvents(...))` or fake the clock at DEMO_ANCHOR).
+   demoFixtures.read.test.ts: ALL 15 PASS (11 were red at G1). New unit tests pass:
+   demoClock.test.ts, demoPods.test.ts, demoTopology.test.ts. demo.test.ts, api.demo.test.ts,
+   api.configData.test.ts and every component/App test: green, unedited.
+
+3. BASE_REF=021126e just guard
+   zone-guard: changed=3 zoneA=0 zoneB=0 ; test-integrity: OK
+
+4. Manual look in the browser demo (VITE_K8X_DEMO=1): NOT done (EVD deferred until the first demo, DECISIONS #32;
+   this lane runs headless). Covered by the acceptance + unit tests instead.
+
+5. Notes / deviations
+   - D8 safe list: `mockSafeList()` picks DEMO_CONTEXTS under the demo flag, so safeClusterSet /
+     safeClusterSetAutoDetect also return demo entries (design D8; the tasks hunk list names only safeClusterList).
+   - demoShiftMs() floors to whole seconds so a row's createdAt and its manifest creationTimestamp stay equal
+     across two adapter calls.
+   - The pod `checkout-api-7d9f8b6c4-x2k9p` age is 2h in the demo overlay (its describe fixture is created at
+     anchor-2h); the pinned MOCK_PODS row (14m) is untouched. payments-gateway-6f8b9c7d5-k2m4n is replaced in the
+     demo by payments-gateway-7d9f6-{2xkq8,h4m2c,r9vtn}; its demo event row is renamed accordingly.
+   - Skipped from D5 (not covered by an acceptance test, kept minimal): Namespace object counts (the namespaces
+     table has no count columns), a second CronJob-owned Job for `cleanup`, a PVC for a second StatefulSet.
+   - demoCore/demoApps/demoBatch/demoNetwork/demoCertManager/demoRbac/demoStorage/demoEvents were NOT edited:
+     the matrix is an overlay in demoMatrix.ts (pinned rows stay first and byte-identical).

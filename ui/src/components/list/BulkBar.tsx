@@ -246,7 +246,8 @@ export default function BulkBar({
   const pendingItems = pending === null ? [] : allowedOf(pending);
 
   return (
-    <div data-testid="bulk-bar" role="toolbar" aria-label="Bulk actions" className="flex flex-wrap items-center gap-2 border-l-2 border-accent bg-panel2 px-2 py-1 text-xs">
+    <>
+    <div data-testid="bulk-bar" role="toolbar" aria-label="Bulk actions" className="flex h-8 items-center gap-2 overflow-hidden border-l-2 border-accent bg-panel2 px-2 text-xs">
       <span data-testid="bulk-count" role="status" aria-live="polite" className="font-medium text-fg">
         {`${items.length} selected`}
       </span>
@@ -284,7 +285,7 @@ export default function BulkBar({
         Clear
       </button>
       {running !== null && (
-        <span data-testid="bulk-progress" role="status" className="text-muted">
+        <span data-testid="bulk-progress" role="status" className="truncate text-muted">
           {`${PROGRESS[running.kind]} ${running.done} of ${running.total}`}
           <button
             type="button"
@@ -296,29 +297,6 @@ export default function BulkBar({
           </button>
         </span>
       )}
-      {deniedLines.length > 0 && (
-        <div data-testid="bulk-denied" className="ml-auto text-warn">
-          {deniedLines.map((l) => (
-            <div key={l}>{l}</div>
-          ))}
-        </div>
-      )}
-      {results !== null && (
-        <div data-testid="bulk-result" role="status" className="w-full text-muted">
-          <div>
-            {`${VERB[results.kind]}: ${results.list.filter((r) => r.status === "done").length} done, ${results.list.filter((r) => r.status === "failed").length} failed, ${results.list.filter((r) => r.status === "skipped").length} skipped`}
-          </div>
-          {results.list.flatMap((r) =>
-            r.status === "failed"
-              ? [
-                  <div key={r.key} className="text-err">
-                    {`${labelOf.get(r.key) ?? r.key}: ${r.message}`}
-                  </div>,
-                ]
-              : [],
-          )}
-        </div>
-      )}
       {pending !== null && (
         <BulkConfirmDialog
           kind={pending}
@@ -329,5 +307,30 @@ export default function BulkBar({
         />
       )}
     </div>
+    {/* CS-44: notices sit under the h-8 bar row (inside the bulk slot), never in it. */}
+    {deniedLines.length > 0 && (
+      <div data-testid="bulk-denied" className="text-xs text-warn">
+        {deniedLines.map((l) => (
+          <div key={l}>{l}</div>
+        ))}
+      </div>
+    )}
+    {results !== null && (
+      <div data-testid="bulk-result" role="status" className="text-xs text-muted">
+        <div>
+          {`${VERB[results.kind]}: ${results.list.filter((r) => r.status === "done").length} done, ${results.list.filter((r) => r.status === "failed").length} failed, ${results.list.filter((r) => r.status === "skipped").length} skipped`}
+        </div>
+        {results.list.flatMap((r) =>
+          r.status === "failed"
+            ? [
+                <div key={r.key} className="text-err">
+                  {`${labelOf.get(r.key) ?? r.key}: ${r.message}`}
+                </div>,
+              ]
+            : [],
+        )}
+      </div>
+    )}
+    </>
   );
 }

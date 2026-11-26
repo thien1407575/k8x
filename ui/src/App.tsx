@@ -47,6 +47,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import ContextPicker from "./components/ContextPicker";
+import DemoStrip from "./components/DemoStrip";
 import ClusterBanner from "./components/shell/ClusterBanner";
 import NewWindowButton from "./components/shell/NewWindowButton";
 import NewTerminalButton from "./components/shell/NewTerminalButton";
@@ -66,6 +67,9 @@ import {
 } from "./lib/layout/layoutIpc";
 import type { LayoutRole, LayoutView, WireLayout, WireSeed } from "./lib/bindings";
 import FilterBar from "./components/FilterBar";
+import ListFrame from "./components/list/ListFrame";
+import { filterPlaceholder, kindTitle } from "./lib/nav/kindTitle";
+import { usePodWarnings } from "./lib/usePodWarnings";
 import Icon, { type IconName } from "./components/icons/Icon";
 import { IconButton } from "./components/icons/IconButton";
 import InspectorView from "./components/inspector/InspectorView";
@@ -75,7 +79,6 @@ import ObjectInspector, { type ObjectSnapshot } from "./components/inspector/Obj
 import LogsView from "./components/logs/LogsView";
 import MutationDialog from "./components/mutation/MutationDialog";
 import ResourceActions from "./components/mutation/ResourceActions";
-import NamespacePicker from "./components/NamespacePicker";
 import CheatSheet from "./components/palette/CheatSheet";
 import CommandPalette from "./components/palette/CommandPalette";
 import PortForwardBadge from "./components/portForward/PortForwardBadge";
@@ -242,7 +245,7 @@ import type { BulkConfig } from "./components/list/BulkBar";
 import type { PodMenuAction, RowMenuConfig } from "./components/list/RowMenu";
 import { usageBar } from "./lib/table/extras";
 import { tableSettingsOf } from "./lib/settings/tableSettings";
-import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
+import { collectNamespaces } from "./lib/namespaces";
 import { opsActionsFor, rolloutSupported, type RolloutRevision } from "./lib/workload/workload";
 import {
   defaultSnapshot,
@@ -335,6 +338,9 @@ import {
   snapshotContextLayout,
 } from "./lib/shell/layout";
 import { stickyNamespace } from "./lib/shell/stickyNamespace";
+import { rescopedRoute, scopeControlState } from "./lib/shell/namespaceScope";
+import { kindMetaOfGvr } from "./lib/nav/kindMeta";
+import NamespaceScope, { type NamespacesStatus } from "./components/NamespaceScope";
 import {
   DOCK_LEAVE_DELAY_MS,
   DOCK_PEEK_DELAY_MS,
@@ -1719,10 +1725,11 @@ export default function App() {
    * Enter/Esc/header clicks (which store the route themselves) never
    * double-apply.
    */
-  const lastAppliedRef = useRef<{ liveId: string | null; epoch: number; route: string }>({
+  const lastAppliedRef = useRef<{ liveId: string | null; epoch: number; route: string; namespace: string }>({
     liveId: null,
     epoch: -1,
     route: "",
+    namespace: "",
   });
   /**
    * CS-06b-2a: while a subset run is opening, the multi store does not know
@@ -1771,6 +1778,8 @@ export default function App() {
   const liveActivity = liveId === null ? null : (shell.activities[liveId] ?? null);
   /** CS-06b-2b (D5): the live tab's stored route ("" when it has none). */
   const liveRoute = liveActivity?.route ?? "";
+  /** CS-43: the live tab's pin; an in-place `setNamespace` must resubscribe. */
+  const liveNs = liveActivity?.namespace ?? "";
   /** Latest values for the subscription effect / async callbacks. */
   const liveActivityRef = useRef<Activity | null>(null);
   liveActivityRef.current = liveActivity;
@@ -1790,6 +1799,9 @@ export default function App() {
     (gvr: string): boolean => navKindIndex?.byKey.get(gvr)?.info.namespaced ?? false,
     [navKindIndex],
   );
+  /** CS-43: latest kind index for command handlers (cluster-scoped pin, scope gate). */
+  const navKindIndexRef = useRef(navKindIndex);
+  navKindIndexRef.current = navKindIndex;
   const currentNamespace =
     stickyNamespace(shell, windowClusterId, isNamespaced) ?? pinned?.defaultNamespace ?? "";
   /** Latest value for command handlers / async callbacks (like liveActivityRef). */
@@ -2110,14 +2122,16 @@ export default function App() {
    */
   useEffect(() => {
     const last = lastAppliedRef.current;
-    if (last.liveId === liveId && last.epoch === watchEpoch && last.route === liveRoute) return;
+    if (last.liveId === liveId && last.epoch === watchEpoch && last.route === liveRoute && last.namespace === liveNs) {
+      return;
+    }
     const activity = liveActivityRef.current;
     if (liveId === null || activity === null) {
       appliedAstRef.current = EMPTY_FILTER;
       allowLargeRef.current = false;
       setAppliedAst(EMPTY_FILTER);
       setAppliedText("");
-      lastAppliedRef.current = { liveId, epoch: watchEpoch, route: liveRoute };
+      lastAppliedRef.current = { liveId, epoch: watchEpoch, route: liveRoute, namespace: liveNs };
       stopWatch();
       return;
     }
@@ -2128,9 +2142,9 @@ export default function App() {
     allowLargeRef.current = false;
     setAppliedAst(ast);
     setAppliedText(text);
-    lastAppliedRef.current = { liveId, epoch: watchEpoch, route: liveRoute };
+    lastAppliedRef.current = { liveId, epoch: watchEpoch, route: liveRoute, namespace: liveNs };
     void startWatch(activity, ast, false);
-  }, [liveId, watchEpoch, liveRoute, startWatch, stopWatch]);
+  }, [liveId, watchEpoch, liveRoute, liveNs, startWatch, stopWatch]);
 
   /**
    * CS-06b-2a (design wiring 4): a MERGED `tooLarge` view unwatches EVERY
@@ -2987,7 +3001,12 @@ export default function App() {
       const query = toRouteQuery(ast);
       const route = query.length > MAX_ACTIVITY_ROUTE_LENGTH ? "" : query;
       dispatchShell({ type: "setRoute", id: liveActivity.id, route });
-      lastAppliedRef.current = { liveId: liveActivity.id, epoch: watchEpoch, route };
+      lastAppliedRef.current = {
+        liveId: liveActivity.id,
+        epoch: watchEpoch,
+        route,
+        namespace: liveActivity.namespace,
+      };
     },
     [liveActivity, watchEpoch],
   );
@@ -3143,32 +3162,58 @@ export default function App() {
   }, []);
 
   /**
-   * CS-06b-2c-2 (D-6): the titlebar namespace picker's Apply. Exactly 1 name
-   * → today's pin path (`workbench.switchNamespace` dispatched as `menu` —
-   * opens/dedupes a Pods tab pinned there; the current tab's filter is NOT
-   * touched). 2..6 names → `-n a,b` written into the CURRENT tab's filter
-   * through the 2a path (withNamespaceScope → canonicalFilter → handleApply,
-   * same template as handleHeaderSort): replaces any `-n`/`-A`, keeps
-   * selectors/sort/terms, resubscribes one watch per namespace. A null scope
-   * result or a failed canonicalisation changes nothing. Never changes the
-   * cluster/context (DECISIONS #34); no new command id.
+   * CS-43: ONE namespace list loader shared by the palette (`:ns`) and the
+   * title-bar scope control. Never persisted; a failure rejects.
    */
-  const handleNamespacePick = useCallback(
-    (names: readonly string[]) => {
-      if (names.length === 1) {
-        registry.dispatch(
-          { id: "workbench.switchNamespace", args: { namespace: names[0] }, source: "menu" },
-          whenContextOf(document.activeElement),
-        );
-        return;
-      }
-      const next = withNamespaceScope(appliedAstRef.current, names);
-      if (next === null) return;
-      const canonical = canonicalFilter(next);
-      if (canonical.ok) handleApply(canonical.ast, canonical.text);
-    },
-    [registry, whenContextOf, handleApply],
-  );
+  const fetchNamespaceNames = useCallback((): Promise<{ names: string[]; truncated: boolean }> => {
+    const cluster = pinnedRef.current;
+    if (cluster === null) return Promise.reject(new Error("no cluster connected"));
+    return listResourceTable({
+      clusterId: cluster.id,
+      group: "",
+      version: "v1",
+      resource: "namespaces",
+      namespace: null,
+      allNamespaces: false,
+      labelSelector: null,
+      fieldSelector: null,
+      limit: 500,
+      continueToken: null,
+    }).then((page) => ({
+      names: page.rows.map((r) => r.name),
+      truncated: page.continueToken !== null,
+    }));
+  }, []);
+
+  /**
+   * CS-43 (design §5): names for the scope control, requested the first time
+   * the control is used on a cluster (no request at mount), merged with the
+   * cache-only sources at render. Never persisted.
+   */
+  const [nsLoad, setNsLoad] = useState<{
+    clusterId: string;
+    status: NamespacesStatus;
+    names: string[];
+  } | null>(null);
+  const nsRequestedRef = useRef<string | null>(null);
+  const ensureNamespaceNames = useCallback((): void => {
+    const cluster = pinnedRef.current;
+    if (cluster === null || nsRequestedRef.current === cluster.id) return;
+    const clusterId = cluster.id;
+    nsRequestedRef.current = clusterId;
+    setNsLoad({ clusterId, status: "loading", names: [] });
+    fetchNamespaceNames().then(
+      ({ names, truncated }) => {
+        if (pinnedRef.current?.id !== clusterId) return;
+        setNsLoad({ clusterId, status: truncated ? "truncated" : "ok", names });
+      },
+      () => {
+        if (pinnedRef.current?.id !== clusterId) return;
+        nsRequestedRef.current = null; // the next open retries
+        setNsLoad({ clusterId, status: "error", names: [] });
+      },
+    );
+  }, [fetchNamespaceNames]);
 
   /** UXR-10 "Load anyway": same scope, `allowLarge: true` (B87). */
   const loadAnyway = useCallback(() => {
@@ -4249,6 +4294,26 @@ export default function App() {
       if (namespace !== ALL_NAMESPACES && !isValidNamespace(namespace)) {
         return { ok: false, code: "failed", message: "invalid namespace" };
       }
+      // CS-43 (G1 B-1): branch on the scope control's state. Enabled → change
+      // the scope tab's pin in place (same tab id; stale `ns=` dropped from its
+      // route). Disabled (no scope tab, or a cluster-scoped list/inspector is
+      // focused) → today's Pods-tab open, so the change is always visible and
+      // never silently retargets a background tab.
+      const control = scopeControlState(
+        shellRef.current,
+        cluster.id,
+        (gvr) => navKindIndexRef.current?.byKey.get(gvr)?.info.namespaced ?? false,
+        (gvr) => kindMetaOfGvr(gvr).label,
+      );
+      if (control.enabled) {
+        dispatchShell({
+          type: "setNamespace",
+          id: control.targetId,
+          namespace,
+          route: rescopedRoute(shellRef.current.activities[control.targetId]?.route),
+        });
+        return { ok: true, value: { namespace } };
+      }
       // Open/dedupe a Pods tab pinned to the choice (UXR-1/Q1) — the normal
       // shell `open` + watch path keeps the UXR-10 gate (allowLarge:false).
       dispatchShell({
@@ -4528,8 +4593,15 @@ export default function App() {
         return { ok: false, code: "failed", message: "invalid resource type" };
       }
       // CS-27 (R-27-a): no explicit namespace ⇒ the window's sticky one.
+      // CS-43: a cluster-scoped kind (index loaded, not namespaced) always
+      // opens pinned to "*", so it is one tab per window, not one per namespace.
+      const kindInfo = navKindIndexRef.current?.byKey.get(key);
       const namespace =
-        typeof args.namespace === "string" ? args.namespace : currentNamespaceRef.current;
+        kindInfo !== undefined && !kindInfo.info.namespaced
+          ? ALL_NAMESPACES
+          : typeof args.namespace === "string"
+            ? args.namespace
+            : currentNamespaceRef.current;
       const select = typeof args.select === "string" ? args.select : null;
       // CS-26-4 (R-26-5, OQ-26-17): sidebar-click context only (see
       // navOpenOptsRef) — palette goto keeps today's behaviour.
@@ -4874,6 +4946,24 @@ export default function App() {
     count: PREFETCH_DEFAULT_COUNT,
   });
 
+  // CS-44: Warning events for the Pods Warning column (one read-only events call per load/refresh
+  // and per 60 s tick; subset mode = one all-namespaces call). Off while the column is hidden.
+  const warningNamespace =
+    appliedAst.scope?.kind === "namespace"
+      ? appliedAst.scope.namespace
+      : (liveActivity?.namespace ?? pinned?.defaultNamespace ?? "");
+  const podWarningMap = usePodWarnings({
+    enabled:
+      liveActivity !== null &&
+      pinned !== null &&
+      windowClusterId !== null &&
+      !(liveActivity.columns?.hidden ?? []).includes("warning"),
+    clusterId: liveActivity?.clusterId ?? null,
+    namespace: warningNamespace,
+    allNamespaces: subsetMode || appliedAst.scope?.kind === "all" || warningNamespace === ALL_NAMESPACES,
+    refreshKey: usageRefreshToken,
+  });
+
   // CS-06b-2c-2 (D-6): titlebar namespace picker — CACHE-ONLY sources: the
   // rows already in the live/merged view + every activity pin of this cluster
   // ("*" and invalid names are dropped by collectNamespaces). Opening the
@@ -4886,18 +4976,29 @@ export default function App() {
     entries.map((e) => e.row),
     nsPins,
   );
-  const nsSelected: readonly string[] =
-    appliedAst.scope?.kind === "namespaces"
-      ? appliedAst.scope.namespaces
-      : appliedAst.scope?.kind === "namespace"
-        ? [appliedAst.scope.namespace]
-        : appliedAst.scope?.kind === "all"
-          ? []
-          : liveActivity !== null && liveActivity.namespace !== ALL_NAMESPACES
-            ? [liveActivity.namespace]
-            : [];
-  const nsDisabledReason =
-    liveActivity === null ? "Open a Pods tab to filter by namespace" : null;
+  // CS-43: the title-bar scope control. State comes from the focused tab; a
+  // `-n a,b` subset on the target tab is labelled `Namespaces (n)`.
+  const baseScopeControl = scopeControlState(shell, windowClusterId, isNamespaced, (gvr) => kindMetaOfGvr(gvr).label);
+  let scopeControl = baseScopeControl;
+  if (baseScopeControl.enabled) {
+    const target = shell.activities[baseScopeControl.targetId];
+    let subset: number | null = null;
+    if (target !== undefined && liveActivity !== null && target.id === liveActivity.id) {
+      subset = appliedAst.scope?.kind === "namespaces" ? appliedAst.scope.namespaces.length : null;
+    } else if (target?.route !== undefined && target.route !== "") {
+      const decoded = routeToFilter(target.route);
+      if (decoded.ok && decoded.ast.scope?.kind === "namespaces") subset = decoded.ast.scope.namespaces.length;
+    }
+    if (subset !== null) scopeControl = { ...baseScopeControl, label: `Namespaces (${subset})` };
+  }
+  const nsLoadNow = nsLoad !== null && nsLoad.clusterId === pinned?.id ? nsLoad : null;
+  const scopeNames = Array.from(new Set([...(nsLoadNow?.names ?? []), ...nsAvailable])).sort();
+  const onScopeChoose = (namespace: string): void => {
+    registry.dispatch(
+      { id: "workbench.switchNamespace", args: { namespace }, source: "menu" },
+      whenContextOf(document.activeElement),
+    );
+  };
 
   const failedError = status.state === "failed" ? status.error : null;
   const serverFilterFailed = failedError !== null && hasServerPart(appliedAst);
@@ -5019,79 +5120,98 @@ export default function App() {
         onKeyDown={onViewKeyDown}
         className="pods-view flex min-h-0 flex-1 flex-col outline-none focus-visible:border-accent"
       >
-        {/* Toolbar row */}
-        <div className="flex items-center gap-3 border-b border-border bg-bg2/50 px-3 py-1.5 text-xs text-muted">
-          <span data-testid="pods-scope">{scopeLabel}</span>
-          {statusText !== null && (
-            <span
-              data-testid="live-status"
-              aria-live="off"
-              className={`inline-flex items-center gap-1 ${statusToneClass}`}
-            >
-              <Icon name={statusIcon} className="shrink-0" />
-              {statusText}
-            </span>
-          )}
-          {stale && (
-            <span data-testid="stale-label" className="text-warn">
-              stale since {clockTime(staleTime)}
-            </span>
-          )}
-          <IconButton
-            icon="density"
-            label="Density"
-            data-testid="density-toggle"
-            aria-pressed={density === "comfortable"}
-            className="ml-auto"
-            onClick={toggleDensity}
-          />
-          <IconButton
-            icon="refresh"
-            label={busy ? "Refresh (busy)" : "Refresh"}
-            data-testid="refresh-pods"
-            disabled={busy}
-            onClick={refresh}
-          />
-        </div>
-
-        {/* Filter row — CS-06b-2c-1: the Columns menu sits beside the bar
-            (live tab only; state lives on the activity, never in the route). */}
-        <div className="flex items-start gap-2 border-b border-border px-3 py-2">
-          <div className="min-w-0 flex-1">
-            <FilterBar
-              appliedText={appliedText}
-              onApply={handleApply}
-              onClear={handleClear}
-              serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
-              inputRef={filterInputRef}
-              kubectlTarget={
-                liveActivity
-                  ? { context: liveActivity.clusterId, namespace: liveActivity.namespace }
-                  : null
-              }
-              // CS-06b-2c-3 (D-3): cache-only sources, computed LAZILY on input
-              // change (never per render, never a request). Namespaces = the
-              // picker's list; label keys/values only while -L/--show-labels is
-              // applied (labels: null otherwise → never suggested). Pods bar only.
-              getSuggestionSources={() => ({
-                namespaces: nsAvailable,
-                labels: needsLabels(appliedAst)
-                  ? collectLabelSuggestions(entries.slice(0, MAX_LABEL_SCAN_ROWS).map((e) => e.labels))
-                  : null,
-              })}
-            />
-            {liveActivity !== null && (
-              <PodsStatusChips active={activeStatusChips} counts={statusChipCounts} onToggle={handleToggleStatusChip} />
-            )}
-          </div>
-          {liveActivity !== null && (
-            <PodsColumnsMenu
-              columns={liveActivity.columns ?? {}}
-              available={availableColumns}
-              onChange={handleColumnsChange}
-            />
-          )}
-        </div>
+        {/* CS-44: the shared ListFrame header — title, count, meta (scope, live status, stale),
+            filter (+ status chips) and controls Refresh, Columns, Density. The body chain below
+            stays in App (ready state), so the frame only provides the header. */}
+        <ListFrame
+          title={kindTitle(null, "pods")}
+          count={
+            showSkeleton
+              ? ""
+              : visibleRows.length < committedCount
+                ? `${visibleRows.length} of ${committedCount} pods`
+                : `${committedCount} ${committedCount === 1 ? "pod" : "pods"}`
+          }
+          state={{ kind: "ready" }}
+          meta={
+            <>
+              <span data-testid="pods-scope" className="text-xs text-muted">
+                {scopeLabel}
+              </span>
+              {statusText !== null && (
+                <span
+                  data-testid="live-status"
+                  aria-live="off"
+                  className={`inline-flex items-center gap-1 text-xs ${statusToneClass}`}
+                >
+                  <Icon name={statusIcon} className="shrink-0" />
+                  {statusText}
+                </span>
+              )}
+              {stale && (
+                <span data-testid="stale-label" className="text-xs text-warn">
+                  stale since {clockTime(staleTime)}
+                </span>
+              )}
+            </>
+          }
+          filter={
+            <>
+              <FilterBar
+                appliedText={appliedText}
+                onApply={handleApply}
+                onClear={handleClear}
+                placeholder={filterPlaceholder("Pods")}
+                serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
+                inputRef={filterInputRef}
+                kubectlTarget={
+                  liveActivity
+                    ? { context: liveActivity.clusterId, namespace: liveActivity.namespace }
+                    : null
+                }
+                // CS-06b-2c-3 (D-3): cache-only sources, computed LAZILY on input
+                // change (never per render, never a request). Namespaces = the
+                // picker's list; label keys/values only while -L/--show-labels is
+                // applied (labels: null otherwise → never suggested). Pods bar only.
+                getSuggestionSources={() => ({
+                  namespaces: nsAvailable,
+                  labels: needsLabels(appliedAst)
+                    ? collectLabelSuggestions(entries.slice(0, MAX_LABEL_SCAN_ROWS).map((e) => e.labels))
+                    : null,
+                })}
+              />
+              {liveActivity !== null && (
+                <PodsStatusChips active={activeStatusChips} counts={statusChipCounts} onToggle={handleToggleStatusChip} />
+              )}
+            </>
+          }
+          controls={
+            <>
+              <IconButton
+                icon="refresh"
+                label={busy ? "Refresh (busy)" : "Refresh"}
+                data-testid="refresh-pods"
+                disabled={busy}
+                onClick={refresh}
+              />
+              {/* CS-06b-2c-1: the Columns menu (live tab only; state lives on the activity). */}
+              {liveActivity !== null && (
+                <PodsColumnsMenu
+                  columns={liveActivity.columns ?? {}}
+                  available={availableColumns}
+                  onChange={handleColumnsChange}
+                />
+              )}
+              <IconButton
+                icon="density"
+                label="Density"
+                data-testid="density-toggle"
+                aria-pressed={density === "comfortable"}
+                onClick={toggleDensity}
+              />
+            </>
+          }
+        >
 
         {/* CS-06b-2a (design wiring 6, ui-ux §2.3): isolated namespace failures
             — shown only when SOME (not every) namespace failed. Icon + text
@@ -5211,10 +5331,12 @@ export default function App() {
                 // state) so the row sort reads the SAME scope identity.
                 usageArgs={podsUsageArgs}
                 usageRefreshToken={usageRefreshToken}
+                warnings={podWarningMap}
               />
             </div>
           )}
         </div>
+        </ListFrame>
       </div>
     );
   };
@@ -5738,8 +5860,16 @@ export default function App() {
       }
       return (
         <ResourceTable
-          key={activity.id}
+          key={`${activity.id}:${activity.namespace}`}
           activity={activity}
+          onShowAllNamespaces={() =>
+            dispatchShell({
+              type: "setNamespace",
+              id: activity.id,
+              namespace: ALL_NAMESPACES,
+              route: rescopedRoute(activity.route),
+            })
+          }
           sortCycle={tableSettings.sortCycle}
           bulk={bulkConfig}
           rowMenu={rowMenuConfig}
@@ -5930,6 +6060,7 @@ export default function App() {
                 splitActive={shell.split !== null}
                 onRedock={layoutRole === "popout" ? redockTab : undefined}
                 safeCluster={windowSafe}
+                isNamespaced={isNamespaced}
                 onToggleSafe={safeState !== null ? toggleWindowSafe : undefined}
               />
             </div>
@@ -6026,6 +6157,7 @@ export default function App() {
                 onTogglePin={onTogglePin}
                 onDuplicate={onDuplicateTab}
                 safeCluster={windowSafe}
+                isNamespaced={isNamespaced}
                 onToggleSafe={safeState !== null ? toggleWindowSafe : undefined}
                 frameOwnsClose={zone === "right"}
               />
@@ -6184,6 +6316,7 @@ export default function App() {
           <span data-testid="titlebar-logo" className="shrink-0 font-bold tracking-wide">
             k8<span className="text-accent">x</span>
           </span>
+          <DemoStrip />
           {/* CS-16b: the MAIN zone's active tab, editable at every level.
               Dispatch source `menu` — a user surface, never an agent one. */}
           {/* CS-27 (R-27-b): the cluster appears ONCE in the titlebar — this
@@ -6279,12 +6412,20 @@ export default function App() {
               is connected, AFTER ContextPicker so the select stays the first
               focusable of this cell. Cache-only; never changes the context. */}
           {pinned !== null && layoutRole !== "popout" && (contexts !== null || viewError?.surface === "contexts") && (
-            <NamespacePicker
-              available={nsAvailable}
-              selected={nsSelected}
-              onApply={handleNamespacePick}
-              disabledReason={nsDisabledReason}
-            />
+            <div
+              onClickCapture={ensureNamespaceNames}
+              onKeyDownCapture={(e) => {
+                if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") ensureNamespaceNames();
+              }}
+            >
+              <NamespaceScope
+                state={scopeControl}
+                names={scopeNames}
+                namesStatus={nsLoadNow?.status ?? "ok"}
+                onChoose={onScopeChoose}
+                errorReason="the cluster did not return the list"
+              />
+            </div>
           )}
         </div>
       </header>
@@ -6913,25 +7054,7 @@ export default function App() {
           contexts={contexts?.map((c) => c.name) ?? []}
           currentContext={pinned?.id ?? null}
           currentNamespace={currentNamespace === "" ? null : currentNamespace}
-          loadNamespaces={() => {
-            const cluster = pinnedRef.current;
-            if (cluster === null) return Promise.reject(new Error("no cluster connected"));
-            return listResourceTable({
-              clusterId: cluster.id,
-              group: "",
-              version: "v1",
-              resource: "namespaces",
-              namespace: null,
-              allNamespaces: false,
-              labelSelector: null,
-              fieldSelector: null,
-              limit: 500,
-              continueToken: null,
-            }).then((page) => ({
-              names: page.rows.map((r) => r.name),
-              truncated: page.continueToken !== null,
-            }));
-          }}
+          loadNamespaces={fetchNamespaceNames}
           loadKinds={() => {
             const cluster = pinnedRef.current;
             if (cluster === null) return Promise.reject(new Error("no cluster connected"));
