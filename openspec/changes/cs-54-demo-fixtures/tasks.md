@@ -43,12 +43,12 @@ Allowed files:
 - `ui/src/lib/mock/demoWrites.test.ts`, `ui/src/lib/workload/workload.demo.test.ts` (NEW, implementer-owned)
 
 Tasks:
-- [ ] 2.1 `demoWrites.ts` ticket map (TTL 300 s, single-use, injectable clock for tests) + mutation prepare/execute (D7).
-- [ ] 2.2 Multi-doc dry-run/apply demo (D7).
-- [ ] 2.3 Port-forward demo handle + `listPortForwards` (D7).
-- [ ] 2.4 Terminal + pod-exec demo session with the labelled banner (D7).
-- [ ] 2.5 Workload ops: drain (incl. PDB-blocked variant) + rollout status/history in `workload.ts`; cordon/uncordon/undo via the `mutation.ts` demo branch (Node targets, `namespace: null`) (D7).
-- [ ] 2.6 Implementer tests: ticket TTL expiry, drain Blocked vs clean, cordon toggles `opsActionsFor`.
+- [x] 2.1 `demoWrites.ts` ticket map (TTL 300 s, single-use, injectable clock for tests) + mutation prepare/execute (D7).
+- [x] 2.2 Multi-doc dry-run/apply demo (D7).
+- [x] 2.3 Port-forward demo handle + `listPortForwards` (D7).
+- [x] 2.4 Terminal + pod-exec demo session with the labelled banner (D7).
+- [x] 2.5 Workload ops: drain (incl. PDB-blocked variant) + rollout status/history in `workload.ts`; cordon/uncordon/undo via the `mutation.ts` demo branch (Node targets, `namespace: null`) (D7).
+- [x] 2.6 Implementer tests: ticket TTL expiry, drain Blocked vs clean, cordon toggles `opsActionsFor`.
 
 Checks: `just ui-check` (`demoFixtures.write.test.ts` red → green; all existing tests green — especially `mutation.test.ts`, port-forward and terminal tests), `just guard`.
 DoD: the guard tests stay green (no flag ⇒ needs-desktop; Tauri + flag ⇒ real IPC).
