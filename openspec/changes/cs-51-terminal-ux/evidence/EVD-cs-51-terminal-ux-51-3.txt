@@ -1,0 +1,12 @@
+EVD cs-51-terminal-ux slice 51-3 (TabStrip tab-nodesk) - real command output, 2026-11-26
+(GUI evidence deferred until the first demo, DECISIONS #32)
+
+$ just ui-check
+  tsc + eslint: clean
+  Test Files  1 failed | 423 passed (424)
+  Tests       2 failed | 4431 passed (4433)
+  FAIL TerminalView.test.tsx > open failure shows the error as text ...   (Integrity-ack I-1, TerminalView.test.tsx:293-298)
+  FAIL TerminalView.test.tsx > always offers 'About terminal pinning' ... (Integrity-ack I-2, TerminalView.test.tsx:251-261)
+  PASS TabStrip.terminal.cs51.test.tsx (all); all other TabStrip*.test.tsx green
+
+Not run (UI lane): just check, just it.

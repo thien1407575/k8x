@@ -15,7 +15,8 @@
  *   - never log terminal data.
  */
 import { Channel } from "@tauri-apps/api/core";
-import { isMockMode } from "../api";
+import { isDemoMode, isMockMode } from "../api";
+import { demoTerminal } from "../mock/demoWrites";
 import {
   commands,
   type IpcError,
@@ -76,6 +77,18 @@ export async function openTerminal(
   args: OpenTerminalArgs,
   onEvent: (e: TerminalEvent) => void,
 ): Promise<TerminalSession> {
+  if (isDemoMode()) {
+    // CS-54: simulated shell — banner + echo only; reads and runs nothing.
+    const shell = demoTerminal(onEvent);
+    return {
+      sessionId: shell.sessionId,
+      pin: { state: "applied" },
+      write: shell.write,
+      resize: () => Promise.resolve(),
+      ack: () => Promise.resolve(),
+      close: shell.close,
+    };
+  }
   if (isMockMode()) throw new Error(TERMINAL_NEEDS_DESKTOP);
 
   // ONE Channel per session; the handler is set BEFORE the invoke so early

@@ -13,7 +13,8 @@
  *     typed `IpcError`s rethrown verbatim; never log terminal data.
  */
 import { Channel } from "@tauri-apps/api/core";
-import { isMockMode } from "../api";
+import { isDemoMode, isMockMode } from "../api";
+import { demoShell } from "../mock/demoWrites";
 import {
   commands,
   type ContainerInfo,
@@ -106,6 +107,22 @@ export async function openPodExec(
   args: OpenPodExecArgs,
   onEvent: (e: PodExecUiEvent) => void,
 ): Promise<PodExecSession> {
+  if (isDemoMode()) {
+    // CS-54: simulated shell — banner + echo only; reads and runs nothing.
+    let seq = 0;
+    const encoder = new TextEncoder();
+    const shell = demoShell(
+      (data) => onEvent({ type: "output", seq: seq++, data, bytes: encoder.encode(data).length }),
+      () => onEvent({ type: "exit", seq: seq++, exit: { kind: "exited", code: 0 } }),
+    );
+    return {
+      sessionId: shell.sessionId,
+      write: shell.write,
+      resize: () => Promise.resolve(),
+      ack: () => Promise.resolve(),
+      close: shell.close,
+    };
+  }
   if (isMockMode()) throw new Error(POD_EXEC_NEEDS_DESKTOP);
 
   // ONE Channel per session; the handler is set BEFORE the invoke so early
