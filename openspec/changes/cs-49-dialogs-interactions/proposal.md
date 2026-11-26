@@ -17,7 +17,7 @@ The critique found these interaction defects on the success-less demo and in cod
 
 | # | Change | Slice |
 |---|---|---|
-| 1 | `--color-scrim` token in `@theme`; every modal backdrop uses `bg-scrim` | 49-1 |
+| 1 | `--color-scrim` token in `@theme`; every modal backdrop uses `bg-scrim/50` (hex token, alpha via modifier) | 49-1 |
 | 2 | Restart gets step 1 (explain) → Review (dry-run) → Confirm, same shell as Scale | 49-1 |
 | 3 | Replicas = `type=number` + stepper; subtitle uses the singular Kind label | 49-1 |
 | 4 | `isRetryableError`; Retry only when it can succeed | 49-1 |

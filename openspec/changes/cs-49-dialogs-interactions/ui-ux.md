@@ -3,7 +3,7 @@
 Visual reference: `docs/vi/design/mockups/phase4-v1.html`. The "Mockup controls" bar and the Notes drawer are mockup chrome — do not build them. Fixture names are illustrative.
 
 ## 1. Scrim — mockup: any Dialog state
-Full-viewport dim behind the dialog; the app is visibly darker (dark ≈ 55 % black, light ≈ 40 % slate). Dialog panel keeps `bg-panel`, `border`, `shadow-lg`. Click on the scrim does not close (unchanged).
+Full-viewport dim behind the dialog; the app is visibly darker (`bg-scrim/50`: 50 % of `#000000` dark / `#0f1720` light). Dialog panel keeps `bg-panel`, `border`, `shadow-lg`. Click on the scrim does not close (unchanged).
 
 ## 2. Scale — mockup: Dialog=Scale, steps 1 and 2
 - Title `Scale Workload`; subtitle `Deployment <name> in namespace <ns> on context <ctx>` (name in `mono`).

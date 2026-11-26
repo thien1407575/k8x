@@ -22,16 +22,16 @@ Allowed files:
 - `ui/src/components/mutation/MutationDialog.tsx`
 - `ui/src/components/workload/DrainDialog.tsx`, `ui/src/components/helm/RollbackDialog.tsx`, `ui/src/components/list/BulkConfirmDialog.tsx`, `ui/src/components/settings/SettingsPanel.tsx`, `ui/src/components/palette/CheatSheet.tsx`, `ui/src/components/palette/CommandPalette.tsx` (backdrop class only)
 - `ui/src/App.tsx` (only the three `bg-bg/80` overlay class names)
-- `ui/src/components/icons/Icon.tsx` (only if `minus`/`plus` are missing)
+- `ui/src/components/icons/Icon.tsx` (add `minus` only; `plus` exists)
 
 Tasks:
-- [ ] 1.1 `--color-scrim` token (dark + light) and `bg-scrim` on every backdrop; `data-testid="mutation-backdrop"`.
+- [ ] 1.1 `--color-scrim` hex token (dark `#000000` + light `#0f1720`) and `bg-scrim/50` on every backdrop; `data-testid="mutation-backdrop"`.
 - [ ] 1.2 `isRetryableError` per design §2.2; Retry gated; label `Retry`.
 - [ ] 1.3 Restart `input` phase + Review per §2.1; focus on Review; `delete`/`ops` unchanged.
 - [ ] 1.4 Number input + stepper + `kindLabel` subtitle per §2.3.
 
 Checks: `just ui-check` (red files green; every existing test green or Integrity-ack), `just guard`.
-Integrity-ack expected: `MutationDialog.test.tsx` and `AppWiring.test.tsx` restart-on-mount / `Review again`; `DrainDialog` / `RollbackDialog` / `SettingsPanel` backdrop class assertions; `MutationDialog.test.tsx` scale `type=text` / lowercase-plural subtitle.
+Integrity-ack expected (exact list from G1; anything else failing is a real regression): `components/mutation/MutationDialog.test.tsx` (restart-on-mount, `Review again`, scale `type=text`, lowercase-plural subtitle); `components/mutation/MutationDialog.clusterScoped.test.tsx` (`Review again`); `AppWiring.test.tsx` (restart-on-mount); `components/workload/DrainDialog.test.tsx` (backdrop class only; DrainDialog's own `Review again` is out of scope and stays); `components/icons/Icon.cs38.test.tsx` (pinned `ICON_NAMES` set gains `minus`). Possible, only if they render MutationDialog's restart/label: `NodeActions.test.tsx`, `UndoDialog.test.tsx`.
 
 ## 49-2 — Row menu
 
@@ -45,9 +45,9 @@ Tasks:
 - [ ] 2.1 Item set/order, `blocked`, `evict`, destructive Delete, separator per design §3.
 - [ ] 2.2 Pod: plain Port-forward item; remove quick-port submenu; `PodsTable` stops emitting `portQuick`.
 - [ ] 2.3 Wiring: `describe`/`editYaml`/`portForward` to the existing command ids; `blocked` from safe-cluster and protected helpers; `evict` not passed.
-- [ ] 2.4 Shell's disabled reason stays visible (already present); new disabled items get a reason too.
+- [ ] 2.4 Every disabled reason (new items, RBAC, and the existing Shell reason) gets a stable id + `aria-describedby`; blocked set exactly per design §3; `RowMenuConfig.safeCluster` added.
 
-Checks: as above. Integrity-ack expected: `RowMenu.pod.test.tsx` / `PodsTable.cs40.test.tsx` port submenu assertions; `RowMenu.test.tsx` only if order assertions exist.
+Checks: as above. Integrity-ack expected (exact): `components/list/RowMenu.pod.test.tsx`, `components/PodsTable.cs40.test.tsx`, `App.podMenu.test.tsx` (`row-menu-portforward-8080-…` / `-dialog` submenu); `components/list/RowMenu.test.tsx` only for order assertions.
 
 ## 49-3 — Popover placement, one forward entry
 
@@ -58,6 +58,7 @@ Allowed files:
 - `ui/src/components/inspector/InspectorView.tsx` (port chip → span; remove quick state)
 - `ui/src/components/inspector/object/ObjectBody.tsx` (pass `anchor`; remove header button)
 - `ui/src/App.tsx` (only: `onPortQuickForward` removal and the `pfFlow` host `z-40` → `z-50` + placement)
+- `ui/src/components/list/RowMenu.tsx` (only the `RowMenuButton` popover placement via `placePopover`, ui-ux §6)
 
 Tasks:
 - [ ] 3.1 `placePopover` per §4.1.
@@ -65,7 +66,9 @@ Tasks:
 - [ ] 3.3 Pod Inspector: inert port text, single icon start control; remove `onPortQuickForward` (§4.3).
 - [ ] 3.4 Service Inspector: remove `service-forward-header`; rows open the popover with `preselected`.
 
-Checks: as above. Integrity-ack expected: `InspectorView.portForward.test.tsx` (chip quick-forward, ~48 refs), `App.inspectorPortForward.test.tsx`, `ObjectBody.serviceForward.test.tsx` header-button cases.
+- [ ] 3.5 Row ⋯ menu popover clamped/flipped with `placePopover` (ui-ux §6).
+
+Checks: as above. Integrity-ack expected (exact): `components/inspector/InspectorView.portForward.test.tsx` (chip quick-forward), `App.inspectorPortForward.test.tsx`, `components/inspector/object/ObjectBody.serviceForward.test.tsx` and `components/inspector/ObjectInspector.servicePorts.test.tsx` (`service-forward-header`).
 
 ## Acceptance tests (planner-owned, committed `[red]`, READ-ONLY)
 
