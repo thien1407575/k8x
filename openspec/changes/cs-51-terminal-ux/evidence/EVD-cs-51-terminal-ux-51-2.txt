@@ -1,0 +1,17 @@
+EVD cs-51-terminal-ux slice 51-2 (TerminalView) - real command output, 2026-11-26
+(GUI evidence deferred until the first demo, DECISIONS #32)
+
+$ just ui-check
+  tsc + eslint: clean
+  Test Files  2 failed | 422 passed (424)
+       Tests  3 failed | 4430 passed (4433)
+  FAIL TerminalView.test.tsx > "open failure shows the error as text and starts nothing"      (Integrity-ack I-1, TerminalView.test.tsx:293-298)
+  FAIL TerminalView.test.tsx > "always offers 'About terminal pinning' ... (MUST 10)"          (Integrity-ack I-2, TerminalView.test.tsx:251-261)
+  FAIL TabStrip.terminal.cs51.test.tsx > browser demo no-desktop icon                          (slice 51-3, red by design)
+  PASS TerminalView.cs51.test.tsx (all) and TerminalView.unavailable.test.tsx (2.5 a-d)
+
+$ BASE_REF=1e24907 just guard
+  zone-guard: branch=ai/cc/cs-51-terminal-ux base=1e24907 changed=8 zoneA=0 zoneB=0
+  test-integrity: OK
+
+Not run (UI lane): just check, just it.
