@@ -41,7 +41,8 @@
  *   clears as before; blur closes. A polite sr-only live region announces
  *   the suggestion count (silent at 0). Absent prop → nothing changes.
  */
-import { useEffect, useMemo, useState, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useId, useMemo, useState, type KeyboardEvent, type Ref } from "react";
+import { FILTER_SYNTAX_HINT } from "../lib/nav/kindTitle";
 import {
   EMPTY_FILTER,
   filterChips,
@@ -85,6 +86,10 @@ export type FilterBarProps = {
    * listbox, nothing changes for other callers.
    */
   getSuggestionSources?: () => SuggestSources;
+  /** CS-44: visible placeholder (default: the filter syntax text). */
+  placeholder?: string;
+  /** CS-44: syntax hint exposed as the input tooltip and an sr-only description. */
+  hint?: string;
 };
 
 export default function FilterBar({
@@ -96,7 +101,10 @@ export default function FilterBar({
   kubectlTarget,
   ariaLabel = "Filter pods",
   getSuggestionSources,
+  placeholder = FILTER_SYNTAX_HINT,
+  hint = FILTER_SYNTAX_HINT,
 }: FilterBarProps) {
+  const hintId = useId();
   // The input is locally editable; it re-syncs when the applied filter changes
   // externally (Enter → App echoes it back, Esc → App resets to "").
   const [text, setText] = useState(appliedText);
@@ -232,18 +240,22 @@ export default function FilterBar({
           className="mono w-full bg-transparent py-1 text-xs text-fg outline-none placeholder:text-faint"
           aria-label={ariaLabel}
           aria-invalid={invalid ? "true" : undefined}
-          aria-describedby={invalid ? "filter-error" : undefined}
+          aria-describedby={invalid ? `filter-error ${hintId}` : hintId}
+          title={hint}
           role={autocomplete ? "combobox" : undefined}
           aria-autocomplete={autocomplete ? "list" : undefined}
           aria-expanded={autocomplete ? (open ? "true" : "false") : undefined}
           aria-controls={autocomplete ? "filter-suggestions" : undefined}
           aria-activedescendant={autocomplete && open ? `filter-suggestion-${highlight}` : undefined}
-          placeholder="Filter — text · !text · /regex/ · restarts>3 · -l app=web · --sort-by=… · or paste kubectl get pods …"
+          placeholder={placeholder}
           value={text}
           onChange={(e) => onTextChange(e.target.value)}
           onKeyDown={onKeyDown}
           onBlur={() => setSuggestions([])}
         />
+        <span id={hintId} className="sr-only">
+          {hint}
+        </span>
         {kubectlTarget != null && (
           <IconButton
             icon="copy"

@@ -1,9 +1,10 @@
 /**
- * CS-44 (44-1) STUB — planner-owned signature, implementer replaces the bodies.
- * One empty-value glyph for every list (design.md section 5). Tests: emptyGlyph.test.ts.
+ * CS-44 (44-1): one empty-value glyph for every list (design.md section 5).
+ * Tests: emptyGlyph.test.ts. `cellText`/`NONE_TEXT` stay kubectl-style for sort/filter.
  */
-export const EMPTY_GLYPH = "";
+export const EMPTY_GLYPH = "—"; // U+2014
 
-export function displayCell(_value: string | null | undefined): string {
-  throw new Error("CS-44 44-1: displayCell not implemented");
+/** null, undefined and "" render the glyph; any other text is returned unchanged. */
+export function displayCell(value: string | null | undefined): string {
+  return value === null || value === undefined || value === "" ? EMPTY_GLYPH : value;
 }
