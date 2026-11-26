@@ -36,9 +36,9 @@ Allowed files:
 
 Tasks:
 - [x] 2.1 `InspectorView`: `peekDescribe` read once in the `useState` initialisers; omitted/`null` ⇒ unchanged.
-- [ ] 2.2 `useInspectorPrefetch` per design §4 (single instance per App, ref for latest rows, `enabled` gating, `clear()` on unmount).
-- [ ] 2.3 App wiring: `enabled = !subsetMode && liveActivity !== null && windowClusterId !== null`; constant count `PREFETCH_DEFAULT_COUNT`.
-- [ ] 2.4 Write the implementer-owned App test below.
+- [x] 2.2 `useInspectorPrefetch` per design §4 (single instance per App, ref for latest rows, `enabled` gating, `clear()` on unmount).
+- [x] 2.3 App wiring: `enabled = !subsetMode && liveActivity !== null && windowClusterId !== null`; constant count `PREFETCH_DEFAULT_COUNT`.
+- [x] 2.4 Write the implementer-owned App test below.
 
 Implementer-owned test (`ui/src/App.inspectorPrefetch.test.tsx`, follows `App.inspector.test.tsx` setup with a counting fake `describePod` and fake `watchPods` batches): (a) selecting a namespace with 25 pods calls `describePod` for exactly the first 20 rows in display order (≤ 4 concurrent); (b) a watcher batch that updates rows adds no `describePod` call; (c) opening a prefetched pod shows the Inspector content with no skeleton and makes exactly one more `describePod` call (the revalidation); (d) opening a pod whose prefetch is still in flight makes no duplicate call; (e) a multi-namespace subset view makes no prefetch call; (f) switching namespace stops the old queue.
 
