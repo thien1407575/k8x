@@ -57,7 +57,7 @@ G1 ruling: KEEP the `helm-panel-banner` (`HelmPanel.test.tsx:43` pins it); banne
 
 ## 53-3 — Compact empty state
 Allowed files: `ui/src/components/helm/ReleasesTable.tsx`
-- [ ] 3.1 Design §4. DoD: `ReleasesTable.empty.test.tsx` green; existing `ReleasesTable.test.tsx` green.
+- [x] 3.1 Design §4. DoD: `ReleasesTable.empty.test.tsx` green; existing `ReleasesTable.test.tsx` green.
 
 ## Acceptance tests (planner-owned, committed `[red]`, READ-ONLY)
 

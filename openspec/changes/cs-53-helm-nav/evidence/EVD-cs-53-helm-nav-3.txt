@@ -1,0 +1,14 @@
+EVD-cs-53-helm-nav-3 — slice 53-3 (compact empty state, ReleasesTable.tsx)
+
+just ui-check  (tsc + eslint clean; vitest full suite)
+  Test Files  1 failed | 458 passed (459)
+  Tests       1 failed | 4686 passed (4687)
+
+The 1 failure is the declared Integrity-ack I-1, not caused by 53-3:
+  - ui/src/lib/shell/activity.test.ts:34-48 pins the 12-kind enum (received extra "helm");
+    G2 reviewer applies the sanctioned update. NOT edited by the implementer.
+
+Green (slice 53-3 DoD): ReleasesTable.empty.test.tsx (2), existing ReleasesTable.test.tsx.
+
+BASE_REF=e979a07 just guard -> zone-guard OK (zoneA=0 zoneB=0), test-integrity OK
+Manual GUI evidence deferred until first demo (DECISIONS #32).
