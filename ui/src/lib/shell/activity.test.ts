@@ -31,7 +31,7 @@ function act(over: Partial<Activity> = {}): Activity {
 }
 
 describe("activity model constants (ui-shell §3/§13.1)", () => {
-  it("has the closed 12-kind enum including `resources`", () => {
+  it("has the closed 13-kind enum including `resources` and `helm`", () => {
     expect([...ACTIVITY_KINDS]).toEqual([
       "overview",
       "workloads",
@@ -45,6 +45,7 @@ describe("activity model constants (ui-shell §3/§13.1)", () => {
       "settings",
       "topology",
       "ai",
+      "helm",
     ]);
     expect(ALL_NAMESPACES).toBe("*");
   });
