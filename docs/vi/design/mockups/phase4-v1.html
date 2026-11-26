@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>k8x Phase 4 mockup v1</title>
+<!--
+  Phase 4 UI mockup (design gate, DECISIONS #28) for CS-43..CS-52.
+  Source findings: docs/vi/design/reviews/2026-11-26-phase4-visual-critique.md.
+  Self-contained: no CDN, tokens mirror ui/src/index.css (dark + k8x-light).
+  Data uses demo fixture names (ui/src/lib/mock/demo*.ts) with the fixture
+  inconsistencies (Created vs Age, Ready/IP mismatch) removed.
+-->
+<style>
+:root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;--prod:#ff6b6b;--onaccent:#08101f;
+  --g-cluster:#9aa7b6;--g-workloads:#5c9dff;--g-config:#ff9b4a;--g-network:#4cc76e;--g-storage:#c89a6e;--g-access:#cc8cf0;--g-custom:#4dd0b4;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,"SF Mono",Menlo,monospace;--t2:10.3px;--tx:11.6px;--ts:13px;--tb:14.6px;--tl:16.5px;
+  --hit:24px;--rh:28px;--scrim:rgba(0,0,0,.55)}
+[data-theme="k8x-light"]{--bg:#fff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;--fg:#1f2328;--muted:#4f5862;--faint:#5a636d;--accent:#0a58c2;--ok:#17702f;--warn:#7d5200;--err:#b4232b;--info:#0a5bb8;--prod:#b3261e;--onaccent:#fff;
+  --g-cluster:#4a5866;--g-workloads:#1c5fd1;--g-config:#b04a00;--g-network:#1a7a3a;--g-storage:#7a5230;--g-access:#8a3fb0;--g-custom:#007568;--scrim:rgba(15,20,30,.35)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:var(--ts)/1.45 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--border2);border-radius:5px;padding:2px 10px;min-height:var(--hit);cursor:pointer}
+button:hover:not(:disabled){background:var(--panel2)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.pri{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+button.danger{background:var(--err);color:#fff;border-color:var(--err)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.mono{font-family:var(--mono)}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+*{scrollbar-color:var(--faint) transparent;scrollbar-width:thin}
+::selection{background:color-mix(in srgb,var(--accent) 35%,transparent)}
+a,.link{color:var(--accent);text-decoration:none;cursor:pointer;background:none;border:0;padding:0;min-height:0;font:inherit}
+a:hover,.link:hover{text-decoration:underline}
+
+/* icon button: 24px hit target minimum (P1 #1) */
+.ib{display:inline-grid;place-items:center;width:var(--hit);height:var(--hit);min-width:var(--hit);padding:0;background:transparent;border:1px solid transparent;border-radius:5px;color:var(--muted)}
+.ib:hover:not(:disabled){background:var(--panel2);color:var(--fg)}
+.ib[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--fg);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
+.ib.destructive:hover:not(:disabled){color:var(--err)}
+[data-tip]{position:relative}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--fg);color:var(--bg);font-size:var(--tx);padding:2px 7px;border-radius:4px;z-index:60;pointer-events:none}
+.tip-left[data-tip]:hover::after{left:auto;right:0;transform:none}
+
+/* mockup control bar (not part of the product) */
+.cbar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:6px 12px;background:repeating-linear-gradient(135deg,var(--bg2),var(--bg2) 10px,var(--panel) 10px,var(--panel) 20px);border-bottom:1px dashed var(--border2);font-size:var(--tx);color:var(--muted)}
+.cbar b{color:var(--fg)}
+.seg{display:inline-flex}
+.seg button{border-radius:0;margin-left:-1px;font-size:var(--tx);padding:2px 9px}
+.seg button:first-child{border-radius:5px 0 0 5px;margin-left:0}.seg button:last-child{border-radius:0 5px 5px 0}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+
+/* app frame */
+.app{flex:1;min-height:0;display:grid;grid-template-rows:36px 1fr auto 24px}
+.titlebar{display:flex;align-items:center;gap:10px;padding:0 10px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.logo{font-weight:700;letter-spacing:.3px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:var(--hit);padding:0 10px;border-radius:999px;background:var(--panel);border:1px solid var(--border2);font-size:var(--tx)}
+.pill .env{background:var(--prod);color:#fff;font-weight:700;font-size:var(--t2);border-radius:3px;padding:0 4px}
+.scope-btn{display:inline-flex;align-items:center;gap:6px;height:var(--hit);border-radius:999px;font-size:var(--tx)}
+.scope-btn .k{color:var(--muted)}
+.scope-btn[aria-disabled=true]{opacity:.6;cursor:not-allowed}
+.search{flex:1;max-width:440px;margin:0 auto;display:flex;align-items:center;gap:8px;height:var(--hit);background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:0 10px;color:var(--faint);font-size:var(--tx);cursor:pointer}
+.search kbd,kbd{margin-left:auto;font:var(--t2)/1.4 inherit;border:1px solid var(--border2);border-radius:3px;padding:0 4px;color:var(--muted);background:var(--panel2)}
+
+.body{display:grid;grid-template-columns:208px minmax(0,1fr) 440px;min-height:0}
+.body.noinsp{grid-template-columns:208px minmax(0,1fr) 0}
+
+/* sidebar: neutral chrome; group colour only on the tiny kind square (CS-26) */
+.side{background:var(--bg2);border-right:1px solid var(--border);overflow:auto;padding:6px 0;font-size:var(--tx)}
+.gh{display:flex;align-items:center;justify-content:space-between;padding:8px 12px 2px;color:var(--faint);font-size:var(--t2);text-transform:uppercase;letter-spacing:.6px;font-weight:600}
+.ki{display:flex;align-items:center;gap:8px;width:100%;height:var(--rh);padding:0 10px 0 12px;background:none;border:0;border-left:2px solid transparent;border-radius:0;color:var(--muted);text-align:left}
+.ki:hover{background:var(--panel)}
+.ki[aria-current=page]{background:var(--panel2);color:var(--fg);border-left-color:var(--fg)}
+.ki .sq{width:7px;height:7px;border-radius:2px;flex:none}
+.ki .n{margin-left:auto;color:var(--faint);font-variant-numeric:tabular-nums}
+.ki .wb{display:inline-flex;align-items:center;gap:2px;color:var(--warn);font-weight:600}
+.ki .chev{margin-left:auto}
+
+/* tabs */
+.mainc{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{display:flex;align-items:flex-end;gap:2px;height:32px;padding:0 6px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.tab{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 4px 0 10px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;background:none;color:var(--muted);font-size:var(--tx)}
+.tab[aria-selected=true]{background:var(--bg);color:var(--fg);border-color:var(--border)}
+.tab .sq{width:7px;height:7px;border-radius:2px}
+.tab .ib{width:var(--hit);height:var(--hit);min-width:var(--hit)}
+
+/* list frame (CS-44) */
+.lf{display:flex;flex-direction:column;min-height:0;flex:1}
+.lh{display:flex;align-items:center;gap:10px;padding:8px 12px 6px}
+.lh h1{margin:0;font-size:var(--tl);font-weight:600}
+.lh .cnt{color:var(--muted);font-size:var(--tx)}
+.lh .scope{font-size:var(--tx);color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:1px 8px}
+.lh .sp{flex:1}
+.filter{display:flex;align-items:center;gap:6px;height:var(--hit);width:240px;background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:0 8px;color:var(--faint)}
+.filter input{flex:1;min-width:0;background:none;border:0;outline:0;font-size:var(--tx);color:var(--fg)}
+.bulk{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);background:var(--bg2);font-size:var(--tx);color:var(--faint)}
+.bulk.on{background:color-mix(in srgb,var(--accent) 10%,var(--bg2));color:var(--fg)}
+.tw{flex:1;overflow:auto;min-height:0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:var(--ts)}
+th{position:sticky;top:0;background:var(--bg);z-index:1;text-align:left;font-weight:600;font-size:var(--tx);color:var(--muted);padding:0 8px;height:28px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:0 8px;height:var(--rh);border-bottom:1px solid color-mix(in srgb,var(--border) 60%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
+tbody tr{cursor:pointer}
+tbody tr:hover td{background:var(--panel)}
+tbody tr[aria-selected=true] td{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+tbody tr.err td{background:color-mix(in srgb,var(--err) 7%,transparent)}
+td.cb,th.cb{width:32px;padding:0 4px}
+.cbx{display:inline-grid;place-items:center;width:var(--hit);height:var(--hit);cursor:pointer}
+.cbx input{width:14px;height:14px;margin:0;accent-color:var(--accent);cursor:pointer}
+td.act{width:60px;text-align:right;padding-right:6px}
+td.act .ib{opacity:.55}
+tbody tr:hover td.act .ib,tbody tr[aria-selected=true] td.act .ib,td.act .ib:focus-visible{opacity:1}
+
+/* status chip: colour + icon + text, never colour alone */
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:var(--tx);white-space:nowrap}
+.chip .dot{width:8px;height:8px;border-radius:50%;flex:none}
+.chip.ok{color:var(--ok)}.chip.ok .dot{background:var(--ok)}
+.chip.warn{color:var(--warn)}.chip.warn .dot{background:var(--warn);border-radius:1px;transform:rotate(45deg) scale(.85)}
+.chip.err{color:var(--err)}.chip.err .dot{background:var(--err);border-radius:1px}
+.chip.muted{color:var(--muted)}.chip.muted .dot{background:transparent;border:1.5px solid var(--muted)}
+.chip .t{color:var(--fg)}
+.badge{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:999px;font-size:var(--tx);font-weight:600;border:1px solid}
+.badge.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 50%,transparent);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.badge.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,transparent);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.badge.err{color:var(--err);border-color:color-mix(in srgb,var(--err) 50%,transparent);background:color-mix(in srgb,var(--err) 10%,transparent)}
+.badge.muted{color:var(--muted);border-color:var(--border2)}
+.vchip{display:inline-block;font:var(--t2)/1.6 var(--mono);padding:0 5px;border-radius:3px;background:var(--panel2);border:1px solid var(--border);margin:1px 2px 1px 0}
+.vchip.w{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+
+/* inspector (CS-46 unified frame) */
+.insp{border-left:1px solid var(--border);background:var(--bg);display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
+.ih{padding:10px 12px 0;border-bottom:1px solid var(--border);background:var(--bg2)}
+.ih .eyebrow{display:flex;align-items:center;gap:6px;font-size:var(--tx);color:var(--muted)}
+.ih .eyebrow .sq{width:7px;height:7px;border-radius:2px}
+.ih .row1{display:flex;align-items:center;gap:8px;margin-top:2px}
+.ih h2{margin:0;font-size:var(--tl);font-weight:600;overflow-wrap:anywhere;flex:1;min-width:0}
+.ih .acts{display:flex;align-items:center;gap:2px;margin-top:8px;flex-wrap:wrap}
+.ih .acts .sep{width:1px;height:16px;background:var(--border2);margin:0 4px}
+.itabs{display:flex;gap:2px;margin-top:6px}
+.itab{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);font-size:var(--tx);padding:0 10px;height:30px}
+.itab[aria-selected=true]{color:var(--fg);border-bottom-color:var(--accent)}
+.itab .n{color:var(--faint);margin-left:3px}
+.ib-body{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.sec{border:1px solid var(--border);border-radius:7px;background:var(--panel)}
+.sec>h3{display:flex;align-items:center;gap:8px;margin:0;padding:7px 10px;font-size:var(--tx);font-weight:600;color:var(--fg);border-bottom:1px solid var(--border)}
+.sec>h3 .r{margin-left:auto;font-weight:400;color:var(--muted)}
+.sec .in{padding:8px 10px}
+.kv{margin:0;display:grid;grid-template-columns:120px minmax(0,1fr);gap:5px 10px;font-size:var(--ts);align-items:baseline}
+.kv dt{color:var(--muted);font-size:var(--tx)}
+.kv dd{margin:0;overflow-wrap:anywhere;word-break:normal}
+.mini{width:100%;font-size:var(--tx)}
+.mini th{position:static;background:none;height:24px;font-size:var(--t2);text-transform:uppercase;letter-spacing:.4px;color:var(--faint)}
+.mini td{height:26px;max-width:none;white-space:nowrap;cursor:default}
+.mini td:first-child{white-space:normal;overflow-wrap:anywhere}
+.mini tbody tr:hover td{background:none}
+.banner{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border-radius:7px;border:1px solid;font-size:var(--tx)}
+.banner.warn{border-color:color-mix(in srgb,var(--warn) 50%,transparent);background:color-mix(in srgb,var(--warn) 9%,transparent)}
+.banner.err{border-color:color-mix(in srgb,var(--err) 50%,transparent);background:color-mix(in srgb,var(--err) 9%,transparent)}
+.banner .ico{margin-top:1px}
+.banner.warn .ico{color:var(--warn)}.banner.err .ico{color:var(--err)}
+.banner b{display:block;font-size:var(--ts);margin-bottom:2px}
+.bar{height:6px;border-radius:3px;background:var(--panel2);border:1px solid var(--border);overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--ok)}
+.bar.warn>i{background:var(--warn)}.bar.err>i{background:var(--err)}
+.cta{display:inline-flex;align-items:center;gap:6px}
+.empty{color:var(--muted);font-size:var(--tx);padding:16px;text-align:center}
+.topo{width:100%;height:auto;display:block}
+.topo text{font:11px -apple-system,"Segoe UI",sans-serif;fill:var(--fg)}
+.topo .lbl{fill:var(--muted);font-size:10px}
+
+/* popover / menu */
+.pop{position:fixed;z-index:50;min-width:220px;background:var(--panel);border:1px solid var(--border2);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.35);padding:4px;font-size:var(--ts)}
+.pop .ps{display:flex;align-items:center;gap:6px;height:28px;margin:2px 2px 4px;padding:0 8px;background:var(--bg);border:1px solid var(--border);border-radius:5px;color:var(--faint)}
+.pop .ps input{flex:1;background:none;border:0;outline:0;font-size:var(--tx);color:var(--fg)}
+.mi{display:flex;align-items:center;gap:8px;width:100%;height:28px;padding:0 8px;background:none;border:0;border-radius:5px;text-align:left;font-size:var(--ts)}
+.mi:hover:not(:disabled),.mi:focus-visible{background:var(--panel2)}
+.mi .r{margin-left:auto;color:var(--faint);font-size:var(--tx)}
+.mi.dz{color:var(--err)}
+.mi[aria-checked=true]{font-weight:600}
+.mi .why{display:block;font-size:var(--t2);color:var(--faint);font-weight:400}
+.mi.tall{height:auto;min-height:28px;padding:4px 8px}
+.msep{height:1px;background:var(--border);margin:4px 2px}
+.mlab{padding:4px 8px 2px;font-size:var(--t2);text-transform:uppercase;letter-spacing:.5px;color:var(--faint)}
+
+/* dock (logs) */
+.dock{border-top:1px solid var(--border);background:var(--bg);display:flex;flex-direction:column;height:230px}
+.dock[hidden]{display:none}
+.dh{display:flex;align-items:center;gap:6px;height:34px;padding:0 8px;background:var(--bg2);border-bottom:1px solid var(--border);font-size:var(--tx)}
+.dh select{height:var(--hit);background:var(--panel);border:1px solid var(--border2);border-radius:5px;font-size:var(--tx);padding:0 6px}
+.tgl{display:inline-flex;align-items:center;gap:5px;height:var(--hit);padding:0 8px;font-size:var(--tx);border-radius:5px;background:var(--panel);border:1px solid var(--border2)}
+.tgl[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 18%,transparent);border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.lvl{display:inline-flex;gap:2px}
+.lvl .tgl{padding:0 7px}
+.logs{flex:1;overflow:auto;font:12px/1.55 var(--mono);padding:4px 0}
+.logs .older{display:flex;justify-content:center;padding:4px}
+.ll{display:grid;grid-template-columns:96px 50px minmax(0,1fr);gap:8px;padding:0 10px}
+.ll:hover{background:var(--panel)}
+.ll .ts{color:var(--faint)}
+.ll .lv{font-weight:700}
+.ll.e .lv{color:var(--err)}.ll.e .m{color:var(--err)}
+.ll.w .lv{color:var(--warn)}
+.ll.i .lv{color:var(--info)}
+.ll.d .lv{color:var(--faint)}
+
+.status{display:flex;align-items:center;gap:14px;padding:0 10px;background:var(--bg2);border-top:1px solid var(--border);font-size:var(--t2);color:var(--muted)}
+.status .ok{color:var(--ok)}
+
+/* dialogs (CS-49) */
+.scrim{position:fixed;inset:0;background:var(--scrim);display:grid;place-items:center;z-index:70}
+.scrim[hidden]{display:none}
+.dlg{width:480px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--border2);border-radius:10px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.dlg header{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--border)}
+.dlg header h2{margin:0;font-size:var(--tb);font-weight:600;flex:1}
+.dlg .steps{display:flex;gap:6px;font-size:var(--t2);color:var(--faint)}
+.dlg .steps b{color:var(--fg)}
+.dlg .db{padding:14px;display:flex;flex-direction:column;gap:12px}
+.dlg footer{display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--border)}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--border2);border-radius:6px;overflow:hidden}
+.stepper button{border:0;border-radius:0;width:32px;height:30px;padding:0}
+.stepper input{width:70px;height:30px;text-align:center;background:var(--bg);border:0;border-left:1px solid var(--border2);border-right:1px solid var(--border2);font-size:var(--tb);-moz-appearance:textfield}
+.stepper input::-webkit-inner-spin-button{-webkit-appearance:none}
+.diff{font:12px/1.6 var(--mono);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px}
+.diff .m{color:var(--err)}.diff .p{color:var(--ok)}
+.field{display:flex;flex-direction:column;gap:4px;font-size:var(--tx);color:var(--muted)}
+.field input{height:30px;background:var(--bg);border:1px solid var(--border2);border-radius:5px;padding:0 8px;font:var(--ts) var(--mono);color:var(--fg)}
+
+/* settings (CS-52) */
+.set{width:760px;height:520px;display:grid;grid-template-rows:auto 1fr}
+.set .sb{display:grid;grid-template-columns:190px 1fr;min-height:0}
+.set nav{border-right:1px solid var(--border);padding:8px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.set nav .ki{border-radius:5px;border-left:0}
+.set .sc{overflow:auto;padding:4px 18px 18px}
+.set h4{margin:16px 0 4px;font-size:var(--ts);font-weight:600;padding-bottom:6px;border-bottom:1px solid var(--border)}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) 200px;gap:16px;align-items:center;padding:8px 0;border-bottom:1px solid color-mix(in srgb,var(--border) 60%,transparent)}
+.srow .lab{font-size:var(--ts)}
+.srow .hint{font-size:var(--tx);color:var(--muted)}
+.srow select,.srow input[type=number]{width:200px;height:var(--hit);background:var(--bg);border:1px solid var(--border2);border-radius:5px;padding:0 6px;font-size:var(--tx)}
+.sw{justify-self:end;width:36px;height:var(--hit);border-radius:999px;padding:0;position:relative;background:var(--panel2)}
+.sw::before{content:"";position:absolute;top:50%;left:4px;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:var(--muted);transition:left .1s}
+.sw[aria-checked=true]{background:var(--accent);border-color:var(--accent)}
+.sw[aria-checked=true]::before{left:18px;background:var(--onaccent)}
+mark{background:color-mix(in srgb,var(--warn) 35%,transparent);color:inherit;border-radius:2px}
+
+/* notes drawer */
+.notes{position:fixed;right:12px;top:48px;bottom:36px;width:420px;z-index:65;background:var(--panel);border:1px solid var(--border2);border-radius:10px;box-shadow:0 20px 50px rgba(0,0,0,.4);display:flex;flex-direction:column}
+.notes[hidden]{display:none}
+.notes header{display:flex;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border)}
+.notes header h2{margin:0;font-size:var(--ts);flex:1}
+.notes ol{margin:0;padding:8px 14px 14px 30px;overflow:auto;font-size:var(--tx);display:flex;flex-direction:column;gap:6px}
+.notes code{font-family:var(--mono);font-size:var(--t2)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- Logs: document with text lines (distinct from Density) -->
+    <symbol id="i-logs" viewBox="0 0 16 16"><path d="M4 1.5h6l3 3v10H4z"/><path d="M10 1.5v3h3"/><path d="M6 7.5h5M6 10h5M6 12.5h3"/></symbol>
+    <!-- Density: rows with vertical squeeze arrows -->
+    <symbol id="i-density" viewBox="0 0 16 16"><path d="M1.5 4h8M1.5 8h8M1.5 12h8"/><path d="M13 2v4M11.5 4.5 13 6l1.5-1.5M13 14v-4M11.5 11.5 13 10l1.5 1.5"/></symbol>
+    <symbol id="i-shell" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6.5 2 1.75-2 1.75M8.5 10.5h3"/></symbol>
+    <symbol id="i-scale" viewBox="0 0 16 16"><path d="M8 1.5v13M5 4.5l3-3 3 3M5 11.5l3 3 3-3"/></symbol>
+    <symbol id="i-restart" viewBox="0 0 16 16"><path d="M13.5 8A5.5 5.5 0 1 1 11.6 3.8"/><path d="M13.5 1.8v3.4h-3.4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.5 6.5v5M9.5 6.5v5"/></symbol>
+    <symbol id="i-yaml" viewBox="0 0 16 16"><path d="M5.5 3C4 3 4 4 4 5.5S3.5 8 2.5 8c1 0 1.5.5 1.5 2.5S4 13 5.5 13M10.5 3C12 3 12 4 12 5.5S12.5 8 13.5 8c-1 0-1.5.5-1.5 2.5S12 13 10.5 13"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></symbol>
+    <symbol id="i-fwd" viewBox="0 0 16 16"><circle cx="4" cy="8" r="2.5"/><path d="M6.5 8h7M10.5 5l3 3-3 3"/></symbol>
+    <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".9" fill="currentColor"/><circle cx="8" cy="8" r=".9" fill="currentColor"/><circle cx="12.5" cy="8" r=".9" fill="currentColor"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.5 6A5.5 5.5 0 0 0 3 4.5M2.5 10A5.5 5.5 0 0 0 13 11.5"/><path d="M2.5 1.8v3h3M13.5 14.2v-3h-3"/></symbol>
+    <symbol id="i-cols" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11M10 2.5v11"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+    <symbol id="i-down" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></symbol>
+    <symbol id="i-cordon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="m3.8 12.2 8.4-8.4"/></symbol>
+    <symbol id="i-drain" viewBox="0 0 16 16"><rect x="1.5" y="3" width="8" height="10" rx="1.5"/><path d="M7 8h7.5M12 5.5 14.5 8 12 10.5"/></symbol>
+    <symbol id="i-switch" viewBox="0 0 16 16"><path d="M2.5 5h10M10 2.5 12.5 5 10 7.5M13.5 11h-10M6 8.5 3.5 11 6 13.5"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 1.8 14.8 13.6H1.2z"/><path d="M8 6.2v3.6M8 11.6v.1"/></symbol>
+    <symbol id="i-err" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3"/><path d="m5.6 5.6 4.8 4.8M10.4 5.6l-4.8 4.8"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9"/></symbol>
+    <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 3v10l8.5-5z"/></symbol>
+    <symbol id="i-up" viewBox="0 0 16 16"><path d="m4 10 4-4 4 4"/></symbol>
+    <symbol id="i-hist" viewBox="0 0 16 16"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9"/><path d="M2.3 2v3h3M8 5v3.2l2.2 1.4"/></symbol>
+    <symbol id="i-cert" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="8.5" rx="1"/><circle cx="11" cy="11" r="2"/><path d="m10 12.8-.5 2.2 1.5-.8 1.5.8-.5-2.2M4 5.5h6M4 8h3"/></symbol>
+    <symbol id="i-ext" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5M12 9.5v4H2.5V4h4"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 16 16"><path d="M3.5 8h9"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M3.5 8h9M8 3.5v9"/></symbol>
+  </defs>
+</svg>
+
+<div class="cbar" role="toolbar" aria-label="Mockup controls">
+  <b>Mockup controls</b>
+  <span>Theme <span class="seg" id="c-theme"><button aria-pressed="true" data-v="dark">Dark</button><button aria-pressed="false" data-v="k8x-light">Light</button></span></span>
+  <span>Inspector <span class="seg" id="c-kind"></span></span>
+  <span>Dialog <span class="seg" id="c-dlg"><button aria-pressed="true" data-v="">None</button><button aria-pressed="false" data-v="scale">Scale</button><button aria-pressed="false" data-v="restart">Restart</button><button aria-pressed="false" data-v="delete">Delete ns</button><button aria-pressed="false" data-v="error">Desktop-only error</button></span></span>
+  <span class="seg"><button id="c-logs" aria-pressed="false">Logs dock</button><button id="c-set" aria-pressed="false">Settings</button><button id="c-notes" aria-pressed="false">Notes</button></span>
+</div>
+
+<div class="app">
+  <header class="titlebar">
+    <span class="logo">k8x</span>
+    <span class="pill" title="Current cluster / context (shown once, here only)"><span class="env">PROD</span><span>kiri-prod</span></span>
+    <button class="pill scope-btn" id="scope-btn" aria-haspopup="listbox" aria-expanded="false"></button>
+    <div class="search" role="button" tabindex="0" aria-label="Search or run a command"><svg class="ico"><use href="#i-search"/></svg><span>Search resources or run a command</span><kbd>Ctrl K</kbd></div>
+    <button class="ib tip-left" id="gear" aria-label="Settings" data-tip="Settings (Ctrl ,)"><svg class="ico"><use href="#i-gear"/></svg></button>
+  </header>
+
+  <div class="body" id="body">
+    <nav class="side" id="side" aria-label="Resource kinds"></nav>
+    <div class="mainc">
+      <div class="tabs" role="tablist" id="tabs"></div>
+      <section class="lf" id="lf"></section>
+    </div>
+    <aside class="insp" id="insp" aria-label="Inspector"></aside>
+  </div>
+
+  <section class="dock" id="dock" hidden aria-label="Logs"></section>
+
+  <footer class="status"><span class="ok">● Connected</span><span>API 42 ms</span><span>Watching 22 kinds</span><span style="margin-left:auto">k8x 0.4.0-dev</span></footer>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<div class="pop" id="pop" hidden></div>
+
+<aside class="notes" id="notes" hidden aria-label="Mockup notes">
+  <header><h2>What this mockup changes (Phase 4)</h2><button class="ib" id="notes-x" aria-label="Close notes"><svg class="ico"><use href="#i-x"/></svg></button></header>
+  <ol>
+    <li><b>CS-45 targets</b>: every button, row action and checkbox has a hit area of at least 24×24 px (<code>--hit</code>). Rows are 28 px. Logs uses a document icon; Density uses rows + squeeze arrows.</li>
+    <li><b>CS-43 namespace scope</b>: one scope control in the title bar works for every namespaced kind. It lists namespaces before typing, offers <i>All namespaces</i>, and switches in place (no new tab). Cluster-scoped kinds show it disabled with the reason.</li>
+    <li><b>CS-44 list frame</b>: human title (<i>Deployments</i>, not <code>apps/v1/deployments</code>), count + scope, kind-specific filter placeholder, same header controls for every kind, a reserved bulk bar (no layout jump), full tab names, row actions always visible at low emphasis.</li>
+    <li><b>CS-46 inspector frame</b>: name shown once, one tab row (Overview / YAML / Events / Related, plus Topology for workloads), icon-only actions with tooltips, destructive actions only in ⋯, one close button.</li>
+    <li><b>CS-47 workload health</b>: health computed from conditions + warning events; Degraded badge in list, header and Topology; pods and ReplicaSets listed; no break-all wrapping.</li>
+    <li><b>CS-48 kind blocks</b>: Role rules table, Binding roleRef link + subjects, Ingress host→path→service table, Certificate expiry + correct Ready colour, Node Cordon/Drain + conditions, Namespace "Use as scope" + resource counts, Event with Object link and no Events tab.</li>
+    <li><b>CS-49 dialogs</b>: dimmed backdrop; Scale and Restart share the same 2-step flow (input/review → apply); number stepper; desktop-only error has no Retry; namespace delete shows blast radius and needs the name typed.</li>
+    <li><b>CS-50 logs</b>: level colours + level filter, Previous container toggle, Follow as play/pause (not a download icon), readable timestamps, "Load older" as a quiet row.</li>
+    <li><b>CS-52 settings</b>: left nav + search with highlighted matches, real section headers, fixed control column, switches instead of bare checkboxes.</li>
+    <li><b>Not in v1</b>: terminal panel (CS-51), Helm nav (CS-53), empty "no cluster" state (CS-52b), Ctrl+K palette. Planned for v2.</li>
+  </ol>
+</aside>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const ico = (id, extra = "") => `<svg class="ico" ${extra}><use href="#i-${id}"/></svg>`;
+const ib = (id, label, attrs = "") => `<button class="ib" aria-label="${label}" data-tip="${label}" ${attrs}>${ico(id)}</button>`;
+const chip = (tone, text) => `<span class="chip ${tone}"><span class="dot"></span><span class="t">${text}</span></span>`;
+const badge = (tone, text) => `<span class="badge ${tone}">${text}</span>`;
+
+const NAMESPACES = [
+  { name: "default", count: 2 }, { name: "checkout", count: 14 },
+  { name: "payments", count: 11 }, { name: "kube-system", count: 9 },
+];
+
+/* Kinds shown in this mockup (subset of the 22 demo kinds). */
+const KINDS = {
+  deployments: { label: "Deployments", kind: "Deployment", group: "workloads", ns: true,
+    cols: ["Ready", "Up-to-date", "Health", "Age"],
+    rows: [
+      { name: "payments-gateway", ns: "payments", c: ["1/3", "3", chip("warn", "Degraded"), "40d"], tone: "warn" },
+      { name: "payments-ledger", ns: "payments", c: ["2/2", "2", chip("ok", "Healthy"), "40d"] },
+      { name: "checkout-api", ns: "checkout", c: ["3/3", "3", chip("ok", "Healthy"), "90d"] },
+      { name: "checkout-worker", ns: "checkout", c: ["2/2", "2", chip("ok", "Healthy"), "90d"] },
+      { name: "coredns", ns: "kube-system", c: ["2/2", "2", chip("ok", "Healthy"), "90d"] },
+    ] },
+  roles: { label: "Roles", kind: "Role", group: "access", ns: true,
+    cols: ["Rules", "Bound by", "Age"],
+    rows: [
+      { name: "checkout-deployer", ns: "checkout", c: ["2", "1 binding", "90d"] },
+      { name: "payments-reader", ns: "payments", c: ["2", "1 binding", "40d"] },
+    ] },
+  rolebindings: { label: "RoleBindings", kind: "RoleBinding", group: "access", ns: true,
+    cols: ["Role", "Subjects", "Age"],
+    rows: [
+      { name: "checkout-deployer-binding", ns: "checkout", c: ["Role/checkout-deployer", "ServiceAccount/checkout-deployer-sa", "90d"] },
+      { name: "payments-reader-binding", ns: "payments", c: ["Role/payments-reader", "ServiceAccount/payments-reader-sa", "40d"] },
+    ] },
+  ingresses: { label: "Ingresses", kind: "Ingress", group: "network", ns: true,
+    cols: ["Class", "Hosts", "Address", "Age"],
+    rows: [
+      { name: "checkout-web", ns: "checkout", c: ["nginx", "shop.example.com", "10.0.0.20", "90d"] },
+      { name: "payments-api", ns: "payments", c: ["nginx", "pay.example.com", "10.0.0.20", "40d"] },
+    ] },
+  certificates: { label: "Certificates", kind: "Certificate", group: "custom", ns: true,
+    cols: ["Ready", "Issuer", "Expires", "Age"],
+    rows: [
+      { name: "shop-tls", ns: "checkout", c: [chip("ok", "True"), "letsencrypt-prod", "in 62d", "28d"] },
+      { name: "pay-tls", ns: "payments", c: [chip("err", "False"), "letsencrypt-prod", `<span style="color:var(--warn)">in 5d</span>`, "85d"], tone: "err" },
+    ] },
+  nodes: { label: "Nodes", kind: "Node", group: "cluster", ns: false,
+    cols: ["Status", "Roles", "Version", "Pods", "Age"],
+    rows: [
+      { name: "node-a", c: [chip("ok", "Ready"), "control-plane", "v1.31.4", "18", "90d"] },
+      { name: "node-b", c: [chip("ok", "Ready"), "worker", "v1.31.4", "24", "90d"] },
+      { name: "node-c", c: [chip("warn", "Ready, SchedulingDisabled"), "worker", "v1.31.4", "7", "90d"], tone: "warn" },
+    ] },
+  namespaces: { label: "Namespaces", kind: "Namespace", group: "cluster", ns: false,
+    cols: ["Status", "Resources", "Age"],
+    rows: NAMESPACES.map(n => ({ name: n.name, c: [chip("ok", "Active"), String(n.count), "90d"] })) },
+  events: { label: "Events", kind: "Event", group: "cluster", ns: true,
+    cols: ["Type", "Reason", "Object", "Count", "Last seen"],
+    rows: [
+      { name: "payments-gateway.18a2f", ns: "payments", c: [chip("warn", "Warning"), "ProgressDeadlineExceeded", "deployment/payments-gateway", "14", "2m"], tone: "warn" },
+      { name: "checkout-db-0.18a31", ns: "checkout", c: [chip("warn", "Warning"), "FailedMount", "pod/checkout-db-0", "6", "5m"], tone: "warn" },
+      { name: "payments-gateway.18a0c", ns: "payments", c: [chip("muted", "Normal"), "ScalingReplicaSet", "deployment/payments-gateway", "1", "40m"] },
+    ] },
+};
+const FEATURED = { deployments: "payments-gateway", roles: "payments-reader", rolebindings: "payments-reader-binding",
+  ingresses: "checkout-web", certificates: "pay-tls", nodes: "node-c", namespaces: "payments", events: "payments-gateway.18a2f" };
+
+const SIDEBAR = [
+  ["Cluster", [["nodes", "Nodes"], ["namespaces", "Namespaces"], ["events", "Events"]]],
+  ["Workloads", [[null, "Pods", 23], ["deployments", "Deployments"], [null, "DaemonSets", 2], [null, "StatefulSets", 1], [null, "Jobs", 3], [null, "CronJobs", 1]]],
+  ["Network", [[null, "Services", 6], ["ingresses", "Ingresses"]]],
+  ["Access control", [[null, "ServiceAccounts", 5], ["roles", "Roles"], ["rolebindings", "RoleBindings"], [null, "ClusterRoles", 2], [null, "ClusterRoleBindings", 2]]],
+  ["Custom resources", [["certificates", "Certificates"]]],
+];
+const GROUP_OF = { Cluster: "cluster", Workloads: "workloads", Network: "network", "Access control": "access", "Custom resources": "custom" };
+
+const S = { kind: "deployments", sel: "payments-gateway", scope: "*", itab: "overview", checked: new Set(),
+  dialog: "", step: 1, replicas: 5, logs: false, settings: false, follow: true, prev: false, lv: new Set(["e", "w", "i"]), setq: "", setnav: "Appearance" };
+
+function visibleRows(k) {
+  const K = KINDS[k];
+  return K.rows.filter(r => !K.ns || S.scope === "*" || r.ns === S.scope);
+}
+function warnCount(k) { return KINDS[k].rows.filter(r => r.tone).length; }
+
+/* ---------- title bar namespace scope (CS-43) ---------- */
+function renderScope() {
+  const b = $("#scope-btn"), K = KINDS[S.kind];
+  if (!K.ns) {
+    b.setAttribute("aria-disabled", "true");
+    b.innerHTML = `<span class="k">Namespace</span><span>n/a · cluster-scoped</span>`;
+    b.title = `${K.label} are cluster-scoped, so the namespace scope does not apply.`;
+  } else {
+    b.removeAttribute("aria-disabled");
+    b.title = "Namespace scope for every namespaced kind in this window";
+    b.innerHTML = `<span class="k">Namespace</span><b>${S.scope === "*" ? "All namespaces" : S.scope}</b>${ico("down")}`;
+  }
+}
+function openScope() {
+  if (!KINDS[S.kind].ns) return;
+  const b = $("#scope-btn"), r = b.getBoundingClientRect();
+  const item = (v, label, n) => `<button class="mi" role="option" aria-checked="${S.scope === v}" data-scope="${v}"><span>${S.scope === v ? "✓ " : "<span style=\"display:inline-block;width:1em\"></span>"}${label}</span><span class="r">${n}</span></button>`;
+  const total = NAMESPACES.reduce((a, n) => a + n.count, 0);
+  showPop(r.left, r.bottom + 4, `
+    <div class="ps">${ico("search")}<input id="ns-q" placeholder="Filter namespaces" aria-label="Filter namespaces"></div>
+    <div role="listbox" aria-label="Namespace scope" id="ns-list">
+      ${item("*", "All namespaces", total)}
+      <div class="msep"></div><div class="mlab">Namespaces</div>
+      ${NAMESPACES.map(n => item(n.name, n.name, n.count)).join("")}
+    </div>`, b);
+  $("#ns-q").addEventListener("input", e => {
+    const q = e.target.value.toLowerCase();
+    document.querySelectorAll("#ns-list [data-scope]").forEach(el => { el.hidden = el.dataset.scope !== "*" && !el.dataset.scope.includes(q); });
+  });
+  $("#ns-q").focus();
+}
+
+/* ---------- sidebar ---------- */
+function renderSide() {
+  $("#side").innerHTML = SIDEBAR.map(([g, items]) => `
+    <div class="gh">${g}</div>
+    ${items.map(([k, label, n]) => {
+      const cur = k === S.kind ? 'aria-current="page"' : "";
+      const count = k ? visibleRows(k).length : n;
+      const w = k && warnCount(k) ? `<span class="wb" title="${warnCount(k)} need attention">${ico("warn", 'style="width:12px;height:12px"')}${warnCount(k)}</span>` : "";
+      return `<button class="ki" ${cur} data-k="${k || ""}"><span class="sq" style="background:var(--g-${GROUP_OF[g]})"></span>${label}<span class="n">${w} ${count}</span></button>`;
+    }).join("")}`).join("") +
+    `<div class="gh">Apps</div><button class="ki" data-k=""><span class="sq" style="background:var(--g-neutral,var(--muted))"></span>Helm releases<span class="chev">${ico("chev", 'style="width:12px;height:12px"')}</span></button>`;
+}
+
+/* ---------- tabs ---------- */
+function renderTabs() {
+  const K = KINDS[S.kind];
+  const t = (label, g, sel) => `<button class="tab" role="tab" aria-selected="${sel}"><span class="sq" style="background:var(--g-${g})"></span>${label}<span class="ib" role="button" tabindex="-1" aria-label="Close ${label} tab">${ico("x", 'style="width:12px;height:12px"')}</span></button>`;
+  $("#tabs").innerHTML = t("Pods", "workloads", false) + (S.kind !== "deployments" ? t("Deployments", "workloads", false) : "") + t(K.label, K.group, true);
+}
+
+/* ---------- list frame (CS-44) ---------- */
+function renderList() {
+  const K = KINDS[S.kind], rows = visibleRows(S.kind);
+  const showNs = K.ns && S.scope === "*";
+  const scopeTxt = !K.ns ? "cluster-scoped" : S.scope === "*" ? "all namespaces" : S.scope;
+  const n = S.checked.size;
+  const head = `<tr><th class="cb"><label class="cbx"><input type="checkbox" aria-label="Select all ${K.label}" ${n && n === rows.length ? "checked" : ""} id="cb-all"></label></th><th>Name</th>${showNs ? "<th>Namespace</th>" : ""}${K.cols.map(c => `<th>${c}</th>`).join("")}<th class="act"><span class="sr">Row actions</span></th></tr>`;
+  const body = rows.length ? rows.map(r => `<tr data-name="${r.name}" aria-selected="${r.name === S.sel}" class="${r.tone === "err" ? "err" : ""}">
+      <td class="cb"><label class="cbx"><input type="checkbox" aria-label="Select ${r.name}" data-cb="${r.name}" ${S.checked.has(r.name) ? "checked" : ""}></label></td>
+      <td class="mono">${r.name}</td>${showNs ? `<td class="muted">${r.ns}</td>` : ""}
+      ${r.c.map(c => `<td>${c}</td>`).join("")}
+      <td class="act">${S.kind === "deployments" ? ib("logs", "Logs", `data-row-logs="${r.name}"`) : ""}${ib("more", "More actions", `data-row-more="${r.name}" aria-haspopup="menu"`)}</td></tr>`).join("")
+    : `<tr><td colspan="9"><div class="empty">No ${K.label.toLowerCase()} in <b>${scopeTxt}</b>. <button class="link" data-scope-all>Show all namespaces</button></div></td></tr>`;
+  $("#lf").innerHTML = `
+    <div class="lh"><h1>${K.label}</h1><span class="cnt">${rows.length}</span><span class="scope">${scopeTxt}</span><span class="sp"></span>
+      <label class="filter">${ico("search")}<input placeholder="Filter ${K.label.toLowerCase()}" aria-label="Filter ${K.label.toLowerCase()}"><kbd>/</kbd></label>
+      ${ib("refresh", "Refresh")}${ib("cols", "Columns")}${ib("density", "Row density")}
+    </div>
+    <div class="bulk ${n ? "on" : ""}" role="toolbar" aria-label="Bulk actions">
+      ${n ? `<b>${n} selected</b><button class="link" id="bulk-clear">Clear</button><span style="flex:1"></span>${S.kind === "deployments" ? ib("restart", "Restart selected") + ib("scale", "Scale selected") : ""}${ib("copy", "Copy names")}<button class="ib destructive" aria-label="Delete selected" data-tip="Delete selected…">${ico("trash")}</button>`
+           : `Select rows for bulk actions`}
+    </div>
+    <div class="tw"><table><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
+}
+
+/* ---------- inspector (CS-46/47/48) ---------- */
+const kv = pairs => `<dl class="kv">${pairs.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+const sec = (title, inner, right = "") => `<section class="sec"><h3>${title}${right ? `<span class="r">${right}</span>` : ""}</h3><div class="in">${inner}</div></section>`;
+const mini = (cols, rows) => `<table class="mini"><thead><tr>${cols.map(c => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+const meta = (created, extra = []) => sec("Metadata", kv([["Created", created], ...extra, ["Labels", `<span class="vchip">app.kubernetes.io/part-of=shop</span>`]]));
+const RULES = [
+  { g: '<span class="muted">core</span>', res: ["pods", "configmaps", "services"], verbs: ["get", "list", "watch"] },
+  { g: "apps", res: ["deployments"], verbs: ["get", "list", "watch", "update", "patch"] },
+];
+const WRITE = new Set(["create", "update", "patch", "delete", "deletecollection"]);
+
+function inspectorModel() {
+  const K = KINDS[S.kind], r = K.rows.find(x => x.name === S.sel) || K.rows[0];
+  const ns = r.ns, name = r.name;
+  const m = { kind: K.kind, group: K.group, name, ns, badge: "", acts: [], more: [], tabs: ["overview", "yaml", "events", "related"], counts: {}, body: "" };
+  const common = [["copy", "Copy name"], ["yaml", "Edit YAML"]];
+  switch (S.kind) {
+    case "deployments": {
+      const bad = name === "payments-gateway";
+      m.badge = bad ? badge("warn", `${ico("warn", 'style="width:12px;height:12px"')} Degraded`) : badge("ok", "Healthy");
+      m.acts = [["logs", "Logs"], ["shell", "Shell"], ["fwd", "Port-forward…"], "|", ["scale", "Scale…", "data-dlg=scale"], ["restart", "Restart…", "data-dlg=restart"], "|", ...common];
+      m.more = [["Copy kubectl command"], ["Describe"], ["-"], ["Delete…", "dz"]];
+      m.tabs = ["overview", "topology", "yaml", "events", "related"]; m.counts.events = bad ? 2 : 0;
+      m.body = (bad ? `<div class="banner warn">${ico("warn")}<div><b>Rollout stuck: ProgressDeadlineExceeded</b>ReplicaSet <a>payments-gateway-7d9f6</a> has timed out progressing. 1 of 3 replicas ready; 2 pods in CrashLoopBackOff. <button class="link" data-itab="events">View 2 warning events</button></div></div>` : "") +
+        sec("Overview", kv([
+          ["Replicas", bad ? `1 ready · 3 desired · <span style="color:var(--warn)">2 unavailable</span>` : "2 ready · 2 desired"],
+          ["Strategy", "RollingUpdate · max surge 25% · max unavailable 25%"],
+          ["Selector", `<span class="vchip">app=${name}</span>`],
+          ["Image", `<span class="mono">registry.example.com/${name}:1.8.2</span>`],
+        ])) +
+        sec("Pods", mini(["Name", "Status", "Restarts", "Node"], bad ? [
+          [`<a class="mono">payments-gateway-7d9f6-2xkq8</a>`, chip("ok", "Running"), "0", "node-b"],
+          [`<a class="mono">payments-gateway-7d9f6-h4m2c</a>`, chip("err", "CrashLoopBackOff"), "14", "node-a"],
+          [`<a class="mono">payments-gateway-7d9f6-r9vtn</a>`, chip("err", "CrashLoopBackOff"), "13", "node-b"],
+        ] : [[`<a class="mono">${name}-5c4b8-a1b2c</a>`, chip("ok", "Running"), "0", "node-a"], [`<a class="mono">${name}-5c4b8-d3e4f</a>`, chip("ok", "Running"), "0", "node-b"]]), bad ? "1/3 ready" : "2/2 ready") +
+        sec("ReplicaSets", mini(["Name", "Revision", "Ready"], bad ? [[`<a class="mono">payments-gateway-7d9f6</a> <span class="faint">current</span>`, "7", "1/3"], [`<a class="mono">payments-gateway-5c4b8</a>`, "6", "0/0"]] : [[`<a class="mono">${name}-5c4b8</a> <span class="faint">current</span>`, "3", "2/2"]])) +
+        meta(bad ? "40d ago · 2026-10-17 09:12" : "40d ago · 2026-10-17 09:14");
+      break;
+    }
+    case "roles":
+      m.acts = [...common]; m.more = [["Copy kubectl command"], ["-"], ["Delete…", "dz"]];
+      m.body = sec("Rules", mini(["API group", "Resources", "Verbs"], RULES.map(x => [x.g, x.res.map(s => `<span class="vchip">${s}</span>`).join(""), x.verbs.map(v => `<span class="vchip ${WRITE.has(v) ? "w" : ""}" ${WRITE.has(v) ? 'title="write verb"' : ""}>${v}</span>`).join("")])), "2 rules · write verbs highlighted") +
+        sec("Bound by", mini(["Binding", "Subjects"], [[`<a class="mono">${name}-binding</a>`, `ServiceAccount <a>${name}-sa</a>`]])) +
+        meta(ns === "payments" ? "40d ago · 2026-10-17 09:10" : "90d ago · 2026-08-28 14:02");
+      break;
+    case "rolebindings": {
+      const role = name.replace(/-binding$/, "");
+      m.acts = [...common]; m.more = [["Copy kubectl command"], ["-"], ["Delete…", "dz"]];
+      m.body = sec("Role reference", kv([["Kind", "Role"], ["Name", `<a class="mono">${role}</a> ${ico("ext", 'style="width:12px;height:12px;vertical-align:-2px;color:var(--accent)"')}`], ["Grants", `2 rules · <span class="vchip w">update</span><span class="vchip w">patch</span> on deployments`]])) +
+        sec("Subjects", mini(["Kind", "Name", "Namespace"], [["ServiceAccount", `<a class="mono">${role}-sa</a>`, ns]]), "1 subject") +
+        meta(ns === "payments" ? "40d ago · 2026-10-17 09:10" : "90d ago · 2026-08-28 14:02");
+      break;
+    }
+    case "ingresses": {
+      const shop = name === "checkout-web";
+      const host = shop ? "shop.example.com" : "pay.example.com";
+      m.acts = [["fwd", "Open in browser"], "|", ...common]; m.more = [["Copy kubectl command"], ["-"], ["Delete…", "dz"]];
+      m.body = sec("Overview", kv([["Class", "nginx"], ["Address", `<span class="mono">10.0.0.20</span>`], ["TLS", `${host} → secret <a class="mono">${shop ? "shop-tls" : "pay-tls"}</a> ${shop ? chip("ok", "valid 62d") : chip("err", "not ready")}`]])) +
+        sec("Rules", mini(["Host", "Path", "Backend", "Endpoints"], shop ? [
+          [`<span class="mono">${host}</span>`, `<span class="mono">/</span> <span class="faint">Prefix</span>`, `<a class="mono">checkout-web</a>:80`, chip("ok", "2 ready")],
+          [`<span class="mono">${host}</span>`, `<span class="mono">/api</span> <span class="faint">Prefix</span>`, `<a class="mono">checkout-api</a>:8080`, chip("ok", "3 ready")],
+        ] : [[`<span class="mono">${host}</span>`, `<span class="mono">/</span> <span class="faint">Prefix</span>`, `<a class="mono">payments-gateway</a>:8443`, chip("warn", "1 of 3 ready")]]), shop ? "2 paths" : "1 path") +
+        meta(shop ? "90d ago · 2026-08-28 14:05" : "40d ago · 2026-10-17 09:20");
+      break;
+    }
+    case "certificates": {
+      const bad = name === "pay-tls";
+      m.badge = bad ? badge("err", `${ico("err", 'style="width:12px;height:12px"')} Not ready`) : badge("ok", "Ready");
+      m.acts = [["restart", "Renew now…"], "|", ...common]; m.more = [["Copy kubectl command"], ["-"], ["Delete…", "dz"]];
+      m.body = (bad ? `<div class="banner err">${ico("err")}<div><b>Issuing failed: order pending for 3h</b>ACME challenge for <span class="mono">pay.example.com</span> is not reachable. Current certificate expires in <b>5 days</b>.</div></div>` : "") +
+        sec("Overview", kv([["Ready", bad ? chip("err", "False · Issuing") : chip("ok", "True")], ["Issuer", `ClusterIssuer <a class="mono">letsencrypt-prod</a>`], ["Secret", `<a class="mono">${name}</a>`], ["DNS names", `<span class="vchip">${bad ? "pay.example.com" : "shop.example.com"}</span>`]])) +
+        sec("Validity", `<div class="bar ${bad ? "warn" : ""}"><i style="width:${bad ? 94 : 31}%"></i></div>` +
+          kv([["Not before", bad ? "2026-09-02 (85d ago)" : "2026-10-29 (28d ago)"], ["Not after", bad ? `<b style="color:var(--warn)">2026-12-01 · in 5 days</b>` : "2027-01-27 · in 62 days"], ["Renewal", bad ? `<span style="color:var(--err)">due 2026-11-01 · overdue 25d</span>` : "2026-12-28 · in 32 days"]]).replace('<dl class="kv">', '<dl class="kv" style="margin-top:8px">')) +
+        meta(bad ? "85d ago · 2026-09-02 10:00" : "28d ago · 2026-10-29 10:00");
+      break;
+    }
+    case "nodes": {
+      const cordoned = name === "node-c";
+      m.badge = cordoned ? badge("warn", "Cordoned") : badge("ok", "Ready");
+      m.acts = [[cordoned ? "play" : "cordon", cordoned ? "Uncordon" : "Cordon"], ["drain", "Drain…"], ["shell", "Debug shell"], "|", ...common];
+      m.more = [["Copy kubectl command"], ["-"], ["Delete node…", "dz"]];
+      m.tabs = ["overview", "yaml", "events", "related"];
+      m.body = (cordoned ? `<div class="banner warn">${ico("warn")}<div><b>Scheduling disabled</b>Cordoned 2h ago. 7 pods still running. <button class="link">Drain…</button></div></div>` : "") +
+        sec("Conditions", mini(["Type", "Status", "Since"], [["Ready", chip("ok", "True"), "90d"], ["MemoryPressure", chip("ok", "False"), "90d"], ["DiskPressure", chip("ok", "False"), "90d"], ["PIDPressure", chip("ok", "False"), "90d"]])) +
+        sec("Capacity", `<div style="display:grid;gap:8px">${[["CPU", "2.1 / 4 cores", 52], ["Memory", "11.2 / 16 GiB", 70], ["Pods", `${cordoned ? 7 : 24} / 110`, cordoned ? 6 : 22]].map(([k, v, p]) => `<div><div style="display:flex;justify-content:space-between;font-size:var(--tx)"><span class="muted">${k}</span><span>${v}</span></div><div class="bar ${p > 65 ? "warn" : ""}"><i style="width:${p}%"></i></div></div>`).join("")}</div>`, "requested / allocatable") +
+        sec("Pods on this node", mini(["Pod", "Namespace", "Status"], [[`<a class="mono">payments-gateway-7d9f6-r9vtn</a>`, "payments", chip("err", "CrashLoopBackOff")], [`<a class="mono">checkout-api-6f7d8-k2l9p</a>`, "checkout", chip("ok", "Running")], [`<button class="link">Show all ${cordoned ? 7 : 24}</button>`, "", ""]])) +
+        meta("90d ago · 2026-08-28 13:40", [["Addresses", `<span class="mono">10.0.1.${cordoned ? 13 : 12}</span> InternalIP`]]);
+      break;
+    }
+    case "namespaces": {
+      m.badge = badge("ok", "Active");
+      m.acts = [["switch", "Use as namespace scope", `data-use-ns="${name}"`], "|", ...common];
+      m.more = [["Copy kubectl command"], ["-"], ["Delete namespace…", "dz", 'data-dlg="delete"']];
+      m.body = `<div><button class="cta pri" data-use-ns="${name}">${ico("switch")} ${S.scope === name ? "Current namespace scope" : `Use “${name}” as namespace scope`}</button></div>` +
+        sec("Resources", mini(["Kind", "Count", ""], [["Pods", "6", chip("err", "2 failing")], ["Deployments", "2", chip("warn", "1 degraded")], ["Services", "2", ""], ["Certificates", "1", chip("err", "1 not ready")]]), "11 total") +
+        sec("Quotas & limits", `<span class="muted">No ResourceQuota or LimitRange in this namespace.</span>`) +
+        meta("90d ago · 2026-08-28 13:41");
+      break;
+    }
+    case "events": {
+      m.badge = badge("warn", "Warning");
+      m.acts = [["copy", "Copy message"], ["yaml", "View YAML"]];
+      m.more = [["Copy kubectl command"]];
+      m.tabs = ["overview", "yaml"];
+      m.body = sec("Event", kv([["Reason", "<b>ProgressDeadlineExceeded</b>"], ["Message", "ReplicaSet \"payments-gateway-7d9f6\" has timed out progressing."], ["Object", `Deployment <a class="mono" data-goto="deployments:payments-gateway">payments-gateway</a>`], ["Count", "14 times"], ["First seen", "2026-11-26 07:58 (2h ago)"], ["Last seen", "2026-11-26 09:56 (2m ago)"], ["Source", "deployment-controller"]]));
+      break;
+    }
+  }
+  if (!m.badge) m.badge = "";
+  return m;
+}
+
+function renderInsp() {
+  const m = inspectorModel();
+  const label = { overview: "Overview", topology: "Topology", yaml: "YAML", events: "Events", related: "Related" };
+  if (!m.tabs.includes(S.itab)) S.itab = "overview";
+  let body = m.body;
+  if (S.itab === "topology") body = topology();
+  else if (S.itab === "yaml") body = `<pre class="mono" style="margin:0;font-size:12px;background:var(--panel);border:1px solid var(--border);border-radius:7px;padding:10px">kind: ${m.kind}\nmetadata:\n  name: ${m.name}${m.ns ? `\n  namespace: ${m.ns}` : ""}\n…</pre>`;
+  else if (S.itab === "events") body = m.counts.events ? sec("Events", mini(["Type", "Reason", "Age"], [[chip("warn", "Warning"), "ProgressDeadlineExceeded ×14", "2m"], [chip("warn", "Warning"), "BackOff ×52 (pod …h4m2c)", "1m"], [chip("muted", "Normal"), "ScalingReplicaSet", "40m"]])) : `<div class="empty">No events in the last hour.</div>`;
+  else if (S.itab === "related") body = sec("Related", `<span class="muted">Owners, consumers and references (Service → Pods, PVC → Pod, SA → Bindings…) in one list.</span>`);
+  $("#insp").innerHTML = `
+    <div class="ih">
+      <div class="eyebrow"><span class="sq" style="background:var(--g-${m.group})"></span>${m.kind}${m.ns ? ` · ${m.ns}` : ""}</div>
+      <div class="row1"><h2 class="mono">${m.name}</h2>${m.badge}<button class="ib tip-left" id="insp-x" aria-label="Close inspector" data-tip="Close inspector (Esc)">${ico("x")}</button></div>
+      <div class="acts" role="toolbar" aria-label="${m.kind} actions">
+        ${m.acts.map(a => a === "|" ? '<span class="sep" aria-hidden="true"></span>' : ib(a[0], a[1], a[2] || "")).join("")}
+        ${m.more.length ? ib("more", "More", 'id="insp-more" aria-haspopup="menu"') : ""}
+      </div>
+      <div class="itabs" role="tablist">${m.tabs.map(t => `<button class="itab" role="tab" aria-selected="${S.itab === t}" data-itab="${t}">${label[t]}${t === "events" && m.counts.events ? `<span class="n">${m.counts.events}</span>` : ""}</button>`).join("")}</div>
+    </div>
+    <div class="ib-body">${body}</div>`;
+  $("#insp").dataset.more = JSON.stringify(m.more);
+}
+
+function topology() {
+  const node = (x, y, w, label, sub, tone) => `<g><rect x="${x}" y="${y}" width="${w}" height="40" rx="6" fill="var(--panel)" stroke="var(--${tone})" stroke-width="${tone === "border2" ? 1 : 2}"/><text x="${x + 10}" y="${y + 17}">${label}</text><text class="lbl" x="${x + 10}" y="${y + 31}">${sub}</text></g>`;
+  const line = (x1, y1, x2, y2) => `<path d="M${x1} ${y1} C ${x1 + 30} ${y1}, ${x2 - 30} ${y2}, ${x2} ${y2}" fill="none" stroke="var(--border2)" stroke-width="1.5"/>`;
+  return sec("Topology", `<svg class="topo" viewBox="0 0 400 220" role="img" aria-label="Topology: Service to Deployment to ReplicaSet to 3 pods; 2 pods failing">
+    ${line(120, 40, 150, 110)}${line(260, 110, 280, 40)}${line(260, 110, 280, 110)}${line(260, 110, 280, 180)}
+    ${node(10, 20, 110, "Service", "payments-gateway", "ok")}
+    ${node(150, 90, 110, "Deployment", "Degraded 1/3", "warn")}
+    ${node(280, 20, 112, "Pod …2xkq8", "Running", "ok")}
+    ${node(280, 90, 112, "Pod …h4m2c", "CrashLoopBackOff", "err")}
+    ${node(280, 160, 112, "Pod …r9vtn", "CrashLoopBackOff", "err")}
+  </svg><div style="display:flex;gap:12px;margin-top:6px">${chip("ok", "healthy")}${chip("warn", "degraded")}${chip("err", "failing")}</div>`, "border colour = health");
+}
+
+/* ---------- logs dock (CS-50) ---------- */
+const LOGS = [
+  ["09:55:58.104", "i", "listening on :8443 (tls)"],
+  ["09:55:58.311", "i", "connected to ledger at payments-ledger:9000"],
+  ["09:55:59.020", "d", "health probe ok in 3ms"],
+  ["09:56:01.733", "w", "upstream fraud-check slow: 1840ms (budget 800ms)"],
+  ["09:56:02.950", "e", "config: missing env PAYMENTS_SIGNING_KEY"],
+  ["09:56:02.951", "e", "fatal: cannot start without signing key; exiting with code 1"],
+];
+function renderDock() {
+  const d = $("#dock"); d.hidden = !S.logs;
+  if (!S.logs) return;
+  const tags = { e: "ERROR", w: "WARN", i: "INFO", d: "DEBUG" };
+  d.innerHTML = `<div class="dh">
+      <b style="font-size:var(--tx)">Logs</b><span class="mono muted">payments-gateway-7d9f6-h4m2c</span>
+      <select aria-label="Container"><option>api</option><option>istio-proxy</option></select>
+      <button class="tgl" aria-pressed="${S.prev}" id="lg-prev">${ico("hist")} Previous container</button>
+      <span class="lvl" role="group" aria-label="Levels">${["e", "w", "i", "d"].map(l => `<button class="tgl" aria-pressed="${S.lv.has(l)}" data-lv="${l}">${tags[l]}</button>`).join("")}</span>
+      <span style="flex:1"></span>
+      <button class="tgl" aria-pressed="${S.follow}" id="lg-follow">${ico(S.follow ? "pause" : "play")} ${S.follow ? "Following" : "Paused"}</button>
+      ${ib("search", "Find in logs")}${ib("copy", "Copy visible lines")}<button class="ib tip-left" aria-label="Close logs" data-tip="Close logs" id="lg-x">${ico("x")}</button>
+    </div>
+    <div class="logs" role="log">
+      <div class="older"><button class="link" style="font-size:var(--tx)">${ico("up", 'style="width:12px;height:12px;vertical-align:-2px"')} Load older lines</button></div>
+      ${S.prev ? `<div class="ll d"><span class="ts"></span><span class="lv"></span><span class="m">— previous container (restart #13), terminated 09:51 · exit code 1 —</span></div>` : ""}
+      ${LOGS.filter(l => S.lv.has(l[1])).map(([ts, l, msg]) => `<div class="ll ${l}"><span class="ts">${ts}</span><span class="lv">${tags[l]}</span><span class="m">${msg}</span></div>`).join("")}
+    </div>`;
+}
+
+/* ---------- dialogs (CS-49) ---------- */
+function renderDialog() {
+  const sc = $("#scrim");
+  if (S.settings) { sc.hidden = false; sc.innerHTML = settingsHtml(); bindSettings(); return; }
+  if (!S.dialog) { sc.hidden = true; sc.innerHTML = ""; return; }
+  sc.hidden = false;
+  const steps = (a, b) => `<span class="steps">${S.step === 1 ? `<b>1 ${a}</b><span>›</span><span>2 ${b}</span>` : `<span>1 ${a}</span><span>›</span><b>2 ${b}</b>`}</span>`;
+  const close = `<button class="ib" data-close aria-label="Close dialog">${ico("x")}</button>`;
+  let h = "";
+  if (S.dialog === "scale") {
+    h = `<header><h2>Scale Deployment <span class="mono">payments-gateway</span></h2>${steps("Set replicas", "Review")}${close}</header>
+      <div class="db">${S.step === 1 ? `
+        <label class="field">Replicas <span class="muted">current: 3 desired · 1 ready</span>
+          <span class="stepper"><button aria-label="Decrease" data-rep="-1">${ico("minus")}</button><input type="number" min="0" max="50" value="${S.replicas}" id="rep" aria-label="Replicas"><button aria-label="Increase" data-rep="1">${ico("plus")}</button></span></label>
+        <div class="banner warn">${ico("warn")}<div>The rollout is currently stuck (ProgressDeadlineExceeded). Scaling up adds more pods of the failing revision.</div></div>`
+      : `<div>Server dry-run passed. This change will be applied to <b>kiri-prod</b> / payments:</div>
+        <div class="diff"><div>spec:</div><div class="m">-  replicas: 3</div><div class="p">+  replicas: ${S.replicas}</div></div>`}</div>
+      <footer><button data-close>Cancel</button>${S.step === 1 ? `<button class="pri" data-next>Review</button>` : `<button data-back>Back</button><button class="pri" data-close>Apply</button>`}</footer>`;
+  } else if (S.dialog === "restart") {
+    h = `<header><h2>Restart Deployment <span class="mono">payments-gateway</span></h2>${steps("Confirm", "Review")}${close}</header>
+      <div class="db">${S.step === 1 ? `<div>Pods are replaced one at a time using the rollout strategy (max unavailable 25%). The pod template gets annotation <span class="vchip">kubectl.kubernetes.io/restartedAt</span>.</div>
+        <div class="banner warn">${ico("warn")}<div>Restarting re-creates pods of the current revision. It will not fix a missing env var.</div></div>`
+      : `<div>Server dry-run passed.</div><div class="diff"><div>spec.template.metadata.annotations:</div><div class="p">+  kubectl.kubernetes.io/restartedAt: "2026-11-26T09:58:00+07:00"</div></div>`}</div>
+      <footer><button data-close>Cancel</button>${S.step === 1 ? `<button class="pri" data-next>Review</button>` : `<button data-back>Back</button><button class="pri" data-close>Restart</button>`}</footer>`;
+  } else if (S.dialog === "delete") {
+    h = `<header><h2>Delete namespace <span class="mono">payments</span></h2>${close}</header>
+      <div class="db"><div class="banner err">${ico("err")}<div><b>This deletes every resource inside the namespace.</b>11 resources: 6 Pods, 2 Deployments, 2 Services, 1 Certificate. This cannot be undone.</div></div>
+        <label class="field">Type <b class="mono" style="color:var(--fg)">payments</b> to confirm<input id="del-q" autocomplete="off" spellcheck="false"></label></div>
+      <footer><button data-close>Cancel</button><button class="danger" id="del-go" disabled>Delete namespace</button></footer>`;
+  } else if (S.dialog === "error") {
+    h = `<header><h2>Restart Deployment <span class="mono">payments-gateway</span></h2>${close}</header>
+      <div class="db"><div class="banner err">${ico("err")}<div><b>Needs the k8x desktop app</b>The browser demo cannot change a cluster. Open this workspace in the desktop app to restart workloads.</div></div>
+        <div class="muted" style="font-size:var(--tx)">Not retryable, so there is no Retry button. A retryable error (timeout, conflict) shows <b>Retry</b> as the primary action instead.</div></div>
+      <footer><button class="pri" data-close>Close</button></footer>`;
+  }
+  sc.innerHTML = `<div class="dlg" role="dialog" aria-modal="true">${h}</div>`;
+  const q = $("#del-q");
+  if (q) q.addEventListener("input", () => { $("#del-go").disabled = q.value !== "payments"; });
+}
+
+/* ---------- settings (CS-52) ---------- */
+const SETTINGS = {
+  General: [["Restore tabs on start", "Reopen the tabs of the last session", "sw", true], ["Confirm before closing a window with running port-forwards", "", "sw", true]],
+  Appearance: [["Theme", "Follow the OS or force a theme", "sel", "System"], ["Row density", "Compact rows are 28 px; comfortable rows are 34 px", "sel", "Compact"], ["Kind colours in tabs", "Colour square from the sidebar group", "sw", true], ["UI font size", "Applies to tables and inspector", "num", 13]],
+  Kubernetes: [["Default namespace scope", "Used when a window opens", "sel", "All namespaces"], ["Watch resync interval (s)", "", "num", 300]],
+  Logs: [["Default tail lines", "", "num", 500], ["Show timestamps", "", "sw", true], ["Wrap long lines", "", "sw", false]],
+  Terminal: [["Shell", "Command used for Shell into a container", "sel", "/bin/sh"], ["Font size", "", "num", 13]],
+  "Port-forward": [["Local address", "", "sel", "127.0.0.1"], ["Open browser after forwarding HTTP ports", "", "sw", false]],
+  Keyboard: [["Command palette", "Ctrl K", "kbd", ""], ["Filter list", "/", "kbd", ""], ["Settings", "Ctrl ,", "kbd", ""]],
+};
+function settingsHtml() {
+  const q = S.setq.trim().toLowerCase();
+  const hl = t => q ? t.replace(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "ig"), "<mark>$1</mark>") : t;
+  const sections = q ? Object.keys(SETTINGS) : [S.setnav];
+  const ctrl = ([, , t, v]) => t === "sw" ? `<button class="sw" role="switch" aria-checked="${v}" aria-label="toggle"></button>` : t === "sel" ? `<select aria-label="value"><option>${v}</option></select>` : t === "num" ? `<input type="number" value="${v}" aria-label="value">` : "";
+  const content = sections.map(s => {
+    const rows = SETTINGS[s].filter(r => !q || (r[0] + " " + r[1]).toLowerCase().includes(q));
+    if (!rows.length) return "";
+    return `<h4>${s}</h4>${rows.map(r => `<div class="srow"><div><div class="lab">${hl(r[0])}</div>${r[1] ? `<div class="hint">${r[2] === "kbd" ? `<kbd>${r[1]}</kbd>` : hl(r[1])}</div>` : ""}</div>${ctrl(r)}</div>`).join("")}`;
+  }).join("") || `<div class="empty">No settings match “${S.setq}”.</div>`;
+  return `<div class="dlg set" role="dialog" aria-modal="true" aria-label="Settings">
+    <header><h2>Settings</h2><label class="filter" style="width:260px">${ico("search")}<input id="set-q" placeholder="Search settings" value="${S.setq}" aria-label="Search settings"></label><button class="ib" data-close aria-label="Close settings">${ico("x")}</button></header>
+    <div class="sb"><nav aria-label="Settings sections">${Object.keys(SETTINGS).map(s => `<button class="ki" data-setnav="${s}" ${!q && s === S.setnav ? 'aria-current="page"' : ""}>${s}<span class="n">${SETTINGS[s].length}</span></button>`).join("")}</nav>
+    <div class="sc">${content}</div></div></div>`;
+}
+function bindSettings() {
+  const i = $("#set-q");
+  i.addEventListener("input", () => { S.setq = i.value; const pos = i.selectionStart; renderDialog(); const n = $("#set-q"); n.focus(); n.setSelectionRange(pos, pos); });
+}
+
+/* ---------- popover / menus ---------- */
+let popOwner = null;
+function showPop(x, y, html, owner) {
+  const p = $("#pop");
+  p.innerHTML = html; p.hidden = false;
+  const w = p.offsetWidth, hgt = p.offsetHeight;
+  p.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + "px";
+  p.style.top = Math.max(8, Math.min(y, innerHeight - hgt - 8)) + "px";
+  popOwner = owner || null;
+  if (owner) owner.setAttribute("aria-expanded", "true");
+}
+function hidePop() { $("#pop").hidden = true; if (popOwner) popOwner.setAttribute("aria-expanded", "false"); popOwner = null; }
+function rowMenu(btn) {
+  const r = btn.getBoundingClientRect(), wl = S.kind === "deployments";
+  const items = wl ? [
+    `<button class="mi" role="menuitem">${ico("logs")}Logs<span class="r">L</span></button>`,
+    `<button class="mi tall" role="menuitem" disabled>${ico("shell")}<span>Shell<span class="why">No running container in this pod set</span></span></button>`,
+    `<button class="mi" role="menuitem">${ico("fwd")}Port-forward…</button>`,
+    `<button class="mi" role="menuitem" data-dlg="scale">${ico("scale")}Scale…</button>`,
+    `<button class="mi" role="menuitem" data-dlg="restart">${ico("restart")}Restart…</button>`,
+  ] : [];
+  showPop(r.right - 230, r.bottom + 2, `<div role="menu">${items.join("")}
+    <button class="mi" role="menuitem">${ico("yaml")}Edit YAML<span class="r">E</span></button>
+    <button class="mi" role="menuitem">${ico("copy")}Copy name</button>
+    <button class="mi" role="menuitem">${ico("copy")}Copy kubectl command</button>
+    <div class="msep"></div>
+    <button class="mi dz" role="menuitem">${ico("trash")}Delete…<span class="r">Del</span></button></div>`, btn);
+}
+function moreMenu(btn) {
+  const r = btn.getBoundingClientRect(), more = JSON.parse($("#insp").dataset.more || "[]");
+  showPop(r.left, r.bottom + 2, `<div role="menu">${more.map(([t, cls, attrs]) => t === "-" ? '<div class="msep"></div>' : `<button class="mi ${cls || ""}" role="menuitem" ${attrs || ""}>${cls === "dz" ? ico("trash") : ""}${t}</button>`).join("")}</div>`, btn);
+}
+
+/* ---------- render all + events ---------- */
+function renderKindSeg() {
+  $("#c-kind").innerHTML = Object.keys(KINDS).map(k => `<button aria-pressed="${k === S.kind}" data-v="${k}">${KINDS[k].kind}</button>`).join("");
+}
+function render() {
+  renderKindSeg(); renderScope(); renderSide(); renderTabs(); renderList(); renderInsp(); renderDock(); renderDialog();
+  $("#body").classList.toggle("noinsp", !S.sel);
+  $("#c-logs").setAttribute("aria-pressed", S.logs);
+  $("#c-set").setAttribute("aria-pressed", S.settings);
+  document.querySelectorAll("#c-dlg button").forEach(b => b.setAttribute("aria-pressed", b.dataset.v === S.dialog));
+}
+function goKind(k, name) { S.kind = k; S.sel = name || FEATURED[k]; S.itab = "overview"; S.checked.clear(); render(); }
+function openDialog(d) { S.dialog = d; S.step = 1; S.settings = false; hidePop(); render(); }
+
+document.addEventListener("click", e => {
+  const t = e.target.closest("button,[data-goto],a,input,[role=button]");
+  if (!t) { if (!e.target.closest(".pop")) hidePop(); return; }
+  if (t.closest("#c-theme")) { document.documentElement.dataset.theme = t.dataset.v; document.querySelectorAll("#c-theme button").forEach(b => b.setAttribute("aria-pressed", b === t)); return; }
+  if (t.closest("#c-kind")) return goKind(t.dataset.v);
+  if (t.closest("#c-dlg")) return openDialog(t.dataset.v);
+  if (t.id === "c-logs") { S.logs = !S.logs; return render(); }
+  if (t.id === "c-set" || t.id === "gear") { S.settings = !S.settings; S.dialog = ""; return render(); }
+  if (t.id === "c-notes") { const n = $("#notes"); n.hidden = !n.hidden; t.setAttribute("aria-pressed", !n.hidden); return; }
+  if (t.id === "notes-x") { $("#notes").hidden = true; $("#c-notes").setAttribute("aria-pressed", "false"); return; }
+  if (t.id === "scope-btn") { e.stopPropagation(); return $("#pop").hidden ? openScope() : hidePop(); }
+  if (t.dataset.scope !== undefined) { S.scope = t.dataset.scope; S.checked.clear(); hidePop(); return render(); }
+  if (t.hasAttribute("data-scope-all")) { S.scope = "*"; return render(); }
+  if (t.dataset.useNs) { S.scope = t.dataset.useNs; return render(); }
+  if (t.closest(".side") && t.dataset.k) return goKind(t.dataset.k);
+  if (t.dataset.rowMore) { e.stopPropagation(); return rowMenu(t); }
+  if (t.dataset.rowLogs) { S.sel = t.dataset.rowLogs; S.logs = true; return render(); }
+  if (t.dataset.cb) { S.checked[t.checked ? "add" : "delete"](t.dataset.cb); return renderList(); }
+  if (t.id === "cb-all") { visibleRows(S.kind).forEach(r => S.checked[t.checked ? "add" : "delete"](r.name)); return renderList(); }
+  if (t.id === "bulk-clear") { S.checked.clear(); return renderList(); }
+  if (t.closest(".cbx")) return;
+  if (t.id === "insp-x") { S.sel = null; $("#insp").innerHTML = ""; return $("#body").classList.add("noinsp"); }
+  if (t.id === "insp-more") { e.stopPropagation(); return moreMenu(t); }
+  if (t.dataset.itab) { S.itab = t.dataset.itab; return renderInsp(); }
+  if (t.dataset.goto) { const [k, n] = t.dataset.goto.split(":"); return goKind(k, n); }
+  if (t.dataset.dlg) return openDialog(t.dataset.dlg);
+  if (t.dataset.logs !== undefined || t.getAttribute("aria-label") === "Logs") { S.logs = true; return render(); }
+  if (t.id === "lg-x") { S.logs = false; return render(); }
+  if (t.id === "lg-prev") { S.prev = !S.prev; return renderDock(); }
+  if (t.id === "lg-follow") { S.follow = !S.follow; return renderDock(); }
+  if (t.dataset.lv) { S.lv.has(t.dataset.lv) ? S.lv.delete(t.dataset.lv) : S.lv.add(t.dataset.lv); return renderDock(); }
+  if (t.dataset.setnav) { S.setnav = t.dataset.setnav; S.setq = ""; return renderDialog(); }
+  if (t.getAttribute("role") === "switch") { t.setAttribute("aria-checked", t.getAttribute("aria-checked") !== "true"); return; }
+  if (t.dataset.rep) { const i = $("#rep"); S.replicas = Math.max(0, Math.min(50, (+i.value || 0) + +t.dataset.rep)); i.value = S.replicas; return; }
+  if (t.hasAttribute("data-next")) { const i = $("#rep"); if (i) S.replicas = Math.max(0, +i.value || 0); S.step = 2; return renderDialog(); }
+  if (t.hasAttribute("data-back")) { S.step = 1; return renderDialog(); }
+  if (t.hasAttribute("data-close")) { S.dialog = ""; S.settings = false; return render(); }
+  if (!t.closest(".pop")) hidePop();
+});
+document.addEventListener("click", e => {
+  const tr = e.target.closest("tbody tr[data-name]");
+  if (tr && !e.target.closest("button,input,label")) { S.sel = tr.dataset.name; S.itab = "overview"; renderList(); renderInsp(); $("#body").classList.remove("noinsp"); }
+});
+$("#scrim").addEventListener("click", e => { if (e.target.id === "scrim") { S.dialog = ""; S.settings = false; render(); } });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { if (!$("#pop").hidden) return hidePop(); if (S.dialog || S.settings) { S.dialog = ""; S.settings = false; return render(); } }
+  if (e.key === "," && e.ctrlKey) { e.preventDefault(); S.settings = true; render(); }
+});
+render();
+</script>
+</body>
+</html>

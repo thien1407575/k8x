@@ -206,3 +206,4 @@ Xem các dòng CS-42..CS-54 trong `docs/vi/TASKS.md`.
 - Mọi dòng có trạng thái **⏸ chờ maintainer duyệt Phase 4**, nên chưa được lên change và headless tick không được tự lấy.
 - Phần UI là Zone C, qua design gate (#28).
 - CS-35c được gộp vào CS-44.
+- Mockup giao diện mới (HTML tĩnh, mở trực tiếp bằng trình duyệt): `docs/vi/design/mockups/phase4-v1.html`. Có panel "Notes" ánh xạ từng thay đổi sang CS-43..CS-52. Terminal (CS-51) và Helm (CS-53) để v2.
