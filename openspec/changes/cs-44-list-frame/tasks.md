@@ -85,9 +85,9 @@ Allowed files:
 - `ui/src/components/shell/TabStrip.tsx` (line ~386 only: render `tabKindLabel(activity)`; keep CS-46 `frameOwnsClose` as is)
 
 Tasks:
-- [ ] 3.1 `tabKindLabel` per design §10 (reuse `kindTitle`, `kindMetaOfGvr` for gvr parsing, `toolKindMeta` for tools).
-- [ ] 3.2 `TabStrip` renders it in `tab-kind`; keep `truncate`; `title` and sr-only text unchanged.
-- [ ] 3.3 Report the `TabStrip.kind.test.tsx:113` Integrity-ack.
+- [x] 3.1 `tabKindLabel` per design §10 (reuse `kindTitle`, `kindMetaOfGvr` for gvr parsing, `toolKindMeta` for tools).
+- [x] 3.2 `TabStrip` renders it in `tab-kind`; keep `truncate`; `title` and sr-only text unchanged.
+- [x] 3.3 Report the `TabStrip.kind.test.tsx:113` Integrity-ack.
 
 Checks: `just ui-check` (`tabKindLabel.test.ts` red → green), `just guard`.
 

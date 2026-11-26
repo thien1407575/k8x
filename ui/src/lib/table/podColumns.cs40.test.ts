@@ -28,6 +28,7 @@ describe("podColumns — CS-40 ids and labels", () => {
       "namespace",
       "ready",
       "restarts",
+      "warning",
       "cpu",
       "mem",
       "ports",

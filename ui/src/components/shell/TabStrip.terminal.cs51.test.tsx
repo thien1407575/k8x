@@ -56,7 +56,7 @@ beforeEach(() => {
 describe("terminal tab label", () => {
   it("shows `term` over the namespace, `<namespace> (2)` for a duplicate, never the bare `Terminal`/`2`", () => {
     const tabs = mount([term("t-1"), term("t-2", { target: "2" })]);
-    expect(within(tabs[0]).getByTestId("tab-kind").textContent).toBe("term");
+    expect(within(tabs[0]).getByTestId("tab-kind").textContent).toBe("Terminal"); // CS-44 integrity-ack: full tab kind name
     expect(within(tabs[0]).getByTestId("tab-name").textContent).toBe("checkout");
     expect(within(tabs[1]).getByTestId("tab-name").textContent).toBe("checkout (2)");
   });

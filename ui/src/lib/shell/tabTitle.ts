@@ -11,6 +11,7 @@
 import { ALL_NAMESPACES, type Activity } from "./activity";
 import { kindMetaOfGvr, toolKindMeta } from "../nav/kindMeta";
 import { parseExecTarget } from "../terminal/podExec";
+import { kindTitle } from "../nav/kindTitle";
 
 export type TabTitleParts = {
   /** Small upper line: short kind (`deploy`, `svc`, `logs`, `term`, `app`). */
@@ -101,5 +102,42 @@ export function tabTitleParts(activity: Activity, opts?: { namespaced: boolean }
       const meta = toolKindMeta(activity.kind);
       return { kindShort: meta.short, name: activity.target === "" ? meta.label : activity.target, colorVar: meta.colorVar };
     }
+  }
+}
+
+/** Resource segment of a `group/version/resource` or `version/resource` gvr; null when unparseable. */
+function resourceOfGvr(gvr: string): string | null {
+  const parts = gvr.split("/");
+  if (parts.length !== 2 && parts.length !== 3) return null;
+  const resource = parts[parts.length - 1];
+  return resource === "" ? null : resource;
+}
+
+function gvrKindLabel(gvr: string): string {
+  const resource = resourceOfGvr(gvr);
+  return resource === null ? "Resources" : kindTitle(null, resource);
+}
+
+/**
+ * CS-44 (design section 10): full kind name for the tab's small line
+ * (`Deployments`, `ConfigMaps`, `Pods`); tool tabs keep their label. Never
+ * abbreviated. `tabTitleParts` is unchanged.
+ */
+export function tabKindLabel(activity: Activity): string {
+  switch (activity.kind) {
+    case "workloads":
+      return kindTitle(null, "pods");
+    case "resources":
+      return gvrKindLabel(activity.target);
+    case "inspector": {
+      if (activity.target.startsWith(POD_PREFIX)) return kindTitle(null, "pods");
+      if (activity.target.startsWith(OBJ_PREFIX)) {
+        const at = activity.target.indexOf("@");
+        if (at > OBJ_PREFIX.length) return gvrKindLabel(activity.target.slice(OBJ_PREFIX.length, at));
+      }
+      return toolKindMeta(activity.kind).label;
+    }
+    default:
+      return toolKindMeta(activity.kind).label;
   }
 }
