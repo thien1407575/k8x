@@ -222,7 +222,7 @@ export default function RollbackDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-bg/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50">
       <div
         ref={containerRef}
         data-testid="helm-dialog"

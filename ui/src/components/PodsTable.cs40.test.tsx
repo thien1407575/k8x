@@ -180,7 +180,7 @@ describe("PodsTable — pod row menu wiring (40-3)", () => {
     return { onPodAction };
   }
 
-  it("the row menu is the pod menu: Logs, Shell, Port forward, Open, Copy name, Delete", () => {
+  it("the row menu is the pod menu: Logs, Shell, Port forward, Open, Describe, Edit YAML, Copy name, Delete", () => {
     mount();
     const ids = screen.getAllByRole("menuitem").map((el) => el.getAttribute("data-testid"));
     expect(ids).toEqual([
@@ -188,18 +188,20 @@ describe("PodsTable — pod row menu wiring (40-3)", () => {
       "row-menu-shell",
       "row-menu-portforward",
       "row-menu-open",
+      "row-menu-describe",
+      "row-menu-editYaml",
       "row-menu-copyName",
       "row-menu-delete",
     ]);
   });
 
-  it("a declared TCP port quick-forwards with the pod's coordinates", () => {
+  it("CS-49: Port-forward opens the dialog with the pod's coordinates (no quick-forward submenu)", () => {
     const { onPodAction } = mount();
     fireEvent.click(screen.getByTestId("row-menu-portforward"));
-    fireEvent.click(screen.getByTestId("row-menu-portforward-8080-TCP"));
+    expect(screen.queryByTestId("row-menu-portforward-8080-TCP")).toBeNull();
     expect(onPodAction).toHaveBeenCalledTimes(1);
     expect(onPodAction).toHaveBeenCalledWith(
-      { kind: "portQuick", container: "app", port: 8080 },
+      { kind: "portDialog" },
       { namespace: WEB.namespace, name: WEB.name },
     );
   });
