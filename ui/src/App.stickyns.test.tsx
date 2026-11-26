@@ -177,9 +177,9 @@ describe("App — sticky namespace across resource types (CS-27, BUG-1)", () => 
     await waitFor(() => expect(nsCrumb()).toBe("kube-system"));
     expect(kindCrumb()).toBe("deployments");
     // CS-43: the retargeted Deployments tab is pinned by deploymentsIn(); a sidebar click opens
-    // ONE preview tab beside a pinned tab (CS-26-4), so at most one tab is added — never more.
-    expect(deploymentTabs()).toBeLessThanOrEqual(deploymentTabsBeforeReturn + 1);
-    expect(deploymentTabs()).toBeLessThanOrEqual(deploymentTabsBefore + 1);
+    // ONE preview tab beside a pinned tab (CS-26-4): exactly one tab is added (measured 1 -> 1 -> 2), never more.
+    expect(deploymentTabs()).toBe(deploymentTabsBeforeReturn + 1);
+    expect(deploymentTabs()).toBe(deploymentTabsBefore + 1);
   });
 
   it("all namespaces is preserved too", async () => {
