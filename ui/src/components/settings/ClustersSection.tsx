@@ -17,7 +17,7 @@ export const CLUSTERS_INTRO =
   "Safe cluster blocks every action except read in k8x. It guards against mistakes and is not a security boundary: your credentials and kubectl outside k8x are unchanged.";
 export const AUTO_DETECT_LABEL = "Auto-flag clusters named prod/prd";
 export const AUTO_DETECT_HINT = "Applies to clusters you have not set by hand.";
-export const CLUSTERS_EMPTY = "No clusters found. Add a kubeconfig in Settings › Kubeconfig.";
+export const CLUSTERS_EMPTY = "No clusters found. Add a kubeconfig file, then reload contexts.";
 
 export type ClustersSectionProps = {
   /** `null` until the first `safe_cluster_list` read lands. */

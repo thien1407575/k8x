@@ -118,7 +118,14 @@ const INSPECTOR_FLAG_ROWS = [
 
 /** Shared control look (ui-ux §5): tokens only, focus ring via accent. */
 const CONTROL_CLASS =
-  "rounded border border-border bg-bg2 px-2 py-1 text-sm text-fg outline-none hover:border-border2 focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
+  "h-7 rounded border border-border bg-bg2 px-2 py-1 text-sm text-fg outline-none hover:border-border2 focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
+
+/**
+ * CS-52 D5: a native checkbox restyled as a 38×20 switch (same tokens as the
+ * Clusters button switch). Native role/`checked`/change events stay.
+ */
+const SWITCH_CLASS =
+  "relative h-5 w-[2.375rem] shrink-0 cursor-pointer appearance-none rounded-full border border-border2 bg-bg2 outline-none transition-colors before:absolute before:left-0.5 before:top-0.5 before:h-3.5 before:w-3.5 before:rounded-full before:bg-muted before:transition-transform checked:border-accent checked:bg-accent/30 checked:before:translate-x-[1.125rem] checked:before:bg-accent focus-visible:ring-1 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50";
 
 /** Reset-button look shared with `SettingRow` (tokens only). */
 const RESET_CLASS =
@@ -220,12 +227,6 @@ function GroupColorRow({ id, colors, writable, describedBy, onChange, onReset }:
   return (
     <div data-testid={`group-color-row-${id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <span className="w-44 shrink-0 text-sm text-fg">{label}</span>
-      <span
-        data-testid={`group-color-swatch-${id}`}
-        aria-hidden="true"
-        className="h-4 w-4 shrink-0 rounded-full border border-border2"
-        style={{ backgroundColor: `var(--color-group-${id})` }}
-      />
       <input
         ref={inputRef}
         type="color"
@@ -750,16 +751,14 @@ export default function SettingsPanel({
                   disabled={!writable}
                   aria-describedby={writable ? hintId : `${hintId} ${readonlyId}`}
                   onChange={(event) => onTypedDeleteToggle(event.target.checked)}
-                  className="h-4 w-4 shrink-0"
+                  data-switch="true"
+                  className={SWITCH_CLASS}
                 />
               }
+              hint={FORCE_DELETE_HINT}
+              hintId={hintId}
               extra={weakenPending ? <WeakenConfirm onKeep={keepTypedDelete} onTurnOff={turnOffTypedDelete} /> : undefined}
             />
-            {/* The hint lives OUTSIDE the checkbox label (accessible name
-                stays exact) and is linked via aria-describedby (ui-ux §6). */}
-            <p id={hintId} hidden={!matched.has("confirm.typedDelete")} className="text-xs text-faint">
-              {FORCE_DELETE_HINT}
-            </p>
             </SettingsGroup>
             {/* CS-34-3 (ui-ux §8): Inspector group — after Safety, BEFORE
                 "On cluster switch" (that select stays the last control). */}
@@ -809,7 +808,8 @@ export default function SettingsPanel({
                     disabled={!writable}
                     aria-describedby={controlDescribedBy}
                     onChange={(event) => onChange({ inspectorRememberCollapsed: event.target.checked })}
-                    className="h-4 w-4 shrink-0"
+                    data-switch="true"
+                    className={SWITCH_CLASS}
                   />
                 }
                 extra={
@@ -874,7 +874,8 @@ export default function SettingsPanel({
                       disabled={!writable}
                       aria-describedby={controlDescribedBy}
                       onChange={(event) => onChange({ [field]: event.target.checked })}
-                      className="h-4 w-4 shrink-0"
+                      data-switch="true"
+                      className={SWITCH_CLASS}
                     />
                   }
                 />
@@ -999,11 +1000,8 @@ export default function SettingsPanel({
                     ))}
                   </select>
                 }
-                extra={
-                  <p id={windowsShellHintId} className="text-xs text-faint">
-                    {WINDOWS_SHELL_HINT}
-                  </p>
-                }
+                hint={WINDOWS_SHELL_HINT}
+                hintId={windowsShellHintId}
               />
               </SettingsGroup>
             )}
