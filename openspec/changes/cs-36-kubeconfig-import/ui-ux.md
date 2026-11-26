@@ -150,7 +150,7 @@ Shown in the content area when `isFirstRun` (no context, no extra source, no bas
 | program env refused | This file changes how its program starts, so k8x will not run it. |
 | program line | `programLine` in `sources.ts` (format in §2.4) |
 | interpreter warning | `<name> is a shell or script interpreter. Its arguments can run anything; only trust this file if you wrote it.` |
-| nothing to revoke | Nothing to revoke for <label>. Reload to see the current state. |
+| nothing to revoke | Nothing to revoke for <label>. Reload to see the current state. (`revokeAnnouncement(label, false)`; `true` gives "Revoked trust for <label>.") |
 | file reference refused | This file points to a file outside its folder, so k8x will not read it. |
 | cross-file refused | This context uses a cluster or user from another file, so k8x will not connect it. |
 | not in terminal | A terminal opens only trusted files without cross-file names. |
