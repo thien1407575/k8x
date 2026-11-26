@@ -61,6 +61,7 @@ import {
 } from "../../lib/shell/activity";
 import { isPreviewActivity } from "../../lib/shell/shellStore";
 import { tabTitleParts } from "../../lib/shell/tabTitle";
+import { isMockMode } from "../../lib/api";
 import Icon from "../icons/Icon";
 import { LockIcon } from "../statusbar/SafeClusterItem";
 
@@ -129,6 +130,9 @@ function TabName({ name, preview }: { name: string; preview: boolean }): ReactNo
     </span>
   );
 }
+
+/** CS-51 (51-3): shown on terminal tabs in the browser demo (design §5). */
+const NEEDS_DESKTOP_REASON = "Needs the k8x desktop app";
 
 const TAB_BUTTON_BASE =
   "relative flex min-w-0 items-center gap-1.5 border-l border-r px-2.5 py-1 text-xs outline-none " +
@@ -388,6 +392,12 @@ export default function TabStrip({
                 <TabName name={parts.name} preview={preview} />
               </span>
               <span className="sr-only">{title}</span>
+              {activity.kind === "terminal" && isMockMode() && (
+                <span data-testid="tab-nodesk" title={NEEDS_DESKTOP_REASON} className="shrink-0 text-faint">
+                  <Icon name="no-desktop" />
+                  <span className="sr-only">{NEEDS_DESKTOP_REASON}</span>
+                </span>
+              )}
               {safeCluster && (
                 <>
                   <span data-testid="tab-safe-lock" className="shrink-0 text-info">
