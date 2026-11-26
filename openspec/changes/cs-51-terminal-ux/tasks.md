@@ -35,11 +35,11 @@ Allowed files:
 - `ui/src/components/terminal/TerminalView.unavailable.test.tsx` (NEW, implementer-owned, see below)
 
 Tasks:
-- [ ] 2.1 `unavailableCopy.ts`: constants + `unavailableCopy(reason)` (copy frozen in design §3).
-- [ ] 2.2 Derive `Unavailable` (browser | safe); skip the open IPC for a safe window; keep the host mounted with `hidden`.
-- [ ] 2.3 Card markup + CSS; no banner/exit/header/chip while unavailable.
-- [ ] 2.4 `terminal-header` + pin chip (applied/lost) + popover (Escape, outside click, focus return); remove `terminal-about`.
-- [ ] 2.5 Implementer-owned test: (a) light + dark theme attribute does not change the card structure; (b) reopening after a generic failure still works; (c) a window that turns safe while a shell runs still shows `terminal-safe-notice` (no regression); (d) outside click closes the popover.
+- [x] 2.1 `unavailableCopy.ts`: constants + `unavailableCopy(reason)` (copy frozen in design §3).
+- [x] 2.2 Derive `Unavailable` (browser | safe); skip the open IPC for a safe window; keep the host mounted with `hidden`.
+- [x] 2.3 Card markup + CSS; no banner/exit/header/chip while unavailable.
+- [x] 2.4 `terminal-header` + pin chip (applied/lost) + popover (Escape, outside click, focus return); remove `terminal-about`.
+- [x] 2.5 Implementer-owned test: (a) light + dark theme attribute does not change the card structure; (b) reopening after a generic failure still works; (c) a window that turns safe while a shell runs still shows `terminal-safe-notice` (no regression); (d) outside click closes the popover.
 
 Checks: `just ui-check` (`TerminalView.cs51` red → green; every other `TerminalView.*.test.tsx` green except the reported acks I-1, I-2), `just guard`.
 
