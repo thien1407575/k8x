@@ -77,6 +77,7 @@ import {
 } from "../../lib/terminal/detect";
 import { findLinks, LINKIFY_MAX_ROWS } from "../../lib/terminal/linkify";
 import { refusalText, terminalClosedNotice, type SafeRefusalReason } from "../../lib/safeCluster/refusalCopy";
+import { cleanContextName, unavailableCopy } from "../../lib/terminal/unavailableCopy";
 import Icon from "../icons/Icon";
 
 export type TerminalViewProps = {
@@ -204,6 +205,13 @@ function safeRefusalMessage(err: unknown): string | null {
   return refusalText(e.contextName, reason);
 }
 
+/** CS-51: the context named by a typed `safeCluster` refusal (data); else null. */
+function safeRefusalContext(err: unknown): string | null {
+  if (typeof err !== "object" || err === null || err instanceof Error) return null;
+  const e = err as { kind?: unknown; contextName?: unknown };
+  return e.kind === "safeCluster" && typeof e.contextName === "string" ? e.contextName : null;
+}
+
 /** Error text of a failed open: IpcError message / Error message, as text. */
 function openErrorMessage(err: unknown): string {
   if (err instanceof Error && err.message !== "") return err.message;
@@ -259,6 +267,18 @@ export function TerminalView({
     execTarget === null ? DEFAULT_EXEC_SHELL : (execShellChoice ?? execTarget.shell);
   /** How the exec session ended (exit-banner text); `null` for local shells. */
   const [execExit, setExecExit] = useState<{ exit: PodExecExit; shell: ExecShell } | null>(null);
+  // CS-51: the unavailable card. `gated` = the effect skipped the open IPC for a
+  // safe window (#55); `refusedContext` = the backend refused with a typed
+  // `safeCluster` error (it stays authoritative).
+  const [gated, setGated] = useState(false);
+  const [refusedContext, setRefusedContext] = useState<string | null>(null);
+  const safeBlocked = safeCluster && safeContext !== null;
+  const safeBlockedRef = useRef(safeBlocked);
+  safeBlockedRef.current = safeBlocked;
+  const [pinOpen, setPinOpen] = useState(false);
+  const chipRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const popoverCloseRef = useRef<HTMLButtonElement | null>(null);
 
   // Session lifecycle — one shell per mount (Reopen = a fresh mount cycle).
   useEffect(() => {
@@ -291,6 +311,11 @@ export function TerminalView({
     stateRef.current = INITIAL_TERMINAL_STATE;
     setState(INITIAL_TERMINAL_STATE);
     setExecExit(null);
+    // CS-51 #55: a safe window never calls the open IPC (the session is not open
+    // yet here — a window that turns safe later keeps its running shell).
+    const skipOpen = safeBlockedRef.current;
+    setGated(skipOpen);
+    setRefusedContext(null);
     pendingAckRef.current = 0;
     setTip(null);
 
@@ -530,8 +555,9 @@ export function TerminalView({
 
     // CS-10b: an exec target opens a pod shell (same reducer contract via
     // `toTerminalEvent`); otherwise the CS-10a local shell.
-    const opening: Promise<TerminalSession | PodExecSession> =
-      execTarget !== null
+    const opening: Promise<TerminalSession | PodExecSession> | null = skipOpen
+      ? null
+      : execTarget !== null
         ? openPodExec(
             {
               clusterId: activity.clusterId,
@@ -559,7 +585,7 @@ export function TerminalView({
           );
 
     void opening
-      .then((session) => {
+      ?.then((session) => {
         if (disposed) {
           // Unmounted while the open was in flight — release the shell.
           void session.close().catch(() => undefined);
@@ -580,6 +606,8 @@ export function TerminalView({
       })
       .catch((err: unknown) => {
         if (disposed) return;
+        const refused = safeRefusalContext(err);
+        if (refused !== null) setRefusedContext(refused);
         const message =
           safeRefusalMessage(err) ?? (execTarget !== null ? execOpenErrorText(err) : openErrorMessage(err));
         stateRef.current = { ...stateRef.current, phase: "failed", error: message };
@@ -670,14 +698,50 @@ export function TerminalView({
     return () => observer.disconnect();
   }, []);
 
+  // CS-51: the window stopped being safe while the open was skipped ⇒ open now.
+  useEffect(() => {
+    if (!safeBlocked && gated) setReopenToken((t) => t + 1);
+  }, [safeBlocked, gated]);
+
+  // CS-51: pin popover — outside mousedown closes it; focus moves in on open.
+  useEffect(() => {
+    if (!pinOpen) return;
+    popoverCloseRef.current?.focus();
+    const onDown = (e: MouseEvent): void => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      if (popoverRef.current?.contains(target) === true || chipRef.current?.contains(target) === true) return;
+      setPinOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [pinOpen]);
+
+  const closePopover = (): void => {
+    setPinOpen(false);
+    chipRef.current?.focus();
+  };
+
   const banner = pinBanner(state.pin);
+  const unavailable: { reason: "browser" } | { reason: "safe"; context: string } | null =
+    refusedContext !== null
+      ? { reason: "safe", context: refusedContext }
+      : gated && safeContext !== null
+        ? { reason: "safe", context: safeContext }
+        : state.phase === "failed" &&
+            (state.error === TERMINAL_NEEDS_DESKTOP || state.error === POD_EXEC_NEEDS_DESKTOP)
+          ? { reason: "browser" }
+          : null;
+  const copy = unavailable !== null ? unavailableCopy(unavailable.reason) : null;
+  const pinLost = state.pin !== null && state.pin.state !== "applied";
+  const nsLabel = activity.namespace === ALL_NAMESPACES ? "all namespaces" : cleanContextName(activity.namespace);
   // CS-10b: how a pod shell ended (null for local shells / a plain exit).
   const execExitText = execExit !== null ? execExitMessage(execExit.exit, execExit.shell) : null;
   const execOfferSh =
     execExit !== null && execExit.exit.kind === "shellNotFound" && execExit.shell === "bash";
   return (
     <section className="terminal-view" data-testid="terminal-view">
-      {banner !== null && (
+      {unavailable === null && banner !== null && (
         <div
           role="status"
           data-testid="terminal-pin-banner"
@@ -697,7 +761,7 @@ export function TerminalView({
           </div>
         </div>
       )}
-      {state.error !== null && (
+      {unavailable === null && state.error !== null && (
         <div
           role="alert"
           data-testid="terminal-error"
@@ -774,26 +838,132 @@ export function TerminalView({
           </div>
         </div>
       )}
-      {execTarget === null && (
-        <details data-testid="terminal-about" className="border-b border-border bg-panel px-3 py-1 text-xs">
-          <summary className="cursor-pointer text-muted hover:text-fg">About terminal pinning</summary>
-          <div className="flex flex-col gap-2 py-2 text-fg">
-            <p>{PIN_BEST_EFFORT_NOTE}</p>
-            <div>
-              <p className="text-muted">kubectl config commands that still edit your kubeconfig file:</p>
-              <ul className="mt-1 list-disc pl-5">
-                {PIN_USER_FILE_COMMANDS.map((command) => (
-                  <li key={command} className="mono break-words">
-                    {command}
-                  </li>
-                ))}
-              </ul>
+      {unavailable === null && (
+        <div
+          data-testid="terminal-header"
+          className="relative flex items-center gap-2 border-b border-border bg-panel px-3 py-1 text-xs"
+        >
+          <p className="min-w-0 truncate text-fg">
+            {execTarget === null
+              ? `Local shell · namespace ${nsLabel}`
+              : `exec · ${cleanContextName(execTarget.pod)}/${cleanContextName(execTarget.container)}`}
+          </p>
+          <span className="flex-1" />
+          {execTarget === null && (
+            <button
+              ref={chipRef}
+              type="button"
+              data-testid="terminal-pin-chip"
+              data-state={pinLost ? "lost" : "applied"}
+              aria-label={pinLost ? "Pin lost — details" : `Pinned to namespace ${nsLabel} — details`}
+              aria-haspopup="dialog"
+              aria-expanded={pinOpen}
+              onClick={() => setPinOpen((open) => !open)}
+              className={`inline-flex min-h-6 items-center gap-1 rounded border px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                pinLost ? "border-warn/40 bg-warn/10 text-warn" : "border-border bg-bg text-muted hover:text-fg"
+              }`}
+            >
+              <Icon name="pin" />
+              <span>{pinLost ? "Pin lost" : `Pinned: ${nsLabel}`}</span>
+            </button>
+          )}
+          {execTarget === null && pinOpen && (
+            <div
+              ref={popoverRef}
+              role="dialog"
+              aria-label="About the context pin"
+              data-testid="terminal-pin-popover"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  closePopover();
+                }
+              }}
+              className="absolute right-3 top-full z-40 mt-1 flex w-96 max-w-[90vw] flex-col gap-2 rounded border border-border bg-panel p-3 text-xs text-fg shadow"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <dl className="min-w-0 break-words">
+                  <div>
+                    <dt className="inline text-muted">Context: </dt>
+                    <dd className="inline">{cleanContextName(activity.clusterId)}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline text-muted">Namespace: </dt>
+                    <dd className="inline">{nsLabel}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline text-muted">Status: </dt>
+                    <dd className="inline">{pinLost ? "Lost" : "Applied"}</dd>
+                  </div>
+                </dl>
+                <button
+                  ref={popoverCloseRef}
+                  type="button"
+                  aria-label="Close"
+                  title="Close"
+                  onClick={closePopover}
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+              <p>{PIN_BEST_EFFORT_NOTE}</p>
+              <details>
+                <summary className="cursor-pointer text-muted hover:text-fg">
+                  kubectl config commands that still edit your kubeconfig file
+                </summary>
+                <ul className="mt-1 list-disc pl-5">
+                  {PIN_USER_FILE_COMMANDS.map((command) => (
+                    <li key={command} className="mono break-words">
+                      {command}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+              <p>{PIN_TOOLS_NOTE}</p>
             </div>
-            <p>{PIN_TOOLS_NOTE}</p>
-          </div>
-        </details>
+          )}
+        </div>
       )}
-      <div ref={hostRef} data-testid="terminal-host" className="terminal-host" />
+      {unavailable !== null && copy !== null && (
+        <div
+          data-testid="terminal-unavailable"
+          data-reason={unavailable.reason}
+          role="status"
+          className="terminal-unavailable"
+        >
+          <div className="flex max-w-md flex-col items-center gap-2 px-6 text-center text-xs">
+            <Icon
+              name={unavailable.reason === "browser" ? "no-desktop" : "lock"}
+              className="text-muted"
+            />
+            <p data-testid="terminal-unavailable-title" className="text-sm font-medium text-fg">
+              {copy.title}
+            </p>
+            {unavailable.reason === "safe" && (
+              <p className="break-words text-fg">{cleanContextName(unavailable.context)}</p>
+            )}
+            <p className="text-fg">{copy.body}</p>
+            <p className="text-muted">{copy.hint}</p>
+            {unavailable.reason === "safe" && onOpenClusters !== undefined && copy.action !== null && (
+              <button
+                type="button"
+                data-testid="terminal-unavailable-action"
+                onClick={onOpenClusters}
+                className="mt-1 rounded border border-border bg-panel px-3 py-1 text-fg outline-none hover:border-border2 focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                {copy.action}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <div
+        ref={hostRef}
+        data-testid="terminal-host"
+        className="terminal-host"
+        hidden={unavailable !== null}
+      />
       {tip !== null && (
         <div
           role="tooltip"
