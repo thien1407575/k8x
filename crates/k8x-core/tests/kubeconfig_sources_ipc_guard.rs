@@ -23,6 +23,8 @@ const COMMANDS_36_2: &[&str] = &[
     "kubeconfig_source_remove",
     "kubeconfig_source_trust",
     "kubeconfig_source_untrust",
+    // Fable C1 re-check OQ-13: owner-only, on-demand program detail
+    "kubeconfig_source_program_detail",
 ];
 const COMMAND_36_4: &str = "kubeconfig_source_create_from_paste";
 
@@ -366,5 +368,33 @@ fn cs36_remove_command_drops_trust_keys() {
     let body = fn_body(&src, "kubeconfig_source_remove").expect("fn kubeconfig_source_remove(");
     for must in ["trust_keys_for(", "untrust_kubeconfig_file("] {
         assert!(body.contains(must), "kubeconfig_source_remove must call `{must}`");
+    }
+}
+
+/// OQ-13: the program detail command is a thin call to the Zone A
+/// `program_detail` (digest-bound, capped, sanitized) and is never logged (the
+/// wrapper file is covered by the no-logging lint above). Lands with 36-2.
+#[test]
+fn cs36_program_detail_command_calls_program_detail() {
+    let src = must_read("k8x-app/src/kubeconfig_sources.rs");
+    let sig = command_signature(&src, "kubeconfig_source_program_detail")
+        .expect("`kubeconfig_source_program_detail` is a #[tauri::command]");
+    assert!(
+        sig.contains("sha256"),
+        "the detail call is bound to the digest the UI displayed: {sig}"
+    );
+    let body =
+        fn_body(&src, "kubeconfig_source_program_detail").expect("fn kubeconfig_source_program_detail(");
+    // the body starts with the fn name, which itself ends in `program_detail(`
+    let inner = body.split_once('{').map_or("", |(_, b)| b);
+    assert!(
+        inner.contains("program_detail("),
+        "kubeconfig_source_program_detail must call k8x_kube program_detail"
+    );
+    for never in ["set_kubeconfig_sources", "trust_kubeconfig_file(", "emit("] {
+        assert!(
+            !body.contains(never),
+            "the detail call writes no settings, stores no trust and emits no event; found `{never}`"
+        );
     }
 }

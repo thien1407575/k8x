@@ -26,6 +26,9 @@ const FORBIDDEN_IN_AGENT_CRATES: &[&str] = &[
     "trust_candidate",
     "TrustedFile",
     "TrustedEntry",
+    // Fable C1 re-check OQ-13: full program paths and arguments are owner-only
+    "program_detail",
+    "ProgramDetail",
 ];
 
 /// Crates an agent (MCP/ACP/policy) can reach: none may name the surface.

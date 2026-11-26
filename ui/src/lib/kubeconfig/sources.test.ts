@@ -11,6 +11,10 @@ import {
   PASTE_NAME_MAX_CHARS,
   PASTE_NAME_REASON,
   PATH_CHECK_REASONS,
+  PROGRAM_DETAILS_BUTTON,
+  PROGRAM_DETAILS_EMPTY,
+  PROGRAM_DETAILS_TRUNCATED,
+  TRUST_NEEDS_DETAILS,
   UNAVAILABLE_COPY,
   baseName,
   checkSourcePath,
@@ -34,6 +38,7 @@ import {
   terminalNote,
   trustBlock,
   trustConfirmCopy,
+  trustEnabled,
   unavailableCopy,
   withUnavailable,
   type FileReport,
@@ -497,5 +502,56 @@ describe("program environment refusal (G1 round 2 C1)", () => {
       "This file changes how its program starts, so k8x will not run it.",
     );
     expect(UNAVAILABLE_COPY.programEnvNotAllowed).toBe(unavailableCopy("programEnvNotAllowed"));
+  });
+});
+
+describe("conflicting sign-in refusal (Fable C1 re-check F4)", () => {
+  it("has its own static sentence, distinct from the other refusals", () => {
+    const reasons: UnavailableReason[] = [
+      "crossFileReference",
+      "fileReferenceNotAllowed",
+      "conflictingAuth",
+      "programPathNotAllowed",
+      "programEnvNotAllowed",
+    ];
+    const copies = reasons.map(unavailableCopy);
+    expect(new Set(copies).size).toBe(5);
+    expect(unavailableCopy("conflictingAuth")).toBe(
+      "This file gives one user two sign-in methods, so k8x will not use it.",
+    );
+    expect(UNAVAILABLE_COPY.conflictingAuth).toBe(unavailableCopy("conflictingAuth"));
+  });
+});
+
+describe("program details before trust (OQ-13)", () => {
+  const digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+  const other = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+  const needs = (over: Partial<FileReport> = {}) =>
+    file("C:\\h\\kube\\eks.yaml", "ok", 1, { digest, needsTrust: true, trusted: false, inTerminal: false, ...over });
+
+  it("keeps Trust disabled until the detail for the shown digest is loaded", () => {
+    expect(trustEnabled(needs(), null)).toBe(false);
+    expect(trustEnabled(needs(), other)).toBe(false);
+    expect(trustEnabled(needs(), digest)).toBe(true);
+  });
+
+  it("is required for a flags-only file too", () => {
+    const flagsOnly = needs({ flags: ["insecureSkipTlsVerify"], runsPrograms: [], programs: [] });
+    expect(trustEnabled(flagsOnly, null)).toBe(false);
+    expect(trustEnabled(flagsOnly, digest)).toBe(true);
+  });
+
+  it("never enables Trust for a trusted file, a file that needs no trust, or a file without a digest", () => {
+    expect(trustEnabled(needs({ trusted: true, inTerminal: true }), digest)).toBe(false);
+    expect(trustEnabled(needs({ needsTrust: false }), digest)).toBe(false);
+    expect(trustEnabled(needs({ digest: null }), digest)).toBe(false);
+    expect(trustEnabled(needs({ digest: null }), null)).toBe(false);
+  });
+
+  it("uses the static copy of ui-ux.md §8", () => {
+    expect(PROGRAM_DETAILS_BUTTON).toBe("Show program details");
+    expect(PROGRAM_DETAILS_TRUNCATED).toBe("Some details were cut or cleaned for display.");
+    expect(PROGRAM_DETAILS_EMPTY).toBe("No programs.");
+    expect(TRUST_NEEDS_DETAILS).toBe("Show the program details first.");
   });
 });
