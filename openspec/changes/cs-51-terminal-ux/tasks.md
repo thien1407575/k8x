@@ -21,8 +21,8 @@ Allowed files:
 - `ui/src/components/icons/Icon.tsx` (`pin`, `no-desktop`, design §6)
 
 Tasks:
-- [ ] 1.1 `tabTitleParts` terminal case per the table in design §2; `activityTitle` untouched.
-- [ ] 1.2 Add the two icons (names appended to `ICON_NAMES`, one JSX drawing each).
+- [x] 1.1 `tabTitleParts` terminal case per the table in design §2; `activityTitle` untouched.
+- [x] 1.2 Add the two icons (names appended to `ICON_NAMES`, one JSX drawing each).
 
 Checks: `just ui-check` (`tabTitle.cs51`, `Icon.cs51` red → green; `Icon.cs38.test.tsx`, `TabStrip.kind.test.tsx` and the rest of `tabTitle.test.ts` stay green; `tabTitle.test.ts:77` is the reported ack I-3), `just guard`.
 
