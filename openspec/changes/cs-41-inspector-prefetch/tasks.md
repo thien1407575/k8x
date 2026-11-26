@@ -58,6 +58,12 @@ Not covered by red tests (implementer-owned): hook/App wiring, subset-mode gatin
 
 > Verification note: the red state was written but NOT executed by the planner (no test-run permission in the planning session). The implementer's first step is to run both files and confirm they fail for the stated reason before writing code; if a test is wrong rather than red-for-the-right-reason, escalate to the planner, do not edit it.
 
+## Integrity-ack (Opus, 2026-11-26, after 41-2 BLOCKED)
+
+- **I-1** `ui/src/components/inspector/InspectorView.prefetch.test.tsx:45` — planner test defect (eslint `no-unused-vars` on `_c`, `_n`, `_p`), not a behaviour change. Allowed edit: drop the unused parameters only: `vi.fn(() => ({ data: fixture(), fetchedAt: cachedAt }))`. No other change to this file.
+- **I-2** `ui/src/App.inspector.test.tsx` — 7 tests count every `describePod` call (`fake.describes`, lines ~144, 235, 250, 277, 296, 309–339, 357); prefetch now adds warm-up calls for visible rows (expected per design.md §Risks / OQ-6). Allowed edit: loosen the counts, keep the intent — assert on the calls made **after** a baseline taken once the rows are synced and prefetch has settled (e.g. `const base = fake.describes.length` then `fake.describes.slice(base)`), so "opening/retargeting makes exactly one (revalidation) call to the right pod" and "keys with no panel make no call" still hold. Do NOT disable or mock out prefetch, do not delete tests or weaken a target-identity assertion. Only the `fake.describes` assertions and the baseline lines may change.
+- Commit the replacements alone as `test(cs-41): integrity-ack replacements I-1 I-2 [integrity-ack]`.
+
 ## Verification (all slices)
 `just ui-check` · `just guard` · manual check on the Kiri cluster deferred with the evidence (DECISIONS #32).
 
