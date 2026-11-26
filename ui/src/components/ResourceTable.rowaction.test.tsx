@@ -142,7 +142,10 @@ describe("ResourceTable — onRowAction columns (3rd arg)", () => {
     await mount(fn);
     fireEvent.click(screen.getByText("alpha"));
     const cols = fn.mock.calls[0][2] as TableColumn[];
-    expect(cols.map((c) => c.name)).toEqual(FIX.columns.filter((c) => c.priority === 0).map((c) => c.name));
+    // CS-47 integrity-ack: the synthetic Health column of workload lists sits before Age.
+    const narrow = FIX.columns.filter((c) => c.priority === 0).map((c) => c.name);
+    const ageAt = narrow.indexOf("Age");
+    expect(cols.map((c) => c.name)).toEqual([...narrow.slice(0, ageAt), "Health", ...narrow.slice(ageAt)]);
   });
 });
 
