@@ -38,7 +38,7 @@ Allowed files:
 - `ui/src/lib/api.ts` (only: demo branches in `manifestDocsDryRun`, `manifestDocsApply`)
 - `ui/src/lib/mock/demoWrites.ts` (NEW)
 - `ui/src/lib/mutation/mutation.ts` (demo branches in `prepareMutation`, `executeMutation`; header comment)
-- `ui/src/lib/workload/workload.ts` (demo branches in `opsAccess`, `rolloutStatus`, `rolloutHistory`, `prepareDrain`, `cancelDrain`, `executeDrain` and the cordon/uncordon equivalents)
+- `ui/src/lib/workload/workload.ts` (demo branches in `opsAccess`, `rolloutStatus`, `rolloutHistory`, `prepareDrain`, `cancelDrain`, `executeDrain`; cordon/uncordon/undo are served by the `mutation.ts` demo branch, not here)
 - `ui/src/lib/portForward/portForward.ts`, `ui/src/lib/terminal/ipc.ts`, `ui/src/lib/terminal/podExec.ts` (demo branch only)
 - `ui/src/lib/mock/demoWrites.test.ts`, `ui/src/lib/workload/workload.demo.test.ts` (NEW, implementer-owned)
 
@@ -47,7 +47,7 @@ Tasks:
 - [ ] 2.2 Multi-doc dry-run/apply demo (D7).
 - [ ] 2.3 Port-forward demo handle + `listPortForwards` (D7).
 - [ ] 2.4 Terminal + pod-exec demo session with the labelled banner (D7).
-- [ ] 2.5 Workload ops: cordon/uncordon/drain (incl. PDB-blocked variant) + rollout status/history (D7).
+- [ ] 2.5 Workload ops: drain (incl. PDB-blocked variant) + rollout status/history in `workload.ts`; cordon/uncordon/undo via the `mutation.ts` demo branch (Node targets, `namespace: null`) (D7).
 - [ ] 2.6 Implementer tests: ticket TTL expiry, drain Blocked vs clean, cordon toggles `opsActionsFor`.
 
 Checks: `just ui-check` (`demoFixtures.write.test.ts` red → green; all existing tests green — especially `mutation.test.ts`, port-forward and terminal tests), `just guard`.
@@ -78,7 +78,7 @@ Guards inside them (pass today, must stay green): flag off ⇒ needs-desktop rej
 1. **Context name.** The mockup and #55 call for `kiri-dev`; today the demo shows `kind-k8x-test` (also non-prod). **Recommend** `kiri-dev` under the flag only (D8) so G2 screenshots match the mockup; plain mock mode stays pinned.
 2. **Demo strip (54-3).** Banner in the app vs data-level labels only. **Recommend** keep the strip: a reviewer or screenshot must never mistake a simulated "Applied" for a real change; it is ~20 lines, gated on `isDemoMode()`.
 3. **Stateless "success".** After a simulated scale/delete the tables do not change. **Recommend** stateless now (smaller, no cross-test leakage); if CS-45's review needs "row disappears after delete", add an in-memory overlay keyed by ref, cleared on reload.
-4. **`prod-eu-west` in the demo.** Name auto-detection is off in mock, so it is not read-only there. **Recommend** leave; CS-55's G2 verifies the safe flow with "Mark as safe" on `kiri-dev` (or a unit test), not by switching to a fake prod cluster.
+4. **`prod-eu-west` in the demo.** G1 ruling: dropped from the demo context list (the acceptance asserts no prod/prd context under the flag); plain mock keeps it. CS-55's G2 verifies the safe flow with "Mark as safe" on `kiri-dev` (or a unit test), not by switching to a fake prod cluster.
 5. **Helm mutations and pod shell.** Included (D6/D7) because the CS-53 and CS-51 reviews need them. **Recommend** keep; drop first if 54-2 grows.
 6. **`api.ts` ownership.** Two serial slices touch it. **Recommend** rebasing onto `p1-integration` before 54-2 and no other `api.ts` slice running in parallel.
 7. **Pod IP in the list.** The pods table has no IP column; the mismatch is `listPods` row IP (`10.244.x`) vs describe (`10.42.x`). The acceptance checks raw JSON vs describe only. **Recommend** the pod model also feeds `listPods` (D3) and the implementer asserts it in `demoPods.test.ts` (task 1.8).
