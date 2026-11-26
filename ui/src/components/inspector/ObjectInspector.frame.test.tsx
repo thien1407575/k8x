@@ -142,9 +142,6 @@ async function ready(kind: Kind, over: Partial<ObjectInspectorProps> = {}) {
   return s;
 }
 
-const nav = () => screen.getByRole("navigation", { name: "Sections" });
-const chip = (title: RegExp) => within(nav()).getByRole("button", { name: title });
-
 describe("ObjectInspector on the frame — header", () => {
   it.each(["service", "configmap", "secret", "deployment"] as const)(
     "%s: header exists from the first frame, name from the target",
@@ -258,19 +255,27 @@ describe("ObjectInspector on the frame — summary strip", () => {
   });
 });
 
-describe("ObjectInspector on the frame — jump bar", () => {
-  const present: Record<Kind, RegExp[]> = {
-    service: [/^Ports/, /^Events/, /^Metadata/],
-    configmap: [/^Data/, /^Events/, /^Metadata/],
-    secret: [/^Data/, /^Events/, /^Metadata/],
-    deployment: [/^Events/, /^Metadata/],
+// CS-46 integrity-ack: the "Sections" jump bar is replaced by the ONE frame tablist
+// (Overview | YAML | Events | Related); the kind sections live in the Overview tab.
+describe("ObjectInspector on the frame — tablist", () => {
+  const sections: Record<Kind, string[]> = {
+    service: ["ports", "metadata"],
+    configmap: ["data", "metadata"],
+    secret: ["data", "metadata"],
+    deployment: ["metadata"],
   };
   it.each(["service", "configmap", "secret", "deployment"] as const)(
-    "%s: a Sections nav with one chip per present section",
+    "%s: one tablist with the model tabs, no Sections jump nav, kind sections in Overview",
     async (kind) => {
       await ready(kind);
-      for (const title of present[kind]) expect(chip(title)).toBeTruthy();
-      expect(screen.getByTestId("object-inspector-jump").contains(nav())).toBe(true);
+      const tablist = screen.getByRole("tablist", { name: "Inspector views" });
+      for (const title of ["Overview", "YAML", "Events", "Related"]) {
+        expect(within(tablist).getByRole("tab", { name: title })).toBeTruthy();
+      }
+      expect(within(tablist).getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
+      expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
+      expect(screen.queryByTestId("object-inspector-jump")).toBeNull();
+      for (const id of sections[kind]) expect(await screen.findByTestId(`section-${id}`)).toBeTruthy();
     },
   );
 });

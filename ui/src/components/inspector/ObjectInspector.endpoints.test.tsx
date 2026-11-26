@@ -251,13 +251,15 @@ describe("Service Endpoints — empty, forbidden, error", () => {
 });
 
 describe("Service Endpoints — placement, fetch only when open", () => {
-  it("sits between Ports and Events in the sections and the jump bar", async () => {
+  // CS-46 integrity-ack: Events / Raw JSON are tabs now; Endpoints stays an Overview section after Ports.
+  it("sits right after Ports in the Overview sections; the tablist replaces the jump bar", async () => {
     await ready();
-    await waitFor(() => expect(sectionIds()).toEqual(["ports", "endpoints", "events", "metadata", "json"]));
-    const chips = within(screen.getByRole("navigation", { name: "Sections" }))
-      .getAllByRole("button")
-      .map((b) => (b.textContent ?? "").replace(/\d+$/, "").trim());
-    expect(chips).toEqual(["Ports", "Endpoints", "Events", "Metadata", "Raw JSON"]);
+    await waitFor(() => expect(sectionIds()).toEqual(["ports", "endpoints", "metadata"]));
+    expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
+    const tabTitles = within(screen.getByRole("tablist", { name: "Inspector views" }))
+      .getAllByRole("tab")
+      .map((t) => (t.textContent ?? "").trim());
+    expect(tabTitles).toEqual(["Overview", "YAML", "Events", "Related"]);
   });
 
   it("a collapsed Endpoints section makes no request until it is opened, and closing removes the rows", async () => {
@@ -292,8 +294,8 @@ describe("Service Endpoints — setting off and other kinds", () => {
   it("serviceEndpoints=false: no section, no chip, no request even after Refresh", async () => {
     await ready("service", { serviceEndpoints: false });
     expect(screen.queryByTestId("section-endpoints")).toBeNull();
-    const chips = within(screen.getByRole("navigation", { name: "Sections" })).getAllByRole("button");
-    expect(chips.some((b) => /^Endpoints/.test(b.textContent ?? ""))).toBe(false);
+    const tabs = within(screen.getByRole("tablist", { name: "Inspector views" })).getAllByRole("tab");
+    expect(tabs.some((b) => /^Endpoints/.test(b.textContent ?? ""))).toBe(false);
     fireEvent.click(screen.getByTestId("object-inspector-refresh"));
     await waitFor(() => expect(screen.getByTestId("object-inspector-refresh")).toBeTruthy());
     expect(api.resourceServiceEndpoints).not.toHaveBeenCalled();

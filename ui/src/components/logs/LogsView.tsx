@@ -46,7 +46,6 @@ const NO_MATCHES: MatchSet = { lines: [], capped: false };
 /** Shown when a search run exceeds its time budget (security review H1). */
 const SEARCH_TOO_SLOW = "search stopped: this pattern is too slow on these lines — simplify it";
 import type { Activity } from "../../lib/shell/activity";
-import Icon from "../icons/Icon";
 import IconButton from "../icons/IconButton";
 
 /** Default `tailLines` of a new logs tab. */
@@ -350,7 +349,7 @@ export default function LogsView({
   });
 
   const buttonClass =
-    "rounded border border-border px-2 py-0.5 text-muted hover:border-border2 hover:text-fg";
+    "min-h-hit rounded border border-border px-2 py-0.5 text-muted outline-none hover:border-border2 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent";
   const selectClass = "rounded border border-border bg-panel px-1 py-0.5 text-fg";
 
   return (
@@ -465,22 +464,8 @@ export default function LogsView({
           aria-pressed={regexMode}
           onClick={() => applySearch(search, !regexMode)}
         />
-        <button
-          type="button"
-          aria-label="Previous match"
-          className={buttonClass}
-          onClick={() => step(-1)}
-        >
-          <Icon name="arrow-up" />
-        </button>
-        <button
-          type="button"
-          aria-label="Next match"
-          className={buttonClass}
-          onClick={() => step(1)}
-        >
-          <Icon name="arrow-down" />
-        </button>
+        <IconButton icon="arrow-up" label="Previous match" onClick={() => step(-1)} />
+        <IconButton icon="arrow-down" label="Next match" onClick={() => step(1)} />
         {query !== null && (
           <span data-testid="logs-match-count" className="tabular-nums text-muted">
             {`${matchIndex + 1}/${matchSet.lines.length}`}
