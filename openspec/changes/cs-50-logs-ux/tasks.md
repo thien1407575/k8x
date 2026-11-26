@@ -32,9 +32,9 @@ Allowed files:
 - `ui/src/components/logs/LogsView.tsx`
 
 Tasks:
-- [ ] 2.1 Level column: `data-level`, `log-level` tag (text + token class), error message `text-err`, reserved column for unlevelled lines (design §4).
-- [ ] 2.2 `log-ts` shows `formatLogTs().short` with `title = full`.
-- [ ] 2.3 `logs-target` header at `text-xs`; no `text-2xs` in the view.
+- [x] 2.1 Level column: `data-level`, `log-level` tag (text + token class), error message `text-err`, reserved column for unlevelled lines (design §4).
+- [x] 2.2 `log-ts` shows `formatLogTs().short` with `title = full`.
+- [x] 2.3 `logs-target` header at `text-xs`; no `text-2xs` in the view.
 
 Checks: as above. Integrity-ack expected (exact): `components/logs/LogsView.test.tsx:144` (raw timestamp text).
 

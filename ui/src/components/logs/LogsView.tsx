@@ -47,6 +47,8 @@ const NO_MATCHES: MatchSet = { lines: [], capped: false };
 const SEARCH_TOO_SLOW = "search stopped: this pattern is too slow on these lines — simplify it";
 import type { Activity } from "../../lib/shell/activity";
 import IconButton from "../icons/IconButton";
+import { detectLogLevel, LEVEL_CLASS, LEVEL_TAG } from "../../lib/logs/level";
+import { formatLogTs } from "../../lib/logs/timestamp";
 
 /** Default `tailLines` of a new logs tab. */
 export const DEFAULT_TAIL_LINES = 500;
@@ -354,6 +356,15 @@ export default function LogsView({
 
   return (
     <div data-testid="logs-view" className="flex min-h-0 flex-1 flex-col text-xs">
+      {/* Target header — what these logs belong to, at body size. */}
+      <div
+        data-testid="logs-target"
+        className="flex items-center gap-2 border-b border-border px-3 py-1 text-xs"
+      >
+        <span className="mono text-muted">{activity.target}</span>
+        <span className="text-faint">{`· ${activity.namespace}`}</span>
+      </div>
+
       {/* Toolbar — stream options (restart) + display toggles (no restart). */}
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-bg2/50 px-3 py-1.5">
         <select
@@ -552,10 +563,12 @@ export default function LogsView({
                 query !== null
                   ? highlightSegments(line.text, query)
                   : [{ text: line.text, hit: false }];
+              const level = detectLogLevel(line.text);
               return (
                 <div
                   key={line.n}
                   data-testid="log-line"
+                  data-level={level ?? undefined}
                   className="flex items-start gap-2 px-2"
                   style={{
                     position: "absolute",
@@ -567,12 +580,24 @@ export default function LogsView({
                   }}
                 >
                   {showTs && line.ts !== null && (
-                    <span data-testid="log-ts" className="mono shrink-0 text-faint">
-                      {line.ts}
+                    <span
+                      data-testid="log-ts"
+                      className="mono shrink-0 text-faint"
+                      title={formatLogTs(line.ts).full}
+                    >
+                      {formatLogTs(line.ts).short}
                     </span>
                   )}
+                  <span className="mono shrink-0 font-semibold" style={{ width: "4ch" }}>
+                    {level !== null && (
+                      <span data-testid="log-level" className={LEVEL_CLASS[level]}>
+                        {LEVEL_TAG[level]}
+                      </span>
+                    )}
+                  </span>
                   <span
-                    className={`mono min-w-0 flex-1 ${wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"}`}
+                    data-testid="log-msg"
+                    className={`mono min-w-0 flex-1 ${level === "error" ? "text-err " : ""}${wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"}`}
                   >
                     {segments.map((seg, i) =>
                       seg.hit ? (
