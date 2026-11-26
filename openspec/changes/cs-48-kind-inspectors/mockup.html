@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CS-48 mockup — PVC, PV, StorageClass, ServiceAccount (views not in phase4-v1.html)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #ffffff; --panel: #f6f7f9; --border: #dfe2e8; --fg: #1b1f27; --muted: #5b6472; --faint: #8a93a2;
+    --accent: #2f6fed; --ok: #1f8a4c; --warn: #b7791f; --err: #c0392b;
+    --tx: 12px; --tx-title: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171c; --panel: #1b2027; --border: #2b323c; --fg: #e6e9ef; --muted: #a3acba; --faint: #7b8493; --accent: #6c9bff; --ok: #4cc283; --warn: #e0a84a; --err: #ee6b5d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--panel); color: var(--fg); font: 13px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 14px; margin: 0 0 4px; }
+  p.note { margin: 0 0 14px; color: var(--muted); max-width: 760px; font-size: var(--tx); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; align-items: start; }
+  .insp { width: 340px; max-width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .ih { padding: 10px 12px 0; border-bottom: 1px solid var(--border); }
+  .eyebrow { color: var(--muted); font-size: var(--tx); }
+  .row1 { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; }
+  .row1 h2 { margin: 0; font-size: var(--tx-title); font-family: ui-monospace, Consolas, monospace; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .acts { display: flex; gap: 2px; padding-bottom: 8px; }
+  .ib { width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+  .ib:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .ib svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.5; }
+  .tabs { display: flex; gap: 12px; }
+  .tab { padding: 6px 0; font-size: var(--tx); color: var(--muted); border-bottom: 2px solid transparent; }
+  .tab[aria-selected="true"] { color: var(--fg); border-color: var(--accent); }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--border); }
+  .badge.ok { color: var(--ok); border-color: var(--ok); } .badge.warn { color: var(--warn); border-color: var(--warn); }
+  .sec { padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: var(--tx); }
+  .sec h3 { margin: 0 0 4px; font-size: var(--tx); font-weight: 500; text-transform: uppercase; letter-spacing: .04em; color: var(--faint); display: flex; justify-content: space-between; }
+  .sec h3 .hint { text-transform: none; letter-spacing: 0; color: var(--muted); }
+  dl.kv { margin: 0; display: grid; grid-template-columns: 7rem 1fr; gap: 2px 8px; }
+  dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  a.link { color: var(--accent); cursor: pointer; font-family: ui-monospace, Consolas, monospace; text-decoration: none; }
+  a.link:hover, a.link:focus-visible { text-decoration: underline; }
+  .mono { font-family: ui-monospace, Consolas, monospace; }
+  .chip { display: inline-block; font-family: ui-monospace, Consolas, monospace; font-size: 11px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); margin-right: 3px; }
+  .chip.ok { color: var(--ok); border-color: var(--ok); }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--muted); font-weight: 500; padding: 2px 6px 2px 0; }
+  td { padding: 3px 6px 3px 0; min-height: 24px; vertical-align: top; }
+  tr + tr td { border-top: 1px solid var(--border); }
+  .cap { margin: 6px 0 0; color: var(--faint); font-size: 11px; }
+</style>
+</head>
+<body>
+<h1>CS-48 — views not covered by phase4-v1.html</h1>
+<p class="note">Storage and ServiceAccount Overview tabs, inside the CS-46 frame (eyebrow, name once, badge, icon row, one tablist). Fixture data is illustrative. "Used by" and "Bound by" lists are intentionally absent: they need backend data (design.md §9 Q1). Links open the target in the Inspector (<code>view.showResource</code>).</p>
+
+<div class="grid">
+
+  <section class="insp" aria-label="PersistentVolumeClaim data-db-0">
+    <div class="ih">
+      <div class="eyebrow">PersistentVolumeClaim · payments</div>
+      <div class="row1"><h2>data-db-0</h2><span class="badge ok">Bound</span></div>
+      <div class="acts" role="toolbar" aria-label="PersistentVolumeClaim actions">
+        <button class="ib" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2v3h-3"/></svg></button>
+        <button class="ib" aria-label="Copy name" title="Copy name"><svg viewBox="0 0 16 16"><rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 11V4a1 1 0 0 1 1-1h7"/></svg></button>
+        <button class="ib" aria-label="Edit YAML" title="Edit YAML"><svg viewBox="0 0 16 16"><path d="M3 13l1-3 7-7 2 2-7 7z"/></svg></button>
+        <button class="ib" aria-label="More" title="More"><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="12.5" cy="8" r=".8"/></svg></button>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Inspector views">
+        <span class="tab" role="tab" aria-selected="true">Overview</span><span class="tab" role="tab" aria-selected="false">YAML</span><span class="tab" role="tab" aria-selected="false">Events</span><span class="tab" role="tab" aria-selected="false">Related</span>
+      </div>
+    </div>
+    <div class="sec"><h3>Binding</h3>
+      <dl class="kv">
+        <dt>Volume</dt><dd><a class="link" tabindex="0">pvc-1a2b3c</a></dd>
+        <dt>StorageClass</dt><dd><a class="link" tabindex="0">fast-ssd</a></dd>
+        <dt>Access modes</dt><dd><span class="chip">ReadWriteOnce</span></dd>
+        <dt>Capacity</dt><dd>10Gi</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="insp" aria-label="PersistentVolume pvc-1a2b3c">
+    <div class="ih">
+      <div class="eyebrow">PersistentVolume</div>
+      <div class="row1"><h2>pvc-1a2b3c</h2><span class="badge ok">Bound</span></div>
+      <div class="acts" role="toolbar" aria-label="PersistentVolume actions">
+        <button class="ib" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2v3h-3"/></svg></button>
+        <button class="ib" aria-label="Copy name" title="Copy name"><svg viewBox="0 0 16 16"><rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 11V4a1 1 0 0 1 1-1h7"/></svg></button>
+        <button class="ib" aria-label="More" title="More"><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="12.5" cy="8" r=".8"/></svg></button>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Inspector views">
+        <span class="tab" role="tab" aria-selected="true">Overview</span><span class="tab" role="tab" aria-selected="false">YAML</span><span class="tab" role="tab" aria-selected="false">Events</span><span class="tab" role="tab" aria-selected="false">Related</span>
+      </div>
+    </div>
+    <div class="sec"><h3>Binding</h3>
+      <dl class="kv">
+        <dt>Claim</dt><dd><a class="link" tabindex="0">payments/data-db-0</a></dd>
+        <dt>StorageClass</dt><dd><a class="link" tabindex="0">fast-ssd</a></dd>
+        <dt>Reclaim policy</dt><dd>Retain</dd>
+        <dt>Access modes</dt><dd><span class="chip">ReadWriteOnce</span></dd>
+        <dt>Capacity</dt><dd>10Gi</dd>
+      </dl>
+      <p class="cap">Unbound (Available) volume: Claim reads "—", no link.</p>
+    </div>
+  </section>
+
+  <section class="insp" aria-label="StorageClass standard">
+    <div class="ih">
+      <div class="eyebrow">StorageClass</div>
+      <div class="row1"><h2>standard</h2></div>
+      <div class="acts" role="toolbar" aria-label="StorageClass actions">
+        <button class="ib" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2v3h-3"/></svg></button>
+        <button class="ib" aria-label="Copy name" title="Copy name"><svg viewBox="0 0 16 16"><rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 11V4a1 1 0 0 1 1-1h7"/></svg></button>
+        <button class="ib" aria-label="More" title="More"><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="12.5" cy="8" r=".8"/></svg></button>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Inspector views">
+        <span class="tab" role="tab" aria-selected="true">Overview</span><span class="tab" role="tab" aria-selected="false">YAML</span><span class="tab" role="tab" aria-selected="false">Events</span><span class="tab" role="tab" aria-selected="false">Related</span>
+      </div>
+    </div>
+    <div class="sec"><h3>Storage class</h3>
+      <dl class="kv">
+        <dt>Default</dt><dd><span class="chip ok">default</span></dd>
+        <dt>Provisioner</dt><dd class="mono">csi.example.com</dd>
+        <dt>Reclaim policy</dt><dd>Delete</dd>
+        <dt>Binding mode</dt><dd>WaitForFirstConsumer</dd>
+        <dt>Expansion</dt><dd>Allowed</dd>
+      </dl>
+      <p class="cap">Labels match the PersistentVolume wording. The Default row appears only for the default class.</p>
+    </div>
+  </section>
+
+  <section class="insp" aria-label="ServiceAccount payments-reader-sa">
+    <div class="ih">
+      <div class="eyebrow">ServiceAccount · payments</div>
+      <div class="row1"><h2>payments-reader-sa</h2></div>
+      <div class="acts" role="toolbar" aria-label="ServiceAccount actions">
+        <button class="ib" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2v3h-3"/></svg></button>
+        <button class="ib" aria-label="Copy name" title="Copy name"><svg viewBox="0 0 16 16"><rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 11V4a1 1 0 0 1 1-1h7"/></svg></button>
+        <button class="ib" aria-label="More" title="More"><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="12.5" cy="8" r=".8"/></svg></button>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Inspector views">
+        <span class="tab" role="tab" aria-selected="true">Overview</span><span class="tab" role="tab" aria-selected="false">YAML</span><span class="tab" role="tab" aria-selected="false">Events</span><span class="tab" role="tab" aria-selected="false">Related</span>
+      </div>
+    </div>
+    <div class="sec"><h3>Secrets <span class="hint">2</span></h3>
+      <table>
+        <thead><tr><th scope="col">Kind</th><th scope="col">Name</th></tr></thead>
+        <tbody>
+          <tr><td>Secret</td><td><a class="link" tabindex="0">payments-reader-sa-token-x7k2p</a></td></tr>
+          <tr><td>Image pull secret</td><td><a class="link" tabindex="0">regcred</a></td></tr>
+        </tbody>
+      </table>
+      <p class="cap">No secrets: "No secrets." Bindings and pods that use this account are not shown (needs backend data).</p>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>
