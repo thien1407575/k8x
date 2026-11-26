@@ -87,6 +87,7 @@ import PortForwardList, { type EndedForward } from "./components/portForward/Por
 import { type PodRowActions } from "./components/PodsTable";
 import PodsColumnsMenu from "./components/PodsColumnsMenu";
 import PodsUsageTable from "./components/PodsUsageTable";
+import PodsStatusChips from "./components/PodsStatusChips";
 import ResourceTable, { type ExtraColumnsWithBars } from "./components/ResourceTable";
 import SettingsPanel from "./components/settings/SettingsPanel";
 import Breadcrumb from "./components/shell/Breadcrumb";
@@ -270,6 +271,8 @@ import {
 } from "./lib/portForward/service";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
+import { applyStatusChips, countStatusChips, toggleStatusChip, type StatusChip } from "./lib/filter/statusChips";
+import { comparePodStatus } from "./lib/table/podStatusSort";
 import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort";
 import { labelIndex } from "./lib/table/labels";
 import { HIDEABLE_POD_COLUMNS, type PodColumnState } from "./lib/table/podColumns";
@@ -1130,6 +1133,10 @@ export default function App() {
   /** CS-40: the Ports header sort (App state; rows sorted by the caller like the usage sort). At most one of
    *  {kubectl column sort, usage sort, ports sort} is active — starting one clears the other two. */
   const [podsPortsSort, setPodsPortsSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+  /** CS-55: the Status header sort (exclusive with the other three, like ports). */
+  const [podsStatusSort, setPodsStatusSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+  /** CS-55 (part B): active status chips, keyed by the tab's dedupeKey (App-owned, not in the AST/route). */
+  const [podsStatusChips, setPodsStatusChips] = useState<{ key: string; chips: StatusChip[] } | null>(null);
   /** CS-29a (29-5): the latest pod usage index, captured through the
    *  `loadUsageList` seam of PodsUsageTable (the poller stays the SINGLE
    *  usePodUsageList instance — no second subscription). Tagged with its
@@ -3011,6 +3018,7 @@ export default function App() {
     allowLargeRef.current = false;
     setAppliedAst(EMPTY_FILTER);
     setAppliedText("");
+    setPodsStatusChips(null);
     storeRoute(EMPTY_FILTER);
     if (liveActivity !== null && serverKey(prev) !== serverKey(EMPTY_FILTER)) {
       void startWatch(liveActivity, EMPTY_FILTER, false);
@@ -3044,6 +3052,7 @@ export default function App() {
       // row order, and the usage headers go back to `aria-sort="none"`.
       setPodsUsageSort(null);
       setPodsPortsSort(null);
+      setPodsStatusSort(null);
       const sort = nextHeaderSort(appliedAstRef.current.sort, column);
       const canonical = canonicalFilter({ ...appliedAstRef.current, sort });
       if (canonical.ok) handleApply(canonical.ast, canonical.text);
@@ -3067,6 +3076,7 @@ export default function App() {
       if (activity === null) return;
       const key = dedupeKey(activity);
       setPodsPortsSort(null);
+      setPodsStatusSort(null);
       setPodsUsageSort((cur) => {
         const current = cur !== null && cur.key === key ? cur.sort : null;
         const next = nextUsageSort(current, kind);
@@ -3090,6 +3100,7 @@ export default function App() {
     if (activity === null) return;
     const key = dedupeKey(activity);
     setPodsUsageSort(null);
+    setPodsStatusSort(null);
     setPodsPortsSort((cur) => {
       const current = cur !== null && cur.key === key ? cur.dir : null;
       return current === null ? { key, dir: "asc" } : current === "asc" ? { key, dir: "desc" } : null;
@@ -3099,6 +3110,38 @@ export default function App() {
       if (canonical.ok) handleApply(canonical.ast, canonical.text);
     }
   }, [handleApply]);
+
+  /**
+   * CS-55: the Status header click cycles none → asc → desc → none on the live
+   * tab. Exclusive with the usage sort, the ports sort and the kubectl `--sort-by`
+   * (all cleared here, canonically and locally, like `handlePortsSort`).
+   */
+  const handleStatusSort = useCallback(() => {
+    const activity = liveActivityRef.current;
+    if (activity === null) return;
+    const key = dedupeKey(activity);
+    setPodsUsageSort(null);
+    setPodsPortsSort(null);
+    setPodsStatusSort((cur) => {
+      const current = cur !== null && cur.key === key ? cur.dir : null;
+      return current === null ? { key, dir: "asc" } : current === "asc" ? { key, dir: "desc" } : null;
+    });
+    if (appliedAstRef.current.sort !== undefined) {
+      const canonical = canonicalFilter({ ...appliedAstRef.current, sort: undefined });
+      if (canonical.ok) handleApply(canonical.ast, canonical.text);
+    }
+  }, [handleApply]);
+
+  /** CS-55 (part B): toggle one status chip on the live tab (local only: no resubscribe, no route). */
+  const handleToggleStatusChip = useCallback((chip: StatusChip) => {
+    const activity = liveActivityRef.current;
+    if (activity === null) return;
+    const key = dedupeKey(activity);
+    setPodsStatusChips((cur) => ({
+      key,
+      chips: toggleStatusChip(cur !== null && cur.key === key ? cur.chips : [], chip),
+    }));
+  }, []);
 
   /**
    * CS-06b-2c-2 (D-6): the titlebar namespace picker's Apply. Exactly 1 name
@@ -4619,6 +4662,7 @@ export default function App() {
       if (outcome.id === null) return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
       dispatchShell({ type: "open", request });
       setPodsPortsSort(null);
+      setPodsStatusSort(null);
       setPodsUsageSort({ key: dedupeKey({ ...request, zone: "main" as const }), sort: TOP_BY_CPU });
       return { ok: true, value: { namespace } };
     },
@@ -4788,7 +4832,14 @@ export default function App() {
     podUsageCapture !== null && podsUsageArgs !== null && podUsageCapture.scope === usageScopeKey(podsUsageArgs)
       ? podUsageCapture.index
       : EMPTY_USAGE_INDEX;
-  const filteredRows = applyLocalFilter(rowsWithLiveAge, appliedAst.terms);
+  const activeStatusChips: readonly StatusChip[] =
+    podsStatusChips !== null && liveActivity !== null && podsStatusChips.key === dedupeKey(liveActivity)
+      ? podsStatusChips.chips
+      : [];
+  const typedRows = applyLocalFilter(rowsWithLiveAge, appliedAst.terms);
+  // CS-55 (part B): status chips AND with the typed filter; counts are over the typed rows.
+  const statusChipCounts = countStatusChips(typedRows);
+  const filteredRows = applyStatusChips(typedRows, activeStatusChips);
   // CS-29a (29-5): with a usage sort the CALLER sorts the rows numerically
   // on the raw millicores / bytes (never the cell text); `null` last in
   // BOTH directions; Array#sort is stable ⇒ ties keep the filtered order.
@@ -4798,8 +4849,15 @@ export default function App() {
     podsPortsSort !== null && liveActivity !== null && podsPortsSort.key === dedupeKey(liveActivity)
       ? podsPortsSort.dir
       : null;
+  // CS-55: the Status sort (tone rank, text, namespace, name) is exclusive with the other sorts.
+  const activeStatusSort =
+    podsStatusSort !== null && liveActivity !== null && podsStatusSort.key === dedupeKey(liveActivity)
+      ? podsStatusSort.dir
+      : null;
   const visibleRows =
-    activePortsSort !== null
+    activeStatusSort !== null
+      ? [...filteredRows].sort((a, b) => comparePodStatus(a, b, activeStatusSort))
+      : activePortsSort !== null
       ? [...filteredRows].sort((a, b) => comparePorts(a.ports, b.ports, activePortsSort))
       : activeUsageSort === null
         ? sortRows(filteredRows, appliedAst.sort)
@@ -5023,6 +5081,9 @@ export default function App() {
                   : null,
               })}
             />
+            {liveActivity !== null && (
+              <PodsStatusChips active={activeStatusChips} counts={statusChipCounts} onToggle={handleToggleStatusChip} />
+            )}
           </div>
           {liveActivity !== null && (
             <PodsColumnsMenu
@@ -5107,10 +5168,15 @@ export default function App() {
                 // CS-29a (29-5): while a usage sort is active the rows are
                 // usage-sorted — no column header may claim the order
                 // (aria-sort "none"); the kubectl sort resumes when it ends.
-                sort={activeUsageSort !== null || activePortsSort !== null ? null : (appliedAst.sort ?? null)}
+                sort={
+                  activeUsageSort !== null || activePortsSort !== null || activeStatusSort !== null
+                    ? null
+                    : (appliedAst.sort ?? null)
+                }
                 onSort={handleHeaderSort}
                 usageSortable={{ sort: activeUsageSort, onSort: handleUsageSort }}
                 portsColumn={{ sortable: { sort: activePortsSort, onSort: handlePortsSort } }}
+                statusSort={{ sort: activeStatusSort, onSort: handleStatusSort }}
                 loadUsageList={loadPodUsageList}
                 columns={liveActivity?.columns ?? {}}
                 onColumnsChange={handleColumnsChange}
