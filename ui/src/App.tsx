@@ -6901,7 +6901,7 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === "Escape") setResetConfirmOpen(false);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50"
         >
           <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
             <p className="font-medium text-fg">Reset the saved layout for {pinned?.id ?? ""}?</p>
@@ -6942,7 +6942,7 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === "Escape") setConfirmClose(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50"
         >
           <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
             <p className="font-medium text-fg">
@@ -7008,7 +7008,7 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === "Escape") setDiscardConfirm(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50"
         >
           <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
             <p className="font-medium text-fg">Discard unsent changes?</p>

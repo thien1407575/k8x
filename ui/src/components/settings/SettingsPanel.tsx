@@ -476,7 +476,7 @@ export default function SettingsPanel({
   const table = tableSettingsOf(values);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-bg/70 pt-[12vh]">
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-scrim/50 pt-[12vh]">
       <div
         ref={dialogRef}
         role="dialog"
