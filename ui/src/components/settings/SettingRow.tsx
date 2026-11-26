@@ -7,6 +7,7 @@
  */
 import type { ReactNode } from "react";
 import type { SettingKey } from "../../lib/settings/settings";
+import { splitHighlight } from "../../lib/settings/settingsIndex";
 import IconButton from "../icons/IconButton";
 
 export type SettingRowProps = {
@@ -24,6 +25,10 @@ export type SettingRowProps = {
   control: ReactNode;
   /** Between control and chip/Reset (the typed-delete weaken confirm). */
   extra?: ReactNode;
+  /** CS-52: active search query — matched text in the label is wrapped in `<mark>`. */
+  query?: string;
+  /** CS-52: the row does not match the search ⇒ `hidden` (stays mounted). */
+  hidden?: boolean;
 };
 
 export default function SettingRow({
@@ -36,11 +41,21 @@ export default function SettingRow({
   onReset,
   control,
   extra,
+  query = "",
+  hidden = false,
 }: SettingRowProps) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+    <div hidden={hidden} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <label htmlFor={controlId} className="w-44 shrink-0 text-sm text-fg">
-        {label}
+        {splitHighlight(label, query).map((part, index) =>
+          part.match ? (
+            <mark key={index} className="rounded-sm bg-accent/25 text-fg">
+              {part.text}
+            </mark>
+          ) : (
+            part.text
+          ),
+        )}
       </label>
       {control}
       {extra}

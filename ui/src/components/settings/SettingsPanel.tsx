@@ -38,7 +38,7 @@
  * patch. Read-only store disables everything; invalid snapshot values are
  * never rendered nor applied (the sink re-validates, fail closed).
  */
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   DEFAULT_SETTINGS,
   CLUSTER_SWITCH_LABELS,
@@ -74,11 +74,22 @@ import { NAV_GROUP_IDS, NAV_GROUP_LABELS, type NavGroupId } from "../../lib/nav/
 import { applyGroupColors, isHexColor, withGroupColor } from "../../lib/theme/groupColors";
 import Icon from "../icons/Icon";
 import IconButton from "../icons/IconButton";
+import {
+  FORCE_DELETE_HINT,
+  SETTINGS_INDEX,
+  SETTINGS_SECTIONS,
+  WINDOWS_SHELL_HINT,
+  matchRows,
+  splitHighlight,
+  type SectionId,
+} from "../../lib/settings/settingsIndex";
 import ClustersSection, { type ClustersSectionProps } from "./ClustersSection";
 import SettingRow from "./SettingRow";
+import SettingsNav from "./SettingsNav";
 import WeakenConfirm from "./WeakenConfirm";
 
-export const FORCE_DELETE_HINT = 'Force delete always requires typing "force delete".';
+// Hint strings live in the pure search index (they are searched); re-exported here.
+export { FORCE_DELETE_HINT, WINDOWS_SHELL_HINT };
 export const SETTINGS_READONLY_TEXT = "Settings are read-only — changes cannot be saved";
 
 export type SettingsPanelProps = {
@@ -93,9 +104,6 @@ export type SettingsPanelProps = {
   /** CS-37 (37-3a): Settings › Clusters wiring; absent ⇒ the section is not rendered. */
   safeClusters?: ClustersSectionProps;
 };
-
-/** CS-H10 D4: static hint under the Terminal shell select. */
-export const WINDOWS_SHELL_HINT = "Applies to new terminals. cmd has no command links.";
 
 /** Focusable elements inside the dialog (the Tab trap cycles these). */
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
@@ -354,6 +362,36 @@ function TableSelect<T extends string>({ id, value, options, writable, described
   );
 }
 
+type SettingsGroupProps = {
+  id: SectionId;
+  /** `useId()` of the panel; the heading id is `<base>-<section id>`. */
+  headingBase: string;
+  hidden: boolean;
+  /** Frozen test id of the pre-CS-52 groups (inspector / table). */
+  testId?: string;
+  children: ReactNode;
+};
+
+/** CS-52: one labelled `<section>` with a real `<h3>`; the nav scrolls to `data-section`. */
+function SettingsGroup({ id, headingBase, hidden, testId, children }: SettingsGroupProps) {
+  const label = SETTINGS_SECTIONS.find((s) => s.id === id)?.label ?? id;
+  const headingId = `${headingBase}-${id}`;
+  return (
+    <section
+      data-section={id}
+      data-testid={testId ?? `settings-group-${id}`}
+      aria-labelledby={headingId}
+      hidden={hidden}
+      className="flex flex-col gap-3"
+    >
+      <h3 id={headingId} className="text-sm font-semibold text-fg">
+        {label}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
 export default function SettingsPanel({
   snapshot,
   onChange,
@@ -400,6 +438,55 @@ export default function SettingsPanel({
   const thresholdErrorId = useId();
   const hiddenRowsId = useId();
   const rowMenuId = useId();
+  const headingBase = useId();
+
+  // CS-52: search (local, never persisted) + scroll-spy nav (design D1, D4).
+  const [query, setQuery] = useState("");
+  const [activeSection, setActiveSection] = useState<SectionId | null>(null);
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  /** Ignore scroll-spy updates right after a nav click (smooth scroll in flight). */
+  const spyLockUntil = useRef(0);
+  const renderedSections = SETTINGS_SECTIONS.filter(
+    (s) => (s.id !== "terminal" || showWindowsShell) && (s.id !== "clusters" || safeClusters !== undefined),
+  );
+  const matched = matchRows(query);
+  const sectionShown = (id: SectionId): boolean =>
+    SETTINGS_INDEX.some((row) => row.section === id && matched.has(row.id));
+  const hiddenSections = new Set<SectionId>(renderedSections.filter((s) => !sectionShown(s.id)).map((s) => s.id));
+  const noMatch = query.trim() !== "" && hiddenSections.size === renderedSections.length;
+  const currentSection: SectionId | null = activeSection ?? renderedSections[0]?.id ?? null;
+  /** Props shared by every `SettingRow`: search highlight + hide when not matching. */
+  const rp = (key: string): { query: string; hidden: boolean } => ({ query, hidden: !matched.has(key) });
+
+  function sectionEl(id: SectionId): HTMLElement | null {
+    return paneRef.current?.querySelector<HTMLElement>(`[data-section="${id}"]`) ?? null;
+  }
+
+  function selectSection(id: SectionId): void {
+    setActiveSection(id);
+    spyLockUntil.current = Date.now() + 400;
+    const el = sectionEl(id);
+    if (el !== null && typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "start" });
+  }
+
+  /** offsetTop based (jsdom has no layout, so no IntersectionObserver). */
+  function onPaneScroll(): void {
+    const pane = paneRef.current;
+    if (pane === null || Date.now() < spyLockUntil.current) return;
+    const shown = renderedSections.filter((s) => !hiddenSections.has(s.id));
+    let current: SectionId | null = shown[0]?.id ?? null;
+    const top = pane.scrollTop + 8;
+    for (const s of shown) {
+      const el = sectionEl(s.id);
+      if (el !== null && el.offsetTop <= top) current = s.id;
+    }
+    // A pane scrolled to its end cannot bring the last short section to the top.
+    if (pane.scrollHeight > pane.clientHeight && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) {
+      current = shown[shown.length - 1]?.id ?? current;
+    }
+    if (current !== null) setActiveSection(current);
+  }
 
   // Initial focus: first enabled control; read-only ⇒ the Close button.
   // CS-37: opened for one cluster ⇒ ClustersSection focuses that row's switch.
@@ -444,6 +531,12 @@ export default function SettingsPanel({
       // Consumed here — the App's window listener must never see it.
       event.preventDefault();
       event.stopPropagation();
+      if (query !== "") {
+        // CS-52: a non-empty query is cleared first; focus stays in search.
+        setQuery("");
+        searchRef.current?.focus();
+        return;
+      }
       if (weakenPending) {
         keepTypedDelete();
         return;
@@ -458,7 +551,7 @@ export default function SettingsPanel({
       const root = dialogRef.current;
       if (root === null) return;
       const focusables = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (el) => !el.hasAttribute("disabled"),
+        (el) => !el.hasAttribute("disabled") && el.closest("[hidden]") === null,
       );
       if (focusables.length === 0) return;
       const current = focusables.indexOf(document.activeElement as HTMLElement);
@@ -484,10 +577,21 @@ export default function SettingsPanel({
         aria-label="Settings"
         data-testid="settings-panel"
         onKeyDown={onKeyDown}
-        className="flex max-h-[70vh] w-full max-w-xl flex-col rounded border border-border2 bg-panel shadow-xl shadow-bg/60"
+        className="flex h-[32.5rem] max-h-[80vh] w-full max-w-[47.5rem] flex-col rounded border border-border2 bg-panel shadow-xl shadow-bg/60"
       >
-        <header className="flex items-center justify-between border-b border-border px-4 py-2.5">
+        <header className="flex items-center gap-3 border-b border-border px-4 py-2.5">
           <h2 className="text-sm font-semibold text-fg">Settings</h2>
+          <input
+            ref={searchRef}
+            type="search"
+            name="Search settings"
+            aria-label="Search settings"
+            placeholder="Search settings"
+            autoComplete="off"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="ml-auto h-7 w-56 rounded border border-border bg-bg2 px-2 text-sm text-fg outline-none placeholder:text-faint hover:border-border2 focus-visible:ring-1 focus-visible:ring-accent"
+          />
           <button
             ref={closeRef}
             type="button"
@@ -498,7 +602,14 @@ export default function SettingsPanel({
             <Icon name="close" />
           </button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div className="flex min-h-0 flex-1">
+        <SettingsNav
+          sections={renderedSections}
+          active={currentSection}
+          hiddenSections={hiddenSections}
+          onSelect={selectSection}
+        />
+        <div ref={paneRef} onScroll={onPaneScroll} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {error != null && error !== "" && (
             <div
               data-testid="settings-error"
@@ -533,9 +644,16 @@ export default function SettingsPanel({
               ))}
             </ul>
           )}
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-6">
+            {noMatch && (
+              <p role="status" className="text-sm text-muted">
+                No settings match “{query.trim()}”.
+              </p>
+            )}
+            <SettingsGroup id="appearance" headingBase={headingBase} hidden={hiddenSections.has("appearance")}>
             <SettingRow
               settingKey="workbench.theme"
+              {...rp("workbench.theme")}
               label={SETTING_LABELS["workbench.theme"]}
               controlId={themeId}
               modified={isModified("workbench.theme")}
@@ -560,6 +678,7 @@ export default function SettingsPanel({
             />
             <SettingRow
               settingKey="table.density"
+              {...rp("table.density")}
               label={SETTING_LABELS["table.density"]}
               controlId={densityId}
               modified={isModified("table.density")}
@@ -580,8 +699,42 @@ export default function SettingsPanel({
                 </select>
               }
             />
+            {/* CS-26 (R-26-4) Tab colors: an h4 group inside Appearance. DOM
+                order (= Tab order) per CS-52 D2: Theme → density → Tab colors
+                → typed delete → Inspector → … → On cluster switch (last). */}
+            <div
+              data-testid="settings-group-colors"
+              hidden={!matched.has("workbench.groupColors")}
+              className="flex flex-col gap-2"
+            >
+              <h4 className="text-sm font-semibold text-fg">
+                {splitHighlight(SETTING_LABELS["workbench.groupColors"], query).map((part, index) =>
+                  part.match ? (
+                    <mark key={index} className="rounded-sm bg-accent/25 text-fg">
+                      {part.text}
+                    </mark>
+                  ) : (
+                    part.text
+                  ),
+                )}
+              </h4>
+              {NAV_GROUP_IDS.map((id) => (
+                <GroupColorRow
+                  key={id}
+                  id={id}
+                  colors={groupColors}
+                  writable={writable}
+                  describedBy={controlDescribedBy}
+                  onChange={onChange}
+                  onReset={onReset}
+                />
+              ))}
+            </div>
+            </SettingsGroup>
+            <SettingsGroup id="safety" headingBase={headingBase} hidden={hiddenSections.has("safety")}>
             <SettingRow
               settingKey="confirm.typedDelete"
+              {...rp("confirm.typedDelete")}
               label={SETTING_LABELS["confirm.typedDelete"]}
               controlId={typedId}
               modified={isModified("confirm.typedDelete")}
@@ -604,32 +757,21 @@ export default function SettingsPanel({
             />
             {/* The hint lives OUTSIDE the checkbox label (accessible name
                 stays exact) and is linked via aria-describedby (ui-ux §6). */}
-            <p id={hintId} className="text-xs text-faint">
+            <p id={hintId} hidden={!matched.has("confirm.typedDelete")} className="text-xs text-faint">
               {FORCE_DELETE_HINT}
             </p>
-            {/* CS-26 (R-26-4): Tab colors — AFTER the typed-delete row,
-                BEFORE "On cluster switch" (frozen Tab order: the switch
-                select stays the last focusable control). */}
-            <section data-testid="settings-group-colors" className="flex flex-col gap-2">
-              <h3 className="text-sm font-semibold text-fg">{SETTING_LABELS["workbench.groupColors"]}</h3>
-              {NAV_GROUP_IDS.map((id) => (
-                <GroupColorRow
-                  key={id}
-                  id={id}
-                  colors={groupColors}
-                  writable={writable}
-                  describedBy={controlDescribedBy}
-                  onChange={onChange}
-                  onReset={onReset}
-                />
-              ))}
-            </section>
-            {/* CS-34-3 (ui-ux §8): Inspector group — after Tab colors, BEFORE
+            </SettingsGroup>
+            {/* CS-34-3 (ui-ux §8): Inspector group — after Safety, BEFORE
                 "On cluster switch" (that select stays the last control). */}
-            <section data-testid="settings-group-inspector" className="flex flex-col gap-3">
-              <h3 className="text-sm font-semibold text-fg">Inspector</h3>
+            <SettingsGroup
+              id="inspector"
+              headingBase={headingBase}
+              hidden={hiddenSections.has("inspector")}
+              testId="settings-group-inspector"
+            >
               <SettingRow
                 settingKey="inspector.podLayout"
+                {...rp("inspector.podLayout")}
                 label={SETTING_LABELS["inspector.podLayout"]}
                 controlId={inspPodLayoutId}
                 modified={isModified("inspector.podLayout")}
@@ -652,6 +794,7 @@ export default function SettingsPanel({
               />
               <SettingRow
                 settingKey="inspector.rememberCollapsed"
+                {...rp("inspector.rememberCollapsed")}
                 label={SETTING_LABELS["inspector.rememberCollapsed"]}
                 controlId={inspRememberId}
                 modified={isModified("inspector.rememberCollapsed")}
@@ -683,6 +826,7 @@ export default function SettingsPanel({
               />
               <SettingRow
                 settingKey="inspector.width"
+                {...rp("inspector.width")}
                 label={SETTING_LABELS["inspector.width"]}
                 controlId={inspWidthId}
                 modified={isModified("inspector.width")}
@@ -715,6 +859,7 @@ export default function SettingsPanel({
                 <SettingRow
                   key={key}
                   settingKey={key}
+                  {...rp(key)}
                   label={SETTING_LABELS[key]}
                   controlId={`${inspFlagIdBase}-${key}`}
                   modified={isModified(key)}
@@ -734,13 +879,18 @@ export default function SettingsPanel({
                   }
                 />
               ))}
-            </section>
+            </SettingsGroup>
             {/* CS-35 35-7b: Table group, before "On cluster switch" (the
                 switch select stays the last focusable control). */}
-            <section data-testid="settings-group-table" className="flex flex-col gap-3">
-              <h3 className="text-sm font-semibold text-fg">Table</h3>
+            <SettingsGroup
+              id="table"
+              headingBase={headingBase}
+              hidden={hiddenSections.has("table")}
+              testId="settings-group-table"
+            >
               <SettingRow
                 settingKey="table.sortCycle"
+                {...rp("table.sortCycle")}
                 label={SETTING_LABELS["table.sortCycle"]}
                 controlId={sortCycleId}
                 modified={isModified("table.sortCycle")}
@@ -760,6 +910,7 @@ export default function SettingsPanel({
               />
               <SettingRow
                 settingKey="table.confirmTypeThreshold"
+                {...rp("table.confirmTypeThreshold")}
                 label={SETTING_LABELS["table.confirmTypeThreshold"]}
                 controlId={thresholdId}
                 modified={isModified("table.confirmTypeThreshold")}
@@ -780,6 +931,7 @@ export default function SettingsPanel({
               />
               <SettingRow
                 settingKey="table.hiddenRowsOnFilter"
+                {...rp("table.hiddenRowsOnFilter")}
                 label={SETTING_LABELS["table.hiddenRowsOnFilter"]}
                 controlId={hiddenRowsId}
                 modified={isModified("table.hiddenRowsOnFilter")}
@@ -799,6 +951,7 @@ export default function SettingsPanel({
               />
               <SettingRow
                 settingKey="table.rowMenuHover"
+                {...rp("table.rowMenuHover")}
                 label={SETTING_LABELS["table.rowMenuHover"]}
                 controlId={rowMenuId}
                 modified={isModified("table.rowMenuHover")}
@@ -816,12 +969,14 @@ export default function SettingsPanel({
                   />
                 }
               />
-            </section>
+            </SettingsGroup>
             {/* CS-H10 D4: Windows-only shell choice, BEFORE "On cluster
                 switch" (the switch select stays the last focusable control). */}
             {showWindowsShell && (
+              <SettingsGroup id="terminal" headingBase={headingBase} hidden={hiddenSections.has("terminal")}>
               <SettingRow
                 settingKey="terminal.windowsShell"
+                {...rp("terminal.windowsShell")}
                 label={SETTING_LABELS["terminal.windowsShell"]}
                 controlId={windowsShellId}
                 modified={isModified("terminal.windowsShell")}
@@ -850,9 +1005,12 @@ export default function SettingsPanel({
                   </p>
                 }
               />
+              </SettingsGroup>
             )}
+            <SettingsGroup id="window" headingBase={headingBase} hidden={hiddenSections.has("window")}>
             <SettingRow
               settingKey="window.onClusterSwitch"
+              {...rp("window.onClusterSwitch")}
               label={SETTING_LABELS["window.onClusterSwitch"]}
               controlId={clusterSwitchId}
               modified={isModified("window.onClusterSwitch")}
@@ -880,8 +1038,14 @@ export default function SettingsPanel({
             />
             {/* CS-37 (37-3a): Settings › Clusters, last section; only when the
                 App passes the safe cluster wiring (pure view otherwise). */}
-            {safeClusters !== undefined && <ClustersSection {...safeClusters} />}
+            </SettingsGroup>
+            {safeClusters !== undefined && (
+              <div data-section="clusters" hidden={hiddenSections.has("clusters")}>
+                <ClustersSection {...safeClusters} />
+              </div>
+            )}
           </div>
+        </div>
         </div>
       </div>
     </div>
