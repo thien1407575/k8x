@@ -211,7 +211,7 @@ function VarRow({
   if (v.type === "value") {
     value = (
       <>
-        <span data-testid="env-value" className="mono min-w-0 whitespace-pre-wrap break-all text-fg">
+        <span data-testid="env-value" className="mono min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-fg">
           {v.value}
         </span>
         {v.truncated && (
