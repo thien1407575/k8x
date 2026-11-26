@@ -26,8 +26,25 @@ export type SourceStatus =
 export type SourceHealth = "ok" | "partial" | "unavailable" | "empty";
 /** G1 M1: cluster flags that need trust (wire names, camelCase). */
 export type ContextFlag = "insecureSkipTlsVerify" | "proxyUrl";
-/** G1 H1/H2/M1: why a context can never be connected (trust does not change it). */
-export type UnavailableReason = "crossFileReference" | "fileReferenceNotAllowed" | "programPathNotAllowed";
+/** G1 H1/H2/M1 (+ round 2 C1 `programEnvNotAllowed`): why a context can never be connected (trust does not change it). */
+export type UnavailableReason =
+  | "crossFileReference"
+  | "fileReferenceNotAllowed"
+  | "programPathNotAllowed"
+  | "programEnvNotAllowed";
+/** G1 round 2 C2: non-secret indicators of one program of a file (design §3.7).
+ * Argument values, environment values and the full path are never on the wire. */
+export type ProgramInfo = {
+  /** Basename only. */
+  name: string;
+  /** true = fixed (absolute) path, false = found on PATH. */
+  absolute: boolean;
+  argCount: number;
+  /** Environment variable NAMES, sorted; never values. */
+  envNames: string[];
+  /** Shell or script interpreter: the UI shows a stronger warning. */
+  interpreter: boolean;
+};
 
 export type FileReport = {
   path: string;
@@ -42,6 +59,10 @@ export type FileReport = {
   trusted: boolean;
   /** false = kept out of the terminal KUBECONFIG (design §3.5). */
   inTerminal: boolean;
+  /** G1 round 2 C2: one entry per distinct program of any user of the file. */
+  programs: ProgramInfo[];
+  /** G1 round 2 C4: the exact key the trust store uses (canonical path); Revoke sends it. */
+  trustKey: string | null;
 };
 /** Structural subset of the per-context meta of `design.md` §3. */
 export type ContextMetaView = { name: string; needsTrust: boolean; unavailable: UnavailableReason | null };
@@ -83,11 +104,12 @@ export const PATH_CHECK_REASONS = {
 /** Paste file names: one component, <= 64 chars (design §5; Rust is authoritative). */
 export const PASTE_NAME_MAX_CHARS = 64;
 export const PASTE_NAME_REASON = "Use a name like prod.yaml: letters, digits, - and _, ending in .yaml or .yml.";
-/** Copy of the three refusals that no trust can lift (ui-ux.md §8; stable for tests). */
+/** Copy of the refusals that no trust can lift (ui-ux.md §2.4, §8; stable for tests). */
 export const UNAVAILABLE_COPY = {
   crossFileReference: "This context uses a cluster or user from another file, so k8x will not connect it.",
   fileReferenceNotAllowed: "This file points to a file outside its folder, so k8x will not read it.",
   programPathNotAllowed: "This file points to a program next to it, so k8x will not run it.",
+  programEnvNotAllowed: "This file changes how its program starts, so k8x will not run it.",
 } as const;
 
 const NOT_IMPLEMENTED = "CS-36 36-3: not implemented";
@@ -190,6 +212,29 @@ export function trustBlock(_file: FileReport): TrustBlock | null {
 
 /** Body of the inline "Trust this file…" confirmation; names every program. */
 export function trustConfirmCopy(_programs: readonly string[]): string {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** G1 round 2 C2 (ui-ux.md §2.4): `Runs a program: <name> · <found on PATH | at a
+ * fixed path> · <no arguments | 1 argument | N arguments>[ · sets NAME, NAME]`.
+ * Env names in the order given (the wire sends them sorted). */
+export function programLine(_p: ProgramInfo): string {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** G1 round 2 C2: the stronger warning for a shell or script interpreter, else `null`. */
+export function programWarning(_p: ProgramInfo): string | null {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** G1 round 2 C4: the key Revoke sends (`FileReport.trustKey`, never the display
+ * path); `null` (button disabled) when the file is not trusted or has no key. */
+export function revokeKey(_file: FileReport): string | null {
+  throw new Error(NOT_IMPLEMENTED);
+}
+
+/** G1 round 2 C4: live-region text after Revoke; `removed` is the command result. */
+export function revokeAnnouncement(_label: string, _removed: boolean): string {
   throw new Error(NOT_IMPLEMENTED);
 }
 

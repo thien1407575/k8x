@@ -22,6 +22,10 @@ import {
   flagLabel,
   isFirstRun,
   pasteNameCheck,
+  programLine,
+  programWarning,
+  revokeAnnouncement,
+  revokeKey,
   shadowedHeadline,
   shadowedLine,
   sourceHealth,
@@ -33,6 +37,7 @@ import {
   unavailableCopy,
   withUnavailable,
   type FileReport,
+  type ProgramInfo,
   type SourceContext,
   type SourceReport,
   type SourceStatus,
@@ -49,6 +54,8 @@ const file = (path: string, status: SourceStatus, contexts = 1, over: Partial<Fi
   needsTrust: false,
   trusted: false,
   inTerminal: true,
+  programs: [],
+  trustKey: null,
   ...over,
 });
 const ctx = (name: string, source: string | null, current = false): SourceContext => ({ name, current, source });
@@ -419,5 +426,76 @@ describe("pasteNameCheck (G1 M4; Rust re-validates)", () => {
       expect(r.ok, `should reject ${JSON.stringify(t)}`).toBe(false);
       if (!r.ok) expect(r.reason).toBe(PASTE_NAME_REASON);
     }
+  });
+});
+
+// G1 fix round 2 (security-design-review-r2.md C1, C2, C4)
+describe("program indicators (G1 round 2 C2)", () => {
+  const prog = (over: Partial<ProgramInfo> = {}): ProgramInfo => ({
+    name: "aws",
+    absolute: false,
+    argCount: 1,
+    envNames: ["AWS_PROFILE"],
+    interpreter: false,
+    ...over,
+  });
+
+  it("formats PATH lookup, argument count and env names", () => {
+    expect(programLine(prog())).toBe("Runs a program: aws · found on PATH · 1 argument · sets AWS_PROFILE");
+    expect(programLine(prog({ argCount: 3, envNames: ["AWS_PROFILE", "AWS_REGION"] }))).toBe(
+      "Runs a program: aws · found on PATH · 3 arguments · sets AWS_PROFILE, AWS_REGION",
+    );
+  });
+
+  it("formats a fixed path with no arguments and no env", () => {
+    expect(programLine(prog({ name: "my-plugin.exe", absolute: true, argCount: 0, envNames: [] }))).toBe(
+      "Runs a program: my-plugin.exe · at a fixed path · no arguments",
+    );
+  });
+
+  it("warns about a shell or interpreter, and only then", () => {
+    expect(programWarning(prog({ name: "powershell", argCount: 3, interpreter: true }))).toBe(
+      "powershell is a shell or script interpreter. Its arguments can run anything; only trust this file if you wrote it.",
+    );
+    expect(programWarning(prog())).toBeNull();
+  });
+});
+
+describe("revoke by the trust key (G1 round 2 C4)", () => {
+  const key = "\\\\?\\C:\\h\\kube\\eks.yaml";
+
+  it("sends the canonical key, never the display path", () => {
+    const f = file("C:\\h\\kube\\eks.yaml", "ok", 1, { trusted: true, trustKey: key });
+    expect(revokeKey(f)).toBe(key);
+    expect(revokeKey(f)).not.toBe(f.path);
+  });
+
+  it("is null (Revoke disabled) without a key or when not trusted", () => {
+    expect(revokeKey(file("C:\\h\\kube\\eks.yaml", "ok", 1, { trusted: true, trustKey: null }))).toBeNull();
+    expect(revokeKey(file("C:\\h\\kube\\eks.yaml", "ok", 1, { trusted: false, trustKey: key }))).toBeNull();
+  });
+
+  it("announces the result, including when nothing was removed", () => {
+    expect(revokeAnnouncement("eks.yaml", true)).toBe("Revoked trust for eks.yaml.");
+    expect(revokeAnnouncement("eks.yaml", false)).toBe(
+      "Nothing to revoke for eks.yaml. Reload to see the current state.",
+    );
+  });
+});
+
+describe("program environment refusal (G1 round 2 C1)", () => {
+  it("has its own static sentence, distinct from the other refusals", () => {
+    const reasons: UnavailableReason[] = [
+      "crossFileReference",
+      "fileReferenceNotAllowed",
+      "programPathNotAllowed",
+      "programEnvNotAllowed",
+    ];
+    const copies = reasons.map(unavailableCopy);
+    expect(new Set(copies).size).toBe(4);
+    expect(unavailableCopy("programEnvNotAllowed")).toBe(
+      "This file changes how its program starts, so k8x will not run it.",
+    );
+    expect(UNAVAILABLE_COPY.programEnvNotAllowed).toBe(unavailableCopy("programEnvNotAllowed"));
   });
 });

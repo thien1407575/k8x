@@ -241,3 +241,130 @@ fn cs36_only_the_config_crate_names_the_trust_file() {
         "trust file name used outside k8x-config: {hits:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// G1 fix round 2 (security-design-review-r2.md C3, C4): wiring lints. The Zone B
+// call sites must route through the Zone A gates; `k8x-app` has no test target,
+// so the call sites are pinned by source text (design §7). Needles are substring
+// matches over comment-stripped text (N7 residual, reviewed at G2).
+
+/// Source text without `//` comment lines.
+fn code_only(src: &str) -> String {
+    src.lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Comment-stripped body of the top-level `fn <name>(` in `src` (up to the first
+/// `}` in column 0 after it).
+fn fn_body(src: &str, name: &str) -> Option<String> {
+    let at = src.find(&format!("fn {name}("))?;
+    let end = src[at..].find("\n}").map_or(src.len(), |i| at + i + 2);
+    Some(code_only(&src[at..end]))
+}
+
+/// `k8x-app/src/terminal.rs` and every file of `k8x-term/src`, comment-stripped.
+fn terminal_wiring_sources() -> Vec<(String, String)> {
+    let mut out = vec![(
+        "k8x-app/src/terminal.rs".to_owned(),
+        code_only(&must_read("k8x-app/src/terminal.rs")),
+    )];
+    let mut files = Vec::new();
+    rust_files(&crates_dir().join("k8x-term").join("src"), &mut files);
+    files.sort();
+    assert!(!files.is_empty(), "k8x-term/src has Rust files");
+    for f in files {
+        let text = fs::read_to_string(&f)
+            .unwrap_or_else(|_| panic!("read {}", f.display()))
+            .replace("\r\n", "\n");
+        out.push((f.display().to_string(), code_only(&text)));
+    }
+    out
+}
+
+/// C3: the terminal never gets the unfiltered list (untrusted / Unavailable files).
+/// Green today; it must stay green.
+#[test]
+fn cs36_terminal_wiring_never_names_readable_extra_files() {
+    let bad: Vec<String> = terminal_wiring_sources()
+        .into_iter()
+        .filter(|(_, code)| code.contains("readable_extra_files"))
+        .map(|(f, _)| f)
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "the terminal KUBECONFIG is built from terminal_extra_files, never readable_extra_files: {bad:?}"
+    );
+}
+
+/// C3: the terminal wiring uses the filtered list (lands with 36-2).
+#[test]
+fn cs36_terminal_wiring_uses_terminal_extra_files() {
+    assert!(
+        terminal_wiring_sources()
+            .iter()
+            .any(|(_, code)| code.contains("terminal_extra_files(")),
+        "terminal.rs / k8x-term must build the extra KUBECONFIG entries from terminal_extra_files()"
+    );
+}
+
+/// C3: `cluster_connect` goes through the trust/containment gate (lands with 36-2).
+#[test]
+fn cs36_connect_wiring_uses_connectable_not_connect_with() {
+    let src = must_read("k8x-app/src/commands.rs");
+    let body = fn_body(&src, "cluster_connect").expect("commands.rs defines fn cluster_connect(");
+    assert!(
+        body.contains("connectable("),
+        "cluster_connect must obtain its kubeconfig from MergedKubeconfig::connectable"
+    );
+    assert!(
+        !body.contains("connect_with("),
+        "cluster_connect must not call ClusterConnection::connect_with (it reloads kubeconfig and bypasses the gate); use connect_with_kubeconfig"
+    );
+}
+
+/// C3: the trust command re-checks the bytes before storing trust (36-2).
+#[test]
+fn cs36_trust_command_checks_trust_candidate_first() {
+    let src = must_read("k8x-app/src/kubeconfig_sources.rs");
+    let body = fn_body(&src, "kubeconfig_source_trust").expect("fn kubeconfig_source_trust(");
+    let check = body
+        .find("trust_candidate(")
+        .expect("kubeconfig_source_trust calls trust_candidate(");
+    let store = body
+        .find("trust_kubeconfig_file(")
+        .expect("kubeconfig_source_trust calls trust_kubeconfig_file(");
+    assert!(
+        check < store,
+        "trust_candidate (re-read + hash check) must come before trust_kubeconfig_file"
+    );
+}
+
+/// C4: revoke takes the canonical key and reports whether it removed anything (36-2).
+#[test]
+fn cs36_untrust_command_takes_the_trust_key() {
+    let src = must_read("k8x-app/src/kubeconfig_sources.rs");
+    let sig = command_signature(&src, "kubeconfig_source_untrust")
+        .expect("`kubeconfig_source_untrust` is a #[tauri::command]");
+    assert!(
+        sig.contains("trust_key"),
+        "untrust takes FileReport.trust_key, never a display path: {sig}"
+    );
+    let body = fn_body(&src, "kubeconfig_source_untrust").expect("fn kubeconfig_source_untrust(");
+    assert!(body.contains("untrust_kubeconfig_file("));
+    assert!(
+        body.contains("removed"),
+        "the result reports `removed` (Nothing to revoke in the UI)"
+    );
+}
+
+/// C4: removing a source drops the trust of its files (36-2).
+#[test]
+fn cs36_remove_command_drops_trust_keys() {
+    let src = must_read("k8x-app/src/kubeconfig_sources.rs");
+    let body = fn_body(&src, "kubeconfig_source_remove").expect("fn kubeconfig_source_remove(");
+    for must in ["trust_keys_for(", "untrust_kubeconfig_file("] {
+        assert!(body.contains(must), "kubeconfig_source_remove must call `{must}`");
+    }
+}
