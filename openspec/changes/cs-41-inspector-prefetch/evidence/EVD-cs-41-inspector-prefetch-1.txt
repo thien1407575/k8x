@@ -1,0 +1,6 @@
+CS-41 slice 41-1 evidence (2026-11-26)
+$ pnpm -C ui exec vitest run src/lib/inspectorPrefetch.test.ts
+ PASS src/lib/inspectorPrefetch.test.ts (25 tests) -> 25 passed (red on the stub before)
+$ pnpm -C ui exec eslint src/lib/inspectorPrefetch.ts -> clean
+$ just ui-check -> tsc FAILS only on ui/src/components/inspector/InspectorView.prefetch.test.tsx
+  (prop `peekDescribe` missing on InspectorViewProps) = slice 41-2 red test, out of 41-1 scope.

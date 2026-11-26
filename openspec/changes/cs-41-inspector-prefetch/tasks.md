@@ -19,9 +19,9 @@ Allowed files:
 - `ui/src/lib/inspectorPrefetch.ts` (replace the stub body; keep every exported name/signature)
 
 Tasks:
-- [ ] 1.1 `clampPrefetchCount` (integer floor, NaN/negative → 0, max 50).
-- [ ] 1.2 `createInspectorPrefetch`: cache (TTL, LRU), queue, generation, concurrency, `schedule` / `peek` / `load` / `cancel` / `clear` per design §2.
-- [ ] 1.3 Prefetch branch swallows rejections (no unhandled rejection); no `console.*`, no storage.
+- [x] 1.1 `clampPrefetchCount` (integer floor, NaN/negative → 0, max 50).
+- [x] 1.2 `createInspectorPrefetch`: cache (TTL, LRU), queue, generation, concurrency, `schedule` / `peek` / `load` / `cancel` / `clear` per design §2.
+- [x] 1.3 Prefetch branch swallows rejections (no unhandled rejection); no `console.*`, no storage.
 
 Checks: `just ui-check` (`inspectorPrefetch.test.ts` red → green; every existing test green), `just guard`.
 DoD: acceptance green; no new dependency; no `any`; ESLint clean.

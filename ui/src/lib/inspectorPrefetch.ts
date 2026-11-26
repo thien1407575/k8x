@@ -1,8 +1,8 @@
 /**
- * CS-41 STUB — signatures are FROZEN by `inspectorPrefetch.test.ts`
- * (openspec/changes/cs-41-inspector-prefetch/design.md §2). The implementer
- * (slice 41-1) replaces the body; the exports below must keep their names,
- * parameter lists and semantics.
+ * CS-41 — in-memory prefetch cache for pod Inspector describe data
+ * (openspec/changes/cs-41-inspector-prefetch/design.md §2). Signatures are
+ * frozen by `inspectorPrefetch.test.ts`. Memory only: no storage, no logging;
+ * the payload is an opaque value.
  */
 import type { PodDescribe } from "./api";
 
@@ -54,10 +54,127 @@ export type InspectorPrefetch = {
   clear(): void;
 };
 
-export function clampPrefetchCount(_n: number): number {
-  throw new Error("not implemented (CS-41 slice 41-1)");
+export function clampPrefetchCount(n: number): number {
+  if (Number.isNaN(n) || n <= 0) return 0;
+  return Math.min(Math.floor(n), PREFETCH_MAX_COUNT);
 }
 
-export function createInspectorPrefetch(_opts: PrefetchOptions): InspectorPrefetch {
-  throw new Error("not implemented (CS-41 slice 41-1)");
+type CacheEntry = { readonly data: PodDescribe; readonly fetchedAt: number };
+type QueueItem = { readonly clusterId: string; readonly namespace: string; readonly name: string };
+
+const podKey = (clusterId: string, namespace: string, pod: string): string =>
+  `${clusterId}/${namespace}/${pod}`;
+
+export function createInspectorPrefetch(opts: PrefetchOptions): InspectorPrefetch {
+  const network = opts.load;
+  const now = opts.now ?? (() => Date.now());
+  const ttlMs = opts.ttlMs ?? PREFETCH_TTL_MS;
+  const maxEntries = opts.maxEntries ?? PREFETCH_MAX_ENTRIES;
+  const concurrency = opts.concurrency ?? PREFETCH_CONCURRENCY;
+
+  // Map insertion order doubles as LRU order (oldest first).
+  const cache = new Map<string, CacheEntry>();
+  const inflight = new Map<string, Promise<PodDescribe>>();
+  let queue: QueueItem[] = [];
+  let generation = 0;
+  let lastScopeKey: string | null = null;
+  // Prefetch requests currently on the network (stale ones keep their slot).
+  let active = 0;
+
+  const isFresh = (entry: CacheEntry): boolean => now() - entry.fetchedAt < ttlMs;
+
+  const store = (key: string, data: PodDescribe): void => {
+    cache.delete(key);
+    cache.set(key, { data, fetchedAt: now() });
+    while (cache.size > maxEntries) {
+      const oldest = cache.keys().next();
+      if (oldest.done === true) break;
+      cache.delete(oldest.value);
+    }
+  };
+
+  const request = (item: QueueItem, prefetch: boolean): Promise<PodDescribe> => {
+    const key = podKey(item.clusterId, item.namespace, item.name);
+    const gen = generation;
+    if (prefetch) active += 1;
+    const tracked: Promise<PodDescribe> = network(item.clusterId, item.namespace, item.name).then(
+      (data) => {
+        if (inflight.get(key) === tracked) inflight.delete(key);
+        if (gen === generation) store(key, data);
+        if (prefetch) {
+          active -= 1;
+          pump();
+        }
+        return data;
+      },
+      (err: unknown) => {
+        if (inflight.get(key) === tracked) inflight.delete(key);
+        if (prefetch) {
+          active -= 1;
+          pump();
+        }
+        throw err;
+      },
+    );
+    inflight.set(key, tracked);
+    // The prefetch branch has no consumer: swallow its rejection.
+    if (prefetch) tracked.catch(() => undefined);
+    return tracked;
+  };
+
+  function pump(): void {
+    while (active < concurrency) {
+      const item = queue.shift();
+      if (item === undefined) return;
+      const key = podKey(item.clusterId, item.namespace, item.name);
+      const cached = cache.get(key);
+      if ((cached !== undefined && isFresh(cached)) || inflight.has(key)) continue;
+      void request(item, true);
+    }
+  }
+
+  const cancel = (): void => {
+    queue = [];
+    generation += 1;
+    lastScopeKey = null;
+  };
+
+  return {
+    schedule(scope, pods, count) {
+      const n = clampPrefetchCount(count);
+      if (n === 0 || pods.length === 0) return;
+      const scopeKey = `${scope.clusterId}/${scope.namespace}`;
+      if (scopeKey === lastScopeKey) return;
+      generation += 1;
+      lastScopeKey = scopeKey;
+      queue = pods
+        .slice(0, n)
+        .map((p) => ({ clusterId: scope.clusterId, namespace: p.namespace, name: p.name }));
+      pump();
+    },
+    peek(clusterId, namespace, pod) {
+      const key = podKey(clusterId, namespace, pod);
+      const entry = cache.get(key);
+      if (entry !== undefined) {
+        if (isFresh(entry)) {
+          cache.delete(key);
+          cache.set(key, entry);
+          return { kind: "fresh", data: entry.data, fetchedAt: entry.fetchedAt };
+        }
+        cache.delete(key);
+      }
+      const pending = inflight.get(key);
+      return pending === undefined ? null : { kind: "inflight", promise: pending };
+    },
+    load(clusterId, namespace, pod) {
+      const pending = inflight.get(podKey(clusterId, namespace, pod));
+      if (pending !== undefined) return pending;
+      return request({ clusterId, namespace, name: pod }, false);
+    },
+    cancel,
+    clear() {
+      cancel();
+      cache.clear();
+    },
+  };
 }
