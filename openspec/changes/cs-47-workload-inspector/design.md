@@ -39,7 +39,7 @@ Pure modules in `ui/src/lib/inspect/workload/` (stubs committed, tests red): `he
 
 Warning escalation (`ctx.warnings`): only an `ok`/`info` result becomes warn · **Warnings** (reason appended); it never softens warn/err. Degraded is `warn`, not `err`, as in the mockup.
 
-Badge: `ModelBadge = { tone, text: label }` (CS-46 tones cover ok/warn/err/info/muted). Tone is never alone: badge/chip = icon + text + colour (existing `TONE_VIEW`).
+Badge: `ModelBadge = { tone, text: label }` (CS-46 tones cover ok/warn/err/info/muted). Tone is never alone: badge/chip = icon + text + colour. `TONE_VIEW` is a private const of `ResourceTable.tsx`, so both inspector and list render through one NEW shared `components/inspector/workload/HealthChip.tsx` (icon names `check|warning|error|info|status-dot`, same classes; `muted` maps to the neutral view). `ResourceTable` imports it; `TONE_VIEW` is not exported or changed.
 
 ## 3. Conditions (`conditions.ts`, frozen)
 

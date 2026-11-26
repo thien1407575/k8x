@@ -35,9 +35,9 @@ Checks: `just ui-check`. DoD: the five red files green; implementer tests green;
 
 Allowed files:
 - `ui/src/components/inspector/ObjectInspector.tsx` (only: workload kind detection, `badge` into the model call, `WorkloadOverview` at the top of the Overview panel, `rootHealth` into the existing `topology` prop, optional `onOpenLogs` prop)
-- `ui/src/components/inspector/workload/WorkloadOverview.tsx`, `WorkloadSections.tsx`, `ConditionsTable.tsx`, `useWorkloadChildren.ts` (NEW)
+- `ui/src/components/inspector/workload/WorkloadOverview.tsx`, `WorkloadSections.tsx`, `ConditionsTable.tsx`, `HealthChip.tsx`, `useWorkloadChildren.ts` (NEW; `HealthChip` is also imported by 47-3)
 - `ui/src/components/inspector/workload/WorkloadOverview.test.tsx`, `useWorkloadChildren.test.tsx` (NEW, implementer-owned)
-- `ui/src/App.tsx` (only: pass `onOpenLogs` to the ObjectInspector mount using the command the Pod inspector already uses; if no such command exists for a namespace+pod, omit the prop and say so in the PR)
+- `ui/src/App.tsx` (only: pass `onOpenLogs={(pod) => openLogs(pod)}` to the ObjectInspector mount; `openLogs(pod: PodRef)` exists in App and is the CS-15 entry point, so the prop is wired, not omitted - G1 ruling on OQ6)
 
 Tasks:
 - [ ] 2.1 Header badge from `workloadHealthOf` (non-workload kinds: unchanged DOM, no new call).
@@ -55,7 +55,7 @@ Allowed files:
 - `ui/src/components/ResourceTable.tsx` (only: synthetic Health column for the five workload gvrs + `useWarningEvents` for them)
 - `ui/src/components/topology/TopologyPanel.tsx` (only: optional `rootHealth` prop and the overlay after load)
 - `ui/src/components/ResourceTable.workloadHealth.test.tsx`, `ui/src/components/topology/TopologyPanel.health.test.tsx` (NEW, implementer-owned)
-- `ui/src/lib/mock/demoMatrix.ts` (only if the demo Warning events lack a matching `Object` cell for `payments-gateway` / `checkout-db-0`; fixture rows only)
+- `ui/src/lib/mock/demoMatrix.ts` (only if the demo Warning events lack a matching `Object` cell for `payments-gateway` (Deployment) / `payments-db` (StatefulSet); fixture rows only)
 
 Tasks:
 - [ ] 3.1 Health column: chip icon + text + tone, sortable by `TONE_RANK`, absent for other kinds, hidden by the existing column controls like any column.
