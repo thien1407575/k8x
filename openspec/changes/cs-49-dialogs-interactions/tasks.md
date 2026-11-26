@@ -61,12 +61,12 @@ Allowed files:
 - `ui/src/components/list/RowMenu.tsx` (only the `RowMenuButton` popover placement via `placePopover`, ui-ux §6)
 
 Tasks:
-- [ ] 3.1 `placePopover` per §4.1.
-- [ ] 3.2 Portalled, fixed, `z-50` popover with `anchor` per §4.2; same for the pod dialog host.
-- [ ] 3.3 Pod Inspector: inert port text, single icon start control; remove `onPortQuickForward` (§4.3).
-- [ ] 3.4 Service Inspector: remove `service-forward-header`; rows open the popover with `preselected`.
+- [x] 3.1 `placePopover` per §4.1.
+- [x] 3.2 Portalled, fixed, `z-50` popover with `anchor` per §4.2; same for the pod dialog host.
+- [x] 3.3 Pod Inspector: inert port text, single icon start control; remove `onPortQuickForward` (§4.3).
+- [x] 3.4 Service Inspector: remove `service-forward-header`; rows open the popover with `preselected`.
 
-- [ ] 3.5 Row ⋯ menu popover clamped/flipped with `placePopover` (ui-ux §6).
+- [x] 3.5 Row ⋯ menu popover clamped/flipped with `placePopover` (ui-ux §6).
 
 Checks: as above. Integrity-ack expected (exact): `components/inspector/InspectorView.portForward.test.tsx` (chip quick-forward), `App.inspectorPortForward.test.tsx`, `components/inspector/object/ObjectBody.serviceForward.test.tsx` and `components/inspector/ObjectInspector.servicePorts.test.tsx` (`service-forward-header`).
 
