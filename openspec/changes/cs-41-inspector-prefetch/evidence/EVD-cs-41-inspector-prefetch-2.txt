@@ -1,0 +1,7 @@
+EVD-2 — slice 41-2 task 2.1 (InspectorView peekDescribe prop), fix round 1
+- just ui-check: tsc PASS (TS2322 x4 gone). eslint FAIL: 3x @typescript-eslint/no-unused-vars
+  at ui/src/components/inspector/InspectorView.prefetch.test.tsx:45 (_c,_n,_p) - planner-owned
+  READ-ONLY test, not edited -> Integrity-ack for Opus.
+- pnpm -C ui exec vitest run: 398 files / 3918 tests passed
+  (incl. InspectorView.prefetch.test.tsx, inspectorPrefetch.test.ts).
+- Not done (rest of 41-2): 2.2 hook, 2.3 App wiring, 2.4 App test.

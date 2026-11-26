@@ -35,7 +35,7 @@ Allowed files:
 - `ui/src/App.inspectorPrefetch.test.tsx` (NEW, implementer-owned, see below)
 
 Tasks:
-- [ ] 2.1 `InspectorView`: `peekDescribe` read once in the `useState` initialisers; omitted/`null` ⇒ unchanged.
+- [x] 2.1 `InspectorView`: `peekDescribe` read once in the `useState` initialisers; omitted/`null` ⇒ unchanged.
 - [ ] 2.2 `useInspectorPrefetch` per design §4 (single instance per App, ref for latest rows, `enabled` gating, `clear()` on unmount).
 - [ ] 2.3 App wiring: `enabled = !subsetMode && liveActivity !== null && windowClusterId !== null`; constant count `PREFETCH_DEFAULT_COUNT`.
 - [ ] 2.4 Write the implementer-owned App test below.
