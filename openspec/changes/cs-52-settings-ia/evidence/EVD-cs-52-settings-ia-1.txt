@@ -22,6 +22,12 @@ Integrity-ack report (existing tests NOT edited; G2 applies the acks):
         last control (On cluster switch) now wraps to the search box (header order title · search · Close, design D3).
   Suggested replacement for both: assert wrap target = search box (writable) / first nav button after Close (read-only).
 
+Fix round 1 (task 1.7, commit [integrity-ack]):
+  I-1 applied; the two wrap tests recorded as I-1b / I-1c in design.md (needs G2 approval).
+  just ui-check after the fix: Test Files 2 failed | 447 passed (449); Tests 10 failed | 4628 passed (4638).
+  Remaining 10 = 5x App.emptyState (52-3) + 5x SettingsPanel.controls (52-2). SettingsPanel.focus.test.tsx: 11/11 pass.
+  BASE_REF=f8ce647 just guard: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK.
+
 Notes:
   - Punctuation-only queries match no row (settingsIndex.test.ts requires matchRows("(") to be empty although a label contains "(").
   - Modal size/height (D5) was applied now because the nav column needs the width; 52-2 only has to confirm it.

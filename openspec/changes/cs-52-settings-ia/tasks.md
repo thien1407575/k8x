@@ -28,7 +28,7 @@ Tasks:
 - [x] 1.4 Nav click → `scrollIntoView` on that section + active; scroll handler updates active (offsetTop based).
 - [x] 1.5 Search filters rows/sections via `hidden`; `<mark>` highlight in labels; "No settings match" status; Escape clears a non-empty query first.
 - [x] 1.6 Tab trap skips elements inside `[hidden]`; initial focus unchanged (Theme / Close when read-only).
-- [ ] 1.7 Integrity-ack I-1 as its own commit.
+- [x] 1.7 Integrity-ack I-1 as its own commit.
 
 Checks: `just ui-check` (`settingsIndex.test.ts`, `SettingsPanel.ia.test.tsx` red → green; every existing settings test green except I-1), `just guard`.
 DoD: acceptance green; `git diff --stat` only allowed files; no new dependency.
