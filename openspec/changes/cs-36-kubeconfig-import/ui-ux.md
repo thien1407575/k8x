@@ -72,7 +72,7 @@ Sources                                                           3 of 64
 
 The disclosure opens a `textarea` (mono, 8 rows, at most 1 MiB) and a **file name** field "Save as" (a name only, for example `prod.yaml`; no folder, k8x chooses it). **Create file** validates, creates the file in k8x's own folder and adds it. Hint (≤ 80ch): "k8x saves this text as a new file in its own folder. It never overwrites a file." After success the live region says where it was saved ("Saved prod.yaml in k8x's kubeconfigs folder. Delete it there if you no longer need it.") and the row shows the full path. Errors: "A file with this name already exists. Choose another name." / "Use a name like prod.yaml: letters, digits, - and _, ending in .yaml or .yml." / "Not a valid kubeconfig. Fix the YAML, then try again." / "Larger than 1 MiB, so it is not saved." The textarea is cleared after success and on close; its content is never kept in state longer than the dialog.
 
-### 2.4 Trust: programs and risky settings (H1, M1; round 2: N1, N2, N4)
+### 2.4 Trust: programs and risky settings (H1, M1; round 2: N1, N2, N4; C1 re-check: F4, OQ-13)
 
 A row of an extra source whose file contains a context that runs a program or sets a risky cluster flag shows an extra block below the path (never colour alone: warning icon + text):
 
@@ -82,18 +82,22 @@ A row of an extra source whose file contains a context that runs a program or se
 │   ⚠ aws is a shell or script interpreter. …  (only for an interpreter, see below)
 │   Skips TLS verification · Uses a proxy      (only when the flags are set)
 │   Contexts stay disabled ("needs trust") until you trust this file.
-│   [ Trust this file… ]
+│   [ Show program details ]                   (OQ-13: full path + arguments, plain text)
+│   [ Trust this file… ]                        (disabled until the details were shown)
 └
 ```
 
 - **Program line (C2, `programLine`):** one line per `FileReport.programs` entry: `Runs a program: <name> · <found on PATH | at a fixed path> · <no arguments | 1 argument | N arguments>[ · sets <NAME>, <NAME>]`. Only the basename, the absolute/PATH indicator, the argument COUNT and the environment variable NAMES are shown; argument values, environment values and the full path never are. The name is `mono`.
 - **Interpreter warning (C2, `programWarning`):** for a program that is a shell or script interpreter (`sh`, `bash`, `zsh`, `cmd`, `powershell`, `pwsh`, `python*`, `node`, `perl`, `ruby`, `wscript`, `cscript`, `mshta`, `rundll32`, `env`) a `warn` line follows its program line: "<name> is a shell or script interpreter. Its arguments can run anything; only trust this file if you wrote it." (icon + text, never colour alone). Other programs get no extra line.
 - **Headline variants:** a file that only sets flags (no program) shows "This file turns off TLS checks or uses a proxy" instead of "…can run a program on your computer", with no "Runs a program" line; the confirmation then says "k8x will connect to the clusters of this file with those settings." (matches `trustConfirmCopy([])`).
+- **Show program details (OQ-13, Opus G1 2026-11-26):** below the program lines a secondary button **Show program details** (`PROGRAM_DETAILS_BUTTON`) calls the owner-only `kubeconfig_source_program_detail(path, digest)` with the digest the row displays. The result replaces the button with a plain-text list (mono, `white-space: pre-wrap`, `overflow-wrap: anywhere`, React text nodes only: no HTML, no markdown, no link detection), one entry per program: the full path as written, then each argument on its own line. Environment values are never shown (only the names already on the program line). When `truncated` is set the list ends with the `muted` line "Some details were cut or cleaned for display." (`PROGRAM_DETAILS_TRUNCATED`). Errors: "The file changed. Review it again." (the block refreshes). The detail lives only in component state for that row; it is dropped on reload, on a digest change and when Settings closes.
+- **Trust needs the details (`trustEnabled`):** **Trust this file…** is disabled until a detail whose `digest` equals the row's current `FileReport.digest` has been loaded (also for a flags-only file, whose detail list is empty and says "No programs."), with the hint "Show the program details first." (`TRUST_NEEDS_DETAILS`, via `aria-describedby`). A file that is already trusted, does not need trust or has no digest never enables it.
 - **Trust this file…** opens an inline confirmation in the same block (no modal): "k8x will run `aws` with your user rights whenever a window connects to a context of this file. Only trust files you got from someone you trust. Trust ends if the file changes." Buttons **Trust file** (primary) and **Cancel**; focus moves to **Cancel** (the safe default); Escape cancels. **Trust file** sends the digest that was displayed; if the file changed meanwhile the inline error says "The file changed. Review it again." and the block refreshes.
 - Trusted: the block becomes an `ok` line "Trusted. Trust ends if the file changes." with **Revoke trust**; the live region announces "Trusted prod.yaml." / "Revoked trust for prod.yaml."
 - Read-only settings: both buttons are disabled with the existing read-only reason.
 - **Revoke (C4):** **Revoke trust** sends the file's `trustKey` (the exact key the trust is stored under, `revokeKey(file)`), never the displayed path; it is disabled when `revokeKey` is `null`. When the command reports that nothing was removed, the live region says "Nothing to revoke for prod.yaml. Reload to see the current state." instead of the success line. Removing a source also revokes the trust of its files (no extra prompt; the remove confirmation already says the source is forgotten).
-- A program whose environment changes how it starts (C1: any variable outside the allow-list, e.g. `PATH`, `LD_PRELOAD`, `NODE_OPTIONS`) is **not** trustable: the file's contexts show "This file changes how its program starts, so k8x will not run it." and no Trust button exists for them.
+- A program whose environment changes how it starts (C1, F1-F5: any variable outside the allow-list, e.g. `PATH`, `LD_PRELOAD`, `NODE_OPTIONS`, `AWS_PAGER`, `AWS_ENDPOINT_URL`, a malformed entry, or a gcp `cmd-drop-env`) is **not** trustable: the file's contexts show "This file changes how its program starts, so k8x will not run it." and no Trust button exists for them.
+- A user with both a program (`exec`) and an auth-provider is **not** trustable (F4): the file's contexts show "This file gives one user two sign-in methods, so k8x will not use it." and no Trust button exists for them.
 - A program path that is relative or inside the file's folder is **not** trustable: the file's contexts show the error "This file points to a program next to it, so k8x will not run it." and no Trust button exists.
 - A reference outside the file's folder shows "This file points to a file outside its folder, so k8x will not read it." (no Trust button). A cross-file reference shows "This context uses a cluster or user from another file, so k8x will not connect it." (no Trust button).
 - Terminal: a file kept out of the terminal `KUBECONFIG` shows the chip "Not in terminal" with the hint "A terminal opens only trusted files without cross-file names." When files were dropped for the 16 KiB cap the section shows a `warn` line "N files are not in the terminal because the list is too long."
@@ -148,6 +152,11 @@ Shown in the content area when `isFirstRun` (no context, no extra source, no bas
 | needs trust (row, flags only) | This file turns off TLS checks or uses a proxy. Trust it to enable its contexts. |
 | program path refused | This file points to a program next to it, so k8x will not run it. |
 | program env refused | This file changes how its program starts, so k8x will not run it. |
+| conflicting auth (`conflictingAuth`) | This file gives one user two sign-in methods, so k8x will not use it. |
+| program details button | Show program details |
+| program details truncated | Some details were cut or cleaned for display. |
+| program details empty | No programs. |
+| trust needs details | Show the program details first. |
 | program line | `programLine` in `sources.ts` (format in §2.4) |
 | interpreter warning | `<name> is a shell or script interpreter. Its arguments can run anything; only trust this file if you wrote it.` |
 | nothing to revoke | Nothing to revoke for <label>. Reload to see the current state. (`revokeAnnouncement(label, false)`; `true` gives "Revoked trust for <label>.") |
