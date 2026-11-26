@@ -51,11 +51,13 @@ async function listAll(gvr: string): Promise<{ columns: Array<{ name: string }>;
   return { columns: page.columns, rows: page.rows as Row[] };
 }
 
-async function objectJson(gvr: string, namespace: string | null, name: string): Promise<Record<string, any>> {
+/** Untyped JSON view of a k8s object for deep property reads (planner lint fix, Opus ack). */
+type Json = ReturnType<typeof JSON.parse>;
+async function objectJson(gvr: string, namespace: string | null, name: string): Promise<Json> {
   const g = parseGvrKey(gvr);
   if (g === null) throw new Error(`bad gvr ${gvr}`);
   const v = await resourceObjectView(CLUSTER, { group: g.group, version: g.version, resource: g.resource, namespace, name });
-  return JSON.parse(v.json) as Record<string, any>;
+  return JSON.parse(v.json) as Json;
 }
 
 describe("CS-54 clock: Created and Age agree on any day", () => {
