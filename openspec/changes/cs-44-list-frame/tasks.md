@@ -22,7 +22,7 @@ Report each as an Integrity-ack with file:line; the reviewer (not the implemente
 |---|---|---|
 | 44-1 | `ui/src/components/ResourceTable.test.tsx:146` | pins `resource-title` to contain the raw `apps/v1/deployments`; the friendly title is the point of this CS. New expectation: `Deployments`. |
 | 44-3 | `ui/src/components/shell/TabStrip.kind.test.tsx:58,60,62,64,113` | pin the short labels `deploy`, `svc`, `logs`, `sec`, `cm`; new expectations: `Deployments`, `Services`, `Logs`, `Secrets`, `ConfigMaps`. |
-| 44-2 | App tests that compare the full Pods header list (grep `columnheader` in `App.podColumns.test.tsx`, `App.usage.test.tsx`, `App.subset.test.tsx`, `App.live.test.tsx`, `PodsUsageTable*.test.tsx` when App passes `warnings`) | the Warning column is visible by default (design §8, Open question 4); each affected header list gains `Warning` after `Restarts`. Implementer lists exact file:line; reviewer edits. Tests calling `PodsTable` directly without `warnings` are unaffected. |
+| 44-2 | App tests that compare the full Pods header list (grep `columnheader` in `App.podColumns.test.tsx`, `App.usage.test.tsx`, `App.subset.test.tsx`, `App.live.test.tsx`, `App.columns.test.tsx`, `App.cs55.test.tsx` (CS-55, merged), `PodsUsageTable*.test.tsx` when App passes `warnings`) | the Warning column is visible by default (design §8, Open question 4); each affected header list gains `Warning` after `Restarts`. Implementer lists exact file:line; reviewer edits. Tests calling `PodsTable` directly without `warnings` are unaffected. |
 | 44-2 | any App test asserting `listResourceTable` call counts / `toHaveBeenCalledTimes` with the events call now present | one extra read-only events call per list load. Grep found none at base in `App.{resources,podColumns,usage,subset}.test.tsx`; list any other hit. |
 
 Known pins that **must NOT change** (the design keeps them green; if one fails, the implementation is wrong):
@@ -61,7 +61,7 @@ Allowed files:
 - `ui/src/components/PodsTable.tsx` (design §7)
 - `ui/src/lib/table/podWarnings.ts` (replace the stub body)
 - `ui/src/lib/usePodWarnings.ts` (NEW)
-- `ui/src/App.tsx` (**only** inside `renderPodsView`, ~4953-5034, plus the one `usePodWarnings` call and the `warnings` prop at the `PodsTable` mount; no other hunk)
+- `ui/src/App.tsx` (**only** inside `renderPodsView`, ~5010-5135 after the G1 sync with CS-55, plus the one `usePodWarnings` call and the `warnings` prop at the `PodsTable` mount; no other hunk)
 - `ui/src/lib/table/podColumns.ts` (ONLY if the column id `warning` must be registered there; additive)
 - `ui/src/App.podWarnings.test.tsx` (NEW, implementer-owned, see below)
 
@@ -82,7 +82,7 @@ DoD: acceptance + implementer tests green; diff only in allowed files; `App.tsx`
 
 Allowed files:
 - `ui/src/lib/shell/tabTitle.ts` (ADD `tabKindLabel`; do not change `tabTitleParts`)
-- `ui/src/components/shell/TabStrip.tsx` (line ~379 only: render `tabKindLabel(activity)`)
+- `ui/src/components/shell/TabStrip.tsx` (line ~386 only: render `tabKindLabel(activity)`; keep CS-46 `frameOwnsClose` as is)
 
 Tasks:
 - [ ] 3.1 `tabKindLabel` per design §10 (reuse `kindTitle`, `kindMetaOfGvr` for gvr parsing, `toolKindMeta` for tools).

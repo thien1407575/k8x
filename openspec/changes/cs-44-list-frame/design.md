@@ -110,11 +110,12 @@ export function podWarnings(
 - **One Actions header.** When the Logs button is visible and/or `rowMenu` exists, exactly one trailing `<th scope="col" class="w-10 px-2 py-1.5"><span class="sr-only">Actions</span></th>`. The row's Logs `IconButton` and the `⋯` menu share one `<td>` (`flex justify-end gap-1`). The Logs button keeps its test id and label. `isVisible("logs")` hides only the Logs button; the column exists while either control does.
 - Ports/usage fallbacks use `EMPTY_GLYPH`.
 
-## 8. Pods header in `App.tsx` (`renderPodsView`, ~4953-5034 only)
+## 8. Pods header in `App.tsx` (`renderPodsView`, ~5010-5135 after the G1 sync with CS-55; edit only inside it)
 
 The toolbar row and filter row are replaced by `ListFrame` header content:
 - `title = kindTitle(null, "pods")`, `count` (existing row count text), `meta` = scope + live status + stale label (existing nodes moved, test ids unchanged: `pods-scope`, `live-status`, `stale-label`).
 - `filter` = existing `FilterBar` with `placeholder={filterPlaceholder("Pods")}`. Copy kubectl stays inside `FilterBar` (`kubectlTarget`), rendered in the filter group.
+- **CS-55 (merged, G1 binding):** `PodsStatusChips` (rendered under the `FilterBar` while `liveActivity !== null`) stays in the `filter` group, under the input, unchanged (ids, props, `handleToggleStatusChip`). The `statusSort` prop at the `PodsTable` mount stays as is. `PodsColumnsMenu` moves from beside the filter into `controls`.
 - `controls` = Refresh (`refresh-pods`), Columns (`PodsColumnsMenu`), Density (`density-toggle`), in that order.
 - The body chain (`podsViewError`, skeleton, warning, table) stays in App; `ListFrame` is used with `state={{kind:"ready"}}` and the existing content area as `children`.
 
@@ -157,7 +158,7 @@ Pinned ids map exactly: `resource-title`, `resource-count`, `resource-loading`, 
 export function tabKindLabel(activity: Activity): string;
 ```
 
-`TabStrip.tsx:379` renders `tabKindLabel(activity)` instead of `parts.kindShort`; the tab `title` and sr-only text are unchanged. `kindMeta.ts` `short`/`SHORT_KIND_MAX` stay (CliBar and palette still use them).
+`TabStrip.tsx:386` (after the G1 sync; CS-46 added `frameOwnsClose`, leave it untouched) renders `tabKindLabel(activity)` instead of `parts.kindShort`; the tab `title` and sr-only text are unchanged. `kindMeta.ts` `short`/`SHORT_KIND_MAX` stay (CliBar and palette still use them).
 Tab kind label rules: `workloads` → `kindTitle(null,"pods")`; `resources` and `obj/<gvr>@…` → `kindTitle(null, <resource of gvr>)`; unparseable → `Resources`; `logs` → `Logs`; `terminal` → `Terminal`; other tools → `toolKindMeta(kind).label`.
 
 ## 11. Security and data

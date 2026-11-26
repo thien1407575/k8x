@@ -8,7 +8,7 @@ Mockup states to look at (`docs/vi/design/mockups/phase4-v1.html`, function `ren
 
 - Title: `<h2>`, `text-lg font-semibold`, friendly name (design §4). Count: `text-xs text-faint`, polite live region. Meta: `text-xs text-muted`.
 - Filter: one input, placeholder `Filter deployments`; `/` focuses it (existing key). Tooltip = kubectl syntax hint. On Pods, Copy kubectl stays inside the filter group.
-- Controls: icon-only `IconButton` (#57): `aria-label` + tooltip, hit target ≥ 24px (CS-45 owns the token), visible focus ring. Fixed order **Refresh, Columns, Density** (Pods) and **Refresh, Columns, Wide** (generic). Extras always last.
+- Controls: icon-only `IconButton` (#57): `aria-label` + tooltip, hit target ≥ 24px (CS-45, merged), visible focus ring. Exception: the Columns menu opener keeps its visible text `Columns` (CS-38 K7, #57 "icon may be misread" carve-out; pinned by `iconActions.test.tsx:95-100`, `PodsColumnsMenu.test.tsx:18`; no `columns` icon exists). It sits in the control group with the same height. Fixed order **Refresh, Columns, Density** (Pods) and **Refresh, Columns, Wide** (generic). Extras always last.
 
 ## Bulk strip (always 32px, `h-8`)
 
