@@ -350,8 +350,6 @@ export default function LogsView({
     dropped: snap?.buffer.dropped ?? 0,
   });
 
-  const buttonClass =
-    "min-h-hit rounded border border-border px-2 py-0.5 text-muted outline-none hover:border-border2 hover:text-fg focus-visible:ring-2 focus-visible:ring-accent";
   const selectClass = "rounded border border-border bg-panel px-1 py-0.5 text-fg";
 
   return (
@@ -424,14 +422,12 @@ export default function LogsView({
           })}
         </select>
         {tail !== null && (
-          <button
-            type="button"
+          <IconButton
+            icon="load-older"
+            label="Load older lines"
             data-testid="logs-load-older"
-            className={buttonClass}
             onClick={() => restart({ tailLines: Math.min(tail * 4, MAX_TAIL_LINES) })}
-          >
-            Load older
-          </button>
+          />
         )}
         <span className="mx-1 text-border2" aria-hidden="true">
           |
@@ -456,6 +452,17 @@ export default function LogsView({
           onClick={() => setShowTs((t) => !t)}
         />
       </div>
+
+      {previous && (
+        <div
+          role="status"
+          data-testid="logs-previous-banner"
+          className="border-b border-border bg-panel px-3 py-1 text-xs text-muted"
+        >
+          Previous instance of {options?.container ?? ""} · restarted{" "}
+          {selectedRow?.restartCount ?? 0} times
+        </div>
+      )}
 
       {/* Search row — literal default, regex through the CS-06 ReDoS guard. */}
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
