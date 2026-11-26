@@ -124,8 +124,9 @@ describe("ObjectInspector on the unified frame (46-2)", () => {
     openMenu();
     const del = await screen.findByTestId("resource-action-delete");
     expect(del.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(del);
+    // Read the reason while the menu is open (a click closes the menu).
     expect(document.getElementById(del.getAttribute("aria-describedby") ?? "none")?.textContent).toContain(SAFE_REASON);
+    fireEvent.click(del);
     expect(onAction).not.toHaveBeenCalled();
   });
 
@@ -139,10 +140,10 @@ describe("ObjectInspector on the unified frame (46-2)", () => {
     openMenu();
     const del = await screen.findByTestId("resource-action-delete");
     expect(del.hasAttribute("disabled") || del.getAttribute("aria-disabled") === "true").toBe(true);
-    fireEvent.click(del);
-    expect(onAction).not.toHaveBeenCalled();
     const reason = document.getElementById(del.getAttribute("aria-describedby") ?? "none");
     expect(reason?.textContent).toMatch(/Protected/);
+    fireEvent.click(del);
+    expect(onAction).not.toHaveBeenCalled();
   });
 
   it("(e) right zone: ONE close (the frame's); the bottom dock keeps its own", async () => {
