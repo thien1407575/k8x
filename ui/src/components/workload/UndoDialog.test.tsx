@@ -101,10 +101,10 @@ describe("UndoDialog", () => {
     expect(screen.getByTestId("mutation-close")).toBeTruthy();
   });
 
-  it("execute failure shows the alert and Review again re-prepares (the ticket was consumed)", async () => {
+  it("execute failure shows the alert and Retry re-prepares (retryable 409; the ticket was consumed)", async () => {
     const prepare = vi.fn(async () => plan());
     const execute = vi.fn(async (): Promise<MutationDone> => {
-      throw { kind: "invalid", message: "This review expired or is no longer valid. Review it again to confirm." };
+      throw { kind: "k8s", code: 409, reason: "Conflict", hint: "This review expired or is no longer valid. Review it again to confirm." };
     });
     render(
       <UndoDialog
