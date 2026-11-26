@@ -14,16 +14,58 @@
  * menu is unchanged. Container and port names are cluster data: they are rendered as text and
  * used in test ids only; they are never part of a selector.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import Icon, { ICON_NAMES, type IconName } from "../icons/Icon";
 import { copyText } from "../../lib/clipboard";
 import { tcpPorts, type PodPort } from "../../lib/table/podPorts";
 import type { TableRowMenuHover } from "../../lib/settings/tableSettings";
 import type { Access } from "../../lib/bindings";
 import type { AccessVerb, RowAccess } from "../../lib/mutation/rowAccess";
-import type { ResourceRef } from "../../lib/mutation/mutation";
+import { isProtectedClusterObject, type ResourceRef } from "../../lib/mutation/mutation";
+import { writeGate, type WriteAction } from "../../lib/safeCluster/writeGate";
 
-export type RowMenuAction = "open" | "copyName" | "restart" | "scale" | "cordon" | "uncordon" | "delete";
+export type RowMenuAction =
+  | "open"
+  | "describe"
+  | "editYaml"
+  | "portForward"
+  | "copyName"
+  | "restart"
+  | "scale"
+  | "cordon"
+  | "uncordon"
+  | "evict"
+  | "delete";
+
+/** CS-49 §3: reads and port-forward are never blockable (#55 allows port-forward on a safe cluster). */
+const NEVER_BLOCKED = new Set<RowMenuAction>(["open", "describe", "copyName", "portForward"]);
+
+/** Same copy as the CS-28 protected refusal in `MutationDialog`. */
+export const PROTECTED_DELETE_REASON = "This object is protected and cannot be deleted from k8x.";
+
+const SAFE_GATED: readonly [RowMenuAction, WriteAction][] = [
+  ["restart", "restart"],
+  ["scale", "scale"],
+  ["cordon", "cordon"],
+  ["uncordon", "cordon"],
+  ["delete", "delete"],
+  ["evict", "delete"],
+];
+
+/**
+ * CS-49 §3 (#51/#55): caller-side blocked set. A safe cluster blocks the write items with
+ * `SAFE_REASON` (via `writeGate`); Edit YAML and Port-forward stay open (Apply is gated by
+ * CS-37). A protected object blocks Delete; the safe-cluster reason wins when both apply.
+ */
+export function rowMenuBlocked(safeCluster: boolean, target: ResourceRef): Partial<Record<RowMenuAction, string>> {
+  const out: Partial<Record<RowMenuAction, string>> = {};
+  for (const [action, write] of SAFE_GATED) {
+    const gate = writeGate(safeCluster, write);
+    if (gate.disabled) out[action] = gate.reason;
+  }
+  if (!safeCluster && isProtectedClusterObject(target)) out.delete = PROTECTED_DELETE_REASON;
+  return out;
+}
 
 export type PodMenuState = "running" | "waiting" | "terminated" | "unknown";
 export type PodMenuModel = {
@@ -38,7 +80,6 @@ export type PodMenuModel = {
 export type PodMenuAction =
   | { kind: "logs"; container?: string }
   | { kind: "shell"; container: string }
-  | { kind: "portQuick"; container: string; port: number }
   | { kind: "portDialog" };
 
 export type RowMenuProps = {
@@ -50,6 +91,10 @@ export type RowMenuProps = {
   /** CS-40: opt-in pod menu model. */
   pod?: PodMenuModel;
   onPodAction?: (action: PodMenuAction) => void;
+  /** CS-49: caller-computed reasons (#51 protected, #55 safe cluster); wins over RBAC. */
+  blocked?: Partial<Record<RowMenuAction, string>>;
+  /** CS-49: show Evict on pods (dormant until a backend command exists, OQ1). */
+  evict?: boolean;
 };
 
 type Item = { action: RowMenuAction; label: string; verb?: AccessVerb };
@@ -57,11 +102,17 @@ type Item = { action: RowMenuAction; label: string; verb?: AccessVerb };
 const WORKLOADS = new Set(["deployments", "statefulsets", "daemonsets"]);
 const SCALABLE = new Set(["deployments", "statefulsets"]);
 
-function itemsFor(target: ResourceRef): Item[] {
+/** CS-49 §3 order: open, describe, editYaml, portForward, restart/scale, cordon, evict, copyName, delete. */
+function itemsFor(target: ResourceRef, hasPodModel: boolean, evict: boolean): Item[] {
   const items: Item[] = [
     { action: "open", label: "Open" },
-    { action: "copyName", label: "Copy name" },
+    { action: "describe", label: "Describe" },
+    { action: "editYaml", label: "Edit YAML" },
   ];
+  const isPod = target.group === "" && target.resource === "pods";
+  const isService = target.group === "" && target.resource === "services";
+  // With the CS-40 pod model its own `row-menu-portforward` replaces the generic item.
+  if ((isPod && !hasPodModel) || isService) items.push({ action: "portForward", label: "Port-forward" });
   const apps = target.group === "apps";
   if (apps && WORKLOADS.has(target.resource)) items.push({ action: "restart", label: "Restart", verb: "restart" });
   if (apps && SCALABLE.has(target.resource)) items.push({ action: "scale", label: "Scale", verb: "scale" });
@@ -69,6 +120,8 @@ function itemsFor(target: ResourceRef): Item[] {
     items.push({ action: "cordon", label: "Cordon", verb: "cordon" });
     items.push({ action: "uncordon", label: "Uncordon", verb: "cordon" });
   }
+  if (isPod && evict) items.push({ action: "evict", label: "Evict" });
+  items.push({ action: "copyName", label: "Copy name" });
   items.push({ action: "delete", label: "Delete", verb: "delete" });
   return items;
 }
@@ -116,14 +169,26 @@ function SubmenuTriangle(): ReactElement {
 
 const ITEM_CLASS = "flex w-full items-center rounded px-2 py-1 text-left hover:bg-bg2 focus-visible:bg-bg2";
 
-export default function RowMenu({ clusterId, target, access, onAction, onClose, pod, onPodAction }: RowMenuProps): ReactElement {
+export default function RowMenu({
+  clusterId,
+  target,
+  access,
+  onAction,
+  onClose,
+  pod,
+  onPodAction,
+  blocked,
+  evict = false,
+}: RowMenuProps): ReactElement {
   const [answers, setAnswers] = useState<Partial<Record<AccessVerb, Access>>>({});
   const [openSub, setOpenSub] = useState<SubKey | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const focused = useRef(false);
   const focusSub = useRef(false);
+  const uid = useId();
+  const reasonId = (action: string) => `${uid}-reason-${action}`;
 
-  const items = itemsFor(target);
+  const items = itemsFor(target, pod !== undefined, evict);
   const verbKey = [...new Set(items.flatMap((i) => (i.verb ? [i.verb] : [])))].join(",");
 
   useEffect(() => {
@@ -292,13 +357,14 @@ export default function RowMenu({ clusterId, target, access, onAction, onClose, 
               role="menuitem"
               data-testid="row-menu-shell"
               aria-disabled="true"
+              aria-describedby={reasonId("shell")}
               className={`${ITEM_CLASS} opacity-60`}
               onClick={() => undefined}
             >
               <MenuIcon name="shell" />
               Shell
             </button>
-            <span data-testid="row-menu-reason-shell" className="block px-2 pb-1 text-muted">
+            <span id={reasonId("shell")} data-testid="row-menu-reason-shell" className="block px-2 pb-1 text-muted">
               {shellReason}
             </span>
           </>
@@ -363,48 +429,13 @@ export default function RowMenu({ clusterId, target, access, onAction, onClose, 
             type="button"
             role="menuitem"
             data-testid="row-menu-portforward"
-            data-submenu-key="portforward"
-            aria-haspopup="menu"
-            aria-expanded={openSub === "portforward"}
             aria-disabled="false"
             className={ITEM_CLASS}
-            onClick={() => toggleSub("portforward")}
+            onClick={() => act({ kind: "portDialog" })}
           >
             <MenuIcon name="port-forward" />
-            <span className="flex-1">Port forward</span>
-            <SubmenuTriangle />
+            Port-forward
           </button>
-          {openSub === "portforward" && (
-            <div role="menu" data-submenu="portforward" aria-label="Port forward" className="pl-4">
-              {tcp.map((p) => (
-                <div key={`${p.port}-${p.protocol}`} role="none">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid={`row-menu-portforward-${p.port}-${p.protocol}`}
-                    aria-disabled="false"
-                    className={ITEM_CLASS}
-                    onClick={() => act({ kind: "portQuick", container: p.container, port: p.port })}
-                  >
-                    {`${p.port}/${p.protocol}${p.name ? ` ${p.name}` : ""}`}
-                  </button>
-                </div>
-              ))}
-              <div role="separator" className="my-1 border-t border-border" />
-              <div role="none">
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="row-menu-portforward-dialog"
-                  aria-disabled="false"
-                  className={ITEM_CLASS}
-                  onClick={() => act({ kind: "portDialog" })}
-                >
-                  Forward…
-                </button>
-              </div>
-            </div>
-          )}
         </div>,
       );
     }
@@ -412,15 +443,22 @@ export default function RowMenu({ clusterId, target, access, onAction, onClose, 
   }
 
   const renderItem = (item: Item): ReactElement => {
-    const denied = item.verb !== undefined && answers[item.verb] === "denied";
+    const rbacDenied = item.verb !== undefined && answers[item.verb] === "denied";
+    const blockedReason = NEVER_BLOCKED.has(item.action) ? undefined : blocked?.[item.action];
+    const denied = blockedReason !== undefined || rbacDenied;
+    const reason = blockedReason ?? (rbacDenied ? reasonFor(item, target) : null);
+    const destructive = item.action === "delete";
+    const className = [pod !== undefined ? ITEM_CLASS : "", destructive ? "text-err" : ""].filter(Boolean).join(" ");
     return (
       <div key={item.action} role="none">
         <button
           type="button"
           role="menuitem"
           data-testid={`row-menu-${item.action}`}
+          data-destructive={destructive ? "true" : undefined}
           aria-disabled={denied ? "true" : "false"}
-          className={pod !== undefined ? ITEM_CLASS : undefined}
+          aria-describedby={denied ? reasonId(item.action) : undefined}
+          className={className === "" ? undefined : className}
           onClick={() => {
             if (!denied) onAction(item.action);
           }}
@@ -428,7 +466,11 @@ export default function RowMenu({ clusterId, target, access, onAction, onClose, 
           {pod !== undefined && item.action === "copyName" && <MenuIcon name="copy" />}
           {item.label}
         </button>
-        {denied && <span data-testid={`row-menu-reason-${item.action}`}>{reasonFor(item, target)}</span>}
+        {denied && reason !== null && (
+          <span id={reasonId(item.action)} data-testid={`row-menu-reason-${item.action}`}>
+            {reason}
+          </span>
+        )}
       </div>
     );
   };
@@ -436,7 +478,12 @@ export default function RowMenu({ clusterId, target, access, onAction, onClose, 
   return (
     <div ref={menuRef} role="menu" aria-label={`Actions for ${target.name}`} onKeyDown={onKeyDown}>
       {pod !== undefined && podItems(pod)}
-      {visible.map(renderItem)}
+      {visible.map((item) => (
+        <Fragment key={item.action}>
+          {item.action === "delete" && <div role="separator" className="my-1 border-t border-border" />}
+          {renderItem(item)}
+        </Fragment>
+      ))}
     </div>
   );
 }
@@ -450,6 +497,8 @@ export type RowMenuConfig = {
   clusterId: string;
   access: RowAccess;
   hover: TableRowMenuHover;
+  /** CS-49: effective safe state of the window's cluster (#55); builds `blocked` per row. */
+  safeCluster: boolean;
   onAction: (action: Exclude<RowMenuAction, "open" | "copyName">, target: ResourceRef) => void;
   /** CS-40: pods table only. `safeCluster` gates Shell; `onAction` may return a promise (a rejection is shown as a hint). */
   pod?: {
@@ -483,6 +532,7 @@ export function RowMenuButton({
     () => target,
     [target.group, target.version, target.resource, target.namespace, target.name],
   );
+  const blocked = useMemo(() => rowMenuBlocked(config.safeCluster, stable), [config.safeCluster, stable]);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => {
     setOpen(false);
@@ -511,6 +561,7 @@ export function RowMenuButton({
             clusterId={config.clusterId}
             target={stable}
             access={config.access}
+            blocked={blocked}
             onClose={close}
             pod={pod}
             onPodAction={
