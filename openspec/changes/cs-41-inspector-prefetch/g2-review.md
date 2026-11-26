@@ -1,6 +1,6 @@
 # CS-41 — G2 whole-change review
 
-VERDICT: CHANGES REQUESTED
+VERDICT: APPROVED (after fix round 1; initial verdict CHANGES REQUESTED at 7ef689f)
 
 Scope: `git diff ai/cc/p1-integration...HEAD` (17 files incl. change docs and the module's own test; code: inspectorPrefetch.ts, useInspectorPrefetch.ts, App.tsx, InspectorView.tsx, new App/InspectorView/module tests, integrity-ack edits in App.inspector.test.tsx and InspectorView.prefetch.test.tsx). `cd ui && pnpm exec vitest run`: 399 files / 3924 tests, all passed. Not run: tsc, eslint, just guard.
 
@@ -24,3 +24,7 @@ Scope: `git diff ai/cc/p1-integration...HEAD` (17 files incl. change docs and th
 - NIT — `ui/src/lib/useInspectorPrefetch.ts:38-41`. In all-namespaces mode, the first non-empty (possibly partial) row list defines the 20 prefetched; later display-order changes are ignored by design (same-scope no-op). Accepted per design, noted only.
 
 Reviewed-Commit: 7ef689f
+
+## Fix round 1 (Opus, 2026-11-26)
+- MAJOR `App.inspector.test.tsx:300-301` fixed: the stale-tab test no longer calls `settlePrefetch()` after the click; it flushes timers without moving the baseline taken before the click, so a describe call caused by clicking the stale tab fails the test again (original intent restored). File: 13/13 pass; eslint, tsc clean; `BASE_REF=c2fd369 just guard` OK.
+- MED/LOW/NIT above deferred to CS-H2.
