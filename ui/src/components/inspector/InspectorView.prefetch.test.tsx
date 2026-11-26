@@ -42,7 +42,7 @@ describe("InspectorView — prefetch seed (peekDescribe)", () => {
     const cachedAt = new Date("2026-11-26T09:59:40Z").getTime();
     const pending = deferred<PodDescribe>();
     const load = vi.fn<LoadDescribe>(() => pending.promise);
-    const peek = vi.fn((_c: string, _n: string, _p: string) => ({ data: fixture(), fetchedAt: cachedAt }));
+    const peek = vi.fn(() => ({ data: fixture(), fetchedAt: cachedAt }));
     render(<InspectorView activity={activity} loadDescribe={load} peekDescribe={peek} />);
     // synchronous: nothing awaited
     expect(screen.queryByTestId("inspector-skeleton")).toBeNull();
