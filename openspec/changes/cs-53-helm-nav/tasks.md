@@ -48,10 +48,10 @@ Allowed files:
 - `ui/src/App.helmTab.test.tsx` (NEW, implementer-owned)
 
 Tasks:
-- [ ] 2.1 `helm` activity rendered by the zone render with `namespace = activity.namespace`, `selected` parsed from the tab target; `onSelect`/`onScope` dispatch `setHelmView` (design §1c).
-- [ ] 2.2 Sidebar and `helm.releases.open` use `findHelmTab` then `focus`, else `open` (design §1a item 2); never a second tab for the same scope unless `newTab`.
-- [ ] 2.3 `helm.release.rollback|uninstall` with no release selected: open/activate the Helm list tab and return `{ok:false, code:"unavailable", message:"Select a release first"}` (binding path, design §5; do not edit `helm.ts`); with one, activate the tab and focus the inspector.
-- [ ] 2.4 Implementer test: opening Helm keeps the Pods tab; reopening for the same scope activates the same tab; selecting a release retargets it (tab count unchanged) and the breadcrumb shows the release; "Show all namespaces" re-scopes the tab (title + breadcrumb); both release commands return `unavailable` "Select a release first" when no release is selected; unchecking all-namespaces with a foreign release selected re-scopes and clears the target; closing the Helm tab returns to Pods.
+- [x] 2.1 `helm` activity rendered by the zone render with `namespace = activity.namespace`, `selected` parsed from the tab target; `onSelect`/`onScope` dispatch `setHelmView` (design §1c).
+- [x] 2.2 Sidebar and `helm.releases.open` use `findHelmTab` then `focus`, else `open` (design §1a item 2); never a second tab for the same scope unless `newTab`.
+- [x] 2.3 `helm.release.rollback|uninstall` with no release selected: open/activate the Helm list tab and return `{ok:false, code:"unavailable", message:"Select a release first"}` (binding path, design §5; do not edit `helm.ts`); with one, activate the tab and focus the inspector.
+- [x] 2.4 Implementer test: opening Helm keeps the Pods tab; reopening for the same scope activates the same tab; selecting a release retargets it (tab count unchanged) and the breadcrumb shows the release; "Show all namespaces" re-scopes the tab (title + breadcrumb); both release commands return `unavailable` "Select a release first" when no release is selected; unchecking all-namespaces with a foreign release selected re-scopes and clears the target; closing the Helm tab returns to Pods.
 
 G1 ruling: KEEP the `helm-panel-banner` (`HelmPanel.test.tsx:43` pins it); banner removal is out of scope. The existing `HelmPanel*.test.tsx` stay green (uncontrolled mode); report, do not edit, any that does not.
 
