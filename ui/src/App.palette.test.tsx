@@ -175,7 +175,7 @@ describe("App — namespace switcher Ctrl+Shift+O (UXR-3)", () => {
     enter();
     expect(palette()).toBeNull();
     await waitFor(() => expect(last().args).toMatchObject({ clusterId: "prod-eu-west", namespace: "kube-system" }));
-    expect(tabsIn("main")).toHaveLength(2);
+    expect(tabsIn("main")).toHaveLength(1); // CS-43: the focused tab is retargeted in place
     expect(selectedTitle("main")).toContain("Pods · kube-system");
   });
 

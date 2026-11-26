@@ -156,6 +156,16 @@ export type ShellAction =
    */
   | { type: "setColumns"; id: string; columns: PodColumnState }
   /**
+   * CS-43 (design §1): retarget the namespace pin of a `workloads` / `resources`
+   * tab IN PLACE (same tab id). `"*"` or an `isValidLayoutNamespace` name; an
+   * unknown id, another kind, an invalid or unchanged value → same state.
+   * `route` given → replaces the route (`""` removes the key); omitted keeps it.
+   * A collision with another tab's dedupe key focuses that tab and closes the
+   * current one (unpinned) or leaves the current one unchanged (pinned). Never
+   * touches `pinned`, `columns`, zone order; records no history entry.
+   */
+  | { type: "setNamespace"; id: string; namespace: string; route?: string }
+  /**
    * CS-26-4 (R-26-5, OQ-26-18): append a copy of a non-session tab right
    * after the source, pin both, focus the copy. No-op for session kinds /
    * `closeRequiresConfirm` tabs / unknown ids / a zone full of pinned tabs.
@@ -667,6 +677,28 @@ function setRoute(state: ShellState, id: string, route: string): ShellState {
   return { ...state, activities: { ...state.activities, [id]: { ...activity, route } } };
 }
 
+/** CS-43 (design §1): in-place namespace retarget of a list tab. */
+function setNamespace(state: ShellState, id: string, namespace: string, route: string | undefined): ShellState {
+  const activity = state.activities[id];
+  if (activity === undefined) return state;
+  if (activity.kind !== "workloads" && activity.kind !== "resources") return state;
+  if (typeof namespace !== "string" || !isValidLayoutNamespace(namespace)) return state;
+  if (route !== undefined && route.length > MAX_ACTIVITY_ROUTE_LENGTH) return state;
+  if (activity.namespace === namespace) return state;
+
+  const key = dedupeKey({ ...activity, namespace });
+  for (const otherId of state.zones[activity.zone].tabs) {
+    const other = state.activities[otherId];
+    if (otherId === id || other === undefined || dedupeKey(other) !== key) continue;
+    return activity.pinned ? withFocus(state, otherId) : withFocus(removeActivity(state, id), otherId);
+  }
+
+  const next: Activity = { ...activity, namespace };
+  if (route === "") delete next.route;
+  else if (route !== undefined) next.route = route;
+  return { ...state, activities: { ...state.activities, [id]: next } };
+}
+
 /** Deep equality of two CANONICAL column states (`undefined` ≡ `{}`). */
 function sameColumns(a: PodColumnState | undefined, b: PodColumnState): boolean {
   const ah = a?.hidden ?? [];
@@ -820,6 +852,8 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return setRoute(state, action.id, action.route);
     case "setColumns":
       return setColumns(state, action.id, action.columns);
+    case "setNamespace":
+      return setNamespace(state, action.id, action.namespace, action.route);
     case "duplicate":
       return duplicateTab(state, action.id);
     // CS-31 (31-3): split / group / pop-out / seed actions.
