@@ -44,13 +44,13 @@ Allowed files:
 - `ui/src/lib/nav/tree.ts` (ADDITIVE: `export function staticKindLabel(resource: string): string | null`)
 
 Tasks:
-- [ ] 1.1 `EMPTY_GLYPH`, `displayCell`; `age.ts` uses the constant.
-- [ ] 1.2 `staticKindLabel` (additive, backed by `GROUP_SLOTS`); `kindTitle`, `filterPlaceholder`, `FILTER_SYNTAX_HINT` (= today's placeholder text, verbatim, moved out of `FilterBar.tsx:241` and imported back as the default).
-- [ ] 1.3 `FilterBar`: optional `placeholder`, `hint`; `title` + `aria-describedby`; defaults keep every existing test green.
-- [ ] 1.4 `ListFrame`: `testIdPrefix`, `meta`, `controls`, `errorActions`, `notices`, `selectable`, `bulk`, `bare`; exported `BulkSlot` (`min-h-8`); header order per design §1.
-- [ ] 1.5 `BulkBar`: root `h-8`, no wrap; `bulk-denied` / `bulk-result` rendered below the bar row (fragment); same test ids.
-- [ ] 1.6 `ResourceTable` renders through `ListFrame` per the design §9 table; title = `kindTitle`; cells via `displayCell`; header controls order `Refresh, Columns, Wide`. Keep `resource-view`, `resource-scroll`, key handlers and virtualisation untouched.
-- [ ] 1.7 Report the `ResourceTable.test.tsx:146` Integrity-ack.
+- [x] 1.1 `EMPTY_GLYPH`, `displayCell`; `age.ts` uses the constant.
+- [x] 1.2 `staticKindLabel` (additive, backed by `GROUP_SLOTS`); `kindTitle`, `filterPlaceholder`, `FILTER_SYNTAX_HINT` (= today's placeholder text, verbatim, moved out of `FilterBar.tsx:241` and imported back as the default).
+- [x] 1.3 `FilterBar`: optional `placeholder`, `hint`; `title` + `aria-describedby`; defaults keep every existing test green.
+- [x] 1.4 `ListFrame`: `testIdPrefix`, `meta`, `controls`, `errorActions`, `notices`, `selectable`, `bulk`, `bare`; exported `BulkSlot` (`min-h-8`); header order per design §1.
+- [x] 1.5 `BulkBar`: root `h-8`, no wrap; `bulk-denied` / `bulk-result` rendered below the bar row (fragment); same test ids.
+- [x] 1.6 `ResourceTable` renders through `ListFrame` per the design §9 table; title = `kindTitle`; cells via `displayCell`; header controls order `Refresh, Columns, Wide`. Keep `resource-view`, `resource-scroll`, key handlers and virtualisation untouched.
+- [x] 1.7 Report the `ResourceTable.test.tsx:146` Integrity-ack.
 
 Checks: `just ui-check` (red files `emptyGlyph.test.ts`, `kindTitle.test.ts`, `ListFrame.cs44.test.tsx`, `FilterBar.placeholder.test.tsx` red → green; every existing test green except the declared ack), `just guard`.
 DoD: acceptance green; no new dependency; no `any`; ESLint clean; `git diff --stat` shows only allowed files; no `dangerouslySetInnerHTML`.
