@@ -125,36 +125,40 @@ describe("InspectorView on the frame — summary strip", () => {
   });
 });
 
-describe("InspectorView on the frame — jump bar", () => {
-  it("renders a Sections nav with one chip per present section", async () => {
+// CS-46 integrity-ack: the "Sections" jump bar is replaced by the ONE frame tablist.
+describe("InspectorView on the frame — tablist", () => {
+  it("renders one tablist with the model tabs and no Sections jump nav", async () => {
     await ready();
-    const nav = screen.getByRole("navigation", { name: "Sections" });
-    for (const title of [/^Containers/, /^Events/, /^Usage/, /^Conditions/, /^Metadata/]) {
-      expect(within(nav).getByRole("button", { name: title })).toBeTruthy();
+    const tablist = screen.getByRole("tablist", { name: "Inspector views" });
+    for (const title of ["Overview", "YAML", "Events", "Related"]) {
+      expect(within(tablist).getByRole("tab", { name: title })).toBeTruthy();
     }
-    expect(screen.getByTestId("inspector-jump").contains(nav)).toBe(true);
+    expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
+    expect(screen.queryByTestId("inspector-jump")).toBeNull();
+    expect(screen.getByTestId("inspector-tabs").contains(tablist)).toBe(true);
   });
 });
 
 describe("InspectorView on the frame — overflow menu", () => {
-  it("moves Topology into the menu (menuitem, same test id)", async () => {
+  it("Topology is a tab, never a menu item", async () => {
     await ready({ topology });
     expect(screen.queryByTestId("inspector-topology-tab")).toBeNull();
+    expect(screen.getByRole("tab", { name: "Topology" })).toBeTruthy();
     const trigger = screen.getByTestId("inspector-menu");
     expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
     fireEvent.click(trigger);
     const menu = screen.getByRole("menu");
-    const item = within(menu).getByTestId("inspector-topology-tab");
-    expect(item.getAttribute("role")).toBe("menuitem");
+    expect(within(menu).queryByTestId("inspector-topology-tab")).toBeNull();
+    expect(within(menu).getByTestId("inspector-copy-kubectl").getAttribute("role")).toBe("menuitem");
   });
 
-  it("moves the actions slot (Delete) into the menu", async () => {
-    const actions = (
+  it("moves the menuActions slot (Delete) into the menu", async () => {
+    const menuActions = (
       <button type="button" role="menuitem" data-testid="fake-delete">
         Delete…
       </button>
     );
-    await ready({ actions });
+    await ready({ menuActions });
     expect(screen.queryByTestId("fake-delete")).toBeNull();
     fireEvent.click(screen.getByTestId("inspector-menu"));
     expect(within(screen.getByRole("menu")).getByTestId("fake-delete")).toBeTruthy();

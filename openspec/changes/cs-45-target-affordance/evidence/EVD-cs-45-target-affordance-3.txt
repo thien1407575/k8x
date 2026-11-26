@@ -1,0 +1,32 @@
+EVD-cs-45-target-affordance-3 — slice 45-3 (text-button audit + cluster name once)
+Date: 2026-11-26. Command: just ui-check; BASE_REF=e874123 just guard
+
+ui-check: tsc + eslint + vitest green. 406 files passed, 4257 tests passed, 0 failed.
+  ClusterNameOnce.test.tsx (implementer-owned, new): PASS. It passes on first run: the
+  property already holds since CS-27 (R-27-b), so there is no honest [red]; it pins it.
+  Integrity-acks: none (no existing test edited).
+
+guard:
+  zone-guard: branch=ai/cc/cs-45-target-affordance base=e874123 changed=16 zoneA=0 zoneB=0
+  test-integrity: OK
+
+Audit (inspector/** excluded per R-45-G1-1):
+  converted -> IconButton: logs/LogsView.tsx "Previous match" (arrow-up), "Next match" (arrow-down);
+    aria-label unchanged. (Follow, Wrap, Timestamps, Regex, Previous container were already IconButton.)
+  exempt, kept text, hit floor + ring added (class only): LogsView "Load older" (no icon in set, OQ-3);
+    helm/ReleasesTable BUTTON const (Retry, K1 keeps text; shared by helm-retry callers);
+    topology/TopologyPanel "Load" and "Retry".
+  exempt, untouched: LogsView "N new line(s)" pill (status CTA); ManifestEditor Review changes / Apply
+    (confirm/primary + safe gate #55); helm sort header button (table header, text is the label);
+    settings/ClustersSection switch (role=switch, not an action button).
+  no-icon: Load older, Load (topology), Retry.
+  not audited (outside slice list / dialogs / menus): remaining files from the 193-hit grep, incl.
+    FilterBar, PodsColumnsMenu, list/ColumnsMenu, portForward/PortForwardList (no <button> hits found
+    in FilterBar/PortForwardList), TabStrip menus. Candidates for CS-H2.
+
+Cluster name once: audit of titlebar / TabStrip / Sidebar / ClusterBanner / statusbar found NO repeat.
+  Only ClusterBanner renders the name (CS-27); Breadcrumb starts at the namespace; TabStrip shows the
+  cluster only as a context label on tabs of ANOTHER context (meaningful stale marker, kept);
+  SafeClusterItem shows no name. Nothing removed.
+
+Manual GUI check: deferred (DECISIONS #32).

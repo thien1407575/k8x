@@ -143,11 +143,11 @@ export default function ObjectEvents({ clusterId, target, loadEvents, embedded, 
                 className="rounded border border-border bg-panel/50 px-2.5 py-1.5 text-xs"
               >
                 {/* Warning = text prefix + warn tone, never colour alone (D3). */}
-                <div className={`break-all ${warning ? "font-medium text-warn" : "text-fg"}`}>
+                <div className={`min-w-0 break-words ${warning ? "font-medium text-warn" : "text-fg"}`}>
                   {warning ? "Warning: " : ""}
                   {displayText(e.message)}
                 </div>
-                <div className="mt-0.5 break-all text-muted">
+                <div className="mt-0.5 min-w-0 break-words text-muted">
                   {/* CS-21-2d NIT: `type` is cluster text too — strip
                       control/bidi so it cannot visually reorder the line. */}
                   {sanitizeStripped(e.type)} · {displayText(e.reason)} · x{e.count} · {ageText(e.ageSecs)}
