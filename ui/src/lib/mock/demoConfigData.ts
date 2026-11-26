@@ -14,6 +14,7 @@
 import type { ConfigMapData, PodConfigRefs, PodEnvironment, ResourceRef, SecretKeys, SecretReveal, TableRow_Serialize } from "../bindings";
 import { demoTable } from "./demo";
 import { CORE_DOCS } from "./demoCore";
+import { demoPodEnv } from "./demoPods";
 
 /** Find a demo row by name + namespace (demoObjectView rule). */
 function findRow(gvr: string, namespace: string, name: string): TableRow_Serialize | undefined {
@@ -85,8 +86,12 @@ export function demoSecretReveal(target: ResourceRef, key: string): SecretReveal
  * CS-34-4b demo pod environment: fake rows only (the mock does not take the pod
  * name). Secret rows are ALWAYS `masked`; values exist only via `demoSecretReveal`.
  */
-export function demoPodEnvironment(namespace: string): PodEnvironment {
-  void namespace;
+export function demoPodEnvironment(namespace: string, pod?: string): PodEnvironment {
+  // CS-54 D3: a pod of the demo model gets ITS containers/vars (no more
+  // `migrate`/`web` for a pod that runs `api`); any other name keeps the
+  // generic fixture below (api.configData.test.ts pins it).
+  const modeled = pod === undefined ? null : demoPodEnv(namespace, pod);
+  if (modeled !== null) return modeled;
   return {
     containers: [
       {

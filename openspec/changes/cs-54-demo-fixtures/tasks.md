@@ -21,14 +21,14 @@ Allowed files:
 - `ui/src/lib/mock/demoClock.test.ts`, `demoPods.test.ts`, `demoTopology.test.ts` (NEW, implementer-owned unit tests)
 
 Tasks:
-- [ ] 1.1 `isDemoMode()` + refactor `discoverResources`; branch order per design D1.
-- [ ] 1.2 `demoClock.ts` + wire at the api boundary (D2); fix Node `createdAt` via overlay.
-- [ ] 1.3 `demoPods.ts` model; derive list rows, table Ready, `podDoc`, describe, containers, spec, events, env(pod), usage (D3).
-- [ ] 1.4 `demoTopology.ts` + `topologyGet` demo branch (D4); pod `ownerReferences` from the model.
-- [ ] 1.5 `demoMatrix.ts` overlays for every row of D5; mockup names verbatim.
-- [ ] 1.6 `demoHelm.ts` + helm read/prepare/execute demo branches (D6).
-- [ ] 1.7 `kiri-dev` context + `isDemoCluster` + overlay server versions + safe list (D8).
-- [ ] 1.8 Implementer unit tests: clock rebase (pure), pod model invariants (Ready fraction == containers, `listPods` IP == describe IP), topology health worst-of.
+- [x] 1.1 `isDemoMode()` + refactor `discoverResources`; branch order per design D1.
+- [x] 1.2 `demoClock.ts` + wire at the api boundary (D2); fix Node `createdAt` via overlay.
+- [x] 1.3 `demoPods.ts` model; derive list rows, table Ready, `podDoc`, describe, containers, spec, events, env(pod), usage (D3).
+- [x] 1.4 `demoTopology.ts` + `topologyGet` demo branch (D4); pod `ownerReferences` from the model.
+- [x] 1.5 `demoMatrix.ts` overlays for every row of D5; mockup names verbatim (see evidence §5 for the minimal skips).
+- [x] 1.6 `demoHelm.ts` + helm read/prepare/execute demo branches (D6).
+- [x] 1.7 `kiri-dev` context + `isDemoCluster` + overlay server versions + safe list (D8).
+- [x] 1.8 Implementer unit tests: clock rebase (pure), pod model invariants (Ready fraction == containers, `listPods` IP == describe IP), topology health worst-of.
 
 Checks: `just ui-check` (`demoFixtures.read.test.ts` red → green; every existing test green), `just guard`.
 DoD: acceptance green; `demo.test.ts` / `api.demo.test.ts` / `api.objectView.test.ts` untouched and green; no new dependency; no `any` in non-test code.
