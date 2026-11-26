@@ -47,12 +47,18 @@ Allowed files: files listed in the audit below that are NOT already `IconButton`
 Audit (grep `<button` outside dialogs, 193 hits in 60 files; start with): `logs/LogsView.tsx` (Load older, Follow, Wrap), `inspector/frame/InspectorFrame.tsx`, `inspector/InspectorHistory.tsx`, `inspector/InspectorEnvironment.tsx`, `inspector/object/{ConfigMapSection,SecretSection,ObjectBody}.tsx`, `yaml/ManifestEditor.tsx`, `helm/ReleasesTable.tsx`, `portForward/PortForwardList.tsx`, `settings/ClustersSection.tsx`, `topology/TopologyPanel.tsx`, `FilterBar.tsx`, `PodsColumnsMenu.tsx`, `list/ColumnsMenu.tsx`.
 
 Tasks:
-- [ ] 3.1 Convert each non-exempt text action button to `IconButton` keeping its accessible name (design §5). Exempt: dialog confirm/cancel, destructive, empty-state CTA, any button whose meaning has no icon in the set (list it under Open questions).
-- [ ] 3.2 Every changed control has `aria-label` + tooltip, `min-h-hit`, visible ring.
-- [ ] 3.3 Cluster name appears once in the chrome (breadcrumb); record where the repeats were and what was removed.
-- [ ] 3.4 Implementer-owned test `ui/src/components/shell/ClusterNameOnce.test.tsx` (mount the shell with one cluster; the cluster name text appears once outside the breadcrumb-excluded status bar tooltip).
+- [x] 3.1 Convert each non-exempt text action button to `IconButton` keeping its accessible name (design §5). Exempt: dialog confirm/cancel, destructive, empty-state CTA, any button whose meaning has no icon in the set (list it under Open questions).
+- [x] 3.2 Every changed control has `aria-label` + tooltip, `min-h-hit`, visible ring.
+- [x] 3.3 Cluster name appears once in the chrome (breadcrumb); record where the repeats were and what was removed.
+- [x] 3.4 Implementer-owned test `ui/src/components/shell/ClusterNameOnce.test.tsx` (mount the shell with one cluster; the cluster name text appears once outside the breadcrumb-excluded status bar tooltip).
 
 Checks: `just ui-check`, `just guard`.
+
+**45-3 audit result** (inspector/** excluded, R-45-G1-1; full record in `evidence/EVD-cs-45-target-affordance-3.txt`):
+- Converted to `IconButton`: LogsView Previous match / Next match.
+- Exempt (kept text, `min-h-hit` + ring added): LogsView Load older, helm Retry (`BUTTON`), topology Load / Retry; untouched: LogsView new-lines pill, ManifestEditor Review/Apply, helm sort headers, settings switch.
+- No icon in set: Load older, topology Load, Retry (OQ-3).
+- Cluster name: already once (CS-27 ClusterBanner); no repeat found, nothing removed.
 
 ## Acceptance tests (planner-owned, committed `[red]`, READ-ONLY)
 
