@@ -122,7 +122,7 @@ const sources=[
  {kind:"file",path:"/home/you/kube/prod.yaml",ctx:["prod","prod-eu"]},
  {kind:"folder",path:"/home/you/kube/clusters",ctx:["dev-a","dev-b","dev-c","dev-d","dev-e"],skipped:["old.yaml"]},
  {kind:"file",path:"/home/you/Downloads/teammate.yaml",ctx:["team-sandbox"]},
- {kind:"file",path:"/home/you/kube/eks-prod.yaml",ctx:["eks-prod"],prog:"aws",flags:["Skips TLS verification","Uses a proxy"],trusted:false,confirm:false}];
+ {kind:"file",path:"/home/you/kube/eks-prod.yaml",ctx:["eks-prod"],prog:"aws",progInfo:"found on PATH · 1 argument · sets AWS_PROFILE",interp:false,flags:["Skips TLS verification","Uses a proxy"],trusted:false,confirm:false}];
 const base=["config","staging"];
 const base_name=p=>p.split(/[\\/]/).filter(Boolean).pop();
 function missing(s){return s.path.endsWith("teammate.yaml")&&deleted}
@@ -138,8 +138,8 @@ function render(){
   if(s.prog){const t=document.createElement("div");t.className="trust"+(s.trusted?" ok":"");
    const fl=s.flags.length?`<div>${s.flags.join(" · ")}</div>`:"";
    if(s.trusted)t.innerHTML=`<div class="t">${I.ok}<span>Trusted. Trust ends if the file changes.</span></div><div class="acts"><button class="btn rv" aria-label="Revoke trust for ${n}">Revoke trust</button></div>`;
-   else if(s.confirm)t.innerHTML=`<div class="t">${I.warn}<span>This file can run a program on your computer</span></div><div>Runs a program: <span class="mono">${s.prog}</span></div>${fl}<p>k8x will run <span class="mono">${s.prog}</span> with your user rights whenever a window connects to a context of this file. Only trust files you got from someone you trust. Trust ends if the file changes.</p><div class="acts"><button class="btn primary ok2">Trust file</button><button class="btn cn">Cancel</button></div>`;
-   else t.innerHTML=`<div class="t">${I.warn}<span>This file can run a program on your computer</span></div><div>Runs a program: <span class="mono">${s.prog}</span></div>${fl}<p>Contexts stay disabled ("needs trust") until you trust this file.</p><div class="acts"><button class="btn tr" aria-label="Trust ${n}">Trust this file…</button></div>`;
+   else if(s.confirm)t.innerHTML=`<div class="t">${I.warn}<span>This file can run a program on your computer</span></div><div>Runs a program: <span class="mono">${s.prog}</span> · ${s.progInfo}</div>${s.interp?`<div>${I.warn} <span class="mono">${s.prog}</span> is a shell or script interpreter. Its arguments can run anything; only trust this file if you wrote it.</div>`:""}${fl}<p>k8x will run <span class="mono">${s.prog}</span> with your user rights whenever a window connects to a context of this file. Only trust files you got from someone you trust. Trust ends if the file changes.</p><div class="acts"><button class="btn primary ok2">Trust file</button><button class="btn cn">Cancel</button></div>`;
+   else t.innerHTML=`<div class="t">${I.warn}<span>This file can run a program on your computer</span></div><div>Runs a program: <span class="mono">${s.prog}</span> · ${s.progInfo}</div>${s.interp?`<div>${I.warn} <span class="mono">${s.prog}</span> is a shell or script interpreter. Its arguments can run anything; only trust this file if you wrote it.</div>`:""}${fl}<p>Contexts stay disabled ("needs trust") until you trust this file.</p><div class="acts"><button class="btn tr" aria-label="Trust ${n}">Trust this file…</button></div>`;
    li.appendChild(t);
    const q=x=>t.querySelector(x);
    if(q(".tr"))q(".tr").onclick=()=>{s.confirm=true;render();document.querySelector(".cn").focus()};

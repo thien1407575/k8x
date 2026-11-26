@@ -52,8 +52,10 @@ No new dependencies (file watch: check whether `notify` is already in `Cargo.loc
 
 ## Decided (2026-11-24, maintainer: "làm theo đề xuất")
 
-- **Q1 = (a):** v1 imports by file/folder reference only; paste opens a Save dialog where the user picks the new file
-  (create-only, never overwrite, 0600/owner ACL), then it is added as a source. DECISIONS #29 unchanged.
+- **Q1 = (a):** v1 imports by file/folder reference; paste creates a new file (create-only, never overwrite, owner-only),
+  then adds it as a source. *Superseded in part (G1 fix round 2, N7):* there is no Save dialog and no user-chosen folder;
+  per OQ-5 and design §5 the file goes into the app-owned folder `<local app data>/k8x/kubeconfigs/` and the user picks
+  only the file name. DECISIONS #29 is not unchanged: the paste file needed the amendment approved as DECISIONS #56 (below).
 - **Q2 = (a):** kubectl semantics (first source wins) + a warning that lists shadowed contexts.
 - **Q3 = (a):** folder sync is non-recursive, files only, cap 100 files and 1 MiB per file.
 - **Q4 = (a):** on add: parse + list contexts, no network; optional per-context "Test connection" button.

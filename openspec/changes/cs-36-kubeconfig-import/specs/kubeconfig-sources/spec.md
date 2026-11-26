@@ -37,7 +37,7 @@ The `current` marker and a connection that names no context SHALL use the first 
 - **THEN** no context is marked current and a connection without a name is refused
 
 ### Requirement: Programs and risky settings in imported files need trust
-For a context of an extra source, the system SHALL report whether its user runs a program (`exec` command or auth-provider) as the program's file name only (never arguments, environment or full path), and SHALL report cluster flags `insecure-skip-tls-verify: true` and `proxy-url`. Connecting to such a context, and listing its file in the terminal `KUBECONFIG`, SHALL require that the user trusted that file. Trust SHALL be stored by the system, SHALL be bound to the file's canonical path and the SHA-256 of its exact content, SHALL be invalidated by any content change, and SHALL apply to one file only; adding a folder SHALL NOT trust its files. Trusting SHALL require the content digest the user was shown and SHALL be refused if the file changed. For an extra source, an `exec` command or `cmd-path` that is relative or inside the kubeconfig's own directory SHALL make the context unavailable and SHALL NOT be run or remapped, whether or not the file is trusted.
+For a context of an extra source, the system SHALL report whether its user runs a program (`exec` command or auth-provider) by the program's file name, and per file SHALL report for each program only non-secret indicators: whether it is an absolute path or a PATH lookup, its argument count, the names of the environment variables it sets, and whether it is a shell or script interpreter (shown with a stronger warning); it SHALL NOT report argument values, environment values or the full program path. It SHALL report cluster flags `insecure-skip-tls-verify: true` and `proxy-url`. Connecting to such a context, and listing its file in the terminal `KUBECONFIG`, SHALL require that the user trusted that file. Trust SHALL be stored by the system, SHALL be bound to the file's canonical path and the SHA-256 of its exact content, SHALL be invalidated by any content change, and SHALL apply to one file only; adding a folder SHALL NOT trust its files. Trusting SHALL require the content digest the user was shown and SHALL be refused if the file changed. For an extra source, an `exec` command or `cmd-path` that is relative, inside the kubeconfig's own directory, or an absolute path that fails the source path rules (traversal, denied directory, and on Windows anything but a drive-letter path) SHALL make the context unavailable and SHALL NOT be run or remapped, whether or not the file is trusted. For an extra source, an `exec` environment variable SHALL be allowed only when its name, compared case-insensitively, starts with `AWS_`, `GOOGLE_`, `CLOUDSDK_`, `AZURE_` or `KUBE` (except `KUBECONFIG`, `KUBE_EDITOR`, `KUBECTL_*`, `CLOUDSDK_PYTHON*` and `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES`) and its value does not look like a file path, or when it is a proxy variable (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`) and the context's cluster shows the proxy flag; any other variable SHALL make the context unavailable, whether or not the file is trusted. Whether a file needs trust and whether it is listed in the terminal `KUBECONFIG` SHALL be decided over all users and clusters of the file, including those no context references. Revoking trust SHALL act on the exact key the trust was stored under and SHALL report whether an entry was removed; removing a source SHALL drop the trust of its files.
 
 #### Scenario: Untrusted exec plugin
 - **WHEN** an added file's user has `exec.command: aws` and the file is not trusted
@@ -50,6 +50,26 @@ For a context of an extra source, the system SHALL report whether its user runs 
 #### Scenario: Co-located program
 - **WHEN** an added file's `exec.command` is `./helper` or a path inside the file's folder
 - **THEN** the context is unavailable and nothing is executed
+
+#### Scenario: Program environment steers the program
+- **WHEN** an added file's `exec.env` sets `PATH`, `LD_PRELOAD` or `NODE_OPTIONS` (any letter case)
+- **THEN** the context is unavailable with "This file changes how its program starts, so k8x will not run it.", also after the user trusts the file, and the file is not in the terminal `KUBECONFIG`
+
+#### Scenario: Allowed program environment
+- **WHEN** an added file's `exec.env` sets only `AWS_PROFILE` to a profile name
+- **THEN** the context is not unavailable and still needs trust
+
+#### Scenario: Shell as the program
+- **WHEN** an added file's `exec.command` is `powershell` with three arguments
+- **THEN** the trust block shows "Runs a program: powershell · found on PATH · 3 arguments" and the shell warning, and never the argument values
+
+#### Scenario: Unreferenced exec user
+- **WHEN** an added file has a plain context and also a user with an `exec` program that no context uses
+- **THEN** the plain context is connectable, but the file needs trust and is not in the terminal `KUBECONFIG` until trusted
+
+#### Scenario: Revoke on Windows
+- **WHEN** the user trusted a file whose stored key is the canonical `\\?\C:\…` form and clicks Revoke
+- **THEN** the entry stored under that exact key is removed and the file needs trust again
 
 ### Requirement: File references inside imported files are contained
 For an extra source, `token-file`, `client-key`, `client-certificate` and `certificate-authority` SHALL resolve, after canonicalization, inside the kubeconfig file's directory or below and outside the denied directories (`.ssh`, `.aws`, `.gnupg`, `.azure`, `.docker`, `.password-store`); otherwise the context SHALL be unavailable with the reason "file reference not allowed". Base files SHALL be exempt.
@@ -95,7 +115,7 @@ A source whose file or folder cannot be read SHALL stay in the Settings list wit
 - **THEN** the source row shows "File not found" and its contexts show as unavailable
 
 ### Requirement: No credential data and no file content leave the kubeconfig module
-Context lists, source reports, warnings, errors, logs and debug output SHALL contain names, server URLs, paths, program file names and static reason text only. They SHALL NOT contain tokens, keys, certificate data, program arguments or environment values, or any excerpt of a file. Error reasons produced while reading kubeconfig files (existing and new) SHALL be static text. Source code of the sources feature SHALL NOT log a path at any level. Any list of contexts offered to an agent SHALL omit the `source` path.
+Context lists, source reports, warnings, errors, logs and debug output SHALL contain names, server URLs, paths, program file names and static reason text only. They SHALL NOT contain tokens, keys, certificate data, program argument values, environment variable values or full program paths, or any excerpt of a file (argument counts and environment variable names are allowed). Error reasons produced while reading kubeconfig files (existing and new) SHALL be static text. Source code of the sources feature SHALL NOT log a path at any level. Any list of contexts offered to an agent SHALL omit the `source` path.
 
 #### Scenario: Invalid file
 - **WHEN** an added file is not valid YAML and contains a token
