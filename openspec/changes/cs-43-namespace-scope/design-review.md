@@ -46,3 +46,15 @@ No open HIGH issue.
 
 VERDICT: APPROVED
 Reviewed-Commit: 01a9f0f9680b09faa8e8c5f61682b0c76d99876b
+
+## Integrity acks (G2, Opus ruling 2026-11-26)
+| Id | File | Edit | Verdict / reason |
+|---|---|---|---|
+| I-1 | `ui/src/App.nspicker.test.tsx` | `ns-picker-*` -> `ns-scope-*`; subset scenario now typed in the filter bar; one-name scenario asserts in-place retarget | Accepted. Within I-1. The dropped `registry.audit()` check is no longer valid (the scope control no longer routes through a Pods-tab open); the `-n a,b` and agent-cannot-send-lists scenarios are kept. |
+| I-2 | `ui/src/App.inspectorPrefetch.test.tsx` | select namespace via `ns-scope-*` | Accepted. Prefetch assertions untouched. |
+| I-3 | `ui/src/lib/commands/palette.goto.test.ts` | `:ns` with `scope.gvr` expects `workbench.switchNamespace` | Accepted. `kind` items and Pods cases unchanged. |
+| I-4 | `ui/src/App.stickyns.test.tsx` (`deploymentsIn()` pins the tab; tab count) | R-26-5 rule 3: an unpinned preview tab retargeted in place is replaced by a later sidebar click on a cluster-scoped kind, which would drop the sticky namespace the CS-27 test guards. Pinning keeps that invariant exercised. | Accepted. G2 tightened the count to exact (`=== beforeReturn + 1`, `=== before + 1`; measured 1 -> 1 -> 2, deterministic), so unbounded tab growth is still caught. |
+| I-5 | `ui/src/App.palette.test.tsx:178` (`tabsIn("main")` 2 -> 1); `ui/src/components/palette/CommandPalette.goto.test.tsx:230` (`view.showResource` -> `workbench.switchNamespace`) | Same family as I-3 (B-1: enabled scope control retargets the focused tab in place instead of opening a tab). | Accepted, consistent with G1 B-1. `ui/src/App.goto.test.tsx:318` passes unmodified because the in-place retarget keeps the title `Resources · apps/v1/deployments`, issues the kube-system list call and shows crumbs `kube-system / deployments`, which is all it asserts. |
+
+## Descope (G2)
+Task 3.5 (header/count via `listHeader`) is DESCOPED from CS-43 -> CS-44 (ListFrame owns headers/kindTitle). `listHeader` stays an unwired, tested pure helper.
