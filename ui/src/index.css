@@ -109,6 +109,17 @@ tr.err > td {
   flex-direction: column;
   flex: 1 1 0%;
   min-height: 0;
+  background: var(--color-bg);
+}
+
+/* CS-51: the unavailable card fills the panel on the page background, so no
+   strip of another colour (xterm host, banner) can show. */
+.terminal-unavailable {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  background: var(--color-bg);
 }
 
 .terminal-view .terminal-host {

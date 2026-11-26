@@ -66,12 +66,13 @@ describe("cs-38 icon names", () => {
   // Integrity-ack I-2 (Opus G1, 2026-11-25): the tail is compared as a set, not in order.
   // CS-39 (merged first) appends "port-forward" right after the original 13, so the
   // relative order of the additions depends on merge order; only membership is a contract.
-  it("keeps the original 13 names first and in order, then exactly the 25 new names", () => {
+  // Integrity-ack I-4 (Opus, cs-51 51-1, 2026-11-26): later changes may append icons
+  // (cs-51 adds "pin", "no-desktop"); cs-38 only pins that its 25 names are present.
+  it("keeps the original 13 names first and in order, then includes the 25 cs-38 names", () => {
     expect((ICON_NAMES as readonly string[]).slice(0, ORIGINAL.length)).toEqual([...ORIGINAL]);
-    expect([...(ICON_NAMES as readonly string[]).slice(ORIGINAL.length)].sort()).toEqual(
-      [...NEW_NAMES].sort(),
+    expect((ICON_NAMES as readonly string[]).slice(ORIGINAL.length)).toEqual(
+      expect.arrayContaining([...NEW_NAMES]),
     );
-    expect(ICON_NAMES).toHaveLength(ORIGINAL.length + NEW_NAMES.length);
     expect(new Set(ICON_NAMES).size).toBe(ICON_NAMES.length);
   });
 });
