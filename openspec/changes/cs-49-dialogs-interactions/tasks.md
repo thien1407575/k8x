@@ -42,10 +42,10 @@ Allowed files:
 - `ui/src/lib/mutation/rowAccess.ts` (only if a helper for `blocked` reasons is added; no verb change)
 
 Tasks:
-- [ ] 2.1 Item set/order, `blocked`, `evict`, destructive Delete, separator per design §3.
-- [ ] 2.2 Pod: plain Port-forward item; remove quick-port submenu; `PodsTable` stops emitting `portQuick`.
-- [ ] 2.3 Wiring: `describe`/`editYaml`/`portForward` to the existing command ids; `blocked` from safe-cluster and protected helpers; `evict` not passed.
-- [ ] 2.4 Every disabled reason (new items, RBAC, and the existing Shell reason) gets a stable id + `aria-describedby`; blocked set exactly per design §3; `RowMenuConfig.safeCluster` added.
+- [x] 2.1 Item set/order, `blocked`, `evict`, destructive Delete, separator per design §3.
+- [x] 2.2 Pod: plain Port-forward item; remove quick-port submenu; `PodsTable` stops emitting `portQuick`.
+- [x] 2.3 Wiring: `describe`/`editYaml`/`portForward` to the existing command ids; `blocked` from safe-cluster and protected helpers; `evict` not passed.
+- [x] 2.4 Every disabled reason (new items, RBAC, and the existing Shell reason) gets a stable id + `aria-describedby`; blocked set exactly per design §3; `RowMenuConfig.safeCluster` added.
 
 Checks: as above. Integrity-ack expected (exact): `components/list/RowMenu.pod.test.tsx`, `components/PodsTable.cs40.test.tsx`, `App.podMenu.test.tsx` (`row-menu-portforward-8080-…` / `-dialog` submenu); `components/list/RowMenu.test.tsx` only for order assertions.
 
