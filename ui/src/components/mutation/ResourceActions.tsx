@@ -103,6 +103,15 @@ export type ResourceActionsProps = {
   /** CS-28: `"cluster"` = cluster-scoped target (Delete… only). Default `"namespaced"`. */
   scope?: "namespaced" | "cluster";
   onAction: (kind: MutationKind) => void;
+  /**
+   * CS-46 (additive): `"frame"` renders for the unified Inspector frame — icon-only
+   * Scale/Restart (`framePart="row"`) and Delete as a ⋯ menu item (`framePart="menu"`,
+   * the only home of Delete). Gating (RBAC, protected, safe cluster) is identical.
+   * Default `"inline"` keeps today's DOM.
+   */
+  presentation?: "inline" | "frame";
+  /** CS-46: which half of the frame presentation to render; default `"row"`. */
+  framePart?: "row" | "menu";
 };
 
 /** Identity of one access check — field values, never object identity.
@@ -127,11 +136,18 @@ export default function ResourceActions({
   onAction,
   safeCluster = false,
   onOpenClusters,
+  presentation = "inline",
+  framePart = "row",
 }: ResourceActionsProps) {
   const safeReasonId = `${useId()}-safe-reason`;
   const { nudge, live } = useSafeNudge();
   const clusterScope = scope === "cluster";
-  const actions = clusterScope ? clusterActionsFor(target) : actionsFor(target);
+  const framed = presentation === "frame";
+  const allActions = clusterScope ? clusterActionsFor(target) : actionsFor(target);
+  // Frame: the row part holds Scale/Restart, the menu part holds Delete only.
+  const actions = framed
+    ? allActions.filter((k) => (framePart === "menu" ? k === "delete" : k !== "delete"))
+    : allActions;
   // CS-28 D4: protected objects are refused statically — no access check.
   const protectedObject = clusterScope && isProtectedClusterObject(target);
   const key = checkKey(clusterId, target, scope);
@@ -140,12 +156,14 @@ export default function ResourceActions({
   // so React StrictMode's double effect never sends the same check twice.
   const latest = useRef({ clusterId, target, checkAccess, clusterScope, protectedObject });
   latest.current = { clusterId, target, checkAccess, clusterScope, protectedObject };
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
   const checkedRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const { clusterId: cid, target: t, checkAccess: fn, clusterScope: cs, protectedObject: prot } = latest.current;
+    const { clusterId: cid, target: t, checkAccess: fn, protectedObject: prot } = latest.current;
     if (prot) return;
-    if ((cs ? clusterActionsFor(t) : actionsFor(t)).length === 0) return;
+    if (actionsRef.current.length === 0) return;
     if (checkedRef.current === key) return;
     checkedRef.current = key;
     setCheck({ key, access: null, failed: false });
@@ -167,6 +185,97 @@ export default function ResourceActions({
   const unverified =
     !protectedObject &&
     (current.failed || (current.access !== null && actions.some((kind) => current.access?.[kind] === "unknown")));
+
+  if (framed && framePart === "menu") {
+    // Delete as the destructive ⋯ entry. Disabled controls stay visible with the reason.
+    const kind: MutationKind = "delete";
+    const denied = !protectedObject && current.access !== null && current.access[kind] === "denied";
+    const reasonId = `resource-action-${kind}-reason`;
+    const describedBy = safeCluster
+      ? safeReasonId
+      : denied
+        ? reasonId
+        : protectedObject
+          ? "resource-actions-protected"
+          : undefined;
+    const blocked = pending || denied || protectedObject;
+    return (
+      <div data-testid="resource-actions" className="flex flex-col gap-1">
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="resource-action-delete"
+          disabled={blocked}
+          aria-disabled={safeCluster ? "true" : undefined}
+          aria-describedby={describedBy}
+          onClick={() => (safeCluster ? nudge() : onAction(kind))}
+          className={`rounded px-2 py-1 text-left text-err hover:bg-panel2 disabled:opacity-50 ${safeCluster ? SAFE_DISABLED_CLASS : ""}`}
+        >
+          Delete…
+        </button>
+        {denied && (
+          <span data-testid={reasonId} id={reasonId} className="px-2 text-xs text-err">
+            {accessReason(kind, target)}
+          </span>
+        )}
+        {safeCluster && <SafeReason id={safeReasonId} onOpenClusters={onOpenClusters} />}
+        {safeCluster && live}
+        {protectedObject && (
+          <span data-testid="resource-actions-protected" id="resource-actions-protected" className="px-2 text-xs text-muted">
+            Protected: k8x does not delete system namespaces or system RBAC objects.
+          </span>
+        )}
+        {pending && (
+          <span role="status" className="px-2 text-xs text-muted">
+            Checking permissions…
+          </span>
+        )}
+        {unverified && (
+          <span data-testid="resource-actions-unverified" className="px-2 text-xs text-muted">
+            Permissions could not be checked — the server decides.
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  if (framed) {
+    // Icon-only Scale/Restart in the header row; reasons are screen-reader text
+    // (the visible copy lives with Delete in ⋯).
+    return (
+      <>
+        {actions.map((kind) => {
+          const denied = !protectedObject && current.access !== null && current.access[kind] === "denied";
+          const reasonId = `resource-action-${kind}-reason`;
+          return (
+            <IconButton
+              key={kind}
+              icon={kind}
+              label={BUTTON_LABEL[kind]}
+              data-testid={`resource-action-${kind}`}
+              disabled={pending || denied}
+              aria-describedby={denied ? reasonId : undefined}
+              safe={safeCluster ? { reasonId: safeReasonId, nudge } : undefined}
+              onClick={() => onAction(kind)}
+            />
+          );
+        })}
+        {actions.map((kind) =>
+          !protectedObject && current.access !== null && current.access[kind] === "denied" ? (
+            <span key={kind} data-testid={`resource-action-${kind}-reason`} id={`resource-action-${kind}-reason`} className="sr-only">
+              {accessReason(kind, target)}
+            </span>
+          ) : null,
+        )}
+        {safeCluster && (
+          <span id={safeReasonId} className="sr-only">
+            {SAFE_REASON}
+          </span>
+        )}
+        {safeCluster && live}
+      </>
+    );
+  }
 
   return (
     <div data-testid="resource-actions" className="flex flex-wrap items-center gap-2">

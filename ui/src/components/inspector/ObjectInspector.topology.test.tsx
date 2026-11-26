@@ -53,39 +53,42 @@ function mount(withTopology: boolean) {
 }
 
 describe("ObjectInspector - Topology tab (CS-33)", () => {
-  it("absent prop: no tablist, no topology tab", async () => {
+  // CS-46 integrity-ack: the inner tablist is gone; the ONE frame tablist ("Inspector views")
+  // carries Overview/Topology/... as role=tab. Lazy-mount and one-call assertions are kept.
+  it("absent prop: no topology tab (the frame tablist has no Topology)", async () => {
     mount(false);
     await screen.findByTestId("object-body-overview");
-    expect(screen.queryByTestId("object-inspector-tabs")).toBeNull();
-    expect(screen.queryByTestId("object-inspector-tab-topology")).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Topology" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Overview" })).toBeTruthy();
   });
 
   it("present: Overview selected first and the panel is not mounted (lazy, zero calls)", async () => {
     const { api } = mount(true);
     await screen.findByTestId("object-body-overview");
-    expect(screen.getByTestId("object-inspector-tab-overview").getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByTestId("object-inspector-tab-topology").getAttribute("aria-selected")).toBe("false");
+    expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Topology" }).getAttribute("aria-selected")).toBe("false");
     expect(screen.queryByTestId("topology-panel")).toBeNull();
     expect(api.get).not.toHaveBeenCalled();
   });
 
   it("selecting Topology loads once for the root and namespace; Overview returns the body", async () => {
     const { api } = mount(true);
-    fireEvent.click(screen.getByTestId("object-inspector-tab-topology"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Topology" }));
     await screen.findByTestId("topology-graph");
     expect(api.get).toHaveBeenCalledTimes(1);
     expect(api.get).toHaveBeenCalledWith("prod-eu-west", "checkout", { kind: "Deployment", name: "web" });
     expect(screen.getByTestId("topology-banner").textContent).toContain("prod-eu");
-    fireEvent.click(screen.getByTestId("object-inspector-tab-overview"));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     expect(await screen.findByTestId("object-body-overview")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("object-inspector-tab-topology"));
+    expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
     await screen.findByTestId("topology-graph");
     expect(api.get).toHaveBeenCalledTimes(1);
   });
 
   it("opening a node forwards to onOpenNode", async () => {
     const { onOpenNode } = mount(true);
-    fireEvent.click(screen.getByTestId("object-inspector-tab-topology"));
+    fireEvent.click(await screen.findByRole("tab", { name: "Topology" }));
     fireEvent.doubleClick(await screen.findByTestId("topo-node-Deployment/web"));
     expect(onOpenNode).toHaveBeenCalledWith(expect.objectContaining({ id: "Deployment/web" }));
   });

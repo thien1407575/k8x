@@ -83,7 +83,7 @@ export function SecretValueRow({
   return (
     <>
       {revealed ? (
-        <span data-testid="secret-value" className="mono min-w-0 whitespace-pre-wrap break-all text-fg">
+        <span data-testid="secret-value" className="mono min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-fg">
           {st.value}
         </span>
       ) : (
