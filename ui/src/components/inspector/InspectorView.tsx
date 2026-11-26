@@ -86,6 +86,7 @@ import InspectorPodSpec, { type LoadPodSpec } from "./InspectorPodSpec";
 import InspectorPodConfig from "./InspectorPodConfig";
 import InspectorEnvironment, { type LoadPodEnvironment } from "./InspectorEnvironment";
 import type { LoadPodConfigRefs, RevealSecret, ShowResource } from "../../lib/configData/types";
+import { OwnerLink, podOwnerApiVersion, type OwnerResolver } from "./InspectorRelated";
 import TopologyPanel from "../topology/TopologyPanel";
 import type { TopologyApi } from "../../lib/topology/useTopology";
 import type { ManifestView, PortForwardInfo, ResourceRef, TopoNode } from "../../lib/bindings";
@@ -198,6 +199,8 @@ type InspectorViewProps = {
   revealSecret?: RevealSecret;
   /** CS-24 24-2: "Open in inspector" => registry `view.showResource`. */
   onShowResource?: ShowResource;
+  /** CS-46 46-3 (additive): resolves the Pod's controller kind to a served resource; absent => plain text. */
+  resolveOwner?: OwnerResolver;
   /**
    * CS-33 (33-3b, additive): present => a Topology item in the overflow menu
    * (the pod is the root) once the describe snapshot is shown. The panel
@@ -357,7 +360,7 @@ function PodRawJson({
     );
   }
   return (
-    <pre data-testid="inspector-raw-json" className="mono whitespace-pre-wrap break-all text-xs text-fg">
+    <pre data-testid="inspector-raw-json" className="mono whitespace-pre-wrap [overflow-wrap:anywhere] text-xs text-fg">
       {state.text}
     </pre>
   );
@@ -425,6 +428,7 @@ function InspectorViewInner({
   loadPodEnvironment,
   revealSecret = secretReveal,
   onShowResource,
+  resolveOwner,
   topology,
   onClose,
   rememberSections = true,
@@ -785,7 +789,7 @@ function InspectorViewInner({
                 </div>
                 <div className="mt-1.5">
                   <span className="text-muted">Image </span>
-                  <span className="mono break-all">{displayText(c.image)}</span>
+                  <span className="mono [overflow-wrap:anywhere]">{displayText(c.image)}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span>{stateText(c.state)}</span>
@@ -988,7 +992,7 @@ function InspectorViewInner({
                     <span className="text-muted">Env</span>
                     <ul data-testid={`inspector-env-${c.name}`} className="mt-0.5 flex flex-col gap-0.5">
                       {c.env.map((v, i) => (
-                        <li key={`${v.name}-${i}`} className="mono break-all">
+                        <li key={`${v.name}-${i}`} className="mono [overflow-wrap:anywhere]">
                           {displayText(v.name)}: {envSourceText(v)}
                         </li>
                       ))}
@@ -1001,7 +1005,7 @@ function InspectorViewInner({
                     <span className="text-muted">Env from</span>
                     <ul className="mt-0.5 flex flex-col gap-0.5">
                       {c.envFrom.map((f, i) => (
-                        <li key={`${f.kind}-${f.name}-${i}`} className="mono break-all">
+                        <li key={`${f.kind}-${f.name}-${i}`} className="mono [overflow-wrap:anywhere]">
                           all keys of {f.kind === "secret" ? "secret" : "configmap"} {displayText(f.name)}
                           {f.prefix !== null && f.prefix !== "" ? ` (prefix ${displayText(f.prefix)})` : ""}
                         </li>
@@ -1139,10 +1143,17 @@ function InspectorViewInner({
           <div className="flex flex-col gap-2">
             <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-1">
               <span className="text-muted">Controlled by</span>
-              <span data-testid="inspector-controlled-by">
-                {data.controlledBy === null
-                  ? "—"
-                  : `${displayText(data.controlledBy.kind)}/${displayText(data.controlledBy.name)}`}
+              <span data-testid="inspector-controlled-by" className="min-w-0">
+                {data.controlledBy === null ? (
+                  "—"
+                ) : (
+                  <OwnerLink
+                    owner={{ ...data.controlledBy, apiVersion: podOwnerApiVersion(data.controlledBy.kind) }}
+                    namespace={namespace}
+                    resolveOwner={resolveOwner}
+                    onShowResource={onShowResource}
+                  />
+                )}
               </span>
               <span className="text-muted">Service account</span>
               <span data-testid="inspector-service-account">{displayText(data.serviceAccount)}</span>
@@ -1159,7 +1170,7 @@ function InspectorViewInner({
             {data.labels.length > 0 && (
               <div>
                 <h4 className="font-medium text-muted">Labels</h4>
-                <div data-testid="inspector-labels" className="mono mt-0.5 flex flex-col gap-0.5 break-all">
+                <div data-testid="inspector-labels" className="mono mt-0.5 flex flex-col gap-0.5 [overflow-wrap:anywhere]">
                   {data.labels.map((kv, i) => (
                     <div key={`${kv.key}-${i}`}>
                       {displayText(kv.key)}={displayText(kv.value)}
@@ -1172,7 +1183,7 @@ function InspectorViewInner({
             {data.annotations.length > 0 && (
               <div>
                 <h4 className="font-medium text-muted">Annotations</h4>
-                <div data-testid="inspector-annotations" className="mono mt-0.5 flex flex-col gap-0.5 break-all">
+                <div data-testid="inspector-annotations" className="mono mt-0.5 flex flex-col gap-0.5 [overflow-wrap:anywhere]">
                   {data.annotations.map((kv, i) => (
                     <div key={`${kv.key}-${i}`}>
                       {displayText(kv.key)}={displayText(kv.value)}
@@ -1214,11 +1225,16 @@ function InspectorViewInner({
         {selected === "related" && (
           <div data-testid="inspector-related" className="px-3 py-2">
             <span className="text-muted">Controlled by </span>
-            <span className="mono">
-              {data.controlledBy === null
-                ? "—"
-                : `${displayText(data.controlledBy.kind)}/${displayText(data.controlledBy.name)}`}
-            </span>
+            {data.controlledBy === null ? (
+              <span className="mono">—</span>
+            ) : (
+              <OwnerLink
+                owner={{ ...data.controlledBy, apiVersion: podOwnerApiVersion(data.controlledBy.kind) }}
+                namespace={namespace}
+                resolveOwner={resolveOwner}
+                onShowResource={onShowResource}
+              />
+            )}
           </div>
         )}
 

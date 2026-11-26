@@ -172,7 +172,7 @@ function MetaRow({
       <span className="w-28 shrink-0 text-muted">{label}</span>
       <span
         data-testid={testId}
-        className={`mono min-w-0 break-all ${warn ? "text-warn" : "text-fg"}`}
+        className={`mono min-w-0 [overflow-wrap:anywhere] ${warn ? "text-warn" : "text-fg"}`}
       >
         {value}
       </span>
@@ -196,7 +196,7 @@ function TreeNodes({ nodes, depth }: { nodes: readonly TreeNode[]; depth: number
         n.kind === "leaf" ? (
           <div key={`${n.key}-${i}`} data-testid="object-body-tree-node" className="flex gap-2">
             <span className="mono shrink-0 text-muted">{n.key}</span>
-            <span className="mono min-w-0 break-all text-fg">{n.value}</span>
+            <span className="mono min-w-0 [overflow-wrap:anywhere] text-fg">{n.value}</span>
           </div>
         ) : (
           <details key={`${n.key}-${i}`} data-testid="object-body-tree-node" open={depth === 0}>
@@ -881,12 +881,12 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
                       select: controller.name,
                     })
                   }
-                  className="mono min-w-0 break-all text-left text-accent hover:underline"
+                  className="mono min-w-0 [overflow-wrap:anywhere] text-left text-accent hover:underline"
                 >
                   {controller.kind} {controller.name}
                 </button>
               ) : (
-                <span data-testid="object-body-controlledby-text" className="mono min-w-0 break-all text-fg">
+                <span data-testid="object-body-controlledby-text" className="mono min-w-0 [overflow-wrap:anywhere] text-fg">
                   {controller.kind} {controller.name}
                 </span>
               )}
@@ -987,7 +987,7 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
           {configEl}
           <div className="px-3 py-2">
             <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">JSON</h3>
-            <pre data-testid="object-body-json" className="mono whitespace-pre-wrap break-all text-xs text-fg">
+            <pre data-testid="object-body-json" className="mono whitespace-pre-wrap [overflow-wrap:anywhere] text-xs text-fg">
               {jsonText}
             </pre>
           </div>
@@ -1035,7 +1035,7 @@ export default function ObjectBody({ clusterId, target, loadView, loadEvents, re
         </>,
       );
       const jsonPre = (
-        <pre data-testid="object-body-json" className="mono whitespace-pre-wrap break-all text-xs text-fg">
+        <pre data-testid="object-body-json" className="mono whitespace-pre-wrap [overflow-wrap:anywhere] text-xs text-fg">
           {jsonText}
         </pre>
       );

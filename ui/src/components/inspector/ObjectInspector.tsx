@@ -41,6 +41,7 @@ import type { ServiceForwardController } from "../../lib/portForward/service";
 import Icon from "../icons/Icon";
 import { copyText } from "../../lib/clipboard";
 import { displayText } from "../../lib/inspect/inspect";
+import InspectorRelated, { type OwnerRefView } from "./InspectorRelated";
 import { useSectionState, type SectionDef } from "../../lib/inspect/sectionState";
 import InspectorFrame, { type FrameState } from "./frame/InspectorFrame";
 import IconButton from "../icons/IconButton";
@@ -120,20 +121,15 @@ function docOf(jsonText: string | null): Rec | null {
   }
 }
 
-/** CS-46 Related tab (generic kinds): `metadata.ownerReferences` as text; links are slice 46-3. */
-function RelatedOwners({ doc }: { doc: Rec | null }) {
+/** `metadata.ownerReferences` of the loaded document as owner views (CS-46 Related tab). */
+function ownersOf(doc: Rec | null): OwnerRefView[] {
   const meta = doc !== null && isRec(doc.metadata) ? doc.metadata : null;
-  const owners = meta !== null && Array.isArray(meta.ownerReferences) ? meta.ownerReferences.filter(isRec) : [];
-  if (owners.length === 0) return <p className="text-muted">No related objects.</p>;
-  return (
-    <ul className="flex flex-col gap-0.5">
-      {owners.map((o, i) => (
-        <li key={i} className="mono min-w-0 text-fg">
-          {displayText(typeof o.kind === "string" ? o.kind : "?")} {displayText(typeof o.name === "string" ? o.name : "?")}
-        </li>
-      ))}
-    </ul>
-  );
+  const refs = meta !== null && Array.isArray(meta.ownerReferences) ? meta.ownerReferences.filter(isRec) : [];
+  return refs.map((o) => ({
+    apiVersion: typeof o.apiVersion === "string" ? o.apiVersion : "",
+    kind: typeof o.kind === "string" ? o.kind : "?",
+    name: typeof o.name === "string" ? o.name : "?",
+  }));
 }
 
 const keyCount = (v: unknown): number => (isRec(v) ? Object.keys(v).length : 0);
@@ -394,7 +390,7 @@ function ObjectInspectorInner({
         )}
         <pre
           data-testid="object-inspector-manifest"
-          className="mono whitespace-pre-wrap break-all p-3 text-xs text-fg"
+          className="mono whitespace-pre-wrap [overflow-wrap:anywhere] p-3 text-xs text-fg"
         >
           {view.text}
         </pre>
@@ -410,7 +406,7 @@ function ObjectInspectorInner({
           {overview.map((r) => (
             <div key={r.label} className="flex gap-2 py-0.5">
               <span className="w-28 shrink-0 text-muted">{r.label}</span>
-              <span className="mono min-w-0 break-all text-fg">{r.value}</span>
+              <span className="mono min-w-0 [overflow-wrap:anywhere] text-fg">{r.value}</span>
             </div>
           ))}
         </div>
@@ -605,7 +601,7 @@ function ObjectInspectorInner({
               {overview.map((r) => (
                 <div key={r.label} className="flex gap-2 py-0.5">
                   <span className="w-28 shrink-0 text-muted">{r.label}</span>
-                  <span className="mono min-w-0 break-all text-fg">{r.value}</span>
+                  <span className="mono min-w-0 [overflow-wrap:anywhere] text-fg">{r.value}</span>
                 </div>
               ))}
             </div>
@@ -624,7 +620,12 @@ function ObjectInspectorInner({
             </div>
           )}
           <div hidden={selected !== "related"} data-testid="object-inspector-related" className="px-3 py-2 text-xs">
-            <RelatedOwners doc={doc} />
+            <InspectorRelated
+              owners={ownersOf(doc)}
+              namespace={ref.namespace ?? null}
+              resolveOwner={resolveOwner}
+              onShowResource={onShowResource}
+            />
           </div>
         </InspectorFrame>
       </section>

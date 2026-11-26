@@ -56,8 +56,8 @@ Allowed files: the 11 files under `ui/src/components/inspector/` that contain `b
 - `ui/src/components/inspector/InspectorRelated.test.tsx` (NEW, implementer-owned: renders `ownerReferences`, link only when resolvable, text otherwise, cluster text through `displayText`)
 
 Tasks:
-- [ ] 3.1 Replace each `break-all` per design §8 (`break-words` + `min-w-0`, or `[overflow-wrap:anywhere]` for single tokens).
-- [ ] 3.2 Pod Controlled-by link (design §6); `related` tab body for generic kinds.
+- [x] 3.1 Replace each `break-all` per design §8 (`break-words` + `min-w-0`, or `[overflow-wrap:anywhere]` for single tokens).
+- [x] 3.2 Pod Controlled-by link (design §6); `related` tab body for generic kinds.
 
 Checks: `just ui-check`. DoD: `inspector.noBreakAll.test.ts` green.
 
