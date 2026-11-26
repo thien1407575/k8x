@@ -30,7 +30,6 @@ const activity: Activity = {
 };
 
 const NOT_FOUND: IpcError = { kind: "k8s", code: 404, reason: "NotFound", hint: "the pod no longer exists" };
-const FORBIDDEN: IpcError = { kind: "k8s", code: 403, reason: "Forbidden", hint: "cannot create pods/portforward" };
 
 function describeWithPorts(over: (d: PodDescribe) => void = () => undefined): PodDescribe {
   const d = structuredClone(FIXTURE);
@@ -68,17 +67,6 @@ async function setup(props: PortProps, d: PodDescribe = describeWithPorts(), loa
   await screen.findByTestId("inspector-status");
 }
 
-/** A promise the test settles by hand (quick forward "pending"). */
-function deferred() {
-  let resolve!: () => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<void>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 const quickOk = () => vi.fn<(c: string, p: number) => Promise<void>>(async () => undefined);
 
 const card = (name: string) => screen.getByTestId(`inspector-container-${name}`);
@@ -88,8 +76,6 @@ const chip = (container: string, port: number, proto = "tcp") =>
 /** The forward ICON button (opens the dialog). */
 const iconBtn = (container: string, port: number, proto = "tcp") =>
   screen.getByTestId(`inspector-port-dialog-${container}-${port}-${proto}`);
-const errorOf = (container: string, port: number, proto = "tcp") =>
-  screen.queryByTestId(`inspector-port-error-${container}-${port}-${proto}`);
 
 describe("InspectorView — one start control per TCP port (CS-49 supersedes the CS-39 chip)", () => {
   it("renders inert port text and a single forward icon button", async () => {
