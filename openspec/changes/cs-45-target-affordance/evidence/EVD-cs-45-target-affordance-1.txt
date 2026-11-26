@@ -1,0 +1,16 @@
+EVD-cs-45-target-affordance-1 — slice 45-1 (token, IconButton, icons, row trigger)
+Date: 2026-11-26. Command: just ui-check; BASE_REF=e874123 just guard
+
+ui-check: 402 files passed, 2 failed; 3935 tests passed, 3 failed.
+  IconButton.hit, RowMenu.hit, Icon.cs45 (45-1 acceptance): PASS.
+  cs-38 guards (IconButton.test, Icon.cs38.test, Sidebar.kind.test): PASS.
+  Remaining failures are 45-2 reds, out of scope here:
+    ResourceTable.font.test.tsx  > Name cells are mono; Ready/Replicas/Age/Message sans
+    Sidebar.neutral.test.tsx     > group colour marker is a rounded square
+    Sidebar.neutral.test.tsx     > the active row marker never uses the accent colour
+
+guard:
+  zone-guard: branch=ai/cc/cs-45-target-affordance base=e874123 changed=0 zoneA=0 zoneB=0
+  test-integrity: OK
+
+Manual GUI check (hit target visually >= 24px, row trigger dimmed): deferred (DECISIONS #32).

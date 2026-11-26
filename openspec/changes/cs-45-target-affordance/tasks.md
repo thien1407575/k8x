@@ -23,10 +23,10 @@ Allowed files:
 - `ui/src/components/list/RowMenu.tsx` (only the `RowMenuButton` trigger classes)
 
 Tasks:
-- [ ] 1.1 `--spacing-hit: 24px` in `@theme`.
-- [ ] 1.2 IconButton constants per design §2.
-- [ ] 1.3 Redraw `logs` and `density` per design §4.
-- [ ] 1.4 Row ⋯ trigger per design §3 (no `opacity-0`; `min-h-hit min-w-hit`; ring).
+- [x] 1.1 `--spacing-hit: 24px` in `@theme`.
+- [x] 1.2 IconButton constants per design §2.
+- [x] 1.3 Redraw `logs` and `density` per design §4.
+- [x] 1.4 Row ⋯ trigger per design §3 (no `opacity-0`; `min-h-hit min-w-hit`; ring).
 
 Checks: `just ui-check` (`IconButton.hit`, `RowMenu.hit`, `Icon.cs45` red → green; existing tests green), `just guard`.
 
