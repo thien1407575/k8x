@@ -44,9 +44,9 @@ Allowed files:
 - `ui/src/components/logs/LogsView.tsx`
 
 Tasks:
-- [ ] 3.1 Load older → `IconButton icon="load-older" label="Load older lines"`, testid and behaviour unchanged.
-- [ ] 3.2 Follow keeps label `Follow` + `aria-pressed`; pressed state visible through the toggle style (design §6).
-- [ ] 3.3 `logs-previous-banner` while `previous` is on (container + restart count).
+- [x] 3.1 Load older → `IconButton icon="load-older" label="Load older lines"`, testid and behaviour unchanged.
+- [x] 3.2 Follow keeps label `Follow` + `aria-pressed`; pressed state visible through the toggle style (design §6).
+- [x] 3.3 `logs-previous-banner` while `previous` is on (container + restart count).
 
 Checks: as above. No Integrity-ack expected.
 
