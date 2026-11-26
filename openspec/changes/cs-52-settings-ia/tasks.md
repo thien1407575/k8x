@@ -46,7 +46,7 @@ Tasks:
 - [ ] 2.2 Typed-delete and Windows-shell hints move into their rows (same ids, `aria-describedby` intact).
 - [ ] 2.3 Switch styling for the 6 boolean rows (native checkbox, `data-switch="true"`, no `role="switch"`).
 - [ ] 2.4 Remove the Tab colors swatch; I-3 as its own commit.
-- [ ] 2.5 Modal size + nav width per D5. `CLUSTERS_EMPTY` → "No clusters found. Add a kubeconfig file or set KUBECONFIG, then reload contexts." (OQ-3).
+- [ ] 2.5 Modal size + nav width per D5. `CLUSTERS_EMPTY` → "No clusters found. Add a kubeconfig file, then reload contexts." (OQ-3; G1 copy fix: no "set KUBECONFIG, then reload", the env is read at launch).
 
 Checks: `just ui-check` (`SettingsPanel.controls.test.tsx` red → green, all existing settings tests green except I-3), `just guard`.
 
@@ -55,16 +55,18 @@ Checks: `just ui-check` (`SettingsPanel.controls.test.tsx` red → green, all ex
 Allowed files:
 - `ui/src/components/shell/EmptyMain.tsx` (NEW)
 - `ui/src/components/shell/ClusterBanner.tsx`
-- `ui/src/App.tsx` (only: the `MainPlaceholder` branches for `pinned === null` at ~5788–5801 → `<EmptyMain …/>`; the footer unbound branch ~6578–6584 and its `|` separator; the `import`)
+- `ui/src/App.tsx` (only: the `MainPlaceholder` branches for `pinned === null` at ~5864–5878 → `<EmptyMain …/>`; the footer unbound branch ~6655–6662 and its `|` separator; the `import`)
 - `ui/src/App.stickyns.test.tsx` (ONLY the I-2 replacement)
+- `ui/src/components/shell/ClusterBanner.test.tsx` (ONLY the I-4 replacement, added at G1)
+- `ui/src/App.window.test.tsx` (ONLY the I-5 replacement, added at G1)
 
 Tasks:
 - [ ] 3.1 `EmptyMain` per D6 (loading / contexts / none), CTAs wired to `focusPicker` / `reloadContexts`.
 - [ ] 3.2 `ClusterBanner` renders `null` when unbound; bound button unchanged.
 - [ ] 3.3 Footer: no unbound text/dot; separator only with an item.
-- [ ] 3.4 I-2 as its own commit.
+- [ ] 3.4 I-2, I-4, I-5 as their own commit(s) (`[integrity-ack]`).
 
-Checks: `just ui-check` (`App.emptyState.test.tsx` red → green; every existing App test green except I-2), `just guard`.
+Checks: `just ui-check` (`App.emptyState.test.tsx` red → green; every existing App/ClusterBanner test green except I-2, I-4, I-5), `just guard`.
 
 ## Acceptance tests (planner-owned, committed `[red]`, READ-ONLY)
 

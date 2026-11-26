@@ -64,7 +64,7 @@ body{margin:0;background:var(--bg);color:var(--fg);font:var(--ts)/1.45 system-ui
 const $ = s => document.querySelector(s);
 const states = {
   ctx: `<h1>Connect to a cluster</h1><p>Pick a kubeconfig context to see its pods.</p><button class="cta" id="cta">Choose a context</button>`,
-  none: `<h1>No Kubernetes contexts found</h1><p>Add a kubeconfig file or set the KUBECONFIG environment variable, then reload.</p><button class="cta" id="cta">Reload contexts</button>`,
+  none: `<h1>No Kubernetes contexts found</h1><p>Add a kubeconfig file at the default location (~/.kube/config), then reload. To use KUBECONFIG instead, set it and restart k8x.</p><button class="cta" id="cta">Reload contexts</button>`,
   load: `<p role="status" style="color:var(--muted)">Loading contexts…</p>`,
   before: `<h1>No cluster connected</h1><p>Select a kubeconfig context in the title bar to see its pods.</p>`,
 };

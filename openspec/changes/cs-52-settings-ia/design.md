@@ -7,7 +7,7 @@
 
 ## Context
 
-Settings: `ui/src/components/settings/SettingsPanel.tsx` (pure view, 890 lines), `SettingRow.tsx`, `ClustersSection.tsx`. Empty state: `MainPlaceholder` usage in `App.tsx` (~5788–5801), footer text (~6578), `ClusterBanner.tsx`, `banner-pill` (~6539).
+Settings: `ui/src/components/settings/SettingsPanel.tsx` (pure view, 890 lines), `SettingRow.tsx`, `ClustersSection.tsx`. Empty state: `MainPlaceholder` usage in `App.tsx` (~5864–5878 after the p1-integration sync), footer text (~6659), `ClusterBanner.tsx`, `banner-pill` (~6527–6620).
 
 ## Decisions
 
@@ -60,12 +60,12 @@ export function splitHighlight(text: string, query: string): readonly { text: st
 ### D6 — Empty state (slice 52-3)
 "No cluster" strings today: titlebar `ClusterBanner` (unbound text), `banner-pill`, footer `no cluster`, `MainPlaceholder` "No cluster connected".
 - **Keep** `banner-pill` as the single statement: it is the live region for connecting / auth-wait / reconnect and is pinned by `App.authwait`, `App.live`, `App.shell`, `App.icons` tests.
-- **Drop** the unbound text of `ClusterBanner`: render `null` when `cluster === null` (the bound-cluster button is unchanged) → Integrity-ack I-2 (`App.stickyns.test.tsx:217-222`).
+- **Drop** the unbound text of `ClusterBanner`: render `null` when `cluster === null` (the bound-cluster button is unchanged) → Integrity-acks I-2, I-4, I-5. This supersedes the unbound half of CS-23's frozen contract OQ-23-4-3 (`cluster-banner` text = "No cluster"); the bound half (text = context name, button "Change cluster: <name>") stays frozen (G1 ruling).
 - **Drop** the footer's unbound item (text and dot); render the `|` separator only when a connection item is shown.
 - **Main area** via new `ui/src/components/shell/EmptyMain.tsx`, used when `pinned === null` instead of the two `MainPlaceholder` calls:
   - `contexts === null` (loading): `role="status"` "Loading contexts…", no heading, no CTA — fixes the false "No cluster connected" flash.
   - `contexts.length > 0`: `h1` "Connect to a cluster", body "Pick a kubeconfig context to see its pods.", CTA **"Choose a context"** → existing `focusPicker` (focuses the titlebar `context-picker`; never connects by itself — #34 unaffected).
-  - `contexts.length === 0`: `h1` "No Kubernetes contexts found", body "Add a kubeconfig file or set the KUBECONFIG environment variable, then reload.", CTA **"Reload contexts"** → existing `reloadContexts` (re-calls `listContexts`; no new IPC).
+  - `contexts.length === 0` (also the missing-file case: `list_contexts` returns `[]` when no kubeconfig exists; a file that exists but fails to parse stays on the existing `error:config` panel, unchanged): `h1` "No Kubernetes contexts found", body "Add a kubeconfig file at the default location (~/.kube/config), then reload. To use KUBECONFIG instead, set it and restart k8x.", CTA **"Reload contexts"** → existing `reloadContexts` (re-calls `listContexts`; no new IPC). The body never says "set KUBECONFIG, then reload": the process environment is read at launch, so a KUBECONFIG change needs a restart (G1 copy fix).
   - CTAs are text buttons (allowed: empty-state CTAs, #57), visible focus ring, ≥ 28px high.
 ```ts
 export type EmptyMainProps = {
@@ -77,11 +77,13 @@ export type EmptyMainProps = {
 - The `pinned !== null` "No open tabs" branch is unchanged. `MainPlaceholder` stays for its other callers.
 
 ## Frozen (do not change)
-`SettingsPanel` props, `SETTING_KEYS`, `SETTING_LABELS`, every accessible name, test ids `settings-panel`, `settings-group-colors|inspector|table`, `group-color-row-*`, `settings-readonly|warnings|error`, `setting-modified-*`, `settings-weaken-confirm`, `banner-pill`, `context-picker`.
+`SettingsPanel` props, `SETTING_KEYS`, `SETTING_LABELS`, every accessible name, test ids `settings-panel`, `settings-group-colors|inspector|table`, `group-color-row-*`, `settings-readonly|warnings|error`, `setting-modified-*`, `settings-weaken-confirm`, `banner-pill`, `context-picker`, `empty-main` (the `pinned !== null` "No open tabs" branch; `EmptyMain` must not reuse this id), `open-pods`, `cluster-banner` when bound.
 
 ## Integrity-ack list (decided now, not by the implementer)
 - **I-1** `ui/src/components/settings/SettingsPanel.focus.test.tsx:33-43` — Tab sequence changes (search/nav are new stops; typed delete moves after Tab colors). Allowed edit: replace that single test with the new sequence "Close → first nav button" and "Theme → Table density → (first Tab colors input)"; nothing else in the file.
 - **I-2** `ui/src/App.stickyns.test.tsx:217-222` — "an unbound window shows 'No cluster' as text": replace with `queryByTestId("cluster-banner") === null`, the pill shows "No cluster", and no "Change cluster" button.
+- **I-4** (added at G1) `ui/src/components/shell/ClusterBanner.test.tsx:30-34` — "'No cluster' stays non-interactive text, even with onChange": replace with `render(<ClusterBanner cluster={null} onChange={vi.fn()} />)` → `container.firstChild === null`, `queryByRole("button") === null`, `queryByTestId("cluster-banner") === null`. The other tests in the file (bound cases) stay.
+- **I-5** (added at G1) `ui/src/App.window.test.tsx:102-106` — "an unbound window shows 'No cluster' and the ContextPicker as the call to action": keep `await picker()`; replace `expect(banner().textContent).toContain("No cluster")` with `queryByTestId("cluster-banner") === null` and `getByTestId("banner-pill").textContent === "No cluster"`. Every other `banner()` call in the file runs bound and stays.
 - **I-3** `ui/src/components/settings/SettingsPanel.groupColors.test.tsx:51-53` — swatch assertions: replace with `queryByTestId("group-color-swatch-<id>") === null`; keep the label and colour-input assertions.
 - Commit each replacement alone as `test(cs-52): integrity-ack replacements I-n [integrity-ack]`. No other existing test may change; any other failure is reported, not edited.
 

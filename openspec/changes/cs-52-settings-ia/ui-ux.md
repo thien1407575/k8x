@@ -6,7 +6,7 @@ Deviation from phase4-v1 (design D1): the pane shows all sections in one scroll 
 
 ## 1. Settings layout
 - Dialog 47.5rem × 32.5rem (max 80vh), `border-border2 bg-panel`, backdrop `bg-bg/70` (unchanged).
-- Header: `h2 Settings` · search (flex, max 16.25rem; magnifier `<Icon>`; clearing is Esc, no extra button) · Close icon button (existing).
+- Header: `h2 Settings` · search (flex, max 16.25rem; placeholder "Search settings"; no magnifier glyph — `ICON_NAMES` has no `search` and is pinned by `Icon.cs38.test.tsx`, G1 ruling; clearing is Esc, no extra button) · Close icon button (existing).
 - Left nav 11.875rem, `border-r border-border`, buttons `rounded px-2 py-1 text-sm`; active = `bg-panel2 text-fg` + `aria-current="true"`; inactive `text-muted hover:text-fg`; count badge `text-2xs text-faint` (`aria-hidden`).
 - Pane: `overflow-y-auto px-4 pb-4`; error / read-only / warnings banners stay at the top of the pane (unchanged markup).
 - Section: `h3 text-sm font-semibold` with `border-b border-border` and `mt-4`; first section no top margin. Tab colors keeps its own `h4` inside Appearance.
@@ -31,7 +31,7 @@ Deviation from phase4-v1 (design D1): the pane shows all sections in one scroll 
 ## 5. Empty state (main area, `pinned === null`) — see `mockup.html`
 - Centred column, `gap-2`, `max-w-md`; `h1 text-lg font-semibold`; body `text-sm text-muted`; CTA text button `rounded border border-border bg-panel px-3 py-1 text-sm text-fg hover:text-accent`, focus ring `ring-accent`, min height 28px.
 - Contexts present: "Connect to a cluster" / "Pick a kubeconfig context to see its pods." / **Choose a context**.
-- None: "No Kubernetes contexts found" / "Add a kubeconfig file or set the KUBECONFIG environment variable, then reload." / **Reload contexts**.
+- None: "No Kubernetes contexts found" / "Add a kubeconfig file at the default location (~/.kube/config), then reload. To use KUBECONFIG instead, set it and restart k8x." / **Reload contexts**.
 - Loading: a single muted line "Loading contexts…" (`role="status"`), no heading, no button.
 - Titlebar: `banner-pill` "No cluster" is the only status text; the `ClusterBanner` slot is empty; the statusbar shows no connection item.
 
