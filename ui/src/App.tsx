@@ -47,6 +47,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import ContextPicker from "./components/ContextPicker";
+import DemoStrip from "./components/DemoStrip";
 import ClusterBanner from "./components/shell/ClusterBanner";
 import NewWindowButton from "./components/shell/NewWindowButton";
 import NewTerminalButton from "./components/shell/NewTerminalButton";
@@ -6184,6 +6185,7 @@ export default function App() {
           <span data-testid="titlebar-logo" className="shrink-0 font-bold tracking-wide">
             k8<span className="text-accent">x</span>
           </span>
+          <DemoStrip />
           {/* CS-16b: the MAIN zone's active tab, editable at every level.
               Dispatch source `menu` — a user surface, never an agent one. */}
           {/* CS-27 (R-27-b): the cluster appears ONCE in the titlebar — this
