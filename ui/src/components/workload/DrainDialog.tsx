@@ -506,7 +506,7 @@ export default function DrainDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Dim backdrop — clicking it does NOT close (ui-ux §6). */}
-      <div data-testid="drain-backdrop" className="absolute inset-0 bg-bg/70" aria-hidden="true" />
+      <div data-testid="drain-backdrop" className="absolute inset-0 bg-scrim/50" aria-hidden="true" />
       <div
         ref={containerRef}
         data-testid="drain-dialog"

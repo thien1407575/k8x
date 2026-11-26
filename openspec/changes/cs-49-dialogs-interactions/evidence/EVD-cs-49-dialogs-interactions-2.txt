@@ -1,0 +1,21 @@
+EVD-cs-49-dialogs-interactions-2 — slice 49-2 (row menu), lane UI
+Branch: ai/cc/cs-49-dialogs-interactions
+
+just ui-check:
+- tsc: only errors are the 49-3 red tests (ServicePortPopover.cs49.test.tsx `reason` missing; popoverPosition.test.ts missing module) — not in this slice.
+- eslint (src/components/list, src/App.tsx): clean.
+- vitest full run: 441 files passed / 10 failed; 4627 tests passed / 18 failed.
+  RowMenu.cs49.test.tsx: PASS (green). RowMenu.test.tsx: PASS.
+
+Failing tests, by owner:
+ 49-2 Integrity-ack (declared in tasks.md; NOT edited):
+  - components/list/RowMenu.pod.test.tsx: 'guard: without pod generic menu unchanged' (order), 'order: Logs, Shell, Port forward, Open, Copy name, Delete', 'no declared TCP port ... omitted' (order), 'submenu = declared TCP ports ...' (row-menu-portforward-8080-TCP), "'Forward…' opens the dialog" (row-menu-portforward-dialog)
+  - components/PodsTable.cs40.test.tsx: 'row menu is the pod menu: Logs, Shell, Port forward, Open, Copy name, Delete' (order), 'a declared TCP port quick-forwards ...' (submenu)
+  - App.podMenu.test.tsx: (c) quick-forward click, (c) rejected quick-forward hint, (d) Forward… opens dialog (submenu)
+ 49-1 Integrity-ack (declared earlier): MutationDialog.test.tsx (restart prepares on open), MutationDialog.clusterScoped.test.tsx (Review again), workload/NodeActions.test.tsx, workload/UndoDialog.test.tsx (Review again)
+ 49-3 red (not yet implemented): InspectorView.cs49.portEntry.test.tsx (2), ServicePortPopover.cs49.test.tsx (2), popoverPosition.test.ts
+
+BASE_REF=88d8181 just guard: zone-guard OK (zoneA=0 zoneB=0); test-integrity OK.
+
+Manual check needed: describe-with-focus on non-pod rows (App.tsx) uses requestAnimationFrame polling for [data-testid="object-inspector"]; not covered by an automated test.
+Evict: dormant (not passed by any caller; OQ1). Quick-forward chip kept (49-3 / OQ2).
