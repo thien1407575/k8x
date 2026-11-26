@@ -5520,6 +5520,7 @@ export default function App() {
             loadEvents={resourceObjectEvents}
             resolveOwner={resolveOwner}
             onShowResource={showOwnerResource}
+            onOpenLogs={(pod) => openLogs(pod)}
             serviceForward={serviceForwardController}
             rememberSections={settings.values.inspectorRememberCollapsed}
             sectionShortcuts={settings.values.inspectorSectionShortcuts}

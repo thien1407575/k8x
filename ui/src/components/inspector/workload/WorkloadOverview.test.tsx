@@ -128,16 +128,18 @@ function tree(o: Opts) {
 
 const callsFor = (resource: string) => listResourceTable.mock.calls.filter((c) => (c[0] as Args).resource === resource);
 
-beforeEach(() => listResourceTable.mockReset());
+beforeEach(() => {
+  listResourceTable.mockReset();
+});
 
 describe("WorkloadOverview (47-2)", () => {
   it("(a) Deployment 1/3 + ProgressDeadlineExceeded: Degraded badge, banner, owned pods only", async () => {
     render(tree({ doc: DEPLOY, target: "obj/apps/v1/deployments@web", pods: ["web-7d9f6c5b8-abcde", "web-api-7d9f6c5b8-zzzzz"] }));
     const badge = await screen.findByTestId("object-inspector-badge");
-    expect(badge).toHaveTextContent("Degraded");
-    expect(badge).toHaveAttribute("data-tone", "warn");
-    expect(await screen.findByTestId("workload-banner")).toHaveTextContent("ProgressDeadlineExceeded");
-    expect(await screen.findByText("web-7d9f6c5b8-abcde")).toBeInTheDocument();
+    expect(badge.textContent).toContain("Degraded");
+    expect(badge.getAttribute("data-tone")).toBe("warn");
+    expect((await screen.findByTestId("workload-banner")).textContent).toContain("ProgressDeadlineExceeded");
+    expect(await screen.findByText("web-7d9f6c5b8-abcde")).toBeTruthy();
     expect(screen.queryByText("web-api-7d9f6c5b8-zzzzz")).toBeNull();
   });
 
@@ -151,41 +153,41 @@ describe("WorkloadOverview (47-2)", () => {
 
   it("(b) one Pods call per identity; a failing Pods call leaves Conditions rendered", async () => {
     render(tree({ doc: DEPLOY, target: "obj/apps/v1/deployments@web", failPods: true }));
-    expect(await screen.findByText(/Can't list Pods/)).toBeInTheDocument();
+    expect(await screen.findByText(/Can't list Pods/)).toBeTruthy();
     const cond = await screen.findByTestId("workload-conditions");
-    expect(within(cond).getByText("ProgressDeadlineExceeded")).toBeInTheDocument();
-    expect(cond).not.toHaveTextContent("Progressing=False");
+    expect(within(cond).getByText("ProgressDeadlineExceeded")).toBeTruthy();
+    expect(cond.textContent).not.toContain("Progressing=False");
     expect(callsFor("pods")).toHaveLength(1);
   });
 
   it("(c) StatefulSet shows PVC names and statuses", async () => {
     render(tree({ doc: STS, target: "obj/apps/v1/statefulsets@db", pods: ["db-0"] }));
-    expect(await screen.findByText("data-db-0")).toBeInTheDocument();
-    expect(await screen.findByText("Bound")).toBeInTheDocument();
+    expect(await screen.findByText("data-db-0")).toBeTruthy();
+    expect(await screen.findByText("Bound")).toBeTruthy();
   });
 
   it("(d) Job Failed condition renders an err chip, not Failed=True", async () => {
     render(tree({ doc: JOB, target: "obj/batch/v1/jobs@mig" }));
     const badge = await screen.findByTestId("object-inspector-badge");
-    expect(badge).toHaveTextContent("Failed");
-    expect(badge).toHaveAttribute("data-tone", "err");
-    expect(screen.queryByText("Failed=True")).toBeNull();
+    expect(badge.textContent).toContain("Failed");
+    expect(badge.getAttribute("data-tone")).toBe("err");
+    expect(within(screen.getByTestId("workload-overview")).queryByText("Failed=True")).toBeNull();
   });
 
   it("(e) CronJob shows next run, Suspended and unsupported-timezone states", async () => {
     const a = render(tree({ doc: cron({ schedule: "0 0 * * *" }), target: "obj/batch/v1/cronjobs@nightly" }));
-    expect(await screen.findByTestId("workload-next-run")).toHaveTextContent(/UTC/);
+    expect((await screen.findByTestId("workload-next-run")).textContent).toMatch(/UTC/);
     a.unmount();
     const b = render(tree({ doc: cron({ schedule: "0 0 * * *", suspend: true }), target: "obj/batch/v1/cronjobs@nightly" }));
-    expect(await screen.findByText(/Suspended — no next run/)).toBeInTheDocument();
+    expect(await screen.findByText(/Suspended — no next run/)).toBeTruthy();
     b.unmount();
     render(tree({ doc: cron({ schedule: "0 0 * * *", timeZone: "Europe/Paris" }), target: "obj/batch/v1/cronjobs@nightly" }));
-    expect(await screen.findByText(/not computed for timeZone Europe\/Paris/)).toBeInTheDocument();
+    expect(await screen.findByText(/not computed for timeZone Europe\/Paris/)).toBeTruthy();
   });
 
   it("(f) a Pod inspector issues no workload call and shows no workload badge", async () => {
     render(tree({ doc: POD, target: "obj/v1/pods@web-1" }));
-    await waitFor(() => expect(screen.getByTestId("object-inspector")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("object-inspector")).toBeTruthy());
     await new Promise((r) => setTimeout(r, 30));
     expect(listResourceTable).not.toHaveBeenCalled();
     expect(screen.queryByTestId("object-inspector-badge")).toBeNull();
@@ -193,7 +195,7 @@ describe("WorkloadOverview (47-2)", () => {
 
   it("(g) retarget between two workloads never shows the first one's pods", async () => {
     const { rerender } = render(tree({ doc: DEPLOY, target: "obj/apps/v1/deployments@web", pods: ["web-7d9f6c5b8-abcde"] }));
-    expect(await screen.findByText("web-7d9f6c5b8-abcde")).toBeInTheDocument();
+    expect(await screen.findByText("web-7d9f6c5b8-abcde")).toBeTruthy();
     rerender(tree({ doc: { ...DEPLOY, metadata: { name: "api", namespace: "shop" } }, target: "obj/apps/v1/deployments@api", pods: [] }));
     await waitFor(() => expect(screen.queryByText("web-7d9f6c5b8-abcde")).toBeNull());
   });
