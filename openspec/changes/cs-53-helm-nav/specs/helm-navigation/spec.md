@@ -13,8 +13,44 @@ Opening Helm releases SHALL create or activate a tab of kind `helm` in the main 
 - **WHEN** a Helm tab with release `checkout-api` is active
 - **THEN** its title shows `helm` over `checkout-api`; with no release selected, the scope text
 
+### Requirement: One Helm tab per scope, retargeted in place
+There SHALL be at most one Helm tab per cluster and namespace scope in `main` unless the user asks for a new tab. Opening Helm SHALL find that tab regardless of the release it shows. Selecting a release SHALL change the target of the same tab and SHALL NOT open a tab, move focus or alter history. Helm SHALL NOT be a preview tab kind.
+
+#### Scenario: reopen finds the tab
+- **WHEN** the Helm tab for `shop` shows release `checkout-api` and the user clicks "Helm releases" again for `shop`
+- **THEN** that tab is activated and no second tab is created
+
+#### Scenario: select a release
+- **WHEN** the user selects release `redis` in the Helm tab for `shop`
+- **THEN** the tab target becomes `release/shop/redis`, the inspector opens and the tab count is unchanged
+
+#### Scenario: invalid target refused
+- **WHEN** a retarget names a release outside the tab's single-namespace scope or an ill-formed target
+- **THEN** the tab is unchanged
+
+### Requirement: The tab owns the scope
+The Helm scope SHALL be the namespace of the tab (`*` = all namespaces). "Show all namespaces" and the all-namespaces checkbox SHALL re-scope the tab, so the tab title and the breadcrumb always match the list shown.
+
+#### Scenario: widen the scope
+- **WHEN** the Helm tab for `shop` is widened with "Show all namespaces"
+- **THEN** the tab namespace becomes `*`, the list shows all namespaces, the title reads `all namespaces` and the breadcrumb starts with `all namespaces`
+
+### Requirement: Pinned Helm tabs are session-only
+A pinned Helm tab SHALL NOT be written to the persisted layout (the layout kind set is closed); it is not restored after a restart.
+
+#### Scenario: snapshot
+- **WHEN** a pinned Helm tab and a pinned Resources tab exist and the layout is snapshotted
+- **THEN** only the Resources tab is in the snapshot
+
+### Requirement: Rollback and uninstall need a selected release
+The commands `helm.release.rollback` and `helm.release.uninstall` SHALL be disabled with the reason "Select a release first" unless the active tab is a Helm tab with a release selected. They SHALL NOT act on their own; the typed-`delete` confirm (#40) and the safe-cluster rule (#55) stay.
+
+#### Scenario: no release selected
+- **WHEN** the active tab is Pods, or a Helm tab showing the list
+- **THEN** both commands are disabled with "Select a release first"
+
 ### Requirement: Sidebar row parity
-The "Helm releases" sidebar row SHALL show a chevron affordance and the same preview / new-tab gestures as other kinds.
+The "Helm releases" sidebar row SHALL show a chevron affordance and the same new-tab gestures as other kinds (a plain click opens or activates the scope's Helm tab; it is not a preview tab).
 
 #### Scenario: chevron
 - **WHEN** the sidebar is expanded

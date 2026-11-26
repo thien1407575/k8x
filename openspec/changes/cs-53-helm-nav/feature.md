@@ -3,7 +3,7 @@
 **As a** cluster operator, **I want** Helm releases to open, switch and close like any other resource kind, **so that** I don't lose my place and the header always tells me where I am.
 
 ## Behaviour
-- Click "Helm releases" in the sidebar → a preview Helm tab (scope = namespace picker). Ctrl/Cmd+click or middle-click → a new tab.
+- Click "Helm releases" in the sidebar → opens the Helm tab of that scope, or activates it if it exists (scope = namespace picker; not a preview tab). Re-scoping with "Show all namespaces" changes the tab's scope. Ctrl/Cmd+click or middle-click → a new tab.
 - Selecting a release opens its inspector in the same tab; the breadcrumb gains the release name.
 - Other tabs stay open while Helm is open; closing the Helm tab returns to another tab (no "Back to tabs").
 - Breadcrumb: `namespace ▸ Helm releases [▸ release]`, always matching the active tab.
