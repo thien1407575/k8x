@@ -52,13 +52,68 @@ statusSort?: PodsStatusSort;
 - `sort={... || activeStatusSort !== null ? null : ...}` so no column header claims the order.
 - `<PodsUsageTable statusSort={{ sort: activeStatusSort, onSort: handleStatusSort }} />`.
 
+### 2.4 `ui/src/lib/filter/statusChips.ts` (new, part B; stub exists, red)
+
+```ts
+export const STATUS_CHIPS = ["running", "pending", "failing", "completed"] as const; // fixed order, exactly 4
+export type StatusChip = (typeof STATUS_CHIPS)[number];
+export const STATUS_CHIP_LABEL: Readonly<Record<StatusChip, string>>; // Running | Pending | Failing | Completed
+export function statusChipOf(status: string | null | undefined): StatusChip | null;
+export function applyStatusChips<T extends { status: string }>(rows: readonly T[], active: readonly StatusChip[]): readonly T[];
+export function countStatusChips(rows: readonly { status: string }[]): Readonly<Record<StatusChip, number>>;
+export function toggleStatusChip(active: readonly StatusChip[], chip: StatusChip): StatusChip[];
+```
+
+**Grouping** (verified against `toneOfStatus`, `statusTone.ts`, and the status words the app really produces: `pod_row` in `k8x-kube/src/resources.rs:222-237` = `Terminating` | first container waiting reason | pod phase, or the phase `reason` for Failed/Succeeded; the fixture mode in `mock-data.ts` also has `Completed` and `BackOff`). Case-sensitive, trimmed, first match wins in this order:
+
+| Chip | Rule | Real examples |
+|---|---|---|
+| `failing` | `toneOfStatus(s) === "err"`, or `s` contains `Error` | CrashLoopBackOff, BackOff, Error, ImagePullBackOff, ErrImagePull, OOMKilled, Failed, Evicted, CreateContainerError, CreateContainerConfigError, Init:Error |
+| `pending` | `s` in {Pending, ContainerCreating, PodInitializing} or `s` starts with `Init:` (not err) | Pending, ContainerCreating, PodInitializing, Init:0/2 |
+| `running` | `s === "Running"` | Running |
+| `completed` | `s` in {Succeeded, Completed, Complete} | Succeeded (real phase), Completed (fixture/kubectl wording) |
+| none | everything else | Terminating, Unknown, empty, unlisted words |
+
+Deviations from the first proposal, on purpose:
+- `Completed` is **not** in the CS-35 tone table (it is `neutral`), and a real finished pod has status `Succeeded`; so `completed` is an explicit word list, not a tone group.
+- `Terminating` and `Unknown` are `warn` in the tone table but are not "Pending"; they are in no chip (OQ-6).
+- `running` is the status word only, with no ready-count condition: a pod that is Running but 0/1 ready would otherwise be in no chip at all. Use `ready!=n/n` to find those (OQ-7).
+- Words the tone table lacks (e.g. `InvalidImageName`) are in no chip unless they contain `Error`. `statusTone.ts` is a CS-35 file and is not touched (OQ-8).
+
+Rules: pure, never throws, no mutation. `statusChipOf` runs after `trim()`; `null`/`undefined`/empty = none. It builds no regex from cluster text and uses only `startsWith` / `includes` / own-property or `switch` lookups, so `__proto__`, `constructor` and similar words give `null` (test pins it). `applyStatusChips(rows, [])` returns `rows` itself (no copy); otherwise it keeps the input order and the rows whose chip is in `active` (OR); rows in no chip are hidden while any chip is active. `countStatusChips` counts the rows per chip with zeros for empty chips. `toggleStatusChip` returns a new array in `STATUS_CHIPS` order, without duplicates.
+
+### 2.5 `ui/src/components/PodsStatusChips.tsx` (new, part B; stub exists, red)
+
+```ts
+export type PodsStatusChipsProps = {
+  active: readonly StatusChip[];
+  counts: Readonly<Record<StatusChip, number>>;
+  onToggle: (chip: StatusChip) => void;
+};
+export default function PodsStatusChips(props: PodsStatusChipsProps): JSX.Element;
+```
+
+- `<div role="group" aria-label="Filter by status" data-testid="pods-status-chips">` holding exactly four `<button type="button" data-testid="pods-status-chip-<key>" aria-pressed="true|false">`, in `STATUS_CHIPS` order. Each shows the text label (`STATUS_CHIP_LABEL`) and a count in `<span data-testid="pods-status-chip-count-<key>">N</span>`.
+- Hit target at least 24px (`min-h-6` or taller class), a visible `focus-visible:ring` (or outline) class, pressed state visible by more than colour (filled background plus a check or a border change; the `aria-pressed` attribute is the programmatic state). Text labels are allowed because these are filter tokens, not action buttons (DECISIONS #57). Native buttons: Enter and Space work.
+- Presentational only: no state, no effect, no I/O.
+
+### 2.6 `App.tsx` (part B)
+
+- State `podsStatusChips: { key: string; chips: StatusChip[] } | null`, keyed by `dedupeKey(liveActivity)` like the sorts. `activeStatusChips` = `chips` when the key matches the live activity, else `[]`. The state is App-owned, so it survives a reconnect (`watchEpoch`), a refresh and a typed server filter of the same activity, the same way the typed filter survives them; another activity starts with no chips.
+- `handleToggleStatusChip(chip)`: `setPodsStatusChips({ key, chips: toggleStatusChip(activeStatusChips, chip) })`. No resubscribe, no `storeRoute`.
+- `handleClear` (FilterBar Esc) also `setPodsStatusChips(null)`. `handleApply` leaves the chips alone (typed filter AND chips).
+- Pipeline: `typedRows = applyLocalFilter(rowsWithLiveAge, appliedAst.terms)` (today's `filteredRows`); `statusChipCounts = countStatusChips(typedRows)`; `filteredRows = applyStatusChips(typedRows, activeStatusChips)`. Sorts (`visibleRows`) read `filteredRows` unchanged. The namespace scope is applied before this (server subscription or subset merge), so chips AND with it.
+- Render `<PodsStatusChips active counts onToggle />` in the filter row under `<FilterBar />`, inside the same `min-w-0 flex-1` column, only when `liveActivity !== null`. `FilterBar.tsx` is not touched.
+- Copy-as-kubectl: no change. It reads `appliedAst`; the chips are not in the AST, so nothing is emitted (tests pin `field-selector` / `status.phase` absence). The existing "local terms are not in the command" note is unchanged; chips add no new `kubectl` fragment.
+- Route codec (`route.ts`): **not** changed in this slice (OQ-4).
+
 ## 3. Threat / safety
 
-Status text is untrusted cluster text. It is only compared (no markup, no regex built from it, no `eval`). `toneOfStatus` uses `Object.prototype.hasOwnProperty` (own-property lookup), so a status such as `__proto__` cannot pick up an inherited tone. Test pins it.
+Status text is untrusted cluster text. It is only compared (no markup, no regex built from it, no `eval`). `toneOfStatus` uses `Object.prototype.hasOwnProperty` (own-property lookup), so a status such as `__proto__` cannot pick up an inherited tone. Test pins it. The same holds for `statusChipOf` (tested with `__proto__`, `constructor`, `toString`, `hasOwnProperty`). Chips never reach the IPC layer: no `--field-selector status.phase` and no new command.
 
 ## 4. Rebase points
 
-`App.tsx` and `PodsTable.tsx` are hot files; keep the diff to the lines in 2.2/2.3. CS-54 and later changes that touch `visibleRows` must keep the status branch first.
+`App.tsx` and `PodsTable.tsx` are hot files; keep the diff to the lines in 2.2/2.3/2.6. CS-54 and later changes that touch `visibleRows` must keep the status branch first and must keep `filteredRows` as `applyStatusChips(typedRows, ...)`.
 
 ## 5. Review
 
