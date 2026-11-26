@@ -52,7 +52,7 @@ Checks: `just ui-check`, `just guard`. DoD: tests green; no new dependency; no c
 Allowed files:
 - `ui/src/App.tsx` (only: scope control mount in the title bar in place of `NamespacePicker`; names loader; `onChoose`; the `workbench.switchNamespace` branch; `view.showResource` cluster-scoped `*` pin; header calls to `listHeader`; `isNamespaced` to `TabStrip`)
 - `ui/src/lib/commands/palette.ts` (`:ns` items emit `workbench.switchNamespace` only)
-- `ui/src/components/ResourceTable.tsx` (header via `listHeader` — only if the header is built there)
+- `ui/src/components/ResourceTable.tsx` (header via `listHeader`; empty-state CTA with an optional `onShowAllNamespaces` prop)
 - `ui/src/App.nsScope.test.tsx` (NEW, implementer-owned, see below)
 
 Tasks:
@@ -60,7 +60,9 @@ Tasks:
 - [ ] 3.2 `onChoose` → `setNamespace` with `rescopedRoute`; `switchNamespace` handler branch; fixed error message unchanged.
 - [ ] 3.3 `view.showResource`: cluster-scoped kinds open with `*`.
 - [ ] 3.4 Palette `:ns` → `workbench.switchNamespace`.
-- [ ] 3.5 Headers + counts through `listHeader` (Pods and generic list).
+- [ ] 3.5 Headers + counts through `listHeader` (Pods and generic list); Pods subset label unchanged (`App.subset.test.tsx` stays green).
+- [ ] 3.6 Empty-state `No <kind> in <scope>` + `Show all namespaces` (design §5, G1 B-3).
+- [ ] 3.7 `switchNamespace` branches on `scopeControlState(...).enabled` (design §5, G1 B-1); implementer test adds: (i) palette `:ns` on a focused Nodes tab opens/focuses a Pods tab and leaves background tabs unchanged.
 
 Implementer-owned test (`App.nsScope.test.tsx`, follows `App.nspicker.test.tsx` setup): (a) on a Deployments tab the control is enabled; choosing `payments` keeps one tab and the list reloads for `payments`; (b) `All namespaces` shows the Namespace column; (c) on a Nodes tab the control is disabled with the reason and the tab label is `Nodes`; (d) opening Nodes from two different namespaces yields one tab; (e) a pod inspector keeps the control enabled and retargets the Pods list; (f) palette `:ns` → choosing a namespace opens no tab; (g) header count equals the displayed rows after a filter; (h) the stored layout holds the new pin (no new key).
 
@@ -71,7 +73,7 @@ Checks: `just ui-check`, `just guard`. DoD: acceptance + implementer tests green
 | File | Slice | Fails today because |
 |---|---|---|
 | `ui/src/lib/shell/namespaceScope.test.ts` (+ stub `namespaceScope.ts`) | 43-1 | the stub throws "CS-43: not implemented" |
-| `ui/src/lib/shell/shellStore.setNamespace.test.ts` | 43-1 | no `setNamespace` action: the reducer returns the same state |
+| `ui/src/lib/shell/shellStore.setNamespace.test.ts` | 43-1 | no `setNamespace` action: the reducer has no default case and returns `undefined` (TypeError / `toBe` mismatch) |
 | `ui/src/lib/shell/tabTitle.cs43.test.ts` | 43-1 | the optional argument is ignored: a Nodes tab pinned `checkout` is titled `checkout` |
 
 Guards inside them (pass today, must stay green): `tabTitleParts` unchanged without the option.
