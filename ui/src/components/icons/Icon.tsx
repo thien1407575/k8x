@@ -187,7 +187,7 @@ const DRAWINGS: Record<IconName, ReactElement> = {
     </>
   ),
   shell: <path d="M3 4.5 7 8l-4 3.5M8.5 12.5h5" {...LINE} />,
-  logs: <path d="M2.5 3.5h11M2.5 6.5h8M2.5 9.5h11M2.5 12.5h6" {...LINE} />,
+  logs: <path d="M4 2.5h5.5l3 3v8H4zM9.5 2.5v3h3M6.5 8.5h4M6.5 11h4" {...LINE} />,
   edit: <path d="M10.5 2.5l3 3-8 8H2.5v-3zM9 4l3 3" {...LINE} />,
   yaml: (
     <path
@@ -223,7 +223,7 @@ const DRAWINGS: Record<IconName, ReactElement> = {
   ),
   undo: <path d="M5.5 3 2.5 6l3 3M2.5 6h6a4 4 0 0 1 0 8H6" {...LINE} />,
   wide: <path d="M8 2.5v11M5 5 2 8l3 3M11 5l3 3-3 3" {...LINE} />,
-  density: <path d="M2.5 5h11M2.5 8h11M2.5 11h11" {...LINE} />,
+  density: <path d="M2.5 2.5h11M2.5 13.5h11M5.5 5l2.5 2.5 2.5-2.5M5.5 11l2.5-2.5 2.5 2.5" {...LINE} />,
   history: (
     <>
       <circle cx="8.5" cy="8" r="4.5" {...LINE} />

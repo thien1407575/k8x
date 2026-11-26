@@ -499,8 +499,8 @@ export function RowMenuButton({
         aria-expanded={open}
         aria-label={`Actions for ${target.name}`}
         onClick={() => setOpen((o) => !o)}
-        className={`rounded border border-border px-1.5 py-0.5 text-muted hover:text-fg focus-visible:opacity-100${
-          config.hover === "hover" && !open ? " opacity-0 group-hover:opacity-100" : ""
+        className={`inline-flex min-h-hit min-w-hit items-center justify-center rounded border border-border text-muted outline-none hover:text-fg focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-accent${
+          config.hover === "hover" && !open ? " opacity-60 group-hover:opacity-100" : ""
         }`}
       >
         <Icon name="more" />
