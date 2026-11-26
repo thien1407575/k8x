@@ -53,6 +53,17 @@ export function breadcrumbOf(activity: Activity | null, windowContext: string | 
     crumbs.push(kindCrumb());
     return crumbs;
   }
+  if (activity.kind === "helm") {
+    // CS-53 (design §3): namespace ▸ Helm releases [▸ release name].
+    const palette: Crumb["request"] = { id: "workbench.showPalette", args: { text: "", namespace: activity.namespace } };
+    crumbs.push({ level: "namespace", text: nsText, request: { id: "workbench.switchNamespace", args: {} } });
+    crumbs.push({ level: "kind", text: "Helm releases", request: palette });
+    const rel = activity.target.split("/");
+    if (rel.length === 3 && rel[0] === "release" && rel[2] !== "") {
+      crumbs.push({ level: "name", text: rel[2], request: palette });
+    }
+    return crumbs;
+  }
   if (activity.kind === "resources") {
     const gvr = parseGvrKey(activity.target);
     if (gvr === null) return crumbs;

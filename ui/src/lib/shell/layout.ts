@@ -55,6 +55,8 @@ export function snapshotLayout(state: ShellState): LayoutSnapshot {
       // Only pinned tabs survive a restart (ui-shell §3 "Pin (D8)"); ids and
       // live session ids are runtime-only and never persisted.
       if (!activity.pinned) continue;
+      // CS-53 (design §1b): the Rust layout Kind has no `helm` — session-only.
+      if (activity.kind === "helm") continue;
       pinned.push({
         kind: activity.kind,
         clusterId: activity.clusterId,
@@ -95,6 +97,8 @@ export function snapshotContextLayout(state: ShellState, windowClusterId: string
     if (zone === "right") continue;
     for (const activity of tabsOf(state, zone)) {
       if (!activity.pinned || activity.clusterId !== windowClusterId) continue;
+      // CS-53 (design §1b): session-only, not part of the Rust layout Kind.
+      if (activity.kind === "helm") continue;
       const group = zone === "main" && state.split !== null ? (activity.group ?? 0) : 0;
       tabs.push({
         kind: activity.kind,
