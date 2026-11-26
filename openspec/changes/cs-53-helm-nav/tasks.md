@@ -33,11 +33,11 @@ Allowed files:
 - `docs/vi/design/ui-shell.md` (only: add `helm` to the closed kind enum, §3 line "`kind` là **enum đóng**" and §13.1; G1)
 
 Tasks:
-- [ ] 1.1 Add `helm` kind, label, tab title parts (design §1).
-- [ ] 1.2 `findHelmTab` + `setHelmView` (design §1a); `helm` stays out of `PREVIEW_KINDS`.
-- [ ] 1.3 Skip `helm` in both layout snapshots (design §1b).
-- [ ] 1.4 `breadcrumbOf` helm branch (design §3).
-- [ ] 1.5 Sidebar label "Helm releases", chevron, `helm.onOpen(opts?)` with new-tab gestures (design §2). If the compiler flags another exhaustive `Record<ActivityKind, …>` outside the allowed files, report it instead of editing.
+- [x] 1.1 Add `helm` kind, label, tab title parts (design §1).
+- [x] 1.2 `findHelmTab` + `setHelmView` (design §1a); `helm` stays out of `PREVIEW_KINDS`.
+- [x] 1.3 Skip `helm` in both layout snapshots (design §1b).
+- [x] 1.4 `breadcrumbOf` helm branch (design §3).
+- [x] 1.5 Sidebar label "Helm releases", chevron, `helm.onOpen(opts?)` with new-tab gestures (design §2). If the compiler flags another exhaustive `Record<ActivityKind, …>` outside the allowed files, report it instead of editing.
 
 Checks: `just ui-check`, `just guard`. DoD: `activity.helm`, `shellStore.helm`, `layout.helm`, `breadcrumb.helm`, `Sidebar.helmNav` green; existing tests green except I-1 (reported).
 
