@@ -67,6 +67,9 @@ import {
 } from "./lib/layout/layoutIpc";
 import type { LayoutRole, LayoutView, WireLayout, WireSeed } from "./lib/bindings";
 import FilterBar from "./components/FilterBar";
+import ListFrame from "./components/list/ListFrame";
+import { filterPlaceholder, kindTitle } from "./lib/nav/kindTitle";
+import { usePodWarnings } from "./lib/usePodWarnings";
 import Icon, { type IconName } from "./components/icons/Icon";
 import { IconButton } from "./components/icons/IconButton";
 import InspectorView from "./components/inspector/InspectorView";
@@ -4943,6 +4946,24 @@ export default function App() {
     count: PREFETCH_DEFAULT_COUNT,
   });
 
+  // CS-44: Warning events for the Pods Warning column (one read-only events call per load/refresh
+  // and per 60 s tick; subset mode = one all-namespaces call). Off while the column is hidden.
+  const warningNamespace =
+    appliedAst.scope?.kind === "namespace"
+      ? appliedAst.scope.namespace
+      : (liveActivity?.namespace ?? pinned?.defaultNamespace ?? "");
+  const podWarningMap = usePodWarnings({
+    enabled:
+      liveActivity !== null &&
+      pinned !== null &&
+      windowClusterId !== null &&
+      !(liveActivity.columns?.hidden ?? []).includes("warning"),
+    clusterId: liveActivity?.clusterId ?? null,
+    namespace: warningNamespace,
+    allNamespaces: subsetMode || appliedAst.scope?.kind === "all" || warningNamespace === ALL_NAMESPACES,
+    refreshKey: usageRefreshToken,
+  });
+
   // CS-06b-2c-2 (D-6): titlebar namespace picker — CACHE-ONLY sources: the
   // rows already in the live/merged view + every activity pin of this cluster
   // ("*" and invalid names are dropped by collectNamespaces). Opening the
@@ -5099,79 +5120,98 @@ export default function App() {
         onKeyDown={onViewKeyDown}
         className="pods-view flex min-h-0 flex-1 flex-col outline-none focus-visible:border-accent"
       >
-        {/* Toolbar row */}
-        <div className="flex items-center gap-3 border-b border-border bg-bg2/50 px-3 py-1.5 text-xs text-muted">
-          <span data-testid="pods-scope">{scopeLabel}</span>
-          {statusText !== null && (
-            <span
-              data-testid="live-status"
-              aria-live="off"
-              className={`inline-flex items-center gap-1 ${statusToneClass}`}
-            >
-              <Icon name={statusIcon} className="shrink-0" />
-              {statusText}
-            </span>
-          )}
-          {stale && (
-            <span data-testid="stale-label" className="text-warn">
-              stale since {clockTime(staleTime)}
-            </span>
-          )}
-          <IconButton
-            icon="density"
-            label="Density"
-            data-testid="density-toggle"
-            aria-pressed={density === "comfortable"}
-            className="ml-auto"
-            onClick={toggleDensity}
-          />
-          <IconButton
-            icon="refresh"
-            label={busy ? "Refresh (busy)" : "Refresh"}
-            data-testid="refresh-pods"
-            disabled={busy}
-            onClick={refresh}
-          />
-        </div>
-
-        {/* Filter row — CS-06b-2c-1: the Columns menu sits beside the bar
-            (live tab only; state lives on the activity, never in the route). */}
-        <div className="flex items-start gap-2 border-b border-border px-3 py-2">
-          <div className="min-w-0 flex-1">
-            <FilterBar
-              appliedText={appliedText}
-              onApply={handleApply}
-              onClear={handleClear}
-              serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
-              inputRef={filterInputRef}
-              kubectlTarget={
-                liveActivity
-                  ? { context: liveActivity.clusterId, namespace: liveActivity.namespace }
-                  : null
-              }
-              // CS-06b-2c-3 (D-3): cache-only sources, computed LAZILY on input
-              // change (never per render, never a request). Namespaces = the
-              // picker's list; label keys/values only while -L/--show-labels is
-              // applied (labels: null otherwise → never suggested). Pods bar only.
-              getSuggestionSources={() => ({
-                namespaces: nsAvailable,
-                labels: needsLabels(appliedAst)
-                  ? collectLabelSuggestions(entries.slice(0, MAX_LABEL_SCAN_ROWS).map((e) => e.labels))
-                  : null,
-              })}
-            />
-            {liveActivity !== null && (
-              <PodsStatusChips active={activeStatusChips} counts={statusChipCounts} onToggle={handleToggleStatusChip} />
-            )}
-          </div>
-          {liveActivity !== null && (
-            <PodsColumnsMenu
-              columns={liveActivity.columns ?? {}}
-              available={availableColumns}
-              onChange={handleColumnsChange}
-            />
-          )}
-        </div>
+        {/* CS-44: the shared ListFrame header — title, count, meta (scope, live status, stale),
+            filter (+ status chips) and controls Refresh, Columns, Density. The body chain below
+            stays in App (ready state), so the frame only provides the header. */}
+        <ListFrame
+          title={kindTitle(null, "pods")}
+          count={
+            showSkeleton
+              ? ""
+              : visibleRows.length < committedCount
+                ? `${visibleRows.length} of ${committedCount} pods`
+                : `${committedCount} ${committedCount === 1 ? "pod" : "pods"}`
+          }
+          state={{ kind: "ready" }}
+          meta={
+            <>
+              <span data-testid="pods-scope" className="text-xs text-muted">
+                {scopeLabel}
+              </span>
+              {statusText !== null && (
+                <span
+                  data-testid="live-status"
+                  aria-live="off"
+                  className={`inline-flex items-center gap-1 text-xs ${statusToneClass}`}
+                >
+                  <Icon name={statusIcon} className="shrink-0" />
+                  {statusText}
+                </span>
+              )}
+              {stale && (
+                <span data-testid="stale-label" className="text-xs text-warn">
+                  stale since {clockTime(staleTime)}
+                </span>
+              )}
+            </>
+          }
+          filter={
+            <>
+              <FilterBar
+                appliedText={appliedText}
+                onApply={handleApply}
+                onClear={handleClear}
+                placeholder={filterPlaceholder("Pods")}
+                serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
+                inputRef={filterInputRef}
+                kubectlTarget={
+                  liveActivity
+                    ? { context: liveActivity.clusterId, namespace: liveActivity.namespace }
+                    : null
+                }
+                // CS-06b-2c-3 (D-3): cache-only sources, computed LAZILY on input
+                // change (never per render, never a request). Namespaces = the
+                // picker's list; label keys/values only while -L/--show-labels is
+                // applied (labels: null otherwise → never suggested). Pods bar only.
+                getSuggestionSources={() => ({
+                  namespaces: nsAvailable,
+                  labels: needsLabels(appliedAst)
+                    ? collectLabelSuggestions(entries.slice(0, MAX_LABEL_SCAN_ROWS).map((e) => e.labels))
+                    : null,
+                })}
+              />
+              {liveActivity !== null && (
+                <PodsStatusChips active={activeStatusChips} counts={statusChipCounts} onToggle={handleToggleStatusChip} />
+              )}
+            </>
+          }
+          controls={
+            <>
+              <IconButton
+                icon="refresh"
+                label={busy ? "Refresh (busy)" : "Refresh"}
+                data-testid="refresh-pods"
+                disabled={busy}
+                onClick={refresh}
+              />
+              {/* CS-06b-2c-1: the Columns menu (live tab only; state lives on the activity). */}
+              {liveActivity !== null && (
+                <PodsColumnsMenu
+                  columns={liveActivity.columns ?? {}}
+                  available={availableColumns}
+                  onChange={handleColumnsChange}
+                />
+              )}
+              <IconButton
+                icon="density"
+                label="Density"
+                data-testid="density-toggle"
+                aria-pressed={density === "comfortable"}
+                onClick={toggleDensity}
+              />
+            </>
+          }
+        >
 
         {/* CS-06b-2a (design wiring 6, ui-ux §2.3): isolated namespace failures
             — shown only when SOME (not every) namespace failed. Icon + text
@@ -5291,10 +5331,12 @@ export default function App() {
                 // state) so the row sort reads the SAME scope identity.
                 usageArgs={podsUsageArgs}
                 usageRefreshToken={usageRefreshToken}
+                warnings={podWarningMap}
               />
             </div>
           )}
         </div>
+        </ListFrame>
       </div>
     );
   };

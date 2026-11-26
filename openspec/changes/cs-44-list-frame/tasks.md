@@ -66,12 +66,12 @@ Allowed files:
 - `ui/src/App.podWarnings.test.tsx` (NEW, implementer-owned, see below)
 
 Tasks:
-- [ ] 2.0 FIRST: confirm the real `v1/events` Table column names (`Type`, `Reason`, `Object`, `Message`) and the `pod/<name>` Object format (design §6 assumption). If they differ, stop and escalate to the planner.
-- [ ] 2.1 `podWarnings` pure join (design §6).
-- [ ] 2.2 `PodsTable`: `<BulkSlot>` replaces the conditional `BulkBar` mount when `bulk` is given (design §7); `warnings` prop, Warning header/cell after Restarts, hideable; one trailing Actions `<th>`; Logs button and `⋯` share one `<td>`; ports/usage dashes via `EMPTY_GLYPH`.
-- [ ] 2.3 `usePodWarnings` (design §8): `listResourceTable({group:"",version:"v1",resource:"events",fieldSelector:"type=Warning",…})`; fetch on mount / scope change / refresh, then every `POD_WARNINGS_REFRESH_MS` (60 000); subset mode = one `allNamespaces` call; `enabled` only when the Warning column is visible and the pods view is live; errors → empty map; unmount cancels; no new setting, no logging.
-- [ ] 2.4 `renderPodsView`: header via `ListFrame` per design §8 (title `Pods`, `meta` = scope + live status + stale, `FilterBar placeholder="Filter pods"`, `controls` = Refresh, Columns, Density). Test ids unchanged.
-- [ ] 2.5 Write the implementer-owned App test.
+- [x] 2.0 (manual check needed on Kiri, see EVD-2) FIRST: confirm the real `v1/events` Table column names (`Type`, `Reason`, `Object`, `Message`) and the `pod/<name>` Object format (design §6 assumption). If they differ, stop and escalate to the planner.
+- [x] 2.1 `podWarnings` pure join (design §6).
+- [x] 2.2 `PodsTable`: `<BulkSlot>` replaces the conditional `BulkBar` mount when `bulk` is given (design §7); `warnings` prop, Warning header/cell after Restarts, hideable; one trailing Actions `<th>`; Logs button and `⋯` share one `<td>`; ports/usage dashes via `EMPTY_GLYPH`.
+- [x] 2.3 `usePodWarnings` (design §8): `listResourceTable({group:"",version:"v1",resource:"events",fieldSelector:"type=Warning",…})`; fetch on mount / scope change / refresh, then every `POD_WARNINGS_REFRESH_MS` (60 000); subset mode = one `allNamespaces` call; `enabled` only when the Warning column is visible and the pods view is live; errors → empty map; unmount cancels; no new setting, no logging.
+- [x] 2.4 `renderPodsView`: header via `ListFrame` per design §8 (title `Pods`, `meta` = scope + live status + stale, `FilterBar placeholder="Filter pods"`, `controls` = Refresh, Columns, Density). Test ids unchanged.
+- [x] 2.5 Write the implementer-owned App test.
 
 Implementer-owned test (`ui/src/App.podWarnings.test.tsx`, follows `App.inspector.test.tsx` setup with a fake `listResourceTable`): (a) a Warning event on a listed pod shows `BackOff` in that row's Warning cell; (b) a pod without events shows `—`; (c) a failing events call leaves the Pods list intact with `—` cells and no error banner; (d) hiding the Warning column makes no events call; (e) the Pods header shows the title `Pods`, placeholder `Filter pods`, and controls in the order Refresh, Columns, Density.
 
