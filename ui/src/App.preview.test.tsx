@@ -61,13 +61,23 @@ const POD = MOCK_PODS[1];
 const OTHER = MOCK_PODS[2];
 
 const zone = (z: "main" | "bottom" | "right") => screen.getByTestId(`zone-${z}`);
+// CS-46 integrity-ack: the right zone also holds the inspector's own frame tablist (role=tab),
+// so the zone's tabs are the ones inside its tab STRIP only.
 const tabsIn = (z: "main" | "bottom" | "right") => {
   const el = screen.queryByTestId(`zone-${z}`);
-  return el === null ? [] : within(el).queryAllByRole("tab");
+  const strip = el === null ? null : within(el).queryByTestId(`tabstrip-${z}`);
+  return strip === null ? [] : within(strip).queryAllByRole("tab");
 };
 const selected = (z: "main" | "bottom" | "right") =>
   tabsIn(z).find((t) => t.getAttribute("aria-selected") === "true")?.textContent ?? "";
-const pinToggle = (tab: HTMLElement) => within(tab.parentElement as HTMLElement).getByTestId("tab-pin-toggle");
+// Right zone (design §7): the frame owns Close and the visible Pin is gone; Pin stays in the tab menu.
+const pinToggle = (tab: HTMLElement) => {
+  const wrap = tab.parentElement as HTMLElement;
+  const direct = within(wrap).queryByTestId("tab-pin-toggle");
+  if (direct !== null) return direct;
+  fireEvent.click(within(wrap).getByTestId("tab-menu-button"));
+  return within(screen.getByTestId("tab-menu")).getByRole("menuitem", { name: /^(Pin|Unpin)$/ });
+};
 const grid = () => within(zone("main")).getByTestId("pods-scroll");
 const press = (key: string) => fireEvent.keyDown(grid(), { key });
 
