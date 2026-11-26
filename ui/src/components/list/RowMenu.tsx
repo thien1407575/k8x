@@ -14,7 +14,18 @@
  * menu is unchanged. Container and port names are cluster data: they are rendered as text and
  * used in test ids only; they are never part of a selector.
  */
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react";
+import { placePopover } from "../../lib/popoverPosition";
 import Icon, { ICON_NAMES, type IconName } from "../icons/Icon";
 import { copyText } from "../../lib/clipboard";
 import { tcpPorts, type PodPort } from "../../lib/table/podPorts";
@@ -534,6 +545,36 @@ export function RowMenuButton({
   );
   const blocked = useMemo(() => rowMenuBlocked(config.safeCluster, stable), [config.safeCluster, stable]);
   const trigger = useRef<HTMLButtonElement>(null);
+  const menuBox = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number }>({
+    left: 8,
+    top: 8,
+    maxHeight: 480,
+  });
+  // CS-49 ui-ux §6: flip/clamp the menu inside the viewport (right edge aligned to the trigger).
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = (): void => {
+      const t = trigger.current;
+      const box = menuBox.current;
+      if (t === null || box === null) return;
+      const r = t.getBoundingClientRect();
+      const width = box.offsetWidth;
+      const p = placePopover(
+        { left: r.right - width, top: r.top, right: r.right, bottom: r.bottom },
+        { width, height: box.scrollHeight },
+        { width: window.innerWidth, height: window.innerHeight },
+      );
+      setPlace({ left: Math.round(p.left), top: Math.round(p.top), maxHeight: Math.round(p.maxHeight) });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [open]);
   const close = () => {
     setOpen(false);
     trigger.current?.focus();
@@ -556,7 +597,12 @@ export function RowMenuButton({
         <Icon name="more" />
       </button>
       {open && (
-        <div className="absolute right-0 z-20 mt-1 min-w-[10rem] rounded border border-border bg-panel p-1 text-xs shadow">
+        <div
+          ref={menuBox}
+          data-testid="row-menu-popover"
+          className="z-20 min-w-[10rem] overflow-y-auto rounded border border-border bg-panel p-1 text-xs shadow"
+          style={{ position: "fixed", left: place.left, top: place.top, maxHeight: place.maxHeight }}
+        >
           <RowMenu
             clusterId={config.clusterId}
             target={stable}
