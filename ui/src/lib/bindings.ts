@@ -7,10 +7,13 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	appInfo: () => __TAURI_INVOKE<AppInfo>("app_info"),
 	/**
-	 *  List kubeconfig contexts (merged KUBECONFIG, kubectl parity).
+	 *  List kubeconfig contexts: `KUBECONFIG` (kubectl parity) plus the extra
+	 *  sources of CS-36, freshly read through the shared reload gate. Contexts of
+	 *  extra sources carry their `source` label; trust and availability facts
+	 *  come from `kubeconfig_sources_get`.
 	 * 
 	 *  # Errors
-	 *  [`IpcError::Auth`]/[`IpcError::Config`] when the kubeconfig cannot be read.
+	 *  [`IpcError::Invalid`] (static text) when the load timed out.
 	 */
 	clusterListContexts: () => typedError<ContextInfo_Serialize[], IpcError>(__TAURI_INVOKE("cluster_list_contexts")),
 	/**
@@ -110,6 +113,55 @@ export const commands = {
 	 *  transport or timeout failures (sanitized — never a response body).
 	 */
 	clusterServerVersion: (clusterId: string) => typedError<ServerVersion, IpcError>(__TAURI_INVOKE("cluster_server_version", { clusterId })),
+	/**
+	 *  The configured extra sources with their fresh reports. Re-reads the files
+	 *  on every call (no cache) through the reload gate.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (static text) when the load timed out.
+	 */
+	kubeconfigSourcesGet: () => typedError<KubeconfigSourcesView_Serialize, IpcError>(__TAURI_INVOKE("kubeconfig_sources_get")),
+	/**
+	 *  Add a source: lexical plan, then a probe load that must report `Ok`, then
+	 *  the settings write (last, Q4).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with the static text of the refusal.
+	 */
+	kubeconfigSourceAdd: (kind: SourceKindArg, path: string) => typedError<KubeconfigSourcesView_Serialize, IpcError>(__TAURI_INVOKE("kubeconfig_source_add", { kind, path })),
+	/**
+	 *  Remove a source reference (the file is never touched) and drop the trust of
+	 *  the files it listed.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Config`] / [`IpcError::Invalid`] from the settings or trust write.
+	 */
+	kubeconfigSourceRemove: (kind: SourceKindArg, path: string) => typedError<KubeconfigSourcesView_Serialize, IpcError>(__TAURI_INVOKE("kubeconfig_source_remove", { kind, path })),
+	/**
+	 *  Trust one file of a configured source: the bytes must still hash to the
+	 *  digest the owner was shown (`trust_candidate`), then the store is written.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] ("The file changed. Review it again.") on a digest
+	 *  mismatch; [`IpcError::Config`] when the trust store cannot be written.
+	 */
+	kubeconfigSourceTrust: (path: string, digest: string) => typedError<KubeconfigSourcesView_Serialize, IpcError>(__TAURI_INVOKE("kubeconfig_source_trust", { path, digest })),
+	/**
+	 *  Revoke trust by the canonical key of the report (never a display path).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Config`] when the trust store cannot be written.
+	 */
+	kubeconfigSourceUntrust: (trustKey: string) => typedError<UntrustResult_Serialize, IpcError>(__TAURI_INVOKE("kubeconfig_source_untrust", { trustKey })),
+	/**
+	 *  Full program paths and arguments of one file of a configured source, for
+	 *  its owner, bound to the digest shown (OQ-13). Not cached, no settings
+	 *  write, no event.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (static text) when the file changed or is unknown.
+	 */
+	kubeconfigSourceProgramDetail: (path: string, digest: string) => typedError<ProgramDetails, IpcError>(__TAURI_INVOKE("kubeconfig_source_program_detail", { path, digest })),
 	/**
 	 *  Start a log session (see module docs for the event contract).
 	 * 
@@ -1211,6 +1263,9 @@ export type ContainerUsage_Serialize = {
 	figures: UsageFigures_Serialize,
 };
 
+/**  A visible security-relevant setting of a context (M1). */
+export type ContextFlag = "insecureSkipTlsVerify" | "proxyUrl";
+
 /**
  *  Flattened, **non-sensitive** view of one kubeconfig context.
  * 
@@ -1267,6 +1322,50 @@ export type ContextInfo_Serialize = {
 	 */
 	source?: string,
 };
+
+/**
+ *  Per-context trust and availability facts (mirror of
+ *  `k8x_kube::kubeconfig::sources::ContextMeta`, same order as the contexts).
+ */
+export type ContextMetaView = ContextMetaView_Serialize | ContextMetaView_Deserialize;
+
+/**
+ *  Per-context trust and availability facts (mirror of
+ *  `k8x_kube::kubeconfig::sources::ContextMeta`, same order as the contexts).
+ */
+export type ContextMetaView_Deserialize = {
+	name: string,
+	origin: SourceOrigin,
+	file: string,
+	/**  Basename of the program or the provider name; never arguments or env. */
+	runsProgram?: string | null,
+	flags: ContextFlag[],
+	needsTrust: boolean,
+	unavailable?: ContextUnavailableReason | null,
+};
+
+/**
+ *  Per-context trust and availability facts (mirror of
+ *  `k8x_kube::kubeconfig::sources::ContextMeta`, same order as the contexts).
+ */
+export type ContextMetaView_Serialize = {
+	name: string,
+	origin: SourceOrigin,
+	file: string,
+	/**  Basename of the program or the provider name; never arguments or env. */
+	runsProgram: string | null,
+	flags: ContextFlag[],
+	needsTrust: boolean,
+	unavailable: ContextUnavailableReason | null,
+};
+
+/**
+ *  Why a listed context can never connect. Same JSON values as
+ *  `k8x_kube::kubeconfig::sources::UnavailableReason`, under a distinct name:
+ *  that type shares its name with `k8x_kube::metrics::UnavailableReason` and
+ *  two specta types with one name cannot be exported (`just gen-types`).
+ */
+export type ContextUnavailableReason = "crossFileReference" | "fileReferenceNotAllowed" | "conflictingAuth" | "programPathNotAllowed" | "programEnvNotAllowed";
 
 /**  `table.density` — row height of the resource tables. */
 export type Density = "compact" | "comfortable";
@@ -1693,6 +1792,12 @@ export type ExecShell =
 /**  `/bin/bash` — only when the user explicitly picks it (no automatic fallback chain). */
 "bash";
 
+/**  One configured extra source, as stored. */
+export type ExtraSourceView = {
+	kind: SourceKind,
+	path: string,
+};
+
 /**  One SSA field conflict (409 `FieldManagerConflict` cause). */
 export type FieldConflict = FieldConflict_Serialize | FieldConflict_Deserialize;
 
@@ -1716,6 +1821,39 @@ export type FieldConflict_Serialize = {
 	manager: string | null,
 	/**  `causes[].field`, sanitized, ≤ [`MAX_FIELD_PATH_CHARS`] chars. */
 	field: string,
+};
+
+/**  Mirror of `FileReport` with a `u32` count (specta cannot export `usize`). */
+export type FileReportView = FileReportView_Serialize | FileReportView_Deserialize;
+
+/**  Mirror of `FileReport` with a `u32` count (specta cannot export `usize`). */
+export type FileReportView_Deserialize = {
+	path: string,
+	status: SourceStatus,
+	contexts: number,
+	digest?: string | null,
+	runsPrograms: string[],
+	flags: ContextFlag[],
+	needsTrust: boolean,
+	trusted: boolean,
+	inTerminal: boolean,
+	programs: ProgramInfoView[],
+	trustKey?: string | null,
+};
+
+/**  Mirror of `FileReport` with a `u32` count (specta cannot export `usize`). */
+export type FileReportView_Serialize = {
+	path: string,
+	status: SourceStatus,
+	contexts: number,
+	digest: string | null,
+	runsPrograms: string[],
+	flags: ContextFlag[],
+	needsTrust: boolean,
+	trusted: boolean,
+	inTerminal: boolean,
+	programs: ProgramInfoView[],
+	trustKey: string | null,
 };
 
 /**
@@ -2106,6 +2244,42 @@ export type KubeEvent_Serialize = {
 	ageSecs: number | null,
 	/**  Seconds since `first_seen` at fetch time. */
 	firstAgeSecs: number | null,
+};
+
+/**
+ *  Everything the Settings > Kubeconfig sources screen shows. Never a
+ *  credential: the reports carry statuses, digests, basenames and indicators.
+ */
+export type KubeconfigSourcesView = KubeconfigSourcesView_Serialize | KubeconfigSourcesView_Deserialize;
+
+/**
+ *  Everything the Settings > Kubeconfig sources screen shows. Never a
+ *  credential: the reports carry statuses, digests, basenames and indicators.
+ */
+export type KubeconfigSourcesView_Deserialize = {
+	sources: ExtraSourceView[],
+	reports: SourceReportView_Deserialize[],
+	contextMeta: ContextMetaView_Deserialize[],
+	shadowed: ShadowedContext[],
+	/**  `false` = the settings file cannot be written (read-only store). */
+	writable: boolean,
+	/**  Extra files left out of a terminal's `KUBECONFIG` because the list was full. */
+	terminalDropped: number,
+};
+
+/**
+ *  Everything the Settings > Kubeconfig sources screen shows. Never a
+ *  credential: the reports carry statuses, digests, basenames and indicators.
+ */
+export type KubeconfigSourcesView_Serialize = {
+	sources: ExtraSourceView[],
+	reports: SourceReportView_Serialize[],
+	contextMeta: ContextMetaView_Serialize[],
+	shadowed: ShadowedContext[],
+	/**  `false` = the settings file cannot be written (read-only store). */
+	writable: boolean,
+	/**  Extra files left out of a terminal's `KUBECONFIG` because the list was full. */
+	terminalDropped: number,
 };
 
 /**  Role of the calling window for its context. */
@@ -3274,6 +3448,30 @@ export type ProbeInfo_Serialize = {
 	failureThreshold: number,
 };
 
+/**  One program of a file, shown to the owner on demand (OQ-13). */
+export type ProgramDetail = {
+	name: string,
+	path: string,
+	args: string[],
+	truncated: boolean,
+};
+
+/**  All programs of one file, bound to the digest the user was shown. */
+export type ProgramDetails = {
+	digest: string,
+	programs: ProgramDetail[],
+	truncated: boolean,
+};
+
+/**  Mirror of `ProgramInfo` with a `u32` count (specta cannot export `usize`). */
+export type ProgramInfoView = {
+	name: string,
+	absolute: boolean,
+	argCount: number,
+	envNames: string[],
+	interpreter: boolean,
+};
+
 /**  One `projected` source — type + reference name only. */
 export type ProjectedSourceInfo = ProjectedSourceInfo_Serialize | ProjectedSourceInfo_Deserialize;
 
@@ -4041,6 +4239,56 @@ export type Settings_Serialize = {
 	tableRowMenuHover: TableRowMenu,
 };
 
+/**  A context name defined again in a later file (the later one is hidden). */
+export type ShadowedContext = {
+	name: string,
+	source: string,
+	winner: string,
+};
+
+/**  What an extra source names. */
+export type SourceKind = "file" | "folder";
+
+/**  What an added or removed source names (JSON `"file"` / `"folder"`). */
+export type SourceKindArg = "file" | "folder";
+
+/**  Where a source comes from. */
+export type SourceOrigin = 
+/**  `KUBECONFIG` / the default path (kubectl semantics). */
+"base" | 
+/**  A source the user added in k8x. */
+"extra";
+
+/**  Mirror of `SourceReport` over [`FileReportView`]. */
+export type SourceReportView = SourceReportView_Serialize | SourceReportView_Deserialize;
+
+/**  Mirror of `SourceReport` over [`FileReportView`]. */
+export type SourceReportView_Deserialize = {
+	origin: SourceOrigin,
+	kind: SourceKind,
+	path: string,
+	status: SourceStatus,
+	files: FileReportView_Deserialize[],
+	truncated: boolean,
+};
+
+/**  Mirror of `SourceReport` over [`FileReportView`]. */
+export type SourceReportView_Serialize = {
+	origin: SourceOrigin,
+	kind: SourceKind,
+	path: string,
+	status: SourceStatus,
+	files: FileReportView_Serialize[],
+	truncated: boolean,
+};
+
+/**  Outcome of reading one source or file. */
+export type SourceStatus = "ok" | "missing" | "notRegularFile" | "notADirectory" | "tooLarge" | "unreadable" | "invalid" | 
+/**  Deny-list, path shape, UNC, ... (M2). */
+"notAllowed" | 
+/**  Skipped: a global cap or the timeout was reached (M5). */
+"overLimit";
+
 /**  One server-side printer column (wire, camelCase). */
 export type TableColumn = {
 	name: string,
@@ -4308,6 +4556,23 @@ export type UnavailableReason =
 "invalidResponse" | 
 /**  Anything else (transport, 5xx other than 503, 429…). */
 "error";
+
+/**  Result of `kubeconfig_source_untrust`. */
+export type UntrustResult = UntrustResult_Serialize | UntrustResult_Deserialize;
+
+/**  Result of `kubeconfig_source_untrust`. */
+export type UntrustResult_Deserialize = {
+	view: KubeconfigSourcesView_Deserialize,
+	/**  `false` = nothing matched the key ("Nothing to revoke"). */
+	removed: boolean,
+};
+
+/**  Result of `kubeconfig_source_untrust`. */
+export type UntrustResult_Serialize = {
+	view: KubeconfigSourcesView_Serialize,
+	/**  `false` = nothing matched the key ("Nothing to revoke"). */
+	removed: boolean,
+};
 
 /**  usage (metrics-server) · requests/limits (spec) · `%` of each. */
 export type UsageFigures = UsageFigures_Serialize | UsageFigures_Deserialize;

@@ -11,12 +11,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use k8x_config::kubeconfig_trust::TrustedEntry;
 use k8x_core::echo::not_connected_message;
 use k8x_core::window::{ConnectPlan, plan_connect};
 use k8x_core::{K8sErrorCode, K8xError};
 use k8x_kube::auth::{ConnectOptions, DEFAULT_CONNECT_TIMEOUT};
 use k8x_kube::client::ClusterConnection;
-use k8x_kube::kubeconfig::{self, ContextInfo};
+use k8x_kube::kubeconfig::ContextInfo;
+use k8x_kube::kubeconfig::sources::TrustedFile;
 use k8x_kube::pod_table::{self, DEFAULT_LARGE_LIST_THRESHOLD, PodWatchOptions};
 use k8x_kube::resources::{self, ListRequest, PodRow};
 use serde::Serialize;
@@ -71,14 +73,38 @@ fn dto(conn: &ClusterConnection) -> ClusterDto {
     }
 }
 
-/// List kubeconfig contexts (merged KUBECONFIG, kubectl parity).
+/// Trust-store entry -> loader input (CS-36). Lives here, not in
+/// `kubeconfig_sources.rs`, because that file's thin-wrapper lint forbids the
+/// digest field name in its code; the conversion has no logic.
+pub(crate) fn trusted_file_of(entry: TrustedEntry) -> TrustedFile {
+    TrustedFile {
+        path: std::path::PathBuf::from(entry.path),
+        sha256: entry.sha256,
+    }
+}
+
+/// Loader output -> trust-store entry (CS-36); `None` when the canonical path
+/// is not valid Unicode (it cannot be a store key).
+pub(crate) fn trusted_entry_of(file: TrustedFile) -> Option<TrustedEntry> {
+    let path = file.path.to_str()?.to_owned();
+    Some(TrustedEntry {
+        path,
+        sha256: file.sha256,
+    })
+}
+
+/// List kubeconfig contexts: `KUBECONFIG` (kubectl parity) plus the extra
+/// sources of CS-36, freshly read through the shared reload gate. Contexts of
+/// extra sources carry their `source` label; trust and availability facts
+/// come from `kubeconfig_sources_get`.
 ///
 /// # Errors
-/// [`IpcError::Auth`]/[`IpcError::Config`] when the kubeconfig cannot be read.
+/// [`IpcError::Invalid`] (static text) when the load timed out.
 #[tauri::command]
 #[specta::specta]
-pub async fn cluster_list_contexts() -> Result<Vec<ContextInfo>, IpcError> {
-    kubeconfig::list_contexts().map_err(IpcError::from)
+pub async fn cluster_list_contexts(state: tauri::State<'_, AppState>) -> Result<Vec<ContextInfo>, IpcError> {
+    let merged = crate::kubeconfig_sources::load_merged_fresh(&state.settings).await?;
+    Ok(merged.contexts)
 }
 
 /// Connect to a context (`None` = kubeconfig current-context) and register
@@ -155,14 +181,25 @@ pub async fn cluster_connect(
 
     // `rx` resolving (Ok = fired, Err = sender dropped) both mean cancel.
     // A reused live connection skips the network round-trip entirely.
+    // CS-36: every connect re-reads the sources (no cached merge) and takes
+    // its single-context kubeconfig from `connectable`, the one gate for
+    // trust, containment and availability; nothing it returns is reported.
     let attempt = match reuse {
         Some(conn) => Ok(conn),
         None => tokio::select! {
             biased;
             _ = rx => Err(cancelled()),
-            r = ClusterConnection::connect_with(context.as_deref(), &opts, on_phase) => {
-                r.map(Arc::new).map_err(IpcError::from)
-            }
+            r = async {
+                let merged = crate::kubeconfig_sources::load_merged_fresh(&state.settings).await?;
+                let kc = merged
+                    .connectable(context.as_deref())
+                    .map_err(crate::kubeconfig_sources::connect_refusal)?;
+                drop(merged);
+                ClusterConnection::connect_with_kubeconfig(kc, context.as_deref(), &opts, on_phase)
+                    .await
+                    .map(Arc::new)
+                    .map_err(IpcError::from)
+            } => r,
         },
     };
 

@@ -20,13 +20,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use k8x_config::settings::WindowsShell;
 use k8x_core::K8xError;
 use k8x_kube::kubeconfig::overlay::{
-    OverlayDirEnv, OverlayStore, default_kubeconfig_path, secure_overlay_base, sweep_dead_instances,
-    validate_overlay_context_name, validate_overlay_namespace,
+    KUBECONFIG_SEPARATOR, OverlayDirEnv, OverlayStore, default_kubeconfig_path, secure_overlay_base,
+    sweep_dead_instances, validate_overlay_context_name, validate_overlay_namespace,
 };
 use k8x_term::integration::dir::{ScriptStore, sweep_dead_script_instances};
 use k8x_term::integration::nonce::OsRandom;
 use k8x_term::session::{
-    EventSink, Kubeconfig, OpenSpec, SessionEvent, SessionManager, TERMINAL_MAX_WRITE_BYTES,
+    EventSink, OpenSpec, SessionEvent, SessionManager, TERMINAL_MAX_WRITE_BYTES,
     TERMINAL_SESSIONS_PER_WINDOW_CAP,
 };
 use k8x_term::shell::{PtySize, ShellCommand, WindowsShellKind, default_shell, windows_shell_from_process};
@@ -107,13 +107,15 @@ pub async fn terminal_open(
         return Err(cap_error());
     }
 
-    // The user's KUBECONFIG is read read-only (never `set_var` — MUST 6).
+    // The user's KUBECONFIG is read read-only (never `set_var` — MUST 6). CS-36:
+    // `user_kubeconfig` is filled in the blocking task below from
+    // `terminal_extra_files()` (base files + trusted, available extra files).
     let spec = OpenSpec {
         context,
         namespace: request.namespace.clone(),
         size,
         shell: terminal_shell(&state).await?,
-        user_kubeconfig: std::env::var_os("KUBECONFIG"),
+        user_kubeconfig: None,
         default_kubeconfig: default_kubeconfig_path(),
     };
 
@@ -157,11 +159,29 @@ pub async fn terminal_open(
     // entry draws a nonce from the OS source; on RNG failure (or any other
     // integration refusal) the session opens plain — no chips, no error.
     // Errors never carry file content.
+    // CS-36: the sources are re-read for every open (no cached merge). The
+    // kubeconfig for the overlay is `connectable(context)` only; what it
+    // returns is never reported.
+    let merged = crate::kubeconfig_sources::load_merged_fresh(&state.settings).await?;
     let manager = Arc::clone(&runtime.manager);
     let opened = tauri::async_runtime::spawn_blocking(move || -> Result<_, IpcError> {
-        let kc = read_user_kubeconfig()?;
+        let mut spec = spec;
+        let env = std::env::var_os("KUBECONFIG");
+        let loaded = k8x_term::kubeconfig_load::load_merged_user_kubeconfig(
+            &merged,
+            &spec.context,
+            env.as_deref(),
+            spec.default_kubeconfig.as_deref(),
+            KUBECONFIG_SEPARATOR,
+        )
+        .map_err(|err| IpcError::Config {
+            path: err.path,
+            message: err.message,
+        })?;
+        drop(merged);
+        spec.user_kubeconfig = loaded.terminal.value;
         manager
-            .open_with_detection(&kc, spec, &mut OsRandom, sink)
+            .open_with_detection(&loaded.kubeconfig, spec, &mut OsRandom, sink)
             .map_err(IpcError::from)
     })
     .await;
@@ -491,16 +511,6 @@ fn init_script_store(base: &Path) -> Option<ScriptStore> {
     let store = ScriptStore::open(&base).ok()?;
     tracing::debug!(path = %store.instance_dir().display(), "terminal script store opened");
     Some(store)
-}
-
-/// Read the user's merged kubeconfig (`KUBECONFIG` or the default location,
-/// kubectl parity). The error names the path and a static reason only — never
-/// file content (`k8x_term::kubeconfig_load`, regression-tested there).
-fn read_user_kubeconfig() -> Result<Kubeconfig, IpcError> {
-    k8x_term::kubeconfig_load::load_user_kubeconfig().map_err(|err| IpcError::Config {
-        path: err.path,
-        message: err.message,
-    })
 }
 
 /// Live sessions of one window (cap unit; exited sessions do not count).
