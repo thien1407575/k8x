@@ -19,6 +19,7 @@ describe("SETTINGS_SECTIONS", () => {
       "terminal",
       "window",
       "clusters",
+      "kubeconfig",
     ]);
     expect(SETTINGS_SECTIONS.map((s) => s.label)).toEqual([
       "Appearance",
@@ -28,6 +29,7 @@ describe("SETTINGS_SECTIONS", () => {
       "Terminal",
       "Window",
       "Clusters",
+      "Kubeconfig sources",
     ]);
   });
 });
