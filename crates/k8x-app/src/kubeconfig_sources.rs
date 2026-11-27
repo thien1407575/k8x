@@ -626,6 +626,78 @@ pub async fn kubeconfig_source_program_detail(
     .await
 }
 
+/// Store pasted kubeconfig text as ONE new file in the app-owned folder
+/// `<local app data>/k8x/kubeconfigs` and add it as a `file` source (design §5,
+/// DECISIONS #56). Takes a file NAME, never a path. The list is planned first
+/// (nothing is created for a duplicate or a full list), then
+/// `create_pasted_kubeconfig` validates and creates the file (create-only),
+/// then a probe load must report `Ok`, then the settings write. The text is
+/// never logged or echoed. A file that was created stays on disk if a later
+/// step fails (k8x never deletes it; the error says so).
+///
+/// # Errors
+/// [`IpcError::Invalid`] with static text.
+#[tauri::command]
+#[specta::specta]
+pub async fn kubeconfig_source_create_from_paste(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    file_name: String,
+    text: String,
+) -> Result<KubeconfigSourcesView, IpcError> {
+    use tauri::Manager as _;
+    arg(&file_name, "Use a file name like prod.yaml.")?;
+    if u64::try_from(text.len()).map_or(true, |n| n > sources::SOURCE_FILE_MAX_BYTES) {
+        return Err(invalid("The pasted text is larger than 1 MiB."));
+    }
+    let local_app_data = app
+        .path()
+        .local_data_dir()
+        .map_err(|_| invalid("The per-user app data folder is not available."))?;
+    let handle = state.settings.handle();
+    let guard = Arc::clone(&state.settings.write_lock).lock_owned().await;
+    run_blocking(move || {
+        let _held = guard;
+        let store = store_of(&handle)?;
+        if !store.load().writable {
+            return Err(invalid("Settings are read-only. Nothing was created."));
+        }
+        sources::validate_paste_name(&file_name).map_err(IpcError::from)?;
+        let target = sources::paste_dir(&local_app_data).join(&file_name);
+        let entry = ExtraSourceEntry {
+            kind: k8x_config::kubeconfig_sources::SourceKind::File,
+            path: target
+                .to_str()
+                .ok_or_else(|| invalid("The per-user app data folder is not available."))?
+                .to_owned(),
+        };
+        let existing = store.kubeconfig_sources().entries;
+        let planned = plan_add_source(&existing, &entry).map_err(IpcError::from)?;
+        let created =
+            sources::create_pasted_kubeconfig(&local_app_data, &file_name, &text).map_err(IpcError::from)?;
+        let kept = || {
+            invalid("The file was created in the k8x kubeconfigs folder but could not be added as a source.")
+        };
+        if created.path != target {
+            return Err(kept());
+        }
+        let merged = probe(ExtraSource {
+            kind: sources::SourceKind::File,
+            path: created.path,
+        });
+        let status = merged
+            .sources
+            .first()
+            .map_or(sources::SourceStatus::Unreadable, |s| s.status);
+        if status != sources::SourceStatus::Ok {
+            return Err(kept());
+        }
+        store.set_kubeconfig_sources(&planned).map_err(|_| kept())
+    })
+    .await?;
+    current_view(&state.settings).await
+}
+
 /// The static refusal of a connect that the gate stopped.
 pub(crate) fn connect_refusal(block: sources::ConnectBlock) -> IpcError {
     IpcError::from(block.into_error())

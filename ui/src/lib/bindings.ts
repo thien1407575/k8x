@@ -163,6 +163,20 @@ export const commands = {
 	 */
 	kubeconfigSourceProgramDetail: (path: string, digest: string) => typedError<ProgramDetails, IpcError>(__TAURI_INVOKE("kubeconfig_source_program_detail", { path, digest })),
 	/**
+	 *  Store pasted kubeconfig text as ONE new file in the app-owned folder
+	 *  `<local app data>/k8x/kubeconfigs` and add it as a `file` source (design §5,
+	 *  DECISIONS #56). Takes a file NAME, never a path. The list is planned first
+	 *  (nothing is created for a duplicate or a full list), then
+	 *  `create_pasted_kubeconfig` validates and creates the file (create-only),
+	 *  then a probe load must report `Ok`, then the settings write. The text is
+	 *  never logged or echoed. A file that was created stays on disk if a later
+	 *  step fails (k8x never deletes it; the error says so).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] with static text.
+	 */
+	kubeconfigSourceCreateFromPaste: (fileName: string, text: string) => typedError<KubeconfigSourcesView_Serialize, IpcError>(__TAURI_INVOKE("kubeconfig_source_create_from_paste", { fileName, text })),
+	/**
 	 *  Start a log session (see module docs for the event contract).
 	 * 
 	 *  Order (frozen): validate → resolve connection (`notFound`, never

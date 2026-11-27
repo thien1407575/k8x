@@ -95,6 +95,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             kubeconfig_sources::kubeconfig_source_trust,
             kubeconfig_sources::kubeconfig_source_untrust,
             kubeconfig_sources::kubeconfig_source_program_detail,
+            kubeconfig_sources::kubeconfig_source_create_from_paste,
             logs::logs_start,
             logs::logs_ack,
             logs::logs_stop,
