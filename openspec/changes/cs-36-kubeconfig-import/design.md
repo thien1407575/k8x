@@ -109,7 +109,7 @@ pub struct FileReport   { pub path: String, pub status: SourceStatus, pub contex
                           pub flags: Vec<ContextFlag>,       // de-duplicated
                           pub needs_trust: bool, pub trusted: bool,
                           pub in_terminal: bool,             // false = kept out of the terminal KUBECONFIG (§3.5)
-                          pub programs: Vec<ProgramInfo>,    // C2: one per distinct program of ANY user of the file, sorted by name
+                          pub programs: Vec<ProgramInfo>,    // C2: one per distinct program (name + absolute, 36-1d P3) of ANY user of the file, sorted by name
                           pub trust_key: Option<String> }    // C4: canonical path string = the trust-store key; None unless Ok/Invalid
 pub struct ProgramInfo  { pub name: String,                  // basename (same rule as runs_program)
                           pub absolute: bool,                // command / cmd-path was an absolute path (false = PATH lookup)
