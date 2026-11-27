@@ -50,7 +50,7 @@ describe("ResourceTable — onRowAction allColumns (4th arg, CS-48)", () => {
   it("click passes the FULL column list, 1:1 with row.cells (priority-1 columns included)", async () => {
     const fn = vi.fn<Fn>();
     await mount(fn);
-    fireEvent.click(screen.getByText("checkout-api-tls"));
+    fireEvent.click(screen.getAllByText("checkout-api-tls")[0]!);
     expect(fn).toHaveBeenCalledTimes(1);
     const [, row, rendered, all] = fn.mock.calls[0]!;
     expect(all).toBeDefined();
@@ -67,7 +67,7 @@ describe("ResourceTable — onRowAction allColumns (4th arg, CS-48)", () => {
   it("Enter and y also carry the 4th argument", async () => {
     const fn = vi.fn<Fn>();
     const grid = await mount(fn);
-    fireEvent.click(screen.getByText("checkout-tls"));
+    fireEvent.click(screen.getAllByText("checkout-tls")[0]!);
     grid.focus();
     fireEvent.keyDown(grid, { key: "Enter" });
     fireEvent.keyDown(grid, { key: "y" });
