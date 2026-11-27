@@ -1,0 +1,23 @@
+EVD-cs-53-helm-nav-1 — slice 53-1 (kind, shell mechanism, persistence skip, breadcrumb, sidebar row)
+
+pnpm -C ui exec vitest run   (full suite, after the slice)
+  Test Files  3 failed | 449 passed (452)
+  Tests       7 failed | 4626 passed (4633)
+
+The 7 failures are all expected, none is caused by 53-1 code:
+  - ui/src/lib/shell/activity.test.ts:34-48 (1)  -> Integrity-ack I-1: pins the 12-kind enum;
+    G2 reviewer appends "helm" (13th) and renames the test. NOT edited by the implementer.
+  - ui/src/components/helm/HelmPanel.scope.test.tsx (5) -> slice 53-2 (controlled HelmPanel props)
+  - ui/src/components/helm/ReleasesTable.empty.test.tsx (1) -> slice 53-3 (compact empty state)
+
+Green (slice 53-1 DoD): activity.helm, shellStore.helm, layout.helm, breadcrumb.helm, Sidebar.helmNav
+Existing tests otherwise green (Sidebar.helm, Sidebar, kindMeta, layout.*, shellStore.* ...).
+
+pnpm -C ui exec eslint src   -> no findings
+just ui-check -> tsc stops at HelmPanel.scope.test.tsx (props onScope/onSelect/selected do not exist
+  yet: slice 53-2, planner-owned read-only test). No tsc error in any 53-1 file. `just ui-check`
+  therefore cannot be fully green until 53-2 lands; vitest/eslint above are the slice evidence.
+
+BASE_REF=ee915e4 just guard -> zone-guard OK (zoneA=0 zoneB=0), test-integrity OK
+
+Manual GUI evidence: deferred until the first demo (DECISIONS #32).

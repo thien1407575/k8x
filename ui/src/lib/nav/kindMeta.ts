@@ -127,6 +127,7 @@ const TOOL_LABELS: Readonly<Record<ActivityKind, string>> = {
   settings: "Settings",
   topology: "Topology",
   ai: "AI",
+  helm: "Helm",
 };
 
 /** Neutral meta of a non-resource (tool) tab kind: logs, terminal, yaml, settings, ... */
