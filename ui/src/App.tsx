@@ -324,6 +324,7 @@ import {
   PODS_TARGET,
   activeOf,
   activeOfGroup,
+  findHelmTab,
   focusedActivity,
   initialShellState,
   liveWorkloadsId,
@@ -1219,8 +1220,6 @@ export default function App() {
   const [endedForwards, setEndedForwards] = useState<EndedForward[]>([]);
   /** The badge's forwards list panel (counters poll ≤ 1/s only while open). */
   const [forwardsOpen, setForwardsOpen] = useState(false);
-  /** CS-33 (33-3a): the Helm releases view covers the main zone while open. */
-  const [helmOpen, setHelmOpen] = useState(false);
   /** CS-33 (33-3b): the standalone Topology view (palette `topology.open`) covers main while open. */
   const [topologyOpen, setTopologyOpen] = useState(false);
   /** CS-33 (33-3c): the Apply-documents view (palette `yaml.applyDocuments`, or
@@ -1833,6 +1832,53 @@ export default function App() {
   /** Latest value for command handlers / async callbacks (like liveActivityRef). */
   const currentNamespaceRef = useRef(currentNamespace);
   currentNamespaceRef.current = currentNamespace;
+  /**
+   * CS-53 (design §1a item 2): Helm open-or-activate. One `main` helm tab per
+   * (cluster, namespace) found by `findHelmTab` whatever its target — a plain
+   * `open` would add a second tab (the dedupe key includes the target). `newTab`
+   * always appends. Returns the tab id, or `null` when no cluster is connected.
+   */
+  const openHelmTab = useCallback(
+    (newTab: boolean): string | null => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return null;
+      const cur = currentNamespaceRef.current;
+      const namespace = cur === "" ? ALL_NAMESPACES : cur;
+      const existing = findHelmTab(shellRef.current, cluster.id, namespace);
+      if (existing !== null && !newTab) {
+        dispatchShell({ type: "focus", id: existing });
+        return existing;
+      }
+      dispatchShell({ type: "open", request: { kind: "helm", clusterId: cluster.id, namespace, target: "" }, newTab });
+      return focusedActivity(shellRef.current)?.id ?? null;
+    },
+    [dispatchShell],
+  );
+  /** CS-53 (design §5): rollback/uninstall entry — see the command table. */
+  const helmReleaseCommand = (): CommandOutcome => {
+    if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+    setTopologyOpen(false);
+    setApplyDocs((a) => ({ ...a, open: false }));
+    const active = activeOf(shellRef.current, "main");
+    if (active !== null && active.kind === "helm" && active.target.startsWith("release/")) {
+      dispatchShell({ type: "focus", id: active.id });
+      let tries = 0;
+      const focusInspector = (): void => {
+        const root = document.querySelector<HTMLElement>('[data-testid="helm-inspector"]');
+        if (root === null) {
+          if (tries++ < 20) requestAnimationFrame(focusInspector);
+          return;
+        }
+        const el = root.querySelector<HTMLElement>('[role="tab"][tabindex="0"]') ?? root;
+        if (el === root && !root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
+        el.focus();
+      };
+      requestAnimationFrame(focusInspector);
+      return { ok: true };
+    }
+    openHelmTab(false);
+    return { ok: false, code: "unavailable", message: "Select a release first" };
+  };
   /**
    * CS-06b-2a (design wiring 4/9): a subset `-n a,b,c` renders the MERGED
    * view of its per-namespace watches; every other scope renders the single
@@ -4687,33 +4733,24 @@ export default function App() {
     // need a chosen release, so they open the Helm releases view where the
     // release is picked and the confirm dialog (context, plan, typed name)
     // runs; they never act on their own.
+    // CS-53 (design §5): the Helm view is a tab. `releases.open` = open-or-activate;
+    // rollback/uninstall never act on their own — with a release selected in the
+    // active main helm tab they activate it and move focus into its inspector;
+    // without one they open/activate the list and refuse with a reason.
     "helm.releases.open": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
       setTopologyOpen(false);
       setApplyDocs((a) => ({ ...a, open: false }));
-      setHelmOpen(true);
+      openHelmTab(navOpenOptsRef.current?.newTab === true);
       return { ok: true };
     },
-    "helm.release.rollback": (): CommandOutcome => {
-      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
-      setTopologyOpen(false);
-      setApplyDocs((a) => ({ ...a, open: false }));
-      setHelmOpen(true);
-      return { ok: true };
-    },
-    "helm.release.uninstall": (): CommandOutcome => {
-      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
-      setTopologyOpen(false);
-      setApplyDocs((a) => ({ ...a, open: false }));
-      setHelmOpen(true);
-      return { ok: true };
-    },
+    "helm.release.rollback": (): CommandOutcome => helmReleaseCommand(),
+    "helm.release.uninstall": (): CommandOutcome => helmReleaseCommand(),
     // CS-33 (33-3c): `yaml.applyDocuments` (user-only, no args — no text or
     // cluster can be passed) opens an EMPTY editor of the window's own cluster;
     // applying still needs the dry-run ticket.
     "yaml.applyDocuments": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
-      setHelmOpen(false);
       setTopologyOpen(false);
       setApplyDocs((a) => ({ open: true, text: undefined, seq: a.seq + 1 }));
       return { ok: true };
@@ -4722,7 +4759,6 @@ export default function App() {
     // Topology view of the window's own cluster; the root is typed in the panel.
     "topology.open": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
-      setHelmOpen(false);
       setApplyDocs((a) => ({ ...a, open: false }));
       setTopologyOpen(true);
       return { ok: true };
@@ -5056,7 +5092,6 @@ export default function App() {
     // (BUG-1: switching resource kind must not fall back to the default).
     // CS-26-6: choosing an item in the peeked left overlay closes it (F4).
     if (dockModeOf("left") === "auto") closeDockPeek("left");
-    setHelmOpen(false);
     setTopologyOpen(false);
     setApplyDocs((a) => ({ ...a, open: false }));
     const namespace = currentNamespace === "" ? ALL_NAMESPACES : currentNamespace;
@@ -5520,6 +5555,7 @@ export default function App() {
             loadEvents={resourceObjectEvents}
             resolveOwner={resolveOwner}
             onShowResource={showOwnerResource}
+            onOpenLogs={(pod) => openLogs(pod)}
             serviceForward={serviceForwardController}
             rememberSections={settings.values.inspectorRememberCollapsed}
             sectionShortcuts={settings.values.inspectorSectionShortcuts}
@@ -5667,6 +5703,44 @@ export default function App() {
     // sits AFTER the stale check, so a tab pinned to another cluster shows
     // `stale-tab` and never lists (design.md §"App wiring"). Remount per tab
     // (`key`): each focus reloads the first page (Q6 — snapshot, no cache).
+    // CS-53 (design §1c): `helm` is a DATA tab of `main` — after the stale check.
+    // The TAB owns scope + selection: `namespace` = activity.namespace, the
+    // release = the `release/<ns>/<name>` target; changes go through `setHelmView`.
+    if (activity.kind === "helm" && pinned !== null) {
+      const parts = activity.target.split("/");
+      const selected =
+        parts.length === 3 && parts[0] === "release" ? { namespace: parts[1], name: parts[2] } : null;
+      const win = currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? null : currentNamespace;
+      return (
+        <HelmPanel
+          key={pinned.id}
+          safeCluster={windowSafe}
+          onOpenClusters={openClusters}
+          clusterId={pinned.id}
+          context={pinned.contextName}
+          namespace={activity.namespace}
+          selected={selected}
+          narrowTo={win}
+          onSelect={(ref) =>
+            dispatchShell({
+              type: "setHelmView",
+              id: activity.id,
+              namespace: activity.namespace,
+              target: ref === null ? "" : `release/${ref.namespace}/${ref.name}`,
+            })
+          }
+          onScope={(ns) =>
+            dispatchShell({
+              type: "setHelmView",
+              id: activity.id,
+              namespace: ns,
+              target: ns === "*" || selected?.namespace === ns ? activity.target : "",
+            })
+          }
+          onOpenInEditor={(text) => setApplyDocs((a) => ({ open: true, text, seq: a.seq + 1 }))}
+        />
+      );
+    }
     if (activity.kind === "resources") {
       // CS-16b: the go-to row applies only to the tab it was requested for.
       const select =
@@ -6455,9 +6529,15 @@ export default function App() {
                 onOpen={onNavOpen}
                 headerActions={leftHeaderActions}
                 helm={{
-                  active: helmOpen,
-                  onOpen: () => {
-                    registry.dispatch({ id: "helm.releases.open", args: {}, source: "menu" }, whenContextOf(document.activeElement));
+                  active: activeOf(shell, "main")?.kind === "helm",
+                  onOpen: (opts) => {
+                    if (dockModeOf("left") === "auto") closeDockPeek("left");
+                    navOpenOptsRef.current = { newTab: opts?.newTab === true };
+                    try {
+                      registry.dispatch({ id: "helm.releases.open", args: {}, source: "menu" }, whenContextOf(document.activeElement));
+                    } finally {
+                      navOpenOptsRef.current = null;
+                    }
                   },
                 }}
                 width={sidebarWidth}
@@ -6474,10 +6554,10 @@ export default function App() {
         <div className="relative flex min-w-0 flex-1 flex-col">
           {/* CS-33: the Helm view covers main while open; the zone stays mounted
               (hidden) so tab state survives. */}
-          <div className={(helmOpen || topologyOpen || applyDocs.open) && pinned !== null ? "hidden" : "contents"}>
+          <div className={(topologyOpen || applyDocs.open) && pinned !== null ? "hidden" : "contents"}>
             {renderZone("main", "flex min-h-0 flex-1 flex-col")}
           </div>
-          {applyDocs.open && !helmOpen && !topologyOpen && pinned !== null && (
+          {applyDocs.open && !topologyOpen && pinned !== null && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
                 <IconButton
@@ -6502,7 +6582,7 @@ export default function App() {
               />
             </div>
           )}
-          {topologyOpen && !helmOpen && pinned !== null && (
+          {topologyOpen && pinned !== null && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
                 <IconButton
@@ -6525,30 +6605,6 @@ export default function App() {
                     node,
                   )
                 }
-              />
-            </div>
-          )}
-          {helmOpen && pinned !== null && (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
-                <IconButton
-                  icon="arrow-left"
-                  label="Back to tabs"
-                  data-testid="helm-back"
-                  onClick={() => setHelmOpen(false)}
-                />
-              </div>
-              <HelmPanel
-                key={pinned.id}
-                safeCluster={windowSafe}
-                onOpenClusters={openClusters}
-                clusterId={pinned.id}
-                context={pinned.contextName}
-                namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? null : currentNamespace}
-                onOpenInEditor={(text) => {
-                  setHelmOpen(false);
-                  setApplyDocs((a) => ({ open: true, text, seq: a.seq + 1 }));
-                }}
               />
             </div>
           )}
