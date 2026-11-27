@@ -57,6 +57,7 @@ const NOT_GUARDED: &[&str] = &[
     "helm_releases_list",
     // CS-36 36-2: local kubeconfig-source settings (no cluster API call), so NOT_GUARDED.
     "kubeconfig_source_add",
+    "kubeconfig_source_create_from_paste",
     "kubeconfig_source_program_detail",
     "kubeconfig_source_remove",
     "kubeconfig_source_trust",

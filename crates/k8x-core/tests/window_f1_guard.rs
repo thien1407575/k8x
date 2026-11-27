@@ -125,13 +125,14 @@ const OWNER_ONLY: &[&str] = &[
     "node_drain_cancel",
     // CS-36 36-2 (I-4, Opus integrity-ack): kubeconfig source management acts
     // on app settings and the trust store; no cluster selector, not agent-
-    // reachable. `kubeconfig_source_create_from_paste` joins in 36-4.
+    // reachable. `kubeconfig_source_create_from_paste` joined in 36-4.
     "kubeconfig_sources_get",
     "kubeconfig_source_add",
     "kubeconfig_source_remove",
     "kubeconfig_source_trust",
     "kubeconfig_source_untrust",
     "kubeconfig_source_program_detail",
+    "kubeconfig_source_create_from_paste",
 ];
 
 const SPECIAL: &[&str] = &["cluster_connect", "cluster_disconnect"];
