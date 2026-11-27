@@ -803,10 +803,16 @@ fn base64_standard(bytes: &[u8]) -> String {
 
 /// Reference pinning state of one load (N2): its own count / byte budget
 /// (sharing the load's clock) and the base64 of every canonical path already
-/// read, so many references to one file cost one read. Never `Debug`.
+/// read, so many references to one file cost one read. P1: every copy
+/// handed out (cache hits included) is also charged, by raw length, against
+/// `inlined`, capped at [`REFERENCE_MAX_BYTES`], so the inlined data of one
+/// load stays bounded however often a file is referenced. Never `Debug`.
 struct RefPinner {
     budget: Budget,
-    cache: HashMap<PathBuf, Option<String>>,
+    /// Base64 and raw length of every canonical path already read.
+    cache: HashMap<PathBuf, Option<(String, u64)>>,
+    /// Raw bytes of every copy handed out by [`RefPinner::pinned`].
+    inlined: u64,
 }
 
 impl RefPinner {
@@ -824,18 +830,33 @@ impl RefPinner {
                 bytes: 0,
             },
             cache: HashMap::new(),
+            inlined: 0,
         }
     }
 
     /// Standard base64 of the bytes of `canon`, or `None` when it cannot be
-    /// pinned (the outcome is cached too: a failure stays a failure).
+    /// pinned (a read failure is cached: a failure stays a failure) or when
+    /// the load's clock or inline budget is spent (P1: checked on cache hits
+    /// too, every copy charged; the file read itself counts once against the
+    /// read budget).
     fn pinned(&mut self, canon: &Path) -> Option<String> {
-        if let Some(hit) = self.cache.get(canon) {
-            return hit.clone();
+        if self.budget.expired() {
+            return None;
         }
-        let got = read_reference(canon, &mut self.budget).map(|b| base64_standard(&b));
-        self.cache.insert(canon.to_path_buf(), got.clone());
-        got
+        if !self.cache.contains_key(canon) {
+            let got = read_reference(canon, &mut self.budget).map(|b| {
+                let len = u64::try_from(b.len()).unwrap_or(u64::MAX);
+                (base64_standard(&b), len)
+            });
+            self.cache.insert(canon.to_path_buf(), got);
+        }
+        let (data, len) = self.cache.get(canon)?.as_ref()?;
+        let total = self.inlined.saturating_add(*len);
+        if total > REFERENCE_MAX_BYTES {
+            return None;
+        }
+        self.inlined = total;
+        Some(data.clone())
     }
 }
 
@@ -858,31 +879,39 @@ fn token_file_ok(canon: &Path) -> bool {
 /// S1: contained references of an extra file reach kube-client as the bytes
 /// read at load (`*-data`, which kube-client prefers over the path) plus the
 /// canonical path that passed containment; `tokenFile` as the canonical path
-/// only (kube-client re-reads it: design §4 T13 residual). References that
-/// fail containment stay as written so [`refusal`] reports them. N1: a
-/// contained CA / client cert / client key without inline data that cannot
-/// be pinned, or a `tokenFile` failing [`token_file_ok`] (N4), puts its
-/// cluster / user name in the returned set (the context fails closed).
+/// only (kube-client re-reads it: design §4 T13 residual). N1: a contained
+/// CA / client cert / client key without inline data that cannot be pinned,
+/// or a `tokenFile` failing [`token_file_ok`] (N4), puts its cluster / user
+/// name in the returned set (the context fails closed). P2: containment is
+/// decided once, here: a present reference that fails containment also goes
+/// into the set (and stays as written), so a directory that is swapped
+/// between this check and [`refusal`] cannot make it pass later.
 fn pin_references(kc: &mut Kubeconfig, canon_dir: Option<&Path>, pinner: &mut RefPinner) -> Unpinned {
     let mut unpinned = Unpinned::default();
     for named in &mut kc.clusters {
         let Some(c) = &mut named.cluster else {
             continue;
         };
-        if let Some(canon) = c
+        let mut failed = false;
+        match c
             .certificate_authority
             .as_deref()
-            .and_then(|p| contained_reference(canon_dir, p))
+            .map(|p| contained_reference(canon_dir, p))
         {
-            if c.certificate_authority_data.is_none() {
-                c.certificate_authority_data = pin_data(&canon, pinner);
+            None => {}
+            Some(None) => failed = true,
+            Some(Some(canon)) => {
                 if c.certificate_authority_data.is_none() {
-                    unpinned.clusters.insert(named.name.clone());
+                    c.certificate_authority_data = pin_data(&canon, pinner);
+                    failed |= c.certificate_authority_data.is_none();
+                }
+                if let Some(text) = canon.to_str() {
+                    c.certificate_authority = Some(text.to_owned());
                 }
             }
-            if let Some(text) = canon.to_str() {
-                c.certificate_authority = Some(text.to_owned());
-            }
+        }
+        if failed {
+            unpinned.clusters.insert(named.name.clone());
         }
     }
     for named in &mut kc.auth_infos {
@@ -890,43 +919,45 @@ fn pin_references(kc: &mut Kubeconfig, canon_dir: Option<&Path>, pinner: &mut Re
             continue;
         };
         let mut failed = false;
-        if let Some(canon) = a
+        match a
             .client_certificate
             .as_deref()
-            .and_then(|p| contained_reference(canon_dir, p))
+            .map(|p| contained_reference(canon_dir, p))
         {
-            if a.client_certificate_data.is_none() {
-                a.client_certificate_data = pin_data(&canon, pinner);
-                failed |= a.client_certificate_data.is_none();
-            }
-            if let Some(text) = canon.to_str() {
-                a.client_certificate = Some(text.to_owned());
-            }
-        }
-        if let Some(canon) = a
-            .client_key
-            .as_deref()
-            .and_then(|p| contained_reference(canon_dir, p))
-        {
-            if a.client_key_data.is_none() {
-                match pin_data(&canon, pinner) {
-                    Some(d) => a.client_key_data = Some(d.into()),
-                    None => failed = true,
+            None => {}
+            Some(None) => failed = true,
+            Some(Some(canon)) => {
+                if a.client_certificate_data.is_none() {
+                    a.client_certificate_data = pin_data(&canon, pinner);
+                    failed |= a.client_certificate_data.is_none();
+                }
+                if let Some(text) = canon.to_str() {
+                    a.client_certificate = Some(text.to_owned());
                 }
             }
-            if let Some(text) = canon.to_str() {
-                a.client_key = Some(text.to_owned());
+        }
+        match a.client_key.as_deref().map(|p| contained_reference(canon_dir, p)) {
+            None => {}
+            Some(None) => failed = true,
+            Some(Some(canon)) => {
+                if a.client_key_data.is_none() {
+                    match pin_data(&canon, pinner) {
+                        Some(d) => a.client_key_data = Some(d.into()),
+                        None => failed = true,
+                    }
+                }
+                if let Some(text) = canon.to_str() {
+                    a.client_key = Some(text.to_owned());
+                }
             }
         }
-        if let Some(canon) = a
-            .token_file
-            .as_deref()
-            .and_then(|p| contained_reference(canon_dir, p))
-        {
-            match canon.to_str() {
+        match a.token_file.as_deref().map(|p| contained_reference(canon_dir, p)) {
+            None => {}
+            Some(None) => failed = true,
+            Some(Some(canon)) => match canon.to_str() {
                 Some(text) if token_file_ok(&canon) => a.token_file = Some(text.to_owned()),
                 _ => failed = true,
-            }
+            },
         }
         if failed {
             unpinned.users.insert(named.name.clone());
@@ -1089,15 +1120,16 @@ fn flags_of(c: Option<&Cluster>) -> Vec<ContextFlag> {
     out
 }
 
-/// One indicator per program name (input sorted by name), N3: env names
-/// united (capped), the larger argument count, `absolute` only when every
-/// entry of that name is absolute, `interpreter` when any is.
+/// One indicator per program name and kind (input sorted by name, then
+/// `absolute`), N3: env names united (capped), the larger argument count,
+/// `interpreter` when any is. P3: a bare (PATH) and an absolute program of
+/// the same name stay two indicators, so the absolute path is never hidden
+/// behind the bare name.
 fn merge_same_name(programs: Vec<ProgramInfo>) -> Vec<ProgramInfo> {
     let mut out: Vec<ProgramInfo> = Vec::with_capacity(programs.len());
     for p in programs {
         match out.last_mut() {
-            Some(last) if last.name == p.name => {
-                last.absolute &= p.absolute;
+            Some(last) if last.name == p.name && last.absolute == p.absolute => {
                 last.interpreter |= p.interpreter;
                 last.arg_count = last.arg_count.max(p.arg_count);
                 last.env_names.extend(p.env_names);
@@ -1327,8 +1359,12 @@ fn refusal(
 }
 
 /// [`refusal`] of one cluster / user of an extra file, plus its references
-/// that could not be pinned at load (N1/N4), which refuse like a reference
-/// outside the directory (same precedence: file references come first).
+/// that failed containment or could not be pinned at load (N1/N4/P2), which
+/// refuse like a reference outside the directory (same precedence: file
+/// references come first). P2 structural invariant: on an extra file a CA /
+/// client cert / client key path is only ever handed on with its `*-data`
+/// (which kube-client reads instead of the path), so a path without data is
+/// refused whatever the file system says now.
 fn file_refusal(
     file: &ParsedFile,
     cluster: Option<&NamedCluster>,
@@ -1339,11 +1375,32 @@ fn file_refusal(
     {
         return Some(UnavailableReason::FileReferenceNotAllowed);
     }
+    if file.origin == SourceOrigin::Extra
+        && (cluster
+            .and_then(|c| c.cluster.as_ref())
+            .is_some_and(path_without_data)
+            || user
+                .and_then(|u| u.auth_info.as_ref())
+                .is_some_and(paths_without_data))
+    {
+        return Some(UnavailableReason::FileReferenceNotAllowed);
+    }
     refusal(
         file.canon_dir.as_deref(),
         cluster.and_then(|c| c.cluster.as_ref()),
         user.and_then(|u| u.auth_info.as_ref()),
     )
+}
+
+/// A CA path without inline CA data (P2).
+fn path_without_data(c: &Cluster) -> bool {
+    c.certificate_authority.is_some() && c.certificate_authority_data.is_none()
+}
+
+/// A client cert or key path without its inline data (P2).
+fn paths_without_data(a: &AuthInfo) -> bool {
+    (a.client_certificate.is_some() && a.client_certificate_data.is_none())
+        || (a.client_key.is_some() && a.client_key_data.is_none())
 }
 
 fn find_cluster<'a>(kc: &'a Kubeconfig, name: &str) -> Option<&'a NamedCluster> {
@@ -1774,7 +1831,7 @@ impl MergedKubeconfig {
                 }
                 programs.extend(programs_of(a));
             }
-            programs.sort_by(|a, b| a.name.cmp(&b.name));
+            programs.sort_by(|a, b| a.name.cmp(&b.name).then(a.absolute.cmp(&b.absolute)));
             let mut programs = merge_same_name(programs);
             if programs.len() > PROGRAM_DETAIL_MAX_PROGRAMS {
                 // N3: never cut an interpreter from the trust block.
@@ -2437,5 +2494,228 @@ mod tests {
             "a FIFO without a writer must open without blocking"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // 36-1d (security-review-36-1c.md P1, P2): additions only.
+
+    /// Scratch directory with `name` written in it; returns (dir, canonical dir).
+    fn p_scratch(tag: &str, name: &str, body: &[u8]) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("k8x-cs36-unit-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            fs::create_dir_all(&dir).is_ok() && fs::write(dir.join(name), body).is_ok(),
+            "test-only: scratch setup"
+        );
+        let canon_dir = fs::canonicalize(&dir);
+        assert!(canon_dir.is_ok(), "test-only: canonicalize");
+        (dir, canon_dir.unwrap_or_default())
+    }
+
+    fn extra_file(canon_dir: &Path, kc: Kubeconfig, unpinned: Unpinned) -> ParsedFile {
+        ParsedFile {
+            origin: SourceOrigin::Extra,
+            path: canon_dir.join("f.yaml"),
+            display: String::new(),
+            canon_dir: Some(canon_dir.to_path_buf()),
+            kc,
+            unpinned,
+            trusted: false,
+            src_idx: 0,
+            file_idx: 0,
+        }
+    }
+
+    /// P1: every inlined copy is charged, cache hits included: many references
+    /// to one large file inline at most `REFERENCE_MAX_BYTES`, the rest fail
+    /// closed; the file is still read once.
+    #[test]
+    fn p1_every_inlined_copy_is_charged_cache_hits_included() {
+        const SIZE: u64 = 1_000_000;
+        let body = vec![b'x'; usize::try_from(SIZE).unwrap_or(0)];
+        let (dir, canon_dir) = p_scratch("p1", "ca.crt", &body);
+        let ca = dir.join("ca.crt");
+        let n = 64;
+        let mut text = String::from("clusters:\n");
+        for i in 0..n {
+            text.push_str(&format!(
+                "  - name: c{i}\n    cluster:\n      server: https://c.example.com\n      certificate-authority: '{}'\n",
+                ca.display()
+            ));
+        }
+        let mut k = kc(&text);
+        assert_eq!(k.clusters.len(), n);
+        let mut pinner = RefPinner::new(Instant::now(), LOAD_TIMEOUT);
+        let unpinned = pin_references(&mut k, Some(&canon_dir), &mut pinner);
+        let fits = usize::try_from(REFERENCE_MAX_BYTES / SIZE).unwrap_or(0);
+        assert!(fits >= 1 && fits < n, "test-only: the cap must cut");
+        let pinned = k
+            .clusters
+            .iter()
+            .filter(|c| {
+                c.cluster
+                    .as_ref()
+                    .is_some_and(|c| c.certificate_authority_data.is_some())
+            })
+            .count();
+        assert_eq!(pinned, fits);
+        assert_eq!(unpinned.clusters.len(), n - fits);
+        assert!(pinner.inlined <= REFERENCE_MAX_BYTES);
+        assert_eq!(pinner.inlined, SIZE * u64::try_from(fits).unwrap_or(0));
+        assert_eq!(pinner.budget.files, 1, "still one read");
+        assert_eq!(pinner.budget.bytes, SIZE);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// P1: the load clock is checked on cache hits too.
+    #[test]
+    fn p1_a_cache_hit_after_the_timeout_is_not_pinned() {
+        let (dir, canon_dir) = p_scratch("p1-clock", "ca.crt", b"CA");
+        let ca = canon_dir.join("ca.crt");
+        let mut pinner = RefPinner::new(Instant::now(), LOAD_TIMEOUT);
+        assert_eq!(pinner.pinned(&ca).as_deref(), Some("Q0E="));
+        pinner.budget.limits.timeout = Duration::ZERO;
+        assert_eq!(pinner.pinned(&ca), None, "cached, but the clock is spent");
+        assert_eq!(pinner.budget.files, 1);
+        assert_eq!(pinner.inlined, 2, "the refused copy is not charged");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// P2: containment is decided at load: a present CA / cert / key /
+    /// `tokenFile` reference outside the directory goes into the unpinned set
+    /// and is never read.
+    #[test]
+    fn p2_references_failing_containment_are_recorded_at_load() {
+        let (dir, _) = p_scratch("p2-outside", "ca.crt", b"CA");
+        let inner = dir.join("inner");
+        assert!(fs::create_dir_all(&inner).is_ok(), "test-only: mkdir");
+        let canon_inner = fs::canonicalize(&inner);
+        assert!(canon_inner.is_ok(), "test-only: canonicalize");
+        let canon_inner = canon_inner.unwrap_or_default();
+        let ca = dir.join("ca.crt");
+        let mut text = format!(
+            "clusters:\n  - name: c\n    cluster:\n      server: https://c.example.com\n      certificate-authority: '{}'\nusers:\n",
+            ca.display()
+        );
+        for field in ["client-certificate", "client-key", "tokenFile"] {
+            text.push_str(&format!(
+                "  - name: u-{field}\n    user:\n      {field}: '{}'\n",
+                ca.display()
+            ));
+        }
+        let mut k = kc(&text);
+        let mut pinner = RefPinner::new(Instant::now(), LOAD_TIMEOUT);
+        let unpinned = pin_references(&mut k, Some(&canon_inner), &mut pinner);
+        assert!(unpinned.clusters.contains("c"));
+        for field in ["client-certificate", "client-key", "tokenFile"] {
+            assert!(unpinned.users.contains(&format!("u-{field}")), "{field}");
+        }
+        assert_eq!(pinner.budget.files, 0, "never read");
+        let file = extra_file(&canon_inner, k, unpinned);
+        for c in &file.kc.clusters {
+            assert_eq!(
+                file_refusal(&file, Some(c), None),
+                Some(UnavailableReason::FileReferenceNotAllowed)
+            );
+        }
+        for u in &file.kc.auth_infos {
+            assert_eq!(
+                file_refusal(&file, None, Some(u)),
+                Some(UnavailableReason::FileReferenceNotAllowed),
+                "{}",
+                u.name
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// P2 structural invariant: on an extra file a contained CA / client cert /
+    /// client key path without `*-data` is refused even when it is not in the
+    /// unpinned set and `refusal` would pass it; base files are exempt.
+    #[test]
+    fn p2_a_reference_path_without_data_on_an_extra_file_is_refused() {
+        let (dir, canon_dir) = p_scratch("p2-invariant", "ca.crt", b"CA");
+        let ca = canon_dir.join("ca.crt");
+        let mut text = format!(
+            "clusters:\n  - name: c\n    cluster:\n      server: https://c.example.com\n      certificate-authority: '{}'\nusers:\n",
+            ca.display()
+        );
+        for field in ["client-certificate", "client-key"] {
+            text.push_str(&format!(
+                "  - name: u-{field}\n    user:\n      {field}: '{}'\n",
+                ca.display()
+            ));
+        }
+        let mut file = extra_file(&canon_dir, kc(&text), Unpinned::default());
+        for c in &file.kc.clusters {
+            assert_eq!(refusal(Some(&canon_dir), c.cluster.as_ref(), None), None);
+            assert_eq!(
+                file_refusal(&file, Some(c), None),
+                Some(UnavailableReason::FileReferenceNotAllowed)
+            );
+        }
+        for u in &file.kc.auth_infos {
+            assert_eq!(refusal(Some(&canon_dir), None, u.auth_info.as_ref()), None);
+            assert_eq!(
+                file_refusal(&file, None, Some(u)),
+                Some(UnavailableReason::FileReferenceNotAllowed),
+                "{}",
+                u.name
+            );
+        }
+        file.origin = SourceOrigin::Base;
+        for c in &file.kc.clusters {
+            assert_eq!(file_refusal(&file, Some(c), None), None, "base exempt");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// P2: a reference through a directory that is a symlink out of the
+    /// folder at load stays refused after the directory is swapped back for a
+    /// real one (which `refusal` alone would now pass).
+    #[cfg(unix)]
+    #[test]
+    fn p2_a_directory_swapped_back_after_load_stays_refused() {
+        use std::os::unix::fs::symlink;
+        let (root, _) = p_scratch("p2-flip", "marker", b"");
+        let kc_dir = root.join("kc");
+        let outside = root.join("outside");
+        assert!(
+            fs::create_dir_all(&kc_dir).is_ok()
+                && fs::create_dir_all(&outside).is_ok()
+                && fs::write(outside.join("ca.crt"), "CA").is_ok()
+                && symlink(&outside, kc_dir.join("sub")).is_ok(),
+            "test-only: scratch setup"
+        );
+        let canon_dir = fs::canonicalize(&kc_dir);
+        assert!(canon_dir.is_ok(), "test-only: canonicalize");
+        let canon_dir = canon_dir.unwrap_or_default();
+        let ca = kc_dir.join("sub").join("ca.crt");
+        let mut k = kc(&format!(
+            "clusters:\n  - name: c\n    cluster:\n      server: https://c.example.com\n      certificate-authority: '{}'\n",
+            ca.display()
+        ));
+        let mut pinner = RefPinner::new(Instant::now(), LOAD_TIMEOUT);
+        let unpinned = pin_references(&mut k, Some(&canon_dir), &mut pinner);
+        assert!(unpinned.clusters.contains("c"), "refused at load");
+        assert_eq!(pinner.budget.files, 0, "never read");
+        assert!(
+            fs::remove_file(kc_dir.join("sub")).is_ok()
+                && fs::create_dir_all(kc_dir.join("sub")).is_ok()
+                && fs::write(&ca, "CA").is_ok(),
+            "test-only: swap the directory back"
+        );
+        let file = extra_file(&canon_dir, k, unpinned);
+        let c = file.kc.clusters.first();
+        assert_eq!(
+            refusal(Some(&canon_dir), c.and_then(|c| c.cluster.as_ref()), None),
+            None,
+            "contained now"
+        );
+        assert_eq!(
+            file_refusal(&file, c, None),
+            Some(UnavailableReason::FileReferenceNotAllowed),
+            "decided at load"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

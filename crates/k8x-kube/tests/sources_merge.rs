@@ -3672,3 +3672,114 @@ fn cs36_n4_hard_linked_references_and_a_fifo_token_file_fail_closed() {
         Some(UnavailableReason::FileReferenceNotAllowed)
     );
 }
+
+// ---------------------------------------------------------------------------
+// 36-1d (security-review-36-1c.md P1-P3): additions only
+// ---------------------------------------------------------------------------
+
+/// P1: every inlined copy of a referenced file is charged, cache hits
+/// included: 64 references to one near-1 MiB CA inline at most the reference
+/// byte budget (= `GLOBAL_MAX_BYTES`); every other context fails closed.
+#[test]
+fn cs36_p1_inlined_reference_bytes_are_capped_across_cache_hits() {
+    let s = Scratch::new("p1-inline-cap");
+    let dir = s.dir("kc");
+    let size: usize = 1_000_000;
+    fs::write(dir.join("ca.crt"), "x".repeat(size)).expect("test-only: write");
+    let n = 64;
+    let mut text = String::from("apiVersion: v1\nkind: Config\nclusters:\n");
+    for i in 0..n {
+        text.push_str(&format!(
+            "  - name: c{i}\n    cluster:\n      server: https://p1.example.com:6443\n      certificate-authority: ca.crt\n"
+        ));
+    }
+    text.push_str("contexts:\n");
+    for i in 0..n {
+        text.push_str(&format!("  - name: ctx{i}\n    context: {{ cluster: c{i} }}\n"));
+    }
+    let f = dir.join("many.yaml");
+    fs::write(&f, text).expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(m.sources[0].status, SourceStatus::Ok);
+    let mut available = 0usize;
+    let mut inlined = 0usize;
+    for i in 0..n {
+        let name = format!("ctx{i}");
+        match meta(&m, &name).unavailable {
+            None => {
+                available += 1;
+                let kc = m.connectable(Some(&name)).expect("connectable");
+                let [ca_data, ..] = s1_pinned_fields(&kc);
+                let data = ca_data.expect("pinned CA data");
+                let pad = data.bytes().rev().take_while(|b| *b == b'=').count();
+                inlined += data.len() / 4 * 3 - pad;
+            }
+            Some(why) => assert_eq!(why, UnavailableReason::FileReferenceNotAllowed, "{name}"),
+        }
+    }
+    assert!(available >= 1, "the first references are pinned");
+    assert!(available < n, "the cap cuts");
+    assert!(
+        inlined <= usize::try_from(GLOBAL_MAX_BYTES).expect("test-only: usize"),
+        "{inlined}"
+    );
+    assert!(!frep(&m, &f).in_terminal, "a refused cluster keeps the file out");
+}
+
+/// P2: a reference through a sub-directory that is a symlink out of the
+/// folder is refused (decided once at load, recorded in the unpinned set).
+#[cfg(unix)]
+#[test]
+fn cs36_p2_a_reference_through_a_symlinked_directory_is_refused() {
+    let s = Scratch::new("p2-symdir");
+    let dir = s.dir("kc");
+    let outside = s.dir("outside");
+    for name in ["ca.crt", "cert.pem", "key.pem", "tok.txt"] {
+        fs::write(outside.join(name), "X").expect("test-only: write");
+    }
+    std::os::unix::fs::symlink(&outside, dir.join("sub")).expect("test-only: symlink");
+    let text = "apiVersion: v1\nkind: Config\nclusters:\n  - name: cv\n    cluster:\n      server: https://v.example.com:6443\n      certificate-authority: sub/ca.crt\n  - name: cp\n    cluster:\n      server: https://p.example.com:6443\ncontexts:\n  - name: via-ca\n    context: { cluster: cv }\n  - name: via-cert\n    context: { cluster: cp, user: uc }\n  - name: via-key\n    context: { cluster: cp, user: uk }\n  - name: via-tok\n    context: { cluster: cp, user: ut }\nusers:\n  - name: uc\n    user:\n      client-certificate: sub/cert.pem\n  - name: uk\n    user:\n      client-key: sub/key.pem\n  - name: ut\n    user:\n      tokenFile: sub/tok.txt\n";
+    let f = dir.join("via.yaml");
+    fs::write(&f, text).expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    for ctx in ["via-ca", "via-cert", "via-key", "via-tok"] {
+        assert_eq!(
+            meta(&m, ctx).unavailable,
+            Some(UnavailableReason::FileReferenceNotAllowed),
+            "{ctx}"
+        );
+        assert!(m.connectable(Some(ctx)).is_err(), "{ctx}: not connectable");
+    }
+    assert!(!frep(&m, &f).in_terminal);
+}
+
+/// P3: a bare (PATH) program and an absolute program of the same name stay
+/// two indicators: the absolute path is never hidden behind the bare name.
+#[test]
+fn cs36_p3_same_name_bare_and_absolute_programs_are_two_indicators() {
+    let s = Scratch::new("p3-abs");
+    let abs = outside_program("kubelogin");
+    let bare = abs
+        .rsplit(['/', '\\'])
+        .next()
+        .expect("test-only: basename")
+        .to_owned();
+    let mut text = custom(
+        "p3",
+        "c3",
+        "https://p3.example.com:6443",
+        "u0",
+        "",
+        &exec_user(&bare),
+    );
+    text.push_str(&format!("  - name: u1\n    user:\n{}", exec_user(&abs)));
+    text.push_str(&format!("  - name: u2\n    user:\n{}", exec_user(&bare)));
+    let f = s.write("p3.yaml", &text);
+    let m = load_merged(&[], &[file_src(&f)]);
+    let p = &frep(&m, &f).programs;
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert!(p.iter().all(|x| x.name == bare), "{p:?}");
+    assert_eq!(p.iter().filter(|x| x.absolute).count(), 1, "{p:?}");
+    assert_eq!(p.iter().filter(|x| !x.absolute).count(), 1, "{p:?}");
+    assert_eq!(frep(&m, &f).runs_programs, std::slice::from_ref(&bare));
+}
