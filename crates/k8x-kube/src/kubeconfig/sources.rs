@@ -15,6 +15,8 @@
 //!   wall clock, parse budget). Every problem is a status, never an error.
 //! - [`MergedKubeconfig::connectable`] is the only way a `Kubeconfig` leaves
 //!   this module, and it carries exactly one context.
+//! - Paste import (36-4, design §5): pasted text becomes ONE new owner-only
+//!   file in `<local app data>/k8x/kubeconfigs`, create-only.
 //! - Nothing here logs. Errors are static text: never a path, file content,
 //!   argument, env value or hash.
 
@@ -22,7 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::{self, File, Metadata};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -2322,6 +2324,199 @@ pub fn terminal_kubeconfig_value(
     Ok(TerminalKubeconfig {
         value: if value.is_empty() { None } else { Some(value) },
         dropped_extra: dropped,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Paste import (slice 36-4, design §5, DECISIONS #56)
+// ---------------------------------------------------------------------------
+
+/// Longest accepted file name of a pasted kubeconfig, in characters.
+pub const PASTE_NAME_MAX_CHARS: usize = 64;
+
+/// Windows reserved device names (refused on every OS, with any extension).
+const RESERVED_DEVICE_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+const PASTE_BAD_NAME: &str =
+    "Use a file name of letters, digits, '-', '_' or '.', ending in .yaml or .yml (at most 64 characters).";
+const PASTE_TOO_LARGE: &str = "The pasted text is larger than 1 MiB.";
+const PASTE_INVALID: &str = "The pasted text is not a valid kubeconfig.";
+const PASTE_NO_CONTEXTS: &str = "The pasted kubeconfig has no contexts.";
+const PASTE_NO_BASE: &str = "The per-user app data folder is not available.";
+const PASTE_FOLDER: &str =
+    "Cannot use the k8x kubeconfigs folder. Check that it is a plain folder only you can write.";
+const PASTE_EXISTS: &str = "A file with that name already exists. Choose another name.";
+const PASTE_WRITE: &str = "Cannot write the file. Check the free space and permissions.";
+
+/// A kubeconfig created from pasted text.
+#[derive(Debug, Clone)]
+pub struct PastedKubeconfig {
+    /// The new file: `paste_dir(local_app_data)` joined with the chosen name.
+    pub path: PathBuf,
+    /// The contexts of the pasted text (`source: None`).
+    pub contexts: Vec<ContextInfo>,
+}
+
+/// `<local app data>/k8x/kubeconfigs` (never Roaming, never user-chosen).
+#[must_use]
+pub fn paste_dir(local_app_data: &Path) -> PathBuf {
+    local_app_data.join("k8x").join("kubeconfigs")
+}
+
+/// The file name rule of a pasted kubeconfig (pure; design §5.1): one path
+/// component of ASCII letters, digits, `-`, `_` and `.`; no leading or
+/// trailing dot, no `..`; ends with `.yaml` or `.yml` (any case) after a
+/// non-empty stem; at most [`PASTE_NAME_MAX_CHARS`]; not a Windows reserved
+/// device name (with or without extension).
+///
+/// # Errors
+/// [`K8xError::IpcValidation`] with static text (never the name).
+pub fn validate_paste_name(name: &str) -> Result<(), K8xError> {
+    let bad = || validation(PASTE_BAD_NAME);
+    if name.is_empty() || name.len() > PASTE_NAME_MAX_CHARS {
+        return Err(bad());
+    }
+    if !name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(bad());
+    }
+    if name.starts_with('.') || name.ends_with('.') || name.contains("..") {
+        return Err(bad());
+    }
+    let lower = name.to_ascii_lowercase();
+    let stem_len = if lower.ends_with(".yaml") {
+        name.len() - ".yaml".len()
+    } else if lower.ends_with(".yml") {
+        name.len() - ".yml".len()
+    } else {
+        return Err(bad());
+    };
+    if stem_len == 0 {
+        return Err(bad());
+    }
+    let device = name.split('.').next().unwrap_or(name);
+    if RESERVED_DEVICE_NAMES
+        .iter()
+        .any(|r| device.eq_ignore_ascii_case(r))
+    {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+/// Create (or verify) one folder of the paste chain without following a link:
+/// non-recursive, 0700 on unix. The result must be a plain directory; on unix
+/// it must also have the owner of `base` and must not be writable by group or
+/// others (`private`: not accessible to them at all).
+fn ensure_paste_folder(path: &Path, base: &Metadata, private: bool) -> Result<(), K8xError> {
+    let folder = || validation(PASTE_FOLDER);
+    match fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(false);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(_) => return Err(folder()),
+            }
+        }
+        Err(_) => return Err(folder()),
+    }
+    let md = fs::symlink_metadata(path).map_err(|_| folder())?;
+    if is_link_like(&md) || !md.is_dir() {
+        return Err(folder());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let deny = if private { 0o077 } else { 0o022 };
+        if md.uid() != base.uid() || md.permissions().mode() & deny != 0 {
+            return Err(folder());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (base, private);
+    Ok(())
+}
+
+/// Validate pasted kubeconfig text and store it, byte for byte, as ONE new
+/// owner-only file `paste_dir(local_app_data)/file_name` (design §5,
+/// DECISIONS #56). Order: size cap, name rule, `local_app_data` (absolute,
+/// a drive-letter path on Windows, outside credential folders, existing),
+/// budgeted parse with at least one context; only then are `k8x` and
+/// `kubeconfigs` created (one level at a time, links refused) and the file
+/// created with `create_new` (never overwrites, never follows a link). A
+/// failed write removes the half-written file. Nothing is logged; errors
+/// never carry the text, the name or a path.
+///
+/// # Errors
+/// [`K8xError::IpcValidation`] with static text.
+pub fn create_pasted_kubeconfig(
+    local_app_data: &Path,
+    file_name: &str,
+    text: &str,
+) -> Result<PastedKubeconfig, K8xError> {
+    if u64::try_from(text.len()).map_or(true, |n| n > SOURCE_FILE_MAX_BYTES) {
+        return Err(validation(PASTE_TOO_LARGE));
+    }
+    validate_paste_name(file_name)?;
+    let dir = paste_dir(local_app_data);
+    let target = dir.join(file_name);
+    // Lexical, before any file-system call: absolute, drive-letter only on
+    // Windows (no UNC / device), no credential folder, no control chars.
+    if !local_app_data.is_absolute() || !path_ok(&target) {
+        return Err(validation(PASTE_NO_BASE));
+    }
+    let base = match fs::metadata(local_app_data) {
+        Ok(md) if md.is_dir() => md,
+        _ => return Err(validation(PASTE_NO_BASE)),
+    };
+    let kc = parse(text.as_bytes()).ok_or_else(|| validation(PASTE_INVALID))?;
+    let contexts = super::context_infos(&kc);
+    if contexts.is_empty() {
+        return Err(validation(PASTE_NO_CONTEXTS));
+    }
+
+    ensure_paste_folder(&local_app_data.join("k8x"), &base, false)?;
+    ensure_paste_folder(&dir, &base, true)?;
+
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = match opts.open(&target) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(validation(PASTE_EXISTS)),
+        Err(_) => return Err(validation(PASTE_WRITE)),
+    };
+    // From here on the file is ours: any failure removes it (the handle is
+    // closed first, so the removal also works on Windows).
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.flush())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if written.is_err() {
+        let _ = fs::remove_file(&target);
+        return Err(validation(PASTE_WRITE));
+    }
+    Ok(PastedKubeconfig {
+        path: target,
+        contexts,
     })
 }
 
