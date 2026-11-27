@@ -3107,3 +3107,294 @@ fn cs36_program_detail_of_a_flags_only_file_is_empty() {
             .contains("TOKEN-MARKER-CS36")
     );
 }
+
+// ---------------------------------------------------------------------------
+// 36-1b (security-review-36-1.md S1-S4, S7, S9): additions only
+// ---------------------------------------------------------------------------
+
+/// Kubeconfig of an extra file whose four file references are relative to its folder.
+fn s1_refs_yaml() -> String {
+    "apiVersion: v1\nkind: Config\nclusters:\n  - name: cr\n    cluster:\n      server: https://r.example.com:6443\n      certificate-authority: ca.crt\ncontexts:\n  - name: pinned\n    context: { cluster: cr, user: ur }\n  - name: tokened\n    context: { cluster: cr, user: ut }\nusers:\n  - name: ur\n    user:\n      client-certificate: cert.pem\n      client-key: key.pem\n  - name: ut\n    user:\n      tokenFile: tok.txt\n".to_owned()
+}
+
+fn s1_scratch(tag: &str) -> (Scratch, PathBuf, PathBuf) {
+    let s = Scratch::new(tag);
+    let dir = s.dir("kc");
+    fs::write(dir.join("ca.crt"), "CA").expect("test-only: write");
+    fs::write(dir.join("cert.pem"), "CERT").expect("test-only: write");
+    fs::write(dir.join("key.pem"), "KEY").expect("test-only: write");
+    fs::write(dir.join("tok.txt"), "TOK").expect("test-only: write");
+    let f = dir.join("refs.yaml");
+    fs::write(&f, s1_refs_yaml()).expect("test-only: write");
+    (s, dir, f)
+}
+
+fn canon_str(p: &Path) -> String {
+    fs::canonicalize(p)
+        .expect("test-only: canonicalize")
+        .to_str()
+        .expect("test-only: utf-8 path")
+        .to_owned()
+}
+
+/// `(ca data, ca path, cert data, cert path, key data, key path)` of the
+/// connectable config, read through serde (the key data is a secret type).
+fn s1_pinned_fields(kc: &kube::config::Kubeconfig) -> [Option<String>; 6] {
+    let v = serde_json::to_value(kc).expect("test-only: json");
+    let get = |ptr: &str| v.pointer(ptr).and_then(|x| x.as_str()).map(str::to_owned);
+    [
+        get("/clusters/0/cluster/certificate-authority-data"),
+        get("/clusters/0/cluster/certificate-authority"),
+        get("/users/0/user/client-certificate-data"),
+        get("/users/0/user/client-certificate"),
+        get("/users/0/user/client-key-data"),
+        get("/users/0/user/client-key"),
+    ]
+}
+
+#[test]
+fn cs36_s1_contained_references_reach_kube_client_as_loaded_bytes_and_canonical_paths() {
+    let (_s, dir, f) = s1_scratch("s1-inline");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(meta(&m, "pinned").unavailable, None);
+    let kc = m.connectable(Some("pinned")).expect("connectable");
+    let [ca_data, ca_path, cert_data, cert_path, key_data, key_path] = s1_pinned_fields(&kc);
+    // standard base64 of the bytes read at load ("CA", "CERT", "KEY")
+    assert_eq!(ca_data.as_deref(), Some("Q0E="));
+    assert_eq!(cert_data.as_deref(), Some("Q0VSVA=="));
+    assert_eq!(key_data.as_deref(), Some("S0VZ"));
+    // the path kube-client would fall back to is the canonical one that passed containment
+    assert_eq!(ca_path, Some(canon_str(&dir.join("ca.crt"))));
+    assert_eq!(cert_path, Some(canon_str(&dir.join("cert.pem"))));
+    assert_eq!(key_path, Some(canon_str(&dir.join("key.pem"))));
+
+    let kc = m.connectable(Some("tokened")).expect("connectable");
+    let tok = kc.auth_infos[0]
+        .auth_info
+        .as_ref()
+        .and_then(|a| a.token_file.clone());
+    assert_eq!(
+        tok,
+        Some(canon_str(&dir.join("tok.txt"))),
+        "tokenFile: canonical path"
+    );
+    for leak in ["Q0E=", "S0VZ", "CERT", "KEY"] {
+        assert!(
+            !format!("{m:?}").contains(leak),
+            "no loaded bytes in Debug: {leak}"
+        );
+        assert!(
+            !sources_text(&m).contains(leak),
+            "no loaded bytes in reports: {leak}"
+        );
+    }
+}
+
+#[test]
+fn cs36_s1_inline_data_already_in_the_file_wins_over_the_referenced_file() {
+    let s = Scratch::new("s1-keep-data");
+    let dir = s.dir("kc");
+    fs::write(dir.join("key.pem"), "KEY").expect("test-only: write");
+    fs::write(dir.join("cert.pem"), "CERT").expect("test-only: write");
+    let f = dir.join("d.yaml");
+    fs::write(
+        &f,
+        custom(
+            "d",
+            "cd",
+            "https://d.example.com:6443",
+            "ud",
+            "",
+            "      client-certificate: cert.pem\n      client-key: key.pem\n      client-key-data: S0VZLUlOTElORQ==\n",
+        ),
+    )
+    .expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    let kc = m.connectable(Some("d")).expect("connectable");
+    let [_, _, cert_data, _, key_data, key_path] = s1_pinned_fields(&kc);
+    assert_eq!(
+        key_data.as_deref(),
+        Some("S0VZLUlOTElORQ=="),
+        "data written in the file is kept"
+    );
+    assert_eq!(key_path, Some(canon_str(&dir.join("key.pem"))));
+    assert_eq!(cert_data.as_deref(), Some("Q0VSVA=="));
+}
+
+#[test]
+fn cs36_s1_references_outside_the_folder_are_never_read_or_inlined() {
+    let outside = Scratch::new("s1-outside");
+    let secret = outside.write("secret.pem", "SECRET-FILE-CONTENT-MARKER");
+    let s = Scratch::new("s1-outside-kc");
+    let dir = s.dir("kc");
+    let f = dir.join("o.yaml");
+    fs::write(&f, ref_yaml("client-key", &secret)).expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "r-ctx").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed)
+    );
+    assert!(m.connectable(Some("r-ctx")).is_err());
+    assert!(!format!("{m:?}").contains("U0VDUkVU"));
+}
+
+/// S1: a writer to the folder swaps the references for links to an outside
+/// secret after the load; what reaches kube-client is still what was loaded.
+#[cfg(unix)]
+#[test]
+fn cs36_s1_a_reference_swapped_for_an_outside_symlink_after_load_is_not_followed() {
+    let outside = Scratch::new("s1-swap-outside");
+    let secret = outside.write("secret.txt", "SECRET-FILE-CONTENT-MARKER");
+    let (_s, dir, f) = s1_scratch("s1-swap");
+    let canon_tok = canon_str(&dir.join("tok.txt"));
+    let canon_key = canon_str(&dir.join("key.pem"));
+    let m = load_merged(&[], &[file_src(&f)]);
+    for name in ["ca.crt", "cert.pem", "key.pem", "tok.txt"] {
+        fs::remove_file(dir.join(name)).expect("test-only: remove");
+        std::os::unix::fs::symlink(&secret, dir.join(name)).expect("test-only: symlink");
+    }
+    let kc = m.connectable(Some("pinned")).expect("connectable");
+    let [ca_data, _, cert_data, _, key_data, key_path] = s1_pinned_fields(&kc);
+    assert_eq!(ca_data.as_deref(), Some("Q0E="));
+    assert_eq!(cert_data.as_deref(), Some("Q0VSVA=="));
+    assert_eq!(
+        key_data.as_deref(),
+        Some("S0VZ"),
+        "the loaded bytes, not the new target"
+    );
+    assert_eq!(key_path, Some(canon_key));
+    let kc = m.connectable(Some("tokened")).expect("connectable");
+    let tok = kc.auth_infos[0]
+        .auth_info
+        .as_ref()
+        .and_then(|a| a.token_file.clone());
+    assert_eq!(tok, Some(canon_tok), "the canonical path that passed containment");
+    let json = serde_json::to_string(&kc).expect("test-only: json");
+    assert!(!json.contains("SECRET-FILE-CONTENT-MARKER"));
+
+    // a fresh load (36-2 reloads on every connect) refuses the swapped links
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "pinned").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed)
+    );
+    assert_eq!(
+        meta(&m, "tokened").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed)
+    );
+}
+
+/// S2: a FIFO named as an extra file source is reported, never blocks the load.
+#[cfg(unix)]
+#[test]
+fn cs36_s2_a_fifo_file_source_does_not_block_the_load() {
+    let s = Scratch::new("s2-fifo");
+    let fifo = s.path().join("pipe.yaml");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .map(|st| st.success())
+        .unwrap_or(false);
+    assert!(made, "mkfifo must exist on unix CI");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let src = file_src(&fifo);
+    std::thread::spawn(move || {
+        let m = load_merged(&[], &[src]);
+        let _ = tx.send(m.sources[0].status);
+    });
+    let status = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the load must not block on a FIFO");
+    assert_eq!(status, SourceStatus::NotRegularFile);
+}
+
+/// S3: program names are cleaned of invisible chars; env names failing the
+/// charset are dropped and the list is capped.
+#[test]
+fn cs36_s3_program_indicators_are_sanitized_and_capped() {
+    let s = Scratch::new("s3-sanitize");
+    let mut env = String::new();
+    for i in 0..(PROGRAM_DETAIL_MAX_ARGS + 6) {
+        env.push_str(&format!("          - name: AWS_X{i:03}\n            value: v\n"));
+    }
+    env.push_str("          - name: \"AWS-\u{202E}BAD\"\n            value: v\n");
+    let user = format!(
+        "      exec:\n        apiVersion: client.authentication.k8s.io/v1beta1\n        command: \"kube\u{200B}lo\u{E0041}gin\"\n        env:\n{env}"
+    );
+    let f = s.write(
+        "s3.yaml",
+        &custom("s3", "c3", "https://s3.example.com:6443", "u3", "", &user),
+    );
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "s3").unavailable,
+        Some(UnavailableReason::ProgramEnvNotAllowed),
+        "the bad name still refuses the context"
+    );
+    let p = &frep(&m, &f).programs;
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].name, "kubelogin", "zero-width and tag chars removed");
+    assert_eq!(meta(&m, "s3").runs_program.as_deref(), Some("kubelogin"));
+    assert_eq!(p[0].env_names.len(), PROGRAM_DETAIL_MAX_ARGS, "count capped");
+    assert!(
+        p[0].env_names
+            .iter()
+            .all(|n| n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')),
+        "names failing the charset are dropped"
+    );
+    assert!(!sources_text(&m).contains('\u{202E}'));
+}
+
+/// S4: an oidc `idp-certificate-authority` path in an extra file is refused.
+#[test]
+fn cs36_s4_oidc_idp_certificate_authority_file_is_refused() {
+    let s = Scratch::new("s4-idp-ca");
+    let dir = s.dir("kc");
+    fs::write(dir.join("idp.crt"), "x").expect("test-only: write");
+    let user = format!(
+        "{}          idp-certificate-authority: {}\n",
+        oidc_user(),
+        quoted(&dir.join("idp.crt"))
+    );
+    let f = dir.join("o.yaml");
+    fs::write(
+        &f,
+        custom("o", "co", "https://o.example.com:6443", "uo", "", &user),
+    )
+    .expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "o").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed),
+        "even inside the folder: kube-client reads it without containment"
+    );
+    assert!(!frep(&m, &f).in_terminal);
+}
+
+/// S7: the reported gcp argument count matches the arguments kube-client passes.
+#[test]
+fn cs36_s7_gcp_arg_count_matches_program_detail() {
+    let s = Scratch::new("s7-gcp");
+    let cmd = outside_program("gcloud-plugin");
+    let user = format!(
+        "      auth-provider:\n        name: gcp\n        config:\n          cmd-path: '{cmd}'\n          cmd-args: 'a  b '\n"
+    );
+    let f = s.write(
+        "g.yaml",
+        &custom("g", "cg", "https://g.example.com:6443", "ug", "", &user),
+    );
+    let m = load_merged(&[], &[file_src(&f)]);
+    let rep = frep(&m, &f);
+    let digest = rep.digest.clone().expect("digest");
+    let d = program_detail(&f, &digest).expect("details");
+    assert_eq!(rep.programs[0].arg_count, d.programs[0].args.len());
+    assert_eq!(rep.programs[0].arg_count, 3, "split on single spaces after trim");
+}
+
+/// S9: kube-client sets `KUBERNETES_EXEC_INFO` itself; a file may not.
+#[test]
+fn cs36_s9_kubernetes_exec_info_is_denied() {
+    assert!(!exec_env_allowed("KUBERNETES_EXEC_INFO", "x", None));
+    assert!(!exec_env_allowed("kubernetes_exec_info", "x", None));
+    assert!(exec_env_allowed("KUBELOGIN_LOG_LEVEL", "1", None));
+}
