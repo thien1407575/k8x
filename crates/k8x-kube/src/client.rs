@@ -53,6 +53,23 @@ impl ClusterConnection {
         crate::auth::connect_kubeconfig(kc, context, opts, on_phase).await
     }
 
+    /// Connect with an already-resolved kubeconfig (CS-36: the single-context
+    /// config from `MergedKubeconfig::connectable`). Nothing is read from disk.
+    ///
+    /// # Errors
+    /// Same as [`crate::auth::connect_kubeconfig`].
+    pub async fn connect_with_kubeconfig<F>(
+        kc: Kubeconfig,
+        context: Option<&str>,
+        opts: &crate::auth::ConnectOptions,
+        on_phase: F,
+    ) -> Result<Self, K8xError>
+    where
+        F: FnMut(crate::auth::ConnectPhase) + Send,
+    {
+        crate::auth::connect_kubeconfig(kc, context, opts, on_phase).await
+    }
+
     /// Wrap an already-built client (tests against local fake API servers;
     /// no kubeconfig is read). Default namespace comes from the client.
     #[must_use]
@@ -90,15 +107,15 @@ fn map_read_error(err: &KubeconfigError) -> K8xError {
              or set KUBECONFIG; if your cluster uses exec auth (EKS/GKE/AKS), install its CLI plugin first"
                 .to_owned(),
         ),
-        other => K8xError::Auth(format!(
-            "cannot read kubeconfig: {other} — check file path/permissions (KUBECONFIG or ~/.kube/config)"
-        )),
+        _ => K8xError::Auth(
+            "cannot read kubeconfig — check file path/permissions (KUBECONFIG or ~/.kube/config)".to_owned(),
+        ),
     }
 }
 
-pub(crate) fn map_config_error(ctx: &str, err: &KubeconfigError) -> K8xError {
+pub(crate) fn map_config_error(ctx: &str, _err: &KubeconfigError) -> K8xError {
     K8xError::Auth(format!(
-        "cannot build config for context `{ctx}`: {err} — for cloud clusters verify the exec \
+        "cannot build config for context `{ctx}` — for cloud clusters verify the exec \
          credential plugin is installed and logged in; for token auth verify it has not expired"
     ))
 }

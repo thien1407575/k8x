@@ -40,6 +40,7 @@ fn context_info_specta_shape() {
         server: Some("https://127.0.0.1:6443".to_owned()),
         namespace: Some("default".to_owned()),
         user: Some("kind-k8x-test".to_owned()),
+        source: None,
     };
     let value = serde_json::to_value(&info).expect("test-only");
     let obj = value
