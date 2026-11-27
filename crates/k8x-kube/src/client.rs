@@ -119,3 +119,29 @@ pub(crate) fn map_config_error(ctx: &str, _err: &KubeconfigError) -> K8xError {
          credential plugin is installed and logged in; for token auth verify it has not expired"
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MARKER: &str = "SECRET-MARKER-c36";
+
+    #[test]
+    fn read_error_never_echoes_path_or_io_detail() {
+        let err = KubeconfigError::ReadConfig(
+            std::io::Error::other(MARKER),
+            std::path::PathBuf::from(format!("/tmp/{MARKER}/config")),
+        );
+        let msg = map_read_error(&err).to_string();
+        assert!(!msg.contains(MARKER), "leaked: {msg}");
+        assert!(msg.contains("cannot read kubeconfig"));
+    }
+
+    #[test]
+    fn config_error_never_echoes_the_source_error() {
+        let err = KubeconfigError::LoadContext(MARKER.to_owned());
+        let msg = map_config_error("ctx-a", &err).to_string();
+        assert!(!msg.contains(MARKER), "leaked: {msg}");
+        assert!(msg.contains("ctx-a"));
+    }
+}

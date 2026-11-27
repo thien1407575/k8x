@@ -322,3 +322,25 @@ fn map_client_build_error(err: &kube::Error, plugin: Option<&str>, ctx: &str) ->
         ),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MARKER: &str = "SECRET-MARKER-c36";
+
+    #[test]
+    fn non_auth_build_error_is_static() {
+        let err = kube::Error::Service(Box::new(std::io::Error::other(MARKER)));
+        let msg = map_client_build_error(&err, Some("kubelogin"), "ctx-a");
+        assert!(!msg.contains(MARKER), "leaked: {msg}");
+        assert!(msg.contains("ctx-a"));
+    }
+
+    #[test]
+    fn infer_kubeconfig_build_error_is_static() {
+        let err = kube::Error::InferKubeconfig(kube::config::KubeconfigError::LoadContext(MARKER.to_owned()));
+        let msg = map_client_build_error(&err, None, "ctx-a");
+        assert!(!msg.contains(MARKER), "leaked: {msg}");
+    }
+}
