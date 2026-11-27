@@ -14,8 +14,10 @@ import type { ReleaseSummary } from "../../lib/bindings";
 import { RELEASES_CAP, reasonTitle, sortReleases, statusTone, type SortKey, type StatusTone } from "../../lib/helm/helm";
 import type { ReleasesState } from "../../lib/helm/useReleases";
 import Icon, { type IconName } from "../icons/Icon";
+import IconButton from "../icons/IconButton";
 
-const BUTTON = "rounded border border-border bg-panel px-2 py-0.5 text-muted hover:text-fg disabled:opacity-50";
+const BUTTON =
+  "min-h-hit rounded border border-border bg-panel px-2 py-0.5 text-muted outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50";
 
 export function LoadingBlock(): ReactElement {
   return (
@@ -139,11 +141,16 @@ export default function ReleasesTable({
         if (result.releases.length === 0) {
           const where = allNamespaces || namespace === null ? "all namespaces" : namespace;
           return (
-            <p data-testid="helm-empty" className="p-3 text-sm text-muted">
-              {`No Helm releases in ${where} — Helm lists releases stored as Secrets (only the default Secret driver is listed)${
-                where === "all namespaces" ? "." : "; try 'all namespaces'."
-              }`}
-            </p>
+            <div data-testid="helm-empty" className="flex flex-col items-center gap-1 p-4 text-center text-sm">
+              <Icon name="info" className="text-muted" />
+              <p className="font-medium text-fg">{`No Helm releases in ${where}`}</p>
+              <p className="text-muted">Only releases stored as Secrets (Helm&apos;s default driver) are listed.</p>
+              {where !== "all namespaces" && (
+                <button type="button" onClick={() => onAllNamespaces(true)} className={BUTTON}>
+                  Show all namespaces
+                </button>
+              )}
+            </div>
           );
         }
         const rows = sort === null ? result.releases : sortReleases(result.releases, sort.key, sort.dir);
@@ -242,9 +249,7 @@ export default function ReleasesTable({
           />
           All namespaces
         </label>
-        <button type="button" data-testid="helm-refresh" onClick={onRefresh} className={BUTTON}>
-          Refresh
-        </button>
+        <IconButton icon="refresh" label="Refresh" data-testid="helm-refresh" onClick={onRefresh} />
       </div>
       <div className="min-h-0 flex-1 overflow-auto">{body()}</div>
     </div>

@@ -1,0 +1,23 @@
+EVD-cs-34-inspector-ux-4 — slice 34-5a (Service endpoints backend)
+Date: 2026-11-24  Branch: ai/cc/cs-34-inspector-ux
+
+$ cargo nextest run -p k8x-kube --test service_endpoints
+     Summary [0.426s] 7 tests run: 7 passed, 0 skipped
+
+$ just check  (gen-types, fmt --check, clippy -D warnings, unwrap/expect clippy: PASS)
+$ cargo nextest run --workspace --locked --no-fail-fast
+     Summary [37.684s] 1983 tests run: 1983 passed (4 leaky), 0 skipped
+  window_f1_guard (inventory + resolve-before-lookup) now green:
+  `resource_service_endpoints` is registered.
+
+$ BASE_REF=3561fdd just guard
+zone-guard: changed=4 zoneA=0 zoneB=3 (k8x-app lib.rs + service_endpoints.rs, k8x-kube service_endpoints.rs)
+test-integrity: OK
+
+Controls: validate ns/service (DNS-1123 label, no ',' '=' '/') before any request;
+one capped LIST (limit 500, 4 MiB body cap) via fetch_capped; 401/403 -> Forbidden;
+other errors via map_kube_error / static messages (server text never kept);
+dedupe+sort+cap 256; strings sanitized; narrow wire structs without Debug.
+
+$ just it: not run (per instructions).
+Manual check needed: none. Security review (G2, Zone B): pending.

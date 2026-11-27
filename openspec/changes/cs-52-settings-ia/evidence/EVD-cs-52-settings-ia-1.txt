@@ -1,0 +1,34 @@
+EVD-cs-52-settings-ia-1 — slice 52-1 (settings index + nav + search)
+Date: 2026-11-27   Lane: UI   Command: just ui-check (vitest full run)
+
+Acceptance (red -> green):
+  ui/src/lib/settings/settingsIndex.test.ts            PASS
+  ui/src/components/settings/SettingsPanel.ia.test.tsx PASS
+
+Full run: Test Files 3 failed | 446 passed (449); Tests 13 failed | 4625 passed (4638).
+Remaining 13 failures, none in 52-1 acceptance:
+  - 5x src/App.emptyState.test.tsx                 -> slice 52-3 (still red, expected)
+  - 5x src/components/settings/SettingsPanel.controls.test.tsx -> slice 52-2 (still red, expected)
+  - 3x src/components/settings/SettingsPanel.focus.test.tsx    -> Integrity-ack (below)
+
+Integrity-ack report (existing tests NOT edited; G2 applies the acks):
+  I-1 (declared) SettingsPanel.focus.test.tsx:33-43
+      "Tab order follows DOM order: Close -> Theme -> Table density -> typed delete"
+      Close is now followed by the first nav button; typed delete moved after Tab colors.
+  NEW (not in the declared list, same root cause: search + nav are new Tab stops, search precedes Close):
+      SettingsPanel.focus.test.tsx:45-59 "Tab wraps inside the dialog (focus trap, disabled controls skipped)"
+        read-only: search box and nav buttons are still focusable, so Tab from Close no longer returns to Close.
+      SettingsPanel.focus.test.tsx:61-70 "Tab wraps from the last control back to the Close button"
+        last control (On cluster switch) now wraps to the search box (header order title · search · Close, design D3).
+  Suggested replacement for both: assert wrap target = search box (writable) / first nav button after Close (read-only).
+
+Fix round 1 (task 1.7, commit [integrity-ack]):
+  I-1 applied; the two wrap tests recorded as I-1b / I-1c in design.md (needs G2 approval).
+  just ui-check after the fix: Test Files 2 failed | 447 passed (449); Tests 10 failed | 4628 passed (4638).
+  Remaining 10 = 5x App.emptyState (52-3) + 5x SettingsPanel.controls (52-2). SettingsPanel.focus.test.tsx: 11/11 pass.
+  BASE_REF=f8ce647 just guard: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK.
+
+Notes:
+  - Punctuation-only queries match no row (settingsIndex.test.ts requires matchRows("(") to be empty although a label contains "(").
+  - Modal size/height (D5) was applied now because the nav column needs the width; 52-2 only has to confirm it.
+  - Not covered by tests (manual check deferred, DECISIONS #32): scroll-spy while scrolling, visual alignment.

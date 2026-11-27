@@ -76,6 +76,9 @@ fn up(uid: &str, rv: &str) -> PodDelta {
             age_secs: Some(3600),
             ip: None,
             node: None,
+            ports: Vec::new(),
+            containers: Vec::new(),
+            default_container: None,
         },
         // CS-06b-2a superseded (design.md §Superseded tests): additive field.
         labels: None,

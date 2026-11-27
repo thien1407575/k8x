@@ -1,0 +1,18 @@
+EVD-3 — slice 37-3b (UI surfaces), 2026-11-24
+
+just ui-check: Test Files 333 passed (333), Tests 3218 passed (3218)
+  (one earlier run had 3 unrelated afterEach hook timeouts under machine load; rerun green)
+BASE_REF=31e4c76 just guard: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK
+refusalCopy.test.ts: green (in the run above)
+New test: ui/src/components/mutation/ResourceActions.safe.test.tsx (4 tests)
+
+Wired (safeCluster={windowSafe}, onOpenClusters threaded from App.tsx):
+  ResourceActions (Delete/Scale/Restart, rows + inspector), InspectorView Shell,
+  ManifestEditor (read-only, Review + Apply aria-disabled), ApplyDocuments (Dry-run/Apply),
+  HelmPanel > ReleaseInspector (Uninstall) > HistoryTable (Rollback), NewTerminalButton,
+  PodExecPicker (Open shell), TerminalView (terminal-closed notice; open error via refusalText),
+  ipcErrorCopy (safeCluster -> refusalText, never .message).
+Not covered (outside 37-3b Allowed files): workload/RolloutPanel RolloutButton (rollout undo),
+  workload/NodeActions (cordon/uncordon/drain), CS-35 bulk bar (OQ-A9, not in this branch).
+  Backend guard still refuses these writes; follow-up needed for UI disabling.
+Screenshots: manual check needed (EVD deferred until demo, DECISIONS #32).

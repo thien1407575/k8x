@@ -1,0 +1,31 @@
+EVD cs-40 slice 40-1 (Rust PodRow) — real command output, 2026-11-25
+$ cargo nextest run --workspace --locked   (via `just check`)
+  Summary: 2034 tests run: 2034 passed (4 leaky), 0 skipped
+  k8x-kube::pod_row_ports: 9/9 PASS (containers_are_capped_in_count,
+    containers_carry_state_and_the_default_container,
+    default_container_falls_back_to_the_first_main_container,
+    invalid_ports_and_unknown_protocols_are_dropped_without_panic,
+    ports_come_from_main_containers_in_spec_order_and_skip_init,
+    a_pod_without_spec_maps_to_empty_lists_and_no_default,
+    ports_are_capped_in_count, port_and_container_text_is_sanitised_and_capped,
+    wire_shape_is_camel_case_with_upper_case_protocols)
+$ just gen-types -> bindings.ts adds PodContainerRow, PodContainerState,
+  PodPortRow, PortProtocol; PodRow.ports?/containers? optional, defaultContainer.
+$ cargo fmt --all --check, clippy -D warnings (both invocations): PASS
+$ cargo deny check: advisories FAILED (pre-existing, unrelated:
+  openssl-tls advisory on a kube dependency); bans/licenses/sources ok.
+$ BASE_REF=32b8955 just guard: zone-guard 0 Zone A, 4 Zone B; test-integrity OK.
+FIX ROUND 1 (verifier BLOCKERs): #[specta(optional)] on PodRow.default_container and
+  PodPortRow.name (serde unchanged); just gen-types -> defaultContainer?: string | null,
+  name?: string | null.
+$ cargo nextest run -p k8x-kube -p k8x-core: 1481 passed, 0 failed.
+$ just ui-check: `tsc --noEmit` PASS (App.tsx:1834 and mock-data/goto.test errors gone).
+  eslint FAILS only on ui/src/lib/table/podPorts.ts (8x no-unused-vars): the red stub
+  from commit ea34338, filled by slice 40-2 (not an allowed file here). vitest not
+  reached because lint runs first.
+$ just check: fmt/clippy/nextest pass; cargo deny advisories FAILED (same pre-existing
+  advisory; not caused by this diff, no manifest change).
+$ BASE_REF=32b8955 just guard: test-integrity OK.
+Note: crates/k8x-kube/tests/pod_row_ports.rs was reformatted by `cargo fmt` only
+  (no assertion change); test-integrity OK.
+Manual GUI evidence (EVD-cs40-1..3): deferred until first demo (DECISIONS #32).

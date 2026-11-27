@@ -1,0 +1,30 @@
+EVD-cs-34-inspector-ux-7 — slice 34-1c (object inspector on the frame, UI)
+Date: 2026-11-24  Branch: ai/cc/cs-34-inspector-ux
+
+$ just ui-check   (UI lane — no cargo)
+ eslint (whole ui/): PASS
+ vitest (whole ui/): Test Files 347 passed (347)   Tests 3354 passed (3354)
+ Includes the frozen reds (now green, unmodified):
+   ObjectInspector.frame / .sections / .servicePorts / .deleted / .secretMask .test.tsx
+ and every existing ObjectInspector*/object/*/objectSections test, unchanged.
+ tsc: FAIL — exactly one error, in a FROZEN red test (not in the implementation):
+   src/components/inspector/ObjectInspector.servicePorts.test.tsx(126,12): error TS7006:
+   Parameter 'r' implicitly has an 'any' type.
+   (`ports: ReturnType<typeof within>` types getAllByTestId as any in the `.find((r) => ...)`
+   callback.) Fixing it needs `(r: HTMLElement)` in the frozen test -> not allowed, escalate.
+
+$ BASE_REF=2718450 just guard
+ zone-guard: OK   test-integrity: OK
+
+Behaviour: ObjectInspector (loadObject + loadEvents path) renders on InspectorFrame
+(idPrefix object-inspector): header, namespace/type chips, summary strip (Service Cluster IP +
+Ports; ConfigMap Keys/Binary; Secret Keys count only), jump bar, single header Refresh (bumps a
+token: view, events, ConfigMap data, Secret keys reload + re-mask), Copy name. Sections:
+Metadata, Ports | Data, Raw JSON, then Events (R-1c-1/-2: JSON open by default; frozen order kept;
+ui-ux order deferred to 34-3). Service Ports = name | port/proto | target | action columns with
+the CS-25 wiring and test ids unchanged. Deleted = 404 after a successful load: banner, inert
+dimmed snapshot, Refresh and the actions toolbar disabled, Secret Data section unmounted
+(re-masked). Legacy YAML path and invalid-target alert unchanged.
+Close keeps test id object-inspector-close (frame aria-label "Close"; R-1c-4: no frame edit).
+
+Manual GUI screenshot: deferred until the first demo (DECISIONS #32).

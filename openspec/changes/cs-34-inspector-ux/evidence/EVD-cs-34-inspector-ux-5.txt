@@ -1,0 +1,26 @@
+EVD-cs-34-inspector-ux-5 — slice 34-4b (Pod Environment section, UI)
+Date: 2026-11-24  Branch: ai/cc/cs-34-inspector-ux
+
+$ just ui-check   (tsc + eslint + vitest; UI lane — no cargo)
+ tsc: PASS   eslint: PASS
+ Test Files  2 failed | 340 passed (342)   Tests  8 failed | 3286 passed (3294)
+ The 8 failures are ONLY the frozen red tests of slice 34-6 (tasks.md "34-6"):
+   ui/src/components/inspector/InspectorView.containerActions.test.tsx (5)
+   ui/src/components/logs/LogsView.containerRequest.test.tsx (3)
+ All other tests pass, including the new
+   ui/src/components/inspector/InspectorEnvironment.test.tsx (7 tests)
+ and the unchanged CS-24 InspectorPodConfig / InspectorView.podConfig tests.
+
+$ BASE_REF=3561fdd just guard
+zone-guard: changed=12 zoneA=0 zoneB=3 (the 3 Zone B files are slice 34-5a, which landed after the base; none from 34-4b)
+test-integrity: OK
+
+Behaviour covered by tests: grouped per container with counts; source line per row;
+Missing / Forbidden / Unresolved chips; envFrom issue rows; "Mounted as files";
+Secret rows masked, reveal uses secrets/<object> + SOURCE key, no prefetch, re-mask on
+refresh and on section close; load error shows static text + Retry (no server text).
+Design note: InspectorView renders the new section only when `loadPodEnvironment` is
+passed (App.tsx wires `resourcePodEnvironment`); without it the CS-24 "Config & env"
+body is kept so the frozen CS-24 tests stay green.
+
+Manual GUI screenshot (EVD-cs-34-1): deferred until the first demo (DECISIONS #32).

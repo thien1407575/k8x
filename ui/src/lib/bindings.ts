@@ -406,6 +406,24 @@ export const commands = {
 	 */
 	resourcePodConfigRefs: (clusterId: string, namespace: string, pod: string) => typedError<PodConfigRefs, IpcError>(__TAURI_INVOKE("resource_pod_config_refs", { clusterId, namespace, pod })),
 	/**
+	 *  Effective environment of one pod (values resolved, Secrets masked).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (RBAC `get` on the pod, not found, too large,
+	 *  timeout). A referenced object's 401/403/404 is a row variant, not an error.
+	 */
+	resourcePodEnvironment: (clusterId: string, namespace: string, pod: string) => typedError<PodEnvironment_Serialize, IpcError>(__TAURI_INVOKE("resource_pod_environment", { clusterId, namespace, pod })),
+	/**
+	 *  Endpoints of one Service (EndpointSlices, capped).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] (validation), [`IpcError::NotFound`] (cluster not
+	 *  connected), [`IpcError::K8s`] (non-401/403 API error, too large, timeout).
+	 *  A refused LIST (401/403) is the `forbidden` variant, not an error.
+	 */
+	resourceServiceEndpoints: (clusterId: string, namespace: string, service: string) => typedError<ServiceEndpoints_Serialize, IpcError>(__TAURI_INVOKE("resource_service_endpoints", { clusterId, namespace, service })),
+	/**
 	 *  Reveal one key of one Secret of this window's cluster.
 	 * 
 	 *  # Errors
@@ -718,6 +736,29 @@ export const commands = {
 	 *  typed name mismatch), [`IpcError::NotFound`] (not connected).
 	 */
 	helmMutationExecute: (clusterId: string, confirmId: string, typedName: string | null) => typedError<HelmExecuteResult, IpcError>(__TAURI_INVOKE("helm_mutation_execute", { clusterId, confirmId, typedName })),
+	/**
+	 *  Every kubeconfig context with its safe state (settings-only; no
+	 *  `resolve_cluster`, no connection needed).
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Invalid`] when the blocking task dies.
+	 */
+	safeClusterList: () => typedError<SafeClusterList_Serialize, IpcError>(__TAURI_INVOKE("safe_cluster_list")),
+	/**
+	 *  Set (`safe = Some`) or reset to auto (`None`) the override of one context.
+	 * 
+	 *  # Errors
+	 *  [`IpcError::Config`] (invalid name, cap, invalid config, audit failure,
+	 *  I/O); [`IpcError::Invalid`] when the blocking task dies.
+	 */
+	safeClusterSet: (request: SafeClusterSetRequest_Deserialize) => typedError<SafeClusterList_Serialize, IpcError>(__TAURI_INVOKE("safe_cluster_set", { request })),
+	/**
+	 *  Switch the global `safeCluster.autoDetect`; overrides are never touched.
+	 * 
+	 *  # Errors
+	 *  As [`safe_cluster_set`] (no name validation).
+	 */
+	safeClusterSetAutoDetect: (enabled: boolean) => typedError<SafeClusterList_Serialize, IpcError>(__TAURI_INVOKE("safe_cluster_set_auto_detect", { enabled })),
 };
 
 /** Events */
@@ -725,6 +766,7 @@ export const events = {
 	appReady: makeEvent<AppReady, AppReady>("app-ready"),
 	clusterConnectProgress: makeEvent<ClusterConnectProgress_Serialize, ClusterConnectProgress_Deserialize>("cluster-connect-progress"),
 	configChanged: makeEvent<ConfigChanged_Serialize, ConfigChanged_Deserialize>("config-changed"),
+	safeClusterChanged: makeEvent<SafeClusterChanged, SafeClusterChanged>("safe-cluster-changed"),
 	watchBatch: makeEvent<WatchBatch_Serialize, WatchBatch_Deserialize>("watch-batch"),
 };
 
@@ -986,6 +1028,31 @@ export type ConfigMapData = {
 	truncated: boolean,
 };
 
+/**  A ConfigMap/Secret volume mounted into a container. */
+export type ConfigMount = ConfigMount_Serialize | ConfigMount_Deserialize;
+
+/**  A ConfigMap/Secret volume mounted into a container. */
+export type ConfigMount_Deserialize = {
+	container: string,
+	mountPath: string,
+	subPath?: string | null,
+	volume: string,
+	kind: ConfigKind,
+	object: string,
+	readOnly: boolean,
+};
+
+/**  A ConfigMap/Secret volume mounted into a container. */
+export type ConfigMount_Serialize = {
+	container: string,
+	mountPath: string,
+	subPath: string | null,
+	volume: string,
+	kind: ConfigKind,
+	object: string,
+	readOnly: boolean,
+};
+
 /**
  *  Connect progress reported to the caller (additive: new phases may be
  *  added later — consumers must ignore unknown values).
@@ -1036,6 +1103,14 @@ export type ContainerDescribe_Serialize = {
 	ports: PortInfo_Serialize[],
 	env: EnvVarInfo[],
 	envFrom: EnvFromInfo_Serialize[],
+};
+
+/**  One container's effective variables (kubelet precedence, one row per name). */
+export type ContainerEnv = {
+	container: string,
+	kind: EnvContainerKind,
+	vars: EnvVarRow[],
+	envFromIssues: EnvFromIssue[],
 };
 
 /**  One container of a pod (names only + restart count — no image, env, args). */
@@ -1460,6 +1535,35 @@ force: boolean } |
 /**  422: the edited document is invalid. No ticket. */
 { type: "invalid"; causes: InvalidCause_Serialize[] };
 
+/**  One endpoint address. */
+export type EndpointRow = EndpointRow_Serialize | EndpointRow_Deserialize;
+
+/**  One endpoint address. */
+export type EndpointRow_Deserialize = {
+	address: string,
+	/**  `conditions.ready`; absent counts as ready. */
+	ready: boolean,
+	/**  `targetRef.name` when `targetRef.kind == "Pod"`. */
+	pod?: string | null,
+	node?: string | null,
+};
+
+/**  One endpoint address. */
+export type EndpointRow_Serialize = {
+	address: string,
+	/**  `conditions.ready`; absent counts as ready. */
+	ready: boolean,
+	/**  `targetRef.name` when `targetRef.kind == "Pod"`. */
+	pod: string | null,
+	node: string | null,
+};
+
+/**
+ *  `init` (initContainers without restartPolicy Always), `sidecar`
+ *  (initContainers with restartPolicy Always), `main`.
+ */
+export type EnvContainerKind = "init" | "sidecar" | "main";
+
 /**  One `envFrom` entry — reference only. */
 export type EnvFromInfo = EnvFromInfo_Serialize | EnvFromInfo_Deserialize;
 
@@ -1476,6 +1580,18 @@ export type EnvFromInfo_Serialize = {
 	name: string,
 	prefix: string | null,
 };
+
+/**  An envFrom source whose object could not be read. */
+export type EnvFromIssue = {
+	kind: ConfigKind,
+	object: string,
+	prefix: string,
+	optional: boolean,
+	reason: EnvFromIssueReason,
+};
+
+/**  Why an envFrom source has no rows. */
+export type EnvFromIssueReason = "missing" | "forbidden";
 
 /**  `envFrom` source kind. Wire: `"secret" | "configMap"`. */
 export type EnvFromKind = "secret" | "configMap";
@@ -1513,11 +1629,24 @@ export type EnvSource =
 /**  `valueFrom` with no recognised source. */
 { source: "unknown" };
 
+/**  Resolved value. A Secret-backed row is ALWAYS `Masked`. */
+export type EnvValue = { type: "value"; value: string; truncated: boolean } | { type: "redacted" } | { type: "masked"; byteLen: number; binary: boolean } | { type: "missing" } | { type: "forbidden" } | { type: "unresolved" };
+
 /**  One env var of a container. */
 export type EnvVarInfo = {
 	name: string,
 	from: EnvSource,
 };
+
+/**  One effective variable. */
+export type EnvVarRow = {
+	name: string,
+	source: EnvVarSource,
+	value: EnvValue,
+};
+
+/**  Where a variable comes from. */
+export type EnvVarSource = { type: "literal" } | { type: "configMapKey"; object: string; key: string; optional: boolean } | { type: "secretKey"; object: string; key: string; optional: boolean } | { type: "field"; path: string } | { type: "resourceField"; resource: string; container: string } | { type: "envFrom"; kind: ConfigKind; object: string; key: string; prefix: string; optional: boolean };
 
 /**  How an exec ended (wire type — part of `PodExecEvent::Exit`). */
 export type ExecExit = ExecExit_Serialize | ExecExit_Deserialize;
@@ -1825,6 +1954,13 @@ export type ImpactSummary = {
 	uninspected: number,
 };
 
+/**  `inspector.podLayout` — Pod inspector body layout (CS-34). */
+export type InspectorPodLayout = 
+/**  Collapsible sections (default). */
+"sections" | 
+/**  One tab per section. */
+"tabs";
+
 /**  One 422 cause: field path + cause type token (never the message). */
 export type InvalidCause = InvalidCause_Serialize | InvalidCause_Deserialize;
 
@@ -1858,7 +1994,13 @@ export type IpcError =
  *  cancelled by the user, superseded, or its window reloaded/closed).
  *  Additive — UI treats it as "back to No cluster", never an error frame.
  */
-{ kind: "cancelled"; message: string };
+{ kind: "cancelled"; message: string } | 
+/**
+ *  CS-37: a write was refused by the safe cluster guard (DECISIONS #55).
+ *  `context_name` is the kube context (cluster key, not a secret); the UI
+ *  builds the copy from `reason` and never shows a server message.
+ */
+{ kind: "safeCluster"; contextName: string; reason: SafeClusterReason };
 
 /**  Key list of one envFrom/volume ref. */
 export type KeyList = 
@@ -2312,6 +2454,15 @@ export type MutationPrepareRequest_Serialize = {
 	action: MutationAction,
 };
 
+/**  A name token that makes a cluster prod-like (lower-case token as matched). */
+export type NameMatch = {
+	source: NameSource,
+	token: string,
+};
+
+/**  Which kubeconfig name carried the matching token. */
+export type NameSource = "context" | "cluster";
+
 /**  Table payload of `resource_node_usage_list`. */
 export type NodeUsageList = NodeUsageList_Serialize | NodeUsageList_Deserialize;
 
@@ -2483,6 +2634,15 @@ export type PodConfigRefs = {
 	truncated: boolean,
 };
 
+/**  One main container with its state (safe presentation DTO). */
+export type PodContainerRow = {
+	name: string,
+	state: PodContainerState,
+};
+
+/**  Coarse container state for the row menu. */
+export type PodContainerState = "running" | "waiting" | "terminated" | "unknown";
+
 /**  Picker data for one pod. */
 export type PodContainers = PodContainers_Serialize | PodContainers_Deserialize;
 
@@ -2609,6 +2769,23 @@ export type PodDescribe_Serialize = {
 
 export type PodDisposition = "evict" | "skipDaemonSet" | "skipMirror" | "skipTerminating" | "blockedUnmanaged" | "blockedEmptyDir";
 
+/**  Effective environment of one pod. */
+export type PodEnvironment = PodEnvironment_Serialize | PodEnvironment_Deserialize;
+
+/**  Effective environment of one pod. */
+export type PodEnvironment_Deserialize = {
+	containers: ContainerEnv[],
+	mounts: ConfigMount_Deserialize[],
+	truncated: boolean,
+};
+
+/**  Effective environment of one pod. */
+export type PodEnvironment_Serialize = {
+	containers: ContainerEnv[],
+	mounts: ConfigMount_Serialize[],
+	truncated: boolean,
+};
+
 /**  One event on the session Channel. */
 export type PodExecEvent = PodExecEvent_Serialize | PodExecEvent_Deserialize;
 
@@ -2683,6 +2860,25 @@ export type PodOutcome =
 /**  The drain stopped before this pod. */
 "notAttempted";
 
+/**  One declared container port (safe presentation DTO). */
+export type PodPortRow = PodPortRow_Serialize | PodPortRow_Deserialize;
+
+/**  One declared container port (safe presentation DTO). */
+export type PodPortRow_Deserialize = {
+	container: string,
+	name?: string | null,
+	port: number,
+	protocol: PortProtocol,
+};
+
+/**  One declared container port (safe presentation DTO). */
+export type PodPortRow_Serialize = {
+	container: string,
+	name?: string | null,
+	port: number,
+	protocol: PortProtocol,
+};
+
 export type PodResult = {
 	namespace: string,
 	name: string,
@@ -2710,6 +2906,18 @@ export type PodRow_Deserialize = {
 	ageSecs?: number | null,
 	ip?: string | null,
 	node?: string | null,
+	/**
+	 *  CS-40: declared container ports (main containers only, capped at
+	 *  [`MAX_POD_PORTS`]). Absent on the wire when empty.
+	 */
+	ports?: PodPortRow_Deserialize[],
+	/**
+	 *  CS-40: main containers with their state (capped at
+	 *  [`MAX_POD_CONTAINERS`]). Absent on the wire when empty.
+	 */
+	containers?: PodContainerRow[],
+	/**  CS-40: container kubectl would pick by default (wire: `defaultContainer`). */
+	defaultContainer?: string | null,
 };
 
 /**  kubectl-style pod table row (safe presentation DTO). */
@@ -2729,6 +2937,18 @@ export type PodRow_Serialize = {
 	ageSecs: number | null,
 	ip: string | null,
 	node: string | null,
+	/**
+	 *  CS-40: declared container ports (main containers only, capped at
+	 *  [`MAX_POD_PORTS`]). Absent on the wire when empty.
+	 */
+	ports?: PodPortRow_Serialize[],
+	/**
+	 *  CS-40: main containers with their state (capped at
+	 *  [`MAX_POD_CONTAINERS`]). Absent on the wire when empty.
+	 */
+	containers?: PodContainerRow[],
+	/**  CS-40: container kubectl would pick by default (wire: `defaultContainer`). */
+	defaultContainer?: string | null,
 };
 
 /**  Inspector pod-spec payload. Wire type (`resource_describe_pod_spec`). */
@@ -3000,6 +3220,9 @@ export type PortInfo_Serialize = {
 	containerPort: number,
 	protocol: string | null,
 };
+
+/**  Transport protocol of a declared container port. */
+export type PortProtocol = "TCP" | "UDP" | "SCTP";
 
 /**  Probe handler. Wire: tagged `type`. */
 export type ProbeHandler = ProbeHandler_Serialize | ProbeHandler_Deserialize;
@@ -3364,6 +3587,114 @@ export type RolloutStatus = {
 	available: number,
 };
 
+/**
+ *  CS-37: broadcast after every successful safe cluster change. Payload-free:
+ *  windows re-read `safe_cluster_list` (no cluster data on the event bus).
+ */
+export type SafeClusterChanged = Record<string, never>;
+
+/**  One row of Settings › Clusters. */
+export type SafeClusterEntry = SafeClusterEntry_Serialize | SafeClusterEntry_Deserialize;
+
+/**  One row of Settings › Clusters. */
+export type SafeClusterEntry_Deserialize = {
+	contextName: string,
+	kubeCluster?: string | null,
+	state: SafeState_Deserialize,
+};
+
+/**  One row of Settings › Clusters. */
+export type SafeClusterEntry_Serialize = {
+	contextName: string,
+	kubeCluster: string | null,
+	state: SafeState_Serialize,
+};
+
+/**  `safe_cluster_list` result. */
+export type SafeClusterList = SafeClusterList_Serialize | SafeClusterList_Deserialize;
+
+/**  `safe_cluster_list` result. */
+export type SafeClusterList_Deserialize = {
+	autoDetect: boolean,
+	configInvalid: boolean,
+	entries: SafeClusterEntry_Deserialize[],
+};
+
+/**  `safe_cluster_list` result. */
+export type SafeClusterList_Serialize = {
+	autoDetect: boolean,
+	configInvalid: boolean,
+	entries: SafeClusterEntry_Serialize[],
+};
+
+/**  Typed refusal reason (mapped 1-1 to `IpcError::SafeCluster.reason`). */
+export type SafeClusterReason = 
+/**  The cluster is flagged safe. */
+"flagged" | 
+/**  `safeCluster.*` in `settings.json` is invalid / unreadable. */
+"configInvalid" | 
+/**  The guard has no state for this context (not loaded, poisoned lock). */
+"unavailable";
+
+/**  `safe_cluster_set` request: `safe = None` resets the override to auto. */
+export type SafeClusterSetRequest = SafeClusterSetRequest_Serialize | SafeClusterSetRequest_Deserialize;
+
+/**  `safe_cluster_set` request: `safe = None` resets the override to auto. */
+export type SafeClusterSetRequest_Deserialize = {
+	contextName: string,
+	safe?: boolean | null,
+};
+
+/**  `safe_cluster_set` request: `safe = None` resets the override to auto. */
+export type SafeClusterSetRequest_Serialize = {
+	contextName: string,
+	safe: boolean | null,
+};
+
+/**  Why a cluster is (not) safe. Shown verbatim by Settings › Clusters. */
+export type SafeSource = SafeSource_Serialize | SafeSource_Deserialize;
+
+/**  Why a cluster is (not) safe. Shown verbatim by Settings › Clusters. */
+export type SafeSource_Deserialize = 
+/**  Name-detected while `autoDetect` is on and no override exists. */
+{ kind: "auto"; matched: NameMatch } | 
+/**  Manual override on. */
+{ kind: "manualOn" } | 
+/**  Manual override off; `wouldMatch` = what auto-detect would have said. */
+{ kind: "manualOff"; wouldMatch?: NameMatch | null } | 
+/**  Neither an override nor an (enabled) name match. */
+{ kind: "notFlagged" } | 
+/**  `safeCluster.*` in `settings.json` is invalid: every cluster is safe. */
+{ kind: "configInvalid" };
+
+/**  Why a cluster is (not) safe. Shown verbatim by Settings › Clusters. */
+export type SafeSource_Serialize = 
+/**  Name-detected while `autoDetect` is on and no override exists. */
+{ kind: "auto"; matched: NameMatch } | 
+/**  Manual override on. */
+{ kind: "manualOn" } | 
+/**  Manual override off; `wouldMatch` = what auto-detect would have said. */
+{ kind: "manualOff"; wouldMatch: NameMatch | null } | 
+/**  Neither an override nor an (enabled) name match. */
+{ kind: "notFlagged" } | 
+/**  `safeCluster.*` in `settings.json` is invalid: every cluster is safe. */
+{ kind: "configInvalid" };
+
+/**  Effective state of one context. */
+export type SafeState = SafeState_Serialize | SafeState_Deserialize;
+
+/**  Effective state of one context. */
+export type SafeState_Deserialize = {
+	safe: boolean,
+	source: SafeSource_Deserialize,
+};
+
+/**  Effective state of one context. */
+export type SafeState_Serialize = {
+	safe: boolean,
+	source: SafeSource_Serialize,
+};
+
 /**  Answer of `layout_save`; `reason` is `"notOwner"` / `"readOnly"` / `"unbound"`. */
 export type SaveOutcome = SaveOutcome_Serialize | SaveOutcome_Deserialize;
 
@@ -3430,6 +3761,19 @@ export type ServerVersion = {
 	gitVersion: string,
 };
 
+/**  Endpoints of one Service. */
+export type ServiceEndpoints = ServiceEndpoints_Serialize | ServiceEndpoints_Deserialize;
+
+/**  Endpoints of one Service. */
+export type ServiceEndpoints_Deserialize = { type: "listed"; endpoints: EndpointRow_Deserialize[]; truncated: boolean } | 
+/**  The EndpointSlice LIST was refused (401/403). */
+{ type: "forbidden" };
+
+/**  Endpoints of one Service. */
+export type ServiceEndpoints_Serialize = { type: "listed"; endpoints: EndpointRow_Serialize[]; truncated: boolean } | 
+/**  The EndpointSlice LIST was refused (401/403). */
+{ type: "forbidden" };
+
 /**
  *  Argument of `service_port_forward_start` (CS-25). Untrusted: names + two
  *  ports ONLY — never a bind address/host, context, kubeconfig or pod.
@@ -3447,7 +3791,7 @@ export type ServicePortForwardRequest = {
 };
 
 /**  The closed set of L1 setting keys (file key = serde name). */
-export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors" | "workbench.sideBar.pinned" | "workbench.panel.pinned" | "workbench.auxBar.pinned" | "terminal.windowsShell";
+export type SettingKey = "workbench.theme" | "table.density" | "confirm.typedDelete" | "window.onClusterSwitch" | "workbench.groupColors" | "workbench.sideBar.pinned" | "workbench.panel.pinned" | "workbench.auxBar.pinned" | "terminal.windowsShell" | "inspector.podLayout" | "inspector.rememberCollapsed" | "inspector.width" | "inspector.serviceEndpoints" | "inspector.sectionShortcuts" | "inspector.podRawJson" | "inspector.keepDeletedSnapshot" | "table.sortCycle" | "table.confirmTypeThreshold" | "table.hiddenRowsOnFilter" | "table.rowMenuHover";
 
 /**  Effective L1 settings (defaults merged with the user file). */
 export type Settings = Settings_Serialize | Settings_Deserialize;
@@ -3477,6 +3821,28 @@ export type SettingsPatch_Deserialize = {
 	workbenchAuxBarPinned?: boolean | null,
 	/**  CS-H10: `terminal.windowsShell`. */
 	terminalWindowsShell?: WindowsShell | null,
+	/**  CS-34: `inspector.podLayout`. */
+	inspectorPodLayout?: InspectorPodLayout | null,
+	/**  CS-34: `inspector.rememberCollapsed`. */
+	inspectorRememberCollapsed?: boolean | null,
+	/**  CS-34: `inspector.width`, integer 320..=640. */
+	inspectorWidth?: number | null,
+	/**  CS-34: `inspector.serviceEndpoints`. */
+	inspectorServiceEndpoints?: boolean | null,
+	/**  CS-34: `inspector.sectionShortcuts`. */
+	inspectorSectionShortcuts?: boolean | null,
+	/**  CS-34: `inspector.podRawJson`. */
+	inspectorPodRawJson?: boolean | null,
+	/**  CS-34: `inspector.keepDeletedSnapshot`. */
+	inspectorKeepDeletedSnapshot?: boolean | null,
+	/**  CS-35: `table.sortCycle`. */
+	tableSortCycle?: TableSortCycle | null,
+	/**  CS-35: `table.confirmTypeThreshold`, integer 0 or 5..=50. */
+	tableConfirmTypeThreshold?: number | null,
+	/**  CS-35: `table.hiddenRowsOnFilter`. */
+	tableHiddenRowsOnFilter?: TableHiddenRows | null,
+	/**  CS-35: `table.rowMenuHover`. */
+	tableRowMenuHover?: TableRowMenu | null,
 };
 
 /**
@@ -3498,6 +3864,28 @@ export type SettingsPatch_Serialize = {
 	workbenchAuxBarPinned: boolean | null,
 	/**  CS-H10: `terminal.windowsShell`. */
 	terminalWindowsShell: WindowsShell | null,
+	/**  CS-34: `inspector.podLayout`. */
+	inspectorPodLayout: InspectorPodLayout | null,
+	/**  CS-34: `inspector.rememberCollapsed`. */
+	inspectorRememberCollapsed: boolean | null,
+	/**  CS-34: `inspector.width`, integer 320..=640. */
+	inspectorWidth: number | null,
+	/**  CS-34: `inspector.serviceEndpoints`. */
+	inspectorServiceEndpoints: boolean | null,
+	/**  CS-34: `inspector.sectionShortcuts`. */
+	inspectorSectionShortcuts: boolean | null,
+	/**  CS-34: `inspector.podRawJson`. */
+	inspectorPodRawJson: boolean | null,
+	/**  CS-34: `inspector.keepDeletedSnapshot`. */
+	inspectorKeepDeletedSnapshot: boolean | null,
+	/**  CS-35: `table.sortCycle`. */
+	tableSortCycle: TableSortCycle | null,
+	/**  CS-35: `table.confirmTypeThreshold`, integer 0 or 5..=50. */
+	tableConfirmTypeThreshold: number | null,
+	/**  CS-35: `table.hiddenRowsOnFilter`. */
+	tableHiddenRowsOnFilter: TableHiddenRows | null,
+	/**  CS-35: `table.rowMenuHover`. */
+	tableRowMenuHover: TableRowMenu | null,
 };
 
 /**  What the UI shows: effective values + which keys come from the file. */
@@ -3568,6 +3956,31 @@ export type Settings_Deserialize = {
 	workbenchAuxBarPinned: boolean,
 	/**  CS-H10: Windows terminal shell (default: PowerShell). */
 	terminalWindowsShell: WindowsShell,
+	/**  CS-34: Pod inspector layout (default: sections). */
+	inspectorPodLayout: InspectorPodLayout,
+	/**  CS-34: remember collapsed inspector sections (default: true). */
+	inspectorRememberCollapsed: boolean,
+	/**  CS-34: inspector width in px, 320..=640 (default: 400). */
+	inspectorWidth: number,
+	/**  CS-34: Service inspector shows Endpoints (default: true). */
+	inspectorServiceEndpoints: boolean,
+	/**  CS-34: Alt+1..9 jumps to inspector sections (default: false). */
+	inspectorSectionShortcuts: boolean,
+	/**  CS-34: Pod inspector Raw JSON section (default: false). */
+	inspectorPodRawJson: boolean,
+	/**  CS-34: keep the last snapshot of a deleted object (default: true). */
+	inspectorKeepDeletedSnapshot: boolean,
+	/**  CS-35: column sort cycle (default: three-state). */
+	tableSortCycle: TableSortCycle,
+	/**
+	 *  CS-35: bulk delete above this count needs the typed count; 0 = off,
+	 *  else 5..=50 (default: 10).
+	 */
+	tableConfirmTypeThreshold: number,
+	/**  CS-35: selected rows hidden by a filter (default: unselect). */
+	tableHiddenRowsOnFilter: TableHiddenRows,
+	/**  CS-35: row action menu button visibility (default: hover). */
+	tableRowMenuHover: TableRowMenu,
 };
 
 /**  Effective L1 settings (defaults merged with the user file). */
@@ -3591,6 +4004,31 @@ export type Settings_Serialize = {
 	workbenchAuxBarPinned: boolean,
 	/**  CS-H10: Windows terminal shell (default: PowerShell). */
 	terminalWindowsShell: WindowsShell,
+	/**  CS-34: Pod inspector layout (default: sections). */
+	inspectorPodLayout: InspectorPodLayout,
+	/**  CS-34: remember collapsed inspector sections (default: true). */
+	inspectorRememberCollapsed: boolean,
+	/**  CS-34: inspector width in px, 320..=640 (default: 400). */
+	inspectorWidth: number,
+	/**  CS-34: Service inspector shows Endpoints (default: true). */
+	inspectorServiceEndpoints: boolean,
+	/**  CS-34: Alt+1..9 jumps to inspector sections (default: false). */
+	inspectorSectionShortcuts: boolean,
+	/**  CS-34: Pod inspector Raw JSON section (default: false). */
+	inspectorPodRawJson: boolean,
+	/**  CS-34: keep the last snapshot of a deleted object (default: true). */
+	inspectorKeepDeletedSnapshot: boolean,
+	/**  CS-35: column sort cycle (default: three-state). */
+	tableSortCycle: TableSortCycle,
+	/**
+	 *  CS-35: bulk delete above this count needs the typed count; 0 = off,
+	 *  else 5..=50 (default: 10).
+	 */
+	tableConfirmTypeThreshold: number,
+	/**  CS-35: selected rows hidden by a filter (default: unselect). */
+	tableHiddenRowsOnFilter: TableHiddenRows,
+	/**  CS-35: row action menu button visibility (default: hover). */
+	tableRowMenuHover: TableRowMenu,
 };
 
 /**  One server-side printer column (wire, camelCase). */
@@ -3604,6 +4042,13 @@ export type TableColumn = {
 	priority: number,
 	description: string,
 };
+
+/**  `table.hiddenRowsOnFilter` — selected rows hidden by a filter (CS-35). */
+export type TableHiddenRows = 
+/**  Hidden rows leave the selection (default). */
+"unselect" | 
+/**  Hidden rows stay selected. */
+"keep";
 
 /**  `resource_list_table` argument (wire, camelCase; untrusted). */
 export type TableListRequest = TableListRequest_Serialize | TableListRequest_Deserialize;
@@ -3647,6 +4092,13 @@ export type TableListRequest_Serialize = {
 /**  One row (wire, camelCase). Identity + display cells only. */
 export type TableRow = TableRow_Serialize | TableRow_Deserialize;
 
+/**  `table.rowMenuHover` — when the row action menu button shows (CS-35). */
+export type TableRowMenu = 
+/**  Only on row hover or focus (default). */
+"hover" | 
+/**  On every row. */
+"always";
+
 /**  One row (wire, camelCase). Identity + display cells only. */
 export type TableRow_Deserialize = {
 	uid?: string | null,
@@ -3670,6 +4122,13 @@ export type TableRow_Serialize = {
 	/**  One display string per column (`null` = no value). */
 	cells: (string | null)[],
 };
+
+/**  `table.sortCycle` — what repeated clicks on a column header do (CS-35). */
+export type TableSortCycle = 
+/**  Ascending, descending, unsorted (default). */
+"threeState" | 
+/**  Ascending, descending. */
+"twoState";
 
 /**  One event on the session Channel. `seq` starts at 1, +1 per event. */
 export type TerminalEvent = TerminalEvent_Serialize | TerminalEvent_Deserialize;

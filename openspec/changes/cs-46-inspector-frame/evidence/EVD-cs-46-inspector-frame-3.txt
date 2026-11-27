@@ -1,0 +1,18 @@
+EVD-cs-46-inspector-frame-3 — slice 46-3 (break-all sweep + owner links), 2026-11-26
+Commands: just ui-check, BASE_REF=a8c80c2 just guard
+
+tsc --noEmit : clean
+eslint .     : clean
+vitest       : Test Files 407 passed (407); Tests 4293 passed (4293)
+guard        : zone-guard zoneA=0 zoneB=0; test-integrity OK
+
+Slice 46-3 DoD, green:
+ - inspector.noBreakAll.test.ts: no `break-all` left under components/inspector (prose -> min-w-0 break-words,
+   single tokens -> [overflow-wrap:anywhere]).
+ - InspectorRelated.test.tsx (new, implementer-owned): empty state, text without resolver, text when the kind does not
+   resolve, link -> onShowResource({gvr, namespace, select}), cluster-scoped owner -> "*", displayText on cluster text,
+   children slot, podOwnerApiVersion.
+ - Pod Controlled-by (Metadata section + related tab) uses OwnerLink; ObjectInspector related tab uses InspectorRelated.
+Note: Pod controlledBy (OwnerInfo) has no apiVersion; podOwnerApiVersion maps ReplicaSet/StatefulSet/DaemonSet/Job/...
+and unknown kinds stay plain text. Hosts must pass the new optional InspectorView `resolveOwner` prop (App wiring is
+outside this slice's allowed files).

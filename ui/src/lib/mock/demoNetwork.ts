@@ -2,7 +2,7 @@
  * CS-21-0 web-demo fixtures — `networking.k8s.io` kinds (design.md §21-0).
  * Hosts are `example.com` only; addresses are `10.0.x.x`.
  */
-import type { TableRow_Serialize } from "../bindings";
+import type { ServiceEndpoints_Serialize, TableRow_Serialize } from "../bindings";
 import { col, meta, row, type DemoDoc, type DemoTable } from "./demoShared";
 
 const D = 86400;
@@ -16,6 +16,19 @@ export const NETWORK_TABLES: Readonly<Record<string, DemoTable>> = {
     ],
   },
 };
+
+/** CS-34-5b: demo Service endpoints (10.0.x.x addresses, fake pod/node names). */
+export function demoServiceEndpoints(_namespace: string, service: string): ServiceEndpoints_Serialize {
+  return {
+    type: "listed",
+    endpoints: [
+      { address: "10.0.2.14", ready: true, pod: `${service}-7d9f-abcde`, node: "node-a" },
+      { address: "10.0.2.15", ready: true, pod: `${service}-7d9f-fghij`, node: "node-b" },
+      { address: "10.0.2.16", ready: false, pod: `${service}-7d9f-klmno`, node: "node-a" },
+    ],
+    truncated: false,
+  };
+}
 
 function ingressDoc(r: TableRow_Serialize): DemoDoc {
   return {

@@ -173,6 +173,7 @@ pub async fn node_drain_prepare(
     // CS-23 F1: resolve the claim against this window's binding BEFORE any
     // connection/ticket lookup; the ticket owner records the resolved id.
     let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    crate::safe_cluster::require_writable(&state, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     let window_label = window.label().to_owned();
     let owner = ManifestOwner {
@@ -242,6 +243,7 @@ pub async fn node_drain_execute(
 
     // CS-23 F1: resolve the claim against this window's binding first.
     let cluster_id = crate::window::resolve_cluster(&state, &window, &request.cluster_id)?;
+    crate::safe_cluster::require_writable(&state, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     // D10: forward every event to the Channel; a send failure means the
     // window is gone — cancel the run (checked before each request and in

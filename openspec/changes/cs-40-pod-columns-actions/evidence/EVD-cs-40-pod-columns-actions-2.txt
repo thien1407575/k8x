@@ -1,0 +1,26 @@
+EVD cs-40 slice 40-2 (columns, UI lane) — real command output, 2026-11-25
+$ just ui-check
+  tsc --noEmit: PASS
+  eslint --max-warnings=0: PASS (podPorts.ts stub no-unused-vars gone)
+  vitest: Test Files 7 failed | 381 passed (388); Tests 29 failed (see classification)
+$ pnpm -C ui exec vitest run src/App.podColumns.test.tsx: 5/5 PASS (implementer-owned (a)-(e))
+Acceptance tests GREEN: podPorts.test.ts, podColumns.cs40.test.ts, apply.ports.test.ts,
+  PodsColumnsMenu.cs40.test.tsx, PodsUsageTable.cs40.test.tsx, PodsTable.cs40.test.tsx
+  (Ports / Logs / short-header / usage describes).
+Remaining failures (29), none edited:
+  Integrity-acks, reported with file:line (planner replaces at G1):
+    I-1 ui/src/lib/table/podColumns.test.ts:23 (exact 10-id list; now 12 ids)
+    I-2 ui/src/components/PodsTable.sort.test.tsx:121 ; PodsTable.usage.test.tsx:66 ;
+        ui/src/App.usage.test.tsx:141 (literal "CPU (metrics-server)" / "MEM (metrics-server)")
+    I-3 ui/src/components/PodsUsageTable.test.tsx:77, 138, 154, 185 (Q7 "no columns before
+        metrics were available"; 4 tests)
+  Slice 40-3 (not in this slice's scope; red until pod row menu exists):
+    ui/src/components/list/RowMenu.pod.test.tsx (21 tests)
+    ui/src/components/PodsTable.cs40.test.tsx "pod row menu wiring (40-3)" (3 tests)
+$ BASE_REF=32b8955 just guard: zone-guard 0 Zone A; test-integrity OK.
+Not run (UI lane): cargo / just check / gen-types / just it.
+Sort exclusivity: Ports sort, usage sort and kubectl --sort-by are mutually exclusive in App
+  (handlePortsSort / handleUsageSort / handleHeaderSort / view.topPods each clear the others).
+Grep of lib/views.ts + lib/columnPrefs.ts: no hard-coded id list (views.ts derives from
+  POD_COLUMN_IDS) -> no edit needed.
+Manual GUI evidence deferred until the first demo (DECISIONS #32).

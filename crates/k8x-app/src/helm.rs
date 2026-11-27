@@ -531,6 +531,7 @@ pub async fn helm_mutation_prepare(
     validate_prepare_args(&cluster_id, &request)?;
 
     let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
+    crate::safe_cluster::require_writable(&state, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     let window_label = window.label().to_owned();
     // Snapshot BEFORE the first helm read: a reload (`close_window`) while the
@@ -631,6 +632,7 @@ pub async fn helm_mutation_execute(
     validate_execute_args(&cluster_id, &confirm_id, typed_name.as_deref())?;
 
     let cluster_id = crate::window::resolve_cluster(&state, &window, &cluster_id)?;
+    crate::safe_cluster::require_writable(&state, &cluster_id)?;
     let conn = connected(&state, &cluster_id).await?;
     let window_label = window.label().to_owned();
     let owner = HelmOwner {

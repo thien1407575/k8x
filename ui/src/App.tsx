@@ -47,7 +47,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import ContextPicker from "./components/ContextPicker";
+import DemoStrip from "./components/DemoStrip";
 import ClusterBanner from "./components/shell/ClusterBanner";
+import EmptyMain from "./components/shell/EmptyMain";
 import NewWindowButton from "./components/shell/NewWindowButton";
 import NewTerminalButton from "./components/shell/NewTerminalButton";
 import SettingsButton from "./components/shell/SettingsButton";
@@ -66,22 +68,32 @@ import {
 } from "./lib/layout/layoutIpc";
 import type { LayoutRole, LayoutView, WireLayout, WireSeed } from "./lib/bindings";
 import FilterBar from "./components/FilterBar";
+import ListFrame from "./components/list/ListFrame";
+import { filterPlaceholder, kindTitle } from "./lib/nav/kindTitle";
+import { usePodWarnings } from "./lib/usePodWarnings";
 import Icon, { type IconName } from "./components/icons/Icon";
+import { IconButton } from "./components/icons/IconButton";
 import InspectorView from "./components/inspector/InspectorView";
+import InspectorResizeHandle from "./components/inspector/frame/InspectorResizeHandle";
+import { INSPECTOR_WIDTH_DEFAULT } from "./lib/inspect/panelWidth";
+import { placePopover } from "./lib/popoverPosition";
 import ObjectInspector, { type ObjectSnapshot } from "./components/inspector/ObjectInspector";
 import LogsView from "./components/logs/LogsView";
 import MutationDialog from "./components/mutation/MutationDialog";
 import ResourceActions from "./components/mutation/ResourceActions";
-import NamespacePicker from "./components/NamespacePicker";
 import CheatSheet from "./components/palette/CheatSheet";
 import CommandPalette from "./components/palette/CommandPalette";
 import PortForwardBadge from "./components/portForward/PortForwardBadge";
-import PortForwardDialog, { type PortForwardStartChoice } from "./components/portForward/PortForwardDialog";
+import PortForwardDialog, {
+  type PortForwardPreselected,
+  type PortForwardStartChoice,
+} from "./components/portForward/PortForwardDialog";
 import PortForwardList, { type EndedForward } from "./components/portForward/PortForwardList";
 import { type PodRowActions } from "./components/PodsTable";
 import PodsColumnsMenu from "./components/PodsColumnsMenu";
 import PodsUsageTable from "./components/PodsUsageTable";
-import ResourceTable from "./components/ResourceTable";
+import PodsStatusChips from "./components/PodsStatusChips";
+import ResourceTable, { type ExtraColumnsWithBars } from "./components/ResourceTable";
 import SettingsPanel from "./components/settings/SettingsPanel";
 import Breadcrumb from "./components/shell/Breadcrumb";
 import MainSplit from "./components/shell/MainSplit";
@@ -136,7 +148,14 @@ import {
   type WatchBatch,
   type WatchPodsArgs,
   type WatchSubscription,
+  resourcePodEnvironment,
 } from "./lib/api";
+import { safeClusterSet, safeClusterSetAutoDetect } from "./lib/api";
+import { PREFETCH_DEFAULT_COUNT } from "./lib/inspectorPrefetch";
+import { useInspectorPrefetch } from "./lib/useInspectorPrefetch";
+import { isContextSafe, safeClusterStore, safeStateFor, useSafeClusterList } from "./lib/safeCluster/state";
+import { refusalText } from "./lib/safeCluster/refusalCopy";
+import SafeClusterItem from "./components/statusbar/SafeClusterItem";
 import { cheatSheet } from "./lib/commands/cheatsheet";
 import { breadcrumbOf } from "./lib/commands/breadcrumb";
 import {
@@ -195,7 +214,6 @@ import {
   toRouteQuery,
 } from "./lib/filter/route";
 import { awaitPendingCloses } from "./lib/closeWait";
-import { copyText } from "./lib/clipboard";
 import { inspectorTarget, podOfInspectorTarget } from "./lib/inspect/inspect";
 import { objectInspectorTarget, objectRefOf, parseObjectTarget } from "./lib/inspect/object";
 import { usageListArgsOf, usageScopeKey } from "./lib/metrics/listScope";
@@ -214,8 +232,22 @@ import { indexUsage, type UsageKind } from "./lib/metrics/usage";
 import { useNodeUsageList } from "./lib/metrics/useNodeUsageList";
 import { LogSessions, logsTarget, podOfTarget } from "./lib/logs/sessions";
 import { podManifestRef, viewManifest } from "./lib/manifest/manifest";
-import { actionsFor, clusterActionsFor, clusterImpact, targetFromGvr, type MutationKind, type ResourceRef } from "./lib/mutation/mutation";
-import { collectNamespaces, withNamespaceScope } from "./lib/namespaces";
+import {
+  actionsFor,
+  clusterActionsFor,
+  clusterImpact,
+  executeMutation,
+  prepareMutation,
+  targetFromGvr,
+  type MutationKind,
+  type ResourceRef,
+} from "./lib/mutation/mutation";
+import { createRowAccess } from "./lib/mutation/rowAccess";
+import type { BulkConfig } from "./components/list/BulkBar";
+import type { PodMenuAction, RowMenuConfig } from "./components/list/RowMenu";
+import { usageBar } from "./lib/table/extras";
+import { tableSettingsOf } from "./lib/settings/tableSettings";
+import { collectNamespaces } from "./lib/namespaces";
 import { opsActionsFor, rolloutSupported, type RolloutRevision } from "./lib/workload/workload";
 import {
   defaultSnapshot,
@@ -243,9 +275,12 @@ import {
 } from "./lib/portForward/service";
 import { AUTH_WAIT_GRACE_MS, formatCountdown } from "./lib/shell/authWait";
 import { applyLocalFilter } from "./lib/filter/apply";
+import { applyStatusChips, countStatusChips, toggleStatusChip, type StatusChip } from "./lib/filter/statusChips";
+import { comparePodStatus } from "./lib/table/podStatusSort";
 import { nextHeaderSort, sortRows, type SortableColumn } from "./lib/filter/sort";
 import { labelIndex } from "./lib/table/labels";
 import { HIDEABLE_POD_COLUMNS, type PodColumnState } from "./lib/table/podColumns";
+import { comparePorts } from "./lib/table/podPorts";
 import type { RowAction } from "./lib/table/rowKeys";
 import { rowKey } from "./lib/table/selection";
 import {
@@ -289,6 +324,7 @@ import {
   PODS_TARGET,
   activeOf,
   activeOfGroup,
+  findHelmTab,
   focusedActivity,
   initialShellState,
   liveWorkloadsId,
@@ -305,6 +341,9 @@ import {
   snapshotContextLayout,
 } from "./lib/shell/layout";
 import { stickyNamespace } from "./lib/shell/stickyNamespace";
+import { rescopedRoute, scopeControlState } from "./lib/shell/namespaceScope";
+import { kindMetaOfGvr } from "./lib/nav/kindMeta";
+import NamespaceScope, { type NamespacesStatus } from "./components/NamespaceScope";
 import {
   DOCK_LEAVE_DELAY_MS,
   DOCK_PEEK_DELAY_MS,
@@ -349,7 +388,14 @@ function NodesUsageTable({
 }) {
   const view = useNodeUsageList(clusterId, clusterId !== null);
   const elapsedMs = view.receivedAt === null ? 0 : Math.max(0, Date.now() - view.receivedAt);
-  const extraColumns: ResourceExtraColumns = {
+  const extraColumns: ExtraColumnsWithBars = {
+    bar: (row, id) => {
+      const n = view.index.get(nodeUsageKey(row.name));
+      if (n === undefined) return null;
+      return id === "cpu"
+        ? usageBar(n.usage.cpuMillis, n.allocatable.cpuMillis)
+        : usageBar(n.usage.memoryBytes, n.allocatable.memoryBytes);
+    },
     headers: [
       { id: "cpu", label: "CPU (metrics-server)", title: "Current CPU usage · source: metrics-server", sortable: true },
       { id: "mem", label: "MEM (metrics-server)", title: "Current memory working set · source: metrics-server", sortable: true },
@@ -470,6 +516,8 @@ type PfFlow = {
   trigger: HTMLElement | null;
   /** Focus returns here on Cancel/success (the grid); null = none. */
   focusBack: HTMLElement | null;
+  /** CS-39: remote port preselected by an Inspector port click. */
+  preselected?: PortForwardPreselected;
 };
 
 /**
@@ -696,6 +744,7 @@ async function unwatchAll(subs: readonly WatchSubscription[]): Promise<void> {
 function sanitizedHint(err: IpcError): string {
   if (err.kind === "k8s") return err.hint;
   if (err.kind === "config") return `${err.path}: ${err.message}`;
+  if (err.kind === "safeCluster") return refusalText(err.contextName, err.reason);
   return err.message;
 }
 
@@ -912,16 +961,6 @@ function TableSkeleton() {
   );
 }
 
-/** S1/S2 — centered first-run / no-context placeholders (exact §6 strings). */
-function MainPlaceholder({ heading, body }: { heading: string; body: string }) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-      <h1 className="text-lg font-semibold">{heading}</h1>
-      <p className="max-w-md text-sm text-muted">{body}</p>
-    </div>
-  );
-}
-
 /** The `error-state` frame (CS-05 catalog) — shared by connect/pods failures. */
 function ErrorState({
   described,
@@ -1089,6 +1128,13 @@ export default function App() {
    *  tab's dedupeKey so a sort requested for one pods tab never applies to
    *  another; `view.topPods` seeds it with TOP_BY_CPU (CPU desc). */
   const [podsUsageSort, setPodsUsageSort] = useState<{ key: string; sort: UsageSort } | null>(null);
+  /** CS-40: the Ports header sort (App state; rows sorted by the caller like the usage sort). At most one of
+   *  {kubectl column sort, usage sort, ports sort} is active — starting one clears the other two. */
+  const [podsPortsSort, setPodsPortsSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+  /** CS-55: the Status header sort (exclusive with the other three, like ports). */
+  const [podsStatusSort, setPodsStatusSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+  /** CS-55 (part B): active status chips, keyed by the tab's dedupeKey (App-owned, not in the AST/route). */
+  const [podsStatusChips, setPodsStatusChips] = useState<{ key: string; chips: StatusChip[] } | null>(null);
   /** CS-29a (29-5): the latest pod usage index, captured through the
    *  `loadUsageList` seam of PodsUsageTable (the poller stays the SINGLE
    *  usePodUsageList instance — no second subscription). Tagged with its
@@ -1144,6 +1190,8 @@ export default function App() {
   const discardCancelRef = useRef<HTMLButtonElement | null>(null);
   /** CS-10b-2: the open pod-exec picker flow (null = none). */
   const [shellFlow, setShellFlow] = useState<ShellFlow | null>(null);
+  // CS-34-6: per-container Logs requests, keyed by the logs tab's dedupe key.
+  const [logsRequests, setLogsRequests] = useState<Record<string, { name: string; seq: number }>>({});
   const shellFlowRef = useRef<ShellFlow | null>(null);
   shellFlowRef.current = shellFlow;
   /** Bumps per flow start — a late container result of an old flow is dropped. */
@@ -1172,8 +1220,6 @@ export default function App() {
   const [endedForwards, setEndedForwards] = useState<EndedForward[]>([]);
   /** The badge's forwards list panel (counters poll ≤ 1/s only while open). */
   const [forwardsOpen, setForwardsOpen] = useState(false);
-  /** CS-33 (33-3a): the Helm releases view covers the main zone while open. */
-  const [helmOpen, setHelmOpen] = useState(false);
   /** CS-33 (33-3b): the standalone Topology view (palette `topology.open`) covers main while open. */
   const [topologyOpen, setTopologyOpen] = useState(false);
   /** CS-33 (33-3c): the Apply-documents view (palette `yaml.applyDocuments`, or
@@ -1188,6 +1234,11 @@ export default function App() {
   /** Statusbar anchor for the list; badge ref so Esc returns focus to it. */
   const footerRef = useRef<HTMLElement | null>(null);
   const badgeRef = useRef<HTMLButtonElement | null>(null);
+  /** CS-37 (37-3a): safe cluster list (per window), the context whose row
+   *  Settings › Clusters focuses on open, and the bottom item (focus return). */
+  const safeList = useSafeClusterList();
+  const [settingsFocusCluster, setSettingsFocusCluster] = useState<string | null>(null);
+  useEffect(() => safeClusterStore.start(), []);
   /** CS-08a: the inspector tab `d` last targeted (its dedupe key) + a focus
    *  token. Only that tab's InspectorView takes DOM focus — `Enter` opens
    *  the same tab without touching focus (design.md §"App wiring" 2). */
@@ -1231,6 +1282,88 @@ export default function App() {
   /** Latest snapshot for handlers that must not go stale (mutation flow open). */
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  // CS-35 G2 H1: the `table.*` settings snapshot values + the bulk config shared by every
+  // production table. `rowAccess` is one cache per cluster (cleared on a cluster change);
+  // `bulkOps` reuses the single-object prepare -> execute path (no batch IPC).
+  const tableSettings = tableSettingsOf(settings.values);
+  const pinnedClusterId = pinned?.id ?? null;
+  const rowAccess = useMemo(() => createRowAccess(), [pinnedClusterId]);
+  const bulkConfig = useMemo<BulkConfig | undefined>(
+    () =>
+      pinnedClusterId === null
+        ? undefined
+        : {
+            clusterId: pinnedClusterId,
+            access: rowAccess,
+            ops: { prepare: prepareMutation, execute: executeMutation },
+            threshold: tableSettings.confirmTypeThreshold,
+            hiddenRows: tableSettings.hiddenRowsOnFilter,
+          },
+    [pinnedClusterId, rowAccess, tableSettings.confirmTypeThreshold, tableSettings.hiddenRowsOnFilter],
+  );
+  // CS-35 G2 H2 (35-6): the per-row action menu. Actions go through the same registered commands
+  // (and so the same prepare -> confirm -> execute dialog) as the palette / context menu.
+  // CS-49: `safeCluster` is added by `rowMenuConfigFull` (windowSafe is declared further down).
+  const rowMenuConfig = useMemo<Omit<RowMenuConfig, "safeCluster"> | undefined>(
+    () =>
+      pinnedClusterId === null
+        ? undefined
+        : {
+            clusterId: pinnedClusterId,
+            access: rowAccess,
+            hover: tableSettings.rowMenuHover,
+            onAction: (action, target) => {
+              const gvr = target.group === "" ? `${target.version}/${target.resource}` : `${target.group}/${target.version}/${target.resource}`;
+              const ctx = whenContextOf(document.activeElement);
+              const ns = target.namespace ?? "";
+              if (action === "evict") return; // dormant until a backend command exists (CS-49 OQ1)
+              if (action === "editYaml") {
+                registry.dispatch({ id: "resource.editYaml", args: { gvr, namespace: ns, name: target.name }, source: "menu" }, ctx);
+                return;
+              }
+              if (action === "describe") {
+                if (gvr === "v1/pods") {
+                  registry.dispatch({ id: "resource.describe", args: { namespace: ns, name: target.name }, source: "menu" }, ctx);
+                  return;
+                }
+                // CS-46 has no Describe tab: Describe = open the object inspector + move focus into it.
+                registry.dispatch({ id: "resource.openInspector", args: { gvr, namespace: ns, name: target.name }, source: "menu" }, ctx);
+                let tries = 0;
+                const focusInspector = () => {
+                  const root = document.querySelector<HTMLElement>('[data-testid="object-inspector"]');
+                  if (root === null) {
+                    if (tries++ < 20) requestAnimationFrame(focusInspector);
+                    return;
+                  }
+                  const el = root.querySelector<HTMLElement>('[role="tab"][tabindex="0"]') ?? root;
+                  if (el === root && !root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
+                  el.focus();
+                };
+                requestAnimationFrame(focusInspector);
+                return;
+              }
+              if (action === "portForward") {
+                if (gvr === "v1/services") {
+                  registry.dispatch({ id: "resource.portForwardService", args: { namespace: ns, name: target.name }, source: "menu" }, ctx);
+                }
+                return;
+              }
+              if (action === "cordon" || action === "uncordon") {
+                registry.dispatch({ id: `resource.${action}`, args: { name: target.name }, source: "menu" }, ctx);
+                return;
+              }
+              if (action === "delete" && target.namespace === null) {
+                openMutation("delete", { gvr, name: target.name });
+                return;
+              }
+              registry.dispatch(
+                { id: `resource.${action}`, args: { gvr, namespace: target.namespace ?? "", name: target.name }, source: "menu" },
+                ctx,
+              );
+            },
+          },
+    [pinnedClusterId, rowAccess, tableSettings.rowMenuHover],
+  );
   /**
    * CS-07 security review 07-2 (L1): monotonic settings generation. Bumped
    * when a `getSettings` request STARTS and whenever a snapshot is APPLIED
@@ -1617,10 +1750,11 @@ export default function App() {
    * Enter/Esc/header clicks (which store the route themselves) never
    * double-apply.
    */
-  const lastAppliedRef = useRef<{ liveId: string | null; epoch: number; route: string }>({
+  const lastAppliedRef = useRef<{ liveId: string | null; epoch: number; route: string; namespace: string }>({
     liveId: null,
     epoch: -1,
     route: "",
+    namespace: "",
   });
   /**
    * CS-06b-2a: while a subset run is opening, the multi store does not know
@@ -1640,10 +1774,37 @@ export default function App() {
 
   // ---- shell-derived state (B99: one source for badges AND liveness) -------
   const windowClusterId = pinned?.id ?? null;
+  /** CS-37 (37-3a): effective safe state of THIS window's cluster. */
+  const safeContext = pinned?.contextName ?? null;
+  const safeState = safeStateFor(safeList, safeContext);
+  const windowSafe = isContextSafe(safeList, safeContext);
+  /** Write through the adapter, then re-read (the change event also fires). */
+  const setSafeFlag = async (contextName: string, safe: boolean | null): Promise<void> => {
+    await safeClusterSet(contextName, safe);
+    await safeClusterStore.refresh();
+  };
+  const setSafeAutoDetect = async (enabled: boolean): Promise<void> => {
+    await safeClusterSetAutoDetect(enabled);
+    await safeClusterStore.refresh();
+  };
+  /** Titlebar toggle / tab menu: plain toggle, records manual on / manual off. */
+  const toggleWindowSafe = (): void => {
+    if (safeContext === null) return;
+    void setSafeFlag(safeContext, !windowSafe).catch(() => undefined);
+  };
+  /** CS-37 (37-3b): the reason-line / notice link → Settings › Clusters (same command as the status item). */
+  const openClusters = (): void => {
+    registryRef.current?.dispatch(
+      { id: "settings.openClusters", args: {}, source: "menu" },
+      whenContextOf(document.activeElement),
+    );
+  };
   const liveId = liveWorkloadsId(shell, windowClusterId);
   const liveActivity = liveId === null ? null : (shell.activities[liveId] ?? null);
   /** CS-06b-2b (D5): the live tab's stored route ("" when it has none). */
   const liveRoute = liveActivity?.route ?? "";
+  /** CS-43: the live tab's pin; an in-place `setNamespace` must resubscribe. */
+  const liveNs = liveActivity?.namespace ?? "";
   /** Latest values for the subscription effect / async callbacks. */
   const liveActivityRef = useRef<Activity | null>(null);
   liveActivityRef.current = liveActivity;
@@ -1663,11 +1824,61 @@ export default function App() {
     (gvr: string): boolean => navKindIndex?.byKey.get(gvr)?.info.namespaced ?? false,
     [navKindIndex],
   );
+  /** CS-43: latest kind index for command handlers (cluster-scoped pin, scope gate). */
+  const navKindIndexRef = useRef(navKindIndex);
+  navKindIndexRef.current = navKindIndex;
   const currentNamespace =
     stickyNamespace(shell, windowClusterId, isNamespaced) ?? pinned?.defaultNamespace ?? "";
   /** Latest value for command handlers / async callbacks (like liveActivityRef). */
   const currentNamespaceRef = useRef(currentNamespace);
   currentNamespaceRef.current = currentNamespace;
+  /**
+   * CS-53 (design §1a item 2): Helm open-or-activate. One `main` helm tab per
+   * (cluster, namespace) found by `findHelmTab` whatever its target — a plain
+   * `open` would add a second tab (the dedupe key includes the target). `newTab`
+   * always appends. Returns the tab id, or `null` when no cluster is connected.
+   */
+  const openHelmTab = useCallback(
+    (newTab: boolean): string | null => {
+      const cluster = pinnedRef.current;
+      if (cluster === null) return null;
+      const cur = currentNamespaceRef.current;
+      const namespace = cur === "" ? ALL_NAMESPACES : cur;
+      const existing = findHelmTab(shellRef.current, cluster.id, namespace);
+      if (existing !== null && !newTab) {
+        dispatchShell({ type: "focus", id: existing });
+        return existing;
+      }
+      dispatchShell({ type: "open", request: { kind: "helm", clusterId: cluster.id, namespace, target: "" }, newTab });
+      return focusedActivity(shellRef.current)?.id ?? null;
+    },
+    [dispatchShell],
+  );
+  /** CS-53 (design §5): rollback/uninstall entry — see the command table. */
+  const helmReleaseCommand = (): CommandOutcome => {
+    if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
+    setTopologyOpen(false);
+    setApplyDocs((a) => ({ ...a, open: false }));
+    const active = activeOf(shellRef.current, "main");
+    if (active !== null && active.kind === "helm" && active.target.startsWith("release/")) {
+      dispatchShell({ type: "focus", id: active.id });
+      let tries = 0;
+      const focusInspector = (): void => {
+        const root = document.querySelector<HTMLElement>('[data-testid="helm-inspector"]');
+        if (root === null) {
+          if (tries++ < 20) requestAnimationFrame(focusInspector);
+          return;
+        }
+        const el = root.querySelector<HTMLElement>('[role="tab"][tabindex="0"]') ?? root;
+        if (el === root && !root.hasAttribute("tabindex")) root.setAttribute("tabindex", "-1");
+        el.focus();
+      };
+      requestAnimationFrame(focusInspector);
+      return { ok: true };
+    }
+    openHelmTab(false);
+    return { ok: false, code: "unavailable", message: "Select a release first" };
+  };
   /**
    * CS-06b-2a (design wiring 4/9): a subset `-n a,b,c` renders the MERGED
    * view of its per-namespace watches; every other scope renders the single
@@ -1983,14 +2194,16 @@ export default function App() {
    */
   useEffect(() => {
     const last = lastAppliedRef.current;
-    if (last.liveId === liveId && last.epoch === watchEpoch && last.route === liveRoute) return;
+    if (last.liveId === liveId && last.epoch === watchEpoch && last.route === liveRoute && last.namespace === liveNs) {
+      return;
+    }
     const activity = liveActivityRef.current;
     if (liveId === null || activity === null) {
       appliedAstRef.current = EMPTY_FILTER;
       allowLargeRef.current = false;
       setAppliedAst(EMPTY_FILTER);
       setAppliedText("");
-      lastAppliedRef.current = { liveId, epoch: watchEpoch, route: liveRoute };
+      lastAppliedRef.current = { liveId, epoch: watchEpoch, route: liveRoute, namespace: liveNs };
       stopWatch();
       return;
     }
@@ -2001,9 +2214,9 @@ export default function App() {
     allowLargeRef.current = false;
     setAppliedAst(ast);
     setAppliedText(text);
-    lastAppliedRef.current = { liveId, epoch: watchEpoch, route: liveRoute };
+    lastAppliedRef.current = { liveId, epoch: watchEpoch, route: liveRoute, namespace: liveNs };
     void startWatch(activity, ast, false);
-  }, [liveId, watchEpoch, liveRoute, startWatch, stopWatch]);
+  }, [liveId, watchEpoch, liveRoute, liveNs, startWatch, stopWatch]);
 
   /**
    * CS-06b-2a (design wiring 4): a MERGED `tooLarge` view unwatches EVERY
@@ -2860,7 +3073,12 @@ export default function App() {
       const query = toRouteQuery(ast);
       const route = query.length > MAX_ACTIVITY_ROUTE_LENGTH ? "" : query;
       dispatchShell({ type: "setRoute", id: liveActivity.id, route });
-      lastAppliedRef.current = { liveId: liveActivity.id, epoch: watchEpoch, route };
+      lastAppliedRef.current = {
+        liveId: liveActivity.id,
+        epoch: watchEpoch,
+        route,
+        namespace: liveActivity.namespace,
+      };
     },
     [liveActivity, watchEpoch],
   );
@@ -2890,6 +3108,7 @@ export default function App() {
     allowLargeRef.current = false;
     setAppliedAst(EMPTY_FILTER);
     setAppliedText("");
+    setPodsStatusChips(null);
     storeRoute(EMPTY_FILTER);
     if (liveActivity !== null && serverKey(prev) !== serverKey(EMPTY_FILTER)) {
       void startWatch(liveActivity, EMPTY_FILTER, false);
@@ -2922,6 +3141,8 @@ export default function App() {
       // CS-29a (29-5): a column sort takes over from any usage sort — one
       // row order, and the usage headers go back to `aria-sort="none"`.
       setPodsUsageSort(null);
+      setPodsPortsSort(null);
+      setPodsStatusSort(null);
       const sort = nextHeaderSort(appliedAstRef.current.sort, column);
       const canonical = canonicalFilter({ ...appliedAstRef.current, sort });
       if (canonical.ok) handleApply(canonical.ast, canonical.text);
@@ -2944,6 +3165,8 @@ export default function App() {
       const activity = liveActivityRef.current;
       if (activity === null) return;
       const key = dedupeKey(activity);
+      setPodsPortsSort(null);
+      setPodsStatusSort(null);
       setPodsUsageSort((cur) => {
         const current = cur !== null && cur.key === key ? cur.sort : null;
         const next = nextUsageSort(current, kind);
@@ -2958,32 +3181,111 @@ export default function App() {
   );
 
   /**
-   * CS-06b-2c-2 (D-6): the titlebar namespace picker's Apply. Exactly 1 name
-   * → today's pin path (`workbench.switchNamespace` dispatched as `menu` —
-   * opens/dedupes a Pods tab pinned there; the current tab's filter is NOT
-   * touched). 2..6 names → `-n a,b` written into the CURRENT tab's filter
-   * through the 2a path (withNamespaceScope → canonicalFilter → handleApply,
-   * same template as handleHeaderSort): replaces any `-n`/`-A`, keeps
-   * selectors/sort/terms, resubscribes one watch per namespace. A null scope
-   * result or a failed canonicalisation changes nothing. Never changes the
-   * cluster/context (DECISIONS #34); no new command id.
+   * CS-40: the Ports header click cycles none → asc → desc → none on the live
+   * tab. Exclusive with the usage sort and the kubectl `--sort-by` (both are
+   * cleared here, canonically and locally, like `handleUsageSort`).
    */
-  const handleNamespacePick = useCallback(
-    (names: readonly string[]) => {
-      if (names.length === 1) {
-        registry.dispatch(
-          { id: "workbench.switchNamespace", args: { namespace: names[0] }, source: "menu" },
-          whenContextOf(document.activeElement),
-        );
-        return;
-      }
-      const next = withNamespaceScope(appliedAstRef.current, names);
-      if (next === null) return;
-      const canonical = canonicalFilter(next);
+  const handlePortsSort = useCallback(() => {
+    const activity = liveActivityRef.current;
+    if (activity === null) return;
+    const key = dedupeKey(activity);
+    setPodsUsageSort(null);
+    setPodsStatusSort(null);
+    setPodsPortsSort((cur) => {
+      const current = cur !== null && cur.key === key ? cur.dir : null;
+      return current === null ? { key, dir: "asc" } : current === "asc" ? { key, dir: "desc" } : null;
+    });
+    if (appliedAstRef.current.sort !== undefined) {
+      const canonical = canonicalFilter({ ...appliedAstRef.current, sort: undefined });
       if (canonical.ok) handleApply(canonical.ast, canonical.text);
-    },
-    [registry, whenContextOf, handleApply],
-  );
+    }
+  }, [handleApply]);
+
+  /**
+   * CS-55: the Status header click cycles none → asc → desc → none on the live
+   * tab. Exclusive with the usage sort, the ports sort and the kubectl `--sort-by`
+   * (all cleared here, canonically and locally, like `handlePortsSort`).
+   */
+  const handleStatusSort = useCallback(() => {
+    const activity = liveActivityRef.current;
+    if (activity === null) return;
+    const key = dedupeKey(activity);
+    setPodsUsageSort(null);
+    setPodsPortsSort(null);
+    setPodsStatusSort((cur) => {
+      const current = cur !== null && cur.key === key ? cur.dir : null;
+      return current === null ? { key, dir: "asc" } : current === "asc" ? { key, dir: "desc" } : null;
+    });
+    if (appliedAstRef.current.sort !== undefined) {
+      const canonical = canonicalFilter({ ...appliedAstRef.current, sort: undefined });
+      if (canonical.ok) handleApply(canonical.ast, canonical.text);
+    }
+  }, [handleApply]);
+
+  /** CS-55 (part B): toggle one status chip on the live tab (local only: no resubscribe, no route). */
+  const handleToggleStatusChip = useCallback((chip: StatusChip) => {
+    const activity = liveActivityRef.current;
+    if (activity === null) return;
+    const key = dedupeKey(activity);
+    setPodsStatusChips((cur) => ({
+      key,
+      chips: toggleStatusChip(cur !== null && cur.key === key ? cur.chips : [], chip),
+    }));
+  }, []);
+
+  /**
+   * CS-43: ONE namespace list loader shared by the palette (`:ns`) and the
+   * title-bar scope control. Never persisted; a failure rejects.
+   */
+  const fetchNamespaceNames = useCallback((): Promise<{ names: string[]; truncated: boolean }> => {
+    const cluster = pinnedRef.current;
+    if (cluster === null) return Promise.reject(new Error("no cluster connected"));
+    return listResourceTable({
+      clusterId: cluster.id,
+      group: "",
+      version: "v1",
+      resource: "namespaces",
+      namespace: null,
+      allNamespaces: false,
+      labelSelector: null,
+      fieldSelector: null,
+      limit: 500,
+      continueToken: null,
+    }).then((page) => ({
+      names: page.rows.map((r) => r.name),
+      truncated: page.continueToken !== null,
+    }));
+  }, []);
+
+  /**
+   * CS-43 (design §5): names for the scope control, requested the first time
+   * the control is used on a cluster (no request at mount), merged with the
+   * cache-only sources at render. Never persisted.
+   */
+  const [nsLoad, setNsLoad] = useState<{
+    clusterId: string;
+    status: NamespacesStatus;
+    names: string[];
+  } | null>(null);
+  const nsRequestedRef = useRef<string | null>(null);
+  const ensureNamespaceNames = useCallback((): void => {
+    const cluster = pinnedRef.current;
+    if (cluster === null || nsRequestedRef.current === cluster.id) return;
+    const clusterId = cluster.id;
+    nsRequestedRef.current = clusterId;
+    setNsLoad({ clusterId, status: "loading", names: [] });
+    fetchNamespaceNames().then(
+      ({ names, truncated }) => {
+        if (pinnedRef.current?.id !== clusterId) return;
+        setNsLoad({ clusterId, status: truncated ? "truncated" : "ok", names });
+      },
+      () => {
+        if (pinnedRef.current?.id !== clusterId) return;
+        nsRequestedRef.current = null; // the next open retries
+        setNsLoad({ clusterId, status: "error", names: [] });
+      },
+    );
+  }, [fetchNamespaceNames]);
 
   /** UXR-10 "Load anyway": same scope, `allowLarge: true` (B87). */
   const loadAnyway = useCallback(() => {
@@ -3036,6 +3338,22 @@ export default function App() {
       dispatchShell({ type: "focus", id });
     },
     [dispatchShell],
+  );
+
+  // CS-34-3: right-zone panel width. Live resizing stays in memory; the saved
+  // `inspector.width` is the initial value (and follows every snapshot change),
+  // and the handle's `onCommit` is the only writer (once per gesture).
+  const savedInspectorWidth = settings.values.inspectorWidth;
+  const [inspectorWidth, setInspectorWidth] = useState(INSPECTOR_WIDTH_DEFAULT);
+  useEffect(() => {
+    setInspectorWidth(savedInspectorWidth);
+  }, [savedInspectorWidth]);
+  const commitInspectorWidth = useCallback(
+    (width: number) => {
+      setInspectorWidth(width);
+      onSettingsChange({ inspectorWidth: width });
+    },
+    [onSettingsChange],
   );
 
   const onTabClose = useCallback(
@@ -3441,13 +3759,18 @@ export default function App() {
   /** `resource.portForward` / Shift+F: open the dialog immediately (skeleton),
    *  then fill the declared ports from describePod; failure ⇒ free entry. */
   const startPfFlow = useCallback(
-    (pod: PodRef, trigger: HTMLElement | null, focusBack: HTMLElement | null) => {
+    (
+      pod: PodRef,
+      trigger: HTMLElement | null,
+      focusBack: HTMLElement | null,
+      preselected?: PortForwardPreselected,
+    ) => {
       const cluster = pinnedRef.current;
       if (cluster === null) return;
       const clusterId = cluster.id;
       pfFlowSeq.current += 1;
       const seq = pfFlowSeq.current;
-      setPfFlow({ pod, clusterId, containers: null, trigger, focusBack });
+      setPfFlow({ pod, clusterId, containers: null, trigger, focusBack, preselected });
       void describePod(clusterId, pod.namespace, pod.name).then(
         (desc) => {
           // Stale: flow cancelled/replaced, or the window switched cluster.
@@ -3457,13 +3780,13 @@ export default function App() {
             kind: c.kind,
             ports: c.ports,
           }));
-          setPfFlow({ pod, clusterId, containers, trigger, focusBack });
+          setPfFlow({ pod, clusterId, containers, trigger, focusBack, preselected });
         },
         () => {
           if (seq !== pfFlowSeq.current || pinnedRef.current?.id !== clusterId) return;
           // ui-ux §4: a failed describe behaves as "no declared ports" — the
           // free-entry frame, no extra error.
-          setPfFlow({ pod, clusterId, containers: [], trigger, focusBack });
+          setPfFlow({ pod, clusterId, containers: [], trigger, focusBack, preselected });
         },
       );
     },
@@ -3546,22 +3869,63 @@ export default function App() {
    *  Dedupe (CS-18a) makes opening the same pod again focus the existing tab.
    *  CS-16a: takes the pod's coordinates (a row or validated command args). */
   const openLogs = useCallback(
-    (pod: PodRef) => {
+    (pod: PodRef, container?: string) => {
       const clusterId = liveActivity?.clusterId ?? pinned?.id;
       if (clusterId == null) return;
-      dispatchShell({
-        type: "open",
-        request: {
-          kind: "logs",
-          clusterId,
-          namespace: pod.namespace,
-          target: logsTarget(pod.name),
-          zone: "bottom",
-        },
-      });
+      const request = {
+        kind: "logs" as const,
+        clusterId,
+        namespace: pod.namespace,
+        target: logsTarget(pod.name),
+        zone: "bottom" as const,
+      };
+      // CS-34-6: per-container Logs. The tab stays deduped per pod; the
+      // requested container travels as `containerRequest` (new seq each time),
+      // keyed by the tab's dedupe key.
+      if (container !== undefined) {
+        const key = dedupeKey(request);
+        setLogsRequests((prev) => ({
+          ...prev,
+          [key]: { name: container, seq: (prev[key]?.seq ?? 0) + 1 },
+        }));
+      }
+      dispatchShell({ type: "open", request });
     },
     [liveActivity, pinned],
   );
+
+  /** CS-40 (40-3): the pods table's row menu = `rowMenuConfig` + the pod actions (design §4.4).
+   *  Every action reuses an existing entry point; no new IPC. Built here because the entry
+   *  points are declared after `rowMenuConfig`. */
+  const rowMenuConfigFull = useMemo<RowMenuConfig | undefined>(
+    () => (rowMenuConfig === undefined ? undefined : { ...rowMenuConfig, safeCluster: windowSafe }),
+    [rowMenuConfig, windowSafe],
+  );
+  const podRowMenuConfig = useMemo<RowMenuConfig | undefined>(() => {
+    if (rowMenuConfigFull === undefined) return undefined;
+    const onAction = async (action: PodMenuAction, pod: PodRef): Promise<void> => {
+      const clusterId = liveActivity?.clusterId ?? pinned?.id;
+      if (clusterId == null) return;
+      switch (action.kind) {
+        case "logs":
+          openLogs(pod, action.container);
+          return;
+        case "shell":
+          // Defence in depth: the menu already disables Shell on a safe cluster; the backend
+          // stays the authority (#55).
+          if (windowSafe) return;
+          openExecTab(
+            { namespace: pod.namespace, pod: pod.name, container: action.container, shell: DEFAULT_EXEC_SHELL },
+            clusterId,
+          );
+          return;
+        case "portDialog":
+          startPfFlow(pod, null, null);
+          return;
+      }
+    };
+    return { ...rowMenuConfigFull, pod: { safeCluster: windowSafe, onAction } };
+  }, [rowMenuConfigFull, windowSafe, liveActivity, pinned, openLogs, openExecTab, startPfFlow]);
 
   /** CS-08a entry point: pods row → an `inspector` activity in the right
    *  zone (design.md §"App wiring" 2). Dedupe (CS-18a) makes opening the same
@@ -3997,6 +4361,26 @@ export default function App() {
       if (namespace !== ALL_NAMESPACES && !isValidNamespace(namespace)) {
         return { ok: false, code: "failed", message: "invalid namespace" };
       }
+      // CS-43 (G1 B-1): branch on the scope control's state. Enabled → change
+      // the scope tab's pin in place (same tab id; stale `ns=` dropped from its
+      // route). Disabled (no scope tab, or a cluster-scoped list/inspector is
+      // focused) → today's Pods-tab open, so the change is always visible and
+      // never silently retargets a background tab.
+      const control = scopeControlState(
+        shellRef.current,
+        cluster.id,
+        (gvr) => navKindIndexRef.current?.byKey.get(gvr)?.info.namespaced ?? false,
+        (gvr) => kindMetaOfGvr(gvr).label,
+      );
+      if (control.enabled) {
+        dispatchShell({
+          type: "setNamespace",
+          id: control.targetId,
+          namespace,
+          route: rescopedRoute(shellRef.current.activities[control.targetId]?.route),
+        });
+        return { ok: true, value: { namespace } };
+      }
       // Open/dedupe a Pods tab pinned to the choice (UXR-1/Q1) — the normal
       // shell `open` + watch path keeps the UXR-10 gate (allowLarge:false).
       dispatchShell({
@@ -4014,7 +4398,20 @@ export default function App() {
     // CS-07 (design §4.4): Ctrl/Cmd+, / palette — never agent-reachable
     // (the registry refuses `agent` before this runs; agentAllowed:false).
     "workbench.openSettings": () => {
+      setSettingsFocusCluster(null);
       openSettings();
+      return { ok: true };
+    },
+    // CS-37 (37-3a): bottom item / reason links open Settings › Clusters with
+    // this window's cluster row focused. User-only (agentAllowed:false).
+    "settings.openClusters": () => {
+      setSettingsFocusCluster(safeContext);
+      openSettings();
+      return { ok: true };
+    },
+    // CS-37 (37-3a): plain toggle of this window's cluster; user-only.
+    "cluster.toggleSafe": () => {
+      toggleWindowSafe();
       return { ok: true };
     },
     // CS-30 30-3 (ui-ux §3–§6): the one-line CLI bar. User-only
@@ -4263,8 +4660,15 @@ export default function App() {
         return { ok: false, code: "failed", message: "invalid resource type" };
       }
       // CS-27 (R-27-a): no explicit namespace ⇒ the window's sticky one.
+      // CS-43: a cluster-scoped kind (index loaded, not namespaced) always
+      // opens pinned to "*", so it is one tab per window, not one per namespace.
+      const kindInfo = navKindIndexRef.current?.byKey.get(key);
       const namespace =
-        typeof args.namespace === "string" ? args.namespace : currentNamespaceRef.current;
+        kindInfo !== undefined && !kindInfo.info.namespaced
+          ? ALL_NAMESPACES
+          : typeof args.namespace === "string"
+            ? args.namespace
+            : currentNamespaceRef.current;
       const select = typeof args.select === "string" ? args.select : null;
       // CS-26-4 (R-26-5, OQ-26-17): sidebar-click context only (see
       // navOpenOptsRef) — palette goto keeps today's behaviour.
@@ -4329,33 +4733,24 @@ export default function App() {
     // need a chosen release, so they open the Helm releases view where the
     // release is picked and the confirm dialog (context, plan, typed name)
     // runs; they never act on their own.
+    // CS-53 (design §5): the Helm view is a tab. `releases.open` = open-or-activate;
+    // rollback/uninstall never act on their own — with a release selected in the
+    // active main helm tab they activate it and move focus into its inspector;
+    // without one they open/activate the list and refuse with a reason.
     "helm.releases.open": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
       setTopologyOpen(false);
       setApplyDocs((a) => ({ ...a, open: false }));
-      setHelmOpen(true);
+      openHelmTab(navOpenOptsRef.current?.newTab === true);
       return { ok: true };
     },
-    "helm.release.rollback": (): CommandOutcome => {
-      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
-      setTopologyOpen(false);
-      setApplyDocs((a) => ({ ...a, open: false }));
-      setHelmOpen(true);
-      return { ok: true };
-    },
-    "helm.release.uninstall": (): CommandOutcome => {
-      if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
-      setTopologyOpen(false);
-      setApplyDocs((a) => ({ ...a, open: false }));
-      setHelmOpen(true);
-      return { ok: true };
-    },
+    "helm.release.rollback": (): CommandOutcome => helmReleaseCommand(),
+    "helm.release.uninstall": (): CommandOutcome => helmReleaseCommand(),
     // CS-33 (33-3c): `yaml.applyDocuments` (user-only, no args — no text or
     // cluster can be passed) opens an EMPTY editor of the window's own cluster;
     // applying still needs the dry-run ticket.
     "yaml.applyDocuments": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
-      setHelmOpen(false);
       setTopologyOpen(false);
       setApplyDocs((a) => ({ open: true, text: undefined, seq: a.seq + 1 }));
       return { ok: true };
@@ -4364,7 +4759,6 @@ export default function App() {
     // Topology view of the window's own cluster; the root is typed in the panel.
     "topology.open": (): CommandOutcome => {
       if (pinnedRef.current === null) return { ok: false, code: "unavailable", message: "no cluster connected" };
-      setHelmOpen(false);
       setApplyDocs((a) => ({ ...a, open: false }));
       setTopologyOpen(true);
       return { ok: true };
@@ -4395,6 +4789,8 @@ export default function App() {
       const outcome = openOutcome(shellRef.current, request);
       if (outcome.id === null) return { ok: false, code: "failed", message: TAB_NOT_OPENED_MESSAGE };
       dispatchShell({ type: "open", request });
+      setPodsPortsSort(null);
+      setPodsStatusSort(null);
       setPodsUsageSort({ key: dedupeKey({ ...request, zone: "main" as const }), sort: TOP_BY_CPU });
       return { ok: true, value: { namespace } };
     },
@@ -4564,17 +4960,66 @@ export default function App() {
     podUsageCapture !== null && podsUsageArgs !== null && podUsageCapture.scope === usageScopeKey(podsUsageArgs)
       ? podUsageCapture.index
       : EMPTY_USAGE_INDEX;
-  const filteredRows = applyLocalFilter(rowsWithLiveAge, appliedAst.terms);
+  const activeStatusChips: readonly StatusChip[] =
+    podsStatusChips !== null && liveActivity !== null && podsStatusChips.key === dedupeKey(liveActivity)
+      ? podsStatusChips.chips
+      : [];
+  const typedRows = applyLocalFilter(rowsWithLiveAge, appliedAst.terms);
+  // CS-55 (part B): status chips AND with the typed filter; counts are over the typed rows.
+  const statusChipCounts = countStatusChips(typedRows);
+  const filteredRows = applyStatusChips(typedRows, activeStatusChips);
   // CS-29a (29-5): with a usage sort the CALLER sorts the rows numerically
   // on the raw millicores / bytes (never the cell text); `null` last in
   // BOTH directions; Array#sort is stable ⇒ ties keep the filtered order.
+  // CS-40: the Ports sort (first declared port, `null` last in both directions)
+  // is exclusive with the usage sort and the kubectl sort, like the usage sort.
+  const activePortsSort =
+    podsPortsSort !== null && liveActivity !== null && podsPortsSort.key === dedupeKey(liveActivity)
+      ? podsPortsSort.dir
+      : null;
+  // CS-55: the Status sort (tone rank, text, namespace, name) is exclusive with the other sorts.
+  const activeStatusSort =
+    podsStatusSort !== null && liveActivity !== null && podsStatusSort.key === dedupeKey(liveActivity)
+      ? podsStatusSort.dir
+      : null;
   const visibleRows =
-    activeUsageSort === null
-      ? sortRows(filteredRows, appliedAst.sort)
-      : filteredRows
-          .map((pod) => ({ pod, value: usageSortValue(usageIndex.get(rowKey(pod)), activeUsageSort.kind) }))
-          .sort((a, b) => compareUsage(a.value, b.value, activeUsageSort.dir))
-          .map((d) => d.pod);
+    activeStatusSort !== null
+      ? [...filteredRows].sort((a, b) => comparePodStatus(a, b, activeStatusSort))
+      : activePortsSort !== null
+      ? [...filteredRows].sort((a, b) => comparePorts(a.ports, b.ports, activePortsSort))
+      : activeUsageSort === null
+        ? sortRows(filteredRows, appliedAst.sort)
+        : filteredRows
+            .map((pod) => ({ pod, value: usageSortValue(usageIndex.get(rowKey(pod)), activeUsageSort.kind) }))
+            .sort((a, b) => compareUsage(a.value, b.value, activeUsageSort.dir))
+            .map((d) => d.pod);
+
+  // CS-41: warm the pod Inspector describe cache for the first rows shown.
+  const inspectorPrefetch = useInspectorPrefetch({
+    enabled: !subsetMode && liveActivity !== null && windowClusterId !== null,
+    clusterId: liveActivity?.clusterId ?? null,
+    namespace: liveActivity?.namespace ?? null,
+    rows: visibleRows,
+    count: PREFETCH_DEFAULT_COUNT,
+  });
+
+  // CS-44: Warning events for the Pods Warning column (one read-only events call per load/refresh
+  // and per 60 s tick; subset mode = one all-namespaces call). Off while the column is hidden.
+  const warningNamespace =
+    appliedAst.scope?.kind === "namespace"
+      ? appliedAst.scope.namespace
+      : (liveActivity?.namespace ?? pinned?.defaultNamespace ?? "");
+  const podWarningMap = usePodWarnings({
+    enabled:
+      liveActivity !== null &&
+      pinned !== null &&
+      windowClusterId !== null &&
+      !(liveActivity.columns?.hidden ?? []).includes("warning"),
+    clusterId: liveActivity?.clusterId ?? null,
+    namespace: warningNamespace,
+    allNamespaces: subsetMode || appliedAst.scope?.kind === "all" || warningNamespace === ALL_NAMESPACES,
+    refreshKey: usageRefreshToken,
+  });
 
   // CS-06b-2c-2 (D-6): titlebar namespace picker — CACHE-ONLY sources: the
   // rows already in the live/merged view + every activity pin of this cluster
@@ -4588,18 +5033,29 @@ export default function App() {
     entries.map((e) => e.row),
     nsPins,
   );
-  const nsSelected: readonly string[] =
-    appliedAst.scope?.kind === "namespaces"
-      ? appliedAst.scope.namespaces
-      : appliedAst.scope?.kind === "namespace"
-        ? [appliedAst.scope.namespace]
-        : appliedAst.scope?.kind === "all"
-          ? []
-          : liveActivity !== null && liveActivity.namespace !== ALL_NAMESPACES
-            ? [liveActivity.namespace]
-            : [];
-  const nsDisabledReason =
-    liveActivity === null ? "Open a Pods tab to filter by namespace" : null;
+  // CS-43: the title-bar scope control. State comes from the focused tab; a
+  // `-n a,b` subset on the target tab is labelled `Namespaces (n)`.
+  const baseScopeControl = scopeControlState(shell, windowClusterId, isNamespaced, (gvr) => kindMetaOfGvr(gvr).label);
+  let scopeControl = baseScopeControl;
+  if (baseScopeControl.enabled) {
+    const target = shell.activities[baseScopeControl.targetId];
+    let subset: number | null = null;
+    if (target !== undefined && liveActivity !== null && target.id === liveActivity.id) {
+      subset = appliedAst.scope?.kind === "namespaces" ? appliedAst.scope.namespaces.length : null;
+    } else if (target?.route !== undefined && target.route !== "") {
+      const decoded = routeToFilter(target.route);
+      if (decoded.ok && decoded.ast.scope?.kind === "namespaces") subset = decoded.ast.scope.namespaces.length;
+    }
+    if (subset !== null) scopeControl = { ...baseScopeControl, label: `Namespaces (${subset})` };
+  }
+  const nsLoadNow = nsLoad !== null && nsLoad.clusterId === pinned?.id ? nsLoad : null;
+  const scopeNames = Array.from(new Set([...(nsLoadNow?.names ?? []), ...nsAvailable])).sort();
+  const onScopeChoose = (namespace: string): void => {
+    registry.dispatch(
+      { id: "workbench.switchNamespace", args: { namespace }, source: "menu" },
+      whenContextOf(document.activeElement),
+    );
+  };
 
   const failedError = status.state === "failed" ? status.error : null;
   const serverFilterFailed = failedError !== null && hasServerPart(appliedAst);
@@ -4636,7 +5092,6 @@ export default function App() {
     // (BUG-1: switching resource kind must not fall back to the default).
     // CS-26-6: choosing an item in the peeked left overlay closes it (F4).
     if (dockModeOf("left") === "auto") closeDockPeek("left");
-    setHelmOpen(false);
     setTopologyOpen(false);
     setApplyDocs((a) => ({ ...a, open: false }));
     const namespace = currentNamespace === "" ? ALL_NAMESPACES : currentNamespace;
@@ -4666,10 +5121,11 @@ export default function App() {
   // CS-06b-2c-1 (design wiring 4): the Columns menu lists only the columns
   // this view can actually show — `namespace` only with the Namespace column,
   // `cpu`/`mem` only where usage columns can be shown (never for a subset).
-  const usagePossible = !subsetMode && liveActivity !== null;
+  // CS-40: the menu only mounts with a live tab, so no `liveActivity` check;
+  // `ports` / `logs` are always listed.
   const availableColumns = HIDEABLE_POD_COLUMNS.filter((id) => {
     if (id === "namespace") return showNamespace;
-    if (id === "cpu" || id === "mem") return usagePossible;
+    if (id === "cpu" || id === "mem") return !subsetMode;
     return true;
   });
 
@@ -4720,80 +5176,98 @@ export default function App() {
         onKeyDown={onViewKeyDown}
         className="pods-view flex min-h-0 flex-1 flex-col outline-none focus-visible:border-accent"
       >
-        {/* Toolbar row */}
-        <div className="flex items-center gap-3 border-b border-border bg-bg2/50 px-3 py-1.5 text-xs text-muted">
-          <span data-testid="pods-scope">{scopeLabel}</span>
-          {statusText !== null && (
-            <span
-              data-testid="live-status"
-              aria-live="off"
-              className={`inline-flex items-center gap-1 ${statusToneClass}`}
-            >
-              <Icon name={statusIcon} className="shrink-0" />
-              {statusText}
-            </span>
-          )}
-          {stale && (
-            <span data-testid="stale-label" className="text-warn">
-              stale since {clockTime(staleTime)}
-            </span>
-          )}
-          <button
-            type="button"
-            data-testid="density-toggle"
-            aria-pressed={density === "comfortable"}
-            className="ml-auto rounded border border-border px-2 py-0.5 hover:text-accent"
-            onClick={toggleDensity}
-          >
-            Density
-          </button>
-          <button
-            type="button"
-            data-testid="refresh-pods"
-            disabled={busy}
-            className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 hover:text-accent disabled:opacity-50"
-            onClick={refresh}
-          >
-            <Icon name="refresh" className="shrink-0" />
-            {busy ? "Refresh (busy)" : "Refresh"}
-          </button>
-        </div>
-
-        {/* Filter row — CS-06b-2c-1: the Columns menu sits beside the bar
-            (live tab only; state lives on the activity, never in the route). */}
-        <div className="flex items-start gap-2 border-b border-border px-3 py-2">
-          <div className="min-w-0 flex-1">
-            <FilterBar
-              appliedText={appliedText}
-              onApply={handleApply}
-              onClear={handleClear}
-              serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
-              inputRef={filterInputRef}
-              kubectlTarget={
-                liveActivity
-                  ? { context: liveActivity.clusterId, namespace: liveActivity.namespace }
-                  : null
-              }
-              // CS-06b-2c-3 (D-3): cache-only sources, computed LAZILY on input
-              // change (never per render, never a request). Namespaces = the
-              // picker's list; label keys/values only while -L/--show-labels is
-              // applied (labels: null otherwise → never suggested). Pods bar only.
-              getSuggestionSources={() => ({
-                namespaces: nsAvailable,
-                labels: needsLabels(appliedAst)
-                  ? collectLabelSuggestions(entries.slice(0, MAX_LABEL_SCAN_ROWS).map((e) => e.labels))
-                  : null,
-              })}
-            />
-          </div>
-          {liveActivity !== null && (
-            <PodsColumnsMenu
-              columns={liveActivity.columns ?? {}}
-              available={availableColumns}
-              onChange={handleColumnsChange}
-            />
-          )}
-        </div>
+        {/* CS-44: the shared ListFrame header — title, count, meta (scope, live status, stale),
+            filter (+ status chips) and controls Refresh, Columns, Density. The body chain below
+            stays in App (ready state), so the frame only provides the header. */}
+        <ListFrame
+          title={kindTitle(null, "pods")}
+          count={
+            showSkeleton
+              ? ""
+              : visibleRows.length < committedCount
+                ? `${visibleRows.length} of ${committedCount} pods`
+                : `${committedCount} ${committedCount === 1 ? "pod" : "pods"}`
+          }
+          state={{ kind: "ready" }}
+          meta={
+            <>
+              <span data-testid="pods-scope" className="text-xs text-muted">
+                {scopeLabel}
+              </span>
+              {statusText !== null && (
+                <span
+                  data-testid="live-status"
+                  aria-live="off"
+                  className={`inline-flex items-center gap-1 text-xs ${statusToneClass}`}
+                >
+                  <Icon name={statusIcon} className="shrink-0" />
+                  {statusText}
+                </span>
+              )}
+              {stale && (
+                <span data-testid="stale-label" className="text-xs text-warn">
+                  stale since {clockTime(staleTime)}
+                </span>
+              )}
+            </>
+          }
+          filter={
+            <>
+              <FilterBar
+                appliedText={appliedText}
+                onApply={handleApply}
+                onClear={handleClear}
+                placeholder={filterPlaceholder("Pods")}
+                serverError={serverFilterFailed && failedError !== null ? sanitizedHint(failedError) : null}
+                inputRef={filterInputRef}
+                kubectlTarget={
+                  liveActivity
+                    ? { context: liveActivity.clusterId, namespace: liveActivity.namespace }
+                    : null
+                }
+                // CS-06b-2c-3 (D-3): cache-only sources, computed LAZILY on input
+                // change (never per render, never a request). Namespaces = the
+                // picker's list; label keys/values only while -L/--show-labels is
+                // applied (labels: null otherwise → never suggested). Pods bar only.
+                getSuggestionSources={() => ({
+                  namespaces: nsAvailable,
+                  labels: needsLabels(appliedAst)
+                    ? collectLabelSuggestions(entries.slice(0, MAX_LABEL_SCAN_ROWS).map((e) => e.labels))
+                    : null,
+                })}
+              />
+              {liveActivity !== null && (
+                <PodsStatusChips active={activeStatusChips} counts={statusChipCounts} onToggle={handleToggleStatusChip} />
+              )}
+            </>
+          }
+          controls={
+            <>
+              <IconButton
+                icon="refresh"
+                label={busy ? "Refresh (busy)" : "Refresh"}
+                data-testid="refresh-pods"
+                disabled={busy}
+                onClick={refresh}
+              />
+              {/* CS-06b-2c-1: the Columns menu (live tab only; state lives on the activity). */}
+              {liveActivity !== null && (
+                <PodsColumnsMenu
+                  columns={liveActivity.columns ?? {}}
+                  available={availableColumns}
+                  onChange={handleColumnsChange}
+                />
+              )}
+              <IconButton
+                icon="density"
+                label="Density"
+                data-testid="density-toggle"
+                aria-pressed={density === "comfortable"}
+                onClick={toggleDensity}
+              />
+            </>
+          }
+        >
 
         {/* CS-06b-2a (design wiring 6, ui-ux §2.3): isolated namespace failures
             — shown only when SOME (not every) namespace failed. Icon + text
@@ -4869,9 +5343,15 @@ export default function App() {
                 // CS-29a (29-5): while a usage sort is active the rows are
                 // usage-sorted — no column header may claim the order
                 // (aria-sort "none"); the kubectl sort resumes when it ends.
-                sort={activeUsageSort !== null ? null : (appliedAst.sort ?? null)}
+                sort={
+                  activeUsageSort !== null || activePortsSort !== null || activeStatusSort !== null
+                    ? null
+                    : (appliedAst.sort ?? null)
+                }
                 onSort={handleHeaderSort}
                 usageSortable={{ sort: activeUsageSort, onSort: handleUsageSort }}
+                portsColumn={{ sortable: { sort: activePortsSort, onSort: handlePortsSort } }}
+                statusSort={{ sort: activeStatusSort, onSort: handleStatusSort }}
                 loadUsageList={loadPodUsageList}
                 columns={liveActivity?.columns ?? {}}
                 onColumnsChange={handleColumnsChange}
@@ -4888,6 +5368,8 @@ export default function App() {
                 density={density}
                 onOpenLogs={openLogs}
                 rowActions={rowActions}
+                bulk={bulkConfig}
+                rowMenu={podRowMenuConfig}
                 openOnClick
                 onSelectionChange={(pod) => retargetInspector("v1/pods", pod.namespace, pod.name)}
                 labels={
@@ -4905,10 +5387,12 @@ export default function App() {
                 // state) so the row sort reads the SAME scope identity.
                 usageArgs={podsUsageArgs}
                 usageRefreshToken={usageRefreshToken}
+                warnings={podWarningMap}
               />
             </div>
           )}
         </div>
+        </ListFrame>
       </div>
     );
   };
@@ -4926,7 +5410,14 @@ export default function App() {
     // CS-15: session kinds render in ANY zone and are never stale — the
     // stream stays pinned to the cluster it was opened on (UXR-1/UXR-14).
     if (activity.kind === "logs") {
-      return <LogsView key={activity.id} activity={activity} sessions={sessions} />;
+      return (
+        <LogsView
+          key={activity.id}
+          activity={activity}
+          sessions={sessions}
+          containerRequest={logsRequests[dedupeKey(activity)]}
+        />
+      );
     }
     // CS-09-2: `yaml` is a DATA kind pinned at open time. The branch sits
     // BEFORE the generic stale panel: a stale/disconnected yaml tab keeps its
@@ -4947,6 +5438,8 @@ export default function App() {
       return (
         <ManifestEditor
           key={activity.id}
+          safeCluster={windowSafe}
+          onOpenClusters={openClusters}
           clusterId={activity.clusterId}
           target={yamlTarget}
           locked={locked}
@@ -5010,62 +5503,48 @@ export default function App() {
         // scope="cluster" (Delete… only, protected/RBAC-aware); namespaced
         // objects keep the CS-12 behaviour. YAML goes THROUGH the registry (R2).
         const objClusterScope = objNs === null || objNs === "";
-        const objActions = (
-          <>
-            <button
-              type="button"
-              data-testid="object-inspector-yaml"
-              aria-label="Open YAML"
-              title="Open YAML (y)"
-              onClick={() =>
-                registry.dispatch(
-                  {
-                    id: "resource.editYaml",
-                    args: { gvr, name: objName, ...(objNs !== null ? { namespace: objNs } : {}) },
-                    source: "menu",
-                  },
-                  whenContextOf(document.activeElement),
-                )
-              }
-              className="rounded border border-border px-1.5 py-0.5 text-xs text-muted hover:text-fg"
-            >
-              YAML
-            </button>
-            <button
-              type="button"
-              data-testid="object-inspector-copy"
-              aria-label="Copy name"
-              title="Copy name"
-              onClick={() => void copyText(objName).catch(() => undefined)}
-              className="rounded border border-border px-1.5 py-0.5 text-xs text-muted hover:text-fg"
-            >
-              Copy
-            </button>
-            {pinned !== null ? (
-              <ResourceActions
-                clusterId={pinned.id}
-                target={objRef}
-                scope={objClusterScope ? "cluster" : "namespaced"}
-                onAction={(kind) => {
-                  if (objClusterScope) {
-                    // CS-28: the cluster surface uses the SAME resource.delete
-                    // handler (openMutation). The registry schema keeps
-                    // `namespace` required (frozen TARGET_ARGS; Q4: the
-                    // command path stays closed for cluster-scoped objects),
-                    // so the button calls the handler directly — same guards,
-                    // same ONE dialog; the backend proves the scope.
-                    openMutation(kind, { gvr, name: objName });
-                    return;
-                  }
-                  registry.dispatch(
-                    { id: `resource.${kind}`, args: { gvr, namespace: objNs, name: objName }, source: "menu" },
-                    whenContextOf(document.activeElement),
-                  );
-                }}
-              />
-            ) : null}
-          </>
-        );
+        // CS-46: Copy name / Edit YAML come from the inspector model (same registry
+        // command); Scale/Restart are icons in the row, Delete only in the ⋯ menu —
+        // both halves are the SAME ResourceActions gating and the SAME dispatch.
+        const onObjAction = (kind: MutationKind): void => {
+          if (objClusterScope) {
+            // CS-28: the cluster surface uses the SAME resource.delete
+            // handler (openMutation). The registry schema keeps
+            // `namespace` required (frozen TARGET_ARGS; Q4: the
+            // command path stays closed for cluster-scoped objects),
+            // so the button calls the handler directly — same guards,
+            // same ONE dialog; the backend proves the scope.
+            openMutation(kind, { gvr, name: objName });
+            return;
+          }
+          registry.dispatch(
+            { id: `resource.${kind}`, args: { gvr, namespace: objNs, name: objName }, source: "menu" },
+            whenContextOf(document.activeElement),
+          );
+        };
+        const objResourceActions = (part: "row" | "menu") =>
+          pinned !== null ? (
+            <ResourceActions
+              presentation="frame"
+              framePart={part}
+              safeCluster={windowSafe}
+              onOpenClusters={openClusters}
+              clusterId={pinned.id}
+              target={objRef}
+              scope={objClusterScope ? "cluster" : "namespaced"}
+              onAction={onObjAction}
+            />
+          ) : undefined;
+        const onObjEditYaml = (): void => {
+          registry.dispatch(
+            {
+              id: "resource.editYaml",
+              args: { gvr, name: objName, ...(objNs !== null ? { namespace: objNs } : {}) },
+              source: "menu",
+            },
+            whenContextOf(document.activeElement),
+          );
+        };
         return (
           <ObjectInspector
             key={activity.id}
@@ -5077,7 +5556,13 @@ export default function App() {
             resolveOwner={resolveOwner}
             onShowResource={showOwnerResource}
             serviceForward={serviceForwardController}
-            actions={objActions}
+            rememberSections={settings.values.inspectorRememberCollapsed}
+            sectionShortcuts={settings.values.inspectorSectionShortcuts}
+            keepDeletedSnapshot={settings.values.inspectorKeepDeletedSnapshot}
+            serviceEndpoints={settings.values.inspectorServiceEndpoints}
+            actions={objResourceActions("row")}
+            menuActions={objResourceActions("menu")}
+            onEditYaml={onObjEditYaml}
             topology={
               pinned !== null && !objClusterScope && objNs !== null && topoKindOfGvr(gvr) !== null
                 ? {
@@ -5107,13 +5592,48 @@ export default function App() {
               startShellFlow({ namespace: activity.namespace, name: shellPod }, trigger, trigger);
             }
           : undefined;
+      // CS-34-6: per-container Logs / Shell on the container cards. Shell
+      // opens a new exec tab directly (no picker) — InspectorView only enables
+      // it for a running main container.
+      const onContainerLogs =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? (container: string) => openLogs({ namespace: activity.namespace, name: shellPod }, container)
+          : undefined;
+      const onContainerShell =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? (container: string) =>
+              openExecTab(
+                { namespace: activity.namespace, pod: shellPod, container, shell: DEFAULT_EXEC_SHELL },
+                pinned.id,
+              )
+          : undefined;
+      // CS-39: port buttons on the container cards run the same CS-11 dialog
+      // flow with the clicked port preselected. The trigger is found by exact
+      // data-testid comparison (never interpolated into a selector; WKWebView
+      // does not focus a clicked button, so activeElement is unreliable).
+      const onPortForward =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? (container: string, port: number) => {
+              const want = `inspector-port-dialog-${container}-${port}-tcp`;
+              const trigger =
+                Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="inspector-port-"]')).find(
+                  (el) => el.getAttribute("data-testid") === want,
+                ) ?? null;
+              startPfFlow({ namespace: activity.namespace, name: shellPod }, trigger, trigger, { container, port });
+            }
+          : undefined;
       // CS-12-2 (design §4.5 / ui-ux §2.1): RBAC-aware Delete… for this pod of
       // the window's cluster. Same guard as Shell (connected + real pod +
       // namespaced); the button dispatches resource.delete (source "menu") —
       // the handler re-checks the cluster and opens the one confirm dialog.
-      const inspectorActions =
+      // CS-46: Pod Delete lives only in the ⋯ menu (frame presentation, menu part).
+      const inspectorMenuActions =
         pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES ? (
           <ResourceActions
+            presentation="frame"
+            framePart="menu"
+            safeCluster={windowSafe}
+            onOpenClusters={openClusters}
             clusterId={pinned.id}
             target={{ group: "", version: "v1", resource: "pods", namespace: activity.namespace, name: shellPod }}
             onAction={(kind) => {
@@ -5128,14 +5648,44 @@ export default function App() {
             }}
           />
         ) : undefined;
+      const onPodEditYaml =
+        pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
+          ? () =>
+              registry.dispatch(
+                {
+                  id: "resource.editYaml",
+                  args: { gvr: "v1/pods", name: shellPod, namespace: activity.namespace },
+                  source: "menu",
+                },
+                whenContextOf(document.activeElement),
+              )
+          : undefined;
       return (
         <InspectorView
           key={activity.id}
           activity={activity}
-          loadDescribe={describePod}
+          loadDescribe={inspectorPrefetch.load}
+          peekDescribe={(c, n, p) => {
+            const hit = inspectorPrefetch.peek(c, n, p);
+            return hit?.kind === "fresh" ? { data: hit.data, fetchedAt: hit.fetchedAt } : null;
+          }}
+          loadPodEnvironment={resourcePodEnvironment}
           focusToken={focusToken}
           onShell={onShell}
-          actions={inspectorActions}
+          onContainerLogs={onContainerLogs}
+          onContainerShell={onContainerShell}
+          onPortForward={onPortForward}
+          portForwards={forwardInfos}
+          onOpenPortForwards={() => setForwardsOpen(true)}
+          safeCluster={windowSafe}
+          menuActions={inspectorMenuActions}
+          onEditYaml={onPodEditYaml}
+          rememberSections={settings.values.inspectorRememberCollapsed}
+          sectionShortcuts={settings.values.inspectorSectionShortcuts}
+          keepDeletedSnapshot={settings.values.inspectorKeepDeletedSnapshot}
+          rawJson={settings.values.inspectorPodRawJson}
+          loadManifest={(cid, t) => viewManifest(cid, { ...t, namespace: t.namespace ?? null })}
+          onClose={() => onTabClose(activity.id)}
           topology={
             pinned !== null && shellPod !== null && activity.namespace !== ALL_NAMESPACES
               ? {
@@ -5152,6 +5702,44 @@ export default function App() {
     // sits AFTER the stale check, so a tab pinned to another cluster shows
     // `stale-tab` and never lists (design.md §"App wiring"). Remount per tab
     // (`key`): each focus reloads the first page (Q6 — snapshot, no cache).
+    // CS-53 (design §1c): `helm` is a DATA tab of `main` — after the stale check.
+    // The TAB owns scope + selection: `namespace` = activity.namespace, the
+    // release = the `release/<ns>/<name>` target; changes go through `setHelmView`.
+    if (activity.kind === "helm" && pinned !== null) {
+      const parts = activity.target.split("/");
+      const selected =
+        parts.length === 3 && parts[0] === "release" ? { namespace: parts[1], name: parts[2] } : null;
+      const win = currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? null : currentNamespace;
+      return (
+        <HelmPanel
+          key={pinned.id}
+          safeCluster={windowSafe}
+          onOpenClusters={openClusters}
+          clusterId={pinned.id}
+          context={pinned.contextName}
+          namespace={activity.namespace}
+          selected={selected}
+          narrowTo={win}
+          onSelect={(ref) =>
+            dispatchShell({
+              type: "setHelmView",
+              id: activity.id,
+              namespace: activity.namespace,
+              target: ref === null ? "" : `release/${ref.namespace}/${ref.name}`,
+            })
+          }
+          onScope={(ns) =>
+            dispatchShell({
+              type: "setHelmView",
+              id: activity.id,
+              namespace: ns,
+              target: ns === "*" || selected?.namespace === ns ? activity.target : "",
+            })
+          }
+          onOpenInEditor={(text) => setApplyDocs((a) => ({ open: true, text, seq: a.seq + 1 }))}
+        />
+      );
+    }
     if (activity.kind === "resources") {
       // CS-16b: the go-to row applies only to the tab it was requested for.
       const select =
@@ -5179,6 +5767,8 @@ export default function App() {
               // opens the DrainDialog (22-5).
               const workload = rolloutSupported(ref) ? (
                 <RolloutButton
+                  safeCluster={windowSafe}
+                  onOpenClusters={openClusters}
                   onClick={() =>
                     registry.dispatch(
                       {
@@ -5195,6 +5785,8 @@ export default function App() {
                   clusterId={pinned.id}
                   target={ref}
                   unschedulable={null}
+                  safeCluster={windowSafe}
+                  onOpenClusters={openClusters}
                   onAction={(kind) =>
                     registry.dispatch(
                       { id: `resource.${kind}`, args: { name: row.name }, source: "menu" },
@@ -5211,6 +5803,8 @@ export default function App() {
                 const clusterDelete =
                   clusterActionsFor(clusterRef).length === 0 ? null : (
                     <ResourceActions
+                      safeCluster={windowSafe}
+                      onOpenClusters={openClusters}
                       clusterId={pinned.id}
                       target={clusterRef}
                       scope="cluster"
@@ -5235,6 +5829,8 @@ export default function App() {
               if (actionsFor(ref).length === 0) return workload;
               const cs12 = (
                 <ResourceActions
+                  safeCluster={windowSafe}
+                  onOpenClusters={openClusters}
                   clusterId={pinned.id}
                   target={ref}
                   onAction={(kind) => {
@@ -5320,6 +5916,9 @@ export default function App() {
             initialSort={top !== null ? { id: TOP_BY_CPU.kind === "cpu" ? "cpu" : "mem", dir: TOP_BY_CPU.dir } : undefined}
             activity={activity}
             clusterId={pinned !== null ? pinned.id : null}
+            sortCycle={tableSettings.sortCycle}
+            bulk={bulkConfig}
+            rowMenu={rowMenuConfigFull}
             select={select}
             rowActions={rowActions}
             onRowAction={onRowAction}
@@ -5329,8 +5928,19 @@ export default function App() {
       }
       return (
         <ResourceTable
-          key={activity.id}
+          key={`${activity.id}:${activity.namespace}`}
           activity={activity}
+          onShowAllNamespaces={() =>
+            dispatchShell({
+              type: "setNamespace",
+              id: activity.id,
+              namespace: ALL_NAMESPACES,
+              route: rescopedRoute(activity.route),
+            })
+          }
+          sortCycle={tableSettings.sortCycle}
+          bulk={bulkConfig}
+          rowMenu={rowMenuConfigFull}
           select={select}
           rowActions={rowActions}
           onRowAction={onRowAction}
@@ -5408,6 +6018,8 @@ export default function App() {
                 clusterId={rolloutFlow.clusterId}
                 target={rolloutFlow.target}
                 reloadToken={rolloutReload}
+                safeCluster={windowSafe}
+                onOpenClusters={openClusters}
                 onClose={() => setRolloutFlow(null)}
                 onUndo={(revision) =>
                   setOpsFlow({
@@ -5447,18 +6059,11 @@ export default function App() {
         </div>
       );
     }
-    if (contexts !== null && contexts.length === 0) {
-      return (
-        <MainPlaceholder
-          heading="No Kubernetes contexts found"
-          body="Add a kubeconfig or set the KUBECONFIG environment variable, then restart k8x."
-        />
-      );
-    }
     return (
-      <MainPlaceholder
-        heading="No cluster connected"
-        body="Select a kubeconfig context in the title bar to see its pods."
+      <EmptyMain
+        contextCount={contexts === null ? null : contexts.length}
+        onChooseContext={focusPicker}
+        onReload={reloadContexts}
       />
     );
   };
@@ -5515,6 +6120,9 @@ export default function App() {
                 onMoveToGroup={onMoveToGroupTab}
                 splitActive={shell.split !== null}
                 onRedock={layoutRole === "popout" ? redockTab : undefined}
+                safeCluster={windowSafe}
+                isNamespaced={isNamespaced}
+                onToggleSafe={safeState !== null ? toggleWindowSafe : undefined}
               />
             </div>
           </div>
@@ -5526,6 +6134,9 @@ export default function App() {
               <TerminalView
                 activity={t}
                 visible={isActive}
+                safeCluster={windowSafe}
+                safeContext={safeContext}
+                onOpenClusters={openClusters}
                 onSession={onTerminalSession}
                 onNavigate={onTerminalNavigate}
                 onOpenObject={onTerminalOpenObject}
@@ -5583,8 +6194,12 @@ export default function App() {
         data-testid={`zone-${zone}`}
         aria-label={ZONE_LABELS[zone]}
         className={className}
+        style={zone === "right" && mode === "docked" ? { width: `${inspectorWidth}px` } : undefined}
         hidden={!shown}
       >
+        {zone === "right" && active !== null && (
+          <InspectorResizeHandle width={inspectorWidth} onResize={setInspectorWidth} onCommit={commitInspectorWidth} />
+        )}
         {zoneTabs.length > 0 && (
           <div className="flex items-stretch">
             <div className="min-w-0 flex-1">
@@ -5602,18 +6217,19 @@ export default function App() {
                 onMoveTo={onMoveTo}
                 onTogglePin={onTogglePin}
                 onDuplicate={onDuplicateTab}
+                safeCluster={windowSafe}
+                isNamespaced={isNamespaced}
+                onToggleSafe={safeState !== null ? toggleWindowSafe : undefined}
+                frameOwnsClose={zone === "right"}
               />
             </div>
             {zone === "bottom" && (
-              <button
-                type="button"
+              <IconButton
+                icon="terminal"
+                label="New terminal"
                 data-testid="terminal-new"
-                aria-label="New terminal"
-                className="shrink-0 border-b border-border bg-panel px-3 text-xs text-muted hover:text-fg"
                 onClick={openExtraTerminal}
-              >
-                + Terminal
-              </button>
+              />
             )}
             {dockId !== null && (
               <div className="flex shrink-0 items-center border-b border-border bg-panel px-1">
@@ -5623,6 +6239,7 @@ export default function App() {
                   pinned={mode !== "auto"}
                   onTogglePin={() => onDockTogglePin(dockId)}
                   onHide={() => onDockHide(dockId)}
+                  hidePin={dockId === "right"}
                 />
               </div>
             )}
@@ -5635,6 +6252,9 @@ export default function App() {
               <TerminalView
                 activity={t}
                 visible={isActive}
+                safeCluster={windowSafe}
+                safeContext={safeContext}
+                onOpenClusters={openClusters}
                 onSession={onTerminalSession}
                 onNavigate={onTerminalNavigate}
                 onOpenObject={onTerminalOpenObject}
@@ -5706,11 +6326,12 @@ export default function App() {
     if (el === null) {
       return { left: Math.max(8, Math.round(window.innerWidth / 2 - width / 2)), top: 96 };
     }
-    const rect = el.getBoundingClientRect();
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-    const below = rect.bottom + 4;
-    const top = below + 380 > window.innerHeight && rect.top > 384 ? rect.top - 384 : below;
-    return { left: Math.round(left), top: Math.round(Math.max(8, top)) };
+    const p = placePopover(
+      el.getBoundingClientRect(),
+      { width, height: 380 },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    return { left: Math.round(p.left), top: Math.round(p.top) };
   };
 
   /** CS-11-2: the forwards list sits above the statusbar's left side (ui-ux
@@ -5757,6 +6378,7 @@ export default function App() {
           <span data-testid="titlebar-logo" className="shrink-0 font-bold tracking-wide">
             k8<span className="text-accent">x</span>
           </span>
+          <DemoStrip />
           {/* CS-16b: the MAIN zone's active tab, editable at every level.
               Dispatch source `menu` — a user surface, never an agent one. */}
           {/* CS-27 (R-27-b): the cluster appears ONCE in the titlebar — this
@@ -5797,6 +6419,7 @@ export default function App() {
               {/* CS-26-5 (R-26-8): right after the New window button; disabled
                   without a cluster. Dispatch source `menu` — a user surface. */}
               <NewTerminalButton
+                safeCluster={windowSafe}
                 onClick={() =>
                   registryRef.current?.dispatch(
                     { id: "workbench.newTerminal", args: {}, source: "menu" },
@@ -5823,7 +6446,24 @@ export default function App() {
               contexts={contexts ?? []}
               value={selected}
               onChange={chooseContext}
+              safeContexts={
+                new Set(
+                  (safeList?.entries ?? []).filter((entry) => entry.state.safe).map((entry) => entry.contextName),
+                )
+              }
             />
+          )}
+          {/* CS-37 (ui-ux §2(e)): one-click manual mark next to the picker. */}
+          {pinned !== null && safeState !== null && (
+            <button
+              type="button"
+              data-testid="safe-cluster-toggle"
+              aria-pressed={windowSafe}
+              onClick={toggleWindowSafe}
+              className="rounded border border-border bg-panel px-2 py-1 text-xs text-fg outline-none hover:border-border2 focus-visible:ring-1 focus-visible:ring-accent"
+            >
+              {windowSafe ? "Remove safe flag" : "Mark as safe"}
+            </button>
           )}
           {windowError !== null && (
             <span data-testid="window-error" role="alert" className="text-xs text-err">
@@ -5834,17 +6474,25 @@ export default function App() {
               is connected, AFTER ContextPicker so the select stays the first
               focusable of this cell. Cache-only; never changes the context. */}
           {pinned !== null && layoutRole !== "popout" && (contexts !== null || viewError?.surface === "contexts") && (
-            <NamespacePicker
-              available={nsAvailable}
-              selected={nsSelected}
-              onApply={handleNamespacePick}
-              disabledReason={nsDisabledReason}
-            />
+            <div
+              onClickCapture={ensureNamespaceNames}
+              onKeyDownCapture={(e) => {
+                if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") ensureNamespaceNames();
+              }}
+            >
+              <NamespaceScope
+                state={scopeControl}
+                names={scopeNames}
+                namesStatus={nsLoadNow?.status ?? "ok"}
+                onChoose={onScopeChoose}
+                errorReason="the cluster did not return the list"
+              />
+            </div>
           )}
         </div>
       </header>
 
-      <main className="col-start-1 col-end-4 row-start-2 row-end-3 flex min-h-0">
+      <main className="col-start-1 col-end-4 row-start-2 row-end-3 flex min-h-0 overflow-hidden">
         {/* CS-21-1 (design wiring 2): the resource sidebar replaces the P0
             scaffold placeholder and exists ONLY while a cluster is connected
             (ui-ux §1: DOM order = tab order, titlebar → sidebar → main). */}
@@ -5880,9 +6528,15 @@ export default function App() {
                 onOpen={onNavOpen}
                 headerActions={leftHeaderActions}
                 helm={{
-                  active: helmOpen,
-                  onOpen: () => {
-                    registry.dispatch({ id: "helm.releases.open", args: {}, source: "menu" }, whenContextOf(document.activeElement));
+                  active: activeOf(shell, "main")?.kind === "helm",
+                  onOpen: (opts) => {
+                    if (dockModeOf("left") === "auto") closeDockPeek("left");
+                    navOpenOptsRef.current = { newTab: opts?.newTab === true };
+                    try {
+                      registry.dispatch({ id: "helm.releases.open", args: {}, source: "menu" }, whenContextOf(document.activeElement));
+                    } finally {
+                      navOpenOptsRef.current = null;
+                    }
                   },
                 }}
                 width={sidebarWidth}
@@ -5899,27 +6553,27 @@ export default function App() {
         <div className="relative flex min-w-0 flex-1 flex-col">
           {/* CS-33: the Helm view covers main while open; the zone stays mounted
               (hidden) so tab state survives. */}
-          <div className={(helmOpen || topologyOpen || applyDocs.open) && pinned !== null ? "hidden" : "contents"}>
+          <div className={(topologyOpen || applyDocs.open) && pinned !== null ? "hidden" : "contents"}>
             {renderZone("main", "flex min-h-0 flex-1 flex-col")}
           </div>
-          {applyDocs.open && !helmOpen && !topologyOpen && pinned !== null && (
+          {applyDocs.open && !topologyOpen && pinned !== null && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
-                <button
-                  type="button"
+                <IconButton
+                  icon="arrow-left"
+                  label="Back to tabs"
                   data-testid="apply-docs-back"
                   disabled={applyBusy}
                   onClick={() => setApplyDocs((a) => ({ ...a, open: false }))}
-                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg disabled:opacity-50"
-                >
-                  ← Back to tabs
-                </button>
+                />
               </div>
               {/* Default namespace = the picker's value; "all namespaces" falls
                   back to "default" (a namespaced document needs one). */}
               <ApplyDocuments
                 key={`${pinned.id}:${applyDocs.seq}`}
                 onApplyingChange={setApplyBusy}
+                safeCluster={windowSafe}
+                onOpenClusters={openClusters}
                 clusterId={pinned.id}
                 context={pinned.contextName}
                 namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? "default" : currentNamespace}
@@ -5927,17 +6581,15 @@ export default function App() {
               />
             </div>
           )}
-          {topologyOpen && !helmOpen && pinned !== null && (
+          {topologyOpen && pinned !== null && (
             <div className="flex min-h-0 flex-1 flex-col">
               <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
-                <button
-                  type="button"
+                <IconButton
+                  icon="arrow-left"
+                  label="Back to tabs"
                   data-testid="topology-back"
                   onClick={() => setTopologyOpen(false)}
-                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg"
-                >
-                  ← Back to tabs
-                </button>
+                />
               </div>
               {/* Namespace = the picker's value; "all namespaces" falls back to
                   "default" (the topology is always one namespace, design §4). */}
@@ -5952,30 +6604,6 @@ export default function App() {
                     node,
                   )
                 }
-              />
-            </div>
-          )}
-          {helmOpen && pinned !== null && (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="flex items-center border-b border-border bg-bg2 px-2 py-0.5">
-                <button
-                  type="button"
-                  data-testid="helm-back"
-                  onClick={() => setHelmOpen(false)}
-                  className="rounded px-2 py-0.5 text-sm text-muted hover:text-fg"
-                >
-                  ← Back to tabs
-                </button>
-              </div>
-              <HelmPanel
-                key={pinned.id}
-                clusterId={pinned.id}
-                context={pinned.contextName}
-                namespace={currentNamespace === "" || currentNamespace === ALL_NAMESPACES ? null : currentNamespace}
-                onOpenInEditor={(text) => {
-                  setHelmOpen(false);
-                  setApplyDocs((a) => ({ open: true, text, seq: a.seq + 1 }));
-                }}
               />
             </div>
           )}
@@ -6057,14 +6685,15 @@ export default function App() {
               className={
                 rightMode === "docked"
                   ? "contents"
-                  : "dock-overlay dock-overlay-right absolute inset-y-0 right-0 z-30 flex w-95 min-h-0 flex-col"
+                  : "dock-overlay dock-overlay-right absolute inset-y-0 right-0 z-30 flex min-h-0 flex-col"
               }
+              style={rightMode === "docked" ? undefined : { width: `${inspectorWidth}px` }}
               hidden={rightMode !== "docked" && !rightPeek}
             >
               {renderZone(
                 "right",
                 rightMode === "docked"
-                  ? "flex w-95 min-h-0 shrink-0 flex-col border-l border-border"
+                  ? "relative flex min-h-0 shrink-0 flex-col border-l border-border"
                   : "flex min-h-0 flex-1 flex-col border-l border-border",
               )}
             </div>
@@ -6209,13 +6838,26 @@ export default function App() {
             <Icon name="status-dot" className="shrink-0" />
             <span>{pinned.contextName} connected</span>
           </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 text-faint">
-            <Icon name="status-dot" className="shrink-0" />
-            no cluster
-          </span>
+        ) : null}
+        {(connecting !== null || disconnected !== null || pinned !== null) && (
+          <span className="text-border2">|</span>
         )}
-        <span className="text-border2">|</span>
+        {/* CS-37 (ui-ux §2(a)): after the connection text, before the
+            forwards badge; hidden unless this window's cluster is safe. */}
+        {safeState?.safe === true && (
+          <>
+            <SafeClusterItem
+              state={safeState}
+              onClick={() =>
+                registryRef.current?.dispatch(
+                  { id: "settings.openClusters", args: {}, source: "menu" },
+                  whenContextOf(document.activeElement),
+                )
+              }
+            />
+            <span className="text-border2">|</span>
+          </>
+        )}
         <PortForwardBadge
           count={forwardInfos.length}
           expanded={forwardsOpen}
@@ -6300,7 +6942,7 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === "Escape") setResetConfirmOpen(false);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50"
         >
           <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
             <p className="font-medium text-fg">Reset the saved layout for {pinned?.id ?? ""}?</p>
@@ -6341,7 +6983,7 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === "Escape") setConfirmClose(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50"
         >
           <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
             <p className="font-medium text-fg">
@@ -6407,7 +7049,7 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === "Escape") setDiscardConfirm(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-bg/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/50"
         >
           <div className="w-96 rounded border border-border bg-panel p-4 text-sm">
             <p className="font-medium text-fg">Discard unsent changes?</p>
@@ -6453,25 +7095,7 @@ export default function App() {
           contexts={contexts?.map((c) => c.name) ?? []}
           currentContext={pinned?.id ?? null}
           currentNamespace={currentNamespace === "" ? null : currentNamespace}
-          loadNamespaces={() => {
-            const cluster = pinnedRef.current;
-            if (cluster === null) return Promise.reject(new Error("no cluster connected"));
-            return listResourceTable({
-              clusterId: cluster.id,
-              group: "",
-              version: "v1",
-              resource: "namespaces",
-              namespace: null,
-              allNamespaces: false,
-              labelSelector: null,
-              fieldSelector: null,
-              limit: 500,
-              continueToken: null,
-            }).then((page) => ({
-              names: page.rows.map((r) => r.name),
-              truncated: page.continueToken !== null,
-            }));
-          }}
+          loadNamespaces={fetchNamespaceNames}
           loadKinds={() => {
             const cluster = pinnedRef.current;
             if (cluster === null) return Promise.reject(new Error("no cluster connected"));
@@ -6518,6 +7142,12 @@ export default function App() {
           onClose={closeOverlay}
           error={settingsError}
           showWindowsShell={IS_WINDOWS}
+          safeClusters={{
+            list: safeList,
+            focusContext: settingsFocusCluster,
+            onSet: setSafeFlag,
+            onSetAutoDetect: setSafeAutoDetect,
+          }}
         />
       )}
       {/* CS-30 30-3 (ui-ux §3–§6): the CLI bar — a second surface of the
@@ -6550,6 +7180,8 @@ export default function App() {
           <div className="fixed z-40" style={shellFlowAnchor()}>
             {shellFlow.status === "ready" && shellFlow.containers !== null ? (
               <PodExecPicker
+                safeCluster={windowSafe}
+                onOpenClusters={openClusters}
                 namespace={shellFlow.pod.namespace}
                 pod={shellFlow.pod.name}
                 containers={shellFlow.containers}
@@ -6602,11 +7234,12 @@ export default function App() {
           immediately with a skeleton while describePod resolves. Nothing is
           forwarded before Start; names are cluster data → text only (§7). */}
       {pfFlow !== null && (
-        <div className="fixed z-40" style={pfFlowAnchor()}>
+        <div className="fixed z-50" style={pfFlowAnchor()}>
           <PortForwardDialog
             namespace={pfFlow.pod.namespace}
             pod={pfFlow.pod.name}
             containers={pfFlow.containers}
+            preselected={pfFlow.preselected}
             activeCount={forwardInfos.length}
             onStart={confirmPfFlow}
             onCancel={cancelPfFlow}

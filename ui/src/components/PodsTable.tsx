@@ -25,6 +25,11 @@ import type { PodLabels } from "../lib/bindings";
 import type { SortableColumn, SortSpec } from "../lib/filter/sort";
 import type { UsageSortable } from "../lib/metrics/nodeUsage";
 import { usageCell, type UsageKind } from "../lib/metrics/usage";
+import { formatAgeShort } from "../lib/table/age";
+import { EMPTY_GLYPH } from "../lib/table/emptyGlyph";
+import { portsCellText, portsTooltip } from "../lib/table/podPorts";
+import type { WarningEvent } from "../lib/table/podWarnings";
+import { toneOfStatus } from "../lib/table/statusTone";
 import { LABELS_HEADER, labelValue, labelsText } from "../lib/table/labels";
 import {
   COLUMN_WIDTH_STEP,
@@ -44,6 +49,12 @@ import {
 import { notAvailableHint, rowActionForKey, rowMoveForKey, type RowAction } from "../lib/table/rowKeys";
 import { moveSelection, reconcileSelection, rowKey } from "../lib/table/selection";
 import Icon from "./icons/Icon";
+import IconButton from "./icons/IconButton";
+import { BulkSlot } from "./list/ListFrame";
+import { RowMenuButton, type PodMenuAction, type PodMenuModel, type RowMenuConfig } from "./list/RowMenu";
+
+import BulkBar, { BulkHeaderCheckbox, BulkRowCheckbox, useBulkSelection, type BulkConfig } from "./list/BulkBar";
+import type { BulkItem } from "../lib/mutation/bulk";
 
 /**
  * CS-08a: handlers per row action (UXR-5). An action WITHOUT a handler is
@@ -69,31 +80,13 @@ const TONE_CLASS: Record<StatusTone, string> = {
  * Completed, Unknown, unrecognised) → muted.
  */
 export function statusTone(status: string): StatusTone {
-  switch (status) {
-    case "Running":
-      return "ok";
-    case "Pending":
-      return "warn";
-    case "ContainerCreating":
-      return "info";
-    case "CrashLoopBackOff":
-    case "BackOff":
-    case "Evicted":
-    case "Failed":
-      return "err";
-    default:
-      return "muted";
-  }
+  // CS-35 (35-2): the shared mapping (lib/table/statusTone); neutral → muted here.
+  const tone = toneOfStatus(status);
+  return tone === "neutral" ? "muted" : tone;
 }
 
-/** kubectl-style age: 42s · 14m · 4h · 3d (`null` → "—", ui-ux §4 S6). */
-export function formatAge(ageSecs: number | null | undefined): string {
-  if (ageSecs == null) return "—";
-  if (ageSecs < 60) return `${ageSecs}s`;
-  if (ageSecs < 3_600) return `${Math.floor(ageSecs / 60)}m`;
-  if (ageSecs < 86_400) return `${Math.floor(ageSecs / 3_600)}h`;
-  return `${Math.floor(ageSecs / 86_400)}d`;
-}
+/** CS-35 (35-2): one age format for every list (lib/table/age); `null` → "—". */
+export const formatAge = formatAgeShort;
 
 /** Row height (px) per density (design.md §PodsTable: compact 30 / comfortable 38). */
 function rowHeight(density: "compact" | "comfortable"): number {
@@ -247,6 +240,25 @@ type PodsTableProps = {
    *   moves grid focus.
    */
   onColumnsChange?: (next: PodColumnState) => void;
+  /**
+   * CS-35 (35-8): opt-in bulk Delete. Given: a checkbox column FIRST (header = tri-state over
+   * the rows in `pods`, i.e. the filtered list; a row that leaves `pods` is unchecked) and a
+   * `BulkBar` while rows are checked. Absent ⇒ the table is unchanged.
+   */
+  bulk?: BulkConfig;
+  /** CS-35 G2 H2 (35-6): per-row action menu (RBAC from `access`); absent = no extra column. */
+  rowMenu?: RowMenuConfig;
+  /** CS-40: opt-in Ports column (see {@link PodsPortsColumn}); absent = no Ports column. */
+  portsColumn?: PodsPortsColumn;
+  /** CS-55: opt-in Status header sort (see {@link PodsStatusSort}); absent = plain header. */
+  statusSort?: PodsStatusSort;
+  /**
+   * CS-44: Warning events per pod (`podWarnings`, key `namespace/name`). Absent → no Warning
+   * column (the CS-05/06/40 column set stays frozen). Given → a `Warning` column right after
+   * `Restarts` (hideable like the others); cell `pod-warning-<name>` = reason as text (`reason ×N`
+   * when N > 1), `title` = message, no event → the empty glyph. Text only, never HTML.
+   */
+  warnings?: ReadonlyMap<string, WarningEvent>;
 };
 
 /**
@@ -303,33 +315,66 @@ export type PodsUsageColumns = {
   sortable?: UsageSortable;
 };
 
-export const USAGE_CPU_HEADER = "CPU (metrics-server)";
-export const USAGE_MEM_HEADER = "MEM (metrics-server)";
+/** CS-40 D2: short headers; the source moves to the header tooltip. */
+export const USAGE_CPU_HEADER = "CPU";
+export const USAGE_MEM_HEADER = "MEM";
 export const USAGE_CPU_HEADER_TITLE = "Current CPU usage · source: metrics-server";
 export const USAGE_MEM_HEADER_TITLE = "Current memory working set · source: metrics-server";
+/** CS-40: header tooltip of both usage columns while metrics-server is unavailable. */
+export const USAGE_UNAVAILABLE_HEADER_TITLE = "Requires metrics-server";
+
+/**
+ * CS-40 (design §3.3): opt-in Ports column. Absent → no Ports column. Given → a
+ * `Ports` header after `MEM` (after `Restarts` without usage columns), before
+ * `Node`. `sortable` makes the header a button; rows are sorted by the CALLER
+ * (App), like the CS-29a usage sort.
+ */
+export type PodsPortsColumn = {
+  sortable?: { sort: "asc" | "desc" | null; onSort: () => void };
+};
+
+/** CS-55: opt-in Status header sort; rows are sorted by the CALLER (App). */
+export type PodsStatusSort = { sort: "asc" | "desc" | null; onSort: () => void };
 
 /** CS-08a: how long a "not available yet" hint stays visible. */
 export const ROW_HINT_MS = 4000;
+
+/** Plain-text message of a rejected pod-menu action (typed IPC error, Error or anything else). */
+function hintMessage(err: unknown): string {
+  const raw =
+    typeof err === "object" && err !== null && "message" in err && typeof err.message === "string"
+      ? err.message
+      : "unknown error";
+  return raw.slice(0, 200);
+}
 
 /** CS-06 virtualization default viewport (design.md §PodsTable). */
 export const DEFAULT_VIEWPORT_HEIGHT = 600;
 
 /** Column headers, with `Namespace` inserted after `Name` when requested
  *  and the CS-17 usage columns after `Restarts` when `usage` is given. */
-function columnsFor(showNamespace: boolean, withUsage: boolean): string[] {
+function columnsFor(showNamespace: boolean, withUsage: boolean, withPorts: boolean, withWarnings: boolean): string[] {
   const columns = showNamespace
     ? ["Status", "Name", "Namespace", "Ready", "Restarts", "Node", "IP", "Age"]
     : [...BASE_COLUMNS];
   if (withUsage) {
     columns.splice(columns.indexOf("Restarts") + 1, 0, USAGE_CPU_HEADER, USAGE_MEM_HEADER);
   }
+  // CS-44: Warning sits right after Restarts (before the usage columns, Ports and Node).
+  if (withWarnings) columns.splice(columns.indexOf("Restarts") + 1, 0, WARNING_HEADER);
+  if (withPorts) columns.splice(columns.indexOf("Node"), 0, PORTS_HEADER);
   return columns;
 }
 
-/** `title` of a usage column header (source label); other headers: none. */
-function headerTitle(col: string): string | undefined {
-  if (col === USAGE_CPU_HEADER) return USAGE_CPU_HEADER_TITLE;
-  if (col === USAGE_MEM_HEADER) return USAGE_MEM_HEADER_TITLE;
+const PORTS_HEADER = POD_COLUMN_LABELS.ports;
+const WARNING_HEADER = POD_COLUMN_LABELS.warning;
+
+/** `title` of a usage column header (source label, or the CS-40 unavailable hint); other headers: none. */
+function headerTitle(col: string, usageUnavailable: boolean): string | undefined {
+  if (col === USAGE_CPU_HEADER || col === USAGE_MEM_HEADER) {
+    if (usageUnavailable) return USAGE_UNAVAILABLE_HEADER_TITLE;
+    return col === USAGE_CPU_HEADER ? USAGE_CPU_HEADER_TITLE : USAGE_MEM_HEADER_TITLE;
+  }
   return undefined;
 }
 
@@ -385,6 +430,28 @@ function UsageCells({
 }
 
 /**
+ * CS-44: the Warning cell of one row — reason as text (`reason ×N` for N > 1), message as the
+ * `title`; no event → the empty glyph. Cluster text: text node + attribute only, never HTML.
+ */
+/** U+00D7 built from its code point: the glyph-icon source scan bans the literal character. */
+const MULTIPLY_SIGN = String.fromCharCode(0xd7);
+
+function WarningCell({ pod, warnings }: { pod: PodRow; warnings: ReadonlyMap<string, WarningEvent> }) {
+  const event = warnings.get(rowKey(pod));
+  return (
+    <td
+      className={`px-2 py-1 ${event === undefined ? "text-faint" : "text-warn"}`}
+      data-testid={`pod-warning-${pod.name}`}
+      title={event?.message}
+    >
+      <div className="max-w-[12rem] truncate">
+        {event === undefined ? EMPTY_GLYPH : event.count > 1 ? `${event.reason} ${MULTIPLY_SIGN}${event.count}` : event.reason}
+      </div>
+    </td>
+  );
+}
+
+/**
  * CS-06b-2a: the label cells of one row — `-L` keys first, then the
  * `--show-labels` column. Text node + `title` attribute only (labels are
  * untrusted cluster data, already sanitized + capped by Rust; never raw HTML).
@@ -433,6 +500,11 @@ export default function PodsTable({
   usageSortable,
   columns: columnState,
   onColumnsChange,
+  bulk,
+  rowMenu,
+  portsColumn,
+  statusSort,
+  warnings,
 }: PodsTableProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const size = rowHeight(density);
@@ -544,6 +616,20 @@ export default function PodsTable({
   // ---- CS-08a selection + keys (only while `rowActions` is given) ----------
   const interactive = rowActions !== undefined;
   const keys = pods.map(rowKey);
+  // CS-35 (35-8): `pods` is already the filtered list, so a row that leaves it is dropped.
+  const multi = useBulkSelection(keys, keys, bulk?.hiddenRows ?? "unselect", true);
+  const bulkItems: BulkItem[] = [];
+  if (bulk !== undefined) {
+    for (const p of pods) {
+      const key = rowKey(p);
+      if (multi.sel.has(key)) {
+        bulkItems.push({
+          key,
+          target: { group: "", version: "v1", resource: "pods", namespace: p.namespace, name: p.name },
+        });
+      }
+    }
+  }
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [prevPods, setPrevPods] = useState<PodRow[]>(pods);
   const [hint, setHint] = useState<string | null>(null);
@@ -579,6 +665,30 @@ export default function PodsTable({
       hintTimer.current = null;
       setHint(null);
     }, ROW_HINT_MS);
+  };
+
+  // CS-40 (40-3): pod menu model from the row, and the action hand-off. A returned promise that
+  // rejects (a quick-forward failure) is shown in the row hint; the menu is already closed.
+  const podMenuProps = (pod: PodRow): { pod?: PodMenuModel; onPodAction?: (a: PodMenuAction) => void } => {
+    const podCfg = rowMenu?.pod;
+    if (podCfg === undefined) return {};
+    return {
+      pod: {
+        containers: pod.containers ?? [],
+        defaultContainer: pod.defaultContainer ?? null,
+        ports: pod.ports ?? [],
+        safeCluster: podCfg.safeCluster,
+      },
+      onPodAction: (action) => {
+        const failed = (err: unknown) => showHint(`Port forward failed: ${hintMessage(err)}`);
+        try {
+          const result = podCfg.onAction(action, { namespace: pod.namespace, name: pod.name });
+          if (result !== undefined) void result.catch(failed);
+        } catch (err) {
+          failed(err);
+        }
+      },
+    };
   };
 
   const virtualizer = useVirtualizer({
@@ -664,7 +774,11 @@ export default function PodsTable({
   const lastItem = items[items.length - 1];
   const padTop = first ? first.start : 0;
   const padBottom = lastItem ? Math.max(0, totalSize - lastItem.end) : 0;
-  const columns = columnsFor(showNamespace, effectiveUsage !== undefined);
+  const columns = columnsFor(showNamespace, effectiveUsage !== undefined, portsColumn !== undefined, warnings !== undefined);
+  // CS-44: one trailing Actions column while the Logs button and/or the row menu exist.
+  const showLogs = onOpenLogs !== undefined && isVisible("logs");
+  const hasActions = showLogs || rowMenu !== undefined;
+  const usageUnavailable = effectiveUsage?.state?.state === "unavailable";
   // CS-06b-2a: label columns only when at least one is requested — absent or
   // empty `labels` keeps the frozen CS-05/06/08a/15/17 column set.
   const labelCols =
@@ -672,6 +786,28 @@ export default function PodsTable({
 
   return (
     <>
+      {/* CS-44: reserved slot — idle hint ↔ live bar, so selecting rows never moves the table. */}
+      {bulk !== undefined && (
+        <BulkSlot>
+          {bulkItems.length > 0 && (
+            <BulkBar
+              clusterId={bulk.clusterId}
+              items={bulkItems}
+              access={bulk.access}
+              ops={bulk.ops}
+              threshold={bulk.threshold}
+              isProduction={bulk.isProduction}
+              onClear={multi.clear}
+              onDone={(results) => multi.remove(results.filter((r) => r.status === "done").map((r) => r.key))}
+            />
+          )}
+        </BulkSlot>
+      )}
+      {multi.note !== null && (
+        <div data-testid="bulk-note" role="status" className="text-xs text-muted">
+          {multi.note}
+        </div>
+      )}
       <div
         data-testid="pods-scroll"
         ref={scrollRef}
@@ -695,6 +831,11 @@ export default function PodsTable({
         >
           <thead className="sticky top-0 z-10 bg-bg2">
             <tr className="border-b border-border text-left text-muted">
+              {bulk !== undefined && (
+                <th scope="col" className="w-8 px-2 py-1.5">
+                  <BulkHeaderCheckbox visibleKeys={keys} sel={multi.sel} onToggleAll={multi.toggleAll} />
+                </th>
+              )}
               {columns.map((col) => {
                 // CS-06b-2c-1: hidden base columns render no header at all
                 // (`name` is never hidden). Label/actions columns are unaffected.
@@ -723,6 +864,10 @@ export default function PodsTable({
                 const usageActive =
                   usageSort !== undefined && usageSort.sort !== null && usageSort.sort.kind === usageKind;
                 const usageDescending = usageActive && usageSort?.sort?.dir === "desc";
+                // CS-40: the Ports header sorts via `portsColumn.sortable` (App-owned state).
+                const portsSort = col === PORTS_HEADER ? portsColumn?.sortable : undefined;
+                // CS-55: the Status header sorts via `statusSort` (App-owned state).
+                const statusHeaderSort = col === "Status" ? statusSort : undefined;
                 // CS-06b-2c-1: a stored width sizes the header (cells follow);
                 // a live drag previews on the header only.
                 const withHandle = onColumnsChange !== undefined;
@@ -733,9 +878,21 @@ export default function PodsTable({
                     key={col}
                     scope="col"
                     className={`px-2 py-1.5 font-medium${NUMERIC_POD_COLUMNS.includes(id) ? " text-right" : ""}${withHandle ? " relative" : ""}`}
-                    title={headerTitle(col)}
+                    title={headerTitle(col, usageUnavailable)}
                     aria-sort={
-                      usageKind !== undefined
+                      statusHeaderSort !== undefined
+                        ? statusHeaderSort.sort === null
+                          ? "none"
+                          : statusHeaderSort.sort === "desc"
+                            ? "descending"
+                            : "ascending"
+                        : portsSort !== undefined
+                        ? portsSort.sort === null
+                          ? "none"
+                          : portsSort.sort === "desc"
+                            ? "descending"
+                            : "ascending"
+                        : usageKind !== undefined
                         ? usageActive
                           ? usageDescending
                             ? "descending"
@@ -758,7 +915,25 @@ export default function PodsTable({
                       else headerRefs.current.delete(id);
                     }}
                   >
-                    {usageKind !== undefined && usageSort !== undefined ? (
+                    {statusHeaderSort !== undefined ? (
+                      <button
+                        type="button"
+                        data-testid="pods-sort-status"
+                        onClick={statusHeaderSort.onSort}
+                        className={sortButtonClass(statusHeaderSort.sort !== null, statusHeaderSort.sort === "desc")}
+                      >
+                        {col}
+                      </button>
+                    ) : portsSort !== undefined ? (
+                      <button
+                        type="button"
+                        data-testid="pods-sort-ports"
+                        onClick={portsSort.onSort}
+                        className={sortButtonClass(portsSort.sort !== null, portsSort.sort === "desc")}
+                      >
+                        {col}
+                      </button>
+                    ) : usageKind !== undefined && usageSort !== undefined ? (
                       <button
                         type="button"
                         data-testid={`pods-sort-${usageKind === "cpu" ? "cpu" : "mem"}`}
@@ -823,8 +998,8 @@ export default function PodsTable({
                   {LABELS_HEADER}
                 </th>
               )}
-              {onOpenLogs && (
-                <th scope="col" className="px-2 py-1.5 font-medium">
+              {hasActions && (
+                <th scope="col" className="w-10 px-2 py-1.5">
                   <span className="sr-only">Actions</span>
                 </th>
               )}
@@ -847,8 +1022,17 @@ export default function PodsTable({
                   aria-selected={interactive ? isSelected : undefined}
                   onClick={interactive ? (e) => onRowClick(e, pod) : undefined}
                   style={{ height: size }}
-                  className={`border-b border-border/40${tone === "err" ? " err" : ""}${interactive ? " cursor-pointer" : ""}${isSelected ? " bg-accent/10" : ""}`}
+                  className={`group border-b border-border/40${tone === "err" ? " err" : ""}${interactive ? " cursor-pointer" : ""}${isSelected ? " bg-accent/10" : ""}`}
                 >
+                  {bulk !== undefined && (
+                    <td className="w-8 px-2 py-1">
+                      <BulkRowCheckbox
+                        label={`${pod.namespace}/${pod.name}`}
+                        checked={multi.sel.has(rowKey(pod))}
+                        onToggle={(shift) => multi.toggle(rowKey(pod), shift)}
+                      />
+                    </td>
+                  )}
                   {isVisible("status") && (
                     <td className="px-2 py-1">
                       <span className={`inline-flex items-center gap-1.5 ${TONE_CLASS[tone]}`}>
@@ -875,6 +1059,7 @@ export default function PodsTable({
                       {pod.restarts}
                     </td>
                   )}
+                  {warnings !== undefined && isVisible("warning") && <WarningCell pod={pod} warnings={warnings} />}
                   {effectiveUsage !== undefined && (isVisible("cpu") || isVisible("mem")) && (
                     <UsageCells
                       pod={pod}
@@ -883,32 +1068,42 @@ export default function PodsTable({
                       showMem={isVisible("mem")}
                     />
                   )}
+                  {portsColumn !== undefined && isVisible("ports") && (
+                    <td className="px-2 py-1 text-muted" data-testid={`pod-ports-${pod.name}`} title={portsTooltip(pod.ports)}>
+                      <div className="max-w-[12rem] truncate">{portsCellText(pod.ports)}</div>
+                    </td>
+                  )}
                   {isVisible("node") && (
                     <td className="px-2 py-1 text-faint">
                       <div className="max-w-[12rem] truncate" title={pod.node ?? undefined}>
-                        {pod.node ?? "—"}
+                        {pod.node ?? EMPTY_GLYPH}
                       </div>
                     </td>
                   )}
                   {isVisible("ip") && (
                     <td className="mono px-2 py-1 text-muted">
                       <div className="max-w-[10rem] truncate" title={pod.ip ?? undefined}>
-                        {pod.ip ?? "—"}
+                        {pod.ip ?? EMPTY_GLYPH}
                       </div>
                     </td>
                   )}
                   {isVisible("age") && <td className="px-2 py-1 text-right text-faint">{formatAge(pod.ageSecs)}</td>}
                   {labelCols !== undefined && <LabelCells pod={pod} labels={labelCols} />}
-                  {onOpenLogs && (
+                  {hasActions && (
                     <td className="px-2 py-1">
-                      <button
-                        type="button"
-                        aria-label={`Logs for ${pod.name}`}
-                        onClick={() => onOpenLogs(pod)}
-                        className="rounded border border-border px-1.5 py-0.5 text-muted hover:border-border2 hover:text-fg"
-                      >
-                        Logs
-                      </button>
+                      <div className="flex justify-end gap-1">
+                        {showLogs && (
+                          <IconButton icon="logs" label={`Logs for ${pod.name}`} onClick={() => onOpenLogs?.(pod)} />
+                        )}
+                        {rowMenu !== undefined && (
+                          <RowMenuButton
+                            config={rowMenu}
+                            target={{ group: "", version: "v1", resource: "pods", namespace: pod.namespace, name: pod.name }}
+                            onOpen={() => rowActions?.inspect?.(pod)}
+                            {...podMenuProps(pod)}
+                          />
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>

@@ -1,0 +1,23 @@
+EVD-cs-53-helm-nav-2 — slice 53-2 (App wiring: Helm tab, cover removed, commands; HelmPanel controlled scope)
+
+just ui-check  (tsc + eslint clean; vitest full suite)
+  Test Files  2 failed | 457 passed (459)
+
+The 2 failures are expected, none is caused by 53-2 code:
+  - ui/src/lib/shell/activity.test.ts:34-48 (1) -> Integrity-ack I-1: pins the 12-kind enum;
+    G2 reviewer appends "helm" (13th) and renames the test. NOT edited by the implementer.
+  - ui/src/components/helm/ReleasesTable.empty.test.tsx (1) -> slice 53-3 (compact empty state)
+
+Green (slice 53-2 DoD): HelmPanel.scope (5), App.helmTab (5, implementer-owned), existing HelmPanel*.test.tsx,
+  ApplyDocuments.g2fix (kept green: App still renders `<HelmPanel key={pinned.id}`), Sidebar.helm/helmNav.
+One run of RolloutPanel.test.tsx "polls the status ... document.hidden" failed once under load and passed on
+re-run (timing flake, unrelated: no Helm code).
+
+BASE_REF=e979a07 just guard -> zone-guard OK (zoneA=0 zoneB=0), test-integrity OK
+
+Not edited: ui/src/lib/commands/helm.ts. Rollback/uninstall with no selected release open/activate the Helm
+list tab and return {ok:false, code:"unavailable", message:"Select a release first"} (design §5).
+Known limit: the all-namespaces checkbox (ReleasesTable, 53-3 scope) cannot be disabled when narrowTo is null;
+unchecking is then a no-op.
+
+Manual GUI evidence: deferred until the first demo (DECISIONS #32).

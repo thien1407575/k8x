@@ -26,6 +26,7 @@ export const ACTIVITY_KINDS = [
   "settings",
   "topology",
   "ai",
+  "helm",
 ] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
@@ -57,6 +58,7 @@ const KIND_LABELS: Readonly<Record<ActivityKind, string>> = {
   settings: "Settings",
   topology: "Topology",
   ai: "AI",
+  helm: "Helm",
 };
 
 /**

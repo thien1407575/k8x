@@ -1,0 +1,32 @@
+CS-37 slice 37-2 evidence (real command output, summarised)
+
+1. cargo nextest run -p k8x-config --test safe_cluster_guard --test safe_cluster
+   Summary: 19 tests run: 19 passed, 0 skipped
+   (safe_cluster_command_partition_is_exact, every_write_command_calls_the_guard_first,
+    no_guard_call_outside_the_write_commands, app_guard_is_sync_and_typed: PASS)
+
+2. cargo nextest run -p k8x-core --test window_f1_guard
+   Summary: 13 tests run: 13 passed, 0 skipped
+
+3. just check steps:
+   - gen-types: bindings written to ui/src/lib/bindings.ts (SafeCluster error variant,
+     safeClusterList/Set/SetAutoDetect, SafeClusterChanged event)
+   - cargo fmt --all --check: OK (after cargo fmt)
+   - cargo clippy --workspace --all-targets -D warnings: OK
+   - cargo clippy --lib --bins -D unwrap_used -D expect_used: OK
+   - cargo nextest run --workspace --locked: exit 0 (all pass)
+   - cargo deny check: bans ok, licenses ok, sources ok; advisories FAILED with a
+     pre-existing vulnerability advisory (cookie nonces) in the dependency tree.
+     Cargo.lock/Cargo.toml are NOT changed by this slice.
+
+4. BASE_REF=01afed9 just guard (run before the commit, so zone-guard saw only 37-1):
+   test-integrity: 1 finding:
+     crates/k8x-config/src/safe_cluster.rs: #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+   This is the #[cfg(test)] module added by slice 37-1 (Zone A, not an allowed file of 37-2).
+   Not touched here. Needs 'integrity-ack' or a 37-1 follow-up.
+
+5. Not run: just it (per instructions); manual GUI evidence deferred (DECISIONS #32).
+
+Non-obvious: settings.rs got pub(crate) on SettingsState::handle / SettingsHandle /
+SettingsHandle::store (needed by safe_cluster.rs) plus emit_safe_cluster_changed and the
+payload-free SafeClusterChanged event.

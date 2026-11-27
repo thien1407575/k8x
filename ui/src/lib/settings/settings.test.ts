@@ -65,11 +65,21 @@ const hex = (digits: string): string => `#${digits}`;
 
 // CS-26-0b: the three panel-pin booleans (default true). Kept as a loose const so the file type-checks before and after `just gen-types`.
 const PINS = { workbenchSideBarPinned: true, workbenchPanelPinned: true, workbenchAuxBarPinned: true };
+// CS-34-2 integrity-ack: the seven inspector.* defaults (wire shape grows from 9 to 16 keys).
+const INSPECTOR = { inspectorPodLayout: "sections" as const, inspectorRememberCollapsed: true, inspectorWidth: 400, inspectorServiceEndpoints: true, inspectorSectionShortcuts: false, inspectorPodRawJson: false, inspectorKeepDeletedSnapshot: true };
+// CS-35-7a integrity-ack: the 4 table.* defaults (Superseded by CS-35: settings key count 16 -> 20).
+const TABLE = {
+  tableSortCycle: "threeState",
+  tableConfirmTypeThreshold: 10,
+  tableHiddenRowsOnFilter: "unselect",
+  tableRowMenuHover: "hover",
+} as const;
 const PIN_KEYS = ["workbench.sideBar.pinned", "workbench.panel.pinned", "workbench.auxBar.pinned"];
 // IA-26-0b-a (maintainer-approved): the pre-CS-26 five-key value set, built explicitly (DEFAULT_SETTINGS itself carries the pins).
 const fiveKeyValues = (): Record<string, unknown> => {
   const v: Record<string, unknown> = { ...DEFAULT_SETTINGS };
   for (const k of Object.keys(PINS)) delete v[k];
+  for (const k of Object.keys(INSPECTOR)) delete v[k];
   return v;
 };
 const asPatch = (p: Record<string, unknown>): Parameters<typeof setSettings>[0] => p as unknown as Parameters<typeof setSettings>[0];
@@ -94,7 +104,9 @@ describe("constants + pure helpers", () => {
       windowOnClusterSwitch: "newWindow",
       workbenchGroupColors: {},
       ...PINS,
+      ...INSPECTOR,
       terminalWindowsShell: "powershell",
+      ...TABLE,
     });
     expect([...SETTING_KEYS]).toEqual([
       "workbench.theme",
@@ -106,6 +118,19 @@ describe("constants + pure helpers", () => {
       "workbench.panel.pinned",
       "workbench.auxBar.pinned",
       "terminal.windowsShell",
+      // CS-34-2 integrity-ack: the seven inspector.* keys are appended.
+      "inspector.podLayout",
+      "inspector.rememberCollapsed",
+      "inspector.width",
+      "inspector.serviceEndpoints",
+      "inspector.sectionShortcuts",
+      "inspector.podRawJson",
+      "inspector.keepDeletedSnapshot",
+      // CS-35-7a integrity-ack: the 4 table.* keys are appended.
+      "table.sortCycle",
+      "table.confirmTypeThreshold",
+      "table.hiddenRowsOnFilter",
+      "table.rowMenuHover",
     ]);
     expect(SETTING_LABELS["window.onClusterSwitch"]).toBe("On cluster switch");
     expect(SETTING_LABELS["confirm.typedDelete"]).toBe('Require typing "delete" to confirm deletes');
@@ -177,7 +202,7 @@ describe("mock mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     const stop = await onSettingsChanged((s, k) => seen.push([s, k]));
     const after = await setSettings({ tableDensity: "comfortable", confirmTypedDelete: false });
-    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS });
+    expect(after.values).toEqual({ workbenchTheme: "auto", tableDensity: "comfortable", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS, ...INSPECTOR, ...TABLE });
     expect(after.modified).toEqual(["table.density", "confirm.typedDelete"]);
     expect(seen).toEqual([[after, ["table.density", "confirm.typedDelete"]]]);
     await expect(getSettings()).resolves.toEqual(after);
@@ -245,7 +270,7 @@ describe("tauri mode", () => {
     const seen: Array<[SettingsSnapshot, SettingKey[]]> = [];
     await onSettingsChanged((s, k) => seen.push([s, k]));
     const real = snap({
-      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS },
+      values: { workbenchTheme: "auto", tableDensity: "compact", confirmTypedDelete: false, windowOnClusterSwitch: "newWindow", workbenchGroupColors: {}, terminalWindowsShell: "powershell", ...PINS, ...INSPECTOR, ...TABLE },
       modified: ["confirm.typedDelete"],
     });
     fake.listeners[0]({ payload: { keys: ["confirm.typedDelete"], snapshot: real } });
@@ -365,7 +390,7 @@ describe("CS-26b panel pins", () => {
     expect(a.values).toMatchObject(PINS);
     (a.values as unknown as Record<string, unknown>).workbenchPanelPinned = false;
     expect(defaultSnapshot().values).toMatchObject(PINS);
-    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(9);
+    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(20); // Superseded by CS-34-2 (16) and CS-35 (20)
   });
 
   it("labels each pin key for the Settings UI", () => {
@@ -463,5 +488,57 @@ describe("CS-26b panel pins", () => {
       fake.listeners[0]({ payload: { keys: ["workbench.sideBar.pinned", "workbench.sidebar.pinned"], snapshot: good } });
       expect(seen).toEqual([[good, ["workbench.sideBar.pinned"]]]);
     });
+  });
+});
+
+// CS-34-2: the seven inspector.* keys — UI mirror of the Rust deserializers.
+describe("CS-34-2 inspector settings", () => {
+  const withInspector = (extra: Record<string, unknown>): unknown => ({ ...defaultSnapshot(), values: { ...DEFAULT_SETTINGS, ...extra } });
+
+  it("isSettingsSnapshot accepts valid inspector values and rejects bad or missing ones", () => {
+    expect(isSettingsSnapshot(withInspector({ inspectorPodLayout: "tabs", inspectorWidth: 320 }))).toBe(true);
+    expect(isSettingsSnapshot(withInspector({ inspectorWidth: 640 }))).toBe(true);
+    const bad: Array<Record<string, unknown>> = [
+      { inspectorPodLayout: "grid" },
+      { inspectorPodLayout: null },
+      { inspectorWidth: 319 },
+      { inspectorWidth: 641 },
+      { inspectorWidth: 400.5 },
+      { inspectorWidth: "400" },
+      ...Object.keys(INSPECTOR)
+        .filter((k) => typeof (INSPECTOR as Record<string, unknown>)[k] === "boolean")
+        .map((k) => ({ [k]: "true" })),
+    ];
+    for (const b of bad) expect(isSettingsSnapshot(withInspector(b)), JSON.stringify(b)).toBe(false);
+    const missing: Record<string, unknown> = { ...DEFAULT_SETTINGS };
+    delete missing.inspectorWidth;
+    expect(isSettingsSnapshot({ ...defaultSnapshot(), values: missing })).toBe(false);
+  });
+
+  it("mock store sets, reports and resets inspector keys", async () => {
+    const a = await setSettings(asPatch({ inspectorPodLayout: "tabs", inspectorWidth: 512, inspectorPodRawJson: true }));
+    expect(a.values).toMatchObject({ inspectorPodLayout: "tabs", inspectorWidth: 512, inspectorPodRawJson: true });
+    expect(a.modified).toEqual(["inspector.podLayout", "inspector.width", "inspector.podRawJson"]);
+    const r = await resetSettings(asKeys(["inspector.width"]));
+    expect(r.values).toMatchObject({ inspectorPodLayout: "tabs", inspectorWidth: 400 });
+    expect(r.modified).toEqual(["inspector.podLayout", "inspector.podRawJson"]);
+    const all = await resetSettings([]);
+    expect(all.values).toMatchObject(INSPECTOR);
+  });
+
+  it("mock store rejects bad inspector patches and writes nothing", async () => {
+    const bad: Array<Record<string, unknown>> = [
+      { workbenchTheme: "k8x-light", inspectorWidth: 900 },
+      { inspectorWidth: 319.5 },
+      { inspectorPodLayout: "grid" },
+      { inspectorSectionShortcuts: "false" },
+    ];
+    for (const p of bad) await expect(setSettings(asPatch(p)), JSON.stringify(p)).rejects.toMatchObject({ kind: "invalid" });
+    await expect(setSettings(asPatch({ inspectorWidth: 900 }))).rejects.toMatchObject({
+      message: "inspectorWidth must be an integer from 320 to 640",
+    });
+    const s = await getSettings();
+    expect(s.values).toMatchObject({ ...INSPECTOR, workbenchTheme: "auto" });
+    expect(s.modified).toEqual([]);
   });
 });

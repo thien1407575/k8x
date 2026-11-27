@@ -4,7 +4,8 @@
  * NIT-9 serialized reads). Default tab = Values; only the ACTIVE tab loads
  * (`useReleaseDetail`), so the per-window helm read cap is never exceeded.
  */
-import { useState, type ReactElement } from "react";
+import { useId, useState, type ReactElement } from "react";
+import { SAFE_DISABLED_CLASS, SafeReason, useSafeNudge } from "../mutation/ResourceActions";
 import type { ReleaseSummary } from "../../lib/bindings";
 import type { HelmApi } from "../../lib/helm/helm";
 import { useReleaseDetail, type DetailTab } from "../../lib/helm/useReleaseDetail";
@@ -23,6 +24,10 @@ export type ReleaseInspectorProps = {
   /** After a succeeded rollback / uninstall. */
   onChanged?: () => void;
   onClose?: () => void;
+  /** CS-37 (37-3b): safe cluster ⇒ Uninstall / Rollback disabled with the reason. */
+  safeCluster?: boolean;
+  /** CS-37: opens Settings › Clusters (reason line link). */
+  onOpenClusters?: () => void;
 };
 
 const TABS: readonly { id: DetailTab; label: string }[] = [
@@ -40,7 +45,11 @@ export default function ReleaseInspector({
   onOpenInEditor,
   onChanged,
   onClose,
+  safeCluster = false,
+  onOpenClusters,
 }: ReleaseInspectorProps): ReactElement {
+  const safeReasonId = useId();
+  const { nudge, live } = useSafeNudge();
   const [tab, setTab] = useState<DetailTab>("values");
   const [dialog, setDialog] = useState<DialogState>(null);
   const ref = { namespace: release.namespace, name: release.name };
@@ -56,8 +65,12 @@ export default function ReleaseInspector({
           <button
             type="button"
             data-testid="helm-uninstall"
-            onClick={() => setDialog({ action: "uninstall" })}
-            className="rounded border border-err/40 bg-err/10 px-2 py-0.5 text-err hover:bg-err/20"
+            aria-disabled={safeCluster ? true : undefined}
+            aria-describedby={safeCluster ? safeReasonId : undefined}
+            onClick={() => (safeCluster ? nudge() : setDialog({ action: "uninstall" }))}
+            className={`rounded border border-err/40 bg-err/10 px-2 py-0.5 text-err ${
+              safeCluster ? SAFE_DISABLED_CLASS : "hover:bg-err/20"
+            }`}
           >
             Uninstall…
           </button>
@@ -74,6 +87,12 @@ export default function ReleaseInspector({
           )}
         </div>
       </header>
+      {safeCluster && (
+        <div className="border-b border-border px-2 py-1">
+          <SafeReason id={safeReasonId} onOpenClusters={onOpenClusters} />
+          {live}
+        </div>
+      )}
       <div role="tablist" aria-label="Release details" className="flex gap-1 border-b border-border px-2">
         {TABS.map((t) => (
           <button
@@ -108,10 +127,11 @@ export default function ReleaseInspector({
             current={release.revision}
             onRollback={(revision) => setDialog({ action: "rollback", revision })}
             onRetry={() => detail.retry("history")}
+            safe={safeCluster ? { reasonId: safeReasonId, onBlocked: nudge } : undefined}
           />
         )}
       </div>
-      {dialog !== null && (
+      {dialog !== null && !safeCluster && (
         <RollbackDialog
           key={dialog.action === "rollback" ? `rollback-${dialog.revision}` : "uninstall"}
           clusterId={clusterId}

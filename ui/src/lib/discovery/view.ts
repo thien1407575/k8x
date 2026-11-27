@@ -136,6 +136,7 @@ import type { IpcError, ListTableArgs, ResourceTablePage, TableColumn, TableRow 
 import { parseDuration } from "../filter/columns";
 import type { ColumnTerm, FilterAst, FilterTerm, SortSpec } from "../filter/parse";
 import { compileSafeRegex } from "../filter/regex";
+import { refusalText } from "../safeCluster/refusalCopy";
 import type { Activity } from "../shell/activity";
 import { isBuiltInGroup, parseGvrKey } from "./kinds";
 import { appendTablePage, shouldAutoLoad, startTable, type TableState } from "./table";
@@ -598,6 +599,7 @@ function asIpcError(err: unknown): IpcError | null {
     case "notFound":
     case "invalid":
     case "cancelled":
+    case "safeCluster":
       return err as IpcError;
     default:
       return null;
@@ -658,6 +660,13 @@ export function describeResourceError(err: unknown, target: ResourceTarget): Res
         title: "Authentication failed",
         lines: [ipc.message, "Refresh your kubeconfig credentials (token/exec plugin), then try again."],
         action: "retry",
+      };
+    case "safeCluster":
+      return {
+        kind: "other",
+        title: `Cannot list ${target.resource}`,
+        lines: [refusalText(ipc.contextName, ipc.reason)],
+        action: null,
       };
     case "invalid":
     case "config":

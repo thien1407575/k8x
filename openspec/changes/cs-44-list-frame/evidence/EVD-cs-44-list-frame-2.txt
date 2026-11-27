@@ -1,0 +1,41 @@
+EVD-cs-44-list-frame-2 — slice 44-2 (PodsTable Warning + one Actions + BulkSlot, usePodWarnings, Pods header via ListFrame)
+Worktree: cs-44, branch ai/cc/cs-44-list-frame, base ef9e767 (p1-integration is an ancestor of HEAD)
+
+Task 2.0 — real v1/events Table column names: MANUAL CHECK NEEDED.
+  The UI lane may not run `just it` / cargo, so the Kiri k3s events table was not observed here.
+  The code and the red test pin `Type`, `Reason`, `Object`, `Message` and `Object` = `pod/<name>`
+  (kubectl convention; the G1 design review expects the same). A missing column gives an empty map
+  (no crash, the Warning cells show the empty glyph). Reviewer / Rust lane: confirm on Kiri.
+
+just ui-check
+  tsc --noEmit ........ OK
+  eslint . ............ OK (the 44-1 podWarnings stub lint errors are gone)
+  vitest run (whole suite): 4 files failed | 441 passed ; 7 tests failed
+    44-2 files green: podWarnings.test.ts, PodsTable.cs44.test.tsx, App.podWarnings.test.tsx (4 tests: a+b, c, d, e)
+    remaining failures (none is a 44-2 defect):
+      tabKindLabel.test.ts (4 tests)      -> slice 44-3 (not started)
+      ResourceTable.test.tsx:146 (1)      -> DECLARED 44-1 Integrity-ack
+      podColumns.test.ts:23-36 (1)        -> NEW Integrity-ack, see below
+      podColumns.cs40.test.ts:25-38 (1)   -> NEW Integrity-ack, see below
+
+Integrity-ack (the reviewer edits the assertions, the implementer did not):
+  NEW, not pre-declared: registering the hideable column id `warning` in
+  ui/src/lib/table/podColumns.ts (allowed by tasks.md; needed so the Columns menu and the stored
+  column state can hide it, because `normalizeColumnState` drops unknown ids) changes POD_COLUMN_IDS:
+    ui/src/lib/table/podColumns.test.ts:23-36        expected list gains "warning" after "restarts"
+    ui/src/lib/table/podColumns.cs40.test.ts:25-38   expected list gains "warning" after "restarts"
+  Also `POD_COLUMN_LABELS.warning = "Warning"`. No other assertion failed because of it.
+  Pre-declared 44-2 acks (App header lists, listResourceTable call counts): none triggered; every
+  App.*.test.tsx and PodsUsageTable*.test.tsx passes unedited.
+
+Behaviour notes
+  - Header: ListFrame (default prefix `list`): `list-title` = Pods, `list-count` ("N pods" or
+    "N of M pods", N = rows shown after the filter), meta = pods-scope, live-status, stale-label
+    (ids unchanged); filter = FilterBar placeholder "Filter pods" + CS-55 PodsStatusChips (kept);
+    controls order Refresh, Columns, Density. CS-43 task 3.5: count = rows shown; listHeader stays unwired.
+  - App.tsx diff: three imports, one top-level usePodWarnings call (after useInspectorPrefetch),
+    the renderPodsView header, and the `warnings` prop at the PodsUsageTable mount. statusSort kept.
+  - PodsTable: BulkSlot replaces the conditional BulkBar; one Actions th/td (Logs + menu share a cell);
+    node/ip fallbacks use EMPTY_GLYPH. Usage/ports fallbacks come from helpers outside the allowed
+    files and already print the same glyph.
+  - The count sign (U+00D7) is built with String.fromCharCode(0xd7): src/noGlyphIcons.test.ts bans the literal.

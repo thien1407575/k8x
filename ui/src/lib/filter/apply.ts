@@ -3,7 +3,8 @@
  *
  * Terms are AND-ed. A row matches a term when ANY visible column matches:
  * status, name, namespace, ready, restarts, node, ip, age (as displayed by
- * `formatAge`). Text = case-insensitive substring; regex = `compileSafeRegex`
+ * `formatAge`) and, since CS-40, the declared ports (`8080`, `8080/TCP`, port
+ * name — `portsFilterStrings`). Text = case-insensitive substring; regex = `compileSafeRegex`
  * (case-insensitive). `negate` inverts the term. Regexes are compiled once
  * per call, never per row. Server-side parts of the AST are ignored here.
  *
@@ -20,6 +21,7 @@ import { formatAge } from "../../components/PodsTable";
 import type { FilterTerm } from "./parse";
 import { matchColumn } from "./columns";
 import { compileSafeRegex } from "./regex";
+import { portsFilterStrings } from "../table/podPorts";
 
 /** The row's visible columns as displayed strings (nulls are not columns). */
 function columnsOf(row: PodRow): string[] {
@@ -33,6 +35,7 @@ function columnsOf(row: PodRow): string[] {
   ];
   if (row.node != null) cols.push(row.node);
   if (row.ip != null) cols.push(row.ip);
+  cols.push(...portsFilterStrings(row.ports));
   return cols;
 }
 

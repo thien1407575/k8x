@@ -27,10 +27,13 @@ pub mod metrics;
 pub mod multidoc;
 pub mod mutation;
 pub mod object_view;
+pub mod pod_env;
 pub mod pod_exec;
 pub mod port_forward;
+pub mod safe_cluster;
 pub mod schema;
 pub mod secret_reveal;
+pub mod service_endpoints;
 pub mod settings;
 pub mod state;
 pub mod terminal;
@@ -121,6 +124,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             config_data::resource_configmap_data,
             config_data::resource_secret_keys,
             config_data::resource_pod_config_refs,
+            pod_env::resource_pod_environment,
+            service_endpoints::resource_service_endpoints,
             secret_reveal::secret_reveal,
             schema::resource_schema,
             mutation::resource_mutation_access,
@@ -152,13 +157,17 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             helm::helm_release_values,
             helm::helm_release_manifest,
             helm::helm_mutation_prepare,
-            helm::helm_mutation_execute
+            helm::helm_mutation_execute,
+            safe_cluster::safe_cluster_list,
+            safe_cluster::safe_cluster_set,
+            safe_cluster::safe_cluster_set_auto_detect
         ])
         .events(collect_events![
             AppReady,
             watch::WatchBatch,
             connect::ClusterConnectProgress,
-            settings::ConfigChanged
+            settings::ConfigChanged,
+            settings::SafeClusterChanged
         ])
 }
 

@@ -1,0 +1,38 @@
+EVD-cs-44-list-frame-1 — slice 44-1 (ListFrame slots, BulkSlot, FilterBar placeholder/hint, emptyGlyph, kindTitle, ResourceTable)
+Worktree: cs-44, branch ai/cc/cs-44-list-frame, base bceade3
+
+just ui-check
+  tsc --noEmit ........ OK (after removing the now-unused cellText import)
+  eslint .  ........... 2 errors, BOTH in ui/src/lib/table/podWarnings.ts (44-2 planner stub, not an
+                        allowed 44-1 file): `_columns`/`_rows` defined but never used. Cleared by slice 44-2
+                        when the stub body is replaced. No lint finding in any 44-1 file.
+  vitest run (whole suite): 4 files failed | 422 passed ; 17 tests failed | 4419 passed
+    44-1 red files now green: emptyGlyph.test.ts, kindTitle.test.ts, ListFrame.cs44.test.tsx,
+                              FilterBar.placeholder.test.tsx
+    remaining failures (all outside 44-1):
+      podWarnings.test.ts (6)        -> 44-2 (stub throws)
+      PodsTable.cs44.test.tsx (6)    -> 44-2
+      tabKindLabel.test.ts (4)       -> 44-3
+      ResourceTable.test.tsx:146 (1) -> DECLARED Integrity-ack (see below)
+
+Integrity-ack (reviewer edits the assertion, implementer did not):
+  ui/src/components/ResourceTable.test.tsx:146
+    expect(screen.getByTestId("resource-title").textContent).toContain("apps/v1/deployments")
+    received "Deployments" -> new expectation: "Deployments" (design section 9, friendly title).
+
+BASE_REF=bceade3 just guard
+  zone-guard: changed zoneA=0 zoneB=0 ; test-integrity: OK
+
+Pinned tests kept green: BulkTables, BulkBar, ListFrame, FilterBar*, ResourceTable.font (isMonoColumn),
+RowMenu.hit, table.test, age.test, tabTitle.test, App.* resource tests.
+
+Deviations from design (for the reviewer):
+  1. ResourceTable passes state={{kind:"ready"}} and keeps its own loading/error/empty/no-match bodies:
+     mapping to ListFrame states would change the pinned rich error body (title + lines + action
+     button), the empty text from emptyText(), and drop the grid focus target (resource-scroll)
+     around empty/no-match. All resource-* ids stay as before; errorActions is therefore unused here.
+  2. ListFrame `bare` drops only `p-3` (keeps the inner `gap-2`), otherwise header/notices/body
+     would touch. The ResourceTable wrapper keeps its own `p-3 gap-2`.
+  3. ListFrame renders the count element only when `count !== ""` (ResourceTable has no count
+     while the table is not loaded, as before).
+  4. Manual GUI check (no layout jump idle -> selected): not performed (EVD deferred until demo, DECISIONS #32).

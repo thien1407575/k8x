@@ -1,0 +1,17 @@
+# EVD-cs-50-logs-ux-3 — slice 50-3 (Load older IconButton, Follow unchanged, logs-previous-banner)
+# Captured: 2026-11-27 · Windows 11 · branch ai/cc/cs-50-logs-ux
+
+$ just ui-check
+ Test Files  1 failed | 457 passed (458)
+      Tests  1 failed | 4731 passed (4732)
+
+Failing (1, Integrity-ack, not edited):
+ - LogsView.test.tsx:144 > timestamps and wrap are display toggles
+     expected '09:00:00.000' to be '2026-11-12T09:00:00Z'   (slice 50-2 short timestamp; spec design §3/§4)
+
+Green: LogsView.cs50.test.tsx 8/8 (Load older icon, Follow icon toggle, previous banner),
+noGlyphIcons (banner text uses "restarted N times", no glyph).
+
+$ BASE_REF=f2ea2430 just guard
+zone-guard: changed=7 zoneA=0 zoneB=0
+test-integrity: OK

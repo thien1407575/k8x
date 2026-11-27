@@ -26,6 +26,7 @@ import { panelErrorText } from "../../../lib/configData/errors";
 import { useSecretReveal, type RevealState } from "../../../lib/configData/useSecretReveal";
 import { displayText } from "../../../lib/inspect/inspect";
 import Icon from "../../icons/Icon";
+import IconButton from "../../icons/IconButton";
 
 export type SecretSectionProps = {
   clusterId: string;
@@ -37,6 +38,9 @@ export type SecretSectionProps = {
   refreshToken?: number;
   /** true = stale/disconnected: re-mask at once, data dimmed. */
   stale?: boolean;
+  /** CS-34-1c (additive): inside an `InspectorSection` — no inner heading, type
+   *  chip or Refresh (the frame header owns them; its Refresh bumps `refreshToken`). */
+  embedded?: boolean;
 };
 
 /** Load state tagged with the target key it belongs to (ObjectBody pattern):
@@ -79,7 +83,7 @@ export function SecretValueRow({
   return (
     <>
       {revealed ? (
-        <span data-testid="secret-value" className="mono min-w-0 whitespace-pre-wrap break-all text-fg">
+        <span data-testid="secret-value" className="mono min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-fg">
           {st.value}
         </span>
       ) : (
@@ -100,17 +104,15 @@ export function SecretValueRow({
       >
         {revealed ? "Hide" : "Reveal"}
       </button>
-      <button
-        type="button"
+      <IconButton
+        icon="copy"
+        label={`Copy ${keyName}`}
         data-testid="secret-copy"
-        aria-label={`Copy ${keyName}`}
         aria-disabled={copyDisabled ? true : undefined}
         aria-describedby={copyDisabled ? hintId : undefined}
         onClick={onCopy}
-        className={BTN_CLASS}
-      >
-        Copy
-      </button>
+        className="aria-disabled:opacity-50"
+      />
       {copyDisabled && (
         <span id={hintId} className="sr-only">
           {st.outcome !== undefined ? "No text value to copy" : "Reveal the value first to copy it"}
@@ -160,6 +162,7 @@ export default function SecretSection({
   copy = copyText,
   refreshToken,
   stale,
+  embedded,
 }: SecretSectionProps) {
   const { namespace, name } = target;
   const key = JSON.stringify([clusterId, target.group, target.version, target.resource, namespace ?? null, name]);
@@ -340,30 +343,31 @@ export default function SecretSection({
     <section
       data-testid="secret-section"
       aria-label="Secret data"
-      className={`border-b border-border px-3 py-2 text-xs ${stale === true ? "opacity-60" : ""}`}
+      className={`text-xs ${embedded === true ? "" : "border-b border-border px-3 py-2"} ${stale === true ? "opacity-60" : ""}`}
     >
       <span role="status" aria-live="polite" className="sr-only">
         {live}
       </span>
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">Data</h3>
-        <div className="flex items-center gap-2">
-          {current.phase === "ok" && (
-            <span className="mono rounded border border-border bg-panel px-1.5 py-0.5 text-xs text-fg">
-              {displayText(current.data.secretType)}
-            </span>
-          )}
-          <button
-            type="button"
-            data-testid="secret-refresh"
-            aria-disabled={loading ? true : undefined}
-            onClick={onRefresh}
-            className={BTN_CLASS}
-          >
-            Refresh
-          </button>
+      {embedded !== true && (
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="pb-1 text-xs font-medium uppercase tracking-wide text-faint">Data</h3>
+          <div className="flex items-center gap-2">
+            {current.phase === "ok" && (
+              <span className="mono rounded border border-border bg-panel px-1.5 py-0.5 text-xs text-fg">
+                {displayText(current.data.secretType)}
+              </span>
+            )}
+            <IconButton
+              icon="refresh"
+              label="Refresh"
+              data-testid="secret-refresh"
+              aria-disabled={loading ? true : undefined}
+              onClick={onRefresh}
+              className="aria-disabled:opacity-50"
+            />
+          </div>
         </div>
-      </div>
+      )}
       {stale === true && <p className="pb-1 text-muted">stale — revealed values are masked.</p>}
       {body}
     </section>

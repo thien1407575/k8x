@@ -1,0 +1,24 @@
+EVD-cs-38-icon-actions-5 — slice 38-5 (Logs, Helm, YAML, Settings)
+Branch ai/cc/cs-38-icon-actions, base 1731c2a. Lane ui: only `just ui-check` + `BASE_REF=1731c2a just guard`.
+
+Converted to IconButton (icon-only, aria-label = old name, data-testid / aria-pressed / disabled kept):
+- LogsView: Previous container (history, aria-pressed, disabled + title kept), Follow (follow, logs-follow),
+  Wrap lines (wrap), Show timestamps (clock), Regular expression (regex), Restart x2 (restart, logs-restart).
+  `Load older` and `N new lines` stay text (K6).
+- Helm: ReleasesTable Refresh (refresh, helm-refresh); ManifestDocs Open in editor (edit).
+- YAML: ApplyDocuments Close (close, apply-docs-close); ManifestEditor Close tab (close, manifest-close-tab).
+- Settings: SettingRow `Reset {label} to default`, SettingsPanel `Reset {label} color to default`,
+  ClustersSection `Reset {context} to auto` (all undo). Unused LINK_CLASS removed from ClustersSection.
+
+just ui-check: 5 failed | 3801 passed. The 5 failures are the already-reported Integrity-ack rows, none edited:
+- NewTerminalButton.test.tsx :17 and :58, App.newTerminal.test.tsx -> I-4a / I-4b (slice 38-2)
+- PodsTable.logs.test.tsx :27                                     -> I-2 (REPORT: textContent now "", planner ack pending)
+- InspectorView.podSpec.test.tsx :285                             -> I-3 (planner ack pending)
+No existing LogsView, helm, yaml or settings test failed.
+
+OQ-7 gap (REPORT): the planner-added render test for the 38-5 areas (Logs/Helm/YAML/Settings) is NOT in the tree
+(iconActions.test.tsx has only shell, lists, inspector areas), so the DoD line "one planner-added render test per area
+exists" cannot be met; implementer does not add tests.
+
+BASE_REF=1731c2a just guard: zone-guard OK (zoneA=0 zoneB=0), test-integrity OK.
+Manual GUI evidence deferred until first demo (DECISIONS #32).

@@ -1,0 +1,24 @@
+EVD-cs-35-resource-list-ux-6 — slice 35-9 Kind extras (pure helpers)
+Date: 2026-11-24
+
+Commits:
+  3d8d5bb test(ui): kind extras acceptance [red] (CS-35-9)
+  197607e feat(ui): kind extras helpers [green] (CS-35-9)
+
+Red: before ui/src/lib/table/extras.ts existed, `just ui-check` failed in tsc:
+  src/lib/table/extras.test.ts(11,8): error TS2307: Cannot find module './extras'
+
+Green: `just ui-check` (tsc + eslint + vitest) exit 0.
+  src/lib/table/extras.test.ts (23 tests) passed
+  Test Files 348 passed (348); Tests 3408 passed (3408)
+  Note: one earlier full run exited 1 (output truncated, failing test not identified); the immediately
+  following re-run with no code change was fully green.
+
+Guard: `BASE_REF=ec0e6ca just guard`
+  zone-guard: branch=ai/cc/cs-35-resource-list-ux base=ec0e6ca changed=24 zoneA=0 zoneB=0
+  test-integrity: OK
+
+Scope delivered: parseKubeDuration, warningIndex/warningFor (Pod Warning column data),
+eventsDefaultSort, usageBar + METRICS_UNAVAILABLE_REASON (Node bars), defaultColumnIndices (Job/CronJob).
+NOT done in this slice run: wiring into ResourceTable.tsx / PodsTable.tsx (listTable on v1/events fetch,
+bar rendering, default-column application). No manual GUI evidence (deferred until demo, DECISIONS #32).

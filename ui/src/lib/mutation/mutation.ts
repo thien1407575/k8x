@@ -16,10 +16,13 @@
  *     applicable action (`notApplicable` otherwise); `prepareMutation` /
  *     `executeMutation` reject with
  *     `{ kind: "invalid", message: MUTATION_NEEDS_DESKTOP }`, no IPC;
+ *   - CS-54: under `isDemoMode()` (checked BEFORE the mock branch) they serve
+ *     the simulated, single-use tickets of `mock/demoWrites.ts` instead;
  *   - `actionsFor` mirrors the backend `supports` matrix exactly;
  *   - every text helper returns plain text (rendered as text nodes only).
  */
-import { isMockMode } from "../api";
+import { isDemoMode, isMockMode } from "../api";
+import { demoExecuteMutation, demoPrepareMutation } from "../mock/demoWrites";
 import {
   commands,
   type Access,
@@ -318,6 +321,7 @@ export async function mutationAccess(clusterId: string, target: ResourceRef): Pr
 
 /** GET + server dry-run; returns the plan holding a single-use `confirmId`. */
 export async function prepareMutation(args: PrepareArgs): Promise<MutationPlan> {
+  if (isDemoMode()) return demoPrepareMutation(args);
   if (isMockMode()) throw { kind: "invalid", message: MUTATION_NEEDS_DESKTOP } satisfies IpcError;
   return unwrap(
     commands.resourceMutationPrepare({
@@ -330,6 +334,7 @@ export async function prepareMutation(args: PrepareArgs): Promise<MutationPlan> 
 
 /** Execute exactly what the confirm ticket holds. */
 export async function executeMutation(args: ExecuteArgs): Promise<MutationDone> {
+  if (isDemoMode()) return demoExecuteMutation(args);
   if (isMockMode()) throw { kind: "invalid", message: MUTATION_NEEDS_DESKTOP } satisfies IpcError;
   return unwrap(commands.resourceMutationExecute({ clusterId: args.clusterId, confirmId: args.confirmId }));
 }

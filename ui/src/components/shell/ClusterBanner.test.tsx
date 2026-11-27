@@ -27,10 +27,11 @@ describe("ClusterBanner (CS-27)", () => {
     expect(screen.getByTestId("cluster-banner").className).toContain("text-prod");
   });
 
-  it("'No cluster' stays non-interactive text, even with onChange", () => {
-    render(<ClusterBanner cluster={null} onChange={vi.fn()} />);
+  it("renders nothing when unbound (CS-52: 'No cluster' lives in the titlebar pill)", () => {
+    const { container } = render(<ClusterBanner cluster={null} onChange={vi.fn()} />);
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByTestId("cluster-banner")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByTestId("cluster-banner").textContent).toBe("No cluster");
   });
 
   it("without onChange it is plain text", () => {

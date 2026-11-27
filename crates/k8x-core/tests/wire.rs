@@ -68,6 +68,9 @@ fn pod_row_wire_shape_is_camel_case() {
         age_secs: Some(42),
         ip: Some("10.244.3.18".to_owned()),
         node: Some("node-eu-1a-1".to_owned()),
+        ports: Vec::new(),
+        containers: Vec::new(),
+        default_container: None,
     };
     let value = serde_json::to_value(&row).expect("test-only");
     assert_eq!(

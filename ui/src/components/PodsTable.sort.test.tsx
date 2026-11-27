@@ -118,8 +118,8 @@ describe("PodsTable usage header sort (CS-29, IA-29-a)", () => {
       expect(button.tagName).toBe("BUTTON");
       expect(button.getAttribute("type")).toBe("button");
     }
-    expect(header(USAGE_CPU_HEADER).textContent).toBe("CPU (metrics-server)");
-    expect(header(USAGE_MEM_HEADER).textContent).toBe("MEM (metrics-server)");
+    expect(header(USAGE_CPU_HEADER).textContent).toBe("CPU");
+    expect(header(USAGE_MEM_HEADER).textContent).toBe("MEM");
     expect(header(USAGE_CPU_HEADER).getAttribute("title")).toBe(USAGE_CPU_HEADER_TITLE);
     expect(header(USAGE_MEM_HEADER).getAttribute("title")).toBe(USAGE_MEM_HEADER_TITLE);
     expect(header(USAGE_CPU_HEADER).getAttribute("aria-sort")).toBe("none");

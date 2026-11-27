@@ -3,8 +3,9 @@
  * Inspector (openspec/changes/cs-08b-2-pod-spec/design.md §InspectorPodSpec,
  * §InspectorView; ui-shell §5.2/§7/§9, UXR-16, PRINCIPLES D3).
  */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { sectionMemory } from "../../lib/inspect/sectionState";
 import InspectorView, { type CopyName, type LoadDescribe } from "./InspectorView";
 import type { LoadEvents } from "./InspectorEvents";
 import type { LoadPodSpec } from "./InspectorPodSpec";
@@ -61,9 +62,19 @@ function renderView(props: {
   );
 }
 
+// CS-34 (design.md "Default open sections"): Pod spec is closed by default and a closed
+// section renders no body, so every Pod spec assertion opens the section first.
+beforeEach(() => sectionMemory.clear());
+
+async function openSpec() {
+  const toggle = await screen.findByTestId("section-spec-toggle");
+  if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+}
+
 async function withSpec(spec: PodSpecDescribe = structuredClone(SPEC)) {
   const loadPodSpec = vi.fn<LoadPodSpec>(async () => spec);
   renderView({ loadPodSpec });
+  await openSpec();
   await screen.findByTestId("inspector-podspec");
   await waitFor(() => expect(screen.queryByTestId("inspector-podspec-loading")).toBeNull());
   return { loadPodSpec };
@@ -77,6 +88,7 @@ describe("InspectorView pod spec — loading", () => {
     expect(loadPodSpec).not.toHaveBeenCalled();
     expect(screen.queryByTestId("inspector-podspec")).toBeNull();
     await act(async () => d.resolve(structuredClone(DESCRIBE)));
+    await openSpec();
     await screen.findByTestId("inspector-volumes");
     expect(loadPodSpec).toHaveBeenCalledTimes(1);
     expect(loadPodSpec).toHaveBeenCalledWith("prod-eu-west", "checkout", NAME);
@@ -97,6 +109,7 @@ describe("InspectorView pod spec — loading", () => {
   it("shows a loading line until the first load resolves", async () => {
     const p = deferred<PodSpecDescribe>();
     renderView({ loadPodSpec: () => p.promise });
+    await openSpec();
     expect((await screen.findByTestId("inspector-podspec-loading")).textContent).toBe("Loading pod spec…");
     expect(screen.getByTestId("inspector-status")).toBeTruthy();
     await act(async () => p.resolve(structuredClone(SPEC)));
@@ -112,6 +125,7 @@ describe("InspectorView pod spec — loading", () => {
       .mockRejectedValueOnce(err)
       .mockResolvedValueOnce(structuredClone(SPEC));
     renderView({ loadDescribe, loadPodSpec });
+    await openSpec();
     const box = await screen.findByTestId("inspector-podspec-error");
     expect(box.getAttribute("role")).toBe("alert");
     expect(box.textContent).toContain("Forbidden");
@@ -133,6 +147,7 @@ describe("InspectorView pod spec — loading", () => {
       .mockResolvedValueOnce(structuredClone(SPEC))
       .mockImplementationOnce(() => second.promise);
     renderView({ loadDescribe, loadPodSpec });
+    await openSpec();
     await screen.findByTestId("inspector-volumes");
     fireEvent.click(screen.getByTestId("inspector-refresh"));
     await waitFor(() => expect(loadPodSpec).toHaveBeenCalledTimes(2));
@@ -145,6 +160,7 @@ describe("InspectorView pod spec — loading", () => {
 
   it("uses the fixture adapter when no loader is passed (App wiring unchanged)", async () => {
     render(<InspectorView activity={activity()} loadDescribe={okDescribe()} loadEvents={okEvents()} loadUsage={noUsage()} />);
+    await openSpec();
     const first = await screen.findByTestId("inspector-volume-0");
     expect(first.textContent).toContain("config");
     expect(first.textContent).toContain("configmap checkout-config");
@@ -266,7 +282,8 @@ describe("InspectorView copy name (UXR-16)", () => {
     renderView({ loadDescribe: async () => snap, loadPodSpec: async () => structuredClone(SPEC), copyName });
     const button = await screen.findByTestId("inspector-copy-name");
     expect(button.tagName).toBe("BUTTON");
-    expect(button.textContent).toBe("Copy name");
+    expect(button.getAttribute("aria-label")).toBe("Copy name");
+    expect(button.textContent).toBe("");
     fireEvent.click(button);
     await waitFor(() => expect(copyName).toHaveBeenCalledTimes(1));
     expect(copyName).toHaveBeenCalledWith(NAME);

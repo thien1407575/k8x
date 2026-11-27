@@ -99,6 +99,12 @@ function sync(sub: Sub, rows: PodRow[]) {
 const POD = MOCK_PODS[1];
 const zone = (z: "main" | "bottom" | "right") => screen.getByTestId(`zone-${z}`);
 const grid = () => within(zone("main")).getByTestId("pods-scroll");
+/** CS-34-1b (IA-34-1b-b): Delete lives in the inspector overflow menu; open it first. */
+async function openInspectorMenu() {
+  if (within(zone("right")).queryByRole("menu") === null) {
+    fireEvent.click(await within(zone("right")).findByTestId("inspector-menu"));
+  }
+}
 
 async function openInspector() {
   render(<App />);
@@ -121,6 +127,7 @@ beforeEach(() => {
 describe("App — mutations (CS-12)", () => {
   it("inspector Delete… opens the confirm for the window's cluster; executes only after typing delete", async () => {
     await openInspector();
+    await openInspectorMenu();
     const del = (await within(zone("right")).findByTestId("resource-action-delete")) as HTMLButtonElement;
     await waitFor(() => expect(del.disabled).toBe(false));
     expect(fake.access).toEqual([
@@ -152,6 +159,7 @@ describe("App — mutations (CS-12)", () => {
   it("a denied delete is disabled with its reason; no keyboard path reaches a mutation", async () => {
     fake.deny = true;
     await openInspector();
+    await openInspectorMenu();
     const del = (await within(zone("right")).findByTestId("resource-action-delete")) as HTMLButtonElement;
     await waitFor(() =>
       expect(within(zone("right")).getByTestId("resource-action-delete-reason").textContent).toBe(

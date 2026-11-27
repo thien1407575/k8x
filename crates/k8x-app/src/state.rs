@@ -158,6 +158,9 @@ pub struct AppState {
     /// in `crate::layout` commands and the `crate::window` destroy-hook
     /// cleanup; never across an await. Lock order: `layout` -> `windows`.
     pub layout: std::sync::Mutex<LayoutStore>,
+    /// CS-37 safe cluster guard index (D-4). std mutex, sync reads only, never
+    /// held across an await and never nested with another lock.
+    pub safe_cluster: std::sync::Mutex<crate::safe_cluster::SafeClusterIndex>,
 }
 
 impl Default for AppState {
@@ -188,6 +191,7 @@ impl Default for AppState {
                 k8x_core::window::MAX_WINDOWS,
             )),
             layout: std::sync::Mutex::new(LayoutStore::default()),
+            safe_cluster: std::sync::Mutex::new(crate::safe_cluster::SafeClusterIndex::default()),
         }
     }
 }

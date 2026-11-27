@@ -22,7 +22,17 @@
  * - Service/port names are cluster data → text nodes only; attributes carry
  *   sanitized text with `<`/`>` stripped (the ObjectBody innerHTML pin).
  */
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react";
+import { createPortal } from "react-dom";
+import { placePopover } from "../../lib/popoverPosition";
 import { parseLocalPort } from "../../lib/portForward/portForward";
 import {
   defaultLocalPort,
@@ -34,19 +44,24 @@ import type { PortForwardInfo } from "../../lib/bindings";
 import { sanitizeStripped } from "../../lib/inspect/objectSections";
 import Icon from "../icons/Icon";
 
+/** The fields the popover reads (a forwardable port; `reason` is irrelevant here). */
+type PopoverPort = Pick<ServicePortRow, "name" | "port" | "protocol" | "targetPort">;
+
 export type ServicePortChoice = { servicePort: number; localPort: number };
 
 export type ServicePortPopoverProps = {
   namespace: string;
   service: string;
   /** Forwardable TCP ports, `spec.ports` order (at least one). */
-  ports: readonly ServicePortRow[];
+  ports: readonly PopoverPort[];
   /** Port preselected by a row click; `null` ⇒ picker (header button). */
   preselected: number | null;
   /** Live forwards of this window — the default-local-port rule. */
   forwards: ReadonlyArray<Pick<PortForwardInfo, "localPort">>;
   onStart: (choice: ServicePortChoice) => Promise<void>;
   onCancel: () => void;
+  /** Trigger element the popover is placed against (CS-49 §4.2); absent ⇒ top-right margin. */
+  anchor?: HTMLElement | null;
 };
 
 const NEUTRAL_BUTTON = "rounded border border-border bg-panel px-3 py-1 text-muted hover:text-fg";
@@ -63,7 +78,7 @@ function safeText(raw: string): string {
 }
 
 /** `http 80/TCP → 8080` — the same description the Service section rows use. */
-export function servicePortDescription(p: ServicePortRow): string {
+export function servicePortDescription(p: PopoverPort): string {
   const name = p.name !== null ? `${safeText(p.name)} ` : "";
   const target = p.targetPort !== null ? ` → ${safeText(String(p.targetPort))}` : "";
   return `${name}${p.port}/${safeText(p.protocol)}${target}`;
@@ -77,6 +92,7 @@ export default function ServicePortPopover({
   forwards,
   onStart,
   onCancel,
+  anchor,
 }: ServicePortPopoverProps): ReactElement | null {
   const initialIdx = Math.max(0, preselected !== null ? ports.findIndex((p) => p.port === preselected) : 0);
   const [choiceIdx, setChoiceIdx] = useState(initialIdx);
@@ -89,6 +105,7 @@ export default function ServicePortPopover({
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const errorRef = useRef<HTMLDivElement | null>(null);
   const radioRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const [pos, setPos] = useState({ left: 8, top: 8, maxHeight: 600 });
 
   const selected = ports[choiceIdx] ?? ports[0];
   const effectiveText = localText ?? String(selected !== undefined ? defaultLocalPort(selected.port, forwards) : 0);
@@ -111,6 +128,28 @@ export default function ServicePortPopover({
     if (serviceErrorHeading(startError, service) === "Check the port") localInputRef.current?.focus();
     else errorRef.current?.focus();
   }, [phase, startError, service]);
+
+  // Placement (CS-49 §4.2): fixed + clamped by `placePopover`; re-measured on resize/scroll.
+  useLayoutEffect(() => {
+    const measure = (): void => {
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      const el = dialogRef.current;
+      const size = { width: el?.offsetWidth || 320, height: el?.offsetHeight || 0 };
+      if (anchor === null || anchor === undefined || !anchor.isConnected) {
+        setPos({ left: Math.max(8, viewport.width - size.width - 8), top: 8, maxHeight: viewport.height - 16 });
+        return;
+      }
+      const p = placePopover(anchor.getBoundingClientRect(), size, viewport);
+      setPos({ left: Math.round(p.left), top: Math.round(p.top), maxHeight: Math.round(p.maxHeight) });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [anchor]);
 
   if (selected === undefined) return null;
 
@@ -175,14 +214,19 @@ export default function ServicePortPopover({
 
   const title = preselected !== null ? `Forward ${serviceName}:${selected.port}/${safeText(selected.protocol)}` : `Forward ${serviceName}`;
 
-  return (
+  return createPortal(
+    <div
+      data-popover-host=""
+      className="z-50"
+      style={{ position: "fixed", left: `${pos.left}px`, top: `${pos.top}px`, maxHeight: `${pos.maxHeight}px`, overflowY: "auto" }}
+    >
     <div
       ref={dialogRef}
       role="dialog"
       aria-label={`Port forward ${serviceName}`}
       data-testid="service-port-popover"
       onKeyDown={onKeyDown}
-      className="mt-1 w-80 rounded border border-border bg-panel p-3 text-xs shadow-lg"
+      className="w-80 rounded border border-border bg-panel p-3 text-xs shadow-lg"
     >
       <h2 className="mono truncate text-sm font-semibold text-fg" title={title}>
         {title}
@@ -293,5 +337,7 @@ export default function ServicePortPopover({
         </div>
       </form>
     </div>
+    </div>,
+    document.body,
   );
 }

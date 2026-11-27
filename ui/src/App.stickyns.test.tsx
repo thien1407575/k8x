@@ -130,6 +130,13 @@ async function deploymentsIn(ns: string) {
   fireEvent.keyDown(paletteInput(), { key: "Enter" });
   await waitFor(() => expect(nsCrumb()).toBe(ns === "*" ? "all namespaces" : ns));
   expect(kindCrumb()).toBe("deployments");
+  // CS-43: choosing retargets the preview tab in place, so a later sidebar click on a
+  // cluster-scoped kind would replace it (R-26-5 rule 3) and drop the sticky namespace.
+  // Pin the tab (as a user keeping the scope would) so the CS-27 invariant is still exercised.
+  const tab = within(zone("main")).getAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true") as HTMLElement;
+  const wrap = tab.parentElement as HTMLElement;
+  fireEvent.click(within(wrap).getByTestId("tab-menu-button"));
+  fireEvent.click(within(screen.getByTestId("tab-menu")).getByRole("menuitem", { name: /^Pin$/ }));
 }
 
 const listedIn = (resource: string, namespace: string) =>
@@ -169,8 +176,10 @@ describe("App — sticky namespace across resource types (CS-27, BUG-1)", () => 
     await waitFor(() => expect(selectedTitle()).toContain("Resources · apps/v1/deployments"));
     await waitFor(() => expect(nsCrumb()).toBe("kube-system"));
     expect(kindCrumb()).toBe("deployments");
-    expect(deploymentTabs()).toBe(deploymentTabsBeforeReturn);
-    expect(deploymentTabs()).toBeLessThanOrEqual(deploymentTabsBefore);
+    // CS-43: the retargeted Deployments tab is pinned by deploymentsIn(); a sidebar click opens
+    // ONE preview tab beside a pinned tab (CS-26-4): exactly one tab is added (measured 1 -> 1 -> 2), never more.
+    expect(deploymentTabs()).toBe(deploymentTabsBeforeReturn + 1);
+    expect(deploymentTabs()).toBe(deploymentTabsBefore + 1);
   });
 
   it("all namespaces is preserved too", async () => {
@@ -214,10 +223,11 @@ describe("App — cluster shown once in the titlebar (CS-27, BUG-2)", () => {
     expect(screen.getByRole("button", { name: "Change cluster: prod-eu-west" }).getAttribute("data-testid")).toBe("cluster-banner");
   });
 
-  it("an unbound window shows 'No cluster' as text, not a button", async () => {
+  it("an unbound window renders no banner; 'No cluster' is the titlebar pill text, not a button", async () => {
     render(<App />);
     await screen.findByTestId("context-picker");
-    expect(screen.getByTestId("cluster-banner").textContent).toBe("No cluster");
+    expect(screen.queryByTestId("cluster-banner")).toBeNull();
+    expect(screen.getByTestId("banner-pill").textContent).toBe("No cluster");
     expect(screen.queryByRole("button", { name: /Change cluster/ })).toBeNull();
   });
 });
