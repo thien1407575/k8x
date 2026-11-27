@@ -1,0 +1,19 @@
+EVD-cs-48-kind-inspectors-1 — slice 48-1 (RBAC + Ingress + Certificate blocks, allColumns snapshot)
+Date: 2026-11-27, branch ai/cc/cs-48-kind-inspectors
+
+`just ui-check` after the implementation:
+- tsc --noEmit: OK. eslint: OK.
+- vitest: Test Files 3 failed | 479 passed (482); Tests 17 failed | 4920 passed (4937).
+- GREEN: kindBlocks.test.ts (all RBAC / Ingress / Certificate / gating tests), KindBlocks.test.tsx (new, implementer-owned),
+  and every pre-existing file (ResourceTable.rowaction, ObjectInspector.*, objectSections.test.ts, inspector.noBreakAll.test).
+- Expected RED (other slices, untouched): kindBlocks.storage.test.ts (48-2/48-3), inspectorModel.cs48.test.ts (48-3).
+- FAILING, test defect (not editable by the implementer): ResourceTable.cs48.test.tsx, 2 tests:
+    "Found multiple elements with the text: checkout-api-tls" / "checkout-tls".
+  The MOCK_TABLES cert fixture rows have the same value in the Name cell and the Secret cell, so the test's
+  `screen.getByText(<name>)` matches two <td> and throws BEFORE the 4th argument is ever asserted.
+  Escalated to the planner (design-review B4). The code change itself is in place:
+  ResourceTable passes `allColumns` (= `load.table.columns`, the server list, never the CS-47 augmented list) as the 4th
+  argument at all three call sites (click, Enter/y/d, onOpen); App.tsx stores `allColumns ?? columns` in the snapshot.
+
+`BASE_REF=6eeda300 just guard`: zone-guard changed=0 zoneA=0 zoneB=0; test-integrity OK.
+Manual check needed: GUI evidence is deferred until the first demo (DECISIONS #32).

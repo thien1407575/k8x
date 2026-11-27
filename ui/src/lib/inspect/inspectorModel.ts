@@ -42,6 +42,8 @@ export type InspectorModelInput = {
   caps: InspectorCaps;
   /** Health badge computed by the caller (Pod now; CS-47/CS-48 for the rest). */
   badge?: ModelBadge | null;
+  /** Node only (CS-48): `spec.unschedulable`. `null`/absent = unknown, treated as schedulable. */
+  unschedulable?: boolean | null;
 };
 
 export type InspectorModel = {
@@ -123,7 +125,7 @@ function tabsOf(resource: string, caps: InspectorCaps): InspectorTabId[] {
   return tabs;
 }
 
-function actionsOf(resource: string, caps: InspectorCaps): ModelAction[] {
+function actionsOf(resource: string, caps: InspectorCaps, unschedulable: boolean | null | undefined): ModelAction[] {
   const readOnly = READ_ONLY_RESOURCES.has(resource);
   const actions: ModelAction[] = [{ id: "refresh", icon: "refresh", label: "Refresh" }];
   if (caps.logs && LOG_RESOURCES.has(resource)) actions.push({ id: "logs", icon: "logs", label: "Logs" });
@@ -134,6 +136,17 @@ function actionsOf(resource: string, caps: InspectorCaps): ModelAction[] {
   if (caps.scale && SCALE_RESOURCES.has(resource)) actions.push({ id: "scale", icon: "scale", label: "Scale" });
   if (caps.restart && RESTART_RESOURCES.has(resource)) {
     actions.push({ id: "restart", icon: "restart", label: "Restart" });
+  }
+  if (resource === "nodes") {
+    actions.push(
+      unschedulable === true
+        ? { id: "uncordon", icon: "uncordon", label: "Uncordon" }
+        : { id: "cordon", icon: "cordon", label: "Cordon" },
+      { id: "drain", icon: "drain", label: "Drain" },
+    );
+  }
+  if (resource === "namespaces") {
+    actions.push({ id: "use-namespace", icon: "switch", label: "Use as namespace scope" });
   }
   if (!readOnly) actions.push({ id: "edit-yaml", icon: "edit", label: "Edit YAML" });
   actions.push({ id: "copy-name", icon: "copy", label: "Copy name" });
@@ -155,7 +168,7 @@ export function inspectorModelOf(input: InspectorModelInput): InspectorModel {
     eyebrow: ns === null || ns === "" ? kind : `${kind} · ${ns}`,
     name: input.name,
     badge: input.badge ?? null,
-    actions: actionsOf(resource, input.caps),
+    actions: actionsOf(resource, input.caps, input.unschedulable),
     menu: menuOf(resource),
     tabs: tabsOf(resource, input.caps),
   };

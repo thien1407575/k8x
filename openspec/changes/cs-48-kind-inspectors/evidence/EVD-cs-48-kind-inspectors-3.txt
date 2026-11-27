@@ -1,0 +1,30 @@
+EVD-cs-48-kind-inspectors-3 — slice 48-3 (Node / Namespace / Event)
+Date: 2026-11-27, branch ai/cc/cs-48-kind-inspectors
+
+Implemented (UI lane only, no Rust, no new dependency):
+- lib/inspect/kindBlocks.ts: nodeBadgeOf (Ready ok / Cordoned warn / NotReady err, err wins), Node block
+  `node-scheduling` (banner "Scheduling disabled" when spec.unschedulable), Event block `event-object`
+  (involvedObject -> ResourceLink by kind + apiVersion; unknown kinds stay text).
+- lib/inspect/inspectorModel.ts (additive): optional input `unschedulable`; Node actions cordon|uncordon + drain;
+  Namespace action use-namespace. Delete stays in the menu (#51).
+- components/icons/Icon.tsx (additive): cordon, uncordon, drain, switch (currentColor, 16x16, LINE stroke).
+- components/inspector/object/NodePods.tsx: ONE listResourceTable call per (cluster, node), pods,
+  fieldSelector=spec.nodeName=<node>, limit 200; loading / empty / forbidden states local.
+- components/inspector/ObjectInspector.tsx: Node badge composed by kind (workload health still wins), optional
+  `modelActions` prop (handler + disabledReason: disabled icon, title + aria-describedby), NodePods mount.
+- App.tsx: builds `modelActions` for Node (resource.cordon|uncordon|drain via registry.dispatch, same handlers and
+  dialogs as the CS-22 toolbar; disabled reason from mock mode, safe cluster #55, opsAccess denial; failed check is
+  fail-open like NodeActions) and Namespace (workbench.switchNamespace with the name; allowed on a safe cluster).
+  No action carries a context/cluster argument (#34).
+
+`just ui-check`: tsc OK, eslint OK, vitest Test Files 484 passed (484); Tests 4956 passed (4956).
+- GREEN: inspectorModel.cs48.test.ts (7), kindBlocks.storage.test.ts (12, incl. Node badge + Event link),
+  new NodePods.test.tsx (4), new ObjectInspector.cs48.test.tsx (6).
+- Icon.cs38/cs45/cs51 tests unchanged and green (no integrity-ack needed).
+
+`BASE_REF=6eeda300 just guard`: zone-guard changed=11 zoneA=0 zoneB=0; test-integrity OK.
+
+Test note: NodePods.test.tsx answers `listResourceTable` through a plain function; a vi.fn spy wrapping a rejecting
+promise reports it as an unhandled rejection under vitest 3.2.7.
+Manual check needed: GUI evidence deferred until the first demo (DECISIONS #32). App-level dispatch of
+resource.cordon / switchNamespace from the inspector icons is covered by wiring review only (no App test added).

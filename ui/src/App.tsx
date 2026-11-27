@@ -248,7 +248,16 @@ import type { PodMenuAction, RowMenuConfig } from "./components/list/RowMenu";
 import { usageBar } from "./lib/table/extras";
 import { tableSettingsOf } from "./lib/settings/tableSettings";
 import { collectNamespaces } from "./lib/namespaces";
-import { opsActionsFor, rolloutSupported, type RolloutRevision } from "./lib/workload/workload";
+import {
+  WORKLOAD_NEEDS_DESKTOP,
+  nodeTarget,
+  opsAccess,
+  opsAccessReason,
+  opsActionsFor,
+  rolloutSupported,
+  type OpsAccess,
+  type RolloutRevision,
+} from "./lib/workload/workload";
 import {
   defaultSnapshot,
   getSettings,
@@ -1778,6 +1787,31 @@ export default function App() {
   const safeContext = pinned?.contextName ?? null;
   const safeState = safeStateFor(safeList, safeContext);
   const windowSafe = isContextSafe(safeList, safeContext);
+  // CS-48 48-3: RBAC check for the focused Node inspector's cordon/drain icons (same `opsAccess`
+  // as `NodeActions`; a failed check stays fail-open, the server decides).
+  const focusedNodeName = (() => {
+    const f = focusedActivity(shell);
+    if (f === null || f.kind !== "inspector") return null;
+    const p = parseObjectTarget(f.target);
+    return p !== null && p.gvr === "v1/nodes" ? p.name : null;
+  })();
+  const nodeAccessKey = windowClusterId !== null && focusedNodeName !== null ? `${windowClusterId}\u0000${focusedNodeName}` : null;
+  const [nodeAccess, setNodeAccess] = useState<{ key: string; access: OpsAccess | null }>({ key: "", access: null });
+  useEffect(() => {
+    if (nodeAccessKey === null || windowClusterId === null || focusedNodeName === null || mock) return;
+    let alive = true;
+    opsAccess(windowClusterId, nodeTarget(focusedNodeName)).then(
+      (access) => {
+        if (alive) setNodeAccess({ key: nodeAccessKey, access });
+      },
+      () => {
+        if (alive) setNodeAccess({ key: nodeAccessKey, access: null });
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [nodeAccessKey, windowClusterId, focusedNodeName, mock]);
   /** Write through the adapter, then re-read (the change event also fires). */
   const setSafeFlag = async (contextName: string, safe: boolean | null): Promise<void> => {
     await safeClusterSet(contextName, safe);
@@ -5545,10 +5579,45 @@ export default function App() {
             whenContextOf(document.activeElement),
           );
         };
+        // CS-48 48-3: Node cordon/uncordon/drain and Namespace use-namespace icons. Same dispatch and
+        // gates as the CS-22 toolbar (#50 dialogs, #55 safe cluster, RBAC via opsAccess); no context arg (#34).
+        const nodeAccessNow = nodeAccess.key === nodeAccessKey ? nodeAccess.access : null;
+        const nodeOpReason = (kind: "cordon" | "uncordon" | "drain"): string | undefined => {
+          if (mock) return WORKLOAD_NEEDS_DESKTOP;
+          if (windowSafe) return "This cluster is marked safe: node operations are disabled.";
+          const a = nodeAccessNow === null ? null : kind === "drain" ? nodeAccessNow.drain : nodeAccessNow.cordon;
+          return a === "denied" ? opsAccessReason(kind, nodeTarget(objName)) : undefined;
+        };
+        const modelActions =
+          gvr === "v1/nodes"
+            ? (["cordon", "uncordon", "drain"] as const).reduce<Partial<Record<"cordon" | "uncordon" | "drain", { onClick: () => void; disabledReason?: string }>>>(
+                (acc, kind) => {
+                  const reason = nodeOpReason(kind);
+                  acc[kind] = {
+                    onClick: () =>
+                      void registry.dispatch({ id: `resource.${kind}`, args: { name: objName }, source: "menu" }, whenContextOf(document.activeElement)),
+                    ...(reason !== undefined ? { disabledReason: reason } : {}),
+                  };
+                  return acc;
+                },
+                {},
+              )
+            : gvr === "v1/namespaces"
+              ? {
+                  "use-namespace": {
+                    onClick: () =>
+                      void registry.dispatch(
+                        { id: "workbench.switchNamespace", args: { namespace: objName }, source: "menu" },
+                        whenContextOf(document.activeElement),
+                      ),
+                  },
+                }
+              : undefined;
         return (
           <ObjectInspector
             key={activity.id}
             activity={activity}
+            modelActions={modelActions}
             snapshot={snapshot}
             loadManifest={(cid, t) => viewManifest(cid, { ...t, namespace: t.namespace ?? null })}
             loadObject={resourceObjectView}
@@ -5863,7 +5932,12 @@ export default function App() {
       // overview snapshot (rendered columns + row) is captured under the
       // tab's dedupeKey BEFORE the dispatch so the panel reads it on first
       // render. Generic `d` does not steal focus (same as click / Enter).
-      const onRowAction = (action: RowAction, row: TableRow, columns?: readonly TableColumn[]): void => {
+      const onRowAction = (
+        action: RowAction,
+        row: TableRow,
+        columns?: readonly TableColumn[],
+        allColumns?: readonly TableColumn[],
+      ): void => {
         if (resTarget === null) return;
         const gvr = resTarget.gvrKey;
         const ns = row.namespace === "" ? null : row.namespace;
@@ -5887,7 +5961,8 @@ export default function App() {
           const request = objectInspectorRequest(gvr, ns, row.name);
           if (request !== null && columns !== undefined) {
             const kindLabel = navKindIndex?.byKey.get(gvr)?.label ?? gvr.split("/").pop() ?? gvr;
-            objectSnapshotRef.current.set(dedupeKey(request), { kindLabel, columns, row });
+            // CS-48: prefer the full server columns (1:1 with row.cells) over the rendered subset.
+            objectSnapshotRef.current.set(dedupeKey(request), { kindLabel, columns: allColumns ?? columns, row });
           }
           registry.dispatch({ id: "resource.openInspector", args, source: "menu" }, ctx);
         }

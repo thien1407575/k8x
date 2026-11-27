@@ -1,0 +1,19 @@
+EVD-cs-48-kind-inspectors-2 — slice 48-2 (PVC / PV / StorageClass / ServiceAccount, document-derived)
+Date: 2026-11-27, branch ai/cc/cs-48-kind-inspectors
+
+Implemented in ui/src/lib/inspect/kindBlocks.ts: pvc-binding, pv-binding, sc-overview (Default chip from
+annotation storageclass.kubernetes.io/is-default-class == "true"; labels Reclaim policy / Binding mode), sa-secrets.
+Used-by / bound-by NOT built (design §9 Q1), no placeholder UI. KindBlocks.tsx needed no change (generic renderer).
+
+`just ui-check`:
+- tsc --noEmit: OK. eslint: OK.
+- vitest: Test Files 3 failed | 479 passed (482); Tests 8 failed | 4931 passed (4939).
+- GREEN: kindBlocks.storage.test.ts PVC / PV / StorageClass / ServiceAccount describes;
+  KindBlocks.test.tsx incl. 2 new 48-2 renderer tests; kindBlocks.test.ts; ResourceTable.cs48.test.tsx.
+- Still RED, belonging to slice 48-3 (untouched): kindBlocks.storage.test.ts Node badge (1) + Event object link (2);
+  inspectorModel.cs48.test.ts (4).
+- Unrelated: RollbackDialog.test.tsx "uninstall (A8 typed name)" fails (file untouched by this slice; helm area, likely
+  load-sensitive; not re-run in isolation because this lane may only run `just ui-check`).
+
+`BASE_REF=6eeda300 just guard`: zone-guard changed=10 zoneA=0 zoneB=0; test-integrity OK.
+Manual check needed: GUI evidence deferred until the first demo (DECISIONS #32).

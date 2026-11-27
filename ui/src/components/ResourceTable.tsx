@@ -250,7 +250,13 @@ export type ResourceTableProps = {
    * WITHOUT the optional `Namespace` column) — the App captures it as the
    * inspector overview snapshot.
    */
-  onRowAction?: (action: RowAction, row: TableRow, columns?: readonly TableColumn[]) => void;
+  onRowAction?: (
+    action: RowAction,
+    row: TableRow,
+    columns?: readonly TableColumn[],
+    /** CS-48: the table's FULL server column list, aligned 1:1 with `row.cells` (the 3rd arg keeps its meaning). */
+    allColumns?: readonly TableColumn[],
+  ) => void;
   /**
    * CS-21-2a (R3, kickoff 21-2a.1): called with the newly selected row when a
    * move key (`rowMoveForKey`) CHANGES the selection — never on mount, never
@@ -778,6 +784,9 @@ export default function ResourceTable({
   // toggle (`effectiveWide`); rides the 3rd arg of `onRowAction` so the App
   // can snapshot the row's overview.
   const renderedColumns: readonly TableColumn[] = table === null ? [] : shownCols.map((i) => table.columns[i]);
+  // CS-48 (design §3, B1): the SERVER column list, 1:1 with `row.cells` — never the CS-47
+  // augmented list (synthetic Health column). 4th arg of `onRowAction`.
+  const allColumns: readonly TableColumn[] = load.table === null ? [] : load.table.columns;
 
   // ---- selection (keyed by rowKey, reconciled during render) ----------------
   const keys = displayed.map(rowKey);
@@ -947,7 +956,7 @@ export default function ResourceTable({
     // CS-21-2a: with `onRowAction`, Enter/y/d reach the caller (inspect /
     // YAML / describe); every other action key keeps the CS-13a-2 hint.
     if (onRowAction !== undefined && (action === "inspect" || action === "yaml" || action === "describe")) {
-      onRowAction(action, selectedRow, renderedColumns);
+      onRowAction(action, selectedRow, renderedColumns, allColumns);
       return;
     }
     showHint(notAvailableHint(action));
@@ -960,7 +969,7 @@ export default function ResourceTable({
     e.preventDefault();
     setSelectedKey(rowKey(row));
     scrollRef.current?.focus();
-    if (onRowAction !== undefined) onRowAction("inspect", row, renderedColumns);
+    if (onRowAction !== undefined) onRowAction("inspect", row, renderedColumns, allColumns);
   };
 
   // ---- derived view data --------------------------------------------------------
@@ -1226,7 +1235,7 @@ export default function ResourceTable({
                           <RowMenuButton
                             config={rowMenu}
                             target={ref}
-                            onOpen={() => onRowAction?.("inspect", row, renderedColumns)}
+                            onOpen={() => onRowAction?.("inspect", row, renderedColumns, allColumns)}
                           />
                         );
                       })()}

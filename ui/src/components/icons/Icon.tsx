@@ -61,6 +61,11 @@ export const ICON_NAMES = [
   "pin", // push-pin: context pin chip (CS-51)
   "no-desktop", // monitor with slash: needs the desktop app (CS-51)
   "load-older", // arrow up to a top bar: load earlier log lines (CS-50)
+  // cs-48 node / namespace actions
+  "cordon", // bar across a node: stop scheduling
+  "uncordon", // bar lifted off a node: resume scheduling
+  "drain", // node with arrows leaving: evict pods
+  "switch", // two opposing arrows: use as namespace scope
 ] as const;
 
 export type IconName = (typeof ICON_NAMES)[number];
@@ -288,6 +293,25 @@ const DRAWINGS: Record<IconName, ReactElement> = {
     </>
   ),
   "load-older": <path d="M3 3h10M8 13V6M4.5 9 8 5.5 11.5 9" {...LINE} />,
+  cordon: (
+    <>
+      <rect x="2.5" y="4.5" width="11" height="7" rx="1.5" {...LINE} />
+      <path d="M2 14 14 2" {...LINE} />
+    </>
+  ),
+  uncordon: (
+    <>
+      <rect x="2.5" y="6.5" width="11" height="7" rx="1.5" {...LINE} />
+      <path d="M5 4.5 8 2l3 2.5" {...LINE} />
+    </>
+  ),
+  drain: (
+    <>
+      <rect x="1.5" y="3.5" width="8" height="9" rx="1.5" {...LINE} />
+      <path d="M8.5 8h6M12 5.5 14.5 8 12 10.5" {...LINE} />
+    </>
+  ),
+  switch: <path d="M2.5 5.5h10M10 3l2.5 2.5L10 8M13.5 10.5h-10M6 8l-2.5 2.5L6 13" {...LINE} />,
 };
 
 /** Decorative inline SVG; the caller keeps the text label (or aria-label). */
