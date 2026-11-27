@@ -42,7 +42,7 @@ Done: all `cs36_*`, `cs36cfg_*`, `cs36trust_*` tests green on Linux/macOS/Window
 - [x] 36-1 implemented (Opus, 2026-11-27): k8x-config half bb300581, k8x-kube half cb0ee445, static-error unit tests d0c08ef2. Windows: `sources_merge` 74/76, `kubeconfig_trust` all but one, existing suites green.
 - [x] Planner fixes to the READ-ONLY tests (Opus, 2026-11-27: canonical_key `\?`, `tokenFile` in tests+design+spec, `slice::from_ref`) (implementer did not edit them): (1) `k8x-config/tests/kubeconfig_trust.rs:319-325` `canonical_key()` builds `\?\C:\…` (one backslash missing; Windows only); (2) `sources_merge.rs` :960, :1002, :1079 use `token-file`, kube-client 5 reads `tokenFile` (`token-file` lands in `AuthInfo.other`); the same wording is in design.md and spec.md; (3) `sources_merge.rs` :219, :250, :552, :563, :1062 fail `clippy -D warnings` (`cloned_ref_to_slice_refs`), so `just check` stays red until fixed.
 - [x] Design §3 deviation to ratify — RATIFIED option A (Opus 2026-11-27): explicit `into_error()`, no `From`; 36-2 calls it explicitly: `From<ConnectBlock> for K8xError` is shipped as `ConnectBlock::into_error()`; a second `From` impl for `K8xError` breaks `?` inference at `crates/k8x-kube/src/mutation.rs:817` (file outside 36-1). Alternative: a one-line `Ok::<_, K8xError>(..)` annotation at mutation.rs:817 restores the frozen `From` (needs authorization to touch that file). Decide before 36-2 codes against it.
-- [ ] Fable `security-reviewer` verdict.
+- [x] Fable `security-reviewer` verdict: APPROVED_WITH_CONDITIONS (security-review-36-1.md; S1-S4 fixed in 36-1b, conditions bind 36-2).
 
 ## 36-2 IPC + app wiring (Zone B — Sonnet, Opus reviews; after 36-1)
 
