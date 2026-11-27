@@ -14,7 +14,7 @@ The user can add kubeconfig files and folders that live outside `KUBECONFIG` / t
 ## 2. Users & entry points
 
 - Who: the desktop user (owner). AI agents never see, add, trust or list sources (#34; all commands `OWNER_ONLY`, agent-forbidden identifiers).
-- Entry points: Settings > Kubeconfig sources (gear, `Ctrl+,`); first-run empty state button "Add kubeconfig"; context picker (source label only). IPC: the seven `kubeconfig_source*` commands in `design.md` §7 (paste added by 36-4).
+- Entry points: Settings > Kubeconfig sources (a prop-gated `kubeconfig` nav section of the CS-52 Settings dialog; gear, `Ctrl+,`); first-run `EmptyMain` ("No Kubernetes contexts found") with an added "Add kubeconfig" CTA that opens Settings at that section; context picker (source label only). IPC: the seven `kubeconfig_source*` commands in `design.md` §7 (paste added by 36-4).
 
 ## 3. Behaviour
 

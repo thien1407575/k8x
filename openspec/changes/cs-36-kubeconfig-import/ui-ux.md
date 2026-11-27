@@ -4,7 +4,7 @@ Applies `docs/agent/ui-quality-checklist.md` (items 1–21; learned taste rules:
 
 ## 0. Entry points and shape
 
-- **Settings > Kubeconfig sources** — a new section inside the existing Settings dialog (`SettingsPanel`, `max-w-xl`), below the existing rows. No new modal, no new route (checklist 4). Opens from the gear, `Ctrl+,`, and from the first-run empty state (button "Add kubeconfig").
+- **Settings > Kubeconfig sources** — a new prop-gated nav section `kubeconfig` (label "Kubeconfig sources") of the CS-52 Settings dialog, mounted like `safeClusters`: a `data-section="kubeconfig"` block rendered only when `SettingsPanel` receives the `kubeconfig` prop, listed in `SETTINGS_SECTIONS` after `clusters` (so "On cluster switch" stays the last control when the prop is absent and the CS-52 focus-trap tests are unaffected). The dialog keeps its CS-52 size (`h-[32.5rem] max-h-[80vh] w-full max-w-[47.5rem]`, nav 11.875rem + scrolling pane); this change does NOT use `max-w-xl`. No new modal, no new route (checklist 4). Opens from the gear, `Ctrl+,`, and from the first-run empty state (button "Add kubeconfig"), which opens Settings at this section through the CS-52 nav scroll (`selectSection`, `scrollIntoView`), then focuses the path field.
 - **Context picker** — option text only (§3).
 - **First-run empty state** — when no context is listed (§5).
 - **Banners** — the shadowed warning and the unavailable notice appear in the Settings section; the picker only marks options.
@@ -118,7 +118,9 @@ A row of an extra source whose file contains a context that runs a program or se
 
 Shown in the content area when `isFirstRun` (no context, no extra source, no base file read). Content (checklist 6: names the next action):
 
-- Title "No clusters yet" · body (≤ 80ch): "Add a kubeconfig file or folder. k8x reads it and never changes it." · primary button "Add kubeconfig" (opens Settings at this section, focus on the path field) · secondary text: "Or set KUBECONFIG and restart k8x."
+- Reuses the CS-52 `EmptyMain` (`ui/src/components/shell/EmptyMain.tsx`), no second empty state. Keep its `contextCount === 0` heading "No Kubernetes contexts found" and its "Reload contexts" button (both pinned by `App.emptyState.test.tsx:56-58`; no ack needed). Add an optional prop `onAddKubeconfig?: () => void`; when given (`isFirstRun`) `EmptyMain` renders a second, primary-styled CTA "Add kubeconfig" next to "Reload contexts" and the body copy becomes: "Add a kubeconfig file or folder. k8x reads it and never changes it. Or set KUBECONFIG and restart k8x." (≤ 80ch per line). The CTA opens Settings at the `kubeconfig` section (§0) with focus on the path field.
+- The "Loading contexts…" and "Connect to a cluster" branches are unchanged.
+- `CLUSTERS_EMPTY` (Settings › Clusters, frozen CS-52 OQ-3 copy "No clusters found. Add a kubeconfig file, then reload contexts.") is NOT changed by this slice: it is not referenced by any test, but it stays out of the allowed files so ClustersSection is untouched. Follow-up (record, not v1): point it at "Settings › Kubeconfig sources" once 36-3 has merged.
 - When contexts exist but all are unavailable: no first-run state; the picker marks them and the Settings row explains.
 
 ## 6. Loading, errors, read-only
