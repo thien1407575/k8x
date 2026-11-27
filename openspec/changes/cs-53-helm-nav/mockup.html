@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>k8x CS-53 Helm navigation mockup</title>
+<!--
+  CS-53 mockup (design gate): Helm release list, release detail, empty state.
+  Visual base: docs/vi/design/mockups/phase4-v1.html (same tokens as ui/src/index.css; no new colours).
+  The top "Mockup controls" bar is mockup chrome, not product. Fixture data is illustrative only.
+  Rules kept: #57 icon-only actions (aria-label + tooltip, 24px hit, focus ring); text only on
+  destructive + empty-state CTA; #55 safe cluster disables writes with a reason; #34 no context switch.
+-->
+<style>
+:root{--bg:#0d1015;--bg2:#12161d;--panel:#161b23;--panel2:#1b212b;--border:#252c38;--border2:#2e3644;--fg:#d9dee7;--muted:#8b93a3;--faint:#808898;--accent:#4c8dff;--ok:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;--prod:#ff6b6b;--onaccent:#08101f;
+  --g-workloads:#5c9dff;--g-config:#ff9b4a;--g-network:#4cc76e;--g-storage:#c89a6e;--g-access:#cc8cf0;--g-custom:#4dd0b4;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,"SF Mono",Menlo,monospace;--t2:10.3px;--tx:11.6px;--ts:13px;--tb:14.6px;--tl:16.5px;--hit:24px;--rh:28px}
+[data-theme="k8x-light"]{--bg:#fff;--bg2:#f6f8fa;--panel:#f0f3f6;--panel2:#e8ecf0;--border:#d0d7de;--border2:#afb8c1;--fg:#1f2328;--muted:#4f5862;--faint:#5a636d;--accent:#0a58c2;--ok:#17702f;--warn:#7d5200;--err:#b4232b;--info:#0a5bb8;--prod:#b3261e;--onaccent:#fff;--g-workloads:#1c5fd1;--g-config:#b04a00;--g-network:#1a7a3a;--g-storage:#7a5230;--g-access:#8a3fb0;--g-custom:#007568}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:var(--ts)/1.45 -apple-system,"Segoe UI",Roboto,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--border2);border-radius:5px;padding:2px 10px;min-height:var(--hit);cursor:pointer}
+button:hover:not([aria-disabled=true]){background:var(--panel2)}
+button[aria-disabled=true]{opacity:.5;cursor:not-allowed}
+button.pri{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+button.danger{background:transparent;color:var(--err);border-color:color-mix(in srgb,var(--err) 50%,transparent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.mono{font-family:var(--mono)}.muted{color:var(--muted)}.faint{color:var(--faint)}
+.ib{display:inline-grid;place-items:center;width:var(--hit);height:var(--hit);min-width:var(--hit);padding:0;background:transparent;border:1px solid transparent;border-radius:5px;color:var(--muted)}
+.ib:hover:not([aria-disabled=true]){background:var(--panel2);color:var(--fg)}
+[data-tip]{position:relative}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);white-space:nowrap;background:var(--fg);color:var(--bg);font-size:var(--tx);padding:2px 7px;border-radius:4px;z-index:60;pointer-events:none}
+.tip-left[data-tip]:hover::after{left:auto;right:0;transform:none}
+
+.cbar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:6px 12px;background:repeating-linear-gradient(135deg,var(--bg2),var(--bg2) 10px,var(--panel) 10px,var(--panel) 20px);border-bottom:1px dashed var(--border2);font-size:var(--tx);color:var(--muted)}
+.cbar b{color:var(--fg)}
+.seg{display:inline-flex}
+.seg button{border-radius:0;margin-left:-1px;font-size:var(--tx);padding:2px 9px}
+.seg button:first-child{border-radius:5px 0 0 5px;margin-left:0}.seg button:last-child{border-radius:0 5px 5px 0}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+
+.app{flex:1;min-height:0;display:grid;grid-template-rows:36px 1fr 24px}
+.titlebar{display:flex;align-items:center;gap:10px;padding:0 10px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.logo{font-weight:700}
+.pill{display:inline-flex;align-items:center;gap:6px;height:var(--hit);padding:0 10px;border-radius:999px;background:var(--panel);border:1px solid var(--border2);font-size:var(--tx)}
+.crumbs{display:flex;align-items:center;gap:2px;font-size:var(--tx);min-width:0}
+.crumbs button{background:none;border:0;min-height:var(--hit);padding:0 6px;border-radius:4px;color:var(--muted);white-space:nowrap}
+.crumbs button:hover{background:var(--panel2);color:var(--fg)}
+.crumbs button[aria-current=page]{color:var(--fg);font-weight:600;cursor:default}
+.crumbs .sep{width:12px;height:12px;color:var(--faint)}
+.search{flex:1;max-width:360px;margin:0 auto;display:flex;align-items:center;gap:8px;height:var(--hit);background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:0 10px;color:var(--faint);font-size:var(--tx)}
+kbd{margin-left:auto;font:var(--t2)/1.4 inherit;border:1px solid var(--border2);border-radius:3px;padding:0 4px;color:var(--muted);background:var(--panel2)}
+
+.body{display:grid;grid-template-columns:208px minmax(0,1fr) auto;min-height:0}
+.side{background:var(--bg2);border-right:1px solid var(--border);overflow:auto;padding:6px 0;font-size:var(--tx)}
+.gh{padding:8px 12px 2px;color:var(--faint);font-size:var(--t2);text-transform:uppercase;letter-spacing:.6px;font-weight:600}
+.ki{display:flex;align-items:center;gap:8px;width:100%;height:var(--rh);padding:0 10px 0 12px;background:none;border:0;border-left:2px solid transparent;border-radius:0;color:var(--muted);text-align:left}
+.ki:hover{background:var(--panel)}
+.ki[aria-current=page]{background:var(--panel2);color:var(--fg);border-left-color:var(--fg)}
+.ki .sq{width:7px;height:7px;border-radius:2px;flex:none}
+.ki .n{margin-left:auto;color:var(--faint);font-variant-numeric:tabular-nums}
+.ki .chev{margin-left:auto;color:var(--faint)}
+
+.mainc{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tabs{display:flex;align-items:flex-end;gap:2px;height:32px;padding:0 6px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.tab{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 4px 0 10px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;background:none;color:var(--muted);font-size:var(--tx)}
+.tab[aria-selected=true]{background:var(--bg);color:var(--fg);border-color:var(--border)}
+.tab .sq{width:7px;height:7px;border-radius:2px}
+
+.lf{display:flex;flex-direction:column;min-height:0;flex:1}
+.lh{display:flex;align-items:center;gap:10px;padding:8px 12px 6px}
+.lh h1{margin:0;font-size:var(--tl);font-weight:600}
+.lh .cnt{color:var(--muted);font-size:var(--tx)}
+.lh .scope{font-size:var(--tx);color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:1px 8px}
+.lh .sp{flex:1}
+.filter{display:flex;align-items:center;gap:6px;height:var(--hit);width:240px;background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:0 8px;color:var(--faint)}
+.filter input{flex:1;min-width:0;background:none;border:0;outline:0;font-size:var(--tx);color:var(--fg)}
+.tw{flex:1;overflow:auto;min-height:0;border-top:1px solid var(--border)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:var(--ts)}
+th{position:sticky;top:0;background:var(--bg);text-align:left;font-weight:600;font-size:var(--tx);color:var(--muted);padding:0 8px;height:28px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:0 8px;height:var(--rh);border-bottom:1px solid color-mix(in srgb,var(--border) 60%,transparent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+tbody tr{cursor:pointer}
+tbody tr:hover td{background:var(--panel)}
+tbody tr[aria-selected=true] td{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:var(--tx)}
+.chip .dot{width:8px;height:8px;border-radius:50%}
+.chip.ok{color:var(--ok)}.chip.ok .dot{background:var(--ok)}
+.chip.warn{color:var(--warn)}.chip.warn .dot{background:var(--warn);border-radius:1px;transform:rotate(45deg) scale(.85)}
+.chip.err{color:var(--err)}.chip.err .dot{background:var(--err);border-radius:1px}
+.chip.muted{color:var(--muted)}.chip.muted .dot{background:transparent;border:1.5px solid var(--muted)}
+.chip .t{color:var(--fg)}
+
+.insp{width:440px;border-left:1px solid var(--border);background:var(--bg);display:flex;flex-direction:column;min-height:0;min-width:0}
+.insp[hidden]{display:none}
+.ih{padding:10px 12px 0;border-bottom:1px solid var(--border);background:var(--bg2)}
+.ih .eyebrow{display:flex;align-items:center;gap:6px;font-size:var(--tx);color:var(--muted)}
+.ih .eyebrow .sq{width:7px;height:7px;border-radius:2px}
+.ih .row1{display:flex;align-items:center;gap:8px;margin-top:2px}
+.ih h2{margin:0;font-size:var(--tl);font-weight:600;overflow-wrap:anywhere;flex:1;min-width:0}
+.ih .acts{display:flex;align-items:center;gap:2px;margin-top:8px;flex-wrap:wrap}
+.ih .acts .sep{width:1px;height:16px;background:var(--border2);margin:0 4px}
+.itabs{display:flex;gap:2px;margin-top:6px}
+.itab{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);font-size:var(--tx);padding:0 10px;height:30px}
+.itab[aria-selected=true]{color:var(--fg);border-bottom-color:var(--accent)}
+.ib-body{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.sec{border:1px solid var(--border);border-radius:7px;background:var(--panel)}
+.sec>h3{margin:0;padding:7px 10px;font-size:var(--tx);font-weight:600;border-bottom:1px solid var(--border)}
+.sec .in{padding:8px 10px}
+.kv{margin:0;display:grid;grid-template-columns:110px minmax(0,1fr);gap:5px 10px;align-items:baseline}
+.kv dt{color:var(--muted);font-size:var(--tx)}.kv dd{margin:0;overflow-wrap:anywhere}
+.code{font:12px/1.6 var(--mono);background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;margin:0;overflow:auto;white-space:pre}
+.code .k{color:var(--info)}.code .s{color:var(--ok)}.code .m{color:var(--faint)}
+.mini{width:100%;font-size:var(--tx)}
+.mini th{position:static;background:none;height:24px;font-size:var(--t2);text-transform:uppercase;letter-spacing:.4px;color:var(--faint)}
+.mini td{height:28px;max-width:none}
+.mini tbody tr{cursor:default}
+.banner{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:7px;border:1px solid color-mix(in srgb,var(--warn) 50%,transparent);background:color-mix(in srgb,var(--warn) 9%,transparent);font-size:var(--tx)}
+.banner .ico{color:var(--warn);margin-top:1px}
+.banner a{color:var(--accent);cursor:pointer}
+
+/* compact empty state: one title, one hint line, one action */
+.empty{flex:1;display:grid;place-content:center;justify-items:center;gap:6px;padding:24px;text-align:center}
+.empty .ico{width:28px;height:28px;color:var(--faint)}
+.empty h2{margin:0;font-size:var(--tb);font-weight:600}
+.empty p{margin:0;color:var(--muted);font-size:var(--tx);max-width:42ch}
+.empty .row{display:flex;gap:8px;margin-top:6px}
+
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.5);display:grid;place-items:center;z-index:70}
+.scrim[hidden]{display:none}
+.dlg{width:460px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--border2);border-radius:10px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.dlg header{padding:12px 14px;border-bottom:1px solid var(--border)}.dlg header h2{margin:0;font-size:var(--tb)}
+.dlg .db{padding:14px;display:flex;flex-direction:column;gap:10px}
+.dlg footer{display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--border)}
+.field{display:flex;flex-direction:column;gap:4px;font-size:var(--tx);color:var(--muted)}
+.field input{height:30px;background:var(--bg);border:1px solid var(--border2);border-radius:5px;padding:0 8px;font:var(--ts) var(--mono)}
+.status{display:flex;align-items:center;gap:14px;padding:0 10px;background:var(--bg2);border-top:1px solid var(--border);font-size:var(--t2);color:var(--muted)}
+.status .ok{color:var(--ok)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.5 6A5.5 5.5 0 0 0 3 4.5M2.5 10A5.5 5.5 0 0 0 13 11.5"/><path d="M2.5 1.8v3h3M13.5 14.2v-3h-3"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></symbol>
+  <symbol id="i-rollback" viewBox="0 0 16 16"><path d="M6 3 2.5 6.5 6 10"/><path d="M2.5 6.5H10a3.5 3.5 0 0 1 0 7H6"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 1.8 14.8 13.6H1.2z"/><path d="M8 6.2v3.6M8 11.6v.1"/></symbol>
+  <symbol id="i-box" viewBox="0 0 16 16"><path d="M8 1.5 14 4.8v6.4L8 14.5 2 11.2V4.8z"/><path d="M2 4.8 8 8l6-3.2M8 8v6.5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></symbol>
+</defs></svg>
+
+<div class="cbar" role="toolbar" aria-label="Mockup controls">
+  <b>Mockup controls</b>
+  <span>Theme <span class="seg" id="c-theme"><button aria-pressed="true" data-v="dark">Dark</button><button aria-pressed="false" data-v="k8x-light">Light</button></span></span>
+  <span>View <span class="seg" id="c-view"><button aria-pressed="true" data-v="list">List</button><button aria-pressed="false" data-v="detail">Detail</button><button aria-pressed="false" data-v="empty">Empty</button></span></span>
+  <span>Detail tab <span class="seg" id="c-tab"><button aria-pressed="true" data-v="values">Values</button><button aria-pressed="false" data-v="manifest">Manifest</button><button aria-pressed="false" data-v="history">History</button></span></span>
+  <span>Cluster <span class="seg" id="c-safe"><button aria-pressed="true" data-v="">kiri-dev</button><button aria-pressed="false" data-v="1">prod (safe)</button></span></span>
+  <span class="seg"><button id="c-dlg" aria-pressed="false">Uninstall dialog</button></span>
+</div>
+
+<div class="app">
+  <header class="titlebar">
+    <span class="logo">k8x</span>
+    <span class="pill" title="Current cluster / context (shown once, here only)"><span id="ctx">kiri-dev</span></span>
+    <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+    <div class="search" aria-label="Search or run a command"><svg class="ico"><use href="#i-search"/></svg><span>Search resources or run a command</span><kbd>Ctrl K</kbd></div>
+    <button class="ib tip-left" aria-label="Settings" data-tip="Settings (Ctrl ,)"><svg class="ico"><use href="#i-gear"/></svg></button>
+  </header>
+
+  <div class="body">
+    <nav class="side" aria-label="Resource kinds">
+      <div class="gh">Workloads</div>
+      <button class="ki"><span class="sq" style="background:var(--g-workloads)"></span>Pods<span class="n">14</span></button>
+      <button class="ki"><span class="sq" style="background:var(--g-workloads)"></span>Deployments<span class="n">6</span></button>
+      <div class="gh">Config</div>
+      <button class="ki"><span class="sq" style="background:var(--g-config)"></span>ConfigMaps<span class="n">9</span></button>
+      <div class="gh">Apps</div>
+      <button class="ki" aria-current="page"><span class="sq" style="background:var(--muted)"></span>Helm releases<span class="n" id="helm-n">5</span><svg class="ico chev" style="width:12px;height:12px"><use href="#i-chev"/></svg></button>
+    </nav>
+    <div class="mainc">
+      <div class="tabs" role="tablist" id="tabs"></div>
+      <section class="lf" id="lf"></section>
+    </div>
+    <aside class="insp" id="insp" aria-label="Release inspector" hidden></aside>
+  </div>
+
+  <footer class="status"><span class="ok">● Connected</span><span>API 42 ms</span><span style="margin-left:auto">k8x 0.4.0-dev</span></footer>
+</div>
+
+<div class="scrim" id="scrim" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-t">
+    <header><h2 id="dlg-t">Uninstall checkout-api?</h2></header>
+    <div class="db">
+      <p style="margin:0">Removes release <span class="mono">checkout-api</span> (namespace <span class="mono">shop</span>) and its 4 managed objects. Dry-run: 4 objects deleted, 0 blocked.</p>
+      <label class="field">Type <span class="mono">delete</span> to confirm<input id="dlg-in" autocomplete="off" aria-label="Type delete to confirm"></label>
+    </div>
+    <footer><button id="dlg-cancel">Cancel</button><button class="danger" id="dlg-ok" aria-disabled="true">Uninstall</button></footer>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const ico = (n, a = "") => `<svg class="ico" ${a}><use href="#i-${n}"/></svg>`;
+const REL = [
+  { n: "checkout-api", ns: "shop", chart: "checkout-1.8.2", app: "2.14.0", st: "deployed", rev: 7, up: "2h ago" },
+  { n: "cart-redis", ns: "shop", chart: "redis-19.6.1", app: "7.2.5", st: "deployed", rev: 3, up: "3d ago" },
+  { n: "ingress-nginx", ns: "ingress", chart: "ingress-nginx-4.11.2", app: "1.11.2", st: "deployed", rev: 12, up: "9d ago" },
+  { n: "batch-jobs", ns: "ops", chart: "batch-0.4.0", app: "0.4.0", st: "failed", rev: 2, up: "41m ago" },
+  { n: "metrics", ns: "monitoring", chart: "kube-prom-62.3.0", app: "v0.76.0", st: "pending-upgrade", rev: 5, up: "5m ago" },
+];
+const TONE = { deployed: "ok", failed: "err", "pending-upgrade": "warn" };
+const st = { view: "list", tab: "values", safe: "", sel: "checkout-api", dlg: false };
+
+function chip(s) { const t = TONE[s] || "muted"; return `<span class="chip ${t}"><span class="dot"></span><span class="t">${s}</span></span>`; }
+
+function crumbs() {
+  // namespace > kind > name: same model as every kind (breadcrumbOf); derived from the active tab, never stale.
+  const onList = st.view !== "detail";
+  let c = `<button data-bc="ns" aria-label="Change namespace scope">${st.view === "empty" ? "shop" : "all namespaces"}</button>` + ico("chev", 'class="ico sep"') +
+    `<button data-bc="kind" ${onList ? 'aria-current="page"' : ""}>Helm releases</button>`;
+  if (st.view === "detail") c += ico("chev", 'class="ico sep"') + `<button aria-current="page">${st.sel}</button>`;
+  $("#crumbs").innerHTML = c;
+}
+
+function tabs() {
+  // Helm is a normal closable tab beside the others; no "Back to tabs" button.
+  $("#tabs").innerHTML =
+    `<button class="tab" role="tab" aria-selected="false"><span class="sq" style="background:var(--g-workloads)"></span>Pods — all namespaces<span class="ib" aria-label="Close tab" tabindex="0">${ico("x")}</span></button>` +
+    `<button class="tab" role="tab" aria-selected="true"><span class="sq" style="background:var(--muted)"></span>Helm releases — ${st.view === "empty" ? "shop" : "all namespaces"}<span class="ib" aria-label="Close tab" data-tip="Close tab" tabindex="0">${ico("x")}</span></button>`;
+}
+
+function list() {
+  const empty = st.view === "empty", rows = empty ? [] : REL;
+  $("#helm-n").textContent = rows.length;
+  let h = `<div class="lh"><h1>Helm releases</h1><span class="cnt">${rows.length}</span><span class="scope">${empty ? "shop" : "all namespaces"}</span><span class="sp"></span>
+    <label class="filter">${ico("search")}<input placeholder="Filter by name, chart, status" aria-label="Filter releases"></label>
+    <button class="ib" aria-label="Refresh" data-tip="Refresh">${ico("refresh")}</button></div>`;
+  if (empty) {
+    h += `<div class="empty">${ico("box")}<h2>No Helm releases in shop</h2>
+      <p>Only releases stored as Secrets (Helm's default driver) are listed.</p>
+      <div class="row"><button class="pri" id="all-ns">Show all namespaces</button></div></div>`;
+  } else {
+    h += `<div class="tw"><table aria-label="Helm releases"><thead><tr><th>Name</th><th>Namespace</th><th>Chart</th><th>App version</th><th>Status</th><th>Rev</th><th>Updated</th></tr></thead><tbody>` +
+      rows.map((r) => `<tr tabindex="0" data-r="${r.n}" aria-selected="${st.view === "detail" && r.n === st.sel}"><td>${r.n}</td><td>${r.ns}</td><td class="mono">${r.chart}</td><td class="mono">${r.app}</td><td>${chip(r.st)}</td><td>${r.rev}</td><td class="muted">${r.up}</td></tr>`).join("") +
+      `</tbody></table></div>`;
+  }
+  $("#lf").innerHTML = h;
+}
+
+function insp() {
+  const el = $("#insp");
+  if (st.view !== "detail") { el.hidden = true; return; }
+  el.hidden = false;
+  const r = REL.find((x) => x.n === st.sel), safe = !!st.safe;
+  const dis = safe ? 'aria-disabled="true"' : "";
+  const why = "Disabled: safe cluster";
+  let body = "";
+  if (st.tab === "values") body = `<section class="sec"><h3>User-supplied values</h3><div class="in"><pre class="code"><span class="k">replicaCount</span>: 3
+<span class="k">image</span>:
+  <span class="k">tag</span>: <span class="s">"2.14.0"</span>
+<span class="k">env</span>:
+  <span class="k">DATABASE_URL</span>: <span class="s">"••••••••"</span>  <span class="m"># masked</span></pre></div></section>`;
+  if (st.tab === "manifest") body = `<section class="sec"><h3>Manifest · 4 documents</h3><div class="in"><pre class="code"><span class="m">---</span>
+<span class="k">kind</span>: Deployment
+<span class="k">metadata</span>: { <span class="k">name</span>: checkout-api }
+<span class="m">---</span>
+<span class="k">kind</span>: Service
+<span class="k">metadata</span>: { <span class="k">name</span>: checkout-api }</pre></div></section>`;
+  if (st.tab === "history") body = `<section class="sec"><h3>History</h3><table class="mini"><thead><tr><th>Rev</th><th>Status</th><th>Chart</th><th>Updated</th><th></th></tr></thead><tbody>
+    <tr><td>7</td><td>${chip("deployed")}</td><td class="mono">checkout-1.8.2</td><td class="muted">2h ago</td><td></td></tr>
+    <tr><td>6</td><td>${chip("superseded")}</td><td class="mono">checkout-1.8.1</td><td class="muted">2d ago</td><td><button class="ib" ${dis} aria-label="Roll back to revision 6" data-tip="${safe ? why : "Roll back to rev 6"}">${ico("rollback")}</button></td></tr>
+    <tr><td>5</td><td>${chip("superseded")}</td><td class="mono">checkout-1.8.0</td><td class="muted">9d ago</td><td><button class="ib" ${dis} aria-label="Roll back to revision 5" data-tip="${safe ? why : "Roll back to rev 5"}">${ico("rollback")}</button></td></tr></tbody></table></section>`;
+  el.innerHTML = `<div class="ih">
+      <div class="eyebrow"><span class="sq" style="background:var(--muted)"></span>Helm release · ${r.ns}</div>
+      <div class="row1"><h2>${r.n}</h2>${chip(r.st)}<button class="ib" id="insp-x" aria-label="Close inspector" data-tip="Close">${ico("x")}</button></div>
+      <div class="acts">
+        <button class="ib" aria-label="Copy name" data-tip="Copy name">${ico("copy")}</button>
+        <button class="ib" ${dis} aria-label="Roll back to a previous revision" data-tip="${safe ? why : "Roll back…"}">${ico("rollback")}</button>
+        <span class="sep"></span>
+        <button class="danger" id="uninstall" ${dis} ${safe ? `title="${why}"` : ""}>Uninstall…</button>
+      </div>
+      <div class="itabs" role="tablist">${["values", "manifest", "history"].map((t) => `<button class="itab" role="tab" data-t="${t}" aria-selected="${st.tab === t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join("")}</div>
+    </div>
+    <div class="ib-body">${safe ? `<div class="banner">${ico("warn")}<div>Safe cluster — writes are disabled. <a>Open Settings › Clusters</a></div></div>` : ""}
+      <dl class="kv"><dt>Chart</dt><dd class="mono">${r.chart}</dd><dt>App version</dt><dd class="mono">${r.app}</dd><dt>Revision</dt><dd>${r.rev}</dd><dt>Updated</dt><dd>${r.up}</dd></dl>${body}</div>`;
+}
+
+function render() {
+  $("#ctx").textContent = st.safe ? "prod-eu" : "kiri-dev";
+  crumbs(); tabs(); list(); insp();
+  $("#scrim").hidden = !st.dlg;
+  for (const [id, key] of [["#c-view", "view"], ["#c-tab", "tab"], ["#c-safe", "safe"]])
+    document.querySelectorAll(id + " button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === st[key])));
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("button,tr,a"); if (!t) return;
+  const seg = t.closest(".seg");
+  if (seg && seg.id) { st[{ "c-view": "view", "c-tab": "tab", "c-safe": "safe" }[seg.id]] = t.dataset.v; render(); return; }
+  if (t.id === "c-dlg") { st.view = "detail"; st.dlg = true; render(); return; }
+  if (t.id === "dlg-cancel") { st.dlg = false; render(); return; }
+  if (t.dataset.r) { st.sel = t.dataset.r; st.view = "detail"; render(); return; }
+  if (t.dataset.t) { st.tab = t.dataset.t; render(); return; }
+  if (t.id === "insp-x" || t.dataset.bc === "kind" || t.id === "all-ns") { st.view = "list"; render(); return; }
+  if (t.id === "uninstall" && !st.safe) { st.dlg = true; render(); }
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id === "dlg-in") $("#dlg-ok").setAttribute("aria-disabled", String(e.target.value !== "delete"));
+});
+document.querySelectorAll("#c-theme button").forEach((b) => b.addEventListener("click", () => {
+  document.documentElement.dataset.theme = b.dataset.v;
+  document.querySelectorAll("#c-theme button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+}));
+render();
+</script>
+</body>
+</html>

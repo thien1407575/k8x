@@ -16,8 +16,16 @@ export type HelmPanelProps = {
   clusterId: string;
   /** The window's pinned kube context (banner). */
   context: string;
-  /** The namespace picker's value; `null` = all. */
+  /** The scope; `null` and `"*"` both mean all namespaces. */
   namespace: string | null;
+  /** CS-53 (design §1c): the release selected in the tab target (controlled mode). */
+  selected?: ReleaseRef | null;
+  /** CS-53: the user picked / closed a release. Controlled mode = `onScope` and `onSelect` given. */
+  onSelect?: (ref: ReleaseRef | null) => void;
+  /** CS-53: the user re-scoped (`"*"` = all namespaces). */
+  onScope?: (namespace: string) => void;
+  /** CS-53: namespace the all-namespaces checkbox narrows to; `null` disables the uncheck. */
+  narrowTo?: string | null;
   api?: HelmApi;
   onOpenInEditor?: (text: string) => void;
   /** CS-37 (37-3b): safe cluster ⇒ mutation buttons disabled with the reason. */
@@ -32,23 +40,52 @@ export default function HelmPanel({
   clusterId,
   context,
   namespace,
+  selected: selectedProp = null,
+  onSelect,
+  onScope,
+  narrowTo = null,
   api = defaultHelmApi,
   onOpenInEditor,
   safeCluster,
   onOpenClusters,
 }: HelmPanelProps): ReactElement {
+  const controlled = onScope !== undefined && onSelect !== undefined;
   const [allNs, setAllNs] = useState(false);
-  const [selected, setSelected] = useState<ReleaseSummary | null>(null);
-  const allNamespaces = allNs || namespace === null;
-  const { result, refresh } = useReleases({ clusterId, namespace: allNamespaces ? null : namespace, api });
+  const [localSelected, setLocalSelected] = useState<ReleaseSummary | null>(null);
+  const scopeAll = namespace === null || namespace === "*";
+  const allNamespaces = controlled ? scopeAll : allNs || scopeAll;
+  const listNamespace = allNamespaces ? null : namespace;
+  const { result, refresh } = useReleases({ clusterId, namespace: listNamespace, api });
 
-  // Prefer the freshest row of the selected release (its revision may have moved).
-  const current =
-    selected === null
-      ? null
-      : result.state === "available"
-        ? (result.releases.find((r) => same(r, selected)) ?? selected)
-        : selected;
+  const setAll = (all: boolean): void => {
+    if (!controlled) {
+      setAllNs(all);
+      return;
+    }
+    if (all) onScope("*");
+    else if (narrowTo !== null) onScope(narrowTo);
+  };
+  const select = (r: ReleaseSummary | null): void => {
+    if (controlled) onSelect(r === null ? null : { namespace: r.namespace, name: r.name });
+    else setLocalSelected(r);
+  };
+
+  let current: ReleaseSummary | null;
+  if (controlled) {
+    // The inspector needs the row (revision): resolve the target ref against the list.
+    current =
+      selectedProp !== null && result.state === "available"
+        ? (result.releases.find((r) => same(r, selectedProp)) ?? null)
+        : null;
+  } else {
+    // Prefer the freshest row of the selected release (its revision may have moved).
+    current =
+      localSelected === null
+        ? null
+        : result.state === "available"
+          ? (result.releases.find((r) => same(r, localSelected)) ?? localSelected)
+          : localSelected;
+  }
 
   return (
     <div data-testid="helm-panel" className="flex min-h-0 flex-1 flex-col">
@@ -60,9 +97,9 @@ export default function HelmPanel({
           result={result}
           namespace={namespace}
           allNamespaces={allNamespaces}
-          onAllNamespaces={setAllNs}
+          onAllNamespaces={setAll}
           selected={current}
-          onSelect={setSelected}
+          onSelect={select}
           onRefresh={refresh}
         />
         {current !== null && (
@@ -74,7 +111,7 @@ export default function HelmPanel({
               api={api}
               onOpenInEditor={onOpenInEditor}
               onChanged={refresh}
-              onClose={() => setSelected(null)}
+              onClose={() => select(null)}
               safeCluster={safeCluster}
               onOpenClusters={onOpenClusters}
             />
