@@ -73,7 +73,7 @@ pub(crate) fn path_is_acceptable(path: &str) -> bool {
     if path.is_empty() || path.chars().count() > MAX_SOURCE_PATH_CHARS {
         return false;
     }
-    if path.chars().any(|c| c.is_control()) {
+    if path.chars().any(char::is_control) {
         return false;
     }
     let p = Path::new(path);
@@ -100,7 +100,7 @@ pub(crate) fn path_is_acceptable(path: &str) -> bool {
         return false;
     }
     let separators: &[char] = if cfg!(windows) { &['/', '\\'] } else { &['/'] };
-    rest.split(separators).all(|seg| segment_ok(seg))
+    rest.split(separators).all(segment_ok)
 }
 
 fn segment_ok(seg: &str) -> bool {

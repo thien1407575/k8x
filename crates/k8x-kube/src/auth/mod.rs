@@ -316,12 +316,9 @@ fn map_client_build_error(err: &kube::Error, plugin: Option<&str>, ctx: &str) ->
                  kubeconfig, then Reconnect"
             ),
         },
-        other => {
-            let detail: String = other.to_string().chars().take(160).collect();
-            format!(
-                "failed to build client for context `{ctx}`: {detail} — check the cluster \
-                 server URL and TLS settings"
-            )
-        }
+        _ => format!(
+            "failed to build client for context `{ctx}` — check the cluster server URL and TLS \
+             settings"
+        ),
     }
 }

@@ -1236,6 +1236,11 @@ export type ContextInfo_Deserialize = {
 	namespace?: string | null,
 	/**  Referenced user (AuthInfo) name — a reference, not a credential. */
 	user?: string | null,
+	/**
+	 *  Display path of the file that defined this context (UI only; never
+	 *  sent to agents — see [`ContextInfo::for_agent`]).
+	 */
+	source?: string | null,
 };
 
 /**
@@ -1256,6 +1261,11 @@ export type ContextInfo_Serialize = {
 	namespace: string | null,
 	/**  Referenced user (AuthInfo) name — a reference, not a credential. */
 	user: string | null,
+	/**
+	 *  Display path of the file that defined this context (UI only; never
+	 *  sent to agents — see [`ContextInfo::for_agent`]).
+	 */
+	source?: string,
 };
 
 /**  `table.density` — row height of the resource tables. */
