@@ -17,6 +17,10 @@
 //!   [`crate::jsonc::remove_key_preserve`]), atomic (temp file `create_new`
 //!   0600 + rename), and back up a corrupt file to `settings.json.bak` first.
 //! - Nothing here logs; errors and warnings carry key names, never values.
+//! - CS-36: `kubeconfig.extraSources` is a known sibling root key owned by
+//!   [`crate::kubeconfig_sources`] (never a [`SettingKey`], kept by reset);
+//!   the kubeconfig trust list lives in its own file beside this one
+//!   ([`crate::kubeconfig_trust`]) and shares the read / atomic-write helpers.
 
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{Read, Write};
@@ -32,6 +36,7 @@ use crate::jsonc::{
     MAX_NESTING_DEPTH, has_duplicate_root_name, load_jsonc, nesting_exceeds, remove_key_preserve,
     set_path_preserve,
 };
+use crate::kubeconfig_sources::KUBECONFIG_SOURCES_KEY;
 use crate::safe_cluster::{SAFE_CLUSTER_AUTO_DETECT_KEY, SAFE_CLUSTER_OVERRIDES_KEY};
 
 /// Windows `FILE_ATTRIBUTE_REPARSE_POINT`.
@@ -1105,6 +1110,7 @@ fn parse_inner(text: &str) -> Parsed {
             k.as_str() != SETTINGS_VERSION_KEY
                 && k.as_str() != SAFE_CLUSTER_AUTO_DETECT_KEY
                 && k.as_str() != SAFE_CLUSTER_OVERRIDES_KEY
+                && k.as_str() != KUBECONFIG_SOURCES_KEY
                 && SettingKey::parse(k).is_none()
         })
         .collect();
@@ -1288,7 +1294,7 @@ fn nanos() -> u128 {
 }
 
 /// What is on disk, after the trust and size checks.
-enum Disk {
+pub(crate) enum Disk {
     Missing,
     /// Link / reparse point / other-writable / unreadable: ignored, read-only.
     Untrusted,
@@ -1480,13 +1486,19 @@ impl SettingsStore {
     /// Inspect directory + file (never follows links, never writes) and read
     /// at most [`SETTINGS_MAX_BYTES`] + 1 bytes.
     fn read_disk(&self) -> Disk {
+        self.read_sibling(SETTINGS_FILE_NAME, SETTINGS_MAX_BYTES)
+    }
+
+    /// [`SettingsStore::read_disk`] for any file `name` beside
+    /// `settings.json` (CS-36 trust store), capped at `max` bytes.
+    pub(crate) fn read_sibling(&self, name: &str, max: u64) -> Disk {
         match fs::symlink_metadata(&self.dir) {
             Ok(md) if md.is_dir() && !is_link_like(&md) && !other_writable(&md) => {}
             Ok(_) => return Disk::Untrusted,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Disk::Missing,
             Err(_) => return Disk::Untrusted,
         }
-        let path = self.path();
+        let path = self.dir.join(name);
         let path_md = match fs::symlink_metadata(&path) {
             Ok(md) if md.is_file() && !is_link_like(&md) && !other_writable(&md) => md,
             Ok(_) => return Disk::Untrusted,
@@ -1506,17 +1518,17 @@ impl SettingsStore {
             Ok(md)
                 if md.is_file() && !is_link_like(&md) && !other_writable(&md) && same_file(&path_md, &md) =>
             {
-                if md.len() > SETTINGS_MAX_BYTES {
+                if md.len() > max {
                     return Disk::TooLarge;
                 }
             }
             _ => return Disk::Untrusted,
         }
         let mut buf = Vec::new();
-        if file.take(SETTINGS_MAX_BYTES + 1).read_to_end(&mut buf).is_err() {
+        if file.take(max.saturating_add(1)).read_to_end(&mut buf).is_err() {
             return Disk::Untrusted;
         }
-        if u64::try_from(buf.len()).unwrap_or(u64::MAX) > SETTINGS_MAX_BYTES {
+        if u64::try_from(buf.len()).unwrap_or(u64::MAX) > max {
             return Disk::TooLarge;
         }
         match String::from_utf8(buf) {
@@ -1532,6 +1544,18 @@ impl SettingsStore {
     /// optional backup of the old file, rename over `settings.json`. The temp
     /// file never survives an error.
     fn write_atomic(&self, text: &str, backup: bool) -> Result<(), ConfigError> {
+        self.write_sibling_atomic(SETTINGS_FILE_NAME, text, backup)
+    }
+
+    /// [`SettingsStore::write_atomic`] for any file `name` beside
+    /// `settings.json` (CS-36 trust store). `backup` renames the old file to
+    /// `<name>.bak` first.
+    pub(crate) fn write_sibling_atomic(
+        &self,
+        name: &str,
+        text: &str,
+        backup: bool,
+    ) -> Result<(), ConfigError> {
         match fs::symlink_metadata(&self.dir) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -1539,12 +1563,10 @@ impl SettingsStore {
             }
             Err(_) => return Err(io_err(&self.dir, "inspect directory")),
         }
-        let path = self.path();
-        let tmp = self.dir.join(format!(
-            "{SETTINGS_FILE_NAME}.tmp-{}-{}",
-            std::process::id(),
-            nanos()
-        ));
+        let path = self.dir.join(name);
+        let tmp = self
+            .dir
+            .join(format!("{name}.tmp-{}-{}", std::process::id(), nanos()));
         let result = (|| {
             let mut f = open_new(&tmp).map_err(|_| io_err(&tmp, "create temporary file"))?;
             f.write_all(text.as_bytes())
@@ -1552,9 +1574,7 @@ impl SettingsStore {
             f.sync_all().map_err(|_| io_err(&tmp, "sync temporary file"))?;
             drop(f);
             if backup {
-                let bak = self
-                    .dir
-                    .join(format!("{SETTINGS_FILE_NAME}{SETTINGS_BACKUP_SUFFIX}"));
+                let bak = self.dir.join(format!("{name}{SETTINGS_BACKUP_SUFFIX}"));
                 match fs::rename(&path, &bak) {
                     Ok(()) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
