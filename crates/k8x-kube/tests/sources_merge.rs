@@ -3398,3 +3398,267 @@ fn cs36_s9_kubernetes_exec_info_is_denied() {
     assert!(!exec_env_allowed("kubernetes_exec_info", "x", None));
     assert!(exec_env_allowed("KUBELOGIN_LOG_LEVEL", "1", None));
 }
+
+// ---------------------------------------------------------------------------
+// 36-1c (security-review-36-1b.md N1-N4): additions only
+// ---------------------------------------------------------------------------
+
+/// The `pinned` context (CA + client cert + client key) fails closed.
+fn assert_pinned_refused(m: &MergedKubeconfig, f: &Path, why: &str) {
+    assert_eq!(
+        meta(m, "pinned").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed),
+        "{why}"
+    );
+    assert!(m.connectable(Some("pinned")).is_err(), "{why}: not connectable");
+    assert!(!frep(m, f).in_terminal, "{why}: not in the terminal list");
+}
+
+fn oversize() -> String {
+    "x".repeat(usize::try_from(SOURCE_FILE_MAX_BYTES).expect("test-only: usize") + 1)
+}
+
+/// N1: a contained reference without inline data that is over the size cap is
+/// never handed to kube-client as a path: the context is unavailable.
+#[test]
+fn cs36_n1_an_oversize_contained_reference_fails_closed() {
+    for name in ["ca.crt", "cert.pem", "key.pem"] {
+        let (_s, dir, f) = s1_scratch("n1-oversize");
+        fs::write(dir.join(name), oversize()).expect("test-only: write");
+        let m = load_merged(&[], &[file_src(&f)]);
+        assert_pinned_refused(&m, &f, name);
+    }
+}
+
+/// N1: a missing contained reference fails closed; a user that does not use it
+/// stays available, and inline data already in the file still wins (S1).
+#[test]
+fn cs36_n1_a_missing_contained_reference_fails_closed() {
+    for name in ["ca.crt", "cert.pem", "key.pem"] {
+        let (_s, dir, f) = s1_scratch("n1-missing");
+        fs::remove_file(dir.join(name)).expect("test-only: remove");
+        let m = load_merged(&[], &[file_src(&f)]);
+        assert_pinned_refused(&m, &f, name);
+        let tokened = meta(&m, "tokened").unavailable;
+        if name == "ca.crt" {
+            assert_eq!(
+                tokened,
+                Some(UnavailableReason::FileReferenceNotAllowed),
+                "the CA belongs to the shared cluster"
+            );
+        } else {
+            assert_eq!(tokened, None, "{name}: another user is not affected");
+        }
+    }
+
+    let s = Scratch::new("n1-missing-with-data");
+    let dir = s.dir("kc");
+    let f = dir.join("d.yaml");
+    fs::write(
+        &f,
+        custom(
+            "d",
+            "cd",
+            "https://d.example.com:6443",
+            "ud",
+            "",
+            "      client-key: key.pem\n      client-key-data: S0VZLUlOTElORQ==\n",
+        ),
+    )
+    .expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "d").unavailable,
+        None,
+        "inline data is never replaced by the file, so a missing file is not read"
+    );
+}
+
+/// N1: a contained reference that is a FIFO neither blocks the load nor
+/// reaches kube-client (whose read would block): the context is unavailable.
+#[cfg(unix)]
+#[test]
+fn cs36_n1_a_fifo_contained_reference_fails_closed_without_blocking() {
+    let (_s, dir, f) = s1_scratch("n1-fifo");
+    fs::remove_file(dir.join("cert.pem")).expect("test-only: remove");
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.join("cert.pem"))
+        .status()
+        .map(|st| st.success())
+        .unwrap_or(false);
+    assert!(made, "mkfifo must exist on unix CI");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let src = file_src(&f);
+    std::thread::spawn(move || {
+        let m = load_merged(&[], &[src]);
+        let _ = tx.send(m);
+    });
+    let m = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the load must not block on a FIFO reference");
+    assert_pinned_refused(&m, &f, "FIFO client-certificate");
+}
+
+/// N2: many references to one file are read once and use their own budget:
+/// a tight global file budget and more references than the global file cap
+/// leave every reference pinned.
+#[test]
+fn cs36_n2_many_references_to_one_file_do_not_exhaust_the_budget() {
+    let s = Scratch::new("n2-dedup");
+    let dir = s.dir("kc");
+    fs::write(dir.join("ca.crt"), "CA").expect("test-only: write");
+    fs::write(dir.join("key.pem"), "KEY").expect("test-only: write");
+    let n = GLOBAL_MAX_FILES + 8;
+    let mut text = String::from("apiVersion: v1\nkind: Config\nclusters:\n");
+    for i in 0..n {
+        text.push_str(&format!(
+            "  - name: c{i}\n    cluster:\n      server: https://n2.example.com:6443\n      certificate-authority: ca.crt\n"
+        ));
+    }
+    text.push_str("users:\n");
+    for i in 0..n {
+        text.push_str(&format!(
+            "  - name: u{i}\n    user:\n      client-certificate: ca.crt\n      client-key: key.pem\n"
+        ));
+    }
+    let last = n - 1;
+    text.push_str(&format!(
+        "contexts:\n  - name: last\n    context: {{ cluster: c{last}, user: u{last} }}\n"
+    ));
+    let f = dir.join("many.yaml");
+    fs::write(&f, text).expect("test-only: write");
+    let limits = LoadLimits {
+        max_files: 1,
+        ..LoadLimits::default()
+    };
+    let m = load_merged_with(&[], &[file_src(&f)], &[], &limits);
+    assert_eq!(m.sources[0].status, SourceStatus::Ok);
+    assert_eq!(meta(&m, "last").unavailable, None, "every reference pinned");
+    assert!(
+        frep(&m, &f).in_terminal,
+        "no cluster or user of the file is refused"
+    );
+    let kc = m.connectable(Some("last")).expect("connectable");
+    let [ca_data, _, cert_data, _, key_data, _] = s1_pinned_fields(&kc);
+    assert_eq!(ca_data.as_deref(), Some("Q0E="));
+    assert_eq!(cert_data.as_deref(), Some("Q0E="));
+    assert_eq!(key_data.as_deref(), Some("S0VZ"));
+}
+
+/// N3: an interpreter that sorts after the cap is never cut from the
+/// per-file program indicators or the runs list.
+#[test]
+fn cs36_n3_an_interpreter_survives_the_program_indicator_cap() {
+    let s = Scratch::new("n3-interp");
+    let mut text = custom(
+        "n3",
+        "c3",
+        "https://n3.example.com:6443",
+        "u-zsh",
+        "",
+        &exec_user("zsh"),
+    );
+    for k in 0..PROGRAM_DETAIL_MAX_PROGRAMS + 4 {
+        text.push_str(&format!(
+            "  - name: extra-{k}\n    user:\n{}",
+            exec_user(&format!("tool{k:02}"))
+        ));
+    }
+    let f = s.write("n3.yaml", &text);
+    let m = load_merged(&[], &[file_src(&f)]);
+    let rep = frep(&m, &f);
+    assert_eq!(rep.programs.len(), PROGRAM_DETAIL_MAX_PROGRAMS);
+    assert!(
+        rep.programs.iter().any(|p| p.name == "zsh" && p.interpreter),
+        "the interpreter is listed"
+    );
+    assert!(
+        rep.programs.windows(2).all(|w| w[0].name <= w[1].name),
+        "still sorted by name"
+    );
+    assert_eq!(rep.runs_programs.len(), PROGRAM_DETAIL_MAX_PROGRAMS);
+    assert!(rep.runs_programs.iter().any(|r| r == "zsh"));
+}
+
+/// N3: indicators are one per program name.
+#[test]
+fn cs36_n3_program_indicators_are_one_per_name() {
+    let s = Scratch::new("n3-dedup");
+    let mut text = custom(
+        "n3d",
+        "c3",
+        "https://n3.example.com:6443",
+        "u0",
+        "",
+        &exec_user("kubelogin"),
+    );
+    text.push_str(&format!(
+        "  - name: u1\n    user:\n{}",
+        exec_user_with("kubelogin", &["a", "b"], &[("AWS_REGION", "x")])
+    ));
+    let f = s.write("n3d.yaml", &text);
+    let m = load_merged(&[], &[file_src(&f)]);
+    let p = &frep(&m, &f).programs;
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!(p[0].name, "kubelogin");
+    assert_eq!(p[0].arg_count, 2);
+    assert_eq!(p[0].env_names, ["AWS_PROFILE", "AWS_REGION"]);
+}
+
+/// N4: a contained `tokenFile` that is missing or over the size cap fails
+/// closed at load (kube-client would re-read it uncapped).
+#[test]
+fn cs36_n4_a_missing_or_oversize_token_file_fails_closed() {
+    let (_s, dir, f) = s1_scratch("n4-tok-missing");
+    fs::remove_file(dir.join("tok.txt")).expect("test-only: remove");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "tokened").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed)
+    );
+    assert_eq!(meta(&m, "pinned").unavailable, None, "other user unaffected");
+    assert!(!frep(&m, &f).in_terminal);
+
+    let (_s, dir, f) = s1_scratch("n4-tok-big");
+    fs::write(dir.join("tok.txt"), oversize()).expect("test-only: write");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "tokened").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed)
+    );
+}
+
+/// N4: hard-linked references (a second name of some other file) and a FIFO
+/// `tokenFile` fail closed, like hard-linked folder children.
+#[cfg(unix)]
+#[test]
+fn cs36_n4_hard_linked_references_and_a_fifo_token_file_fail_closed() {
+    for name in ["ca.crt", "cert.pem", "key.pem"] {
+        let (_s, dir, f) = s1_scratch("n4-hard");
+        fs::hard_link(dir.join(name), dir.join(format!("{name}.second"))).expect("test-only: hard link");
+        let m = load_merged(&[], &[file_src(&f)]);
+        assert_pinned_refused(&m, &f, name);
+    }
+
+    let (_s, dir, f) = s1_scratch("n4-tok-hard");
+    fs::hard_link(dir.join("tok.txt"), dir.join("tok.second")).expect("test-only: hard link");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "tokened").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed)
+    );
+
+    let (_s, dir, f) = s1_scratch("n4-tok-fifo");
+    fs::remove_file(dir.join("tok.txt")).expect("test-only: remove");
+    let made = std::process::Command::new("mkfifo")
+        .arg(dir.join("tok.txt"))
+        .status()
+        .map(|st| st.success())
+        .unwrap_or(false);
+    assert!(made, "mkfifo must exist on unix CI");
+    let m = load_merged(&[], &[file_src(&f)]);
+    assert_eq!(
+        meta(&m, "tokened").unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed)
+    );
+}
