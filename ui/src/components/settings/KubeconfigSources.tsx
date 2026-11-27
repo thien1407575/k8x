@@ -461,7 +461,7 @@ export default function KubeconfigSources(props: KubeconfigSourcesProps) {
         )}
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={BUTTON} disabled aria-describedby={pasteId} aria-expanded={false}>
-            Paste a kubeconfig instead ▸
+            Paste a kubeconfig instead
           </button>
           <span id={pasteId} className="text-xs text-faint">
             {PASTE_REASON}
