@@ -141,11 +141,16 @@ export default function ReleasesTable({
         if (result.releases.length === 0) {
           const where = allNamespaces || namespace === null ? "all namespaces" : namespace;
           return (
-            <p data-testid="helm-empty" className="p-3 text-sm text-muted">
-              {`No Helm releases in ${where} — Helm lists releases stored as Secrets (only the default Secret driver is listed)${
-                where === "all namespaces" ? "." : "; try 'all namespaces'."
-              }`}
-            </p>
+            <div data-testid="helm-empty" className="flex flex-col items-center gap-1 p-4 text-center text-sm">
+              <Icon name="info" className="text-muted" />
+              <p className="font-medium text-fg">{`No Helm releases in ${where}`}</p>
+              <p className="text-muted">Only releases stored as Secrets (Helm&apos;s default driver) are listed.</p>
+              {where !== "all namespaces" && (
+                <button type="button" onClick={() => onAllNamespaces(true)} className={BUTTON}>
+                  Show all namespaces
+                </button>
+              )}
+            </div>
           );
         }
         const rows = sort === null ? result.releases : sortReleases(result.releases, sort.key, sort.dir);
