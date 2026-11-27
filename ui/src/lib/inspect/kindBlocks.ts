@@ -498,10 +498,71 @@ function saBlocks(doc: Rec, ctx: BlockCtx): KindBlock[] {
   ];
 }
 
+// ---------------------------------------------------------------- Node + Event (48-3)
+
+function nodeBlocks(doc: Rec): KindBlock[] {
+  if (rec(doc.spec)?.unschedulable !== true) return [];
+  return [
+    {
+      id: "node-scheduling",
+      title: "Scheduling",
+      banner: { tone: "warn", title: "Scheduling disabled", text: "This node is cordoned: no new pods are scheduled on it." },
+    },
+  ];
+}
+
+/** involvedObject kind → [apiVersion-gvr prefix, resource, namespaced]. */
+const EVENT_KINDS: Readonly<Record<string, readonly [string, string, boolean]>> = {
+  Pod: ["v1", "pods", true],
+  Node: ["v1", "nodes", false],
+  Service: ["v1", "services", true],
+  ConfigMap: ["v1", "configmaps", true],
+  Secret: ["v1", "secrets", true],
+  PersistentVolumeClaim: ["v1", "persistentvolumeclaims", true],
+  PersistentVolume: ["v1", "persistentvolumes", false],
+  ServiceAccount: ["v1", "serviceaccounts", true],
+  Namespace: ["v1", "namespaces", false],
+  Deployment: ["apps/v1", "deployments", true],
+  StatefulSet: ["apps/v1", "statefulsets", true],
+  DaemonSet: ["apps/v1", "daemonsets", true],
+  ReplicaSet: ["apps/v1", "replicasets", true],
+  Job: ["batch/v1", "jobs", true],
+  CronJob: ["batch/v1", "cronjobs", true],
+  Ingress: ["networking.k8s.io/v1", "ingresses", true],
+  Certificate: ["cert-manager.io/v1", "certificates", true],
+};
+
+function eventBlocks(doc: Rec, ctx: BlockCtx): KindBlock[] {
+  const obj = rec(doc.involvedObject) ?? {};
+  const kind = txt(obj.kind, CHIP_MAX);
+  const name = txt(obj.name);
+  const text = kind !== null && name !== null ? `${kind} ${name}` : (name ?? kind ?? "—");
+  const known = kind !== null ? EVENT_KINDS[kind] : undefined;
+  let link: ResourceLink | undefined;
+  if (known !== undefined && name !== null) {
+    const [prefix, resource, namespaced] = known;
+    const apiVersion = txt(obj.apiVersion, CHIP_MAX);
+    // An explicit apiVersion on the reference must agree with the table; otherwise stay text.
+    if (apiVersion === null || apiVersion === prefix) {
+      const namespace = namespaced ? (txt(obj.namespace, CHIP_MAX) ?? ctx.namespace) : null;
+      if (!namespaced || namespace !== null) link = { gvr: `${prefix}/${resource}`, namespace, name };
+    }
+  }
+  return [
+    {
+      id: "event-object",
+      title: "Object",
+      kv: [{ label: "Object", cell: { text, mono: true, ...(link !== undefined ? { link } : {}) } }],
+    },
+  ];
+}
+
 // ---------------------------------------------------------------- public API
 
 export function kindBlocksOf(kind: string, apiVersion: string, doc: Rec, ctx: BlockCtx): KindBlock[] {
   if (apiVersion === "v1") {
+    if (kind === "Node") return nodeBlocks(doc);
+    if (kind === "Event") return eventBlocks(doc, ctx);
     if (kind === "PersistentVolumeClaim") return pvcBlocks(doc);
     if (kind === "PersistentVolume") return pvBlocks(doc);
     if (kind === "ServiceAccount") return saBlocks(doc, ctx);
@@ -520,8 +581,11 @@ export function kindBlocksOf(kind: string, apiVersion: string, doc: Rec, ctx: Bl
 
 /** 48-3: Node health badge — Ready ok, Cordoned warn (`spec.unschedulable`), NotReady err. */
 export function nodeBadgeOf(doc: Rec): { tone: BlockTone; text: string } | null {
-  void doc;
-  throw new Error("CS-48 nodeBadgeOf: not implemented");
+  const ready = readyOf(doc);
+  if (ready === null) return null;
+  if (ready.status !== "True") return { tone: "err", text: "NotReady" };
+  if (rec(doc.spec)?.unschedulable === true) return { tone: "warn", text: "Cordoned" };
+  return { tone: "ok", text: "Ready" };
 }
 
 export function certBadgeOf(doc: Rec, now: number): { tone: BlockTone; text: string } | null {

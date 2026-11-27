@@ -28,7 +28,7 @@
  * docked in the right zone: it closes ONLY by Esc or the X button, never on an
  * outside click (maintainer ruling, design-review.md).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Activity } from "../../lib/shell/activity";
 import type { ManifestView, ResourceRef } from "../../lib/bindings";
 // CS-21-2c: use the api aliases (`ResourceEvents_Serialize`), NOT the bindings
@@ -46,7 +46,8 @@ import { useSectionState, type SectionDef } from "../../lib/inspect/sectionState
 import InspectorFrame, { type FrameState } from "./frame/InspectorFrame";
 import IconButton from "../icons/IconButton";
 import { inspectorModelOf, type InspectorTabId } from "../../lib/inspect/inspectorModel";
-import { certBadgeOf, kindBlocksOf, type KindBlock } from "../../lib/inspect/kindBlocks";
+import { certBadgeOf, kindBlocksOf, nodeBadgeOf, type KindBlock } from "../../lib/inspect/kindBlocks";
+import NodePods from "./object/NodePods";
 import ObjectBody, { type ObjectBodyStatus } from "./object/ObjectBody";
 import { errorText } from "./InspectorView";
 import TopologyPanel from "../topology/TopologyPanel";
@@ -71,8 +72,15 @@ const CONFIG_DATA_LOADERS: ConfigDataLoaders = {
   revealSecret: secretReveal,
 };
 
+/** CS-48: host handler for a model action id the inspector cannot bind itself (Node ops, Namespace scope). */
+export type ModelActionId = "cordon" | "uncordon" | "drain" | "use-namespace";
+export type ModelActionBinding = { onClick: () => void; disabledReason?: string };
+
 export type ObjectInspectorProps = {
   activity: Activity;
+  /** CS-48: handlers for Node `cordon|uncordon|drain` and Namespace `use-namespace`. An id with no
+   *  entry renders nothing; `disabledReason` set => disabled icon with the reason as tooltip. */
+  modelActions?: Partial<Record<ModelActionId, ModelActionBinding>>;
   snapshot?: ObjectSnapshot | null;
   loadManifest: (clusterId: string, target: ResourceRef) => Promise<ManifestView>;
   /** CS-21-2c (additive): when BOTH `loadObject` and `loadEvents` are given the
@@ -213,6 +221,7 @@ function ObjectInspectorInner({
   loadEvents,
   actions,
   menuActions,
+  modelActions,
   onEditYaml,
   resolveOwner,
   onShowResource,
@@ -318,13 +327,17 @@ function ObjectInspectorInner({
   // Certificate badge, composed by kind, never overwritten (design-review B1/B2).
   const refNamespace = ref?.namespace ?? null;
   const kindExtras = useMemo(() => {
-    if (doc === null) return { blocks: [] as KindBlock[], badge: null };
+    if (doc === null) return { blocks: [] as KindBlock[], badge: null, unschedulable: null as boolean | null };
     const docKind = typeof doc.kind === "string" ? doc.kind : "";
     const docApi = typeof doc.apiVersion === "string" ? doc.apiVersion : "";
     const now = Date.now();
+    const spec = isRec(doc.spec) ? doc.spec : null;
+    const isNode = docKind === "Node" && docApi === "v1";
     return {
       blocks: kindBlocksOf(docKind, docApi, doc, { namespace: refNamespace, now }),
-      badge: docKind === "Certificate" && docApi === "cert-manager.io/v1" ? certBadgeOf(doc, now) : null,
+      badge:
+        docKind === "Certificate" && docApi === "cert-manager.io/v1" ? certBadgeOf(doc, now) : isNode ? nodeBadgeOf(doc) : null,
+      unschedulable: isNode ? spec?.unschedulable === true : null,
     };
   }, [doc, refNamespace]);
   // Copy name: always the route-validated name from the target, never cluster text.
@@ -359,6 +372,7 @@ function ObjectInspectorInner({
           namespace: ref.namespace ?? null,
           name: ref.name,
           badge: wHealth === null ? kindExtras.badge : { tone: wHealth.tone, text: wHealth.label },
+          unschedulable: kindExtras.unschedulable,
           caps: { topology: topology !== undefined, logs: false, shell: false, portForward: false, scale: false, restart: false },
         });
   // A tab outside the model can never stay selected (§5).
@@ -579,6 +593,30 @@ function ObjectInspectorInner({
                 <IconButton key={act.id} icon={act.icon} label={act.label} data-testid="object-inspector-edit-yaml" disabled={deleted} onClick={onEditYaml} />
               );
             }
+            if (act.id === "cordon" || act.id === "uncordon" || act.id === "drain" || act.id === "use-namespace") {
+              const binding = modelActions?.[act.id];
+              if (binding === undefined) return null;
+              const reason = binding.disabledReason;
+              const reasonId = `object-inspector-${act.id}-reason`;
+              return (
+                <Fragment key={act.id}>
+                  <IconButton
+                    icon={act.icon}
+                    label={act.label}
+                    data-testid={`object-inspector-${act.id}`}
+                    disabled={deleted || reason !== undefined}
+                    title={reason === undefined ? undefined : `${act.label}: ${reason}`}
+                    aria-describedby={reason === undefined ? undefined : reasonId}
+                    onClick={binding.onClick}
+                  />
+                  {reason !== undefined && (
+                    <span id={reasonId} className="sr-only">
+                      {reason}
+                    </span>
+                  )}
+                </Fragment>
+              );
+            }
             return null;
           })}
         {actions !== undefined && actions !== null && (
@@ -679,6 +717,11 @@ function ObjectInspectorInner({
                   <span className="mono min-w-0 [overflow-wrap:anywhere] text-fg">{r.value}</span>
                 </div>
               ))}
+            </div>
+          )}
+          {resource === "nodes" && doc !== null && !dropped && (
+            <div hidden={selected !== "overview"}>
+              <NodePods clusterId={clusterId} node={name} onShowResource={onShowResource} />
             </div>
           )}
           <div hidden={selected === "topology" || selected === "related"}>{body}</div>
