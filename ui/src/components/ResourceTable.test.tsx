@@ -142,7 +142,8 @@ describe("ResourceTable — first page", () => {
       continueToken: null,
     });
     expect(discover).not.toHaveBeenCalled();
-    expect(headers()).toEqual(["Name", "Ready", "Up-to-date", "Available", "Age"]);
+    // CS-47 integrity-ack: the synthetic Health column of workload lists sits before Age.
+    expect(headers()).toEqual(["Name", "Ready", "Up-to-date", "Available", "Health", "Age"]);
     expect(screen.getByTestId("resource-title").textContent).toContain("Deployments");
     expect(screen.getByTestId("resource-scope").textContent).toBe("namespace: checkout");
     expect(screen.getByTestId("resource-count").textContent).toBe("2 rows");
@@ -183,7 +184,7 @@ describe("ResourceTable — first page", () => {
     expect(wide.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(wide);
     expect(wide.getAttribute("aria-pressed")).toBe("true");
-    expect(headers()).toEqual(["Name", "Ready", "Up-to-date", "Available", "Age", "Containers", "Images"]);
+    expect(headers()).toEqual(["Name", "Ready", "Up-to-date", "Available", "Health", "Age", "Containers", "Images"]);
     expect(screen.getByText("acme/checkout:2.14.1")).toBeTruthy();
   });
 

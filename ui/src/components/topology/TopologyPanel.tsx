@@ -4,10 +4,15 @@
  * cluster is the window's own (DECISIONS #34); nothing is fetched until a root
  * is known. No Storage use.
  */
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { flushSync } from "react-dom";
 import type { TopologyRoot } from "../../lib/api";
-import type { TopoNode } from "../../lib/bindings";
+import type { TopoHealth, TopoNode } from "../../lib/bindings";
+import type { BadgeTone } from "../../lib/inspect/inspectorModel";
+import type { WorkloadKind } from "../../lib/inspect/workload/health";
+import { warningsFor } from "../../lib/inspect/workload/related";
+import { useWarningEvents } from "../../lib/inspect/workload/useWarningEvents";
+import { overlayHealth, topoHealthOfTone } from "../../lib/topology/healthOverlay";
 import { defaultTopologyApi, useTopology, type TopologyApi } from "../../lib/topology/useTopology";
 import IconButton from "../icons/IconButton";
 import TopologyGraph from "./TopologyGraph";
@@ -21,7 +26,18 @@ export interface TopologyPanelProps {
   root?: TopologyRoot;
   api?: TopologyApi;
   onOpenNode: (node: TopoNode) => void;
+  /** CS-47: the inspector's own health of the root workload; merged on the root node (never improves it). */
+  rootHealth?: { id: string; tone: BadgeTone };
 }
+
+/** CS-47: topology node kinds that are workloads (the Warning roll-up applies to these only). */
+const WORKLOAD_NODE_KINDS: Readonly<Record<string, WorkloadKind>> = {
+  Deployment: "Deployment",
+  StatefulSet: "StatefulSet",
+  DaemonSet: "DaemonSet",
+  Job: "Job",
+  CronJob: "CronJob",
+};
 
 const ROOT_KINDS: readonly TopologyRoot["kind"][] = [
   "Deployment",
@@ -44,6 +60,7 @@ export default function TopologyPanel({
   root,
   api = defaultTopologyApi,
   onOpenNode,
+  rootHealth,
 }: TopologyPanelProps): ReactElement {
   const [kind, setKind] = useState<TopologyRoot["kind"]>("Deployment");
   const [name, setName] = useState("");
@@ -52,6 +69,36 @@ export default function TopologyPanel({
 
   const effective = root ?? loaded;
   const { result, refresh } = useTopology({ clusterId, namespace, root: effective, api });
+
+  // CS-47 (design §6): after the graph loads, merge workload health the backend cannot know (the inspector's
+  // `rootHealth`, Warning events on a workload or its owned pods). One bounded, fail-soft events read per
+  // scope, only when a workload node exists; the overlay never improves a node.
+  const loadedTopology = result?.state === "available" ? result.topology : null;
+  const hasWorkloadNode = loadedTopology !== null && loadedTopology.nodes.some((n) => n.kind in WORKLOAD_NODE_KINDS);
+  // Primitives, so a fresh `rootHealth` object per render does not re-run the overlay.
+  const rootHealthId = rootHealth?.id;
+  const rootHealthTone = rootHealth?.tone;
+  const [eventsTick, setEventsTick] = useState(0);
+  const warningEvents = useWarningEvents({ clusterId, namespace, tick: eventsTick, enabled: hasWorkloadNode });
+  const overlaid = useMemo(() => {
+    if (loadedTopology === null) return null;
+    const overrides = new Map<string, TopoHealth>();
+    for (const n of loadedTopology.nodes) {
+      const kind = Object.prototype.hasOwnProperty.call(WORKLOAD_NODE_KINDS, n.kind) ? WORKLOAD_NODE_KINDS[n.kind] : undefined;
+      if (kind === undefined || warningEvents.status !== "ready") continue;
+      if (warningsFor(warningEvents.columns, warningEvents.rows, { kind, name: n.name, namespace }) !== null) overrides.set(n.id, "warn");
+    }
+    const fromRoot = rootHealthId === undefined || rootHealthTone === undefined ? null : topoHealthOfTone(rootHealthTone);
+    if (rootHealthId !== undefined && fromRoot !== null) {
+      // Worst of the event roll-up and the inspector's own verdict (overlayHealth then never improves the node).
+      if (overrides.get(rootHealthId) !== "warn" || fromRoot === "bad") overrides.set(rootHealthId, fromRoot);
+    }
+    return overlayHealth(loadedTopology, overrides);
+  }, [loadedTopology, warningEvents, namespace, rootHealthId, rootHealthTone]);
+  const onRefresh = (): void => {
+    setEventsTick((t) => t + 1);
+    refresh();
+  };
 
   const [showSpinner, setShowSpinner] = useState(false);
   const loading = result?.state === "loading";
@@ -77,7 +124,7 @@ export default function TopologyPanel({
       <div data-testid="topology-banner" className="flex items-center justify-between gap-2 border-b border-border bg-bg2 px-2 py-1 text-sm text-muted">
         <span className="min-w-0 truncate">{`Topology — ${context} · ${namespace}`}</span>
         {effective !== null && (
-          <IconButton icon="refresh" label="Refresh" data-testid="topo-refresh" onClick={refresh} />
+          <IconButton icon="refresh" label="Refresh" data-testid="topo-refresh" onClick={onRefresh} />
         )}
       </div>
       {root === undefined && (
@@ -150,7 +197,7 @@ export default function TopologyPanel({
       {result?.state === "available" && (
         <>
           <TopologyGraph
-            topology={result.topology}
+            topology={overlaid ?? result.topology}
             unavailable={result.unavailable}
             onOpen={onOpenNode}
             onEscape={() => rootRef.current?.focus()}
