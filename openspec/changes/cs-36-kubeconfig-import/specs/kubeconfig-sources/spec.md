@@ -88,10 +88,10 @@ For a context of an extra source, the system SHALL report whether its user runs 
 - **THEN** the entry stored under that exact key is removed and the file needs trust again
 
 ### Requirement: File references inside imported files are contained
-For an extra source, `token-file`, `client-key`, `client-certificate` and `certificate-authority` SHALL resolve, after canonicalization, inside the kubeconfig file's directory or below and outside the denied directories (`.ssh`, `.aws`, `.gnupg`, `.azure`, `.docker`, `.password-store`); otherwise the context SHALL be unavailable with the reason "file reference not allowed". Base files SHALL be exempt.
+For an extra source, `tokenFile`, `client-key`, `client-certificate` and `certificate-authority` SHALL resolve, after canonicalization, inside the kubeconfig file's directory or below and outside the denied directories (`.ssh`, `.aws`, `.gnupg`, `.azure`, `.docker`, `.password-store`); otherwise the context SHALL be unavailable with the reason "file reference not allowed". Base files SHALL be exempt.
 
 #### Scenario: Token file outside the folder
-- **WHEN** an added file sets `token-file` to a path outside its own folder
+- **WHEN** an added file sets `tokenFile` to a path outside its own folder
 - **THEN** its context is unavailable and the file is not read
 
 ### Requirement: Folder sources

@@ -318,7 +318,7 @@ fn cs36trust_an_untrusted_directory_means_nothing_is_trusted_and_nothing_is_writ
 /// always returns the verbatim drive form `\?\C:\…`.
 fn canonical_key(name: &str) -> String {
     if cfg!(windows) {
-        format!(r"\?\C:\Users\u\kube\{name}")
+        format!(r"\\?\C:\Users\u\kube\{name}")
     } else {
         format!("/home/u/kube/{name}")
     }

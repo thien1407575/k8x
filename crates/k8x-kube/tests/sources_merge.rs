@@ -216,7 +216,7 @@ fn cs36_base_first_then_extra_sources_in_order() {
         "c.yaml",
         &yaml("c-ctx", "cc", "https://c.example.com:6443", "uc", None),
     );
-    let m = load_merged(&[a.clone()], &[file_src(&b), file_src(&c)]);
+    let m = load_merged(std::slice::from_ref(&a), &[file_src(&b), file_src(&c)]);
     assert_eq!(names(&m), ["a-ctx", "b-ctx", "c-ctx"]);
     let origins: Vec<(SourceOrigin, String)> = m.sources.iter().map(|r| (r.origin, r.path.clone())).collect();
     assert_eq!(
@@ -247,7 +247,7 @@ fn cs36_duplicate_context_name_first_wins_and_is_listed_as_shadowed() {
         "b.yaml",
         "apiVersion: v1\nkind: Config\nclusters:\n  - name: cb\n    cluster: { server: 'https://b.example.com:6443' }\ncontexts:\n  - name: prod\n    context: { cluster: cb, user: ub }\n  - name: extra-only\n    context: { cluster: cb, user: ub }\nusers:\n  - name: ub\n    user: { token: TOKEN-MARKER-CS36 }\n",
     );
-    let m = load_merged(&[a.clone()], &[file_src(&b)]);
+    let m = load_merged(std::slice::from_ref(&a), &[file_src(&b)]);
     assert_eq!(
         names(&m),
         ["prod", "extra-only"],
@@ -549,7 +549,7 @@ fn cs36_trusted_file_connects_and_any_content_change_invalidates_trust() {
     let m0 = load_merged(&[], &[file_src(&f)]);
     let tf = trust_of(&m0, &f);
 
-    let m = load_trusted(&[], &[file_src(&f)], &[tf.clone()]);
+    let m = load_trusted(&[], &[file_src(&f)], std::slice::from_ref(&tf));
     assert!(frep(&m, &f).trusted && !frep(&m, &f).needs_trust);
     assert!(!meta(&m, "exec-ctx").needs_trust);
     assert!(m.connectable(Some("exec-ctx")).is_ok());
@@ -560,7 +560,7 @@ fn cs36_trusted_file_connects_and_any_content_change_invalidates_trust() {
 
     // a one-byte change (a comment) is a different file: trust is gone
     fs::write(&f, format!("{text}# changed\n")).expect("test-only: write");
-    let m = load_trusted(&[], &[file_src(&f)], &[tf.clone()]);
+    let m = load_trusted(&[], &[file_src(&f)], std::slice::from_ref(&tf));
     assert!(matches!(
         m.connectable(Some("exec-ctx")),
         Err(ConnectBlock::NeedsTrust)
@@ -957,7 +957,7 @@ fn ref_yaml(kind: &str, target: &Path) -> String {
 }
 
 const REF_FIELDS: &[&str] = &[
-    "token-file",
+    "tokenFile",
     "client-key",
     "client-certificate",
     "certificate-authority",
@@ -999,7 +999,7 @@ fn cs36_file_references_outside_the_files_directory_make_the_context_unavailable
             "https://r.example.com:6443",
             "ur",
             "",
-            &format!("      token-file: {}\n", quoted(&rel)),
+            &format!("      tokenFile: {}\n", quoted(&rel)),
         ),
     )
     .expect("test-only: write");
@@ -1016,7 +1016,7 @@ fn cs36_a_contained_reference_is_fine_but_a_denied_directory_below_it_is_not() {
     let dir = s.dir("kc");
     fs::write(dir.join("tok.txt"), "x").expect("test-only: write");
     let ok = dir.join("ok.yaml");
-    fs::write(&ok, ref_yaml("token-file", &dir.join("tok.txt"))).expect("test-only: write");
+    fs::write(&ok, ref_yaml("tokenFile", &dir.join("tok.txt"))).expect("test-only: write");
     let m = load_merged(&[], &[file_src(&ok)]);
     assert_eq!(meta(&m, "r-ctx").unavailable, None);
 
@@ -1042,7 +1042,7 @@ fn cs36_a_symlink_inside_the_folder_that_points_outside_is_refused() {
     let dir = s.dir("kc");
     std::os::unix::fs::symlink(&secret, dir.join("tok-link")).expect("test-only: symlink");
     let f = dir.join("l.yaml");
-    fs::write(&f, ref_yaml("token-file", &dir.join("tok-link"))).expect("test-only: write");
+    fs::write(&f, ref_yaml("tokenFile", &dir.join("tok-link"))).expect("test-only: write");
     let m = load_merged(&[], &[file_src(&f)]);
     assert_eq!(
         meta(&m, "r-ctx").unavailable,
@@ -1058,8 +1058,8 @@ fn cs36_base_entries_are_exempt_from_containment_and_the_deny_list() {
     // a base file may reference anything and may live anywhere, even under a `.ssh` folder:
     // it is the user's own kubectl configuration (design §1)
     let base = s.dir(".ssh").join("config");
-    fs::write(&base, ref_yaml("token-file", &secret)).expect("test-only: write");
-    let m = load_merged(&[base.clone()], &[]);
+    fs::write(&base, ref_yaml("tokenFile", &secret)).expect("test-only: write");
+    let m = load_merged(std::slice::from_ref(&base), &[]);
     assert_eq!(names(&m), ["r-ctx"]);
     assert_eq!(meta(&m, "r-ctx").unavailable, None);
     assert!(!meta(&m, "r-ctx").needs_trust);
@@ -1076,7 +1076,7 @@ fn cs36_relative_file_references_resolve_against_the_files_directory() {
     let dir = s.dir("kc");
     fs::write(dir.join("ca.crt"), "-----BEGIN CERTIFICATE-----\n").expect("test-only: write");
     fs::write(dir.join("tok.txt"), "x").expect("test-only: write");
-    let text = "apiVersion: v1\nkind: Config\nclusters:\n  - name: cr\n    cluster:\n      server: https://r.example.com:6443\n      certificate-authority: ca.crt\ncontexts:\n  - name: rel\n    context: { cluster: cr, user: ur }\nusers:\n  - name: ur\n    user:\n      token-file: tok.txt\n";
+    let text = "apiVersion: v1\nkind: Config\nclusters:\n  - name: cr\n    cluster:\n      server: https://r.example.com:6443\n      certificate-authority: ca.crt\ncontexts:\n  - name: rel\n    context: { cluster: cr, user: ur }\nusers:\n  - name: ur\n    user:\n      tokenFile: tok.txt\n";
     let f = dir.join("rel.yaml");
     fs::write(&f, text).expect("test-only: write");
     let m = load_merged(&[], &[file_src(&f)]);
@@ -1095,7 +1095,7 @@ fn cs36_relative_file_references_resolve_against_the_files_directory() {
         .auth_info
         .as_ref()
         .and_then(|a| a.token_file.clone())
-        .expect("token-file kept");
+        .expect("tokenFile kept");
     assert!(
         Path::new(&tok).is_absolute() && Path::new(&tok).ends_with("tok.txt"),
         "{tok}"
