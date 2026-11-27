@@ -3489,14 +3489,24 @@ fn cs36_n1_a_fifo_contained_reference_fails_closed_without_blocking() {
     assert!(made, "mkfifo must exist on unix CI");
     let (tx, rx) = std::sync::mpsc::channel();
     let src = file_src(&f);
+    let shown_f = f.clone();
     std::thread::spawn(move || {
         let m = load_merged(&[], &[src]);
-        let _ = tx.send(m);
+        let _ = tx.send((
+            meta(&m, "pinned").unavailable,
+            m.connectable(Some("pinned")).is_err(),
+            frep(&m, &shown_f).in_terminal,
+        ));
     });
-    let m = rx
+    let (unavailable, refused, in_terminal) = rx
         .recv_timeout(Duration::from_secs(10))
         .expect("the load must not block on a FIFO reference");
-    assert_pinned_refused(&m, &f, "FIFO client-certificate");
+    assert_eq!(
+        unavailable,
+        Some(UnavailableReason::FileReferenceNotAllowed),
+        "FIFO client-certificate"
+    );
+    assert!(refused && !in_terminal, "FIFO client-certificate: fails closed");
 }
 
 /// N2: many references to one file are read once and use their own budget:
