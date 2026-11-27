@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CS-47 workload inspector — mockup (kinds phase4-v1 does not cover)</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Mockup only: colours approximate ui/src/index.css @theme; fixture data is illustrative. The "Mockup controls" bar is chrome, not product. Deployment: see phase4-v1.html. -->
+<style>
+:root{--bg:#fff;--panel:#f6f7f9;--fg:#1c2330;--muted:#5d6878;--border:#dde1e7;--accent:#2563eb;--ok:#15803d;--warn:#b45309;--err:#b91c1c;--info:#1d4ed8}
+@media (prefers-color-scheme:dark){:root{--bg:#141922;--panel:#1b2230;--fg:#e6e9ef;--muted:#9aa5b5;--border:#2c3546;--accent:#6ea0ff;--ok:#4ade80;--warn:#fbbf24;--err:#f87171;--info:#7aa7ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 system-ui,sans-serif}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}.muted{color:var(--muted)}a,.link{color:var(--accent);cursor:pointer;text-decoration:none}a:hover{text-decoration:underline}
+#ctl{display:flex;gap:8px;align-items:center;padding:6px 12px;background:var(--panel);border-bottom:1px dashed var(--border);font-size:12px}
+#wrap{display:flex;gap:16px;padding:16px;align-items:flex-start}
+.insp{width:440px;border:1px solid var(--border);border-radius:8px;background:var(--bg);overflow:hidden}
+.ih{padding:10px 12px 0;border-bottom:1px solid var(--border)}.eyebrow{font-size:11px;color:var(--muted)}
+.row1{display:flex;align-items:center;gap:8px;margin:2px 0 6px}.row1 h2{margin:0;font-size:15px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.acts{display:flex;gap:4px;margin-bottom:6px}.ib{width:26px;height:26px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);display:grid;place-items:center;font-size:12px}
+.ib:focus-visible{outline:2px solid var(--accent)}.tabs{display:flex;gap:14px}.tab{padding:6px 0;border-bottom:2px solid transparent;color:var(--muted)}.tab.on{color:var(--fg);border-color:var(--accent)}
+.chip{display:inline-flex;gap:4px;align-items:center;font-size:12px;padding:0 6px;border-radius:10px;border:1px solid currentColor}.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--err)}.info{color:var(--info)}.mutedc{color:var(--muted)}
+.body{padding:10px 12px;display:grid;gap:10px}.banner{display:flex;gap:8px;padding:8px 10px;border:1px solid;border-radius:6px;background:var(--panel)}.banner b{display:block}
+section h3{margin:0 0 4px;font-size:12px;display:flex;justify-content:space-between}section h3 .r{font-weight:400;color:var(--muted)}
+dl{display:grid;grid-template-columns:110px 1fr;gap:2px 8px;margin:0}dt{color:var(--muted)}dd{margin:0;min-width:0;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse}th{text-align:left;color:var(--muted);font-weight:500;font-size:11px;padding:2px 6px}td{padding:3px 6px;border-top:1px solid var(--border);min-height:24px}
+.list{flex:1;border:1px solid var(--border);border-radius:8px;overflow:hidden}.list table td,.list table th{padding:5px 10px}
+.note{font-size:11px;color:var(--muted);margin-top:4px}svg text{fill:var(--fg);font-size:11px}
+</style></head><body>
+<div id="ctl">Mockup controls · state:
+<select id="s" aria-label="Mockup state"><option>DaemonSet</option><option>StatefulSet</option><option>Job</option><option>Job failed</option><option>CronJob</option><option>List=Workloads</option><option>Topology</option></select>
+<span class="muted">Chip = icon + text + colour. Tab Overview selected; Events count shown.</span></div>
+<div id="wrap"></div>
+<script>
+const I={ok:"✓",warn:"▲",err:"✕",info:"●",mutedc:"–"};
+const chip=(t,x)=>`<span class="chip ${t}"><span aria-hidden="true">${I[t]}</span>${x}</span>`;
+const pod=n=>`<a class="mono">${n}</a>`;
+const logs=n=>`<button class="ib" style="width:24px;height:24px" aria-label="Logs for ${n}" title="Logs">☰</button>`;
+const sec=(t,r,i)=>`<section><h3>${t}<span class="r">${r||""}</span></h3>${i}</section>`;
+const kv=p=>`<dl>${p.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+const tbl=(c,r)=>`<table><thead><tr>${c.map(x=>`<th scope="col">${x}</th>`).join("")}</tr></thead><tbody>${r.map(x=>`<tr>${x.map(y=>`<td>${y}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+const banner=(t,h,d,l)=>`<div class="banner ${t}" role="status"><span aria-hidden="true">${I[t]}</span><div><b>${h}</b><span style="color:var(--fg)">${d}</span> ${l?`<a>${l}</a>`:""}</div></div>`;
+const conds=r=>sec("Conditions",`${r.length}`,tbl(["Condition","State","Reason","Since"],r));
+function insp(kind,ns,name,badge,acts,body,ev){return `<div class="insp"><div class="ih"><div class="eyebrow">${kind} · ${ns}</div>
+<div class="row1"><h2 class="mono">${name}</h2>${badge}<button class="ib" aria-label="Close inspector" title="Close (Esc)">✕</button></div>
+<div class="acts" role="toolbar" aria-label="${kind} actions">${acts.map(a=>`<button class="ib" aria-label="${a[1]}" title="${a[1]}">${a[0]}</button>`).join("")}<button class="ib" aria-label="More" aria-haspopup="menu">⋯</button></div>
+<div class="tabs" role="tablist"><span class="tab on" role="tab" aria-selected="true">Overview</span><span class="tab" role="tab">Topology</span><span class="tab" role="tab">YAML</span><span class="tab" role="tab">Events${ev?` <b>${ev}</b>`:""}</span><span class="tab" role="tab">Related</span></div></div>
+<div class="body">${body}</div></div>`}
+const common=[["⎘","Copy name"],["✎","Edit YAML"]];
+const S={
+"DaemonSet":()=>insp("DaemonSet","kube-system","node-agent",chip("warn","Degraded"),[["↻","Restart…"],...common],
+ banner("warn","1 of 2 nodes not ready","Pod on node-c is Pending (image pull). Last hour.","View 1 warning event")+
+ sec("Summary","",kv([["Desired","2 nodes"],["Ready",`1 · <span class="warn">1 unavailable</span>`],["Misscheduled","0"],["Update strategy","RollingUpdate · max unavailable 1"],["Selector",`<span class="mono">app=node-agent</span>`]]))+
+ sec("Pods","1/2 ready",tbl(["Name","Status","Restarts","Node",""],[[pod("node-agent-x7k2p"),chip("ok","Running"),"0","node-a",logs("node-agent-x7k2p")],[pod("node-agent-m4q9z"),chip("warn","Pending"),"0","node-c",logs("node-agent-m4q9z")]])),1),
+"StatefulSet":()=>insp("StatefulSet","checkout","checkout-db",chip("warn","Warnings"),[["↻","Restart…"],["⇕","Scale…"],...common],
+ banner("warn","Warning events in the last hour","FailedMount on pod checkout-db-2 (volume data-checkout-db-2 not found).","View 1 warning event")+
+ sec("Summary","",kv([["Replicas","2 ready · 3 desired"],["Pod management","OrderedReady"],["Update strategy","RollingUpdate"],["Service",`<a class="mono">checkout-db-headless</a>`]]))+
+ sec("Pods","2/3 ready",tbl(["Name","Status","Restarts","Node",""],[[pod("checkout-db-0"),chip("ok","Running"),"0","node-a",logs("checkout-db-0")],[pod("checkout-db-1"),chip("ok","Running"),"0","node-b",logs("checkout-db-1")],[pod("checkout-db-2"),chip("warn","Pending"),"0","—",logs("checkout-db-2")]]))+
+ sec("Claims","from volumeClaimTemplates · data",tbl(["Template","PVC","Status"],[["data",`<a class="mono">data-checkout-db-0</a>`,chip("ok","Bound")],["data",`<a class="mono">data-checkout-db-1</a>`,chip("ok","Bound")],["data",`<span class="mono">data-checkout-db-2</span>`,chip("mutedc","Not created")]])),1),
+"Job":()=>insp("Job","payments","ledger-migrate",chip("ok","Complete"),[["☰","Logs"],...common],
+ sec("Summary","",kv([["Completions","1/1"],["Parallelism","1"],["Duration","48s"],["Backoff limit","6"],["Started","12m ago"]]))+
+ sec("Pods","1 pod",tbl(["Name","Status","Restarts","Node",""],[[pod("ledger-migrate-x7k2p"),chip("ok","Succeeded"),"0","node-b",logs("ledger-migrate-x7k2p")]]))+
+ conds([["Complete",chip("ok","Yes"),"—","12m"]]),0),
+"Job failed":()=>insp("Job","payments","report-29398560",chip("err","Failed"),[["☰","Logs"],...common],
+ banner("err","Job failed: BackoffLimitExceeded","Job has reached the specified backoff limit (6).","View 2 warning events")+
+ sec("Summary","",kv([["Completions","0/1"],["Failed pods","7"],["Backoff limit","6"],["Owner",`CronJob <a class="mono">nightly-report</a>`]]))+
+ sec("Pods","7 pods · newest first",tbl(["Name","Status","Restarts","Node",""],[[pod("report-29398560-x7k2p"),chip("err","Error"),"0","node-a",logs("report-29398560-x7k2p")],[pod("report-29398560-m4q9z"),chip("err","Error"),"0","node-b",logs("report-29398560-m4q9z")],[`<a>Show all 7</a>`,"","","",""]]))+
+ conds([["Failed",chip("err","Yes"),"BackoffLimitExceeded","8m"],["FailureTarget",chip("err","Yes"),"BackoffLimitExceeded","8m"],["Complete",chip("ok","No"),"—","—"]]),2),
+"CronJob":()=>insp("CronJob","payments","nightly-report",chip("warn","Last run failed"),[["▶","Trigger now…"],["⏸","Suspend…"],...common],
+ banner("warn","Last run failed","Job report-29398560 reached its backoff limit 8m ago.","")+
+ sec("Summary","",kv([["Schedule",`<span class="mono">0 2 * * *</span>`],["Next run",`2026-11-27 02:00 UTC · <b>in 3h</b>`],["Last schedule","2026-11-26 02:00 UTC · 8h ago"],["Concurrency","Forbid"],["Suspend","No"]]))+
+ sec("Jobs","newest first · 3 of 12",tbl(["Name","Status","Started","Duration"],[[pod("report-29398560"),chip("err","Failed"),"8h ago","6m"],[pod("report-29396880"),chip("ok","Complete"),"1d ago","41s"],[pod("report-29395440"),chip("ok","Complete"),"2d ago","39s"],[`<a>Show all 12</a>`,"","",""]]))+
+ `<div class="note">Suspended: "Suspended — no next run". Unsupported timeZone: "Next run not computed for timeZone Europe/Paris" (raw schedule stays). Invalid schedule: "Schedule not recognised".</div>`,1),
+"List=Workloads":()=>`<div class="list"><table><thead><tr><th>Name</th><th>Ready</th><th>Health</th><th>Age</th></tr></thead><tbody>
+<tr><td class="mono">payments-gateway <span class="muted">Deployment</span></td><td>1/3</td><td>${chip("warn","Degraded")}</td><td>40d</td></tr>
+<tr><td class="mono">checkout-db <span class="muted">StatefulSet</span></td><td>2/3</td><td>${chip("warn","Warnings")}</td><td>90d</td></tr>
+<tr><td class="mono">node-agent <span class="muted">DaemonSet</span></td><td>1/2</td><td>${chip("warn","Degraded")}</td><td>90d</td></tr>
+<tr><td class="mono">report-29398560 <span class="muted">Job</span></td><td>0/1</td><td>${chip("err","Failed")}</td><td>8h</td></tr>
+<tr><td class="mono">nightly-report <span class="muted">CronJob</span></td><td>—</td><td>${chip("warn","Last run failed")}</td><td>60d</td></tr>
+<tr><td class="mono">payments-ledger <span class="muted">Deployment</span></td><td>2/2</td><td>${chip("ok","Healthy")}</td><td>40d</td></tr></tbody></table></div>
+<div class="note" style="max-width:260px">One Health column on the five workload kinds only (one kind per tab in the product; shown mixed here for comparison). Sort: worst first. Chip tooltip = reasons.</div>`,
+"Topology":()=>`<div class="insp" style="padding:12px"><svg viewBox="0 0 400 160" role="img" aria-label="Topology: StatefulSet checkout-db health warn; pods 0 and 1 ok, pod 2 pending">
+<rect x="10" y="60" width="120" height="40" rx="6" fill="none" stroke="var(--warn)" stroke-width="2"/><text x="20" y="77">StatefulSet</text><text x="20" y="91">checkout-db · Warnings</text>
+<rect x="250" y="10" width="130" height="36" rx="6" fill="none" stroke="var(--ok)" stroke-width="2"/><text x="260" y="32">Pod checkout-db-0</text>
+<rect x="250" y="62" width="130" height="36" rx="6" fill="none" stroke="var(--ok)" stroke-width="2"/><text x="260" y="84">Pod checkout-db-1</text>
+<rect x="250" y="114" width="130" height="36" rx="6" fill="none" stroke="var(--warn)" stroke-width="2"/><text x="260" y="136">Pod checkout-db-2 · Pending</text></svg>
+<div class="note">Backend health of the pods is unchanged; the StatefulSet node is raised to warn by the Warning-event roll-up. The overlay never improves a node.</div></div>`};
+const sel=document.getElementById("s"),w=document.getElementById("wrap");
+const draw=()=>{w.innerHTML=S[sel.value]()};sel.onchange=draw;draw();
+</script></body></html>

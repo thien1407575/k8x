@@ -1,0 +1,26 @@
+# EVD-cs-47-workload-inspector-2 — slice 47-2 inspector overview (UI lane)
+# Captured: 2026-11-27 · Windows 11 · branch ai/cc/cs-47-workload-inspector
+# NOTE: evidence GUI hoãn đến demo đầu tiên (DECISIONS #32); đây là output test/guard thật.
+
+$ pnpm -C ui test --run src/components/inspector/workload
+ ✓ src/components/inspector/workload/useWorkloadChildren.test.tsx (5 tests)
+ ✓ src/components/inspector/workload/WorkloadOverview.test.tsx (8 tests)
+ Tests  13 passed (13)
+(red commit 8fcab5a0 failed at import: components did not exist; green after implementation)
+
+$ just ui-check   # tsc + eslint + vitest (full suite)
+ Test Files  464 passed (464)
+      Tests  4779 passed (4779)
+tsc --noEmit: OK · eslint .: OK
+(existing ObjectInspector.* tests green, no integrity-ack needed)
+
+$ BASE_REF=165d7f99 just guard
+zone-guard: branch=ai/cc/cs-47-workload-inspector base=165d7f99 changed=13 zoneA=0 zoneB=0
+test-integrity: OK
+
+Covered by tests: (a) Degraded badge + banner + owned pods only (sibling-prefix pod absent) and Logs icon
+aria-label "Logs for <pod>" (a2); (b) one Pods call, failing Pods keeps Conditions; (c) StatefulSet PVCs;
+(d) Job Failed err chip; (e) CronJob next run / Suspended / unsupported timeZone; (f) Pod inspector makes no
+workload call; (g) retarget never shows first workload's pods.
+
+manual check needed: Logs icon visual size (>= 24 px via IconButton h-6 w-6 min-h-hit) and focus ring in the real app; GUI evidence deferred (#32).

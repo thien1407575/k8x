@@ -1,0 +1,26 @@
+# EVD-cs-47-workload-inspector-1 — slice 47-1 pure libs + hooks (UI lane, no GUI)
+# Captured: 2026-11-27 · Windows 11 · branch ai/cc/cs-47-workload-inspector
+# NOTE: evidence GUI hoãn đến demo đầu tiên (DECISIONS #32); đây là output test/guard thật.
+
+$ pnpm -C ui exec vitest run src/lib/inspect/workload src/lib/topology/healthOverlay.test.ts --maxWorkers=2
+ ✓ src/lib/inspect/workload/related.test.ts (16 tests)
+ ✓ src/lib/inspect/workload/health.test.ts (20 tests)
+ ✓ src/lib/inspect/workload/rowHealth.test.ts (7 tests)
+ ✓ src/lib/inspect/workload/useWarningEvents.test.tsx (7 tests)
+ ✓ src/lib/inspect/workload/cron.test.ts (11 tests)
+ ✓ src/lib/topology/healthOverlay.test.ts (5 tests)
+ ✓ src/lib/inspect/workload/conditions.test.ts (6 tests)
+ Test Files  7 passed (7)
+      Tests  72 passed (72)
+(the five planner red files: 58 tests, all passed; 14 implementer tests added)
+
+$ just ui-check   # tsc + eslint + vitest (full suite)
+ Test Files  462 passed (462)
+      Tests  4760 passed (4760)
+tsc --noEmit: OK · eslint (workload, healthOverlay): OK
+
+$ BASE_REF=165d7f99 just guard
+zone-guard: branch=ai/cc/cs-47-workload-inspector base=165d7f99 changed=9 zoneA=0 zoneB=0
+test-integrity: OK
+
+manual check needed: none (pure libs; no GUI surface in this slice).
