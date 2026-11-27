@@ -5863,7 +5863,12 @@ export default function App() {
       // overview snapshot (rendered columns + row) is captured under the
       // tab's dedupeKey BEFORE the dispatch so the panel reads it on first
       // render. Generic `d` does not steal focus (same as click / Enter).
-      const onRowAction = (action: RowAction, row: TableRow, columns?: readonly TableColumn[]): void => {
+      const onRowAction = (
+        action: RowAction,
+        row: TableRow,
+        columns?: readonly TableColumn[],
+        allColumns?: readonly TableColumn[],
+      ): void => {
         if (resTarget === null) return;
         const gvr = resTarget.gvrKey;
         const ns = row.namespace === "" ? null : row.namespace;
@@ -5887,7 +5892,8 @@ export default function App() {
           const request = objectInspectorRequest(gvr, ns, row.name);
           if (request !== null && columns !== undefined) {
             const kindLabel = navKindIndex?.byKey.get(gvr)?.label ?? gvr.split("/").pop() ?? gvr;
-            objectSnapshotRef.current.set(dedupeKey(request), { kindLabel, columns, row });
+            // CS-48: prefer the full server columns (1:1 with row.cells) over the rendered subset.
+            objectSnapshotRef.current.set(dedupeKey(request), { kindLabel, columns: allColumns ?? columns, row });
           }
           registry.dispatch({ id: "resource.openInspector", args, source: "menu" }, ctx);
         }
