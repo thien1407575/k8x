@@ -1,7 +1,7 @@
 # CS-36 — G1 design review (Opus)
 
 VERDICT: APPROVED
-Reviewed-Commit: c7739c1
+Reviewed-Commit: f05c24e10b668f465c0c24fe9a2b5265db7d9c74
 Date: 2026-11-26
 Inputs: security-design-review.md (round 1), security-design-review-r2.md (Fable, round 2), Fable C1 re-check (APPROVED_WITH_CONDITIONS F1-F5), fix round 2 (bad82dc, 65d44d9, 33df9f2), fix round 2b (2ee7cfe, dd65398, 4372cc5)
 Previous verdict: CHANGES_REQUESTED at bfe2740 (2026-11-25, open HIGH N1)
@@ -51,3 +51,14 @@ DECISIONS #46 (fail-closed G1) is met: no open HIGH, and no open MED without a p
 ## 36-4 (paste)
 
 DECISIONS #56 approved the #29 amendment (commit 6a4c0e5). Slice 36-4 is no longer blocked by this review. It runs after 36-2.
+
+## Amendment A1 — CS-52 settings IA (Opus, 2026-11-27)
+
+f05c24e amends only the 36-3 UI wiring (ui-ux.md, tasks.md, feature.md), per the cs-52 design-review "CS-36 overlap" items b-e:
+- `kubeconfig` is a prop-gated nav section after `clusters`, labelled "Kubeconfig sources".
+- `settingsIndex.ts` and `EmptyMain.tsx` are added to the 36-3 Allowed files.
+- Planned Integrity-ack: `settingsIndex.test.ts:14-31`, additions only.
+- First run reuses `EmptyMain`, with an "Add kubeconfig" CTA.
+- The CS-52 modal size and `selectSection` are reused.
+
+design.md §2-§3/§7, the IPC surface, the trust rules and slices 36-1/36-2/36-4 are unchanged, so no security re-review is needed. Both choices (the section placement and the label) are accepted. CLUSTERS_EMPTY stays as it is; re-pointing it is a follow-up after 36-3. The approval is re-bound to f05c24e.
