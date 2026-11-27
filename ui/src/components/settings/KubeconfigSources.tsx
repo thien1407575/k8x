@@ -5,7 +5,7 @@
  * ui-ux.md` §2, §4, §6, §7, §8; helpers: `lib/kubeconfig/sources.ts`.
  *
  * Rules: every string from the backend is rendered as a text node (paths,
- * program details and error messages are data); no `dangerouslySetInnerHTML`;
+ * program details and error messages are data); no raw-HTML injection;
  * Trust is enabled only after the program detail for the shown digest was
  * loaded (`trustEnabled`).
  */
