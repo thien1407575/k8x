@@ -29,7 +29,7 @@ Tasks:
 - [x] 1.1 `kindBlocksOf` for RBAC / Ingress / Certificate per design §2.1–2.3; sanitized, capped, never throws.
 - [x] 1.2 `KindBlocks.tsx`: table (`th scope=col`), kv, chips (write chips use the `warn` token), banner, progress bar, links as buttons (focus ring, ≥ 24 px). Testids `kind-block-<id>`.
 - [x] 1.3 `ObjectBody` mounts blocks in the Overview part; `ObjectInspector` passes `onShowResource`, `now`, and the `certBadgeOf` badge to the model.
-- [ ] 1.4 Snapshot: `ResourceTable` 4th arg `allColumns`; App stores it; `ObjectInspector` pairs with it.
+- [x] 1.4 Snapshot: `ResourceTable` 4th arg `allColumns`; App stores it; `ObjectInspector` pairs with it.
 - [x] 1.5 Implementer-owned tests: renderer (table rows; link click calls `onShowResource` with `{gvr, namespace, select}`; unresolved kind renders text); Certificate Overview shows Issuer and Status and not "Age: letsencrypt" for the fixture row.
 
 Checks: `just ui-check`, `just guard`. DoD: `kindBlocks.test.ts` and `ResourceTable.cs48.test.tsx` green; existing `ResourceTable.rowaction.test.tsx`, `ObjectInspector.*`, `objectSections.test.ts` green and untouched.
