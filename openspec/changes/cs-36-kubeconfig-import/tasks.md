@@ -63,6 +63,8 @@ Allowed files (exact):
 
 Done: `window_f1_guard`, `kubeconfig_sources_ipc_guard` and `cs36_agent_crates_*` green; `kubeconfig_sources_get` re-reads files on every call (no cache) through the reload gate; adding a source whose report is not `Ok` is rejected with the static `add_error_for` text; a window that is already connected keeps its client when a source disappears; `just check`; Opus review.
 
+- [ ] 36-2 implemented (Sonnet, 2026-11-27): dc068e96 [red], 71b860c4 [green]; evidence `evidence/EVD-cs-36-kubeconfig-import-1.txt`. NOT ticked as done: blocked on Opus items (1) `window_lifecycle_guard.rs` contradicts `cs36_connect_wiring_uses_connectable_not_connect_with` (needs `connect_with(` vs forbids it), (2) `safe_cluster_guard.rs` NOT_GUARDED needs the six commands, (3) safe-cluster cluster-name gap for extra-source contexts (`safe_cluster.rs`), (4) `sha2` substring lint vs `sha256`. `just check` cannot pass until 36-4 lands the `sources_paste.rs` items.
+
 ## 36-3 UI: Settings > Kubeconfig sources, trust block, picker label, empty state (Zone C — Sonnet; after 36-2 bindings)
 
 Allowed files (exact):
